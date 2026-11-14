@@ -3,8 +3,9 @@
 /**
  * Update and Delete on a shared report — BACKLOG-3513 PR-3b.
  *
- * - UpdateReportButton ("Save changes", PR-3g): owner or editor. Saves the
- *   page's current filters and sort into the report, refused when someone else
+ * - UpdateReportButton ("Save changes", PR-3g): owner or editor, and only when
+ *   the page's filters or sort differ from the saved ones (BACKLOG-4254:
+ *   `changed`, from definitionChanged). Saves them into the report, refused when someone else
  *   changed it first.
  * - DeleteReportButton: owner only (founder ruling Q5).
  * Reassign (PR-3f) lives in ReassignReport.tsx.
@@ -49,7 +50,7 @@ function useWrite() {
       setBusy(false);
     }
   }
-  return { router, busy, error, run };
+  return { router, busy, error, clearError: () => setError(null), run };
 }
 
 export interface UpdateReportButtonProps {
@@ -61,12 +62,16 @@ export interface UpdateReportButtonProps {
   level: ReportLevel | null;
   /** The page's current filters and sort. */
   current: ViewState;
+  /** The current filters or sort differ from the saved definition (definitionChanged). */
+  changed: boolean;
   api?: ReportDefinitionsApi;
 }
 
-export function UpdateReportButton({ defId, name, description, rowScope, updatedAt, level, current, api = reportDefinitionsApi }: UpdateReportButtonProps) {
-  const { router, busy, error, run } = useWrite();
-  if (!canUpdate(level)) return null;
+export function UpdateReportButton({ defId, name, description, rowScope, updatedAt, level, current, changed, api = reportDefinitionsApi }: UpdateReportButtonProps) {
+  const { router, busy, error, clearError, run } = useWrite();
+  // Hidden, not unmounted: without this an old refusal would come back with the next change.
+  if (!changed && error !== null) clearError();
+  if (!canUpdate(level) || !changed) return null;
   return (
     <span className="flex items-center gap-2">
       <Button

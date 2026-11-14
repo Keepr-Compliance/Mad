@@ -124,11 +124,14 @@ function given(w: World) {
   });
 }
 
-async function renderPage(kind: 'full' | 'agent', w: World, search: Record<string, string> = {}, role?: string) {
+async function pageElement(kind: 'full' | 'agent', w: World, search: Record<string, string> = {}, role?: string) {
   given(w);
   mockCaller.mockResolvedValue(caller(kind, role));
-  const el = await SharedReportPage({ params: Promise.resolve({ id: DEF }), searchParams: Promise.resolve(search) });
-  return render(el);
+  return SharedReportPage({ params: Promise.resolve({ id: DEF }), searchParams: Promise.resolve(search) });
+}
+
+async function renderPage(kind: 'full' | 'agent', w: World, search: Record<string, string> = {}, role?: string) {
+  return render(await pageElement(kind, w, search, role));
 }
 
 const q = {
@@ -146,7 +149,7 @@ beforeEach(() => {
 
 describe('who gets which action', () => {
   it('an agent viewer: no Share, no Save changes, no Delete', async () => {
-    await renderPage('agent', { level: 'viewer' });
+    await renderPage('agent', { level: 'viewer' }, { status: 'rejected' });
     expect(screen.getByRole('heading', { name: 'Q4 deals' })).toBeInTheDocument();
     expect(q.share()).toBeNull();
     expect(q.update()).toBeNull();
@@ -159,8 +162,9 @@ describe('who gets which action', () => {
     expect(q.del()).toBeNull();
   });
 
+  // BACKLOG-4254: Save changes shows only after a change, so these pages carry one (status=rejected vs the saved 'approved').
   it('an agent editor: Share and Save changes, no Delete (V5, Q5)', async () => {
-    await renderPage('agent', { level: 'editor' });
+    await renderPage('agent', { level: 'editor' }, { status: 'rejected' });
     expect(q.share()).toBeInTheDocument();
     expect(q.update()).toBeInTheDocument();
     expect(q.del()).toBeNull();
@@ -173,10 +177,170 @@ describe('who gets which action', () => {
   });
 
   it('the owner (an agent): Share, Save changes and Delete', async () => {
-    await renderPage('agent', { level: 'owner' });
+    await renderPage('agent', { level: 'owner' }, { status: 'rejected' });
     expect(q.share()).toBeInTheDocument();
     expect(q.update()).toBeInTheDocument();
     expect(q.del()).toBeInTheDocument();
+  });
+});
+
+// BACKLOG-4254: "Save changes" shows only when the page's filters or sort differ from the saved
+// definition. The default definition is the 2.48 shape {filters: {status: 'approved'}, sort: null}.
+describe('Save changes shows only after a change', () => {
+  it('(a) unchanged (no filters in the URL): no Save changes', async () => {
+    await renderPage('full', { level: 'owner' });
+    expect(q.del()).toBeInTheDocument();
+    expect(q.update()).toBeNull();
+  });
+
+  it('(b) a changed status: Save changes', async () => {
+    await renderPage('full', { level: 'owner' }, { status: 'rejected' });
+    expect(q.update()).toBeInTheDocument();
+  });
+
+  it('(b) no status filter at all (status=all) is a change too', async () => {
+    await renderPage('full', { level: 'editor' }, { status: 'all' });
+    expect(q.update()).toBeInTheDocument();
+  });
+
+  it('(c) changed, then changed back: Save changes goes away again', async () => {
+    const first = await renderPage('full', { level: 'owner' }, { status: 'rejected' });
+    expect(q.update()).toBeInTheDocument();
+    first.unmount();
+    await renderPage('full', { level: 'owner' }, { status: 'approved' });
+    expect(q.del()).toBeInTheDocument();
+    expect(q.update()).toBeNull();
+  });
+
+  it('(d) a 2.48 one-string status with the same status in the URL: no Save changes', async () => {
+    await renderPage('full', { level: 'owner' }, { status: 'approved' });
+    expect(q.update()).toBeNull();
+  });
+
+  it('(d) list order, a one-item list, and an explicit default sort compare equal', async () => {
+    const agentA = '00000000-0000-4000-8000-0000003513c5'; // pii-allow-uuid: invented fixture id
+    const agentB = '00000000-0000-4000-8000-0000003513c6'; // pii-allow-uuid: invented fixture id
+    await renderPage(
+      'full',
+      { level: 'owner', definition: { filters: { status: ['rejected', 'approved'], agent: [agentB, agentA] }, sort: { key: 'newest', direction: 'desc' } } },
+      { status: 'approved,rejected', agent: `${agentA},${agentB}` }
+    );
+    expect(q.update()).toBeNull();
+  });
+
+  it('(d) right after a save: the saved definition equals the URL', async () => {
+    await renderPage('full', { level: 'editor', definition: { filters: { status: 'rejected' }, sort: { key: 'oldest', direction: 'asc' } } }, {
+      status: 'rejected',
+      sort: 'oldest',
+      page: '3',
+    });
+    expect(q.update()).toBeNull();
+  });
+
+  it('(e) a viewer who changed the filters: no Save changes', async () => {
+    await renderPage('full', { level: 'viewer' }, { status: 'rejected', sort: 'oldest' });
+    expect(screen.getByRole('heading', { name: 'Q4 deals' })).toBeInTheDocument();
+    expect(q.update()).toBeNull();
+  });
+
+  it('(f) a sort-only change: Save changes', async () => {
+    await renderPage('full', { level: 'owner' }, { status: 'approved', sort: 'oldest' });
+    expect(q.update()).toBeInTheDocument();
+  });
+
+  const AGENT = '00000000-0000-4000-8000-0000003513c5'; // pii-allow-uuid: invented fixture id
+  // Every filter set, as filtersToViewState stores it, and the URL the controls build for it.
+  const FULL_DEF = {
+    filters: { status: 'approved', agent: AGENT, from: '2026-01-01', to: '2026-03-31' },
+    sort: { key: 'oldest', direction: 'asc' },
+  };
+  const FULL_URL = { status: 'approved', agent: AGENT, from: '2026-01-01', to: '2026-03-31', sort: 'oldest' };
+
+  it('every filter and the sort untouched, opened with and without them in the URL: no Save changes', async () => {
+    const first = await renderPage('full', { level: 'owner', definition: FULL_DEF }, FULL_URL);
+    expect(q.del()).toBeInTheDocument();
+    expect(q.update()).toBeNull();
+    first.unmount();
+    await renderPage('full', { level: 'owner', definition: FULL_DEF });
+    expect(q.del()).toBeInTheDocument();
+    expect(q.update()).toBeNull();
+  });
+
+  it.each([
+    ['status added', { status: 'approved,rejected' }],
+    ['agent cleared', { agent: '' }],
+    ['from moved', { from: '2026-01-02' }],
+    ['from cleared', { from: '' }],
+    ['to moved', { to: '2026-03-30' }],
+    ['to cleared', { to: '' }],
+    ['sort changed', { sort: 'price_asc' }],
+    ['sort back to the default', { sort: '' }],
+  ])('only one thing changed (%s): Save changes', async (_what, patch) => {
+    await renderPage('full', { level: 'editor', definition: FULL_DEF }, { ...FULL_URL, ...patch });
+    expect(q.update()).toBeInTheDocument();
+  });
+
+  it('a report saved with no filters and status=all in the URL: no Save changes', async () => {
+    const first = await renderPage('full', { level: 'owner', definition: { filters: {}, sort: null } }, { status: 'all' });
+    expect(q.del()).toBeInTheDocument();
+    expect(q.update()).toBeNull();
+    first.unmount();
+    await renderPage('full', { level: 'owner', definition: {} }, { status: 'all' });
+    expect(q.del()).toBeInTheDocument();
+    expect(q.update()).toBeNull();
+  });
+
+  it('save, then the refresh with the same URL: Save changes goes away', async () => {
+    mockClientRpc.mockResolvedValueOnce({ data: { updated_at: '2026-11-12T11:00:00+00:00' }, error: null });
+    const search = { status: 'rejected', sort: 'oldest' };
+    const view = await renderPage('full', { level: 'editor' }, search);
+    fireEvent.click(q.update()!);
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
+    const saved = mockClientRpc.mock.calls.find(([n]) => n === 'broker_report_def_update')![1].p_definition;
+    view.rerender(await pageElement('full', { level: 'editor', definition: saved }, search));
+    expect(q.del()).toBeNull();
+    expect(q.share()).toBeInTheDocument();
+    expect(q.update()).toBeNull();
+  });
+
+  it('a refused save keeps the button and the message, also after a refresh; reverting drops the message for good', async () => {
+    // broker_report_def_update on a stale p_expected_updated_at: RAISE 'Report changed', 40001.
+    mockClientRpc.mockResolvedValueOnce({ data: null, error: { code: '40001', message: 'Report changed', details: null, hint: null } });
+    const theirs = { filters: { status: 'needs_changes' }, sort: null };
+    const view = await renderPage('full', { level: 'editor' }, { status: 'rejected' });
+    fireEvent.click(q.update()!);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Report changed');
+    expect(q.update()).toBeEnabled();
+    expect(mockRefresh).not.toHaveBeenCalled();
+
+    view.rerender(await pageElement('full', { level: 'editor', definition: theirs }, { status: 'rejected' }));
+    expect(q.update()).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Report changed');
+
+    view.rerender(await pageElement('full', { level: 'editor', definition: theirs }, { status: 'needs_changes' }));
+    expect(q.update()).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    view.rerender(await pageElement('full', { level: 'editor', definition: theirs }, { status: 'approved' }));
+    expect(q.update()).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('saving still sends the read updated_at (the database refuses a stale one)', async () => {
+    mockClientRpc.mockResolvedValueOnce({ data: { updated_at: '2026-11-12T11:00:00+00:00' }, error: null });
+    await renderPage('full', { level: 'owner' }, { status: 'rejected' });
+    fireEvent.click(q.update()!);
+    await waitFor(() =>
+      expect(mockClientRpc).toHaveBeenCalledWith('broker_report_def_update', {
+        p_def: DEF,
+        p_name: 'Q4 deals',
+        p_description: null,
+        p_definition: { filters: { status: 'rejected' }, sort: null },
+        p_row_scope: 'all',
+        p_expected_updated_at: '2026-11-12T10:00:00.123456+00:00',
+      })
+    );
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
   });
 });
 
