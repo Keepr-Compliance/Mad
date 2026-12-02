@@ -2,7 +2,7 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS and the erase harness as composed; owners from the
 # migrations up to 20261123170000
-files 227
+files 228
 statements 243
 wrong_role 0
 migration_wrong_role 0
@@ -373,6 +373,7 @@ input 294e2a7f32ed8ebb4ea201a9ef44c174 supabase/tests/backlog-4263-prod/postchec
 input 8cea3afebf5e96834c87c95de9dec18c supabase/tests/backlog-4263-prod/postcheck-final-249.sql
 input 0018705570b43fbb83bd4f3006379436 supabase/tests/backlog-4263-prod/postcheck-final.sql
 input 05bca701afd40dc0f937661aeec0f417 supabase/tests/backlog-4263-sync2-erase/apply-20261123110000.sql
+input 0e48f450623f14086a43ef105914e489 supabase/tests/backlog-4263-sync2-erase/apply-20261123120000.sql
 input 06d1af7e4bb3c3ea3cf368fc10c1aa04 supabase/tests/backlog-4263-sync2-erase/concurrency/attach-a.sql
 input 34a679c7c3ffa61ca38e1c20c140d9a7 supabase/tests/backlog-4263-sync2-erase/concurrency/attach-b.sql
 input da191b9c3f19b69bfcb89cf99d5aaee8 supabase/tests/backlog-4263-sync2-erase/concurrency/delete.sql
@@ -392,7 +393,7 @@ input b0e5dde2f915ab93ab99c37327f9fb83 supabase/tests/backlog-4263-sync2-erase/c
 input 9e15c5e3d55997e1197859276eb39926 supabase/tests/backlog-4263-sync2-erase/concurrency/wait-a.sql
 input 738326f2ce367ac964d0691cf69a59fb supabase/tests/backlog-4263-sync2-erase/concurrency/wait-b.sql
 input dbe28a2cd85b0e11b6df0c585022a0eb supabase/tests/backlog-4263-sync2-erase/lib/helpers.sql
-input 986048c1e6b6eeb371536c5904fd5755 supabase/tests/backlog-4263-sync2-erase/lib/probes.sql
+input a4e4aa5c545a8a4bf688b5cf761f2a2b supabase/tests/backlog-4263-sync2-erase/lib/probes.sql
 input 2998304d0addc762f0d4bf1dbce6d192 supabase/tests/backlog-4263-sync2-erase/rollback-20261123110000.sql
 input 9bef89c9afd00393f9bf8e4f45dedba1 supabase/tests/backlog-4263-sync2-erase/rollback-20261123120000.sql
 input 4d3f040f20d5af4d75d84ebc0cd234bd supabase/tests/backlog-4263-sync2-n/apply-20261123150000.sql
@@ -438,7 +439,7 @@ input 54bcc279cb6f6e244ea287bc0f0a832c supabase/tests/backlog-4263-sync2-s1/conc
 input b0e5dde2f915ab93ab99c37327f9fb83 supabase/tests/backlog-4263-sync2-s1/concurrency/stats-reset.sql
 input 787e304c22979c4bb9d1c9951fb8cea9 supabase/tests/backlog-4263-sync2-s1/concurrency/teardown.sql
 input 2f9cc4b1089cc8fb20aef05829d9ad7a supabase/tests/backlog-4263-sync2-s1/concurrency/verify.sql
-input 8cb818a54ee81d343bcc11d64f9cb23a supabase/tests/backlog-4263-sync2-s1/harness-s1.sql
+input e0b37ee28b929165e406acd922feb8d6 supabase/tests/backlog-4263-sync2-s1/harness-s1.sql
 input bab45bf2fc475a65002cf7d48d9ea076 supabase/tests/backlog-4263-sync2-s1/rollback-20261123100000.sql
 input a00d5f79e7b997d576b285226bf9aa38 supabase/tests/backlog-4263-sync2-s2/apply-20261123130000.sql
 input 1dcc2594133d3dddefef5b156e60db17 supabase/tests/backlog-4263-sync2-s2/harness-s2.sql

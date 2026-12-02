@@ -74,6 +74,8 @@ the hour or at minute 23.
   - every lock taken inside the probe must be released after it.
 
   The lock mode of the privilege change is not established until this has run.
+  Only a run without a dry-run prefix measures it: a prefix's own locks can mask a lock of an equal mode, so a
+  probe with a prefix shows only what each step adds on top of them.
 - **Before the apply,** `c01_privileges`, `c02_statements_a_c`, `c14_statements_b` and `c15_sequence` run once and
   must FAIL (negative control).
 - **Controls.** Each runs in a subtransaction that is undone. Controls that act as a role use `SET LOCAL ROLE` and

@@ -420,7 +420,13 @@ CASES['c_notice_jobs'] = """
                                              (SELECT n.id FROM public.cloud_computer_move_notices n WHERE n.user_id = pg_temp.f('A')), 'sent'), 'service_role'));
   RETURN pg_temp.pass(ra::text LIKE '%ERR 42501%'
                       AND (SELECT count(*) FROM jsonb_array_elements(rb) e WHERE e ->> 'user_id' = pg_temp.s('A')) = 1
-                      AND v = 'true'::jsonb, jsonb_build_object('authenticated', ra, 'service', rb, 'done', v)::text);"""
+                      AND v = 'true'::jsonb,
+                      -- the service claim is database-wide: record its length and fixture A's share, never its rows
+                      jsonb_build_object('authenticated_refused', ra::text LIKE '%ERR 42501%', 'service_type', jsonb_typeof(rb),
+                                         'service_rows', CASE WHEN jsonb_typeof(rb) = 'array' THEN jsonb_array_length(rb) END,
+                                         'service_rows_of_a', (SELECT count(*) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(rb) = 'array' THEN rb ELSE '[]'::jsonb END) e
+                                                                WHERE e ->> 'user_id' = pg_temp.s('A')),
+                                         'done', v)::text);"""
 
 ORDER = list(CASES)
 for _, _, _, primary in MUTANTS:
@@ -559,7 +565,10 @@ BEGIN
   INSERT INTO public.organization_plans (organization_id, plan_id, feature_overrides)
   VALUES (O, (SELECT id FROM public.plans WHERE tier = 'team' ORDER BY sort_order, name LIMIT 1), '{"cloud_autosave_assignable":{"enabled":true}}');
   SET LOCAL session_replication_role = origin;
-  UPDATE public.cloud_release_switches SET one_computer = false WHERE id;
+  -- messages_upload on in this transaction only: with 20261123130000 applied, cloud_upsert_messages refuses feature_off
+  -- while it is off, and the fixture's message write would stop the call (it rolls back with the call, as the other
+  -- folders' fixtures do)
+  UPDATE public.cloud_release_switches SET one_computer = false, messages_upload = true WHERE id;
   r := pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.assign_member_addon(%L::uuid, %L::uuid, %L, true, NULL::timestamptz)', O, A, 'cloud_autosave'), 'service_role'));
   IF r ->> 'state' IS DISTINCT FROM 'assigned' THEN RAISE EXCEPTION 'FIXTURE assign failed: %', r; END IF;
   r := pg_temp.onoff(true, NULL);
