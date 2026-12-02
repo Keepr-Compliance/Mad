@@ -969,7 +969,7 @@ describe('frame v2: body_spaces_shortened', () => {
     // A fragment without the apostrophe: a copy in a single- or double-quoted string has the same bytes.
     const fragment = 'shortened long runs of spaces in this';
     const hits = files
-      .map((f) => [path.relative(path.join(__dirname, '../..'), f), readFileSync(f, 'utf8').split(fragment).length - 1] as const)
+      .map((f) => [path.relative(path.join(__dirname, '../..'), f).split(path.sep).join('/'), readFileSync(f, 'utf8').split(fragment).length - 1] as const)
       .filter(([, n]) => n > 0);
     expect(hits).toEqual([['lib/mcp/tools/text.ts', 1]]);
     const text = readFileSync(path.join(__dirname, '../../lib/mcp/tools/text.ts'), 'utf8');
