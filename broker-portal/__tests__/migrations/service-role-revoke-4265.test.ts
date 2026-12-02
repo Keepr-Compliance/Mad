@@ -13,11 +13,12 @@
  *    through a role membership or through default privileges) a privilege on the 19 relations; grants EXECUTE on a
  *    function whose body writes one of them (functions in SERVICE_ROLE_FUNCTIONS excepted); changes the owner of one of
  *    them or of a function in SERVICE_ROLE_FUNCTIONS; or builds a grant to service_role by concatenation in a dollar body.
- *    It cannot see a role name assembled from pieces, or SQL read from a table at run time.
+ *    It cannot see a role name assembled from pieces, SQL read from a table at run time, or a grant on one of the 19
+ *    under a name it was renamed to (rename then grant).
  * 6. In migrations after 20261123160000, every new SECURITY DEFINER function whose body names one of the 19 relations is
  *    revoked in the same migration from PUBLIC and from service_role (from PUBLIC only for SERVICE_ROLE_FUNCTIONS), and
  *    every new view or materialized view over them is revoked from service_role: views over these tables must carry the
- *    same revoke.
+ *    same revoke. It cannot see a view over a view (only a view that names one of the 19 itself).
  * 7. The result-detail rule over backlog-4265's own SQL (R1, R2a and R2b of backlog-4263-sync2-t/result_detail.py).
  * 4 to 7 are checked against a corpus of shapes first, each required red or green.
  */
@@ -589,4 +590,26 @@ describe('BACKLOG-4265 result-detail rule on backlog-4265', () => {
   ];
   it.each(red)('red: %s', (_n, sql) => expect(detailFindings(sql).length).toBeGreaterThan(0));
   it.each(green)('green: %s', (_n, sql) => expect(detailFindings(sql)).toEqual([]));
+});
+
+describe('BACKLOG-4265 statement probes need one privilege each', () => {
+  const H = read('supabase/tests/backlog-4265/lib/helpers.sql');
+  const body = H.slice(H.indexOf('CREATE FUNCTION pg_temp.sr_statements65('), H.indexOf('$h$;', H.indexOf('CREATE FUNCTION pg_temp.sr_statements65(')));
+  const probes = [...body.matchAll(/format\('((?:[^']|'')*)'/g)].map((m) => m[1]);
+  it('the four probes are exactly the one-privilege shapes', () => {
+    expect(probes).toEqual([
+      'SELECT 1 FROM public.%I WHERE false',
+      'INSERT INTO public.%I (%s) SELECT NULL WHERE false',
+      'UPDATE public.%I SET %s = NULL WHERE false',
+      'DELETE FROM public.%I WHERE false',
+    ]);
+  });
+  it('no probe reads a column or a row of the table it writes', () => {
+    for (const p of probes.slice(1)) {
+      expect(p).not.toMatch(/SELECT \*|SELECT %|FROM public\.%I WHERE false.*FROM|= %s|WHERE %s/);
+    }
+  });
+  it('the chosen column is neither an identity nor a generated column', () => {
+    expect(body).toContain("a.attidentity = '' AND a.attgenerated = ''");
+  });
 });

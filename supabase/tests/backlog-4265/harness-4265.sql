@@ -5,7 +5,7 @@
 -- on them. ONE call that ends in RAISE, so nothing persists. Order: guard (refuses any database that is not the test
 -- database) -> state check -> lock probe (a subtransaction that is undone) -> helpers (backlog-4263-sync2-t/lib, then
 -- lib/helpers.sql) and fixtures (backlog-4263-sync2-t/lib/fixtures.sql) -> the controls once before the apply -> the
--- apply file -> 13 controls, each in a subtransaction that is undone -> 24 mutants and 1 negative
+-- apply file -> 13 controls, each in a subtransaction that is undone -> 45 mutants and 1 negative
 -- control, each proven installed before its primary controls run under it, the fingerprint compared after each -> the
 -- rollback file and checks after it -> RAISE 'H4265_RESULT <json>'.
 -- Afterwards: select extensions.pg_stat_statements_reset(). Records statuses, counts, fixture keys and md5s only.
@@ -54,12 +54,15 @@ BEGIN
 END
 $state4265$;
 -- ================================================================ lock probe (first; undone)
--- the locks this session holds on the 19 relations: before, after the migration's REVOKE statements, and after an
--- explicit ACCESS SHARE lock on cloud_deal_messages (the probe's own positive control: that row must appear)
+-- the relation locks this session holds on the 19 relations and on its own new temp table t65_lockctl: before, after
+-- the migration's REVOKE statements, and after an explicit ACCESS SHARE lock on t65_lockctl (the probe's own positive
+-- control; no earlier statement can hold that lock, the table is new). Judged by what each step ADDS, so locks held
+-- before the probe do not matter.
+CREATE TEMP TABLE t65_lockctl (x integer) ON COMMIT DROP;
 DO $probe4265$
-DECLARE b jsonb; a1 jsonb; a2 jsonb; err text;
+DECLARE b jsonb; a1 jsonb; a2 jsonb; u jsonb; err text; ctl oid := 'pg_temp.t65_lockctl'::regclass;
 BEGIN
-  b := (SELECT coalesce(jsonb_agg(jsonb_build_object('rel', l.relation::regclass::text, 'mode', l.mode) ORDER BY l.relation::regclass::text, l.mode), '[]') FROM pg_catalog.pg_locks l WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation' AND l.relation = ANY (ARRAY[pg_catalog.to_regclass('public.cloud_deal_messages'), pg_catalog.to_regclass('public.cloud_deal_files'), pg_catalog.to_regclass('public.cloud_blobs'), pg_catalog.to_regclass('public.mcp_settings'), pg_catalog.to_regclass('public.mcp_redirect_allowlist'), pg_catalog.to_regclass('public.mcp_oauth_clients'), pg_catalog.to_regclass('public.mcp_authorization_requests'), pg_catalog.to_regclass('public.mcp_connections'), pg_catalog.to_regclass('public.mcp_authorization_codes'), pg_catalog.to_regclass('public.mcp_tokens'), pg_catalog.to_regclass('public.mcp_rate_counters'), pg_catalog.to_regclass('public.mcp_call_log'), pg_catalog.to_regclass('public.cloud_deals'), pg_catalog.to_regclass('public.cloud_deal_parties'), pg_catalog.to_regclass('public.cloud_deal_checklists'), pg_catalog.to_regclass('public.cloud_deal_checklist_items'), pg_catalog.to_regclass('public.cloud_autosave_settings'), pg_catalog.to_regclass('public.member_addons'), pg_catalog.to_regclass('public.mcp_call_log_id_seq')]::oid[]));
+  b := (SELECT coalesce(jsonb_agg(jsonb_build_object('rel', CASE WHEN l.relation = ctl THEN 'lock-control' ELSE l.relation::regclass::text END, 'mode', l.mode) ORDER BY l.relation, l.mode), '[]') FROM pg_catalog.pg_locks l WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation' AND (l.relation = ctl OR l.relation = ANY (ARRAY[pg_catalog.to_regclass('public.cloud_deal_messages'), pg_catalog.to_regclass('public.cloud_deal_files'), pg_catalog.to_regclass('public.cloud_blobs'), pg_catalog.to_regclass('public.mcp_settings'), pg_catalog.to_regclass('public.mcp_redirect_allowlist'), pg_catalog.to_regclass('public.mcp_oauth_clients'), pg_catalog.to_regclass('public.mcp_authorization_requests'), pg_catalog.to_regclass('public.mcp_connections'), pg_catalog.to_regclass('public.mcp_authorization_codes'), pg_catalog.to_regclass('public.mcp_tokens'), pg_catalog.to_regclass('public.mcp_rate_counters'), pg_catalog.to_regclass('public.mcp_call_log'), pg_catalog.to_regclass('public.cloud_deals'), pg_catalog.to_regclass('public.cloud_deal_parties'), pg_catalog.to_regclass('public.cloud_deal_checklists'), pg_catalog.to_regclass('public.cloud_deal_checklist_items'), pg_catalog.to_regclass('public.cloud_autosave_settings'), pg_catalog.to_regclass('public.member_addons'), pg_catalog.to_regclass('public.mcp_call_log_id_seq')]::oid[])));
   BEGIN
     EXECUTE $rv$REVOKE ALL ON TABLE public.cloud_deal_messages, public.cloud_deal_files, public.cloud_blobs FROM service_role;
 REVOKE ALL ON TABLE public.mcp_settings, public.mcp_redirect_allowlist, public.mcp_oauth_clients, public.mcp_authorization_requests,
@@ -68,16 +71,18 @@ REVOKE ALL ON SEQUENCE public.mcp_call_log_id_seq FROM service_role;
 REVOKE ALL ON TABLE public.cloud_deals, public.cloud_deal_parties, public.cloud_deal_checklists, public.cloud_deal_checklist_items,
   public.cloud_autosave_settings, public.member_addons FROM service_role;
 $rv$;
-    a1 := (SELECT coalesce(jsonb_agg(jsonb_build_object('rel', l.relation::regclass::text, 'mode', l.mode) ORDER BY l.relation::regclass::text, l.mode), '[]') FROM pg_catalog.pg_locks l WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation' AND l.relation = ANY (ARRAY[pg_catalog.to_regclass('public.cloud_deal_messages'), pg_catalog.to_regclass('public.cloud_deal_files'), pg_catalog.to_regclass('public.cloud_blobs'), pg_catalog.to_regclass('public.mcp_settings'), pg_catalog.to_regclass('public.mcp_redirect_allowlist'), pg_catalog.to_regclass('public.mcp_oauth_clients'), pg_catalog.to_regclass('public.mcp_authorization_requests'), pg_catalog.to_regclass('public.mcp_connections'), pg_catalog.to_regclass('public.mcp_authorization_codes'), pg_catalog.to_regclass('public.mcp_tokens'), pg_catalog.to_regclass('public.mcp_rate_counters'), pg_catalog.to_regclass('public.mcp_call_log'), pg_catalog.to_regclass('public.cloud_deals'), pg_catalog.to_regclass('public.cloud_deal_parties'), pg_catalog.to_regclass('public.cloud_deal_checklists'), pg_catalog.to_regclass('public.cloud_deal_checklist_items'), pg_catalog.to_regclass('public.cloud_autosave_settings'), pg_catalog.to_regclass('public.member_addons'), pg_catalog.to_regclass('public.mcp_call_log_id_seq')]::oid[]));
-    LOCK TABLE public.cloud_deal_messages IN ACCESS SHARE MODE;
-    a2 := (SELECT coalesce(jsonb_agg(jsonb_build_object('rel', l.relation::regclass::text, 'mode', l.mode) ORDER BY l.relation::regclass::text, l.mode), '[]') FROM pg_catalog.pg_locks l WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation' AND l.relation = ANY (ARRAY[pg_catalog.to_regclass('public.cloud_deal_messages'), pg_catalog.to_regclass('public.cloud_deal_files'), pg_catalog.to_regclass('public.cloud_blobs'), pg_catalog.to_regclass('public.mcp_settings'), pg_catalog.to_regclass('public.mcp_redirect_allowlist'), pg_catalog.to_regclass('public.mcp_oauth_clients'), pg_catalog.to_regclass('public.mcp_authorization_requests'), pg_catalog.to_regclass('public.mcp_connections'), pg_catalog.to_regclass('public.mcp_authorization_codes'), pg_catalog.to_regclass('public.mcp_tokens'), pg_catalog.to_regclass('public.mcp_rate_counters'), pg_catalog.to_regclass('public.mcp_call_log'), pg_catalog.to_regclass('public.cloud_deals'), pg_catalog.to_regclass('public.cloud_deal_parties'), pg_catalog.to_regclass('public.cloud_deal_checklists'), pg_catalog.to_regclass('public.cloud_deal_checklist_items'), pg_catalog.to_regclass('public.cloud_autosave_settings'), pg_catalog.to_regclass('public.member_addons'), pg_catalog.to_regclass('public.mcp_call_log_id_seq')]::oid[]));
+    a1 := (SELECT coalesce(jsonb_agg(jsonb_build_object('rel', CASE WHEN l.relation = ctl THEN 'lock-control' ELSE l.relation::regclass::text END, 'mode', l.mode) ORDER BY l.relation, l.mode), '[]') FROM pg_catalog.pg_locks l WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation' AND (l.relation = ctl OR l.relation = ANY (ARRAY[pg_catalog.to_regclass('public.cloud_deal_messages'), pg_catalog.to_regclass('public.cloud_deal_files'), pg_catalog.to_regclass('public.cloud_blobs'), pg_catalog.to_regclass('public.mcp_settings'), pg_catalog.to_regclass('public.mcp_redirect_allowlist'), pg_catalog.to_regclass('public.mcp_oauth_clients'), pg_catalog.to_regclass('public.mcp_authorization_requests'), pg_catalog.to_regclass('public.mcp_connections'), pg_catalog.to_regclass('public.mcp_authorization_codes'), pg_catalog.to_regclass('public.mcp_tokens'), pg_catalog.to_regclass('public.mcp_rate_counters'), pg_catalog.to_regclass('public.mcp_call_log'), pg_catalog.to_regclass('public.cloud_deals'), pg_catalog.to_regclass('public.cloud_deal_parties'), pg_catalog.to_regclass('public.cloud_deal_checklists'), pg_catalog.to_regclass('public.cloud_deal_checklist_items'), pg_catalog.to_regclass('public.cloud_autosave_settings'), pg_catalog.to_regclass('public.member_addons'), pg_catalog.to_regclass('public.mcp_call_log_id_seq')]::oid[])));
+    LOCK TABLE pg_temp.t65_lockctl IN ACCESS SHARE MODE;
+    a2 := (SELECT coalesce(jsonb_agg(jsonb_build_object('rel', CASE WHEN l.relation = ctl THEN 'lock-control' ELSE l.relation::regclass::text END, 'mode', l.mode) ORDER BY l.relation, l.mode), '[]') FROM pg_catalog.pg_locks l WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation' AND (l.relation = ctl OR l.relation = ANY (ARRAY[pg_catalog.to_regclass('public.cloud_deal_messages'), pg_catalog.to_regclass('public.cloud_deal_files'), pg_catalog.to_regclass('public.cloud_blobs'), pg_catalog.to_regclass('public.mcp_settings'), pg_catalog.to_regclass('public.mcp_redirect_allowlist'), pg_catalog.to_regclass('public.mcp_oauth_clients'), pg_catalog.to_regclass('public.mcp_authorization_requests'), pg_catalog.to_regclass('public.mcp_connections'), pg_catalog.to_regclass('public.mcp_authorization_codes'), pg_catalog.to_regclass('public.mcp_tokens'), pg_catalog.to_regclass('public.mcp_rate_counters'), pg_catalog.to_regclass('public.mcp_call_log'), pg_catalog.to_regclass('public.cloud_deals'), pg_catalog.to_regclass('public.cloud_deal_parties'), pg_catalog.to_regclass('public.cloud_deal_checklists'), pg_catalog.to_regclass('public.cloud_deal_checklist_items'), pg_catalog.to_regclass('public.cloud_autosave_settings'), pg_catalog.to_regclass('public.member_addons'), pg_catalog.to_regclass('public.mcp_call_log_id_seq')]::oid[])));
     RAISE EXCEPTION 'undo-probe';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-probe' THEN err := SQLSTATE; END IF;
   END;
-  PERFORM set_config('keepr.h4265_probe', jsonb_build_object('before', b, 'after_revoke', a1, 'after_lock', a2, 'error', err,
-    'control_seen', coalesce(a2 @> '[{"rel": "cloud_deal_messages", "mode": "AccessShareLock"}]'::jsonb, false),
-    'after_unwind', (SELECT coalesce(jsonb_agg(jsonb_build_object('rel', l.relation::regclass::text, 'mode', l.mode) ORDER BY l.relation::regclass::text, l.mode), '[]') FROM pg_catalog.pg_locks l WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation' AND l.relation = ANY (ARRAY[pg_catalog.to_regclass('public.cloud_deal_messages'), pg_catalog.to_regclass('public.cloud_deal_files'), pg_catalog.to_regclass('public.cloud_blobs'), pg_catalog.to_regclass('public.mcp_settings'), pg_catalog.to_regclass('public.mcp_redirect_allowlist'), pg_catalog.to_regclass('public.mcp_oauth_clients'), pg_catalog.to_regclass('public.mcp_authorization_requests'), pg_catalog.to_regclass('public.mcp_connections'), pg_catalog.to_regclass('public.mcp_authorization_codes'), pg_catalog.to_regclass('public.mcp_tokens'), pg_catalog.to_regclass('public.mcp_rate_counters'), pg_catalog.to_regclass('public.mcp_call_log'), pg_catalog.to_regclass('public.cloud_deals'), pg_catalog.to_regclass('public.cloud_deal_parties'), pg_catalog.to_regclass('public.cloud_deal_checklists'), pg_catalog.to_regclass('public.cloud_deal_checklist_items'), pg_catalog.to_regclass('public.cloud_autosave_settings'), pg_catalog.to_regclass('public.member_addons'), pg_catalog.to_regclass('public.mcp_call_log_id_seq')]::oid[])))::text, true);
+  u := (SELECT coalesce(jsonb_agg(jsonb_build_object('rel', CASE WHEN l.relation = ctl THEN 'lock-control' ELSE l.relation::regclass::text END, 'mode', l.mode) ORDER BY l.relation, l.mode), '[]') FROM pg_catalog.pg_locks l WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation' AND (l.relation = ctl OR l.relation = ANY (ARRAY[pg_catalog.to_regclass('public.cloud_deal_messages'), pg_catalog.to_regclass('public.cloud_deal_files'), pg_catalog.to_regclass('public.cloud_blobs'), pg_catalog.to_regclass('public.mcp_settings'), pg_catalog.to_regclass('public.mcp_redirect_allowlist'), pg_catalog.to_regclass('public.mcp_oauth_clients'), pg_catalog.to_regclass('public.mcp_authorization_requests'), pg_catalog.to_regclass('public.mcp_connections'), pg_catalog.to_regclass('public.mcp_authorization_codes'), pg_catalog.to_regclass('public.mcp_tokens'), pg_catalog.to_regclass('public.mcp_rate_counters'), pg_catalog.to_regclass('public.mcp_call_log'), pg_catalog.to_regclass('public.cloud_deals'), pg_catalog.to_regclass('public.cloud_deal_parties'), pg_catalog.to_regclass('public.cloud_deal_checklists'), pg_catalog.to_regclass('public.cloud_deal_checklist_items'), pg_catalog.to_regclass('public.cloud_autosave_settings'), pg_catalog.to_regclass('public.member_addons'), pg_catalog.to_regclass('public.mcp_call_log_id_seq')]::oid[])));
+  PERFORM set_config('keepr.h4265_probe', jsonb_build_object('error', err,
+    'revoke_added', (SELECT coalesce(jsonb_agg(e), '[]') FROM jsonb_array_elements(a1) e WHERE NOT b @> jsonb_build_array(e)),
+    'control_added', (SELECT coalesce(jsonb_agg(e), '[]') FROM jsonb_array_elements(a2) e WHERE NOT a1 @> jsonb_build_array(e)),
+    'released', u = b)::text, true);
 END
 $probe4265$;
 -- BACKLOG-4263 sync 2.49, P9 (T-S) harness helpers. Loaded inside the one call (which ends in RAISE, so nothing persists).
@@ -1674,11 +1679,11 @@ BEGIN
   IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
     RAISE EXCEPTION 'MUTANT NOT RESTORED M02_block_C_left';
   END IF;
-  -- M03_types_left
+  -- M03_truncate_left
   BEGIN
     o := '{}';
     applied := NULL;
-    EXECUTE $mu6$GRANT TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON TABLE public.cloud_deal_messages TO service_role$mu6$;
+    EXECUTE $mu6$GRANT TRUNCATE ON TABLE public.cloud_deal_messages TO service_role$mu6$;
     applied := has_table_privilege('service_role', 'public.cloud_deal_messages'::regclass, 'TRUNCATE');
     IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
     BEGIN
@@ -1688,21 +1693,121 @@ BEGIN
       IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
     END;
     o := o || jsonb_build_object('c01_privileges', res);
+    BEGIN
+      res := pg_temp.c02_statements_a_c();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c02_statements_a_c', res);
     RAISE EXCEPTION 'undo-mutant';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-mutant' THEN
       o := o || jsonb_build_object('error', CASE WHEN SQLERRM = 'MUTATION NOT APPLIED IN DB' THEN 'MUTATION NOT APPLIED IN DB' ELSE 'SQLSTATE ' || SQLSTATE END);
     END IF;
   END;
-  PERFORM pg_temp.rec('mutant:M03_types_left', o || jsonb_build_object('applied', applied, 'want', 'red'));
+  PERFORM pg_temp.rec('mutant:M03_truncate_left', o || jsonb_build_object('applied', applied, 'want', 'red'));
   IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
-    RAISE EXCEPTION 'MUTANT NOT RESTORED M03_types_left';
+    RAISE EXCEPTION 'MUTANT NOT RESTORED M03_truncate_left';
+  END IF;
+  -- M03_references_left
+  BEGIN
+    o := '{}';
+    applied := NULL;
+    EXECUTE $mu7$GRANT REFERENCES ON TABLE public.cloud_deal_messages TO service_role$mu7$;
+    applied := has_table_privilege('service_role', 'public.cloud_deal_messages'::regclass, 'REFERENCES');
+    IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
+    BEGIN
+      res := pg_temp.c01_privileges();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c01_privileges', res);
+    BEGIN
+      res := pg_temp.c02_statements_a_c();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c02_statements_a_c', res);
+    RAISE EXCEPTION 'undo-mutant';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-mutant' THEN
+      o := o || jsonb_build_object('error', CASE WHEN SQLERRM = 'MUTATION NOT APPLIED IN DB' THEN 'MUTATION NOT APPLIED IN DB' ELSE 'SQLSTATE ' || SQLSTATE END);
+    END IF;
+  END;
+  PERFORM pg_temp.rec('mutant:M03_references_left', o || jsonb_build_object('applied', applied, 'want', 'red'));
+  IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
+    RAISE EXCEPTION 'MUTANT NOT RESTORED M03_references_left';
+  END IF;
+  -- M03_trigger_left
+  BEGIN
+    o := '{}';
+    applied := NULL;
+    EXECUTE $mu8$GRANT TRIGGER ON TABLE public.cloud_deal_messages TO service_role$mu8$;
+    applied := has_table_privilege('service_role', 'public.cloud_deal_messages'::regclass, 'TRIGGER');
+    IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
+    BEGIN
+      res := pg_temp.c01_privileges();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c01_privileges', res);
+    BEGIN
+      res := pg_temp.c02_statements_a_c();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c02_statements_a_c', res);
+    RAISE EXCEPTION 'undo-mutant';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-mutant' THEN
+      o := o || jsonb_build_object('error', CASE WHEN SQLERRM = 'MUTATION NOT APPLIED IN DB' THEN 'MUTATION NOT APPLIED IN DB' ELSE 'SQLSTATE ' || SQLSTATE END);
+    END IF;
+  END;
+  PERFORM pg_temp.rec('mutant:M03_trigger_left', o || jsonb_build_object('applied', applied, 'want', 'red'));
+  IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
+    RAISE EXCEPTION 'MUTANT NOT RESTORED M03_trigger_left';
+  END IF;
+  -- M03_maintain_left
+  BEGIN
+    o := '{}';
+    applied := NULL;
+    EXECUTE $mu9$GRANT MAINTAIN ON TABLE public.cloud_deal_messages TO service_role$mu9$;
+    applied := has_table_privilege('service_role', 'public.cloud_deal_messages'::regclass, 'MAINTAIN');
+    IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
+    BEGIN
+      res := pg_temp.c01_privileges();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c01_privileges', res);
+    BEGIN
+      res := pg_temp.c02_statements_a_c();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c02_statements_a_c', res);
+    RAISE EXCEPTION 'undo-mutant';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-mutant' THEN
+      o := o || jsonb_build_object('error', CASE WHEN SQLERRM = 'MUTATION NOT APPLIED IN DB' THEN 'MUTATION NOT APPLIED IN DB' ELSE 'SQLSTATE ' || SQLSTATE END);
+    END IF;
+  END;
+  PERFORM pg_temp.rec('mutant:M03_maintain_left', o || jsonb_build_object('applied', applied, 'want', 'red'));
+  IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
+    RAISE EXCEPTION 'MUTANT NOT RESTORED M03_maintain_left';
   END IF;
   -- M04_column_left
   BEGIN
     o := '{}';
     applied := NULL;
-    EXECUTE $mu7$GRANT SELECT (id) ON TABLE public.cloud_deals TO service_role$mu7$;
+    EXECUTE $mu10$GRANT SELECT (id) ON TABLE public.cloud_deals TO service_role$mu10$;
     applied := has_any_column_privilege('service_role', 'public.cloud_deals'::regclass, 'SELECT');
     IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
     BEGIN
@@ -1733,7 +1838,7 @@ BEGIN
   BEGIN
     o := '{}';
     applied := NULL;
-    EXECUTE $mu8$GRANT SELECT ON TABLE public.cloud_blobs TO PUBLIC$mu8$;
+    EXECUTE $mu11$GRANT SELECT ON TABLE public.cloud_blobs TO PUBLIC$mu11$;
     applied := has_table_privilege('service_role', 'public.cloud_blobs'::regclass, 'SELECT');
     IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
     BEGIN
@@ -1767,13 +1872,27 @@ BEGIN
   IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
     RAISE EXCEPTION 'MUTANT NOT RESTORED M05_public_select';
   END IF;
-  -- M06_select_left
+  -- P_mcp_tokens_select
   BEGIN
     o := '{}';
     applied := NULL;
-    EXECUTE $mu9$GRANT SELECT ON TABLE public.cloud_deal_files TO service_role$mu9$;
-    applied := has_table_privilege('service_role', 'public.cloud_deal_files'::regclass, 'SELECT');
+    EXECUTE $mu12$GRANT SELECT ON TABLE public.mcp_tokens TO service_role$mu12$;
+    applied := has_table_privilege('service_role', 'public.mcp_tokens'::regclass, 'SELECT');
     IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
+    BEGIN
+      res := pg_temp.c14_statements_b();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c14_statements_b', res);
+    BEGIN
+      res := pg_temp.c01_privileges();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c01_privileges', res);
     BEGIN
       res := pg_temp.c02_statements_a_c();
       RAISE EXCEPTION 'undo-case';
@@ -1787,17 +1906,449 @@ BEGIN
       o := o || jsonb_build_object('error', CASE WHEN SQLERRM = 'MUTATION NOT APPLIED IN DB' THEN 'MUTATION NOT APPLIED IN DB' ELSE 'SQLSTATE ' || SQLSTATE END);
     END IF;
   END;
-  PERFORM pg_temp.rec('mutant:M06_select_left', o || jsonb_build_object('applied', applied, 'want', 'red'));
+  PERFORM pg_temp.rec('mutant:P_mcp_tokens_select', o || jsonb_build_object('applied', applied, 'want', 'red'));
   IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
-    RAISE EXCEPTION 'MUTANT NOT RESTORED M06_select_left';
+    RAISE EXCEPTION 'MUTANT NOT RESTORED P_mcp_tokens_select';
   END IF;
-  -- M07_insert_left
+  -- P_mcp_tokens_insert
   BEGIN
     o := '{}';
     applied := NULL;
-    EXECUTE $mu10$GRANT INSERT ON TABLE public.mcp_tokens TO service_role$mu10$;
+    EXECUTE $mu13$GRANT INSERT ON TABLE public.mcp_tokens TO service_role$mu13$;
     applied := has_table_privilege('service_role', 'public.mcp_tokens'::regclass, 'INSERT');
     IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
+    BEGIN
+      res := pg_temp.c14_statements_b();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c14_statements_b', res);
+    BEGIN
+      res := pg_temp.c01_privileges();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c01_privileges', res);
+    BEGIN
+      res := pg_temp.c02_statements_a_c();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c02_statements_a_c', res);
+    RAISE EXCEPTION 'undo-mutant';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-mutant' THEN
+      o := o || jsonb_build_object('error', CASE WHEN SQLERRM = 'MUTATION NOT APPLIED IN DB' THEN 'MUTATION NOT APPLIED IN DB' ELSE 'SQLSTATE ' || SQLSTATE END);
+    END IF;
+  END;
+  PERFORM pg_temp.rec('mutant:P_mcp_tokens_insert', o || jsonb_build_object('applied', applied, 'want', 'red'));
+  IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
+    RAISE EXCEPTION 'MUTANT NOT RESTORED P_mcp_tokens_insert';
+  END IF;
+  -- P_mcp_tokens_update
+  BEGIN
+    o := '{}';
+    applied := NULL;
+    EXECUTE $mu14$GRANT UPDATE ON TABLE public.mcp_tokens TO service_role$mu14$;
+    applied := has_table_privilege('service_role', 'public.mcp_tokens'::regclass, 'UPDATE');
+    IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
+    BEGIN
+      res := pg_temp.c14_statements_b();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c14_statements_b', res);
+    BEGIN
+      res := pg_temp.c01_privileges();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c01_privileges', res);
+    BEGIN
+      res := pg_temp.c02_statements_a_c();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c02_statements_a_c', res);
+    RAISE EXCEPTION 'undo-mutant';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-mutant' THEN
+      o := o || jsonb_build_object('error', CASE WHEN SQLERRM = 'MUTATION NOT APPLIED IN DB' THEN 'MUTATION NOT APPLIED IN DB' ELSE 'SQLSTATE ' || SQLSTATE END);
+    END IF;
+  END;
+  PERFORM pg_temp.rec('mutant:P_mcp_tokens_update', o || jsonb_build_object('applied', applied, 'want', 'red'));
+  IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
+    RAISE EXCEPTION 'MUTANT NOT RESTORED P_mcp_tokens_update';
+  END IF;
+  -- P_mcp_tokens_delete
+  BEGIN
+    o := '{}';
+    applied := NULL;
+    EXECUTE $mu15$GRANT DELETE ON TABLE public.mcp_tokens TO service_role$mu15$;
+    applied := has_table_privilege('service_role', 'public.mcp_tokens'::regclass, 'DELETE');
+    IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
+    BEGIN
+      res := pg_temp.c14_statements_b();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c14_statements_b', res);
+    BEGIN
+      res := pg_temp.c01_privileges();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c01_privileges', res);
+    BEGIN
+      res := pg_temp.c02_statements_a_c();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c02_statements_a_c', res);
+    RAISE EXCEPTION 'undo-mutant';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-mutant' THEN
+      o := o || jsonb_build_object('error', CASE WHEN SQLERRM = 'MUTATION NOT APPLIED IN DB' THEN 'MUTATION NOT APPLIED IN DB' ELSE 'SQLSTATE ' || SQLSTATE END);
+    END IF;
+  END;
+  PERFORM pg_temp.rec('mutant:P_mcp_tokens_delete', o || jsonb_build_object('applied', applied, 'want', 'red'));
+  IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
+    RAISE EXCEPTION 'MUTANT NOT RESTORED P_mcp_tokens_delete';
+  END IF;
+  -- P_mcp_connections_select
+  BEGIN
+    o := '{}';
+    applied := NULL;
+    EXECUTE $mu16$GRANT SELECT ON TABLE public.mcp_connections TO service_role$mu16$;
+    applied := has_table_privilege('service_role', 'public.mcp_connections'::regclass, 'SELECT');
+    IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
+    BEGIN
+      res := pg_temp.c14_statements_b();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c14_statements_b', res);
+    BEGIN
+      res := pg_temp.c01_privileges();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c01_privileges', res);
+    BEGIN
+      res := pg_temp.c02_statements_a_c();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c02_statements_a_c', res);
+    RAISE EXCEPTION 'undo-mutant';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-mutant' THEN
+      o := o || jsonb_build_object('error', CASE WHEN SQLERRM = 'MUTATION NOT APPLIED IN DB' THEN 'MUTATION NOT APPLIED IN DB' ELSE 'SQLSTATE ' || SQLSTATE END);
+    END IF;
+  END;
+  PERFORM pg_temp.rec('mutant:P_mcp_connections_select', o || jsonb_build_object('applied', applied, 'want', 'red'));
+  IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
+    RAISE EXCEPTION 'MUTANT NOT RESTORED P_mcp_connections_select';
+  END IF;
+  -- P_mcp_connections_insert
+  BEGIN
+    o := '{}';
+    applied := NULL;
+    EXECUTE $mu17$GRANT INSERT ON TABLE public.mcp_connections TO service_role$mu17$;
+    applied := has_table_privilege('service_role', 'public.mcp_connections'::regclass, 'INSERT');
+    IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
+    BEGIN
+      res := pg_temp.c14_statements_b();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c14_statements_b', res);
+    BEGIN
+      res := pg_temp.c01_privileges();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c01_privileges', res);
+    BEGIN
+      res := pg_temp.c02_statements_a_c();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c02_statements_a_c', res);
+    RAISE EXCEPTION 'undo-mutant';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-mutant' THEN
+      o := o || jsonb_build_object('error', CASE WHEN SQLERRM = 'MUTATION NOT APPLIED IN DB' THEN 'MUTATION NOT APPLIED IN DB' ELSE 'SQLSTATE ' || SQLSTATE END);
+    END IF;
+  END;
+  PERFORM pg_temp.rec('mutant:P_mcp_connections_insert', o || jsonb_build_object('applied', applied, 'want', 'red'));
+  IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
+    RAISE EXCEPTION 'MUTANT NOT RESTORED P_mcp_connections_insert';
+  END IF;
+  -- P_mcp_connections_update
+  BEGIN
+    o := '{}';
+    applied := NULL;
+    EXECUTE $mu18$GRANT UPDATE ON TABLE public.mcp_connections TO service_role$mu18$;
+    applied := has_table_privilege('service_role', 'public.mcp_connections'::regclass, 'UPDATE');
+    IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
+    BEGIN
+      res := pg_temp.c14_statements_b();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c14_statements_b', res);
+    BEGIN
+      res := pg_temp.c01_privileges();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c01_privileges', res);
+    BEGIN
+      res := pg_temp.c02_statements_a_c();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c02_statements_a_c', res);
+    RAISE EXCEPTION 'undo-mutant';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-mutant' THEN
+      o := o || jsonb_build_object('error', CASE WHEN SQLERRM = 'MUTATION NOT APPLIED IN DB' THEN 'MUTATION NOT APPLIED IN DB' ELSE 'SQLSTATE ' || SQLSTATE END);
+    END IF;
+  END;
+  PERFORM pg_temp.rec('mutant:P_mcp_connections_update', o || jsonb_build_object('applied', applied, 'want', 'red'));
+  IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
+    RAISE EXCEPTION 'MUTANT NOT RESTORED P_mcp_connections_update';
+  END IF;
+  -- P_mcp_connections_delete
+  BEGIN
+    o := '{}';
+    applied := NULL;
+    EXECUTE $mu19$GRANT DELETE ON TABLE public.mcp_connections TO service_role$mu19$;
+    applied := has_table_privilege('service_role', 'public.mcp_connections'::regclass, 'DELETE');
+    IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
+    BEGIN
+      res := pg_temp.c14_statements_b();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c14_statements_b', res);
+    BEGIN
+      res := pg_temp.c01_privileges();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c01_privileges', res);
+    BEGIN
+      res := pg_temp.c02_statements_a_c();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c02_statements_a_c', res);
+    RAISE EXCEPTION 'undo-mutant';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-mutant' THEN
+      o := o || jsonb_build_object('error', CASE WHEN SQLERRM = 'MUTATION NOT APPLIED IN DB' THEN 'MUTATION NOT APPLIED IN DB' ELSE 'SQLSTATE ' || SQLSTATE END);
+    END IF;
+  END;
+  PERFORM pg_temp.rec('mutant:P_mcp_connections_delete', o || jsonb_build_object('applied', applied, 'want', 'red'));
+  IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
+    RAISE EXCEPTION 'MUTANT NOT RESTORED P_mcp_connections_delete';
+  END IF;
+  -- P_mcp_settings_select
+  BEGIN
+    o := '{}';
+    applied := NULL;
+    EXECUTE $mu20$GRANT SELECT ON TABLE public.mcp_settings TO service_role$mu20$;
+    applied := has_table_privilege('service_role', 'public.mcp_settings'::regclass, 'SELECT');
+    IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
+    BEGIN
+      res := pg_temp.c14_statements_b();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c14_statements_b', res);
+    BEGIN
+      res := pg_temp.c01_privileges();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c01_privileges', res);
+    BEGIN
+      res := pg_temp.c02_statements_a_c();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c02_statements_a_c', res);
+    RAISE EXCEPTION 'undo-mutant';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-mutant' THEN
+      o := o || jsonb_build_object('error', CASE WHEN SQLERRM = 'MUTATION NOT APPLIED IN DB' THEN 'MUTATION NOT APPLIED IN DB' ELSE 'SQLSTATE ' || SQLSTATE END);
+    END IF;
+  END;
+  PERFORM pg_temp.rec('mutant:P_mcp_settings_select', o || jsonb_build_object('applied', applied, 'want', 'red'));
+  IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
+    RAISE EXCEPTION 'MUTANT NOT RESTORED P_mcp_settings_select';
+  END IF;
+  -- P_mcp_settings_insert
+  BEGIN
+    o := '{}';
+    applied := NULL;
+    EXECUTE $mu21$GRANT INSERT ON TABLE public.mcp_settings TO service_role$mu21$;
+    applied := has_table_privilege('service_role', 'public.mcp_settings'::regclass, 'INSERT');
+    IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
+    BEGIN
+      res := pg_temp.c14_statements_b();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c14_statements_b', res);
+    BEGIN
+      res := pg_temp.c01_privileges();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c01_privileges', res);
+    BEGIN
+      res := pg_temp.c02_statements_a_c();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c02_statements_a_c', res);
+    RAISE EXCEPTION 'undo-mutant';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-mutant' THEN
+      o := o || jsonb_build_object('error', CASE WHEN SQLERRM = 'MUTATION NOT APPLIED IN DB' THEN 'MUTATION NOT APPLIED IN DB' ELSE 'SQLSTATE ' || SQLSTATE END);
+    END IF;
+  END;
+  PERFORM pg_temp.rec('mutant:P_mcp_settings_insert', o || jsonb_build_object('applied', applied, 'want', 'red'));
+  IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
+    RAISE EXCEPTION 'MUTANT NOT RESTORED P_mcp_settings_insert';
+  END IF;
+  -- P_mcp_settings_update
+  BEGIN
+    o := '{}';
+    applied := NULL;
+    EXECUTE $mu22$GRANT UPDATE ON TABLE public.mcp_settings TO service_role$mu22$;
+    applied := has_table_privilege('service_role', 'public.mcp_settings'::regclass, 'UPDATE');
+    IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
+    BEGIN
+      res := pg_temp.c14_statements_b();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c14_statements_b', res);
+    BEGIN
+      res := pg_temp.c01_privileges();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c01_privileges', res);
+    BEGIN
+      res := pg_temp.c02_statements_a_c();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c02_statements_a_c', res);
+    RAISE EXCEPTION 'undo-mutant';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-mutant' THEN
+      o := o || jsonb_build_object('error', CASE WHEN SQLERRM = 'MUTATION NOT APPLIED IN DB' THEN 'MUTATION NOT APPLIED IN DB' ELSE 'SQLSTATE ' || SQLSTATE END);
+    END IF;
+  END;
+  PERFORM pg_temp.rec('mutant:P_mcp_settings_update', o || jsonb_build_object('applied', applied, 'want', 'red'));
+  IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
+    RAISE EXCEPTION 'MUTANT NOT RESTORED P_mcp_settings_update';
+  END IF;
+  -- P_mcp_settings_delete
+  BEGIN
+    o := '{}';
+    applied := NULL;
+    EXECUTE $mu23$GRANT DELETE ON TABLE public.mcp_settings TO service_role$mu23$;
+    applied := has_table_privilege('service_role', 'public.mcp_settings'::regclass, 'DELETE');
+    IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
+    BEGIN
+      res := pg_temp.c14_statements_b();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c14_statements_b', res);
+    BEGIN
+      res := pg_temp.c01_privileges();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c01_privileges', res);
+    BEGIN
+      res := pg_temp.c02_statements_a_c();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c02_statements_a_c', res);
+    RAISE EXCEPTION 'undo-mutant';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-mutant' THEN
+      o := o || jsonb_build_object('error', CASE WHEN SQLERRM = 'MUTATION NOT APPLIED IN DB' THEN 'MUTATION NOT APPLIED IN DB' ELSE 'SQLSTATE ' || SQLSTATE END);
+    END IF;
+  END;
+  PERFORM pg_temp.rec('mutant:P_mcp_settings_delete', o || jsonb_build_object('applied', applied, 'want', 'red'));
+  IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
+    RAISE EXCEPTION 'MUTANT NOT RESTORED P_mcp_settings_delete';
+  END IF;
+  -- P_cloud_deal_files_select
+  BEGIN
+    o := '{}';
+    applied := NULL;
+    EXECUTE $mu24$GRANT SELECT ON TABLE public.cloud_deal_files TO service_role$mu24$;
+    applied := has_table_privilege('service_role', 'public.cloud_deal_files'::regclass, 'SELECT');
+    IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
+    BEGIN
+      res := pg_temp.c02_statements_a_c();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c02_statements_a_c', res);
+    BEGIN
+      res := pg_temp.c01_privileges();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c01_privileges', res);
     BEGIN
       res := pg_temp.c14_statements_b();
       RAISE EXCEPTION 'undo-case';
@@ -1811,15 +2362,281 @@ BEGIN
       o := o || jsonb_build_object('error', CASE WHEN SQLERRM = 'MUTATION NOT APPLIED IN DB' THEN 'MUTATION NOT APPLIED IN DB' ELSE 'SQLSTATE ' || SQLSTATE END);
     END IF;
   END;
-  PERFORM pg_temp.rec('mutant:M07_insert_left', o || jsonb_build_object('applied', applied, 'want', 'red'));
+  PERFORM pg_temp.rec('mutant:P_cloud_deal_files_select', o || jsonb_build_object('applied', applied, 'want', 'red'));
   IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
-    RAISE EXCEPTION 'MUTANT NOT RESTORED M07_insert_left';
+    RAISE EXCEPTION 'MUTANT NOT RESTORED P_cloud_deal_files_select';
+  END IF;
+  -- P_cloud_deal_files_insert
+  BEGIN
+    o := '{}';
+    applied := NULL;
+    EXECUTE $mu25$GRANT INSERT ON TABLE public.cloud_deal_files TO service_role$mu25$;
+    applied := has_table_privilege('service_role', 'public.cloud_deal_files'::regclass, 'INSERT');
+    IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
+    BEGIN
+      res := pg_temp.c02_statements_a_c();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c02_statements_a_c', res);
+    BEGIN
+      res := pg_temp.c01_privileges();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c01_privileges', res);
+    BEGIN
+      res := pg_temp.c14_statements_b();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c14_statements_b', res);
+    RAISE EXCEPTION 'undo-mutant';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-mutant' THEN
+      o := o || jsonb_build_object('error', CASE WHEN SQLERRM = 'MUTATION NOT APPLIED IN DB' THEN 'MUTATION NOT APPLIED IN DB' ELSE 'SQLSTATE ' || SQLSTATE END);
+    END IF;
+  END;
+  PERFORM pg_temp.rec('mutant:P_cloud_deal_files_insert', o || jsonb_build_object('applied', applied, 'want', 'red'));
+  IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
+    RAISE EXCEPTION 'MUTANT NOT RESTORED P_cloud_deal_files_insert';
+  END IF;
+  -- P_cloud_deal_files_update
+  BEGIN
+    o := '{}';
+    applied := NULL;
+    EXECUTE $mu26$GRANT UPDATE ON TABLE public.cloud_deal_files TO service_role$mu26$;
+    applied := has_table_privilege('service_role', 'public.cloud_deal_files'::regclass, 'UPDATE');
+    IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
+    BEGIN
+      res := pg_temp.c02_statements_a_c();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c02_statements_a_c', res);
+    BEGIN
+      res := pg_temp.c01_privileges();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c01_privileges', res);
+    BEGIN
+      res := pg_temp.c14_statements_b();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c14_statements_b', res);
+    RAISE EXCEPTION 'undo-mutant';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-mutant' THEN
+      o := o || jsonb_build_object('error', CASE WHEN SQLERRM = 'MUTATION NOT APPLIED IN DB' THEN 'MUTATION NOT APPLIED IN DB' ELSE 'SQLSTATE ' || SQLSTATE END);
+    END IF;
+  END;
+  PERFORM pg_temp.rec('mutant:P_cloud_deal_files_update', o || jsonb_build_object('applied', applied, 'want', 'red'));
+  IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
+    RAISE EXCEPTION 'MUTANT NOT RESTORED P_cloud_deal_files_update';
+  END IF;
+  -- P_cloud_deal_files_delete
+  BEGIN
+    o := '{}';
+    applied := NULL;
+    EXECUTE $mu27$GRANT DELETE ON TABLE public.cloud_deal_files TO service_role$mu27$;
+    applied := has_table_privilege('service_role', 'public.cloud_deal_files'::regclass, 'DELETE');
+    IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
+    BEGIN
+      res := pg_temp.c02_statements_a_c();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c02_statements_a_c', res);
+    BEGIN
+      res := pg_temp.c01_privileges();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c01_privileges', res);
+    BEGIN
+      res := pg_temp.c14_statements_b();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c14_statements_b', res);
+    RAISE EXCEPTION 'undo-mutant';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-mutant' THEN
+      o := o || jsonb_build_object('error', CASE WHEN SQLERRM = 'MUTATION NOT APPLIED IN DB' THEN 'MUTATION NOT APPLIED IN DB' ELSE 'SQLSTATE ' || SQLSTATE END);
+    END IF;
+  END;
+  PERFORM pg_temp.rec('mutant:P_cloud_deal_files_delete', o || jsonb_build_object('applied', applied, 'want', 'red'));
+  IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
+    RAISE EXCEPTION 'MUTANT NOT RESTORED P_cloud_deal_files_delete';
+  END IF;
+  -- P_cloud_deals_select
+  BEGIN
+    o := '{}';
+    applied := NULL;
+    EXECUTE $mu28$GRANT SELECT ON TABLE public.cloud_deals TO service_role$mu28$;
+    applied := has_table_privilege('service_role', 'public.cloud_deals'::regclass, 'SELECT');
+    IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
+    BEGIN
+      res := pg_temp.c02_statements_a_c();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c02_statements_a_c', res);
+    BEGIN
+      res := pg_temp.c01_privileges();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c01_privileges', res);
+    BEGIN
+      res := pg_temp.c14_statements_b();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c14_statements_b', res);
+    RAISE EXCEPTION 'undo-mutant';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-mutant' THEN
+      o := o || jsonb_build_object('error', CASE WHEN SQLERRM = 'MUTATION NOT APPLIED IN DB' THEN 'MUTATION NOT APPLIED IN DB' ELSE 'SQLSTATE ' || SQLSTATE END);
+    END IF;
+  END;
+  PERFORM pg_temp.rec('mutant:P_cloud_deals_select', o || jsonb_build_object('applied', applied, 'want', 'red'));
+  IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
+    RAISE EXCEPTION 'MUTANT NOT RESTORED P_cloud_deals_select';
+  END IF;
+  -- P_cloud_deals_insert
+  BEGIN
+    o := '{}';
+    applied := NULL;
+    EXECUTE $mu29$GRANT INSERT ON TABLE public.cloud_deals TO service_role$mu29$;
+    applied := has_table_privilege('service_role', 'public.cloud_deals'::regclass, 'INSERT');
+    IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
+    BEGIN
+      res := pg_temp.c02_statements_a_c();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c02_statements_a_c', res);
+    BEGIN
+      res := pg_temp.c01_privileges();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c01_privileges', res);
+    BEGIN
+      res := pg_temp.c14_statements_b();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c14_statements_b', res);
+    RAISE EXCEPTION 'undo-mutant';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-mutant' THEN
+      o := o || jsonb_build_object('error', CASE WHEN SQLERRM = 'MUTATION NOT APPLIED IN DB' THEN 'MUTATION NOT APPLIED IN DB' ELSE 'SQLSTATE ' || SQLSTATE END);
+    END IF;
+  END;
+  PERFORM pg_temp.rec('mutant:P_cloud_deals_insert', o || jsonb_build_object('applied', applied, 'want', 'red'));
+  IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
+    RAISE EXCEPTION 'MUTANT NOT RESTORED P_cloud_deals_insert';
+  END IF;
+  -- P_cloud_deals_update
+  BEGIN
+    o := '{}';
+    applied := NULL;
+    EXECUTE $mu30$GRANT UPDATE ON TABLE public.cloud_deals TO service_role$mu30$;
+    applied := has_table_privilege('service_role', 'public.cloud_deals'::regclass, 'UPDATE');
+    IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
+    BEGIN
+      res := pg_temp.c02_statements_a_c();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c02_statements_a_c', res);
+    BEGIN
+      res := pg_temp.c01_privileges();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c01_privileges', res);
+    BEGIN
+      res := pg_temp.c14_statements_b();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c14_statements_b', res);
+    RAISE EXCEPTION 'undo-mutant';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-mutant' THEN
+      o := o || jsonb_build_object('error', CASE WHEN SQLERRM = 'MUTATION NOT APPLIED IN DB' THEN 'MUTATION NOT APPLIED IN DB' ELSE 'SQLSTATE ' || SQLSTATE END);
+    END IF;
+  END;
+  PERFORM pg_temp.rec('mutant:P_cloud_deals_update', o || jsonb_build_object('applied', applied, 'want', 'red'));
+  IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
+    RAISE EXCEPTION 'MUTANT NOT RESTORED P_cloud_deals_update';
+  END IF;
+  -- P_cloud_deals_delete
+  BEGIN
+    o := '{}';
+    applied := NULL;
+    EXECUTE $mu31$GRANT DELETE ON TABLE public.cloud_deals TO service_role$mu31$;
+    applied := has_table_privilege('service_role', 'public.cloud_deals'::regclass, 'DELETE');
+    IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
+    BEGIN
+      res := pg_temp.c02_statements_a_c();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c02_statements_a_c', res);
+    BEGIN
+      res := pg_temp.c01_privileges();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c01_privileges', res);
+    BEGIN
+      res := pg_temp.c14_statements_b();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE; END IF;
+    END;
+    o := o || jsonb_build_object('c14_statements_b', res);
+    RAISE EXCEPTION 'undo-mutant';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-mutant' THEN
+      o := o || jsonb_build_object('error', CASE WHEN SQLERRM = 'MUTATION NOT APPLIED IN DB' THEN 'MUTATION NOT APPLIED IN DB' ELSE 'SQLSTATE ' || SQLSTATE END);
+    END IF;
+  END;
+  PERFORM pg_temp.rec('mutant:P_cloud_deals_delete', o || jsonb_build_object('applied', applied, 'want', 'red'));
+  IF pg_temp.fingerprint65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN
+    RAISE EXCEPTION 'MUTANT NOT RESTORED P_cloud_deals_delete';
   END IF;
   -- M08_sequence_left
   BEGIN
     o := '{}';
     applied := NULL;
-    EXECUTE $mu11$GRANT USAGE ON SEQUENCE public.mcp_call_log_id_seq TO service_role$mu11$;
+    EXECUTE $mu32$GRANT USAGE ON SEQUENCE public.mcp_call_log_id_seq TO service_role$mu32$;
     applied := has_sequence_privilege('service_role', 'public.mcp_call_log_id_seq'::regclass, 'USAGE');
     IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
     BEGIN
@@ -1850,7 +2667,7 @@ BEGIN
   BEGIN
     o := '{}';
     applied := NULL;
-    EXECUTE $mu12$ALTER FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) SECURITY INVOKER$mu12$;
+    EXECUTE $mu33$ALTER FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) SECURITY INVOKER$mu33$;
     applied := (SELECT NOT p.prosecdef FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure);
     IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
     BEGIN
@@ -1881,7 +2698,7 @@ BEGIN
   BEGIN
     o := '{}';
     applied := NULL;
-    EXECUTE $mu13$REVOKE SELECT ON TABLE public.cloud_deal_messages FROM authenticated$mu13$;
+    EXECUTE $mu34$REVOKE SELECT ON TABLE public.cloud_deal_messages FROM authenticated$mu34$;
     applied := NOT has_table_privilege('authenticated', 'public.cloud_deal_messages'::regclass, 'SELECT');
     IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
     BEGIN
@@ -1912,7 +2729,7 @@ BEGIN
   BEGIN
     o := '{}';
     applied := NULL;
-    EXECUTE $mu14$ALTER FUNCTION public.cloud_upsert_messages(uuid, uuid, uuid, jsonb) SECURITY INVOKER$mu14$;
+    EXECUTE $mu35$ALTER FUNCTION public.cloud_upsert_messages(uuid, uuid, uuid, jsonb) SECURITY INVOKER$mu35$;
     applied := (SELECT NOT p.prosecdef FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)'::regprocedure);
     IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
     BEGIN
@@ -1969,7 +2786,7 @@ BEGIN
   BEGIN
     o := '{}';
     applied := NULL;
-    EXECUTE $mu15$GRANT EXECUTE ON FUNCTION public.mcp_get_message(text, bytea, text, text, integer) TO service_role$mu15$;
+    EXECUTE $mu36$GRANT EXECUTE ON FUNCTION public.mcp_get_message(text, bytea, text, text, integer) TO service_role$mu36$;
     applied := has_function_privilege('service_role', 'public.mcp_get_message(text,bytea,text,text,integer)'::regprocedure, 'EXECUTE');
     IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
     BEGIN
@@ -1993,7 +2810,7 @@ BEGIN
   BEGIN
     o := '{}';
     applied := NULL;
-    EXECUTE $mu16$ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM service_role$mu16$;
+    EXECUTE $mu37$ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM service_role$mu37$;
     applied := pg_temp.default_acl65() IS DISTINCT FROM (SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'default_acl_before');
     IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
     BEGIN
@@ -2017,8 +2834,8 @@ BEGIN
   BEGIN
     o := '{}';
     applied := NULL;
-    EXECUTE $mu17$UPDATE pg_temp.t65_txt SET v = replace(v, $o17$ON TABLE public.cloud_deal_messages, public.cloud_deal_files, public.cloud_blobs TO service_role;$o17$, $n17$ON TABLE public.cloud_deal_messages, public.cloud_deal_files, public.cloud_blobs TO service_role WITH GRANT OPTION;$n17$) WHERE k = 'rollback'$mu17$;
-    applied := (SELECT position($p17$ON TABLE public.cloud_deal_messages, public.cloud_deal_files, public.cloud_blobs TO service_role WITH GRANT OPTION;$p17$ IN v) > 0 FROM pg_temp.t65_txt WHERE k = 'rollback');
+    EXECUTE $mu38$UPDATE pg_temp.t65_txt SET v = replace(v, $o38$ON TABLE public.cloud_deal_messages, public.cloud_deal_files, public.cloud_blobs TO service_role;$o38$, $n38$ON TABLE public.cloud_deal_messages, public.cloud_deal_files, public.cloud_blobs TO service_role WITH GRANT OPTION;$n38$) WHERE k = 'rollback'$mu38$;
+    applied := (SELECT position($p38$ON TABLE public.cloud_deal_messages, public.cloud_deal_files, public.cloud_blobs TO service_role WITH GRANT OPTION;$p38$ IN v) > 0 FROM pg_temp.t65_txt WHERE k = 'rollback');
     IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
     BEGIN
       res := pg_temp.c10_rollback();
@@ -2041,10 +2858,10 @@ BEGIN
   BEGIN
     o := '{}';
     applied := NULL;
-    EXECUTE $mu18$UPDATE pg_temp.t65_txt SET v = replace(v, $o18$GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON TABLE public.cloud_deals, public.cloud_deal_parties, public.cloud_deal_checklists, public.cloud_deal_checklist_items, public.cloud_autosave_settings, public.member_addons TO service_role;$o18$, $n18$GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON TABLE public.cloud_deals, public.cloud_deal_parties, public.cloud_deal_checklists, public.cloud_deal_checklist_items, public.cloud_autosave_settings, public.member_addons TO service_role;
-GRANT SELECT ON TABLE public.cloud_deals TO anon;$n18$) WHERE k = 'rollback'$mu18$;
-    applied := (SELECT position($p18$GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON TABLE public.cloud_deals, public.cloud_deal_parties, public.cloud_deal_checklists, public.cloud_deal_checklist_items, public.cloud_autosave_settings, public.member_addons TO service_role;
-GRANT SELECT ON TABLE public.cloud_deals TO anon;$p18$ IN v) > 0 FROM pg_temp.t65_txt WHERE k = 'rollback');
+    EXECUTE $mu39$UPDATE pg_temp.t65_txt SET v = replace(v, $o39$GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON TABLE public.cloud_deals, public.cloud_deal_parties, public.cloud_deal_checklists, public.cloud_deal_checklist_items, public.cloud_autosave_settings, public.member_addons TO service_role;$o39$, $n39$GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON TABLE public.cloud_deals, public.cloud_deal_parties, public.cloud_deal_checklists, public.cloud_deal_checklist_items, public.cloud_autosave_settings, public.member_addons TO service_role;
+GRANT SELECT ON TABLE public.cloud_deals TO anon;$n39$) WHERE k = 'rollback'$mu39$;
+    applied := (SELECT position($p39$GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON TABLE public.cloud_deals, public.cloud_deal_parties, public.cloud_deal_checklists, public.cloud_deal_checklist_items, public.cloud_autosave_settings, public.member_addons TO service_role;
+GRANT SELECT ON TABLE public.cloud_deals TO anon;$p39$ IN v) > 0 FROM pg_temp.t65_txt WHERE k = 'rollback');
     IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
     BEGIN
       res := pg_temp.c10_rollback();
@@ -2067,8 +2884,8 @@ GRANT SELECT ON TABLE public.cloud_deals TO anon;$p18$ IN v) > 0 FROM pg_temp.t6
   BEGIN
     o := '{}';
     applied := NULL;
-    EXECUTE $mu19$UPDATE pg_temp.t65_txt SET v = replace(v, $o19$GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON TABLE public.cloud_deals, public.cloud_deal_parties, public.cloud_deal_checklists, public.cloud_deal_checklist_items, public.cloud_autosave_settings, public.member_addons TO service_role;$o19$, $n19$GRANT SELECT, INSERT, UPDATE, DELETE, REFERENCES, TRIGGER, MAINTAIN ON TABLE public.cloud_deals, public.cloud_deal_parties, public.cloud_deal_checklists, public.cloud_deal_checklist_items, public.cloud_autosave_settings, public.member_addons TO service_role;$n19$) WHERE k = 'rollback'$mu19$;
-    applied := (SELECT position($p19$GRANT SELECT, INSERT, UPDATE, DELETE, REFERENCES, TRIGGER, MAINTAIN ON TABLE public.cloud_deals, public.cloud_deal_parties, public.cloud_deal_checklists, public.cloud_deal_checklist_items, public.cloud_autosave_settings, public.member_addons TO service_role;$p19$ IN v) > 0 FROM pg_temp.t65_txt WHERE k = 'rollback');
+    EXECUTE $mu40$UPDATE pg_temp.t65_txt SET v = replace(v, $o40$GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON TABLE public.cloud_deals, public.cloud_deal_parties, public.cloud_deal_checklists, public.cloud_deal_checklist_items, public.cloud_autosave_settings, public.member_addons TO service_role;$o40$, $n40$GRANT SELECT, INSERT, UPDATE, DELETE, REFERENCES, TRIGGER, MAINTAIN ON TABLE public.cloud_deals, public.cloud_deal_parties, public.cloud_deal_checklists, public.cloud_deal_checklist_items, public.cloud_autosave_settings, public.member_addons TO service_role;$n40$) WHERE k = 'rollback'$mu40$;
+    applied := (SELECT position($p40$GRANT SELECT, INSERT, UPDATE, DELETE, REFERENCES, TRIGGER, MAINTAIN ON TABLE public.cloud_deals, public.cloud_deal_parties, public.cloud_deal_checklists, public.cloud_deal_checklist_items, public.cloud_autosave_settings, public.member_addons TO service_role;$p40$ IN v) > 0 FROM pg_temp.t65_txt WHERE k = 'rollback');
     IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
     BEGIN
       res := pg_temp.c10_rollback();
@@ -2091,7 +2908,7 @@ GRANT SELECT ON TABLE public.cloud_deals TO anon;$p18$ IN v) > 0 FROM pg_temp.t6
   BEGIN
     o := '{}';
     applied := NULL;
-    EXECUTE $mu20$REVOKE SELECT ON TABLE public.cloud_deals FROM authenticated$mu20$;
+    EXECUTE $mu41$REVOKE SELECT ON TABLE public.cloud_deals FROM authenticated$mu41$;
     applied := NOT has_table_privilege('authenticated', 'public.cloud_deals'::regclass, 'SELECT');
     IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
     BEGIN
@@ -2115,8 +2932,8 @@ GRANT SELECT ON TABLE public.cloud_deals TO anon;$p18$ IN v) > 0 FROM pg_temp.t6
   BEGIN
     o := '{}';
     applied := NULL;
-    EXECUTE $mu21$UPDATE pg_temp.t65_txt SET v = replace(v, $o21$IF current_user IS DISTINCT FROM 'postgres' THEN$o21$, $n21$IF false THEN$n21$) WHERE k = 'precheck'$mu21$;
-    applied := (SELECT position($p21$IF false THEN$p21$ IN v) > 0 FROM pg_temp.t65_txt WHERE k = 'precheck');
+    EXECUTE $mu42$UPDATE pg_temp.t65_txt SET v = replace(v, $o42$IF current_user IS DISTINCT FROM 'postgres' THEN$o42$, $n42$IF false THEN$n42$) WHERE k = 'precheck'$mu42$;
+    applied := (SELECT position($p42$IF false THEN$p42$ IN v) > 0 FROM pg_temp.t65_txt WHERE k = 'precheck');
     IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
     BEGIN
       res := pg_temp.c18_precheck_role();
@@ -2139,19 +2956,19 @@ GRANT SELECT ON TABLE public.cloud_deals TO anon;$p18$ IN v) > 0 FROM pg_temp.t6
   BEGIN
     o := '{}';
     applied := NULL;
-    EXECUTE $mu22$UPDATE pg_temp.t65_txt SET v = replace(v, $o22$  IF v_bad <> '' THEN
-    RAISE EXCEPTION '4265 pre-check: %', v_bad;$o22$, $n22$  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c, aclexplode(c.relacl) a WHERE c.oid = 'public.cloud_blobs'::regclass
+    EXECUTE $mu43$UPDATE pg_temp.t65_txt SET v = replace(v, $o43$  IF v_bad <> '' THEN
+    RAISE EXCEPTION '4265 pre-check: %', v_bad;$o43$, $n43$  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c, aclexplode(c.relacl) a WHERE c.oid = 'public.cloud_blobs'::regclass
                   AND a.grantee = 'service_role'::regrole) THEN
     RAISE EXCEPTION 'h65 nothing left';
   END IF;
   IF v_bad <> '' THEN
-    RAISE EXCEPTION '4265 pre-check: %', v_bad;$n22$) WHERE k = 'migration'$mu22$;
-    applied := (SELECT position($p22$  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c, aclexplode(c.relacl) a WHERE c.oid = 'public.cloud_blobs'::regclass
+    RAISE EXCEPTION '4265 pre-check: %', v_bad;$n43$) WHERE k = 'migration'$mu43$;
+    applied := (SELECT position($p43$  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c, aclexplode(c.relacl) a WHERE c.oid = 'public.cloud_blobs'::regclass
                   AND a.grantee = 'service_role'::regrole) THEN
     RAISE EXCEPTION 'h65 nothing left';
   END IF;
   IF v_bad <> '' THEN
-    RAISE EXCEPTION '4265 pre-check: %', v_bad;$p22$ IN v) > 0 FROM pg_temp.t65_txt WHERE k = 'migration');
+    RAISE EXCEPTION '4265 pre-check: %', v_bad;$p43$ IN v) > 0 FROM pg_temp.t65_txt WHERE k = 'migration');
     IF applied IS NOT TRUE THEN RAISE EXCEPTION 'MUTATION NOT APPLIED IN DB'; END IF;
     BEGIN
       res := pg_temp.c03_rerun();

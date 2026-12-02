@@ -96,9 +96,28 @@
         "c02_statements_a_c": null
       }
     },
-    "M03_types_left": {
+    "M03_truncate_left": {
       "primary": {
-        "c01_privileges": "cloud_deal_messages"
+        "c01_privileges": "cloud_deal_messages",
+        "c02_statements_a_c": "PASS"
+      }
+    },
+    "M03_references_left": {
+      "primary": {
+        "c01_privileges": "cloud_deal_messages",
+        "c02_statements_a_c": "PASS"
+      }
+    },
+    "M03_trigger_left": {
+      "primary": {
+        "c01_privileges": "cloud_deal_messages",
+        "c02_statements_a_c": "PASS"
+      }
+    },
+    "M03_maintain_left": {
+      "primary": {
+        "c01_privileges": "cloud_deal_messages",
+        "c02_statements_a_c": "PASS"
       }
     },
     "M04_column_left": {
@@ -114,14 +133,144 @@
         "c13_other_roles": null
       }
     },
-    "M06_select_left": {
+    "P_mcp_tokens_select": {
       "primary": {
-        "c02_statements_a_c": null
+        "c14_statements_b": "mcp_tokens:SELECT=ok",
+        "c01_privileges": "mcp_tokens",
+        "c02_statements_a_c": "PASS"
       }
     },
-    "M07_insert_left": {
+    "P_mcp_tokens_insert": {
       "primary": {
-        "c14_statements_b": null
+        "c14_statements_b": "mcp_tokens:INSERT=ok",
+        "c01_privileges": "mcp_tokens",
+        "c02_statements_a_c": "PASS"
+      }
+    },
+    "P_mcp_tokens_update": {
+      "primary": {
+        "c14_statements_b": "mcp_tokens:UPDATE=ok",
+        "c01_privileges": "mcp_tokens",
+        "c02_statements_a_c": "PASS"
+      }
+    },
+    "P_mcp_tokens_delete": {
+      "primary": {
+        "c14_statements_b": "mcp_tokens:DELETE=ok",
+        "c01_privileges": "mcp_tokens",
+        "c02_statements_a_c": "PASS"
+      }
+    },
+    "P_mcp_connections_select": {
+      "primary": {
+        "c14_statements_b": "mcp_connections:SELECT=ok",
+        "c01_privileges": "mcp_connections",
+        "c02_statements_a_c": "PASS"
+      }
+    },
+    "P_mcp_connections_insert": {
+      "primary": {
+        "c14_statements_b": "mcp_connections:INSERT=ok",
+        "c01_privileges": "mcp_connections",
+        "c02_statements_a_c": "PASS"
+      }
+    },
+    "P_mcp_connections_update": {
+      "primary": {
+        "c14_statements_b": "mcp_connections:UPDATE=ok",
+        "c01_privileges": "mcp_connections",
+        "c02_statements_a_c": "PASS"
+      }
+    },
+    "P_mcp_connections_delete": {
+      "primary": {
+        "c14_statements_b": "mcp_connections:DELETE=ok",
+        "c01_privileges": "mcp_connections",
+        "c02_statements_a_c": "PASS"
+      }
+    },
+    "P_mcp_settings_select": {
+      "primary": {
+        "c14_statements_b": "mcp_settings:SELECT=ok",
+        "c01_privileges": "mcp_settings",
+        "c02_statements_a_c": "PASS"
+      }
+    },
+    "P_mcp_settings_insert": {
+      "primary": {
+        "c14_statements_b": "mcp_settings:INSERT=ok",
+        "c01_privileges": "mcp_settings",
+        "c02_statements_a_c": "PASS"
+      }
+    },
+    "P_mcp_settings_update": {
+      "primary": {
+        "c14_statements_b": "mcp_settings:UPDATE=ok",
+        "c01_privileges": "mcp_settings",
+        "c02_statements_a_c": "PASS"
+      }
+    },
+    "P_mcp_settings_delete": {
+      "primary": {
+        "c14_statements_b": "mcp_settings:DELETE=ok",
+        "c01_privileges": "mcp_settings",
+        "c02_statements_a_c": "PASS"
+      }
+    },
+    "P_cloud_deal_files_select": {
+      "primary": {
+        "c02_statements_a_c": "cloud_deal_files:SELECT=ok",
+        "c01_privileges": "cloud_deal_files",
+        "c14_statements_b": "PASS"
+      }
+    },
+    "P_cloud_deal_files_insert": {
+      "primary": {
+        "c02_statements_a_c": "cloud_deal_files:INSERT=ok",
+        "c01_privileges": "cloud_deal_files",
+        "c14_statements_b": "PASS"
+      }
+    },
+    "P_cloud_deal_files_update": {
+      "primary": {
+        "c02_statements_a_c": "cloud_deal_files:UPDATE=ok",
+        "c01_privileges": "cloud_deal_files",
+        "c14_statements_b": "PASS"
+      }
+    },
+    "P_cloud_deal_files_delete": {
+      "primary": {
+        "c02_statements_a_c": "cloud_deal_files:DELETE=ok",
+        "c01_privileges": "cloud_deal_files",
+        "c14_statements_b": "PASS"
+      }
+    },
+    "P_cloud_deals_select": {
+      "primary": {
+        "c02_statements_a_c": "cloud_deals:SELECT=ok",
+        "c01_privileges": "cloud_deals",
+        "c14_statements_b": "PASS"
+      }
+    },
+    "P_cloud_deals_insert": {
+      "primary": {
+        "c02_statements_a_c": "cloud_deals:INSERT=ok",
+        "c01_privileges": "cloud_deals",
+        "c14_statements_b": "PASS"
+      }
+    },
+    "P_cloud_deals_update": {
+      "primary": {
+        "c02_statements_a_c": "cloud_deals:UPDATE=ok",
+        "c01_privileges": "cloud_deals",
+        "c14_statements_b": "PASS"
+      }
+    },
+    "P_cloud_deals_delete": {
+      "primary": {
+        "c02_statements_a_c": "cloud_deals:DELETE=ok",
+        "c01_privileges": "cloud_deals",
+        "c14_statements_b": "PASS"
       }
     },
     "M08_sequence_left": {
@@ -200,8 +349,8 @@
   "files": {
     "apply-20261123160000.sql": "2e52f6a9c83fda2dc3625112b85239c5",
     "rollback-20261123160000.sql": "1392b54ffb29d55e9450bb6942a778a2",
-    "harness-4265.sql": "40777a9b6860ec8ab3fe75776f3d2efd",
-    "harness-4265-structure.sql": "e541827d2c5adafae59b082d68a201ea",
-    "harness-4265-fixtures.sql": "1fe0706af1671fb6b2faefb99a0bce6e"
+    "harness-4265.sql": "e5ec0a136ce2f53b2fe5018a7f02706a",
+    "harness-4265-structure.sql": "c985f4eb2fbfb92ef600b269e71c6669",
+    "harness-4265-fixtures.sql": "17ffa363bed1ec84a0a969333c28e211"
   }
 }
