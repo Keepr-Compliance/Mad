@@ -301,5 +301,6 @@ What each `.sql` file in this folder is when it is sent. `harness.py check` (thr
 | File | Class | Sent as |
 |---|---|---|
 | `apply-20261123110000.sql` | commits | E1's text unchanged, then its ledger row (written by `harness.py write`) |
+| `apply-20261123120000.sql` | commits | E3's text unchanged, then its ledger row (written by `harness.py write`) |
 | `rollback-20261123110000.sql` | commits | on its own to roll E1 back; inside every harness stage as a part, where the final RAISE rolls it back |
 | `rollback-20261123120000.sql` | commits | on its own to roll E3 back; inside every harness stage as a part, where the final RAISE rolls it back |

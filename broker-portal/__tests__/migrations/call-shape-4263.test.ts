@@ -216,7 +216,8 @@ const FOLDERS: Record<string, Record<string, string>> = {
     'apply-20261123160000.sql': 'commits', 'rollback-20261123160000.sql': 'commits', 'dryrun-foreign-rows.sql': 'fragment',
   },
   'backlog-4263-sync2-erase': {
-    'apply-20261123110000.sql': 'commits', 'rollback-20261123110000.sql': 'commits', 'rollback-20261123120000.sql': 'commits',
+    'apply-20261123110000.sql': 'commits', 'apply-20261123120000.sql': 'commits', 'rollback-20261123110000.sql': 'commits',
+    'rollback-20261123120000.sql': 'commits',
   },
 };
 /** the file whose check passes the same classes to call_shape.gen_check */
@@ -349,6 +350,23 @@ describe('BACKLOG-4263 call shape', () => {
     expect(Object.keys(table).sort()).toEqual(composed);
     expect([...SITES['backlog-4263-sync2-n/two-session'].compose_outputs].sort()).toEqual(composed.filter((f) => f.endsWith('.sql')));
     expect(composed.length).toBe(11);
+  });
+
+  it('the result-detail rule: R3/R4 are on for all seven harness folders, R1/R2 for backlog-4265', () => {
+    const rd = read('backlog-4263-sync2-t/result_detail.py');
+    const shared = /^SHARED = \(([^)]*)\)/m.exec(rd);
+    expect(shared).not.toBeNull();
+    const names = [...(shared as RegExpExecArray)[1].matchAll(/'([\w-]+)'/g)].map((m) => m[1]).sort();
+    expect(names).toEqual(['backlog-4263-sync2-erase', 'backlog-4263-sync2-n', 'backlog-4263-sync2-s1', 'backlog-4263-sync2-s2',
+      'backlog-4263-sync2-t', 'backlog-4265', 'backlog-4266']);
+    expect(rd).toContain("    'backlog-4265': True,");
+    expect(rd).toContain('    if name in SHARED:\n        out += folder_shared(here)');
+  });
+
+  it('apply-20261123120000.sql is the migration text unchanged, then its ledger row', () => {
+    const w = read('backlog-4263-sync2-erase/apply-20261123120000.sql');
+    const m = readFileSync(join(T, '../migrations/20261123120000_backlog_4263_cloud_blob_erase_schedule.sql'), 'utf8').replace(/\r\n?/g, '\n');
+    expect(w.endsWith(`\n${m}\nINSERT INTO supabase_migrations.schema_migrations (version, name, statements)\nVALUES ('20261123120000', 'backlog_4263_cloud_blob_erase_schedule', ARRAY[]::text[]);\n`)).toBe(true);
   });
 
   it('the shared cases (call_shape_cases.json) get the same verdict here as in call_shape.py selftest', () => {

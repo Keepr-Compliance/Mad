@@ -26,11 +26,11 @@ BEGIN
      OR NOT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.cloud_blob_erase_leases'::regclass) THEN bad := bad || 'RLS off; '; END IF;
   -- the role check inside: authenticated is refused by the grant, a caller with no service_role claim by the body
   t := pg_temp.call('authenticated', 'SELECT public.cloud_blob_erase_claim(true)::text');
-  IF t NOT LIKE 'ERR 42501%' THEN bad := bad || 'authenticated claim: ' || t || '; '; END IF;
+  IF t NOT LIKE 'ERR 42501%' THEN bad := bad || 'authenticated claim not refused (an error: ' || (t LIKE 'ERR %')::text || '); '; END IF;
   t := pg_temp.call('', 'SELECT public.cloud_blob_erase_claim(true)::text');
-  IF t NOT LIKE 'ERR 42501%service_role only%' THEN bad := bad || 'no-claim claim: ' || t || '; '; END IF;
+  IF t NOT LIKE 'ERR 42501%service_role only%' THEN bad := bad || 'no-claim claim not refused (an error: ' || (t LIKE 'ERR %')::text || '); '; END IF;
   t := pg_temp.call('', 'SELECT public.cloud_blob_erase_scrub(gen_random_uuid(), gen_random_uuid(), true, 10)::text');
-  IF t NOT LIKE 'ERR 42501%service_role only%' THEN bad := bad || 'no-claim scrub: ' || t || '; '; END IF;
+  IF t NOT LIKE 'ERR 42501%service_role only%' THEN bad := bad || 'no-claim scrub not refused (an error: ' || (t LIKE 'ERR %')::text || '); '; END IF;
   RETURN CASE WHEN bad = '' THEN 'PASS' ELSE 'FAIL ' || bad END;
 END $p$;
 
@@ -86,7 +86,7 @@ BEGIN
   b := pg_temp.mk_blob(u, 'c6a', now() - interval '3 days', now() - interval '3 days', now() - interval '1 hour');
   PERFORM pg_temp.mk_obj(pg_temp.path(b), now() - interval '3 days');
   c := pg_temp.claim(false);
-  IF NOT (b = ANY (pg_temp.ids(c))) THEN RETURN 'FAIL fenced blob not listed: ' || left(c::text, 300); END IF;
+  IF NOT (b = ANY (pg_temp.ids(c))) THEN RETURN 'FAIL fenced blob not listed: ' || jsonb_build_object('type', jsonb_typeof(c), 'blobs', jsonb_array_length(c -> 'blobs'), 'rowless', jsonb_array_length(c -> 'rowless'), 'scrub_owners', jsonb_array_length(c -> 'scrub_owners'), 'own_listed', b = ANY (pg_temp.ids(c)))::text; END IF;
   -- the run "crashes" here: no remove, no finish. Its lease lapses.
   IF NOT EXISTS (SELECT 1 FROM public.cloud_blob_erase_leases WHERE blob_id = b) THEN RETURN 'FAIL no lease row'; END IF;
   c := pg_temp.claim(false);
@@ -103,7 +103,7 @@ BEGIN
   f := pg_temp.finish((dry ->> 'run_id')::uuid, ARRAY[b]);
   IF NOT EXISTS (SELECT 1 FROM public.cloud_blobs WHERE id = b) THEN RETURN 'FAIL a dry run finish deleted a row'; END IF;
   f := pg_temp.finish((c ->> 'run_id')::uuid, ARRAY[b]);
-  IF EXISTS (SELECT 1 FROM public.cloud_blobs WHERE id = b) THEN RETURN 'FAIL row kept after its object is gone: ' || f::text; END IF;
+  IF EXISTS (SELECT 1 FROM public.cloud_blobs WHERE id = b) THEN RETURN 'FAIL row kept after its object is gone: ' || jsonb_build_object('blob_rows_deleted', f -> 'blob_rows_deleted', 'blob_rows_kept', f -> 'blob_rows_kept')::text; END IF;
   IF EXISTS (SELECT 1 FROM public.cloud_blob_erase_leases WHERE blob_id = b) THEN RETURN 'FAIL lease row kept'; END IF;
   RETURN 'PASS';
 END $p$;
@@ -232,9 +232,9 @@ BEGIN
   c := pg_temp.claim(false); run := (c ->> 'run_id')::uuid;
   IF NOT pg_temp.has_text(c, 'scrub_owners', u::text) THEN bad := bad || 'owner not in scrub_owners; '; END IF;
   r := pg_temp.scrub(run, u, false, 5);
-  IF (r ->> 'scrubbed')::int <> 5 OR (r ->> 'files')::int <> 2 OR (r ->> 'more')::boolean IS NOT TRUE THEN bad := bad || 'batch 1 ' || r::text || '; '; END IF;
+  IF (r ->> 'scrubbed')::int <> 5 OR (r ->> 'files')::int <> 2 OR (r ->> 'more')::boolean IS NOT TRUE THEN bad := bad || 'batch 1 ' || jsonb_build_object('state', r -> 'state', 'scrubbed', r -> 'scrubbed', 'files', r -> 'files', 'messages', r -> 'messages', 'would_scrub', r -> 'would_scrub', 'more', r -> 'more')::text || '; '; END IF;
   r := pg_temp.scrub(run, u, false, 5);
-  IF (r ->> 'scrubbed')::int <> 2 OR (r ->> 'more')::boolean IS NOT FALSE THEN bad := bad || 'batch 2 ' || r::text || '; '; END IF;
+  IF (r ->> 'scrubbed')::int <> 2 OR (r ->> 'more')::boolean IS NOT FALSE THEN bad := bad || 'batch 2 ' || jsonb_build_object('state', r -> 'state', 'scrubbed', r -> 'scrubbed', 'files', r -> 'files', 'messages', r -> 'messages', 'would_scrub', r -> 'would_scrub', 'more', r -> 'more')::text || '; '; END IF;
   IF EXISTS (SELECT 1 FROM public.cloud_deal_messages WHERE cloud_deal_id = dob AND (removed_at IS NULL OR subject IS NOT NULL OR body_text IS NOT NULL OR participants IS NOT NULL)) THEN
     bad := bad || 'old computer message not scrubbed; ';
   END IF;
@@ -263,7 +263,7 @@ BEGIN
     PERFORM pg_temp.mk_blob(u, 'cap' || i, now() - interval '3 days', now() - interval '3 days', now() - interval '1 hour');
   END LOOP;
   c := pg_temp.svc('SELECT public.cloud_blob_erase_claim(false, 1, 20000)::text');
-  IF jsonb_array_length(c -> 'blobs') <> 1 THEN RETURN 'FAIL setup: want 1 blob listed, got ' || left(c::text, 200); END IF;
+  IF jsonb_array_length(c -> 'blobs') <> 1 THEN RETURN 'FAIL setup: want 1 blob listed, got ' || jsonb_build_object('type', jsonb_typeof(c), 'blobs', jsonb_array_length(c -> 'blobs'), 'rowless', jsonb_array_length(c -> 'rowless'), 'scrub_owners', jsonb_array_length(c -> 'scrub_owners'))::text; END IF;
   IF (c -> 'counts' ->> 'listing_capped')::int < 1 THEN RETURN 'FAIL listing_capped not set: ' || (c -> 'counts')::text; END IF;
   IF (SELECT (counts ->> 'listing_capped')::int FROM public.cloud_blob_erase_runs WHERE id = (c ->> 'run_id')::uuid) < 1 THEN
     RETURN 'FAIL run row lacks listing_capped';
@@ -291,7 +291,7 @@ BEGIN
   PERFORM pg_temp.svc(format('SELECT public.cloud_blob_erase_note(%L::uuid, %L::jsonb, %L)::text', run2, '{}', 'partial'));
   IF (SELECT outcome FROM public.cloud_blob_erase_runs WHERE id = run2) <> 'failed' THEN RETURN 'FAIL note changed a failed run'; END IF;
   t := pg_temp.call('', format('SELECT public.cloud_blob_erase_note(%L::uuid, %L::jsonb, %L)::text', run, '{}', 'ok'));
-  IF t NOT LIKE 'ERR 42501%service_role only%' THEN RETURN 'FAIL no-claim note: ' || t; END IF;
+  IF t NOT LIKE 'ERR 42501%service_role only%' THEN RETURN 'FAIL no-claim note not refused (an error: ' || (t LIKE 'ERR %')::text || ')'; END IF;
   RETURN 'PASS';
 END $p$;
 
@@ -307,15 +307,15 @@ BEGIN
   c := pg_temp.claim(false); run := (c ->> 'run_id')::uuid;
   IF pg_temp.has_text(c, 'scrub_owners', u::text) THEN bad := bad || 'owner listed with the switch off; '; END IF;
   r := pg_temp.scrub(run, u, false, 1000);
-  IF r ->> 'state' <> 'not_applicable' THEN bad := bad || 'switch off: ' || r::text || '; '; END IF;
+  IF r ->> 'state' <> 'not_applicable' THEN bad := bad || 'switch off: ' || jsonb_build_object('state', r -> 'state', 'scrubbed', r -> 'scrubbed', 'files', r -> 'files', 'messages', r -> 'messages', 'would_scrub', r -> 'would_scrub', 'more', r -> 'more')::text || '; '; END IF;
   PERFORM pg_temp.switch(true);
   r := pg_temp.scrub(run, v, false, 1000);
-  IF r ->> 'state' <> 'not_applicable' THEN bad := bad || 'no active computer: ' || r::text || '; '; END IF;
+  IF r ->> 'state' <> 'not_applicable' THEN bad := bad || 'no active computer: ' || jsonb_build_object('state', r -> 'state', 'scrubbed', r -> 'scrubbed', 'files', r -> 'files', 'messages', r -> 'messages', 'would_scrub', r -> 'would_scrub', 'more', r -> 'more')::text || '; '; END IF;
   IF (SELECT count(*) FROM public.cloud_deal_messages WHERE id IN (m, m2) AND removed_at IS NULL) <> 2 THEN
     bad := bad || 'rows scrubbed; ';
   END IF;
   r := pg_temp.scrub(run, pg_temp.fx(1999), false, 1000);
-  IF r ->> 'state' <> 'none' THEN bad := bad || 'unknown owner: ' || r::text || '; '; END IF;
+  IF r ->> 'state' <> 'none' THEN bad := bad || 'unknown owner: ' || jsonb_build_object('state', r -> 'state', 'scrubbed', r -> 'scrubbed', 'files', r -> 'files', 'messages', r -> 'messages', 'would_scrub', r -> 'would_scrub', 'more', r -> 'more')::text || '; '; END IF;
   RETURN CASE WHEN bad = '' THEN 'PASS' ELSE 'FAIL ' || bad END;
 END $p$;
 
@@ -334,7 +334,7 @@ BEGIN
   j := pg_temp.claim(true) -> 'scrub_owners';
   SELECT o.n INTO pa FROM jsonb_array_elements_text(j) WITH ORDINALITY o(v, n) WHERE o.v = a::text;
   SELECT o.n INTO pb FROM jsonb_array_elements_text(j) WITH ORDINALITY o(v, n) WHERE o.v = b::text;
-  IF pa IS NULL OR pb IS NULL THEN RETURN 'FAIL owner missing: ' || left(j::text, 300); END IF;
+  IF pa IS NULL OR pb IS NULL THEN RETURN 'FAIL owner missing: ' || jsonb_build_object('scrub_owners', jsonb_array_length(j), 'a_listed', pa IS NOT NULL, 'b_listed', pb IS NOT NULL)::text; END IF;
   IF pb > pa THEN RETURN 'FAIL older move listed later'; END IF;
   IF pg_temp.has_text(jsonb_build_object('x', j), 'x', c::text) THEN RETURN 'FAIL owner with only active rows listed'; END IF;
   RETURN 'PASS';
@@ -357,12 +357,12 @@ BEGIN
   run := (pg_temp.claim(false) ->> 'run_id')::uuid;
   r := pg_temp.scrub(run, u, false, 1);
   SELECT count(*) INTO n FROM public.cloud_deal_messages WHERE id IN (m2a, m2b) AND removed_at IS NOT NULL;
-  IF n = 0 THEN RETURN 'FAIL E1: a limit-1 batch scrubbed no message of the inactive computer: ' || r::text; END IF;
-  IF n > 1 THEN RETURN 'FAIL limit 1 scrubbed ' || n || ' messages: ' || r::text; END IF;
+  IF n = 0 THEN RETURN 'FAIL E1: a limit-1 batch scrubbed no message of the inactive computer: ' || jsonb_build_object('state', r -> 'state', 'scrubbed', r -> 'scrubbed', 'files', r -> 'files', 'messages', r -> 'messages', 'would_scrub', r -> 'would_scrub', 'more', r -> 'more')::text; END IF;
+  IF n > 1 THEN RETURN 'FAIL limit 1 scrubbed ' || n || ' messages: ' || jsonb_build_object('state', r -> 'state', 'scrubbed', r -> 'scrubbed', 'files', r -> 'files', 'messages', r -> 'messages', 'would_scrub', r -> 'would_scrub', 'more', r -> 'more')::text; END IF;
   IF NOT EXISTS (SELECT 1 FROM public.cloud_deal_messages WHERE id = m2a AND removed_at IS NOT NULL) THEN
-    RETURN 'FAIL the batch scrubbed the higher id, not the lower one (ORDER BY id): ' || r::text;
+    RETURN 'FAIL the batch scrubbed the higher id, not the lower one (ORDER BY id): ' || jsonb_build_object('state', r -> 'state', 'scrubbed', r -> 'scrubbed', 'files', r -> 'files', 'messages', r -> 'messages', 'would_scrub', r -> 'would_scrub', 'more', r -> 'more')::text;
   END IF;
-  IF (r ->> 'scrubbed')::int IS DISTINCT FROM 1 OR (r ->> 'more')::boolean IS NOT TRUE THEN RETURN 'FAIL limit-1 answer: ' || r::text; END IF;
+  IF (r ->> 'scrubbed')::int IS DISTINCT FROM 1 OR (r ->> 'more')::boolean IS NOT TRUE THEN RETURN 'FAIL limit-1 answer: ' || jsonb_build_object('state', r -> 'state', 'scrubbed', r -> 'scrubbed', 'files', r -> 'files', 'messages', r -> 'messages', 'would_scrub', r -> 'would_scrub', 'more', r -> 'more')::text; END IF;
   IF NOT EXISTS (SELECT 1 FROM public.cloud_deal_messages WHERE id = m1 AND removed_at IS NULL) THEN RETURN 'FAIL active computer row scrubbed by batch 1'; END IF;
   -- the move back (what cloud_claim_install(p_replace = true) writes) and the re-send of m2a (the upsert clears removed_at)
   UPDATE public.cloud_autosave_settings SET active_install_id = i2, active_since = now() WHERE user_id = u;
@@ -403,11 +403,11 @@ BEGIN
   runs_before := ARRAY(SELECT x.id FROM public.cloud_blob_erase_runs x);
   c := pg_temp.claim(true);
   IF (c -> 'counts' ->> 'messages_hard_deleted')::int < 1 OR (c -> 'counts' ->> 'blobs_listed')::int < 1 THEN
-    RETURN 'FAIL setup: the dry claim saw nothing to do: ' || left(c::text, 300);
+    RETURN 'FAIL setup: the dry claim saw nothing to do: ' || jsonb_build_object('type', jsonb_typeof(c), 'blobs', jsonb_array_length(c -> 'blobs'), 'rowless', jsonb_array_length(c -> 'rowless'), 'scrub_owners', jsonb_array_length(c -> 'scrub_owners'))::text;
   END IF;
   IF jsonb_array_length(c -> 'blobs') <> 0 OR jsonb_array_length(c -> 'rowless') <> 0 THEN RETURN 'FAIL a dry claim returned paths'; END IF;
   r := pg_temp.scrub((c ->> 'run_id')::uuid, u, true, 1000);
-  IF (r ->> 'would_scrub')::int < 2 THEN RETURN 'FAIL setup: the dry scrub saw nothing: ' || r::text; END IF;
+  IF (r ->> 'would_scrub')::int < 2 THEN RETURN 'FAIL setup: the dry scrub saw nothing: ' || jsonb_build_object('state', r -> 'state', 'scrubbed', r -> 'scrubbed', 'files', r -> 'files', 'messages', r -> 'messages', 'would_scrub', r -> 'would_scrub', 'more', r -> 'more')::text; END IF;
   after := (SELECT md5(string_agg(x, '|' ORDER BY x)) FROM (
       SELECT 'm' || id || coalesce(removed_at::text, '-') || coalesce(subject, '-') || version FROM public.cloud_deal_messages WHERE owner_user_id = u
       UNION ALL SELECT 'f' || id || coalesce(removed_at::text, '-') || coalesce(filename, '-') || coalesce(blob_id::text, '-') || version FROM public.cloud_deal_files WHERE owner_user_id = u

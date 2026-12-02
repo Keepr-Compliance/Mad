@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""BACKLOG-4265 result-detail rule, run by call_shape.gen_check for every folder whose ENABLED entry is True.
+"""BACKLOG-4265 / BACKLOG-4263 result-detail rule, run by call_shape.gen_check for every harness folder.
 
 Lane rule: results carry types, keys, counts and SQLSTATEs only.
 
@@ -12,12 +12,27 @@ Checked in the SQL text of a harness folder (comments and single-quoted literals
       (b) <call>(...)::text where <call> is not in SAFE_CALLS, or (...)::text after a bare parenthesis;
       (c) a jsonb, json or record variable passed whole to one of WRAPPERS;
       (d) SQLERRM other than in such a comparison.
-What it cannot see: a text variable that holds text of another row; a field taken out with ->> or #>>; a value that
-reaches the output another way (a temp-table INSERT read back later, a RAISE or NOTICE text); SQL assembled at run
-time; and the composed texts a folder lists in COMPOSED (each is checked in its own folder).
+  R1 and R2 are on where ENABLED says so (backlog-4265 only). In the other folders an error handler records
+  'ERROR ' || SQLSTATE || left(SQLERRM, n): the message names a constraint or a refusal; the row values of a
+  violation are in its DETAIL, which R3 keeps out of every result.
+  R3  (every folder in SHARED) no GET STACKED DIAGNOSTICS read of PG_EXCEPTION_DETAIL, PG_EXCEPTION_CONTEXT,
+      PG_EXCEPTION_HINT or MESSAGE_TEXT, anywhere.
+  R4  (every folder in SHARED) a database-wide answer -- a call of a function in the folder's DBWIDE list, directly or
+      through a query literal run by an EXECUTOR or EXECUTE, and every variable assigned from it (in text order) --
+      reaches nothing but: a length or count (SAFE_FUNCS, the folder's SAFE_EXTRA), a comparison or membership test,
+      a cast to a number or boolean, a field in SAFE_KEYS or under 'counts', a set-returning call inside a counting or
+      EXISTS subquery, an argument of a query run by an executor whose own answer is then judged, or a PERFORM that
+      discards it. Anything else is red, whatever the route: pg_temp.rec / pass, ||, ::text, ::jsonb::text, CAST,
+      format, to_jsonb, left, RAISE, RETURN, a text variable that carries it on, ->> or #>> of another field.
+What R4 cannot see: a value carried around a loop's back edge (taint is followed in text order); a value written to a
+table and read back later; SQL assembled at run time from text it cannot read; a database-wide function missing from
+DBWIDE; and a SAFE_EXTRA helper's own body (each is listed with where it was read). What R1/R2 cannot see: a text
+variable that holds text of another row; a field taken out with ->> or #>>; a value that reaches the output another
+way; SQL assembled at run time; and the composed texts a folder lists in COMPOSED (each is checked in its own folder).
 
-`python3 result_detail.py dry <folder>...`   report findings for folders, whether enabled or not (exit 0)
-`python3 result_detail.py selftest [--control-green-ok]`   the rule against its own cases
+`python3 result_detail.py all`   every folder, as gen.py check runs it (exit 1 on any finding)
+`python3 result_detail.py dry <folder>...`   R1/R2 findings for folders, whether enabled or not (exit 0)
+`python3 result_detail.py selftest [--control-green-ok]`   the rules against their own cases
 """
 import os
 import re
@@ -239,11 +254,303 @@ def folder_findings(here):
 
 
 def check(here):
-    """problems for call_shape.gen_check: the folder's findings when its ENABLED entry is True, else none"""
+    """problems for call_shape.gen_check: R1/R2 where ENABLED is True, and R3/R4 for every folder in SHARED"""
     name = os.path.basename(os.path.normpath(here))
-    if not ENABLED.get(name, False):
-        return []
-    return ['RESULT DETAIL %s:%d %s: %s' % f for f in folder_findings(here)]
+    out = folder_findings(here) if ENABLED.get(name, False) else []
+    if name in SHARED:
+        out += folder_shared(here)
+    return ['RESULT DETAIL %s:%d %s: %s' % f for f in sorted(set(out))]
+
+
+def folder_shared(here):
+    name = os.path.basename(os.path.normpath(here))
+    removed = [open(os.path.join(TESTS, p), encoding='utf-8').read() for p in COMPOSED.get(name, [])]
+    out = []
+    for p in folder_files(here):
+        text = open(p, encoding='utf-8').read()
+        for r in removed:
+            text = text.replace(r, '\n' * r.count('\n'))
+        out += [(os.path.relpath(p, here), *f) for f in shared_findings(text, name)]
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------- shared rules (all folders)
+# R3 and R4 are on for every folder in SHARED. R1 and R2 above stay on only where ENABLED says so: in the other folders
+# an error handler records 'ERROR ' || SQLSTATE || left(SQLERRM, n), and a constraint violation carries the row values
+# in its DETAIL, which no folder reads (R3 keeps it that way).
+SHARED = ('backlog-4265', 'backlog-4263-sync2-s1', 'backlog-4263-sync2-s2', 'backlog-4263-sync2-t', 'backlog-4263-sync2-n',
+          'backlog-4263-sync2-erase', 'backlog-4266')
+# Product functions whose answer covers more than the caller's own rows, per folder (read from what each folder's
+# texts call), and the folder's own pg_temp wrappers that return such an answer.
+#   erase: the claim lists every fenced blob, rowless object and scrub owner; scrub, finish and note answer for a run;
+#          the secret is the webhook secret; invoke posts.  s1: the move-notice claim lists every due notice.
+#   4266: the connect-notice claim lists every due notice.  4265: it calls the erase claim and scrub.
+#   t and n: none. t's database-wide job _mcp_prune_message_reads answers an integer count, and every other call of t, n
+#   and s2 answers for the fixture caller only. The erase invoke answers a pg_net request number.
+DBWIDE = {
+    'backlog-4263-sync2-erase': ['cloud_blob_erase_claim', 'cloud_blob_erase_scrub', 'cloud_blob_erase_finish',
+                                 'cloud_blob_erase_note', 'cloud_blob_erase_secret',
+                                 'pg_temp.claim', 'pg_temp.scrub', 'pg_temp.finish'],
+    'backlog-4263-sync2-s1': ['cloud_computer_move_notice_claim'],
+    'backlog-4266': ['ai_app_notice_claim'],
+    'backlog-4265': ['cloud_blob_erase_claim', 'cloud_blob_erase_scrub'],
+    'backlog-4263-sync2-t': [],
+    'backlog-4263-sync2-s2': [],
+    'backlog-4263-sync2-n': [],
+}
+# fields of those answers that hold a count, a boolean or a fixed state word, never a row value (read from the
+# functions' RETURN statements: erase claim counts/dry_run, scrub, finish, note)
+SAFE_KEYS = {'state', 'more', 'scrubbed', 'would_scrub', 'files', 'messages', 'blob_rows_deleted', 'blob_rows_kept',
+             'noted', 'keys_added', 'dry_run', 'counts', 'listing_capped'}
+# consumers whose result cannot carry another row's value
+SAFE_FUNCS = {'jsonb_array_length', 'json_array_length', 'jsonb_typeof', 'json_typeof', 'count', 'cardinality',
+              'array_length', 'length', 'char_length', 'octet_length', 'md5', 'bool_or', 'bool_and', 'exists'}
+# a folder's own helpers that return only a boolean, a key list, a SQLSTATE or a number (read from their definitions)
+SAFE_EXTRA = {'backlog-4263-sync2-erase': {'has_text'}, 'backlog-4265': {'keys65', 'state65', 'short65'}}
+# calls that run a query text: a database-wide name inside a literal counts only as an argument of one of these
+EXECUTORS = {'call_as', 'svc', 'call', 'j'}
+SRF = {'jsonb_array_elements', 'jsonb_array_elements_text', 'json_array_elements', 'json_array_elements_text',
+       'jsonb_each', 'jsonb_each_text', 'jsonb_object_keys', 'unnest'}
+CMP = re.compile(r'\s*(=|<>|!=|<=|>=|<|>|\?\||\?&|\?|@>|<@|~|!~|IS\b|IN\b|NOT\s+IN\b|(NOT\s+)?I?LIKE\b|BETWEEN\b)', re.I)
+CMP_BEFORE = re.compile(r'((?<![:<>!])=|<>|!=|<=|>=|(?<![-#])<|(?<![-#=])>|@>|<@|\bIN|\bLIKE|\bILIKE)\s*[(\s]*$', re.I)
+NUMCAST = re.compile(r'\s*(\)\s*)*::\s*(int|integer|bigint|smallint|numeric|boolean|bool|real|float8|double\s+precision)\b', re.I)
+
+
+def _dollar_blank(t):
+    """t with every dollar-quoted segment's inside blanked (the tags kept), so a body is read one level at a time"""
+    out, i = list(t), 0
+    for m in re.finditer(r'\$([A-Za-z_][A-Za-z_0-9]*)?\$', t):
+        pass
+    i = 0
+    while True:
+        m = re.compile(r'\$([A-Za-z_][A-Za-z_0-9]*)?\$').search(t, i)
+        if not m:
+            break
+        e = t.find(m.group(0), m.end())
+        if e < 0:
+            break
+        for k in range(m.end(), e):
+            if out[k] != '\n':
+                out[k] = ' '
+        i = e + len(m.group(0))
+    return ''.join(out)
+
+
+def _statements(t):
+    """(start, end) of each statement of one body level: split on ';' at parenthesis depth 0"""
+    out, depth, s = [], 0, 0
+    for k, c in enumerate(t):
+        if c == '(':
+            depth += 1
+        elif c == ')':
+            depth -= 1
+        elif c == ';' and depth <= 0:
+            out.append((s, k))
+            s, depth = k + 1, 0
+    out.append((s, len(t)))
+    return out
+
+
+def _enclosing_call(t, s):
+    """(name, '(' index, ')' index) of the innermost call or parenthesis enclosing position s, or None"""
+    depth = 0
+    for i in range(s - 1, -1, -1):
+        if t[i] == ')':
+            depth += 1
+        elif t[i] == '(':
+            if depth == 0:
+                m = re.search(r'([A-Za-z_][A-Za-z_0-9.]*)\s*$', t[:i])
+                return (m.group(1).lower().split('.')[-1] if m else ''), i, close_paren(t, i)
+            depth -= 1
+    return None
+
+
+def _route(t, s, e):
+    """why an occurrence at [s, e) is unsafe (the route it takes), or None when its use cannot carry a row value"""
+    raw_after = t[e:]
+    # a JSON path chain after the value
+    keys, extracted, k = [], False, e
+    while True:
+        m = re.match(r"\s*(->>|->|#>>|#>)\s*('[^']*'|\d+)", t[k:])
+        if not m:
+            break
+        keys.append(m.group(2))
+        extracted = extracted or m.group(1) in ('->>', '#>>')
+        k += m.end()
+    after = t[k:]
+    before = t[:s]
+    if keys and any(x.strip("'").strip() in ('counts',) for x in keys[:-1] + keys[-1:]):
+        return None                                  # under the counts object: numbers only
+    if keys and KEYNAMES.get((s, e)) and KEYNAMES[(s, e)][-1] in SAFE_KEYS:
+        return None
+    if CMP.match(re.sub(r'^\s*(\)\s*)*', '', re.sub(r'^\s*::\s*(text|jsonb|json)\b', '', after))) or CMP_BEFORE.search(before):
+        return None                                  # compared: the use is a boolean
+    if NUMCAST.match(after):
+        return None                                  # cast to a number or boolean
+    enc = _enclosing_call(t, s)
+    if enc:
+        name, o, c = enc
+        if name in SAFE_FUNCS or name in CUR_SAFE:
+            return None
+        if name in ('any', 'all'):
+            if CMP_BEFORE.search(re.sub(r'(ANY|ALL)\s*$', '', t[:o], flags=re.I).rstrip()):
+                return None
+        if name in SRF:
+            sub = _enclosing_call(t, o)
+            sel = t[sub[1] + 1:sub[2]] if sub else t
+            if re.match(r'\s*SELECT\s+(count|bool_or|bool_and|1\b)', sel, re.I) or (sub and re.search(r'\bEXISTS\s*$', t[:sub[1]], re.I)):
+                return None
+            return 'expanded by %s' % name
+        if name == 'format':
+            ex = _enclosing_call(t, o)
+            if ex and ex[0] in EXECUTORS:
+                a = re.search(r'([A-Za-z_][A-Za-z_0-9.]*)\s*$', t[:ex[1]])
+                return _route(t, a.start(1) if a else ex[1], ex[2] + 1)   # a query argument: follow the executor's answer
+        if name in SINKS:
+            return ('->>/#>> of a field that is not a count, ' if extracted else '') + 'passed to %s' % name
+        # any other call or a bare parenthesis: the value is carried into it; judge where that expression goes
+        a = re.search(r'([A-Za-z_][A-Za-z_0-9.]*)\s*$', t[:o])
+        start = a.start(1) if (a and name) else o
+        if DEPTH[0] > 12:
+            return 'passed to %s' % (name or 'an expression')
+        DEPTH[0] += 1
+        try:
+            return _route(t, start, c + 1)
+        finally:
+            DEPTH[0] -= 1
+    if re.search(r'\bPERFORM\s*$', before, re.I) and re.match(r'\s*;', after):
+        return None                                  # PERFORM <expression>: the answer is discarded
+    if extracted:
+        return '->>/#>> of a field that is not a count'
+    if re.match(r'\s*::\s*text', after, re.I):
+        return 'cast to text'
+    if re.match(r'\s*\|\|', after) or re.search(r'\|\|\s*$', before):
+        return 'concatenated'
+    return 'used whole'
+
+
+KEYNAMES = {}
+CUR_SAFE = set()
+DEPTH = [0]
+# calls that put a value into text or into a recorded result
+# (JSON builders are not sinks: the value they build is followed to where it is used, like any other expression)
+SINKS = {'rec', 'pass', 'concat', 'concat_ws', 'format', 'left', 'right', 'substr', 'substring', 'string_agg', 'quote_literal',
+         'quote_nullable', 'quote_ident', 'encode', 'replace', 'lower', 'upper', 'btrim', 'trim', 'ltrim', 'rtrim', 'to_char'}
+
+
+def shared_findings(sql, folder_name):
+    """[(line, rule, text)]: R3 (an error's DETAIL, CONTEXT, HINT or MESSAGE_TEXT read) and R4 (a database-wide
+    answer, or a variable holding it, reaching anything but a count, a length, a type, an md5 or a comparison)"""
+    t = blank(sql)
+    line = lambda i: t.count('\n', 0, i) + 1
+    snip = lambda a, b: re.sub(r'\s+', ' ', sql[a:b]).strip()[:140]
+    out = []
+    for m in re.finditer(r'\bGET\s+STACKED\s+DIAGNOSTICS\b[^;]*?\b(PG_EXCEPTION_DETAIL|PG_EXCEPTION_CONTEXT|PG_EXCEPTION_HINT|MESSAGE_TEXT)\b', t, re.I):
+        out.append((line(m.start()), 'R3 error detail read: ' + m.group(1).upper(), snip(m.start(), m.end())))
+    names = DBWIDE.get(folder_name, [])
+    if not names:
+        return sorted(set(out))
+    CUR_SAFE.clear()
+    CUR_SAFE.update(SAFE_EXTRA.get(folder_name, set()))
+    src = re.compile(r'(?<![A-Za-z_0-9.])(?:public\.)?(%s)\s*\(' % '|'.join(re.escape(n) for n in names), re.I)
+    defn = re.compile(r'FUNCTION\s+(public\.|pg_temp\.)?(%s)\s*\([^$]*$' % '|'.join(re.escape(n.split('.')[-1]) for n in names), re.I | re.S)
+    for b0, b1 in bodies(t):
+        if (b0, b1) != (0, len(t)) and defn.search(re.sub(r'\$[A-Za-z_0-9]*\$$', '', t[max(0, b0 - 800):b0])):
+            continue                                         # the body of a database-wide function or wrapper itself
+        flat = _dollar_blank(t[b0:b1]) if (b0, b1) != (0, len(t)) else _dollar_blank(t)
+        rawb = sql[b0:b1]
+        tainted = set()                      # flow-sensitive, in text order (a loop's back edge is not followed)
+        for s0, s1 in _statements(flat):
+            st = flat[s0:s1]
+            targets, rhs0 = _targets(st)
+            in_exec = st.lstrip().upper().startswith('EXECUTE')
+            hits = []
+            for v in tainted:
+                for mv in re.finditer(r'(?<![A-Za-z_0-9.$])%s(?![A-Za-z_0-9])' % re.escape(v), st):
+                    if re.match(r'\s*:=', st[mv.end():]) or re.search(r'\b(INTO|FOR|FOREACH)\s+(STRICT\s+)?$', st[:mv.start()], re.I):
+                        continue
+                    hits.append((s0 + mv.start(), s0 + mv.end()))
+            for ms in src.finditer(rawb[s0:s1]):
+                p = s0 + ms.start()
+                if not _source_ok(t, flat, rawb, b0, p, in_exec):
+                    continue
+                if flat[p] == ' ' and rawb[p] != ' ':      # inside a query literal: the executor call is the value
+                    enc = _enclosing_call(flat, p)
+                    while enc and enc[0] == 'format':
+                        enc = _enclosing_call(flat, enc[1])
+                    if not enc:
+                        if in_exec and targets:
+                            hits.append((s0, s1))           # EXECUTE '<query>' INTO target
+                        continue
+                    a = re.search(r'([A-Za-z_][A-Za-z_0-9.]*)\s*$', flat[:enc[1]])
+                    hits.append(((a.start(1) if a else enc[1]), enc[2] + 1))
+                else:
+                    o = flat.find('(', p)
+                    hits.append((p, close_paren(flat, o) + 1))
+            hot = False
+            for h0, h1 in hits:
+                r = (_route_keys(flat, rawb, h0, h1) if (h0, h1) != (s0, s1) else 'run by EXECUTE')
+                if r is None:
+                    continue
+                if targets and h0 >= s0 + (rhs0 or 0):
+                    hot = True                              # carried into the target, checked where the target is used
+                    continue
+                if re.match(r'\s*PERFORM\s*$', flat[s0:h0], re.I) and re.match(r'\s*$', flat[h1:s1]):
+                    continue                                # PERFORM <call>: the answer is discarded
+                out.append((line(b0 + h0), 'R4 database-wide answer %s' % r, snip(b0 + h0, b0 + min(h1 + 30, s1))))
+            for v in targets:
+                (tainted.add if hot else tainted.discard)(v)
+    return sorted(set(out))
+
+
+def _targets(st):
+    """(targets, offset of the right-hand side in st) of an assignment statement, or ([], None)"""
+    ms = list(re.finditer(r'(?:^|\bTHEN|\bELSE|\bLOOP|\bBEGIN|>>)\s*([a-z_][a-z_0-9]*)\s*:=', st, re.I))
+    if ms:
+        return [ms[-1].group(1).lower()], ms[-1].end()
+    mi = re.search(r'\bINTO\s+(STRICT\s+)?([a-z_][a-z_0-9]*(\s*,\s*[a-z_][a-z_0-9]*)*)', st, re.I)
+    if mi and re.match(r'\s*(SELECT|EXECUTE|WITH)\b', st, re.I):
+        return [x.strip().lower() for x in mi.group(2).split(',')], 0
+    mf = re.search(r'\bFOR(EACH)?\s+([a-z_][a-z_0-9]*)\s+IN\b', st, re.I)
+    if mf:
+        return [mf.group(2).lower()], mf.end()
+    return [], None
+
+
+def _source_ok(t, flat, rawb, b0, p, in_execute):
+    """is the name at p (body offset) a CALL whose answer is used, not a definition, grant or signature literal"""
+    if re.search(r'\bFUNCTION\s+(IF\s+EXISTS\s+)?$', flat[:p][-40:], re.I):
+        return False                                         # CREATE / ALTER / REVOKE / GRANT / COMMENT ON FUNCTION
+    if flat[p] != ' ' or rawb[p] == ' ':
+        return True                                          # code
+    if t[b0 + p] != ' ':
+        return False                                         # inside a nested dollar body: read as its own body
+    # inside a single-quoted literal: a query text run by an executor (or by EXECUTE), not a signature or a schedule
+    q = rawb.rfind("'", 0, p)
+    if not re.search(r'\bSELECT\b', rawb[q:p], re.I):
+        return False
+    if in_execute:
+        return True
+    enc = _enclosing_call(flat, p)
+    while enc and enc[0] == 'format':
+        enc = _enclosing_call(flat, enc[1])
+    return bool(enc) and enc[0] in EXECUTORS
+
+
+def _route_keys(flat, raw, s, e):
+    """_route with the key names of a JSON path chain read from the raw text (literals are blank in flat)"""
+    keys, k = [], e
+    while True:
+        m = re.match(r"\s*(->>|->|#>>|#>)\s*('[^']*'|\d+)", flat[k:])
+        if not m:
+            break
+        a = k + m.start(2)
+        keys.append(raw[a:k + m.end(2)].strip("'").strip('{}').split(',')[-1].strip())
+        k += m.end()
+    KEYNAMES[(s, e)] = keys
+    if 'counts' in keys:
+        return None
+    return _route(flat, s, e)
 
 
 CASES = [  # (sql, expected rule prefixes)
@@ -275,8 +582,86 @@ CASES = [  # (sql, expected rule prefixes)
 ]
 
 
+SHARED_CASES = [  # (name, sql, red?): read as folder backlog-4263-sync2-erase
+    ('rec(k, var)',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  PERFORM pg_temp.rec('k', c);\nEND $p$;", True),
+    ('pass(..., var::text)',
+     'CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  RETURN pg_temp.pass(true, c::text);\nEND $p$;', True),
+    ('concatenation, no cast',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  RETURN 'FAIL ' || c;\nEND $p$;", True),
+    ('::text',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  RETURN 'FAIL ' || c::text;\nEND $p$;", True),
+    ('::jsonb::text',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  RETURN 'FAIL ' || c::jsonb::text;\nEND $p$;", True),
+    ('CAST(... AS text)',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  RETURN 'FAIL ' || CAST(c AS text);\nEND $p$;", True),
+    ('format',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  RETURN format('FAIL %s', c);\nEND $p$;", True),
+    ('to_jsonb, then recorded',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  PERFORM pg_temp.rec('k', to_jsonb(c));\nEND $p$;", True),
+    ('left',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  RETURN 'FAIL ' || left(c::text, 300);\nEND $p$;", True),
+    ('a text variable assigned from it, then recorded',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  t := c::text;\n  PERFORM pg_temp.rec('k', to_jsonb(t));\nEND $p$;", True),
+    ('->> of a field that is not a count',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  RETURN 'FAIL ' || (c -> 'blobs' -> 0 ->> 'path');\nEND $p$;", True),
+    ('#>> of a field that is not a count',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  RETURN 'FAIL ' || (c #>> '{scrub_owners,0}');\nEND $p$;", True),
+    ('RAISE NOTICE',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  RAISE NOTICE '%', c;\nEND $p$;", True),
+    ('RAISE EXCEPTION with left',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  RAISE EXCEPTION 'x %', left(c::text, 100);\nEND $p$;", True),
+    ("RETURN 'ERROR ...'",
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  RETURN 'ERROR ' || c::text;\nEND $p$;", True),
+    ('a whole object built from it, recorded',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  PERFORM pg_temp.rec('k', jsonb_build_object('claim', c));\nEND $p$;", True),
+    ('the answer called inline',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  PERFORM pg_temp.rec('k', public.cloud_blob_erase_claim(false)::text);\nEND $p$;", True),
+    ('a query literal run by an executor, recorded',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  PERFORM pg_temp.rec('k', pg_temp.svc('SELECT public.cloud_blob_erase_claim(true)::text'));\nEND $p$;", True),
+    ('GET STACKED DIAGNOSTICS DETAIL',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  PERFORM 1;\n  EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS t = PG_EXCEPTION_DETAIL; PERFORM pg_temp.rec('k', to_jsonb(t));\nEND $p$;", True),
+    ('GET STACKED DIAGNOSTICS CONTEXT',
+     'CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  PERFORM 1;\n  EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS t = PG_EXCEPTION_CONTEXT;\nEND $p$;', True),
+    ('GET STACKED DIAGNOSTICS HINT',
+     'CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  PERFORM 1;\n  EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS t = PG_EXCEPTION_HINT;\nEND $p$;', True),
+    ('GET STACKED DIAGNOSTICS MESSAGE_TEXT',
+     'CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  PERFORM 1;\n  EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS t = MESSAGE_TEXT;\nEND $p$;', True),
+    ('array lengths and membership',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  RETURN 'FAIL ' || jsonb_build_object('blobs', jsonb_array_length(c -> 'blobs'), 'own', b = ANY (pg_temp.ids(c)))::text;\nEND $p$;", False),
+    ("a count of the fixture's rows",
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  n := (SELECT count(*) FROM jsonb_array_elements(c -> 'blobs') e WHERE e ->> 'id' = b::text);\n  RETURN 'FAIL ' || n;\nEND $p$;", False),
+    ('a field that is a count',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  RETURN 'FAIL ' || (c -> 'counts' ->> 'blobs_listed');\nEND $p$;", False),
+    ('a field cast to a number',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  IF (c ->> 'listing_capped')::int < 1 THEN RETURN 'FAIL'; END IF;\nEND $p$;", False),
+    ('a state word',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  RETURN 'FAIL ' || (c ->> 'state');\nEND $p$;", False),
+    ('a comparison',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  IF c ->> 'run_id' = b::text THEN RETURN 'FAIL'; END IF;\nEND $p$;", False),
+    ('the type',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  RETURN 'FAIL ' || jsonb_typeof(c);\nEND $p$;", False),
+    ('an md5',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  RETURN 'FAIL ' || md5(c::text);\nEND $p$;", False),
+    ('PERFORM discards it',
+     'CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  PERFORM pg_temp.claim(true);\nEND $p$;', False),
+    ('a reassigned variable is clean again',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  c := '{}'::jsonb;\n  RETURN 'FAIL ' || c::text;\nEND $p$;", False),
+    ('an id used as an argument of the next call',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  PERFORM pg_temp.finish((c ->> 'run_id')::uuid, ARRAY[b]);\nEND $p$;", False),
+    ('an error recorded as SQLSTATE',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  PERFORM 1;\n  EXCEPTION WHEN OTHERS THEN t := SQLSTATE; PERFORM pg_temp.rec('k', to_jsonb(t));\nEND $p$;", False),
+]
+
+
 def selftest(green_ok=False):
     fails = 0
+    for name, sql, red in SHARED_CASES:
+        got = bool(shared_findings(sql, 'backlog-4263-sync2-erase'))
+        want = red and not green_ok
+        ok = got == want
+        fails += 0 if ok else 1
+        print(('ok   ' if ok else 'FAIL ') + 'shared case %s: want %s got %s' % (name, 'red' if want else 'green', 'red' if got else 'green'))
     for i, (sql, want) in enumerate(CASES):
         got = sorted({f[1][:3].strip() for f in findings(sql)})
         if green_ok and want:
@@ -292,6 +677,16 @@ if __name__ == '__main__':
     a = sys.argv[1:]
     if a[:1] == ['selftest']:
         sys.exit(selftest(green_ok='--control-green-ok' in a))
+    if a[:1] == ['all']:
+        # the rule for every folder, as each folder's gen.py check runs it (R1/R2 where ENABLED; R3/R4 everywhere)
+        bad = 0
+        for f in SHARED:
+            ps = check(os.path.join(TESTS, f))
+            for x in ps:
+                print('%s: %s' % (f, x))
+            bad += len(ps)
+            print('%s: %d finding(s) (R1/R2 %s, R3/R4 on)' % (f, len(ps), 'on' if ENABLED.get(f) else 'off'))
+        sys.exit(1 if bad else 0)
     if a[:1] == ['dry']:
         for f in a[1:]:
             here = os.path.join(TESTS, f)
