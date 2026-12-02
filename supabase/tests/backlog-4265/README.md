@@ -29,7 +29,7 @@ fixture texts it composes (`../backlog-4263-sync2-t/lib/helpers.sql` and `fixtur
 | `rollback-20261123160000.sql` | `lock_timeout` first, then a pre-check: run by postgres, PostgreSQL 17 or later, ledger row present, and no service_role entry on any of the 19 relations. Then it restores the prior privileges, deletes the ledger row, and runs a post-check: sorted ACL items per relation, and a fingerprint of every other role's items. |
 | `harness-4265-fixtures.sql` | Fixtures-only call: guard, state check, lock probe, helpers, fixtures, then RAISE. |
 | `harness-4265-structure.sql` | Structure call. It has the full call's statements with one plain control (`c01_privileges`), the negative control and one mutant (`M01_mcp_settings_left`). It records the fingerprint twice and runs the rollback step. |
-| `harness-4265.sql` | Full call: 13 controls, 24 mutants and 1 negative control, the rollback file, and the checks after it. |
+| `harness-4265.sql` | Full call: 13 controls, 45 mutants and 1 negative control, the rollback file, and the checks after it. |
 | `lib/` | Helpers and controls the generator composes after `../backlog-4263-sync2-t/lib/helpers.sql` and `fixtures.sql`. |
 | `dryrun-foreign-rows.sql` | DRY-RUN DATABASE ONLY: rows of another invented user, put in front of every dry-run call (see below). Not generated; not part of any harness file. |
 
@@ -60,14 +60,20 @@ the hour or at minute 23.
 
 ## What the calls check
 
-- **Lock probe.** The first block after the state check, in a subtransaction that is undone, before any statement
-  touches the 19 relations. It records which relation locks this session holds:
+- **Lock probe.** The first block after the state check, in a subtransaction that is undone. It creates a new temp
+  table `t65_lockctl`, then records which relation locks this session holds on the 19 relations and on that table:
   - before;
   - after the migration's four REVOKE statements;
-  - after an explicit `LOCK TABLE public.cloud_deal_messages IN ACCESS SHARE MODE`.
+  - after an explicit `LOCK TABLE pg_temp.t65_lockctl IN ACCESS SHARE MODE`.
 
-  The last row is the probe's own positive control: the reporter fails the call when it is missing or when a lock is
-  held before the probe. The lock mode of the privilege change is not established until this has run.
+  It is judged by what each step adds, so locks held before the probe (for example by rows a dry-run prefix wrote)
+  do not matter:
+  - the REVOKE statements must add no relation lock;
+  - the positive control must add exactly its one ACCESS SHARE lock on `t65_lockctl`. No earlier statement can hold
+    it, because the table is new;
+  - every lock taken inside the probe must be released after it.
+
+  The lock mode of the privilege change is not established until this has run.
 - **Before the apply,** `c01_privileges`, `c02_statements_a_c`, `c14_statements_b` and `c15_sequence` run once and
   must FAIL (negative control).
 - **Controls.** Each runs in a subtransaction that is undone. Controls that act as a role use `SET LOCAL ROLE` and
@@ -76,7 +82,7 @@ the hour or at minute 23.
   | Control | What it checks |
   |---|---|
   | `c01_privileges` | Per relation: no table privilege of any type (MAINTAIN on 17 and later), no column privilege, no sequence privilege, no ACL entry for service_role. The detail names every relation that still holds one. |
-  | `c02_statements_a_c`, `c14_statements_b` | As service_role, SELECT, INSERT, UPDATE and DELETE (each matching no row) on every table of blocks A and C, and of block B, end in 42501. |
+  | `c02_statements_a_c`, `c14_statements_b` | As service_role, one SELECT, INSERT, UPDATE and DELETE probe on every table of blocks A and C, and of block B, end in 42501. Each probe needs one privilege only and touches no row (table below). |
   | `c03_rerun` | The migration text runs again without error. |
   | `c04_erase_as_service_role` | As service_role: `cloud_blob_erase_claim` (dry run) answers, and `cloud_blob_erase_scrub` (live) on user A scrubs the message of A's deal from A's other computer. |
   | `c05_tools_as_anon` | As anon: `mcp_list_deal_messages` and `mcp_get_message` answer for user A's approval-page-2 connection, with the stored body. |
@@ -88,14 +94,32 @@ the hour or at minute 23.
   | `c18_precheck_role` | The migration's pre-check, run as mcp_reader, refuses with its current_user message. |
 
   Report only, never a control: the rows of user B after B is removed (`report_cascade`).
-- **Mutants,** each proven installed before its controls run, each required red:
+- **Statement probes and the privilege each needs** (PostgreSQL checks these when the statement starts; with no row
+  selected, no constraint, row trigger or default is reached):
+
+  | Probe | Privilege it needs |
+  |---|---|
+  | `SELECT 1 FROM t WHERE false` | SELECT on `t`, or SELECT on any one column of `t` |
+  | `INSERT INTO t (c) SELECT NULL WHERE false` | INSERT on `t`, or INSERT on column `c` |
+  | `UPDATE t SET c = NULL WHERE false` | UPDATE on `t`, or UPDATE on column `c` |
+  | `DELETE FROM t WHERE false` | DELETE on `t` |
+
+  `c` is the table's first column that is neither an identity nor a generated column. TRUNCATE, REFERENCES, TRIGGER and
+  MAINTAIN are not probed by a statement; `c01_privileges` checks them in the catalogue.
+- **Mutants,** each proven installed before its controls run. A control a mutant names is either required red (with
+  an exact detail where one is given) or declared to stay PASS; a declared PASS that reads red fails the call:
   - `mcp_settings`, `mcp_connections` and `mcp_tokens` left granted, one at a time; `c01_privileges` must name exactly
     that relation;
   - each block left granted, one at a time;
-  - TRUNCATE/REFERENCES/TRIGGER/MAINTAIN left;
+  - SELECT, INSERT, UPDATE and DELETE granted back one at a time on `mcp_tokens`, `mcp_connections`, `mcp_settings`,
+    `cloud_deal_files` and `cloud_deals` (20 mutants): the matching statement control must read exactly
+    `FAIL: <table>:<statement>=ok`, `c01_privileges` must name that table, and the other statement control is declared
+    PASS;
+  - TRUNCATE, REFERENCES, TRIGGER and MAINTAIN granted back one at a time on `cloud_deal_messages`: `c01_privileges`
+    must name it, and `c02_statements_a_c` is declared PASS (no statement probes these);
   - a column privilege left;
   - SELECT to PUBLIC;
-  - SELECT left; INSERT left; the sequence left;
+  - the sequence left;
   - scrub or upload made SECURITY INVOKER;
   - the readers' table privilege of authenticated revoked;
   - EXECUTE on a message reader or tool to service_role;
@@ -116,8 +140,10 @@ does read them, for the row check below.
   - `mcp_rate_counters` is left out because a tool call deletes counter windows older than one day, of any bucket.
   - For `mcp_authorization_requests`, only rows not yet expired are hashed.
 - Just before its RAISE it checks that every one of those rows is still there, unchanged. The reporter prints this as
-  `rows that existed before the fixtures` and fails on any row gone or changed. The result holds one number per table:
-  how many of those rows are gone or changed. No whole-table count is recorded.
+  `rows that existed before the fixtures` and fails on any row gone or changed. The result holds, per table, how many
+  of those rows are gone or changed and a `hashed` flag: whether at least one row was hashed. No whole-table count is
+  recorded. `hashed` must be true for `auth.users` (the guard's marker user is always there); for the other tables it
+  shows whether the check had rows to compare (true for every table a dry-run prefix writes to).
 
 **Every dry run of this harness includes `dryrun-foreign-rows.sql`.** Put it in front of the harness text in the same
 call (`cat dryrun-foreign-rows.sql <guarded copy> > call.sql`). It inserts invented rows that are not the fixture's:
@@ -160,7 +186,8 @@ The selftest's own control: `python3 gen.py selftest --control-green-ok` must ex
    - a scheduled cleanup (a sign-in no longer counts: the `auth.users` columns it writes are not hashed).
 
    Report the table name and the count only, never row content. A re-run needs a written diagnosis first.
-4. **Lock probe.** The positive control is missing, or a lock is held before the probe: STOP.
+4. **Lock probe.** The REVOKE statements add a lock, the positive control does not add exactly its one lock, or a
+   probe lock is not released: STOP.
 
 ## Call classes
 

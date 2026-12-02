@@ -5,7 +5,7 @@
 -- on them. ONE call that ends in RAISE, so nothing persists. Order: guard (refuses any database that is not the test
 -- database) -> state check -> lock probe (a subtransaction that is undone) -> helpers (backlog-4263-sync2-t/lib, then
 -- lib/helpers.sql) and fixtures (backlog-4263-sync2-t/lib/fixtures.sql) -> the controls once before the apply -> the
--- apply file -> 13 controls, each in a subtransaction that is undone -> 24 mutants and 1 negative
+-- apply file -> 13 controls, each in a subtransaction that is undone -> 45 mutants and 1 negative
 -- control, each proven installed before its primary controls run under it, the fingerprint compared after each -> the
 -- rollback file and checks after it -> RAISE 'H4265_RESULT <json>'.
 -- Afterwards: select extensions.pg_stat_statements_reset(). Records statuses, counts, fixture keys and md5s only.
@@ -54,12 +54,15 @@ BEGIN
 END
 $state4265$;
 -- ================================================================ lock probe (first; undone)
--- the locks this session holds on the 19 relations: before, after the migration's REVOKE statements, and after an
--- explicit ACCESS SHARE lock on cloud_deal_messages (the probe's own positive control: that row must appear)
+-- the relation locks this session holds on the 19 relations and on its own new temp table t65_lockctl: before, after
+-- the migration's REVOKE statements, and after an explicit ACCESS SHARE lock on t65_lockctl (the probe's own positive
+-- control; no earlier statement can hold that lock, the table is new). Judged by what each step ADDS, so locks held
+-- before the probe do not matter.
+CREATE TEMP TABLE t65_lockctl (x integer) ON COMMIT DROP;
 DO $probe4265$
-DECLARE b jsonb; a1 jsonb; a2 jsonb; err text;
+DECLARE b jsonb; a1 jsonb; a2 jsonb; u jsonb; err text; ctl oid := 'pg_temp.t65_lockctl'::regclass;
 BEGIN
-  b := (SELECT coalesce(jsonb_agg(jsonb_build_object('rel', l.relation::regclass::text, 'mode', l.mode) ORDER BY l.relation::regclass::text, l.mode), '[]') FROM pg_catalog.pg_locks l WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation' AND l.relation = ANY (ARRAY[pg_catalog.to_regclass('public.cloud_deal_messages'), pg_catalog.to_regclass('public.cloud_deal_files'), pg_catalog.to_regclass('public.cloud_blobs'), pg_catalog.to_regclass('public.mcp_settings'), pg_catalog.to_regclass('public.mcp_redirect_allowlist'), pg_catalog.to_regclass('public.mcp_oauth_clients'), pg_catalog.to_regclass('public.mcp_authorization_requests'), pg_catalog.to_regclass('public.mcp_connections'), pg_catalog.to_regclass('public.mcp_authorization_codes'), pg_catalog.to_regclass('public.mcp_tokens'), pg_catalog.to_regclass('public.mcp_rate_counters'), pg_catalog.to_regclass('public.mcp_call_log'), pg_catalog.to_regclass('public.cloud_deals'), pg_catalog.to_regclass('public.cloud_deal_parties'), pg_catalog.to_regclass('public.cloud_deal_checklists'), pg_catalog.to_regclass('public.cloud_deal_checklist_items'), pg_catalog.to_regclass('public.cloud_autosave_settings'), pg_catalog.to_regclass('public.member_addons'), pg_catalog.to_regclass('public.mcp_call_log_id_seq')]::oid[]));
+  b := (SELECT coalesce(jsonb_agg(jsonb_build_object('rel', CASE WHEN l.relation = ctl THEN 'lock-control' ELSE l.relation::regclass::text END, 'mode', l.mode) ORDER BY l.relation, l.mode), '[]') FROM pg_catalog.pg_locks l WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation' AND (l.relation = ctl OR l.relation = ANY (ARRAY[pg_catalog.to_regclass('public.cloud_deal_messages'), pg_catalog.to_regclass('public.cloud_deal_files'), pg_catalog.to_regclass('public.cloud_blobs'), pg_catalog.to_regclass('public.mcp_settings'), pg_catalog.to_regclass('public.mcp_redirect_allowlist'), pg_catalog.to_regclass('public.mcp_oauth_clients'), pg_catalog.to_regclass('public.mcp_authorization_requests'), pg_catalog.to_regclass('public.mcp_connections'), pg_catalog.to_regclass('public.mcp_authorization_codes'), pg_catalog.to_regclass('public.mcp_tokens'), pg_catalog.to_regclass('public.mcp_rate_counters'), pg_catalog.to_regclass('public.mcp_call_log'), pg_catalog.to_regclass('public.cloud_deals'), pg_catalog.to_regclass('public.cloud_deal_parties'), pg_catalog.to_regclass('public.cloud_deal_checklists'), pg_catalog.to_regclass('public.cloud_deal_checklist_items'), pg_catalog.to_regclass('public.cloud_autosave_settings'), pg_catalog.to_regclass('public.member_addons'), pg_catalog.to_regclass('public.mcp_call_log_id_seq')]::oid[])));
   BEGIN
     EXECUTE $rv$REVOKE ALL ON TABLE public.cloud_deal_messages, public.cloud_deal_files, public.cloud_blobs FROM service_role;
 REVOKE ALL ON TABLE public.mcp_settings, public.mcp_redirect_allowlist, public.mcp_oauth_clients, public.mcp_authorization_requests,
@@ -68,16 +71,18 @@ REVOKE ALL ON SEQUENCE public.mcp_call_log_id_seq FROM service_role;
 REVOKE ALL ON TABLE public.cloud_deals, public.cloud_deal_parties, public.cloud_deal_checklists, public.cloud_deal_checklist_items,
   public.cloud_autosave_settings, public.member_addons FROM service_role;
 $rv$;
-    a1 := (SELECT coalesce(jsonb_agg(jsonb_build_object('rel', l.relation::regclass::text, 'mode', l.mode) ORDER BY l.relation::regclass::text, l.mode), '[]') FROM pg_catalog.pg_locks l WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation' AND l.relation = ANY (ARRAY[pg_catalog.to_regclass('public.cloud_deal_messages'), pg_catalog.to_regclass('public.cloud_deal_files'), pg_catalog.to_regclass('public.cloud_blobs'), pg_catalog.to_regclass('public.mcp_settings'), pg_catalog.to_regclass('public.mcp_redirect_allowlist'), pg_catalog.to_regclass('public.mcp_oauth_clients'), pg_catalog.to_regclass('public.mcp_authorization_requests'), pg_catalog.to_regclass('public.mcp_connections'), pg_catalog.to_regclass('public.mcp_authorization_codes'), pg_catalog.to_regclass('public.mcp_tokens'), pg_catalog.to_regclass('public.mcp_rate_counters'), pg_catalog.to_regclass('public.mcp_call_log'), pg_catalog.to_regclass('public.cloud_deals'), pg_catalog.to_regclass('public.cloud_deal_parties'), pg_catalog.to_regclass('public.cloud_deal_checklists'), pg_catalog.to_regclass('public.cloud_deal_checklist_items'), pg_catalog.to_regclass('public.cloud_autosave_settings'), pg_catalog.to_regclass('public.member_addons'), pg_catalog.to_regclass('public.mcp_call_log_id_seq')]::oid[]));
-    LOCK TABLE public.cloud_deal_messages IN ACCESS SHARE MODE;
-    a2 := (SELECT coalesce(jsonb_agg(jsonb_build_object('rel', l.relation::regclass::text, 'mode', l.mode) ORDER BY l.relation::regclass::text, l.mode), '[]') FROM pg_catalog.pg_locks l WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation' AND l.relation = ANY (ARRAY[pg_catalog.to_regclass('public.cloud_deal_messages'), pg_catalog.to_regclass('public.cloud_deal_files'), pg_catalog.to_regclass('public.cloud_blobs'), pg_catalog.to_regclass('public.mcp_settings'), pg_catalog.to_regclass('public.mcp_redirect_allowlist'), pg_catalog.to_regclass('public.mcp_oauth_clients'), pg_catalog.to_regclass('public.mcp_authorization_requests'), pg_catalog.to_regclass('public.mcp_connections'), pg_catalog.to_regclass('public.mcp_authorization_codes'), pg_catalog.to_regclass('public.mcp_tokens'), pg_catalog.to_regclass('public.mcp_rate_counters'), pg_catalog.to_regclass('public.mcp_call_log'), pg_catalog.to_regclass('public.cloud_deals'), pg_catalog.to_regclass('public.cloud_deal_parties'), pg_catalog.to_regclass('public.cloud_deal_checklists'), pg_catalog.to_regclass('public.cloud_deal_checklist_items'), pg_catalog.to_regclass('public.cloud_autosave_settings'), pg_catalog.to_regclass('public.member_addons'), pg_catalog.to_regclass('public.mcp_call_log_id_seq')]::oid[]));
+    a1 := (SELECT coalesce(jsonb_agg(jsonb_build_object('rel', CASE WHEN l.relation = ctl THEN 'lock-control' ELSE l.relation::regclass::text END, 'mode', l.mode) ORDER BY l.relation, l.mode), '[]') FROM pg_catalog.pg_locks l WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation' AND (l.relation = ctl OR l.relation = ANY (ARRAY[pg_catalog.to_regclass('public.cloud_deal_messages'), pg_catalog.to_regclass('public.cloud_deal_files'), pg_catalog.to_regclass('public.cloud_blobs'), pg_catalog.to_regclass('public.mcp_settings'), pg_catalog.to_regclass('public.mcp_redirect_allowlist'), pg_catalog.to_regclass('public.mcp_oauth_clients'), pg_catalog.to_regclass('public.mcp_authorization_requests'), pg_catalog.to_regclass('public.mcp_connections'), pg_catalog.to_regclass('public.mcp_authorization_codes'), pg_catalog.to_regclass('public.mcp_tokens'), pg_catalog.to_regclass('public.mcp_rate_counters'), pg_catalog.to_regclass('public.mcp_call_log'), pg_catalog.to_regclass('public.cloud_deals'), pg_catalog.to_regclass('public.cloud_deal_parties'), pg_catalog.to_regclass('public.cloud_deal_checklists'), pg_catalog.to_regclass('public.cloud_deal_checklist_items'), pg_catalog.to_regclass('public.cloud_autosave_settings'), pg_catalog.to_regclass('public.member_addons'), pg_catalog.to_regclass('public.mcp_call_log_id_seq')]::oid[])));
+    LOCK TABLE pg_temp.t65_lockctl IN ACCESS SHARE MODE;
+    a2 := (SELECT coalesce(jsonb_agg(jsonb_build_object('rel', CASE WHEN l.relation = ctl THEN 'lock-control' ELSE l.relation::regclass::text END, 'mode', l.mode) ORDER BY l.relation, l.mode), '[]') FROM pg_catalog.pg_locks l WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation' AND (l.relation = ctl OR l.relation = ANY (ARRAY[pg_catalog.to_regclass('public.cloud_deal_messages'), pg_catalog.to_regclass('public.cloud_deal_files'), pg_catalog.to_regclass('public.cloud_blobs'), pg_catalog.to_regclass('public.mcp_settings'), pg_catalog.to_regclass('public.mcp_redirect_allowlist'), pg_catalog.to_regclass('public.mcp_oauth_clients'), pg_catalog.to_regclass('public.mcp_authorization_requests'), pg_catalog.to_regclass('public.mcp_connections'), pg_catalog.to_regclass('public.mcp_authorization_codes'), pg_catalog.to_regclass('public.mcp_tokens'), pg_catalog.to_regclass('public.mcp_rate_counters'), pg_catalog.to_regclass('public.mcp_call_log'), pg_catalog.to_regclass('public.cloud_deals'), pg_catalog.to_regclass('public.cloud_deal_parties'), pg_catalog.to_regclass('public.cloud_deal_checklists'), pg_catalog.to_regclass('public.cloud_deal_checklist_items'), pg_catalog.to_regclass('public.cloud_autosave_settings'), pg_catalog.to_regclass('public.member_addons'), pg_catalog.to_regclass('public.mcp_call_log_id_seq')]::oid[])));
     RAISE EXCEPTION 'undo-probe';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-probe' THEN err := SQLSTATE; END IF;
   END;
-  PERFORM set_config('keepr.h4265_probe', jsonb_build_object('before', b, 'after_revoke', a1, 'after_lock', a2, 'error', err,
-    'control_seen', coalesce(a2 @> '[{"rel": "cloud_deal_messages", "mode": "AccessShareLock"}]'::jsonb, false),
-    'after_unwind', (SELECT coalesce(jsonb_agg(jsonb_build_object('rel', l.relation::regclass::text, 'mode', l.mode) ORDER BY l.relation::regclass::text, l.mode), '[]') FROM pg_catalog.pg_locks l WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation' AND l.relation = ANY (ARRAY[pg_catalog.to_regclass('public.cloud_deal_messages'), pg_catalog.to_regclass('public.cloud_deal_files'), pg_catalog.to_regclass('public.cloud_blobs'), pg_catalog.to_regclass('public.mcp_settings'), pg_catalog.to_regclass('public.mcp_redirect_allowlist'), pg_catalog.to_regclass('public.mcp_oauth_clients'), pg_catalog.to_regclass('public.mcp_authorization_requests'), pg_catalog.to_regclass('public.mcp_connections'), pg_catalog.to_regclass('public.mcp_authorization_codes'), pg_catalog.to_regclass('public.mcp_tokens'), pg_catalog.to_regclass('public.mcp_rate_counters'), pg_catalog.to_regclass('public.mcp_call_log'), pg_catalog.to_regclass('public.cloud_deals'), pg_catalog.to_regclass('public.cloud_deal_parties'), pg_catalog.to_regclass('public.cloud_deal_checklists'), pg_catalog.to_regclass('public.cloud_deal_checklist_items'), pg_catalog.to_regclass('public.cloud_autosave_settings'), pg_catalog.to_regclass('public.member_addons'), pg_catalog.to_regclass('public.mcp_call_log_id_seq')]::oid[])))::text, true);
+  u := (SELECT coalesce(jsonb_agg(jsonb_build_object('rel', CASE WHEN l.relation = ctl THEN 'lock-control' ELSE l.relation::regclass::text END, 'mode', l.mode) ORDER BY l.relation, l.mode), '[]') FROM pg_catalog.pg_locks l WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation' AND (l.relation = ctl OR l.relation = ANY (ARRAY[pg_catalog.to_regclass('public.cloud_deal_messages'), pg_catalog.to_regclass('public.cloud_deal_files'), pg_catalog.to_regclass('public.cloud_blobs'), pg_catalog.to_regclass('public.mcp_settings'), pg_catalog.to_regclass('public.mcp_redirect_allowlist'), pg_catalog.to_regclass('public.mcp_oauth_clients'), pg_catalog.to_regclass('public.mcp_authorization_requests'), pg_catalog.to_regclass('public.mcp_connections'), pg_catalog.to_regclass('public.mcp_authorization_codes'), pg_catalog.to_regclass('public.mcp_tokens'), pg_catalog.to_regclass('public.mcp_rate_counters'), pg_catalog.to_regclass('public.mcp_call_log'), pg_catalog.to_regclass('public.cloud_deals'), pg_catalog.to_regclass('public.cloud_deal_parties'), pg_catalog.to_regclass('public.cloud_deal_checklists'), pg_catalog.to_regclass('public.cloud_deal_checklist_items'), pg_catalog.to_regclass('public.cloud_autosave_settings'), pg_catalog.to_regclass('public.member_addons'), pg_catalog.to_regclass('public.mcp_call_log_id_seq')]::oid[])));
+  PERFORM set_config('keepr.h4265_probe', jsonb_build_object('error', err,
+    'revoke_added', (SELECT coalesce(jsonb_agg(e), '[]') FROM jsonb_array_elements(a1) e WHERE NOT b @> jsonb_build_array(e)),
+    'control_added', (SELECT coalesce(jsonb_agg(e), '[]') FROM jsonb_array_elements(a2) e WHERE NOT a1 @> jsonb_build_array(e)),
+    'released', u = b)::text, true);
 END
 $probe4265$;
 -- BACKLOG-4263 sync 2.49, P9 (T-S) harness helpers. Loaded inside the one call (which ends in RAISE, so nothing persists).
@@ -386,8 +391,10 @@ BEGIN
   END LOOP;
   RETURN out;
 END $h$;
--- SELECT, INSERT, UPDATE and DELETE (each matching no row) as service_role on every table of the given blocks; the
--- statements that did not end in 42501, as table:statement=result
+-- SELECT, INSERT, UPDATE and DELETE as service_role on every table of the given blocks, each needing one privilege
+-- only and touching no row: SELECT 1 ... WHERE false (SELECT); INSERT (one column) SELECT NULL WHERE false (INSERT on
+-- that column); UPDATE ... SET <column> = NULL WHERE false (UPDATE on that column); DELETE ... WHERE false (DELETE).
+-- The statements that did not end in 42501, as table:statement=result
 CREATE FUNCTION pg_temp.sr_statements65(blocks text[]) RETURNS text[] LANGUAGE plpgsql VOLATILE AS $h$
 DECLARE r record; col text; q text; res text; out text[] := '{}';
 BEGIN
@@ -396,9 +403,9 @@ BEGIN
     col := (SELECT quote_ident(a.attname) FROM pg_catalog.pg_attribute a
              WHERE a.attrelid = r.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.attidentity = '' AND a.attgenerated = ''
              ORDER BY a.attnum LIMIT 1);
-    FOREACH q IN ARRAY ARRAY[format('SELECT count(*) FROM public.%I', r.name),
-                             format('INSERT INTO public.%I OVERRIDING SYSTEM VALUE SELECT * FROM public.%I WHERE false', r.name, r.name),
-                             format('UPDATE public.%I SET %s = %s WHERE false', r.name, col, col),
+    FOREACH q IN ARRAY ARRAY[format('SELECT 1 FROM public.%I WHERE false', r.name),
+                             format('INSERT INTO public.%I (%s) SELECT NULL WHERE false', r.name, col),
+                             format('UPDATE public.%I SET %s = NULL WHERE false', r.name, col),
                              format('DELETE FROM public.%I WHERE false', r.name)] LOOP
       res := pg_temp.sr_exec65(q);
       IF res IS DISTINCT FROM 'ERR 42501' THEN
@@ -432,6 +439,7 @@ CREATE FUNCTION pg_temp.row_hashes65() RETURNS TABLE (t text, h text) LANGUAGE s
   UNION ALL SELECT 'auth.users', md5(concat_ws('|', x.id::text, x.email::text, x.created_at::text)) FROM auth.users x
 $h$;
 CREATE TEMP TABLE t65_pre ON COMMIT DROP AS SELECT * FROM pg_temp.row_hashes65();
+-- per table: how many hashed rows are gone or changed, and whether at least one row was hashed (a boolean, never a count)
 CREATE FUNCTION pg_temp.foreign_rows65() RETURNS jsonb LANGUAGE sql VOLATILE AS $h$
   WITH now_ AS (SELECT * FROM pg_temp.row_hashes65()),
        tbls(t) AS (VALUES ('cloud_deal_messages'), ('cloud_deal_files'), ('cloud_blobs'), ('mcp_redirect_allowlist'), ('mcp_oauth_clients'),
@@ -439,7 +447,8 @@ CREATE FUNCTION pg_temp.foreign_rows65() RETURNS jsonb LANGUAGE sql VOLATILE AS 
                           ('cloud_deals'), ('cloud_deal_parties'), ('cloud_deal_checklists'), ('cloud_deal_checklist_items'),
                           ('cloud_autosave_settings'), ('member_addons'), ('auth.users'))
   SELECT jsonb_object_agg(b.t, jsonb_build_object(
-           'gone_or_changed', (SELECT count(*) FROM pg_temp.t65_pre p WHERE p.t = b.t AND NOT EXISTS (SELECT 1 FROM now_ n WHERE n.t = p.t AND n.h = p.h))))
+           'gone_or_changed', (SELECT count(*) FROM pg_temp.t65_pre p WHERE p.t = b.t AND NOT EXISTS (SELECT 1 FROM now_ n WHERE n.t = p.t AND n.h = p.h)),
+           'hashed', EXISTS (SELECT 1 FROM pg_temp.t65_pre p WHERE p.t = b.t)))
     FROM tbls b
 $h$;
 -- result reducers: a call_as answer is either a JSON value or 'ERR <sqlstate> <message>'; only the SQLSTATE is kept

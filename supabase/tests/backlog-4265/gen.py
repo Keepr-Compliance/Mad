@@ -235,6 +235,15 @@ MUTS = []
 SHOW = []
 
 
+# the statement privileges c02 and c14 probe, one statement each (lib/helpers.sql, sr_statements65)
+PROBED = ['SELECT', 'INSERT', 'UPDATE', 'DELETE']
+PROBE_SHAPES = ['SELECT 1 FROM public.%I WHERE false', 'INSERT INTO public.%I (%s) SELECT NULL WHERE false',
+                'UPDATE public.%I SET %s = NULL WHERE false', 'DELETE FROM public.%I WHERE false']
+_sr = LIB['helpers'][LIB['helpers'].index('CREATE FUNCTION pg_temp.sr_statements65('):]
+_sr = _sr[:_sr.index('$h$;')]
+assert re.findall(r"format\('((?:[^']|'')*)'", _sr) == PROBE_SHAPES, 'the statement probes are not the one-privilege shapes'
+
+
 def add(mid, lines, proof, prim):
     MUTS.append((mid, lines, proof, prim))
     SHOW.append(f'MUTATION APPLIED {mid}: {lines.strip()[:200]}')
@@ -251,16 +260,21 @@ for b, extra in (('A', []), ('B', [SEQ]), ('C', [])):  # one whole block omitted
     if b == 'B':
         prim['c15_sequence'] = None
     add(f'M02_block_{b}_left', lines, ' AND '.join(has_sr(t) for t in BLOCKS[b]), prim); i += 1
-add('M03_types_left', ex('GRANT TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON TABLE public.cloud_deal_messages TO service_role', i),
-    has_sr('cloud_deal_messages', 'TRUNCATE'), {'c01_privileges': 'cloud_deal_messages'}); i += 1
+# privilege types no statement probes (catalogue only): one at a time on cloud_deal_messages; c01 names the relation, c02 stays PASS
+for priv in ('TRUNCATE', 'REFERENCES', 'TRIGGER', 'MAINTAIN'):
+    add(f'M03_{priv.lower()}_left', ex(f'GRANT {priv} ON TABLE public.cloud_deal_messages TO service_role', i),
+        has_sr('cloud_deal_messages', priv), {'c01_privileges': 'cloud_deal_messages', 'c02_statements_a_c': 'PASS'}); i += 1
 add('M04_column_left', ex('GRANT SELECT (id) ON TABLE public.cloud_deals TO service_role', i),
     "has_any_column_privilege('service_role', 'public.cloud_deals'::regclass, 'SELECT')", {'c01_privileges': 'cloud_deals', 'c02_statements_a_c': None}); i += 1
 add('M05_public_select', ex('GRANT SELECT ON TABLE public.cloud_blobs TO PUBLIC', i), has_sr('cloud_blobs'),
     {'c01_privileges': 'cloud_blobs', 'c02_statements_a_c': None, 'c13_other_roles': None}); i += 1
-add('M06_select_left', ex('GRANT SELECT ON TABLE public.cloud_deal_files TO service_role', i), has_sr('cloud_deal_files'),
-    {'c02_statements_a_c': None}); i += 1
-add('M07_insert_left', ex('GRANT INSERT ON TABLE public.mcp_tokens TO service_role', i), has_sr('mcp_tokens', 'INSERT'),
-    {'c14_statements_b': None}); i += 1
+# one statement privilege granted back at a time: exactly the matching probe of that table turns red, the other
+# statement control stays PASS
+for t in ('mcp_tokens', 'mcp_connections', 'mcp_settings', 'cloud_deal_files', 'cloud_deals'):
+    own, other = ('c14_statements_b', 'c02_statements_a_c') if t.startswith('mcp_') else ('c02_statements_a_c', 'c14_statements_b')
+    for priv in PROBED:
+        add(f'P_{t}_{priv.lower()}', ex(f'GRANT {priv} ON TABLE public.{t} TO service_role', i), has_sr(t, priv),
+            {own: f'{t}:{priv}=ok', 'c01_privileges': t, other: 'PASS'}); i += 1
 add('M08_sequence_left', ex(f'GRANT USAGE ON SEQUENCE public.{SEQ} TO service_role', i),
     f"has_sequence_privilege('service_role', 'public.{SEQ}'::regclass, 'USAGE')", {'c15_sequence': None, 'c01_privileges': SEQ}); i += 1
 add('M09_scrub_invoker', ex('ALTER FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) SECURITY INVOKER', i),
@@ -398,29 +412,35 @@ BEGIN
 END
 $state4265$;
 """
-LOCKS = ("(SELECT coalesce(jsonb_agg(jsonb_build_object('rel', l.relation::regclass::text, 'mode', l.mode) "
-         "ORDER BY l.relation::regclass::text, l.mode), '[]') FROM pg_catalog.pg_locks l "
-         "WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation' AND l.relation = ANY (ARRAY["
-         + ', '.join(f"pg_catalog.to_regclass('public.{t}')" for t in RELS) + "]::oid[]))")
+LOCKS = ("(SELECT coalesce(jsonb_agg(jsonb_build_object('rel', CASE WHEN l.relation = ctl THEN 'lock-control' ELSE l.relation::regclass::text END, "
+         "'mode', l.mode) ORDER BY l.relation, l.mode), '[]') FROM pg_catalog.pg_locks l "
+         "WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation' AND (l.relation = ctl OR l.relation = ANY (ARRAY["
+         + ', '.join(f"pg_catalog.to_regclass('public.{t}')" for t in RELS) + "]::oid[])))")
+ADDED = "(SELECT coalesce(jsonb_agg(e), '[]') FROM jsonb_array_elements({after}) e WHERE NOT {before} @> jsonb_build_array(e))"
 PROBE = f"""-- ================================================================ lock probe (first; undone)
--- the locks this session holds on the 19 relations: before, after the migration's REVOKE statements, and after an
--- explicit ACCESS SHARE lock on cloud_deal_messages (the probe's own positive control: that row must appear)
+-- the relation locks this session holds on the 19 relations and on its own new temp table t65_lockctl: before, after
+-- the migration's REVOKE statements, and after an explicit ACCESS SHARE lock on t65_lockctl (the probe's own positive
+-- control; no earlier statement can hold that lock, the table is new). Judged by what each step ADDS, so locks held
+-- before the probe do not matter.
+CREATE TEMP TABLE t65_lockctl (x integer) ON COMMIT DROP;
 DO $probe4265$
-DECLARE b jsonb; a1 jsonb; a2 jsonb; err text;
+DECLARE b jsonb; a1 jsonb; a2 jsonb; u jsonb; err text; ctl oid := 'pg_temp.t65_lockctl'::regclass;
 BEGIN
   b := {LOCKS};
   BEGIN
     EXECUTE {dq(REVOKES, '$rv$')};
     a1 := {LOCKS};
-    LOCK TABLE public.cloud_deal_messages IN ACCESS SHARE MODE;
+    LOCK TABLE pg_temp.t65_lockctl IN ACCESS SHARE MODE;
     a2 := {LOCKS};
     RAISE EXCEPTION 'undo-probe';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-probe' THEN err := SQLSTATE; END IF;
   END;
-  PERFORM set_config('keepr.h4265_probe', jsonb_build_object('before', b, 'after_revoke', a1, 'after_lock', a2, 'error', err,
-    'control_seen', coalesce(a2 @> '[{{"rel": "cloud_deal_messages", "mode": "AccessShareLock"}}]'::jsonb, false),
-    'after_unwind', {LOCKS})::text, true);
+  u := {LOCKS};
+  PERFORM set_config('keepr.h4265_probe', jsonb_build_object('error', err,
+    'revoke_added', {ADDED.format(after='a1', before='b')},
+    'control_added', {ADDED.format(after='a2', before='a1')},
+    'released', u = b)::text, true);
 END
 $probe4265$;
 """
@@ -576,19 +596,30 @@ def foreign_ok(res):
     if ok:
         for t in FOREIGN_TABLES:
             v = fr[t]
-            if not (isinstance(v, dict) and sorted(v) == ['gone_or_changed'] and is_int(v['gone_or_changed']) and v['gone_or_changed'] == 0):
+            if not (isinstance(v, dict) and sorted(v) == ['gone_or_changed', 'hashed'] and is_int(v['gone_or_changed'])
+                    and v['gone_or_changed'] == 0 and type(v['hashed']) is bool):
                 ok = False
-    shown = {t: (f"{v.get('gone_or_changed')} gone or changed" if isinstance(v, dict) else repr(v))
+        # the guard marker user always exists, so auth.users always has a hashed row
+        if ok and fr['auth.users']['hashed'] is not True:
+            ok = False
+    shown = {t: (f"{v.get('gone_or_changed')} gone or changed, hashed {v.get('hashed')}" if isinstance(v, dict) else repr(v))
              for t, v in fr.items()} if isinstance(fr, dict) else repr(fr)
     return ok, f"{'OK  ' if ok else 'BAD '} rows that existed before the fixtures: {json.dumps(shown)}"
 
 
+CONTROL_LOCK = [{'rel': 'lock-control', 'mode': 'AccessShareLock'}]
+
+
 def probe_ok(res):
+    """judged by what each step adds: the REVOKE statements add no relation lock; the positive control adds exactly its
+    one ACCESS SHARE lock on the new temp table; every lock taken inside the probe is released after it"""
     p = res.get('lock_probe')
-    ok = isinstance(p, dict) and p.get('error') is None and p.get('control_seen') is True and p.get('before') == [] and p.get('after_unwind') == []
-    mode = 'none' if isinstance(p, dict) and p.get('after_revoke') == [] else json.dumps(p.get('after_revoke') if isinstance(p, dict) else None)
-    return ok, f"{'OK  ' if ok else 'BAD '} lock probe: relation locks taken by the REVOKE statements: {mode}; positive control seen: " \
-               f"{p.get('control_seen') if isinstance(p, dict) else None}"
+    ok = (isinstance(p, dict) and p.get('error') is None and p.get('revoke_added') == [] and p.get('control_added') == CONTROL_LOCK
+          and p.get('released') is True)
+    g = (lambda k: p.get(k)) if isinstance(p, dict) else (lambda k: None)
+    added = 'none' if g('revoke_added') == [] else json.dumps(g('revoke_added'))
+    return ok, f"{'OK  ' if ok else 'BAD '} lock probe: relation locks added by the REVOKE statements: {added}; " \
+               f"positive control added {json.dumps(g('control_added'))}; released {g('released')}; error {g('error')}"
 
 
 def report(raw, mode='full'):
@@ -631,13 +662,18 @@ def report(raw, mode='full'):
         miss = []
         for c, detail in prim.items():
             v = str(o.get(c))
-            if not v.startswith('FAIL') or (detail is not None and v != 'FAIL: ' + detail):
+            if detail == 'PASS':  # declared: this control must stay PASS under the mutant
+                if v != 'PASS':
+                    miss.append(f'{c} declared PASS={v[:200]}')
+            elif not v.startswith('FAIL') or (detail is not None and v != 'FAIL: ' + detail):
                 miss.append(f'{c}={v[:200]}')
         if miss:
             out.append(f"NOT_CAUGHT {mid}: {'; '.join(miss)}")
             bad += 1
         else:
-            out.append(f"CAUGHT {mid} by FAIL in {', '.join(prim)}")
+            red = [c for c, d in prim.items() if d != 'PASS']
+            kept = [c for c, d in prim.items() if d == 'PASS']
+            out.append(f"CAUGHT {mid} by FAIL in {', '.join(red)}" + (f"; PASS as declared in {', '.join(kept)}" if kept else ''))
     o = res.get(f'mutant:{NEG[0]}')
     neg_good = isinstance(o, dict) and o.get('applied') is False and o.get('error') == NOT_APPLIED_ERROR
     out.append(f"{'NEG_OK' if neg_good else 'NEG_FAILED'} {NEG[0]} -> {json.dumps(o)[:300]}")
@@ -691,27 +727,36 @@ def selftest(green_ok=False):
     the selftest must then FAIL: proof that it can."""
     def env(marker, obj):
         return json.dumps({'message': f'Failed to run sql query: ERROR:  P0001: {marker} ' + json.dumps(obj) + '\nCONTEXT:  x'}) + '\nkt-sql: HTTP 400\n'
-    probe = {'before': [], 'after_revoke': [], 'after_lock': [{'rel': 'cloud_deal_messages', 'mode': 'AccessShareLock'}], 'error': None,
-             'control_seen': True, 'after_unwind': []}
+    probe = {'error': None, 'revoke_added': [], 'control_added': CONTROL_LOCK, 'released': True}
     good = {'mode': 'full', 'apply': {'ledger': 1, 'service_role_items': ''}, 'lock_probe': probe,
             'neg_before': {c: 'FAIL: x' for c in NEG_BEFORE}, 'controls': {c: 'PASS' for c in CONTROLS}, 'baseline_fp': 'x', 'fp_end': 'x',
             'rollback': 'ok', 'rb_state': {'service_role_items_differ': '', 'other_roles_same': True, 'ledger': 0},
-            'foreign_rows': {t: {'gone_or_changed': 0} for t in FOREIGN_TABLES},
+            'foreign_rows': {t: {'gone_or_changed': 0, 'hashed': t == 'auth.users'} for t in FOREIGN_TABLES},
             f'mutant:{NEG[0]}': {'applied': False, 'error': NOT_APPLIED_ERROR, 'want': 'not_applied'}}
     for mid, _l, _p, prim in MUTS:
-        good[f'mutant:{mid}'] = dict({c: ('FAIL: ' + d if d is not None else 'FAIL: x') for c, d in prim.items()}, applied=True, want='red')
+        good[f'mutant:{mid}'] = dict({c: ('PASS' if d == 'PASS' else 'FAIL: ' + d if d is not None else 'FAIL: x') for c, d in prim.items()},
+                                     applied=True, want='red')
     cases = [('all good', good, 0)]
     c = lambda: json.loads(json.dumps(good))
     b = c(); b['controls']['c05_tools_as_anon'] = 'FAIL: x'; cases.append(('a control fails', b, 1))
     b = c(); b['mutant:M02_block_B_left']['c14_statements_b'] = 'PASS'; cases.append(('a mutant not caught', b, 0 if green_ok else 1))
     b = c(); b['mutant:M01_mcp_tokens_left']['c01_privileges'] = 'FAIL: mcp_settings,mcp_tokens'; cases.append(('a mutant red on the wrong relations', b, 1))
     b = c(); b['neg_before']['c01_privileges'] = 'PASS'; cases.append(('a control passes before the apply', b, 1))
-    b = c(); b['lock_probe']['control_seen'] = False; cases.append(('lock probe without its positive control', b, 1))
-    b = c(); b['lock_probe']['before'] = [{'rel': 'mcp_tokens', 'mode': 'AccessShareLock'}]; cases.append(('a lock held before the probe', b, 1))
+    b = c(); b['lock_probe']['control_added'] = []; cases.append(('lock probe without its positive control', b, 1))
+    b = c(); b['lock_probe']['control_added'] = CONTROL_LOCK + [{'rel': 'mcp_tokens', 'mode': 'AccessShareLock'}]; cases.append(('positive control adds more than its lock', b, 1))
+    b = c(); b['lock_probe']['revoke_added'] = [{'rel': 'mcp_tokens', 'mode': 'AccessExclusiveLock'}]; cases.append(('the REVOKE statements add a lock', b, 1))
+    b = c(); b['lock_probe']['released'] = False; cases.append(('a probe lock not released', b, 1))
+    b = c(); b['lock_probe']['error'] = '55P03'; cases.append(('the probe failed', b, 1))
+    b = c(); b['mutant:P_mcp_tokens_insert']['c02_statements_a_c'] = 'FAIL: x'; cases.append(('a declared-PASS control red', b, 1))
+    b = c(); b['mutant:P_mcp_tokens_insert']['c14_statements_b'] = 'FAIL: mcp_tokens:SELECT=ok,mcp_tokens:INSERT=ok'; cases.append(('a probe red for a second privilege', b, 1))
+    b = c(); b['mutant:M03_maintain_left']['c02_statements_a_c'] = 'PASS'; cases.append(('a catalogue-only mutant with its declared PASS', b, 0))
     b = c(); b['foreign_rows']['cloud_deals']['gone_or_changed'] = 1; cases.append(('a foreign row changed', b, 1))
     b = c(); del b['foreign_rows']['auth.users']; cases.append(('foreign-row check without one table', b, 1))
     b = c(); b['foreign_rows']['mcp_tokens']['gone_or_changed'] = True; cases.append(('foreign-row count a boolean', b, 1))
     b = c(); b['foreign_rows']['mcp_tokens']['before'] = 3; cases.append(('a whole-table count in the result', b, 1))
+    b = c(); del b['foreign_rows']['mcp_tokens']['hashed']; cases.append(('hashed flag missing', b, 1))
+    b = c(); b['foreign_rows']['auth.users']['hashed'] = False; cases.append(('no auth.users row hashed', b, 1))
+    b = c(); b['foreign_rows']['mcp_tokens']['hashed'] = 1; cases.append(('hashed flag a number', b, 1))
     b = c(); b['mutant:M09_scrub_invoker']['c04_erase_as_service_role'] = 'ERROR XX000 boom'; cases.append(('a mutant ERROR', b, 1))
     b = c(); b[f'mutant:{NEG[0]}'] = {'applied': True, 'want': 'not_applied'}; cases.append(('negative control applied', b, 1))
     b = c(); del b[f'mutant:{NEG[0]}']; cases.append(('negative control missing', b, 1))
