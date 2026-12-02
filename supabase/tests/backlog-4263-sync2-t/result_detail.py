@@ -16,7 +16,7 @@ Checked in the SQL text of a harness folder (comments and single-quoted literals
   'ERROR ' || SQLSTATE || left(SQLERRM, n): the message names a constraint or a refusal; the row values of a
   violation are in its DETAIL, which R3 keeps out of every result.
   R3  (every folder in SHARED) no GET STACKED DIAGNOSTICS read of PG_EXCEPTION_DETAIL, PG_EXCEPTION_CONTEXT,
-      PG_EXCEPTION_HINT or MESSAGE_TEXT, anywhere.
+      PG_EXCEPTION_HINT or MESSAGE_TEXT, outside comments (inside string literals too).
   R4  (every folder in SHARED) a database-wide answer -- a call of a function in the folder's DBWIDE list, directly or
       through a query literal run by an EXECUTOR or EXECUTE, and every variable assigned from it (in text order) --
       reaches nothing but: a length or count (SAFE_FUNCS, the folder's SAFE_EXTRA), a comparison or membership test,
@@ -26,7 +26,10 @@ Checked in the SQL text of a harness folder (comments and single-quoted literals
       format, to_jsonb, left, RAISE, RETURN, a text variable that carries it on, ->> or #>> of another field.
 What R4 cannot see: a value carried around a loop's back edge (taint is followed in text order); a value written to a
 table and read back later; SQL assembled at run time from text it cannot read; a database-wide function missing from
-DBWIDE; and a SAFE_EXTRA helper's own body (each is listed with where it was read). What R1/R2 cannot see: a text
+DBWIDE; a mutant that widens a caller-scoped function (drops its owner filter), whose answer is database-wide only under
+that mutant; and a SAFE_EXTRA helper's own body (each is listed with where it was read). set_config(name, <answer>) is
+red, so a set_config / current_setting round trip of an answer is caught where the value is set. R3 reads statements
+outside comments, string literals included (an EXECUTE or format text). What R1/R2 cannot see: a text
 variable that holds text of another row; a field taken out with ->> or #>>; a value that reaches the output another
 way; SQL assembled at run time; and the composed texts a folder lists in COMPOSED (each is checked in its own folder).
 
@@ -99,6 +102,48 @@ def blank(sql):
                 j += 1
             out.append("'" + re.sub(r'[^\n]', ' ', sql[i + 1:j]) + "'")
             i = j + 1
+            continue
+        out.append(sql[i])
+        i += 1
+    return ''.join(out)
+
+
+def blank_comments(sql):
+    """comments replaced by spaces (newlines kept); string literals and dollar bodies kept"""
+    out, i, n = [], 0, len(sql)
+    while i < n:
+        if sql[i] == "'":
+            j = i + 1
+            while j < n:
+                if sql[j] == "'" and sql[j + 1:j + 2] == "'":
+                    j += 2
+                    continue
+                if sql[j] == "'":
+                    break
+                j += 1
+            out.append(sql[i:j + 1])
+            i = j + 1
+            continue
+        if sql.startswith('--', i) or sql.startswith('/*', i):
+            if sql.startswith('--', i):
+                j = sql.find('\n', i)
+                j = n if j < 0 else j
+                out.append(' ' * (j - i))
+            else:
+                depth, j = 0, i
+                while j < n:
+                    if sql.startswith('/*', j):
+                        depth += 1
+                        j += 2
+                    elif sql.startswith('*/', j):
+                        depth -= 1
+                        j += 2
+                        if depth == 0:
+                            break
+                    else:
+                        j += 1
+                out.append(re.sub(r'[^\n]', ' ', sql[i:j]))
+            i = j
             continue
         out.append(sql[i])
         i += 1
@@ -434,7 +479,7 @@ CUR_SAFE = set()
 DEPTH = [0]
 # calls that put a value into text or into a recorded result
 # (JSON builders are not sinks: the value they build is followed to where it is used, like any other expression)
-SINKS = {'rec', 'pass', 'concat', 'concat_ws', 'format', 'left', 'right', 'substr', 'substring', 'string_agg', 'quote_literal',
+SINKS = {'rec', 'pass', 'set_config', 'concat', 'concat_ws', 'format', 'left', 'right', 'substr', 'substring', 'string_agg', 'quote_literal',
          'quote_nullable', 'quote_ident', 'encode', 'replace', 'lower', 'upper', 'btrim', 'trim', 'ltrim', 'rtrim', 'to_char'}
 
 
@@ -445,7 +490,9 @@ def shared_findings(sql, folder_name):
     line = lambda i: t.count('\n', 0, i) + 1
     snip = lambda a, b: re.sub(r'\s+', ' ', sql[a:b]).strip()[:140]
     out = []
-    for m in re.finditer(r'\bGET\s+STACKED\s+DIAGNOSTICS\b[^;]*?\b(PG_EXCEPTION_DETAIL|PG_EXCEPTION_CONTEXT|PG_EXCEPTION_HINT|MESSAGE_TEXT)\b', t, re.I):
+    # R3 reads string literals too (a statement run by EXECUTE or built by format); only comments are left out
+    tc = blank_comments(sql)
+    for m in re.finditer(r'\bGET\s+STACKED\s+DIAGNOSTICS\b[^;]*?\b(PG_EXCEPTION_DETAIL|PG_EXCEPTION_CONTEXT|PG_EXCEPTION_HINT|MESSAGE_TEXT)\b', tc, re.I):
         out.append((line(m.start()), 'R3 error detail read: ' + m.group(1).upper(), snip(m.start(), m.end())))
     names = DBWIDE.get(folder_name, [])
     if not names:
@@ -651,6 +698,14 @@ SHARED_CASES = [  # (name, sql, red?): read as folder backlog-4263-sync2-erase
      "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  PERFORM pg_temp.finish((c ->> 'run_id')::uuid, ARRAY[b]);\nEND $p$;", False),
     ('an error recorded as SQLSTATE',
      "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  PERFORM 1;\n  EXCEPTION WHEN OTHERS THEN t := SQLSTATE; PERFORM pg_temp.rec('k', to_jsonb(t));\nEND $p$;", False),
+    ('set_config of the answer, read back',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  PERFORM set_config('x.c', c::text, true);\n  RETURN 'FAIL ' || current_setting('x.c');\nEND $p$;", True),
+    ('GET STACKED DIAGNOSTICS inside an EXECUTE string',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  EXECUTE 'DO $d$ DECLARE t text; BEGIN PERFORM 1/0; EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS t = PG_EXCEPTION_DETAIL; END $d$';\nEND $p$;", True),
+    ('GET STACKED DIAGNOSTICS inside a format text',
+     "CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  EXECUTE format('DO $d$ DECLARE t text; BEGIN NULL; EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS t = MESSAGE_TEXT; END $d$');\nEND $p$;", True),
+    ('GET STACKED DIAGNOSTICS named in a comment only',
+     'CREATE FUNCTION pg_temp.p() RETURNS text LANGUAGE plpgsql AS $p$ DECLARE c jsonb; t text; b uuid; n int; BEGIN\n  c := pg_temp.claim(false);\n  -- GET STACKED DIAGNOSTICS t = PG_EXCEPTION_DETAIL is never used\n  PERFORM 1;\nEND $p$;', False),
 ]
 
 

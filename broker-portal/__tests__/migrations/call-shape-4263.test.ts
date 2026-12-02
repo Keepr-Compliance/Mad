@@ -363,6 +363,29 @@ describe('BACKLOG-4263 call shape', () => {
     expect(rd).toContain('    if name in SHARED:\n        out += folder_shared(here)');
   });
 
+  it('the result-detail rule keeps every database-wide function of each folder in its list', () => {
+    const rd = read('backlog-4263-sync2-t/result_detail.py');
+    const block = rd.slice(rd.indexOf('DBWIDE = {'), rd.indexOf('}', rd.indexOf('DBWIDE = {')) + 1);
+    const lists = Object.fromEntries([...block.matchAll(/'([\w-]+)':\s*\[([^\]]*)\]/g)].map((m) => [m[1], [...m[2].matchAll(/'([\w.]+)'/g)].map((x) => x[1]).sort()]));
+    expect(lists).toEqual({
+      'backlog-4263-sync2-erase': ['cloud_blob_erase_claim', 'cloud_blob_erase_finish', 'cloud_blob_erase_note', 'cloud_blob_erase_scrub',
+        'cloud_blob_erase_secret', 'pg_temp.claim', 'pg_temp.finish', 'pg_temp.scrub'],
+      'backlog-4263-sync2-s1': ['cloud_computer_move_notice_claim'],
+      'backlog-4266': ['ai_app_notice_claim'],
+      'backlog-4265': ['cloud_blob_erase_claim', 'cloud_blob_erase_scrub'],
+      'backlog-4263-sync2-t': [], 'backlog-4263-sync2-s2': [], 'backlog-4263-sync2-n': [],
+    });
+  });
+
+  it('S1: the rollback step declares one outcome after 20261123130000, read from the ledger and the body md5', () => {
+    const h = read('backlog-4263-sync2-s1/harness-s1.sql');
+    expect(h).toContain("later := EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261123130000')");
+    expect(h).toContain("PERFORM pg_temp.rec('rollback', to_jsonb('ERROR ' || SQLSTATE));");
+    expect(h).toContain("PERFORM pg_temp.rec('rollback_declared_refusal', to_jsonb(SQLSTATE = 'P0001'\n      AND SQLERRM LIKE 'ROLLBACK 20261123100000: public.cloud_upsert_messages(uuid,uuid,uuid,jsonb) is not at the body 20261123100000 wrote (md5 %)'));");
+    const g = read('backlog-4263-sync2-s1/gen.py');
+    expect(g).toContain("    if later and rb == 'ERROR P0001' and declared:\n        out.append('rollback: not applicable after 20261123130000 (declared)')");
+  });
+
   it('apply-20261123120000.sql is the migration text unchanged, then its ledger row', () => {
     const w = read('backlog-4263-sync2-erase/apply-20261123120000.sql');
     const m = readFileSync(join(T, '../migrations/20261123120000_backlog_4263_cloud_blob_erase_schedule.sql'), 'utf8').replace(/\r\n?/g, '\n');

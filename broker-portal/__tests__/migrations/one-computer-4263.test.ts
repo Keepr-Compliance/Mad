@@ -571,10 +571,12 @@ describe('BACKLOG-4263 S1 one computer: rollback file and test-project harness a
   });
 
   it('harness refuses its rollback step unless it runs as one transaction: first statement of the rollback block, outside its handler', () => {
-    const blk = HARNESS.indexOf('DO $rb4263s1$\nBEGIN\n');
+    // the block declares one variable; its first statement is still the one-transaction check
+    const head = 'DO $rb4263s1$\nDECLARE later boolean;\nBEGIN\n';
+    const blk = HARNESS.indexOf(head);
     const chk = HARNESS.indexOf("  IF to_regclass('pg_temp.s1_out') IS NULL THEN\n    RAISE EXCEPTION");
     expect(blk).toBeGreaterThan(0);
-    expect(chk).toBe(blk + 'DO $rb4263s1$\nBEGIN\n'.length);
+    expect(chk).toBe(blk + head.length);
     expect(HARNESS.indexOf('EXECUTE $rbq$', chk)).toBeGreaterThan(chk);
     expect(HARNESS.indexOf('  BEGIN\n    EXECUTE $rbq$', chk)).toBeGreaterThan(chk);
   });
