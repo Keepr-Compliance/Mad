@@ -439,7 +439,7 @@ input 54bcc279cb6f6e244ea287bc0f0a832c supabase/tests/backlog-4263-sync2-s1/conc
 input b0e5dde2f915ab93ab99c37327f9fb83 supabase/tests/backlog-4263-sync2-s1/concurrency/stats-reset.sql
 input 787e304c22979c4bb9d1c9951fb8cea9 supabase/tests/backlog-4263-sync2-s1/concurrency/teardown.sql
 input 2f9cc4b1089cc8fb20aef05829d9ad7a supabase/tests/backlog-4263-sync2-s1/concurrency/verify.sql
-input e0b37ee28b929165e406acd922feb8d6 supabase/tests/backlog-4263-sync2-s1/harness-s1.sql
+input e194907f65687e5449146d761fc9ac78 supabase/tests/backlog-4263-sync2-s1/harness-s1.sql
 input bab45bf2fc475a65002cf7d48d9ea076 supabase/tests/backlog-4263-sync2-s1/rollback-20261123100000.sql
 input a00d5f79e7b997d576b285226bf9aa38 supabase/tests/backlog-4263-sync2-s2/apply-20261123130000.sql
 input 1dcc2594133d3dddefef5b156e60db17 supabase/tests/backlog-4263-sync2-s2/harness-s2.sql

@@ -724,16 +724,28 @@ $controls4263s1$;
 -- The first statement of the block that runs the rollback refuses unless this file runs as ONE transaction: the temp
 -- tables are ON COMMIT DROP, so under a transport that commits each statement they are gone here, and the block raises
 -- before the EXECUTE (outside the handler below), so the rollback cannot run.
+-- A later migration that replaced a function S1 wrote makes the rollback refuse by design. That state is read here
+-- from the ledger and the function's body md5, not from the error: rollback_later_version is true only when ledger row
+-- 20261123130000 exists AND cloud_upsert_messages is not at S1's body. rollback_declared_refusal is true only for the
+-- rollback's own refusal for that function (P0001, its fixed text, matched here); the message itself is not recorded.
 DO $rb4263s1$
+DECLARE later boolean;
 BEGIN
   IF to_regclass('pg_temp.s1_out') IS NULL THEN
     RAISE EXCEPTION 'harness-s1.sql must run as one transaction (pg_temp.s1_out is gone); the rollback step did not run';
   END IF;
+  later := EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261123130000')
+           AND (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = to_regprocedure('public.cloud_upsert_messages({nosp(HEAD['cloud_upsert_messages'][1])})'))
+               IS DISTINCT FROM '{NEW_MD5['cloud_upsert_messages']}';
+  PERFORM pg_temp.rec('rollback_later_version', to_jsonb(later));
+  PERFORM pg_temp.rec('rollback_declared_refusal', to_jsonb(false));
   BEGIN
     EXECUTE {dq(ROLLBACK, '$rbq$')};
     PERFORM pg_temp.rec('rollback', to_jsonb('ok'::text));
   EXCEPTION WHEN OTHERS THEN
-    PERFORM pg_temp.rec('rollback', to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 900)));
+    PERFORM pg_temp.rec('rollback', to_jsonb('ERROR ' || SQLSTATE));
+    PERFORM pg_temp.rec('rollback_declared_refusal', to_jsonb(SQLSTATE = 'P0001'
+      AND SQLERRM LIKE 'ROLLBACK 20261123100000: public.cloud_upsert_messages({nosp(HEAD['cloud_upsert_messages'][1])}) is not at the body 20261123100000 wrote (md5 %)'));
   END;
 END
 $rb4263s1$;
@@ -883,8 +895,15 @@ def report(raw):
         ok = o.get('applied') is True and str(o.get(primary, '')).startswith('FAIL:') and 'error' not in o
         bad += not (ok or GREEN_OK)
         out.append(('RED  ' if ok else 'GREEN') + f' {mid}: applied={o.get("applied")} primary={primary} red={red}' + (f' error={o.get("error")}' if 'error' in o else ''))
-    out.append('rollback: ' + str(res.get('rollback')))
-    bad += res.get('rollback') != 'ok'
+    # the rollback step: 'ok' everywhere, except on a database where 20261123130000 replaced cloud_upsert_messages
+    # (rollback_later_version, read from the ledger and the body md5): there its own refusal is the declared outcome
+    rb, later, declared = res.get('rollback'), res.get('rollback_later_version') is True, res.get('rollback_declared_refusal') is True
+    if later and rb == 'ERROR P0001' and declared:
+        out.append('rollback: not applicable after 20261123130000 (declared)')
+    else:
+        out.append('rollback: ' + str(rb) + (' (after 20261123130000; not the declared refusal)' if later else '')
+                   + (' (the declared refusal, but 20261123130000 is not there)' if declared and not later else ''))
+        bad += 1 if (later or rb != 'ok' or declared) else 0
     out.append(f"time: {res.get('t_start')} -> {res.get('t_end')}")
     out.append(f'controls {len(ORDER)} mutants {len(MUTANTS)}: ' + ('OK' if not bad else f'NOT OK ({bad} not as expected)'))
     return out, not bad
@@ -892,8 +911,9 @@ def report(raw):
 
 def selftest():
     """Offline: report() on canned outputs in kt-sql's two shapes (verdict lines only, no row data). Returns failures."""
-    def result(controls=None, mutants=None, rollback='ok'):
+    def result(controls=None, mutants=None, rollback='ok', later=False, declared=False):
         r = {'t_start': '2026-11-23T07:21:22.908979+00:00', 't_end': '2026-11-23T07:21:26.300032+00:00', 'rollback': rollback,
+             'rollback_later_version': later, 'rollback_declared_refusal': declared,
              'controls': {c: 'PASS' for c in ORDER}}
         r['controls'].update(controls or {})
         for mid, _, _, primary in MUTANTS:
@@ -912,7 +932,13 @@ def selftest():
         ('mutant error key', result(mutants={first_mid: {'error': 'MUTATION NOT APPLIED'}}), False, 'error=MUTATION NOT APPLIED'),
         ('control ERROR', result(controls={ORDER[0]: 'ERROR P0001 boom'}), False, f'FAIL {ORDER[0]}: ERROR'),
         ('control FAIL', result(controls={'c2b_backfill': 'FAIL: {}'}), False, 'FAIL c2b_backfill'),
-        ('rollback ERROR', result(rollback='ERROR 55P03 lock'), False, 'rollback: ERROR'),
+        ('rollback ERROR', result(rollback='ERROR 55P03'), False, 'rollback: ERROR'),
+        ('with 130000: the declared refusal', result(rollback='ERROR P0001', later=True, declared=True), True, 'rollback: not applicable after 20261123130000 (declared)'),
+        ('with 130000: the rollback succeeded', result(rollback='ok', later=True), False, 'not the declared refusal'),
+        ('with 130000: another SQLSTATE', result(rollback='ERROR 55P03', later=True), False, 'not the declared refusal'),
+        ('with 130000: another refusal (P0001)', result(rollback='ERROR P0001', later=True, declared=False), False, 'not the declared refusal'),
+        ('without 130000: the declared refusal', result(rollback='ERROR P0001', declared=True), False, '20261123130000 is not there'),
+        ('without 130000: the rollback succeeded', result(rollback='ok'), True, 'rollback: ok'),
         ('crash before result', 'ERROR:  P0001: harness-s1.sql refuses to run: TEST DATABASE ONLY\n', False, 'no S1_RESULT'),
         ('truncated result', result()[:4000], False, 'not complete JSON'),
         ('empty', '', False, 'no S1_RESULT'),
