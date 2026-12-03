@@ -336,10 +336,7 @@ BEGIN
     SELECT count(*) INTO v_n_msg FROM (
       SELECT 1 FROM public.cloud_messages m WHERE m.removed_at < v_cut LIMIT p_row_limit) x;
     SELECT count(*) INTO v_n_link FROM (
-      SELECT 1 FROM public.cloud_message_links l
-       WHERE l.removed_at < v_cut
-         AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = l.cloud_message_id AND m.removed_at IS NULL)
-       LIMIT p_row_limit) x;
+      SELECT 1 FROM public.cloud_message_links l WHERE l.removed_at < v_cut LIMIT p_row_limit) x;
     SELECT count(*) INTO v_n_dep FROM public.cloud_message_files f
      WHERE f.removed_at IS NULL
        AND f.cloud_message_id IN (SELECT m.id FROM public.cloud_messages m WHERE m.removed_at < v_cut LIMIT p_row_limit);
@@ -389,7 +386,7 @@ BEGIN
     DELETE FROM public.cloud_messages m WHERE m.id = ANY (v_msg) AND m.removed_at < v_cut;   /*HARD:messages_recheck*/
     GET DIAGNOSTICS v_n_msg = ROW_COUNT;
 
-    -- b. links removed more than 24 h ago whose message is live (they hold no content)
+    -- b. links removed more than 24 h ago (whatever their message's state; they hold no content)
     SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_link FROM (
       SELECT l.id FROM public.cloud_message_links l
        WHERE l.removed_at < v_cut                                                            /*HARD:links_age*/
@@ -997,14 +994,16 @@ def _facts(fn):
 
 _readers = ', '.join(f"'{x}'" for x in READERS_SPELLED)
 _fn_facts = ',\n    '.join(f"'{fn}', {_facts(fn)}" for fn in SIGS)
+_ALLP = 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'
 _tab_facts = ',\n    '.join(
     f"'{t}', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = 'public.{t}'::regclass)"
-    f" AND NOT has_table_privilege('anon', 'public.{t}', 'SELECT') AND NOT has_table_privilege('authenticated', 'public.{t}', 'SELECT')"
-    f" AND NOT has_table_privilege('service_role', 'public.{t}', 'SELECT')"
+    f" AND NOT has_table_privilege('anon', 'public.{t}', '{_ALLP}') AND NOT has_table_privilege('authenticated', 'public.{t}', '{_ALLP}')"
+    f" AND NOT has_table_privilege('service_role', 'public.{t}', '{_ALLP}')"
     + (f" AND has_table_privilege('mcp_reader', 'public.{t}', 'SELECT')"
+       f" AND NOT has_table_privilege('mcp_reader', 'public.{t}', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')"
        f" AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = '{t}' AND p.policyname = '{t}_select_own'"
        f" AND p.roles = '{{mcp_reader}}' AND p.cmd = 'SELECT')" if t != 'cloud_message_conversion_4271' else
-       f" AND NOT has_table_privilege('mcp_reader', 'public.{t}', 'SELECT')")
+       f" AND NOT has_table_privilege('mcp_reader', 'public.{t}', '{_ALLP}')")
     for t in NEW_TABLES)
 _fk_facts = ' AND '.join(f"EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = '{c}' AND k.conrelid = 'public.{t}'::regclass"
                          f" AND k.contype = 'f' AND k.convalidated)" for t, c, _d in FKS)
@@ -1111,6 +1110,9 @@ BEGIN
     v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.sig));
     IF v IS DISTINCT FROM r.want THEN bad := bad || (r.sig || ' ' || coalesce(v, 'missing')); END IF;
   END LOOP;
+  IF pg_catalog.to_regclass('public.cloud_message_files') IS NOT NULL AND EXISTS (SELECT 1 FROM public.cloud_message_files) THEN
+    bad := bad || 'cloud_message_files has rows (they cannot be restored)'::text;                /*RB:no_files*/
+  END IF;
   IF cardinality(bad) > 0 THEN
     RAISE EXCEPTION 'ROLLBACK {VERSION}: not at the expected state: %', bad;
   END IF;

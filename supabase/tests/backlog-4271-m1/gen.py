@@ -86,6 +86,17 @@ HARNESSES, OUTS = KIT.HARNESSES, KIT.outs()
 OUTS.update(MG.OUTS)
 
 
+RB_FILES = "EXISTS (SELECT 1 FROM public.cloud_message_files)"
+
+
+def rollback_rules(rb=None):
+    """the rollback refuses, in its pre-check, while any message file row exists (nothing could restore it)"""
+    rb = MG.ROLLBACK if rb is None else rb
+    pre_end = rb.find('$prerb4271m1$;')
+    return [] if 0 < rb.find(RB_FILES) < pre_end and rb.count('/*RB:no_files*/') == 1 else \
+        ['rollback: the pre-check does not refuse while cloud_message_files has rows']
+
+
 def static_selftest():
     """each static check must go red on a mutated migration text (each mutation proven applied)"""
     fails = 0
@@ -116,6 +127,11 @@ def static_selftest():
         got = static_results(mut, {**GRANTS, '_m4271_probe': ['authenticated']})[sid]
         print(('ok   red: ' if got else 'FAIL stayed green: ') + f'{name} -> {got[0] if got else sid}')
         fails += not got
+    print(f'MUTATION APPLIED the rollback refusal on file rows removed')
+    mut = MG.ROLLBACK.replace(RB_FILES, 'false', 1)
+    got = rollback_rules(mut) if mut != MG.ROLLBACK else []
+    print(('ok   red: ' if got else 'FAIL stayed green: ') + f'the rollback refusal on file rows removed -> {got[0] if got else "-"}')
+    fails += not got
     return fails
 
 if __name__ == '__main__':
@@ -131,7 +147,7 @@ if __name__ == '__main__':
         on_disk = {k[len(REL) + 1:]: v for k, v in disk.items() if k[len(REL) + 1:] in HARNESSES}
         sp = (KIT.stage_problems(on_disk) + KIT.stage_problems(HARNESSES) + KIT.partition_problems() + KIT.partition_problems(h=on_disk)
               + KIT.static_problems() + KIT.dbwide_problems()
-              + [f'static {k}: {x}' for k, v in static_results().items() for x in v])
+              + [f'static {k}: {x}' for k, v in static_results().items() for x in v] + rollback_rules())
         for x in sp:
             print('STAGE ' + x)
         bad += ['stage rules'] if sp else []

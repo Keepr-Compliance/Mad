@@ -17,7 +17,7 @@ BEGIN
       ('public.cloud_delete_deal(uuid,uuid)', '8890663b333c5bfe6ef6d79dd8174cb4'),
       ('public._cloud_todo_purge_deal(uuid,uuid)', '682278137a4b376696d45d118f4f6913'),
       ('public._cloud_fence_unreferenced(uuid,uuid[])', 'd0132bbeebc49feeb596703cdaeac558'),
-      ('public.cloud_blob_erase_claim(boolean,integer,integer)', 'af41b7ffeec93abaf065bfff26c6e916'),
+      ('public.cloud_blob_erase_claim(boolean,integer,integer)', '3ddf2b6857085524aca99bbc2ee5a7b6'),
       ('public.cloud_blob_erase_finish(uuid,uuid[],jsonb,text)', '5d6b901cf17134e2a1ee0a84d9fe5d1d'),
       ('public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)', 'dac1af69659425e8412967b82c59e423'),
       ('public._mcp_r_get_message(uuid,integer)', '9ca086720cde47ec1c00397aabf4b78a'),
@@ -27,6 +27,9 @@ BEGIN
     v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.sig));
     IF v IS DISTINCT FROM r.want THEN bad := bad || (r.sig || ' ' || coalesce(v, 'missing')); END IF;
   END LOOP;
+  IF pg_catalog.to_regclass('public.cloud_message_files') IS NOT NULL AND EXISTS (SELECT 1 FROM public.cloud_message_files) THEN
+    bad := bad || 'cloud_message_files has rows (they cannot be restored)'::text;                /*RB:no_files*/
+  END IF;
   IF cardinality(bad) > 0 THEN
     RAISE EXCEPTION 'ROLLBACK 20261203100000: not at the expected state: %', bad;
   END IF;

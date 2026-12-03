@@ -169,7 +169,7 @@ DBWIDE_COUNT_SQL = {
 # D3: the md5 of the claim body the count above was derived from: M1's own claim body (migration.py NEW_CLAIM: messages,
 # links and files removed more than 24 h ago; blobs no file row references, fenced or older than 24 h; objects with no
 # blob row). gen.py check fails when the claim body M1 deploys has another md5: the count and this pin change together.
-DBWIDE_SOURCE_MD5 = {'cloud_blob_erase_claim': 'af41b7ffeec93abaf065bfff26c6e916'}
+DBWIDE_SOURCE_MD5 = {'cloud_blob_erase_claim': '3ddf2b6857085524aca99bbc2ee5a7b6'}
 
 # Units that call a deployed function which catches 57014 (gen.py derives that list from the migrations): none in M1.
 CALLS_TRAPPING = {}
