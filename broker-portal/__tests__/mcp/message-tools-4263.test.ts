@@ -745,15 +745,17 @@ describe('argument names equal the migration', () => {
 });
 
 /**
- * Frame v2 (planned migration 20261123180000): body_spaces_shortened on each list row and on the opened message.
- * The v1 answers are the captured ones in fixtures/message-tools-4263.json (transcribed, not edited). The v2 answers
- * are CONSTRUCTED from the planned 20261123180000 answer: the captured v1 answer with v 2 and the flag added, nothing
- * else changed. They are re-captured from the database in the migration PR.
+ * Frame v2 of get_message (planned migration 20261123180000): body_spaces_shortened on the opened message only.
+ * list_deal_messages stays v1 and its rows carry no flag; a list answer claiming v 2 is a wrong shape.
+ * The v1 answers are the captured ones in fixtures/message-tools-4263.json (transcribed, not edited). The v2 get
+ * answers are CONSTRUCTED from the planned 20261123180000 answer: the captured v1 answer with v 2 and the flag added,
+ * nothing else changed. They are re-captured from the database in the migration PR. The v2 list answers below exist
+ * only to be rejected.
  */
-describe('frame v2: body_spaces_shortened', () => {
+describe('frame v2: body_spaces_shortened (get_message only)', () => {
   const FLAG = 'body_spaces_shortened';
   type Flag = boolean | null;
-  /** v2 list answer: the captured v1 page with v 2 and one flag per row (flagOf picks it). */
+  /** A list answer claiming v 2: the captured v1 page with v 2 and one flag per row (flagOf picks it). */
   function listV2(key: string, flagOf: (row: any, i: number) => Flag) {
     const a = clone(FX[key]);
     a.result.v = 2;
@@ -767,7 +769,6 @@ describe('frame v2: body_spaces_shortened', () => {
     a.result.message = { ...a.result.message, [FLAG]: flag };
     return a;
   }
-  const emailsTrue = (m: any, i: number): Flag => (m.channel === 'email' ? i % 2 === 0 : false);
   const unavailable = (r: { isError?: boolean; structuredContent?: unknown; content: Array<{ text: string }> }) => [
     r.isError,
     textOf(r),
@@ -787,16 +788,6 @@ describe('frame v2: body_spaces_shortened', () => {
     expect(textOf(g)).toBe(JSON.stringify(FX.get_email_cc.result));
     expect(JSON.stringify(g.structuredContent)).toBe(JSON.stringify(FX.get_email_cc.result));
     expect(textOf(g)).not.toContain(FLAG);
-  });
-
-  it.each(ERAS)('%s: a v2 list answer is passed on with each row\'s flag (true, false and null)', async (mode) => {
-    const v2 = listV2('list_da_linked_only', (m, i) => (i === 3 ? null : emailsTrue(m, i)));
-    expect(v2.result.messages.map((m: any) => m[FLAG])).toEqual([true, false, true, null]);
-    listAnswer = { data: v2 };
-    const l = await callTool('list_deal_messages', { deal_id: dealOf('list_da_linked_only') }, mode);
-    expect(l.isError).toBeFalsy();
-    expect(textOf(l)).toBe(JSON.stringify(v2.result));
-    expect(l.structuredContent).toEqual(v2.result);
   });
 
   it.each(ERAS)('%s: a v2 get answer is passed on with the flag true, false or null', async (mode) => {
@@ -835,6 +826,8 @@ describe('frame v2: body_spaces_shortened', () => {
         return a;
       },
     ],
+    ['v2 with the flag (true, false and null)', () => listV2('list_da_linked_only', (_m, i) => [true, false, true, null][i] as Flag)],
+    ['v2 with the flag false on every row', () => listV2('list_dcap_p1', () => false)],
     [
       'v2 with one row missing the flag',
       () => {
@@ -922,37 +915,49 @@ describe('frame v2: body_spaces_shortened', () => {
     expect(unavailable(g)).toEqual([true, TOOL_MESSAGES.unavailable, undefined]);
   });
 
-  it('each accepted list includes the v1 frame unchanged (the captured answers still pass it alone)', () => {
+  it('the accept lists: list is the v1 frame alone; get is v1 then v2', () => {
+    expect(LIST_DEAL_MESSAGES_SHAPES).toEqual([LIST_DEAL_MESSAGES_SHAPE]);
     expect(LIST_DEAL_MESSAGES_SHAPES[0]).toBe(LIST_DEAL_MESSAGES_SHAPE);
     expect(GET_MESSAGE_SHAPES[0]).toBe(GET_MESSAGE_SHAPE);
-    expect(LIST_DEAL_MESSAGES_SHAPES.length).toBe(2);
     expect(GET_MESSAGE_SHAPES.length).toBe(2);
   });
 
-  it.each(ERAS)('%s: the declared outputSchema: v is 1 or 2; the flag is declared, nullable and not required', async (mode) => {
+  it.each(ERAS)('%s: get_message declares v 1 or 2 and the flag (nullable, not required); list_deal_messages declares v 1 and no flag', async (mode) => {
     const { tools } = await listed(mode);
     const l = tools.find((t) => t.name === 'list_deal_messages')! as any;
     const g = tools.find((t) => t.name === 'get_message')! as any;
-    for (const t of [l, g]) expect(t.outputSchema.properties.v).toEqual({ type: 'integer', enum: [1, 2] });
-    const row = l.outputSchema.properties.messages.items;
+    expect(g.outputSchema.properties.v).toEqual({ type: 'integer', enum: [1, 2] });
     const msg = g.outputSchema.properties.message;
-    for (const o of [row, msg]) {
-      expect(o.properties[FLAG]).toEqual({ type: ['boolean', 'null'] });
-      expect(o.required).not.toContain(FLAG);
-    }
-    expect([...row.required].sort()).toEqual(Object.keys(FX.list_dcap_p1.result.messages[0]).sort());
+    expect(msg.properties[FLAG]).toEqual({ type: ['boolean', 'null'] });
+    expect(msg.required).not.toContain(FLAG);
     expect([...msg.required].sort()).toEqual(Object.keys(FX.get_email_cc.result.message).sort());
+    expect(l.outputSchema.properties.v).toEqual({ type: 'integer', enum: [1] });
+    const row = l.outputSchema.properties.messages.items;
+    expect(Object.keys(row.properties)).not.toContain(FLAG);
+    expect([...row.required].sort()).toEqual(Object.keys(FX.list_dcap_p1.result.messages[0]).sort());
+    expect(JSON.stringify(l)).not.toContain(FLAG);
   });
 
-  it('both descriptions carry the flag sentence from MESSAGE_FLAG_TEXT, and the get description says the parts join back to the shown body', () => {
+  it.each(ERAS)('%s: the list tool\'s description and outputSchema are exactly those served before frame v2 (a2ce2fdcf)', async (mode) => {
+    // fixtures/list-deal-messages-a2ce2fdcf.json: transcribed from commit a2ce2fdcf (before #3666).
+    const before = JSON.parse(readFileSync(path.join(__dirname, 'fixtures/list-deal-messages-a2ce2fdcf.json'), 'utf8'));
+    expect(MESSAGE_TOOL_TEXT.list_deal_messages.description).toBe(before.description);
+    const { tools } = await listed(mode);
+    const l = tools.find((t) => t.name === 'list_deal_messages')! as any;
+    expect(l.description).toBe(before.description);
+    expect(JSON.stringify(l.outputSchema)).toBe(JSON.stringify(before.outputSchema));
+  });
+
+  it('only the get description carries the flag sentence from MESSAGE_FLAG_TEXT, and it says the parts join back to the shown body', () => {
     const sentence = MESSAGE_FLAG_TEXT.body_spaces_shortened;
     expect(sentence.startsWith('When body_spaces_shortened is true,')).toBe(true);
-    expect(MESSAGE_TOOL_TEXT.list_deal_messages.description).toContain(sentence);
+    expect(MESSAGE_TOOL_TEXT.list_deal_messages.description).not.toContain(sentence);
+    expect(MESSAGE_TOOL_TEXT.list_deal_messages.description).not.toContain(FLAG);
     expect(MESSAGE_TOOL_TEXT.get_message.description).toContain(sentence);
     expect(MESSAGE_TOOL_TEXT.get_message.description).toContain('join the parts in order: they join back to the shown body;');
   });
 
-  it('the flag sentence has one source: its text appears once in the portal code, and both descriptions interpolate the constant', () => {
+  it('the flag sentence has one source: its text appears once in the portal code, and only the get description interpolates the constant', () => {
     const files: string[] = [];
     const walk = (dir: string) => {
       for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -973,6 +978,6 @@ describe('frame v2: body_spaces_shortened', () => {
       .filter(([, n]) => n > 0);
     expect(hits).toEqual([['lib/mcp/tools/text.ts', 1]]);
     const text = readFileSync(path.join(__dirname, '../../lib/mcp/tools/text.ts'), 'utf8');
-    expect(text.split('${MESSAGE_FLAG_TEXT.body_spaces_shortened}').length - 1).toBe(2);
+    expect(text.split('${MESSAGE_FLAG_TEXT.body_spaces_shortened}').length - 1).toBe(1);
   });
 });
