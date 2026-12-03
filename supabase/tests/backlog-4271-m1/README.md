@@ -146,6 +146,7 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
 | File | Class | Sent as |
 |---|---|---|
 | `apply-20261203100000.sql` | commits | one call that commits by design (the migration text and its ledger row, or the rollback) |
+| `dryrun-foreign-rows.sql` | fragment | never alone: put in front of a dry-run call (its rows are undone by that call's final RAISE) |
 | `harness-m1-controls-1.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |
 | `harness-m1-controls-2.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |
 | `harness-m1-controls-3.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |

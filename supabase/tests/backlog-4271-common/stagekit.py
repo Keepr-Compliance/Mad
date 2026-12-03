@@ -1215,7 +1215,8 @@ END $stage{self.tag}$;
                         f"{'; '.join(M.LOCKS[k] for k in M.STAGE_LOCKS[s])} | {units} |")
         static = ', '.join(f'`{u}`' for u in M.STAGE_UNITS['static'])
         sent = {'rolled_back': 'one call; ends in its result RAISE, so nothing persists',
-                'commits': 'one call that commits by design (the migration text and its ledger row, or the rollback)'}
+                'commits': 'one call that commits by design (the migration text and its ledger row, or the rollback)',
+                'fragment': 'never alone: put in front of a dry-run call (its rows are undone by that call\'s final RAISE)'}
         classes = '\n'.join(f'| `{f}` | {c} | {sent[c]} |' for f, c in sorted(self.CALL_CLASSES.items()))
         races = '\n'.join(f'| `{f}` | rolled_back | one call (one session of a race); ends in its result RAISE |' for f in sorted(self.HARNESSES) if '/' in f)
         races = ('\nRace sessions (`races/`, one call each; the two sessions of a race run at the same time):\n\n'

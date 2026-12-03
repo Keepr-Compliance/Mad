@@ -85,7 +85,7 @@ if not getattr(M, 'FINGERPRINT_OBJECTS', None):
 KIT = K.Kit(here=HERE, rel=REL, version=VERSION, label='harness-m1', tag='4271m1', result_marker='M4271_RESULT',
             file_prefix='harness-m1-', model=M, unit_body=UNIT_BODY, what=WHAT, readme_parts=README_PARTS,
             static_checks=STATIC_CHECKS, migration_exists=MIGRATION_EXISTS, dbwide_bodies=DBWIDE_BODIES,
-            extra_classes={f'apply-{VERSION}.sql': 'commits', f'rollback-{VERSION}.sql': 'commits'},
+            extra_classes={f'apply-{VERSION}.sql': 'commits', f'rollback-{VERSION}.sql': 'commits', 'dryrun-foreign-rows.sql': 'fragment'},
             generated_bodies=[*MG.NEW.values(), *(MG.OLD[fn][2] for fn in MG.OLD),
                               *(MG.fn_body(MG.SCOPE, fn) for fn in MG.HELPER_SIGS)])
 HARNESSES, OUTS = KIT.HARNESSES, KIT.outs()
@@ -144,10 +144,11 @@ if __name__ == '__main__':
     a = sys.argv[1:]
     if a[:1] == ['check']:
         bad = []
-        if not call_shape.gen_check(HERE, {'harness-m1-fixtures.sql': 'rolled_back', 'harness-m1-structure.sql': 'rolled_back', 'harness-m1-controls-1.sql': 'rolled_back', 'harness-m1-controls-2.sql': 'rolled_back', 'harness-m1-controls-3.sql': 'rolled_back', 'harness-m1-controls-4.sql': 'rolled_back', 'harness-m1-controls-5.sql': 'rolled_back', 'harness-m1-controls-6.sql': 'rolled_back', 'harness-m1-mutants-1.sql': 'rolled_back', 'harness-m1-mutants-2.sql': 'rolled_back', 'harness-m1-mutants-3.sql': 'rolled_back', 'harness-m1-mutants-4.sql': 'rolled_back', 'harness-m1-mutants-5.sql': 'rolled_back', 'harness-m1-mutants-6.sql': 'rolled_back', 'apply-20261203100000.sql': 'commits', 'rollback-20261203100000.sql': 'commits'}):
+        if not call_shape.gen_check(HERE, {'harness-m1-fixtures.sql': 'rolled_back', 'harness-m1-structure.sql': 'rolled_back', 'harness-m1-controls-1.sql': 'rolled_back', 'harness-m1-controls-2.sql': 'rolled_back', 'harness-m1-controls-3.sql': 'rolled_back', 'harness-m1-controls-4.sql': 'rolled_back', 'harness-m1-controls-5.sql': 'rolled_back', 'harness-m1-controls-6.sql': 'rolled_back', 'harness-m1-mutants-1.sql': 'rolled_back', 'harness-m1-mutants-2.sql': 'rolled_back', 'harness-m1-mutants-3.sql': 'rolled_back', 'harness-m1-mutants-4.sql': 'rolled_back', 'harness-m1-mutants-5.sql': 'rolled_back', 'harness-m1-mutants-6.sql': 'rolled_back', 'apply-20261203100000.sql': 'commits', 'rollback-20261203100000.sql': 'commits', 'dryrun-foreign-rows.sql': 'fragment'}):
             bad.append('call shape (folder)')
         if KIT.CALL_CLASSES != {**{f'harness-m1-{s}.sql': 'rolled_back' for s in KIT.STAGES if not K.is_race(s)},
-                                f'apply-{VERSION}.sql': 'commits', f'rollback-{VERSION}.sql': 'commits'}:  # races/: own table
+                                f'apply-{VERSION}.sql': 'commits', f'rollback-{VERSION}.sql': 'commits',
+                                'dryrun-foreign-rows.sql': 'fragment'}:  # races/: own table
             bad.append('CALL_CLASSES differ from the classes written in check')
         disk = {k: open(os.path.join(REPO, k), encoding='utf-8').read() for k in OUTS if os.path.exists(os.path.join(REPO, k))}
         on_disk = {k[len(REL) + 1:]: v for k, v in disk.items() if k[len(REL) + 1:] in HARNESSES}
