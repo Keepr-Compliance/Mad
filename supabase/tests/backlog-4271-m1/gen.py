@@ -273,6 +273,33 @@ def bound_values(t):
     return out
 
 
+def literal_lengths(t):
+    """the length of every single-quoted literal of t, with -- and /* */ comments skipped (an apostrophe in a comment
+    does not open a literal). Dollar-quoted bodies are scanned as code, so a literal inside a DO block is measured."""
+    out, i, n = [], 0, len(t)
+    while i < n:
+        if t.startswith('--', i):
+            j = t.find('\n', i)
+            i = n if j < 0 else j
+        elif t.startswith('/*', i):
+            j = t.find('*/', i + 2)
+            i = n if j < 0 else j + 2
+        elif t[i] == "'":
+            j, k = i + 1, 0
+            while j < n:
+                if t[j] == "'":
+                    if t[j + 1:j + 2] == "'":
+                        j, k = j + 2, k + 1
+                        continue
+                    break
+                j, k = j + 1, k + 1
+            out.append(k)
+            i = j + 1
+        else:
+            i += 1
+    return out
+
+
 def stage_problems(h, stage_units=None):
     """the stage rules on {relative file: text}"""
     p = []
@@ -333,7 +360,7 @@ def stage_problems(h, stage_units=None):
             if TRIGGER_DDL.search(t):
                 p.append(f'{f}: a trigger dropped or disabled in a hosted-bound stage')
             big = [int(x) for x in re.findall(r'repeat\((?:[^()]|\([^()]*\))*?,\s*(\d+)\)', t) if int(x) > HOSTED_BODY_MAX]
-            lit = max((len(x) for x in re.findall(r"'((?:[^']|'')*)'", t)), default=0)
+            lit = max(literal_lengths(t), default=0)
             if big or lit > HOSTED_BODY_MAX:
                 p.append(f'{f}: a body above {HOSTED_BODY_MAX} characters in a hosted-bound stage')
     return p
@@ -744,6 +771,9 @@ WANT_RULE = {
     'two marker occurrences in a hosted-bound stage': 'exactly one test database marker',
     'a trigger dropped in a hosted-bound stage': 'trigger dropped or disabled',
     'a body of 250,000 characters in a hosted-bound stage': 'a body above',
+    'a plain 250,000-character literal in the second unit of controls-1': 'a body above',
+    'a plain 250,000-character literal in the first unit of controls-5': 'a body above',
+    'the stage bound lowered below the cut threshold (20 s)': 'below the stage bound (20 s)',
     'a second statement after the stage block': 'is not the last statement',
     'the final RAISE removed (the call would commit)': '0 result blocks',
     'the rollback part removed': 'the rollback part is not once',
@@ -797,6 +827,11 @@ def selftest(green_ok=False):
         ('two marker occurrences in a hosted-bound stage', 'harness-m1-fixtures.sql', '-- ONE call that ends', f'-- marker {HOSTED_MD5}\n-- ONE call that ends'),
         ('a trigger dropped in a hosted-bound stage', hosted_f, "      res := 'PLACEHOLDER';\n", "      DROP TRIGGER x ON public.cloud_messages;\n      res := 'PLACEHOLDER';\n"),
         ('a body of 250,000 characters in a hosted-bound stage', hosted_f, "      res := 'PLACEHOLDER';\n", "      res := repeat('a', 250000);\n"),
+        ('a plain 250,000-character literal in the second unit of controls-1', hosted_f, unit('R2_daily_purge'),
+         unit('R2_daily_purge').replace("      res := 'PLACEHOLDER';\n", "      res := '" + 'a' * 250000 + "';\n")),
+        ('a plain 250,000-character literal in the first unit of controls-5', 'harness-m1-controls-5.sql', unit('CC1_counts_per_owner'),
+         unit('CC1_counts_per_owner').replace("      res := 'PLACEHOLDER';\n", "      res := '" + 'a' * 250000 + "';\n")),
+        ('the stage bound lowered below the cut threshold (20 s)', hosted_f, stage_line, "SET LOCAL statement_timeout = '20s';\n"),
         ('a second statement after the stage block', hosted_f, 'END $stage4271m1$;\n', 'END $stage4271m1$;\nSELECT 1;\n'),
         ('the final RAISE removed (the call would commit)', hosted_f, f"  RAISE EXCEPTION '{RESULT_MARKER} %', r;\n", ''),
         ('the rollback part removed', hosted_f, '   /*ROLLBACK:part*/', ''),
