@@ -53,6 +53,9 @@ PLANNED = {
     'CC3_ids_and_read_log': ('control', 'h.4 C-C3', 'S', ('in_call_apply',)),
     'CC4_apply_rollback_compare': ('control', 'h.4 C-C4', 'L', ('in_call_apply',)),
     'CC5_content_mismatch_refused': ('control', 'h.4 C-C5 (Q-CNT answer 0)', 'L', ('in_call_apply',)),
+    # R1 ruling (c): a removed copy differing from the representative makes the in-call apply refuse; expected answer:
+    # the conversion check failure (the apply raises 'conversion check failed'). DRY-RUN ONLY with its stage.
+    'CC6_removed_copy_divergence_refuses': ('control', 'h.4 C-C6 (R1 ruling c): expected conversion check failed', 'L', ('in_call_apply',)),
     'CD2_list_install_rows_after_conversion': ('control', 'c.5 C-D2 (Rev 7)', 'M', ('in_call_apply',)),
     # b.1 second send, rollback and re-apply
     'SEND2_second_send_refused_23505': ('control', 'b.1 Second send (Rev 2, M5); task plan acceptance', 'L', ('in_call_apply',)),
@@ -117,7 +120,7 @@ STAGE_UNITS = {
                    'CI2b_settings_writer_paths_green', 'CI5_upsert_files_feature_off', 'CT1_todo_tables_fingerprint_and_purge',
                    'S3_retired_tables_refuse_writes'],
     'controls-5': ['CC1_counts_per_owner', 'CC2_content_hashes_per_owner', 'CC3_ids_and_read_log', 'CC4_apply_rollback_compare',
-                   'CC5_content_mismatch_refused', 'CD2_list_install_rows_after_conversion'],
+                   'CC5_content_mismatch_refused', 'CC6_removed_copy_divergence_refuses', 'CD2_list_install_rows_after_conversion'],
     'controls-6': ['SEND2_second_send_refused_23505', 'RBRA_rollback_then_reapply'],
     'mutants-1': ['R1m_explicit_message_delete_dropped', 'R2m_orphans_call_dropped_from_purge', 'R2bm_orphan_helper_without_other_link_test'],
     'mutants-2': ['R4m_owner_key_removed_from_messages', 'R6m_cut_dropped_inside_delete', 'R6bm_fence_checks_deal_files'],
