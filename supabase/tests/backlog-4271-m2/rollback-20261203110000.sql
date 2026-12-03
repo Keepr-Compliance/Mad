@@ -5,6 +5,9 @@
 -- 20261118130000), drops the two triggers and their functions and the two added columns, makes
 -- mcp_message_reads.cloud_deal_id NOT NULL again, grants SELECT on the retired tables back to authenticated, and
 -- removes the ledger row. Refuses (nothing changed) while any read-log row has no deal.
+-- Not restored: the can_change_todos values (the column is dropped); message_scope_max (always 'deal' in step 1); read-log
+-- rows written after 20261203110000 for messages created by the new writer keep their message ids, which name no row once
+-- 20261203100000 is rolled back (its id mapping covers only reads made before 20261203100000).
 -- Locks until commit: ACCESS EXCLUSIVE on mcp_connections, mcp_message_reads and ai_app_connect_notices; the pg_proc
 -- rows of the nine functions; one ledger row. lock_timeout 3s first.
 SET LOCAL lock_timeout = '3s';

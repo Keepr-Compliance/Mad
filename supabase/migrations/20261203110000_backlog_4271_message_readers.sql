@@ -51,7 +51,7 @@ ALTER TABLE public.mcp_message_reads ALTER COLUMN cloud_deal_id DROP NOT NULL;
 ALTER TABLE public.ai_app_connect_notices ADD COLUMN IF NOT EXISTS can_change_todos boolean NOT NULL DEFAULT false;
 
 CREATE OR REPLACE FUNCTION public._mcp_connection_scope_fixed()
-RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
+RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
 BEGIN
   IF (TG_OP = 'UPDATE' AND TG_WHEN = 'BEFORE' AND TG_LEVEL = 'ROW' AND TG_TABLE_SCHEMA = 'public'
       AND TG_TABLE_NAME = 'mcp_connections') IS NOT TRUE THEN
@@ -70,7 +70,7 @@ CREATE OR REPLACE TRIGGER mcp_connections_scope_fixed
   EXECUTE FUNCTION public._mcp_connection_scope_fixed();
 
 CREATE OR REPLACE FUNCTION public._mcp_connection_scope_max_fixed()
-RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
+RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
 BEGIN
   IF (TG_OP = 'UPDATE' AND TG_WHEN = 'BEFORE' AND TG_LEVEL = 'ROW' AND TG_TABLE_SCHEMA = 'public'
       AND TG_TABLE_NAME = 'mcp_connections') IS NOT TRUE THEN
@@ -954,14 +954,14 @@ BEGIN
                 WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
           AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
         FROM pg_catalog.pg_proc p WHERE p.oid = 'public._mcp_todo_call(text,bytea,text,text,jsonb)'::regprocedure),
-    '_mcp_connection_scope_fixed', (SELECT md5(p.prosrc) = '798722e209532bfdf6c0d4e09272cdea' AND p.prosecdef AND p.provolatile = 'v'
+    '_mcp_connection_scope_fixed', (SELECT md5(p.prosrc) = '798722e209532bfdf6c0d4e09272cdea' AND NOT p.prosecdef AND p.provolatile = 'v'
           AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
           AND (SELECT array_agg(DISTINCT a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
                 WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
         FROM pg_catalog.pg_proc p WHERE p.oid = 'public._mcp_connection_scope_fixed()'::regprocedure),
     'mcp_connections_scope_fixed', EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'mcp_connections_scope_fixed' AND t.tgrelid = 'public.mcp_connections'::regclass
                       AND NOT t.tgisinternal AND t.tgenabled = 'O' AND t.tgfoid = 'public._mcp_connection_scope_fixed()'::regprocedure),
-    '_mcp_connection_scope_max_fixed', (SELECT md5(p.prosrc) = '186f5f8ec6fb31a3265dd24ac67adbde' AND p.prosecdef AND p.provolatile = 'v'
+    '_mcp_connection_scope_max_fixed', (SELECT md5(p.prosrc) = '186f5f8ec6fb31a3265dd24ac67adbde' AND NOT p.prosecdef AND p.provolatile = 'v'
           AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
           AND (SELECT array_agg(DISTINCT a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
                 WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
@@ -976,12 +976,20 @@ BEGIN
                                    AND a.attname = 'cloud_deal_id' AND NOT a.attnotnull AND NOT a.attisdropped),
     'can_change_todos', EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.ai_app_connect_notices'::regclass
                                  AND a.attname = 'can_change_todos' AND a.atttypid = 'boolean'::regtype AND a.attnotnull AND NOT a.attisdropped),
-    'retired_no_api_privilege', NOT (has_table_privilege('anon', 'public.cloud_deal_messages', 'SELECT')
-                                     OR has_table_privilege('authenticated', 'public.cloud_deal_messages', 'SELECT')
-                                     OR has_table_privilege('service_role', 'public.cloud_deal_messages', 'SELECT')
-                                     OR has_table_privilege('anon', 'public.cloud_deal_files', 'SELECT')
-                                     OR has_table_privilege('authenticated', 'public.cloud_deal_files', 'SELECT')
-                                     OR has_table_privilege('service_role', 'public.cloud_deal_files', 'SELECT')),
+    'retired_no_api_privilege', NOT (has_table_privilege('anon', 'public.cloud_deal_messages', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_any_column_privilege('anon', 'public.cloud_deal_messages', 'SELECT, INSERT, UPDATE, REFERENCES')
+                                     OR has_table_privilege('authenticated', 'public.cloud_deal_messages', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_any_column_privilege('authenticated', 'public.cloud_deal_messages', 'SELECT, INSERT, UPDATE, REFERENCES')
+                                     OR has_table_privilege('service_role', 'public.cloud_deal_messages', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_any_column_privilege('service_role', 'public.cloud_deal_messages', 'SELECT, INSERT, UPDATE, REFERENCES')
+                                     OR has_table_privilege('anon', 'public.cloud_deal_files', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_any_column_privilege('anon', 'public.cloud_deal_files', 'SELECT, INSERT, UPDATE, REFERENCES')
+                                     OR has_table_privilege('authenticated', 'public.cloud_deal_files', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_any_column_privilege('authenticated', 'public.cloud_deal_files', 'SELECT, INSERT, UPDATE, REFERENCES')
+                                     OR has_table_privilege('service_role', 'public.cloud_deal_files', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_any_column_privilege('service_role', 'public.cloud_deal_files', 'SELECT, INSERT, UPDATE, REFERENCES')),
+    'reader_policies', ((SELECT count(*) FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_messages') = 1
+                         AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_messages' AND p.policyname = 'cloud_messages_select_own' AND p.permissive = 'PERMISSIVE' AND p.cmd = 'SELECT' AND p.roles = '{mcp_reader}' AND p.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))' AND p.with_check IS NULL)
+                         AND (SELECT count(*) FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_message_links') = 1
+                         AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_message_links' AND p.policyname = 'cloud_message_links_select_own' AND p.permissive = 'PERMISSIVE' AND p.cmd = 'SELECT' AND p.roles = '{mcp_reader}' AND p.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))' AND p.with_check IS NULL)
+                         AND (SELECT count(*) FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_message_files') = 1
+                         AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_message_files' AND p.policyname = 'cloud_message_files_select_own' AND p.permissive = 'PERMISSIVE' AND p.cmd = 'SELECT' AND p.roles = '{mcp_reader}' AND p.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))' AND p.with_check IS NULL)
+                         AND (SELECT count(*) FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_deals') = 1
+                         AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_deals' AND p.policyname = 'cloud_deals_select_own' AND p.permissive = 'PERMISSIVE' AND p.cmd = 'SELECT' AND p.roles = '{authenticated}' AND p.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))' AND p.with_check IS NULL)),
     'retired_named_by_no_function', (SELECT count(*) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace
                         AND (strpos(p.prosrc, 'cloud_deal_messages') > 0 OR strpos(p.prosrc, 'cloud_deal_files') > 0)) = 0) INTO v;
   SELECT array_agg(e.key ORDER BY e.key) INTO bad FROM jsonb_each(v) e WHERE e.value IS DISTINCT FROM 'true'::jsonb;

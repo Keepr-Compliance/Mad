@@ -641,6 +641,30 @@
       "plan": "reviewer Q-1, Q-3: refused outcome, own rows only, before the day count",
       "cost": "S",
       "flags": []
+    },
+    "PRIV1_retired_tables_no_api_privilege_any_kind": {
+      "kind": "static",
+      "plan": "reviewer M2-2: every table and column privilege, three API roles",
+      "cost": "S",
+      "flags": []
+    },
+    "POL1_reader_policies_must_hold": {
+      "kind": "static",
+      "plan": "the four policies the readers depend on, predicate included, must hold",
+      "cost": "S",
+      "flags": []
+    },
+    "PR1_no_incomplete_line_at_pr": {
+      "kind": "static",
+      "plan": "reviewer M2-8: gen.py check --pr only",
+      "cost": "S",
+      "flags": []
+    },
+    "PR2_fixture_captured_at_pr": {
+      "kind": "static",
+      "plan": "reviewer M2-8: gen.py check --pr only",
+      "cost": "S",
+      "flags": []
     }
   },
   "stages": {
@@ -879,7 +903,11 @@
     "ABT1_about_texts_match_step1_file_facts",
     "FR3_fixture_file_matches_frame_v3",
     "RB2_rollback_restores_seven_by_extraction",
-    "QR1_inactive_refusal_owner_scoped_before_day_count"
+    "QR1_inactive_refusal_owner_scoped_before_day_count",
+    "PRIV1_retired_tables_no_api_privilege_any_kind",
+    "POL1_reader_policies_must_hold",
+    "PR1_no_incomplete_line_at_pr",
+    "PR2_fixture_captured_at_pr"
   ],
   "files": {
     "supabase/tests/backlog-4271-m2/harness-m2-cap.sql": "796611b07728fce576f7b30abe0e1c44",

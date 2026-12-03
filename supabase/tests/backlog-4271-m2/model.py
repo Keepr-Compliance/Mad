@@ -123,6 +123,10 @@ PLANNED = {
     'FR3_fixture_file_matches_frame_v3': ('static', 'SC7: message-tools-4271-20261203110000.json', 'S', ()),
     'RB2_rollback_restores_seven_by_extraction': ('static', 'b.2 Rollback', 'S', ()),
     'QR1_inactive_refusal_owner_scoped_before_day_count': ('static', 'reviewer Q-1, Q-3: refused outcome, own rows only, before the day count', 'S', ()),
+    'PRIV1_retired_tables_no_api_privilege_any_kind': ('static', 'reviewer M2-2: every table and column privilege, three API roles', 'S', ()),
+    'POL1_reader_policies_must_hold': ('static', 'the four policies the readers depend on, predicate included, must hold', 'S', ()),
+    'PR1_no_incomplete_line_at_pr': ('static', 'reviewer M2-8: gen.py check --pr only', 'S', ()),
+    'PR2_fixture_captured_at_pr': ('static', 'reviewer M2-8: gen.py check --pr only', 'S', ()),
 }
 
 # The negative control the generator adds to every mutants stage (not a planned id): a no-op whose proof must read false.
@@ -161,7 +165,8 @@ STAGE_UNITS = {
     'capture': ['CAP1_list_and_get_answers_captured'],
     'static': ['EX1_seven_bodies_extracted_each_edit_once', 'PRE1_precheck_md5s_equal_replay', 'GR1_new_functions_revoked_then_granted',
                'ABT1_about_texts_match_step1_file_facts', 'FR3_fixture_file_matches_frame_v3', 'RB2_rollback_restores_seven_by_extraction',
-               'QR1_inactive_refusal_owner_scoped_before_day_count'],
+               'QR1_inactive_refusal_owner_scoped_before_day_count', 'PRIV1_retired_tables_no_api_privilege_any_kind',
+               'POL1_reader_policies_must_hold', 'PR1_no_incomplete_line_at_pr', 'PR2_fixture_captured_at_pr'],
 }
 
 # DRY-RUN DATABASE ONLY by ruling (ruling D f): every mutants stage, the cap stage (bodies above 200,000 characters) and
