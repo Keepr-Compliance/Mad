@@ -166,6 +166,11 @@ DBWIDE_COUNT_SQL = {
         " AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name))"),
 }
 
+# D3: the md5 of the claim body the count above was derived from. gen.py check fails when the claim body M1 will deploy
+# has another md5. Until M1's own claim body is written that body is the current one (20261123110000, by extraction);
+# when M1's claim body is written, this md5 and the count text change together.
+DBWIDE_SOURCE_MD5 = {'cloud_blob_erase_claim': '3eac70008dafbee6985acb8f5a9e9ba8'}
+
 # Units that call a deployed function which catches 57014 (gen.py derives that list from the migrations): none in M1.
 CALLS_TRAPPING = {}
 

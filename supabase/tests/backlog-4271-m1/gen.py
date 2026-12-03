@@ -65,9 +65,12 @@ README_PARTS = {
 # C6: the static ids' implementing checks (none until the migration is written) and whether its file exists
 STATIC_CHECKS = {}
 MIGRATION_EXISTS = any(f.startswith(VERSION + '_') for f in os.listdir(os.path.join(REPO, 'supabase', 'migrations')))
+# D3: the body of each database-wide function that M1 will deploy. Today: its current last definition (M1's own claim
+# body does not exist yet); the build replaces this with the body M1 generates.
+DBWIDE_BODIES = {fn: K.last_bodies()[fn][1] for fn in M.DBWIDE_COUNT_SQL}
 KIT = K.Kit(here=HERE, rel=REL, version=VERSION, label='harness-m1', tag='4271m1', result_marker='M4271_RESULT',
             file_prefix='harness-m1-', model=M, unit_body=UNIT_BODY, what=WHAT, readme_parts=README_PARTS,
-            static_checks=STATIC_CHECKS, migration_exists=MIGRATION_EXISTS)
+            static_checks=STATIC_CHECKS, migration_exists=MIGRATION_EXISTS, dbwide_bodies=DBWIDE_BODIES)
 HARNESSES, OUTS = KIT.HARNESSES, KIT.outs()
 
 if __name__ == '__main__':
@@ -81,7 +84,7 @@ if __name__ == '__main__':
         disk = {k: open(os.path.join(REPO, k), encoding='utf-8').read() for k in OUTS if os.path.exists(os.path.join(REPO, k))}
         on_disk = {k[len(REL) + 1:]: v for k, v in disk.items() if k[len(REL) + 1:] in HARNESSES}
         sp = (KIT.stage_problems(on_disk) + KIT.stage_problems(HARNESSES) + KIT.partition_problems() + KIT.partition_problems(h=on_disk)
-              + KIT.static_problems())
+              + KIT.static_problems() + KIT.dbwide_problems())
         for x in sp:
             print('STAGE ' + x)
         bad += ['stage rules'] if sp else []

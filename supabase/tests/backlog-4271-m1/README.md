@@ -46,20 +46,28 @@ planned ids and their stages) and `lib/` are its sources.
 7. Deployed functions that catch 57014 (their own `WHEN query_canceled` handler): if the stage bound fires inside one,
    it answers `timeout` and the rest of the call runs unbounded. A unit may call one only when `model.CALLS_TRAPPING`
    declares it; the unit then records the function's outcome, and the reporter never reads `timeout` (or no outcome) as
-   good. The list is derived from the last body of every function in `supabase/migrations/*.sql` (10 today):
-   - `_mcp_todo_call` (last defined in 20261118130000)
-   - `mcp_find_people` (last defined in 20261118150000)
-   - `mcp_get_deal` (last defined in 20261114110000)
-   - `mcp_get_deal_checklists` (last defined in 20261114110000)
-   - `mcp_get_message` (last defined in 20261123140000)
-   - `mcp_get_status` (last defined in 20261112170000)
-   - `mcp_list_all_deals` (last defined in 20261118100000)
-   - `mcp_list_deal_messages` (last defined in 20261123140000)
-   - `mcp_list_deals` (last defined in 20261114110000)
-   - `mcp_list_todos` (last defined in 20261118150000)
+   good. The list is derived from the last body of every function in `supabase/migrations/*.sql`, transitively (a
+   function that calls a listed function is listed); a call is matched schema-qualified or not, with quoted
+   identifiers or not. A function name built at run time (`format('%I', ...)`, an EXECUTE of a composed string) is
+   invisible to this rule. 14 today (10 with their own handler):
+   - `_mcp_todo_call` (last defined in 20261118130000; its own handler)
+   - `mcp_add_todo` (last defined in 20261118130000; calls `_mcp_todo_call`)
+   - `mcp_find_people` (last defined in 20261118150000; its own handler)
+   - `mcp_get_deal` (last defined in 20261114110000; its own handler)
+   - `mcp_get_deal_checklists` (last defined in 20261114110000; its own handler)
+   - `mcp_get_message` (last defined in 20261123140000; its own handler)
+   - `mcp_get_status` (last defined in 20261112170000; its own handler)
+   - `mcp_list_all_deals` (last defined in 20261118100000; its own handler)
+   - `mcp_list_deal_messages` (last defined in 20261123140000; its own handler)
+   - `mcp_list_deals` (last defined in 20261114110000; its own handler)
+   - `mcp_list_todos` (last defined in 20261118150000; its own handler)
+   - `mcp_remove_todo` (last defined in 20261118130000; calls `_mcp_todo_call`)
+   - `mcp_restore_todo` (last defined in 20261118130000; calls `_mcp_todo_call`)
+   - `mcp_update_todo` (last defined in 20261118130000; calls `_mcp_todo_call`)
 8. A unit that calls a database-wide function (`model.DBWIDE_CALLS`) first counts other owners' rows that function could
    act on (`model.DBWIDE_COUNT_SQL`; the result carries the count as a number only) and calls it only when the count is
-   0; a count above 0 reads NOT OK.
+   0; a count above 0 reads NOT OK. Each count is pinned to the md5 of the function body it mirrors
+   (`model.DBWIDE_SOURCE_MD5`); `check` fails when the body to be deployed has another md5.
 9. Once `supabase/migrations/20261203100000_*.sql` exists, every static id must have an implementing check.
 
 ## Stages

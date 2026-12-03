@@ -137,21 +137,52 @@ def executed_texts(t):
 MIGRATIONS = os.path.join(KIT_HERE, '..', '..', 'migrations')
 
 
-def derive_trapping(mig_dir=MIGRATIONS):
-    """{function name: version of its last definition} for every function whose LAST body (in version order over
-    supabase/migrations/*.sql) has a handler that catches 57014 (C2). Derived from the bodies, not hand-listed."""
+def last_bodies(mig_dir=MIGRATIONS):
+    """{function name: (version, body)}: the LAST definition of every function, in version order over
+    supabase/migrations/*.sql (name keyed; quoted identifiers accepted)"""
     last = {}
     for f in sorted(x for x in os.listdir(mig_dir) if x.endswith('.sql')):
         s = open(os.path.join(mig_dir, f), encoding='utf-8').read()
-        for m in re.finditer(r'(?i)CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:public\.)?"?([A-Za-z_][A-Za-z0-9_]*)"?\s*\(', s):
+        for m in re.finditer(r'(?i)CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:"?public"?\s*\.\s*)?"?([A-Za-z_][A-Za-z0-9_]*)"?\s*\(', s):
             b = re.search(r'(?is)\bAS\s+(\$[A-Za-z_0-9]*\$)(.*?)\1', s[m.end():])
             if b:
                 last[m.group(1).lower()] = (f[:14], b.group(2))
-    return {n: v for n, (v, body) in sorted(last.items()) if traps_cancel(body)}
+    return last
+
+
+def call_re(name):
+    """a call of name: schema-qualified or not, identifiers quoted or not, any spacing; not its own CREATE FUNCTION"""
+    return re.compile(r'(?i)(?<!FUNCTION )(?<![\w."])(?:"?public"?\s*\.\s*)?"?' + re.escape(name) + r'"?\s*\(')
+
+
+def calls(names, text):
+    """the names in names that text (comments skipped) calls"""
+    code = code_only(text)
+    return sorted({n for n in names if call_re(n).search(code)})
+
+
+def derive_trapping(mig_dir=MIGRATIONS):
+    """{function name: (version of its last definition, None if its own body catches 57014, else the trapping function
+    it calls)} for every function whose LAST body catches 57014 or calls (directly or through others) a function that
+    does: the transitive closure over the last bodies (C2, D2). Derived from the bodies, not hand-listed. A name built
+    at run time (format('%I'), EXECUTE of a composed string) is not seen."""
+    last = last_bodies(mig_dir)
+    trap = {n: (v, None) for n, (v, body) in last.items() if traps_cancel(body)}
+    grew = True
+    while grew:
+        grew = False
+        for n, (v, body) in sorted(last.items()):
+            if n not in trap:
+                via = calls(trap, body)
+                if via:
+                    trap[n] = (v, via[0])
+                    grew = True
+    return dict(sorted(trap.items()))
 
 
 TRAPPING = derive_trapping()
 TRAP_PICK = 'mcp_get_message' if 'mcp_get_message' in TRAPPING else next(iter(TRAPPING))
+TRAP_VIA = next((n for n, (_v, via) in TRAPPING.items() if via), None)   # a transitive entry, for the selftest
 assert TRAPPING, 'C2: the scan found no function that catches 57014 (it must find the MCP wrappers)'
 
 
@@ -229,7 +260,7 @@ def transport(raw, marker):
 # ------------------------------------------------------------------------------------------------ the kit
 class Kit:
     def __init__(self, here, rel, version, label, tag, result_marker, file_prefix, model, unit_body, what, readme_parts,
-                 static_checks=None, migration_exists=None):
+                 static_checks=None, migration_exists=None, dbwide_bodies=None):
         self.here, self.rel, self.version, self.label, self.tag = here, rel, version, label, tag
         self.result_marker, self.file_prefix, self.M, self.unit_body = result_marker, file_prefix, model, unit_body
         self.what, self.readme_parts = what, readme_parts
@@ -238,10 +269,13 @@ class Kit:
         # Q9: units that call a database-wide function, and the count query that must read 0 before the call
         self.dbwide = dict(getattr(model, 'DBWIDE_CALLS', {}))
         self.dbwide_sql = dict(getattr(model, 'DBWIDE_COUNT_SQL', {}))
+        # D3: the md5 of the body each count was derived from, and the body the folder will deploy (given by the folder)
+        self.dbwide_src_md5 = dict(getattr(model, 'DBWIDE_SOURCE_MD5', {}))
+        self.dbwide_bodies = dict(dbwide_bodies or {})
         # C6: the static ids' implementing checks, and whether the migration file exists yet
         self._args = dict(here=here, rel=rel, version=version, label=label, tag=tag, result_marker=result_marker,
                           file_prefix=file_prefix, model=model, unit_body=unit_body, what=what, readme_parts=readme_parts,
-                          static_checks=static_checks, migration_exists=migration_exists)
+                          static_checks=static_checks, migration_exists=migration_exists, dbwide_bodies=dbwide_bodies)
         self.static_checks = dict(static_checks or {})
         self.migration_exists = migration_exists
         self.STAGES = list(model.STAGES)
@@ -509,10 +543,15 @@ END $stage{self.tag}$;
             n = b.count("RAISE EXCEPTION 'undo-unit';")
             if n != 1:
                 p.append(f"{f}: unit {u} has {n} RAISE EXCEPTION 'undo-unit' (want exactly 1)")
+            # D1: and it is the statement right before the unit's handler (inside the handler it never runs)
+            h = b.find('EXCEPTION WHEN OTHERS THEN')
+            if h < 0 or not code_only(b[:h]).rstrip().endswith("RAISE EXCEPTION 'undo-unit';") \
+                    or "RAISE EXCEPTION 'undo-unit';" in b[h:]:
+                p.append(f"{f}: unit {u}: RAISE EXCEPTION 'undo-unit' is not the statement right before its EXCEPTION WHEN OTHERS")
         if t.count("RAISE EXCEPTION 'undo-unit';") != len(blocks):
             p.append(f"{f}: RAISE EXCEPTION 'undo-unit' outside a unit")
         # C2: a call to a deployed function that catches 57014 only from a unit declared as calling it
-        call = lambda names, x: sorted({n for n in names if re.search(r'(?i)(?<!FUNCTION )(?<![\w.])(?:public\.)?' + re.escape(n) + r'\s*\(', code_only(x))})
+        call = calls
         inside = ''.join(b for _u, b in blocks)
         rest = t.replace(inside, '') if inside else t
         outside = call(TRAPPING, rest)
@@ -535,6 +574,20 @@ END $stage{self.tag}$;
                 first_call = min([m.start() for m in re.finditer(r'(?i)(?:public\.)?' + re.escape(fn) + r'\s*\(', b)] or [len(b)])
                 if b.count(f'/*PRECOND:{fn}*/') != 1 or "IF n_other > 0 THEN" not in b or not (0 <= pre < first_call):
                     p.append(f'{f}: unit {u} calls the database-wide {fn} without its zero-count precondition first')
+        return p
+
+    def dbwide_problems(self, src_md5=None, bodies=None):
+        """D3: each database-wide count must have been derived from the body that will be deployed: the recorded md5
+        equals the md5 of that body"""
+        src = self.dbwide_src_md5 if src_md5 is None else src_md5
+        bod = self.dbwide_bodies if bodies is None else bodies
+        p = []
+        for fn in self.dbwide_sql:
+            if fn not in bod:
+                p.append(f'dbwide: no body given for {fn}: its count cannot be checked against it')
+            elif src.get(fn) != md5(bod[fn]):
+                p.append(f'dbwide: the count for {fn} was derived from body md5 {src.get(fn)}, but the body to deploy is '
+                         f'{md5(bod[fn])}: re-derive the count and its pin together')
         return p
 
     def static_problems(self, migration_exists=None):
@@ -599,7 +652,8 @@ END $stage{self.tag}$;
         static = ', '.join(f'`{u}`' for u in M.STAGE_UNITS['static'])
         classes = '\n'.join(f'| `{f}` | rolled_back | one call; ends in its result RAISE, so nothing persists |' for f in sorted(self.CALL_CLASSES))
         races = '\n'.join(f'| `{f}` | rolled_back | one call (one session of a race); ends in its result RAISE |' for f in sorted(self.HARNESSES) if '/' in f)
-        trapping = '\n'.join(f'   - `{n}` (last defined in {v})' for n, v in TRAPPING.items())
+        trapping = '\n'.join(f'   - `{n}` (last defined in {v}; ' + ('its own handler' if via is None else f'calls `{via}`') + ')'
+                              for n, (v, via) in TRAPPING.items())
         return f"""# {rp['title']}
 
 **SCAFFOLD.** Every stage file below has its real guard, its bounds, its cut checks, its rolled-back call shape and its
@@ -647,11 +701,15 @@ planned ids and their stages) and `lib/` are its sources.
 7. Deployed functions that catch 57014 (their own `WHEN query_canceled` handler): if the stage bound fires inside one,
    it answers `timeout` and the rest of the call runs unbounded. A unit may call one only when `model.CALLS_TRAPPING`
    declares it; the unit then records the function's outcome, and the reporter never reads `timeout` (or no outcome) as
-   good. The list is derived from the last body of every function in `supabase/migrations/*.sql` ({len(TRAPPING)} today):
+   good. The list is derived from the last body of every function in `supabase/migrations/*.sql`, transitively (a
+   function that calls a listed function is listed); a call is matched schema-qualified or not, with quoted
+   identifiers or not. A function name built at run time (`format('%I', ...)`, an EXECUTE of a composed string) is
+   invisible to this rule. {len(TRAPPING)} today ({sum(1 for v in TRAPPING.values() if v[1] is None)} with their own handler):
 {trapping}
 8. A unit that calls a database-wide function (`model.DBWIDE_CALLS`) first counts other owners' rows that function could
    act on (`model.DBWIDE_COUNT_SQL`; the result carries the count as a number only) and calls it only when the count is
-   0; a count above 0 reads NOT OK.
+   0; a count above 0 reads NOT OK. Each count is pinned to the md5 of the function body it mirrors
+   (`model.DBWIDE_SOURCE_MD5`); `check` fails when the body to be deployed has another md5.
 9. Once `supabase/migrations/{self.version}_*.sql` exists, every static id must have an implementing check.
 
 ## Stages
@@ -1001,6 +1059,10 @@ Race sessions (`races/`, one call each; the two sessions of a race run at the sa
             ('a SET without LOCAL by EXECUTE', ht, ph, "      EXECUTE 'SET search_path = public';\n" + ph, 'transaction control or a SET without LOCAL'),
             # C2: a deployed function that catches 57014, called from an undeclared unit or outside the units
             (f'an undeclared unit calls {TRAP_PICK}', ht, ph, f"      PERFORM public.{TRAP_PICK}('x', NULL, 'x', 'x', 1);\n" + ph, f'calls {TRAP_PICK}, which catches 57014'),
+            (f'{TRAP_PICK} called with quoted identifiers', ht, ph, f'      PERFORM "public"."{TRAP_PICK}"(1);\n' + ph, f'calls {TRAP_PICK}, which catches 57014'),
+            (f'{TRAP_VIA} (a transitive entry) called from an undeclared unit', ht, ph, f'      PERFORM {TRAP_VIA}(1);\n' + ph, f'calls {TRAP_VIA}, which catches 57014'),
+            ("the undo RAISE moved into the handler", ht, "      RAISE EXCEPTION 'undo-unit';\n    EXCEPTION WHEN OTHERS THEN\n",
+             "      NULL;\n    EXCEPTION WHEN OTHERS THEN\n      RAISE EXCEPTION 'undo-unit';\n", "is not the statement right before its EXCEPTION WHEN OTHERS"),
             (f'{TRAP_PICK} called in the rollback part', ht, "  r := r || jsonb_build_object('rollback_part'", f"  PERFORM public.{TRAP_PICK}('x', NULL, 'x', 'x', 1);\n  r := r || jsonb_build_object('rollback_part'", 'outside any unit'),
         ]
         for u, f in P['dbw'][:1]:
@@ -1077,6 +1139,25 @@ Race sessions (`races/`, one call each; the two sessions of a race run at the sa
         sp0 = self.static_problems(migration_exists=False)
         print(('ok   ' if not sp0 else 'FAIL ') + f'no migration file yet: static ids not required ({len(sp0)} problems)')
         fails += bool(sp0)
+        # D3: the count pinned to the body it mirrors
+        if self.dbwide_sql:
+            fn = next(iter(self.dbwide_sql))
+            base = self.dbwide_problems()
+            print(('ok   ' if not base else 'FAIL ') + f'dbwide count pins as given ({len(base)} problems)')
+            fails += bool(base)
+            print(f'MUTATION APPLIED the recorded body md5 of {fn} changed')
+            fails += verdict_line(f'the recorded body md5 of {fn} changed', self.dbwide_problems(src_md5={**self.dbwide_src_md5, fn: '0' * 32}),
+                                  'was derived from body md5')
+            b0 = self.dbwide_bodies.get(fn, '')
+            m = re.search(r'[A-Za-z]{4,}', b0)
+            if not m:
+                print(f'FAIL MUTATION NOT APPLIED one word of the {fn} body')
+                fails += 1
+            else:
+                print(f'MUTATION APPLIED one word of the {fn} body changed')
+                fails += verdict_line(f'one word of the {fn} body changed',
+                                      self.dbwide_problems(bodies={**self.dbwide_bodies, fn: b0[:m.start()] + m.group(0) + 'x' + b0[m.end():]}),
+                                      'was derived from body md5')
         # C2 positive control: the same call from a unit DECLARED as calling it is accepted
         u0 = self.M.STAGE_UNITS[self.P['two']][0]
         dk = Kit(**{**self._args, 'model': _with(self.M, CALLS_TRAPPING={**self.calls_trapping, u0: [TRAP_PICK]})})
@@ -1125,7 +1206,11 @@ def demo_model():
     return types.SimpleNamespace(PLANNED=planned, NEG='N0_noop', STAGES=stages, STAGE_UNITS=su,
                                  DRY_RUN_ONLY_BY_RULING={'mutants-1', 'mutants-2', 'controls-3', 'races-1-m'}, LOCKS=locks, STAGE_LOCKS=stage_locks,
                                  DBWIDE_CALLS={'C6_dbwide': 'demo_dbwide_fn'}, DBWIDE_COUNT_SQL={'demo_dbwide_fn': 'SELECT 0'},
+                                 DBWIDE_SOURCE_MD5={'demo_dbwide_fn': md5(DEMO_BODY)},
                                  CALLS_TRAPPING={'C3_other': [TRAP_PICK]})
+
+
+DEMO_BODY = '\nBEGIN\n  PERFORM 1;\nEND\n'
 
 
 def demo_kit():
@@ -1134,7 +1219,7 @@ def demo_kit():
     parts = {'title': 'demo', 'header_id': 'DEMO', 'not_yet': 'demo.', 'jest': 'demo.test.ts', 'fixture_users': 'demo.'}
     return Kit(here=KIT_HERE, rel='supabase/tests/backlog-4271-common/demo', version='20000101000000', label='harness-demo',
                tag='demo0', result_marker='DEMO_RESULT', file_prefix='harness-demo-', model=demo_model(),
-               unit_body=body, what=what, readme_parts=parts)
+               unit_body=body, what=what, readme_parts=parts, dbwide_bodies={'demo_dbwide_fn': DEMO_BODY})
 
 
 if __name__ == '__main__':
