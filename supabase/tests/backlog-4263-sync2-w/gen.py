@@ -853,6 +853,8 @@ H_CONTROLS = (head('harness-w-controls.sql', 'controls call: apply and post-chec
 # The estimate of a part's dry-run time: PART_OVERHEAD_MS (fixtures, apply, rollback, the negative control under every
 # control) plus, per mutant, the ms of its cost class. The classes come from the per-mutant 'ms' the parts record,
 # measured on the dry-run database (the slower of the plain and the other-users'-rows run, rounded up to its class).
+# PROVISIONAL until the parts' per-mutant ms are measured: every mutant is class M, from the unsplit stage's average on
+# the dry-run database (mutants 20,857 ms over 31 entries, about 670 ms each).
 PART_BUDGET_MS = 10000
 COST_CLASS_MS = {'S': 500, 'M': 800, 'L': 1200}
 PART_OVERHEAD_MS = 1500
