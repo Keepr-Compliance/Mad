@@ -1141,6 +1141,15 @@ then `source: <project> <log timestamp> <log event id>`, then `call: <calls.log 
 as logged. The reporter requires both header lines and that the call line names the requested stage file. The
 coordinator records each extract's md5 in the tracker with the run.
 
+Fixture and units: each stage builds its fixture once, inside the stage statement and before the first unit; the
+fixture is not undone on its own (every unit starts from it), and the stage's final RAISE undoes everything. Each unit
+runs in its own subtransaction ended by its undo RAISE, which restores: table rows (all DML); `SET LOCAL` and
+`set_config(..., true)` made inside it; transaction-level advisory locks taken inside it; temp tables, `pg_temp`
+functions and other DDL created inside it; `NOTIFY` queued inside it; pg_net queue rows (a table). It does NOT
+restore sequence values (`nextval`): no unit may assert a sequence value or a gap. Forbidden anywhere in a stage
+(rule F3), because no undo reverses them: session-level advisory locks (`pg_advisory_lock`, `pg_advisory_unlock`),
+`dblink`, synchronous HTTP extensions, `COPY ... PROGRAM`, `lo_export`, `pg_cancel_backend`.
+
 | Stage | Files | Class | Estimate (ms, budget {STAGE_BUDGET_MS}) | Measured dry-run (ms) | Answer | May lock until its RAISE | Units |
 |---|---|---|---|---|---|---|---|
 {chr(10).join(rows)}
