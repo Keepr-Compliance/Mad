@@ -59,8 +59,12 @@ FIXTURE = f"""    PERFORM pg_temp.put('RUN', gen_random_uuid());
     SET LOCAL session_replication_role = origin;
     UPDATE public.cloud_release_switches SET one_computer = false, messages_upload = true WHERE id;
     -- the real producers (FIXTURE_PRODUCERS)
-    PERFORM pg_temp.fx_check('addon assigned', pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.assign_member_addon(%L::uuid, %L::uuid, %L, true, NULL::timestamptz)',
-                             pg_temp.f('O'), pg_temp.f('A'), 'cloud_autosave'), 'service_role')) ->> 'state' = 'assigned');
+    -- the ids reach the literal query through two transaction-local settings (K-7b: call_as takes a literal query)
+    PERFORM set_config('fx.org', pg_temp.s('O'), true);
+    PERFORM set_config('fx.user', pg_temp.s('A'), true);
+    PERFORM pg_temp.fx_check('addon assigned', pg_temp.j(pg_temp.call_as(NULL,
+      'SELECT public.assign_member_addon(current_setting(''fx.org'')::uuid, current_setting(''fx.user'')::uuid, ''cloud_autosave'', true, NULL::timestamptz)',
+      'service_role')) ->> 'state' = 'assigned');
     PERFORM pg_temp.fx_check('autosave enabled', pg_temp.as_user('A', 'set_my_cloud_autosave', '%L::uuid, %L::boolean, %L::integer, %L::uuid',
                              pg_temp.s('A'), 'true', '1', NULL) ->> 'success' = 'true');
     PERFORM pg_temp.deal('A', 'IA', 'dD', 'active');

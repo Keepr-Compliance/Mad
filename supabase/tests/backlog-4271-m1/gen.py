@@ -215,11 +215,22 @@ if __name__ == '__main__':
             print('NOT OK: ' + '; '.join(bad))
         sys.exit(1 if stale or bad else 0)
     if a[:1] == ['selftest']:
-        # the kit's text mutations anchor on placeholder units: run them on this folder's kit with every unit and the
-        # fixture as placeholders (the real unit texts are judged by the stage rules in `check`)
-        _ph_model = K._with(M, FIXTURE_BODY=None, MEASURED_MS={}, MEASURED_FIXTURE_MS={})
-        SELFTEST_KIT = K.Kit(**{**KIT._args, 'unit_body': {None: UNIT_BODY[None]}, 'model': _ph_model})
-        rc = SELFTEST_KIT.selftest(green_ok=a[1:2] == ['--control-green-ok'])
+        rc = KIT.selftest(green_ok=a[1:2] == ['--control-green-ok'])   # K-A: the kit's mutations anchor on each unit's undo line
+        # the real stages: one unit-level mutation on a real unit of fixtures and of structure must turn red (U1)
+        for _st in ('fixtures', 'structure'):
+            _f = f'harness-m1-{_st}.sql'
+            _u = M.STAGE_UNITS[_st][0]
+            _b = KIT.unit(_u)
+            _t = HARNESSES[_f]
+            if _t.count(_b) != 1 or _b.count(K.UNDO_ANCHOR) != 1 or "'PLACEHOLDER'" in _b:
+                print(f'FAIL MUTATION NOT APPLIED a RETURN in the real unit {_u} of {_st}')
+                rc = 1
+                continue
+            _h = {**HARNESSES, _f: _t.replace(_b, _b.replace(K.UNDO_ANCHOR, '      RETURN;\n' + K.UNDO_ANCHOR), 1)}
+            print(f'MUTATION APPLIED a RETURN in the real unit {_u} of {_st}')
+            _hit = [x for x in KIT.stage_problems(_h) if x.startswith(_f) and 'U1:' in x]
+            print(('ok   red: ' if _hit else 'FAIL not red by its rule: ') + f'a RETURN in the real unit {_u} of {_st}' + (f' -> {_hit[0]}' if _hit else ''))
+            rc = rc if _hit else 1
         sf = static_selftest()
         print('static selftest: OK' if not sf else f'static selftest: {sf} FAILED')
         sys.exit(1 if rc or sf else 0)
