@@ -246,6 +246,53 @@
   },
   "fixture_messages": 18,
   "prod_postcheck_md5": "7eaeb241778a8217f86c5d6894f1b2db",
+  "mutant_parts": {
+    "harness-w-mutants-1.sql": [
+      "W1_list_read_log_insert_dropped",
+      "W2_get_read_log_insert_dropped",
+      "W3_list_too_large_limit_900000",
+      "W4_get_too_large_limit_900000",
+      "X01_collapse_includes_line_breaks",
+      "X02_texts_squeezed_too",
+      "X03_snippet_collapse_before_strip",
+      "X04_flag_always_false"
+    ],
+    "harness-w-mutants-2.sql": [
+      "X05_no_body_false",
+      "X06_parts_on_unsqueezed_text",
+      "X07_get_v_left_at_1",
+      "X09_flag_section2_definition",
+      "X11_channel_test_before_null",
+      "X12_line_start_exception_dropped",
+      "X13_unjoin_without_anchors"
+    ],
+    "harness-w-mutants-3.sql": [
+      "X14_squeeze_before_strip",
+      "X15_threshold_15",
+      "X16_threshold_17",
+      "X17_wide_spaces_not_in_H",
+      "X18_cr_in_H",
+      "X19_subject_squeezed",
+      "X21_joiners_removed_unconditionally",
+      "X22_flag_always_true"
+    ],
+    "harness-w-mutants-4.sql": [
+      "X23_cut_at_source_constant",
+      "X24_no_unjoin",
+      "X25_unjoin_single_joiner_only",
+      "X26_flag_kept_on_list",
+      "X27_list_v_2",
+      "X08_helper_granted_to_public",
+      "X20_reader_security_invoker"
+    ]
+  },
+  "part_budget_ms": 10000,
+  "part_estimate_ms": {
+    "harness-w-mutants-1.sql": 8700,
+    "harness-w-mutants-2.sql": 7800,
+    "harness-w-mutants-3.sql": 8700,
+    "harness-w-mutants-4.sql": 7500
+  },
   "files": {
     "supabase/migrations/20261123180000_backlog_4263_mcp_message_whitespace.sql": "41a09cb4d56b424e83337c3c6997639c",
     "supabase/tests/backlog-4263-sync2-w/apply-20261123180000.sql": "88c1e9e1d89bf25ac255b989128c2ecf",
@@ -253,7 +300,11 @@
     "supabase/tests/backlog-4263-sync2-w/harness-w-fixtures.sql": "16b5e6ab25bc86de9bb3f3aee0706146",
     "supabase/tests/backlog-4263-sync2-w/harness-w-structure.sql": "26789a58e9291915cd958abf75a8bc9f",
     "supabase/tests/backlog-4263-sync2-w/harness-w-controls.sql": "73e4a7db27786b091a08549ab35e9730",
-    "supabase/tests/backlog-4263-sync2-w/harness-w-mutants.sql": "bc33180817479bd9cfb3bfffb4d301f1",
+    "supabase/tests/backlog-4263-sync2-w/harness-w-mutants-1.sql": "dc1a699e2536e9ee6169097d0e186112",
+    "supabase/tests/backlog-4263-sync2-w/harness-w-mutants-2.sql": "b183e7a84567336e2fa76e5f4874ec3e",
+    "supabase/tests/backlog-4263-sync2-w/harness-w-mutants-3.sql": "cb345ccbbfcd839c441d80304f8acaf2",
+    "supabase/tests/backlog-4263-sync2-w/harness-w-mutants-4.sql": "11e6290a31ff41f86c4cd0453b82d6b2",
+    "supabase/tests/backlog-4263-sync2-w/harness-w-bound-probe.sql": "532336087f834efc9d0891c94cc69822",
     "supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql": "eabf8224a0c5e03597eb0a24aadeacce"
   }
 }
