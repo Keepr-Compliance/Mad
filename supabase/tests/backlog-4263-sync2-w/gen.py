@@ -953,7 +953,9 @@ def stage_problems(h):
             p.append(f'{n}: not exactly one test database guard')
         if 'dTp' in t or 'dTu' in t or 'c18_list_time_at_cap()' in t or 'TFX_CAP' in t or '$tcap$' in t:
             p.append(f'{n}: carries the cap fixture or c18')
-        big = [int(x) for x in re.findall(r'repeat\([^()]*?,\s*(\d+)\)', t) if int(x) > HOSTED_BODY_MAX]
+        # repeat(<expr>, <n>): the first argument may hold one level of parentheses (lit() writes chr(n) for a character
+        # outside printable ASCII)
+        big = [int(x) for x in re.findall(r'repeat\((?:[^()]|\([^()]*\))*?,\s*(\d+)\)', t) if int(x) > HOSTED_BODY_MAX]
         if big:
             p.append(f'{n}: a repeat() of {max(big)} characters (limit {HOSTED_BODY_MAX})')
     for n, part in zip(PART_NAMES, MUTANT_PARTS):
@@ -1308,6 +1310,7 @@ def selftest(green_ok=False):
             ('cap stage: the test database guard instead', 'harness-w-cap.sql', REFUSE_HOSTED, f"  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE {GUARD_B}) THEN RAISE EXCEPTION 'x'; END IF;\n"),
             ('controls stage: the cap fixture added', 'harness-w-controls.sql', 'DO $fp140$', LIB['cap'] + 'DO $fp140$'),
             *[(f'{pn}: a fixture body of 1,000,000 characters', pn, "repeat('a', 59990)", "repeat('a', 1000000)") for pn in PART_NAMES],
+            *[(f'{pn}: a body of 250,000 no-break spaces (chr form)', pn, "repeat('a', 59990)", "repeat(chr(160), 250000)") for pn in PART_NAMES],
             *[(f'{pn}: the cap fixture added', pn, 'DO $fp140$', LIB['cap'] + 'DO $fp140$') for pn in PART_NAMES],
             *[(f'{pn}: the negative control removed', pn, mut_block(*MUT_BY_ID[NEG[0]], CONTROLS, timed=True), '') for pn in PART_NAMES],
             (f'{PART_NAMES[0]}: a mutant of another part added', PART_NAMES[0], mut_block(*MUT_BY_ID[NEG[0]], CONTROLS, timed=True),
