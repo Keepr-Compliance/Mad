@@ -697,7 +697,9 @@ README_PARTS = {
                       '| S6 | a read-log row without a deal | no step-1 writer logs one | RB1: INSERT |\n'
                       '| S7 | an OAuth client 31 days old | the register function stamps now() | WP8: UPDATE created_at |\n'
                       '| S8 | a removed message with a live link | the orphan rule removes a message only with its last link | fixture: UPDATE removed_at and scrub |\n'
-                      '| S9 | an outdated notice (licensed, enabled, not entitled) | no producer sets an older or newer version | LP12, GP12: UPDATE notice_version |'),
+                      '| S9 | an outdated notice (licensed, enabled, not entitled) | no producer sets an older or newer version | LP12, GP12: UPDATE notice_version |\n'
+                      '| S10 | a message on the active computer linked to a deal of the other one | as S1 | fixture: UPDATE cloud_messages.source_install_id |\n\n'
+                      '`model.DIRECT_TABLES` lists the rows the FIXTURE writes directly; rows units write directly are the substitutes above.'),
 }
 # C6: the static ids' implementing checks (gen.py check runs all of them: static_problems above)
 STATIC_CHECKS = dict(STATIC_IDS)

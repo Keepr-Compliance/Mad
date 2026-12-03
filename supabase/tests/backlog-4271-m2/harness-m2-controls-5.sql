@@ -483,6 +483,9 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     UPDATE public.cloud_message_links SET link_state = 'suggested' WHERE cloud_message_id = pg_temp.f('M:mSug');
     -- SUBSTITUTE S1: mI's own computer IB while its deal is on IA (the writer ties a message to its deal's computer)
     UPDATE public.cloud_messages SET source_install_id = pg_temp.f('IB') WHERE id = pg_temp.f('M:mI');
+    -- SUBSTITUTE S10: mB's own computer IA while its deal dB is on IB (unreachable for the same reason as S1), so only the
+    -- deal's computer hides it
+    UPDATE public.cloud_messages SET source_install_id = pg_temp.f('IA') WHERE id = pg_temp.f('M:mB');
     -- SUBSTITUTE S8: mMR removed (scrubbed) while its link on dV stays live (the orphan rule removes a message only with
     -- its last link)
     UPDATE public.cloud_messages SET removed_at = now(), subject = NULL, body_text = NULL, participants = NULL WHERE id = pg_temp.f('M:mMR');
@@ -716,10 +719,17 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     BEGIN   /*UNIT:WP7_enter_updates_last_used_at*/
       DECLARE v jsonb; w jsonb; t jsonb; i jsonb; n0 bigint; n1 bigint;
       BEGIN
-        i := jsonb_build_object('before', (SELECT last_used_at FROM public.mcp_connections WHERE id = pg_temp.f('K')));
-        PERFORM pg_sleep(0.01);
-        PERFORM public._mcp_enter(pg_temp.dg('K'), pg_temp.res(), 'get_message');
-        res := pg_temp.pass((SELECT last_used_at FROM public.mcp_connections WHERE id = pg_temp.f('K')) IS DISTINCT FROM (i ->> 'before')::timestamptz, left(coalesce(v::text, '') || ' | ' || coalesce(w::text, ''), 600));
+        PERFORM set_config('k2.code_K3', encode(sha256(convert_to('fx4271-code-K3-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+        PERFORM set_config('k2.at_K3', encode(pg_temp.dg('K3'), 'hex'), true);
+        PERFORM set_config('k2.rt_K3', encode(sha256(convert_to('fx4271-rt-K3-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+        t := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_authorize_begin(current_setting(''k2.secret''), current_setting(''k2.client''), ''https://claude.ai/api/mcp/auth_callback'', current_setting(''k2.chal''), ''S256'', current_setting(''k2.res''), ''mcp:read'', NULL, decode(current_setting(''k2.bind''), ''hex''), decode(current_setting(''k2.ip''), ''hex''))', 'anon'));
+        w := pg_temp.as_user('A', 'mcp_authorize_view', '%L, %L::bytea', t ->> 'request_id', '\x' || current_setting('k2.bind'));
+        w := pg_temp.as_user('A', 'mcp_authorize_approve', '%L, %L::bytea, %L, %L::bytea', t ->> 'request_id', '\x' || current_setting('k2.bind'),
+                             w ->> 'nonce', '\x' || current_setting('k2.code_K3'));
+        v := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_exchange_code(current_setting(''k2.secret''), decode(current_setting(''k2.code_K3''), ''hex''), current_setting(''k2.verifier''), current_setting(''k2.client''), ''https://claude.ai/api/mcp/auth_callback'', current_setting(''k2.res''), decode(current_setting(''k2.at_K3''), ''hex''), decode(current_setting(''k2.rt_K3''), ''hex''))', 'anon'));
+        i := jsonb_build_object('before', (SELECT last_used_at FROM public.mcp_connections WHERE user_id = pg_temp.f('A') AND redirect_uri = 'https://claude.ai/api/mcp/auth_callback' AND status = 'active'));
+        PERFORM public._mcp_enter(pg_temp.dg('K3'), pg_temp.res(), 'get_message');
+        res := pg_temp.pass(v ->> 'ok' = 'true' AND (i ->> 'before') IS NULL AND (SELECT last_used_at FROM public.mcp_connections WHERE user_id = pg_temp.f('A') AND redirect_uri = 'https://claude.ai/api/mcp/auth_callback' AND status = 'active') IS NOT NULL, left(coalesce(v::text, '') || ' | ' || coalesce(w::text, ''), 600));
       END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN

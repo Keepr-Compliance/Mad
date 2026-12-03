@@ -7,7 +7,7 @@
 -- Bounds (error-level only): statement_timeout 3s for the guard and 25s for the stage statement
 -- (a statement past it is cancelled with 57014: the call rolls back and that error is the answer); no unit starts after
 -- 22 s of the call; the rollback part and the final RAISE run after a cut. lock_timeout 3s.
--- Locks until the call ends: ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the message tables for the cap fixture (one deal with 50 links of 1 MB bodies, one with 10,000 links); the pg_proc rows of the functions it re-creates.
+-- Locks until the call ends: ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the message tables for the cap fixture (one deal with 50 messages of 1,000,000-character bodies, one with 50 short ones); the pg_proc rows of the functions it re-creates.
 -- ONE call that ends in RAISE M4272M2_RESULT, so nothing persists. Read with: gen.py report <out> mutants-5
 SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '3s';
@@ -448,7 +448,8 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     PERFORM pg_temp.deal('F', 'IF', 'dF', 'active');
     PERFORM pg_temp.fx_check('dR not confirmed', (SELECT NOT is_confirmed FROM public.cloud_deals WHERE id = pg_temp.f('dR')));
     -- the cap fixture: deal dC1 with 50 messages of 1,000,000-character bodies (10 calls of 5), deal dC2 with 50 short ones
-    big := repeat('x', 1000000);
+    -- a body that does not compress: 31,250 md5 values chained (1,000,000 characters), built in the call (no literal)
+    big := (SELECT string_agg(md5(g::text || pg_temp.s('RUN')), '' ORDER BY g) FROM generate_series(1, 31250) g);
     PERFORM pg_temp.deal('A', 'IA', x, 'active') FROM unnest(ARRAY['dC1', 'dC2']) x;
     PERFORM pg_temp.msgs('A', 'IA', 'dC1', (SELECT jsonb_agg(pg_temp.mrow('c1-' || (b * 5 + g), 'email', 'Big', big, NULL, '2026-02-01T10:00:00.000Z', NULL, NULL, false, 't'))
                                             FROM generate_series(1, 5) g)) FROM generate_series(0, 9) b;

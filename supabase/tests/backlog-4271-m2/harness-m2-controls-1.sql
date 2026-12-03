@@ -483,6 +483,9 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     UPDATE public.cloud_message_links SET link_state = 'suggested' WHERE cloud_message_id = pg_temp.f('M:mSug');
     -- SUBSTITUTE S1: mI's own computer IB while its deal is on IA (the writer ties a message to its deal's computer)
     UPDATE public.cloud_messages SET source_install_id = pg_temp.f('IB') WHERE id = pg_temp.f('M:mI');
+    -- SUBSTITUTE S10: mB's own computer IA while its deal dB is on IB (unreachable for the same reason as S1), so only the
+    -- deal's computer hides it
+    UPDATE public.cloud_messages SET source_install_id = pg_temp.f('IA') WHERE id = pg_temp.f('M:mB');
     -- SUBSTITUTE S8: mMR removed (scrubbed) while its link on dV stays live (the orphan rule removes a message only with
     -- its last link)
     UPDATE public.cloud_messages SET removed_at = now(), subject = NULL, body_text = NULL, participants = NULL WHERE id = pg_temp.f('M:mMR');
@@ -587,6 +590,9 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     BEGIN   /*UNIT:LP01_owner*/
       DECLARE v jsonb; w jsonb; t jsonb; i jsonb; n0 bigint; n1 bigint;
       BEGIN
+        -- one_computer off in this unit: with it on, the two computer conditions would hide these rows whatever the owner
+        -- checks do (so the control could not tell an M2 without owner checks)
+        UPDATE public.cloud_release_switches SET one_computer = false WHERE id;
         v := pg_temp.j(pg_temp.call_as(pg_temp.f('A'), 'SELECT public._mcp_r_list_deal_messages(pg_temp.f(''dF''), NULL, false, 50, NULL::timestamptz, NULL::uuid)', 'postgres'));
         w := pg_temp.j(pg_temp.call_as(pg_temp.f('F'), 'SELECT public._mcp_r_list_deal_messages(pg_temp.f(''dD''), NULL, false, 50, NULL::timestamptz, NULL::uuid)', 'postgres'));
         res := pg_temp.pass(v = '{"not_found":true}'::jsonb AND w = '{"not_found":true}'::jsonb, left(coalesce(v::text, '') || ' | ' || coalesce(w::text, ''), 600));

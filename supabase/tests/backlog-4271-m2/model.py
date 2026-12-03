@@ -244,7 +244,7 @@ LOCKS = {
     'apply': 'the M2 apply and rollback locks (k.R4.2: ACCESS EXCLUSIVE on mcp_connections, mcp_message_reads, ai_app_connect_notices; SHARE ROW EXCLUSIVE on mcp_connections for its two triggers)',
     'pg_proc': 'the pg_proc rows of the functions it re-creates',
     'trigger_drop': 'ACCESS EXCLUSIVE (DROP TRIGGER) or SHARE ROW EXCLUSIVE (DISABLE TRIGGER) on the table whose trigger it drops or disables',
-    'cap_rows': 'ROW EXCLUSIVE on the message tables for the cap fixture (one deal with 50 links of 1 MB bodies, one with 10,000 links)',
+    'cap_rows': 'ROW EXCLUSIVE on the message tables for the cap fixture (one deal with 50 messages of 1,000,000-character bodies, one with 50 short ones)',
 }
 STAGE_LOCKS = {
     'fixtures': ['reads', 'fixture_rows', 'switch_rows'],
@@ -318,18 +318,23 @@ FIXTURE_TABLES = {
 # call, from that state). A stage on a database without either ledger row answers not_applicable.
 REQUIRES_LEDGER = {s: ['20261203100000', '20261203110000'] for s in STAGES}
 EXCLUDES_LEDGER = {}
-# Rows written directly, each because its real producer is not a SQL function the fixture can call
+# Rows the FIXTURE writes directly, each because its real producer is not a SQL function the fixture can call (fixture
+# only: rows units write directly are the README's substitute table, S4-S7, S9). The users and org rows are written under
+# SET LOCAL session_replication_role = replica, which skips EVERY user trigger on those tables (including the one that
+# creates public.users, written here instead); whether the hosted test database lets the harness role set it is
+# UNTRACED, and it decides whether these stages can ever run there as written (the dry-run runner: one line at its first
+# call settles it).
 DIRECT_TABLES = {
-    'auth.users': 'GoTrue writes it; no SQL producer',
-    'public.users': 'written with the account by the app; no SQL producer',
-    'public.organizations': 'org rows: written by the admin and billing flows, no SQL producer for a fixture',
-    'public.organization_members': 'membership rows: as organizations',
-    'public.organization_plans': 'plan rows: the Stripe webhook writes them',
+    'auth.users': 'GoTrue writes it; no SQL producer (written with session_replication_role replica: its user triggers skipped)',
+    'public.users': 'written with the account by the app; no SQL producer (replica: triggers skipped)',
+    'public.organizations': 'org rows: written by the admin and billing flows, no SQL producer for a fixture (replica: triggers skipped)',
+    'public.organization_members': 'membership rows: as organizations (replica: triggers skipped)',
+    'public.organization_plans': 'plan rows: the Stripe webhook writes them (replica: triggers skipped)',
     'public.cloud_release_switches': 'the coordinator\'s UPDATE is the only writer (messages_upload, one_computer for this call)',
     'public.mcp_write_settings': 'the coordinator\'s UPDATE is the only writer (writes_enabled for this call)',
     'public.mcp_settings': 'the portal secret and enabled for this call only (the portal holds the real secret)',
     'public.mcp_rate_counters': 'the fixture\'s own per-minute buckets, cleared so repeated calls are not rate limited',
-    'public.cloud_messages': 'SUBSTITUTE S1, S2, S8: a message on a computer other than its deal\'s, a scope_reason \'all\', a removed message with a live link: no real producer makes these rows',
+    'public.cloud_messages': 'SUBSTITUTE S1, S2, S8, S10: a message on a computer other than its deal\'s (both ways), a scope_reason \'all\', a removed message with a live link: no real producer makes these rows',
     'public.cloud_message_links': 'SUBSTITUTE S3: a link in state \'suggested\': the upload writer refuses review-queue rows',
 }
 # The real producers the fixture will call, pinned at the body the committed database holds (M1's and M2's where they
@@ -354,3 +359,7 @@ FIXTURE_PRODUCERS = {
 # Fixture calls to functions that catch the cancel: the read-log rows controls-3 reads are written by the get tool.
 # every stage built on the base fixture: add_todo (the todo items) and get_message (one read-log row)
 FIXTURE_CALLS_TRAPPING = {s: ['mcp_add_todo', 'mcp_get_message'] for s in STAGES if s not in ('structure', 'cap', 'mutants-5')}
+
+# CT1b's pin: the catalogue fingerprint of the five todo tables, transcribed from M1's C-T1 result on the dry-run database
+# (with its calls.log line). None until then: the structure stage is HELD out of the send list (nas-plan.md).
+TODO_TABLES_FINGERPRINT = None

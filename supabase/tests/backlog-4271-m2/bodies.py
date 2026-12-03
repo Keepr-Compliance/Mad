@@ -187,6 +187,9 @@ BASE = f"""    DECLARE r jsonb; w jsonb; who jsonb; k text;
     UPDATE public.cloud_message_links SET link_state = 'suggested' WHERE cloud_message_id = pg_temp.f('M:mSug');
     -- SUBSTITUTE S1: mI's own computer IB while its deal is on IA (the writer ties a message to its deal's computer)
     UPDATE public.cloud_messages SET source_install_id = pg_temp.f('IB') WHERE id = pg_temp.f('M:mI');
+    -- SUBSTITUTE S10: mB's own computer IA while its deal dB is on IB (unreachable for the same reason as S1), so only the
+    -- deal's computer hides it
+    UPDATE public.cloud_messages SET source_install_id = pg_temp.f('IA') WHERE id = pg_temp.f('M:mB');
     -- SUBSTITUTE S8: mMR removed (scrubbed) while its link on dV stays live (the orphan rule removes a message only with
     -- its last link)
     UPDATE public.cloud_messages SET removed_at = now(), subject = NULL, body_text = NULL, participants = NULL WHERE id = pg_temp.f('M:mMR');
@@ -234,7 +237,8 @@ MINIMAL = """    PERFORM pg_temp.put('RUN', gen_random_uuid());
 CAPFX = """    DECLARE r jsonb; big text; k text;
     BEGIN
 """ + BASE.split("    BEGIN\n", 1)[1].split("    -- messages (cloud_upsert_messages)", 1)[0] + """    -- the cap fixture: deal dC1 with 50 messages of 1,000,000-character bodies (10 calls of 5), deal dC2 with 50 short ones
-    big := repeat('x', 1000000);
+    -- a body that does not compress: 31,250 md5 values chained (1,000,000 characters), built in the call (no literal)
+    big := (SELECT string_agg(md5(g::text || pg_temp.s('RUN')), '' ORDER BY g) FROM generate_series(1, 31250) g);
     PERFORM pg_temp.deal('A', 'IA', x, 'active') FROM unnest(ARRAY['dC1', 'dC2']) x;
     PERFORM pg_temp.msgs('A', 'IA', 'dC1', (SELECT jsonb_agg(pg_temp.mrow('c1-' || (b * 5 + g), 'email', 'Big', big, NULL, '2026-02-01T10:00:00.000Z', NULL, NULL, false, 't'))
                                             FROM generate_series(1, 5) g)) FROM generate_series(0, 9) b;
@@ -248,13 +252,18 @@ CAPFX = """    DECLARE r jsonb; big text; k text;
 
 
 # ---------------------------------------------------------------------------------------------------- controls
+OFF = ("        -- one_computer off in this unit: with it on, the two computer conditions would hide these rows whatever the owner\n"
+       "        -- checks do (so the control could not tell an M2 without owner checks)\n"
+       "        UPDATE public.cloud_release_switches SET one_computer = false WHERE id;\n")
+
+
 def controls():
     c = {}
     # controls-1: list predicates, on the inner reader as A
     c['LP00_listed_when_every_conjunct_holds'] = (f"        v := {L('dD')};\n",
         f"v ->> 'v' = '1' AND {HAS('v', 'M:mOK')} AND {HAS('v', 'M:m2')} AND {HAS('v', 'M:mHid')} AND {HAS('v', 'M:mT')}"
         " AND EXISTS (SELECT 1 FROM jsonb_array_elements(v -> 'messages') e WHERE e ->> 'message_id' = pg_temp.s('M:mNR') AND e ->> 'review_state' = 'needs_review')")
-    c['LP01_owner'] = (f"        v := {L('dF')};\n        w := {L('dD', 'F')};\n", f"v = {NF} AND w = {NF}")
+    c['LP01_owner'] = (OFF + f"        v := {L('dF')};\n        w := {L('dD', 'F')};\n", f"v = {NF} AND w = {NF}")
     c['LP04_message_live'] = (f"        v := {L('dV')};\n", f"NOT {HAS('v', 'M:mMR')} AND v ? 'messages'")
     c['LP05_link_live'] = (f"        v := {L('dD')};\n        w := {L('dE')};\n", f"NOT {HAS('v', 'M:mLR')} AND {HAS('w', 'M:mLR')}")
     c['LP06_link_state'] = (f"        v := {L('dD')};\n", f"NOT {HAS('v', 'M:mSug')} AND {HAS('v', 'M:mOK')}")
@@ -286,7 +295,7 @@ def controls():
     c['GP00_returned_when_a_link_satisfies_every_conjunct'] = (f"        v := {G('M:mOK')};\n",
         f"v ->> 'v' = '3' AND v -> 'message' ->> 'message_id' = pg_temp.s('M:mOK') AND {DEALS('v', 'dD')}"
         " AND v -> 'message' -> 'deals' -> 0 ->> 'review_state' = 'linked' AND v -> 'message' -> 'deals' -> 0 ->> 'hidden_from_export' = 'false'")
-    c['GP01_owner'] = (f"        v := {G('M:mF')};\n        w := {G('M:mOK', 'F')};\n", f"v = {NF} AND w = {NF}")
+    c['GP01_owner'] = (OFF + f"        v := {G('M:mF')};\n        w := {G('M:mOK', 'F')};\n", f"v = {NF} AND w = {NF}")
     c['GP04_message_live'] = (f"        v := {G('M:mMR')};\n", f"v = {NF}")
     c['GP05_link_live'] = (f"        v := {G('M:mLR')};\n", DEALS('v', 'dE'))
     c['GP06_link_state'] = (f"        v := {G('M:mSug')};\n", f"v = {NF}")
@@ -322,8 +331,10 @@ def controls():
         "        t := pg_temp.getm('K', pg_temp.s('M:mOK'), 1);\n" + OUT('t') +
         "        i := pg_temp.getm('KA', pg_temp.s('M:mOK'), 1);\n" + OUT('i') +
         "        v := pg_temp.lst('K', pg_temp.s('dD'), NULL, NULL, 50, NULL);\n" + OUT('v') +
-        "        w := pg_temp.lst('KA', pg_temp.s('dD'), NULL, NULL, 50, NULL);\n" + OUT('w'),
-        "t ->> 'ok' = 'true' AND md5((t -> 'result')::text) = md5((i -> 'result')::text) AND v ->> 'ok' = 'true' AND md5((v -> 'result')::text) = md5((w -> 'result')::text)")
+        "        w := pg_temp.lst('KA', pg_temp.s('dD'), NULL, NULL, 50, NULL);\n" + OUT('w') +
+        "        n0 := CASE WHEN pg_temp.getm('KA', pg_temp.s('M:mAll'), 1) ->> 'error' = 'not_found' THEN 1 ELSE 0 END;\n",
+        "t ->> 'ok' = 'true' AND md5((t -> 'result')::text) = md5((i -> 'result')::text) AND v ->> 'ok' = 'true' AND md5((v -> 'result')::text) = md5((w -> 'result')::text)"
+        " AND n0 = 1")
     c['CI3i_ceiling_change_refused'] = (
         "        n0 := 0;\n        BEGIN\n          UPDATE public.mcp_connections SET message_scope_max = 'all' WHERE id = pg_temp.f('K');\n"
         "        EXCEPTION WHEN raise_exception THEN n0 := 1;\n        END;\n", "n0 = 1")
@@ -336,10 +347,12 @@ def controls():
         " AND (SELECT cloud_deal_id FROM public.mcp_message_reads WHERE user_id = pg_temp.f('A') AND cloud_message_id = pg_temp.f('M:m2'))"
         " = least(pg_temp.f('dD'), pg_temp.f('dE'))")
     c['RL2_reads_list_shows_removed_message'] = (
+        "        i := pg_temp.as_user('A', 'mcp_list_my_message_reads', '%L, %L::integer', NULL, '50');\n"
         "        w := pg_temp.tomb('A', 'IA', 'message', ARRAY[pg_temp.f('L:mRD')]);\n"
         "        v := pg_temp.as_user('A', 'mcp_list_my_message_reads', '%L, %L::integer', NULL, '50');\n",
-        "w -> 'results' -> 0 ->> 'status' = 'removed' AND v ->> 'ok' = 'true'"
-        " AND EXISTS (SELECT 1 FROM jsonb_array_elements(v -> 'reads') e WHERE e ->> 'message_state' = 'removed')")
+        "i ->> 'ok' = 'true' AND (SELECT array_agg(e ->> 'message_state') FROM jsonb_array_elements(i -> 'reads') e) = ARRAY['live']"
+        " AND w -> 'results' -> 0 ->> 'status' = 'removed' AND v ->> 'ok' = 'true'"
+        " AND (SELECT array_agg(e ->> 'message_state') FROM jsonb_array_elements(v -> 'reads') e) = ARRAY['removed']")
     c['CW3b_scope_change_refused'] = (
         "        n0 := 0;\n        BEGIN\n          UPDATE public.mcp_connections SET scope = 'mcp:todos' WHERE id = pg_temp.f('K');\n"
         "        EXCEPTION WHEN raise_exception THEN n0 := 1;\n        END;\n", "n0 = 1")
@@ -447,14 +460,15 @@ def build(ctx):
         f"        n1 := CASE WHEN {new_md5s} AND NOT has_table_privilege('authenticated', 'public.cloud_deal_messages', 'SELECT') THEN 1 ELSE 0 END;\n",
         detail="'restored ' || n0 || ', re-applied ' || n1")
     units['CI3b_account_level_all_answers_identical'] = U(
-        "t ->> 'ok' = 'true' AND md5((t -> 'result')::text) = md5((i -> 'result')::text) AND md5((v -> 'result')::text) = md5((w -> 'result')::text)",
+        "t ->> 'ok' = 'true' AND md5((t -> 'result')::text) = md5((i -> 'result')::text) AND md5((v -> 'result')::text) = md5((w -> 'result')::text) AND n0 = 1",
         "        t := pg_temp.getm('K', pg_temp.s('M:mOK'), 1);\n" + OUT('t') +
         "        v := pg_temp.lst('K', pg_temp.s('dD'), NULL, NULL, 50, NULL);\n" + OUT('v') +
         "        -- SUBSTITUTE S5: the account level 'all' needs M1's gate trigger disabled (DRY-RUN ONLY)\n"
         "        ALTER TABLE public.cloud_autosave_settings DISABLE TRIGGER cloud_autosave_settings_scope_gate;\n"
         "        UPDATE public.cloud_autosave_settings SET message_scope = 'all' WHERE user_id = pg_temp.f('A');\n"
         "        i := pg_temp.getm('K', pg_temp.s('M:mOK'), 1);\n" + OUT('i') +
-        "        w := pg_temp.lst('K', pg_temp.s('dD'), NULL, NULL, 50, NULL);\n" + OUT('w'))
+        "        w := pg_temp.lst('K', pg_temp.s('dD'), NULL, NULL, 50, NULL);\n" + OUT('w') +
+        "        n0 := CASE WHEN pg_temp.getm('K', pg_temp.s('M:mAll'), 1) ->> 'error' = 'not_found' THEN 1 ELSE 0 END;\n")
 
     # controls-5: the mcp_connections writer paths with both triggers installed
     exch3 = (f"SELECT public.mcp_exchange_code(current_setting('k2.secret'), decode(current_setting('k2.code_K3'), 'hex'), current_setting('k2.verifier'), "
@@ -482,10 +496,12 @@ def build(ctx):
                                 "        v := pg_temp.as_user('A', 'mcp_disconnect', '%L::uuid', pg_temp.s('K'));\n")
     units['WP6_disconnect_all'] = U("NOT EXISTS (SELECT 1 FROM public.mcp_connections WHERE user_id = pg_temp.f('A'))",
                                     "        PERFORM public._mcp_disconnect_all_for(pg_temp.f('A'), 'fx4271');\n")
-    units['WP7_enter_updates_last_used_at'] = U("(SELECT last_used_at FROM public.mcp_connections WHERE id = pg_temp.f('K')) IS DISTINCT FROM (i ->> 'before')::timestamptz",
-        "        i := jsonb_build_object('before', (SELECT last_used_at FROM public.mcp_connections WHERE id = pg_temp.f('K')));\n"
-        "        PERFORM pg_sleep(0.01);\n"
-        "        PERFORM public._mcp_enter(pg_temp.dg('K'), pg_temp.res(), 'get_message');\n")
+    # a connection never used before (the K3 flow): its last_used_at is NULL until _mcp_enter (now() is fixed within the
+    # call, and the fixture already used K)
+    units['WP7_enter_updates_last_used_at'] = U("v ->> 'ok' = 'true' AND (i ->> 'before') IS NULL AND (SELECT last_used_at FROM public.mcp_connections"
+        f" WHERE user_id = pg_temp.f('A') AND redirect_uri = '{REDIR_K}' AND status = 'active') IS NOT NULL",
+        flow3 + f"        i := jsonb_build_object('before', (SELECT last_used_at FROM public.mcp_connections WHERE user_id = pg_temp.f('A') AND redirect_uri = '{REDIR_K}' AND status = 'active'));\n"
+        "        PERFORM public._mcp_enter(pg_temp.dg('K3'), pg_temp.res(), 'get_message');\n")
     reg2 = ("SELECT public.mcp_register_client(current_setting('k2.secret'), current_setting('k2.client2'), 'Fixture app 4271 b', "
             f"ARRAY['{REDIR_K}'], decode(current_setting('k2.ip'), 'hex'))")
     units['WP8_unused_client_prune'] = U("v ->> 'ok' = 'true' AND n1 >= 1 AND NOT EXISTS (SELECT 1 FROM public.mcp_oauth_clients WHERE client_id = current_setting('k2.client2'))",

@@ -485,6 +485,9 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     UPDATE public.cloud_message_links SET link_state = 'suggested' WHERE cloud_message_id = pg_temp.f('M:mSug');
     -- SUBSTITUTE S1: mI's own computer IB while its deal is on IA (the writer ties a message to its deal's computer)
     UPDATE public.cloud_messages SET source_install_id = pg_temp.f('IB') WHERE id = pg_temp.f('M:mI');
+    -- SUBSTITUTE S10: mB's own computer IA while its deal dB is on IB (unreachable for the same reason as S1), so only the
+    -- deal's computer hides it
+    UPDATE public.cloud_messages SET source_install_id = pg_temp.f('IA') WHERE id = pg_temp.f('M:mB');
     -- SUBSTITUTE S8: mMR removed (scrubbed) while its link on dV stays live (the orphan rule removes a message only with
     -- its last link)
     UPDATE public.cloud_messages SET removed_at = now(), subject = NULL, body_text = NULL, participants = NULL WHERE id = pg_temp.f('M:mMR');

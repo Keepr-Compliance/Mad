@@ -486,6 +486,9 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     UPDATE public.cloud_message_links SET link_state = 'suggested' WHERE cloud_message_id = pg_temp.f('M:mSug');
     -- SUBSTITUTE S1: mI's own computer IB while its deal is on IA (the writer ties a message to its deal's computer)
     UPDATE public.cloud_messages SET source_install_id = pg_temp.f('IB') WHERE id = pg_temp.f('M:mI');
+    -- SUBSTITUTE S10: mB's own computer IA while its deal dB is on IB (unreachable for the same reason as S1), so only the
+    -- deal's computer hides it
+    UPDATE public.cloud_messages SET source_install_id = pg_temp.f('IA') WHERE id = pg_temp.f('M:mB');
     -- SUBSTITUTE S8: mMR removed (scrubbed) while its link on dV stays live (the orphan rule removes a message only with
     -- its last link)
     UPDATE public.cloud_messages SET removed_at = now(), subject = NULL, body_text = NULL, participants = NULL WHERE id = pg_temp.f('M:mMR');
@@ -4410,7 +4413,8 @@ $ap4271m2$;
         wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(w) = 'object' AND (w ->> 'ok') = 'true'
               THEN 'ok' ELSE coalesce(w ->> 'error', 'no answer') END END;
         IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
-        res := pg_temp.pass(t ->> 'ok' = 'true' AND md5((t -> 'result')::text) = md5((i -> 'result')::text) AND md5((v -> 'result')::text) = md5((w -> 'result')::text), left(coalesce(v::text, '') || ' | ' || coalesce(w::text, ''), 600));
+        n0 := CASE WHEN pg_temp.getm('K', pg_temp.s('M:mAll'), 1) ->> 'error' = 'not_found' THEN 1 ELSE 0 END;
+        res := pg_temp.pass(t ->> 'ok' = 'true' AND md5((t -> 'result')::text) = md5((i -> 'result')::text) AND md5((v -> 'result')::text) = md5((w -> 'result')::text) AND n0 = 1, left(coalesce(v::text, '') || ' | ' || coalesce(w::text, ''), 600));
       END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
