@@ -76,7 +76,8 @@ describe.each(CASES)('apply file $apply', ({ migration, apply, version, name, lo
   });
 
   it('sets a lock_timeout before anything else exactly when the migration sets none of its own', () => {
-    const own = /lock_timeout/i.test(MIG);
+    // a top-level SET of lock_timeout, not a comment that mentions it
+    const own = MIG.split('\n').some((l) => /^\s*SET\s+(LOCAL\s+)?lock_timeout\s*=/i.test(l));
     expect(`${apply}: migration sets its own ${own}, transport ${lockTimeout ?? 'none'}`).toBe(
       `${apply}: migration sets its own ${own}, transport ${own || appliedWithout ? 'none' : TRANSPORT_LOCK_TIMEOUT}`,
     );
