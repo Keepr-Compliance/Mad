@@ -219,8 +219,9 @@ run.sh cleanup <run-id> <fixture-user-id>           # one fixture user's leftove
   the state answer returns the active one. It protects honest clients and races, not against the owner's own computers;
   do not describe it as a server guarantee.
 - At the merge-forward into the write branch, `../backlog-4263-prod/gen.py`'s rule for later lane migrations also picks up
-  that branch's `20261119100000`, so `postcheck-final-249.sql` (and `postcheck-final-write.sql` there) must be regenerated
-  at that merge.
+  that branch's `20261119100000`, so `postcheck-final-249.sql` and `postcheck-20261119100000.sql` must be regenerated
+  at that merge (done in BACKLOG-4273: one version-ordered generator; the write branch's separate final-state files are
+  retired).
 
 ## Files
 

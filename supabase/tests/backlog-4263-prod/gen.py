@@ -19,6 +19,9 @@ and, in ../backlog-4263-prod-verify/ (TEST DATABASE ONLY, never production; kept
 
 `python3 gen.py`          writes the files
 `python3 gen.py check`    regenerates in memory and fails if any written file differs
+`python3 gen.py selftest` the trigger parser on the statement shapes the lane uses (no file is read or written)
+`python3 gen.py selftest --control-green-ok`  the selftest's own control: a missed second trigger is expected to read
+                          OK, so the selftest must FAIL (exit 1)
 `python3 gen.py report <kt-sql output>`  prints a verify-run / verify-controls result and compares it to the prediction
 
 The migrations are parsed statement by statement (comments, quoted strings and dollar-quoted bodies respected).
@@ -54,6 +57,11 @@ TEN_VERSIONS = [f[:14] for f in TEN]
 assert len(TEN) == 10, TEN
 F249 = 'final-249'
 PRE_LANE = sorted(f for f in os.listdir(MIGDIR) if f.endswith('.sql') and f[:14] < FIRST)
+# tables a migration before the lane puts a trigger on: the lane's replay cannot list their triggers in full
+PRE_LANE_TRIGGER_TABLES = {m.group(1) for f in PRE_LANE for m in re.finditer(
+    r'CREATE (?:OR REPLACE )?(?:CONSTRAINT )?TRIGGER \w+ [^;]*?\bON (?:public\.)?"?(\w+)"?',
+    re.sub(r'\s+', ' ', re.sub(r'--[^\n]*', '', open(os.path.join(MIGDIR, f), encoding='utf-8').read())), re.I)}
+assert PRE_LANE_TRIGGER_TABLES, 'the pre-lane trigger scan found nothing: its pattern no longer matches'
 
 
 # ------------------------------------------------------------------------------------------------ statement splitter
@@ -217,7 +225,7 @@ def pre_lane_function(name):
     return [f for f in PRE_LANE if pat.search(open(os.path.join(MIGDIR, f), encoding='utf-8').read())]
 
 
-state = {'fn': {}, 'dropped': set(), 'tables': {}, 'cols': {}, 'cons': {}, 'conexpr': {}, 'idx': {}, 'cron': {}, 'ledger': set(), 'trg': {},
+state = {'fn': {}, 'dropped': set(), 'tables': {}, 'cols': {}, 'cons': {}, 'conexpr': {}, 'idx': {}, 'cron': {}, 'ledger': set(), 'trg': {}, 'trg_when': {},
          'sr_revoked': set()}
 # data values a migration sets and its post-check pins (one row of a settings table; no personal data): version -> [(name, value)]
 DATA_SET = {'20261123150000': [('mcp_settings.notice_version', '2')],
@@ -234,6 +242,160 @@ DATA_EXPR = {'mcp_settings.notice_version': '(SELECT s.notice_version::text FROM
 per = {}          # version -> what the migration touched
 default_dep = {}  # assertion id -> why it rests on a default or on state from before the lane
 stmt_kinds = {}
+
+
+TRG_EVENT_ORDER = ('insert', 'delete', 'update', 'truncate')  # the order pg_trigger's tgtype bits are read back in
+
+
+def parse_trigger(s):
+    """('create', name, table, value) for CREATE [OR REPLACE] TRIGGER, ('drop', name, table) for DROP TRIGGER [IF EXISTS],
+    None otherwise. value = '{table} {timing} {events} {level} {fn}() enabled'; the create tuple ends with the WHEN
+    condition's presence ('present' / 'none'), pinned separately (trigger when). A single event without columns is its
+    lower-case word (as before the write work); several events are joined by ' or ' in source order, ' of col1, col2'
+    after an UPDATE that names columns. The WHEN condition is not part of the value (no pin carried it before)."""
+    m = re.match(r'CREATE (?:OR REPLACE )?TRIGGER (\w+) (BEFORE|AFTER) (.+?) ON public\.(\w+) FOR EACH (ROW|STATEMENT)'
+                 r'(?: WHEN \((.*)\))? EXECUTE FUNCTION public\.(\w+)\(\)$', s, re.I)
+    if m:
+        name, timing, events, t, level, _cond, fn = m.groups()
+        parts = []
+        for e in re.split(r'\s+OR\s+(?=INSERT\b|UPDATE\b|DELETE\b|TRUNCATE\b)', events, flags=re.I):
+            mu = re.fullmatch(r'(INSERT|UPDATE|DELETE|TRUNCATE)(?: OF (.+))?', e.strip(), re.I)
+            assert mu, ('trigger event', name, e)
+            ev, cols = mu.group(1).lower(), [c.strip() for c in (mu.group(2) or '').split(',') if c.strip()]
+            assert not cols or ev == 'update', ('columns on a non-UPDATE event', name, e)
+            parts.append(ev + (' of ' + ', '.join(cols) if cols else ''))
+        evs = [x.split(' ')[0] for x in parts]
+        assert len(set(evs)) == len(evs), ('trigger event twice', name, events)
+        # the post-check reads the events back from tgtype in TRG_EVENT_ORDER: a pin in another order could never hold
+        assert evs == sorted(evs, key=TRG_EVENT_ORDER.index), ('trigger events not in catalogue order', name, events)
+        return ('create', name, t, f"{t} {timing.lower()} {' or '.join(parts)} {level.lower()} {fn}() enabled",
+                'present' if _cond else 'none')
+    m = re.match(r'DROP TRIGGER (?:IF EXISTS )?(\w+) ON public\.(\w+)$', s, re.I)
+    if m:
+        return ('drop', m.group(1), m.group(2))
+    return None
+
+
+def trg_apply(trg, tr, whens=None):
+    """Apply one parse_trigger() result to a name -> value map (and name -> WHEN presence). Trigger names are the key:
+    one name on two tables would make two triggers one pin, so it stops the generator."""
+    whens = {} if whens is None else whens
+    name, t = tr[1], tr[2]
+    assert name not in trg or trg[name].split(' ')[0] == t, ('trigger name on two tables', name, trg[name].split(' ')[0], t)
+    if tr[0] == 'create':
+        trg[name], whens[name] = tr[3], tr[4]
+    else:
+        trg.pop(name, None)
+        whens.pop(name, None)
+    return name, t
+
+
+def reads_every_event(value):
+    """A trigger value with several events or UPDATE OF columns: its post-check reads every event back (EVENTS_FULL)."""
+    return ' or ' in value or ' of ' in value
+
+
+def full_trigger_facts(trg, whens, names):
+    """For a file that pins a trigger read with every event: the full list of trigger names on each table of a pinned
+    trigger (a second trigger on the table turns it red), and per pinned trigger whether it has a WHEN condition. These
+    are separate from the trigger value, so the files that read single events keep their bytes."""
+    out = {}
+    if not any(reads_every_event(trg.get(n, '')) for n in names):
+        return out
+    for t in sorted({trg[n].split(' ')[0] for n in names if n in trg}):
+        assert t not in PRE_LANE_TRIGGER_TABLES, ('a migration before the lane creates a trigger on', t)
+        out[f'trigger list {t}'] = ('trigger list', ','.join(C(n for n, v in trg.items() if v.split(' ')[0] == t)))
+    for n in names:
+        out[f'trigger when {n}'] = ('trigger when', whens.get(n, '(absent)'))
+    return out
+
+
+def trigger_selftest(green_ok=False):
+    """parse_trigger / trg_apply on the statement shapes the lane uses (as the splitter hands them over: one line)."""
+    cases = []
+    def case(label, fn, want):
+        try:
+            got = fn()
+        except AssertionError as e:
+            got = ('AssertionError', e.args[0][0] if e.args and isinstance(e.args[0], tuple) else str(e))
+        except Exception as e:  # noqa: BLE001 - a case that raises reads as a failed case, not a crash
+            got = (type(e).__name__, str(e))
+        cases.append((label, got == want, got, want))
+    # 20261123150000: OR REPLACE, one event, a WHEN condition (not part of the value)
+    case('single event, OR REPLACE, WHEN', lambda: parse_trigger(
+        'CREATE OR REPLACE TRIGGER mcp_settings_notice_change_expires_requests AFTER UPDATE ON public.mcp_settings FOR EACH ROW '
+        'WHEN (OLD.notice_version IS DISTINCT FROM NEW.notice_version) EXECUTE FUNCTION public._mcp_notice_change_expires_requests()'),
+        ('create', 'mcp_settings_notice_change_expires_requests', 'mcp_settings',
+         'mcp_settings after update row _mcp_notice_change_expires_requests() enabled', 'present'))
+    # 20261119100000: several events, UPDATE OF columns
+    case('several events, UPDATE OF columns', lambda: parse_trigger(
+        'CREATE TRIGGER cloud_deal_checklist_items_part_app BEFORE INSERT OR UPDATE OF done_rev, done_by, note_rev, note_by '
+        'ON public.cloud_deal_checklist_items FOR EACH ROW EXECUTE FUNCTION public._cloud_todo_part_app()'),
+        ('create', 'cloud_deal_checklist_items_part_app', 'cloud_deal_checklist_items',
+         'cloud_deal_checklist_items before insert or update of done_rev, done_by, note_rev, note_by row _cloud_todo_part_app() enabled',
+         'none'))
+    case('statement level', lambda: parse_trigger('CREATE TRIGGER t1 AFTER DELETE ON public.x FOR EACH STATEMENT EXECUTE FUNCTION public.f()'),
+         ('create', 't1', 'x', 'x after delete statement f() enabled', 'none'))
+    case('DROP TRIGGER IF EXISTS', lambda: parse_trigger('DROP TRIGGER IF EXISTS cloud_deal_checklist_items_part_app ON public.cloud_deal_checklist_items'),
+         ('drop', 'cloud_deal_checklist_items_part_app', 'cloud_deal_checklist_items'))
+    case('DROP TRIGGER', lambda: parse_trigger('DROP TRIGGER t1 ON public.x'), ('drop', 't1', 'x'))
+    case('not a trigger statement', lambda: parse_trigger('CREATE TABLE public.x (a int)'), None)
+    case('events out of catalogue order', lambda: parse_trigger(
+        'CREATE TRIGGER t2 BEFORE UPDATE OR INSERT ON public.x FOR EACH ROW EXECUTE FUNCTION public.f()'),
+        ('AssertionError', 'trigger events not in catalogue order'))
+    case('columns on INSERT', lambda: parse_trigger('CREATE TRIGGER t3 BEFORE INSERT OF a ON public.x FOR EACH ROW EXECUTE FUNCTION public.f()'),
+         ('AssertionError', 'columns on a non-UPDATE event'))
+    def two_tables():
+        trg = {}
+        trg_apply(trg, parse_trigger('CREATE TRIGGER same_name AFTER UPDATE ON public.x FOR EACH ROW EXECUTE FUNCTION public.f()'))
+        trg_apply(trg, parse_trigger('CREATE TRIGGER same_name AFTER UPDATE ON public.y FOR EACH ROW EXECUTE FUNCTION public.f()'))
+        return trg
+    case('one name on two tables', two_tables, ('AssertionError', 'trigger name on two tables'))
+    def drop_other_table():
+        trg = {}
+        trg_apply(trg, parse_trigger('CREATE TRIGGER same_name AFTER UPDATE ON public.x FOR EACH ROW EXECUTE FUNCTION public.f()'))
+        trg_apply(trg, parse_trigger('DROP TRIGGER IF EXISTS same_name ON public.y'))
+        return trg
+    case('drop of the name on another table', drop_other_table, ('AssertionError', 'trigger name on two tables'))
+    def replace_same_table():
+        trg = {}
+        trg_apply(trg, parse_trigger('CREATE TRIGGER n AFTER UPDATE ON public.x FOR EACH ROW EXECUTE FUNCTION public.f()'))
+        trg_apply(trg, parse_trigger('CREATE OR REPLACE TRIGGER n BEFORE UPDATE ON public.x FOR EACH ROW EXECUTE FUNCTION public.f()'))
+        return trg
+    case('OR REPLACE on the same table', replace_same_table, {'n': 'x before update row f() enabled'})
+    # the trigger list and WHEN pins of a file that reads every event (F1)
+    part_app = ('CREATE TRIGGER part_app BEFORE INSERT OR UPDATE OF a, b ON public.items FOR EACH ROW '
+                'EXECUTE FUNCTION public.f()')
+    def full_facts(extra=(), names=('part_app',)):
+        trg, whens = {}, {}
+        for st in (part_app,) + tuple(extra):
+            trg_apply(trg, parse_trigger(st), whens)
+        return full_trigger_facts(trg, whens, list(names))
+    case('trigger list and WHEN pinned for an every-event file', full_facts,
+         {'trigger list items': ('trigger list', 'part_app'), 'trigger when part_app': ('trigger when', 'none')})
+    # a second trigger on the table (harness-11a break_second_trigger) changes the list; with --control-green-ok the
+    # case expects the list unchanged, so the selftest must FAIL (its own control)
+    case('a second trigger on the table is in the list', lambda: full_facts(
+        ['CREATE TRIGGER x11a_extra BEFORE UPDATE ON public.items FOR EACH ROW EXECUTE FUNCTION public.f()'])['trigger list items'],
+         ('trigger list', 'part_app' if green_ok else 'part_app,x11a_extra'))
+    case('a WHEN condition reads present', lambda: full_facts(
+        ['CREATE OR REPLACE TRIGGER part_app BEFORE INSERT OR UPDATE OF a, b ON public.items FOR EACH ROW WHEN (NEW.a IS NOT NULL) '
+         'EXECUTE FUNCTION public.f()'])['trigger when part_app'], ('trigger when', 'present'))
+    case('a single-event file gets neither pin', lambda: full_trigger_facts(
+        {'n': 'x after update row f() enabled'}, {'n': 'present'}, ['n']), {})
+    case('a dropped pinned trigger reads absent', lambda: full_facts(
+        ['DROP TRIGGER part_app ON public.items', part_app.replace('part_app', 'other')], names=('part_app', 'other'))['trigger when part_app'],
+         ('trigger when', '(absent)'))
+    bad = 0
+    for label, ok, got, want in cases:
+        bad += not ok
+        print(('ok   ' if ok else 'FAIL ') + label + ('' if ok else f': got {got!r}, want {want!r}'))
+    print('trigger selftest: OK' if not bad else f'trigger selftest: {bad} FAILED')
+    return 1 if bad else 0
+
+
+if __name__ == '__main__' and sys.argv[1:2] == ['selftest']:
+    sys.exit(trigger_selftest(green_ok='--control-green-ok' in sys.argv[2:]))
 
 
 def touch(v, kind, key):
@@ -410,18 +572,12 @@ for f in MIGS:
                     touch(v, 'cols', f'{t}.{name}')
                 continue
             raise AssertionError(('unknown ALTER TABLE', s[:120]))
-        m = re.match(r'CREATE (?:OR REPLACE )?TRIGGER (\w+) (BEFORE|AFTER) (\w+) ON public\.(\w+) FOR EACH (ROW|STATEMENT)(?: WHEN \((.*)\))? EXECUTE FUNCTION public\.(\w+)\(\)$', s, re.I)
-        if m:
-            name, when, ev, t, level, cond, fn = m.groups()
-            state['trg'][name] = f'{t} {when.lower()} {ev.lower()} {level.lower()} {fn}() enabled'
+        tr = parse_trigger(s)
+        if tr:
+            name, t = trg_apply(state['trg'], tr, state['trg_when'])
             touch(v, 'trg', name)
-            if t not in state['tables']:
+            if tr[0] == 'create' and t not in state['tables']:
                 touch(v, 'pretables', t)
-            continue
-        m = re.match(r'DROP TRIGGER (?:IF EXISTS )?(\w+) ON public\.(\w+)$', s, re.I)
-        if m:
-            state['trg'].pop(m.group(1), None)
-            touch(v, 'trg', m.group(1))
             continue
         if re.match(r'LOCK TABLE public\.\w+ IN \w+ MODE$', s, re.I):
             stmt_kinds.setdefault('LOCK', 0)
@@ -516,6 +672,16 @@ PREDICTED_CHECKDEF = {
     'mcp_message_reads.mcp_message_reads_tool_check': "CHECK ((tool = ANY (ARRAY['list_deal_messages'::text, 'get_message'::text])))",
     'mcp_message_reads.mcp_message_reads_channel_check': "CHECK ((channel = ANY (ARRAY['email'::text, 'text'::text])))",
     'mcp_message_reads.mcp_message_reads_part_check': 'CHECK (((part IS NULL) OR (part >= 1)))',
+    # 20261119100000 (todo part app, BACKLOG-4263 PR-11): PostgreSQL's deparsed text, as the write branch's generator
+    # pinned it (MEASURED_CHECKDEF_W); the pr11 harness compares each with pg_get_constraintdef after its apply
+    'cloud_deal_checklist_items.cloud_deal_checklist_items_done_app_ck': "CHECK (((done_app IS NULL) OR (done_app = ANY (ARRAY['anthropic'::text, 'openai'::text]))))",
+    'cloud_deal_checklist_items.cloud_deal_checklist_items_note_app_ck': "CHECK (((note_app IS NULL) OR (note_app = ANY (ARRAY['anthropic'::text, 'openai'::text]))))",
+    'submission_checklist_items.submission_checklist_items_attribution_v_ck': 'CHECK (((attribution_v IS NULL) OR (attribution_v = 1)))',
+    'submission_checklist_items.submission_checklist_items_note_by_kind_ck': "CHECK (((note_by_kind IS NULL) OR (note_by_kind = ANY (ARRAY['agent'::text, 'ai_app'::text]))))",
+    'submission_checklist_items.submission_checklist_items_note_by_app_ck': "CHECK (((note_by_app IS NULL) OR (note_by_app = ANY (ARRAY['anthropic'::text, 'openai'::text]))))",
+    'submission_checklist_items.submission_checklist_items_note_by_app_kind_ck': "CHECK (((note_by_app IS NULL) OR ((note_by_kind IS NOT NULL) AND (note_by_kind = 'ai_app'::text))))",
+    'submission_checklist_items.submission_checklist_items_note_by_note_ck': "CHECK (((note_by_kind IS NULL) OR (NULLIF(btrim(note), ''::text) IS NOT NULL)))",
+    'submission_checklist_items.submission_checklist_items_note_by_v_ck': 'CHECK (((note_by_kind IS NULL) OR ((attribution_v IS NOT NULL) AND (attribution_v = 1))))',
 }
 PREDICTED_PREDICATE = {
     'cloud_computer_move_notices_due_idx': MEASURED_PREDICATE['ai_app_connect_notices_due_idx'],
@@ -546,11 +712,12 @@ PRE_LANE_SEQUENCES = {'mcp_call_log_id_seq': {'PUBLIC': '', 'anon': '', 'authent
 
 
 def pre_lane_table_grants(t):
-    """Grants of PUBLIC/anon/authenticated/mcp_reader on a pre-lane table, replayed from the pre-lane migrations."""
+    """Grants of PUBLIC/anon/authenticated/mcp_reader on a pre-lane table, replayed from the pre-lane migrations
+    (any run of spaces before TO/FROM: some pre-lane migrations pad them)."""
     if t in PRE_LANE_SEQUENCES:
         return dict(PRE_LANE_SEQUENCES[t])
     g = {'PUBLIC': set(), 'anon': {'ALL'}, 'authenticated': {'ALL'}, 'mcp_reader': set()}
-    pat = re.compile(r'^\s*(GRANT|REVOKE) ([A-Z, ]+?) ON (?:TABLE )?public\.' + re.escape(t) + r' (TO|FROM) ([\w, ]+);', re.M)
+    pat = re.compile(r'^\s*(GRANT|REVOKE) ([A-Z, ]+?) ON (?:TABLE )?public\.' + re.escape(t) + r'\s+(TO|FROM) ([\w, ]+);', re.M)
     seen = False
     for f in PRE_LANE:
         for m in pat.finditer(open(os.path.join(MIGDIR, f), encoding='utf-8').read()):
@@ -654,6 +821,7 @@ def facts(st, keys):
         out[f'ledger row {v}'] = ('ledger row', 'true')
     for name in keys.get('trg', []):
         out[f'trigger {name}'] = ('trigger', st['trg'].get(name, '(absent)'))
+    out.update(full_trigger_facts(st['trg'], st.get('trg_when', {}), keys.get('trg', [])))
     for name in keys.get('data', []):
         out[f'data {name}'] = ('data value', st['data'][name])
     out[ANON_ID] = ('anon-callable list', ', '.join(anon_list(st)))
@@ -854,7 +1022,18 @@ def render(k):
         ctes.insert(-2, values('dat', 'name, want', dat_rows))
         names = [n for n in keys.get('data', [])]
         case = 'CASE d.name ' + ' '.join(f'WHEN {lit(n)} THEN {DATA_EXPR[n]}' for n in names) + ' END' if names else 'NULL::text'
-        ctes[-1] = CHECKS[:-1] + EXTRA_CHECKS.replace('@@DATA_CASE@@', case) + ')'
+        # a file that pins a trigger with several events or UPDATE OF columns reads every event back (EVENTS_FULL);
+        # the others keep the single-event reading they were applied with (their bytes are on record)
+        full = any(reads_every_event(want['trigger ' + n]) for n in keys.get('trg', []))
+        extra = EXTRA_CHECKS.replace(EVENTS_SINGLE, EVENTS_FULL) if full else EXTRA_CHECKS
+        if full:
+            lists = [(i[len('trigger list '):], w) for i, w in want.items() if i.startswith('trigger list ')]
+            whens = [(i[len('trigger when '):], want['trigger ' + i[len('trigger when '):]].split(' ')[0], w)
+                     for i, w in want.items() if i.startswith('trigger when ')]
+            assert lists and whens, k
+            extra += FULL_TRIGGER_CHECKS.replace('@@LISTS@@', ',\n            '.join(row(*x) for x in lists)).replace(
+                '@@WHENS@@', ',\n            '.join(row(*x) for x in whens))
+        ctes[-1] = CHECKS[:-1] + extra.replace('@@DATA_CASE@@', case) + ')'
     return head + 'WITH\n' + ',\n'.join(ctes) + '\n' + FINAL_SELECT.replace('@@LABEL@@', k)
 
 
@@ -989,7 +1168,7 @@ CHECKS = """checks(id, kind, want, got) AS (
                                         AND (pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') OR pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE'))
                                         AND p.oid NOT IN (SELECT pg_catalog.to_regprocedure(w.sig)::oid FROM sweep_want w WHERE pg_catalog.to_regprocedure(w.sig) IS NOT NULL)), 'none')
 )"""
-NEW_KINDS = ('trigger', 'data value')
+NEW_KINDS = ('trigger', 'data value', 'trigger list', 'trigger when')
 EXTRA_CHECKS = """  UNION ALL
   SELECT 'trigger ' || g.name, 'trigger', g.want,
          coalesce((SELECT string_agg(g.tbl || ' '
@@ -1005,6 +1184,27 @@ EXTRA_CHECKS = """  UNION ALL
          @@DATA_CASE@@
     FROM dat d
 """
+FULL_TRIGGER_CHECKS = """  UNION ALL
+  SELECT 'trigger list ' || x.tbl, 'trigger list', x.want,
+         coalesce((SELECT string_agg(t.tgname::text, ',' ORDER BY t.tgname::text COLLATE "C") FROM pg_catalog.pg_trigger t
+                    WHERE t.tgrelid = pg_catalog.to_regclass('public.' || x.tbl) AND NOT t.tgisinternal), '')
+    FROM (VALUES @@LISTS@@) x(tbl, want)
+  UNION ALL
+  SELECT 'trigger when ' || x.name, 'trigger when', x.want,
+         coalesce((SELECT string_agg(CASE WHEN t.tgqual IS NULL THEN 'none' ELSE 'present' END, ' & ') FROM pg_catalog.pg_trigger t
+                    WHERE t.tgname = x.name AND NOT t.tgisinternal AND t.tgrelid = pg_catalog.to_regclass('public.' || x.tbl)), '(absent)')
+    FROM (VALUES @@WHENS@@) x(name, tbl, want)
+"""
+EVENTS_SINGLE = "|| CASE WHEN t.tgtype::int & 28 = 16 THEN 'update' ELSE 'other events' END || ' '"
+EVENTS_FULL = ("|| (SELECT string_agg(x.w, ' or ' ORDER BY x.o) FROM (VALUES (1, CASE WHEN t.tgtype::int & 4 <> 0 THEN 'insert' END),\n"
+               "                                       (2, CASE WHEN t.tgtype::int & 8 <> 0 THEN 'delete' END),\n"
+               "                                       (3, CASE WHEN t.tgtype::int & 16 <> 0 THEN 'update' || coalesce(' of ' || (\n"
+               "                                         SELECT string_agg(a.attname::text, ', ' ORDER BY u.n)\n"
+               "                                           FROM pg_catalog.unnest(t.tgattr::int2[]) WITH ORDINALITY u(attnum, n)\n"
+               "                                           JOIN pg_catalog.pg_attribute a ON a.attrelid = t.tgrelid AND a.attnum = u.attnum), '') END),\n"
+               "                                       (4, CASE WHEN t.tgtype::int & 32 <> 0 THEN 'truncate' END)) x(o, w)\n"
+               "                                 WHERE x.w IS NOT NULL) || ' '")
+assert EXTRA_CHECKS.count(EVENTS_SINGLE) == 1
 FINAL_SELECT = """SELECT CASE WHEN f.must IS NULL THEN 'ok'
             ELSE ('POSTCHECK @@LABEL@@ FAILED: ' || f.must || ' || REPORT ONLY: ' || coalesce(f.rep, 'none'))::integer::text END AS postcheck,
        coalesce(f.rep, '') AS report_only

@@ -20,8 +20,10 @@ import {
   INSERT_PRIVATE_CHECKLIST_SQL,
   RENAME_PRIVATE_ITEM_SQL,
   SET_CHECKLIST_ITEM_CHECKED_SQL,
+  checkedItemArgs,
   SET_CHECKLIST_ITEM_DUE_DATE_SQL,
   SET_CHECKLIST_ITEM_NOTE_SQL,
+  noteItemArgs,
   SET_ITEM_SORT_ORDER_SQL,
 } from "../../db/checklistSql";
 
@@ -78,7 +80,7 @@ const localItem = (db: TestDb, id: string) => db.prepare("SELECT * FROM transact
 describe(`Keepr Cloud: todo changes made while refused survive moving back after "Delete them" [${DRIVER}]`, () => {
   it("tick: reaches the server; the local row stays ticked", async () => {
     const h = await refusedAndRemoved();
-    h.db.prepare(SET_CHECKLIST_ITEM_CHECKED_SQL).run(1, 1, I1);
+    h.db.prepare(SET_CHECKLIST_ITEM_CHECKED_SQL).run(...checkedItemArgs(1, I1));
     await moveBack(h);
     const done = part(h.server, I1, "done") as unknown;
     expect(done === true || (done as { is_checked?: boolean } | null)?.is_checked === true).toBe(true);
@@ -87,7 +89,7 @@ describe(`Keepr Cloud: todo changes made while refused survive moving back after
 
   it("note: reaches the server; the local row keeps it", async () => {
     const h = await refusedAndRemoved();
-    h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("call back", I1);
+    h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("call back", I1));
     await moveBack(h);
     expect(part(h.server, I1, "note")).toBe("call back");
     expect(localItem(h.db, I1)?.note).toBe("call back");
