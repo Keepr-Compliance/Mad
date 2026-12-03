@@ -62,6 +62,12 @@ SET_SESSION = re.compile(r'(?is)^SET\s+(?!LOCAL\b)')
 EXEC_TEXT = re.compile(r"(?is)\bEXECUTE\s+(?:(\$[A-Za-z_0-9]*\$)(.*?)\1|'((?:[^']|'')*)')")
 TRIGGER_DDL = re.compile(r'(?i)\b(?:DROP\s+TRIGGER|DISABLE\s+TRIGGER)\b')
 assert CUT_AFTER_S < STAGE_BOUND_S and GUARD_BOUND_S + STAGE_BOUND_S <= CALL_LIMIT_S
+# Coordinator ruling F: through the hosted database's tool connection a call's answer comes back only when its wall time
+# there stays under about 6 s. The hosted database is about 2.0 times slower than the dry-run database for a heavy
+# stage, so a hosted-bound stage expects its answer when its MEASURED dry-run time is at most 3,000 ms; above that its
+# answer is probably lost and its result (carried whole by its final RAISE) is read from the server log.
+HOSTED_RATIO = 2.0
+ANSWER_EXPECTED_MAX_DRYRUN_MS = 3000   # = 6 s on the hosted database at HOSTED_RATIO
 
 CLASS_TEXT = {
     '1': 'class 1 (reads only)',
@@ -317,6 +323,15 @@ class Kit:
         if is_race(stage):
             est += RACE_HOLD_MS
         return est
+
+    def answer(self, stage, measured=None):
+        """ruling F: whether a hosted call of this stage expects its answer"""
+        ms = dict(getattr(self.M, 'MEASURED_MS', {}) if measured is None else measured).get(stage)
+        if self.stage_class(stage) == 'DRY-RUN ONLY':
+            return 'n/a'
+        if ms is None:
+            return 'unknown (unmeasured)'
+        return 'expected' if ms <= ANSWER_EXPECTED_MAX_DRYRUN_MS else 'read from the server log'
 
     def stage_class(self, stage, stage_units=None):
         """the class of the stage's call on the hosted test database (coordinator ruling D)"""
@@ -651,7 +666,9 @@ END $stage{self.tag}$;
         for s in self.STAGES:
             cls = self.stage_class(s)
             units = ', '.join(f'`{u}`' for u in self.units_of(s))
+            ms = getattr(M, 'MEASURED_MS', {}).get(s)
             rows.append(f"| {s} | {', '.join(f'`{f}`' for f in self.files_of(s))} | {CLASS_TEXT[cls]} | {self.estimate_ms(s)} | "
+                        f"{ms if ms is not None else 'unmeasured'} | {self.answer(s)} | "
                         f"{'; '.join(M.LOCKS[k] for k in M.STAGE_LOCKS[s])} | {units} |")
         static = ', '.join(f'`{u}`' for u in M.STAGE_UNITS['static'])
         sent = {'rolled_back': 'one call; ends in its result RAISE, so nothing persists',
@@ -728,8 +745,13 @@ database, class 2 for re-sends after one hosted run that showed count 0 and a cl
 mutants stage, every race-mutant stage, controls-5 and controls-6, any stage that drops a trigger or carries a body
 above {HOSTED_BODY_MAX} characters). Estimates are in ms on the dry-run database and UNMEASURED.
 
-| Stage | Files | Class | Estimate (ms, budget {STAGE_BUDGET_MS}) | May lock until its RAISE | Units |
-|---|---|---|---|---|---|
+Answer (coordinator ruling F): a hosted-bound stage **expects** its answer when its measured dry-run time is at most
+{ANSWER_EXPECTED_MAX_DRYRUN_MS} ms (about {ANSWER_EXPECTED_MAX_DRYRUN_MS * HOSTED_RATIO / 1000:g} s on the hosted database at a ratio of {HOSTED_RATIO:g}); above that, "answer probably lost; result
+read from the server log by the coordinator" (the final RAISE carries the whole result); **n/a** for a DRY-RUN ONLY stage;
+**unknown (unmeasured)** until the stage has been measured on the dry-run database.
+
+| Stage | Files | Class | Estimate (ms, budget {STAGE_BUDGET_MS}) | Measured dry-run (ms) | Answer | May lock until its RAISE | Units |
+|---|---|---|---|---|---|---|---|
 {chr(10).join(rows)}
 
 Static checks (no database; `gen.py check` and `{rp['jest']}`, once the
@@ -808,7 +830,7 @@ Race sessions (`races/`, one call each; the two sessions of a race run at the sa
             return [f'NOT OK {mode}: {prob}'], 'NOT OK'
         if not isinstance(res, dict) or res.get('mode') != mode:
             return [f'NOT OK {mode}: the result is from another call ({res.get("mode") if isinstance(res, dict) else None})'], 'NOT OK'
-        out, bad, not_run = [f'mode: {mode}'], 0, 0
+        out, bad, not_run = [f'mode: {mode}', f'answer: {self.answer(self.STAGE_OF_MODE[mode])} (ruling F)'], 0, 0
         if res.get('scaffold') is not False:
             out.append('PLACEHOLDER the stage is a scaffold: its units are placeholders, so there is no result')
             bad += 1
@@ -1174,6 +1196,16 @@ Race sessions (`races/`, one call each; the two sessions of a race run at the sa
         pr = [x for x in dk.stage_problems(h) if TRAP_PICK in x or 'outcome' in x]
         print(('ok   ' if not pr and blk in dk.HARNESSES[f0] else 'FAIL ') + f'declared unit {u0} calling {TRAP_PICK} is accepted ({len(pr)} problems)')
         fails += bool(pr) or blk not in dk.HARNESSES[f0]
+        # ruling F: the answer field on measured times
+        h0 = next(s for s in self.STAGES if self.stage_class(s) not in ('DRY-RUN ONLY',))
+        d0 = next(s for s in self.STAGES if self.stage_class(s) == 'DRY-RUN ONLY')
+        for name, meas, st, want in [('a hosted-bound stage measured at 3,001 ms', {h0: 3001}, h0, 'read from the server log'),
+                                     ('a hosted-bound stage measured at 3,000 ms', {h0: 3000}, h0, 'expected'),
+                                     ('a hosted-bound stage not measured', {}, h0, 'unknown (unmeasured)'),
+                                     ('a DRY-RUN ONLY stage measured at 100 ms', {d0: 100}, d0, 'n/a')]:
+            got = self.answer(st, meas)
+            fails += got != want
+            print(('ok   ' if got == want else 'FAIL ') + f'answer: {name} ({st}): {got!r}, expected {want!r}')
         fails += self.report_selftest(green_ok)
         print('selftest: OK' if fails == 0 else f'selftest: {fails} FAILED')
         return 1 if fails else 0

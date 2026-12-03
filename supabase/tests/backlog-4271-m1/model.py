@@ -200,3 +200,7 @@ STAGE_LOCKS = {
     **{f'races-{i}': ['reads', 'fixture_rows', 'race_hold'] for i in range(1, 6)},
     **{f'races-{i}-m': ['reads', 'fixture_rows', 'race_hold', 'pg_proc'] for i in range(1, 6)},
 }
+
+# Measured dry-run time of each stage in ms (ruling F reads it; check enforces the 15 s budget on the estimate). Filled
+# from the dry-run database as each stage gets its real units; none has them yet.
+MEASURED_MS = {}

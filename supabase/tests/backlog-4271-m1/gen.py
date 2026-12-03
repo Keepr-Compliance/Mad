@@ -144,7 +144,10 @@ if __name__ == '__main__':
               f"({sum(1 for v in M.PLANNED.values() if v[0] == 'mutant')} mutants, {len(M.STAGE_UNITS['static'])} static); "
               f"estimates max {max(KIT.estimate_ms(s) for s in KIT.STAGES)} ms (budget {K.STAGE_BUDGET_MS})")
         for s in KIT.STAGES:
-            print(f'  {s:11} class {KIT.stage_class(s):12} est {KIT.estimate_ms(s):5} ms  units {len(KIT.units_of(s))}')
+            print(f'  {s:11} class {KIT.stage_class(s):12} est {KIT.estimate_ms(s):5} ms  units {len(KIT.units_of(s))}  answer {KIT.answer(s)}')
+        for s in KIT.STAGES:
+            if KIT.answer(s).startswith('unknown'):
+                print(f'WARNING (not a failure in this run): {s} is hosted-bound and unmeasured: answer unknown (ruling F)')
         print(f"deployed functions that catch 57014 (derived): {len(K.TRAPPING)}: {', '.join(K.TRAPPING)}")
         print(f'migration file present: {MIGRATION_EXISTS}; static ids with a check: {len(STATIC_CHECKS)}/{len(M.STAGE_UNITS["static"])}')
         print('differs: ' + ', '.join(stale) if stale else 'all generated files match')
