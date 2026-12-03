@@ -187,6 +187,7 @@ M1_OLD_MD5 = {
     "full": "26413ee70b35d84973757afa0f72560a",
     "history_mutant": "97947da42c061868be09e34996f176f2",
 }
+M1_OLD_GUARD_CC_MD5 = 'd9a0f55731ed227ec62ca827f33a4f04'   # concurrency/guard.sql as it ran
 GUARD_MD5 = '53a385187695375e2e8695625a20a77a'   # the test database's marker user (md5 of its id)
 GUARD = """DO $guard4263e$
 DECLARE n bigint := 0;
@@ -622,6 +623,12 @@ def selftest(green_ok=False):
         bad += not good
         print('%-4s run: %s: exit %d, %d transport calls (want %d, %d)' % ('ok' if good else 'BAD', label, rc, n, want_rc, want_calls))
     bad += m1_selftest({st: compose({'stage': st}, run='0' * 24) for st in STAGES})
+    # concurrency/guard.sql (sync2-s1's concurrency guard below its header): the same one hunk, code H4263CC_LATER
+    _g = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'concurrency', 'guard.sql'), encoding='utf-8').read()
+    _h = M1_HUNK.replace(M1_MARKER, 'H4263CC_LATER')
+    _ok = _g.count(_h) == 1 and md5(_g.replace(_h, '', 1)) == M1_OLD_GUARD_CC_MD5
+    bad += not _ok
+    print(('ok   ' if _ok else 'FAIL ') + f'one hunk: concurrency/guard.sql: new {md5(_g)} minus the guard refusal = {M1_OLD_GUARD_CC_MD5} as it ran')
     print('selftest: %s' % ('all cases as expected' if not bad else '%d wrong' % bad))
     return 1 if bad else 0
 
