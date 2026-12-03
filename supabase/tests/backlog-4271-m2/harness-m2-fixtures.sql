@@ -359,43 +359,49 @@ $hk$;
     EXECUTE $hk$CREATE FUNCTION pg_temp.fx_check(name text, ok boolean) RETURNS void LANGUAGE plpgsql AS $k$
 BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; END $k$$hk$;   /*FXCHECK*/
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.assign_member_addon(uuid,uuid,text,boolean,timestamp with time zone)')) IS DISTINCT FROM 'bb7adef0e33e289adb26588ab2bacc73' THEN
-      RAISE EXCEPTION 'fixture producer public.assign_member_addon(uuid,uuid,text,boolean,timestamp with time zone) is not at body bb7adef0e33e289adb26588ab2bacc73';
+      RAISE EXCEPTION 'fixture producer % is not at body %', '1', 'bb7adef0e33e289adb26588ab2bacc73';
     END IF;
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_claim_install(uuid,uuid,boolean)')) IS DISTINCT FROM '93fe1f5c48855e5f70950dcb7b5fca09' THEN
-      RAISE EXCEPTION 'fixture producer public.cloud_claim_install(uuid,uuid,boolean) is not at body 93fe1f5c48855e5f70950dcb7b5fca09';
+      RAISE EXCEPTION 'fixture producer % is not at body %', '2', '93fe1f5c48855e5f70950dcb7b5fca09';
     END IF;
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_delete_deal(uuid,uuid)')) IS DISTINCT FROM '8890663b333c5bfe6ef6d79dd8174cb4' THEN
-      RAISE EXCEPTION 'fixture producer public.cloud_delete_deal(uuid,uuid) is not at body 8890663b333c5bfe6ef6d79dd8174cb4';
+      RAISE EXCEPTION 'fixture producer % is not at body %', '3', '8890663b333c5bfe6ef6d79dd8174cb4';
     END IF;
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_todo_push(uuid,uuid,text,jsonb)')) IS DISTINCT FROM '300de7ee13eeffb029773b1c41a900b7' THEN
-      RAISE EXCEPTION 'fixture producer public.cloud_todo_push(uuid,uuid,text,jsonb) is not at body 300de7ee13eeffb029773b1c41a900b7';
+      RAISE EXCEPTION 'fixture producer % is not at body %', '4', '300de7ee13eeffb029773b1c41a900b7';
     END IF;
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')) IS DISTINCT FROM 'dbbeb05a945a1a0bebb638db8254f37c' THEN
-      RAISE EXCEPTION 'fixture producer public.cloud_tombstone(uuid,uuid,text,uuid[]) is not at body dbbeb05a945a1a0bebb638db8254f37c';
+      RAISE EXCEPTION 'fixture producer % is not at body %', '5', 'dbbeb05a945a1a0bebb638db8254f37c';
     END IF;
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_deal(uuid,jsonb)')) IS DISTINCT FROM '49fe9c6b681dadbc5311c30f4d2f472d' THEN
-      RAISE EXCEPTION 'fixture producer public.cloud_upsert_deal(uuid,jsonb) is not at body 49fe9c6b681dadbc5311c30f4d2f472d';
+      RAISE EXCEPTION 'fixture producer % is not at body %', '6', '49fe9c6b681dadbc5311c30f4d2f472d';
     END IF;
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)')) IS DISTINCT FROM '59c5fa90b6ddf25d566e210503b4faac' THEN
-      RAISE EXCEPTION 'fixture producer public.cloud_upsert_messages(uuid,uuid,uuid,jsonb) is not at body 59c5fa90b6ddf25d566e210503b4faac';
+      RAISE EXCEPTION 'fixture producer % is not at body %', '7', '59c5fa90b6ddf25d566e210503b4faac';
+    END IF;
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_add_todo(text,bytea,text,text,text,text,text,text)')) IS DISTINCT FROM '95e1d7688be6adbfdf2d15a2d65a46af' THEN
+      RAISE EXCEPTION 'fixture producer % is not at body %', '8', '95e1d7688be6adbfdf2d15a2d65a46af';
     END IF;
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_authorize_approve(text,bytea,text,bytea)')) IS DISTINCT FROM 'bddeb78139828a444715cc77d4482d78' THEN
-      RAISE EXCEPTION 'fixture producer public.mcp_authorize_approve(text,bytea,text,bytea) is not at body bddeb78139828a444715cc77d4482d78';
+      RAISE EXCEPTION 'fixture producer % is not at body %', '9', 'bddeb78139828a444715cc77d4482d78';
     END IF;
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_authorize_begin(text,text,text,text,text,text,text,text,bytea,bytea)')) IS DISTINCT FROM '98521f85e9e1d42c38f3f2e4f5fa743b' THEN
-      RAISE EXCEPTION 'fixture producer public.mcp_authorize_begin(text,text,text,text,text,text,text,text,bytea,bytea) is not at body 98521f85e9e1d42c38f3f2e4f5fa743b';
+      RAISE EXCEPTION 'fixture producer % is not at body %', '10', '98521f85e9e1d42c38f3f2e4f5fa743b';
     END IF;
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_authorize_view(text,bytea)')) IS DISTINCT FROM '18bd5cc8788ff45288733b57ce9d4d65' THEN
-      RAISE EXCEPTION 'fixture producer public.mcp_authorize_view(text,bytea) is not at body 18bd5cc8788ff45288733b57ce9d4d65';
+      RAISE EXCEPTION 'fixture producer % is not at body %', '11', '18bd5cc8788ff45288733b57ce9d4d65';
     END IF;
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)')) IS DISTINCT FROM '74eec35a352a096604b882aa24255e05' THEN
-      RAISE EXCEPTION 'fixture producer public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea) is not at body 74eec35a352a096604b882aa24255e05';
+      RAISE EXCEPTION 'fixture producer % is not at body %', '12', '74eec35a352a096604b882aa24255e05';
+    END IF;
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_get_message(text,bytea,text,text,integer)')) IS DISTINCT FROM 'c21687cefc90936d3fc61702a120b0a1' THEN
+      RAISE EXCEPTION 'fixture producer % is not at body %', '13', 'c21687cefc90936d3fc61702a120b0a1';
     END IF;
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_register_client(text,text,text,text[],bytea)')) IS DISTINCT FROM 'ac3e98941cd2f5ef50a16d6409438fb4' THEN
-      RAISE EXCEPTION 'fixture producer public.mcp_register_client(text,text,text,text[],bytea) is not at body ac3e98941cd2f5ef50a16d6409438fb4';
+      RAISE EXCEPTION 'fixture producer % is not at body %', '14', 'ac3e98941cd2f5ef50a16d6409438fb4';
     END IF;
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)')) IS DISTINCT FROM '4af58ae42a0b2bb90deec5793599f704' THEN
-      RAISE EXCEPTION 'fixture producer public.set_my_cloud_autosave(uuid,boolean,integer,uuid) is not at body 4af58ae42a0b2bb90deec5793599f704';
+      RAISE EXCEPTION 'fixture producer % is not at body %', '15', '4af58ae42a0b2bb90deec5793599f704';
     END IF;
     /*FIXTURE:body*/
     DECLARE r jsonb; w jsonb; t jsonb; who jsonb; k text;
@@ -421,18 +427,18 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     UPDATE public.cloud_release_switches SET one_computer = false, messages_upload = true WHERE id;
     UPDATE public.mcp_settings SET portal_secret_prev_sha256 = sha256(convert_to(pg_temp.secret(), 'UTF8')), enabled = true WHERE id;
     UPDATE public.mcp_write_settings SET writes_enabled = true WHERE id;
-    PERFORM set_config('k2.O', pg_temp.s('O'), true);
-    PERFORM set_config('k2.secret', pg_temp.secret(), true);
-    PERFORM set_config('k2.client', pg_temp.client(), true);
-    PERFORM set_config('k2.res', pg_temp.res(), true);
-    PERFORM set_config('k2.verifier', 'fx4271-verifier-' || replace(pg_temp.s('RUN'), '-', ''), true);
-    PERFORM set_config('k2.chal', public._mcp_b64url(sha256(convert_to(current_setting('k2.verifier'), 'UTF8'))), true);
-    PERFORM set_config('k2.bind', encode(sha256(convert_to('fx4271-bind-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
-    PERFORM set_config('k2.ip', encode(sha256(convert_to('fx4271-client-ip', 'UTF8')), 'hex'), true);
+    PERFORM set_config('fx.O', pg_temp.s('O'), true);
+    PERFORM set_config('fx.secret', pg_temp.secret(), true);
+    PERFORM set_config('fx.client', pg_temp.client(), true);
+    PERFORM set_config('fx.res', pg_temp.res(), true);
+    PERFORM set_config('fx.verifier', 'fx4271-verifier-' || replace(pg_temp.s('RUN'), '-', ''), true);
+    PERFORM set_config('fx.chal', public._mcp_b64url(sha256(convert_to(current_setting('fx.verifier'), 'UTF8'))), true);
+    PERFORM set_config('fx.bind', encode(sha256(convert_to('fx4271-bind-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+    PERFORM set_config('fx.ip', encode(sha256(convert_to('fx4271-client-ip', 'UTF8')), 'hex'), true);
     -- entitlement and Keepr Cloud on (assign_member_addon as service_role; set_my_cloud_autosave as the user)
     FOREACH k IN ARRAY ARRAY['A', 'F'] LOOP
-      PERFORM set_config('k2.u', pg_temp.s(k), true);
-      r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.assign_member_addon(current_setting(''k2.O'')::uuid, current_setting(''k2.u'')::uuid, ''cloud_autosave'', true, NULL::timestamptz)', 'service_role'));
+      PERFORM set_config('fx.u', pg_temp.s(k), true);
+      r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.assign_member_addon(current_setting(''fx.O'')::uuid, current_setting(''fx.u'')::uuid, ''cloud_autosave'', true, NULL::timestamptz)', 'service_role'));
       PERFORM pg_temp.fx_check('assign ' || k, r ->> 'state' = 'assigned');
       r := pg_temp.as_user(k, 'set_my_cloud_autosave', '%L::uuid, %L::boolean, %L::integer, %L::uuid', pg_temp.s(k), 'true',
                            (SELECT public._cloud_autosave_current_notice_version())::text, NULL);
@@ -492,33 +498,33 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     r := pg_temp.as_user('A', 'cloud_delete_deal', '%L::uuid, %L::uuid', pg_temp.s('A'), pg_temp.s('dX'));
     PERFORM pg_temp.fx_check('delete dX', r ->> 'ok' = 'true');
     -- the OAuth client and two connections through the real path
-    r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_register_client(current_setting(''k2.secret''), current_setting(''k2.client''), ''Fixture app 4271'', ARRAY[''https://claude.ai/api/mcp/auth_callback'', ''https://chatgpt.com/connector_platform_oauth_redirect''], decode(current_setting(''k2.ip''), ''hex''))', 'anon'));
+    r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_register_client(current_setting(''fx.secret''), current_setting(''fx.client''), ''Fixture app 4271'', ARRAY[''https://claude.ai/api/mcp/auth_callback'', ''https://chatgpt.com/connector_platform_oauth_redirect''], decode(current_setting(''fx.ip''), ''hex''))', 'anon'));
     PERFORM pg_temp.fx_check('register client', r ->> 'ok' = 'true');
-    PERFORM set_config('k2.code_K', encode(sha256(convert_to('fx4271-code-K-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
-    PERFORM set_config('k2.at_K', encode(pg_temp.dg('K'), 'hex'), true);
-    PERFORM set_config('k2.rt_K', encode(sha256(convert_to('fx4271-rt-K-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
-    r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_authorize_begin(current_setting(''k2.secret''), current_setting(''k2.client''), ''https://claude.ai/api/mcp/auth_callback'', current_setting(''k2.chal''), ''S256'', current_setting(''k2.res''), ''mcp:read'', NULL, decode(current_setting(''k2.bind''), ''hex''), decode(current_setting(''k2.ip''), ''hex''))', 'anon'));
+    PERFORM set_config('fx.code_K', encode(sha256(convert_to('fx4271-code-K-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+    PERFORM set_config('fx.at_K', encode(pg_temp.dg('K'), 'hex'), true);
+    PERFORM set_config('fx.rt_K', encode(sha256(convert_to('fx4271-rt-K-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+    r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_authorize_begin(current_setting(''fx.secret''), current_setting(''fx.client''), ''https://claude.ai/api/mcp/auth_callback'', current_setting(''fx.chal''), ''S256'', current_setting(''fx.res''), ''mcp:read'', NULL, decode(current_setting(''fx.bind''), ''hex''), decode(current_setting(''fx.ip''), ''hex''))', 'anon'));
     PERFORM pg_temp.fx_check('begin K', r ->> 'ok' = 'true');
-    w := pg_temp.as_user('A', 'mcp_authorize_view', '%L, %L::bytea', r ->> 'request_id', '\x' || current_setting('k2.bind'));
+    w := pg_temp.as_user('A', 'mcp_authorize_view', '%L, %L::bytea', r ->> 'request_id', '\x' || current_setting('fx.bind'));
     PERFORM pg_temp.fx_check('view K', w ->> 'ok' = 'true');
-    w := pg_temp.as_user('A', 'mcp_authorize_approve', '%L, %L::bytea, %L, %L::bytea', r ->> 'request_id', '\x' || current_setting('k2.bind'),
-                         w ->> 'nonce', '\x' || current_setting('k2.code_K'));
+    w := pg_temp.as_user('A', 'mcp_authorize_approve', '%L, %L::bytea, %L, %L::bytea', r ->> 'request_id', '\x' || current_setting('fx.bind'),
+                         w ->> 'nonce', '\x' || current_setting('fx.code_K'));
     PERFORM pg_temp.fx_check('approve K', w ->> 'ok' = 'true');
-    r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_exchange_code(current_setting(''k2.secret''), decode(current_setting(''k2.code_K''), ''hex''), current_setting(''k2.verifier''), current_setting(''k2.client''), ''https://claude.ai/api/mcp/auth_callback'', current_setting(''k2.res''), decode(current_setting(''k2.at_K''), ''hex''), decode(current_setting(''k2.rt_K''), ''hex''))', 'anon'));
+    r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_exchange_code(current_setting(''fx.secret''), decode(current_setting(''fx.code_K''), ''hex''), current_setting(''fx.verifier''), current_setting(''fx.client''), ''https://claude.ai/api/mcp/auth_callback'', current_setting(''fx.res''), decode(current_setting(''fx.at_K''), ''hex''), decode(current_setting(''fx.rt_K''), ''hex''))', 'anon'));
     PERFORM pg_temp.fx_check('exchange K', r ->> 'ok' = 'true');
     PERFORM pg_temp.put('K', (SELECT c.id FROM public.mcp_connections c WHERE c.user_id = pg_temp.f('A') AND c.redirect_uri = 'https://claude.ai/api/mcp/auth_callback' AND c.status = 'active'));
     PERFORM pg_temp.fx_check('connection K active', pg_temp.f('K') IS NOT NULL);
-    PERFORM set_config('k2.code_KT', encode(sha256(convert_to('fx4271-code-KT-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
-    PERFORM set_config('k2.at_KT', encode(pg_temp.dg('KT'), 'hex'), true);
-    PERFORM set_config('k2.rt_KT', encode(sha256(convert_to('fx4271-rt-KT-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
-    r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_authorize_begin(current_setting(''k2.secret''), current_setting(''k2.client''), ''https://chatgpt.com/connector_platform_oauth_redirect'', current_setting(''k2.chal''), ''S256'', current_setting(''k2.res''), ''mcp:todos'', NULL, decode(current_setting(''k2.bind''), ''hex''), decode(current_setting(''k2.ip''), ''hex''))', 'anon'));
+    PERFORM set_config('fx.code_KT', encode(sha256(convert_to('fx4271-code-KT-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+    PERFORM set_config('fx.at_KT', encode(pg_temp.dg('KT'), 'hex'), true);
+    PERFORM set_config('fx.rt_KT', encode(sha256(convert_to('fx4271-rt-KT-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+    r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_authorize_begin(current_setting(''fx.secret''), current_setting(''fx.client''), ''https://chatgpt.com/connector_platform_oauth_redirect'', current_setting(''fx.chal''), ''S256'', current_setting(''fx.res''), ''mcp:todos'', NULL, decode(current_setting(''fx.bind''), ''hex''), decode(current_setting(''fx.ip''), ''hex''))', 'anon'));
     PERFORM pg_temp.fx_check('begin KT', r ->> 'ok' = 'true');
-    w := pg_temp.as_user('A', 'mcp_authorize_view', '%L, %L::bytea', r ->> 'request_id', '\x' || current_setting('k2.bind'));
+    w := pg_temp.as_user('A', 'mcp_authorize_view', '%L, %L::bytea', r ->> 'request_id', '\x' || current_setting('fx.bind'));
     PERFORM pg_temp.fx_check('view KT', w ->> 'ok' = 'true');
-    w := pg_temp.as_user('A', 'mcp_authorize_approve', '%L, %L::bytea, %L, %L::bytea', r ->> 'request_id', '\x' || current_setting('k2.bind'),
-                         w ->> 'nonce', '\x' || current_setting('k2.code_KT'));
+    w := pg_temp.as_user('A', 'mcp_authorize_approve', '%L, %L::bytea, %L, %L::bytea', r ->> 'request_id', '\x' || current_setting('fx.bind'),
+                         w ->> 'nonce', '\x' || current_setting('fx.code_KT'));
     PERFORM pg_temp.fx_check('approve KT', w ->> 'ok' = 'true');
-    r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_exchange_code(current_setting(''k2.secret''), decode(current_setting(''k2.code_KT''), ''hex''), current_setting(''k2.verifier''), current_setting(''k2.client''), ''https://chatgpt.com/connector_platform_oauth_redirect'', current_setting(''k2.res''), decode(current_setting(''k2.at_KT''), ''hex''), decode(current_setting(''k2.rt_KT''), ''hex''))', 'anon'));
+    r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_exchange_code(current_setting(''fx.secret''), decode(current_setting(''fx.code_KT''), ''hex''), current_setting(''fx.verifier''), current_setting(''fx.client''), ''https://chatgpt.com/connector_platform_oauth_redirect'', current_setting(''fx.res''), decode(current_setting(''fx.at_KT''), ''hex''), decode(current_setting(''fx.rt_KT''), ''hex''))', 'anon'));
     PERFORM pg_temp.fx_check('exchange KT', r ->> 'ok' = 'true');
     PERFORM pg_temp.put('KT', (SELECT c.id FROM public.mcp_connections c WHERE c.user_id = pg_temp.f('A') AND c.redirect_uri = 'https://chatgpt.com/connector_platform_oauth_redirect' AND c.status = 'active'));
     PERFORM pg_temp.fx_check('connection KT active', pg_temp.f('KT') IS NOT NULL);

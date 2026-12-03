@@ -353,8 +353,8 @@ FIXTURE_PRODUCERS = {
     'public.mcp_authorize_approve(text,bytea,text,bytea)': 'bddeb78139828a444715cc77d4482d78',
     'public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)': '74eec35a352a096604b882aa24255e05',
     'public.mcp_authorize_view(text,bytea)': '18bd5cc8788ff45288733b57ce9d4d65',
-    # mcp_add_todo and mcp_get_message (called by the fixture through the helpers) are NOT listed here: the kit's
-    # producer assert names them in pg_catalog.to_regprocedure('...'), which its call rule reads as a call outside any unit
+    'public.mcp_add_todo(text,bytea,text,text,text,text,text,text)': '95e1d7688be6adbfdf2d15a2d65a46af',
+    'public.mcp_get_message(text,bytea,text,text,integer)': 'c21687cefc90936d3fc61702a120b0a1',
 }
 # Fixture calls to functions that catch the cancel: the read-log rows controls-3 reads are written by the get tool.
 # every stage built on the base fixture: add_todo (the todo items) and get_message (one read-log row)

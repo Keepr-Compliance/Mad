@@ -4,7 +4,7 @@ gen.py calls build(ctx) with the folder's generated texts (the new and old funct
 and rollback texts) and gets back {stage: fixture body}, {unit id: unit body} and the extra function bodies the mutants
 install (so the kit allows them, K-3). Every call goes through the kit's helper library (backlog-4263-sync2-t/lib/
 helpers.sql, run by the kit before the fixture): producers as a user through pg_temp.as_user (literal function name),
-anon and service_role calls through pg_temp.call_as with a literal query (values from transaction settings k2.*), tool
+anon and service_role calls through pg_temp.call_as with a literal query (values from transaction settings fx.*), tool
 calls through pg_temp.tool / lst / getm (literal tool name). Nothing here defines a function; the fixture body holds no
 EXCEPTION, RAISE or RETURN; fixture checks go through pg_temp.fx_check; a unit's result is res only.
 
@@ -76,21 +76,21 @@ def U(cond, stmts='', decl='v jsonb; w jsonb; t jsonb; i jsonb; n0 bigint; n1 bi
 # ---------------------------------------------------------------------------------------------------- fixture
 def connect(k, redir, scope):
     """one connection of A through the real OAuth path: begin (anon), view and approve (A), exchange (anon)"""
-    begin = (f"SELECT public.mcp_authorize_begin(current_setting('k2.secret'), current_setting('k2.client'), '{redir}', "
-             f"current_setting('k2.chal'), 'S256', current_setting('k2.res'), '{scope}', NULL, decode(current_setting('k2.bind'), 'hex'), "
-             "decode(current_setting('k2.ip'), 'hex'))")
-    exch = (f"SELECT public.mcp_exchange_code(current_setting('k2.secret'), decode(current_setting('k2.code_{k}'), 'hex'), current_setting('k2.verifier'), "
-            f"current_setting('k2.client'), '{redir}', current_setting('k2.res'), decode(current_setting('k2.at_{k}'), 'hex'), "
-            f"decode(current_setting('k2.rt_{k}'), 'hex'))")
-    return f"""    PERFORM set_config('k2.code_{k}', encode(sha256(convert_to('fx4271-code-{k}-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
-    PERFORM set_config('k2.at_{k}', encode(pg_temp.dg('{k}'), 'hex'), true);
-    PERFORM set_config('k2.rt_{k}', encode(sha256(convert_to('fx4271-rt-{k}-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+    begin = (f"SELECT public.mcp_authorize_begin(current_setting('fx.secret'), current_setting('fx.client'), '{redir}', "
+             f"current_setting('fx.chal'), 'S256', current_setting('fx.res'), '{scope}', NULL, decode(current_setting('fx.bind'), 'hex'), "
+             "decode(current_setting('fx.ip'), 'hex'))")
+    exch = (f"SELECT public.mcp_exchange_code(current_setting('fx.secret'), decode(current_setting('fx.code_{k}'), 'hex'), current_setting('fx.verifier'), "
+            f"current_setting('fx.client'), '{redir}', current_setting('fx.res'), decode(current_setting('fx.at_{k}'), 'hex'), "
+            f"decode(current_setting('fx.rt_{k}'), 'hex'))")
+    return f"""    PERFORM set_config('fx.code_{k}', encode(sha256(convert_to('fx4271-code-{k}-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+    PERFORM set_config('fx.at_{k}', encode(pg_temp.dg('{k}'), 'hex'), true);
+    PERFORM set_config('fx.rt_{k}', encode(sha256(convert_to('fx4271-rt-{k}-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
     r := pg_temp.j(pg_temp.call_as(NULL, '{lit(begin)}', 'anon'));
     PERFORM pg_temp.fx_check('begin {k}', r ->> 'ok' = 'true');
-    w := pg_temp.as_user('A', 'mcp_authorize_view', '%L, %L::bytea', r ->> 'request_id', '\\x' || current_setting('k2.bind'));
+    w := pg_temp.as_user('A', 'mcp_authorize_view', '%L, %L::bytea', r ->> 'request_id', '\\x' || current_setting('fx.bind'));
     PERFORM pg_temp.fx_check('view {k}', w ->> 'ok' = 'true');
-    w := pg_temp.as_user('A', 'mcp_authorize_approve', '%L, %L::bytea, %L, %L::bytea', r ->> 'request_id', '\\x' || current_setting('k2.bind'),
-                         w ->> 'nonce', '\\x' || current_setting('k2.code_{k}'));
+    w := pg_temp.as_user('A', 'mcp_authorize_approve', '%L, %L::bytea, %L, %L::bytea', r ->> 'request_id', '\\x' || current_setting('fx.bind'),
+                         w ->> 'nonce', '\\x' || current_setting('fx.code_{k}'));
     PERFORM pg_temp.fx_check('approve {k}', w ->> 'ok' = 'true');
     r := pg_temp.j(pg_temp.call_as(NULL, '{lit(exch)}', 'anon'));
     PERFORM pg_temp.fx_check('exchange {k}', r ->> 'ok' = 'true');
@@ -99,9 +99,9 @@ def connect(k, redir, scope):
 """
 
 
-ASSIGN = ("SELECT public.assign_member_addon(current_setting('k2.O')::uuid, current_setting('k2.u')::uuid, 'cloud_autosave', true, NULL::timestamptz)")
-REGISTER = ("SELECT public.mcp_register_client(current_setting('k2.secret'), current_setting('k2.client'), 'Fixture app 4271', "
-            f"ARRAY['{REDIR_K}', '{REDIR_KT}'], decode(current_setting('k2.ip'), 'hex'))")
+ASSIGN = ("SELECT public.assign_member_addon(current_setting('fx.O')::uuid, current_setting('fx.u')::uuid, 'cloud_autosave', true, NULL::timestamptz)")
+REGISTER = ("SELECT public.mcp_register_client(current_setting('fx.secret'), current_setting('fx.client'), 'Fixture app 4271', "
+            f"ARRAY['{REDIR_K}', '{REDIR_KT}'], decode(current_setting('fx.ip'), 'hex'))")
 
 BASE = f"""    DECLARE r jsonb; w jsonb; who jsonb; k text;
     BEGIN
@@ -126,17 +126,17 @@ BASE = f"""    DECLARE r jsonb; w jsonb; who jsonb; k text;
     UPDATE public.cloud_release_switches SET one_computer = false, messages_upload = true WHERE id;
     UPDATE public.mcp_settings SET portal_secret_prev_sha256 = sha256(convert_to(pg_temp.secret(), 'UTF8')), enabled = true WHERE id;
     UPDATE public.mcp_write_settings SET writes_enabled = true WHERE id;
-    PERFORM set_config('k2.O', pg_temp.s('O'), true);
-    PERFORM set_config('k2.secret', pg_temp.secret(), true);
-    PERFORM set_config('k2.client', pg_temp.client(), true);
-    PERFORM set_config('k2.res', pg_temp.res(), true);
-    PERFORM set_config('k2.verifier', 'fx4271-verifier-' || replace(pg_temp.s('RUN'), '-', ''), true);
-    PERFORM set_config('k2.chal', public._mcp_b64url(sha256(convert_to(current_setting('k2.verifier'), 'UTF8'))), true);
-    PERFORM set_config('k2.bind', encode(sha256(convert_to('fx4271-bind-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
-    PERFORM set_config('k2.ip', encode(sha256(convert_to('fx4271-client-ip', 'UTF8')), 'hex'), true);
+    PERFORM set_config('fx.O', pg_temp.s('O'), true);
+    PERFORM set_config('fx.secret', pg_temp.secret(), true);
+    PERFORM set_config('fx.client', pg_temp.client(), true);
+    PERFORM set_config('fx.res', pg_temp.res(), true);
+    PERFORM set_config('fx.verifier', 'fx4271-verifier-' || replace(pg_temp.s('RUN'), '-', ''), true);
+    PERFORM set_config('fx.chal', public._mcp_b64url(sha256(convert_to(current_setting('fx.verifier'), 'UTF8'))), true);
+    PERFORM set_config('fx.bind', encode(sha256(convert_to('fx4271-bind-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+    PERFORM set_config('fx.ip', encode(sha256(convert_to('fx4271-client-ip', 'UTF8')), 'hex'), true);
     -- entitlement and Keepr Cloud on (assign_member_addon as service_role; set_my_cloud_autosave as the user)
     FOREACH k IN ARRAY ARRAY['A', 'F'] LOOP
-      PERFORM set_config('k2.u', pg_temp.s(k), true);
+      PERFORM set_config('fx.u', pg_temp.s(k), true);
       r := pg_temp.j(pg_temp.call_as(NULL, '{lit(ASSIGN)}', 'service_role'));
       PERFORM pg_temp.fx_check('assign ' || k, r ->> 'state' = 'assigned');
       r := pg_temp.as_user(k, 'set_my_cloud_autosave', '%L::uuid, %L::boolean, %L::integer, %L::uuid', pg_temp.s(k), 'true',
@@ -471,25 +471,25 @@ def build(ctx):
         "        n0 := CASE WHEN pg_temp.getm('K', pg_temp.s('M:mAll'), 1) ->> 'error' = 'not_found' THEN 1 ELSE 0 END;\n")
 
     # controls-5: the mcp_connections writer paths with both triggers installed
-    exch3 = (f"SELECT public.mcp_exchange_code(current_setting('k2.secret'), decode(current_setting('k2.code_K3'), 'hex'), current_setting('k2.verifier'), "
-             f"current_setting('k2.client'), '{REDIR_K}', current_setting('k2.res'), decode(current_setting('k2.at_K3'), 'hex'), decode(current_setting('k2.rt_K3'), 'hex'))")
-    begin3 = (f"SELECT public.mcp_authorize_begin(current_setting('k2.secret'), current_setting('k2.client'), '{REDIR_K}', current_setting('k2.chal'), 'S256', "
-              "current_setting('k2.res'), 'mcp:read', NULL, decode(current_setting('k2.bind'), 'hex'), decode(current_setting('k2.ip'), 'hex'))")
-    flow3 = ("        PERFORM set_config('k2.code_K3', encode(sha256(convert_to('fx4271-code-K3-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);\n"
-             "        PERFORM set_config('k2.at_K3', encode(pg_temp.dg('K3'), 'hex'), true);\n"
-             "        PERFORM set_config('k2.rt_K3', encode(sha256(convert_to('fx4271-rt-K3-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);\n"
+    exch3 = (f"SELECT public.mcp_exchange_code(current_setting('fx.secret'), decode(current_setting('fx.code_K3'), 'hex'), current_setting('fx.verifier'), "
+             f"current_setting('fx.client'), '{REDIR_K}', current_setting('fx.res'), decode(current_setting('fx.at_K3'), 'hex'), decode(current_setting('fx.rt_K3'), 'hex'))")
+    begin3 = (f"SELECT public.mcp_authorize_begin(current_setting('fx.secret'), current_setting('fx.client'), '{REDIR_K}', current_setting('fx.chal'), 'S256', "
+              "current_setting('fx.res'), 'mcp:read', NULL, decode(current_setting('fx.bind'), 'hex'), decode(current_setting('fx.ip'), 'hex'))")
+    flow3 = ("        PERFORM set_config('fx.code_K3', encode(sha256(convert_to('fx4271-code-K3-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);\n"
+             "        PERFORM set_config('fx.at_K3', encode(pg_temp.dg('K3'), 'hex'), true);\n"
+             "        PERFORM set_config('fx.rt_K3', encode(sha256(convert_to('fx4271-rt-K3-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);\n"
              f"        t := pg_temp.j(pg_temp.call_as(NULL, '{lit(begin3)}', 'anon'));\n"
-             "        w := pg_temp.as_user('A', 'mcp_authorize_view', '%L, %L::bytea', t ->> 'request_id', '\\x' || current_setting('k2.bind'));\n"
-             "        w := pg_temp.as_user('A', 'mcp_authorize_approve', '%L, %L::bytea, %L, %L::bytea', t ->> 'request_id', '\\x' || current_setting('k2.bind'),\n"
-             "                             w ->> 'nonce', '\\x' || current_setting('k2.code_K3'));\n"
+             "        w := pg_temp.as_user('A', 'mcp_authorize_view', '%L, %L::bytea', t ->> 'request_id', '\\x' || current_setting('fx.bind'));\n"
+             "        w := pg_temp.as_user('A', 'mcp_authorize_approve', '%L, %L::bytea, %L, %L::bytea', t ->> 'request_id', '\\x' || current_setting('fx.bind'),\n"
+             "                             w ->> 'nonce', '\\x' || current_setting('fx.code_K3'));\n"
              f"        v := pg_temp.j(pg_temp.call_as(NULL, '{lit(exch3)}', 'anon'));\n")
     units['WP1_approve_inserts_ceiling_deal'] = U("(SELECT message_scope_max FROM public.mcp_connections WHERE id = pg_temp.f('K')) = 'deal'"
                                                   " AND (SELECT message_scope_max FROM public.mcp_connections WHERE id = pg_temp.f('KT')) = 'deal'")
     units['WP2_exchange_activates'] = U("w ->> 'ok' = 'true' AND v ->> 'ok' = 'true' AND EXISTS (SELECT 1 FROM public.mcp_connections WHERE user_id = pg_temp.f('A')"
                                         f" AND redirect_uri = '{REDIR_K}' AND status = 'active' AND id <> pg_temp.f('K'))", flow3)
     units['WP3_exchange_replaces_older_connection'] = U("v ->> 'ok' = 'true' AND NOT EXISTS (SELECT 1 FROM public.mcp_connections WHERE id = pg_temp.f('K'))", flow3)
-    refresh = ("SELECT public.mcp_refresh(current_setting('k2.secret'), decode(current_setting('k2.rt_K'), 'hex'), current_setting('k2.client'), "
-               "current_setting('k2.res'), sha256(convert_to('fx4271-at2', 'UTF8')), sha256(convert_to('fx4271-rt2', 'UTF8')))")
+    refresh = ("SELECT public.mcp_refresh(current_setting('fx.secret'), decode(current_setting('fx.rt_K'), 'hex'), current_setting('fx.client'), "
+               "current_setting('fx.res'), sha256(convert_to('fx4271-at2', 'UTF8')), sha256(convert_to('fx4271-rt2', 'UTF8')))")
     units['WP4_refresh_and_reuse_delete'] = U("v ->> 'ok' = 'true' AND w ->> 'ok' IS DISTINCT FROM 'true' AND NOT EXISTS (SELECT 1 FROM public.mcp_connections WHERE id = pg_temp.f('K'))",
         f"        v := pg_temp.j(pg_temp.call_as(NULL, '{lit(refresh)}', 'anon'));\n        w := pg_temp.j(pg_temp.call_as(NULL, '{lit(refresh)}', 'anon'));\n")
     units['WP5_disconnect'] = U("NOT EXISTS (SELECT 1 FROM public.mcp_connections WHERE id = pg_temp.f('K'))",
@@ -502,13 +502,13 @@ def build(ctx):
         f" WHERE user_id = pg_temp.f('A') AND redirect_uri = '{REDIR_K}' AND status = 'active') IS NOT NULL",
         flow3 + f"        i := jsonb_build_object('before', (SELECT last_used_at FROM public.mcp_connections WHERE user_id = pg_temp.f('A') AND redirect_uri = '{REDIR_K}' AND status = 'active'));\n"
         "        PERFORM public._mcp_enter(pg_temp.dg('K3'), pg_temp.res(), 'get_message');\n")
-    reg2 = ("SELECT public.mcp_register_client(current_setting('k2.secret'), current_setting('k2.client2'), 'Fixture app 4271 b', "
-            f"ARRAY['{REDIR_K}'], decode(current_setting('k2.ip'), 'hex'))")
-    units['WP8_unused_client_prune'] = U("v ->> 'ok' = 'true' AND n1 >= 1 AND NOT EXISTS (SELECT 1 FROM public.mcp_oauth_clients WHERE client_id = current_setting('k2.client2'))",
-        "        PERFORM set_config('k2.client2', 'kpr_c_' || substr(md5('fx4271-client2-' || pg_temp.s('RUN')), 1, 22), true);\n"
+    reg2 = ("SELECT public.mcp_register_client(current_setting('fx.secret'), current_setting('fx.client2'), 'Fixture app 4271 b', "
+            f"ARRAY['{REDIR_K}'], decode(current_setting('fx.ip'), 'hex'))")
+    units['WP8_unused_client_prune'] = U("v ->> 'ok' = 'true' AND n1 >= 1 AND NOT EXISTS (SELECT 1 FROM public.mcp_oauth_clients WHERE client_id = current_setting('fx.client2'))",
+        "        PERFORM set_config('fx.client2', 'kpr_c_' || substr(md5('fx4271-client2-' || pg_temp.s('RUN')), 1, 22), true);\n"
         f"        v := pg_temp.j(pg_temp.call_as(NULL, '{lit(reg2)}', 'anon'));\n"
         "        -- SUBSTITUTE S7: the client back-dated 31 days (the register function stamps now())\n"
-        "        UPDATE public.mcp_oauth_clients SET created_at = now() - interval '31 days' WHERE client_id = current_setting('k2.client2');\n"
+        "        UPDATE public.mcp_oauth_clients SET created_at = now() - interval '31 days' WHERE client_id = current_setting('fx.client2');\n"
         "        n1 := public._mcp_prune_unused_clients();\n")
     units['CN2_notice_claim_carries_can_change_todos'] = U(
         "jsonb_typeof(v) = 'array' AND EXISTS (SELECT 1 FROM jsonb_array_elements(v) e WHERE e ->> 'user_id' = pg_temp.s('A') AND e ->> 'provider' = 'openai' AND e ->> 'can_change_todos' = 'true')"
