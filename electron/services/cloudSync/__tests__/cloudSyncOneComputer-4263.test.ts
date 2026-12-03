@@ -14,7 +14,7 @@ import { makeEngine, pass, startAndPass, DEVICE_1, type Engine } from "./helpers
 import { FakeServer, READ_FUNCTIONS } from "./helpers/fakeServer";
 import { enableForUser, ensureInstall, writeMovePending } from "../../db/cloudSyncDbService";
 import { readTodoOutbox } from "../../db/cloudSyncTodoDbService";
-import { INSERT_CHECKLIST_ITEM_SQL, INSERT_CHECKLIST_SQL, SET_CHECKLIST_ITEM_NOTE_SQL } from "../../db/checklistSql";
+import { INSERT_CHECKLIST_ITEM_SQL, INSERT_CHECKLIST_SQL, SET_CHECKLIST_ITEM_NOTE_SQL, noteItemArgs } from "../../db/checklistSql";
 
 const T0 = Date.parse("2026-11-14T12:00:05.000Z");
 const fid = (kind: number, n: number) => `00000000-0000-0000-${String(kind).padStart(4, "0")}-${String(n).padStart(12, "0")}`;
@@ -199,7 +199,7 @@ describe(`Keepr Cloud one computer per account [${DRIVER}]`, () => {
         fn === "get_my_cloud_autosave_state"
           ? { data: { ...(server.respond(fn, args) as Record<string, unknown>), active_install_id: mine }, error: null, status: 200 }
           : undefined;
-      b.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("refused", b.item);
+      b.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("refused", b.item!));
       const pushes = server.callsTo("cloud_todo_push").length;
       const s = await pass(b.e);
       expect(server.callsTo("cloud_todo_push")).toHaveLength(pushes + 1);
@@ -304,7 +304,7 @@ describe(`Keepr Cloud one computer per account [${DRIVER}]`, () => {
       const b = computer(server);
       await moveTo(b, clock);
       expect((await pass(a.e)).outcome).toBe("other_computer");
-      a.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("queued while refused", a.item);
+      a.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("queued while refused", a.item!));
       // The erase job would scrub A's emails, texts and files online now (P3 condition 6). P2 proves only the local half:
       // the records that say they are saved go and every deal is marked; P5 sends them again (end-to-end C-2e there).
       const dealRecords = stateRows(a.db).filter((r) => r.startsWith("deal:"));
@@ -539,7 +539,7 @@ describe(`Keepr Cloud one computer per account [${DRIVER}]`, () => {
       await startAndPass(a.e);
       const b = computer(server);
       await moveTo(b, clock);
-      a.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("queued while refused", a.item);
+      a.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("queued while refused", a.item!));
       a.db.prepare("UPDATE transactions SET property_city = 'Elsewhere' WHERE id = ?").run(a.deals[0]);
       const records = stateRows(a.db);
       const offCalls = server.callsTo("set_my_cloud_autosave").length;
@@ -697,7 +697,7 @@ describe(`Keepr Cloud one computer per account [${DRIVER}]`, () => {
 
     it("M18 a refused computer's pass changes nothing here, even when the account's acceptance time changed elsewhere", async () => {
       const { server, b } = await refusedB({ todo: true });
-      b.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("queued while refused", b.item);
+      b.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("queued while refused", b.item!));
       server.acceptedAt = "2026-11-14T12:30:00.000Z";
       const rows = stateRows(b.db);
       const outbox = outboxParts(b.db);
@@ -708,7 +708,7 @@ describe(`Keepr Cloud one computer per account [${DRIVER}]`, () => {
 
     it("MF-2 notice re-accepted on the refused computer, then the move: the first pass keeps the deal records and the queued deletion reaches the server", async () => {
       const { server, clock, b } = await refusedB({ todo: true });
-      b.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("queued while refused", b.item);
+      b.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("queued while refused", b.item!));
       b.db.prepare("DELETE FROM transaction_checklist_items WHERE id = ?").run(b.item);
       // The account's notice changes (the accepted version is now older than the current one).
       server.noticeVersion = 0;

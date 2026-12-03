@@ -24,8 +24,10 @@ import {
   INSERT_PRIVATE_CHECKLIST_SQL,
   RENAME_PRIVATE_ITEM_SQL,
   SET_CHECKLIST_ITEM_CHECKED_SQL,
+  checkedItemArgs,
   SET_CHECKLIST_ITEM_DUE_DATE_SQL,
   SET_CHECKLIST_ITEM_NOTE_SQL,
+  noteItemArgs,
   SET_ITEM_SORT_ORDER_SQL,
 } from "../../db/checklistSql";
 
@@ -69,13 +71,13 @@ const ISO_MS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
   describe("TRACE: which checklist writes queue an outbox row", () => {
     const cases: Array<{ name: string; write: (db: TestDb, deal: string) => void; parts: string[] }> = [
-      { name: "tick", write: (db) => db.prepare(SET_CHECKLIST_ITEM_CHECKED_SQL).run(1, 1, I1), parts: ["item:done"] },
+      { name: "tick", write: (db) => db.prepare(SET_CHECKLIST_ITEM_CHECKED_SQL).run(...checkedItemArgs(1, I1)), parts: ["item:done"] },
       { name: "untick", write: (db) => {
         db.prepare("UPDATE transaction_checklist_items SET is_checked = 1, checked_at = '2026-11-01 00:00:00' WHERE id = ?").run(I1);
         db.prepare("DELETE FROM cloud_sync_todo_outbox").run();
-        db.prepare(SET_CHECKLIST_ITEM_CHECKED_SQL).run(0, 0, I1);
+        db.prepare(SET_CHECKLIST_ITEM_CHECKED_SQL).run(...checkedItemArgs(0, I1));
       }, parts: ["item:done"] },
-      { name: "note", write: (db) => db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("call back", I1), parts: ["item:note"] },
+      { name: "note", write: (db) => db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("call back", I1)), parts: ["item:note"] },
       { name: "name (My item rename)", write: (db, deal) => db.prepare(RENAME_PRIVATE_ITEM_SQL).run("Call the lender", I2, deal, MY_ITEMS_TEMPLATE_ID), parts: ["item:title"] },
       { name: "due date", write: (db) => db.prepare(SET_CHECKLIST_ITEM_DUE_DATE_SQL).run("2026-12-01", I1, "2026-12-01"), parts: ["item:due"] },
       { name: "add a My item", write: (db) => db.prepare(INSERT_CHECKLIST_ITEM_SQL).run(fid(4, 9), MY, "New", null, 1, null, 1), parts: ["item:create"] },
@@ -105,8 +107,8 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
 
     it("a re-edit of a part still waiting moves both edited_at and edit_seq on the same row", () => {
       const { db } = profile();
-      const first = queuedBy(db, () => db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("a", I1))[0];
-      db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("b", I1);
+      const first = queuedBy(db, () => db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("a", I1)))[0];
+      db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("b", I1));
       const second = outbox(db);
       expect(second).toHaveLength(1);
       expect(second[0].edit_seq as number).toBeGreaterThan(first.edit_seq as number);
@@ -119,7 +121,7 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
       expect(targets).toEqual(["transaction_checklist_items", "transaction_checklists"]);
       expect(queuedBy(db, () => db.prepare(INSERT_CHECKLIST_LINK_SQL).run(fid(5, 1), I1, "attachment", "doc.pdf", 0, 0))).toEqual([]);
       const off = profile(false);
-      expect(queuedBy(off.db, () => off.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("x", I1))).toEqual([]);
+      expect(queuedBy(off.db, () => off.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("x", I1)))).toEqual([]);
     });
 
     it("queues nothing: restore from Recently removed (server first, then the pull writes under the apply guard)", async () => {
@@ -162,7 +164,7 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
         const h = await setup();
         await h.advanceTo(h.t0 + d * 1000 + 200);
         const editAt = h.clock.t;
-        h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(`edit ${d}`, I1);
+        h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs(`edit ${d}`, I1));
         await h.advanceTo(h.t0 + 60_000 - 1);
         const due = Math.max(editAt, h.t0 + GAP_MS);
         const expected = h.t0 + Math.ceil((due - h.t0) / LOOK_MS) * LOOK_MS;
@@ -183,7 +185,7 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
         h.fireTimer();
         await h.settle();
         expect(h.timerKicks()).toEqual([h.t0 + off]);
-        h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(`off ${off}`, I1);
+        h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs(`off ${off}`, I1));
         await h.advanceTo(h.t0 + 60_000 - 1);
         const expected = h.t0 + Math.ceil((off + GAP_MS) / LOOK_MS) * LOOK_MS;
         expect({ off, kicks: h.watchKicks() }).toEqual({ off, kicks: [expected] });
@@ -201,7 +203,7 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
       const pushes = h.pushes();
       for (let i = 0; i < 10; i++) {
         await h.advanceTo(h.t0 + 20_100 + i * 300);
-        h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(`b${i}`, i % 2 === 0 ? I1 : I2);
+        h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs(`b${i}`, i % 2 === 0 ? I1 : I2));
       }
       await h.advanceTo(h.t0 + 80_000);
       expect(h.watchKicks()).toEqual([h.t0 + 25_000]);
@@ -215,7 +217,7 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
         const start = h.t0 + 20_000 + phase;
         for (let i = 0; i < 10; i++) {
           await h.advanceTo(start + i * 300);
-          h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(`p${phase}-${i}`, I1);
+          h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs(`p${phase}-${i}`, I1));
         }
         await h.advanceTo(h.t0 + 80_000);
         const k = h.watchKicks();
@@ -229,7 +231,7 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
   describe("W-1: offline", () => {
     it("no kick while offline; the same edit is kicked on the first look after it is back online", async () => {
       const h = await setup();
-      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("offline edit", I1);
+      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("offline edit", I1));
       h.e.online.value = false;
       await h.advanceTo(h.t0 + 30_000);
       expect(h.watchKicks()).toEqual([]);
@@ -242,7 +244,7 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
   describe("W-2: signed out, and the 5 s timer after sign-out", () => {
     it("no kick while the SDK has no user; kicked once it has one again", async () => {
       const h = await setup();
-      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("no user", I1);
+      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("no user", I1));
       h.e.authUser.id = null;
       await h.advanceTo(h.t0 + 30_000);
       expect(h.watchKicks()).toEqual([]);
@@ -260,7 +262,7 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
       h.e.service.refreshSchedule(); // what main does on every session event (cloudSyncHandlers.ts onSessionChanged)
       expect(h.e.watchTimers.every((w) => w.cleared)).toBe(true);
       expect(h.activeWatchTimers()).toBe(0);
-      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("while signed out", I1);
+      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("while signed out", I1));
       await h.advanceTo(h.t0 + 30_000);
       expect(h.watchKicks()).toEqual([]);
       h.e.session.userId = USER_A;
@@ -269,7 +271,7 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
       expect(h.activeWatchTimers()).toBe(1);
       h.fireTimer(); // the next 60 s pass (at +30 s): the watcher only kicks after a pass that ended done
       await h.settle();
-      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("signed in again", I1);
+      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("signed in again", I1));
       await h.advanceTo(h.t0 + 45_000);
       expect(h.watchKicks()).toEqual([h.t0 + 40_000]);
     });
@@ -294,7 +296,7 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
       h.e.emit("saved", USER_B);
       h.e.service.refreshSchedule();
       expect(h.activeWatchTimers()).toBe(1);
-      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("B's note", fid(4, 7));
+      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("B's note", fid(4, 7)));
       expect(outbox(h.db).length).toBeGreaterThan(0);
       await h.advanceTo(h.t0 + 60_000);
       expect(h.watchKicks()).toEqual([]);
@@ -302,7 +304,7 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
       h.fireTimer();
       await h.settle();
       expect(h.e.service.runner!.lastSummary!.outcome).toBe("done");
-      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("B's second note", fid(4, 7));
+      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("B's second note", fid(4, 7)));
       await h.advanceTo(h.t0 + 75_000);
       expect(h.watchKicks()).toEqual([h.t0 + 70_000]);
     });
@@ -346,11 +348,11 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
     // the turn-off-owed check itself is not observed (dropping it stays green). Its control comes with the next PR.
     it("a turn-off owed (push of the turn-off failed): no kick, because the outbox is empty after a turn-off", async () => {
       const h = await setup();
-      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("before off", I1);
+      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("before off", I1));
       h.e.server.override = (fn) => (fn === "set_my_cloud_autosave" ? new Error("network") : undefined);
       expect((await h.e.service.turnOff()).pendingOnline).toBe(true);
       expect(h.activeWatchTimers()).toBe(1);
-      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("after off", I1);
+      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("after off", I1));
       await h.advanceTo(h.t0 + 60_000);
       expect(h.watchKicks()).toEqual([]);
     });
@@ -363,14 +365,14 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
       h.fireTimer();
       await h.settle();
       expect(h.e.service.runner!.lastSummary!.outcome).toBe("paused");
-      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("while paused", I1);
+      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("while paused", I1));
       await h.advanceTo(h.t0 + 60_000);
       expect(h.watchKicks()).toEqual([]);
       h.e.server.reason = undefined;
       h.fireTimer();
       await h.settle();
       expect(h.e.service.runner!.lastSummary!.outcome).toBe("done");
-      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("resumed", I1);
+      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("resumed", I1));
       await h.advanceTo(h.t0 + 75_000);
       expect(h.watchKicks()).toEqual([h.t0 + 70_000]); // the timer's pass started at +60 s
     });
@@ -379,11 +381,11 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
       const h = await setup();
       const install = (h.db.prepare("SELECT install_id FROM cloud_sync_install").get() as { install_id: string }).install_id;
       h.e.server.removedInstalls.add(`${USER_A}|${install}`);
-      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("refused", I1);
+      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("refused", I1));
       h.fireTimer();
       await h.settle();
       expect(h.e.service.runner!.lastSummary!.outcome).toBe("install_removed");
-      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("refused again", I1);
+      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("refused again", I1));
       await h.advanceTo(h.t0 + 120_000);
       expect(h.watchKicks()).toEqual([]);
     });
@@ -392,13 +394,13 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
       const h = await setup();
       h.e.server.oneComputer = true;
       h.e.server.activeInstall = fid(98, 1); // another computer
-      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("refused", I1);
+      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("refused", I1));
       h.fireTimer();
       await h.settle();
       expect(h.e.service.runner!.lastSummary!.outcome).toBe("other_computer");
       expect(h.db.prepare("SELECT enabled FROM cloud_sync_settings WHERE user_id = ?").get(USER_A)).toEqual({ enabled: 1 });
       expect(h.activeWatchTimers()).toBe(1);
-      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("refused again", I1);
+      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("refused again", I1));
       await h.advanceTo(h.t0 + 120_000);
       expect(h.watchKicks()).toEqual([]);
       expect(outbox(h.db).length).toBeGreaterThan(0);
@@ -424,7 +426,7 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
       await flush();
       expect(e2.service.runner!.lastSummary!.outcome).toBe("other_computer");
       expect(e2.watchTimers.filter((w) => !w.cleared)).toHaveLength(1);
-      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("after restart", I1);
+      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("after restart", I1));
       for (let i = 1; i <= 24; i++) {
         clock.t += LOOK_MS;
         watching = true;
@@ -460,7 +462,7 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
       for (const outcome of [...Object.keys(expected), "threw"] as Array<PassOutcome | "threw">) {
         const u = unit();
         u.w.passStarting();
-        u.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(`after ${outcome}`, I1);
+        u.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs(`after ${outcome}`, I1));
         u.w.passEnded(outcome === "threw" ? null : { outcome, done: 0, failed: 0 });
         u.clock.t += GAP_MS;
         u.w.tick();
@@ -475,7 +477,7 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
       const h = await setup();
       h.e.server.override = (fn) => (fn === "cloud_todo_push" ? new Error("network") : undefined);
       let n = 0;
-      const editNow = () => h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(`try ${n++}`, I1);
+      const editNow = () => h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs(`try ${n++}`, I1));
       editNow();
       // Each failed pass is followed at once by a fresh edit; look at every 5 s for 5 minutes.
       for (let t = h.t0 + 5_000; t <= h.t0 + 300_000; t += 5_000) {
@@ -505,7 +507,7 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
     it("no kick while a pass runs; an edit made during it is kicked after it ends, not lost", async () => {
       const hold = holdingServer();
       const h = await setup(hold.server);
-      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("first", I1);
+      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("first", I1));
       const reached = hold.on();
       await h.advanceTo(h.t0 + 10_000, { idle: false }); // the watcher's kick starts a pass, which waits at its push
       await reached;
@@ -532,7 +534,7 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
         fn === "cloud_todo_push"
           ? { data: { ok: true, results: (args.p_ops as Array<Record<string, JsonValue>>).map((op) => ({ op_id: op.op_id, entity: "item", status: "not_found" })) }, error: null, status: 200 }
           : undefined;
-      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("kept", I1);
+      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("kept", I1));
       await h.advanceTo(h.t0 + 300_000);
       expect(h.watchKicks()).toEqual([h.t0 + 10_000]);
       expect(outbox(h.db)).toHaveLength(1);
@@ -559,7 +561,7 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
       // A local value the shadow does not know, written under the apply guard (no op), then a full pull owed:
       // the pass's scan queues the op itself (edited_at from the JS clock, edit_seq from the counter).
       h.db.prepare("INSERT INTO cloud_sync_applying (id, started_at) VALUES (1, '2026-11-14T12:00:00.000Z')").run();
-      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("scan finds me", I1);
+      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("scan finds me", I1));
       h.db.prepare("DELETE FROM cloud_sync_applying").run();
       expect(outbox(h.db)).toEqual([]);
       h.db.prepare("UPDATE cloud_sync_todo_cursor SET full_pull_owed = 1").run();
@@ -581,7 +583,7 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
       const s = screensOf(h.e, h.db);
       const base = h.e.todosChanged.count;
       let seen = base;
-      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("mine", I1);
+      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("mine", I1));
       for (let t = h.t0 + 5_000; t <= h.t0 + 130_000; t += 5_000) {
         await h.advanceTo(t);
         while (seen < h.e.todosChanged.count) {
@@ -590,7 +592,7 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
           await s.forDeal(h.deal);
           await s.listRemovedTodos(h.deal);
           await s.history(I1);
-          if (HANDLER_WRITES) h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(`handler ${seen}`, I1);
+          if (HANDLER_WRITES) h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs(`handler ${seen}`, I1));
         }
       }
       expect(h.e.todosChanged.count).toBe(base + 1);
@@ -606,7 +608,7 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
       u.w.passEnded({ outcome: "done", done: 0, failed: 0 });
       u.clock.t += GAP_MS;
       u.w.tick();
-      u.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("x", I1);
+      u.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("x", I1));
       u.w.tick();
       expect(u.kicks.n).toBe(1);
       // BACKLOG-4263 P2 removed the look's settings read (see todoOutboxWatcher.ts): pass start, two outbox reads.
@@ -618,7 +620,7 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
       const u = unit({ record: true });
       u.w.passStarting();
       u.w.passEnded({ outcome: "done", done: 0, failed: 0 });
-      u.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("x", I1);
+      u.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("x", I1));
       u.clock.t += GAP_MS;
       u.user.id = null;
       const n = u.prepared.length;
@@ -636,7 +638,7 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
         fn === "cloud_todo_push"
           ? { data: { ok: true, results: (args.p_ops as Array<Record<string, JsonValue>>).map((op) => ({ op_id: op.op_id, entity: "item", status: "not_found" })) }, error: null, status: 200 }
           : undefined;
-      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("kept", I1);
+      h.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("kept", I1));
       // The state a backward step leaves: the kept row carries a time the clock now reads as the future.
       h.db.prepare("UPDATE cloud_sync_todo_outbox SET edited_at = '2099-01-01T00:00:00.000Z'").run();
       await h.advanceTo(h.t0 + 30_000);
@@ -652,7 +654,7 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
       u.w.passEnded(null);
       u.w.passStarting();
       u.w.passEnded({ outcome: "done", done: 0, failed: 1 });
-      u.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("after a throw", I1);
+      u.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("after a throw", I1));
       u.clock.t += 10_000;
       u.w.tick();
       expect(u.kicks.n).toBe(0);
@@ -665,7 +667,7 @@ describe(`Keepr Cloud todo watcher [${DRIVER}]`, () => {
       const u = unit({ record: true });
       u.w.passStarting();
       u.w.passEnded({ outcome: "done", done: 0, failed: 0 });
-      u.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run("x", I1);
+      u.db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("x", I1));
       u.clock.t += GAP_MS;
       u.ready.v = false;
       const n = u.prepared.length;
