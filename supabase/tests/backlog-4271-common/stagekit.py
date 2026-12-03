@@ -2476,14 +2476,19 @@ def demo_model(no_race=False):
                                  FINGERPRINT_OBJECTS=['function:public.mcp_get_message(text,bytea,text,text,integer)', 'table:public.mcp_message_reads'],
                                  FIXTURE_TABLES={'public.mcp_message_reads': 'owner_user_id'},
                                  DIRECT_TABLES={'auth.users': 'GoTrue writes it; no SQL producer'},
-                                 FIXTURE_BODY={'controls-4': "    fx_owners := ARRAY[gen_random_uuid()];\n" + FIXTURE_PLACEHOLDER})
+                                 FIXTURE_BODY={'controls-4': "    fx_owners := ARRAY[gen_random_uuid()];\n" + FIXTURE_PLACEHOLDER,
+                                               # K-C: one real hosted-bound stage, measured, so the answer-rule cases have a stage to move
+                                               'fixtures': "    fx := fx || jsonb_build_object('n', 1);\n"},
+                                 MEASURED_MS={'fixtures': (100, '2000-01-01T00:00:00Z\t1.0s\tdemo\trepo x\tsent y\tkt-sql: HTTP 400\tdemo', '0' * 32)},
+                                 MEASURED_FIXTURE_MS={'fixtures': (50, '2000-01-01T00:00:00Z\t1.0s\tdemo\trepo x\tsent y\tkt-sql: HTTP 400\tdemo', '0' * 32)})
 
 
 DEMO_BODY = '\nBEGIN\n  PERFORM 1;\nEND\n'
 
 
 def demo_kit(no_race=False):
-    body = "      res := 'PLACEHOLDER';\n"
+    # K-C: the demo's one real stage (fixtures) has a real unit; every other unit is the placeholder
+    body = {None: "      res := 'PLACEHOLDER';\n", 'FX1_fixture': "      res := pg_temp.pass(true, 'demo real unit');\n"}
     what = {'races-a': 'session A.', 'races-b': 'session B.'}
     parts = {'title': 'demo', 'header_id': 'DEMO', 'not_yet': 'demo.', 'jest': 'demo.test.ts', 'fixture_users': 'demo.'}
     return Kit(here=KIT_HERE, rel='supabase/tests/backlog-4271-common/demo', version='20000101000000', label='harness-demo',
