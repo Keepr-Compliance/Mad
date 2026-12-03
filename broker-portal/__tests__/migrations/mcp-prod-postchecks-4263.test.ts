@@ -237,14 +237,15 @@ describe('BACKLOG-4263 production post-checks', () => {
     expect(md5(read(FILE('final-249')))).toBe(FINAL_249_MD5);
   });
 
-  it('apply-order.txt lists every migration file from 20261112170000 in version order, transport lock_timeout exactly where the text has none', () => {
+  it('apply-order.txt lists every migration file from 20261112170000 in version order, transport lock_timeout unless the first statement sets it', () => {
     const lines = read(join(DIR, 'apply-order.txt')).split('\n').filter((l) => /^\d{14} \| /.test(l));
     const files = readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql') && f.slice(0, 14) >= '20261112170000').sort();
     expect(lines.map((l) => l.split(' | ')[1])).toEqual(files);
     for (const l of lines) {
       const [v, f, m, flag, pc] = l.split(' | ');
       const text = read(join(MIGRATIONS, f));
-      const none = !text.replace(/--[^\n]*/g, '').toLowerCase().includes('lock_timeout');
+      // false only when the first statement (comments aside) is a top-level SET LOCAL lock_timeout
+      const none = !/^\s*SET\s+LOCAL\s+lock_timeout\s*=\s*'\d+(?:ms|s)'\s*;/i.test(text.replace(/--[^\n]*/g, ''));
       expect(`${f} ${v === f.slice(0, 14)} ${m} ${flag}`).toBe(`${f} true ${md5(text)} transport_lock_timeout: ${none}`);
       expect(`${f} ${pc}`).toBe(`${f} postcheck: ${VERSIONS.includes(v) ? `postcheck-${v}.sql` : '-'}`);
     }

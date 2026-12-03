@@ -57,6 +57,15 @@ def traps_cancel(t):
     return [m.group(1).strip()[:80] for m in WHEN_THEN.finditer(code_only(t)) if TRAP_COND.search(m.group(1))]
 
 
+FIXTURE_PLACEHOLDER = "    fx := fx || jsonb_build_object('placeholder', 'PLACEHOLDER');   /*FIXTURE:placeholder*/\n"
+RESULT_MAX_BYTES = 65536   # f.4: a final RAISE JSON above this reads NOT OK
+# F2: what a fixture body may not hold (a failure must reach the kit's handler; a RETURN would skip the final RAISE)
+F2_RE = re.compile(r"(?is)\bEXCEPTION\b|\bRAISE\b|\bRETURN\b|\bCOMMIT\b|\bROLLBACK\b|\bSAVEPOINT\b|set_config\s*\([^;]*?,\s*false\s*\)")
+# F3: forbidden anywhere in a stage: effects a unit's undo or the final RAISE cannot reverse
+F3_RE = re.compile(r"(?i)\bpg_(?:try_)?advisory_(?:un)?lock(?:_shared)?\s*\(|\bpg_advisory_unlock_all\b|\bdblink\w*\s*\(|\bhttp_\w*\s*\(|\bhttp\s*\(|"
+                   r"\bCOPY\b[^;]*\bPROGRAM\b|\blo_export\s*\(|\bpg_cancel_backend\s*\(")
+WRITE_RE = re.compile(r"(?i)\b(?:INSERT\s+INTO|DELETE\s+FROM|UPDATE)\s+(?!SET\b)((?:\"?\w+\"?\.)?\"?\w+\"?)")
+RETURN_RE = re.compile(r'(?i)\bRETURN\b')
 TXN_STMT = re.compile(r'(?is)^(?:COMMIT|END|ROLLBACK|ABORT|BEGIN|START\s+TRANSACTION|SAVEPOINT|RELEASE|PREPARE\s+TRANSACTION)\b')
 SET_SESSION = re.compile(r'(?is)^SET\s+(?!LOCAL\b)')
 EXEC_TEXT = re.compile(r"(?is)\bEXECUTE\s+(?:(\$[A-Za-z_0-9]*\$)(.*?)\1|'((?:[^']|'')*)')")
@@ -105,6 +114,12 @@ def bound_values(t):
             continue
         out.append((st[:40], cur))
     return out
+
+
+def dq_lit(text, tag='$rb$'):
+    """text as a dollar-quoted literal (the tag must not occur in it)"""
+    assert tag not in text, tag
+    return tag + text + tag
 
 
 def code_only(t):
@@ -378,6 +393,22 @@ class Kit:
         self.static_checks = dict(static_checks or {})
         self.migration_exists = migration_exists
         self.STAGES = list(model.STAGES)
+        # the fixture section, the rollback part, the ledger preconditions (ruling "fixture section, rollback part,
+        # scaffold flag"); every input from the model, with the scaffold defaults
+        fb = getattr(model, 'FIXTURE_BODY', None)
+        self.fixture_body = fb if isinstance(fb, dict) else {None: fb or FIXTURE_PLACEHOLDER}
+        self.fixture_body.setdefault(None, FIXTURE_PLACEHOLDER)
+        self.fixture_producers = dict(getattr(model, 'FIXTURE_PRODUCERS', {}))
+        self.direct_tables = dict(getattr(model, 'DIRECT_TABLES', {}))
+        self.fixture_copies = dict(getattr(model, 'FIXTURE_COPIES', {}))
+        self.fixture_calls_trapping = dict(getattr(model, 'FIXTURE_CALLS_TRAPPING', {}))
+        self.fixture_tables = dict(getattr(model, 'FIXTURE_TABLES', {}))
+        self.fingerprint_objects = list(getattr(model, 'FINGERPRINT_OBJECTS', []))
+        self.rollback_sql = dict(getattr(model, 'ROLLBACK_SQL', {}))
+        self.requires_ledger = dict(getattr(model, 'REQUIRES_LEDGER', {}))
+        self.excludes_ledger = dict(getattr(model, 'EXCLUDES_LEDGER', {}))
+        self.fixture_cost_ms = dict(getattr(model, 'FIXTURE_COST_MS', {}))
+        self.mig_dir = mig_dir
         assert set(model.STAGE_UNITS) == set(self.STAGES) | {'static'}, sorted(set(model.STAGE_UNITS) ^ (set(self.STAGES) | {'static'}))
         self.REFUSE_HOSTED = ("  IF EXISTS (SELECT 1 FROM auth.users u WHERE md5(u.id::text) = ('53a38518' || '7695375e2e8695625a20a77a')) THEN   /*REFUSE:hosted*/\n"
                               f"    RAISE EXCEPTION '{label} refuses to run: the hosted test database (its marker is present); this stage is for the dry-run database only';\n"
@@ -434,7 +465,7 @@ class Kit:
 
     def estimate_ms(self, stage, stage_units=None):
         su = self.M.STAGE_UNITS if stage_units is None else stage_units
-        est = OVERHEAD_MS + sum(COST_MS[self.M.PLANNED[u][2]] for u in su[stage] if u in self.M.PLANNED)
+        est = OVERHEAD_MS + int(self.fixture_cost_ms.get(stage, 0)) + sum(COST_MS[self.M.PLANNED[u][2]] for u in su[stage] if u in self.M.PLANNED)
         if is_mutants(stage):
             est += COST_MS['S']   # the negative control
         if 'apply' in self.M.STAGE_LOCKS[stage] or any('in_call_apply' in self.flags(u) for u in su[stage]):
@@ -469,7 +500,13 @@ class Kit:
                 continue
             e = meas.get(s)
             ms = e[0] if isinstance(e, (tuple, list)) and e else e
-            if isinstance(ms, int) and ms > ANSWER_EXPECTED_MAX_DRYRUN_MS and not str(unsplit.get(s, '')).strip():
+            fxe = dict(getattr(self.M, 'MEASURED_FIXTURE_MS', {})).get(s)
+            fxms = fxe[0] if isinstance(fxe, (tuple, list)) and fxe else fxe
+            if (isinstance(ms, int) and ms > ANSWER_EXPECTED_MAX_DRYRUN_MS and isinstance(fxms, int) and fxms >= ANSWER_EXPECTED_MAX_DRYRUN_MS
+                    and 'fixture cost' not in str(unsplit.get(s, ''))):
+                p.append(f'answer: {s} measured {ms} ms and its fixture alone {fxms} ms: splitting cannot help; declare it UNSPLITTABLE '
+                         '("fixture cost") or make the fixture smaller')
+            elif isinstance(ms, int) and ms > ANSWER_EXPECTED_MAX_DRYRUN_MS and not str(unsplit.get(s, '')).strip():
                 p.append(f'answer: {s} measured {ms} ms on the dry-run database, over {ANSWER_EXPECTED_MAX_DRYRUN_MS} ms: split it, '
                          'or declare it UNSPLITTABLE with a reason')
             texts = [h[f] for f in self.files_of(s) if f in h]
@@ -543,8 +580,9 @@ $guard{self.tag}$;
             pre += '    n_other := NULL;\n'
             post += ", 'other_owners_rows', n_other"
         return f"""  -- {uid}
-{self.cut_check(uid)}  IF cut THEN
-    r := r || jsonb_build_object('unit:{uid}', jsonb_build_object('not_run', true));
+{self.cut_check(uid)}  IF cut OR NOT fx_ok THEN
+    r := r || jsonb_build_object('unit:{uid}', jsonb_build_object('not_run', true, 'reason',
+                CASE WHEN cut THEN 'cut' WHEN na THEN 'not_applicable' ELSE 'fixture_failed' END));
   ELSE
     t_u := clock_timestamp();
     res := NULL;
@@ -572,11 +610,130 @@ $guard{self.tag}$;
 -- ONE call that ends in RAISE {self.result_marker}, so nothing persists. Read with: gen.py report <out> {mode}
 """
 
+    # ---------------------------------------------------------------- fixture section, fingerprints, rollback part
+    def fp0_sql(self):
+        """FP0: a catalogue fingerprint of FINGERPRINT_OBJECTS ('function:<signature>' or 'table:<schema.name>')"""
+        parts = []
+        for o in self.fingerprint_objects:
+            kind, _, name = o.partition(':')
+            if kind == 'function':
+                parts.append(f"""coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{name}')), '(absent {md5(o)})')""")
+            else:
+                parts.append(f"""coalesce((SELECT coalesce(c.relacl::text, '') || ';' || c.relrowsecurity::text
+                || ';' || coalesce((SELECT string_agg(a.attname::text || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull::text, ',' ORDER BY a.attnum)
+                                    FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '')
+                || ';' || coalesce((SELECT string_agg(k.conname::text || '=' || pg_catalog.pg_get_constraintdef(k.oid), ',' ORDER BY k.conname::text COLLATE "C")
+                                    FROM pg_catalog.pg_constraint k WHERE k.conrelid = c.oid), '')
+                || ';' || coalesce((SELECT string_agg(y.polname::text || '=' || coalesce(pg_catalog.pg_get_expr(y.polqual, y.polrelid), '') || y.polroles::text, ',' ORDER BY y.polname::text COLLATE "C")
+                                    FROM pg_catalog.pg_policy y WHERE y.polrelid = c.oid), '')
+                || ';' || coalesce((SELECT string_agg(t.tgname::text || t.tgenabled::text, ',' ORDER BY t.tgname::text COLLATE "C")
+                                    FROM pg_catalog.pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal), '')
+                FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('{name}')), '(absent {md5(o)})')""")
+        return "md5(concat_ws('|',\n      " + ',\n      '.join(parts) + '))' if parts else "'PLACEHOLDER'"
+
+    def fp1_sql(self):
+        """FP1: a data fingerprint of the fixture's rows: FIXTURE_TABLES {table: owner column}, rows of fx_owners only"""
+        parts = [f"(SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE \"C\"), '')) FROM {t} x WHERE x.{col} = ANY (fx_owners))"
+                 for t, col in sorted(self.fixture_tables.items())]
+        return "md5(concat_ws('|', " + ', '.join(parts) + '))' if parts else "md5('')"
+
+    def copy_text(self, name):
+        """FIXTURE_COPIES[name] = (migration file, start anchor, end anchor, md5 of the anchored text, {old: new}): the
+        statement taken from the migration by anchor (each anchor once), md5-checked, then the named substitutions (each
+        once). Raises ValueError when anything does not match."""
+        f, a, b, want, subs = self.fixture_copies[name]
+        t = open(os.path.join(self.mig_dir, f), encoding='utf-8').read()
+        if t.count(a) != 1:
+            raise ValueError(f'copy {name}: start anchor matches {t.count(a)} times in {f}')
+        i = t.index(a)
+        j = t.find(b, i + len(a))
+        if j < 0 or t.count(b, i) < 1:
+            raise ValueError(f'copy {name}: end anchor not found after the start in {f}')
+        text = t[i:j + len(b)]
+        if md5(text) != want:
+            raise ValueError(f'copy {name}: the anchored text in {f} has md5 {md5(text)}, not {want}')
+        for old, new in subs.items():
+            if text.count(old) != 1:
+                raise ValueError(f'copy {name}: substitution {old!r} matches {text.count(old)} times')
+            text = text.replace(old, new)
+        return text
+
+    def fixture_text(self, stage):
+        body = self.fixture_body.get(stage, self.fixture_body[None])
+        for name in self.fixture_copies:
+            mk = f'/*COPY:{name}*/'
+            if mk in body:
+                body = body.replace(mk, f'{mk}\n{self.copy_text(name)}\n/*COPY:end*/', 1)
+        return body
+
+    def ledger_check(self, stage):
+        req, exc = self.requires_ledger.get(stage, []), self.excludes_ledger.get(stage, [])
+        if not req and not exc:
+            return ''
+        conds = [f"NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = '{v}')" for v in req]
+        conds += [f"EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = '{v}')" for v in exc]
+        why = ', '.join([f'requires {v}' for v in req] + [f'excludes {v}' for v in exc])
+        return (f"  IF {' OR '.join(conds)} THEN   /*LEDGER:check*/\n"
+                f"    na := true;\n    r := r || jsonb_build_object('not_applicable', 'ledger: {why}');\n  END IF;\n")
+
+    def fixture_section(self, stage):
+        asserts = ''.join(f"""    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{sig}')) IS DISTINCT FROM '{m}' THEN
+      RAISE EXCEPTION 'fixture producer {sig} is not at body {m}';
+    END IF;
+""" for sig, m in sorted(self.fixture_producers.items()))
+        return f"""{self.ledger_check(stage)}  fp0 := {self.fp0_sql()};
+  -- the fixture section: built once, NOT undone here (every unit starts from it; the final RAISE undoes everything)
+  t_f := clock_timestamp();
+  IF NOT na THEN
+  BEGIN   /*FIXTURE:section*/
+{asserts}    /*FIXTURE:body*/
+{self.fixture_text(stage)}    /*FIXTURE:end*/
+    fx_ok := true;
+  EXCEPTION WHEN OTHERS THEN
+    fx_ok := false;
+    r := r || jsonb_build_object('fixture', jsonb_build_object('res', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)));
+  END;
+  END IF;
+  IF fx_ok THEN
+    fp1 := {self.fp1_sql()};
+    r := r || jsonb_build_object('fixture', jsonb_build_object('res', 'ok', 'ms', round(extract(epoch FROM clock_timestamp() - t_f) * 1000)::int,
+                                 'owners', coalesce(array_length(fx_owners, 1), 0), 'handles', (SELECT count(*) FROM jsonb_object_keys(fx))));
+  END IF;
+"""
+
+    def rollback_part(self, stage):
+        if not self.fingerprint_objects:
+            return "  r := r || jsonb_build_object('rollback_part', 'PLACEHOLDER');\n"
+        rb = self.rollback_sql.get(stage, '')
+        run = (f"""  BEGIN
+    EXECUTE {dq_lit(rb)};
+  EXCEPTION WHEN OTHERS THEN
+    rb_err := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300);
+  END;
+""" if rb else '')
+        return f"""{run}  fp0b := {self.fp0_sql()};
+  fp1b := CASE WHEN fx_ok THEN {self.fp1_sql()} END;
+  r := r || jsonb_build_object('rollback_part', CASE
+    WHEN rb_err IS NOT NULL THEN rb_err
+    WHEN na THEN 'ok'
+    WHEN fp0b IS NOT DISTINCT FROM fp0 AND fp1b IS NOT DISTINCT FROM fp1 THEN 'ok'
+    ELSE 'MISMATCH' || CASE WHEN fp0b IS DISTINCT FROM fp0 THEN ' fp0' ELSE '' END || CASE WHEN fp1b IS DISTINCT FROM fp1 THEN ' fp1' ELSE '' END END);
+"""
+
+    def is_scaffold(self, stage, units):
+        """d: derived, never hand-set: any unit body, the fixture body or the rollback part still the placeholder"""
+        body = lambda u: self.unit_body.get(u, self.unit_body[None]) if isinstance(self.unit_body, dict) else self.unit_body
+        return (any("'PLACEHOLDER'" in body(u) for u in units) or "'PLACEHOLDER'" in self.fixture_body.get(stage, self.fixture_body[None])
+                or not self.fingerprint_objects)
+
     def stage_text(self, stage, name, mode, units, dry_run_only, cls, est, what, hold=False):
         body = ''.join(self.unit(u, 'HOLD' if hold else 'UNIT') for u in units)
         extra = ''.join([('  wo text;\n' if any(u in self.calls_trapping for u in units) else ''),
-                         ("  n_other bigint;\n  fx_owners uuid[] := '{}';   -- set by the fixture section when it is built\n"
-                          if any(u in self.dbwide for u in units) else '')])
+                         ('  n_other bigint;\n' if any(u in self.dbwide for u in units) else ''),
+                         "  fx_owners uuid[] := '{}';\n  fx jsonb := '{}';\n  fx_ok boolean := false;\n  na boolean := false;\n  t_f timestamptz;\n"
+                         "  fp0 text;\n  fp1 text;\n  fp0b text;\n  fp1b text;\n  rb_err text;\n"])
+        scaffold = str(self.is_scaffold(stage, units)).lower()
         return (self.header(name, stage, mode, cls, est, what)
                 + "SET LOCAL lock_timeout = '3s';\n"
                 + f"SET LOCAL statement_timeout = '{GUARD_BOUND_S}s';\n"
@@ -584,16 +741,15 @@ $guard{self.tag}$;
                 + f"SET LOCAL statement_timeout = '{STAGE_BOUND_S}s';\n"
                 + f"""DO $stage{self.tag}$
 DECLARE
-  r jsonb := jsonb_build_object('mode', '{mode}', 'scaffold', true);
+  r jsonb := jsonb_build_object('mode', '{mode}', 'scaffold', {scaffold});
   res text;
   cut boolean := false;
   t_u timestamptz;
 {extra}BEGIN
   r := r || jsonb_build_object('t_start', clock_timestamp(),
     'ledger_version', (SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version = '{self.version}'));
-{body}  -- the rollback part: runs after the units whether or not the call was cut   /*ROLLBACK:part*/
-  r := r || jsonb_build_object('rollback_part', 'PLACEHOLDER');
-  r := r || jsonb_build_object('t_end', clock_timestamp());
+{self.fixture_section(stage)}{body}  -- the rollback part: runs after the units whether or not the call was cut   /*ROLLBACK:part*/
+{self.rollback_part(stage)}  r := r || jsonb_build_object('t_end', clock_timestamp());
   RAISE EXCEPTION '{self.result_marker} %', r;
 END $stage{self.tag}$;
 """)
@@ -619,7 +775,7 @@ END $stage{self.tag}$;
     # ---------------------------------------------------------------------------------------- the checks
     def stage_problems(self, h, stage_units=None):
         """the stage rules on {relative file: text}"""
-        p = list(self.generated_problems)
+        p = list(self.generated_problems) + self.folder_problems()
         GD, SD, RM = self.GUARD_DO, self.STAGE_DO, self.result_marker
         for f, t in sorted(h.items()):
             mode = self.MODE_OF.get(f)
@@ -648,6 +804,7 @@ END $stage{self.tag}$;
             if tc:
                 p.append(f'{f}: a handler that catches 57014 (the statement bound must end the call): WHEN {tc[0]}')
             p += self.unit_block_problems(f, t_scan, extra_trapping={n for n, c in installed.items() if c})
+            p += self.fixture_rule_problems(f, stage, t_scan, {n for n, c in installed.items() if c})
             # C4: statement_timeout only in the two top-level SET LOCALs; no transaction control or plain SET in an
             # EXECUTEd text
             code = code_only(t)
@@ -694,6 +851,72 @@ END $stage{self.tag}$;
                     p.append(f'{f}: a body above {HOSTED_BODY_MAX} characters in a hosted-bound stage')
         return p
 
+    def folder_problems(self):
+        """c (iii), e, f.2: what the folder's model and files must hold whatever the stage text"""
+        p = []
+        if not self.fingerprint_objects:
+            p.append('rollback part: FINGERPRINT_OBJECTS is empty: nothing proves the rollback part')
+        for name in self.fixture_copies:
+            try:
+                self.copy_text(name)
+            except ValueError as e:
+                p.append(f'F5: {e}')
+        fr = os.path.join(self.here, 'dryrun-foreign-rows.sql')
+        if os.path.exists(fr):
+            p += self.foreign_rows_problems(open(fr, encoding='utf-8').read())
+        return p
+
+    @staticmethod
+    def foreign_rows_problems(text):
+        """f.2: the dry-run foreign rows hold nothing a database-wide function could act on: no removed_at / purged_at
+        older than 24 h, no purge_requested_at, no due notice, no client 30 days old"""
+        p, c = [], code_only(text)
+        for m in re.finditer(r"(?i)interval\s*'\s*(\d+)\s*(day|days|hour|hours|week|weeks|month|months)\s*'", c):
+            n, u = int(m.group(1)), m.group(2).lower()
+            if (u.startswith('hour') and n >= 24) or not u.startswith('hour'):
+                p.append(f'foreign rows: a row dated {n} {u} back (a database-wide function could act on it)')
+        if re.search(r'(?i)\bpurge_requested_at\b', c):
+            p.append('foreign rows: purge_requested_at set (the erase claim would list it)')
+        if re.search(r"(?i)'due'", c):
+            p.append("foreign rows: a notice in state 'due' (the notice claim would take it)")
+        return p
+
+    def fixture_rule_problems(self, f, stage, t_scan, extra_trapping=()):
+        """F1-F5 on the fixture body, F3 on the whole stage, U1 on every unit"""
+        p = []
+        fi, fj = t_scan.find('/*FIXTURE:body*/'), t_scan.find('/*FIXTURE:end*/')
+        fxt = t_scan[fi:fj] if 0 <= fi < fj else ''
+        if not fxt:
+            p.append(f'{f}: no fixture section (the kit writes one in every stage)')
+        nocopy = re.sub(r'(?s)/\*COPY:\w+\*/.*?/\*COPY:end\*/', '', fxt)
+        undeclared = [n for n in calls(set(self.trapping) | set(extra_trapping), fxt) if n not in self.fixture_calls_trapping.get(stage, [])]
+        if undeclared:
+            p.append(f'{f}: F1: the fixture calls {undeclared[0]}, which catches 57014, without FIXTURE_CALLS_TRAPPING')
+        m2 = F2_RE.search(code_only(nocopy))
+        if m2:
+            p.append(f'{f}: F2: the fixture body holds {m2.group(0)[:40]!r} (no handler, RAISE, RETURN, transaction control or session setting)')
+        m3 = F3_RE.search(code_only(t_scan))
+        if m3:
+            p.append(f'{f}: F3: {m3.group(0)[:40]!r} (session advisory lock, dblink, HTTP, COPY PROGRAM, lo_export or pg_cancel_backend)')
+        # F4 binds a real fixture; a placeholder fixture leaves the stage a scaffold (its report is NOT OK regardless)
+        if (any(u in self.dbwide for u in self.M.STAGE_UNITS.get(stage, [])) and "'PLACEHOLDER'" not in fxt
+                and not re.search(r'\bfx_owners\s*:=', code_only(fxt))):
+            p.append(f'{f}: F4: a database-wide unit and no fx_owners := in the fixture')
+        for m in WRITE_RE.finditer(code_only(nocopy)):
+            tb = m.group(1).replace('"', '')
+            tb = tb if '.' in tb else 'public.' + tb
+            if tb not in self.direct_tables:
+                p.append(f'{f}: F5: the fixture writes {tb} directly (not in DIRECT_TABLES; use its producer)')
+        for u, b in self.unit_blocks(t_scan):
+            if RETURN_RE.search(code_only(b)):
+                p.append(f'{f}: U1: unit {u} holds RETURN (it would skip the final RAISE and commit the call)')
+        return p
+
+    def pr_problems(self):
+        """d: `check --pr` fails while any stage is a scaffold"""
+        return [f'scaffold: {s} still has a placeholder (unit, fixture or rollback part)' for s in self.STAGES
+                if self.is_scaffold(s, self.units_of(s))]
+
     def unit_blocks(self, t):
         """[(unit id, its text from its cut check to the next unit or the rollback part)]"""
         marks = [(m.start(), m.group(1)) for m in re.finditer(r'/\*(?:UNIT|HOLD):([\w-]+)\*/', t)]
@@ -720,6 +943,9 @@ END $stage{self.tag}$;
         call = calls
         inside = ''.join(b for _u, b in blocks)
         rest = t.replace(inside, '') if inside else t
+        fi, fj = rest.find('/*FIXTURE:body*/'), rest.find('/*FIXTURE:end*/')
+        if 0 <= fi < fj:
+            rest = rest[:fi] + rest[fj:]   # the fixture body: rule F1
         trapping = set(self.trapping) | set(extra_trapping)
         outside = call(trapping, rest)
         if outside:
@@ -910,6 +1136,19 @@ Answer (coordinator ruling F): a hosted-bound stage **expects** its answer when 
 {ANSWER_EXPECTED_MAX_DRYRUN_MS} ms (about {ANSWER_EXPECTED_MAX_DRYRUN_MS * HOSTED_RATIO / 1000:g} s on the hosted database at a ratio of {HOSTED_RATIO:g}); above that, "answer probably lost; result
 read from the server log by the coordinator" (the final RAISE carries the whole result); **n/a** for a DRY-RUN ONLY stage;
 **unknown (unmeasured)** until the stage has been measured on the dry-run database.
+A result read from the server log is given to `gen.py report` as a server-log extract: first line `SERVER-LOG EXTRACT`,
+then `source: <project> <log timestamp> <log event id>`, then `call: <calls.log line of the send>`, then the final RAISE
+as logged. The reporter requires both header lines and that the call line names the requested stage file. The
+coordinator records each extract's md5 in the tracker with the run.
+
+Fixture and units: each stage builds its fixture once, inside the stage statement and before the first unit; the
+fixture is not undone on its own (every unit starts from it), and the stage's final RAISE undoes everything. Each unit
+runs in its own subtransaction ended by its undo RAISE, which restores: table rows (all DML); `SET LOCAL` and
+`set_config(..., true)` made inside it; transaction-level advisory locks taken inside it; temp tables, `pg_temp`
+functions and other DDL created inside it; `NOTIFY` queued inside it; pg_net queue rows (a table). It does NOT
+restore sequence values (`nextval`): no unit may assert a sequence value or a gap. Forbidden anywhere in a stage
+(rule F3), because no undo reverses them: session-level advisory locks (`pg_advisory_lock`, `pg_advisory_unlock`),
+`dblink`, synchronous HTTP extensions, `COPY ... PROGRAM`, `lo_export`, `pg_cancel_backend`.
 
 | Stage | Files | Class | Estimate (ms, budget {STAGE_BUDGET_MS}) | Measured dry-run (ms) | Answer | May lock until its RAISE | Units |
 |---|---|---|---|---|---|---|---|
@@ -1021,8 +1260,17 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
             mine = [os.path.basename(f) for f, m in self.MODE_OF.items() if m == mode]
             if not any(x in hd['call'] for x in mine):
                 return [f'NOT OK {mode}: the extract\'s call: line names another file than {mine[0]}: {hd["call"][:120]}'], 'NOT OK'
+        if len(json.dumps(res)) > RESULT_MAX_BYTES:
+            return [f'NOT OK {mode}: result too large ({len(json.dumps(res))} bytes, at most {RESULT_MAX_BYTES})'], 'NOT OK'
+        if res.get('not_applicable'):
+            return [f"NOT OK {mode}: not applicable ({str(res.get('not_applicable'))[:200]}); nothing ran"], 'NOT OK'
+        fxr = res.get('fixture')
+        if not isinstance(fxr, dict):
+            return [f'NOT OK {mode}: fixture missing; units not judged'], 'NOT OK'
+        if fxr.get('res') != 'ok':
+            return [f"NOT OK {mode}: fixture failed ({str(fxr.get('res'))[:300]}); units not judged"], 'NOT OK'
         out = [f'mode: {mode}', f'answer: {self.answer(self.STAGE_OF_MODE[mode])} (ruling F)',
-               'source: ' + ('server-log extract' if hd else 'the call\'s answer')]
+               'source: ' + ('server-log extract' if hd else 'the call\'s answer'), f"fixture: ok ms={fxr.get('ms')}"]
         out += [f'extract source: {hd["source"]}', f'extract call: {hd["call"]}'] if hd else []
         bad, not_run = 0, 0
         if res.get('scaffold') is not False:
@@ -1033,6 +1281,9 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
             rec = res.get('unit:' + uid)
             if not isinstance(rec, dict):
                 out.append(f'MISSING {uid}')
+                bad += 1
+            elif rec.get('not_run') is True and rec.get('reason', 'cut') != 'cut':
+                out.append(f"BAD  {uid} not run ({rec.get('reason')}) while the fixture says ok")
                 bad += 1
             elif rec.get('not_run') is True:
                 out.append(f'NOT_RUN {uid} (after the cut)')
@@ -1144,7 +1395,7 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         t25 = json.dumps({'message': 'transport failure: FATAL:  25P04: terminating connection due to transaction timeout'}) + '\nkt-sql: HTTP 599\n'
 
         def good(mode):
-            r = {'mode': mode, 'scaffold': False, 'rollback_part': 'ok', 't_start': 'x', 't_end': 'y'}
+            r = {'mode': mode, 'scaffold': False, 'rollback_part': 'ok', 't_start': 'x', 't_end': 'y', 'fixture': {'res': 'ok', 'ms': 3}}
             for uid in self.expected_units(mode):
                 kind = 'neg' if uid == M.NEG else (M.PLANNED[uid][0] if uid in M.PLANNED else 'hold')
                 r['unit:' + uid] = {'res': {'neg': 'NOT_APPLIED', 'mutant': 'CAUGHT', 'hold': 'HELD 3000 ms'}.get(kind, 'PASS'), 'ms': 5}
@@ -1204,6 +1455,16 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         cases.append((f'{two}: a server-log extract cut inside its JSON', two, ext(good(two))[:-20], 'NOT OK'))
         cases.append((f'{two}: a server-log extract of another message', two, SERVER_LOG_PREFIX + 'ERROR:  P0001: OTHER {}\n', 'NOT OK'))
         cases.append((f'{two}: a raw RAISE text without the SERVER-LOG EXTRACT line', two, RM + ' ' + json.dumps(good(two)), 'NOT OK'))
+        c = good(two); c['fixture'] = {'res': 'ERROR 23505 duplicate key'}
+        cases.append((f'{two}: the fixture failed', two, env(c), 'NOT OK'))
+        c = good(two); del c['fixture']
+        cases.append((f'{two}: the fixture record missing', two, env(c), 'NOT OK'))
+        c = good(two); c['unit:' + u2[0]] = {'not_run': True, 'reason': 'fixture_failed'}
+        cases.append((f'{two}: a unit not run (fixture_failed) while the fixture says ok', two, env(c), 'NOT OK'))
+        c = good(two); c['not_applicable'] = 'ledger: requires 20261203100000'
+        cases.append((f'{two}: not applicable (ledger)', two, env(c), 'NOT OK'))
+        c = good(two); c['unit:' + u2[0]]['res'] = 'PASS ' + 'x' * 70000
+        cases.append((f'{two}: a result above 64 KB', two, env(c), 'NOT OK'))
         # B1-c3: the source and call header lines are required, and the call must be this mode's file
         cases.append((f'{two}: a server-log extract without its source: line', two, ext(good(two), hdr=cl(two)), 'NOT OK'))
         cases.append((f'{two}: a server-log extract without its call: line', two, ext(good(two), hdr=SRC), 'NOT OK'))
@@ -1476,6 +1737,124 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         fails += verdict_line('K-3b: a declared mutant that ADDS a handler its source does not have', ka.stage_problems(ka.HARNESSES), 'K-3b: a generated body')
         return fails
 
+    def fixture_selftest(self, verdict_line):
+        """the fixture section, rollback part, scaffold flag and ledger rules: red and green cases (no database)"""
+        fails = 0
+        P = self.P
+        two, ht = P['two'], P['f_two']
+        base = self.fixture_body.get(two, self.fixture_body[None])
+        real = "    fx := fx || jsonb_build_object('n', 1);\n"
+
+        def fxk(body, **kw):
+            return Kit(**{**self._args, 'model': _with(self.M, FIXTURE_BODY={**{k: v for k, v in self.fixture_body.items() if k is not None},
+                                                                            None: self.fixture_body[None], two: body}, **kw)})
+
+        def fx_case(name, body, want, **kw):
+            k = fxk(body, **kw)
+            assert k.HARNESSES[ht] != self.HARNESSES[ht], ('MUTATION NOT APPLIED', name)
+            print(f'MUTATION APPLIED {name}')
+            pr = [x for x in k.stage_problems(k.HARNESSES) if x.startswith(ht) or not x.startswith('harness')]
+            if want is None:
+                print(('ok   green: ' if not pr else 'FAIL not green: ') + name + (f' -> {pr[0]}' if pr else ''))
+                return bool(pr)
+            return verdict_line(name, pr, want)
+        fails += fx_case('fixture: a real body (green)', real, None)
+        fails += fx_case("fixture: EXECUTE 'COMMIT'", "    EXECUTE 'COMMIT';\n", 'transaction control')
+        fails += fx_case("fixture: set_config(..., false)", "    PERFORM set_config('search_path', 'public', false);\n", 'F2:')
+        fails += fx_case(f'fixture: {TRAP_PICK} called undeclared', f"    PERFORM public.{TRAP_PICK}('x', NULL, 'x', 'x', 1);\n", 'F1:')
+        fails += fx_case(f'fixture: {TRAP_PICK} called and declared (green)', f"    PERFORM public.{TRAP_PICK}('x', NULL, 'x', 'x', 1);\n", None,
+                         FIXTURE_CALLS_TRAPPING={two: [TRAP_PICK]})
+        fails += fx_case('fixture: an inner EXCEPTION WHEN OTHERS THEN NULL', "    BEGIN PERFORM 1; EXCEPTION WHEN OTHERS THEN NULL; END;\n", 'F2:')
+        fails += fx_case('fixture: RETURN', "    RETURN;\n", 'F2:')
+        fails += fx_case('fixture: a direct INSERT into a table not in DIRECT_TABLES', "    INSERT INTO public.cloud_messages (id) VALUES (gen_random_uuid());\n", 'F5:')
+        fails += fx_case('fixture: a direct INSERT into a DIRECT_TABLES table (green)', "    INSERT INTO auth.users (id) VALUES (gen_random_uuid());\n", None,
+                         DIRECT_TABLES={**self.direct_tables, 'auth.users': 'GoTrue writes it; no SQL producer'})
+        fails += fx_case('fixture: pg_advisory_lock', "    PERFORM pg_advisory_lock(1);\n", 'F3:')
+        # F4: the stage with the database-wide unit, its fixture without fx_owners :=
+        dbs = next((st for st in self.STAGES if any(u in self.dbwide for u in self.M.STAGE_UNITS.get(st, []))), None)
+        if dbs:
+            k = Kit(**{**self._args, 'model': _with(self.M, FIXTURE_BODY={**{k: v for k, v in self.fixture_body.items() if k is not None},
+                                                                             None: self.fixture_body[None], dbs: real})})
+            print(f'MUTATION APPLIED fixture of {dbs} (database-wide unit) without fx_owners :=')
+            fails += verdict_line(f'fixture of {dbs} without fx_owners :=', k.stage_problems(k.HARNESSES), 'F4:')
+        # U1 and F3 in a unit
+        ph = "      res := 'PLACEHOLDER';\n"
+        blk = self.unit(self.M.STAGE_UNITS[two][0])
+        for name, add, want in (('U1: RETURN in a unit', '      RETURN;\n', 'U1:'), ('F3: pg_advisory_lock in a unit', '      PERFORM pg_advisory_lock(1);\n', 'F3:')):
+            h = {**self.HARNESSES, ht: self.HARNESSES[ht].replace(blk, blk.replace(ph, add + ph), 1)}
+            assert h[ht] != self.HARNESSES[ht]
+            print(f'MUTATION APPLIED {name}')
+            fails += verdict_line(name, self.stage_problems(h), want)
+        # c (iii): nothing proves the rollback part
+        k = Kit(**{**self._args, 'model': _with(self.M, FINGERPRINT_OBJECTS=[])})
+        print('MUTATION APPLIED FINGERPRINT_OBJECTS empty')
+        fails += verdict_line('FINGERPRINT_OBJECTS empty', k.stage_problems(k.HARNESSES), 'nothing proves the rollback part')
+        # d: the scaffold flag is derived
+        u0, u1 = (self.M.STAGE_UNITS[two] + [None])[:2]
+        if u1:
+            dflt = self.unit_body[None] if isinstance(self.unit_body, dict) else self.unit_body
+            k = Kit(**{**self._args, 'unit_body': {u0: "      res := 'PASS real';\n", None: dflt},
+                       'model': _with(self.M, FIXTURE_BODY={**{k2: v for k2, v in self.fixture_body.items() if k2 is not None}, None: self.fixture_body[None], two: real})})
+            t = k.HARNESSES[ht]
+            ok = "'scaffold', true)" in t
+            print(('ok   ' if ok else 'FAIL ') + f'scaffold derived: one real unit and one placeholder in {two} -> the text says scaffold true')
+            fails += not ok
+            k2 = Kit(**{**self._args, 'unit_body': {u: "      res := 'PASS real';\n" for u in [None] + self.M.STAGE_UNITS[two]},
+                        'model': _with(self.M, FIXTURE_BODY={**{k3: v for k3, v in self.fixture_body.items() if k3 is not None}, None: self.fixture_body[None], two: real})})
+            ok = "'scaffold', false)" in k2.HARNESSES[ht] and not [x for x in k2.pr_problems() if two in x]
+            print(('ok   ' if ok else 'FAIL ') + f'scaffold derived: every unit, the fixture and the rollback part real in {two} -> false; check --pr does not list it')
+            fails += not ok
+        hand = {**self.HARNESSES, ht: self.HARNESSES[ht].replace("'scaffold', true)", "'scaffold', false)", 1)}
+        ok = hand[ht] != self.HARNESSES[ht]
+        print(('ok   red: ' if ok else 'FAIL ') + "scaffold: 'scaffold', false hand-edited -> differs from the generated text (check red)")
+        fails += not ok
+        print('MUTATION APPLIED check --pr on a scaffold folder')
+        fails += verdict_line('check --pr on a scaffold folder', self.pr_problems(), 'scaffold:')
+        # f.1: ledger preconditions in the text
+        k = Kit(**{**self._args, 'model': _with(self.M, REQUIRES_LEDGER={two: ['20991231000000']}, EXCLUDES_LEDGER={two: ['20261203100000']})})
+        t = k.HARNESSES[ht]
+        ok = "/*LEDGER:check*/" in t and "version = '20991231000000'" in t and t.index('/*LEDGER:check*/') < t.index('/*FIXTURE:section*/')
+        print(('ok   ' if ok else 'FAIL ') + 'ledger: REQUIRES/EXCLUDES checked before the fixture')
+        fails += not ok
+        # f.2: foreign rows
+        print('MUTATION APPLIED foreign rows: removed_at two days back')
+        fails += verdict_line('foreign rows: removed_at two days back', self.foreign_rows_problems("INSERT INTO x (removed_at) VALUES (now() - interval '2 days');"), 'dated 2 days')
+        ok = not self.foreign_rows_problems("INSERT INTO x (removed_at) VALUES (now() - interval '1 hour');")
+        print(('ok   ' if ok else 'FAIL ') + 'foreign rows: removed_at one hour back (green)')
+        fails += not ok
+        # e: copies by anchor
+        mf = '20261123140000_backlog_4263_mcp_message_tools.sql'
+        mt = open(os.path.join(MIGRATIONS, mf), encoding='utf-8').read()
+        a, b = 'CREATE OR REPLACE FUNCTION public.mcp_get_message(', '$fn$;'
+        good_md5 = md5(mt[mt.index(a):mt.index(b, mt.index(a)) + len(b)])
+        kc = Kit(**{**self._args, 'model': _with(self.M, FIXTURE_COPIES={'c1': (mf, a, b, good_md5, {})})})
+        ok = bool(kc.copy_text('c1')) and not [x for x in kc.folder_problems() if 'copy' in x]
+        print(('ok   ' if ok else 'FAIL ') + 'copy by anchor: the anchored text and its md5 (green)')
+        fails += not ok
+        kc = Kit(**{**self._args, 'model': _with(self.M, FIXTURE_COPIES={'c1': (mf, a, b, '0' * 32, {})})})
+        print('MUTATION APPLIED copy by anchor: a recorded md5 that the anchored text does not have')
+        fails += verdict_line('copy by anchor: md5 differs', kc.folder_problems(), 'has md5')
+        kc = Kit(**{**self._args, 'model': _with(self.M, FIXTURE_COPIES={'c1': (mf, a, b, good_md5, {'no such text': 'x'})})})
+        print('MUTATION APPLIED copy by anchor: a substitution that matches nothing')
+        fails += verdict_line('copy by anchor: substitution matches nothing', kc.folder_problems(), 'matches 0 times')
+        # f.5: independence: the unit blocks do not depend on their order
+        su = {**self.M.STAGE_UNITS, two: list(reversed(self.M.STAGE_UNITS[two]))}
+        hr = self.build(su)
+        same = all(hr[ht].count(self.unit(u)) == 1 and self.HARNESSES[ht].count(self.unit(u)) == 1 for u in self.M.STAGE_UNITS[two]) \
+            and len(hr[ht]) == len(self.HARNESSES[ht])
+        print(('ok   ' if same else 'FAIL ') + f'independence: {two} units reversed give the same unit texts')
+        fails += not same
+        # b: fixture cost split refinement
+        h0 = next(st for st in self.STAGES if self.stage_class(st) != 'DRY-RUN ONLY')
+        src = lambda ms: (ms, '2026-12-03T00:00:00Z\t1.0s\tfile\trepo x\tsent y\tkt-sql: HTTP 400\tlabel', '0' * 32)
+        kf = Kit(**{**self._args, 'model': _with(self.M, MEASURED_FIXTURE_MS={h0: src(3200)})})
+        print(f'MUTATION APPLIED {h0}: 3,500 ms with a 3,200 ms fixture, UNSPLITTABLE without "fixture cost"')
+        fails += verdict_line(f'{h0}: fixture cost', kf.answer_problems(measured={h0: src(3500)}, unsplittable={h0: 'one race'}), 'splitting cannot help')
+        ok = not [x for x in kf.answer_problems(measured={h0: src(3500)}, unsplittable={h0: 'fixture cost: the faithful fixture'}) if h0 in x]
+        print(('ok   ' if ok else 'FAIL ') + f'{h0}: the same, UNSPLITTABLE "fixture cost" (green)')
+        fails += not ok
+        return fails
+
     def selftest(self, green_ok=False):
         fails = 0
         self.n_race_cases = 0
@@ -1506,6 +1885,7 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         print(('ok   ' if not pr else 'FAIL ') + f'K-3: a unit EXECUTEs the 20261123140000 mcp_get_message definition: accepted ({len(pr)} problems)')
         fails += bool(pr)
         fails += self.k5_selftest(verdict_line)
+        fails += self.fixture_selftest(verdict_line)
         # K-2: a body per unit
         u0 = self.M.STAGE_UNITS[self.P['two']][0]
         dflt = self.unit_body[None] if isinstance(self.unit_body, dict) else self.unit_body
@@ -1651,7 +2031,11 @@ def demo_model(no_race=False):
                                  DRY_RUN_ONLY_BY_RULING={'mutants-1', 'mutants-2', 'controls-3', 'races-1-m'}, LOCKS=locks, STAGE_LOCKS=stage_locks,
                                  DBWIDE_CALLS={'C6_dbwide': 'demo_dbwide_fn'}, DBWIDE_COUNT_SQL={'demo_dbwide_fn': 'SELECT 0'},
                                  DBWIDE_SOURCE_MD5={'demo_dbwide_fn': md5(DEMO_BODY)},
-                                 CALLS_TRAPPING={'C3_other': [TRAP_PICK]})
+                                 CALLS_TRAPPING={'C3_other': [TRAP_PICK]},
+                                 FINGERPRINT_OBJECTS=['function:public.mcp_get_message(text,bytea,text,text,integer)', 'table:public.mcp_message_reads'],
+                                 FIXTURE_TABLES={'public.mcp_message_reads': 'owner_user_id'},
+                                 DIRECT_TABLES={'auth.users': 'GoTrue writes it; no SQL producer'},
+                                 FIXTURE_BODY={'controls-4': "    fx_owners := ARRAY[gen_random_uuid()];\n" + FIXTURE_PLACEHOLDER})
 
 
 DEMO_BODY = '\nBEGIN\n  PERFORM 1;\nEND\n'

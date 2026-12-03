@@ -21,6 +21,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE md5(u.id::text) = 'bbde4ef0aae0710f8ce0c22454224882') THEN
     RAISE EXCEPTION 'harness-w-mutants refuses to run: DRY-RUN DATABASE ONLY (dry-run database marker absent)';
   END IF;
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261203100000') THEN
+    RAISE EXCEPTION 'H4263W_LATER %', jsonb_build_object('later_version', '20261203100000');
+  END IF;
 END
 $guard4263w$;
 SET LOCAL lock_timeout = '3s';

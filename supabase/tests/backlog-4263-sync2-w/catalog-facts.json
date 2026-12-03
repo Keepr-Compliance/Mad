@@ -297,14 +297,14 @@
     "supabase/migrations/20261123180000_backlog_4263_mcp_message_whitespace.sql": "41a09cb4d56b424e83337c3c6997639c",
     "supabase/tests/backlog-4263-sync2-w/apply-20261123180000.sql": "88c1e9e1d89bf25ac255b989128c2ecf",
     "supabase/tests/backlog-4263-sync2-w/rollback-20261123180000.sql": "41cd5221c461dbf286d96fce35eb3be0",
-    "supabase/tests/backlog-4263-sync2-w/harness-w-fixtures.sql": "16b5e6ab25bc86de9bb3f3aee0706146",
-    "supabase/tests/backlog-4263-sync2-w/harness-w-structure.sql": "26789a58e9291915cd958abf75a8bc9f",
-    "supabase/tests/backlog-4263-sync2-w/harness-w-controls.sql": "73e4a7db27786b091a08549ab35e9730",
-    "supabase/tests/backlog-4263-sync2-w/harness-w-mutants-1.sql": "5eb4392408c10bd6ae079112e07754a2",
-    "supabase/tests/backlog-4263-sync2-w/harness-w-mutants-2.sql": "b9c0c70cad70fdf714928aeade6666b0",
-    "supabase/tests/backlog-4263-sync2-w/harness-w-mutants-3.sql": "839ed455a053e10e33263acd6a36632d",
-    "supabase/tests/backlog-4263-sync2-w/harness-w-mutants-4.sql": "55ff577ed86313255fa0d644d002550f",
-    "supabase/tests/backlog-4263-sync2-w/harness-w-bound-probe.sql": "2ce44d673bfb3bfbb07b2ef1ed8473a7",
-    "supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql": "eabf8224a0c5e03597eb0a24aadeacce"
+    "supabase/tests/backlog-4263-sync2-w/harness-w-fixtures.sql": "5111fafe90de1c6b49cb110adc8becc9",
+    "supabase/tests/backlog-4263-sync2-w/harness-w-structure.sql": "d32c0707842252bccbaf5d985e9db26d",
+    "supabase/tests/backlog-4263-sync2-w/harness-w-controls.sql": "6e423c1e96f9ac2c6dbafa53a2351e21",
+    "supabase/tests/backlog-4263-sync2-w/harness-w-mutants-1.sql": "66cf1051b52ab87e11c14780509a19ec",
+    "supabase/tests/backlog-4263-sync2-w/harness-w-mutants-2.sql": "1be9dbe8a884745b0b040e4a87569b3e",
+    "supabase/tests/backlog-4263-sync2-w/harness-w-mutants-3.sql": "b1ad612029ed6fcc3ae174f4f45970d7",
+    "supabase/tests/backlog-4263-sync2-w/harness-w-mutants-4.sql": "0d0abd4a8fde004cd66bdb9252a0550f",
+    "supabase/tests/backlog-4263-sync2-w/harness-w-bound-probe.sql": "13da4b5faf48f0c4d1d1cfc3f053150f",
+    "supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql": "05f808d3e83faa719c62f60940c86532"
   }
 }

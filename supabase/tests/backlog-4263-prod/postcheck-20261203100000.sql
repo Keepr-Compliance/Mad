@@ -5,7 +5,7 @@
 -- Returns one row (postcheck, report_only). postcheck = 'ok' when every MUST HOLD assertion holds; report_only lists the
 -- differences of the REPORT ONLY assertions ('' when none). A MUST HOLD difference fails with:
 --   invalid input syntax for type integer: "POSTCHECK 20261203100000 FAILED: <id>: want <x>, got <y> | ... || REPORT ONLY: ..."
--- Assertions: 356 MUST HOLD, 41 REPORT ONLY (labels: the rule CTE; README.md).
+-- Assertions: 360 MUST HOLD, 37 REPORT ONLY (labels: the rule CTE; README.md).
 WITH
 fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUES
     ('public._cloud_message_scope_gate()', '168a10b46aa5a23fcd7e27d4d81b430a', 'postgres', 'false', 'v', 'plpgsql', 'search_path=""', 'trigger', 'false', 'false', 'u'),
@@ -197,20 +197,16 @@ cdef(tbl, name, want) AS (VALUES
     ('cloud_messages', 'cloud_messages_local_message_id_check', 'CHECK (((length(local_message_id) >= 1) AND (length(local_message_id) <= 200)))'),
     ('cloud_messages', 'cloud_messages_channel_check', 'CHECK ((channel = ANY (ARRAY[''email''::text, ''sms''::text, ''imessage''::text])))'),
     ('cloud_messages', 'cloud_messages_body_text_check', 'CHECK (((body_text IS NULL) OR (char_length(body_text) <= 1000000)))'),
-    ('cloud_messages', 'cloud_messages_scope_reason_check', 'CHECK ((scope_reason = ANY (ARRAY[''none''::text, ''people''::text, ''all''::text])))'),
     ('cloud_messages', 'cloud_messages_origin_check', 'CHECK ((origin = ANY (ARRAY[''desktop''::text, ''cloud_user''::text, ''ai_app''::text])))'),
     ('cloud_messages', 'cloud_messages_text_thread_ck', 'CHECK (((channel_kind <> ''text''::text) OR (thread_key IS NOT NULL)))'),
-    ('cloud_messages', 'cloud_messages_removed_scrubbed_ck', 'CHECK (((removed_at IS NULL) OR ((subject IS NULL) AND (body_text IS NULL) AND (participants IS NULL))))'),
     ('cloud_message_links', 'cloud_message_links_link_origin_check', 'CHECK ((link_origin = ANY (ARRAY[''link''::text, ''review_queue''::text])))'),
-    ('cloud_message_links', 'cloud_message_links_link_state_check', 'CHECK ((link_state = ANY (ARRAY[''linked''::text, ''needs_review''::text, ''suggested''::text])))'),
     ('cloud_message_links', 'cloud_message_links_content_hash_check', 'CHECK ((content_hash ~ ''^[0-9a-f]{64}$''::text))'),
     ('cloud_message_links', 'cloud_message_links_origin_check', 'CHECK ((origin = ANY (ARRAY[''desktop''::text, ''cloud_user''::text, ''ai_app''::text])))'),
     ('cloud_message_files', 'cloud_message_files_local_attachment_id_check', 'CHECK (((length(local_attachment_id) >= 1) AND (length(local_attachment_id) <= 200)))'),
     ('cloud_message_files', 'cloud_message_files_not_saved_reason_check', 'CHECK ((not_saved_reason = ANY (ARRAY[''too_large''::text, ''no_local_file''::text, ''quota_exceeded''::text])))'),
     ('cloud_message_files', 'cloud_message_files_content_hash_check', 'CHECK ((content_hash ~ ''^[0-9a-f]{64}$''::text))'),
     ('cloud_message_files', 'cloud_message_files_origin_check', 'CHECK ((origin = ANY (ARRAY[''desktop''::text, ''cloud_user''::text, ''ai_app''::text])))'),
-    ('cloud_message_files', 'cloud_message_files_live_name_ck', 'CHECK (((removed_at IS NOT NULL) OR (filename IS NOT NULL)))'),
-    ('cloud_autosave_settings', 'cloud_autosave_settings_message_scope_ck', 'CHECK ((message_scope = ANY (ARRAY[''deal''::text, ''people''::text, ''all''::text])))')),
+    ('cloud_message_files', 'cloud_message_files_live_name_ck', 'CHECK (((removed_at IS NOT NULL) OR (filename IS NOT NULL)))')),
 idx(name, want) AS (VALUES
     ('cloud_messages_install_idx', 'cloud_messages unique=false (owner_user_id,source_install_id) partial=false'),
     ('cloud_messages_removed_idx', 'cloud_messages unique=false (removed_at) partial=true'),
@@ -266,6 +262,7 @@ rule(kind, must) AS (VALUES
     ('anon-callable list', true),
     ('authenticated-callable list', true),
     ('check definition text', false),
+    ('check definition text, must hold', true),
     ('column', true),
     ('constraint', true),
     ('cron job', true),
@@ -488,6 +485,14 @@ checks(id, kind, want, got) AS (
     FROM (VALUES ('cloud_messages', 'cloud_messages_select_own', '(none)'),
             ('cloud_message_links', 'cloud_message_links_select_own', '(none)'),
             ('cloud_message_files', 'cloud_message_files_select_own', '(none)')) x(tbl, name, want)
+  UNION ALL
+  SELECT 'constraint ' || x.tbl || '.' || x.name || ' definition', 'check definition text, must hold', x.want,
+         (SELECT pg_catalog.pg_get_constraintdef(k.oid) FROM pg_catalog.pg_constraint k
+           WHERE k.conrelid = pg_catalog.to_regclass('public.' || x.tbl) AND k.conname = x.name)
+    FROM (VALUES ('cloud_messages', 'cloud_messages_scope_reason_check', 'CHECK ((scope_reason = ANY (ARRAY[''none''::text, ''people''::text, ''all''::text])))'),
+            ('cloud_messages', 'cloud_messages_removed_scrubbed_ck', 'CHECK (((removed_at IS NULL) OR ((subject IS NULL) AND (body_text IS NULL) AND (participants IS NULL))))'),
+            ('cloud_message_links', 'cloud_message_links_link_state_check', 'CHECK ((link_state = ANY (ARRAY[''linked''::text, ''needs_review''::text, ''suggested''::text])))'),
+            ('cloud_autosave_settings', 'cloud_autosave_settings_message_scope_ck', 'CHECK ((message_scope = ANY (ARRAY[''deal''::text, ''people''::text, ''all''::text])))')) x(tbl, name, want)
   UNION ALL
   SELECT 'constraint ' || x.tbl || '.' || x.name || ' delete columns', 'foreign key delete columns', x.want,
          coalesce((SELECT string_agg(a.attname::text, ',' ORDER BY u.ord) FROM pg_catalog.pg_constraint k

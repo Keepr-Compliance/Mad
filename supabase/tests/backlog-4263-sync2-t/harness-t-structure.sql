@@ -26,6 +26,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE md5(u.id::text) = '53a385187695375e2e8695625a20a77a') THEN
     RAISE EXCEPTION 'harness-t.sql refuses to run: TEST DATABASE ONLY (test database marker absent)';
   END IF;
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261203100000') THEN
+    RAISE EXCEPTION 'H4263T_LATER %', jsonb_build_object('later_version', '20261203100000');
+  END IF;
 END
 $guard4263t$;
 SET LOCAL lock_timeout = '3s';
