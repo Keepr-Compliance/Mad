@@ -1758,7 +1758,8 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         fails += fx_case('fixture: an inner EXCEPTION WHEN OTHERS THEN NULL', "    BEGIN PERFORM 1; EXCEPTION WHEN OTHERS THEN NULL; END;\n", 'F2:')
         fails += fx_case('fixture: RETURN', "    RETURN;\n", 'F2:')
         fails += fx_case('fixture: a direct INSERT into a table not in DIRECT_TABLES', "    INSERT INTO public.cloud_messages (id) VALUES (gen_random_uuid());\n", 'F5:')
-        fails += fx_case('fixture: a direct INSERT into a DIRECT_TABLES table (green)', "    INSERT INTO auth.users (id) VALUES (gen_random_uuid());\n", None)
+        fails += fx_case('fixture: a direct INSERT into a DIRECT_TABLES table (green)', "    INSERT INTO auth.users (id) VALUES (gen_random_uuid());\n", None,
+                         DIRECT_TABLES={**self.direct_tables, 'auth.users': 'GoTrue writes it; no SQL producer'})
         fails += fx_case('fixture: pg_advisory_lock', "    PERFORM pg_advisory_lock(1);\n", 'F3:')
         # F4: the stage with the database-wide unit, its fixture without fx_owners :=
         dbs = next((st for st in self.STAGES if any(u in self.dbwide for u in self.M.STAGE_UNITS.get(st, []))), None)
