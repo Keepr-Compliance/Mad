@@ -1,0 +1,162 @@
+"""BACKLOG-4272 (K1), migration 20261203100000: the planned controls and mutants of the M1 harness, and the stages they
+run in. Data only; gen.py reads it by file location.
+
+Two separate sources, so that "an id in no stage" and "an id in two stages" can both be detected:
+  PLANNED       every control, negative control, race and mutant the plan names for K1 (plan.md section h, the
+                K1 task plan's "Tests and controls"), with where it is written down
+  STAGE_UNITS   which stage runs each of them (plan.md k, "Harness stage budget", stage table), plus the pseudo-stage
+                'static' for checks that gen.py and jest run on the migration text, not on a database
+gen.py check also reads the unit ids back out of the generated files and compares all three.
+
+Cost classes are UNMEASURED estimates until the dry-run database measures each unit (the 'ms' each unit records).
+"""
+
+# kind: control | negative | race | mutant | fixture | static
+# flags: drops_trigger (the mutant drops a trigger: ACCESS EXCLUSIVE on that table, DRY-RUN ONLY);
+#        table_lock (the mutant takes a table-level lock beyond pg_proc rows); in_call_apply (needs M1 rolled back and
+#        re-applied inside the call)
+PLANNED = {
+    # fixtures (plan.md h, the rule above h.1): a link written by the new writer has an id other than its message's
+    'FX1_new_writer_link_id_differs': ('fixture', 'h rule: fixture asserts a link with id <> cloud_message_id', 'S', ()),
+    # structure: reads the catalogue only
+    'ST1_postcheck_passes': ('control', 'b.1 Post-check', 'S', ()),
+    'ST2_retired_tables_named_by_the_three_readers_only': ('control', 'b.1 Post-check (Rev 2, M2)', 'S', ()),
+    'ST3_cross_table_keys_present_and_validated': ('control', 'b.1 cross-table keys last (Rev 5)', 'S', ()),
+    # h.1 removal paths x 0/1/2 links, each run on converted rows and on new-writer rows
+    'R1_turn_off': ('control', 'h.1 R1', 'M', ()),
+    'R2_daily_purge': ('control', 'h.1 R2', 'M', ()),
+    'R2b_purge_keeps_message_with_other_live_link': ('control', 'h.1 R2b', 'M', ()),
+    'R3_delete_for_good': ('control', 'h.1 R3', 'M', ()),
+    'R4_account_deletion': ('control', 'h.1 R4; k.R4.3 fx4271-deleted', 'M', ()),
+    'R5_soft_remove_restore_table_half': ('control', 'h.1 R5 (Rev 4 split: table half in m1)', 'M', ()),
+    'R6_erase_claim_live': ('control', 'h.1 R6', 'M', ()),
+    'R6b_erase_blobs_fence_message_files': ('control', 'h.1 R6b', 'M', ()),
+    'R6c_erase_scrub_one_computer': ('control', 'h.1 R6c', 'M', ()),
+    'R7_orphan_sweep': ('control', 'h.1 R7', 'S', ()),
+    'R7n1_links_without_live_message_inverted': ('negative', 'h.1 R7 negatives', 'S', ()),
+    'R7n2_links_to_missing_deal_inverted': ('negative', 'h.1 R7 negatives', 'S', ()),
+    'R7n3_files_of_gone_message_inverted': ('negative', 'h.1 R7 negatives', 'S', ()),
+    'R7n4_unfenced_unreferenced_blobs_inverted': ('negative', 'h.1 R7 negatives', 'S', ()),
+    'R7n5_live_linkless_scope_none_inverted': ('negative', 'h.1 R7 negatives', 'S', ()),
+    'R7n6_retired_tables_rows_inverted': ('negative', 'h.1 R7 negatives', 'S', ()),
+    'R9_unlink_tombstone': ('control', 'h.1 R9', 'M', ()),
+    # h.3 / a.2 inert columns, the settings writer paths, the todo tables, the retired tables
+    'CI1_scope_all_message_kept_orphan_half': ('control', 'a.2 C-I1 (Rev 4: orphan-rule half in m1)', 'S', ()),
+    'CI2_message_scope_all_people_refused': ('control', 'a.2 C-I2', 'S', ()),
+    'CI2b_settings_writer_paths_green': ('control', 'c.5 C-I2b (Rev 7)', 'M', ()),
+    'CI5_upsert_files_feature_off': ('control', 'a.2 C-I5', 'S', ()),
+    'CT1_todo_tables_fingerprint_and_purge': ('control', 'g C-T1', 'M', ()),
+    'S3_retired_tables_refuse_writes': ('control', 'a.2 / b.1 S3 refusing triggers', 'S', ()),
+    # h.4 conversion (needs M1 rolled back and re-applied inside the call)
+    'CC1_counts_per_owner': ('control', 'h.4 C-C1', 'S', ('in_call_apply',)),
+    'CC2_content_hashes_per_owner': ('control', 'h.4 C-C2', 'S', ('in_call_apply',)),
+    'CC3_ids_and_read_log': ('control', 'h.4 C-C3', 'S', ('in_call_apply',)),
+    'CC4_apply_rollback_compare': ('control', 'h.4 C-C4', 'L', ('in_call_apply',)),
+    'CC5_content_mismatch_refused': ('control', 'h.4 C-C5 (Q-CNT answer 0)', 'L', ('in_call_apply',)),
+    'CD2_list_install_rows_after_conversion': ('control', 'c.5 C-D2 (Rev 7)', 'M', ('in_call_apply',)),
+    # b.1 second send, rollback and re-apply
+    'SEND2_second_send_refused_23505': ('control', 'b.1 Second send (Rev 2, M5); task plan acceptance', 'L', ('in_call_apply',)),
+    'RBRA_rollback_then_reapply': ('control', 'b.1 Rollback; i. ACID', 'L', ('in_call_apply',)),
+    # h.5 races (two sessions each)
+    'R8a_relink_upsert_vs_erase_claim': ('race', 'h.5 R8a; k.R4.4', 'M', ()),
+    'R8b_upsert_link_vs_purge_deal': ('race', 'h.5 R8b; k.R4.4', 'M', ()),
+    'R8c_upsert_vs_turn_off': ('race', 'h.5 R8c; k.R4.4', 'M', ()),
+    'R8d_two_upserts_opposite_order': ('race', 'h.5 R8d; k.R4.4', 'M', ()),
+    'R8e_tombstone_vs_upsert_other_link': ('race', 'h.5 R8e; k.R4.4', 'M', ()),
+    'R8am_recheck_dropped': ('mutant', 'h.5 R8a mutant', 'M', ()),
+    'R8bm_messages_locked_before_deal': ('mutant', 'h.5 R8b mutant', 'M', ()),
+    'R8cm_no_settings_lock': ('mutant', 'h.5 R8c mutant', 'M', ()),
+    'R8dm_array_order_locking': ('mutant', 'h.5 R8d mutant', 'M', ()),
+    'R8em_orphan_check_outside_message_lock': ('mutant', 'h.5 R8e mutant', 'M', ()),
+    # mutants (each proven installed; every control of its stage run under it)
+    'R1m_explicit_message_delete_dropped': ('mutant', 'h.1 R1 mutant', 'M', ()),
+    'R2m_orphans_call_dropped_from_purge': ('mutant', 'h.1 R2/R3 mutant', 'M', ()),
+    'R2bm_orphan_helper_without_other_link_test': ('mutant', 'h.1 R2b mutant', 'M', ()),
+    'R4m_owner_key_removed_from_messages': ('mutant', 'h.1 R4 mutant', 'M', ('table_lock',)),
+    'R6m_cut_dropped_inside_delete': ('mutant', 'h.1 R6 mutant', 'M', ()),
+    'R6bm_fence_checks_deal_files': ('mutant', 'h.1 R6b mutant', 'M', ()),
+    'R6cm_scrub_finds_computer_through_deal': ('mutant', 'h.1 R6c mutant', 'M', ()),
+    'R9m_tombstone_without_orphan_call': ('mutant', 'h.1 R9 mutant', 'M', ()),
+    'CC2m_representative_removed_row': ('mutant', 'h.4 mutant (C-C2 red)', 'L', ('in_call_apply',)),
+    'CC3m_links_given_new_ids': ('mutant', 'h.4 mutant (C-C3 red)', 'L', ('in_call_apply',)),
+    'CC4m_reverse_keeps_content_on_removed_links': ('mutant', 'h.4 mutant (C-C4 red)', 'L', ('in_call_apply',)),
+    'CD2m_list_install_rows_left_at_130000': ('mutant', 'c.5 C-D2 mutant', 'M', ('in_call_apply',)),
+    'CI2m_scope_gate_trigger_dropped': ('mutant', 'a.2 C-I2 mutant; k.R4.2', 'M', ('drops_trigger', 'table_lock')),
+    'CI2bm_gate_checks_old_on_insert': ('mutant', 'c.5 C-I2b mutant', 'M', ()),
+    'CT1m_todo_history_delete_dropped': ('mutant', 'g C-T1 mutant', 'M', ()),
+    'PCm_fourth_function_names_retired_table': ('mutant', 'b.1 Post-check; task plan K1', 'S', ()),
+    'S3m_refusing_trigger_dropped_messages': ('mutant', 'k.R4.2 refusing triggers mutants', 'M', ('drops_trigger', 'table_lock')),
+    'S3m_refusing_trigger_dropped_files': ('mutant', 'k.R4.2 refusing triggers mutants', 'M', ('drops_trigger', 'table_lock')),
+    # static: run by gen.py check and message-layout-4271.test.ts on the migration text (no database)
+    'FKL_cross_table_keys_last': ('static', 'b.1 structure check (Rev 5)', 'S', ()),
+    'FKLm_inline_references_red': ('static', 'b.1 structure check mutation (Rev 5)', 'S', ()),
+    'CI1m_writer_copies_scope_reason_red': ('static', 'a.2 C-I1 mutant', 'S', ()),
+    'GR1_new_functions_revoked_then_granted': ('static', 'task plan acceptance (REVOKE ALL ... GRANT listed roles)', 'S', ()),
+}
+
+# The negative control the generator adds to every mutants stage (not a planned id): a no-op whose proof must read false.
+NEG = 'N0_noop'
+
+STAGE_UNITS = {
+    'fixtures': ['FX1_new_writer_link_id_differs'],
+    'structure': ['ST1_postcheck_passes', 'ST2_retired_tables_named_by_the_three_readers_only',
+                  'ST3_cross_table_keys_present_and_validated'],
+    'controls-1': ['R1_turn_off', 'R2_daily_purge', 'R2b_purge_keeps_message_with_other_live_link'],
+    'controls-2': ['R3_delete_for_good', 'R4_account_deletion'],
+    'controls-3': ['R5_soft_remove_restore_table_half', 'R6_erase_claim_live', 'R6b_erase_blobs_fence_message_files',
+                   'R6c_erase_scrub_one_computer', 'R7_orphan_sweep', 'R7n1_links_without_live_message_inverted',
+                   'R7n2_links_to_missing_deal_inverted', 'R7n3_files_of_gone_message_inverted',
+                   'R7n4_unfenced_unreferenced_blobs_inverted', 'R7n5_live_linkless_scope_none_inverted',
+                   'R7n6_retired_tables_rows_inverted'],
+    'controls-4': ['R9_unlink_tombstone', 'CI1_scope_all_message_kept_orphan_half', 'CI2_message_scope_all_people_refused',
+                   'CI2b_settings_writer_paths_green', 'CI5_upsert_files_feature_off', 'CT1_todo_tables_fingerprint_and_purge',
+                   'S3_retired_tables_refuse_writes'],
+    'controls-5': ['CC1_counts_per_owner', 'CC2_content_hashes_per_owner', 'CC3_ids_and_read_log', 'CC4_apply_rollback_compare',
+                   'CC5_content_mismatch_refused', 'CD2_list_install_rows_after_conversion'],
+    'controls-6': ['SEND2_second_send_refused_23505', 'RBRA_rollback_then_reapply'],
+    'mutants-1': ['R1m_explicit_message_delete_dropped', 'R2m_orphans_call_dropped_from_purge', 'R2bm_orphan_helper_without_other_link_test'],
+    'mutants-2': ['R4m_owner_key_removed_from_messages', 'R6m_cut_dropped_inside_delete', 'R6bm_fence_checks_deal_files'],
+    'mutants-3': ['R6cm_scrub_finds_computer_through_deal', 'R9m_tombstone_without_orphan_call'],
+    'mutants-4': ['CI2m_scope_gate_trigger_dropped', 'CI2bm_gate_checks_old_on_insert', 'S3m_refusing_trigger_dropped_messages',
+                  'S3m_refusing_trigger_dropped_files'],
+    'mutants-5': ['CC2m_representative_removed_row', 'CC3m_links_given_new_ids', 'CC4m_reverse_keeps_content_on_removed_links',
+                  'CD2m_list_install_rows_left_at_130000'],
+    'mutants-6': ['CT1m_todo_history_delete_dropped', 'PCm_fourth_function_names_retired_table'],
+    'races-1': ['R8a_relink_upsert_vs_erase_claim', 'R8am_recheck_dropped'],
+    'races-2': ['R8b_upsert_link_vs_purge_deal', 'R8bm_messages_locked_before_deal'],
+    'races-3': ['R8c_upsert_vs_turn_off', 'R8cm_no_settings_lock'],
+    'races-4': ['R8d_two_upserts_opposite_order', 'R8dm_array_order_locking'],
+    'races-5': ['R8e_tombstone_vs_upsert_other_link', 'R8em_orphan_check_outside_message_lock'],
+    'static': ['FKL_cross_table_keys_last', 'FKLm_inline_references_red', 'CI1m_writer_copies_scope_reason_red',
+               'GR1_new_functions_revoked_then_granted'],
+}
+
+# Stages that are DRY-RUN DATABASE ONLY by ruling, whatever they contain (ruling D f): every mutants stage, controls-6.
+# gen.py adds every stage holding a drops_trigger unit or a body literal above 200,000 characters.
+DRY_RUN_ONLY_BY_RULING = {'controls-6', *[f'mutants-{i}' for i in range(1, 7)]}
+
+# What each stage may lock (until its final RAISE), in words, for the README and the file header. Durations are
+# measured on the dry-run database (k.R4.2); none is measured yet.
+LOCKS = {
+    'reads': 'ACCESS SHARE on the relations it reads (the guard\'s, the catalogue, the ledger)',
+    'fixture_rows': 'ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only',
+    'erase': 'as fixture rows, plus the row locks the erase functions take (FOR UPDATE SKIP LOCKED on claimable rows)',
+    'apply': 'the M1 apply and rollback locks (k.R4.2: ACCESS EXCLUSIVE on cloud_autosave_settings and the new tables, SHARE ROW EXCLUSIVE on auth.users, cloud_deals, cloud_blobs and the retired tables)',
+    'pg_proc': 'the pg_proc rows of the functions it re-creates',
+    'trigger_drop': 'ACCESS EXCLUSIVE on the table whose trigger a mutant drops',
+    'race_hold': 'session A holds its row locks for at most 3 s (k.R4.4); session B waits under lock_timeout',
+}
+STAGE_LOCKS = {
+    'fixtures': ['reads', 'fixture_rows'],
+    'structure': ['reads'],
+    'controls-1': ['reads', 'fixture_rows'],
+    'controls-2': ['reads', 'fixture_rows'],
+    'controls-3': ['reads', 'fixture_rows', 'erase'],
+    'controls-4': ['reads', 'fixture_rows'],
+    'controls-5': ['reads', 'fixture_rows', 'apply', 'pg_proc'],
+    'controls-6': ['reads', 'fixture_rows', 'apply', 'pg_proc'],
+    **{f'mutants-{i}': ['reads', 'fixture_rows', 'pg_proc'] for i in (1, 2, 3, 6)},
+    'mutants-4': ['reads', 'fixture_rows', 'pg_proc', 'trigger_drop'],
+    'mutants-5': ['reads', 'fixture_rows', 'apply', 'pg_proc'],
+    **{f'races-{i}': ['reads', 'fixture_rows', 'race_hold'] for i in range(1, 6)},
+}
