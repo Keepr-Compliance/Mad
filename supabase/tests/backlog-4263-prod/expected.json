@@ -134,7 +134,9 @@
       "relation rls": "MUST HOLD",
       "relation sequence type": "MUST HOLD",
       "relation triggers": "MUST HOLD",
-      "trigger": "MUST HOLD"
+      "trigger": "MUST HOLD",
+      "trigger list": "MUST HOLD",
+      "trigger when": "MUST HOLD"
     }
   },
   "anon_callable_mcp_by_stage": {
@@ -15455,7 +15457,7 @@
         "indexes": 0,
         "cron_jobs": 0,
         "ledger_rows": 1,
-        "must_hold": 74,
+        "must_hold": 76,
         "report_only": 15
       },
       "pins": {
@@ -15888,6 +15890,16 @@
           "label": "MUST HOLD",
           "kind": "trigger",
           "want": "cloud_deal_checklist_items before insert or update of done_rev, done_by, note_rev, note_by row _cloud_todo_part_app() enabled"
+        },
+        "trigger list cloud_deal_checklist_items": {
+          "label": "MUST HOLD",
+          "kind": "trigger list",
+          "want": "cloud_deal_checklist_items_part_app"
+        },
+        "trigger when cloud_deal_checklist_items_part_app": {
+          "label": "MUST HOLD",
+          "kind": "trigger when",
+          "want": "none"
         },
         "anon-callable mcp_ functions": {
           "label": "MUST HOLD",
@@ -21220,7 +21232,7 @@
         "indexes": 15,
         "cron_jobs": 4,
         "ledger_rows": 20,
-        "must_hold": 1916,
+        "must_hold": 1922,
         "report_only": 162
       },
       "pins": {
@@ -31588,6 +31600,36 @@
           "label": "MUST HOLD",
           "kind": "trigger",
           "want": "mcp_connections before update row _mcp_connection_version_fixed() enabled"
+        },
+        "trigger list cloud_deal_checklist_items": {
+          "label": "MUST HOLD",
+          "kind": "trigger list",
+          "want": "cloud_deal_checklist_items_part_app"
+        },
+        "trigger list mcp_connections": {
+          "label": "MUST HOLD",
+          "kind": "trigger list",
+          "want": "mcp_connections_version_fixed"
+        },
+        "trigger list mcp_settings": {
+          "label": "MUST HOLD",
+          "kind": "trigger list",
+          "want": "mcp_settings_notice_change_expires_requests"
+        },
+        "trigger when cloud_deal_checklist_items_part_app": {
+          "label": "MUST HOLD",
+          "kind": "trigger when",
+          "want": "none"
+        },
+        "trigger when mcp_settings_notice_change_expires_requests": {
+          "label": "MUST HOLD",
+          "kind": "trigger when",
+          "want": "present"
+        },
+        "trigger when mcp_connections_version_fixed": {
+          "label": "MUST HOLD",
+          "kind": "trigger when",
+          "want": "present"
         },
         "data mcp_settings.notice_version": {
           "label": "MUST HOLD",

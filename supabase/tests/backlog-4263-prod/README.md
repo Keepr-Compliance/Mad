@@ -99,7 +99,7 @@ Not pinned: totals of functions or cron jobs, row counts, other versions in the 
 | `postcheck-20261118170000.sql` | 20 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 17 | 6 |
 | `postcheck-20261118180000.sql` | 72 | 9 | 3 | 0 | 1 | 0 | 0 | 6 | 2 | 0 | 17 | 6 |
 | `postcheck-20261118190000.sql` | 53 | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 17 | 6 |
-| `postcheck-20261119100000.sql` | 74 | 15 | 3 | 0 | 0 | 2 | 5 | 8 | 0 | 0 | 17 | 6 |
+| `postcheck-20261119100000.sql` | 76 | 15 | 3 | 0 | 0 | 2 | 5 | 8 | 0 | 0 | 17 | 6 |
 | `postcheck-20261123100000.sql` | 303 | 25 | 15 | 3 | 3 | 1 | 2 | 10 | 4 | 0 | 17 | 6 |
 | `postcheck-20261123110000.sql` | 127 | 8 | 6 | 0 | 2 | 0 | 0 | 2 | 1 | 0 | 17 | 6 |
 | `postcheck-20261123120000.sql` | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 17 | 6 |
@@ -109,7 +109,7 @@ Not pinned: totals of functions or cron jobs, row counts, other versions in the 
 | `postcheck-20261123160000.sql` | 99 | 19 | 0 | 0 | 0 | 19 | 0 | 0 | 0 | 0 | 20 | 8 |
 | `postcheck-20261123170000.sql` | 21 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 8 |
 | `postcheck-20261123180000.sql` | 68 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 8 |
-| `postcheck-final-249.sql` | 1916 | 162 | 94 | 5 | 13 | 20 | 55 | 54 | 15 | 4 | 20 | 8 |
+| `postcheck-final-249.sql` | 1922 | 162 | 94 | 5 | 13 | 20 | 55 | 54 | 15 | 4 | 20 | 8 |
 
 ## Callable `mcp_*` functions at each stage
 

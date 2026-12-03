@@ -5,7 +5,7 @@
 -- Returns one row (postcheck, report_only). postcheck = 'ok' when every MUST HOLD assertion holds; report_only lists the
 -- differences of the REPORT ONLY assertions ('' when none). A MUST HOLD difference fails with:
 --   invalid input syntax for type integer: "POSTCHECK 20261119100000 FAILED: <id>: want <x>, got <y> | ... || REPORT ONLY: ..."
--- Assertions: 74 MUST HOLD, 15 REPORT ONLY (labels: the rule CTE; README.md).
+-- Assertions: 76 MUST HOLD, 15 REPORT ONLY (labels: the rule CTE; README.md).
 WITH
 fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUES
     ('public._cloud_todo_part_app()', '73b8a7401e2535dd978a0921feada6ff', 'postgres', 'false', 'v', 'plpgsql', 'search_path=""', 'trigger', 'false', 'false', 'u'),
@@ -138,7 +138,9 @@ rule(kind, must) AS (VALUES
     ('relation rls', true),
     ('relation sequence type', true),
     ('relation triggers', true),
-    ('trigger', true)),
+    ('trigger', true),
+    ('trigger list', true),
+    ('trigger when', true)),
 checks(id, kind, want, got) AS (
   SELECT 'function ' || substr(e.sig, 8) || ' ' || x.attr, 'function ' || x.attr, x.want, x.got
     FROM fn e
@@ -284,6 +286,16 @@ checks(id, kind, want, got) AS (
   SELECT 'data ' || d.name, 'data value', d.want,
          NULL::text
     FROM dat d
+  UNION ALL
+  SELECT 'trigger list ' || x.tbl, 'trigger list', x.want,
+         coalesce((SELECT string_agg(t.tgname::text, ',' ORDER BY t.tgname::text COLLATE "C") FROM pg_catalog.pg_trigger t
+                    WHERE t.tgrelid = pg_catalog.to_regclass('public.' || x.tbl) AND NOT t.tgisinternal), '')
+    FROM (VALUES ('cloud_deal_checklist_items', 'cloud_deal_checklist_items_part_app')) x(tbl, want)
+  UNION ALL
+  SELECT 'trigger when ' || x.name, 'trigger when', x.want,
+         coalesce((SELECT string_agg(CASE WHEN t.tgqual IS NULL THEN 'none' ELSE 'present' END, ' & ') FROM pg_catalog.pg_trigger t
+                    WHERE t.tgname = x.name AND NOT t.tgisinternal AND t.tgrelid = pg_catalog.to_regclass('public.' || x.tbl)), '(absent)')
+    FROM (VALUES ('cloud_deal_checklist_items_part_app', 'cloud_deal_checklist_items', 'none')) x(name, tbl, want)
 )
 SELECT CASE WHEN f.must IS NULL THEN 'ok'
             ELSE ('POSTCHECK 20261119100000 FAILED: ' || f.must || ' || REPORT ONLY: ' || coalesce(f.rep, 'none'))::integer::text END AS postcheck,
