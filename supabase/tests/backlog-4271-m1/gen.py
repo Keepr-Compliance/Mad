@@ -78,6 +78,10 @@ MIGRATION_EXISTS = any(f.startswith(VERSION + '_') for f in os.listdir(os.path.j
 # D3: the body of each database-wide function that M1 will deploy. Today: its current last definition (M1's own claim
 # body does not exist yet); the build replaces this with the body M1 generates.
 DBWIDE_BODIES = {'cloud_blob_erase_claim': MG.CLAIM_BODY}
+# the rollback part's catalogue fingerprint (FP0): every function M1 writes and its four tables (unless the model names them)
+if not getattr(M, 'FINGERPRINT_OBJECTS', None):
+    M.FINGERPRINT_OBJECTS = ([f"function:{MG.SIGS[fn] if MG.SIGS[fn].startswith('public.') else 'public.' + MG.SIGS[fn]}" for fn in sorted(MG.SIGS)]
+                             + [f'table:public.{t}' for t in MG.NEW_TABLES])
 KIT = K.Kit(here=HERE, rel=REL, version=VERSION, label='harness-m1', tag='4271m1', result_marker='M4271_RESULT',
             file_prefix='harness-m1-', model=M, unit_body=UNIT_BODY, what=WHAT, readme_parts=README_PARTS,
             static_checks=STATIC_CHECKS, migration_exists=MIGRATION_EXISTS, dbwide_bodies=DBWIDE_BODIES,
@@ -154,6 +158,11 @@ if __name__ == '__main__':
         for x in sp:
             print('STAGE ' + x)
         bad += ['stage rules'] if sp else []
+        if '--pr' in a:   # PR mode: no stage may still be a scaffold
+            pr = KIT.pr_problems()
+            for x in pr:
+                print('PR ' + x)
+            bad += ['scaffold stages (check --pr)'] if pr else []
         stale = [k for k in OUTS if disk.get(k) != OUTS[k]]
         races_dir = os.path.join(HERE, 'races')
         extra = sorted(f for f in (os.listdir(races_dir) if os.path.isdir(races_dir) else []) if f'races/{f}' not in HARNESSES)
