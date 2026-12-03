@@ -296,6 +296,13 @@ def do_tag(v, s, body):
     return tag
 
 
+def lock_timeout_first(text):
+    """True only when the file's FIRST statement (comments aside) is a top-level SET LOCAL lock_timeout (the apply-wrappers
+    rule). A set_config('lock_timeout', ...) inside a later block bounds only that block: it does not count."""
+    st = split(text)
+    return bool(st) and bool(re.match(r"SET LOCAL lock_timeout\s*=\s*'\d+(?:ms|s)'$", ws(st[0][1].rstrip().rstrip(';')), re.I))
+
+
 POLCMD = {'ALL': 'all', 'SELECT': 'select', 'INSERT': 'insert', 'UPDATE': 'update', 'DELETE': 'delete'}
 
 
@@ -548,6 +555,11 @@ def trigger_selftest(green_ok=False):
     case('DO block on the list', lambda: do_tag('20261203100000', 'DO $fkt4271m1$ BEGIN END $fkt4271m1$', ' BEGIN END '), '$fkt4271m1$')
     case('DO block not on the list', lambda: do_tag('20261203100000', 'DO $x4271$ BEGIN END $x4271$', ' BEGIN END '),
          ('AssertionError', 'DO block not on the list'))
+    # apply-order flag (B2-c2)
+    case('lock_timeout first: SET LOCAL as the first statement', lambda: lock_timeout_first("-- c\nSET LOCAL lock_timeout = '3s';\nCREATE TABLE public.x (a int);\n"), True)
+    case('lock_timeout only through set_config in a later block', lambda: lock_timeout_first(
+        "CREATE TABLE public.x (a int);\nDO $b$ BEGIN PERFORM set_config('lock_timeout', '1000ms', true); END $b$;\n"), False)
+    case('SET LOCAL lock_timeout after another statement', lambda: lock_timeout_first("SELECT 1;\nSET LOCAL lock_timeout = '3s';\n"), False)
     case('listed DO block that grants', lambda: do_tag('20261203100000', 'DO $conv4271m1$ ... $conv4271m1$', ' GRANT SELECT ON TABLE public.x TO anon; '),
          ('AssertionError', 'DO block with a catalogue effect'))
     bad = 0
@@ -892,6 +904,11 @@ MEASURED_POLICY_DRYRUN = {
     "cloud_messages.cloud_messages_select_own": {"cmd": "r", "roles": "mcp_reader", "permissive": True, "qual": "(owner_user_id = ( SELECT auth.uid() AS uid))", "with_check": None, "source": "(owner_user_id = (SELECT auth.uid()))", "source_deparsed": "(owner_user_id = ( SELECT auth.uid() AS uid))"},
 }
 # <<< MEASURED_DRYRUN
+# CHECKs whose full text is MUST HOLD (scope, privacy after removal, what readers show); every other CHECK text is
+# report only. Their texts are the measured ones (MEASURED_CHECKDEF_DRYRUN).
+MUST_TEXT_CHECKS = ('cloud_autosave_settings.cloud_autosave_settings_message_scope_ck', 'cloud_messages.cloud_messages_scope_reason_check',
+                    'cloud_messages.cloud_messages_removed_scrubbed_ck', 'cloud_message_links.cloud_message_links_link_state_check')
+assert all(k in MEASURED_CHECKDEF_DRYRUN for k in MUST_TEXT_CHECKS)
 PREDICTED_PREDICATE = {
     'cloud_computer_move_notices_due_idx': MEASURED_PREDICATE['ai_app_connect_notices_due_idx'],
 }
@@ -1030,7 +1047,7 @@ def facts(st, keys):
     for k in keys['cons']:
         out[f'constraint {k}'] = ('constraint', st['cons'].get(k, '(absent)'))
         if k in st['cons'] and st['cons'][k].startswith('c '):
-            out[f'constraint {k} definition'] = ('check definition text', checkdef(st, k))
+            out[f'constraint {k} definition'] = ('check definition text, must hold' if k in MUST_TEXT_CHECKS else 'check definition text', checkdef(st, k))
         if k in st['fkdelcols']:
             out[f'constraint {k} delete columns'] = ('foreign key delete columns', st['fkdelcols'][k])
     for k in keys['idx']:
@@ -1228,7 +1245,8 @@ def render(k):
         rx_rows.append(row(t, 'table', '*', '', 'grants to other roles'))
     col_rows = [row(c.split('.')[0], c.split('.')[1], want['column ' + c]) for c in keys['cols']]
     con_rows = [row(c.split('.')[0], c.split('.')[1], want['constraint ' + c]) for c in keys['cons']]
-    cdef_rows = [row(c.split('.')[0], c.split('.')[1], want[f'constraint {c} definition']) for c in keys['cons'] if f'constraint {c} definition' in want]
+    cdef_rows = [row(c.split('.')[0], c.split('.')[1], want[f'constraint {c} definition']) for c in keys['cons']
+                 if f'constraint {c} definition' in want and c not in MUST_TEXT_CHECKS]
     idx_rows = [row(i, want['index ' + i]) for i in keys['idx']]
     pred_rows = [row(i, want[f'index {i} predicate']) for i in keys['idx'] if f'index {i} predicate' in want]
     cron_rows = [row(j, want['cron job ' + j]) for j in keys['cron']]
@@ -1296,6 +1314,9 @@ def render(k):
         new += POLICY_CHECKS.replace('@@POLS@@', ',\n            '.join(row(*p.split('.', 1), want['policy ' + p]) for p in pols)).replace(
             '@@QUALS@@', ',\n            '.join(row(*p.split('.', 1), want[f'policy {p} qual']) for p in pols)).replace(
             '@@WCHKS@@', ',\n            '.join(row(*p.split('.', 1), want[f'policy {p} with check']) for p in pols))
+    mtc = [c for c in keys['cons'] if c in MUST_TEXT_CHECKS and f'constraint {c} definition' in want]
+    if mtc:
+        new += MUST_TEXT_CHECKS_SQL.replace('@@MTC@@', ',\n            '.join(row(*c.split('.', 1), want[f'constraint {c} definition']) for c in mtc))
     fkd = [i[len('constraint '):-len(' delete columns')] for i in want if i.startswith('constraint ') and i.endswith(' delete columns')]
     if fkd:
         new += FKDEL_CHECKS.replace('@@FKDEL@@', ',\n            '.join(row(*c.split('.', 1), want[f'constraint {c} delete columns']) for c in fkd))
@@ -1448,7 +1469,7 @@ CHECKS = """checks(id, kind, want, got) AS (
                                         AND (pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') OR pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE'))
                                         AND p.oid NOT IN (SELECT pg_catalog.to_regprocedure(w.sig)::oid FROM sweep_want w WHERE pg_catalog.to_regprocedure(w.sig) IS NOT NULL)), 'none')
 )"""
-NEW_KINDS = ('trigger', 'data value', 'trigger list', 'trigger when',
+NEW_KINDS = ('trigger', 'data value', 'trigger list', 'trigger when', 'check definition text, must hold',
              # 20261203100000 on: only in the files that pin one (the earlier files keep their bytes)
              'policy', 'policy qual text', 'policy with check text', 'foreign key delete columns', 'relation column grants')
 # the four kinds' readings, appended to the checks of a file that pins one of them
@@ -1470,6 +1491,12 @@ POLICY_CHECKS = """  UNION ALL
          (SELECT coalesce(pg_catalog.pg_get_expr(y.polwithcheck, y.polrelid), '(none)') FROM pg_catalog.pg_policy y
            WHERE y.polrelid = pg_catalog.to_regclass('public.' || x.tbl) AND y.polname = x.name)
     FROM (VALUES @@WCHKS@@) x(tbl, name, want)
+"""
+MUST_TEXT_CHECKS_SQL = """  UNION ALL
+  SELECT 'constraint ' || x.tbl || '.' || x.name || ' definition', 'check definition text, must hold', x.want,
+         (SELECT pg_catalog.pg_get_constraintdef(k.oid) FROM pg_catalog.pg_constraint k
+           WHERE k.conrelid = pg_catalog.to_regclass('public.' || x.tbl) AND k.conname = x.name)
+    FROM (VALUES @@MTC@@) x(tbl, name, want)
 """
 FKDEL_CHECKS = """  UNION ALL
   SELECT 'constraint ' || x.tbl || '.' || x.name || ' delete columns', 'foreign key delete columns', x.want,
@@ -1938,7 +1965,7 @@ CREATES = re.compile(r'CREATE (?:OR REPLACE )?(?:UNIQUE )?(TABLE|FUNCTION|INDEX|
 def apply_order_line(f):
     text = open(os.path.join(MIGDIR, f), encoding='utf-8').read()
     stmts = [ws(code) for _, code, _ in split(text)]
-    lock = 'lock_timeout' in ''.join(code for _, code, _ in split(text)).lower()  # anywhere outside comments
+    lock = lock_timeout_first(text)
     made = []
     for x in stmts:
         m = CREATES.match(x)
@@ -1954,8 +1981,8 @@ assert [f for f in APPLY_FILES if f[:14] in VERSIONS] == [f for f in MIGS if f[:
 OUTS['apply-order.txt'] = (f"""# apply-order.txt (generated by {REL}/gen.py; do not hand-edit)
 # Migration files from {APPLY_ORDER_FROM} in version order, one per line:
 #   version | file | file md5 | transport_lock_timeout | postcheck | creates
-# transport_lock_timeout: true when the file's text (comments aside) holds no lock_timeout; the sender puts
-#   SET LOCAL lock_timeout = '3s'; in front of it. postcheck: the read-only post-check to run right after it (lane files), '-' for other files.
+# transport_lock_timeout: false only when the file's first statement (comments aside) is a top-level SET LOCAL
+#   lock_timeout; otherwise true, and the sender puts SET LOCAL lock_timeout = '3s'; in front of it. postcheck: the read-only post-check to run right after it (lane files), '-' for other files.
 # creates: the objects its top-level statements create (objects created inside DO blocks are not listed).
 # A file is pending only when neither its version nor its name is in the target ledger.
 """ + '\n'.join(apply_order_line(f) for f in APPLY_FILES) + '\n')

@@ -106,6 +106,7 @@
       "anon-callable list": "MUST HOLD",
       "authenticated-callable list": "MUST HOLD",
       "check definition text": "REPORT ONLY",
+      "check definition text, must hold": "MUST HOLD",
       "column": "MUST HOLD",
       "constraint": "MUST HOLD",
       "cron job": "MUST HOLD",
@@ -21273,8 +21274,8 @@
         "indexes": 8,
         "cron_jobs": 0,
         "ledger_rows": 1,
-        "must_hold": 356,
-        "report_only": 41
+        "must_hold": 360,
+        "report_only": 37
       },
       "pins": {
         "function _cloud_message_scope_gate() exists": {
@@ -22938,8 +22939,8 @@
           "want": "c (scope_reason) [all,none,people]"
         },
         "constraint cloud_messages.cloud_messages_scope_reason_check definition": {
-          "label": "REPORT ONLY",
-          "kind": "check definition text",
+          "label": "MUST HOLD",
+          "kind": "check definition text, must hold",
           "want": "CHECK ((scope_reason = ANY (ARRAY['none'::text, 'people'::text, 'all'::text])))"
         },
         "constraint cloud_messages.cloud_messages_origin_check": {
@@ -22968,8 +22969,8 @@
           "want": "c (body_text,participants,removed_at,subject) []"
         },
         "constraint cloud_messages.cloud_messages_removed_scrubbed_ck definition": {
-          "label": "REPORT ONLY",
-          "kind": "check definition text",
+          "label": "MUST HOLD",
+          "kind": "check definition text, must hold",
           "want": "CHECK (((removed_at IS NULL) OR ((subject IS NULL) AND (body_text IS NULL) AND (participants IS NULL))))"
         },
         "constraint cloud_messages.cloud_messages_local_uq": {
@@ -23003,8 +23004,8 @@
           "want": "c (link_state) [linked,needs_review,suggested]"
         },
         "constraint cloud_message_links.cloud_message_links_link_state_check definition": {
-          "label": "REPORT ONLY",
-          "kind": "check definition text",
+          "label": "MUST HOLD",
+          "kind": "check definition text, must hold",
           "want": "CHECK ((link_state = ANY (ARRAY['linked'::text, 'needs_review'::text, 'suggested'::text])))"
         },
         "constraint cloud_message_links.cloud_message_links_content_hash_check": {
@@ -23113,8 +23114,8 @@
           "want": "c (message_scope) [all,deal,people]"
         },
         "constraint cloud_autosave_settings.cloud_autosave_settings_message_scope_ck definition": {
-          "label": "REPORT ONLY",
-          "kind": "check definition text",
+          "label": "MUST HOLD",
+          "kind": "check definition text, must hold",
           "want": "CHECK ((message_scope = ANY (ARRAY['deal'::text, 'people'::text, 'all'::text])))"
         },
         "constraint cloud_messages.cloud_messages_owner_fk": {
@@ -33714,8 +33715,8 @@
         "indexes": 23,
         "cron_jobs": 4,
         "ledger_rows": 21,
-        "must_hold": 2112,
-        "report_only": 190
+        "must_hold": 2116,
+        "report_only": 186
       },
       "pins": {
         "function _mcp_r_list_all_deals(text,date,date,uuid) exists": {
@@ -44639,8 +44640,8 @@
           "want": "c (scope_reason) [all,none,people]"
         },
         "constraint cloud_messages.cloud_messages_scope_reason_check definition": {
-          "label": "REPORT ONLY",
-          "kind": "check definition text",
+          "label": "MUST HOLD",
+          "kind": "check definition text, must hold",
           "want": "CHECK ((scope_reason = ANY (ARRAY['none'::text, 'people'::text, 'all'::text])))"
         },
         "constraint cloud_messages.cloud_messages_origin_check": {
@@ -44669,8 +44670,8 @@
           "want": "c (body_text,participants,removed_at,subject) []"
         },
         "constraint cloud_messages.cloud_messages_removed_scrubbed_ck definition": {
-          "label": "REPORT ONLY",
-          "kind": "check definition text",
+          "label": "MUST HOLD",
+          "kind": "check definition text, must hold",
           "want": "CHECK (((removed_at IS NULL) OR ((subject IS NULL) AND (body_text IS NULL) AND (participants IS NULL))))"
         },
         "constraint cloud_messages.cloud_messages_local_uq": {
@@ -44704,8 +44705,8 @@
           "want": "c (link_state) [linked,needs_review,suggested]"
         },
         "constraint cloud_message_links.cloud_message_links_link_state_check definition": {
-          "label": "REPORT ONLY",
-          "kind": "check definition text",
+          "label": "MUST HOLD",
+          "kind": "check definition text, must hold",
           "want": "CHECK ((link_state = ANY (ARRAY['linked'::text, 'needs_review'::text, 'suggested'::text])))"
         },
         "constraint cloud_message_links.cloud_message_links_content_hash_check": {
@@ -44814,8 +44815,8 @@
           "want": "c (message_scope) [all,deal,people]"
         },
         "constraint cloud_autosave_settings.cloud_autosave_settings_message_scope_ck definition": {
-          "label": "REPORT ONLY",
-          "kind": "check definition text",
+          "label": "MUST HOLD",
+          "kind": "check definition text, must hold",
           "want": "CHECK ((message_scope = ANY (ARRAY['deal'::text, 'people'::text, 'all'::text])))"
         },
         "constraint cloud_messages.cloud_messages_owner_fk": {
