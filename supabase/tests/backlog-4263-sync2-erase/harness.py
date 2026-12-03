@@ -171,6 +171,22 @@ def ddl_mutant(mode, sql, verify, probe, want='red'):
     return block('M_' + mode, body)
 
 
+# Not applicable after 20261203100000 (declared): every stage file's guard gains ONE refusal once the ledger holds
+# that version (the message layout replaced what these stages test). M1_HUNK is the only difference from the files as
+# they ran; selftest proves new bytes minus the hunk = OLD_MD5.
+M1_VERSION = '20261203100000'
+M1_MARKER = 'H4263E_LATER'
+M1_HUNK = (f"  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '{M1_VERSION}') THEN\n"
+           f"    RAISE EXCEPTION '{M1_MARKER} %', jsonb_build_object('later_version', '{M1_VERSION}');\n  END IF;\n")
+# md5 of each stage's composed call (run id '0' * 24) before the guard refusal was added
+M1_OLD_MD5 = {
+    "fixtures": "b539927a00ba50ca76c35d280570ca57",
+    "structure": "d66d39a9c45b679af0b5447ffdb55362",
+    "controls": "ab6d09d1242d3f0590689c9bb7db3c61",
+    "mutants": "a65d6ef5bc9d06563d2efbea9dc979eb",
+    "full": "26413ee70b35d84973757afa0f72560a",
+    "history_mutant": "97947da42c061868be09e34996f176f2",
+}
 GUARD_MD5 = '53a385187695375e2e8695625a20a77a'   # the test database's marker user (md5 of its id)
 GUARD = """DO $guard4263e$
 DECLARE n bigint := 0;
@@ -184,7 +200,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE md5(u.id::text) = '__GUARD__') THEN
     RAISE EXCEPTION 'erase harness refuses to run: TEST DATABASE ONLY (test database marker absent)';
   END IF;
-END
+""" + M1_HUNK + """END
 $guard4263e$;"""
 # the run history: deleted inside this call (undone by its final RAISE) so the embedded E1 rollback does not refuse;
 # the counts are reported, never asserted
@@ -392,6 +408,50 @@ def run(sel, show=False, guard=GUARD_MD5, transport=None):
     return report(r.stdout, r.stderr, stage=sel.get('stage'))
 
 
+def m1_declared(raw):
+    """None unless the output is the guard's declared refusal (M1_MARKER, P0001); then (lines, ok): ok only when it names
+    exactly M1_VERSION. Read as 'not applicable after 20261203100000 (declared)'."""
+    text = raw
+    for line in raw.replace('\r\n', '\n').split('\n'):
+        try:
+            j = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(j, dict) and isinstance(j.get('message'), str):
+            text = j['message']
+            break
+    m = re.search(r'P0001: ' + M1_MARKER + r' ', text)
+    if not m:
+        return None
+    try:
+        got, _ = json.JSONDecoder().raw_decode(text[m.end():])
+    except ValueError:
+        return [f'NOT OK: {M1_MARKER} is not complete JSON'], False
+    if got != {'later_version': M1_VERSION}:
+        return [f'NOT OK: {M1_MARKER} without the later version {M1_VERSION}: {json.dumps(got)[:120]}'], False
+    return [f'not applicable after {M1_VERSION} (declared)'], True
+
+
+def m1_selftest(texts):
+    """the one-hunk proof (every changed stage file = its text as it ran plus M1_HUNK once) and the declared-refusal
+    reading; returns the number of failed cases"""
+    bad = 0
+    for f, want in sorted(M1_OLD_MD5.items()):
+        t = texts[f]
+        ok = t.count(M1_HUNK) == 1 and md5(t.replace(M1_HUNK, '', 1)) == want
+        bad += not ok
+        print(('ok   ' if ok else 'FAIL ') + f'one hunk: {f}: new {md5(t)} minus the guard refusal = {want} as it ran')
+    wrapj = lambda m: json.dumps({'message': 'Failed to run sql query: ERROR:  P0001: ' + m + '\nCONTEXT:  PL/pgSQL function inline_code_block line 12 at RAISE\n'}) + '\nkt-sql: HTTP 400\n'
+    for label, raw, want in (('the declared refusal after 20261203100000', wrapj(M1_MARKER + ' ' + json.dumps({'later_version': M1_VERSION})), True),
+                             ('the declared refusal naming another version', wrapj(M1_MARKER + ' ' + json.dumps({'later_version': '20261123170000'})), False),
+                             ('the declared refusal without its JSON', wrapj(M1_MARKER + ' {'), False)):
+        r = m1_declared(raw)
+        ok = r is not None and r[1] is want and (not want or r[0] == [f'not applicable after {M1_VERSION} (declared)'])
+        bad += not ok
+        print(('ok   ' if ok else 'FAIL ') + f'm1 refusal: {label}: {r}')
+    return bad
+
+
 def report(stdout, stderr='', out=print, stage=None):
     """Reads kt-sql's output (first line: the API's JSON answer, whose "message" holds the final RAISE text), prints
     one line per result and returns the exit code: 0 all good; 1 a control not PASS, or a mutant MISSED, CRASH,
@@ -402,6 +462,11 @@ def report(stdout, stderr='', out=print, stage=None):
     if not WANT:
         out('NOT OK: the expectation table is empty: build the mutants first (harness.py report does), or every mutant reads as want=red')
         return 4
+    declared = m1_declared(stdout)
+    if declared:
+        for line in declared[0]:
+            out(line)
+        return 0 if declared[1] else 1
     msg = stdout
     try:
         msg = json.loads(stdout.strip().split('\n')[0]).get('message', stdout)
@@ -556,6 +621,7 @@ def selftest(green_ok=False):
         good = rc == want_rc and n == want_calls
         bad += not good
         print('%-4s run: %s: exit %d, %d transport calls (want %d, %d)' % ('ok' if good else 'BAD', label, rc, n, want_rc, want_calls))
+    bad += m1_selftest({st: compose({'stage': st}, run='0' * 24) for st in STAGES})
     print('selftest: %s' % ('all cases as expected' if not bad else '%d wrong' % bad))
     return 1 if bad else 0
 

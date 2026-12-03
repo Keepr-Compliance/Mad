@@ -44,6 +44,26 @@ OLD_FILE_MD5 = '0ca12e1e52d34001fe6ef644f17828d0'
 OLD_LIST_MD5, OLD_GET_MD5 = 'edc8c35f58ec8c3e01d786083a107f61', 'c0b20b62a1b35b0661eebe9c19d717ba'
 rd = lambda p: open(os.path.join(REPO, p), encoding='utf-8').read()
 md5 = lambda s: hashlib.md5(s.encode('utf-8')).hexdigest()
+
+# Not applicable after 20261203100000 (declared): every stage file's guard gains ONE refusal once the ledger holds
+# that version (the message layout replaced what these stages test). M1_HUNK is the only difference from the files as
+# they ran; selftest proves new bytes minus the hunk = OLD_MD5.
+M1_VERSION = '20261203100000'
+M1_MARKER = 'H4263W_LATER'
+M1_HUNK = (f"  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '{M1_VERSION}') THEN\n"
+           f"    RAISE EXCEPTION '{M1_MARKER} %', jsonb_build_object('later_version', '{M1_VERSION}');\n  END IF;\n")
+# md5 of each stage file at d36c2966c (its run record for the files that ran), before the guard refusal was added
+M1_OLD_MD5 = {
+    "harness-w-bound-probe.sql": "2ce44d673bfb3bfbb07b2ef1ed8473a7",
+    "harness-w-cap.sql": "eabf8224a0c5e03597eb0a24aadeacce",
+    "harness-w-controls.sql": "73e4a7db27786b091a08549ab35e9730",
+    "harness-w-fixtures.sql": "16b5e6ab25bc86de9bb3f3aee0706146",
+    "harness-w-mutants-1.sql": "5eb4392408c10bd6ae079112e07754a2",
+    "harness-w-mutants-2.sql": "b9c0c70cad70fdf714928aeade6666b0",
+    "harness-w-mutants-3.sql": "839ed455a053e10e33263acd6a36632d",
+    "harness-w-mutants-4.sql": "55ff577ed86313255fa0d644d002550f",
+    "harness-w-structure.sql": "26789a58e9291915cd958abf75a8bc9f",
+}
 LIST_SIG = 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)'
 GET_SIG = 'public._mcp_r_get_message(uuid,integer)'
 UNJOIN_SIG, SQUEEZE_SIG = 'public._mcp_unjoin(text)', 'public._mcp_squeeze(text)'
@@ -737,7 +757,7 @@ BEGIN
   IF n > 100 OR coalesce((SELECT s.n_live_tup FROM pg_catalog.pg_stat_user_tables s WHERE s.relid = pg_catalog.to_regclass('public.pm_backlog_items')), 0) > 100 THEN
     RAISE EXCEPTION 'harness-w refuses to run: TEST DATABASE ONLY (production tracker rows present)';
   END IF;
-{marker}END
+{marker}{M1_HUNK}END
 $guard4263w$;
 SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '240s';
@@ -1210,8 +1230,55 @@ SPLIT_MSG = (f'NOT OK: the mutants stage is split into {len(PART_MODES)} calls: 
              f'{PART_MODES[0]} ... {PART_MODES[-1]}, then all of them together with `gen.py verdict <out>...`')
 
 
+def m1_declared(raw):
+    """None unless the output is the guard's declared refusal (M1_MARKER, P0001); then (lines, ok): ok only when it names
+    exactly M1_VERSION. Read as 'not applicable after 20261203100000 (declared)'."""
+    text = raw
+    for line in raw.replace('\r\n', '\n').split('\n'):
+        try:
+            j = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(j, dict) and isinstance(j.get('message'), str):
+            text = j['message']
+            break
+    m = re.search(r'P0001: ' + M1_MARKER + r' ', text)
+    if not m:
+        return None
+    try:
+        got, _ = json.JSONDecoder().raw_decode(text[m.end():])
+    except ValueError:
+        return [f'NOT OK: {M1_MARKER} is not complete JSON'], False
+    if got != {'later_version': M1_VERSION}:
+        return [f'NOT OK: {M1_MARKER} without the later version {M1_VERSION}: {json.dumps(got)[:120]}'], False
+    return [f'not applicable after {M1_VERSION} (declared)'], True
+
+
+def m1_selftest(texts):
+    """the one-hunk proof (every changed stage file = its text as it ran plus M1_HUNK once) and the declared-refusal
+    reading; returns the number of failed cases"""
+    bad = 0
+    for f, want in sorted(M1_OLD_MD5.items()):
+        t = texts[f]
+        ok = t.count(M1_HUNK) == 1 and md5(t.replace(M1_HUNK, '', 1)) == want
+        bad += not ok
+        print(('ok   ' if ok else 'FAIL ') + f'one hunk: {f}: new {md5(t)} minus the guard refusal = {want} as it ran')
+    wrapj = lambda m: json.dumps({'message': 'Failed to run sql query: ERROR:  P0001: ' + m + '\nCONTEXT:  PL/pgSQL function inline_code_block line 12 at RAISE\n'}) + '\nkt-sql: HTTP 400\n'
+    for label, raw, want in (('the declared refusal after 20261203100000', wrapj(M1_MARKER + ' ' + json.dumps({'later_version': M1_VERSION})), True),
+                             ('the declared refusal naming another version', wrapj(M1_MARKER + ' ' + json.dumps({'later_version': '20261123170000'})), False),
+                             ('the declared refusal without its JSON', wrapj(M1_MARKER + ' {'), False)):
+        r = m1_declared(raw)
+        ok = r is not None and r[1] is want and (not want or r[0] == [f'not applicable after {M1_VERSION} (declared)'])
+        bad += not ok
+        print(('ok   ' if ok else 'FAIL ') + f'm1 refusal: {label}: {r}')
+    return bad
+
+
 def report(raw, mode):
     """(lines, ok) for one call of the given mode"""
+    declared = m1_declared(raw)
+    if declared:
+        return declared
     if mode == 'mutants':
         return [SPLIT_MSG], False
     if mode not in MODES:
@@ -1624,6 +1691,7 @@ def selftest(green_ok=False):
         fails += 0 if pr else 1
         print(('ok   red: ' if pr else 'FAIL stayed green: ') + 'partition: ' + name + (f' -> {pr[0]}' if pr else ''))
     fails += report_selftest(green_ok)
+    fails += m1_selftest(HARNESSES)
     print('selftest: OK' if fails == 0 else f'selftest: {fails} FAILED')
     return 1 if fails else 0
 
