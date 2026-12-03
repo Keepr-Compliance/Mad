@@ -32,7 +32,7 @@ Migration `supabase/migrations/20261123180000_backlog_4263_mcp_message_whitespac
 | `harness-w-structure.sql` | Apply and the production post-check, one control (`c04`), one mutant (`X02`), the negative control, the rollback file. |
 | `harness-w-controls.sql` | Apply and post-check, 17 controls, the rollback file and the 140000 answer (`c_old_frames`), re-apply and two controls, a second send of the apply file, 5 rollback mutants, the rollback file again. |
 | `harness-w-mutants.sql` | Apply, 31 mutants and the negative control (each proven installed by body md5 or a catalogue probe, every control run under each, the catalogue fingerprint compared after each), the rollback file. |
-| `harness-w-cap.sql` | c18 (below), and the mutant that puts part 1's whole-body list flag back. |
+| `harness-w-cap.sql` | DRY-RUN DATABASE ONLY (its guard refuses the hosted test database): c18 (below), and the mutant that puts part 1's whole-body list flag back. |
 | `model.py` | The rule as character loops (not the regular expressions): the expected body, flag, snippet and part count of every fixture message. |
 | `lib/` | Fixtures, controls and the cap fixture the generator composes (with `../backlog-4263-sync2-t/lib/helpers.sql`). |
 | `dryrun-foreign-rows.sql` | DRY-RUN DATABASE ONLY: invented rows of two other users, put in front of a dry-run call. Not generated; not part of any harness file. |
@@ -42,7 +42,7 @@ Migration `supabase/migrations/20261123180000_backlog_4263_mcp_message_whitespac
 1. 20261123150000, 20261123160000 and 20261123170000 are applied (the state check requires the 170000 ledger row and
    the readers at the 20261123140000 bodies, and refuses when this migration's ledger row or a helper exists).
 2. The portal that accepts get_message frames v 1 and v 2 (list v 1 only) is deployed first.
-3. Harness stages, each one call that ends in its RAISE: fixtures, structure, controls, mutants. Read each with
+3. Harness stages, each one call that ends in its RAISE: fixtures, structure, controls, mutants (never `harness-w-cap.sql`). Read each with
    `gen.py report`. After each call, `select extensions.pg_stat_statements_reset()`.
 4. Apply: send `apply-20261123180000.sql` as one call, then the post-check.
 5. Rollback rehearsal: `rollback-20261123180000.sql`, then the apply file again.
@@ -53,13 +53,21 @@ whole call rolls back. `harness-w-controls.sql` shows that inside one call (the 
 call in which the first ran); it does not show that a transport sends one call as one transaction. Without its INSERT
 (an apply tool that writes the ledger itself) a second send completes and changes nothing.
 
-## The cap stage (c18) is a dry-run stage
+## The cap stage (c18) runs on the dry-run database ONLY
 
 `harness-w-cap.sql` writes 101 email bodies of 1,000,000 characters (the upload cap:
 `char_length(body_text) <= 1000000`, `20261112190000:221`; the writer cuts to it, `20261123130000:121`) and times a list
-page of 50 on the 20261123140000 readers and after the apply. The rows are rolled back, but the WAL is written
-(`cap_wal_bytes` in its result). It is meant for the dry-run database; sending it to the hosted test database is a
-separate decision (see the item).
+page of 50 on the 20261123140000 readers and after the apply. It is never sent to the hosted test database: its guard
+refuses that database by its marker (`/*REFUSE:hosted*/`) and requires the dry-run database's marker, and `gen.py`
+fails (and its selftest proves it can) when the refusal is missing, when a hosted-bound stage carries the cap fixture or
+c18, or when any hosted-bound stage writes a body above 200,000 characters (the largest there is 160,100, `w_big`).
+The rows are rolled back, but the WAL is written (`cap_wal_bytes` in its result).
+
+**Limit:** c18 (the list cost at the upload cap, and the mutant that puts back part 1's whole-body list flag) ran on
+the dry-run database only. The hosted-bound stages carry the other 17 controls.
+
+The hosted-bound stages are `harness-w-fixtures.sql`, `harness-w-structure.sql`, `harness-w-controls.sql` and
+`harness-w-mutants.sql`; `harness-w-cap.sql` is dry-run only.
 
 ## Rows that are not the fixture's
 

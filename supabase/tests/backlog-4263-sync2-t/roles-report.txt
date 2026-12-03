@@ -250,21 +250,21 @@ ok supabase/tests/backlog-4263-sync2-w/apply-20261123180000.sql:180 _mcp_r_list_
 ok supabase/tests/backlog-4263-sync2-w/apply-20261123180000.sql:184 _mcp_r_get_message owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4263-sync2-w/apply-20261123180000.sql:309 _mcp_r_get_message owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4263-sync2-w/apply-20261123180000.sql:310 _mcp_r_get_message owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:464 _mcp_r_get_message owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:470 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:470 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:729 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:730 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:464 _mcp_r_get_message owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:859 _mcp_r_get_message owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:860 _mcp_r_get_message owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:470 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:470 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:729 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:730 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:464 _mcp_r_get_message owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:859 _mcp_r_get_message owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:860 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:467 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:473 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:473 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:732 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:733 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:467 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:862 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:863 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:473 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:473 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:732 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:733 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:467 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:862 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql:863 _mcp_r_get_message owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4263-sync2-w/harness-w-controls.sql:464 _mcp_r_get_message owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4263-sync2-w/harness-w-controls.sql:470 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4263-sync2-w/harness-w-controls.sql:470 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
@@ -596,7 +596,7 @@ input 56a1e67d0984fb1715ce6647c1c72ce4 supabase/tests/backlog-4263-sync2-t/roles
 input d6f228d5e7e68a4ac055fbab36fd26c6 supabase/tests/backlog-4263-sync2-t/rollback-20261123140000.sql
 input 88c1e9e1d89bf25ac255b989128c2ecf supabase/tests/backlog-4263-sync2-w/apply-20261123180000.sql
 input eae4f546fd4b87a8d2a763c76cf83e10 supabase/tests/backlog-4263-sync2-w/dryrun-foreign-rows.sql
-input 4abe23e7a342a200c3d85a046a020dbf supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql
+input eabf8224a0c5e03597eb0a24aadeacce supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql
 input 73e4a7db27786b091a08549ab35e9730 supabase/tests/backlog-4263-sync2-w/harness-w-controls.sql
 input 16b5e6ab25bc86de9bb3f3aee0706146 supabase/tests/backlog-4263-sync2-w/harness-w-fixtures.sql
 input bc33180817479bd9cfb3bfffb4d301f1 supabase/tests/backlog-4263-sync2-w/harness-w-mutants.sql

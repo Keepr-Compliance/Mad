@@ -981,3 +981,88 @@ describe('frame v2: body_spaces_shortened (get_message only)', () => {
     expect(text.split('${MESSAGE_FLAG_TEXT.body_spaces_shortened}').length - 1).toBe(1);
   });
 });
+
+/**
+ * The answers of migration 20261123180000, CAPTURED (fixtures/message-tools-4263-180000.json): the same capture block
+ * as fixtures/message-tools-4263.json, on the same fixture data, after the 20261123180000 apply file, in one
+ * rolled-back call. Ids are numbered per capture, so the two files are compared without them. get answers are v2 and
+ * carry the flag; list answers stay v1 with the same keys. The constructed v2 cases above are kept.
+ */
+describe('the captured answers after 20261123180000', () => {
+  const RAW2 = JSON.parse(readFileSync(path.join(__dirname, 'fixtures/message-tools-4263-180000.json'), 'utf8')) as {
+    _source: Record<string, unknown>;
+    answers: Record<string, unknown>;
+  };
+  const FX2 = JSON.parse(JSON.stringify(RAW2.answers).replace(/<id:(\d+)>/g, (_m, n) => fid(Number(n)))) as Record<string, any>;
+  const FLAG = 'body_spaces_shortened';
+  /**
+   * an answer without its ids, its about text, v and the flag. Files are listed in id order and ids are new in each
+   * capture: files are compared sorted by name, and where some are left out (files_more > 0), which ones are shown
+   * follows the ids, so only their count is compared there.
+   */
+  const core = (a: any): string =>
+    JSON.stringify(a, function (this: any, k: string, v: any) {
+      if (k === 'about' || k === 'v' || k === FLAG) return undefined;
+      if (typeof v === 'string') return v.replace(/00000000-0000-4263-8010-\d{12}/g, '<id>');
+      if (k === 'files' && Array.isArray(v)) {
+        if (this && this.files_more > 0) return v.length;
+        return [...v].sort((x: any, y: any) => String(x.filename).localeCompare(String(y.filename)));
+      }
+      return v;
+    });
+
+  it('are the captured ones, with the function bodies of migration 20261123180000', () => {
+    expect(RAW2._source.source).toBe('captured');
+    expect(RAW2._source.migration).toBe('20261123180000');
+    expect(RAW2._source.migration_md5).toBe('41a09cb4d56b424e83337c3c6997639c');
+    expect(RAW2._source.prosrc_md5).toEqual({
+      'public._mcp_conn_reads_messages(uuid)': '1906af9a3b208f2bb779e092bcc93fa4',
+      'public._mcp_msg_people(jsonb,boolean)': '9291e4ceae08ce1ffde941923e4671ee',
+      'public._mcp_r_get_message(uuid,integer)': '9ca086720cde47ec1c00397aabf4b78a',
+      'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)': '6425dc966b1c478e3f0fb6e2631cf9d9',
+      'public.mcp_get_message(text,bytea,text,text,integer)': '8452eddc439a1d26a9eed94f820a3124',
+      'public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)': 'f3c855e6faa5ced6f26f039216a9ebd2',
+      'public.mcp_message_access(text,bytea,text)': '1fb7181cbb05c85dd38819d814949b4d',
+    });
+    expect(RAW2._source.big1_parts).toBe(RAW._source.big1_parts);
+    expect(Object.keys(RAW2.answers).sort()).toEqual(Object.keys(RAW.answers).sort());
+  });
+
+  it('get answers are v2 with the flag (false, null for no body); list answers are v1 with the 20261123140000 keys', () => {
+    const oks = Object.entries(FX2).filter(([, v]) => v.ok === true && v.result);
+    expect(oks.length).toBe(12);
+    for (const [k, v] of oks) {
+      if (k.startsWith('list_')) {
+        expect([k, v.result.v, checkDataToolEnvelope(v, LIST_DEAL_MESSAGES_SHAPES).kind, JSON.stringify(v).includes(FLAG)]).toEqual([k, 1, 'ok', false]);
+        for (const [i, m] of v.result.messages.entries()) expect([k, i, Object.keys(m).sort()]).toEqual([k, i, Object.keys(FX[k].result.messages[i]).sort()]);
+      } else {
+        expect([k, v.result.v, checkDataToolEnvelope(v, GET_MESSAGE_SHAPES).kind]).toEqual([k, 2, 'ok']);
+        expect([k, checkDataToolEnvelope(v, GET_MESSAGE_SHAPE).kind]).toEqual([k, 'transport']);
+        expect([k, v.result.message[FLAG]]).toEqual([k, k === 'get_text_no_body' ? null : false]);
+      }
+      expect([k, v.result.about.includes(MESSAGE_ABOUT_SENTENCE)]).toEqual([k, true]);
+    }
+  });
+
+  it('every answer equals the 20261123140000 capture except about, v and the flag (ids and file order aside)', () => {
+    for (const k of Object.keys(FX)) expect([k, core(FX2[k])]).toEqual([k, core(FX[k])]);
+    // the about texts changed: get names the flag, list describes the snippet
+    expect(FX2.get_email_cc.result.about).toContain('see body_spaces_shortened; a long body comes in parts');
+    expect(FX2.list_dcap_p1.result.about).toContain('snippet: the start of the body with invisible characters removed and whitespace collapsed to single spaces. Use get_message for the full text.');
+    expect(FX.get_email_cc.result.about).not.toContain(FLAG);
+  });
+
+  it.each(ERAS)('%s: the captured v2 get answers and v1 list answers are passed on byte for byte', async (mode) => {
+    for (const key of ['get_email_cc', 'get_text_no_body', 'get_cut_at_source', 'get_big_p1']) {
+      getAnswer = { data: clone(FX2[key]) };
+      const g = await callTool('get_message', { message_id: FX2[key].result.message.message_id }, mode);
+      expect([key, g.isError]).toEqual([key, undefined]);
+      expect(textOf(g)).toBe(JSON.stringify(FX2[key].result));
+      expect(g.structuredContent!.message[FLAG]).toBe(FX2[key].result.message[FLAG]);
+    }
+    listAnswer = { data: clone(FX2.list_dcap_p1) };
+    const l = await callTool('list_deal_messages', { deal_id: FX2.list_dcap_p1.result.deal_id }, mode);
+    expect(l.isError).toBeFalsy();
+    expect(textOf(l)).toBe(JSON.stringify(FX2.list_dcap_p1.result));
+  });
+});

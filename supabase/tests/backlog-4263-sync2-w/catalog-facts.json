@@ -254,6 +254,6 @@
     "supabase/tests/backlog-4263-sync2-w/harness-w-structure.sql": "26789a58e9291915cd958abf75a8bc9f",
     "supabase/tests/backlog-4263-sync2-w/harness-w-controls.sql": "73e4a7db27786b091a08549ab35e9730",
     "supabase/tests/backlog-4263-sync2-w/harness-w-mutants.sql": "bc33180817479bd9cfb3bfffb4d301f1",
-    "supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql": "4abe23e7a342a200c3d85a046a020dbf"
+    "supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql": "eabf8224a0c5e03597eb0a24aadeacce"
   }
 }
