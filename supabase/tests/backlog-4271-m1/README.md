@@ -85,6 +85,10 @@ Answer (coordinator ruling F): a hosted-bound stage **expects** its answer when 
 3000 ms (about 6 s on the hosted database at a ratio of 2); above that, "answer probably lost; result
 read from the server log by the coordinator" (the final RAISE carries the whole result); **n/a** for a DRY-RUN ONLY stage;
 **unknown (unmeasured)** until the stage has been measured on the dry-run database.
+A result read from the server log is given to `gen.py report` as a server-log extract: first line `SERVER-LOG EXTRACT`,
+then `source: <project> <log timestamp> <log event id>`, then `call: <calls.log line of the send>`, then the final RAISE
+as logged. The reporter requires both header lines and that the call line names the requested stage file. The
+coordinator records each extract's md5 in the tracker with the run.
 
 | Stage | Files | Class | Estimate (ms, budget 15000) | Measured dry-run (ms) | Answer | May lock until its RAISE | Units |
 |---|---|---|---|---|---|---|---|
