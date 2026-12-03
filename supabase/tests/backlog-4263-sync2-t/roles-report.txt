@@ -639,7 +639,7 @@ input 56a1e67d0984fb1715ce6647c1c72ce4 supabase/tests/backlog-4263-sync2-t/roles
 input d6f228d5e7e68a4ac055fbab36fd26c6 supabase/tests/backlog-4263-sync2-t/rollback-20261123140000.sql
 input 88c1e9e1d89bf25ac255b989128c2ecf supabase/tests/backlog-4263-sync2-w/apply-20261123180000.sql
 input eae4f546fd4b87a8d2a763c76cf83e10 supabase/tests/backlog-4263-sync2-w/dryrun-foreign-rows.sql
-input 8fb62f39b715b2bab62772dfd66a2d47 supabase/tests/backlog-4263-sync2-w/harness-w-bound-probe.sql
+input 2ce44d673bfb3bfbb07b2ef1ed8473a7 supabase/tests/backlog-4263-sync2-w/harness-w-bound-probe.sql
 input eabf8224a0c5e03597eb0a24aadeacce supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql
 input 73e4a7db27786b091a08549ab35e9730 supabase/tests/backlog-4263-sync2-w/harness-w-controls.sql
 input 16b5e6ab25bc86de9bb3f3aee0706146 supabase/tests/backlog-4263-sync2-w/harness-w-fixtures.sql
