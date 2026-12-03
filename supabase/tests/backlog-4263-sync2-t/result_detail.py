@@ -54,6 +54,7 @@ ENABLED = {
     'backlog-4263-sync2-n': False,
     'backlog-4263-sync2-erase': False,
     'backlog-4266': False,
+    'backlog-4263-sync2-w': False,
 }
 # texts a folder composes from another folder, removed (exact text) before its own files are read
 COMPOSED = {'backlog-4265': ['backlog-4263-sync2-t/lib/helpers.sql', 'backlog-4263-sync2-t/lib/fixtures.sql']}
@@ -324,13 +325,13 @@ def folder_shared(here):
 # an error handler records 'ERROR ' || SQLSTATE || left(SQLERRM, n), and a constraint violation carries the row values
 # in its DETAIL, which no folder reads (R3 keeps it that way).
 SHARED = ('backlog-4265', 'backlog-4263-sync2-s1', 'backlog-4263-sync2-s2', 'backlog-4263-sync2-t', 'backlog-4263-sync2-n',
-          'backlog-4263-sync2-erase', 'backlog-4266')
+          'backlog-4263-sync2-erase', 'backlog-4266', 'backlog-4263-sync2-w')
 # Product functions whose answer covers more than the caller's own rows, per folder (read from what each folder's
 # texts call), and the folder's own pg_temp wrappers that return such an answer.
 #   erase: the claim lists every fenced blob, rowless object and scrub owner; scrub, finish and note answer for a run;
 #          the secret is the webhook secret; invoke posts.  s1: the move-notice claim lists every due notice.
 #   4266: the connect-notice claim lists every due notice.  4265: it calls the erase claim and scrub.
-#   t and n: none. t's database-wide job _mcp_prune_message_reads answers an integer count, and every other call of t, n
+#   t, n and w: none. w's readers answer for the fixture caller only. t's database-wide job _mcp_prune_message_reads answers an integer count, and every other call of t, n
 #   and s2 answers for the fixture caller only. The erase invoke answers a pg_net request number.
 DBWIDE = {
     'backlog-4263-sync2-erase': ['cloud_blob_erase_claim', 'cloud_blob_erase_scrub', 'cloud_blob_erase_finish',
@@ -342,6 +343,7 @@ DBWIDE = {
     'backlog-4263-sync2-t': [],
     'backlog-4263-sync2-s2': [],
     'backlog-4263-sync2-n': [],
+    'backlog-4263-sync2-w': [],
 }
 # fields of those answers that hold a count, a boolean or a fixed state word, never a row value (read from the
 # functions' RETURN statements: erase claim counts/dry_run, scrub, finish, note)
