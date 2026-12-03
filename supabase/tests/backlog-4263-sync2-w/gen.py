@@ -130,13 +130,14 @@ SQUEEZE_MD5 = md5(re.findall(r'_mcp_squeeze\(p text\)\n.*?AS \$fn\$(.*?)\$fn\$;'
 SNIP_OLD = "          'snippet', public._mcp_clean(regexp_replace(left(m.body_text, 2000), '\\s+', ' ', 'g'), 300),\n"
 SNIP_NEW = ("          'snippet', public._mcp_clean(btrim(regexp_replace(public._mcp_squeeze(public._mcp_strip(left(m.body_text, 2000))),\n"
             f"                       {P_COLLAPSE}, ' ', 'g'), ' '), 300),   /*SNIPPET:strip_first*/\n"
-            "          'body_spaces_shortened', fg.shortened,   /*FLAG:list*/\n")
-PP_OLD = "        CROSS JOIN LATERAL (SELECT public._mcp_msg_people(m.participants, false) AS j) pp\n"
-PP_NEW = PP_OLD + (
-    "        CROSS JOIN LATERAL (SELECT CASE WHEN m.body_text IS NULL THEN NULL   /*FLAG:null_body:list*/\n"
-    "                                        WHEN m.channel_kind = 'email' THEN public._mcp_unjoin(st.s) IS DISTINCT FROM public._mcp_squeeze(st.s)\n"
-    "                                        ELSE false END AS shortened\n"
-    "                              FROM (SELECT public._mcp_strip(m.body_text) AS s) st) fg   /*FLAG:whole_body*/\n")
+            )
+# the flag of one listed row, on the whole stored body. Computed in the row object of CTE r, so only for the rows of m
+# (ORDER BY ... LIMIT p_limit + 1); the subquery is reached only for an email with a body (CASE), and OFFSET 0 keeps
+# the planner from pulling it up, so _mcp_strip runs once per such row.
+FLAG_KEY = ("          'body_spaces_shortened', CASE WHEN m.body_text IS NULL THEN NULL   /*FLAG:null_body:list*/\n"
+            "                                        WHEN m.channel_kind = 'email' THEN (SELECT public._mcp_unjoin(x.s) IS DISTINCT FROM public._mcp_squeeze(x.s)\n"
+            "                                                                              FROM (SELECT public._mcp_strip(m.body_text) AS s OFFSET 0) x)   /*FLAG:whole_body*/\n"
+            "                                        ELSE false END,   /*FLAG:list*/\n")
 LIST_ABOUT_OLD = 'Use get_message for the full text.'
 LIST_ABOUT_NEW = ('snippet: the start of the body with invisible characters removed and whitespace collapsed to single spaces. '
                   'body_spaces_shortened: see get_message. Use get_message for the full text.')
@@ -153,7 +154,7 @@ SQUEEZE_LINES = ("  v_short := CASE WHEN v_text IS NULL THEN NULL ELSE false END
 LIST_EDITS = [
     ('L1 body marker', 'AS $fn$\n/*BODY:4263-T*/\n', 'AS $fn$\n/*BODY:4263-W*/\n'),
     ('L2 snippet: strip, squeeze, collapse, trim; then _mcp_clean (was: collapse, then _mcp_clean)', SNIP_OLD, SNIP_NEW),
-    ('L3 flag of each row, on the whole stored body', PP_OLD, PP_NEW),
+    ('L3 flag of each row, on the whole stored body (emails only, rows of the page bound only)', SNIP_NEW, SNIP_NEW + FLAG_KEY),
     ('L4 frame v 2', "      'kind', 'keepr.list_deal_messages',\n      'v', 1,\n", "      'kind', 'keepr.list_deal_messages',\n      'v', 2,\n"),
     ('L5 about: snippet and flag', LIST_ABOUT_OLD, LIST_ABOUT_NEW),
 ]

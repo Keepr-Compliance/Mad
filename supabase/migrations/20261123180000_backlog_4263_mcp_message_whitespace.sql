@@ -23,7 +23,7 @@
 --   lock_timeout 3s is the first statement: if a lock is not obtained within 3 seconds the migration fails and nothing
 --   is applied.
 -- Pre-check (catalogue only): both readers at the 20261123140000 bodies (list md5 edc8c35f58ec8c3e01d786083a107f61, get md5
---   c0b20b62a1b35b0661eebe9c19d717ba) or both already at this file's bodies (list md5 bdd9986ffe85accaf11211df7a406974, get md5
+--   c0b20b62a1b35b0661eebe9c19d717ba) or both already at this file's bodies (list md5 82d7f8bada31f823660dd955be18185d, get md5
 --   9e87b538cc17f9301e8724185415a71f); _mcp_strip, _mcp_ign_kept and _mcp_clean present. Otherwise nothing is applied.
 -- Deploy order: the portal that accepts message frames v 1 and v 2 first, then this migration. Rolling back: this
 --   migration first (rollback below), then the portal.
@@ -39,7 +39,7 @@ BEGIN
   SELECT md5(p.prosrc) INTO v_list FROM pg_catalog.pg_proc p WHERE p.oid = to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)');
   SELECT md5(p.prosrc) INTO v_get FROM pg_catalog.pg_proc p WHERE p.oid = to_regprocedure('public._mcp_r_get_message(uuid,integer)');
   IF NOT ((v_list = 'edc8c35f58ec8c3e01d786083a107f61' AND v_get = 'c0b20b62a1b35b0661eebe9c19d717ba')
-          OR (v_list = 'bdd9986ffe85accaf11211df7a406974' AND v_get = '9e87b538cc17f9301e8724185415a71f'))
+          OR (v_list = '82d7f8bada31f823660dd955be18185d' AND v_get = '9e87b538cc17f9301e8724185415a71f'))
      OR to_regprocedure('public._mcp_strip(text)') IS NULL OR to_regprocedure('public._mcp_ign_kept()') IS NULL
      OR to_regprocedure('public._mcp_clean(text,integer)') IS NULL THEN
     RAISE EXCEPTION 'BACKLOG-4263 W: the readers are not at the expected bodies (list md5 %, get md5 %)', coalesce(v_list, 'missing'), coalesce(v_get, 'missing');
@@ -131,7 +131,10 @@ BEGIN
           'subject', public._mcp_clean(left(m.subject, 2000), 300),
           'snippet', public._mcp_clean(btrim(regexp_replace(public._mcp_squeeze(public._mcp_strip(left(m.body_text, 2000))),
                        '[\u0009\u0020\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000\r\n\u2028\u2029\u0085]+', ' ', 'g'), ' '), 300),   /*SNIPPET:strip_first*/
-          'body_spaces_shortened', fg.shortened,   /*FLAG:list*/
+          'body_spaces_shortened', CASE WHEN m.body_text IS NULL THEN NULL   /*FLAG:null_body:list*/
+                                        WHEN m.channel_kind = 'email' THEN (SELECT public._mcp_unjoin(x.s) IS DISTINCT FROM public._mcp_squeeze(x.s)
+                                                                              FROM (SELECT public._mcp_strip(m.body_text) AS s OFFSET 0) x)   /*FLAG:whole_body*/
+                                        ELSE false END,   /*FLAG:list*/
           'thread_key', public._mcp_txt(left(m.thread_key, 2000), 200),
           'review_state', m.link_state,
           'hidden_from_export', m.hidden_from_export,
@@ -139,10 +142,6 @@ BEGIN
           'files_more', fl.more) AS j
         FROM m
         CROSS JOIN LATERAL (SELECT public._mcp_msg_people(m.participants, false) AS j) pp
-        CROSS JOIN LATERAL (SELECT CASE WHEN m.body_text IS NULL THEN NULL   /*FLAG:null_body:list*/
-                                        WHEN m.channel_kind = 'email' THEN public._mcp_unjoin(st.s) IS DISTINCT FROM public._mcp_squeeze(st.s)
-                                        ELSE false END AS shortened
-                              FROM (SELECT public._mcp_strip(m.body_text) AS s) st) fg   /*FLAG:whole_body*/
         CROSS JOIN LATERAL (
           SELECT coalesce(jsonb_agg(jsonb_build_object(
                      'file_id', f.id,
@@ -314,7 +313,7 @@ DO $post4263w$
 DECLARE v jsonb;
 BEGIN
   SELECT jsonb_build_object(
-    'list', (SELECT md5(p.prosrc) = 'bdd9986ffe85accaf11211df7a406974' AND p.prosecdef = true AND p.provolatile = 's'
+    'list', (SELECT md5(p.prosrc) = '82d7f8bada31f823660dd955be18185d' AND p.prosecdef = true AND p.provolatile = 's'
                     AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'mcp_reader'::regrole::oid
                     AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
                           WHERE a.privilege_type = 'EXECUTE') = ARRAY['mcp_reader', 'postgres']

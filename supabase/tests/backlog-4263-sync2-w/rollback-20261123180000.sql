@@ -13,7 +13,7 @@ DECLARE v_list text; v_get text;
 BEGIN
   SELECT md5(p.prosrc) INTO v_list FROM pg_catalog.pg_proc p WHERE p.oid = to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)');
   SELECT md5(p.prosrc) INTO v_get FROM pg_catalog.pg_proc p WHERE p.oid = to_regprocedure('public._mcp_r_get_message(uuid,integer)');
-  IF v_list IS DISTINCT FROM 'bdd9986ffe85accaf11211df7a406974' OR v_get IS DISTINCT FROM '9e87b538cc17f9301e8724185415a71f' THEN
+  IF v_list IS DISTINCT FROM '82d7f8bada31f823660dd955be18185d' OR v_get IS DISTINCT FROM '9e87b538cc17f9301e8724185415a71f' THEN
     RAISE EXCEPTION 'ROLLBACK 20261123180000: the readers are not at the bodies 20261123180000 wrote (list md5 %, get md5 %)', coalesce(v_list, 'missing'), coalesce(v_get, 'missing');
   END IF;
 END
