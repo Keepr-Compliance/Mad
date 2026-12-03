@@ -58,7 +58,6 @@ Every assertion is **MUST HOLD** unless its kind is one of these **REPORT ONLY**
 - `check definition text`: full pg_get_constraintdef text of a CHECK (formatting can differ between PostgreSQL versions; the literal set stays MUST HOLD)
 - `index predicate text`: pg_get_expr text of a partial-index predicate (the partial flag stays MUST HOLD)
 - `pre-lane table grants to service_role`: service_role grants on tables created before the lane and altered by it (open finding F-12b; measured on keepr-test: all privileges on every such table)
-- `policy qual text`: pg_get_expr text of a policy USING expression (the policy name list, command and roles stay MUST HOLD)
 
 No assertion about `PUBLIC`, `anon`, `authenticated` or `service_role` is report-only, with one named exception:
 `pre-lane table grants to service_role` (service_role on tables created before the lane; open finding F-12b). `gen.py` and the
@@ -110,9 +109,9 @@ Not pinned: totals of functions or cron jobs, row counts, other versions in the 
 | `postcheck-20261123160000.sql` | 99 | 19 | 0 | 0 | 0 | 19 | 0 | 0 | 0 | 0 | 20 | 8 |
 | `postcheck-20261123170000.sql` | 21 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 8 |
 | `postcheck-20261123180000.sql` | 68 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 8 |
-| `postcheck-20261203100000.sql` | 350 | 44 | 14 | 0 | 4 | 3 | 1 | 33 | 8 | 0 | 20 | 8 |
+| `postcheck-20261203100000.sql` | 356 | 41 | 14 | 0 | 4 | 3 | 1 | 33 | 8 | 0 | 20 | 8 |
 | `postcheck-final-249.sql` | 1922 | 162 | 94 | 5 | 13 | 20 | 55 | 54 | 15 | 4 | 20 | 8 |
-| `postcheck-final-m1.sql` | 2106 | 193 | 98 | 5 | 17 | 20 | 56 | 87 | 23 | 4 | 20 | 8 |
+| `postcheck-final-m1.sql` | 2112 | 190 | 98 | 5 | 17 | 20 | 56 | 87 | 23 | 4 | 20 | 8 |
 
 ## Callable `mcp_*` functions at each stage
 

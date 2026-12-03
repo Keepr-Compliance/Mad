@@ -92,8 +92,7 @@
       "grants to other roles": "EXECUTE or table grants to roles other than the owner and PUBLIC, anon, authenticated, service_role, mcp_reader",
       "check definition text": "full pg_get_constraintdef text of a CHECK (formatting can differ between PostgreSQL versions; the literal set stays MUST HOLD)",
       "index predicate text": "pg_get_expr text of a partial-index predicate (the partial flag stays MUST HOLD)",
-      "pre-lane table grants to service_role": "service_role grants on tables created before the lane and altered by it (open finding F-12b; measured on keepr-test: all privileges on every such table)",
-      "policy qual text": "pg_get_expr text of a policy USING expression (the policy name list, command and roles stay MUST HOLD)"
+      "pre-lane table grants to service_role": "service_role grants on tables created before the lane and altered by it (open finding F-12b; measured on keepr-test: all privileges on every such table)"
     },
     "never_report_only_roles": [
       "PUBLIC",
@@ -130,7 +129,8 @@
       "internal-prefix sweep": "MUST HOLD",
       "ledger row": "MUST HOLD",
       "policy": "MUST HOLD",
-      "policy qual text": "REPORT ONLY",
+      "policy qual text": "MUST HOLD",
+      "policy with check text": "MUST HOLD",
       "pre-lane table grants api role": "MUST HOLD",
       "pre-lane table grants to service_role": "REPORT ONLY",
       "relation column grants": "MUST HOLD",
@@ -21273,8 +21273,8 @@
         "indexes": 8,
         "cron_jobs": 0,
         "ledger_rows": 1,
-        "must_hold": 350,
-        "report_only": 44
+        "must_hold": 356,
+        "report_only": 41
       },
       "pins": {
         "function _cloud_message_scope_gate() exists": {
@@ -22538,9 +22538,14 @@
           "want": "select to mcp_reader permissive"
         },
         "policy cloud_messages.cloud_messages_select_own qual": {
-          "label": "REPORT ONLY",
+          "label": "MUST HOLD",
           "kind": "policy qual text",
           "want": "(owner_user_id = ( SELECT auth.uid() AS uid))"
+        },
+        "policy cloud_messages.cloud_messages_select_own with check": {
+          "label": "MUST HOLD",
+          "kind": "policy with check text",
+          "want": "(none)"
         },
         "relation cloud_messages columns": {
           "label": "MUST HOLD",
@@ -22618,9 +22623,14 @@
           "want": "select to mcp_reader permissive"
         },
         "policy cloud_message_links.cloud_message_links_select_own qual": {
-          "label": "REPORT ONLY",
+          "label": "MUST HOLD",
           "kind": "policy qual text",
           "want": "(owner_user_id = ( SELECT auth.uid() AS uid))"
+        },
+        "policy cloud_message_links.cloud_message_links_select_own with check": {
+          "label": "MUST HOLD",
+          "kind": "policy with check text",
+          "want": "(none)"
         },
         "relation cloud_message_links columns": {
           "label": "MUST HOLD",
@@ -22698,9 +22708,14 @@
           "want": "select to mcp_reader permissive"
         },
         "policy cloud_message_files.cloud_message_files_select_own qual": {
-          "label": "REPORT ONLY",
+          "label": "MUST HOLD",
           "kind": "policy qual text",
           "want": "(owner_user_id = ( SELECT auth.uid() AS uid))"
+        },
+        "policy cloud_message_files.cloud_message_files_select_own with check": {
+          "label": "MUST HOLD",
+          "kind": "policy with check text",
+          "want": "(none)"
         },
         "relation cloud_message_files columns": {
           "label": "MUST HOLD",
@@ -33699,8 +33714,8 @@
         "indexes": 23,
         "cron_jobs": 4,
         "ledger_rows": 21,
-        "must_hold": 2106,
-        "report_only": 193
+        "must_hold": 2112,
+        "report_only": 190
       },
       "pins": {
         "function _mcp_r_list_all_deals(text,date,date,uuid) exists": {
@@ -43014,9 +43029,14 @@
           "want": "select to mcp_reader permissive"
         },
         "policy cloud_messages.cloud_messages_select_own qual": {
-          "label": "REPORT ONLY",
+          "label": "MUST HOLD",
           "kind": "policy qual text",
           "want": "(owner_user_id = ( SELECT auth.uid() AS uid))"
+        },
+        "policy cloud_messages.cloud_messages_select_own with check": {
+          "label": "MUST HOLD",
+          "kind": "policy with check text",
+          "want": "(none)"
         },
         "relation cloud_messages columns": {
           "label": "MUST HOLD",
@@ -43094,9 +43114,14 @@
           "want": "select to mcp_reader permissive"
         },
         "policy cloud_message_links.cloud_message_links_select_own qual": {
-          "label": "REPORT ONLY",
+          "label": "MUST HOLD",
           "kind": "policy qual text",
           "want": "(owner_user_id = ( SELECT auth.uid() AS uid))"
+        },
+        "policy cloud_message_links.cloud_message_links_select_own with check": {
+          "label": "MUST HOLD",
+          "kind": "policy with check text",
+          "want": "(none)"
         },
         "relation cloud_message_links columns": {
           "label": "MUST HOLD",
@@ -43174,9 +43199,14 @@
           "want": "select to mcp_reader permissive"
         },
         "policy cloud_message_files.cloud_message_files_select_own qual": {
-          "label": "REPORT ONLY",
+          "label": "MUST HOLD",
           "kind": "policy qual text",
           "want": "(owner_user_id = ( SELECT auth.uid() AS uid))"
+        },
+        "policy cloud_message_files.cloud_message_files_select_own with check": {
+          "label": "MUST HOLD",
+          "kind": "policy with check text",
+          "want": "(none)"
         },
         "relation cloud_message_files columns": {
           "label": "MUST HOLD",

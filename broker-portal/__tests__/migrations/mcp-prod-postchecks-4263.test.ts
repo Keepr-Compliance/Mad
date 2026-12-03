@@ -7,7 +7,7 @@
  *   independently of gen.py), and each file pins exactly the functions its migration defines;
  * - each post-check is one read-only SELECT: no data-changing or schema-changing keyword outside string
  *   literals, no count(*), no literal UUID;
- * - labels: only five kinds may be REPORT ONLY, and no assertion about PUBLIC, anon, authenticated, service_role or
+ * - labels: only four kinds may be REPORT ONLY, and no assertion about PUBLIC, anon, authenticated, service_role or
  *   mcp_reader is REPORT ONLY (one named service_role exception for tables created before the lane);
  * - named finals: the list comes from the generator (expected.json named_finals); every final below the highest
  *   version is frozen at its recorded md5, and postcheck-final-249.sql at 009878b2f45895b40c95b8f7524e047f.
@@ -145,7 +145,6 @@ const REPORT_KINDS = [
   'check definition text',
   'index predicate text',
   'pre-lane table grants to service_role',
-  'policy qual text',
 ];
 const API = ['PUBLIC', 'anon', 'authenticated', 'service_role', 'mcp_reader'];
 /** The rows of one VALUES CTE, each as its list of single-quoted values. */
@@ -365,7 +364,7 @@ describe('BACKLOG-4263 production post-checks', () => {
     expect(pc).toContain(`'POSTCHECK ${k} FAILED: '`);
   });
 
-  it.each([...VERSIONS, ...FINALS.map((f) => f[0])])('postcheck-%s labels: report-only only for the five named kinds, never for an API role', (k) => {
+  it.each([...VERSIONS, ...FINALS.map((f) => f[0])])('postcheck-%s labels: report-only only for the four named kinds, never for an API role', (k) => {
     const pc = read(FILE(k));
     const rules = [...pc.slice(pc.indexOf('rule(kind, must) AS (VALUES'), pc.indexOf('checks(id, kind')).matchAll(/\('([^']+)', (true|false)\)/g)];
     expect(rules.length).toBeGreaterThan(5);

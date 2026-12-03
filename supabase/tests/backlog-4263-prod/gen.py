@@ -791,7 +791,6 @@ REPORT_ONLY = {
     'index predicate text': 'pg_get_expr text of a partial-index predicate (the partial flag stays MUST HOLD)',
     'pre-lane table grants to service_role': 'service_role grants on tables created before the lane and altered by it (open finding F-12b; '
                                              'measured on keepr-test: all privileges on every such table)',
-    'policy qual text': 'pg_get_expr text of a policy USING expression (the policy name list, command and roles stay MUST HOLD)',
 }
 API_ROLES = ('PUBLIC', 'anon', 'authenticated', 'service_role', 'mcp_reader')
 NEVER_REPORT_ROLES = ('PUBLIC', 'anon', 'authenticated', 'service_role', 'mcp_reader')
@@ -861,6 +860,8 @@ PREDICTED_CHECKDEF = {
 # >>> MEASURED_DRYRUN (written by the transcription script; do not hand-edit)
 # Measured on the dry-run database (PostgreSQL 170006) in one rolled-back call that applied
 # 20261203100000 and read the catalogue: call 2026-12-03T11:46:09Z, sent md5 c5bdaddb0e90466343fa84340d936df3 (calls.log, label b2-measure2).
+# Policy source / source_deparsed: the USING text as written in the migration and the catalogue deparse of it
+# (a scratch policy on the same table): call 2026-12-03T11:56:43Z, sent md5 f30603983194d992146ce1c50011eb3b (calls.log, label b2-proof).
 MEASURED_CHECKDEF_DRYRUN = {
     "cloud_autosave_settings.cloud_autosave_settings_message_scope_ck": "CHECK ((message_scope = ANY (ARRAY['deal'::text, 'people'::text, 'all'::text])))",
     "cloud_message_files.cloud_message_files_content_hash_check": "CHECK ((content_hash ~ '^[0-9a-f]{64}$'::text))",
@@ -886,9 +887,9 @@ MEASURED_PREDICATE_DRYRUN = {
     "cloud_messages_removed_idx": "(removed_at IS NOT NULL)",
 }
 MEASURED_POLICY_DRYRUN = {
-    "cloud_message_files.cloud_message_files_select_own": {"cmd": "r", "roles": "mcp_reader", "permissive": True, "qual": "(owner_user_id = ( SELECT auth.uid() AS uid))"},
-    "cloud_message_links.cloud_message_links_select_own": {"cmd": "r", "roles": "mcp_reader", "permissive": True, "qual": "(owner_user_id = ( SELECT auth.uid() AS uid))"},
-    "cloud_messages.cloud_messages_select_own": {"cmd": "r", "roles": "mcp_reader", "permissive": True, "qual": "(owner_user_id = ( SELECT auth.uid() AS uid))"},
+    "cloud_message_files.cloud_message_files_select_own": {"cmd": "r", "roles": "mcp_reader", "permissive": True, "qual": "(owner_user_id = ( SELECT auth.uid() AS uid))", "with_check": None, "source": "(owner_user_id = (SELECT auth.uid()))", "source_deparsed": "(owner_user_id = ( SELECT auth.uid() AS uid))"},
+    "cloud_message_links.cloud_message_links_select_own": {"cmd": "r", "roles": "mcp_reader", "permissive": True, "qual": "(owner_user_id = ( SELECT auth.uid() AS uid))", "with_check": None, "source": "(owner_user_id = (SELECT auth.uid()))", "source_deparsed": "(owner_user_id = ( SELECT auth.uid() AS uid))"},
+    "cloud_messages.cloud_messages_select_own": {"cmd": "r", "roles": "mcp_reader", "permissive": True, "qual": "(owner_user_id = ( SELECT auth.uid() AS uid))", "with_check": None, "source": "(owner_user_id = (SELECT auth.uid()))", "source_deparsed": "(owner_user_id = ( SELECT auth.uid() AS uid))"},
 }
 # <<< MEASURED_DRYRUN
 PREDICTED_PREDICATE = {
@@ -1009,7 +1010,10 @@ def facts(st, keys):
             out[f'relation {t} policies'] = ('relation policies', x['policies'])
             for pn in (x['policies'].split(',') if x['policies'] else []):
                 out[f'policy {t}.{pn}'] = ('policy', st['pol'][f'{t}.{pn}']['value'])
+                # the USING and WITH CHECK texts are MUST HOLD: a policy with the right name, command and roles but
+                # another predicate must fail ('(none)' when the policy has none)
                 out[f'policy {t}.{pn} qual'] = ('policy qual text', MEASURED_POLICY_DRYRUN[f'{t}.{pn}']['qual'])
+                out[f'policy {t}.{pn} with check'] = ('policy with check text', MEASURED_POLICY_DRYRUN[f'{t}.{pn}']['with_check'] or '(none)')
             out[f'relation {t} columns'] = ('relation columns', x['columns'])
         else:
             out[f'relation {t} sequence type'] = ('relation sequence type', x['seqtype'])
@@ -1126,6 +1130,11 @@ assert {k for k in stage_of(VERSIONS[-1])['cons'] if stage_of(VERSIONS[-1])['con
 # the measured policies are exactly the lane's policies, with the command and roles the parser read
 assert set(MEASURED_POLICY_DRYRUN) == set(stage_of(VERSIONS[-1])['pol']), set(MEASURED_POLICY_DRYRUN) ^ set(stage_of(VERSIONS[-1])['pol'])
 for k, x in MEASURED_POLICY_DRYRUN.items():
+    # the transcription matches the migration: the USING text the parser read is the text the catalogue deparsed, and
+    # that deparse is the measured text (whitespace collapsed; both PostgreSQL 17)
+    assert ws(x['source']) == ws(stage_of(VERSIONS[-1])['pol'][k]['using']), ('policy USING differs from the migration', k)
+    assert ws(x['source_deparsed']) == ws(x['qual']), ('measured policy USING is not the deparse of the migration text', k)
+    assert x['with_check'] is None, ('WITH CHECK measured but not parsed', k)
     assert stage_of(VERSIONS[-1])['pol'][k]['value'] == f"{POLCMD_CATALOG[x['cmd']]} to {x['roles']} {'permissive' if x['permissive'] else 'restrictive'}", k
 assert set(MEASURED_PREDICATE_DRYRUN) == {i for i, d in stage_of(VERSIONS[-1])['idx'].items() if d.endswith('partial=true')} - set(MEASURED_PREDICATE) - set(PREDICTED_PREDICATE)
 _apply100 = rd('supabase/tests/backlog-4263/apply-20261118100000.sql').replace("''", "'")
@@ -1211,8 +1220,8 @@ def render(k):
         x = st['tables'][t]
         rel_rows.append(row(t, x['kind'], x['owner'], str(x.get('rls', False)).lower(), x.get('columns', ''), x.get('seqtype', '')))
         for r in API_ROLES:
-            rx_rows.append(row(t, 'relation', r, '', 'relation grants api role'))
-        rx_rows.append(row(t, 'relation', '*', '', 'grants to other roles'))
+            rx_rows.append(row(t, 'relation', r, want[f'relation {t} grants {r}'], 'relation grants api role'))
+        rx_rows.append(row(t, 'relation', '*', want[f'relation {t} grants other roles'], 'grants to other roles'))
     for t in keys['pretables']:
         for r in API_ROLES:
             rx_rows.append(row(t, 'table', r, WANT[k][f'table {t} grants {r}'][1], WANT[k][f'table {t} grants {r}'][0]))
@@ -1281,11 +1290,12 @@ def render(k):
         ctes[-1] = CHECKS[:-1] + extra.replace('@@DATA_CASE@@', case) + ')'
     # 20261203100000 on: policies, delete columns, column grants; and the trigger and policy name lists of the created
     # tables read from the rel CTE when one is not empty (the earlier files keep the fixed empty want)
-    pols = [i[len('policy '):] for i in want if i.startswith('policy ') and not i.endswith(' qual')]
+    pols = [i[len('policy '):] for i in want if i.startswith('policy ') and not i.endswith((' qual', ' with check'))]
     new = ''
     if pols:
         new += POLICY_CHECKS.replace('@@POLS@@', ',\n            '.join(row(*p.split('.', 1), want['policy ' + p]) for p in pols)).replace(
-            '@@QUALS@@', ',\n            '.join(row(*p.split('.', 1), want[f'policy {p} qual']) for p in pols))
+            '@@QUALS@@', ',\n            '.join(row(*p.split('.', 1), want[f'policy {p} qual']) for p in pols)).replace(
+            '@@WCHKS@@', ',\n            '.join(row(*p.split('.', 1), want[f'policy {p} with check']) for p in pols))
     fkd = [i[len('constraint '):-len(' delete columns')] for i in want if i.startswith('constraint ') and i.endswith(' delete columns')]
     if fkd:
         new += FKDEL_CHECKS.replace('@@FKDEL@@', ',\n            '.join(row(*c.split('.', 1), want[f'constraint {c} delete columns']) for c in fkd))
@@ -1440,7 +1450,7 @@ CHECKS = """checks(id, kind, want, got) AS (
 )"""
 NEW_KINDS = ('trigger', 'data value', 'trigger list', 'trigger when',
              # 20261203100000 on: only in the files that pin one (the earlier files keep their bytes)
-             'policy', 'policy qual text', 'foreign key delete columns', 'relation column grants')
+             'policy', 'policy qual text', 'policy with check text', 'foreign key delete columns', 'relation column grants')
 # the four kinds' readings, appended to the checks of a file that pins one of them
 POLICY_CHECKS = """  UNION ALL
   SELECT 'policy ' || x.tbl || '.' || x.name, 'policy', x.want,
@@ -1455,6 +1465,11 @@ POLICY_CHECKS = """  UNION ALL
          (SELECT pg_catalog.pg_get_expr(y.polqual, y.polrelid) FROM pg_catalog.pg_policy y
            WHERE y.polrelid = pg_catalog.to_regclass('public.' || x.tbl) AND y.polname = x.name)
     FROM (VALUES @@QUALS@@) x(tbl, name, want)
+  UNION ALL
+  SELECT 'policy ' || x.tbl || '.' || x.name || ' with check', 'policy with check text', x.want,
+         (SELECT coalesce(pg_catalog.pg_get_expr(y.polwithcheck, y.polrelid), '(none)') FROM pg_catalog.pg_policy y
+           WHERE y.polrelid = pg_catalog.to_regclass('public.' || x.tbl) AND y.polname = x.name)
+    FROM (VALUES @@WCHKS@@) x(tbl, name, want)
 """
 FKDEL_CHECKS = """  UNION ALL
   SELECT 'constraint ' || x.tbl || '.' || x.name || ' delete columns', 'foreign key delete columns', x.want,

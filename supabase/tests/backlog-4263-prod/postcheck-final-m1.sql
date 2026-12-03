@@ -4,7 +4,7 @@
 -- Returns one row (postcheck, report_only). postcheck = 'ok' when every MUST HOLD assertion holds; report_only lists the
 -- differences of the REPORT ONLY assertions ('' when none). A MUST HOLD difference fails with:
 --   invalid input syntax for type integer: "POSTCHECK final-m1 FAILED: <id>: want <x>, got <y> | ... || REPORT ONLY: ..."
--- Assertions: 2106 MUST HOLD, 193 REPORT ONLY (labels: the rule CTE; README.md).
+-- Assertions: 2112 MUST HOLD, 190 REPORT ONLY (labels: the rule CTE; README.md).
 WITH
 fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUES
     ('public._mcp_r_list_all_deals(text,date,date,uuid)', '1013e786d5770839281fb0c27f29b6aa', 'mcp_reader', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
@@ -801,19 +801,19 @@ rx(name, src, role, want, kind) AS (VALUES
     ('cloud_messages', 'relation', 'anon', '', 'relation grants api role'),
     ('cloud_messages', 'relation', 'authenticated', '', 'relation grants api role'),
     ('cloud_messages', 'relation', 'service_role', '', 'relation grants api role'),
-    ('cloud_messages', 'relation', 'mcp_reader', '', 'relation grants api role'),
+    ('cloud_messages', 'relation', 'mcp_reader', 'SELECT', 'relation grants api role'),
     ('cloud_messages', 'relation', '*', '', 'grants to other roles'),
     ('cloud_message_links', 'relation', 'PUBLIC', '', 'relation grants api role'),
     ('cloud_message_links', 'relation', 'anon', '', 'relation grants api role'),
     ('cloud_message_links', 'relation', 'authenticated', '', 'relation grants api role'),
     ('cloud_message_links', 'relation', 'service_role', '', 'relation grants api role'),
-    ('cloud_message_links', 'relation', 'mcp_reader', '', 'relation grants api role'),
+    ('cloud_message_links', 'relation', 'mcp_reader', 'SELECT', 'relation grants api role'),
     ('cloud_message_links', 'relation', '*', '', 'grants to other roles'),
     ('cloud_message_files', 'relation', 'PUBLIC', '', 'relation grants api role'),
     ('cloud_message_files', 'relation', 'anon', '', 'relation grants api role'),
     ('cloud_message_files', 'relation', 'authenticated', '', 'relation grants api role'),
     ('cloud_message_files', 'relation', 'service_role', '', 'relation grants api role'),
-    ('cloud_message_files', 'relation', 'mcp_reader', '', 'relation grants api role'),
+    ('cloud_message_files', 'relation', 'mcp_reader', 'SELECT', 'relation grants api role'),
     ('cloud_message_files', 'relation', '*', '', 'grants to other roles'),
     ('cloud_message_conversion_4271', 'relation', 'PUBLIC', '', 'relation grants api role'),
     ('cloud_message_conversion_4271', 'relation', 'anon', '', 'relation grants api role'),
@@ -1261,7 +1261,8 @@ rule(kind, must) AS (VALUES
     ('internal-prefix sweep', true),
     ('ledger row', true),
     ('policy', true),
-    ('policy qual text', false),
+    ('policy qual text', true),
+    ('policy with check text', true),
     ('pre-lane table grants api role', true),
     ('pre-lane table grants to service_role', false),
     ('relation column grants', true),
@@ -1459,6 +1460,13 @@ checks(id, kind, want, got) AS (
     FROM (VALUES ('cloud_messages', 'cloud_messages_select_own', '(owner_user_id = ( SELECT auth.uid() AS uid))'),
             ('cloud_message_links', 'cloud_message_links_select_own', '(owner_user_id = ( SELECT auth.uid() AS uid))'),
             ('cloud_message_files', 'cloud_message_files_select_own', '(owner_user_id = ( SELECT auth.uid() AS uid))')) x(tbl, name, want)
+  UNION ALL
+  SELECT 'policy ' || x.tbl || '.' || x.name || ' with check', 'policy with check text', x.want,
+         (SELECT coalesce(pg_catalog.pg_get_expr(y.polwithcheck, y.polrelid), '(none)') FROM pg_catalog.pg_policy y
+           WHERE y.polrelid = pg_catalog.to_regclass('public.' || x.tbl) AND y.polname = x.name)
+    FROM (VALUES ('cloud_messages', 'cloud_messages_select_own', '(none)'),
+            ('cloud_message_links', 'cloud_message_links_select_own', '(none)'),
+            ('cloud_message_files', 'cloud_message_files_select_own', '(none)')) x(tbl, name, want)
   UNION ALL
   SELECT 'constraint ' || x.tbl || '.' || x.name || ' delete columns', 'foreign key delete columns', x.want,
          coalesce((SELECT string_agg(a.attname::text, ',' ORDER BY u.ord) FROM pg_catalog.pg_constraint k
