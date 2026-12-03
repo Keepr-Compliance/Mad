@@ -15,7 +15,9 @@
 -- pg_namespace). ACCESS SHARE conflicts only with ACCESS EXCLUSIVE: for those seconds an ALTER TABLE, DROP, TRUNCATE,
 -- VACUUM FULL or REINDEX of those tables waits (and requests queued behind it wait too). The open transaction also
 -- holds a snapshot, so VACUUM cannot remove rows deleted after the call began until it ends.
--- Read with: gen.py report <out> bound-probe (the runner appends one line wall_s=<seconds> to <out>)
+-- The block first raises a NOTICE: BLOCK_START <time since the call began> <statement_timeout in force>.
+-- Read with: gen.py report <out> bound-probe (the holder appends that notice line to <out>, from the call's notices or
+-- the server log, and may append wall_s=<seconds>, its own wall time, transport included)
 SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '3s';
 DO $guard4263w$
@@ -36,6 +38,7 @@ SET LOCAL statement_timeout = '10s';
 DO $probe4263w$
 DECLARE res text;
 BEGIN
+  RAISE NOTICE 'BLOCK_START % %', clock_timestamp() - now(), current_setting('statement_timeout');
   BEGIN
     PERFORM pg_sleep(15);
     RAISE EXCEPTION 'undo-unit';

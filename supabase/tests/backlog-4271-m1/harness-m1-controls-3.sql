@@ -36,7 +36,7 @@ DECLARE
   fx_owners uuid[] := '{}';   -- set by the fixture section when it is built
 BEGIN
   r := r || jsonb_build_object('t_start', clock_timestamp(),
-    'ledger_m1', (SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version = '20261203100000'));
+    'ledger_version', (SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version = '20261203100000'));
   -- R5_soft_remove_restore_table_half
   IF NOT cut AND clock_timestamp() - now() > interval '22 seconds' THEN   /*CUT:check*/
     cut := true;

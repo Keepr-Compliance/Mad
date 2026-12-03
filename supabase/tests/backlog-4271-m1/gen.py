@@ -62,29 +62,95 @@ README_PARTS = {
     'jest': 'broker-portal/__tests__/migrations/message-layout-4271.test.ts',
     'fixture_users': 'Fixture users (invented, created and deleted inside each rolled-back call): `fx4271-owner`, `fx4271-foreign`, and in\ncontrols-2 `fx4271-deleted`.',
 }
-# C6: the static ids' implementing checks (none until the migration is written) and whether its file exists
-STATIC_CHECKS = {}
+MG = _load('migration4271m1', os.path.join(HERE, 'migration.py'))
+ST = _load('static4271m1', os.path.join(HERE, 'static.py'))
+# grantees of every function the migration creates (GR1); internal functions: none
+GRANTS = getattr(MG, 'GRANTS', {})
+
+
+def static_results(mig=None, grants=None):
+    return ST.run(call_shape, MG.MIG if mig is None else mig, GRANTS if grants is None else grants)
+
+
+# C6: the static ids' implementing checks and whether the migration file exists
+STATIC_CHECKS = {k: True for k in static_results()}
 MIGRATION_EXISTS = any(f.startswith(VERSION + '_') for f in os.listdir(os.path.join(REPO, 'supabase', 'migrations')))
 # D3: the body of each database-wide function that M1 will deploy. Today: its current last definition (M1's own claim
 # body does not exist yet); the build replaces this with the body M1 generates.
-DBWIDE_BODIES = {fn: K.last_bodies()[fn][1] for fn in M.DBWIDE_COUNT_SQL}
+DBWIDE_BODIES = {'cloud_blob_erase_claim': MG.CLAIM_BODY}
 KIT = K.Kit(here=HERE, rel=REL, version=VERSION, label='harness-m1', tag='4271m1', result_marker='M4271_RESULT',
             file_prefix='harness-m1-', model=M, unit_body=UNIT_BODY, what=WHAT, readme_parts=README_PARTS,
-            static_checks=STATIC_CHECKS, migration_exists=MIGRATION_EXISTS, dbwide_bodies=DBWIDE_BODIES)
+            static_checks=STATIC_CHECKS, migration_exists=MIGRATION_EXISTS, dbwide_bodies=DBWIDE_BODIES,
+            extra_classes={f'apply-{VERSION}.sql': 'commits', f'rollback-{VERSION}.sql': 'commits'},
+            generated_bodies=[*MG.NEW.values(), *(MG.OLD[fn][2] for fn in MG.OLD),
+                              *(MG.fn_body(MG.SCOPE, fn) for fn in MG.HELPER_SIGS)])
 HARNESSES, OUTS = KIT.HARNESSES, KIT.outs()
+OUTS.update(MG.OUTS)
+
+
+RB_FILES = "EXISTS (SELECT 1 FROM public.cloud_message_files)"
+
+
+def rollback_rules(rb=None):
+    """the rollback refuses, in its pre-check, while any message file row exists (nothing could restore it)"""
+    rb = MG.ROLLBACK if rb is None else rb
+    pre_end = rb.find('$prerb4271m1$;')
+    return [] if 0 < rb.find(RB_FILES) < pre_end and rb.count('/*RB:no_files*/') == 1 else \
+        ['rollback: the pre-check does not refuse while cloud_message_files has rows']
+
+
+def static_selftest():
+    """each static check must go red on a mutated migration text (each mutation proven applied)"""
+    fails = 0
+    base = {k: v for k, v in static_results().items() if v}
+    print(('ok   ' if not base else 'FAIL ') + f'static checks green on the migration text ({sum(len(v) for v in base.values())} problems)')
+    fails += bool(base)
+    fn_text = ("CREATE OR REPLACE FUNCTION public._m4271_probe(p uuid)\nRETURNS void LANGUAGE sql AS $fn$ SELECT 1 $fn$;\n"
+               "GRANT EXECUTE ON FUNCTION public._m4271_probe(uuid) TO authenticated;\n")
+    cases = [
+        ('a cross-table key written inline in CREATE TABLE', '  owner_user_id          uuid NOT NULL,\n  source_install_id',
+         '  owner_user_id          uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,\n  source_install_id', 'FKL_cross_table_keys_last'),
+        ('a function created without its REVOKE', '-- ============================================================================ table privileges',
+         fn_text + '-- ============================================================================ table privileges', 'GR1_new_functions_revoked_then_granted'),
+        ('a scope_reason key read from the row', '-- ============================================================================ table privileges',
+         "SELECT '{}'::jsonb ->> 'scope_reason';\n-- ============================================================================ table privileges", 'CI1m_writer_copies_scope_reason_red'),
+    ] + list(getattr(MG, 'STATIC_MUTATIONS', []))
+    for name, o_, n_, sid in cases:
+        if MG.MIG.count(o_) != 1:
+            print(f'FAIL MUTATION NOT APPLIED {name}: matched {MG.MIG.count(o_)} times')
+            fails += 1
+            continue
+        print(f'MUTATION APPLIED {name}')
+        mut = n_(MG.MIG) if callable(n_) else MG.MIG.replace(o_, n_, 1)
+        if mut == MG.MIG:
+            print(f'FAIL MUTATION NOT APPLIED {name}: the text is unchanged')
+            fails += 1
+            continue
+        got = static_results(mut, {**GRANTS, '_m4271_probe': ['authenticated']})[sid]
+        print(('ok   red: ' if got else 'FAIL stayed green: ') + f'{name} -> {got[0] if got else sid}')
+        fails += not got
+    print(f'MUTATION APPLIED the rollback refusal on file rows removed')
+    mut = MG.ROLLBACK.replace(RB_FILES, 'false', 1)
+    got = rollback_rules(mut) if mut != MG.ROLLBACK else []
+    print(('ok   red: ' if got else 'FAIL stayed green: ') + f'the rollback refusal on file rows removed -> {got[0] if got else "-"}')
+    fails += not got
+    return fails
 
 if __name__ == '__main__':
     a = sys.argv[1:]
     if a[:1] == ['check']:
         bad = []
-        if not call_shape.gen_check(HERE, {'harness-m1-fixtures.sql': 'rolled_back', 'harness-m1-structure.sql': 'rolled_back', 'harness-m1-controls-1.sql': 'rolled_back', 'harness-m1-controls-2.sql': 'rolled_back', 'harness-m1-controls-3.sql': 'rolled_back', 'harness-m1-controls-4.sql': 'rolled_back', 'harness-m1-controls-5.sql': 'rolled_back', 'harness-m1-controls-6.sql': 'rolled_back', 'harness-m1-mutants-1.sql': 'rolled_back', 'harness-m1-mutants-2.sql': 'rolled_back', 'harness-m1-mutants-3.sql': 'rolled_back', 'harness-m1-mutants-4.sql': 'rolled_back', 'harness-m1-mutants-5.sql': 'rolled_back', 'harness-m1-mutants-6.sql': 'rolled_back'}):
+        if not call_shape.gen_check(HERE, {'harness-m1-fixtures.sql': 'rolled_back', 'harness-m1-structure.sql': 'rolled_back', 'harness-m1-controls-1.sql': 'rolled_back', 'harness-m1-controls-2.sql': 'rolled_back', 'harness-m1-controls-3.sql': 'rolled_back', 'harness-m1-controls-4.sql': 'rolled_back', 'harness-m1-controls-5.sql': 'rolled_back', 'harness-m1-controls-6.sql': 'rolled_back', 'harness-m1-mutants-1.sql': 'rolled_back', 'harness-m1-mutants-2.sql': 'rolled_back', 'harness-m1-mutants-3.sql': 'rolled_back', 'harness-m1-mutants-4.sql': 'rolled_back', 'harness-m1-mutants-5.sql': 'rolled_back', 'harness-m1-mutants-6.sql': 'rolled_back', 'apply-20261203100000.sql': 'commits', 'rollback-20261203100000.sql': 'commits'}):
             bad.append('call shape (folder)')
-        if KIT.CALL_CLASSES != {f'harness-m1-{s}.sql': 'rolled_back' for s in KIT.STAGES if not K.is_race(s)}:  # races/: own table
+        if KIT.CALL_CLASSES != {**{f'harness-m1-{s}.sql': 'rolled_back' for s in KIT.STAGES if not K.is_race(s)},
+                                f'apply-{VERSION}.sql': 'commits', f'rollback-{VERSION}.sql': 'commits'}:  # races/: own table
             bad.append('CALL_CLASSES differ from the classes written in check')
         disk = {k: open(os.path.join(REPO, k), encoding='utf-8').read() for k in OUTS if os.path.exists(os.path.join(REPO, k))}
         on_disk = {k[len(REL) + 1:]: v for k, v in disk.items() if k[len(REL) + 1:] in HARNESSES}
         sp = (KIT.stage_problems(on_disk) + KIT.stage_problems(HARNESSES) + KIT.partition_problems() + KIT.partition_problems(h=on_disk)
-              + KIT.static_problems() + KIT.dbwide_problems())
+              + KIT.static_problems() + KIT.dbwide_problems()
+              + [f'static {k}: {x}' for k, v in static_results().items() for x in v] + rollback_rules() + KIT.answer_problems()
+              + KIT.body_problems() + KIT.readme_problems())
         for x in sp:
             print('STAGE ' + x)
         bad += ['stage rules'] if sp else []
@@ -97,7 +163,10 @@ if __name__ == '__main__':
               f"({sum(1 for v in M.PLANNED.values() if v[0] == 'mutant')} mutants, {len(M.STAGE_UNITS['static'])} static); "
               f"estimates max {max(KIT.estimate_ms(s) for s in KIT.STAGES)} ms (budget {K.STAGE_BUDGET_MS})")
         for s in KIT.STAGES:
-            print(f'  {s:11} class {KIT.stage_class(s):12} est {KIT.estimate_ms(s):5} ms  units {len(KIT.units_of(s))}')
+            print(f'  {s:11} class {KIT.stage_class(s):12} est {KIT.estimate_ms(s):5} ms  units {len(KIT.units_of(s))}  answer {KIT.answer(s)}')
+        for s in KIT.STAGES:
+            if KIT.answer(s).startswith('unknown'):
+                print(f'WARNING (not a failure in this run): {s} is hosted-bound and unmeasured: answer unknown (ruling F)')
         print(f"deployed functions that catch 57014 (derived): {len(K.TRAPPING)}: {', '.join(K.TRAPPING)}")
         print(f'migration file present: {MIGRATION_EXISTS}; static ids with a check: {len(STATIC_CHECKS)}/{len(M.STAGE_UNITS["static"])}')
         print('differs: ' + ', '.join(stale) if stale else 'all generated files match')
@@ -105,7 +174,10 @@ if __name__ == '__main__':
             print('NOT OK: ' + '; '.join(bad))
         sys.exit(1 if stale or bad else 0)
     if a[:1] == ['selftest']:
-        sys.exit(KIT.selftest(green_ok=a[1:2] == ['--control-green-ok']))
+        rc = KIT.selftest(green_ok=a[1:2] == ['--control-green-ok'])
+        sf = static_selftest()
+        print('static selftest: OK' if not sf else f'static selftest: {sf} FAILED')
+        sys.exit(1 if rc or sf else 0)
     if a[:1] == ['report']:
         lines, v = KIT.report(open(a[1], encoding='utf-8').read(), a[2] if len(a) > 2 else '')
         print('\n'.join(lines))
