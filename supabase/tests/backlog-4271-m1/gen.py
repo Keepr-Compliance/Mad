@@ -81,7 +81,9 @@ DBWIDE_BODIES = {'cloud_blob_erase_claim': MG.CLAIM_BODY}
 KIT = K.Kit(here=HERE, rel=REL, version=VERSION, label='harness-m1', tag='4271m1', result_marker='M4271_RESULT',
             file_prefix='harness-m1-', model=M, unit_body=UNIT_BODY, what=WHAT, readme_parts=README_PARTS,
             static_checks=STATIC_CHECKS, migration_exists=MIGRATION_EXISTS, dbwide_bodies=DBWIDE_BODIES,
-            extra_classes={f'apply-{VERSION}.sql': 'commits', f'rollback-{VERSION}.sql': 'commits'})
+            extra_classes={f'apply-{VERSION}.sql': 'commits', f'rollback-{VERSION}.sql': 'commits'},
+            generated_bodies=[*MG.NEW.values(), *(MG.OLD[fn][2] for fn in MG.OLD),
+                              *(MG.fn_body(MG.SCOPE, fn) for fn in MG.HELPER_SIGS)])
 HARNESSES, OUTS = KIT.HARNESSES, KIT.outs()
 OUTS.update(MG.OUTS)
 
@@ -147,7 +149,8 @@ if __name__ == '__main__':
         on_disk = {k[len(REL) + 1:]: v for k, v in disk.items() if k[len(REL) + 1:] in HARNESSES}
         sp = (KIT.stage_problems(on_disk) + KIT.stage_problems(HARNESSES) + KIT.partition_problems() + KIT.partition_problems(h=on_disk)
               + KIT.static_problems() + KIT.dbwide_problems()
-              + [f'static {k}: {x}' for k, v in static_results().items() for x in v] + rollback_rules() + KIT.answer_problems())
+              + [f'static {k}: {x}' for k, v in static_results().items() for x in v] + rollback_rules() + KIT.answer_problems()
+              + KIT.body_problems() + KIT.readme_problems())
         for x in sp:
             print('STAGE ' + x)
         bad += ['stage rules'] if sp else []

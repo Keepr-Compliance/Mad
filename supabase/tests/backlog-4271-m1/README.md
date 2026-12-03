@@ -73,12 +73,13 @@ planned ids and their stages) and `lib/` are its sources.
 ## Stages
 
 Class on the hosted test database (coordinator ruling D): **1** read-only; **2** rolled back, proven on the dry-run
-database first, row locks only; **3** needs a before-note and the coordinator's answer (two-session races; every stage
-with an in-call M1 rollback or apply, which holds table locks to its final RAISE); **class 3, then 2** (a stage whose unit
-calls a database-wide function behind its zero-count precondition: class 3 for its first send to the hosted test
-database, class 2 for re-sends after one hosted run that showed count 0 and a clean result); **DRY-RUN ONLY** (every
-mutants stage, every race-mutant stage, controls-5 and controls-6, any stage that drops a trigger or carries a body
-above 200000 characters). Estimates are in ms on the dry-run database and UNMEASURED.
+database first, row locks only; **3** needs a before-note and the coordinator's answer; **class 3, then 2**: class 3 for
+its first send to the hosted test database, class 2 for re-sends after one hosted run that showed count 0 and a clean
+result; **DRY-RUN ONLY**: its guard refuses the hosted test database. Estimates are in ms on the dry-run database.
+
+DRY-RUN ONLY stages: `controls-5` (in-call rollback and re-apply of M1 (coordinator ruling)), `controls-6` (second send, rollback and re-apply inside the call (ruling D)), `mutants-1` (every mutants stage (ruling D)), `mutants-2` (every mutants stage (ruling D)), `mutants-3` (every mutants stage (ruling D)), `mutants-4` (every mutants stage (ruling D)), `mutants-5` (every mutants stage (ruling D)), `mutants-6` (every mutants stage (ruling D)), `races-1-m` (the race with its mutant installed (coordinator ruling)), `races-2-m` (the race with its mutant installed (coordinator ruling)), `races-3-m` (the race with its mutant installed (coordinator ruling)), `races-4-m` (the race with its mutant installed (coordinator ruling)), `races-5-m` (the race with its mutant installed (coordinator ruling)).
+Class 3, then 2: `controls-3`.
+Stages with an in-call rollback or apply (table locks held to the final RAISE): `controls-5`, `controls-6`, `mutants-5`.
 
 Answer (coordinator ruling F): a hosted-bound stage **expects** its answer when its measured dry-run time is at most
 3000 ms (about 6 s on the hosted database at a ratio of 2); above that, "answer probably lost; result
@@ -147,6 +148,7 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
 | `harness-m1-mutants-6.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |
 | `harness-m1-structure.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |
 | `rollback-20261203100000.sql` | commits | one call that commits by design (the migration text and its ledger row, or the rollback) |
+
 
 Race sessions (`races/`, one call each; the two sessions of a race run at the same time):
 

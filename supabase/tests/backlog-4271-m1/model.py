@@ -204,3 +204,13 @@ STAGE_LOCKS = {
 # Measured dry-run time of each stage in ms (ruling F reads it; check enforces the 15 s budget on the estimate). Filled
 # from the dry-run database as each stage gets its real units; none has them yet.
 MEASURED_MS = {}
+
+# Why each DRY-RUN ONLY stage is (the README's stage sentences are generated from these and the stage table)
+DRY_RUN_REASONS = {
+    'controls-5': 'in-call rollback and re-apply of M1 (coordinator ruling)',
+    'controls-6': 'second send, rollback and re-apply inside the call (ruling D)',
+    **{f'mutants-{i}': 'every mutants stage (ruling D)' for i in range(1, 7)},
+    **{f'races-{i}-m': 'the race with its mutant installed (coordinator ruling)' for i in range(1, 6)},
+}
+# Hosted-bound stages measured over 3,000 ms on the dry-run database that cannot be split, with the reason (none)
+UNSPLITTABLE = {}
