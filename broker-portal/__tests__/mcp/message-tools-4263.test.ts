@@ -11,7 +11,7 @@
  */
 
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { ACCESS_TOKEN, checkAccessOk, expectedDigest } from './fixtures';
 
@@ -25,9 +25,16 @@ import { checkDataToolEnvelope, checkMessageAccessEnvelope, DATA_TOOL_ERRORS } f
 import { resetMcpRateLimitsForTests } from '@/lib/mcp/rateLimit';
 import { scrubSpan, scrubTransaction } from '@/lib/mcp/sentryScrub';
 import { MAX_RESULT_CHARS } from '@/lib/mcp/tools/result';
-import { GET_MESSAGE_SHAPE, LIST_DEAL_MESSAGES_SHAPE, MESSAGE_ABOUT_SENTENCE } from '@/lib/mcp/tools/shapes';
+import {
+  GET_MESSAGE_SHAPE,
+  GET_MESSAGE_SHAPES,
+  LIST_DEAL_MESSAGES_SHAPE,
+  LIST_DEAL_MESSAGES_SHAPES,
+  MESSAGE_ABOUT_SENTENCE,
+} from '@/lib/mcp/tools/shapes';
 import {
   INSTRUCTIONS_MESSAGES,
+  MESSAGE_FLAG_TEXT,
   MESSAGE_TOOL_MESSAGES,
   MESSAGE_TOOL_TEXT,
   SERVER_INSTRUCTIONS,
@@ -734,5 +741,238 @@ describe('argument names equal the migration', () => {
     expect(Object.keys(calls(LIST_FN)[0][1])).toEqual(params('mcp_list_deal_messages'));
     expect(Object.keys(calls(GET_FN)[0][1])).toEqual(params('mcp_get_message'));
     expect(params('mcp_get_message')).toEqual(['p_secret', 'p_at_digest', 'p_resource', 'p_message_id', 'p_part']);
+  });
+});
+
+/**
+ * Frame v2 (planned migration 20261123180000): body_spaces_shortened on each list row and on the opened message.
+ * The v1 answers are the captured ones in fixtures/message-tools-4263.json (transcribed, not edited). The v2 answers
+ * are CONSTRUCTED from the planned 20261123180000 answer: the captured v1 answer with v 2 and the flag added, nothing
+ * else changed. They are re-captured from the database in the migration PR.
+ */
+describe('frame v2: body_spaces_shortened', () => {
+  const FLAG = 'body_spaces_shortened';
+  type Flag = boolean | null;
+  /** v2 list answer: the captured v1 page with v 2 and one flag per row (flagOf picks it). */
+  function listV2(key: string, flagOf: (row: any, i: number) => Flag) {
+    const a = clone(FX[key]);
+    a.result.v = 2;
+    a.result.messages = a.result.messages.map((m: any, i: number) => ({ ...m, [FLAG]: flagOf(m, i) }));
+    return a;
+  }
+  /** v2 get answer: the captured v1 answer with v 2 and the flag on message. */
+  function getV2(key: string, flag: Flag) {
+    const a = clone(FX[key]);
+    a.result.v = 2;
+    a.result.message = { ...a.result.message, [FLAG]: flag };
+    return a;
+  }
+  const emailsTrue = (m: any, i: number): Flag => (m.channel === 'email' ? i % 2 === 0 : false);
+  const unavailable = (r: { isError?: boolean; structuredContent?: unknown; content: Array<{ text: string }> }) => [
+    r.isError,
+    textOf(r),
+    r.structuredContent,
+  ];
+
+  it.each(ERAS)('%s: a v1 list and a v1 get answer are passed on byte for byte, with no flag added', async (mode) => {
+    listAnswer = { data: clone(FX.list_dcap_p1) };
+    const l = await callTool('list_deal_messages', { deal_id: dealOf('list_dcap_p1') }, mode);
+    expect(l.isError).toBeFalsy();
+    expect(textOf(l)).toBe(JSON.stringify(FX.list_dcap_p1.result));
+    expect(JSON.stringify(l.structuredContent)).toBe(JSON.stringify(FX.list_dcap_p1.result));
+    expect(textOf(l)).not.toContain(FLAG);
+    getAnswer = { data: clone(FX.get_email_cc) };
+    const g = await callTool('get_message', { message_id: msgOf('get_email_cc') }, mode);
+    expect(g.isError).toBeFalsy();
+    expect(textOf(g)).toBe(JSON.stringify(FX.get_email_cc.result));
+    expect(JSON.stringify(g.structuredContent)).toBe(JSON.stringify(FX.get_email_cc.result));
+    expect(textOf(g)).not.toContain(FLAG);
+  });
+
+  it.each(ERAS)('%s: a v2 list answer is passed on with each row\'s flag (true, false and null)', async (mode) => {
+    const v2 = listV2('list_da_linked_only', (m, i) => (i === 3 ? null : emailsTrue(m, i)));
+    expect(v2.result.messages.map((m: any) => m[FLAG])).toEqual([true, false, true, null]);
+    listAnswer = { data: v2 };
+    const l = await callTool('list_deal_messages', { deal_id: dealOf('list_da_linked_only') }, mode);
+    expect(l.isError).toBeFalsy();
+    expect(textOf(l)).toBe(JSON.stringify(v2.result));
+    expect(l.structuredContent).toEqual(v2.result);
+  });
+
+  it.each(ERAS)('%s: a v2 get answer is passed on with the flag true, false or null', async (mode) => {
+    for (const [key, flag] of [['get_email_cc', true], ['get_email_cc', false], ['get_text_no_body', null]] as const) {
+      const v2 = getV2(key, flag);
+      getAnswer = { data: v2 };
+      const g = await callTool('get_message', { message_id: msgOf(key) }, mode);
+      expect([key, flag, g.isError]).toEqual([key, flag, undefined]);
+      expect(textOf(g)).toBe(JSON.stringify(v2.result));
+      expect(g.structuredContent!.message[FLAG]).toBe(flag);
+    }
+  });
+
+  const BAD_LISTS: Array<[string, () => any]> = [
+    [
+      'v1 with the flag on every row',
+      () => {
+        const a = listV2('list_dcap_p1', () => false);
+        a.result.v = 1;
+        return a;
+      },
+    ],
+    [
+      'v1 with the flag on one row',
+      () => {
+        const a = clone(FX.list_dcap_p1);
+        a.result.messages[1][FLAG] = true;
+        return a;
+      },
+    ],
+    [
+      'v2 without the flag',
+      () => {
+        const a = clone(FX.list_dcap_p1);
+        a.result.v = 2;
+        return a;
+      },
+    ],
+    [
+      'v2 with one row missing the flag',
+      () => {
+        const a = listV2('list_dcap_p1', () => false);
+        delete a.result.messages[2][FLAG];
+        return a;
+      },
+    ],
+    [
+      'v2 with the flag as text',
+      () => listV2('list_dcap_p1', () => 'true' as unknown as Flag),
+    ],
+    [
+      'v3 with the flag',
+      () => {
+        const a = listV2('list_dcap_p1', () => true);
+        a.result.v = 3;
+        return a;
+      },
+    ],
+    [
+      'v3 without the flag',
+      () => {
+        const a = clone(FX.list_dcap_p1);
+        a.result.v = 3;
+        return a;
+      },
+    ],
+  ];
+  it.each(BAD_LISTS)('list: %s is a failed call', async (_l, make) => {
+    listAnswer = { data: make() };
+    expect(checkDataToolEnvelope(make(), LIST_DEAL_MESSAGES_SHAPES).kind).toBe('transport');
+    const l = await callTool('list_deal_messages', { deal_id: dealOf('list_dcap_p1') });
+    expect(unavailable(l)).toEqual([true, TOOL_MESSAGES.unavailable, undefined]);
+  });
+
+  const BAD_GETS: Array<[string, () => any]> = [
+    [
+      'v1 with the flag',
+      () => {
+        const a = getV2('get_email_cc', false);
+        a.result.v = 1;
+        return a;
+      },
+    ],
+    [
+      'v2 without the flag',
+      () => {
+        const a = clone(FX.get_email_cc);
+        a.result.v = 2;
+        return a;
+      },
+    ],
+    ['v2 with the flag as 0', () => getV2('get_email_cc', 0 as unknown as Flag)],
+    [
+      'v2 with the flag at the top of the result instead of on message',
+      () => {
+        const a = clone(FX.get_email_cc);
+        a.result.v = 2;
+        a.result[FLAG] = true;
+        return a;
+      },
+    ],
+    [
+      'v3 with the flag',
+      () => {
+        const a = getV2('get_email_cc', true);
+        a.result.v = 3;
+        return a;
+      },
+    ],
+    [
+      'v3 without the flag',
+      () => {
+        const a = clone(FX.get_email_cc);
+        a.result.v = 3;
+        return a;
+      },
+    ],
+  ];
+  it.each(BAD_GETS)('get: %s is a failed call', async (_l, make) => {
+    getAnswer = { data: make() };
+    expect(checkDataToolEnvelope(make(), GET_MESSAGE_SHAPES).kind).toBe('transport');
+    const g = await callTool('get_message', { message_id: msgOf('get_email_cc') });
+    expect(unavailable(g)).toEqual([true, TOOL_MESSAGES.unavailable, undefined]);
+  });
+
+  it('each accepted list includes the v1 frame unchanged (the captured answers still pass it alone)', () => {
+    expect(LIST_DEAL_MESSAGES_SHAPES[0]).toBe(LIST_DEAL_MESSAGES_SHAPE);
+    expect(GET_MESSAGE_SHAPES[0]).toBe(GET_MESSAGE_SHAPE);
+    expect(LIST_DEAL_MESSAGES_SHAPES.length).toBe(2);
+    expect(GET_MESSAGE_SHAPES.length).toBe(2);
+  });
+
+  it.each(ERAS)('%s: the declared outputSchema: v is 1 or 2; the flag is declared, nullable and not required', async (mode) => {
+    const { tools } = await listed(mode);
+    const l = tools.find((t) => t.name === 'list_deal_messages')! as any;
+    const g = tools.find((t) => t.name === 'get_message')! as any;
+    for (const t of [l, g]) expect(t.outputSchema.properties.v).toEqual({ type: 'integer', enum: [1, 2] });
+    const row = l.outputSchema.properties.messages.items;
+    const msg = g.outputSchema.properties.message;
+    for (const o of [row, msg]) {
+      expect(o.properties[FLAG]).toEqual({ type: ['boolean', 'null'] });
+      expect(o.required).not.toContain(FLAG);
+    }
+    expect([...row.required].sort()).toEqual(Object.keys(FX.list_dcap_p1.result.messages[0]).sort());
+    expect([...msg.required].sort()).toEqual(Object.keys(FX.get_email_cc.result.message).sort());
+  });
+
+  it('both descriptions carry the flag sentence from MESSAGE_FLAG_TEXT, and the get description says the parts join back to the shown body', () => {
+    const sentence = MESSAGE_FLAG_TEXT.body_spaces_shortened;
+    expect(sentence.startsWith('When body_spaces_shortened is true,')).toBe(true);
+    expect(MESSAGE_TOOL_TEXT.list_deal_messages.description).toContain(sentence);
+    expect(MESSAGE_TOOL_TEXT.get_message.description).toContain(sentence);
+    expect(MESSAGE_TOOL_TEXT.get_message.description).toContain('join the parts in order: they join back to the shown body;');
+  });
+
+  it('the flag sentence has one source: its text appears once in the portal code, and both descriptions interpolate the constant', () => {
+    const files: string[] = [];
+    const walk = (dir: string) => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, e.name);
+        if (e.isDirectory()) walk(p);
+        else if (/\.(ts|tsx)$/.test(e.name)) files.push(p);
+      }
+    };
+    for (const d of ['lib', 'app', 'components']) {
+      const p = path.join(__dirname, '../..', d);
+      if (existsSync(p)) walk(p);
+    }
+    expect(files.length).toBeGreaterThan(10);
+    // A fragment without the apostrophe: a copy in a single- or double-quoted string has the same bytes.
+    const fragment = 'shortened long runs of spaces in this';
+    const hits = files
+      .map((f) => [path.relative(path.join(__dirname, '../..'), f).split(path.sep).join('/'), readFileSync(f, 'utf8').split(fragment).length - 1] as const)
+      .filter(([, n]) => n > 0);
+    expect(hits).toEqual([['lib/mcp/tools/text.ts', 1]]);
+    const text = readFileSync(path.join(__dirname, '../../lib/mcp/tools/text.ts'), 'utf8');
+    expect(text.split('${MESSAGE_FLAG_TEXT.body_spaces_shortened}').length - 1).toBe(2);
   });
 });
