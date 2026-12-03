@@ -143,11 +143,11 @@ def executed_texts(t):
 MIGRATIONS = os.path.join(KIT_HERE, '..', '..', 'migrations')
 
 
-def last_bodies(mig_dir=MIGRATIONS):
+def last_bodies(mig_dir=MIGRATIONS, upto=None):
     """{function name: (version, body)}: the LAST definition of every function, in version order over
-    supabase/migrations/*.sql (name keyed; quoted identifiers accepted)"""
+    supabase/migrations/*.sql up to and including version upto (all when None; name keyed; quoted identifiers accepted)"""
     last = {}
-    for f in sorted(x for x in os.listdir(mig_dir) if x.endswith('.sql')):
+    for f in sorted(x for x in os.listdir(mig_dir) if x.endswith('.sql') and (upto is None or x[:14] <= upto)):
         s = open(os.path.join(mig_dir, f), encoding='utf-8').read()
         for m in re.finditer(r'(?i)CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:"?public"?\s*\.\s*)?"?([A-Za-z_][A-Za-z0-9_]*)"?\s*\(', s):
             b = re.search(r'(?is)\bAS\s+(\$[A-Za-z_0-9]*\$)(.*?)\1', s[m.end():])
@@ -161,9 +161,20 @@ def call_re(name):
     return re.compile(r'(?i)(?<!FUNCTION )(?<![\w."])(?:"?public"?\s*\.\s*)?"?' + re.escape(name) + r'"?\s*\(')
 
 
+SIG_CAST = re.compile(r"'(?:[^']|'')*'\s*::\s*regprocedure\b", re.I)
+SIG_ARG = re.compile(r"(?i)\b(to_regprocedure|regprocedure)\s*\(\s*'(?:[^']|'')*'\s*\)")
+
+
+def signatures_blanked(code):
+    """K-5(iii): a quoted signature is not a call: a single-quoted literal followed by ::regprocedure, or the sole
+    argument of to_regprocedure( / regprocedure(, is replaced by an empty literal. Any other literal (an EXECUTEd
+    'SELECT f(...)') stays scanned."""
+    return SIG_ARG.sub(lambda m: m.group(1) + "('')", SIG_CAST.sub("''::regprocedure", code))
+
+
 def calls(names, text):
-    """the names in names that text (comments skipped) calls"""
-    code = code_only(text)
+    """the names in names that text (comments skipped, quoted signatures blanked) calls"""
+    code = signatures_blanked(code_only(text))
     return sorted({n for n in names if call_re(n).search(code)})
 
 
@@ -201,12 +212,12 @@ def strip_installed(t, allowed):
     return ''.join(out), installed
 
 
-def derive_trapping(mig_dir=MIGRATIONS):
+def derive_trapping(mig_dir=MIGRATIONS, upto=None):
     """{function name: (version of its last definition, None if its own body catches 57014, else the trapping function
     it calls)} for every function whose LAST body catches 57014 or calls (directly or through others) a function that
     does: the transitive closure over the last bodies (C2, D2). Derived from the bodies, not hand-listed. A name built
     at run time (format('%I'), EXECUTE of a composed string) is not seen."""
-    last = last_bodies(mig_dir)
+    last = last_bodies(mig_dir, upto)
     trap = {n: (v, None) for n, (v, body) in last.items() if traps_cancel(body)}
     grew = True
     while grew:
@@ -272,14 +283,33 @@ def stmt_timeout(raw):
 SERVER_LOG_PREFIX = 'SERVER-LOG EXTRACT\n'
 
 
+def extract_headers(raw):
+    """B1-c3: the two header lines of a server-log extract after its first line: 'source: <project> <log timestamp>
+    <log event id>' and 'call: <calls.log line of the send>'. {} when raw is not an extract."""
+    if not raw.startswith(SERVER_LOG_PREFIX):
+        return {}
+    lines = raw[len(SERVER_LOG_PREFIX):].split('\n')
+    return {k: (lines[i][len(k) + 2:].strip() if len(lines) > i and lines[i].startswith(k + ': ') else None)
+            for i, k in enumerate(('source', 'call'))}
+
+
 def server_log_extract(raw, marker):
     """R5: a result read from the server log (ruling F). Accepted input: a file whose first line is exactly
-    'SERVER-LOG EXTRACT' and whose remaining text is the raw message of the call's final RAISE as the server logged it:
+    'SERVER-LOG EXTRACT', then 'source: <project> <log timestamp> <log event id>' and 'call: <calls.log line of the
+    send>' (B1-c3; the coordinator records the extract's md5 with the run), then the raw message of the call's final
+    RAISE as the server logged it:
     '<marker> {json}', optionally preceded by 'ERROR:  P0001: ' or 'ERROR:  ', with nothing after the JSON but
     whitespace. None when raw is not such a file; otherwise (problem or None, result object)."""
     if not raw.startswith(SERVER_LOG_PREFIX):
         return None
-    t = re.sub(r'^(?:ERROR:\s+(?:P0001:\s+)?)', '', raw[len(SERVER_LOG_PREFIX):].strip())
+    hd = extract_headers(raw)
+    for k in ('source', 'call'):
+        if not hd.get(k):
+            return f'server-log extract: no {k}: header line (line {2 if k == "source" else 3})', None
+    if len(hd['source'].split()) < 3:
+        return 'server-log extract: source: needs <project> <log timestamp> <log event id>', None
+    body = raw[len(SERVER_LOG_PREFIX):].split('\n', 2)[2]
+    t = re.sub(r'^(?:ERROR:\s+(?:P0001:\s+)?)', '', body.strip())
     if not t.startswith(marker + ' '):
         return f'server-log extract: the message is not {marker}: ' + t[:120].replace('\n', ' '), None
     try:
@@ -326,7 +356,8 @@ def transport(raw, marker):
 # ------------------------------------------------------------------------------------------------ the kit
 class Kit:
     def __init__(self, here, rel, version, label, tag, result_marker, file_prefix, model, unit_body, what, readme_parts,
-                 static_checks=None, migration_exists=None, dbwide_bodies=None, extra_classes=None, generated_bodies=()):
+                 static_checks=None, migration_exists=None, dbwide_bodies=None, extra_classes=None, generated_bodies=(),
+                 declared_mutants=(), mig_dir=MIGRATIONS, trapping_upto=None):
         self.here, self.rel, self.version, self.label, self.tag = here, rel, version, label, tag
         self.result_marker, self.file_prefix, self.M, self.unit_body = result_marker, file_prefix, model, unit_body
         self.what, self.readme_parts = what, readme_parts
@@ -342,7 +373,8 @@ class Kit:
         self._args = dict(here=here, rel=rel, version=version, label=label, tag=tag, result_marker=result_marker,
                           file_prefix=file_prefix, model=model, unit_body=unit_body, what=what, readme_parts=readme_parts,
                           static_checks=static_checks, migration_exists=migration_exists, dbwide_bodies=dbwide_bodies,
-                          extra_classes=extra_classes, generated_bodies=generated_bodies)
+                          extra_classes=extra_classes, generated_bodies=generated_bodies, declared_mutants=declared_mutants,
+                          mig_dir=mig_dir, trapping_upto=trapping_upto)
         self.static_checks = dict(static_checks or {})
         self.migration_exists = migration_exists
         self.STAGES = list(model.STAGES)
@@ -355,8 +387,33 @@ class Kit:
         self.MODE_OF = {f: m for s in self.STAGES for f, m in self.files_of(s).items()}
         self.STAGE_OF_MODE = {m: s for s in self.STAGES for m in self.files_of(s).values()}
         self.MODES = list(self.STAGE_OF_MODE)
-        # K-3: function bodies a stage may install: every body in the migrations, and every body the folder generates
-        self.allowed_bodies = ALLOWED_BODIES | {md5(b) for b in generated_bodies}
+        # K-5(v): the functions that catch the cancel, as of this folder's own version (a later migration does not
+        # change an earlier folder's list or README); the allowed bodies stay every body of every migration
+        self.trapping = derive_trapping(mig_dir, trapping_upto or version)
+        allowed_all = all_bodies(mig_dir)
+        # K-3 / K-3b: function bodies a stage may install: every body in the migrations, and every body the folder
+        # generates, EXCEPT a generated body that catches the cancel and is neither a migration body nor a declared
+        # mutant (source body in the migrations, mutant body) whose source catches it with the same conditions: a
+        # mutant may never add a handler
+        mut = {md5(b): src for src, b in declared_mutants}
+        self.generated_problems = []
+        ok_gen = set()
+        for b in generated_bodies:
+            h = md5(b)
+            if h in allowed_all or not traps_cancel(b):
+                ok_gen.add(h)
+            elif h in mut and md5(mut[h]) in allowed_all and sorted(traps_cancel(mut[h])) == sorted(traps_cancel(b)):
+                ok_gen.add(h)
+            else:
+                self.generated_problems.append(f'K-3b: a generated body ({h}) catches 57014 and is neither a migration body nor a declared '
+                                               'mutant whose source catches it the same way')
+        self.allowed_bodies = allowed_all | ok_gen
+        # K-5(iv): EXECUTEd texts that are a migration file, or this folder's own apply / rollback file, may hold a SET
+        # without LOCAL (SET ROLE / RESET ROLE); the statement_timeout and transaction-control checks still apply
+        # (compared as executed_texts() returns them: comments removed)
+        texts = [open(os.path.join(mig_dir, x), encoding='utf-8').read() for x in os.listdir(mig_dir) if x.endswith('.sql')]
+        texts += [open(os.path.join(here, f), encoding='utf-8').read() for f in (extra_classes or {}) if os.path.exists(os.path.join(here, f))]
+        self.exec_files = {md5(code_only(x)) for x in texts}
         # the folder's other .sql files (apply and rollback files commit by design)
         self.extra_classes = dict(extra_classes or {})
         self.CALL_CLASSES = {**{f: 'rolled_back' for f in self.HARNESSES if '/' not in f}, **self.extra_classes}
@@ -562,7 +619,7 @@ END $stage{self.tag}$;
     # ---------------------------------------------------------------------------------------- the checks
     def stage_problems(self, h, stage_units=None):
         """the stage rules on {relative file: text}"""
-        p = []
+        p = list(self.generated_problems)
         GD, SD, RM = self.GUARD_DO, self.STAGE_DO, self.result_marker
         for f, t in sorted(h.items()):
             mode = self.MODE_OF.get(f)
@@ -571,7 +628,9 @@ END $stage{self.tag}$;
                 continue
             stage = self.STAGE_OF_MODE[mode]
             dro = self.stage_class(stage, stage_units) == 'DRY-RUN ONLY'
-            if not t.startswith(f'-- {os.path.basename(f)} ') or [c for c in t if ord(c) > 126 or (ord(c) < 32 and c != '\n')]:
+            # K-5: the installed allowed bodies are stripped ONCE; every rule below runs on the stripped text
+            t_scan, installed = strip_installed(t, self.allowed_bodies)
+            if not t.startswith(f'-- {os.path.basename(f)} ') or [c for c in t_scan if ord(c) > 126 or (ord(c) < 32 and c != '\n')]:
                 p.append(f'{f}: header, or a character outside printable ASCII')
             p += [f'{f}: call shape: {x}' for x in call_shape.rolled_back(t)]
             bv = bound_values(t)
@@ -585,11 +644,10 @@ END $stage{self.tag}$;
                     p.append(f'{f}: hosted-bound stage without exactly one test database marker (one occurrence, so a dry-run substitution is one)')
             if SESSION_ENDING.search(t):
                 p.append(f'{f}: a session-ending limit ({SESSION_ENDING.search(t).group(1)}): bounds are error-level only')
-            t_scan, installed = strip_installed(t, self.allowed_bodies)
             tc = traps_cancel(t_scan)
             if tc:
                 p.append(f'{f}: a handler that catches 57014 (the statement bound must end the call): WHEN {tc[0]}')
-            p += self.unit_block_problems(f, t, extra_trapping={n for n, c in installed.items() if c})
+            p += self.unit_block_problems(f, t_scan, extra_trapping={n for n, c in installed.items() if c})
             # C4: statement_timeout only in the two top-level SET LOCALs; no transaction control or plain SET in an
             # EXECUTEd text
             code = code_only(t)
@@ -597,8 +655,9 @@ END $stage{self.tag}$;
             if n_st != 2:
                 p.append(f'{f}: statement_timeout appears {n_st} times outside comments (only the two top-level SET LOCALs may set it)')
             for x in executed_texts(t):
+                known = md5(x) in self.exec_files
                 for st in call_shape.statements(x):
-                    if TXN_STMT.match(st.strip()) or SET_SESSION.match(st.strip()):
+                    if TXN_STMT.match(st.strip()) or (SET_SESSION.match(st.strip()) and not known):
                         p.append(f'{f}: an EXECUTEd text holds transaction control or a SET without LOCAL: {" ".join(st.split())[:40]!r}')
             if [s for s, v in bv if v is None]:
                 p.append(f'{f}: a statement runs without a statement_timeout: {[s for s, v in bv if v is None][0]!r}')
@@ -661,7 +720,7 @@ END $stage{self.tag}$;
         call = calls
         inside = ''.join(b for _u, b in blocks)
         rest = t.replace(inside, '') if inside else t
-        trapping = set(TRAPPING) | set(extra_trapping)
+        trapping = set(self.trapping) | set(extra_trapping)
         outside = call(trapping, rest)
         if outside:
             p.append(f'{f}: a call to {outside[0]} (it catches 57014) outside any unit')
@@ -779,7 +838,7 @@ END $stage{self.tag}$;
         races = ('\nRace sessions (`races/`, one call each; the two sessions of a race run at the same time):\n\n'
                  '| File | Class | Sent as |\n|---|---|---|\n' + races + '\n') if races else ''
         trapping = '\n'.join(f'   - `{n}` (last defined in {v}; ' + ('its own handler' if via is None else f'calls `{via}`') + ')'
-                              for n, (v, via) in TRAPPING.items())
+                              for n, (v, via) in self.trapping.items())
         return f"""# {rp['title']}
 
 **SCAFFOLD.** Every stage file below has its real guard, its bounds, its cut checks, its rolled-back call shape and its
@@ -830,7 +889,7 @@ planned ids and their stages) and `lib/` are its sources.
    good. The list is derived from the last body of every function in `supabase/migrations/*.sql`, transitively (a
    function that calls a listed function is listed); a call is matched schema-qualified or not, with quoted
    identifiers or not. A function name built at run time (`format('%I', ...)`, an EXECUTE of a composed string) is
-   invisible to this rule. {len(TRAPPING)} today ({sum(1 for v in TRAPPING.values() if v[1] is None)} with their own handler):
+   invisible to this rule. {len(self.trapping)} today ({sum(1 for v in self.trapping.values() if v[1] is None)} with their own handler):
 {trapping}
 8. A unit that calls a database-wide function (`model.DBWIDE_CALLS`) first counts other owners' rows that function could
    act on (`model.DBWIDE_COUNT_SQL`; the result carries the count as a number only) and calls it only when the count is
@@ -957,8 +1016,15 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
             return [f'NOT OK {mode}: {prob}'], 'NOT OK'
         if not isinstance(res, dict) or res.get('mode') != mode:
             return [f'NOT OK {mode}: the result is from another call ({res.get("mode") if isinstance(res, dict) else None})'], 'NOT OK'
-        out, bad, not_run = [f'mode: {mode}', f'answer: {self.answer(self.STAGE_OF_MODE[mode])} (ruling F)',
-                             'source: ' + ('server-log extract' if raw.startswith(SERVER_LOG_PREFIX) else 'the call\'s answer')], 0, 0
+        hd = extract_headers(raw)
+        if hd:
+            mine = [os.path.basename(f) for f, m in self.MODE_OF.items() if m == mode]
+            if not any(x in hd['call'] for x in mine):
+                return [f'NOT OK {mode}: the extract\'s call: line names another file than {mine[0]}: {hd["call"][:120]}'], 'NOT OK'
+        out = [f'mode: {mode}', f'answer: {self.answer(self.STAGE_OF_MODE[mode])} (ruling F)',
+               'source: ' + ('server-log extract' if hd else 'the call\'s answer')]
+        out += [f'extract source: {hd["source"]}', f'extract call: {hd["call"]}'] if hd else []
+        bad, not_run = 0, 0
         if res.get('scaffold') is not False:
             out.append('PLACEHOLDER the stage is a scaffold: its units are placeholders, so there is no result')
             bad += 1
@@ -1128,7 +1194,9 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
             cases.append((f'{ra}: the session B output given', ra, env(good(rb)), 'NOT OK'))
             self.n_race_cases += 1
         cases.append(('an unknown mode', 'mutants', env(good(ms)), 'NOT OK'))
-        ext = lambda obj, pre='ERROR:  P0001: ': SERVER_LOG_PREFIX + pre + RM + ' ' + json.dumps(obj) + '\n'
+        cl = lambda m: f"call: 2026-12-03T00:00:00Z\t1.0s\tMad/{self.rel}/{[os.path.basename(f) for f, x in self.MODE_OF.items() if x == m][0]}\trepo {'0' * 32}\tsent {'0' * 32}\tkt-sql: HTTP 599\t{m}\n"
+        SRC = 'source: test-project 2026-12-03T00:00:01Z 0a1b2c3d\n'
+        ext = lambda obj, pre='ERROR:  P0001: ', hdr=None: SERVER_LOG_PREFIX + (SRC + cl(two) if hdr is None else hdr) + pre + RM + ' ' + json.dumps(obj) + '\n'
         cases.append((f'{two}: a server-log extract of a good result', two, ext(good(two)), 'OK'))
         cases.append((f'{two}: a server-log extract without the ERROR prefix', two, ext(good(two), ''), 'OK'))
         c = good(two); c['unit:' + u2[0]]['res'] = 'FAIL: x'
@@ -1136,6 +1204,10 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         cases.append((f'{two}: a server-log extract cut inside its JSON', two, ext(good(two))[:-20], 'NOT OK'))
         cases.append((f'{two}: a server-log extract of another message', two, SERVER_LOG_PREFIX + 'ERROR:  P0001: OTHER {}\n', 'NOT OK'))
         cases.append((f'{two}: a raw RAISE text without the SERVER-LOG EXTRACT line', two, RM + ' ' + json.dumps(good(two)), 'NOT OK'))
+        # B1-c3: the source and call header lines are required, and the call must be this mode's file
+        cases.append((f'{two}: a server-log extract without its source: line', two, ext(good(two), hdr=cl(two)), 'NOT OK'))
+        cases.append((f'{two}: a server-log extract without its call: line', two, ext(good(two), hdr=SRC), 'NOT OK'))
+        cases.append((f'{two}: a server-log extract whose call: line is another stage file (wrong mode)', two, ext(good(two), hdr=SRC + cl(other)), 'NOT OK'))
         for u, f in P['dbw'][:1]:
             md = self.MODE_OF[f]
             c = good(md); c['unit:' + u]['other_owners_rows'] = 3
@@ -1303,6 +1375,107 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
                           f'{P["f_two"]}: DRY-RUN ONLY stage without the dry-run-only guard'))
         return cases
 
+    def k5_selftest(self, verdict_line):
+        """K-5 (i)-(v) and K-3b: red and green cases on the generated texts and on kits built with other inputs"""
+        fails = 0
+        P = self.P
+        ht, two = P['f_two'], P['two']
+        u0 = self.M.STAGE_UNITS[two][0]
+        ph = "      res := 'PLACEHOLDER';\n"
+        blk = self.unit(u0)
+        assert self.HARNESSES[ht].count(blk) == 1 and blk.count(ph) == 1
+        inst = lambda text: "      EXECUTE $inst$" + text + "$inst$;\n"
+        src = open(os.path.join(MIGRATIONS, '20261123140000_backlog_4263_mcp_message_tools.sql'), encoding='utf-8').read()
+        m = re.search(r'CREATE OR REPLACE FUNCTION public\.mcp_get_message\(.*?AS (\$\w*\$)(.*?)\1;', src, re.S)
+        stmt, body = m.group(0), m.group(2)
+
+        def run(name, kit, new_blk, want=None):
+            h = {**kit.HARNESSES, ht: kit.HARNESSES[ht].replace(blk, new_blk, 1)}
+            assert h[ht] != kit.HARNESSES[ht], ('MUTATION NOT APPLIED', name)
+            print(f'MUTATION APPLIED {name}')
+            pr = kit.stage_problems(h)
+            if want is None:   # a green case: no problem at all in the mutated file
+                bad = [x for x in pr if x.startswith(ht)]
+                print(('ok   green: ' if not bad else 'FAIL not green: ') + name + (f' -> {bad[0]}' if bad else ''))
+                return bool(bad)
+            return verdict_line(name, pr, want)
+        ell = '\u2026'
+        # (i) non-ASCII: allowed only inside an allowed installed body, never escaped
+        fails += run('K-5(i): U+2026 in a unit comment outside any body', self, blk.replace(ph, f'      -- see{ell}\n' + ph), 'outside printable ASCII')
+        b_ell = body.replace('BEGIN', '-- note' + ell + '\nBEGIN', 1)
+        k_ell = Kit(**{**self._args, 'generated_bodies': tuple(self._args.get('generated_bodies') or ()) + (b_ell,),
+                       'declared_mutants': ((body, b_ell),)})
+        st_ell = stmt.replace(body, b_ell, 1)
+        fails += run('K-5(i): U+2026 inside an allowed installed body (green)', k_ell, blk.replace(ph, inst(st_ell) + ph))
+        fails += run('K-5(i): U+2026 inside an installed body with one other character changed', k_ell,
+                     blk.replace(ph, inst(st_ell.replace('BEGIN', 'BEGIN ', 1)) + ph), 'outside printable ASCII')
+        # (ii) D1 on the stripped text: an allowed body's own handler is not seen; the unit's misplaced undo still is
+        undo = "      RAISE EXCEPTION 'undo-unit';\n    EXCEPTION WHEN OTHERS THEN\n"
+        moved = "      NULL;\n    EXCEPTION WHEN OTHERS THEN\n      RAISE EXCEPTION 'undo-unit';\n"
+        assert blk.count(undo) == 1
+        fails += run('K-5(ii): an allowed body installed in a unit (green: its handlers are not the unit\'s)', self, blk.replace(ph, inst(stmt) + ph))
+        fails += run('K-5(ii): the undo RAISE moved into the handler of a unit that installs an allowed body', self,
+                     blk.replace(ph, inst(stmt) + ph).replace(undo, moved), 'is not the statement right before its EXCEPTION WHEN OTHERS')
+        # (iii) a quoted signature is not a call; a call (also inside an EXECUTEd literal) is
+        t2 = 'public._mcp_todo_call(text,bytea,text,text,jsonb)'
+        if '_mcp_todo_call' in self.trapping:
+            fails += run('K-5(iii): PERFORM public._mcp_todo_call(...) from an undeclared unit', self,
+                         blk.replace(ph, "      PERFORM public._mcp_todo_call('a', NULL, 'b', 'c', '{}'::jsonb);\n" + ph), 'calls _mcp_todo_call, which catches 57014')
+        fails += run(f"K-5(iii): EXECUTE 'SELECT public.{TRAP_PICK}(...)' from an undeclared unit", self,
+                     blk.replace(ph, f"      EXECUTE 'SELECT public.{TRAP_PICK}(NULL, NULL, NULL, NULL, 1)';\n" + ph), f'calls {TRAP_PICK}, which catches 57014')
+        fails += run('K-5(iii): regprocedure literals in a unit (green)', self,
+                     blk.replace(ph, f"      PERFORM '{t2}'::regprocedure;\n      PERFORM to_regprocedure('public.{TRAP_PICK}(text,bytea,text,text,integer)');\n"
+                                     f"      PERFORM pg_catalog.regprocedure('{t2}');\n" + ph))
+        # (iv) SET without LOCAL: skipped only for an EXECUTEd text that is a migration file or the folder's apply/rollback
+        mf = '20261112170000_backlog_4238_mcp_oauth_server.sql'
+        mt = open(os.path.join(MIGRATIONS, mf), encoding='utf-8').read()
+        assert re.search(r'(?m)^SET ROLE ', mt) and '$mx$' not in mt
+        fails += run(f'K-5(iv): the migration text {mf[:14]} EXECUTEd in a unit (green; it holds SET ROLE)', self,
+                     blk.replace(ph, '      EXECUTE $mx$' + mt + '$mx$;\n' + ph))
+        fails += run('K-5(iv): EXECUTE \'SET ROLE postgres\' on its own', self, blk.replace(ph, "      EXECUTE 'SET ROLE postgres';\n" + ph),
+                     'a SET without LOCAL')
+        fails += run(f'K-5(iv): the migration text {mf[:14]} with one byte changed', self,
+                     blk.replace(ph, '      EXECUTE $mx$' + mt.replace('SET ROLE', 'SET  ROLE', 1) + '$mx$;\n' + ph), 'a SET without LOCAL')
+        fails += run(f'K-5(iv): the migration text {mf[:14]} followed by SET LOCAL statement_timeout (still checked)', self,
+                     blk.replace(ph, '      EXECUTE $mx$' + mt + "$mx$;\n      EXECUTE $q$SET LOCAL statement_timeout = '0'$q$;\n" + ph), 'statement_timeout appears 3 times')
+        # (v) the trapping list and README as of the folder's own version: a later migration changes neither
+        import tempfile
+        last_v = max(x[:14] for x in os.listdir(MIGRATIONS) if x.endswith('.sql'))
+        with tempfile.TemporaryDirectory() as tmp:
+            for x in os.listdir(MIGRATIONS):
+                if x.endswith('.sql'):
+                    os.symlink(os.path.join(os.path.abspath(MIGRATIONS), x), os.path.join(tmp, x))
+            later = ('CREATE OR REPLACE FUNCTION public.mcp_get_message(p text) RETURNS text LANGUAGE plpgsql AS $f$ BEGIN RETURN p; END $f$;\n'
+                     'CREATE OR REPLACE FUNCTION public.zz_later_trap() RETURNS void LANGUAGE plpgsql AS $f$ BEGIN PERFORM 1; '
+                     'EXCEPTION WHEN query_canceled THEN NULL; END $f$;\n')
+            open(os.path.join(tmp, '99991231000000_synthetic_later.sql'), 'w').write(later)
+            moved_all = derive_trapping(tmp) != derive_trapping(MIGRATIONS)
+            a = Kit(**{**self._args, 'trapping_upto': last_v})
+            b = Kit(**{**self._args, 'trapping_upto': last_v, 'mig_dir': tmp})
+            same = a.trapping == b.trapping and a.readme() == b.readme()
+        print(('ok   ' if moved_all and same else 'FAIL ') + f'K-5(v): a synthetic later migration changes neither the list nor the README '
+              f'(it would change the unbounded list: {moved_all}; list and README equal at {last_v}: {same})')
+        fails += not (moved_all and same)
+        # K-3b: a generated body that catches the cancel must be a migration body or a declared mutant catching it the same way
+        junk = "\nBEGIN\n  PERFORM 1;\nEXCEPTION WHEN query_canceled THEN\n  NULL;\nEND\n"
+        kj = Kit(**{**self._args, 'generated_bodies': tuple(self._args.get('generated_bodies') or ()) + (junk,)})
+        junk_stmt = 'CREATE OR REPLACE FUNCTION public.junk4271() RETURNS void LANGUAGE plpgsql AS $j$' + junk + '$j$'
+        fails += run('K-3b: a generated body with a handler no migration has, installed as public.junk4271', kj,
+                     blk.replace(ph, inst(junk_stmt) + ph), 'catches 57014')
+        print('MUTATION APPLIED K-3b: the same body only listed in generated_bodies')
+        fails += verdict_line('K-3b: the same body only listed in generated_bodies', kj.stage_problems(kj.HARNESSES), 'K-3b: a generated body')
+        mutant = body.replace('BEGIN', 'BEGIN\n  PERFORM 1;', 1)
+        assert traps_cancel(mutant) == traps_cancel(body)
+        km = Kit(**{**self._args, 'generated_bodies': tuple(self._args.get('generated_bodies') or ()) + (mutant,), 'declared_mutants': ((body, mutant),)})
+        fails += run('K-3b: a declared mutant whose source catches the cancel the same way (green)', km, blk.replace(ph, inst(stmt.replace(body, mutant, 1)) + ph))
+        plain = next(b.group(2) for b in re.finditer(r'(?is)\bAS\s+(\$[A-Za-z_0-9]*\$)(.*?)\1', src) if not traps_cancel(b.group(2)) and 'BEGIN' in b.group(2))
+        added = plain.replace('BEGIN', 'BEGIN\n  BEGIN PERFORM 1; EXCEPTION WHEN query_canceled THEN NULL; END;', 1)
+        assert added != plain and traps_cancel(added)
+        ka = Kit(**{**self._args, 'generated_bodies': tuple(self._args.get('generated_bodies') or ()) + (added,), 'declared_mutants': ((plain, added),)})
+        print('MUTATION APPLIED K-3b: a declared mutant that ADDS a handler its source does not have')
+        fails += verdict_line('K-3b: a declared mutant that ADDS a handler its source does not have', ka.stage_problems(ka.HARNESSES), 'K-3b: a generated body')
+        return fails
+
     def selftest(self, green_ok=False):
         fails = 0
         self.n_race_cases = 0
@@ -1332,6 +1505,7 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         pr = [x for x in self.stage_problems({**self.HARNESSES, f_g: t_g}) if 'catches 57014' in x or 'statement_timeout' in x or 'EXECUTEd' in x]
         print(('ok   ' if not pr else 'FAIL ') + f'K-3: a unit EXECUTEs the 20261123140000 mcp_get_message definition: accepted ({len(pr)} problems)')
         fails += bool(pr)
+        fails += self.k5_selftest(verdict_line)
         # K-2: a body per unit
         u0 = self.M.STAGE_UNITS[self.P['two']][0]
         dflt = self.unit_body[None] if isinstance(self.unit_body, dict) else self.unit_body
@@ -1489,7 +1663,8 @@ def demo_kit(no_race=False):
     parts = {'title': 'demo', 'header_id': 'DEMO', 'not_yet': 'demo.', 'jest': 'demo.test.ts', 'fixture_users': 'demo.'}
     return Kit(here=KIT_HERE, rel='supabase/tests/backlog-4271-common/demo', version='20000101000000', label='harness-demo',
                tag='demo0', result_marker='DEMO_RESULT', file_prefix='harness-demo-', model=demo_model(no_race),
-               unit_body=body, what=what, readme_parts=parts, dbwide_bodies={'demo_dbwide_fn': DEMO_BODY})
+               unit_body=body, what=what, readme_parts=parts, dbwide_bodies={'demo_dbwide_fn': DEMO_BODY},
+               trapping_upto='99999999999999')
 
 
 if __name__ == '__main__':
