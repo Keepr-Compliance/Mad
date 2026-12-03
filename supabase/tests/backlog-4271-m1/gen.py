@@ -78,6 +78,11 @@ MIGRATION_EXISTS = any(f.startswith(VERSION + '_') for f in os.listdir(os.path.j
 # D3: the body of each database-wide function that M1 will deploy. Today: its current last definition (M1's own claim
 # body does not exist yet); the build replaces this with the body M1 generates.
 DBWIDE_BODIES = {'cloud_blob_erase_claim': MG.CLAIM_BODY}
+# the fixture and the real unit bodies (fixture.py); stages without them stay scaffolds
+FX = _load('fixture4271m1', os.path.join(HERE, 'fixture.py'))
+for _k in ('FIXTURE_PRODUCERS', 'DIRECT_TABLES', 'FIXTURE_COPIES', 'FIXTURE_TABLES', 'FIXTURE_BODY', 'REQUIRES_LEDGER', 'EXCLUDES_LEDGER'):
+    setattr(M, _k, getattr(FX, _k))
+UNIT_BODY = {**FX.UNIT_BODIES, None: UNIT_BODY}
 # the rollback part's catalogue fingerprint (FP0): every function M1 writes and its four tables (unless the model names them)
 if not getattr(M, 'FINGERPRINT_OBJECTS', None):
     M.FINGERPRINT_OBJECTS = ([f"function:{MG.SIGS[fn] if MG.SIGS[fn].startswith('public.') else 'public.' + MG.SIGS[fn]}" for fn in sorted(MG.SIGS)]
