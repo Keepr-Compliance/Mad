@@ -1,0 +1,230 @@
+"""BACKLOG-4272 (K2), migration 20261203110000: the planned controls and mutants of the M2 harness (message readers),
+and the stages they run in. Data only; gen.py reads it by file location.
+
+Two separate sources, so that "an id in no stage" and "an id in two stages" can both be detected:
+  PLANNED       every control, negative control and mutant the plan names for K2 (plan.md b.2, c.5, g, h.2, h.3, h.6;
+                the K2 task plan's "Tests and controls"), with where it is written down
+  STAGE_UNITS   which stage runs each of them, plus the pseudo-stage 'static' for checks that gen.py and jest run on the
+                migration text, not on a database
+gen.py check also reads the unit ids back out of the generated files and compares all three.
+
+Stages (plan.md k, "Harness stage budget", m2 row, adjusted):
+  fixtures, structure, controls-1 (list predicates), controls-2 (get predicates, deals_more), controls-3 (inert
+  columns, read log, connect notice, scope trigger, inactive-computer write refusal), controls-4 (second send,
+  rollback + re-apply; the name the coordinator's ruling D uses), controls-5 (the mcp_connections writer-path set,
+  added by plan Rev 7 after the stage table was written; it holds the two units that call database-wide functions, so
+  only this stage carries their send class), mutants-1..5, cap.
+  mutants-5 holds the cap stage's mutant: a mutant may only sit in a mutants stage (the kit's partition rule), and it
+  needs the cap fixture.
+
+Cost classes are UNMEASURED estimates until the dry-run database measures each unit (the 'ms' each unit records).
+"""
+
+# kind: control | negative | mutant | fixture | static
+# flags: drops_trigger (drops or disables a trigger: a table-level lock, DRY-RUN ONLY); in_call_apply (needs M2 applied or
+#        rolled back inside the call)
+CONJUNCTS = [
+    ('01', 'message_owner', 'the message belongs to the caller'),
+    ('02', 'link_owner', 'the link belongs to the caller'),
+    ('03', 'deal_owner', 'the deal belongs to the caller'),
+    ('04', 'message_live', 'the message is not removed'),
+    ('05', 'link_live', 'the link is not removed'),
+    ('06', 'link_state', "the link state is 'linked' or 'needs_review'"),
+    ('07', 'deal_live', 'the deal is not removed'),
+    ('08', 'deal_confirmed', 'the deal is confirmed'),
+    ('09', 'deal_install_active', 'one_computer on: the deal is on the active computer'),
+    ('10', 'message_install_active', 'one_computer on: the message is on the active computer'),
+    ('11', 'messages_upload_gate', 'the messages_upload switch gate'),
+    ('12', 'entitlement_gate', 'the entitlement gate'),
+]
+
+PLANNED = {
+    # fixtures (plan.md h, the rule above h.1; k.R4.3)
+    'FX1_new_writer_link_id_differs': ('fixture', 'h rule: a fixture link with id <> cloud_message_id', 'S', ()),
+    'FX2_connections_read_and_todos': ('fixture', 'k.R4.3: fx4271-conn-read (mcp:read), fx4271-conn-todos', 'S', ()),
+    'FX3_message_on_22_deals': ('fixture', 'h.2 deals_more fixture (22 links, 21 visible)', 'S', ()),
+    # structure: reads the catalogue only
+    'ST1_postcheck_passes': ('control', 'b.2 Post-check (seven bodies: md5, owner, security, volatility, config, grantees)', 'S', ()),
+    'ST2_no_function_body_names_retired_tables': ('control', 'b.2 Post-check (Rev 2, M2): no exemption', 'S', ()),
+    'ST3_retired_tables_no_api_role_privilege': ('control', 'b.2 Revokes (Rev 4, P3)', 'S', ()),
+    'ST4_new_columns_and_triggers_present': ('control', 'b.2 Adds; a.2', 'S', ()),
+    'CT1b_todo_tables_fingerprint_after_m2': ('control', 'g C-T1 (SR Q10: the M1+M2 half in m2)', 'S', ()),
+    # controls-1: list predicates (h.2), the list halves of R5 and C-I1 (k.R4.1), list frame v1
+    'LP00_listed_when_every_conjunct_holds': ('control', 'h.2 baseline', 'S', ()),
+    **{f'LP{n}_{name}': ('control', f'h.2 list conjunct: {what}', 'S', ()) for n, name, what in CONJUNCTS},
+    'R5L_soft_removed_deal_hidden_from_list': ('control', 'h.1 R5 reader half (Rev 4, P3)', 'S', ()),
+    'CI1L_scope_all_linkless_message_not_listed': ('control', 'a.2 C-I1 reader half (Rev 4, P3)', 'S', ()),
+    'LV1_list_frame_v1_keys_unchanged': ('control', 'b.2 Reader shapes: list frame v1', 'S', ()),
+    'LW1_list_tool_logs_listed_deal': ('control', 'c.3 Read log: list unchanged (through the tool)', 'M', ()),
+    # controls-2: get predicates (h.2), deals_more (Rev 2, M8), frame v3, the get halves of R5 and C-I1
+    'GP00_returned_when_a_link_satisfies_every_conjunct': ('control', 'h.2 baseline', 'S', ()),
+    **{f'GP{n}_{name}': ('control', f'h.2 get conjunct: {what}', 'S', ()) for n, name, what in CONJUNCTS},
+    'R5G_soft_removed_deal_get_shows_other_deal_only': ('control', 'h.1 R5 reader half: not_found; deals[] = [E]', 'S', ()),
+    'CI1G_scope_all_linkless_message_not_returned': ('control', 'a.2 C-I1 reader half', 'S', ()),
+    'DM1_deals_more_counts_visible_links_only': ('control', 'h.2 deals_more (Rev 2, M8)', 'S', ()),
+    'GV3_get_frame_v3_keys': ('control', 'b.2 Reader shapes: get frame v3', 'S', ()),
+    'GW1_get_tool_answers_frame_v3': ('control', 'c.3 (through the tool)', 'M', ()),
+    # controls-3: inert columns (h.3), read log (c.3, Rev 2 S1), connect notice (g W4/W9), C-W3b, C-W5d (g W5 case 4)
+    'CI3_ceiling_all_answers_identical': ('control', 'a.2 C-I3 ceiling half, by INSERT (k.R4.2)', 'M', ()),
+    'CI3i_ceiling_change_refused': ('control', 'a.2 C-I3 immutability half', 'S', ()),
+    'CI4_read_log_never_null_deal': ('control', 'a.2 C-I4', 'S', ()),
+    'RL1_get_logs_one_row_first_deal': ('control', 'c.3 Read log (Rev 2, S1)', 'M', ()),
+    'RL2_reads_list_shows_removed_message': ('control', 'c.3 mcp_list_my_message_reads LEFT JOIN', 'S', ()),
+    'CW3b_scope_change_refused': ('control', 'g W3 C-W3b', 'S', ()),
+    'CN1_exchange_sets_can_change_todos': ('control', 'b.2 mcp_exchange_code edit; g W4', 'M', ()),
+    'CW5d_refused_on_inactive_computer_deal': ('control', 'g W5 case 4 C-W5d (Rev 2, M7): refused, nothing written', 'M', ()),
+    'CW5d_applied_on_active_computer_deal': ('control', 'g W5 case 4 C-W5d', 'M', ()),
+    'CW5d_applied_with_one_computer_off': ('control', 'g W5 case 4 C-W5d', 'M', ()),
+    # controls-4: second send, rollback, re-apply (b.2); the account-level half of C-I3 (k.R4.2: dry-run only)
+    'SEND2_second_send_refused_23505': ('control', 'b.2 Second send (M5)', 'L', ('in_call_apply',)),
+    'RB1_rollback_refuses_null_deal_id': ('control', 'b.2 Rollback; task plan acceptance', 'L', ('in_call_apply',)),
+    'RBRA_rollback_restores_then_reapply': ('control', 'b.2 Rollback (seven bodies by extraction, SELECT granted back); i. ACID', 'L', ('in_call_apply',)),
+    'CI3b_account_level_all_answers_identical': ('control', 'a.2 C-I3 account-level half (k.R4.2: trigger disabled)', 'M', ('drops_trigger',)),
+    # controls-5: the mcp_connections writer-path set (c.5, Rev 7) and the notice claim
+    'WP1_approve_inserts_ceiling_deal': ('control', 'c.5 writers: mcp_authorize_approve', 'M', ()),
+    'WP2_exchange_activates': ('control', 'c.5 writers: mcp_exchange_code activation UPDATE', 'M', ()),
+    'WP3_exchange_replaces_older_connection': ('control', 'c.5 writers: replace = DELETE', 'M', ()),
+    'WP4_refresh_and_reuse_delete': ('control', 'c.5 writers: mcp_refresh', 'M', ()),
+    'WP5_disconnect': ('control', 'c.5 writers: mcp_disconnect', 'S', ()),
+    'WP6_disconnect_all': ('control', 'c.5 writers: _mcp_disconnect_all_for', 'S', ()),
+    'WP7_enter_updates_last_used_at': ('control', 'c.5 writers: _mcp_enter', 'S', ()),
+    'WP8_unused_client_prune': ('control', 'c.5 writers: _mcp_prune_unused_clients', 'S', ()),
+    'CN2_notice_claim_carries_can_change_todos': ('control', 'b.2 ai_app_notice_claim edit', 'S', ()),
+    # mutants-1 / mutants-2: one per conjunct, list and get (h.2); each proven installed by body md5
+    **{f'LPm{n}_{name}_dropped': ('mutant', f'h.2 list mutant: {what} dropped', 'M', ()) for n, name, what in CONJUNCTS},
+    'GPm00_live_link_exists_dropped': ('mutant', 'h.2 / k.MS.5: get without the live-link EXISTS', 'M', ()),
+    **{f'GPm{n}_{name}_dropped': ('mutant', f'h.2 get mutant: {what} dropped', 'M', ()) for n, name, what in CONJUNCTS},
+    # mutants-3
+    'DMm_deals_more_from_all_links': ('mutant', 'h.2 deals_more mutant (Rev 2, M8)', 'M', ()),
+    'CI4m_get_logged_with_null_deal': ('mutant', 'a.2 C-I4 mutant', 'M', ()),
+    'CW5dm_inactive_computer_check_dropped': ('mutant', 'g C-W5d mutant', 'M', ()),
+    'WPm_scope_trigger_raises_on_any_update': ('mutant', 'c.5 writer-path mutant (Rev 7)', 'M', ()),
+    'PC2m_function_naming_retired_table_added': ('mutant', 'b.2 Post-check (Rev 2, M2)', 'S', ()),
+    # mutants-4: trigger-dropping mutants (DRY-RUN ONLY)
+    'CW3bm_scope_fixed_trigger_dropped': ('mutant', 'g C-W3b mutant', 'M', ('drops_trigger',)),
+    'CI3m_scope_max_fixed_trigger_dropped': ('mutant', 'a.2 C-I3 immutability-half mutant', 'M', ('drops_trigger',)),
+    # cap (h.6) and its mutant
+    'CCAP_list_page_cost_independent_of_body_size': ('control', 'h.6 C-CAP', 'L', ()),
+    'CCAPm_snippet_from_whole_body': ('mutant', 'h.6 C-CAP mutant', 'L', ()),
+    # static: run by gen.py check and message-readers-4271.test.ts on the migration text (no database)
+    'EX1_seven_bodies_extracted_each_edit_once': ('static', 'b.2 extraction + listed edits', 'S', ()),
+    'PRE1_precheck_md5s_equal_replay': ('static', 'b.2 Pre-check', 'S', ()),
+    'GR1_new_functions_revoked_then_granted': ('static', 'task plan acceptance (REVOKE ALL ... GRANT listed roles)', 'S', ()),
+    'ABT1_about_texts_match_step1_file_facts': ('static', 'plan-sr-review attachment trace: the readers\' about texts', 'S', ()),
+    'FR3_fixture_file_matches_frame_v3': ('static', 'SC7: message-tools-4271-20261203110000.json', 'S', ()),
+    'RB2_rollback_restores_seven_by_extraction': ('static', 'b.2 Rollback', 'S', ()),
+}
+
+# The negative control the generator adds to every mutants stage (not a planned id): a no-op whose proof must read false.
+NEG = 'N0_noop'
+
+STAGES = ['fixtures', 'structure'] + [f'controls-{i}' for i in range(1, 6)] + [f'mutants-{i}' for i in range(1, 6)] + ['cap']
+
+STAGE_UNITS = {
+    'fixtures': ['FX1_new_writer_link_id_differs', 'FX2_connections_read_and_todos', 'FX3_message_on_22_deals'],
+    'structure': ['ST1_postcheck_passes', 'ST2_no_function_body_names_retired_tables', 'ST3_retired_tables_no_api_role_privilege',
+                  'ST4_new_columns_and_triggers_present', 'CT1b_todo_tables_fingerprint_after_m2'],
+    'controls-1': ['LP00_listed_when_every_conjunct_holds'] + [f'LP{n}_{name}' for n, name, _w in CONJUNCTS]
+                  + ['R5L_soft_removed_deal_hidden_from_list', 'CI1L_scope_all_linkless_message_not_listed',
+                     'LV1_list_frame_v1_keys_unchanged', 'LW1_list_tool_logs_listed_deal'],
+    'controls-2': ['GP00_returned_when_a_link_satisfies_every_conjunct'] + [f'GP{n}_{name}' for n, name, _w in CONJUNCTS]
+                  + ['R5G_soft_removed_deal_get_shows_other_deal_only', 'CI1G_scope_all_linkless_message_not_returned',
+                     'DM1_deals_more_counts_visible_links_only', 'GV3_get_frame_v3_keys', 'GW1_get_tool_answers_frame_v3'],
+    'controls-3': ['CI3_ceiling_all_answers_identical', 'CI3i_ceiling_change_refused', 'CI4_read_log_never_null_deal',
+                   'RL1_get_logs_one_row_first_deal', 'RL2_reads_list_shows_removed_message', 'CW3b_scope_change_refused',
+                   'CN1_exchange_sets_can_change_todos', 'CW5d_refused_on_inactive_computer_deal',
+                   'CW5d_applied_on_active_computer_deal', 'CW5d_applied_with_one_computer_off'],
+    'controls-4': ['SEND2_second_send_refused_23505', 'RB1_rollback_refuses_null_deal_id', 'RBRA_rollback_restores_then_reapply',
+                   'CI3b_account_level_all_answers_identical'],
+    'controls-5': ['WP1_approve_inserts_ceiling_deal', 'WP2_exchange_activates', 'WP3_exchange_replaces_older_connection',
+                   'WP4_refresh_and_reuse_delete', 'WP5_disconnect', 'WP6_disconnect_all', 'WP7_enter_updates_last_used_at',
+                   'WP8_unused_client_prune', 'CN2_notice_claim_carries_can_change_todos'],
+    'mutants-1': [f'LPm{n}_{name}_dropped' for n, name, _w in CONJUNCTS],
+    'mutants-2': ['GPm00_live_link_exists_dropped'] + [f'GPm{n}_{name}_dropped' for n, name, _w in CONJUNCTS],
+    'mutants-3': ['DMm_deals_more_from_all_links', 'CI4m_get_logged_with_null_deal', 'CW5dm_inactive_computer_check_dropped',
+                  'WPm_scope_trigger_raises_on_any_update', 'PC2m_function_naming_retired_table_added'],
+    'mutants-4': ['CW3bm_scope_fixed_trigger_dropped', 'CI3m_scope_max_fixed_trigger_dropped'],
+    'mutants-5': ['CCAPm_snippet_from_whole_body'],
+    'cap': ['CCAP_list_page_cost_independent_of_body_size'],
+    'static': ['EX1_seven_bodies_extracted_each_edit_once', 'PRE1_precheck_md5s_equal_replay', 'GR1_new_functions_revoked_then_granted',
+               'ABT1_about_texts_match_step1_file_facts', 'FR3_fixture_file_matches_frame_v3', 'RB2_rollback_restores_seven_by_extraction'],
+}
+
+# DRY-RUN DATABASE ONLY by ruling (ruling D f): every mutants stage, the cap stage (bodies above 200,000 characters) and
+# controls-4 (in-call apply and rollback). The kit adds every stage holding a drops_trigger unit.
+DRY_RUN_ONLY_BY_RULING = {'controls-4', 'cap', *[f'mutants-{i}' for i in range(1, 6)]}
+
+# Units that call a database-wide function. Each first counts other owners' rows (or, for OAuth clients, which have no
+# owner, rows not made by the fixture) the function could act on, as a number only, and does not call it unless the count
+# is 0. The counts mirror the selections of the bodies pinned in DBWIDE_SOURCE_MD5.
+DBWIDE_CALLS = {
+    'WP8_unused_client_prune': '_mcp_prune_unused_clients',
+    'CN2_notice_claim_carries_can_change_todos': 'ai_app_notice_claim',
+}
+# The fixture's OAuth client (made inside the call) is the only one with this ip_sha256 (sha256 of a fixture string).
+FX_CLIENT_IP = "sha256(convert_to('fx4271-client-ip', 'UTF8'))"
+DBWIDE_COUNT_SQL = {
+    # 20261118190000: clients older than 30 days with no connection and no authorization request (the selection of its
+    # loop; the run's LIMIT 500 only lowers it)
+    '_mcp_prune_unused_clients': (
+        "(SELECT count(*) FROM public.mcp_oauth_clients k WHERE k.created_at < now() - interval '30 days'"
+        " AND NOT EXISTS (SELECT 1 FROM public.mcp_connections c WHERE c.client_id = k.client_id)"
+        " AND NOT EXISTS (SELECT 1 FROM public.mcp_authorization_requests r WHERE r.client_id = k.client_id)"
+        f" AND k.ip_sha256 IS DISTINCT FROM {FX_CLIENT_IP})"),
+    # 20261118180000: due rows (stale, out of attempts, or claimable) and done rows older than 30 days, of other users
+    'ai_app_notice_claim': (
+        "(SELECT count(*) FROM public.ai_app_connect_notices x WHERE x.user_id <> ALL (fx_owners)"
+        " AND ((x.status = 'due' AND (x.lease_until IS NULL OR x.lease_until <= now()))"
+        " OR (x.status IN ('sent', 'queued', 'failed', 'skipped') AND x.connected_at < now() - interval '30 days')))"),
+}
+# D3: the md5 of the body each count was derived from (replay at the base). _mcp_prune_unused_clients is not replaced by
+# M2; ai_app_notice_claim is: when M2's body is generated, its count and this pin change together.
+DBWIDE_SOURCE_MD5 = {
+    '_mcp_prune_unused_clients': '62843f08da0c36a7214698a9c0476c69',
+    'ai_app_notice_claim': '94ad071aff8106057ce68d6cccf40024',
+}
+
+# C2: units that call a deployed function which catches 57014 (gen.py derives that list from the migrations). Each such
+# unit records the function's outcome (the answer's 'error', or 'ok'); a 'timeout' or a missing outcome is never good.
+# Predicate controls (LP, GP) and C-CAP call the inner readers (_mcp_r_list_deal_messages, _mcp_r_get_message), which
+# catch nothing; only the units below go through the tools.
+CALLS_TRAPPING = {
+    'LW1_list_tool_logs_listed_deal': ['mcp_list_deal_messages'],
+    'GW1_get_tool_answers_frame_v3': ['mcp_get_message'],
+    'CI3_ceiling_all_answers_identical': ['mcp_get_message', 'mcp_list_deal_messages'],
+    'RL1_get_logs_one_row_first_deal': ['mcp_get_message'],
+    'CW5d_refused_on_inactive_computer_deal': ['mcp_add_todo', 'mcp_update_todo'],
+    'CW5d_applied_on_active_computer_deal': ['mcp_update_todo'],
+    'CW5d_applied_with_one_computer_off': ['mcp_update_todo'],
+    'CI3b_account_level_all_answers_identical': ['mcp_get_message', 'mcp_list_deal_messages'],
+    'CI4m_get_logged_with_null_deal': ['mcp_get_message'],
+    'CW5dm_inactive_computer_check_dropped': ['mcp_update_todo'],
+}
+
+# What each stage may lock (until its final RAISE), in words, for the README and the file header. Durations are
+# measured on the dry-run database (k.R4.2); none is measured yet.
+LOCKS = {
+    'reads': 'ACCESS SHARE on the relations it reads (the guard\'s, the catalogue, the ledger)',
+    'fixture_rows': 'ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only',
+    'switch_rows': 'row locks on the single-row settings it sets for this call only (mcp_settings, mcp_write_settings, cloud_release_switches): readers are not blocked, a writer of those rows waits',
+    'dbwide': 'as fixture rows; the database-wide function is called only when its count of other rows is 0',
+    'apply': 'the M2 apply and rollback locks (k.R4.2: ACCESS EXCLUSIVE on mcp_connections, mcp_message_reads, ai_app_connect_notices; SHARE ROW EXCLUSIVE on mcp_connections for its two triggers)',
+    'pg_proc': 'the pg_proc rows of the functions it re-creates',
+    'trigger_drop': 'ACCESS EXCLUSIVE (DROP TRIGGER) or SHARE ROW EXCLUSIVE (DISABLE TRIGGER) on the table whose trigger it drops or disables',
+    'cap_rows': 'ROW EXCLUSIVE on the message tables for the cap fixture (one deal with 50 links of 1 MB bodies, one with 10,000 links)',
+}
+STAGE_LOCKS = {
+    'fixtures': ['reads', 'fixture_rows', 'switch_rows'],
+    'structure': ['reads'],
+    'controls-1': ['reads', 'fixture_rows', 'switch_rows'],
+    'controls-2': ['reads', 'fixture_rows', 'switch_rows'],
+    'controls-3': ['reads', 'fixture_rows', 'switch_rows'],
+    'controls-4': ['reads', 'fixture_rows', 'switch_rows', 'apply', 'pg_proc', 'trigger_drop'],
+    'controls-5': ['reads', 'fixture_rows', 'switch_rows', 'dbwide'],
+    'mutants-1': ['reads', 'fixture_rows', 'switch_rows', 'pg_proc'],
+    'mutants-2': ['reads', 'fixture_rows', 'switch_rows', 'pg_proc'],
+    'mutants-3': ['reads', 'fixture_rows', 'switch_rows', 'pg_proc'],
+    'mutants-4': ['reads', 'fixture_rows', 'switch_rows', 'pg_proc', 'trigger_drop'],
+    'mutants-5': ['reads', 'cap_rows', 'pg_proc'],
+    'cap': ['reads', 'cap_rows'],
+}

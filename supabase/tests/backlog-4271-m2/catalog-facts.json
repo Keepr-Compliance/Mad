@@ -1,0 +1,909 @@
+{
+  "version": "20261203110000",
+  "scaffold": true,
+  "rules": {
+    "call_limit_s": 30,
+    "guard_bound_s": 3,
+    "stage_bound_s": 25,
+    "cut_after_s": 22,
+    "stage_budget_ms": 15000,
+    "hosted_body_max": 200000
+  },
+  "planned": {
+    "FX1_new_writer_link_id_differs": {
+      "kind": "fixture",
+      "plan": "h rule: a fixture link with id <> cloud_message_id",
+      "cost": "S",
+      "flags": []
+    },
+    "FX2_connections_read_and_todos": {
+      "kind": "fixture",
+      "plan": "k.R4.3: fx4271-conn-read (mcp:read), fx4271-conn-todos",
+      "cost": "S",
+      "flags": []
+    },
+    "FX3_message_on_22_deals": {
+      "kind": "fixture",
+      "plan": "h.2 deals_more fixture (22 links, 21 visible)",
+      "cost": "S",
+      "flags": []
+    },
+    "ST1_postcheck_passes": {
+      "kind": "control",
+      "plan": "b.2 Post-check (seven bodies: md5, owner, security, volatility, config, grantees)",
+      "cost": "S",
+      "flags": []
+    },
+    "ST2_no_function_body_names_retired_tables": {
+      "kind": "control",
+      "plan": "b.2 Post-check (Rev 2, M2): no exemption",
+      "cost": "S",
+      "flags": []
+    },
+    "ST3_retired_tables_no_api_role_privilege": {
+      "kind": "control",
+      "plan": "b.2 Revokes (Rev 4, P3)",
+      "cost": "S",
+      "flags": []
+    },
+    "ST4_new_columns_and_triggers_present": {
+      "kind": "control",
+      "plan": "b.2 Adds; a.2",
+      "cost": "S",
+      "flags": []
+    },
+    "CT1b_todo_tables_fingerprint_after_m2": {
+      "kind": "control",
+      "plan": "g C-T1 (SR Q10: the M1+M2 half in m2)",
+      "cost": "S",
+      "flags": []
+    },
+    "LP00_listed_when_every_conjunct_holds": {
+      "kind": "control",
+      "plan": "h.2 baseline",
+      "cost": "S",
+      "flags": []
+    },
+    "LP01_message_owner": {
+      "kind": "control",
+      "plan": "h.2 list conjunct: the message belongs to the caller",
+      "cost": "S",
+      "flags": []
+    },
+    "LP02_link_owner": {
+      "kind": "control",
+      "plan": "h.2 list conjunct: the link belongs to the caller",
+      "cost": "S",
+      "flags": []
+    },
+    "LP03_deal_owner": {
+      "kind": "control",
+      "plan": "h.2 list conjunct: the deal belongs to the caller",
+      "cost": "S",
+      "flags": []
+    },
+    "LP04_message_live": {
+      "kind": "control",
+      "plan": "h.2 list conjunct: the message is not removed",
+      "cost": "S",
+      "flags": []
+    },
+    "LP05_link_live": {
+      "kind": "control",
+      "plan": "h.2 list conjunct: the link is not removed",
+      "cost": "S",
+      "flags": []
+    },
+    "LP06_link_state": {
+      "kind": "control",
+      "plan": "h.2 list conjunct: the link state is 'linked' or 'needs_review'",
+      "cost": "S",
+      "flags": []
+    },
+    "LP07_deal_live": {
+      "kind": "control",
+      "plan": "h.2 list conjunct: the deal is not removed",
+      "cost": "S",
+      "flags": []
+    },
+    "LP08_deal_confirmed": {
+      "kind": "control",
+      "plan": "h.2 list conjunct: the deal is confirmed",
+      "cost": "S",
+      "flags": []
+    },
+    "LP09_deal_install_active": {
+      "kind": "control",
+      "plan": "h.2 list conjunct: one_computer on: the deal is on the active computer",
+      "cost": "S",
+      "flags": []
+    },
+    "LP10_message_install_active": {
+      "kind": "control",
+      "plan": "h.2 list conjunct: one_computer on: the message is on the active computer",
+      "cost": "S",
+      "flags": []
+    },
+    "LP11_messages_upload_gate": {
+      "kind": "control",
+      "plan": "h.2 list conjunct: the messages_upload switch gate",
+      "cost": "S",
+      "flags": []
+    },
+    "LP12_entitlement_gate": {
+      "kind": "control",
+      "plan": "h.2 list conjunct: the entitlement gate",
+      "cost": "S",
+      "flags": []
+    },
+    "R5L_soft_removed_deal_hidden_from_list": {
+      "kind": "control",
+      "plan": "h.1 R5 reader half (Rev 4, P3)",
+      "cost": "S",
+      "flags": []
+    },
+    "CI1L_scope_all_linkless_message_not_listed": {
+      "kind": "control",
+      "plan": "a.2 C-I1 reader half (Rev 4, P3)",
+      "cost": "S",
+      "flags": []
+    },
+    "LV1_list_frame_v1_keys_unchanged": {
+      "kind": "control",
+      "plan": "b.2 Reader shapes: list frame v1",
+      "cost": "S",
+      "flags": []
+    },
+    "LW1_list_tool_logs_listed_deal": {
+      "kind": "control",
+      "plan": "c.3 Read log: list unchanged (through the tool)",
+      "cost": "M",
+      "flags": []
+    },
+    "GP00_returned_when_a_link_satisfies_every_conjunct": {
+      "kind": "control",
+      "plan": "h.2 baseline",
+      "cost": "S",
+      "flags": []
+    },
+    "GP01_message_owner": {
+      "kind": "control",
+      "plan": "h.2 get conjunct: the message belongs to the caller",
+      "cost": "S",
+      "flags": []
+    },
+    "GP02_link_owner": {
+      "kind": "control",
+      "plan": "h.2 get conjunct: the link belongs to the caller",
+      "cost": "S",
+      "flags": []
+    },
+    "GP03_deal_owner": {
+      "kind": "control",
+      "plan": "h.2 get conjunct: the deal belongs to the caller",
+      "cost": "S",
+      "flags": []
+    },
+    "GP04_message_live": {
+      "kind": "control",
+      "plan": "h.2 get conjunct: the message is not removed",
+      "cost": "S",
+      "flags": []
+    },
+    "GP05_link_live": {
+      "kind": "control",
+      "plan": "h.2 get conjunct: the link is not removed",
+      "cost": "S",
+      "flags": []
+    },
+    "GP06_link_state": {
+      "kind": "control",
+      "plan": "h.2 get conjunct: the link state is 'linked' or 'needs_review'",
+      "cost": "S",
+      "flags": []
+    },
+    "GP07_deal_live": {
+      "kind": "control",
+      "plan": "h.2 get conjunct: the deal is not removed",
+      "cost": "S",
+      "flags": []
+    },
+    "GP08_deal_confirmed": {
+      "kind": "control",
+      "plan": "h.2 get conjunct: the deal is confirmed",
+      "cost": "S",
+      "flags": []
+    },
+    "GP09_deal_install_active": {
+      "kind": "control",
+      "plan": "h.2 get conjunct: one_computer on: the deal is on the active computer",
+      "cost": "S",
+      "flags": []
+    },
+    "GP10_message_install_active": {
+      "kind": "control",
+      "plan": "h.2 get conjunct: one_computer on: the message is on the active computer",
+      "cost": "S",
+      "flags": []
+    },
+    "GP11_messages_upload_gate": {
+      "kind": "control",
+      "plan": "h.2 get conjunct: the messages_upload switch gate",
+      "cost": "S",
+      "flags": []
+    },
+    "GP12_entitlement_gate": {
+      "kind": "control",
+      "plan": "h.2 get conjunct: the entitlement gate",
+      "cost": "S",
+      "flags": []
+    },
+    "R5G_soft_removed_deal_get_shows_other_deal_only": {
+      "kind": "control",
+      "plan": "h.1 R5 reader half: not_found; deals[] = [E]",
+      "cost": "S",
+      "flags": []
+    },
+    "CI1G_scope_all_linkless_message_not_returned": {
+      "kind": "control",
+      "plan": "a.2 C-I1 reader half",
+      "cost": "S",
+      "flags": []
+    },
+    "DM1_deals_more_counts_visible_links_only": {
+      "kind": "control",
+      "plan": "h.2 deals_more (Rev 2, M8)",
+      "cost": "S",
+      "flags": []
+    },
+    "GV3_get_frame_v3_keys": {
+      "kind": "control",
+      "plan": "b.2 Reader shapes: get frame v3",
+      "cost": "S",
+      "flags": []
+    },
+    "GW1_get_tool_answers_frame_v3": {
+      "kind": "control",
+      "plan": "c.3 (through the tool)",
+      "cost": "M",
+      "flags": []
+    },
+    "CI3_ceiling_all_answers_identical": {
+      "kind": "control",
+      "plan": "a.2 C-I3 ceiling half, by INSERT (k.R4.2)",
+      "cost": "M",
+      "flags": []
+    },
+    "CI3i_ceiling_change_refused": {
+      "kind": "control",
+      "plan": "a.2 C-I3 immutability half",
+      "cost": "S",
+      "flags": []
+    },
+    "CI4_read_log_never_null_deal": {
+      "kind": "control",
+      "plan": "a.2 C-I4",
+      "cost": "S",
+      "flags": []
+    },
+    "RL1_get_logs_one_row_first_deal": {
+      "kind": "control",
+      "plan": "c.3 Read log (Rev 2, S1)",
+      "cost": "M",
+      "flags": []
+    },
+    "RL2_reads_list_shows_removed_message": {
+      "kind": "control",
+      "plan": "c.3 mcp_list_my_message_reads LEFT JOIN",
+      "cost": "S",
+      "flags": []
+    },
+    "CW3b_scope_change_refused": {
+      "kind": "control",
+      "plan": "g W3 C-W3b",
+      "cost": "S",
+      "flags": []
+    },
+    "CN1_exchange_sets_can_change_todos": {
+      "kind": "control",
+      "plan": "b.2 mcp_exchange_code edit; g W4",
+      "cost": "M",
+      "flags": []
+    },
+    "CW5d_refused_on_inactive_computer_deal": {
+      "kind": "control",
+      "plan": "g W5 case 4 C-W5d (Rev 2, M7): refused, nothing written",
+      "cost": "M",
+      "flags": []
+    },
+    "CW5d_applied_on_active_computer_deal": {
+      "kind": "control",
+      "plan": "g W5 case 4 C-W5d",
+      "cost": "M",
+      "flags": []
+    },
+    "CW5d_applied_with_one_computer_off": {
+      "kind": "control",
+      "plan": "g W5 case 4 C-W5d",
+      "cost": "M",
+      "flags": []
+    },
+    "SEND2_second_send_refused_23505": {
+      "kind": "control",
+      "plan": "b.2 Second send (M5)",
+      "cost": "L",
+      "flags": [
+        "in_call_apply"
+      ]
+    },
+    "RB1_rollback_refuses_null_deal_id": {
+      "kind": "control",
+      "plan": "b.2 Rollback; task plan acceptance",
+      "cost": "L",
+      "flags": [
+        "in_call_apply"
+      ]
+    },
+    "RBRA_rollback_restores_then_reapply": {
+      "kind": "control",
+      "plan": "b.2 Rollback (seven bodies by extraction, SELECT granted back); i. ACID",
+      "cost": "L",
+      "flags": [
+        "in_call_apply"
+      ]
+    },
+    "CI3b_account_level_all_answers_identical": {
+      "kind": "control",
+      "plan": "a.2 C-I3 account-level half (k.R4.2: trigger disabled)",
+      "cost": "M",
+      "flags": [
+        "drops_trigger"
+      ]
+    },
+    "WP1_approve_inserts_ceiling_deal": {
+      "kind": "control",
+      "plan": "c.5 writers: mcp_authorize_approve",
+      "cost": "M",
+      "flags": []
+    },
+    "WP2_exchange_activates": {
+      "kind": "control",
+      "plan": "c.5 writers: mcp_exchange_code activation UPDATE",
+      "cost": "M",
+      "flags": []
+    },
+    "WP3_exchange_replaces_older_connection": {
+      "kind": "control",
+      "plan": "c.5 writers: replace = DELETE",
+      "cost": "M",
+      "flags": []
+    },
+    "WP4_refresh_and_reuse_delete": {
+      "kind": "control",
+      "plan": "c.5 writers: mcp_refresh",
+      "cost": "M",
+      "flags": []
+    },
+    "WP5_disconnect": {
+      "kind": "control",
+      "plan": "c.5 writers: mcp_disconnect",
+      "cost": "S",
+      "flags": []
+    },
+    "WP6_disconnect_all": {
+      "kind": "control",
+      "plan": "c.5 writers: _mcp_disconnect_all_for",
+      "cost": "S",
+      "flags": []
+    },
+    "WP7_enter_updates_last_used_at": {
+      "kind": "control",
+      "plan": "c.5 writers: _mcp_enter",
+      "cost": "S",
+      "flags": []
+    },
+    "WP8_unused_client_prune": {
+      "kind": "control",
+      "plan": "c.5 writers: _mcp_prune_unused_clients",
+      "cost": "S",
+      "flags": []
+    },
+    "CN2_notice_claim_carries_can_change_todos": {
+      "kind": "control",
+      "plan": "b.2 ai_app_notice_claim edit",
+      "cost": "S",
+      "flags": []
+    },
+    "LPm01_message_owner_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 list mutant: the message belongs to the caller dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "LPm02_link_owner_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 list mutant: the link belongs to the caller dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "LPm03_deal_owner_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 list mutant: the deal belongs to the caller dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "LPm04_message_live_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 list mutant: the message is not removed dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "LPm05_link_live_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 list mutant: the link is not removed dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "LPm06_link_state_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 list mutant: the link state is 'linked' or 'needs_review' dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "LPm07_deal_live_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 list mutant: the deal is not removed dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "LPm08_deal_confirmed_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 list mutant: the deal is confirmed dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "LPm09_deal_install_active_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 list mutant: one_computer on: the deal is on the active computer dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "LPm10_message_install_active_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 list mutant: one_computer on: the message is on the active computer dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "LPm11_messages_upload_gate_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 list mutant: the messages_upload switch gate dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "LPm12_entitlement_gate_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 list mutant: the entitlement gate dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "GPm00_live_link_exists_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 / k.MS.5: get without the live-link EXISTS",
+      "cost": "M",
+      "flags": []
+    },
+    "GPm01_message_owner_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 get mutant: the message belongs to the caller dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "GPm02_link_owner_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 get mutant: the link belongs to the caller dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "GPm03_deal_owner_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 get mutant: the deal belongs to the caller dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "GPm04_message_live_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 get mutant: the message is not removed dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "GPm05_link_live_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 get mutant: the link is not removed dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "GPm06_link_state_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 get mutant: the link state is 'linked' or 'needs_review' dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "GPm07_deal_live_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 get mutant: the deal is not removed dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "GPm08_deal_confirmed_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 get mutant: the deal is confirmed dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "GPm09_deal_install_active_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 get mutant: one_computer on: the deal is on the active computer dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "GPm10_message_install_active_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 get mutant: one_computer on: the message is on the active computer dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "GPm11_messages_upload_gate_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 get mutant: the messages_upload switch gate dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "GPm12_entitlement_gate_dropped": {
+      "kind": "mutant",
+      "plan": "h.2 get mutant: the entitlement gate dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "DMm_deals_more_from_all_links": {
+      "kind": "mutant",
+      "plan": "h.2 deals_more mutant (Rev 2, M8)",
+      "cost": "M",
+      "flags": []
+    },
+    "CI4m_get_logged_with_null_deal": {
+      "kind": "mutant",
+      "plan": "a.2 C-I4 mutant",
+      "cost": "M",
+      "flags": []
+    },
+    "CW5dm_inactive_computer_check_dropped": {
+      "kind": "mutant",
+      "plan": "g C-W5d mutant",
+      "cost": "M",
+      "flags": []
+    },
+    "WPm_scope_trigger_raises_on_any_update": {
+      "kind": "mutant",
+      "plan": "c.5 writer-path mutant (Rev 7)",
+      "cost": "M",
+      "flags": []
+    },
+    "PC2m_function_naming_retired_table_added": {
+      "kind": "mutant",
+      "plan": "b.2 Post-check (Rev 2, M2)",
+      "cost": "S",
+      "flags": []
+    },
+    "CW3bm_scope_fixed_trigger_dropped": {
+      "kind": "mutant",
+      "plan": "g C-W3b mutant",
+      "cost": "M",
+      "flags": [
+        "drops_trigger"
+      ]
+    },
+    "CI3m_scope_max_fixed_trigger_dropped": {
+      "kind": "mutant",
+      "plan": "a.2 C-I3 immutability-half mutant",
+      "cost": "M",
+      "flags": [
+        "drops_trigger"
+      ]
+    },
+    "CCAP_list_page_cost_independent_of_body_size": {
+      "kind": "control",
+      "plan": "h.6 C-CAP",
+      "cost": "L",
+      "flags": []
+    },
+    "CCAPm_snippet_from_whole_body": {
+      "kind": "mutant",
+      "plan": "h.6 C-CAP mutant",
+      "cost": "L",
+      "flags": []
+    },
+    "EX1_seven_bodies_extracted_each_edit_once": {
+      "kind": "static",
+      "plan": "b.2 extraction + listed edits",
+      "cost": "S",
+      "flags": []
+    },
+    "PRE1_precheck_md5s_equal_replay": {
+      "kind": "static",
+      "plan": "b.2 Pre-check",
+      "cost": "S",
+      "flags": []
+    },
+    "GR1_new_functions_revoked_then_granted": {
+      "kind": "static",
+      "plan": "task plan acceptance (REVOKE ALL ... GRANT listed roles)",
+      "cost": "S",
+      "flags": []
+    },
+    "ABT1_about_texts_match_step1_file_facts": {
+      "kind": "static",
+      "plan": "plan-sr-review attachment trace: the readers' about texts",
+      "cost": "S",
+      "flags": []
+    },
+    "FR3_fixture_file_matches_frame_v3": {
+      "kind": "static",
+      "plan": "SC7: message-tools-4271-20261203110000.json",
+      "cost": "S",
+      "flags": []
+    },
+    "RB2_rollback_restores_seven_by_extraction": {
+      "kind": "static",
+      "plan": "b.2 Rollback",
+      "cost": "S",
+      "flags": []
+    }
+  },
+  "stages": {
+    "fixtures": {
+      "class": "2",
+      "estimate_ms": 2400,
+      "units": [
+        "FX1_new_writer_link_id_differs",
+        "FX2_connections_read_and_todos",
+        "FX3_message_on_22_deals"
+      ],
+      "files": [
+        "harness-m2-fixtures.sql"
+      ]
+    },
+    "structure": {
+      "class": "1",
+      "estimate_ms": 3000,
+      "units": [
+        "ST1_postcheck_passes",
+        "ST2_no_function_body_names_retired_tables",
+        "ST3_retired_tables_no_api_role_privilege",
+        "ST4_new_columns_and_triggers_present",
+        "CT1b_todo_tables_fingerprint_after_m2"
+      ],
+      "files": [
+        "harness-m2-structure.sql"
+      ]
+    },
+    "controls-1": {
+      "class": "2",
+      "estimate_ms": 7100,
+      "units": [
+        "LP00_listed_when_every_conjunct_holds",
+        "LP01_message_owner",
+        "LP02_link_owner",
+        "LP03_deal_owner",
+        "LP04_message_live",
+        "LP05_link_live",
+        "LP06_link_state",
+        "LP07_deal_live",
+        "LP08_deal_confirmed",
+        "LP09_deal_install_active",
+        "LP10_message_install_active",
+        "LP11_messages_upload_gate",
+        "LP12_entitlement_gate",
+        "R5L_soft_removed_deal_hidden_from_list",
+        "CI1L_scope_all_linkless_message_not_listed",
+        "LV1_list_frame_v1_keys_unchanged",
+        "LW1_list_tool_logs_listed_deal"
+      ],
+      "files": [
+        "harness-m2-controls-1.sql"
+      ]
+    },
+    "controls-2": {
+      "class": "2",
+      "estimate_ms": 7400,
+      "units": [
+        "GP00_returned_when_a_link_satisfies_every_conjunct",
+        "GP01_message_owner",
+        "GP02_link_owner",
+        "GP03_deal_owner",
+        "GP04_message_live",
+        "GP05_link_live",
+        "GP06_link_state",
+        "GP07_deal_live",
+        "GP08_deal_confirmed",
+        "GP09_deal_install_active",
+        "GP10_message_install_active",
+        "GP11_messages_upload_gate",
+        "GP12_entitlement_gate",
+        "R5G_soft_removed_deal_get_shows_other_deal_only",
+        "CI1G_scope_all_linkless_message_not_returned",
+        "DM1_deals_more_counts_visible_links_only",
+        "GV3_get_frame_v3_keys",
+        "GW1_get_tool_answers_frame_v3"
+      ],
+      "files": [
+        "harness-m2-controls-2.sql"
+      ]
+    },
+    "controls-3": {
+      "class": "2",
+      "estimate_ms": 7500,
+      "units": [
+        "CI3_ceiling_all_answers_identical",
+        "CI3i_ceiling_change_refused",
+        "CI4_read_log_never_null_deal",
+        "RL1_get_logs_one_row_first_deal",
+        "RL2_reads_list_shows_removed_message",
+        "CW3b_scope_change_refused",
+        "CN1_exchange_sets_can_change_todos",
+        "CW5d_refused_on_inactive_computer_deal",
+        "CW5d_applied_on_active_computer_deal",
+        "CW5d_applied_with_one_computer_off"
+      ],
+      "files": [
+        "harness-m2-controls-3.sql"
+      ]
+    },
+    "controls-4": {
+      "class": "DRY-RUN ONLY",
+      "estimate_ms": 13300,
+      "units": [
+        "SEND2_second_send_refused_23505",
+        "RB1_rollback_refuses_null_deal_id",
+        "RBRA_rollback_restores_then_reapply",
+        "CI3b_account_level_all_answers_identical"
+      ],
+      "files": [
+        "harness-m2-controls-4.sql"
+      ]
+    },
+    "controls-5": {
+      "class": "3-then-2",
+      "estimate_ms": 6200,
+      "units": [
+        "WP1_approve_inserts_ceiling_deal",
+        "WP2_exchange_activates",
+        "WP3_exchange_replaces_older_connection",
+        "WP4_refresh_and_reuse_delete",
+        "WP5_disconnect",
+        "WP6_disconnect_all",
+        "WP7_enter_updates_last_used_at",
+        "WP8_unused_client_prune",
+        "CN2_notice_claim_carries_can_change_todos"
+      ],
+      "files": [
+        "harness-m2-controls-5.sql"
+      ]
+    },
+    "mutants-1": {
+      "class": "DRY-RUN ONLY",
+      "estimate_ms": 11400,
+      "units": [
+        "LPm01_message_owner_dropped",
+        "LPm02_link_owner_dropped",
+        "LPm03_deal_owner_dropped",
+        "LPm04_message_live_dropped",
+        "LPm05_link_live_dropped",
+        "LPm06_link_state_dropped",
+        "LPm07_deal_live_dropped",
+        "LPm08_deal_confirmed_dropped",
+        "LPm09_deal_install_active_dropped",
+        "LPm10_message_install_active_dropped",
+        "LPm11_messages_upload_gate_dropped",
+        "LPm12_entitlement_gate_dropped",
+        "N0_noop"
+      ],
+      "files": [
+        "harness-m2-mutants-1.sql"
+      ]
+    },
+    "mutants-2": {
+      "class": "DRY-RUN ONLY",
+      "estimate_ms": 12200,
+      "units": [
+        "GPm00_live_link_exists_dropped",
+        "GPm01_message_owner_dropped",
+        "GPm02_link_owner_dropped",
+        "GPm03_deal_owner_dropped",
+        "GPm04_message_live_dropped",
+        "GPm05_link_live_dropped",
+        "GPm06_link_state_dropped",
+        "GPm07_deal_live_dropped",
+        "GPm08_deal_confirmed_dropped",
+        "GPm09_deal_install_active_dropped",
+        "GPm10_message_install_active_dropped",
+        "GPm11_messages_upload_gate_dropped",
+        "GPm12_entitlement_gate_dropped",
+        "N0_noop"
+      ],
+      "files": [
+        "harness-m2-mutants-2.sql"
+      ]
+    },
+    "mutants-3": {
+      "class": "DRY-RUN ONLY",
+      "estimate_ms": 5300,
+      "units": [
+        "DMm_deals_more_from_all_links",
+        "CI4m_get_logged_with_null_deal",
+        "CW5dm_inactive_computer_check_dropped",
+        "WPm_scope_trigger_raises_on_any_update",
+        "PC2m_function_naming_retired_table_added",
+        "N0_noop"
+      ],
+      "files": [
+        "harness-m2-mutants-3.sql"
+      ]
+    },
+    "mutants-4": {
+      "class": "DRY-RUN ONLY",
+      "estimate_ms": 3400,
+      "units": [
+        "CW3bm_scope_fixed_trigger_dropped",
+        "CI3m_scope_max_fixed_trigger_dropped",
+        "N0_noop"
+      ],
+      "files": [
+        "harness-m2-mutants-4.sql"
+      ]
+    },
+    "mutants-5": {
+      "class": "DRY-RUN ONLY",
+      "estimate_ms": 3800,
+      "units": [
+        "CCAPm_snippet_from_whole_body",
+        "N0_noop"
+      ],
+      "files": [
+        "harness-m2-mutants-5.sql"
+      ]
+    },
+    "cap": {
+      "class": "DRY-RUN ONLY",
+      "estimate_ms": 3500,
+      "units": [
+        "CCAP_list_page_cost_independent_of_body_size"
+      ],
+      "files": [
+        "harness-m2-cap.sql"
+      ]
+    }
+  },
+  "static": [
+    "EX1_seven_bodies_extracted_each_edit_once",
+    "PRE1_precheck_md5s_equal_replay",
+    "GR1_new_functions_revoked_then_granted",
+    "ABT1_about_texts_match_step1_file_facts",
+    "FR3_fixture_file_matches_frame_v3",
+    "RB2_rollback_restores_seven_by_extraction"
+  ],
+  "files": {
+    "supabase/tests/backlog-4271-m2/harness-m2-cap.sql": "363779a8912c4abf7f1c5b138689097b",
+    "supabase/tests/backlog-4271-m2/harness-m2-controls-1.sql": "cb04da8050f21efc734cda4a04fd1965",
+    "supabase/tests/backlog-4271-m2/harness-m2-controls-2.sql": "3624f9ae2a4bdb7bd45ecbab62d42495",
+    "supabase/tests/backlog-4271-m2/harness-m2-controls-3.sql": "24504368a098eea8ee2744f4aeb93c94",
+    "supabase/tests/backlog-4271-m2/harness-m2-controls-4.sql": "5ca4d566acfb5f48e7a8365d81cbe413",
+    "supabase/tests/backlog-4271-m2/harness-m2-controls-5.sql": "6628accc7851720edf78625148666d1e",
+    "supabase/tests/backlog-4271-m2/harness-m2-fixtures.sql": "ea907bc0a5b64ed8d0f5a2d3dc79da72",
+    "supabase/tests/backlog-4271-m2/harness-m2-mutants-1.sql": "d370209d71e21253964fba18a0109ab2",
+    "supabase/tests/backlog-4271-m2/harness-m2-mutants-2.sql": "53284fc218a4b089e613df926f1bd44c",
+    "supabase/tests/backlog-4271-m2/harness-m2-mutants-3.sql": "50f18238625da5edb55b417f0998ed89",
+    "supabase/tests/backlog-4271-m2/harness-m2-mutants-4.sql": "532f416c4728ed66d2ce8f021c297fba",
+    "supabase/tests/backlog-4271-m2/harness-m2-mutants-5.sql": "48dd6cea6c0b5ec66e756e3a6faccce1",
+    "supabase/tests/backlog-4271-m2/harness-m2-structure.sql": "95f046ab14562bb83e332e4a946846c9"
+  }
+}
