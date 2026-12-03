@@ -2,7 +2,7 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS and the erase harness as composed; owners from the
 # migrations up to 20261123180000
-files 245
+files 247
 statements 423
 wrong_role 0
 migration_wrong_role 0
@@ -552,7 +552,9 @@ input bbdfbff572e863a79a8a84c5bfab500f supabase/tests/backlog-4263-prod/postchec
 input 89e192e7b89e63c524bd544fda9552a6 supabase/tests/backlog-4263-prod/postcheck-20261123160000.sql
 input 294e2a7f32ed8ebb4ea201a9ef44c174 supabase/tests/backlog-4263-prod/postcheck-20261123170000.sql
 input 7eaeb241778a8217f86c5d6894f1b2db supabase/tests/backlog-4263-prod/postcheck-20261123180000.sql
+input 9c8ae21a704c182dab5f3a82e31bb41f supabase/tests/backlog-4263-prod/postcheck-20261203100000.sql
 input 009878b2f45895b40c95b8f7524e047f supabase/tests/backlog-4263-prod/postcheck-final-249.sql
+input 760679cf21f6f797ae055afa5b1fe05d supabase/tests/backlog-4263-prod/postcheck-final-m1.sql
 input 0018705570b43fbb83bd4f3006379436 supabase/tests/backlog-4263-prod/postcheck-final.sql
 input 05bca701afd40dc0f937661aeec0f417 supabase/tests/backlog-4263-sync2-erase/apply-20261123110000.sql
 input 0e48f450623f14086a43ef105914e489 supabase/tests/backlog-4263-sync2-erase/apply-20261123120000.sql
