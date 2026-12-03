@@ -1,35 +1,33 @@
 {
   "migration": "supabase/migrations/20261123180000_backlog_4263_mcp_message_whitespace.sql",
-  "migration_md5": "9bada058fb80f9532e3fae99e06782b9",
+  "migration_md5": "41a09cb4d56b424e83337c3c6997639c",
   "old_migration": "supabase/migrations/20261123140000_backlog_4263_mcp_message_tools.sql",
   "old_migration_md5": "0ca12e1e52d34001fe6ef644f17828d0",
   "list": "public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)",
   "get": "public._mcp_r_get_message(uuid,integer)",
   "list_md5_before": "edc8c35f58ec8c3e01d786083a107f61",
-  "list_md5_after": "82d7f8bada31f823660dd955be18185d",
+  "list_md5_after": "6425dc966b1c478e3f0fb6e2631cf9d9",
   "get_md5_before": "c0b20b62a1b35b0661eebe9c19d717ba",
-  "get_md5_after": "9e87b538cc17f9301e8724185415a71f",
+  "get_md5_after": "9ca086720cde47ec1c00397aabf4b78a",
   "unjoin_md5": "2c4ad938ba21e0ce9919c7181fe72b90",
   "squeeze_md5": "60c374dcc589947bd95f8a93da32a09b",
   "access_markers": 27,
   "edits": [
     "L1 body marker",
     "L2 snippet: strip, squeeze, collapse, trim; then _mcp_clean (was: collapse, then _mcp_clean)",
-    "L3 flag of each row, on the whole stored body (emails only, rows of the page bound only)",
-    "L4 frame v 2",
-    "L5 about: snippet and flag",
+    "L5' about: the snippet",
     "G1 body marker",
     "G2 two variables",
     "G3 emails: body squeezed, flag set; texts: strip only",
     "G4 frame v 2",
-    "G5 about: body",
+    "G5' about: names body_spaces_shortened",
     "G6 flag in message"
   ],
-  "apply_md5": "f8b126f5ef4cfea2c1d50d8503ccbc58",
-  "rollback_md5": "2362793368fe1cd1296a6ae8d5250850",
+  "apply_md5": "88c1e9e1d89bf25ac255b989128c2ecf",
+  "rollback_md5": "41cd5221c461dbf286d96fce35eb3be0",
   "files": {
-    "supabase/migrations/20261123180000_backlog_4263_mcp_message_whitespace.sql": "9bada058fb80f9532e3fae99e06782b9",
-    "supabase/tests/backlog-4263-sync2-w/apply-20261123180000.sql": "f8b126f5ef4cfea2c1d50d8503ccbc58",
-    "supabase/tests/backlog-4263-sync2-w/rollback-20261123180000.sql": "2362793368fe1cd1296a6ae8d5250850"
+    "supabase/migrations/20261123180000_backlog_4263_mcp_message_whitespace.sql": "41a09cb4d56b424e83337c3c6997639c",
+    "supabase/tests/backlog-4263-sync2-w/apply-20261123180000.sql": "88c1e9e1d89bf25ac255b989128c2ecf",
+    "supabase/tests/backlog-4263-sync2-w/rollback-20261123180000.sql": "41cd5221c461dbf286d96fce35eb3be0"
   }
 }

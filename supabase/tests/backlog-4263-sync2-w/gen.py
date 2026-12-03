@@ -131,19 +131,11 @@ SNIP_OLD = "          'snippet', public._mcp_clean(regexp_replace(left(m.body_te
 SNIP_NEW = ("          'snippet', public._mcp_clean(btrim(regexp_replace(public._mcp_squeeze(public._mcp_strip(left(m.body_text, 2000))),\n"
             f"                       {P_COLLAPSE}, ' ', 'g'), ' '), 300),   /*SNIPPET:strip_first*/\n"
             )
-# the flag of one listed row, on the whole stored body. Computed in the row object of CTE r, so only for the rows of m
-# (ORDER BY ... LIMIT p_limit + 1); the subquery is reached only for an email with a body (CASE), and OFFSET 0 keeps
-# the planner from pulling it up, so _mcp_strip runs once per such row.
-FLAG_KEY = ("          'body_spaces_shortened', CASE WHEN m.body_text IS NULL THEN NULL   /*FLAG:null_body:list*/\n"
-            "                                        WHEN m.channel_kind = 'email' THEN (SELECT public._mcp_unjoin(x.s) IS DISTINCT FROM public._mcp_squeeze(x.s)\n"
-            "                                                                              FROM (SELECT public._mcp_strip(m.body_text) AS s OFFSET 0) x)   /*FLAG:whole_body*/\n"
-            "                                        ELSE false END,   /*FLAG:list*/\n")
 LIST_ABOUT_OLD = 'Use get_message for the full text.'
 LIST_ABOUT_NEW = ('snippet: the start of the body with invisible characters removed and whitespace collapsed to single spaces. '
-                  'body_spaces_shortened: see get_message. Use get_message for the full text.')
+                  'Use get_message for the full text.')
 GET_ABOUT_OLD = 'body_text is the stored text with invisible characters removed; a long body comes in parts'
-GET_ABOUT_NEW = ('body_text is the stored text with invisible characters removed; in emails, long runs of spaces are shortened '
-                 '(body_spaces_shortened); a long body comes in parts')
+GET_ABOUT_NEW = 'body_text is the stored text with invisible characters removed; see body_spaces_shortened; a long body comes in parts'
 STRIP_LINE = "  v_text := public._mcp_strip(m.body_text);                                                    /*BODY:strip*/\n"
 SQUEEZE_LINES = ("  v_short := CASE WHEN v_text IS NULL THEN NULL ELSE false END;                                 /*FLAG:null_body:get*/\n"
                  "  IF v_text IS NOT NULL AND m.channel_kind = 'email' THEN                                       /*BODY:squeeze_email*/\n"
@@ -154,16 +146,14 @@ SQUEEZE_LINES = ("  v_short := CASE WHEN v_text IS NULL THEN NULL ELSE false END
 LIST_EDITS = [
     ('L1 body marker', 'AS $fn$\n/*BODY:4263-T*/\n', 'AS $fn$\n/*BODY:4263-W*/\n'),
     ('L2 snippet: strip, squeeze, collapse, trim; then _mcp_clean (was: collapse, then _mcp_clean)', SNIP_OLD, SNIP_NEW),
-    ('L3 flag of each row, on the whole stored body (emails only, rows of the page bound only)', SNIP_NEW, SNIP_NEW + FLAG_KEY),
-    ('L4 frame v 2', "      'kind', 'keepr.list_deal_messages',\n      'v', 1,\n", "      'kind', 'keepr.list_deal_messages',\n      'v', 2,\n"),
-    ('L5 about: snippet and flag', LIST_ABOUT_OLD, LIST_ABOUT_NEW),
+    ('L5\' about: the snippet', LIST_ABOUT_OLD, LIST_ABOUT_NEW),
 ]
 GET_EDITS = [
     ('G1 body marker', 'AS $fn$\n/*BODY:4263-T*/\n', 'AS $fn$\n/*BODY:4263-W*/\n'),
     ('G2 two variables', '  v_text   text;\n', '  v_text   text;\n  v_sq     text;\n  v_short  boolean;\n'),
     ('G3 emails: body squeezed, flag set; texts: strip only', STRIP_LINE, STRIP_LINE + SQUEEZE_LINES),
     ('G4 frame v 2', "    'kind', 'keepr.get_message',\n    'v', 1,\n", "    'kind', 'keepr.get_message',\n    'v', 2,\n"),
-    ('G5 about: body', GET_ABOUT_OLD, GET_ABOUT_NEW),
+    ('G5\' about: names body_spaces_shortened', GET_ABOUT_OLD, GET_ABOUT_NEW),
     ('G6 flag in message', "      'body_cut_at_source', m.body_truncated),\n",
      "      'body_cut_at_source', m.body_truncated,\n      'body_spaces_shortened', v_short),\n"),
 ]
@@ -214,10 +204,11 @@ MIG = f"""-- ===================================================================
 --     before. Parts are counted on that text and join back to it.
 --   - list_deal_messages: the snippet is the first 2000 characters, _mcp_strip, then _mcp_squeeze, then every run of
 --     whitespace or line breaks one space, trimmed, then _mcp_clean (before: whitespace collapsed first).
---   - body_spaces_shortened, on every listed row and on the opened message: null when the stored body is null; for
---     an email, true when _mcp_squeeze changed the text by more than step 1 (on the whole stored body, also in the
---     list); otherwise false (always false for a text).
---   - frames v 2 (the key above added); the about texts name the snippet and the flag; body markers 4263-W.
+--   - get_message only: body_spaces_shortened on the message: null when the stored body is null; for an email, true
+--     when _mcp_squeeze changed the text by more than step 1; otherwise false (always false for a text). List rows
+--     carry no such key.
+--   - get_message frame v 2 (the key above added); list_deal_messages frame stays v 1 (same keys); the about texts
+--     name the snippet (list) and the key (get); body markers 4263-W.
 -- Unchanged: stored rows, _mcp_strip and every other helper, the tools (mcp_list_deal_messages, mcp_get_message) and
 --   their read log, body_cut_at_source, the 90000-byte limit.
 -- Locks: CREATE OR REPLACE FUNCTION locks the four functions' pg_proc rows until commit; no table is locked.
@@ -226,7 +217,7 @@ MIG = f"""-- ===================================================================
 -- Pre-check (catalogue only): both readers at the 20261123140000 bodies (list md5 {OLD_LIST_MD5}, get md5
 --   {OLD_GET_MD5}) or both already at this file's bodies (list md5 {NEW_LIST_MD5}, get md5
 --   {NEW_GET_MD5}); _mcp_strip, _mcp_ign_kept and _mcp_clean present. Otherwise nothing is applied.
--- Deploy order: the portal that accepts message frames v 1 and v 2 first, then this migration. Rolling back: this
+-- Deploy order: the portal that accepts get_message frames v 1 and v 2 first, then this migration. Rolling back: this
 --   migration first (rollback below), then the portal.
 -- Re-runnable: CREATE OR REPLACE.
 -- Rollback: {REL}/rollback-{VERSION}.sql (puts back both 20261123140000 reader bodies, drops the two helpers).
@@ -390,6 +381,8 @@ def selftest():
         ('C16: an access predicate dropped from get', 'mig', '   WHERE x.id = p_message_id AND x.owner_user_id = v_uid /*OWN:gm_msg*/\n', '   WHERE x.id = p_message_id\n'),
         ('C16: a reader edit beyond the list (texts squeezed too)', 'mig', "  IF v_text IS NOT NULL AND m.channel_kind = 'email' THEN", '  IF v_text IS NOT NULL THEN'),
         ('C16: a predicate weakened but its marker kept', 'mig', 'AND d.is_confirmed /*CONF:gm_deal*/', 'AND true /*CONF:gm_deal*/'),
+        ('C16: list frame moved to v 2', 'mig', "      'kind', 'keepr.list_deal_messages',\n      'v', 1,\n", "      'kind', 'keepr.list_deal_messages',\n      'v', 2,\n"),
+        ('C16: a flag key added to list rows', 'mig', "/*SNIPPET:strip_first*/\n", "/*SNIPPET:strip_first*/\n          'body_spaces_shortened', false,\n"),
         ('helper granted to PUBLIC', 'mig', 'GRANT EXECUTE ON FUNCTION public._mcp_squeeze(text) TO mcp_reader;\n', 'GRANT EXECUTE ON FUNCTION public._mcp_squeeze(text) TO mcp_reader, PUBLIC;\n'),
         ('helper REVOKE missing', 'mig', 'REVOKE ALL ON FUNCTION public._mcp_unjoin(text) FROM PUBLIC, anon, authenticated, service_role;\n', ''),
         ('raw invisible character in the migration', 'mig', u(0x200A), chr(0x200A)),
