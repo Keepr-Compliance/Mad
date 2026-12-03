@@ -1419,7 +1419,9 @@ jobs:
           gate "$T/backlog-4263-sync2-t/result_detail.py" selftest
           negative "$T/backlog-4263-sync2-t/result_detail.py" selftest --control-green-ok
           gate "$T/backlog-4263-sync2-t/result_detail.py" all
-          for d in backlog-4263-sync2-s1 backlog-4263-sync2-s2 backlog-4263-sync2-t backlog-4263-sync2-n backlog-4265 backlog-4266 backlog-4263-sync2-w backlog-4263-pr11 backlog-4263-prod; do
+          gate "$T/backlog-4271-common/stagekit.py" selftest
+          negative "$T/backlog-4271-common/stagekit.py" selftest --control-green-ok
+          for d in backlog-4263-sync2-s1 backlog-4263-sync2-s2 backlog-4263-sync2-t backlog-4263-sync2-n backlog-4265 backlog-4266 backlog-4263-sync2-w backlog-4263-pr11 backlog-4263-prod backlog-4271-m1; do
             gate "$T/$d/gen.py" check
             gate "$T/$d/gen.py" selftest
             negative "$T/$d/gen.py" selftest --control-green-ok
