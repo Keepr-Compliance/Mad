@@ -41,6 +41,10 @@
       "file": "supabase/migrations/20261118190000_backlog_4263_mcp_register_refresh_bounds.sql",
       "file_md5": "4272574f570870edb010560a35e24c12"
     },
+    "20261119100000": {
+      "file": "supabase/migrations/20261119100000_backlog_4263_todo_part_app.sql",
+      "file_md5": "8ec19054c39ee62ea6b359e7c1f46ccb"
+    },
     "20261123100000": {
       "file": "supabase/migrations/20261123100000_backlog_4263_one_computer.sql",
       "file_md5": "2d518f0ef92a29b30faab48f648fc702"
@@ -292,6 +296,25 @@
       "mcp_write_access(text,bytea,text)"
     ],
     "20261118190000": [
+      "mcp_add_todo(text,bytea,text,text,text,text,text,text)",
+      "mcp_authorize_begin(text,text,text,text,text,text,text,text,bytea,bytea)",
+      "mcp_check_access(text,bytea,text)",
+      "mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)",
+      "mcp_find_people(text,bytea,text,text,text,text,text,text,text)",
+      "mcp_get_deal(text,bytea,text,text)",
+      "mcp_get_deal_checklists(text,bytea,text,text,boolean,text)",
+      "mcp_get_status(text,bytea,text)",
+      "mcp_list_all_deals(text,bytea,text,text,text,text,text)",
+      "mcp_list_deals(text,bytea,text,text,text,integer,text)",
+      "mcp_list_todos(text,bytea,text,text,text,text,text,boolean,boolean,text)",
+      "mcp_refresh(text,bytea,text,text,bytea,bytea)",
+      "mcp_register_client(text,text,text,text[],bytea)",
+      "mcp_remove_todo(text,bytea,text,text,text)",
+      "mcp_restore_todo(text,bytea,text,text,text)",
+      "mcp_update_todo(text,bytea,text,text,jsonb,text)",
+      "mcp_write_access(text,bytea,text)"
+    ],
+    "20261119100000": [
       "mcp_add_todo(text,bytea,text,text,text,text,text,text)",
       "mcp_authorize_begin(text,text,text,text,text,text,text,text,bytea,bytea)",
       "mcp_check_access(text,bytea,text)",
@@ -579,6 +602,14 @@
       "mcp_list_my_connections()"
     ],
     "20261118190000": [
+      "mcp_authorize_approve(text,bytea,text,bytea)",
+      "mcp_authorize_deny(text,bytea,text)",
+      "mcp_authorize_view(text,bytea)",
+      "mcp_disconnect(uuid)",
+      "mcp_disconnect_all_mine()",
+      "mcp_list_my_connections()"
+    ],
+    "20261119100000": [
       "mcp_authorize_approve(text,bytea,text,bytea)",
       "mcp_authorize_deny(text,bytea,text)",
       "mcp_authorize_view(text,bytea)",
@@ -15412,6 +15443,469 @@
         }
       }
     },
+    "20261119100000": {
+      "file": "postcheck-20261119100000.sql",
+      "counts": {
+        "functions": 3,
+        "functions_absent": 0,
+        "tables_or_sequences": 0,
+        "pre_lane_tables": 2,
+        "columns_added": 5,
+        "constraints": 8,
+        "indexes": 0,
+        "cron_jobs": 0,
+        "ledger_rows": 1,
+        "must_hold": 74,
+        "report_only": 15
+      },
+      "pins": {
+        "function _cloud_todo_part_app() exists": {
+          "label": "MUST HOLD",
+          "kind": "function exists",
+          "want": "true"
+        },
+        "function _cloud_todo_part_app() md5": {
+          "label": "MUST HOLD",
+          "kind": "function md5",
+          "want": "73b8a7401e2535dd978a0921feada6ff"
+        },
+        "function _cloud_todo_part_app() owner": {
+          "label": "MUST HOLD",
+          "kind": "function owner",
+          "want": "postgres"
+        },
+        "function _cloud_todo_part_app() security_definer": {
+          "label": "MUST HOLD",
+          "kind": "function security_definer",
+          "want": "false"
+        },
+        "function _cloud_todo_part_app() volatility": {
+          "label": "MUST HOLD",
+          "kind": "function volatility",
+          "want": "v"
+        },
+        "function _cloud_todo_part_app() language": {
+          "label": "MUST HOLD",
+          "kind": "function language",
+          "want": "plpgsql"
+        },
+        "function _cloud_todo_part_app() config": {
+          "label": "MUST HOLD",
+          "kind": "function config",
+          "want": "search_path=\"\""
+        },
+        "function _cloud_todo_part_app() returns": {
+          "label": "MUST HOLD",
+          "kind": "function returns",
+          "want": "trigger"
+        },
+        "function _cloud_todo_part_app() strict": {
+          "label": "MUST HOLD",
+          "kind": "function strict",
+          "want": "false"
+        },
+        "function _cloud_todo_part_app() leakproof": {
+          "label": "MUST HOLD",
+          "kind": "function leakproof",
+          "want": "false"
+        },
+        "function _cloud_todo_part_app() parallel": {
+          "label": "MUST HOLD",
+          "kind": "function parallel",
+          "want": "u"
+        },
+        "function _cloud_todo_part_app() execute PUBLIC": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_todo_part_app() execute anon": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_todo_part_app() execute authenticated": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_todo_part_app() execute service_role": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_todo_part_app() execute mcp_reader": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_todo_part_app() execute other roles": {
+          "label": "REPORT ONLY",
+          "kind": "grants to other roles",
+          "want": ""
+        },
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) exists": {
+          "label": "MUST HOLD",
+          "kind": "function exists",
+          "want": "true"
+        },
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) md5": {
+          "label": "MUST HOLD",
+          "kind": "function md5",
+          "want": "b931d25ccca30e23f3098b35b8b9e1b3"
+        },
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) owner": {
+          "label": "MUST HOLD",
+          "kind": "function owner",
+          "want": "postgres"
+        },
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) security_definer": {
+          "label": "MUST HOLD",
+          "kind": "function security_definer",
+          "want": "false"
+        },
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) volatility": {
+          "label": "MUST HOLD",
+          "kind": "function volatility",
+          "want": "s"
+        },
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) language": {
+          "label": "MUST HOLD",
+          "kind": "function language",
+          "want": "sql"
+        },
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) config": {
+          "label": "MUST HOLD",
+          "kind": "function config",
+          "want": "search_path=\"\""
+        },
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) returns": {
+          "label": "MUST HOLD",
+          "kind": "function returns",
+          "want": "jsonb"
+        },
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) strict": {
+          "label": "MUST HOLD",
+          "kind": "function strict",
+          "want": "false"
+        },
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) leakproof": {
+          "label": "MUST HOLD",
+          "kind": "function leakproof",
+          "want": "false"
+        },
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) parallel": {
+          "label": "MUST HOLD",
+          "kind": "function parallel",
+          "want": "u"
+        },
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) execute PUBLIC": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) execute anon": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) execute authenticated": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) execute service_role": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) execute mcp_reader": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) execute other roles": {
+          "label": "REPORT ONLY",
+          "kind": "grants to other roles",
+          "want": ""
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) exists": {
+          "label": "MUST HOLD",
+          "kind": "function exists",
+          "want": "true"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) md5": {
+          "label": "MUST HOLD",
+          "kind": "function md5",
+          "want": "0c0114b0e98d4ee3f9d473d94c79652a"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) owner": {
+          "label": "MUST HOLD",
+          "kind": "function owner",
+          "want": "postgres"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) security_definer": {
+          "label": "MUST HOLD",
+          "kind": "function security_definer",
+          "want": "false"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) volatility": {
+          "label": "MUST HOLD",
+          "kind": "function volatility",
+          "want": "v"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) language": {
+          "label": "MUST HOLD",
+          "kind": "function language",
+          "want": "plpgsql"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) config": {
+          "label": "MUST HOLD",
+          "kind": "function config",
+          "want": "search_path=\"\""
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) returns": {
+          "label": "MUST HOLD",
+          "kind": "function returns",
+          "want": "jsonb"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) strict": {
+          "label": "MUST HOLD",
+          "kind": "function strict",
+          "want": "false"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) leakproof": {
+          "label": "MUST HOLD",
+          "kind": "function leakproof",
+          "want": "false"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) parallel": {
+          "label": "MUST HOLD",
+          "kind": "function parallel",
+          "want": "u"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) execute PUBLIC": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) execute anon": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) execute authenticated": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "true"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) execute service_role": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "true"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) execute mcp_reader": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) execute other roles": {
+          "label": "REPORT ONLY",
+          "kind": "grants to other roles",
+          "want": ""
+        },
+        "table cloud_deal_checklist_items grants PUBLIC": {
+          "label": "MUST HOLD",
+          "kind": "pre-lane table grants api role",
+          "want": ""
+        },
+        "table cloud_deal_checklist_items grants anon": {
+          "label": "MUST HOLD",
+          "kind": "pre-lane table grants api role",
+          "want": ""
+        },
+        "table cloud_deal_checklist_items grants authenticated": {
+          "label": "MUST HOLD",
+          "kind": "pre-lane table grants api role",
+          "want": "SELECT"
+        },
+        "table cloud_deal_checklist_items grants service_role": {
+          "label": "REPORT ONLY",
+          "kind": "pre-lane table grants to service_role",
+          "want": ""
+        },
+        "table cloud_deal_checklist_items grants mcp_reader": {
+          "label": "MUST HOLD",
+          "kind": "pre-lane table grants api role",
+          "want": ""
+        },
+        "table cloud_deal_checklist_items grants other roles": {
+          "label": "REPORT ONLY",
+          "kind": "grants to other roles",
+          "want": ""
+        },
+        "table submission_checklist_items grants PUBLIC": {
+          "label": "MUST HOLD",
+          "kind": "pre-lane table grants api role",
+          "want": ""
+        },
+        "table submission_checklist_items grants anon": {
+          "label": "MUST HOLD",
+          "kind": "pre-lane table grants api role",
+          "want": ""
+        },
+        "table submission_checklist_items grants authenticated": {
+          "label": "MUST HOLD",
+          "kind": "pre-lane table grants api role",
+          "want": "INSERT,SELECT"
+        },
+        "table submission_checklist_items grants service_role": {
+          "label": "REPORT ONLY",
+          "kind": "pre-lane table grants to service_role",
+          "want": ""
+        },
+        "table submission_checklist_items grants mcp_reader": {
+          "label": "MUST HOLD",
+          "kind": "pre-lane table grants api role",
+          "want": ""
+        },
+        "table submission_checklist_items grants other roles": {
+          "label": "REPORT ONLY",
+          "kind": "grants to other roles",
+          "want": ""
+        },
+        "column cloud_deal_checklist_items.done_app": {
+          "label": "MUST HOLD",
+          "kind": "column",
+          "want": "text"
+        },
+        "column cloud_deal_checklist_items.note_app": {
+          "label": "MUST HOLD",
+          "kind": "column",
+          "want": "text"
+        },
+        "column submission_checklist_items.attribution_v": {
+          "label": "MUST HOLD",
+          "kind": "column",
+          "want": "smallint"
+        },
+        "column submission_checklist_items.note_by_kind": {
+          "label": "MUST HOLD",
+          "kind": "column",
+          "want": "text"
+        },
+        "column submission_checklist_items.note_by_app": {
+          "label": "MUST HOLD",
+          "kind": "column",
+          "want": "text"
+        },
+        "constraint cloud_deal_checklist_items.cloud_deal_checklist_items_done_app_ck": {
+          "label": "MUST HOLD",
+          "kind": "constraint",
+          "want": "c (done_app) [anthropic,openai]"
+        },
+        "constraint cloud_deal_checklist_items.cloud_deal_checklist_items_done_app_ck definition": {
+          "label": "REPORT ONLY",
+          "kind": "check definition text",
+          "want": "CHECK (((done_app IS NULL) OR (done_app = ANY (ARRAY['anthropic'::text, 'openai'::text]))))"
+        },
+        "constraint cloud_deal_checklist_items.cloud_deal_checklist_items_note_app_ck": {
+          "label": "MUST HOLD",
+          "kind": "constraint",
+          "want": "c (note_app) [anthropic,openai]"
+        },
+        "constraint cloud_deal_checklist_items.cloud_deal_checklist_items_note_app_ck definition": {
+          "label": "REPORT ONLY",
+          "kind": "check definition text",
+          "want": "CHECK (((note_app IS NULL) OR (note_app = ANY (ARRAY['anthropic'::text, 'openai'::text]))))"
+        },
+        "constraint submission_checklist_items.submission_checklist_items_attribution_v_ck": {
+          "label": "MUST HOLD",
+          "kind": "constraint",
+          "want": "c (attribution_v) []"
+        },
+        "constraint submission_checklist_items.submission_checklist_items_attribution_v_ck definition": {
+          "label": "REPORT ONLY",
+          "kind": "check definition text",
+          "want": "CHECK (((attribution_v IS NULL) OR (attribution_v = 1)))"
+        },
+        "constraint submission_checklist_items.submission_checklist_items_note_by_kind_ck": {
+          "label": "MUST HOLD",
+          "kind": "constraint",
+          "want": "c (note_by_kind) [agent,ai_app]"
+        },
+        "constraint submission_checklist_items.submission_checklist_items_note_by_kind_ck definition": {
+          "label": "REPORT ONLY",
+          "kind": "check definition text",
+          "want": "CHECK (((note_by_kind IS NULL) OR (note_by_kind = ANY (ARRAY['agent'::text, 'ai_app'::text]))))"
+        },
+        "constraint submission_checklist_items.submission_checklist_items_note_by_app_ck": {
+          "label": "MUST HOLD",
+          "kind": "constraint",
+          "want": "c (note_by_app) [anthropic,openai]"
+        },
+        "constraint submission_checklist_items.submission_checklist_items_note_by_app_ck definition": {
+          "label": "REPORT ONLY",
+          "kind": "check definition text",
+          "want": "CHECK (((note_by_app IS NULL) OR (note_by_app = ANY (ARRAY['anthropic'::text, 'openai'::text]))))"
+        },
+        "constraint submission_checklist_items.submission_checklist_items_note_by_app_kind_ck": {
+          "label": "MUST HOLD",
+          "kind": "constraint",
+          "want": "c (note_by_app,note_by_kind) [ai_app]"
+        },
+        "constraint submission_checklist_items.submission_checklist_items_note_by_app_kind_ck definition": {
+          "label": "REPORT ONLY",
+          "kind": "check definition text",
+          "want": "CHECK (((note_by_app IS NULL) OR ((note_by_kind IS NOT NULL) AND (note_by_kind = 'ai_app'::text))))"
+        },
+        "constraint submission_checklist_items.submission_checklist_items_note_by_note_ck": {
+          "label": "MUST HOLD",
+          "kind": "constraint",
+          "want": "c (note,note_by_kind) []"
+        },
+        "constraint submission_checklist_items.submission_checklist_items_note_by_note_ck definition": {
+          "label": "REPORT ONLY",
+          "kind": "check definition text",
+          "want": "CHECK (((note_by_kind IS NULL) OR (NULLIF(btrim(note), ''::text) IS NOT NULL)))"
+        },
+        "constraint submission_checklist_items.submission_checklist_items_note_by_v_ck": {
+          "label": "MUST HOLD",
+          "kind": "constraint",
+          "want": "c (attribution_v,note_by_kind) []"
+        },
+        "constraint submission_checklist_items.submission_checklist_items_note_by_v_ck definition": {
+          "label": "REPORT ONLY",
+          "kind": "check definition text",
+          "want": "CHECK (((note_by_kind IS NULL) OR ((attribution_v IS NOT NULL) AND (attribution_v = 1))))"
+        },
+        "ledger row 20261119100000": {
+          "label": "MUST HOLD",
+          "kind": "ledger row",
+          "want": "true"
+        },
+        "trigger cloud_deal_checklist_items_part_app": {
+          "label": "MUST HOLD",
+          "kind": "trigger",
+          "want": "cloud_deal_checklist_items before insert or update of done_rev, done_by, note_rev, note_by row _cloud_todo_part_app() enabled"
+        },
+        "anon-callable mcp_ functions": {
+          "label": "MUST HOLD",
+          "kind": "anon-callable list",
+          "want": "mcp_add_todo(text,bytea,text,text,text,text,text,text), mcp_authorize_begin(text,text,text,text,text,text,text,text,bytea,bytea), mcp_check_access(text,bytea,text), mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea), mcp_find_people(text,bytea,text,text,text,text,text,text,text), mcp_get_deal(text,bytea,text,text), mcp_get_deal_checklists(text,bytea,text,text,boolean,text), mcp_get_status(text,bytea,text), mcp_list_all_deals(text,bytea,text,text,text,text,text), mcp_list_deals(text,bytea,text,text,text,integer,text), mcp_list_todos(text,bytea,text,text,text,text,text,boolean,boolean,text), mcp_refresh(text,bytea,text,text,bytea,bytea), mcp_register_client(text,text,text,text[],bytea), mcp_remove_todo(text,bytea,text,text,text), mcp_restore_todo(text,bytea,text,text,text), mcp_update_todo(text,bytea,text,text,jsonb,text), mcp_write_access(text,bytea,text)"
+        },
+        "authenticated-callable mcp_ functions": {
+          "label": "MUST HOLD",
+          "kind": "authenticated-callable list",
+          "want": "mcp_authorize_approve(text,bytea,text,bytea), mcp_authorize_deny(text,bytea,text), mcp_authorize_view(text,bytea), mcp_disconnect(uuid), mcp_disconnect_all_mine(), mcp_list_my_connections()"
+        },
+        "ai_app_/_mcp_/_cloud_ functions executable by anon or authenticated": {
+          "label": "MUST HOLD",
+          "kind": "internal-prefix sweep",
+          "want": ""
+        }
+      }
+    },
     "20261123100000": {
       "file": "postcheck-20261123100000.sql",
       "counts": {
@@ -20717,17 +21211,17 @@
     "final-249": {
       "file": "postcheck-final-249.sql",
       "counts": {
-        "functions": 92,
+        "functions": 94,
         "functions_absent": 5,
         "tables_or_sequences": 13,
-        "pre_lane_tables": 19,
-        "columns_added": 50,
-        "constraints": 46,
+        "pre_lane_tables": 20,
+        "columns_added": 55,
+        "constraints": 54,
         "indexes": 15,
         "cron_jobs": 4,
-        "ledger_rows": 19,
-        "must_hold": 1865,
-        "report_only": 150
+        "ledger_rows": 20,
+        "must_hold": 1916,
+        "report_only": 162
       },
       "pins": {
         "function _mcp_r_list_all_deals(text,date,date,uuid) exists": {
@@ -21248,7 +21742,7 @@
         "function _cloud_todo_item_json(public.cloud_deal_checklist_items) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "dadfcc2f94a1bac429089ef4aa7b0d5b"
+          "want": "b931d25ccca30e23f3098b35b8b9e1b3"
         },
         "function _cloud_todo_item_json(public.cloud_deal_checklist_items) owner": {
           "label": "MUST HOLD",
@@ -26170,6 +26664,176 @@
           "kind": "grants to other roles",
           "want": ""
         },
+        "function _cloud_todo_part_app() exists": {
+          "label": "MUST HOLD",
+          "kind": "function exists",
+          "want": "true"
+        },
+        "function _cloud_todo_part_app() md5": {
+          "label": "MUST HOLD",
+          "kind": "function md5",
+          "want": "73b8a7401e2535dd978a0921feada6ff"
+        },
+        "function _cloud_todo_part_app() owner": {
+          "label": "MUST HOLD",
+          "kind": "function owner",
+          "want": "postgres"
+        },
+        "function _cloud_todo_part_app() security_definer": {
+          "label": "MUST HOLD",
+          "kind": "function security_definer",
+          "want": "false"
+        },
+        "function _cloud_todo_part_app() volatility": {
+          "label": "MUST HOLD",
+          "kind": "function volatility",
+          "want": "v"
+        },
+        "function _cloud_todo_part_app() language": {
+          "label": "MUST HOLD",
+          "kind": "function language",
+          "want": "plpgsql"
+        },
+        "function _cloud_todo_part_app() config": {
+          "label": "MUST HOLD",
+          "kind": "function config",
+          "want": "search_path=\"\""
+        },
+        "function _cloud_todo_part_app() returns": {
+          "label": "MUST HOLD",
+          "kind": "function returns",
+          "want": "trigger"
+        },
+        "function _cloud_todo_part_app() strict": {
+          "label": "MUST HOLD",
+          "kind": "function strict",
+          "want": "false"
+        },
+        "function _cloud_todo_part_app() leakproof": {
+          "label": "MUST HOLD",
+          "kind": "function leakproof",
+          "want": "false"
+        },
+        "function _cloud_todo_part_app() parallel": {
+          "label": "MUST HOLD",
+          "kind": "function parallel",
+          "want": "u"
+        },
+        "function _cloud_todo_part_app() execute PUBLIC": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_todo_part_app() execute anon": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_todo_part_app() execute authenticated": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_todo_part_app() execute service_role": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_todo_part_app() execute mcp_reader": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_todo_part_app() execute other roles": {
+          "label": "REPORT ONLY",
+          "kind": "grants to other roles",
+          "want": ""
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) exists": {
+          "label": "MUST HOLD",
+          "kind": "function exists",
+          "want": "true"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) md5": {
+          "label": "MUST HOLD",
+          "kind": "function md5",
+          "want": "0c0114b0e98d4ee3f9d473d94c79652a"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) owner": {
+          "label": "MUST HOLD",
+          "kind": "function owner",
+          "want": "postgres"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) security_definer": {
+          "label": "MUST HOLD",
+          "kind": "function security_definer",
+          "want": "false"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) volatility": {
+          "label": "MUST HOLD",
+          "kind": "function volatility",
+          "want": "v"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) language": {
+          "label": "MUST HOLD",
+          "kind": "function language",
+          "want": "plpgsql"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) config": {
+          "label": "MUST HOLD",
+          "kind": "function config",
+          "want": "search_path=\"\""
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) returns": {
+          "label": "MUST HOLD",
+          "kind": "function returns",
+          "want": "jsonb"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) strict": {
+          "label": "MUST HOLD",
+          "kind": "function strict",
+          "want": "false"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) leakproof": {
+          "label": "MUST HOLD",
+          "kind": "function leakproof",
+          "want": "false"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) parallel": {
+          "label": "MUST HOLD",
+          "kind": "function parallel",
+          "want": "u"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) execute PUBLIC": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) execute anon": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) execute authenticated": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "true"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) execute service_role": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "true"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) execute mcp_reader": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function snapshot_submission_checklists(uuid,jsonb) execute other roles": {
+          "label": "REPORT ONLY",
+          "kind": "grants to other roles",
+          "want": ""
+        },
         "function _cloud_install_inactive(uuid,uuid) exists": {
           "label": "MUST HOLD",
           "kind": "function exists",
@@ -29580,6 +30244,36 @@
           "kind": "grants to other roles",
           "want": ""
         },
+        "table submission_checklist_items grants PUBLIC": {
+          "label": "MUST HOLD",
+          "kind": "pre-lane table grants api role",
+          "want": ""
+        },
+        "table submission_checklist_items grants anon": {
+          "label": "MUST HOLD",
+          "kind": "pre-lane table grants api role",
+          "want": ""
+        },
+        "table submission_checklist_items grants authenticated": {
+          "label": "MUST HOLD",
+          "kind": "pre-lane table grants api role",
+          "want": "INSERT,SELECT"
+        },
+        "table submission_checklist_items grants service_role": {
+          "label": "REPORT ONLY",
+          "kind": "pre-lane table grants to service_role",
+          "want": ""
+        },
+        "table submission_checklist_items grants mcp_reader": {
+          "label": "MUST HOLD",
+          "kind": "pre-lane table grants api role",
+          "want": ""
+        },
+        "table submission_checklist_items grants other roles": {
+          "label": "REPORT ONLY",
+          "kind": "grants to other roles",
+          "want": ""
+        },
         "table cloud_autosave_settings grants PUBLIC": {
           "label": "MUST HOLD",
           "kind": "pre-lane table grants api role",
@@ -30210,6 +30904,31 @@
           "kind": "column",
           "want": "bigint"
         },
+        "column cloud_deal_checklist_items.done_app": {
+          "label": "MUST HOLD",
+          "kind": "column",
+          "want": "text"
+        },
+        "column cloud_deal_checklist_items.note_app": {
+          "label": "MUST HOLD",
+          "kind": "column",
+          "want": "text"
+        },
+        "column submission_checklist_items.attribution_v": {
+          "label": "MUST HOLD",
+          "kind": "column",
+          "want": "smallint"
+        },
+        "column submission_checklist_items.note_by_kind": {
+          "label": "MUST HOLD",
+          "kind": "column",
+          "want": "text"
+        },
+        "column submission_checklist_items.note_by_app": {
+          "label": "MUST HOLD",
+          "kind": "column",
+          "want": "text"
+        },
         "column cloud_autosave_settings.active_install_id": {
           "label": "MUST HOLD",
           "kind": "column",
@@ -30444,6 +31163,86 @@
           "label": "REPORT ONLY",
           "kind": "check definition text",
           "want": "CHECK (((last_error IS NULL) OR (char_length(last_error) <= 40)))"
+        },
+        "constraint cloud_deal_checklist_items.cloud_deal_checklist_items_done_app_ck": {
+          "label": "MUST HOLD",
+          "kind": "constraint",
+          "want": "c (done_app) [anthropic,openai]"
+        },
+        "constraint cloud_deal_checklist_items.cloud_deal_checklist_items_done_app_ck definition": {
+          "label": "REPORT ONLY",
+          "kind": "check definition text",
+          "want": "CHECK (((done_app IS NULL) OR (done_app = ANY (ARRAY['anthropic'::text, 'openai'::text]))))"
+        },
+        "constraint cloud_deal_checklist_items.cloud_deal_checklist_items_note_app_ck": {
+          "label": "MUST HOLD",
+          "kind": "constraint",
+          "want": "c (note_app) [anthropic,openai]"
+        },
+        "constraint cloud_deal_checklist_items.cloud_deal_checklist_items_note_app_ck definition": {
+          "label": "REPORT ONLY",
+          "kind": "check definition text",
+          "want": "CHECK (((note_app IS NULL) OR (note_app = ANY (ARRAY['anthropic'::text, 'openai'::text]))))"
+        },
+        "constraint submission_checklist_items.submission_checklist_items_attribution_v_ck": {
+          "label": "MUST HOLD",
+          "kind": "constraint",
+          "want": "c (attribution_v) []"
+        },
+        "constraint submission_checklist_items.submission_checklist_items_attribution_v_ck definition": {
+          "label": "REPORT ONLY",
+          "kind": "check definition text",
+          "want": "CHECK (((attribution_v IS NULL) OR (attribution_v = 1)))"
+        },
+        "constraint submission_checklist_items.submission_checklist_items_note_by_kind_ck": {
+          "label": "MUST HOLD",
+          "kind": "constraint",
+          "want": "c (note_by_kind) [agent,ai_app]"
+        },
+        "constraint submission_checklist_items.submission_checklist_items_note_by_kind_ck definition": {
+          "label": "REPORT ONLY",
+          "kind": "check definition text",
+          "want": "CHECK (((note_by_kind IS NULL) OR (note_by_kind = ANY (ARRAY['agent'::text, 'ai_app'::text]))))"
+        },
+        "constraint submission_checklist_items.submission_checklist_items_note_by_app_ck": {
+          "label": "MUST HOLD",
+          "kind": "constraint",
+          "want": "c (note_by_app) [anthropic,openai]"
+        },
+        "constraint submission_checklist_items.submission_checklist_items_note_by_app_ck definition": {
+          "label": "REPORT ONLY",
+          "kind": "check definition text",
+          "want": "CHECK (((note_by_app IS NULL) OR (note_by_app = ANY (ARRAY['anthropic'::text, 'openai'::text]))))"
+        },
+        "constraint submission_checklist_items.submission_checklist_items_note_by_app_kind_ck": {
+          "label": "MUST HOLD",
+          "kind": "constraint",
+          "want": "c (note_by_app,note_by_kind) [ai_app]"
+        },
+        "constraint submission_checklist_items.submission_checklist_items_note_by_app_kind_ck definition": {
+          "label": "REPORT ONLY",
+          "kind": "check definition text",
+          "want": "CHECK (((note_by_app IS NULL) OR ((note_by_kind IS NOT NULL) AND (note_by_kind = 'ai_app'::text))))"
+        },
+        "constraint submission_checklist_items.submission_checklist_items_note_by_note_ck": {
+          "label": "MUST HOLD",
+          "kind": "constraint",
+          "want": "c (note,note_by_kind) []"
+        },
+        "constraint submission_checklist_items.submission_checklist_items_note_by_note_ck definition": {
+          "label": "REPORT ONLY",
+          "kind": "check definition text",
+          "want": "CHECK (((note_by_kind IS NULL) OR (NULLIF(btrim(note), ''::text) IS NOT NULL)))"
+        },
+        "constraint submission_checklist_items.submission_checklist_items_note_by_v_ck": {
+          "label": "MUST HOLD",
+          "kind": "constraint",
+          "want": "c (attribution_v,note_by_kind) []"
+        },
+        "constraint submission_checklist_items.submission_checklist_items_note_by_v_ck definition": {
+          "label": "REPORT ONLY",
+          "kind": "check definition text",
+          "want": "CHECK (((note_by_kind IS NULL) OR ((attribution_v IS NOT NULL) AND (attribution_v = 1))))"
         },
         "constraint cloud_release_switches.cloud_release_switches_pkey": {
           "label": "MUST HOLD",
@@ -30725,6 +31524,11 @@
           "kind": "ledger row",
           "want": "true"
         },
+        "ledger row 20261119100000": {
+          "label": "MUST HOLD",
+          "kind": "ledger row",
+          "want": "true"
+        },
         "ledger row 20261123100000": {
           "label": "MUST HOLD",
           "kind": "ledger row",
@@ -30769,6 +31573,11 @@
           "label": "MUST HOLD",
           "kind": "ledger row",
           "want": "true"
+        },
+        "trigger cloud_deal_checklist_items_part_app": {
+          "label": "MUST HOLD",
+          "kind": "trigger",
+          "want": "cloud_deal_checklist_items before insert or update of done_rev, done_by, note_rev, note_by row _cloud_todo_part_app() enabled"
         },
         "trigger mcp_settings_notice_change_expires_requests": {
           "label": "MUST HOLD",
@@ -30847,6 +31656,11 @@
         "anon-callable mcp_ functions"
       ],
       "20261118190000": [
+        "function _mcp_r_list_all_deals(text,date,date,uuid) md5",
+        "constraint mcp_call_log.mcp_call_log_tool_check",
+        "anon-callable mcp_ functions"
+      ],
+      "20261119100000": [
         "function _mcp_r_list_all_deals(text,date,date,uuid) md5",
         "constraint mcp_call_log.mcp_call_log_tool_check",
         "anon-callable mcp_ functions"
@@ -30969,7 +31783,18 @@
         "function _mcp_r_deal_checklists(uuid,boolean,uuid) md5",
         "anon-callable mcp_ functions"
       ],
+      "20261119100000": [
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) md5",
+        "function cloud_list_install_rows(uuid,uuid,text,uuid,integer) md5",
+        "function cloud_upsert_checklists(uuid,uuid,uuid,jsonb) exists",
+        "function cloud_upsert_checklist_items(uuid,uuid,uuid,jsonb) exists",
+        "function cloud_tombstone(uuid,uuid,text,uuid[]) md5",
+        "function _mcp_r_list_deals(text,text,integer,timestamp with time zone,uuid) md5",
+        "function _mcp_r_deal_checklists(uuid,boolean,uuid) md5",
+        "anon-callable mcp_ functions"
+      ],
       "20261123100000": [
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) md5",
         "function cloud_todo_push(uuid,uuid,text,jsonb) md5",
         "function cloud_upsert_deal(uuid,jsonb) md5",
         "function cloud_list_install_rows(uuid,uuid,text,uuid,integer) md5",
@@ -30986,6 +31811,7 @@
         "anon-callable mcp_ functions"
       ],
       "20261123110000": [
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) md5",
         "function cloud_todo_push(uuid,uuid,text,jsonb) md5",
         "function cloud_upsert_deal(uuid,jsonb) md5",
         "function cloud_list_install_rows(uuid,uuid,text,uuid,integer) md5",
@@ -31002,6 +31828,7 @@
         "anon-callable mcp_ functions"
       ],
       "20261123120000": [
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) md5",
         "function cloud_todo_push(uuid,uuid,text,jsonb) md5",
         "function cloud_upsert_deal(uuid,jsonb) md5",
         "function cloud_list_install_rows(uuid,uuid,text,uuid,integer) md5",
@@ -31018,6 +31845,7 @@
         "anon-callable mcp_ functions"
       ],
       "20261123130000": [
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) md5",
         "function cloud_todo_push(uuid,uuid,text,jsonb) md5",
         "function cloud_upsert_deal(uuid,jsonb) md5",
         "function cloud_list_install_rows(uuid,uuid,text,uuid,integer) md5",
@@ -31034,6 +31862,7 @@
         "anon-callable mcp_ functions"
       ],
       "20261123140000": [
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) md5",
         "function cloud_todo_push(uuid,uuid,text,jsonb) md5",
         "function cloud_upsert_deal(uuid,jsonb) md5",
         "function cloud_list_install_rows(uuid,uuid,text,uuid,integer) md5",
@@ -31051,6 +31880,7 @@
         "authenticated-callable mcp_ functions"
       ],
       "20261123150000": [
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) md5",
         "function cloud_todo_push(uuid,uuid,text,jsonb) md5",
         "function cloud_upsert_deal(uuid,jsonb) md5",
         "function cloud_list_install_rows(uuid,uuid,text,uuid,integer) md5",
@@ -31068,6 +31898,7 @@
         "authenticated-callable mcp_ functions"
       ],
       "20261123160000": [
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) md5",
         "function cloud_todo_push(uuid,uuid,text,jsonb) md5",
         "function cloud_upsert_deal(uuid,jsonb) md5",
         "function cloud_list_install_rows(uuid,uuid,text,uuid,integer) md5",
@@ -31085,6 +31916,7 @@
         "authenticated-callable mcp_ functions"
       ],
       "20261123170000": [
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) md5",
         "function cloud_todo_push(uuid,uuid,text,jsonb) md5",
         "function cloud_upsert_deal(uuid,jsonb) md5",
         "function cloud_list_install_rows(uuid,uuid,text,uuid,integer) md5",
@@ -31102,6 +31934,7 @@
         "authenticated-callable mcp_ functions"
       ],
       "20261123180000": [
+        "function _cloud_todo_item_json(public.cloud_deal_checklist_items) md5",
         "function cloud_todo_push(uuid,uuid,text,jsonb) md5",
         "function cloud_upsert_deal(uuid,jsonb) md5",
         "function cloud_list_install_rows(uuid,uuid,text,uuid,integer) md5",
@@ -31139,6 +31972,9 @@
         "anon-callable mcp_ functions"
       ],
       "20261118190000": [
+        "anon-callable mcp_ functions"
+      ],
+      "20261119100000": [
         "anon-callable mcp_ functions"
       ],
       "20261123100000": [
@@ -31210,6 +32046,13 @@
         "anon-callable mcp_ functions"
       ],
       "20261118190000": [
+        "function mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea) md5",
+        "function mcp_refresh(text,bytea,text,text,bytea,bytea) md5",
+        "function mcp_authorize_view(text,bytea) md5",
+        "constraint mcp_call_log.mcp_call_log_tool_check",
+        "anon-callable mcp_ functions"
+      ],
+      "20261119100000": [
         "function mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea) md5",
         "function mcp_refresh(text,bytea,text,text,bytea,bytea) md5",
         "function mcp_authorize_view(text,bytea) md5",
@@ -31299,6 +32142,9 @@
         "anon-callable mcp_ functions"
       ],
       "20261118190000": [
+        "anon-callable mcp_ functions"
+      ],
+      "20261119100000": [
         "anon-callable mcp_ functions"
       ],
       "20261123100000": [
@@ -31430,6 +32276,28 @@
       ]
     },
     "20261118190000": {
+      "20261123140000": [
+        "anon-callable mcp_ functions",
+        "authenticated-callable mcp_ functions"
+      ],
+      "20261123150000": [
+        "anon-callable mcp_ functions",
+        "authenticated-callable mcp_ functions"
+      ],
+      "20261123160000": [
+        "anon-callable mcp_ functions",
+        "authenticated-callable mcp_ functions"
+      ],
+      "20261123170000": [
+        "anon-callable mcp_ functions",
+        "authenticated-callable mcp_ functions"
+      ],
+      "20261123180000": [
+        "anon-callable mcp_ functions",
+        "authenticated-callable mcp_ functions"
+      ]
+    },
+    "20261119100000": {
       "20261123140000": [
         "anon-callable mcp_ functions",
         "authenticated-callable mcp_ functions"
@@ -31628,6 +32496,7 @@
       "authenticated-callable mcp_ functions"
     ],
     "20261118110000": [
+      "function _cloud_todo_item_json(public.cloud_deal_checklist_items) md5",
       "function cloud_todo_push(uuid,uuid,text,jsonb) md5",
       "function cloud_upsert_deal(uuid,jsonb) md5",
       "function cloud_list_install_rows(uuid,uuid,text,uuid,integer) md5",
@@ -31681,6 +32550,10 @@
       "authenticated-callable mcp_ functions"
     ],
     "20261118190000": [
+      "anon-callable mcp_ functions",
+      "authenticated-callable mcp_ functions"
+    ],
+    "20261119100000": [
       "anon-callable mcp_ functions",
       "authenticated-callable mcp_ functions"
     ],
@@ -31747,6 +32620,10 @@
     "20261118170000": [],
     "20261118180000": [],
     "20261118190000": [],
+    "20261119100000": [
+      "table cloud_deal_checklist_items grants service_role",
+      "table submission_checklist_items grants service_role"
+    ],
     "20261123100000": [
       "table cloud_autosave_settings grants service_role"
     ],
@@ -31763,7 +32640,9 @@
     "20261123160000": [],
     "20261123170000": [],
     "20261123180000": [],
-    "final-249": []
+    "final-249": [
+      "table submission_checklist_items grants service_role"
+    ]
   },
   "controls": {
     "B1_body_one_character": {
@@ -31871,6 +32750,10 @@
     "20261118100000 _mcp_r_list_all_deals(text,date,date,uuid)": {
       "md5": "6ea286c67274464080b19fa439b5d9ac",
       "pre_check_of": "20261118110000"
+    },
+    "20261118110000 _cloud_todo_item_json(public.cloud_deal_checklist_items)": {
+      "md5": "dadfcc2f94a1bac429089ef4aa7b0d5b",
+      "pre_check_of": "20261119100000"
     },
     "20261118110000 cloud_todo_push(uuid,uuid,text,jsonb)": {
       "md5": "189633a74b57668ac2c19332c0009841",
@@ -32007,6 +32890,12 @@
       "PUBLIC": "",
       "anon": "",
       "authenticated": "",
+      "mcp_reader": ""
+    },
+    "submission_checklist_items": {
+      "PUBLIC": "",
+      "anon": "",
+      "authenticated": "INSERT,SELECT",
       "mcp_reader": ""
     },
     "cloud_autosave_settings": {

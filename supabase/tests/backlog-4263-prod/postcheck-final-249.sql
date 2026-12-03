@@ -4,7 +4,7 @@
 -- Returns one row (postcheck, report_only). postcheck = 'ok' when every MUST HOLD assertion holds; report_only lists the
 -- differences of the REPORT ONLY assertions ('' when none). A MUST HOLD difference fails with:
 --   invalid input syntax for type integer: "POSTCHECK final-249 FAILED: <id>: want <x>, got <y> | ... || REPORT ONLY: ..."
--- Assertions: 1865 MUST HOLD, 150 REPORT ONLY (labels: the rule CTE; README.md).
+-- Assertions: 1916 MUST HOLD, 162 REPORT ONLY (labels: the rule CTE; README.md).
 WITH
 fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUES
     ('public._mcp_r_list_all_deals(text,date,date,uuid)', '1013e786d5770839281fb0c27f29b6aa', 'mcp_reader', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
@@ -13,7 +13,7 @@ fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUE
     ('public._cloud_install_removed(uuid,uuid)', '31b403ac4f5e7701e11841d767260f4e', 'postgres', 'false', 's', 'sql', 'search_path=""', 'boolean', 'false', 'false', 'u'),
     ('public._cloud_todo_recorded(jsonb)', '83f5cbba2294c03331a1ff14dea4d072', 'postgres', 'false', 'i', 'sql', 'search_path=""', 'boolean', 'false', 'false', 'u'),
     ('public._cloud_todo_hist(uuid,uuid,text,uuid,text,text,jsonb,jsonb,text,jsonb,text,timestamp with time zone,timestamp with time zone,uuid)', 'b11b9c73994c06b829ae8a52d4625eda', 'postgres', 'false', 'v', 'plpgsql', 'search_path=""', 'bigint', 'false', 'false', 'u'),
-    ('public._cloud_todo_item_json(public.cloud_deal_checklist_items)', 'dadfcc2f94a1bac429089ef4aa7b0d5b', 'postgres', 'false', 's', 'sql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
+    ('public._cloud_todo_item_json(public.cloud_deal_checklist_items)', 'b931d25ccca30e23f3098b35b8b9e1b3', 'postgres', 'false', 's', 'sql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public._cloud_todo_checklist_json(public.cloud_deal_checklists)', '9c911ee731cd402102a1463a05a14fb1', 'postgres', 'false', 's', 'sql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public._cloud_todo_same(text,jsonb,jsonb)', '3256209a2c9db9287ae77088fb612ba3', 'postgres', 'false', 'i', 'sql', 'search_path=""', 'boolean', 'false', 'false', 'u'),
     ('public._cloud_todo_norm(text,text,jsonb,boolean,timestamp with time zone)', '96433e825f3415515eb6fdaa237625bd', 'postgres', 'false', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
@@ -71,6 +71,8 @@ fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUE
     ('public.ai_app_notice_done(uuid,integer,text,text)', '6d07ede92141851e588006d19bfc20c5', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'boolean', 'false', 'false', 'u'),
     ('public.mcp_register_client(text,text,text,text[],bytea)', 'ac3e98941cd2f5ef50a16d6409438fb4', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public._mcp_prune_unused_clients()', '62843f08da0c36a7214698a9c0476c69', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'integer', 'false', 'false', 'u'),
+    ('public._cloud_todo_part_app()', '73b8a7401e2535dd978a0921feada6ff', 'postgres', 'false', 'v', 'plpgsql', 'search_path=""', 'trigger', 'false', 'false', 'u'),
+    ('public.snapshot_submission_checklists(uuid,jsonb)', '0c0114b0e98d4ee3f9d473d94c79652a', 'postgres', 'false', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public._cloud_install_inactive(uuid,uuid)', 'ecc15a2eb8a3928f86aa0d2f969a9b3f', 'postgres', 'false', 's', 'plpgsql', 'search_path=""', 'boolean', 'false', 'false', 'u'),
     ('public.get_my_cloud_autosave_state()', 'b6218470f03cbd8e63cd26d82106e8f9', 'postgres', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)', 'a7c3e96f6503fadf85dc2f6980d8942d', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
@@ -484,6 +486,18 @@ fx(sig, role, want, kind) AS (VALUES
     ('public._mcp_prune_unused_clients()', 'service_role', 'false', 'function execute api role'),
     ('public._mcp_prune_unused_clients()', 'mcp_reader', 'false', 'function execute api role'),
     ('public._mcp_prune_unused_clients()', '*', '', 'grants to other roles'),
+    ('public._cloud_todo_part_app()', 'PUBLIC', 'false', 'function execute api role'),
+    ('public._cloud_todo_part_app()', 'anon', 'false', 'function execute api role'),
+    ('public._cloud_todo_part_app()', 'authenticated', 'false', 'function execute api role'),
+    ('public._cloud_todo_part_app()', 'service_role', 'false', 'function execute api role'),
+    ('public._cloud_todo_part_app()', 'mcp_reader', 'false', 'function execute api role'),
+    ('public._cloud_todo_part_app()', '*', '', 'grants to other roles'),
+    ('public.snapshot_submission_checklists(uuid,jsonb)', 'PUBLIC', 'false', 'function execute api role'),
+    ('public.snapshot_submission_checklists(uuid,jsonb)', 'anon', 'false', 'function execute api role'),
+    ('public.snapshot_submission_checklists(uuid,jsonb)', 'authenticated', 'true', 'function execute api role'),
+    ('public.snapshot_submission_checklists(uuid,jsonb)', 'service_role', 'true', 'function execute api role'),
+    ('public.snapshot_submission_checklists(uuid,jsonb)', 'mcp_reader', 'false', 'function execute api role'),
+    ('public.snapshot_submission_checklists(uuid,jsonb)', '*', '', 'grants to other roles'),
     ('public._cloud_install_inactive(uuid,uuid)', 'PUBLIC', 'false', 'function execute api role'),
     ('public._cloud_install_inactive(uuid,uuid)', 'anon', 'false', 'function execute api role'),
     ('public._cloud_install_inactive(uuid,uuid)', 'authenticated', 'false', 'function execute api role'),
@@ -787,6 +801,12 @@ rx(name, src, role, want, kind) AS (VALUES
     ('mcp_connections', 'table', 'service_role', '', 'pre-lane table grants api role'),
     ('mcp_connections', 'table', 'mcp_reader', '', 'pre-lane table grants api role'),
     ('mcp_connections', 'table', '*', '', 'grants to other roles'),
+    ('submission_checklist_items', 'table', 'PUBLIC', '', 'pre-lane table grants api role'),
+    ('submission_checklist_items', 'table', 'anon', '', 'pre-lane table grants api role'),
+    ('submission_checklist_items', 'table', 'authenticated', 'INSERT,SELECT', 'pre-lane table grants api role'),
+    ('submission_checklist_items', 'table', 'service_role', '', 'pre-lane table grants to service_role'),
+    ('submission_checklist_items', 'table', 'mcp_reader', '', 'pre-lane table grants api role'),
+    ('submission_checklist_items', 'table', '*', '', 'grants to other roles'),
     ('cloud_autosave_settings', 'table', 'PUBLIC', '', 'pre-lane table grants api role'),
     ('cloud_autosave_settings', 'table', 'anon', '', 'pre-lane table grants api role'),
     ('cloud_autosave_settings', 'table', 'authenticated', 'SELECT', 'pre-lane table grants api role'),
@@ -914,6 +934,11 @@ col(tbl, name, want) AS (VALUES
     ('cloud_deal_checklist_items', 'removed_eff_at', 'timestamp with time zone'),
     ('cloud_deal_checklist_items', 'removed_by', 'text'),
     ('cloud_deal_checklist_items', 'removed_edit_seq', 'bigint'),
+    ('cloud_deal_checklist_items', 'done_app', 'text'),
+    ('cloud_deal_checklist_items', 'note_app', 'text'),
+    ('submission_checklist_items', 'attribution_v', 'smallint'),
+    ('submission_checklist_items', 'note_by_kind', 'text'),
+    ('submission_checklist_items', 'note_by_app', 'text'),
     ('cloud_autosave_settings', 'active_install_id', 'uuid'),
     ('cloud_autosave_settings', 'active_since', 'timestamp with time zone')),
 con(tbl, name, want) AS (VALUES
@@ -946,6 +971,14 @@ con(tbl, name, want) AS (VALUES
     ('ai_app_connect_notices', 'ai_app_connect_notices_status_check', 'c (status) [due,failed,queued,sent,skipped]'),
     ('ai_app_connect_notices', 'ai_app_connect_notices_attempts_check', 'c (attempts) []'),
     ('ai_app_connect_notices', 'ai_app_connect_notices_last_error_check', 'c (last_error) []'),
+    ('cloud_deal_checklist_items', 'cloud_deal_checklist_items_done_app_ck', 'c (done_app) [anthropic,openai]'),
+    ('cloud_deal_checklist_items', 'cloud_deal_checklist_items_note_app_ck', 'c (note_app) [anthropic,openai]'),
+    ('submission_checklist_items', 'submission_checklist_items_attribution_v_ck', 'c (attribution_v) []'),
+    ('submission_checklist_items', 'submission_checklist_items_note_by_kind_ck', 'c (note_by_kind) [agent,ai_app]'),
+    ('submission_checklist_items', 'submission_checklist_items_note_by_app_ck', 'c (note_by_app) [anthropic,openai]'),
+    ('submission_checklist_items', 'submission_checklist_items_note_by_app_kind_ck', 'c (note_by_app,note_by_kind) [ai_app]'),
+    ('submission_checklist_items', 'submission_checklist_items_note_by_note_ck', 'c (note,note_by_kind) []'),
+    ('submission_checklist_items', 'submission_checklist_items_note_by_v_ck', 'c (attribution_v,note_by_kind) []'),
     ('cloud_release_switches', 'cloud_release_switches_pkey', 'p (id)'),
     ('cloud_release_switches', 'cloud_release_switches_id_check', 'c (id) []'),
     ('cloud_computer_moves', 'cloud_computer_moves_pkey', 'p (id)'),
@@ -980,6 +1013,14 @@ cdef(tbl, name, want) AS (VALUES
     ('ai_app_connect_notices', 'ai_app_connect_notices_status_check', 'CHECK ((status = ANY (ARRAY[''due''::text, ''sent''::text, ''queued''::text, ''failed''::text, ''skipped''::text])))'),
     ('ai_app_connect_notices', 'ai_app_connect_notices_attempts_check', 'CHECK ((attempts >= 0))'),
     ('ai_app_connect_notices', 'ai_app_connect_notices_last_error_check', 'CHECK (((last_error IS NULL) OR (char_length(last_error) <= 40)))'),
+    ('cloud_deal_checklist_items', 'cloud_deal_checklist_items_done_app_ck', 'CHECK (((done_app IS NULL) OR (done_app = ANY (ARRAY[''anthropic''::text, ''openai''::text]))))'),
+    ('cloud_deal_checklist_items', 'cloud_deal_checklist_items_note_app_ck', 'CHECK (((note_app IS NULL) OR (note_app = ANY (ARRAY[''anthropic''::text, ''openai''::text]))))'),
+    ('submission_checklist_items', 'submission_checklist_items_attribution_v_ck', 'CHECK (((attribution_v IS NULL) OR (attribution_v = 1)))'),
+    ('submission_checklist_items', 'submission_checklist_items_note_by_kind_ck', 'CHECK (((note_by_kind IS NULL) OR (note_by_kind = ANY (ARRAY[''agent''::text, ''ai_app''::text]))))'),
+    ('submission_checklist_items', 'submission_checklist_items_note_by_app_ck', 'CHECK (((note_by_app IS NULL) OR (note_by_app = ANY (ARRAY[''anthropic''::text, ''openai''::text]))))'),
+    ('submission_checklist_items', 'submission_checklist_items_note_by_app_kind_ck', 'CHECK (((note_by_app IS NULL) OR ((note_by_kind IS NOT NULL) AND (note_by_kind = ''ai_app''::text))))'),
+    ('submission_checklist_items', 'submission_checklist_items_note_by_note_ck', 'CHECK (((note_by_kind IS NULL) OR (NULLIF(btrim(note), ''''::text) IS NOT NULL)))'),
+    ('submission_checklist_items', 'submission_checklist_items_note_by_v_ck', 'CHECK (((note_by_kind IS NULL) OR ((attribution_v IS NOT NULL) AND (attribution_v = 1))))'),
     ('cloud_release_switches', 'cloud_release_switches_id_check', 'CHECK (id)'),
     ('cloud_computer_move_notices', 'cloud_computer_move_notices_status_check', 'CHECK ((status = ANY (ARRAY[''due''::text, ''sent''::text, ''queued''::text, ''failed''::text, ''skipped''::text])))'),
     ('cloud_computer_move_notices', 'cloud_computer_move_notices_attempts_check', 'CHECK ((attempts >= 0))'),
@@ -1023,6 +1064,7 @@ led(version) AS (VALUES
     ('20261118170000'),
     ('20261118180000'),
     ('20261118190000'),
+    ('20261119100000'),
     ('20261123100000'),
     ('20261123110000'),
     ('20261123120000'),
@@ -1064,6 +1106,7 @@ auth_want(sig) AS (VALUES
     ('public.mcp_list_my_message_reads(text,integer)')),
 sweep_want(sig) AS (SELECT NULL::text WHERE false),
 trg(name, tbl, want) AS (VALUES
+    ('cloud_deal_checklist_items_part_app', 'cloud_deal_checklist_items', 'cloud_deal_checklist_items before insert or update of done_rev, done_by, note_rev, note_by row _cloud_todo_part_app() enabled'),
     ('mcp_settings_notice_change_expires_requests', 'mcp_settings', 'mcp_settings after update row _mcp_notice_change_expires_requests() enabled'),
     ('mcp_connections_version_fixed', 'mcp_connections', 'mcp_connections before update row _mcp_connection_version_fixed() enabled')),
 dat(name, want) AS (VALUES
@@ -1234,7 +1277,14 @@ checks(id, kind, want, got) AS (
   SELECT 'trigger ' || g.name, 'trigger', g.want,
          coalesce((SELECT string_agg(g.tbl || ' '
                                      || CASE WHEN t.tgtype::int & 2 <> 0 THEN 'before' ELSE 'after' END || ' '
-                                     || CASE WHEN t.tgtype::int & 28 = 16 THEN 'update' ELSE 'other events' END || ' '
+                                     || (SELECT string_agg(x.w, ' or ' ORDER BY x.o) FROM (VALUES (1, CASE WHEN t.tgtype::int & 4 <> 0 THEN 'insert' END),
+                                       (2, CASE WHEN t.tgtype::int & 8 <> 0 THEN 'delete' END),
+                                       (3, CASE WHEN t.tgtype::int & 16 <> 0 THEN 'update' || coalesce(' of ' || (
+                                         SELECT string_agg(a.attname::text, ', ' ORDER BY u.n)
+                                           FROM pg_catalog.unnest(t.tgattr::int2[]) WITH ORDINALITY u(attnum, n)
+                                           JOIN pg_catalog.pg_attribute a ON a.attrelid = t.tgrelid AND a.attnum = u.attnum), '') END),
+                                       (4, CASE WHEN t.tgtype::int & 32 <> 0 THEN 'truncate' END)) x(o, w)
+                                 WHERE x.w IS NOT NULL) || ' '
                                      || CASE WHEN t.tgtype::int & 1 <> 0 THEN 'row' ELSE 'statement' END || ' '
                                      || t.tgfoid::regproc::text || '() ' || CASE WHEN t.tgenabled = 'O' THEN 'enabled' ELSE 'not enabled' END, ' & ')
                      FROM pg_catalog.pg_trigger t WHERE t.tgname = g.name AND NOT t.tgisinternal
