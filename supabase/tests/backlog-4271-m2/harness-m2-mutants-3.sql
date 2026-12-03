@@ -38,7 +38,7 @@ DECLARE
   wo text;
 BEGIN
   r := r || jsonb_build_object('t_start', clock_timestamp(),
-    'ledger_m1', (SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version = '20261203110000'));
+    'ledger_version', (SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version = '20261203110000'));
   -- DMm_deals_more_from_all_links
   IF NOT cut AND clock_timestamp() - now() > interval '22 seconds' THEN   /*CUT:check*/
     cut := true;
@@ -71,6 +71,9 @@ BEGIN
     wo := NULL;
     BEGIN   /*UNIT:CI4m_get_logged_with_null_deal*/
       -- placeholder unit: replaced by the unit's real body when its stage is built
+      wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE (SELECT CASE WHEN (a ->> 'ok')::boolean THEN 'ok'
+              ELSE coalesce(a ->> 'error', 'no answer') END FROM (SELECT public.mcp_get_message(NULL::text, NULL::bytea, NULL::text, NULL::text, 1) AS a) q) END;
+      IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
       res := 'PLACEHOLDER';
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
@@ -91,6 +94,9 @@ BEGIN
     wo := NULL;
     BEGIN   /*UNIT:CW5dm_inactive_computer_check_dropped*/
       -- placeholder unit: replaced by the unit's real body when its stage is built
+      wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE (SELECT CASE WHEN (a ->> 'ok')::boolean THEN 'ok'
+              ELSE coalesce(a ->> 'error', 'no answer') END FROM (SELECT public.mcp_update_todo(NULL::text, NULL::bytea, NULL::text, NULL::jsonb) AS a) q) END;
+      IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
       res := 'PLACEHOLDER';
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN

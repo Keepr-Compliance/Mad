@@ -35,7 +35,7 @@ DECLARE
   wo text;
 BEGIN
   r := r || jsonb_build_object('t_start', clock_timestamp(),
-    'ledger_m1', (SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version = '20261203110000'));
+    'ledger_version', (SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version = '20261203110000'));
   -- CI3_ceiling_all_answers_identical
   IF NOT cut AND clock_timestamp() - now() > interval '22 seconds' THEN   /*CUT:check*/
     cut := true;
@@ -49,6 +49,12 @@ BEGIN
     wo := NULL;
     BEGIN   /*UNIT:CI3_ceiling_all_answers_identical*/
       -- placeholder unit: replaced by the unit's real body when its stage is built
+      wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE (SELECT CASE WHEN (a ->> 'ok')::boolean THEN 'ok'
+              ELSE coalesce(a ->> 'error', 'no answer') END FROM (SELECT public.mcp_get_message(NULL::text, NULL::bytea, NULL::text, NULL::text, 1) AS a) q) END;
+      IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+      wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE (SELECT CASE WHEN (a ->> 'ok')::boolean THEN 'ok'
+              ELSE coalesce(a ->> 'error', 'no answer') END FROM (SELECT public.mcp_list_deal_messages(NULL::text, NULL::bytea, NULL::text, NULL::text, NULL::text, NULL::text, 1, NULL::text) AS a) q) END;
+      IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
       res := 'PLACEHOLDER';
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
@@ -107,6 +113,9 @@ BEGIN
     wo := NULL;
     BEGIN   /*UNIT:RL1_get_logs_one_row_first_deal*/
       -- placeholder unit: replaced by the unit's real body when its stage is built
+      wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE (SELECT CASE WHEN (a ->> 'ok')::boolean THEN 'ok'
+              ELSE coalesce(a ->> 'error', 'no answer') END FROM (SELECT public.mcp_get_message(NULL::text, NULL::bytea, NULL::text, NULL::text, 1) AS a) q) END;
+      IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
       res := 'PLACEHOLDER';
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
@@ -184,6 +193,12 @@ BEGIN
     wo := NULL;
     BEGIN   /*UNIT:CW5d_refused_on_inactive_computer_deal*/
       -- placeholder unit: replaced by the unit's real body when its stage is built
+      wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE (SELECT CASE WHEN (a ->> 'ok')::boolean THEN 'ok'
+              ELSE coalesce(a ->> 'error', 'no answer') END FROM (SELECT public.mcp_add_todo(NULL::text, NULL::bytea, NULL::text, NULL::jsonb) AS a) q) END;
+      IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+      wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE (SELECT CASE WHEN (a ->> 'ok')::boolean THEN 'ok'
+              ELSE coalesce(a ->> 'error', 'no answer') END FROM (SELECT public.mcp_update_todo(NULL::text, NULL::bytea, NULL::text, NULL::jsonb) AS a) q) END;
+      IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
       res := 'PLACEHOLDER';
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
@@ -204,6 +219,9 @@ BEGIN
     wo := NULL;
     BEGIN   /*UNIT:CW5d_applied_on_active_computer_deal*/
       -- placeholder unit: replaced by the unit's real body when its stage is built
+      wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE (SELECT CASE WHEN (a ->> 'ok')::boolean THEN 'ok'
+              ELSE coalesce(a ->> 'error', 'no answer') END FROM (SELECT public.mcp_update_todo(NULL::text, NULL::bytea, NULL::text, NULL::jsonb) AS a) q) END;
+      IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
       res := 'PLACEHOLDER';
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
@@ -224,6 +242,9 @@ BEGIN
     wo := NULL;
     BEGIN   /*UNIT:CW5d_applied_with_one_computer_off*/
       -- placeholder unit: replaced by the unit's real body when its stage is built
+      wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE (SELECT CASE WHEN (a ->> 'ok')::boolean THEN 'ok'
+              ELSE coalesce(a ->> 'error', 'no answer') END FROM (SELECT public.mcp_update_todo(NULL::text, NULL::bytea, NULL::text, NULL::jsonb) AS a) q) END;
+      IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
       res := 'PLACEHOLDER';
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
@@ -244,6 +265,9 @@ BEGIN
     wo := NULL;
     BEGIN   /*UNIT:CW5d_other_accounts_item_answers_not_found*/
       -- placeholder unit: replaced by the unit's real body when its stage is built
+      wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE (SELECT CASE WHEN (a ->> 'ok')::boolean THEN 'ok'
+              ELSE coalesce(a ->> 'error', 'no answer') END FROM (SELECT public.mcp_update_todo(NULL::text, NULL::bytea, NULL::text, NULL::jsonb) AS a) q) END;
+      IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
       res := 'PLACEHOLDER';
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN

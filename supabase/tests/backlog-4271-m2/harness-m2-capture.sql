@@ -38,7 +38,7 @@ DECLARE
   wo text;
 BEGIN
   r := r || jsonb_build_object('t_start', clock_timestamp(),
-    'ledger_m1', (SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version = '20261203110000'));
+    'ledger_version', (SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version = '20261203110000'));
   -- CAP1_list_and_get_answers_captured
   IF NOT cut AND clock_timestamp() - now() > interval '22 seconds' THEN   /*CUT:check*/
     cut := true;
@@ -52,6 +52,12 @@ BEGIN
     wo := NULL;
     BEGIN   /*UNIT:CAP1_list_and_get_answers_captured*/
       -- placeholder unit: replaced by the unit's real body when its stage is built
+      wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE (SELECT CASE WHEN (a ->> 'ok')::boolean THEN 'ok'
+              ELSE coalesce(a ->> 'error', 'no answer') END FROM (SELECT public.mcp_list_deal_messages(NULL::text, NULL::bytea, NULL::text, NULL::text, NULL::text, NULL::text, 1, NULL::text) AS a) q) END;
+      IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+      wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE (SELECT CASE WHEN (a ->> 'ok')::boolean THEN 'ok'
+              ELSE coalesce(a ->> 'error', 'no answer') END FROM (SELECT public.mcp_get_message(NULL::text, NULL::bytea, NULL::text, NULL::text, 1) AS a) q) END;
+      IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
       res := 'PLACEHOLDER';
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN

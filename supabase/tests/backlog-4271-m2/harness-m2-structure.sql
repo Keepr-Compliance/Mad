@@ -34,7 +34,7 @@ DECLARE
   t_u timestamptz;
 BEGIN
   r := r || jsonb_build_object('t_start', clock_timestamp(),
-    'ledger_m1', (SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version = '20261203110000'));
+    'ledger_version', (SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version = '20261203110000'));
   -- ST1_postcheck_passes
   IF NOT cut AND clock_timestamp() - now() > interval '22 seconds' THEN   /*CUT:check*/
     cut := true;

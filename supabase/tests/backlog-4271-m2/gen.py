@@ -558,11 +558,7 @@ README_PARTS = {
                 'dry-run database) are not written yet.'),
     'jest': 'broker-portal/__tests__/migrations/message-readers-4271.test.ts',
     'fixture_users': ('Fixture users and connections (invented, created and deleted inside each rolled-back call): `fx4271-owner`,\n'
-                      '`fx4271-foreign`, connections `fx4271-conn-read` (`mcp:read`) and `fx4271-conn-todos`.\n\n'
-                      'Committing files of this folder (INCOMPLETE: not to be sent before the migration is reviewed):\n\n'
-                      '| File | Class | Sent as |\n|---|---|---|\n'
-                      f'| `apply-{VERSION}.sql` | commits | the migration text unchanged, then its ledger row; a second send is refused 23505 and rolled back |\n'
-                      f'| `rollback-{VERSION}.sql` | commits | undoes the migration (before the rollback of 20261203100000) |'),
+                      '`fx4271-foreign`, connections `fx4271-conn-read` (`mcp:read`) and `fx4271-conn-todos`.'),
 }
 # C6: the static ids' implementing checks (gen.py check runs all of them: static_problems above)
 STATIC_CHECKS = dict(STATIC_IDS)
@@ -571,15 +567,6 @@ MIGRATION_EXISTS = any(f.startswith(VERSION + '_') for f in os.listdir(os.path.j
 # generated body; _mcp_prune_unused_clients is not replaced (its last definition, 20261118190000).
 DBWIDE_BODIES = {'ai_app_notice_claim': body(NEW['ai_app_notice_claim']),
                  '_mcp_prune_unused_clients': body(statement(rd('supabase/migrations/20261118190000_backlog_4263_mcp_register_refresh_bounds.sql'), '_mcp_prune_unused_clients'))}
-ARGS = dict(here=HERE, rel=REL, version=VERSION, label='harness-m2', tag='4271m2', result_marker='M4272M2_RESULT',
-            file_prefix=FILE_PREFIX, model=M, unit_body=UNIT_BODY, what=WHAT, readme_parts=README_PARTS,
-            static_checks=STATIC_CHECKS, migration_exists=MIGRATION_EXISTS, dbwide_bodies=DBWIDE_BODIES)
-KIT = K.Kit(**ARGS)
-HARNESSES, OUTS = KIT.HARNESSES, {**KIT.outs(), **MIG_OUTS}
-CLASSES = {f'{FILE_PREFIX}{s}.sql': 'rolled_back' for s in M.STAGES}
-# the two committing files of this folder (the kit's README lists stage files only until its extra_classes lands)
-COMMITTING = {os.path.basename(APPLY_PATH): 'commits', os.path.basename(ROLLBACK_PATH): 'commits'}
-
 # The call a unit makes to a tool that catches 57014, as a unit body records it: the outcome is sticky (a later 'ok'
 # never hides an earlier 'timeout' or error), and a 'timeout' ends the unit at once (its handler records the error).
 def tool_call(fn, args):
@@ -587,6 +574,26 @@ def tool_call(fn, args):
             f"              ELSE coalesce(a ->> 'error', 'no answer') END FROM (SELECT public.{fn}({args}) AS a) q) END;\n"
             "      IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;\n")
 
+
+# K-2: each unit declared in CALLS_TRAPPING carries its real call shape (null arguments until its stage is built: the
+# tool refuses them); every other unit keeps the placeholder.
+TOOL_ARGS = {'mcp_list_deal_messages': "NULL::text, NULL::bytea, NULL::text, NULL::text, NULL::text, NULL::text, 1, NULL::text",
+             'mcp_get_message': "NULL::text, NULL::bytea, NULL::text, NULL::text, 1",
+             'mcp_add_todo': "NULL::text, NULL::bytea, NULL::text, NULL::jsonb",
+             'mcp_update_todo': "NULL::text, NULL::bytea, NULL::text, NULL::jsonb"}
+UNIT_BODIES = {None: UNIT_BODY, **{u: UNIT_BODY.replace("      res := 'PLACEHOLDER';\n",
+                                                       ''.join(tool_call(fn, TOOL_ARGS[fn]) for fn in fns) + "      res := 'PLACEHOLDER';\n")
+                                   for u, fns in M.CALLS_TRAPPING.items()}}
+COMMITTING = {os.path.basename(APPLY_PATH): 'commits', os.path.basename(ROLLBACK_PATH): 'commits'}
+ARGS = dict(here=HERE, rel=REL, version=VERSION, label='harness-m2', tag='4271m2', result_marker='M4272M2_RESULT',
+            file_prefix=FILE_PREFIX, model=M, unit_body=UNIT_BODIES, what=WHAT, readme_parts=README_PARTS,
+            static_checks=STATIC_CHECKS, migration_exists=MIGRATION_EXISTS, dbwide_bodies=DBWIDE_BODIES,
+            extra_classes=COMMITTING,
+            # K-3: the function bodies this folder installs (M2's new ones, the old ones its rollback restores, the triggers')
+            generated_bodies=[*(body(NEW[n]) for n in SEVEN), *(body(OLD[n]) for n in SEVEN), *(body(t) for t in TRIGGER_FNS.values())])
+KIT = K.Kit(**ARGS)
+HARNESSES, OUTS = KIT.HARNESSES, {**KIT.outs(), **MIG_OUTS}
+CLASSES = {f'{FILE_PREFIX}{s}.sql': 'rolled_back' for s in M.STAGES}
 
 def migration_selftest():
     """the migration's static checks, each made to fail on purpose (the mutation proven applied first)"""
@@ -655,7 +662,7 @@ def folder_selftest(green_ok=False):
     blk = KIT.unit(pick)
     call = tool_call(fn, "NULL::text, NULL::bytea, NULL::text, NULL::text, NULL::text, NULL::text, 1, NULL::text")
     ph = "      res := 'PLACEHOLDER';\n"
-    if HARNESSES[f].count(blk) != 1 or blk.count(ph) != 1:
+    if HARNESSES[f].count(blk) != 1 or blk.count(ph) != 1 or f'public.{fn}(' not in blk:
         print(f'FAIL MUTATION NOT APPLIED the {fn} call in {pick}')
         return 1
     h = dict(HARNESSES)
@@ -699,7 +706,7 @@ if __name__ == '__main__':
         bad = []
         if not call_shape.gen_check(HERE, {'harness-m2-fixtures.sql': 'rolled_back', 'harness-m2-structure.sql': 'rolled_back', 'harness-m2-controls-1.sql': 'rolled_back', 'harness-m2-controls-2.sql': 'rolled_back', 'harness-m2-controls-3.sql': 'rolled_back', 'harness-m2-controls-4.sql': 'rolled_back', 'harness-m2-controls-5.sql': 'rolled_back', 'harness-m2-mutants-1.sql': 'rolled_back', 'harness-m2-mutants-2.sql': 'rolled_back', 'harness-m2-mutants-3.sql': 'rolled_back', 'harness-m2-mutants-4.sql': 'rolled_back', 'harness-m2-mutants-5.sql': 'rolled_back', 'harness-m2-cap.sql': 'rolled_back', 'harness-m2-capture.sql': 'rolled_back', 'apply-20261203110000.sql': 'commits', 'rollback-20261203110000.sql': 'commits'}):
             bad.append('call shape (folder)')
-        if KIT.CALL_CLASSES != CLASSES or {**CLASSES, **COMMITTING} != {'harness-m2-fixtures.sql': 'rolled_back', 'harness-m2-structure.sql': 'rolled_back', 'harness-m2-controls-1.sql': 'rolled_back', 'harness-m2-controls-2.sql': 'rolled_back', 'harness-m2-controls-3.sql': 'rolled_back', 'harness-m2-controls-4.sql': 'rolled_back', 'harness-m2-controls-5.sql': 'rolled_back', 'harness-m2-mutants-1.sql': 'rolled_back', 'harness-m2-mutants-2.sql': 'rolled_back', 'harness-m2-mutants-3.sql': 'rolled_back', 'harness-m2-mutants-4.sql': 'rolled_back', 'harness-m2-mutants-5.sql': 'rolled_back', 'harness-m2-cap.sql': 'rolled_back', 'harness-m2-capture.sql': 'rolled_back', 'apply-20261203110000.sql': 'commits', 'rollback-20261203110000.sql': 'commits'}:
+        if KIT.CALL_CLASSES != {**CLASSES, **COMMITTING} or {**CLASSES, **COMMITTING} != {'harness-m2-fixtures.sql': 'rolled_back', 'harness-m2-structure.sql': 'rolled_back', 'harness-m2-controls-1.sql': 'rolled_back', 'harness-m2-controls-2.sql': 'rolled_back', 'harness-m2-controls-3.sql': 'rolled_back', 'harness-m2-controls-4.sql': 'rolled_back', 'harness-m2-controls-5.sql': 'rolled_back', 'harness-m2-mutants-1.sql': 'rolled_back', 'harness-m2-mutants-2.sql': 'rolled_back', 'harness-m2-mutants-3.sql': 'rolled_back', 'harness-m2-mutants-4.sql': 'rolled_back', 'harness-m2-mutants-5.sql': 'rolled_back', 'harness-m2-cap.sql': 'rolled_back', 'harness-m2-capture.sql': 'rolled_back', 'apply-20261203110000.sql': 'commits', 'rollback-20261203110000.sql': 'commits'}:
             bad.append('CALL_CLASSES differ from the classes written in check')
         disk = {k: open(os.path.join(REPO, k), encoding='utf-8').read() for k in OUTS if os.path.exists(os.path.join(REPO, k))}
         on_disk = {k[len(REL) + 1:]: v for k, v in disk.items() if k[len(REL) + 1:] in HARNESSES}
@@ -731,14 +738,8 @@ if __name__ == '__main__':
         if a[1:] not in ([], ['--control-green-ok']):
             raise SystemExit(f'unknown arguments {a}')
         ff = migration_selftest() + folder_selftest(green_ok)
-        try:
-            kf = KIT.selftest(green_ok=green_ok)
-        except StopIteration:
-            # the kit's selftest picks a race stage (stagekit.Kit.picks); this folder plans none
-            print('SELFTEST BLOCKED: the kit selftest needs a race stage (stagekit.Kit.picks); backlog-4271-m2 plans none')
-            print(f'folder C2 cases: {"OK" if not ff else f"{ff} FAILED"}')
-            sys.exit(2)
-        print(f'folder C2 cases: {"OK" if not ff else f"{ff} FAILED"}')
+        kf = KIT.selftest(green_ok=green_ok)
+        print(f'folder cases (migration and C2): {"OK" if not ff else f"{ff} FAILED"}')
         sys.exit(1 if ff or kf else 0)
     if a[:1] == ['report']:
         lines, v = KIT.report(open(a[1], encoding='utf-8').read(), a[2] if len(a) > 2 else '')

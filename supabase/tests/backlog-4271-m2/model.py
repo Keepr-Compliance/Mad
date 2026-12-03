@@ -255,3 +255,17 @@ STAGE_LOCKS = {
     'cap': ['reads', 'cap_rows'],
     'capture': ['reads', 'fixture_rows', 'switch_rows'],
 }
+
+# Measured dry-run time of each stage: (ms, calls.log line, sent md5) (ruling F). None is measured yet. A hosted-bound
+# stage measured above 3,000 ms is split until each part measures at most 3,000 ms (its units are listed so that a split is
+# a change of STAGES / STAGE_UNITS only), or declared in UNSPLITTABLE with its reason.
+MEASURED_MS = {}
+UNSPLITTABLE = {}
+
+# Why each DRY-RUN ONLY stage is (the README's stage sentences are generated from these and the stage table)
+DRY_RUN_REASONS = {
+    'controls-4': 'second send, rollback and re-apply of M2 inside the call (ruling D)',
+    **{f'mutants-{i}': 'every mutants stage (ruling D)' for i in range(1, 6)},
+    'cap': 'bodies above 200,000 characters (ruling D)',
+    'capture': 'it captures the frame-v3 fixture on the dry-run database (reviewer M-4)',
+}
