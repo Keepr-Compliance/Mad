@@ -357,6 +357,21 @@ $hk$;
     /*HELPERS:end*/
     EXECUTE $hk$CREATE FUNCTION pg_temp.fx_check(name text, ok boolean) RETURNS void LANGUAGE plpgsql AS $k$
 BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; END $k$$hk$;   /*FXCHECK*/
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.assign_member_addon(uuid,uuid,text,boolean,timestamp with time zone)')) IS DISTINCT FROM 'bb7adef0e33e289adb26588ab2bacc73' THEN
+      RAISE EXCEPTION 'fixture producer % is not at body %', '1', 'bb7adef0e33e289adb26588ab2bacc73';
+    END IF;
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')) IS DISTINCT FROM 'dbbeb05a945a1a0bebb638db8254f37c' THEN
+      RAISE EXCEPTION 'fixture producer % is not at body %', '2', 'dbbeb05a945a1a0bebb638db8254f37c';
+    END IF;
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_deal(uuid,jsonb)')) IS DISTINCT FROM '49fe9c6b681dadbc5311c30f4d2f472d' THEN
+      RAISE EXCEPTION 'fixture producer % is not at body %', '3', '49fe9c6b681dadbc5311c30f4d2f472d';
+    END IF;
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)')) IS DISTINCT FROM '59c5fa90b6ddf25d566e210503b4faac' THEN
+      RAISE EXCEPTION 'fixture producer % is not at body %', '4', '59c5fa90b6ddf25d566e210503b4faac';
+    END IF;
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)')) IS DISTINCT FROM '4af58ae42a0b2bb90deec5793599f704' THEN
+      RAISE EXCEPTION 'fixture producer % is not at body %', '5', '4af58ae42a0b2bb90deec5793599f704';
+    END IF;
     /*FIXTURE:body*/
     fx := fx || jsonb_build_object('placeholder', 'PLACEHOLDER');   /*FIXTURE:placeholder*/
     /*FIXTURE:end*/
@@ -367,7 +382,7 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
   END;
   END IF;
   IF fx_ok THEN
-    fp1 := md5('');
+    fp1 := md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_messages x WHERE x.owner_user_id = ANY (fx_owners))));
     r := r || jsonb_build_object('fixture', jsonb_build_object('res', 'ok', 'ms', round(extract(epoch FROM clock_timestamp() - t_f) * 1000)::int,
                                  'owners', coalesce(array_length(fx_owners, 1), 0), 'handles', (SELECT count(*) FROM jsonb_object_keys(fx))));
   END IF;
@@ -392,7 +407,7 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     r := r || jsonb_build_object('unit:R8am_recheck_dropped', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int));
   END IF;
   -- the rollback part: runs after the units whether or not the call was cut   /*ROLLBACK:part*/
-  fp1b := CASE WHEN fx_ok THEN md5('') END;
+  fp1b := CASE WHEN fx_ok THEN md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_messages x WHERE x.owner_user_id = ANY (fx_owners)))) END;
   fp0b := md5(concat_ws('|',
       coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
                 FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_fence_unreferenced(uuid,uuid[])')), '(absent d3da5d4a6b6bb0d5c7707554dde8008c)'),

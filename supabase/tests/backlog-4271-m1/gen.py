@@ -78,6 +78,37 @@ MIGRATION_EXISTS = any(f.startswith(VERSION + '_') for f in os.listdir(os.path.j
 # D3: the body of each database-wide function that M1 will deploy. Today: its current last definition (M1's own claim
 # body does not exist yet); the build replaces this with the body M1 generates.
 DBWIDE_BODIES = {'cloud_blob_erase_claim': MG.CLAIM_BODY}
+# the fixture and the real unit bodies (fixture.py); stages without them stay scaffolds
+FX = _load('fixture4271m1', os.path.join(HERE, 'fixture.py'))
+for _k in ('FIXTURE_PRODUCERS', 'DIRECT_TABLES', 'FIXTURE_COPIES', 'FIXTURE_TABLES', 'FIXTURE_BODY', 'REQUIRES_LEDGER', 'EXCLUDES_LEDGER'):
+    setattr(M, _k, getattr(FX, _k))
+import re as _re
+# (table, constraint, referenced table, delete action letter) of each cross-table key, read from the migration's FKS
+_DEL = {'CASCADE': 'c', 'SET NULL': 'n', 'RESTRICT': 'r', 'NO ACTION': 'a'}
+_fk_rows = ', '.join("('{}', '{}', '{}', '{}')".format(
+    t, c, (_re.search(r'REFERENCES ([\w.]+)\(', d).group(1) if '.' in _re.search(r'REFERENCES ([\w.]+)\(', d).group(1) else 'public.' + _re.search(r'REFERENCES ([\w.]+)\(', d).group(1)),
+    _DEL[_re.search(r'ON DELETE (CASCADE|SET NULL|RESTRICT|NO ACTION)', d).group(1)]) for t, c, d in MG.FKS)
+_readers = ', '.join("'" + x + "'" for x in MG.READERS_SPELLED)
+STRUCTURE_UNITS = {
+    # mutant for this control: any post-check fact broken (e.g. SELECT revoked from mcp_reader) -> ERROR POST-CHECK FAILED
+    'ST1_postcheck_passes': "      EXECUTE $stpc$" + MG.POSTCHECK.rstrip() + "$stpc$;\n      res := pg_temp.pass(true, 'the migration post-check passed');\n",
+    # mutant: another function naming a retired table -> FAIL with the list
+    'ST2_retired_tables_named_by_the_three_readers_only': (
+        "      res := pg_temp.pass((SELECT coalesce(array_agg(x.sig || ' ' || x.m ORDER BY x.sig COLLATE \"C\"), '{}')\n"
+        "                             FROM (SELECT p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')' AS sig, md5(p.prosrc) AS m\n"
+        "                                     FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace\n"
+        "                                      AND (strpos(p.prosrc, 'cloud_deal_messages') > 0 OR strpos(p.prosrc, 'cloud_deal_files') > 0)) x)\n"
+        f"                          = ARRAY[{_readers}], 'functions naming the retired tables are the three readers');\n"),
+    # mutant: one cross-table key dropped or not validated -> FAIL naming it
+    'ST3_cross_table_keys_present_and_validated': (
+        "      res := pg_temp.pass(NOT EXISTS (SELECT 1 FROM (VALUES " + _fk_rows + ") w(t, c, r, a)\n"
+        "                                      WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.' || w.t)\n"
+        "                                                          AND k.conname = w.c AND k.contype = 'f' AND k.convalidated AND k.confrelid = pg_catalog.to_regclass(w.r) AND k.confdeltype = w.a::\"char\")),\n"
+        "                          'missing or not validated: ' || coalesce((SELECT string_agg(w.c, ', ') FROM (VALUES " + _fk_rows + ") w(t, c, r, a)\n"
+        "                                      WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.' || w.t)\n"
+        "                                                          AND k.conname = w.c AND k.contype = 'f' AND k.convalidated AND k.confrelid = pg_catalog.to_regclass(w.r) AND k.confdeltype = w.a::\"char\")), 'none'));\n"),
+}
+UNIT_BODY = {**FX.UNIT_BODIES, **STRUCTURE_UNITS, None: UNIT_BODY}
 # the rollback part's catalogue fingerprint (FP0): every function M1 writes and its four tables (unless the model names them)
 if not getattr(M, 'FINGERPRINT_OBJECTS', None):
     M.FINGERPRINT_OBJECTS = ([f"function:{MG.SIGS[fn] if MG.SIGS[fn].startswith('public.') else 'public.' + MG.SIGS[fn]}" for fn in sorted(MG.SIGS)]
@@ -184,7 +215,22 @@ if __name__ == '__main__':
             print('NOT OK: ' + '; '.join(bad))
         sys.exit(1 if stale or bad else 0)
     if a[:1] == ['selftest']:
-        rc = KIT.selftest(green_ok=a[1:2] == ['--control-green-ok'])
+        rc = KIT.selftest(green_ok=a[1:2] == ['--control-green-ok'])   # K-A: the kit's mutations anchor on each unit's undo line
+        # the real stages: one unit-level mutation on a real unit of fixtures and of structure must turn red (U1)
+        for _st in ('fixtures', 'structure'):
+            _f = f'harness-m1-{_st}.sql'
+            _u = M.STAGE_UNITS[_st][0]
+            _b = KIT.unit(_u)
+            _t = HARNESSES[_f]
+            if _t.count(_b) != 1 or _b.count(K.UNDO_ANCHOR) != 1 or "'PLACEHOLDER'" in _b:
+                print(f'FAIL MUTATION NOT APPLIED a RETURN in the real unit {_u} of {_st}')
+                rc = 1
+                continue
+            _h = {**HARNESSES, _f: _t.replace(_b, _b.replace(K.UNDO_ANCHOR, '      RETURN;\n' + K.UNDO_ANCHOR), 1)}
+            print(f'MUTATION APPLIED a RETURN in the real unit {_u} of {_st}')
+            _hit = [x for x in KIT.stage_problems(_h) if x.startswith(_f) and 'U1:' in x]
+            print(('ok   red: ' if _hit else 'FAIL not red by its rule: ') + f'a RETURN in the real unit {_u} of {_st}' + (f' -> {_hit[0]}' if _hit else ''))
+            rc = rc if _hit else 1
         sf = static_selftest()
         print('static selftest: OK' if not sf else f'static selftest: {sf} FAILED')
         sys.exit(1 if rc or sf else 0)

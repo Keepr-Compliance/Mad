@@ -28,7 +28,7 @@ $guard4271m1$;
 SET LOCAL statement_timeout = '25s';
 DO $stage4271m1$
 DECLARE
-  r jsonb := jsonb_build_object('mode', 'structure', 'scaffold', true);
+  r jsonb := jsonb_build_object('mode', 'structure', 'scaffold', false);
   res text;
   cut boolean := false;
   t_u timestamptz;
@@ -45,6 +45,10 @@ DECLARE
 BEGIN
   r := r || jsonb_build_object('t_start', clock_timestamp(),
     'ledger_version', (SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version = '20261203100000'));
+  IF NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = '20261203100000') THEN   /*LEDGER:check*/
+    na := true;
+    r := r || jsonb_build_object('not_applicable', 'ledger: requires 20261203100000');
+  END IF;
   fp0 := md5(concat_ws('|',
       coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
                 FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_fence_unreferenced(uuid,uuid[])')), '(absent d3da5d4a6b6bb0d5c7707554dde8008c)'),
@@ -354,8 +358,23 @@ $hk$;
     /*HELPERS:end*/
     EXECUTE $hk$CREATE FUNCTION pg_temp.fx_check(name text, ok boolean) RETURNS void LANGUAGE plpgsql AS $k$
 BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; END $k$$hk$;   /*FXCHECK*/
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.assign_member_addon(uuid,uuid,text,boolean,timestamp with time zone)')) IS DISTINCT FROM 'bb7adef0e33e289adb26588ab2bacc73' THEN
+      RAISE EXCEPTION 'fixture producer % is not at body %', '1', 'bb7adef0e33e289adb26588ab2bacc73';
+    END IF;
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')) IS DISTINCT FROM 'dbbeb05a945a1a0bebb638db8254f37c' THEN
+      RAISE EXCEPTION 'fixture producer % is not at body %', '2', 'dbbeb05a945a1a0bebb638db8254f37c';
+    END IF;
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_deal(uuid,jsonb)')) IS DISTINCT FROM '49fe9c6b681dadbc5311c30f4d2f472d' THEN
+      RAISE EXCEPTION 'fixture producer % is not at body %', '3', '49fe9c6b681dadbc5311c30f4d2f472d';
+    END IF;
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)')) IS DISTINCT FROM '59c5fa90b6ddf25d566e210503b4faac' THEN
+      RAISE EXCEPTION 'fixture producer % is not at body %', '4', '59c5fa90b6ddf25d566e210503b4faac';
+    END IF;
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)')) IS DISTINCT FROM '4af58ae42a0b2bb90deec5793599f704' THEN
+      RAISE EXCEPTION 'fixture producer % is not at body %', '5', '4af58ae42a0b2bb90deec5793599f704';
+    END IF;
     /*FIXTURE:body*/
-    fx := fx || jsonb_build_object('placeholder', 'PLACEHOLDER');   /*FIXTURE:placeholder*/
+    PERFORM pg_temp.fx_check('M1 committed', to_regclass('public.cloud_messages') IS NOT NULL);
     /*FIXTURE:end*/
     fx_ok := true;
   EXCEPTION WHEN OTHERS THEN
@@ -364,7 +383,7 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
   END;
   END IF;
   IF fx_ok THEN
-    fp1 := md5('');
+    fp1 := md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_messages x WHERE x.owner_user_id = ANY (fx_owners))));
     r := r || jsonb_build_object('fixture', jsonb_build_object('res', 'ok', 'ms', round(extract(epoch FROM clock_timestamp() - t_f) * 1000)::int,
                                  'owners', coalesce(array_length(fx_owners, 1), 0), 'handles', (SELECT count(*) FROM jsonb_object_keys(fx))));
   END IF;
@@ -380,8 +399,128 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:ST1_postcheck_passes*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      EXECUTE $stpc$-- ============================================================================ post-check
+DO $post4271m1$
+DECLARE v jsonb; bad text[];
+BEGIN
+  SELECT jsonb_build_object(
+    'cloud_upsert_messages', (SELECT md5(p.prosrc) = '59c5fa90b6ddf25d566e210503b4faac' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)'::regprocedure),
+    'cloud_upsert_files', (SELECT md5(p.prosrc) = 'c582353b0008f98ec084830cd762a3b2' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'::regprocedure),
+    'cloud_tombstone', (SELECT md5(p.prosrc) = 'dbbeb05a945a1a0bebb638db8254f37c' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_tombstone(uuid,uuid,text,uuid[])'::regprocedure),
+    'cloud_list_install_rows', (SELECT md5(p.prosrc) = 'a6946f271a8d9492595d36dbf4b51f11' AND p.prosecdef = true AND p.provolatile = 's'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)'::regprocedure),
+    'set_my_cloud_autosave', (SELECT md5(p.prosrc) = '4af58ae42a0b2bb90deec5793599f704' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.set_my_cloud_autosave(uuid,boolean,integer,uuid)'::regprocedure),
+    'cloud_delete_deal', (SELECT md5(p.prosrc) = '8890663b333c5bfe6ef6d79dd8174cb4' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_delete_deal(uuid,uuid)'::regprocedure),
+    '_cloud_todo_purge_deal', (SELECT md5(p.prosrc) = '682278137a4b376696d45d118f4f6913' AND p.prosecdef = false AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_todo_purge_deal(uuid,uuid)'::regprocedure),
+    '_cloud_fence_unreferenced', (SELECT md5(p.prosrc) = 'd0132bbeebc49feeb596703cdaeac558' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_fence_unreferenced(uuid,uuid[])'::regprocedure),
+    'cloud_blob_erase_claim', (SELECT md5(p.prosrc) = '3ddf2b6857085524aca99bbc2ee5a7b6' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres', 'service_role']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_blob_erase_claim(boolean,integer,integer)'::regprocedure),
+    'cloud_blob_erase_finish', (SELECT md5(p.prosrc) = '5d6b901cf17134e2a1ee0a84d9fe5d1d' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres', 'service_role']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_blob_erase_finish(uuid,uuid[],jsonb,text)'::regprocedure),
+    'cloud_blob_erase_scrub', (SELECT md5(p.prosrc) = 'dac1af69659425e8412967b82c59e423' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres', 'service_role']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure),
+    '_cloud_message_orphans', (SELECT md5(p.prosrc) = '8cb9f8a6d17567a2b8e62aa45d0e8458' AND p.prosecdef = false AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_message_orphans(uuid,uuid[])'::regprocedure),
+    '_cloud_message_scope_gate', (SELECT md5(p.prosrc) = '168a10b46aa5a23fcd7e27d4d81b430a' AND p.prosecdef = false AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_message_scope_gate()'::regprocedure),
+    '_cloud_retired_table_refuse', (SELECT md5(p.prosrc) = '00c208f6fcaeb35d19582160dc58240c' AND p.prosecdef = false AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_retired_table_refuse()'::regprocedure),
+    'columns', (SELECT bool_and((SELECT string_agg(a.attname || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod), ',' ORDER BY a.attnum)
+                                   FROM pg_catalog.pg_attribute a WHERE a.attrelid = x.rel AND a.attnum > 0 AND NOT a.attisdropped) = x.cols)
+                  FROM (VALUES ('public.cloud_messages'::regclass, 'id uuid,owner_user_id uuid,source_install_id uuid,channel_kind text,local_message_id text,channel text,direction text,subject text,body_text text,body_truncated boolean,participants jsonb,thread_key text,sent_at timestamp with time zone,received_at timestamp with time zone,scope_reason text,version bigint,origin text,created_at timestamp with time zone,updated_at timestamp with time zone,removed_at timestamp with time zone'), ('public.cloud_message_links'::regclass, 'id uuid,owner_user_id uuid,cloud_message_id uuid,cloud_deal_id uuid,local_link_id text,link_source text,link_confidence double precision,match_reason text,linked_at timestamp with time zone,link_origin text,link_state text,hidden_from_export boolean,content_hash text,version bigint,origin text,source_updated_at timestamp with time zone,last_change_request_id uuid,created_at timestamp with time zone,updated_at timestamp with time zone,removed_at timestamp with time zone'), ('public.cloud_message_files'::regclass, 'id uuid,owner_user_id uuid,cloud_message_id uuid,local_attachment_id text,blob_id uuid,filename text,mime_type text,size_bytes bigint,not_saved_reason text,content_hash text,version bigint,origin text,source_updated_at timestamp with time zone,last_change_request_id uuid,created_at timestamp with time zone,updated_at timestamp with time zone,removed_at timestamp with time zone'), ('public.cloud_message_conversion_4271'::regclass, 'read_id uuid,old_message_id uuid')) x(rel, cols)),
+    'cloud_messages', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = 'public.cloud_messages'::regclass) AND NOT has_table_privilege('anon', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('authenticated', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('service_role', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_any_column_privilege('anon', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('authenticated', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('service_role', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, REFERENCES') AND has_table_privilege('mcp_reader', 'public.cloud_messages', 'SELECT') AND NOT has_table_privilege('mcp_reader', 'public.cloud_messages', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_messages' AND p.policyname = 'cloud_messages_select_own' AND p.roles = '{mcp_reader}' AND p.cmd = 'SELECT'),
+    'cloud_message_links', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = 'public.cloud_message_links'::regclass) AND NOT has_table_privilege('anon', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('authenticated', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('service_role', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_any_column_privilege('anon', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('authenticated', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('service_role', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, REFERENCES') AND has_table_privilege('mcp_reader', 'public.cloud_message_links', 'SELECT') AND NOT has_table_privilege('mcp_reader', 'public.cloud_message_links', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_message_links' AND p.policyname = 'cloud_message_links_select_own' AND p.roles = '{mcp_reader}' AND p.cmd = 'SELECT'),
+    'cloud_message_files', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = 'public.cloud_message_files'::regclass) AND NOT has_table_privilege('anon', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('authenticated', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('service_role', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_any_column_privilege('anon', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('authenticated', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('service_role', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, REFERENCES') AND has_table_privilege('mcp_reader', 'public.cloud_message_files', 'SELECT') AND NOT has_table_privilege('mcp_reader', 'public.cloud_message_files', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_message_files' AND p.policyname = 'cloud_message_files_select_own' AND p.roles = '{mcp_reader}' AND p.cmd = 'SELECT'),
+    'cloud_message_conversion_4271', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = 'public.cloud_message_conversion_4271'::regclass) AND NOT has_table_privilege('anon', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('authenticated', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('service_role', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_any_column_privilege('anon', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('authenticated', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('service_role', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_table_privilege('mcp_reader', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'),
+    'cross_table_keys', EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_messages_owner_fk' AND k.conrelid = 'public.cloud_messages'::regclass AND k.contype = 'f' AND k.convalidated) AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_message_links_owner_fk' AND k.conrelid = 'public.cloud_message_links'::regclass AND k.contype = 'f' AND k.convalidated) AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_message_files_owner_fk' AND k.conrelid = 'public.cloud_message_files'::regclass AND k.contype = 'f' AND k.convalidated) AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_message_links_deal_fk' AND k.conrelid = 'public.cloud_message_links'::regclass AND k.contype = 'f' AND k.convalidated) AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_message_files_blob_fk' AND k.conrelid = 'public.cloud_message_files'::regclass AND k.contype = 'f' AND k.convalidated),
+    'message_scope', EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.cloud_autosave_settings'::regclass
+                              AND a.attname = 'message_scope' AND NOT a.attisdropped)
+                     AND EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'cloud_autosave_settings_scope_gate'
+                                  AND t.tgrelid = 'public.cloud_autosave_settings'::regclass AND t.tgenabled = 'O'),
+    'retired_refused', (SELECT count(*) FROM pg_catalog.pg_trigger t WHERE t.tgenabled = 'O'
+                         AND ((t.tgname = 'cloud_deal_messages_retired' AND t.tgrelid = 'public.cloud_deal_messages'::regclass)
+                           OR (t.tgname = 'cloud_deal_files_retired' AND t.tgrelid = 'public.cloud_deal_files'::regclass))) = 2,
+    'retired_select_kept', has_table_privilege('authenticated', 'public.cloud_deal_messages', 'SELECT')
+                           AND has_table_privilege('authenticated', 'public.cloud_deal_files', 'SELECT'),
+    'retired_empty', NOT EXISTS (SELECT 1 FROM public.cloud_deal_messages),
+    'retired_named_by_readers_only', (SELECT coalesce(array_agg(x.sig || ' ' || x.m ORDER BY x.sig COLLATE "C"), '{}')
+                                        FROM (SELECT p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')' AS sig, md5(p.prosrc) AS m
+                                                FROM pg_catalog.pg_proc p
+                                               WHERE p.pronamespace = 'public'::regnamespace
+                                                 AND (strpos(p.prosrc, 'cloud_deal_messages') > 0 OR strpos(p.prosrc, 'cloud_deal_files') > 0)) x)
+                                     = ARRAY['_mcp_r_get_message(uuid, integer) 9ca086720cde47ec1c00397aabf4b78a', '_mcp_r_list_deal_messages(uuid, text, boolean, integer, timestamp with time zone, uuid) 6425dc966b1c478e3f0fb6e2631cf9d9', 'mcp_list_my_message_reads(text, integer) 98591cf030d80fe8742b00c231d65f76']) INTO v;
+  SELECT array_agg(e.key ORDER BY e.key) INTO bad FROM jsonb_each(v) e WHERE e.value IS DISTINCT FROM 'true'::jsonb;
+  PERFORM pg_catalog.set_config('keepr.m4271_fk_ms',
+            (round(extract(epoch FROM clock_timestamp() - nullif(current_setting('keepr.m4271_fk_start', true), '')::timestamptz) * 1000))::text, true);
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'POST-CHECK 20261203100000 FAILED: %', bad;
+  END IF;
+END
+$post4271m1$;$stpc$;
+      res := pg_temp.pass(true, 'the migration post-check passed');
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -400,8 +539,11 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:ST2_retired_tables_named_by_the_three_readers_only*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      res := pg_temp.pass((SELECT coalesce(array_agg(x.sig || ' ' || x.m ORDER BY x.sig COLLATE "C"), '{}')
+                             FROM (SELECT p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')' AS sig, md5(p.prosrc) AS m
+                                     FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+                                      AND (strpos(p.prosrc, 'cloud_deal_messages') > 0 OR strpos(p.prosrc, 'cloud_deal_files') > 0)) x)
+                          = ARRAY['_mcp_r_get_message(uuid, integer) 9ca086720cde47ec1c00397aabf4b78a', '_mcp_r_list_deal_messages(uuid, text, boolean, integer, timestamp with time zone, uuid) 6425dc966b1c478e3f0fb6e2631cf9d9', 'mcp_list_my_message_reads(text, integer) 98591cf030d80fe8742b00c231d65f76'], 'functions naming the retired tables are the three readers');
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -420,8 +562,12 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:ST3_cross_table_keys_present_and_validated*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      res := pg_temp.pass(NOT EXISTS (SELECT 1 FROM (VALUES ('cloud_messages', 'cloud_messages_owner_fk', 'auth.users', 'c'), ('cloud_message_links', 'cloud_message_links_owner_fk', 'auth.users', 'c'), ('cloud_message_files', 'cloud_message_files_owner_fk', 'auth.users', 'c'), ('cloud_message_links', 'cloud_message_links_deal_fk', 'public.cloud_deals', 'c'), ('cloud_message_files', 'cloud_message_files_blob_fk', 'public.cloud_blobs', 'n')) w(t, c, r, a)
+                                      WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.' || w.t)
+                                                          AND k.conname = w.c AND k.contype = 'f' AND k.convalidated AND k.confrelid = pg_catalog.to_regclass(w.r) AND k.confdeltype = w.a::"char")),
+                          'missing or not validated: ' || coalesce((SELECT string_agg(w.c, ', ') FROM (VALUES ('cloud_messages', 'cloud_messages_owner_fk', 'auth.users', 'c'), ('cloud_message_links', 'cloud_message_links_owner_fk', 'auth.users', 'c'), ('cloud_message_files', 'cloud_message_files_owner_fk', 'auth.users', 'c'), ('cloud_message_links', 'cloud_message_links_deal_fk', 'public.cloud_deals', 'c'), ('cloud_message_files', 'cloud_message_files_blob_fk', 'public.cloud_blobs', 'n')) w(t, c, r, a)
+                                      WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.' || w.t)
+                                                          AND k.conname = w.c AND k.contype = 'f' AND k.convalidated AND k.confrelid = pg_catalog.to_regclass(w.r) AND k.confdeltype = w.a::"char")), 'none'));
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -429,7 +575,7 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     r := r || jsonb_build_object('unit:ST3_cross_table_keys_present_and_validated', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int));
   END IF;
   -- the rollback part: runs after the units whether or not the call was cut   /*ROLLBACK:part*/
-  fp1b := CASE WHEN fx_ok THEN md5('') END;
+  fp1b := CASE WHEN fx_ok THEN md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_messages x WHERE x.owner_user_id = ANY (fx_owners)))) END;
   fp0b := md5(concat_ws('|',
       coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
                 FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_fence_unreferenced(uuid,uuid[])')), '(absent d3da5d4a6b6bb0d5c7707554dde8008c)'),
