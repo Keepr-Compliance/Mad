@@ -665,6 +665,12 @@
       "plan": "reviewer M2-8: gen.py check --pr only",
       "cost": "S",
       "flags": []
+    },
+    "PR3_deals_policy_measured_at_pr": {
+      "kind": "static",
+      "plan": "reviewer B-c2: gen.py check --pr only",
+      "cost": "S",
+      "flags": []
     }
   },
   "stages": {
@@ -907,7 +913,8 @@
     "PRIV1_retired_tables_no_api_privilege_any_kind",
     "POL1_reader_policies_must_hold",
     "PR1_no_incomplete_line_at_pr",
-    "PR2_fixture_captured_at_pr"
+    "PR2_fixture_captured_at_pr",
+    "PR3_deals_policy_measured_at_pr"
   ],
   "files": {
     "supabase/tests/backlog-4271-m2/harness-m2-cap.sql": "796611b07728fce576f7b30abe0e1c44",

@@ -127,6 +127,7 @@ PLANNED = {
     'POL1_reader_policies_must_hold': ('static', 'the four policies the readers depend on, predicate included, must hold', 'S', ()),
     'PR1_no_incomplete_line_at_pr': ('static', 'reviewer M2-8: gen.py check --pr only', 'S', ()),
     'PR2_fixture_captured_at_pr': ('static', 'reviewer M2-8: gen.py check --pr only', 'S', ()),
+    'PR3_deals_policy_measured_at_pr': ('static', 'reviewer B-c2: gen.py check --pr only', 'S', ()),
 }
 
 # The negative control the generator adds to every mutants stage (not a planned id): a no-op whose proof must read false.
@@ -166,7 +167,8 @@ STAGE_UNITS = {
     'static': ['EX1_seven_bodies_extracted_each_edit_once', 'PRE1_precheck_md5s_equal_replay', 'GR1_new_functions_revoked_then_granted',
                'ABT1_about_texts_match_step1_file_facts', 'FR3_fixture_file_matches_frame_v3', 'RB2_rollback_restores_seven_by_extraction',
                'QR1_inactive_refusal_owner_scoped_before_day_count', 'PRIV1_retired_tables_no_api_privilege_any_kind',
-               'POL1_reader_policies_must_hold', 'PR1_no_incomplete_line_at_pr', 'PR2_fixture_captured_at_pr'],
+               'POL1_reader_policies_must_hold', 'PR1_no_incomplete_line_at_pr', 'PR2_fixture_captured_at_pr',
+               'PR3_deals_policy_measured_at_pr'],
 }
 
 # DRY-RUN DATABASE ONLY by ruling (ruling D f): every mutants stage, the cap stage (bodies above 200,000 characters) and
@@ -274,3 +276,8 @@ DRY_RUN_REASONS = {
     'cap': 'bodies above 200,000 characters (ruling D)',
     'capture': 'it captures the frame-v3 fixture on the dry-run database (reviewer M-4)',
 }
+
+# B-c2: cloud_deals_select_own's predicate as the dry-run database prints it (pg_get_expr of polqual and polwithcheck),
+# transcribed by scratchpad k2/nas/transcribe.py from the measurement call's output:
+# {'qual': ..., 'with_check': ..., 'calls_log_line': ..., 'sent_md5': ...}. None until measured (UNTRACED).
+MEASURED_DEALS_POLICY = None

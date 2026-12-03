@@ -244,16 +244,46 @@ RETIRED_PRIV = 'NOT (' + '\n                                     OR '.join(
 # The readers (owner mcp_reader) read the message tables through M1's policies TO mcp_reader and cloud_deals through its
 # policy TO authenticated (mcp_reader is a member). M2 creates no policy; it depends on these four, so its post-check
 # requires each to be the only policy of its table, permissive, SELECT, for that role, with this exact predicate.
-POLICY_QUAL = '(owner_user_id = ( SELECT auth.uid() AS uid))'
+# B-c1: M1's three policy texts come from K1's measurement (MEASURED_POLICY_DRYRUN in backlog-4263-prod/gen.py), read
+# from that block as data; generation stops if the block or a name is missing. B-c2: cloud_deals_select_own's text is
+# UNTRACED (no measurement in the repo): EXPECTED_DEALS_QUAL below until model.MEASURED_DEALS_POLICY is transcribed from
+# a dry-run call (scratchpad k2/nas: measure-deals-policy.sql, transcribe.py); `gen.py check --pr` fails until then.
+import ast
+_PROD_GEN = rd('supabase/tests/backlog-4263-prod/gen.py')
+_m = re.search(r'^MEASURED_POLICY_DRYRUN = (\{.*?^\})$', _PROD_GEN, re.S | re.M)
+if not _m:
+    raise SystemExit('B-c1: MEASURED_POLICY_DRYRUN not found in supabase/tests/backlog-4263-prod/gen.py')
+MEASURED_POLICY_DRYRUN = ast.literal_eval(_m.group(1))
+EXPECTED_DEALS_QUAL = '(owner_user_id = ( SELECT auth.uid() AS uid))'   # UNTRACED (20261112190000:337-338)
+
+
+def policy_text(table, name):
+    if table == 'cloud_deals':
+        mp = getattr(M, 'MEASURED_DEALS_POLICY', None)
+        return (mp['qual'], mp['with_check']) if mp else (EXPECTED_DEALS_QUAL, None)
+    k = f'{table}.{name}'
+    if k not in MEASURED_POLICY_DRYRUN:
+        raise SystemExit(f'B-c1: {k} not in MEASURED_POLICY_DRYRUN')
+    e = MEASURED_POLICY_DRYRUN[k]
+    if (e['cmd'], e['roles'], e['permissive']) != ('r', 'mcp_reader', True):
+        raise SystemExit(f'B-c1: {k} measured as {e}')
+    return e['qual'], e['with_check']
+
+
 READER_POLICIES_ON = (('cloud_messages', 'cloud_messages_select_own', 'mcp_reader'),
                       ('cloud_message_links', 'cloud_message_links_select_own', 'mcp_reader'),
                       ('cloud_message_files', 'cloud_message_files_select_own', 'mcp_reader'),
                       ('cloud_deals', 'cloud_deals_select_own', 'authenticated'))
+def pol_pred(t, n):
+    q, wc = policy_text(t, n)
+    return "p.qual = '" + q.replace("'", "''") + "' AND p.with_check " + ("IS NULL" if wc is None else "= '" + wc.replace("'", "''") + "'")
+
+
 READER_POLICIES = '(' + '\n                         AND '.join(
     f"(SELECT count(*) FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = '{t}') = 1"
     f"\n                         AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = '{t}'"
     f" AND p.policyname = '{n}' AND p.permissive = 'PERMISSIVE' AND p.cmd = 'SELECT' AND p.roles = '{{{r}}}'"
-    f" AND p.qual = '{POLICY_QUAL}' AND p.with_check IS NULL)"
+    f" AND {pol_pred(t, n)})"
     for t, n, r in READER_POLICIES_ON) + ')'
 RETIRED_NAMED = ("(SELECT count(*) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace\n"
                  "                        AND (strpos(p.prosrc, 'cloud_deal_messages') > 0 OR strpos(p.prosrc, 'cloud_deal_files') > 0))")
@@ -550,7 +580,7 @@ def st_POL1(mig):
     p = []
     for t, n, r in READER_POLICIES_ON:
         if (f"p.tablename = '{t}') = 1" not in pc or f"p.policyname = '{n}' AND p.permissive = 'PERMISSIVE' AND p.cmd = 'SELECT' AND p.roles = '{{{r}}}'"
-                f" AND p.qual = '{POLICY_QUAL}' AND p.with_check IS NULL)" not in pc):
+                f" AND {pol_pred(t, n)})" not in pc):
             p.append(f'POL1: the post-check does not require policy {n} on {t} with its predicate')
     if "'reader_policies', (" not in pc or pc.count("  SELECT array_agg(e.key ORDER BY e.key) INTO bad FROM jsonb_each(v) e WHERE e.value IS DISTINCT FROM 'true'::jsonb;\n") != 1:
         p.append('POL1: reader_policies is not a must-hold key of the post-check')
@@ -560,6 +590,16 @@ def st_POL1(mig):
 def st_PR1(mig, apply_):
     """PR mode: the INCOMPLETE line is gone from the migration and the apply file"""
     return ['PR1: the INCOMPLETE line is still in the ' + w for w, t in (('migration', mig), ('apply file', apply_)) if 'INCOMPLETE' in t]
+
+
+def st_PR3(measured=None):
+    """PR mode (B-c2): cloud_deals_select_own's predicate has been measured on the dry-run database"""
+    mp = getattr(M, 'MEASURED_DEALS_POLICY', None) if measured is None else measured
+    if not mp:
+        return ['PR3: cloud_deals_select_own\'s predicate is UNTRACED (model.MEASURED_DEALS_POLICY not transcribed yet)']
+    ok = (isinstance(mp, dict) and set(mp) == {'qual', 'with_check', 'calls_log_line', 'sent_md5'}
+          and isinstance(mp['qual'], str) and str(mp['calls_log_line']).strip() and re.fullmatch(r'[0-9a-f]{32}', str(mp['sent_md5'])))
+    return [] if ok else [f'PR3: model.MEASURED_DEALS_POLICY is not (qual, with_check, calls_log_line, sent_md5): {mp}']
 
 
 def st_PR2(fixture_path=None):
@@ -599,8 +639,8 @@ STATIC_IDS = {'EX1_seven_bodies_extracted_each_edit_once': 'EX1', 'PRE1_precheck
               'FR3_fixture_file_matches_frame_v3': 'FR3', 'RB2_rollback_restores_seven_by_extraction': 'RB2',
               'QR1_inactive_refusal_owner_scoped_before_day_count': 'QR1',
               'PRIV1_retired_tables_no_api_privilege_any_kind': 'PRIV1', 'POL1_reader_policies_must_hold': 'POL1',
-              'PR1_no_incomplete_line_at_pr': 'PR1', 'PR2_fixture_captured_at_pr': 'PR2'}
-PR_PROBLEMS = lambda: st_PR1(MIG, APPLY) + st_PR2()   # gen.py check --pr only
+              'PR1_no_incomplete_line_at_pr': 'PR1', 'PR2_fixture_captured_at_pr': 'PR2', 'PR3_deals_policy_measured_at_pr': 'PR3'}
+PR_PROBLEMS = lambda: st_PR1(MIG, APPLY) + st_PR2() + st_PR3()   # gen.py check --pr only
 MIG_PROBLEMS = static_problems(MIG, ROLLBACK, APPLY)
 if MIG_PROBLEMS:
     raise SystemExit('MIGRATION STATIC CHECKS RED:\n' + '\n'.join(MIG_PROBLEMS))
@@ -723,7 +763,7 @@ def migration_selftest():
     red('the retired-table check without column privileges', st_PRIV1(mut(MIG, f" OR has_any_column_privilege('anon', 'public.cloud_deal_messages', '{COLUMN_PRIVS}')", '', 'column privileges dropped')),
         'PRIV1: the post-check does not fail on every privilege of anon on public.cloud_deal_messages')
     # policies: the predicate only reported, or widened -> POL1 red
-    red('a reader policy predicate not required', st_POL1(mut(MIG, f" AND p.qual = '{POLICY_QUAL}' AND p.with_check IS NULL)\n                         AND (SELECT count(*) FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_message_links'",
+    red('a reader policy predicate not required', st_POL1(mut(MIG, f" AND {pol_pred('cloud_messages', 'cloud_messages_select_own')})\n                         AND (SELECT count(*) FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_message_links'",
                                                               " AND p.with_check IS NULL)\n                         AND (SELECT count(*) FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_message_links'", 'qual dropped for cloud_messages')),
         'POL1: the post-check does not require policy cloud_messages_select_own')
     red('reader policies reported, not required', st_POL1(mut(MIG, "e.value IS DISTINCT FROM 'true'::jsonb;\n  IF bad IS NOT NULL THEN\n    RAISE EXCEPTION 'POST-CHECK",
@@ -733,6 +773,19 @@ def migration_selftest():
     red('the INCOMPLETE line present at PR time', st_PR1(MIG if 'INCOMPLETE' in MIG else MIG + INCOMPLETE_LINE, APPLY), 'PR1: the INCOMPLETE line is still in the migration')
     print('MUTATION APPLIED (by state) the fixture pending at PR time' if os.path.exists(os.path.join(REPO, FIXTURE_PATH)) else 'FAIL no fixture file')
     red('the fixture pending at PR time', st_PR2(), 'PR2: the frame-v3 fixture is still pending')
+    # B-c1: a policy name absent from K1's measured block stops the generation
+    _saved = MEASURED_POLICY_DRYRUN.pop('cloud_message_links.cloud_message_links_select_own')
+    print('MUTATION APPLIED cloud_message_links_select_own removed from the measured block (in memory)')
+    try:
+        policy_text('cloud_message_links', 'cloud_message_links_select_own')
+        print('FAIL not red by its rule: an absent measured policy did not stop the generation')
+        fails += 1
+    except SystemExit as e:
+        print(f'ok   red: an absent measured policy stops the generation -> {e}')
+    finally:
+        MEASURED_POLICY_DRYRUN['cloud_message_links.cloud_message_links_select_own'] = _saved
+    red('the deals policy unmeasured at PR time', st_PR3(measured={}), 'PR3: cloud_deals_select_own')
+    red('a measurement without its calls.log line', st_PR3(measured={'qual': 'x', 'with_check': None, 'calls_log_line': '', 'sent_md5': '0' * 32}), 'PR3: model.MEASURED_DEALS_POLICY is not')
     return fails
 
 
