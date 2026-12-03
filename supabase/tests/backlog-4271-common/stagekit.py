@@ -67,6 +67,7 @@ FX_CHECK = ("CREATE FUNCTION pg_temp.fx_check(name text, ok boolean) RETURNS voi
 FX_CHECK_MD5 = '8b56898b2bdfb10458fae8e61b4549ba'
 # tables the helpers write, derived from the file (asserted against the derivation in the selftest)
 HELPER_WRITES = {'pg_temp.conn': ['public.mcp_connections', 'public.mcp_tokens'], 'pg_temp.tool': ['public.mcp_rate_counters']}
+UNDO_ANCHOR = "      RAISE EXCEPTION 'undo-unit';\n    EXCEPTION WHEN OTHERS THEN\n"   # K-A: selftest anchor, once per unit
 FIXTURE_PLACEHOLDER = "    fx := fx || jsonb_build_object('placeholder', 'PLACEHOLDER');   /*FIXTURE:placeholder*/\n"
 RESULT_MAX_BYTES = 65536   # f.4: a final RAISE JSON above this reads NOT OK
 # F2: what a fixture body may not hold (a failure must reach the kit's handler; a RETURN would skip the final RAISE)
@@ -130,6 +131,48 @@ def dq_lit(text, tag='$rb$'):
     """text as a dollar-quoted literal (the tag must not occur in it)"""
     assert tag not in text, tag
     return tag + text + tag
+
+
+def top_args(text, i):
+    """the top-level comma-separated arguments of a call whose '(' ends just before text[i] (quotes respected)"""
+    args, cur, d, j = [], '', 0, i
+    while j < len(text):
+        c = text[j]
+        if c == "'":
+            k = j + 1
+            while k < len(text):
+                if text[k] == "'":
+                    if text[k + 1:k + 2] == "'":
+                        k += 2
+                        continue
+                    break
+                k += 1
+            cur += text[j:k + 1]
+            j = k + 1
+            continue
+        if c == '$':
+            m = re.match(r'\$\w*\$', text[j:])
+            if m:
+                e = text.find(m.group(0), j + len(m.group(0)))
+                if e > 0:
+                    cur += text[j:e + len(m.group(0))]
+                    j = e + len(m.group(0))
+                    continue
+        if c == '(':
+            d += 1
+        elif c == ')':
+            if d == 0:
+                args.append(cur)
+                return args
+            d -= 1
+        elif c == ',' and d == 0:
+            args.append(cur)
+            cur = ''
+            j += 1
+            continue
+        cur += c
+        j += 1
+    return args
 
 
 def exact_statements(text):
@@ -292,6 +335,7 @@ def calls(names, text):
     code = signatures_blanked(code_only(text))
     got = {n for n in names if call_re(n).search(code)}
     got |= {m.group(1) for m in re.finditer(r"pg_temp\.tool\(\s*'(\w+)'", code) if m.group(1) in names}
+    got |= {m.group(1) for m in re.finditer(r"pg_temp\.as_user\(\s*'[^']*'\s*,\s*'(\w+)'", code) if m.group(1) in names}   # K-7a
     for h, reach in HELPER_CALLS.items():
         if h != 'tool' and re.search(r'pg_temp\.' + h + r'\s*\(', code):
             got |= {n for n in reach if n in names}
@@ -797,9 +841,9 @@ $guard{self.tag}$;
 
     def fixture_section(self, stage):
         asserts = ''.join(f"""    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{sig}')) IS DISTINCT FROM '{m}' THEN
-      RAISE EXCEPTION 'fixture producer {sig} is not at body {m}';
+      RAISE EXCEPTION 'fixture producer % is not at body %', '{i}', '{m}';
     END IF;
-""" for sig, m in sorted(self.fixture_producers.items()))
+""" for i, (sig, m) in enumerate(sorted(self.fixture_producers.items()), 1))
         return f"""{self.ledger_check(stage)}  fp0 := {self.fp0_sql()};
   -- the fixture section: built once, NOT undone here (every unit starts from it; the final RAISE undoes everything)
   t_f := clock_timestamp();
@@ -1061,6 +1105,14 @@ END $stage{self.tag}$;
                     miss = [tb for tb in tables if tb not in self.direct_tables]
                     if miss:
                         p.append(f'{f}: F5: {who} calls {h}( which writes {", ".join(miss)}: not in DIRECT_TABLES')
+            for m in re.finditer(r'pg_temp\.as_user\(', cx):
+                a = top_args(cx, m.end())
+                if len(a) < 2 or not re.fullmatch(r"\s*'\w+'\s*", a[1]):
+                    p.append(f'{f}: K-7a: {who} calls pg_temp.as_user( with a non-literal function name')
+            for m in re.finditer(r'pg_temp\.call_as\(', cx):
+                a = top_args(cx, m.end())
+                if len(a) < 2 or not re.fullmatch(r"(?s)\s*(?:'(?:[^']|'')*'|(\$\w*\$).*\1)\s*", a[1]):
+                    p.append(f'{f}: K-7b: {who} calls pg_temp.call_as( with a non-literal query')
             for m in re.finditer(r'pg_temp\.tool\(\s*([^,]*)', cx):
                 if not re.fullmatch(r"\s*'\w+'\s*", m.group(1)):
                     p.append(f'{f}: C2: {who} calls pg_temp.tool( with a non-literal tool name ({m.group(1).strip()[:30]})')
@@ -1676,7 +1728,7 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         u2 = self.M.STAGE_UNITS[two]
         stage_line = f"SET LOCAL statement_timeout = '{STAGE_BOUND_S}s';\n"
         one_cut = f"interval '{CUT_AFTER_S} seconds' THEN   /*CUT:check*/"
-        ph = "      res := 'PLACEHOLDER';\n"
+        ph = UNDO_ANCHOR
         lb = self.label
         cases = [
             ('the guard removed (hosted-bound stage)', ht, f"  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE {GUARD_B}) THEN\n    RAISE EXCEPTION '{lb} refuses to run: TEST DATABASE ONLY (test database marker absent)';\n  END IF;\n", '', 'test database marker'),
@@ -1695,11 +1747,11 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
             ('a DRY-RUN ONLY stage given the hosted guard', P['f_dro'][-1], self.REFUSE_HOSTED, f"  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE {GUARD_B}) THEN RAISE EXCEPTION 'x'; END IF;\n", 'without the dry-run-only guard'),
             ('two marker occurrences in a hosted-bound stage', P['f_first'], '-- ONE call that ends', f'-- marker {HOSTED_MD5}\n-- ONE call that ends', 'exactly one test database marker'),
             ('a trigger dropped in a hosted-bound stage', ht, ph, "      DROP TRIGGER x ON public.cloud_messages;\n" + ph, 'trigger dropped or disabled'),
-            ('a body of 250,000 characters (repeat) in a hosted-bound stage', ht, ph, "      res := repeat('a', 250000);\n", 'a body above'),
+            ('a body of 250,000 characters (repeat) in a hosted-bound stage', ht, ph, "      res := repeat('a', 250000);\n" + ph, 'a body above'),
             (f'a plain 250,000-character literal in the second unit of {two}', ht, self.unit(u2[1]),
-             self.unit(u2[1]).replace(ph, "      res := '" + 'a' * 250000 + "';\n"), 'a body above'),
+             self.unit(u2[1]).replace(ph, "      res := '" + 'a' * 250000 + "';\n" + ph), 'a body above'),
             (f'a plain 250,000-character literal in the first unit of {other}', P['f_other'], self.unit(self.M.STAGE_UNITS[other][0]),
-             self.unit(self.M.STAGE_UNITS[other][0]).replace(ph, "      res := '" + 'a' * 250000 + "';\n"), 'a body above'),
+             self.unit(self.M.STAGE_UNITS[other][0]).replace(ph, "      res := '" + 'a' * 250000 + "';\n" + ph), 'a body above'),
             ('a second statement after the stage block', ht, f'END $stage{self.tag}$;\n', f'END $stage{self.tag}$;\nSELECT 1;\n', 'is not the last statement'),
             ('the final RAISE removed (the call would commit)', ht, f"  RAISE EXCEPTION '{self.result_marker} %', r;\n", '', '0 result blocks'),
             ('the rollback part removed', ht, '   /*ROLLBACK:part*/', '', 'the rollback part is not once'),
@@ -1745,7 +1797,7 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         P = self.P
         ht, two = P['f_two'], P['two']
         u2 = self.M.STAGE_UNITS[two]
-        ph = "      res := 'PLACEHOLDER';\n"
+        ph = UNDO_ANCHOR
         src = open(os.path.join(MIGRATIONS, '20261123140000_backlog_4263_mcp_message_tools.sql'), encoding='utf-8').read()
         m = re.search(r'CREATE OR REPLACE FUNCTION public\.mcp_get_message\(.*?AS (\$\w*\$)(.*?)\1;', src, re.S)
         stmt, body = m.group(0), m.group(2)
@@ -1802,9 +1854,11 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         P = self.P
         ht, two = P['f_two'], P['two']
         u0 = self.M.STAGE_UNITS[two][0]
-        ph = "      res := 'PLACEHOLDER';\n"
+        ph = UNDO_ANCHOR
         blk = self.unit(u0)
-        assert self.HARNESSES[ht].count(blk) == 1 and blk.count(ph) == 1
+        if self.HARNESSES[ht].count(blk) != 1 or blk.count(ph) != 1:
+            print(f'FAIL MUTATION NOT APPLIED k5: the unit {u0} or its undo line is not exactly once in {ht}')
+            return 1
         inst = lambda text: "      EXECUTE $inst$" + text + "$inst$;\n"
         src = open(os.path.join(MIGRATIONS, '20261123140000_backlog_4263_mcp_message_tools.sql'), encoding='utf-8').read()
         m = re.search(r'CREATE OR REPLACE FUNCTION public\.mcp_get_message\(.*?AS (\$\w*\$)(.*?)\1;', src, re.S)
@@ -1812,7 +1866,9 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
 
         def run(name, kit, new_blk, want=None):
             h = {**kit.HARNESSES, ht: kit.HARNESSES[ht].replace(blk, new_blk, 1)}
-            assert h[ht] != kit.HARNESSES[ht], ('MUTATION NOT APPLIED', name)
+            if h[ht] == kit.HARNESSES[ht] or kit.HARNESSES[ht].count(blk) != 1:
+                print(f'FAIL MUTATION NOT APPLIED {name}')
+                return 1
             print(f'MUTATION APPLIED {name}')
             pr = kit.stage_problems(h)
             if want is None:   # a green case: no problem at all in the mutated file
@@ -1897,6 +1953,51 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         fails += verdict_line('K-3b: a declared mutant that ADDS a handler its source does not have', ka.stage_problems(ka.HARNESSES), 'K-3b: a generated body')
         return fails
 
+    def k7_kb_selftest(self, verdict_line):
+        """K-B (no signature in the producer assert's message) and K-7a / K-7b (literal helper arguments)"""
+        fails = 0
+        P = self.P
+        two, ht = P['f_two'] and P['two'], P['f_two']
+        # K-B: a pinned producer whose name is also a function that catches the cancel
+        sig = 'public.mcp_add_todo(text,bytea,text,text,text)'
+        kb = Kit(**{**self._args, 'model': _with(self.M, FIXTURE_PRODUCERS={**self.fixture_producers, sig: '0' * 32})})
+        pr = [x for x in kb.stage_problems(kb.HARNESSES) if x.startswith(ht) and 'outside any unit' in x]
+        print(('ok   green: ' if not pr else 'FAIL not green: ') + 'K-B: mcp_add_todo pinned as a fixture producer: no call read outside any unit' + (f' -> {pr[0]}' if pr else ''))
+        fails += bool(pr)
+        add = "  PERFORM public.mcp_add_todo('x', NULL, 'x', 'x', 'x');\n"
+        anchor = '    /*FIXTURE:body*/\n'
+        t = kb.HARNESSES[ht]
+        if t.count(anchor) != 1:
+            print('FAIL MUTATION NOT APPLIED K-B: the fixture body marker is not exactly once')
+            fails += 1
+        else:
+            h = {**kb.HARNESSES, ht: t.replace(anchor, add + anchor, 1)}
+            print('MUTATION APPLIED K-B: PERFORM public.mcp_add_todo(...) in the fixture section, outside the body markers')
+            fails += verdict_line('K-B: a real call outside the body markers', kb.stage_problems(h), 'outside any unit')
+        # K-7a / K-7b: in a unit
+        u0 = self.M.STAGE_UNITS[two][0]
+        blk = self.unit(u0)
+        for name, add, want in (
+                ("K-7a: pg_temp.as_user('A', 'mcp_get_message', ...) undeclared", "      res := pg_temp.as_user('A', 'mcp_get_message', '%L', 'x')::text;\n", 'which catches 57014'),
+                ('K-7a: pg_temp.as_user with a non-literal function name', "      res := pg_temp.as_user('A', v_fn, '%L', 'x')::text;\n", 'K-7a:'),
+                ('K-7b (a): pg_temp.call_as with a format()-built query', "      res := pg_temp.call_as(NULL, format('SELECT public.assign_member_addon(%L::uuid, %L::uuid, %L, true, NULL::timestamptz)', 1, 2, 'x'), 'service_role');\n", 'K-7b:'),
+                (f'K-7b (c): a literal call_as query naming {TRAP_PICK} from an undeclared unit', f"      res := pg_temp.call_as(NULL, 'SELECT public.{TRAP_PICK}(NULL, NULL, NULL, NULL, 1)::text', 'postgres');\n", 'which catches 57014')):
+            h = {**self.HARNESSES, ht: self.HARNESSES[ht].replace(blk, blk.replace(UNDO_ANCHOR, add + UNDO_ANCHOR), 1)}
+            if h[ht] == self.HARNESSES[ht] or blk.count(UNDO_ANCHOR) != 1:
+                print(f'FAIL MUTATION NOT APPLIED {name}')
+                fails += 1
+                continue
+            print(f'MUTATION APPLIED {name}')
+            fails += verdict_line(name, self.stage_problems(h), want)
+        # K-7b (b): the settings route: values reach a literal query through fx.* transaction-local settings
+        add = ("      PERFORM set_config('fx.o', gen_random_uuid()::text, true);\n"
+               "      res := pg_temp.call_as(NULL, 'SELECT public.assign_member_addon(current_setting(''fx.o'')::uuid, current_setting(''fx.o'')::uuid, ''cloud_autosave'', true, NULL::timestamptz)::text', 'service_role');\n")
+        h = {**self.HARNESSES, ht: self.HARNESSES[ht].replace(blk, blk.replace(UNDO_ANCHOR, add + UNDO_ANCHOR), 1)}
+        pr = [x for x in self.stage_problems(h) if x.startswith(ht) and 'K-7' in x]
+        print(('ok   green: ' if not pr and h[ht] != self.HARNESSES[ht] else 'FAIL not green: ') + 'K-7b (b): a literal call_as query reading fx.* settings' + (f' -> {pr[0]}' if pr else ''))
+        fails += bool(pr) or h[ht] == self.HARNESSES[ht]
+        return fails
+
     def helpers_selftest(self, verdict_line):
         """the fixture-helpers ruling: ten red mutations, two green cases"""
         fails = 0
@@ -1932,13 +2033,16 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         fails += kcase('helpers: pg_temp.as_reader( in a hosted-bound stage', 'as_reader',
                        FIXTURE_BODY=fb("    PERFORM pg_temp.as_reader('SELECT 1');\n" + real))
         fails += kcase('helpers: a minimal real fixture with fx_check passing (green)', None, FIXTURE_BODY=fb(real))
-        ph = "      res := 'PLACEHOLDER';\n"
+        ph = UNDO_ANCHOR
         u0 = self.M.STAGE_UNITS[two][0]
         blk = self.unit(u0)
         for name, add, want in (('C2: a unit calls pg_temp.getm( undeclared', "      res := pg_temp.pass(pg_temp.getm('K', 'm', 1) IS NOT NULL, 'x');\n", 'which catches 57014'),
                                 ('C2: pg_temp.tool( with a non-literal tool name', "      res := pg_temp.tool(v_name, 'K', '');\n", 'non-literal tool name')):
             h = {**self.HARNESSES, ht: self.HARNESSES[ht].replace(blk, blk.replace(ph, add + ph), 1)}
-            assert h[ht] != self.HARNESSES[ht]
+            if h[ht] == self.HARNESSES[ht] or blk.count(ph) != 1:
+                print(f'FAIL MUTATION NOT APPLIED {name}')
+                fails += 1
+                continue
             print(f'MUTATION APPLIED {name}')
             fails += verdict_line(name, self.stage_problems(h), want)
         dk = Kit(**{**self._args, 'model': _with(self.M, CALLS_TRAPPING={**self.calls_trapping, u0: ['mcp_list_deal_messages']})})
@@ -1964,7 +2068,9 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
 
         def fx_case(name, body, want, **kw):
             k = fxk(body, **kw)
-            assert k.HARNESSES[ht] != self.HARNESSES[ht], ('MUTATION NOT APPLIED', name)
+            if k.HARNESSES[ht] == self.HARNESSES[ht]:
+                print(f'FAIL MUTATION NOT APPLIED {name}')
+                return 1
             print(f'MUTATION APPLIED {name}')
             pr = [x for x in k.stage_problems(k.HARNESSES) if x.startswith(ht) or not x.startswith('harness')]
             if want is None:
@@ -1991,11 +2097,14 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
             print(f'MUTATION APPLIED fixture of {dbs} (database-wide unit) without fx_owners :=')
             fails += verdict_line(f'fixture of {dbs} without fx_owners :=', k.stage_problems(k.HARNESSES), 'F4:')
         # U1 and F3 in a unit
-        ph = "      res := 'PLACEHOLDER';\n"
+        ph = UNDO_ANCHOR
         blk = self.unit(self.M.STAGE_UNITS[two][0])
         for name, add, want in (('U1: RETURN in a unit', '      RETURN;\n', 'U1:'), ('F3: pg_advisory_lock in a unit', '      PERFORM pg_advisory_lock(1);\n', 'F3:')):
             h = {**self.HARNESSES, ht: self.HARNESSES[ht].replace(blk, blk.replace(ph, add + ph), 1)}
-            assert h[ht] != self.HARNESSES[ht]
+            if h[ht] == self.HARNESSES[ht] or blk.count(ph) != 1:
+                print(f'FAIL MUTATION NOT APPLIED {name}')
+                fails += 1
+                continue
             print(f'MUTATION APPLIED {name}')
             fails += verdict_line(name, self.stage_problems(h), want)
         # c (iii): nothing proves the rollback part
@@ -2017,9 +2126,13 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
             ok = "'scaffold', false)" in k2.HARNESSES[ht] and not [x for x in k2.pr_problems() if two in x]
             print(('ok   ' if ok else 'FAIL ') + f'scaffold derived: every unit, the fixture and the rollback part real in {two} -> false; check --pr does not list it')
             fails += not ok
-        hand = {**self.HARNESSES, ht: self.HARNESSES[ht].replace("'scaffold', true)", "'scaffold', false)", 1)}
-        ok = hand[ht] != self.HARNESSES[ht]
-        print(('ok   red: ' if ok else 'FAIL ') + "scaffold: 'scaffold', false hand-edited -> differs from the generated text (check red)")
+        # the derived flag hand-edited the other way, in a stage that is a scaffold (or, if none is left, a real one)
+        fs = next((f for f, t in self.HARNESSES.items() if "'scaffold', true)" in t), None)
+        old, new = ("'scaffold', true)", "'scaffold', false)") if fs else ("'scaffold', false)", "'scaffold', true)")
+        fs = fs or next((f for f, t in self.HARNESSES.items() if old in t), None)
+        hand = {**self.HARNESSES, fs: self.HARNESSES[fs].replace(old, new, 1)} if fs else dict(self.HARNESSES)
+        ok = bool(fs) and hand[fs] != self.HARNESSES[fs]
+        print(('ok   red: ' if ok else 'FAIL MUTATION NOT APPLIED ') + f"scaffold: {new[:-1]} hand-edited in {fs} -> differs from the generated text (check red)")
         fails += not ok
         print('MUTATION APPLIED check --pr on a scaffold folder')
         fails += verdict_line('check --pr on a scaffold folder', self.pr_problems(), 'scaffold:')
@@ -2100,6 +2213,7 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         fails += self.k5_selftest(verdict_line)
         fails += self.fixture_selftest(verdict_line)
         fails += self.helpers_selftest(verdict_line)
+        fails += self.k7_kb_selftest(verdict_line)
         # K-2: a body per unit
         u0 = self.M.STAGE_UNITS[self.P['two']][0]
         dflt = self.unit_body[None] if isinstance(self.unit_body, dict) else self.unit_body
@@ -2167,10 +2281,15 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         h = dict(dk.HARNESSES)
         f0 = self.P['f_two']
         blk = dk.unit(u0)
-        h[f0] = h[f0].replace(blk, blk.replace("      res := 'PLACEHOLDER';\n", f"      PERFORM public.{TRAP_PICK}('x', NULL, 'x', 'x', 1);\n      res := 'PLACEHOLDER';\n"), 1)
-        pr = [x for x in dk.stage_problems(h) if TRAP_PICK in x or 'outcome' in x]
-        print(('ok   ' if not pr and blk in dk.HARNESSES[f0] else 'FAIL ') + f'declared unit {u0} calling {TRAP_PICK} is accepted ({len(pr)} problems)')
-        fails += bool(pr) or blk not in dk.HARNESSES[f0]
+        call = f"      PERFORM public.{TRAP_PICK}('x', NULL, 'x', 'x', 1);\n"
+        h[f0] = h[f0].replace(blk, blk.replace(UNDO_ANCHOR, call + UNDO_ANCHOR), 1)
+        if h[f0] == dk.HARNESSES[f0] or blk.count(UNDO_ANCHOR) != 1 or call not in h[f0]:
+            print(f'FAIL MUTATION NOT APPLIED declared unit {u0} calling {TRAP_PICK}')
+            fails += 1
+        else:
+            pr = [x for x in dk.stage_problems(h) if TRAP_PICK in x or 'outcome' in x]
+            print(('ok   ' if not pr else 'FAIL ') + f'declared unit {u0} calling {TRAP_PICK} is accepted ({len(pr)} problems)')
+            fails += bool(pr)
         def verdict_line_a(name, pr, want):
             hit = [x for x in pr if want in x]
             print(('ok   red: ' if hit else 'FAIL not red by its rule: ') + name + (f' -> {hit[0]}' if hit else f' ({len(pr)} other problems)'))
@@ -2191,8 +2310,13 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         fails += bool(base_a)
         f_h0 = next(iter(self.files_of(h0)))
         h = dict(self.HARNESSES); h[f_h0] = h[f_h0].replace("'PLACEHOLDER'", "'PASS real unit'")
-        print(f'MUTATION APPLIED {h0}: its units made real, no measurement')
-        fails += verdict_line_a(f'{h0}: real units, no measurement', self.answer_problems(h=h), 'has real units and no measured dry-run time')
+        no_meas = {k: v for k, v in dict(getattr(self.M, 'MEASURED_MS', {})).items() if k != h0}
+        if "'PLACEHOLDER'" in h[f_h0]:
+            print(f'FAIL MUTATION NOT APPLIED {h0}: its units made real')
+            fails += 1
+        else:   # made real here, or already real: either way real units, and its measurement taken away
+            print(f'MUTATION APPLIED {h0}: its units real, no measurement')
+            fails += verdict_line_a(f'{h0}: real units, no measurement', self.answer_problems(h=h, measured=no_meas), 'has real units and no measured dry-run time')
         print(f'MUTATION APPLIED {h0}: a measurement without its source')
         fails += verdict_line_a(f'{h0}: a measurement without its source', self.answer_problems(h=h, measured={h0: 2000}), 'is not (ms, calls.log line, sent md5)')
         ok_meas = self.answer_problems(h=h, measured={h0: src(2000)})
