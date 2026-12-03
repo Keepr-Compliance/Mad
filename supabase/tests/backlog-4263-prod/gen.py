@@ -318,6 +318,8 @@ def trigger_selftest(green_ok=False):
             got = fn()
         except AssertionError as e:
             got = ('AssertionError', e.args[0][0] if e.args and isinstance(e.args[0], tuple) else str(e))
+        except Exception as e:  # noqa: BLE001 - a case that raises reads as a failed case, not a crash
+            got = (type(e).__name__, str(e))
         cases.append((label, got == want, got, want))
     # 20261123150000: OR REPLACE, one event, a WHEN condition (not part of the value)
     case('single event, OR REPLACE, WHEN', lambda: parse_trigger(
