@@ -57,6 +57,16 @@ def traps_cancel(t):
     return [m.group(1).strip()[:80] for m in WHEN_THEN.finditer(code_only(t)) if TRAP_COND.search(m.group(1))]
 
 
+# Fixture helpers (ruling "Kit: fixture helpers"): ONE tracked, already-run file, read by the kit and pinned here.
+HELPERS_REL = 'supabase/tests/backlog-4263-sync2-t/lib/helpers.sql'
+HELPERS_MD5 = 'a0cae17c45c61bdcf1198c84f3c4dd61'
+HELPERS_TEXT = open(os.path.join(KIT_HERE, '..', 'backlog-4263-sync2-t', 'lib', 'helpers.sql'), encoding='utf-8').read()
+# the one sanctioned check primitive (kit text, pinned by its md5)
+FX_CHECK = ("CREATE FUNCTION pg_temp.fx_check(name text, ok boolean) RETURNS void LANGUAGE plpgsql AS $k$\n"
+            "BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; END $k$")
+FX_CHECK_MD5 = '8b56898b2bdfb10458fae8e61b4549ba'
+# tables the helpers write, derived from the file (asserted against the derivation in the selftest)
+HELPER_WRITES = {'pg_temp.conn': ['public.mcp_connections', 'public.mcp_tokens'], 'pg_temp.tool': ['public.mcp_rate_counters']}
 FIXTURE_PLACEHOLDER = "    fx := fx || jsonb_build_object('placeholder', 'PLACEHOLDER');   /*FIXTURE:placeholder*/\n"
 RESULT_MAX_BYTES = 65536   # f.4: a final RAISE JSON above this reads NOT OK
 # F2: what a fixture body may not hold (a failure must reach the kit's handler; a RETURN would skip the final RAISE)
@@ -122,6 +132,80 @@ def dq_lit(text, tag='$rb$'):
     return tag + text + tag
 
 
+def exact_statements(text):
+    """text split after each top-level ';' (quotes, dollar quotes and comments respected); the parts concatenate to
+    text exactly (trailing comment or blank text joins the last part)"""
+    parts, i, n, start = [], 0, len(text), 0
+    while i < n:
+        if text.startswith('--', i):
+            j = text.find('\n', i)
+            i = n if j < 0 else j
+            continue
+        if text.startswith('/*', i):
+            i = text.index('*/', i) + 2
+            continue
+        c = text[i]
+        if c == "'":
+            j = i + 1
+            while True:
+                j = text.index("'", j)
+                if text[j + 1:j + 2] == "'":
+                    j += 2
+                    continue
+                break
+            i = j + 1
+            continue
+        if c == '$' and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == '_')):
+            m = re.match(r'\$([A-Za-z_][A-Za-z0-9_]*)?\$', text[i:])
+            if m:
+                j = text.index(m.group(0), i + len(m.group(0)))
+                i = j + len(m.group(0))
+                continue
+        if c == ';':
+            parts.append(text[start:i + 1])
+            start = i + 1
+        i += 1
+    if text[start:]:
+        if parts and not code_only(text[start:]).strip():
+            parts[-1] += text[start:]
+        else:
+            parts.append(text[start:])
+    return parts
+
+
+def helper_functions(text):
+    """{pg_temp helper name: body} of the helper file"""
+    return {m.group(1): m.group(3) for m in re.finditer(r'(?s)CREATE FUNCTION pg_temp\.(\w+)\(.*?AS (\$\w*\$)(.*?)\2', text)}
+
+
+def derive_helper_writes(text):
+    out = {}
+    for name, body in helper_functions(text).items():
+        w = sorted({m.group(1) for m in WRITE_RE.finditer(body) if m.group(1).startswith('public.')})
+        if w:
+            out['pg_temp.' + name] = w
+    return out
+
+
+def derive_helper_calls(text, trapping):
+    """{pg_temp helper name: [functions that catch the cancel it reaches]}: direct public calls, literal tool names,
+    and through other helpers (transitive)"""
+    fns = helper_functions(text)
+    direct = {}
+    for name, body in fns.items():
+        got = {n for n in trapping if call_re(n).search(body)} | {m.group(1) for m in re.finditer(r"pg_temp\.tool\(\s*'(\w+)'", body) if m.group(1) in trapping}
+        direct[name] = got
+    grew = True
+    while grew:
+        grew = False
+        for name, body in fns.items():
+            for other in fns:
+                if other != name and re.search(r'pg_temp\.' + other + r'\s*\(', body) and not direct[other] <= direct[name]:
+                    direct[name] |= direct[other]
+                    grew = True
+    return {k: sorted(v) for k, v in sorted(direct.items()) if v}
+
+
 def code_only(t):
     """t with -- and /* */ comments removed; single-quoted literals and dollar bodies kept (they are code or EXECUTEd)"""
     out, i, n = [], 0, len(t)
@@ -148,6 +232,18 @@ def code_only(t):
             out.append(t[i])
             i += 1
     return ''.join(out)
+
+
+def executed_texts_deep(t, depth=4):
+    """executed_texts, and the texts those texts EXECUTE in turn (nested EXECUTE inside an EXECUTEd DO block)"""
+    out, todo = [], [(t, 0)]
+    while todo:
+        x, d = todo.pop()
+        for y in executed_texts(x):
+            out.append(y)
+            if d < depth:
+                todo.append((y, d + 1))
+    return out
 
 
 def executed_texts(t):
@@ -187,10 +283,19 @@ def signatures_blanked(code):
     return SIG_ARG.sub(lambda m: m.group(1) + "('')", SIG_CAST.sub("''::regprocedure", code))
 
 
+HELPER_CALLS = {}   # set below, once TRAPPING is known: {helper: [functions that catch the cancel it reaches]}
+
+
 def calls(names, text):
-    """the names in names that text (comments skipped, quoted signatures blanked) calls"""
+    """the names in names that text (comments skipped, quoted signatures blanked) calls, directly or through a helper
+    (pg_temp.tool('<name>', ...), pg_temp.lst/getm/all_parts/walk/... as derived from the helper file)"""
     code = signatures_blanked(code_only(text))
-    return sorted({n for n in names if call_re(n).search(code)})
+    got = {n for n in names if call_re(n).search(code)}
+    got |= {m.group(1) for m in re.finditer(r"pg_temp\.tool\(\s*'(\w+)'", code) if m.group(1) in names}
+    for h, reach in HELPER_CALLS.items():
+        if h != 'tool' and re.search(r'pg_temp\.' + h + r'\s*\(', code):
+            got |= {n for n in reach if n in names}
+    return sorted(got)
 
 
 def all_bodies(mig_dir=MIGRATIONS):
@@ -247,6 +352,7 @@ def derive_trapping(mig_dir=MIGRATIONS, upto=None):
 
 
 TRAPPING = derive_trapping()
+HELPER_CALLS.update(derive_helper_calls(HELPERS_TEXT, set(TRAPPING)))
 ALLOWED_BODIES = all_bodies()
 TRAP_PICK = 'mcp_get_message' if 'mcp_get_message' in TRAPPING else next(iter(TRAPPING))
 TRAP_VIA = next((n for n, (_v, via) in TRAPPING.items() if via), None)   # a transitive entry, for the selftest
@@ -409,6 +515,10 @@ class Kit:
         self.excludes_ledger = dict(getattr(model, 'EXCLUDES_LEDGER', {}))
         self.fixture_cost_ms = dict(getattr(model, 'FIXTURE_COST_MS', {}))
         self.mig_dir = mig_dir
+        # the fixture helpers come from the kit only (the model may not supply them)
+        self.helpers_text = getattr(model, '_KIT_HELPERS_TEXT_FOR_SELFTEST', None) or HELPERS_TEXT
+        self.helpers_override = getattr(model, 'HELPERS', None) is not None
+        self.helper_calls = derive_helper_calls(HELPERS_TEXT, set(derive_trapping(mig_dir, trapping_upto or version)))
         assert set(model.STAGE_UNITS) == set(self.STAGES) | {'static'}, sorted(set(model.STAGE_UNITS) ^ (set(self.STAGES) | {'static'}))
         self.REFUSE_HOSTED = ("  IF EXISTS (SELECT 1 FROM auth.users u WHERE md5(u.id::text) = ('53a38518' || '7695375e2e8695625a20a77a')) THEN   /*REFUSE:hosted*/\n"
                               f"    RAISE EXCEPTION '{label} refuses to run: the hosted test database (its marker is present); this stage is for the dry-run database only';\n"
@@ -677,6 +787,14 @@ $guard{self.tag}$;
         return (f"  IF {' OR '.join(conds)} THEN   /*LEDGER:check*/\n"
                 f"    na := true;\n    r := r || jsonb_build_object('not_applicable', 'ledger: {why}');\n  END IF;\n")
 
+    def helpers_region(self):
+        """the helper file EXECUTEd statement by statement, then the kit's fx_check primitive"""
+        tag = '$hk$'
+        assert tag not in self.helpers_text and tag not in FX_CHECK
+        parts = ''.join(f"    EXECUTE {tag}{x}{tag};\n" for x in exact_statements(self.helpers_text))
+        return (f"    /*HELPERS:begin*/\n{parts}    /*HELPERS:end*/\n"
+                f"    EXECUTE {tag}{FX_CHECK}{tag};   /*FXCHECK*/\n")
+
     def fixture_section(self, stage):
         asserts = ''.join(f"""    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{sig}')) IS DISTINCT FROM '{m}' THEN
       RAISE EXCEPTION 'fixture producer {sig} is not at body {m}';
@@ -687,7 +805,7 @@ $guard{self.tag}$;
   t_f := clock_timestamp();
   IF NOT na THEN
   BEGIN   /*FIXTURE:section*/
-{asserts}    /*FIXTURE:body*/
+{self.helpers_region()}{asserts}    /*FIXTURE:body*/
 {self.fixture_text(stage)}    /*FIXTURE:end*/
     fx_ok := true;
   EXCEPTION WHEN OTHERS THEN
@@ -712,8 +830,10 @@ $guard{self.tag}$;
     rb_err := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300);
   END;
 """ if rb else '')
-        return f"""{run}  fp0b := {self.fp0_sql()};
-  fp1b := CASE WHEN fx_ok THEN {self.fp1_sql()} END;
+        # K-6a: the data fingerprint first (a migration rollback may drop the fixture tables), then the rollback text,
+        # then the catalogue fingerprint
+        return f"""  fp1b := CASE WHEN fx_ok THEN {self.fp1_sql()} END;
+{run}  fp0b := {self.fp0_sql()};
   r := r || jsonb_build_object('rollback_part', CASE
     WHEN rb_err IS NOT NULL THEN rb_err
     WHEN na THEN 'ok'
@@ -811,7 +931,7 @@ END $stage{self.tag}$;
             n_st = len(re.findall(r'(?i)statement_timeout', code))
             if n_st != 2:
                 p.append(f'{f}: statement_timeout appears {n_st} times outside comments (only the two top-level SET LOCALs may set it)')
-            for x in executed_texts(t):
+            for x in executed_texts_deep(t):
                 known = md5(x) in self.exec_files
                 for st in call_shape.statements(x):
                     if TXN_STMT.match(st.strip()) or (SET_SESSION.match(st.strip()) and not known):
@@ -854,6 +974,12 @@ END $stage{self.tag}$;
     def folder_problems(self):
         """c (iii), e, f.2: what the folder's model and files must hold whatever the stage text"""
         p = []
+        if md5(HELPERS_TEXT) != HELPERS_MD5 or md5(self.helpers_text) != HELPERS_MD5:
+            p.append(f'helpers md5: {HELPERS_REL} is {md5(self.helpers_text)}, the kit pins {HELPERS_MD5}')
+        if self.helpers_override:
+            p.append('helpers come from the kit only (the model supplies HELPERS)')
+        if md5(FX_CHECK) != FX_CHECK_MD5:
+            p.append('fx_check primitive differs from its pinned md5')
         if not self.fingerprint_objects:
             p.append('rollback part: FINGERPRINT_OBJECTS is empty: nothing proves the rollback part')
         for name in self.fixture_copies:
@@ -884,6 +1010,16 @@ END $stage{self.tag}$;
     def fixture_rule_problems(self, f, stage, t_scan, extra_trapping=()):
         """F1-F5 on the fixture body, F3 on the whole stage, U1 on every unit"""
         p = []
+        hi, hj = t_scan.find('/*HELPERS:begin*/'), t_scan.find('/*HELPERS:end*/')
+        region = t_scan[hi:hj] if 0 <= hi < hj else ''
+        lits = ''.join(m.group(1) for m in re.finditer(r'(?s)EXECUTE \$hk\$(.*?)\$hk\$;', region))
+        if not region or md5(lits) != HELPERS_MD5:
+            p.append(f'{f}: helpers md5: the EXECUTEd helper text is {md5(lits)}, not {HELPERS_MD5}: no exemption')
+            m2 = F2_RE.search(code_only(region))
+            if m2:
+                p.append(f'{f}: F2: the helper region holds {m2.group(0)[:40]!r} and is not the pinned file')
+            if RETURN_RE.search(code_only(region)):
+                p.append(f'{f}: U1: RETURN in a helper region that is not the pinned file')
         fi, fj = t_scan.find('/*FIXTURE:body*/'), t_scan.find('/*FIXTURE:end*/')
         fxt = t_scan[fi:fj] if 0 <= fi < fj else ''
         if not fxt:
@@ -910,6 +1046,24 @@ END $stage{self.tag}$;
         for u, b in self.unit_blocks(t_scan):
             if RETURN_RE.search(code_only(b)):
                 p.append(f'{f}: U1: unit {u} holds RETURN (it would skip the final RAISE and commit the call)')
+        # folder texts: the fixture body and every unit
+        texts = [('fixture', nocopy)] + [(f'unit {u}', b) for u, b in self.unit_blocks(t_scan)]
+        dro_mut = self.stage_class(stage) == 'DRY-RUN ONLY' and is_mutants(stage)
+        for who, x in texts:
+            cx = code_only(x)
+            if any(not re.match(r'(?is)[^$]*?\bAS\s+(\$[A-Za-z_0-9]*\$)\1', cx[m.end():m.end() + 2000])
+                   for m in re.finditer(r'(?i)\bCREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\b', cx)):   # an emptied body = an installed allowed body
+                p.append(f'{f}: F6: {who} defines a function (only the installed allowed bodies of K-3 may)')
+            if 'pg_temp.as_reader(' in cx and not dro_mut:
+                p.append(f'{f}: helpers: {who} calls pg_temp.as_reader( outside a DRY-RUN ONLY mutants stage')
+            for h, tables in HELPER_WRITES.items():
+                if h + '(' in cx:
+                    miss = [tb for tb in tables if tb not in self.direct_tables]
+                    if miss:
+                        p.append(f'{f}: F5: {who} calls {h}( which writes {", ".join(miss)}: not in DIRECT_TABLES')
+            for m in re.finditer(r'pg_temp\.tool\(\s*([^,]*)', cx):
+                if not re.fullmatch(r"\s*'\w+'\s*", m.group(1)):
+                    p.append(f'{f}: C2: {who} calls pg_temp.tool( with a non-literal tool name ({m.group(1).strip()[:30]})')
         return p
 
     def pr_problems(self):
@@ -946,6 +1100,9 @@ END $stage{self.tag}$;
         fi, fj = rest.find('/*FIXTURE:body*/'), rest.find('/*FIXTURE:end*/')
         if 0 <= fi < fj:
             rest = rest[:fi] + rest[fj:]   # the fixture body: rule F1
+        hi, hj = rest.find('/*HELPERS:begin*/'), rest.find('/*HELPERS:end*/')
+        if 0 <= hi < hj and md5(''.join(m.group(1) for m in re.finditer(r'(?s)EXECUTE \$hk\$(.*?)\$hk\$;', rest[hi:hj]))) == HELPERS_MD5:
+            rest = rest[:hi] + rest[hj:]   # the pinned helper file: its bodies are not calls of this stage
         trapping = set(self.trapping) | set(extra_trapping)
         outside = call(trapping, rest)
         if outside:
@@ -1058,7 +1215,8 @@ END $stage{self.tag}$;
                         f"{'; '.join(M.LOCKS[k] for k in M.STAGE_LOCKS[s])} | {units} |")
         static = ', '.join(f'`{u}`' for u in M.STAGE_UNITS['static'])
         sent = {'rolled_back': 'one call; ends in its result RAISE, so nothing persists',
-                'commits': 'one call that commits by design (the migration text and its ledger row, or the rollback)'}
+                'commits': 'one call that commits by design (the migration text and its ledger row, or the rollback)',
+                'fragment': 'never alone: put in front of a dry-run call (its rows are undone by that call\'s final RAISE)'}
         classes = '\n'.join(f'| `{f}` | {c} | {sent[c]} |' for f, c in sorted(self.CALL_CLASSES.items()))
         races = '\n'.join(f'| `{f}` | rolled_back | one call (one session of a race); ends in its result RAISE |' for f in sorted(self.HARNESSES) if '/' in f)
         races = ('\nRace sessions (`races/`, one call each; the two sessions of a race run at the same time):\n\n'
@@ -1455,6 +1613,8 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         cases.append((f'{two}: a server-log extract cut inside its JSON', two, ext(good(two))[:-20], 'NOT OK'))
         cases.append((f'{two}: a server-log extract of another message', two, SERVER_LOG_PREFIX + 'ERROR:  P0001: OTHER {}\n', 'NOT OK'))
         cases.append((f'{two}: a raw RAISE text without the SERVER-LOG EXTRACT line', two, RM + ' ' + json.dumps(good(two)), 'NOT OK'))
+        c = good(two); c['fixture'] = {'res': 'ERROR P0001 FIXTURE_CHECK reader answered'}
+        cases.append((f'{two}: the fixture failed by fx_check (FIXTURE_CHECK)', two, env(c), 'NOT OK'))
         c = good(two); c['fixture'] = {'res': 'ERROR 23505 duplicate key'}
         cases.append((f'{two}: the fixture failed', two, env(c), 'NOT OK'))
         c = good(two); del c['fixture']
@@ -1737,6 +1897,59 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         fails += verdict_line('K-3b: a declared mutant that ADDS a handler its source does not have', ka.stage_problems(ka.HARNESSES), 'K-3b: a generated body')
         return fails
 
+    def helpers_selftest(self, verdict_line):
+        """the fixture-helpers ruling: ten red mutations, two green cases"""
+        fails = 0
+        P = self.P
+        two, ht = P['two'], P['f_two']
+        ok = derive_helper_writes(HELPERS_TEXT) == HELPER_WRITES
+        print(('ok   ' if ok else 'FAIL ') + f'helpers: HELPER_WRITES equals the derivation from the file ({HELPER_WRITES})')
+        fails += not ok
+        real = "    PERFORM pg_temp.fx_check('fixture ran', true);\n"
+        fb = lambda body: {**{k: v for k, v in self.fixture_body.items() if k is not None}, None: self.fixture_body[None], two: body}
+
+        def kcase(name, want, **model_kw):
+            k = Kit(**{**self._args, 'model': _with(self.M, **model_kw)})
+            print(f'MUTATION APPLIED {name}')
+            pr = [x for x in k.stage_problems(k.HARNESSES) if x.startswith(ht) or not x.startswith('harness')]
+            if want is None:
+                print(('ok   green: ' if not pr else 'FAIL not green: ') + name + (f' -> {pr[0]}' if pr else ''))
+                return bool(pr)
+            return verdict_line(name, pr, want)
+        bad1 = HELPERS_TEXT.replace('-- ', '--  ', 1)
+        assert bad1 != HELPERS_TEXT
+        fails += kcase('helpers: one byte changed in the embedded helper text', 'helpers md5', _KIT_HELPERS_TEXT_FOR_SELFTEST=bad1)
+        fails += kcase('helpers: one byte changed -> the region loses its exemption (F2)', 'F2: the helper region', _KIT_HELPERS_TEXT_FOR_SELFTEST=bad1)
+        fails += kcase('helpers: a model supplies its own HELPERS copy', 'helpers come from the kit only', HELPERS='x')
+        fails += kcase('helpers: WHEN query_canceled added to the helper text', 'catches 57014',
+                       _KIT_HELPERS_TEXT_FOR_SELFTEST=HELPERS_TEXT + 'DO $x$ BEGIN PERFORM 1; EXCEPTION WHEN query_canceled THEN NULL; END $x$;\n')
+        fails += kcase("helpers: EXECUTE 'COMMIT' added to the helper text", 'transaction control',
+                       _KIT_HELPERS_TEXT_FOR_SELFTEST=HELPERS_TEXT + "DO $x$ BEGIN EXECUTE 'COMMIT'; END $x$;\n")
+        fails += kcase('F6: CREATE FUNCTION pg_temp.extra() in the fixture body', 'F6:',
+                       FIXTURE_BODY=fb("    EXECUTE $q$CREATE FUNCTION pg_temp.extra() RETURNS int LANGUAGE sql AS 'SELECT 1'$q$;\n" + real))
+        fails += kcase('F5: the fixture calls pg_temp.conn( without its tables in DIRECT_TABLES', 'F5:',
+                       FIXTURE_BODY=fb("    PERFORM pg_temp.conn('K', gen_random_uuid(), 1);\n" + real))
+        fails += kcase('helpers: pg_temp.as_reader( in a hosted-bound stage', 'as_reader',
+                       FIXTURE_BODY=fb("    PERFORM pg_temp.as_reader('SELECT 1');\n" + real))
+        fails += kcase('helpers: a minimal real fixture with fx_check passing (green)', None, FIXTURE_BODY=fb(real))
+        ph = "      res := 'PLACEHOLDER';\n"
+        u0 = self.M.STAGE_UNITS[two][0]
+        blk = self.unit(u0)
+        for name, add, want in (('C2: a unit calls pg_temp.getm( undeclared', "      res := pg_temp.pass(pg_temp.getm('K', 'm', 1) IS NOT NULL, 'x');\n", 'which catches 57014'),
+                                ('C2: pg_temp.tool( with a non-literal tool name', "      res := pg_temp.tool(v_name, 'K', '');\n", 'non-literal tool name')):
+            h = {**self.HARNESSES, ht: self.HARNESSES[ht].replace(blk, blk.replace(ph, add + ph), 1)}
+            assert h[ht] != self.HARNESSES[ht]
+            print(f'MUTATION APPLIED {name}')
+            fails += verdict_line(name, self.stage_problems(h), want)
+        dk = Kit(**{**self._args, 'model': _with(self.M, CALLS_TRAPPING={**self.calls_trapping, u0: ['mcp_list_deal_messages']})})
+        b2 = dk.unit(u0)
+        h = {**dk.HARNESSES, ht: dk.HARNESSES[ht].replace(b2, b2.replace(ph, "      wo := pg_temp.lst('K', 'd', NULL, NULL, 5, NULL) ->> 'error';\n" + ph), 1)}
+        print('MUTATION APPLIED helpers: a declared unit calls pg_temp.lst( (green)')
+        pr = [x for x in dk.stage_problems(h) if x.startswith(ht)]
+        print(('ok   green: ' if not pr else 'FAIL not green: ') + 'helpers: a declared unit calls pg_temp.lst(' + (f' -> {pr[0]}' if pr else ''))
+        fails += bool(pr)
+        return fails
+
     def fixture_selftest(self, verdict_line):
         """the fixture section, rollback part, scaffold flag and ledger rules: red and green cases (no database)"""
         fails = 0
@@ -1886,6 +2099,7 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         fails += bool(pr)
         fails += self.k5_selftest(verdict_line)
         fails += self.fixture_selftest(verdict_line)
+        fails += self.helpers_selftest(verdict_line)
         # K-2: a body per unit
         u0 = self.M.STAGE_UNITS[self.P['two']][0]
         dflt = self.unit_body[None] if isinstance(self.unit_body, dict) else self.unit_body

@@ -140,7 +140,13 @@ echo "RUN ${RUN} case ${CASE} ${MUT:-pristine}: fixture user ${U}, email p4263c-
 echo "  leftovers, if this run is killed: run.sh cleanup ${U} ${RUN}"
 
 fill precheck.sql pre.sql
-$K "$tmp/pre.sql" > "$tmp/pre.out" 2>&1 || { echo "refusing to start: precheck failed: $(python3 -I "$here/verdict.py" summary "$tmp/pre.out")" >&2; exit 1; }
+pre_rc=0
+$K "$tmp/pre.sql" > "$tmp/pre.out" 2>&1 || pre_rc=$?
+# the guard's declared refusal once the database holds 20261203100000 (H4263CC_LATER): not a failure, exit 3
+if grep -q 'H4263CC_LATER' "$tmp/pre.out"; then
+  echo "NOT APPLICABLE (declared): the database holds 20261203100000; nothing ran"; exit 3
+fi
+[ "$pre_rc" = 0 ] || { echo "refusing to start: precheck failed: $(python3 -I "$here/verdict.py" summary "$tmp/pre.out")" >&2; exit 1; }
 line="$(python3 -I "$here/verdict.py" precheck "$tmp/pre.out" "$CASE")" || { echo "refusing to start: ${line}" >&2; exit 1; }
 AUTH_BEFORE="${line#ok auth_users=}"; AUTH_BEFORE="${AUTH_BEFORE%% *}"
 echo "probe: ${line}"
