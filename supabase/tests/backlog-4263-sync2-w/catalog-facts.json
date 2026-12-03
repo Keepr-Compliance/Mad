@@ -1,0 +1,35 @@
+{
+  "migration": "supabase/migrations/20261123180000_backlog_4263_mcp_message_whitespace.sql",
+  "migration_md5": "d48a9419171bff79c6cb681f98db4ef3",
+  "old_migration": "supabase/migrations/20261123140000_backlog_4263_mcp_message_tools.sql",
+  "old_migration_md5": "0ca12e1e52d34001fe6ef644f17828d0",
+  "list": "public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)",
+  "get": "public._mcp_r_get_message(uuid,integer)",
+  "list_md5_before": "edc8c35f58ec8c3e01d786083a107f61",
+  "list_md5_after": "bdd9986ffe85accaf11211df7a406974",
+  "get_md5_before": "c0b20b62a1b35b0661eebe9c19d717ba",
+  "get_md5_after": "9e87b538cc17f9301e8724185415a71f",
+  "unjoin_md5": "2c4ad938ba21e0ce9919c7181fe72b90",
+  "squeeze_md5": "60c374dcc589947bd95f8a93da32a09b",
+  "access_markers": 27,
+  "edits": [
+    "L1 body marker",
+    "L2 snippet: strip, squeeze, collapse, trim; then _mcp_clean (was: collapse, then _mcp_clean)",
+    "L3 flag of each row, on the whole stored body",
+    "L4 frame v 2",
+    "L5 about: snippet and flag",
+    "G1 body marker",
+    "G2 two variables",
+    "G3 emails: body squeezed, flag set; texts: strip only",
+    "G4 frame v 2",
+    "G5 about: body",
+    "G6 flag in message"
+  ],
+  "apply_md5": "84190cb9bdff12827a958007e7c8ca97",
+  "rollback_md5": "59863e8b5ba3f9ad2b1746c6a37d8a33",
+  "files": {
+    "supabase/migrations/20261123180000_backlog_4263_mcp_message_whitespace.sql": "d48a9419171bff79c6cb681f98db4ef3",
+    "supabase/tests/backlog-4263-sync2-w/apply-20261123180000.sql": "84190cb9bdff12827a958007e7c8ca97",
+    "supabase/tests/backlog-4263-sync2-w/rollback-20261123180000.sql": "59863e8b5ba3f9ad2b1746c6a37d8a33"
+  }
+}
