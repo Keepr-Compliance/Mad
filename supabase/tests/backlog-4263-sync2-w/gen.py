@@ -599,7 +599,7 @@ def mut_block(mid, ex, proof, prim, under, timed=False):
     controls and its undo"""
     t0 = '    t_m := clock_timestamp();\n' if timed else ''
     ms_ = ", 'ms', round(extract(epoch FROM clock_timestamp() - t_m) * 1000)::int" if timed else ''
-    return f"""  -- {mid}
+    blk = f"""  -- {mid}
   BEGIN
 {t0}    o := '{{}}';
     applied := NULL;
@@ -611,6 +611,19 @@ def mut_block(mid, ex, proof, prim, under, timed=False):
   END;
   PERFORM pg_temp.rec('mutant:{mid}', o || jsonb_build_object('applied', applied, 'want', '{WANT[mid]}'{ms_}));
   IF pg_temp.w_fp() IS DISTINCT FROM (SELECT v #>> '{{}}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN RAISE EXCEPTION 'MUTANT NOT RESTORED {mid}'; END IF;
+"""
+    if not timed:
+        return blk
+    # the parts: once the call has run CUT_AFTER_S (now() is the start of the call's one transaction), no further mutant
+    # runs; each one left is recorded not_run and the call goes on to its rollback file and its RAISE (CUT, not judged)
+    return f"""  IF NOT cut AND clock_timestamp() - now() > interval '{CUT_AFTER_S} seconds' THEN   /*CUT:check*/
+    cut := true;
+    PERFORM pg_temp.rec('cut', jsonb_build_object('before', '{mid}', 'elapsed_ms', round(extract(epoch FROM clock_timestamp() - now()) * 1000)::int));
+  END IF;
+  IF cut THEN
+    PERFORM pg_temp.rec('mutant:{mid}', jsonb_build_object('not_run', true, 'want', '{WANT[mid]}'));
+  ELSE
+{blk}  END IF;
 """
 
 
@@ -642,6 +655,12 @@ REFUSE_HOSTED = ("  IF EXISTS (SELECT 1 FROM auth.users u WHERE md5(u.id::text) 
                  "    RAISE EXCEPTION 'harness-w-cap refuses to run: the hosted test database (its marker is present); this stage is for the dry-run database only';\n"
                  "  END IF;\n")
 HOSTED_BODY_MAX = 200000   # characters: the largest fixture body any hosted-bound stage may write
+# The bound of every part on the server, whatever the transport does: SET LOCAL transaction_timeout ends the call (its one
+# transaction, FATAL 25P04, everything rolled back) CALL_BOUND_S after it is set; and before each mutant the part checks
+# the time since the call began and, past CUT_AFTER_S, runs no further mutant but still ends in its RAISE, with the ms
+# recorded so far and a 'cut' record (reported CUT, not judged).
+CALL_BOUND_S, CUT_AFTER_S = 30, 22
+BOUND_LINE = f"SET LOCAL transaction_timeout = '{CALL_BOUND_S}s';\n"
 
 
 WAL_START = """DO $wal0_4263w$
@@ -666,7 +685,7 @@ END $wal1_4263w$;
 """
 
 
-def head(name, what, nas_only=False, wal=False):
+def head(name, what, nas_only=False, wal=False, bound=False):
     marker = (REFUSE_HOSTED + f"""  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE {NAS_MARKER}) THEN
     RAISE EXCEPTION 'harness-w-cap refuses to run: DRY-RUN DATABASE ONLY (dry-run database marker absent)';
   END IF;
@@ -695,7 +714,7 @@ BEGIN
 $guard4263w$;
 SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '240s';
-{STATE_CHECK}{HELPERS_T}{WAL_START if wal else ''}DO $t0_4263w$ BEGIN PERFORM pg_temp.rec('t_fixture_start', to_jsonb(clock_timestamp())); END $t0_4263w$;
+{BOUND_LINE if bound else ''}{STATE_CHECK}{HELPERS_T}{WAL_START if wal else ''}DO $t0_4263w$ BEGIN PERFORM pg_temp.rec('t_fixture_start', to_jsonb(clock_timestamp())); END $t0_4263w$;
 {FIXTURES_SQL}DO $t1_4263w$ BEGIN PERFORM pg_temp.rec('t_fixture_end', to_jsonb(clock_timestamp())); END $t1_4263w$;
 """
 
@@ -745,7 +764,7 @@ BEGIN
 END $rb{tag}$;
 """
 def CONTROLS_BLOCK(tag, names, muts, under, timed=False):
-    t_decl = ' t_m timestamptz;' if timed else ''
+    t_decl = ' t_m timestamptz; cut boolean := false;' if timed else ''
     return f"""DO $cb{tag}$
 DECLARE res text; base jsonb := '{{}}'; o jsonb; applied boolean;{t_decl}
 BEGIN
@@ -853,10 +872,11 @@ H_CONTROLS = (head('harness-w-controls.sql', 'controls call: apply and post-chec
 # The estimate of a part's dry-run time: PART_OVERHEAD_MS (fixtures, apply, rollback, the negative control under every
 # control) plus, per mutant, the ms of its cost class. The classes come from the per-mutant 'ms' the parts record,
 # measured on the dry-run database (the slower of the plain and the other-users'-rows run, rounded up to its class).
-# PROVISIONAL until the parts' per-mutant ms are measured: every mutant is class M, from the unsplit stage's average on
-# the dry-run database (mutants 20,857 ms over 31 entries, about 670 ms each).
+# Measured 2026-12-02 (parts at 4c149e6f7, plain and with other users' rows): X20 528-539 ms (S); every other mutant
+# 646-891 ms (M); the negative control 0 ms (its proof fails before any control runs). PART_OVERHEAD_MS: wall time of the
+# call less the sum of its mutants' ms, at most about 1,500 ms (part 1: 7.4 s wall, mutants 5.9 s).
 PART_BUDGET_MS = 10000
-COST_CLASS_MS = {'S': 500, 'M': 800, 'L': 1200}
+COST_CLASS_MS = {'S': 600, 'M': 900, 'L': 1200}
 PART_OVERHEAD_MS = 1500
 MUTANT_COST = {
     'W1_list_read_log_insert_dropped': 'M', 'W2_get_read_log_insert_dropped': 'M', 'W3_list_too_large_limit_900000': 'M',
@@ -867,7 +887,7 @@ MUTANT_COST = {
     'X14_squeeze_before_strip': 'M', 'X15_threshold_15': 'M', 'X16_threshold_17': 'M', 'X17_wide_spaces_not_in_H': 'M',
     'X18_cr_in_H': 'M', 'X19_subject_squeezed': 'M', 'X21_joiners_removed_unconditionally': 'M', 'X22_flag_always_true': 'M',
     'X23_cut_at_source_constant': 'M', 'X24_no_unjoin': 'M', 'X25_unjoin_single_joiner_only': 'M', 'X26_flag_kept_on_list': 'M',
-    'X27_list_v_2': 'M', 'X08_helper_granted_to_public': 'M', 'X20_reader_security_invoker': 'M',
+    'X27_list_v_2': 'M', 'X08_helper_granted_to_public': 'M', 'X20_reader_security_invoker': 'S',
 }
 MUTANT_PARTS = [
     ['W1_list_read_log_insert_dropped', 'W2_get_read_log_insert_dropped', 'W3_list_too_large_limit_900000',
@@ -928,7 +948,7 @@ PART_OF = {m: PART_MODES[i] for i, part in enumerate(MUTANT_PARTS) for m in part
 H_PARTS = {}
 for _i, (_pn, _part) in enumerate(zip(PART_NAMES, MUTANT_PARTS), 1):
     _muts = [MUT_BY_ID[m] for m in _part] + [MUT_BY_ID[NEG[0]]]
-    H_PARTS[_pn] = (head(_pn, f'mutants call, part {_i} of {len(MUTANT_PARTS)}: apply, {len(_part)} mutants and the negative control, each proven installed, every control under each, the catalogue fingerprint compared after each; the rollback file.', wal=True)
+    H_PARTS[_pn] = (head(_pn, f'mutants call, part {_i} of {len(MUTANT_PARTS)}: apply, {len(_part)} mutants and the negative control, each proven installed, every control under each, the catalogue fingerprint compared after each; the rollback file. Bound: transaction_timeout {CALL_BOUND_S}s; no mutant starts after {CUT_AFTER_S} s.', wal=True, bound=True)
                     + MODE(f'mutants-{_i}') + LIB['controls'] + FP140 + APPLY_STEP
                     + CONTROLS_BLOCK('applied', [], _muts, CONTROLS, timed=True)
                     + ROLLBACK_STEP('1') + STATE_REC('rolled_back') + WAL_END + RESULT('W4263_RESULT'))
@@ -936,12 +956,53 @@ H_CAP = (head('harness-w-cap.sql', 'cap call, DRY-RUN DATABASE ONLY: 101 email b
          + MODE('cap') + LIB['controls'] + LIB['cap'] + FP140 + APPLY_STEP
          + CONTROLS_BLOCK('applied', ['c18_list_time_at_cap'], CAPMUTS, ['c18_list_time_at_cap'])
          + ROLLBACK_STEP('1') + STATE_REC('rolled_back') + RESULT('W4263_RESULT'))
+# The bound alone, before a part is sent: the test database guard (read only), the bound, a sleep longer than the bound,
+# then a RAISE that the bound must prevent. It writes no row and creates nothing.
+PROBE_NAME, PROBE_SLEEP_S = 'harness-w-bound-probe.sql', 40
+_g0 = H_FIXTURES.index('DO $guard4263w$')
+GUARD_BLOCK = H_FIXTURES[_g0:H_FIXTURES.index('$guard4263w$;\n', _g0) + len('$guard4263w$;\n')]
+H_PROBE = f"""-- {PROBE_NAME} (generated by {REL}/gen.py; do not hand-edit)
+-- TEST DATABASE ONLY. This file ends in a rollback and must never be run on production.
+-- BACKLOG-4263 W: the bound of each mutants part, alone. ONE call: the guard (reads only), then
+-- SET LOCAL transaction_timeout = '{CALL_BOUND_S}s' (the line each part carries), then a sleep of {PROBE_SLEEP_S} s. Expected: the
+-- server ends the call after {CALL_BOUND_S} s with FATAL 25P04 (terminating connection due to transaction timeout); the
+-- final RAISE W4263_BOUND_NOT_HIT is never reached. It writes no row, creates nothing and locks nothing.
+-- Read with: gen.py report <out> bound-probe
+{GUARD_BLOCK}{BOUND_LINE}DO $probe4263w$
+BEGIN
+  PERFORM pg_sleep({PROBE_SLEEP_S});
+  RAISE EXCEPTION 'W4263_BOUND_NOT_HIT %', jsonb_build_object('slept_s', {PROBE_SLEEP_S}, 'bound_s', {CALL_BOUND_S});
+END $probe4263w$;
+"""
+assert PROBE_SLEEP_S > CALL_BOUND_S and CUT_AFTER_S < CALL_BOUND_S
 HARNESSES = {'harness-w-fixtures.sql': H_FIXTURES, 'harness-w-structure.sql': H_STRUCTURE, 'harness-w-controls.sql': H_CONTROLS,
-             **H_PARTS, 'harness-w-cap.sql': H_CAP}
-HOSTED = ['harness-w-fixtures.sql', 'harness-w-structure.sql', 'harness-w-controls.sql'] + PART_NAMES
+             **H_PARTS, PROBE_NAME: H_PROBE, 'harness-w-cap.sql': H_CAP}
+HOSTED = ['harness-w-fixtures.sql', 'harness-w-structure.sql', 'harness-w-controls.sql'] + PART_NAMES + [PROBE_NAME]
 NAS_ONLY = ['harness-w-cap.sql']
 assert sorted(HOSTED + NAS_ONLY) == sorted(HARNESSES)
 assert max(len(b) for b in BD.values() if b) <= HOSTED_BODY_MAX
+
+
+_TOK = r"'(?:[^']|'')*'|chr\(\d+\)|repeat\((?:'(?:[^']|'')*'|chr\(\d+\)),\s*\d+\)"
+LIT_CHAIN = re.compile(r'\(\s*(?:' + _TOK + r')(?:\s*\|\|\s*(?:' + _TOK + r'))*\s*\)')
+_TOK_RE = re.compile(r"('(?:[^']|'')*')|(chr\(\d+\))|repeat\(('(?:[^']|'')*'|chr\(\d+\)),\s*(\d+)\)")
+
+
+def literal_lengths(t):
+    """the character length of every parenthesised chain of quoted strings, chr(n) and repeat(<one of those>, n) joined
+    by || (the expressions lit() writes for fixture bodies)"""
+    def one(x):
+        return 1 if x.startswith('chr(') else len(x[1:-1].replace("''", "'"))
+    out = []
+    for m in LIT_CHAIN.finditer(t):
+        n = 0
+        for q, c, r, k in _TOK_RE.findall(m.group(0)):
+            n += one(q) if q else (1 if c else one(r) * int(k))
+        out.append(n)
+    return out
+
+
+assert max(literal_lengths(H_STRUCTURE)) == max(len(b) for b in BD.values() if b)
 
 
 def stage_problems(h):
@@ -960,15 +1021,26 @@ def stage_problems(h):
         big = [int(x) for x in re.findall(r'repeat\((?:[^()]|\([^()]*\))*?,\s*(\d+)\)', t) if int(x) > HOSTED_BODY_MAX]
         if big:
             p.append(f'{n}: a repeat() of {max(big)} characters (limit {HOSTED_BODY_MAX})')
+        # the length of every literal body: each parenthesised || chain of the shapes lit() writes, evaluated
+        long_ = max(literal_lengths(t), default=0)
+        if long_ > HOSTED_BODY_MAX:
+            p.append(f'{n}: a literal of {long_} characters (limit {HOSTED_BODY_MAX})')
     for n, part in zip(PART_NAMES, MUTANT_PARTS):
         t = h.get(n, '')
-        got = re.findall(r"PERFORM pg_temp\.rec\('mutant:(\w+)'", t)
+        got = re.findall(r"PERFORM pg_temp\.rec\('mutant:(\w+)', o \|\| ", t)
         if got.count(NEG[0]) != 1:
             p.append(f'{n}: the negative control {NEG[0]} is not in this part exactly once ({got.count(NEG[0])})')
         if sorted(x for x in got if x != NEG[0]) != sorted(part):
             p.append(f'{n}: its mutants differ from the partition: {sorted(set(got) ^ set(part + [NEG[0]]))}')
         if t.count(WAL_START) != 1 or t.count(WAL_END) != 1:
             p.append(f'{n}: does not record its WAL bytes once')
+        if t.count(BOUND_LINE) != 1 or not (0 < t.find(BOUND_LINE) < t.find('DO $state4263w$')):
+            p.append(f'{n}: the call bound ({BOUND_LINE.strip()}) is not set once, before the state check')
+        if t.count('/*CUT:check*/') != len(part) + 1 or t.count(f"interval '{CUT_AFTER_S} seconds'") != len(part) + 1:
+            p.append(f'{n}: not every mutant is preceded by the {CUT_AFTER_S} s cut check')
+    if h.get(PROBE_NAME, '').count(BOUND_LINE) != 1 or f'pg_sleep({PROBE_SLEEP_S})' not in h.get(PROBE_NAME, '') \
+            or re.search(r'(?i)\b(INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|GRANT|REVOKE)\b', h.get(PROBE_NAME, '').split(BOUND_LINE)[-1]):
+        p.append(f'{PROBE_NAME}: not the guard, the bound and a sleep longer than the bound, writing nothing')
     for n in NAS_ONLY:
         t = h[n]
         if t.count(REFUSE_HOSTED) != 1 or t.count(NAS_MARKER) != 1 or GUARD_B in t:
@@ -1037,7 +1109,7 @@ FIXTURE_EXPECT = {'messages': len(FX), 'stored_as_given': sorted(EXP), 'null_bod
 EXPECT_MUTANTS = {'structure': [m[0] for m in STRUCTURE_MUTS], 'cap': [m[0] for m in CAPMUTS], 'controls': [],
                   **{pm: part + [NEG[0]] for pm, part in zip(PART_MODES, MUTANT_PARTS)}}
 EXPECT_CONTROLS = {'structure': ['c04_texts_unchanged'], 'controls': CONTROLS, 'cap': ['c18_list_time_at_cap'], **{pm: [] for pm in PART_MODES}}
-MODES = ['fixtures', 'structure', 'controls'] + PART_MODES + ['cap']
+MODES = ['fixtures', 'structure', 'controls'] + PART_MODES + ['cap', 'bound-probe']
 SPLIT_MSG = (f'NOT OK: the mutants stage is split into {len(PART_MODES)} calls: report each with mode '
              f'{PART_MODES[0]} ... {PART_MODES[-1]}, then all of them together with `gen.py verdict <out>...`')
 
@@ -1048,6 +1120,18 @@ def report(raw, mode):
         return [SPLIT_MSG], False
     if mode not in MODES:
         return [f'NOT OK: unknown mode {mode!r} (one of {", ".join(MODES)})'], False
+    if mode == 'bound-probe':
+        if 'kt-sql: HTTP 200' in raw:
+            return ['NOT OK: HTTP 200: the call COMMITTED, an incident'], False
+        if 'W4263_BOUND_NOT_HIT' in raw:
+            return ['NOT OK: the sleep ended and the final RAISE was reached: the bound did not end the call'], False
+        if '25P04' in raw and 'transaction timeout' in raw:
+            return [f'the server ended the call with 25P04 (transaction timeout) before the {PROBE_SLEEP_S} s sleep ended',
+                    'W4263_BOUND_OK'], True
+        return ['NOT OK: neither 25P04 (transaction timeout) nor the final RAISE in the output'], False
+    if mode in PART_MODES and '25P04' in raw and 'transaction timeout' in raw:
+        return [f'CUT {mode}: the server ended the call at its {CALL_BOUND_S} s bound (25P04); everything rolled back; '
+                'no result, not judged; do not re-send (a finer split is a new commit)', 'NOT OK'], False
     if mode == 'fixtures':
         prob, res = transport(raw, 'W4263_FIXTURES')
         if prob:
@@ -1085,11 +1169,19 @@ def report(raw, mode):
         o = res.get('mutant:' + mid)
         if WANT[mid] == 'not_applied':
             n_neg += 1
+            if isinstance(o, dict) and o.get('not_run') is True:
+                bad += 1
+                out.append(f'NOT_RUN {mid} (the part was cut before it)')
+                continue
             good = isinstance(o, dict) and o.get('applied') is False and o.get('error') == NOT_APPLIED_ERROR
             bad += not good
             out.append(f"{'NEG_OK' if good else 'NEG_FAILED'} {mid}")
             continue
         n_mut += 1
+        if isinstance(o, dict) and o.get('not_run') is True:
+            bad += 1
+            out.append(f'NOT_RUN {mid} (the part was cut before it)')
+            continue
         if not isinstance(o, dict) or o.get('applied') is not True or 'error' in o:
             tag = 'NOT_APPLIED' if not isinstance(o, dict) or o.get('applied') is not True else 'CRASH'
         else:
@@ -1133,6 +1225,10 @@ def report(raw, mode):
     elif mode == 'controls':
         out.append('LIMIT: c18 (list time at the upload cap) is not in this stage; it runs on the dry-run database only (harness-w-cap.sql)')
     elif mode in PART_MODES:
+        if res.get('cut') is not None:
+            bad += 1
+            out.append(f"CUT {mode}: no mutant started after {CUT_AFTER_S} s ({json.dumps(res.get('cut'))}); the ms above were "
+                       'recorded; not judged; do not re-send (a finer split is a new commit)')
         est = part_estimate_ms(MUTANT_PARTS[PART_MODES.index(mode)])
         out.append(f"report only: WAL bytes {res.get('wal_bytes')}; estimated dry-run ms {est} (budget {PART_BUDGET_MS})")
     out.append(f'controls={len(EXPECT_CONTROLS[mode])} mutant_entries={n_mut + n_neg} (real={n_mut} + negative={n_neg}) problems={bad}')
@@ -1161,6 +1257,7 @@ def verdict(raws):
         lines, ok = report(got[0], mode)
         bad += not ok
         caught += [l.split()[1] for l in lines if l.startswith('CAUGHT ')]
+        out += [f'{mode}: {l}' for l in lines if l.startswith('CUT ')]
         neg += sum(1 for l in lines if l.startswith('NEG_OK '))
         out.append(f'{mode}: {lines[-1]}')
     for m in REAL_MUTANTS:
@@ -1219,6 +1316,19 @@ def report_selftest(green_ok=False):
     cases.append(('mutants: the unsplit mode is refused', 'mutants', env('W4263_RESULT', good(px2)), False))
     other = next(pm for pm in PART_MODES if pm != px2)
     cases.append((f'{other}: the output of {px2} given', other, env('W4263_RESULT', good(px2)), False))
+    later = EXPECT_MUTANTS[px2][EXPECT_MUTANTS[px2].index('X02_texts_squeezed_too'):]
+    m = good(px2); m['cut'] = {'before': 'X02_texts_squeezed_too', 'elapsed_ms': 22100}
+    for mid in later:
+        m['mutant:' + mid] = {'not_run': True, 'want': WANT[mid]}
+    cases.append((f'{px2}: cut before X02 (the rest not run)', px2, env('W4263_RESULT', m), False))
+    m = good(px2); m['cut'] = {'before': NEG[0], 'elapsed_ms': 22100}; m['mutant:' + NEG[0]] = {'not_run': True, 'want': 'not_applied'}
+    cases.append((f'{px2}: cut before the negative control only', px2, env('W4263_RESULT', m), False))
+    t_out = json.dumps({'message': 'nas-sql: transport failure (exit 2): FATAL:  25P04: terminating connection due to transaction timeout'}) + '\nkt-sql: HTTP 599\n'
+    cases.append((f'{px2}: ended by the server bound', px2, t_out, False))
+    cases.append(('bound-probe: ended by the bound', 'bound-probe', t_out, True))
+    cases.append(('bound-probe: the final RAISE reached', 'bound-probe', env('W4263_BOUND_NOT_HIT', {'slept_s': 40}), False))
+    cases.append(('bound-probe: HTTP 200', 'bound-probe', t_out.replace('HTTP 599', 'HTTP 200'), False))
+    cases.append(('bound-probe: some other failure', 'bound-probe', json.dumps({'message': 'transport failure'}) + '\nkt-sql: HTTP 599\n', False))
     c = good('controls'); c['controls_applied']['c11_read_log'] = 'FAIL: x'
     cases.append(('controls: a control fails', 'controls', env('W4263_RESULT', c), False))
     c = good('controls'); c['second_send']['sqlstate'] = 'P0001'
@@ -1252,7 +1362,9 @@ def report_selftest(green_ok=False):
               (f'{PART_MODES[-1]} missing', allp[:-1], False), (f'{PART_MODES[0]} missing', allp[1:], False),
               (f'{PART_MODES[0]} given twice, {PART_MODES[-1]} missing', [allp[0]] + allp[:-1], False),
               (f'a mutant not caught in {px2}', missed, green_ok), ('no output', [], False),
-              ('a structure output added', allp + [env('W4263_RESULT', good('structure'))], False)]
+              ('a structure output added', allp + [env('W4263_RESULT', good('structure'))], False),
+              (f'{px2} cut', [env('W4263_RESULT', {**good(pm), 'cut': {'before': NEG[0], 'elapsed_ms': 22100}}) if pm == px2 else r for pm, r in zip(PART_MODES, allp)], False),
+              (f'{px2} ended by the server bound', [t_out if pm == px2 else r for pm, r in zip(PART_MODES, allp)], False)]
     for name, raws, want in vcases:
         _l, got = verdict(raws)
         ok = got == want
@@ -1318,6 +1430,16 @@ def selftest(green_ok=False):
             (f'{PART_NAMES[0]}: a mutant of another part added', PART_NAMES[0], mut_block(*MUT_BY_ID[NEG[0]], CONTROLS, timed=True),
              mut_block(*MUT_BY_ID[MUTANT_PARTS[-1][0]], CONTROLS, timed=True) + mut_block(*MUT_BY_ID[NEG[0]], CONTROLS, timed=True)),
             (f'{PART_NAMES[-1]}: its WAL record removed', PART_NAMES[-1], WAL_END, ''),
+            *[(f'{pn}: a body of two 120,000-character repeats', pn, "repeat('a', 59990)", "repeat('a', 120000) || repeat('b', 120000)") for pn in PART_NAMES],
+            ('harness-w-structure.sql: a body of two 120,000-character repeats', 'harness-w-structure.sql', "repeat('a', 59990)", "repeat('a', 120000) || repeat('b', 120000)"),
+            *[(f'{pn}: the call bound removed', pn, BOUND_LINE, '') for pn in PART_NAMES],
+            (f'{PART_NAMES[0]}: the call bound set after the state check', PART_NAMES[0], BOUND_LINE + 'DO $state4263w$', 'DO $state4263w$'),
+            *[(f'{pn}: the cut check before one mutant removed', pn, "  IF NOT cut AND clock_timestamp() - now() > interval '22 seconds' THEN   /*CUT:check*/\n",
+               "  IF false THEN\n") for pn in PART_NAMES],
+            (f'{PROBE_NAME}: the bound removed', PROBE_NAME, BOUND_LINE, ''),
+            (f'{PROBE_NAME}: a sleep shorter than the bound', PROBE_NAME, f'pg_sleep({PROBE_SLEEP_S})', 'pg_sleep(5)'),
+            (f'{PROBE_NAME}: a write added', PROBE_NAME, 'DO $probe4263w$', 'CREATE TEMP TABLE x (a int);\nDO $probe4263w$'),
+            (f'{PROBE_NAME}: the test database guard removed', PROBE_NAME, GUARD_B, 'true'),
             ('fixtures stage: the test database guard removed', 'harness-w-fixtures.sql', GUARD_B, 'true')]:
         h = dict(HARNESSES)
         if h[f].count(o_) < 1:
@@ -1359,9 +1481,9 @@ if __name__ == '__main__':
     if a[:1] == ['check']:
         _cs = _ilu.spec_from_file_location('call_shape4263', os.path.join(HERE, '..', 'backlog-4263-sync2-t', 'call_shape.py'))
         call_shape = _ilu.module_from_spec(_cs); _cs.loader.exec_module(call_shape)
-        _classes = {'harness-w-fixtures.sql': 'rolled_back', 'harness-w-structure.sql': 'rolled_back', 'harness-w-controls.sql': 'rolled_back', 'harness-w-mutants-1.sql': 'rolled_back', 'harness-w-mutants-2.sql': 'rolled_back', 'harness-w-mutants-3.sql': 'rolled_back', 'harness-w-mutants-4.sql': 'rolled_back', 'harness-w-cap.sql': 'rolled_back', 'apply-20261123180000.sql': 'commits', 'rollback-20261123180000.sql': 'commits', 'dryrun-foreign-rows.sql': 'fragment'}
+        _classes = {'harness-w-fixtures.sql': 'rolled_back', 'harness-w-structure.sql': 'rolled_back', 'harness-w-controls.sql': 'rolled_back', 'harness-w-mutants-1.sql': 'rolled_back', 'harness-w-mutants-2.sql': 'rolled_back', 'harness-w-mutants-3.sql': 'rolled_back', 'harness-w-mutants-4.sql': 'rolled_back', 'harness-w-bound-probe.sql': 'rolled_back', 'harness-w-cap.sql': 'rolled_back', 'apply-20261123180000.sql': 'commits', 'rollback-20261123180000.sql': 'commits', 'dryrun-foreign-rows.sql': 'fragment'}
         assert _classes == CALL_CLASSES, 'the classes written in check differ from CALL_CLASSES'
-        if not call_shape.gen_check(HERE, {'harness-w-fixtures.sql': 'rolled_back', 'harness-w-structure.sql': 'rolled_back', 'harness-w-controls.sql': 'rolled_back', 'harness-w-mutants-1.sql': 'rolled_back', 'harness-w-mutants-2.sql': 'rolled_back', 'harness-w-mutants-3.sql': 'rolled_back', 'harness-w-mutants-4.sql': 'rolled_back', 'harness-w-cap.sql': 'rolled_back', 'apply-20261123180000.sql': 'commits', 'rollback-20261123180000.sql': 'commits', 'dryrun-foreign-rows.sql': 'fragment'}):
+        if not call_shape.gen_check(HERE, {'harness-w-fixtures.sql': 'rolled_back', 'harness-w-structure.sql': 'rolled_back', 'harness-w-controls.sql': 'rolled_back', 'harness-w-mutants-1.sql': 'rolled_back', 'harness-w-mutants-2.sql': 'rolled_back', 'harness-w-mutants-3.sql': 'rolled_back', 'harness-w-mutants-4.sql': 'rolled_back', 'harness-w-bound-probe.sql': 'rolled_back', 'harness-w-cap.sql': 'rolled_back', 'apply-20261123180000.sql': 'commits', 'rollback-20261123180000.sql': 'commits', 'dryrun-foreign-rows.sql': 'fragment'}):
             sys.exit(1)
         print('\n'.join(SHOW))
         bad = [k for k, v in OUTS.items() if not os.path.exists(os.path.join(REPO, k)) or open(os.path.join(REPO, k), encoding='utf-8').read() != v]
