@@ -1,0 +1,873 @@
+#!/usr/bin/env python3
+"""Shared stage machinery for the step-1 message harnesses (backlog-4271-m1, backlog-4271-m2, ...): one module, so the
+folders cannot drift. A folder's gen.py keeps its model.py (planned ids, stages, locks, declarations), its unit bodies
+and its texts, and builds a Kit:
+
+    kit = stagekit.Kit(here=HERE, rel=REL, version=VERSION, label='harness-m1', tag='4271m1', result_marker='M4271_RESULT',
+                       file_prefix='harness-m1-', model=M, unit_body=..., what={...}, readme_parts={...})
+
+The Kit writes every stage file (guard, bounds, cut checks, units, rollback part, final RAISE), checks them
+(stage_problems, partition_problems), writes the README and catalog-facts, reads call outputs (report, verdict), and
+runs the folder's selftest (selftest). Import it by file location (python3 -I does not put a script's folder on
+sys.path), as other folders import ../backlog-4263-sync2-t/call_shape.py.
+
+  python3 stagekit.py selftest                       the kit's own selftest on a small built-in model
+  python3 stagekit.py selftest --control-green-ok    its control: must exit 1
+"""
+import hashlib
+import importlib.util as _ilu
+import json
+import os
+import re
+
+KIT_HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def load(name, path):
+    spec = _ilu.spec_from_file_location(name, path)
+    mod = _ilu.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+call_shape = load('call_shape_stagekit', os.path.join(KIT_HERE, '..', 'backlog-4263-sync2-t', 'call_shape.py'))
+md5 = lambda s: hashlib.md5(s.encode('utf-8')).hexdigest()
+
+# ------------------------------------------------------------------------------------------------ the rules (one place)
+HOSTED_MD5 = '53a385187695375e2e8695625a20a77a'   # the hosted test database's marker row (as backlog-4263-sync2-t)
+GUARD_B = f"md5(u.id::text) = '{HOSTED_MD5}'"
+NAS_MARKER = "md5(u.id::text) = 'bbde4ef0aae0710f8ce0c22454224882'"   # the dry-run database's marker row
+CALL_LIMIT_S = 30        # a call ends itself within this, whatever the transport does
+GUARD_BOUND_S = 3        # statement_timeout for the guard
+STAGE_BOUND_S = 25       # statement_timeout for the stage statement (57014, an ordinary error, if it runs past it)
+CUT_AFTER_S = 22         # no unit starts once the call has run this long; the rest are recorded not_run
+STAGE_BUDGET_MS = 15000  # the most a stage may be estimated to take on the dry-run database
+HOSTED_BODY_MAX = 200000  # characters: the largest literal a hosted-bound stage may carry
+COST_MS = {'S': 300, 'M': 800, 'L': 2000}   # UNMEASURED per-unit estimates until the dry-run database records 'ms'
+OVERHEAD_MS, APPLY_MS, RACE_HOLD_MS = 1500, 5000, 3000   # UNMEASURED: guard + fixtures + rollback part; in-call apply; hold
+SESSION_ENDING = re.compile(r'(?i)\b(transaction_timeout|idle_in_transaction_session_timeout|idle_session_timeout|pg_terminate_backend)\b')
+TRAPS_CANCEL = re.compile(r"(?i)\bWHEN\s+(?:query_canceled|SQLSTATE\s+'57014')")
+TRIGGER_DDL = re.compile(r'(?i)\b(?:DROP\s+TRIGGER|DISABLE\s+TRIGGER)\b')
+assert CUT_AFTER_S < STAGE_BOUND_S and GUARD_BOUND_S + STAGE_BOUND_S <= CALL_LIMIT_S
+
+CLASS_TEXT = {
+    '1': 'class 1 (reads only)',
+    '2': 'class 2 (rolled back; proven on the dry-run database first; row locks only)',
+    '3': 'class 3 (before-note and the coordinator\'s answer first)',
+    'DRY-RUN ONLY': 'DRY-RUN DATABASE ONLY (its guard refuses the hosted test database)',
+}
+
+
+def is_race(stage):
+    return stage.startswith('races-')
+
+
+def is_mutants(stage):
+    return stage.startswith('mutants-')
+
+
+def bound_values(t):
+    """[(statement start, statement_timeout in force, in seconds, or None)] for every top-level statement of t that is
+    not a SET of statement_timeout or lock_timeout (call_shape's split skips comments, literals and dollar bodies)"""
+    out, cur = [], None
+    for st in call_shape.statements(t):
+        m = re.match(r"(?is)^SET\s+LOCAL\s+statement_timeout\s*=\s*'(\d+)s'$", st.strip())
+        if m:
+            cur = int(m.group(1))
+            continue
+        if re.match(r"(?is)^SET\s+LOCAL\s+lock_timeout\s*=\s*'\d+s'$", st.strip()):
+            continue
+        out.append((st[:40], cur))
+    return out
+
+
+def literal_lengths(t):
+    """the length of every single-quoted literal of t, with -- and /* */ comments skipped (an apostrophe in a comment
+    does not open a literal). Dollar-quoted bodies are scanned as code, so a literal inside a DO block is measured."""
+    out, i, n = [], 0, len(t)
+    while i < n:
+        if t.startswith('--', i):
+            j = t.find('\n', i)
+            i = n if j < 0 else j
+        elif t.startswith('/*', i):
+            j = t.find('*/', i + 2)
+            i = n if j < 0 else j + 2
+        elif t[i] == "'":
+            j, k = i + 1, 0
+            while j < n:
+                if t[j] == "'":
+                    if t[j + 1:j + 2] == "'":
+                        j, k = j + 2, k + 1
+                        continue
+                    break
+                j, k = j + 1, k + 1
+            out.append(k)
+            i = j + 1
+        else:
+            i += 1
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ transport readers
+def stmt_timeout(raw):
+    """'ok' when raw is one 'kt-sql: HTTP 400' answer whose message is ERROR 57014 canceling statement due to statement
+    timeout (envelope as recorded in ../backlog-4244/results-2026-11-14.txt:7427); else what was found"""
+    lines = raw.replace('\r\n', '\n').split('\n')
+    http = [l.strip() for l in lines if l.startswith('kt-sql: HTTP')]
+    if http != ['kt-sql: HTTP 400']:
+        return f'HTTP lines {http or "none"}'
+    try:
+        msg = json.loads('\n'.join(l for l in lines if not l.startswith('kt-sql: ')).strip())['message']
+    except (ValueError, KeyError, TypeError):
+        return 'no JSON error envelope'
+    return 'ok' if re.match(r'^(?:Failed to run sql query: )?ERROR:  57014: canceling statement due to statement timeout', msg) else 'other'
+
+
+def transport(raw, marker):
+    """(problem or None, result object): exactly one 'kt-sql: HTTP 400' line; the message is
+    'ERROR:  P0001: <marker> {...}' with the JSON closing right before CONTEXT"""
+    lines = raw.replace('\r\n', '\n').split('\n')
+    http = [l.strip() for l in lines if l.startswith('kt-sql: HTTP')]
+    if http != ['kt-sql: HTTP 400']:
+        note = ' (HTTP 200: the call COMMITTED, an incident: stop)' if 'kt-sql: HTTP 200' in http else ''
+        return f'transport: expected exactly one "kt-sql: HTTP 400" line, got {http or "none"}{note}', None
+    try:
+        msg = json.loads('\n'.join(l for l in lines if not l.startswith('kt-sql: ')).strip())['message']
+    except (ValueError, KeyError, TypeError):
+        return 'transport: no JSON error envelope', None
+    m = re.match(r'^(?:Failed to run sql query: )?ERROR:  ([0-9A-Z]{5}): ', msg)
+    if not m:
+        return 'transport: the message does not start with an ERROR and its SQLSTATE', None
+    if m.group(1) != 'P0001':
+        return f'transport: SQLSTATE {m.group(1)} (only P0001, the stage RAISE, is a result)', None
+    rest = msg[m.end():]
+    if not rest.startswith(marker + ' '):
+        return 'transport: the message is not ' + marker + ': ' + rest[:160].replace('\n', ' '), None
+    try:
+        res, end = json.JSONDecoder().raw_decode(rest[len(marker) + 1:])
+    except ValueError as e:
+        return f'transport: {marker} is not complete JSON ({e})', None
+    if not rest[len(marker) + 1 + end:].startswith('\nCONTEXT:'):
+        return 'transport: the JSON does not close right before CONTEXT', None
+    return None, res
+
+
+# ------------------------------------------------------------------------------------------------ the kit
+class Kit:
+    def __init__(self, here, rel, version, label, tag, result_marker, file_prefix, model, unit_body, what, readme_parts):
+        self.here, self.rel, self.version, self.label, self.tag = here, rel, version, label, tag
+        self.result_marker, self.file_prefix, self.M, self.unit_body = result_marker, file_prefix, model, unit_body
+        self.what, self.readme_parts = what, readme_parts
+        self.STAGES = list(model.STAGES)
+        assert set(model.STAGE_UNITS) == set(self.STAGES) | {'static'}, sorted(set(model.STAGE_UNITS) ^ (set(self.STAGES) | {'static'}))
+        self.REFUSE_HOSTED = ("  IF EXISTS (SELECT 1 FROM auth.users u WHERE md5(u.id::text) = ('53a38518' || '7695375e2e8695625a20a77a')) THEN   /*REFUSE:hosted*/\n"
+                              f"    RAISE EXCEPTION '{label} refuses to run: the hosted test database (its marker is present); this stage is for the dry-run database only';\n"
+                              "  END IF;\n")
+        self.GUARD_DO, self.STAGE_DO = f'DO $guard{tag}$', f'DO $stage{tag}$'
+        self.HARNESSES = self.build()
+        self.MODE_OF = {f: m for s in self.STAGES for f, m in self.files_of(s).items()}
+        self.STAGE_OF_MODE = {m: s for s in self.STAGES for m in self.files_of(s).values()}
+        self.MODES = list(self.STAGE_OF_MODE)
+        self.CALL_CLASSES = {f: 'rolled_back' for f in self.HARNESSES if '/' not in f}
+
+    # ---------------------------------------------------------------------------------------- stage data
+    def files_of(self, stage):
+        """{relative file: mode} of one stage"""
+        if is_race(stage):
+            return {f'races/{stage}-a.sql': f'{stage}-a', f'races/{stage}-b.sql': f'{stage}-b'}
+        return {f'{self.file_prefix}{stage}.sql': stage}
+
+    def units_of(self, stage, stage_units=None):
+        su = self.M.STAGE_UNITS if stage_units is None else stage_units
+        return list(su[stage]) + ([self.M.NEG] if is_mutants(stage) else [])
+
+    def flags(self, uid):
+        return self.M.PLANNED[uid][3] if uid in self.M.PLANNED else ()
+
+    def estimate_ms(self, stage, stage_units=None):
+        su = self.M.STAGE_UNITS if stage_units is None else stage_units
+        est = OVERHEAD_MS + sum(COST_MS[self.M.PLANNED[u][2]] for u in su[stage] if u in self.M.PLANNED)
+        if is_mutants(stage):
+            est += COST_MS['S']   # the negative control
+        if 'apply' in self.M.STAGE_LOCKS[stage] or any('in_call_apply' in self.flags(u) for u in su[stage]):
+            est += APPLY_MS
+        if is_race(stage):
+            est += RACE_HOLD_MS
+        return est
+
+    def stage_class(self, stage, stage_units=None):
+        """the class of the stage's call on the hosted test database (coordinator ruling D)"""
+        su = self.M.STAGE_UNITS if stage_units is None else stage_units
+        if stage in self.M.DRY_RUN_ONLY_BY_RULING or any('drops_trigger' in self.flags(u) for u in su[stage]):
+            return 'DRY-RUN ONLY'
+        if is_race(stage):
+            return '3'   # two-session race
+        if 'apply' in self.M.STAGE_LOCKS[stage] or any('in_call_apply' in self.flags(u) for u in su[stage]):
+            return '3'   # an in-call rollback/apply holds table locks to the final RAISE
+        if self.M.STAGE_LOCKS[stage] == ['reads']:
+            return '1'
+        return '2'
+
+    # ---------------------------------------------------------------------------------------- the stage text
+    def guard(self, dry_run_only):
+        lb = self.label
+        marker = (self.REFUSE_HOSTED + f"""  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE {NAS_MARKER}) THEN
+    RAISE EXCEPTION '{lb} refuses to run: DRY-RUN DATABASE ONLY (dry-run database marker absent)';
+  END IF;
+""") if dry_run_only else f"""  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE {GUARD_B}) THEN
+    RAISE EXCEPTION '{lb} refuses to run: TEST DATABASE ONLY (test database marker absent)';
+  END IF;
+"""
+        return f"""DO $guard{self.tag}$
+DECLARE n bigint := 0;
+BEGIN
+  IF pg_catalog.to_regclass('public.pm_backlog_items') IS NOT NULL THEN
+    EXECUTE 'SELECT count(*) FROM public.pm_backlog_items' INTO n;
+  END IF;
+  IF n > 100 OR coalesce((SELECT s.n_live_tup FROM pg_catalog.pg_stat_user_tables s WHERE s.relid = pg_catalog.to_regclass('public.pm_backlog_items')), 0) > 100 THEN
+    RAISE EXCEPTION '{lb} refuses to run: TEST DATABASE ONLY (production tracker rows present)';
+  END IF;
+{marker}END
+$guard{self.tag}$;
+"""
+
+    @staticmethod
+    def cut_check(label):
+        return f"""  IF NOT cut AND clock_timestamp() - now() > interval '{CUT_AFTER_S} seconds' THEN   /*CUT:check*/
+    cut := true;
+    r := r || jsonb_build_object('cut', jsonb_build_object('before', '{label}', 'elapsed_ms', round(extract(epoch FROM clock_timestamp() - now()) * 1000)::int));
+  END IF;
+"""
+
+    def unit(self, uid, marker='UNIT'):
+        """one unit of work: the cut check, then (unless cut) the unit in its own subtransaction, undone; its record
+        carries res and ms. QUERY_CANCELED (57014) is not caught by WHEN OTHERS: the statement bound ends the call."""
+        return f"""  -- {uid}
+{self.cut_check(uid)}  IF cut THEN
+    r := r || jsonb_build_object('unit:{uid}', jsonb_build_object('not_run', true));
+  ELSE
+    t_u := clock_timestamp();
+    res := NULL;
+    BEGIN   /*{marker}:{uid}*/
+{self.unit_body}      RAISE EXCEPTION 'undo-unit';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
+    END;
+    r := r || jsonb_build_object('unit:{uid}', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int));
+  END IF;
+"""
+
+    def header(self, name, stage, mode, cls, est, what):
+        locks = '; '.join(self.M.LOCKS[k] for k in self.M.STAGE_LOCKS[stage])
+        return f"""-- {name} (generated by {self.rel}/gen.py; do not hand-edit)
+-- TEST DATABASE ONLY. This file ends in a rollback and must never be run on production.
+-- {self.readme_parts['header_id']} ({self.version}), stage {stage}, call {mode}: {what}
+-- SCAFFOLD: each unit below is a placeholder until this stage is built; its report reads NOT OK until then.
+-- Hosted test database: {CLASS_TEXT[cls]}.
+-- Estimated dry-run time {est} ms (budget {STAGE_BUDGET_MS} ms; UNMEASURED).
+-- Bounds (error-level only): statement_timeout {GUARD_BOUND_S}s for the guard and {STAGE_BOUND_S}s for the stage statement
+-- (a statement past it is cancelled with 57014: the call rolls back and that error is the answer); no unit starts after
+-- {CUT_AFTER_S} s of the call; the rollback part and the final RAISE run after a cut. lock_timeout 3s.
+-- Locks until the call ends: {locks}.
+-- ONE call that ends in RAISE {self.result_marker}, so nothing persists. Read with: gen.py report <out> {mode}
+"""
+
+    def stage_text(self, stage, name, mode, units, dry_run_only, cls, est, what, hold=False):
+        body = ''.join(self.unit(u, 'HOLD' if hold else 'UNIT') for u in units)
+        return (self.header(name, stage, mode, cls, est, what)
+                + "SET LOCAL lock_timeout = '3s';\n"
+                + f"SET LOCAL statement_timeout = '{GUARD_BOUND_S}s';\n"
+                + self.guard(dry_run_only)
+                + f"SET LOCAL statement_timeout = '{STAGE_BOUND_S}s';\n"
+                + f"""DO $stage{self.tag}$
+DECLARE
+  r jsonb := jsonb_build_object('mode', '{mode}', 'scaffold', true);
+  res text;
+  cut boolean := false;
+  t_u timestamptz;
+BEGIN
+  r := r || jsonb_build_object('t_start', clock_timestamp(),
+    'ledger_m1', (SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version = '{self.version}'));
+{body}  -- the rollback part: runs after the units whether or not the call was cut   /*ROLLBACK:part*/
+  r := r || jsonb_build_object('rollback_part', 'PLACEHOLDER');
+  r := r || jsonb_build_object('t_end', clock_timestamp());
+  RAISE EXCEPTION '{self.result_marker} %', r;
+END $stage{self.tag}$;
+""")
+
+    def build(self, stage_units=None):
+        """{relative file: text} for every stage file"""
+        out = {}
+        for stage in self.STAGES:
+            cls, est = self.stage_class(stage, stage_units), self.estimate_ms(stage, stage_units)
+            dro = cls == 'DRY-RUN ONLY'
+            units = self.units_of(stage, stage_units)
+            if is_race(stage):
+                (fa, ma), (fb, mb) = self.files_of(stage).items()
+                out[fa] = self.stage_text(stage, os.path.basename(fa), ma, [f'{stage}-hold'], dro, cls, est, self.what['races-a'], hold=True)
+                out[fb] = self.stage_text(stage, os.path.basename(fb), mb, units, dro, cls, est, self.what['races-b'])
+            else:
+                (f, mode), = self.files_of(stage).items()
+                what = self.what.get(stage, f'mutants call: {len(units) - 1} mutants and the negative control {self.M.NEG}, each proven installed, every control of the stage under each.')
+                out[f] = self.stage_text(stage, os.path.basename(f), mode, units, dro, cls, est, what)
+        return out
+
+    # ---------------------------------------------------------------------------------------- the checks
+    def stage_problems(self, h, stage_units=None):
+        """the stage rules on {relative file: text}"""
+        p = []
+        GD, SD, RM = self.GUARD_DO, self.STAGE_DO, self.result_marker
+        for f, t in sorted(h.items()):
+            mode = self.MODE_OF.get(f)
+            if mode is None:
+                p.append(f'{f}: not a stage file of this folder')
+                continue
+            stage = self.STAGE_OF_MODE[mode]
+            dro = self.stage_class(stage, stage_units) == 'DRY-RUN ONLY'
+            if not t.startswith(f'-- {os.path.basename(f)} ') or [c for c in t if ord(c) > 126 or (ord(c) < 32 and c != '\n')]:
+                p.append(f'{f}: header, or a character outside printable ASCII')
+            p += [f'{f}: call shape: {x}' for x in call_shape.rolled_back(t)]
+            bv = bound_values(t)
+            if not bv or not bv[0][0].startswith(GD) or t.count(GD) != 1:
+                p.append(f'{f}: the guard is not the first statement, exactly once')
+            if dro:
+                if t.count(self.REFUSE_HOSTED) != 1 or t.count('/*REFUSE:hosted*/') != 1 or t.count(NAS_MARKER) != 1 or HOSTED_MD5 in t:
+                    p.append(f'{f}: DRY-RUN ONLY stage without the dry-run-only guard (refuse the hosted marker, require the dry-run marker)')
+            else:
+                if t.count(HOSTED_MD5) != 1 or t.count(GUARD_B) != 1 or 'REFUSE:hosted' in t or NAS_MARKER in t:
+                    p.append(f'{f}: hosted-bound stage without exactly one test database marker (one occurrence, so a dry-run substitution is one)')
+            if SESSION_ENDING.search(t):
+                p.append(f'{f}: a session-ending limit ({SESSION_ENDING.search(t).group(1)}): bounds are error-level only')
+            if TRAPS_CANCEL.search(t):
+                p.append(f'{f}: a handler that catches 57014 (the statement bound must end the call)')
+            if [s for s, v in bv if v is None]:
+                p.append(f'{f}: a statement runs without a statement_timeout: {[s for s, v in bv if v is None][0]!r}')
+            worst = sum(v or 0 for _s, v in bv)
+            if worst > CALL_LIMIT_S:
+                p.append(f'{f}: worst case {worst} s over the call limit {CALL_LIMIT_S} s')
+            lt = t.find("SET LOCAL lock_timeout = '3s';\n")
+            if lt < 0 or lt > t.find(GD):
+                p.append(f'{f}: lock_timeout 3s is not set before the guard')
+            work = [(s, v) for s, v in bv if not s.startswith(GD)]
+            if len(work) != 1 or not work[0][0].startswith(SD) or work[0][1] != STAGE_BOUND_S:
+                p.append(f'{f}: after the guard there must be exactly one statement, the stage block, under statement_timeout {STAGE_BOUND_S}s')
+            g = [v for s, v in bv if s.startswith(GD)]
+            if g and (g[0] or 99) > GUARD_BOUND_S:
+                p.append(f'{f}: the guard runs under a statement_timeout above {GUARD_BOUND_S}s')
+            n_units = len(re.findall(r'/\*(?:UNIT|HOLD):[\w-]+\*/', t))
+            cuts = [int(x) for x in re.findall(r"interval '(\d+) seconds' THEN   /\*CUT:check\*/", t)]
+            if t.count('/*CUT:check*/') != n_units or len(cuts) != n_units or not n_units:
+                p.append(f'{f}: not every unit is preceded by the cut check ({len(cuts)} checks, {n_units} units)')
+            stage_bound = work[0][1] if work and work[0][1] else 0
+            if [c for c in cuts if c != CUT_AFTER_S or c >= stage_bound]:
+                p.append(f'{f}: a cut threshold that is not {CUT_AFTER_S} s, below the stage bound ({stage_bound} s): {sorted(set(cuts))}')
+            rb, last_unit, res = t.find('/*ROLLBACK:part*/'), t.rfind('/*CUT:check*/'), t.find(f"RAISE EXCEPTION '{RM} %'")
+            if t.count('/*ROLLBACK:part*/') != 1 or not (last_unit < rb < res):
+                p.append(f'{f}: the rollback part is not once, after the last unit and before the final RAISE')
+            if t.count(f"RAISE EXCEPTION '{RM} %'") != 1:
+                p.append(f'{f}: not exactly one final RAISE {RM}')
+            if not dro:
+                if TRIGGER_DDL.search(t):
+                    p.append(f'{f}: a trigger dropped or disabled in a hosted-bound stage')
+                big = [int(x) for x in re.findall(r'repeat\((?:[^()]|\([^()]*\))*?,\s*(\d+)\)', t) if int(x) > HOSTED_BODY_MAX]
+                lit = max(literal_lengths(t), default=0)
+                if big or lit > HOSTED_BODY_MAX:
+                    p.append(f'{f}: a body above {HOSTED_BODY_MAX} characters in a hosted-bound stage')
+        return p
+
+    def text_units(self, h):
+        """{stage: [unit ids read out of the generated text]} (HOLD units of race session A are not planned ids)"""
+        out = {}
+        for f, t in h.items():
+            if f in self.MODE_OF:
+                out.setdefault(self.STAGE_OF_MODE[self.MODE_OF[f]], []).extend(re.findall(r'/\*UNIT:([\w-]+)\*/', t))
+        return out
+
+    def partition_problems(self, planned=None, stage_units=None, h=None):
+        """every planned id in exactly one stage (data), no stage naming anything else, every stage's text holding
+        exactly its units (plus the negative control in a mutants stage), and every estimate within the budget"""
+        planned = self.M.PLANNED if planned is None else planned
+        su = self.M.STAGE_UNITS if stage_units is None else stage_units
+        h = self.HARNESSES if h is None else h
+        p = []
+        seen = [u for s in su for u in su[s]]
+        for u in planned:
+            n = seen.count(u)
+            if n != 1:
+                p.append(f'partition: {u} is in {n} stages (want 1)')
+        for u in sorted(set(seen) - set(planned)):
+            p.append(f'partition: {u} is not a planned id')
+        for s in su:
+            for u in su[s]:
+                if u in planned and planned[u][0] == 'static' and s != 'static':
+                    p.append(f'partition: the static check {u} is in database stage {s}')
+                if u in planned and planned[u][0] != 'static' and s == 'static':
+                    p.append(f'partition: {u} is a database unit listed as static')
+                if u in planned and planned[u][0] == 'mutant' and not (is_mutants(s) or is_race(s)):
+                    p.append(f'partition: the mutant {u} is in {s}, not a mutants or races stage')
+        tu = self.text_units(h)
+        for s in self.STAGES:
+            want = sorted(self.units_of(s, su)) if s in su else []
+            got = sorted(tu.get(s, []))
+            if got != want:
+                p.append(f'partition: the text of {s} holds {sorted(set(got) ^ set(want))} differently from its stage list')
+            if s in su and self.estimate_ms(s, su) > STAGE_BUDGET_MS:
+                p.append(f'partition: {s} is estimated at {self.estimate_ms(s, su)} ms (budget {STAGE_BUDGET_MS} ms): split it')
+        return p
+
+    # ---------------------------------------------------------------------------------------- README and facts
+    def readme(self):
+        M, rp = self.M, self.readme_parts
+        rows = []
+        for s in self.STAGES:
+            cls = self.stage_class(s)
+            units = ', '.join(f'`{u}`' for u in self.units_of(s))
+            rows.append(f"| {s} | {', '.join(f'`{f}`' for f in self.files_of(s))} | {CLASS_TEXT[cls]} | {self.estimate_ms(s)} | "
+                        f"{'; '.join(M.LOCKS[k] for k in M.STAGE_LOCKS[s])} | {units} |")
+        static = ', '.join(f'`{u}`' for u in M.STAGE_UNITS['static'])
+        classes = '\n'.join(f'| `{f}` | rolled_back | one call; ends in its result RAISE, so nothing persists |' for f in sorted(self.CALL_CLASSES))
+        races = '\n'.join(f'| `{f}` | rolled_back | one call (one session of a race); ends in its result RAISE |' for f in sorted(self.HARNESSES) if '/' in f)
+        return f"""# {rp['title']}
+
+**SCAFFOLD.** Every stage file below has its real guard, its bounds, its cut checks, its rolled-back call shape and its
+final RAISE. Each unit of work is a placeholder (`lib/unit-placeholder.sql`) until its stage is built, and `gen.py
+report` reads every placeholder as `NOT OK`. {rp['not_yet']}
+
+**Generated by `gen.py`; do not hand-edit** this README, the stage files or `catalog-facts.json`. `model.py` (the
+planned ids and their stages) and `lib/` are its sources.
+
+- `python3 gen.py check`: fails when a generated file is stale, a stage rule is red, the partition is red, or the call
+  classes differ (through `../backlog-4263-sync2-t/call_shape.py`).
+- `python3 gen.py selftest`: mutates the generated texts and the stage data; each mutation must turn a check red; then
+  the reporter and the verdict on canned outputs. `python3 gen.py selftest --control-green-ok` must exit 1.
+- `python3 gen.py report <out> <mode>`: one call's output. The last line is `OK <mode> ...` (exit 0), `CUT <mode> ...`
+  (exit 2: the call stopped starting units at its {CUT_AFTER_S} s check, or was cancelled at its {STAGE_BOUND_S} s statement bound
+  with 57014; not judged; never re-sent: a finer split is a new commit) or `NOT OK <mode> ...` (exit 1).
+- `python3 gen.py verdict <out>...`: several outputs. Every stage of each family given (fixtures, structure,
+  controls, mutants, races) must be present exactly once; `OK verdict` only when every one reads OK; any CUT and no
+  NOT OK reads `CUT verdict`.
+
+## Rules every stage file follows (checked by `gen.py check`)
+
+1. `SET LOCAL lock_timeout = '3s'` and `SET LOCAL statement_timeout = '{GUARD_BOUND_S}s'`, then the guard as the first statement
+   that does anything. The guard reads only: it refuses when the production tracker has rows; a hosted-bound stage
+   requires the test database's marker row (one occurrence in the file, so a dry run substitutes it once); a DRY-RUN ONLY
+   stage refuses the hosted test database by its marker (written split, so no substitution reaches it) and requires the
+   dry-run database's marker.
+2. `SET LOCAL statement_timeout = '{STAGE_BOUND_S}s'`, then exactly one statement: the stage block. Bounds are error-level only: a
+   statement past its bound is cancelled with 57014, an ordinary error (the call rolls back and the error is the
+   answer). Worst case {GUARD_BOUND_S} s + {STAGE_BOUND_S} s, within {CALL_LIMIT_S} s. No file sets a session-ending limit
+   (`transaction_timeout`, `idle_in_transaction_session_timeout`, `idle_session_timeout`), and no handler catches 57014.
+3. Each unit is preceded by a check that starts no unit once the call has run {CUT_AFTER_S} s (the rest are recorded
+   `not_run` and the result carries `cut`); each unit runs in its own subtransaction and is undone; it records `res` and
+   `ms`.
+4. The rollback part runs after the units whether or not the call was cut; then the final `RAISE {self.result_marker}`, so
+   nothing persists.
+5. A hosted-bound stage drops or disables no trigger and carries no literal above {HOSTED_BODY_MAX} characters.
+6. Every planned id (`model.PLANNED`) is in exactly one stage (`model.STAGE_UNITS`), and each stage file holds exactly
+   its units; each stage is estimated at most {STAGE_BUDGET_MS} ms on the dry-run database.
+
+## Stages
+
+Class on the hosted test database (coordinator ruling D): **1** read-only; **2** rolled back, proven on the dry-run
+database first, row locks only; **3** needs a before-note and the coordinator's answer (two-session races; every stage
+with an in-call M1 rollback or apply, which holds table locks to its final RAISE); **DRY-RUN ONLY** (every mutants stage,
+controls-6, any stage that drops a trigger or carries a body above {HOSTED_BODY_MAX} characters). Estimates are in ms on the
+dry-run database and UNMEASURED.
+
+| Stage | Files | Class | Estimate (ms, budget {STAGE_BUDGET_MS}) | May lock until its RAISE | Units |
+|---|---|---|---|---|---|
+{chr(10).join(rows)}
+
+Static checks (no database; `gen.py check` and `{rp['jest']}`, once the
+migration is written): {static}.
+
+{rp['fixture_users']}
+
+## Call classes
+
+What each `.sql` file in this folder is when it is sent. `gen.py check` compares this table with its own list.
+
+| File | Class | Sent as |
+|---|---|---|
+{classes}
+
+Race sessions (`races/`, one call each; the two sessions of a race run at the same time):
+
+| File | Class | Sent as |
+|---|---|---|
+{races}
+"""
+
+    def facts(self):
+        M = self.M
+        f = {'version': self.version, 'scaffold': True,
+             'rules': {'call_limit_s': CALL_LIMIT_S, 'guard_bound_s': GUARD_BOUND_S, 'stage_bound_s': STAGE_BOUND_S,
+                       'cut_after_s': CUT_AFTER_S, 'stage_budget_ms': STAGE_BUDGET_MS, 'hosted_body_max': HOSTED_BODY_MAX},
+             'planned': {u: {'kind': v[0], 'plan': v[1], 'cost': v[2], 'flags': list(v[3])} for u, v in M.PLANNED.items()},
+             'stages': {s: {'class': self.stage_class(s), 'estimate_ms': self.estimate_ms(s), 'units': self.units_of(s), 'files': list(self.files_of(s))}
+                        for s in self.STAGES},
+             'static': M.STAGE_UNITS['static'],
+             'files': {f'{self.rel}/{k}': md5(v) for k, v in sorted(self.HARNESSES.items())}}
+        return json.dumps(f, indent=2) + '\n'
+
+    def outs(self):
+        o = {**{f'{self.rel}/{k}': v for k, v in self.HARNESSES.items()}, f'{self.rel}/README.md': self.readme()}
+        o[f'{self.rel}/catalog-facts.json'] = self.facts()
+        return o
+
+    # ---------------------------------------------------------------------------------------- reporter
+    def expected_units(self, mode):
+        stage = self.STAGE_OF_MODE[mode]
+        return [f'{stage}-hold'] if mode.endswith('-a') and is_race(stage) else self.units_of(stage)
+
+    def unit_good(self, uid, rec):
+        res = str(rec.get('res'))
+        if uid == self.M.NEG:
+            return res == 'NOT_APPLIED'
+        kind = self.M.PLANNED[uid][0] if uid in self.M.PLANNED else 'hold'
+        if kind == 'mutant':
+            return res == 'CAUGHT'
+        if kind == 'hold':
+            return res.startswith('HELD')
+        return res.startswith('PASS')
+
+    def report(self, raw, mode):
+        """(lines, verdict) for one call; verdict is 'OK', 'CUT' or 'NOT OK'"""
+        if mode not in self.MODES:
+            return [f'NOT OK {mode}: unknown mode (one of {", ".join(self.MODES)})'], 'NOT OK'
+        if 'kt-sql: HTTP 200' in raw:
+            return [f'NOT OK {mode}: HTTP 200: the call COMMITTED, an incident: stop'], 'NOT OK'
+        if stmt_timeout(raw) == 'ok':
+            return [f'CUT {mode}: cancelled at its {STAGE_BOUND_S} s statement bound (57014); everything rolled back; no result; '
+                    'not judged; do not re-send (a finer split is a new commit)'], 'CUT'
+        if '25P04' in raw or 'terminating connection' in raw:
+            return [f'NOT OK {mode}: ended by a session-ending limit, which these files do not set: stop and report'], 'NOT OK'
+        prob, res = transport(raw, self.result_marker)
+        if prob:
+            return [f'NOT OK {mode}: {prob}'], 'NOT OK'
+        if not isinstance(res, dict) or res.get('mode') != mode:
+            return [f'NOT OK {mode}: the result is from another call ({res.get("mode") if isinstance(res, dict) else None})'], 'NOT OK'
+        out, bad, not_run = [f'mode: {mode}'], 0, 0
+        if res.get('scaffold') is not False:
+            out.append('PLACEHOLDER the stage is a scaffold: its units are placeholders, so there is no result')
+            bad += 1
+        exp = self.expected_units(mode)
+        for uid in exp:
+            rec = res.get('unit:' + uid)
+            if not isinstance(rec, dict):
+                out.append(f'MISSING {uid}')
+                bad += 1
+            elif rec.get('not_run') is True:
+                out.append(f'NOT_RUN {uid} (after the cut)')
+                not_run += 1
+            elif str(rec.get('res')) == 'PLACEHOLDER':
+                out.append(f'PLACEHOLDER {uid}')
+                bad += 1
+            elif self.unit_good(uid, rec):
+                out.append(f"GOOD {uid} {str(rec.get('res'))[:120]} ms={rec.get('ms')}")
+            else:
+                out.append(f"BAD  {uid} {str(rec.get('res'))[:300]} ms={rec.get('ms')}")
+                bad += 1
+        extra = sorted(k for k in res if k.startswith('unit:') and k[5:] not in exp)
+        if extra:
+            out.append(f'BAD  units not of this call: {extra}')
+            bad += 1
+        if res.get('rollback_part') != 'ok':
+            out.append(f"BAD  rollback part {res.get('rollback_part')!r}")
+            bad += 1
+        if res.get('cut') is not None and not not_run:
+            out.append('BAD  a cut record but no unit recorded not_run')
+            bad += 1
+        if not_run and res.get('cut') is None:
+            out.append('BAD  units recorded not_run without a cut record')
+            bad += 1
+        n = len(exp)
+        if bad:
+            out.append(f'NOT OK {mode}: units={n} problems={bad} not_run={not_run}')
+            return out, 'NOT OK'
+        if res.get('cut') is not None:
+            out.append(f"CUT {mode}: no unit started after {CUT_AFTER_S} s ({json.dumps(res.get('cut'))}); units={n} not_run={not_run}; "
+                       'not judged; do not re-send (a finer split is a new commit)')
+            return out, 'CUT'
+        out.append(f'OK {mode}: units={n} problems=0')
+        return out, 'OK'
+
+    def family(self, mode):
+        s = self.STAGE_OF_MODE.get(mode, '')
+        return s.split('-')[0] if '-' in s else s
+
+    def verdict(self, raws):
+        """(lines, verdict) over several outputs: for each family given, every call of it present exactly once"""
+        out, by_mode, bad = [], {}, 0
+        for i, raw in enumerate(raws, 1):
+            mode = None
+            if stmt_timeout(raw) != 'ok':
+                _p, res = transport(raw, self.result_marker)
+                mode = res.get('mode') if isinstance(res, dict) else None
+            if mode not in self.MODES:
+                out.append(f'output {i}: no stage result to place (cancelled, refused or not a result): give it to `report` with its mode')
+                bad += 1
+                continue
+            by_mode.setdefault(mode, []).append(raw)
+        fams = sorted({self.family(m) for m in by_mode})
+        if not raws:
+            out.append('no output given')
+            bad += 1
+        cut = 0
+        for fam in fams:
+            for mode in [m for m in self.MODES if self.family(m) == fam]:
+                got = by_mode.get(mode, [])
+                if len(got) != 1:
+                    out.append(f'{mode}: {"MISSING" if not got else f"given {len(got)} times"}')
+                    bad += 1
+                    continue
+                lines, v = self.report(got[0], mode)
+                out.append(lines[-1])
+                bad += v == 'NOT OK'
+                cut += v == 'CUT'
+        if bad:
+            out.append(f'NOT OK verdict: families={",".join(fams) or "-"} problems={bad}')
+            return out, 'NOT OK'
+        if cut:
+            out.append(f'CUT verdict: families={",".join(fams)} cut={cut}; not judged')
+            return out, 'CUT'
+        out.append(f'OK verdict: families={",".join(fams)} calls={len(by_mode)}')
+        return out, 'OK'
+
+    # ---------------------------------------------------------------------------------------- selftest
+    def picks(self):
+        """the stages and units the selftest mutates, derived from the folder's own stages"""
+        hosted = [s for s in self.STAGES if not is_race(s) and self.stage_class(s) != 'DRY-RUN ONLY' and self.units_of(s)]
+        two = next(s for s in hosted if len(self.units_of(s)) >= 2)
+        other = next(s for s in hosted if s != two)
+        dro = [s for s in self.STAGES if not is_race(s) and self.stage_class(s) == 'DRY-RUN ONLY']
+        muts = [s for s in self.STAGES if is_mutants(s)]
+        mstage = next(s for s in muts if len([u for u in self.M.STAGE_UNITS[s] if self.M.PLANNED[u][0] == 'mutant']) >= 2)
+        race = next(s for s in self.STAGES if is_race(s) and self.M.STAGE_UNITS[s])
+        f1 = lambda s: next(iter(self.files_of(s)))
+        return {'two': two, 'other': other, 'f_two': f1(two), 'f_other': f1(other), 'f_first': f1(hosted[0]),
+                'dro': dro, 'f_dro': [f1(s) for s in dro], 'mstage': mstage, 'race': race,
+                'race_b': list(self.files_of(race))[1]}
+
+    def report_selftest(self, green_ok=False):
+        M, P = self.M, self.picks()
+        RM = self.result_marker
+        env = lambda obj, code='P0001', http='kt-sql: HTTP 400', marker=RM: (
+            json.dumps({'message': f'Failed to run sql query: ERROR:  {code}: {marker} ' + json.dumps(obj) + '\nCONTEXT:  x'}) + f'\n{http}\n')
+        # 57014 as the transport returns it (shape transcribed from ../backlog-4244/results-2026-11-14.txt:7427)
+        t57 = json.dumps({'message': 'Failed to run sql query: ERROR:  57014: canceling statement due to statement timeout\nCONTEXT:  PL/pgSQL function inline_code_block line 9 at PERFORM\n'}) + '\nkt-sql: HTTP 400\n'
+        t25 = json.dumps({'message': 'transport failure: FATAL:  25P04: terminating connection due to transaction timeout'}) + '\nkt-sql: HTTP 599\n'
+
+        def good(mode):
+            r = {'mode': mode, 'scaffold': False, 'rollback_part': 'ok', 't_start': 'x', 't_end': 'y'}
+            for uid in self.expected_units(mode):
+                kind = 'neg' if uid == M.NEG else (M.PLANNED[uid][0] if uid in M.PLANNED else 'hold')
+                r['unit:' + uid] = {'res': {'neg': 'NOT_APPLIED', 'mutant': 'CAUGHT', 'hold': 'HELD 3000 ms'}.get(kind, 'PASS'), 'ms': 5}
+            return r
+        two, other, ms = P['two'], P['other'], P['mstage']
+        u2, uo = self.units_of(two), self.units_of(other)
+        mut = next(u for u in M.STAGE_UNITS[ms] if M.PLANNED[u][0] == 'mutant')
+        cp = lambda d: json.loads(json.dumps(d))
+        cases = [(f'{m}: all good', m, env(good(m)), 'OK') for m in self.MODES]
+        m = good(ms); m['unit:' + mut]['res'] = 'MISSED'
+        cases.append((f'{ms}: a mutant not caught', ms, env(m), 'OK' if green_ok else 'NOT OK'))
+        m = good(ms); m['unit:' + M.NEG]['res'] = 'APPLIED'
+        cases.append((f'{ms}: the negative control applied', ms, env(m), 'NOT OK'))
+        c = good(two); c['unit:' + u2[0]]['res'] = 'FAIL: x'
+        cases.append((f'{two}: a control fails', two, env(c), 'NOT OK'))
+        c = good(two); c['unit:' + u2[0]]['res'] = 'PLACEHOLDER'
+        cases.append((f'{two}: a placeholder unit', two, env(c), 'NOT OK'))
+        c = good(two); c['scaffold'] = True
+        cases.append((f'{two}: the scaffold flag set', two, env(c), 'NOT OK'))
+        c = good(two); del c['unit:' + u2[1]]
+        cases.append((f'{two}: a unit missing', two, env(c), 'NOT OK'))
+        c = good(two); c['unit:' + uo[0]] = {'res': 'PASS'}
+        cases.append((f'{two}: a unit of another stage', two, env(c), 'NOT OK'))
+        c = good(two); c['rollback_part'] = 'ERROR 42501'
+        cases.append((f'{two}: the rollback part failed', two, env(c), 'NOT OK'))
+        c = good(two); c['cut'] = {'before': u2[1], 'elapsed_ms': 22050}
+        for uid in u2[1:]:
+            c['unit:' + uid] = {'not_run': True}
+        cases.append((f'{two}: cut before its second unit (the rest not run)', two, env(c), 'CUT'))
+        c2 = cp(c); c2['unit:' + uo[0]] = {'res': 'PASS'}
+        cases.append((f'{two}: cut, and a unit of another stage', two, env(c2), 'NOT OK'))
+        c3 = cp(c); del c3['cut']
+        cases.append((f'{two}: not_run without a cut record', two, env(c3), 'NOT OK'))
+        cases.append((f'{two}: cancelled at a statement bound (57014)', two, t57, 'CUT'))
+        cases.append((f'{two}: ended by a session-ending limit (25P04)', two, t25, 'NOT OK'))
+        cases.append((f'{two}: HTTP 200 (committed)', two, env(good(two), http='kt-sql: HTTP 200'), 'NOT OK'))
+        cases.append((f'{two}: another SQLSTATE', two, env(good(two), code='42501'), 'NOT OK'))
+        cases.append((f'{two}: the {other} output given', two, env(good(other)), 'NOT OK'))
+        cases.append(('fixtures: the guard refused', self.MODES[0], env({}, marker=f'{self.label} refuses to run: TEST DATABASE ONLY (test database marker absent)'), 'NOT OK'))
+        ra, rb = list(self.files_of(P['race']).values())
+        cases.append((f'{ra}: the session B output given', ra, env(good(rb)), 'NOT OK'))
+        cases.append(('an unknown mode', 'mutants', env(good(ms)), 'NOT OK'))
+        fails = 0
+        for name, mode, raw, want in cases:
+            _l, got = self.report(raw, mode)
+            fails += got != want
+            print(('ok   ' if got == want else 'FAIL ') + f'report {name}: {got}, expected {want}')
+        mmodes = [m for m in self.MODES if self.family(m) == 'mutants']
+        rmodes = [m for m in self.MODES if self.family(m) == 'races']
+        allm, allr = [env(good(m)) for m in mmodes], [env(good(m)) for m in rmodes]
+        m = good(ms); m['unit:' + mut]['res'] = 'MISSED'
+        missed = [env(m) if mm == ms else r for mm, r in zip(mmodes, allm)]
+        last = mmodes[-1]
+        cutm = good(last)
+        lu = self.units_of(self.STAGE_OF_MODE[last])
+        cutm['cut'] = {'before': lu[-1]}; cutm['unit:' + lu[-1]] = {'not_run': True}
+        vcases = [('mutants: all good', allm, 'OK'), ('mutants: all, reverse order', allm[::-1], 'OK'),
+                  ('races: all sessions good', allr, 'OK'),
+                  (f'mutants: {last} missing', allm[:-1], 'NOT OK'), (f'mutants: {mmodes[0]} given twice', allm + allm[:1], 'NOT OK'),
+                  (f'mutants: a mutant not caught in {ms}', missed, 'OK' if green_ok else 'NOT OK'),
+                  (f'races: session {rb} missing', [r for r, mm in zip(allr, rmodes) if mm != rb], 'NOT OK'),
+                  ('mutants: one cancelled at a statement bound (57014)', allm[:-1] + [t57], 'NOT OK'),
+                  ('mutants: one cut by its check', allm[:-1] + [env(cutm)], 'CUT'),
+                  ('no output', [], 'NOT OK')]
+        for name, raws, want in vcases:
+            _l, got = self.verdict(raws)
+            fails += got != want
+            print(('ok   ' if got == want else 'FAIL ') + f'verdict {name}: {got}, expected {want}')
+        return fails
+
+    def text_cases(self):
+        """[(name, file, old, new, the rule it must trip)] on the generated texts"""
+        P = self.P = self.picks()
+        ht, two, other = P['f_two'], P['two'], P['other']
+        u2 = self.M.STAGE_UNITS[two]
+        stage_line = f"SET LOCAL statement_timeout = '{STAGE_BOUND_S}s';\n"
+        one_cut = f"interval '{CUT_AFTER_S} seconds' THEN   /*CUT:check*/"
+        ph = "      res := 'PLACEHOLDER';\n"
+        lb = self.label
+        cases = [
+            ('the guard removed (hosted-bound stage)', ht, f"  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE {GUARD_B}) THEN\n    RAISE EXCEPTION '{lb} refuses to run: TEST DATABASE ONLY (test database marker absent)';\n  END IF;\n", '', 'test database marker'),
+            ('the guard block removed whole (race session)', P['race_b'], self.guard(False), '', 'the guard is not the first statement'),
+            ('the guard moved after the stage block', P['f_first'], self.guard(False), None, 'the guard is not the first statement'),
+            ('the statement-level bound removed', ht, stage_line, '', 'under statement_timeout'),
+            ('the stage bound raised to 29 s (worst case over 30 s)', ht, stage_line, "SET LOCAL statement_timeout = '29s';\n", 'worst case'),
+            ('the stage bound lowered below the cut threshold (20 s)', ht, stage_line, "SET LOCAL statement_timeout = '20s';\n", 'below the stage bound (20 s)'),
+            ('the guard bound removed', P['f_first'], f"SET LOCAL statement_timeout = '{GUARD_BOUND_S}s';\n", '', 'without a statement_timeout'),
+            ('lock_timeout removed', P['f_first'], "SET LOCAL lock_timeout = '3s';\n", '', 'lock_timeout 3s is not set'),
+            ('the cut threshold moved past the bound (26 s)', ht, one_cut, one_cut.replace(f"'{CUT_AFTER_S} seconds'", "'26 seconds'"), 'below the stage bound'),
+            ('the cut check before one unit removed', ht, f"  IF NOT cut AND clock_timestamp() - now() > {one_cut}\n", "  IF false THEN\n", 'preceded by the cut check'),
+            ('a session-ending limit added to a hosted-bound stage', ht, stage_line, stage_line + "SET LOCAL transaction_timeout = '30s';\n", 'session-ending limit (transaction_timeout)'),
+            ('an idle-session limit added to a hosted-bound stage', P['f_first'], stage_line, stage_line + "SET LOCAL idle_in_transaction_session_timeout = '30s';\n", 'session-ending limit (idle_in_transaction_session_timeout)'),
+            ('a handler that catches 57014 by name', ht, "    EXCEPTION WHEN OTHERS THEN\n", "    EXCEPTION WHEN query_canceled THEN res := 'x';\n    WHEN OTHERS THEN\n", 'catches 57014'),
+            *[(f'a DRY-RUN ONLY stage without the refusal ({f})', f, self.REFUSE_HOSTED, '', 'without the dry-run-only guard') for f in P['f_dro'][:2]],
+            ('a DRY-RUN ONLY stage given the hosted guard', P['f_dro'][-1], self.REFUSE_HOSTED, f"  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE {GUARD_B}) THEN RAISE EXCEPTION 'x'; END IF;\n", 'without the dry-run-only guard'),
+            ('two marker occurrences in a hosted-bound stage', P['f_first'], '-- ONE call that ends', f'-- marker {HOSTED_MD5}\n-- ONE call that ends', 'exactly one test database marker'),
+            ('a trigger dropped in a hosted-bound stage', ht, ph, "      DROP TRIGGER x ON public.cloud_messages;\n" + ph, 'trigger dropped or disabled'),
+            ('a body of 250,000 characters (repeat) in a hosted-bound stage', ht, ph, "      res := repeat('a', 250000);\n", 'a body above'),
+            (f'a plain 250,000-character literal in the second unit of {two}', ht, self.unit(u2[1]),
+             self.unit(u2[1]).replace(ph, "      res := '" + 'a' * 250000 + "';\n"), 'a body above'),
+            (f'a plain 250,000-character literal in the first unit of {other}', P['f_other'], self.unit(self.M.STAGE_UNITS[other][0]),
+             self.unit(self.M.STAGE_UNITS[other][0]).replace(ph, "      res := '" + 'a' * 250000 + "';\n"), 'a body above'),
+            ('a second statement after the stage block', ht, f'END $stage{self.tag}$;\n', f'END $stage{self.tag}$;\nSELECT 1;\n', 'is not the last statement'),
+            ('the final RAISE removed (the call would commit)', ht, f"  RAISE EXCEPTION '{self.result_marker} %', r;\n", '', '0 result blocks'),
+            ('the rollback part removed', ht, '   /*ROLLBACK:part*/', '', 'the rollback part is not once'),
+            ('a unit in two stages (text)', P['f_other'], '  -- the rollback part', self.unit(u2[0]) + '  -- the rollback part', f"{other} holds ['{u2[0]}']"),
+            ('a unit in no stage (text)', ht, self.unit(u2[1]), '', f"{two} holds ['{u2[1]}']"),
+        ]
+        return cases
+
+    def data_cases(self):
+        """[(name, stage_units, rebuild?, the rule it must trip)] on the stage data"""
+        P, M = self.picks(), self.M
+        two, other, ms = P['two'], P['other'], P['mstage']
+        victim = M.STAGE_UNITS[two][-1]
+        su = lambda **kw: {**M.STAGE_UNITS, **kw}
+        mut = next(u for u in M.STAGE_UNITS[ms] if M.PLANNED[u][0] == 'mutant')
+        st = M.STAGE_UNITS['static'][0]
+        merge = [s for s in self.STAGES if not is_race(s) and not is_mutants(s) and s != two]
+        cases = [
+            ('a unit in two stages (data)', su(**{other: M.STAGE_UNITS[other] + [victim]}), False, 'is in 2 stages'),
+            ('a unit in no stage (data)', su(**{two: [u for u in M.STAGE_UNITS[two] if u != victim]}), False, 'is in 0 stages'),
+            ('a unit in no stage (data and text)', su(**{two: [u for u in M.STAGE_UNITS[two] if u != victim]}), True, 'is in 0 stages'),
+            ('an id that is not planned', su(**{two: M.STAGE_UNITS[two] + ['ZZ_unplanned']}), False, 'is not a planned id'),
+            (f'a mutant in {two}', su(**{two: M.STAGE_UNITS[two] + [mut], ms: [u for u in M.STAGE_UNITS[ms] if u != mut]}), True, 'not a mutants or races stage'),
+            ('a static check in a database stage', su(**{two: M.STAGE_UNITS[two] + [st], 'static': [u for u in M.STAGE_UNITS['static'] if u != st]}), True, 'the static check'),
+            (f'every non-race, non-mutants stage merged into {two} (over the budget)',
+             su(**{two: M.STAGE_UNITS[two] + [u for s in merge for u in M.STAGE_UNITS[s]], **{s: [] for s in merge}}), True, f'{two} is estimated at'),
+        ]
+        trig = [u for u, v in M.PLANNED.items() if 'drops_trigger' in v[3]]
+        if trig:
+            src = next(s for s in self.STAGES if trig[0] in M.STAGE_UNITS[s])
+            cases.append((f'a trigger-dropping mutant in {two} with the hosted guard kept',
+                          su(**{two: M.STAGE_UNITS[two] + [trig[0]], src: [u for u in M.STAGE_UNITS[src] if u != trig[0]]}), False,
+                          f'{P["f_two"]}: DRY-RUN ONLY stage without the dry-run-only guard'))
+        return cases
+
+    def selftest(self, green_ok=False):
+        fails = 0
+        base = self.stage_problems(self.HARNESSES) + self.partition_problems()
+        print(('ok   ' if not base else 'FAIL ') + f'unmutated texts green ({len(base)} problems)')
+        fails += bool(base)
+
+        def verdict_line(name, pr, want):
+            hit = [x for x in pr if want in x]
+            print(('ok   red: ' if hit else 'FAIL not red by its rule: ') + name + (f' -> {hit[0]}' if hit else f' ({len(pr)} other problems)'))
+            return 0 if hit else 1
+        for name, f, o_, n_, want in self.text_cases():
+            h = dict(self.HARNESSES)
+            if h[f].count(o_) < 1:
+                print(f'FAIL MUTATION NOT APPLIED {name}')
+                fails += 1
+                continue
+            h[f] = h[f].replace(o_, '', 1) + o_ if n_ is None else h[f].replace(o_, n_, 1)
+            print(f'MUTATION APPLIED {name}')
+            fails += verdict_line(name, self.stage_problems(h) + self.partition_problems(h=h), want)
+        for name, sux, rebuild, want in self.data_cases():
+            h = self.build(sux) if rebuild else self.HARNESSES
+            print(f'MUTATION APPLIED {name}')
+            fails += verdict_line(name, self.partition_problems(stage_units=sux, h=h) + self.stage_problems(h, sux), want)
+        fails += self.report_selftest(green_ok)
+        print('selftest: OK' if fails == 0 else f'selftest: {fails} FAILED')
+        return 1 if fails else 0
+
+
+# ------------------------------------------------------------------------------------------------ the kit's own selftest
+def demo_model():
+    """a small built-in model with every kind of stage, for the kit's own selftest (no file is written)"""
+    import types
+    planned = {
+        'FX1_fixture': ('fixture', 'demo', 'M', ()),
+        'ST1_reads': ('control', 'demo', 'S', ()),
+        'C1_first': ('control', 'demo', 'M', ()),
+        'C2_second': ('control', 'demo', 'M', ()),
+        'C3_other': ('control', 'demo', 'L', ()),
+        'C5_big': ('control', 'demo', 'L', ()),
+        'C4_apply': ('control', 'demo', 'L', ('in_call_apply',)),
+        'M1_mutant': ('mutant', 'demo', 'M', ()),
+        'M2_mutant': ('mutant', 'demo', 'M', ()),
+        'M3_trigger': ('mutant', 'demo', 'M', ('drops_trigger',)),
+        'R1_race': ('race', 'demo', 'M', ()),
+        'S1_static': ('static', 'demo', 'S', ()),
+    }
+    stages = ['fixtures', 'structure', 'controls-1', 'controls-2', 'controls-3', 'mutants-1', 'mutants-2', 'races-1']
+    su = {'fixtures': ['FX1_fixture'], 'structure': ['ST1_reads'], 'controls-1': ['C1_first', 'C2_second'],
+          'controls-2': ['C3_other', 'C5_big'], 'controls-3': ['C4_apply'], 'mutants-1': ['M1_mutant', 'M2_mutant'],
+          'mutants-2': ['M3_trigger'], 'races-1': ['R1_race'], 'static': ['S1_static']}
+    locks = {'reads': 'reads', 'rows': 'fixture rows', 'apply': 'apply locks'}
+    stage_locks = {s: ['reads', 'rows'] for s in stages}
+    stage_locks['structure'] = ['reads']
+    stage_locks['controls-3'] = ['reads', 'rows', 'apply']
+    return types.SimpleNamespace(PLANNED=planned, NEG='N0_noop', STAGES=stages, STAGE_UNITS=su,
+                                 DRY_RUN_ONLY_BY_RULING={'mutants-1', 'mutants-2', 'controls-3'}, LOCKS=locks, STAGE_LOCKS=stage_locks)
+
+
+def demo_kit():
+    body = "      res := 'PLACEHOLDER';\n"
+    what = {'races-a': 'session A.', 'races-b': 'session B.'}
+    parts = {'title': 'demo', 'header_id': 'DEMO', 'not_yet': 'demo.', 'jest': 'demo.test.ts', 'fixture_users': 'demo.'}
+    return Kit(here=KIT_HERE, rel='supabase/tests/backlog-4271-common/demo', version='20000101000000', label='harness-demo',
+               tag='demo0', result_marker='DEMO_RESULT', file_prefix='harness-demo-', model=demo_model(),
+               unit_body=body, what=what, readme_parts=parts)
+
+
+if __name__ == '__main__':
+    import sys
+    a = sys.argv[1:]
+    if a[:1] == ['selftest']:
+        sys.exit(demo_kit().selftest(green_ok=a[1:2] == ['--control-green-ok']))
+    raise SystemExit('usage: stagekit.py selftest [--control-green-ok]')

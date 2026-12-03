@@ -97,6 +97,10 @@ PLANNED = {
 # The negative control the generator adds to every mutants stage (not a planned id): a no-op whose proof must read false.
 NEG = 'N0_noop'
 
+# The stage calls, in the order they are listed and generated.
+STAGES = ['fixtures', 'structure'] + [f'controls-{i}' for i in range(1, 7)] + [f'mutants-{i}' for i in range(1, 7)] \
+    + [f'races-{i}' for i in range(1, 6)]
+
 STAGE_UNITS = {
     'fixtures': ['FX1_new_writer_link_id_differs'],
     'structure': ['ST1_postcheck_passes', 'ST2_retired_tables_named_by_the_three_readers_only',
