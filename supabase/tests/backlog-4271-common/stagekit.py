@@ -260,7 +260,7 @@ def transport(raw, marker):
 # ------------------------------------------------------------------------------------------------ the kit
 class Kit:
     def __init__(self, here, rel, version, label, tag, result_marker, file_prefix, model, unit_body, what, readme_parts,
-                 static_checks=None, migration_exists=None, dbwide_bodies=None):
+                 static_checks=None, migration_exists=None, dbwide_bodies=None, extra_classes=None):
         self.here, self.rel, self.version, self.label, self.tag = here, rel, version, label, tag
         self.result_marker, self.file_prefix, self.M, self.unit_body = result_marker, file_prefix, model, unit_body
         self.what, self.readme_parts = what, readme_parts
@@ -275,7 +275,8 @@ class Kit:
         # C6: the static ids' implementing checks, and whether the migration file exists yet
         self._args = dict(here=here, rel=rel, version=version, label=label, tag=tag, result_marker=result_marker,
                           file_prefix=file_prefix, model=model, unit_body=unit_body, what=what, readme_parts=readme_parts,
-                          static_checks=static_checks, migration_exists=migration_exists, dbwide_bodies=dbwide_bodies)
+                          static_checks=static_checks, migration_exists=migration_exists, dbwide_bodies=dbwide_bodies,
+                          extra_classes=extra_classes)
         self.static_checks = dict(static_checks or {})
         self.migration_exists = migration_exists
         self.STAGES = list(model.STAGES)
@@ -288,7 +289,9 @@ class Kit:
         self.MODE_OF = {f: m for s in self.STAGES for f, m in self.files_of(s).items()}
         self.STAGE_OF_MODE = {m: s for s in self.STAGES for m in self.files_of(s).values()}
         self.MODES = list(self.STAGE_OF_MODE)
-        self.CALL_CLASSES = {f: 'rolled_back' for f in self.HARNESSES if '/' not in f}
+        # the folder's other .sql files (apply and rollback files commit by design)
+        self.extra_classes = dict(extra_classes or {})
+        self.CALL_CLASSES = {**{f: 'rolled_back' for f in self.HARNESSES if '/' not in f}, **self.extra_classes}
 
     # ---------------------------------------------------------------------------------------- stage data
     def files_of(self, stage):
@@ -651,7 +654,9 @@ END $stage{self.tag}$;
             rows.append(f"| {s} | {', '.join(f'`{f}`' for f in self.files_of(s))} | {CLASS_TEXT[cls]} | {self.estimate_ms(s)} | "
                         f"{'; '.join(M.LOCKS[k] for k in M.STAGE_LOCKS[s])} | {units} |")
         static = ', '.join(f'`{u}`' for u in M.STAGE_UNITS['static'])
-        classes = '\n'.join(f'| `{f}` | rolled_back | one call; ends in its result RAISE, so nothing persists |' for f in sorted(self.CALL_CLASSES))
+        sent = {'rolled_back': 'one call; ends in its result RAISE, so nothing persists',
+                'commits': 'one call that commits by design (the migration text and its ledger row, or the rollback)'}
+        classes = '\n'.join(f'| `{f}` | {c} | {sent[c]} |' for f, c in sorted(self.CALL_CLASSES.items()))
         races = '\n'.join(f'| `{f}` | rolled_back | one call (one session of a race); ends in its result RAISE |' for f in sorted(self.HARNESSES) if '/' in f)
         trapping = '\n'.join(f'   - `{n}` (last defined in {v}; ' + ('its own handler' if via is None else f'calls `{via}`') + ')'
                               for n, (v, via) in TRAPPING.items())

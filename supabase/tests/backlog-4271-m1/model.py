@@ -148,7 +148,7 @@ DRY_RUN_ONLY_BY_RULING = {'controls-5', 'controls-6', *[f'mutants-{i}' for i in 
 
 # Units that call the database-wide erase claim. Each first counts other owners' rows the claim could act on (a number
 # only) and does not call it unless the count is 0 (coordinator ruling on controls-3). The count mirrors the claim's
-# selection (20261123110000 claim, on M1's tables); it is re-derived from M1's claim body when that body is written.
+# selection of M1's own claim body (pinned below).
 DBWIDE_CALLS = {
     'R6_erase_claim_live': 'cloud_blob_erase_claim',
     'R6b_erase_blobs_fence_message_files': 'cloud_blob_erase_claim',
@@ -166,10 +166,10 @@ DBWIDE_COUNT_SQL = {
         " AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name))"),
 }
 
-# D3: the md5 of the claim body the count above was derived from. gen.py check fails when the claim body M1 will deploy
-# has another md5. Until M1's own claim body is written that body is the current one (20261123110000, by extraction);
-# when M1's claim body is written, this md5 and the count text change together.
-DBWIDE_SOURCE_MD5 = {'cloud_blob_erase_claim': '3eac70008dafbee6985acb8f5a9e9ba8'}
+# D3: the md5 of the claim body the count above was derived from: M1's own claim body (migration.py NEW_CLAIM: messages,
+# links and files removed more than 24 h ago; blobs no file row references, fenced or older than 24 h; objects with no
+# blob row). gen.py check fails when the claim body M1 deploys has another md5: the count and this pin change together.
+DBWIDE_SOURCE_MD5 = {'cloud_blob_erase_claim': 'af41b7ffeec93abaf065bfff26c6e916'}
 
 # Units that call a deployed function which catches 57014 (gen.py derives that list from the migrations): none in M1.
 CALLS_TRAPPING = {}

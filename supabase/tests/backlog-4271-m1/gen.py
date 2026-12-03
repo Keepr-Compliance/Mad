@@ -77,10 +77,11 @@ STATIC_CHECKS = {k: True for k in static_results()}
 MIGRATION_EXISTS = any(f.startswith(VERSION + '_') for f in os.listdir(os.path.join(REPO, 'supabase', 'migrations')))
 # D3: the body of each database-wide function that M1 will deploy. Today: its current last definition (M1's own claim
 # body does not exist yet); the build replaces this with the body M1 generates.
-DBWIDE_BODIES = {fn: K.last_bodies()[fn][1] for fn in M.DBWIDE_COUNT_SQL}
+DBWIDE_BODIES = {'cloud_blob_erase_claim': MG.CLAIM_BODY}
 KIT = K.Kit(here=HERE, rel=REL, version=VERSION, label='harness-m1', tag='4271m1', result_marker='M4271_RESULT',
             file_prefix='harness-m1-', model=M, unit_body=UNIT_BODY, what=WHAT, readme_parts=README_PARTS,
-            static_checks=STATIC_CHECKS, migration_exists=MIGRATION_EXISTS, dbwide_bodies=DBWIDE_BODIES)
+            static_checks=STATIC_CHECKS, migration_exists=MIGRATION_EXISTS, dbwide_bodies=DBWIDE_BODIES,
+            extra_classes={f'apply-{VERSION}.sql': 'commits', f'rollback-{VERSION}.sql': 'commits'})
 HARNESSES, OUTS = KIT.HARNESSES, KIT.outs()
 OUTS.update(MG.OUTS)
 
@@ -107,7 +108,12 @@ def static_selftest():
             fails += 1
             continue
         print(f'MUTATION APPLIED {name}')
-        got = static_results(MG.MIG.replace(o_, n_, 1), {**GRANTS, '_m4271_probe': ['authenticated']})[sid]
+        mut = n_(MG.MIG) if callable(n_) else MG.MIG.replace(o_, n_, 1)
+        if mut == MG.MIG:
+            print(f'FAIL MUTATION NOT APPLIED {name}: the text is unchanged')
+            fails += 1
+            continue
+        got = static_results(mut, {**GRANTS, '_m4271_probe': ['authenticated']})[sid]
         print(('ok   red: ' if got else 'FAIL stayed green: ') + f'{name} -> {got[0] if got else sid}')
         fails += not got
     return fails
@@ -116,9 +122,10 @@ if __name__ == '__main__':
     a = sys.argv[1:]
     if a[:1] == ['check']:
         bad = []
-        if not call_shape.gen_check(HERE, {'harness-m1-fixtures.sql': 'rolled_back', 'harness-m1-structure.sql': 'rolled_back', 'harness-m1-controls-1.sql': 'rolled_back', 'harness-m1-controls-2.sql': 'rolled_back', 'harness-m1-controls-3.sql': 'rolled_back', 'harness-m1-controls-4.sql': 'rolled_back', 'harness-m1-controls-5.sql': 'rolled_back', 'harness-m1-controls-6.sql': 'rolled_back', 'harness-m1-mutants-1.sql': 'rolled_back', 'harness-m1-mutants-2.sql': 'rolled_back', 'harness-m1-mutants-3.sql': 'rolled_back', 'harness-m1-mutants-4.sql': 'rolled_back', 'harness-m1-mutants-5.sql': 'rolled_back', 'harness-m1-mutants-6.sql': 'rolled_back'}):
+        if not call_shape.gen_check(HERE, {'harness-m1-fixtures.sql': 'rolled_back', 'harness-m1-structure.sql': 'rolled_back', 'harness-m1-controls-1.sql': 'rolled_back', 'harness-m1-controls-2.sql': 'rolled_back', 'harness-m1-controls-3.sql': 'rolled_back', 'harness-m1-controls-4.sql': 'rolled_back', 'harness-m1-controls-5.sql': 'rolled_back', 'harness-m1-controls-6.sql': 'rolled_back', 'harness-m1-mutants-1.sql': 'rolled_back', 'harness-m1-mutants-2.sql': 'rolled_back', 'harness-m1-mutants-3.sql': 'rolled_back', 'harness-m1-mutants-4.sql': 'rolled_back', 'harness-m1-mutants-5.sql': 'rolled_back', 'harness-m1-mutants-6.sql': 'rolled_back', 'apply-20261203100000.sql': 'commits', 'rollback-20261203100000.sql': 'commits'}):
             bad.append('call shape (folder)')
-        if KIT.CALL_CLASSES != {f'harness-m1-{s}.sql': 'rolled_back' for s in KIT.STAGES if not K.is_race(s)}:  # races/: own table
+        if KIT.CALL_CLASSES != {**{f'harness-m1-{s}.sql': 'rolled_back' for s in KIT.STAGES if not K.is_race(s)},
+                                f'apply-{VERSION}.sql': 'commits', f'rollback-{VERSION}.sql': 'commits'}:  # races/: own table
             bad.append('CALL_CLASSES differ from the classes written in check')
         disk = {k: open(os.path.join(REPO, k), encoding='utf-8').read() for k in OUTS if os.path.exists(os.path.join(REPO, k))}
         on_disk = {k[len(REL) + 1:]: v for k, v in disk.items() if k[len(REL) + 1:] in HARNESSES}

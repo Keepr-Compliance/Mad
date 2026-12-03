@@ -126,6 +126,7 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
 
 | File | Class | Sent as |
 |---|---|---|
+| `apply-20261203100000.sql` | commits | one call that commits by design (the migration text and its ledger row, or the rollback) |
 | `harness-m1-controls-1.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |
 | `harness-m1-controls-2.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |
 | `harness-m1-controls-3.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |
@@ -140,6 +141,7 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
 | `harness-m1-mutants-5.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |
 | `harness-m1-mutants-6.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |
 | `harness-m1-structure.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |
+| `rollback-20261203100000.sql` | commits | one call that commits by design (the migration text and its ledger row, or the rollback) |
 
 Race sessions (`races/`, one call each; the two sessions of a race run at the same time):
 
