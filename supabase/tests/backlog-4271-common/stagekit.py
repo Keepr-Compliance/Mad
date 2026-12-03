@@ -590,13 +590,14 @@ END $stage{self.tag}$;
                          f'{md5(bod[fn])}: re-derive the count and its pin together')
         return p
 
-    def static_problems(self, migration_exists=None):
+    def static_problems(self, migration_exists=None, checks=None):
         """C6: once the migration file exists, every static id must have an implementing check"""
         ex = self.migration_exists if migration_exists is None else migration_exists
+        checks = self.static_checks if checks is None else checks
         if not ex:
             return []
         return [f'static: {u} has no implementing check now that the migration exists' for u in self.M.STAGE_UNITS['static']
-                if u not in self.static_checks]
+                if u not in checks]
 
     def text_units(self, h):
         """{stage: [unit ids read out of the generated text]} (HOLD units of race session A are not planned ids)"""
@@ -1134,7 +1135,7 @@ Race sessions (`races/`, one call each; the two sessions of a race run at the sa
             fails += verdict_line(name, self.partition_problems(stage_units=sux, h=h) + self.stage_problems(h, sux), want)
         # C6: with the migration file present, every static id needs an implementing check
         print('MUTATION APPLIED the migration file exists and the static ids have no checks')
-        fails += verdict_line('the migration file exists and the static ids have no checks', self.static_problems(migration_exists=True),
+        fails += verdict_line('the migration file exists and the static ids have no checks', self.static_problems(migration_exists=True, checks={}),
                               'has no implementing check now that the migration exists')
         sp0 = self.static_problems(migration_exists=False)
         print(('ok   ' if not sp0 else 'FAIL ') + f'no migration file yet: static ids not required ({len(sp0)} problems)')

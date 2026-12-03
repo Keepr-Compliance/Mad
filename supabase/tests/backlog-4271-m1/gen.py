@@ -62,8 +62,18 @@ README_PARTS = {
     'jest': 'broker-portal/__tests__/migrations/message-layout-4271.test.ts',
     'fixture_users': 'Fixture users (invented, created and deleted inside each rolled-back call): `fx4271-owner`, `fx4271-foreign`, and in\ncontrols-2 `fx4271-deleted`.',
 }
-# C6: the static ids' implementing checks (none until the migration is written) and whether its file exists
-STATIC_CHECKS = {}
+MG = _load('migration4271m1', os.path.join(HERE, 'migration.py'))
+ST = _load('static4271m1', os.path.join(HERE, 'static.py'))
+# grantees of every function the migration creates (GR1); internal functions: none
+GRANTS = getattr(MG, 'GRANTS', {})
+
+
+def static_results(mig=None, grants=None):
+    return ST.run(call_shape, MG.MIG if mig is None else mig, GRANTS if grants is None else grants)
+
+
+# C6: the static ids' implementing checks and whether the migration file exists
+STATIC_CHECKS = {k: True for k in static_results()}
 MIGRATION_EXISTS = any(f.startswith(VERSION + '_') for f in os.listdir(os.path.join(REPO, 'supabase', 'migrations')))
 # D3: the body of each database-wide function that M1 will deploy. Today: its current last definition (M1's own claim
 # body does not exist yet); the build replaces this with the body M1 generates.
@@ -72,6 +82,35 @@ KIT = K.Kit(here=HERE, rel=REL, version=VERSION, label='harness-m1', tag='4271m1
             file_prefix='harness-m1-', model=M, unit_body=UNIT_BODY, what=WHAT, readme_parts=README_PARTS,
             static_checks=STATIC_CHECKS, migration_exists=MIGRATION_EXISTS, dbwide_bodies=DBWIDE_BODIES)
 HARNESSES, OUTS = KIT.HARNESSES, KIT.outs()
+OUTS.update(MG.OUTS)
+
+
+def static_selftest():
+    """each static check must go red on a mutated migration text (each mutation proven applied)"""
+    fails = 0
+    base = {k: v for k, v in static_results().items() if v}
+    print(('ok   ' if not base else 'FAIL ') + f'static checks green on the migration text ({sum(len(v) for v in base.values())} problems)')
+    fails += bool(base)
+    fn_text = ("CREATE OR REPLACE FUNCTION public._m4271_probe(p uuid)\nRETURNS void LANGUAGE sql AS $fn$ SELECT 1 $fn$;\n"
+               "GRANT EXECUTE ON FUNCTION public._m4271_probe(uuid) TO authenticated;\n")
+    cases = [
+        ('a cross-table key written inline in CREATE TABLE', '  owner_user_id          uuid NOT NULL,\n  source_install_id',
+         '  owner_user_id          uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,\n  source_install_id', 'FKL_cross_table_keys_last'),
+        ('a function created without its REVOKE', '-- ============================================================================ table privileges',
+         fn_text + '-- ============================================================================ table privileges', 'GR1_new_functions_revoked_then_granted'),
+        ('a scope_reason key read from the row', '-- ============================================================================ table privileges',
+         "SELECT '{}'::jsonb ->> 'scope_reason';\n-- ============================================================================ table privileges", 'CI1m_writer_copies_scope_reason_red'),
+    ] + list(getattr(MG, 'STATIC_MUTATIONS', []))
+    for name, o_, n_, sid in cases:
+        if MG.MIG.count(o_) != 1:
+            print(f'FAIL MUTATION NOT APPLIED {name}: matched {MG.MIG.count(o_)} times')
+            fails += 1
+            continue
+        print(f'MUTATION APPLIED {name}')
+        got = static_results(MG.MIG.replace(o_, n_, 1), {**GRANTS, '_m4271_probe': ['authenticated']})[sid]
+        print(('ok   red: ' if got else 'FAIL stayed green: ') + f'{name} -> {got[0] if got else sid}')
+        fails += not got
+    return fails
 
 if __name__ == '__main__':
     a = sys.argv[1:]
@@ -84,7 +123,8 @@ if __name__ == '__main__':
         disk = {k: open(os.path.join(REPO, k), encoding='utf-8').read() for k in OUTS if os.path.exists(os.path.join(REPO, k))}
         on_disk = {k[len(REL) + 1:]: v for k, v in disk.items() if k[len(REL) + 1:] in HARNESSES}
         sp = (KIT.stage_problems(on_disk) + KIT.stage_problems(HARNESSES) + KIT.partition_problems() + KIT.partition_problems(h=on_disk)
-              + KIT.static_problems() + KIT.dbwide_problems())
+              + KIT.static_problems() + KIT.dbwide_problems()
+              + [f'static {k}: {x}' for k, v in static_results().items() for x in v])
         for x in sp:
             print('STAGE ' + x)
         bad += ['stage rules'] if sp else []
@@ -105,7 +145,10 @@ if __name__ == '__main__':
             print('NOT OK: ' + '; '.join(bad))
         sys.exit(1 if stale or bad else 0)
     if a[:1] == ['selftest']:
-        sys.exit(KIT.selftest(green_ok=a[1:2] == ['--control-green-ok']))
+        rc = KIT.selftest(green_ok=a[1:2] == ['--control-green-ok'])
+        sf = static_selftest()
+        print('static selftest: OK' if not sf else f'static selftest: {sf} FAILED')
+        sys.exit(1 if rc or sf else 0)
     if a[:1] == ['report']:
         lines, v = KIT.report(open(a[1], encoding='utf-8').read(), a[2] if len(a) > 2 else '')
         print('\n'.join(lines))
