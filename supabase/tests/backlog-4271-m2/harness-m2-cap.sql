@@ -31,7 +31,7 @@ $guard4271m2$;
 SET LOCAL statement_timeout = '25s';
 DO $stage4271m2$
 DECLARE
-  r jsonb := jsonb_build_object('mode', 'cap', 'scaffold', true);
+  r jsonb := jsonb_build_object('mode', 'cap', 'scaffold', false);
   res text;
   cut boolean := false;
   t_u timestamptz;
@@ -125,6 +125,242 @@ BEGIN
   t_f := clock_timestamp();
   IF NOT na THEN
   BEGIN   /*FIXTURE:section*/
+    /*HELPERS:begin*/
+    EXECUTE $hk$-- BACKLOG-4263 sync 2.49, P9 (T-S) harness helpers. Loaded inside the one call (which ends in RAISE, so nothing persists).
+-- Every id is made at run time (gen_random_uuid); every name, address and secret is invented ('@example.test').
+CREATE TEMP TABLE t_out (k text PRIMARY KEY, v jsonb) ON COMMIT DROP;$hk$;
+    EXECUTE $hk$
+CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;$hk$;
+    EXECUTE $hk$
+CREATE TEMP TABLE t_txt (k text PRIMARY KEY, v text) ON COMMIT DROP;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.rec(k text, v jsonb) RETURNS void LANGUAGE sql AS $h$
+  INSERT INTO pg_temp.t_out VALUES (k, v) ON CONFLICT (k) DO UPDATE SET v = excluded.v
+$h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.f(k text) RETURNS uuid LANGUAGE sql STABLE AS $h$ SELECT v FROM pg_temp.t_fx WHERE t_fx.k = f.k $h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.s(k text) RETURNS text LANGUAGE sql STABLE AS $h$ SELECT v::text FROM pg_temp.t_fx WHERE t_fx.k = s.k $h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.put(k text, v uuid) RETURNS uuid LANGUAGE sql AS $h$
+  INSERT INTO pg_temp.t_fx VALUES (k, v) ON CONFLICT (k) DO UPDATE SET v = excluded.v RETURNING v
+$h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.tx(k text) RETURNS text LANGUAGE sql STABLE AS $h$ SELECT v FROM pg_temp.t_txt WHERE t_txt.k = tx.k $h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.h(t text) RETURNS text LANGUAGE sql IMMUTABLE AS $h$ SELECT encode(sha256(convert_to(t, 'UTF8')), 'hex') $h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.j(t text) RETURNS jsonb LANGUAGE plpgsql IMMUTABLE AS $h$
+BEGIN RETURN t::jsonb; EXCEPTION WHEN OTHERS THEN RETURN to_jsonb(t); END $h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.pass(c boolean, detail text) RETURNS text LANGUAGE sql IMMUTABLE AS $h$
+  SELECT CASE WHEN coalesce(c, false) THEN 'PASS' ELSE 'FAIL: ' || coalesce(left(detail, 900), '-') END
+$h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.clear_claims() RETURNS void LANGUAGE plpgsql AS $h$
+BEGIN
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  PERFORM set_config('request.jwt.claim.role', '', true);
+END $h$;$hk$;
+    EXECUTE $hk$
+-- One SELECT as an API role with the user's claims (own subtransaction). Returns its single value as text, or
+-- 'ERR <sqlstate> <message>'.
+CREATE FUNCTION pg_temp.call_as(u uuid, q text, r text) RETURNS text LANGUAGE plpgsql AS $h$
+DECLARE j jsonb;
+BEGIN
+  BEGIN
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', u, 'role', r)::text, true);
+    PERFORM set_config('request.jwt.claim.sub', coalesce(u::text, ''), true);
+    PERFORM set_config('request.jwt.claim.role', r, true);
+    EXECUTE format('SET LOCAL ROLE %I', r);
+    EXECUTE q INTO j;
+    EXECUTE 'RESET ROLE';
+    PERFORM pg_temp.clear_claims();
+    RETURN coalesce(j::text, 'null');
+  EXCEPTION WHEN OTHERS THEN
+    EXECUTE 'RESET ROLE';
+    PERFORM pg_temp.clear_claims();
+    RETURN 'ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200);
+  END;
+END $h$;$hk$;
+    EXECUTE $hk$
+-- public.<fn>(args) as fixture user k (authenticated); args is a format() list of %L placeholders.
+CREATE FUNCTION pg_temp.as_user(k text, fn text, args text, VARIADIC vals text[]) RETURNS jsonb LANGUAGE plpgsql AS $h$
+BEGIN
+  RETURN pg_temp.j(pg_temp.call_as(pg_temp.f(k), format('SELECT to_jsonb(public.' || quote_ident(fn) || '(' || args || '))', VARIADIC vals), 'authenticated'));
+END $h$;$hk$;
+    EXECUTE $hk$
+
+-- MCP fixtures: the portal secret sits in mcp_settings.portal_secret_prev_sha256 for this call only.
+CREATE FUNCTION pg_temp.secret() RETURNS text LANGUAGE sql STABLE AS $h$ SELECT 'p4263t-portal-secret-' || pg_temp.s('RUN') $h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.res() RETURNS text LANGUAGE sql IMMUTABLE AS $h$ SELECT 'https://p4263t-fixture.example.test/api/mcp' $h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.dg(k text) RETURNS bytea LANGUAGE sql STABLE AS $h$ SELECT sha256(convert_to('p4263t-at-' || pg_temp.s('RUN') || k, 'UTF8')) $h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.client() RETURNS text LANGUAGE sql STABLE AS $h$ SELECT 'kpr_c_' || substr(md5('p4263t-client-' || pg_temp.s('RUN')), 1, 22) $h$;$hk$;
+    EXECUTE $hk$
+-- an active connection of user u approved on approval-page version nv, with an access token
+CREATE FUNCTION pg_temp.conn(k text, u uuid, nv int) RETURNS uuid LANGUAGE plpgsql AS $h$
+DECLARE v uuid := pg_temp.put(k, gen_random_uuid());
+BEGIN
+  INSERT INTO public.mcp_connections (id, user_id, client_id, provider, client_name, redirect_uri, resource, scope, notice_version, status, activated_at)
+  VALUES (v, u, pg_temp.client(), 'anthropic', 'Fixture app ' || k, 'https://claude.ai/api/mcp/auth_callback', pg_temp.res(), 'mcp:read', nv, 'active', now());
+  INSERT INTO public.mcp_tokens (token_sha256, connection_id, kind, pepper_version, expires_at)
+  VALUES (sha256(pg_temp.dg(k)), v, 'access', (SELECT pepper_version FROM public.mcp_settings WHERE id), now() + interval '1 hour');
+  RETURN v;
+END $h$;$hk$;
+    EXECUTE $hk$
+-- A tool call as the portal does it (anon role, portal secret, token digest of connection k). The fixture users' and
+-- the connection's per-minute counters are cleared first, so repeated calls in one run are not rate limited. Returns
+-- the answer text or 'ERR <sqlstate> <message>'.
+CREATE FUNCTION pg_temp.tool(fn text, k text, extra text) RETURNS text LANGUAGE plpgsql AS $h$
+BEGIN
+  DELETE FROM public.mcp_rate_counters
+   WHERE bucket IN ('call_conn:' || pg_temp.s(k), 'call_user:' || pg_temp.s('A'), 'call_user:' || pg_temp.s('B'));
+  RETURN pg_temp.call_as(NULL, format('SELECT public.%I(%L, %L::bytea, %L%s)', fn, pg_temp.secret(), pg_temp.dg(k), pg_temp.res(),
+                                       CASE WHEN extra = '' THEN '' ELSE ', ' || extra END), 'anon');
+END $h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.lst(k text, deal text, channel text, review text, lim int, cursor text) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT pg_temp.j(pg_temp.tool('mcp_list_deal_messages', k, format('%L, %L, %L, %L::integer, %L', deal, channel, review, lim, cursor)))
+$h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.getm(k text, msg text, part int) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT pg_temp.j(pg_temp.tool('mcp_get_message', k, format('%L, %L::integer', msg, part)))
+$h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.access(k text) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT pg_temp.j(pg_temp.tool('mcp_message_access', k, ''))
+$h$;$hk$;
+    EXECUTE $hk$
+-- reads and last_outcome are VOLATILE: a STABLE function reads with the snapshot of the statement that calls it, so in
+-- an expression that also makes a tool call it would not see the rows that call wrote
+CREATE FUNCTION pg_temp.reads(u text) RETURNS bigint LANGUAGE sql VOLATILE AS $h$
+  SELECT count(*) FROM public.mcp_message_reads WHERE user_id = pg_temp.f(u)
+$h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.last_outcome(k text) RETURNS text LANGUAGE sql VOLATILE AS $h$
+  SELECT outcome FROM public.mcp_call_log WHERE connection_id = pg_temp.f(k) ORDER BY id DESC LIMIT 1
+$h$;$hk$;
+    EXECUTE $hk$
+-- message ids of every page of list_deal_messages on one deal, walked with the cursor (at most 200 pages)
+CREATE FUNCTION pg_temp.walk(k text, deal text, lim int) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE r jsonb; c text; ids jsonb := '[]'; n int := 0; maxb int := 0;
+BEGIN
+  LOOP
+    r := pg_temp.lst(k, deal, NULL, NULL, lim, c);
+    IF r ->> 'ok' IS DISTINCT FROM 'true' THEN
+      RETURN jsonb_build_object('error', r, 'pages', n);
+    END IF;
+    maxb := greatest(maxb, octet_length(r::text));
+    ids := ids || coalesce((SELECT jsonb_agg(e -> 'message_id') FROM jsonb_array_elements(r -> 'result' -> 'messages') e), '[]');
+    n := n + 1;
+    c := r -> 'result' -> 'page' ->> 'next_cursor';
+    EXIT WHEN c IS NULL OR n >= 200;
+  END LOOP;
+  RETURN jsonb_build_object('ids', ids, 'pages', n, 'max_bytes', maxb);
+END $h$;$hk$;
+    EXECUTE $hk$
+-- every part of get_message, joined; checks each answer's size
+CREATE FUNCTION pg_temp.all_parts(k text, msg text) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE r jsonb; body text := ''; p int := 1; parts int; maxb int := 0; bad jsonb := '[]';
+BEGIN
+  LOOP
+    r := pg_temp.getm(k, msg, p);
+    IF r ->> 'ok' IS DISTINCT FROM 'true' THEN
+      RETURN jsonb_build_object('error', r, 'part', p);
+    END IF;
+    maxb := greatest(maxb, octet_length(r::text));
+    IF octet_length((r -> 'result')::text) > 90000 THEN bad := bad || to_jsonb(p); END IF;
+    body := body || coalesce(r -> 'result' -> 'message' ->> 'body_text', '');
+    parts := (r -> 'result' -> 'message' ->> 'parts')::int;
+    IF (r -> 'result' -> 'message' ->> 'part')::int IS DISTINCT FROM p THEN
+      RETURN jsonb_build_object('error', 'part number', 'part', p);
+    END IF;
+    EXIT WHEN p >= parts OR p >= 1000;
+    p := p + 1;
+  END LOOP;
+  RETURN jsonb_build_object('parts', parts, 'max_bytes', maxb, 'over_cap', bad, 'body_md5', md5(body),
+                            'after_last', pg_temp.getm(k, msg, parts + 1));
+END $h$;$hk$;
+    EXECUTE $hk$
+-- mutants: a reader is replaced as its owner (mcp_reader), as the migration creates it
+CREATE FUNCTION pg_temp.as_reader(q text) RETURNS void LANGUAGE plpgsql AS $h$
+BEGIN
+  GRANT CREATE ON SCHEMA public TO mcp_reader;
+  SET LOCAL ROLE mcp_reader;
+  EXECUTE q;
+  RESET ROLE;
+  REVOKE CREATE ON SCHEMA public FROM mcp_reader;
+END $h$;$hk$;
+    EXECUTE $hk$
+
+-- desktop rows, in the shape the desktop's projection sends (jcsProjection-4243.test.ts:47) and cloud_upsert_messages
+-- reads (20261123100000 cloud_upsert_messages): participants {from: string, to: [string], cc: [string]}
+CREATE FUNCTION pg_temp.mrow(lid text, kind text, subject text, body text, people jsonb, sent text, recv text,
+                             match_reason text, hidden boolean, thread text) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $h$
+  SELECT jsonb_build_object('local_id', lid, 'local_link_id', 'cm-' || lid, 'content_hash', pg_temp.h('m:' || lid || coalesce(body, '')),
+    'channel_kind', kind, 'channel', CASE WHEN kind = 'text' THEN 'imessage' ELSE 'email' END, 'direction', 'inbound',
+    'subject', subject, 'body_text', body, 'participants', people, 'thread_key', thread, 'sent_at', sent, 'received_at', recv,
+    'link_source', 'auto', 'link_confidence', CASE WHEN match_reason = 'address_missing' THEN 0.5 ELSE 1 END,
+    'match_reason', match_reason, 'linked_at', NULL, 'link_origin', 'link', 'hidden_from_export', hidden, 'source_updated_at', NULL)
+$h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.frow(lid text, msg text, name text, mime text, reason text) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $h$
+  SELECT jsonb_build_object('local_id', lid, 'content_hash', pg_temp.h('f:' || lid), 'filename', name, 'mime_type', mime,
+    'size_bytes', 60000000, 'not_saved_reason', reason, 'message_local_id', msg, 'message_channel_kind', CASE WHEN msg IS NULL THEN NULL ELSE 'email' END)
+$h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.msgs(u text, inst text, deal text, rows jsonb) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE r jsonb := pg_temp.as_user(u, 'cloud_upsert_messages', '%L::uuid, %L::uuid, %L::uuid, %L::jsonb', pg_temp.s(u), pg_temp.s(inst), pg_temp.s(deal), rows::text);
+BEGIN
+  IF r ->> 'ok' IS DISTINCT FROM 'true' OR EXISTS (SELECT 1 FROM jsonb_array_elements(r -> 'results') e WHERE e ->> 'status' <> 'applied') THEN
+    RAISE EXCEPTION 'FIXTURE messages on % failed: %', deal, left(r::text, 400);
+  END IF;
+  PERFORM pg_temp.put(e ->> 'local_id', (e ->> 'cloud_id')::uuid) FROM jsonb_array_elements(r -> 'results') e;
+  RETURN r;
+END $h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.files(u text, inst text, deal text, rows jsonb) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE r jsonb := pg_temp.as_user(u, 'cloud_upsert_files', '%L::uuid, %L::uuid, %L::uuid, %L::jsonb', pg_temp.s(u), pg_temp.s(inst), pg_temp.s(deal), rows::text);
+BEGIN
+  IF r ->> 'ok' IS DISTINCT FROM 'true' OR EXISTS (SELECT 1 FROM jsonb_array_elements(r -> 'results') e WHERE e ->> 'status' <> 'applied') THEN
+    RAISE EXCEPTION 'FIXTURE files on % failed: %', deal, left(r::text, 400);
+  END IF;
+  PERFORM pg_temp.put(e ->> 'local_id', (e ->> 'cloud_id')::uuid) FROM jsonb_array_elements(r -> 'results') e;
+  RETURN r;
+END $h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.deal(u text, inst text, k text, status text) RETURNS uuid LANGUAGE plpgsql AS $h$
+DECLARE r jsonb := pg_temp.as_user(u, 'cloud_upsert_deal', '%L::uuid, %L::jsonb', pg_temp.s(u),
+          jsonb_build_object('source_install_id', pg_temp.s(inst), 'local_id', 'p4263t-' || k, 'content_hash', pg_temp.h('d:' || k),
+                             'property_address', 'Fixture ' || k || ' Street', 'status', status)::text);
+BEGIN
+  IF r -> 'results' -> 0 ->> 'status' IS DISTINCT FROM 'applied' THEN RAISE EXCEPTION 'FIXTURE deal % failed: %', k, left(r::text, 400); END IF;
+  RETURN pg_temp.put(k, (r -> 'results' -> 0 ->> 'cloud_id')::uuid);
+END $h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.tomb(u text, inst text, kind text, ids uuid[]) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT pg_temp.as_user(u, 'cloud_tombstone', '%L::uuid, %L::uuid, %L, %L::uuid[]', pg_temp.s(u), pg_temp.s(inst), kind, ids::text)
+$h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.claim(u text, inst text, rep boolean) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT pg_temp.as_user(u, 'cloud_claim_install', '%L::uuid, %L::uuid, %L::boolean', pg_temp.s(u), pg_temp.s(inst), rep::text)
+$h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.ids(VARIADIC ks text[]) RETURNS jsonb LANGUAGE sql STABLE AS $h$
+  SELECT coalesce(jsonb_agg(to_jsonb(pg_temp.s(k)) ORDER BY pg_temp.s(k)), '[]') FROM unnest(ks) k
+$h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.sorted(a jsonb) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $h$
+  SELECT coalesce(jsonb_agg(e ORDER BY e #>> '{}'), '[]') FROM jsonb_array_elements(a) e
+$h$;
+$hk$;
+    /*HELPERS:end*/
+    EXECUTE $hk$CREATE FUNCTION pg_temp.fx_check(name text, ok boolean) RETURNS void LANGUAGE plpgsql AS $k$
+BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; END $k$$hk$;   /*FXCHECK*/
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.assign_member_addon(uuid,uuid,text,boolean,timestamp with time zone)')) IS DISTINCT FROM 'bb7adef0e33e289adb26588ab2bacc73' THEN
       RAISE EXCEPTION 'fixture producer public.assign_member_addon(uuid,uuid,text,boolean,timestamp with time zone) is not at body bb7adef0e33e289adb26588ab2bacc73';
     END IF;
@@ -152,6 +388,9 @@ BEGIN
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_authorize_begin(text,text,text,text,text,text,text,text,bytea,bytea)')) IS DISTINCT FROM '98521f85e9e1d42c38f3f2e4f5fa743b' THEN
       RAISE EXCEPTION 'fixture producer public.mcp_authorize_begin(text,text,text,text,text,text,text,text,bytea,bytea) is not at body 98521f85e9e1d42c38f3f2e4f5fa743b';
     END IF;
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_authorize_view(text,bytea)')) IS DISTINCT FROM '18bd5cc8788ff45288733b57ce9d4d65' THEN
+      RAISE EXCEPTION 'fixture producer public.mcp_authorize_view(text,bytea) is not at body 18bd5cc8788ff45288733b57ce9d4d65';
+    END IF;
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)')) IS DISTINCT FROM '74eec35a352a096604b882aa24255e05' THEN
       RAISE EXCEPTION 'fixture producer public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea) is not at body 74eec35a352a096604b882aa24255e05';
     END IF;
@@ -162,7 +401,63 @@ BEGIN
       RAISE EXCEPTION 'fixture producer public.set_my_cloud_autosave(uuid,boolean,integer,uuid) is not at body 4af58ae42a0b2bb90deec5793599f704';
     END IF;
     /*FIXTURE:body*/
-    fx := fx || jsonb_build_object('placeholder', 'PLACEHOLDER');   /*FIXTURE:placeholder*/
+    DECLARE r jsonb; big text; k text;
+    BEGIN
+    PERFORM pg_temp.put('RUN', gen_random_uuid());
+    PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['A', 'F', 'O', 'IA', 'IB', 'IF']) x;
+    fx_owners := ARRAY[pg_temp.f('A'), pg_temp.f('F')];
+    -- DIRECT: the users, their organization, membership and plan (GoTrue and the billing flows write them)
+    SET LOCAL session_replication_role = replica;
+    INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+    SELECT pg_temp.f(x), 'fx4271-' || left(pg_temp.s('RUN'), 8) || '-' || lower(x) || '@example.test', 'authenticated', 'authenticated',
+           '00000000-0000-0000-0000-000000000000', '{"provider":"email"}', '{}', now(), now() FROM unnest(ARRAY['A', 'F']) x;
+    INSERT INTO public.users (id, email, oauth_provider, oauth_id, display_name)
+    SELECT pg_temp.f(x), 'fx4271-' || left(pg_temp.s('RUN'), 8) || '-' || lower(x) || '@example.test', 'email', pg_temp.s(x), 'Fixture 4271 ' || x
+      FROM unnest(ARRAY['A', 'F']) x ON CONFLICT (id) DO NOTHING;
+    INSERT INTO public.organizations (id, name, slug) VALUES (pg_temp.f('O'), 'Fixture 4271', 'fx4271-' || left(pg_temp.s('RUN'), 12));
+    INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status)
+    SELECT gen_random_uuid(), pg_temp.f('O'), pg_temp.f(x), 'agent', 'active' FROM unnest(ARRAY['A', 'F']) x;
+    INSERT INTO public.organization_plans (organization_id, plan_id, feature_overrides)
+    VALUES (pg_temp.f('O'), (SELECT id FROM public.plans WHERE tier = 'team' ORDER BY sort_order, name LIMIT 1), '{"cloud_autosave_assignable":{"enabled":true}}');
+    SET LOCAL session_replication_role = origin;
+    -- DIRECT: the release switches, the write switch and the MCP settings for this call (the coordinator's and the portal's)
+    UPDATE public.cloud_release_switches SET one_computer = false, messages_upload = true WHERE id;
+    UPDATE public.mcp_settings SET portal_secret_prev_sha256 = sha256(convert_to(pg_temp.secret(), 'UTF8')), enabled = true WHERE id;
+    UPDATE public.mcp_write_settings SET writes_enabled = true WHERE id;
+    PERFORM set_config('k2.O', pg_temp.s('O'), true);
+    PERFORM set_config('k2.secret', pg_temp.secret(), true);
+    PERFORM set_config('k2.client', pg_temp.client(), true);
+    PERFORM set_config('k2.res', pg_temp.res(), true);
+    PERFORM set_config('k2.verifier', 'fx4271-verifier-' || replace(pg_temp.s('RUN'), '-', ''), true);
+    PERFORM set_config('k2.chal', public._mcp_b64url(sha256(convert_to(current_setting('k2.verifier'), 'UTF8'))), true);
+    PERFORM set_config('k2.bind', encode(sha256(convert_to('fx4271-bind-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+    PERFORM set_config('k2.ip', encode(sha256(convert_to('fx4271-client-ip', 'UTF8')), 'hex'), true);
+    -- entitlement and Keepr Cloud on (assign_member_addon as service_role; set_my_cloud_autosave as the user)
+    FOREACH k IN ARRAY ARRAY['A', 'F'] LOOP
+      PERFORM set_config('k2.u', pg_temp.s(k), true);
+      r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.assign_member_addon(current_setting(''k2.O'')::uuid, current_setting(''k2.u'')::uuid, ''cloud_autosave'', true, NULL::timestamptz)', 'service_role'));
+      PERFORM pg_temp.fx_check('assign ' || k, r ->> 'state' = 'assigned');
+      r := pg_temp.as_user(k, 'set_my_cloud_autosave', '%L::uuid, %L::boolean, %L::integer, %L::uuid', pg_temp.s(k), 'true',
+                           (SELECT public._cloud_autosave_current_notice_version())::text, NULL);
+      PERFORM pg_temp.fx_check('enable ' || k, r ->> 'success' = 'true');
+    END LOOP;
+    -- deals (cloud_upsert_deal); dX soft removed (cloud_delete_deal); dR not confirmed (status rejected)
+    PERFORM pg_temp.deal('A', 'IA', x, 'active') FROM unnest(ARRAY['dD', 'dE', 'dV', 'dX']) x;
+    PERFORM pg_temp.deal('A', 'IA', 'dR', 'rejected');
+    PERFORM pg_temp.deal('A', 'IB', 'dB', 'active');
+    PERFORM pg_temp.deal('F', 'IF', 'dF', 'active');
+    PERFORM pg_temp.fx_check('dR not confirmed', (SELECT NOT is_confirmed FROM public.cloud_deals WHERE id = pg_temp.f('dR')));
+    -- the cap fixture: deal dC1 with 50 messages of 1,000,000-character bodies (10 calls of 5), deal dC2 with 50 short ones
+    big := repeat('x', 1000000);
+    PERFORM pg_temp.deal('A', 'IA', x, 'active') FROM unnest(ARRAY['dC1', 'dC2']) x;
+    PERFORM pg_temp.msgs('A', 'IA', 'dC1', (SELECT jsonb_agg(pg_temp.mrow('c1-' || (b * 5 + g), 'email', 'Big', big, NULL, '2026-02-01T10:00:00.000Z', NULL, NULL, false, 't'))
+                                            FROM generate_series(1, 5) g)) FROM generate_series(0, 9) b;
+    PERFORM pg_temp.msgs('A', 'IA', 'dC2', (SELECT jsonb_agg(pg_temp.mrow('c2-' || g, 'email', 'Small', 'short', NULL, '2026-02-01T10:00:00.000Z', NULL, NULL, false, 't'))
+                                            FROM generate_series(1, 50) g));
+    PERFORM pg_temp.fx_check('cap rows', (SELECT count(*) FROM public.cloud_message_links WHERE owner_user_id = pg_temp.f('A')) = 100);
+    UPDATE public.cloud_release_switches SET one_computer = false WHERE id;
+    fx := fx || jsonb_build_object('A', pg_temp.s('A'));
+    END;
     /*FIXTURE:end*/
     fx_ok := true;
   EXCEPTION WHEN OTHERS THEN
@@ -187,8 +482,17 @@ BEGIN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:CCAP_list_page_cost_independent_of_body_size*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; t jsonb; i jsonb; n0 bigint; n1 bigint;
+      BEGIN
+        i := jsonb_build_object('t0', clock_timestamp());
+        v := pg_temp.j(pg_temp.call_as(pg_temp.f('A'), 'SELECT public._mcp_r_list_deal_messages(pg_temp.f(''dC1''), NULL, false, 50, NULL::timestamptz, NULL::uuid)', 'postgres'));
+        i := i || jsonb_build_object('t1', clock_timestamp());
+        w := pg_temp.j(pg_temp.call_as(pg_temp.f('A'), 'SELECT public._mcp_r_list_deal_messages(pg_temp.f(''dC2''), NULL, false, 50, NULL::timestamptz, NULL::uuid)', 'postgres'));
+        i := i || jsonb_build_object('t2', clock_timestamp());
+        n0 := round(extract(epoch FROM (i ->> 't1')::timestamptz - (i ->> 't0')::timestamptz) * 1000);
+        n1 := round(extract(epoch FROM (i ->> 't2')::timestamptz - (i ->> 't1')::timestamptz) * 1000);
+        res := pg_temp.pass(jsonb_array_length(v -> 'messages') = jsonb_array_length(w -> 'messages') AND jsonb_array_length(v -> 'messages') > 0 AND n0 <= 2 * n1 + 50, 'big ' || n0 || ' ms, small ' || n1 || ' ms');
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -196,6 +500,7 @@ BEGIN
     r := r || jsonb_build_object('unit:CCAP_list_page_cost_independent_of_body_size', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int));
   END IF;
   -- the rollback part: runs after the units whether or not the call was cut   /*ROLLBACK:part*/
+  fp1b := CASE WHEN fx_ok THEN md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.ai_app_connect_notices x WHERE x.user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_autosave_settings x WHERE x.user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_deal_checklist_items x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_deals x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_message_files x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_messages x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_todo_history x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.mcp_call_log x WHERE x.user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.mcp_connections x WHERE x.user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.mcp_message_reads x WHERE x.user_id = ANY (fx_owners)))) END;
   fp0b := md5(concat_ws('|',
       coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
                 FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)')), '(absent 38e0f33ec97b725169f6da2c88de076c)'),
@@ -265,7 +570,6 @@ BEGIN
                 || ';' || coalesce((SELECT string_agg(t.tgname::text || t.tgenabled::text, ',' ORDER BY t.tgname::text COLLATE "C")
                                     FROM pg_catalog.pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal), '')
                 FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.cloud_deal_files')), '(absent 8f8c28aa18e7580f40ec8b2b5c978a7f)')));
-  fp1b := CASE WHEN fx_ok THEN md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.ai_app_connect_notices x WHERE x.user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_autosave_settings x WHERE x.user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_deal_checklist_items x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_deals x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_message_files x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_messages x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_todo_history x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.mcp_call_log x WHERE x.user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.mcp_connections x WHERE x.user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.mcp_message_reads x WHERE x.user_id = ANY (fx_owners)))) END;
   r := r || jsonb_build_object('rollback_part', CASE
     WHEN rb_err IS NOT NULL THEN rb_err
     WHEN na THEN 'ok'

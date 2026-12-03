@@ -681,7 +681,23 @@ README_PARTS = {
                 'dry-run database) are not written yet.'),
     'jest': 'broker-portal/__tests__/migrations/message-readers-4271.test.ts',
     'fixture_users': ('Fixture users and connections (invented, created and deleted inside each rolled-back call): `fx4271-owner`,\n'
-                      '`fx4271-foreign`, connections `fx4271-conn-read` (`mcp:read`) and `fx4271-conn-todos`.'),
+                      '`fx4271-foreign`, connections `fx4271-conn-read` (`mcp:read`) and `fx4271-conn-todos`.\n\n'
+                      'Fixture producers (real, through the kit\'s helper library): assign_member_addon (service_role), set_my_cloud_autosave,\n'
+                      'cloud_upsert_deal, cloud_upsert_messages, cloud_tombstone, cloud_delete_deal, cloud_claim_install (the user);\n'
+                      'mcp_register_client, mcp_authorize_begin, mcp_exchange_code (anon), mcp_authorize_view, mcp_authorize_approve (the user);\n'
+                      'mcp_add_todo and mcp_get_message through the tools. Written directly (no SQL producer): the users, organization,\n'
+                      'membership and plan rows, the release and write switches, the MCP settings for the call (`model.DIRECT_TABLES`).\n\n'
+                      'SUBSTITUTE rows (no real producer can make them; each for the reviewer to rule):\n\n'
+                      '| # | Row | Why | Where |\n|---|---|---|---|\n'
+                      '| S1 | a message on a computer other than its deal\'s | the upload writer ties a message to its deal\'s computer | fixture: UPDATE cloud_messages.source_install_id |\n'
+                      '| S2 | a linkless message with scope_reason \'all\' | no step-1 writer sets it | fixture: UPDATE scope_reason, then the real tombstone |\n'
+                      '| S3 | a link in state \'suggested\' | the writer refuses review-queue rows | fixture: UPDATE cloud_message_links.link_state |\n'
+                      '| S4 | a connection whose ceiling is \'all\' | approve inserts \'deal\'; the trigger forbids changing it | CI3: INSERT of a copy of K |\n'
+                      '| S5 | the account level \'all\' | M1\'s gate refuses it | CI3b (DRY-RUN ONLY): trigger disabled, UPDATE |\n'
+                      '| S6 | a read-log row without a deal | no step-1 writer logs one | RB1: INSERT |\n'
+                      '| S7 | an OAuth client 31 days old | the register function stamps now() | WP8: UPDATE created_at |\n'
+                      '| S8 | a removed message with a live link | the orphan rule removes a message only with its last link | fixture: UPDATE removed_at and scrub |\n'
+                      '| S9 | an outdated notice (licensed, enabled, not entitled) | no producer sets an older or newer version | LP12, GP12: UPDATE notice_version |'),
 }
 # C6: the static ids' implementing checks (gen.py check runs all of them: static_problems above)
 STATIC_CHECKS = dict(STATIC_IDS)
@@ -698,22 +714,19 @@ def tool_call(fn, args):
             "      IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;\n")
 
 
-# K-2: each unit declared in CALLS_TRAPPING carries its real call shape (null arguments until its stage is built: the
-# tool refuses them); every other unit keeps the placeholder.
-TOOL_ARGS = {'mcp_list_deal_messages': "NULL::text, NULL::bytea, NULL::text, NULL::text, NULL::text, NULL::text, 1, NULL::text",
-             'mcp_get_message': "NULL::text, NULL::bytea, NULL::text, NULL::text, 1",
-             'mcp_add_todo': "NULL::text, NULL::bytea, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text",
-             'mcp_update_todo': "NULL::text, NULL::bytea, NULL::text, NULL::text, NULL::jsonb, NULL::text"}
-UNIT_BODIES = {None: UNIT_BODY, **{u: UNIT_BODY.replace("      res := 'PLACEHOLDER';\n",
-                                                       ''.join(tool_call(fn, TOOL_ARGS[fn]) for fn in fns) + "      res := 'PLACEHOLDER';\n")
-                                   for u, fns in M.CALLS_TRAPPING.items()}}
 COMMITTING = {os.path.basename(APPLY_PATH): 'commits', os.path.basename(ROLLBACK_PATH): 'commits'}
+# the fixture and unit bodies (bodies.py), built from this file's generated texts
+B = _load('bodies4271m2', os.path.join(HERE, 'bodies.py'))
+FIXTURE_BODIES, REAL_UNITS, MUTANT_BODIES, MUTANT_ANCHORS = B.build(globals())
+M.FIXTURE_BODY = FIXTURE_BODIES
+UNIT_BODIES = {None: UNIT_BODY, **REAL_UNITS}
 ARGS = dict(here=HERE, rel=REL, version=VERSION, label='harness-m2', tag='4271m2', result_marker='M4272M2_RESULT',
             file_prefix=FILE_PREFIX, model=M, unit_body=UNIT_BODIES, what=WHAT, readme_parts=README_PARTS,
             static_checks=STATIC_CHECKS, migration_exists=MIGRATION_EXISTS, dbwide_bodies=DBWIDE_BODIES,
             extra_classes=COMMITTING,
             # K-3: the function bodies this folder installs (M2's new ones, the old ones its rollback restores, the triggers')
-            generated_bodies=[*(body(NEW[n]) for n in SEVEN), *(body(OLD[n]) for n in SEVEN), *(body(t) for t in TRIGGER_FNS.values())])
+            generated_bodies=[*(body(NEW[n]) for n in SEVEN), *(body(OLD[n]) for n in SEVEN), *(body(t) for t in TRIGGER_FNS.values()), *MUTANT_BODIES],
+            declared_mutants=tuple(B.DECLARED))
 KIT = K.Kit(**ARGS)
 HARNESSES, OUTS = KIT.HARNESSES, {**KIT.outs(), **MIG_OUTS}
 _facts = json.loads(OUTS[f'{REL}/catalog-facts.json'])
@@ -819,6 +832,45 @@ def migration_selftest():
     return fails
 
 
+def bodies_selftest():
+    """the folder's own bodies: each mutant's anchor matches once and changes the text; the kit's rules go red on a
+    deliberate violation in a real body"""
+    fails = 0
+    for uid, anchor in sorted(MUTANT_ANCHORS.items()):
+        print(f'ok   mutant {uid}: anchor {anchor[:70]!r} (matched once when generated; its body differs from its source)')
+    # an anchor matching twice stops the mutant build (bodies.reader_mut)
+    src = body(NEW['_mcp_r_list_deal_messages'])
+    a = 'x.removed_at IS NULL /*LIVE:lm_msg*/'
+    dup = src + '-- ' + a + '\n'
+    print(f'MUTATION APPLIED the LPm04 anchor present twice in the list body (in memory; {dup.count(a)} matches)')
+    try:
+        B.reader_mut('LPm04', dup, [(a, 'true /*LIVE:lm_msg*/')])
+        print('FAIL not red by its rule: a twice-matching anchor')
+        fails += 1
+    except AssertionError as e:
+        print(f'ok   red: a twice-matching anchor stops the mutant build -> {e}')
+    # an undeclared helper call: LW1 without its CALLS_TRAPPING declaration
+    k = K.Kit(**{**ARGS, 'model': K._with(M, CALLS_TRAPPING={u: v for u, v in M.CALLS_TRAPPING.items() if u != 'LW1_list_tool_logs_listed_deal'})})
+    print('MUTATION APPLIED LW1_list_tool_logs_listed_deal removed from CALLS_TRAPPING (its body calls pg_temp.lst)')
+    pr = [x for x in k.stage_problems(k.HARNESSES) if 'LW1_list_tool_logs_listed_deal' in x and 'mcp_list_deal_messages' in x]
+    print(('ok   red: ' if pr else 'FAIL not red by its rule: ') + 'an undeclared helper call in a real unit' + (f' -> {pr[0]}' if pr else ''))
+    fails += not pr
+    # a RETURN in a real unit
+    f = f'{FILE_PREFIX}controls-2.sql'
+    blk = KIT.unit('GP00_returned_when_a_link_satisfies_every_conjunct')
+    o_ = "        res := pg_temp.pass("
+    if HARNESSES[f].count(blk) != 1 or blk.count(o_) != 1:
+        print('FAIL MUTATION NOT APPLIED RETURN in GP00')
+        return fails + 1
+    h = dict(HARNESSES)
+    h[f] = h[f].replace(blk, blk.replace(o_, '        RETURN;\n' + o_), 1)
+    print('MUTATION APPLIED RETURN; written into the real unit GP00_returned_when_a_link_satisfies_every_conjunct')
+    pr = [x for x in KIT.stage_problems(h) if 'U1' in x and 'GP00' in x]
+    print(('ok   red: ' if pr else 'FAIL not red by its rule: ') + 'a RETURN in a real unit' + (f' -> {pr[0]}' if pr else ''))
+    fails += not pr
+    return fails
+
+
 def folder_selftest(green_ok=False):
     """C2 on this folder's own declarations: a declared unit calling its tool is accepted; the same call from the unit
     with its declaration removed is red; a 'timeout' outcome (and a missing one) reads NOT OK"""
@@ -880,7 +932,8 @@ if __name__ == '__main__':
         disk = {k: open(os.path.join(REPO, k), encoding='utf-8').read() for k in OUTS if os.path.exists(os.path.join(REPO, k))}
         on_disk = {k[len(REL) + 1:]: v for k, v in disk.items() if k[len(REL) + 1:] in HARNESSES}
         sp = (KIT.stage_problems(on_disk) + KIT.stage_problems(HARNESSES) + KIT.partition_problems() + KIT.partition_problems(h=on_disk)
-              + KIT.static_problems() + KIT.dbwide_problems())
+              + KIT.static_problems() + KIT.dbwide_problems() + KIT.answer_problems() + KIT.body_problems() + KIT.readme_problems()
+              + KIT.folder_problems())
         for x in sp:
             print('STAGE ' + x)
         bad += ['stage rules'] if sp else []
@@ -899,7 +952,7 @@ if __name__ == '__main__':
         print(f"deployed functions that catch 57014 (derived): {len(K.TRAPPING)}: {', '.join(K.TRAPPING)}")
         print(f'migration file present: {MIGRATION_EXISTS}; static ids with a check: {len(STATIC_CHECKS)}/{len(M.STAGE_UNITS["static"])}')
         print('differs: ' + ', '.join(stale) if stale else 'all generated files match')
-        pr = PR_PROBLEMS()
+        pr = PR_PROBLEMS() + KIT.pr_problems()
         for x in pr:
             print(('PR ' if a[1:] == ['--pr'] else 'WARNING (fails `gen.py check --pr`): ') + x)
         if a[1:] == ['--pr'] and pr:
@@ -911,7 +964,7 @@ if __name__ == '__main__':
         green_ok = a[1:2] == ['--control-green-ok']
         if a[1:] not in ([], ['--control-green-ok']):
             raise SystemExit(f'unknown arguments {a}')
-        ff = migration_selftest() + folder_selftest(green_ok)
+        ff = migration_selftest() + bodies_selftest() + folder_selftest(green_ok)
         kf = KIT.selftest(green_ok=green_ok)
         print(f'folder cases (migration and C2): {"OK" if not ff else f"{ff} FAILED"}')
         sys.exit(1 if ff or kf else 0)

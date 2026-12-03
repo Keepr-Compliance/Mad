@@ -123,6 +123,26 @@ migration is written): `EX1_seven_bodies_extracted_each_edit_once`, `PRE1_preche
 Fixture users and connections (invented, created and deleted inside each rolled-back call): `fx4271-owner`,
 `fx4271-foreign`, connections `fx4271-conn-read` (`mcp:read`) and `fx4271-conn-todos`.
 
+Fixture producers (real, through the kit's helper library): assign_member_addon (service_role), set_my_cloud_autosave,
+cloud_upsert_deal, cloud_upsert_messages, cloud_tombstone, cloud_delete_deal, cloud_claim_install (the user);
+mcp_register_client, mcp_authorize_begin, mcp_exchange_code (anon), mcp_authorize_view, mcp_authorize_approve (the user);
+mcp_add_todo and mcp_get_message through the tools. Written directly (no SQL producer): the users, organization,
+membership and plan rows, the release and write switches, the MCP settings for the call (`model.DIRECT_TABLES`).
+
+SUBSTITUTE rows (no real producer can make them; each for the reviewer to rule):
+
+| # | Row | Why | Where |
+|---|---|---|---|
+| S1 | a message on a computer other than its deal's | the upload writer ties a message to its deal's computer | fixture: UPDATE cloud_messages.source_install_id |
+| S2 | a linkless message with scope_reason 'all' | no step-1 writer sets it | fixture: UPDATE scope_reason, then the real tombstone |
+| S3 | a link in state 'suggested' | the writer refuses review-queue rows | fixture: UPDATE cloud_message_links.link_state |
+| S4 | a connection whose ceiling is 'all' | approve inserts 'deal'; the trigger forbids changing it | CI3: INSERT of a copy of K |
+| S5 | the account level 'all' | M1's gate refuses it | CI3b (DRY-RUN ONLY): trigger disabled, UPDATE |
+| S6 | a read-log row without a deal | no step-1 writer logs one | RB1: INSERT |
+| S7 | an OAuth client 31 days old | the register function stamps now() | WP8: UPDATE created_at |
+| S8 | a removed message with a live link | the orphan rule removes a message only with its last link | fixture: UPDATE removed_at and scrub |
+| S9 | an outdated notice (licensed, enabled, not entitled) | no producer sets an older or newer version | LP12, GP12: UPDATE notice_version |
+
 ## The runner
 
 - Hosted test database: the coordinator's send caps apply (per UTC day); the class above says what each send needs.

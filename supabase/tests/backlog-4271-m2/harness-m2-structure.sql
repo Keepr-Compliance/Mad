@@ -28,7 +28,7 @@ $guard4271m2$;
 SET LOCAL statement_timeout = '25s';
 DO $stage4271m2$
 DECLARE
-  r jsonb := jsonb_build_object('mode', 'structure', 'scaffold', true);
+  r jsonb := jsonb_build_object('mode', 'structure', 'scaffold', false);
   res text;
   cut boolean := false;
   t_u timestamptz;
@@ -122,6 +122,242 @@ BEGIN
   t_f := clock_timestamp();
   IF NOT na THEN
   BEGIN   /*FIXTURE:section*/
+    /*HELPERS:begin*/
+    EXECUTE $hk$-- BACKLOG-4263 sync 2.49, P9 (T-S) harness helpers. Loaded inside the one call (which ends in RAISE, so nothing persists).
+-- Every id is made at run time (gen_random_uuid); every name, address and secret is invented ('@example.test').
+CREATE TEMP TABLE t_out (k text PRIMARY KEY, v jsonb) ON COMMIT DROP;$hk$;
+    EXECUTE $hk$
+CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;$hk$;
+    EXECUTE $hk$
+CREATE TEMP TABLE t_txt (k text PRIMARY KEY, v text) ON COMMIT DROP;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.rec(k text, v jsonb) RETURNS void LANGUAGE sql AS $h$
+  INSERT INTO pg_temp.t_out VALUES (k, v) ON CONFLICT (k) DO UPDATE SET v = excluded.v
+$h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.f(k text) RETURNS uuid LANGUAGE sql STABLE AS $h$ SELECT v FROM pg_temp.t_fx WHERE t_fx.k = f.k $h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.s(k text) RETURNS text LANGUAGE sql STABLE AS $h$ SELECT v::text FROM pg_temp.t_fx WHERE t_fx.k = s.k $h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.put(k text, v uuid) RETURNS uuid LANGUAGE sql AS $h$
+  INSERT INTO pg_temp.t_fx VALUES (k, v) ON CONFLICT (k) DO UPDATE SET v = excluded.v RETURNING v
+$h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.tx(k text) RETURNS text LANGUAGE sql STABLE AS $h$ SELECT v FROM pg_temp.t_txt WHERE t_txt.k = tx.k $h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.h(t text) RETURNS text LANGUAGE sql IMMUTABLE AS $h$ SELECT encode(sha256(convert_to(t, 'UTF8')), 'hex') $h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.j(t text) RETURNS jsonb LANGUAGE plpgsql IMMUTABLE AS $h$
+BEGIN RETURN t::jsonb; EXCEPTION WHEN OTHERS THEN RETURN to_jsonb(t); END $h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.pass(c boolean, detail text) RETURNS text LANGUAGE sql IMMUTABLE AS $h$
+  SELECT CASE WHEN coalesce(c, false) THEN 'PASS' ELSE 'FAIL: ' || coalesce(left(detail, 900), '-') END
+$h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.clear_claims() RETURNS void LANGUAGE plpgsql AS $h$
+BEGIN
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  PERFORM set_config('request.jwt.claim.role', '', true);
+END $h$;$hk$;
+    EXECUTE $hk$
+-- One SELECT as an API role with the user's claims (own subtransaction). Returns its single value as text, or
+-- 'ERR <sqlstate> <message>'.
+CREATE FUNCTION pg_temp.call_as(u uuid, q text, r text) RETURNS text LANGUAGE plpgsql AS $h$
+DECLARE j jsonb;
+BEGIN
+  BEGIN
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', u, 'role', r)::text, true);
+    PERFORM set_config('request.jwt.claim.sub', coalesce(u::text, ''), true);
+    PERFORM set_config('request.jwt.claim.role', r, true);
+    EXECUTE format('SET LOCAL ROLE %I', r);
+    EXECUTE q INTO j;
+    EXECUTE 'RESET ROLE';
+    PERFORM pg_temp.clear_claims();
+    RETURN coalesce(j::text, 'null');
+  EXCEPTION WHEN OTHERS THEN
+    EXECUTE 'RESET ROLE';
+    PERFORM pg_temp.clear_claims();
+    RETURN 'ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200);
+  END;
+END $h$;$hk$;
+    EXECUTE $hk$
+-- public.<fn>(args) as fixture user k (authenticated); args is a format() list of %L placeholders.
+CREATE FUNCTION pg_temp.as_user(k text, fn text, args text, VARIADIC vals text[]) RETURNS jsonb LANGUAGE plpgsql AS $h$
+BEGIN
+  RETURN pg_temp.j(pg_temp.call_as(pg_temp.f(k), format('SELECT to_jsonb(public.' || quote_ident(fn) || '(' || args || '))', VARIADIC vals), 'authenticated'));
+END $h$;$hk$;
+    EXECUTE $hk$
+
+-- MCP fixtures: the portal secret sits in mcp_settings.portal_secret_prev_sha256 for this call only.
+CREATE FUNCTION pg_temp.secret() RETURNS text LANGUAGE sql STABLE AS $h$ SELECT 'p4263t-portal-secret-' || pg_temp.s('RUN') $h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.res() RETURNS text LANGUAGE sql IMMUTABLE AS $h$ SELECT 'https://p4263t-fixture.example.test/api/mcp' $h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.dg(k text) RETURNS bytea LANGUAGE sql STABLE AS $h$ SELECT sha256(convert_to('p4263t-at-' || pg_temp.s('RUN') || k, 'UTF8')) $h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.client() RETURNS text LANGUAGE sql STABLE AS $h$ SELECT 'kpr_c_' || substr(md5('p4263t-client-' || pg_temp.s('RUN')), 1, 22) $h$;$hk$;
+    EXECUTE $hk$
+-- an active connection of user u approved on approval-page version nv, with an access token
+CREATE FUNCTION pg_temp.conn(k text, u uuid, nv int) RETURNS uuid LANGUAGE plpgsql AS $h$
+DECLARE v uuid := pg_temp.put(k, gen_random_uuid());
+BEGIN
+  INSERT INTO public.mcp_connections (id, user_id, client_id, provider, client_name, redirect_uri, resource, scope, notice_version, status, activated_at)
+  VALUES (v, u, pg_temp.client(), 'anthropic', 'Fixture app ' || k, 'https://claude.ai/api/mcp/auth_callback', pg_temp.res(), 'mcp:read', nv, 'active', now());
+  INSERT INTO public.mcp_tokens (token_sha256, connection_id, kind, pepper_version, expires_at)
+  VALUES (sha256(pg_temp.dg(k)), v, 'access', (SELECT pepper_version FROM public.mcp_settings WHERE id), now() + interval '1 hour');
+  RETURN v;
+END $h$;$hk$;
+    EXECUTE $hk$
+-- A tool call as the portal does it (anon role, portal secret, token digest of connection k). The fixture users' and
+-- the connection's per-minute counters are cleared first, so repeated calls in one run are not rate limited. Returns
+-- the answer text or 'ERR <sqlstate> <message>'.
+CREATE FUNCTION pg_temp.tool(fn text, k text, extra text) RETURNS text LANGUAGE plpgsql AS $h$
+BEGIN
+  DELETE FROM public.mcp_rate_counters
+   WHERE bucket IN ('call_conn:' || pg_temp.s(k), 'call_user:' || pg_temp.s('A'), 'call_user:' || pg_temp.s('B'));
+  RETURN pg_temp.call_as(NULL, format('SELECT public.%I(%L, %L::bytea, %L%s)', fn, pg_temp.secret(), pg_temp.dg(k), pg_temp.res(),
+                                       CASE WHEN extra = '' THEN '' ELSE ', ' || extra END), 'anon');
+END $h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.lst(k text, deal text, channel text, review text, lim int, cursor text) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT pg_temp.j(pg_temp.tool('mcp_list_deal_messages', k, format('%L, %L, %L, %L::integer, %L', deal, channel, review, lim, cursor)))
+$h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.getm(k text, msg text, part int) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT pg_temp.j(pg_temp.tool('mcp_get_message', k, format('%L, %L::integer', msg, part)))
+$h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.access(k text) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT pg_temp.j(pg_temp.tool('mcp_message_access', k, ''))
+$h$;$hk$;
+    EXECUTE $hk$
+-- reads and last_outcome are VOLATILE: a STABLE function reads with the snapshot of the statement that calls it, so in
+-- an expression that also makes a tool call it would not see the rows that call wrote
+CREATE FUNCTION pg_temp.reads(u text) RETURNS bigint LANGUAGE sql VOLATILE AS $h$
+  SELECT count(*) FROM public.mcp_message_reads WHERE user_id = pg_temp.f(u)
+$h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.last_outcome(k text) RETURNS text LANGUAGE sql VOLATILE AS $h$
+  SELECT outcome FROM public.mcp_call_log WHERE connection_id = pg_temp.f(k) ORDER BY id DESC LIMIT 1
+$h$;$hk$;
+    EXECUTE $hk$
+-- message ids of every page of list_deal_messages on one deal, walked with the cursor (at most 200 pages)
+CREATE FUNCTION pg_temp.walk(k text, deal text, lim int) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE r jsonb; c text; ids jsonb := '[]'; n int := 0; maxb int := 0;
+BEGIN
+  LOOP
+    r := pg_temp.lst(k, deal, NULL, NULL, lim, c);
+    IF r ->> 'ok' IS DISTINCT FROM 'true' THEN
+      RETURN jsonb_build_object('error', r, 'pages', n);
+    END IF;
+    maxb := greatest(maxb, octet_length(r::text));
+    ids := ids || coalesce((SELECT jsonb_agg(e -> 'message_id') FROM jsonb_array_elements(r -> 'result' -> 'messages') e), '[]');
+    n := n + 1;
+    c := r -> 'result' -> 'page' ->> 'next_cursor';
+    EXIT WHEN c IS NULL OR n >= 200;
+  END LOOP;
+  RETURN jsonb_build_object('ids', ids, 'pages', n, 'max_bytes', maxb);
+END $h$;$hk$;
+    EXECUTE $hk$
+-- every part of get_message, joined; checks each answer's size
+CREATE FUNCTION pg_temp.all_parts(k text, msg text) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE r jsonb; body text := ''; p int := 1; parts int; maxb int := 0; bad jsonb := '[]';
+BEGIN
+  LOOP
+    r := pg_temp.getm(k, msg, p);
+    IF r ->> 'ok' IS DISTINCT FROM 'true' THEN
+      RETURN jsonb_build_object('error', r, 'part', p);
+    END IF;
+    maxb := greatest(maxb, octet_length(r::text));
+    IF octet_length((r -> 'result')::text) > 90000 THEN bad := bad || to_jsonb(p); END IF;
+    body := body || coalesce(r -> 'result' -> 'message' ->> 'body_text', '');
+    parts := (r -> 'result' -> 'message' ->> 'parts')::int;
+    IF (r -> 'result' -> 'message' ->> 'part')::int IS DISTINCT FROM p THEN
+      RETURN jsonb_build_object('error', 'part number', 'part', p);
+    END IF;
+    EXIT WHEN p >= parts OR p >= 1000;
+    p := p + 1;
+  END LOOP;
+  RETURN jsonb_build_object('parts', parts, 'max_bytes', maxb, 'over_cap', bad, 'body_md5', md5(body),
+                            'after_last', pg_temp.getm(k, msg, parts + 1));
+END $h$;$hk$;
+    EXECUTE $hk$
+-- mutants: a reader is replaced as its owner (mcp_reader), as the migration creates it
+CREATE FUNCTION pg_temp.as_reader(q text) RETURNS void LANGUAGE plpgsql AS $h$
+BEGIN
+  GRANT CREATE ON SCHEMA public TO mcp_reader;
+  SET LOCAL ROLE mcp_reader;
+  EXECUTE q;
+  RESET ROLE;
+  REVOKE CREATE ON SCHEMA public FROM mcp_reader;
+END $h$;$hk$;
+    EXECUTE $hk$
+
+-- desktop rows, in the shape the desktop's projection sends (jcsProjection-4243.test.ts:47) and cloud_upsert_messages
+-- reads (20261123100000 cloud_upsert_messages): participants {from: string, to: [string], cc: [string]}
+CREATE FUNCTION pg_temp.mrow(lid text, kind text, subject text, body text, people jsonb, sent text, recv text,
+                             match_reason text, hidden boolean, thread text) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $h$
+  SELECT jsonb_build_object('local_id', lid, 'local_link_id', 'cm-' || lid, 'content_hash', pg_temp.h('m:' || lid || coalesce(body, '')),
+    'channel_kind', kind, 'channel', CASE WHEN kind = 'text' THEN 'imessage' ELSE 'email' END, 'direction', 'inbound',
+    'subject', subject, 'body_text', body, 'participants', people, 'thread_key', thread, 'sent_at', sent, 'received_at', recv,
+    'link_source', 'auto', 'link_confidence', CASE WHEN match_reason = 'address_missing' THEN 0.5 ELSE 1 END,
+    'match_reason', match_reason, 'linked_at', NULL, 'link_origin', 'link', 'hidden_from_export', hidden, 'source_updated_at', NULL)
+$h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.frow(lid text, msg text, name text, mime text, reason text) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $h$
+  SELECT jsonb_build_object('local_id', lid, 'content_hash', pg_temp.h('f:' || lid), 'filename', name, 'mime_type', mime,
+    'size_bytes', 60000000, 'not_saved_reason', reason, 'message_local_id', msg, 'message_channel_kind', CASE WHEN msg IS NULL THEN NULL ELSE 'email' END)
+$h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.msgs(u text, inst text, deal text, rows jsonb) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE r jsonb := pg_temp.as_user(u, 'cloud_upsert_messages', '%L::uuid, %L::uuid, %L::uuid, %L::jsonb', pg_temp.s(u), pg_temp.s(inst), pg_temp.s(deal), rows::text);
+BEGIN
+  IF r ->> 'ok' IS DISTINCT FROM 'true' OR EXISTS (SELECT 1 FROM jsonb_array_elements(r -> 'results') e WHERE e ->> 'status' <> 'applied') THEN
+    RAISE EXCEPTION 'FIXTURE messages on % failed: %', deal, left(r::text, 400);
+  END IF;
+  PERFORM pg_temp.put(e ->> 'local_id', (e ->> 'cloud_id')::uuid) FROM jsonb_array_elements(r -> 'results') e;
+  RETURN r;
+END $h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.files(u text, inst text, deal text, rows jsonb) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE r jsonb := pg_temp.as_user(u, 'cloud_upsert_files', '%L::uuid, %L::uuid, %L::uuid, %L::jsonb', pg_temp.s(u), pg_temp.s(inst), pg_temp.s(deal), rows::text);
+BEGIN
+  IF r ->> 'ok' IS DISTINCT FROM 'true' OR EXISTS (SELECT 1 FROM jsonb_array_elements(r -> 'results') e WHERE e ->> 'status' <> 'applied') THEN
+    RAISE EXCEPTION 'FIXTURE files on % failed: %', deal, left(r::text, 400);
+  END IF;
+  PERFORM pg_temp.put(e ->> 'local_id', (e ->> 'cloud_id')::uuid) FROM jsonb_array_elements(r -> 'results') e;
+  RETURN r;
+END $h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.deal(u text, inst text, k text, status text) RETURNS uuid LANGUAGE plpgsql AS $h$
+DECLARE r jsonb := pg_temp.as_user(u, 'cloud_upsert_deal', '%L::uuid, %L::jsonb', pg_temp.s(u),
+          jsonb_build_object('source_install_id', pg_temp.s(inst), 'local_id', 'p4263t-' || k, 'content_hash', pg_temp.h('d:' || k),
+                             'property_address', 'Fixture ' || k || ' Street', 'status', status)::text);
+BEGIN
+  IF r -> 'results' -> 0 ->> 'status' IS DISTINCT FROM 'applied' THEN RAISE EXCEPTION 'FIXTURE deal % failed: %', k, left(r::text, 400); END IF;
+  RETURN pg_temp.put(k, (r -> 'results' -> 0 ->> 'cloud_id')::uuid);
+END $h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.tomb(u text, inst text, kind text, ids uuid[]) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT pg_temp.as_user(u, 'cloud_tombstone', '%L::uuid, %L::uuid, %L, %L::uuid[]', pg_temp.s(u), pg_temp.s(inst), kind, ids::text)
+$h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.claim(u text, inst text, rep boolean) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT pg_temp.as_user(u, 'cloud_claim_install', '%L::uuid, %L::uuid, %L::boolean', pg_temp.s(u), pg_temp.s(inst), rep::text)
+$h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.ids(VARIADIC ks text[]) RETURNS jsonb LANGUAGE sql STABLE AS $h$
+  SELECT coalesce(jsonb_agg(to_jsonb(pg_temp.s(k)) ORDER BY pg_temp.s(k)), '[]') FROM unnest(ks) k
+$h$;$hk$;
+    EXECUTE $hk$
+CREATE FUNCTION pg_temp.sorted(a jsonb) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $h$
+  SELECT coalesce(jsonb_agg(e ORDER BY e #>> '{}'), '[]') FROM jsonb_array_elements(a) e
+$h$;
+$hk$;
+    /*HELPERS:end*/
+    EXECUTE $hk$CREATE FUNCTION pg_temp.fx_check(name text, ok boolean) RETURNS void LANGUAGE plpgsql AS $k$
+BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; END $k$$hk$;   /*FXCHECK*/
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.assign_member_addon(uuid,uuid,text,boolean,timestamp with time zone)')) IS DISTINCT FROM 'bb7adef0e33e289adb26588ab2bacc73' THEN
       RAISE EXCEPTION 'fixture producer public.assign_member_addon(uuid,uuid,text,boolean,timestamp with time zone) is not at body bb7adef0e33e289adb26588ab2bacc73';
     END IF;
@@ -149,6 +385,9 @@ BEGIN
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_authorize_begin(text,text,text,text,text,text,text,text,bytea,bytea)')) IS DISTINCT FROM '98521f85e9e1d42c38f3f2e4f5fa743b' THEN
       RAISE EXCEPTION 'fixture producer public.mcp_authorize_begin(text,text,text,text,text,text,text,text,bytea,bytea) is not at body 98521f85e9e1d42c38f3f2e4f5fa743b';
     END IF;
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_authorize_view(text,bytea)')) IS DISTINCT FROM '18bd5cc8788ff45288733b57ce9d4d65' THEN
+      RAISE EXCEPTION 'fixture producer public.mcp_authorize_view(text,bytea) is not at body 18bd5cc8788ff45288733b57ce9d4d65';
+    END IF;
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)')) IS DISTINCT FROM '74eec35a352a096604b882aa24255e05' THEN
       RAISE EXCEPTION 'fixture producer public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea) is not at body 74eec35a352a096604b882aa24255e05';
     END IF;
@@ -159,7 +398,8 @@ BEGIN
       RAISE EXCEPTION 'fixture producer public.set_my_cloud_autosave(uuid,boolean,integer,uuid) is not at body 4af58ae42a0b2bb90deec5793599f704';
     END IF;
     /*FIXTURE:body*/
-    fx := fx || jsonb_build_object('placeholder', 'PLACEHOLDER');   /*FIXTURE:placeholder*/
+    PERFORM pg_temp.put('RUN', gen_random_uuid());
+    PERFORM pg_temp.fx_check('structure reads the catalogue only', true);
     /*FIXTURE:end*/
     fx_ok := true;
   EXCEPTION WHEN OTHERS THEN
@@ -184,8 +424,100 @@ BEGIN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:ST1_postcheck_passes*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; t jsonb; i jsonb; n0 bigint; n1 bigint;
+      BEGIN
+        EXECUTE $pc4271m2$DO $post4271m2$
+DECLARE v jsonb; bad text[];
+BEGIN
+  SELECT jsonb_build_object(
+    '_mcp_r_list_deal_messages', (SELECT md5(p.prosrc) = 'affe14f625104362c901139075341e9c' AND p.prosecdef = true AND p.provolatile = 's'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'mcp_reader'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['mcp_reader', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)'::regprocedure),
+    '_mcp_r_get_message', (SELECT md5(p.prosrc) = 'ba8bd5ed1f74d5d6ede1d6c92ef2cafa' AND p.prosecdef = true AND p.provolatile = 's'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'mcp_reader'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['mcp_reader', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._mcp_r_get_message(uuid,integer)'::regprocedure),
+    'mcp_get_message', (SELECT md5(p.prosrc) = 'c21687cefc90936d3fc61702a120b0a1' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['anon', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.mcp_get_message(text,bytea,text,text,integer)'::regprocedure),
+    'mcp_list_my_message_reads', (SELECT md5(p.prosrc) = 'b7a43553cb9954129c976f4135daa6a5' AND p.prosecdef = true AND p.provolatile = 's'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.mcp_list_my_message_reads(text,integer)'::regprocedure),
+    'mcp_exchange_code', (SELECT md5(p.prosrc) = '74eec35a352a096604b882aa24255e05' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['anon', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)'::regprocedure),
+    'ai_app_notice_claim', (SELECT md5(p.prosrc) = '3afa9732c3215251ec292b1cf67b70a2' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres', 'service_role']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.ai_app_notice_claim(integer)'::regprocedure),
+    '_mcp_todo_call', (SELECT md5(p.prosrc) = '24dc57e7e421bf61eb49e5a51a14436a' AND p.prosecdef = false AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._mcp_todo_call(text,bytea,text,text,jsonb)'::regprocedure),
+    '_mcp_connection_scope_fixed', (SELECT md5(p.prosrc) = '798722e209532bfdf6c0d4e09272cdea' AND NOT p.prosecdef AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._mcp_connection_scope_fixed()'::regprocedure),
+    'mcp_connections_scope_fixed', EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'mcp_connections_scope_fixed' AND t.tgrelid = 'public.mcp_connections'::regclass
+                      AND NOT t.tgisinternal AND t.tgenabled = 'O' AND t.tgfoid = 'public._mcp_connection_scope_fixed()'::regprocedure),
+    '_mcp_connection_scope_max_fixed', (SELECT md5(p.prosrc) = '186f5f8ec6fb31a3265dd24ac67adbde' AND NOT p.prosecdef AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._mcp_connection_scope_max_fixed()'::regprocedure),
+    'mcp_connections_scope_max_fixed', EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'mcp_connections_scope_max_fixed' AND t.tgrelid = 'public.mcp_connections'::regclass
+                      AND NOT t.tgisinternal AND t.tgenabled = 'O' AND t.tgfoid = 'public._mcp_connection_scope_max_fixed()'::regprocedure),
+    'message_scope_max', EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.mcp_connections'::regclass
+                                  AND a.attname = 'message_scope_max' AND a.atttypid = 'text'::regtype AND a.attnotnull AND NOT a.attisdropped)
+                         AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'mcp_connections_message_scope_max_ck'
+                                      AND k.conrelid = 'public.mcp_connections'::regclass AND k.convalidated),
+    'read_deal_nullable', EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.mcp_message_reads'::regclass
+                                   AND a.attname = 'cloud_deal_id' AND NOT a.attnotnull AND NOT a.attisdropped),
+    'can_change_todos', EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.ai_app_connect_notices'::regclass
+                                 AND a.attname = 'can_change_todos' AND a.atttypid = 'boolean'::regtype AND a.attnotnull AND NOT a.attisdropped),
+    'retired_no_api_privilege', NOT (has_table_privilege('anon', 'public.cloud_deal_messages', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_any_column_privilege('anon', 'public.cloud_deal_messages', 'SELECT, INSERT, UPDATE, REFERENCES')
+                                     OR has_table_privilege('authenticated', 'public.cloud_deal_messages', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_any_column_privilege('authenticated', 'public.cloud_deal_messages', 'SELECT, INSERT, UPDATE, REFERENCES')
+                                     OR has_table_privilege('service_role', 'public.cloud_deal_messages', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_any_column_privilege('service_role', 'public.cloud_deal_messages', 'SELECT, INSERT, UPDATE, REFERENCES')
+                                     OR has_table_privilege('anon', 'public.cloud_deal_files', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_any_column_privilege('anon', 'public.cloud_deal_files', 'SELECT, INSERT, UPDATE, REFERENCES')
+                                     OR has_table_privilege('authenticated', 'public.cloud_deal_files', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_any_column_privilege('authenticated', 'public.cloud_deal_files', 'SELECT, INSERT, UPDATE, REFERENCES')
+                                     OR has_table_privilege('service_role', 'public.cloud_deal_files', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_any_column_privilege('service_role', 'public.cloud_deal_files', 'SELECT, INSERT, UPDATE, REFERENCES')),
+    'reader_policies', ((SELECT count(*) FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_messages') = 1
+                         AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_messages' AND p.policyname = 'cloud_messages_select_own' AND p.permissive = 'PERMISSIVE' AND p.cmd = 'SELECT' AND p.roles = '{mcp_reader}' AND p.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))' AND p.with_check IS NULL)
+                         AND (SELECT count(*) FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_message_links') = 1
+                         AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_message_links' AND p.policyname = 'cloud_message_links_select_own' AND p.permissive = 'PERMISSIVE' AND p.cmd = 'SELECT' AND p.roles = '{mcp_reader}' AND p.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))' AND p.with_check IS NULL)
+                         AND (SELECT count(*) FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_message_files') = 1
+                         AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_message_files' AND p.policyname = 'cloud_message_files_select_own' AND p.permissive = 'PERMISSIVE' AND p.cmd = 'SELECT' AND p.roles = '{mcp_reader}' AND p.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))' AND p.with_check IS NULL)
+                         AND (SELECT count(*) FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_deals') = 1
+                         AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_deals' AND p.policyname = 'cloud_deals_select_own' AND p.permissive = 'PERMISSIVE' AND p.cmd = 'SELECT' AND p.roles = '{authenticated}' AND p.qual = '(owner_user_id = ( SELECT auth.uid() AS uid))' AND p.with_check IS NULL)),
+    'retired_named_by_no_function', (SELECT count(*) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+                        AND (strpos(p.prosrc, 'cloud_deal_messages') > 0 OR strpos(p.prosrc, 'cloud_deal_files') > 0)) = 0) INTO v;
+  SELECT array_agg(e.key ORDER BY e.key) INTO bad FROM jsonb_each(v) e WHERE e.value IS DISTINCT FROM 'true'::jsonb;
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'POST-CHECK 20261203110000 FAILED: %', bad;
+  END IF;
+END
+$post4271m2$;$pc4271m2$;
+        res := pg_temp.pass(true, 'post-check');
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -204,8 +536,10 @@ BEGIN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:ST2_no_function_body_names_retired_tables*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; t jsonb; i jsonb; n0 bigint; n1 bigint;
+      BEGIN
+        res := pg_temp.pass((SELECT count(*) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND (strpos(p.prosrc, 'cloud_deal_messages') > 0 OR strpos(p.prosrc, 'cloud_deal_files') > 0)) = 0, 'a public function body names a retired table');
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -224,8 +558,15 @@ BEGIN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:ST3_retired_tables_no_api_role_privilege*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; t jsonb; i jsonb; n0 bigint; n1 bigint;
+      BEGIN
+        res := pg_temp.pass(NOT (has_table_privilege('anon', 'public.cloud_deal_messages', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_any_column_privilege('anon', 'public.cloud_deal_messages', 'SELECT, INSERT, UPDATE, REFERENCES')
+                                     OR has_table_privilege('authenticated', 'public.cloud_deal_messages', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_any_column_privilege('authenticated', 'public.cloud_deal_messages', 'SELECT, INSERT, UPDATE, REFERENCES')
+                                     OR has_table_privilege('service_role', 'public.cloud_deal_messages', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_any_column_privilege('service_role', 'public.cloud_deal_messages', 'SELECT, INSERT, UPDATE, REFERENCES')
+                                     OR has_table_privilege('anon', 'public.cloud_deal_files', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_any_column_privilege('anon', 'public.cloud_deal_files', 'SELECT, INSERT, UPDATE, REFERENCES')
+                                     OR has_table_privilege('authenticated', 'public.cloud_deal_files', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_any_column_privilege('authenticated', 'public.cloud_deal_files', 'SELECT, INSERT, UPDATE, REFERENCES')
+                                     OR has_table_privilege('service_role', 'public.cloud_deal_files', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') OR has_any_column_privilege('service_role', 'public.cloud_deal_files', 'SELECT, INSERT, UPDATE, REFERENCES')), 'an API role holds a privilege on a retired table');
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -244,8 +585,10 @@ BEGIN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:ST4_composite_owner_keys_present_and_validated*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; t jsonb; i jsonb; n0 bigint; n1 bigint;
+      BEGIN
+        res := pg_temp.pass(EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid = 'public.cloud_message_links'::regclass AND k.conname = 'cloud_message_links_message_fk' AND k.convalidated AND pg_catalog.pg_get_constraintdef(k.oid) LIKE 'FOREIGN KEY (cloud_message_id, owner_user_id) REFERENCES cloud_messages(id, owner_user_id)%') AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid = 'public.cloud_message_links'::regclass AND k.conname = 'cloud_message_links_deal_fk' AND k.convalidated AND pg_catalog.pg_get_constraintdef(k.oid) LIKE 'FOREIGN KEY (cloud_deal_id, owner_user_id) REFERENCES cloud_deals(id, owner_user_id)%'), 'a composite owner key is missing or not validated');
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -264,8 +607,10 @@ BEGIN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:ST5_new_columns_and_triggers_present*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; t jsonb; i jsonb; n0 bigint; n1 bigint;
+      BEGIN
+        res := pg_temp.pass(EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.mcp_connections'::regclass AND a.attname = 'message_scope_max' AND NOT a.attisdropped) AND EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.ai_app_connect_notices'::regclass AND a.attname = 'can_change_todos' AND NOT a.attisdropped) AND (SELECT count(*) FROM pg_catalog.pg_trigger t WHERE t.tgrelid = 'public.mcp_connections'::regclass AND t.tgenabled = 'O' AND t.tgname IN ('mcp_connections_scope_fixed', 'mcp_connections_scope_max_fixed')) = 2, 'columns or triggers missing');
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -284,8 +629,11 @@ BEGIN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:CT1b_todo_tables_fingerprint_after_m2*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; t jsonb; i jsonb; n0 bigint; n1 bigint;
+      BEGIN
+        v := jsonb_build_object('fp', md5((SELECT string_agg(c.relname || ':' || coalesce(c.relacl::text, '') || ':' || coalesce((SELECT string_agg(a.attname || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod), ',' ORDER BY a.attnum) FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '') || ':' || coalesce((SELECT string_agg(k.conname || '=' || pg_catalog.pg_get_constraintdef(k.oid), ',' ORDER BY k.conname) FROM pg_catalog.pg_constraint k WHERE k.conrelid = c.oid), '') || ':' || coalesce((SELECT string_agg(t.tgname, ',' ORDER BY t.tgname) FROM pg_catalog.pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal), ''), '|' ORDER BY c.relname) FROM pg_catalog.pg_class c WHERE c.oid IN ('public.cloud_deal_checklists'::regclass, 'public.cloud_deal_checklist_items'::regclass, 'public.cloud_todo_history'::regclass, 'public.cloud_todo_ops'::regclass, 'public.cloud_todo_feed_head'::regclass))));
+        res := pg_temp.pass(v ->> 'fp' = NULL, 'todo tables fingerprint ' || coalesce(v ->> 'fp', '-') || ' (pin: model.TODO_TABLES_FINGERPRINT, recorded by m1 C-T1 on the dry run)');
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -293,6 +641,7 @@ BEGIN
     r := r || jsonb_build_object('unit:CT1b_todo_tables_fingerprint_after_m2', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int));
   END IF;
   -- the rollback part: runs after the units whether or not the call was cut   /*ROLLBACK:part*/
+  fp1b := CASE WHEN fx_ok THEN md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.ai_app_connect_notices x WHERE x.user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_autosave_settings x WHERE x.user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_deal_checklist_items x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_deals x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_message_files x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_messages x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_todo_history x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.mcp_call_log x WHERE x.user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.mcp_connections x WHERE x.user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.mcp_message_reads x WHERE x.user_id = ANY (fx_owners)))) END;
   fp0b := md5(concat_ws('|',
       coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
                 FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)')), '(absent 38e0f33ec97b725169f6da2c88de076c)'),
@@ -362,7 +711,6 @@ BEGIN
                 || ';' || coalesce((SELECT string_agg(t.tgname::text || t.tgenabled::text, ',' ORDER BY t.tgname::text COLLATE "C")
                                     FROM pg_catalog.pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal), '')
                 FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.cloud_deal_files')), '(absent 8f8c28aa18e7580f40ec8b2b5c978a7f)')));
-  fp1b := CASE WHEN fx_ok THEN md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.ai_app_connect_notices x WHERE x.user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_autosave_settings x WHERE x.user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_deal_checklist_items x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_deals x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_message_files x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_messages x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_todo_history x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.mcp_call_log x WHERE x.user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.mcp_connections x WHERE x.user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.mcp_message_reads x WHERE x.user_id = ANY (fx_owners)))) END;
   r := r || jsonb_build_object('rollback_part', CASE
     WHEN rb_err IS NOT NULL THEN rb_err
     WHEN na THEN 'ok'

@@ -221,11 +221,11 @@ CALLS_TRAPPING = {
     'GW1_get_tool_answers_frame_v3': ['mcp_get_message'],
     'CI3_ceiling_all_answers_identical': ['mcp_get_message', 'mcp_list_deal_messages'],
     'RL1_get_logs_one_row_first_deal': ['mcp_get_message'],
+    'CW5d_other_accounts_item_answers_not_found': ['mcp_add_todo', 'mcp_update_todo'],
     'CW5d_refused_on_inactive_computer_deal': ['mcp_add_todo', 'mcp_update_todo'],
     'CW5d_applied_on_active_computer_deal': ['mcp_update_todo'],
     'CW5d_applied_with_one_computer_off': ['mcp_update_todo'],
     'CI3b_account_level_all_answers_identical': ['mcp_get_message', 'mcp_list_deal_messages'],
-    'CW5d_other_accounts_item_answers_not_found': ['mcp_update_todo'],
     'CAP1_list_and_get_answers_captured': ['mcp_list_deal_messages', 'mcp_get_message'],
     'CI4m_get_logged_with_null_deal': ['mcp_get_message'],
     'CW5dm_inactive_computer_check_dropped': ['mcp_update_todo'],
@@ -328,7 +328,9 @@ DIRECT_TABLES = {
     'public.cloud_release_switches': 'the coordinator\'s UPDATE is the only writer (messages_upload, one_computer for this call)',
     'public.mcp_write_settings': 'the coordinator\'s UPDATE is the only writer (writes_enabled for this call)',
     'public.mcp_settings': 'the portal secret and enabled for this call only (the portal holds the real secret)',
-    'public.mcp_rate_counters': 'the fixture\'s own per-minute buckets, cleared by pg_temp.tool so repeated calls are not rate limited',
+    'public.mcp_rate_counters': 'the fixture\'s own per-minute buckets, cleared so repeated calls are not rate limited',
+    'public.cloud_messages': 'SUBSTITUTE S1, S2, S8: a message on a computer other than its deal\'s, a scope_reason \'all\', a removed message with a live link: no real producer makes these rows',
+    'public.cloud_message_links': 'SUBSTITUTE S3: a link in state \'suggested\': the upload writer refuses review-queue rows',
 }
 # The real producers the fixture will call, pinned at the body the committed database holds (M1's and M2's where they
 # replace one); the kit asserts each md5 before the fixture runs.
@@ -345,6 +347,10 @@ FIXTURE_PRODUCERS = {
     'public.mcp_authorize_begin(text,text,text,text,text,text,text,text,bytea,bytea)': '98521f85e9e1d42c38f3f2e4f5fa743b',
     'public.mcp_authorize_approve(text,bytea,text,bytea)': 'bddeb78139828a444715cc77d4482d78',
     'public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)': '74eec35a352a096604b882aa24255e05',
+    'public.mcp_authorize_view(text,bytea)': '18bd5cc8788ff45288733b57ce9d4d65',
+    # mcp_add_todo and mcp_get_message (called by the fixture through the helpers) are NOT listed here: the kit's
+    # producer assert names them in pg_catalog.to_regprocedure('...'), which its call rule reads as a call outside any unit
 }
 # Fixture calls to functions that catch the cancel: the read-log rows controls-3 reads are written by the get tool.
-FIXTURE_CALLS_TRAPPING = {'controls-3': ['mcp_get_message']}
+# every stage built on the base fixture: add_todo (the todo items) and get_message (one read-log row)
+FIXTURE_CALLS_TRAPPING = {s: ['mcp_add_todo', 'mcp_get_message'] for s in STAGES if s not in ('structure', 'cap', 'mutants-5')}
