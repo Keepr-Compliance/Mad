@@ -33,16 +33,154 @@ DECLARE
   cut boolean := false;
   t_u timestamptz;
   wo text;
+  fx_owners uuid[] := '{}';
+  fx jsonb := '{}';
+  fx_ok boolean := false;
+  na boolean := false;
+  t_f timestamptz;
+  fp0 text;
+  fp1 text;
+  fp0b text;
+  fp1b text;
+  rb_err text;
 BEGIN
   r := r || jsonb_build_object('t_start', clock_timestamp(),
     'ledger_version', (SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version = '20261203110000'));
+  IF NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = '20261203100000') OR NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = '20261203110000') THEN   /*LEDGER:check*/
+    na := true;
+    r := r || jsonb_build_object('not_applicable', 'ledger: requires 20261203100000, requires 20261203110000');
+  END IF;
+  fp0 := md5(concat_ws('|',
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)')), '(absent 38e0f33ec97b725169f6da2c88de076c)'),
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer)')), '(absent 837bdc3380c8eba09bff3ced32269c1d)'),
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_get_message(text,bytea,text,text,integer)')), '(absent 601bf2891774fd9b654b1056715c331e)'),
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_list_my_message_reads(text,integer)')), '(absent 8368808c72898a8db18b9b8b46d076d8)'),
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)')), '(absent 70905f5f02bc33380f85baf38f1019ec)'),
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.ai_app_notice_claim(integer)')), '(absent 124efe7f964eb8bb6d5a46e5bc19c3f5)'),
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_todo_call(text,bytea,text,text,jsonb)')), '(absent 7f1a049fbd0ac2accb3a83ac33cd80d6)'),
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_connection_scope_fixed()')), '(absent 423462c2afa733f5a05029952ccb9435)'),
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_connection_scope_max_fixed()')), '(absent 70a2b6ed7bf8cddb9299a2a5bc694da2)'),
+      coalesce((SELECT coalesce(c.relacl::text, '') || ';' || c.relrowsecurity::text
+                || ';' || coalesce((SELECT string_agg(a.attname::text || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull::text, ',' ORDER BY a.attnum)
+                                    FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '')
+                || ';' || coalesce((SELECT string_agg(k.conname::text || '=' || pg_catalog.pg_get_constraintdef(k.oid), ',' ORDER BY k.conname::text COLLATE "C")
+                                    FROM pg_catalog.pg_constraint k WHERE k.conrelid = c.oid), '')
+                || ';' || coalesce((SELECT string_agg(y.polname::text || '=' || coalesce(pg_catalog.pg_get_expr(y.polqual, y.polrelid), '') || y.polroles::text, ',' ORDER BY y.polname::text COLLATE "C")
+                                    FROM pg_catalog.pg_policy y WHERE y.polrelid = c.oid), '')
+                || ';' || coalesce((SELECT string_agg(t.tgname::text || t.tgenabled::text, ',' ORDER BY t.tgname::text COLLATE "C")
+                                    FROM pg_catalog.pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal), '')
+                FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.mcp_connections')), '(absent 9b1eab292e2056f7f613a985066db708)'),
+      coalesce((SELECT coalesce(c.relacl::text, '') || ';' || c.relrowsecurity::text
+                || ';' || coalesce((SELECT string_agg(a.attname::text || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull::text, ',' ORDER BY a.attnum)
+                                    FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '')
+                || ';' || coalesce((SELECT string_agg(k.conname::text || '=' || pg_catalog.pg_get_constraintdef(k.oid), ',' ORDER BY k.conname::text COLLATE "C")
+                                    FROM pg_catalog.pg_constraint k WHERE k.conrelid = c.oid), '')
+                || ';' || coalesce((SELECT string_agg(y.polname::text || '=' || coalesce(pg_catalog.pg_get_expr(y.polqual, y.polrelid), '') || y.polroles::text, ',' ORDER BY y.polname::text COLLATE "C")
+                                    FROM pg_catalog.pg_policy y WHERE y.polrelid = c.oid), '')
+                || ';' || coalesce((SELECT string_agg(t.tgname::text || t.tgenabled::text, ',' ORDER BY t.tgname::text COLLATE "C")
+                                    FROM pg_catalog.pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal), '')
+                FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.mcp_message_reads')), '(absent 8d8d7b503ab6e00686c23722127a03e7)'),
+      coalesce((SELECT coalesce(c.relacl::text, '') || ';' || c.relrowsecurity::text
+                || ';' || coalesce((SELECT string_agg(a.attname::text || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull::text, ',' ORDER BY a.attnum)
+                                    FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '')
+                || ';' || coalesce((SELECT string_agg(k.conname::text || '=' || pg_catalog.pg_get_constraintdef(k.oid), ',' ORDER BY k.conname::text COLLATE "C")
+                                    FROM pg_catalog.pg_constraint k WHERE k.conrelid = c.oid), '')
+                || ';' || coalesce((SELECT string_agg(y.polname::text || '=' || coalesce(pg_catalog.pg_get_expr(y.polqual, y.polrelid), '') || y.polroles::text, ',' ORDER BY y.polname::text COLLATE "C")
+                                    FROM pg_catalog.pg_policy y WHERE y.polrelid = c.oid), '')
+                || ';' || coalesce((SELECT string_agg(t.tgname::text || t.tgenabled::text, ',' ORDER BY t.tgname::text COLLATE "C")
+                                    FROM pg_catalog.pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal), '')
+                FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.ai_app_connect_notices')), '(absent 184f5a3dd25de2e27baf8ce7ff876350)'),
+      coalesce((SELECT coalesce(c.relacl::text, '') || ';' || c.relrowsecurity::text
+                || ';' || coalesce((SELECT string_agg(a.attname::text || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull::text, ',' ORDER BY a.attnum)
+                                    FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '')
+                || ';' || coalesce((SELECT string_agg(k.conname::text || '=' || pg_catalog.pg_get_constraintdef(k.oid), ',' ORDER BY k.conname::text COLLATE "C")
+                                    FROM pg_catalog.pg_constraint k WHERE k.conrelid = c.oid), '')
+                || ';' || coalesce((SELECT string_agg(y.polname::text || '=' || coalesce(pg_catalog.pg_get_expr(y.polqual, y.polrelid), '') || y.polroles::text, ',' ORDER BY y.polname::text COLLATE "C")
+                                    FROM pg_catalog.pg_policy y WHERE y.polrelid = c.oid), '')
+                || ';' || coalesce((SELECT string_agg(t.tgname::text || t.tgenabled::text, ',' ORDER BY t.tgname::text COLLATE "C")
+                                    FROM pg_catalog.pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal), '')
+                FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.cloud_deal_messages')), '(absent 28901365db1e1b2177f47b3a581c667b)'),
+      coalesce((SELECT coalesce(c.relacl::text, '') || ';' || c.relrowsecurity::text
+                || ';' || coalesce((SELECT string_agg(a.attname::text || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull::text, ',' ORDER BY a.attnum)
+                                    FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '')
+                || ';' || coalesce((SELECT string_agg(k.conname::text || '=' || pg_catalog.pg_get_constraintdef(k.oid), ',' ORDER BY k.conname::text COLLATE "C")
+                                    FROM pg_catalog.pg_constraint k WHERE k.conrelid = c.oid), '')
+                || ';' || coalesce((SELECT string_agg(y.polname::text || '=' || coalesce(pg_catalog.pg_get_expr(y.polqual, y.polrelid), '') || y.polroles::text, ',' ORDER BY y.polname::text COLLATE "C")
+                                    FROM pg_catalog.pg_policy y WHERE y.polrelid = c.oid), '')
+                || ';' || coalesce((SELECT string_agg(t.tgname::text || t.tgenabled::text, ',' ORDER BY t.tgname::text COLLATE "C")
+                                    FROM pg_catalog.pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal), '')
+                FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.cloud_deal_files')), '(absent 8f8c28aa18e7580f40ec8b2b5c978a7f)')));
+  -- the fixture section: built once, NOT undone here (every unit starts from it; the final RAISE undoes everything)
+  t_f := clock_timestamp();
+  IF NOT na THEN
+  BEGIN   /*FIXTURE:section*/
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.assign_member_addon(uuid,uuid,text,boolean,timestamp with time zone)')) IS DISTINCT FROM 'bb7adef0e33e289adb26588ab2bacc73' THEN
+      RAISE EXCEPTION 'fixture producer public.assign_member_addon(uuid,uuid,text,boolean,timestamp with time zone) is not at body bb7adef0e33e289adb26588ab2bacc73';
+    END IF;
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_claim_install(uuid,uuid,boolean)')) IS DISTINCT FROM '93fe1f5c48855e5f70950dcb7b5fca09' THEN
+      RAISE EXCEPTION 'fixture producer public.cloud_claim_install(uuid,uuid,boolean) is not at body 93fe1f5c48855e5f70950dcb7b5fca09';
+    END IF;
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_delete_deal(uuid,uuid)')) IS DISTINCT FROM '8890663b333c5bfe6ef6d79dd8174cb4' THEN
+      RAISE EXCEPTION 'fixture producer public.cloud_delete_deal(uuid,uuid) is not at body 8890663b333c5bfe6ef6d79dd8174cb4';
+    END IF;
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_todo_push(uuid,uuid,text,jsonb)')) IS DISTINCT FROM '300de7ee13eeffb029773b1c41a900b7' THEN
+      RAISE EXCEPTION 'fixture producer public.cloud_todo_push(uuid,uuid,text,jsonb) is not at body 300de7ee13eeffb029773b1c41a900b7';
+    END IF;
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')) IS DISTINCT FROM 'dbbeb05a945a1a0bebb638db8254f37c' THEN
+      RAISE EXCEPTION 'fixture producer public.cloud_tombstone(uuid,uuid,text,uuid[]) is not at body dbbeb05a945a1a0bebb638db8254f37c';
+    END IF;
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_deal(uuid,jsonb)')) IS DISTINCT FROM '49fe9c6b681dadbc5311c30f4d2f472d' THEN
+      RAISE EXCEPTION 'fixture producer public.cloud_upsert_deal(uuid,jsonb) is not at body 49fe9c6b681dadbc5311c30f4d2f472d';
+    END IF;
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)')) IS DISTINCT FROM '59c5fa90b6ddf25d566e210503b4faac' THEN
+      RAISE EXCEPTION 'fixture producer public.cloud_upsert_messages(uuid,uuid,uuid,jsonb) is not at body 59c5fa90b6ddf25d566e210503b4faac';
+    END IF;
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_authorize_approve(text,bytea,text,bytea)')) IS DISTINCT FROM 'bddeb78139828a444715cc77d4482d78' THEN
+      RAISE EXCEPTION 'fixture producer public.mcp_authorize_approve(text,bytea,text,bytea) is not at body bddeb78139828a444715cc77d4482d78';
+    END IF;
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_authorize_begin(text,text,text,text,text,text,text,text,bytea,bytea)')) IS DISTINCT FROM '98521f85e9e1d42c38f3f2e4f5fa743b' THEN
+      RAISE EXCEPTION 'fixture producer public.mcp_authorize_begin(text,text,text,text,text,text,text,text,bytea,bytea) is not at body 98521f85e9e1d42c38f3f2e4f5fa743b';
+    END IF;
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)')) IS DISTINCT FROM '74eec35a352a096604b882aa24255e05' THEN
+      RAISE EXCEPTION 'fixture producer public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea) is not at body 74eec35a352a096604b882aa24255e05';
+    END IF;
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_register_client(text,text,text,text[],bytea)')) IS DISTINCT FROM 'ac3e98941cd2f5ef50a16d6409438fb4' THEN
+      RAISE EXCEPTION 'fixture producer public.mcp_register_client(text,text,text,text[],bytea) is not at body ac3e98941cd2f5ef50a16d6409438fb4';
+    END IF;
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)')) IS DISTINCT FROM '4af58ae42a0b2bb90deec5793599f704' THEN
+      RAISE EXCEPTION 'fixture producer public.set_my_cloud_autosave(uuid,boolean,integer,uuid) is not at body 4af58ae42a0b2bb90deec5793599f704';
+    END IF;
+    /*FIXTURE:body*/
+    fx := fx || jsonb_build_object('placeholder', 'PLACEHOLDER');   /*FIXTURE:placeholder*/
+    /*FIXTURE:end*/
+    fx_ok := true;
+  EXCEPTION WHEN OTHERS THEN
+    fx_ok := false;
+    r := r || jsonb_build_object('fixture', jsonb_build_object('res', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)));
+  END;
+  END IF;
+  IF fx_ok THEN
+    fp1 := md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.ai_app_connect_notices x WHERE x.user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_autosave_settings x WHERE x.user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_deal_checklist_items x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_deals x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_message_files x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_messages x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_todo_history x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.mcp_call_log x WHERE x.user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.mcp_connections x WHERE x.user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.mcp_message_reads x WHERE x.user_id = ANY (fx_owners))));
+    r := r || jsonb_build_object('fixture', jsonb_build_object('res', 'ok', 'ms', round(extract(epoch FROM clock_timestamp() - t_f) * 1000)::int,
+                                 'owners', coalesce(array_length(fx_owners, 1), 0), 'handles', (SELECT count(*) FROM jsonb_object_keys(fx))));
+  END IF;
   -- CI3_ceiling_all_answers_identical
   IF NOT cut AND clock_timestamp() - now() > interval '22 seconds' THEN   /*CUT:check*/
     cut := true;
     r := r || jsonb_build_object('cut', jsonb_build_object('before', 'CI3_ceiling_all_answers_identical', 'elapsed_ms', round(extract(epoch FROM clock_timestamp() - now()) * 1000)::int));
   END IF;
-  IF cut THEN
-    r := r || jsonb_build_object('unit:CI3_ceiling_all_answers_identical', jsonb_build_object('not_run', true));
+  IF cut OR NOT fx_ok THEN
+    r := r || jsonb_build_object('unit:CI3_ceiling_all_answers_identical', jsonb_build_object('not_run', true, 'reason',
+                CASE WHEN cut THEN 'cut' WHEN na THEN 'not_applicable' ELSE 'fixture_failed' END));
   ELSE
     t_u := clock_timestamp();
     res := NULL;
@@ -67,8 +205,9 @@ BEGIN
     cut := true;
     r := r || jsonb_build_object('cut', jsonb_build_object('before', 'CI3i_ceiling_change_refused', 'elapsed_ms', round(extract(epoch FROM clock_timestamp() - now()) * 1000)::int));
   END IF;
-  IF cut THEN
-    r := r || jsonb_build_object('unit:CI3i_ceiling_change_refused', jsonb_build_object('not_run', true));
+  IF cut OR NOT fx_ok THEN
+    r := r || jsonb_build_object('unit:CI3i_ceiling_change_refused', jsonb_build_object('not_run', true, 'reason',
+                CASE WHEN cut THEN 'cut' WHEN na THEN 'not_applicable' ELSE 'fixture_failed' END));
   ELSE
     t_u := clock_timestamp();
     res := NULL;
@@ -86,8 +225,9 @@ BEGIN
     cut := true;
     r := r || jsonb_build_object('cut', jsonb_build_object('before', 'CI4_read_log_never_null_deal', 'elapsed_ms', round(extract(epoch FROM clock_timestamp() - now()) * 1000)::int));
   END IF;
-  IF cut THEN
-    r := r || jsonb_build_object('unit:CI4_read_log_never_null_deal', jsonb_build_object('not_run', true));
+  IF cut OR NOT fx_ok THEN
+    r := r || jsonb_build_object('unit:CI4_read_log_never_null_deal', jsonb_build_object('not_run', true, 'reason',
+                CASE WHEN cut THEN 'cut' WHEN na THEN 'not_applicable' ELSE 'fixture_failed' END));
   ELSE
     t_u := clock_timestamp();
     res := NULL;
@@ -105,8 +245,9 @@ BEGIN
     cut := true;
     r := r || jsonb_build_object('cut', jsonb_build_object('before', 'RL1_get_logs_one_row_first_deal', 'elapsed_ms', round(extract(epoch FROM clock_timestamp() - now()) * 1000)::int));
   END IF;
-  IF cut THEN
-    r := r || jsonb_build_object('unit:RL1_get_logs_one_row_first_deal', jsonb_build_object('not_run', true));
+  IF cut OR NOT fx_ok THEN
+    r := r || jsonb_build_object('unit:RL1_get_logs_one_row_first_deal', jsonb_build_object('not_run', true, 'reason',
+                CASE WHEN cut THEN 'cut' WHEN na THEN 'not_applicable' ELSE 'fixture_failed' END));
   ELSE
     t_u := clock_timestamp();
     res := NULL;
@@ -128,8 +269,9 @@ BEGIN
     cut := true;
     r := r || jsonb_build_object('cut', jsonb_build_object('before', 'RL2_reads_list_shows_removed_message', 'elapsed_ms', round(extract(epoch FROM clock_timestamp() - now()) * 1000)::int));
   END IF;
-  IF cut THEN
-    r := r || jsonb_build_object('unit:RL2_reads_list_shows_removed_message', jsonb_build_object('not_run', true));
+  IF cut OR NOT fx_ok THEN
+    r := r || jsonb_build_object('unit:RL2_reads_list_shows_removed_message', jsonb_build_object('not_run', true, 'reason',
+                CASE WHEN cut THEN 'cut' WHEN na THEN 'not_applicable' ELSE 'fixture_failed' END));
   ELSE
     t_u := clock_timestamp();
     res := NULL;
@@ -147,8 +289,9 @@ BEGIN
     cut := true;
     r := r || jsonb_build_object('cut', jsonb_build_object('before', 'CW3b_scope_change_refused', 'elapsed_ms', round(extract(epoch FROM clock_timestamp() - now()) * 1000)::int));
   END IF;
-  IF cut THEN
-    r := r || jsonb_build_object('unit:CW3b_scope_change_refused', jsonb_build_object('not_run', true));
+  IF cut OR NOT fx_ok THEN
+    r := r || jsonb_build_object('unit:CW3b_scope_change_refused', jsonb_build_object('not_run', true, 'reason',
+                CASE WHEN cut THEN 'cut' WHEN na THEN 'not_applicable' ELSE 'fixture_failed' END));
   ELSE
     t_u := clock_timestamp();
     res := NULL;
@@ -166,8 +309,9 @@ BEGIN
     cut := true;
     r := r || jsonb_build_object('cut', jsonb_build_object('before', 'CN1_exchange_sets_can_change_todos', 'elapsed_ms', round(extract(epoch FROM clock_timestamp() - now()) * 1000)::int));
   END IF;
-  IF cut THEN
-    r := r || jsonb_build_object('unit:CN1_exchange_sets_can_change_todos', jsonb_build_object('not_run', true));
+  IF cut OR NOT fx_ok THEN
+    r := r || jsonb_build_object('unit:CN1_exchange_sets_can_change_todos', jsonb_build_object('not_run', true, 'reason',
+                CASE WHEN cut THEN 'cut' WHEN na THEN 'not_applicable' ELSE 'fixture_failed' END));
   ELSE
     t_u := clock_timestamp();
     res := NULL;
@@ -185,8 +329,9 @@ BEGIN
     cut := true;
     r := r || jsonb_build_object('cut', jsonb_build_object('before', 'CW5d_refused_on_inactive_computer_deal', 'elapsed_ms', round(extract(epoch FROM clock_timestamp() - now()) * 1000)::int));
   END IF;
-  IF cut THEN
-    r := r || jsonb_build_object('unit:CW5d_refused_on_inactive_computer_deal', jsonb_build_object('not_run', true));
+  IF cut OR NOT fx_ok THEN
+    r := r || jsonb_build_object('unit:CW5d_refused_on_inactive_computer_deal', jsonb_build_object('not_run', true, 'reason',
+                CASE WHEN cut THEN 'cut' WHEN na THEN 'not_applicable' ELSE 'fixture_failed' END));
   ELSE
     t_u := clock_timestamp();
     res := NULL;
@@ -194,10 +339,10 @@ BEGIN
     BEGIN   /*UNIT:CW5d_refused_on_inactive_computer_deal*/
       -- placeholder unit: replaced by the unit's real body when its stage is built
       wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE (SELECT CASE WHEN (a ->> 'ok')::boolean THEN 'ok'
-              ELSE coalesce(a ->> 'error', 'no answer') END FROM (SELECT public.mcp_add_todo(NULL::text, NULL::bytea, NULL::text, NULL::jsonb) AS a) q) END;
+              ELSE coalesce(a ->> 'error', 'no answer') END FROM (SELECT public.mcp_add_todo(NULL::text, NULL::bytea, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text) AS a) q) END;
       IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
       wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE (SELECT CASE WHEN (a ->> 'ok')::boolean THEN 'ok'
-              ELSE coalesce(a ->> 'error', 'no answer') END FROM (SELECT public.mcp_update_todo(NULL::text, NULL::bytea, NULL::text, NULL::jsonb) AS a) q) END;
+              ELSE coalesce(a ->> 'error', 'no answer') END FROM (SELECT public.mcp_update_todo(NULL::text, NULL::bytea, NULL::text, NULL::text, NULL::jsonb, NULL::text) AS a) q) END;
       IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
       res := 'PLACEHOLDER';
       RAISE EXCEPTION 'undo-unit';
@@ -211,8 +356,9 @@ BEGIN
     cut := true;
     r := r || jsonb_build_object('cut', jsonb_build_object('before', 'CW5d_applied_on_active_computer_deal', 'elapsed_ms', round(extract(epoch FROM clock_timestamp() - now()) * 1000)::int));
   END IF;
-  IF cut THEN
-    r := r || jsonb_build_object('unit:CW5d_applied_on_active_computer_deal', jsonb_build_object('not_run', true));
+  IF cut OR NOT fx_ok THEN
+    r := r || jsonb_build_object('unit:CW5d_applied_on_active_computer_deal', jsonb_build_object('not_run', true, 'reason',
+                CASE WHEN cut THEN 'cut' WHEN na THEN 'not_applicable' ELSE 'fixture_failed' END));
   ELSE
     t_u := clock_timestamp();
     res := NULL;
@@ -220,7 +366,7 @@ BEGIN
     BEGIN   /*UNIT:CW5d_applied_on_active_computer_deal*/
       -- placeholder unit: replaced by the unit's real body when its stage is built
       wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE (SELECT CASE WHEN (a ->> 'ok')::boolean THEN 'ok'
-              ELSE coalesce(a ->> 'error', 'no answer') END FROM (SELECT public.mcp_update_todo(NULL::text, NULL::bytea, NULL::text, NULL::jsonb) AS a) q) END;
+              ELSE coalesce(a ->> 'error', 'no answer') END FROM (SELECT public.mcp_update_todo(NULL::text, NULL::bytea, NULL::text, NULL::text, NULL::jsonb, NULL::text) AS a) q) END;
       IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
       res := 'PLACEHOLDER';
       RAISE EXCEPTION 'undo-unit';
@@ -234,8 +380,9 @@ BEGIN
     cut := true;
     r := r || jsonb_build_object('cut', jsonb_build_object('before', 'CW5d_applied_with_one_computer_off', 'elapsed_ms', round(extract(epoch FROM clock_timestamp() - now()) * 1000)::int));
   END IF;
-  IF cut THEN
-    r := r || jsonb_build_object('unit:CW5d_applied_with_one_computer_off', jsonb_build_object('not_run', true));
+  IF cut OR NOT fx_ok THEN
+    r := r || jsonb_build_object('unit:CW5d_applied_with_one_computer_off', jsonb_build_object('not_run', true, 'reason',
+                CASE WHEN cut THEN 'cut' WHEN na THEN 'not_applicable' ELSE 'fixture_failed' END));
   ELSE
     t_u := clock_timestamp();
     res := NULL;
@@ -243,7 +390,7 @@ BEGIN
     BEGIN   /*UNIT:CW5d_applied_with_one_computer_off*/
       -- placeholder unit: replaced by the unit's real body when its stage is built
       wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE (SELECT CASE WHEN (a ->> 'ok')::boolean THEN 'ok'
-              ELSE coalesce(a ->> 'error', 'no answer') END FROM (SELECT public.mcp_update_todo(NULL::text, NULL::bytea, NULL::text, NULL::jsonb) AS a) q) END;
+              ELSE coalesce(a ->> 'error', 'no answer') END FROM (SELECT public.mcp_update_todo(NULL::text, NULL::bytea, NULL::text, NULL::text, NULL::jsonb, NULL::text) AS a) q) END;
       IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
       res := 'PLACEHOLDER';
       RAISE EXCEPTION 'undo-unit';
@@ -257,8 +404,9 @@ BEGIN
     cut := true;
     r := r || jsonb_build_object('cut', jsonb_build_object('before', 'CW5d_other_accounts_item_answers_not_found', 'elapsed_ms', round(extract(epoch FROM clock_timestamp() - now()) * 1000)::int));
   END IF;
-  IF cut THEN
-    r := r || jsonb_build_object('unit:CW5d_other_accounts_item_answers_not_found', jsonb_build_object('not_run', true));
+  IF cut OR NOT fx_ok THEN
+    r := r || jsonb_build_object('unit:CW5d_other_accounts_item_answers_not_found', jsonb_build_object('not_run', true, 'reason',
+                CASE WHEN cut THEN 'cut' WHEN na THEN 'not_applicable' ELSE 'fixture_failed' END));
   ELSE
     t_u := clock_timestamp();
     res := NULL;
@@ -266,7 +414,7 @@ BEGIN
     BEGIN   /*UNIT:CW5d_other_accounts_item_answers_not_found*/
       -- placeholder unit: replaced by the unit's real body when its stage is built
       wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE (SELECT CASE WHEN (a ->> 'ok')::boolean THEN 'ok'
-              ELSE coalesce(a ->> 'error', 'no answer') END FROM (SELECT public.mcp_update_todo(NULL::text, NULL::bytea, NULL::text, NULL::jsonb) AS a) q) END;
+              ELSE coalesce(a ->> 'error', 'no answer') END FROM (SELECT public.mcp_update_todo(NULL::text, NULL::bytea, NULL::text, NULL::text, NULL::jsonb, NULL::text) AS a) q) END;
       IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
       res := 'PLACEHOLDER';
       RAISE EXCEPTION 'undo-unit';
@@ -276,7 +424,81 @@ BEGIN
     r := r || jsonb_build_object('unit:CW5d_other_accounts_item_answers_not_found', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int, 'wrapper_outcome', wo));
   END IF;
   -- the rollback part: runs after the units whether or not the call was cut   /*ROLLBACK:part*/
-  r := r || jsonb_build_object('rollback_part', 'PLACEHOLDER');
+  fp0b := md5(concat_ws('|',
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)')), '(absent 38e0f33ec97b725169f6da2c88de076c)'),
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer)')), '(absent 837bdc3380c8eba09bff3ced32269c1d)'),
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_get_message(text,bytea,text,text,integer)')), '(absent 601bf2891774fd9b654b1056715c331e)'),
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_list_my_message_reads(text,integer)')), '(absent 8368808c72898a8db18b9b8b46d076d8)'),
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)')), '(absent 70905f5f02bc33380f85baf38f1019ec)'),
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.ai_app_notice_claim(integer)')), '(absent 124efe7f964eb8bb6d5a46e5bc19c3f5)'),
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_todo_call(text,bytea,text,text,jsonb)')), '(absent 7f1a049fbd0ac2accb3a83ac33cd80d6)'),
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_connection_scope_fixed()')), '(absent 423462c2afa733f5a05029952ccb9435)'),
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_connection_scope_max_fixed()')), '(absent 70a2b6ed7bf8cddb9299a2a5bc694da2)'),
+      coalesce((SELECT coalesce(c.relacl::text, '') || ';' || c.relrowsecurity::text
+                || ';' || coalesce((SELECT string_agg(a.attname::text || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull::text, ',' ORDER BY a.attnum)
+                                    FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '')
+                || ';' || coalesce((SELECT string_agg(k.conname::text || '=' || pg_catalog.pg_get_constraintdef(k.oid), ',' ORDER BY k.conname::text COLLATE "C")
+                                    FROM pg_catalog.pg_constraint k WHERE k.conrelid = c.oid), '')
+                || ';' || coalesce((SELECT string_agg(y.polname::text || '=' || coalesce(pg_catalog.pg_get_expr(y.polqual, y.polrelid), '') || y.polroles::text, ',' ORDER BY y.polname::text COLLATE "C")
+                                    FROM pg_catalog.pg_policy y WHERE y.polrelid = c.oid), '')
+                || ';' || coalesce((SELECT string_agg(t.tgname::text || t.tgenabled::text, ',' ORDER BY t.tgname::text COLLATE "C")
+                                    FROM pg_catalog.pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal), '')
+                FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.mcp_connections')), '(absent 9b1eab292e2056f7f613a985066db708)'),
+      coalesce((SELECT coalesce(c.relacl::text, '') || ';' || c.relrowsecurity::text
+                || ';' || coalesce((SELECT string_agg(a.attname::text || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull::text, ',' ORDER BY a.attnum)
+                                    FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '')
+                || ';' || coalesce((SELECT string_agg(k.conname::text || '=' || pg_catalog.pg_get_constraintdef(k.oid), ',' ORDER BY k.conname::text COLLATE "C")
+                                    FROM pg_catalog.pg_constraint k WHERE k.conrelid = c.oid), '')
+                || ';' || coalesce((SELECT string_agg(y.polname::text || '=' || coalesce(pg_catalog.pg_get_expr(y.polqual, y.polrelid), '') || y.polroles::text, ',' ORDER BY y.polname::text COLLATE "C")
+                                    FROM pg_catalog.pg_policy y WHERE y.polrelid = c.oid), '')
+                || ';' || coalesce((SELECT string_agg(t.tgname::text || t.tgenabled::text, ',' ORDER BY t.tgname::text COLLATE "C")
+                                    FROM pg_catalog.pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal), '')
+                FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.mcp_message_reads')), '(absent 8d8d7b503ab6e00686c23722127a03e7)'),
+      coalesce((SELECT coalesce(c.relacl::text, '') || ';' || c.relrowsecurity::text
+                || ';' || coalesce((SELECT string_agg(a.attname::text || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull::text, ',' ORDER BY a.attnum)
+                                    FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '')
+                || ';' || coalesce((SELECT string_agg(k.conname::text || '=' || pg_catalog.pg_get_constraintdef(k.oid), ',' ORDER BY k.conname::text COLLATE "C")
+                                    FROM pg_catalog.pg_constraint k WHERE k.conrelid = c.oid), '')
+                || ';' || coalesce((SELECT string_agg(y.polname::text || '=' || coalesce(pg_catalog.pg_get_expr(y.polqual, y.polrelid), '') || y.polroles::text, ',' ORDER BY y.polname::text COLLATE "C")
+                                    FROM pg_catalog.pg_policy y WHERE y.polrelid = c.oid), '')
+                || ';' || coalesce((SELECT string_agg(t.tgname::text || t.tgenabled::text, ',' ORDER BY t.tgname::text COLLATE "C")
+                                    FROM pg_catalog.pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal), '')
+                FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.ai_app_connect_notices')), '(absent 184f5a3dd25de2e27baf8ce7ff876350)'),
+      coalesce((SELECT coalesce(c.relacl::text, '') || ';' || c.relrowsecurity::text
+                || ';' || coalesce((SELECT string_agg(a.attname::text || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull::text, ',' ORDER BY a.attnum)
+                                    FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '')
+                || ';' || coalesce((SELECT string_agg(k.conname::text || '=' || pg_catalog.pg_get_constraintdef(k.oid), ',' ORDER BY k.conname::text COLLATE "C")
+                                    FROM pg_catalog.pg_constraint k WHERE k.conrelid = c.oid), '')
+                || ';' || coalesce((SELECT string_agg(y.polname::text || '=' || coalesce(pg_catalog.pg_get_expr(y.polqual, y.polrelid), '') || y.polroles::text, ',' ORDER BY y.polname::text COLLATE "C")
+                                    FROM pg_catalog.pg_policy y WHERE y.polrelid = c.oid), '')
+                || ';' || coalesce((SELECT string_agg(t.tgname::text || t.tgenabled::text, ',' ORDER BY t.tgname::text COLLATE "C")
+                                    FROM pg_catalog.pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal), '')
+                FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.cloud_deal_messages')), '(absent 28901365db1e1b2177f47b3a581c667b)'),
+      coalesce((SELECT coalesce(c.relacl::text, '') || ';' || c.relrowsecurity::text
+                || ';' || coalesce((SELECT string_agg(a.attname::text || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull::text, ',' ORDER BY a.attnum)
+                                    FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '')
+                || ';' || coalesce((SELECT string_agg(k.conname::text || '=' || pg_catalog.pg_get_constraintdef(k.oid), ',' ORDER BY k.conname::text COLLATE "C")
+                                    FROM pg_catalog.pg_constraint k WHERE k.conrelid = c.oid), '')
+                || ';' || coalesce((SELECT string_agg(y.polname::text || '=' || coalesce(pg_catalog.pg_get_expr(y.polqual, y.polrelid), '') || y.polroles::text, ',' ORDER BY y.polname::text COLLATE "C")
+                                    FROM pg_catalog.pg_policy y WHERE y.polrelid = c.oid), '')
+                || ';' || coalesce((SELECT string_agg(t.tgname::text || t.tgenabled::text, ',' ORDER BY t.tgname::text COLLATE "C")
+                                    FROM pg_catalog.pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal), '')
+                FROM pg_catalog.pg_class c WHERE c.oid = pg_catalog.to_regclass('public.cloud_deal_files')), '(absent 8f8c28aa18e7580f40ec8b2b5c978a7f)')));
+  fp1b := CASE WHEN fx_ok THEN md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.ai_app_connect_notices x WHERE x.user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_autosave_settings x WHERE x.user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_deal_checklist_items x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_deals x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_message_files x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_messages x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_todo_history x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.mcp_call_log x WHERE x.user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.mcp_connections x WHERE x.user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.mcp_message_reads x WHERE x.user_id = ANY (fx_owners)))) END;
+  r := r || jsonb_build_object('rollback_part', CASE
+    WHEN rb_err IS NOT NULL THEN rb_err
+    WHEN na THEN 'ok'
+    WHEN fp0b IS NOT DISTINCT FROM fp0 AND fp1b IS NOT DISTINCT FROM fp1 THEN 'ok'
+    ELSE 'MISMATCH' || CASE WHEN fp0b IS DISTINCT FROM fp0 THEN ' fp0' ELSE '' END || CASE WHEN fp1b IS DISTINCT FROM fp1 THEN ' fp1' ELSE '' END END);
   r := r || jsonb_build_object('t_end', clock_timestamp());
   RAISE EXCEPTION 'M4272M2_RESULT %', r;
 END $stage4271m2$;

@@ -917,19 +917,52 @@
     "PR3_deals_policy_measured_at_pr"
   ],
   "files": {
-    "supabase/tests/backlog-4271-m2/harness-m2-cap.sql": "796611b07728fce576f7b30abe0e1c44",
-    "supabase/tests/backlog-4271-m2/harness-m2-capture.sql": "a866ab271c1b5b46f2a4e103f4b8866b",
-    "supabase/tests/backlog-4271-m2/harness-m2-controls-1.sql": "29dfc749c1f2b2621fab8243af952f83",
-    "supabase/tests/backlog-4271-m2/harness-m2-controls-2.sql": "3b67090d2c7c3117ac05871c44104f06",
-    "supabase/tests/backlog-4271-m2/harness-m2-controls-3.sql": "84124c6f8aacd50a6a8895b7ec4e0f9f",
-    "supabase/tests/backlog-4271-m2/harness-m2-controls-4.sql": "07ed77a23665c60886f6f5537c9a26b8",
-    "supabase/tests/backlog-4271-m2/harness-m2-controls-5.sql": "8a6b880da5487be33d4ae14a17ae8f3a",
-    "supabase/tests/backlog-4271-m2/harness-m2-fixtures.sql": "1774151d7b0bdc1ad7f0b249e471f09e",
-    "supabase/tests/backlog-4271-m2/harness-m2-mutants-1.sql": "4991e1658d387378a21024f2c96d8c6d",
-    "supabase/tests/backlog-4271-m2/harness-m2-mutants-2.sql": "d05e740710099a60388159876011fd68",
-    "supabase/tests/backlog-4271-m2/harness-m2-mutants-3.sql": "7ffd92468dc09fccaa8496d4d47b4cee",
-    "supabase/tests/backlog-4271-m2/harness-m2-mutants-4.sql": "7b94a491f21bbd6d898fea98ad8fd043",
-    "supabase/tests/backlog-4271-m2/harness-m2-mutants-5.sql": "3727597c76064b25e3f94bf7d8458a7c",
-    "supabase/tests/backlog-4271-m2/harness-m2-structure.sql": "3f3a6141f35710addfe4f13d5fa43dc1"
+    "supabase/tests/backlog-4271-m2/harness-m2-cap.sql": "24bf32e40af9718c8b4c1df1c2a83abf",
+    "supabase/tests/backlog-4271-m2/harness-m2-capture.sql": "25dfefea9aff28110f08a5e0c5ca7e99",
+    "supabase/tests/backlog-4271-m2/harness-m2-controls-1.sql": "bc0c134a8e4b1efcb5906c0b58f61cc5",
+    "supabase/tests/backlog-4271-m2/harness-m2-controls-2.sql": "fe60d9f673652770a600e5ea15968ab5",
+    "supabase/tests/backlog-4271-m2/harness-m2-controls-3.sql": "9f9b5c4a6737ca386e026557ea3c74e3",
+    "supabase/tests/backlog-4271-m2/harness-m2-controls-4.sql": "e2fd597121f8cf5b77dda50c04228388",
+    "supabase/tests/backlog-4271-m2/harness-m2-controls-5.sql": "2ae8c61ef737c9e50730234301765e37",
+    "supabase/tests/backlog-4271-m2/harness-m2-fixtures.sql": "4166441caf6b52093fa58abb22b0c220",
+    "supabase/tests/backlog-4271-m2/harness-m2-mutants-1.sql": "b1859b8cd37be9bf1da73a3528bbcc01",
+    "supabase/tests/backlog-4271-m2/harness-m2-mutants-2.sql": "1ca368dc4c9b2196d08cd635f3d0e965",
+    "supabase/tests/backlog-4271-m2/harness-m2-mutants-3.sql": "095d41dfe3fcfc1db48206bda22d2e68",
+    "supabase/tests/backlog-4271-m2/harness-m2-mutants-4.sql": "3c5d32351da3538a56ce9c43bf2f9c12",
+    "supabase/tests/backlog-4271-m2/harness-m2-mutants-5.sql": "dfe8bb07416e9c619eaf8698c35fa8fb",
+    "supabase/tests/backlog-4271-m2/harness-m2-structure.sql": "062896266648771fe1e3b729b00c6b8d"
+  },
+  "measured_policy_source": {
+    "file": "supabase/tests/backlog-4263-prod/gen.py",
+    "md5": "f6aea10c017a326a3710cacf6b44d0a0",
+    "policies": {
+      "cloud_message_files.cloud_message_files_select_own": {
+        "cmd": "r",
+        "roles": "mcp_reader",
+        "permissive": true,
+        "qual": "(owner_user_id = ( SELECT auth.uid() AS uid))",
+        "with_check": null,
+        "source": "(owner_user_id = (SELECT auth.uid()))",
+        "source_deparsed": "(owner_user_id = ( SELECT auth.uid() AS uid))"
+      },
+      "cloud_message_links.cloud_message_links_select_own": {
+        "cmd": "r",
+        "roles": "mcp_reader",
+        "permissive": true,
+        "qual": "(owner_user_id = ( SELECT auth.uid() AS uid))",
+        "with_check": null,
+        "source": "(owner_user_id = (SELECT auth.uid()))",
+        "source_deparsed": "(owner_user_id = ( SELECT auth.uid() AS uid))"
+      },
+      "cloud_messages.cloud_messages_select_own": {
+        "cmd": "r",
+        "roles": "mcp_reader",
+        "permissive": true,
+        "qual": "(owner_user_id = ( SELECT auth.uid() AS uid))",
+        "with_check": null,
+        "source": "(owner_user_id = (SELECT auth.uid()))",
+        "source_deparsed": "(owner_user_id = ( SELECT auth.uid() AS uid))"
+      }
+    }
   }
 }

@@ -281,3 +281,70 @@ DRY_RUN_REASONS = {
 # transcribed by scratchpad k2/nas/transcribe.py from the measurement call's output:
 # {'qual': ..., 'with_check': ..., 'calls_log_line': ..., 'sent_md5': ...}. None until measured (UNTRACED).
 MEASURED_DEALS_POLICY = None
+
+# ---------------------------------------------------------------- fixture section, rollback part, ledger (kit ruling
+# "fixture section, rollback part, scaffold flag"). No FIXTURE_BODY yet: it waits for the kit's helper library slot.
+
+# FP0: the objects M2 changes. Functions: the seven it replaces and its two trigger functions; tables: the three it alters
+# and the two retired tables whose privileges it changes.
+FINGERPRINT_OBJECTS = [
+    'function:public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)',
+    'function:public._mcp_r_get_message(uuid,integer)',
+    'function:public.mcp_get_message(text,bytea,text,text,integer)',
+    'function:public.mcp_list_my_message_reads(text,integer)',
+    'function:public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)',
+    'function:public.ai_app_notice_claim(integer)',
+    'function:public._mcp_todo_call(text,bytea,text,text,jsonb)',
+    'function:public._mcp_connection_scope_fixed()',
+    'function:public._mcp_connection_scope_max_fixed()',
+    'table:public.mcp_connections', 'table:public.mcp_message_reads', 'table:public.ai_app_connect_notices',
+    'table:public.cloud_deal_messages', 'table:public.cloud_deal_files',
+]
+# FP1: the fixture's rows, by owner column (rows of fx_owners only)
+FIXTURE_TABLES = {
+    'public.cloud_autosave_settings': 'user_id',
+    'public.cloud_deals': 'owner_user_id',
+    'public.cloud_messages': 'owner_user_id',
+    'public.cloud_message_links': 'owner_user_id',
+    'public.cloud_message_files': 'owner_user_id',
+    'public.cloud_deal_checklist_items': 'owner_user_id',
+    'public.cloud_todo_history': 'owner_user_id',
+    'public.mcp_connections': 'user_id',
+    'public.mcp_message_reads': 'user_id',
+    'public.mcp_call_log': 'user_id',
+    'public.ai_app_connect_notices': 'user_id',
+}
+# Every stage runs on the committed state: M1 and M2 both applied (controls-4 rolls M2 back and re-applies it inside its
+# call, from that state). A stage on a database without either ledger row answers not_applicable.
+REQUIRES_LEDGER = {s: ['20261203100000', '20261203110000'] for s in STAGES}
+EXCLUDES_LEDGER = {}
+# Rows written directly, each because its real producer is not a SQL function the fixture can call
+DIRECT_TABLES = {
+    'auth.users': 'GoTrue writes it; no SQL producer',
+    'public.users': 'written with the account by the app; no SQL producer',
+    'public.organizations': 'org rows: written by the admin and billing flows, no SQL producer for a fixture',
+    'public.organization_members': 'membership rows: as organizations',
+    'public.organization_plans': 'plan rows: the Stripe webhook writes them',
+    'public.cloud_release_switches': 'the coordinator\'s UPDATE is the only writer (messages_upload, one_computer for this call)',
+    'public.mcp_write_settings': 'the coordinator\'s UPDATE is the only writer (writes_enabled for this call)',
+    'public.mcp_settings': 'the portal secret and enabled for this call only (the portal holds the real secret)',
+    'public.mcp_rate_counters': 'the fixture\'s own per-minute buckets, cleared by pg_temp.tool so repeated calls are not rate limited',
+}
+# The real producers the fixture will call, pinned at the body the committed database holds (M1's and M2's where they
+# replace one); the kit asserts each md5 before the fixture runs.
+FIXTURE_PRODUCERS = {
+    'public.assign_member_addon(uuid,uuid,text,boolean,timestamp with time zone)': 'bb7adef0e33e289adb26588ab2bacc73',
+    'public.set_my_cloud_autosave(uuid,boolean,integer,uuid)': '4af58ae42a0b2bb90deec5793599f704',
+    'public.cloud_claim_install(uuid,uuid,boolean)': '93fe1f5c48855e5f70950dcb7b5fca09',
+    'public.cloud_upsert_deal(uuid,jsonb)': '49fe9c6b681dadbc5311c30f4d2f472d',
+    'public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)': '59c5fa90b6ddf25d566e210503b4faac',
+    'public.cloud_tombstone(uuid,uuid,text,uuid[])': 'dbbeb05a945a1a0bebb638db8254f37c',
+    'public.cloud_delete_deal(uuid,uuid)': '8890663b333c5bfe6ef6d79dd8174cb4',
+    'public.cloud_todo_push(uuid,uuid,text,jsonb)': '300de7ee13eeffb029773b1c41a900b7',
+    'public.mcp_register_client(text,text,text,text[],bytea)': 'ac3e98941cd2f5ef50a16d6409438fb4',
+    'public.mcp_authorize_begin(text,text,text,text,text,text,text,text,bytea,bytea)': '98521f85e9e1d42c38f3f2e4f5fa743b',
+    'public.mcp_authorize_approve(text,bytea,text,bytea)': 'bddeb78139828a444715cc77d4482d78',
+    'public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)': '74eec35a352a096604b882aa24255e05',
+}
+# Fixture calls to functions that catch the cancel: the read-log rows controls-3 reads are written by the get tool.
+FIXTURE_CALLS_TRAPPING = {'controls-3': ['mcp_get_message']}

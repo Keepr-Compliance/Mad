@@ -250,10 +250,26 @@ RETIRED_PRIV = 'NOT (' + '\n                                     OR '.join(
 # a dry-run call (scratchpad k2/nas: measure-deals-policy.sql, transcribe.py); `gen.py check --pr` fails until then.
 import ast
 _PROD_GEN = rd('supabase/tests/backlog-4263-prod/gen.py')
-_m = re.search(r'^MEASURED_POLICY_DRYRUN = (\{.*?^\})$', _PROD_GEN, re.S | re.M)
-if not _m:
-    raise SystemExit('B-c1: MEASURED_POLICY_DRYRUN not found in supabase/tests/backlog-4263-prod/gen.py')
-MEASURED_POLICY_DRYRUN = ast.literal_eval(_m.group(1))
+# Interim (reviewer's four conditions): the block between the marker lines, each exactly once; only the
+# MEASURED_POLICY_DRYRUN literal is evaluated (no exec, no import); the prod generator's md5 goes into catalog-facts.
+# This becomes a normal import once M2 is modelled in the prod generator (after K1 merges and final-m2 is appended).
+PROD_GEN_PATH = 'supabase/tests/backlog-4263-prod/gen.py'
+PROD_GEN_MD5 = md5(_PROD_GEN)
+
+
+def measured_policy_block(text):
+    lines = text.split('\n')
+    nb, ne = lines.count('# >>> MEASURED_DRYRUN'), lines.count('# <<< MEASURED_DRYRUN')
+    if nb != 1 or ne != 1 or lines.index('# >>> MEASURED_DRYRUN') > lines.index('# <<< MEASURED_DRYRUN'):
+        raise SystemExit(f'B-c1: the MEASURED_DRYRUN marker lines are not each present exactly once, in order ({nb}, {ne}) in ' + PROD_GEN_PATH)
+    blk = '\n'.join(lines[lines.index('# >>> MEASURED_DRYRUN') + 1:lines.index('# <<< MEASURED_DRYRUN')]) + '\n'
+    m = re.findall(r'^MEASURED_POLICY_DRYRUN = (\{.*?^\})$', blk, re.S | re.M)
+    if len(m) != 1:
+        raise SystemExit('B-c1: MEASURED_POLICY_DRYRUN is not exactly once inside the MEASURED_DRYRUN block')
+    return ast.literal_eval(m[0])
+
+
+MEASURED_POLICY_DRYRUN = measured_policy_block(_PROD_GEN)
 EXPECTED_DEALS_QUAL = '(owner_user_id = ( SELECT auth.uid() AS uid))'   # UNTRACED (20261112190000:337-338)
 
 
@@ -686,8 +702,8 @@ def tool_call(fn, args):
 # tool refuses them); every other unit keeps the placeholder.
 TOOL_ARGS = {'mcp_list_deal_messages': "NULL::text, NULL::bytea, NULL::text, NULL::text, NULL::text, NULL::text, 1, NULL::text",
              'mcp_get_message': "NULL::text, NULL::bytea, NULL::text, NULL::text, 1",
-             'mcp_add_todo': "NULL::text, NULL::bytea, NULL::text, NULL::jsonb",
-             'mcp_update_todo': "NULL::text, NULL::bytea, NULL::text, NULL::jsonb"}
+             'mcp_add_todo': "NULL::text, NULL::bytea, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text",
+             'mcp_update_todo': "NULL::text, NULL::bytea, NULL::text, NULL::text, NULL::jsonb, NULL::text"}
 UNIT_BODIES = {None: UNIT_BODY, **{u: UNIT_BODY.replace("      res := 'PLACEHOLDER';\n",
                                                        ''.join(tool_call(fn, TOOL_ARGS[fn]) for fn in fns) + "      res := 'PLACEHOLDER';\n")
                                    for u, fns in M.CALLS_TRAPPING.items()}}
@@ -700,6 +716,10 @@ ARGS = dict(here=HERE, rel=REL, version=VERSION, label='harness-m2', tag='4271m2
             generated_bodies=[*(body(NEW[n]) for n in SEVEN), *(body(OLD[n]) for n in SEVEN), *(body(t) for t in TRIGGER_FNS.values())])
 KIT = K.Kit(**ARGS)
 HARNESSES, OUTS = KIT.HARNESSES, {**KIT.outs(), **MIG_OUTS}
+_facts = json.loads(OUTS[f'{REL}/catalog-facts.json'])
+_facts['measured_policy_source'] = {'file': PROD_GEN_PATH, 'md5': PROD_GEN_MD5,
+                                    'policies': {k: MEASURED_POLICY_DRYRUN[k] for k in sorted(MEASURED_POLICY_DRYRUN)}}
+OUTS[f'{REL}/catalog-facts.json'] = json.dumps(_facts, indent=2) + '\n'
 CLASSES = {f'{FILE_PREFIX}{s}.sql': 'rolled_back' for s in M.STAGES}
 
 def migration_selftest():
@@ -773,6 +793,16 @@ def migration_selftest():
     red('the INCOMPLETE line present at PR time', st_PR1(MIG if 'INCOMPLETE' in MIG else MIG + INCOMPLETE_LINE, APPLY), 'PR1: the INCOMPLETE line is still in the migration')
     print('MUTATION APPLIED (by state) the fixture pending at PR time' if os.path.exists(os.path.join(REPO, FIXTURE_PATH)) else 'FAIL no fixture file')
     red('the fixture pending at PR time', st_PR2(), 'PR2: the frame-v3 fixture is still pending')
+    # B-c1: the marker lines must each be present once; a second begin marker, or the literal outside the block, stops it
+    for name, text in (('a second begin marker', _PROD_GEN.replace('\n# >>> MEASURED_DRYRUN\n', '\n# >>> MEASURED_DRYRUN\n# >>> MEASURED_DRYRUN\n', 1)),
+                       ('the end marker removed', _PROD_GEN.replace('\n# <<< MEASURED_DRYRUN\n', '\n', 1))):
+        print(f'MUTATION APPLIED {name} (in memory, prod generator text)')
+        try:
+            measured_policy_block(text)
+            print(f'FAIL not red by its rule: {name}')
+            fails += 1
+        except SystemExit as e:
+            print(f'ok   red: {name} -> {e}')
     # B-c1: a policy name absent from K1's measured block stops the generation
     _saved = MEASURED_POLICY_DRYRUN.pop('cloud_message_links.cloud_message_links_select_own')
     print('MUTATION APPLIED cloud_message_links_select_own removed from the measured block (in memory)')
@@ -818,7 +848,7 @@ def folder_selftest(green_ok=False):
     fails += not pr
     mode = next(m for m in KIT.MODES if pick in KIT.expected_units(m))
     for outcome, want in (('ok', 'OK'), ('timeout', 'NOT OK'), (None, 'NOT OK')):
-        r = {'mode': mode, 'scaffold': False, 'rollback_part': 'ok'}
+        r = {'mode': mode, 'scaffold': False, 'rollback_part': 'ok', 'fixture': {'res': 'ok', 'ms': 3}}
         for u in KIT.expected_units(mode):
             r['unit:' + u] = {'res': 'PASS', 'ms': 5}
             if u in KIT.calls_trapping:
