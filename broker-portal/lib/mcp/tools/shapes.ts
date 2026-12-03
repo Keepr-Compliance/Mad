@@ -318,15 +318,30 @@ export const LIST_MESSAGE_PROPS = {
   files_more: int(),
 };
 
-const messageFrame = (kind: string, props: Record<string, Shape>): Shape =>
-  obj({ kind: oneOf([kind]), v: { t: 'integer', values: [1] }, about: { t: 'string', contains: MESSAGE_ABOUT_SENTENCE }, ...props });
+const messageFrame = (kind: string, props: Record<string, Shape>, v: number): Shape =>
+  obj({ kind: oneOf([kind]), v: { t: 'integer', values: [v] }, about: { t: 'string', contains: MESSAGE_ABOUT_SENTENCE }, ...props });
 
-export const LIST_DEAL_MESSAGES_SHAPE = messageFrame('keepr.list_deal_messages', {
-  deal_id: id(),
-  messages_hidden: bool(),
-  messages: arr(obj(LIST_MESSAGE_PROPS)),
-  page: obj({ returned: int(), next_cursor: { t: 'string', pattern: MESSAGE_CURSOR, nullable: true } }),
-});
+export const LIST_DEAL_MESSAGES_SHAPE = messageFrame(
+  'keepr.list_deal_messages',
+  {
+    deal_id: id(),
+    messages_hidden: bool(),
+    messages: arr(obj(LIST_MESSAGE_PROPS)),
+    page: obj({ returned: int(), next_cursor: { t: 'string', pattern: MESSAGE_CURSOR, nullable: true } }),
+  },
+  1
+);
+/** Every list_deal_messages frame this portal accepts: v1 only. List rows carry no flag. */
+export const LIST_DEAL_MESSAGES_SHAPES: readonly Shape[] = [LIST_DEAL_MESSAGES_SHAPE];
+
+/**
+ * Frame v2 of get_message (BACKLOG-4263, planned migration 20261123180000): one more key, body_spaces_shortened, on
+ * the opened message. true when Keepr shortened long runs of spaces in an email's body, false when it did not, null
+ * when there is no body. This portal accepts get_message v1 (exactly the keys below, without the flag) and v2
+ * (exactly those keys plus the flag); each frame is checked exactly. list_deal_messages stays v1.
+ */
+export const MESSAGE_FLAG_KEY = 'body_spaces_shortened';
+const MESSAGE_FLAG_PROPS = { [MESSAGE_FLAG_KEY]: bool(true) };
 
 export const GET_MESSAGE_PROPS = {
   message_id: id(),
@@ -347,11 +362,28 @@ export const GET_MESSAGE_PROPS = {
   body_cut_at_source: bool(),
 };
 
-export const GET_MESSAGE_SHAPE = messageFrame('keepr.get_message', {
-  message: obj(GET_MESSAGE_PROPS),
-  files: MESSAGE_FILES,
-  files_more: int(),
-});
+export const GET_MESSAGE_PROPS_V2 = { ...GET_MESSAGE_PROPS, ...MESSAGE_FLAG_PROPS };
+
+const getMessageFrame = (message: Record<string, Shape>, v: number): Shape =>
+  messageFrame('keepr.get_message', { message: obj(message), files: MESSAGE_FILES, files_more: int() }, v);
+export const GET_MESSAGE_SHAPE = getMessageFrame(GET_MESSAGE_PROPS, 1);
+export const GET_MESSAGE_SHAPE_V2 = getMessageFrame(GET_MESSAGE_PROPS_V2, 2);
+/** Every get_message frame this portal accepts. */
+export const GET_MESSAGE_SHAPES: readonly Shape[] = [GET_MESSAGE_SHAPE, GET_MESSAGE_SHAPE_V2];
+
+/** Declared v1/v2 schema: v is 1 or 2; the flag is declared at `at` but not required (a v1 answer has none). */
+function messagesOutputSchema(v2: Shape, at: (schema: Record<string, any>) => Record<string, any>): Record<string, unknown> {
+  const schema = toJsonSchema(v2) as Record<string, any>;
+  schema.properties.v = { type: 'integer', enum: [1, 2] };
+  const holder = at(schema);
+  holder.required = (holder.required as string[]).filter((k) => k !== MESSAGE_FLAG_KEY);
+  return schema;
+}
+
+/** The declared outputSchema of get_message: one schema both frames satisfy. */
+export function getMessageOutputSchema(): Record<string, unknown> {
+  return messagesOutputSchema(GET_MESSAGE_SHAPE_V2, (s) => s.properties.message);
+}
 
 export const STATUS_SHAPE = obj({
   connected: bool(),

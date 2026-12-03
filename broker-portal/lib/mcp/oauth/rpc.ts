@@ -13,8 +13,8 @@ import {
   checkShape,
   FIND_PEOPLE_SHAPE,
   GET_DEAL_SHAPE,
-  GET_MESSAGE_SHAPE,
-  LIST_DEAL_MESSAGES_SHAPE,
+  GET_MESSAGE_SHAPES,
+  LIST_DEAL_MESSAGES_SHAPES,
   LIST_ALL_DEALS_SHAPE,
   LIST_DEALS_SHAPE,
   LIST_TODOS_SHAPE,
@@ -646,7 +646,9 @@ export async function removeOrRestoreTodoFor(
 // mcp_list_deal_messages(p_secret, p_at_digest, p_resource, p_deal_id text, p_channel text, p_review text,
 //                        p_limit integer, p_cursor text)
 // mcp_get_message(p_secret, p_at_digest, p_resource, p_message_id text, p_part integer)
-//   -> {ok:true, result:<keepr.list_deal_messages v1 | keepr.get_message v1>} | {ok:false, error:<DATA_TOOL_ERRORS>}
+//   -> {ok:true, result:<keepr.list_deal_messages v1 | keepr.get_message v1|v2>} | {ok:false, error:<DATA_TOOL_ERRORS>}
+//   get_message v2 (planned migration 20261123180000) adds body_spaces_shortened; this portal accepts get v1 and v2,
+//   and list v1 only (shapes.ts).
 // ---------------------------------------------------------------------------
 
 type MessageAccessResult = { kind: 'ok'; messages: boolean } | { kind: 'not_connected' } | Transport;
@@ -685,7 +687,7 @@ export async function listDealMessagesFor(cfg: ClientConfig, a: ListDealMessages
     p_cursor: a.cursor,
   });
   if ('kind' in res) return res;
-  return checkDataToolEnvelope(res.data, LIST_DEAL_MESSAGES_SHAPE);
+  return checkDataToolEnvelope(res.data, LIST_DEAL_MESSAGES_SHAPES);
 }
 
 export interface GetMessageArgs extends AccessArgs {
@@ -702,5 +704,5 @@ export async function getMessageFor(cfg: ClientConfig, a: GetMessageArgs): Promi
     p_part: a.part,
   });
   if ('kind' in res) return res;
-  return checkDataToolEnvelope(res.data, GET_MESSAGE_SHAPE);
+  return checkDataToolEnvelope(res.data, GET_MESSAGE_SHAPES);
 }

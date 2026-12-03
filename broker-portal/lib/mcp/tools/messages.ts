@@ -7,13 +7,15 @@
  * it is true. A call by name while it is false still goes to the database, which refuses it, and the answer shown is
  * always MESSAGE_TOOL_MESSAGES.no_access: nothing the database returns is shown.
  *
- * The result is sent as the database returned it (no cutting, no re-encoding): a body in parts joins back exactly.
+ * The result is sent as the database returned it (no cutting, no re-encoding): a body in parts joins back exactly to
+ * the shown body (body_text as the database answers it, which can differ from the stored text: see
+ * body_spaces_shortened in shapes.ts, get_message v2 only). A v1 answer is passed on without the flag; nothing is added.
  */
 
 import type { CallToolResult, Tool } from '@modelcontextprotocol/server';
 import { getMessageFor, listDealMessagesFor, type DataToolResult } from '@/lib/mcp/oauth/rpc';
 import { accessFor, argsObject, InvalidInput, MAX_RESULT_CHARS, optInteger, optString, TOOL_ANNOTATIONS, toolError } from './result';
-import { GET_MESSAGE_SHAPE, LIST_DEAL_MESSAGES_SHAPE, MESSAGE_CURSOR, toJsonSchema, UUID } from './shapes';
+import { getMessageOutputSchema, LIST_DEAL_MESSAGES_SHAPE, MESSAGE_CURSOR, toJsonSchema, UUID } from './shapes';
 import { MESSAGE_ARG_TEXT, MESSAGE_TOOL_MESSAGES, MESSAGE_TOOL_TEXT, TOOL_MESSAGES } from './text';
 
 export const LIST_DEAL_MESSAGES_TOOL: Tool = {
@@ -49,7 +51,7 @@ export const GET_MESSAGE_TOOL: Tool = {
     required: ['message_id'],
     additionalProperties: false,
   },
-  outputSchema: toJsonSchema(GET_MESSAGE_SHAPE) as Tool['outputSchema'],
+  outputSchema: getMessageOutputSchema() as Tool['outputSchema'],
   annotations: TOOL_ANNOTATIONS,
 };
 
