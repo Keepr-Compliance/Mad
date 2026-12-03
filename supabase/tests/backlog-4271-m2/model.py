@@ -206,7 +206,10 @@ CALLS_TRAPPING = {
 LOCKS = {
     'reads': 'ACCESS SHARE on the relations it reads (the guard\'s, the catalogue, the ledger)',
     'fixture_rows': 'ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only',
-    'switch_rows': 'row locks on the single-row settings it sets for this call only (mcp_settings, mcp_write_settings, cloud_release_switches): readers are not blocked, a writer of those rows waits',
+    'switch_rows': ('row locks on the single-row settings it sets for this call only (mcp_settings, mcp_write_settings, '
+                    'cloud_release_switches), until the call ends: a writer of those rows waits, and so does cloud_blob_erase_scrub, '
+                    'which reads cloud_release_switches FOR SHARE (20261123110000; the hourly erase job at :23); no function body '
+                    'locks the other two'),
     'dbwide': 'as fixture rows; the database-wide function is called only when its count of other rows is 0',
     'apply': 'the M2 apply and rollback locks (k.R4.2: ACCESS EXCLUSIVE on mcp_connections, mcp_message_reads, ai_app_connect_notices; SHARE ROW EXCLUSIVE on mcp_connections for its two triggers)',
     'pg_proc': 'the pg_proc rows of the functions it re-creates',

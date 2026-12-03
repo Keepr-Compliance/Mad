@@ -7,7 +7,7 @@
 -- Bounds (error-level only): statement_timeout 3s for the guard and 25s for the stage statement
 -- (a statement past it is cancelled with 57014: the call rolls back and that error is the answer); no unit starts after
 -- 22 s of the call; the rollback part and the final RAISE run after a cut. lock_timeout 3s.
--- Locks until the call ends: ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; row locks on the single-row settings it sets for this call only (mcp_settings, mcp_write_settings, cloud_release_switches): readers are not blocked, a writer of those rows waits; the pg_proc rows of the functions it re-creates.
+-- Locks until the call ends: ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; row locks on the single-row settings it sets for this call only (mcp_settings, mcp_write_settings, cloud_release_switches), until the call ends: a writer of those rows waits, and so does cloud_blob_erase_scrub, which reads cloud_release_switches FOR SHARE (20261123110000; the hourly erase job at :23); no function body locks the other two; the pg_proc rows of the functions it re-creates.
 -- ONE call that ends in RAISE M4272M2_RESULT, so nothing persists. Read with: gen.py report <out> mutants-2
 SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '3s';
