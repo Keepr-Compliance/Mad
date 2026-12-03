@@ -321,31 +321,27 @@ export const LIST_MESSAGE_PROPS = {
 const messageFrame = (kind: string, props: Record<string, Shape>, v: number): Shape =>
   obj({ kind: oneOf([kind]), v: { t: 'integer', values: [v] }, about: { t: 'string', contains: MESSAGE_ABOUT_SENTENCE }, ...props });
 
+export const LIST_DEAL_MESSAGES_SHAPE = messageFrame(
+  'keepr.list_deal_messages',
+  {
+    deal_id: id(),
+    messages_hidden: bool(),
+    messages: arr(obj(LIST_MESSAGE_PROPS)),
+    page: obj({ returned: int(), next_cursor: { t: 'string', pattern: MESSAGE_CURSOR, nullable: true } }),
+  },
+  1
+);
+/** Every list_deal_messages frame this portal accepts: v1 only. List rows carry no flag. */
+export const LIST_DEAL_MESSAGES_SHAPES: readonly Shape[] = [LIST_DEAL_MESSAGES_SHAPE];
+
 /**
- * Frame v2 of both message tools (BACKLOG-4263, planned migration 20261123180000): one more key,
- * body_spaces_shortened, on each list row and on the opened message. true when Keepr shortened long runs of
- * spaces in an email's body, false when it did not, null when there is no body. This portal accepts v1 (exactly
- * the keys above, without the flag) and v2 (exactly those keys plus the flag); each frame is checked exactly.
+ * Frame v2 of get_message (BACKLOG-4263, planned migration 20261123180000): one more key, body_spaces_shortened, on
+ * the opened message. true when Keepr shortened long runs of spaces in an email's body, false when it did not, null
+ * when there is no body. This portal accepts get_message v1 (exactly the keys below, without the flag) and v2
+ * (exactly those keys plus the flag); each frame is checked exactly. list_deal_messages stays v1.
  */
 export const MESSAGE_FLAG_KEY = 'body_spaces_shortened';
 const MESSAGE_FLAG_PROPS = { [MESSAGE_FLAG_KEY]: bool(true) };
-export const LIST_MESSAGE_PROPS_V2 = { ...LIST_MESSAGE_PROPS, ...MESSAGE_FLAG_PROPS };
-
-const listDealMessagesFrame = (row: Record<string, Shape>, v: number): Shape =>
-  messageFrame(
-    'keepr.list_deal_messages',
-    {
-      deal_id: id(),
-      messages_hidden: bool(),
-      messages: arr(obj(row)),
-      page: obj({ returned: int(), next_cursor: { t: 'string', pattern: MESSAGE_CURSOR, nullable: true } }),
-    },
-    v
-  );
-export const LIST_DEAL_MESSAGES_SHAPE = listDealMessagesFrame(LIST_MESSAGE_PROPS, 1);
-export const LIST_DEAL_MESSAGES_SHAPE_V2 = listDealMessagesFrame(LIST_MESSAGE_PROPS_V2, 2);
-/** Every list_deal_messages frame this portal accepts. */
-export const LIST_DEAL_MESSAGES_SHAPES: readonly Shape[] = [LIST_DEAL_MESSAGES_SHAPE, LIST_DEAL_MESSAGES_SHAPE_V2];
 
 export const GET_MESSAGE_PROPS = {
   message_id: id(),
@@ -382,11 +378,6 @@ function messagesOutputSchema(v2: Shape, at: (schema: Record<string, any>) => Re
   const holder = at(schema);
   holder.required = (holder.required as string[]).filter((k) => k !== MESSAGE_FLAG_KEY);
   return schema;
-}
-
-/** The declared outputSchema of list_deal_messages: one schema both frames satisfy. */
-export function listDealMessagesOutputSchema(): Record<string, unknown> {
-  return messagesOutputSchema(LIST_DEAL_MESSAGES_SHAPE_V2, (s) => s.properties.messages.items);
 }
 
 /** The declared outputSchema of get_message: one schema both frames satisfy. */

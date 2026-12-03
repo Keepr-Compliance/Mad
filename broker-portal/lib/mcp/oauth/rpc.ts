@@ -646,8 +646,9 @@ export async function removeOrRestoreTodoFor(
 // mcp_list_deal_messages(p_secret, p_at_digest, p_resource, p_deal_id text, p_channel text, p_review text,
 //                        p_limit integer, p_cursor text)
 // mcp_get_message(p_secret, p_at_digest, p_resource, p_message_id text, p_part integer)
-//   -> {ok:true, result:<keepr.list_deal_messages v1|v2 | keepr.get_message v1|v2>} | {ok:false, error:<DATA_TOOL_ERRORS>}
-//   v2 (planned migration 20261123180000) adds body_spaces_shortened; this portal accepts both (shapes.ts).
+//   -> {ok:true, result:<keepr.list_deal_messages v1 | keepr.get_message v1|v2>} | {ok:false, error:<DATA_TOOL_ERRORS>}
+//   get_message v2 (planned migration 20261123180000) adds body_spaces_shortened; this portal accepts get v1 and v2,
+//   and list v1 only (shapes.ts).
 // ---------------------------------------------------------------------------
 
 type MessageAccessResult = { kind: 'ok'; messages: boolean } | { kind: 'not_connected' } | Transport;
