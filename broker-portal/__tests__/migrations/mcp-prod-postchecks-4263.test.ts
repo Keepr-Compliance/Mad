@@ -238,6 +238,20 @@ describe('BACKLOG-4263 production post-checks', () => {
     expect(md5(read(FILE('final-249')))).toBe(FINAL_249_MD5);
   });
 
+  it('apply-order.txt lists every migration file from 20261112170000 in version order, transport lock_timeout exactly where the text has none', () => {
+    const lines = read(join(DIR, 'apply-order.txt')).split('\n').filter((l) => /^\d{14} \| /.test(l));
+    const files = readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql') && f.slice(0, 14) >= '20261112170000').sort();
+    expect(lines.map((l) => l.split(' | ')[1])).toEqual(files);
+    for (const l of lines) {
+      const [v, f, m, flag, pc] = l.split(' | ');
+      const text = read(join(MIGRATIONS, f));
+      const none = !text.replace(/--[^\n]*/g, '').toLowerCase().includes('lock_timeout');
+      expect(`${f} ${v === f.slice(0, 14)} ${m} ${flag}`).toBe(`${f} true ${md5(text)} transport_lock_timeout: ${none}`);
+      expect(`${f} ${pc}`).toBe(`${f} postcheck: ${VERSIONS.includes(v) ? `postcheck-${v}.sql` : '-'}`);
+    }
+    expect(lines.find((l) => l.startsWith('20261119100000 '))).toContain('transport_lock_timeout: true');
+  });
+
   it.each(VERSIONS)('postcheck-%s pins exactly the functions its migration defines, at the body md5 of the migration text', (v) => {
     const pc = read(FILE(v));
     const defined = bodies(MIG.get(v)!);
