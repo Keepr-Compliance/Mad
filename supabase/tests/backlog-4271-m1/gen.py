@@ -147,7 +147,7 @@ if __name__ == '__main__':
         on_disk = {k[len(REL) + 1:]: v for k, v in disk.items() if k[len(REL) + 1:] in HARNESSES}
         sp = (KIT.stage_problems(on_disk) + KIT.stage_problems(HARNESSES) + KIT.partition_problems() + KIT.partition_problems(h=on_disk)
               + KIT.static_problems() + KIT.dbwide_problems()
-              + [f'static {k}: {x}' for k, v in static_results().items() for x in v] + rollback_rules())
+              + [f'static {k}: {x}' for k, v in static_results().items() for x in v] + rollback_rules() + KIT.answer_problems())
         for x in sp:
             print('STAGE ' + x)
         bad += ['stage rules'] if sp else []

@@ -234,11 +234,36 @@ def stmt_timeout(raw):
     return 'ok' if re.match(r'^(?:Failed to run sql query: )?ERROR:  57014: canceling statement due to statement timeout', msg) else 'other'
 
 
+SERVER_LOG_PREFIX = 'SERVER-LOG EXTRACT\n'
+
+
+def server_log_extract(raw, marker):
+    """R5: a result read from the server log (ruling F). Accepted input: a file whose first line is exactly
+    'SERVER-LOG EXTRACT' and whose remaining text is the raw message of the call's final RAISE as the server logged it:
+    '<marker> {json}', optionally preceded by 'ERROR:  P0001: ' or 'ERROR:  ', with nothing after the JSON but
+    whitespace. None when raw is not such a file; otherwise (problem or None, result object)."""
+    if not raw.startswith(SERVER_LOG_PREFIX):
+        return None
+    t = re.sub(r'^(?:ERROR:\s+(?:P0001:\s+)?)', '', raw[len(SERVER_LOG_PREFIX):].strip())
+    if not t.startswith(marker + ' '):
+        return f'server-log extract: the message is not {marker}: ' + t[:120].replace('\n', ' '), None
+    try:
+        res, end = json.JSONDecoder().raw_decode(t[len(marker) + 1:])
+    except ValueError as e:
+        return f'server-log extract: {marker} is not complete JSON ({e})', None
+    if t[len(marker) + 1 + end:].strip():
+        return 'server-log extract: text follows the JSON', None
+    return None, res
+
+
 def transport(raw, marker):
     """(problem or None, result object): exactly one 'kt-sql: HTTP 400' line; the message is
     'ERROR:  P0001: <marker> {...}' with the JSON closing right before CONTEXT"""
     lines = raw.replace('\r\n', '\n').split('\n')
     http = [l.strip() for l in lines if l.startswith('kt-sql: HTTP')]
+    extract = server_log_extract(raw, marker) if not http else None
+    if extract is not None:
+        return extract
     if http != ['kt-sql: HTTP 400']:
         note = ' (HTTP 200: the call COMMITTED, an incident: stop)' if 'kt-sql: HTTP 200' in http else ''
         return f'transport: expected exactly one "kt-sql: HTTP 400" line, got {http or "none"}{note}', None
@@ -327,11 +352,30 @@ class Kit:
     def answer(self, stage, measured=None):
         """ruling F: whether a hosted call of this stage expects its answer"""
         ms = dict(getattr(self.M, 'MEASURED_MS', {}) if measured is None else measured).get(stage)
+        ms = ms[0] if isinstance(ms, (tuple, list)) else ms
         if self.stage_class(stage) == 'DRY-RUN ONLY':
             return 'n/a'
         if ms is None:
             return 'unknown (unmeasured)'
         return 'expected' if ms <= ANSWER_EXPECTED_MAX_DRYRUN_MS else 'read from the server log'
+
+    def answer_problems(self, h=None, measured=None):
+        """R5: each MEASURED_MS entry is (ms, calls.log line, sent md5); a hosted-bound stage whose text has real units (no
+        placeholder) and no measurement fails"""
+        h = self.HARNESSES if h is None else h
+        meas = dict(getattr(self.M, 'MEASURED_MS', {}) if measured is None else measured)
+        p = []
+        for s, e in meas.items():
+            if not (isinstance(e, (tuple, list)) and len(e) == 3 and isinstance(e[0], int) and isinstance(e[1], str) and e[1].strip()
+                    and isinstance(e[2], str) and re.fullmatch(r'[0-9a-f]{32}', e[2])):
+                p.append(f'answer: MEASURED_MS[{s!r}] is not (ms, calls.log line, sent md5)')
+        for s in self.STAGES:
+            if self.stage_class(s) == 'DRY-RUN ONLY':
+                continue
+            texts = [h[f] for f in self.files_of(s) if f in h]
+            if texts and not any("'PLACEHOLDER'" in t for t in texts) and s not in meas:
+                p.append(f'answer: {s} has real units and no measured dry-run time (ruling F)')
+        return p
 
     def stage_class(self, stage, stage_units=None):
         """the class of the stage's call on the hosted test database (coordinator ruling D)"""
@@ -830,7 +874,8 @@ Race sessions (`races/`, one call each; the two sessions of a race run at the sa
             return [f'NOT OK {mode}: {prob}'], 'NOT OK'
         if not isinstance(res, dict) or res.get('mode') != mode:
             return [f'NOT OK {mode}: the result is from another call ({res.get("mode") if isinstance(res, dict) else None})'], 'NOT OK'
-        out, bad, not_run = [f'mode: {mode}', f'answer: {self.answer(self.STAGE_OF_MODE[mode])} (ruling F)'], 0, 0
+        out, bad, not_run = [f'mode: {mode}', f'answer: {self.answer(self.STAGE_OF_MODE[mode])} (ruling F)',
+                             'source: ' + ('server-log extract' if raw.startswith(SERVER_LOG_PREFIX) else 'the call\'s answer')], 0, 0
         if res.get('scaffold') is not False:
             out.append('PLACEHOLDER the stage is a scaffold: its units are placeholders, so there is no result')
             bad += 1
@@ -997,6 +1042,14 @@ Race sessions (`races/`, one call each; the two sessions of a race run at the sa
         ra, rb = list(self.files_of(P['race']).values())
         cases.append((f'{ra}: the session B output given', ra, env(good(rb)), 'NOT OK'))
         cases.append(('an unknown mode', 'mutants', env(good(ms)), 'NOT OK'))
+        ext = lambda obj, pre='ERROR:  P0001: ': SERVER_LOG_PREFIX + pre + RM + ' ' + json.dumps(obj) + '\n'
+        cases.append((f'{two}: a server-log extract of a good result', two, ext(good(two)), 'OK'))
+        cases.append((f'{two}: a server-log extract without the ERROR prefix', two, ext(good(two), ''), 'OK'))
+        c = good(two); c['unit:' + u2[0]]['res'] = 'FAIL: x'
+        cases.append((f'{two}: a server-log extract with a failed unit', two, ext(c), 'NOT OK'))
+        cases.append((f'{two}: a server-log extract cut inside its JSON', two, ext(good(two))[:-20], 'NOT OK'))
+        cases.append((f'{two}: a server-log extract of another message', two, SERVER_LOG_PREFIX + 'ERROR:  P0001: OTHER {}\n', 'NOT OK'))
+        cases.append((f'{two}: a raw RAISE text without the SERVER-LOG EXTRACT line', two, RM + ' ' + json.dumps(good(two)), 'NOT OK'))
         for u, f in P['dbw'][:1]:
             md = self.MODE_OF[f]
             c = good(md); c['unit:' + u]['other_owners_rows'] = 3
@@ -1196,16 +1249,33 @@ Race sessions (`races/`, one call each; the two sessions of a race run at the sa
         pr = [x for x in dk.stage_problems(h) if TRAP_PICK in x or 'outcome' in x]
         print(('ok   ' if not pr and blk in dk.HARNESSES[f0] else 'FAIL ') + f'declared unit {u0} calling {TRAP_PICK} is accepted ({len(pr)} problems)')
         fails += bool(pr) or blk not in dk.HARNESSES[f0]
+        def verdict_line_a(name, pr, want):
+            hit = [x for x in pr if want in x]
+            print(('ok   red: ' if hit else 'FAIL not red by its rule: ') + name + (f' -> {hit[0]}' if hit else f' ({len(pr)} other problems)'))
+            return 0 if hit else 1
         # ruling F: the answer field on measured times
         h0 = next(s for s in self.STAGES if self.stage_class(s) not in ('DRY-RUN ONLY',))
         d0 = next(s for s in self.STAGES if self.stage_class(s) == 'DRY-RUN ONLY')
-        for name, meas, st, want in [('a hosted-bound stage measured at 3,001 ms', {h0: 3001}, h0, 'read from the server log'),
-                                     ('a hosted-bound stage measured at 3,000 ms', {h0: 3000}, h0, 'expected'),
+        src = lambda ms: (ms, '2026-12-03T00:00:00Z\t1.0s\tfile\trepo x\tsent y\tkt-sql: HTTP 400\tlabel', '0' * 32)
+        for name, meas, st, want in [('a hosted-bound stage measured at 3,001 ms', {h0: src(3001)}, h0, 'read from the server log'),
+                                     ('a hosted-bound stage measured at 3,000 ms', {h0: src(3000)}, h0, 'expected'),
                                      ('a hosted-bound stage not measured', {}, h0, 'unknown (unmeasured)'),
                                      ('a DRY-RUN ONLY stage measured at 100 ms', {d0: 100}, d0, 'n/a')]:
             got = self.answer(st, meas)
             fails += got != want
             print(('ok   ' if got == want else 'FAIL ') + f'answer: {name} ({st}): {got!r}, expected {want!r}')
+        base_a = self.answer_problems()
+        print(('ok   ' if not base_a else 'FAIL ') + f'answer rules green as given ({len(base_a)} problems)')
+        fails += bool(base_a)
+        f_h0 = next(iter(self.files_of(h0)))
+        h = dict(self.HARNESSES); h[f_h0] = h[f_h0].replace("'PLACEHOLDER'", "'PASS real unit'")
+        print(f'MUTATION APPLIED {h0}: its units made real, no measurement')
+        fails += verdict_line_a(f'{h0}: real units, no measurement', self.answer_problems(h=h), 'has real units and no measured dry-run time')
+        print(f'MUTATION APPLIED {h0}: a measurement without its source')
+        fails += verdict_line_a(f'{h0}: a measurement without its source', self.answer_problems(h=h, measured={h0: 2000}), 'is not (ms, calls.log line, sent md5)')
+        ok_meas = self.answer_problems(h=h, measured={h0: src(2000)})
+        print(('ok   ' if not [x for x in ok_meas if h0 in x] else 'FAIL ') + f'{h0}: real units with a sourced measurement accepted')
+        fails += bool([x for x in ok_meas if h0 in x])
         fails += self.report_selftest(green_ok)
         print('selftest: OK' if fails == 0 else f'selftest: {fails} FAILED')
         return 1 if fails else 0
