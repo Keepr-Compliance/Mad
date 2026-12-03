@@ -1241,11 +1241,12 @@ BEGIN
     'retired_select_kept', has_table_privilege('authenticated', 'public.cloud_deal_messages', 'SELECT')
                            AND has_table_privilege('authenticated', 'public.cloud_deal_files', 'SELECT'),
     'retired_empty', NOT EXISTS (SELECT 1 FROM public.cloud_deal_messages),
-    'retired_named_by_readers_only', (SELECT coalesce(array_agg(p.oid::regprocedure::text || ' ' || md5(p.prosrc) ORDER BY p.oid::regprocedure::text COLLATE "C"), '{}')
-                                        FROM pg_catalog.pg_proc p
-                                       WHERE p.pronamespace = 'public'::regnamespace
-                                         AND (p.prosrc LIKE '%cloud_deal_messages%' OR p.prosrc LIKE '%cloud_deal_files%'))
-                                     = ARRAY['public._mcp_r_get_message(uuid,integer) 9ca086720cde47ec1c00397aabf4b78a', 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid) 6425dc966b1c478e3f0fb6e2631cf9d9', 'public.mcp_list_my_message_reads(text,integer) 98591cf030d80fe8742b00c231d65f76']) INTO v;
+    'retired_named_by_readers_only', (SELECT coalesce(array_agg(x.sig || ' ' || x.m ORDER BY x.sig COLLATE "C"), '{}')
+                                        FROM (SELECT p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')' AS sig, md5(p.prosrc) AS m
+                                                FROM pg_catalog.pg_proc p
+                                               WHERE p.pronamespace = 'public'::regnamespace
+                                                 AND (strpos(p.prosrc, 'cloud_deal_messages') > 0 OR strpos(p.prosrc, 'cloud_deal_files') > 0)) x)
+                                     = ARRAY['_mcp_r_get_message(uuid, integer) 9ca086720cde47ec1c00397aabf4b78a', '_mcp_r_list_deal_messages(uuid, text, boolean, integer, timestamp with time zone, uuid) 6425dc966b1c478e3f0fb6e2631cf9d9', 'mcp_list_my_message_reads(text, integer) 98591cf030d80fe8742b00c231d65f76']) INTO v;
   SELECT array_agg(e.key ORDER BY e.key) INTO bad FROM jsonb_each(v) e WHERE e.value IS DISTINCT FROM 'true'::jsonb;
   PERFORM pg_catalog.set_config('keepr.m4271_fk_ms',
             (round(extract(epoch FROM clock_timestamp() - nullif(current_setting('keepr.m4271_fk_start', true), '')::timestamptz) * 1000))::text, true);

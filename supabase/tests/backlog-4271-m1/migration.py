@@ -710,6 +710,9 @@ def secdef_vol(fn):
 READERS_180000 = {'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)': '6425dc966b1c478e3f0fb6e2631cf9d9',
                   'public._mcp_r_get_message(uuid,integer)': '9ca086720cde47ec1c00397aabf4b78a',
                   'public.mcp_list_my_message_reads(text,integer)': '98591cf030d80fe8742b00c231d65f76'}
+# as the post-check spells them: name(argument types), sorted bytewise
+_rd = lambda s: s[len('public.'):].replace(',', ', ')
+READERS_SPELLED = sorted(f'{_rd(s)} {m}' for s, m in READERS_180000.items())
 
 # ------------------------------------------------------------------------------------------------ tables
 TABLES = """-- ============================================================================ tables (internal keys only)
@@ -992,7 +995,7 @@ def _facts(fn):
             f"        FROM pg_catalog.pg_proc p WHERE p.oid = '{SIGS[fn]}'::regprocedure)")
 
 
-_readers = ', '.join(f"'{s} {m}'" for s, m in sorted(READERS_180000.items()))
+_readers = ', '.join(f"'{x}'" for x in READERS_SPELLED)
 _fn_facts = ',\n    '.join(f"'{fn}', {_facts(fn)}" for fn in SIGS)
 _tab_facts = ',\n    '.join(
     f"'{t}', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = 'public.{t}'::regclass)"
@@ -1026,10 +1029,11 @@ BEGIN
     'retired_select_kept', has_table_privilege('authenticated', 'public.cloud_deal_messages', 'SELECT')
                            AND has_table_privilege('authenticated', 'public.cloud_deal_files', 'SELECT'),
     'retired_empty', NOT EXISTS (SELECT 1 FROM public.cloud_deal_messages),
-    'retired_named_by_readers_only', (SELECT coalesce(array_agg(p.oid::regprocedure::text || ' ' || md5(p.prosrc) ORDER BY p.oid::regprocedure::text COLLATE "C"), '{{}}')
-                                        FROM pg_catalog.pg_proc p
-                                       WHERE p.pronamespace = 'public'::regnamespace
-                                         AND (p.prosrc LIKE '%cloud_deal_messages%' OR p.prosrc LIKE '%cloud_deal_files%'))
+    'retired_named_by_readers_only', (SELECT coalesce(array_agg(x.sig || ' ' || x.m ORDER BY x.sig COLLATE "C"), '{{}}')
+                                        FROM (SELECT p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')' AS sig, md5(p.prosrc) AS m
+                                                FROM pg_catalog.pg_proc p
+                                               WHERE p.pronamespace = 'public'::regnamespace
+                                                 AND (strpos(p.prosrc, 'cloud_deal_messages') > 0 OR strpos(p.prosrc, 'cloud_deal_files') > 0)) x)
                                      = ARRAY[{_readers}]) INTO v;
   SELECT array_agg(e.key ORDER BY e.key) INTO bad FROM jsonb_each(v) e WHERE e.value IS DISTINCT FROM 'true'::jsonb;
   PERFORM pg_catalog.set_config('keepr.m4271_fk_ms',
