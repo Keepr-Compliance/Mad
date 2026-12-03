@@ -385,7 +385,10 @@ import importlib.util as _ilu  # noqa: E402
 _ms = _ilu.spec_from_file_location('model4263w', os.path.join(HERE, 'model.py'))
 M = _ilu.module_from_spec(_ms)
 _ms.loader.exec_module(M)
-LIB = {n: rd(f'{REL}/lib/{n}.sql') for n in ('fixtures', 'controls', 'cap')}
+_cs0 = _ilu.spec_from_file_location('call_shape4263w', os.path.join(HERE, '..', 'backlog-4263-sync2-t', 'call_shape.py'))
+call_shape = _ilu.module_from_spec(_cs0)
+_cs0.loader.exec_module(call_shape)
+LIB ={n: rd(f'{REL}/lib/{n}.sql') for n in ('fixtures', 'controls', 'cap')}
 HELPERS_T_PATH = 'supabase/tests/backlog-4263-sync2-t/lib/helpers.sql'
 HELPERS_T = rd(HELPERS_T_PATH)
 POSTCHECK_PATH = f'supabase/tests/backlog-4263-prod/postcheck-{VERSION}.sql'
@@ -651,16 +654,40 @@ $state4263w$;
 # that database's marker (written split, so a marker substitution for a dry run cannot reach it) and requires the
 # dry-run database's own marker. The hosted-bound stages keep the test database guard.
 NAS_MARKER = "md5(u.id::text) = 'bbde4ef0aae0710f8ce0c22454224882'"  # the dry-run database's marker row
-REFUSE_HOSTED = ("  IF EXISTS (SELECT 1 FROM auth.users u WHERE md5(u.id::text) = ('53a38518' || '7695375e2e8695625a20a77a')) THEN   /*REFUSE:hosted*/\n"
-                 "    RAISE EXCEPTION 'harness-w-cap refuses to run: the hosted test database (its marker is present); this stage is for the dry-run database only';\n"
-                 "  END IF;\n")
+
+
+def refuse_hosted(label):
+    return ("  IF EXISTS (SELECT 1 FROM auth.users u WHERE md5(u.id::text) = ('53a38518' || '7695375e2e8695625a20a77a')) THEN   /*REFUSE:hosted*/\n"
+            f"    RAISE EXCEPTION '{label} refuses to run: the hosted test database (its marker is present); this stage is for the dry-run database only';\n"
+            "  END IF;\n")
+
+
+REFUSE_HOSTED = refuse_hosted('harness-w-cap')
+REFUSE_HOSTED_PARTS = refuse_hosted('harness-w-mutants')
 HOSTED_BODY_MAX = 200000   # characters: the largest fixture body any hosted-bound stage may write
-# The bound of every part on the server, whatever the transport does: SET LOCAL transaction_timeout ends the call (its one
-# transaction, FATAL 25P04, everything rolled back) CALL_BOUND_S after it is set; and before each mutant the part checks
-# the time since the call began and, past CUT_AFTER_S, runs no further mutant but still ends in its RAISE, with the ms
-# recorded so far and a 'cut' record (reported CUT, not judged).
-CALL_BOUND_S, CUT_AFTER_S = 30, 22
-BOUND_LINE = f"SET LOCAL transaction_timeout = '{CALL_BOUND_S}s';\n"
+# The mutants parts are DRY-RUN DATABASE ONLY (their guard refuses the hosted test database, as the cap stage's does).
+# Their bound is error-level: SET LOCAL statement_timeout STMT_BOUND_S, set once before the state check, so a statement
+# that runs past it is cancelled with SQLSTATE 57014 (an ordinary error: the call rolls back and the error is the
+# answer). No session-ending limit (transaction_timeout, idle_*_session_timeout) is set in any file of this folder.
+# Before each mutant the part checks the time since the call began and, past CUT_AFTER_S, runs no further mutant but
+# still ends in its RAISE, with the ms recorded so far and a 'cut' record (reported CUT, not judged).
+STMT_BOUND_S, CUT_AFTER_S = 25, 22
+BOUND_LINE = f"SET LOCAL statement_timeout = '{STMT_BOUND_S}s';\n"
+SESSION_ENDING = re.compile(r'(?i)\b(transaction_timeout|idle_in_transaction_session_timeout|idle_session_timeout|pg_terminate_backend)\b')
+NAS_ONLY_LABEL = {'harness-w-cap.sql': 'harness-w-cap'}   # the parts are added below
+
+
+def bound_values(t):
+    """[(statement start, statement_timeout in force in seconds or None)] for every top-level statement of t that is not
+    itself a SET of statement_timeout (call_shape's split: comments, literals and dollar-quoted bodies are skipped)"""
+    out, cur = [], None
+    for st in call_shape.statements(t):
+        m = re.match(r"(?is)^SET\s+LOCAL\s+statement_timeout\s*=\s*'(\d+)s'$", st.strip())
+        if m:
+            cur = int(m.group(1))
+            continue
+        out.append((st[:40], cur))
+    return out
 
 
 WAL_START = """DO $wal0_4263w$
@@ -685,9 +712,9 @@ END $wal1_4263w$;
 """
 
 
-def head(name, what, nas_only=False, wal=False, bound=False):
-    marker = (REFUSE_HOSTED + f"""  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE {NAS_MARKER}) THEN
-    RAISE EXCEPTION 'harness-w-cap refuses to run: DRY-RUN DATABASE ONLY (dry-run database marker absent)';
+def head(name, what, nas_only=False, wal=False, bound=False, label='harness-w-cap'):
+    marker = (refuse_hosted(label) + f"""  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE {NAS_MARKER}) THEN
+    RAISE EXCEPTION '{label} refuses to run: DRY-RUN DATABASE ONLY (dry-run database marker absent)';
   END IF;
 """) if nas_only else f"""  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE {GUARD_B}) THEN
     RAISE EXCEPTION 'harness-w refuses to run: TEST DATABASE ONLY (test database marker absent)';
@@ -900,7 +927,7 @@ MUTANT_PARTS = [
     ['X23_cut_at_source_constant', 'X24_no_unjoin', 'X25_unjoin_single_joiner_only', 'X26_flag_kept_on_list', 'X27_list_v_2',
      'X08_helper_granted_to_public', 'X20_reader_security_invoker'],
 ]
-# the hosted-bound mutant set: every real mutant of FN_MUTANTS and DDL_MUTANTS (X28 is the cap stage's), read from those
+# the parts' mutant set: every real mutant of FN_MUTANTS and DDL_MUTANTS (X28 is the cap stage's), read from those
 # lists, not from the partition
 REAL_MUTANTS = [m[0] for m in FN_MUTANTS] + [m[0] for m in DDL_MUTANTS]
 assert len(REAL_MUTANTS) == 30 and [m[0] for m in MUTS] == REAL_MUTANTS + [NEG[0]]
@@ -924,7 +951,7 @@ def partition_problems(parts, cost=None):
         elif n > 1:
             p.append(f'partition: {m} is in {n} parts')
     for m in sorted(set(seen) - set(REAL_MUTANTS)):
-        p.append(f'partition: {m} is not a hosted-bound mutant (the negative control is added to every part by the generator)')
+        p.append(f'partition: {m} is not a mutant of the parts (the negative control is added to every part by the generator)')
     for m in REAL_MUTANTS:
         if cost.get(m) not in COST_CLASS_MS:
             p.append(f'partition: {m} has no cost class')
@@ -948,7 +975,7 @@ PART_OF = {m: PART_MODES[i] for i, part in enumerate(MUTANT_PARTS) for m in part
 H_PARTS = {}
 for _i, (_pn, _part) in enumerate(zip(PART_NAMES, MUTANT_PARTS), 1):
     _muts = [MUT_BY_ID[m] for m in _part] + [MUT_BY_ID[NEG[0]]]
-    H_PARTS[_pn] = (head(_pn, f'mutants call, part {_i} of {len(MUTANT_PARTS)}: apply, {len(_part)} mutants and the negative control, each proven installed, every control under each, the catalogue fingerprint compared after each; the rollback file. Bound: transaction_timeout {CALL_BOUND_S}s; no mutant starts after {CUT_AFTER_S} s.', wal=True, bound=True)
+    H_PARTS[_pn] = (head(_pn, f'mutants call, part {_i} of {len(MUTANT_PARTS)}, DRY-RUN DATABASE ONLY: apply, {len(_part)} mutants and the negative control, each proven installed, every control under each, the catalogue fingerprint compared after each; the rollback file. Bound: statement_timeout {STMT_BOUND_S}s from the state check on (57014); no mutant starts after {CUT_AFTER_S} s.', nas_only=True, wal=True, bound=True, label='harness-w-mutants')
                     + MODE(f'mutants-{_i}') + LIB['controls'] + FP140 + APPLY_STEP
                     + CONTROLS_BLOCK('applied', [], _muts, CONTROLS, timed=True)
                     + ROLLBACK_STEP('1') + STATE_REC('rolled_back') + WAL_END + RESULT('W4263_RESULT'))
@@ -956,29 +983,41 @@ H_CAP = (head('harness-w-cap.sql', 'cap call, DRY-RUN DATABASE ONLY: 101 email b
          + MODE('cap') + LIB['controls'] + LIB['cap'] + FP140 + APPLY_STEP
          + CONTROLS_BLOCK('applied', ['c18_list_time_at_cap'], CAPMUTS, ['c18_list_time_at_cap'])
          + ROLLBACK_STEP('1') + STATE_REC('rolled_back') + RESULT('W4263_RESULT'))
-# The bound alone, before a part is sent: the test database guard (read only), the bound, a sleep longer than the bound,
-# then a RAISE that the bound must prevent. It writes no row and creates nothing.
-PROBE_NAME, PROBE_SLEEP_S = 'harness-w-bound-probe.sql', 40
+# The error-level bound alone: the test database guard (reads only), SET LOCAL statement_timeout PROBE_BOUND_S, a sleep
+# longer than the bound (but under 30 s, so a bound that does not fire still ends in the final RAISE), then that RAISE,
+# which the bound must prevent. It writes no row and creates nothing.
+PROBE_NAME, PROBE_BOUND_S, PROBE_SLEEP_S = 'harness-w-bound-probe.sql', 10, 15
+PROBE_BOUND_LINE = f"SET LOCAL statement_timeout = '{PROBE_BOUND_S}s';\n"
 _g0 = H_FIXTURES.index('DO $guard4263w$')
 GUARD_BLOCK = H_FIXTURES[_g0:H_FIXTURES.index('$guard4263w$;\n', _g0) + len('$guard4263w$;\n')]
 H_PROBE = f"""-- {PROBE_NAME} (generated by {REL}/gen.py; do not hand-edit)
 -- TEST DATABASE ONLY. This file ends in a rollback and must never be run on production.
--- BACKLOG-4263 W: the bound of each mutants part, alone. ONE call: the guard (reads only), then
--- SET LOCAL transaction_timeout = '{CALL_BOUND_S}s' (the line each part carries), then a sleep of {PROBE_SLEEP_S} s. Expected: the
--- server ends the call after {CALL_BOUND_S} s with FATAL 25P04 (terminating connection due to transaction timeout); the
--- final RAISE W4263_BOUND_NOT_HIT is never reached. It writes no row, creates nothing and locks nothing.
+-- BACKLOG-4263 W: an error-level call bound, alone. ONE call: the guard (reads only), then
+-- SET LOCAL statement_timeout = '{PROBE_BOUND_S}s', then a statement that sleeps {PROBE_SLEEP_S} s. Expected: the server cancels that
+-- statement after about {PROBE_BOUND_S} s with ERROR 57014 (canceling statement due to statement timeout), an ordinary error: the
+-- call's one transaction rolls back and the error is returned through the transport as the answer, at about
+-- {PROBE_BOUND_S} s of wall time. The final RAISE W4263_BOUND_NOT_HIT is reached only if the bound did not fire (after
+-- {PROBE_SLEEP_S} s). No session-ending limit is set.
+-- Writes: none (no row, no object, no setting beyond the end of the call).
+-- Locks, held until the call ends (about {PROBE_BOUND_S} s): ACCESS SHARE on every relation the guard reads -- auth.users;
+-- public.pm_backlog_items when it exists; the catalogue relations behind pg_catalog.pg_stat_user_tables (the views
+-- pg_stat_user_tables and pg_stat_all_tables, pg_class, pg_index, pg_namespace). ACCESS SHARE conflicts only with
+-- ACCESS EXCLUSIVE: for those seconds an ALTER TABLE, DROP, TRUNCATE, VACUUM FULL or REINDEX of those tables waits
+-- (and requests queued behind it wait too). The open transaction also holds a snapshot, so VACUUM cannot remove rows
+-- deleted after the call began until it ends.
 -- Read with: gen.py report <out> bound-probe
-{GUARD_BLOCK}{BOUND_LINE}DO $probe4263w$
+{GUARD_BLOCK}{PROBE_BOUND_LINE}DO $probe4263w$
 BEGIN
   PERFORM pg_sleep({PROBE_SLEEP_S});
-  RAISE EXCEPTION 'W4263_BOUND_NOT_HIT %', jsonb_build_object('slept_s', {PROBE_SLEEP_S}, 'bound_s', {CALL_BOUND_S});
+  RAISE EXCEPTION 'W4263_BOUND_NOT_HIT %', jsonb_build_object('slept_s', {PROBE_SLEEP_S}, 'bound_s', {PROBE_BOUND_S});
 END $probe4263w$;
 """
-assert PROBE_SLEEP_S > CALL_BOUND_S and CUT_AFTER_S < CALL_BOUND_S
+assert PROBE_BOUND_S < PROBE_SLEEP_S < 30 and CUT_AFTER_S < STMT_BOUND_S
 HARNESSES = {'harness-w-fixtures.sql': H_FIXTURES, 'harness-w-structure.sql': H_STRUCTURE, 'harness-w-controls.sql': H_CONTROLS,
              **H_PARTS, PROBE_NAME: H_PROBE, 'harness-w-cap.sql': H_CAP}
-HOSTED = ['harness-w-fixtures.sql', 'harness-w-structure.sql', 'harness-w-controls.sql'] + PART_NAMES + [PROBE_NAME]
-NAS_ONLY = ['harness-w-cap.sql']
+HOSTED = ['harness-w-fixtures.sql', 'harness-w-structure.sql', 'harness-w-controls.sql', PROBE_NAME]
+NAS_ONLY = PART_NAMES + ['harness-w-cap.sql']
+NAS_ONLY_LABEL.update({pn: 'harness-w-mutants' for pn in PART_NAMES})
 assert sorted(HOSTED + NAS_ONLY) == sorted(HARNESSES)
 assert max(len(b) for b in BD.values() if b) <= HOSTED_BODY_MAX
 
@@ -1035,18 +1074,33 @@ def stage_problems(h):
         if t.count(WAL_START) != 1 or t.count(WAL_END) != 1:
             p.append(f'{n}: does not record its WAL bytes once')
         if t.count(BOUND_LINE) != 1 or not (0 < t.find(BOUND_LINE) < t.find('DO $state4263w$')):
-            p.append(f'{n}: the call bound ({BOUND_LINE.strip()}) is not set once, before the state check')
-        if t.count('/*CUT:check*/') != len(part) + 1 or t.count(f"interval '{CUT_AFTER_S} seconds'") != len(part) + 1:
+            p.append(f'{n}: the statement bound ({BOUND_LINE.strip()}) is not set once, before the state check')
+        # the value in force for every top-level statement from the state check on (not a string count)
+        bv = bound_values(t)
+        k = next((i for i, (s, _v) in enumerate(bv) if s.startswith('DO $state4263w$')), None)
+        if k is None or any(v is None or v > STMT_BOUND_S for _s, v in bv[k:]):
+            p.append(f'{n}: a statement from the state check on runs without a statement_timeout of at most {STMT_BOUND_S} s')
+        cuts =[int(x) for x in re.findall(r"interval '(\d+) seconds' THEN   /\*CUT:check\*/", t)]
+        if t.count('/*CUT:check*/') != len(part) + 1 or len(cuts) != len(part) + 1 or any(c != CUT_AFTER_S for c in cuts):
             p.append(f'{n}: not every mutant is preceded by the {CUT_AFTER_S} s cut check')
-    if h.get(PROBE_NAME, '').count(BOUND_LINE) != 1 or f'pg_sleep({PROBE_SLEEP_S})' not in h.get(PROBE_NAME, '') \
-            or re.search(r'(?i)\b(INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|GRANT|REVOKE)\b', h.get(PROBE_NAME, '').split(BOUND_LINE)[-1]):
-        p.append(f'{PROBE_NAME}: not the guard, the bound and a sleep longer than the bound, writing nothing')
+        if any(c >= STMT_BOUND_S for c in cuts):
+            p.append(f'{n}: the cut threshold is not below the statement bound ({STMT_BOUND_S} s)')
+    pt = h.get(PROBE_NAME, '')
+    if pt.count(PROBE_BOUND_LINE) != 1 or f'pg_sleep({PROBE_SLEEP_S})' not in pt or not PROBE_BOUND_S < PROBE_SLEEP_S < 30 \
+            or pt.count(GUARD_B) != 1 or pt.find(GUARD_B) > pt.find(PROBE_BOUND_LINE) \
+            or [v for _s, v in bound_values(pt)[1:] if v != PROBE_BOUND_S] \
+            or re.search(r'(?i)\b(INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|GRANT|REVOKE|TRUNCATE)\b', pt.split(PROBE_BOUND_LINE)[-1]):
+        p.append(f'{PROBE_NAME}: not the guard, the statement bound and a sleep longer than the bound (under 30 s), writing nothing')
     for n in NAS_ONLY:
         t = h[n]
-        if t.count(REFUSE_HOSTED) != 1 or t.count(NAS_MARKER) != 1 or GUARD_B in t:
+        if t.count(refuse_hosted(NAS_ONLY_LABEL[n])) != 1 or t.count('/*REFUSE:hosted*/') != 1 or t.count(NAS_MARKER) != 1 \
+                or GUARD_B in t or '53a385187695375e2e8695625a20a77a' in t:
             p.append(f'{n}: not the dry-run-only guard (refuse the hosted marker, require the dry-run marker)')
         if t.index('DO $guard4263w$') > t.index('DO $state4263w$'):
             p.append(f'{n}: the guard is not first')
+    for n, t in h.items():
+        if SESSION_ENDING.search(t):
+            p.append(f'{n}: a session-ending limit ({SESSION_ENDING.search(t).group(1)}): bounds here are error-level only')
     for n, t in h.items():
         if not t.startswith(f'-- {n} ') or [c for c in t if ord(c) > 126 and c != ELLIPSIS]:
             p.append(f'{n}: header or a character outside printable ASCII (U+2026 aside)')
@@ -1094,6 +1148,23 @@ def transport(raw, marker):
     return None, res
 
 
+def stmt_timeout(raw):
+    """'ok' when raw is exactly one 'kt-sql: HTTP 400' answer whose message is ERROR 57014 canceling statement due to
+    statement timeout (the envelope as recorded in ../backlog-4238/results-2026-11-11.txt:403 and
+    ../backlog-4244/results-2026-11-14.txt:7427); otherwise what was found"""
+    lines = raw.replace('\r\n', '\n').split('\n')
+    http = [l.strip() for l in lines if l.startswith('kt-sql: HTTP')]
+    if http != ['kt-sql: HTTP 400']:
+        return f'HTTP lines {http or "none"}'
+    try:
+        msg = json.loads('\n'.join(l for l in lines if not l.startswith('kt-sql: ')).strip())['message']
+    except (ValueError, KeyError, TypeError):
+        return 'no JSON error envelope'
+    if re.match(r'^(?:Failed to run sql query: )?ERROR:  57014: canceling statement due to statement timeout', msg):
+        return 'ok'
+    return 'message: ' + msg[:120].replace('\n', ' ')
+
+
 def ms(res, a, b):
     from datetime import datetime
     try:
@@ -1121,17 +1192,28 @@ def report(raw, mode):
     if mode not in MODES:
         return [f'NOT OK: unknown mode {mode!r} (one of {", ".join(MODES)})'], False
     if mode == 'bound-probe':
+        # what each outcome means (the runner's wall time is read next to it: about PROBE_BOUND_S s is expected)
+        st = stmt_timeout(raw)
         if 'kt-sql: HTTP 200' in raw:
             return ['NOT OK: HTTP 200: the call COMMITTED, an incident'], False
         if 'W4263_BOUND_NOT_HIT' in raw:
-            return ['NOT OK: the sleep ended and the final RAISE was reached: the bound did not end the call'], False
-        if '25P04' in raw and 'transaction timeout' in raw:
-            return [f'the server ended the call with 25P04 (transaction timeout) before the {PROBE_SLEEP_S} s sleep ended',
+            return [f'NOT OK: the {PROBE_SLEEP_S} s sleep ended and the final RAISE was reached: the statement bound did not fire; '
+                    'do not rely on it'], False
+        if '25P04' in raw or 'terminating connection' in raw:
+            return ['NOT OK: the call was ended by a session-ending limit (25P04 or a terminated connection), which this probe '
+                    'does not set: something else bounds the session; stop and report'], False
+        if 'refuses to run' in raw:
+            return ['NOT OK: the guard refused (not the test database); nothing ran'], False
+        if st == 'ok':
+            return [f'the server cancelled the statement at its {PROBE_BOUND_S} s statement bound (57014, an ordinary error); the '
+                    'call rolled back and the error came back through the transport: the error-level bound works here',
                     'W4263_BOUND_OK'], True
-        return ['NOT OK: neither 25P04 (transaction timeout) nor the final RAISE in the output'], False
-    if mode in PART_MODES and '25P04' in raw and 'transaction timeout' in raw:
-        return [f'CUT {mode}: the server ended the call at its {CALL_BOUND_S} s bound (25P04); everything rolled back; '
-                'no result, not judged; do not re-send (a finer split is a new commit)', 'NOT OK'], False
+        return [f'NOT OK: no 57014 answer through the transport ({st}): the error-level bound did not return; do not rely on it'], False
+    if mode in PART_MODES and (stmt_timeout(raw) == 'ok' or '57014' in raw):
+        return [f'CUT {mode}: a statement ran past its {STMT_BOUND_S} s bound and was cancelled (57014); everything rolled '
+                'back; no result, not judged; do not re-send (a finer split is a new commit)', 'NOT OK'], False
+    if mode in PART_MODES and ('25P04' in raw or 'terminating connection' in raw):
+        return [f'NOT OK {mode}: ended by a session-ending limit, which these files do not set: stop and report'], False
     if mode == 'fixtures':
         prob, res = transport(raw, 'W4263_FIXTURES')
         if prob:
@@ -1323,12 +1405,19 @@ def report_selftest(green_ok=False):
     cases.append((f'{px2}: cut before X02 (the rest not run)', px2, env('W4263_RESULT', m), False))
     m = good(px2); m['cut'] = {'before': NEG[0], 'elapsed_ms': 22100}; m['mutant:' + NEG[0]] = {'not_run': True, 'want': 'not_applied'}
     cases.append((f'{px2}: cut before the negative control only', px2, env('W4263_RESULT', m), False))
-    t_out = json.dumps({'message': 'nas-sql: transport failure (exit 2): FATAL:  25P04: terminating connection due to transaction timeout'}) + '\nkt-sql: HTTP 599\n'
-    cases.append((f'{px2}: ended by the server bound', px2, t_out, False))
-    cases.append(('bound-probe: ended by the bound', 'bound-probe', t_out, True))
-    cases.append(('bound-probe: the final RAISE reached', 'bound-probe', env('W4263_BOUND_NOT_HIT', {'slept_s': 40}), False))
-    cases.append(('bound-probe: HTTP 200', 'bound-probe', t_out.replace('HTTP 599', 'HTTP 200'), False))
-    cases.append(('bound-probe: some other failure', 'bound-probe', json.dumps({'message': 'transport failure'}) + '\nkt-sql: HTTP 599\n', False))
+    # 57014 as the transport returns it (envelope shape transcribed from ../backlog-4244/results-2026-11-14.txt:7427)
+    t_out = json.dumps({'message': 'Failed to run sql query: ERROR:  57014: canceling statement due to statement timeout\nCONTEXT:  PL/pgSQL function inline_code_block line 3 at PERFORM\n'}) + '\nkt-sql: HTTP 400\n'
+    t_fatal = json.dumps({'message': 'nas-sql: transport failure (exit 2): FATAL:  25P04: terminating connection due to transaction timeout'}) + '\nkt-sql: HTTP 599\n'
+    cases.append((f'{px2}: ended by its statement bound (57014)', px2, t_out, False))
+    cases.append((f'{px2}: ended by a session-ending limit', px2, t_fatal, False))
+    cases.append(('bound-probe: ended by the statement bound (57014)', 'bound-probe', t_out, True))
+    cases.append(('bound-probe: ended by a session-ending limit (25P04)', 'bound-probe', t_fatal, False))
+    cases.append(('bound-probe: the final RAISE reached', 'bound-probe', env('W4263_BOUND_NOT_HIT', {'slept_s': PROBE_SLEEP_S}), False))
+    cases.append(('bound-probe: HTTP 200', 'bound-probe', t_out.replace('HTTP 400', 'HTTP 200'), False))
+    cases.append(('bound-probe: 57014 twice-answered (two HTTP lines)', 'bound-probe', t_out + 'kt-sql: HTTP 400\n', False))
+    cases.append(('bound-probe: another SQLSTATE', 'bound-probe', t_out.replace('57014: canceling statement due to statement timeout', '55P03: canceling statement due to lock timeout'), False))
+    cases.append(('bound-probe: the guard refused', 'bound-probe', env('harness-w refuses to run: TEST DATABASE ONLY (test database marker absent)', {}), False))
+    cases.append(('bound-probe: no answer (transport failure)', 'bound-probe', json.dumps({'message': 'transport failure'}) + '\nkt-sql: HTTP 599\n', False))
     c = good('controls'); c['controls_applied']['c11_read_log'] = 'FAIL: x'
     cases.append(('controls: a control fails', 'controls', env('W4263_RESULT', c), False))
     c = good('controls'); c['second_send']['sqlstate'] = 'P0001'
@@ -1423,22 +1512,29 @@ def selftest(green_ok=False):
             ('cap stage: the dry-run marker check removed', 'harness-w-cap.sql', f"  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE {NAS_MARKER}) THEN", '  IF false THEN'),
             ('cap stage: the test database guard instead', 'harness-w-cap.sql', REFUSE_HOSTED, f"  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE {GUARD_B}) THEN RAISE EXCEPTION 'x'; END IF;\n"),
             ('controls stage: the cap fixture added', 'harness-w-controls.sql', 'DO $fp140$', LIB['cap'] + 'DO $fp140$'),
-            *[(f'{pn}: a fixture body of 1,000,000 characters', pn, "repeat('a', 59990)", "repeat('a', 1000000)") for pn in PART_NAMES],
-            *[(f'{pn}: a body of 250,000 no-break spaces (chr form)', pn, "repeat('a', 59990)", "repeat(chr(160), 250000)") for pn in PART_NAMES],
-            *[(f'{pn}: the cap fixture added', pn, 'DO $fp140$', LIB['cap'] + 'DO $fp140$') for pn in PART_NAMES],
             *[(f'{pn}: the negative control removed', pn, mut_block(*MUT_BY_ID[NEG[0]], CONTROLS, timed=True), '') for pn in PART_NAMES],
             (f'{PART_NAMES[0]}: a mutant of another part added', PART_NAMES[0], mut_block(*MUT_BY_ID[NEG[0]], CONTROLS, timed=True),
              mut_block(*MUT_BY_ID[MUTANT_PARTS[-1][0]], CONTROLS, timed=True) + mut_block(*MUT_BY_ID[NEG[0]], CONTROLS, timed=True)),
             (f'{PART_NAMES[-1]}: its WAL record removed', PART_NAMES[-1], WAL_END, ''),
-            *[(f'{pn}: a body of two 120,000-character repeats', pn, "repeat('a', 59990)", "repeat('a', 120000) || repeat('b', 120000)") for pn in PART_NAMES],
             ('harness-w-structure.sql: a body of two 120,000-character repeats', 'harness-w-structure.sql', "repeat('a', 59990)", "repeat('a', 120000) || repeat('b', 120000)"),
-            *[(f'{pn}: the call bound removed', pn, BOUND_LINE, '') for pn in PART_NAMES],
-            (f'{PART_NAMES[0]}: the call bound set after the state check', PART_NAMES[0], BOUND_LINE + 'DO $state4263w$', 'DO $state4263w$'),
+            *[(f'{pn}: the dry-run-only refusal removed', pn, REFUSE_HOSTED_PARTS, '') for pn in PART_NAMES],
+            (f'{PART_NAMES[0]}: the test database guard instead of the dry-run guard', PART_NAMES[0], REFUSE_HOSTED_PARTS,
+             f"  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE {GUARD_B}) THEN RAISE EXCEPTION 'x'; END IF;\n"),
+            *[(f'{pn}: a session-ending limit added (transaction_timeout)', pn, BOUND_LINE, BOUND_LINE + "SET LOCAL transaction_timeout = '30s';\n") for pn in PART_NAMES],
+            ('harness-w-controls.sql: a session-ending limit added (idle_in_transaction_session_timeout)', 'harness-w-controls.sql',
+             "SET LOCAL lock_timeout = '3s';\n", "SET LOCAL lock_timeout = '3s';\nSET LOCAL idle_in_transaction_session_timeout = '30s';\n"),
+            *[(f'{pn}: the statement bound removed', pn, BOUND_LINE, '') for pn in PART_NAMES],
+            (f'{PART_NAMES[0]}: the statement bound set after the state check', PART_NAMES[0], BOUND_LINE + 'DO $state4263w$', 'DO $state4263w$'),
+            (f'{PART_NAMES[1]}: the statement bound raised to 240 s', PART_NAMES[1], BOUND_LINE, "SET LOCAL statement_timeout = '240s';\n"),
             *[(f'{pn}: the cut check before one mutant removed', pn, "  IF NOT cut AND clock_timestamp() - now() > interval '22 seconds' THEN   /*CUT:check*/\n",
                "  IF false THEN\n") for pn in PART_NAMES],
-            (f'{PROBE_NAME}: the bound removed', PROBE_NAME, BOUND_LINE, ''),
+            *[(f'{pn}: the cut threshold moved past the bound (26 s)', pn, "interval '22 seconds' THEN   /*CUT:check*/", "interval '26 seconds' THEN   /*CUT:check*/") for pn in PART_NAMES],
+            (f'{PROBE_NAME}: the bound removed', PROBE_NAME, PROBE_BOUND_LINE, ''),
+            (f'{PROBE_NAME}: a session-ending limit instead of the bound', PROBE_NAME, PROBE_BOUND_LINE, "SET LOCAL transaction_timeout = '10s';\n"),
             (f'{PROBE_NAME}: a sleep shorter than the bound', PROBE_NAME, f'pg_sleep({PROBE_SLEEP_S})', 'pg_sleep(5)'),
+            (f'{PROBE_NAME}: a sleep of 40 s (past the 30 s call limit)', PROBE_NAME, f'pg_sleep({PROBE_SLEEP_S})', 'pg_sleep(40)'),
             (f'{PROBE_NAME}: a write added', PROBE_NAME, 'DO $probe4263w$', 'CREATE TEMP TABLE x (a int);\nDO $probe4263w$'),
+            (f'{PROBE_NAME}: the bound set before the guard', PROBE_NAME, GUARD_BLOCK + PROBE_BOUND_LINE, PROBE_BOUND_LINE + GUARD_BLOCK),
             (f'{PROBE_NAME}: the test database guard removed', PROBE_NAME, GUARD_B, 'true'),
             ('fixtures stage: the test database guard removed', 'harness-w-fixtures.sql', GUARD_B, 'true')]:
         h = dict(HARNESSES)

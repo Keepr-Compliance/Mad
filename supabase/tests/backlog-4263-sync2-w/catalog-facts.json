@@ -300,11 +300,11 @@
     "supabase/tests/backlog-4263-sync2-w/harness-w-fixtures.sql": "16b5e6ab25bc86de9bb3f3aee0706146",
     "supabase/tests/backlog-4263-sync2-w/harness-w-structure.sql": "26789a58e9291915cd958abf75a8bc9f",
     "supabase/tests/backlog-4263-sync2-w/harness-w-controls.sql": "73e4a7db27786b091a08549ab35e9730",
-    "supabase/tests/backlog-4263-sync2-w/harness-w-mutants-1.sql": "dc1a699e2536e9ee6169097d0e186112",
-    "supabase/tests/backlog-4263-sync2-w/harness-w-mutants-2.sql": "b183e7a84567336e2fa76e5f4874ec3e",
-    "supabase/tests/backlog-4263-sync2-w/harness-w-mutants-3.sql": "cb345ccbbfcd839c441d80304f8acaf2",
-    "supabase/tests/backlog-4263-sync2-w/harness-w-mutants-4.sql": "11e6290a31ff41f86c4cd0453b82d6b2",
-    "supabase/tests/backlog-4263-sync2-w/harness-w-bound-probe.sql": "532336087f834efc9d0891c94cc69822",
+    "supabase/tests/backlog-4263-sync2-w/harness-w-mutants-1.sql": "5eb4392408c10bd6ae079112e07754a2",
+    "supabase/tests/backlog-4263-sync2-w/harness-w-mutants-2.sql": "b9c0c70cad70fdf714928aeade6666b0",
+    "supabase/tests/backlog-4263-sync2-w/harness-w-mutants-3.sql": "839ed455a053e10e33263acd6a36632d",
+    "supabase/tests/backlog-4263-sync2-w/harness-w-mutants-4.sql": "55ff577ed86313255fa0d644d002550f",
+    "supabase/tests/backlog-4263-sync2-w/harness-w-bound-probe.sql": "1fc012fcb7170819663cc50eedad96a2",
     "supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql": "eabf8224a0c5e03597eb0a24aadeacce"
   }
 }

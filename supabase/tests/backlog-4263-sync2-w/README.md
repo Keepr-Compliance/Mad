@@ -35,8 +35,8 @@ Migration `supabase/migrations/20261123180000_backlog_4263_mcp_message_whitespac
 | `harness-w-fixtures.sql` | Fixtures only, then RAISE `W4263_FIXTURES`. |
 | `harness-w-structure.sql` | Apply and the production post-check, one control (`c04`), one mutant (`X02`), the negative control, the rollback file. |
 | `harness-w-controls.sql` | Apply and post-check, 17 controls, the rollback file and the 140000 answer (`c_old_frames`), re-apply and two controls, a second send of the apply file, 5 rollback mutants, the rollback file again. |
-| `harness-w-mutants-1.sql` ... `harness-w-mutants-4.sql` | The mutants stage in four calls. Each: apply, its share of the 30 mutants (`MUTANT_PARTS` in `gen.py`) and the negative control (each proven installed by body md5 or a catalogue probe, every control run under each, the catalogue fingerprint compared after each), the rollback file. Each mutant's record carries its `ms`; the result carries `wal_bytes` (report only). Bound: `SET LOCAL transaction_timeout = '30s'` before the state check, and no mutant starts after 22 s of the call (the rest are recorded `not_run`, the result carries `cut`; the reporter prints `CUT`, not judged). |
-| `harness-w-bound-probe.sql` | The bound alone: the test database guard (reads only), `SET LOCAL transaction_timeout = '30s'`, a 40 s sleep, a final RAISE that must not be reached. Writes nothing. `gen.py report <out> bound-probe` reads `W4263_BOUND_OK` when the server ended the call with 25P04. |
+| `harness-w-mutants-1.sql` ... `harness-w-mutants-4.sql` | DRY-RUN DATABASE ONLY (the guard refuses the hosted test database by its marker and requires the dry-run database's marker, so these files are sent without a marker substitution). The mutants stage in four calls. Each: apply, its share of the 30 mutants (`MUTANT_PARTS` in `gen.py`) and the negative control (each proven installed by body md5 or a catalogue probe, every control run under each, the catalogue fingerprint compared after each), the rollback file. Each mutant's record carries its `ms`; the result carries `wal_bytes` (report only). Bound: `SET LOCAL statement_timeout = '25s'` before the state check (a statement that runs past it is cancelled with 57014, an ordinary error: the call rolls back and the error is the answer; the reporter prints `CUT`, not judged), and no mutant starts after 22 s of the call (the rest are recorded `not_run`, the result carries `cut`; the reporter prints `CUT`, not judged). No session-ending limit. |
+| `harness-w-bound-probe.sql` | The error-level bound alone: the test database guard (reads only), `SET LOCAL statement_timeout = '10s'`, a 15 s sleep, a final RAISE that must not be reached. Writes nothing; holds ACCESS SHARE on the relations the guard reads for about 10 s (listed in its header). `gen.py report <out> bound-probe` reads `W4263_BOUND_OK` when the answer is the ordinary error 57014 returned through the transport (expected at about 10 s of wall time); the final RAISE, a session-ending error, or no answer each read `NOT OK` and say what they mean. |
 | `harness-w-cap.sql` | DRY-RUN DATABASE ONLY (its guard refuses the hosted test database): c18 (below), and the mutant that puts part 1's whole-body list flag back. |
 | `model.py` | The rule as character loops (not the regular expressions): the expected body, flag, snippet and part count of every fixture message. |
 | `lib/` | Fixtures, controls and the cap fixture the generator composes (with `../backlog-4263-sync2-t/lib/helpers.sql`). |
@@ -47,10 +47,13 @@ Migration `supabase/migrations/20261123180000_backlog_4263_mcp_message_whitespac
 1. 20261123150000, 20261123160000 and 20261123170000 are applied (the state check requires the 170000 ledger row and
    the readers at the 20261123140000 bodies, and refuses when this migration's ledger row or a helper exists).
 2. The portal that accepts get_message frames v 1 and v 2 (list v 1 only) is deployed first.
-3. Harness stages, each one call that ends in its RAISE: fixtures, structure, controls, `harness-w-bound-probe.sql`, then
-   mutants-1, mutants-2, mutants-3, mutants-4 (never `harness-w-cap.sql`). A part reported `CUT` (by its 22 s check or
-   its 30 s bound) is not judged and is never re-sent: a finer split is a new commit. Read each with `gen.py report`, then the four mutants outputs together with
-   `gen.py verdict`. After each call, `select extensions.pg_stat_statements_reset()`.
+3. Harness stages, each one call that ends in its RAISE: fixtures, structure, controls (never the mutants parts or
+   `harness-w-cap.sql`: they are dry-run database only, and their guard refuses this database). `harness-w-bound-probe.sql`
+   is sent here once, as its own first run. Read each with `gen.py report`. After each call,
+   `select extensions.pg_stat_statements_reset()`.
+   On the dry-run database: mutants-1, mutants-2, mutants-3, mutants-4, then the four outputs together with `gen.py
+   verdict`. A part reported `CUT` (by its 22 s check or its 25 s statement bound) is not judged and is never re-sent: a
+   finer split is a new commit.
 
 **Calls are kept short: no call whose dry-run time x 2 exceeds 30 s; a stage over that is split.** The mutants stage is
 split by `gen.py`: `PART_BUDGET_MS` (10,000 ms) is the most a part may be estimated to take on the dry-run database. The
@@ -58,8 +61,10 @@ estimate is `PART_OVERHEAD_MS` (fixtures, apply, rollback, the negative control 
 the ms of its cost class (`MUTANT_COST`, `COST_CLASS_MS`), set from the per-mutant `ms` the parts record on the dry-run
 database (the slower of the plain run and the run with other users' rows). `gen.py` fails when a mutant is in no part or
 in two, when a part names anything else, or when a part's estimate is over the budget; its selftest proves each can fail.
-Every part ends itself on the server: `transaction_timeout` 30 s for the whole call (FATAL 25P04, everything rolled
-back), and a check before each mutant that runs no further mutant once the call has run 22 s.
+Every part ends itself on the server with error-level bounds only: `statement_timeout` 25 s for each statement from the
+state check on (57014, an ordinary error: everything rolled back, the error returned as the answer), and a check before
+each mutant that runs no further mutant once the call has run 22 s. No file in this folder sets a session-ending limit
+(`transaction_timeout`, `idle_in_transaction_session_timeout`, `idle_session_timeout`); `gen.py check` fails if one does.
 4. Apply: send `apply-20261123180000.sql` as one call, then the post-check.
 5. Rollback rehearsal: `rollback-20261123180000.sql`, then the apply file again.
 
@@ -85,7 +90,8 @@ The rows are rolled back, but the WAL is written (`cap_wal_bytes` in its result)
 the dry-run database only. The hosted-bound stages carry the other 17 controls.
 
 The hosted-bound stages are `harness-w-fixtures.sql`, `harness-w-structure.sql`, `harness-w-controls.sql` and
-`harness-w-mutants-1.sql` ... `harness-w-mutants-4.sql` and `harness-w-bound-probe.sql`; `harness-w-cap.sql` is dry-run only. WAL bytes are recorded in
+`harness-w-bound-probe.sql`; `harness-w-mutants-1.sql` ... `harness-w-mutants-4.sql` and `harness-w-cap.sql` are dry-run
+only. WAL bytes are recorded in
 the result of each mutants part (`wal_bytes`) and of the cap stage (`cap_wal_bytes`); the fixtures, structure and
 controls stages do not record them (their texts are unchanged since they were run).
 
@@ -118,7 +124,7 @@ table with their own lists.
 | `harness-w-mutants-2.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |
 | `harness-w-mutants-3.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |
 | `harness-w-mutants-4.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |
-| `harness-w-bound-probe.sql` | rolled_back | one call; ended by its bound (25P04) before its final RAISE; nothing persists |
+| `harness-w-bound-probe.sql` | rolled_back | one call; ended by its statement bound (57014, an ordinary error) before its final RAISE; nothing persists |
 | `harness-w-cap.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |
 | `apply-20261123180000.sql` | commits | the migration text, then its ledger row |
 | `rollback-20261123180000.sql` | commits | on its own, to roll the migration back |
