@@ -3,7 +3,7 @@
 -- BACKLOG-4272 M2 (20261203110000), stage controls-2, call controls-2: get predicates: one control per conjunct, the get halves of R5 and C-I1, deals_more, get frame v3, one call through the get tool.
 -- SCAFFOLD: each unit below is a placeholder until this stage is built; its report reads NOT OK until then.
 -- Hosted test database: class 2 (rolled back; proven on the dry-run database first; row locks only).
--- Estimated dry-run time 7400 ms (budget 15000 ms; UNMEASURED).
+-- Estimated dry-run time 6800 ms (budget 15000 ms; UNMEASURED).
 -- Bounds (error-level only): statement_timeout 3s for the guard and 25s for the stage statement
 -- (a statement past it is cancelled with 57014: the call rolls back and that error is the answer); no unit starts after
 -- 22 s of the call; the rollback part and the final RAISE run after a cut. lock_timeout 3s.
@@ -55,62 +55,24 @@ BEGIN
     END;
     r := r || jsonb_build_object('unit:GP00_returned_when_a_link_satisfies_every_conjunct', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int));
   END IF;
-  -- GP01_message_owner
+  -- GP01_owner
   IF NOT cut AND clock_timestamp() - now() > interval '22 seconds' THEN   /*CUT:check*/
     cut := true;
-    r := r || jsonb_build_object('cut', jsonb_build_object('before', 'GP01_message_owner', 'elapsed_ms', round(extract(epoch FROM clock_timestamp() - now()) * 1000)::int));
+    r := r || jsonb_build_object('cut', jsonb_build_object('before', 'GP01_owner', 'elapsed_ms', round(extract(epoch FROM clock_timestamp() - now()) * 1000)::int));
   END IF;
   IF cut THEN
-    r := r || jsonb_build_object('unit:GP01_message_owner', jsonb_build_object('not_run', true));
+    r := r || jsonb_build_object('unit:GP01_owner', jsonb_build_object('not_run', true));
   ELSE
     t_u := clock_timestamp();
     res := NULL;
-    BEGIN   /*UNIT:GP01_message_owner*/
+    BEGIN   /*UNIT:GP01_owner*/
       -- placeholder unit: replaced by the unit's real body when its stage is built
       res := 'PLACEHOLDER';
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
     END;
-    r := r || jsonb_build_object('unit:GP01_message_owner', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int));
-  END IF;
-  -- GP02_link_owner
-  IF NOT cut AND clock_timestamp() - now() > interval '22 seconds' THEN   /*CUT:check*/
-    cut := true;
-    r := r || jsonb_build_object('cut', jsonb_build_object('before', 'GP02_link_owner', 'elapsed_ms', round(extract(epoch FROM clock_timestamp() - now()) * 1000)::int));
-  END IF;
-  IF cut THEN
-    r := r || jsonb_build_object('unit:GP02_link_owner', jsonb_build_object('not_run', true));
-  ELSE
-    t_u := clock_timestamp();
-    res := NULL;
-    BEGIN   /*UNIT:GP02_link_owner*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
-      RAISE EXCEPTION 'undo-unit';
-    EXCEPTION WHEN OTHERS THEN
-      IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
-    END;
-    r := r || jsonb_build_object('unit:GP02_link_owner', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int));
-  END IF;
-  -- GP03_deal_owner
-  IF NOT cut AND clock_timestamp() - now() > interval '22 seconds' THEN   /*CUT:check*/
-    cut := true;
-    r := r || jsonb_build_object('cut', jsonb_build_object('before', 'GP03_deal_owner', 'elapsed_ms', round(extract(epoch FROM clock_timestamp() - now()) * 1000)::int));
-  END IF;
-  IF cut THEN
-    r := r || jsonb_build_object('unit:GP03_deal_owner', jsonb_build_object('not_run', true));
-  ELSE
-    t_u := clock_timestamp();
-    res := NULL;
-    BEGIN   /*UNIT:GP03_deal_owner*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
-      RAISE EXCEPTION 'undo-unit';
-    EXCEPTION WHEN OTHERS THEN
-      IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
-    END;
-    r := r || jsonb_build_object('unit:GP03_deal_owner', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int));
+    r := r || jsonb_build_object('unit:GP01_owner', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int));
   END IF;
   -- GP04_message_live
   IF NOT cut AND clock_timestamp() - now() > interval '22 seconds' THEN   /*CUT:check*/

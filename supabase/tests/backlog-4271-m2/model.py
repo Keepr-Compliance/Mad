@@ -24,9 +24,11 @@ Cost classes are UNMEASURED estimates until the dry-run database measures each u
 # flags: drops_trigger (drops or disables a trigger: a table-level lock, DRY-RUN ONLY); in_call_apply (needs M2 applied or
 #        rolled back inside the call)
 CONJUNCTS = [
-    ('01', 'message_owner', 'the message belongs to the caller'),
-    ('02', 'link_owner', 'the link belongs to the caller'),
-    ('03', 'deal_owner', 'the deal belongs to the caller'),
+    # 01: the owner checks on message, link and deal are ONE conjunct: the composite keys
+    # cloud_message_links (cloud_message_id, owner_user_id) -> cloud_messages and (cloud_deal_id, owner_user_id) ->
+    # cloud_deals make each implied by the other two, so a mutant dropping one of them cannot go red (reviewer M-1);
+    # its mutant drops all of them, and ST4 asserts both keys.
+    ('01', 'owner', 'the message, its link and the deal belong to the caller'),
     ('04', 'message_live', 'the message is not removed'),
     ('05', 'link_live', 'the link is not removed'),
     ('06', 'link_state', "the link state is 'linked' or 'needs_review'"),
@@ -47,7 +49,8 @@ PLANNED = {
     'ST1_postcheck_passes': ('control', 'b.2 Post-check (seven bodies: md5, owner, security, volatility, config, grantees)', 'S', ()),
     'ST2_no_function_body_names_retired_tables': ('control', 'b.2 Post-check (Rev 2, M2): no exemption', 'S', ()),
     'ST3_retired_tables_no_api_role_privilege': ('control', 'b.2 Revokes (Rev 4, P3)', 'S', ()),
-    'ST4_new_columns_and_triggers_present': ('control', 'b.2 Adds; a.2', 'S', ()),
+    'ST4_composite_owner_keys_present_and_validated': ('control', 'reviewer M-1 (Q-2): both composite keys of cloud_message_links', 'S', ()),
+    'ST5_new_columns_and_triggers_present': ('control', 'b.2 Adds; a.2', 'S', ()),
     'CT1b_todo_tables_fingerprint_after_m2': ('control', 'g C-T1 (SR Q10: the M1+M2 half in m2)', 'S', ()),
     # controls-1: list predicates (h.2), the list halves of R5 and C-I1 (k.R4.1), list frame v1
     'LP00_listed_when_every_conjunct_holds': ('control', 'h.2 baseline', 'S', ()),
@@ -75,6 +78,7 @@ PLANNED = {
     'CW5d_refused_on_inactive_computer_deal': ('control', 'g W5 case 4 C-W5d (Rev 2, M7): refused, nothing written', 'M', ()),
     'CW5d_applied_on_active_computer_deal': ('control', 'g W5 case 4 C-W5d', 'M', ()),
     'CW5d_applied_with_one_computer_off': ('control', 'g W5 case 4 C-W5d', 'M', ()),
+    'CW5d_other_accounts_item_answers_not_found': ('control', 'reviewer Q-3: an unknown or other account\'s item answers not_found, never computer_not_active', 'M', ()),
     # controls-4: second send, rollback, re-apply (b.2); the account-level half of C-I3 (k.R4.2: dry-run only)
     'SEND2_second_send_refused_23505': ('control', 'b.2 Second send (M5)', 'L', ('in_call_apply',)),
     'RB1_rollback_refuses_null_deal_id': ('control', 'b.2 Rollback; task plan acceptance', 'L', ('in_call_apply',)),
@@ -92,6 +96,8 @@ PLANNED = {
     'CN2_notice_claim_carries_can_change_todos': ('control', 'b.2 ai_app_notice_claim edit', 'S', ()),
     # mutants-1 / mutants-2: one per conjunct, list and get (h.2); each proven installed by body md5
     **{f'LPm{n}_{name}_dropped': ('mutant', f'h.2 list mutant: {what} dropped', 'M', ()) for n, name, what in CONJUNCTS},
+    # Conjunct mutants 04-08, 11 and 12 are UNCHECKED for equivalence until each has run on the dry-run database; one that
+    # stays green there is recorded as equivalent with its reason (reviewer Q-2), never dropped silently.
     'GPm00_live_link_exists_dropped': ('mutant', 'h.2 / k.MS.5: get without the live-link EXISTS', 'M', ()),
     **{f'GPm{n}_{name}_dropped': ('mutant', f'h.2 get mutant: {what} dropped', 'M', ()) for n, name, what in CONJUNCTS},
     # mutants-3
@@ -103,6 +109,9 @@ PLANNED = {
     # mutants-4: trigger-dropping mutants (DRY-RUN ONLY)
     'CW3bm_scope_fixed_trigger_dropped': ('mutant', 'g C-W3b mutant', 'M', ('drops_trigger',)),
     'CI3m_scope_max_fixed_trigger_dropped': ('mutant', 'a.2 C-I3 immutability-half mutant', 'M', ('drops_trigger',)),
+    'ST4m_composite_owner_key_dropped': ('mutant', 'reviewer M-1: a composite key dropped -> ST4 red', 'M', ('table_lock',)),
+    # capture (reviewer M-4, Q-7): the stage file is the capture SQL of the frame-v3 fixture
+    'CAP1_list_and_get_answers_captured': ('control', 'SC7 fixture message-tools-4271-20261203110000.json', 'M', ()),
     # cap (h.6) and its mutant
     'CCAP_list_page_cost_independent_of_body_size': ('control', 'h.6 C-CAP', 'L', ()),
     'CCAPm_snippet_from_whole_body': ('mutant', 'h.6 C-CAP mutant', 'L', ()),
@@ -113,17 +122,19 @@ PLANNED = {
     'ABT1_about_texts_match_step1_file_facts': ('static', 'plan-sr-review attachment trace: the readers\' about texts', 'S', ()),
     'FR3_fixture_file_matches_frame_v3': ('static', 'SC7: message-tools-4271-20261203110000.json', 'S', ()),
     'RB2_rollback_restores_seven_by_extraction': ('static', 'b.2 Rollback', 'S', ()),
+    'QR1_inactive_refusal_owner_scoped_before_day_count': ('static', 'reviewer Q-1, Q-3: refused outcome, own rows only, before the day count', 'S', ()),
 }
 
 # The negative control the generator adds to every mutants stage (not a planned id): a no-op whose proof must read false.
 NEG = 'N0_noop'
 
-STAGES = ['fixtures', 'structure'] + [f'controls-{i}' for i in range(1, 6)] + [f'mutants-{i}' for i in range(1, 6)] + ['cap']
+STAGES = ['fixtures', 'structure'] + [f'controls-{i}' for i in range(1, 6)] + [f'mutants-{i}' for i in range(1, 6)] + ['cap', 'capture']
 
 STAGE_UNITS = {
     'fixtures': ['FX1_new_writer_link_id_differs', 'FX2_connections_read_and_todos', 'FX3_message_on_22_deals'],
     'structure': ['ST1_postcheck_passes', 'ST2_no_function_body_names_retired_tables', 'ST3_retired_tables_no_api_role_privilege',
-                  'ST4_new_columns_and_triggers_present', 'CT1b_todo_tables_fingerprint_after_m2'],
+                  'ST4_composite_owner_keys_present_and_validated', 'ST5_new_columns_and_triggers_present',
+                  'CT1b_todo_tables_fingerprint_after_m2'],
     'controls-1': ['LP00_listed_when_every_conjunct_holds'] + [f'LP{n}_{name}' for n, name, _w in CONJUNCTS]
                   + ['R5L_soft_removed_deal_hidden_from_list', 'CI1L_scope_all_linkless_message_not_listed',
                      'LV1_list_frame_v1_keys_unchanged', 'LW1_list_tool_logs_listed_deal'],
@@ -133,7 +144,8 @@ STAGE_UNITS = {
     'controls-3': ['CI3_ceiling_all_answers_identical', 'CI3i_ceiling_change_refused', 'CI4_read_log_never_null_deal',
                    'RL1_get_logs_one_row_first_deal', 'RL2_reads_list_shows_removed_message', 'CW3b_scope_change_refused',
                    'CN1_exchange_sets_can_change_todos', 'CW5d_refused_on_inactive_computer_deal',
-                   'CW5d_applied_on_active_computer_deal', 'CW5d_applied_with_one_computer_off'],
+                   'CW5d_applied_on_active_computer_deal', 'CW5d_applied_with_one_computer_off',
+                   'CW5d_other_accounts_item_answers_not_found'],
     'controls-4': ['SEND2_second_send_refused_23505', 'RB1_rollback_refuses_null_deal_id', 'RBRA_rollback_restores_then_reapply',
                    'CI3b_account_level_all_answers_identical'],
     'controls-5': ['WP1_approve_inserts_ceiling_deal', 'WP2_exchange_activates', 'WP3_exchange_replaces_older_connection',
@@ -143,16 +155,18 @@ STAGE_UNITS = {
     'mutants-2': ['GPm00_live_link_exists_dropped'] + [f'GPm{n}_{name}_dropped' for n, name, _w in CONJUNCTS],
     'mutants-3': ['DMm_deals_more_from_all_links', 'CI4m_get_logged_with_null_deal', 'CW5dm_inactive_computer_check_dropped',
                   'WPm_scope_trigger_raises_on_any_update', 'PC2m_function_naming_retired_table_added'],
-    'mutants-4': ['CW3bm_scope_fixed_trigger_dropped', 'CI3m_scope_max_fixed_trigger_dropped'],
+    'mutants-4': ['CW3bm_scope_fixed_trigger_dropped', 'CI3m_scope_max_fixed_trigger_dropped', 'ST4m_composite_owner_key_dropped'],
     'mutants-5': ['CCAPm_snippet_from_whole_body'],
     'cap': ['CCAP_list_page_cost_independent_of_body_size'],
+    'capture': ['CAP1_list_and_get_answers_captured'],
     'static': ['EX1_seven_bodies_extracted_each_edit_once', 'PRE1_precheck_md5s_equal_replay', 'GR1_new_functions_revoked_then_granted',
-               'ABT1_about_texts_match_step1_file_facts', 'FR3_fixture_file_matches_frame_v3', 'RB2_rollback_restores_seven_by_extraction'],
+               'ABT1_about_texts_match_step1_file_facts', 'FR3_fixture_file_matches_frame_v3', 'RB2_rollback_restores_seven_by_extraction',
+               'QR1_inactive_refusal_owner_scoped_before_day_count'],
 }
 
 # DRY-RUN DATABASE ONLY by ruling (ruling D f): every mutants stage, the cap stage (bodies above 200,000 characters) and
 # controls-4 (in-call apply and rollback). The kit adds every stage holding a drops_trigger unit.
-DRY_RUN_ONLY_BY_RULING = {'controls-4', 'cap', *[f'mutants-{i}' for i in range(1, 6)]}
+DRY_RUN_ONLY_BY_RULING = {'controls-4', 'cap', 'capture', *[f'mutants-{i}' for i in range(1, 6)]}
 
 # Units that call a database-wide function. Each first counts other owners' rows (or, for OAuth clients, which have no
 # owner, rows not made by the fixture) the function could act on, as a number only, and does not call it unless the count
@@ -161,27 +175,34 @@ DBWIDE_CALLS = {
     'WP8_unused_client_prune': '_mcp_prune_unused_clients',
     'CN2_notice_claim_carries_can_change_todos': 'ai_app_notice_claim',
 }
+# Each count mirrors the selection of the body pinned in DBWIDE_SOURCE_MD5 (traced line by line; cited below).
 # The fixture's OAuth client (made inside the call) is the only one with this ip_sha256 (sha256 of a fixture string).
 FX_CLIENT_IP = "sha256(convert_to('fx4271-client-ip', 'UTF8'))"
 DBWIDE_COUNT_SQL = {
-    # 20261118190000: clients older than 30 days with no connection and no authorization request (the selection of its
-    # loop; the run's LIMIT 500 only lowers it)
+    # 20261118190000:193-198, the loop's selection: k.created_at < now() - 30 days, no mcp_connections row, no
+    # mcp_authorization_requests row; the DELETE at :205-209 re-checks the same three. LIMIT 500 (:198) and the early
+    # RETURN 0 of /*GUARD:children*/ (:187-190) only lower what it acts on, so the count is an upper bound.
     '_mcp_prune_unused_clients': (
         "(SELECT count(*) FROM public.mcp_oauth_clients k WHERE k.created_at < now() - interval '30 days'"
         " AND NOT EXISTS (SELECT 1 FROM public.mcp_connections c WHERE c.client_id = k.client_id)"
         " AND NOT EXISTS (SELECT 1 FROM public.mcp_authorization_requests r WHERE r.client_id = k.client_id)"
         f" AND k.ip_sha256 IS DISTINCT FROM {FX_CLIENT_IP})"),
-    # 20261118180000: due rows (stale, out of attempts, or claimable) and done rows older than 30 days, of other users
+    # 20261118180000:187-212 (unchanged by M2's edit, which only adds a key to the answer): the 'skipped' UPDATE
+    # (status due, older than 2 days, lease free), the 'failed' UPDATE (due, attempts >= 5, lease free), the claim (due,
+    # attempts < 5, lease free, newer than 2 days) together select every due row whose lease is free; the DELETE selects
+    # sent/queued/failed/skipped rows older than 30 days. All with FOR UPDATE SKIP LOCKED.
     'ai_app_notice_claim': (
         "(SELECT count(*) FROM public.ai_app_connect_notices x WHERE x.user_id <> ALL (fx_owners)"
         " AND ((x.status = 'due' AND (x.lease_until IS NULL OR x.lease_until <= now()))"
         " OR (x.status IN ('sent', 'queued', 'failed', 'skipped') AND x.connected_at < now() - interval '30 days')))"),
 }
-# D3: the md5 of the body each count was derived from (replay at the base). _mcp_prune_unused_clients is not replaced by
-# M2; ai_app_notice_claim is: when M2's body is generated, its count and this pin change together.
+# D3: the md5 of the body each count mirrors, as the database holds it after M2. _mcp_prune_unused_clients is not
+# replaced by M2; ai_app_notice_claim is (pin = M2's generated body).
 DBWIDE_SOURCE_MD5 = {
     '_mcp_prune_unused_clients': '62843f08da0c36a7214698a9c0476c69',
-    'ai_app_notice_claim': '94ad071aff8106057ce68d6cccf40024',
+    # M2's generated body (its edit adds can_change_todos to RETURNING and to each object only; the selection is the
+    # 20261118180000 one, body md5 94ad071aff8106057ce68d6cccf40024, re-read at the edit)
+    'ai_app_notice_claim': '3afa9732c3215251ec292b1cf67b70a2',
 }
 
 # C2: units that call a deployed function which catches 57014 (gen.py derives that list from the migrations). Each such
@@ -197,6 +218,8 @@ CALLS_TRAPPING = {
     'CW5d_applied_on_active_computer_deal': ['mcp_update_todo'],
     'CW5d_applied_with_one_computer_off': ['mcp_update_todo'],
     'CI3b_account_level_all_answers_identical': ['mcp_get_message', 'mcp_list_deal_messages'],
+    'CW5d_other_accounts_item_answers_not_found': ['mcp_update_todo'],
+    'CAP1_list_and_get_answers_captured': ['mcp_list_deal_messages', 'mcp_get_message'],
     'CI4m_get_logged_with_null_deal': ['mcp_get_message'],
     'CW5dm_inactive_computer_check_dropped': ['mcp_update_todo'],
 }
@@ -230,4 +253,5 @@ STAGE_LOCKS = {
     'mutants-4': ['reads', 'fixture_rows', 'switch_rows', 'pg_proc', 'trigger_drop'],
     'mutants-5': ['reads', 'cap_rows', 'pg_proc'],
     'cap': ['reads', 'cap_rows'],
+    'capture': ['reads', 'fixture_rows', 'switch_rows'],
 }

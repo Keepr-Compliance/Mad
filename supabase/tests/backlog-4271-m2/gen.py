@@ -42,6 +42,503 @@ call_shape = K.call_shape
 UNIT_BODY = open(os.path.join(HERE, 'lib', 'unit-placeholder.sql'), encoding='utf-8').read()
 FILE_PREFIX = 'harness-m2-'
 
+# ================================================================================================ the migration (M2)
+# gen.py is the only writer of the migration, its apply file and its rollback file.
+import hashlib
+import re
+
+NAME = 'backlog_4271_message_readers'
+MIG_PATH = f'supabase/migrations/{VERSION}_{NAME}.sql'
+APPLY_PATH, ROLLBACK_PATH = f'{REL}/apply-{VERSION}.sql', f'{REL}/rollback-{VERSION}.sql'
+M1_VERSION = '20261203100000'
+rd = lambda p: open(os.path.join(REPO, p), encoding='utf-8').read()
+md5 = lambda s: hashlib.md5(s.encode('utf-8')).hexdigest()
+ELLIPSIS = chr(0x2026)
+
+
+def one(text, old, new, what):
+    """an exact-string edit; generation stops unless the OLD fragment matches exactly once"""
+    n = text.count(old)
+    if n != 1:
+        raise SystemExit(f'EDIT NOT APPLIED {what}: fragment matched {n} times: {old[:120]!r}')
+    return text.replace(old, new)
+
+
+def body(stmt):
+    m = re.findall(r'AS \$fn\$(.*?)\$fn\$;', stmt, re.S)
+    assert len(m) == 1, len(m)
+    return m[0]
+
+
+def statement(text, name):
+    """the CREATE OR REPLACE FUNCTION public.<name>(...) statement of text, with the REVOKE / GRANT lines right after it"""
+    m = list(re.finditer(r'CREATE OR REPLACE FUNCTION public\.' + re.escape(name) + r'\(.*?\$fn\$;\n(?:(?:REVOKE|GRANT)[^\n]*\n)*', text, re.S))
+    assert len(m) == 1, (name, len(m))
+    return m[0].group(0)
+
+
+# (signature, source file of its last definition at the base, body md5 there (plan b.2, replayed), owner, SECURITY
+#  DEFINER, volatility, EXECUTE grantees after (owner included))
+SEVEN = {
+    '_mcp_r_list_deal_messages': ('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)',
+                                  'supabase/migrations/20261123180000_backlog_4263_mcp_message_whitespace.sql',
+                                  '6425dc966b1c478e3f0fb6e2631cf9d9', 'mcp_reader', 'true', 's', ['mcp_reader', 'postgres']),
+    '_mcp_r_get_message': ('public._mcp_r_get_message(uuid,integer)',
+                           'supabase/migrations/20261123180000_backlog_4263_mcp_message_whitespace.sql',
+                           '9ca086720cde47ec1c00397aabf4b78a', 'mcp_reader', 'true', 's', ['mcp_reader', 'postgres']),
+    'mcp_get_message': ('public.mcp_get_message(text,bytea,text,text,integer)',
+                        'supabase/migrations/20261123140000_backlog_4263_mcp_message_tools.sql',
+                        '8452eddc439a1d26a9eed94f820a3124', 'postgres', 'true', 'v', ['anon', 'postgres']),
+    'mcp_list_my_message_reads': ('public.mcp_list_my_message_reads(text,integer)',
+                                  'supabase/migrations/20261123140000_backlog_4263_mcp_message_tools.sql',
+                                  '98591cf030d80fe8742b00c231d65f76', 'postgres', 'true', 's', ['authenticated', 'postgres']),
+    'mcp_exchange_code': ('public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)',
+                          'supabase/migrations/20261123170000_backlog_4266_connect_notice_with_exchange.sql',
+                          'cc2810ee59467829f60d2a9e61455b6c', 'postgres', 'true', 'v', ['anon', 'postgres']),
+    'ai_app_notice_claim': ('public.ai_app_notice_claim(integer)',
+                            'supabase/migrations/20261118180000_backlog_4263_ai_app_connect_notice.sql',
+                            '94ad071aff8106057ce68d6cccf40024', 'postgres', 'true', 'v', ['postgres', 'service_role']),
+    '_mcp_todo_call': ('public._mcp_todo_call(text,bytea,text,text,jsonb)',
+                       'supabase/migrations/20261118130000_backlog_4263_mcp_todo_write_tools.sql',
+                       '4523f7f6e3520281c2826128fb1a79b7', 'postgres', 'false', 'v', ['postgres']),
+}
+OLD = {n: statement(rd(v[1]), n) for n, v in SEVEN.items()}
+for _n, _v in SEVEN.items():
+    assert md5(body(OLD[_n])) == _v[2], (_n, md5(body(OLD[_n])))
+
+# the 20261123180000 reader block (both readers created as mcp_reader), restored byte for byte by the rollback
+GRANT_LINE, REVOKE_LINE = 'GRANT CREATE ON SCHEMA public TO mcp_reader;\n', 'REVOKE CREATE ON SCHEMA public FROM mcp_reader;\n'
+_W = rd(SEVEN['_mcp_r_get_message'][1])
+OLD_READER_BLOCK = _W[_W.index(GRANT_LINE):_W.index(REVOKE_LINE) + len(REVOKE_LINE)]
+assert OLD_READER_BLOCK == (GRANT_LINE + 'SET ROLE mcp_reader;\n\n' + _W[_W.index('-- list_deal_messages:'):_W.index('-- get_message:')]
+                            + _W[_W.index('-- get_message:'):_W.index('\nRESET ROLE;\n')] + '\nRESET ROLE;\n' + REVOKE_LINE)
+assert OLD_READER_BLOCK.count(OLD['_mcp_r_list_deal_messages']) == 1 and OLD_READER_BLOCK.count(OLD['_mcp_r_get_message']) == 1
+
+# ---------------------------------------------------------------- the two readers: WHOLE new bodies (reviewer M-2)
+NEW_LIST_STMT = rd(f'{REL}/lib/reader-list.sql')
+NEW_GET_STMT = rd(f'{REL}/lib/reader-get.sql')
+NEW_READER_BLOCK = GRANT_LINE + 'SET ROLE mcp_reader;\n\n' + NEW_LIST_STMT + '\n' + NEW_GET_STMT + '\nRESET ROLE;\n' + REVOKE_LINE
+
+# ---------------------------------------------------------------- the other five: ANCHOR EDITS
+INACTIVE_REFUSAL = """  -- one_computer: a change to a deal saved from a computer that is not the person's active one is refused and writes
+  -- nothing (no history row, no day count). The deal is looked up among the caller's own rows only (the item through
+  -- its checklist, removed items included); an unknown item or deal, or another account's, skips this check and gets
+  -- the answer it gets today.
+  SELECT d.source_install_id INTO v_inst
+    FROM public.cloud_deals d
+   WHERE d.owner_user_id = g.user_id /*OWN:inactive_deal*/
+     AND d.id = CASE WHEN p_tool = 'add_todo' THEN v_deal
+                     ELSE (SELECT c.cloud_deal_id
+                             FROM public.cloud_deal_checklist_items t
+                             JOIN public.cloud_deal_checklists c ON c.id = t.cloud_checklist_id
+                                                                AND c.owner_user_id = g.user_id /*OWN:inactive_checklist*/
+                            WHERE t.id = v_item AND t.owner_user_id = g.user_id /*OWN:inactive_item*/) END;
+  IF FOUND AND public._cloud_install_inactive(g.user_id, v_inst) THEN                              /*WRITE:inactive_computer*/
+    PERFORM public._mcp_finish(g.call_id, 'refused', 0, v_t0);
+    RETURN public._mcp_refuse('computer_not_active');
+  END IF;
+"""
+DAY_LINE = '  -- 500 changes a day per user: each part of an update counts, one for every other tool\n'
+EDITS = {
+    'mcp_get_message': [
+        ('R1 read log: one row per call, through the first entry of deals',
+         "(v_res -> 'message' ->> 'deal_id')::uuid", "(v_res -> 'message' -> 'deals' -> 0 ->> 'deal_id')::uuid"),
+    ],
+    'mcp_list_my_message_reads': [
+        ('R2 reads list: the message row of cloud_messages',
+         'LEFT JOIN public.cloud_deal_messages mm ON mm.id = r.cloud_message_id AND mm.owner_user_id = v_uid /*OWN:log_msg*/',
+         'LEFT JOIN public.cloud_messages mm ON mm.id = r.cloud_message_id AND mm.owner_user_id = v_uid /*OWN:log_msg*/'),
+    ],
+    'mcp_exchange_code': [
+        ('X1 notice: can_change_todos from the connection\'s scope',
+         "  INSERT INTO public.ai_app_connect_notices (user_id, provider, replaced)\n"
+         "  SELECT c.user_id, c.provider, v_n > 0 FROM public.mcp_connections c WHERE c.id = v_code.connection_id;   /*NOTICE:exchange*/\n",
+         "  INSERT INTO public.ai_app_connect_notices (user_id, provider, replaced, can_change_todos)\n"
+         "  SELECT c.user_id, c.provider, v_n > 0, c.scope = 'mcp:todos' FROM public.mcp_connections c WHERE c.id = v_code.connection_id;   /*NOTICE:exchange*/\n"),
+    ],
+    'ai_app_notice_claim': [
+        ('C1 claim: the returned row carries can_change_todos',
+         '    RETURNING n.id, n.user_id, n.provider, n.replaced, n.connected_at, n.attempts)\n',
+         '    RETURNING n.id, n.user_id, n.provider, n.replaced, n.connected_at, n.attempts, n.can_change_todos)\n'),
+        ('C2 claim: each object carries can_change_todos',
+         "'connected_at', u.connected_at, 'attempts', u.attempts) ORDER BY u.connected_at, u.id), '[]'::jsonb)   /*KEYS:claim*/",
+         "'connected_at', u.connected_at, 'attempts', u.attempts,\n"
+         "                                               'can_change_todos', u.can_change_todos) ORDER BY u.connected_at, u.id), '[]'::jsonb)   /*KEYS:claim*/"),
+    ],
+    '_mcp_todo_call': [
+        ('W1 one variable', '  v_n     integer;\nBEGIN\n', '  v_n     integer;\n  v_inst  uuid;\nBEGIN\n'),
+        ('W2 inactive-computer refusal before the day count', DAY_LINE, INACTIVE_REFUSAL + DAY_LINE),
+    ],
+}
+
+
+def apply_edits(stmt, edits, what):
+    for name, o_, n_ in edits:
+        stmt = one(stmt, o_, n_, f'{what} {name}')
+    return stmt
+
+
+NEW = {n: apply_edits(OLD[n], e, n) for n, e in EDITS.items()}
+NEW['_mcp_r_list_deal_messages'], NEW['_mcp_r_get_message'] = NEW_LIST_STMT, NEW_GET_STMT
+NEW_MD5 = {n: md5(body(NEW[n])) for n in SEVEN}
+assert all(NEW_MD5[n] != SEVEN[n][2] for n in SEVEN)
+
+# ---------------------------------------------------------------- new trigger functions
+def fixed_fn(fn, col, what):
+    return f"""CREATE OR REPLACE FUNCTION public.{fn}()
+RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
+BEGIN
+  IF (TG_OP = 'UPDATE' AND TG_WHEN = 'BEFORE' AND TG_LEVEL = 'ROW' AND TG_TABLE_SCHEMA = 'public'
+      AND TG_TABLE_NAME = 'mcp_connections') IS NOT TRUE THEN
+    RAISE EXCEPTION '{fn} runs only as the mcp_connections trigger';
+  END IF;
+  IF NEW.{col} IS DISTINCT FROM OLD.{col} THEN
+    RAISE EXCEPTION 'mcp_connections.{col} cannot be changed (connection %)', OLD.id;    /*FIXED:{what}*/
+  END IF;
+  RETURN NEW;
+END
+$fn$;
+REVOKE ALL ON FUNCTION public.{fn}() FROM PUBLIC, anon, authenticated, service_role;
+"""
+
+
+TRIGGERS = [('_mcp_connection_scope_fixed', 'scope', 'mcp_connections_scope_fixed'),
+            ('_mcp_connection_scope_max_fixed', 'message_scope_max', 'mcp_connections_scope_max_fixed')]
+TRIGGER_FNS = {fn: fixed_fn(fn, col, col) for fn, col, _t in TRIGGERS}
+TRIGGER_FN_MD5 = {fn: md5(body(t)) for fn, t in TRIGGER_FNS.items()}
+TRIGGER_DDL = ''.join(f"""{TRIGGER_FNS[fn]}CREATE OR REPLACE TRIGGER {trg}
+  BEFORE UPDATE ON public.mcp_connections
+  FOR EACH ROW WHEN (OLD.{col} IS DISTINCT FROM NEW.{col})
+  EXECUTE FUNCTION public.{fn}();
+
+""" for fn, col, trg in TRIGGERS)
+
+# ---------------------------------------------------------------- the texts
+FN_FACTS = """(SELECT md5(p.prosrc) = '{md5}' AND p.prosecdef = {secdef} AND p.provolatile = '{vol}'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = '{owner}'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY[{grantees}]
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = '{sig}'::regprocedure)"""
+
+
+def facts(sig, m, owner, secdef, vol, grantees):
+    return FN_FACTS.format(sig=sig, md5=m, owner=owner, secdef=secdef, vol=vol, grantees=', '.join(f"'{g}'" for g in grantees))
+
+
+def fn_facts_all(md5s):
+    return ',\n'.join(f"    '{n}', " + facts(v[0], md5s[n], v[3], v[4], v[5], v[6]) for n, v in SEVEN.items())
+
+
+RETIRED_NAMED = ("(SELECT count(*) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace\n"
+                 "                        AND (strpos(p.prosrc, 'cloud_deal_messages') > 0 OR strpos(p.prosrc, 'cloud_deal_files') > 0))")
+PRE_OLD = ' AND '.join(f"md5s ->> '{n}' = '{v[2]}'" for n, v in SEVEN.items())
+PRE_NEW = ' AND '.join(f"md5s ->> '{n}' = '{NEW_MD5[n]}'" for n in SEVEN)
+MD5S = 'jsonb_build_object(' + ', '.join(f"'{n}', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = to_regprocedure('{v[0]}'))"
+                                         for n, v in SEVEN.items()) + ')'
+
+MIG = f"""-- ============================================================================
+-- Migration {VERSION}: message readers (BACKLOG-4272, step 1, M2)
+-- Generated by {REL}/gen.py; do not hand-edit.
+-- INCOMPLETE - NOT TO BE APPLIED anywhere until it has been reviewed.
+--
+-- Needs {M1_VERSION} (message layout) applied first: its ledger row and its tables.
+-- Replaced functions (pre-check: all seven at their old bodies, or all seven at this file's):
+--   _mcp_r_list_deal_messages, _mcp_r_get_message: whole new bodies (owner mcp_reader, as before). A list row is a
+--     live link of the deal joined to its live message; get_message returns a message only when at least one of its
+--     links meets every condition a list row meets, and lists those links (frame v 3: deals, deals_more; deal_id,
+--     review_state and hidden_from_export leave the message). list_deal_messages keeps frame v 1. Both read files
+--     from cloud_message_files; the about texts no longer describe files (the files and files_more keys stay).
+--   mcp_get_message: one read-log row per call, through the first entry of deals.
+--   mcp_list_my_message_reads: reads cloud_messages.
+--   mcp_exchange_code: the connect notice records whether the connection may change todos.
+--   ai_app_notice_claim: each claimed notice carries can_change_todos.
+--   _mcp_todo_call: with one_computer on, a change to a deal of a computer that is not the active one answers
+--     computer_not_active and writes nothing (its call-log row ends 'refused').
+-- New: mcp_connections.message_scope_max ('deal', 'people' or 'all'; default 'deal'); triggers
+--   mcp_connections_scope_fixed and mcp_connections_scope_max_fixed (an UPDATE that changes scope or message_scope_max
+--   raises); mcp_message_reads.cloud_deal_id may be NULL; ai_app_connect_notices.can_change_todos (default false).
+-- Revoked: SELECT on cloud_deal_messages and cloud_deal_files from authenticated.
+-- Locks until commit: ACCESS EXCLUSIVE on mcp_connections (ADD COLUMN with a CHECK: one scan), mcp_message_reads
+--   (DROP NOT NULL) and ai_app_connect_notices (ADD COLUMN); SHARE ROW EXCLUSIVE on mcp_connections (two triggers);
+--   the pg_proc rows of the nine functions; the two retired tables' catalogue rows (REVOKE). lock_timeout 3s first: a
+--   lock not obtained within 3 seconds fails the migration and nothing is applied.
+-- Rollback: {ROLLBACK_PATH} (before {M1_VERSION}'s rollback).
+-- ============================================================================
+
+SET LOCAL lock_timeout = '3s';
+
+DO $pre4271m2$
+DECLARE md5s jsonb := {MD5S};
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = '{M1_VERSION}')
+     OR to_regclass('public.cloud_messages') IS NULL OR to_regclass('public.cloud_message_links') IS NULL
+     OR to_regclass('public.cloud_message_files') IS NULL THEN
+    RAISE EXCEPTION 'MIGRATION {VERSION}: {M1_VERSION} is not applied';
+  END IF;
+  IF NOT (({PRE_OLD})
+          OR ({PRE_NEW})) THEN
+    RAISE EXCEPTION 'MIGRATION {VERSION}: the seven functions are not at the expected bodies: %', md5s;
+  END IF;
+END
+$pre4271m2$;
+
+-- ============================================================================ columns and triggers
+ALTER TABLE public.mcp_connections ADD COLUMN IF NOT EXISTS message_scope_max text NOT NULL DEFAULT 'deal'
+  CONSTRAINT mcp_connections_message_scope_max_ck CHECK (message_scope_max IN ('deal', 'people', 'all'));
+ALTER TABLE public.mcp_message_reads ALTER COLUMN cloud_deal_id DROP NOT NULL;
+ALTER TABLE public.ai_app_connect_notices ADD COLUMN IF NOT EXISTS can_change_todos boolean NOT NULL DEFAULT false;
+
+{TRIGGER_DDL}-- ============================================================================ readers (owner mcp_reader)
+{NEW_READER_BLOCK}
+-- ============================================================================ tools, notices, todo writes (owner postgres)
+{NEW['mcp_get_message']}
+{NEW['mcp_list_my_message_reads']}
+{NEW['mcp_exchange_code']}
+{NEW['ai_app_notice_claim']}
+{NEW['_mcp_todo_call']}
+-- ============================================================================ retired tables
+REVOKE SELECT ON TABLE public.cloud_deal_messages, public.cloud_deal_files FROM authenticated;
+
+-- ============================================================================ post-check
+DO $post4271m2$
+DECLARE v jsonb; bad text[];
+BEGIN
+  SELECT jsonb_build_object(
+{fn_facts_all(NEW_MD5)},
+""" + ',\n'.join(f"""    '{fn}', (SELECT md5(p.prosrc) = '{TRIGGER_FN_MD5[fn]}' AND p.prosecdef AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.{fn}()'::regprocedure),
+    '{trg}', EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = '{trg}' AND t.tgrelid = 'public.mcp_connections'::regclass
+                      AND NOT t.tgisinternal AND t.tgenabled = 'O' AND t.tgfoid = 'public.{fn}()'::regprocedure)""" for fn, _c, trg in TRIGGERS) + f""",
+    'message_scope_max', EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.mcp_connections'::regclass
+                                  AND a.attname = 'message_scope_max' AND a.atttypid = 'text'::regtype AND a.attnotnull AND NOT a.attisdropped)
+                         AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'mcp_connections_message_scope_max_ck'
+                                      AND k.conrelid = 'public.mcp_connections'::regclass AND k.convalidated),
+    'read_deal_nullable', EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.mcp_message_reads'::regclass
+                                   AND a.attname = 'cloud_deal_id' AND NOT a.attnotnull AND NOT a.attisdropped),
+    'can_change_todos', EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.ai_app_connect_notices'::regclass
+                                 AND a.attname = 'can_change_todos' AND a.atttypid = 'boolean'::regtype AND a.attnotnull AND NOT a.attisdropped),
+    'retired_no_api_privilege', NOT (has_table_privilege('anon', 'public.cloud_deal_messages', 'SELECT')
+                                     OR has_table_privilege('authenticated', 'public.cloud_deal_messages', 'SELECT')
+                                     OR has_table_privilege('service_role', 'public.cloud_deal_messages', 'SELECT')
+                                     OR has_table_privilege('anon', 'public.cloud_deal_files', 'SELECT')
+                                     OR has_table_privilege('authenticated', 'public.cloud_deal_files', 'SELECT')
+                                     OR has_table_privilege('service_role', 'public.cloud_deal_files', 'SELECT')),
+    'retired_named_by_no_function', {RETIRED_NAMED} = 0) INTO v;
+  SELECT array_agg(e.key ORDER BY e.key) INTO bad FROM jsonb_each(v) e WHERE e.value IS DISTINCT FROM 'true'::jsonb;
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'POST-CHECK {VERSION} FAILED: %', bad;
+  END IF;
+END
+$post4271m2$;
+"""
+
+APPLY = f"""-- apply-{VERSION}.sql (generated by {REL}/gen.py; do not hand-edit)
+-- INCOMPLETE - NOT TO BE APPLIED anywhere until the migration has been reviewed.
+-- Migration: {MIG_PATH}  file md5 {md5(MIG)}
+-- One transaction: the migration text unchanged, then its ledger row. Send this file as one call.
+-- Re-run: the INSERT fails on the existing ledger row (23505) and the whole call rolls back, so nothing changes.
+
+{MIG}
+INSERT INTO supabase_migrations.schema_migrations (version, name, statements)
+VALUES ('{VERSION}', '{NAME}', ARRAY[]::text[]);
+"""
+
+_OLD_OWNED = ''.join(OLD[n] + '\n' for n in ('mcp_get_message', 'mcp_list_my_message_reads', 'mcp_exchange_code',
+                                              'ai_app_notice_claim', '_mcp_todo_call'))
+ROLLBACK = f"""-- rollback-{VERSION}.sql (generated by {REL}/gen.py; do not hand-edit)
+-- Undoes {MIG_PATH}. Run it BEFORE the rollback of {M1_VERSION}, in the same window.
+-- Puts back the seven function statements byte for byte from their frozen migrations (the two readers as the
+-- 20261123180000 block, created as mcp_reader; the other five from 20261123140000, 20261123170000, 20261118180000,
+-- 20261118130000), drops the two triggers and their functions and the two added columns, makes
+-- mcp_message_reads.cloud_deal_id NOT NULL again, grants SELECT on the retired tables back to authenticated, and
+-- removes the ledger row. Refuses (nothing changed) while any read-log row has no deal.
+-- Locks until commit: ACCESS EXCLUSIVE on mcp_connections, mcp_message_reads and ai_app_connect_notices; the pg_proc
+-- rows of the nine functions; one ledger row. lock_timeout 3s first.
+SET LOCAL lock_timeout = '3s';
+DO $pre4271m2r$
+DECLARE md5s jsonb := {MD5S};
+BEGIN
+  IF NOT ({PRE_NEW}) THEN
+    RAISE EXCEPTION 'ROLLBACK {VERSION}: the seven functions are not at the bodies {VERSION} wrote: %', md5s;
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.mcp_message_reads r WHERE r.cloud_deal_id IS NULL) THEN
+    RAISE EXCEPTION 'ROLLBACK {VERSION}: read-log rows without a deal exist; nothing changed';
+  END IF;
+END
+$pre4271m2r$;
+
+{OLD_READER_BLOCK}
+{_OLD_OWNED}DROP TRIGGER mcp_connections_scope_fixed ON public.mcp_connections;
+DROP TRIGGER mcp_connections_scope_max_fixed ON public.mcp_connections;
+DROP FUNCTION public._mcp_connection_scope_fixed();
+DROP FUNCTION public._mcp_connection_scope_max_fixed();
+ALTER TABLE public.mcp_connections DROP COLUMN message_scope_max;
+ALTER TABLE public.ai_app_connect_notices DROP COLUMN can_change_todos;
+ALTER TABLE public.mcp_message_reads ALTER COLUMN cloud_deal_id SET NOT NULL;
+GRANT SELECT ON TABLE public.cloud_deal_messages, public.cloud_deal_files TO authenticated;
+DELETE FROM supabase_migrations.schema_migrations WHERE version = '{VERSION}';
+
+DO $post4271m2r$
+DECLARE v jsonb; bad text[];
+BEGIN
+  SELECT jsonb_build_object(
+{fn_facts_all({n: v[2] for n, v in SEVEN.items()})},
+    'trigger_functions_gone', NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+                                           AND p.proname IN ('_mcp_connection_scope_fixed', '_mcp_connection_scope_max_fixed')),
+    'columns_gone', NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE NOT a.attisdropped
+                                 AND ((a.attrelid = 'public.mcp_connections'::regclass AND a.attname = 'message_scope_max')
+                                   OR (a.attrelid = 'public.ai_app_connect_notices'::regclass AND a.attname = 'can_change_todos'))),
+    'read_deal_not_null', EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.mcp_message_reads'::regclass
+                                   AND a.attname = 'cloud_deal_id' AND a.attnotnull),
+    'retired_select_back', has_table_privilege('authenticated', 'public.cloud_deal_messages', 'SELECT')
+                           AND has_table_privilege('authenticated', 'public.cloud_deal_files', 'SELECT'),
+    'ledger', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = '{VERSION}')) INTO v;
+  SELECT array_agg(e.key ORDER BY e.key) INTO bad FROM jsonb_each(v) e WHERE e.value IS DISTINCT FROM 'true'::jsonb;
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'ROLLBACK POST-CHECK {VERSION} FAILED, nothing changed: %', bad;
+  END IF;
+END
+$post4271m2r$;
+"""
+
+# ---------------------------------------------------------------- static checks (C6: one per static id)
+GRANTS_AFTER = {  # every function this migration creates: the roles granted EXECUTE (besides the REVOKE ALL first)
+    '_mcp_connection_scope_fixed': [], '_mcp_connection_scope_max_fixed': [],
+    '_mcp_r_list_deal_messages': ['postgres'], '_mcp_r_get_message': ['postgres'], 'mcp_get_message': ['anon'],
+    'mcp_list_my_message_reads': ['authenticated'], 'mcp_exchange_code': ['anon'], 'ai_app_notice_claim': ['service_role'],
+    '_mcp_todo_call': [],
+}
+GET_V3_MESSAGE_KEYS = ['message_id', 'channel', 'direction', 'sent_at', 'from', 'to', 'cc', 'participants_more', 'subject',
+                       'deals', 'deals_more', 'body_text', 'part', 'parts', 'body_cut_at_source', 'body_spaces_shortened']
+FIXTURE_PATH = 'broker-portal/__tests__/mcp/fixtures/message-tools-4271-20261203110000.json'
+
+
+def about_texts(stmts):
+    return [re.search(r"'about', '((?:[^']|'')*)'", s).group(1) for s in stmts]
+
+
+def st_EX1(mig):
+    p = []
+    for n in EDITS:
+        if mig.count(NEW[n]) != 1:
+            p.append(f'EX1: {n} is not its extracted old statement with the listed edits, exactly once')
+    for n in ('_mcp_r_list_deal_messages', '_mcp_r_get_message'):
+        if mig.count(NEW[n]) != 1:
+            p.append(f'EX1: the whole new body of {n} is not in the migration exactly once')
+    return p
+
+
+def st_PRE1(mig):
+    pre = re.findall(r'DO \$pre4271m2\$.*?\$pre4271m2\$;', mig, re.S)
+    if len(pre) != 1:
+        return ['PRE1: not exactly one pre-check']
+    return [f'PRE1: the pre-check does not pin {n} at {v[2]} (old) and {NEW_MD5[n]} (new)' for n, v in SEVEN.items()
+            if f"md5s ->> '{n}' = '{v[2]}'" not in pre[0] or f"md5s ->> '{n}' = '{NEW_MD5[n]}'" not in pre[0]
+            or md5(body(statement(rd(v[1]), n))) != v[2]]
+
+
+def st_GR1(mig):
+    p = []
+    made = [m.group(1) for m in re.finditer(r'CREATE OR REPLACE FUNCTION public\.(\w+)\(', mig)]
+    if sorted(made) != sorted(GRANTS_AFTER):
+        p.append(f'GR1: the functions created differ from the listed ones: {sorted(set(made) ^ set(GRANTS_AFTER))}')
+    for fn in made:
+        st = re.search(r'CREATE OR REPLACE FUNCTION public\.' + fn + r'\((.*?)\$fn\$;\n((?:(?:REVOKE|GRANT)[^\n]*\n)*)', mig, re.S)
+        lines = st.group(2).splitlines() if st else []
+        rv = [l for l in lines if l.startswith('REVOKE ALL ON FUNCTION public.' + fn + '(') and l.endswith(') FROM PUBLIC, anon, authenticated, service_role;')]
+        gr = sorted(re.findall(r'^GRANT EXECUTE ON FUNCTION public\.' + fn + r'\(.*\) TO (\w+);$', '\n'.join(lines), re.M))
+        if len(rv) != 1 or not lines or lines[0] != rv[0]:
+            p.append(f'GR1: {fn} is not followed by REVOKE ALL ... FROM PUBLIC, anon, authenticated, service_role first')
+        if gr != sorted(GRANTS_AFTER.get(fn, [])) or len(lines) != 1 + len(gr):
+            p.append(f'GR1: {fn} grants {gr}, expected {GRANTS_AFTER.get(fn)}')
+    return p
+
+
+def st_ABT1(list_stmt, get_stmt):
+    return [f'ABT1: the {w} about text names files' for w, t in zip(('list', 'get'), about_texts([list_stmt, get_stmt]))
+            if 'file' in t.lower()]
+
+
+def st_FR3(get_stmt):
+    m = re.search(r"'message', jsonb_build_object\((.*?)\),\n    'files'", get_stmt, re.S)
+    keys = re.findall(r"^\s*'(\w+)', ", m.group(1), re.M) if m else []
+    p = [] if keys == GET_V3_MESSAGE_KEYS else [f'FR3: the get message keys are {keys}, expected {GET_V3_MESSAGE_KEYS}']
+    if "    'v', 3,\n" not in get_stmt:
+        p.append('FR3: get_message is not frame v 3')
+    if os.path.exists(os.path.join(REPO, FIXTURE_PATH)):
+        fx = json.load(open(os.path.join(REPO, FIXTURE_PATH), encoding='utf-8'))
+        for k, a in fx.get('answers', {}).items():
+            msg = ((a or {}).get('result') or {}).get('message') if isinstance(a, dict) else None
+            if isinstance(msg, dict) and list(msg) != GET_V3_MESSAGE_KEYS and sorted(msg) != sorted(GET_V3_MESSAGE_KEYS):
+                p.append(f'FR3: fixture answer {k} has message keys {sorted(msg)}')
+    return p
+
+
+def st_RB2(rollback):
+    p = [] if rollback.count(OLD_READER_BLOCK) == 1 else ['RB2: the rollback does not hold the 20261123180000 reader block byte for byte']
+    for n in ('mcp_get_message', 'mcp_list_my_message_reads', 'mcp_exchange_code', 'ai_app_notice_claim', '_mcp_todo_call'):
+        if rollback.count(OLD[n]) != 1 or md5(body(OLD[n])) != SEVEN[n][2]:
+            p.append(f'RB2: the rollback does not restore {n} byte for byte (md5 {SEVEN[n][2]})')
+    return p
+
+
+def st_QR1(todo_stmt):
+    """the inactive-computer refusal: own rows only (item, checklist, deal), only when found, logged 'refused', before
+    the day count, and the only place that answers computer_not_active"""
+    p = []
+    b = body(todo_stmt)
+    i, j = b.find('/*OWN:inactive_deal*/'), b.find('/*WRITE:day*/')
+    blk = b[b.rfind('SELECT d.source_install_id INTO v_inst', 0, max(i, 0)):b.find('END IF;', b.find('/*WRITE:inactive_computer*/')) + 7] if i >= 0 else ''
+    for mk, cond in (('OWN:inactive_deal', 'd.owner_user_id = g.user_id /*OWN:inactive_deal*/'),
+                     ('OWN:inactive_checklist', 'c.owner_user_id = g.user_id /*OWN:inactive_checklist*/'),
+                     ('OWN:inactive_item', 't.owner_user_id = g.user_id /*OWN:inactive_item*/')):
+        if blk.count(cond) != 1:
+            p.append(f'QR1: the refusal lookup is not scoped to the caller\'s rows ({mk})')
+    if 'IF FOUND AND public._cloud_install_inactive(g.user_id, v_inst) THEN' not in blk:
+        p.append('QR1: the refusal is not limited to a deal found among the caller\'s rows')
+    if "PERFORM public._mcp_finish(g.call_id, 'refused', 0, v_t0);\n    RETURN public._mcp_refuse('computer_not_active');" not in blk:
+        p.append("QR1: the refusal does not finish 'refused' and answer computer_not_active")
+    if b.count("'computer_not_active'") != 1:
+        p.append('QR1: computer_not_active is answered in more than one place')
+    if not (0 <= i < j):
+        p.append('QR1: the refusal is not before the day count')
+    return p
+
+
+def static_problems(mig, rollback, apply_, list_stmt=None, get_stmt=None, todo_stmt=None):
+    list_stmt = NEW_LIST_STMT if list_stmt is None else list_stmt
+    get_stmt = NEW_GET_STMT if get_stmt is None else get_stmt
+    todo_stmt = NEW['_mcp_todo_call'] if todo_stmt is None else todo_stmt
+    p = st_EX1(mig) + st_PRE1(mig) + st_GR1(mig) + st_ABT1(list_stmt, get_stmt) + st_FR3(get_stmt) + st_RB2(rollback) + st_QR1(todo_stmt)
+    for name, t in (('migration', mig), ('rollback', rollback)):
+        if not re.search(r"\A(?:--[^\n]*\n|\n)*SET LOCAL lock_timeout = '3s';\n", t):
+            p.append(f'the {name}: lock_timeout is not its first statement')
+    if apply_.split(mig) != [apply_[:apply_.find(mig)], f"\nINSERT INTO supabase_migrations.schema_migrations (version, name, statements)\nVALUES ('{VERSION}', '{NAME}', ARRAY[]::text[]);\n"]:
+        p.append('the apply file is not: comments, the migration once, the ledger INSERT')
+    if 'cloud_deal_messages' in list_stmt + get_stmt or 'cloud_deal_files' in list_stmt + get_stmt:
+        p.append('a new reader body names a retired table')
+    if re.search(r'(?i)\bLIKE\b', re.findall(r'DO \$post4271m2\$.*?\$post4271m2\$;', mig, re.S)[0]):
+        p.append('the post-check uses LIKE (exact text only)')
+    for name, t in (('migration', mig), ('rollback', rollback), ('apply', apply_)):
+        bad = sorted({hex(ord(c)) for c in t if (ord(c) > 126 and c != ELLIPSIS) or (ord(c) < 32 and c != '\n')})
+        if bad:
+            p.append(f'{name}: characters outside printable ASCII: {bad}')
+    return p
+
+
+STATIC_IDS = {'EX1_seven_bodies_extracted_each_edit_once': 'EX1', 'PRE1_precheck_md5s_equal_replay': 'PRE1',
+              'GR1_new_functions_revoked_then_granted': 'GR1', 'ABT1_about_texts_match_step1_file_facts': 'ABT1',
+              'FR3_fixture_file_matches_frame_v3': 'FR3', 'RB2_rollback_restores_seven_by_extraction': 'RB2',
+              'QR1_inactive_refusal_owner_scoped_before_day_count': 'QR1'}
+MIG_PROBLEMS = static_problems(MIG, ROLLBACK, APPLY)
+if MIG_PROBLEMS:
+    raise SystemExit('MIGRATION STATIC CHECKS RED:\n' + '\n'.join(MIG_PROBLEMS))
+MIG_OUTS = {MIG_PATH: MIG, APPLY_PATH: APPLY, ROLLBACK_PATH: ROLLBACK}
+
 WHAT = {
     'fixtures': 'the fixture alone (users fx4271-owner, fx4271-foreign; deals; messages and links written by the new writer; connections fx4271-conn-read, fx4271-conn-todos; one message on 22 deals).',
     'structure': 'the post-check and the catalogue facts of the applied M2 (reads only).',
@@ -51,28 +548,37 @@ WHAT = {
     'controls-4': 'second send of the apply file (23505), rollback refusal and rollback then re-apply, C-I3 account-level half.',
     'controls-5': 'the mcp_connections writer-path set with both triggers installed, and the notice claim.',
     'cap': 'C-CAP: list cost independent of body size (bodies above 200,000 characters).',
+    'capture': f'the capture SQL of {FIXTURE_PATH}: one fixture, both tools through declared calls; the final RAISE carries the answers.',
 }
 README_PARTS = {
     'title': f'BACKLOG-4272 (K2): harness of migration {VERSION} (message readers, M2)',
     'header_id': 'BACKLOG-4272 M2',
-    'not_yet': ('The migration, its apply and rollback files, `dryrun-foreign-rows.sql`, the\n'
-                'production post-check and the frame-v3 fixture are not written yet.'),
+    'not_yet': ('The migration, its apply and rollback files are generated (INCOMPLETE: not to be applied before review);\n'
+                '`dryrun-foreign-rows.sql`, the production post-check and the frame-v3 fixture (filled by the `capture` stage on the\n'
+                'dry-run database) are not written yet.'),
     'jest': 'broker-portal/__tests__/migrations/message-readers-4271.test.ts',
     'fixture_users': ('Fixture users and connections (invented, created and deleted inside each rolled-back call): `fx4271-owner`,\n'
-                      '`fx4271-foreign`, connections `fx4271-conn-read` (`mcp:read`) and `fx4271-conn-todos`.'),
+                      '`fx4271-foreign`, connections `fx4271-conn-read` (`mcp:read`) and `fx4271-conn-todos`.\n\n'
+                      'Committing files of this folder (INCOMPLETE: not to be sent before the migration is reviewed):\n\n'
+                      '| File | Class | Sent as |\n|---|---|---|\n'
+                      f'| `apply-{VERSION}.sql` | commits | the migration text unchanged, then its ledger row; a second send is refused 23505 and rolled back |\n'
+                      f'| `rollback-{VERSION}.sql` | commits | undoes the migration (before the rollback of 20261203100000) |'),
 }
-# C6: the static ids' implementing checks (none until the migration is written) and whether its file exists
-STATIC_CHECKS = {}
+# C6: the static ids' implementing checks (gen.py check runs all of them: static_problems above)
+STATIC_CHECKS = dict(STATIC_IDS)
 MIGRATION_EXISTS = any(f.startswith(VERSION + '_') for f in os.listdir(os.path.join(REPO, 'supabase', 'migrations')))
-# D3: the body of each database-wide function the database will hold once M2 is applied. Today: the current last
-# definition of each (M2's own ai_app_notice_claim body does not exist yet; the build passes the generated one).
-DBWIDE_BODIES = {fn: K.last_bodies()[fn][1] for fn in M.DBWIDE_COUNT_SQL}
+# D3: the body of each database-wide function the database holds once M2 is applied: ai_app_notice_claim is M2's
+# generated body; _mcp_prune_unused_clients is not replaced (its last definition, 20261118190000).
+DBWIDE_BODIES = {'ai_app_notice_claim': body(NEW['ai_app_notice_claim']),
+                 '_mcp_prune_unused_clients': body(statement(rd('supabase/migrations/20261118190000_backlog_4263_mcp_register_refresh_bounds.sql'), '_mcp_prune_unused_clients'))}
 ARGS = dict(here=HERE, rel=REL, version=VERSION, label='harness-m2', tag='4271m2', result_marker='M4272M2_RESULT',
             file_prefix=FILE_PREFIX, model=M, unit_body=UNIT_BODY, what=WHAT, readme_parts=README_PARTS,
             static_checks=STATIC_CHECKS, migration_exists=MIGRATION_EXISTS, dbwide_bodies=DBWIDE_BODIES)
 KIT = K.Kit(**ARGS)
-HARNESSES, OUTS = KIT.HARNESSES, KIT.outs()
+HARNESSES, OUTS = KIT.HARNESSES, {**KIT.outs(), **MIG_OUTS}
 CLASSES = {f'{FILE_PREFIX}{s}.sql': 'rolled_back' for s in M.STAGES}
+# the two committing files of this folder (the kit's README lists stage files only until its extra_classes lands)
+COMMITTING = {os.path.basename(APPLY_PATH): 'commits', os.path.basename(ROLLBACK_PATH): 'commits'}
 
 # The call a unit makes to a tool that catches 57014, as a unit body records it: the outcome is sticky (a later 'ok'
 # never hides an earlier 'timeout' or error), and a 'timeout' ends the unit at once (its handler records the error).
@@ -80,6 +586,63 @@ def tool_call(fn, args):
     return (f"      wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE (SELECT CASE WHEN (a ->> 'ok')::boolean THEN 'ok'\n"
             f"              ELSE coalesce(a ->> 'error', 'no answer') END FROM (SELECT public.{fn}({args}) AS a) q) END;\n"
             "      IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;\n")
+
+
+def migration_selftest():
+    """the migration's static checks, each made to fail on purpose (the mutation proven applied first)"""
+    fails = 0
+
+    def red(name, problems, want):
+        nonlocal fails
+        hit = [x for x in problems if want in x]
+        print(('ok   red: ' if hit else 'FAIL not red by its rule: ') + name + (f' -> {hit[0]}' if hit else f' ({len(problems)} other problems)'))
+        fails += not hit
+
+    def mut(text, old, new, name):
+        if text.count(old) != 1:
+            raise SystemExit(f'MUTATION NOT APPLIED {name}: {text.count(old)} matches')
+        print(f'MUTATION APPLIED {name}: {old.strip()[:90]!r}')
+        return text.replace(old, new)
+    base = static_problems(MIG, ROLLBACK, APPLY)
+    print(('ok   ' if not base else 'FAIL ') + f'generated migration, apply and rollback green ({len(base)} problems)')
+    fails += bool(base)
+    # an anchor that matches twice stops the generation
+    dup = OLD['mcp_get_message'] + '-- ' + EDITS['mcp_get_message'][0][1] + '\n'
+    print("MUTATION APPLIED the mcp_get_message R1 anchor present twice in the extracted text")
+    try:
+        apply_edits(dup, EDITS['mcp_get_message'], 'mcp_get_message')
+        print('FAIL not red by its rule: an anchor matching twice did not stop the generation')
+        fails += 1
+    except SystemExit as e:
+        print(f'ok   red: an anchor matching twice stops the generation -> {str(e)[:100]}')
+    # the about texts: the deleted file sentence put back
+    sent = 'Files are listed by name, type and size only; their contents cannot be read. '
+    red('the list about text with its file sentence restored',
+        st_ABT1(mut(NEW_LIST_STMT, 'cc is shown by get_message only;', sent + 'cc is shown by get_message only;', 'list about: file sentence restored'), NEW_GET_STMT),
+        'the list about text names files')
+    red('the get about text with "file names" restored',
+        st_ABT1(NEW_LIST_STMT, mut(NEW_GET_STMT, 'senders and recipients were written', 'senders, recipients and file names were written', 'get about: file names restored')),
+        'the get about text names files')
+    # a function without its REVOKE
+    rv = 'REVOKE ALL ON FUNCTION public.mcp_get_message(text, bytea, text, text, integer) FROM PUBLIC, anon, authenticated, service_role;\n'
+    red('mcp_get_message without its REVOKE', st_GR1(mut(MIG, rv, '', 'REVOKE of mcp_get_message removed')), 'GR1: mcp_get_message is not followed by REVOKE ALL')
+    red('a trigger function granted to anon',
+        st_GR1(mut(MIG, 'REVOKE ALL ON FUNCTION public._mcp_connection_scope_fixed() FROM PUBLIC, anon, authenticated, service_role;\n',
+                   'REVOKE ALL ON FUNCTION public._mcp_connection_scope_fixed() FROM PUBLIC, anon, authenticated, service_role;\n'
+                   'GRANT EXECUTE ON FUNCTION public._mcp_connection_scope_fixed() TO anon;\n', 'GRANT to anon added')),
+        'GR1: _mcp_connection_scope_fixed grants')
+    # computer_not_active never for another account's item: the owner scope of the lookup, and the FOUND gate
+    t = NEW['_mcp_todo_call']
+    red('the item lookup without its owner scope', st_QR1(mut(t, ' AND t.owner_user_id = g.user_id /*OWN:inactive_item*/', '', 'item owner scope removed')),
+        '(OWN:inactive_item)')
+    red('the deal lookup without its owner scope', st_QR1(mut(t, 'WHERE d.owner_user_id = g.user_id /*OWN:inactive_deal*/\n     AND ', 'WHERE ', 'deal owner scope removed')),
+        '(OWN:inactive_deal)')
+    red('the refusal without the FOUND gate', st_QR1(mut(t, 'IF FOUND AND public._cloud_install_inactive', 'IF public._cloud_install_inactive', 'FOUND gate removed')),
+        'limited to a deal found among')
+    red('the refusal logged with its own outcome', st_QR1(mut(t, "_mcp_finish(g.call_id, 'refused', 0, v_t0);\n    RETURN public._mcp_refuse('computer_not_active')",
+                                                             "_mcp_finish(g.call_id, 'computer_not_active', 0, v_t0);\n    RETURN public._mcp_refuse('computer_not_active')", 'outcome changed')),
+        "finish 'refused'")
+    return fails
 
 
 def folder_selftest(green_ok=False):
@@ -134,9 +697,9 @@ if __name__ == '__main__':
     a = sys.argv[1:]
     if a[:1] == ['check']:
         bad = []
-        if not call_shape.gen_check(HERE, {'harness-m2-fixtures.sql': 'rolled_back', 'harness-m2-structure.sql': 'rolled_back', 'harness-m2-controls-1.sql': 'rolled_back', 'harness-m2-controls-2.sql': 'rolled_back', 'harness-m2-controls-3.sql': 'rolled_back', 'harness-m2-controls-4.sql': 'rolled_back', 'harness-m2-controls-5.sql': 'rolled_back', 'harness-m2-mutants-1.sql': 'rolled_back', 'harness-m2-mutants-2.sql': 'rolled_back', 'harness-m2-mutants-3.sql': 'rolled_back', 'harness-m2-mutants-4.sql': 'rolled_back', 'harness-m2-mutants-5.sql': 'rolled_back', 'harness-m2-cap.sql': 'rolled_back'}):
+        if not call_shape.gen_check(HERE, {'harness-m2-fixtures.sql': 'rolled_back', 'harness-m2-structure.sql': 'rolled_back', 'harness-m2-controls-1.sql': 'rolled_back', 'harness-m2-controls-2.sql': 'rolled_back', 'harness-m2-controls-3.sql': 'rolled_back', 'harness-m2-controls-4.sql': 'rolled_back', 'harness-m2-controls-5.sql': 'rolled_back', 'harness-m2-mutants-1.sql': 'rolled_back', 'harness-m2-mutants-2.sql': 'rolled_back', 'harness-m2-mutants-3.sql': 'rolled_back', 'harness-m2-mutants-4.sql': 'rolled_back', 'harness-m2-mutants-5.sql': 'rolled_back', 'harness-m2-cap.sql': 'rolled_back', 'harness-m2-capture.sql': 'rolled_back', 'apply-20261203110000.sql': 'commits', 'rollback-20261203110000.sql': 'commits'}):
             bad.append('call shape (folder)')
-        if KIT.CALL_CLASSES != CLASSES or CLASSES != {'harness-m2-fixtures.sql': 'rolled_back', 'harness-m2-structure.sql': 'rolled_back', 'harness-m2-controls-1.sql': 'rolled_back', 'harness-m2-controls-2.sql': 'rolled_back', 'harness-m2-controls-3.sql': 'rolled_back', 'harness-m2-controls-4.sql': 'rolled_back', 'harness-m2-controls-5.sql': 'rolled_back', 'harness-m2-mutants-1.sql': 'rolled_back', 'harness-m2-mutants-2.sql': 'rolled_back', 'harness-m2-mutants-3.sql': 'rolled_back', 'harness-m2-mutants-4.sql': 'rolled_back', 'harness-m2-mutants-5.sql': 'rolled_back', 'harness-m2-cap.sql': 'rolled_back'}:
+        if KIT.CALL_CLASSES != CLASSES or {**CLASSES, **COMMITTING} != {'harness-m2-fixtures.sql': 'rolled_back', 'harness-m2-structure.sql': 'rolled_back', 'harness-m2-controls-1.sql': 'rolled_back', 'harness-m2-controls-2.sql': 'rolled_back', 'harness-m2-controls-3.sql': 'rolled_back', 'harness-m2-controls-4.sql': 'rolled_back', 'harness-m2-controls-5.sql': 'rolled_back', 'harness-m2-mutants-1.sql': 'rolled_back', 'harness-m2-mutants-2.sql': 'rolled_back', 'harness-m2-mutants-3.sql': 'rolled_back', 'harness-m2-mutants-4.sql': 'rolled_back', 'harness-m2-mutants-5.sql': 'rolled_back', 'harness-m2-cap.sql': 'rolled_back', 'harness-m2-capture.sql': 'rolled_back', 'apply-20261203110000.sql': 'commits', 'rollback-20261203110000.sql': 'commits'}:
             bad.append('CALL_CLASSES differ from the classes written in check')
         disk = {k: open(os.path.join(REPO, k), encoding='utf-8').read() for k in OUTS if os.path.exists(os.path.join(REPO, k))}
         on_disk = {k[len(REL) + 1:]: v for k, v in disk.items() if k[len(REL) + 1:] in HARNESSES}
@@ -146,7 +709,7 @@ if __name__ == '__main__':
             print('STAGE ' + x)
         bad += ['stage rules'] if sp else []
         stale = [k for k in OUTS if disk.get(k) != OUTS[k]]
-        extra = sorted(f for f in os.listdir(HERE) if f.endswith('.sql') and f not in HARNESSES)
+        extra = sorted(f for f in os.listdir(HERE) if f.endswith('.sql') and f not in HARNESSES and f not in COMMITTING)
         if extra:
             bad.append(f'.sql files not generated here: {extra}')
         print(f"stages {len(KIT.STAGES)} ({len(HARNESSES)} files); planned ids {len(M.PLANNED)} "
@@ -167,7 +730,7 @@ if __name__ == '__main__':
         green_ok = a[1:2] == ['--control-green-ok']
         if a[1:] not in ([], ['--control-green-ok']):
             raise SystemExit(f'unknown arguments {a}')
-        ff = folder_selftest(green_ok)
+        ff = migration_selftest() + folder_selftest(green_ok)
         try:
             kf = KIT.selftest(green_ok=green_ok)
         except StopIteration:

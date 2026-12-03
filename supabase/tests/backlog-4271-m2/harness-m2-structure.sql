@@ -3,7 +3,7 @@
 -- BACKLOG-4272 M2 (20261203110000), stage structure, call structure: the post-check and the catalogue facts of the applied M2 (reads only).
 -- SCAFFOLD: each unit below is a placeholder until this stage is built; its report reads NOT OK until then.
 -- Hosted test database: class 1 (reads only).
--- Estimated dry-run time 3000 ms (budget 15000 ms; UNMEASURED).
+-- Estimated dry-run time 3300 ms (budget 15000 ms; UNMEASURED).
 -- Bounds (error-level only): statement_timeout 3s for the guard and 25s for the stage statement
 -- (a statement past it is cancelled with 57014: the call rolls back and that error is the answer); no unit starts after
 -- 22 s of the call; the rollback part and the final RAISE run after a cut. lock_timeout 3s.
@@ -92,24 +92,43 @@ BEGIN
     END;
     r := r || jsonb_build_object('unit:ST3_retired_tables_no_api_role_privilege', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int));
   END IF;
-  -- ST4_new_columns_and_triggers_present
+  -- ST4_composite_owner_keys_present_and_validated
   IF NOT cut AND clock_timestamp() - now() > interval '22 seconds' THEN   /*CUT:check*/
     cut := true;
-    r := r || jsonb_build_object('cut', jsonb_build_object('before', 'ST4_new_columns_and_triggers_present', 'elapsed_ms', round(extract(epoch FROM clock_timestamp() - now()) * 1000)::int));
+    r := r || jsonb_build_object('cut', jsonb_build_object('before', 'ST4_composite_owner_keys_present_and_validated', 'elapsed_ms', round(extract(epoch FROM clock_timestamp() - now()) * 1000)::int));
   END IF;
   IF cut THEN
-    r := r || jsonb_build_object('unit:ST4_new_columns_and_triggers_present', jsonb_build_object('not_run', true));
+    r := r || jsonb_build_object('unit:ST4_composite_owner_keys_present_and_validated', jsonb_build_object('not_run', true));
   ELSE
     t_u := clock_timestamp();
     res := NULL;
-    BEGIN   /*UNIT:ST4_new_columns_and_triggers_present*/
+    BEGIN   /*UNIT:ST4_composite_owner_keys_present_and_validated*/
       -- placeholder unit: replaced by the unit's real body when its stage is built
       res := 'PLACEHOLDER';
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
     END;
-    r := r || jsonb_build_object('unit:ST4_new_columns_and_triggers_present', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int));
+    r := r || jsonb_build_object('unit:ST4_composite_owner_keys_present_and_validated', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int));
+  END IF;
+  -- ST5_new_columns_and_triggers_present
+  IF NOT cut AND clock_timestamp() - now() > interval '22 seconds' THEN   /*CUT:check*/
+    cut := true;
+    r := r || jsonb_build_object('cut', jsonb_build_object('before', 'ST5_new_columns_and_triggers_present', 'elapsed_ms', round(extract(epoch FROM clock_timestamp() - now()) * 1000)::int));
+  END IF;
+  IF cut THEN
+    r := r || jsonb_build_object('unit:ST5_new_columns_and_triggers_present', jsonb_build_object('not_run', true));
+  ELSE
+    t_u := clock_timestamp();
+    res := NULL;
+    BEGIN   /*UNIT:ST5_new_columns_and_triggers_present*/
+      -- placeholder unit: replaced by the unit's real body when its stage is built
+      res := 'PLACEHOLDER';
+      RAISE EXCEPTION 'undo-unit';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
+    END;
+    r := r || jsonb_build_object('unit:ST5_new_columns_and_triggers_present', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int));
   END IF;
   -- CT1b_todo_tables_fingerprint_after_m2
   IF NOT cut AND clock_timestamp() - now() > interval '22 seconds' THEN   /*CUT:check*/
