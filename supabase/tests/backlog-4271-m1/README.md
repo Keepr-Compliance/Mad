@@ -29,23 +29,48 @@ planned ids and their stages) and `lib/` are its sources.
 2. `SET LOCAL statement_timeout = '25s'`, then exactly one statement: the stage block. Bounds are error-level only: a
    statement past its bound is cancelled with 57014, an ordinary error (the call rolls back and the error is the
    answer). Worst case 3 s + 25 s, within 30 s. No file sets a session-ending limit
-   (`transaction_timeout`, `idle_in_transaction_session_timeout`, `idle_session_timeout`), and no handler catches 57014.
+   (`transaction_timeout`, `idle_in_transaction_session_timeout`, `idle_session_timeout`), and no handler catches 57014
+   (`WHEN query_canceled`, `WHEN operator_intervention`, `WHEN SQLSTATE '57014'` or `'57000'`, alone or in an `OR` list).
+   `statement_timeout` appears nowhere else (not in a unit, not in an EXECUTEd text, not through `set_config`), and no
+   EXECUTEd text holds transaction control (`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `RELEASE`, ...) or a `SET` without
+   `LOCAL`.
 3. Each unit is preceded by a check that starts no unit once the call has run 22 s (the rest are recorded
-   `not_run` and the result carries `cut`); each unit runs in its own subtransaction and is undone; it records `res` and
-   `ms`.
+   `not_run` and the result carries `cut`); each unit runs in its own subtransaction and is undone by exactly one
+   `RAISE EXCEPTION 'undo-unit'`; it records `res` and `ms`.
 4. The rollback part runs after the units whether or not the call was cut; then the final `RAISE M4271_RESULT`, so
    nothing persists.
 5. A hosted-bound stage drops or disables no trigger and carries no literal above 200000 characters.
 6. Every planned id (`model.PLANNED`) is in exactly one stage (`model.STAGE_UNITS`), and each stage file holds exactly
-   its units; each stage is estimated at most 15000 ms on the dry-run database.
+   its units; each stage is estimated at most 15000 ms on the dry-run database; every mutant is in a DRY-RUN
+   ONLY stage.
+7. Deployed functions that catch 57014 (their own `WHEN query_canceled` handler): if the stage bound fires inside one,
+   it answers `timeout` and the rest of the call runs unbounded. A unit may call one only when `model.CALLS_TRAPPING`
+   declares it; the unit then records the function's outcome, and the reporter never reads `timeout` (or no outcome) as
+   good. The list is derived from the last body of every function in `supabase/migrations/*.sql` (10 today):
+   - `_mcp_todo_call` (last defined in 20261118130000)
+   - `mcp_find_people` (last defined in 20261118150000)
+   - `mcp_get_deal` (last defined in 20261114110000)
+   - `mcp_get_deal_checklists` (last defined in 20261114110000)
+   - `mcp_get_message` (last defined in 20261123140000)
+   - `mcp_get_status` (last defined in 20261112170000)
+   - `mcp_list_all_deals` (last defined in 20261118100000)
+   - `mcp_list_deal_messages` (last defined in 20261123140000)
+   - `mcp_list_deals` (last defined in 20261114110000)
+   - `mcp_list_todos` (last defined in 20261118150000)
+8. A unit that calls a database-wide function (`model.DBWIDE_CALLS`) first counts other owners' rows that function could
+   act on (`model.DBWIDE_COUNT_SQL`; the result carries the count as a number only) and calls it only when the count is
+   0; a count above 0 reads NOT OK.
+9. Once `supabase/migrations/20261203100000_*.sql` exists, every static id must have an implementing check.
 
 ## Stages
 
 Class on the hosted test database (coordinator ruling D): **1** read-only; **2** rolled back, proven on the dry-run
 database first, row locks only; **3** needs a before-note and the coordinator's answer (two-session races; every stage
-with an in-call M1 rollback or apply, which holds table locks to its final RAISE); **DRY-RUN ONLY** (every mutants stage,
-controls-6, any stage that drops a trigger or carries a body above 200000 characters). Estimates are in ms on the
-dry-run database and UNMEASURED.
+with an in-call M1 rollback or apply, which holds table locks to its final RAISE); **class 3, then 2** (a stage whose unit
+calls a database-wide function behind its zero-count precondition: class 3 for its first send to the hosted test
+database, class 2 for re-sends after one hosted run that showed count 0 and a clean result); **DRY-RUN ONLY** (every
+mutants stage, every race-mutant stage, controls-5 and controls-6, any stage that drops a trigger or carries a body
+above 200000 characters). Estimates are in ms on the dry-run database and UNMEASURED.
 
 | Stage | Files | Class | Estimate (ms, budget 15000) | May lock until its RAISE | Units |
 |---|---|---|---|---|---|
@@ -53,9 +78,9 @@ dry-run database and UNMEASURED.
 | structure | `harness-m1-structure.sql` | class 1 (reads only) | 2400 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger) | `ST1_postcheck_passes`, `ST2_retired_tables_named_by_the_three_readers_only`, `ST3_cross_table_keys_present_and_validated` |
 | controls-1 | `harness-m1-controls-1.sql` | class 2 (rolled back; proven on the dry-run database first; row locks only) | 3900 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only | `R1_turn_off`, `R2_daily_purge`, `R2b_purge_keeps_message_with_other_live_link` |
 | controls-2 | `harness-m1-controls-2.sql` | class 2 (rolled back; proven on the dry-run database first; row locks only) | 3100 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only | `R3_delete_for_good`, `R4_account_deletion` |
-| controls-3 | `harness-m1-controls-3.sql` | class 2 (rolled back; proven on the dry-run database first; row locks only) | 6800 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; as fixture rows, plus the row locks the erase functions take (FOR UPDATE SKIP LOCKED on claimable rows) | `R5_soft_remove_restore_table_half`, `R6_erase_claim_live`, `R6b_erase_blobs_fence_message_files`, `R6c_erase_scrub_one_computer`, `R7_orphan_sweep`, `R7n1_links_without_live_message_inverted`, `R7n2_links_to_missing_deal_inverted`, `R7n3_files_of_gone_message_inverted`, `R7n4_unfenced_unreferenced_blobs_inverted`, `R7n5_live_linkless_scope_none_inverted`, `R7n6_retired_tables_rows_inverted` |
+| controls-3 | `harness-m1-controls-3.sql` | class 3 for its FIRST send to the hosted test database; class 2 for re-sends after one hosted run that showed count 0 and a clean result | 6800 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; as fixture rows, plus the row locks the erase functions take (FOR UPDATE SKIP LOCKED on claimable rows) | `R5_soft_remove_restore_table_half`, `R6_erase_claim_live`, `R6b_erase_blobs_fence_message_files`, `R6c_erase_scrub_one_computer`, `R7_orphan_sweep`, `R7n1_links_without_live_message_inverted`, `R7n2_links_to_missing_deal_inverted`, `R7n3_files_of_gone_message_inverted`, `R7n4_unfenced_unreferenced_blobs_inverted`, `R7n5_live_linkless_scope_none_inverted`, `R7n6_retired_tables_rows_inverted` |
 | controls-4 | `harness-m1-controls-4.sql` | class 2 (rolled back; proven on the dry-run database first; row locks only) | 5100 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only | `R9_unlink_tombstone`, `CI1_scope_all_message_kept_orphan_half`, `CI2_message_scope_all_people_refused`, `CI2b_settings_writer_paths_green`, `CI5_upsert_files_feature_off`, `CT1_todo_tables_fingerprint_and_purge`, `S3_retired_tables_refuse_writes` |
-| controls-5 | `harness-m1-controls-5.sql` | class 3 (before-note and the coordinator's answer first) | 12200 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; the M1 apply and rollback locks (k.R4.2: ACCESS EXCLUSIVE on cloud_autosave_settings and the new tables, SHARE ROW EXCLUSIVE on auth.users, cloud_deals, cloud_blobs and the retired tables); the pg_proc rows of the functions it re-creates | `CC1_counts_per_owner`, `CC2_content_hashes_per_owner`, `CC3_ids_and_read_log`, `CC4_apply_rollback_compare`, `CC5_content_mismatch_refused`, `CD2_list_install_rows_after_conversion` |
+| controls-5 | `harness-m1-controls-5.sql` | DRY-RUN DATABASE ONLY (its guard refuses the hosted test database) | 12200 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; the M1 apply and rollback locks (k.R4.2: ACCESS EXCLUSIVE on cloud_autosave_settings and the new tables, SHARE ROW EXCLUSIVE on auth.users, cloud_deals, cloud_blobs and the retired tables); the pg_proc rows of the functions it re-creates | `CC1_counts_per_owner`, `CC2_content_hashes_per_owner`, `CC3_ids_and_read_log`, `CC4_apply_rollback_compare`, `CC5_content_mismatch_refused`, `CD2_list_install_rows_after_conversion` |
 | controls-6 | `harness-m1-controls-6.sql` | DRY-RUN DATABASE ONLY (its guard refuses the hosted test database) | 10500 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; the M1 apply and rollback locks (k.R4.2: ACCESS EXCLUSIVE on cloud_autosave_settings and the new tables, SHARE ROW EXCLUSIVE on auth.users, cloud_deals, cloud_blobs and the retired tables); the pg_proc rows of the functions it re-creates | `SEND2_second_send_refused_23505`, `RBRA_rollback_then_reapply` |
 | mutants-1 | `harness-m1-mutants-1.sql` | DRY-RUN DATABASE ONLY (its guard refuses the hosted test database) | 4200 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; the pg_proc rows of the functions it re-creates | `R1m_explicit_message_delete_dropped`, `R2m_orphans_call_dropped_from_purge`, `R2bm_orphan_helper_without_other_link_test`, `N0_noop` |
 | mutants-2 | `harness-m1-mutants-2.sql` | DRY-RUN DATABASE ONLY (its guard refuses the hosted test database) | 4200 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; the pg_proc rows of the functions it re-creates | `R4m_owner_key_removed_from_messages`, `R6m_cut_dropped_inside_delete`, `R6bm_fence_checks_deal_files`, `N0_noop` |
@@ -63,17 +88,29 @@ dry-run database and UNMEASURED.
 | mutants-4 | `harness-m1-mutants-4.sql` | DRY-RUN DATABASE ONLY (its guard refuses the hosted test database) | 5000 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; the pg_proc rows of the functions it re-creates; ACCESS EXCLUSIVE on the table whose trigger a mutant drops | `CI2m_scope_gate_trigger_dropped`, `CI2bm_gate_checks_old_on_insert`, `S3m_refusing_trigger_dropped_messages`, `S3m_refusing_trigger_dropped_files`, `N0_noop` |
 | mutants-5 | `harness-m1-mutants-5.sql` | DRY-RUN DATABASE ONLY (its guard refuses the hosted test database) | 13600 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; the M1 apply and rollback locks (k.R4.2: ACCESS EXCLUSIVE on cloud_autosave_settings and the new tables, SHARE ROW EXCLUSIVE on auth.users, cloud_deals, cloud_blobs and the retired tables); the pg_proc rows of the functions it re-creates | `CC2m_representative_removed_row`, `CC3m_links_given_new_ids`, `CC4m_reverse_keeps_content_on_removed_links`, `CD2m_list_install_rows_left_at_130000`, `N0_noop` |
 | mutants-6 | `harness-m1-mutants-6.sql` | DRY-RUN DATABASE ONLY (its guard refuses the hosted test database) | 2900 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; the pg_proc rows of the functions it re-creates | `CT1m_todo_history_delete_dropped`, `PCm_fourth_function_names_retired_table`, `N0_noop` |
-| races-1 | `races/races-1-a.sql`, `races/races-1-b.sql` | class 3 (before-note and the coordinator's answer first) | 6100 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; session A holds its row locks for at most 3 s (k.R4.4); session B waits under lock_timeout | `R8a_relink_upsert_vs_erase_claim`, `R8am_recheck_dropped` |
-| races-2 | `races/races-2-a.sql`, `races/races-2-b.sql` | class 3 (before-note and the coordinator's answer first) | 6100 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; session A holds its row locks for at most 3 s (k.R4.4); session B waits under lock_timeout | `R8b_upsert_link_vs_purge_deal`, `R8bm_messages_locked_before_deal` |
-| races-3 | `races/races-3-a.sql`, `races/races-3-b.sql` | class 3 (before-note and the coordinator's answer first) | 6100 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; session A holds its row locks for at most 3 s (k.R4.4); session B waits under lock_timeout | `R8c_upsert_vs_turn_off`, `R8cm_no_settings_lock` |
-| races-4 | `races/races-4-a.sql`, `races/races-4-b.sql` | class 3 (before-note and the coordinator's answer first) | 6100 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; session A holds its row locks for at most 3 s (k.R4.4); session B waits under lock_timeout | `R8d_two_upserts_opposite_order`, `R8dm_array_order_locking` |
-| races-5 | `races/races-5-a.sql`, `races/races-5-b.sql` | class 3 (before-note and the coordinator's answer first) | 6100 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; session A holds its row locks for at most 3 s (k.R4.4); session B waits under lock_timeout | `R8e_tombstone_vs_upsert_other_link`, `R8em_orphan_check_outside_message_lock` |
+| races-1 | `races/races-1-a.sql`, `races/races-1-b.sql` | class 3 (before-note and the coordinator's answer first) | 5300 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; session A holds its row locks for at most 3 s (k.R4.4); session B waits under lock_timeout | `R8a_relink_upsert_vs_erase_claim` |
+| races-2 | `races/races-2-a.sql`, `races/races-2-b.sql` | class 3 (before-note and the coordinator's answer first) | 5300 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; session A holds its row locks for at most 3 s (k.R4.4); session B waits under lock_timeout | `R8b_upsert_link_vs_purge_deal` |
+| races-3 | `races/races-3-a.sql`, `races/races-3-b.sql` | class 3 (before-note and the coordinator's answer first) | 5300 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; session A holds its row locks for at most 3 s (k.R4.4); session B waits under lock_timeout | `R8c_upsert_vs_turn_off` |
+| races-4 | `races/races-4-a.sql`, `races/races-4-b.sql` | class 3 (before-note and the coordinator's answer first) | 5300 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; session A holds its row locks for at most 3 s (k.R4.4); session B waits under lock_timeout | `R8d_two_upserts_opposite_order` |
+| races-5 | `races/races-5-a.sql`, `races/races-5-b.sql` | class 3 (before-note and the coordinator's answer first) | 5300 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; session A holds its row locks for at most 3 s (k.R4.4); session B waits under lock_timeout | `R8e_tombstone_vs_upsert_other_link` |
+| races-1-m | `races/races-1-m-a.sql`, `races/races-1-m-b.sql` | DRY-RUN DATABASE ONLY (its guard refuses the hosted test database) | 5300 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; session A holds its row locks for at most 3 s (k.R4.4); session B waits under lock_timeout; the pg_proc rows of the functions it re-creates | `R8am_recheck_dropped` |
+| races-2-m | `races/races-2-m-a.sql`, `races/races-2-m-b.sql` | DRY-RUN DATABASE ONLY (its guard refuses the hosted test database) | 5300 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; session A holds its row locks for at most 3 s (k.R4.4); session B waits under lock_timeout; the pg_proc rows of the functions it re-creates | `R8bm_messages_locked_before_deal` |
+| races-3-m | `races/races-3-m-a.sql`, `races/races-3-m-b.sql` | DRY-RUN DATABASE ONLY (its guard refuses the hosted test database) | 5300 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; session A holds its row locks for at most 3 s (k.R4.4); session B waits under lock_timeout; the pg_proc rows of the functions it re-creates | `R8cm_no_settings_lock` |
+| races-4-m | `races/races-4-m-a.sql`, `races/races-4-m-b.sql` | DRY-RUN DATABASE ONLY (its guard refuses the hosted test database) | 5300 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; session A holds its row locks for at most 3 s (k.R4.4); session B waits under lock_timeout; the pg_proc rows of the functions it re-creates | `R8dm_array_order_locking` |
+| races-5-m | `races/races-5-m-a.sql`, `races/races-5-m-b.sql` | DRY-RUN DATABASE ONLY (its guard refuses the hosted test database) | 5300 | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; session A holds its row locks for at most 3 s (k.R4.4); session B waits under lock_timeout; the pg_proc rows of the functions it re-creates | `R8em_orphan_check_outside_message_lock` |
 
 Static checks (no database; `gen.py check` and `broker-portal/__tests__/migrations/message-layout-4271.test.ts`, once the
 migration is written): `FKL_cross_table_keys_last`, `FKLm_inline_references_red`, `CI1m_writer_copies_scope_reason_red`, `GR1_new_functions_revoked_then_granted`.
 
 Fixture users (invented, created and deleted inside each rolled-back call): `fx4271-owner`, `fx4271-foreign`, and in
 controls-2 `fx4271-deleted`.
+
+## The runner
+
+- Hosted test database: the coordinator's send caps apply (per UTC day); the class above says what each send needs.
+- Dry-run database: no daily number, but one call at a time, sequential, and small.
+- Before sending, check the file's kind: a DRY-RUN ONLY file holds no hosted md5 and exactly one dry-run marker and is
+  sent unchanged; a hosted-bound file holds exactly one hosted md5, substituted once for a dry run. Anything else: stop.
 
 ## Call classes
 
@@ -102,11 +139,21 @@ Race sessions (`races/`, one call each; the two sessions of a race run at the sa
 |---|---|---|
 | `races/races-1-a.sql` | rolled_back | one call (one session of a race); ends in its result RAISE |
 | `races/races-1-b.sql` | rolled_back | one call (one session of a race); ends in its result RAISE |
+| `races/races-1-m-a.sql` | rolled_back | one call (one session of a race); ends in its result RAISE |
+| `races/races-1-m-b.sql` | rolled_back | one call (one session of a race); ends in its result RAISE |
 | `races/races-2-a.sql` | rolled_back | one call (one session of a race); ends in its result RAISE |
 | `races/races-2-b.sql` | rolled_back | one call (one session of a race); ends in its result RAISE |
+| `races/races-2-m-a.sql` | rolled_back | one call (one session of a race); ends in its result RAISE |
+| `races/races-2-m-b.sql` | rolled_back | one call (one session of a race); ends in its result RAISE |
 | `races/races-3-a.sql` | rolled_back | one call (one session of a race); ends in its result RAISE |
 | `races/races-3-b.sql` | rolled_back | one call (one session of a race); ends in its result RAISE |
+| `races/races-3-m-a.sql` | rolled_back | one call (one session of a race); ends in its result RAISE |
+| `races/races-3-m-b.sql` | rolled_back | one call (one session of a race); ends in its result RAISE |
 | `races/races-4-a.sql` | rolled_back | one call (one session of a race); ends in its result RAISE |
 | `races/races-4-b.sql` | rolled_back | one call (one session of a race); ends in its result RAISE |
+| `races/races-4-m-a.sql` | rolled_back | one call (one session of a race); ends in its result RAISE |
+| `races/races-4-m-b.sql` | rolled_back | one call (one session of a race); ends in its result RAISE |
 | `races/races-5-a.sql` | rolled_back | one call (one session of a race); ends in its result RAISE |
 | `races/races-5-b.sql` | rolled_back | one call (one session of a race); ends in its result RAISE |
+| `races/races-5-m-a.sql` | rolled_back | one call (one session of a race); ends in its result RAISE |
+| `races/races-5-m-b.sql` | rolled_back | one call (one session of a race); ends in its result RAISE |

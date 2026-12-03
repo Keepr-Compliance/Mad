@@ -98,8 +98,9 @@ PLANNED = {
 NEG = 'N0_noop'
 
 # The stage calls, in the order they are listed and generated.
+# races-k: the race unmutated, hosted class 3; races-k-m: the same race with its mutant, DRY-RUN ONLY (coordinator ruling).
 STAGES = ['fixtures', 'structure'] + [f'controls-{i}' for i in range(1, 7)] + [f'mutants-{i}' for i in range(1, 7)] \
-    + [f'races-{i}' for i in range(1, 6)]
+    + [f'races-{i}' for i in range(1, 6)] + [f'races-{i}-m' for i in range(1, 6)]
 
 STAGE_UNITS = {
     'fixtures': ['FX1_new_writer_link_id_differs'],
@@ -126,18 +127,47 @@ STAGE_UNITS = {
     'mutants-5': ['CC2m_representative_removed_row', 'CC3m_links_given_new_ids', 'CC4m_reverse_keeps_content_on_removed_links',
                   'CD2m_list_install_rows_left_at_130000'],
     'mutants-6': ['CT1m_todo_history_delete_dropped', 'PCm_fourth_function_names_retired_table'],
-    'races-1': ['R8a_relink_upsert_vs_erase_claim', 'R8am_recheck_dropped'],
-    'races-2': ['R8b_upsert_link_vs_purge_deal', 'R8bm_messages_locked_before_deal'],
-    'races-3': ['R8c_upsert_vs_turn_off', 'R8cm_no_settings_lock'],
-    'races-4': ['R8d_two_upserts_opposite_order', 'R8dm_array_order_locking'],
-    'races-5': ['R8e_tombstone_vs_upsert_other_link', 'R8em_orphan_check_outside_message_lock'],
+    'races-1': ['R8a_relink_upsert_vs_erase_claim'],
+    'races-1-m': ['R8am_recheck_dropped'],
+    'races-2': ['R8b_upsert_link_vs_purge_deal'],
+    'races-2-m': ['R8bm_messages_locked_before_deal'],
+    'races-3': ['R8c_upsert_vs_turn_off'],
+    'races-3-m': ['R8cm_no_settings_lock'],
+    'races-4': ['R8d_two_upserts_opposite_order'],
+    'races-4-m': ['R8dm_array_order_locking'],
+    'races-5': ['R8e_tombstone_vs_upsert_other_link'],
+    'races-5-m': ['R8em_orphan_check_outside_message_lock'],
     'static': ['FKL_cross_table_keys_last', 'FKLm_inline_references_red', 'CI1m_writer_copies_scope_reason_red',
                'GR1_new_functions_revoked_then_granted'],
 }
 
 # Stages that are DRY-RUN DATABASE ONLY by ruling, whatever they contain (ruling D f): every mutants stage, controls-6.
 # gen.py adds every stage holding a drops_trigger unit or a body literal above 200,000 characters.
-DRY_RUN_ONLY_BY_RULING = {'controls-6', *[f'mutants-{i}' for i in range(1, 7)]}
+# controls-5 (in-call rollback and re-apply of M1) and every race mutant variant: coordinator rulings 2026-12-03.
+DRY_RUN_ONLY_BY_RULING = {'controls-5', 'controls-6', *[f'mutants-{i}' for i in range(1, 7)], *[f'races-{i}-m' for i in range(1, 6)]}
+
+# Units that call the database-wide erase claim. Each first counts other owners' rows the claim could act on (a number
+# only) and does not call it unless the count is 0 (coordinator ruling on controls-3). The count mirrors the claim's
+# selection (20261123110000 claim, on M1's tables); it is re-derived from M1's claim body when that body is written.
+DBWIDE_CALLS = {
+    'R6_erase_claim_live': 'cloud_blob_erase_claim',
+    'R6b_erase_blobs_fence_message_files': 'cloud_blob_erase_claim',
+    'R8a_relink_upsert_vs_erase_claim': 'cloud_blob_erase_claim',
+}
+DBWIDE_COUNT_SQL = {
+    'cloud_blob_erase_claim': (
+        "(SELECT count(*) FROM public.cloud_messages m WHERE m.removed_at < now() - interval '24 hours' AND m.owner_user_id <> ALL (fx_owners))"
+        " + (SELECT count(*) FROM public.cloud_message_links l WHERE l.removed_at < now() - interval '24 hours' AND l.owner_user_id <> ALL (fx_owners))"
+        " + (SELECT count(*) FROM public.cloud_message_files f WHERE f.removed_at < now() - interval '24 hours' AND f.owner_user_id <> ALL (fx_owners))"
+        " + (SELECT count(*) FROM public.cloud_blobs b WHERE b.owner_user_id <> ALL (fx_owners)"
+        " AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id)"
+        " AND (b.purge_requested_at IS NOT NULL OR greatest(b.created_at, coalesce(b.uploaded_at, b.created_at)) < now() - interval '24 hours'))"
+        " + (SELECT count(*) FROM storage.objects o WHERE o.bucket_id = 'cloud-deal-files' AND o.created_at < now() - interval '24 hours'"
+        " AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name))"),
+}
+
+# Units that call a deployed function which catches 57014 (gen.py derives that list from the migrations): none in M1.
+CALLS_TRAPPING = {}
 
 # What each stage may lock (until its final RAISE), in words, for the README and the file header. Durations are
 # measured on the dry-run database (k.R4.2); none is measured yet.
@@ -163,4 +193,5 @@ STAGE_LOCKS = {
     'mutants-4': ['reads', 'fixture_rows', 'pg_proc', 'trigger_drop'],
     'mutants-5': ['reads', 'fixture_rows', 'apply', 'pg_proc'],
     **{f'races-{i}': ['reads', 'fixture_rows', 'race_hold'] for i in range(1, 6)},
+    **{f'races-{i}-m': ['reads', 'fixture_rows', 'race_hold', 'pg_proc'] for i in range(1, 6)},
 }

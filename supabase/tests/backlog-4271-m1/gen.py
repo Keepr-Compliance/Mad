@@ -52,6 +52,8 @@ WHAT = {
     'controls-6': 'second send of the apply file (23505), rollback then re-apply.',
     'races-a': 'session A: holds its locks for at most 3 s, then ends in its RAISE.',
     'races-b': 'session B: the race outcome under lock_timeout.',
+    'races-m-a': 'session A of the race with its mutant installed (DRY-RUN ONLY): holds its locks for at most 3 s.',
+    'races-m-b': 'session B of the race with its mutant installed (DRY-RUN ONLY): the mutant must be caught.',
 }
 README_PARTS = {
     'title': f'BACKLOG-4272 (K1): harness of migration {VERSION} (message layout, M1)',
@@ -60,8 +62,12 @@ README_PARTS = {
     'jest': 'broker-portal/__tests__/migrations/message-layout-4271.test.ts',
     'fixture_users': 'Fixture users (invented, created and deleted inside each rolled-back call): `fx4271-owner`, `fx4271-foreign`, and in\ncontrols-2 `fx4271-deleted`.',
 }
+# C6: the static ids' implementing checks (none until the migration is written) and whether its file exists
+STATIC_CHECKS = {}
+MIGRATION_EXISTS = any(f.startswith(VERSION + '_') for f in os.listdir(os.path.join(REPO, 'supabase', 'migrations')))
 KIT = K.Kit(here=HERE, rel=REL, version=VERSION, label='harness-m1', tag='4271m1', result_marker='M4271_RESULT',
-            file_prefix='harness-m1-', model=M, unit_body=UNIT_BODY, what=WHAT, readme_parts=README_PARTS)
+            file_prefix='harness-m1-', model=M, unit_body=UNIT_BODY, what=WHAT, readme_parts=README_PARTS,
+            static_checks=STATIC_CHECKS, migration_exists=MIGRATION_EXISTS)
 HARNESSES, OUTS = KIT.HARNESSES, KIT.outs()
 
 if __name__ == '__main__':
@@ -70,11 +76,12 @@ if __name__ == '__main__':
         bad = []
         if not call_shape.gen_check(HERE, {'harness-m1-fixtures.sql': 'rolled_back', 'harness-m1-structure.sql': 'rolled_back', 'harness-m1-controls-1.sql': 'rolled_back', 'harness-m1-controls-2.sql': 'rolled_back', 'harness-m1-controls-3.sql': 'rolled_back', 'harness-m1-controls-4.sql': 'rolled_back', 'harness-m1-controls-5.sql': 'rolled_back', 'harness-m1-controls-6.sql': 'rolled_back', 'harness-m1-mutants-1.sql': 'rolled_back', 'harness-m1-mutants-2.sql': 'rolled_back', 'harness-m1-mutants-3.sql': 'rolled_back', 'harness-m1-mutants-4.sql': 'rolled_back', 'harness-m1-mutants-5.sql': 'rolled_back', 'harness-m1-mutants-6.sql': 'rolled_back'}):
             bad.append('call shape (folder)')
-        if KIT.CALL_CLASSES != {f'harness-m1-{s}.sql': 'rolled_back' for s in KIT.STAGES if not K.is_race(s)}:
+        if KIT.CALL_CLASSES != {f'harness-m1-{s}.sql': 'rolled_back' for s in KIT.STAGES if not K.is_race(s)}:  # races/: own table
             bad.append('CALL_CLASSES differ from the classes written in check')
         disk = {k: open(os.path.join(REPO, k), encoding='utf-8').read() for k in OUTS if os.path.exists(os.path.join(REPO, k))}
         on_disk = {k[len(REL) + 1:]: v for k, v in disk.items() if k[len(REL) + 1:] in HARNESSES}
-        sp = KIT.stage_problems(on_disk) + KIT.stage_problems(HARNESSES) + KIT.partition_problems() + KIT.partition_problems(h=on_disk)
+        sp = (KIT.stage_problems(on_disk) + KIT.stage_problems(HARNESSES) + KIT.partition_problems() + KIT.partition_problems(h=on_disk)
+              + KIT.static_problems())
         for x in sp:
             print('STAGE ' + x)
         bad += ['stage rules'] if sp else []
@@ -88,6 +95,8 @@ if __name__ == '__main__':
               f"estimates max {max(KIT.estimate_ms(s) for s in KIT.STAGES)} ms (budget {K.STAGE_BUDGET_MS})")
         for s in KIT.STAGES:
             print(f'  {s:11} class {KIT.stage_class(s):12} est {KIT.estimate_ms(s):5} ms  units {len(KIT.units_of(s))}')
+        print(f"deployed functions that catch 57014 (derived): {len(K.TRAPPING)}: {', '.join(K.TRAPPING)}")
+        print(f'migration file present: {MIGRATION_EXISTS}; static ids with a check: {len(STATIC_CHECKS)}/{len(M.STAGE_UNITS["static"])}')
         print('differs: ' + ', '.join(stale) if stale else 'all generated files match')
         if bad:
             print('NOT OK: ' + '; '.join(bad))

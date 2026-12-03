@@ -3,7 +3,7 @@
 -- BACKLOG-4272 M1 (20261203100000), stage races-4, call races-4-a: session A: holds its locks for at most 3 s, then ends in its RAISE.
 -- SCAFFOLD: each unit below is a placeholder until this stage is built; its report reads NOT OK until then.
 -- Hosted test database: class 3 (before-note and the coordinator's answer first).
--- Estimated dry-run time 6100 ms (budget 15000 ms; UNMEASURED).
+-- Estimated dry-run time 5300 ms (budget 15000 ms; UNMEASURED).
 -- Bounds (error-level only): statement_timeout 3s for the guard and 25s for the stage statement
 -- (a statement past it is cancelled with 57014: the call rolls back and that error is the answer); no unit starts after
 -- 22 s of the call; the rollback part and the final RAISE run after a cut. lock_timeout 3s.

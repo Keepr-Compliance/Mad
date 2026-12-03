@@ -2,7 +2,7 @@
 -- TEST DATABASE ONLY. This file ends in a rollback and must never be run on production.
 -- BACKLOG-4272 M1 (20261203100000), stage controls-5, call controls-5: conversion C-C1..C-C5 and C-D2 (M1 rolled back and re-applied inside the call).
 -- SCAFFOLD: each unit below is a placeholder until this stage is built; its report reads NOT OK until then.
--- Hosted test database: class 3 (before-note and the coordinator's answer first).
+-- Hosted test database: DRY-RUN DATABASE ONLY (its guard refuses the hosted test database).
 -- Estimated dry-run time 12200 ms (budget 15000 ms; UNMEASURED).
 -- Bounds (error-level only): statement_timeout 3s for the guard and 25s for the stage statement
 -- (a statement past it is cancelled with 57014: the call rolls back and that error is the answer); no unit starts after
@@ -20,8 +20,11 @@ BEGIN
   IF n > 100 OR coalesce((SELECT s.n_live_tup FROM pg_catalog.pg_stat_user_tables s WHERE s.relid = pg_catalog.to_regclass('public.pm_backlog_items')), 0) > 100 THEN
     RAISE EXCEPTION 'harness-m1 refuses to run: TEST DATABASE ONLY (production tracker rows present)';
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE md5(u.id::text) = '53a385187695375e2e8695625a20a77a') THEN
-    RAISE EXCEPTION 'harness-m1 refuses to run: TEST DATABASE ONLY (test database marker absent)';
+  IF EXISTS (SELECT 1 FROM auth.users u WHERE md5(u.id::text) = ('53a38518' || '7695375e2e8695625a20a77a')) THEN   /*REFUSE:hosted*/
+    RAISE EXCEPTION 'harness-m1 refuses to run: the hosted test database (its marker is present); this stage is for the dry-run database only';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE md5(u.id::text) = 'bbde4ef0aae0710f8ce0c22454224882') THEN
+    RAISE EXCEPTION 'harness-m1 refuses to run: DRY-RUN DATABASE ONLY (dry-run database marker absent)';
   END IF;
 END
 $guard4271m1$;

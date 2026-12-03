@@ -2,7 +2,7 @@
 -- TEST DATABASE ONLY. This file ends in a rollback and must never be run on production.
 -- BACKLOG-4272 M1 (20261203100000), stage controls-3, call controls-3: R5 table half, R6/R6b/R6c erase, R7 sweep and its negatives.
 -- SCAFFOLD: each unit below is a placeholder until this stage is built; its report reads NOT OK until then.
--- Hosted test database: class 2 (rolled back; proven on the dry-run database first; row locks only).
+-- Hosted test database: class 3 for its FIRST send to the hosted test database; class 2 for re-sends after one hosted run that showed count 0 and a clean result.
 -- Estimated dry-run time 6800 ms (budget 15000 ms; UNMEASURED).
 -- Bounds (error-level only): statement_timeout 3s for the guard and 25s for the stage statement
 -- (a statement past it is cancelled with 57014: the call rolls back and that error is the answer); no unit starts after
@@ -32,6 +32,8 @@ DECLARE
   res text;
   cut boolean := false;
   t_u timestamptz;
+  n_other bigint;
+  fx_owners uuid[] := '{}';   -- set by the fixture section when it is built
 BEGIN
   r := r || jsonb_build_object('t_start', clock_timestamp(),
     'ledger_m1', (SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version = '20261203100000'));
@@ -64,14 +66,20 @@ BEGIN
   ELSE
     t_u := clock_timestamp();
     res := NULL;
+    n_other := NULL;
     BEGIN   /*UNIT:R6_erase_claim_live*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      n_other := ((SELECT count(*) FROM public.cloud_messages m WHERE m.removed_at < now() - interval '24 hours' AND m.owner_user_id <> ALL (fx_owners)) + (SELECT count(*) FROM public.cloud_message_links l WHERE l.removed_at < now() - interval '24 hours' AND l.owner_user_id <> ALL (fx_owners)) + (SELECT count(*) FROM public.cloud_message_files f WHERE f.removed_at < now() - interval '24 hours' AND f.owner_user_id <> ALL (fx_owners)) + (SELECT count(*) FROM public.cloud_blobs b WHERE b.owner_user_id <> ALL (fx_owners) AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id) AND (b.purge_requested_at IS NOT NULL OR greatest(b.created_at, coalesce(b.uploaded_at, b.created_at)) < now() - interval '24 hours')) + (SELECT count(*) FROM storage.objects o WHERE o.bucket_id = 'cloud-deal-files' AND o.created_at < now() - interval '24 hours' AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name)));   /*PRECOND:cloud_blob_erase_claim*/
+      IF n_other > 0 THEN
+        res := 'NOT_CALLED_OTHER_OWNERS_ROWS';
+      ELSE
+        -- placeholder unit: replaced by the unit's real body when its stage is built
+        res := 'PLACEHOLDER';
+      END IF;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
     END;
-    r := r || jsonb_build_object('unit:R6_erase_claim_live', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int));
+    r := r || jsonb_build_object('unit:R6_erase_claim_live', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int, 'other_owners_rows', n_other));
   END IF;
   -- R6b_erase_blobs_fence_message_files
   IF NOT cut AND clock_timestamp() - now() > interval '22 seconds' THEN   /*CUT:check*/
@@ -83,14 +91,20 @@ BEGIN
   ELSE
     t_u := clock_timestamp();
     res := NULL;
+    n_other := NULL;
     BEGIN   /*UNIT:R6b_erase_blobs_fence_message_files*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      n_other := ((SELECT count(*) FROM public.cloud_messages m WHERE m.removed_at < now() - interval '24 hours' AND m.owner_user_id <> ALL (fx_owners)) + (SELECT count(*) FROM public.cloud_message_links l WHERE l.removed_at < now() - interval '24 hours' AND l.owner_user_id <> ALL (fx_owners)) + (SELECT count(*) FROM public.cloud_message_files f WHERE f.removed_at < now() - interval '24 hours' AND f.owner_user_id <> ALL (fx_owners)) + (SELECT count(*) FROM public.cloud_blobs b WHERE b.owner_user_id <> ALL (fx_owners) AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id) AND (b.purge_requested_at IS NOT NULL OR greatest(b.created_at, coalesce(b.uploaded_at, b.created_at)) < now() - interval '24 hours')) + (SELECT count(*) FROM storage.objects o WHERE o.bucket_id = 'cloud-deal-files' AND o.created_at < now() - interval '24 hours' AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name)));   /*PRECOND:cloud_blob_erase_claim*/
+      IF n_other > 0 THEN
+        res := 'NOT_CALLED_OTHER_OWNERS_ROWS';
+      ELSE
+        -- placeholder unit: replaced by the unit's real body when its stage is built
+        res := 'PLACEHOLDER';
+      END IF;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
     END;
-    r := r || jsonb_build_object('unit:R6b_erase_blobs_fence_message_files', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int));
+    r := r || jsonb_build_object('unit:R6b_erase_blobs_fence_message_files', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int, 'other_owners_rows', n_other));
   END IF;
   -- R6c_erase_scrub_one_computer
   IF NOT cut AND clock_timestamp() - now() > interval '22 seconds' THEN   /*CUT:check*/

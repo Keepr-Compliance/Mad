@@ -221,6 +221,13 @@ const FOLDERS: Record<string, Record<string, string>> = {
     'harness-w-mutants-4.sql': 'rolled_back', 'harness-w-bound-probe.sql': 'rolled_back', 'harness-w-cap.sql': 'rolled_back',
     'apply-20261123180000.sql': 'commits', 'rollback-20261123180000.sql': 'commits', 'dryrun-foreign-rows.sql': 'fragment',
   },
+  'backlog-4271-m1': {
+    'harness-m1-fixtures.sql': 'rolled_back', 'harness-m1-structure.sql': 'rolled_back', 'harness-m1-controls-1.sql': 'rolled_back',
+    'harness-m1-controls-2.sql': 'rolled_back', 'harness-m1-controls-3.sql': 'rolled_back', 'harness-m1-controls-4.sql': 'rolled_back',
+    'harness-m1-controls-5.sql': 'rolled_back', 'harness-m1-controls-6.sql': 'rolled_back', 'harness-m1-mutants-1.sql': 'rolled_back',
+    'harness-m1-mutants-2.sql': 'rolled_back', 'harness-m1-mutants-3.sql': 'rolled_back', 'harness-m1-mutants-4.sql': 'rolled_back',
+    'harness-m1-mutants-5.sql': 'rolled_back', 'harness-m1-mutants-6.sql': 'rolled_back',
+  },
   'backlog-4263-sync2-erase': {
     'apply-20261123110000.sql': 'commits', 'apply-20261123120000.sql': 'commits', 'rollback-20261123110000.sql': 'commits',
     'rollback-20261123120000.sql': 'commits',

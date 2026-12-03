@@ -3,7 +3,7 @@
 -- BACKLOG-4272 M1 (20261203100000), stage races-1, call races-1-b: session B: the race outcome under lock_timeout.
 -- SCAFFOLD: each unit below is a placeholder until this stage is built; its report reads NOT OK until then.
 -- Hosted test database: class 3 (before-note and the coordinator's answer first).
--- Estimated dry-run time 6100 ms (budget 15000 ms; UNMEASURED).
+-- Estimated dry-run time 5300 ms (budget 15000 ms; UNMEASURED).
 -- Bounds (error-level only): statement_timeout 3s for the guard and 25s for the stage statement
 -- (a statement past it is cancelled with 57014: the call rolls back and that error is the answer); no unit starts after
 -- 22 s of the call; the rollback part and the final RAISE run after a cut. lock_timeout 3s.
@@ -32,6 +32,8 @@ DECLARE
   res text;
   cut boolean := false;
   t_u timestamptz;
+  n_other bigint;
+  fx_owners uuid[] := '{}';   -- set by the fixture section when it is built
 BEGIN
   r := r || jsonb_build_object('t_start', clock_timestamp(),
     'ledger_m1', (SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version = '20261203100000'));
@@ -45,33 +47,20 @@ BEGIN
   ELSE
     t_u := clock_timestamp();
     res := NULL;
+    n_other := NULL;
     BEGIN   /*UNIT:R8a_relink_upsert_vs_erase_claim*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      n_other := ((SELECT count(*) FROM public.cloud_messages m WHERE m.removed_at < now() - interval '24 hours' AND m.owner_user_id <> ALL (fx_owners)) + (SELECT count(*) FROM public.cloud_message_links l WHERE l.removed_at < now() - interval '24 hours' AND l.owner_user_id <> ALL (fx_owners)) + (SELECT count(*) FROM public.cloud_message_files f WHERE f.removed_at < now() - interval '24 hours' AND f.owner_user_id <> ALL (fx_owners)) + (SELECT count(*) FROM public.cloud_blobs b WHERE b.owner_user_id <> ALL (fx_owners) AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id) AND (b.purge_requested_at IS NOT NULL OR greatest(b.created_at, coalesce(b.uploaded_at, b.created_at)) < now() - interval '24 hours')) + (SELECT count(*) FROM storage.objects o WHERE o.bucket_id = 'cloud-deal-files' AND o.created_at < now() - interval '24 hours' AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name)));   /*PRECOND:cloud_blob_erase_claim*/
+      IF n_other > 0 THEN
+        res := 'NOT_CALLED_OTHER_OWNERS_ROWS';
+      ELSE
+        -- placeholder unit: replaced by the unit's real body when its stage is built
+        res := 'PLACEHOLDER';
+      END IF;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
     END;
-    r := r || jsonb_build_object('unit:R8a_relink_upsert_vs_erase_claim', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int));
-  END IF;
-  -- R8am_recheck_dropped
-  IF NOT cut AND clock_timestamp() - now() > interval '22 seconds' THEN   /*CUT:check*/
-    cut := true;
-    r := r || jsonb_build_object('cut', jsonb_build_object('before', 'R8am_recheck_dropped', 'elapsed_ms', round(extract(epoch FROM clock_timestamp() - now()) * 1000)::int));
-  END IF;
-  IF cut THEN
-    r := r || jsonb_build_object('unit:R8am_recheck_dropped', jsonb_build_object('not_run', true));
-  ELSE
-    t_u := clock_timestamp();
-    res := NULL;
-    BEGIN   /*UNIT:R8am_recheck_dropped*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
-      RAISE EXCEPTION 'undo-unit';
-    EXCEPTION WHEN OTHERS THEN
-      IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
-    END;
-    r := r || jsonb_build_object('unit:R8am_recheck_dropped', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int));
+    r := r || jsonb_build_object('unit:R8a_relink_upsert_vs_erase_claim', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int, 'other_owners_rows', n_other));
   END IF;
   -- the rollback part: runs after the units whether or not the call was cut   /*ROLLBACK:part*/
   r := r || jsonb_build_object('rollback_part', 'PLACEHOLDER');
