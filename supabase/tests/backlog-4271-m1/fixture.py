@@ -82,8 +82,10 @@ FIXTURE = f"""    PERFORM pg_temp.put('RUN', gen_random_uuid());
     fx_owners := ARRAY[pg_temp.f('A')];
     fx := fx || jsonb_build_object('A', pg_temp.f('A'), 'm1_D', pg_temp.f('m1_D'), 'm1_E', pg_temp.f('m1_E'));
 """
-FIXTURE_BODY = {'fixtures': FIXTURE}
-REQUIRES_LEDGER = {'fixtures': ['20261203100000']}   # starts from the committed M1 layout
+FIXTURE_BODY = {'fixtures': FIXTURE,
+                # structure reads the catalogue only: its fixture asserts the committed layout and writes no row
+                'structure': "    PERFORM pg_temp.fx_check('M1 committed', to_regclass('public.cloud_messages') IS NOT NULL);\n"}
+REQUIRES_LEDGER = {'fixtures': ['20261203100000'], 'structure': ['20261203100000']}   # start from the committed M1 layout
 EXCLUDES_LEDGER = {}
 
 UNIT_BODIES = {

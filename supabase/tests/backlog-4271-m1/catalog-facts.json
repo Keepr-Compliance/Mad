@@ -774,7 +774,7 @@
     "supabase/tests/backlog-4271-m1/harness-m1-mutants-4.sql": "ee1c4c2e68a4850ea8c59e1826bae65d",
     "supabase/tests/backlog-4271-m1/harness-m1-mutants-5.sql": "72421beb93ea68fb497c3967a2a1d6d1",
     "supabase/tests/backlog-4271-m1/harness-m1-mutants-6.sql": "b2ff338a789b78564238812cd47fa8c8",
-    "supabase/tests/backlog-4271-m1/harness-m1-structure.sql": "08dd2d2f2738f180d7401cc7987da5be",
+    "supabase/tests/backlog-4271-m1/harness-m1-structure.sql": "007a71b283e043b1302606185e88e156",
     "supabase/tests/backlog-4271-m1/races/races-1-a.sql": "067b47ffc3a402412d7fa9cbf307644d",
     "supabase/tests/backlog-4271-m1/races/races-1-b.sql": "ab9bf1f9b70260fa0eb975ece4f7190a",
     "supabase/tests/backlog-4271-m1/races/races-1-m-a.sql": "ac6babf900bf2f21249b130bb5856c69",

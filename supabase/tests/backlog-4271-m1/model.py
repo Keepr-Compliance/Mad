@@ -209,9 +209,11 @@ STAGE_LOCKS = {
 MEASURED_MS = {
     # dry-run database, M1 committed there (migration md5 215c37e4e8a0b3a787fd7d6f7294264a); stage time t_start..t_end of the result
     'fixtures': (147, '2026-12-03T20:19:26Z\t1.5s\tMad/scratchpad/4271/k1/nas/b4c-fixtures.sql\trepo 68d25d85c2edba0ab7d7650a0edcc32f\tsent 94d4a1090498b32e88c0897e7f669c2c\tkt-sql: HTTP 400\tb4c-fixtures', '94d4a1090498b32e88c0897e7f669c2c'),
+    'structure': (48, '2026-12-03T20:30:57Z\t1.5s\tMad/scratchpad/4271/k1/nas/b4c-structure2.sql\trepo 007a71b283e043b1302606185e88e156\tsent ad6f9d21a088e6aea2d20a3071d58850\tkt-sql: HTTP 400\tb4c-structure2', 'ad6f9d21a088e6aea2d20a3071d58850'),
 }
 MEASURED_FIXTURE_MS = {
     'fixtures': (130, '2026-12-03T20:19:26Z\t1.5s\tMad/scratchpad/4271/k1/nas/b4c-fixtures.sql\trepo 68d25d85c2edba0ab7d7650a0edcc32f\tsent 94d4a1090498b32e88c0897e7f669c2c\tkt-sql: HTTP 400\tb4c-fixtures', '94d4a1090498b32e88c0897e7f669c2c'),
+    'structure': (22, '2026-12-03T20:30:57Z\t1.5s\tMad/scratchpad/4271/k1/nas/b4c-structure2.sql\trepo 007a71b283e043b1302606185e88e156\tsent ad6f9d21a088e6aea2d20a3071d58850\tkt-sql: HTTP 400\tb4c-structure2', 'ad6f9d21a088e6aea2d20a3071d58850'),
 }
 
 # Why each DRY-RUN ONLY stage is (the README's stage sentences are generated from these and the stage table)

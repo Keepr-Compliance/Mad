@@ -82,7 +82,33 @@ DBWIDE_BODIES = {'cloud_blob_erase_claim': MG.CLAIM_BODY}
 FX = _load('fixture4271m1', os.path.join(HERE, 'fixture.py'))
 for _k in ('FIXTURE_PRODUCERS', 'DIRECT_TABLES', 'FIXTURE_COPIES', 'FIXTURE_TABLES', 'FIXTURE_BODY', 'REQUIRES_LEDGER', 'EXCLUDES_LEDGER'):
     setattr(M, _k, getattr(FX, _k))
-UNIT_BODY = {**FX.UNIT_BODIES, None: UNIT_BODY}
+import re as _re
+# (table, constraint, referenced table, delete action letter) of each cross-table key, read from the migration's FKS
+_DEL = {'CASCADE': 'c', 'SET NULL': 'n', 'RESTRICT': 'r', 'NO ACTION': 'a'}
+_fk_rows = ', '.join("('{}', '{}', '{}', '{}')".format(
+    t, c, (_re.search(r'REFERENCES ([\w.]+)\(', d).group(1) if '.' in _re.search(r'REFERENCES ([\w.]+)\(', d).group(1) else 'public.' + _re.search(r'REFERENCES ([\w.]+)\(', d).group(1)),
+    _DEL[_re.search(r'ON DELETE (CASCADE|SET NULL|RESTRICT|NO ACTION)', d).group(1)]) for t, c, d in MG.FKS)
+_readers = ', '.join("'" + x + "'" for x in MG.READERS_SPELLED)
+STRUCTURE_UNITS = {
+    # mutant for this control: any post-check fact broken (e.g. SELECT revoked from mcp_reader) -> ERROR POST-CHECK FAILED
+    'ST1_postcheck_passes': "      EXECUTE $stpc$" + MG.POSTCHECK.rstrip() + "$stpc$;\n      res := pg_temp.pass(true, 'the migration post-check passed');\n",
+    # mutant: another function naming a retired table -> FAIL with the list
+    'ST2_retired_tables_named_by_the_three_readers_only': (
+        "      res := pg_temp.pass((SELECT coalesce(array_agg(x.sig || ' ' || x.m ORDER BY x.sig COLLATE \"C\"), '{}')\n"
+        "                             FROM (SELECT p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')' AS sig, md5(p.prosrc) AS m\n"
+        "                                     FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace\n"
+        "                                      AND (strpos(p.prosrc, 'cloud_deal_messages') > 0 OR strpos(p.prosrc, 'cloud_deal_files') > 0)) x)\n"
+        f"                          = ARRAY[{_readers}], 'functions naming the retired tables are the three readers');\n"),
+    # mutant: one cross-table key dropped or not validated -> FAIL naming it
+    'ST3_cross_table_keys_present_and_validated': (
+        "      res := pg_temp.pass(NOT EXISTS (SELECT 1 FROM (VALUES " + _fk_rows + ") w(t, c, r, a)\n"
+        "                                      WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.' || w.t)\n"
+        "                                                          AND k.conname = w.c AND k.contype = 'f' AND k.convalidated AND k.confrelid = pg_catalog.to_regclass(w.r) AND k.confdeltype = w.a::\"char\")),\n"
+        "                          'missing or not validated: ' || coalesce((SELECT string_agg(w.c, ', ') FROM (VALUES " + _fk_rows + ") w(t, c, r, a)\n"
+        "                                      WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.' || w.t)\n"
+        "                                                          AND k.conname = w.c AND k.contype = 'f' AND k.convalidated AND k.confrelid = pg_catalog.to_regclass(w.r) AND k.confdeltype = w.a::\"char\")), 'none'));\n"),
+}
+UNIT_BODY = {**FX.UNIT_BODIES, **STRUCTURE_UNITS, None: UNIT_BODY}
 # the rollback part's catalogue fingerprint (FP0): every function M1 writes and its four tables (unless the model names them)
 if not getattr(M, 'FINGERPRINT_OBJECTS', None):
     M.FINGERPRINT_OBJECTS = ([f"function:{MG.SIGS[fn] if MG.SIGS[fn].startswith('public.') else 'public.' + MG.SIGS[fn]}" for fn in sorted(MG.SIGS)]
@@ -189,7 +215,11 @@ if __name__ == '__main__':
             print('NOT OK: ' + '; '.join(bad))
         sys.exit(1 if stale or bad else 0)
     if a[:1] == ['selftest']:
-        rc = KIT.selftest(green_ok=a[1:2] == ['--control-green-ok'])
+        # the kit's text mutations anchor on placeholder units: run them on this folder's kit with every unit and the
+        # fixture as placeholders (the real unit texts are judged by the stage rules in `check`)
+        _ph_model = K._with(M, FIXTURE_BODY=None, MEASURED_MS={}, MEASURED_FIXTURE_MS={})
+        SELFTEST_KIT = K.Kit(**{**KIT._args, 'unit_body': {None: UNIT_BODY[None]}, 'model': _ph_model})
+        rc = SELFTEST_KIT.selftest(green_ok=a[1:2] == ['--control-green-ok'])
         sf = static_selftest()
         print('static selftest: OK' if not sf else f'static selftest: {sf} FAILED')
         sys.exit(1 if rc or sf else 0)
