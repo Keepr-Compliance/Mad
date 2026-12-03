@@ -212,6 +212,14 @@
         "in_call_apply"
       ]
     },
+    "CC6_removed_copy_divergence_refuses": {
+      "kind": "control",
+      "plan": "h.4 C-C6 (R1 ruling c): expected conversion check failed",
+      "cost": "L",
+      "flags": [
+        "in_call_apply"
+      ]
+    },
     "CD2_list_install_rows_after_conversion": {
       "kind": "control",
       "plan": "c.5 C-D2 (Rev 7)",
@@ -532,13 +540,14 @@
     },
     "controls-5": {
       "class": "DRY-RUN ONLY",
-      "estimate_ms": 12200,
+      "estimate_ms": 14200,
       "units": [
         "CC1_counts_per_owner",
         "CC2_content_hashes_per_owner",
         "CC3_ids_and_read_log",
         "CC4_apply_rollback_compare",
         "CC5_content_mismatch_refused",
+        "CC6_removed_copy_divergence_refuses",
         "CD2_list_install_rows_after_conversion"
       ],
       "files": [
@@ -756,7 +765,7 @@
     "supabase/tests/backlog-4271-m1/harness-m1-controls-2.sql": "7962044c0ef2aebe2c9a154b5cadbbec",
     "supabase/tests/backlog-4271-m1/harness-m1-controls-3.sql": "7d21d68c6aa9f972c99217f5e1da007e",
     "supabase/tests/backlog-4271-m1/harness-m1-controls-4.sql": "80cd4c17568a9daa1e502e0190c7f5e1",
-    "supabase/tests/backlog-4271-m1/harness-m1-controls-5.sql": "1929a23eec8bd51d26d72358e777cfa4",
+    "supabase/tests/backlog-4271-m1/harness-m1-controls-5.sql": "bb4096195a530fa3d18d0bbea29afd7e",
     "supabase/tests/backlog-4271-m1/harness-m1-controls-6.sql": "1d6c35256b63c2b1f3c3337c7e7dd1aa",
     "supabase/tests/backlog-4271-m1/harness-m1-fixtures.sql": "e43f8a500bc50bd593ccc48eac65eff2",
     "supabase/tests/backlog-4271-m1/harness-m1-mutants-1.sql": "eba0e173f027f6a8a9e979c4faf001ab",

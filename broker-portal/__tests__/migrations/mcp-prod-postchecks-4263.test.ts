@@ -8,7 +8,9 @@
  * - each post-check is one read-only SELECT: no data-changing or schema-changing keyword outside string
  *   literals, no count(*), no literal UUID;
  * - labels: only four kinds may be REPORT ONLY, and no assertion about PUBLIC, anon, authenticated, service_role or
- *   mcp_reader is REPORT ONLY (one named service_role exception for tables created before the lane).
+ *   mcp_reader is REPORT ONLY (one named service_role exception for tables created before the lane);
+ * - named finals: the list comes from the generator (expected.json named_finals); every final below the highest
+ *   version is frozen at its recorded md5, and postcheck-final-249.sql at 009878b2f45895b40c95b8f7524e047f.
  * The post-checks themselves were run on the test project (supabase/tests/backlog-4263-prod-verify/verify-run.sql and
  * verify-controls.sql).
  */
@@ -39,12 +41,21 @@ const LANE = readdirSync(MIGRATIONS)
 const VERSIONS = LANE.map((f) => f.slice(0, 14));
 /**
  * postcheck-final.sql is the state after the ten files FIRST .. LAST (production runs it before any later lane
- * migration); postcheck-final-249.sql, present once a later lane migration exists, is the state after the last one.
+ * migration). The named finals come from the generator (expected.json named_finals): postcheck-<name>.sql is the state
+ * after every lane version up to and including its last; the versions are re-derived here from the migration files.
  */
+type NamedFinal = { name: string; last: string; versions: string[]; frozen_md5: string | null };
+const EXPECTED = JSON.parse(readFileSync(join(REPO, 'supabase/tests/backlog-4263-prod/expected.json'), 'utf8')) as {
+  named_finals: NamedFinal[];
+  frozen_finals: Record<string, string>;
+};
+const NAMED: NamedFinal[] = EXPECTED.named_finals;
 const FINALS: Array<[string, string[]]> = [
   ['final', VERSIONS.filter((v) => v <= LAST)],
-  ...(VERSIONS.some((v) => v > LAST) ? [['final-249', VERSIONS] as [string, string[]]] : []),
+  ...NAMED.map((f) => [f.name, VERSIONS.filter((v) => v <= f.last)] as [string, string[]]),
 ];
+/** frozen independently of the generator: the 2.49 final's bytes as they were applied */
+const FINAL_249_MD5 = '009878b2f45895b40c95b8f7524e047f';
 
 /** name -> body (dollar-quoted text exactly as written) of each top-level CREATE FUNCTION, last definition wins. */
 function bodies(sql: string): Map<string, string> {
@@ -212,6 +223,32 @@ describe('BACKLOG-4263 production post-checks', () => {
       .sort();
     expect(files).toEqual(VERSIONS);
     for (const [k] of FINALS) expect(existsSync(FILE(k))).toBe(true);
+  });
+
+  it('the named finals: the last covers the highest version, every final below it is frozen at its md5', () => {
+    expect(NAMED.length).toBeGreaterThanOrEqual(1);
+    expect(NAMED[0].name).toBe('final-249');
+    expect(NAMED[NAMED.length - 1].last).toBe(VERSIONS[VERSIONS.length - 1]);
+    for (const f of NAMED) expect(`${f.name} ${f.versions.join(',')}`).toBe(`${f.name} ${VERSIONS.filter((v) => v <= f.last).join(',')}`);
+    const below = NAMED.filter((f) => f.last < VERSIONS[VERSIONS.length - 1]).map((f) => f.name);
+    expect(Object.keys(EXPECTED.frozen_finals).sort()).toEqual(['final', ...below].sort());
+    for (const [name, m] of Object.entries(EXPECTED.frozen_finals)) expect(`${name} ${md5(read(FILE(name)))}`).toBe(`${name} ${m}`);
+    expect(EXPECTED.frozen_finals['final-249']).toBe(FINAL_249_MD5);
+    expect(md5(read(FILE('final-249')))).toBe(FINAL_249_MD5);
+  });
+
+  it('apply-order.txt lists every migration file from 20261112170000 in version order, transport lock_timeout exactly where the text has none', () => {
+    const lines = read(join(DIR, 'apply-order.txt')).split('\n').filter((l) => /^\d{14} \| /.test(l));
+    const files = readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql') && f.slice(0, 14) >= '20261112170000').sort();
+    expect(lines.map((l) => l.split(' | ')[1])).toEqual(files);
+    for (const l of lines) {
+      const [v, f, m, flag, pc] = l.split(' | ');
+      const text = read(join(MIGRATIONS, f));
+      const none = !text.replace(/--[^\n]*/g, '').toLowerCase().includes('lock_timeout');
+      expect(`${f} ${v === f.slice(0, 14)} ${m} ${flag}`).toBe(`${f} true ${md5(text)} transport_lock_timeout: ${none}`);
+      expect(`${f} ${pc}`).toBe(`${f} postcheck: ${VERSIONS.includes(v) ? `postcheck-${v}.sql` : '-'}`);
+    }
+    expect(lines.find((l) => l.startsWith('20261119100000 '))).toContain('transport_lock_timeout: true');
   });
 
   it.each(VERSIONS)('postcheck-%s pins exactly the functions its migration defines, at the body md5 of the migration text', (v) => {

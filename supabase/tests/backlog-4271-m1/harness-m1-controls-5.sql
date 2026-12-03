@@ -3,7 +3,7 @@
 -- BACKLOG-4272 M1 (20261203100000), stage controls-5, call controls-5: conversion C-C1..C-C5 and C-D2 (M1 rolled back and re-applied inside the call).
 -- SCAFFOLD: each unit below is a placeholder until this stage is built; its report reads NOT OK until then.
 -- Hosted test database: DRY-RUN DATABASE ONLY (its guard refuses the hosted test database).
--- Estimated dry-run time 12200 ms (budget 15000 ms; UNMEASURED).
+-- Estimated dry-run time 14200 ms (budget 15000 ms; UNMEASURED).
 -- Bounds (error-level only): statement_timeout 3s for the guard and 25s for the stage statement
 -- (a statement past it is cancelled with 57014: the call rolls back and that error is the answer); no unit starts after
 -- 22 s of the call; the rollback part and the final RAISE run after a cut. lock_timeout 3s.
@@ -132,6 +132,25 @@ BEGIN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
     END;
     r := r || jsonb_build_object('unit:CC5_content_mismatch_refused', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int));
+  END IF;
+  -- CC6_removed_copy_divergence_refuses
+  IF NOT cut AND clock_timestamp() - now() > interval '22 seconds' THEN   /*CUT:check*/
+    cut := true;
+    r := r || jsonb_build_object('cut', jsonb_build_object('before', 'CC6_removed_copy_divergence_refuses', 'elapsed_ms', round(extract(epoch FROM clock_timestamp() - now()) * 1000)::int));
+  END IF;
+  IF cut THEN
+    r := r || jsonb_build_object('unit:CC6_removed_copy_divergence_refuses', jsonb_build_object('not_run', true));
+  ELSE
+    t_u := clock_timestamp();
+    res := NULL;
+    BEGIN   /*UNIT:CC6_removed_copy_divergence_refuses*/
+      -- placeholder unit: replaced by the unit's real body when its stage is built
+      res := 'PLACEHOLDER';
+      RAISE EXCEPTION 'undo-unit';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
+    END;
+    r := r || jsonb_build_object('unit:CC6_removed_copy_divergence_refuses', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int));
   END IF;
   -- CD2_list_install_rows_after_conversion
   IF NOT cut AND clock_timestamp() - now() > interval '22 seconds' THEN   /*CUT:check*/
