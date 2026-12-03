@@ -880,8 +880,8 @@ def folder_selftest(green_ok=False):
     f = f'{FILE_PREFIX}{next(s for s in M.STAGES if pick in M.STAGE_UNITS[s])}.sql'
     blk = KIT.unit(pick)
     call = tool_call(fn, "NULL::text, NULL::bytea, NULL::text, NULL::text, NULL::text, NULL::text, 1, NULL::text")
-    ph = "      res := 'PLACEHOLDER';\n"
-    if HARNESSES[f].count(blk) != 1 or blk.count(ph) != 1 or f'public.{fn}(' not in blk:
+    ph = "      RAISE EXCEPTION 'undo-unit';\n"   # every unit holds it once, right before its handler
+    if HARNESSES[f].count(blk) != 1 or blk.count(ph) != 1 or 'pg_temp.lst(' not in blk:
         print(f'FAIL MUTATION NOT APPLIED the {fn} call in {pick}')
         return 1
     h = dict(HARNESSES)
