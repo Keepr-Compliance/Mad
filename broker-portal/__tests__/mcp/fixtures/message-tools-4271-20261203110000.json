@@ -1,0 +1,10 @@
+{
+  "_source": {
+    "pending": true,
+    "how": "NOT CAPTURED YET. Filled from the answer of one rolled-back call of the stage file below on the dry-run database (fixture data only; ids replaced by <id:n>, numbered in id order), once that stage has its real units.",
+    "capture_sql": "supabase/tests/backlog-4271-m2/harness-m2-capture.sql",
+    "capture_sql_md5_at_scaffold": "a866ab271c1b5b46f2a4e103f4b8866b",
+    "migration": "20261203110000"
+  },
+  "answers": {}
+}
