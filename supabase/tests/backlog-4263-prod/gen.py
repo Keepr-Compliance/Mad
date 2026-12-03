@@ -869,7 +869,8 @@ PREDICTED_CHECKDEF = {
     'submission_checklist_items.submission_checklist_items_note_by_note_ck': "CHECK (((note_by_kind IS NULL) OR (NULLIF(btrim(note), ''::text) IS NOT NULL)))",
     'submission_checklist_items.submission_checklist_items_note_by_v_ck': 'CHECK (((note_by_kind IS NULL) OR ((attribution_v IS NOT NULL) AND (attribution_v = 1))))',
 }
-# >>> MEASURED_DRYRUN (written by the transcription script; do not hand-edit)
+# >>> MEASURED_DRYRUN
+# (written by the transcription script; do not hand-edit)
 # Measured on the dry-run database (PostgreSQL 170006) in one rolled-back call that applied
 # 20261203100000 and read the catalogue: call 2026-12-03T11:46:09Z, sent md5 c5bdaddb0e90466343fa84340d936df3 (calls.log, label b2-measure2).
 # Policy source / source_deparsed: the USING text as written in the migration and the catalogue deparse of it
