@@ -215,6 +215,11 @@ const FOLDERS: Record<string, Record<string, string>> = {
     'harness-4265.sql': 'rolled_back', 'harness-4265-fixtures.sql': 'rolled_back', 'harness-4265-structure.sql': 'rolled_back',
     'apply-20261123160000.sql': 'commits', 'rollback-20261123160000.sql': 'commits', 'dryrun-foreign-rows.sql': 'fragment',
   },
+  'backlog-4263-sync2-w': {
+    'harness-w-fixtures.sql': 'rolled_back', 'harness-w-structure.sql': 'rolled_back', 'harness-w-controls.sql': 'rolled_back',
+    'harness-w-mutants.sql': 'rolled_back', 'harness-w-cap.sql': 'rolled_back',
+    'apply-20261123180000.sql': 'commits', 'rollback-20261123180000.sql': 'commits', 'dryrun-foreign-rows.sql': 'fragment',
+  },
   'backlog-4263-sync2-erase': {
     'apply-20261123110000.sql': 'commits', 'apply-20261123120000.sql': 'commits', 'rollback-20261123110000.sql': 'commits',
     'rollback-20261123120000.sql': 'commits',
@@ -352,13 +357,13 @@ describe('BACKLOG-4263 call shape', () => {
     expect(composed.length).toBe(11);
   });
 
-  it('the result-detail rule: R3/R4 are on for all seven harness folders, R1/R2 for backlog-4265', () => {
+  it('the result-detail rule: R3/R4 are on for all eight harness folders, R1/R2 for backlog-4265', () => {
     const rd = read('backlog-4263-sync2-t/result_detail.py');
     const shared = /^SHARED = \(([^)]*)\)/m.exec(rd);
     expect(shared).not.toBeNull();
     const names = [...(shared as RegExpExecArray)[1].matchAll(/'([\w-]+)'/g)].map((m) => m[1]).sort();
     expect(names).toEqual(['backlog-4263-sync2-erase', 'backlog-4263-sync2-n', 'backlog-4263-sync2-s1', 'backlog-4263-sync2-s2',
-      'backlog-4263-sync2-t', 'backlog-4265', 'backlog-4266']);
+      'backlog-4263-sync2-t', 'backlog-4263-sync2-w', 'backlog-4265', 'backlog-4266']);
     expect(rd).toContain("    'backlog-4265': True,");
     expect(rd).toContain('    if name in SHARED:\n        out += folder_shared(here)');
   });
@@ -373,8 +378,19 @@ describe('BACKLOG-4263 call shape', () => {
       'backlog-4263-sync2-s1': ['cloud_computer_move_notice_claim'],
       'backlog-4266': ['ai_app_notice_claim'],
       'backlog-4265': ['cloud_blob_erase_claim', 'cloud_blob_erase_scrub'],
-      'backlog-4263-sync2-t': [], 'backlog-4263-sync2-s2': [], 'backlog-4263-sync2-n': [],
+      'backlog-4263-sync2-t': [], 'backlog-4263-sync2-s2': [], 'backlog-4263-sync2-n': [], 'backlog-4263-sync2-w': [],
     });
+  });
+
+  it('T-S: after 20261123180000 the applied check raises one declared refusal, read from the ledger and the body md5s', () => {
+    for (const f of ['harness-t.sql', 'harness-t-fixtures.sql', 'harness-t-structure.sql', 'harness-t-controls.sql', 'harness-t-mutants.sql']) {
+      const h = read(`backlog-4263-sync2-t/${f}`);
+      expect(h).toContain("    IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261123180000') AND ");
+      expect(h).toContain("      RAISE EXCEPTION 'H4263T_LATER %', jsonb_build_object('later_version', '20261123180000');");
+    }
+    const g = read('backlog-4263-sync2-t/gen.py');
+    expect(g).toContain("    return [f'not applicable after {W_VERSION} (declared)'], True");
+    expect(g).toContain("    if got != {'later_version': W_VERSION} or not msg[m.end() + end:].startswith('\\nCONTEXT:'):");
   });
 
   it('S1: the rollback step declares one outcome after 20261123130000, read from the ledger and the body md5', () => {

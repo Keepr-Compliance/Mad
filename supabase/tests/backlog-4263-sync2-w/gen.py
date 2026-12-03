@@ -371,12 +371,659 @@ FACTS = {'migration': MIG_PATH, 'migration_md5': md5(MIG), 'old_migration': OLD_
          'edits': [e[0] for e in LIST_EDITS] + [e[0] for e in GET_EDITS],
          'apply_md5': md5(APPLY), 'rollback_md5': md5(ROLLBACK)}
 OUTS = {MIG_PATH: MIG, f'{REL}/apply-{VERSION}.sql': APPLY, f'{REL}/rollback-{VERSION}.sql': ROLLBACK}
+
+# ================================================================================================ the harness
+# Staged rolled-back calls (each ends in its result RAISE, so nothing persists). Expected values come from model.py
+# (character loops written from the plan, not from the patterns above). Fixture rows are invented; results carry
+# keys, booleans, counts, SQLSTATEs, md5s and milliseconds of the fixture's own rows only.
+import importlib.util as _ilu  # noqa: E402
+
+_ms = _ilu.spec_from_file_location('model4263w', os.path.join(HERE, 'model.py'))
+M = _ilu.module_from_spec(_ms)
+_ms.loader.exec_module(M)
+LIB = {n: rd(f'{REL}/lib/{n}.sql') for n in ('fixtures', 'controls', 'cap')}
+HELPERS_T_PATH = 'supabase/tests/backlog-4263-sync2-t/lib/helpers.sql'
+HELPERS_T = rd(HELPERS_T_PATH)
+POSTCHECK_PATH = f'supabase/tests/backlog-4263-prod/postcheck-{VERSION}.sql'
+POSTCHECK = rd(POSTCHECK_PATH)
+GUARD_B = "md5(u.id::text) = '53a385187695375e2e8695625a20a77a'"  # the reserved test account (same marker as backlog-4263-sync2-t)
+SIGS = {'list': LIST_SIG, 'get': GET_SIG, 'squeeze': SQUEEZE_SIG, 'unjoin': UNJOIN_SIG,
+        'wlist': 'public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)',
+        'wget': 'public.mcp_get_message(text,bytea,text,text,integer)'}
+
+
+def dq(s, tag):
+    assert tag not in s, tag
+    return tag + s + tag
+
+
+def lit(s):
+    """an SQL expression for s: printable ASCII runs quoted, every other character chr(n), runs of one character
+    longer than 8 as repeat(); so the harness text holds no raw invisible character"""
+    if s is None:
+        return 'NULL'
+    out, i = [], 0
+    while i < len(s):
+        k = i
+        while k < len(s) and s[k] == s[i]:
+            k += 1
+        ch, n = s[i], k - i
+        e = ("'" + ch.replace("'", "''") + "'") if 0x20 <= ord(ch) <= 0x7E else 'chr(%d)' % ord(ch)
+        out.append(f'repeat({e}, {n})' if n > 8 else ' || '.join([e] * n))
+        i = k
+    return '(' + ' || '.join(out) + ')' if out else "''"
+
+
+# ------------------------------------------------------------------------------------------------ fixture messages
+U = chr
+NB, TAB = U(0xA0), '\t'
+SWEEP_RUNS = [' ' * 15, ' ' * 16, NB * 15, NB * 16, TAB * 15, TAB * 16, U(0x3000) * 15, U(0x3000) * 16, U(0x2007) * 15, U(0x2007) * 16,
+              (' ' + NB + TAB + U(0x2007)) * 4, '  ']
+FX = [  # key, channel, subject, body (all invented)
+    ('w_p1', 'email', 'Plain subject', 'First sentence.' + (' ' + U(0xAD) + ' ' + U(0x34F)) * 138 + 'More text.'),
+    ('w_r2', 'email', 'Joiner padding', 'First sentence.' + (' ' + U(0x200C)) * 100 + ' More text.'),
+    ('w_two', 'email', 'Two joiners', 'First sentence.' + (' ' + U(0x200C) + U(0x200D)) * 50 + ' More text.'),
+    ('w_p4', 'email', 'Wide spaces', 'First sentence.' + U(0x2007) * 40 + 'More text.'),
+    ('w_clean', 'email', 'Clean', 'Hello there.\nSecond line.  Two spaces.\n    Indented four.'),
+    ('w_emoji', 'email', 'Joiners', 'a' + U(0x200C) + 'b ' + U(0x1F469) + U(0x200D) + U(0x1F4BB) + ' c' + U(0xFE0F) + ' 1' + U(0xFE0F) + U(0x20E3)),
+    ('w_nobody', 'email', 'No body', None),
+    ('w_txt', 'text', None, 'Hi' + (' ' + U(0xAD)) * 50 + ' there,' + ' ' * 30 + 'more\r\n' + ' ' * 20 + '\r\nend'),
+    ('w_txt_nobody', 'text', None, None),
+    ('w_crlf', 'email', 'Line breaks', 'Line1\r\n' + ' ' * 20 + '\r\nLine2\n' + ' ' * 20 + 'indented\na' + ' ' * 20 + '\r\nb\n\n' + U(0x200C) + '\nc'),
+    ('w_lfblank', 'email', 'Blank lines', 'Line1\n' + ' ' * 20 + '\n\n\nLine2'),
+    ('w_indent', 'email', 'Indent', U(0x200C) + ' ' * 20 + 'x\n' + ' ' * 20 + 'y\n' + TAB * 20 + 'z'),
+    ('w_orphan', 'email', 'Orphan', 'a ' + U(0x200C) + ' b'),
+    ('w_late', 'email', 'Late padding', 'x' * 2100 + ' ' * 40 + 'end'),
+    ('w_sweep', 'email', 'Sweep', '\n'.join('a' + r + 'b' for r in SWEEP_RUNS)),
+    ('w_big', 'email', 'Big', 'a' * 59990 + ' ' * 100 + 'b' * 30000 + ' ' * 70000 + 'c' * 10),
+    ('w_cut', 'email', 'Cut', 'Cut body.' + ' ' * 30 + 'tail'),
+    ('w_subj', 'email', 'Sub' + ' ' * 40 + 'ject', 'Body.'),
+]
+BD = {f[0]: f[3] for f in FX}
+EXP = {}
+for _k, _ch, _subj, _b in FX:
+    _sh = M.shown(_b, _ch)
+    EXP[_k] = {'channel': _ch, 'body_md5': None if _b is None else md5(_b), 'shown_md5': None if _sh is None else md5(_sh),
+               'shown_len': None if _sh is None else len(_sh), 'flag': json.dumps(M.flag(_b, _ch)), 'snip_pre': M.snippet_pre(_b),
+               'parts': M.parts(_sh) if _sh else 1}
+# hand-read expectations (the plan's stated outcomes), checked against the model
+assert M.shown(BD['w_p1'], 'email') == 'First sentence. More text.' and M.longest_h(M.strip(BD['w_p1'])) == 276
+for _k in ('w_r2', 'w_two', 'w_p4'):
+    assert M.shown(BD[_k], 'email') == 'First sentence. More text.', _k
+assert EXP['w_big']['parts'] == 2 and M.parts(M.strip(BD['w_big'])) == 3
+assert M.shown(BD['w_orphan'], 'email') == 'a  b' and EXP['w_orphan']['flag'] == 'false'
+assert EXP['w_late']['flag'] == 'true' and M.flag(BD['w_late'][:2000], 'email') is False
+assert M.shown(BD['w_indent'], 'email') == ' ' * 20 + 'x\n' + ' ' * 20 + 'y\n' + TAB * 20 + 'z'
+assert M.shown(BD['w_crlf'], 'email') == 'Line1\r\n \r\nLine2\n' + ' ' * 20 + 'indented\na \r\nb\n\n\nc'
+assert M.shown(BD['w_lfblank'], 'email') == 'Line1\n \n\n\nLine2'
+assert M.longest_h(M.shown(BD['w_txt'], 'text')) == 51 and EXP['w_txt']['flag'] == 'false' and EXP['w_txt_nobody']['flag'] == 'null'
+assert M.shown(BD['w_sweep'], 'email').split('\n') == ['a' + r + 'b' if len(r) < 16 else 'a b' for r in SWEEP_RUNS]
+assert M.shown(BD['w_emoji'], 'email') == BD['w_emoji']
+MESSAGE_ROWS = ',\n    '.join(
+    f"pg_temp.mrow({lit(k)}, {lit(ch)}, {lit(s)}, {lit(b)}, "
+    f"'{{\"from\":\"Sender <sender@example.test>\",\"to\":[\"me@example.test\"]}}', '2026-04-{i + 1:02d}T10:00:00.000Z', NULL, NULL, false, 't-{k}')"
+    for i, (k, ch, s, b) in enumerate(FX))
+EXPECTED_ROWS = ',\n  '.join(
+    f"({lit(k)}, {lit(e['channel'])}, {lit(e['body_md5'])}, {lit(e['shown_md5'])}, {e['shown_len'] if e['shown_len'] is not None else 'NULL'}, "
+    f"{lit(e['flag'])}, {lit(e['snip_pre'])}, {e['parts']})" for k, e in EXP.items())
+FIXTURES_SQL = LIB['fixtures'].replace('@@EXPECTED_ROWS@@', EXPECTED_ROWS).replace('@@MESSAGE_ROWS@@', MESSAGE_ROWS)
+assert '@@' not in FIXTURES_SQL and FIXTURES_SQL.count('pg_temp.mrow(') == len(FX)
+
+# ------------------------------------------------------------------------------------------------ controls and mutants
+CONTROLS = ['c01_padded_emails', 'c02_clean_and_joiners', 'c03_no_body_flag_null', 'c04_texts_unchanged', 'c05_snippets', 'c06_line_breaks',
+            'c07_indentation', 'c08_parts', 'c09_threshold_sweep', 'c10_frames', 'c11_read_log', 'c12_orphan_joiner_only',
+            'c13_padding_after_2000', 'c14_cut_at_source', 'c15_subject_unchanged', 'c16_catalogue', 'c17_too_large']
+for _c in CONTROLS + ['c18_list_time_at_cap', 'c_old_frames']:
+    assert (LIB['controls'] + LIB['cap']).count(f'CREATE FUNCTION pg_temp.{_c}()') == 1, _c
+
+
+def create_only(s):
+    return re.search(r'(CREATE OR REPLACE FUNCTION .*?\$fn\$;)', s, re.S).group(1)
+
+
+STMT = {'list': create_only(NEW_LIST), 'get': create_only(NEW_GET),
+        'squeeze': re.search(r'(CREATE OR REPLACE FUNCTION public\._mcp_squeeze.*?\$fn\$;)', HELPERS, re.S).group(1),
+        'unjoin': re.search(r'(CREATE OR REPLACE FUNCTION public\._mcp_unjoin.*?\$fn\$;)', HELPERS, re.S).group(1),
+        'wlist': re.search(r'(CREATE OR REPLACE FUNCTION public\.mcp_list_deal_messages\(.*?\$fn\$;)', OLD_MIG, re.S).group(1),
+        'wget': re.search(r'(CREATE OR REPLACE FUNCTION public\.mcp_get_message\(.*?\$fn\$;)', OLD_MIG, re.S).group(1)}
+_CR, _LF = BS + 'r', BS + 'n'
+LOG_LIST = STMT['wlist'][STMT['wlist'].index('    INSERT INTO public.mcp_message_reads'):STMT['wlist'].index('/*LOG:list*/') + len('/*LOG:list*/')]
+LOG_GET = STMT['wget'][STMT['wget'].index('    INSERT INTO public.mcp_message_reads'):STMT['wget'].index('/*LOG:get*/') + len('/*LOG:get*/')]
+# part 1's whole-body list flag, verbatim (the cost c18 guards against)
+PART1_LIST_FLAG = ("          'body_spaces_shortened', CASE WHEN m.body_text IS NULL THEN NULL   /*FLAG:null_body:list*/\n"
+                   "                                        WHEN m.channel_kind = 'email' THEN (SELECT public._mcp_unjoin(x.s) IS DISTINCT FROM public._mcp_squeeze(x.s)\n"
+                   "                                                                              FROM (SELECT public._mcp_strip(m.body_text) AS s OFFSET 0) x)   /*FLAG:whole_body*/\n"
+                   "                                        ELSE false END,   /*FLAG:list*/\n")
+FN_MUTANTS = [  # id, [(statement, old, new, count)], primary controls
+    ('W1_list_read_log_insert_dropped', [('wlist', LOG_LIST, '    NULL;', 1)], ['c11_read_log']),
+    ('W2_get_read_log_insert_dropped', [('wget', LOG_GET, '    NULL;', 1)], ['c11_read_log']),
+    ('W3_list_too_large_limit_900000', [('wlist', 'octet_length(v_res::text) > 90000', 'octet_length(v_res::text) > 900000', 1)], ['c17_too_large']),
+    ('W4_get_too_large_limit_900000', [('wget', 'octet_length(v_res::text) > 90000', 'octet_length(v_res::text) > 900000', 1)], ['c17_too_large']),
+    ('X01_collapse_includes_line_breaks', [('squeeze', '[' + H + ']{16,}', '[' + H + _CR + _LF + ']{16,}', 2)], ['c06_line_breaks']),
+    ('X02_texts_squeezed_too', [('get', "  IF v_text IS NOT NULL AND m.channel_kind = 'email' THEN", '  IF v_text IS NOT NULL THEN', 1)], ['c04_texts_unchanged']),
+    ('X03_snippet_collapse_before_strip', [('list', SNIP_NEW, SNIP_OLD, 1)], ['c05_snippets']),
+    ('X04_flag_always_false', [('get', '    v_short := public._mcp_unjoin(v_text) IS DISTINCT FROM v_sq;', '    v_short := false;', 1)], ['c01_padded_emails']),
+    ('X05_no_body_false', [('get', 'v_short := CASE WHEN v_text IS NULL THEN NULL ELSE false END;', 'v_short := false;', 1)], ['c03_no_body_flag_null']),
+    ('X06_parts_on_unsqueezed_text', [('get', '    v_text := v_sq;\n', '', 1), ('get', '        v_body := v_body || v_b;\n', '        v_body := v_body || public._mcp_squeeze(v_b);\n', 1)],
+     ['c08_parts']),
+    ('X07_get_v_left_at_1', [('get', "    'v', 2,\n", "    'v', 1,\n", 1)], ['c10_frames']),
+    ('X09_flag_section2_definition', [('get', 'public._mcp_unjoin(v_text) IS DISTINCT FROM v_sq', 'v_text IS DISTINCT FROM v_sq', 1)], ['c12_orphan_joiner_only']),
+    ('X11_channel_test_before_null', [('get', 'v_short := CASE WHEN v_text IS NULL THEN NULL ELSE false END;',
+                                       "v_short := CASE WHEN m.channel_kind <> 'email' THEN false WHEN v_text IS NULL THEN NULL ELSE false END;", 1)],
+     ['c03_no_body_flag_null']),
+    ('X12_line_start_exception_dropped', [('squeeze', "'(?<=[^" + H + _CR + _LF + "])[", "'[", 1)], ['c07_indentation']),
+    ('X13_unjoin_without_anchors', [('unjoin', "(?:^|(?<=[" + H + _CR + _LF + "]))", "(?<=[" + H + _CR + _LF + "])", 1),
+                                    ('unjoin', "]+(?=[" + H + _CR + _LF + "]|$)", "]+(?=[" + H + _CR + _LF + "])", 1)], ['c07_indentation']),
+    ('X14_squeeze_before_strip', [('get', '    v_sq := public._mcp_squeeze(v_text);', '    v_sq := public._mcp_strip(public._mcp_squeeze(m.body_text));', 1)],
+     ['c01_padded_emails']),
+    ('X15_threshold_15', [('squeeze', ']{16,}', ']{15,}', 2)], ['c09_threshold_sweep']),
+    ('X16_threshold_17', [('squeeze', ']{16,}', ']{17,}', 2)], ['c09_threshold_sweep']),
+    ('X17_wide_spaces_not_in_H', [('squeeze', BS + 'u2000-' + BS + 'u200A', '', 3)], ['c09_threshold_sweep']),
+    ('X18_cr_in_H', [('squeeze', '[' + H + ']{16,}', '[' + H + _CR + ']{16,}', 2)], ['c06_line_breaks']),
+    ('X19_subject_squeezed', [('list', "'subject', public._mcp_clean(left(m.subject, 2000), 300),",
+                               "'subject', public._mcp_clean(public._mcp_squeeze(left(m.subject, 2000)), 300),", 1)], ['c15_subject_unchanged']),
+    ('X21_joiners_removed_unconditionally', [('unjoin', "(?:^|(?<=[" + H + _CR + _LF + "]))[" + J_CALL + "]+(?=[" + H + _CR + _LF + "]|$)", "[" + J_CALL + "]+", 1)],
+     ['c02_clean_and_joiners']),
+    ('X22_flag_always_true', [('get', '    v_short := public._mcp_unjoin(v_text) IS DISTINCT FROM v_sq;', '    v_short := true;', 1)],
+     ['c02_clean_and_joiners', 'c12_orphan_joiner_only']),
+    ('X23_cut_at_source_constant', [('get', "      'body_cut_at_source', m.body_truncated,\n", "      'body_cut_at_source', false,\n", 1)], ['c14_cut_at_source']),
+    ('X24_no_unjoin', [('unjoin', "SELECT regexp_replace(p, ", "SELECT p WHERE true OR '' = regexp_replace(p, ", 1)], ['c01_padded_emails']),
+    ('X25_unjoin_single_joiner_only', [('unjoin', "]+(?=[" + H + _CR + _LF + "]|$)", "](?=[" + H + _CR + _LF + "]|$)", 1)], ['c01_padded_emails']),
+    ('X26_flag_kept_on_list', [('list', "/*SNIPPET:strip_first*/\n", "/*SNIPPET:strip_first*/\n          'body_spaces_shortened', false,\n", 1)], ['c10_frames']),
+    ('X27_list_v_2', [('list', "      'kind', 'keepr.list_deal_messages',\n      'v', 1,\n", "      'kind', 'keepr.list_deal_messages',\n      'v', 2,\n", 1)], ['c10_frames']),
+]
+CAP_MUTANTS = [('X28_whole_body_list_flag_readded', [('list', "/*SNIPPET:strip_first*/\n", "/*SNIPPET:strip_first*/\n" + PART1_LIST_FLAG, 1)],
+                ['c18_list_time_at_cap'])]
+GET_Q = GET_SIG.replace('(uuid,integer)', '(uuid, integer)')
+DDL_MUTANTS = [  # id, sql, run as the reader's owner, proof, primary controls
+    ('X08_helper_granted_to_public', 'GRANT EXECUTE ON FUNCTION public._mcp_squeeze(text) TO PUBLIC', False,
+     "EXISTS (SELECT 1 FROM pg_catalog.aclexplode((SELECT p.proacl FROM pg_catalog.pg_proc p WHERE p.oid = 'public._mcp_squeeze(text)'::regprocedure)) a WHERE a.grantee = 0)",
+     ['c16_catalogue']),
+    ('X20_reader_security_invoker', f'ALTER FUNCTION {GET_Q} SECURITY INVOKER', True,
+     f"(SELECT NOT p.prosecdef FROM pg_catalog.pg_proc p WHERE p.oid = '{GET_SIG}'::regprocedure)", ['c16_catalogue']),
+]
+NEG = ('N01_noop', 'SELECT 1', DDL_MUTANTS[0][3])
+NOT_APPLIED_ERROR = 'MUTATION NOT APPLIED IN DB'
+WANT, PRIMARY, SHOW = {}, {}, []
+
+
+def fn_mutant(i, mid, reps, prim):
+    st = {}
+    for key, o, n, c in reps:
+        t = st.get(key, STMT[key])
+        if t.count(o) != c:
+            raise SystemExit(f'MUTATION NOT APPLIED {mid}: fragment matched {t.count(o)} times (want {c}): {o[:100]!r}')
+        st[key] = t.replace(o, n)
+    ex, proofs = '', []
+    for key, text in st.items():
+        assert text != STMT[key]
+        b = body(text)
+        inst = f"PERFORM pg_temp.as_reader({dq(text, f'$m{i}{key}$')});" if key in ('list', 'get') else f"EXECUTE {dq(text, f'$m{i}{key}$')};"
+        ex += f'    {inst}\n'
+        proofs.append(f"(SELECT md5(prosrc)::text FROM pg_catalog.pg_proc WHERE oid = to_regprocedure('{SIGS[key]}')) = '{md5(b)}'")
+        first = next((l for l in text.splitlines() if l not in STMT[key].splitlines()), '(a line removed)')
+        SHOW.append(f'MUTATION APPLIED {mid} [{key}] mutated body md5 {md5(b)}; first mutated line: {first.strip()[:140]}')
+    WANT[mid], PRIMARY[mid] = 'red', prim
+    return mid, ex, ' AND '.join(proofs), prim
+
+
+MUTS = [fn_mutant(i, *m) for i, m in enumerate(FN_MUTANTS)]
+for mid, sql, as_owner, proof, prim in DDL_MUTANTS:
+    SHOW.append(f'MUTATION APPLIED {mid} (ddl): {sql}')
+    WANT[mid], PRIMARY[mid] = 'red', prim
+    MUTS.append((mid, f"    {'PERFORM pg_temp.as_reader(' + dq(sql, '$d$') + ')' if as_owner else 'EXECUTE ' + dq(sql, '$d$')};\n", proof, prim))
+WANT[NEG[0]], PRIMARY[NEG[0]] = 'not_applied', []
+MUTS.append((NEG[0], f"    EXECUTE {dq(NEG[1], '$d$')};\n", NEG[2], []))
+SHOW.append(f'NEGATIVE CONTROL {NEG[0]}: applies {NEG[1]!r}; its proof must read false')
+CAPMUTS = [fn_mutant(100 + i, *m) for i, m in enumerate(CAP_MUTANTS)]
+assert all(c in CONTROLS for m in MUTS for c in m[3]) and len({m[0] for m in MUTS + CAPMUTS}) == len(MUTS) + len(CAPMUTS)
+
+
+def run_controls(names, var):
+    return ''.join(f"""    BEGIN
+      res := pg_temp.{c}();
+      RAISE EXCEPTION 'undo-case';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM <> 'undo-case' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
+    END;
+    {var} := {var} || jsonb_build_object('{c}', left(res, 600));
+""" for c in names)
+
+
+def mut_block(mid, ex, proof, prim, under):
+    return f"""  -- {mid}
+  BEGIN
+    o := '{{}}';
+    applied := NULL;
+{ex}    applied := {proof};
+    IF applied IS NOT TRUE THEN RAISE EXCEPTION '{NOT_APPLIED_ERROR}'; END IF;
+{run_controls(under, 'o')}    RAISE EXCEPTION 'undo-mutant';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-mutant' THEN o := o || jsonb_build_object('error', SQLERRM); END IF;
+  END;
+  PERFORM pg_temp.rec('mutant:{mid}', o || jsonb_build_object('applied', applied, 'want', '{WANT[mid]}'));
+  IF pg_temp.w_fp() IS DISTINCT FROM (SELECT v #>> '{{}}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN RAISE EXCEPTION 'MUTANT NOT RESTORED {mid}'; END IF;
+"""
+
+
+# ------------------------------------------------------------------------------------------------ stage texts
+FN_SNAP = """SELECT p.oid::regprocedure::text AS sig, md5(p.prosrc)::text AS src_md5, coalesce(p.proacl::text, 'acl:default') AS acl,
+         coalesce(array_to_string(p.proconfig, ','), '')::text AS config, p.prosecdef AS secdef, pg_catalog.pg_get_userbyid(p.proowner)::text AS owner,
+         p.provolatile::text AS vol FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace"""
+SNAP_FP = f"(SELECT md5(string_agg(concat_ws(':', a.sig, a.src_md5, a.acl, a.config, a.secdef::text, a.owner, a.vol), '|' ORDER BY a.sig)) FROM ({FN_SNAP}) a)"
+LEDGER = f"(SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version = '{VERSION}')"
+STATE_CHECK = f"""DO $state4263w$
+BEGIN
+  IF (SELECT md5(prosrc)::text FROM pg_catalog.pg_proc WHERE oid = to_regprocedure('{LIST_SIG}')) IS DISTINCT FROM '{OLD_LIST_MD5}'
+     OR (SELECT md5(prosrc)::text FROM pg_catalog.pg_proc WHERE oid = to_regprocedure('{GET_SIG}')) IS DISTINCT FROM '{OLD_GET_MD5}'
+     OR to_regprocedure('{UNJOIN_SIG}') IS NOT NULL OR to_regprocedure('{SQUEEZE_SIG}') IS NOT NULL
+     OR {LEDGER} <> 0
+     OR NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = '20261123170000') THEN
+    RAISE EXCEPTION 'harness-w: the database is not at the state this harness needs (20261123170000 applied, {VERSION} not)';
+  END IF;
+END
+$state4263w$;
+"""
+
+
+def head(name, what):
+    return f"""-- {name} (generated by {REL}/gen.py; do not hand-edit)
+-- TEST DATABASE ONLY. This file ends in a rollback and must never be run on production.
+-- BACKLOG-4263 W ({VERSION}): {what}
+-- Needs the release order through 20261123170000 applied and {VERSION} NOT applied (readers at the 20261123140000
+-- bodies). ONE call that ends in RAISE, so nothing persists. Every row it writes is its own invented fixture's; it
+-- reads, counts and reports no other row. Afterwards: select extensions.pg_stat_statements_reset().
+-- statement_timeout 240s, lock_timeout 3s. Locks until the call ends: the fixture rows it writes; the ONE mcp_settings
+-- row and the ONE cloud_release_switches row (UPDATEd for this call); the pg_proc rows of the functions it re-creates.
+DO $guard4263w$
+DECLARE n bigint := 0;
+BEGIN
+  IF pg_catalog.to_regclass('public.pm_backlog_items') IS NOT NULL THEN
+    EXECUTE 'SELECT count(*) FROM public.pm_backlog_items' INTO n;
+  END IF;
+  IF n > 100 OR coalesce((SELECT s.n_live_tup FROM pg_catalog.pg_stat_user_tables s WHERE s.relid = pg_catalog.to_regclass('public.pm_backlog_items')), 0) > 100 THEN
+    RAISE EXCEPTION 'harness-w refuses to run: TEST DATABASE ONLY (production tracker rows present)';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE {GUARD_B}) THEN
+    RAISE EXCEPTION 'harness-w refuses to run: TEST DATABASE ONLY (test database marker absent)';
+  END IF;
+END
+$guard4263w$;
+SET LOCAL lock_timeout = '3s';
+SET LOCAL statement_timeout = '240s';
+{STATE_CHECK}{HELPERS_T}DO $t0_4263w$ BEGIN PERFORM pg_temp.rec('t_fixture_start', to_jsonb(clock_timestamp())); END $t0_4263w$;
+{FIXTURES_SQL}DO $t1_4263w$ BEGIN PERFORM pg_temp.rec('t_fixture_end', to_jsonb(clock_timestamp())); END $t1_4263w$;
+"""
+
+
+_pc = re.sub(r'(?m)^--[^\n]*\n', '', POSTCHECK).strip().rstrip(';')
+APPLY_STEP = f"""-- ================================================================ apply (the apply file, verbatim), then the production post-check
+CREATE TEMP TABLE w_before ON COMMIT DROP AS {FN_SNAP};
+{APPLY}DO $applied4263w$
+DECLARE r record;
+BEGIN
+  PERFORM pg_temp.rec('t_applied', to_jsonb(clock_timestamp()));
+  PERFORM pg_temp.rec('apply', jsonb_build_object(
+    'list_md5', (SELECT md5(prosrc)::text FROM pg_catalog.pg_proc WHERE oid = to_regprocedure('{LIST_SIG}')),
+    'get_md5', (SELECT md5(prosrc)::text FROM pg_catalog.pg_proc WHERE oid = to_regprocedure('{GET_SIG}')),
+    'helpers', (SELECT count(*) FROM pg_catalog.pg_proc p WHERE p.oid IN (to_regprocedure('{UNJOIN_SIG}'), to_regprocedure('{SQUEEZE_SIG}'))),
+    'ledger', {LEDGER}));
+  BEGIN
+    EXECUTE {dq(_pc, '$pcq$')} INTO r;
+    PERFORM pg_temp.rec('postcheck', to_jsonb(r.postcheck));
+  EXCEPTION WHEN OTHERS THEN
+    PERFORM pg_temp.rec('postcheck', to_jsonb('ERROR ' || SQLSTATE));
+  END;
+END
+$applied4263w$;
+"""
+STATE_REC = lambda tag: f"""DO $st{tag}$
+BEGIN
+  PERFORM pg_temp.rec('state_{tag}', jsonb_build_object(
+    'list_md5', (SELECT md5(prosrc)::text FROM pg_catalog.pg_proc WHERE oid = to_regprocedure('{LIST_SIG}')),
+    'get_md5', (SELECT md5(prosrc)::text FROM pg_catalog.pg_proc WHERE oid = to_regprocedure('{GET_SIG}')),
+    'readers_same_as_before_apply', (SELECT bool_and(a.acl = b.acl AND a.config = b.config AND a.secdef = b.secdef AND a.owner = b.owner AND a.vol = b.vol)
+                                       FROM ({FN_SNAP}) a JOIN pg_temp.w_before b ON b.sig = a.sig
+                                      WHERE a.sig IN ('{LIST_SIG}'::regprocedure::text, '{GET_SIG}'::regprocedure::text)),
+    'helpers', (SELECT count(*) FROM pg_catalog.pg_proc p WHERE p.oid IN (to_regprocedure('{UNJOIN_SIG}'), to_regprocedure('{SQUEEZE_SIG}'))),
+    'ledger', {LEDGER},
+    'reader_create', has_schema_privilege('mcp_reader', 'public', 'CREATE')));
+END $st{tag}$;
+"""
+ROLLBACK_STEP = lambda tag: f"""DO $rb{tag}$
+BEGIN
+  BEGIN
+    EXECUTE {dq(ROLLBACK, '$rbq$')};
+    PERFORM pg_temp.rec('rollback_{tag}', to_jsonb('ok'::text));
+  EXCEPTION WHEN OTHERS THEN
+    PERFORM pg_temp.rec('rollback_{tag}', to_jsonb('ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 600)));
+  END;
+END $rb{tag}$;
+"""
+CONTROLS_BLOCK = lambda tag, names, muts, under: f"""DO $cb{tag}$
+DECLARE res text; base jsonb := '{{}}'; o jsonb; applied boolean;
+BEGIN
+  PERFORM pg_temp.rec('t_{tag}_start', to_jsonb(clock_timestamp()));
+{run_controls(names, 'base')}  PERFORM pg_temp.rec('controls_{tag}', base);
+  PERFORM pg_temp.rec('baseline_fp', to_jsonb(pg_temp.w_fp()));
+{''.join(mut_block(*m, under) for m in muts)}  PERFORM pg_temp.rec('fp_end', to_jsonb(pg_temp.w_fp()));
+  PERFORM pg_temp.rec('t_{tag}_end', to_jsonb(clock_timestamp()));
+END $cb{tag}$;
+"""
+APPLY_NO_INSERT = APPLY.replace(f"\nINSERT INTO supabase_migrations.schema_migrations (version, name, statements)\nVALUES ('{VERSION}', '{NAME}', ARRAY[]::text[]);\n", '\n')
+assert APPLY_NO_INSERT != APPLY
+RB_MUTANTS = [  # id, old, new, count, want: red = the rollback raises (its post-check, or a refusal), nothing changed;
+    #             harmless = it completes and the 140000 state holds (CREATE OR REPLACE keeps the ACL).
+    # Not here: a restore without SET ROLE, and a reader dropped and re-created as postgres. Both run statements under
+    # the wrong role by design, which the roles gate (../backlog-4263-sync2-t/roles.py, every statement of every file)
+    # rightly rejects; both were run once in dry runs before this folder existed (refused 42501 / post-check red).
+    ('R1_one_character_in_restored_get_body', 'The body, subject, senders', 'The body, subject,  senders', 1, 'red'),
+    ('R3_restored_without_security_definer', "RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $fn$\n/*BODY:4263-T*/\nDECLARE\n  v_uid    uuid := auth.uid();\n  v_st     jsonb;\n  v_hide   boolean;\n  v_active uuid;\n  m ",
+     "RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path = '' AS $fn$\n/*BODY:4263-T*/\nDECLARE\n  v_uid    uuid := auth.uid();\n  v_st     jsonb;\n  v_hide   boolean;\n  v_active uuid;\n  m ", 1, 'red'),
+    ('R4_reader_revoke_grant_lines_skipped', 'REVOKE ALL ON FUNCTION public._mcp_r_get_message(uuid, integer) FROM PUBLIC, anon, authenticated, service_role;\nGRANT EXECUTE ON FUNCTION public._mcp_r_get_message(uuid, integer) TO postgres;\n', '', 1, 'harmless'),
+    ('R6_helper_not_dropped', 'DROP FUNCTION public._mcp_unjoin(text);\n', '', 1, 'red'),
+    ('R7_grant_to_anon_after_restore', 'RESET ROLE;\nREVOKE CREATE ON SCHEMA public FROM mcp_reader;\n', 'GRANT EXECUTE ON FUNCTION public._mcp_r_get_message(uuid, integer) TO anon;\nRESET ROLE;\nREVOKE CREATE ON SCHEMA public FROM mcp_reader;\n', 1, 'red'),
+]
+_rb_blocks = ''
+for _i, (_rid, _o, _n, _c, _want) in enumerate(RB_MUTANTS):
+    if ROLLBACK.count(_o) != _c:
+        raise SystemExit(f'MUTATION NOT APPLIED {_rid}: fragment matched {ROLLBACK.count(_o)} times')
+    _mt = ROLLBACK.replace(_o, _n)
+    SHOW.append(f'MUTATION APPLIED {_rid} [rollback] want {_want}')
+    _rb_blocks += f"""  BEGIN
+    rb := jsonb_build_object('outcome', 'not run');
+    EXECUTE {dq(_mt, f'$rbm{_i}$')};
+    rb := jsonb_build_object('outcome', 'completed', 'state_140000', {SNAP_FP} = (SELECT v #>> '{{}}' FROM pg_temp.t_out WHERE k = 'fp_140000'));
+    RAISE EXCEPTION 'undo-rbmut';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-rbmut' THEN
+      rb := jsonb_build_object('outcome', 'raised', 'sqlstate', SQLSTATE, 'postcheck', SQLERRM LIKE 'ROLLBACK POST-CHECK {VERSION} FAILED%');
+    END IF;
+  END;
+  PERFORM pg_temp.rec('rbmut:{_rid}', rb || jsonb_build_object('want', '{_want}'));
+  IF {SNAP_FP} IS DISTINCT FROM fp_a THEN RAISE EXCEPTION 'RB MUTANT NOT RESTORED {_rid}'; END IF;
+"""
+SECOND_SEND = f"""-- ================================================================ second send of the apply file, then rollback mutants
+-- The second send runs in a subtransaction of the call in which the first send ran (above): it shows the refusal at the
+-- ledger INSERT and that nothing of it remains; it does not show the transport's one-call-one-transaction behaviour.
+DO $ss4263w$
+DECLARE fp_a text; ss text; cn text; rb jsonb; ni jsonb;
+BEGIN
+  fp_a := {SNAP_FP};
+  BEGIN
+    EXECUTE {dq(APPLY, '$second$')};
+    ni := jsonb_build_object('outcome', 'completed');
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS ss = RETURNED_SQLSTATE, cn = CONSTRAINT_NAME;
+    ni := jsonb_build_object('outcome', 'raised', 'sqlstate', ss, 'constraint', cn);
+  END;
+  PERFORM pg_temp.rec('second_send', ni || jsonb_build_object('catalogue_same', {SNAP_FP} = fp_a, 'ledger', {LEDGER}));
+  -- the same text without its ledger INSERT (as when the apply tool writes the ledger): it completes and changes nothing
+  BEGIN
+    EXECUTE {dq(APPLY_NO_INSERT, '$noins$')};
+    ni := jsonb_build_object('outcome', 'completed', 'catalogue_same', {SNAP_FP} = fp_a, 'ledger', {LEDGER});
+    RAISE EXCEPTION 'undo-noins';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-noins' THEN
+      GET STACKED DIAGNOSTICS ss = RETURNED_SQLSTATE, cn = CONSTRAINT_NAME;
+      ni := jsonb_build_object('outcome', 'raised', 'sqlstate', ss, 'constraint', cn);
+    END IF;
+  END;
+  PERFORM pg_temp.rec('second_send_without_insert', ni);
+{_rb_blocks}END $ss4263w$;
+"""
+FP140 = f"DO $fp140$ BEGIN PERFORM pg_temp.rec('fp_140000', to_jsonb({SNAP_FP})); END $fp140$;\n"
+RESULT = lambda marker: f"""DO $res4263w$
+BEGIN
+  PERFORM pg_temp.rec('t_end', to_jsonb(clock_timestamp()));
+  RAISE EXCEPTION '{marker} %', (SELECT jsonb_object_agg(k, v) FROM pg_temp.t_out);
+END $res4263w$;
+"""
+MODE = lambda m: f"DO $mode4263w$ BEGIN PERFORM pg_temp.rec('mode', to_jsonb('{m}'::text)); END $mode4263w$;\n"
+FX_END = f"""DO $fxend4263w$
+BEGIN
+  PERFORM pg_temp.rec('fx_state', jsonb_build_object(
+    'list_md5', (SELECT md5(prosrc)::text FROM pg_catalog.pg_proc WHERE oid = to_regprocedure('{LIST_SIG}')),
+    'get_md5', (SELECT md5(prosrc)::text FROM pg_catalog.pg_proc WHERE oid = to_regprocedure('{GET_SIG}'))));
+  RAISE EXCEPTION 'W4263_FIXTURES %', (SELECT jsonb_object_agg(k, v) FROM pg_temp.t_out);
+END $fxend4263w$;
+"""
+STRUCTURE_MUTS = [m for m in MUTS if m[0] in ('X02_texts_squeezed_too', 'N01_noop')]
+H_FIXTURES = head('harness-w-fixtures.sql', 'the fixture section alone, then RAISE W4263_FIXTURES.') + MODE('fixtures') + FX_END
+H_STRUCTURE = (head('harness-w-structure.sql', 'structure call: fixtures, apply and post-check, one control, one mutant and the negative control, the rollback file.')
+               + MODE('structure') + LIB['controls'] + FP140 + APPLY_STEP
+               + CONTROLS_BLOCK('applied', ['c04_texts_unchanged'], STRUCTURE_MUTS, ['c04_texts_unchanged'])
+               + ROLLBACK_STEP('1') + STATE_REC('rolled_back') + RESULT('W4263_RESULT'))
+H_CONTROLS = (head('harness-w-controls.sql', 'controls call: apply and post-check, 17 controls, the rollback file and the 140000 answer, re-apply and two controls, the second send, 5 rollback mutants.')
+              + MODE('controls') + LIB['controls'] + FP140 + APPLY_STEP
+              + CONTROLS_BLOCK('applied', CONTROLS, [], [])
+              + ROLLBACK_STEP('1') + STATE_REC('rolled_back') + CONTROLS_BLOCK('rolled_back', ['c_old_frames'], [], [])
+              + APPLY + STATE_REC('reapplied') + CONTROLS_BLOCK('reapplied', ['c01_padded_emails', 'c10_frames'], [], [])
+              + SECOND_SEND + ROLLBACK_STEP('2') + STATE_REC('rolled_back_2') + RESULT('W4263_RESULT'))
+H_MUTANTS = (head('harness-w-mutants.sql', f'mutants call: apply, {len(MUTS) - 1} mutants and the negative control, each proven installed, every control under each, the catalogue fingerprint compared after each; the rollback file.')
+             + MODE('mutants') + LIB['controls'] + FP140 + APPLY_STEP
+             + CONTROLS_BLOCK('applied', [], MUTS, CONTROLS)
+             + ROLLBACK_STEP('1') + STATE_REC('rolled_back') + RESULT('W4263_RESULT'))
+H_CAP = (head('harness-w-cap.sql', 'cap call (dry-run proposal, see README): 101 email bodies of 1,000,000 characters, the list page timed on the 140000 readers, apply, c18, the whole-body list flag mutant, the rollback file.')
+         + MODE('cap') + LIB['controls'] + LIB['cap'] + FP140 + APPLY_STEP
+         + CONTROLS_BLOCK('applied', ['c18_list_time_at_cap'], CAPMUTS, ['c18_list_time_at_cap'])
+         + ROLLBACK_STEP('1') + STATE_REC('rolled_back') + RESULT('W4263_RESULT'))
+HARNESSES = {'harness-w-fixtures.sql': H_FIXTURES, 'harness-w-structure.sql': H_STRUCTURE, 'harness-w-controls.sql': H_CONTROLS,
+             'harness-w-mutants.sql': H_MUTANTS, 'harness-w-cap.sql': H_CAP}
+for _n, _h in HARNESSES.items():
+    assert _h.count(GUARD_B) == 1 and _h.startswith(f'-- {_n} ') and _h.index('DO $guard4263w$') < _h.index('DO $state4263w$'), _n
+    assert not [c for c in _h if ord(c) > 126 and c != ELLIPSIS], _n
+CALL_CLASSES = {**{n: 'rolled_back' for n in HARNESSES}, f'apply-{VERSION}.sql': 'commits', f'rollback-{VERSION}.sql': 'commits',
+                'dryrun-foreign-rows.sql': 'fragment'}
+
+
+# ------------------------------------------------------------------------------------------------ reporters
+def transport(raw, marker):
+    """(problem or None, result object). Exactly one 'kt-sql: HTTP 400' line; the message is
+    'ERROR:  P0001: <marker> {...}' (JSON closing right before CONTEXT)."""
+    lines = raw.replace('\r\n', '\n').split('\n')
+    http = [l.strip() for l in lines if l.startswith('kt-sql: HTTP')]
+    if http != ['kt-sql: HTTP 400']:
+        note = ' (HTTP 200: the call COMMITTED, an incident)' if 'kt-sql: HTTP 200' in http else ''
+        return f'transport: expected exactly one "kt-sql: HTTP 400" line, got {http or "none"}{note}', None
+    text = '\n'.join(l for l in lines if not l.startswith('kt-sql: ')).strip()
+    try:
+        msg = json.loads(text)['message']
+    except (ValueError, KeyError, TypeError):
+        return 'transport: no JSON error envelope', None
+    m = re.match(r'^(?:Failed to run sql query: )?ERROR:  ([0-9A-Z]{5}): ', msg)
+    if not m:
+        return 'transport: the message does not start with an ERROR and its SQLSTATE', None
+    if m.group(1) != 'P0001':
+        return f'transport: SQLSTATE {m.group(1)} (only P0001, the harness RAISE, is a result)', None
+    rest = msg[m.end():]
+    nr = re.match(r'(MUTANT NOT RESTORED|RB MUTANT NOT RESTORED) (\w+)', rest)
+    if nr:
+        return f'{nr.group(1)} {nr.group(2)}', None
+    if not rest.startswith(marker + ' '):
+        return f'transport: the message is not {marker}: ' + rest[:160].replace('\n', ' '), None
+    try:
+        res, end = json.JSONDecoder().raw_decode(rest[len(marker) + 1:])
+    except ValueError as e:
+        return f'transport: {marker} is not complete JSON ({e})', None
+    if not rest[len(marker) + 1 + end:].startswith('\nCONTEXT:'):
+        return 'transport: the JSON does not close right before CONTEXT', None
+    return None, res
+
+
+def ms(res, a, b):
+    from datetime import datetime
+    try:
+        f = lambda k: datetime.fromisoformat(re.sub(r'\.(\d{1,6})', lambda x: '.' + x.group(1).ljust(6, '0'), str(res[k]).replace('Z', '+00:00'), count=1))
+        return int((f(b) - f(a)).total_seconds() * 1000)
+    except Exception:
+        return None
+
+
+APPLIED_STATE = {'list_md5': NEW_LIST_MD5, 'get_md5': NEW_GET_MD5, 'helpers': 2, 'ledger': 1}
+ROLLED_BACK_STATE = {'list_md5': OLD_LIST_MD5, 'get_md5': OLD_GET_MD5, 'readers_same_as_before_apply': True, 'helpers': 0, 'ledger': 0, 'reader_create': False}
+FIXTURE_EXPECT = {'messages': len(FX), 'stored_as_given': sorted(EXP), 'null_bodies': 2, 'truncated': [True]}
+EXPECT_MUTANTS = {'structure': [m[0] for m in STRUCTURE_MUTS], 'mutants': [m[0] for m in MUTS], 'cap': [m[0] for m in CAPMUTS],
+                  'controls': []}
+EXPECT_CONTROLS = {'structure': ['c04_texts_unchanged'], 'controls': CONTROLS, 'mutants': [], 'cap': ['c18_list_time_at_cap']}
+
+
+def report(raw, mode):
+    """(lines, ok) for one call of the given mode"""
+    if mode == 'fixtures':
+        prob, res = transport(raw, 'W4263_FIXTURES')
+        if prob:
+            return ['NOT OK: ' + prob], False
+        fx = res.get('fx') if isinstance(res, dict) else None
+        norm = lambda k, v: sorted(v) if k == 'stored_as_given' and isinstance(v, list) else v
+        bad = [k for k, v in FIXTURE_EXPECT.items() if not isinstance(fx, dict) or norm(k, fx.get(k)) != v]
+        st = res.get('fx_state') == {'list_md5': OLD_LIST_MD5, 'get_md5': OLD_GET_MD5}
+        out = [f"fixtures: {'as expected' if not bad else 'DIFFER in ' + ', '.join(bad)}; readers at the 140000 bodies: {st}",
+               f"fixtures ms: {ms(res, 't_fixture_start', 't_fixture_end')}"]
+        ok = not bad and st and res.get('mode') == 'fixtures'
+        return out + ['W4263_FIXTURES_OK' if ok else 'NOT OK'], ok
+    prob, res = transport(raw, 'W4263_RESULT')
+    if prob:
+        return ['NOT OK: ' + prob], False
+    if not isinstance(res, dict) or res.get('mode') != mode:
+        return [f'NOT OK: the result is not from the {mode} call ({res.get("mode") if isinstance(res, dict) else None})'], False
+    out, bad = [f'mode: {mode}'], 0
+    ap = res.get('apply') or {}
+    ap_ok = ap == APPLIED_STATE and res.get('postcheck') == 'ok'
+    out.append(f"{'OK  ' if ap_ok else 'BAD '} apply {json.dumps(ap)} post-check {res.get('postcheck')!r}")
+    bad += not ap_ok
+    for tag, names in (('applied', EXPECT_CONTROLS[mode]), ('rolled_back', ['c_old_frames'] if mode == 'controls' else []),
+                       ('reapplied', ['c01_padded_emails', 'c10_frames'] if mode == 'controls' else [])):
+        if not names:
+            continue
+        ctl = res.get('controls_' + tag) if isinstance(res.get('controls_' + tag), dict) else {}
+        for c in names:
+            v = str(ctl.get(c, 'MISSING'))
+            ok = v.startswith('PASS')
+            bad += not ok
+            out.append(f"{'PASS' if ok else 'FAIL'} {tag} {c}{(' ' + v[4:].strip()[:300]) if ok and len(v) > 4 else ('' if ok else ': ' + v[:600])}")
+    n_mut = n_neg = 0
+    for mid in EXPECT_MUTANTS[mode]:
+        o = res.get('mutant:' + mid)
+        if WANT[mid] == 'not_applied':
+            n_neg += 1
+            good = isinstance(o, dict) and o.get('applied') is False and o.get('error') == NOT_APPLIED_ERROR
+            bad += not good
+            out.append(f"{'NEG_OK' if good else 'NEG_FAILED'} {mid}")
+            continue
+        n_mut += 1
+        if not isinstance(o, dict) or o.get('applied') is not True or 'error' in o:
+            tag = 'NOT_APPLIED' if not isinstance(o, dict) or o.get('applied') is not True else 'CRASH'
+        else:
+            vals = [str(o.get(c, 'MISSING')) for c in PRIMARY[mid]]
+            tag = 'CRASH' if any(v.startswith('ERROR') or v == 'MISSING' for v in vals) else ('CAUGHT' if all(v.startswith('FAIL') for v in vals) else 'MISSED')
+        red = sorted(c for c in (o if isinstance(o, dict) else {}) if c.startswith('c') and not str(o[c]).startswith('PASS'))
+        ok = tag == 'CAUGHT'
+        bad += not ok
+        out.append(f"{tag} {mid} primary={','.join(PRIMARY[mid])} red={','.join(red)}")
+    if EXPECT_MUTANTS[mode] and res.get('fp_end') != res.get('baseline_fp'):
+        out.append('BAD  the catalogue fingerprint at the end differs from the baseline')
+        bad += 1
+    if mode == 'controls':
+        ss = res.get('second_send') or {}
+        ss_ok = ss == {'outcome': 'raised', 'sqlstate': '23505', 'constraint': 'schema_migrations_pkey', 'catalogue_same': True, 'ledger': 1}
+        ni = res.get('second_send_without_insert') or {}
+        ni_ok = ni == {'outcome': 'completed', 'catalogue_same': True, 'ledger': 1}
+        out.append(f"{'OK  ' if ss_ok else 'BAD '} second send {json.dumps(ss)}; without its INSERT {json.dumps(ni)}")
+        bad += not (ss_ok and ni_ok)
+        for rid, *_r, want in RB_MUTANTS:
+            o = res.get('rbmut:' + rid) or {}
+            good = ((o.get('outcome') == 'raised' and o.get('postcheck') is True) if want == 'red'
+                    else (o.get('outcome') == 'raised' and o.get('sqlstate') == '42501') if want == 'refused'
+                    else (o.get('outcome') == 'completed' and o.get('state_140000') is True))
+            bad += not good
+            out.append(f"{'RED ' if want == 'red' and good else ('OK  ' if good else 'BAD ')} rollback mutant {rid} want={want} {json.dumps(o)}")
+        for k, want in (('state_reapplied', {**ROLLED_BACK_STATE, 'list_md5': NEW_LIST_MD5, 'get_md5': NEW_GET_MD5, 'helpers': 2, 'ledger': 1}),
+                        ('state_rolled_back_2', ROLLED_BACK_STATE)):
+            good = res.get(k) == want and res.get('rollback_2') == 'ok'
+            bad += not good
+            out.append(f"{'OK  ' if good else 'BAD '} {k} {json.dumps(res.get(k))}")
+    rb_ok = res.get('rollback_1') == 'ok' and res.get('state_rolled_back') == ROLLED_BACK_STATE
+    out.append(f"{'OK  ' if rb_ok else 'BAD '} rollback {res.get('rollback_1')!r} state {json.dumps(res.get('state_rolled_back'))}")
+    bad += not rb_ok
+    out.append(f"durations ms: fixtures {ms(res, 't_fixture_start', 't_fixture_end')}, apply {ms(res, 't_fixture_end', 't_applied')}, "
+               f"controls/mutants {ms(res, 't_applied_start', 't_applied_end')}, total {ms(res, 't_fixture_start', 't_end')}")
+    out.append(f'controls={len(EXPECT_CONTROLS[mode])} mutant_entries={n_mut + n_neg} (real={n_mut} + negative={n_neg}) problems={bad}')
+    return out, bad == 0
+
+
+def report_selftest(green_ok=False):
+    """report() on canned outputs; with green_ok (the selftest's own control) a missed mutant is expected to read OK,
+    which it never does, so the selftest must then fail"""
+    env = lambda marker, obj, code='P0001', http='kt-sql: HTTP 400': (json.dumps({'message': f'Failed to run sql query: ERROR:  {code}: {marker} '
+                                                                                  + json.dumps(obj) + '\nCONTEXT:  x'}) + f'\n{http}\n')
+    rolled = dict(ROLLED_BACK_STATE)
+
+    def good(mode):
+        r = {'mode': mode, 'apply': dict(APPLIED_STATE), 'postcheck': 'ok', 'rollback_1': 'ok', 'state_rolled_back': rolled,
+             'baseline_fp': 'f', 'fp_end': 'f', 'controls_applied': {c: 'PASS' for c in EXPECT_CONTROLS[mode]}}
+        for mid in EXPECT_MUTANTS[mode]:
+            r['mutant:' + mid] = ({'applied': False, 'error': NOT_APPLIED_ERROR, 'want': 'not_applied'} if WANT[mid] == 'not_applied'
+                                  else {**{c: 'FAIL: x' for c in PRIMARY[mid]}, 'applied': True, 'want': 'red'})
+        if mode == 'controls':
+            r.update({'controls_rolled_back': {'c_old_frames': 'PASS'}, 'controls_reapplied': {'c01_padded_emails': 'PASS', 'c10_frames': 'PASS'},
+                      'second_send': {'outcome': 'raised', 'sqlstate': '23505', 'constraint': 'schema_migrations_pkey', 'catalogue_same': True, 'ledger': 1},
+                      'second_send_without_insert': {'outcome': 'completed', 'catalogue_same': True, 'ledger': 1},
+                      'state_reapplied': {**rolled, 'list_md5': NEW_LIST_MD5, 'get_md5': NEW_GET_MD5, 'helpers': 2, 'ledger': 1},
+                      'rollback_2': 'ok', 'state_rolled_back_2': rolled})
+            for rid, *_r, want in RB_MUTANTS:
+                r['rbmut:' + rid] = ({'outcome': 'raised', 'sqlstate': 'P0001', 'postcheck': True, 'want': 'red'} if want == 'red'
+                                     else {'outcome': 'raised', 'sqlstate': '42501', 'postcheck': False, 'want': want} if want == 'refused'
+                                     else {'outcome': 'completed', 'state_140000': True, 'want': want})
+        return r
+    cp = lambda d: json.loads(json.dumps(d))
+    cases = []
+    for mode in ('structure', 'controls', 'mutants', 'cap'):
+        cases.append((f'{mode}: all good', mode, env('W4263_RESULT', good(mode)), True))
+    m = good('mutants'); m['mutant:X02_texts_squeezed_too']['c04_texts_unchanged'] = 'PASS'
+    cases.append(('mutants: a mutant not caught', 'mutants', env('W4263_RESULT', m), green_ok))
+    m = good('mutants'); m['mutant:X02_texts_squeezed_too']['applied'] = None
+    cases.append(('mutants: a mutant not applied', 'mutants', env('W4263_RESULT', m), False))
+    m = good('mutants'); m['mutant:N01_noop'] = {'applied': True}
+    cases.append(('mutants: negative control applied', 'mutants', env('W4263_RESULT', m), False))
+    m = good('mutants'); m['fp_end'] = 'g'
+    cases.append(('mutants: fingerprint differs', 'mutants', env('W4263_RESULT', m), False))
+    c = good('controls'); c['controls_applied']['c11_read_log'] = 'FAIL: x'
+    cases.append(('controls: a control fails', 'controls', env('W4263_RESULT', c), False))
+    c = good('controls'); c['second_send']['sqlstate'] = 'P0001'
+    cases.append(('controls: second send refused by something else', 'controls', env('W4263_RESULT', c), False))
+    c = good('controls'); c['rbmut:R6_helper_not_dropped'] = {'outcome': 'completed', 'want': 'red'}
+    cases.append(('controls: a rollback mutant completed', 'controls', env('W4263_RESULT', c), False))
+    c = good('controls'); c['state_rolled_back']['helpers'] = 1
+    cases.append(('controls: helper left after rollback', 'controls', env('W4263_RESULT', c), False))
+    s = good('structure'); s['postcheck'] = 'ERROR 22P02'
+    cases.append(('structure: post-check failed', 'structure', env('W4263_RESULT', s), False))
+    cases.append(('structure: HTTP 200 (committed)', 'structure', env('W4263_RESULT', good('structure'), http='kt-sql: HTTP 200'), False))
+    cases.append(('structure: another SQLSTATE', 'structure', env('W4263_RESULT', good('structure'), code='57014'), False))
+    cases.append(('structure: the cap call given', 'structure', env('W4263_RESULT', good('cap')), False))
+    cases.append(('mutants: MUTANT NOT RESTORED', 'mutants', env('MUTANT NOT RESTORED X01_collapse_includes_line_breaks', {}), False))
+    fx = {'mode': 'fixtures', 'fx': dict(FIXTURE_EXPECT), 'fx_state': {'list_md5': OLD_LIST_MD5, 'get_md5': OLD_GET_MD5}}
+    cases.append(('fixtures: good', 'fixtures', env('W4263_FIXTURES', fx), True))
+    f2 = cp(fx); f2['fx']['messages'] = 1
+    cases.append(('fixtures: a count differs', 'fixtures', env('W4263_FIXTURES', f2), False))
+    cases.append(('fixtures: the guard refused', 'fixtures', env('harness-w refuses to run: TEST DATABASE ONLY (test database marker absent)', {}), False))
+    fails = 0
+    for name, mode, raw, want in cases:
+        _l, got = report(raw, mode)
+        ok = got == want
+        fails += not ok
+        print(('ok   ' if ok else 'FAIL ') + f'report {name}: ok={got}, expected {want}')
+    return fails
+
+OUTS.update({f'{REL}/{n}': h for n, h in HARNESSES.items()})
+FACTS.update({'controls': CONTROLS, 'mutants': {m[0]: {'want': WANT[m[0]], 'primary': PRIMARY[m[0]]} for m in MUTS + CAPMUTS},
+              'rollback_mutants': {r[0]: r[4] for r in RB_MUTANTS}, 'fixture_messages': len(FX), 'prod_postcheck_md5': md5(POSTCHECK)})
 FACTS['files'] = {k: md5(v) for k, v in OUTS.items()}
 OUTS[f'{REL}/catalog-facts.json'] = json.dumps(FACTS, indent=2) + '\n'
 
 
-def selftest():
-    """each mutation of a written text must turn the static checks red"""
+def selftest(green_ok=False):
+    """the static checks (each mutation of a written text must turn them red), then the reporter on canned outputs"""
     cases = [
         ('C16: an access predicate dropped from get', 'mig', '   WHERE x.id = p_message_id AND x.owner_user_id = v_uid /*OWN:gm_msg*/\n', '   WHERE x.id = p_message_id\n'),
         ('C16: a reader edit beyond the list (texts squeezed too)', 'mig', "  IF v_text IS NOT NULL AND m.channel_kind = 'email' THEN", '  IF v_text IS NOT NULL THEN'),
@@ -412,6 +1059,7 @@ def selftest():
         ok = bool(pr)
         fails += 0 if ok else 1
         print(('ok   red: ' if ok else 'FAIL stayed green: ') + name + (f' -> {pr[0]}' if pr else ''))
+    fails += report_selftest(green_ok)
     print('selftest: OK' if fails == 0 else f'selftest: {fails} FAILED')
     return 1 if fails else 0
 
@@ -419,11 +1067,22 @@ def selftest():
 if __name__ == '__main__':
     a = sys.argv[1:]
     if a[:1] == ['check']:
+        _cs = _ilu.spec_from_file_location('call_shape4263', os.path.join(HERE, '..', 'backlog-4263-sync2-t', 'call_shape.py'))
+        call_shape = _ilu.module_from_spec(_cs); _cs.loader.exec_module(call_shape)
+        _classes = {'harness-w-fixtures.sql': 'rolled_back', 'harness-w-structure.sql': 'rolled_back', 'harness-w-controls.sql': 'rolled_back', 'harness-w-mutants.sql': 'rolled_back', 'harness-w-cap.sql': 'rolled_back', 'apply-20261123180000.sql': 'commits', 'rollback-20261123180000.sql': 'commits', 'dryrun-foreign-rows.sql': 'fragment'}
+        assert _classes == CALL_CLASSES, 'the classes written in check differ from CALL_CLASSES'
+        if not call_shape.gen_check(HERE, {'harness-w-fixtures.sql': 'rolled_back', 'harness-w-structure.sql': 'rolled_back', 'harness-w-controls.sql': 'rolled_back', 'harness-w-mutants.sql': 'rolled_back', 'harness-w-cap.sql': 'rolled_back', 'apply-20261123180000.sql': 'commits', 'rollback-20261123180000.sql': 'commits', 'dryrun-foreign-rows.sql': 'fragment'}):
+            sys.exit(1)
+        print('\n'.join(SHOW))
         bad = [k for k, v in OUTS.items() if not os.path.exists(os.path.join(REPO, k)) or open(os.path.join(REPO, k), encoding='utf-8').read() != v]
         print('differs: ' + ', '.join(bad) if bad else 'all generated files match')
         sys.exit(1 if bad else 0)
     if a[:1] == ['selftest']:
-        sys.exit(selftest())
+        sys.exit(selftest(green_ok=a[1:2] == ['--control-green-ok']))
+    if a[:1] == ['report']:
+        lines, ok = report(open(a[1], encoding='utf-8').read(), a[2] if len(a) > 2 else 'controls')
+        print('\n'.join(lines))
+        sys.exit(0 if ok else 1)
     for k, v in OUTS.items():
         with open(os.path.join(REPO, k), 'w', encoding='utf-8', newline='\n') as fh:
             fh.write(v)

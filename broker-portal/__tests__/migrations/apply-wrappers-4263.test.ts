@@ -39,6 +39,12 @@ const CASES = [
     version: '20261123150000',
     name: 'backlog_4263_ai_approval_notice_2',
   },
+  {
+    migration: 'supabase/migrations/20261123180000_backlog_4263_mcp_message_whitespace.sql',
+    apply: 'supabase/tests/backlog-4263-sync2-w/apply-20261123180000.sql',
+    version: '20261123180000',
+    name: 'backlog_4263_mcp_message_whitespace',
+  },
 ];
 
 describe.each(CASES)('apply file $apply', ({ migration, apply, version, name }) => {

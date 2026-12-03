@@ -25,9 +25,235 @@
   ],
   "apply_md5": "88c1e9e1d89bf25ac255b989128c2ecf",
   "rollback_md5": "41cd5221c461dbf286d96fce35eb3be0",
+  "controls": [
+    "c01_padded_emails",
+    "c02_clean_and_joiners",
+    "c03_no_body_flag_null",
+    "c04_texts_unchanged",
+    "c05_snippets",
+    "c06_line_breaks",
+    "c07_indentation",
+    "c08_parts",
+    "c09_threshold_sweep",
+    "c10_frames",
+    "c11_read_log",
+    "c12_orphan_joiner_only",
+    "c13_padding_after_2000",
+    "c14_cut_at_source",
+    "c15_subject_unchanged",
+    "c16_catalogue",
+    "c17_too_large"
+  ],
+  "mutants": {
+    "W1_list_read_log_insert_dropped": {
+      "want": "red",
+      "primary": [
+        "c11_read_log"
+      ]
+    },
+    "W2_get_read_log_insert_dropped": {
+      "want": "red",
+      "primary": [
+        "c11_read_log"
+      ]
+    },
+    "W3_list_too_large_limit_900000": {
+      "want": "red",
+      "primary": [
+        "c17_too_large"
+      ]
+    },
+    "W4_get_too_large_limit_900000": {
+      "want": "red",
+      "primary": [
+        "c17_too_large"
+      ]
+    },
+    "X01_collapse_includes_line_breaks": {
+      "want": "red",
+      "primary": [
+        "c06_line_breaks"
+      ]
+    },
+    "X02_texts_squeezed_too": {
+      "want": "red",
+      "primary": [
+        "c04_texts_unchanged"
+      ]
+    },
+    "X03_snippet_collapse_before_strip": {
+      "want": "red",
+      "primary": [
+        "c05_snippets"
+      ]
+    },
+    "X04_flag_always_false": {
+      "want": "red",
+      "primary": [
+        "c01_padded_emails"
+      ]
+    },
+    "X05_no_body_false": {
+      "want": "red",
+      "primary": [
+        "c03_no_body_flag_null"
+      ]
+    },
+    "X06_parts_on_unsqueezed_text": {
+      "want": "red",
+      "primary": [
+        "c08_parts"
+      ]
+    },
+    "X07_get_v_left_at_1": {
+      "want": "red",
+      "primary": [
+        "c10_frames"
+      ]
+    },
+    "X09_flag_section2_definition": {
+      "want": "red",
+      "primary": [
+        "c12_orphan_joiner_only"
+      ]
+    },
+    "X11_channel_test_before_null": {
+      "want": "red",
+      "primary": [
+        "c03_no_body_flag_null"
+      ]
+    },
+    "X12_line_start_exception_dropped": {
+      "want": "red",
+      "primary": [
+        "c07_indentation"
+      ]
+    },
+    "X13_unjoin_without_anchors": {
+      "want": "red",
+      "primary": [
+        "c07_indentation"
+      ]
+    },
+    "X14_squeeze_before_strip": {
+      "want": "red",
+      "primary": [
+        "c01_padded_emails"
+      ]
+    },
+    "X15_threshold_15": {
+      "want": "red",
+      "primary": [
+        "c09_threshold_sweep"
+      ]
+    },
+    "X16_threshold_17": {
+      "want": "red",
+      "primary": [
+        "c09_threshold_sweep"
+      ]
+    },
+    "X17_wide_spaces_not_in_H": {
+      "want": "red",
+      "primary": [
+        "c09_threshold_sweep"
+      ]
+    },
+    "X18_cr_in_H": {
+      "want": "red",
+      "primary": [
+        "c06_line_breaks"
+      ]
+    },
+    "X19_subject_squeezed": {
+      "want": "red",
+      "primary": [
+        "c15_subject_unchanged"
+      ]
+    },
+    "X21_joiners_removed_unconditionally": {
+      "want": "red",
+      "primary": [
+        "c02_clean_and_joiners"
+      ]
+    },
+    "X22_flag_always_true": {
+      "want": "red",
+      "primary": [
+        "c02_clean_and_joiners",
+        "c12_orphan_joiner_only"
+      ]
+    },
+    "X23_cut_at_source_constant": {
+      "want": "red",
+      "primary": [
+        "c14_cut_at_source"
+      ]
+    },
+    "X24_no_unjoin": {
+      "want": "red",
+      "primary": [
+        "c01_padded_emails"
+      ]
+    },
+    "X25_unjoin_single_joiner_only": {
+      "want": "red",
+      "primary": [
+        "c01_padded_emails"
+      ]
+    },
+    "X26_flag_kept_on_list": {
+      "want": "red",
+      "primary": [
+        "c10_frames"
+      ]
+    },
+    "X27_list_v_2": {
+      "want": "red",
+      "primary": [
+        "c10_frames"
+      ]
+    },
+    "X08_helper_granted_to_public": {
+      "want": "red",
+      "primary": [
+        "c16_catalogue"
+      ]
+    },
+    "X20_reader_security_invoker": {
+      "want": "red",
+      "primary": [
+        "c16_catalogue"
+      ]
+    },
+    "N01_noop": {
+      "want": "not_applied",
+      "primary": []
+    },
+    "X28_whole_body_list_flag_readded": {
+      "want": "red",
+      "primary": [
+        "c18_list_time_at_cap"
+      ]
+    }
+  },
+  "rollback_mutants": {
+    "R1_one_character_in_restored_get_body": "red",
+    "R3_restored_without_security_definer": "red",
+    "R4_reader_revoke_grant_lines_skipped": "harmless",
+    "R6_helper_not_dropped": "red",
+    "R7_grant_to_anon_after_restore": "red"
+  },
+  "fixture_messages": 18,
+  "prod_postcheck_md5": "7eaeb241778a8217f86c5d6894f1b2db",
   "files": {
     "supabase/migrations/20261123180000_backlog_4263_mcp_message_whitespace.sql": "41a09cb4d56b424e83337c3c6997639c",
     "supabase/tests/backlog-4263-sync2-w/apply-20261123180000.sql": "88c1e9e1d89bf25ac255b989128c2ecf",
-    "supabase/tests/backlog-4263-sync2-w/rollback-20261123180000.sql": "41cd5221c461dbf286d96fce35eb3be0"
+    "supabase/tests/backlog-4263-sync2-w/rollback-20261123180000.sql": "41cd5221c461dbf286d96fce35eb3be0",
+    "supabase/tests/backlog-4263-sync2-w/harness-w-fixtures.sql": "16b5e6ab25bc86de9bb3f3aee0706146",
+    "supabase/tests/backlog-4263-sync2-w/harness-w-structure.sql": "26789a58e9291915cd958abf75a8bc9f",
+    "supabase/tests/backlog-4263-sync2-w/harness-w-controls.sql": "73e4a7db27786b091a08549ab35e9730",
+    "supabase/tests/backlog-4263-sync2-w/harness-w-mutants.sql": "bc33180817479bd9cfb3bfffb4d301f1",
+    "supabase/tests/backlog-4263-sync2-w/harness-w-cap.sql": "4abe23e7a342a200c3d85a046a020dbf"
   }
 }

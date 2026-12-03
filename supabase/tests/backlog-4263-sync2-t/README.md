@@ -13,6 +13,19 @@ full or split run has not yet run on the test project. A dry run on a self-hoste
 `last_outcome` and `reads` were STABLE, so inside an expression that also makes a tool call they read the statement's
 snapshot and missed the call's own rows; both are VOLATILE since.
 
+## After 20261123180000 (backlog-4263-sync2-w): not applicable, declared
+
+20261123180000 re-creates `_mcp_r_list_deal_messages` and `_mcp_r_get_message`. On a database where its ledger row
+exists and both readers are at its bodies (every other function of this migration at this file's text), the applied
+check of every harness file here raises `H4263T_LATER {"later_version": "20261123180000"}` (P0001) instead of its
+generic refusal. Every reporter (`report`, `report-fixtures`, `report-structure`) reads exactly that as
+`not applicable after 20261123180000 (declared)` (exit 0); any other refusal, another SQLSTATE, or the marker naming
+another version is a problem. To run this harness again, roll 20261123180000 back first
+(`../backlog-4263-sync2-w/rollback-20261123180000.sql`).
+
+`rollback-20261123140000.sql` is not changed: after 20261123180000 its pre-check refuses (the readers are not at the
+body 20261123140000 wrote). Order: `rollback-20261123180000.sql` first, then `rollback-20261123140000.sql`.
+
 ## Order on the test project (one engineer at a time; a before-note to the coordinator for each apply)
 
 1. `20261123100000` (S1) and `20261123130000` (S2) are applied. T-S refuses to apply without S1's columns and state
