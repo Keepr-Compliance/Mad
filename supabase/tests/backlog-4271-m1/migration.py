@@ -995,10 +995,13 @@ def _facts(fn):
 _readers = ', '.join(f"'{x}'" for x in READERS_SPELLED)
 _fn_facts = ',\n    '.join(f"'{fn}', {_facts(fn)}" for fn in SIGS)
 _ALLP = 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'
+_COLP = 'SELECT, INSERT, UPDATE, REFERENCES'
 _tab_facts = ',\n    '.join(
     f"'{t}', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = 'public.{t}'::regclass)"
     f" AND NOT has_table_privilege('anon', 'public.{t}', '{_ALLP}') AND NOT has_table_privilege('authenticated', 'public.{t}', '{_ALLP}')"
     f" AND NOT has_table_privilege('service_role', 'public.{t}', '{_ALLP}')"
+    # column-level grants are not seen by has_table_privilege: none of any kind for the three API roles
+    + ''.join(f" AND NOT has_any_column_privilege('{r}', 'public.{t}', '{_COLP}')" for r in ('anon', 'authenticated', 'service_role'))
     + (f" AND has_table_privilege('mcp_reader', 'public.{t}', 'SELECT')"
        f" AND NOT has_table_privilege('mcp_reader', 'public.{t}', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')"
        f" AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = '{t}' AND p.policyname = '{t}_select_own'"
