@@ -7,8 +7,10 @@
  *   independently of gen.py), and each file pins exactly the functions its migration defines;
  * - each post-check is one read-only SELECT: no data-changing or schema-changing keyword outside string
  *   literals, no count(*), no literal UUID;
- * - labels: only four kinds may be REPORT ONLY, and no assertion about PUBLIC, anon, authenticated, service_role or
- *   mcp_reader is REPORT ONLY (one named service_role exception for tables created before the lane).
+ * - labels: only five kinds may be REPORT ONLY, and no assertion about PUBLIC, anon, authenticated, service_role or
+ *   mcp_reader is REPORT ONLY (one named service_role exception for tables created before the lane);
+ * - named finals: the list comes from the generator (expected.json named_finals); every final below the highest
+ *   version is frozen at its recorded md5, and postcheck-final-249.sql at 009878b2f45895b40c95b8f7524e047f.
  * The post-checks themselves were run on the test project (supabase/tests/backlog-4263-prod-verify/verify-run.sql and
  * verify-controls.sql).
  */
@@ -39,12 +41,21 @@ const LANE = readdirSync(MIGRATIONS)
 const VERSIONS = LANE.map((f) => f.slice(0, 14));
 /**
  * postcheck-final.sql is the state after the ten files FIRST .. LAST (production runs it before any later lane
- * migration); postcheck-final-249.sql, present once a later lane migration exists, is the state after the last one.
+ * migration). The named finals come from the generator (expected.json named_finals): postcheck-<name>.sql is the state
+ * after every lane version up to and including its last; the versions are re-derived here from the migration files.
  */
+type NamedFinal = { name: string; last: string; versions: string[]; frozen_md5: string | null };
+const EXPECTED = JSON.parse(readFileSync(join(REPO, 'supabase/tests/backlog-4263-prod/expected.json'), 'utf8')) as {
+  named_finals: NamedFinal[];
+  frozen_finals: Record<string, string>;
+};
+const NAMED: NamedFinal[] = EXPECTED.named_finals;
 const FINALS: Array<[string, string[]]> = [
   ['final', VERSIONS.filter((v) => v <= LAST)],
-  ...(VERSIONS.some((v) => v > LAST) ? [['final-249', VERSIONS] as [string, string[]]] : []),
+  ...NAMED.map((f) => [f.name, VERSIONS.filter((v) => v <= f.last)] as [string, string[]]),
 ];
+/** frozen independently of the generator: the 2.49 final's bytes as they were applied */
+const FINAL_249_MD5 = '009878b2f45895b40c95b8f7524e047f';
 
 /** name -> body (dollar-quoted text exactly as written) of each top-level CREATE FUNCTION, last definition wins. */
 function bodies(sql: string): Map<string, string> {
@@ -134,6 +145,7 @@ const REPORT_KINDS = [
   'check definition text',
   'index predicate text',
   'pre-lane table grants to service_role',
+  'policy qual text',
 ];
 const API = ['PUBLIC', 'anon', 'authenticated', 'service_role', 'mcp_reader'];
 /** The rows of one VALUES CTE, each as its list of single-quoted values. */
@@ -212,6 +224,18 @@ describe('BACKLOG-4263 production post-checks', () => {
       .sort();
     expect(files).toEqual(VERSIONS);
     for (const [k] of FINALS) expect(existsSync(FILE(k))).toBe(true);
+  });
+
+  it('the named finals: the last covers the highest version, every final below it is frozen at its md5', () => {
+    expect(NAMED.length).toBeGreaterThanOrEqual(1);
+    expect(NAMED[0].name).toBe('final-249');
+    expect(NAMED[NAMED.length - 1].last).toBe(VERSIONS[VERSIONS.length - 1]);
+    for (const f of NAMED) expect(`${f.name} ${f.versions.join(',')}`).toBe(`${f.name} ${VERSIONS.filter((v) => v <= f.last).join(',')}`);
+    const below = NAMED.filter((f) => f.last < VERSIONS[VERSIONS.length - 1]).map((f) => f.name);
+    expect(Object.keys(EXPECTED.frozen_finals).sort()).toEqual(['final', ...below].sort());
+    for (const [name, m] of Object.entries(EXPECTED.frozen_finals)) expect(`${name} ${md5(read(FILE(name)))}`).toBe(`${name} ${m}`);
+    expect(EXPECTED.frozen_finals['final-249']).toBe(FINAL_249_MD5);
+    expect(md5(read(FILE('final-249')))).toBe(FINAL_249_MD5);
   });
 
   it.each(VERSIONS)('postcheck-%s pins exactly the functions its migration defines, at the body md5 of the migration text', (v) => {
@@ -327,7 +351,7 @@ describe('BACKLOG-4263 production post-checks', () => {
     expect(pc).toContain(`'POSTCHECK ${k} FAILED: '`);
   });
 
-  it.each([...VERSIONS, ...FINALS.map((f) => f[0])])('postcheck-%s labels: report-only only for the four named kinds, never for an API role', (k) => {
+  it.each([...VERSIONS, ...FINALS.map((f) => f[0])])('postcheck-%s labels: report-only only for the five named kinds, never for an API role', (k) => {
     const pc = read(FILE(k));
     const rules = [...pc.slice(pc.indexOf('rule(kind, must) AS (VALUES'), pc.indexOf('checks(id, kind')).matchAll(/\('([^']+)', (true|false)\)/g)];
     expect(rules.length).toBeGreaterThan(5);
