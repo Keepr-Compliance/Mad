@@ -402,6 +402,26 @@ describe('BACKLOG-4263 call shape', () => {
     expect(g).toContain("    if got != {'later_version': W_VERSION} or not msg[m.end() + end:].startswith('\\nCONTEXT:'):");
   });
 
+  it('after 20261203100000: every stage guard of s2, w and t refuses once, and nothing else in it changed', () => {
+    const hunk = (m: string): string =>
+      "  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261203100000') THEN\n" +
+      `    RAISE EXCEPTION '${m} %', jsonb_build_object('later_version', '20261203100000');\n  END IF;\n`;
+    const files: Array<[string, string]> = [
+      ['backlog-4263-sync2-s2/harness-s2.sql', 'H4263S2_LATER'],
+      ...['harness-t.sql', 'harness-t-fixtures.sql', 'harness-t-structure.sql', 'harness-t-controls.sql', 'harness-t-mutants.sql'].map(
+        (f) => [`backlog-4263-sync2-t/${f}`, 'H4263T_LATER'] as [string, string]),
+      ...['fixtures', 'structure', 'controls', 'mutants-1', 'mutants-2', 'mutants-3', 'mutants-4', 'cap', 'bound-probe'].map(
+        (f) => [`backlog-4263-sync2-w/harness-w-${f}.sql`, 'H4263W_LATER'] as [string, string]),
+    ];
+    for (const [f, m] of files) {
+      const h = read(f);
+      expect(`${f} ${h.split(hunk(m)).length - 1}`).toBe(`${f} 1`);
+      // the refusal is the last statement of the guard block, the guard is the first block
+      expect(h.indexOf(hunk(m))).toBeLessThan(h.indexOf('$guard4263') + 2000);
+    }
+    expect(read('backlog-4263-sync2-erase/harness.py')).toContain('  END IF;\n""" + M1_HUNK + """END\n$guard4263e$;"""');
+  });
+
   it('S1: the rollback step declares one outcome after 20261123130000, read from the ledger and the body md5', () => {
     const h = read('backlog-4263-sync2-s1/harness-s1.sql');
     expect(h).toContain("later := EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261123130000')");

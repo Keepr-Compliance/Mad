@@ -788,6 +788,9 @@ def transport(raw, marker):
 def later_declared(raw):
     """None unless the call ended in the applied check's declared refusal (H4263T_LATER, P0001, one HTTP 400 line);
     then (lines, ok): ok only when it names exactly the later version 20261123180000."""
+    declared_m1 = m1_declared(raw)   # the guard's refusal once 20261203100000 is in the ledger (same marker)
+    if declared_m1 and declared_m1[1]:
+        return declared_m1
     lines = raw.replace('\r\n', '\n').split('\n')
     if [l.strip() for l in lines if l.startswith('kt-sql: HTTP')] != ['kt-sql: HTTP 400']:
         return None
@@ -799,9 +802,9 @@ def later_declared(raw):
         got, end = json.JSONDecoder().raw_decode(msg[m.end():])
     except ValueError:
         return [f'NOT OK: {LATER_MARKER} is not complete JSON'], False
-    if got not in ({'later_version': W_VERSION}, {'later_version': M1_VERSION}) or not msg[m.end() + end:].startswith('\nCONTEXT:'):
+    if got != {'later_version': W_VERSION} or not msg[m.end() + end:].startswith('\nCONTEXT:'):
         return [f'NOT OK: {LATER_MARKER} without the later version {W_VERSION}: {json.dumps(got)[:200]}'], False
-    return [f"not applicable after {got['later_version']} (declared)"], True
+    return [f'not applicable after {W_VERSION} (declared)'], True
 
 
 def m1_declared(raw):  # the guard refusal; read by later_declared() in the reports
