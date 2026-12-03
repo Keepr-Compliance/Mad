@@ -21,7 +21,11 @@ character. Generated SQL is ASCII-only except U+2026, which occurs only where th
 
   python3 gen.py              write the files
   python3 gen.py check        regenerate in memory; exit 1 if any written file differs
-  python3 gen.py selftest     the static checks (C16, ASCII) against mutated texts; each mutation must turn them red
+  python3 gen.py selftest     the static checks (C16, ASCII), the stage rules and the mutants partition against mutated
+                              texts; each mutation must turn them red; then the reporter and the verdict on canned outputs
+  python3 gen.py report <out> <mode>         one call's output (modes: fixtures, structure, controls, mutants-1 ...
+                                             mutants-4, cap; 'mutants' is refused, the stage is split)
+  python3 gen.py verdict <out>...            the mutants stage over all its parts' outputs
 """
 import hashlib
 import json
@@ -590,10 +594,14 @@ def run_controls(names, var):
 """ for c in names)
 
 
-def mut_block(mid, ex, proof, prim, under):
+def mut_block(mid, ex, proof, prim, under, timed=False):
+    """timed (the mutants parts only): the mutant's record also carries 'ms', from before it is installed to after its
+    controls and its undo"""
+    t0 = '    t_m := clock_timestamp();\n' if timed else ''
+    ms_ = ", 'ms', round(extract(epoch FROM clock_timestamp() - t_m) * 1000)::int" if timed else ''
     return f"""  -- {mid}
   BEGIN
-    o := '{{}}';
+{t0}    o := '{{}}';
     applied := NULL;
 {ex}    applied := {proof};
     IF applied IS NOT TRUE THEN RAISE EXCEPTION '{NOT_APPLIED_ERROR}'; END IF;
@@ -601,7 +609,7 @@ def mut_block(mid, ex, proof, prim, under):
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-mutant' THEN o := o || jsonb_build_object('error', SQLERRM); END IF;
   END;
-  PERFORM pg_temp.rec('mutant:{mid}', o || jsonb_build_object('applied', applied, 'want', '{WANT[mid]}'));
+  PERFORM pg_temp.rec('mutant:{mid}', o || jsonb_build_object('applied', applied, 'want', '{WANT[mid]}'{ms_}));
   IF pg_temp.w_fp() IS DISTINCT FROM (SELECT v #>> '{{}}' FROM pg_temp.t_out WHERE k = 'baseline_fp') THEN RAISE EXCEPTION 'MUTANT NOT RESTORED {mid}'; END IF;
 """
 
@@ -636,7 +644,29 @@ REFUSE_HOSTED = ("  IF EXISTS (SELECT 1 FROM auth.users u WHERE md5(u.id::text) 
 HOSTED_BODY_MAX = 200000   # characters: the largest fixture body any hosted-bound stage may write
 
 
-def head(name, what, nas_only=False):
+WAL_START = """DO $wal0_4263w$
+BEGIN
+  BEGIN
+    PERFORM pg_temp.rec('wal_start', to_jsonb(pg_current_wal_insert_lsn()::text));
+  EXCEPTION WHEN OTHERS THEN
+    PERFORM pg_temp.rec('wal_start', 'null'::jsonb);
+  END;
+END $wal0_4263w$;
+"""
+# report only (no control on it): WAL this call wrote from after the guard and the helpers to just before its RAISE
+WAL_END = """DO $wal1_4263w$
+BEGIN
+  BEGIN
+    PERFORM pg_temp.rec('wal_bytes', to_jsonb(pg_wal_lsn_diff(pg_current_wal_insert_lsn(),
+                                                            ((SELECT v #>> '{}' FROM pg_temp.t_out WHERE k = 'wal_start'))::pg_lsn)));
+  EXCEPTION WHEN OTHERS THEN
+    PERFORM pg_temp.rec('wal_bytes', to_jsonb('ERROR ' || SQLSTATE));
+  END;
+END $wal1_4263w$;
+"""
+
+
+def head(name, what, nas_only=False, wal=False):
     marker = (REFUSE_HOSTED + f"""  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE {NAS_MARKER}) THEN
     RAISE EXCEPTION 'harness-w-cap refuses to run: DRY-RUN DATABASE ONLY (dry-run database marker absent)';
   END IF;
@@ -665,7 +695,7 @@ BEGIN
 $guard4263w$;
 SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '240s';
-{STATE_CHECK}{HELPERS_T}DO $t0_4263w$ BEGIN PERFORM pg_temp.rec('t_fixture_start', to_jsonb(clock_timestamp())); END $t0_4263w$;
+{STATE_CHECK}{HELPERS_T}{WAL_START if wal else ''}DO $t0_4263w$ BEGIN PERFORM pg_temp.rec('t_fixture_start', to_jsonb(clock_timestamp())); END $t0_4263w$;
 {FIXTURES_SQL}DO $t1_4263w$ BEGIN PERFORM pg_temp.rec('t_fixture_end', to_jsonb(clock_timestamp())); END $t1_4263w$;
 """
 
@@ -714,13 +744,15 @@ BEGIN
   END;
 END $rb{tag}$;
 """
-CONTROLS_BLOCK = lambda tag, names, muts, under: f"""DO $cb{tag}$
-DECLARE res text; base jsonb := '{{}}'; o jsonb; applied boolean;
+def CONTROLS_BLOCK(tag, names, muts, under, timed=False):
+    t_decl = ' t_m timestamptz;' if timed else ''
+    return f"""DO $cb{tag}$
+DECLARE res text; base jsonb := '{{}}'; o jsonb; applied boolean;{t_decl}
 BEGIN
   PERFORM pg_temp.rec('t_{tag}_start', to_jsonb(clock_timestamp()));
 {run_controls(names, 'base')}  PERFORM pg_temp.rec('controls_{tag}', base);
   PERFORM pg_temp.rec('baseline_fp', to_jsonb(pg_temp.w_fp()));
-{''.join(mut_block(*m, under) for m in muts)}  PERFORM pg_temp.rec('fp_end', to_jsonb(pg_temp.w_fp()));
+{''.join(mut_block(*m, under, timed=timed) for m in muts)}  PERFORM pg_temp.rec('fp_end', to_jsonb(pg_temp.w_fp()));
   PERFORM pg_temp.rec('t_{tag}_end', to_jsonb(clock_timestamp()));
 END $cb{tag}$;
 """
@@ -814,17 +846,97 @@ H_CONTROLS = (head('harness-w-controls.sql', 'controls call: apply and post-chec
               + ROLLBACK_STEP('1') + STATE_REC('rolled_back') + CONTROLS_BLOCK('rolled_back', ['c_old_frames'], [], [])
               + APPLY + STATE_REC('reapplied') + CONTROLS_BLOCK('reapplied', ['c01_padded_emails', 'c10_frames'], [], [])
               + SECOND_SEND + ROLLBACK_STEP('2') + STATE_REC('rolled_back_2') + RESULT('W4263_RESULT'))
-H_MUTANTS = (head('harness-w-mutants.sql', f'mutants call: apply, {len(MUTS) - 1} mutants and the negative control, each proven installed, every control under each, the catalogue fingerprint compared after each; the rollback file.')
-             + MODE('mutants') + LIB['controls'] + FP140 + APPLY_STEP
-             + CONTROLS_BLOCK('applied', [], MUTS, CONTROLS)
-             + ROLLBACK_STEP('1') + STATE_REC('rolled_back') + RESULT('W4263_RESULT'))
+# ------------------------------------------------------------------------------------------------ the mutants stage, in parts
+# Calls are kept short: no call whose dry-run time x 2 exceeds 30 s. The mutants stage (30 real mutants, every control
+# under each) is therefore split into parts, each one self-contained call: guard, state check, fixtures, apply, its share
+# of the mutants, the negative control, the rollback file, the RAISE.
+# The estimate of a part's dry-run time: PART_OVERHEAD_MS (fixtures, apply, rollback, the negative control under every
+# control) plus, per mutant, the ms of its cost class. The classes come from the per-mutant 'ms' the parts record,
+# measured on the dry-run database (the slower of the plain and the other-users'-rows run, rounded up to its class).
+PART_BUDGET_MS = 10000
+COST_CLASS_MS = {'S': 500, 'M': 800, 'L': 1200}
+PART_OVERHEAD_MS = 1500
+MUTANT_COST = {
+    'W1_list_read_log_insert_dropped': 'M', 'W2_get_read_log_insert_dropped': 'M', 'W3_list_too_large_limit_900000': 'M',
+    'W4_get_too_large_limit_900000': 'M', 'X01_collapse_includes_line_breaks': 'M', 'X02_texts_squeezed_too': 'M',
+    'X03_snippet_collapse_before_strip': 'M', 'X04_flag_always_false': 'M', 'X05_no_body_false': 'M',
+    'X06_parts_on_unsqueezed_text': 'M', 'X07_get_v_left_at_1': 'M', 'X09_flag_section2_definition': 'M',
+    'X11_channel_test_before_null': 'M', 'X12_line_start_exception_dropped': 'M', 'X13_unjoin_without_anchors': 'M',
+    'X14_squeeze_before_strip': 'M', 'X15_threshold_15': 'M', 'X16_threshold_17': 'M', 'X17_wide_spaces_not_in_H': 'M',
+    'X18_cr_in_H': 'M', 'X19_subject_squeezed': 'M', 'X21_joiners_removed_unconditionally': 'M', 'X22_flag_always_true': 'M',
+    'X23_cut_at_source_constant': 'M', 'X24_no_unjoin': 'M', 'X25_unjoin_single_joiner_only': 'M', 'X26_flag_kept_on_list': 'M',
+    'X27_list_v_2': 'M', 'X08_helper_granted_to_public': 'M', 'X20_reader_security_invoker': 'M',
+}
+MUTANT_PARTS = [
+    ['W1_list_read_log_insert_dropped', 'W2_get_read_log_insert_dropped', 'W3_list_too_large_limit_900000',
+     'W4_get_too_large_limit_900000', 'X01_collapse_includes_line_breaks', 'X02_texts_squeezed_too', 'X03_snippet_collapse_before_strip',
+     'X04_flag_always_false'],
+    ['X05_no_body_false', 'X06_parts_on_unsqueezed_text', 'X07_get_v_left_at_1', 'X09_flag_section2_definition',
+     'X11_channel_test_before_null', 'X12_line_start_exception_dropped', 'X13_unjoin_without_anchors'],
+    ['X14_squeeze_before_strip', 'X15_threshold_15', 'X16_threshold_17', 'X17_wide_spaces_not_in_H', 'X18_cr_in_H',
+     'X19_subject_squeezed', 'X21_joiners_removed_unconditionally', 'X22_flag_always_true'],
+    ['X23_cut_at_source_constant', 'X24_no_unjoin', 'X25_unjoin_single_joiner_only', 'X26_flag_kept_on_list', 'X27_list_v_2',
+     'X08_helper_granted_to_public', 'X20_reader_security_invoker'],
+]
+# the hosted-bound mutant set: every real mutant of FN_MUTANTS and DDL_MUTANTS (X28 is the cap stage's), read from those
+# lists, not from the partition
+REAL_MUTANTS = [m[0] for m in FN_MUTANTS] + [m[0] for m in DDL_MUTANTS]
+assert len(REAL_MUTANTS) == 30 and [m[0] for m in MUTS] == REAL_MUTANTS + [NEG[0]]
+
+
+def part_estimate_ms(part, cost=None):
+    cost = MUTANT_COST if cost is None else cost
+    return PART_OVERHEAD_MS + sum(COST_CLASS_MS[cost[m]] for m in part)
+
+
+def partition_problems(parts, cost=None):
+    """[] when every real mutant is in exactly one part, no part names anything else, every mutant has a cost class and
+    no part's estimated dry-run time exceeds PART_BUDGET_MS"""
+    cost = MUTANT_COST if cost is None else cost
+    p = []
+    seen = [m for part in parts for m in part]
+    for m in REAL_MUTANTS:
+        n = seen.count(m)
+        if n == 0:
+            p.append(f'partition: {m} is in no part')
+        elif n > 1:
+            p.append(f'partition: {m} is in {n} parts')
+    for m in sorted(set(seen) - set(REAL_MUTANTS)):
+        p.append(f'partition: {m} is not a hosted-bound mutant (the negative control is added to every part by the generator)')
+    for m in REAL_MUTANTS:
+        if cost.get(m) not in COST_CLASS_MS:
+            p.append(f'partition: {m} has no cost class')
+    if not p:
+        for i, part in enumerate(parts, 1):
+            if not part:
+                p.append(f'partition: part {i} is empty')
+            est = part_estimate_ms(part, cost)
+            if est > PART_BUDGET_MS:
+                p.append(f'partition: part {i} is estimated at {est} ms on the dry-run database (budget {PART_BUDGET_MS} ms)')
+    return p
+
+
+_pp = partition_problems(MUTANT_PARTS)
+if _pp:
+    raise SystemExit('PARTITION RED:\n' + '\n'.join(_pp))
+MUT_BY_ID = {m[0]: m for m in MUTS}
+PART_NAMES = [f'harness-w-mutants-{i}.sql' for i in range(1, len(MUTANT_PARTS) + 1)]
+PART_MODES = [f'mutants-{i}' for i in range(1, len(MUTANT_PARTS) + 1)]
+PART_OF = {m: PART_MODES[i] for i, part in enumerate(MUTANT_PARTS) for m in part}
+H_PARTS = {}
+for _i, (_pn, _part) in enumerate(zip(PART_NAMES, MUTANT_PARTS), 1):
+    _muts = [MUT_BY_ID[m] for m in _part] + [MUT_BY_ID[NEG[0]]]
+    H_PARTS[_pn] = (head(_pn, f'mutants call, part {_i} of {len(MUTANT_PARTS)}: apply, {len(_part)} mutants and the negative control, each proven installed, every control under each, the catalogue fingerprint compared after each; the rollback file.', wal=True)
+                    + MODE(f'mutants-{_i}') + LIB['controls'] + FP140 + APPLY_STEP
+                    + CONTROLS_BLOCK('applied', [], _muts, CONTROLS, timed=True)
+                    + ROLLBACK_STEP('1') + STATE_REC('rolled_back') + WAL_END + RESULT('W4263_RESULT'))
 H_CAP = (head('harness-w-cap.sql', 'cap call, DRY-RUN DATABASE ONLY: 101 email bodies of 1,000,000 characters, the list page timed on the 140000 readers, apply, c18, the whole-body list flag mutant, the rollback file.', nas_only=True)
          + MODE('cap') + LIB['controls'] + LIB['cap'] + FP140 + APPLY_STEP
          + CONTROLS_BLOCK('applied', ['c18_list_time_at_cap'], CAPMUTS, ['c18_list_time_at_cap'])
          + ROLLBACK_STEP('1') + STATE_REC('rolled_back') + RESULT('W4263_RESULT'))
 HARNESSES = {'harness-w-fixtures.sql': H_FIXTURES, 'harness-w-structure.sql': H_STRUCTURE, 'harness-w-controls.sql': H_CONTROLS,
-             'harness-w-mutants.sql': H_MUTANTS, 'harness-w-cap.sql': H_CAP}
-HOSTED = ['harness-w-fixtures.sql', 'harness-w-structure.sql', 'harness-w-controls.sql', 'harness-w-mutants.sql']
+             **H_PARTS, 'harness-w-cap.sql': H_CAP}
+HOSTED = ['harness-w-fixtures.sql', 'harness-w-structure.sql', 'harness-w-controls.sql'] + PART_NAMES
 NAS_ONLY = ['harness-w-cap.sql']
 assert sorted(HOSTED + NAS_ONLY) == sorted(HARNESSES)
 assert max(len(b) for b in BD.values() if b) <= HOSTED_BODY_MAX
@@ -844,6 +956,15 @@ def stage_problems(h):
         big = [int(x) for x in re.findall(r'repeat\([^()]*?,\s*(\d+)\)', t) if int(x) > HOSTED_BODY_MAX]
         if big:
             p.append(f'{n}: a repeat() of {max(big)} characters (limit {HOSTED_BODY_MAX})')
+    for n, part in zip(PART_NAMES, MUTANT_PARTS):
+        t = h.get(n, '')
+        got = re.findall(r"PERFORM pg_temp\.rec\('mutant:(\w+)'", t)
+        if got.count(NEG[0]) != 1:
+            p.append(f'{n}: the negative control {NEG[0]} is not in this part exactly once ({got.count(NEG[0])})')
+        if sorted(x for x in got if x != NEG[0]) != sorted(part):
+            p.append(f'{n}: its mutants differ from the partition: {sorted(set(got) ^ set(part + [NEG[0]]))}')
+        if t.count(WAL_START) != 1 or t.count(WAL_END) != 1:
+            p.append(f'{n}: does not record its WAL bytes once')
     for n in NAS_ONLY:
         t = h[n]
         if t.count(REFUSE_HOSTED) != 1 or t.count(NAS_MARKER) != 1 or GUARD_B in t:
@@ -909,13 +1030,20 @@ def ms(res, a, b):
 APPLIED_STATE = {'list_md5': NEW_LIST_MD5, 'get_md5': NEW_GET_MD5, 'helpers': 2, 'ledger': 1}
 ROLLED_BACK_STATE = {'list_md5': OLD_LIST_MD5, 'get_md5': OLD_GET_MD5, 'readers_same_as_before_apply': True, 'helpers': 0, 'ledger': 0, 'reader_create': False}
 FIXTURE_EXPECT = {'messages': len(FX), 'stored_as_given': sorted(EXP), 'null_bodies': 2, 'truncated': [True]}
-EXPECT_MUTANTS = {'structure': [m[0] for m in STRUCTURE_MUTS], 'mutants': [m[0] for m in MUTS], 'cap': [m[0] for m in CAPMUTS],
-                  'controls': []}
-EXPECT_CONTROLS = {'structure': ['c04_texts_unchanged'], 'controls': CONTROLS, 'mutants': [], 'cap': ['c18_list_time_at_cap']}
+EXPECT_MUTANTS = {'structure': [m[0] for m in STRUCTURE_MUTS], 'cap': [m[0] for m in CAPMUTS], 'controls': [],
+                  **{pm: part + [NEG[0]] for pm, part in zip(PART_MODES, MUTANT_PARTS)}}
+EXPECT_CONTROLS = {'structure': ['c04_texts_unchanged'], 'controls': CONTROLS, 'cap': ['c18_list_time_at_cap'], **{pm: [] for pm in PART_MODES}}
+MODES = ['fixtures', 'structure', 'controls'] + PART_MODES + ['cap']
+SPLIT_MSG = (f'NOT OK: the mutants stage is split into {len(PART_MODES)} calls: report each with mode '
+             f'{PART_MODES[0]} ... {PART_MODES[-1]}, then all of them together with `gen.py verdict <out>...`')
 
 
 def report(raw, mode):
     """(lines, ok) for one call of the given mode"""
+    if mode == 'mutants':
+        return [SPLIT_MSG], False
+    if mode not in MODES:
+        return [f'NOT OK: unknown mode {mode!r} (one of {", ".join(MODES)})'], False
     if mode == 'fixtures':
         prob, res = transport(raw, 'W4263_FIXTURES')
         if prob:
@@ -966,7 +1094,8 @@ def report(raw, mode):
         red = sorted(c for c in (o if isinstance(o, dict) else {}) if c.startswith('c') and not str(o[c]).startswith('PASS'))
         ok = tag == 'CAUGHT'
         bad += not ok
-        out.append(f"{tag} {mid} primary={','.join(PRIMARY[mid])} red={','.join(red)}")
+        ms_ = f" ms={o.get('ms')}" if isinstance(o, dict) and 'ms' in o else ''
+        out.append(f"{tag} {mid} primary={','.join(PRIMARY[mid])} red={','.join(red)}{ms_}")
     if EXPECT_MUTANTS[mode] and res.get('fp_end') != res.get('baseline_fp'):
         out.append('BAD  the catalogue fingerprint at the end differs from the baseline')
         bad += 1
@@ -999,8 +1128,48 @@ def report(raw, mode):
                    f"{res.get('cap_wal_bytes')})")
     elif mode == 'controls':
         out.append('LIMIT: c18 (list time at the upload cap) is not in this stage; it runs on the dry-run database only (harness-w-cap.sql)')
+    elif mode in PART_MODES:
+        est = part_estimate_ms(MUTANT_PARTS[PART_MODES.index(mode)])
+        out.append(f"report only: WAL bytes {res.get('wal_bytes')}; estimated dry-run ms {est} (budget {PART_BUDGET_MS})")
     out.append(f'controls={len(EXPECT_CONTROLS[mode])} mutant_entries={n_mut + n_neg} (real={n_mut} + negative={n_neg}) problems={bad}')
     return out, bad == 0
+
+
+def verdict(raws):
+    """(lines, ok) for the mutants stage over the outputs of its parts (any order): every part present exactly once and
+    clean by its own report, each of the REAL_MUTANTS CAUGHT exactly once, every part's negative control not applied"""
+    out, bad, by_mode = [], 0, {}
+    for i, raw in enumerate(raws, 1):
+        _prob, res = transport(raw, 'W4263_RESULT')
+        mode = res.get('mode') if isinstance(res, dict) else None
+        if mode not in PART_MODES:
+            out.append(f'output {i}: not a mutants part ({_prob or mode})')
+            bad += 1
+            continue
+        by_mode.setdefault(mode, []).append(raw)
+    caught, neg = [], 0
+    for mode in PART_MODES:
+        got = by_mode.get(mode, [])
+        if len(got) != 1:
+            out.append(f'{mode}: {"MISSING" if not got else f"given {len(got)} times"}')
+            bad += 1
+            continue
+        lines, ok = report(got[0], mode)
+        bad += not ok
+        caught += [l.split()[1] for l in lines if l.startswith('CAUGHT ')]
+        neg += sum(1 for l in lines if l.startswith('NEG_OK '))
+        out.append(f'{mode}: {lines[-1]}')
+    for m in REAL_MUTANTS:
+        if caught.count(m) != 1:
+            out.append(f'{m}: CAUGHT {caught.count(m)} times (want exactly 1)')
+            bad += 1
+    if neg != len(PART_MODES):
+        out.append(f'negative controls not applied: {neg} of {len(PART_MODES)}')
+        bad += 1
+    ok = bad == 0
+    out.append(f"{'W4263_MUTANTS_STAGE_OK' if ok else 'NOT OK'}: parts={len(by_mode)}/{len(PART_MODES)} caught_once="
+               f"{sum(1 for m in REAL_MUTANTS if caught.count(m) == 1)}/{len(REAL_MUTANTS)} negative_not_applied={neg}/{len(PART_MODES)} problems={bad}")
+    return out, ok
 
 
 def report_selftest(green_ok=False):
@@ -1011,7 +1180,7 @@ def report_selftest(green_ok=False):
     rolled = dict(ROLLED_BACK_STATE)
 
     def good(mode):
-        r = {'mode': mode, 'apply': dict(APPLIED_STATE), 'postcheck': 'ok', 'rollback_1': 'ok', 'state_rolled_back': rolled,
+        r = {'mode': mode, 'apply': dict(APPLIED_STATE), 'postcheck': 'ok', 'rollback_1': 'ok', 'state_rolled_back': dict(rolled),
              'baseline_fp': 'f', 'fp_end': 'f', 'controls_applied': {c: 'PASS' for c in EXPECT_CONTROLS[mode]}}
         for mid in EXPECT_MUTANTS[mode]:
             r['mutant:' + mid] = ({'applied': False, 'error': NOT_APPLIED_ERROR, 'want': 'not_applied'} if WANT[mid] == 'not_applied'
@@ -1029,16 +1198,23 @@ def report_selftest(green_ok=False):
         return r
     cp = lambda d: json.loads(json.dumps(d))
     cases = []
-    for mode in ('structure', 'controls', 'mutants', 'cap'):
+    for mode in ['structure', 'controls'] + PART_MODES + ['cap']:
         cases.append((f'{mode}: all good', mode, env('W4263_RESULT', good(mode)), True))
-    m = good('mutants'); m['mutant:X02_texts_squeezed_too']['c04_texts_unchanged'] = 'PASS'
-    cases.append(('mutants: a mutant not caught', 'mutants', env('W4263_RESULT', m), green_ok))
-    m = good('mutants'); m['mutant:X02_texts_squeezed_too']['applied'] = None
-    cases.append(('mutants: a mutant not applied', 'mutants', env('W4263_RESULT', m), False))
-    m = good('mutants'); m['mutant:N01_noop'] = {'applied': True}
-    cases.append(('mutants: negative control applied', 'mutants', env('W4263_RESULT', m), False))
-    m = good('mutants'); m['fp_end'] = 'g'
-    cases.append(('mutants: fingerprint differs', 'mutants', env('W4263_RESULT', m), False))
+    px2, px1 = PART_OF['X02_texts_squeezed_too'], PART_OF['X01_collapse_includes_line_breaks']
+    m = good(px2); m['mutant:X02_texts_squeezed_too']['c04_texts_unchanged'] = 'PASS'
+    cases.append((f'{px2}: a mutant not caught', px2, env('W4263_RESULT', m), green_ok))
+    m = good(px2); m['mutant:X02_texts_squeezed_too']['applied'] = None
+    cases.append((f'{px2}: a mutant not applied', px2, env('W4263_RESULT', m), False))
+    m = good(px2); del m['mutant:X02_texts_squeezed_too']
+    cases.append((f'{px2}: a mutant of the part missing from the result', px2, env('W4263_RESULT', m), False))
+    for pm in PART_MODES:
+        m = good(pm); m['mutant:N01_noop'] = {'applied': True}
+        cases.append((f'{pm}: negative control applied', pm, env('W4263_RESULT', m), False))
+    m = good(px2); m['fp_end'] = 'g'
+    cases.append((f'{px2}: fingerprint differs', px2, env('W4263_RESULT', m), False))
+    cases.append(('mutants: the unsplit mode is refused', 'mutants', env('W4263_RESULT', good(px2)), False))
+    other = next(pm for pm in PART_MODES if pm != px2)
+    cases.append((f'{other}: the output of {px2} given', other, env('W4263_RESULT', good(px2)), False))
     c = good('controls'); c['controls_applied']['c11_read_log'] = 'FAIL: x'
     cases.append(('controls: a control fails', 'controls', env('W4263_RESULT', c), False))
     c = good('controls'); c['second_send']['sqlstate'] = 'P0001'
@@ -1052,7 +1228,7 @@ def report_selftest(green_ok=False):
     cases.append(('structure: HTTP 200 (committed)', 'structure', env('W4263_RESULT', good('structure'), http='kt-sql: HTTP 200'), False))
     cases.append(('structure: another SQLSTATE', 'structure', env('W4263_RESULT', good('structure'), code='57014'), False))
     cases.append(('structure: the cap call given', 'structure', env('W4263_RESULT', good('cap')), False))
-    cases.append(('mutants: MUTANT NOT RESTORED', 'mutants', env('MUTANT NOT RESTORED X01_collapse_includes_line_breaks', {}), False))
+    cases.append((f'{px1}: MUTANT NOT RESTORED', px1, env('MUTANT NOT RESTORED X01_collapse_includes_line_breaks', {}), False))
     fx = {'mode': 'fixtures', 'fx': dict(FIXTURE_EXPECT), 'fx_state': {'list_md5': OLD_LIST_MD5, 'get_md5': OLD_GET_MD5}}
     cases.append(('fixtures: good', 'fixtures', env('W4263_FIXTURES', fx), True))
     f2 = cp(fx); f2['fx']['messages'] = 1
@@ -1064,11 +1240,27 @@ def report_selftest(green_ok=False):
         ok = got == want
         fails += not ok
         print(('ok   ' if ok else 'FAIL ') + f'report {name}: ok={got}, expected {want}')
+    # the stage verdict over all parts
+    allp = [env('W4263_RESULT', good(pm)) for pm in PART_MODES]
+    m = good(px2); m['mutant:X02_texts_squeezed_too']['c04_texts_unchanged'] = 'PASS'
+    missed = [env('W4263_RESULT', m) if pm == px2 else r for pm, r in zip(PART_MODES, allp)]
+    vcases = [('all parts good', allp, True), ('all parts good, given in reverse order', allp[::-1], True),
+              (f'{PART_MODES[-1]} missing', allp[:-1], False), (f'{PART_MODES[0]} missing', allp[1:], False),
+              (f'{PART_MODES[0]} given twice, {PART_MODES[-1]} missing', [allp[0]] + allp[:-1], False),
+              (f'a mutant not caught in {px2}', missed, green_ok), ('no output', [], False),
+              ('a structure output added', allp + [env('W4263_RESULT', good('structure'))], False)]
+    for name, raws, want in vcases:
+        _l, got = verdict(raws)
+        ok = got == want
+        fails += not ok
+        print(('ok   ' if ok else 'FAIL ') + f'verdict {name}: ok={got}, expected {want}')
     return fails
 
 OUTS.update({f'{REL}/{n}': h for n, h in HARNESSES.items()})
 FACTS.update({'controls': CONTROLS, 'mutants': {m[0]: {'want': WANT[m[0]], 'primary': PRIMARY[m[0]]} for m in MUTS + CAPMUTS},
-              'rollback_mutants': {r[0]: r[4] for r in RB_MUTANTS}, 'fixture_messages': len(FX), 'prod_postcheck_md5': md5(POSTCHECK)})
+              'rollback_mutants': {r[0]: r[4] for r in RB_MUTANTS}, 'fixture_messages': len(FX), 'prod_postcheck_md5': md5(POSTCHECK),
+              'mutant_parts': {pn: part for pn, part in zip(PART_NAMES, MUTANT_PARTS)},
+              'part_budget_ms': PART_BUDGET_MS, 'part_estimate_ms': {pn: part_estimate_ms(part) for pn, part in zip(PART_NAMES, MUTANT_PARTS)}})
 FACTS['files'] = {k: md5(v) for k, v in OUTS.items()}
 OUTS[f'{REL}/catalog-facts.json'] = json.dumps(FACTS, indent=2) + '\n'
 
@@ -1115,7 +1307,12 @@ def selftest(green_ok=False):
             ('cap stage: the dry-run marker check removed', 'harness-w-cap.sql', f"  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE {NAS_MARKER}) THEN", '  IF false THEN'),
             ('cap stage: the test database guard instead', 'harness-w-cap.sql', REFUSE_HOSTED, f"  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE {GUARD_B}) THEN RAISE EXCEPTION 'x'; END IF;\n"),
             ('controls stage: the cap fixture added', 'harness-w-controls.sql', 'DO $fp140$', LIB['cap'] + 'DO $fp140$'),
-            ('mutants stage: a fixture body of 1,000,000 characters', 'harness-w-mutants.sql', "repeat('a', 59990)", "repeat('a', 1000000)"),
+            *[(f'{pn}: a fixture body of 1,000,000 characters', pn, "repeat('a', 59990)", "repeat('a', 1000000)") for pn in PART_NAMES],
+            *[(f'{pn}: the cap fixture added', pn, 'DO $fp140$', LIB['cap'] + 'DO $fp140$') for pn in PART_NAMES],
+            *[(f'{pn}: the negative control removed', pn, mut_block(*MUT_BY_ID[NEG[0]], CONTROLS, timed=True), '') for pn in PART_NAMES],
+            (f'{PART_NAMES[0]}: a mutant of another part added', PART_NAMES[0], mut_block(*MUT_BY_ID[NEG[0]], CONTROLS, timed=True),
+             mut_block(*MUT_BY_ID[MUTANT_PARTS[-1][0]], CONTROLS, timed=True) + mut_block(*MUT_BY_ID[NEG[0]], CONTROLS, timed=True)),
+            (f'{PART_NAMES[-1]}: its WAL record removed', PART_NAMES[-1], WAL_END, ''),
             ('fixtures stage: the test database guard removed', 'harness-w-fixtures.sql', GUARD_B, 'true')]:
         h = dict(HARNESSES)
         if h[f].count(o_) < 1:
@@ -1127,6 +1324,26 @@ def selftest(green_ok=False):
         pr = stage_problems(h)
         fails += 0 if pr else 1
         print(('ok   red: ' if pr else 'FAIL stayed green: ') + name + (f' -> {pr[0]}' if pr else ''))
+    # the partition: every real mutant in exactly one part, within the budget
+    base_p = partition_problems(MUTANT_PARTS)
+    print(('ok   ' if not base_p else 'FAIL ') + f'partition as written green ({len(base_p)} problems)')
+    fails += 1 if base_p else 0
+    victim = MUTANT_PARTS[1][0]
+    for name, parts, cost in [
+            (f'{victim} dropped from every part', [[m for m in part if m != victim] for part in MUTANT_PARTS], None),
+            (f'{victim} duplicated into {PART_MODES[0]}', [MUTANT_PARTS[0] + [victim]] + MUTANT_PARTS[1:], None),
+            ('the negative control listed in a part', [MUTANT_PARTS[0] + [NEG[0]]] + MUTANT_PARTS[1:], None),
+            ('the cap mutant listed in a part', [MUTANT_PARTS[0] + [CAPMUTS[0][0]]] + MUTANT_PARTS[1:], None),
+            ('all mutants in one part (over the budget)', [[m for part in MUTANT_PARTS for m in part]], None),
+            (f'{victim} without a cost class', MUTANT_PARTS, {k: v for k, v in MUTANT_COST.items() if k != victim})]:
+        if parts == MUTANT_PARTS and cost is None:
+            print(f'FAIL MUTATION NOT APPLIED partition: {name}')
+            fails += 1
+            continue
+        print(f'MUTATION APPLIED partition: {name}')
+        pr = partition_problems(parts, cost)
+        fails += 0 if pr else 1
+        print(('ok   red: ' if pr else 'FAIL stayed green: ') + 'partition: ' + name + (f' -> {pr[0]}' if pr else ''))
     fails += report_selftest(green_ok)
     print('selftest: OK' if fails == 0 else f'selftest: {fails} FAILED')
     return 1 if fails else 0
@@ -1137,9 +1354,9 @@ if __name__ == '__main__':
     if a[:1] == ['check']:
         _cs = _ilu.spec_from_file_location('call_shape4263', os.path.join(HERE, '..', 'backlog-4263-sync2-t', 'call_shape.py'))
         call_shape = _ilu.module_from_spec(_cs); _cs.loader.exec_module(call_shape)
-        _classes = {'harness-w-fixtures.sql': 'rolled_back', 'harness-w-structure.sql': 'rolled_back', 'harness-w-controls.sql': 'rolled_back', 'harness-w-mutants.sql': 'rolled_back', 'harness-w-cap.sql': 'rolled_back', 'apply-20261123180000.sql': 'commits', 'rollback-20261123180000.sql': 'commits', 'dryrun-foreign-rows.sql': 'fragment'}
+        _classes = {'harness-w-fixtures.sql': 'rolled_back', 'harness-w-structure.sql': 'rolled_back', 'harness-w-controls.sql': 'rolled_back', 'harness-w-mutants-1.sql': 'rolled_back', 'harness-w-mutants-2.sql': 'rolled_back', 'harness-w-mutants-3.sql': 'rolled_back', 'harness-w-mutants-4.sql': 'rolled_back', 'harness-w-cap.sql': 'rolled_back', 'apply-20261123180000.sql': 'commits', 'rollback-20261123180000.sql': 'commits', 'dryrun-foreign-rows.sql': 'fragment'}
         assert _classes == CALL_CLASSES, 'the classes written in check differ from CALL_CLASSES'
-        if not call_shape.gen_check(HERE, {'harness-w-fixtures.sql': 'rolled_back', 'harness-w-structure.sql': 'rolled_back', 'harness-w-controls.sql': 'rolled_back', 'harness-w-mutants.sql': 'rolled_back', 'harness-w-cap.sql': 'rolled_back', 'apply-20261123180000.sql': 'commits', 'rollback-20261123180000.sql': 'commits', 'dryrun-foreign-rows.sql': 'fragment'}):
+        if not call_shape.gen_check(HERE, {'harness-w-fixtures.sql': 'rolled_back', 'harness-w-structure.sql': 'rolled_back', 'harness-w-controls.sql': 'rolled_back', 'harness-w-mutants-1.sql': 'rolled_back', 'harness-w-mutants-2.sql': 'rolled_back', 'harness-w-mutants-3.sql': 'rolled_back', 'harness-w-mutants-4.sql': 'rolled_back', 'harness-w-cap.sql': 'rolled_back', 'apply-20261123180000.sql': 'commits', 'rollback-20261123180000.sql': 'commits', 'dryrun-foreign-rows.sql': 'fragment'}):
             sys.exit(1)
         print('\n'.join(SHOW))
         bad = [k for k, v in OUTS.items() if not os.path.exists(os.path.join(REPO, k)) or open(os.path.join(REPO, k), encoding='utf-8').read() != v]
@@ -1147,6 +1364,10 @@ if __name__ == '__main__':
         sys.exit(1 if bad else 0)
     if a[:1] == ['selftest']:
         sys.exit(selftest(green_ok=a[1:2] == ['--control-green-ok']))
+    if a[:1] == ['verdict']:
+        lines, ok = verdict([open(f, encoding='utf-8').read() for f in a[1:]])
+        print('\n'.join(lines))
+        sys.exit(0 if ok else 1)
     if a[:1] == ['report']:
         lines, ok = report(open(a[1], encoding='utf-8').read(), a[2] if len(a) > 2 else 'controls')
         print('\n'.join(lines))

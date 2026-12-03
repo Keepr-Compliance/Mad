@@ -217,7 +217,8 @@ const FOLDERS: Record<string, Record<string, string>> = {
   },
   'backlog-4263-sync2-w': {
     'harness-w-fixtures.sql': 'rolled_back', 'harness-w-structure.sql': 'rolled_back', 'harness-w-controls.sql': 'rolled_back',
-    'harness-w-mutants.sql': 'rolled_back', 'harness-w-cap.sql': 'rolled_back',
+    'harness-w-mutants-1.sql': 'rolled_back', 'harness-w-mutants-2.sql': 'rolled_back', 'harness-w-mutants-3.sql': 'rolled_back',
+    'harness-w-mutants-4.sql': 'rolled_back', 'harness-w-cap.sql': 'rolled_back',
     'apply-20261123180000.sql': 'commits', 'rollback-20261123180000.sql': 'commits', 'dryrun-foreign-rows.sql': 'fragment',
   },
   'backlog-4263-sync2-erase': {

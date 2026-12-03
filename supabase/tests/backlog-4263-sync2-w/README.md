@@ -18,7 +18,11 @@ Migration `supabase/migrations/20261123180000_backlog_4263_mcp_message_whitespac
 - `python3 gen.py selftest`: the static checks (C16 edit list, ASCII rule, grants, rollback by extraction, apply file
   shape) against mutated texts, then the reporter against canned outputs.
 - `python3 gen.py selftest --control-green-ok`: the selftest's own control; it must exit 1.
-- `python3 gen.py report <out> fixtures|structure|controls|mutants|cap`: read one call's output.
+- `python3 gen.py report <out> fixtures|structure|controls|mutants-1|mutants-2|mutants-3|mutants-4|cap`: read one call's
+  output. `mutants` is refused: that stage is split into the four parts below.
+- `python3 gen.py verdict <out-1> <out-2> <out-3> <out-4>`: the mutants stage over the outputs of all its parts (any
+  order). `W4263_MUTANTS_STAGE_OK` only when every part is present exactly once and clean by its own report, each of the
+  30 mutants is CAUGHT exactly once and every part's negative control is not applied; a missing part is `NOT OK`.
 
 `broker-portal/__tests__/migrations/mcp-message-whitespace-4263.test.ts` checks the same static facts in CI.
 
@@ -31,7 +35,7 @@ Migration `supabase/migrations/20261123180000_backlog_4263_mcp_message_whitespac
 | `harness-w-fixtures.sql` | Fixtures only, then RAISE `W4263_FIXTURES`. |
 | `harness-w-structure.sql` | Apply and the production post-check, one control (`c04`), one mutant (`X02`), the negative control, the rollback file. |
 | `harness-w-controls.sql` | Apply and post-check, 17 controls, the rollback file and the 140000 answer (`c_old_frames`), re-apply and two controls, a second send of the apply file, 5 rollback mutants, the rollback file again. |
-| `harness-w-mutants.sql` | Apply, 31 mutants and the negative control (each proven installed by body md5 or a catalogue probe, every control run under each, the catalogue fingerprint compared after each), the rollback file. |
+| `harness-w-mutants-1.sql` ... `harness-w-mutants-4.sql` | The mutants stage in four calls. Each: apply, its share of the 30 mutants (`MUTANT_PARTS` in `gen.py`) and the negative control (each proven installed by body md5 or a catalogue probe, every control run under each, the catalogue fingerprint compared after each), the rollback file. Each mutant's record carries its `ms`; the result carries `wal_bytes` (report only). |
 | `harness-w-cap.sql` | DRY-RUN DATABASE ONLY (its guard refuses the hosted test database): c18 (below), and the mutant that puts part 1's whole-body list flag back. |
 | `model.py` | The rule as character loops (not the regular expressions): the expected body, flag, snippet and part count of every fixture message. |
 | `lib/` | Fixtures, controls and the cap fixture the generator composes (with `../backlog-4263-sync2-t/lib/helpers.sql`). |
@@ -42,8 +46,16 @@ Migration `supabase/migrations/20261123180000_backlog_4263_mcp_message_whitespac
 1. 20261123150000, 20261123160000 and 20261123170000 are applied (the state check requires the 170000 ledger row and
    the readers at the 20261123140000 bodies, and refuses when this migration's ledger row or a helper exists).
 2. The portal that accepts get_message frames v 1 and v 2 (list v 1 only) is deployed first.
-3. Harness stages, each one call that ends in its RAISE: fixtures, structure, controls, mutants (never `harness-w-cap.sql`). Read each with
-   `gen.py report`. After each call, `select extensions.pg_stat_statements_reset()`.
+3. Harness stages, each one call that ends in its RAISE: fixtures, structure, controls, mutants-1, mutants-2, mutants-3,
+   mutants-4 (never `harness-w-cap.sql`). Read each with `gen.py report`, then the four mutants outputs together with
+   `gen.py verdict`. After each call, `select extensions.pg_stat_statements_reset()`.
+
+**Calls are kept short: no call whose dry-run time x 2 exceeds 30 s; a stage over that is split.** The mutants stage is
+split by `gen.py`: `PART_BUDGET_MS` (10,000 ms) is the most a part may be estimated to take on the dry-run database. The
+estimate is `PART_OVERHEAD_MS` (fixtures, apply, rollback, the negative control under every control) plus, per mutant,
+the ms of its cost class (`MUTANT_COST`, `COST_CLASS_MS`), set from the per-mutant `ms` the parts record on the dry-run
+database (the slower of the plain run and the run with other users' rows). `gen.py` fails when a mutant is in no part or
+in two, when a part names anything else, or when a part's estimate is over the budget; its selftest proves each can fail.
 4. Apply: send `apply-20261123180000.sql` as one call, then the post-check.
 5. Rollback rehearsal: `rollback-20261123180000.sql`, then the apply file again.
 
@@ -59,15 +71,18 @@ call in which the first ran); it does not show that a transport sends one call a
 `char_length(body_text) <= 1000000`, `20261112190000:221`; the writer cuts to it, `20261123130000:121`) and times a list
 page of 50 on the 20261123140000 readers and after the apply. It is never sent to the hosted test database: its guard
 refuses that database by its marker (`/*REFUSE:hosted*/`) and requires the dry-run database's marker, and `gen.py`
-fails (and its selftest proves it can) when the refusal is missing, when a hosted-bound stage carries the cap fixture or
-c18, or when any hosted-bound stage writes a body above 200,000 characters (the largest there is 160,100, `w_big`).
+fails (and its selftest proves it can) when the refusal is missing, when a hosted-bound stage (each mutants part
+included) carries the cap fixture or c18, or when any hosted-bound stage writes a body above 200,000 characters (the
+largest there is 160,100, `w_big`).
 The rows are rolled back, but the WAL is written (`cap_wal_bytes` in its result).
 
 **Limit:** c18 (the list cost at the upload cap, and the mutant that puts back part 1's whole-body list flag) ran on
 the dry-run database only. The hosted-bound stages carry the other 17 controls.
 
 The hosted-bound stages are `harness-w-fixtures.sql`, `harness-w-structure.sql`, `harness-w-controls.sql` and
-`harness-w-mutants.sql`; `harness-w-cap.sql` is dry-run only.
+`harness-w-mutants-1.sql` ... `harness-w-mutants-4.sql`; `harness-w-cap.sql` is dry-run only. WAL bytes are recorded in
+the result of each mutants part (`wal_bytes`) and of the cap stage (`cap_wal_bytes`); the fixtures, structure and
+controls stages do not record them (their texts are unchanged since they were run).
 
 ## Rows that are not the fixture's
 
@@ -94,7 +109,10 @@ table with their own lists.
 | `harness-w-fixtures.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |
 | `harness-w-structure.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |
 | `harness-w-controls.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |
-| `harness-w-mutants.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |
+| `harness-w-mutants-1.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |
+| `harness-w-mutants-2.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |
+| `harness-w-mutants-3.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |
+| `harness-w-mutants-4.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |
 | `harness-w-cap.sql` | rolled_back | one call; ends in its result RAISE, so nothing persists |
 | `apply-20261123180000.sql` | commits | the migration text, then its ledger row |
 | `rollback-20261123180000.sql` | commits | on its own, to roll the migration back |
