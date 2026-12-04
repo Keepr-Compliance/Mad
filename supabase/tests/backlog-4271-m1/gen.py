@@ -93,7 +93,7 @@ README_PARTS['fixture_users'] = '\n'.join(
     + [f'- `{k}`: {v}' for k, v in sorted(FX.DIRECT_TABLES.items())]
     + ['', 'Direct writes inside units (the kit reads only the fixture for F5), each a SUBSTITUTE or a negative control\'s '
            'violating state, with whether the product can reach that state:', '']
-    + [f'- `{t}`: {what}: {cls}' for t, rows in sorted(FX.UNIT_DIRECT_WRITES.items()) for what, cls in rows]
+    + [f'- `{t}`: {what}: {cls} (units: {", ".join(us)})' for t, rows in sorted(FX.UNIT_DIRECT_WRITES.items()) for what, cls, us in rows]
     + ['', 'Rows left out, with the reason:', '']
     + [f'- {k}: {v}' for k, v in FX.LEFT_OUT.items()]
     + ['', '### Mutants ruled (recorded, not counted as caught)', '']
@@ -145,6 +145,24 @@ KIT = K.Kit(here=HERE, rel=REL, version=VERSION, label='harness-m1', tag='4271m1
                               *(MG.fn_body(MG.SCOPE, fn) for fn in MG.HELPER_SIGS)])
 HARNESSES, OUTS = KIT.HARNESSES, KIT.outs()
 OUTS.update(MG.OUTS)
+
+
+# K1-2: each unit writes only the tables UNIT_DIRECT_WRITES declares for it (a static scan of its body, literals included)
+WRITE_TARGET = _re.compile(r'(?i)\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+((?:public|auth)\.\w+)')
+
+
+def unit_write_problems(bodies=None):
+    bodies = {u: b for u, b in (FX.UNIT_BODIES if bodies is None else bodies).items() if u}
+    declared = {}
+    for t, rows in FX.UNIT_DIRECT_WRITES.items():
+        for _what, _cls, us in rows:
+            for u in us:
+                declared.setdefault(u, set()).add(t)
+    p = []
+    for u, b in sorted(bodies.items()):
+        for t in sorted({m.group(1) for m in WRITE_TARGET.finditer(b)} - declared.get(u, set())):
+            p.append(f'unit writes: {u} writes {t} directly, not declared for it in UNIT_DIRECT_WRITES')
+    return p
 
 
 RB_FILES = "EXISTS (SELECT 1 FROM public.cloud_message_files)"
@@ -210,7 +228,7 @@ if __name__ == '__main__':
         sp = (KIT.stage_problems(on_disk) + KIT.stage_problems(HARNESSES) + KIT.partition_problems() + KIT.partition_problems(h=on_disk)
               + KIT.static_problems() + KIT.dbwide_problems()
               + [f'static {k}: {x}' for k, v in static_results().items() for x in v] + rollback_rules() + KIT.answer_problems()
-              + KIT.body_problems() + KIT.readme_problems())
+              + KIT.body_problems() + KIT.readme_problems() + unit_write_problems())
         for x in sp:
             print('STAGE ' + x)
         bad += ['stage rules'] if sp else []
@@ -254,6 +272,20 @@ if __name__ == '__main__':
             print(f'MUTATION APPLIED a RETURN in the real unit {_u} of {_st}')
             _hit = [x for x in KIT.stage_problems(_h) if x.startswith(_f) and 'U1:' in x]
             print(('ok   red: ' if _hit else 'FAIL not red by its rule: ') + f'a RETURN in the real unit {_u} of {_st}' + (f' -> {_hit[0]}' if _hit else ''))
+            rc = rc if _hit else 1
+        # K1-2: an undeclared direct write in a real unit must turn the folder check red
+        _u = 'R1_turn_off'
+        _w = "      UPDATE public.cloud_deals SET last_synced_at = now() WHERE id = pg_temp.f('dD');\n"
+        _base = unit_write_problems()
+        print(('ok   ' if not _base else 'FAIL ') + f'unit writes as declared ({len(_base)} problems)')
+        rc = rc if not _base else 1
+        if _u not in FX.UNIT_BODIES:
+            print(f'FAIL MUTATION NOT APPLIED an undeclared write in {_u}: the unit is not built')
+            rc = 1
+        else:
+            print(f'MUTATION APPLIED an undeclared write in {_u}: {_w.strip()}')
+            _hit = [x for x in unit_write_problems({**FX.UNIT_BODIES, _u: _w + FX.UNIT_BODIES[_u]}) if _u in x and 'public.cloud_deals' in x]
+            print(('ok   red: ' if _hit else 'FAIL stayed green: ') + f'an undeclared write in {_u}' + (f' -> {_hit[0]}' if _hit else ''))
             rc = rc if _hit else 1
         sf = static_selftest()
         print('static selftest: OK' if not sf else f'static selftest: {sf} FAILED')

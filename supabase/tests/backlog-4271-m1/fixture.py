@@ -35,24 +35,32 @@ DIRECT_TABLES = {
 # writes in one call, or the violating state of a negative control. Listed in the README; the reviewer rules on each.
 UNIT_DIRECT_WRITES = {
     'public.cloud_messages': [
-        ('scope_reason set to all (C-I1)', 'unreachable in step 1: no writer sets scope_reason; the gate refuses message_scope other than deal'),
-        ('removed_at moved 25 h and 23 h 59 min back (R6)', 'reachable: the same row after a day; now() is fixed for the call'),
-        ('a message removed under a live link (R7n1)', 'unreachable by design: the negative control of sweep arm a1'),
-        ('a message deleted with FK triggers off (R7n3)', 'unreachable by design: the negative control of sweep arm a3'),
+        ('scope_reason set to all (C-I1)', 'unreachable in step 1: no writer sets scope_reason; the gate refuses message_scope other than deal',
+         ('CI1_scope_all_message_kept_orphan_half',)),
+        ('removed_at moved 25 h and 23 h 59 min back (R6)', 'reachable: the same row after a day; now() is fixed for the call', ('R6_erase_claim_live',)),
+        ('a message removed under a live link (R7n1)', 'unreachable by design: the negative control of sweep arm a1', ('R7n1_links_without_live_message_inverted',)),
+        ('a message deleted with FK triggers off (R7n3)', 'unreachable by design: the negative control of sweep arm a3', ('R7n3_files_of_gone_message_inverted',)),
     ],
     'public.cloud_message_links': [
-        ('removed_at moved back (R6)', 'reachable: the same row after a day'),
-        ('a link removed without the orphan rule (R7n5)', 'unreachable by design: the negative control of sweep arm a5'),
+        ('removed_at moved back (R6)', 'reachable: the same row after a day', ('R6_erase_claim_live',)),
+        ('a link removed without the orphan rule (R7n5)', 'unreachable by design: the negative control of sweep arm a5', ('R7n5_live_linkless_scope_none_inverted',)),
     ],
-    'public.cloud_message_files': [('a file row removed without fencing its blob (R7n4)', 'unreachable by design: the negative control of sweep arm a4')],
-    'public.cloud_blobs': [('a blob fenced while a live file row still holds it (R6b)', 'step-4-only: reachable only once file rows exist, by a fence racing a new reference')],
-    'public.cloud_deals': [('a deal deleted with FK triggers off (R7n2)', 'unreachable by design: the negative control of sweep arm a2')],
-    'public.cloud_deal_messages': [('a row written with triggers off (R7n6, S3)', 'unreachable by design: retired table; the negative control of sweep arm a6 and the row S3 updates')],
-    'public.cloud_autosave_settings': [('message_scope set to all / people / deal (C-I2)', 'no step-1 writer names the column; the refused write is the control')],
-    'public.cloud_release_switches': [('one_computer on (R6c)', "the coordinator's switch UPDATE; no SQL producer")],
-    'public.organization_members': [('membership deleted before the account (R4)', 'the portal path; organization_members blocks an auth.users delete (NO ACTION)')],
-    'auth.users': [('three new accounts (C-I2b) and the owner deleted (R4)', 'GoTrue; no SQL producer')],
+    'public.cloud_message_files': [('a file row removed without fencing its blob (R7n4)', 'unreachable by design: the negative control of sweep arm a4',
+                                    ('R7n4_unfenced_unreferenced_blobs_inverted',))],
+    'public.cloud_blobs': [('a blob fenced while a live file row still holds it (R6b)', 'step-4-only: reachable only once file rows exist, by a fence racing a new reference',
+                            ('R6b_erase_blobs_fence_message_files',))],
+    'public.cloud_deals': [('a deal deleted with FK triggers off (R7n2)', 'unreachable by design: the negative control of sweep arm a2', ('R7n2_links_to_missing_deal_inverted',))],
+    'public.cloud_deal_messages': [('a row written with triggers off (R7n6, S3), and the refused INSERT/UPDATE (S3)', 'unreachable by design: retired table; the '
+                                    'negative control of sweep arm a6, and the writes the trigger must refuse', ('R7n6_retired_tables_rows_inverted', 'S3_retired_tables_refuse_writes'))],
+    'public.cloud_deal_files': [('the refused INSERT (S3)', 'the write the retired-table trigger must refuse', ('S3_retired_tables_refuse_writes',))],
+    'public.cloud_autosave_settings': [('message_scope set to all / people / deal (C-I2)', 'no step-1 writer names the column; the refused write is the control',
+                                        ('CI2_message_scope_all_people_refused',))],
+    'public.cloud_release_switches': [('one_computer on (R6c)', "the coordinator's switch UPDATE; no SQL producer", ('R6c_erase_scrub_one_computer',))],
+    'public.organization_members': [('membership deleted before the account (R4)', 'the portal path; organization_members blocks an auth.users delete (NO ACTION)',
+                                     ('R4_account_deletion',))],
+    'auth.users': [('three new accounts (C-I2b) and the owner deleted (R4)', 'GoTrue; no SQL producer', ('CI2b_settings_writer_paths_green', 'R4_account_deletion'))],
 }
+
 # fixture rows left out, with the reason (the reviewer rules on each)
 LEFT_OUT = {
     'converted rows (link id = message id)': 'only the conversion writes them, and it runs only inside the apply (controls-5, DRY-RUN ONLY); '
