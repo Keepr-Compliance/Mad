@@ -352,8 +352,27 @@ def rollback_rules(rb=None):
     """the rollback refuses, in its pre-check, while any message file row exists (nothing could restore it)"""
     rb = MG.ROLLBACK if rb is None else rb
     pre_end = rb.find('$prerb4271m1$;')
-    return [] if 0 < rb.find(RB_FILES) < pre_end and rb.count('/*RB:no_files*/') == 1 else \
-        ['rollback: the pre-check does not refuse while cloud_message_files has rows']
+    return ([] if 0 < rb.find(RB_FILES) < pre_end and rb.count('/*RB:no_files*/') == 1 else
+            ['rollback: the pre-check does not refuse while cloud_message_files has rows'])
+
+
+GUARD_COND = _re.compile(r'(?is)\b(?:ELSIF|IF|WHEN)\b(.*?)\bTHEN\b')
+
+
+def guard_query_problems(texts=None):
+    """no condition both tests a relation's existence (to_regclass) and queries that relation: PL/pgSQL plans a condition
+    whole, so on a database where the relation is absent it fails with 42P01 instead of reporting (R1's second send)"""
+    if texts is None:
+        texts = {'migration': open(os.path.join(REPO, 'supabase', 'migrations', FX.M1_FILE), encoding='utf-8').read(),
+                 'apply': open(os.path.join(HERE, f'apply-{VERSION}.sql'), encoding='utf-8').read(), 'rollback': MG.ROLLBACK}
+    p = []
+    for n, t in texts.items():
+        for m in GUARD_COND.finditer(t):
+            c = m.group(1)
+            both = set(_re.findall(r"to_regclass\(\s*'(public\.\w+)'", c)) & set(_re.findall(r'(?i)\b(?:FROM|JOIN|UPDATE|INTO)\s+(public\.\w+)\b', c))
+            if both:
+                p.append(f"{n}:{t[:m.start()].count(chr(10)) + 1}: one condition tests the existence of {sorted(both)} and queries it (split it: IF ... IS NULL / ELSIF)")
+    return p
 
 
 def static_selftest():
@@ -383,6 +402,17 @@ def static_selftest():
         print(('ok   red: ' if got else 'FAIL stayed green: ') + f'{name} -> {got[0] if got else sid}')
         fails += not got
     try:
+        # the existence test and the row test in ONE condition (the shape R1's second send hit: 42P01 on planning) -> red
+        _fixed = ("  IF pg_catalog.to_regclass('public.cloud_message_files') IS NULL THEN\n")
+        _i = MG.ROLLBACK.find(_fixed)
+        try:
+            _j = MG.ROLLBACK.index('ELSIF EXISTS (SELECT 1 FROM public.cloud_message_files) THEN', _i)
+            _old = MG.ROLLBACK[:_i] + "  IF pg_catalog.to_regclass('public.cloud_message_files') IS NOT NULL AND EXISTS (SELECT 1 FROM public.cloud_message_files) THEN\n    PERFORM 1;\n  " + MG.ROLLBACK[_j:].replace('ELSIF EXISTS (SELECT 1 FROM public.cloud_message_files) THEN', 'ELSIF false THEN', 1)
+            _hit = guard_query_problems({'rollback': applied('the rollback pre-check guard and row test joined in one condition', MG.ROLLBACK, _old)})
+        except (ValueError, NotApplied):
+            _hit = []
+        print(('ok   red: ' if _hit else 'FAIL stayed green: ') + 'guard and query in one condition' + (f' -> {_hit[0]}' if _hit else ''))
+        fails += not _hit
         mut = applied('the rollback refusal on file rows removed', MG.ROLLBACK, MG.ROLLBACK.replace(RB_FILES, 'false', 1))
         got = rollback_rules(mut)
     except NotApplied:
@@ -405,7 +435,7 @@ if __name__ == '__main__':
         on_disk = {k[len(REL) + 1:]: v for k, v in disk.items() if k[len(REL) + 1:] in HARNESSES}
         sp = (KIT.stage_problems(on_disk) + KIT.stage_problems(HARNESSES) + KIT.partition_problems() + KIT.partition_problems(h=on_disk)
               + KIT.static_problems() + KIT.dbwide_problems()
-              + [f'static {k}: {x}' for k, v in static_results().items() for x in v] + rollback_rules() + KIT.answer_problems()
+              + [f'static {k}: {x}' for k, v in static_results().items() for x in v] + rollback_rules() + guard_query_problems() + KIT.answer_problems()
               + KIT.body_problems() + KIT.readme_problems() + unit_write_problems() + measured_text_problems()[0]
               + ([] if _md5(FX.TODO_FP) == FX.TODO_FP_MD5 else ['C-T1: the todo-tables fingerprint expression differs from its source (TODO_FP_MD5)'])
               + copy_equality_problems() + comment_source_problems() + comment_line_problems() + composed_run_problems())

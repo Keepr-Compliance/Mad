@@ -199,7 +199,7 @@ UCOPY_MUTANTS = {
                                      ("'mcp_list_my_message_reads(text, integer) 98591cf030d80fe8742b00c231d65f76']",
                                       "'cloud_list_install_rows(uuid, uuid, text, uuid, integer) fc083af905f66bcd6dfc8c0e5aa20636', 'mcp_list_my_message_reads(text, integer) 98591cf030d80fe8742b00c231d65f76']")], 'f7c71a9b708f392e0633bd4e72e84b18'),
     # CC4m: the reverse conversion keeps the subject on a removed link
-    'm1_rb_cc4m': ('m1_rollback', [('CASE WHEN l.removed_at IS NULL THEN c.subject END', 'c.subject')], 'aefb6936c36559950f1afeb72c44a855'),
+    'm1_rb_cc4m': ('m1_rollback', [('CASE WHEN l.removed_at IS NULL THEN c.subject END', 'c.subject')], 'c3c7358faf04d4d52c142a3592934582'),
 }
 
 # the expected catcher of each phase-A mutant, declared before the first send (traced from the texts, UNRUN)

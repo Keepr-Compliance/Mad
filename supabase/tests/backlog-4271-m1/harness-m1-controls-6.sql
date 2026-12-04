@@ -1869,7 +1869,11 @@ BEGIN
     v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.sig));
     IF v IS DISTINCT FROM r.want THEN bad := bad || (r.sig || ' ' || coalesce(v, 'missing')); END IF;
   END LOOP;
-  IF pg_catalog.to_regclass('public.cloud_message_files') IS NOT NULL AND EXISTS (SELECT 1 FROM public.cloud_message_files) THEN
+  -- the existence test and the row test are separate expressions: a condition is planned whole, so a query on a missing
+  -- table in the same expression fails on planning (42P01) instead of being reported here; ELSIF is planned only if reached
+  IF pg_catalog.to_regclass('public.cloud_message_files') IS NULL THEN
+    bad := bad || 'cloud_message_files absent (20261203100000 is not applied)'::text;
+  ELSIF EXISTS (SELECT 1 FROM public.cloud_message_files) THEN
     bad := bad || 'cloud_message_files has rows (they cannot be restored)'::text;                /*RB:no_files*/
   END IF;
   IF cardinality(bad) > 0 THEN
@@ -4237,7 +4241,11 @@ BEGIN
     v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.sig));
     IF v IS DISTINCT FROM r.want THEN bad := bad || (r.sig || ' ' || coalesce(v, 'missing')); END IF;
   END LOOP;
-  IF pg_catalog.to_regclass('public.cloud_message_files') IS NOT NULL AND EXISTS (SELECT 1 FROM public.cloud_message_files) THEN
+  -- the existence test and the row test are separate expressions: a condition is planned whole, so a query on a missing
+  -- table in the same expression fails on planning (42P01) instead of being reported here; ELSIF is planned only if reached
+  IF pg_catalog.to_regclass('public.cloud_message_files') IS NULL THEN
+    bad := bad || 'cloud_message_files absent (20261203100000 is not applied)'::text;
+  ELSIF EXISTS (SELECT 1 FROM public.cloud_message_files) THEN
     bad := bad || 'cloud_message_files has rows (they cannot be restored)'::text;                /*RB:no_files*/
   END IF;
   IF cardinality(bad) > 0 THEN

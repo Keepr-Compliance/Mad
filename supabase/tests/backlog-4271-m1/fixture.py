@@ -734,7 +734,7 @@ FIXTURE_A = FIXTURE_C5.replace(_A_ANCHOR, "    -- every old row of A whole, and 
                                f"    PERFORM set_config('fx.reads0', {READS_A}, true);\n" + _A_ANCHOR)
 # the folder's own rollback file, whole (K-G slot source), anchored at offset 0 and at its last statement
 M1_RB_FILE = 'rollback-20261203100000.sql'
-FIXTURE_COPIES['m1_rollback'] = (M1_RB_FILE, '-- rollback-20261203100000.sql (generated', '$postrb4271m1$;', '50b11b5e6061e52d01f8c861ac0200c0', {})
+FIXTURE_COPIES['m1_rollback'] = (M1_RB_FILE, '-- rollback-20261203100000.sql (generated', '$postrb4271m1$;', 'f4975eb821d4bd56e27525d1392799a1', {})
 ROLLBACK_SQL = {s: open(os.path.join(HERE, 'rollback-20261203100000.sql'), encoding='utf-8').read() for s in PHASE_A}
 
 # the stages whose units are built (each enabled with its measurement: rule R5)
