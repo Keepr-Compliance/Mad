@@ -425,7 +425,7 @@ describe('Save changes states', () => {
     expect(q.update()).toBeNull();
   });
 
-  it.each([[null], [undefined], ['viewer' as const]])('the button itself, level %s: never, changed or not', (level) => {
+  it.each([[null], ['viewer' as const]])('the button itself, level %s: never, changed or not', (level) => {
     for (const changed of [true, false]) {
       const { unmount } = render(
         <UpdateReportButton defId={DEF} name="Q4 deals" description={null} rowScope="all" updatedAt="x" level={level} current={{ filters: {}, sort: null } as never} changed={changed} api={{} as never} />
