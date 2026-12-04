@@ -42,10 +42,10 @@ call_shape = K.call_shape
 UNIT_BODY = open(os.path.join(HERE, 'lib', 'unit-placeholder.sql'), encoding='utf-8').read()
 
 WHAT = {
-    'fixtures': 'the fixture alone (users fx4271-owner, fx4271-foreign; deals D, E; messages M0, M1, M2, files, blobs).',
+    'fixtures': 'the fixture alone (owner A: deals D, E, messages M1 on D, M2 on D and E, M3 on E, blobs bS and b1, SUBSTITUTE file rows; foreign owner F).',
     'structure': 'the post-check and the catalogue facts of the applied M1 (reads only).',
-    'controls-1': 'R1 turn-off, R2 daily purge, R2b (x 0/1/2 links; converted and new-writer rows).',
-    'controls-2': 'R3 delete for good, R4 account deletion (fx4271-deleted).',
+    'controls-1': 'R1 turn-off, R2 daily purge (the per-deal body, as the job calls it), R2b (messages with one and two links, new-writer rows).',
+    'controls-2': 'R3 delete for good, R4 account deletion (owner A deleted).',
     'controls-3': 'R5 table half, R6/R6b/R6c erase, R7 sweep and its negatives.',
     'controls-4': 'R9 tombstone, C-I1 orphan half, C-I2, C-I2b, C-I5, C-T1, the retired tables refuse writes.',
     'controls-5': 'conversion C-C1..C-C5 and C-D2 (M1 rolled back and re-applied inside the call).',

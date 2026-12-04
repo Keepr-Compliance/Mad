@@ -259,7 +259,9 @@ MUTANT_RULINGS = {
 # re-sent and re-measured in window D1 (nas-plan.md); plain check prints them as STALE and stays honest about it;
 # check --pr is red while this is not empty. An entry whose text still equals its measured text is itself red.
 RESEND_D1 = {
-    'controls-1': 'K1-3: R1 counts its blobs inside the unit',
+    'fixtures': 'K1-5: header line (WHAT) corrected',
+    'controls-1': 'K1-3: R1 counts its blobs inside the unit; K1-5: header line corrected',
+    'controls-2': 'K1-5: header line corrected (R4 deletes owner A)',
     'controls-3': 'K1-3: R5 and R6 count inside the units',
     'controls-4': 'K1-3: CI5 counts its file rows inside the unit',
 }

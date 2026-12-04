@@ -761,13 +761,13 @@
     "GR1_new_functions_revoked_then_granted"
   ],
   "files": {
-    "supabase/tests/backlog-4271-m1/harness-m1-controls-1.sql": "0f39079c817b280e2520d4107c4e2567",
-    "supabase/tests/backlog-4271-m1/harness-m1-controls-2.sql": "13d1978798186008767eb4bde8b4319d",
+    "supabase/tests/backlog-4271-m1/harness-m1-controls-1.sql": "89b934e5fcf1e17aad16c144443426bf",
+    "supabase/tests/backlog-4271-m1/harness-m1-controls-2.sql": "9498084997a4fa4e693e23fb25b0e774",
     "supabase/tests/backlog-4271-m1/harness-m1-controls-3.sql": "6028f974928eaaa0f15f9b9b64a5de35",
     "supabase/tests/backlog-4271-m1/harness-m1-controls-4.sql": "4c3f5824e9f797dc4b8341a46edea927",
     "supabase/tests/backlog-4271-m1/harness-m1-controls-5.sql": "3a29abf06fc81535db6ef9a5a80dc917",
     "supabase/tests/backlog-4271-m1/harness-m1-controls-6.sql": "4dc844e6e266de06c0e9501e6db9a651",
-    "supabase/tests/backlog-4271-m1/harness-m1-fixtures.sql": "11fad8ae42bff366530882ea7f3e3ecf",
+    "supabase/tests/backlog-4271-m1/harness-m1-fixtures.sql": "3414cf0a9bc3bbc4a489f12bfb470724",
     "supabase/tests/backlog-4271-m1/harness-m1-mutants-1.sql": "c3bd1a8d80214b679f18789556148f95",
     "supabase/tests/backlog-4271-m1/harness-m1-mutants-2.sql": "99a523ecc0b36ef74ec012ffbcd98ade",
     "supabase/tests/backlog-4271-m1/harness-m1-mutants-3.sql": "ea7090c64bcabc78ed598b3092945b1f",
