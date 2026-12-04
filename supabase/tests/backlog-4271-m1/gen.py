@@ -227,6 +227,45 @@ def race_file_problems(files=None, classes=None):
 
 
 
+HOLDER_COMMIT_FILES = ('races/race-setup.sql', 'races/race-teardown.sql')
+
+
+def holder_file_problems(files=None):
+    """m1-sr-review.md "K1 at 7be4bc974" 5: the committing setup and teardown get a session-1 file's static guards: the
+    dry-run-database refusal as the first statement, exactly once; lock_timeout 3s before it; statement_timeout set by
+    exactly the two top-level SET LOCALs (3 s for the guard, 25 s after) and bounding every statement; declared by name as
+    committing (RACE_FILE_CLASSES); no DDL outside the kit's helpers region (pg_temp only); and a refusal on a second run
+    (/*RACE:rerun*/, a RAISE) before the first write"""
+    files = {f: RACE_FILES[f] for f in HOLDER_COMMIT_FILES} if files is None else files
+    p = []
+    for f, t in sorted(files.items()):
+        if RACE_FILE_CLASSES.get(f) != 'commits':
+            p.append(f'holder: {f} is not declared by name as committing in RACE_FILE_CLASSES')
+        if t.count(KIT.guard(True)) != 1 or t.count(KIT.REFUSE_HOSTED) != 1 or t.count(K.NAS_MARKER) != 1 or K.HOSTED_MD5 in t:
+            p.append(f'holder: {f} without the dry-run-database refusal exactly once (refuse the hosted marker, require the dry-run marker)')
+        bv = K.bound_values(t)
+        if not bv or not bv[0][0].startswith(KIT.GUARD_DO) or t.count(KIT.GUARD_DO) != 1:
+            p.append(f'holder: {f}: the guard is not the first statement, exactly once')
+        lt = t.find("SET LOCAL lock_timeout = '3s';\n")
+        if lt < 0 or lt > t.find(KIT.GUARD_DO):
+            p.append(f'holder: {f}: lock_timeout 3s is not set before the guard')
+        c = K.code_only(t.replace(KIT.helpers_region(), ''))
+        sets = _re.findall(r"(?im)^SET\s+LOCAL\s+statement_timeout\s*=\s*'(\d+)s';$", t)
+        if len(_re.findall(r'(?i)statement_timeout', c)) != 2 or sets != [str(K.GUARD_BOUND_S), str(K.STAGE_BOUND_S)] or [s for s, v in bv if v is None] \
+                or [v for s, v in bv if not s.startswith(KIT.GUARD_DO) and v != K.STAGE_BOUND_S]:
+            p.append(f'holder: {f}: statement_timeout must be set by the two top-level SET LOCALs ({K.GUARD_BOUND_S}s, {K.STAGE_BOUND_S}s) and bound every statement')
+        if K.COMMIT_DDL.search(c):
+            p.append(f'holder: {f}: DDL ({K.COMMIT_DDL.search(c).group(0)!r}) outside the kit helpers region')
+        if K.SESSION_ENDING.search(t) or K.F3_RE.search(c) or K.ADV_XACT_RE.search(c):
+            p.append(f'holder: {f}: a session-ending limit, an advisory lock, dblink, HTTP or another F3 call')
+        i = t.find('/*RACE:rerun*/')
+        g0 = t.find(KIT.guard(True)) + len(KIT.guard(True)) if KIT.guard(True) in t else 0
+        w = K.WRITE_RE.search(K.code_only(t[g0:]).replace(KIT.helpers_region(), ''))
+        first_write = g0 + t[g0:].find(w.group(0)) if w else len(t)
+        if t.count('/*RACE:rerun*/') != 1 or i > first_write or 'RAISE EXCEPTION' not in t[i:i + 400]:
+            p.append(f'holder: {f}: no refusal on a second run (/*RACE:rerun*/ followed by its RAISE) before the first write')
+    return p
+
 # K1-2: each unit writes only the tables UNIT_DIRECT_WRITES declares for it (a static scan of its body, literals included)
 WRITE_TARGET = _re.compile(r'(?i)\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+((?:public|auth)\.\w+)')
 
@@ -582,7 +621,7 @@ if __name__ == '__main__':
               + [f'static {k}: {x}' for k, v in static_results().items() for x in v] + rollback_rules() + guard_query_problems() + KIT.answer_problems()
               + KIT.body_problems() + KIT.readme_problems() + unit_write_problems() + measured_text_problems()[0]
               + ([] if _md5(FX.TODO_FP) == FX.TODO_FP_MD5 else ['C-T1: the todo-tables fingerprint expression differs from its source (TODO_FP_MD5)'])
-              + copy_equality_problems() + comment_source_problems() + comment_line_problems() + composed_run_problems() + race_file_problems() + model_problems())
+              + copy_equality_problems() + comment_source_problems() + comment_line_problems() + composed_run_problems() + race_file_problems() + model_problems() + holder_file_problems())
         for x in measured_text_problems()[1]:
             print(x)
         for x in sp:
@@ -740,6 +779,36 @@ if __name__ == '__main__':
             _v = None
         print(('ok   red: ' if _v == 'NOT OK' else 'FAIL not red: ') + f'fp-db reader: an answer without its FPDB_END -> {_v}')
         rc = rc if _v == 'NOT OK' else 1
+        # item 6: the committing setup and teardown carry a session-1 file's static guards; each mutation must turn check red
+        _st_t, _td_t = RACE_FILES['races/race-setup.sql'], RACE_FILES['races/race-teardown.sql']
+        _cases = [('races/race-teardown.sql', 'the dry-run refusal removed from the teardown', KIT.REFUSE_HOSTED, '', 'dry-run-database refusal'),
+                  ('races/race-setup.sql', 'the dry-run refusal removed from the setup', KIT.REFUSE_HOSTED, '', 'dry-run-database refusal'),
+                  ('races/race-teardown.sql', 'lock_timeout 3s removed from the teardown', "SET LOCAL lock_timeout = '3s';\n", '', 'lock_timeout 3s'),
+                  ('races/race-setup.sql', 'the 25 s statement bound removed from the setup', "SET LOCAL statement_timeout = '25s';\n", '', 'statement_timeout'),
+                  ('races/race-teardown.sql', 'a statement before the guard in the teardown', "SET LOCAL statement_timeout = '3s';\n", "SET LOCAL statement_timeout = '3s';\nSELECT 1;\n", 'the guard is not the first statement'),
+                  ('races/race-teardown.sql', 'DDL in the teardown', "  DELETE FROM public.organizations WHERE id = ANY (v_orgs);\n", "  DELETE FROM public.organizations WHERE id = ANY (v_orgs);\n  EXECUTE 'ALTER TABLE public.organizations DISABLE TRIGGER USER';\n", 'DDL'),
+                  ('races/race-setup.sql', 'DDL in the setup outside the helpers region', "  UPDATE public.cloud_release_switches SET messages_upload = true WHERE id;\n", "  CREATE TABLE public.fx_race_x (i int);\n  UPDATE public.cloud_release_switches SET messages_upload = true WHERE id;\n", 'DDL'),
+                  ('races/race-teardown.sql', 'the second-run refusal removed from the teardown', '   /*RACE:rerun*/', '', 'no refusal on a second run'),
+                  ('races/race-setup.sql', 'the second-run refusal removed from the setup', '   /*RACE:rerun*/', '', 'no refusal on a second run')]
+        for _f, _nm, _o, _n, _want in _cases:
+            _t0 = RACE_FILES[_f]
+            try:
+                if _t0.count(_o) != 1:
+                    raise NotApplied(_nm)
+                _hit = [x for x in holder_file_problems({**{f: RACE_FILES[f] for f in HOLDER_COMMIT_FILES}, _f: applied(_nm, _t0, _t0.replace(_o, _n, 1))}) if _f in x and _want in x]
+            except NotApplied:
+                print(f'FAIL MUTATION NOT APPLIED {_nm}')
+                _hit, rc = [], 1
+            print(('ok   red: ' if _hit else 'FAIL stayed green: ') + _nm + (f' -> {_hit[0]}' if _hit else ''))
+            rc = rc if _hit else 1
+        _saved = dict(RACE_FILE_CLASSES)
+        try:
+            RACE_FILE_CLASSES['races/race-teardown.sql'] = applied('the teardown declared rolled_back, not committing', 'commits', 'rolled_back')
+            _hit = [x for x in holder_file_problems() if 'not declared by name as committing' in x]
+        finally:
+            RACE_FILE_CLASSES.clear(); RACE_FILE_CLASSES.update(_saved)
+        print(('ok   red: ' if _hit else 'FAIL stayed green: ') + 'the teardown not declared committing' + (f' -> {_hit[0]}' if _hit else ''))
+        rc = rc if _hit else 1
         rc = 1 if comment_selftest() else rc
         sf = static_selftest()
         print('static selftest: OK' if not sf else f'static selftest: {sf} FAILED')

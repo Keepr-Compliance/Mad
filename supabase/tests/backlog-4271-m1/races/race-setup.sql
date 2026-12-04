@@ -31,7 +31,7 @@ SET LOCAL statement_timeout = '25s';
 DO $rsetup4271m1$
 BEGIN
   IF EXISTS (SELECT 1 FROM auth.users u WHERE u.email LIKE 'fxrace4271-%') OR EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.local_transaction_id LIKE 'fxrace4271-%')
-     OR EXISTS (SELECT 1 FROM public.organizations o WHERE o.slug LIKE 'fxrace4271-%') THEN
+     OR EXISTS (SELECT 1 FROM public.organizations o WHERE o.slug LIKE 'fxrace4271-%') THEN   /*RACE:rerun*/
     RAISE EXCEPTION 'race setup refuses: tagged rows already exist (send race-teardown.sql first)';
   END IF;
   IF (SELECT w.one_computer OR w.messages_upload FROM public.cloud_release_switches w WHERE w.id) IS DISTINCT FROM false THEN

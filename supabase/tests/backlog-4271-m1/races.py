@@ -260,7 +260,7 @@ def setup_text(KIT, FX):
             + f"""DO $rsetup{KIT.tag}$
 BEGIN
   IF EXISTS (SELECT 1 FROM auth.users u WHERE u.email LIKE '{TAG}-%') OR EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.local_transaction_id LIKE '{TAG}-%')
-     OR EXISTS (SELECT 1 FROM public.organizations o WHERE o.slug LIKE '{TAG}-%') THEN
+     OR EXISTS (SELECT 1 FROM public.organizations o WHERE o.slug LIKE '{TAG}-%') THEN   /*RACE:rerun*/
     RAISE EXCEPTION 'race setup refuses: tagged rows already exist (send race-teardown.sql first)';
   END IF;
   IF {SWITCH_REFUSE} THEN
