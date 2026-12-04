@@ -394,6 +394,22 @@
         "in_call_apply"
       ]
     },
+    "CC2m2_representative_removed_assert_neutered": {
+      "kind": "mutant",
+      "plan": "h.4 double mutant: CC2m plus the conversion check neutered (C-C2 red)",
+      "cost": "L",
+      "flags": [
+        "in_call_apply"
+      ]
+    },
+    "CC3m2_links_new_ids_assert_neutered": {
+      "kind": "mutant",
+      "plan": "h.4 double mutant: CC3m plus the conversion check neutered (C-C3 red)",
+      "cost": "L",
+      "flags": [
+        "in_call_apply"
+      ]
+    },
     "CD2m_list_install_rows_left_at_130000": {
       "kind": "mutant",
       "plan": "c.5 C-D2 mutant",
@@ -669,6 +685,18 @@
         "harness-m1-mutants-6.sql"
       ]
     },
+    "mutants-7": {
+      "class": "DRY-RUN ONLY",
+      "estimate_ms": 10800,
+      "units": [
+        "CC2m2_representative_removed_assert_neutered",
+        "CC3m2_links_new_ids_assert_neutered",
+        "N0_noop"
+      ],
+      "files": [
+        "harness-m1-mutants-7.sql"
+      ]
+    },
     "races-1": {
       "class": "3",
       "estimate_ms": 5300,
@@ -802,6 +830,7 @@
     "supabase/tests/backlog-4271-m1/harness-m1-mutants-4.sql": "8f61fd4759d3d488dcdc4a01d2de6d3d",
     "supabase/tests/backlog-4271-m1/harness-m1-mutants-5.sql": "e253af265a4e751b08e18ac2317b95ec",
     "supabase/tests/backlog-4271-m1/harness-m1-mutants-6.sql": "d83e26630c5f61dfcebe0c8511fbde76",
+    "supabase/tests/backlog-4271-m1/harness-m1-mutants-7.sql": "73d1c054044436d696a66c493a761276",
     "supabase/tests/backlog-4271-m1/harness-m1-structure.sql": "95d917281fe75ebcc12b8da6ecc72c4a",
     "supabase/tests/backlog-4271-m1/races/races-1-a.sql": "0d8061e16f30d35bf74baba0dc92753a",
     "supabase/tests/backlog-4271-m1/races/races-1-b.sql": "554eb56b8f995d6f7e73b51f6748c8db",

@@ -35,7 +35,7 @@ FIXTURE_PRODUCERS_M1 = {
 # call. Their fixture writes the "before" rows through the pre-M1 producers; the kit derives every pin of this set from
 # the frozen migration files up to the version just before 20261203100000 (20261123180000) and `check` is red when one
 # differs. The in-call assert is the measurement: on a database whose body differs the stage refuses before its fixture.
-PHASE_A = ['controls-5', 'controls-6', 'controls-7', 'mutants-5']
+PHASE_A = ['controls-5', 'controls-6', 'controls-7', 'mutants-5', 'mutants-7']
 # Window D1 (reviewer ruling 2 at dc8bc71f9): the mutants whose edit is a function body, trigger, key or grant that exists
 # after the apply run on COMMITTED M1, with the hosted-bound fixture (file rows kept: no rollback of M1 runs in them)
 D1_MUTANTS = ['mutants-1', 'mutants-2', 'mutants-3', 'mutants-4', 'mutants-6']
@@ -761,7 +761,7 @@ CONTROLS = ['controls-1', 'controls-2', 'controls-3', 'controls-4']
 FIXTURE_BODY = {'fixtures': FIXTURE, **{c: FIXTURE for c in CONTROLS},
                 # structure reads the catalogue only: its fixture asserts the committed layout and writes no row
                 'structure': "    PERFORM pg_temp.fx_check('M1 committed', to_regclass('public.cloud_messages') IS NOT NULL);\n",
-                'controls-5': FIXTURE_C5, **{s: FIXTURE_A for s in ('controls-6', 'controls-7', 'mutants-5')},
+                'controls-5': FIXTURE_C5, **{s: FIXTURE_A for s in ('controls-6', 'controls-7', 'mutants-5', 'mutants-7')},
                 **{s: FIXTURE for s in D1_MUTANTS}}
 REQUIRES_LEDGER = {s: ['20261203100000'] for s in ['fixtures', 'structure'] + CONTROLS + D1_MUTANTS}   # start from the committed M1 layout
 # The one fragment (reviewer ruling 2 on K1-4): dryrun-eligible-rows.sql, kind 'eligible', composed by the runner in front

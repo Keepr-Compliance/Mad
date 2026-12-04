@@ -87,6 +87,8 @@ PLANNED = {
     'CC2m_representative_removed_row': ('mutant', 'h.4 mutant (plan: C-C2 red; traced: M1\'s own conversion check refuses it first, C-C2 is not reached)', 'L', ('in_call_apply',)),
     'CC3m_links_given_new_ids': ('mutant', 'h.4 mutant (plan: C-C3 red; traced: M1\'s own conversion check refuses it first, C-C3 is not reached)', 'L', ('in_call_apply',)),
     'CC4m_reverse_keeps_content_on_removed_links': ('mutant', 'h.4 mutant (C-C4 red)', 'L', ('in_call_apply',)),
+    'CC2m2_representative_removed_assert_neutered': ('mutant', 'h.4 double mutant: CC2m plus the conversion check neutered (C-C2 red)', 'L', ('in_call_apply',)),
+    'CC3m2_links_new_ids_assert_neutered': ('mutant', 'h.4 double mutant: CC3m plus the conversion check neutered (C-C3 red)', 'L', ('in_call_apply',)),
     'CD2m_list_install_rows_left_at_130000': ('mutant', 'c.5 C-D2 mutant', 'M', ('in_call_apply',)),
     'CI2m_scope_gate_trigger_dropped': ('mutant', 'a.2 C-I2 mutant; k.R4.2', 'M', ('drops_trigger', 'table_lock')),
     'CI2bm_gate_checks_old_on_insert': ('mutant', 'c.5 C-I2b mutant', 'M', ()),
@@ -106,7 +108,7 @@ NEG = 'N0_noop'
 
 # The stage calls, in the order they are listed and generated.
 # races-k: the race unmutated, hosted class 3; races-k-m: the same race with its mutant, DRY-RUN ONLY (coordinator ruling).
-STAGES = ['fixtures', 'structure'] + [f'controls-{i}' for i in range(1, 8)] + [f'mutants-{i}' for i in range(1, 7)] \
+STAGES = ['fixtures', 'structure'] + [f'controls-{i}' for i in range(1, 8)] + [f'mutants-{i}' for i in range(1, 8)] \
     + [f'races-{i}' for i in range(1, 6)] + [f'races-{i}-m' for i in range(1, 6)]
 
 STAGE_UNITS = {
@@ -141,6 +143,7 @@ STAGE_UNITS = {
     'mutants-5': ['CC2m_representative_removed_row', 'CC3m_links_given_new_ids', 'CC4m_reverse_keeps_content_on_removed_links',
                   'CD2m_list_install_rows_left_at_130000'],
     'mutants-6': ['CT1m_todo_history_delete_dropped', 'PCm_fourth_function_names_retired_table'],
+    'mutants-7': ['CC2m2_representative_removed_assert_neutered', 'CC3m2_links_new_ids_assert_neutered'],
     'races-1': ['R8a_relink_upsert_vs_erase_claim'],
     'races-1-m': ['R8am_recheck_dropped', 'R6m_cut_dropped_inside_delete'],
     'races-2': ['R8b_upsert_link_vs_purge_deal'],
@@ -158,7 +161,7 @@ STAGE_UNITS = {
 # Stages that are DRY-RUN DATABASE ONLY by ruling, whatever they contain (ruling D f): every mutants stage, controls-6.
 # gen.py adds every stage holding a drops_trigger unit or a body literal above 200,000 characters.
 # controls-5 (in-call rollback and re-apply of M1) and every race mutant variant: coordinator rulings 2026-12-03.
-DRY_RUN_ONLY_BY_RULING = {'controls-5', 'controls-6', 'controls-7', *[f'mutants-{i}' for i in range(1, 7)], *[f'races-{i}-m' for i in range(1, 6)]}
+DRY_RUN_ONLY_BY_RULING = {'controls-5', 'controls-6', 'controls-7', *[f'mutants-{i}' for i in range(1, 8)], *[f'races-{i}-m' for i in range(1, 6)]}
 
 # Units that call the database-wide erase claim. Each first counts other owners' rows the claim could act on (a number
 # only) and does not call it unless the count is 0 (coordinator ruling on controls-3). The count mirrors the claim's
@@ -213,6 +216,7 @@ STAGE_LOCKS = {
     **{f'mutants-{i}': ['reads', 'fixture_rows', 'pg_proc'] for i in (1, 2, 3, 6)},
     'mutants-4': ['reads', 'fixture_rows', 'pg_proc', 'trigger_drop'],
     'mutants-5': ['reads', 'fixture_rows', 'apply', 'pg_proc'],
+    'mutants-7': ['reads', 'fixture_rows', 'apply', 'pg_proc'],
     **{f'races-{i}': ['reads', 'fixture_rows', 'race_hold'] for i in range(1, 6)},
     **{f'races-{i}-m': ['reads', 'fixture_rows', 'race_hold', 'pg_proc'] for i in range(1, 6)},
 }
@@ -239,6 +243,8 @@ MEASURED_MS = {
     'controls-5': (530, '2026-12-04T10:33:35Z\t1.7s\tMad-4272-k1/supabase/tests/backlog-4271-m1/harness-m1-controls-5.sql\trepo 5b0801aa1dcd190bf5a738d71e7712a1\tsent 5b0801aa1dcd190bf5a738d71e7712a1\tkt-sql: HTTP 400\ta-1b-controls-5', '5b0801aa1dcd190bf5a738d71e7712a1'),
     'controls-7': (470, '2026-12-04T10:34:11Z\t2.5s\tMad-4272-k1/supabase/tests/backlog-4271-m1/harness-m1-controls-7.sql\trepo cc0429abd60f989bef5f7a6e56a94493\tsent cc0429abd60f989bef5f7a6e56a94493\tkt-sql: HTTP 400\ta-3-controls-7', 'cc0429abd60f989bef5f7a6e56a94493'),
     'mutants-5': (688, '2026-12-04T10:34:25Z\t1.8s\tMad-4272-k1/supabase/tests/backlog-4271-m1/harness-m1-mutants-5.sql\trepo e253af265a4e751b08e18ac2317b95ec\tsent e253af265a4e751b08e18ac2317b95ec\tkt-sql: HTTP 400\ta-4-mutants-5', 'e253af265a4e751b08e18ac2317b95ec'),
+    # A-2 (after SEND2 956f188a6), read OK with gen.py report
+    'controls-6': (526, '2026-12-04T13:14:45Z\t2.2s\tMad-4272-k1/supabase/tests/backlog-4271-m1/harness-m1-controls-6.sql\trepo 94e7c2c472a346368e322e614b250fef\tsent 94e7c2c472a346368e322e614b250fef\tkt-sql: HTTP 400\ta-2-controls-6', '94e7c2c472a346368e322e614b250fef'),
 }
 MEASURED_FIXTURE_MS = {
     'structure': (31, '2026-12-03T22:49:00Z\t1.0s\tMad/scratchpad/4271/k1/nas/k1c-structure.sql\trepo 95d917281fe75ebcc12b8da6ecc72c4a\tsent c365e2241166dfb31b98fc3ba37e4ea4\tkt-sql: HTTP 400\tk1c-structure', 'c365e2241166dfb31b98fc3ba37e4ea4'),
@@ -257,6 +263,8 @@ MEASURED_FIXTURE_MS = {
     'controls-5': (414, '2026-12-04T10:33:35Z\t1.7s\tMad-4272-k1/supabase/tests/backlog-4271-m1/harness-m1-controls-5.sql\trepo 5b0801aa1dcd190bf5a738d71e7712a1\tsent 5b0801aa1dcd190bf5a738d71e7712a1\tkt-sql: HTTP 400\ta-1b-controls-5', '5b0801aa1dcd190bf5a738d71e7712a1'),
     'controls-7': (188, '2026-12-04T10:34:11Z\t2.5s\tMad-4272-k1/supabase/tests/backlog-4271-m1/harness-m1-controls-7.sql\trepo cc0429abd60f989bef5f7a6e56a94493\tsent cc0429abd60f989bef5f7a6e56a94493\tkt-sql: HTTP 400\ta-3-controls-7', 'cc0429abd60f989bef5f7a6e56a94493'),
     'mutants-5': (124, '2026-12-04T10:34:25Z\t1.8s\tMad-4272-k1/supabase/tests/backlog-4271-m1/harness-m1-mutants-5.sql\trepo e253af265a4e751b08e18ac2317b95ec\tsent e253af265a4e751b08e18ac2317b95ec\tkt-sql: HTTP 400\ta-4-mutants-5', 'e253af265a4e751b08e18ac2317b95ec'),
+    # A-2 (after SEND2 956f188a6), read OK with gen.py report
+    'controls-6': (197, '2026-12-04T13:14:45Z\t2.2s\tMad-4272-k1/supabase/tests/backlog-4271-m1/harness-m1-controls-6.sql\trepo 94e7c2c472a346368e322e614b250fef\tsent 94e7c2c472a346368e322e614b250fef\tkt-sql: HTTP 400\ta-2-controls-6', '94e7c2c472a346368e322e614b250fef'),
 }
 
 # Why each DRY-RUN ONLY stage is (the README's stage sentences are generated from these and the stage table)
@@ -264,7 +272,7 @@ DRY_RUN_REASONS = {
     'controls-5': 'in-call rollback and re-apply of M1 (coordinator ruling)',
     'controls-6': 'second send, rollback and re-apply inside the call (ruling D)',
     'controls-7': 'M1 applied and rolled back inside its units (split from controls-5)',
-    **{f'mutants-{i}': 'every mutants stage (ruling D)' for i in range(1, 7)},
+    **{f'mutants-{i}': 'every mutants stage (ruling D)' for i in range(1, 8)},
     **{f'races-{i}-m': 'the race with its mutant installed (coordinator ruling)' for i in range(1, 6)},
 }
 # Hosted-bound stages measured over 3,000 ms on the dry-run database that cannot be split, with the reason (none)

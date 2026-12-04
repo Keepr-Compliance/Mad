@@ -181,6 +181,7 @@ def build(FX, MG, K, structure_units, mig_text, dbwide=()):
 # SEND2 (m1-sr-review.md "23f309d18" 4, option (i)): the folder's own apply file is a third slot source (kit K-H); the unit
 # EXECUTEs it twice: the first succeeds (migration + ledger row), the second reaches the ledger INSERT and gives 23505.
 
+NEUTER_ASSERT = ('IF n_link <> n_rows OR n_msg <> n_groups OR v_after IS DISTINCT FROM v_before\n     OR (SELECT count(*) FROM public.cloud_message_links) <> n_rows THEN', 'IF false AND (n_link <> n_rows OR n_msg <> n_groups OR v_after IS DISTINCT FROM v_before\n     OR (SELECT count(*) FROM public.cloud_message_links) <> n_rows) THEN')
 # declared mutant copies (kit UCOPY_MUTANTS: source copy, edits each matched exactly once, md5 of the result pinned here)
 UCOPY_MUTANTS = {
     # CC2m: the representative chosen as a REMOVED row while a live one exists (CONV:representative)
@@ -197,6 +198,10 @@ UCOPY_MUTANTS = {
                                      # the post-check's list of functions naming the retired tables gains the old body (it reads cloud_deal_messages)
                                      ("'mcp_list_my_message_reads(text, integer) 98591cf030d80fe8742b00c231d65f76']",
                                       "'cloud_list_install_rows(uuid, uuid, text, uuid, integer) fc083af905f66bcd6dfc8c0e5aa20636', 'mcp_list_my_message_reads(text, integer) 98591cf030d80fe8742b00c231d65f76']")], 'f7c71a9b708f392e0633bd4e72e84b18'),
+    # mutants-7 (m1-sr-review.md "23f309d18" 5): the CC2m / CC3m edit PLUS the conversion check's comparison neutered
+    # (CONV:assert made never true), so the mutant applies and only C-C2 / C-C3 can see it
+    'm1_mig_cc2m2': ('m1_migration', [('(m.removed_at IS NULL) DESC', '(m.removed_at IS NULL) ASC'), (NEUTER_ASSERT[0], NEUTER_ASSERT[1])], 'e0a24a4c31169773ba34a2475b5b9717'),
+    'm1_mig_cc3m2': ('m1_migration', [('SELECT m.id, m.owner_user_id, c.id, m.cloud_deal_id', 'SELECT gen_random_uuid(), m.owner_user_id, c.id, m.cloud_deal_id'), (NEUTER_ASSERT[0], NEUTER_ASSERT[1])], 'f20e56aac3166466e9f9bfbfcb5f53ca'),
     # CC4m: the reverse conversion keeps the subject on a removed link
     'm1_rb_cc4m': ('m1_rollback', [('CASE WHEN l.removed_at IS NULL THEN c.subject END', 'c.subject')], 'c3c7358faf04d4d52c142a3592934582'),
 }
@@ -210,10 +215,14 @@ PHASE_A_CATCHER = {
                                  'differs; C-C3 is never reached'),
     'CD2m_list_install_rows_left_at_130000': ('control', 'C-D2: the old body reads the emptied old table, 0 rows'),
     'CC4m_reverse_keeps_content_on_removed_links': ('control', "C-C4's rollback half: D's removed copy of m1 comes back with m1's subject"),
+    'CC2m2_representative_removed_assert_neutered': ('control', 'C-C2: the live copy of m1 rebuilt from the scrubbed removed row (no subject); the conversion check cannot refuse it'),
+    'CC3m2_links_new_ids_assert_neutered': ('control', 'C-C3: the link ids are not the old ids; the conversion check cannot refuse it'),
 }
 CONTROL_OF.update({'CC2m_representative_removed_row': 'CC2_content_hashes_per_owner', 'CC3m_links_given_new_ids': 'CC3_ids_and_read_log',
                    'CD2m_list_install_rows_left_at_130000': 'CD2_list_install_rows_after_conversion',
-                   'CC4m_reverse_keeps_content_on_removed_links': 'CC4_apply_rollback_compare'})
+                   'CC4m_reverse_keeps_content_on_removed_links': 'CC4_apply_rollback_compare',
+                   'CC2m2_representative_removed_assert_neutered': 'CC2_content_hashes_per_owner',
+                   'CC3m2_links_new_ids_assert_neutered': 'CC3_ids_and_read_log'})
 
 ERR_REFUSED = "BACKLOG-4272 M1 conversion refused: % messages whose live copies differ in content"
 ERR_CHECK = 'BACKLOG-4272 M1 conversion check failed:%'
@@ -309,6 +318,19 @@ def build_phase_a(FX, K, fp0):
                   + f"      res := CASE WHEN current_setting('fx.err') LIKE '{ERR_CHECK}' AND to_regclass('public.cloud_messages') IS NULL THEN 'CAUGHT'\n"
                   "                  WHEN current_setting('fx.err') = '' THEN 'MISSED: the mutant copy applied; the conversion check did not refuse it'\n"
                   "                  ELSE 'NOT_INSTALLED: another refusal: ' || left(current_setting('fx.err'), 200) END;\n")
+    # mutants-7: the double mutants, caught only by their control (the conversion check neutered)
+    for uid, slot, ctl in (('CC2m2_representative_removed_assert_neutered', 'm1_mig_cc2m2', 'CC2_content_hashes_per_owner'),
+                           ('CC3m2_links_new_ids_assert_neutered', 'm1_mig_cc3m2', 'CC3_ids_and_read_log')):
+        s_, c_ = cond[ctl]
+        U[uid] = (FX.sql_comment(f'mutant copy {slot} (conversion check neutered); declared catcher: its control {ctl}')
+                  + "      PERFORM set_config('fx.err', '', true);\n" + '      /*UCOPY:m1_rollback*/\n' + caught(slot)
+                  + st('inst', "current_setting('fx.err') = '' AND to_regclass('public.cloud_messages') IS NOT NULL")
+                  # a refused copy leaves M1 absent: the control's statements name the new tables, so they run only when
+                  # it applied (PL/pgSQL plans a statement when it first runs it; an untaken branch is never planned)
+                  + "      IF current_setting('fx.inst') <> 'true' THEN\n"
+                  "        res := 'NOT_INSTALLED: ' || coalesce(nullif(left(current_setting('fx.err'), 200), ''), 'M1 absent');\n      ELSE\n"
+                  + ''.join('  ' + l + '\n' for l in s_.splitlines())
+                  + f"        res := CASE WHEN ({c_}) IS FALSE THEN 'CAUGHT' ELSE 'MISSED: {ctl} still passes under the mutant' END;\n      END IF;\n")
     stmts, c = cond['CD2_list_install_rows_after_conversion']
     U['CD2m_list_install_rows_left_at_130000'] = (
         FX.sql_comment('mutant copy m1_mig_cd2m; declared catcher: its control CD2_list_install_rows_after_conversion')
