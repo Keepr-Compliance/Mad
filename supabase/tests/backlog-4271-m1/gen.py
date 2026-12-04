@@ -95,7 +95,17 @@ README_PARTS['fixture_users'] = '\n'.join(
            'violating state, with whether the product can reach that state:', '']
     + [f'- `{t}`: {what}: {cls}' for t, rows in sorted(FX.UNIT_DIRECT_WRITES.items()) for what, cls in rows]
     + ['', 'Rows left out, with the reason:', '']
-    + [f'- {k}: {v}' for k, v in FX.LEFT_OUT.items()])
+    + [f'- {k}: {v}' for k, v in FX.LEFT_OUT.items()]
+    + ['', '### Mutants ruled (recorded, not counted as caught)', '']
+    + [f'- `{k}`: {st}: {why}' for k, (st, why) in M.MUTANT_RULINGS.items()]
+    + ['', '### Departures from plan h.1 (ruled acceptable)', '',
+       '- R2 calls `_cloud_todo_purge_deal` as the daily job does (postgres, claim role service_role), not `_cloud_todo_purge()`: M1 '
+       'replaces only the per-deal body; the restorable_until selection is 20261118110000\'s, unchanged by M1. R3 reaches the same body '
+       'through `cloud_purge_deal_now`.',
+       '- C-I2 runs as the stage role: no API role has UPDATE on cloud_autosave_settings, so the plan\'s "as the owner" refusal is '
+       'replaced by "no grant, and the trigger refuses every role".',
+       '- The conversion (converted rows, link id = message id) and M0 are covered only by the dry-run-only stages of phase A '
+       '(controls-5, M1 applied inside the call), not by these hosted-bound stages.'])
 import re as _re
 # (table, constraint, referenced table, delete action letter) of each cross-table key, read from the migration's FKS
 _DEL = {'CASCADE': 'c', 'SET NULL': 'n', 'RESTRICT': 'r', 'NO ACTION': 'a'}

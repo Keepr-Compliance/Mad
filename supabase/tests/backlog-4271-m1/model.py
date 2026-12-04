@@ -234,3 +234,23 @@ DRY_RUN_REASONS = {
 }
 # Hosted-bound stages measured over 3,000 ms on the dry-run database that cannot be split, with the reason (none)
 UNSPLITTABLE = {}
+
+# Mutants ruled by the reviewer (m1-sr-review.md "## K1 hosted-bound stages at e47f0deac", section 3). Recorded, not
+# counted as caught: status 'race' = must be run against its race in phase A; 'equivalent' = no reachable state separates
+# it from the deployed body. Each stays in its stage in STAGE_UNITS; the stage that runs it reads this entry.
+MUTANT_RULINGS = {
+    'R6m_cut_dropped_inside_delete': (
+        'race', 'the re-check inside the erase claim\'s message DELETE only matters when a row is revived between the '
+                'selection and the DELETE, which one session cannot produce (k1c-controls-3-r6m: R6 stays PASS). Phase A runs '
+                'race R8a with R6m installed (the same edit as R8am_recheck_dropped); if R8a cannot separate it either, it is '
+                'recorded as "equivalent within one transaction, guards a concurrent revival" with that run as the evidence.'),
+    'CT1m_todo_history_delete_dropped': (
+        'equivalent', 'cloud_todo_history_deal_fk is ON DELETE CASCADE (20261118110000:181), so the deal DELETE removes the '
+                      'same rows (k1c-controls-4-ct1m: CT1 stays PASS). The explicit DELETE already exists in 20261118110000\'s '
+                      'body and M1 carries it over (M1:754); it is harmless. M1 is not edited for it; it goes on the todo '
+                      'server owner\'s cleanup list.'),
+    'R6cm_scrub_finds_computer_through_deal': (
+        'equivalent', 'no reachable state separates it: no migration updates source_install_id of a deal or a message; both '
+                      'message INSERTs take the deal-gated computer (M1:368 /*INSTALL:messages*/); the conversion groups by the '
+                      'deal\'s computer. A message\'s computer always equals its deals\' computer.'),
+}

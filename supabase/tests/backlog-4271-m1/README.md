@@ -177,6 +177,18 @@ Rows left out, with the reason:
 - M0 (a live message with zero links): a zero-link message never reaches _cloud_message_orphans, so "M0 untouched" would pass under every wrong M1; C-I1 gives a scope-all message links and removes them by tombstone and by purge
 - read-log rows (R4): mcp_message_reads keeps its own key to auth.users, unchanged by M1; no M1 control needs one
 
+### Mutants ruled (recorded, not counted as caught)
+
+- `R6m_cut_dropped_inside_delete`: race: the re-check inside the erase claim's message DELETE only matters when a row is revived between the selection and the DELETE, which one session cannot produce (k1c-controls-3-r6m: R6 stays PASS). Phase A runs race R8a with R6m installed (the same edit as R8am_recheck_dropped); if R8a cannot separate it either, it is recorded as "equivalent within one transaction, guards a concurrent revival" with that run as the evidence.
+- `CT1m_todo_history_delete_dropped`: equivalent: cloud_todo_history_deal_fk is ON DELETE CASCADE (20261118110000:181), so the deal DELETE removes the same rows (k1c-controls-4-ct1m: CT1 stays PASS). The explicit DELETE already exists in 20261118110000's body and M1 carries it over (M1:754); it is harmless. M1 is not edited for it; it goes on the todo server owner's cleanup list.
+- `R6cm_scrub_finds_computer_through_deal`: equivalent: no reachable state separates it: no migration updates source_install_id of a deal or a message; both message INSERTs take the deal-gated computer (M1:368 /*INSTALL:messages*/); the conversion groups by the deal's computer. A message's computer always equals its deals' computer.
+
+### Departures from plan h.1 (ruled acceptable)
+
+- R2 calls `_cloud_todo_purge_deal` as the daily job does (postgres, claim role service_role), not `_cloud_todo_purge()`: M1 replaces only the per-deal body; the restorable_until selection is 20261118110000's, unchanged by M1. R3 reaches the same body through `cloud_purge_deal_now`.
+- C-I2 runs as the stage role: no API role has UPDATE on cloud_autosave_settings, so the plan's "as the owner" refusal is replaced by "no grant, and the trigger refuses every role".
+- The conversion (converted rows, link id = message id) and M0 are covered only by the dry-run-only stages of phase A (controls-5, M1 applied inside the call), not by these hosted-bound stages.
+
 ## The runner
 
 - Hosted test database: the coordinator's send caps apply (per UTC day); the class above says what each send needs.
