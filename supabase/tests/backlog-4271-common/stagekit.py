@@ -662,7 +662,8 @@ class Kit:
         # (compared as executed_texts() returns them: comments removed)
         texts = [open(os.path.join(mig_dir, x), encoding='utf-8').read() for x in os.listdir(mig_dir) if x.endswith('.sql')]
         texts += [open(os.path.join(here, f), encoding='utf-8').read() for f in (extra_classes or {}) if os.path.exists(os.path.join(here, f))]
-        self.exec_files = {md5(code_only(x)) for x in texts}
+        # K-G: a UCOPY slot carries a file without its trailing whitespace; that text is the same known file
+        self.exec_files = {md5(code_only(x)) for x in texts} | {md5(code_only(x.rstrip())) for x in texts}
         # the folder's other .sql files (apply and rollback files commit by design)
         self.extra_classes = dict(extra_classes or {})
         self.CALL_CLASSES = {**{f: 'rolled_back' for f in self.HARNESSES if '/' not in f}, **self.extra_classes}
@@ -2471,7 +2472,8 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
                         os.symlink(os.path.join(os.path.abspath(self.mig_dir), x), os.path.join(mig_dir, x))
                 own_mig = f'{self.version}_kg_selftest_own.sql'
                 open(os.path.join(mig_dir, own_mig), 'w').write(
-                    "-- kg selftest: the folder's own migration (synthetic)\n-- its body returns early (a RETURN the slot exempts from U1)\nDO $kgm$\nBEGIN\n  IF true THEN\n    RETURN;\n  END IF;\nEND\n$kgm$;\n")
+                    "-- kg selftest: the folder's own migration (synthetic)\n-- its body returns early (a RETURN the slot exempts from U1)\n"
+                    "-- and it switches role, as a migration may (a SET without LOCAL in a known file)\nSET ROLE postgres;\nRESET ROLE;\nDO $kgm$\nBEGIN\n  IF true THEN\n    RETURN;\n  END IF;\nEND\n$kgm$;\n")
                 open(os.path.join(here, own_rb), 'w').write("-- kg selftest: the folder's own rollback (synthetic)\nDO $kgr$\nBEGIN\n  PERFORM 1;\nEND\n$kgr$;\n\n")
                 other = f'{self.version[:8]}000001_kg_selftest_other.sql'
                 open(os.path.join(mig_dir, other), 'w').write("-- kg selftest: another folder's migration (synthetic)\nDO $kgo$\nBEGIN\n  PERFORM 1;\nEND\n$kgo$;\n")
