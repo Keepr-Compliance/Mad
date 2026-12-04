@@ -286,3 +286,25 @@ MUTANT_RULINGS = {
 # re-sent and re-measured in window D1 (nas-plan.md); plain check prints them as STALE and stays honest about it;
 # check --pr is red while this is not empty. An entry whose text still equals its measured text is itself red.
 RESEND_D1 = {}
+
+# Composed dry-run sends (the runner's compose kind: a declared fragment, then the stage, in ONE call), each with the hand
+# mutant that showed its silence is not blindness (m1-sr-review.md "K1 delta at 4e26dbf59" 1: D1-8 counts only if D1-8m
+# reads NOT OK naming the touch). gen.py check is red when the fragment or the stage text no longer has the md5 recorded.
+COMPOSED_RUNS = {
+    'controls-3+dryrun-eligible-rows.sql': {
+        'fragment': ('dryrun-eligible-rows.sql', 'c176ec316233d7e8fc7c7800da842146'),
+        'stage': ('controls-3', '6028f974928eaaa0f15f9b9b64a5de35'),
+        'call': '2026-12-04T06:47:35Z\t1.4s\tMad-4272-k1/supabase/tests/backlog-4271-m1/dryrun-eligible-rows.sql\trepo c176ec316233d7e8fc7c7800da842146\tsent 420a30fbb2e8a8626e273f935e648bd7\tkt-sql: HTTP 400\td1-8c-eligible-controls-3\tfragment c176ec316233d7e8fc7c7800da842146 stage 6028f974928eaaa0f15f9b9b64a5de35',
+        'sent': '420a30fbb2e8a8626e273f935e648bd7',
+        'ms': 281, 'fixture_ms': 201,
+        'report': "OK controls-3: units=11 problems=0 (R6, R6b not called: other owners' rows 3; R6c PASS; no FR4263_TOUCHED)",
+        'mutant': {
+            'what': "scratch D1-8m: controls-3 + ONE statement in R5's unit, DELETE FROM public.cloud_messages WHERE owner_user_id = F2 (stage as sent 1806731b4e8769963071c80aabd9d337)",
+            'call': '2026-12-04T06:47:51Z\t0.9s\tMad-4272-k1/supabase/tests/backlog-4271-m1/dryrun-eligible-rows.sql\trepo c176ec316233d7e8fc7c7800da842146\tsent b22c6fc5ddf7a462e8fd3cebb9abbd57\tkt-sql: HTTP 400\td1-8mc-eligible-controls-3-touch\tfragment c176ec316233d7e8fc7c7800da842146 stage 947d4bb780aa1d412e7530cd116a180c',
+            'sent': 'b22c6fc5ddf7a462e8fd3cebb9abbd57',
+            'report': 'NOT OK controls-3: units=11 problems=5 not_run=0',
+            'touched': 'FR4263_TOUCHED public.cloud_messages DELETE x2, public.cloud_message_links DELETE x2, public.cloud_message_files DELETE x1 '
+                       '(F2 has g1, g2, kg1, kg2 and one file row of g1; links and files go by ON DELETE CASCADE, migration :126-127, :153-154)',
+        },
+    },
+}

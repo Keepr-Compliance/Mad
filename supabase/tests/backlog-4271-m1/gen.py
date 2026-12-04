@@ -276,6 +276,28 @@ def measured_text_problems(harnesses=None, resend=None):
     return red, stale
 
 
+def composed_run_problems(runs=None, harnesses=None, fragments=None):
+    """each COMPOSED_RUNS entry: the fragment and the stage text still have the md5 they were sent at, the calls.log line
+    names the sent md5 and both parts, and the hand mutant's call is recorded"""
+    runs = dict(getattr(M, 'COMPOSED_RUNS', {}) if runs is None else runs)
+    h = HARNESSES if harnesses is None else harnesses
+    p = []
+    for k, e in runs.items():
+        ff, fm = e['fragment']
+        ftext = (fragments or {}).get(ff) if fragments is not None else open(os.path.join(HERE, ff), encoding='utf-8').read()
+        s, sm = e['stage']
+        if _md5(ftext or '') != fm:
+            p.append(f'composed: {k}: fragment {ff} is now {_md5(ftext or "")}, sent at {fm}: re-send it through the compose kind')
+        if _md5(h.get(f'harness-m1-{s}.sql', '')) != sm:
+            p.append(f'composed: {k}: stage {s} is now {_md5(h.get(f"harness-m1-{s}.sql", ""))}, sent at {sm}: re-send it through the compose kind')
+        if f"sent {e['sent']}" not in e['call'] or f'fragment {fm} stage {sm}' not in e['call']:
+            p.append(f'composed: {k}: its calls.log line does not name the sent md5 and both parts')
+        mu = e.get('mutant') or {}
+        if not mu.get('call') or f"sent {mu.get('sent')}" not in mu.get('call', '') or 'NOT OK' not in mu.get('report', ''):
+            p.append(f'composed: {k}: no hand mutant recorded NOT OK through the compose kind')
+    return p
+
+
 def unit_write_problems(bodies=None):
     bodies = {u: b for u, b in ({**FX.UNIT_BODIES, **MUT_UNITS} if bodies is None else bodies).items() if u}
     # a mutant unit's install statement (the function body it EXECUTEs) and its anchor comment are not writes of the unit
@@ -380,7 +402,7 @@ if __name__ == '__main__':
               + [f'static {k}: {x}' for k, v in static_results().items() for x in v] + rollback_rules() + KIT.answer_problems()
               + KIT.body_problems() + KIT.readme_problems() + unit_write_problems() + measured_text_problems()[0]
               + ([] if _md5(FX.TODO_FP) == FX.TODO_FP_MD5 else ['C-T1: the todo-tables fingerprint expression differs from its source (TODO_FP_MD5)'])
-              + copy_equality_problems() + comment_source_problems() + comment_line_problems())
+              + copy_equality_problems() + comment_source_problems() + comment_line_problems() + composed_run_problems())
         for x in measured_text_problems()[1]:
             print(x)
         for x in sp:
@@ -455,6 +477,14 @@ if __name__ == '__main__':
         else:
             _hit = measured_text_problems(resend=applied(f'{_st} taken out of RESEND_D1', _rs, {k: v for k, v in _rs.items() if k != _st}))[0]
         print(('ok   red: ' if _hit else 'FAIL stayed green: ') + 'a measurement whose text changed, undeclared' + (f' -> {_hit[0]}' if _hit else ''))
+        rc = rc if _hit else 1
+        # COMPOSED_RUNS: the fragment changed after its composed send -> red
+        _fr = open(os.path.join(HERE, 'dryrun-eligible-rows.sql'), encoding='utf-8').read()
+        try:
+            _hit = composed_run_problems(fragments={'dryrun-eligible-rows.sql': applied('the fragment changed after its composed send', _fr, _fr + '-- x\n')})
+        except NotApplied:
+            _hit, rc = [], 1
+        print(('ok   red: ' if _hit else 'FAIL stayed green: ') + 'a composed run whose fragment changed' + (f' -> {_hit[0]}' if _hit else ''))
         rc = rc if _hit else 1
         # ruling 4b: one character changed in the m1_migration copy turns the copy equality red
         _c = KIT.copy_text('m1_migration')
