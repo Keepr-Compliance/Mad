@@ -300,6 +300,23 @@ MIGRATIONS = os.path.join(KIT_HERE, '..', '..', 'migrations')
 _LAST_BODIES = {}
 
 
+# K-E (ruling 2): a fragment of kind 'eligible' may hold exactly one dated write per table, each exactly this statement
+# (after whitespace normalisation), <owner> one PL/pgSQL identifier declared as uuid in the fragment. Everything else
+# stays under f.2 (foreign_rows_problems), which is unchanged for a fragment of kind 'foreign'.
+ELIGIBLE_TABLES = ('cloud_messages', 'cloud_message_links')
+ELIGIBLE_STMT = re.compile(r"(?i)UPDATE public\.(cloud_messages|cloud_message_links) SET removed_at = now\(\) - interval '25 hours' "
+                           r"WHERE owner_user_id = ([A-Za-z_][A-Za-z0-9_]*) AND removed_at IS NOT NULL ;")
+FRAGMENT_KINDS = ('foreign', 'eligible')
+# the fragment composition rule (scaffold-sr-review.md "The fragment composition rule (B4a-c2)", points 2 and 4)
+COMPOSED_REFUSAL = re.compile(r"(?is)\bIF\s+coalesce\s*\(\s*current_setting\s*\(\s*'keepr\.composed'\s*,\s*true\s*\)\s*,\s*''\s*\)\s*=\s*''\s+THEN\s+RAISE\s+EXCEPTION\b")
+NAS_MD5 = 'bbde4ef0aae0710f8ce0c22454224882'
+# what the runner appends to a composed call's output (nasrun.py kind compose): one 'composed:' line and the call's
+# NOTICE lines as psql printed them (shape of k1/nas/i-bound-probe-notice.err: 'psql:<stdin>:47: NOTICE:  00000: ...')
+COMPOSED_LINE = re.compile(r'^composed: fragment (\S+) ([0-9a-f]{32}) stage (\S+) ([0-9a-f]{32})$')
+NOTICE_LINE = re.compile(r'^psql:[^:\n]*:\d+: (?:NOTICE|WARNING|INFO):  ')
+TOUCHED = 'FR4263_TOUCHED'
+
+
 def last_bodies(mig_dir=MIGRATIONS, upto=None):
     """{function name: (version, body)}: the LAST definition of every function, in version order over
     supabase/migrations/*.sql up to and including version upto (all when None; name keyed; quoted identifiers accepted).
@@ -587,6 +604,9 @@ class Kit:
         self.requires_ledger = dict(getattr(model, 'REQUIRES_LEDGER', {}))
         self.excludes_ledger = dict(getattr(model, 'EXCLUDES_LEDGER', {}))
         self.fixture_cost_ms = dict(getattr(model, 'FIXTURE_COST_MS', {}))
+        # K-E: declared fragments {file: {'kind': 'foreign' | 'eligible', 'stages': [...]}}; a fragment file the model does
+        # not declare is checked as before (dryrun-foreign-rows.sql, kind 'foreign', f.2 only)
+        self.fragments = {f: dict(d) for f, d in dict(getattr(model, 'FRAGMENTS', None) or {}).items()}
         self.mig_dir = mig_dir
         # the fixture helpers come from the kit only (the model may not supply them)
         self.helpers_text = getattr(model, '_KIT_HELPERS_TEXT_FOR_SELFTEST', None) or HELPERS_TEXT
@@ -1096,8 +1116,15 @@ END $stage{self.tag}$;
             except ValueError as e:
                 p.append(f'F5: {e}')
         fr = os.path.join(self.here, 'dryrun-foreign-rows.sql')
-        if os.path.exists(fr):
+        if os.path.exists(fr) and 'dryrun-foreign-rows.sql' not in self.fragments:
             p += self.foreign_rows_problems(open(fr, encoding='utf-8').read())
+        for name, d in sorted(self.fragments.items()):
+            p += self.fragment_decl_problems(name, d)
+            path = os.path.join(self.here, name)
+            if not os.path.exists(path):
+                p.append(f'fragment {name}: declared in FRAGMENTS but the file does not exist')
+            else:
+                p += [f'fragment {name}: {x}' for x in self.fragment_problems(open(path, encoding='utf-8').read(), d.get('kind', 'foreign'))]
         p += self.producer_pin_problems()
         return p
 
@@ -1114,6 +1141,59 @@ END $stage{self.tag}$;
             p.append('foreign rows: purge_requested_at set (the erase claim would list it)')
         if re.search(r"(?i)'due'", c):
             p.append("foreign rows: a notice in state 'due' (the notice claim would take it)")
+        return p
+
+    def fragment_decl_problems(self, name, d):
+        """K-E: a FRAGMENTS entry names a known kind and stages of the model"""
+        p = []
+        if d.get('kind', 'foreign') not in FRAGMENT_KINDS:
+            p.append(f"fragment {name}: kind {d.get('kind')!r} is not one of {', '.join(FRAGMENT_KINDS)}")
+        st = list(d.get('stages') or [])
+        if not st or [s for s in st if s not in self.STAGES]:
+            p.append(f'fragment {name}: its stages {st} are not stages of the model')
+        return p
+
+    @staticmethod
+    def eligible_rest(text):
+        """K-E: (the fragment's code with the allowed dated writes removed, [problems]): at most one allowed statement per
+        table, each on an owner that is one identifier declared as uuid in the fragment"""
+        c = ' '.join(code_only(text).replace(';', ' ; ').split())
+        p, seen = [], set()
+        for m in list(ELIGIBLE_STMT.finditer(c)):
+            t, owner = m.group(1).lower(), m.group(2)
+            if t in seen:
+                continue   # a second copy stays in the text, where f.2 reads it
+            if owner.lower() == 'owner_user_id' or not re.search(r'(?i)\b' + re.escape(owner) + r'\s+uuid\b', c):
+                p.append(f'the dated write on {t} filters on {owner!r}, which is not a uuid declared in the fragment')
+                continue
+            seen.add(t)
+            c = c.replace(m.group(0), ' ', 1)
+        return c, p
+
+    def fragment_problems(self, text, kind='foreign'):
+        """K-E and the composition rule (point 4) on a declared fragment: claimability (f.2; for kind 'eligible' the one
+        allowed dated write per table removed first), no unsplit hosted md5, the keepr.composed refusal, exactly one
+        dry-run marker, no transaction control, no result RAISE, no statement_timeout"""
+        p, c = [], code_only(text)
+        if kind == 'eligible':
+            rest, ep = self.eligible_rest(text)
+            p += ep + self.foreign_rows_problems(rest)
+        else:
+            p += self.foreign_rows_problems(text)
+        if HOSTED_MD5 in text:
+            p.append('the hosted marker written unsplit (write it split, as the kit\'s REFUSE_HOSTED does)')
+        if not COMPOSED_REFUSAL.search(c):
+            p.append("no keepr.composed refusal (IF coalesce(current_setting('keepr.composed', true), '') = '' THEN RAISE EXCEPTION ...)")
+        if text.count(NAS_MD5) != 1:
+            p.append(f'the dry-run marker appears {text.count(NAS_MD5)} times (want exactly 1)')
+        # ON COMMIT DROP / DELETE ROWS / PRESERVE ROWS is a temp-table option, not transaction control
+        if [st for st in call_shape.statements(text) if TXN_STMT.match(st.strip())] or re.search(
+                r'(?i)\bCOMMIT\b', re.sub(r'(?i)\bON\s+COMMIT\s+(?:DROP|DELETE\s+ROWS|PRESERVE\s+ROWS)\b', ' ', c)):
+            p.append('transaction control (COMMIT, ROLLBACK, BEGIN, SAVEPOINT ...)')
+        if re.search(r"(?i)\bRAISE\s+(?:EXCEPTION\s+)?'[A-Z0-9_]*_RESULT\b", c) or self.result_marker in c:
+            p.append(f'a RAISE of a result marker ({self.result_marker} or *_RESULT)')
+        if re.search(r'(?i)statement_timeout', c):
+            p.append('statement_timeout (only the runner sets it for a composed call)')
         return p
 
     def fixture_rule_problems(self, f, stage, t_scan, extra_trapping=()):
@@ -1518,8 +1598,27 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         """(lines, verdict) for one call; verdict is 'OK', 'CUT' or 'NOT OK'"""
         if mode not in self.MODES:
             return [f'NOT OK {mode}: unknown mode (one of {", ".join(self.MODES)})'], 'NOT OK'
+        # K-E: the runner's composed line and the call's NOTICE lines are read here and taken out before the transport
+        lines0 = raw.replace('\r\n', '\n').split('\n')
+        touched = [l.strip() for l in lines0 if TOUCHED in l]
+        comp = [l for l in lines0 if l.startswith('composed: ')]
+        raw = '\n'.join(l for l in lines0 if not l.startswith('composed: ') and not NOTICE_LINE.match(l))
+        eligible, comp_bad = False, []
+        if comp:
+            mc = COMPOSED_LINE.match(comp[0].strip())
+            fd = self.fragments.get(mc.group(1)) if mc else None
+            if len(comp) != 1 or not mc:
+                comp_bad.append(f'composed: {len(comp)} line(s), not one "composed: fragment <file> <md5> stage <file> <md5>"')
+            elif fd is None:
+                comp_bad.append(f'composed with {mc.group(1)}, which is not a fragment declared in FRAGMENTS')
+            elif self.STAGE_OF_MODE[mode] not in fd.get('stages', []) or mc.group(3) not in [os.path.basename(f) for f, m in self.MODE_OF.items() if m == mode]:
+                comp_bad.append(f'composed: {mc.group(1)} is not declared for this call ({mc.group(3)}, stage {self.STAGE_OF_MODE[mode]})')
+            else:
+                eligible = fd.get('kind') == 'eligible'
         if 'kt-sql: HTTP 200' in raw:
             return [f'NOT OK {mode}: HTTP 200: the call COMMITTED, an incident: stop'], 'NOT OK'
+        if touched and stmt_timeout(raw) == 'ok':
+            return [f"NOT OK {mode}: cancelled at a statement bound, and a stage touched another user's rows: {touched[0][:200]}"], 'NOT OK'
         if stmt_timeout(raw) == 'ok':
             return [f'CUT {mode}: cancelled at a statement bound (57014; the {GUARD_BOUND_S} s guard bound or the {STAGE_BOUND_S} s stage '
                     'bound); everything rolled back; no result; not judged; do not re-send (a finer split is a new commit)'], 'CUT'
@@ -1548,6 +1647,14 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
                'source: ' + ('server-log extract' if hd else 'the call\'s answer'), f"fixture: ok ms={fxr.get('ms')}"]
         out += [f'extract source: {hd["source"]}', f'extract call: {hd["call"]}'] if hd else []
         bad, not_run = 0, 0
+        if comp:
+            out.append('composed: ' + (comp[0].strip()[len('composed: '):] if not comp_bad else 'see below') + (' (eligible: database-wide units must not be called)' if eligible else ''))
+        for x in comp_bad:
+            out.append(f'BAD  {x}')
+            bad += 1
+        for x in touched:
+            out.append(f"BAD  a stage touched another user's rows: {x[:200]}")
+            bad += 1
         if res.get('scaffold') is not False:
             out.append('PLACEHOLDER the stage is a scaffold: its units are placeholders, so there is no result')
             bad += 1
@@ -1569,6 +1676,14 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
             elif uid in self.calls_trapping and rec.get('wrapper_outcome') in (None, 'timeout'):
                 out.append(f"BAD  {uid} wrapper outcome {rec.get('wrapper_outcome')!r} (a timeout or none is never green)")
                 bad += 1
+            elif uid in self.dbwide and eligible:
+                n_o = rec.get('other_owners_rows')
+                if str(rec.get('res')) == 'NOT_CALLED_OTHER_OWNERS_ROWS' and isinstance(n_o, int) and not isinstance(n_o, bool) and n_o >= 1:
+                    out.append(f"GOOD {uid} not called: other owners' rows {n_o} (eligible fragment) ms={rec.get('ms')}")
+                else:
+                    out.append(f"BAD  {uid} in an eligible run: {self.dbwide[uid]} must answer NOT_CALLED_OTHER_OWNERS_ROWS with a count >= 1; "
+                               f"got {str(rec.get('res'))[:120]!r}, other owners' rows {n_o!r}")
+                    bad += 1
             elif uid in self.dbwide and not (isinstance(rec.get('other_owners_rows'), int) and rec.get('other_owners_rows') == 0):
                 out.append(f"BAD  {uid} other owners' rows {rec.get('other_owners_rows')!r}: {self.dbwide[uid]} not called")
                 bad += 1
@@ -2063,6 +2178,103 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         fails += bool(pr) or h[ht] == self.HARNESSES[ht]
         return fails
 
+    def ke_selftest(self, verdict_line):
+        """K-E (ruling 2): the fragment kind, the one allowed dated write pair, the composition rule's static checks and the
+        eligible reporter. The fragment text is the folder's declared eligible fragment when it has one, else a minimal
+        built-in one; every mutation is an exact replace proven applied."""
+        fails = 0
+        real = [(n, d) for n, d in sorted(self.fragments.items()) if d.get('kind') == 'eligible' and os.path.exists(os.path.join(self.here, n))]
+        base = open(os.path.join(self.here, real[0][0]), encoding='utf-8').read() if real else (
+            "DO $keg$\nBEGIN\n  IF coalesce(current_setting('keepr.composed', true), '') = '' THEN\n    RAISE EXCEPTION 'refuses: never sent alone';\n  END IF;\n"
+            f"  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE md5(u.id::text) = '{NAS_MD5}') THEN\n    RAISE EXCEPTION 'refuses: dry-run database only';\n  END IF;\n"
+            "END\n$keg$;\nDO $kef$\nDECLARE f2 uuid := gen_random_uuid();\nBEGIN\n"
+            "  UPDATE public.cloud_messages SET removed_at = now() - interval '25 hours' WHERE owner_user_id = f2 AND removed_at IS NOT NULL;\n"
+            "  UPDATE public.cloud_message_links SET removed_at = now() - interval '25 hours' WHERE owner_user_id = f2 AND removed_at IS NOT NULL;\n"
+            "END\n$kef$;\n")
+        print(f"K-E cases on {'the folder fragment ' + real[0][0] if real else 'the built-in eligible fragment'}")
+        m = re.search(r"UPDATE public\.cloud_messages SET removed_at = now\(\) - interval '25 hours' WHERE owner_user_id = (\w+) AND removed_at IS NOT NULL;", base)
+        if not m:
+            print('FAIL MUTATION NOT APPLIED K-E: the allowed statement on cloud_messages is not in the fragment')
+            return 1
+        stmt, owner = m.group(0), m.group(1)
+        g = self.fragment_problems(base, 'eligible')
+        print('MUTATION APPLIED K-E: the exact allowed pair in a fragment of kind eligible (the base text)')
+        print(('ok   green: ' if not g else 'FAIL not green: ') + 'K-E: the exact allowed pair, eligible' + (f' -> {g[0]}' if g else ''))
+        fails += bool(g)
+
+        def case(name, old, new, kind, want, append=False):
+            t = base + new if append else base.replace(old, new, 1)
+            if t == base or (not append and base.count(old) < 1):
+                print(f'FAIL MUTATION NOT APPLIED {name}')
+                return 1
+            print(f'MUTATION APPLIED {name}')
+            return verdict_line(name, self.fragment_problems(t, kind), want)
+        fails += case("K-E: interval '24 hours' instead of 25 (eligible)", stmt, stmt.replace("'25 hours'", "'24 hours'"), 'eligible', 'dated 24 hours back')
+        fails += case('K-E: the 25 h UPDATE without its owner_user_id filter (eligible)', stmt, stmt.replace(f'owner_user_id = {owner} AND ', ''), 'eligible', 'dated 25 hours back')
+        print('MUTATION APPLIED K-E: the exact allowed pair read as a fragment of kind foreign')
+        fails += verdict_line('K-E: the exact allowed statement in a fragment of kind foreign (f.2 unchanged)', self.fragment_problems(base, 'foreign'), 'dated 25 hours back')
+        fails += case('K-E: UPDATE public.cloud_blobs SET purge_requested_at = now() (eligible)', None,
+                      f"DO $kep$\nDECLARE {owner} uuid;\nBEGIN\n  UPDATE public.cloud_blobs SET purge_requested_at = now() WHERE owner_user_id = {owner};\nEND\n$kep$;\n",
+                      'eligible', 'purge_requested_at', append=True)
+        fails += case('K-E: the allowed statement on another table (cloud_message_files)', stmt, stmt.replace('public.cloud_messages', 'public.cloud_message_files'),
+                      'eligible', 'dated 25 hours back')
+        fails += case('K-E: the allowed statement on an owner that is not a declared uuid', stmt, stmt.replace(f'= {owner} AND', '= owner_user_id AND'),
+                      'eligible', 'not a uuid declared in the fragment')
+        # the composition rule's static checks (point 4), each by its own message
+        ref = re.search(r"current_setting\('keepr\.composed', true\)", base)
+        fails += case('composition: the hosted marker written unsplit', None, f"-- {HOSTED_MD5}\n", 'eligible', 'hosted marker written unsplit', append=True)
+        fails += case('composition: the keepr.composed refusal removed', ref.group(0) if ref else '\x00', "current_setting('keepr.other', true)", 'eligible', 'no keepr.composed refusal')
+        fails += case('composition: a second dry-run marker', None, f"-- {NAS_MD5}\n", 'eligible', 'the dry-run marker appears 2 times', append=True)
+        fails += case('composition: COMMIT', None, 'COMMIT;\n', 'eligible', 'transaction control', append=True)
+        t = base + 'CREATE TEMP TABLE ke_ids (k text PRIMARY KEY, v uuid) ON COMMIT DROP;\n'
+        print('MUTATION APPLIED composition: a temp table ON COMMIT DROP (a table option, green)')
+        g = [x for x in self.fragment_problems(t, 'eligible') if 'transaction control' in x]
+        print(('ok   green: ' if not g else 'FAIL not green: ') + 'composition: a temp table ON COMMIT DROP is not transaction control')
+        fails += bool(g)
+        fails += case('composition: statement_timeout', None, "SET LOCAL statement_timeout = '30s';\n", 'eligible', 'statement_timeout', append=True)
+        fails += case('composition: a RAISE of the result marker', None, f"DO $ker$ BEGIN RAISE EXCEPTION '{self.result_marker} %', 1; END $ker$;\n", 'eligible', 'result marker', append=True)
+        # the reporter on a composed eligible run, on the stage of the first database-wide unit
+        if not self.P['dbw']:
+            print('FAIL MUTATION NOT APPLIED K-E reporter: the model has no database-wide unit')
+            return fails + 1
+        du, dfile = self.P['dbw'][0]
+        mode = self.MODE_OF[dfile]
+        dstage = self.STAGE_OF_MODE[mode]
+        ke = Kit(**{**self._args, 'model': _with(self.M, FRAGMENTS={'ke-eligible.sql': {'kind': 'eligible', 'stages': [dstage]},
+                                                                    'ke-foreign.sql': {'kind': 'foreign', 'stages': [dstage]}})})
+        RM = self.result_marker
+        env = lambda obj: json.dumps({'message': f'Failed to run sql query: ERROR:  P0001: {RM} ' + json.dumps(obj) + '\nCONTEXT:  x'}) + '\nkt-sql: HTTP 400\n'
+        comp = lambda fr: f"composed: fragment {fr} {'1' * 32} stage {os.path.basename(dfile)} {'2' * 32}\n"
+        note = lambda txt: f'psql:<stdin>:2650: NOTICE:  00000: {txt}\n'   # shape of k1/nas/i-bound-probe-notice.err
+
+        def res(called=None, n=1):
+            r = {'mode': mode, 'scaffold': False, 'rollback_part': 'ok', 't_start': 'x', 't_end': 'y', 'fixture': {'res': 'ok', 'ms': 3}}
+            for uid in self.expected_units(mode):
+                kind = 'neg' if uid == self.M.NEG else (self.M.PLANNED[uid][0] if uid in self.M.PLANNED else 'hold')
+                r['unit:' + uid] = {'res': {'neg': 'NOT_APPLIED', 'mutant': 'CAUGHT', 'hold': 'HELD 3000 ms'}.get(kind, 'PASS'), 'ms': 5}
+                if uid in self.calls_trapping:
+                    r['unit:' + uid]['wrapper_outcome'] = 'ok'
+                if uid in self.dbwide:
+                    r['unit:' + uid].update({'res': 'NOT_CALLED_OTHER_OWNERS_ROWS', 'other_owners_rows': n} if uid != called else {'res': 'PASS', 'other_owners_rows': 0})
+            return r
+        plain = lambda: dict(res(), **{'unit:' + u: {'res': 'PASS', 'ms': 5, 'other_owners_rows': 0} for u in self.dbwide if u in self.expected_units(mode)})
+        others = [u for u in self.expected_units(mode) if u not in self.dbwide]
+        rcases = [(f'{mode}: eligible run, every database-wide unit NOT_CALLED with count 1, the others PASS ({", ".join(others[:3])}...)', env(res()) + comp('ke-eligible.sql'), 'OK'),
+                  (f'{mode}: eligible run in which {du} was CALLED', env(res(called=du)) + comp('ke-eligible.sql'), 'NOT OK'),
+                  (f'{mode}: eligible run, {du} NOT_CALLED with count 0', env(res(n=0)) + comp('ke-eligible.sql'), 'NOT OK'),
+                  (f'{mode}: eligible run with an FR4263_TOUCHED notice', env(res()) + comp('ke-eligible.sql') + note(f'{TOUCHED} public.cloud_messages DELETE '), 'NOT OK'),
+                  (f'{mode}: eligible run with another NOTICE line (read and removed)', env(res()) + comp('ke-eligible.sql') + note('BACKLOG-4272 M1 conversion: nothing to convert'), 'OK'),
+                  (f'{mode}: plain run with an FR4263_TOUCHED notice', env(plain()) + note(f'{TOUCHED} public.cloud_blobs UPDATE purge_requested_at'), 'NOT OK'),
+                  (f'{mode}: composed with a fragment not declared', env(res()) + comp('ke-undeclared.sql'), 'NOT OK'),
+                  (f'{mode}: composed with a fragment of kind foreign: the count-0 rule unchanged', env(plain()) + comp('ke-foreign.sql'), 'OK')]
+        for name, raw, want in rcases:
+            print(f'MUTATION APPLIED reporter: {name}')
+            _l, got = ke.report(raw, mode)
+            ok = got == want
+            print(('ok   ' if ok else 'FAIL ') + f'reporter: {name}: {got}, expected {want}' + ('' if ok else ' | ' + ' / '.join(x for x in _l if x.startswith(('BAD', 'NOT OK')))[:300]))
+            fails += not ok
+        return fails
+
     def kf_selftest(self, verdict_line):
         """K-F (ruling 3): per-stage producer pins, derived from the frozen migration files. The function and versions are
         derived from the migrations folder (the last version that redefines a function), so the cases apply on any model."""
@@ -2377,6 +2589,7 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         fails += self.helpers_selftest(verdict_line)
         fails += self.k7_kb_selftest(verdict_line)
         fails += self.kf_selftest(verdict_line)
+        fails += self.ke_selftest(verdict_line)
         pp = self.producer_pin_problems()
         print(('ok   ' if not pp else 'FAIL ') + f'K-F: the folder\'s producer pins equal their derivation ({len(pp)} problems)' + (f' -> {pp[0]}' if pp else ''))
         fails += bool(pp)
