@@ -237,6 +237,19 @@ export function definitionToFilters(definition: unknown): SubmissionsReportFilte
 }
 
 /**
+ * Whether the page's filters and sort differ from the saved definition
+ * (BACKLOG-4254: "Save changes" shows only then). Both sides go through
+ * filtersToViewState, so a 2.48 one-string status and a one-item list, the
+ * order of statuses or agents, and default sort or empty values compare equal.
+ * The page number is not part of a definition.
+ */
+export function definitionChanged(filters: SubmissionsReportFilters, definition: unknown): boolean {
+  const current = filtersToViewState(filters);
+  const saved = filtersToViewState(definitionToFilters(definition));
+  return JSON.stringify(current) !== JSON.stringify(saved);
+}
+
+/**
  * The filters a shared report opens with: the URL's when the person changed
  * them on this page (the URL carries `status`), else the saved ones.
  */
