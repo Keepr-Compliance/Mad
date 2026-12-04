@@ -48,8 +48,9 @@ WHAT = {
     'controls-2': 'R3 delete for good, R4 account deletion (owner A deleted).',
     'controls-3': 'R5 table half, R6/R6b/R6c erase, R7 sweep and its negatives.',
     'controls-4': 'R9 tombstone, C-I1 orphan half, C-I2, C-I2b, C-I5, C-T1, the retired tables refuse writes.',
-    'controls-5': 'conversion C-C1..C-C5 and C-D2 (M1 rolled back and re-applied inside the call).',
+    'controls-5': 'conversion on the pre-M1 layout: C-C1..C-C3, C-D2, M0 and C-T1\'s catalogue half (M1 applied in the fixture, rolled back by the rollback part).',
     'controls-6': 'second send of the apply file (23505), rollback then re-apply.',
+    'controls-7': 'C-C4 round trip, C-C5 live mismatch and C-C6 removed-copy divergence (M1 applied inside the units; not written).',
     'races-a': 'session A: holds its locks for at most 3 s, then ends in its RAISE.',
     'races-b': 'session B: the race outcome under lock_timeout.',
     'races-m-a': 'session A of the race with its mutant installed (DRY-RUN ONLY): holds its locks for at most 3 s.',
@@ -82,7 +83,7 @@ DBWIDE_BODIES = {'cloud_blob_erase_claim': MG.CLAIM_BODY}
 # the fixture and the real unit bodies (fixture.py); stages without them stay scaffolds
 FX = _load('fixture4271m1', os.path.join(HERE, 'fixture.py'))
 for _k in ('FIXTURE_PRODUCERS', 'DIRECT_TABLES', 'FIXTURE_COPIES', 'FIXTURE_TABLES', 'FIXTURE_BODY', 'REQUIRES_LEDGER', 'EXCLUDES_LEDGER',
-           'FRAGMENTS'):
+           'FRAGMENTS', 'ROLLBACK_SQL'):
     setattr(M, _k, getattr(FX, _k))
 # the README's fixture section: users, producers, direct tables, unit SUBSTITUTEs and the rows left out (fixture.py)
 README_PARTS['fixture_users'] = '\n'.join(
@@ -245,7 +246,7 @@ if __name__ == '__main__':
     a = sys.argv[1:]
     if a[:1] == ['check']:
         bad = []
-        if not call_shape.gen_check(HERE, {'harness-m1-fixtures.sql': 'rolled_back', 'harness-m1-structure.sql': 'rolled_back', 'harness-m1-controls-1.sql': 'rolled_back', 'harness-m1-controls-2.sql': 'rolled_back', 'harness-m1-controls-3.sql': 'rolled_back', 'harness-m1-controls-4.sql': 'rolled_back', 'harness-m1-controls-5.sql': 'rolled_back', 'harness-m1-controls-6.sql': 'rolled_back', 'harness-m1-mutants-1.sql': 'rolled_back', 'harness-m1-mutants-2.sql': 'rolled_back', 'harness-m1-mutants-3.sql': 'rolled_back', 'harness-m1-mutants-4.sql': 'rolled_back', 'harness-m1-mutants-5.sql': 'rolled_back', 'harness-m1-mutants-6.sql': 'rolled_back', 'apply-20261203100000.sql': 'commits', 'rollback-20261203100000.sql': 'commits', 'dryrun-eligible-rows.sql': 'fragment'}):
+        if not call_shape.gen_check(HERE, {'harness-m1-fixtures.sql': 'rolled_back', 'harness-m1-structure.sql': 'rolled_back', 'harness-m1-controls-1.sql': 'rolled_back', 'harness-m1-controls-2.sql': 'rolled_back', 'harness-m1-controls-3.sql': 'rolled_back', 'harness-m1-controls-4.sql': 'rolled_back', 'harness-m1-controls-5.sql': 'rolled_back', 'harness-m1-controls-6.sql': 'rolled_back', 'harness-m1-controls-7.sql': 'rolled_back', 'harness-m1-mutants-1.sql': 'rolled_back', 'harness-m1-mutants-2.sql': 'rolled_back', 'harness-m1-mutants-3.sql': 'rolled_back', 'harness-m1-mutants-4.sql': 'rolled_back', 'harness-m1-mutants-5.sql': 'rolled_back', 'harness-m1-mutants-6.sql': 'rolled_back', 'apply-20261203100000.sql': 'commits', 'rollback-20261203100000.sql': 'commits', 'dryrun-eligible-rows.sql': 'fragment'}):
             bad.append('call shape (folder)')
         if KIT.CALL_CLASSES != {**{f'harness-m1-{s}.sql': 'rolled_back' for s in KIT.STAGES if not K.is_race(s)},
                                 f'apply-{VERSION}.sql': 'commits', f'rollback-{VERSION}.sql': 'commits',
@@ -256,7 +257,8 @@ if __name__ == '__main__':
         sp = (KIT.stage_problems(on_disk) + KIT.stage_problems(HARNESSES) + KIT.partition_problems() + KIT.partition_problems(h=on_disk)
               + KIT.static_problems() + KIT.dbwide_problems()
               + [f'static {k}: {x}' for k, v in static_results().items() for x in v] + rollback_rules() + KIT.answer_problems()
-              + KIT.body_problems() + KIT.readme_problems() + unit_write_problems() + measured_text_problems()[0])
+              + KIT.body_problems() + KIT.readme_problems() + unit_write_problems() + measured_text_problems()[0]
+              + ([] if _md5(FX.TODO_FP) == FX.TODO_FP_MD5 else ['C-T1: the todo-tables fingerprint expression differs from its source (TODO_FP_MD5)']))
         for x in measured_text_problems()[1]:
             print(x)
         for x in sp:

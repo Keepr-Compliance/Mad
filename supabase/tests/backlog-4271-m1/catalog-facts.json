@@ -228,6 +228,22 @@
         "in_call_apply"
       ]
     },
+    "M0_zero_link_message_converted": {
+      "kind": "control",
+      "plan": "h.1 M0 on converted rows (K1-6)",
+      "cost": "M",
+      "flags": [
+        "in_call_apply"
+      ]
+    },
+    "CT1c_todo_tables_catalogue_unchanged_by_m1": {
+      "kind": "control",
+      "plan": "g C-T1 catalogue half (reviewer c4.2: before = after = the M-T pin)",
+      "cost": "S",
+      "flags": [
+        "in_call_apply"
+      ]
+    },
     "SEND2_second_send_refused_23505": {
       "kind": "control",
       "plan": "b.1 Second send (Rev 2, M5); task plan acceptance",
@@ -540,15 +556,14 @@
     },
     "controls-5": {
       "class": "DRY-RUN ONLY",
-      "estimate_ms": 14200,
+      "estimate_ms": 9300,
       "units": [
         "CC1_counts_per_owner",
         "CC2_content_hashes_per_owner",
         "CC3_ids_and_read_log",
-        "CC4_apply_rollback_compare",
-        "CC5_content_mismatch_refused",
-        "CC6_removed_copy_divergence_refuses",
-        "CD2_list_install_rows_after_conversion"
+        "CD2_list_install_rows_after_conversion",
+        "M0_zero_link_message_converted",
+        "CT1c_todo_tables_catalogue_unchanged_by_m1"
       ],
       "files": [
         "harness-m1-controls-5.sql"
@@ -563,6 +578,18 @@
       ],
       "files": [
         "harness-m1-controls-6.sql"
+      ]
+    },
+    "controls-7": {
+      "class": "DRY-RUN ONLY",
+      "estimate_ms": 12500,
+      "units": [
+        "CC4_apply_rollback_compare",
+        "CC5_content_mismatch_refused",
+        "CC6_removed_copy_divergence_refuses"
+      ],
+      "files": [
+        "harness-m1-controls-7.sql"
       ]
     },
     "mutants-1": {
@@ -765,8 +792,9 @@
     "supabase/tests/backlog-4271-m1/harness-m1-controls-2.sql": "9498084997a4fa4e693e23fb25b0e774",
     "supabase/tests/backlog-4271-m1/harness-m1-controls-3.sql": "6028f974928eaaa0f15f9b9b64a5de35",
     "supabase/tests/backlog-4271-m1/harness-m1-controls-4.sql": "4c3f5824e9f797dc4b8341a46edea927",
-    "supabase/tests/backlog-4271-m1/harness-m1-controls-5.sql": "bb6239926204f65c1886e80b6ad4368e",
+    "supabase/tests/backlog-4271-m1/harness-m1-controls-5.sql": "b22d402cf7da04e6f2f554a1547db2a6",
     "supabase/tests/backlog-4271-m1/harness-m1-controls-6.sql": "fe6ac76c7d46572a1d2f8a9fb6d90a26",
+    "supabase/tests/backlog-4271-m1/harness-m1-controls-7.sql": "bd6075201b0d736d78cb568fdf1e65cb",
     "supabase/tests/backlog-4271-m1/harness-m1-fixtures.sql": "3414cf0a9bc3bbc4a489f12bfb470724",
     "supabase/tests/backlog-4271-m1/harness-m1-mutants-1.sql": "8d7b2a89de97dc0311fa78bfdeb5560c",
     "supabase/tests/backlog-4271-m1/harness-m1-mutants-2.sql": "2d1f2ce8cb0c22e5dbee21c31495f109",

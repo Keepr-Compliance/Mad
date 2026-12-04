@@ -57,6 +57,9 @@ PLANNED = {
     # the conversion check failure (the apply raises 'conversion check failed'). DRY-RUN ONLY with its stage.
     'CC6_removed_copy_divergence_refuses': ('control', 'h.4 C-C6 (R1 ruling c): expected conversion check failed', 'L', ('in_call_apply',)),
     'CD2_list_install_rows_after_conversion': ('control', 'c.5 C-D2 (Rev 7)', 'M', ('in_call_apply',)),
+    # reviewer, K1 hosted-bound stages at e47f0deac, change K1-6: controls-5 with the conversion, M0 and C-T1's catalogue half
+    'M0_zero_link_message_converted': ('control', 'h.1 M0 on converted rows (K1-6)', 'M', ('in_call_apply',)),
+    'CT1c_todo_tables_catalogue_unchanged_by_m1': ('control', 'g C-T1 catalogue half (reviewer c4.2: before = after = the M-T pin)', 'S', ('in_call_apply',)),
     # b.1 second send, rollback and re-apply
     'SEND2_second_send_refused_23505': ('control', 'b.1 Second send (Rev 2, M5); task plan acceptance', 'L', ('in_call_apply',)),
     'RBRA_rollback_then_reapply': ('control', 'b.1 Rollback; i. ACID', 'L', ('in_call_apply',)),
@@ -102,7 +105,7 @@ NEG = 'N0_noop'
 
 # The stage calls, in the order they are listed and generated.
 # races-k: the race unmutated, hosted class 3; races-k-m: the same race with its mutant, DRY-RUN ONLY (coordinator ruling).
-STAGES = ['fixtures', 'structure'] + [f'controls-{i}' for i in range(1, 7)] + [f'mutants-{i}' for i in range(1, 7)] \
+STAGES = ['fixtures', 'structure'] + [f'controls-{i}' for i in range(1, 8)] + [f'mutants-{i}' for i in range(1, 7)] \
     + [f'races-{i}' for i in range(1, 6)] + [f'races-{i}-m' for i in range(1, 6)]
 
 STAGE_UNITS = {
@@ -119,8 +122,14 @@ STAGE_UNITS = {
     'controls-4': ['R9_unlink_tombstone', 'CI1_scope_all_message_kept_orphan_half', 'CI2_message_scope_all_people_refused',
                    'CI2b_settings_writer_paths_green', 'CI5_upsert_files_feature_off', 'CT1_todo_tables_fingerprint_and_purge',
                    'S3_retired_tables_refuse_writes'],
-    'controls-5': ['CC1_counts_per_owner', 'CC2_content_hashes_per_owner', 'CC3_ids_and_read_log', 'CC4_apply_rollback_compare',
-                   'CC5_content_mismatch_refused', 'CC6_removed_copy_divergence_refuses', 'CD2_list_install_rows_after_conversion'],
+    # controls-5: M1 applied once in the fixture (the committed text), rolled back by the rollback part
+    'controls-5': ['CC1_counts_per_owner', 'CC2_content_hashes_per_owner', 'CC3_ids_and_read_log', 'CD2_list_install_rows_after_conversion',
+                   'M0_zero_link_message_converted', 'CT1c_todo_tables_catalogue_unchanged_by_m1'],
+    # controls-7: the apply or rollback INSIDE a unit (CC4 round trip; CC5 and CC6 expect the apply to refuse). Split from
+    # controls-5 (its estimate with M0 and CT1c was 15,300 ms, over the 15,000 ms budget) and NOT WRITTEN: no kit slot lets
+    # a unit EXECUTE the migration or rollback text (U1 reads the conversion's RETURN, the database-wide rule reads the
+    # erase claim's re-creation); a reviewer question (handover-phase-a.md).
+    'controls-7': ['CC4_apply_rollback_compare', 'CC5_content_mismatch_refused', 'CC6_removed_copy_divergence_refuses'],
     'controls-6': ['SEND2_second_send_refused_23505', 'RBRA_rollback_then_reapply'],
     'mutants-1': ['R1m_explicit_message_delete_dropped', 'R2m_orphans_call_dropped_from_purge', 'R2bm_orphan_helper_without_other_link_test'],
     'mutants-2': ['R4m_owner_key_removed_from_messages', 'R6m_cut_dropped_inside_delete', 'R6bm_fence_checks_deal_files'],
@@ -147,7 +156,7 @@ STAGE_UNITS = {
 # Stages that are DRY-RUN DATABASE ONLY by ruling, whatever they contain (ruling D f): every mutants stage, controls-6.
 # gen.py adds every stage holding a drops_trigger unit or a body literal above 200,000 characters.
 # controls-5 (in-call rollback and re-apply of M1) and every race mutant variant: coordinator rulings 2026-12-03.
-DRY_RUN_ONLY_BY_RULING = {'controls-5', 'controls-6', *[f'mutants-{i}' for i in range(1, 7)], *[f'races-{i}-m' for i in range(1, 6)]}
+DRY_RUN_ONLY_BY_RULING = {'controls-5', 'controls-6', 'controls-7', *[f'mutants-{i}' for i in range(1, 7)], *[f'races-{i}-m' for i in range(1, 6)]}
 
 # Units that call the database-wide erase claim. Each first counts other owners' rows the claim could act on (a number
 # only) and does not call it unless the count is 0 (coordinator ruling on controls-3). The count mirrors the claim's
@@ -197,6 +206,7 @@ STAGE_LOCKS = {
     'controls-4': ['reads', 'fixture_rows'],
     'controls-5': ['reads', 'fixture_rows', 'apply', 'pg_proc'],
     'controls-6': ['reads', 'fixture_rows', 'apply', 'pg_proc'],
+    'controls-7': ['reads', 'fixture_rows', 'apply', 'pg_proc'],
     **{f'mutants-{i}': ['reads', 'fixture_rows', 'pg_proc'] for i in (1, 2, 3, 6)},
     'mutants-4': ['reads', 'fixture_rows', 'pg_proc', 'trigger_drop'],
     'mutants-5': ['reads', 'fixture_rows', 'apply', 'pg_proc'],
@@ -229,6 +239,7 @@ MEASURED_FIXTURE_MS = {
 DRY_RUN_REASONS = {
     'controls-5': 'in-call rollback and re-apply of M1 (coordinator ruling)',
     'controls-6': 'second send, rollback and re-apply inside the call (ruling D)',
+    'controls-7': 'M1 applied and rolled back inside its units (split from controls-5)',
     **{f'mutants-{i}': 'every mutants stage (ruling D)' for i in range(1, 7)},
     **{f'races-{i}-m': 'the race with its mutant installed (coordinator ruling)' for i in range(1, 6)},
 }
