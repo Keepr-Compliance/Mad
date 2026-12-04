@@ -556,6 +556,10 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     PERFORM pg_temp.put('M:m22', (SELECT m.id FROM public.cloud_messages m WHERE m.owner_user_id = pg_temp.f('A') AND m.local_message_id = 'm22'));
     r := pg_temp.as_user('A', 'cloud_delete_deal', '%L::uuid, %L::uuid', pg_temp.s('A'), pg_temp.s('d22'));
     PERFORM pg_temp.fx_check('delete d22', r ->> 'ok' = 'true');
+    -- a message with no body (the capture shows how frame v3 carries a null body and a null body_spaces_shortened)
+    PERFORM pg_temp.msgs('A', 'IA', 'dD', jsonb_build_array(pg_temp.mrow('mNoBody', 'email', 'No body', NULL, who, '2025-12-01T10:00:00.000Z', NULL, NULL, false, 'thr-nobody')));
+    PERFORM pg_temp.put('M:mNoBody', (SELECT m.id FROM public.cloud_messages m WHERE m.owner_user_id = pg_temp.f('A') AND m.local_message_id = 'mNoBody'));
+    PERFORM pg_temp.fx_check('mNoBody has no body', (SELECT body_text IS NULL FROM public.cloud_messages WHERE id = pg_temp.f('M:mNoBody')));
     END;
     /*FIXTURE:end*/
     fx_ok := true;
@@ -600,7 +604,11 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
         wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(i) = 'object' AND (i ->> 'ok') = 'true'
               THEN 'ok' ELSE coalesce(i ->> 'error', 'no answer') END END;
         IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
-        res := CASE WHEN wo = 'ok' THEN 'PASS ' || jsonb_build_object('list_dD', v, 'get_mOK', t, 'get_m2', w, 'get_m22', i, 'ids', jsonb_build_object('dD', pg_temp.s('dD'), 'dE', pg_temp.s('dE'), 'mOK', pg_temp.s('M:mOK'), 'm2', pg_temp.s('M:m2'), 'm22', pg_temp.s('M:m22')))::text ELSE pg_temp.pass(false, 'tool outcome ' || coalesce(wo, '-')) END;
+        n0 := 0;
+        i := i || jsonb_build_object('nobody', pg_temp.getm('K', pg_temp.s('M:mNoBody'), 1));
+        IF (i -> 'nobody' ->> 'ok') IS DISTINCT FROM 'true' THEN wo := coalesce(nullif(wo, 'ok'), coalesce(i -> 'nobody' ->> 'error', 'no answer')); END IF;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        res := CASE WHEN wo = 'ok' THEN 'PASS ' || jsonb_build_object('list_dD', v, 'get_mOK', t, 'get_m2', w, 'get_m22', i, 'ids', jsonb_build_object('dD', pg_temp.s('dD'), 'dE', pg_temp.s('dE'), 'mOK', pg_temp.s('M:mOK'), 'm2', pg_temp.s('M:m2'), 'm22', pg_temp.s('M:m22'), 'mNoBody', pg_temp.s('M:mNoBody')))::text ELSE pg_temp.pass(false, 'tool outcome ' || coalesce(wo, '-')) END;
       END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN

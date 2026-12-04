@@ -229,6 +229,11 @@ D22 = """    -- a message on 22 deals, 21 visible (d22 soft removed)
     PERFORM pg_temp.fx_check('delete d22', r ->> 'ok' = 'true');
 """
 END = "    END;\n"
+NOBODY = """    -- a message with no body (the capture shows how frame v3 carries a null body and a null body_spaces_shortened)
+    PERFORM pg_temp.msgs('A', 'IA', 'dD', jsonb_build_array(pg_temp.mrow('mNoBody', 'email', 'No body', NULL, who, '2025-12-01T10:00:00.000Z', NULL, NULL, false, 'thr-nobody')));
+    PERFORM pg_temp.put('M:mNoBody', (SELECT m.id FROM public.cloud_messages m WHERE m.owner_user_id = pg_temp.f('A') AND m.local_message_id = 'mNoBody'));
+    PERFORM pg_temp.fx_check('mNoBody has no body', (SELECT body_text IS NULL FROM public.cloud_messages WHERE id = pg_temp.f('M:mNoBody')));
+"""
 
 MINIMAL = """    PERFORM pg_temp.put('RUN', gen_random_uuid());
     PERFORM pg_temp.fx_check('structure reads the catalogue only', true);
@@ -383,6 +388,14 @@ def controls():
     return c
 
 
+# CT1b's catalogue fingerprint of the five todo tables (also sent alone by scratchpad k2/nas/measure-todo-fp.sql)
+TODO_FP = ("md5((SELECT string_agg(c.relname || ':' || coalesce(c.relacl::text, '') || ':' || coalesce((SELECT string_agg(a.attname || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod), ',' ORDER BY a.attnum)"
+           " FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '') || ':' || coalesce((SELECT string_agg(k.conname || '=' || pg_catalog.pg_get_constraintdef(k.oid), ',' ORDER BY k.conname)"
+           " FROM pg_catalog.pg_constraint k WHERE k.conrelid = c.oid), '') || ':' || coalesce((SELECT string_agg(t.tgname, ',' ORDER BY t.tgname) FROM pg_catalog.pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal), ''),"
+           " '|' ORDER BY c.relname) FROM pg_catalog.pg_class c WHERE c.oid IN ('public.cloud_deal_checklists'::regclass, 'public.cloud_deal_checklist_items'::regclass,"
+           " 'public.cloud_todo_history'::regclass, 'public.cloud_todo_ops'::regclass, 'public.cloud_todo_feed_head'::regclass)))")
+
+
 def reader_mut(kind, base_body, edits):
     """a mutant body: each anchor must match exactly once in the source body, else the build stops"""
     b = base_body
@@ -432,13 +445,8 @@ def build(ctx):
         " AND EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.ai_app_connect_notices'::regclass AND a.attname = 'can_change_todos' AND NOT a.attisdropped)"
         " AND (SELECT count(*) FROM pg_catalog.pg_trigger t WHERE t.tgrelid = 'public.mcp_connections'::regclass AND t.tgenabled = 'O'"
         " AND t.tgname IN ('mcp_connections_scope_fixed', 'mcp_connections_scope_max_fixed')) = 2", detail="'columns or triggers missing'")
-    todo_fp = ("md5((SELECT string_agg(c.relname || ':' || coalesce(c.relacl::text, '') || ':' || coalesce((SELECT string_agg(a.attname || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod), ',' ORDER BY a.attnum)"
-               " FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '') || ':' || coalesce((SELECT string_agg(k.conname || '=' || pg_catalog.pg_get_constraintdef(k.oid), ',' ORDER BY k.conname)"
-               " FROM pg_catalog.pg_constraint k WHERE k.conrelid = c.oid), '') || ':' || coalesce((SELECT string_agg(t.tgname, ',' ORDER BY t.tgname) FROM pg_catalog.pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal), ''),"
-               " '|' ORDER BY c.relname) FROM pg_catalog.pg_class c WHERE c.oid IN ('public.cloud_deal_checklists'::regclass, 'public.cloud_deal_checklist_items'::regclass,"
-               " 'public.cloud_todo_history'::regclass, 'public.cloud_todo_ops'::regclass, 'public.cloud_todo_feed_head'::regclass)))")
     pin = getattr(M, 'TODO_TABLES_FINGERPRINT', None)
-    units['CT1b_todo_tables_fingerprint_after_m2'] = U(f"v ->> 'fp' = {repr(pin) if pin else 'NULL'}", f"        v := jsonb_build_object('fp', {todo_fp});\n",
+    units['CT1b_todo_tables_fingerprint_after_m2'] = U(f"v ->> 'fp' = {repr(pin) if pin else 'NULL'}", f"        v := jsonb_build_object('fp', {TODO_FP});\n",
                                                         detail="'todo tables fingerprint ' || coalesce(v ->> 'fp', '-') || ' (pin: model.TODO_TABLES_FINGERPRINT, recorded by m1 C-T1 on the dry run)'")
 
     # controls-4 (DRY-RUN ONLY): the migration and rollback texts EXECUTEd inside the unit
@@ -663,15 +671,20 @@ def build(ctx):
         "        v := pg_temp.lst('K', pg_temp.s('dD'), NULL, NULL, 50, NULL);\n" + OUT('v') +
         "        t := pg_temp.getm('K', pg_temp.s('M:mOK'), 1);\n" + OUT('t') +
         "        w := pg_temp.getm('K', pg_temp.s('M:m2'), 1);\n" + OUT('w') +
-        "        i := pg_temp.getm('K', pg_temp.s('M:m22'), 1);\n" + OUT('i'),
+        "        i := pg_temp.getm('K', pg_temp.s('M:m22'), 1);\n" + OUT('i') +
+        "        n0 := 0;\n"
+        "        i := i || jsonb_build_object('nobody', pg_temp.getm('K', pg_temp.s('M:mNoBody'), 1));\n"
+        "        IF (i -> 'nobody' ->> 'ok') IS DISTINCT FROM 'true' THEN wo := coalesce(nullif(wo, 'ok'), coalesce(i -> 'nobody' ->> 'error', 'no answer')); END IF;\n"
+        "        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;\n",
         "false", "'x'").replace("        res := pg_temp.pass(false, 'x');\n",
         "        res := CASE WHEN wo = 'ok' THEN 'PASS ' || jsonb_build_object('list_dD', v, 'get_mOK', t, 'get_m2', w, 'get_m22', i,"
-        " 'ids', jsonb_build_object('dD', pg_temp.s('dD'), 'dE', pg_temp.s('dE'), 'mOK', pg_temp.s('M:mOK'), 'm2', pg_temp.s('M:m2'), 'm22', pg_temp.s('M:m22')))::text"
+        " 'ids', jsonb_build_object('dD', pg_temp.s('dD'), 'dE', pg_temp.s('dE'), 'mOK', pg_temp.s('M:mOK'), 'm2', pg_temp.s('M:m2'), 'm22', pg_temp.s('M:m22'), 'mNoBody', pg_temp.s('M:mNoBody')))::text"
         " ELSE pg_temp.pass(false, 'tool outcome ' || coalesce(wo, '-')) END;\n")
 
     fixture = {None: BASE + END}
-    for s in ('fixtures', 'controls-2', 'mutants-2', 'capture'):
+    for s in ('fixtures', 'controls-2', 'mutants-2'):
         fixture[s] = BASE + D22 + END
+    fixture['capture'] = BASE + D22 + NOBODY + END
     fixture['controls-3'] = BASE + END
     fixture['mutants-3'] = BASE + D22 + END
     fixture['structure'] = MINIMAL
