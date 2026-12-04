@@ -274,6 +274,7 @@ MEASURED_MS = {
     'controls-1': (324, '2026-12-04T01:52:08Z\t2.2s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-controls-1.sql\trepo fd75235b2aa7d02d1a8adbdedc0613cc\tsent dbee1d7a67dfd6907f301499cd2b2ec2\tkt-sql: HTTP 400\ts-controls-1', 'dbee1d7a67dfd6907f301499cd2b2ec2'),
     'controls-2': (265, '2026-12-04T01:53:08Z\t2.4s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-controls-2.sql\trepo 102f13cd3d665d6eea092d4a4149243c\tsent dfeae191922d9680bd8804f085b9ca13\tkt-sql: HTTP 400\ts-controls-2', 'dfeae191922d9680bd8804f085b9ca13'),
     'controls-3': (270, '2026-12-04T01:54:02Z\t2.1s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-controls-3.sql\trepo fbf728fd000da0ca9e2ed3f7154220b0\tsent b6949e4931170907fea1119aac28eed7\tkt-sql: HTTP 400\ts-controls-3', 'b6949e4931170907fea1119aac28eed7'),
+    'controls-5': (185, '2026-12-04T02:42:47Z\t1.7s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-controls-5.sql\trepo afd74eb00146d0dda21a4e5668127dc8\tsent 49712ef86459dde6bcdc10831a38ed05\tkt-sql: HTTP 400\ts-controls-5b', '49712ef86459dde6bcdc10831a38ed05'),
 }
 MEASURED_FIXTURE_MS = {
     'fixtures': (215, '2026-12-04T01:49:11Z\t30.6s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-fixtures.sql\trepo f8d568bed7abf3ac337cbe8c684f1989\tsent 8a1c0a47dbe5f62c5458612fcb2a69a5\tkt-sql: HTTP 400\ts-fixtures', '8a1c0a47dbe5f62c5458612fcb2a69a5'),
@@ -281,6 +282,7 @@ MEASURED_FIXTURE_MS = {
     'controls-1': (198, '2026-12-04T01:52:08Z\t2.2s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-controls-1.sql\trepo fd75235b2aa7d02d1a8adbdedc0613cc\tsent dbee1d7a67dfd6907f301499cd2b2ec2\tkt-sql: HTTP 400\ts-controls-1', 'dbee1d7a67dfd6907f301499cd2b2ec2'),
     'controls-2': (217, '2026-12-04T01:53:08Z\t2.4s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-controls-2.sql\trepo 102f13cd3d665d6eea092d4a4149243c\tsent dfeae191922d9680bd8804f085b9ca13\tkt-sql: HTTP 400\ts-controls-2', 'dfeae191922d9680bd8804f085b9ca13'),
     'controls-3': (154, '2026-12-04T01:54:02Z\t2.1s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-controls-3.sql\trepo fbf728fd000da0ca9e2ed3f7154220b0\tsent b6949e4931170907fea1119aac28eed7\tkt-sql: HTTP 400\ts-controls-3', 'b6949e4931170907fea1119aac28eed7'),
+    'controls-5': (149, '2026-12-04T02:42:47Z\t1.7s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-controls-5.sql\trepo afd74eb00146d0dda21a4e5668127dc8\tsent 49712ef86459dde6bcdc10831a38ed05\tkt-sql: HTTP 400\ts-controls-5b', '49712ef86459dde6bcdc10831a38ed05'),
 }
 UNSPLITTABLE = {}
 

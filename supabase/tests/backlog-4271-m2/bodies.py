@@ -503,7 +503,7 @@ def build(ctx):
     units['WP5_disconnect'] = U("NOT EXISTS (SELECT 1 FROM public.mcp_connections WHERE id = pg_temp.f('K'))",
                                 "        v := pg_temp.as_user('A', 'mcp_disconnect', '%L::uuid', pg_temp.s('K'));\n")
     units['WP6_disconnect_all'] = U("NOT EXISTS (SELECT 1 FROM public.mcp_connections WHERE user_id = pg_temp.f('A'))",
-                                    "        PERFORM public._mcp_disconnect_all_for(pg_temp.f('A'), 'fx4271');\n")
+                                    "        PERFORM public._mcp_disconnect_all_for(pg_temp.f('A'), 'disconnect_all');\n")
     # a connection never used before (the K3 flow): its last_used_at is NULL until _mcp_enter (now() is fixed within the
     # call, and the fixture already used K)
     units['WP7_enter_updates_last_used_at'] = U("v ->> 'ok' = 'true' AND (i ->> 'before') IS NULL AND (SELECT last_used_at FROM public.mcp_connections"

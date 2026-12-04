@@ -702,7 +702,7 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     BEGIN   /*UNIT:WP6_disconnect_all*/
       DECLARE v jsonb; w jsonb; t jsonb; i jsonb; n0 bigint; n1 bigint;
       BEGIN
-        PERFORM public._mcp_disconnect_all_for(pg_temp.f('A'), 'fx4271');
+        PERFORM public._mcp_disconnect_all_for(pg_temp.f('A'), 'disconnect_all');
         res := pg_temp.pass(NOT EXISTS (SELECT 1 FROM public.mcp_connections WHERE user_id = pg_temp.f('A')), left(coalesce(v::text, '') || ' | ' || coalesce(w::text, ''), 600));
       END;
       RAISE EXCEPTION 'undo-unit';
