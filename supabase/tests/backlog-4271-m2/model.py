@@ -263,10 +263,17 @@ STAGE_LOCKS = {
     'capture': ['reads', 'fixture_rows', 'switch_rows'],
 }
 
-# Measured dry-run time of each stage: (ms, calls.log line, sent md5) (ruling F). None is measured yet. A hosted-bound
+# Measured dry-run time of each stage: (ms, calls.log line, sent md5) (ruling F): t_end - t_start of the stage's result on
+# the dry-run database with M1 (migration 215c37e4e8a0b3a787fd7d6f7294264a) and M2 (78b4c31b20eea145f0c4d60315309b0d)
+# committed; MEASURED_FIXTURE_MS holds the result's fixture.ms of the same call. A hosted-bound
 # stage measured above 3,000 ms is split until each part measures at most 3,000 ms (its units are listed so that a split is
 # a change of STAGES / STAGE_UNITS only), or declared in UNSPLITTABLE with its reason.
-MEASURED_MS = {}
+MEASURED_MS = {
+    'fixtures': (232, '2026-12-04T01:49:11Z\t30.6s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-fixtures.sql\trepo f8d568bed7abf3ac337cbe8c684f1989\tsent 8a1c0a47dbe5f62c5458612fcb2a69a5\tkt-sql: HTTP 400\ts-fixtures', '8a1c0a47dbe5f62c5458612fcb2a69a5'),
+}
+MEASURED_FIXTURE_MS = {
+    'fixtures': (215, '2026-12-04T01:49:11Z\t30.6s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-fixtures.sql\trepo f8d568bed7abf3ac337cbe8c684f1989\tsent 8a1c0a47dbe5f62c5458612fcb2a69a5\tkt-sql: HTTP 400\ts-fixtures', '8a1c0a47dbe5f62c5458612fcb2a69a5'),
+}
 UNSPLITTABLE = {}
 
 # Why each DRY-RUN ONLY stage is (the README's stage sentences are generated from these and the stage table)
