@@ -31,7 +31,7 @@ $guard4271m1$;
 SET LOCAL statement_timeout = '25s';
 DO $stage4271m1$
 DECLARE
-  r jsonb := jsonb_build_object('mode', 'mutants-4', 'scaffold', true);
+  r jsonb := jsonb_build_object('mode', 'mutants-4', 'scaffold', false);
   res text;
   cut boolean := false;
   t_u timestamptz;
@@ -48,9 +48,9 @@ DECLARE
 BEGIN
   r := r || jsonb_build_object('t_start', clock_timestamp(),
     'ledger_version', (SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version = '20261203100000'));
-  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = '20261203100000') OR EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = '20261203110000') THEN   /*LEDGER:check*/
+  IF NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = '20261203100000') OR EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = '20261203110000') THEN   /*LEDGER:check*/
     na := true;
-    r := r || jsonb_build_object('not_applicable', 'ledger: excludes 20261203100000, excludes 20261203110000');
+    r := r || jsonb_build_object('not_applicable', 'ledger: requires 20261203100000, excludes 20261203110000');
   END IF;
   fp0 := md5(concat_ws('|',
       coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
@@ -361,29 +361,128 @@ $hk$;
     /*HELPERS:end*/
     EXECUTE $hk$CREATE FUNCTION pg_temp.fx_check(name text, ok boolean) RETURNS void LANGUAGE plpgsql AS $k$
 BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; END $k$$hk$;   /*FXCHECK*/
-    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer)')) IS DISTINCT FROM '9ca086720cde47ec1c00397aabf4b78a' THEN
-      RAISE EXCEPTION 'fixture producer % is not at body %', '1', '9ca086720cde47ec1c00397aabf4b78a';
-    END IF;
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.assign_member_addon(uuid,uuid,text,boolean,timestamp with time zone)')) IS DISTINCT FROM 'bb7adef0e33e289adb26588ab2bacc73' THEN
-      RAISE EXCEPTION 'fixture producer % is not at body %', '2', 'bb7adef0e33e289adb26588ab2bacc73';
+      RAISE EXCEPTION 'fixture producer % is not at body %', '1', 'bb7adef0e33e289adb26588ab2bacc73';
     END IF;
-    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)')) IS DISTINCT FROM 'fc083af905f66bcd6dfc8c0e5aa20636' THEN
-      RAISE EXCEPTION 'fixture producer % is not at body %', '3', 'fc083af905f66bcd6dfc8c0e5aa20636';
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)')) IS DISTINCT FROM 'e93b0145e909eb893e4a8be7ab05e160' THEN
+      RAISE EXCEPTION 'fixture producer % is not at body %', '2', 'e93b0145e909eb893e4a8be7ab05e160';
     END IF;
-    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')) IS DISTINCT FROM '0377717bb08178e111b2bff2767ffd85' THEN
-      RAISE EXCEPTION 'fixture producer % is not at body %', '4', '0377717bb08178e111b2bff2767ffd85';
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')) IS DISTINCT FROM 'dbbeb05a945a1a0bebb638db8254f37c' THEN
+      RAISE EXCEPTION 'fixture producer % is not at body %', '3', 'dbbeb05a945a1a0bebb638db8254f37c';
     END IF;
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_deal(uuid,jsonb)')) IS DISTINCT FROM '49fe9c6b681dadbc5311c30f4d2f472d' THEN
-      RAISE EXCEPTION 'fixture producer % is not at body %', '5', '49fe9c6b681dadbc5311c30f4d2f472d';
+      RAISE EXCEPTION 'fixture producer % is not at body %', '4', '49fe9c6b681dadbc5311c30f4d2f472d';
     END IF;
-    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)')) IS DISTINCT FROM 'bf47b37b6978a5fd28900f325ad7dccb' THEN
-      RAISE EXCEPTION 'fixture producer % is not at body %', '6', 'bf47b37b6978a5fd28900f325ad7dccb';
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)')) IS DISTINCT FROM '59c5fa90b6ddf25d566e210503b4faac' THEN
+      RAISE EXCEPTION 'fixture producer % is not at body %', '5', '59c5fa90b6ddf25d566e210503b4faac';
     END IF;
-    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)')) IS DISTINCT FROM 'a7c3e96f6503fadf85dc2f6980d8942d' THEN
-      RAISE EXCEPTION 'fixture producer % is not at body %', '7', 'a7c3e96f6503fadf85dc2f6980d8942d';
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)')) IS DISTINCT FROM '4af58ae42a0b2bb90deec5793599f704' THEN
+      RAISE EXCEPTION 'fixture producer % is not at body %', '6', '4af58ae42a0b2bb90deec5793599f704';
     END IF;
     /*FIXTURE:body*/
-    fx := fx || jsonb_build_object('placeholder', 'PLACEHOLDER');   /*FIXTURE:placeholder*/
+    PERFORM pg_temp.put('RUN', gen_random_uuid());
+    PERFORM pg_temp.put('A', gen_random_uuid());
+    PERFORM pg_temp.put('O', gen_random_uuid());
+    PERFORM pg_temp.put('IA', gen_random_uuid());
+    -- set directly (DIRECT_TABLES): the user, its organization, membership and plan, the release switches
+    SET LOCAL session_replication_role = replica;
+    INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+    VALUES (pg_temp.f('A'), 'fx4271-owner-' || left(pg_temp.s('RUN'), 8) || '@example.test', 'authenticated', 'authenticated',
+            '00000000-0000-0000-0000-000000000000', '{"provider":"email"}', '{}', now(), now());
+    INSERT INTO public.users (id, email, oauth_provider, oauth_id, display_name)
+    VALUES (pg_temp.f('A'), 'fx4271-owner-' || left(pg_temp.s('RUN'), 8) || '@example.test', 'email', pg_temp.s('A'), 'Fixture 4271') ON CONFLICT (id) DO NOTHING;
+    INSERT INTO public.organizations (id, name, slug) VALUES (pg_temp.f('O'), 'Fixture 4271', 'fx4271-' || left(pg_temp.s('RUN'), 12));
+    INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status)
+    VALUES (gen_random_uuid(), pg_temp.f('O'), pg_temp.f('A'), 'agent', 'active');
+    INSERT INTO public.organization_plans (organization_id, plan_id, feature_overrides)
+    VALUES (pg_temp.f('O'), (SELECT id FROM public.plans WHERE tier = 'team' ORDER BY sort_order, name LIMIT 1), '{"cloud_autosave_assignable":{"enabled":true}}');
+    SET LOCAL session_replication_role = origin;
+    UPDATE public.cloud_release_switches SET one_computer = false, messages_upload = true WHERE id;
+    -- the real producers (FIXTURE_PRODUCERS)
+    -- the ids reach the literal query through two transaction-local settings (K-7b: call_as takes a literal query)
+    PERFORM set_config('fx.org', pg_temp.s('O'), true);
+    PERFORM set_config('fx.user', pg_temp.s('A'), true);
+    PERFORM pg_temp.fx_check('addon assigned', pg_temp.j(pg_temp.call_as(NULL,
+      'SELECT public.assign_member_addon(current_setting(''fx.org'')::uuid, current_setting(''fx.user'')::uuid, ''cloud_autosave'', true, NULL::timestamptz)',
+      'service_role')) ->> 'state' = 'assigned');
+    PERFORM pg_temp.fx_check('autosave enabled', pg_temp.as_user('A', 'set_my_cloud_autosave', '%L::uuid, %L::boolean, %L::integer, %L::uuid',
+                             pg_temp.s('A'), 'true', '1', NULL) ->> 'success' = 'true');
+    PERFORM pg_temp.deal('A', 'IA', 'dD', 'active');
+    PERFORM pg_temp.deal('A', 'IA', 'dE', 'active');
+    -- one message sent to two deals, then re-sent with new content to both
+    PERFORM pg_temp.msgs('A', 'IA', 'dD', jsonb_build_array(pg_temp.mrow('m1', 'email', 'Offer', 'Body v1', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-01T10:00:00.000Z', NULL, NULL, false, 'thr-1')));
+    PERFORM pg_temp.put('m1_D', pg_temp.f('m1'));
+    PERFORM pg_temp.msgs('A', 'IA', 'dE', jsonb_build_array(pg_temp.mrow('m1', 'email', 'Offer', 'Body v1', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-01T10:00:00.000Z', NULL, NULL, false, 'thr-1')));
+    PERFORM pg_temp.put('m1_E', pg_temp.f('m1'));
+    PERFORM pg_temp.msgs('A', 'IA', 'dD', jsonb_build_array(pg_temp.mrow('m1', 'email', 'Offer v2', 'Body v2', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-01T10:00:00.000Z', NULL, NULL, false, 'thr-1')));
+    PERFORM pg_temp.msgs('A', 'IA', 'dE', jsonb_build_array(pg_temp.mrow('m1', 'email', 'Offer v2', 'Body v2', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-01T10:00:00.000Z', NULL, NULL, false, 'thr-1')));
+    -- D's copy removed while E's stays live
+    PERFORM pg_temp.fx_check('D copy removed', pg_temp.tomb('A', 'IA', 'message', ARRAY[pg_temp.f('m1_D')]) -> 'results' -> 0 ->> 'status' = 'removed');
+    -- a text with its thread key
+    PERFORM pg_temp.msgs('A', 'IA', 'dD', jsonb_build_array(
+      pg_temp.mrow('t1', 'text', NULL, 'See you at closing', '{"from":"+15555550100","to":["me"]}', '2026-01-03T10:00:00.000Z', NULL, NULL, true, 'chat-fx4271')));
+    PERFORM pg_temp.msgs('A', 'IA', 'dD', jsonb_build_array(pg_temp.mrow('k1', 'email', 'Inspection', 'Body k1', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-04T10:00:00.000Z', NULL, NULL, false, 'thr-k1')));
+    PERFORM pg_temp.msgs('A', 'IA', 'dD', jsonb_build_array(pg_temp.mrow('k2', 'email', 'Appraisal', 'Body k2', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-05T10:00:00.000Z', NULL, NULL, false, 'thr-k2')));
+    PERFORM pg_temp.put('k2_D', pg_temp.f('k2'));
+    PERFORM pg_temp.msgs('A', 'IA', 'dE', jsonb_build_array(pg_temp.mrow('k2', 'email', 'Appraisal', 'Body k2', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-05T10:00:00.000Z', NULL, NULL, false, 'thr-k2')));
+    PERFORM pg_temp.put('k2_E', pg_temp.f('k2'));
+    PERFORM pg_temp.msgs('A', 'IA', 'dE', jsonb_build_array(pg_temp.mrow('k3', 'email', 'Closing', 'Body k3', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-06T10:00:00.000Z', NULL, NULL, false, 'thr-k3')));
+    PERFORM pg_temp.put('M1', (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = pg_temp.f('k1')));
+    PERFORM pg_temp.put('M2', (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = pg_temp.f('k2_D')));
+    PERFORM pg_temp.put('M3', (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = pg_temp.f('k3')));
+    PERFORM pg_temp.put('Mm1', (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = pg_temp.f('m1_E')));
+    PERFORM pg_temp.put('Mt1', (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = pg_temp.f('t1')));
+    PERFORM pg_temp.fx_check('M2 is one message on two deals', pg_temp.f('M2') = (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = pg_temp.f('k2_E')));
+    PERFORM pg_temp.put('bS', (pg_temp.as_user('A', 'cloud_register_blob', '%L::uuid, %L::uuid, %L, %L::bigint, %L', pg_temp.s('A'), pg_temp.s('IA'),
+                              pg_temp.h('fx4271-blob-shared-' || pg_temp.s('RUN')), '1000', 'application/pdf') ->> 'blob_id')::uuid);
+    PERFORM pg_temp.put('b1', (pg_temp.as_user('A', 'cloud_register_blob', '%L::uuid, %L::uuid, %L, %L::bigint, %L', pg_temp.s('A'), pg_temp.s('IA'),
+                              pg_temp.h('fx4271-blob-one-' || pg_temp.s('RUN')), '2000', 'application/pdf') ->> 'blob_id')::uuid);
+    PERFORM pg_temp.fx_check('two blobs registered', pg_temp.f('bS') IS NOT NULL AND pg_temp.f('b1') IS NOT NULL AND pg_temp.f('bS') <> pg_temp.f('b1'));
+    -- SUBSTITUTE (DIRECT_TABLES): file rows, which no step-1 function writes
+    INSERT INTO public.cloud_message_files (id, owner_user_id, cloud_message_id, local_attachment_id, blob_id, filename, mime_type, size_bytes, content_hash)
+    VALUES (pg_temp.put('f1a', gen_random_uuid()), pg_temp.f('A'), pg_temp.f('M1'), 'att-1a', pg_temp.f('bS'), 'report.pdf', 'application/pdf', 1000, pg_temp.h('f:1a')),
+           (pg_temp.put('f1b', gen_random_uuid()), pg_temp.f('A'), pg_temp.f('M1'), 'att-1b', pg_temp.f('b1'), 'photo.pdf', 'application/pdf', 2000, pg_temp.h('f:1b')),
+           (pg_temp.put('f2', gen_random_uuid()), pg_temp.f('A'), pg_temp.f('M2'), 'att-2', pg_temp.f('bS'), 'report.pdf', 'application/pdf', 1000, pg_temp.h('f:2'));
+    -- the foreign owner F: its own organization, plan, add-on, Keepr Cloud, deal, message, blob and file row
+    PERFORM pg_temp.put('F', gen_random_uuid());
+    PERFORM pg_temp.put('O2', gen_random_uuid());
+    PERFORM pg_temp.put('IF', gen_random_uuid());
+    SET LOCAL session_replication_role = replica;
+    INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+    VALUES (pg_temp.f('F'), 'fx4271-foreign-' || left(pg_temp.s('RUN'), 8) || '@example.test', 'authenticated', 'authenticated',
+            '00000000-0000-0000-0000-000000000000', '{"provider":"email"}', '{}', now(), now());
+    INSERT INTO public.users (id, email, oauth_provider, oauth_id, display_name)
+    VALUES (pg_temp.f('F'), 'fx4271-foreign-' || left(pg_temp.s('RUN'), 8) || '@example.test', 'email', pg_temp.s('F'), 'Fixture 4271 foreign') ON CONFLICT (id) DO NOTHING;
+    INSERT INTO public.organizations (id, name, slug) VALUES (pg_temp.f('O2'), 'Fixture 4271 foreign', 'fx4271f-' || left(pg_temp.s('RUN'), 12));
+    INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status)
+    VALUES (gen_random_uuid(), pg_temp.f('O2'), pg_temp.f('F'), 'agent', 'active');
+    INSERT INTO public.organization_plans (organization_id, plan_id, feature_overrides)
+    VALUES (pg_temp.f('O2'), (SELECT id FROM public.plans WHERE tier = 'team' ORDER BY sort_order, name LIMIT 1), '{"cloud_autosave_assignable":{"enabled":true}}');
+    SET LOCAL session_replication_role = origin;
+    PERFORM set_config('fx.org', pg_temp.s('O2'), true);
+    PERFORM set_config('fx.user', pg_temp.s('F'), true);
+    PERFORM pg_temp.fx_check('foreign addon assigned', pg_temp.j(pg_temp.call_as(NULL,
+      'SELECT public.assign_member_addon(current_setting(''fx.org'')::uuid, current_setting(''fx.user'')::uuid, ''cloud_autosave'', true, NULL::timestamptz)',
+      'service_role')) ->> 'state' = 'assigned');
+    PERFORM pg_temp.fx_check('foreign autosave enabled', pg_temp.as_user('F', 'set_my_cloud_autosave', '%L::uuid, %L::boolean, %L::integer, %L::uuid',
+                             pg_temp.s('F'), 'true', '1', NULL) ->> 'success' = 'true');
+    PERFORM pg_temp.deal('F', 'IF', 'dF', 'active');
+    PERFORM pg_temp.msgs('F', 'IF', 'dF', jsonb_build_array(pg_temp.mrow('kf', 'email', 'Foreign', 'Body kf', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-07T10:00:00.000Z', NULL, NULL, false, 'thr-kf')));
+    PERFORM pg_temp.put('MF', (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = pg_temp.f('kf')));
+    PERFORM pg_temp.put('bF', (pg_temp.as_user('F', 'cloud_register_blob', '%L::uuid, %L::uuid, %L, %L::bigint, %L', pg_temp.s('F'), pg_temp.s('IF'),
+                              pg_temp.h('fx4271-blob-foreign-' || pg_temp.s('RUN')), '1000', 'application/pdf') ->> 'blob_id')::uuid);
+    INSERT INTO public.cloud_message_files (id, owner_user_id, cloud_message_id, local_attachment_id, blob_id, filename, mime_type, size_bytes, content_hash)
+    VALUES (pg_temp.put('fF', gen_random_uuid()), pg_temp.f('F'), pg_temp.f('MF'), 'att-f', pg_temp.f('bF'), 'foreign.pdf', 'application/pdf', 1000, pg_temp.h('f:F'));
+    PERFORM set_config('fx.a', pg_temp.s('A'), true);
+    PERFORM set_config('fx.f', pg_temp.s('F'), true);
+    PERFORM pg_temp.fx_check('five messages of A', (SELECT count(*) FROM public.cloud_messages WHERE owner_user_id = pg_temp.f('A')) = 5);
+    PERFORM pg_temp.fx_check('seven links of A', (SELECT count(*) FROM public.cloud_message_links WHERE owner_user_id = pg_temp.f('A')) = 7);
+    PERFORM pg_temp.fx_check('three file rows of A, one of F', (SELECT count(*) FROM public.cloud_message_files WHERE owner_user_id = pg_temp.f('A')) = 3
+                             AND (SELECT count(*) FROM public.cloud_message_files WHERE owner_user_id = pg_temp.f('F')) = 1);
+    PERFORM pg_temp.fx_check('no blob fenced', NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.owner_user_id IN (pg_temp.f('A'), pg_temp.f('F')) AND b.purge_requested_at IS NOT NULL));
+    fx_owners := ARRAY[pg_temp.f('A'), pg_temp.f('F')];
+    fx := fx || jsonb_build_object('A', pg_temp.f('A'), 'F', pg_temp.f('F'), 'm1_D', pg_temp.f('m1_D'), 'm1_E', pg_temp.f('m1_E'),
+                                   'Ffp', md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_messages x WHERE x.owner_user_id = pg_temp.f('F')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = pg_temp.f('F')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('F')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_blobs x WHERE x.owner_user_id = pg_temp.f('F')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_deals x WHERE x.owner_user_id = pg_temp.f('F')))), 'Afp', md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_messages x WHERE x.owner_user_id = pg_temp.f('A')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = pg_temp.f('A')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('A')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_blobs x WHERE x.owner_user_id = pg_temp.f('A')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_deals x WHERE x.owner_user_id = pg_temp.f('A')))));
     /*FIXTURE:end*/
     fx_ok := true;
   EXCEPTION WHEN OTHERS THEN
@@ -408,8 +507,13 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:CI2m_scope_gate_trigger_dropped*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      -- mutant anchor: DROP TRIGGER cloud_autosave_settings_scope_gate ON public.cloud_autosave_settings;; its control: CI2_message_scope_all_people_refused
+      DROP TRIGGER cloud_autosave_settings_scope_gate ON public.cloud_autosave_settings;
+      PERFORM set_config('fx.inst', (NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'cloud_autosave_settings_scope_gate' AND t.tgrelid = 'public.cloud_autosave_settings'::regclass))::text, true);
+      PERFORM set_config('fx.q1', coalesce((pg_temp.call_as(NULL, 'UPDATE public.cloud_autosave_settings SET message_scope = ''all'' WHERE user_id = current_setting(''fx.a'')::uuid RETURNING to_jsonb(message_scope)', 'postgres'))::text, 'null'), true);
+      PERFORM set_config('fx.q2', coalesce((pg_temp.call_as(NULL, 'UPDATE public.cloud_autosave_settings SET message_scope = ''people'' WHERE user_id = current_setting(''fx.a'')::uuid RETURNING to_jsonb(message_scope)', 'postgres'))::text, 'null'), true);
+      PERFORM set_config('fx.q3', coalesce((pg_temp.call_as(NULL, 'UPDATE public.cloud_autosave_settings SET message_scope = ''deal'' WHERE user_id = current_setting(''fx.a'')::uuid RETURNING to_jsonb(message_scope)', 'postgres'))::text, 'null'), true);
+      res := CASE WHEN current_setting('fx.inst') <> 'true' THEN 'NOT_INSTALLED' WHEN (current_setting('fx.q1') LIKE 'ERR 22023 %' AND current_setting('fx.q2') LIKE 'ERR 22023 %' AND current_setting('fx.q3') = '"deal"') IS FALSE THEN 'CAUGHT' ELSE 'MISSED: CI2_message_scope_all_people_refused still passes under the mutant' END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -428,8 +532,29 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:CI2bm_gate_checks_old_on_insert*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      -- mutant anchor: IF NEW.message_scope IS DISTINCT FROM; its control: CI2b_settings_writer_paths_green
+      EXECUTE $mut4271m1$CREATE OR REPLACE FUNCTION public._cloud_message_scope_gate() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = '' AS $f$
+/*BODY:4271*/
+BEGIN
+  IF OLD.message_scope IS DISTINCT FROM 'deal' THEN
+    RAISE EXCEPTION 'message_scope % is not available', NEW.message_scope USING ERRCODE = '22023';
+  END IF;
+  RETURN NEW;
+END $f$;$mut4271m1$;
+      PERFORM set_config('fx.inst', ((SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_message_scope_gate()')) IS NOT DISTINCT FROM 'ed6955593cadf8c095811de6123e9160')::text, true);
+      PERFORM pg_temp.put('G1', gen_random_uuid());
+      PERFORM pg_temp.put('G2', gen_random_uuid());
+      PERFORM pg_temp.put('G3', gen_random_uuid());
+      SET LOCAL session_replication_role = replica;
+      INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+      SELECT g, 'fx4271-new-' || left(g::text, 8) || '@example.test', 'authenticated', 'authenticated', '00000000-0000-0000-0000-000000000000',
+             '{"provider":"email"}', '{}', now(), now() FROM unnest(ARRAY[pg_temp.f('G1'), pg_temp.f('G2'), pg_temp.f('G3')]) g;
+      SET LOCAL session_replication_role = origin;
+      PERFORM set_config('fx.w1', coalesce((pg_temp.as_user('G1', 'set_my_cloud_autosave', '%L::uuid, %L::boolean, %L::integer, %L::uuid', pg_temp.s('G1'), 'true', '1', NULL))::text, 'null'), true);
+      PERFORM set_config('fx.w2', coalesce((pg_temp.as_user('G2', 'cloud_claim_install', '%L::uuid, %L::uuid, %L::boolean', pg_temp.s('G2'), pg_temp.s('IA'), 'false'))::text, 'null'), true);
+      PERFORM set_config('fx.w3', coalesce((pg_temp.as_user('G3', 'cloud_delete_install', '%L::uuid, %L::uuid', pg_temp.s('G3'), pg_temp.s('IA')))::text, 'null'), true);
+      res := CASE WHEN current_setting('fx.inst') <> 'true' THEN 'NOT_INSTALLED' WHEN (jsonb_typeof(pg_temp.j(current_setting('fx.w1'))) = 'object' AND jsonb_typeof(pg_temp.j(current_setting('fx.w2'))) = 'object' AND jsonb_typeof(pg_temp.j(current_setting('fx.w3'))) = 'object' AND pg_temp.j(current_setting('fx.w1')) ->> 'error' = 'not_licensed' AND pg_temp.j(current_setting('fx.w2')) ->> 'error' = 'not_entitled' AND pg_temp.j(current_setting('fx.w3')) ->> 'success' = 'true' AND (SELECT count(*) FROM public.cloud_autosave_settings s WHERE s.user_id IN (pg_temp.f('G1'), pg_temp.f('G2'), pg_temp.f('G3')) AND s.message_scope = 'deal') = 3) IS FALSE THEN 'CAUGHT' ELSE 'MISSED: CI2b_settings_writer_paths_green still passes under the mutant' END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -448,8 +573,17 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:S3m_refusing_trigger_dropped_messages*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      -- mutant anchor: DROP TRIGGER cloud_deal_messages_retired ON public.cloud_deal_messages;; its control: S3_retired_tables_refuse_writes
+      DROP TRIGGER cloud_deal_messages_retired ON public.cloud_deal_messages;
+      PERFORM set_config('fx.inst', (NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'cloud_deal_messages_retired' AND t.tgrelid = 'public.cloud_deal_messages'::regclass))::text, true);
+      PERFORM set_config('fx.i1', coalesce((pg_temp.call_as(NULL, 'INSERT INTO public.cloud_deal_messages (owner_user_id, cloud_deal_id, channel_kind, local_message_id, content_hash) VALUES (current_setting(''fx.a'')::uuid, gen_random_uuid(), ''email'', ''fx4271-s3'', repeat(''0'', 64)) RETURNING to_jsonb(id)', 'postgres'))::text, 'null'), true);
+      PERFORM set_config('fx.i2', coalesce((pg_temp.call_as(NULL, 'INSERT INTO public.cloud_deal_files (owner_user_id, cloud_deal_id, local_attachment_id, filename, content_hash) VALUES (current_setting(''fx.a'')::uuid, gen_random_uuid(), ''fx4271-s3'', ''x.pdf'', repeat(''0'', 64)) RETURNING to_jsonb(id)', 'postgres'))::text, 'null'), true);
+      SET LOCAL session_replication_role = replica;
+      INSERT INTO public.cloud_deal_messages (owner_user_id, cloud_deal_id, channel_kind, local_message_id, content_hash)
+      VALUES (pg_temp.f('A'), pg_temp.f('dD'), 'email', 'fx4271-s3u', pg_temp.h('s3u'));
+      SET LOCAL session_replication_role = origin;
+      PERFORM set_config('fx.u1', coalesce((pg_temp.call_as(NULL, 'UPDATE public.cloud_deal_messages SET subject = ''x'' WHERE local_message_id = ''fx4271-s3u'' RETURNING to_jsonb(id)', 'postgres'))::text, 'null'), true);
+      res := CASE WHEN current_setting('fx.inst') <> 'true' THEN 'NOT_INSTALLED' WHEN (current_setting('fx.i1') LIKE 'ERR 42809 %' AND current_setting('fx.i2') LIKE 'ERR 42809 %' AND current_setting('fx.u1') LIKE 'ERR 42809 %') IS FALSE THEN 'CAUGHT' ELSE 'MISSED: S3_retired_tables_refuse_writes still passes under the mutant' END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -468,8 +602,17 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:S3m_refusing_trigger_dropped_files*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      -- mutant anchor: DROP TRIGGER cloud_deal_files_retired ON public.cloud_deal_files;; its control: S3_retired_tables_refuse_writes
+      DROP TRIGGER cloud_deal_files_retired ON public.cloud_deal_files;
+      PERFORM set_config('fx.inst', (NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'cloud_deal_files_retired' AND t.tgrelid = 'public.cloud_deal_files'::regclass))::text, true);
+      PERFORM set_config('fx.i1', coalesce((pg_temp.call_as(NULL, 'INSERT INTO public.cloud_deal_messages (owner_user_id, cloud_deal_id, channel_kind, local_message_id, content_hash) VALUES (current_setting(''fx.a'')::uuid, gen_random_uuid(), ''email'', ''fx4271-s3'', repeat(''0'', 64)) RETURNING to_jsonb(id)', 'postgres'))::text, 'null'), true);
+      PERFORM set_config('fx.i2', coalesce((pg_temp.call_as(NULL, 'INSERT INTO public.cloud_deal_files (owner_user_id, cloud_deal_id, local_attachment_id, filename, content_hash) VALUES (current_setting(''fx.a'')::uuid, gen_random_uuid(), ''fx4271-s3'', ''x.pdf'', repeat(''0'', 64)) RETURNING to_jsonb(id)', 'postgres'))::text, 'null'), true);
+      SET LOCAL session_replication_role = replica;
+      INSERT INTO public.cloud_deal_messages (owner_user_id, cloud_deal_id, channel_kind, local_message_id, content_hash)
+      VALUES (pg_temp.f('A'), pg_temp.f('dD'), 'email', 'fx4271-s3u', pg_temp.h('s3u'));
+      SET LOCAL session_replication_role = origin;
+      PERFORM set_config('fx.u1', coalesce((pg_temp.call_as(NULL, 'UPDATE public.cloud_deal_messages SET subject = ''x'' WHERE local_message_id = ''fx4271-s3u'' RETURNING to_jsonb(id)', 'postgres'))::text, 'null'), true);
+      res := CASE WHEN current_setting('fx.inst') <> 'true' THEN 'NOT_INSTALLED' WHEN (current_setting('fx.i1') LIKE 'ERR 42809 %' AND current_setting('fx.i2') LIKE 'ERR 42809 %' AND current_setting('fx.u1') LIKE 'ERR 42809 %') IS FALSE THEN 'CAUGHT' ELSE 'MISSED: S3_retired_tables_refuse_writes still passes under the mutant' END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -488,8 +631,11 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:N0_noop*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      res := CASE WHEN (SELECT bool_and(md5(p.prosrc) IS NOT DISTINCT FROM x.m) FROM (VALUES ('public._cloud_fence_unreferenced(uuid,uuid[])', 'd0132bbeebc49feeb596703cdaeac558'), ('public._cloud_message_orphans(uuid,uuid[])', '8cb9f8a6d17567a2b8e62aa45d0e8458'), ('public._cloud_message_scope_gate()', '168a10b46aa5a23fcd7e27d4d81b430a'), ('public._cloud_todo_purge_deal(uuid,uuid)', '682278137a4b376696d45d118f4f6913'), ('public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)', 'dac1af69659425e8412967b82c59e423'), ('public.cloud_tombstone(uuid,uuid,text,uuid[])', 'dbbeb05a945a1a0bebb638db8254f37c'), ('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)', '4af58ae42a0b2bb90deec5793599f704')) x(s, m)
+                          LEFT JOIN pg_catalog.pg_proc p ON p.oid = pg_catalog.to_regprocedure(x.s))
+                    AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_messages_owner_fk' AND k.conrelid = 'public.cloud_messages'::regclass) AND EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'cloud_autosave_settings_scope_gate' AND t.tgrelid = 'public.cloud_autosave_settings'::regclass) AND EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'cloud_deal_messages_retired' AND t.tgrelid = 'public.cloud_deal_messages'::regclass) AND EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'cloud_deal_files_retired' AND t.tgrelid = 'public.cloud_deal_files'::regclass)
+                    AND pg_catalog.to_regprocedure('public.zz_fx4271_probe()') IS NULL
+                  THEN 'NOT_APPLIED' ELSE 'APPLIED' END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;

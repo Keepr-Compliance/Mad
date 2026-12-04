@@ -11,7 +11,8 @@ gen.py check also reads the unit ids back out of the generated files and compare
 Cost classes are UNMEASURED estimates until the dry-run database measures each unit (the 'ms' each unit records).
 """
 
-# kind: control | negative | race | mutant | fixture | static
+# kind: control | negative | race | mutant | fixture | static | equivalent (a mutant the reviewer ruled equivalent: its unit
+#       installs it and runs its control under it; PASS = the ruled equivalence observed, FAIL = it does not hold)
 # flags: drops_trigger (the mutant drops a trigger: ACCESS EXCLUSIVE on that table, DRY-RUN ONLY);
 #        table_lock (the mutant takes a table-level lock beyond pg_proc rows); in_call_apply (needs M1 rolled back and
 #        re-applied inside the call)
@@ -81,7 +82,7 @@ PLANNED = {
     'R4m_owner_key_removed_from_messages': ('mutant', 'h.1 R4 mutant', 'M', ('table_lock',)),
     'R6m_cut_dropped_inside_delete': ('mutant', 'h.1 R6 mutant', 'M', ()),
     'R6bm_fence_checks_deal_files': ('mutant', 'h.1 R6b mutant', 'M', ()),
-    'R6cm_scrub_finds_computer_through_deal': ('mutant', 'h.1 R6c mutant', 'M', ()),
+    'R6cm_scrub_finds_computer_through_deal': ('equivalent', 'h.1 R6c mutant (ruled equivalent, MUTANT_RULINGS)', 'M', ()),
     'R9m_tombstone_without_orphan_call': ('mutant', 'h.1 R9 mutant', 'M', ()),
     'CC2m_representative_removed_row': ('mutant', 'h.4 mutant (C-C2 red)', 'L', ('in_call_apply',)),
     'CC3m_links_given_new_ids': ('mutant', 'h.4 mutant (C-C3 red)', 'L', ('in_call_apply',)),
@@ -89,7 +90,7 @@ PLANNED = {
     'CD2m_list_install_rows_left_at_130000': ('mutant', 'c.5 C-D2 mutant', 'M', ('in_call_apply',)),
     'CI2m_scope_gate_trigger_dropped': ('mutant', 'a.2 C-I2 mutant; k.R4.2', 'M', ('drops_trigger', 'table_lock')),
     'CI2bm_gate_checks_old_on_insert': ('mutant', 'c.5 C-I2b mutant', 'M', ()),
-    'CT1m_todo_history_delete_dropped': ('mutant', 'g C-T1 mutant', 'M', ()),
+    'CT1m_todo_history_delete_dropped': ('equivalent', 'g C-T1 mutant (ruled equivalent, MUTANT_RULINGS)', 'M', ()),
     'PCm_fourth_function_names_retired_table': ('mutant', 'b.1 Post-check; task plan K1', 'S', ()),
     'S3m_refusing_trigger_dropped_messages': ('mutant', 'k.R4.2 refusing triggers mutants', 'M', ('drops_trigger', 'table_lock')),
     'S3m_refusing_trigger_dropped_files': ('mutant', 'k.R4.2 refusing triggers mutants', 'M', ('drops_trigger', 'table_lock')),
@@ -132,7 +133,8 @@ STAGE_UNITS = {
     'controls-7': ['CC4_apply_rollback_compare', 'CC5_content_mismatch_refused', 'CC6_removed_copy_divergence_refuses'],
     'controls-6': ['SEND2_second_send_refused_23505', 'RBRA_rollback_then_reapply'],
     'mutants-1': ['R1m_explicit_message_delete_dropped', 'R2m_orphans_call_dropped_from_purge', 'R2bm_orphan_helper_without_other_link_test'],
-    'mutants-2': ['R4m_owner_key_removed_from_messages', 'R6m_cut_dropped_inside_delete', 'R6bm_fence_checks_deal_files'],
+    # R6m (MUTANT_RULINGS): moved to races-1-m, run against race R8a
+    'mutants-2': ['R4m_owner_key_removed_from_messages', 'R6bm_fence_checks_deal_files'],
     'mutants-3': ['R6cm_scrub_finds_computer_through_deal', 'R9m_tombstone_without_orphan_call'],
     'mutants-4': ['CI2m_scope_gate_trigger_dropped', 'CI2bm_gate_checks_old_on_insert', 'S3m_refusing_trigger_dropped_messages',
                   'S3m_refusing_trigger_dropped_files'],
@@ -140,7 +142,7 @@ STAGE_UNITS = {
                   'CD2m_list_install_rows_left_at_130000'],
     'mutants-6': ['CT1m_todo_history_delete_dropped', 'PCm_fourth_function_names_retired_table'],
     'races-1': ['R8a_relink_upsert_vs_erase_claim'],
-    'races-1-m': ['R8am_recheck_dropped'],
+    'races-1-m': ['R8am_recheck_dropped', 'R6m_cut_dropped_inside_delete'],
     'races-2': ['R8b_upsert_link_vs_purge_deal'],
     'races-2-m': ['R8bm_messages_locked_before_deal'],
     'races-3': ['R8c_upsert_vs_turn_off'],
@@ -164,6 +166,7 @@ DRY_RUN_ONLY_BY_RULING = {'controls-5', 'controls-6', 'controls-7', *[f'mutants-
 DBWIDE_CALLS = {
     'R6_erase_claim_live': 'cloud_blob_erase_claim',
     'R6b_erase_blobs_fence_message_files': 'cloud_blob_erase_claim',
+    'R6bm_fence_checks_deal_files': 'cloud_blob_erase_claim',   # its control R6b calls the claim, under the mutant
     'R8a_relink_upsert_vs_erase_claim': 'cloud_blob_erase_claim',
 }
 DBWIDE_COUNT_SQL = {
@@ -251,17 +254,17 @@ UNSPLITTABLE = {}
 # it from the deployed body. Each stays in its stage in STAGE_UNITS; the stage that runs it reads this entry.
 MUTANT_RULINGS = {
     'R6m_cut_dropped_inside_delete': (
-        'race', 'the re-check inside the erase claim\'s message DELETE only matters when a row is revived between the '
+        'race (stage races-1-m)', 'the re-check inside the erase claim\'s message DELETE only matters when a row is revived between the '
                 'selection and the DELETE, which one session cannot produce (k1c-controls-3-r6m: R6 stays PASS). Phase A runs '
                 'race R8a with R6m installed (the same edit as R8am_recheck_dropped); if R8a cannot separate it either, it is '
                 'recorded as "equivalent within one transaction, guards a concurrent revival" with that run as the evidence.'),
     'CT1m_todo_history_delete_dropped': (
-        'equivalent', 'cloud_todo_history_deal_fk is ON DELETE CASCADE (20261118110000:181), so the deal DELETE removes the '
+        'equivalent (kind equivalent: run in mutants-6, PASS = CT1 passes under it)', 'cloud_todo_history_deal_fk is ON DELETE CASCADE (20261118110000:181), so the deal DELETE removes the '
                       'same rows (k1c-controls-4-ct1m: CT1 stays PASS). The explicit DELETE already exists in 20261118110000\'s '
                       'body and M1 carries it over (M1:754); it is harmless. M1 is not edited for it; it goes on the todo '
                       'server owner\'s cleanup list.'),
     'R6cm_scrub_finds_computer_through_deal': (
-        'equivalent', 'no reachable state separates it: no migration updates source_install_id of a deal or a message; both '
+        'equivalent (kind equivalent: run in mutants-3, PASS = R6c passes under it)', 'no reachable state separates it: no migration updates source_install_id of a deal or a message; both '
                       'message INSERTs take the deal-gated computer (M1:368 /*INSTALL:messages*/); the conversion groups by the '
                       'deal\'s computer. A message\'s computer always equals its deals\' computer.'),
 }

@@ -488,8 +488,11 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:N0_noop*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      res := CASE WHEN (SELECT bool_and(md5(p.prosrc) IS NOT DISTINCT FROM x.m) FROM (VALUES ('public._cloud_fence_unreferenced(uuid,uuid[])', 'd0132bbeebc49feeb596703cdaeac558'), ('public._cloud_message_orphans(uuid,uuid[])', '8cb9f8a6d17567a2b8e62aa45d0e8458'), ('public._cloud_message_scope_gate()', '168a10b46aa5a23fcd7e27d4d81b430a'), ('public._cloud_todo_purge_deal(uuid,uuid)', '682278137a4b376696d45d118f4f6913'), ('public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)', 'dac1af69659425e8412967b82c59e423'), ('public.cloud_tombstone(uuid,uuid,text,uuid[])', 'dbbeb05a945a1a0bebb638db8254f37c'), ('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)', '4af58ae42a0b2bb90deec5793599f704')) x(s, m)
+                          LEFT JOIN pg_catalog.pg_proc p ON p.oid = pg_catalog.to_regprocedure(x.s))
+                    AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_messages_owner_fk' AND k.conrelid = 'public.cloud_messages'::regclass) AND EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'cloud_autosave_settings_scope_gate' AND t.tgrelid = 'public.cloud_autosave_settings'::regclass) AND EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'cloud_deal_messages_retired' AND t.tgrelid = 'public.cloud_deal_messages'::regclass) AND EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'cloud_deal_files_retired' AND t.tgrelid = 'public.cloud_deal_files'::regclass)
+                    AND pg_catalog.to_regprocedure('public.zz_fx4271_probe()') IS NULL
+                  THEN 'NOT_APPLIED' ELSE 'APPLIED' END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;

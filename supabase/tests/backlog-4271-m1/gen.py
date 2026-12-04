@@ -141,7 +141,11 @@ STRUCTURE_UNITS = {
         "                                      WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.' || w.t)\n"
         "                                                          AND k.conname = w.c AND k.contype = 'f' AND k.convalidated AND k.confrelid = pg_catalog.to_regclass(w.r) AND k.confdeltype = w.a::\"char\")), 'none'));\n"),
 }
-UNIT_BODY = {**FX.UNIT_BODIES, **STRUCTURE_UNITS, None: UNIT_BODY}
+# the window-D1 mutant units and the negative control (mutants.py), each built from its control's own unit text
+MU = _load('mutants4271m1', os.path.join(HERE, 'mutants.py'))
+MUT_UNITS, MUT_BODIES = MU.build(FX, MG, K, STRUCTURE_UNITS, open(os.path.join(REPO, 'supabase', 'migrations', FX.M1_FILE), encoding='utf-8').read(),
+                                 dbwide=set(M.DBWIDE_CALLS))
+UNIT_BODY = {**FX.UNIT_BODIES, **STRUCTURE_UNITS, **MUT_UNITS, None: UNIT_BODY}
 # the rollback part's catalogue fingerprint (FP0): every function M1 writes and its four tables (unless the model names them)
 if not getattr(M, 'FINGERPRINT_OBJECTS', None):
     M.FINGERPRINT_OBJECTS = ([f"function:{MG.SIGS[fn] if MG.SIGS[fn].startswith('public.') else 'public.' + MG.SIGS[fn]}" for fn in sorted(MG.SIGS)]
@@ -151,7 +155,7 @@ KIT = K.Kit(here=HERE, rel=REL, version=VERSION, label='harness-m1', tag='4271m1
             static_checks=STATIC_CHECKS, migration_exists=MIGRATION_EXISTS, dbwide_bodies=DBWIDE_BODIES,
             extra_classes={f'apply-{VERSION}.sql': 'commits', f'rollback-{VERSION}.sql': 'commits', 'dryrun-eligible-rows.sql': 'fragment'},
             generated_bodies=[*MG.NEW.values(), *(MG.OLD[fn][2] for fn in MG.OLD),
-                              *(MG.fn_body(MG.SCOPE, fn) for fn in MG.HELPER_SIGS)])
+                              *(MG.fn_body(MG.SCOPE, fn) for fn in MG.HELPER_SIGS), *MUT_BODIES])
 HARNESSES, OUTS = KIT.HARNESSES, KIT.outs()
 OUTS.update(MG.OUTS)
 
@@ -177,7 +181,7 @@ def applied(name, before, after, quiet=False):
 
 
 # CM1 / CM2: comments built from values (same point 5): CM1 reads the folder's stage-text sources, CM2 the generated files
-CM1_SOURCES = ('fixture.py', 'gen.py')
+CM1_SOURCES = ('fixture.py', 'gen.py', 'mutants.py')
 # an f-string whose text starts a '--' comment (at its start or after a newline) and interpolates a value after it
 CM1_RE = _re.compile(r'\bf("""|\'\'\'|"|\')(?:\s*|(?:(?!\1).)*?\\n\s*)--\s(?:(?!\1).)*?\{')
 
@@ -273,12 +277,17 @@ def measured_text_problems(harnesses=None, resend=None):
 
 
 def unit_write_problems(bodies=None):
-    bodies = {u: b for u, b in (FX.UNIT_BODIES if bodies is None else bodies).items() if u}
+    bodies = {u: b for u, b in ({**FX.UNIT_BODIES, **MUT_UNITS} if bodies is None else bodies).items() if u}
+    # a mutant unit's install statement (the function body it EXECUTEs) and its anchor comment are not writes of the unit
+    bodies = {u: (K.code_only(_re.sub(r'(?s)\$mut4271m1\$.*?\$mut4271m1\$', '', b)) if u in MU.CONTROL_OF else b) for u, b in bodies.items()}
     declared = {}
     for t, rows in FX.UNIT_DIRECT_WRITES.items():
         for _what, _cls, us in rows:
             for u in us:
                 declared.setdefault(u, set()).add(t)
+    # a mutant unit runs its control's statements: it may write what its control is declared to write
+    for u, ctl in MU.CONTROL_OF.items():
+        declared.setdefault(u, set()).update(declared.get(ctl, set()))
     p = []
     for u, b in sorted(bodies.items()):
         for t in sorted({m.group(1) for m in WRITE_TARGET.finditer(b)} - declared.get(u, set())):

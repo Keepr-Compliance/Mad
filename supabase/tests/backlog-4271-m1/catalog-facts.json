@@ -359,8 +359,8 @@
       "flags": []
     },
     "R6cm_scrub_finds_computer_through_deal": {
-      "kind": "mutant",
-      "plan": "h.1 R6c mutant",
+      "kind": "equivalent",
+      "plan": "h.1 R6c mutant (ruled equivalent, MUTANT_RULINGS)",
       "cost": "M",
       "flags": []
     },
@@ -418,8 +418,8 @@
       "flags": []
     },
     "CT1m_todo_history_delete_dropped": {
-      "kind": "mutant",
-      "plan": "g C-T1 mutant",
+      "kind": "equivalent",
+      "plan": "g C-T1 mutant (ruled equivalent, MUTANT_RULINGS)",
       "cost": "M",
       "flags": []
     },
@@ -607,10 +607,9 @@
     },
     "mutants-2": {
       "class": "DRY-RUN ONLY",
-      "estimate_ms": 4200,
+      "estimate_ms": 3400,
       "units": [
         "R4m_owner_key_removed_from_messages",
-        "R6m_cut_dropped_inside_delete",
         "R6bm_fence_checks_deal_files",
         "N0_noop"
       ],
@@ -727,9 +726,10 @@
     },
     "races-1-m": {
       "class": "DRY-RUN ONLY",
-      "estimate_ms": 5300,
+      "estimate_ms": 6100,
       "units": [
-        "R8am_recheck_dropped"
+        "R8am_recheck_dropped",
+        "R6m_cut_dropped_inside_delete"
       ],
       "files": [
         "races/races-1-m-a.sql",
@@ -796,17 +796,17 @@
     "supabase/tests/backlog-4271-m1/harness-m1-controls-6.sql": "3d89fec6ec5d0e68fdb31486067e1b05",
     "supabase/tests/backlog-4271-m1/harness-m1-controls-7.sql": "6a5908fe5b0559e87d0bcca7d612c343",
     "supabase/tests/backlog-4271-m1/harness-m1-fixtures.sql": "3414cf0a9bc3bbc4a489f12bfb470724",
-    "supabase/tests/backlog-4271-m1/harness-m1-mutants-1.sql": "f6c75622022e69bb9535d61272f3bef9",
-    "supabase/tests/backlog-4271-m1/harness-m1-mutants-2.sql": "5f1212d9324c73850ab91e06ced2a6d4",
-    "supabase/tests/backlog-4271-m1/harness-m1-mutants-3.sql": "cc82bf5e3bd4e34125cf0c0a9aedb9f5",
-    "supabase/tests/backlog-4271-m1/harness-m1-mutants-4.sql": "70463f8711be6ea3c010da4d75169591",
-    "supabase/tests/backlog-4271-m1/harness-m1-mutants-5.sql": "dd68e163961c511ce441859c6e752ced",
-    "supabase/tests/backlog-4271-m1/harness-m1-mutants-6.sql": "7f48b9b692ce950fb612431e3700fb50",
+    "supabase/tests/backlog-4271-m1/harness-m1-mutants-1.sql": "fe25ff2de094e2fad69f9652eb5a2f48",
+    "supabase/tests/backlog-4271-m1/harness-m1-mutants-2.sql": "c57c665f484afdc469d717635812b699",
+    "supabase/tests/backlog-4271-m1/harness-m1-mutants-3.sql": "0353485c256d4252b67f4588f321b26e",
+    "supabase/tests/backlog-4271-m1/harness-m1-mutants-4.sql": "8f61fd4759d3d488dcdc4a01d2de6d3d",
+    "supabase/tests/backlog-4271-m1/harness-m1-mutants-5.sql": "7d9047a37e8f0b2fea55dd290ded9d9d",
+    "supabase/tests/backlog-4271-m1/harness-m1-mutants-6.sql": "d83e26630c5f61dfcebe0c8511fbde76",
     "supabase/tests/backlog-4271-m1/harness-m1-structure.sql": "95d917281fe75ebcc12b8da6ecc72c4a",
     "supabase/tests/backlog-4271-m1/races/races-1-a.sql": "0d8061e16f30d35bf74baba0dc92753a",
     "supabase/tests/backlog-4271-m1/races/races-1-b.sql": "554eb56b8f995d6f7e73b51f6748c8db",
-    "supabase/tests/backlog-4271-m1/races/races-1-m-a.sql": "446168def4a668ff41e6375f7591d58f",
-    "supabase/tests/backlog-4271-m1/races/races-1-m-b.sql": "66aff824c98a1b77f9b63db9960668f4",
+    "supabase/tests/backlog-4271-m1/races/races-1-m-a.sql": "012d364aad61bbefbba67a5ae2bbc6fd",
+    "supabase/tests/backlog-4271-m1/races/races-1-m-b.sql": "783e9b94a3ca061dfccb59f9fcceaea4",
     "supabase/tests/backlog-4271-m1/races/races-2-a.sql": "cb77af07f1bd6759773ef1c9cc6344f8",
     "supabase/tests/backlog-4271-m1/races/races-2-b.sql": "c30202ec99fb9afa41f09cee3822462f",
     "supabase/tests/backlog-4271-m1/races/races-2-m-a.sql": "5c375b7cfbf3842b58d3bf7205943cd1",
