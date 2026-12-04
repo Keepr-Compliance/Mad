@@ -38,7 +38,11 @@ export const CLAIM_LIMIT = 20;
 export const NOTICE_LOG_KIND = 'ai_app_connected';
 const LOG = '[cron/ai-app-notices]';
 
-/** One element of ai_app_notice_claim's answer (20261118180000, jsonb_build_object at :217-218). */
+/**
+ * One element of ai_app_notice_claim's answer (20261118180000, jsonb_build_object at :217-218). From migration
+ * 20261203110000 (BACKLOG-4272 M2, the KEYS:claim line, :636-639) each element also carries can_change_todos: whether
+ * the connection may change todos (written by mcp_exchange_code with the notice). Absent from an older database.
+ */
 export interface ClaimedNotice {
   id: string;
   user_id: string;
@@ -46,6 +50,7 @@ export interface ClaimedNotice {
   replaced: boolean;
   connected_at: string;
   attempts: number;
+  can_change_todos?: boolean;
 }
 
 export interface DrainSummary {
@@ -66,14 +71,18 @@ export const CODES = {
   emailNotConfigured: 'email_not_configured',
 } as const;
 
+/** The exact key sets accepted, sorted: before 20261203110000, and from it on (one more key). */
 const CLAIM_KEYS = ['attempts', 'connected_at', 'id', 'provider', 'replaced', 'user_id'];
+const CLAIM_KEYS_TODOS = ['attempts', 'can_change_todos', 'connected_at', 'id', 'provider', 'replaced', 'user_id'];
+const sameKeys = (keys: string[], expected: string[]) => keys.length === expected.length && keys.every((k, i) => k === expected[i]);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function isClaimedNotice(v: unknown): v is ClaimedNotice {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
   const r = v as Record<string, unknown>;
   const keys = Object.keys(r).sort();
-  if (keys.length !== CLAIM_KEYS.length || keys.some((k, i) => k !== CLAIM_KEYS[i])) return false;
+  if (!sameKeys(keys, CLAIM_KEYS) && !sameKeys(keys, CLAIM_KEYS_TODOS)) return false;
+  if ('can_change_todos' in r && typeof r.can_change_todos !== 'boolean') return false;
   return (
     typeof r.id === 'string' &&
     UUID_RE.test(r.id) &&
@@ -187,6 +196,7 @@ async function processRow(service: ServiceClient, row: ClaimedNotice, origin: st
     replaced: row.replaced,
     connectedAt: row.connected_at,
     portalOrigin: origin,
+    canChangeTodos: row.can_change_todos === true,
   });
   let outcome: 'sent' | 'queued' | 'skipped' | 'failed';
   try {
