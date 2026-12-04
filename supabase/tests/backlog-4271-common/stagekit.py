@@ -297,11 +297,38 @@ def executed_texts(t):
 MIGRATIONS = os.path.join(KIT_HERE, '..', '..', 'migrations')
 
 
+_LAST_BODIES = {}
+
+
 def last_bodies(mig_dir=MIGRATIONS, upto=None):
     """{function name: (version, body)}: the LAST definition of every function, in version order over
-    supabase/migrations/*.sql up to and including version upto (all when None; name keyed; quoted identifiers accepted)"""
+    supabase/migrations/*.sql up to and including version upto (all when None; name keyed; quoted identifiers accepted).
+    Read once per (folder, its files with size and mtime, upto) in a run; a copy is returned."""
+    names = sorted(x for x in os.listdir(mig_dir) if x.endswith('.sql') and (upto is None or x[:14] <= upto))
+    key = (os.path.abspath(mig_dir), upto, tuple((x, os.stat(os.path.join(mig_dir, x)).st_size, os.stat(os.path.join(mig_dir, x)).st_mtime_ns) for x in names))
+    if key not in _LAST_BODIES:
+        _LAST_BODIES[key] = _last_bodies_read(mig_dir, names)
+    return dict(_LAST_BODIES[key])
+
+
+def prev_version(version, mig_dir=MIGRATIONS):
+    """the latest migration version in mig_dir below version (None when there is none)"""
+    lower = sorted(x[:14] for x in os.listdir(mig_dir) if x.endswith('.sql') and x[:14] < version)
+    return lower[-1] if lower else None
+
+
+def producer_sets(fp):
+    """K-F: FIXTURE_PRODUCERS is either flat {signature: body md5} (one set for every stage: today's meaning) or keyed
+    by stage {None: {the folder default}, '<stage>': {...}}, like FIXTURE_BODY. Always returned keyed."""
+    fp = dict(fp or {})
+    if None in fp or any(isinstance(v, dict) for v in fp.values()):
+        return {k: dict(v) for k, v in fp.items()}
+    return {None: fp}
+
+
+def _last_bodies_read(mig_dir, names):
     last = {}
-    for f in sorted(x for x in os.listdir(mig_dir) if x.endswith('.sql') and (upto is None or x[:14] <= upto)):
+    for f in names:
         s = open(os.path.join(mig_dir, f), encoding='utf-8').read()
         for m in re.finditer(r'(?i)CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:"?public"?\s*\.\s*)?"?([A-Za-z_][A-Za-z0-9_]*)"?\s*\(', s):
             b = re.search(r'(?is)\bAS\s+(\$[A-Za-z_0-9]*\$)(.*?)\1', s[m.end():])
@@ -548,7 +575,9 @@ class Kit:
         fb = getattr(model, 'FIXTURE_BODY', None)
         self.fixture_body = fb if isinstance(fb, dict) else {None: fb or FIXTURE_PLACEHOLDER}
         self.fixture_body.setdefault(None, FIXTURE_PLACEHOLDER)
-        self.fixture_producers = dict(getattr(model, 'FIXTURE_PRODUCERS', {}))
+        # K-F: one producer set per stage (keyed form) or one for every stage (flat form); fixture_producers is the default
+        self.producer_sets = producer_sets(getattr(model, 'FIXTURE_PRODUCERS', {}))
+        self.fixture_producers = dict(self.producer_sets.get(None, {}))
         self.direct_tables = dict(getattr(model, 'DIRECT_TABLES', {}))
         self.fixture_copies = dict(getattr(model, 'FIXTURE_COPIES', {}))
         self.fixture_calls_trapping = dict(getattr(model, 'FIXTURE_CALLS_TRAPPING', {}))
@@ -821,6 +850,41 @@ $guard{self.tag}$;
                 body = body.replace(mk, f'{mk}\n{self.copy_text(name)}\n/*COPY:end*/', 1)
         return body
 
+    def producers_for(self, stage):
+        """K-F: the producer set the fixture of this stage asserts (its own, else the folder default)"""
+        return dict(self.producer_sets.get(stage, self.producer_sets.get(None, {})))
+
+    def producer_upto(self, key, excludes=None, version=None):
+        """K-F: the migration version a producer set is derived at: the folder's version, or, for a stage whose
+        EXCLUDES_LEDGER names the folder's version (it starts from the layout before it), the version just before it"""
+        exc = self.excludes_ledger if excludes is None else excludes
+        v = self.version if version is None else version
+        return prev_version(v, self.mig_dir) if key is not None and v in exc.get(key, []) else v
+
+    def producer_pin_problems(self, sets=None, excludes=None, version=None):
+        """K-F: every declared pin equals the derivation from the frozen migration files (last_bodies up to the set's
+        version); a stage-keyed set names a stage of the model"""
+        if sets is None and excludes is None and version is None and getattr(self, '_pin_problems', None) is not None:
+            return list(self._pin_problems)
+        ps = self.producer_sets if sets is None else producer_sets(sets)
+        p = [f'K-F: FIXTURE_PRODUCERS names a stage that does not exist: {k!r}' for k in ps if k is not None and k not in self.STAGES]
+        for k, pins in ps.items():
+            if k is not None and k not in self.STAGES:
+                continue
+            upto = self.producer_upto(k, excludes, version)
+            lb = last_bodies(self.mig_dir, upto) if upto else {}
+            for sig, want in sorted(pins.items()):
+                m = re.match(r'\s*(?:"?public"?\s*\.\s*)?"?([A-Za-z_][A-Za-z0-9_]*)"?\s*\(', sig)
+                got = lb.get(m.group(1).lower()) if m else None
+                if got is None:
+                    p.append(f'K-F: FIXTURE_PRODUCERS[{k!r}] {sig}: no definition in the migrations up to {upto}')
+                elif md5(got[1]) != want:
+                    p.append(f'K-F: FIXTURE_PRODUCERS[{k!r}] {sig} is pinned at {want}, which differs from the derivation '
+                             f'(last_bodies up to {upto}: {md5(got[1])}, defined at {got[0]})')
+        if sets is None and excludes is None and version is None:
+            self._pin_problems = list(p)
+        return p
+
     def ledger_check(self, stage):
         req, exc = self.requires_ledger.get(stage, []), self.excludes_ledger.get(stage, [])
         if not req and not exc:
@@ -843,7 +907,7 @@ $guard{self.tag}$;
         asserts = ''.join(f"""    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{sig}')) IS DISTINCT FROM '{m}' THEN
       RAISE EXCEPTION 'fixture producer % is not at body %', '{i}', '{m}';
     END IF;
-""" for i, (sig, m) in enumerate(sorted(self.fixture_producers.items()), 1))
+""" for i, (sig, m) in enumerate(sorted(self.producers_for(stage).items()), 1))
         return f"""{self.ledger_check(stage)}  fp0 := {self.fp0_sql()};
   -- the fixture section: built once, NOT undone here (every unit starts from it; the final RAISE undoes everything)
   t_f := clock_timestamp();
@@ -1034,6 +1098,7 @@ END $stage{self.tag}$;
         fr = os.path.join(self.here, 'dryrun-foreign-rows.sql')
         if os.path.exists(fr):
             p += self.foreign_rows_problems(open(fr, encoding='utf-8').read())
+        p += self.producer_pin_problems()
         return p
 
     @staticmethod
@@ -1960,7 +2025,7 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         two, ht = P['f_two'] and P['two'], P['f_two']
         # K-B: a pinned producer whose name is also a function that catches the cancel
         sig = 'public.mcp_add_todo(text,bytea,text,text,text)'
-        kb = Kit(**{**self._args, 'model': _with(self.M, FIXTURE_PRODUCERS={**self.fixture_producers, sig: '0' * 32})})
+        kb = Kit(**{**self._args, 'model': _with(self.M, FIXTURE_PRODUCERS={k: {**v, sig: '0' * 32} for k, v in {None: {}, **self.producer_sets}.items()})})
         pr = [x for x in kb.stage_problems(kb.HARNESSES) if x.startswith(ht) and 'outside any unit' in x]
         print(('ok   green: ' if not pr else 'FAIL not green: ') + 'K-B: mcp_add_todo pinned as a fixture producer: no call read outside any unit' + (f' -> {pr[0]}' if pr else ''))
         fails += bool(pr)
@@ -1996,6 +2061,58 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         pr = [x for x in self.stage_problems(h) if x.startswith(ht) and 'K-7' in x]
         print(('ok   green: ' if not pr and h[ht] != self.HARNESSES[ht] else 'FAIL not green: ') + 'K-7b (b): a literal call_as query reading fx.* settings' + (f' -> {pr[0]}' if pr else ''))
         fails += bool(pr) or h[ht] == self.HARNESSES[ht]
+        return fails
+
+    def kf_selftest(self, verdict_line):
+        """K-F (ruling 3): per-stage producer pins, derived from the frozen migration files. The function and versions are
+        derived from the migrations folder (the last version that redefines a function), so the cases apply on any model."""
+        fails = 0
+        P = self.P
+        stg, two = (P['dro'] or [None])[0], P['two']
+        pick = None
+        for v in sorted({x[:14] for x in os.listdir(self.mig_dir) if x.endswith('.sql')}, reverse=True):
+            pv = prev_version(v, self.mig_dir)
+            if not pv:
+                break
+            a, b = last_bodies(self.mig_dir, pv), last_bodies(self.mig_dir, v)
+            diff = sorted(n for n in b if n in a and b[n][0] == v and md5(a[n][1]) != md5(b[n][1]))
+            if diff:
+                pick = (v, pv, diff[0], md5(a[diff[0]][1]), md5(b[diff[0]][1]))
+                break
+        if not pick or not stg:
+            print(f'FAIL MUTATION NOT APPLIED K-F: no redefined function in the migrations or no DRY-RUN ONLY stage ({pick}, {stg})')
+            return 1
+        V, pv, fn, pre, post = pick
+        sig = f'public.{fn}(uuid)'
+        print(f'K-F cases on {fn}: pinned {pre} up to {pv}, {post} up to {V}; pre-layout stage {stg}, folder-default stage {two}')
+        print(f'MUTATION APPLIED K-F: the pre-layout stage {stg} (EXCLUDES_LEDGER {V}) pinned at the post-layout md5 {post}')
+        fails += verdict_line(f'K-F: {stg} pinned at the post-layout md5',
+                              self.producer_pin_problems(sets={None: {sig: post}, stg: {sig: post}}, excludes={stg: [V]}, version=V),
+                              f'FIXTURE_PRODUCERS[{stg!r}] {sig} is pinned at {post}, which differs from the derivation')
+        print('MUTATION APPLIED K-F: a stage-keyed set naming a stage that does not exist')
+        fails += verdict_line('K-F: a set for a stage that does not exist',
+                              self.producer_pin_problems(sets={None: {sig: post}, 'no-such-stage-4271': {sig: post}}, excludes={}, version=V),
+                              "names a stage that does not exist: 'no-such-stage-4271'")
+        print(f'MUTATION APPLIED K-F: both sets present ({stg} at {pre}, the default at {post})')
+        pr = self.producer_pin_problems(sets={None: {sig: post}, stg: {sig: pre}}, excludes={stg: [V]}, version=V)
+        print(('ok   green: ' if not pr else 'FAIL not green: ') + 'K-F: both sets present, each equal to its derivation' + (f' -> {pr[0]}' if pr else ''))
+        fails += bool(pr)
+        asserted = lambda t: set(re.findall(r"RAISE EXCEPTION 'fixture producer % is not at body %', '\d+', '([0-9a-f]{32})'", t))
+        kk = Kit(**{**self._args, 'model': _with(self.M, FIXTURE_PRODUCERS={None: {sig: post}, stg: {sig: pre}})})
+        f_stg, f_two = next(iter(self.files_of(stg))), P['f_two']
+        print(f'MUTATION APPLIED K-F: the generated texts with both sets ({f_stg}, {f_two})')
+        a_stg, a_two = asserted(kk.HARNESSES[f_stg]), asserted(kk.HARNESSES[f_two])
+        ok = a_stg == {pre} and a_two == {post}
+        print(('ok   ' if ok else 'FAIL ') + f'K-F: the producer asserts of {stg} name exactly its own set ({sorted(a_stg)}) and {two} the default ({sorted(a_two)})')
+        fails += not ok
+        kf = Kit(**{**self._args, 'model': _with(self.M, FIXTURE_PRODUCERS={sig: post})})
+        print(f'MUTATION APPLIED K-F: the flat form {{{sig}: {post}}}')
+        sets = {f: asserted(t) for f, t in kf.HARNESSES.items()}
+        flat_pr = self.producer_pin_problems(sets={sig: post}, excludes={stg: [V]}, version=V)
+        ok = all(x == {post} for x in sets.values()) and not flat_pr
+        print(('ok   ' if ok else 'FAIL ') + f'K-F: the flat form asserts the one set in every stage file ({len(sets)}) and is derived at the folder version'
+              + (f' -> {flat_pr[0]}' if flat_pr else ''))
+        fails += not ok
         return fails
 
     def helpers_selftest(self, verdict_line):
@@ -2259,6 +2376,10 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         fails += self.fixture_selftest(verdict_line)
         fails += self.helpers_selftest(verdict_line)
         fails += self.k7_kb_selftest(verdict_line)
+        fails += self.kf_selftest(verdict_line)
+        pp = self.producer_pin_problems()
+        print(('ok   ' if not pp else 'FAIL ') + f'K-F: the folder\'s producer pins equal their derivation ({len(pp)} problems)' + (f' -> {pp[0]}' if pp else ''))
+        fails += bool(pp)
         # K-2: a body per unit
         u0 = self.M.STAGE_UNITS[self.P['two']][0]
         dflt = self.unit_body[None] if isinstance(self.unit_body, dict) else self.unit_body
