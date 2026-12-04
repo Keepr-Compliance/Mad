@@ -421,11 +421,12 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     PERFORM pg_temp.msgs('A', 'IA', 'dE', jsonb_build_array(pg_temp.mrow('m1', 'email', 'Offer v2', 'Body v2', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-01T10:00:00.000Z', NULL, NULL, false, 'thr-1')));
     PERFORM set_config('fx.m1d', pg_temp.s('m1_D'), true);
     DECLARE
-      g record;
+      g public.mcp_gate;
       v_client text := 'fx4271';
       v_res jsonb;
     BEGIN
-      SELECT pg_temp.f('A') AS user_id, NULL::uuid AS connection_id, 'fx4271'::text AS provider, NULL::uuid AS call_id INTO g;
+      -- g has the producer's type public.mcp_gate (20261112170000: call_id bigint, user_id, connection_id, provider, outcome)
+      g := ROW(NULL::bigint, pg_temp.f('A'), NULL::uuid, 'fx4271'::text, 'ok'::text)::public.mcp_gate;
       -- the real reader's answer for D's copy (its 20261123180000 body), logged by the statement of 20261123140000 (/*LOG:get*/)
       v_res := pg_temp.j(pg_temp.call_as(pg_temp.f('A'), 'SELECT public._mcp_r_get_message(current_setting(''fx.m1d'')::uuid, 1)', 'postgres'));
       PERFORM pg_temp.fx_check('the reader answered D''s copy', v_res -> 'message' ->> 'message_id' = pg_temp.s('m1_D'));
