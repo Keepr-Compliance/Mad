@@ -245,6 +245,8 @@ MEASURED_MS = {
     'mutants-5': (688, '2026-12-04T10:34:25Z\t1.8s\tMad-4272-k1/supabase/tests/backlog-4271-m1/harness-m1-mutants-5.sql\trepo e253af265a4e751b08e18ac2317b95ec\tsent e253af265a4e751b08e18ac2317b95ec\tkt-sql: HTTP 400\ta-4-mutants-5', 'e253af265a4e751b08e18ac2317b95ec'),
     # A-2 (after SEND2 956f188a6), read OK with gen.py report
     'controls-6': (526, '2026-12-04T13:14:45Z\t2.2s\tMad-4272-k1/supabase/tests/backlog-4271-m1/harness-m1-controls-6.sql\trepo 94e7c2c472a346368e322e614b250fef\tsent 94e7c2c472a346368e322e614b250fef\tkt-sql: HTTP 400\ta-2-controls-6', '94e7c2c472a346368e322e614b250fef'),
+    # A-5 (mutants-7 at de2bfe0b1), read OK with gen.py report (CC2m2, CC3m2 CAUGHT by C-C2, C-C3)
+    'mutants-7': (323, '2026-12-04T14:14:12Z\t2.2s\tMad-4272-k1/supabase/tests/backlog-4271-m1/harness-m1-mutants-7.sql\trepo 73d1c054044436d696a66c493a761276\tsent 73d1c054044436d696a66c493a761276\tkt-sql: HTTP 400\ta-5-mutants-7', '73d1c054044436d696a66c493a761276'),
 }
 MEASURED_FIXTURE_MS = {
     'structure': (31, '2026-12-03T22:49:00Z\t1.0s\tMad/scratchpad/4271/k1/nas/k1c-structure.sql\trepo 95d917281fe75ebcc12b8da6ecc72c4a\tsent c365e2241166dfb31b98fc3ba37e4ea4\tkt-sql: HTTP 400\tk1c-structure', 'c365e2241166dfb31b98fc3ba37e4ea4'),
@@ -265,6 +267,8 @@ MEASURED_FIXTURE_MS = {
     'mutants-5': (124, '2026-12-04T10:34:25Z\t1.8s\tMad-4272-k1/supabase/tests/backlog-4271-m1/harness-m1-mutants-5.sql\trepo e253af265a4e751b08e18ac2317b95ec\tsent e253af265a4e751b08e18ac2317b95ec\tkt-sql: HTTP 400\ta-4-mutants-5', 'e253af265a4e751b08e18ac2317b95ec'),
     # A-2 (after SEND2 956f188a6), read OK with gen.py report
     'controls-6': (197, '2026-12-04T13:14:45Z\t2.2s\tMad-4272-k1/supabase/tests/backlog-4271-m1/harness-m1-controls-6.sql\trepo 94e7c2c472a346368e322e614b250fef\tsent 94e7c2c472a346368e322e614b250fef\tkt-sql: HTTP 400\ta-2-controls-6', '94e7c2c472a346368e322e614b250fef'),
+    # A-5 (mutants-7 at de2bfe0b1), read OK with gen.py report (CC2m2, CC3m2 CAUGHT by C-C2, C-C3)
+    'mutants-7': (136, '2026-12-04T14:14:12Z\t2.2s\tMad-4272-k1/supabase/tests/backlog-4271-m1/harness-m1-mutants-7.sql\trepo 73d1c054044436d696a66c493a761276\tsent 73d1c054044436d696a66c493a761276\tkt-sql: HTTP 400\ta-5-mutants-7', '73d1c054044436d696a66c493a761276'),
 }
 
 # Why each DRY-RUN ONLY stage is (the README's stage sentences are generated from these and the stage table)
