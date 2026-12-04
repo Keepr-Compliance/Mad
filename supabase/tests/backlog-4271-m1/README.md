@@ -251,3 +251,6 @@ Race sessions (`races/`, one call each; the two sessions of a race run at the sa
 | `races/race-setup.sql` | commits | the race setup (window D2, the lane's holder): one test owner, two disjoint copies; prints RACE_SETUP_FP per copy |
 | `races/race-teardown.sql` | commits | the race teardown (window D2, the lane's holder): removes what the setup made; asserts nothing of it remains |
 | `races/fp-db.sql` | rolled_back | the database fingerprint before the setup and after the teardown: reads only; ends in its RAISE |
+| `races/r0-rehearsal.sql` | rolled_back | R0, before window D2 on the pre-M1 layout: apply copy, setup, session 1 without its wait, teardown, rollback copy; counts compared; ends in its RAISE |
+| `races/r0m-rehearsal-teardown-order.sql` | rolled_back | R0m: R0 with the teardown's backstop removed and its old order (members first); its own remainder check must name public.billing_change_log |
+| `races/r0m2-rehearsal-teardown-order-unchecked.sql` | rolled_back | R0m2: R0m with the teardown's remainder check neutered; R0's count comparison must name public.billing_change_log |

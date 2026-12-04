@@ -352,6 +352,8 @@ describe('BACKLOG-4263 call shape', () => {
     'races/races-e-a.sql': 'commits', 'races/races-e-b.sql': 'rolled_back', 'races/races-e-pre.sql': 'rolled_back',
     'races/races-e-m-a.sql': 'commits', 'races/races-e-m-b.sql': 'rolled_back', 'races/races-e-m-pre.sql': 'rolled_back',
     'races/race-setup.sql': 'commits', 'races/race-teardown.sql': 'commits', 'races/fp-db.sql': 'rolled_back',
+    'races/r0-rehearsal.sql': 'rolled_back', 'races/r0m-rehearsal-teardown-order.sql': 'rolled_back',
+    'races/r0m2-rehearsal-teardown-order-unchecked.sql': 'rolled_back',
   };
   it('backlog-4271-m1/races: every .sql file is declared and has its class\'s shape; the classes agree in three places', () => {
     const files = readdirSync(join(T, 'backlog-4271-m1/races')).filter((f) => f.endsWith('.sql')).map((f) => `races/${f}`).sort();

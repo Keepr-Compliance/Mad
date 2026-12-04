@@ -22,6 +22,7 @@ the folder's configuration, texts and entry points. Writes:
   python3 gen.py verdict <out>...             several outputs: every stage of each family given is present once
   python3 gen.py pair <stage> <s1 out> <s2 out> one race pair, session 1 first: OK / NO RESULT / NOT OK (exit 0 / 4 / 1)
   python3 gen.py pre <out> <stage> <setup out>  the pair precondition against the setup's fingerprint (exit 0 / 1)
+  python3 gen.py r0 <out> <r0|r0m|r0m2>        the rehearsal call: OK (r0) / CAUGHT (r0m, r0m2), else NOT OK or MISSED (exit 0 / 1)
   python3 gen.py fpdb <before out> <after out>  two FP-db answers: EQUAL character for character, else each differing table (exit 0 / 1)
 """
 import importlib.util as _ilu
@@ -175,6 +176,23 @@ if not getattr(M, 'FINGERPRINT_OBJECTS', None):
 # declared mutant copies; RBRA reads the catalogue with the kit's own FP0 expression (the same text as the rollback part's)
 import types as _types
 M.UCOPY_MUTANTS = dict(MU.UCOPY_MUTANTS)
+# K-J (item 3): the rehearsal call R0's slot sources: the folder's race setup, teardown and plain session 1, whole and
+# md5-pinned (SLOT_SOURCES: the whole file; FIXTURE_COPIES: the anchored text = the file without its trailing newline);
+# session 1 without its wait as a declared EDIT copy; R0m's two teardown copies as declared MUTANT copies. Every pin is
+# typed here: a changed source turns check red until the pin is re-taken (generation then needs a second pass).
+R0_SOURCES = {'race_setup': ('races/race-setup.sql', '-- race-setup.sql (generated', "SELECT 'RACE_SETUP_FP t ' || current_setting('fx.fp_t');",
+                             'ff41c830c95484fc2a7a086ec2acd63e', 'eb51c059d32ffe1ecfe500bb631c66a8'),
+              'race_teardown': ('races/race-teardown.sql', '-- race-teardown.sql (generated', "SELECT current_setting('fx.td');",
+                                '8e89e698e9a058f274ca1251c20d76d8', '18452d1846f23546760defc99aeca1d1'),
+              'race_s1_plain': ('races/races-e-a.sql', '-- races-e-a.sql (generated', "SELECT current_setting('fx.race_seen');",
+                                '7689da491cdb7093aa79ead2fb55646c', 'b7a9b6641150c9bcf5c012ad80a041f7')}
+R0_COPY_MD5 = {'race_s1_plain_nowait': '75cb4e0c27c3fac1fa1301c560845260', 'race_teardown_m_order': '143be107920b65a631da5bb5f6d39bc1', 'race_teardown_m_order_unchecked': '5d65945fc1a925dec103354c973ff7e8'}
+M.SLOT_SOURCES = {f: whole for f, _a, _b, whole, _an in R0_SOURCES.values()}
+M.FIXTURE_COPIES = {**M.FIXTURE_COPIES, **{n: (f, a, b, an, {}) for n, (f, a, b, _w, an) in R0_SOURCES.items()}}
+_rd = lambda f: open(os.path.join(HERE, f), encoding='utf-8').read() if os.path.exists(os.path.join(HERE, f)) else ''
+_r0e, _r0m = RC.r0_copies(_rd('races/race-teardown.sql'), _rd('races/races-e-a.sql'))
+M.UCOPY_EDITS = {n: (src, ed, R0_COPY_MD5[n]) for n, (src, ed) in _r0e.items()}
+M.UCOPY_MUTANTS.update({n: (src, ed, R0_COPY_MD5[n]) for n, (src, ed) in _r0m.items()})
 PHASE_A_UNITS = MU.build_phase_a(FX, K, K.Kit.fp0_sql(_types.SimpleNamespace(fingerprint_objects=list(M.FINGERPRINT_OBJECTS))))
 FX.UNIT_BODIES.update(PHASE_A_UNITS)
 UNIT_BODY = {**FX.UNIT_BODIES, **STRUCTURE_UNITS, **MUT_UNITS, None: UNIT_BODY}
@@ -188,6 +206,13 @@ HARNESSES, OUTS = KIT.HARNESSES, KIT.outs()
 OUTS.update(MG.OUTS)
 # the holder's files around the pairs (window D2): written here, classes below, not stages of the kit
 RACE_FILES = {'races/race-setup.sql': RC.setup_text(KIT, FX), 'races/race-teardown.sql': RC.teardown_text(KIT), 'races/fp-db.sql': RC.fpdb_text(KIT)}
+# R0 / R0m / R0m2 (rolled back, before window D2): written from the pinned copies; a copy that cannot be built (its source or
+# pin changed) leaves the file out, and check is red until the pin is re-taken
+for _f, (_mode, _td, _det) in RC.R0_FILES.items():
+    try:
+        RACE_FILES[_f] = RC.r0_text(KIT, _f, _mode, _td)
+    except (ValueError, OSError) as _e:
+        R0_BUILD_PROBLEMS = globals().get('R0_BUILD_PROBLEMS', []) + [f'r0: {_f} not written: {_e}']
 OUTS.update({f'{REL}/{k}': v for k, v in RACE_FILES.items()})
 # the README's race table gains the three holder files (the kit's table lists the pair files only)
 _rt = OUTS[f'{REL}/README.md']
@@ -196,9 +221,12 @@ _eol = _rt.index('\n', _last) + 1
 OUTS[f'{REL}/README.md'] = _rt[:_eol] + (
     "| `races/race-setup.sql` | commits | the race setup (window D2, the lane's holder): one test owner, two disjoint copies; prints RACE_SETUP_FP per copy |\n"
     "| `races/race-teardown.sql` | commits | the race teardown (window D2, the lane's holder): removes what the setup made; asserts nothing of it remains |\n"
-    "| `races/fp-db.sql` | rolled_back | the database fingerprint before the setup and after the teardown: reads only; ends in its RAISE |\n") + _rt[_eol:]
+    "| `races/fp-db.sql` | rolled_back | the database fingerprint before the setup and after the teardown: reads only; ends in its RAISE |\n"
+    "| `races/r0-rehearsal.sql` | rolled_back | R0, before window D2 on the pre-M1 layout: apply copy, setup, session 1 without its wait, teardown, rollback copy; counts compared; ends in its RAISE |\n"
+    "| `races/r0m-rehearsal-teardown-order.sql` | rolled_back | R0m: R0 with the teardown's backstop removed and its old order (members first); its own remainder check must name public.billing_change_log |\n"
+    "| `races/r0m2-rehearsal-teardown-order-unchecked.sql` | rolled_back | R0m2: R0m with the teardown's remainder check neutered; R0's count comparison must name public.billing_change_log |\n") + _rt[_eol:]
 # the classes of every file in races/ (the portal call-shape test reads this dict; the README's race table must agree)
-RACE_FILE_CLASSES = {'races/races-e-a.sql': 'commits', 'races/races-e-b.sql': 'rolled_back', 'races/races-e-pre.sql': 'rolled_back', 'races/races-e-m-a.sql': 'commits', 'races/races-e-m-b.sql': 'rolled_back', 'races/races-e-m-pre.sql': 'rolled_back', 'races/race-setup.sql': 'commits', 'races/race-teardown.sql': 'commits', 'races/fp-db.sql': 'rolled_back'}
+RACE_FILE_CLASSES = {'races/races-e-a.sql': 'commits', 'races/races-e-b.sql': 'rolled_back', 'races/races-e-pre.sql': 'rolled_back', 'races/races-e-m-a.sql': 'commits', 'races/races-e-m-b.sql': 'rolled_back', 'races/races-e-m-pre.sql': 'rolled_back', 'races/race-setup.sql': 'commits', 'races/race-teardown.sql': 'commits', 'races/fp-db.sql': 'rolled_back', 'races/r0-rehearsal.sql': 'rolled_back', 'races/r0m-rehearsal-teardown-order.sql': 'rolled_back', 'races/r0m2-rehearsal-teardown-order-unchecked.sql': 'rolled_back'}
 
 
 def race_file_problems(files=None, classes=None):
@@ -208,7 +236,7 @@ def race_file_problems(files=None, classes=None):
     classes = RACE_FILE_CLASSES if classes is None else classes
     p = []
     kit_cls = {f: {'commit': 'commits'}.get(KIT.file_kind(f), 'rolled_back') for f in HARNESSES if f.startswith('races/')}
-    want = {**kit_cls, 'races/race-setup.sql': 'commits', 'races/race-teardown.sql': 'commits', 'races/fp-db.sql': 'rolled_back'}
+    want = {**kit_cls, 'races/race-setup.sql': 'commits', 'races/race-teardown.sql': 'commits', 'races/fp-db.sql': 'rolled_back', **{f: 'rolled_back' for f in RC.R0_FILES}}
     if classes != want:
         p.append(f'races: RACE_FILE_CLASSES differs from the classes of the generated files: {sorted(set(classes.items()) ^ set(want.items()))}')
     if sorted(files) != sorted(classes):
@@ -217,7 +245,7 @@ def race_file_problems(files=None, classes=None):
         k = classes.get(f)
         if k:
             p += [f'races: {f} ({k}): {x}' for x in call_shape.KINDS[k](t)]
-        if t.count(KIT.guard(True)) != 1:
+        if K.UCOPY_RE.sub(' ', t).count(KIT.guard(True)) != 1:   # a slot's copy carries its own source's guard
             p.append(f'races: {f} without the dry-run guard (refuse the hosted test database, require the dry-run marker)')
     rd = OUTS[f'{REL}/README.md']
     rows = dict(_re.findall(r'^\| `(races/[\w.-]+\.sql)` \| (rolled_back|commits) \|', rd, _re.M))
@@ -265,6 +293,76 @@ def holder_file_problems(files=None):
         if t.count('/*RACE:rerun*/') != 1 or i > first_write or 'RAISE EXCEPTION' not in t[i:i + 400]:
             p.append(f'holder: {f}: no refusal on a second run (/*RACE:rerun*/ followed by its RAISE) before the first write')
     return p
+
+def r0_problems(texts=None):
+    """R0 / R0m / R0m2 (races/r0*.sql): rolled back on the pre-M1 layout; the dry-run guard first; the two bounds; exactly
+    the declared slots in their order, each carrying exactly its pinned copy (kit slot sources: FIXTURE_COPIES with
+    SLOT_SOURCES, UCOPY_EDITS, UCOPY_MUTANTS); around the slots only a raise_exception handler; ends in its R0_RESULT RAISE"""
+    texts = {f: RACE_FILES[f] for f in RC.R0_FILES} if texts is None else texts
+    p = []
+    for f, t in sorted(texts.items()):
+        mode, td, _det = RC.R0_FILES.get(f, (None, None, None))
+        if mode is None:
+            p.append(f'r0: {f} is not declared in R0_FILES')
+            continue
+        p += [f'r0: {f}: call shape: {x}' for x in call_shape.rolled_back(t)]
+        bv = K.bound_values(t)
+        if not bv or not bv[0][0].startswith(KIT.GUARD_DO) or K.UCOPY_RE.sub(' ', t).count(KIT.guard(True)) != 1 or K.HOSTED_MD5 in K.UCOPY_RE.sub(' ', t):
+            p.append(f'r0: {f}: the dry-run guard is not the first statement, exactly once (outside its slots)')
+        if [s for s, v in bv if v is None] or [v for s, v in bv if not s.startswith(KIT.GUARD_DO) and v != K.STAGE_BOUND_S]:
+            p.append(f'r0: {f}: a statement without its bound')
+        got = [(m.group(1), m.group(2)) for m in K.UCOPY_RE.finditer(t)]
+        want = [x if x != 'race_teardown' else td for x in RC.R0_SLOTS]
+        if [n for n, _x in got] != want:
+            p.append(f'r0: {f}: slots {[n for n, _x in got]}, declared {want}')
+        for n, x in got:
+            try:
+                pin = KIT.ucopy_text(n)
+            except (ValueError, OSError) as e:
+                p.append(f'r0: {f}: slot {n}: {e}')
+                continue
+            if x != pin:
+                p.append(f'r0: {f}: the text in slot {n} differs from its pinned copy (md5 {_md5(x)}, pinned {_md5(pin)})')
+        if len(_re.findall(r'/\*UCOPY:(?!end\*/)\w+\*/', t)) != len(got) or t.count('/*UCOPY:end*/') != len(got):
+            p.append(f'r0: {f}: a slot marker outside the form /*UCOPY:<name>*/ EXECUTE $uc$<copy>$uc$; /*UCOPY:end*/')
+        blank = K.UCOPY_RE.sub(' ', t)
+        cl = [' '.join(m.group(1).split()) for m in K.UCOPY_HANDLER_CLAUSE.finditer(K.code_only(blank))]
+        if cl != ['raise_exception']:
+            p.append(f'r0: {f}: handlers {cl}: only the one raise_exception clause around the teardown slot')
+        if K.COMMIT_DDL.search(K.code_only(blank)) or K.WRITE_RE.search(K.code_only(blank)) or K.F3_RE.search(K.code_only(blank)):
+            p.append(f'r0: {f}: a write, DDL or F3 call outside its slots')
+        if f"RAISE EXCEPTION '{RC.R0_MARKER} %'" not in t:
+            p.append(f'r0: {f}: does not end in its {RC.R0_MARKER} RAISE')
+    return p
+
+
+def r0_report(raw, mode):
+    """(lines, verdict) of one R0 call. r0: OK only with the teardown's line, C2 = C1 and C3 = C0 table by table and session 1's
+    rehearsal row. A mutant call (R0_FILES) is CAUGHT when its declared detector names public.billing_change_log."""
+    want = {m: (cp, det) for _f, (m, cp, det) in RC.R0_FILES.items()}
+    if mode not in want:
+        return [f'NOT OK {mode}: unknown mode (one of {", ".join(sorted(want))})'], 'NOT OK'
+    if 'kt-sql: HTTP 200' in raw:
+        return [f'NOT OK {mode}: HTTP 200: the rehearsal COMMITTED, an incident: stop'], 'NOT OK'
+    prob, res = K.transport(raw, RC.R0_MARKER)
+    if prob or not isinstance(res, dict) or res.get('mode') != mode:
+        return [f'NOT OK {mode}: {prob or "the result is from another call"}'], 'NOT OK'
+    out = [f"{k}: {res.get(k)}" for k in ('mode', 'teardown_copy', 'tables', 'session1', 'teardown', 'c2_vs_c1', 'c3_vs_c0')]
+    cp, det = want[mode]
+    if res.get('teardown_copy') != cp:
+        out.append(f'NOT OK {mode}: the teardown slot holds {res.get("teardown_copy")}, not {cp}')
+        return out, 'NOT OK'
+    if det is None:
+        ok = (res.get('session1') == RC.S1_DONE and res.get('teardown') == RC.TD_OK and res.get('c2_vs_c1') == 'equal'
+              and res.get('c3_vs_c0') == 'equal')
+        out.append(f'OK {mode}: setup, session 1 and teardown ran; C2 = C1 and C3 = C0 in every table' if ok else
+                   f'NOT OK {mode}: see the lines above (a table that differs, the teardown raised, or session 1 did not finish)')
+        return out, 'OK' if ok else 'NOT OK'
+    hit = 'public.billing_change_log' in str(res.get(det))
+    other = det == 'c2_vs_c1' and str(res.get('teardown', '')).startswith('RAISED')
+    out.append(f'CAUGHT {mode}: {det} names public.billing_change_log' if hit and not other else
+               f'MISSED {mode}: {det} does not name public.billing_change_log as declared')
+    return out, 'CAUGHT' if hit and not other else 'MISSED'
 
 # K1-2: each unit writes only the tables UNIT_DIRECT_WRITES declares for it (a static scan of its body, literals included)
 WRITE_TARGET = _re.compile(r'(?i)\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+((?:public|auth)\.\w+)')
@@ -621,7 +719,7 @@ if __name__ == '__main__':
               + [f'static {k}: {x}' for k, v in static_results().items() for x in v] + rollback_rules() + guard_query_problems() + KIT.answer_problems()
               + KIT.body_problems() + KIT.readme_problems() + unit_write_problems() + measured_text_problems()[0]
               + ([] if _md5(FX.TODO_FP) == FX.TODO_FP_MD5 else ['C-T1: the todo-tables fingerprint expression differs from its source (TODO_FP_MD5)'])
-              + copy_equality_problems() + comment_source_problems() + comment_line_problems() + composed_run_problems() + race_file_problems() + model_problems() + holder_file_problems())
+              + copy_equality_problems() + comment_source_problems() + comment_line_problems() + composed_run_problems() + race_file_problems() + model_problems() + holder_file_problems() + r0_problems() + globals().get('R0_BUILD_PROBLEMS', []))
         for x in measured_text_problems()[1]:
             print(x)
         for x in sp:
@@ -809,6 +907,61 @@ if __name__ == '__main__':
             RACE_FILE_CLASSES.clear(); RACE_FILE_CLASSES.update(_saved)
         print(('ok   red: ' if _hit else 'FAIL stayed green: ') + 'the teardown not declared committing' + (f' -> {_hit[0]}' if _hit else ''))
         rc = rc if _hit else 1
+        # item 3: R0. Its files' slots must carry their pinned copies; a copy slot never sits in a committing file; the R0m
+        # teardown copies differ from R0's by exactly the declared hand mutant; the R0 reader on canned answers
+        import difflib as _dl
+        _f0 = 'races/r0-rehearsal.sql'
+        _t0 = RACE_FILES[_f0]
+        _sl = {m.group(1): m.group(2) for m in K.UCOPY_RE.finditer(_t0)}
+        for _nm, _new in (('one character changed in R0\'s race_setup slot', _t0.replace(_sl['race_setup'], _sl['race_setup'].replace("'race setup refuses", "'race setup Refuses", 1), 1)),
+                          ('an undeclared edit in R0\'s session-1 slot (its wait kept: the plain session 1 text)', _t0.replace(_sl['race_s1_plain_nowait'], KIT.copy_text('race_s1_plain'), 1)),
+                          ('R0\'s teardown slot named as a copy that is not declared', _t0.replace('/*UCOPY:race_teardown*/', '/*UCOPY:race_teardown_x*/', 1))):
+            try:
+                _hit = r0_problems({_f0: applied(_nm, _t0, _new)})
+            except NotApplied:
+                _hit, rc = [], 1
+            print(('ok   red: ' if _hit else 'FAIL stayed green: ') + _nm + (f' -> {_hit[0][:160]}' if _hit else ''))
+            rc = rc if _hit else 1
+        _fa = 'races/races-e-a.sql'
+        try:
+            _ta = applied("R0's race_setup slot placed in the committing session 1 file", HARNESSES[_fa],
+                          HARNESSES[_fa].replace('  /*S1:end*/\n', '  /*S1:end*/\n  /*UCOPY:race_setup*/ EXECUTE $uc$' + _sl['race_setup'] + '$uc$; /*UCOPY:end*/\n', 1))
+            _hit = [x for x in KIT.stage_problems({_fa: _ta}) if 'a committing file carries' in x]
+        except NotApplied:
+            _hit, rc = [], 1
+        print(('ok   red: ' if _hit else 'FAIL stayed green: ') + "R0's setup copy in a committing file" + (f' -> {_hit[0][:160]}' if _hit else ''))
+        rc = rc if _hit else 1
+        for _fm, _cp in (('races/r0m-rehearsal-teardown-order.sql', 'race_teardown_m_order'), ('races/r0m2-rehearsal-teardown-order-unchecked.sql', 'race_teardown_m_order_unchecked')):
+            _a, _b = KIT.ucopy_text('race_teardown'), KIT.ucopy_text(_cp)
+            try:
+                applied(f'the R0 hand mutant {_cp} (its teardown copy against R0\'s)', _a, _b)
+                for _x in _dl.unified_diff(_a.split('\n'), _b.split('\n'), lineterm='', n=0):
+                    if _x[:1] in '+-' and not _x.startswith(('+++', '---')):
+                        print('     ' + _x[:150])
+                _ok = RACE_FILES[_fm] == RACE_FILES[_f0].replace(_sl['race_teardown'], _b, 1).replace('/*UCOPY:race_teardown*/', f'/*UCOPY:{_cp}*/', 1).replace(
+                    "call r0: teardown slot race_teardown", f"call {RC.R0_FILES[_fm][0]}: teardown slot {_cp}", 1).replace(
+                    "r0-rehearsal.sql (generated", _fm.split('/')[-1] + ' (generated', 1).replace("'mode', 'r0', 'teardown_copy', 'race_teardown'", f"'mode', '{RC.R0_FILES[_fm][0]}', 'teardown_copy', '{_cp}'", 1).replace(
+                    "Read with: gen.py r0 <out> r0\n", f"Read with: gen.py r0 <out> {RC.R0_FILES[_fm][0]}\n", 1)
+            except NotApplied:
+                _ok, rc = False, 1
+            print(('ok   ' if _ok else 'FAIL ') + f'{_fm} differs from R0 only by its teardown copy and its names')
+            rc = rc if _ok else 1
+        _env = lambda o, http='kt-sql: HTTP 400': _json.dumps({'message': f'Failed to run sql query: ERROR:  P0001: {RC.R0_MARKER} ' + _json.dumps(o) + '\nCONTEXT:  PL/pgSQL function inline_code_block line 99 at RAISE\n'}) + f'\n{http}\n'
+        _good = {'mode': 'r0', 'teardown_copy': 'race_teardown', 'tables': 250, 'session1': RC.S1_DONE, 'teardown': RC.TD_OK, 'c2_vs_c1': 'equal', 'c3_vs_c0': 'equal'}
+        _bcl = 'public.billing_change_log 12->13'
+        for _nm, _raw, _mode, _want in (('R0 as traced', _env(_good), 'r0', 'OK'),
+                                        ('R0 with a table that differs after the teardown', _env({**_good, 'c2_vs_c1': _bcl}), 'r0', 'NOT OK'),
+                                        ('R0 whose teardown raised', _env({**_good, 'teardown': 'RAISED race teardown: rows remain, nothing removed: {x}'}), 'r0', 'NOT OK'),
+                                        ('R0 whose backstop deleted a row (log_backstop 1)', _env({**_good, 'teardown': RC.TD_OK.replace('log_backstop 0', 'log_backstop 1')}), 'r0', 'NOT OK'),
+                                        ('R0 answered HTTP 200', _env(_good).replace('HTTP 400', 'HTTP 200'), 'r0', 'NOT OK'),
+                                        ('R0m: the teardown raised naming the log', _env({**_good, 'mode': 'r0m', 'teardown_copy': 'race_teardown_m_order', 'teardown': 'RAISED race teardown: rows remain, nothing removed: {"public.billing_change_log.organization_id 1"}', 'c2_vs_c1': 'auth.users 5->6'}), 'r0m', 'CAUGHT'),
+                                        ('R0m: the teardown did not raise', _env({**_good, 'mode': 'r0m', 'teardown_copy': 'race_teardown_m_order'}), 'r0m', 'MISSED'),
+                                        ('R0m2: C2 differs in the log', _env({**_good, 'mode': 'r0m2', 'teardown_copy': 'race_teardown_m_order_unchecked', 'c2_vs_c1': _bcl}), 'r0m2', 'CAUGHT'),
+                                        ('R0m2: C2 equal', _env({**_good, 'mode': 'r0m2', 'teardown_copy': 'race_teardown_m_order_unchecked'}), 'r0m2', 'MISSED')):
+            print(f'MUTATION APPLIED R0 reader: {_nm}')
+            _v = r0_report(_raw, _mode)[1]
+            print(('ok   ' if _v == _want else 'FAIL ') + f'R0 reader: {_nm}: {_v}, expected {_want}')
+            rc = rc if _v == _want else 1
         rc = 1 if comment_selftest() else rc
         sf = static_selftest()
         print('static selftest: OK' if not sf else f'static selftest: {sf} FAILED')
@@ -825,6 +978,10 @@ if __name__ == '__main__':
         lines, v = KIT.report_pre(open(a[1], encoding='utf-8').read(), f'{a[2]}-pre', open(a[3], encoding='utf-8').read())
         print('\n'.join(lines))
         sys.exit(0 if v == 'OK' else 1)
+    if a[:1] == ['r0'] and len(a) == 3:
+        lines, v = r0_report(open(a[1], encoding='utf-8').read(), a[2])
+        print('\n'.join(lines))
+        sys.exit(0 if v in ('OK', 'CAUGHT') else 1)
     if a[:1] == ['fpdb'] and len(a) == 3:
         lines, v = fpdb_compare(open(a[1], encoding='utf-8').read(), open(a[2], encoding='utf-8').read())
         print('\n'.join(lines))
