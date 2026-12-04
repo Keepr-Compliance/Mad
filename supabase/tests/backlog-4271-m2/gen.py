@@ -50,7 +50,7 @@ import re
 NAME = 'backlog_4271_message_readers'
 # M2-8: False until the reviewer's read of the migration text is done; True removes the INCOMPLETE line from the
 # migration and the apply file. `gen.py check --pr` fails while it is False or while the fixture is pending.
-READY_FOR_PR = False
+READY_FOR_PR = True
 INCOMPLETE_LINE = '-- INCOMPLETE - NOT TO BE APPLIED anywhere until it has been reviewed.\n'
 MIG_PATH = f'supabase/migrations/{VERSION}_{NAME}.sql'
 APPLY_PATH, ROLLBACK_PATH = f'{REL}/apply-{VERSION}.sql', f'{REL}/rollback-{VERSION}.sql'
@@ -473,6 +473,161 @@ END
 $post4271m2r$;
 """
 
+
+# ---------------------------------------------------------------- PR1: the run texts and code_only (review 77fc5361c §6.2)
+# The texts that ran on the dry-run database (C2 at 01:47 UTC, R2 at 04:22 UTC on 2026-12-04, and every stage that
+# embeds them). Recoverable from git at RUN_TEXTS_COMMIT (the last commit that changed them; unchanged up to 7e1e3fe49):
+#   git show <RUN_TEXTS_COMMIT>:<path>
+# RUN_CODE_MD5 is md5(code_only(text)) of each, taken from those git texts; check compares the code_only of the texts
+# generated now with it (no git needed), and, where the git object is present, also re-reads the run text and its md5.
+RUN_TEXTS_COMMIT = M.RUN_TEXTS_COMMIT
+RUN_TEXTS = {k: ({'migration': MIG_PATH, 'apply': APPLY_PATH, 'rollback': ROLLBACK_PATH}[k], v) for k, v in M.RUN_TEXTS_MD5.items()}
+RUN_CODE_MD5 = M.RUN_CODE_MD5
+
+
+def sql_scan(t):
+    """[(kind, start, end)] of t's top-level comments, kind 'line' (-- to the end of the line, the newline not included) or
+    'block' (/* */, nested). A lexer, not a pattern: it skips single-quoted literals ('' doubled; E'...' with backslash
+    escapes), double-quoted identifiers and dollar-quoted bodies ($tag$ ... $tag$, tag optional), so '--' or '/*' inside
+    any of them is never a comment. Comments INSIDE a dollar-quoted body are part of the body (its prosrc) and are code."""
+    out, i, n = [], 0, len(t)
+    dollar = re.compile(r'\$([A-Za-z_][A-Za-z_0-9]*)?\$')
+    while i < n:
+        ch = t[i]
+        if ch == '-' and t.startswith('--', i):
+            j = t.find('\n', i)
+            j = n if j < 0 else j
+            out.append(('line', i, j))
+            i = j
+        elif ch == '/' and t.startswith('/*', i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if t.startswith('/*', j):
+                    depth, j = depth + 1, j + 2
+                elif t.startswith('*/', j):
+                    depth, j = depth - 1, j + 2
+                else:
+                    j += 1
+            if depth:
+                raise ValueError(f'unterminated block comment at {i}')
+            out.append(('block', i, j))
+            i = j
+        elif ch == "'":
+            esc = i > 0 and t[i - 1] in 'eE' and (i < 2 or not (t[i - 2].isalnum() or t[i - 2] == '_'))
+            j = i + 1
+            while True:
+                if j >= n:
+                    raise ValueError(f'unterminated literal at {i}')
+                if esc and t[j] == '\\':
+                    j += 2
+                    continue
+                if t[j] == "'":
+                    if t.startswith("''", j):
+                        j += 2
+                        continue
+                    break
+                j += 1
+            i = j + 1
+        elif ch == '"':
+            j = t.find('"', i + 1)
+            while j >= 0 and t.startswith('""', j):
+                j = t.find('"', j + 2)
+            if j < 0:
+                raise ValueError(f'unterminated identifier at {i}')
+            i = j + 1
+        elif ch == '$' and (i == 0 or not (t[i - 1].isalnum() or t[i - 1] == '_')) and dollar.match(t, i):
+            tag = dollar.match(t, i).group(0)
+            j = t.find(tag, i + len(tag))
+            if j < 0:
+                raise ValueError(f'unterminated dollar body {tag} at {i}')
+            i = j + len(tag)
+        else:
+            i += 1
+    return out
+
+
+def code_only(t):
+    """t without its top-level comments: a comment that is a whole line (only blanks before it) goes with its newline; a
+    trailing comment goes with the blanks before it; a block comment inside a line is replaced by one space. Literals,
+    quoted identifiers and dollar-quoted bodies are kept byte for byte (comments inside them included)."""
+    out, last = [], 0
+    for kind, a, b in sql_scan(t):
+        ls = t.rfind('\n', 0, a) + 1
+        whole = t[ls:a].strip() == '' and (b == len(t) or t[b] == '\n' or kind == 'line')
+        if kind == 'line' and whole:
+            out.append(t[last:ls])
+            last = b + 1 if b < len(t) else b
+        elif kind == 'line':
+            k = a
+            while k > last and t[k - 1] in ' \t':
+                k -= 1
+            out.append(t[last:k])
+            last = b
+        else:
+            out.append(t[last:a] + ' ')
+            last = b
+    out.append(t[last:])
+    return ''.join(out)
+
+
+def measured_text_problems(harnesses=None, resend=None):
+    """every stage measured or sent on the dry-run database (MEASURED_MS, SENT_DRYRUN: each calls.log line names the repo
+    md5 sent) must still have that text, unless declared in RESEND (then STALE: printed by check, red in check --pr); a
+    RESEND entry whose text equals its sent text is red"""
+    h = HARNESSES if harnesses is None else harnesses
+    rs = dict(getattr(M, 'RESEND', {}) if resend is None else resend)
+    sent = {**{s: e[1] for s, e in getattr(M, 'MEASURED_MS', {}).items()}, **dict(getattr(M, 'SENT_DRYRUN', {}))}
+    red, stale = [], []
+    for s in sorted(set(sent) | set(rs)):
+        mm = re.search(r'\trepo ([0-9a-f]{32})\t', sent.get(s, ''))
+        cur = md5(h.get(f'{FILE_PREFIX}{s}.sql', ''))
+        if not mm:
+            red.append(f'measured: {s}: no calls.log line naming the repo md5 it was sent at')
+        elif mm.group(1) != cur and s not in rs:
+            red.append(f'measured: {s} was sent at {mm.group(1)}, its text is now {cur}: re-send it, or declare it in RESEND')
+        elif mm.group(1) != cur:
+            stale.append(f'STALE (to re-send): {s} sent at {mm.group(1)}, text now {cur} ({rs[s][:90]})')
+        elif s in rs:
+            red.append(f'measured: {s} is declared in RESEND but its text equals the sent text: remove the entry')
+    return red, stale
+
+
+def run_text_problems(texts=None, pins=None):
+    """PR1: the migration, apply and rollback texts generated now equal the run texts apart from top-level comments"""
+    texts = {'migration': MIG, 'apply': APPLY, 'rollback': ROLLBACK} if texts is None else texts
+    pins = RUN_CODE_MD5 if pins is None else pins
+    p = []
+    for k, t in texts.items():
+        try:
+            c = md5(code_only(t))
+        except ValueError as e:
+            p.append(f'PR1-code: {k}: the scanner cannot read it ({e})')
+            continue
+        if c != pins[k]:
+            p.append(f'PR1-code: the {k} text differs from the run text {RUN_TEXTS[k][1]} outside comments (code md5 {c}, run {pins[k]})')
+    return p
+
+
+def run_text_git_problems():
+    """where git has RUN_TEXTS_COMMIT: each run text there has its pinned md5 and its pinned code md5"""
+    import subprocess
+    p = []
+    for k, (path, m) in RUN_TEXTS.items():
+        r = subprocess.run(['git', '-C', REPO, 'show', f'{RUN_TEXTS_COMMIT}:{path}'], capture_output=True)
+        if r.returncode != 0:
+            return [], f'run texts: commit {RUN_TEXTS_COMMIT[:9]} not in this clone; the code md5 pins stand alone'
+        t = r.stdout.decode('utf-8')
+        inc = [x for x in t.splitlines(True) if 'INCOMPLETE' in x]
+        top = [t[a:b] for kind, a, b in sql_scan(t) if kind == 'line' and 'INCOMPLETE' in t[a:b] and t[t.rfind('\n', 0, a) + 1:a].strip() == '']
+        if md5(t) != m:
+            p.append(f'PR1-code: the {k} text at {RUN_TEXTS_COMMIT[:9]} has md5 {md5(t)}, pinned {m}')
+        elif len(top) != len(inc):
+            p.append(f'PR1-code: the {k} run text holds an INCOMPLETE line that is not a whole-line comment outside every body')
+        elif md5(code_only(t)) != RUN_CODE_MD5[k]:
+            p.append(f'PR1-code: the code md5 of the {k} run text is {md5(code_only(t))}, pinned {RUN_CODE_MD5[k]}')
+    return p, f'run texts: re-read from {RUN_TEXTS_COMMIT[:9]}, md5s and code md5s as pinned'
+
+
 # ---------------------------------------------------------------- static checks (C6: one per static id)
 GRANTS_AFTER = {  # every function this migration creates: the roles granted EXECUTE (besides the REVOKE ALL first)
     '_mcp_connection_scope_fixed': [], '_mcp_connection_scope_max_fixed': [],
@@ -676,8 +831,8 @@ WHAT = {
 README_PARTS = {
     'title': f'BACKLOG-4272 (K2): harness of migration {VERSION} (message readers, M2)',
     'header_id': 'BACKLOG-4272 M2',
-    'not_yet': ('The migration, its apply and rollback files are generated (INCOMPLETE: not to be applied before review);\n'
-                'the production post-check is not written yet. The frame-v3 fixture was filled by the `capture` stage on the dry-run\n'
+    'not_yet': ('The migration, its apply and rollback files are generated (PR1 cleared: their code equals the texts that ran on the\n'
+                'dry-run database, `model.RUN_CODE_MD5`); the production post-check is not written yet. The frame-v3 fixture was filled by the `capture` stage on the dry-run\n'
                 'database. The m2 foreign-rows fragment (`dryrun-foreign-rows.sql`) is retired, not written (review 77fc5361c §1): the\n'
                 'fixture already carries a foreign owner with every row kind, and the two database-wide counts are negatively\n'
                 'controlled by WP8n and CN2n in controls-6.'),
@@ -787,6 +942,70 @@ def comment_line_problems(h=None, comments=None):
     comments = B.COMMENTS if comments is None else comments
     return [f'CM2: the generated comment {c.strip()[:100]!r} is not one whole line of any stage file' for c in sorted(set(comments))
             if '\n' in c or not any(('\n' + c + '\n') in t for t in h.values())]
+
+
+def code_only_selftest():
+    """PR1: the generated texts against the run texts, apart from comments (review 77fc5361c §6.2)"""
+    fails = 0
+
+    def case(name, problems, want_red):
+        nonlocal fails
+        ok = bool(problems) == want_red
+        print(('ok   ' if ok else 'FAIL ') + ('red: ' if problems else 'green: ') + name + (f' -> {problems[0][:110]}' if problems else ''))
+        fails += not ok
+    base = {'migration': MIG, 'apply': APPLY, 'rollback': ROLLBACK}
+    case('the texts as generated (READY_FOR_PR, no INCOMPLETE line)', run_text_problems(), False)
+    old = "message_scope_max text NOT NULL DEFAULT 'deal'"
+    case('one character of code changed in the migration', run_text_problems({**base, 'migration': applied(
+        "the migration with 'deal' -> 'deaL' in its column default", MIG, MIG.replace(old, old.replace("'deal'", "'deaL'"), 1))}), True)
+    case('one character of code changed in the rollback', run_text_problems({**base, 'rollback': applied(
+        'the rollback with one character of code changed (SET NOT NULL -> SET NOT NULl)', ROLLBACK,
+        ROLLBACK.replace('ALTER COLUMN cloud_deal_id SET NOT NULL;', 'ALTER COLUMN cloud_deal_id SET NOT NULl;', 1))}), True)
+    case('a header comment of the rollback changed (its first NOT NULL is in a comment)', run_text_problems({**base, 'rollback': applied(
+        'the rollback with one character of a comment changed', ROLLBACK, ROLLBACK.replace('NOT NULL', 'NOT NULl', 1))}), False)
+    case('comments only changed in the apply file (a new comment line, a header comment rewritten)', run_text_problems({**base, 'apply': applied(
+        'the apply file with comments added and changed', APPLY, '-- an added comment line\n' + APPLY.replace('Send this file as one call.', 'Send it as one call.', 1))}), False)
+    case('the INCOMPLETE line put back into the migration (a comment: code unchanged)', run_text_problems({**base, 'migration': applied(
+        'the INCOMPLETE line added to the migration', MIG, MIG.replace('--\n', INCOMPLETE_LINE + '--\n', 1))}), False)
+    i = MIG.index('$fn$') + 4
+    case('a comment inside a dollar-quoted body changed (part of prosrc: code)', run_text_problems({**base, 'migration': applied(
+        'a comment added inside the first function body', MIG, MIG[:i] + '\n-- inside the body' + MIG[i:])}), True)
+    lit0 = "SELECT '-- not a comment' AS a; -- a comment\n"
+    case("'--' inside a string literal is code", [] if code_only(lit0) != code_only(applied(
+        "the literal's '--' text changed", lit0, lit0.replace('-- not', '-- NOT'))) else ['x'], False)
+    case('E-string with an escaped quote before a --', [] if code_only("SELECT E'a\\' -- b';\n") == "SELECT E'a\\' -- b';\n" else ['the scanner cut inside the literal'], False)
+    return fails
+
+
+def measured_text_selftest():
+    """the standing rule: a measured stage's text changed without a RESEND entry is red; a RESEND entry whose text still
+    matches is red; the folder as committed is green"""
+    fails = 0
+    red0 = measured_text_problems()[0]
+    print(('ok   ' if not red0 else 'FAIL ') + f'measured-text check green on the folder as generated ({len(red0)} problems)')
+    fails += bool(red0)
+    f = f'{FILE_PREFIX}controls-1.sql'
+    h = {**HARNESSES, f: applied('controls-1 (measured) changed by one comment line, no RESEND entry', HARNESSES[f], HARNESSES[f] + '-- x\n')}
+    pr = [x for x in measured_text_problems(h)[0] if 'controls-1 was sent at' in x]
+    print(('ok   red: ' if pr else 'FAIL not red by its rule: ') + 'a measured stage changed without being declared' + (f' -> {pr[0][:110]}' if pr else ''))
+    fails += not pr
+    f = f'{FILE_PREFIX}mutants-3.sql'
+    h = {**HARNESSES, f: applied('mutants-3 (sent, dry-run only) changed, no RESEND entry', HARNESSES[f], HARNESSES[f].replace('\n', '\n\n', 1))}
+    pr = [x for x in measured_text_problems(h)[0] if 'mutants-3 was sent at' in x]
+    print(('ok   red: ' if pr else 'FAIL not red by its rule: ') + 'a sent dry-run-only stage changed without being declared' + (f' -> {pr[0][:110]}' if pr else ''))
+    fails += not pr
+    rs = dict(getattr(M, 'RESEND', {}))
+    pr = [x for x in measured_text_problems(resend=applied('structure declared in RESEND while its text equals the sent text', rs,
+                                                           {**rs, 'structure': 'selftest'}))[0] if 'structure is declared in RESEND' in x]
+    print(('ok   red: ' if pr else 'FAIL not red by its rule: ') + 'a declared stage whose text still matches' + (f' -> {pr[0][:110]}' if pr else ''))
+    fails += not pr
+    if rs:
+        s0 = sorted(rs)[0]
+        pr = [x for x in measured_text_problems(resend=applied(f'{s0} taken out of RESEND (its text differs from the sent one)', rs,
+                                                               {k: v for k, v in rs.items() if k != s0}))[0] if f'{s0} was sent at' in x]
+        print(('ok   red: ' if pr else 'FAIL not red by its rule: ') + f'a stale stage ({s0}) taken out of RESEND' + (f' -> {pr[0][:110]}' if pr else ''))
+        fails += not pr
+    return fails
 
 
 def comment_selftest():
@@ -1041,7 +1260,13 @@ if __name__ == '__main__':
         on_disk = {k[len(REL) + 1:]: v for k, v in disk.items() if k[len(REL) + 1:] in HARNESSES}
         sp = (KIT.stage_problems(on_disk) + KIT.stage_problems(HARNESSES) + KIT.partition_problems() + KIT.partition_problems(h=on_disk)
               + KIT.static_problems() + KIT.dbwide_problems() + KIT.answer_problems() + KIT.body_problems() + KIT.readme_problems()
-              + KIT.folder_problems() + comment_source_problems() + comment_line_problems())
+              + KIT.folder_problems() + comment_source_problems() + comment_line_problems() + run_text_problems()
+              + measured_text_problems()[0])
+        for x in measured_text_problems()[1]:
+            print(x)
+        _gp, _gn = run_text_git_problems()
+        sp += _gp
+        print(_gn)
         for x in sp:
             print('STAGE ' + x)
         bad += ['stage rules'] if sp else []
@@ -1060,7 +1285,7 @@ if __name__ == '__main__':
         print(f"deployed functions that catch 57014 (derived): {len(K.TRAPPING)}: {', '.join(K.TRAPPING)}")
         print(f'migration file present: {MIGRATION_EXISTS}; static ids with a check: {len(STATIC_CHECKS)}/{len(M.STAGE_UNITS["static"])}')
         print('differs: ' + ', '.join(stale) if stale else 'all generated files match')
-        pr = PR_PROBLEMS() + KIT.pr_problems()
+        pr = PR_PROBLEMS() + KIT.pr_problems() + [f'stale stage text: {s} (RESEND)' for s in getattr(M, 'RESEND', {})]
         for x in pr:
             print(('PR ' if a[1:] == ['--pr'] else 'WARNING (fails `gen.py check --pr`): ') + x)
         if a[1:] == ['--pr'] and pr:
@@ -1073,7 +1298,7 @@ if __name__ == '__main__':
         if a[1:] not in ([], ['--control-green-ok']):
             raise SystemExit(f'unknown arguments {a}')
         ff = 0
-        for case in (migration_selftest, bodies_selftest, lambda: folder_selftest(green_ok), comment_selftest):
+        for case in (migration_selftest, bodies_selftest, lambda: folder_selftest(green_ok), comment_selftest, code_only_selftest, measured_text_selftest):
             try:
                 ff += case()
             except NotApplied as e:

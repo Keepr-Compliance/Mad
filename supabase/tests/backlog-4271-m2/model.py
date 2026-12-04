@@ -411,3 +411,34 @@ TODO_TABLES_FINGERPRINT = 'f37dc81b69f167c4ba8b8b3658287c40'
 #   2026-12-04T04:08:13Z mutants-6  124e9f9010a18db6e74db6d4d99f978b  OK mutants-6: units=3 (installed prosrc md5s printed)
 # Each controls-6 / mutants-6 control was turned red once by a hand mutant on a scratch copy first (h2-* in calls.log):
 # only the named unit went FAIL each time; every other unit of its stage stayed GOOD.
+
+# PR1 (review 77fc5361c §6.2): the texts that ran on the dry-run database (C2 at 01:47 UTC, R2 at 04:22 UTC, 2026-12-04, and
+# every stage that embeds them), recoverable from git: git show <RUN_TEXTS_COMMIT>:<path> (the last commit that changed
+# them; unchanged up to 7e1e3fe49). RUN_CODE_MD5 = md5 of gen.code_only of each, taken from those git texts.
+RUN_TEXTS_COMMIT = 'f418d4cb53a8d9f010f194c15a6b6a4ad11fac20'
+RUN_CODE_MD5 = {'migration': 'c4758c534fd4653242b8a50e0ae6322d', 'apply': 'fbedd7ac8ed649fde9df3c28b0411d0a', 'rollback': '9fc18f5e29269e673f79923c10b72973'}
+RUN_TEXTS_MD5 = {'migration': '78b4c31b20eea145f0c4d60315309b0d', 'apply': 'af8a8ada6e5554ae4dc6b624fc83a634', 'rollback': 'bd78d571e9e1607d3981ea7860f2e522'}
+
+# The last dry-run send of each DRY-RUN ONLY stage (its calls.log line, which names the repo md5 of the text sent). The
+# measured-text check compares that md5 with the stage text, as it does for MEASURED_MS (review 77fc5361c, the standing
+# rule: every generator commit proves every measured stage byte-identical).
+SENT_DRYRUN = {
+    'controls-4': '2026-12-04T02:43:46Z\t2.0s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-controls-4.sql\trepo 109c0f4f54d52e3d89a6000c396de8e5\tsent 109c0f4f54d52e3d89a6000c396de8e5\tkt-sql: HTTP 400\ts-controls-4',
+    'controls-6': '2026-12-04T04:08:05Z\t1.1s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-controls-6.sql\trepo f0933ceec374ca26f6886c066cacee5c\tsent f0933ceec374ca26f6886c066cacee5c\tkt-sql: HTTP 400\ts-controls-6',
+    'mutants-1': '2026-12-04T03:55:48Z\t2.7s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-mutants-1.sql\trepo a1a3eefeef2c5b562ce96c2bbf0b4463\tsent a1a3eefeef2c5b562ce96c2bbf0b4463\tkt-sql: HTTP 400\ts-mutants-1-c',
+    'mutants-2': '2026-12-04T03:55:57Z\t1.9s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-mutants-2.sql\trepo a2626bce800360071fd62a5cdde1b90a\tsent a2626bce800360071fd62a5cdde1b90a\tkt-sql: HTTP 400\ts-mutants-2-c',
+    'mutants-3': '2026-12-04T02:55:09Z\t1.0s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-mutants-3.sql\trepo fe668f7c5452a90a52b375af24b8f7bb\tsent fe668f7c5452a90a52b375af24b8f7bb\tkt-sql: HTTP 400\ts-mutants-3',
+    'mutants-4': '2026-12-04T02:55:16Z\t0.8s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-mutants-4.sql\trepo 4f87afc1c21a9cad9b70e9255031a2a1\tsent 4f87afc1c21a9cad9b70e9255031a2a1\tkt-sql: HTTP 400\ts-mutants-4',
+    'mutants-5': '2026-12-04T02:55:24Z\t6.7s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-mutants-5.sql\trepo 3087e88225ef6904df201b6b92cf3863\tsent 3087e88225ef6904df201b6b92cf3863\tkt-sql: HTTP 400\ts-mutants-5',
+    'mutants-6': '2026-12-04T04:08:13Z\t0.9s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-mutants-6.sql\trepo 124e9f9010a18db6e74db6d4d99f978b\tsent 124e9f9010a18db6e74db6d4d99f978b\tkt-sql: HTTP 400\ts-mutants-6',
+    'cap': '2026-12-04T02:55:41Z\t4.7s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-cap.sql\trepo 3477a89810270b267f4005294e1fc2a2\tsent 3477a89810270b267f4005294e1fc2a2\tkt-sql: HTTP 400\ts-cap',
+    'capture': '2026-12-04T02:56:31Z\t1.3s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-capture.sql\trepo 5f10af02b36c8580321d2cb99aecc87d\tsent 5f10af02b36c8580321d2cb99aecc87d\tkt-sql: HTTP 400\ts-capture',
+}
+
+# Stages whose text changed after their last send, each with the reason. check prints each as STALE; check --pr is red
+# while this is not empty; an entry whose text still equals its sent text is itself red. M2 was rolled back on the dry-run
+# database at 04:22 UTC 2026-12-04, so these cannot be re-sent there until the lane applies M2 again.
+RESEND = {
+    'controls-4': ('PR1: the apply text it EXECUTEs lost its two INCOMPLETE comment lines and its header comment names the new '
+                   'migration md5; comments of the executed text only (gen.code_only of the apply text equals the run text\'s)'),
+}

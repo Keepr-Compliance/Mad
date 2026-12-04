@@ -2,8 +2,8 @@
 
 **SCAFFOLD.** Every stage file below has its real guard, its bounds, its cut checks, its rolled-back call shape and its
 final RAISE. Each unit of work is a placeholder (`lib/unit-placeholder.sql`) until its stage is built, and `gen.py
-report` reads every placeholder as `NOT OK`. The migration, its apply and rollback files are generated (INCOMPLETE: not to be applied before review);
-the production post-check is not written yet. The frame-v3 fixture was filled by the `capture` stage on the dry-run
+report` reads every placeholder as `NOT OK`. The migration, its apply and rollback files are generated (PR1 cleared: their code equals the texts that ran on the
+dry-run database, `model.RUN_CODE_MD5`); the production post-check is not written yet. The frame-v3 fixture was filled by the `capture` stage on the dry-run
 database. The m2 foreign-rows fragment (`dryrun-foreign-rows.sql`) is retired, not written (review 77fc5361c §1): the
 fixture already carries a foreign owner with every row kind, and the two database-wide counts are negatively
 controlled by WP8n and CN2n in controls-6.
