@@ -177,10 +177,9 @@ def build(FX, MG, K, structure_units, mig_text, dbwide=()):
 # (CC2m, CC3m, CC4m, CD2m) run M1's own migration or rollback text, or a declared mutant copy of one, INSIDE a unit through
 # the kit's UCOPY slot. Each stage's fixture (fixture.FIXTURE_A) leaves M1 applied, so every unit starts with M1's rollback
 # copy and the unit's undo puts M1 back. No fixture holds a file row (M1's rollback refuses while one exists). A slot unit
-# catches only raise_exception (P0001) around a slot (kit rule). SEND2 (controls-6) is NOT built: see SEND2_NOT_BUILT.
-SEND2_NOT_BUILT = ('the 23505 of a second send comes from the apply file\'s ledger INSERT; the migration text alone is idempotent '
-                   '(CREATE ... IF NOT EXISTS, the conversion RETURNs when the new table has rows, keys dropped and re-added) and '
-                   'the slot admits only the folder\'s own migration and rollback files: a ruling is needed')
+# catches only raise_exception (P0001) around a slot (kit rule). SEND2 (controls-6) applies the apply file twice (K-H).
+# SEND2 (m1-sr-review.md "23f309d18" 4, option (i)): the folder's own apply file is a third slot source (kit K-H); the unit
+# EXECUTEs it twice: the first succeeds (migration + ledger row), the second reaches the ledger INSERT and gives 23505.
 
 # declared mutant copies (kit UCOPY_MUTANTS: source copy, edits each matched exactly once, md5 of the result pinned here)
 UCOPY_MUTANTS = {
@@ -246,6 +245,25 @@ def build_phase_a(FX, K, fp0):
             "'after the rollback: catalogue at the stage start ' || (current_setting('fx.cat0') = fp0) || ' old rows back '"
             " || (current_setting('fx.full0') = current_setting('fx.old_full')) || ' read log back ' || (current_setting('fx.rd0') = current_setting('fx.reads0'))"
             f" || '; after the re-apply: catalogue as applied ' || ({fp0} = current_setting('fx.cat1')) || ' rows as converted ' || ({FX.NEW_ROWS_A} = current_setting('fx.rows1'))"))
+    # SEND2: M1 rolled back, then the apply file twice: the first send applies (one ledger row); the second is refused by the
+    # ledger key (23505 naming schema_migrations_pkey, the table's only unique key, read on the dry-run database by
+    # send2-ledger-key-read 2026-12-04T11:14:46Z) and changes nothing: the catalogue and A's rows as after the first send, still one ledger row
+    led = "(SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version = '20261203100000')"
+    U['SEND2_second_send_refused_23505'] = (
+        FX.sql_comment('SEND2: M1 rollback, then the apply file twice through the slot (the committed texts)')
+        + "      PERFORM set_config('fx.err', '', true);\n"
+        + '      /*UCOPY:m1_rollback*/\n'
+        + st('led0', led)
+        + '      /*UCOPY:m1_apply*/\n'
+        + st('led1', led) + st('cat2', fp0) + st('rows2', FX.NEW_ROWS_A)
+        + "      BEGIN\n        /*UCOPY:m1_apply*/\n        PERFORM set_config('fx.err', 'none: the second send applied', true);\n"
+          "      EXCEPTION WHEN unique_violation THEN\n        PERFORM set_config('fx.err', SQLSTATE || ' ' || left(SQLERRM, 160), true);\n      END;\n"
+        + FX.check_nosweep(
+            f"current_setting('fx.led0') = '0' AND current_setting('fx.led1') = '1' AND current_setting('fx.err') LIKE '23505 %\"schema_migrations_pkey\"%'"
+            f" AND {led} = 1 AND {fp0} = current_setting('fx.cat2') AND {FX.NEW_ROWS_A} = current_setting('fx.rows2')",
+            "'ledger rows ' || current_setting('fx.led0') || ' -> ' || current_setting('fx.led1') || ' -> ' || " + led
+            + " || ' second send ' || coalesce(nullif(current_setting('fx.err'), ''), 'none')"
+            f" || ' catalogue unchanged ' || ({fp0} = current_setting('fx.cat2')) || ' rows unchanged ' || ({FX.NEW_ROWS_A} = current_setting('fx.rows2'))"))
     U['CC4_apply_rollback_compare'] = (
         FX.sql_comment('C-C4: M1 rollback, compare with the rows read before the apply, then M1 again and C-C1..C-C3')
         + '      /*UCOPY:m1_rollback*/\n'

@@ -736,6 +736,11 @@ FIXTURE_A = FIXTURE_C5.replace(_A_ANCHOR, "    -- every old row of A whole, and 
 # the folder's own rollback file, whole (K-G slot source), anchored at offset 0 and at its last statement
 M1_RB_FILE = 'rollback-20261203100000.sql'
 FIXTURE_COPIES['m1_rollback'] = (M1_RB_FILE, '-- rollback-20261203100000.sql (generated', '$postrb4271m1$;', 'f4975eb821d4bd56e27525d1392799a1', {})
+# K-H: the folder's own apply file (the migration text, then its ledger row), whole, for SEND2 (controls-6): md5 of the
+# anchored text = the file without its trailing newline; the file itself is 9851b5458859cf3d1081818b8f54d6a7
+M1_AP_FILE = 'apply-20261203100000.sql'
+FIXTURE_COPIES['m1_apply'] = (M1_AP_FILE, '-- apply-20261203100000.sql (generated', "VALUES ('20261203100000', 'backlog_4271_message_layout', ARRAY[]::text[]);",
+                              '007fb3ffb53a8fd985032862b202177a', {})
 ROLLBACK_SQL = {s: open(os.path.join(HERE, 'rollback-20261203100000.sql'), encoding='utf-8').read() for s in PHASE_A}
 
 # the stages whose units are built (each enabled with its measurement: rule R5)

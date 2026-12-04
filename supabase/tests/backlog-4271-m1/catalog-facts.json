@@ -793,7 +793,7 @@
     "supabase/tests/backlog-4271-m1/harness-m1-controls-3.sql": "6028f974928eaaa0f15f9b9b64a5de35",
     "supabase/tests/backlog-4271-m1/harness-m1-controls-4.sql": "4c3f5824e9f797dc4b8341a46edea927",
     "supabase/tests/backlog-4271-m1/harness-m1-controls-5.sql": "5b0801aa1dcd190bf5a738d71e7712a1",
-    "supabase/tests/backlog-4271-m1/harness-m1-controls-6.sql": "c11f2c00588bca4b9674fba48c6f4e9a",
+    "supabase/tests/backlog-4271-m1/harness-m1-controls-6.sql": "94e7c2c472a346368e322e614b250fef",
     "supabase/tests/backlog-4271-m1/harness-m1-controls-7.sql": "cc0429abd60f989bef5f7a6e56a94493",
     "supabase/tests/backlog-4271-m1/harness-m1-fixtures.sql": "3414cf0a9bc3bbc4a489f12bfb470724",
     "supabase/tests/backlog-4271-m1/harness-m1-mutants-1.sql": "fe25ff2de094e2fad69f9652eb5a2f48",
