@@ -195,6 +195,28 @@ def unit_write_problems(bodies=None):
 
 
 RB_FILES = "EXISTS (SELECT 1 FROM public.cloud_message_files)"
+# ruling 4b (m1-sr-review.md "K1 delta at dc8bc71f9"): the copy controls-5 EXECUTEs is the whole committed migration file:
+# the copy plus the file's remaining text (whitespace only) has the migration's md5
+M1_FILE_MD5 = '215c37e4e8a0b3a787fd7d6f7294264a'
+
+
+def copy_equality_problems(copy=None):
+    """the m1_migration copy is the committed migration file from offset 0, followed only by whitespace, and copy +
+    that whitespace has md5 M1_FILE_MD5"""
+    whole = open(os.path.join(REPO, 'supabase', 'migrations', FX.M1_FILE), encoding='utf-8').read()
+    copy = KIT.copy_text('m1_migration') if copy is None else copy
+    p = []
+    if not whole.startswith(copy):
+        p.append('copy equality: the m1_migration copy is not the migration file from offset 0')
+    else:
+        rest = whole[len(copy):]
+        if rest.strip():
+            p.append(f'copy equality: the text after the m1_migration copy is not whitespace only ({len(rest.strip())} other characters)')
+        if _md5(copy + rest) != M1_FILE_MD5:
+            p.append(f'copy equality: copy + trailing whitespace has md5 {_md5(copy + rest)}, not {M1_FILE_MD5}')
+    if _md5(whole) != M1_FILE_MD5:
+        p.append(f'copy equality: the migration file has md5 {_md5(whole)}, not {M1_FILE_MD5}')
+    return p
 
 
 def rollback_rules(rb=None):
@@ -258,7 +280,8 @@ if __name__ == '__main__':
               + KIT.static_problems() + KIT.dbwide_problems()
               + [f'static {k}: {x}' for k, v in static_results().items() for x in v] + rollback_rules() + KIT.answer_problems()
               + KIT.body_problems() + KIT.readme_problems() + unit_write_problems() + measured_text_problems()[0]
-              + ([] if _md5(FX.TODO_FP) == FX.TODO_FP_MD5 else ['C-T1: the todo-tables fingerprint expression differs from its source (TODO_FP_MD5)']))
+              + ([] if _md5(FX.TODO_FP) == FX.TODO_FP_MD5 else ['C-T1: the todo-tables fingerprint expression differs from its source (TODO_FP_MD5)'])
+              + copy_equality_problems())
         for x in measured_text_problems()[1]:
             print(x)
         for x in sp:
@@ -331,6 +354,18 @@ if __name__ == '__main__':
             _hit = measured_text_problems(resend={k: v for k, v in _rs.items() if k != _st})[0]
         print(('ok   red: ' if _hit else 'FAIL stayed green: ') + 'a measurement whose text changed, undeclared' + (f' -> {_hit[0]}' if _hit else ''))
         rc = rc if _hit else 1
+        # ruling 4b: one character changed in the m1_migration copy turns the copy equality red
+        _c = KIT.copy_text('m1_migration')
+        _i = _c.index('message layout')
+        _m = _c[:_i] + 'M' + _c[_i + 1:]
+        if _m == _c:
+            print('FAIL MUTATION NOT APPLIED one character changed in the m1_migration copy')
+            rc = 1
+        else:
+            print('MUTATION APPLIED one character changed in the m1_migration copy')
+            _hit = copy_equality_problems(_m)
+            print(('ok   red: ' if _hit else 'FAIL stayed green: ') + 'the m1_migration copy with one character changed' + (f' -> {_hit[0]}' if _hit else ''))
+            rc = rc if _hit else 1
         sf = static_selftest()
         print('static selftest: OK' if not sf else f'static selftest: {sf} FAILED')
         sys.exit(1 if rc or sf else 0)
