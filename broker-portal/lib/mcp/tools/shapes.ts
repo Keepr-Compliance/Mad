@@ -327,7 +327,9 @@ export const LIST_MESSAGE_PROPS = {
 /**
  * The server accepts exactly the listed `v` of each frame. The declared outputSchema says only "v is an integer >= 1"
  * (BACKLOG-4272, review ruling K3-a): an app holding a cached tool list then survives a later frame that only adds
- * keys. Rule for every later frame change: never remove a required key without a new tool name.
+ * keys. Rules for every later frame change, without a new tool name: never remove a required key, and never add a
+ * value to a declared enum (deals[].review_state, channel, files[].not_saved_reason, kind) — an app holding this cached
+ * tool list would reject that answer client-side, as it did on `v`.
  */
 const messageFrame = (kind: string, props: Record<string, Shape>, v: number): Shape =>
   obj({
@@ -412,6 +414,7 @@ export const GET_MESSAGE_COMMON_KEYS: readonly string[] = Object.keys(GET_MESSAG
  */
 export function getMessageOutputSchema(): Record<string, unknown> {
   const all = Object.assign({}, ...GET_MESSAGE_PROP_SETS) as Record<string, Shape>;
+  // the 1 is not declared: `declare` on v makes the declared schema say minimum 1, no enum
   const schema = toJsonSchema(getMessageFrame(all, 1)) as Record<string, any>;
   schema.properties.message.required = [...GET_MESSAGE_COMMON_KEYS];
   return schema;

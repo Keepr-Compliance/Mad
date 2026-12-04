@@ -218,7 +218,10 @@ describe('claim', () => {
     ['can_change_todos as a string', [{ ...claimRow7(), can_change_todos: 'true' }]],
     ['can_change_todos null', [{ ...claimRow7(), can_change_todos: null }]],
     ['can_change_todos as 1', [{ ...claimRow7(), can_change_todos: 1 }]],
-    ['can_change_todos in place of replaced', [{ ...noId, id: NOTICE_A, can_change_todos: true, replaced: undefined }].map(({ replaced: _r, ...r }) => r)],
+    [
+      'can_change_todos in place of replaced',
+      [{ id: NOTICE_A, user_id: USER_A, attempts: 1, provider: 'anthropic', connected_at: '2026-11-18T14:05:56.767534+00:00', can_change_todos: true }],
+    ],
   ];
   it.each(malformed)('malformed answer (%s) -> nothing sent, done never called', async (_l, data) => {
     claim(data);

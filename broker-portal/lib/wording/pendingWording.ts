@@ -1,5 +1,5 @@
 /**
- * Texts that are served but whose wording the founder has NOT approved yet (BACKLOG-4272 K3, plan §7.2).
+ * Texts that are served but whose wording the founder has NOT approved yet (BACKLOG-4272).
  *
  * Each entry is a placeholder: the proposed text, shown where `servedAt` says, read from here and nowhere else
  * (the served place imports the entry; the literal exists only in this file).
@@ -12,7 +12,7 @@
  */
 
 export interface PendingText {
-  /** The plan's id (scratchpad 4271/k3 plan §7.2). */
+  /** The text's id in BACKLOG-4272 (P1, P4). */
   readonly id: string;
   /** Where the text is served (one place). */
   readonly servedAt: string;
