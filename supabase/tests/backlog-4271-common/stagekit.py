@@ -630,6 +630,10 @@ class Kit:
         self.fixture_copies = dict(getattr(model, 'FIXTURE_COPIES', {}))
         # K-G: declared mutant copies for the unit slot {name: (source copy name, [(old, new), ...], md5 of the mutant text)}
         self.ucopy_mutants = dict(getattr(model, 'UCOPY_MUTANTS', None) or {})
+        # K-J: the folder's own files a whole copy may also be taken from {path relative to the folder: md5 of the whole file},
+        # and declared edit copies of a slot source (named for what they are, not mutants) {name: (source copy, [(old, new)], md5)}
+        self.slot_sources = dict(getattr(model, 'SLOT_SOURCES', None) or {})
+        self.ucopy_edits = dict(getattr(model, 'UCOPY_EDITS', None) or {})
         # K-I: declared race pairs {stage: {'session1': 'races/<stage>-a.sql', 'copy': ..., 'pre_state_sql': ...,
         # 'fingerprint_sql': ..., 'session1_body': ..., 'outcome': (unit, words, assertion, answer), 'twin' | 'twin_of': ...}}
         self.pairs = {s: dict(d) for s, d in dict(getattr(model, 'RACE_PAIRS', None) or {}).items()}
@@ -1141,7 +1145,7 @@ END
 
     def copy_source_path(self, f):
         """a copy's source: a migration file, or (only) the folder's own rollback or apply file, which live in the folder"""
-        if f in (self.own_rollback_file(), self.own_apply_file()) and not os.path.exists(os.path.join(self.mig_dir, f)):
+        if f in self.slot_sources or (f in (self.own_rollback_file(), self.own_apply_file()) and not os.path.exists(os.path.join(self.mig_dir, f))):
             return os.path.join(self.here, f)
         return os.path.join(self.mig_dir, f)
 
@@ -1151,8 +1155,15 @@ END
         if name not in self.fixture_copies:
             return f'{name} is not a FIXTURE_COPIES entry'
         f, a, _b, _want, subs = self.fixture_copies[name]
-        if f not in (self.own_migration_file(), self.own_rollback_file(), self.own_apply_file()):
-            return f"copy {name} is taken from {f}, not the folder's own migration, rollback or apply file"
+        if f not in (self.own_migration_file(), self.own_rollback_file(), self.own_apply_file()) and f not in self.slot_sources:
+            return f"copy {name} is taken from {f}, not the folder's own migration, rollback or apply file or a declared slot source (SLOT_SOURCES)"
+        if f in self.slot_sources:
+            try:
+                got = md5(open(self.copy_source_path(f), encoding='utf-8').read())
+            except OSError as e:
+                return f'slot source {f}: {e}'
+            if got != self.slot_sources[f]:
+                return f'slot source {f} has md5 {got}, not its declared {self.slot_sources[f]} (SLOT_SOURCES)'
         try:
             text = self.copy_text(name)
         except ValueError as e:
@@ -1165,19 +1176,22 @@ END
     def ucopy_text(self, name, _seen=()):
         """the text a slot named name must carry: a whole own copy, or a declared mutant of one (each edit's anchor
         matched exactly once in its source, the result md5-pinned). Raises ValueError."""
-        if name in self.ucopy_mutants:
+        if name in self.ucopy_mutants or name in self.ucopy_edits:
+            what = 'mutant copy' if name in self.ucopy_mutants else 'edit copy'
+            if name in self.ucopy_mutants and name in self.ucopy_edits:
+                raise ValueError(f'UCOPY: {name} is declared both as a mutant copy and as an edit copy')
             if name in _seen:
-                raise ValueError(f'UCOPY: mutant copy {name} refers to itself')
-            src, edits, want = self.ucopy_mutants[name]
+                raise ValueError(f'UCOPY: {what} {name} refers to itself')
+            src, edits, want = (self.ucopy_mutants.get(name) or self.ucopy_edits[name])
             text = self.ucopy_text(src, _seen + (name,))
             if not edits:
-                raise ValueError(f'UCOPY: mutant copy {name} declares no edit')
+                raise ValueError(f'UCOPY: {what} {name} declares no edit')
             for old, new in edits:
                 if text.count(old) != 1:
-                    raise ValueError(f'UCOPY: mutant copy {name}: anchor {old[:60]!r} matches {text.count(old)} times')
+                    raise ValueError(f'UCOPY: {what} {name}: anchor {old[:60]!r} matches {text.count(old)} times')
                 text = text.replace(old, new, 1)
             if md5(text) != want:
-                raise ValueError(f'UCOPY: mutant copy {name} has md5 {md5(text)}, not the declared {want}')
+                raise ValueError(f'UCOPY: {what} {name} has md5 {md5(text)}, not the declared {want}')
         else:
             why = self.whole_copy_problem(name)
             if why:
@@ -1189,9 +1203,9 @@ END
 
     def ucopy_source_file(self, name, _seen=()):
         """the source file of a copy or of the copy a declared mutant is made from"""
-        while name in self.ucopy_mutants and name not in _seen:
+        while (name in self.ucopy_mutants or name in self.ucopy_edits) and name not in _seen:
             _seen += (name,)
-            name = self.ucopy_mutants[name][0]
+            name = (self.ucopy_mutants.get(name) or self.ucopy_edits[name])[0]
         return self.fixture_copies[name][0] if name in self.fixture_copies else None
 
     def expand_ucopy(self, body):
@@ -1222,8 +1236,8 @@ END
             try:
                 want = self.ucopy_text(name)
             except (ValueError, OSError) as e:
-                if name not in self.fixture_copies and name not in self.ucopy_mutants:
-                    p.append(f'{f}: UCOPY: slot {name} is not a declared copy (FIXTURE_COPIES or UCOPY_MUTANTS)')
+                if name not in self.fixture_copies and name not in self.ucopy_mutants and name not in self.ucopy_edits:
+                    p.append(f'{f}: UCOPY: slot {name} is not a declared copy (FIXTURE_COPIES, UCOPY_MUTANTS or UCOPY_EDITS)')
                 else:
                     p.append(f'{f}: {e}')
                 continue
@@ -2152,9 +2166,24 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         on = re.search(r'tuple_lock_on=(\S+)', seen)
         want_on = sp.get('blocked_on')
         rels = {x.split('.')[-1] for x in on.group(1).split(',')} if on and on.group(1) != 'none' else set()
+        burned = (f'session 1 COMMITTED, so copy {sp["copy"]} is consumed: this pair cannot be re-sent on it. Path: teardown, FP-db equal, '
+                  'a new setup, the precondition, then this pair only (the window\'s one re-send); a second failure of the same pair: stop and report')
         if want_on and on and on.group(1) == 'none':
-            out.append(f'UNTRACED session 2 held no granted tuple lock when seen blocked: the relation it waited on is not shown (declared: {want_on})')
-        elif want_on and want_on not in rels:
+            # K-J (m1-sr-review.md "K1 at 7be4bc974" 1.4): a row-lock waiter always holds the granted tuple lock, so none means
+            # session 2 waited on something else: the pair did not race on the declared row
+            out.append(f'NO RESULT {stage}: session 2 held no granted tuple lock when seen blocked (tuple_lock_on=none; declared {want_on}): '
+                       f'it did not wait on the declared row. {burned}')
+            return out, 'NO RESULT'
+        prob2, res2 = transport(s2_raw, self.result_marker)
+        tomb_err = [u for u, r in ((res2 or {}).items() if not prob2 and isinstance(res2, dict) else [])
+                    if u.startswith('unit:') and isinstance(r, dict) and 'ERR 55P03' in str(r.get('res'))]
+        if tomb_err:
+            # K-J (same ruling): a lock timeout inside the producer call is swallowed by pg_temp.call_as and comes back as its
+            # answer; the race did not complete, so this is no result, not a finding
+            out.append(f'NO RESULT {stage}: session 2\'s call answered ERR 55P03 (lock timeout, caught inside pg_temp.call_as) in '
+                       f'{", ".join(x[5:] for x in tomb_err)}: the race did not complete. {burned}')
+            return out, 'NO RESULT'
+        if want_on and want_on not in rels:
             out.append(f'NOT OK {stage}: session 2 was blocked on {on.group(1) if on else "?"}, not on {want_on}: the pair did not race on the declared row')
             return out, 'NOT OK'
         if v2 != 'OK':
@@ -2946,6 +2975,9 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
                      {fa: rep1(s1, anchor, anchor + '  -- mutant anchor: TOMB:lockmessages dropped\n')}, 'K-I: a committing file carries a mutant')
         inst = "  EXECUTE $kim$CREATE OR REPLACE FUNCTION public.cloud_tombstone() RETURNS void LANGUAGE sql AS $f$ SELECT 1 $f$$kim$;\n"
         fails += run(f'K-I: an installed body in a committing file ({fa})', {fa: rep1(s1, anchor, anchor + inst)}, 'K-I: a committing file carries a mutant')
+        fails += run(f'K-J: a copy slot (a declared slot source) in a committing file ({fa})',
+                     {fa: rep1(s1, anchor, anchor + f'  /*UCOPY:kj_src*/ EXECUTE {UCOPY_TAG}SELECT 1;{UCOPY_TAG}; /*UCOPY:end*/\n')},
+                     'K-I: a committing file carries a mutant, an installed body, a copy slot or DDL')
         fails += run(f'K-I: a committing file without the dry-run-database refusal ({fa})', {fa: rep1(s1, self.REFUSE_HOSTED, '')},
                      'K-I: a committing file without the dry-run-database refusal')
         wait = f"    EXIT WHEN v_s2 IS NOT NULL AND {RACE_BLOCK_TEST};\n"
@@ -3010,7 +3042,16 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
                   ('session 1 committed without its marker row', plain, com(plain, marker=False), s2(plain, 'PASS as declared'), 'NOT OK'),
                   ('session 1 committed, session 2 without overlap', plain, com(plain), s2(plain, 'PASS as declared', overlap=False), 'NOT OK'),
                   ('session 1 committed, session 2 lock timeout', plain, com(plain), s2(plain, 'PASS as declared', sqlstate='55P03'), 'NOT OK'),
-                  ('session 2 blocked on another relation', plain, com(plain, on='cloud_deals'), s2(plain, 'PASS as declared'), 'NOT OK')]
+                  ('session 2 blocked on another relation', plain, com(plain, on='cloud_deals'), s2(plain, 'PASS as declared'), 'NOT OK'),
+                  ('K-J: session 1 committed with tuple_lock_on=none', plain, com(plain, on='none'), s2(plain, 'PASS as declared'), 'NO RESULT'),
+                  ('K-J: session 2 tombstone answered ERR 55P03, swallowed by call_as (plain)', plain, com(plain),
+                   s2(plain, 'FAIL not as declared: tombstone "ERR 55P03 canceling statement due to lock timeout"; M removed false subject Race offer p; live links of E 1'),
+                   'NO RESULT'),
+                  ('K-J: the same in the twin', twin, com(twin),
+                   s2(twin, 'FAIL neither as declared: tombstone "ERR 55P03 canceling statement due to lock timeout"; M removed false subject Race offer t; live links of E 1'),
+                   'NO RESULT'),
+                  ('K-J: an ERR of another SQLSTATE in the answer stays NOT OK', plain, com(plain),
+                   s2(plain, 'FAIL not as declared: tombstone "ERR 42501 permission denied"; M removed false subject Race offer p; live links of E 1'), 'NOT OK')]
         for name, st, r1, r2, want in pcases:
             print(f'MUTATION APPLIED K-I pair reporter: {name}')
             lines, got = kr.report_pair(st, r1, r2)
@@ -3164,6 +3205,7 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
             fails += run('K-G: a declared mutant copy in the slot (green)', blk.replace(ph, slot('kg_mut') + ph))
             fails += run('K-G: an undeclared mutant copy in the slot', blk.replace(ph, slot('kg_undeclared', mut_text) + ph),
                          'UCOPY: slot kg_undeclared is not a declared copy')
+            fails += self.kj_cases(tmp, mig_dir, here, own_rb, own_ap, args, dro, u0, f0, verdict_line)
             # part 2: the scoped fp1b guard
             old_line = f'{FP1B_OLD}{self.fp1_sql()} END;\n'
             guarded_line = f'{FP1B_GUARDED}{self.fp1_sql()}; END IF;\n'
@@ -3196,6 +3238,75 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
                                                                  kc.stage_problems(h), 'fp1b:')
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+        return fails
+
+    def kj_cases(self, tmp, mig_dir, here, own_rb, own_ap, args, dro, u0, f0, verdict_line):
+        """K-J: a declared folder file as a whole-copy slot source (md5-pinned in SLOT_SOURCES) and a declared edit copy of it
+        (UCOPY_EDITS). A temporary folder holds a synthetic source next to links to the own rollback and apply files."""
+        fails = 0
+        kj_here = os.path.join(tmp, 'folder-kj')
+        os.makedirs(os.path.join(kj_here, 'races'))
+        for f in sorted(os.listdir(here)):   # every file of the folder (links; the real folder is never written)
+            if os.path.isfile(os.path.join(here, f)):
+                os.symlink(os.path.abspath(os.path.join(here, f)), os.path.join(kj_here, f))
+        for f in sorted(os.listdir(os.path.join(here, 'races')) if os.path.isdir(os.path.join(here, 'races')) else []):
+            os.symlink(os.path.abspath(os.path.join(here, 'races', f)), os.path.join(kj_here, 'races', f))
+        src_f, other_f = 'races/kj-source.sql', 'races/kj-undeclared.sql'
+        src = ("-- kj selftest: a declared slot source (synthetic)\nSET LOCAL lock_timeout = '3s';\nDO $kjs$\nBEGIN\n  PERFORM 1;\nEND\n$kjs$;\n"
+               "SELECT 'kj source done';\n")
+        open(os.path.join(kj_here, src_f), 'w').write(src)
+        open(os.path.join(kj_here, other_f), 'w').write(src.replace('declared slot source', 'folder file not declared'))
+        body = src.rstrip()
+        edit_old, edit_new = "SELECT 'kj source done';", "SELECT 'kj source done, edited';"
+        copies = {**self.fixture_copies, 'kj_src': (src_f, body[:40], body[-12:], md5(body), {})}
+        # the undeclared folder file is a copy of a separate model only (its source resolves to no file of a declared kind)
+        copies_o = {**copies, 'kj_other': (other_f, body[:40].replace('declared slot source', 'folder file not declared')[:40], body[-12:],
+                                           md5(body.replace('declared slot source', 'folder file not declared')), {})}
+        edits = {'kj_edit': ('kj_src', [(edit_old, edit_new)], md5(body.replace(edit_old, edit_new, 1)))}
+        kj = Kit(**{**args, 'mig_dir': mig_dir, 'here': kj_here,
+                    'model': _with(self.M, FIXTURE_COPIES=copies, SLOT_SOURCES={src_f: md5(src)}, UCOPY_EDITS=edits)})
+        blk, ph = kj.unit(u0), UNDO_ANCHOR
+        slot = lambda name, text=None: f'      /*UCOPY:{name}*/ EXECUTE {UCOPY_TAG}{kj.ucopy_text(name) if text is None else text}{UCOPY_TAG}; /*UCOPY:end*/\n'
+
+        def run(name, new_blk, want=None, k=kj):
+            h = {**k.HARNESSES, f0: k.HARNESSES[f0].replace(blk, new_blk, 1)}
+            if h[f0] == k.HARNESSES[f0]:
+                print(f'FAIL MUTATION NOT APPLIED {name}')
+                return 1
+            print(f'MUTATION APPLIED {name}')
+            pr = k.stage_problems(h)
+            if want is None:
+                bad = [x for x in pr if x.startswith(f0) or not x.startswith(('harness', 'races'))]
+                print(('ok   green: ' if not bad else 'FAIL not green: ') + name + (f' -> {bad[0]}' if bad else ''))
+                return bool(bad)
+            return verdict_line(name, pr, want)
+        fails += run('K-J: a declared slot source copied whole in a slot (green)', blk.replace(ph, slot('kj_src') + ph))
+        fails += run('K-J: a declared edit copy of it in a slot (green)', blk.replace(ph, slot('kj_edit') + ph))
+        fails += run('K-J: the slot source text with one character changed (md5)',
+                     blk.replace(ph, slot('kj_src', body.replace('PERFORM 1;', 'PERFORM 2;', 1)) + ph), 'UCOPY: the text in slot kj_src differs from its pinned copy')
+        fails += run('K-J: an undeclared edit of the slot source in the slot', blk.replace(ph, slot('kj_src', body.replace(edit_old, "SELECT 'kj source done, not declared';", 1)) + ph),
+                     'UCOPY: the text in slot kj_src differs from its pinned copy')
+        ko = Kit(**{**args, 'mig_dir': mig_dir, 'here': kj_here,
+                    'model': _with(self.M, FIXTURE_COPIES=copies_o, SLOT_SOURCES={src_f: md5(src)}, UCOPY_EDITS=edits)})
+        print('MUTATION APPLIED K-J: a slot naming a copy of a folder file not declared in SLOT_SOURCES')
+        fails += verdict_line('K-J: a slot naming a copy of a folder file not declared in SLOT_SOURCES',
+                              ko.slot_problems(f0, ko.HARNESSES[f0].replace(blk, blk.replace(ph, slot('kj_src').replace('UCOPY:kj_src', 'UCOPY:kj_other') + ph), 1))[0],
+                              'or a declared slot source (SLOT_SOURCES)')
+        # the source file on disk changed by one character after its md5 was declared
+        open(os.path.join(kj_here, src_f), 'w').write(src.replace('PERFORM 1;', 'PERFORM 3;', 1))
+        print('MUTATION APPLIED K-J: the declared slot source file changed on disk by one character')
+        fails += verdict_line('K-J: the declared slot source file changed on disk', kj.stage_problems({**kj.HARNESSES, f0: kj.HARNESSES[f0].replace(blk, blk.replace(ph, slot('kj_src', body) + ph), 1)}),
+                              'not its declared')
+        open(os.path.join(kj_here, src_f), 'w').write(src)
+        kb = Kit(**{**args, 'mig_dir': mig_dir, 'here': kj_here,
+                    'model': _with(self.M, FIXTURE_COPIES=copies, SLOT_SOURCES={src_f: md5(src)}, UCOPY_EDITS=edits, UCOPY_MUTANTS={**self.ucopy_mutants, **edits})})
+        print('MUTATION APPLIED K-J: kj_edit declared both as an edit copy and as a mutant copy')
+        try:
+            kb.ucopy_text('kj_edit')
+            print('FAIL stayed green: K-J: a name declared both as an edit copy and as a mutant copy')
+            fails += 1
+        except ValueError as e:
+            print(f'ok   red: K-J: a name declared both as an edit copy and as a mutant copy -> {e}')
         return fails
 
     def kf_selftest(self, verdict_line):

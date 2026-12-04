@@ -62,3 +62,17 @@ K-I (m1-sr-review.md "K1 at 662c5646c - phase A done; K-H; the race design", sec
   without the row = NOT OK. Then session 2 against the declared answer; session 2 blocked on a relation other than the
   declared `blocked_on` = NOT OK. A plain pair's OK carries the line "CONDITION: counts only with its twin read OK
   (CAUGHT) in the same window". An HTTP 200 from any call that is not a declared session 1 stays NOT OK.
+
+K-J (m1-sr-review.md "K1 at 7be4bc974 - K-I and the R8e pair; window D2", section 1.3 and 1.4):
+
+- `SLOT_SOURCES = {path relative to the folder: md5 of the whole file}` declares more of the folder's own files as whole-copy
+  slot sources (the race setup, teardown and session 1 texts for the rehearsal call R0). A `FIXTURE_COPIES` entry may copy such
+  a file under the K-G rule (start at offset 0, only trailing whitespace left out, no substitution, md5-pinned); the whole file
+  must also have its declared md5. Any other folder file stays refused.
+- `UCOPY_EDITS = {name: (source copy, [(old, new), ...], md5)}` declares an edit copy: built and checked exactly like a declared
+  mutant copy (each anchor once, result md5-pinned), named for what it is (for example session 1 without its wait). A name
+  declared both as an edit and as a mutant is refused. A committing file still carries no copy slot of any kind.
+- The pair reporter: session 1 committed with `tuple_lock_on=none` (session 2 held no granted tuple lock, so it did not wait
+  on the declared row) reads NO RESULT; a session 2 unit whose answer holds `ERR 55P03` (a lock timeout swallowed by
+  `pg_temp.call_as`) reads NO RESULT, not FAIL. Both say that session 1 committed, so the copy is consumed, and name the path
+  (teardown, FP-db equal, a new setup, the precondition, that pair only).
