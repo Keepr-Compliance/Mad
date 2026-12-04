@@ -29,17 +29,36 @@ K-H (m1-sr-review.md "Delta at 895829897 - K-G fix" (2), "K1 at 23f309d18" 2 and
   `unique_violation`.
 - The folder's own apply file (`apply-<version>.sql`) is a third whole-copy slot source, under the same rule as the
   migration and rollback files (start at offset 0, only trailing whitespace left out, md5-pinned).
-- Race sessions. A race stage named in the model's `RACES = {stage: {'expect', 'hold_ms', 'lock_timeout'}}` (only the
-  ruled pairs: `proceeds` = 1000 ms / 3s, waited_ms >= 800; `times_out` = 3000 ms / 1s, SQLSTATE 55P03) gets:
-  `SET LOCAL idle_in_transaction_session_timeout = '30s'` (allowed only there); the SETUP_CHANGED guard (before the
-  fixture section and its helpers, so its expression may not use pg_temp helpers: the model's
-  `RACE_SETUP = {'fingerprint_sql', 'value'}`; a mismatch makes the call not applicable and the reporter says
-  `SETUP_CHANGED`: stop); session 1 (`-a`, the hold unit): its row locks, `pg_advisory_xact_lock(k1)`, a pg_locks poll
-  every 0.05 s up to 15 s for another backend holding k2 (arrived_ms), then pg_sleep(hold_ms); session 2 (`-b`):
-  `pg_advisory_xact_lock(k2)`, k1 held by another backend or overlap false, then the racing body under the race's
-  lock_timeout, timed (waited_ms), a lock_not_available recorded as 55P03. Keys:
-  `hashtextextended('fx4271-race-<stage without races->-s1|s2', 0)`. Transaction-level advisory locks and pg_locks
-  anywhere else, or another key, are red. Reporter: any session without proven overlap reads `NO RESULT` (never OK,
-  never red); session 2 is judged against its expectation; a twin's mutant unit is judged by its own `CAUGHT` only.
-  The pg_locks decode (classid high 32 bits, objid low 32 bits, objsubid 1) was settled on the dry-run database
-  (kh-pglocks-probe, 2026-12-04). An undeclared race stage keeps its text byte for byte.
+- Race sessions (K-H; replaced by K-I below): the derived keys, the pg_locks decode and the rule that advisory locks and
+  pg_locks reads appear only in declared race files are kept. The `RACES` / `RACE_SETUP` declarations, the hold
+  (`pg_sleep`, hold_ms), the `proceeds` / `times_out` expectations, the idle bound, the shared setup fingerprint
+  (SETUP_CHANGED) and the one-unit-per-file limit are removed by K-I.
+
+K-I (m1-sr-review.md "K1 at 662c5646c - phase A done; K-H; the race design", section 1 R8e and "What K1 must build" 1):
+
+- A race pair is declared in the model's `RACE_PAIRS = {stage: {'session1': 'races/<stage>-a.sql', 'copy', 'pre_state_sql',
+  'fingerprint_sql', 'session1_body', 'outcome': (unit, plain words, exact assertion, 'PASS' | 'CAUGHT'), 'blocked_on',
+  'twin' | 'twin_of'}}`. A declared pair is DRY-RUN ONLY, has one unit, and names its twin, which uses a disjoint copy.
+- Session 1 (`races/<stage>-a.sql`) is the one kind of harness file that COMMITS, declared by name. It commits by ending
+  without an error (the transport wraps the call in one transaction): it holds no COMMIT statement (call shape
+  `commits`). Its text: lock_timeout 3s and the guard (refuse the hosted test database, require the dry-run marker)
+  under statement_timeout 3s; then, under 25s, one block: refuse unless READ COMMITTED and the copy's pre-state holds
+  (`RACE_REFUSED`); the folder's work (`/*S1:begin*/ ... /*S1:end*/`); `pg_advisory_xact_lock(k1)`; a poll every 0.05 s,
+  up to 15 s, for session 2's pid (the holder of k2) and `pg_backend_pid() = ANY (pg_blocking_pids(<session 2>))`; not
+  seen: `RACE_BLOCK_NOT_SEEN` raised (nothing committed); seen: the `RACE_BLOCKED_SEEN <stage> waited_ms=... session2=...
+  tuple_lock_on=<relations of session 2's granted tuple locks>` line, the call's last row (`SELECT`), because a committed
+  answer carries no NOTICE. Static rules: no DDL, no installed body, no copy slot and no mutant anchor ("mutant anchor") anywhere in it; only
+  the derived k1; the bounded wait and its raise; the isolation and pre-state refusals; direct writes only to
+  DIRECT_TABLES. A committing text under any other file name falls to the ordinary rules and is red (call shape).
+- Session 2 (`races/<stage>-b.sql`) is an ordinary rolled-back stage. Its one unit: what precedes `/*RACE:go*/` (a mutant
+  install) first; `pg_advisory_xact_lock(k2)`; a poll up to 15 s for k1 held by another backend (overlap false
+  otherwise); the rest under lock_timeout 20s (above session 1's bound), timed, 55P03 recorded. It must hold the
+  declared outcome assertion exactly once.
+- The precondition (`races/<stage>-pre.sql`, read only, sent alone before the pair): 0 other active client backends,
+  READ COMMITTED, the copy's pre-state, the copy's fingerprint. `gen.py pre <out> <stage> <setup out>` compares it with
+  the `RACE_SETUP_FP <copy> <md5>` row the committed setup printed for that copy.
+- Reporter: `gen.py pair <stage> <session 1 out> <session 2 out>` judges session 1 first: HTTP 200 with exactly one
+  `RACE_BLOCKED_SEEN` row = committed; any error answer = NO RESULT (nothing committed), whatever session 2 says; HTTP 200
+  without the row = NOT OK. Then session 2 against the declared answer; session 2 blocked on a relation other than the
+  declared `blocked_on` = NOT OK. A plain pair's OK carries the line "CONDITION: counts only with its twin read OK
+  (CAUGHT) in the same window". An HTTP 200 from any call that is not a declared session 1 stays NOT OK.
