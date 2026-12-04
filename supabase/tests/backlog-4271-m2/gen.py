@@ -806,8 +806,20 @@ def migration_selftest():
         'POL1: reader_policies is not a must-hold key')
     # M2-8: PR mode
     red('the INCOMPLETE line present at PR time', st_PR1(MIG if 'INCOMPLETE' in MIG else MIG + INCOMPLETE_LINE, APPLY), 'PR1: the INCOMPLETE line is still in the migration')
-    print('MUTATION APPLIED (by state) the fixture pending at PR time' if os.path.exists(os.path.join(REPO, FIXTURE_PATH)) else 'FAIL no fixture file')
-    red('the fixture pending at PR time', st_PR2(), 'PR2: the frame-v3 fixture is still pending')
+    # PR2: the fixture marked pending again, in a temporary copy (the real file is captured; never edited here)
+    import tempfile
+    with tempfile.TemporaryDirectory() as _td:
+        _fx = json.load(open(os.path.join(REPO, FIXTURE_PATH), encoding='utf-8'))
+        _fx['_source'] = {**_fx.get('_source', {}), 'pending': True}
+        _tp = os.path.join(_td, 'fixture.json')
+        open(_tp, 'w', encoding='utf-8').write(json.dumps(_fx))
+        print('MUTATION APPLIED the fixture pending at PR time (a temporary copy with _source.pending true)')
+        red('the fixture pending at PR time', st_PR2(_tp), 'PR2: the frame-v3 fixture is still pending')
+        _fx['_source'].pop('pending')
+        _fx['answers'] = {}
+        open(_tp, 'w', encoding='utf-8').write(json.dumps(_fx))
+        print('MUTATION APPLIED the fixture captured with no answers (a temporary copy)')
+        red('the fixture with no answers', st_PR2(_tp), 'PR2: the frame-v3 fixture has no answers')
     # B-c1: the marker lines must each be present once; a second begin marker, or the literal outside the block, stops it
     for name, text in (('a second begin marker', _PROD_GEN.replace('\n# >>> MEASURED_DRYRUN\n', '\n# >>> MEASURED_DRYRUN\n# >>> MEASURED_DRYRUN\n', 1)),
                        ('the end marker removed', _PROD_GEN.replace('\n# <<< MEASURED_DRYRUN\n', '\n', 1))):
