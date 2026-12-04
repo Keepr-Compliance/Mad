@@ -925,9 +925,9 @@
     "supabase/tests/backlog-4271-m2/harness-m2-controls-4.sql": "109c0f4f54d52e3d89a6000c396de8e5",
     "supabase/tests/backlog-4271-m2/harness-m2-controls-5.sql": "afd74eb00146d0dda21a4e5668127dc8",
     "supabase/tests/backlog-4271-m2/harness-m2-fixtures.sql": "f8d568bed7abf3ac337cbe8c684f1989",
-    "supabase/tests/backlog-4271-m2/harness-m2-mutants-1.sql": "11cacebc923471f1c2ca05c33974ed5a",
-    "supabase/tests/backlog-4271-m2/harness-m2-mutants-2.sql": "bcc6f91c89900856950b3547259e1e96",
-    "supabase/tests/backlog-4271-m2/harness-m2-mutants-3.sql": "c9e961300f9bc77e6ba7d1ffdabc20ad",
+    "supabase/tests/backlog-4271-m2/harness-m2-mutants-1.sql": "159f9c8f63105af31be54bfe694449ad",
+    "supabase/tests/backlog-4271-m2/harness-m2-mutants-2.sql": "f4effdeaadee8edb99d74ef07b123cca",
+    "supabase/tests/backlog-4271-m2/harness-m2-mutants-3.sql": "fe668f7c5452a90a52b375af24b8f7bb",
     "supabase/tests/backlog-4271-m2/harness-m2-mutants-4.sql": "4f87afc1c21a9cad9b70e9255031a2a1",
     "supabase/tests/backlog-4271-m2/harness-m2-mutants-5.sql": "3087e88225ef6904df201b6b92cf3863",
     "supabase/tests/backlog-4271-m2/harness-m2-structure.sql": "6ce61fbf3cfc9fa7e42946ed068904ea"

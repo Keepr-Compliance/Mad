@@ -1564,8 +1564,7 @@ $fn$;$mut4271m2$);
     BEGIN   /*UNIT:LPm11_messages_upload_gate_dropped*/
       DECLARE v jsonb; w jsonb; t jsonb; i jsonb; n0 bigint; n1 bigint; ok boolean;
       BEGIN
-        -- mutant anchor: 
-     OR (v_st -> 'switches' -> 'messages_upload') IS DISTINCT FROM to_jsonb(true) THEN         /*ENT:switch:list*/; its control: LP11_messages_upload_gate
+        -- mutant anchor: OR (v_st -> 'switches' -> 'messages_upload') IS DISTINCT FROM to_jsonb(true) THEN /*ENT:switch:list*/; its control: LP11_messages_upload_gate
         PERFORM pg_temp.as_reader($mut4271m2$CREATE OR REPLACE FUNCTION public._mcp_r_list_deal_messages(p_deal_id uuid, p_channel text, p_linked_only boolean, p_limit integer,
   p_after_key timestamptz, p_after_id uuid)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $fn$
@@ -1688,8 +1687,7 @@ $fn$;$mut4271m2$);
     BEGIN   /*UNIT:LPm12_entitlement_gate_dropped*/
       DECLARE v jsonb; w jsonb; t jsonb; i jsonb; n0 bigint; n1 bigint; ok boolean;
       BEGIN
-        -- mutant anchor: 
-     OR (v_st -> 'entitled') IS DISTINCT FROM to_jsonb(true)                                   /*ENT:notice:list*/; its control: LP12_entitlement_gate
+        -- mutant anchor: OR (v_st -> 'entitled') IS DISTINCT FROM to_jsonb(true) /*ENT:notice:list*/; its control: LP12_entitlement_gate
         PERFORM pg_temp.as_reader($mut4271m2$CREATE OR REPLACE FUNCTION public._mcp_r_list_deal_messages(p_deal_id uuid, p_channel text, p_linked_only boolean, p_limit integer,
   p_after_key timestamptz, p_after_id uuid)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $fn$

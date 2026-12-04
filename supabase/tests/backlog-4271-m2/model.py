@@ -381,3 +381,18 @@ FIXTURE_CALLS_TRAPPING = {s: ['mcp_add_todo', 'mcp_get_message'] for s in STAGES
 # (with its calls.log line). None until then: the structure stage is HELD out of the send list (nas-plan.md).
 # measured: 2026-12-04T01:27:16Z m-t-todofp sent=0cf7531758d9d4208b9a637224c98d38 wall=0.555 rc=0 status=[kt-sql: HTTP 400 ] (sent md5 0cf7531758d9d4208b9a637224c98d38; ledger_m2 False)
 TODO_TABLES_FINGERPRINT = 'f37dc81b69f167c4ba8b8b3658287c40'
+
+# Mutants that stayed green on the dry-run database (phase C, 2026-12-04), each with its reason; PROPOSED by K2 for the
+# reviewer's ruling, not yet ruled. Recorded, not counted as caught: 'equivalent' = no reachable state separates it from the
+# deployed body while the condition named holds. Each stays in its stage in STAGE_UNITS.
+MUTANT_RULINGS = {
+    'LPm01_owner_dropped': (
+        'equivalent (proposed)', 'the list reader runs as mcp_reader under the select_own policies of cloud_deals, cloud_messages, '
+        'cloud_message_links and cloud_message_files (owner_user_id = auth.uid()), so dropping its three owner conditions '
+        'changes no answer (s-mutants-1b: MISSED). With row level security disabled on those four tables inside the unit, '
+        'LP01 catches it (p-mutants-1-rls: CAUGHT). The owner conditions are a second guard; the policies are pinned by the '
+        'migration post-check, ST1 and POL1.'),
+    'GPm01_owner_dropped': (
+        'equivalent (proposed)', 'as LPm01 for the get reader\'s four owner conditions (s-mutants-2b: MISSED; '
+        'p-mutants-2-rls with row level security disabled on the four tables: CAUGHT by GP01).'),
+}

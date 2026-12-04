@@ -1132,7 +1132,7 @@ $fn$;$mut4271m2$;
     BEGIN   /*UNIT:WPm_scope_trigger_raises_on_any_update*/
       DECLARE v jsonb; w jsonb; t jsonb; i jsonb; n0 bigint; n1 bigint; ok boolean;
       BEGIN
-        -- mutant anchor:   IF NEW.scope IS DISTINCT FROM OLD.scope THEN; its control: inline
+        -- mutant anchor: IF NEW.scope IS DISTINCT FROM OLD.scope THEN; its control: inline
         EXECUTE $mut4271m2$CREATE OR REPLACE FUNCTION public._mcp_connection_scope_fixed()
 RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
 BEGIN

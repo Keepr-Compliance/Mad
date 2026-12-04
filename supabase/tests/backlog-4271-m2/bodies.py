@@ -562,7 +562,7 @@ def build(ctx):
         stmts, cond = c[ctl] if isinstance(ctl, str) else ctl
         ANCHORS[uid] = anchor
         return unit('v jsonb; w jsonb; t jsonb; i jsonb; n0 bigint; n1 bigint; ok boolean;',
-                    f"        -- mutant anchor: {anchor}; its control: {ctl if isinstance(ctl, str) else 'inline'}\n{install}"
+                    f"        -- mutant anchor: {' '.join(anchor.split())}; its control: {ctl if isinstance(ctl, str) else 'inline'}\n{install}"
                     f"        ok := {installed_check};\n{stmts}",
                     'true', "'x'").replace("        res := pg_temp.pass(true, 'x');\n",
                                            f"        res := CASE WHEN NOT ok THEN 'NOT_INSTALLED' WHEN {cond} THEN 'MISSED' ELSE 'CAUGHT' END;\n")
