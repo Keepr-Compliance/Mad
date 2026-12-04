@@ -624,9 +624,8 @@ def build(ctx):
         units[f'{p_}01r_owner_condition_alone'] = U(f"{rls_is(False)} AND {cond_}", RLS_OFF + st_)
         prosrc = f"(SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = to_regprocedure('{sig}'))"
         units[f'{p_}01p_policies_alone'] = U(f"{md5check(sig, md5(ob))} AND {rls_is(True)} AND {cond_}",
-            # installed by EXECUTE as the call's role (the kit keeps pg_temp.as_reader to the mutants stages); CREATE OR
-            # REPLACE keeps the owner (mcp_reader) and the grants; the md5 of prosrc proves the install
-            f"        EXECUTE $mut4271m2${hdr}{ob}$fn$;$mut4271m2$;\n" + st_,
+            # installed as the readers' owner (stage mutants-6); the md5 of prosrc proves the install
+            f"        PERFORM pg_temp.as_reader($mut4271m2${hdr}{ob}$fn$;$mut4271m2$);\n" + st_,
             detail=f"'prosrc ' || coalesce({prosrc}, '-') || ' | ' || left(coalesce(v::text, '') || ' | ' || coalesce(w::text, ''), 500)").replace(
             "      END;\n", f"        res := res || ' [installed prosrc md5 ' || coalesce({prosrc}, '-') || ', expected {md5(ob)}]';\n      END;\n", 1)
     reg_n = lambda k, ip: (f"SELECT public.mcp_register_client(current_setting('fx.secret'), current_setting('fx.{k}'), 'Fixture app 4271 {k}', "

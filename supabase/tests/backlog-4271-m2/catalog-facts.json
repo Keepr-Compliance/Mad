@@ -839,12 +839,10 @@
     },
     "controls-6": {
       "class": "DRY-RUN ONLY",
-      "estimate_ms": 3300,
+      "estimate_ms": 2700,
       "units": [
         "LP01r_owner_condition_alone",
         "GP01r_owner_condition_alone",
-        "LP01p_policies_alone",
-        "GP01p_policies_alone",
         "WP8n_prune_count_sees_foreign_client",
         "CN2n_claim_count_sees_foreign_notice"
       ],
@@ -932,6 +930,18 @@
         "harness-m2-mutants-5.sql"
       ]
     },
+    "mutants-6": {
+      "class": "DRY-RUN ONLY",
+      "estimate_ms": 2400,
+      "units": [
+        "LP01p_policies_alone",
+        "GP01p_policies_alone",
+        "N0_noop"
+      ],
+      "files": [
+        "harness-m2-mutants-6.sql"
+      ]
+    },
     "cap": {
       "class": "DRY-RUN ONLY",
       "estimate_ms": 3500,
@@ -975,13 +985,14 @@
     "supabase/tests/backlog-4271-m2/harness-m2-controls-3.sql": "fbf728fd000da0ca9e2ed3f7154220b0",
     "supabase/tests/backlog-4271-m2/harness-m2-controls-4.sql": "109c0f4f54d52e3d89a6000c396de8e5",
     "supabase/tests/backlog-4271-m2/harness-m2-controls-5.sql": "afd74eb00146d0dda21a4e5668127dc8",
-    "supabase/tests/backlog-4271-m2/harness-m2-controls-6.sql": "bb78bb8194cb858d2b75e8ee51191158",
+    "supabase/tests/backlog-4271-m2/harness-m2-controls-6.sql": "f0933ceec374ca26f6886c066cacee5c",
     "supabase/tests/backlog-4271-m2/harness-m2-fixtures.sql": "f8d568bed7abf3ac337cbe8c684f1989",
     "supabase/tests/backlog-4271-m2/harness-m2-mutants-1.sql": "a1a3eefeef2c5b562ce96c2bbf0b4463",
     "supabase/tests/backlog-4271-m2/harness-m2-mutants-2.sql": "a2626bce800360071fd62a5cdde1b90a",
     "supabase/tests/backlog-4271-m2/harness-m2-mutants-3.sql": "fe668f7c5452a90a52b375af24b8f7bb",
     "supabase/tests/backlog-4271-m2/harness-m2-mutants-4.sql": "4f87afc1c21a9cad9b70e9255031a2a1",
     "supabase/tests/backlog-4271-m2/harness-m2-mutants-5.sql": "3087e88225ef6904df201b6b92cf3863",
+    "supabase/tests/backlog-4271-m2/harness-m2-mutants-6.sql": "124e9f9010a18db6e74db6d4d99f978b",
     "supabase/tests/backlog-4271-m2/harness-m2-structure.sql": "6ce61fbf3cfc9fa7e42946ed068904ea"
   },
   "measured_policy_source": {

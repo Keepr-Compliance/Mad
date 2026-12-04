@@ -142,7 +142,7 @@ PLANNED = {
 # The negative control the generator adds to every mutants stage (not a planned id): a no-op whose proof must read false.
 NEG = 'N0_noop'
 
-STAGES = ['fixtures', 'structure'] + [f'controls-{i}' for i in range(1, 7)] + [f'mutants-{i}' for i in range(1, 6)] + ['cap', 'capture']
+STAGES = ['fixtures', 'structure'] + [f'controls-{i}' for i in range(1, 7)] + [f'mutants-{i}' for i in range(1, 7)] + ['cap', 'capture']
 
 STAGE_UNITS = {
     'fixtures': ['FX1_new_writer_link_id_differs', 'FX2_connections_read_and_todos', 'FX3_message_on_22_deals'],
@@ -165,7 +165,7 @@ STAGE_UNITS = {
     'controls-5': ['WP1_approve_inserts_ceiling_deal', 'WP2_exchange_activates', 'WP3_exchange_replaces_older_connection',
                    'WP4_refresh_and_reuse_delete', 'WP5_disconnect', 'WP6_disconnect_all', 'WP7_enter_updates_last_used_at',
                    'WP8_unused_client_prune', 'CN2_notice_claim_carries_can_change_todos'],
-    'controls-6': ['LP01r_owner_condition_alone', 'GP01r_owner_condition_alone', 'LP01p_policies_alone', 'GP01p_policies_alone',
+    'controls-6': ['LP01r_owner_condition_alone', 'GP01r_owner_condition_alone',
                    'WP8n_prune_count_sees_foreign_client', 'CN2n_claim_count_sees_foreign_notice'],
     'mutants-1': [f'LPm{n}_{name}_dropped' for n, name, _w in CONJUNCTS],
     'mutants-2': ['GPm00_live_link_exists_dropped'] + [f'GPm{n}_{name}_dropped' for n, name, _w in CONJUNCTS],
@@ -173,6 +173,10 @@ STAGE_UNITS = {
                   'WPm_scope_trigger_raises_on_any_update', 'PC2m_function_naming_retired_table_added'],
     'mutants-4': ['CW3bm_scope_fixed_trigger_dropped', 'CI3m_scope_max_fixed_trigger_dropped', 'ST4m_composite_owner_key_dropped'],
     'mutants-5': ['CCAPm_snippet_from_whole_body'],
+    # LP01p / GP01p install the owner-dropped reader bodies as their owner, mcp_reader: the kit allows pg_temp.as_reader
+    # in a DRY-RUN ONLY mutants stage only, so they run here (an EXECUTE as the call's role is refused with 42501: the
+    # call's role does not own the readers; first sends of controls-6's hand mutants, 2026-12-04)
+    'mutants-6': ['LP01p_policies_alone', 'GP01p_policies_alone'],
     'cap': ['CCAP_list_page_cost_independent_of_body_size'],
     'capture': ['CAP1_list_and_get_answers_captured'],
     'static': ['EX1_seven_bodies_extracted_each_edit_once', 'PRE1_precheck_md5s_equal_replay', 'GR1_new_functions_revoked_then_granted',
@@ -184,7 +188,7 @@ STAGE_UNITS = {
 
 # DRY-RUN DATABASE ONLY by ruling (ruling D f): every mutants stage, the cap stage (bodies above 200,000 characters) and
 # controls-4 (in-call apply and rollback). The kit adds every stage holding a drops_trigger unit.
-DRY_RUN_ONLY_BY_RULING = {'controls-4', 'controls-6', 'cap', 'capture', *[f'mutants-{i}' for i in range(1, 6)]}
+DRY_RUN_ONLY_BY_RULING = {'controls-4', 'controls-6', 'cap', 'capture', *[f'mutants-{i}' for i in range(1, 7)]}
 
 # Units that call a database-wide function. Each first counts other owners' rows (or, for OAuth clients, which have no
 # owner, rows not made by the fixture) the function could act on, as a number only, and does not call it unless the count
@@ -273,6 +277,7 @@ STAGE_LOCKS = {
     'mutants-3': ['reads', 'fixture_rows', 'switch_rows', 'pg_proc'],
     'mutants-4': ['reads', 'fixture_rows', 'switch_rows', 'pg_proc', 'trigger_drop'],
     'mutants-5': ['reads', 'cap_rows', 'pg_proc'],
+    'mutants-6': ['reads', 'fixture_rows', 'switch_rows', 'pg_proc'],
     'cap': ['reads', 'cap_rows'],
     'capture': ['reads', 'fixture_rows', 'switch_rows'],
 }
@@ -304,7 +309,7 @@ UNSPLITTABLE = {}
 DRY_RUN_REASONS = {
     'controls-4': 'second send, rollback and re-apply of M2 inside the call (ruling D)',
     'controls-6': 'row level security disabled on four message tables inside units: ACCESS EXCLUSIVE until the call ends (review 77fc5361c §2)',
-    **{f'mutants-{i}': 'every mutants stage (ruling D)' for i in range(1, 6)},
+    **{f'mutants-{i}': 'every mutants stage (ruling D)' for i in range(1, 7)},
     'cap': 'bodies above 200,000 characters (ruling D)',
     'capture': 'it captures the frame-v3 fixture on the dry-run database (reviewer M-4)',
 }
