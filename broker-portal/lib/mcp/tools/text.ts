@@ -2,7 +2,10 @@
  * Every text an AI app sees from the Keepr MCP tools (BACKLOG-4237, BACKLOG-4244, BACKLOG-4263):
  * tool names, titles, descriptions, argument descriptions and error messages.
  * Change wording here only; the tool modules read it from this file.
+ * Texts still waiting for the founder's approval live in lib/wording/pendingWording.ts and are read from there.
  */
+
+import { PENDING_WORDING } from '@/lib/wording/pendingWording';
 
 export const TOOL_TEXT = {
   get_status: {
@@ -178,6 +181,8 @@ export const TOOL_MESSAGES = {
   unavailable: 'Keepr could not answer. Try again.',
   read_only: 'This connection can only read from Keepr. It cannot change todos.',
   busy: 'Keepr is saving other changes to these todos right now. Try again in a few seconds.',
+  // BACKLOG-4272: PENDING wording, not approved by the founder (lib/wording/pendingWording.ts, P1)
+  computer_not_active: PENDING_WORDING.computer_not_active.text,
   todo_not_found: 'No saved todo or deal with that id.',
   unknown_tool: 'Unknown tool.',
   // find_people only (BACKLOG-4263 PR-8): the database's per-day cap on people searches
