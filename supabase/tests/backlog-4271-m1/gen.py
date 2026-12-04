@@ -160,6 +160,98 @@ OUTS.update(MG.OUTS)
 WRITE_TARGET = _re.compile(r'(?i)\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+((?:public|auth)\.\w+)')
 
 
+class NotApplied(Exception):
+    pass
+
+
+def applied(name, before, after, quiet=False):
+    """THE selftest helper (m2-sr-review.md "K2 stages on committed M2 at 77fc5361c" point 5): every selftest case of this
+    folder builds its input through it. It refuses an input equal to the unmutated one (MUTATION NOT APPLIED, a hard
+    failure) and prints MUTATION APPLIED otherwise. A case that only reads a state is a check (gen.py check), not a case."""
+    if before == after:
+        if not quiet:   # quiet only for the helper's own refusal case below, where the refusal is the expected answer
+            print(f'FAIL MUTATION NOT APPLIED {name}: the input is unchanged')
+        raise NotApplied(name)
+    print(f'MUTATION APPLIED {name}')
+    return after
+
+
+# CM1 / CM2: comments built from values (same point 5): CM1 reads the folder's stage-text sources, CM2 the generated files
+CM1_SOURCES = ('fixture.py', 'gen.py')
+# an f-string whose text starts a '--' comment (at its start or after a newline) and interpolates a value after it
+CM1_RE = _re.compile(r'\bf("""|\'\'\'|"|\')(?:\s*|(?:(?!\1).)*?\\n\s*)--\s(?:(?!\1).)*?\{')
+
+
+def comment_source_problems(sources=None):
+    """CM1: no f-string in the folder's stage-text sources builds a '--' comment from a value (sql_comment does)"""
+    if sources is None:
+        sources = {n: open(os.path.join(HERE, n), encoding='utf-8').read() for n in CM1_SOURCES}
+    p = []
+    for n, src in sources.items():
+        lines = src.splitlines()
+        if n == 'gen.py':   # the checks' own text quotes the pattern it looks for
+            a, b = src[:src.index('\nCM1_SOURCES = ')].count('\n') + 1, src[:src.index('\ndef measured_text_problems(')].count('\n') + 1
+            lines = lines[:a] + [''] * (b - a) + lines[b:]
+        for i, line in enumerate(lines, 1):
+            if CM1_RE.search(line):
+                p.append(f'CM1: {n}:{i} builds a -- comment from a value outside sql_comment: {line.strip()[:120]}')
+    return p
+
+
+def comment_line_problems(h=None, comments=None):
+    """CM2: every comment sql_comment made is one whole line of a generated stage file (a newline in its text would put
+    the rest of it outside the comment, as SQL)"""
+    h = HARNESSES if h is None else h
+    comments = FX.COMMENTS if comments is None else comments
+    lines = {x.strip() for t in h.values() for x in t.split('\n')}   # a unit the kit wraps (a precondition) is indented further
+    return [f'CM2: the generated comment {c.strip()[:100]!r} is not one whole line of any stage file' for c in sorted(set(comments))
+            if '\n' in c or c.strip() not in lines]
+
+
+def comment_selftest():
+    """CM1 / CM2: one red and one green case each way, every input through applied()"""
+    fails = 0
+    f = 'harness-m1-controls-1.sql'
+    n0 = len(FX.COMMENTS)
+    try:
+        line = FX.sql_comment('mutant anchor: v_x := 1; its control: R1_turn_off')
+        c = line.rstrip('\n')
+        u = M.STAGE_UNITS['controls-1'][0]
+        h = {f: applied('a generated comment written into a unit of controls-1 (in memory)', HARNESSES[f],
+                        HARNESSES[f].replace(KIT.unit(u), KIT.unit(u).replace(K.UNDO_ANCHOR, line + K.UNDO_ANCHOR), 1))}
+        g0 = comment_line_problems(h, [c])
+        print(('ok   green: ' if not g0 else 'FAIL not green: ') + 'a sql_comment line is one whole line of the stage' + (f' -> {g0[0]}' if g0 else ''))
+        fails += bool(g0)
+        h2 = {f: applied('the same comment split by a newline (the rest of its text left as SQL)', h[f],
+                         h[f].replace(c, c.replace(' its control:', '\n its control:', 1), 1))}
+        pr = comment_line_problems(h2, [c])
+        print(('ok   red: ' if pr else 'FAIL not red by its rule: ') + 'a comment split by a newline' + (f' -> {pr[0][:120]}' if pr else ''))
+        fails += not pr
+        a0 = "IF v_ok THEN"
+        a1 = applied('an anchor beginning with a newline, given to sql_comment', a0, '\n     ' + a0)
+        out = FX.sql_comment(f'mutant anchor: {a1}; its control: x')
+        ok = out.count('\n') == 1 and out.endswith('\n') and a0 in out
+        print(('ok   green: ' if ok else 'FAIL ') + f'sql_comment keeps it one line: {out.strip()[:90]!r}')
+        fails += not ok
+        src = open(os.path.join(HERE, 'fixture.py'), encoding='utf-8').read()
+        bad = applied('an f-string comment from a value added to fixture.py (in memory)', src,
+                      src.replace('\nWHO = ', '\nX = f"      -- owner {M1_FILE}\\n"\nWHO = ', 1))
+        pr = comment_source_problems({'fixture.py': bad})
+        print(('ok   red: ' if pr else 'FAIL not red by its rule: ') + 'a comment built outside sql_comment' + (f' -> {pr[0][:120]}' if pr else ''))
+        fails += not pr
+    except NotApplied:
+        fails += 1
+    finally:
+        del FX.COMMENTS[n0:]
+    try:
+        applied('the helper refusal path', 'x', 'x', quiet=True)
+        print('FAIL the selftest helper accepted an unchanged input')
+        fails += 1
+    except NotApplied:
+        print('ok   refused: the selftest helper refuses an unchanged input (expected here)')
+    return fails
+
+
 def measured_text_problems(harnesses=None, resend=None):
     """each MEASURED_MS entry names the repo md5 it was taken at; the stage text must still have it, unless the stage is
     declared in RESEND_D1 (then STALE, a warning in plain check, red in check --pr)"""
@@ -229,10 +321,7 @@ def rollback_rules(rb=None):
 
 def static_selftest():
     """each static check must go red on a mutated migration text (each mutation proven applied)"""
-    fails = 0
-    base = {k: v for k, v in static_results().items() if v}
-    print(('ok   ' if not base else 'FAIL ') + f'static checks green on the migration text ({sum(len(v) for v in base.values())} problems)')
-    fails += bool(base)
+    fails = 0   # (the unmutated "static checks green" state is read by check, not here)
     fn_text = ("CREATE OR REPLACE FUNCTION public._m4271_probe(p uuid)\nRETURNS void LANGUAGE sql AS $fn$ SELECT 1 $fn$;\n"
                "GRANT EXECUTE ON FUNCTION public._m4271_probe(uuid) TO authenticated;\n")
     cases = [
@@ -248,18 +337,19 @@ def static_selftest():
             print(f'FAIL MUTATION NOT APPLIED {name}: matched {MG.MIG.count(o_)} times')
             fails += 1
             continue
-        print(f'MUTATION APPLIED {name}')
-        mut = n_(MG.MIG) if callable(n_) else MG.MIG.replace(o_, n_, 1)
-        if mut == MG.MIG:
-            print(f'FAIL MUTATION NOT APPLIED {name}: the text is unchanged')
+        try:
+            mut = applied(name, MG.MIG, n_(MG.MIG) if callable(n_) else MG.MIG.replace(o_, n_, 1))
+        except NotApplied:
             fails += 1
             continue
         got = static_results(mut, {**GRANTS, '_m4271_probe': ['authenticated']})[sid]
         print(('ok   red: ' if got else 'FAIL stayed green: ') + f'{name} -> {got[0] if got else sid}')
         fails += not got
-    print(f'MUTATION APPLIED the rollback refusal on file rows removed')
-    mut = MG.ROLLBACK.replace(RB_FILES, 'false', 1)
-    got = rollback_rules(mut) if mut != MG.ROLLBACK else []
+    try:
+        mut = applied('the rollback refusal on file rows removed', MG.ROLLBACK, MG.ROLLBACK.replace(RB_FILES, 'false', 1))
+        got = rollback_rules(mut)
+    except NotApplied:
+        got = []
     print(('ok   red: ' if got else 'FAIL stayed green: ') + f'the rollback refusal on file rows removed -> {got[0] if got else "-"}')
     fails += not got
     return fails
@@ -281,7 +371,7 @@ if __name__ == '__main__':
               + [f'static {k}: {x}' for k, v in static_results().items() for x in v] + rollback_rules() + KIT.answer_problems()
               + KIT.body_problems() + KIT.readme_problems() + unit_write_problems() + measured_text_problems()[0]
               + ([] if _md5(FX.TODO_FP) == FX.TODO_FP_MD5 else ['C-T1: the todo-tables fingerprint expression differs from its source (TODO_FP_MD5)'])
-              + copy_equality_problems())
+              + copy_equality_problems() + comment_source_problems() + comment_line_problems())
         for x in measured_text_problems()[1]:
             print(x)
         for x in sp:
@@ -323,23 +413,27 @@ if __name__ == '__main__':
                 print(f'FAIL MUTATION NOT APPLIED a RETURN in the real unit {_u} of {_st}')
                 rc = 1
                 continue
-            _h = {**HARNESSES, _f: _t.replace(_b, _b.replace(K.UNDO_ANCHOR, '      RETURN;\n' + K.UNDO_ANCHOR), 1)}
-            print(f'MUTATION APPLIED a RETURN in the real unit {_u} of {_st}')
+            try:
+                _h = {**HARNESSES, _f: applied(f'a RETURN in the real unit {_u} of {_st}', _t, _t.replace(_b, _b.replace(K.UNDO_ANCHOR, '      RETURN;\n' + K.UNDO_ANCHOR), 1))}
+            except NotApplied:
+                rc = 1
+                continue
             _hit = [x for x in KIT.stage_problems(_h) if x.startswith(_f) and 'U1:' in x]
             print(('ok   red: ' if _hit else 'FAIL not red by its rule: ') + f'a RETURN in the real unit {_u} of {_st}' + (f' -> {_hit[0]}' if _hit else ''))
             rc = rc if _hit else 1
         # K1-2: an undeclared direct write in a real unit must turn the folder check red
         _u = 'R1_turn_off'
         _w = "      UPDATE public.cloud_deals SET last_synced_at = now() WHERE id = pg_temp.f('dD');\n"
-        _base = unit_write_problems()
-        print(('ok   ' if not _base else 'FAIL ') + f'unit writes as declared ({len(_base)} problems)')
-        rc = rc if not _base else 1
-        if _u not in FX.UNIT_BODIES:
+        # (the unmutated "unit writes as declared" state is read by check, not here)
+        try:
+            _mb = applied(f'an undeclared write in {_u}: {_w.strip()}', FX.UNIT_BODIES.get(_u, ''), _w + FX.UNIT_BODIES.get(_u, ''))
+        except NotApplied:
+            _mb = None
+        if _u not in FX.UNIT_BODIES or _mb is None:
             print(f'FAIL MUTATION NOT APPLIED an undeclared write in {_u}: the unit is not built')
             rc = 1
         else:
-            print(f'MUTATION APPLIED an undeclared write in {_u}: {_w.strip()}')
-            _hit = [x for x in unit_write_problems({**FX.UNIT_BODIES, _u: _w + FX.UNIT_BODIES[_u]}) if _u in x and 'public.cloud_deals' in x]
+            _hit = [x for x in unit_write_problems({**FX.UNIT_BODIES, _u: _mb}) if _u in x and 'public.cloud_deals' in x]
             print(('ok   red: ' if _hit else 'FAIL stayed green: ') + f'an undeclared write in {_u}' + (f' -> {_hit[0]}' if _hit else ''))
             rc = rc if _hit else 1
         # D1 bookkeeping: a stale stage taken out of RESEND_D1 must turn check red
@@ -347,25 +441,25 @@ if __name__ == '__main__':
         _st = next(iter(_rs), None)
         if _st is None:
             _s0 = next(iter(M.MEASURED_MS))
-            print(f'MUTATION APPLIED the measured text of {_s0} changed with no RESEND_D1 entry')
-            _hit = measured_text_problems({**HARNESSES, f'harness-m1-{_s0}.sql': HARNESSES[f'harness-m1-{_s0}.sql'] + '-- x\n'})[0]
+            _fs = f'harness-m1-{_s0}.sql'
+            _hit = measured_text_problems({**HARNESSES, _fs: applied(f'the measured text of {_s0} changed with no RESEND_D1 entry', HARNESSES[_fs], HARNESSES[_fs] + '-- x\n')})[0]
         else:
-            print(f'MUTATION APPLIED {_st} taken out of RESEND_D1')
-            _hit = measured_text_problems(resend={k: v for k, v in _rs.items() if k != _st})[0]
+            _hit = measured_text_problems(resend=applied(f'{_st} taken out of RESEND_D1', _rs, {k: v for k, v in _rs.items() if k != _st}))[0]
         print(('ok   red: ' if _hit else 'FAIL stayed green: ') + 'a measurement whose text changed, undeclared' + (f' -> {_hit[0]}' if _hit else ''))
         rc = rc if _hit else 1
         # ruling 4b: one character changed in the m1_migration copy turns the copy equality red
         _c = KIT.copy_text('m1_migration')
         _i = _c.index('message layout')
-        _m = _c[:_i] + 'M' + _c[_i + 1:]
-        if _m == _c:
-            print('FAIL MUTATION NOT APPLIED one character changed in the m1_migration copy')
+        try:
+            _m = applied('one character changed in the m1_migration copy', _c, _c[:_i] + 'M' + _c[_i + 1:])
+        except NotApplied:
+            _m = None
             rc = 1
-        else:
-            print('MUTATION APPLIED one character changed in the m1_migration copy')
+        if _m is not None:
             _hit = copy_equality_problems(_m)
             print(('ok   red: ' if _hit else 'FAIL stayed green: ') + 'the m1_migration copy with one character changed' + (f' -> {_hit[0]}' if _hit else ''))
             rc = rc if _hit else 1
+        rc = 1 if comment_selftest() else rc
         sf = static_selftest()
         print('static selftest: OK' if not sf else f'static selftest: {sf} FAILED')
         sys.exit(1 if rc or sf else 0)

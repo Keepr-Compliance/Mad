@@ -9,6 +9,17 @@ REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
 M1_FILE = '20261203100000_backlog_4271_message_layout.sql'
 TS_FILE = '20261123140000_backlog_4263_mcp_message_tools.sql'
 _m1 = open(os.path.join(REPO, 'supabase', 'migrations', M1_FILE), encoding='utf-8').read()
+# every '--' comment the folder builds from a value goes through sql_comment (gen.py check CM1 reads the sources, CM2 the
+# generated stage files): one line, newlines and runs of blanks collapsed, so no text can leave the comment
+COMMENTS = []
+
+
+def sql_comment(text, indent='      '):
+    """one '--' comment line (with its newline) for text; newlines and runs of blanks collapsed to one space"""
+    line = indent + '-- ' + ' '.join(str(text).split())
+    COMMENTS.append(line)
+    return line + '\n'
+
 
 # the real producers the fixture calls, at the bodies the database holds with 20261203100000 committed (the kit asserts
 # each md5 first)
