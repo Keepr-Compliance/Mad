@@ -538,6 +538,10 @@ FIXTURE_BODY = {'fixtures': FIXTURE, **{c: FIXTURE for c in CONTROLS},
                 # structure reads the catalogue only: its fixture asserts the committed layout and writes no row
                 'structure': "    PERFORM pg_temp.fx_check('M1 committed', to_regclass('public.cloud_messages') IS NOT NULL);\n"}
 REQUIRES_LEDGER = {s: ['20261203100000'] for s in ['fixtures', 'structure'] + CONTROLS}   # start from the committed M1 layout
+# The one fragment (reviewer ruling 2 on K1-4): dryrun-eligible-rows.sql, kind 'eligible', composed by the runner in front
+# of controls-3 only. A second foreign owner F2, built through the fixture's producers, in the states the database-wide
+# erase claim acts on; R6 and R6b must answer NOT_CALLED_OTHER_OWNERS_ROWS with a count >= 1, R6c passes (owner-scoped).
+FRAGMENTS = {'dryrun-eligible-rows.sql': {'kind': 'eligible', 'stages': ['controls-3']}}
 # phase A: the layout before both step-1 versions (ruling 3)
 EXCLUDES_LEDGER = {s: ['20261203100000', '20261203110000'] for s in PHASE_A}
 

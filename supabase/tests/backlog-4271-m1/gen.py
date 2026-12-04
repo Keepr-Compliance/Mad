@@ -58,7 +58,8 @@ WHAT = {
 README_PARTS = {
     'title': f'BACKLOG-4272 (K1): harness of migration {VERSION} (message layout, M1)',
     'header_id': 'BACKLOG-4272 M1',
-    'not_yet': 'The migration, its apply and rollback files, `dryrun-foreign-rows.sql` and\nthe production post-check are not written yet.',
+    'not_yet': 'The production post-check is not written yet. `dryrun-eligible-rows.sql` (the fragment of kind eligible) is composed\n'
+               'by the runner in front of controls-3 only, on the dry-run database; it is never sent alone.',
     'jest': 'broker-portal/__tests__/migrations/message-layout-4271.test.ts',
     'fixture_users': 'Fixture users (invented, created and deleted inside each rolled-back call): `fx4271-owner`, `fx4271-foreign`, and in\ncontrols-2 `fx4271-deleted`.',
 }
@@ -80,7 +81,8 @@ MIGRATION_EXISTS = any(f.startswith(VERSION + '_') for f in os.listdir(os.path.j
 DBWIDE_BODIES = {'cloud_blob_erase_claim': MG.CLAIM_BODY}
 # the fixture and the real unit bodies (fixture.py); stages without them stay scaffolds
 FX = _load('fixture4271m1', os.path.join(HERE, 'fixture.py'))
-for _k in ('FIXTURE_PRODUCERS', 'DIRECT_TABLES', 'FIXTURE_COPIES', 'FIXTURE_TABLES', 'FIXTURE_BODY', 'REQUIRES_LEDGER', 'EXCLUDES_LEDGER'):
+for _k in ('FIXTURE_PRODUCERS', 'DIRECT_TABLES', 'FIXTURE_COPIES', 'FIXTURE_TABLES', 'FIXTURE_BODY', 'REQUIRES_LEDGER', 'EXCLUDES_LEDGER',
+           'FRAGMENTS'):
     setattr(M, _k, getattr(FX, _k))
 # the README's fixture section: users, producers, direct tables, unit SUBSTITUTEs and the rows left out (fixture.py)
 README_PARTS['fixture_users'] = '\n'.join(
@@ -146,7 +148,7 @@ if not getattr(M, 'FINGERPRINT_OBJECTS', None):
 KIT = K.Kit(here=HERE, rel=REL, version=VERSION, label='harness-m1', tag='4271m1', result_marker='M4271_RESULT',
             file_prefix='harness-m1-', model=M, unit_body=UNIT_BODY, what=WHAT, readme_parts=README_PARTS,
             static_checks=STATIC_CHECKS, migration_exists=MIGRATION_EXISTS, dbwide_bodies=DBWIDE_BODIES,
-            extra_classes={f'apply-{VERSION}.sql': 'commits', f'rollback-{VERSION}.sql': 'commits', 'dryrun-foreign-rows.sql': 'fragment'},
+            extra_classes={f'apply-{VERSION}.sql': 'commits', f'rollback-{VERSION}.sql': 'commits', 'dryrun-eligible-rows.sql': 'fragment'},
             generated_bodies=[*MG.NEW.values(), *(MG.OLD[fn][2] for fn in MG.OLD),
                               *(MG.fn_body(MG.SCOPE, fn) for fn in MG.HELPER_SIGS)])
 HARNESSES, OUTS = KIT.HARNESSES, KIT.outs()
@@ -243,11 +245,11 @@ if __name__ == '__main__':
     a = sys.argv[1:]
     if a[:1] == ['check']:
         bad = []
-        if not call_shape.gen_check(HERE, {'harness-m1-fixtures.sql': 'rolled_back', 'harness-m1-structure.sql': 'rolled_back', 'harness-m1-controls-1.sql': 'rolled_back', 'harness-m1-controls-2.sql': 'rolled_back', 'harness-m1-controls-3.sql': 'rolled_back', 'harness-m1-controls-4.sql': 'rolled_back', 'harness-m1-controls-5.sql': 'rolled_back', 'harness-m1-controls-6.sql': 'rolled_back', 'harness-m1-mutants-1.sql': 'rolled_back', 'harness-m1-mutants-2.sql': 'rolled_back', 'harness-m1-mutants-3.sql': 'rolled_back', 'harness-m1-mutants-4.sql': 'rolled_back', 'harness-m1-mutants-5.sql': 'rolled_back', 'harness-m1-mutants-6.sql': 'rolled_back', 'apply-20261203100000.sql': 'commits', 'rollback-20261203100000.sql': 'commits', 'dryrun-foreign-rows.sql': 'fragment'}):
+        if not call_shape.gen_check(HERE, {'harness-m1-fixtures.sql': 'rolled_back', 'harness-m1-structure.sql': 'rolled_back', 'harness-m1-controls-1.sql': 'rolled_back', 'harness-m1-controls-2.sql': 'rolled_back', 'harness-m1-controls-3.sql': 'rolled_back', 'harness-m1-controls-4.sql': 'rolled_back', 'harness-m1-controls-5.sql': 'rolled_back', 'harness-m1-controls-6.sql': 'rolled_back', 'harness-m1-mutants-1.sql': 'rolled_back', 'harness-m1-mutants-2.sql': 'rolled_back', 'harness-m1-mutants-3.sql': 'rolled_back', 'harness-m1-mutants-4.sql': 'rolled_back', 'harness-m1-mutants-5.sql': 'rolled_back', 'harness-m1-mutants-6.sql': 'rolled_back', 'apply-20261203100000.sql': 'commits', 'rollback-20261203100000.sql': 'commits', 'dryrun-eligible-rows.sql': 'fragment'}):
             bad.append('call shape (folder)')
         if KIT.CALL_CLASSES != {**{f'harness-m1-{s}.sql': 'rolled_back' for s in KIT.STAGES if not K.is_race(s)},
                                 f'apply-{VERSION}.sql': 'commits', f'rollback-{VERSION}.sql': 'commits',
-                                'dryrun-foreign-rows.sql': 'fragment'}:  # races/: own table
+                                'dryrun-eligible-rows.sql': 'fragment'}:  # races/: own table
             bad.append('CALL_CLASSES differ from the classes written in check')
         disk = {k: open(os.path.join(REPO, k), encoding='utf-8').read() for k in OUTS if os.path.exists(os.path.join(REPO, k))}
         on_disk = {k[len(REL) + 1:]: v for k, v in disk.items() if k[len(REL) + 1:] in HARNESSES}
