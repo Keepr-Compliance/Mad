@@ -60,7 +60,7 @@ jest.mock('next/navigation', () => ({
 
 import SharedReportPage from '@/app/dashboard/reports/d/[id]/page';
 import { SaveAsReport } from '@/components/reports/SaveAsReport';
-import { DeleteReportButton } from '@/components/reports/ReportDefinitionActions';
+import { DeleteReportButton, UpdateReportButton } from '@/components/reports/ReportDefinitionActions';
 import { canReassign } from '@/components/reports/ReassignReport';
 import { resolveDefinitionFilters } from '@/lib/reports/datasets/submissions-filters';
 
