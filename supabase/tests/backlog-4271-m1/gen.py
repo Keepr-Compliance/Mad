@@ -22,6 +22,7 @@ the folder's configuration, texts and entry points. Writes:
   python3 gen.py verdict <out>...             several outputs: every stage of each family given is present once
   python3 gen.py pair <stage> <s1 out> <s2 out> one race pair, session 1 first: OK / NO RESULT / NOT OK (exit 0 / 4 / 1)
   python3 gen.py pre <out> <stage> <setup out>  the pair precondition against the setup's fingerprint (exit 0 / 1)
+  python3 gen.py fpdb <before out> <after out>  two FP-db answers: EQUAL character for character, else each differing table (exit 0 / 1)
 """
 import importlib.util as _ilu
 import os
@@ -123,6 +124,7 @@ README_PARTS['fixture_users'] = '\n'.join(
        '- The conversion (converted rows, link id = message id) and M0 are covered only by the dry-run-only stages of phase A '
        '(controls-5, M1 applied inside the call), not by these hosted-bound stages.'])
 import re as _re
+import json as _json
 import hashlib as _hl
 _md5 = lambda t: _hl.md5(t.encode('utf-8')).hexdigest()
 # (table, constraint, referenced table, delete action letter) of each cross-table key, read from the migration's FKS
@@ -420,6 +422,51 @@ def model_problems(src=None, rulings=None, race_rulings=None):
     return p
 
 
+def fpdb_answer(raw):
+    """(problem or None, {'md5', 'tail', 'fields', 'counts'}) from one FP-db answer (HTTP 400, P0001, FPDB_RESULT ... | list | FPDB_END)"""
+    lines = raw.replace('\r\n', '\n').split('\n')
+    if [l.strip() for l in lines if l.startswith('kt-sql: HTTP')] != ['kt-sql: HTTP 400']:
+        return 'not exactly one "kt-sql: HTTP 400" line (an HTTP 200 is an incident: stop)', None
+    try:
+        msg = _json.loads('\n'.join(l for l in lines if not l.startswith('kt-sql: ')).strip())['message']
+    except (ValueError, KeyError, TypeError):
+        return 'no JSON error envelope', None
+    m = _re.search(r'ERROR:  P0001: FPDB_RESULT md5 ([0-9a-f]{32}) (.*? \| FPDB_END)(?:\n|$)', msg, _re.S)
+    if not m:
+        return 'no complete FPDB_RESULT ... FPDB_END line (cut, or another error): ' + msg[:200].replace('\n', ' '), None
+    tail = m.group(2)
+    if _md5(tail) != m.group(1):
+        return f'the FPDB_RESULT md5 {m.group(1)} is not the md5 of its own text ({_md5(tail)})', None
+    head, lst, _end = tail.split(' | ')
+    f = head.split(' ')
+    fields = dict(zip(f[0::2], f[1::2]))
+    counts = dict(x.rsplit('=', 1) for x in lst.split(';') if x)
+    if _md5(lst) != fields.get('counts_md5') or str(len(counts)) != fields.get('tables'):
+        return 'the count list does not match its counts_md5 or its table number', None
+    return None, {'md5': m.group(1), 'tail': tail, 'fields': fields, 'counts': counts}
+
+
+def fpdb_compare(before_raw, after_raw):
+    """(lines, verdict): EQUAL only when the two FP-db answers are equal character for character; otherwise each differing
+    md5 and each table whose count differs (or that exists on one side only)"""
+    pa, a = fpdb_answer(before_raw)
+    pb, b = fpdb_answer(after_raw)
+    if pa or pb:
+        return [f'NOT OK fp-db: before: {pa or "ok"}; after: {pb or "ok"}'], 'NOT OK'
+    out = [f"before md5 {a['md5']} ({a['fields'].get('tables')} tables), after md5 {b['md5']} ({b['fields'].get('tables')} tables)"]
+    for k in sorted(set(a['fields']) | set(b['fields'])):
+        if k not in ('counts_md5', 'tables') and a['fields'].get(k) != b['fields'].get(k):
+            out.append(f"DIFF {k}: {a['fields'].get(k)} -> {b['fields'].get(k)}")
+    for t in sorted(set(a['counts']) | set(b['counts'])):
+        if a['counts'].get(t) != b['counts'].get(t):
+            out.append(f"DIFF count {t}: {a['counts'].get(t, 'absent')} -> {b['counts'].get(t, 'absent')}")
+    if a['tail'] == b['tail']:
+        out.append('EQUAL fp-db: character for character')
+        return out, 'EQUAL'
+    out.append('NOT EQUAL fp-db: STOP (see the DIFF lines)')
+    return out, 'NOT EQUAL'
+
+
 RB_FILES = "EXISTS (SELECT 1 FROM public.cloud_message_files)"
 # ruling 4b (m1-sr-review.md "K1 delta at dc8bc71f9"): the copy controls-5 EXECUTEs is the whole committed migration file:
 # the copy plus the file's remaining text (whitespace only) has the migration's md5
@@ -670,6 +717,29 @@ if __name__ == '__main__':
                 _hit, rc = [], 1
             print(('ok   red: ' if _hit else 'FAIL stayed green: ') + _nm + (f' -> {_hit[0]}' if _hit else ''))
             rc = rc if _hit else 1
+        # FP-db reader (item 2): a canned answer in the shape fp-db.sql raises; one count changed -> NOT EQUAL naming the table; the end cut -> NOT OK
+        def _fp(lst):
+            _t = ('counts_md5 ' + _md5(lst) + ' tables ' + str(len([x for x in lst.split(';') if x])) + ' switches ' + 'a' * 32 + ' mcp_settings ' + 'b' * 32
+                  + ' mcp_write_settings ' + 'c' * 32 + ' ledger ' + 'd' * 32 + ' functions ' + 'e' * 32 + ' | ' + lst + ' | FPDB_END')
+            return _json.dumps({'message': f'Failed to run sql query: ERROR:  P0001: FPDB_RESULT md5 {_md5(_t)} {_t}\nCONTEXT:  PL/pgSQL function inline_code_block line 30 at RAISE\n'}) + '\nkt-sql: HTTP 400\n'
+        _l0 = 'auth.users=3;public.billing_change_log=7;public.organizations=2;'
+        _v = fpdb_compare(_fp(_l0), _fp(_l0))[1]
+        print(('ok   green: ' if _v == 'EQUAL' else 'FAIL not green: ') + f'fp-db reader: two equal answers -> {_v}')
+        rc = rc if _v == 'EQUAL' else 1
+        try:
+            _ls, _v = fpdb_compare(_fp(_l0), _fp(applied('fp-db: public.billing_change_log 7 -> 8 in the second answer', _l0, _l0.replace('billing_change_log=7', 'billing_change_log=8'))))
+            _ok = _v == 'NOT EQUAL' and any('public.billing_change_log: 7 -> 8' in x for x in _ls)
+        except NotApplied:
+            _ok, _ls = False, []
+        print(('ok   red: ' if _ok else 'FAIL not red: ') + 'fp-db reader: a count differs -> ' + ' / '.join(x for x in _ls if x.startswith('DIFF'))[:150])
+        rc = rc if _ok else 1
+        try:
+            _cut = applied('fp-db: the answer cut before FPDB_END', _fp(_l0), _fp(_l0).replace(' | FPDB_END', ' | FPDB_EN', 1))
+            _v = fpdb_compare(_fp(_l0), _cut)[1]
+        except NotApplied:
+            _v = None
+        print(('ok   red: ' if _v == 'NOT OK' else 'FAIL not red: ') + f'fp-db reader: an answer without its FPDB_END -> {_v}')
+        rc = rc if _v == 'NOT OK' else 1
         rc = 1 if comment_selftest() else rc
         sf = static_selftest()
         print('static selftest: OK' if not sf else f'static selftest: {sf} FAILED')
@@ -686,6 +756,10 @@ if __name__ == '__main__':
         lines, v = KIT.report_pre(open(a[1], encoding='utf-8').read(), f'{a[2]}-pre', open(a[3], encoding='utf-8').read())
         print('\n'.join(lines))
         sys.exit(0 if v == 'OK' else 1)
+    if a[:1] == ['fpdb'] and len(a) == 3:
+        lines, v = fpdb_compare(open(a[1], encoding='utf-8').read(), open(a[2], encoding='utf-8').read())
+        print('\n'.join(lines))
+        sys.exit(0 if v == 'EQUAL' else 1)
     if a[:1] == ['verdict']:
         lines, v = KIT.verdict([open(f, encoding='utf-8').read() for f in a[1:]])
         print('\n'.join(lines))
