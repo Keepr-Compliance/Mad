@@ -762,7 +762,7 @@
   ],
   "files": {
     "supabase/tests/backlog-4271-m1/harness-m1-controls-1.sql": "9aba905f3c26fef72b1ebae7baa3f809",
-    "supabase/tests/backlog-4271-m1/harness-m1-controls-2.sql": "afb244e669479be6bf07989366afbdc9",
+    "supabase/tests/backlog-4271-m1/harness-m1-controls-2.sql": "13d1978798186008767eb4bde8b4319d",
     "supabase/tests/backlog-4271-m1/harness-m1-controls-3.sql": "bff36f46dff5eaf5af7c0d0ae9c38788",
     "supabase/tests/backlog-4271-m1/harness-m1-controls-4.sql": "0f461e7982138ef9abde7e84dc8c1919",
     "supabase/tests/backlog-4271-m1/harness-m1-controls-5.sql": "3a29abf06fc81535db6ef9a5a80dc917",

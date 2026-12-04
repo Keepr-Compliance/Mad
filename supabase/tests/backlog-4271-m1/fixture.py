@@ -487,7 +487,7 @@ UNITS = {
 }
 
 # the stages whose units are built (each enabled with its measurement: rule R5)
-BUILT = ['fixtures', 'structure', 'controls-1']
+BUILT = ['fixtures', 'structure', 'controls-1', 'controls-2']
 _STAGE = {'controls-1': ['R1_turn_off', 'R2_daily_purge', 'R2b_purge_keeps_message_with_other_live_link'],
           'controls-2': ['R3_delete_for_good', 'R4_account_deletion'],
           'controls-3': ['R5_soft_remove_restore_table_half', 'R6_erase_claim_live', 'R6b_erase_blobs_fence_message_files',
