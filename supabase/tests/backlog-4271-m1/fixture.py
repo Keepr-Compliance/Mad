@@ -12,7 +12,7 @@ _m1 = open(os.path.join(REPO, 'supabase', 'migrations', M1_FILE), encoding='utf-
 
 # the real producers the fixture calls, at the bodies the database holds with 20261203100000 committed (the kit asserts
 # each md5 first)
-FIXTURE_PRODUCERS = {
+FIXTURE_PRODUCERS_M1 = {
     'public.assign_member_addon(uuid,uuid,text,boolean,timestamp with time zone)': 'bb7adef0e33e289adb26588ab2bacc73',
     'public.set_my_cloud_autosave(uuid,boolean,integer,uuid)': '4af58ae42a0b2bb90deec5793599f704',
     'public.cloud_upsert_deal(uuid,jsonb)': '49fe9c6b681dadbc5311c30f4d2f472d',
@@ -20,6 +20,21 @@ FIXTURE_PRODUCERS = {
     'public.cloud_tombstone(uuid,uuid,text,uuid[])': 'dbbeb05a945a1a0bebb638db8254f37c',
     'public.cloud_register_blob(uuid,uuid,text,bigint,text)': 'e93b0145e909eb893e4a8be7ab05e160',
 }
+# Phase A (reviewer ruling 3, kit K-F): the stages that start from the layout BEFORE 20261203100000 and apply M1 inside the
+# call. Their fixture writes the "before" rows through the pre-M1 producers; the kit derives every pin of this set from
+# the frozen migration files up to the version just before 20261203100000 (20261123180000) and `check` is red when one
+# differs. The in-call assert is the measurement: on a database whose body differs the stage refuses before its fixture.
+PHASE_A = ['controls-5', 'controls-6', *[f'mutants-{i}' for i in range(1, 7)]]
+FIXTURE_PRODUCERS_PRE_M1 = {
+    'public.assign_member_addon(uuid,uuid,text,boolean,timestamp with time zone)': 'bb7adef0e33e289adb26588ab2bacc73',
+    'public.set_my_cloud_autosave(uuid,boolean,integer,uuid)': 'a7c3e96f6503fadf85dc2f6980d8942d',
+    'public.cloud_upsert_deal(uuid,jsonb)': '49fe9c6b681dadbc5311c30f4d2f472d',
+    'public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)': 'bf47b37b6978a5fd28900f325ad7dccb',
+    'public.cloud_tombstone(uuid,uuid,text,uuid[])': '0377717bb08178e111b2bff2767ffd85',
+    'public._mcp_r_get_message(uuid,integer)': '9ca086720cde47ec1c00397aabf4b78a',
+    'public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)': 'fc083af905f66bcd6dfc8c0e5aa20636',
+}
+FIXTURE_PRODUCERS = {None: FIXTURE_PRODUCERS_M1, **{s: FIXTURE_PRODUCERS_PRE_M1 for s in PHASE_A}}
 # tables written directly, each because its real producer is not a SQL function the fixture can call
 DIRECT_TABLES = {
     'auth.users': 'GoTrue writes it (sign-up); no SQL producer',
@@ -523,7 +538,8 @@ FIXTURE_BODY = {'fixtures': FIXTURE, **{c: FIXTURE for c in CONTROLS},
                 # structure reads the catalogue only: its fixture asserts the committed layout and writes no row
                 'structure': "    PERFORM pg_temp.fx_check('M1 committed', to_regclass('public.cloud_messages') IS NOT NULL);\n"}
 REQUIRES_LEDGER = {s: ['20261203100000'] for s in ['fixtures', 'structure'] + CONTROLS}   # start from the committed M1 layout
-EXCLUDES_LEDGER = {}
+# phase A: the layout before both step-1 versions (ruling 3)
+EXCLUDES_LEDGER = {s: ['20261203100000', '20261203110000'] for s in PHASE_A}
 
 UNIT_BODIES = {
     'FX1_new_writer_link_id_differs': (

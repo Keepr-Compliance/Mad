@@ -48,6 +48,10 @@ DECLARE
 BEGIN
   r := r || jsonb_build_object('t_start', clock_timestamp(),
     'ledger_version', (SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version = '20261203100000'));
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = '20261203100000') OR EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = '20261203110000') THEN   /*LEDGER:check*/
+    na := true;
+    r := r || jsonb_build_object('not_applicable', 'ledger: excludes 20261203100000, excludes 20261203110000');
+  END IF;
   fp0 := md5(concat_ws('|',
       coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
                 FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_fence_unreferenced(uuid,uuid[])')), '(absent d3da5d4a6b6bb0d5c7707554dde8008c)'),
@@ -357,23 +361,26 @@ $hk$;
     /*HELPERS:end*/
     EXECUTE $hk$CREATE FUNCTION pg_temp.fx_check(name text, ok boolean) RETURNS void LANGUAGE plpgsql AS $k$
 BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; END $k$$hk$;   /*FXCHECK*/
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer)')) IS DISTINCT FROM '9ca086720cde47ec1c00397aabf4b78a' THEN
+      RAISE EXCEPTION 'fixture producer % is not at body %', '1', '9ca086720cde47ec1c00397aabf4b78a';
+    END IF;
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.assign_member_addon(uuid,uuid,text,boolean,timestamp with time zone)')) IS DISTINCT FROM 'bb7adef0e33e289adb26588ab2bacc73' THEN
-      RAISE EXCEPTION 'fixture producer % is not at body %', '1', 'bb7adef0e33e289adb26588ab2bacc73';
+      RAISE EXCEPTION 'fixture producer % is not at body %', '2', 'bb7adef0e33e289adb26588ab2bacc73';
     END IF;
-    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)')) IS DISTINCT FROM 'e93b0145e909eb893e4a8be7ab05e160' THEN
-      RAISE EXCEPTION 'fixture producer % is not at body %', '2', 'e93b0145e909eb893e4a8be7ab05e160';
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)')) IS DISTINCT FROM 'fc083af905f66bcd6dfc8c0e5aa20636' THEN
+      RAISE EXCEPTION 'fixture producer % is not at body %', '3', 'fc083af905f66bcd6dfc8c0e5aa20636';
     END IF;
-    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')) IS DISTINCT FROM 'dbbeb05a945a1a0bebb638db8254f37c' THEN
-      RAISE EXCEPTION 'fixture producer % is not at body %', '3', 'dbbeb05a945a1a0bebb638db8254f37c';
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')) IS DISTINCT FROM '0377717bb08178e111b2bff2767ffd85' THEN
+      RAISE EXCEPTION 'fixture producer % is not at body %', '4', '0377717bb08178e111b2bff2767ffd85';
     END IF;
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_deal(uuid,jsonb)')) IS DISTINCT FROM '49fe9c6b681dadbc5311c30f4d2f472d' THEN
-      RAISE EXCEPTION 'fixture producer % is not at body %', '4', '49fe9c6b681dadbc5311c30f4d2f472d';
+      RAISE EXCEPTION 'fixture producer % is not at body %', '5', '49fe9c6b681dadbc5311c30f4d2f472d';
     END IF;
-    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)')) IS DISTINCT FROM '59c5fa90b6ddf25d566e210503b4faac' THEN
-      RAISE EXCEPTION 'fixture producer % is not at body %', '5', '59c5fa90b6ddf25d566e210503b4faac';
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)')) IS DISTINCT FROM 'bf47b37b6978a5fd28900f325ad7dccb' THEN
+      RAISE EXCEPTION 'fixture producer % is not at body %', '6', 'bf47b37b6978a5fd28900f325ad7dccb';
     END IF;
-    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)')) IS DISTINCT FROM '4af58ae42a0b2bb90deec5793599f704' THEN
-      RAISE EXCEPTION 'fixture producer % is not at body %', '6', '4af58ae42a0b2bb90deec5793599f704';
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)')) IS DISTINCT FROM 'a7c3e96f6503fadf85dc2f6980d8942d' THEN
+      RAISE EXCEPTION 'fixture producer % is not at body %', '7', 'a7c3e96f6503fadf85dc2f6980d8942d';
     END IF;
     /*FIXTURE:body*/
     fx := fx || jsonb_build_object('placeholder', 'PLACEHOLDER');   /*FIXTURE:placeholder*/

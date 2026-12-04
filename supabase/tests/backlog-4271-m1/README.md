@@ -134,7 +134,7 @@ C-I2b adds three new accounts (`fx4271-new-*`); R4 deletes A.
 
 ### Fixture (fixtures, controls-1..4): producers, direct tables, SUBSTITUTEs
 
-Real producers (the kit asserts each body md5 before the fixture runs):
+Real producers (the kit asserts each body md5 before the fixture runs; derived from the frozen migrations, `check` red when a pin differs):
 
 - `public.assign_member_addon(uuid,uuid,text,boolean,timestamp with time zone)` `bb7adef0e33e289adb26588ab2bacc73`
 - `public.cloud_register_blob(uuid,uuid,text,bigint,text)` `e93b0145e909eb893e4a8be7ab05e160`
@@ -142,6 +142,16 @@ Real producers (the kit asserts each body md5 before the fixture runs):
 - `public.cloud_upsert_deal(uuid,jsonb)` `49fe9c6b681dadbc5311c30f4d2f472d`
 - `public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)` `59c5fa90b6ddf25d566e210503b4faac`
 - `public.set_my_cloud_autosave(uuid,boolean,integer,uuid)` `4af58ae42a0b2bb90deec5793599f704`
+
+Phase-A stages (`controls-5`, `controls-6`, `mutants-1`, `mutants-2`, `mutants-3`, `mutants-4`, `mutants-5`, `mutants-6`): the layout before 20261203100000 (EXCLUDES_LEDGER 20261203100000 and 20261203110000); their fixture asserts the pre-M1 producers:
+
+- `public._mcp_r_get_message(uuid,integer)` `9ca086720cde47ec1c00397aabf4b78a`
+- `public.assign_member_addon(uuid,uuid,text,boolean,timestamp with time zone)` `bb7adef0e33e289adb26588ab2bacc73`
+- `public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)` `fc083af905f66bcd6dfc8c0e5aa20636`
+- `public.cloud_tombstone(uuid,uuid,text,uuid[])` `0377717bb08178e111b2bff2767ffd85`
+- `public.cloud_upsert_deal(uuid,jsonb)` `49fe9c6b681dadbc5311c30f4d2f472d`
+- `public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)` `bf47b37b6978a5fd28900f325ad7dccb`
+- `public.set_my_cloud_autosave(uuid,boolean,integer,uuid)` `a7c3e96f6503fadf85dc2f6980d8942d`
 
 Tables the fixture writes directly (DIRECT_TABLES), each with its reason:
 

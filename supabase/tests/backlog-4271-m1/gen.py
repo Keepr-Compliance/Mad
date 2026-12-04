@@ -87,8 +87,12 @@ README_PARTS['fixture_users'] = '\n'.join(
     ['Fixture users (invented, created and deleted inside each rolled-back call): `fx4271-owner` (A) and `fx4271-foreign` (F);',
      'C-I2b adds three new accounts (`fx4271-new-*`); R4 deletes A.', '',
      '### Fixture (fixtures, controls-1..4): producers, direct tables, SUBSTITUTEs', '',
-     'Real producers (the kit asserts each body md5 before the fixture runs):', '']
-    + [f'- `{k}` `{v}`' for k, v in sorted(FX.FIXTURE_PRODUCERS.items())]
+     'Real producers (the kit asserts each body md5 before the fixture runs; derived from the frozen migrations, `check` red '
+     'when a pin differs):', '']
+    + [f'- `{k}` `{v}`' for k, v in sorted(FX.FIXTURE_PRODUCERS_M1.items())]
+    + ['', 'Phase-A stages (' + ', '.join(f'`{s}`' for s in FX.PHASE_A) + '): the layout before 20261203100000 '
+       '(EXCLUDES_LEDGER 20261203100000 and 20261203110000); their fixture asserts the pre-M1 producers:', '']
+    + [f'- `{k}` `{v}`' for k, v in sorted(FX.FIXTURE_PRODUCERS_PRE_M1.items())]
     + ['', 'Tables the fixture writes directly (DIRECT_TABLES), each with its reason:', '']
     + [f'- `{k}`: {v}' for k, v in sorted(FX.DIRECT_TABLES.items())]
     + ['', 'Direct writes inside units (the kit reads only the fixture for F5), each a SUBSTITUTE or a negative control\'s '
