@@ -382,6 +382,44 @@ def unit_write_problems(bodies=None):
     return p
 
 
+# m1-sr-review.md "K1 at 7be4bc974" 1.5: mutants ruled equivalent that are not PLANNED ids (no stage runs them); each must
+# be recorded in MUTANT_RULINGS
+RULED_OFF_PLAN = ('R6m_cut_dropped_inside_delete', 'R8bm_messages_locked_before_deal', 'R8cm_no_settings_lock')
+STAGE_NAME_RE = _re.compile(r'(?<![\w-])(?:controls|mutants|races)-[\w-]*\w')   # not a calls.log label such as k1c-controls-4-ct1m
+
+
+def model_problems(src=None, rulings=None, race_rulings=None):
+    """model.py: no top-level name assigned twice (read with ast: a later assignment silently replaces an earlier one);
+    every RULED_OFF_PLAN mutant in MUTANT_RULINGS and not a PLANNED id; no ruling names a stage that is not in STAGES"""
+    import ast as _ast
+    src = open(os.path.join(HERE, 'model.py'), encoding='utf-8').read() if src is None else src
+    rulings = M.MUTANT_RULINGS if rulings is None else rulings
+    race_rulings = M.RACE_RULINGS if race_rulings is None else race_rulings
+    p, seen = [], {}
+    for node in _ast.parse(src).body:
+        targets = node.targets if isinstance(node, _ast.Assign) else [node.target] if isinstance(node, (_ast.AnnAssign, _ast.AugAssign)) else []
+        names = [n.id for t in targets for n in _ast.walk(t) if isinstance(n, _ast.Name)]
+        if isinstance(node, (_ast.FunctionDef, _ast.ClassDef)):
+            names.append(node.name)
+        for n in names:
+            if n in seen and not isinstance(node, _ast.AugAssign):
+                p.append(f'model: top-level name {n} assigned at line {seen[n]} and again at line {node.lineno}')
+            seen.setdefault(n, node.lineno)
+    for k in RULED_OFF_PLAN:
+        if k not in rulings:
+            p.append(f'model: {k} is ruled equivalent (m1-sr-review.md "K1 at 7be4bc974" 1.5) and missing from MUTANT_RULINGS')
+        elif k in M.PLANNED:
+            p.append(f'model: {k} is a PLANNED id; a ruled off-plan mutant has no stage')
+    for d in (rulings, race_rulings):
+        for k, v in d.items():
+            if not isinstance(v, tuple) or len(v) != 2:
+                p.append(f'model: ruling {k} is not (status, reason)')
+                continue
+            for s in sorted(set(STAGE_NAME_RE.findall(' '.join(v))) - set(M.STAGES)):
+                p.append(f'model: ruling {k} names stage {s}, which is not in STAGES')
+    return p
+
+
 RB_FILES = "EXISTS (SELECT 1 FROM public.cloud_message_files)"
 # ruling 4b (m1-sr-review.md "K1 delta at dc8bc71f9"): the copy controls-5 EXECUTEs is the whole committed migration file:
 # the copy plus the file's remaining text (whitespace only) has the migration's md5
@@ -497,7 +535,7 @@ if __name__ == '__main__':
               + [f'static {k}: {x}' for k, v in static_results().items() for x in v] + rollback_rules() + guard_query_problems() + KIT.answer_problems()
               + KIT.body_problems() + KIT.readme_problems() + unit_write_problems() + measured_text_problems()[0]
               + ([] if _md5(FX.TODO_FP) == FX.TODO_FP_MD5 else ['C-T1: the todo-tables fingerprint expression differs from its source (TODO_FP_MD5)'])
-              + copy_equality_problems() + comment_source_problems() + comment_line_problems() + composed_run_problems() + race_file_problems())
+              + copy_equality_problems() + comment_source_problems() + comment_line_problems() + composed_run_problems() + race_file_problems() + model_problems())
         for x in measured_text_problems()[1]:
             print(x)
         for x in sp:
@@ -619,6 +657,19 @@ if __name__ == '__main__':
                 RC.TWIN_EDITS = _saved
         except NotApplied:
             rc = 1
+        # model.py (m1-sr-review.md "K1 at 7be4bc974" 1.5): a name assigned twice, an off-plan ruling missing, a ruling naming no stage
+        _src = open(os.path.join(HERE, 'model.py'), encoding='utf-8').read()
+        _mr = dict(M.MUTANT_RULINGS)
+        for _nm, _kw in (('a top-level name of model.py assigned twice (NEG appended again)', lambda: {'src': applied('a top-level name of model.py assigned twice (NEG appended again)', _src, _src + "\nNEG = 'N0_noop'\n")}),
+                         ('MUTANT_RULINGS assigned twice (the old dict appended)', lambda: {'src': applied('MUTANT_RULINGS assigned twice (the old dict appended)', _src, _src + "\nMUTANT_RULINGS = {}\n")}),
+                         ('R8bm taken out of MUTANT_RULINGS', lambda: {'rulings': applied('R8bm taken out of MUTANT_RULINGS', _mr, {k: v for k, v in _mr.items() if k != 'R8bm_messages_locked_before_deal'})}),
+                         ('R6m ruled as a race of stage races-1-m', lambda: {'rulings': applied('R6m ruled as a race of stage races-1-m', _mr, {**_mr, 'R6m_cut_dropped_inside_delete': ('race (stage races-1-m)', 'old text')})})):
+            try:
+                _hit = model_problems(**_kw())
+            except NotApplied:
+                _hit, rc = [], 1
+            print(('ok   red: ' if _hit else 'FAIL stayed green: ') + _nm + (f' -> {_hit[0]}' if _hit else ''))
+            rc = rc if _hit else 1
         rc = 1 if comment_selftest() else rc
         sf = static_selftest()
         print('static selftest: OK' if not sf else f'static selftest: {sf} FAILED')
