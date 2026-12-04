@@ -270,9 +270,11 @@ STAGE_LOCKS = {
 # a change of STAGES / STAGE_UNITS only), or declared in UNSPLITTABLE with its reason.
 MEASURED_MS = {
     'fixtures': (232, '2026-12-04T01:49:11Z\t30.6s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-fixtures.sql\trepo f8d568bed7abf3ac337cbe8c684f1989\tsent 8a1c0a47dbe5f62c5458612fcb2a69a5\tkt-sql: HTTP 400\ts-fixtures', '8a1c0a47dbe5f62c5458612fcb2a69a5'),
+    'structure': (78, '2026-12-04T01:51:41Z\t1.6s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-structure.sql\trepo 6ce61fbf3cfc9fa7e42946ed068904ea\tsent 1f6f2996f0bd232630951fd2a7bf8bb2\tkt-sql: HTTP 400\ts-structure', '1f6f2996f0bd232630951fd2a7bf8bb2'),
 }
 MEASURED_FIXTURE_MS = {
     'fixtures': (215, '2026-12-04T01:49:11Z\t30.6s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-fixtures.sql\trepo f8d568bed7abf3ac337cbe8c684f1989\tsent 8a1c0a47dbe5f62c5458612fcb2a69a5\tkt-sql: HTTP 400\ts-fixtures', '8a1c0a47dbe5f62c5458612fcb2a69a5'),
+    'structure': (42, '2026-12-04T01:51:41Z\t1.6s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-structure.sql\trepo 6ce61fbf3cfc9fa7e42946ed068904ea\tsent 1f6f2996f0bd232630951fd2a7bf8bb2\tkt-sql: HTTP 400\ts-structure', '1f6f2996f0bd232630951fd2a7bf8bb2'),
 }
 UNSPLITTABLE = {}
 
