@@ -145,11 +145,17 @@ STRUCTURE_UNITS = {
 MU = _load('mutants4271m1', os.path.join(HERE, 'mutants.py'))
 MUT_UNITS, MUT_BODIES = MU.build(FX, MG, K, STRUCTURE_UNITS, open(os.path.join(REPO, 'supabase', 'migrations', FX.M1_FILE), encoding='utf-8').read(),
                                  dbwide=set(M.DBWIDE_CALLS))
-UNIT_BODY = {**FX.UNIT_BODIES, **STRUCTURE_UNITS, **MUT_UNITS, None: UNIT_BODY}
 # the rollback part's catalogue fingerprint (FP0): every function M1 writes and its four tables (unless the model names them)
 if not getattr(M, 'FINGERPRINT_OBJECTS', None):
     M.FINGERPRINT_OBJECTS = ([f"function:{MG.SIGS[fn] if MG.SIGS[fn].startswith('public.') else 'public.' + MG.SIGS[fn]}" for fn in sorted(MG.SIGS)]
                              + [f'table:public.{t}' for t in MG.NEW_TABLES])
+# phase A after controls-5 (mutants.build_phase_a): slot units of controls-6 (RBRA), controls-7 and mutants-5, and the
+# declared mutant copies; RBRA reads the catalogue with the kit's own FP0 expression (the same text as the rollback part's)
+import types as _types
+M.UCOPY_MUTANTS = dict(MU.UCOPY_MUTANTS)
+PHASE_A_UNITS = MU.build_phase_a(FX, K, K.Kit.fp0_sql(_types.SimpleNamespace(fingerprint_objects=list(M.FINGERPRINT_OBJECTS))))
+FX.UNIT_BODIES.update(PHASE_A_UNITS)
+UNIT_BODY = {**FX.UNIT_BODIES, **STRUCTURE_UNITS, **MUT_UNITS, None: UNIT_BODY}
 KIT = K.Kit(here=HERE, rel=REL, version=VERSION, label='harness-m1', tag='4271m1', result_marker='M4271_RESULT',
             file_prefix='harness-m1-', model=M, unit_body=UNIT_BODY, what=WHAT, readme_parts=README_PARTS,
             static_checks=STATIC_CHECKS, migration_exists=MIGRATION_EXISTS, dbwide_bodies=DBWIDE_BODIES,

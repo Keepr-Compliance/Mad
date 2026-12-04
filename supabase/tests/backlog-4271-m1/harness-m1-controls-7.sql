@@ -31,7 +31,7 @@ $guard4271m1$;
 SET LOCAL statement_timeout = '25s';
 DO $stage4271m1$
 DECLARE
-  r jsonb := jsonb_build_object('mode', 'controls-7', 'scaffold', true);
+  r jsonb := jsonb_build_object('mode', 'controls-7', 'scaffold', false);
   res text;
   cut boolean := false;
   t_u timestamptz;
@@ -383,7 +383,1348 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
       RAISE EXCEPTION 'fixture producer % is not at body %', '7', 'a7c3e96f6503fadf85dc2f6980d8942d';
     END IF;
     /*FIXTURE:body*/
-    fx := fx || jsonb_build_object('placeholder', 'PLACEHOLDER');   /*FIXTURE:placeholder*/
+    PERFORM pg_temp.put('RUN', gen_random_uuid());
+    PERFORM pg_temp.put('A', gen_random_uuid());
+    PERFORM pg_temp.put('O', gen_random_uuid());
+    PERFORM pg_temp.put('IA', gen_random_uuid());
+    PERFORM pg_temp.fx_check('the layout before 20261203100000', to_regclass('public.cloud_messages') IS NULL AND to_regclass('public.cloud_deal_messages') IS NOT NULL);
+    -- set directly (DIRECT_TABLES): the user, its organization, membership and plan, the release switches
+    SET LOCAL session_replication_role = replica;
+    INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+    VALUES (pg_temp.f('A'), 'fx4271-owner-' || left(pg_temp.s('RUN'), 8) || '@example.test', 'authenticated', 'authenticated',
+            '00000000-0000-0000-0000-000000000000', '{"provider":"email"}', '{}', now(), now());
+    INSERT INTO public.users (id, email, oauth_provider, oauth_id, display_name)
+    VALUES (pg_temp.f('A'), 'fx4271-owner-' || left(pg_temp.s('RUN'), 8) || '@example.test', 'email', pg_temp.s('A'), 'Fixture 4271') ON CONFLICT (id) DO NOTHING;
+    INSERT INTO public.organizations (id, name, slug) VALUES (pg_temp.f('O'), 'Fixture 4271', 'fx4271-' || left(pg_temp.s('RUN'), 12));
+    INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status)
+    VALUES (gen_random_uuid(), pg_temp.f('O'), pg_temp.f('A'), 'agent', 'active');
+    INSERT INTO public.organization_plans (organization_id, plan_id, feature_overrides)
+    VALUES (pg_temp.f('O'), (SELECT id FROM public.plans WHERE tier = 'team' ORDER BY sort_order, name LIMIT 1), '{"cloud_autosave_assignable":{"enabled":true}}');
+    SET LOCAL session_replication_role = origin;
+    UPDATE public.cloud_release_switches SET one_computer = false, messages_upload = true WHERE id;
+    -- the pre-M1 producers (FIXTURE_PRODUCERS['controls-5'])
+    PERFORM set_config('fx.org', pg_temp.s('O'), true);
+    PERFORM set_config('fx.user', pg_temp.s('A'), true);
+    PERFORM pg_temp.fx_check('addon assigned', pg_temp.j(pg_temp.call_as(NULL,
+      'SELECT public.assign_member_addon(current_setting(''fx.org'')::uuid, current_setting(''fx.user'')::uuid, ''cloud_autosave'', true, NULL::timestamptz)',
+      'service_role')) ->> 'state' = 'assigned');
+    PERFORM pg_temp.fx_check('autosave enabled', pg_temp.as_user('A', 'set_my_cloud_autosave', '%L::uuid, %L::boolean, %L::integer, %L::uuid',
+                             pg_temp.s('A'), 'true', '1', NULL) ->> 'success' = 'true');
+    PERFORM pg_temp.deal('A', 'IA', 'dD', 'active');
+    PERFORM pg_temp.deal('A', 'IA', 'dE', 'active');
+    -- m1: one message sent to D and E, re-sent with new content to both; D's copy read (read log), then removed
+    PERFORM pg_temp.msgs('A', 'IA', 'dD', jsonb_build_array(pg_temp.mrow('m1', 'email', 'Offer', 'Body v1', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-01T10:00:00.000Z', NULL, NULL, false, 'thr-1')));
+    PERFORM pg_temp.put('m1_D', pg_temp.f('m1'));
+    PERFORM pg_temp.msgs('A', 'IA', 'dE', jsonb_build_array(pg_temp.mrow('m1', 'email', 'Offer', 'Body v1', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-01T10:00:00.000Z', NULL, NULL, false, 'thr-1')));
+    PERFORM pg_temp.put('m1_E', pg_temp.f('m1'));
+    PERFORM pg_temp.msgs('A', 'IA', 'dD', jsonb_build_array(pg_temp.mrow('m1', 'email', 'Offer v2', 'Body v2', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-01T10:00:00.000Z', NULL, NULL, false, 'thr-1')));
+    PERFORM pg_temp.msgs('A', 'IA', 'dE', jsonb_build_array(pg_temp.mrow('m1', 'email', 'Offer v2', 'Body v2', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-01T10:00:00.000Z', NULL, NULL, false, 'thr-1')));
+    PERFORM set_config('fx.m1d', pg_temp.s('m1_D'), true);
+    DECLARE
+      g record;
+      v_client text := 'fx4271';
+      v_res jsonb;
+    BEGIN
+      SELECT pg_temp.f('A') AS user_id, NULL::uuid AS connection_id, 'fx4271'::text AS provider, NULL::uuid AS call_id INTO g;
+      -- the real reader's answer for D's copy (its 20261123180000 body), logged by the statement of 20261123140000 (/*LOG:get*/)
+      v_res := pg_temp.j(pg_temp.call_as(pg_temp.f('A'), 'SELECT public._mcp_r_get_message(current_setting(''fx.m1d'')::uuid, 1)', 'postgres'));
+      PERFORM pg_temp.fx_check('the reader answered D''s copy', v_res -> 'message' ->> 'message_id' = pg_temp.s('m1_D'));
+/*COPY:readlog*/
+    INSERT INTO public.mcp_message_reads (user_id, connection_id, provider, client_name, call_id, tool, cloud_deal_id, cloud_message_id,
+                                          channel, sent_at, part)
+    VALUES (g.user_id, g.connection_id, g.provider, v_client, g.call_id, 'get_message', (v_res -> 'message' ->> 'deal_id')::uuid,
+            (v_res -> 'message' ->> 'message_id')::uuid, v_res -> 'message' ->> 'channel', (v_res -> 'message' ->> 'sent_at')::timestamptz,
+            (v_res -> 'message' ->> 'part')::integer);                                         /*LOG:get*/
+/*COPY:end*/
+    END;
+    PERFORM pg_temp.fx_check('D copy removed', pg_temp.tomb('A', 'IA', 'message', ARRAY[pg_temp.f('m1_D')]) -> 'results' -> 0 ->> 'status' = 'removed');
+    -- k2: one message on D and E, both copies live; t1: a text on D only (its message's only copy)
+    PERFORM pg_temp.msgs('A', 'IA', 'dD', jsonb_build_array(pg_temp.mrow('k2', 'email', 'Appraisal', 'Body k2', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-05T10:00:00.000Z', NULL, NULL, false, 'thr-k2')));
+    PERFORM pg_temp.put('k2_D', pg_temp.f('k2'));
+    PERFORM pg_temp.msgs('A', 'IA', 'dE', jsonb_build_array(pg_temp.mrow('k2', 'email', 'Appraisal', 'Body k2', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-05T10:00:00.000Z', NULL, NULL, false, 'thr-k2')));
+    PERFORM pg_temp.put('k2_E', pg_temp.f('k2'));
+    PERFORM pg_temp.msgs('A', 'IA', 'dD', jsonb_build_array(
+      pg_temp.mrow('t1', 'text', NULL, 'See you at closing', '{"from":"+15555550100","to":["me"]}', '2026-01-03T10:00:00.000Z', NULL, NULL, true, 'chat-fx4271')));
+    -- what the conversion must preserve, read before the apply (A's rows; the conversion acts on every owner's rows)
+    PERFORM set_config('fx.n_old', (SELECT count(*) FROM public.cloud_deal_messages m WHERE m.owner_user_id = pg_temp.f('A'))::text, true);
+    PERFORM set_config('fx.n_grp', (SELECT count(*) FROM (SELECT DISTINCT d.source_install_id, m.channel_kind, m.local_message_id FROM public.cloud_deal_messages m
+                                     JOIN public.cloud_deals d ON d.id = m.cloud_deal_id WHERE m.owner_user_id = pg_temp.f('A')) x)::text, true);
+    PERFORM set_config('fx.n_reads', (SELECT count(*) FROM public.mcp_message_reads r WHERE r.user_id = pg_temp.f('A'))::text, true);
+    PERFORM set_config('fx.old_ids', (SELECT md5(string_agg(m.id::text, ',' ORDER BY m.id)) FROM public.cloud_deal_messages m WHERE m.owner_user_id = pg_temp.f('A')), true);
+    PERFORM set_config('fx.old_content', (SELECT md5(coalesce(string_agg(row(m.id, m.channel, m.direction, m.subject, m.body_text, m.body_truncated, m.participants, m.thread_key, m.sent_at, m.received_at)::text, '|' ORDER BY m.id), '')) FROM public.cloud_deal_messages m WHERE m.owner_user_id = pg_temp.f('A') AND m.removed_at IS NULL), true);
+    PERFORM set_config('fx.old_links', (SELECT md5(coalesce(string_agg(row(m.id, m.cloud_deal_id, m.local_link_id, m.link_source, m.link_confidence, m.match_reason, m.linked_at, m.link_origin, m.link_state, m.hidden_from_export, m.content_hash, m.version, m.origin, m.source_updated_at, m.last_change_request_id, m.created_at, m.updated_at, m.removed_at)::text, '|' ORDER BY m.id), '')) FROM public.cloud_deal_messages m WHERE m.owner_user_id = pg_temp.f('A')), true);
+    PERFORM set_config('fx.list0', pg_temp.as_user('A', 'cloud_list_install_rows', '%L::uuid, %L::uuid, %L, %L::uuid, %L::integer', pg_temp.s('A'), pg_temp.s('IA'), 'message', NULL, '1000')::text, true);
+    PERFORM set_config('fx.todo0', md5((SELECT string_agg(c.relname || ':' || coalesce(c.relacl::text, '') || ':' || coalesce((SELECT string_agg(a.attname || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod), ',' ORDER BY a.attnum) FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '') || ':' || coalesce((SELECT string_agg(k.conname || '=' || pg_catalog.pg_get_constraintdef(k.oid), ',' ORDER BY k.conname) FROM pg_catalog.pg_constraint k WHERE k.conrelid = c.oid), '') || ':' || coalesce((SELECT string_agg(t.tgname, ',' ORDER BY t.tgname) FROM pg_catalog.pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal), ''), '|' ORDER BY c.relname) FROM pg_catalog.pg_class c WHERE c.oid IN ('public.cloud_deal_checklists'::regclass, 'public.cloud_deal_checklist_items'::regclass, 'public.cloud_todo_history'::regclass, 'public.cloud_todo_ops'::regclass, 'public.cloud_todo_feed_head'::regclass))), true);
+    PERFORM pg_temp.fx_check('before: more old rows than groups, a read, the old list reads every row', current_setting('fx.n_old')::int > current_setting('fx.n_grp')::int
+                             AND current_setting('fx.n_grp')::int >= 1 AND current_setting('fx.n_reads')::int >= 1
+                             AND jsonb_array_length(pg_temp.j(current_setting('fx.list0')) -> 'rows') = current_setting('fx.n_old')::int);
+    -- every old row of A whole, and A's read log, before the apply (C-C4, RBRA)
+    PERFORM set_config('fx.old_full', (SELECT md5(coalesce(string_agg(m::text, '|' ORDER BY m.id), '')) FROM public.cloud_deal_messages m WHERE m.owner_user_id = pg_temp.f('A')), true);
+    PERFORM set_config('fx.reads0', (SELECT md5(coalesce(string_agg(r.id::text || ':' || r.cloud_message_id::text, '|' ORDER BY r.id), '')) FROM public.mcp_message_reads r WHERE r.user_id = pg_temp.f('A')), true);
+    -- M1 applied: the committed migration text, EXECUTEd unchanged (FIXTURE_COPIES 'm1_migration')
+    EXECUTE $mig4271c5$/*COPY:m1_migration*/
+-- ============================================================================
+-- Migration 20261203100000: message layout (BACKLOG-4272, step 1, M1)
+-- Generated by supabase/tests/backlog-4271-m1/gen.py; do not hand-edit.
+--
+-- New tables: cloud_messages (one row per message per owner, computer, kind and local id), cloud_message_links (one row
+-- per message and deal; every link fact), cloud_message_files (file rows of a message), cloud_message_conversion_4271
+-- (ids only). cloud_deal_messages and cloud_deal_files are kept, emptied by the conversion; a trigger on each refuses
+-- INSERT and UPDATE; authenticated keeps SELECT on them (20261203110000 revokes it).
+-- cloud_autosave_settings.message_scope (only 'deal' is accepted in step 1).
+-- Conversion of existing rows (when the old table has rows and the new ones none): refused when any file or blob row
+-- exists, or when the live copies of one message differ in content; one message per (owner, computer, kind, local id)
+-- with the id of its representative row; one link per old row with the old row's id; the read log names messages;
+-- the old table emptied; every old row is rebuilt from its link and message and compared before anything commits.
+-- Replaced functions (pre-check: each at its old body or at this file's): cloud_upsert_messages, cloud_upsert_files,
+-- cloud_tombstone, cloud_list_install_rows, set_my_cloud_autosave, cloud_delete_deal, _cloud_todo_purge_deal,
+-- _cloud_fence_unreferenced, cloud_blob_erase_claim, cloud_blob_erase_finish, cloud_blob_erase_scrub.
+-- New functions: _cloud_message_orphans, _cloud_message_scope_gate, _cloud_retired_table_refuse.
+--
+-- Versions: link.version advances whenever the record hash on the link changes (and on remove and restore); a
+--   desktop's base_version is the link's version and every answer's version is the link's. message.version is
+--   internal and never returned.
+-- Id kinds are never mixed: after the conversion a message id can equal one of its link ids; every function states
+--   which kind of id it takes (cloud_tombstone 'message': link ids; readers: message ids) and none resolves one id
+--   against both tables.
+-- Lock order: the settings row (FOR SHARE in writers, FOR UPDATE in turn-off), then deals (id order), then messages
+--   (key order: owner, computer, kind, local id), then links (message, deal), then blobs (id order), then file rows.
+--   The erase scrub keeps its own order (settings SKIP LOCKED, switches, files, messages, blobs); the erase claim
+--   skips locked message, link and file rows.
+-- The five cross-table keys (to auth.users, cloud_deals, cloud_blobs) are the last DDL, right before the post-check.
+-- lock_timeout 3s is the first statement: if a lock is not obtained within 3 seconds nothing is applied.
+-- Rollback: supabase/tests/backlog-4271-m1/rollback-20261203100000.sql (after 20261203110000's rollback).
+-- ============================================================================
+
+SET LOCAL lock_timeout = '3s';
+
+DO $pre4271m1$
+DECLARE r record; bad text[] := '{}'; v text;
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+      ('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)', 'bf47b37b6978a5fd28900f325ad7dccb', '59c5fa90b6ddf25d566e210503b4faac'),
+      ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)', '1c451a46774bd4795a62ca3f0b506d1d', 'c582353b0008f98ec084830cd762a3b2'),
+      ('public.cloud_tombstone(uuid,uuid,text,uuid[])', '0377717bb08178e111b2bff2767ffd85', 'dbbeb05a945a1a0bebb638db8254f37c'),
+      ('public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)', 'fc083af905f66bcd6dfc8c0e5aa20636', 'a6946f271a8d9492595d36dbf4b51f11'),
+      ('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)', 'a7c3e96f6503fadf85dc2f6980d8942d', '4af58ae42a0b2bb90deec5793599f704'),
+      ('public.cloud_delete_deal(uuid,uuid)', 'b7f555fedb57401163b6bc14545ffd74', '8890663b333c5bfe6ef6d79dd8174cb4'),
+      ('public._cloud_todo_purge_deal(uuid,uuid)', '58ed310964e9a1ff42f71df20b597c47', '682278137a4b376696d45d118f4f6913'),
+      ('public._cloud_fence_unreferenced(uuid,uuid[])', '3c9306f59e5d3e0ee74613a7e5d2b1a4', 'd0132bbeebc49feeb596703cdaeac558'),
+      ('public.cloud_blob_erase_claim(boolean,integer,integer)', '3eac70008dafbee6985acb8f5a9e9ba8', '3ddf2b6857085524aca99bbc2ee5a7b6'),
+      ('public.cloud_blob_erase_finish(uuid,uuid[],jsonb,text)', 'f4423f812a90172c431f0083805598be', '5d6b901cf17134e2a1ee0a84d9fe5d1d'),
+      ('public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)', '8ef3f7c2277b9c2e1be3e640ba45f676', 'dac1af69659425e8412967b82c59e423')
+    ) x(sig, old_md5, new_md5) LOOP
+    v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.sig));
+    IF v IS NULL OR v NOT IN (r.old_md5, r.new_md5) THEN bad := bad || (r.sig || ' ' || coalesce(v, 'missing')); END IF;
+  END LOOP;
+  IF pg_catalog.to_regclass('public.cloud_release_switches') IS NULL
+     OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_release_switches')
+                     AND a.attname = 'messages_upload' AND NOT a.attisdropped)
+     OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_release_switches')
+                     AND a.attname = 'one_computer' AND NOT a.attisdropped) THEN
+    bad := bad || 'cloud_release_switches'::text;
+  END IF;
+  IF pg_catalog.to_regclass('public.cloud_messages') IS NOT NULL
+     AND (SELECT string_agg(a.attname || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod), ',' ORDER BY a.attnum)
+            FROM pg_catalog.pg_attribute a
+           WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_messages') AND a.attnum > 0 AND NOT a.attisdropped)
+         IS DISTINCT FROM 'id uuid,owner_user_id uuid,source_install_id uuid,channel_kind text,local_message_id text,channel text,direction text,subject text,body_text text,body_truncated boolean,participants jsonb,thread_key text,sent_at timestamp with time zone,received_at timestamp with time zone,scope_reason text,version bigint,origin text,created_at timestamp with time zone,updated_at timestamp with time zone,removed_at timestamp with time zone' THEN
+    bad := bad || 'cloud_messages'::text;
+  END IF;
+  IF cardinality(bad) > 0 THEN
+    RAISE EXCEPTION 'BACKLOG-4272 M1: the database is not at the state this migration needs: %', bad;
+  END IF;
+END
+$pre4271m1$;
+
+-- ============================================================================ tables (internal keys only)
+CREATE TABLE IF NOT EXISTS public.cloud_messages (
+  id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_user_id          uuid NOT NULL,
+  source_install_id      uuid NOT NULL,
+  channel_kind           text NOT NULL CHECK (channel_kind IN ('email', 'text')),
+  local_message_id       text NOT NULL CHECK (length(local_message_id) BETWEEN 1 AND 200),
+  channel                text NULL CHECK (channel IN ('email', 'sms', 'imessage')),
+  direction              text NULL,
+  subject                text NULL,
+  body_text              text NULL CHECK (body_text IS NULL OR char_length(body_text) <= 1000000),
+  body_truncated         boolean NOT NULL DEFAULT false,
+  participants           jsonb NULL,
+  thread_key             text NULL,
+  sent_at                timestamptz NULL,
+  received_at            timestamptz NULL,
+  scope_reason           text NOT NULL DEFAULT 'none' CHECK (scope_reason IN ('none', 'people', 'all')),
+  version                bigint NOT NULL DEFAULT 1,
+  origin                 text NOT NULL DEFAULT 'desktop' CHECK (origin IN ('desktop', 'cloud_user', 'ai_app')),
+  created_at             timestamptz NOT NULL DEFAULT now(),
+  updated_at             timestamptz NOT NULL DEFAULT now(),
+  removed_at             timestamptz NULL,
+  CONSTRAINT cloud_messages_text_thread_ck CHECK (channel_kind <> 'text' OR thread_key IS NOT NULL),
+  CONSTRAINT cloud_messages_removed_scrubbed_ck CHECK (removed_at IS NULL OR (subject IS NULL AND body_text IS NULL AND participants IS NULL)),
+  CONSTRAINT cloud_messages_local_uq UNIQUE (owner_user_id, source_install_id, channel_kind, local_message_id),
+  CONSTRAINT cloud_messages_id_owner_uq UNIQUE (id, owner_user_id)
+);
+CREATE INDEX IF NOT EXISTS cloud_messages_install_idx ON public.cloud_messages (owner_user_id, source_install_id);
+CREATE INDEX IF NOT EXISTS cloud_messages_removed_idx ON public.cloud_messages (removed_at) WHERE removed_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS public.cloud_message_links (
+  id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_user_id          uuid NOT NULL,
+  cloud_message_id       uuid NOT NULL,
+  cloud_deal_id          uuid NOT NULL,
+  local_link_id          text NULL,
+  link_source            text NULL,
+  link_confidence        double precision NULL,
+  match_reason           text NULL,
+  linked_at              timestamptz NULL,
+  link_origin            text NOT NULL DEFAULT 'link' CHECK (link_origin IN ('link', 'review_queue')),
+  link_state             text NOT NULL DEFAULT 'linked' CHECK (link_state IN ('linked', 'needs_review', 'suggested')),
+  hidden_from_export     boolean NOT NULL DEFAULT false,
+  content_hash           text NOT NULL CHECK (content_hash ~ '^[0-9a-f]{64}$'),
+  version                bigint NOT NULL DEFAULT 1,
+  origin                 text NOT NULL DEFAULT 'desktop' CHECK (origin IN ('desktop', 'cloud_user', 'ai_app')),
+  source_updated_at      timestamptz NULL,
+  last_change_request_id uuid NULL,
+  created_at             timestamptz NOT NULL DEFAULT now(),
+  updated_at             timestamptz NOT NULL DEFAULT now(),
+  removed_at             timestamptz NULL,
+  CONSTRAINT cloud_message_links_message_fk FOREIGN KEY (cloud_message_id, owner_user_id)
+    REFERENCES public.cloud_messages(id, owner_user_id) ON DELETE CASCADE,
+  CONSTRAINT cloud_message_links_uq UNIQUE (cloud_message_id, cloud_deal_id)
+);
+CREATE INDEX IF NOT EXISTS cloud_message_links_deal_idx ON public.cloud_message_links (cloud_deal_id, cloud_message_id);
+CREATE INDEX IF NOT EXISTS cloud_message_links_owner_idx ON public.cloud_message_links (owner_user_id);
+CREATE INDEX IF NOT EXISTS cloud_message_links_removed_idx ON public.cloud_message_links (removed_at) WHERE removed_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS public.cloud_message_files (
+  id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_user_id          uuid NOT NULL,
+  cloud_message_id       uuid NOT NULL,
+  local_attachment_id    text NOT NULL CHECK (length(local_attachment_id) BETWEEN 1 AND 200),
+  blob_id                uuid NULL,
+  filename               text NULL,
+  mime_type              text NULL,
+  size_bytes             bigint NULL,
+  not_saved_reason       text NULL CHECK (not_saved_reason IN ('too_large', 'no_local_file', 'quota_exceeded')),
+  content_hash           text NOT NULL CHECK (content_hash ~ '^[0-9a-f]{64}$'),
+  version                bigint NOT NULL DEFAULT 1,
+  origin                 text NOT NULL DEFAULT 'desktop' CHECK (origin IN ('desktop', 'cloud_user', 'ai_app')),
+  source_updated_at      timestamptz NULL,
+  last_change_request_id uuid NULL,
+  created_at             timestamptz NOT NULL DEFAULT now(),
+  updated_at             timestamptz NOT NULL DEFAULT now(),
+  removed_at             timestamptz NULL,
+  CONSTRAINT cloud_message_files_live_name_ck CHECK (removed_at IS NOT NULL OR filename IS NOT NULL),
+  CONSTRAINT cloud_message_files_message_fk FOREIGN KEY (cloud_message_id, owner_user_id)
+    REFERENCES public.cloud_messages(id, owner_user_id) ON DELETE CASCADE,
+  CONSTRAINT cloud_message_files_local_uq UNIQUE (cloud_message_id, local_attachment_id)
+);
+CREATE INDEX IF NOT EXISTS cloud_message_files_blob_idx ON public.cloud_message_files (blob_id);
+CREATE INDEX IF NOT EXISTS cloud_message_files_message_idx ON public.cloud_message_files (cloud_message_id);
+CREATE INDEX IF NOT EXISTS cloud_message_files_owner_idx ON public.cloud_message_files (owner_user_id);
+
+CREATE TABLE IF NOT EXISTS public.cloud_message_conversion_4271 (
+  read_id                uuid PRIMARY KEY,
+  old_message_id         uuid NOT NULL
+);
+
+-- ============================================================================ table privileges and policies
+ALTER TABLE public.cloud_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.cloud_message_links ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.cloud_message_files ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.cloud_message_conversion_4271 ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.cloud_messages FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON TABLE public.cloud_message_links FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON TABLE public.cloud_message_files FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON TABLE public.cloud_message_conversion_4271 FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON TABLE public.cloud_messages TO mcp_reader;
+GRANT SELECT ON TABLE public.cloud_message_links TO mcp_reader;
+GRANT SELECT ON TABLE public.cloud_message_files TO mcp_reader;
+DROP POLICY IF EXISTS cloud_messages_select_own ON public.cloud_messages;
+CREATE POLICY cloud_messages_select_own ON public.cloud_messages
+  FOR SELECT TO mcp_reader USING (owner_user_id = (SELECT auth.uid()));
+DROP POLICY IF EXISTS cloud_message_links_select_own ON public.cloud_message_links;
+CREATE POLICY cloud_message_links_select_own ON public.cloud_message_links
+  FOR SELECT TO mcp_reader USING (owner_user_id = (SELECT auth.uid()));
+DROP POLICY IF EXISTS cloud_message_files_select_own ON public.cloud_message_files;
+CREATE POLICY cloud_message_files_select_own ON public.cloud_message_files
+  FOR SELECT TO mcp_reader USING (owner_user_id = (SELECT auth.uid()));
+
+-- ============================================================================ conversion (only while the old table has rows and the new one none)
+DO $conv4271m1$
+DECLARE n_rows bigint; n_files bigint; n_blobs bigint; n_mis bigint; n_groups bigint; n_msg bigint; n_link bigint; n_map bigint;
+        v_before text; v_after text;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.cloud_deal_messages) OR EXISTS (SELECT 1 FROM public.cloud_messages) THEN
+    RAISE NOTICE 'BACKLOG-4272 M1 conversion: nothing to convert';
+    RETURN;
+  END IF;
+  SELECT count(*) INTO n_files FROM public.cloud_deal_files;
+  SELECT count(*) INTO n_blobs FROM public.cloud_blobs;
+  IF n_files > 0 OR n_blobs > 0 THEN                                                           /*CONV:no_files*/
+    RAISE EXCEPTION 'BACKLOG-4272 M1 conversion refused: % file rows and % blob rows (the conversion carries no files)', n_files, n_blobs;
+  END IF;
+  -- the live copies of one message (same owner, computer, kind and local id) must carry the same content
+  SELECT count(*) INTO n_mis FROM (
+    SELECT 1 FROM public.cloud_deal_messages m JOIN public.cloud_deals d ON d.id = m.cloud_deal_id
+     WHERE m.removed_at IS NULL
+     GROUP BY m.owner_user_id, d.source_install_id, m.channel_kind, m.local_message_id
+    HAVING count(DISTINCT md5(row(m.channel, m.direction, m.subject, m.body_text, m.body_truncated, m.participants,
+                                  m.thread_key, m.sent_at, m.received_at)::text)) > 1) x;
+  IF n_mis > 0 THEN                                                                             /*CONV:mismatch*/
+    RAISE EXCEPTION 'BACKLOG-4272 M1 conversion refused: % messages whose live copies differ in content', n_mis;
+  END IF;
+  SELECT count(*), md5(string_agg(row(m.id, m.owner_user_id, m.cloud_deal_id, m.channel_kind, m.local_message_id, m.local_link_id, m.channel, m.direction, m.subject, m.body_text, m.body_truncated, m.participants, m.thread_key, m.sent_at, m.received_at, m.link_source, m.link_confidence, m.match_reason, m.linked_at, m.link_origin, m.link_state, m.hidden_from_export, m.content_hash, m.version, m.origin, m.source_updated_at, m.last_change_request_id, m.created_at, m.updated_at, m.removed_at)::text, '|' ORDER BY m.id)) INTO n_rows, v_before FROM public.cloud_deal_messages m;
+
+  -- one message per (owner, computer, kind, local id); its id is the id of its representative row: the live row
+  -- updated last (ties: smallest id), or, when every row is removed, the row removed last
+  INSERT INTO public.cloud_messages (id, owner_user_id, source_install_id, channel_kind, local_message_id, channel, direction,
+                                     subject, body_text, body_truncated, participants, thread_key, sent_at, received_at,
+                                     scope_reason, version, origin, created_at, updated_at, removed_at)
+  SELECT g.id, g.owner_user_id, g.inst, g.channel_kind, g.local_message_id, g.channel, g.direction,
+         CASE WHEN g.all_removed THEN NULL ELSE g.subject END, CASE WHEN g.all_removed THEN NULL ELSE g.body_text END,
+         CASE WHEN g.all_removed THEN false ELSE g.body_truncated END, CASE WHEN g.all_removed THEN NULL ELSE g.participants END,
+         g.thread_key, g.sent_at, g.received_at, 'none', g.version, g.origin, g.g_created, g.g_updated,
+         CASE WHEN g.all_removed THEN g.g_removed END
+    FROM (SELECT DISTINCT ON (m.owner_user_id, d.source_install_id, m.channel_kind, m.local_message_id)
+                 m.*, d.source_install_id AS inst,
+                 min(m.created_at) OVER w AS g_created, max(m.updated_at) OVER w AS g_updated,
+                 bool_and(m.removed_at IS NOT NULL) OVER w AS all_removed, max(m.removed_at) OVER w AS g_removed
+            FROM public.cloud_deal_messages m JOIN public.cloud_deals d ON d.id = m.cloud_deal_id
+          WINDOW w AS (PARTITION BY m.owner_user_id, d.source_install_id, m.channel_kind, m.local_message_id)
+           ORDER BY m.owner_user_id, d.source_install_id, m.channel_kind, m.local_message_id,
+                    (m.removed_at IS NULL) DESC, CASE WHEN m.removed_at IS NULL THEN m.updated_at END DESC NULLS LAST,
+                    m.removed_at DESC NULLS LAST, m.id) g;                                        /*CONV:representative*/
+  GET DIAGNOSTICS n_msg = ROW_COUNT;
+
+  -- one link per old row, with the old row's id and every link column unchanged
+  INSERT INTO public.cloud_message_links (id, owner_user_id, cloud_message_id, cloud_deal_id, local_link_id, link_source,
+                                          link_confidence, match_reason, linked_at, link_origin, link_state, hidden_from_export,
+                                          content_hash, version, origin, source_updated_at, last_change_request_id,
+                                          created_at, updated_at, removed_at)
+  SELECT m.id, m.owner_user_id, c.id, m.cloud_deal_id, m.local_link_id, m.link_source, m.link_confidence, m.match_reason,
+         m.linked_at, m.link_origin, m.link_state, m.hidden_from_export, m.content_hash, m.version, m.origin,
+         m.source_updated_at, m.last_change_request_id, m.created_at, m.updated_at, m.removed_at
+    FROM public.cloud_deal_messages m JOIN public.cloud_deals d ON d.id = m.cloud_deal_id
+    JOIN public.cloud_messages c ON c.owner_user_id = m.owner_user_id AND c.source_install_id = d.source_install_id
+                                AND c.channel_kind = m.channel_kind AND c.local_message_id = m.local_message_id;   /*CONV:links*/
+  GET DIAGNOSTICS n_link = ROW_COUNT;
+
+  -- the read log names messages: a read of a non-representative row now names its message (the old id is kept, for the rollback)
+  INSERT INTO public.cloud_message_conversion_4271 (read_id, old_message_id)
+  SELECT r.id, r.cloud_message_id FROM public.mcp_message_reads r
+    JOIN public.cloud_message_links l ON l.id = r.cloud_message_id AND l.owner_user_id = r.user_id
+   WHERE l.cloud_message_id <> l.id;
+  GET DIAGNOSTICS n_map = ROW_COUNT;
+  UPDATE public.mcp_message_reads r SET cloud_message_id = l.cloud_message_id
+    FROM public.cloud_message_links l
+   WHERE l.id = r.cloud_message_id AND l.owner_user_id = r.user_id AND l.cloud_message_id <> l.id;   /*CONV:read_log*/
+
+  DELETE FROM public.cloud_deal_messages;                                                       /*CONV:empty_old*/
+
+  -- every old row comes back, column for column, from its link and its message
+  SELECT count(*) INTO n_groups FROM (SELECT DISTINCT owner_user_id, source_install_id, channel_kind, local_message_id FROM public.cloud_messages) x;
+  SELECT md5(string_agg(row(l.id, l.owner_user_id, l.cloud_deal_id, c.channel_kind, c.local_message_id, l.local_link_id, c.channel, c.direction, CASE WHEN l.removed_at IS NULL THEN c.subject END, CASE WHEN l.removed_at IS NULL THEN c.body_text END, CASE WHEN l.removed_at IS NULL THEN c.body_truncated ELSE false END, CASE WHEN l.removed_at IS NULL THEN c.participants END, c.thread_key, c.sent_at, c.received_at, l.link_source, l.link_confidence, l.match_reason, l.linked_at, l.link_origin, l.link_state, l.hidden_from_export, l.content_hash, l.version, l.origin, l.source_updated_at, l.last_change_request_id, l.created_at, l.updated_at, l.removed_at)::text, '|' ORDER BY l.id)) INTO v_after
+    FROM public.cloud_message_links l JOIN public.cloud_messages c ON c.id = l.cloud_message_id;
+  IF n_link <> n_rows OR n_msg <> n_groups OR v_after IS DISTINCT FROM v_before
+     OR (SELECT count(*) FROM public.cloud_message_links) <> n_rows THEN                       /*CONV:assert*/
+    RAISE EXCEPTION 'BACKLOG-4272 M1 conversion check failed: rows % links % messages % groups % fingerprint %/%',
+      n_rows, n_link, n_msg, n_groups, v_before, v_after;
+  END IF;
+  RAISE NOTICE 'BACKLOG-4272 M1 conversion: % rows, % messages, % read-log rows mapped, fingerprint %', n_rows, n_msg, n_map, v_before;
+END
+$conv4271m1$;
+
+-- ============================================================================ message_scope (only 'deal' in step 1)
+ALTER TABLE public.cloud_autosave_settings ADD COLUMN IF NOT EXISTS message_scope text NOT NULL DEFAULT 'deal'
+  CONSTRAINT cloud_autosave_settings_message_scope_ck CHECK (message_scope IN ('deal', 'people', 'all'));
+CREATE OR REPLACE FUNCTION public._cloud_message_scope_gate() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = '' AS $f$
+/*BODY:4271*/
+BEGIN
+  IF NEW.message_scope IS DISTINCT FROM 'deal' THEN
+    RAISE EXCEPTION 'message_scope % is not available', NEW.message_scope USING ERRCODE = '22023';
+  END IF;
+  RETURN NEW;
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_message_scope_gate() FROM PUBLIC, anon, authenticated, service_role;
+CREATE OR REPLACE TRIGGER cloud_autosave_settings_scope_gate
+  BEFORE INSERT OR UPDATE OF message_scope ON public.cloud_autosave_settings
+  FOR EACH ROW EXECUTE FUNCTION public._cloud_message_scope_gate();
+
+-- ============================================================================ retired tables: kept empty, writes refused
+CREATE OR REPLACE FUNCTION public._cloud_retired_table_refuse() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = '' AS $f$
+/*BODY:4271*/
+BEGIN
+  RAISE EXCEPTION 'table % is retired: messages and their files are stored in cloud_messages, cloud_message_links and cloud_message_files', TG_TABLE_NAME
+    USING ERRCODE = '42809';
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_retired_table_refuse() FROM PUBLIC, anon, authenticated, service_role;
+CREATE OR REPLACE TRIGGER cloud_deal_messages_retired
+  BEFORE INSERT OR UPDATE ON public.cloud_deal_messages
+  FOR EACH ROW EXECUTE FUNCTION public._cloud_retired_table_refuse();
+CREATE OR REPLACE TRIGGER cloud_deal_files_retired
+  BEFORE INSERT OR UPDATE ON public.cloud_deal_files
+  FOR EACH ROW EXECUTE FUNCTION public._cloud_retired_table_refuse();
+
+-- ============================================================================ the orphan rule
+CREATE OR REPLACE FUNCTION public._cloud_message_orphans(p_owner uuid, p_message_ids uuid[]) RETURNS uuid[]
+LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $f$
+/*BODY:4271*/
+-- The orphan rule: of the given messages of p_owner (locked in key order), each live message with scope_reason 'none'
+-- and no live link goes. One that still has link rows (all removed, by a tombstone) is scrubbed and removed with its
+-- live files (the erase job deletes it after 24 h); one with no link row at all (its deal was deleted) is deleted with
+-- its files. Returns the blob ids its files held, to be fenced by the caller.
+DECLARE v_ids uuid[]; v_soft uuid[]; v_hard uuid[]; v_blobs uuid[];
+BEGIN
+  IF p_owner IS NULL OR p_message_ids IS NULL OR cardinality(p_message_ids) = 0 THEN RETURN '{}'; END IF;
+  SELECT coalesce(array_agg(x.id), '{}') INTO v_ids FROM (
+    SELECT m.id FROM public.cloud_messages m
+     WHERE m.owner_user_id = p_owner AND m.id = ANY (p_message_ids)
+     ORDER BY m.source_install_id, m.channel_kind, m.local_message_id FOR UPDATE) x;          /*ORPHAN:keyorder*/
+  SELECT coalesce(array_agg(m.id) FILTER (WHERE EXISTS (SELECT 1 FROM public.cloud_message_links a WHERE a.cloud_message_id = m.id)), '{}'),
+         coalesce(array_agg(m.id) FILTER (WHERE NOT EXISTS (SELECT 1 FROM public.cloud_message_links a WHERE a.cloud_message_id = m.id)), '{}')
+    INTO v_soft, v_hard
+    FROM public.cloud_messages m
+   WHERE m.id = ANY (v_ids) AND m.removed_at IS NULL
+     AND m.scope_reason = 'none'                                                               /*ORPHAN:scope*/
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links l
+                      WHERE l.cloud_message_id = m.id AND l.removed_at IS NULL);               /*ORPHAN:no_live_link*/
+  SELECT coalesce(array_agg(f.blob_id ORDER BY f.id) FILTER (WHERE f.blob_id IS NOT NULL), '{}') INTO v_blobs
+    FROM (SELECT x.id, x.blob_id FROM public.cloud_message_files x
+           WHERE x.cloud_message_id = ANY (v_soft || v_hard) ORDER BY x.id FOR UPDATE) f;
+  UPDATE public.cloud_message_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+         filename = NULL, blob_id = NULL
+   WHERE f.cloud_message_id = ANY (v_soft) AND f.removed_at IS NULL;
+  UPDATE public.cloud_messages m SET removed_at = now(), version = m.version + 1, updated_at = now(),
+         subject = NULL, body_text = NULL, body_truncated = false, participants = NULL
+   WHERE m.id = ANY (v_soft);                                                                 /*ORPHAN:soft*/
+  DELETE FROM public.cloud_messages m WHERE m.id = ANY (v_hard);                              /*ORPHAN:hard*/
+  RETURN v_blobs;
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_message_orphans(uuid, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
+
+-- ============================================================================ replaced functions
+CREATE OR REPLACE FUNCTION public.cloud_upsert_messages(p_expected_user_id uuid, p_source_install_id uuid, p_cloud_deal_id uuid, p_rows jsonb) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; r jsonb; i integer := 0; out jsonb := '[]'::jsonb;
+        cur record; v_status text; v_body text; v_trunc boolean; v_kind text; v_state text; v_bad text;
+        v_msg uuid; v_mtrunc boolean;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_entitled'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:messages*/
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public.cloud_autosave_entitled() IS NOT TRUE THEN                                       /*ENTITLED:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_entitled');
+  END IF;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  IF coalesce((SELECT w.messages_upload FROM public.cloud_release_switches w WHERE w.id), false) IS NOT TRUE THEN      /*GATE:upload:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'feature_off');
+  END IF;
+  SELECT d.id INTO v_deal FROM public.cloud_deals d
+   WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid                                  /*OWNER:messages*/
+     AND d.source_install_id = p_source_install_id                                           /*INSTALL:messages*/
+     AND d.removed_at IS NULL                                                             /*GATE:live:messages*/
+   FOR NO KEY UPDATE;
+  IF v_deal IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_found'); END IF;
+  IF jsonb_typeof(p_rows) IS DISTINCT FROM 'array' THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  IF jsonb_array_length(p_rows) > 500 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:rows:messages*/
+  IF octet_length(p_rows::text) > 16777216 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:bytes:messages*/
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    IF jsonb_typeof(r) IS DISTINCT FROM 'object'
+       OR jsonb_typeof(r -> 'local_id') IS DISTINCT FROM 'string' OR (length(r ->> 'local_id') BETWEEN 1 AND 200) IS NOT TRUE
+       OR ((r ->> 'content_hash') ~ '^[0-9a-f]{64}$') IS NOT TRUE
+       OR (r ->> 'channel_kind') IN ('email', 'text') IS NOT TRUE
+       OR jsonb_typeof(r -> 'hidden_from_export') IS DISTINCT FROM 'boolean'
+       OR (r ? 'base_version' AND jsonb_typeof(r -> 'base_version') <> 'null'
+           AND (jsonb_typeof(r -> 'base_version') <> 'number' OR NOT pg_input_is_valid(r ->> 'base_version', 'bigint'))) THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'invalid_input', 'detail', jsonb_build_object('index', i));
+    END IF;
+    i := i + 1;
+  END LOOP;
+  -- the call's messages in key order (owner, install, kind, local_message_id): the missing rows are inserted in that
+  -- order, then every message of the call is locked in that order; the deal is locked first, above
+  INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, thread_key, scope_reason, version)
+  SELECT v_uid, p_source_install_id, k.kind, k.local_id, k.thread_key, 'none', 0                 /*SCOPE:none*/
+    FROM (SELECT DISTINCT ON (e ->> 'channel_kind', e ->> 'local_id')
+                 e ->> 'channel_kind' AS kind, e ->> 'local_id' AS local_id, e ->> 'thread_key' AS thread_key
+            FROM jsonb_array_elements(p_rows) e
+           WHERE coalesce(e ->> 'link_origin', 'link') <> 'review_queue'
+             AND (e ->> 'channel_kind' = 'email' OR e ->> 'thread_key' IS NOT NULL)
+           ORDER BY e ->> 'channel_kind', e ->> 'local_id') k
+   ORDER BY k.kind, k.local_id
+  ON CONFLICT (owner_user_id, source_install_id, channel_kind, local_message_id) DO NOTHING;     /*MSG:keyorder_insert*/
+  PERFORM 1 FROM public.cloud_messages m
+   WHERE m.owner_user_id = v_uid AND m.source_install_id = p_source_install_id
+     AND (m.channel_kind, m.local_message_id) IN (SELECT e ->> 'channel_kind', e ->> 'local_id' FROM jsonb_array_elements(p_rows) e)
+   ORDER BY m.channel_kind, m.local_message_id
+   FOR UPDATE;                                                                                    /*MSG:keyorder_lock*/
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    v_kind := r ->> 'channel_kind';
+    v_bad := public._cloud_bad_field(r, ARRAY['sent_at', 'received_at', 'linked_at', 'source_updated_at'],
+                                     ARRAY['link_confidence'], ARRAY[]::text[], ARRAY[]::text[]);
+    IF v_bad IS NULL AND r ->> 'channel' IS NOT NULL AND (r ->> 'channel') NOT IN ('email', 'sms', 'imessage') THEN v_bad := 'channel'; END IF;
+    IF v_bad IS NULL AND coalesce(r ->> 'link_origin', 'link') NOT IN ('link', 'review_queue') THEN v_bad := 'link_origin'; END IF;
+    IF v_bad IS NOT NULL THEN                                                                /*MSG:values*/
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'invalid_value', 'field', v_bad);
+      CONTINUE;
+    END IF;
+    IF coalesce(r ->> 'link_origin', 'link') = 'review_queue' THEN                            /*MSG:noqueue*/
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'review_queue_not_accepted');
+      CONTINUE;
+    END IF;
+    IF v_kind = 'text' AND r ->> 'thread_key' IS NULL THEN
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'thread_key_required');
+      CONTINUE;
+    END IF;
+    v_body := r ->> 'body_text'; v_trunc := false;
+    IF char_length(v_body) > 1000000 THEN v_body := left(v_body, 1000000); v_trunc := true; END IF;   /*MSG:truncate*/
+    v_state := CASE WHEN coalesce(r ->> 'link_origin', 'link') = 'review_queue' THEN 'suggested'
+                    WHEN r ->> 'match_reason' = 'address_missing' THEN 'needs_review'
+                    ELSE 'linked' END;                                                            /*MSG:linkstate*/
+    INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, thread_key, version)
+    VALUES (v_uid, p_source_install_id, v_kind, r ->> 'local_id', r ->> 'thread_key', 0)
+    ON CONFLICT (owner_user_id, source_install_id, channel_kind, local_message_id) DO NOTHING;
+    SELECT m.id INTO v_msg FROM public.cloud_messages m
+     WHERE m.owner_user_id = v_uid AND m.source_install_id = p_source_install_id
+       AND m.channel_kind = v_kind AND m.local_message_id = r ->> 'local_id' FOR UPDATE;      /*MSG:message*/
+    INSERT INTO public.cloud_message_links (owner_user_id, cloud_message_id, cloud_deal_id, content_hash, version)
+    VALUES (v_uid, v_msg, v_deal, r ->> 'content_hash', 0)
+    ON CONFLICT (cloud_message_id, cloud_deal_id) DO NOTHING;
+    SELECT * INTO cur FROM public.cloud_message_links
+     WHERE cloud_message_id = v_msg AND cloud_deal_id = v_deal FOR UPDATE;                      /*MSG:link*/
+    v_status := public._cloud_row_status(cur.version, cur.removed_at, cur.content_hash, r ->> 'content_hash', (r ->> 'base_version')::bigint);
+    IF v_status = 'applied' THEN
+      UPDATE public.cloud_message_links SET
+        local_link_id = r ->> 'local_link_id',
+        link_source = r ->> 'link_source', link_confidence = (r ->> 'link_confidence')::double precision,
+        match_reason = r ->> 'match_reason', linked_at = (r ->> 'linked_at')::timestamptz,
+        link_origin = coalesce(r ->> 'link_origin', 'link'), link_state = v_state,
+        hidden_from_export = (r ->> 'hidden_from_export')::boolean,
+        source_updated_at = (r ->> 'source_updated_at')::timestamptz,
+        content_hash = r ->> 'content_hash', version = cur.version + 1, updated_at = now(), removed_at = NULL
+       WHERE id = cur.id RETURNING * INTO cur;
+      UPDATE public.cloud_messages m SET
+        channel = r ->> 'channel', direction = r ->> 'direction',
+        subject = r ->> 'subject', body_text = v_body, body_truncated = v_trunc,
+        participants = CASE WHEN jsonb_typeof(r -> 'participants') = 'null' THEN NULL ELSE r -> 'participants' END,
+        thread_key = r ->> 'thread_key',
+        sent_at = (r ->> 'sent_at')::timestamptz, received_at = (r ->> 'received_at')::timestamptz,
+        version = m.version + 1, updated_at = now(), removed_at = NULL
+       WHERE m.id = v_msg
+         AND (m.removed_at IS NOT NULL OR m.version = 0
+              OR (m.channel, m.direction, m.subject, m.body_text, m.body_truncated, m.participants, m.thread_key, m.sent_at, m.received_at)
+                 IS DISTINCT FROM (r ->> 'channel', r ->> 'direction', r ->> 'subject', v_body, v_trunc,
+                                   CASE WHEN jsonb_typeof(r -> 'participants') = 'null' THEN NULL ELSE r -> 'participants' END,
+                                   r ->> 'thread_key', (r ->> 'sent_at')::timestamptz, (r ->> 'received_at')::timestamptz));   /*MSG:content*/
+    END IF;
+    SELECT m.body_truncated INTO v_mtrunc FROM public.cloud_messages m WHERE m.id = v_msg;
+    out := out || jsonb_build_object('local_id', r ->> 'local_id', 'cloud_id', cur.id, 'version', cur.version,
+                                     'content_hash', cur.content_hash, 'status', v_status, 'body_truncated', v_mtrunc);
+  END LOOP;
+  DELETE FROM public.cloud_messages m
+   WHERE m.owner_user_id = v_uid AND m.source_install_id = p_source_install_id AND m.version = 0
+     AND (m.channel_kind, m.local_message_id) IN (SELECT e ->> 'channel_kind', e ->> 'local_id' FROM jsonb_array_elements(p_rows) e)
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.cloud_message_id = m.id);       /*MSG:unused*/
+  UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, clock_timestamp()) WHERE id = v_deal;   /*MSG:touch*/
+  RETURN jsonb_build_object('ok', true, 'results', out);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_upsert_messages(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_upsert_messages(uuid, uuid, uuid, jsonb) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_upsert_files(p_expected_user_id uuid, p_source_install_id uuid, p_cloud_deal_id uuid, p_rows jsonb) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4271*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; r jsonb; i integer := 0; out jsonb := '[]'::jsonb;
+        cur record; v_status text; v_bad text; v_msg uuid; v_blob uuid; v_old_blob uuid; v_old_blobs uuid[] := '{}';
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_entitled'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:files*/
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public.cloud_autosave_entitled() IS NOT TRUE THEN                                       /*ENTITLED:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_entitled');
+  END IF;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  -- file rows are written from step 4 on (cloud_message_files); until then every call answers feature_off
+  RETURN jsonb_build_object('ok', false, 'error', 'feature_off');                            /*FILE:off*/
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_tombstone(p_expected_user_id uuid, p_source_install_id uuid, p_kind text, p_cloud_ids uuid[]) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263-4a*/
+DECLARE v_uid uuid := auth.uid(); v_tab text; v_id uuid; out jsonb := '[]'::jsonb;
+        v_row_id uuid; v_row_deal uuid; v_row_removed timestamptz; v_row_version bigint; v_blob uuid; v_deals uuid[];
+        v_fence uuid[] := '{}'; v_now timestamptz;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:tombstone*/
+  -- checklists and items are todo changes (cloud_todo_push) since 20261118120000: no arm for them here
+  v_tab := CASE p_kind WHEN 'party' THEN 'cloud_deal_parties' WHEN 'message' THEN 'cloud_message_links'
+                       WHEN 'file' THEN 'cloud_message_files' END;
+  IF v_tab IS NULL OR p_source_install_id IS NULL OR p_cloud_ids IS NULL OR cardinality(p_cloud_ids) > 1000 THEN   /*CAP:tombstone*/
+    RETURN jsonb_build_object('ok', false, 'error', 'invalid_input');
+  END IF;
+  IF p_kind = 'file' THEN RETURN jsonb_build_object('ok', false, 'error', 'feature_off'); END IF;   /*TOMB:file_off*/
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:tombstone*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:tombstone*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  EXECUTE format(
+    'SELECT array_agg(x.id) FROM (SELECT d.id FROM public.cloud_deals d
+       WHERE d.owner_user_id = $1 AND d.source_install_id = $2
+         AND d.id IN (SELECT t.cloud_deal_id FROM public.%I t WHERE t.id = ANY ($3) AND t.owner_user_id = $1)
+       ORDER BY d.id FOR NO KEY UPDATE) x', v_tab)
+    INTO v_deals USING v_uid, p_source_install_id, p_cloud_ids;                              /*TOMB:lockdeals*/
+  IF p_kind = 'message' THEN
+    PERFORM 1 FROM public.cloud_messages m
+     WHERE m.owner_user_id = v_uid
+       AND m.id IN (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = ANY (p_cloud_ids) AND l.owner_user_id = v_uid)
+     ORDER BY m.source_install_id, m.channel_kind, m.local_message_id FOR UPDATE;           /*TOMB:lockmessages*/
+  END IF;
+  v_now := clock_timestamp();                                                                /*CLOCK:tombstone*/
+  FOREACH v_id IN ARRAY p_cloud_ids LOOP
+    v_row_id := NULL;
+    EXECUTE format(
+      'SELECT t.id, t.cloud_deal_id, t.removed_at, t.version FROM public.%I t
+         JOIN public.cloud_deals d ON d.id = t.cloud_deal_id
+        WHERE t.id = $1 AND t.owner_user_id = $2 /*OWNER:tombstone*/
+          AND d.source_install_id = $3 /*INSTALL:tombstone*/
+        FOR UPDATE OF t', v_tab)
+      INTO v_row_id, v_row_deal, v_row_removed, v_row_version USING v_id, v_uid, p_source_install_id;
+    IF v_row_id IS NULL THEN
+      out := out || jsonb_build_object('cloud_id', v_id, 'status', 'not_found');
+      CONTINUE;
+    END IF;
+    IF v_row_removed IS NOT NULL THEN
+      out := out || jsonb_build_object('cloud_id', v_id, 'status', 'unchanged', 'version', v_row_version);
+      CONTINUE;
+    END IF;
+    IF p_kind = 'party' THEN
+      UPDATE public.cloud_deal_parties SET removed_at = now(), version = version + 1, updated_at = now(),
+             display_name = NULL, company = NULL, emails = NULL, phones = NULL, notes = NULL
+       WHERE id = v_row_id RETURNING version INTO v_row_version;
+    ELSIF p_kind = 'message' THEN
+      UPDATE public.cloud_message_links SET removed_at = now(), version = version + 1, updated_at = now()   /*TOMB:link*/
+       WHERE id = v_row_id RETURNING version INTO v_row_version;
+      -- the link's message is scrubbed and removed, with its files, only when no other live link remains; its blobs are
+      -- fenced below
+      v_fence := v_fence || public._cloud_message_orphans(v_uid,
+                   ARRAY(SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = v_row_id));   /*TOMB:orphans*/
+    ELSE
+      SELECT f.blob_id INTO v_blob FROM public.cloud_message_files f WHERE f.id = v_row_id;
+      UPDATE public.cloud_message_files f SET removed_at = now(), version = version + 1, updated_at = now(),
+             filename = NULL, blob_id = NULL
+       WHERE f.id = v_row_id RETURNING f.version INTO v_row_version;
+      v_fence := v_fence || v_blob;
+    END IF;
+    UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, v_now) WHERE id = v_row_deal;
+    out := out || jsonb_build_object('cloud_id', v_id, 'status', 'removed', 'version', v_row_version);
+  END LOOP;
+  PERFORM public._cloud_fence_unreferenced(v_uid, v_fence);                                  /*TOMB:fence*/
+  RETURN jsonb_build_object('ok', true, 'results', out);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_tombstone(uuid, uuid, text, uuid[]) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_list_install_rows(
+  p_expected_user_id uuid, p_source_install_id uuid, p_kind text, p_after uuid, p_limit integer
+) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263-4a*/
+DECLARE v_uid uuid := auth.uid(); v_limit integer; v_tab text; v_local text; v_deal text; v_removed text;
+        v_rows jsonb; v_n integer; v_last uuid;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:list_rows*/
+  IF p_source_install_id IS NULL OR p_kind IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  SELECT k.tab, k.local_col, k.deal_col, k.removed_expr INTO v_tab, v_local, v_deal, v_removed
+    FROM (VALUES
+      ('deal',           'cloud_deals',                'local_transaction_id', 't.id',            't.removed_at IS NOT NULL'),
+      ('party',          'cloud_deal_parties',         'local_party_id',       't.cloud_deal_id', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')
+      ,('message',       'cloud_message_links',        'cloud_message_id',     't.cloud_deal_id', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')  /*LIST:message*/
+      ,('file',          'cloud_message_files',        'local_attachment_id',  '(SELECT l.cloud_deal_id FROM public.cloud_message_links l WHERE l.cloud_message_id = t.cloud_message_id AND l.removed_at IS NULL ORDER BY l.id LIMIT 1)', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')  /*LIST:file*/
+    ) k(kind, tab, local_col, deal_col, removed_expr)                                          -- no checklist kinds since 20261118120000                                           /*LIVE:list_rows*/
+   WHERE k.kind = p_kind;
+  IF v_tab IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  v_limit := least(greatest(coalesce(p_limit, 1000), 1), 1000);                               /*CAP:list_rows*/
+  EXECUTE format(
+    'SELECT coalesce(jsonb_agg(jsonb_build_object(''cloud_id'', x.id, ''cloud_deal_id'', x.deal_id, ''local_id'', x.local_id,
+                                                   ''content_hash'', x.content_hash, ''removed'', x.removed) ORDER BY x.id), ''[]''::jsonb),
+            count(*)::integer, (array_agg(x.id ORDER BY x.id DESC))[1]
+       FROM (SELECT t.id, %s AS deal_id, t.%I AS local_id, t.content_hash, (%s) AS removed
+               FROM public.%I t JOIN public.cloud_deals d ON d.id = %s
+              WHERE t.owner_user_id = $1 AND d.owner_user_id = $1 /*OWNER:list_rows*/
+                AND d.source_install_id = $2 /*INSTALL:list_rows*/
+                AND ($3 IS NULL OR t.id > $3)
+              ORDER BY t.id LIMIT $4) x',
+    v_deal, v_local, v_removed, v_tab, v_deal)
+    INTO v_rows, v_n, v_last USING v_uid, p_source_install_id, p_after, v_limit;
+  IF p_kind = 'message' THEN                                                                  /*LIST:channel_kind*/
+    SELECT coalesce(jsonb_agg(e.value || jsonb_build_object('channel_kind', m.channel_kind, 'local_id', m.local_message_id,
+                                                            'removed', (e.value ->> 'removed')::boolean OR m.removed_at IS NOT NULL)
+                              ORDER BY e.n), '[]'::jsonb)
+      INTO v_rows
+      FROM jsonb_array_elements(v_rows) WITH ORDINALITY e(value, n)
+      LEFT JOIN public.cloud_message_links l ON l.id = (e.value ->> 'cloud_id')::uuid
+      LEFT JOIN public.cloud_messages m ON m.id = l.cloud_message_id;                          /*LIST:message_row*/
+  END IF;
+  RETURN jsonb_build_object('ok', true, 'rows', v_rows,
+                            'next_after', CASE WHEN v_n = v_limit THEN v_last END);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_list_install_rows(uuid, uuid, text, uuid, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_list_install_rows(uuid, uuid, text, uuid, integer) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.set_my_cloud_autosave(p_expected_user_id uuid, p_enabled boolean, p_notice_version integer DEFAULT NULL,
+                                                      p_source_install_id uuid DEFAULT NULL) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_cur integer := public._cloud_autosave_current_notice_version();
+        v_d jsonb; v_fenced integer; v_ai integer;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('success', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('success', false, 'error', 'wrong_account'); END IF;   /*WHO:set*/
+  IF p_enabled IS NULL THEN RETURN jsonb_build_object('success', false, 'error', 'invalid_input'); END IF;
+  -- Default settings row (enabled = false), locked FOR UPDATE below; a refused call can leave it in place.
+  INSERT INTO public.cloud_autosave_settings (user_id) VALUES (v_uid) ON CONFLICT (user_id) DO NOTHING;
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR UPDATE;
+  IF p_enabled THEN
+    IF (SELECT l.licensed FROM public._cloud_autosave_license(v_uid) l) IS NOT TRUE THEN      /*SET:licence*/
+      RETURN jsonb_build_object('success', false, 'error', 'not_licensed');
+    END IF;
+    IF p_notice_version IS DISTINCT FROM v_cur THEN                                          /*SET:notice*/
+      RETURN jsonb_build_object('success', false, 'error', 'notice_outdated');
+    END IF;
+    UPDATE public.cloud_autosave_settings
+       SET enabled = true, notice_version = p_notice_version, accepted_at = now(), enabled_at = now(), updated_at = now()
+     WHERE user_id = v_uid;
+    RETURN jsonb_build_object('success', true, 'enabled', true);
+  END IF;
+  -- One computer (20261123100000): while the switch is on, a computer is active and the caller is licensed, only the
+  -- active computer turns off.
+  IF coalesce((SELECT w.one_computer FROM public.cloud_release_switches w WHERE w.id), false)                 /*SET:active:switch*/
+     AND (SELECT x.active_install_id FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid) IS NOT NULL
+     AND (SELECT l.licensed FROM public._cloud_autosave_license(v_uid) l) IS TRUE THEN                        /*SET:active:licence*/
+    IF p_source_install_id IS NULL THEN                                                                      /*SET:active:required*/
+      RETURN jsonb_build_object('success', false, 'error', 'install_required');
+    END IF;
+    IF p_source_install_id IS DISTINCT FROM
+       (SELECT x.active_install_id FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid) THEN       /*SET:active:other*/
+      RETURN jsonb_build_object('success', false, 'error', 'computer_not_active');
+    END IF;
+  END IF;
+  -- Off: one unit. Any error undoes all of it and the call is refused.
+  BEGIN
+    UPDATE public.cloud_autosave_settings SET enabled = false, disabled_at = now(), updated_at = now() WHERE user_id = v_uid;
+    UPDATE public.cloud_autosave_settings SET active_install_id = NULL, active_since = NULL WHERE user_id = v_uid;   /*SET:active:clear*/
+    PERFORM 1 FROM public.cloud_todo_feed_head h WHERE h.owner_user_id = v_uid FOR UPDATE;      /*SET:head*/
+    SELECT jsonb_build_object(
+      'deals', (SELECT count(*) FROM public.cloud_deals WHERE owner_user_id = v_uid),
+      'parties', (SELECT count(*) FROM public.cloud_deal_parties WHERE owner_user_id = v_uid),
+      'checklists', (SELECT count(*) FROM public.cloud_deal_checklists WHERE owner_user_id = v_uid),
+      'checklist_items', (SELECT count(*) FROM public.cloud_deal_checklist_items WHERE owner_user_id = v_uid),
+      'messages', (SELECT count(*) FROM public.cloud_messages WHERE owner_user_id = v_uid),
+      'files', (SELECT count(*) FROM public.cloud_message_files WHERE owner_user_id = v_uid),
+      'todo_history', (SELECT count(*) FROM public.cloud_todo_history WHERE owner_user_id = v_uid)) INTO v_d;
+    DELETE FROM public.cloud_todo_history WHERE owner_user_id = v_uid;                            /*SET:history*/
+    DELETE FROM public.cloud_deals WHERE owner_user_id = v_uid;                                  /*SET:delete*/
+    DELETE FROM public.cloud_messages WHERE owner_user_id = v_uid;                               /*SET:messages*/
+    DELETE FROM public.cloud_todo_ops WHERE owner_user_id = v_uid;                                /*SET:ops*/
+    DELETE FROM public.cloud_removed_installs WHERE owner_user_id = v_uid;                        /*SET:installs*/
+    DELETE FROM public.cloud_todo_feed_head WHERE owner_user_id = v_uid;                          /*SET:feed_head*/
+    UPDATE public.cloud_blobs SET purge_requested_at = now()
+     WHERE owner_user_id = v_uid AND purge_requested_at IS NULL;                                 /*SET:fence*/
+    GET DIAGNOSTICS v_fenced = ROW_COUNT;
+    IF to_regprocedure('public._mcp_disconnect_all_for(uuid,text)') IS NOT NULL THEN            /*SET:mcp*/
+      v_ai := public._mcp_disconnect_all_for(v_uid, 'cloud_off');
+    END IF;
+  EXCEPTION WHEN OTHERS THEN                                                                     /*SET:unit*/
+    RETURN jsonb_build_object('success', false, 'error', 'turn_off_failed');
+  END;
+  RETURN jsonb_build_object('success', true, 'enabled', false, 'deleted', v_d, 'blobs_fenced', v_fenced,
+                            'ai_apps_disconnected', v_ai);
+END $f$;
+REVOKE ALL ON FUNCTION public.set_my_cloud_autosave(uuid, boolean, integer, uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.set_my_cloud_autosave(uuid, boolean, integer, uuid) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_delete_deal(p_expected_user_id uuid, p_cloud_deal_id uuid) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; v_d jsonb;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:delete_deal*/
+  IF p_cloud_deal_id IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF NOT EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid) THEN   /*NOHEAD:delete_deal*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_found');
+  END IF;
+  PERFORM public._cloud_todo_take_seq(v_uid, 0);                                             /*HEAD:delete_deal*/
+  SELECT d.id INTO v_deal FROM public.cloud_deals d
+   WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid                                  /*OWNER:delete_deal*/
+   FOR UPDATE;
+  IF v_deal IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_found'); END IF;
+  SELECT jsonb_build_object(
+    'parties', (SELECT count(*) FROM public.cloud_deal_parties WHERE cloud_deal_id = v_deal),
+    'checklists', (SELECT count(*) FROM public.cloud_deal_checklists WHERE cloud_deal_id = v_deal),
+    'checklist_items', (SELECT count(*) FROM public.cloud_deal_checklist_items WHERE cloud_deal_id = v_deal),
+    'messages', (SELECT count(*) FROM public.cloud_message_links WHERE cloud_deal_id = v_deal),
+    'files', (SELECT count(*) FROM public.cloud_message_files f
+               WHERE f.cloud_message_id IN (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.cloud_deal_id = v_deal)
+                 AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links o
+                                  WHERE o.cloud_message_id = f.cloud_message_id AND o.cloud_deal_id <> v_deal AND o.removed_at IS NULL))) INTO v_d;
+  PERFORM public._cloud_todo_soft_remove_deal(v_uid, v_deal, 'deal',
+            jsonb_build_object('kind', 'desktop', 'ref', NULL, 'label', 'Keepr desktop'));     /*DELETE:soft*/
+  RETURN jsonb_build_object('ok', true, 'deleted', v_d, 'blobs_fenced', 0, 'restorable', true);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_delete_deal(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_delete_deal(uuid, uuid) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public._cloud_todo_purge_deal(p_owner uuid, p_deal uuid) RETURNS text
+LANGUAGE plpgsql VOLATILE SET search_path = '' AS $f$
+DECLARE v_rem timestamptz; v_found boolean; v_blobs uuid[]; v_max bigint; v_mark bigint; v_msgs uuid[];
+BEGIN
+  IF p_owner IS NULL OR (auth.uid() IS DISTINCT FROM p_owner AND auth.role() IS DISTINCT FROM 'service_role') THEN   /*PURGEDEAL:caller*/
+    RAISE EXCEPTION 'purge_deal: not allowed' USING ERRCODE = '42501';
+  END IF;
+  PERFORM public._cloud_todo_take_seq(p_owner, 0);
+  SELECT true, d.removed_at INTO v_found, v_rem FROM public.cloud_deals d WHERE d.id = p_deal AND d.owner_user_id = p_owner FOR UPDATE;
+  IF v_found IS NULL THEN RETURN 'not_found'; END IF;
+  IF v_rem IS NULL THEN RETURN 'not_removed'; END IF;                                               /*PURGEDEAL:removed*/
+  SELECT coalesce(array_agg(x.id), '{}') INTO v_msgs FROM (
+    SELECT m.id FROM public.cloud_messages m
+     WHERE m.owner_user_id = p_owner
+       AND m.id IN (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.cloud_deal_id = p_deal AND l.owner_user_id = p_owner)
+     ORDER BY m.source_install_id, m.channel_kind, m.local_message_id FOR UPDATE) x;           /*PURGEDEAL:messages*/
+  SELECT greatest((SELECT max(change_seq) FROM public.cloud_deals WHERE id = p_deal),
+                  (SELECT max(change_seq) FROM public.cloud_deal_checklists WHERE cloud_deal_id = p_deal),
+                  (SELECT max(change_seq) FROM public.cloud_deal_checklist_items WHERE cloud_deal_id = p_deal),
+                  (SELECT max(change_seq) FROM public.cloud_todo_history WHERE cloud_deal_id = p_deal)) INTO v_max;
+  DELETE FROM public.cloud_todo_history h WHERE h.cloud_deal_id = p_deal AND h.owner_user_id = p_owner;
+  DELETE FROM public.cloud_deals d WHERE d.id = p_deal AND d.owner_user_id = p_owner;               /*PURGEDEAL:delete*/
+  v_blobs := public._cloud_message_orphans(p_owner, v_msgs);                                       /*PURGEDEAL:orphans*/
+  PERFORM public._cloud_fence_unreferenced(p_owner, v_blobs);                                      /*PURGEDEAL:fence*/
+  v_mark := (public._cloud_todo_take_seq(p_owner, 1))[1];                                         /*MARK:purge_deal*/
+  UPDATE public.cloud_todo_feed_head h SET forgotten_through_seq = greatest(h.forgotten_through_seq, coalesce(v_max, 0)),
+         forgotten_at = v_mark
+   WHERE h.owner_user_id = p_owner;
+  RETURN 'purged';
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_todo_purge_deal(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public._cloud_fence_unreferenced(p_owner uuid, p_blob_ids uuid[]) RETURNS integer
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE n integer;
+BEGIN
+  IF auth.uid() IS DISTINCT FROM p_owner AND auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'not allowed' USING ERRCODE = '42501';
+  END IF;
+  IF p_owner IS NULL OR p_blob_ids IS NULL OR cardinality(p_blob_ids) = 0 THEN RETURN 0; END IF;
+  PERFORM 1 FROM public.cloud_blobs b
+   WHERE b.id = ANY (p_blob_ids) AND b.owner_user_id = p_owner AND b.purge_requested_at IS NULL
+   ORDER BY b.id FOR UPDATE;
+  UPDATE public.cloud_blobs b SET purge_requested_at = now()
+   WHERE b.id = ANY (p_blob_ids) AND b.owner_user_id = p_owner AND b.purge_requested_at IS NULL
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id);    /*FENCE:unreferenced*/
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_fence_unreferenced(uuid, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.cloud_blob_erase_claim(p_dry_run boolean DEFAULT true, p_limit integer DEFAULT 500,
+  p_row_limit integer DEFAULT 5000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_run uuid;
+  v_cut timestamptz := now() - interval '24 hours';                                          /*AGE:cut*/
+  v_msg uuid[] := '{}';
+  v_link uuid[] := '{}';
+  r record;
+  v_k integer;
+  v_n_msg integer := 0;
+  v_n_link integer := 0;
+  v_n_file integer := 0;
+  v_n_dep integer := 0;
+  v_n_fence integer := 0;
+  v_n_orphan integer := 0;
+  v_n_blobs integer := 0;
+  v_n_rowless integer := 0;
+  v_blobs jsonb := '[]'::jsonb;
+  v_rowless jsonb := '[]'::jsonb;
+  v_owners jsonb := '[]'::jsonb;
+  v_counts jsonb;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000
+     OR p_row_limit IS NULL OR p_row_limit NOT BETWEEN 1 AND 20000 THEN
+    RAISE EXCEPTION 'erase parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+
+  INSERT INTO public.cloud_blob_erase_runs (mode)
+    VALUES (CASE WHEN p_dry_run THEN 'dry_run' ELSE 'live' END)
+    RETURNING id INTO v_run;
+
+  IF p_dry_run THEN                                                                          /*MODE:claim*/
+    SELECT count(*) INTO v_n_msg FROM (
+      SELECT 1 FROM public.cloud_messages m WHERE m.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_link FROM (
+      SELECT 1 FROM public.cloud_message_links l WHERE l.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_dep FROM public.cloud_message_files f
+     WHERE f.removed_at IS NULL
+       AND f.cloud_message_id IN (SELECT m.id FROM public.cloud_messages m WHERE m.removed_at < v_cut LIMIT p_row_limit);
+    SELECT count(*) INTO v_n_file FROM (
+      SELECT 1 FROM public.cloud_message_files f WHERE f.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_orphan FROM (
+      SELECT 1 FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NULL
+         AND greatest(b.created_at, coalesce(b.uploaded_at, b.created_at)) < v_cut
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_n_blobs FROM (
+      SELECT 1 FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_n_rowless FROM (
+      SELECT 1 FROM storage.objects o
+       WHERE o.bucket_id = 'cloud-deal-files' AND o.created_at < v_cut
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name)
+       LIMIT p_limit) x;
+  ELSE
+    DELETE FROM public.cloud_blob_erase_runs WHERE started_at < now() - interval '30 days';
+    DELETE FROM public.cloud_blob_erase_leases WHERE leased_until < now();
+
+    -- a. messages removed more than 24 h ago (rows another call holds are skipped)
+    SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_msg FROM (
+      SELECT m.id FROM public.cloud_messages m
+       WHERE m.removed_at < v_cut                                                            /*HARD:messages_age*/
+       ORDER BY m.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) x;
+    -- their live file rows are removed first, their blobs fenced
+    FOR r IN SELECT f.owner_user_id AS owner, array_agg(f.id ORDER BY f.id) AS ids,
+                    coalesce(array_agg(f.blob_id) FILTER (WHERE f.blob_id IS NOT NULL), '{}') AS blobs
+               FROM (SELECT x.id, x.owner_user_id, x.blob_id FROM public.cloud_message_files x
+                      WHERE x.cloud_message_id = ANY (v_msg) AND x.removed_at IS NULL
+                      ORDER BY x.id FOR UPDATE) f
+              GROUP BY f.owner_user_id ORDER BY f.owner_user_id LOOP
+      UPDATE public.cloud_message_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+             filename = NULL, blob_id = NULL                                                 /*HARD:message_files*/
+       WHERE f.id = ANY (r.ids) AND f.removed_at IS NULL;
+      GET DIAGNOSTICS v_k = ROW_COUNT;
+      v_n_dep := v_n_dep + v_k;
+      v_n_fence := v_n_fence + public._cloud_fence_unreferenced(r.owner, r.blobs);
+    END LOOP;
+    -- re-checked inside the DELETE: a message written again since it was selected is kept (its links and files go
+    -- with it by their keys)
+    DELETE FROM public.cloud_messages m WHERE m.id = ANY (v_msg) AND m.removed_at < v_cut;   /*HARD:messages_recheck*/
+    GET DIAGNOSTICS v_n_msg = ROW_COUNT;
+
+    -- b. links removed more than 24 h ago (whatever their message's state; they hold no content)
+    SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_link FROM (
+      SELECT l.id FROM public.cloud_message_links l
+       WHERE l.removed_at < v_cut                                                            /*HARD:links_age*/
+       ORDER BY l.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) x;
+    DELETE FROM public.cloud_message_links l WHERE l.id = ANY (v_link) AND l.removed_at < v_cut;
+    GET DIAGNOSTICS v_n_link = ROW_COUNT;
+
+    -- c. file rows removed more than 24 h ago; a blob such a row still holds is fenced after the row is gone
+    FOR r IN SELECT f.owner_user_id AS owner, array_agg(f.id ORDER BY f.id) AS ids,
+                    coalesce(array_agg(f.blob_id) FILTER (WHERE f.blob_id IS NOT NULL), '{}') AS blobs
+               FROM (SELECT x.id, x.owner_user_id, x.blob_id FROM public.cloud_message_files x
+                      WHERE x.removed_at < v_cut                                             /*HARD:files_age*/
+                      ORDER BY x.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) f
+              GROUP BY f.owner_user_id ORDER BY f.owner_user_id LOOP
+      DELETE FROM public.cloud_message_files f WHERE f.id = ANY (r.ids) AND f.removed_at < v_cut;
+      GET DIAGNOSTICS v_k = ROW_COUNT;
+      v_n_file := v_n_file + v_k;
+      v_n_fence := v_n_fence + public._cloud_fence_unreferenced(r.owner, r.blobs);
+    END LOOP;
+
+    -- d. blobs older than 24 h that no file row references: lock, then check references (in the helper)
+    FOR r IN SELECT b.owner_user_id AS owner, array_agg(b.id ORDER BY b.id) AS ids
+               FROM (SELECT x.id, x.owner_user_id FROM public.cloud_blobs x
+                      WHERE x.purge_requested_at IS NULL
+                        AND greatest(x.created_at, coalesce(x.uploaded_at, x.created_at)) < v_cut   /*ORPHAN:age*/
+                        AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = x.id)
+                      ORDER BY x.created_at, x.id LIMIT p_limit) b
+              GROUP BY b.owner_user_id ORDER BY b.owner_user_id LOOP
+      v_n_orphan := v_n_orphan + public._cloud_fence_unreferenced(r.owner, r.ids);          /*ORPHAN:fence*/
+    END LOOP;
+
+    -- e. fenced blobs that no file row references and no other run holds
+    WITH c AS (
+      SELECT b.id, b.storage_path FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NOT NULL                                                /*ERASE:fenced*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id)  /*ERASE:unreferenced*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blob_erase_leases l
+                          WHERE l.blob_id = b.id AND l.leased_until >= now())                /*ERASE:lease*/
+       ORDER BY b.purge_requested_at, b.id LIMIT p_limit
+       FOR UPDATE OF b SKIP LOCKED
+    ), l AS (
+      INSERT INTO public.cloud_blob_erase_leases (blob_id, run_id, leased_until)
+      SELECT c.id, v_run, now() + interval '5 minutes' FROM c
+      ON CONFLICT (blob_id) DO UPDATE SET run_id = EXCLUDED.run_id, leased_until = EXCLUDED.leased_until
+      RETURNING blob_id
+    )
+    SELECT coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'path', c.storage_path) ORDER BY c.id), '[]'::jsonb),
+           count(*)::integer
+      INTO v_blobs, v_n_blobs FROM c;
+
+    -- f. objects with no cloud_blobs row (left when a user's rows cascaded away)
+    SELECT coalesce(jsonb_agg(z.name ORDER BY z.name), '[]'::jsonb), count(*)::integer INTO v_rowless, v_n_rowless FROM (
+      SELECT o.name FROM storage.objects o
+       WHERE o.bucket_id = 'cloud-deal-files' AND o.created_at < v_cut                       /*ROWLESS:age*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name)
+       ORDER BY o.created_at, o.name LIMIT p_limit) z;
+  END IF;
+
+  -- g. owners whose live messages (or their live files) belong to a computer that is not the active one, by the
+  -- message's own computer; oldest move first
+  SELECT coalesce(jsonb_agg(o.user_id ORDER BY o.since NULLS FIRST, o.user_id), '[]'::jsonb) INTO v_owners FROM (
+    SELECT s.user_id, s.active_since AS since FROM public.cloud_autosave_settings s
+     WHERE coalesce((SELECT bool_or(w.one_computer) FROM public.cloud_release_switches w), false)   /*OWNERS:switch*/
+       AND s.active_install_id IS NOT NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m
+                    WHERE m.owner_user_id = s.user_id AND m.removed_at IS NULL
+                      AND m.source_install_id IS DISTINCT FROM s.active_install_id)                 /*OWNERS:message_install*/
+     ORDER BY s.active_since NULLS FIRST, s.user_id
+     LIMIT 200) o;
+
+  v_counts := jsonb_build_object(
+    'messages_hard_deleted', v_n_msg, 'links_hard_deleted', v_n_link, 'files_hard_deleted', v_n_file,
+    'files_removed_with_message', v_n_dep,
+    'blobs_fenced_by_delete', v_n_fence, 'orphans_fenced', v_n_orphan, 'blobs_listed', v_n_blobs,
+    'rowless_listed', v_n_rowless, 'scrub_owners', jsonb_array_length(v_owners),
+    'listing_capped', (v_n_blobs >= p_limit)::integer + (v_n_rowless >= p_limit)::integer);   /*COUNT:listing_capped*/
+  UPDATE public.cloud_blob_erase_runs SET counts = v_counts WHERE id = v_run;
+
+  RETURN jsonb_build_object('run_id', v_run, 'dry_run', p_dry_run, 'counts', v_counts,
+                            'blobs', v_blobs, 'rowless', v_rowless, 'scrub_owners', v_owners);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_blob_erase_claim(boolean, integer, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_claim(boolean, integer, integer) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.cloud_blob_erase_finish(p_run_id uuid, p_blob_ids uuid[], p_counts jsonb, p_outcome text)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_ids uuid[] := coalesce(p_blob_ids, '{}');
+  v_deleted integer := 0;
+  v_counts jsonb;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_outcome IS NULL OR p_outcome NOT IN ('ok', 'partial', 'failed') OR cardinality(v_ids) > 1000 THEN
+    RAISE EXCEPTION 'bad finish argument' USING ERRCODE = '22023';
+  END IF;
+  IF (SELECT r.mode FROM public.cloud_blob_erase_runs r WHERE r.id = p_run_id) IS DISTINCT FROM 'live' THEN
+    v_ids := '{}';                                                                           /*FINISH:live_only*/
+  END IF;
+
+  DELETE FROM public.cloud_blobs b
+   WHERE b.id = ANY (v_ids)
+     AND b.purge_requested_at IS NOT NULL                                                    /*FINISH:fenced*/
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id)      /*FINISH:unreferenced*/
+     AND NOT EXISTS (SELECT 1 FROM storage.objects o
+                      WHERE o.bucket_id = 'cloud-deal-files' AND o.name = b.storage_path);   /*FINISH:object_gone*/
+  GET DIAGNOSTICS v_deleted = ROW_COUNT;
+  DELETE FROM public.cloud_blob_erase_leases l WHERE l.blob_id = ANY (v_ids);
+
+  -- counts only: snake_case keys with numeric values
+  SELECT coalesce(jsonb_object_agg(k, v), '{}'::jsonb) INTO v_counts
+    FROM jsonb_each(coalesce(p_counts, '{}'::jsonb)) AS e(k, v)
+   WHERE k ~ '^[a-z][a-z0-9_]{0,63}$' AND jsonb_typeof(v) = 'number';
+
+  UPDATE public.cloud_blob_erase_runs r
+     SET ended_at = now(),
+         outcome = p_outcome,
+         counts = v_counts || r.counts || jsonb_build_object(
+                    'blob_rows_deleted', v_deleted,
+                    'blob_rows_kept', cardinality(v_ids) - v_deleted)
+   WHERE r.id = p_run_id;
+
+  RETURN jsonb_build_object('blob_rows_deleted', v_deleted, 'blob_rows_kept', cardinality(v_ids) - v_deleted);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_blob_erase_finish(uuid, uuid[], jsonb, text) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_finish(uuid, uuid[], jsonb, text) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.cloud_blob_erase_scrub(p_run_id uuid, p_owner uuid, p_dry_run boolean DEFAULT true,
+  p_limit integer DEFAULT 1000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_found boolean;
+  v_active uuid;
+  v_on boolean;
+  v_files uuid[] := '{}';
+  v_msgs uuid[] := '{}';
+  v_blobs uuid[] := '{}';
+  v_nf integer := 0;
+  v_nm integer := 0;
+  v_fenced integer := 0;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_owner IS NULL OR p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000 THEN
+    RAISE EXCEPTION 'scrub parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+
+  IF p_dry_run THEN                                                                          /*MODE:scrub*/
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner;
+  ELSE
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner
+       FOR SHARE SKIP LOCKED;                                                                /*SCRUB:settings_lock*/
+  END IF;
+  IF v_found IS NOT TRUE THEN
+    IF EXISTS (SELECT 1 FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner) THEN
+      UPDATE public.cloud_blob_erase_runs r
+         SET counts = r.counts || jsonb_build_object('scrub_skipped', coalesce((r.counts ->> 'scrub_skipped')::bigint, 0) + 1)
+       WHERE r.id = p_run_id;
+      RETURN jsonb_build_object('state', 'skipped', 'scrubbed', 0, 'more', false);
+    END IF;
+    RETURN jsonb_build_object('state', 'none', 'scrubbed', 0, 'more', false);
+  END IF;
+  IF p_dry_run THEN
+    v_on := coalesce((SELECT bool_or(w.one_computer) FROM public.cloud_release_switches w), false);
+  ELSE
+    v_on := coalesce((SELECT bool_or(x.one_computer)
+                        FROM (SELECT w.one_computer FROM public.cloud_release_switches w FOR SHARE) x), false);   /*SCRUB:switch*/
+  END IF;
+  IF NOT v_on OR v_active IS NULL THEN                                                       /*SCRUB:applies*/
+    RETURN jsonb_build_object('state', 'not_applicable', 'scrubbed', 0, 'more', false);
+  END IF;
+
+  IF p_dry_run THEN
+    SELECT count(*) INTO v_nf FROM (
+      SELECT 1 FROM public.cloud_message_files f
+       WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+         AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.owner_user_id = p_owner
+                      AND m.source_install_id IS DISTINCT FROM v_active)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_nm FROM (
+      SELECT 1 FROM public.cloud_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND m.source_install_id IS DISTINCT FROM v_active
+       LIMIT p_limit - v_nf) x;
+    UPDATE public.cloud_blob_erase_runs r
+       SET counts = r.counts || jsonb_build_object('rows_would_scrub',
+                      coalesce((r.counts ->> 'rows_would_scrub')::bigint, 0) + v_nf + v_nm)
+     WHERE r.id = p_run_id;
+    RETURN jsonb_build_object('state', 'dry_run', 'scrubbed', 0, 'would_scrub', v_nf + v_nm, 'more', false);
+  END IF;
+
+  -- file rows first (they hold the blobs), id order; a file belongs to the computer of its message
+  SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}'),
+         coalesce(array_agg(x.blob_id) FILTER (WHERE x.blob_id IS NOT NULL), '{}')
+    INTO v_files, v_blobs FROM (
+    SELECT f.id, f.blob_id FROM public.cloud_message_files f
+     WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.owner_user_id = p_owner
+                    AND m.source_install_id IS DISTINCT FROM v_active)                       /*SCRUB:inactive_files*/
+     ORDER BY f.id LIMIT p_limit
+     FOR UPDATE OF f) x;
+  UPDATE public.cloud_message_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+         filename = NULL, blob_id = NULL                                                     /*SCRUB:files*/
+   WHERE f.id = ANY (v_files) AND f.removed_at IS NULL
+     AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id
+                  AND m.source_install_id IS DISTINCT FROM v_active);                        /*SCRUB:recheck_files*/
+  GET DIAGNOSTICS v_nf = ROW_COUNT;
+
+  IF v_nf < p_limit THEN
+    -- messages of another computer, by the message's own computer, key order; scrubbed and removed with their links
+    SELECT coalesce(array_agg(x.id), '{}') INTO v_msgs FROM (
+      SELECT m.id FROM public.cloud_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND m.source_install_id IS DISTINCT FROM v_active                                   /*SCRUB:inactive_messages*/
+       ORDER BY m.source_install_id, m.channel_kind, m.local_message_id LIMIT p_limit - v_nf
+       FOR UPDATE OF m) x;
+    UPDATE public.cloud_messages m SET removed_at = now(), version = m.version + 1, updated_at = now(),
+           subject = NULL, body_text = NULL, body_truncated = false, participants = NULL      /*SCRUB:messages*/
+     WHERE m.id = ANY (v_msgs) AND m.removed_at IS NULL
+       AND m.source_install_id IS DISTINCT FROM v_active;                                    /*SCRUB:recheck_messages*/
+    GET DIAGNOSTICS v_nm = ROW_COUNT;
+    UPDATE public.cloud_message_links l SET removed_at = now(), version = l.version + 1, updated_at = now()
+     WHERE l.cloud_message_id = ANY (v_msgs) AND l.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = l.cloud_message_id AND m.removed_at IS NOT NULL);   /*SCRUB:links*/
+  END IF;
+
+  v_fenced := public._cloud_fence_unreferenced(p_owner, v_blobs);                            /*SCRUB:fence*/
+
+  UPDATE public.cloud_blob_erase_runs r
+     SET counts = r.counts || jsonb_build_object(
+           'rows_scrubbed', coalesce((r.counts ->> 'rows_scrubbed')::bigint, 0) + v_nf + v_nm,
+           'scrub_batches', coalesce((r.counts ->> 'scrub_batches')::bigint, 0) + 1,
+           'blobs_fenced_by_scrub', coalesce((r.counts ->> 'blobs_fenced_by_scrub')::bigint, 0) + v_fenced)
+   WHERE r.id = p_run_id;
+
+  RETURN jsonb_build_object('state', 'scrubbed', 'scrubbed', v_nf + v_nm, 'files', v_nf, 'messages', v_nm,
+                            'fenced', v_fenced, 'more', (v_nf + v_nm) >= p_limit);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO service_role;
+
+-- ============================================================================ cross-table keys: the last DDL
+-- Adding a key takes SHARE ROW EXCLUSIVE on the table it references (auth.users, cloud_deals, cloud_blobs) until commit.
+ALTER TABLE public.cloud_messages DROP CONSTRAINT IF EXISTS cloud_messages_owner_fk;
+ALTER TABLE public.cloud_message_links DROP CONSTRAINT IF EXISTS cloud_message_links_owner_fk;
+ALTER TABLE public.cloud_message_files DROP CONSTRAINT IF EXISTS cloud_message_files_owner_fk;
+ALTER TABLE public.cloud_message_links DROP CONSTRAINT IF EXISTS cloud_message_links_deal_fk;
+ALTER TABLE public.cloud_message_files DROP CONSTRAINT IF EXISTS cloud_message_files_blob_fk;
+DO $fkt4271m1$ BEGIN PERFORM pg_catalog.set_config('keepr.m4271_fk_start', clock_timestamp()::text, true); END $fkt4271m1$;
+ALTER TABLE public.cloud_messages ADD CONSTRAINT cloud_messages_owner_fk FOREIGN KEY (owner_user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+ALTER TABLE public.cloud_message_links ADD CONSTRAINT cloud_message_links_owner_fk FOREIGN KEY (owner_user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+ALTER TABLE public.cloud_message_files ADD CONSTRAINT cloud_message_files_owner_fk FOREIGN KEY (owner_user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+ALTER TABLE public.cloud_message_links ADD CONSTRAINT cloud_message_links_deal_fk FOREIGN KEY (cloud_deal_id, owner_user_id) REFERENCES public.cloud_deals(id, owner_user_id) ON DELETE CASCADE;
+ALTER TABLE public.cloud_message_files ADD CONSTRAINT cloud_message_files_blob_fk FOREIGN KEY (blob_id, owner_user_id) REFERENCES public.cloud_blobs(id, owner_user_id) ON DELETE SET NULL (blob_id);
+-- ============================================================================ post-check
+DO $post4271m1$
+DECLARE v jsonb; bad text[];
+BEGIN
+  SELECT jsonb_build_object(
+    'cloud_upsert_messages', (SELECT md5(p.prosrc) = '59c5fa90b6ddf25d566e210503b4faac' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)'::regprocedure),
+    'cloud_upsert_files', (SELECT md5(p.prosrc) = 'c582353b0008f98ec084830cd762a3b2' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'::regprocedure),
+    'cloud_tombstone', (SELECT md5(p.prosrc) = 'dbbeb05a945a1a0bebb638db8254f37c' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_tombstone(uuid,uuid,text,uuid[])'::regprocedure),
+    'cloud_list_install_rows', (SELECT md5(p.prosrc) = 'a6946f271a8d9492595d36dbf4b51f11' AND p.prosecdef = true AND p.provolatile = 's'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)'::regprocedure),
+    'set_my_cloud_autosave', (SELECT md5(p.prosrc) = '4af58ae42a0b2bb90deec5793599f704' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.set_my_cloud_autosave(uuid,boolean,integer,uuid)'::regprocedure),
+    'cloud_delete_deal', (SELECT md5(p.prosrc) = '8890663b333c5bfe6ef6d79dd8174cb4' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_delete_deal(uuid,uuid)'::regprocedure),
+    '_cloud_todo_purge_deal', (SELECT md5(p.prosrc) = '682278137a4b376696d45d118f4f6913' AND p.prosecdef = false AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_todo_purge_deal(uuid,uuid)'::regprocedure),
+    '_cloud_fence_unreferenced', (SELECT md5(p.prosrc) = 'd0132bbeebc49feeb596703cdaeac558' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_fence_unreferenced(uuid,uuid[])'::regprocedure),
+    'cloud_blob_erase_claim', (SELECT md5(p.prosrc) = '3ddf2b6857085524aca99bbc2ee5a7b6' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres', 'service_role']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_blob_erase_claim(boolean,integer,integer)'::regprocedure),
+    'cloud_blob_erase_finish', (SELECT md5(p.prosrc) = '5d6b901cf17134e2a1ee0a84d9fe5d1d' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres', 'service_role']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_blob_erase_finish(uuid,uuid[],jsonb,text)'::regprocedure),
+    'cloud_blob_erase_scrub', (SELECT md5(p.prosrc) = 'dac1af69659425e8412967b82c59e423' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres', 'service_role']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure),
+    '_cloud_message_orphans', (SELECT md5(p.prosrc) = '8cb9f8a6d17567a2b8e62aa45d0e8458' AND p.prosecdef = false AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_message_orphans(uuid,uuid[])'::regprocedure),
+    '_cloud_message_scope_gate', (SELECT md5(p.prosrc) = '168a10b46aa5a23fcd7e27d4d81b430a' AND p.prosecdef = false AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_message_scope_gate()'::regprocedure),
+    '_cloud_retired_table_refuse', (SELECT md5(p.prosrc) = '00c208f6fcaeb35d19582160dc58240c' AND p.prosecdef = false AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_retired_table_refuse()'::regprocedure),
+    'columns', (SELECT bool_and((SELECT string_agg(a.attname || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod), ',' ORDER BY a.attnum)
+                                   FROM pg_catalog.pg_attribute a WHERE a.attrelid = x.rel AND a.attnum > 0 AND NOT a.attisdropped) = x.cols)
+                  FROM (VALUES ('public.cloud_messages'::regclass, 'id uuid,owner_user_id uuid,source_install_id uuid,channel_kind text,local_message_id text,channel text,direction text,subject text,body_text text,body_truncated boolean,participants jsonb,thread_key text,sent_at timestamp with time zone,received_at timestamp with time zone,scope_reason text,version bigint,origin text,created_at timestamp with time zone,updated_at timestamp with time zone,removed_at timestamp with time zone'), ('public.cloud_message_links'::regclass, 'id uuid,owner_user_id uuid,cloud_message_id uuid,cloud_deal_id uuid,local_link_id text,link_source text,link_confidence double precision,match_reason text,linked_at timestamp with time zone,link_origin text,link_state text,hidden_from_export boolean,content_hash text,version bigint,origin text,source_updated_at timestamp with time zone,last_change_request_id uuid,created_at timestamp with time zone,updated_at timestamp with time zone,removed_at timestamp with time zone'), ('public.cloud_message_files'::regclass, 'id uuid,owner_user_id uuid,cloud_message_id uuid,local_attachment_id text,blob_id uuid,filename text,mime_type text,size_bytes bigint,not_saved_reason text,content_hash text,version bigint,origin text,source_updated_at timestamp with time zone,last_change_request_id uuid,created_at timestamp with time zone,updated_at timestamp with time zone,removed_at timestamp with time zone'), ('public.cloud_message_conversion_4271'::regclass, 'read_id uuid,old_message_id uuid')) x(rel, cols)),
+    'cloud_messages', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = 'public.cloud_messages'::regclass) AND NOT has_table_privilege('anon', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('authenticated', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('service_role', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_any_column_privilege('anon', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('authenticated', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('service_role', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, REFERENCES') AND has_table_privilege('mcp_reader', 'public.cloud_messages', 'SELECT') AND NOT has_table_privilege('mcp_reader', 'public.cloud_messages', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_messages' AND p.policyname = 'cloud_messages_select_own' AND p.roles = '{mcp_reader}' AND p.cmd = 'SELECT'),
+    'cloud_message_links', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = 'public.cloud_message_links'::regclass) AND NOT has_table_privilege('anon', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('authenticated', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('service_role', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_any_column_privilege('anon', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('authenticated', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('service_role', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, REFERENCES') AND has_table_privilege('mcp_reader', 'public.cloud_message_links', 'SELECT') AND NOT has_table_privilege('mcp_reader', 'public.cloud_message_links', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_message_links' AND p.policyname = 'cloud_message_links_select_own' AND p.roles = '{mcp_reader}' AND p.cmd = 'SELECT'),
+    'cloud_message_files', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = 'public.cloud_message_files'::regclass) AND NOT has_table_privilege('anon', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('authenticated', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('service_role', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_any_column_privilege('anon', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('authenticated', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('service_role', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, REFERENCES') AND has_table_privilege('mcp_reader', 'public.cloud_message_files', 'SELECT') AND NOT has_table_privilege('mcp_reader', 'public.cloud_message_files', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_message_files' AND p.policyname = 'cloud_message_files_select_own' AND p.roles = '{mcp_reader}' AND p.cmd = 'SELECT'),
+    'cloud_message_conversion_4271', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = 'public.cloud_message_conversion_4271'::regclass) AND NOT has_table_privilege('anon', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('authenticated', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('service_role', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_any_column_privilege('anon', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('authenticated', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('service_role', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_table_privilege('mcp_reader', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'),
+    'cross_table_keys', EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_messages_owner_fk' AND k.conrelid = 'public.cloud_messages'::regclass AND k.contype = 'f' AND k.convalidated) AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_message_links_owner_fk' AND k.conrelid = 'public.cloud_message_links'::regclass AND k.contype = 'f' AND k.convalidated) AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_message_files_owner_fk' AND k.conrelid = 'public.cloud_message_files'::regclass AND k.contype = 'f' AND k.convalidated) AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_message_links_deal_fk' AND k.conrelid = 'public.cloud_message_links'::regclass AND k.contype = 'f' AND k.convalidated) AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_message_files_blob_fk' AND k.conrelid = 'public.cloud_message_files'::regclass AND k.contype = 'f' AND k.convalidated),
+    'message_scope', EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.cloud_autosave_settings'::regclass
+                              AND a.attname = 'message_scope' AND NOT a.attisdropped)
+                     AND EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'cloud_autosave_settings_scope_gate'
+                                  AND t.tgrelid = 'public.cloud_autosave_settings'::regclass AND t.tgenabled = 'O'),
+    'retired_refused', (SELECT count(*) FROM pg_catalog.pg_trigger t WHERE t.tgenabled = 'O'
+                         AND ((t.tgname = 'cloud_deal_messages_retired' AND t.tgrelid = 'public.cloud_deal_messages'::regclass)
+                           OR (t.tgname = 'cloud_deal_files_retired' AND t.tgrelid = 'public.cloud_deal_files'::regclass))) = 2,
+    'retired_select_kept', has_table_privilege('authenticated', 'public.cloud_deal_messages', 'SELECT')
+                           AND has_table_privilege('authenticated', 'public.cloud_deal_files', 'SELECT'),
+    'retired_empty', NOT EXISTS (SELECT 1 FROM public.cloud_deal_messages),
+    'retired_named_by_readers_only', (SELECT coalesce(array_agg(x.sig || ' ' || x.m ORDER BY x.sig COLLATE "C"), '{}')
+                                        FROM (SELECT p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')' AS sig, md5(p.prosrc) AS m
+                                                FROM pg_catalog.pg_proc p
+                                               WHERE p.pronamespace = 'public'::regnamespace
+                                                 AND (strpos(p.prosrc, 'cloud_deal_messages') > 0 OR strpos(p.prosrc, 'cloud_deal_files') > 0)) x)
+                                     = ARRAY['_mcp_r_get_message(uuid, integer) 9ca086720cde47ec1c00397aabf4b78a', '_mcp_r_list_deal_messages(uuid, text, boolean, integer, timestamp with time zone, uuid) 6425dc966b1c478e3f0fb6e2631cf9d9', 'mcp_list_my_message_reads(text, integer) 98591cf030d80fe8742b00c231d65f76']) INTO v;
+  SELECT array_agg(e.key ORDER BY e.key) INTO bad FROM jsonb_each(v) e WHERE e.value IS DISTINCT FROM 'true'::jsonb;
+  PERFORM pg_catalog.set_config('keepr.m4271_fk_ms',
+            (round(extract(epoch FROM clock_timestamp() - nullif(current_setting('keepr.m4271_fk_start', true), '')::timestamptz) * 1000))::text, true);
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'POST-CHECK 20261203100000 FAILED: %', bad;
+  END IF;
+END
+$post4271m1$;
+/*COPY:end*/$mig4271c5$;
+    PERFORM pg_temp.fx_check('M1 applied, the old table emptied', to_regclass('public.cloud_messages') IS NOT NULL
+                             AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_messages m WHERE m.owner_user_id = pg_temp.f('A')));
+    PERFORM pg_temp.put('M1', (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = pg_temp.f('m1_E')));
+    PERFORM pg_temp.put('K2', (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = pg_temp.f('k2_D')));
+    PERFORM pg_temp.put('T1', (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = pg_temp.f('t1')));
+    PERFORM set_config('fx.a', pg_temp.s('A'), true);
+    fx_owners := ARRAY[pg_temp.f('A')];
     /*FIXTURE:end*/
     fx_ok := true;
   EXCEPTION WHEN OTHERS THEN
@@ -408,8 +1749,2161 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:CC4_apply_rollback_compare*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      -- C-C4: M1 rollback, compare with the rows read before the apply, then M1 again and C-C1..C-C3
+      /*UCOPY:m1_rollback*/ EXECUTE $uc$-- rollback-20261203100000.sql (generated by supabase/tests/backlog-4271-m1/gen.py; do not hand-edit)
+-- Rolls migration 20261203100000 back, after 20261203110000's rollback. lock_timeout first; a pre-check (the eleven functions at
+-- this migration's bodies, the three readers at their 20261123180000 bodies); the refusing triggers dropped; every
+-- link written back to cloud_deal_messages as a row with the link's id (content from its message; none on a removed
+-- link) and the read log restored from cloud_message_conversion_4271; the eleven statements of their frozen migrations,
+-- byte for byte; the new triggers, column, tables and functions dropped; the ledger row deleted; a post-check.
+SET LOCAL lock_timeout = '3s';
+DO $prerb4271m1$
+DECLARE r record; bad text[] := '{}'; v text;
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+      ('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)', '59c5fa90b6ddf25d566e210503b4faac'),
+      ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)', 'c582353b0008f98ec084830cd762a3b2'),
+      ('public.cloud_tombstone(uuid,uuid,text,uuid[])', 'dbbeb05a945a1a0bebb638db8254f37c'),
+      ('public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)', 'a6946f271a8d9492595d36dbf4b51f11'),
+      ('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)', '4af58ae42a0b2bb90deec5793599f704'),
+      ('public.cloud_delete_deal(uuid,uuid)', '8890663b333c5bfe6ef6d79dd8174cb4'),
+      ('public._cloud_todo_purge_deal(uuid,uuid)', '682278137a4b376696d45d118f4f6913'),
+      ('public._cloud_fence_unreferenced(uuid,uuid[])', 'd0132bbeebc49feeb596703cdaeac558'),
+      ('public.cloud_blob_erase_claim(boolean,integer,integer)', '3ddf2b6857085524aca99bbc2ee5a7b6'),
+      ('public.cloud_blob_erase_finish(uuid,uuid[],jsonb,text)', '5d6b901cf17134e2a1ee0a84d9fe5d1d'),
+      ('public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)', 'dac1af69659425e8412967b82c59e423'),
+      ('public._mcp_r_get_message(uuid,integer)', '9ca086720cde47ec1c00397aabf4b78a'),
+      ('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)', '6425dc966b1c478e3f0fb6e2631cf9d9'),
+      ('public.mcp_list_my_message_reads(text,integer)', '98591cf030d80fe8742b00c231d65f76')
+    ) x(sig, want) LOOP
+    v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.sig));
+    IF v IS DISTINCT FROM r.want THEN bad := bad || (r.sig || ' ' || coalesce(v, 'missing')); END IF;
+  END LOOP;
+  IF pg_catalog.to_regclass('public.cloud_message_files') IS NOT NULL AND EXISTS (SELECT 1 FROM public.cloud_message_files) THEN
+    bad := bad || 'cloud_message_files has rows (they cannot be restored)'::text;                /*RB:no_files*/
+  END IF;
+  IF cardinality(bad) > 0 THEN
+    RAISE EXCEPTION 'ROLLBACK 20261203100000: not at the expected state: %', bad;
+  END IF;
+END
+$prerb4271m1$;
+DROP TRIGGER IF EXISTS cloud_deal_messages_retired ON public.cloud_deal_messages;
+DROP TRIGGER IF EXISTS cloud_deal_files_retired ON public.cloud_deal_files;
+DO $revconv4271m1$
+BEGIN
+  INSERT INTO public.cloud_deal_messages (id, owner_user_id, cloud_deal_id, channel_kind, local_message_id, local_link_id, channel,
+                                          direction, subject, body_text, body_truncated, participants, thread_key, sent_at,
+                                          received_at, link_source, link_confidence, match_reason, linked_at, link_origin, link_state,
+                                          hidden_from_export, content_hash, version, origin, source_updated_at,
+                                          last_change_request_id, created_at, updated_at, removed_at)
+  SELECT (x.r).* FROM (SELECT row(l.id, l.owner_user_id, l.cloud_deal_id, c.channel_kind, c.local_message_id, l.local_link_id, c.channel, c.direction, CASE WHEN l.removed_at IS NULL THEN c.subject END, CASE WHEN l.removed_at IS NULL THEN c.body_text END, CASE WHEN l.removed_at IS NULL THEN c.body_truncated ELSE false END, CASE WHEN l.removed_at IS NULL THEN c.participants END, c.thread_key, c.sent_at, c.received_at, l.link_source, l.link_confidence, l.match_reason, l.linked_at, l.link_origin, l.link_state, l.hidden_from_export, l.content_hash, l.version, l.origin, l.source_updated_at, l.last_change_request_id, l.created_at, l.updated_at, l.removed_at)::public.cloud_deal_messages AS r
+                         FROM public.cloud_message_links l JOIN public.cloud_messages c ON c.id = l.cloud_message_id) x;
+  UPDATE public.mcp_message_reads r SET cloud_message_id = k.old_message_id
+    FROM public.cloud_message_conversion_4271 k WHERE k.read_id = r.id;
+END
+$revconv4271m1$;
+CREATE OR REPLACE FUNCTION public.cloud_upsert_messages(p_expected_user_id uuid, p_source_install_id uuid, p_cloud_deal_id uuid, p_rows jsonb) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; r jsonb; i integer := 0; out jsonb := '[]'::jsonb;
+        cur record; v_status text; v_body text; v_trunc boolean; v_kind text; v_state text; v_bad text;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_entitled'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:messages*/
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public.cloud_autosave_entitled() IS NOT TRUE THEN                                       /*ENTITLED:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_entitled');
+  END IF;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  IF coalesce((SELECT w.messages_upload FROM public.cloud_release_switches w WHERE w.id), false) IS NOT TRUE THEN      /*GATE:upload:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'feature_off');
+  END IF;
+  SELECT d.id INTO v_deal FROM public.cloud_deals d
+   WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid                                  /*OWNER:messages*/
+     AND d.source_install_id = p_source_install_id                                           /*INSTALL:messages*/
+     AND d.removed_at IS NULL                                                             /*GATE:live:messages*/
+   FOR NO KEY UPDATE;
+  IF v_deal IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_found'); END IF;
+  IF jsonb_typeof(p_rows) IS DISTINCT FROM 'array' THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  IF jsonb_array_length(p_rows) > 500 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:rows:messages*/
+  IF octet_length(p_rows::text) > 16777216 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:bytes:messages*/
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    IF jsonb_typeof(r) IS DISTINCT FROM 'object'
+       OR jsonb_typeof(r -> 'local_id') IS DISTINCT FROM 'string' OR (length(r ->> 'local_id') BETWEEN 1 AND 200) IS NOT TRUE
+       OR ((r ->> 'content_hash') ~ '^[0-9a-f]{64}$') IS NOT TRUE
+       OR (r ->> 'channel_kind') IN ('email', 'text') IS NOT TRUE
+       OR jsonb_typeof(r -> 'hidden_from_export') IS DISTINCT FROM 'boolean'
+       OR (r ? 'base_version' AND jsonb_typeof(r -> 'base_version') <> 'null'
+           AND (jsonb_typeof(r -> 'base_version') <> 'number' OR NOT pg_input_is_valid(r ->> 'base_version', 'bigint'))) THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'invalid_input', 'detail', jsonb_build_object('index', i));
+    END IF;
+    i := i + 1;
+  END LOOP;
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    v_kind := r ->> 'channel_kind';
+    v_bad := public._cloud_bad_field(r, ARRAY['sent_at', 'received_at', 'linked_at', 'source_updated_at'],
+                                     ARRAY['link_confidence'], ARRAY[]::text[], ARRAY[]::text[]);
+    IF v_bad IS NULL AND r ->> 'channel' IS NOT NULL AND (r ->> 'channel') NOT IN ('email', 'sms', 'imessage') THEN v_bad := 'channel'; END IF;
+    IF v_bad IS NULL AND coalesce(r ->> 'link_origin', 'link') NOT IN ('link', 'review_queue') THEN v_bad := 'link_origin'; END IF;
+    IF v_bad IS NOT NULL THEN                                                                /*MSG:values*/
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'invalid_value', 'field', v_bad);
+      CONTINUE;
+    END IF;
+    IF coalesce(r ->> 'link_origin', 'link') = 'review_queue' THEN                            /*MSG:noqueue*/
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'review_queue_not_accepted');
+      CONTINUE;
+    END IF;
+    IF v_kind = 'text' AND r ->> 'thread_key' IS NULL THEN
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'thread_key_required');
+      CONTINUE;
+    END IF;
+    v_body := r ->> 'body_text'; v_trunc := false;
+    IF char_length(v_body) > 1000000 THEN v_body := left(v_body, 1000000); v_trunc := true; END IF;   /*MSG:truncate*/
+    v_state := CASE WHEN coalesce(r ->> 'link_origin', 'link') = 'review_queue' THEN 'suggested'
+                    WHEN r ->> 'match_reason' = 'address_missing' THEN 'needs_review'
+                    ELSE 'linked' END;                                                            /*MSG:linkstate*/
+    INSERT INTO public.cloud_deal_messages (owner_user_id, cloud_deal_id, channel_kind, local_message_id, thread_key, content_hash, version)
+    VALUES (v_uid, v_deal, v_kind, r ->> 'local_id', r ->> 'thread_key', r ->> 'content_hash', 0)
+    ON CONFLICT (cloud_deal_id, channel_kind, local_message_id) DO NOTHING;
+    SELECT * INTO cur FROM public.cloud_deal_messages
+     WHERE cloud_deal_id = v_deal AND channel_kind = v_kind AND local_message_id = r ->> 'local_id' FOR UPDATE;
+    v_status := public._cloud_row_status(cur.version, cur.removed_at, cur.content_hash, r ->> 'content_hash', (r ->> 'base_version')::bigint);
+    IF v_status = 'applied' THEN
+      UPDATE public.cloud_deal_messages SET
+        local_link_id = r ->> 'local_link_id', channel = r ->> 'channel', direction = r ->> 'direction',
+        subject = r ->> 'subject', body_text = v_body, body_truncated = v_trunc,
+        participants = CASE WHEN jsonb_typeof(r -> 'participants') = 'null' THEN NULL ELSE r -> 'participants' END,
+        thread_key = r ->> 'thread_key',
+        sent_at = (r ->> 'sent_at')::timestamptz, received_at = (r ->> 'received_at')::timestamptz,
+        link_source = r ->> 'link_source', link_confidence = (r ->> 'link_confidence')::double precision,
+        match_reason = r ->> 'match_reason', linked_at = (r ->> 'linked_at')::timestamptz,
+        link_origin = coalesce(r ->> 'link_origin', 'link'), link_state = v_state,
+        hidden_from_export = (r ->> 'hidden_from_export')::boolean,
+        source_updated_at = (r ->> 'source_updated_at')::timestamptz,
+        content_hash = r ->> 'content_hash', version = cur.version + 1, updated_at = now(), removed_at = NULL
+       WHERE id = cur.id RETURNING * INTO cur;
+    END IF;
+    out := out || jsonb_build_object('local_id', r ->> 'local_id', 'cloud_id', cur.id, 'version', cur.version,
+                                     'content_hash', cur.content_hash, 'status', v_status, 'body_truncated', cur.body_truncated);
+  END LOOP;
+  UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, clock_timestamp()) WHERE id = v_deal;   /*MSG:touch*/
+  RETURN jsonb_build_object('ok', true, 'results', out);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_upsert_messages(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_upsert_messages(uuid, uuid, uuid, jsonb) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_upsert_files(p_expected_user_id uuid, p_source_install_id uuid, p_cloud_deal_id uuid, p_rows jsonb) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; r jsonb; i integer := 0; out jsonb := '[]'::jsonb;
+        cur record; v_status text; v_bad text; v_msg uuid; v_blob uuid; v_old_blob uuid; v_old_blobs uuid[] := '{}';
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_entitled'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:files*/
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public.cloud_autosave_entitled() IS NOT TRUE THEN                                       /*ENTITLED:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_entitled');
+  END IF;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  IF coalesce((SELECT w.messages_upload FROM public.cloud_release_switches w WHERE w.id), false) IS NOT TRUE THEN      /*GATE:upload:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'feature_off');
+  END IF;
+  SELECT d.id INTO v_deal FROM public.cloud_deals d
+   WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid                                  /*OWNER:files*/
+     AND d.source_install_id = p_source_install_id                                           /*INSTALL:files*/
+     AND d.removed_at IS NULL                                                             /*GATE:live:files*/
+   FOR NO KEY UPDATE;
+  IF v_deal IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_found'); END IF;
+  IF jsonb_typeof(p_rows) IS DISTINCT FROM 'array' THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  IF jsonb_array_length(p_rows) > 500 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:rows:files*/
+  IF octet_length(p_rows::text) > 16777216 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:bytes:files*/
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    IF jsonb_typeof(r) IS DISTINCT FROM 'object'
+       OR jsonb_typeof(r -> 'local_id') IS DISTINCT FROM 'string' OR (length(r ->> 'local_id') BETWEEN 1 AND 200) IS NOT TRUE
+       OR ((r ->> 'content_hash') ~ '^[0-9a-f]{64}$') IS NOT TRUE
+       OR (r ? 'base_version' AND jsonb_typeof(r -> 'base_version') <> 'null'
+           AND (jsonb_typeof(r -> 'base_version') <> 'number' OR NOT pg_input_is_valid(r ->> 'base_version', 'bigint'))) THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'invalid_input', 'detail', jsonb_build_object('index', i));
+    END IF;
+    i := i + 1;
+  END LOOP;
+  -- every blob this call can attach or replace, locked once, in id order
+  PERFORM 1 FROM public.cloud_blobs b
+   WHERE b.owner_user_id = v_uid
+     AND ((b.purge_requested_at IS NULL AND b.sha256 IN (SELECT e ->> 'blob_sha256' FROM jsonb_array_elements(p_rows) e))
+          OR b.id IN (SELECT f.blob_id FROM public.cloud_deal_files f
+                       WHERE f.cloud_deal_id = v_deal
+                         AND f.local_attachment_id IN (SELECT e ->> 'local_id' FROM jsonb_array_elements(p_rows) e)))
+   ORDER BY b.id FOR UPDATE;                                                                 /*FILE:lockblobs*/
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    v_bad := public._cloud_bad_field(r, ARRAY['source_updated_at'], ARRAY[]::text[], ARRAY[]::text[], ARRAY[]::text[]);
+    IF v_bad IS NULL AND (jsonb_typeof(r -> 'filename') IS DISTINCT FROM 'string' OR length(r ->> 'filename') = 0) THEN v_bad := 'filename'; END IF;
+    IF v_bad IS NULL AND r ? 'size_bytes' AND jsonb_typeof(r -> 'size_bytes') <> 'null'
+       AND (jsonb_typeof(r -> 'size_bytes') <> 'number' OR NOT pg_input_is_valid(r ->> 'size_bytes', 'bigint')) THEN v_bad := 'size_bytes'; END IF;
+    IF v_bad IS NULL AND r ->> 'not_saved_reason' IS NOT NULL
+       AND (r ->> 'not_saved_reason') NOT IN ('too_large', 'no_local_file', 'quota_exceeded') THEN v_bad := 'not_saved_reason'; END IF;
+    IF v_bad IS NULL AND r ->> 'message_local_id' IS NOT NULL
+       AND (r ->> 'message_channel_kind') IN ('email', 'text') IS NOT TRUE THEN v_bad := 'message_channel_kind'; END IF;
+    IF v_bad IS NULL AND r ->> 'blob_sha256' IS NOT NULL AND ((r ->> 'blob_sha256') ~ '^[0-9a-f]{64}$') IS NOT TRUE THEN v_bad := 'blob_sha256'; END IF;
+    IF v_bad IS NOT NULL THEN
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'invalid_value', 'field', v_bad);
+      CONTINUE;
+    END IF;
+    v_msg := NULL; v_blob := NULL;
+    IF r ->> 'message_local_id' IS NOT NULL THEN
+      SELECT m.id INTO v_msg FROM public.cloud_deal_messages m
+       WHERE m.cloud_deal_id = v_deal AND m.channel_kind = r ->> 'message_channel_kind'
+         AND m.local_message_id = r ->> 'message_local_id'
+         AND m.removed_at IS NULL;                                                            /*FILE:livemessage*/
+      IF v_msg IS NULL THEN
+        out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'parent_missing');
+        CONTINUE;
+      END IF;
+    END IF;
+    IF r ->> 'blob_sha256' IS NOT NULL THEN
+      SELECT b.id INTO v_blob FROM public.cloud_blobs b
+       WHERE b.owner_user_id = v_uid                                                          /*OWNER:fileblob*/
+         AND b.sha256 = r ->> 'blob_sha256'
+         AND b.uploaded_at IS NOT NULL                                                        /*FILE:uploaded*/
+         AND b.purge_requested_at IS NULL;                                                    /*FILE:unfenced*/
+      IF v_blob IS NULL THEN
+        out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'blob_unavailable');
+        CONTINUE;
+      END IF;
+    END IF;
+    INSERT INTO public.cloud_deal_files (owner_user_id, cloud_deal_id, local_attachment_id, filename, content_hash, version)
+    VALUES (v_uid, v_deal, r ->> 'local_id', r ->> 'filename', r ->> 'content_hash', 0)
+    ON CONFLICT (cloud_deal_id, local_attachment_id) DO NOTHING;
+    SELECT * INTO cur FROM public.cloud_deal_files WHERE cloud_deal_id = v_deal AND local_attachment_id = r ->> 'local_id' FOR UPDATE;
+    v_status := public._cloud_row_status(cur.version, cur.removed_at, cur.content_hash, r ->> 'content_hash', (r ->> 'base_version')::bigint);
+    IF v_status = 'applied' THEN
+      v_old_blob := cur.blob_id;
+      UPDATE public.cloud_deal_files SET
+        cloud_message_id = v_msg, blob_id = v_blob, filename = r ->> 'filename', mime_type = r ->> 'mime_type',
+        size_bytes = (r ->> 'size_bytes')::bigint, not_saved_reason = r ->> 'not_saved_reason',
+        source_updated_at = (r ->> 'source_updated_at')::timestamptz,
+        content_hash = r ->> 'content_hash', version = cur.version + 1, updated_at = now(), removed_at = NULL
+       WHERE id = cur.id RETURNING * INTO cur;
+      IF v_old_blob IS NOT NULL AND v_old_blob IS DISTINCT FROM v_blob THEN
+        v_old_blobs := v_old_blobs || v_old_blob;
+      END IF;
+    END IF;
+    out := out || jsonb_build_object('local_id', r ->> 'local_id', 'cloud_id', cur.id, 'version', cur.version,
+                                     'content_hash', cur.content_hash, 'status', v_status);
+  END LOOP;
+  PERFORM public._cloud_fence_unreferenced(v_uid, v_old_blobs);                              /*FILE:fence*/
+  UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, clock_timestamp()) WHERE id = v_deal;   /*CLOCK:files*/
+  RETURN jsonb_build_object('ok', true, 'results', out);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_tombstone(p_expected_user_id uuid, p_source_install_id uuid, p_kind text, p_cloud_ids uuid[]) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263-4a*/
+DECLARE v_uid uuid := auth.uid(); v_tab text; v_id uuid; out jsonb := '[]'::jsonb;
+        v_row_id uuid; v_row_deal uuid; v_row_removed timestamptz; v_row_version bigint; v_blob uuid; v_deals uuid[];
+        v_fence uuid[] := '{}'; v_now timestamptz;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:tombstone*/
+  -- checklists and items are todo changes (cloud_todo_push) since 20261118120000: no arm for them here
+  v_tab := CASE p_kind WHEN 'party' THEN 'cloud_deal_parties' WHEN 'message' THEN 'cloud_deal_messages'
+                       WHEN 'file' THEN 'cloud_deal_files' END;
+  IF v_tab IS NULL OR p_source_install_id IS NULL OR p_cloud_ids IS NULL OR cardinality(p_cloud_ids) > 1000 THEN   /*CAP:tombstone*/
+    RETURN jsonb_build_object('ok', false, 'error', 'invalid_input');
+  END IF;
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:tombstone*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:tombstone*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  EXECUTE format(
+    'SELECT array_agg(x.id) FROM (SELECT d.id FROM public.cloud_deals d
+       WHERE d.owner_user_id = $1 AND d.source_install_id = $2
+         AND d.id IN (SELECT t.cloud_deal_id FROM public.%I t WHERE t.id = ANY ($3) AND t.owner_user_id = $1)
+       ORDER BY d.id FOR NO KEY UPDATE) x', v_tab)
+    INTO v_deals USING v_uid, p_source_install_id, p_cloud_ids;                              /*TOMB:lockdeals*/
+  v_now := clock_timestamp();                                                                /*CLOCK:tombstone*/
+  FOREACH v_id IN ARRAY p_cloud_ids LOOP
+    v_row_id := NULL;
+    EXECUTE format(
+      'SELECT t.id, t.cloud_deal_id, t.removed_at, t.version FROM public.%I t
+         JOIN public.cloud_deals d ON d.id = t.cloud_deal_id
+        WHERE t.id = $1 AND t.owner_user_id = $2 /*OWNER:tombstone*/
+          AND d.source_install_id = $3 /*INSTALL:tombstone*/
+        FOR UPDATE OF t', v_tab)
+      INTO v_row_id, v_row_deal, v_row_removed, v_row_version USING v_id, v_uid, p_source_install_id;
+    IF v_row_id IS NULL THEN
+      out := out || jsonb_build_object('cloud_id', v_id, 'status', 'not_found');
+      CONTINUE;
+    END IF;
+    IF v_row_removed IS NOT NULL THEN
+      out := out || jsonb_build_object('cloud_id', v_id, 'status', 'unchanged', 'version', v_row_version);
+      CONTINUE;
+    END IF;
+    IF p_kind = 'party' THEN
+      UPDATE public.cloud_deal_parties SET removed_at = now(), version = version + 1, updated_at = now(),
+             display_name = NULL, company = NULL, emails = NULL, phones = NULL, notes = NULL
+       WHERE id = v_row_id RETURNING version INTO v_row_version;
+    ELSIF p_kind = 'message' THEN
+      UPDATE public.cloud_deal_messages SET removed_at = now(), version = version + 1, updated_at = now(),
+             subject = NULL, body_text = NULL, body_truncated = false, participants = NULL          /*TOMB:scrub*/
+       WHERE id = v_row_id RETURNING version INTO v_row_version;
+      -- the message's live file rows are removed in the same call, as kind 'file' removes them; their blobs are fenced below
+      SELECT v_fence || coalesce(array_agg(x.blob_id ORDER BY x.id) FILTER (WHERE x.blob_id IS NOT NULL), '{}')
+        INTO v_fence
+        FROM (SELECT f.id, f.blob_id FROM public.cloud_deal_files f
+               WHERE f.cloud_message_id = v_row_id AND f.cloud_deal_id = v_row_deal AND f.owner_user_id = v_uid
+                 AND f.removed_at IS NULL
+               ORDER BY f.id FOR UPDATE) x;                                                     /*TOMB:msgfiles:lock*/
+      UPDATE public.cloud_deal_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+             filename = NULL, blob_id = NULL
+       WHERE f.cloud_message_id = v_row_id AND f.cloud_deal_id = v_row_deal AND f.owner_user_id = v_uid
+         AND f.removed_at IS NULL;                                                              /*TOMB:msgfiles*/
+    ELSE
+      SELECT f.blob_id INTO v_blob FROM public.cloud_deal_files f WHERE f.id = v_row_id;
+      UPDATE public.cloud_deal_files f SET removed_at = now(), version = version + 1, updated_at = now(),
+             filename = NULL, blob_id = NULL
+       WHERE f.id = v_row_id RETURNING f.version INTO v_row_version;
+      v_fence := v_fence || v_blob;
+    END IF;
+    UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, v_now) WHERE id = v_row_deal;
+    out := out || jsonb_build_object('cloud_id', v_id, 'status', 'removed', 'version', v_row_version);
+  END LOOP;
+  PERFORM public._cloud_fence_unreferenced(v_uid, v_fence);                                  /*TOMB:fence*/
+  RETURN jsonb_build_object('ok', true, 'results', out);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_tombstone(uuid, uuid, text, uuid[]) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_list_install_rows(
+  p_expected_user_id uuid, p_source_install_id uuid, p_kind text, p_after uuid, p_limit integer
+) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263-4a*/
+DECLARE v_uid uuid := auth.uid(); v_limit integer; v_tab text; v_local text; v_deal text; v_removed text;
+        v_rows jsonb; v_n integer; v_last uuid;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:list_rows*/
+  IF p_source_install_id IS NULL OR p_kind IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  SELECT k.tab, k.local_col, k.deal_col, k.removed_expr INTO v_tab, v_local, v_deal, v_removed
+    FROM (VALUES
+      ('deal',           'cloud_deals',                'local_transaction_id', 't.id',            't.removed_at IS NOT NULL'),
+      ('party',          'cloud_deal_parties',         'local_party_id',       't.cloud_deal_id', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')
+      ,('message',       'cloud_deal_messages',        'local_message_id',     't.cloud_deal_id', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')  /*LIST:message*/
+      ,('file',          'cloud_deal_files',           'local_attachment_id',  't.cloud_deal_id', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')  /*LIST:file*/
+    ) k(kind, tab, local_col, deal_col, removed_expr)                                          -- no checklist kinds since 20261118120000                                           /*LIVE:list_rows*/
+   WHERE k.kind = p_kind;
+  IF v_tab IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  v_limit := least(greatest(coalesce(p_limit, 1000), 1), 1000);                               /*CAP:list_rows*/
+  EXECUTE format(
+    'SELECT coalesce(jsonb_agg(jsonb_build_object(''cloud_id'', x.id, ''cloud_deal_id'', x.deal_id, ''local_id'', x.local_id,
+                                                   ''content_hash'', x.content_hash, ''removed'', x.removed) ORDER BY x.id), ''[]''::jsonb),
+            count(*)::integer, (array_agg(x.id ORDER BY x.id DESC))[1]
+       FROM (SELECT t.id, %s AS deal_id, t.%I AS local_id, t.content_hash, (%s) AS removed
+               FROM public.%I t JOIN public.cloud_deals d ON d.id = %s
+              WHERE t.owner_user_id = $1 AND d.owner_user_id = $1 /*OWNER:list_rows*/
+                AND d.source_install_id = $2 /*INSTALL:list_rows*/
+                AND ($3 IS NULL OR t.id > $3)
+              ORDER BY t.id LIMIT $4) x',
+    v_deal, v_local, v_removed, v_tab, v_deal)
+    INTO v_rows, v_n, v_last USING v_uid, p_source_install_id, p_after, v_limit;
+  IF p_kind = 'message' THEN                                                                  /*LIST:channel_kind*/
+    SELECT coalesce(jsonb_agg(e.value || jsonb_build_object('channel_kind', m.channel_kind) ORDER BY e.n), '[]'::jsonb)
+      INTO v_rows
+      FROM jsonb_array_elements(v_rows) WITH ORDINALITY e(value, n)
+      LEFT JOIN public.cloud_deal_messages m ON m.id = (e.value ->> 'cloud_id')::uuid;
+  END IF;
+  RETURN jsonb_build_object('ok', true, 'rows', v_rows,
+                            'next_after', CASE WHEN v_n = v_limit THEN v_last END);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_list_install_rows(uuid, uuid, text, uuid, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_list_install_rows(uuid, uuid, text, uuid, integer) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.set_my_cloud_autosave(p_expected_user_id uuid, p_enabled boolean, p_notice_version integer DEFAULT NULL,
+                                                      p_source_install_id uuid DEFAULT NULL) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_cur integer := public._cloud_autosave_current_notice_version();
+        v_d jsonb; v_fenced integer; v_ai integer;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('success', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('success', false, 'error', 'wrong_account'); END IF;   /*WHO:set*/
+  IF p_enabled IS NULL THEN RETURN jsonb_build_object('success', false, 'error', 'invalid_input'); END IF;
+  -- Default settings row (enabled = false), locked FOR UPDATE below; a refused call can leave it in place.
+  INSERT INTO public.cloud_autosave_settings (user_id) VALUES (v_uid) ON CONFLICT (user_id) DO NOTHING;
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR UPDATE;
+  IF p_enabled THEN
+    IF (SELECT l.licensed FROM public._cloud_autosave_license(v_uid) l) IS NOT TRUE THEN      /*SET:licence*/
+      RETURN jsonb_build_object('success', false, 'error', 'not_licensed');
+    END IF;
+    IF p_notice_version IS DISTINCT FROM v_cur THEN                                          /*SET:notice*/
+      RETURN jsonb_build_object('success', false, 'error', 'notice_outdated');
+    END IF;
+    UPDATE public.cloud_autosave_settings
+       SET enabled = true, notice_version = p_notice_version, accepted_at = now(), enabled_at = now(), updated_at = now()
+     WHERE user_id = v_uid;
+    RETURN jsonb_build_object('success', true, 'enabled', true);
+  END IF;
+  -- One computer (20261123100000): while the switch is on, a computer is active and the caller is licensed, only the
+  -- active computer turns off.
+  IF coalesce((SELECT w.one_computer FROM public.cloud_release_switches w WHERE w.id), false)                 /*SET:active:switch*/
+     AND (SELECT x.active_install_id FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid) IS NOT NULL
+     AND (SELECT l.licensed FROM public._cloud_autosave_license(v_uid) l) IS TRUE THEN                        /*SET:active:licence*/
+    IF p_source_install_id IS NULL THEN                                                                      /*SET:active:required*/
+      RETURN jsonb_build_object('success', false, 'error', 'install_required');
+    END IF;
+    IF p_source_install_id IS DISTINCT FROM
+       (SELECT x.active_install_id FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid) THEN       /*SET:active:other*/
+      RETURN jsonb_build_object('success', false, 'error', 'computer_not_active');
+    END IF;
+  END IF;
+  -- Off: one unit. Any error undoes all of it and the call is refused.
+  BEGIN
+    UPDATE public.cloud_autosave_settings SET enabled = false, disabled_at = now(), updated_at = now() WHERE user_id = v_uid;
+    UPDATE public.cloud_autosave_settings SET active_install_id = NULL, active_since = NULL WHERE user_id = v_uid;   /*SET:active:clear*/
+    PERFORM 1 FROM public.cloud_todo_feed_head h WHERE h.owner_user_id = v_uid FOR UPDATE;      /*SET:head*/
+    SELECT jsonb_build_object(
+      'deals', (SELECT count(*) FROM public.cloud_deals WHERE owner_user_id = v_uid),
+      'parties', (SELECT count(*) FROM public.cloud_deal_parties WHERE owner_user_id = v_uid),
+      'checklists', (SELECT count(*) FROM public.cloud_deal_checklists WHERE owner_user_id = v_uid),
+      'checklist_items', (SELECT count(*) FROM public.cloud_deal_checklist_items WHERE owner_user_id = v_uid),
+      'messages', (SELECT count(*) FROM public.cloud_deal_messages WHERE owner_user_id = v_uid),
+      'files', (SELECT count(*) FROM public.cloud_deal_files WHERE owner_user_id = v_uid),
+      'todo_history', (SELECT count(*) FROM public.cloud_todo_history WHERE owner_user_id = v_uid)) INTO v_d;
+    DELETE FROM public.cloud_todo_history WHERE owner_user_id = v_uid;                            /*SET:history*/
+    DELETE FROM public.cloud_deals WHERE owner_user_id = v_uid;                                  /*SET:delete*/
+    DELETE FROM public.cloud_todo_ops WHERE owner_user_id = v_uid;                                /*SET:ops*/
+    DELETE FROM public.cloud_removed_installs WHERE owner_user_id = v_uid;                        /*SET:installs*/
+    DELETE FROM public.cloud_todo_feed_head WHERE owner_user_id = v_uid;                          /*SET:feed_head*/
+    UPDATE public.cloud_blobs SET purge_requested_at = now()
+     WHERE owner_user_id = v_uid AND purge_requested_at IS NULL;                                 /*SET:fence*/
+    GET DIAGNOSTICS v_fenced = ROW_COUNT;
+    IF to_regprocedure('public._mcp_disconnect_all_for(uuid,text)') IS NOT NULL THEN            /*SET:mcp*/
+      v_ai := public._mcp_disconnect_all_for(v_uid, 'cloud_off');
+    END IF;
+  EXCEPTION WHEN OTHERS THEN                                                                     /*SET:unit*/
+    RETURN jsonb_build_object('success', false, 'error', 'turn_off_failed');
+  END;
+  RETURN jsonb_build_object('success', true, 'enabled', false, 'deleted', v_d, 'blobs_fenced', v_fenced,
+                            'ai_apps_disconnected', v_ai);
+END $f$;
+REVOKE ALL ON FUNCTION public.set_my_cloud_autosave(uuid, boolean, integer, uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.set_my_cloud_autosave(uuid, boolean, integer, uuid) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_delete_deal(p_expected_user_id uuid, p_cloud_deal_id uuid) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; v_d jsonb;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:delete_deal*/
+  IF p_cloud_deal_id IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF NOT EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid) THEN   /*NOHEAD:delete_deal*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_found');
+  END IF;
+  PERFORM public._cloud_todo_take_seq(v_uid, 0);                                             /*HEAD:delete_deal*/
+  SELECT d.id INTO v_deal FROM public.cloud_deals d
+   WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid                                  /*OWNER:delete_deal*/
+   FOR UPDATE;
+  IF v_deal IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_found'); END IF;
+  SELECT jsonb_build_object(
+    'parties', (SELECT count(*) FROM public.cloud_deal_parties WHERE cloud_deal_id = v_deal),
+    'checklists', (SELECT count(*) FROM public.cloud_deal_checklists WHERE cloud_deal_id = v_deal),
+    'checklist_items', (SELECT count(*) FROM public.cloud_deal_checklist_items WHERE cloud_deal_id = v_deal),
+    'messages', (SELECT count(*) FROM public.cloud_deal_messages WHERE cloud_deal_id = v_deal),
+    'files', (SELECT count(*) FROM public.cloud_deal_files WHERE cloud_deal_id = v_deal)) INTO v_d;
+  PERFORM public._cloud_todo_soft_remove_deal(v_uid, v_deal, 'deal',
+            jsonb_build_object('kind', 'desktop', 'ref', NULL, 'label', 'Keepr desktop'));     /*DELETE:soft*/
+  RETURN jsonb_build_object('ok', true, 'deleted', v_d, 'blobs_fenced', 0, 'restorable', true);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_delete_deal(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_delete_deal(uuid, uuid) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public._cloud_todo_purge_deal(p_owner uuid, p_deal uuid) RETURNS text
+LANGUAGE plpgsql VOLATILE SET search_path = '' AS $f$
+DECLARE v_rem timestamptz; v_found boolean; v_blobs uuid[]; v_max bigint; v_mark bigint;
+BEGIN
+  IF p_owner IS NULL OR (auth.uid() IS DISTINCT FROM p_owner AND auth.role() IS DISTINCT FROM 'service_role') THEN   /*PURGEDEAL:caller*/
+    RAISE EXCEPTION 'purge_deal: not allowed' USING ERRCODE = '42501';
+  END IF;
+  PERFORM public._cloud_todo_take_seq(p_owner, 0);
+  SELECT true, d.removed_at INTO v_found, v_rem FROM public.cloud_deals d WHERE d.id = p_deal AND d.owner_user_id = p_owner FOR UPDATE;
+  IF v_found IS NULL THEN RETURN 'not_found'; END IF;
+  IF v_rem IS NULL THEN RETURN 'not_removed'; END IF;                                               /*PURGEDEAL:removed*/
+  SELECT array_agg(DISTINCT f.blob_id) INTO v_blobs FROM public.cloud_deal_files f
+   WHERE f.cloud_deal_id = p_deal AND f.owner_user_id = p_owner AND f.blob_id IS NOT NULL;
+  SELECT greatest((SELECT max(change_seq) FROM public.cloud_deals WHERE id = p_deal),
+                  (SELECT max(change_seq) FROM public.cloud_deal_checklists WHERE cloud_deal_id = p_deal),
+                  (SELECT max(change_seq) FROM public.cloud_deal_checklist_items WHERE cloud_deal_id = p_deal),
+                  (SELECT max(change_seq) FROM public.cloud_todo_history WHERE cloud_deal_id = p_deal)) INTO v_max;
+  DELETE FROM public.cloud_todo_history h WHERE h.cloud_deal_id = p_deal AND h.owner_user_id = p_owner;
+  DELETE FROM public.cloud_deals d WHERE d.id = p_deal AND d.owner_user_id = p_owner;               /*PURGEDEAL:delete*/
+  PERFORM public._cloud_fence_unreferenced(p_owner, v_blobs);                                      /*PURGEDEAL:fence*/
+  v_mark := (public._cloud_todo_take_seq(p_owner, 1))[1];                                         /*MARK:purge_deal*/
+  UPDATE public.cloud_todo_feed_head h SET forgotten_through_seq = greatest(h.forgotten_through_seq, coalesce(v_max, 0)),
+         forgotten_at = v_mark
+   WHERE h.owner_user_id = p_owner;
+  RETURN 'purged';
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_todo_purge_deal(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public._cloud_fence_unreferenced(p_owner uuid, p_blob_ids uuid[]) RETURNS integer
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE n integer;
+BEGIN
+  IF auth.uid() IS DISTINCT FROM p_owner AND auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'not allowed' USING ERRCODE = '42501';
+  END IF;
+  IF p_owner IS NULL OR p_blob_ids IS NULL OR cardinality(p_blob_ids) = 0 THEN RETURN 0; END IF;
+  PERFORM 1 FROM public.cloud_blobs b
+   WHERE b.id = ANY (p_blob_ids) AND b.owner_user_id = p_owner AND b.purge_requested_at IS NULL
+   ORDER BY b.id FOR UPDATE;
+  UPDATE public.cloud_blobs b SET purge_requested_at = now()
+   WHERE b.id = ANY (p_blob_ids) AND b.owner_user_id = p_owner AND b.purge_requested_at IS NULL
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_files f WHERE f.blob_id = b.id);       /*FENCE:unreferenced*/
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_fence_unreferenced(uuid, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.cloud_blob_erase_claim(p_dry_run boolean DEFAULT true, p_limit integer DEFAULT 500,
+  p_row_limit integer DEFAULT 5000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_run uuid;
+  v_cut timestamptz := now() - interval '24 hours';                                          /*AGE:cut*/
+  v_msg uuid[] := '{}';
+  r record;
+  v_k integer;
+  v_n_msg integer := 0;
+  v_n_file integer := 0;
+  v_n_dep integer := 0;
+  v_n_fence integer := 0;
+  v_n_orphan integer := 0;
+  v_n_blobs integer := 0;
+  v_n_rowless integer := 0;
+  v_blobs jsonb := '[]'::jsonb;
+  v_rowless jsonb := '[]'::jsonb;
+  v_owners jsonb := '[]'::jsonb;
+  v_counts jsonb;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000
+     OR p_row_limit IS NULL OR p_row_limit NOT BETWEEN 1 AND 20000 THEN
+    RAISE EXCEPTION 'erase parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+
+  INSERT INTO public.cloud_blob_erase_runs (mode)
+    VALUES (CASE WHEN p_dry_run THEN 'dry_run' ELSE 'live' END)
+    RETURNING id INTO v_run;
+
+  IF p_dry_run THEN                                                                          /*MODE:claim*/
+    SELECT count(*) INTO v_n_msg FROM (
+      SELECT 1 FROM public.cloud_deal_messages m WHERE m.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_dep FROM public.cloud_deal_files f
+     WHERE f.removed_at IS NULL
+       AND f.cloud_message_id IN (SELECT m.id FROM public.cloud_deal_messages m WHERE m.removed_at < v_cut LIMIT p_row_limit);
+    SELECT count(*) INTO v_n_file FROM (
+      SELECT 1 FROM public.cloud_deal_files f WHERE f.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_orphan FROM (
+      SELECT 1 FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NULL
+         AND greatest(b.created_at, coalesce(b.uploaded_at, b.created_at)) < v_cut
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_files f WHERE f.blob_id = b.id)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_n_blobs FROM (
+      SELECT 1 FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_files f WHERE f.blob_id = b.id)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_n_rowless FROM (
+      SELECT 1 FROM storage.objects o
+       WHERE o.bucket_id = 'cloud-deal-files' AND o.created_at < v_cut
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name)
+       LIMIT p_limit) x;
+  ELSE
+    DELETE FROM public.cloud_blob_erase_runs WHERE started_at < now() - interval '30 days';
+    DELETE FROM public.cloud_blob_erase_leases WHERE leased_until < now();
+
+    -- a. message rows removed more than 24 h ago
+    SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_msg FROM (
+      SELECT m.id FROM public.cloud_deal_messages m
+       WHERE m.removed_at < v_cut                                                            /*HARD:messages_age*/
+       ORDER BY m.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) x;
+    -- their live file rows are removed first (cloud_deal_files_message_fk is ON DELETE SET NULL)
+    FOR r IN SELECT f.owner_user_id AS owner, array_agg(f.id ORDER BY f.id) AS ids,
+                    coalesce(array_agg(f.blob_id) FILTER (WHERE f.blob_id IS NOT NULL), '{}') AS blobs
+               FROM (SELECT x.id, x.owner_user_id, x.blob_id FROM public.cloud_deal_files x
+                      WHERE x.cloud_message_id = ANY (v_msg) AND x.removed_at IS NULL
+                      ORDER BY x.id FOR UPDATE) f
+              GROUP BY f.owner_user_id ORDER BY f.owner_user_id LOOP
+      UPDATE public.cloud_deal_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+             filename = NULL, blob_id = NULL                                                 /*HARD:message_files*/
+       WHERE f.id = ANY (r.ids) AND f.removed_at IS NULL;
+      GET DIAGNOSTICS v_k = ROW_COUNT;
+      v_n_dep := v_n_dep + v_k;
+      v_n_fence := v_n_fence + public._cloud_fence_unreferenced(r.owner, r.blobs);
+    END LOOP;
+    DELETE FROM public.cloud_deal_messages m WHERE m.id = ANY (v_msg) AND m.removed_at < v_cut;
+    GET DIAGNOSTICS v_n_msg = ROW_COUNT;
+
+    -- file rows removed more than 24 h ago; a blob such a row still holds is fenced after the row is gone
+    FOR r IN SELECT f.owner_user_id AS owner, array_agg(f.id ORDER BY f.id) AS ids,
+                    coalesce(array_agg(f.blob_id) FILTER (WHERE f.blob_id IS NOT NULL), '{}') AS blobs
+               FROM (SELECT x.id, x.owner_user_id, x.blob_id FROM public.cloud_deal_files x
+                      WHERE x.removed_at < v_cut                                             /*HARD:files_age*/
+                      ORDER BY x.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) f
+              GROUP BY f.owner_user_id ORDER BY f.owner_user_id LOOP
+      DELETE FROM public.cloud_deal_files f WHERE f.id = ANY (r.ids) AND f.removed_at < v_cut;
+      GET DIAGNOSTICS v_k = ROW_COUNT;
+      v_n_file := v_n_file + v_k;
+      v_n_fence := v_n_fence + public._cloud_fence_unreferenced(r.owner, r.blobs);
+    END LOOP;
+
+    -- b. blobs older than 24 h that no file row references: lock, then check references (in the helper)
+    FOR r IN SELECT b.owner_user_id AS owner, array_agg(b.id ORDER BY b.id) AS ids
+               FROM (SELECT x.id, x.owner_user_id FROM public.cloud_blobs x
+                      WHERE x.purge_requested_at IS NULL
+                        AND greatest(x.created_at, coalesce(x.uploaded_at, x.created_at)) < v_cut   /*ORPHAN:age*/
+                        AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_files f WHERE f.blob_id = x.id)
+                      ORDER BY x.created_at, x.id LIMIT p_limit) b
+              GROUP BY b.owner_user_id ORDER BY b.owner_user_id LOOP
+      v_n_orphan := v_n_orphan + public._cloud_fence_unreferenced(r.owner, r.ids);          /*ORPHAN:fence*/
+    END LOOP;
+
+    -- c. fenced blobs that no file row references and no other run holds
+    WITH c AS (
+      SELECT b.id, b.storage_path FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NOT NULL                                                /*ERASE:fenced*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_files f WHERE f.blob_id = b.id)     /*ERASE:unreferenced*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blob_erase_leases l
+                          WHERE l.blob_id = b.id AND l.leased_until >= now())                /*ERASE:lease*/
+       ORDER BY b.purge_requested_at, b.id LIMIT p_limit
+       FOR UPDATE OF b SKIP LOCKED
+    ), l AS (
+      INSERT INTO public.cloud_blob_erase_leases (blob_id, run_id, leased_until)
+      SELECT c.id, v_run, now() + interval '5 minutes' FROM c
+      ON CONFLICT (blob_id) DO UPDATE SET run_id = EXCLUDED.run_id, leased_until = EXCLUDED.leased_until
+      RETURNING blob_id
+    )
+    SELECT coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'path', c.storage_path) ORDER BY c.id), '[]'::jsonb),
+           count(*)::integer
+      INTO v_blobs, v_n_blobs FROM c;
+
+    -- d. objects with no cloud_blobs row (left when a user's rows cascaded away)
+    SELECT coalesce(jsonb_agg(z.name ORDER BY z.name), '[]'::jsonb), count(*)::integer INTO v_rowless, v_n_rowless FROM (
+      SELECT o.name FROM storage.objects o
+       WHERE o.bucket_id = 'cloud-deal-files' AND o.created_at < v_cut                       /*ROWLESS:age*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name)
+       ORDER BY o.created_at, o.name LIMIT p_limit) z;
+  END IF;
+
+  -- e. owners whose non-active computers still have live message or file rows, oldest move first
+  SELECT coalesce(jsonb_agg(o.user_id ORDER BY o.since NULLS FIRST, o.user_id), '[]'::jsonb) INTO v_owners FROM (
+    SELECT s.user_id, s.active_since AS since FROM public.cloud_autosave_settings s
+     WHERE coalesce((SELECT bool_or(w.one_computer) FROM public.cloud_release_switches w), false)   /*OWNERS:switch*/
+       AND s.active_install_id IS NOT NULL
+       AND (EXISTS (SELECT 1 FROM public.cloud_deal_files f JOIN public.cloud_deals d ON d.id = f.cloud_deal_id
+                     WHERE f.owner_user_id = s.user_id AND f.removed_at IS NULL
+                       AND d.source_install_id IS DISTINCT FROM s.active_install_id)
+         OR EXISTS (SELECT 1 FROM public.cloud_deal_messages m JOIN public.cloud_deals d ON d.id = m.cloud_deal_id
+                     WHERE m.owner_user_id = s.user_id AND m.removed_at IS NULL
+                       AND d.source_install_id IS DISTINCT FROM s.active_install_id))
+     ORDER BY s.active_since NULLS FIRST, s.user_id
+     LIMIT 200) o;
+
+  v_counts := jsonb_build_object(
+    'messages_hard_deleted', v_n_msg, 'files_hard_deleted', v_n_file, 'files_removed_with_message', v_n_dep,
+    'blobs_fenced_by_delete', v_n_fence, 'orphans_fenced', v_n_orphan, 'blobs_listed', v_n_blobs,
+    'rowless_listed', v_n_rowless, 'scrub_owners', jsonb_array_length(v_owners),
+    'listing_capped', (v_n_blobs >= p_limit)::integer + (v_n_rowless >= p_limit)::integer);   /*COUNT:listing_capped*/
+  UPDATE public.cloud_blob_erase_runs SET counts = v_counts WHERE id = v_run;
+
+  RETURN jsonb_build_object('run_id', v_run, 'dry_run', p_dry_run, 'counts', v_counts,
+                            'blobs', v_blobs, 'rowless', v_rowless, 'scrub_owners', v_owners);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_blob_erase_claim(boolean, integer, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_claim(boolean, integer, integer) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.cloud_blob_erase_finish(p_run_id uuid, p_blob_ids uuid[], p_counts jsonb, p_outcome text)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_ids uuid[] := coalesce(p_blob_ids, '{}');
+  v_deleted integer := 0;
+  v_counts jsonb;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_outcome IS NULL OR p_outcome NOT IN ('ok', 'partial', 'failed') OR cardinality(v_ids) > 1000 THEN
+    RAISE EXCEPTION 'bad finish argument' USING ERRCODE = '22023';
+  END IF;
+  IF (SELECT r.mode FROM public.cloud_blob_erase_runs r WHERE r.id = p_run_id) IS DISTINCT FROM 'live' THEN
+    v_ids := '{}';                                                                           /*FINISH:live_only*/
+  END IF;
+
+  DELETE FROM public.cloud_blobs b
+   WHERE b.id = ANY (v_ids)
+     AND b.purge_requested_at IS NOT NULL                                                    /*FINISH:fenced*/
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_files f WHERE f.blob_id = b.id)         /*FINISH:unreferenced*/
+     AND NOT EXISTS (SELECT 1 FROM storage.objects o
+                      WHERE o.bucket_id = 'cloud-deal-files' AND o.name = b.storage_path);   /*FINISH:object_gone*/
+  GET DIAGNOSTICS v_deleted = ROW_COUNT;
+  DELETE FROM public.cloud_blob_erase_leases l WHERE l.blob_id = ANY (v_ids);
+
+  -- counts only: snake_case keys with numeric values
+  SELECT coalesce(jsonb_object_agg(k, v), '{}'::jsonb) INTO v_counts
+    FROM jsonb_each(coalesce(p_counts, '{}'::jsonb)) AS e(k, v)
+   WHERE k ~ '^[a-z][a-z0-9_]{0,63}$' AND jsonb_typeof(v) = 'number';
+
+  UPDATE public.cloud_blob_erase_runs r
+     SET ended_at = now(),
+         outcome = p_outcome,
+         counts = v_counts || r.counts || jsonb_build_object(
+                    'blob_rows_deleted', v_deleted,
+                    'blob_rows_kept', cardinality(v_ids) - v_deleted)
+   WHERE r.id = p_run_id;
+
+  RETURN jsonb_build_object('blob_rows_deleted', v_deleted, 'blob_rows_kept', cardinality(v_ids) - v_deleted);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_blob_erase_finish(uuid, uuid[], jsonb, text) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_finish(uuid, uuid[], jsonb, text) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.cloud_blob_erase_scrub(p_run_id uuid, p_owner uuid, p_dry_run boolean DEFAULT true,
+  p_limit integer DEFAULT 1000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_found boolean;
+  v_active uuid;
+  v_on boolean;
+  v_files uuid[] := '{}';
+  v_msgs uuid[] := '{}';
+  v_blobs uuid[] := '{}';
+  v_nf integer := 0;
+  v_nm integer := 0;
+  v_fenced integer := 0;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_owner IS NULL OR p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000 THEN
+    RAISE EXCEPTION 'scrub parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+
+  IF p_dry_run THEN                                                                          /*MODE:scrub*/
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner;
+  ELSE
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner
+       FOR SHARE SKIP LOCKED;                                                                /*SCRUB:settings_lock*/
+  END IF;
+  IF v_found IS NOT TRUE THEN
+    IF EXISTS (SELECT 1 FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner) THEN
+      UPDATE public.cloud_blob_erase_runs r
+         SET counts = r.counts || jsonb_build_object('scrub_skipped', coalesce((r.counts ->> 'scrub_skipped')::bigint, 0) + 1)
+       WHERE r.id = p_run_id;
+      RETURN jsonb_build_object('state', 'skipped', 'scrubbed', 0, 'more', false);
+    END IF;
+    RETURN jsonb_build_object('state', 'none', 'scrubbed', 0, 'more', false);
+  END IF;
+  IF p_dry_run THEN
+    v_on := coalesce((SELECT bool_or(w.one_computer) FROM public.cloud_release_switches w), false);
+  ELSE
+    v_on := coalesce((SELECT bool_or(x.one_computer)
+                        FROM (SELECT w.one_computer FROM public.cloud_release_switches w FOR SHARE) x), false);   /*SCRUB:switch*/
+  END IF;
+  IF NOT v_on OR v_active IS NULL THEN                                                       /*SCRUB:applies*/
+    RETURN jsonb_build_object('state', 'not_applicable', 'scrubbed', 0, 'more', false);
+  END IF;
+
+  IF p_dry_run THEN
+    SELECT count(*) INTO v_nf FROM (
+      SELECT 1 FROM public.cloud_deal_files f
+       WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+         AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = f.cloud_deal_id AND d.owner_user_id = p_owner
+                      AND d.source_install_id IS DISTINCT FROM v_active)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_nm FROM (
+      SELECT 1 FROM public.cloud_deal_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = m.cloud_deal_id AND d.owner_user_id = p_owner
+                      AND d.source_install_id IS DISTINCT FROM v_active)
+       LIMIT p_limit - v_nf) x;
+    UPDATE public.cloud_blob_erase_runs r
+       SET counts = r.counts || jsonb_build_object('rows_would_scrub',
+                      coalesce((r.counts ->> 'rows_would_scrub')::bigint, 0) + v_nf + v_nm)
+     WHERE r.id = p_run_id;
+    RETURN jsonb_build_object('state', 'dry_run', 'scrubbed', 0, 'would_scrub', v_nf + v_nm, 'more', false);
+  END IF;
+
+  -- file rows first (they hold the blobs), id order
+  SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}'),
+         coalesce(array_agg(x.blob_id) FILTER (WHERE x.blob_id IS NOT NULL), '{}')
+    INTO v_files, v_blobs FROM (
+    SELECT f.id, f.blob_id FROM public.cloud_deal_files f
+     WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = f.cloud_deal_id AND d.owner_user_id = p_owner
+                    AND d.source_install_id IS DISTINCT FROM v_active)                       /*SCRUB:inactive_files*/
+     ORDER BY f.id LIMIT p_limit
+     FOR UPDATE OF f) x;
+  UPDATE public.cloud_deal_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+         filename = NULL, blob_id = NULL                                                     /*SCRUB:files*/
+   WHERE f.id = ANY (v_files) AND f.removed_at IS NULL
+     AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = f.cloud_deal_id
+                  AND d.source_install_id IS DISTINCT FROM v_active);                        /*SCRUB:recheck_files*/
+  GET DIAGNOSTICS v_nf = ROW_COUNT;
+
+  IF v_nf < p_limit THEN
+    SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_msgs FROM (
+      SELECT m.id FROM public.cloud_deal_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = m.cloud_deal_id AND d.owner_user_id = p_owner
+                      AND d.source_install_id IS DISTINCT FROM v_active)                     /*SCRUB:inactive_messages*/
+       ORDER BY m.id LIMIT p_limit - v_nf
+       FOR UPDATE OF m) x;
+    UPDATE public.cloud_deal_messages m SET removed_at = now(), version = m.version + 1, updated_at = now(),
+           subject = NULL, body_text = NULL, body_truncated = false, participants = NULL      /*SCRUB:messages*/
+     WHERE m.id = ANY (v_msgs) AND m.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = m.cloud_deal_id
+                    AND d.source_install_id IS DISTINCT FROM v_active);                      /*SCRUB:recheck_messages*/
+    GET DIAGNOSTICS v_nm = ROW_COUNT;
+  END IF;
+
+  v_fenced := public._cloud_fence_unreferenced(p_owner, v_blobs);                            /*SCRUB:fence*/
+
+  UPDATE public.cloud_blob_erase_runs r
+     SET counts = r.counts || jsonb_build_object(
+           'rows_scrubbed', coalesce((r.counts ->> 'rows_scrubbed')::bigint, 0) + v_nf + v_nm,
+           'scrub_batches', coalesce((r.counts ->> 'scrub_batches')::bigint, 0) + 1,
+           'blobs_fenced_by_scrub', coalesce((r.counts ->> 'blobs_fenced_by_scrub')::bigint, 0) + v_fenced)
+   WHERE r.id = p_run_id;
+
+  RETURN jsonb_build_object('state', 'scrubbed', 'scrubbed', v_nf + v_nm, 'files', v_nf, 'messages', v_nm,
+                            'fenced', v_fenced, 'more', (v_nf + v_nm) >= p_limit);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO service_role;
+DROP TRIGGER IF EXISTS cloud_autosave_settings_scope_gate ON public.cloud_autosave_settings;
+ALTER TABLE public.cloud_autosave_settings DROP COLUMN IF EXISTS message_scope;
+DROP TABLE IF EXISTS public.cloud_message_files;
+DROP TABLE IF EXISTS public.cloud_message_links;
+DROP TABLE IF EXISTS public.cloud_messages;
+DROP TABLE IF EXISTS public.cloud_message_conversion_4271;
+DROP FUNCTION IF EXISTS public._cloud_message_orphans(uuid, uuid[]);
+DROP FUNCTION IF EXISTS public._cloud_message_scope_gate();
+DROP FUNCTION IF EXISTS public._cloud_retired_table_refuse();
+DELETE FROM supabase_migrations.schema_migrations WHERE version = '20261203100000';
+DO $postrb4271m1$
+DECLARE r record; bad text[] := '{}'; v text;
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+      ('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)', 'bf47b37b6978a5fd28900f325ad7dccb'),
+      ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)', '1c451a46774bd4795a62ca3f0b506d1d'),
+      ('public.cloud_tombstone(uuid,uuid,text,uuid[])', '0377717bb08178e111b2bff2767ffd85'),
+      ('public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)', 'fc083af905f66bcd6dfc8c0e5aa20636'),
+      ('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)', 'a7c3e96f6503fadf85dc2f6980d8942d'),
+      ('public.cloud_delete_deal(uuid,uuid)', 'b7f555fedb57401163b6bc14545ffd74'),
+      ('public._cloud_todo_purge_deal(uuid,uuid)', '58ed310964e9a1ff42f71df20b597c47'),
+      ('public._cloud_fence_unreferenced(uuid,uuid[])', '3c9306f59e5d3e0ee74613a7e5d2b1a4'),
+      ('public.cloud_blob_erase_claim(boolean,integer,integer)', '3eac70008dafbee6985acb8f5a9e9ba8'),
+      ('public.cloud_blob_erase_finish(uuid,uuid[],jsonb,text)', 'f4423f812a90172c431f0083805598be'),
+      ('public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)', '8ef3f7c2277b9c2e1be3e640ba45f676')
+    ) x(sig, want) LOOP
+    v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.sig));
+    IF v IS DISTINCT FROM r.want THEN bad := bad || (r.sig || ' ' || coalesce(v, 'missing')); END IF;
+  END LOOP;
+  IF pg_catalog.to_regclass('public.cloud_messages') IS NOT NULL OR pg_catalog.to_regclass('public.cloud_message_links') IS NOT NULL
+     OR pg_catalog.to_regclass('public.cloud_message_files') IS NOT NULL OR pg_catalog.to_regclass('public.cloud_message_conversion_4271') IS NOT NULL
+     OR pg_catalog.to_regprocedure('public._cloud_message_orphans(uuid,uuid[])') IS NOT NULL
+     OR EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.cloud_autosave_settings'::regclass
+                 AND a.attname = 'message_scope' AND NOT a.attisdropped)
+     OR EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname IN ('cloud_deal_messages_retired', 'cloud_deal_files_retired'))
+     OR EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261203100000') THEN
+    bad := bad || 'objects of 20261203100000 left'::text;
+  END IF;
+  IF cardinality(bad) > 0 THEN
+    RAISE EXCEPTION 'ROLLBACK POST-CHECK 20261203100000 FAILED: %', bad;
+  END IF;
+END
+$postrb4271m1$;$uc$; /*UCOPY:end*/
+      PERFORM set_config('fx.rbh', coalesce(((SELECT md5(coalesce(string_agg(m::text, '|' ORDER BY m.id), '')) FROM public.cloud_deal_messages m WHERE m.owner_user_id = pg_temp.f('A')) = current_setting('fx.old_full') AND (SELECT md5(coalesce(string_agg(r.id::text || ':' || r.cloud_message_id::text, '|' ORDER BY r.id), '')) FROM public.mcp_message_reads r WHERE r.user_id = pg_temp.f('A')) = current_setting('fx.reads0') AND to_regclass('public.cloud_messages') IS NULL)::text, 'null'), true);
+      PERFORM set_config('fx.rbfull', coalesce(((SELECT md5(coalesce(string_agg(m::text, '|' ORDER BY m.id), '')) FROM public.cloud_deal_messages m WHERE m.owner_user_id = pg_temp.f('A')) = current_setting('fx.old_full'))::text, 'null'), true);
+      /*UCOPY:m1_migration*/ EXECUTE $uc$-- ============================================================================
+-- Migration 20261203100000: message layout (BACKLOG-4272, step 1, M1)
+-- Generated by supabase/tests/backlog-4271-m1/gen.py; do not hand-edit.
+--
+-- New tables: cloud_messages (one row per message per owner, computer, kind and local id), cloud_message_links (one row
+-- per message and deal; every link fact), cloud_message_files (file rows of a message), cloud_message_conversion_4271
+-- (ids only). cloud_deal_messages and cloud_deal_files are kept, emptied by the conversion; a trigger on each refuses
+-- INSERT and UPDATE; authenticated keeps SELECT on them (20261203110000 revokes it).
+-- cloud_autosave_settings.message_scope (only 'deal' is accepted in step 1).
+-- Conversion of existing rows (when the old table has rows and the new ones none): refused when any file or blob row
+-- exists, or when the live copies of one message differ in content; one message per (owner, computer, kind, local id)
+-- with the id of its representative row; one link per old row with the old row's id; the read log names messages;
+-- the old table emptied; every old row is rebuilt from its link and message and compared before anything commits.
+-- Replaced functions (pre-check: each at its old body or at this file's): cloud_upsert_messages, cloud_upsert_files,
+-- cloud_tombstone, cloud_list_install_rows, set_my_cloud_autosave, cloud_delete_deal, _cloud_todo_purge_deal,
+-- _cloud_fence_unreferenced, cloud_blob_erase_claim, cloud_blob_erase_finish, cloud_blob_erase_scrub.
+-- New functions: _cloud_message_orphans, _cloud_message_scope_gate, _cloud_retired_table_refuse.
+--
+-- Versions: link.version advances whenever the record hash on the link changes (and on remove and restore); a
+--   desktop's base_version is the link's version and every answer's version is the link's. message.version is
+--   internal and never returned.
+-- Id kinds are never mixed: after the conversion a message id can equal one of its link ids; every function states
+--   which kind of id it takes (cloud_tombstone 'message': link ids; readers: message ids) and none resolves one id
+--   against both tables.
+-- Lock order: the settings row (FOR SHARE in writers, FOR UPDATE in turn-off), then deals (id order), then messages
+--   (key order: owner, computer, kind, local id), then links (message, deal), then blobs (id order), then file rows.
+--   The erase scrub keeps its own order (settings SKIP LOCKED, switches, files, messages, blobs); the erase claim
+--   skips locked message, link and file rows.
+-- The five cross-table keys (to auth.users, cloud_deals, cloud_blobs) are the last DDL, right before the post-check.
+-- lock_timeout 3s is the first statement: if a lock is not obtained within 3 seconds nothing is applied.
+-- Rollback: supabase/tests/backlog-4271-m1/rollback-20261203100000.sql (after 20261203110000's rollback).
+-- ============================================================================
+
+SET LOCAL lock_timeout = '3s';
+
+DO $pre4271m1$
+DECLARE r record; bad text[] := '{}'; v text;
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+      ('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)', 'bf47b37b6978a5fd28900f325ad7dccb', '59c5fa90b6ddf25d566e210503b4faac'),
+      ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)', '1c451a46774bd4795a62ca3f0b506d1d', 'c582353b0008f98ec084830cd762a3b2'),
+      ('public.cloud_tombstone(uuid,uuid,text,uuid[])', '0377717bb08178e111b2bff2767ffd85', 'dbbeb05a945a1a0bebb638db8254f37c'),
+      ('public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)', 'fc083af905f66bcd6dfc8c0e5aa20636', 'a6946f271a8d9492595d36dbf4b51f11'),
+      ('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)', 'a7c3e96f6503fadf85dc2f6980d8942d', '4af58ae42a0b2bb90deec5793599f704'),
+      ('public.cloud_delete_deal(uuid,uuid)', 'b7f555fedb57401163b6bc14545ffd74', '8890663b333c5bfe6ef6d79dd8174cb4'),
+      ('public._cloud_todo_purge_deal(uuid,uuid)', '58ed310964e9a1ff42f71df20b597c47', '682278137a4b376696d45d118f4f6913'),
+      ('public._cloud_fence_unreferenced(uuid,uuid[])', '3c9306f59e5d3e0ee74613a7e5d2b1a4', 'd0132bbeebc49feeb596703cdaeac558'),
+      ('public.cloud_blob_erase_claim(boolean,integer,integer)', '3eac70008dafbee6985acb8f5a9e9ba8', '3ddf2b6857085524aca99bbc2ee5a7b6'),
+      ('public.cloud_blob_erase_finish(uuid,uuid[],jsonb,text)', 'f4423f812a90172c431f0083805598be', '5d6b901cf17134e2a1ee0a84d9fe5d1d'),
+      ('public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)', '8ef3f7c2277b9c2e1be3e640ba45f676', 'dac1af69659425e8412967b82c59e423')
+    ) x(sig, old_md5, new_md5) LOOP
+    v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.sig));
+    IF v IS NULL OR v NOT IN (r.old_md5, r.new_md5) THEN bad := bad || (r.sig || ' ' || coalesce(v, 'missing')); END IF;
+  END LOOP;
+  IF pg_catalog.to_regclass('public.cloud_release_switches') IS NULL
+     OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_release_switches')
+                     AND a.attname = 'messages_upload' AND NOT a.attisdropped)
+     OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_release_switches')
+                     AND a.attname = 'one_computer' AND NOT a.attisdropped) THEN
+    bad := bad || 'cloud_release_switches'::text;
+  END IF;
+  IF pg_catalog.to_regclass('public.cloud_messages') IS NOT NULL
+     AND (SELECT string_agg(a.attname || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod), ',' ORDER BY a.attnum)
+            FROM pg_catalog.pg_attribute a
+           WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_messages') AND a.attnum > 0 AND NOT a.attisdropped)
+         IS DISTINCT FROM 'id uuid,owner_user_id uuid,source_install_id uuid,channel_kind text,local_message_id text,channel text,direction text,subject text,body_text text,body_truncated boolean,participants jsonb,thread_key text,sent_at timestamp with time zone,received_at timestamp with time zone,scope_reason text,version bigint,origin text,created_at timestamp with time zone,updated_at timestamp with time zone,removed_at timestamp with time zone' THEN
+    bad := bad || 'cloud_messages'::text;
+  END IF;
+  IF cardinality(bad) > 0 THEN
+    RAISE EXCEPTION 'BACKLOG-4272 M1: the database is not at the state this migration needs: %', bad;
+  END IF;
+END
+$pre4271m1$;
+
+-- ============================================================================ tables (internal keys only)
+CREATE TABLE IF NOT EXISTS public.cloud_messages (
+  id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_user_id          uuid NOT NULL,
+  source_install_id      uuid NOT NULL,
+  channel_kind           text NOT NULL CHECK (channel_kind IN ('email', 'text')),
+  local_message_id       text NOT NULL CHECK (length(local_message_id) BETWEEN 1 AND 200),
+  channel                text NULL CHECK (channel IN ('email', 'sms', 'imessage')),
+  direction              text NULL,
+  subject                text NULL,
+  body_text              text NULL CHECK (body_text IS NULL OR char_length(body_text) <= 1000000),
+  body_truncated         boolean NOT NULL DEFAULT false,
+  participants           jsonb NULL,
+  thread_key             text NULL,
+  sent_at                timestamptz NULL,
+  received_at            timestamptz NULL,
+  scope_reason           text NOT NULL DEFAULT 'none' CHECK (scope_reason IN ('none', 'people', 'all')),
+  version                bigint NOT NULL DEFAULT 1,
+  origin                 text NOT NULL DEFAULT 'desktop' CHECK (origin IN ('desktop', 'cloud_user', 'ai_app')),
+  created_at             timestamptz NOT NULL DEFAULT now(),
+  updated_at             timestamptz NOT NULL DEFAULT now(),
+  removed_at             timestamptz NULL,
+  CONSTRAINT cloud_messages_text_thread_ck CHECK (channel_kind <> 'text' OR thread_key IS NOT NULL),
+  CONSTRAINT cloud_messages_removed_scrubbed_ck CHECK (removed_at IS NULL OR (subject IS NULL AND body_text IS NULL AND participants IS NULL)),
+  CONSTRAINT cloud_messages_local_uq UNIQUE (owner_user_id, source_install_id, channel_kind, local_message_id),
+  CONSTRAINT cloud_messages_id_owner_uq UNIQUE (id, owner_user_id)
+);
+CREATE INDEX IF NOT EXISTS cloud_messages_install_idx ON public.cloud_messages (owner_user_id, source_install_id);
+CREATE INDEX IF NOT EXISTS cloud_messages_removed_idx ON public.cloud_messages (removed_at) WHERE removed_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS public.cloud_message_links (
+  id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_user_id          uuid NOT NULL,
+  cloud_message_id       uuid NOT NULL,
+  cloud_deal_id          uuid NOT NULL,
+  local_link_id          text NULL,
+  link_source            text NULL,
+  link_confidence        double precision NULL,
+  match_reason           text NULL,
+  linked_at              timestamptz NULL,
+  link_origin            text NOT NULL DEFAULT 'link' CHECK (link_origin IN ('link', 'review_queue')),
+  link_state             text NOT NULL DEFAULT 'linked' CHECK (link_state IN ('linked', 'needs_review', 'suggested')),
+  hidden_from_export     boolean NOT NULL DEFAULT false,
+  content_hash           text NOT NULL CHECK (content_hash ~ '^[0-9a-f]{64}$'),
+  version                bigint NOT NULL DEFAULT 1,
+  origin                 text NOT NULL DEFAULT 'desktop' CHECK (origin IN ('desktop', 'cloud_user', 'ai_app')),
+  source_updated_at      timestamptz NULL,
+  last_change_request_id uuid NULL,
+  created_at             timestamptz NOT NULL DEFAULT now(),
+  updated_at             timestamptz NOT NULL DEFAULT now(),
+  removed_at             timestamptz NULL,
+  CONSTRAINT cloud_message_links_message_fk FOREIGN KEY (cloud_message_id, owner_user_id)
+    REFERENCES public.cloud_messages(id, owner_user_id) ON DELETE CASCADE,
+  CONSTRAINT cloud_message_links_uq UNIQUE (cloud_message_id, cloud_deal_id)
+);
+CREATE INDEX IF NOT EXISTS cloud_message_links_deal_idx ON public.cloud_message_links (cloud_deal_id, cloud_message_id);
+CREATE INDEX IF NOT EXISTS cloud_message_links_owner_idx ON public.cloud_message_links (owner_user_id);
+CREATE INDEX IF NOT EXISTS cloud_message_links_removed_idx ON public.cloud_message_links (removed_at) WHERE removed_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS public.cloud_message_files (
+  id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_user_id          uuid NOT NULL,
+  cloud_message_id       uuid NOT NULL,
+  local_attachment_id    text NOT NULL CHECK (length(local_attachment_id) BETWEEN 1 AND 200),
+  blob_id                uuid NULL,
+  filename               text NULL,
+  mime_type              text NULL,
+  size_bytes             bigint NULL,
+  not_saved_reason       text NULL CHECK (not_saved_reason IN ('too_large', 'no_local_file', 'quota_exceeded')),
+  content_hash           text NOT NULL CHECK (content_hash ~ '^[0-9a-f]{64}$'),
+  version                bigint NOT NULL DEFAULT 1,
+  origin                 text NOT NULL DEFAULT 'desktop' CHECK (origin IN ('desktop', 'cloud_user', 'ai_app')),
+  source_updated_at      timestamptz NULL,
+  last_change_request_id uuid NULL,
+  created_at             timestamptz NOT NULL DEFAULT now(),
+  updated_at             timestamptz NOT NULL DEFAULT now(),
+  removed_at             timestamptz NULL,
+  CONSTRAINT cloud_message_files_live_name_ck CHECK (removed_at IS NOT NULL OR filename IS NOT NULL),
+  CONSTRAINT cloud_message_files_message_fk FOREIGN KEY (cloud_message_id, owner_user_id)
+    REFERENCES public.cloud_messages(id, owner_user_id) ON DELETE CASCADE,
+  CONSTRAINT cloud_message_files_local_uq UNIQUE (cloud_message_id, local_attachment_id)
+);
+CREATE INDEX IF NOT EXISTS cloud_message_files_blob_idx ON public.cloud_message_files (blob_id);
+CREATE INDEX IF NOT EXISTS cloud_message_files_message_idx ON public.cloud_message_files (cloud_message_id);
+CREATE INDEX IF NOT EXISTS cloud_message_files_owner_idx ON public.cloud_message_files (owner_user_id);
+
+CREATE TABLE IF NOT EXISTS public.cloud_message_conversion_4271 (
+  read_id                uuid PRIMARY KEY,
+  old_message_id         uuid NOT NULL
+);
+
+-- ============================================================================ table privileges and policies
+ALTER TABLE public.cloud_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.cloud_message_links ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.cloud_message_files ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.cloud_message_conversion_4271 ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.cloud_messages FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON TABLE public.cloud_message_links FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON TABLE public.cloud_message_files FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON TABLE public.cloud_message_conversion_4271 FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON TABLE public.cloud_messages TO mcp_reader;
+GRANT SELECT ON TABLE public.cloud_message_links TO mcp_reader;
+GRANT SELECT ON TABLE public.cloud_message_files TO mcp_reader;
+DROP POLICY IF EXISTS cloud_messages_select_own ON public.cloud_messages;
+CREATE POLICY cloud_messages_select_own ON public.cloud_messages
+  FOR SELECT TO mcp_reader USING (owner_user_id = (SELECT auth.uid()));
+DROP POLICY IF EXISTS cloud_message_links_select_own ON public.cloud_message_links;
+CREATE POLICY cloud_message_links_select_own ON public.cloud_message_links
+  FOR SELECT TO mcp_reader USING (owner_user_id = (SELECT auth.uid()));
+DROP POLICY IF EXISTS cloud_message_files_select_own ON public.cloud_message_files;
+CREATE POLICY cloud_message_files_select_own ON public.cloud_message_files
+  FOR SELECT TO mcp_reader USING (owner_user_id = (SELECT auth.uid()));
+
+-- ============================================================================ conversion (only while the old table has rows and the new one none)
+DO $conv4271m1$
+DECLARE n_rows bigint; n_files bigint; n_blobs bigint; n_mis bigint; n_groups bigint; n_msg bigint; n_link bigint; n_map bigint;
+        v_before text; v_after text;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.cloud_deal_messages) OR EXISTS (SELECT 1 FROM public.cloud_messages) THEN
+    RAISE NOTICE 'BACKLOG-4272 M1 conversion: nothing to convert';
+    RETURN;
+  END IF;
+  SELECT count(*) INTO n_files FROM public.cloud_deal_files;
+  SELECT count(*) INTO n_blobs FROM public.cloud_blobs;
+  IF n_files > 0 OR n_blobs > 0 THEN                                                           /*CONV:no_files*/
+    RAISE EXCEPTION 'BACKLOG-4272 M1 conversion refused: % file rows and % blob rows (the conversion carries no files)', n_files, n_blobs;
+  END IF;
+  -- the live copies of one message (same owner, computer, kind and local id) must carry the same content
+  SELECT count(*) INTO n_mis FROM (
+    SELECT 1 FROM public.cloud_deal_messages m JOIN public.cloud_deals d ON d.id = m.cloud_deal_id
+     WHERE m.removed_at IS NULL
+     GROUP BY m.owner_user_id, d.source_install_id, m.channel_kind, m.local_message_id
+    HAVING count(DISTINCT md5(row(m.channel, m.direction, m.subject, m.body_text, m.body_truncated, m.participants,
+                                  m.thread_key, m.sent_at, m.received_at)::text)) > 1) x;
+  IF n_mis > 0 THEN                                                                             /*CONV:mismatch*/
+    RAISE EXCEPTION 'BACKLOG-4272 M1 conversion refused: % messages whose live copies differ in content', n_mis;
+  END IF;
+  SELECT count(*), md5(string_agg(row(m.id, m.owner_user_id, m.cloud_deal_id, m.channel_kind, m.local_message_id, m.local_link_id, m.channel, m.direction, m.subject, m.body_text, m.body_truncated, m.participants, m.thread_key, m.sent_at, m.received_at, m.link_source, m.link_confidence, m.match_reason, m.linked_at, m.link_origin, m.link_state, m.hidden_from_export, m.content_hash, m.version, m.origin, m.source_updated_at, m.last_change_request_id, m.created_at, m.updated_at, m.removed_at)::text, '|' ORDER BY m.id)) INTO n_rows, v_before FROM public.cloud_deal_messages m;
+
+  -- one message per (owner, computer, kind, local id); its id is the id of its representative row: the live row
+  -- updated last (ties: smallest id), or, when every row is removed, the row removed last
+  INSERT INTO public.cloud_messages (id, owner_user_id, source_install_id, channel_kind, local_message_id, channel, direction,
+                                     subject, body_text, body_truncated, participants, thread_key, sent_at, received_at,
+                                     scope_reason, version, origin, created_at, updated_at, removed_at)
+  SELECT g.id, g.owner_user_id, g.inst, g.channel_kind, g.local_message_id, g.channel, g.direction,
+         CASE WHEN g.all_removed THEN NULL ELSE g.subject END, CASE WHEN g.all_removed THEN NULL ELSE g.body_text END,
+         CASE WHEN g.all_removed THEN false ELSE g.body_truncated END, CASE WHEN g.all_removed THEN NULL ELSE g.participants END,
+         g.thread_key, g.sent_at, g.received_at, 'none', g.version, g.origin, g.g_created, g.g_updated,
+         CASE WHEN g.all_removed THEN g.g_removed END
+    FROM (SELECT DISTINCT ON (m.owner_user_id, d.source_install_id, m.channel_kind, m.local_message_id)
+                 m.*, d.source_install_id AS inst,
+                 min(m.created_at) OVER w AS g_created, max(m.updated_at) OVER w AS g_updated,
+                 bool_and(m.removed_at IS NOT NULL) OVER w AS all_removed, max(m.removed_at) OVER w AS g_removed
+            FROM public.cloud_deal_messages m JOIN public.cloud_deals d ON d.id = m.cloud_deal_id
+          WINDOW w AS (PARTITION BY m.owner_user_id, d.source_install_id, m.channel_kind, m.local_message_id)
+           ORDER BY m.owner_user_id, d.source_install_id, m.channel_kind, m.local_message_id,
+                    (m.removed_at IS NULL) DESC, CASE WHEN m.removed_at IS NULL THEN m.updated_at END DESC NULLS LAST,
+                    m.removed_at DESC NULLS LAST, m.id) g;                                        /*CONV:representative*/
+  GET DIAGNOSTICS n_msg = ROW_COUNT;
+
+  -- one link per old row, with the old row's id and every link column unchanged
+  INSERT INTO public.cloud_message_links (id, owner_user_id, cloud_message_id, cloud_deal_id, local_link_id, link_source,
+                                          link_confidence, match_reason, linked_at, link_origin, link_state, hidden_from_export,
+                                          content_hash, version, origin, source_updated_at, last_change_request_id,
+                                          created_at, updated_at, removed_at)
+  SELECT m.id, m.owner_user_id, c.id, m.cloud_deal_id, m.local_link_id, m.link_source, m.link_confidence, m.match_reason,
+         m.linked_at, m.link_origin, m.link_state, m.hidden_from_export, m.content_hash, m.version, m.origin,
+         m.source_updated_at, m.last_change_request_id, m.created_at, m.updated_at, m.removed_at
+    FROM public.cloud_deal_messages m JOIN public.cloud_deals d ON d.id = m.cloud_deal_id
+    JOIN public.cloud_messages c ON c.owner_user_id = m.owner_user_id AND c.source_install_id = d.source_install_id
+                                AND c.channel_kind = m.channel_kind AND c.local_message_id = m.local_message_id;   /*CONV:links*/
+  GET DIAGNOSTICS n_link = ROW_COUNT;
+
+  -- the read log names messages: a read of a non-representative row now names its message (the old id is kept, for the rollback)
+  INSERT INTO public.cloud_message_conversion_4271 (read_id, old_message_id)
+  SELECT r.id, r.cloud_message_id FROM public.mcp_message_reads r
+    JOIN public.cloud_message_links l ON l.id = r.cloud_message_id AND l.owner_user_id = r.user_id
+   WHERE l.cloud_message_id <> l.id;
+  GET DIAGNOSTICS n_map = ROW_COUNT;
+  UPDATE public.mcp_message_reads r SET cloud_message_id = l.cloud_message_id
+    FROM public.cloud_message_links l
+   WHERE l.id = r.cloud_message_id AND l.owner_user_id = r.user_id AND l.cloud_message_id <> l.id;   /*CONV:read_log*/
+
+  DELETE FROM public.cloud_deal_messages;                                                       /*CONV:empty_old*/
+
+  -- every old row comes back, column for column, from its link and its message
+  SELECT count(*) INTO n_groups FROM (SELECT DISTINCT owner_user_id, source_install_id, channel_kind, local_message_id FROM public.cloud_messages) x;
+  SELECT md5(string_agg(row(l.id, l.owner_user_id, l.cloud_deal_id, c.channel_kind, c.local_message_id, l.local_link_id, c.channel, c.direction, CASE WHEN l.removed_at IS NULL THEN c.subject END, CASE WHEN l.removed_at IS NULL THEN c.body_text END, CASE WHEN l.removed_at IS NULL THEN c.body_truncated ELSE false END, CASE WHEN l.removed_at IS NULL THEN c.participants END, c.thread_key, c.sent_at, c.received_at, l.link_source, l.link_confidence, l.match_reason, l.linked_at, l.link_origin, l.link_state, l.hidden_from_export, l.content_hash, l.version, l.origin, l.source_updated_at, l.last_change_request_id, l.created_at, l.updated_at, l.removed_at)::text, '|' ORDER BY l.id)) INTO v_after
+    FROM public.cloud_message_links l JOIN public.cloud_messages c ON c.id = l.cloud_message_id;
+  IF n_link <> n_rows OR n_msg <> n_groups OR v_after IS DISTINCT FROM v_before
+     OR (SELECT count(*) FROM public.cloud_message_links) <> n_rows THEN                       /*CONV:assert*/
+    RAISE EXCEPTION 'BACKLOG-4272 M1 conversion check failed: rows % links % messages % groups % fingerprint %/%',
+      n_rows, n_link, n_msg, n_groups, v_before, v_after;
+  END IF;
+  RAISE NOTICE 'BACKLOG-4272 M1 conversion: % rows, % messages, % read-log rows mapped, fingerprint %', n_rows, n_msg, n_map, v_before;
+END
+$conv4271m1$;
+
+-- ============================================================================ message_scope (only 'deal' in step 1)
+ALTER TABLE public.cloud_autosave_settings ADD COLUMN IF NOT EXISTS message_scope text NOT NULL DEFAULT 'deal'
+  CONSTRAINT cloud_autosave_settings_message_scope_ck CHECK (message_scope IN ('deal', 'people', 'all'));
+CREATE OR REPLACE FUNCTION public._cloud_message_scope_gate() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = '' AS $f$
+/*BODY:4271*/
+BEGIN
+  IF NEW.message_scope IS DISTINCT FROM 'deal' THEN
+    RAISE EXCEPTION 'message_scope % is not available', NEW.message_scope USING ERRCODE = '22023';
+  END IF;
+  RETURN NEW;
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_message_scope_gate() FROM PUBLIC, anon, authenticated, service_role;
+CREATE OR REPLACE TRIGGER cloud_autosave_settings_scope_gate
+  BEFORE INSERT OR UPDATE OF message_scope ON public.cloud_autosave_settings
+  FOR EACH ROW EXECUTE FUNCTION public._cloud_message_scope_gate();
+
+-- ============================================================================ retired tables: kept empty, writes refused
+CREATE OR REPLACE FUNCTION public._cloud_retired_table_refuse() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = '' AS $f$
+/*BODY:4271*/
+BEGIN
+  RAISE EXCEPTION 'table % is retired: messages and their files are stored in cloud_messages, cloud_message_links and cloud_message_files', TG_TABLE_NAME
+    USING ERRCODE = '42809';
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_retired_table_refuse() FROM PUBLIC, anon, authenticated, service_role;
+CREATE OR REPLACE TRIGGER cloud_deal_messages_retired
+  BEFORE INSERT OR UPDATE ON public.cloud_deal_messages
+  FOR EACH ROW EXECUTE FUNCTION public._cloud_retired_table_refuse();
+CREATE OR REPLACE TRIGGER cloud_deal_files_retired
+  BEFORE INSERT OR UPDATE ON public.cloud_deal_files
+  FOR EACH ROW EXECUTE FUNCTION public._cloud_retired_table_refuse();
+
+-- ============================================================================ the orphan rule
+CREATE OR REPLACE FUNCTION public._cloud_message_orphans(p_owner uuid, p_message_ids uuid[]) RETURNS uuid[]
+LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $f$
+/*BODY:4271*/
+-- The orphan rule: of the given messages of p_owner (locked in key order), each live message with scope_reason 'none'
+-- and no live link goes. One that still has link rows (all removed, by a tombstone) is scrubbed and removed with its
+-- live files (the erase job deletes it after 24 h); one with no link row at all (its deal was deleted) is deleted with
+-- its files. Returns the blob ids its files held, to be fenced by the caller.
+DECLARE v_ids uuid[]; v_soft uuid[]; v_hard uuid[]; v_blobs uuid[];
+BEGIN
+  IF p_owner IS NULL OR p_message_ids IS NULL OR cardinality(p_message_ids) = 0 THEN RETURN '{}'; END IF;
+  SELECT coalesce(array_agg(x.id), '{}') INTO v_ids FROM (
+    SELECT m.id FROM public.cloud_messages m
+     WHERE m.owner_user_id = p_owner AND m.id = ANY (p_message_ids)
+     ORDER BY m.source_install_id, m.channel_kind, m.local_message_id FOR UPDATE) x;          /*ORPHAN:keyorder*/
+  SELECT coalesce(array_agg(m.id) FILTER (WHERE EXISTS (SELECT 1 FROM public.cloud_message_links a WHERE a.cloud_message_id = m.id)), '{}'),
+         coalesce(array_agg(m.id) FILTER (WHERE NOT EXISTS (SELECT 1 FROM public.cloud_message_links a WHERE a.cloud_message_id = m.id)), '{}')
+    INTO v_soft, v_hard
+    FROM public.cloud_messages m
+   WHERE m.id = ANY (v_ids) AND m.removed_at IS NULL
+     AND m.scope_reason = 'none'                                                               /*ORPHAN:scope*/
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links l
+                      WHERE l.cloud_message_id = m.id AND l.removed_at IS NULL);               /*ORPHAN:no_live_link*/
+  SELECT coalesce(array_agg(f.blob_id ORDER BY f.id) FILTER (WHERE f.blob_id IS NOT NULL), '{}') INTO v_blobs
+    FROM (SELECT x.id, x.blob_id FROM public.cloud_message_files x
+           WHERE x.cloud_message_id = ANY (v_soft || v_hard) ORDER BY x.id FOR UPDATE) f;
+  UPDATE public.cloud_message_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+         filename = NULL, blob_id = NULL
+   WHERE f.cloud_message_id = ANY (v_soft) AND f.removed_at IS NULL;
+  UPDATE public.cloud_messages m SET removed_at = now(), version = m.version + 1, updated_at = now(),
+         subject = NULL, body_text = NULL, body_truncated = false, participants = NULL
+   WHERE m.id = ANY (v_soft);                                                                 /*ORPHAN:soft*/
+  DELETE FROM public.cloud_messages m WHERE m.id = ANY (v_hard);                              /*ORPHAN:hard*/
+  RETURN v_blobs;
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_message_orphans(uuid, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
+
+-- ============================================================================ replaced functions
+CREATE OR REPLACE FUNCTION public.cloud_upsert_messages(p_expected_user_id uuid, p_source_install_id uuid, p_cloud_deal_id uuid, p_rows jsonb) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; r jsonb; i integer := 0; out jsonb := '[]'::jsonb;
+        cur record; v_status text; v_body text; v_trunc boolean; v_kind text; v_state text; v_bad text;
+        v_msg uuid; v_mtrunc boolean;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_entitled'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:messages*/
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public.cloud_autosave_entitled() IS NOT TRUE THEN                                       /*ENTITLED:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_entitled');
+  END IF;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  IF coalesce((SELECT w.messages_upload FROM public.cloud_release_switches w WHERE w.id), false) IS NOT TRUE THEN      /*GATE:upload:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'feature_off');
+  END IF;
+  SELECT d.id INTO v_deal FROM public.cloud_deals d
+   WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid                                  /*OWNER:messages*/
+     AND d.source_install_id = p_source_install_id                                           /*INSTALL:messages*/
+     AND d.removed_at IS NULL                                                             /*GATE:live:messages*/
+   FOR NO KEY UPDATE;
+  IF v_deal IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_found'); END IF;
+  IF jsonb_typeof(p_rows) IS DISTINCT FROM 'array' THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  IF jsonb_array_length(p_rows) > 500 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:rows:messages*/
+  IF octet_length(p_rows::text) > 16777216 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:bytes:messages*/
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    IF jsonb_typeof(r) IS DISTINCT FROM 'object'
+       OR jsonb_typeof(r -> 'local_id') IS DISTINCT FROM 'string' OR (length(r ->> 'local_id') BETWEEN 1 AND 200) IS NOT TRUE
+       OR ((r ->> 'content_hash') ~ '^[0-9a-f]{64}$') IS NOT TRUE
+       OR (r ->> 'channel_kind') IN ('email', 'text') IS NOT TRUE
+       OR jsonb_typeof(r -> 'hidden_from_export') IS DISTINCT FROM 'boolean'
+       OR (r ? 'base_version' AND jsonb_typeof(r -> 'base_version') <> 'null'
+           AND (jsonb_typeof(r -> 'base_version') <> 'number' OR NOT pg_input_is_valid(r ->> 'base_version', 'bigint'))) THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'invalid_input', 'detail', jsonb_build_object('index', i));
+    END IF;
+    i := i + 1;
+  END LOOP;
+  -- the call's messages in key order (owner, install, kind, local_message_id): the missing rows are inserted in that
+  -- order, then every message of the call is locked in that order; the deal is locked first, above
+  INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, thread_key, scope_reason, version)
+  SELECT v_uid, p_source_install_id, k.kind, k.local_id, k.thread_key, 'none', 0                 /*SCOPE:none*/
+    FROM (SELECT DISTINCT ON (e ->> 'channel_kind', e ->> 'local_id')
+                 e ->> 'channel_kind' AS kind, e ->> 'local_id' AS local_id, e ->> 'thread_key' AS thread_key
+            FROM jsonb_array_elements(p_rows) e
+           WHERE coalesce(e ->> 'link_origin', 'link') <> 'review_queue'
+             AND (e ->> 'channel_kind' = 'email' OR e ->> 'thread_key' IS NOT NULL)
+           ORDER BY e ->> 'channel_kind', e ->> 'local_id') k
+   ORDER BY k.kind, k.local_id
+  ON CONFLICT (owner_user_id, source_install_id, channel_kind, local_message_id) DO NOTHING;     /*MSG:keyorder_insert*/
+  PERFORM 1 FROM public.cloud_messages m
+   WHERE m.owner_user_id = v_uid AND m.source_install_id = p_source_install_id
+     AND (m.channel_kind, m.local_message_id) IN (SELECT e ->> 'channel_kind', e ->> 'local_id' FROM jsonb_array_elements(p_rows) e)
+   ORDER BY m.channel_kind, m.local_message_id
+   FOR UPDATE;                                                                                    /*MSG:keyorder_lock*/
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    v_kind := r ->> 'channel_kind';
+    v_bad := public._cloud_bad_field(r, ARRAY['sent_at', 'received_at', 'linked_at', 'source_updated_at'],
+                                     ARRAY['link_confidence'], ARRAY[]::text[], ARRAY[]::text[]);
+    IF v_bad IS NULL AND r ->> 'channel' IS NOT NULL AND (r ->> 'channel') NOT IN ('email', 'sms', 'imessage') THEN v_bad := 'channel'; END IF;
+    IF v_bad IS NULL AND coalesce(r ->> 'link_origin', 'link') NOT IN ('link', 'review_queue') THEN v_bad := 'link_origin'; END IF;
+    IF v_bad IS NOT NULL THEN                                                                /*MSG:values*/
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'invalid_value', 'field', v_bad);
+      CONTINUE;
+    END IF;
+    IF coalesce(r ->> 'link_origin', 'link') = 'review_queue' THEN                            /*MSG:noqueue*/
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'review_queue_not_accepted');
+      CONTINUE;
+    END IF;
+    IF v_kind = 'text' AND r ->> 'thread_key' IS NULL THEN
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'thread_key_required');
+      CONTINUE;
+    END IF;
+    v_body := r ->> 'body_text'; v_trunc := false;
+    IF char_length(v_body) > 1000000 THEN v_body := left(v_body, 1000000); v_trunc := true; END IF;   /*MSG:truncate*/
+    v_state := CASE WHEN coalesce(r ->> 'link_origin', 'link') = 'review_queue' THEN 'suggested'
+                    WHEN r ->> 'match_reason' = 'address_missing' THEN 'needs_review'
+                    ELSE 'linked' END;                                                            /*MSG:linkstate*/
+    INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, thread_key, version)
+    VALUES (v_uid, p_source_install_id, v_kind, r ->> 'local_id', r ->> 'thread_key', 0)
+    ON CONFLICT (owner_user_id, source_install_id, channel_kind, local_message_id) DO NOTHING;
+    SELECT m.id INTO v_msg FROM public.cloud_messages m
+     WHERE m.owner_user_id = v_uid AND m.source_install_id = p_source_install_id
+       AND m.channel_kind = v_kind AND m.local_message_id = r ->> 'local_id' FOR UPDATE;      /*MSG:message*/
+    INSERT INTO public.cloud_message_links (owner_user_id, cloud_message_id, cloud_deal_id, content_hash, version)
+    VALUES (v_uid, v_msg, v_deal, r ->> 'content_hash', 0)
+    ON CONFLICT (cloud_message_id, cloud_deal_id) DO NOTHING;
+    SELECT * INTO cur FROM public.cloud_message_links
+     WHERE cloud_message_id = v_msg AND cloud_deal_id = v_deal FOR UPDATE;                      /*MSG:link*/
+    v_status := public._cloud_row_status(cur.version, cur.removed_at, cur.content_hash, r ->> 'content_hash', (r ->> 'base_version')::bigint);
+    IF v_status = 'applied' THEN
+      UPDATE public.cloud_message_links SET
+        local_link_id = r ->> 'local_link_id',
+        link_source = r ->> 'link_source', link_confidence = (r ->> 'link_confidence')::double precision,
+        match_reason = r ->> 'match_reason', linked_at = (r ->> 'linked_at')::timestamptz,
+        link_origin = coalesce(r ->> 'link_origin', 'link'), link_state = v_state,
+        hidden_from_export = (r ->> 'hidden_from_export')::boolean,
+        source_updated_at = (r ->> 'source_updated_at')::timestamptz,
+        content_hash = r ->> 'content_hash', version = cur.version + 1, updated_at = now(), removed_at = NULL
+       WHERE id = cur.id RETURNING * INTO cur;
+      UPDATE public.cloud_messages m SET
+        channel = r ->> 'channel', direction = r ->> 'direction',
+        subject = r ->> 'subject', body_text = v_body, body_truncated = v_trunc,
+        participants = CASE WHEN jsonb_typeof(r -> 'participants') = 'null' THEN NULL ELSE r -> 'participants' END,
+        thread_key = r ->> 'thread_key',
+        sent_at = (r ->> 'sent_at')::timestamptz, received_at = (r ->> 'received_at')::timestamptz,
+        version = m.version + 1, updated_at = now(), removed_at = NULL
+       WHERE m.id = v_msg
+         AND (m.removed_at IS NOT NULL OR m.version = 0
+              OR (m.channel, m.direction, m.subject, m.body_text, m.body_truncated, m.participants, m.thread_key, m.sent_at, m.received_at)
+                 IS DISTINCT FROM (r ->> 'channel', r ->> 'direction', r ->> 'subject', v_body, v_trunc,
+                                   CASE WHEN jsonb_typeof(r -> 'participants') = 'null' THEN NULL ELSE r -> 'participants' END,
+                                   r ->> 'thread_key', (r ->> 'sent_at')::timestamptz, (r ->> 'received_at')::timestamptz));   /*MSG:content*/
+    END IF;
+    SELECT m.body_truncated INTO v_mtrunc FROM public.cloud_messages m WHERE m.id = v_msg;
+    out := out || jsonb_build_object('local_id', r ->> 'local_id', 'cloud_id', cur.id, 'version', cur.version,
+                                     'content_hash', cur.content_hash, 'status', v_status, 'body_truncated', v_mtrunc);
+  END LOOP;
+  DELETE FROM public.cloud_messages m
+   WHERE m.owner_user_id = v_uid AND m.source_install_id = p_source_install_id AND m.version = 0
+     AND (m.channel_kind, m.local_message_id) IN (SELECT e ->> 'channel_kind', e ->> 'local_id' FROM jsonb_array_elements(p_rows) e)
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.cloud_message_id = m.id);       /*MSG:unused*/
+  UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, clock_timestamp()) WHERE id = v_deal;   /*MSG:touch*/
+  RETURN jsonb_build_object('ok', true, 'results', out);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_upsert_messages(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_upsert_messages(uuid, uuid, uuid, jsonb) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_upsert_files(p_expected_user_id uuid, p_source_install_id uuid, p_cloud_deal_id uuid, p_rows jsonb) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4271*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; r jsonb; i integer := 0; out jsonb := '[]'::jsonb;
+        cur record; v_status text; v_bad text; v_msg uuid; v_blob uuid; v_old_blob uuid; v_old_blobs uuid[] := '{}';
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_entitled'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:files*/
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public.cloud_autosave_entitled() IS NOT TRUE THEN                                       /*ENTITLED:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_entitled');
+  END IF;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  -- file rows are written from step 4 on (cloud_message_files); until then every call answers feature_off
+  RETURN jsonb_build_object('ok', false, 'error', 'feature_off');                            /*FILE:off*/
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_tombstone(p_expected_user_id uuid, p_source_install_id uuid, p_kind text, p_cloud_ids uuid[]) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263-4a*/
+DECLARE v_uid uuid := auth.uid(); v_tab text; v_id uuid; out jsonb := '[]'::jsonb;
+        v_row_id uuid; v_row_deal uuid; v_row_removed timestamptz; v_row_version bigint; v_blob uuid; v_deals uuid[];
+        v_fence uuid[] := '{}'; v_now timestamptz;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:tombstone*/
+  -- checklists and items are todo changes (cloud_todo_push) since 20261118120000: no arm for them here
+  v_tab := CASE p_kind WHEN 'party' THEN 'cloud_deal_parties' WHEN 'message' THEN 'cloud_message_links'
+                       WHEN 'file' THEN 'cloud_message_files' END;
+  IF v_tab IS NULL OR p_source_install_id IS NULL OR p_cloud_ids IS NULL OR cardinality(p_cloud_ids) > 1000 THEN   /*CAP:tombstone*/
+    RETURN jsonb_build_object('ok', false, 'error', 'invalid_input');
+  END IF;
+  IF p_kind = 'file' THEN RETURN jsonb_build_object('ok', false, 'error', 'feature_off'); END IF;   /*TOMB:file_off*/
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:tombstone*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:tombstone*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  EXECUTE format(
+    'SELECT array_agg(x.id) FROM (SELECT d.id FROM public.cloud_deals d
+       WHERE d.owner_user_id = $1 AND d.source_install_id = $2
+         AND d.id IN (SELECT t.cloud_deal_id FROM public.%I t WHERE t.id = ANY ($3) AND t.owner_user_id = $1)
+       ORDER BY d.id FOR NO KEY UPDATE) x', v_tab)
+    INTO v_deals USING v_uid, p_source_install_id, p_cloud_ids;                              /*TOMB:lockdeals*/
+  IF p_kind = 'message' THEN
+    PERFORM 1 FROM public.cloud_messages m
+     WHERE m.owner_user_id = v_uid
+       AND m.id IN (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = ANY (p_cloud_ids) AND l.owner_user_id = v_uid)
+     ORDER BY m.source_install_id, m.channel_kind, m.local_message_id FOR UPDATE;           /*TOMB:lockmessages*/
+  END IF;
+  v_now := clock_timestamp();                                                                /*CLOCK:tombstone*/
+  FOREACH v_id IN ARRAY p_cloud_ids LOOP
+    v_row_id := NULL;
+    EXECUTE format(
+      'SELECT t.id, t.cloud_deal_id, t.removed_at, t.version FROM public.%I t
+         JOIN public.cloud_deals d ON d.id = t.cloud_deal_id
+        WHERE t.id = $1 AND t.owner_user_id = $2 /*OWNER:tombstone*/
+          AND d.source_install_id = $3 /*INSTALL:tombstone*/
+        FOR UPDATE OF t', v_tab)
+      INTO v_row_id, v_row_deal, v_row_removed, v_row_version USING v_id, v_uid, p_source_install_id;
+    IF v_row_id IS NULL THEN
+      out := out || jsonb_build_object('cloud_id', v_id, 'status', 'not_found');
+      CONTINUE;
+    END IF;
+    IF v_row_removed IS NOT NULL THEN
+      out := out || jsonb_build_object('cloud_id', v_id, 'status', 'unchanged', 'version', v_row_version);
+      CONTINUE;
+    END IF;
+    IF p_kind = 'party' THEN
+      UPDATE public.cloud_deal_parties SET removed_at = now(), version = version + 1, updated_at = now(),
+             display_name = NULL, company = NULL, emails = NULL, phones = NULL, notes = NULL
+       WHERE id = v_row_id RETURNING version INTO v_row_version;
+    ELSIF p_kind = 'message' THEN
+      UPDATE public.cloud_message_links SET removed_at = now(), version = version + 1, updated_at = now()   /*TOMB:link*/
+       WHERE id = v_row_id RETURNING version INTO v_row_version;
+      -- the link's message is scrubbed and removed, with its files, only when no other live link remains; its blobs are
+      -- fenced below
+      v_fence := v_fence || public._cloud_message_orphans(v_uid,
+                   ARRAY(SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = v_row_id));   /*TOMB:orphans*/
+    ELSE
+      SELECT f.blob_id INTO v_blob FROM public.cloud_message_files f WHERE f.id = v_row_id;
+      UPDATE public.cloud_message_files f SET removed_at = now(), version = version + 1, updated_at = now(),
+             filename = NULL, blob_id = NULL
+       WHERE f.id = v_row_id RETURNING f.version INTO v_row_version;
+      v_fence := v_fence || v_blob;
+    END IF;
+    UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, v_now) WHERE id = v_row_deal;
+    out := out || jsonb_build_object('cloud_id', v_id, 'status', 'removed', 'version', v_row_version);
+  END LOOP;
+  PERFORM public._cloud_fence_unreferenced(v_uid, v_fence);                                  /*TOMB:fence*/
+  RETURN jsonb_build_object('ok', true, 'results', out);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_tombstone(uuid, uuid, text, uuid[]) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_list_install_rows(
+  p_expected_user_id uuid, p_source_install_id uuid, p_kind text, p_after uuid, p_limit integer
+) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263-4a*/
+DECLARE v_uid uuid := auth.uid(); v_limit integer; v_tab text; v_local text; v_deal text; v_removed text;
+        v_rows jsonb; v_n integer; v_last uuid;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:list_rows*/
+  IF p_source_install_id IS NULL OR p_kind IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  SELECT k.tab, k.local_col, k.deal_col, k.removed_expr INTO v_tab, v_local, v_deal, v_removed
+    FROM (VALUES
+      ('deal',           'cloud_deals',                'local_transaction_id', 't.id',            't.removed_at IS NOT NULL'),
+      ('party',          'cloud_deal_parties',         'local_party_id',       't.cloud_deal_id', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')
+      ,('message',       'cloud_message_links',        'cloud_message_id',     't.cloud_deal_id', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')  /*LIST:message*/
+      ,('file',          'cloud_message_files',        'local_attachment_id',  '(SELECT l.cloud_deal_id FROM public.cloud_message_links l WHERE l.cloud_message_id = t.cloud_message_id AND l.removed_at IS NULL ORDER BY l.id LIMIT 1)', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')  /*LIST:file*/
+    ) k(kind, tab, local_col, deal_col, removed_expr)                                          -- no checklist kinds since 20261118120000                                           /*LIVE:list_rows*/
+   WHERE k.kind = p_kind;
+  IF v_tab IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  v_limit := least(greatest(coalesce(p_limit, 1000), 1), 1000);                               /*CAP:list_rows*/
+  EXECUTE format(
+    'SELECT coalesce(jsonb_agg(jsonb_build_object(''cloud_id'', x.id, ''cloud_deal_id'', x.deal_id, ''local_id'', x.local_id,
+                                                   ''content_hash'', x.content_hash, ''removed'', x.removed) ORDER BY x.id), ''[]''::jsonb),
+            count(*)::integer, (array_agg(x.id ORDER BY x.id DESC))[1]
+       FROM (SELECT t.id, %s AS deal_id, t.%I AS local_id, t.content_hash, (%s) AS removed
+               FROM public.%I t JOIN public.cloud_deals d ON d.id = %s
+              WHERE t.owner_user_id = $1 AND d.owner_user_id = $1 /*OWNER:list_rows*/
+                AND d.source_install_id = $2 /*INSTALL:list_rows*/
+                AND ($3 IS NULL OR t.id > $3)
+              ORDER BY t.id LIMIT $4) x',
+    v_deal, v_local, v_removed, v_tab, v_deal)
+    INTO v_rows, v_n, v_last USING v_uid, p_source_install_id, p_after, v_limit;
+  IF p_kind = 'message' THEN                                                                  /*LIST:channel_kind*/
+    SELECT coalesce(jsonb_agg(e.value || jsonb_build_object('channel_kind', m.channel_kind, 'local_id', m.local_message_id,
+                                                            'removed', (e.value ->> 'removed')::boolean OR m.removed_at IS NOT NULL)
+                              ORDER BY e.n), '[]'::jsonb)
+      INTO v_rows
+      FROM jsonb_array_elements(v_rows) WITH ORDINALITY e(value, n)
+      LEFT JOIN public.cloud_message_links l ON l.id = (e.value ->> 'cloud_id')::uuid
+      LEFT JOIN public.cloud_messages m ON m.id = l.cloud_message_id;                          /*LIST:message_row*/
+  END IF;
+  RETURN jsonb_build_object('ok', true, 'rows', v_rows,
+                            'next_after', CASE WHEN v_n = v_limit THEN v_last END);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_list_install_rows(uuid, uuid, text, uuid, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_list_install_rows(uuid, uuid, text, uuid, integer) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.set_my_cloud_autosave(p_expected_user_id uuid, p_enabled boolean, p_notice_version integer DEFAULT NULL,
+                                                      p_source_install_id uuid DEFAULT NULL) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_cur integer := public._cloud_autosave_current_notice_version();
+        v_d jsonb; v_fenced integer; v_ai integer;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('success', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('success', false, 'error', 'wrong_account'); END IF;   /*WHO:set*/
+  IF p_enabled IS NULL THEN RETURN jsonb_build_object('success', false, 'error', 'invalid_input'); END IF;
+  -- Default settings row (enabled = false), locked FOR UPDATE below; a refused call can leave it in place.
+  INSERT INTO public.cloud_autosave_settings (user_id) VALUES (v_uid) ON CONFLICT (user_id) DO NOTHING;
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR UPDATE;
+  IF p_enabled THEN
+    IF (SELECT l.licensed FROM public._cloud_autosave_license(v_uid) l) IS NOT TRUE THEN      /*SET:licence*/
+      RETURN jsonb_build_object('success', false, 'error', 'not_licensed');
+    END IF;
+    IF p_notice_version IS DISTINCT FROM v_cur THEN                                          /*SET:notice*/
+      RETURN jsonb_build_object('success', false, 'error', 'notice_outdated');
+    END IF;
+    UPDATE public.cloud_autosave_settings
+       SET enabled = true, notice_version = p_notice_version, accepted_at = now(), enabled_at = now(), updated_at = now()
+     WHERE user_id = v_uid;
+    RETURN jsonb_build_object('success', true, 'enabled', true);
+  END IF;
+  -- One computer (20261123100000): while the switch is on, a computer is active and the caller is licensed, only the
+  -- active computer turns off.
+  IF coalesce((SELECT w.one_computer FROM public.cloud_release_switches w WHERE w.id), false)                 /*SET:active:switch*/
+     AND (SELECT x.active_install_id FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid) IS NOT NULL
+     AND (SELECT l.licensed FROM public._cloud_autosave_license(v_uid) l) IS TRUE THEN                        /*SET:active:licence*/
+    IF p_source_install_id IS NULL THEN                                                                      /*SET:active:required*/
+      RETURN jsonb_build_object('success', false, 'error', 'install_required');
+    END IF;
+    IF p_source_install_id IS DISTINCT FROM
+       (SELECT x.active_install_id FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid) THEN       /*SET:active:other*/
+      RETURN jsonb_build_object('success', false, 'error', 'computer_not_active');
+    END IF;
+  END IF;
+  -- Off: one unit. Any error undoes all of it and the call is refused.
+  BEGIN
+    UPDATE public.cloud_autosave_settings SET enabled = false, disabled_at = now(), updated_at = now() WHERE user_id = v_uid;
+    UPDATE public.cloud_autosave_settings SET active_install_id = NULL, active_since = NULL WHERE user_id = v_uid;   /*SET:active:clear*/
+    PERFORM 1 FROM public.cloud_todo_feed_head h WHERE h.owner_user_id = v_uid FOR UPDATE;      /*SET:head*/
+    SELECT jsonb_build_object(
+      'deals', (SELECT count(*) FROM public.cloud_deals WHERE owner_user_id = v_uid),
+      'parties', (SELECT count(*) FROM public.cloud_deal_parties WHERE owner_user_id = v_uid),
+      'checklists', (SELECT count(*) FROM public.cloud_deal_checklists WHERE owner_user_id = v_uid),
+      'checklist_items', (SELECT count(*) FROM public.cloud_deal_checklist_items WHERE owner_user_id = v_uid),
+      'messages', (SELECT count(*) FROM public.cloud_messages WHERE owner_user_id = v_uid),
+      'files', (SELECT count(*) FROM public.cloud_message_files WHERE owner_user_id = v_uid),
+      'todo_history', (SELECT count(*) FROM public.cloud_todo_history WHERE owner_user_id = v_uid)) INTO v_d;
+    DELETE FROM public.cloud_todo_history WHERE owner_user_id = v_uid;                            /*SET:history*/
+    DELETE FROM public.cloud_deals WHERE owner_user_id = v_uid;                                  /*SET:delete*/
+    DELETE FROM public.cloud_messages WHERE owner_user_id = v_uid;                               /*SET:messages*/
+    DELETE FROM public.cloud_todo_ops WHERE owner_user_id = v_uid;                                /*SET:ops*/
+    DELETE FROM public.cloud_removed_installs WHERE owner_user_id = v_uid;                        /*SET:installs*/
+    DELETE FROM public.cloud_todo_feed_head WHERE owner_user_id = v_uid;                          /*SET:feed_head*/
+    UPDATE public.cloud_blobs SET purge_requested_at = now()
+     WHERE owner_user_id = v_uid AND purge_requested_at IS NULL;                                 /*SET:fence*/
+    GET DIAGNOSTICS v_fenced = ROW_COUNT;
+    IF to_regprocedure('public._mcp_disconnect_all_for(uuid,text)') IS NOT NULL THEN            /*SET:mcp*/
+      v_ai := public._mcp_disconnect_all_for(v_uid, 'cloud_off');
+    END IF;
+  EXCEPTION WHEN OTHERS THEN                                                                     /*SET:unit*/
+    RETURN jsonb_build_object('success', false, 'error', 'turn_off_failed');
+  END;
+  RETURN jsonb_build_object('success', true, 'enabled', false, 'deleted', v_d, 'blobs_fenced', v_fenced,
+                            'ai_apps_disconnected', v_ai);
+END $f$;
+REVOKE ALL ON FUNCTION public.set_my_cloud_autosave(uuid, boolean, integer, uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.set_my_cloud_autosave(uuid, boolean, integer, uuid) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_delete_deal(p_expected_user_id uuid, p_cloud_deal_id uuid) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; v_d jsonb;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:delete_deal*/
+  IF p_cloud_deal_id IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF NOT EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid) THEN   /*NOHEAD:delete_deal*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_found');
+  END IF;
+  PERFORM public._cloud_todo_take_seq(v_uid, 0);                                             /*HEAD:delete_deal*/
+  SELECT d.id INTO v_deal FROM public.cloud_deals d
+   WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid                                  /*OWNER:delete_deal*/
+   FOR UPDATE;
+  IF v_deal IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_found'); END IF;
+  SELECT jsonb_build_object(
+    'parties', (SELECT count(*) FROM public.cloud_deal_parties WHERE cloud_deal_id = v_deal),
+    'checklists', (SELECT count(*) FROM public.cloud_deal_checklists WHERE cloud_deal_id = v_deal),
+    'checklist_items', (SELECT count(*) FROM public.cloud_deal_checklist_items WHERE cloud_deal_id = v_deal),
+    'messages', (SELECT count(*) FROM public.cloud_message_links WHERE cloud_deal_id = v_deal),
+    'files', (SELECT count(*) FROM public.cloud_message_files f
+               WHERE f.cloud_message_id IN (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.cloud_deal_id = v_deal)
+                 AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links o
+                                  WHERE o.cloud_message_id = f.cloud_message_id AND o.cloud_deal_id <> v_deal AND o.removed_at IS NULL))) INTO v_d;
+  PERFORM public._cloud_todo_soft_remove_deal(v_uid, v_deal, 'deal',
+            jsonb_build_object('kind', 'desktop', 'ref', NULL, 'label', 'Keepr desktop'));     /*DELETE:soft*/
+  RETURN jsonb_build_object('ok', true, 'deleted', v_d, 'blobs_fenced', 0, 'restorable', true);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_delete_deal(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_delete_deal(uuid, uuid) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public._cloud_todo_purge_deal(p_owner uuid, p_deal uuid) RETURNS text
+LANGUAGE plpgsql VOLATILE SET search_path = '' AS $f$
+DECLARE v_rem timestamptz; v_found boolean; v_blobs uuid[]; v_max bigint; v_mark bigint; v_msgs uuid[];
+BEGIN
+  IF p_owner IS NULL OR (auth.uid() IS DISTINCT FROM p_owner AND auth.role() IS DISTINCT FROM 'service_role') THEN   /*PURGEDEAL:caller*/
+    RAISE EXCEPTION 'purge_deal: not allowed' USING ERRCODE = '42501';
+  END IF;
+  PERFORM public._cloud_todo_take_seq(p_owner, 0);
+  SELECT true, d.removed_at INTO v_found, v_rem FROM public.cloud_deals d WHERE d.id = p_deal AND d.owner_user_id = p_owner FOR UPDATE;
+  IF v_found IS NULL THEN RETURN 'not_found'; END IF;
+  IF v_rem IS NULL THEN RETURN 'not_removed'; END IF;                                               /*PURGEDEAL:removed*/
+  SELECT coalesce(array_agg(x.id), '{}') INTO v_msgs FROM (
+    SELECT m.id FROM public.cloud_messages m
+     WHERE m.owner_user_id = p_owner
+       AND m.id IN (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.cloud_deal_id = p_deal AND l.owner_user_id = p_owner)
+     ORDER BY m.source_install_id, m.channel_kind, m.local_message_id FOR UPDATE) x;           /*PURGEDEAL:messages*/
+  SELECT greatest((SELECT max(change_seq) FROM public.cloud_deals WHERE id = p_deal),
+                  (SELECT max(change_seq) FROM public.cloud_deal_checklists WHERE cloud_deal_id = p_deal),
+                  (SELECT max(change_seq) FROM public.cloud_deal_checklist_items WHERE cloud_deal_id = p_deal),
+                  (SELECT max(change_seq) FROM public.cloud_todo_history WHERE cloud_deal_id = p_deal)) INTO v_max;
+  DELETE FROM public.cloud_todo_history h WHERE h.cloud_deal_id = p_deal AND h.owner_user_id = p_owner;
+  DELETE FROM public.cloud_deals d WHERE d.id = p_deal AND d.owner_user_id = p_owner;               /*PURGEDEAL:delete*/
+  v_blobs := public._cloud_message_orphans(p_owner, v_msgs);                                       /*PURGEDEAL:orphans*/
+  PERFORM public._cloud_fence_unreferenced(p_owner, v_blobs);                                      /*PURGEDEAL:fence*/
+  v_mark := (public._cloud_todo_take_seq(p_owner, 1))[1];                                         /*MARK:purge_deal*/
+  UPDATE public.cloud_todo_feed_head h SET forgotten_through_seq = greatest(h.forgotten_through_seq, coalesce(v_max, 0)),
+         forgotten_at = v_mark
+   WHERE h.owner_user_id = p_owner;
+  RETURN 'purged';
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_todo_purge_deal(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public._cloud_fence_unreferenced(p_owner uuid, p_blob_ids uuid[]) RETURNS integer
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE n integer;
+BEGIN
+  IF auth.uid() IS DISTINCT FROM p_owner AND auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'not allowed' USING ERRCODE = '42501';
+  END IF;
+  IF p_owner IS NULL OR p_blob_ids IS NULL OR cardinality(p_blob_ids) = 0 THEN RETURN 0; END IF;
+  PERFORM 1 FROM public.cloud_blobs b
+   WHERE b.id = ANY (p_blob_ids) AND b.owner_user_id = p_owner AND b.purge_requested_at IS NULL
+   ORDER BY b.id FOR UPDATE;
+  UPDATE public.cloud_blobs b SET purge_requested_at = now()
+   WHERE b.id = ANY (p_blob_ids) AND b.owner_user_id = p_owner AND b.purge_requested_at IS NULL
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id);    /*FENCE:unreferenced*/
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_fence_unreferenced(uuid, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.cloud_blob_erase_claim(p_dry_run boolean DEFAULT true, p_limit integer DEFAULT 500,
+  p_row_limit integer DEFAULT 5000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_run uuid;
+  v_cut timestamptz := now() - interval '24 hours';                                          /*AGE:cut*/
+  v_msg uuid[] := '{}';
+  v_link uuid[] := '{}';
+  r record;
+  v_k integer;
+  v_n_msg integer := 0;
+  v_n_link integer := 0;
+  v_n_file integer := 0;
+  v_n_dep integer := 0;
+  v_n_fence integer := 0;
+  v_n_orphan integer := 0;
+  v_n_blobs integer := 0;
+  v_n_rowless integer := 0;
+  v_blobs jsonb := '[]'::jsonb;
+  v_rowless jsonb := '[]'::jsonb;
+  v_owners jsonb := '[]'::jsonb;
+  v_counts jsonb;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000
+     OR p_row_limit IS NULL OR p_row_limit NOT BETWEEN 1 AND 20000 THEN
+    RAISE EXCEPTION 'erase parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+
+  INSERT INTO public.cloud_blob_erase_runs (mode)
+    VALUES (CASE WHEN p_dry_run THEN 'dry_run' ELSE 'live' END)
+    RETURNING id INTO v_run;
+
+  IF p_dry_run THEN                                                                          /*MODE:claim*/
+    SELECT count(*) INTO v_n_msg FROM (
+      SELECT 1 FROM public.cloud_messages m WHERE m.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_link FROM (
+      SELECT 1 FROM public.cloud_message_links l WHERE l.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_dep FROM public.cloud_message_files f
+     WHERE f.removed_at IS NULL
+       AND f.cloud_message_id IN (SELECT m.id FROM public.cloud_messages m WHERE m.removed_at < v_cut LIMIT p_row_limit);
+    SELECT count(*) INTO v_n_file FROM (
+      SELECT 1 FROM public.cloud_message_files f WHERE f.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_orphan FROM (
+      SELECT 1 FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NULL
+         AND greatest(b.created_at, coalesce(b.uploaded_at, b.created_at)) < v_cut
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_n_blobs FROM (
+      SELECT 1 FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_n_rowless FROM (
+      SELECT 1 FROM storage.objects o
+       WHERE o.bucket_id = 'cloud-deal-files' AND o.created_at < v_cut
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name)
+       LIMIT p_limit) x;
+  ELSE
+    DELETE FROM public.cloud_blob_erase_runs WHERE started_at < now() - interval '30 days';
+    DELETE FROM public.cloud_blob_erase_leases WHERE leased_until < now();
+
+    -- a. messages removed more than 24 h ago (rows another call holds are skipped)
+    SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_msg FROM (
+      SELECT m.id FROM public.cloud_messages m
+       WHERE m.removed_at < v_cut                                                            /*HARD:messages_age*/
+       ORDER BY m.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) x;
+    -- their live file rows are removed first, their blobs fenced
+    FOR r IN SELECT f.owner_user_id AS owner, array_agg(f.id ORDER BY f.id) AS ids,
+                    coalesce(array_agg(f.blob_id) FILTER (WHERE f.blob_id IS NOT NULL), '{}') AS blobs
+               FROM (SELECT x.id, x.owner_user_id, x.blob_id FROM public.cloud_message_files x
+                      WHERE x.cloud_message_id = ANY (v_msg) AND x.removed_at IS NULL
+                      ORDER BY x.id FOR UPDATE) f
+              GROUP BY f.owner_user_id ORDER BY f.owner_user_id LOOP
+      UPDATE public.cloud_message_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+             filename = NULL, blob_id = NULL                                                 /*HARD:message_files*/
+       WHERE f.id = ANY (r.ids) AND f.removed_at IS NULL;
+      GET DIAGNOSTICS v_k = ROW_COUNT;
+      v_n_dep := v_n_dep + v_k;
+      v_n_fence := v_n_fence + public._cloud_fence_unreferenced(r.owner, r.blobs);
+    END LOOP;
+    -- re-checked inside the DELETE: a message written again since it was selected is kept (its links and files go
+    -- with it by their keys)
+    DELETE FROM public.cloud_messages m WHERE m.id = ANY (v_msg) AND m.removed_at < v_cut;   /*HARD:messages_recheck*/
+    GET DIAGNOSTICS v_n_msg = ROW_COUNT;
+
+    -- b. links removed more than 24 h ago (whatever their message's state; they hold no content)
+    SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_link FROM (
+      SELECT l.id FROM public.cloud_message_links l
+       WHERE l.removed_at < v_cut                                                            /*HARD:links_age*/
+       ORDER BY l.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) x;
+    DELETE FROM public.cloud_message_links l WHERE l.id = ANY (v_link) AND l.removed_at < v_cut;
+    GET DIAGNOSTICS v_n_link = ROW_COUNT;
+
+    -- c. file rows removed more than 24 h ago; a blob such a row still holds is fenced after the row is gone
+    FOR r IN SELECT f.owner_user_id AS owner, array_agg(f.id ORDER BY f.id) AS ids,
+                    coalesce(array_agg(f.blob_id) FILTER (WHERE f.blob_id IS NOT NULL), '{}') AS blobs
+               FROM (SELECT x.id, x.owner_user_id, x.blob_id FROM public.cloud_message_files x
+                      WHERE x.removed_at < v_cut                                             /*HARD:files_age*/
+                      ORDER BY x.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) f
+              GROUP BY f.owner_user_id ORDER BY f.owner_user_id LOOP
+      DELETE FROM public.cloud_message_files f WHERE f.id = ANY (r.ids) AND f.removed_at < v_cut;
+      GET DIAGNOSTICS v_k = ROW_COUNT;
+      v_n_file := v_n_file + v_k;
+      v_n_fence := v_n_fence + public._cloud_fence_unreferenced(r.owner, r.blobs);
+    END LOOP;
+
+    -- d. blobs older than 24 h that no file row references: lock, then check references (in the helper)
+    FOR r IN SELECT b.owner_user_id AS owner, array_agg(b.id ORDER BY b.id) AS ids
+               FROM (SELECT x.id, x.owner_user_id FROM public.cloud_blobs x
+                      WHERE x.purge_requested_at IS NULL
+                        AND greatest(x.created_at, coalesce(x.uploaded_at, x.created_at)) < v_cut   /*ORPHAN:age*/
+                        AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = x.id)
+                      ORDER BY x.created_at, x.id LIMIT p_limit) b
+              GROUP BY b.owner_user_id ORDER BY b.owner_user_id LOOP
+      v_n_orphan := v_n_orphan + public._cloud_fence_unreferenced(r.owner, r.ids);          /*ORPHAN:fence*/
+    END LOOP;
+
+    -- e. fenced blobs that no file row references and no other run holds
+    WITH c AS (
+      SELECT b.id, b.storage_path FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NOT NULL                                                /*ERASE:fenced*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id)  /*ERASE:unreferenced*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blob_erase_leases l
+                          WHERE l.blob_id = b.id AND l.leased_until >= now())                /*ERASE:lease*/
+       ORDER BY b.purge_requested_at, b.id LIMIT p_limit
+       FOR UPDATE OF b SKIP LOCKED
+    ), l AS (
+      INSERT INTO public.cloud_blob_erase_leases (blob_id, run_id, leased_until)
+      SELECT c.id, v_run, now() + interval '5 minutes' FROM c
+      ON CONFLICT (blob_id) DO UPDATE SET run_id = EXCLUDED.run_id, leased_until = EXCLUDED.leased_until
+      RETURNING blob_id
+    )
+    SELECT coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'path', c.storage_path) ORDER BY c.id), '[]'::jsonb),
+           count(*)::integer
+      INTO v_blobs, v_n_blobs FROM c;
+
+    -- f. objects with no cloud_blobs row (left when a user's rows cascaded away)
+    SELECT coalesce(jsonb_agg(z.name ORDER BY z.name), '[]'::jsonb), count(*)::integer INTO v_rowless, v_n_rowless FROM (
+      SELECT o.name FROM storage.objects o
+       WHERE o.bucket_id = 'cloud-deal-files' AND o.created_at < v_cut                       /*ROWLESS:age*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name)
+       ORDER BY o.created_at, o.name LIMIT p_limit) z;
+  END IF;
+
+  -- g. owners whose live messages (or their live files) belong to a computer that is not the active one, by the
+  -- message's own computer; oldest move first
+  SELECT coalesce(jsonb_agg(o.user_id ORDER BY o.since NULLS FIRST, o.user_id), '[]'::jsonb) INTO v_owners FROM (
+    SELECT s.user_id, s.active_since AS since FROM public.cloud_autosave_settings s
+     WHERE coalesce((SELECT bool_or(w.one_computer) FROM public.cloud_release_switches w), false)   /*OWNERS:switch*/
+       AND s.active_install_id IS NOT NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m
+                    WHERE m.owner_user_id = s.user_id AND m.removed_at IS NULL
+                      AND m.source_install_id IS DISTINCT FROM s.active_install_id)                 /*OWNERS:message_install*/
+     ORDER BY s.active_since NULLS FIRST, s.user_id
+     LIMIT 200) o;
+
+  v_counts := jsonb_build_object(
+    'messages_hard_deleted', v_n_msg, 'links_hard_deleted', v_n_link, 'files_hard_deleted', v_n_file,
+    'files_removed_with_message', v_n_dep,
+    'blobs_fenced_by_delete', v_n_fence, 'orphans_fenced', v_n_orphan, 'blobs_listed', v_n_blobs,
+    'rowless_listed', v_n_rowless, 'scrub_owners', jsonb_array_length(v_owners),
+    'listing_capped', (v_n_blobs >= p_limit)::integer + (v_n_rowless >= p_limit)::integer);   /*COUNT:listing_capped*/
+  UPDATE public.cloud_blob_erase_runs SET counts = v_counts WHERE id = v_run;
+
+  RETURN jsonb_build_object('run_id', v_run, 'dry_run', p_dry_run, 'counts', v_counts,
+                            'blobs', v_blobs, 'rowless', v_rowless, 'scrub_owners', v_owners);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_blob_erase_claim(boolean, integer, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_claim(boolean, integer, integer) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.cloud_blob_erase_finish(p_run_id uuid, p_blob_ids uuid[], p_counts jsonb, p_outcome text)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_ids uuid[] := coalesce(p_blob_ids, '{}');
+  v_deleted integer := 0;
+  v_counts jsonb;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_outcome IS NULL OR p_outcome NOT IN ('ok', 'partial', 'failed') OR cardinality(v_ids) > 1000 THEN
+    RAISE EXCEPTION 'bad finish argument' USING ERRCODE = '22023';
+  END IF;
+  IF (SELECT r.mode FROM public.cloud_blob_erase_runs r WHERE r.id = p_run_id) IS DISTINCT FROM 'live' THEN
+    v_ids := '{}';                                                                           /*FINISH:live_only*/
+  END IF;
+
+  DELETE FROM public.cloud_blobs b
+   WHERE b.id = ANY (v_ids)
+     AND b.purge_requested_at IS NOT NULL                                                    /*FINISH:fenced*/
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id)      /*FINISH:unreferenced*/
+     AND NOT EXISTS (SELECT 1 FROM storage.objects o
+                      WHERE o.bucket_id = 'cloud-deal-files' AND o.name = b.storage_path);   /*FINISH:object_gone*/
+  GET DIAGNOSTICS v_deleted = ROW_COUNT;
+  DELETE FROM public.cloud_blob_erase_leases l WHERE l.blob_id = ANY (v_ids);
+
+  -- counts only: snake_case keys with numeric values
+  SELECT coalesce(jsonb_object_agg(k, v), '{}'::jsonb) INTO v_counts
+    FROM jsonb_each(coalesce(p_counts, '{}'::jsonb)) AS e(k, v)
+   WHERE k ~ '^[a-z][a-z0-9_]{0,63}$' AND jsonb_typeof(v) = 'number';
+
+  UPDATE public.cloud_blob_erase_runs r
+     SET ended_at = now(),
+         outcome = p_outcome,
+         counts = v_counts || r.counts || jsonb_build_object(
+                    'blob_rows_deleted', v_deleted,
+                    'blob_rows_kept', cardinality(v_ids) - v_deleted)
+   WHERE r.id = p_run_id;
+
+  RETURN jsonb_build_object('blob_rows_deleted', v_deleted, 'blob_rows_kept', cardinality(v_ids) - v_deleted);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_blob_erase_finish(uuid, uuid[], jsonb, text) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_finish(uuid, uuid[], jsonb, text) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.cloud_blob_erase_scrub(p_run_id uuid, p_owner uuid, p_dry_run boolean DEFAULT true,
+  p_limit integer DEFAULT 1000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_found boolean;
+  v_active uuid;
+  v_on boolean;
+  v_files uuid[] := '{}';
+  v_msgs uuid[] := '{}';
+  v_blobs uuid[] := '{}';
+  v_nf integer := 0;
+  v_nm integer := 0;
+  v_fenced integer := 0;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_owner IS NULL OR p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000 THEN
+    RAISE EXCEPTION 'scrub parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+
+  IF p_dry_run THEN                                                                          /*MODE:scrub*/
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner;
+  ELSE
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner
+       FOR SHARE SKIP LOCKED;                                                                /*SCRUB:settings_lock*/
+  END IF;
+  IF v_found IS NOT TRUE THEN
+    IF EXISTS (SELECT 1 FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner) THEN
+      UPDATE public.cloud_blob_erase_runs r
+         SET counts = r.counts || jsonb_build_object('scrub_skipped', coalesce((r.counts ->> 'scrub_skipped')::bigint, 0) + 1)
+       WHERE r.id = p_run_id;
+      RETURN jsonb_build_object('state', 'skipped', 'scrubbed', 0, 'more', false);
+    END IF;
+    RETURN jsonb_build_object('state', 'none', 'scrubbed', 0, 'more', false);
+  END IF;
+  IF p_dry_run THEN
+    v_on := coalesce((SELECT bool_or(w.one_computer) FROM public.cloud_release_switches w), false);
+  ELSE
+    v_on := coalesce((SELECT bool_or(x.one_computer)
+                        FROM (SELECT w.one_computer FROM public.cloud_release_switches w FOR SHARE) x), false);   /*SCRUB:switch*/
+  END IF;
+  IF NOT v_on OR v_active IS NULL THEN                                                       /*SCRUB:applies*/
+    RETURN jsonb_build_object('state', 'not_applicable', 'scrubbed', 0, 'more', false);
+  END IF;
+
+  IF p_dry_run THEN
+    SELECT count(*) INTO v_nf FROM (
+      SELECT 1 FROM public.cloud_message_files f
+       WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+         AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.owner_user_id = p_owner
+                      AND m.source_install_id IS DISTINCT FROM v_active)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_nm FROM (
+      SELECT 1 FROM public.cloud_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND m.source_install_id IS DISTINCT FROM v_active
+       LIMIT p_limit - v_nf) x;
+    UPDATE public.cloud_blob_erase_runs r
+       SET counts = r.counts || jsonb_build_object('rows_would_scrub',
+                      coalesce((r.counts ->> 'rows_would_scrub')::bigint, 0) + v_nf + v_nm)
+     WHERE r.id = p_run_id;
+    RETURN jsonb_build_object('state', 'dry_run', 'scrubbed', 0, 'would_scrub', v_nf + v_nm, 'more', false);
+  END IF;
+
+  -- file rows first (they hold the blobs), id order; a file belongs to the computer of its message
+  SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}'),
+         coalesce(array_agg(x.blob_id) FILTER (WHERE x.blob_id IS NOT NULL), '{}')
+    INTO v_files, v_blobs FROM (
+    SELECT f.id, f.blob_id FROM public.cloud_message_files f
+     WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.owner_user_id = p_owner
+                    AND m.source_install_id IS DISTINCT FROM v_active)                       /*SCRUB:inactive_files*/
+     ORDER BY f.id LIMIT p_limit
+     FOR UPDATE OF f) x;
+  UPDATE public.cloud_message_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+         filename = NULL, blob_id = NULL                                                     /*SCRUB:files*/
+   WHERE f.id = ANY (v_files) AND f.removed_at IS NULL
+     AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id
+                  AND m.source_install_id IS DISTINCT FROM v_active);                        /*SCRUB:recheck_files*/
+  GET DIAGNOSTICS v_nf = ROW_COUNT;
+
+  IF v_nf < p_limit THEN
+    -- messages of another computer, by the message's own computer, key order; scrubbed and removed with their links
+    SELECT coalesce(array_agg(x.id), '{}') INTO v_msgs FROM (
+      SELECT m.id FROM public.cloud_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND m.source_install_id IS DISTINCT FROM v_active                                   /*SCRUB:inactive_messages*/
+       ORDER BY m.source_install_id, m.channel_kind, m.local_message_id LIMIT p_limit - v_nf
+       FOR UPDATE OF m) x;
+    UPDATE public.cloud_messages m SET removed_at = now(), version = m.version + 1, updated_at = now(),
+           subject = NULL, body_text = NULL, body_truncated = false, participants = NULL      /*SCRUB:messages*/
+     WHERE m.id = ANY (v_msgs) AND m.removed_at IS NULL
+       AND m.source_install_id IS DISTINCT FROM v_active;                                    /*SCRUB:recheck_messages*/
+    GET DIAGNOSTICS v_nm = ROW_COUNT;
+    UPDATE public.cloud_message_links l SET removed_at = now(), version = l.version + 1, updated_at = now()
+     WHERE l.cloud_message_id = ANY (v_msgs) AND l.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = l.cloud_message_id AND m.removed_at IS NOT NULL);   /*SCRUB:links*/
+  END IF;
+
+  v_fenced := public._cloud_fence_unreferenced(p_owner, v_blobs);                            /*SCRUB:fence*/
+
+  UPDATE public.cloud_blob_erase_runs r
+     SET counts = r.counts || jsonb_build_object(
+           'rows_scrubbed', coalesce((r.counts ->> 'rows_scrubbed')::bigint, 0) + v_nf + v_nm,
+           'scrub_batches', coalesce((r.counts ->> 'scrub_batches')::bigint, 0) + 1,
+           'blobs_fenced_by_scrub', coalesce((r.counts ->> 'blobs_fenced_by_scrub')::bigint, 0) + v_fenced)
+   WHERE r.id = p_run_id;
+
+  RETURN jsonb_build_object('state', 'scrubbed', 'scrubbed', v_nf + v_nm, 'files', v_nf, 'messages', v_nm,
+                            'fenced', v_fenced, 'more', (v_nf + v_nm) >= p_limit);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO service_role;
+
+-- ============================================================================ cross-table keys: the last DDL
+-- Adding a key takes SHARE ROW EXCLUSIVE on the table it references (auth.users, cloud_deals, cloud_blobs) until commit.
+ALTER TABLE public.cloud_messages DROP CONSTRAINT IF EXISTS cloud_messages_owner_fk;
+ALTER TABLE public.cloud_message_links DROP CONSTRAINT IF EXISTS cloud_message_links_owner_fk;
+ALTER TABLE public.cloud_message_files DROP CONSTRAINT IF EXISTS cloud_message_files_owner_fk;
+ALTER TABLE public.cloud_message_links DROP CONSTRAINT IF EXISTS cloud_message_links_deal_fk;
+ALTER TABLE public.cloud_message_files DROP CONSTRAINT IF EXISTS cloud_message_files_blob_fk;
+DO $fkt4271m1$ BEGIN PERFORM pg_catalog.set_config('keepr.m4271_fk_start', clock_timestamp()::text, true); END $fkt4271m1$;
+ALTER TABLE public.cloud_messages ADD CONSTRAINT cloud_messages_owner_fk FOREIGN KEY (owner_user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+ALTER TABLE public.cloud_message_links ADD CONSTRAINT cloud_message_links_owner_fk FOREIGN KEY (owner_user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+ALTER TABLE public.cloud_message_files ADD CONSTRAINT cloud_message_files_owner_fk FOREIGN KEY (owner_user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+ALTER TABLE public.cloud_message_links ADD CONSTRAINT cloud_message_links_deal_fk FOREIGN KEY (cloud_deal_id, owner_user_id) REFERENCES public.cloud_deals(id, owner_user_id) ON DELETE CASCADE;
+ALTER TABLE public.cloud_message_files ADD CONSTRAINT cloud_message_files_blob_fk FOREIGN KEY (blob_id, owner_user_id) REFERENCES public.cloud_blobs(id, owner_user_id) ON DELETE SET NULL (blob_id);
+-- ============================================================================ post-check
+DO $post4271m1$
+DECLARE v jsonb; bad text[];
+BEGIN
+  SELECT jsonb_build_object(
+    'cloud_upsert_messages', (SELECT md5(p.prosrc) = '59c5fa90b6ddf25d566e210503b4faac' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)'::regprocedure),
+    'cloud_upsert_files', (SELECT md5(p.prosrc) = 'c582353b0008f98ec084830cd762a3b2' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'::regprocedure),
+    'cloud_tombstone', (SELECT md5(p.prosrc) = 'dbbeb05a945a1a0bebb638db8254f37c' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_tombstone(uuid,uuid,text,uuid[])'::regprocedure),
+    'cloud_list_install_rows', (SELECT md5(p.prosrc) = 'a6946f271a8d9492595d36dbf4b51f11' AND p.prosecdef = true AND p.provolatile = 's'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)'::regprocedure),
+    'set_my_cloud_autosave', (SELECT md5(p.prosrc) = '4af58ae42a0b2bb90deec5793599f704' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.set_my_cloud_autosave(uuid,boolean,integer,uuid)'::regprocedure),
+    'cloud_delete_deal', (SELECT md5(p.prosrc) = '8890663b333c5bfe6ef6d79dd8174cb4' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_delete_deal(uuid,uuid)'::regprocedure),
+    '_cloud_todo_purge_deal', (SELECT md5(p.prosrc) = '682278137a4b376696d45d118f4f6913' AND p.prosecdef = false AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_todo_purge_deal(uuid,uuid)'::regprocedure),
+    '_cloud_fence_unreferenced', (SELECT md5(p.prosrc) = 'd0132bbeebc49feeb596703cdaeac558' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_fence_unreferenced(uuid,uuid[])'::regprocedure),
+    'cloud_blob_erase_claim', (SELECT md5(p.prosrc) = '3ddf2b6857085524aca99bbc2ee5a7b6' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres', 'service_role']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_blob_erase_claim(boolean,integer,integer)'::regprocedure),
+    'cloud_blob_erase_finish', (SELECT md5(p.prosrc) = '5d6b901cf17134e2a1ee0a84d9fe5d1d' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres', 'service_role']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_blob_erase_finish(uuid,uuid[],jsonb,text)'::regprocedure),
+    'cloud_blob_erase_scrub', (SELECT md5(p.prosrc) = 'dac1af69659425e8412967b82c59e423' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres', 'service_role']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure),
+    '_cloud_message_orphans', (SELECT md5(p.prosrc) = '8cb9f8a6d17567a2b8e62aa45d0e8458' AND p.prosecdef = false AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_message_orphans(uuid,uuid[])'::regprocedure),
+    '_cloud_message_scope_gate', (SELECT md5(p.prosrc) = '168a10b46aa5a23fcd7e27d4d81b430a' AND p.prosecdef = false AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_message_scope_gate()'::regprocedure),
+    '_cloud_retired_table_refuse', (SELECT md5(p.prosrc) = '00c208f6fcaeb35d19582160dc58240c' AND p.prosecdef = false AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_retired_table_refuse()'::regprocedure),
+    'columns', (SELECT bool_and((SELECT string_agg(a.attname || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod), ',' ORDER BY a.attnum)
+                                   FROM pg_catalog.pg_attribute a WHERE a.attrelid = x.rel AND a.attnum > 0 AND NOT a.attisdropped) = x.cols)
+                  FROM (VALUES ('public.cloud_messages'::regclass, 'id uuid,owner_user_id uuid,source_install_id uuid,channel_kind text,local_message_id text,channel text,direction text,subject text,body_text text,body_truncated boolean,participants jsonb,thread_key text,sent_at timestamp with time zone,received_at timestamp with time zone,scope_reason text,version bigint,origin text,created_at timestamp with time zone,updated_at timestamp with time zone,removed_at timestamp with time zone'), ('public.cloud_message_links'::regclass, 'id uuid,owner_user_id uuid,cloud_message_id uuid,cloud_deal_id uuid,local_link_id text,link_source text,link_confidence double precision,match_reason text,linked_at timestamp with time zone,link_origin text,link_state text,hidden_from_export boolean,content_hash text,version bigint,origin text,source_updated_at timestamp with time zone,last_change_request_id uuid,created_at timestamp with time zone,updated_at timestamp with time zone,removed_at timestamp with time zone'), ('public.cloud_message_files'::regclass, 'id uuid,owner_user_id uuid,cloud_message_id uuid,local_attachment_id text,blob_id uuid,filename text,mime_type text,size_bytes bigint,not_saved_reason text,content_hash text,version bigint,origin text,source_updated_at timestamp with time zone,last_change_request_id uuid,created_at timestamp with time zone,updated_at timestamp with time zone,removed_at timestamp with time zone'), ('public.cloud_message_conversion_4271'::regclass, 'read_id uuid,old_message_id uuid')) x(rel, cols)),
+    'cloud_messages', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = 'public.cloud_messages'::regclass) AND NOT has_table_privilege('anon', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('authenticated', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('service_role', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_any_column_privilege('anon', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('authenticated', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('service_role', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, REFERENCES') AND has_table_privilege('mcp_reader', 'public.cloud_messages', 'SELECT') AND NOT has_table_privilege('mcp_reader', 'public.cloud_messages', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_messages' AND p.policyname = 'cloud_messages_select_own' AND p.roles = '{mcp_reader}' AND p.cmd = 'SELECT'),
+    'cloud_message_links', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = 'public.cloud_message_links'::regclass) AND NOT has_table_privilege('anon', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('authenticated', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('service_role', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_any_column_privilege('anon', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('authenticated', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('service_role', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, REFERENCES') AND has_table_privilege('mcp_reader', 'public.cloud_message_links', 'SELECT') AND NOT has_table_privilege('mcp_reader', 'public.cloud_message_links', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_message_links' AND p.policyname = 'cloud_message_links_select_own' AND p.roles = '{mcp_reader}' AND p.cmd = 'SELECT'),
+    'cloud_message_files', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = 'public.cloud_message_files'::regclass) AND NOT has_table_privilege('anon', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('authenticated', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('service_role', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_any_column_privilege('anon', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('authenticated', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('service_role', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, REFERENCES') AND has_table_privilege('mcp_reader', 'public.cloud_message_files', 'SELECT') AND NOT has_table_privilege('mcp_reader', 'public.cloud_message_files', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_message_files' AND p.policyname = 'cloud_message_files_select_own' AND p.roles = '{mcp_reader}' AND p.cmd = 'SELECT'),
+    'cloud_message_conversion_4271', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = 'public.cloud_message_conversion_4271'::regclass) AND NOT has_table_privilege('anon', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('authenticated', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('service_role', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_any_column_privilege('anon', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('authenticated', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('service_role', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_table_privilege('mcp_reader', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'),
+    'cross_table_keys', EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_messages_owner_fk' AND k.conrelid = 'public.cloud_messages'::regclass AND k.contype = 'f' AND k.convalidated) AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_message_links_owner_fk' AND k.conrelid = 'public.cloud_message_links'::regclass AND k.contype = 'f' AND k.convalidated) AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_message_files_owner_fk' AND k.conrelid = 'public.cloud_message_files'::regclass AND k.contype = 'f' AND k.convalidated) AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_message_links_deal_fk' AND k.conrelid = 'public.cloud_message_links'::regclass AND k.contype = 'f' AND k.convalidated) AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_message_files_blob_fk' AND k.conrelid = 'public.cloud_message_files'::regclass AND k.contype = 'f' AND k.convalidated),
+    'message_scope', EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.cloud_autosave_settings'::regclass
+                              AND a.attname = 'message_scope' AND NOT a.attisdropped)
+                     AND EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'cloud_autosave_settings_scope_gate'
+                                  AND t.tgrelid = 'public.cloud_autosave_settings'::regclass AND t.tgenabled = 'O'),
+    'retired_refused', (SELECT count(*) FROM pg_catalog.pg_trigger t WHERE t.tgenabled = 'O'
+                         AND ((t.tgname = 'cloud_deal_messages_retired' AND t.tgrelid = 'public.cloud_deal_messages'::regclass)
+                           OR (t.tgname = 'cloud_deal_files_retired' AND t.tgrelid = 'public.cloud_deal_files'::regclass))) = 2,
+    'retired_select_kept', has_table_privilege('authenticated', 'public.cloud_deal_messages', 'SELECT')
+                           AND has_table_privilege('authenticated', 'public.cloud_deal_files', 'SELECT'),
+    'retired_empty', NOT EXISTS (SELECT 1 FROM public.cloud_deal_messages),
+    'retired_named_by_readers_only', (SELECT coalesce(array_agg(x.sig || ' ' || x.m ORDER BY x.sig COLLATE "C"), '{}')
+                                        FROM (SELECT p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')' AS sig, md5(p.prosrc) AS m
+                                                FROM pg_catalog.pg_proc p
+                                               WHERE p.pronamespace = 'public'::regnamespace
+                                                 AND (strpos(p.prosrc, 'cloud_deal_messages') > 0 OR strpos(p.prosrc, 'cloud_deal_files') > 0)) x)
+                                     = ARRAY['_mcp_r_get_message(uuid, integer) 9ca086720cde47ec1c00397aabf4b78a', '_mcp_r_list_deal_messages(uuid, text, boolean, integer, timestamp with time zone, uuid) 6425dc966b1c478e3f0fb6e2631cf9d9', 'mcp_list_my_message_reads(text, integer) 98591cf030d80fe8742b00c231d65f76']) INTO v;
+  SELECT array_agg(e.key ORDER BY e.key) INTO bad FROM jsonb_each(v) e WHERE e.value IS DISTINCT FROM 'true'::jsonb;
+  PERFORM pg_catalog.set_config('keepr.m4271_fk_ms',
+            (round(extract(epoch FROM clock_timestamp() - nullif(current_setting('keepr.m4271_fk_start', true), '')::timestamptz) * 1000))::text, true);
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'POST-CHECK 20261203100000 FAILED: %', bad;
+  END IF;
+END
+$post4271m1$;$uc$; /*UCOPY:end*/
+      res := pg_temp.pass(current_setting('fx.rbh') = 'true' AND current_setting('fx.n_old')::int > current_setting('fx.n_grp')::int AND current_setting('fx.n_grp')::int >= 1 AND current_setting('fx.n_reads')::int >= 1 AND (SELECT count(*) FROM public.cloud_message_links x WHERE x.owner_user_id = pg_temp.f('A')) = current_setting('fx.n_old')::int AND (SELECT count(*) FROM public.cloud_messages x WHERE x.owner_user_id = pg_temp.f('A')) = current_setting('fx.n_grp')::int AND (SELECT count(*) FROM public.mcp_message_reads r WHERE r.user_id = pg_temp.f('A')) = current_setting('fx.n_reads')::int AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_messages m WHERE m.owner_user_id = pg_temp.f('A')) AND (SELECT md5(coalesce(string_agg(row(l.id, c.channel, c.direction, c.subject, c.body_text, c.body_truncated, c.participants, c.thread_key, c.sent_at, c.received_at)::text, '|' ORDER BY l.id), '')) FROM public.cloud_message_links l JOIN public.cloud_messages c ON c.id = l.cloud_message_id WHERE l.owner_user_id = pg_temp.f('A') AND l.removed_at IS NULL) = current_setting('fx.old_content') AND (SELECT md5(coalesce(string_agg(row(l.id, l.cloud_deal_id, l.local_link_id, l.link_source, l.link_confidence, l.match_reason, l.linked_at, l.link_origin, l.link_state, l.hidden_from_export, l.content_hash, l.version, l.origin, l.source_updated_at, l.last_change_request_id, l.created_at, l.updated_at, l.removed_at)::text, '|' ORDER BY l.id), '')) FROM public.cloud_message_links l WHERE l.owner_user_id = pg_temp.f('A')) = current_setting('fx.old_links') AND (SELECT md5(string_agg(l.id::text, ',' ORDER BY l.id)) FROM public.cloud_message_links l WHERE l.owner_user_id = pg_temp.f('A')) = current_setting('fx.old_ids') AND EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.owner_user_id = pg_temp.f('A') AND l.id = l.cloud_message_id) AND EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.owner_user_id = pg_temp.f('A') AND l.id <> l.cloud_message_id) AND pg_temp.f('M1') = pg_temp.f('m1_E') AND (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = pg_temp.f('m1_D')) = pg_temp.f('M1') AND (SELECT r.cloud_message_id FROM public.mcp_message_reads r WHERE r.user_id = pg_temp.f('A')) = pg_temp.f('M1') AND EXISTS (SELECT 1 FROM public.cloud_message_conversion_4271 k JOIN public.mcp_message_reads r ON r.id = k.read_id WHERE r.user_id = pg_temp.f('A') AND k.old_message_id = pg_temp.f('m1_D')) AND NOT EXISTS (SELECT 1 FROM public.mcp_message_reads r WHERE r.user_id = pg_temp.f('A') AND NOT EXISTS (SELECT 1 FROM public.cloud_messages c WHERE c.id = r.cloud_message_id)),
+                          'rollback half ' || current_setting('fx.rbh') || ' old rows same ' || current_setting('fx.rbfull') || ' re-applied C-C1 ' || coalesce((current_setting('fx.n_old')::int > current_setting('fx.n_grp')::int AND current_setting('fx.n_grp')::int >= 1 AND current_setting('fx.n_reads')::int >= 1 AND (SELECT count(*) FROM public.cloud_message_links x WHERE x.owner_user_id = pg_temp.f('A')) = current_setting('fx.n_old')::int AND (SELECT count(*) FROM public.cloud_messages x WHERE x.owner_user_id = pg_temp.f('A')) = current_setting('fx.n_grp')::int AND (SELECT count(*) FROM public.mcp_message_reads r WHERE r.user_id = pg_temp.f('A')) = current_setting('fx.n_reads')::int AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_messages m WHERE m.owner_user_id = pg_temp.f('A')))::text, 'null') || ' C-C2 ' || coalesce(((SELECT md5(coalesce(string_agg(row(l.id, c.channel, c.direction, c.subject, c.body_text, c.body_truncated, c.participants, c.thread_key, c.sent_at, c.received_at)::text, '|' ORDER BY l.id), '')) FROM public.cloud_message_links l JOIN public.cloud_messages c ON c.id = l.cloud_message_id WHERE l.owner_user_id = pg_temp.f('A') AND l.removed_at IS NULL) = current_setting('fx.old_content') AND (SELECT md5(coalesce(string_agg(row(l.id, l.cloud_deal_id, l.local_link_id, l.link_source, l.link_confidence, l.match_reason, l.linked_at, l.link_origin, l.link_state, l.hidden_from_export, l.content_hash, l.version, l.origin, l.source_updated_at, l.last_change_request_id, l.created_at, l.updated_at, l.removed_at)::text, '|' ORDER BY l.id), '')) FROM public.cloud_message_links l WHERE l.owner_user_id = pg_temp.f('A')) = current_setting('fx.old_links'))::text, 'null') || ' C-C3 ' || coalesce(((SELECT md5(string_agg(l.id::text, ',' ORDER BY l.id)) FROM public.cloud_message_links l WHERE l.owner_user_id = pg_temp.f('A')) = current_setting('fx.old_ids') AND EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.owner_user_id = pg_temp.f('A') AND l.id = l.cloud_message_id) AND EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.owner_user_id = pg_temp.f('A') AND l.id <> l.cloud_message_id) AND pg_temp.f('M1') = pg_temp.f('m1_E') AND (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = pg_temp.f('m1_D')) = pg_temp.f('M1') AND (SELECT r.cloud_message_id FROM public.mcp_message_reads r WHERE r.user_id = pg_temp.f('A')) = pg_temp.f('M1') AND EXISTS (SELECT 1 FROM public.cloud_message_conversion_4271 k JOIN public.mcp_message_reads r ON r.id = k.read_id WHERE r.user_id = pg_temp.f('A') AND k.old_message_id = pg_temp.f('m1_D')) AND NOT EXISTS (SELECT 1 FROM public.mcp_message_reads r WHERE r.user_id = pg_temp.f('A') AND NOT EXISTS (SELECT 1 FROM public.cloud_messages c WHERE c.id = r.cloud_message_id)))::text, 'null'));
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -428,8 +3922,2167 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:CC5_content_mismatch_refused*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      -- C-C5: two live copies of one message with different content (pre-M1 producer), then M1: refused, nothing changed
+      PERFORM set_config('fx.err', '', true);
+      /*UCOPY:m1_rollback*/ EXECUTE $uc$-- rollback-20261203100000.sql (generated by supabase/tests/backlog-4271-m1/gen.py; do not hand-edit)
+-- Rolls migration 20261203100000 back, after 20261203110000's rollback. lock_timeout first; a pre-check (the eleven functions at
+-- this migration's bodies, the three readers at their 20261123180000 bodies); the refusing triggers dropped; every
+-- link written back to cloud_deal_messages as a row with the link's id (content from its message; none on a removed
+-- link) and the read log restored from cloud_message_conversion_4271; the eleven statements of their frozen migrations,
+-- byte for byte; the new triggers, column, tables and functions dropped; the ledger row deleted; a post-check.
+SET LOCAL lock_timeout = '3s';
+DO $prerb4271m1$
+DECLARE r record; bad text[] := '{}'; v text;
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+      ('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)', '59c5fa90b6ddf25d566e210503b4faac'),
+      ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)', 'c582353b0008f98ec084830cd762a3b2'),
+      ('public.cloud_tombstone(uuid,uuid,text,uuid[])', 'dbbeb05a945a1a0bebb638db8254f37c'),
+      ('public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)', 'a6946f271a8d9492595d36dbf4b51f11'),
+      ('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)', '4af58ae42a0b2bb90deec5793599f704'),
+      ('public.cloud_delete_deal(uuid,uuid)', '8890663b333c5bfe6ef6d79dd8174cb4'),
+      ('public._cloud_todo_purge_deal(uuid,uuid)', '682278137a4b376696d45d118f4f6913'),
+      ('public._cloud_fence_unreferenced(uuid,uuid[])', 'd0132bbeebc49feeb596703cdaeac558'),
+      ('public.cloud_blob_erase_claim(boolean,integer,integer)', '3ddf2b6857085524aca99bbc2ee5a7b6'),
+      ('public.cloud_blob_erase_finish(uuid,uuid[],jsonb,text)', '5d6b901cf17134e2a1ee0a84d9fe5d1d'),
+      ('public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)', 'dac1af69659425e8412967b82c59e423'),
+      ('public._mcp_r_get_message(uuid,integer)', '9ca086720cde47ec1c00397aabf4b78a'),
+      ('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)', '6425dc966b1c478e3f0fb6e2631cf9d9'),
+      ('public.mcp_list_my_message_reads(text,integer)', '98591cf030d80fe8742b00c231d65f76')
+    ) x(sig, want) LOOP
+    v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.sig));
+    IF v IS DISTINCT FROM r.want THEN bad := bad || (r.sig || ' ' || coalesce(v, 'missing')); END IF;
+  END LOOP;
+  IF pg_catalog.to_regclass('public.cloud_message_files') IS NOT NULL AND EXISTS (SELECT 1 FROM public.cloud_message_files) THEN
+    bad := bad || 'cloud_message_files has rows (they cannot be restored)'::text;                /*RB:no_files*/
+  END IF;
+  IF cardinality(bad) > 0 THEN
+    RAISE EXCEPTION 'ROLLBACK 20261203100000: not at the expected state: %', bad;
+  END IF;
+END
+$prerb4271m1$;
+DROP TRIGGER IF EXISTS cloud_deal_messages_retired ON public.cloud_deal_messages;
+DROP TRIGGER IF EXISTS cloud_deal_files_retired ON public.cloud_deal_files;
+DO $revconv4271m1$
+BEGIN
+  INSERT INTO public.cloud_deal_messages (id, owner_user_id, cloud_deal_id, channel_kind, local_message_id, local_link_id, channel,
+                                          direction, subject, body_text, body_truncated, participants, thread_key, sent_at,
+                                          received_at, link_source, link_confidence, match_reason, linked_at, link_origin, link_state,
+                                          hidden_from_export, content_hash, version, origin, source_updated_at,
+                                          last_change_request_id, created_at, updated_at, removed_at)
+  SELECT (x.r).* FROM (SELECT row(l.id, l.owner_user_id, l.cloud_deal_id, c.channel_kind, c.local_message_id, l.local_link_id, c.channel, c.direction, CASE WHEN l.removed_at IS NULL THEN c.subject END, CASE WHEN l.removed_at IS NULL THEN c.body_text END, CASE WHEN l.removed_at IS NULL THEN c.body_truncated ELSE false END, CASE WHEN l.removed_at IS NULL THEN c.participants END, c.thread_key, c.sent_at, c.received_at, l.link_source, l.link_confidence, l.match_reason, l.linked_at, l.link_origin, l.link_state, l.hidden_from_export, l.content_hash, l.version, l.origin, l.source_updated_at, l.last_change_request_id, l.created_at, l.updated_at, l.removed_at)::public.cloud_deal_messages AS r
+                         FROM public.cloud_message_links l JOIN public.cloud_messages c ON c.id = l.cloud_message_id) x;
+  UPDATE public.mcp_message_reads r SET cloud_message_id = k.old_message_id
+    FROM public.cloud_message_conversion_4271 k WHERE k.read_id = r.id;
+END
+$revconv4271m1$;
+CREATE OR REPLACE FUNCTION public.cloud_upsert_messages(p_expected_user_id uuid, p_source_install_id uuid, p_cloud_deal_id uuid, p_rows jsonb) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; r jsonb; i integer := 0; out jsonb := '[]'::jsonb;
+        cur record; v_status text; v_body text; v_trunc boolean; v_kind text; v_state text; v_bad text;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_entitled'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:messages*/
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public.cloud_autosave_entitled() IS NOT TRUE THEN                                       /*ENTITLED:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_entitled');
+  END IF;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  IF coalesce((SELECT w.messages_upload FROM public.cloud_release_switches w WHERE w.id), false) IS NOT TRUE THEN      /*GATE:upload:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'feature_off');
+  END IF;
+  SELECT d.id INTO v_deal FROM public.cloud_deals d
+   WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid                                  /*OWNER:messages*/
+     AND d.source_install_id = p_source_install_id                                           /*INSTALL:messages*/
+     AND d.removed_at IS NULL                                                             /*GATE:live:messages*/
+   FOR NO KEY UPDATE;
+  IF v_deal IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_found'); END IF;
+  IF jsonb_typeof(p_rows) IS DISTINCT FROM 'array' THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  IF jsonb_array_length(p_rows) > 500 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:rows:messages*/
+  IF octet_length(p_rows::text) > 16777216 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:bytes:messages*/
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    IF jsonb_typeof(r) IS DISTINCT FROM 'object'
+       OR jsonb_typeof(r -> 'local_id') IS DISTINCT FROM 'string' OR (length(r ->> 'local_id') BETWEEN 1 AND 200) IS NOT TRUE
+       OR ((r ->> 'content_hash') ~ '^[0-9a-f]{64}$') IS NOT TRUE
+       OR (r ->> 'channel_kind') IN ('email', 'text') IS NOT TRUE
+       OR jsonb_typeof(r -> 'hidden_from_export') IS DISTINCT FROM 'boolean'
+       OR (r ? 'base_version' AND jsonb_typeof(r -> 'base_version') <> 'null'
+           AND (jsonb_typeof(r -> 'base_version') <> 'number' OR NOT pg_input_is_valid(r ->> 'base_version', 'bigint'))) THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'invalid_input', 'detail', jsonb_build_object('index', i));
+    END IF;
+    i := i + 1;
+  END LOOP;
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    v_kind := r ->> 'channel_kind';
+    v_bad := public._cloud_bad_field(r, ARRAY['sent_at', 'received_at', 'linked_at', 'source_updated_at'],
+                                     ARRAY['link_confidence'], ARRAY[]::text[], ARRAY[]::text[]);
+    IF v_bad IS NULL AND r ->> 'channel' IS NOT NULL AND (r ->> 'channel') NOT IN ('email', 'sms', 'imessage') THEN v_bad := 'channel'; END IF;
+    IF v_bad IS NULL AND coalesce(r ->> 'link_origin', 'link') NOT IN ('link', 'review_queue') THEN v_bad := 'link_origin'; END IF;
+    IF v_bad IS NOT NULL THEN                                                                /*MSG:values*/
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'invalid_value', 'field', v_bad);
+      CONTINUE;
+    END IF;
+    IF coalesce(r ->> 'link_origin', 'link') = 'review_queue' THEN                            /*MSG:noqueue*/
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'review_queue_not_accepted');
+      CONTINUE;
+    END IF;
+    IF v_kind = 'text' AND r ->> 'thread_key' IS NULL THEN
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'thread_key_required');
+      CONTINUE;
+    END IF;
+    v_body := r ->> 'body_text'; v_trunc := false;
+    IF char_length(v_body) > 1000000 THEN v_body := left(v_body, 1000000); v_trunc := true; END IF;   /*MSG:truncate*/
+    v_state := CASE WHEN coalesce(r ->> 'link_origin', 'link') = 'review_queue' THEN 'suggested'
+                    WHEN r ->> 'match_reason' = 'address_missing' THEN 'needs_review'
+                    ELSE 'linked' END;                                                            /*MSG:linkstate*/
+    INSERT INTO public.cloud_deal_messages (owner_user_id, cloud_deal_id, channel_kind, local_message_id, thread_key, content_hash, version)
+    VALUES (v_uid, v_deal, v_kind, r ->> 'local_id', r ->> 'thread_key', r ->> 'content_hash', 0)
+    ON CONFLICT (cloud_deal_id, channel_kind, local_message_id) DO NOTHING;
+    SELECT * INTO cur FROM public.cloud_deal_messages
+     WHERE cloud_deal_id = v_deal AND channel_kind = v_kind AND local_message_id = r ->> 'local_id' FOR UPDATE;
+    v_status := public._cloud_row_status(cur.version, cur.removed_at, cur.content_hash, r ->> 'content_hash', (r ->> 'base_version')::bigint);
+    IF v_status = 'applied' THEN
+      UPDATE public.cloud_deal_messages SET
+        local_link_id = r ->> 'local_link_id', channel = r ->> 'channel', direction = r ->> 'direction',
+        subject = r ->> 'subject', body_text = v_body, body_truncated = v_trunc,
+        participants = CASE WHEN jsonb_typeof(r -> 'participants') = 'null' THEN NULL ELSE r -> 'participants' END,
+        thread_key = r ->> 'thread_key',
+        sent_at = (r ->> 'sent_at')::timestamptz, received_at = (r ->> 'received_at')::timestamptz,
+        link_source = r ->> 'link_source', link_confidence = (r ->> 'link_confidence')::double precision,
+        match_reason = r ->> 'match_reason', linked_at = (r ->> 'linked_at')::timestamptz,
+        link_origin = coalesce(r ->> 'link_origin', 'link'), link_state = v_state,
+        hidden_from_export = (r ->> 'hidden_from_export')::boolean,
+        source_updated_at = (r ->> 'source_updated_at')::timestamptz,
+        content_hash = r ->> 'content_hash', version = cur.version + 1, updated_at = now(), removed_at = NULL
+       WHERE id = cur.id RETURNING * INTO cur;
+    END IF;
+    out := out || jsonb_build_object('local_id', r ->> 'local_id', 'cloud_id', cur.id, 'version', cur.version,
+                                     'content_hash', cur.content_hash, 'status', v_status, 'body_truncated', cur.body_truncated);
+  END LOOP;
+  UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, clock_timestamp()) WHERE id = v_deal;   /*MSG:touch*/
+  RETURN jsonb_build_object('ok', true, 'results', out);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_upsert_messages(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_upsert_messages(uuid, uuid, uuid, jsonb) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_upsert_files(p_expected_user_id uuid, p_source_install_id uuid, p_cloud_deal_id uuid, p_rows jsonb) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; r jsonb; i integer := 0; out jsonb := '[]'::jsonb;
+        cur record; v_status text; v_bad text; v_msg uuid; v_blob uuid; v_old_blob uuid; v_old_blobs uuid[] := '{}';
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_entitled'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:files*/
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public.cloud_autosave_entitled() IS NOT TRUE THEN                                       /*ENTITLED:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_entitled');
+  END IF;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  IF coalesce((SELECT w.messages_upload FROM public.cloud_release_switches w WHERE w.id), false) IS NOT TRUE THEN      /*GATE:upload:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'feature_off');
+  END IF;
+  SELECT d.id INTO v_deal FROM public.cloud_deals d
+   WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid                                  /*OWNER:files*/
+     AND d.source_install_id = p_source_install_id                                           /*INSTALL:files*/
+     AND d.removed_at IS NULL                                                             /*GATE:live:files*/
+   FOR NO KEY UPDATE;
+  IF v_deal IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_found'); END IF;
+  IF jsonb_typeof(p_rows) IS DISTINCT FROM 'array' THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  IF jsonb_array_length(p_rows) > 500 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:rows:files*/
+  IF octet_length(p_rows::text) > 16777216 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:bytes:files*/
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    IF jsonb_typeof(r) IS DISTINCT FROM 'object'
+       OR jsonb_typeof(r -> 'local_id') IS DISTINCT FROM 'string' OR (length(r ->> 'local_id') BETWEEN 1 AND 200) IS NOT TRUE
+       OR ((r ->> 'content_hash') ~ '^[0-9a-f]{64}$') IS NOT TRUE
+       OR (r ? 'base_version' AND jsonb_typeof(r -> 'base_version') <> 'null'
+           AND (jsonb_typeof(r -> 'base_version') <> 'number' OR NOT pg_input_is_valid(r ->> 'base_version', 'bigint'))) THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'invalid_input', 'detail', jsonb_build_object('index', i));
+    END IF;
+    i := i + 1;
+  END LOOP;
+  -- every blob this call can attach or replace, locked once, in id order
+  PERFORM 1 FROM public.cloud_blobs b
+   WHERE b.owner_user_id = v_uid
+     AND ((b.purge_requested_at IS NULL AND b.sha256 IN (SELECT e ->> 'blob_sha256' FROM jsonb_array_elements(p_rows) e))
+          OR b.id IN (SELECT f.blob_id FROM public.cloud_deal_files f
+                       WHERE f.cloud_deal_id = v_deal
+                         AND f.local_attachment_id IN (SELECT e ->> 'local_id' FROM jsonb_array_elements(p_rows) e)))
+   ORDER BY b.id FOR UPDATE;                                                                 /*FILE:lockblobs*/
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    v_bad := public._cloud_bad_field(r, ARRAY['source_updated_at'], ARRAY[]::text[], ARRAY[]::text[], ARRAY[]::text[]);
+    IF v_bad IS NULL AND (jsonb_typeof(r -> 'filename') IS DISTINCT FROM 'string' OR length(r ->> 'filename') = 0) THEN v_bad := 'filename'; END IF;
+    IF v_bad IS NULL AND r ? 'size_bytes' AND jsonb_typeof(r -> 'size_bytes') <> 'null'
+       AND (jsonb_typeof(r -> 'size_bytes') <> 'number' OR NOT pg_input_is_valid(r ->> 'size_bytes', 'bigint')) THEN v_bad := 'size_bytes'; END IF;
+    IF v_bad IS NULL AND r ->> 'not_saved_reason' IS NOT NULL
+       AND (r ->> 'not_saved_reason') NOT IN ('too_large', 'no_local_file', 'quota_exceeded') THEN v_bad := 'not_saved_reason'; END IF;
+    IF v_bad IS NULL AND r ->> 'message_local_id' IS NOT NULL
+       AND (r ->> 'message_channel_kind') IN ('email', 'text') IS NOT TRUE THEN v_bad := 'message_channel_kind'; END IF;
+    IF v_bad IS NULL AND r ->> 'blob_sha256' IS NOT NULL AND ((r ->> 'blob_sha256') ~ '^[0-9a-f]{64}$') IS NOT TRUE THEN v_bad := 'blob_sha256'; END IF;
+    IF v_bad IS NOT NULL THEN
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'invalid_value', 'field', v_bad);
+      CONTINUE;
+    END IF;
+    v_msg := NULL; v_blob := NULL;
+    IF r ->> 'message_local_id' IS NOT NULL THEN
+      SELECT m.id INTO v_msg FROM public.cloud_deal_messages m
+       WHERE m.cloud_deal_id = v_deal AND m.channel_kind = r ->> 'message_channel_kind'
+         AND m.local_message_id = r ->> 'message_local_id'
+         AND m.removed_at IS NULL;                                                            /*FILE:livemessage*/
+      IF v_msg IS NULL THEN
+        out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'parent_missing');
+        CONTINUE;
+      END IF;
+    END IF;
+    IF r ->> 'blob_sha256' IS NOT NULL THEN
+      SELECT b.id INTO v_blob FROM public.cloud_blobs b
+       WHERE b.owner_user_id = v_uid                                                          /*OWNER:fileblob*/
+         AND b.sha256 = r ->> 'blob_sha256'
+         AND b.uploaded_at IS NOT NULL                                                        /*FILE:uploaded*/
+         AND b.purge_requested_at IS NULL;                                                    /*FILE:unfenced*/
+      IF v_blob IS NULL THEN
+        out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'blob_unavailable');
+        CONTINUE;
+      END IF;
+    END IF;
+    INSERT INTO public.cloud_deal_files (owner_user_id, cloud_deal_id, local_attachment_id, filename, content_hash, version)
+    VALUES (v_uid, v_deal, r ->> 'local_id', r ->> 'filename', r ->> 'content_hash', 0)
+    ON CONFLICT (cloud_deal_id, local_attachment_id) DO NOTHING;
+    SELECT * INTO cur FROM public.cloud_deal_files WHERE cloud_deal_id = v_deal AND local_attachment_id = r ->> 'local_id' FOR UPDATE;
+    v_status := public._cloud_row_status(cur.version, cur.removed_at, cur.content_hash, r ->> 'content_hash', (r ->> 'base_version')::bigint);
+    IF v_status = 'applied' THEN
+      v_old_blob := cur.blob_id;
+      UPDATE public.cloud_deal_files SET
+        cloud_message_id = v_msg, blob_id = v_blob, filename = r ->> 'filename', mime_type = r ->> 'mime_type',
+        size_bytes = (r ->> 'size_bytes')::bigint, not_saved_reason = r ->> 'not_saved_reason',
+        source_updated_at = (r ->> 'source_updated_at')::timestamptz,
+        content_hash = r ->> 'content_hash', version = cur.version + 1, updated_at = now(), removed_at = NULL
+       WHERE id = cur.id RETURNING * INTO cur;
+      IF v_old_blob IS NOT NULL AND v_old_blob IS DISTINCT FROM v_blob THEN
+        v_old_blobs := v_old_blobs || v_old_blob;
+      END IF;
+    END IF;
+    out := out || jsonb_build_object('local_id', r ->> 'local_id', 'cloud_id', cur.id, 'version', cur.version,
+                                     'content_hash', cur.content_hash, 'status', v_status);
+  END LOOP;
+  PERFORM public._cloud_fence_unreferenced(v_uid, v_old_blobs);                              /*FILE:fence*/
+  UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, clock_timestamp()) WHERE id = v_deal;   /*CLOCK:files*/
+  RETURN jsonb_build_object('ok', true, 'results', out);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_tombstone(p_expected_user_id uuid, p_source_install_id uuid, p_kind text, p_cloud_ids uuid[]) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263-4a*/
+DECLARE v_uid uuid := auth.uid(); v_tab text; v_id uuid; out jsonb := '[]'::jsonb;
+        v_row_id uuid; v_row_deal uuid; v_row_removed timestamptz; v_row_version bigint; v_blob uuid; v_deals uuid[];
+        v_fence uuid[] := '{}'; v_now timestamptz;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:tombstone*/
+  -- checklists and items are todo changes (cloud_todo_push) since 20261118120000: no arm for them here
+  v_tab := CASE p_kind WHEN 'party' THEN 'cloud_deal_parties' WHEN 'message' THEN 'cloud_deal_messages'
+                       WHEN 'file' THEN 'cloud_deal_files' END;
+  IF v_tab IS NULL OR p_source_install_id IS NULL OR p_cloud_ids IS NULL OR cardinality(p_cloud_ids) > 1000 THEN   /*CAP:tombstone*/
+    RETURN jsonb_build_object('ok', false, 'error', 'invalid_input');
+  END IF;
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:tombstone*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:tombstone*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  EXECUTE format(
+    'SELECT array_agg(x.id) FROM (SELECT d.id FROM public.cloud_deals d
+       WHERE d.owner_user_id = $1 AND d.source_install_id = $2
+         AND d.id IN (SELECT t.cloud_deal_id FROM public.%I t WHERE t.id = ANY ($3) AND t.owner_user_id = $1)
+       ORDER BY d.id FOR NO KEY UPDATE) x', v_tab)
+    INTO v_deals USING v_uid, p_source_install_id, p_cloud_ids;                              /*TOMB:lockdeals*/
+  v_now := clock_timestamp();                                                                /*CLOCK:tombstone*/
+  FOREACH v_id IN ARRAY p_cloud_ids LOOP
+    v_row_id := NULL;
+    EXECUTE format(
+      'SELECT t.id, t.cloud_deal_id, t.removed_at, t.version FROM public.%I t
+         JOIN public.cloud_deals d ON d.id = t.cloud_deal_id
+        WHERE t.id = $1 AND t.owner_user_id = $2 /*OWNER:tombstone*/
+          AND d.source_install_id = $3 /*INSTALL:tombstone*/
+        FOR UPDATE OF t', v_tab)
+      INTO v_row_id, v_row_deal, v_row_removed, v_row_version USING v_id, v_uid, p_source_install_id;
+    IF v_row_id IS NULL THEN
+      out := out || jsonb_build_object('cloud_id', v_id, 'status', 'not_found');
+      CONTINUE;
+    END IF;
+    IF v_row_removed IS NOT NULL THEN
+      out := out || jsonb_build_object('cloud_id', v_id, 'status', 'unchanged', 'version', v_row_version);
+      CONTINUE;
+    END IF;
+    IF p_kind = 'party' THEN
+      UPDATE public.cloud_deal_parties SET removed_at = now(), version = version + 1, updated_at = now(),
+             display_name = NULL, company = NULL, emails = NULL, phones = NULL, notes = NULL
+       WHERE id = v_row_id RETURNING version INTO v_row_version;
+    ELSIF p_kind = 'message' THEN
+      UPDATE public.cloud_deal_messages SET removed_at = now(), version = version + 1, updated_at = now(),
+             subject = NULL, body_text = NULL, body_truncated = false, participants = NULL          /*TOMB:scrub*/
+       WHERE id = v_row_id RETURNING version INTO v_row_version;
+      -- the message's live file rows are removed in the same call, as kind 'file' removes them; their blobs are fenced below
+      SELECT v_fence || coalesce(array_agg(x.blob_id ORDER BY x.id) FILTER (WHERE x.blob_id IS NOT NULL), '{}')
+        INTO v_fence
+        FROM (SELECT f.id, f.blob_id FROM public.cloud_deal_files f
+               WHERE f.cloud_message_id = v_row_id AND f.cloud_deal_id = v_row_deal AND f.owner_user_id = v_uid
+                 AND f.removed_at IS NULL
+               ORDER BY f.id FOR UPDATE) x;                                                     /*TOMB:msgfiles:lock*/
+      UPDATE public.cloud_deal_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+             filename = NULL, blob_id = NULL
+       WHERE f.cloud_message_id = v_row_id AND f.cloud_deal_id = v_row_deal AND f.owner_user_id = v_uid
+         AND f.removed_at IS NULL;                                                              /*TOMB:msgfiles*/
+    ELSE
+      SELECT f.blob_id INTO v_blob FROM public.cloud_deal_files f WHERE f.id = v_row_id;
+      UPDATE public.cloud_deal_files f SET removed_at = now(), version = version + 1, updated_at = now(),
+             filename = NULL, blob_id = NULL
+       WHERE f.id = v_row_id RETURNING f.version INTO v_row_version;
+      v_fence := v_fence || v_blob;
+    END IF;
+    UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, v_now) WHERE id = v_row_deal;
+    out := out || jsonb_build_object('cloud_id', v_id, 'status', 'removed', 'version', v_row_version);
+  END LOOP;
+  PERFORM public._cloud_fence_unreferenced(v_uid, v_fence);                                  /*TOMB:fence*/
+  RETURN jsonb_build_object('ok', true, 'results', out);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_tombstone(uuid, uuid, text, uuid[]) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_list_install_rows(
+  p_expected_user_id uuid, p_source_install_id uuid, p_kind text, p_after uuid, p_limit integer
+) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263-4a*/
+DECLARE v_uid uuid := auth.uid(); v_limit integer; v_tab text; v_local text; v_deal text; v_removed text;
+        v_rows jsonb; v_n integer; v_last uuid;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:list_rows*/
+  IF p_source_install_id IS NULL OR p_kind IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  SELECT k.tab, k.local_col, k.deal_col, k.removed_expr INTO v_tab, v_local, v_deal, v_removed
+    FROM (VALUES
+      ('deal',           'cloud_deals',                'local_transaction_id', 't.id',            't.removed_at IS NOT NULL'),
+      ('party',          'cloud_deal_parties',         'local_party_id',       't.cloud_deal_id', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')
+      ,('message',       'cloud_deal_messages',        'local_message_id',     't.cloud_deal_id', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')  /*LIST:message*/
+      ,('file',          'cloud_deal_files',           'local_attachment_id',  't.cloud_deal_id', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')  /*LIST:file*/
+    ) k(kind, tab, local_col, deal_col, removed_expr)                                          -- no checklist kinds since 20261118120000                                           /*LIVE:list_rows*/
+   WHERE k.kind = p_kind;
+  IF v_tab IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  v_limit := least(greatest(coalesce(p_limit, 1000), 1), 1000);                               /*CAP:list_rows*/
+  EXECUTE format(
+    'SELECT coalesce(jsonb_agg(jsonb_build_object(''cloud_id'', x.id, ''cloud_deal_id'', x.deal_id, ''local_id'', x.local_id,
+                                                   ''content_hash'', x.content_hash, ''removed'', x.removed) ORDER BY x.id), ''[]''::jsonb),
+            count(*)::integer, (array_agg(x.id ORDER BY x.id DESC))[1]
+       FROM (SELECT t.id, %s AS deal_id, t.%I AS local_id, t.content_hash, (%s) AS removed
+               FROM public.%I t JOIN public.cloud_deals d ON d.id = %s
+              WHERE t.owner_user_id = $1 AND d.owner_user_id = $1 /*OWNER:list_rows*/
+                AND d.source_install_id = $2 /*INSTALL:list_rows*/
+                AND ($3 IS NULL OR t.id > $3)
+              ORDER BY t.id LIMIT $4) x',
+    v_deal, v_local, v_removed, v_tab, v_deal)
+    INTO v_rows, v_n, v_last USING v_uid, p_source_install_id, p_after, v_limit;
+  IF p_kind = 'message' THEN                                                                  /*LIST:channel_kind*/
+    SELECT coalesce(jsonb_agg(e.value || jsonb_build_object('channel_kind', m.channel_kind) ORDER BY e.n), '[]'::jsonb)
+      INTO v_rows
+      FROM jsonb_array_elements(v_rows) WITH ORDINALITY e(value, n)
+      LEFT JOIN public.cloud_deal_messages m ON m.id = (e.value ->> 'cloud_id')::uuid;
+  END IF;
+  RETURN jsonb_build_object('ok', true, 'rows', v_rows,
+                            'next_after', CASE WHEN v_n = v_limit THEN v_last END);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_list_install_rows(uuid, uuid, text, uuid, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_list_install_rows(uuid, uuid, text, uuid, integer) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.set_my_cloud_autosave(p_expected_user_id uuid, p_enabled boolean, p_notice_version integer DEFAULT NULL,
+                                                      p_source_install_id uuid DEFAULT NULL) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_cur integer := public._cloud_autosave_current_notice_version();
+        v_d jsonb; v_fenced integer; v_ai integer;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('success', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('success', false, 'error', 'wrong_account'); END IF;   /*WHO:set*/
+  IF p_enabled IS NULL THEN RETURN jsonb_build_object('success', false, 'error', 'invalid_input'); END IF;
+  -- Default settings row (enabled = false), locked FOR UPDATE below; a refused call can leave it in place.
+  INSERT INTO public.cloud_autosave_settings (user_id) VALUES (v_uid) ON CONFLICT (user_id) DO NOTHING;
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR UPDATE;
+  IF p_enabled THEN
+    IF (SELECT l.licensed FROM public._cloud_autosave_license(v_uid) l) IS NOT TRUE THEN      /*SET:licence*/
+      RETURN jsonb_build_object('success', false, 'error', 'not_licensed');
+    END IF;
+    IF p_notice_version IS DISTINCT FROM v_cur THEN                                          /*SET:notice*/
+      RETURN jsonb_build_object('success', false, 'error', 'notice_outdated');
+    END IF;
+    UPDATE public.cloud_autosave_settings
+       SET enabled = true, notice_version = p_notice_version, accepted_at = now(), enabled_at = now(), updated_at = now()
+     WHERE user_id = v_uid;
+    RETURN jsonb_build_object('success', true, 'enabled', true);
+  END IF;
+  -- One computer (20261123100000): while the switch is on, a computer is active and the caller is licensed, only the
+  -- active computer turns off.
+  IF coalesce((SELECT w.one_computer FROM public.cloud_release_switches w WHERE w.id), false)                 /*SET:active:switch*/
+     AND (SELECT x.active_install_id FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid) IS NOT NULL
+     AND (SELECT l.licensed FROM public._cloud_autosave_license(v_uid) l) IS TRUE THEN                        /*SET:active:licence*/
+    IF p_source_install_id IS NULL THEN                                                                      /*SET:active:required*/
+      RETURN jsonb_build_object('success', false, 'error', 'install_required');
+    END IF;
+    IF p_source_install_id IS DISTINCT FROM
+       (SELECT x.active_install_id FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid) THEN       /*SET:active:other*/
+      RETURN jsonb_build_object('success', false, 'error', 'computer_not_active');
+    END IF;
+  END IF;
+  -- Off: one unit. Any error undoes all of it and the call is refused.
+  BEGIN
+    UPDATE public.cloud_autosave_settings SET enabled = false, disabled_at = now(), updated_at = now() WHERE user_id = v_uid;
+    UPDATE public.cloud_autosave_settings SET active_install_id = NULL, active_since = NULL WHERE user_id = v_uid;   /*SET:active:clear*/
+    PERFORM 1 FROM public.cloud_todo_feed_head h WHERE h.owner_user_id = v_uid FOR UPDATE;      /*SET:head*/
+    SELECT jsonb_build_object(
+      'deals', (SELECT count(*) FROM public.cloud_deals WHERE owner_user_id = v_uid),
+      'parties', (SELECT count(*) FROM public.cloud_deal_parties WHERE owner_user_id = v_uid),
+      'checklists', (SELECT count(*) FROM public.cloud_deal_checklists WHERE owner_user_id = v_uid),
+      'checklist_items', (SELECT count(*) FROM public.cloud_deal_checklist_items WHERE owner_user_id = v_uid),
+      'messages', (SELECT count(*) FROM public.cloud_deal_messages WHERE owner_user_id = v_uid),
+      'files', (SELECT count(*) FROM public.cloud_deal_files WHERE owner_user_id = v_uid),
+      'todo_history', (SELECT count(*) FROM public.cloud_todo_history WHERE owner_user_id = v_uid)) INTO v_d;
+    DELETE FROM public.cloud_todo_history WHERE owner_user_id = v_uid;                            /*SET:history*/
+    DELETE FROM public.cloud_deals WHERE owner_user_id = v_uid;                                  /*SET:delete*/
+    DELETE FROM public.cloud_todo_ops WHERE owner_user_id = v_uid;                                /*SET:ops*/
+    DELETE FROM public.cloud_removed_installs WHERE owner_user_id = v_uid;                        /*SET:installs*/
+    DELETE FROM public.cloud_todo_feed_head WHERE owner_user_id = v_uid;                          /*SET:feed_head*/
+    UPDATE public.cloud_blobs SET purge_requested_at = now()
+     WHERE owner_user_id = v_uid AND purge_requested_at IS NULL;                                 /*SET:fence*/
+    GET DIAGNOSTICS v_fenced = ROW_COUNT;
+    IF to_regprocedure('public._mcp_disconnect_all_for(uuid,text)') IS NOT NULL THEN            /*SET:mcp*/
+      v_ai := public._mcp_disconnect_all_for(v_uid, 'cloud_off');
+    END IF;
+  EXCEPTION WHEN OTHERS THEN                                                                     /*SET:unit*/
+    RETURN jsonb_build_object('success', false, 'error', 'turn_off_failed');
+  END;
+  RETURN jsonb_build_object('success', true, 'enabled', false, 'deleted', v_d, 'blobs_fenced', v_fenced,
+                            'ai_apps_disconnected', v_ai);
+END $f$;
+REVOKE ALL ON FUNCTION public.set_my_cloud_autosave(uuid, boolean, integer, uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.set_my_cloud_autosave(uuid, boolean, integer, uuid) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_delete_deal(p_expected_user_id uuid, p_cloud_deal_id uuid) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; v_d jsonb;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:delete_deal*/
+  IF p_cloud_deal_id IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF NOT EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid) THEN   /*NOHEAD:delete_deal*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_found');
+  END IF;
+  PERFORM public._cloud_todo_take_seq(v_uid, 0);                                             /*HEAD:delete_deal*/
+  SELECT d.id INTO v_deal FROM public.cloud_deals d
+   WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid                                  /*OWNER:delete_deal*/
+   FOR UPDATE;
+  IF v_deal IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_found'); END IF;
+  SELECT jsonb_build_object(
+    'parties', (SELECT count(*) FROM public.cloud_deal_parties WHERE cloud_deal_id = v_deal),
+    'checklists', (SELECT count(*) FROM public.cloud_deal_checklists WHERE cloud_deal_id = v_deal),
+    'checklist_items', (SELECT count(*) FROM public.cloud_deal_checklist_items WHERE cloud_deal_id = v_deal),
+    'messages', (SELECT count(*) FROM public.cloud_deal_messages WHERE cloud_deal_id = v_deal),
+    'files', (SELECT count(*) FROM public.cloud_deal_files WHERE cloud_deal_id = v_deal)) INTO v_d;
+  PERFORM public._cloud_todo_soft_remove_deal(v_uid, v_deal, 'deal',
+            jsonb_build_object('kind', 'desktop', 'ref', NULL, 'label', 'Keepr desktop'));     /*DELETE:soft*/
+  RETURN jsonb_build_object('ok', true, 'deleted', v_d, 'blobs_fenced', 0, 'restorable', true);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_delete_deal(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_delete_deal(uuid, uuid) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public._cloud_todo_purge_deal(p_owner uuid, p_deal uuid) RETURNS text
+LANGUAGE plpgsql VOLATILE SET search_path = '' AS $f$
+DECLARE v_rem timestamptz; v_found boolean; v_blobs uuid[]; v_max bigint; v_mark bigint;
+BEGIN
+  IF p_owner IS NULL OR (auth.uid() IS DISTINCT FROM p_owner AND auth.role() IS DISTINCT FROM 'service_role') THEN   /*PURGEDEAL:caller*/
+    RAISE EXCEPTION 'purge_deal: not allowed' USING ERRCODE = '42501';
+  END IF;
+  PERFORM public._cloud_todo_take_seq(p_owner, 0);
+  SELECT true, d.removed_at INTO v_found, v_rem FROM public.cloud_deals d WHERE d.id = p_deal AND d.owner_user_id = p_owner FOR UPDATE;
+  IF v_found IS NULL THEN RETURN 'not_found'; END IF;
+  IF v_rem IS NULL THEN RETURN 'not_removed'; END IF;                                               /*PURGEDEAL:removed*/
+  SELECT array_agg(DISTINCT f.blob_id) INTO v_blobs FROM public.cloud_deal_files f
+   WHERE f.cloud_deal_id = p_deal AND f.owner_user_id = p_owner AND f.blob_id IS NOT NULL;
+  SELECT greatest((SELECT max(change_seq) FROM public.cloud_deals WHERE id = p_deal),
+                  (SELECT max(change_seq) FROM public.cloud_deal_checklists WHERE cloud_deal_id = p_deal),
+                  (SELECT max(change_seq) FROM public.cloud_deal_checklist_items WHERE cloud_deal_id = p_deal),
+                  (SELECT max(change_seq) FROM public.cloud_todo_history WHERE cloud_deal_id = p_deal)) INTO v_max;
+  DELETE FROM public.cloud_todo_history h WHERE h.cloud_deal_id = p_deal AND h.owner_user_id = p_owner;
+  DELETE FROM public.cloud_deals d WHERE d.id = p_deal AND d.owner_user_id = p_owner;               /*PURGEDEAL:delete*/
+  PERFORM public._cloud_fence_unreferenced(p_owner, v_blobs);                                      /*PURGEDEAL:fence*/
+  v_mark := (public._cloud_todo_take_seq(p_owner, 1))[1];                                         /*MARK:purge_deal*/
+  UPDATE public.cloud_todo_feed_head h SET forgotten_through_seq = greatest(h.forgotten_through_seq, coalesce(v_max, 0)),
+         forgotten_at = v_mark
+   WHERE h.owner_user_id = p_owner;
+  RETURN 'purged';
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_todo_purge_deal(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public._cloud_fence_unreferenced(p_owner uuid, p_blob_ids uuid[]) RETURNS integer
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE n integer;
+BEGIN
+  IF auth.uid() IS DISTINCT FROM p_owner AND auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'not allowed' USING ERRCODE = '42501';
+  END IF;
+  IF p_owner IS NULL OR p_blob_ids IS NULL OR cardinality(p_blob_ids) = 0 THEN RETURN 0; END IF;
+  PERFORM 1 FROM public.cloud_blobs b
+   WHERE b.id = ANY (p_blob_ids) AND b.owner_user_id = p_owner AND b.purge_requested_at IS NULL
+   ORDER BY b.id FOR UPDATE;
+  UPDATE public.cloud_blobs b SET purge_requested_at = now()
+   WHERE b.id = ANY (p_blob_ids) AND b.owner_user_id = p_owner AND b.purge_requested_at IS NULL
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_files f WHERE f.blob_id = b.id);       /*FENCE:unreferenced*/
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_fence_unreferenced(uuid, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.cloud_blob_erase_claim(p_dry_run boolean DEFAULT true, p_limit integer DEFAULT 500,
+  p_row_limit integer DEFAULT 5000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_run uuid;
+  v_cut timestamptz := now() - interval '24 hours';                                          /*AGE:cut*/
+  v_msg uuid[] := '{}';
+  r record;
+  v_k integer;
+  v_n_msg integer := 0;
+  v_n_file integer := 0;
+  v_n_dep integer := 0;
+  v_n_fence integer := 0;
+  v_n_orphan integer := 0;
+  v_n_blobs integer := 0;
+  v_n_rowless integer := 0;
+  v_blobs jsonb := '[]'::jsonb;
+  v_rowless jsonb := '[]'::jsonb;
+  v_owners jsonb := '[]'::jsonb;
+  v_counts jsonb;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000
+     OR p_row_limit IS NULL OR p_row_limit NOT BETWEEN 1 AND 20000 THEN
+    RAISE EXCEPTION 'erase parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+
+  INSERT INTO public.cloud_blob_erase_runs (mode)
+    VALUES (CASE WHEN p_dry_run THEN 'dry_run' ELSE 'live' END)
+    RETURNING id INTO v_run;
+
+  IF p_dry_run THEN                                                                          /*MODE:claim*/
+    SELECT count(*) INTO v_n_msg FROM (
+      SELECT 1 FROM public.cloud_deal_messages m WHERE m.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_dep FROM public.cloud_deal_files f
+     WHERE f.removed_at IS NULL
+       AND f.cloud_message_id IN (SELECT m.id FROM public.cloud_deal_messages m WHERE m.removed_at < v_cut LIMIT p_row_limit);
+    SELECT count(*) INTO v_n_file FROM (
+      SELECT 1 FROM public.cloud_deal_files f WHERE f.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_orphan FROM (
+      SELECT 1 FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NULL
+         AND greatest(b.created_at, coalesce(b.uploaded_at, b.created_at)) < v_cut
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_files f WHERE f.blob_id = b.id)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_n_blobs FROM (
+      SELECT 1 FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_files f WHERE f.blob_id = b.id)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_n_rowless FROM (
+      SELECT 1 FROM storage.objects o
+       WHERE o.bucket_id = 'cloud-deal-files' AND o.created_at < v_cut
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name)
+       LIMIT p_limit) x;
+  ELSE
+    DELETE FROM public.cloud_blob_erase_runs WHERE started_at < now() - interval '30 days';
+    DELETE FROM public.cloud_blob_erase_leases WHERE leased_until < now();
+
+    -- a. message rows removed more than 24 h ago
+    SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_msg FROM (
+      SELECT m.id FROM public.cloud_deal_messages m
+       WHERE m.removed_at < v_cut                                                            /*HARD:messages_age*/
+       ORDER BY m.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) x;
+    -- their live file rows are removed first (cloud_deal_files_message_fk is ON DELETE SET NULL)
+    FOR r IN SELECT f.owner_user_id AS owner, array_agg(f.id ORDER BY f.id) AS ids,
+                    coalesce(array_agg(f.blob_id) FILTER (WHERE f.blob_id IS NOT NULL), '{}') AS blobs
+               FROM (SELECT x.id, x.owner_user_id, x.blob_id FROM public.cloud_deal_files x
+                      WHERE x.cloud_message_id = ANY (v_msg) AND x.removed_at IS NULL
+                      ORDER BY x.id FOR UPDATE) f
+              GROUP BY f.owner_user_id ORDER BY f.owner_user_id LOOP
+      UPDATE public.cloud_deal_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+             filename = NULL, blob_id = NULL                                                 /*HARD:message_files*/
+       WHERE f.id = ANY (r.ids) AND f.removed_at IS NULL;
+      GET DIAGNOSTICS v_k = ROW_COUNT;
+      v_n_dep := v_n_dep + v_k;
+      v_n_fence := v_n_fence + public._cloud_fence_unreferenced(r.owner, r.blobs);
+    END LOOP;
+    DELETE FROM public.cloud_deal_messages m WHERE m.id = ANY (v_msg) AND m.removed_at < v_cut;
+    GET DIAGNOSTICS v_n_msg = ROW_COUNT;
+
+    -- file rows removed more than 24 h ago; a blob such a row still holds is fenced after the row is gone
+    FOR r IN SELECT f.owner_user_id AS owner, array_agg(f.id ORDER BY f.id) AS ids,
+                    coalesce(array_agg(f.blob_id) FILTER (WHERE f.blob_id IS NOT NULL), '{}') AS blobs
+               FROM (SELECT x.id, x.owner_user_id, x.blob_id FROM public.cloud_deal_files x
+                      WHERE x.removed_at < v_cut                                             /*HARD:files_age*/
+                      ORDER BY x.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) f
+              GROUP BY f.owner_user_id ORDER BY f.owner_user_id LOOP
+      DELETE FROM public.cloud_deal_files f WHERE f.id = ANY (r.ids) AND f.removed_at < v_cut;
+      GET DIAGNOSTICS v_k = ROW_COUNT;
+      v_n_file := v_n_file + v_k;
+      v_n_fence := v_n_fence + public._cloud_fence_unreferenced(r.owner, r.blobs);
+    END LOOP;
+
+    -- b. blobs older than 24 h that no file row references: lock, then check references (in the helper)
+    FOR r IN SELECT b.owner_user_id AS owner, array_agg(b.id ORDER BY b.id) AS ids
+               FROM (SELECT x.id, x.owner_user_id FROM public.cloud_blobs x
+                      WHERE x.purge_requested_at IS NULL
+                        AND greatest(x.created_at, coalesce(x.uploaded_at, x.created_at)) < v_cut   /*ORPHAN:age*/
+                        AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_files f WHERE f.blob_id = x.id)
+                      ORDER BY x.created_at, x.id LIMIT p_limit) b
+              GROUP BY b.owner_user_id ORDER BY b.owner_user_id LOOP
+      v_n_orphan := v_n_orphan + public._cloud_fence_unreferenced(r.owner, r.ids);          /*ORPHAN:fence*/
+    END LOOP;
+
+    -- c. fenced blobs that no file row references and no other run holds
+    WITH c AS (
+      SELECT b.id, b.storage_path FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NOT NULL                                                /*ERASE:fenced*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_files f WHERE f.blob_id = b.id)     /*ERASE:unreferenced*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blob_erase_leases l
+                          WHERE l.blob_id = b.id AND l.leased_until >= now())                /*ERASE:lease*/
+       ORDER BY b.purge_requested_at, b.id LIMIT p_limit
+       FOR UPDATE OF b SKIP LOCKED
+    ), l AS (
+      INSERT INTO public.cloud_blob_erase_leases (blob_id, run_id, leased_until)
+      SELECT c.id, v_run, now() + interval '5 minutes' FROM c
+      ON CONFLICT (blob_id) DO UPDATE SET run_id = EXCLUDED.run_id, leased_until = EXCLUDED.leased_until
+      RETURNING blob_id
+    )
+    SELECT coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'path', c.storage_path) ORDER BY c.id), '[]'::jsonb),
+           count(*)::integer
+      INTO v_blobs, v_n_blobs FROM c;
+
+    -- d. objects with no cloud_blobs row (left when a user's rows cascaded away)
+    SELECT coalesce(jsonb_agg(z.name ORDER BY z.name), '[]'::jsonb), count(*)::integer INTO v_rowless, v_n_rowless FROM (
+      SELECT o.name FROM storage.objects o
+       WHERE o.bucket_id = 'cloud-deal-files' AND o.created_at < v_cut                       /*ROWLESS:age*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name)
+       ORDER BY o.created_at, o.name LIMIT p_limit) z;
+  END IF;
+
+  -- e. owners whose non-active computers still have live message or file rows, oldest move first
+  SELECT coalesce(jsonb_agg(o.user_id ORDER BY o.since NULLS FIRST, o.user_id), '[]'::jsonb) INTO v_owners FROM (
+    SELECT s.user_id, s.active_since AS since FROM public.cloud_autosave_settings s
+     WHERE coalesce((SELECT bool_or(w.one_computer) FROM public.cloud_release_switches w), false)   /*OWNERS:switch*/
+       AND s.active_install_id IS NOT NULL
+       AND (EXISTS (SELECT 1 FROM public.cloud_deal_files f JOIN public.cloud_deals d ON d.id = f.cloud_deal_id
+                     WHERE f.owner_user_id = s.user_id AND f.removed_at IS NULL
+                       AND d.source_install_id IS DISTINCT FROM s.active_install_id)
+         OR EXISTS (SELECT 1 FROM public.cloud_deal_messages m JOIN public.cloud_deals d ON d.id = m.cloud_deal_id
+                     WHERE m.owner_user_id = s.user_id AND m.removed_at IS NULL
+                       AND d.source_install_id IS DISTINCT FROM s.active_install_id))
+     ORDER BY s.active_since NULLS FIRST, s.user_id
+     LIMIT 200) o;
+
+  v_counts := jsonb_build_object(
+    'messages_hard_deleted', v_n_msg, 'files_hard_deleted', v_n_file, 'files_removed_with_message', v_n_dep,
+    'blobs_fenced_by_delete', v_n_fence, 'orphans_fenced', v_n_orphan, 'blobs_listed', v_n_blobs,
+    'rowless_listed', v_n_rowless, 'scrub_owners', jsonb_array_length(v_owners),
+    'listing_capped', (v_n_blobs >= p_limit)::integer + (v_n_rowless >= p_limit)::integer);   /*COUNT:listing_capped*/
+  UPDATE public.cloud_blob_erase_runs SET counts = v_counts WHERE id = v_run;
+
+  RETURN jsonb_build_object('run_id', v_run, 'dry_run', p_dry_run, 'counts', v_counts,
+                            'blobs', v_blobs, 'rowless', v_rowless, 'scrub_owners', v_owners);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_blob_erase_claim(boolean, integer, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_claim(boolean, integer, integer) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.cloud_blob_erase_finish(p_run_id uuid, p_blob_ids uuid[], p_counts jsonb, p_outcome text)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_ids uuid[] := coalesce(p_blob_ids, '{}');
+  v_deleted integer := 0;
+  v_counts jsonb;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_outcome IS NULL OR p_outcome NOT IN ('ok', 'partial', 'failed') OR cardinality(v_ids) > 1000 THEN
+    RAISE EXCEPTION 'bad finish argument' USING ERRCODE = '22023';
+  END IF;
+  IF (SELECT r.mode FROM public.cloud_blob_erase_runs r WHERE r.id = p_run_id) IS DISTINCT FROM 'live' THEN
+    v_ids := '{}';                                                                           /*FINISH:live_only*/
+  END IF;
+
+  DELETE FROM public.cloud_blobs b
+   WHERE b.id = ANY (v_ids)
+     AND b.purge_requested_at IS NOT NULL                                                    /*FINISH:fenced*/
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_files f WHERE f.blob_id = b.id)         /*FINISH:unreferenced*/
+     AND NOT EXISTS (SELECT 1 FROM storage.objects o
+                      WHERE o.bucket_id = 'cloud-deal-files' AND o.name = b.storage_path);   /*FINISH:object_gone*/
+  GET DIAGNOSTICS v_deleted = ROW_COUNT;
+  DELETE FROM public.cloud_blob_erase_leases l WHERE l.blob_id = ANY (v_ids);
+
+  -- counts only: snake_case keys with numeric values
+  SELECT coalesce(jsonb_object_agg(k, v), '{}'::jsonb) INTO v_counts
+    FROM jsonb_each(coalesce(p_counts, '{}'::jsonb)) AS e(k, v)
+   WHERE k ~ '^[a-z][a-z0-9_]{0,63}$' AND jsonb_typeof(v) = 'number';
+
+  UPDATE public.cloud_blob_erase_runs r
+     SET ended_at = now(),
+         outcome = p_outcome,
+         counts = v_counts || r.counts || jsonb_build_object(
+                    'blob_rows_deleted', v_deleted,
+                    'blob_rows_kept', cardinality(v_ids) - v_deleted)
+   WHERE r.id = p_run_id;
+
+  RETURN jsonb_build_object('blob_rows_deleted', v_deleted, 'blob_rows_kept', cardinality(v_ids) - v_deleted);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_blob_erase_finish(uuid, uuid[], jsonb, text) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_finish(uuid, uuid[], jsonb, text) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.cloud_blob_erase_scrub(p_run_id uuid, p_owner uuid, p_dry_run boolean DEFAULT true,
+  p_limit integer DEFAULT 1000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_found boolean;
+  v_active uuid;
+  v_on boolean;
+  v_files uuid[] := '{}';
+  v_msgs uuid[] := '{}';
+  v_blobs uuid[] := '{}';
+  v_nf integer := 0;
+  v_nm integer := 0;
+  v_fenced integer := 0;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_owner IS NULL OR p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000 THEN
+    RAISE EXCEPTION 'scrub parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+
+  IF p_dry_run THEN                                                                          /*MODE:scrub*/
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner;
+  ELSE
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner
+       FOR SHARE SKIP LOCKED;                                                                /*SCRUB:settings_lock*/
+  END IF;
+  IF v_found IS NOT TRUE THEN
+    IF EXISTS (SELECT 1 FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner) THEN
+      UPDATE public.cloud_blob_erase_runs r
+         SET counts = r.counts || jsonb_build_object('scrub_skipped', coalesce((r.counts ->> 'scrub_skipped')::bigint, 0) + 1)
+       WHERE r.id = p_run_id;
+      RETURN jsonb_build_object('state', 'skipped', 'scrubbed', 0, 'more', false);
+    END IF;
+    RETURN jsonb_build_object('state', 'none', 'scrubbed', 0, 'more', false);
+  END IF;
+  IF p_dry_run THEN
+    v_on := coalesce((SELECT bool_or(w.one_computer) FROM public.cloud_release_switches w), false);
+  ELSE
+    v_on := coalesce((SELECT bool_or(x.one_computer)
+                        FROM (SELECT w.one_computer FROM public.cloud_release_switches w FOR SHARE) x), false);   /*SCRUB:switch*/
+  END IF;
+  IF NOT v_on OR v_active IS NULL THEN                                                       /*SCRUB:applies*/
+    RETURN jsonb_build_object('state', 'not_applicable', 'scrubbed', 0, 'more', false);
+  END IF;
+
+  IF p_dry_run THEN
+    SELECT count(*) INTO v_nf FROM (
+      SELECT 1 FROM public.cloud_deal_files f
+       WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+         AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = f.cloud_deal_id AND d.owner_user_id = p_owner
+                      AND d.source_install_id IS DISTINCT FROM v_active)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_nm FROM (
+      SELECT 1 FROM public.cloud_deal_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = m.cloud_deal_id AND d.owner_user_id = p_owner
+                      AND d.source_install_id IS DISTINCT FROM v_active)
+       LIMIT p_limit - v_nf) x;
+    UPDATE public.cloud_blob_erase_runs r
+       SET counts = r.counts || jsonb_build_object('rows_would_scrub',
+                      coalesce((r.counts ->> 'rows_would_scrub')::bigint, 0) + v_nf + v_nm)
+     WHERE r.id = p_run_id;
+    RETURN jsonb_build_object('state', 'dry_run', 'scrubbed', 0, 'would_scrub', v_nf + v_nm, 'more', false);
+  END IF;
+
+  -- file rows first (they hold the blobs), id order
+  SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}'),
+         coalesce(array_agg(x.blob_id) FILTER (WHERE x.blob_id IS NOT NULL), '{}')
+    INTO v_files, v_blobs FROM (
+    SELECT f.id, f.blob_id FROM public.cloud_deal_files f
+     WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = f.cloud_deal_id AND d.owner_user_id = p_owner
+                    AND d.source_install_id IS DISTINCT FROM v_active)                       /*SCRUB:inactive_files*/
+     ORDER BY f.id LIMIT p_limit
+     FOR UPDATE OF f) x;
+  UPDATE public.cloud_deal_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+         filename = NULL, blob_id = NULL                                                     /*SCRUB:files*/
+   WHERE f.id = ANY (v_files) AND f.removed_at IS NULL
+     AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = f.cloud_deal_id
+                  AND d.source_install_id IS DISTINCT FROM v_active);                        /*SCRUB:recheck_files*/
+  GET DIAGNOSTICS v_nf = ROW_COUNT;
+
+  IF v_nf < p_limit THEN
+    SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_msgs FROM (
+      SELECT m.id FROM public.cloud_deal_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = m.cloud_deal_id AND d.owner_user_id = p_owner
+                      AND d.source_install_id IS DISTINCT FROM v_active)                     /*SCRUB:inactive_messages*/
+       ORDER BY m.id LIMIT p_limit - v_nf
+       FOR UPDATE OF m) x;
+    UPDATE public.cloud_deal_messages m SET removed_at = now(), version = m.version + 1, updated_at = now(),
+           subject = NULL, body_text = NULL, body_truncated = false, participants = NULL      /*SCRUB:messages*/
+     WHERE m.id = ANY (v_msgs) AND m.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = m.cloud_deal_id
+                    AND d.source_install_id IS DISTINCT FROM v_active);                      /*SCRUB:recheck_messages*/
+    GET DIAGNOSTICS v_nm = ROW_COUNT;
+  END IF;
+
+  v_fenced := public._cloud_fence_unreferenced(p_owner, v_blobs);                            /*SCRUB:fence*/
+
+  UPDATE public.cloud_blob_erase_runs r
+     SET counts = r.counts || jsonb_build_object(
+           'rows_scrubbed', coalesce((r.counts ->> 'rows_scrubbed')::bigint, 0) + v_nf + v_nm,
+           'scrub_batches', coalesce((r.counts ->> 'scrub_batches')::bigint, 0) + 1,
+           'blobs_fenced_by_scrub', coalesce((r.counts ->> 'blobs_fenced_by_scrub')::bigint, 0) + v_fenced)
+   WHERE r.id = p_run_id;
+
+  RETURN jsonb_build_object('state', 'scrubbed', 'scrubbed', v_nf + v_nm, 'files', v_nf, 'messages', v_nm,
+                            'fenced', v_fenced, 'more', (v_nf + v_nm) >= p_limit);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO service_role;
+DROP TRIGGER IF EXISTS cloud_autosave_settings_scope_gate ON public.cloud_autosave_settings;
+ALTER TABLE public.cloud_autosave_settings DROP COLUMN IF EXISTS message_scope;
+DROP TABLE IF EXISTS public.cloud_message_files;
+DROP TABLE IF EXISTS public.cloud_message_links;
+DROP TABLE IF EXISTS public.cloud_messages;
+DROP TABLE IF EXISTS public.cloud_message_conversion_4271;
+DROP FUNCTION IF EXISTS public._cloud_message_orphans(uuid, uuid[]);
+DROP FUNCTION IF EXISTS public._cloud_message_scope_gate();
+DROP FUNCTION IF EXISTS public._cloud_retired_table_refuse();
+DELETE FROM supabase_migrations.schema_migrations WHERE version = '20261203100000';
+DO $postrb4271m1$
+DECLARE r record; bad text[] := '{}'; v text;
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+      ('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)', 'bf47b37b6978a5fd28900f325ad7dccb'),
+      ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)', '1c451a46774bd4795a62ca3f0b506d1d'),
+      ('public.cloud_tombstone(uuid,uuid,text,uuid[])', '0377717bb08178e111b2bff2767ffd85'),
+      ('public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)', 'fc083af905f66bcd6dfc8c0e5aa20636'),
+      ('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)', 'a7c3e96f6503fadf85dc2f6980d8942d'),
+      ('public.cloud_delete_deal(uuid,uuid)', 'b7f555fedb57401163b6bc14545ffd74'),
+      ('public._cloud_todo_purge_deal(uuid,uuid)', '58ed310964e9a1ff42f71df20b597c47'),
+      ('public._cloud_fence_unreferenced(uuid,uuid[])', '3c9306f59e5d3e0ee74613a7e5d2b1a4'),
+      ('public.cloud_blob_erase_claim(boolean,integer,integer)', '3eac70008dafbee6985acb8f5a9e9ba8'),
+      ('public.cloud_blob_erase_finish(uuid,uuid[],jsonb,text)', 'f4423f812a90172c431f0083805598be'),
+      ('public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)', '8ef3f7c2277b9c2e1be3e640ba45f676')
+    ) x(sig, want) LOOP
+    v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.sig));
+    IF v IS DISTINCT FROM r.want THEN bad := bad || (r.sig || ' ' || coalesce(v, 'missing')); END IF;
+  END LOOP;
+  IF pg_catalog.to_regclass('public.cloud_messages') IS NOT NULL OR pg_catalog.to_regclass('public.cloud_message_links') IS NOT NULL
+     OR pg_catalog.to_regclass('public.cloud_message_files') IS NOT NULL OR pg_catalog.to_regclass('public.cloud_message_conversion_4271') IS NOT NULL
+     OR pg_catalog.to_regprocedure('public._cloud_message_orphans(uuid,uuid[])') IS NOT NULL
+     OR EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.cloud_autosave_settings'::regclass
+                 AND a.attname = 'message_scope' AND NOT a.attisdropped)
+     OR EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname IN ('cloud_deal_messages_retired', 'cloud_deal_files_retired'))
+     OR EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261203100000') THEN
+    bad := bad || 'objects of 20261203100000 left'::text;
+  END IF;
+  IF cardinality(bad) > 0 THEN
+    RAISE EXCEPTION 'ROLLBACK POST-CHECK 20261203100000 FAILED: %', bad;
+  END IF;
+END
+$postrb4271m1$;$uc$; /*UCOPY:end*/
+      PERFORM pg_temp.msgs('A', 'IA', 'dD', jsonb_build_array(pg_temp.mrow('k5', 'email', 'Repair', 'Body k5 one', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-06T10:00:00.000Z', NULL, NULL, false, 'thr-k5')));
+      PERFORM pg_temp.msgs('A', 'IA', 'dE', jsonb_build_array(pg_temp.mrow('k5', 'email', 'Repair', 'Body k5 two', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-06T10:00:00.000Z', NULL, NULL, false, 'thr-k5')));
+      PERFORM set_config('fx.n5', coalesce(((SELECT count(*) FROM public.cloud_deal_messages m WHERE m.owner_user_id = pg_temp.f('A')))::text, 'null'), true);
+      BEGIN
+        /*UCOPY:m1_migration*/ EXECUTE $uc$-- ============================================================================
+-- Migration 20261203100000: message layout (BACKLOG-4272, step 1, M1)
+-- Generated by supabase/tests/backlog-4271-m1/gen.py; do not hand-edit.
+--
+-- New tables: cloud_messages (one row per message per owner, computer, kind and local id), cloud_message_links (one row
+-- per message and deal; every link fact), cloud_message_files (file rows of a message), cloud_message_conversion_4271
+-- (ids only). cloud_deal_messages and cloud_deal_files are kept, emptied by the conversion; a trigger on each refuses
+-- INSERT and UPDATE; authenticated keeps SELECT on them (20261203110000 revokes it).
+-- cloud_autosave_settings.message_scope (only 'deal' is accepted in step 1).
+-- Conversion of existing rows (when the old table has rows and the new ones none): refused when any file or blob row
+-- exists, or when the live copies of one message differ in content; one message per (owner, computer, kind, local id)
+-- with the id of its representative row; one link per old row with the old row's id; the read log names messages;
+-- the old table emptied; every old row is rebuilt from its link and message and compared before anything commits.
+-- Replaced functions (pre-check: each at its old body or at this file's): cloud_upsert_messages, cloud_upsert_files,
+-- cloud_tombstone, cloud_list_install_rows, set_my_cloud_autosave, cloud_delete_deal, _cloud_todo_purge_deal,
+-- _cloud_fence_unreferenced, cloud_blob_erase_claim, cloud_blob_erase_finish, cloud_blob_erase_scrub.
+-- New functions: _cloud_message_orphans, _cloud_message_scope_gate, _cloud_retired_table_refuse.
+--
+-- Versions: link.version advances whenever the record hash on the link changes (and on remove and restore); a
+--   desktop's base_version is the link's version and every answer's version is the link's. message.version is
+--   internal and never returned.
+-- Id kinds are never mixed: after the conversion a message id can equal one of its link ids; every function states
+--   which kind of id it takes (cloud_tombstone 'message': link ids; readers: message ids) and none resolves one id
+--   against both tables.
+-- Lock order: the settings row (FOR SHARE in writers, FOR UPDATE in turn-off), then deals (id order), then messages
+--   (key order: owner, computer, kind, local id), then links (message, deal), then blobs (id order), then file rows.
+--   The erase scrub keeps its own order (settings SKIP LOCKED, switches, files, messages, blobs); the erase claim
+--   skips locked message, link and file rows.
+-- The five cross-table keys (to auth.users, cloud_deals, cloud_blobs) are the last DDL, right before the post-check.
+-- lock_timeout 3s is the first statement: if a lock is not obtained within 3 seconds nothing is applied.
+-- Rollback: supabase/tests/backlog-4271-m1/rollback-20261203100000.sql (after 20261203110000's rollback).
+-- ============================================================================
+
+SET LOCAL lock_timeout = '3s';
+
+DO $pre4271m1$
+DECLARE r record; bad text[] := '{}'; v text;
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+      ('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)', 'bf47b37b6978a5fd28900f325ad7dccb', '59c5fa90b6ddf25d566e210503b4faac'),
+      ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)', '1c451a46774bd4795a62ca3f0b506d1d', 'c582353b0008f98ec084830cd762a3b2'),
+      ('public.cloud_tombstone(uuid,uuid,text,uuid[])', '0377717bb08178e111b2bff2767ffd85', 'dbbeb05a945a1a0bebb638db8254f37c'),
+      ('public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)', 'fc083af905f66bcd6dfc8c0e5aa20636', 'a6946f271a8d9492595d36dbf4b51f11'),
+      ('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)', 'a7c3e96f6503fadf85dc2f6980d8942d', '4af58ae42a0b2bb90deec5793599f704'),
+      ('public.cloud_delete_deal(uuid,uuid)', 'b7f555fedb57401163b6bc14545ffd74', '8890663b333c5bfe6ef6d79dd8174cb4'),
+      ('public._cloud_todo_purge_deal(uuid,uuid)', '58ed310964e9a1ff42f71df20b597c47', '682278137a4b376696d45d118f4f6913'),
+      ('public._cloud_fence_unreferenced(uuid,uuid[])', '3c9306f59e5d3e0ee74613a7e5d2b1a4', 'd0132bbeebc49feeb596703cdaeac558'),
+      ('public.cloud_blob_erase_claim(boolean,integer,integer)', '3eac70008dafbee6985acb8f5a9e9ba8', '3ddf2b6857085524aca99bbc2ee5a7b6'),
+      ('public.cloud_blob_erase_finish(uuid,uuid[],jsonb,text)', 'f4423f812a90172c431f0083805598be', '5d6b901cf17134e2a1ee0a84d9fe5d1d'),
+      ('public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)', '8ef3f7c2277b9c2e1be3e640ba45f676', 'dac1af69659425e8412967b82c59e423')
+    ) x(sig, old_md5, new_md5) LOOP
+    v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.sig));
+    IF v IS NULL OR v NOT IN (r.old_md5, r.new_md5) THEN bad := bad || (r.sig || ' ' || coalesce(v, 'missing')); END IF;
+  END LOOP;
+  IF pg_catalog.to_regclass('public.cloud_release_switches') IS NULL
+     OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_release_switches')
+                     AND a.attname = 'messages_upload' AND NOT a.attisdropped)
+     OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_release_switches')
+                     AND a.attname = 'one_computer' AND NOT a.attisdropped) THEN
+    bad := bad || 'cloud_release_switches'::text;
+  END IF;
+  IF pg_catalog.to_regclass('public.cloud_messages') IS NOT NULL
+     AND (SELECT string_agg(a.attname || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod), ',' ORDER BY a.attnum)
+            FROM pg_catalog.pg_attribute a
+           WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_messages') AND a.attnum > 0 AND NOT a.attisdropped)
+         IS DISTINCT FROM 'id uuid,owner_user_id uuid,source_install_id uuid,channel_kind text,local_message_id text,channel text,direction text,subject text,body_text text,body_truncated boolean,participants jsonb,thread_key text,sent_at timestamp with time zone,received_at timestamp with time zone,scope_reason text,version bigint,origin text,created_at timestamp with time zone,updated_at timestamp with time zone,removed_at timestamp with time zone' THEN
+    bad := bad || 'cloud_messages'::text;
+  END IF;
+  IF cardinality(bad) > 0 THEN
+    RAISE EXCEPTION 'BACKLOG-4272 M1: the database is not at the state this migration needs: %', bad;
+  END IF;
+END
+$pre4271m1$;
+
+-- ============================================================================ tables (internal keys only)
+CREATE TABLE IF NOT EXISTS public.cloud_messages (
+  id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_user_id          uuid NOT NULL,
+  source_install_id      uuid NOT NULL,
+  channel_kind           text NOT NULL CHECK (channel_kind IN ('email', 'text')),
+  local_message_id       text NOT NULL CHECK (length(local_message_id) BETWEEN 1 AND 200),
+  channel                text NULL CHECK (channel IN ('email', 'sms', 'imessage')),
+  direction              text NULL,
+  subject                text NULL,
+  body_text              text NULL CHECK (body_text IS NULL OR char_length(body_text) <= 1000000),
+  body_truncated         boolean NOT NULL DEFAULT false,
+  participants           jsonb NULL,
+  thread_key             text NULL,
+  sent_at                timestamptz NULL,
+  received_at            timestamptz NULL,
+  scope_reason           text NOT NULL DEFAULT 'none' CHECK (scope_reason IN ('none', 'people', 'all')),
+  version                bigint NOT NULL DEFAULT 1,
+  origin                 text NOT NULL DEFAULT 'desktop' CHECK (origin IN ('desktop', 'cloud_user', 'ai_app')),
+  created_at             timestamptz NOT NULL DEFAULT now(),
+  updated_at             timestamptz NOT NULL DEFAULT now(),
+  removed_at             timestamptz NULL,
+  CONSTRAINT cloud_messages_text_thread_ck CHECK (channel_kind <> 'text' OR thread_key IS NOT NULL),
+  CONSTRAINT cloud_messages_removed_scrubbed_ck CHECK (removed_at IS NULL OR (subject IS NULL AND body_text IS NULL AND participants IS NULL)),
+  CONSTRAINT cloud_messages_local_uq UNIQUE (owner_user_id, source_install_id, channel_kind, local_message_id),
+  CONSTRAINT cloud_messages_id_owner_uq UNIQUE (id, owner_user_id)
+);
+CREATE INDEX IF NOT EXISTS cloud_messages_install_idx ON public.cloud_messages (owner_user_id, source_install_id);
+CREATE INDEX IF NOT EXISTS cloud_messages_removed_idx ON public.cloud_messages (removed_at) WHERE removed_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS public.cloud_message_links (
+  id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_user_id          uuid NOT NULL,
+  cloud_message_id       uuid NOT NULL,
+  cloud_deal_id          uuid NOT NULL,
+  local_link_id          text NULL,
+  link_source            text NULL,
+  link_confidence        double precision NULL,
+  match_reason           text NULL,
+  linked_at              timestamptz NULL,
+  link_origin            text NOT NULL DEFAULT 'link' CHECK (link_origin IN ('link', 'review_queue')),
+  link_state             text NOT NULL DEFAULT 'linked' CHECK (link_state IN ('linked', 'needs_review', 'suggested')),
+  hidden_from_export     boolean NOT NULL DEFAULT false,
+  content_hash           text NOT NULL CHECK (content_hash ~ '^[0-9a-f]{64}$'),
+  version                bigint NOT NULL DEFAULT 1,
+  origin                 text NOT NULL DEFAULT 'desktop' CHECK (origin IN ('desktop', 'cloud_user', 'ai_app')),
+  source_updated_at      timestamptz NULL,
+  last_change_request_id uuid NULL,
+  created_at             timestamptz NOT NULL DEFAULT now(),
+  updated_at             timestamptz NOT NULL DEFAULT now(),
+  removed_at             timestamptz NULL,
+  CONSTRAINT cloud_message_links_message_fk FOREIGN KEY (cloud_message_id, owner_user_id)
+    REFERENCES public.cloud_messages(id, owner_user_id) ON DELETE CASCADE,
+  CONSTRAINT cloud_message_links_uq UNIQUE (cloud_message_id, cloud_deal_id)
+);
+CREATE INDEX IF NOT EXISTS cloud_message_links_deal_idx ON public.cloud_message_links (cloud_deal_id, cloud_message_id);
+CREATE INDEX IF NOT EXISTS cloud_message_links_owner_idx ON public.cloud_message_links (owner_user_id);
+CREATE INDEX IF NOT EXISTS cloud_message_links_removed_idx ON public.cloud_message_links (removed_at) WHERE removed_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS public.cloud_message_files (
+  id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_user_id          uuid NOT NULL,
+  cloud_message_id       uuid NOT NULL,
+  local_attachment_id    text NOT NULL CHECK (length(local_attachment_id) BETWEEN 1 AND 200),
+  blob_id                uuid NULL,
+  filename               text NULL,
+  mime_type              text NULL,
+  size_bytes             bigint NULL,
+  not_saved_reason       text NULL CHECK (not_saved_reason IN ('too_large', 'no_local_file', 'quota_exceeded')),
+  content_hash           text NOT NULL CHECK (content_hash ~ '^[0-9a-f]{64}$'),
+  version                bigint NOT NULL DEFAULT 1,
+  origin                 text NOT NULL DEFAULT 'desktop' CHECK (origin IN ('desktop', 'cloud_user', 'ai_app')),
+  source_updated_at      timestamptz NULL,
+  last_change_request_id uuid NULL,
+  created_at             timestamptz NOT NULL DEFAULT now(),
+  updated_at             timestamptz NOT NULL DEFAULT now(),
+  removed_at             timestamptz NULL,
+  CONSTRAINT cloud_message_files_live_name_ck CHECK (removed_at IS NOT NULL OR filename IS NOT NULL),
+  CONSTRAINT cloud_message_files_message_fk FOREIGN KEY (cloud_message_id, owner_user_id)
+    REFERENCES public.cloud_messages(id, owner_user_id) ON DELETE CASCADE,
+  CONSTRAINT cloud_message_files_local_uq UNIQUE (cloud_message_id, local_attachment_id)
+);
+CREATE INDEX IF NOT EXISTS cloud_message_files_blob_idx ON public.cloud_message_files (blob_id);
+CREATE INDEX IF NOT EXISTS cloud_message_files_message_idx ON public.cloud_message_files (cloud_message_id);
+CREATE INDEX IF NOT EXISTS cloud_message_files_owner_idx ON public.cloud_message_files (owner_user_id);
+
+CREATE TABLE IF NOT EXISTS public.cloud_message_conversion_4271 (
+  read_id                uuid PRIMARY KEY,
+  old_message_id         uuid NOT NULL
+);
+
+-- ============================================================================ table privileges and policies
+ALTER TABLE public.cloud_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.cloud_message_links ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.cloud_message_files ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.cloud_message_conversion_4271 ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.cloud_messages FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON TABLE public.cloud_message_links FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON TABLE public.cloud_message_files FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON TABLE public.cloud_message_conversion_4271 FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON TABLE public.cloud_messages TO mcp_reader;
+GRANT SELECT ON TABLE public.cloud_message_links TO mcp_reader;
+GRANT SELECT ON TABLE public.cloud_message_files TO mcp_reader;
+DROP POLICY IF EXISTS cloud_messages_select_own ON public.cloud_messages;
+CREATE POLICY cloud_messages_select_own ON public.cloud_messages
+  FOR SELECT TO mcp_reader USING (owner_user_id = (SELECT auth.uid()));
+DROP POLICY IF EXISTS cloud_message_links_select_own ON public.cloud_message_links;
+CREATE POLICY cloud_message_links_select_own ON public.cloud_message_links
+  FOR SELECT TO mcp_reader USING (owner_user_id = (SELECT auth.uid()));
+DROP POLICY IF EXISTS cloud_message_files_select_own ON public.cloud_message_files;
+CREATE POLICY cloud_message_files_select_own ON public.cloud_message_files
+  FOR SELECT TO mcp_reader USING (owner_user_id = (SELECT auth.uid()));
+
+-- ============================================================================ conversion (only while the old table has rows and the new one none)
+DO $conv4271m1$
+DECLARE n_rows bigint; n_files bigint; n_blobs bigint; n_mis bigint; n_groups bigint; n_msg bigint; n_link bigint; n_map bigint;
+        v_before text; v_after text;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.cloud_deal_messages) OR EXISTS (SELECT 1 FROM public.cloud_messages) THEN
+    RAISE NOTICE 'BACKLOG-4272 M1 conversion: nothing to convert';
+    RETURN;
+  END IF;
+  SELECT count(*) INTO n_files FROM public.cloud_deal_files;
+  SELECT count(*) INTO n_blobs FROM public.cloud_blobs;
+  IF n_files > 0 OR n_blobs > 0 THEN                                                           /*CONV:no_files*/
+    RAISE EXCEPTION 'BACKLOG-4272 M1 conversion refused: % file rows and % blob rows (the conversion carries no files)', n_files, n_blobs;
+  END IF;
+  -- the live copies of one message (same owner, computer, kind and local id) must carry the same content
+  SELECT count(*) INTO n_mis FROM (
+    SELECT 1 FROM public.cloud_deal_messages m JOIN public.cloud_deals d ON d.id = m.cloud_deal_id
+     WHERE m.removed_at IS NULL
+     GROUP BY m.owner_user_id, d.source_install_id, m.channel_kind, m.local_message_id
+    HAVING count(DISTINCT md5(row(m.channel, m.direction, m.subject, m.body_text, m.body_truncated, m.participants,
+                                  m.thread_key, m.sent_at, m.received_at)::text)) > 1) x;
+  IF n_mis > 0 THEN                                                                             /*CONV:mismatch*/
+    RAISE EXCEPTION 'BACKLOG-4272 M1 conversion refused: % messages whose live copies differ in content', n_mis;
+  END IF;
+  SELECT count(*), md5(string_agg(row(m.id, m.owner_user_id, m.cloud_deal_id, m.channel_kind, m.local_message_id, m.local_link_id, m.channel, m.direction, m.subject, m.body_text, m.body_truncated, m.participants, m.thread_key, m.sent_at, m.received_at, m.link_source, m.link_confidence, m.match_reason, m.linked_at, m.link_origin, m.link_state, m.hidden_from_export, m.content_hash, m.version, m.origin, m.source_updated_at, m.last_change_request_id, m.created_at, m.updated_at, m.removed_at)::text, '|' ORDER BY m.id)) INTO n_rows, v_before FROM public.cloud_deal_messages m;
+
+  -- one message per (owner, computer, kind, local id); its id is the id of its representative row: the live row
+  -- updated last (ties: smallest id), or, when every row is removed, the row removed last
+  INSERT INTO public.cloud_messages (id, owner_user_id, source_install_id, channel_kind, local_message_id, channel, direction,
+                                     subject, body_text, body_truncated, participants, thread_key, sent_at, received_at,
+                                     scope_reason, version, origin, created_at, updated_at, removed_at)
+  SELECT g.id, g.owner_user_id, g.inst, g.channel_kind, g.local_message_id, g.channel, g.direction,
+         CASE WHEN g.all_removed THEN NULL ELSE g.subject END, CASE WHEN g.all_removed THEN NULL ELSE g.body_text END,
+         CASE WHEN g.all_removed THEN false ELSE g.body_truncated END, CASE WHEN g.all_removed THEN NULL ELSE g.participants END,
+         g.thread_key, g.sent_at, g.received_at, 'none', g.version, g.origin, g.g_created, g.g_updated,
+         CASE WHEN g.all_removed THEN g.g_removed END
+    FROM (SELECT DISTINCT ON (m.owner_user_id, d.source_install_id, m.channel_kind, m.local_message_id)
+                 m.*, d.source_install_id AS inst,
+                 min(m.created_at) OVER w AS g_created, max(m.updated_at) OVER w AS g_updated,
+                 bool_and(m.removed_at IS NOT NULL) OVER w AS all_removed, max(m.removed_at) OVER w AS g_removed
+            FROM public.cloud_deal_messages m JOIN public.cloud_deals d ON d.id = m.cloud_deal_id
+          WINDOW w AS (PARTITION BY m.owner_user_id, d.source_install_id, m.channel_kind, m.local_message_id)
+           ORDER BY m.owner_user_id, d.source_install_id, m.channel_kind, m.local_message_id,
+                    (m.removed_at IS NULL) DESC, CASE WHEN m.removed_at IS NULL THEN m.updated_at END DESC NULLS LAST,
+                    m.removed_at DESC NULLS LAST, m.id) g;                                        /*CONV:representative*/
+  GET DIAGNOSTICS n_msg = ROW_COUNT;
+
+  -- one link per old row, with the old row's id and every link column unchanged
+  INSERT INTO public.cloud_message_links (id, owner_user_id, cloud_message_id, cloud_deal_id, local_link_id, link_source,
+                                          link_confidence, match_reason, linked_at, link_origin, link_state, hidden_from_export,
+                                          content_hash, version, origin, source_updated_at, last_change_request_id,
+                                          created_at, updated_at, removed_at)
+  SELECT m.id, m.owner_user_id, c.id, m.cloud_deal_id, m.local_link_id, m.link_source, m.link_confidence, m.match_reason,
+         m.linked_at, m.link_origin, m.link_state, m.hidden_from_export, m.content_hash, m.version, m.origin,
+         m.source_updated_at, m.last_change_request_id, m.created_at, m.updated_at, m.removed_at
+    FROM public.cloud_deal_messages m JOIN public.cloud_deals d ON d.id = m.cloud_deal_id
+    JOIN public.cloud_messages c ON c.owner_user_id = m.owner_user_id AND c.source_install_id = d.source_install_id
+                                AND c.channel_kind = m.channel_kind AND c.local_message_id = m.local_message_id;   /*CONV:links*/
+  GET DIAGNOSTICS n_link = ROW_COUNT;
+
+  -- the read log names messages: a read of a non-representative row now names its message (the old id is kept, for the rollback)
+  INSERT INTO public.cloud_message_conversion_4271 (read_id, old_message_id)
+  SELECT r.id, r.cloud_message_id FROM public.mcp_message_reads r
+    JOIN public.cloud_message_links l ON l.id = r.cloud_message_id AND l.owner_user_id = r.user_id
+   WHERE l.cloud_message_id <> l.id;
+  GET DIAGNOSTICS n_map = ROW_COUNT;
+  UPDATE public.mcp_message_reads r SET cloud_message_id = l.cloud_message_id
+    FROM public.cloud_message_links l
+   WHERE l.id = r.cloud_message_id AND l.owner_user_id = r.user_id AND l.cloud_message_id <> l.id;   /*CONV:read_log*/
+
+  DELETE FROM public.cloud_deal_messages;                                                       /*CONV:empty_old*/
+
+  -- every old row comes back, column for column, from its link and its message
+  SELECT count(*) INTO n_groups FROM (SELECT DISTINCT owner_user_id, source_install_id, channel_kind, local_message_id FROM public.cloud_messages) x;
+  SELECT md5(string_agg(row(l.id, l.owner_user_id, l.cloud_deal_id, c.channel_kind, c.local_message_id, l.local_link_id, c.channel, c.direction, CASE WHEN l.removed_at IS NULL THEN c.subject END, CASE WHEN l.removed_at IS NULL THEN c.body_text END, CASE WHEN l.removed_at IS NULL THEN c.body_truncated ELSE false END, CASE WHEN l.removed_at IS NULL THEN c.participants END, c.thread_key, c.sent_at, c.received_at, l.link_source, l.link_confidence, l.match_reason, l.linked_at, l.link_origin, l.link_state, l.hidden_from_export, l.content_hash, l.version, l.origin, l.source_updated_at, l.last_change_request_id, l.created_at, l.updated_at, l.removed_at)::text, '|' ORDER BY l.id)) INTO v_after
+    FROM public.cloud_message_links l JOIN public.cloud_messages c ON c.id = l.cloud_message_id;
+  IF n_link <> n_rows OR n_msg <> n_groups OR v_after IS DISTINCT FROM v_before
+     OR (SELECT count(*) FROM public.cloud_message_links) <> n_rows THEN                       /*CONV:assert*/
+    RAISE EXCEPTION 'BACKLOG-4272 M1 conversion check failed: rows % links % messages % groups % fingerprint %/%',
+      n_rows, n_link, n_msg, n_groups, v_before, v_after;
+  END IF;
+  RAISE NOTICE 'BACKLOG-4272 M1 conversion: % rows, % messages, % read-log rows mapped, fingerprint %', n_rows, n_msg, n_map, v_before;
+END
+$conv4271m1$;
+
+-- ============================================================================ message_scope (only 'deal' in step 1)
+ALTER TABLE public.cloud_autosave_settings ADD COLUMN IF NOT EXISTS message_scope text NOT NULL DEFAULT 'deal'
+  CONSTRAINT cloud_autosave_settings_message_scope_ck CHECK (message_scope IN ('deal', 'people', 'all'));
+CREATE OR REPLACE FUNCTION public._cloud_message_scope_gate() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = '' AS $f$
+/*BODY:4271*/
+BEGIN
+  IF NEW.message_scope IS DISTINCT FROM 'deal' THEN
+    RAISE EXCEPTION 'message_scope % is not available', NEW.message_scope USING ERRCODE = '22023';
+  END IF;
+  RETURN NEW;
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_message_scope_gate() FROM PUBLIC, anon, authenticated, service_role;
+CREATE OR REPLACE TRIGGER cloud_autosave_settings_scope_gate
+  BEFORE INSERT OR UPDATE OF message_scope ON public.cloud_autosave_settings
+  FOR EACH ROW EXECUTE FUNCTION public._cloud_message_scope_gate();
+
+-- ============================================================================ retired tables: kept empty, writes refused
+CREATE OR REPLACE FUNCTION public._cloud_retired_table_refuse() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = '' AS $f$
+/*BODY:4271*/
+BEGIN
+  RAISE EXCEPTION 'table % is retired: messages and their files are stored in cloud_messages, cloud_message_links and cloud_message_files', TG_TABLE_NAME
+    USING ERRCODE = '42809';
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_retired_table_refuse() FROM PUBLIC, anon, authenticated, service_role;
+CREATE OR REPLACE TRIGGER cloud_deal_messages_retired
+  BEFORE INSERT OR UPDATE ON public.cloud_deal_messages
+  FOR EACH ROW EXECUTE FUNCTION public._cloud_retired_table_refuse();
+CREATE OR REPLACE TRIGGER cloud_deal_files_retired
+  BEFORE INSERT OR UPDATE ON public.cloud_deal_files
+  FOR EACH ROW EXECUTE FUNCTION public._cloud_retired_table_refuse();
+
+-- ============================================================================ the orphan rule
+CREATE OR REPLACE FUNCTION public._cloud_message_orphans(p_owner uuid, p_message_ids uuid[]) RETURNS uuid[]
+LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $f$
+/*BODY:4271*/
+-- The orphan rule: of the given messages of p_owner (locked in key order), each live message with scope_reason 'none'
+-- and no live link goes. One that still has link rows (all removed, by a tombstone) is scrubbed and removed with its
+-- live files (the erase job deletes it after 24 h); one with no link row at all (its deal was deleted) is deleted with
+-- its files. Returns the blob ids its files held, to be fenced by the caller.
+DECLARE v_ids uuid[]; v_soft uuid[]; v_hard uuid[]; v_blobs uuid[];
+BEGIN
+  IF p_owner IS NULL OR p_message_ids IS NULL OR cardinality(p_message_ids) = 0 THEN RETURN '{}'; END IF;
+  SELECT coalesce(array_agg(x.id), '{}') INTO v_ids FROM (
+    SELECT m.id FROM public.cloud_messages m
+     WHERE m.owner_user_id = p_owner AND m.id = ANY (p_message_ids)
+     ORDER BY m.source_install_id, m.channel_kind, m.local_message_id FOR UPDATE) x;          /*ORPHAN:keyorder*/
+  SELECT coalesce(array_agg(m.id) FILTER (WHERE EXISTS (SELECT 1 FROM public.cloud_message_links a WHERE a.cloud_message_id = m.id)), '{}'),
+         coalesce(array_agg(m.id) FILTER (WHERE NOT EXISTS (SELECT 1 FROM public.cloud_message_links a WHERE a.cloud_message_id = m.id)), '{}')
+    INTO v_soft, v_hard
+    FROM public.cloud_messages m
+   WHERE m.id = ANY (v_ids) AND m.removed_at IS NULL
+     AND m.scope_reason = 'none'                                                               /*ORPHAN:scope*/
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links l
+                      WHERE l.cloud_message_id = m.id AND l.removed_at IS NULL);               /*ORPHAN:no_live_link*/
+  SELECT coalesce(array_agg(f.blob_id ORDER BY f.id) FILTER (WHERE f.blob_id IS NOT NULL), '{}') INTO v_blobs
+    FROM (SELECT x.id, x.blob_id FROM public.cloud_message_files x
+           WHERE x.cloud_message_id = ANY (v_soft || v_hard) ORDER BY x.id FOR UPDATE) f;
+  UPDATE public.cloud_message_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+         filename = NULL, blob_id = NULL
+   WHERE f.cloud_message_id = ANY (v_soft) AND f.removed_at IS NULL;
+  UPDATE public.cloud_messages m SET removed_at = now(), version = m.version + 1, updated_at = now(),
+         subject = NULL, body_text = NULL, body_truncated = false, participants = NULL
+   WHERE m.id = ANY (v_soft);                                                                 /*ORPHAN:soft*/
+  DELETE FROM public.cloud_messages m WHERE m.id = ANY (v_hard);                              /*ORPHAN:hard*/
+  RETURN v_blobs;
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_message_orphans(uuid, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
+
+-- ============================================================================ replaced functions
+CREATE OR REPLACE FUNCTION public.cloud_upsert_messages(p_expected_user_id uuid, p_source_install_id uuid, p_cloud_deal_id uuid, p_rows jsonb) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; r jsonb; i integer := 0; out jsonb := '[]'::jsonb;
+        cur record; v_status text; v_body text; v_trunc boolean; v_kind text; v_state text; v_bad text;
+        v_msg uuid; v_mtrunc boolean;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_entitled'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:messages*/
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public.cloud_autosave_entitled() IS NOT TRUE THEN                                       /*ENTITLED:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_entitled');
+  END IF;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  IF coalesce((SELECT w.messages_upload FROM public.cloud_release_switches w WHERE w.id), false) IS NOT TRUE THEN      /*GATE:upload:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'feature_off');
+  END IF;
+  SELECT d.id INTO v_deal FROM public.cloud_deals d
+   WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid                                  /*OWNER:messages*/
+     AND d.source_install_id = p_source_install_id                                           /*INSTALL:messages*/
+     AND d.removed_at IS NULL                                                             /*GATE:live:messages*/
+   FOR NO KEY UPDATE;
+  IF v_deal IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_found'); END IF;
+  IF jsonb_typeof(p_rows) IS DISTINCT FROM 'array' THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  IF jsonb_array_length(p_rows) > 500 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:rows:messages*/
+  IF octet_length(p_rows::text) > 16777216 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:bytes:messages*/
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    IF jsonb_typeof(r) IS DISTINCT FROM 'object'
+       OR jsonb_typeof(r -> 'local_id') IS DISTINCT FROM 'string' OR (length(r ->> 'local_id') BETWEEN 1 AND 200) IS NOT TRUE
+       OR ((r ->> 'content_hash') ~ '^[0-9a-f]{64}$') IS NOT TRUE
+       OR (r ->> 'channel_kind') IN ('email', 'text') IS NOT TRUE
+       OR jsonb_typeof(r -> 'hidden_from_export') IS DISTINCT FROM 'boolean'
+       OR (r ? 'base_version' AND jsonb_typeof(r -> 'base_version') <> 'null'
+           AND (jsonb_typeof(r -> 'base_version') <> 'number' OR NOT pg_input_is_valid(r ->> 'base_version', 'bigint'))) THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'invalid_input', 'detail', jsonb_build_object('index', i));
+    END IF;
+    i := i + 1;
+  END LOOP;
+  -- the call's messages in key order (owner, install, kind, local_message_id): the missing rows are inserted in that
+  -- order, then every message of the call is locked in that order; the deal is locked first, above
+  INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, thread_key, scope_reason, version)
+  SELECT v_uid, p_source_install_id, k.kind, k.local_id, k.thread_key, 'none', 0                 /*SCOPE:none*/
+    FROM (SELECT DISTINCT ON (e ->> 'channel_kind', e ->> 'local_id')
+                 e ->> 'channel_kind' AS kind, e ->> 'local_id' AS local_id, e ->> 'thread_key' AS thread_key
+            FROM jsonb_array_elements(p_rows) e
+           WHERE coalesce(e ->> 'link_origin', 'link') <> 'review_queue'
+             AND (e ->> 'channel_kind' = 'email' OR e ->> 'thread_key' IS NOT NULL)
+           ORDER BY e ->> 'channel_kind', e ->> 'local_id') k
+   ORDER BY k.kind, k.local_id
+  ON CONFLICT (owner_user_id, source_install_id, channel_kind, local_message_id) DO NOTHING;     /*MSG:keyorder_insert*/
+  PERFORM 1 FROM public.cloud_messages m
+   WHERE m.owner_user_id = v_uid AND m.source_install_id = p_source_install_id
+     AND (m.channel_kind, m.local_message_id) IN (SELECT e ->> 'channel_kind', e ->> 'local_id' FROM jsonb_array_elements(p_rows) e)
+   ORDER BY m.channel_kind, m.local_message_id
+   FOR UPDATE;                                                                                    /*MSG:keyorder_lock*/
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    v_kind := r ->> 'channel_kind';
+    v_bad := public._cloud_bad_field(r, ARRAY['sent_at', 'received_at', 'linked_at', 'source_updated_at'],
+                                     ARRAY['link_confidence'], ARRAY[]::text[], ARRAY[]::text[]);
+    IF v_bad IS NULL AND r ->> 'channel' IS NOT NULL AND (r ->> 'channel') NOT IN ('email', 'sms', 'imessage') THEN v_bad := 'channel'; END IF;
+    IF v_bad IS NULL AND coalesce(r ->> 'link_origin', 'link') NOT IN ('link', 'review_queue') THEN v_bad := 'link_origin'; END IF;
+    IF v_bad IS NOT NULL THEN                                                                /*MSG:values*/
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'invalid_value', 'field', v_bad);
+      CONTINUE;
+    END IF;
+    IF coalesce(r ->> 'link_origin', 'link') = 'review_queue' THEN                            /*MSG:noqueue*/
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'review_queue_not_accepted');
+      CONTINUE;
+    END IF;
+    IF v_kind = 'text' AND r ->> 'thread_key' IS NULL THEN
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'thread_key_required');
+      CONTINUE;
+    END IF;
+    v_body := r ->> 'body_text'; v_trunc := false;
+    IF char_length(v_body) > 1000000 THEN v_body := left(v_body, 1000000); v_trunc := true; END IF;   /*MSG:truncate*/
+    v_state := CASE WHEN coalesce(r ->> 'link_origin', 'link') = 'review_queue' THEN 'suggested'
+                    WHEN r ->> 'match_reason' = 'address_missing' THEN 'needs_review'
+                    ELSE 'linked' END;                                                            /*MSG:linkstate*/
+    INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, thread_key, version)
+    VALUES (v_uid, p_source_install_id, v_kind, r ->> 'local_id', r ->> 'thread_key', 0)
+    ON CONFLICT (owner_user_id, source_install_id, channel_kind, local_message_id) DO NOTHING;
+    SELECT m.id INTO v_msg FROM public.cloud_messages m
+     WHERE m.owner_user_id = v_uid AND m.source_install_id = p_source_install_id
+       AND m.channel_kind = v_kind AND m.local_message_id = r ->> 'local_id' FOR UPDATE;      /*MSG:message*/
+    INSERT INTO public.cloud_message_links (owner_user_id, cloud_message_id, cloud_deal_id, content_hash, version)
+    VALUES (v_uid, v_msg, v_deal, r ->> 'content_hash', 0)
+    ON CONFLICT (cloud_message_id, cloud_deal_id) DO NOTHING;
+    SELECT * INTO cur FROM public.cloud_message_links
+     WHERE cloud_message_id = v_msg AND cloud_deal_id = v_deal FOR UPDATE;                      /*MSG:link*/
+    v_status := public._cloud_row_status(cur.version, cur.removed_at, cur.content_hash, r ->> 'content_hash', (r ->> 'base_version')::bigint);
+    IF v_status = 'applied' THEN
+      UPDATE public.cloud_message_links SET
+        local_link_id = r ->> 'local_link_id',
+        link_source = r ->> 'link_source', link_confidence = (r ->> 'link_confidence')::double precision,
+        match_reason = r ->> 'match_reason', linked_at = (r ->> 'linked_at')::timestamptz,
+        link_origin = coalesce(r ->> 'link_origin', 'link'), link_state = v_state,
+        hidden_from_export = (r ->> 'hidden_from_export')::boolean,
+        source_updated_at = (r ->> 'source_updated_at')::timestamptz,
+        content_hash = r ->> 'content_hash', version = cur.version + 1, updated_at = now(), removed_at = NULL
+       WHERE id = cur.id RETURNING * INTO cur;
+      UPDATE public.cloud_messages m SET
+        channel = r ->> 'channel', direction = r ->> 'direction',
+        subject = r ->> 'subject', body_text = v_body, body_truncated = v_trunc,
+        participants = CASE WHEN jsonb_typeof(r -> 'participants') = 'null' THEN NULL ELSE r -> 'participants' END,
+        thread_key = r ->> 'thread_key',
+        sent_at = (r ->> 'sent_at')::timestamptz, received_at = (r ->> 'received_at')::timestamptz,
+        version = m.version + 1, updated_at = now(), removed_at = NULL
+       WHERE m.id = v_msg
+         AND (m.removed_at IS NOT NULL OR m.version = 0
+              OR (m.channel, m.direction, m.subject, m.body_text, m.body_truncated, m.participants, m.thread_key, m.sent_at, m.received_at)
+                 IS DISTINCT FROM (r ->> 'channel', r ->> 'direction', r ->> 'subject', v_body, v_trunc,
+                                   CASE WHEN jsonb_typeof(r -> 'participants') = 'null' THEN NULL ELSE r -> 'participants' END,
+                                   r ->> 'thread_key', (r ->> 'sent_at')::timestamptz, (r ->> 'received_at')::timestamptz));   /*MSG:content*/
+    END IF;
+    SELECT m.body_truncated INTO v_mtrunc FROM public.cloud_messages m WHERE m.id = v_msg;
+    out := out || jsonb_build_object('local_id', r ->> 'local_id', 'cloud_id', cur.id, 'version', cur.version,
+                                     'content_hash', cur.content_hash, 'status', v_status, 'body_truncated', v_mtrunc);
+  END LOOP;
+  DELETE FROM public.cloud_messages m
+   WHERE m.owner_user_id = v_uid AND m.source_install_id = p_source_install_id AND m.version = 0
+     AND (m.channel_kind, m.local_message_id) IN (SELECT e ->> 'channel_kind', e ->> 'local_id' FROM jsonb_array_elements(p_rows) e)
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.cloud_message_id = m.id);       /*MSG:unused*/
+  UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, clock_timestamp()) WHERE id = v_deal;   /*MSG:touch*/
+  RETURN jsonb_build_object('ok', true, 'results', out);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_upsert_messages(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_upsert_messages(uuid, uuid, uuid, jsonb) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_upsert_files(p_expected_user_id uuid, p_source_install_id uuid, p_cloud_deal_id uuid, p_rows jsonb) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4271*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; r jsonb; i integer := 0; out jsonb := '[]'::jsonb;
+        cur record; v_status text; v_bad text; v_msg uuid; v_blob uuid; v_old_blob uuid; v_old_blobs uuid[] := '{}';
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_entitled'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:files*/
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public.cloud_autosave_entitled() IS NOT TRUE THEN                                       /*ENTITLED:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_entitled');
+  END IF;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  -- file rows are written from step 4 on (cloud_message_files); until then every call answers feature_off
+  RETURN jsonb_build_object('ok', false, 'error', 'feature_off');                            /*FILE:off*/
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_tombstone(p_expected_user_id uuid, p_source_install_id uuid, p_kind text, p_cloud_ids uuid[]) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263-4a*/
+DECLARE v_uid uuid := auth.uid(); v_tab text; v_id uuid; out jsonb := '[]'::jsonb;
+        v_row_id uuid; v_row_deal uuid; v_row_removed timestamptz; v_row_version bigint; v_blob uuid; v_deals uuid[];
+        v_fence uuid[] := '{}'; v_now timestamptz;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:tombstone*/
+  -- checklists and items are todo changes (cloud_todo_push) since 20261118120000: no arm for them here
+  v_tab := CASE p_kind WHEN 'party' THEN 'cloud_deal_parties' WHEN 'message' THEN 'cloud_message_links'
+                       WHEN 'file' THEN 'cloud_message_files' END;
+  IF v_tab IS NULL OR p_source_install_id IS NULL OR p_cloud_ids IS NULL OR cardinality(p_cloud_ids) > 1000 THEN   /*CAP:tombstone*/
+    RETURN jsonb_build_object('ok', false, 'error', 'invalid_input');
+  END IF;
+  IF p_kind = 'file' THEN RETURN jsonb_build_object('ok', false, 'error', 'feature_off'); END IF;   /*TOMB:file_off*/
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:tombstone*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:tombstone*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  EXECUTE format(
+    'SELECT array_agg(x.id) FROM (SELECT d.id FROM public.cloud_deals d
+       WHERE d.owner_user_id = $1 AND d.source_install_id = $2
+         AND d.id IN (SELECT t.cloud_deal_id FROM public.%I t WHERE t.id = ANY ($3) AND t.owner_user_id = $1)
+       ORDER BY d.id FOR NO KEY UPDATE) x', v_tab)
+    INTO v_deals USING v_uid, p_source_install_id, p_cloud_ids;                              /*TOMB:lockdeals*/
+  IF p_kind = 'message' THEN
+    PERFORM 1 FROM public.cloud_messages m
+     WHERE m.owner_user_id = v_uid
+       AND m.id IN (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = ANY (p_cloud_ids) AND l.owner_user_id = v_uid)
+     ORDER BY m.source_install_id, m.channel_kind, m.local_message_id FOR UPDATE;           /*TOMB:lockmessages*/
+  END IF;
+  v_now := clock_timestamp();                                                                /*CLOCK:tombstone*/
+  FOREACH v_id IN ARRAY p_cloud_ids LOOP
+    v_row_id := NULL;
+    EXECUTE format(
+      'SELECT t.id, t.cloud_deal_id, t.removed_at, t.version FROM public.%I t
+         JOIN public.cloud_deals d ON d.id = t.cloud_deal_id
+        WHERE t.id = $1 AND t.owner_user_id = $2 /*OWNER:tombstone*/
+          AND d.source_install_id = $3 /*INSTALL:tombstone*/
+        FOR UPDATE OF t', v_tab)
+      INTO v_row_id, v_row_deal, v_row_removed, v_row_version USING v_id, v_uid, p_source_install_id;
+    IF v_row_id IS NULL THEN
+      out := out || jsonb_build_object('cloud_id', v_id, 'status', 'not_found');
+      CONTINUE;
+    END IF;
+    IF v_row_removed IS NOT NULL THEN
+      out := out || jsonb_build_object('cloud_id', v_id, 'status', 'unchanged', 'version', v_row_version);
+      CONTINUE;
+    END IF;
+    IF p_kind = 'party' THEN
+      UPDATE public.cloud_deal_parties SET removed_at = now(), version = version + 1, updated_at = now(),
+             display_name = NULL, company = NULL, emails = NULL, phones = NULL, notes = NULL
+       WHERE id = v_row_id RETURNING version INTO v_row_version;
+    ELSIF p_kind = 'message' THEN
+      UPDATE public.cloud_message_links SET removed_at = now(), version = version + 1, updated_at = now()   /*TOMB:link*/
+       WHERE id = v_row_id RETURNING version INTO v_row_version;
+      -- the link's message is scrubbed and removed, with its files, only when no other live link remains; its blobs are
+      -- fenced below
+      v_fence := v_fence || public._cloud_message_orphans(v_uid,
+                   ARRAY(SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = v_row_id));   /*TOMB:orphans*/
+    ELSE
+      SELECT f.blob_id INTO v_blob FROM public.cloud_message_files f WHERE f.id = v_row_id;
+      UPDATE public.cloud_message_files f SET removed_at = now(), version = version + 1, updated_at = now(),
+             filename = NULL, blob_id = NULL
+       WHERE f.id = v_row_id RETURNING f.version INTO v_row_version;
+      v_fence := v_fence || v_blob;
+    END IF;
+    UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, v_now) WHERE id = v_row_deal;
+    out := out || jsonb_build_object('cloud_id', v_id, 'status', 'removed', 'version', v_row_version);
+  END LOOP;
+  PERFORM public._cloud_fence_unreferenced(v_uid, v_fence);                                  /*TOMB:fence*/
+  RETURN jsonb_build_object('ok', true, 'results', out);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_tombstone(uuid, uuid, text, uuid[]) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_list_install_rows(
+  p_expected_user_id uuid, p_source_install_id uuid, p_kind text, p_after uuid, p_limit integer
+) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263-4a*/
+DECLARE v_uid uuid := auth.uid(); v_limit integer; v_tab text; v_local text; v_deal text; v_removed text;
+        v_rows jsonb; v_n integer; v_last uuid;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:list_rows*/
+  IF p_source_install_id IS NULL OR p_kind IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  SELECT k.tab, k.local_col, k.deal_col, k.removed_expr INTO v_tab, v_local, v_deal, v_removed
+    FROM (VALUES
+      ('deal',           'cloud_deals',                'local_transaction_id', 't.id',            't.removed_at IS NOT NULL'),
+      ('party',          'cloud_deal_parties',         'local_party_id',       't.cloud_deal_id', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')
+      ,('message',       'cloud_message_links',        'cloud_message_id',     't.cloud_deal_id', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')  /*LIST:message*/
+      ,('file',          'cloud_message_files',        'local_attachment_id',  '(SELECT l.cloud_deal_id FROM public.cloud_message_links l WHERE l.cloud_message_id = t.cloud_message_id AND l.removed_at IS NULL ORDER BY l.id LIMIT 1)', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')  /*LIST:file*/
+    ) k(kind, tab, local_col, deal_col, removed_expr)                                          -- no checklist kinds since 20261118120000                                           /*LIVE:list_rows*/
+   WHERE k.kind = p_kind;
+  IF v_tab IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  v_limit := least(greatest(coalesce(p_limit, 1000), 1), 1000);                               /*CAP:list_rows*/
+  EXECUTE format(
+    'SELECT coalesce(jsonb_agg(jsonb_build_object(''cloud_id'', x.id, ''cloud_deal_id'', x.deal_id, ''local_id'', x.local_id,
+                                                   ''content_hash'', x.content_hash, ''removed'', x.removed) ORDER BY x.id), ''[]''::jsonb),
+            count(*)::integer, (array_agg(x.id ORDER BY x.id DESC))[1]
+       FROM (SELECT t.id, %s AS deal_id, t.%I AS local_id, t.content_hash, (%s) AS removed
+               FROM public.%I t JOIN public.cloud_deals d ON d.id = %s
+              WHERE t.owner_user_id = $1 AND d.owner_user_id = $1 /*OWNER:list_rows*/
+                AND d.source_install_id = $2 /*INSTALL:list_rows*/
+                AND ($3 IS NULL OR t.id > $3)
+              ORDER BY t.id LIMIT $4) x',
+    v_deal, v_local, v_removed, v_tab, v_deal)
+    INTO v_rows, v_n, v_last USING v_uid, p_source_install_id, p_after, v_limit;
+  IF p_kind = 'message' THEN                                                                  /*LIST:channel_kind*/
+    SELECT coalesce(jsonb_agg(e.value || jsonb_build_object('channel_kind', m.channel_kind, 'local_id', m.local_message_id,
+                                                            'removed', (e.value ->> 'removed')::boolean OR m.removed_at IS NOT NULL)
+                              ORDER BY e.n), '[]'::jsonb)
+      INTO v_rows
+      FROM jsonb_array_elements(v_rows) WITH ORDINALITY e(value, n)
+      LEFT JOIN public.cloud_message_links l ON l.id = (e.value ->> 'cloud_id')::uuid
+      LEFT JOIN public.cloud_messages m ON m.id = l.cloud_message_id;                          /*LIST:message_row*/
+  END IF;
+  RETURN jsonb_build_object('ok', true, 'rows', v_rows,
+                            'next_after', CASE WHEN v_n = v_limit THEN v_last END);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_list_install_rows(uuid, uuid, text, uuid, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_list_install_rows(uuid, uuid, text, uuid, integer) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.set_my_cloud_autosave(p_expected_user_id uuid, p_enabled boolean, p_notice_version integer DEFAULT NULL,
+                                                      p_source_install_id uuid DEFAULT NULL) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_cur integer := public._cloud_autosave_current_notice_version();
+        v_d jsonb; v_fenced integer; v_ai integer;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('success', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('success', false, 'error', 'wrong_account'); END IF;   /*WHO:set*/
+  IF p_enabled IS NULL THEN RETURN jsonb_build_object('success', false, 'error', 'invalid_input'); END IF;
+  -- Default settings row (enabled = false), locked FOR UPDATE below; a refused call can leave it in place.
+  INSERT INTO public.cloud_autosave_settings (user_id) VALUES (v_uid) ON CONFLICT (user_id) DO NOTHING;
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR UPDATE;
+  IF p_enabled THEN
+    IF (SELECT l.licensed FROM public._cloud_autosave_license(v_uid) l) IS NOT TRUE THEN      /*SET:licence*/
+      RETURN jsonb_build_object('success', false, 'error', 'not_licensed');
+    END IF;
+    IF p_notice_version IS DISTINCT FROM v_cur THEN                                          /*SET:notice*/
+      RETURN jsonb_build_object('success', false, 'error', 'notice_outdated');
+    END IF;
+    UPDATE public.cloud_autosave_settings
+       SET enabled = true, notice_version = p_notice_version, accepted_at = now(), enabled_at = now(), updated_at = now()
+     WHERE user_id = v_uid;
+    RETURN jsonb_build_object('success', true, 'enabled', true);
+  END IF;
+  -- One computer (20261123100000): while the switch is on, a computer is active and the caller is licensed, only the
+  -- active computer turns off.
+  IF coalesce((SELECT w.one_computer FROM public.cloud_release_switches w WHERE w.id), false)                 /*SET:active:switch*/
+     AND (SELECT x.active_install_id FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid) IS NOT NULL
+     AND (SELECT l.licensed FROM public._cloud_autosave_license(v_uid) l) IS TRUE THEN                        /*SET:active:licence*/
+    IF p_source_install_id IS NULL THEN                                                                      /*SET:active:required*/
+      RETURN jsonb_build_object('success', false, 'error', 'install_required');
+    END IF;
+    IF p_source_install_id IS DISTINCT FROM
+       (SELECT x.active_install_id FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid) THEN       /*SET:active:other*/
+      RETURN jsonb_build_object('success', false, 'error', 'computer_not_active');
+    END IF;
+  END IF;
+  -- Off: one unit. Any error undoes all of it and the call is refused.
+  BEGIN
+    UPDATE public.cloud_autosave_settings SET enabled = false, disabled_at = now(), updated_at = now() WHERE user_id = v_uid;
+    UPDATE public.cloud_autosave_settings SET active_install_id = NULL, active_since = NULL WHERE user_id = v_uid;   /*SET:active:clear*/
+    PERFORM 1 FROM public.cloud_todo_feed_head h WHERE h.owner_user_id = v_uid FOR UPDATE;      /*SET:head*/
+    SELECT jsonb_build_object(
+      'deals', (SELECT count(*) FROM public.cloud_deals WHERE owner_user_id = v_uid),
+      'parties', (SELECT count(*) FROM public.cloud_deal_parties WHERE owner_user_id = v_uid),
+      'checklists', (SELECT count(*) FROM public.cloud_deal_checklists WHERE owner_user_id = v_uid),
+      'checklist_items', (SELECT count(*) FROM public.cloud_deal_checklist_items WHERE owner_user_id = v_uid),
+      'messages', (SELECT count(*) FROM public.cloud_messages WHERE owner_user_id = v_uid),
+      'files', (SELECT count(*) FROM public.cloud_message_files WHERE owner_user_id = v_uid),
+      'todo_history', (SELECT count(*) FROM public.cloud_todo_history WHERE owner_user_id = v_uid)) INTO v_d;
+    DELETE FROM public.cloud_todo_history WHERE owner_user_id = v_uid;                            /*SET:history*/
+    DELETE FROM public.cloud_deals WHERE owner_user_id = v_uid;                                  /*SET:delete*/
+    DELETE FROM public.cloud_messages WHERE owner_user_id = v_uid;                               /*SET:messages*/
+    DELETE FROM public.cloud_todo_ops WHERE owner_user_id = v_uid;                                /*SET:ops*/
+    DELETE FROM public.cloud_removed_installs WHERE owner_user_id = v_uid;                        /*SET:installs*/
+    DELETE FROM public.cloud_todo_feed_head WHERE owner_user_id = v_uid;                          /*SET:feed_head*/
+    UPDATE public.cloud_blobs SET purge_requested_at = now()
+     WHERE owner_user_id = v_uid AND purge_requested_at IS NULL;                                 /*SET:fence*/
+    GET DIAGNOSTICS v_fenced = ROW_COUNT;
+    IF to_regprocedure('public._mcp_disconnect_all_for(uuid,text)') IS NOT NULL THEN            /*SET:mcp*/
+      v_ai := public._mcp_disconnect_all_for(v_uid, 'cloud_off');
+    END IF;
+  EXCEPTION WHEN OTHERS THEN                                                                     /*SET:unit*/
+    RETURN jsonb_build_object('success', false, 'error', 'turn_off_failed');
+  END;
+  RETURN jsonb_build_object('success', true, 'enabled', false, 'deleted', v_d, 'blobs_fenced', v_fenced,
+                            'ai_apps_disconnected', v_ai);
+END $f$;
+REVOKE ALL ON FUNCTION public.set_my_cloud_autosave(uuid, boolean, integer, uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.set_my_cloud_autosave(uuid, boolean, integer, uuid) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_delete_deal(p_expected_user_id uuid, p_cloud_deal_id uuid) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; v_d jsonb;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:delete_deal*/
+  IF p_cloud_deal_id IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF NOT EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid) THEN   /*NOHEAD:delete_deal*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_found');
+  END IF;
+  PERFORM public._cloud_todo_take_seq(v_uid, 0);                                             /*HEAD:delete_deal*/
+  SELECT d.id INTO v_deal FROM public.cloud_deals d
+   WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid                                  /*OWNER:delete_deal*/
+   FOR UPDATE;
+  IF v_deal IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_found'); END IF;
+  SELECT jsonb_build_object(
+    'parties', (SELECT count(*) FROM public.cloud_deal_parties WHERE cloud_deal_id = v_deal),
+    'checklists', (SELECT count(*) FROM public.cloud_deal_checklists WHERE cloud_deal_id = v_deal),
+    'checklist_items', (SELECT count(*) FROM public.cloud_deal_checklist_items WHERE cloud_deal_id = v_deal),
+    'messages', (SELECT count(*) FROM public.cloud_message_links WHERE cloud_deal_id = v_deal),
+    'files', (SELECT count(*) FROM public.cloud_message_files f
+               WHERE f.cloud_message_id IN (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.cloud_deal_id = v_deal)
+                 AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links o
+                                  WHERE o.cloud_message_id = f.cloud_message_id AND o.cloud_deal_id <> v_deal AND o.removed_at IS NULL))) INTO v_d;
+  PERFORM public._cloud_todo_soft_remove_deal(v_uid, v_deal, 'deal',
+            jsonb_build_object('kind', 'desktop', 'ref', NULL, 'label', 'Keepr desktop'));     /*DELETE:soft*/
+  RETURN jsonb_build_object('ok', true, 'deleted', v_d, 'blobs_fenced', 0, 'restorable', true);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_delete_deal(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_delete_deal(uuid, uuid) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public._cloud_todo_purge_deal(p_owner uuid, p_deal uuid) RETURNS text
+LANGUAGE plpgsql VOLATILE SET search_path = '' AS $f$
+DECLARE v_rem timestamptz; v_found boolean; v_blobs uuid[]; v_max bigint; v_mark bigint; v_msgs uuid[];
+BEGIN
+  IF p_owner IS NULL OR (auth.uid() IS DISTINCT FROM p_owner AND auth.role() IS DISTINCT FROM 'service_role') THEN   /*PURGEDEAL:caller*/
+    RAISE EXCEPTION 'purge_deal: not allowed' USING ERRCODE = '42501';
+  END IF;
+  PERFORM public._cloud_todo_take_seq(p_owner, 0);
+  SELECT true, d.removed_at INTO v_found, v_rem FROM public.cloud_deals d WHERE d.id = p_deal AND d.owner_user_id = p_owner FOR UPDATE;
+  IF v_found IS NULL THEN RETURN 'not_found'; END IF;
+  IF v_rem IS NULL THEN RETURN 'not_removed'; END IF;                                               /*PURGEDEAL:removed*/
+  SELECT coalesce(array_agg(x.id), '{}') INTO v_msgs FROM (
+    SELECT m.id FROM public.cloud_messages m
+     WHERE m.owner_user_id = p_owner
+       AND m.id IN (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.cloud_deal_id = p_deal AND l.owner_user_id = p_owner)
+     ORDER BY m.source_install_id, m.channel_kind, m.local_message_id FOR UPDATE) x;           /*PURGEDEAL:messages*/
+  SELECT greatest((SELECT max(change_seq) FROM public.cloud_deals WHERE id = p_deal),
+                  (SELECT max(change_seq) FROM public.cloud_deal_checklists WHERE cloud_deal_id = p_deal),
+                  (SELECT max(change_seq) FROM public.cloud_deal_checklist_items WHERE cloud_deal_id = p_deal),
+                  (SELECT max(change_seq) FROM public.cloud_todo_history WHERE cloud_deal_id = p_deal)) INTO v_max;
+  DELETE FROM public.cloud_todo_history h WHERE h.cloud_deal_id = p_deal AND h.owner_user_id = p_owner;
+  DELETE FROM public.cloud_deals d WHERE d.id = p_deal AND d.owner_user_id = p_owner;               /*PURGEDEAL:delete*/
+  v_blobs := public._cloud_message_orphans(p_owner, v_msgs);                                       /*PURGEDEAL:orphans*/
+  PERFORM public._cloud_fence_unreferenced(p_owner, v_blobs);                                      /*PURGEDEAL:fence*/
+  v_mark := (public._cloud_todo_take_seq(p_owner, 1))[1];                                         /*MARK:purge_deal*/
+  UPDATE public.cloud_todo_feed_head h SET forgotten_through_seq = greatest(h.forgotten_through_seq, coalesce(v_max, 0)),
+         forgotten_at = v_mark
+   WHERE h.owner_user_id = p_owner;
+  RETURN 'purged';
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_todo_purge_deal(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public._cloud_fence_unreferenced(p_owner uuid, p_blob_ids uuid[]) RETURNS integer
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE n integer;
+BEGIN
+  IF auth.uid() IS DISTINCT FROM p_owner AND auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'not allowed' USING ERRCODE = '42501';
+  END IF;
+  IF p_owner IS NULL OR p_blob_ids IS NULL OR cardinality(p_blob_ids) = 0 THEN RETURN 0; END IF;
+  PERFORM 1 FROM public.cloud_blobs b
+   WHERE b.id = ANY (p_blob_ids) AND b.owner_user_id = p_owner AND b.purge_requested_at IS NULL
+   ORDER BY b.id FOR UPDATE;
+  UPDATE public.cloud_blobs b SET purge_requested_at = now()
+   WHERE b.id = ANY (p_blob_ids) AND b.owner_user_id = p_owner AND b.purge_requested_at IS NULL
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id);    /*FENCE:unreferenced*/
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_fence_unreferenced(uuid, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.cloud_blob_erase_claim(p_dry_run boolean DEFAULT true, p_limit integer DEFAULT 500,
+  p_row_limit integer DEFAULT 5000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_run uuid;
+  v_cut timestamptz := now() - interval '24 hours';                                          /*AGE:cut*/
+  v_msg uuid[] := '{}';
+  v_link uuid[] := '{}';
+  r record;
+  v_k integer;
+  v_n_msg integer := 0;
+  v_n_link integer := 0;
+  v_n_file integer := 0;
+  v_n_dep integer := 0;
+  v_n_fence integer := 0;
+  v_n_orphan integer := 0;
+  v_n_blobs integer := 0;
+  v_n_rowless integer := 0;
+  v_blobs jsonb := '[]'::jsonb;
+  v_rowless jsonb := '[]'::jsonb;
+  v_owners jsonb := '[]'::jsonb;
+  v_counts jsonb;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000
+     OR p_row_limit IS NULL OR p_row_limit NOT BETWEEN 1 AND 20000 THEN
+    RAISE EXCEPTION 'erase parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+
+  INSERT INTO public.cloud_blob_erase_runs (mode)
+    VALUES (CASE WHEN p_dry_run THEN 'dry_run' ELSE 'live' END)
+    RETURNING id INTO v_run;
+
+  IF p_dry_run THEN                                                                          /*MODE:claim*/
+    SELECT count(*) INTO v_n_msg FROM (
+      SELECT 1 FROM public.cloud_messages m WHERE m.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_link FROM (
+      SELECT 1 FROM public.cloud_message_links l WHERE l.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_dep FROM public.cloud_message_files f
+     WHERE f.removed_at IS NULL
+       AND f.cloud_message_id IN (SELECT m.id FROM public.cloud_messages m WHERE m.removed_at < v_cut LIMIT p_row_limit);
+    SELECT count(*) INTO v_n_file FROM (
+      SELECT 1 FROM public.cloud_message_files f WHERE f.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_orphan FROM (
+      SELECT 1 FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NULL
+         AND greatest(b.created_at, coalesce(b.uploaded_at, b.created_at)) < v_cut
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_n_blobs FROM (
+      SELECT 1 FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_n_rowless FROM (
+      SELECT 1 FROM storage.objects o
+       WHERE o.bucket_id = 'cloud-deal-files' AND o.created_at < v_cut
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name)
+       LIMIT p_limit) x;
+  ELSE
+    DELETE FROM public.cloud_blob_erase_runs WHERE started_at < now() - interval '30 days';
+    DELETE FROM public.cloud_blob_erase_leases WHERE leased_until < now();
+
+    -- a. messages removed more than 24 h ago (rows another call holds are skipped)
+    SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_msg FROM (
+      SELECT m.id FROM public.cloud_messages m
+       WHERE m.removed_at < v_cut                                                            /*HARD:messages_age*/
+       ORDER BY m.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) x;
+    -- their live file rows are removed first, their blobs fenced
+    FOR r IN SELECT f.owner_user_id AS owner, array_agg(f.id ORDER BY f.id) AS ids,
+                    coalesce(array_agg(f.blob_id) FILTER (WHERE f.blob_id IS NOT NULL), '{}') AS blobs
+               FROM (SELECT x.id, x.owner_user_id, x.blob_id FROM public.cloud_message_files x
+                      WHERE x.cloud_message_id = ANY (v_msg) AND x.removed_at IS NULL
+                      ORDER BY x.id FOR UPDATE) f
+              GROUP BY f.owner_user_id ORDER BY f.owner_user_id LOOP
+      UPDATE public.cloud_message_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+             filename = NULL, blob_id = NULL                                                 /*HARD:message_files*/
+       WHERE f.id = ANY (r.ids) AND f.removed_at IS NULL;
+      GET DIAGNOSTICS v_k = ROW_COUNT;
+      v_n_dep := v_n_dep + v_k;
+      v_n_fence := v_n_fence + public._cloud_fence_unreferenced(r.owner, r.blobs);
+    END LOOP;
+    -- re-checked inside the DELETE: a message written again since it was selected is kept (its links and files go
+    -- with it by their keys)
+    DELETE FROM public.cloud_messages m WHERE m.id = ANY (v_msg) AND m.removed_at < v_cut;   /*HARD:messages_recheck*/
+    GET DIAGNOSTICS v_n_msg = ROW_COUNT;
+
+    -- b. links removed more than 24 h ago (whatever their message's state; they hold no content)
+    SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_link FROM (
+      SELECT l.id FROM public.cloud_message_links l
+       WHERE l.removed_at < v_cut                                                            /*HARD:links_age*/
+       ORDER BY l.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) x;
+    DELETE FROM public.cloud_message_links l WHERE l.id = ANY (v_link) AND l.removed_at < v_cut;
+    GET DIAGNOSTICS v_n_link = ROW_COUNT;
+
+    -- c. file rows removed more than 24 h ago; a blob such a row still holds is fenced after the row is gone
+    FOR r IN SELECT f.owner_user_id AS owner, array_agg(f.id ORDER BY f.id) AS ids,
+                    coalesce(array_agg(f.blob_id) FILTER (WHERE f.blob_id IS NOT NULL), '{}') AS blobs
+               FROM (SELECT x.id, x.owner_user_id, x.blob_id FROM public.cloud_message_files x
+                      WHERE x.removed_at < v_cut                                             /*HARD:files_age*/
+                      ORDER BY x.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) f
+              GROUP BY f.owner_user_id ORDER BY f.owner_user_id LOOP
+      DELETE FROM public.cloud_message_files f WHERE f.id = ANY (r.ids) AND f.removed_at < v_cut;
+      GET DIAGNOSTICS v_k = ROW_COUNT;
+      v_n_file := v_n_file + v_k;
+      v_n_fence := v_n_fence + public._cloud_fence_unreferenced(r.owner, r.blobs);
+    END LOOP;
+
+    -- d. blobs older than 24 h that no file row references: lock, then check references (in the helper)
+    FOR r IN SELECT b.owner_user_id AS owner, array_agg(b.id ORDER BY b.id) AS ids
+               FROM (SELECT x.id, x.owner_user_id FROM public.cloud_blobs x
+                      WHERE x.purge_requested_at IS NULL
+                        AND greatest(x.created_at, coalesce(x.uploaded_at, x.created_at)) < v_cut   /*ORPHAN:age*/
+                        AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = x.id)
+                      ORDER BY x.created_at, x.id LIMIT p_limit) b
+              GROUP BY b.owner_user_id ORDER BY b.owner_user_id LOOP
+      v_n_orphan := v_n_orphan + public._cloud_fence_unreferenced(r.owner, r.ids);          /*ORPHAN:fence*/
+    END LOOP;
+
+    -- e. fenced blobs that no file row references and no other run holds
+    WITH c AS (
+      SELECT b.id, b.storage_path FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NOT NULL                                                /*ERASE:fenced*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id)  /*ERASE:unreferenced*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blob_erase_leases l
+                          WHERE l.blob_id = b.id AND l.leased_until >= now())                /*ERASE:lease*/
+       ORDER BY b.purge_requested_at, b.id LIMIT p_limit
+       FOR UPDATE OF b SKIP LOCKED
+    ), l AS (
+      INSERT INTO public.cloud_blob_erase_leases (blob_id, run_id, leased_until)
+      SELECT c.id, v_run, now() + interval '5 minutes' FROM c
+      ON CONFLICT (blob_id) DO UPDATE SET run_id = EXCLUDED.run_id, leased_until = EXCLUDED.leased_until
+      RETURNING blob_id
+    )
+    SELECT coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'path', c.storage_path) ORDER BY c.id), '[]'::jsonb),
+           count(*)::integer
+      INTO v_blobs, v_n_blobs FROM c;
+
+    -- f. objects with no cloud_blobs row (left when a user's rows cascaded away)
+    SELECT coalesce(jsonb_agg(z.name ORDER BY z.name), '[]'::jsonb), count(*)::integer INTO v_rowless, v_n_rowless FROM (
+      SELECT o.name FROM storage.objects o
+       WHERE o.bucket_id = 'cloud-deal-files' AND o.created_at < v_cut                       /*ROWLESS:age*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name)
+       ORDER BY o.created_at, o.name LIMIT p_limit) z;
+  END IF;
+
+  -- g. owners whose live messages (or their live files) belong to a computer that is not the active one, by the
+  -- message's own computer; oldest move first
+  SELECT coalesce(jsonb_agg(o.user_id ORDER BY o.since NULLS FIRST, o.user_id), '[]'::jsonb) INTO v_owners FROM (
+    SELECT s.user_id, s.active_since AS since FROM public.cloud_autosave_settings s
+     WHERE coalesce((SELECT bool_or(w.one_computer) FROM public.cloud_release_switches w), false)   /*OWNERS:switch*/
+       AND s.active_install_id IS NOT NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m
+                    WHERE m.owner_user_id = s.user_id AND m.removed_at IS NULL
+                      AND m.source_install_id IS DISTINCT FROM s.active_install_id)                 /*OWNERS:message_install*/
+     ORDER BY s.active_since NULLS FIRST, s.user_id
+     LIMIT 200) o;
+
+  v_counts := jsonb_build_object(
+    'messages_hard_deleted', v_n_msg, 'links_hard_deleted', v_n_link, 'files_hard_deleted', v_n_file,
+    'files_removed_with_message', v_n_dep,
+    'blobs_fenced_by_delete', v_n_fence, 'orphans_fenced', v_n_orphan, 'blobs_listed', v_n_blobs,
+    'rowless_listed', v_n_rowless, 'scrub_owners', jsonb_array_length(v_owners),
+    'listing_capped', (v_n_blobs >= p_limit)::integer + (v_n_rowless >= p_limit)::integer);   /*COUNT:listing_capped*/
+  UPDATE public.cloud_blob_erase_runs SET counts = v_counts WHERE id = v_run;
+
+  RETURN jsonb_build_object('run_id', v_run, 'dry_run', p_dry_run, 'counts', v_counts,
+                            'blobs', v_blobs, 'rowless', v_rowless, 'scrub_owners', v_owners);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_blob_erase_claim(boolean, integer, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_claim(boolean, integer, integer) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.cloud_blob_erase_finish(p_run_id uuid, p_blob_ids uuid[], p_counts jsonb, p_outcome text)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_ids uuid[] := coalesce(p_blob_ids, '{}');
+  v_deleted integer := 0;
+  v_counts jsonb;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_outcome IS NULL OR p_outcome NOT IN ('ok', 'partial', 'failed') OR cardinality(v_ids) > 1000 THEN
+    RAISE EXCEPTION 'bad finish argument' USING ERRCODE = '22023';
+  END IF;
+  IF (SELECT r.mode FROM public.cloud_blob_erase_runs r WHERE r.id = p_run_id) IS DISTINCT FROM 'live' THEN
+    v_ids := '{}';                                                                           /*FINISH:live_only*/
+  END IF;
+
+  DELETE FROM public.cloud_blobs b
+   WHERE b.id = ANY (v_ids)
+     AND b.purge_requested_at IS NOT NULL                                                    /*FINISH:fenced*/
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id)      /*FINISH:unreferenced*/
+     AND NOT EXISTS (SELECT 1 FROM storage.objects o
+                      WHERE o.bucket_id = 'cloud-deal-files' AND o.name = b.storage_path);   /*FINISH:object_gone*/
+  GET DIAGNOSTICS v_deleted = ROW_COUNT;
+  DELETE FROM public.cloud_blob_erase_leases l WHERE l.blob_id = ANY (v_ids);
+
+  -- counts only: snake_case keys with numeric values
+  SELECT coalesce(jsonb_object_agg(k, v), '{}'::jsonb) INTO v_counts
+    FROM jsonb_each(coalesce(p_counts, '{}'::jsonb)) AS e(k, v)
+   WHERE k ~ '^[a-z][a-z0-9_]{0,63}$' AND jsonb_typeof(v) = 'number';
+
+  UPDATE public.cloud_blob_erase_runs r
+     SET ended_at = now(),
+         outcome = p_outcome,
+         counts = v_counts || r.counts || jsonb_build_object(
+                    'blob_rows_deleted', v_deleted,
+                    'blob_rows_kept', cardinality(v_ids) - v_deleted)
+   WHERE r.id = p_run_id;
+
+  RETURN jsonb_build_object('blob_rows_deleted', v_deleted, 'blob_rows_kept', cardinality(v_ids) - v_deleted);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_blob_erase_finish(uuid, uuid[], jsonb, text) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_finish(uuid, uuid[], jsonb, text) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.cloud_blob_erase_scrub(p_run_id uuid, p_owner uuid, p_dry_run boolean DEFAULT true,
+  p_limit integer DEFAULT 1000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_found boolean;
+  v_active uuid;
+  v_on boolean;
+  v_files uuid[] := '{}';
+  v_msgs uuid[] := '{}';
+  v_blobs uuid[] := '{}';
+  v_nf integer := 0;
+  v_nm integer := 0;
+  v_fenced integer := 0;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_owner IS NULL OR p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000 THEN
+    RAISE EXCEPTION 'scrub parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+
+  IF p_dry_run THEN                                                                          /*MODE:scrub*/
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner;
+  ELSE
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner
+       FOR SHARE SKIP LOCKED;                                                                /*SCRUB:settings_lock*/
+  END IF;
+  IF v_found IS NOT TRUE THEN
+    IF EXISTS (SELECT 1 FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner) THEN
+      UPDATE public.cloud_blob_erase_runs r
+         SET counts = r.counts || jsonb_build_object('scrub_skipped', coalesce((r.counts ->> 'scrub_skipped')::bigint, 0) + 1)
+       WHERE r.id = p_run_id;
+      RETURN jsonb_build_object('state', 'skipped', 'scrubbed', 0, 'more', false);
+    END IF;
+    RETURN jsonb_build_object('state', 'none', 'scrubbed', 0, 'more', false);
+  END IF;
+  IF p_dry_run THEN
+    v_on := coalesce((SELECT bool_or(w.one_computer) FROM public.cloud_release_switches w), false);
+  ELSE
+    v_on := coalesce((SELECT bool_or(x.one_computer)
+                        FROM (SELECT w.one_computer FROM public.cloud_release_switches w FOR SHARE) x), false);   /*SCRUB:switch*/
+  END IF;
+  IF NOT v_on OR v_active IS NULL THEN                                                       /*SCRUB:applies*/
+    RETURN jsonb_build_object('state', 'not_applicable', 'scrubbed', 0, 'more', false);
+  END IF;
+
+  IF p_dry_run THEN
+    SELECT count(*) INTO v_nf FROM (
+      SELECT 1 FROM public.cloud_message_files f
+       WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+         AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.owner_user_id = p_owner
+                      AND m.source_install_id IS DISTINCT FROM v_active)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_nm FROM (
+      SELECT 1 FROM public.cloud_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND m.source_install_id IS DISTINCT FROM v_active
+       LIMIT p_limit - v_nf) x;
+    UPDATE public.cloud_blob_erase_runs r
+       SET counts = r.counts || jsonb_build_object('rows_would_scrub',
+                      coalesce((r.counts ->> 'rows_would_scrub')::bigint, 0) + v_nf + v_nm)
+     WHERE r.id = p_run_id;
+    RETURN jsonb_build_object('state', 'dry_run', 'scrubbed', 0, 'would_scrub', v_nf + v_nm, 'more', false);
+  END IF;
+
+  -- file rows first (they hold the blobs), id order; a file belongs to the computer of its message
+  SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}'),
+         coalesce(array_agg(x.blob_id) FILTER (WHERE x.blob_id IS NOT NULL), '{}')
+    INTO v_files, v_blobs FROM (
+    SELECT f.id, f.blob_id FROM public.cloud_message_files f
+     WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.owner_user_id = p_owner
+                    AND m.source_install_id IS DISTINCT FROM v_active)                       /*SCRUB:inactive_files*/
+     ORDER BY f.id LIMIT p_limit
+     FOR UPDATE OF f) x;
+  UPDATE public.cloud_message_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+         filename = NULL, blob_id = NULL                                                     /*SCRUB:files*/
+   WHERE f.id = ANY (v_files) AND f.removed_at IS NULL
+     AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id
+                  AND m.source_install_id IS DISTINCT FROM v_active);                        /*SCRUB:recheck_files*/
+  GET DIAGNOSTICS v_nf = ROW_COUNT;
+
+  IF v_nf < p_limit THEN
+    -- messages of another computer, by the message's own computer, key order; scrubbed and removed with their links
+    SELECT coalesce(array_agg(x.id), '{}') INTO v_msgs FROM (
+      SELECT m.id FROM public.cloud_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND m.source_install_id IS DISTINCT FROM v_active                                   /*SCRUB:inactive_messages*/
+       ORDER BY m.source_install_id, m.channel_kind, m.local_message_id LIMIT p_limit - v_nf
+       FOR UPDATE OF m) x;
+    UPDATE public.cloud_messages m SET removed_at = now(), version = m.version + 1, updated_at = now(),
+           subject = NULL, body_text = NULL, body_truncated = false, participants = NULL      /*SCRUB:messages*/
+     WHERE m.id = ANY (v_msgs) AND m.removed_at IS NULL
+       AND m.source_install_id IS DISTINCT FROM v_active;                                    /*SCRUB:recheck_messages*/
+    GET DIAGNOSTICS v_nm = ROW_COUNT;
+    UPDATE public.cloud_message_links l SET removed_at = now(), version = l.version + 1, updated_at = now()
+     WHERE l.cloud_message_id = ANY (v_msgs) AND l.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = l.cloud_message_id AND m.removed_at IS NOT NULL);   /*SCRUB:links*/
+  END IF;
+
+  v_fenced := public._cloud_fence_unreferenced(p_owner, v_blobs);                            /*SCRUB:fence*/
+
+  UPDATE public.cloud_blob_erase_runs r
+     SET counts = r.counts || jsonb_build_object(
+           'rows_scrubbed', coalesce((r.counts ->> 'rows_scrubbed')::bigint, 0) + v_nf + v_nm,
+           'scrub_batches', coalesce((r.counts ->> 'scrub_batches')::bigint, 0) + 1,
+           'blobs_fenced_by_scrub', coalesce((r.counts ->> 'blobs_fenced_by_scrub')::bigint, 0) + v_fenced)
+   WHERE r.id = p_run_id;
+
+  RETURN jsonb_build_object('state', 'scrubbed', 'scrubbed', v_nf + v_nm, 'files', v_nf, 'messages', v_nm,
+                            'fenced', v_fenced, 'more', (v_nf + v_nm) >= p_limit);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO service_role;
+
+-- ============================================================================ cross-table keys: the last DDL
+-- Adding a key takes SHARE ROW EXCLUSIVE on the table it references (auth.users, cloud_deals, cloud_blobs) until commit.
+ALTER TABLE public.cloud_messages DROP CONSTRAINT IF EXISTS cloud_messages_owner_fk;
+ALTER TABLE public.cloud_message_links DROP CONSTRAINT IF EXISTS cloud_message_links_owner_fk;
+ALTER TABLE public.cloud_message_files DROP CONSTRAINT IF EXISTS cloud_message_files_owner_fk;
+ALTER TABLE public.cloud_message_links DROP CONSTRAINT IF EXISTS cloud_message_links_deal_fk;
+ALTER TABLE public.cloud_message_files DROP CONSTRAINT IF EXISTS cloud_message_files_blob_fk;
+DO $fkt4271m1$ BEGIN PERFORM pg_catalog.set_config('keepr.m4271_fk_start', clock_timestamp()::text, true); END $fkt4271m1$;
+ALTER TABLE public.cloud_messages ADD CONSTRAINT cloud_messages_owner_fk FOREIGN KEY (owner_user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+ALTER TABLE public.cloud_message_links ADD CONSTRAINT cloud_message_links_owner_fk FOREIGN KEY (owner_user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+ALTER TABLE public.cloud_message_files ADD CONSTRAINT cloud_message_files_owner_fk FOREIGN KEY (owner_user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+ALTER TABLE public.cloud_message_links ADD CONSTRAINT cloud_message_links_deal_fk FOREIGN KEY (cloud_deal_id, owner_user_id) REFERENCES public.cloud_deals(id, owner_user_id) ON DELETE CASCADE;
+ALTER TABLE public.cloud_message_files ADD CONSTRAINT cloud_message_files_blob_fk FOREIGN KEY (blob_id, owner_user_id) REFERENCES public.cloud_blobs(id, owner_user_id) ON DELETE SET NULL (blob_id);
+-- ============================================================================ post-check
+DO $post4271m1$
+DECLARE v jsonb; bad text[];
+BEGIN
+  SELECT jsonb_build_object(
+    'cloud_upsert_messages', (SELECT md5(p.prosrc) = '59c5fa90b6ddf25d566e210503b4faac' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)'::regprocedure),
+    'cloud_upsert_files', (SELECT md5(p.prosrc) = 'c582353b0008f98ec084830cd762a3b2' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'::regprocedure),
+    'cloud_tombstone', (SELECT md5(p.prosrc) = 'dbbeb05a945a1a0bebb638db8254f37c' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_tombstone(uuid,uuid,text,uuid[])'::regprocedure),
+    'cloud_list_install_rows', (SELECT md5(p.prosrc) = 'a6946f271a8d9492595d36dbf4b51f11' AND p.prosecdef = true AND p.provolatile = 's'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)'::regprocedure),
+    'set_my_cloud_autosave', (SELECT md5(p.prosrc) = '4af58ae42a0b2bb90deec5793599f704' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.set_my_cloud_autosave(uuid,boolean,integer,uuid)'::regprocedure),
+    'cloud_delete_deal', (SELECT md5(p.prosrc) = '8890663b333c5bfe6ef6d79dd8174cb4' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_delete_deal(uuid,uuid)'::regprocedure),
+    '_cloud_todo_purge_deal', (SELECT md5(p.prosrc) = '682278137a4b376696d45d118f4f6913' AND p.prosecdef = false AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_todo_purge_deal(uuid,uuid)'::regprocedure),
+    '_cloud_fence_unreferenced', (SELECT md5(p.prosrc) = 'd0132bbeebc49feeb596703cdaeac558' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_fence_unreferenced(uuid,uuid[])'::regprocedure),
+    'cloud_blob_erase_claim', (SELECT md5(p.prosrc) = '3ddf2b6857085524aca99bbc2ee5a7b6' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres', 'service_role']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_blob_erase_claim(boolean,integer,integer)'::regprocedure),
+    'cloud_blob_erase_finish', (SELECT md5(p.prosrc) = '5d6b901cf17134e2a1ee0a84d9fe5d1d' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres', 'service_role']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_blob_erase_finish(uuid,uuid[],jsonb,text)'::regprocedure),
+    'cloud_blob_erase_scrub', (SELECT md5(p.prosrc) = 'dac1af69659425e8412967b82c59e423' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres', 'service_role']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure),
+    '_cloud_message_orphans', (SELECT md5(p.prosrc) = '8cb9f8a6d17567a2b8e62aa45d0e8458' AND p.prosecdef = false AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_message_orphans(uuid,uuid[])'::regprocedure),
+    '_cloud_message_scope_gate', (SELECT md5(p.prosrc) = '168a10b46aa5a23fcd7e27d4d81b430a' AND p.prosecdef = false AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_message_scope_gate()'::regprocedure),
+    '_cloud_retired_table_refuse', (SELECT md5(p.prosrc) = '00c208f6fcaeb35d19582160dc58240c' AND p.prosecdef = false AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_retired_table_refuse()'::regprocedure),
+    'columns', (SELECT bool_and((SELECT string_agg(a.attname || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod), ',' ORDER BY a.attnum)
+                                   FROM pg_catalog.pg_attribute a WHERE a.attrelid = x.rel AND a.attnum > 0 AND NOT a.attisdropped) = x.cols)
+                  FROM (VALUES ('public.cloud_messages'::regclass, 'id uuid,owner_user_id uuid,source_install_id uuid,channel_kind text,local_message_id text,channel text,direction text,subject text,body_text text,body_truncated boolean,participants jsonb,thread_key text,sent_at timestamp with time zone,received_at timestamp with time zone,scope_reason text,version bigint,origin text,created_at timestamp with time zone,updated_at timestamp with time zone,removed_at timestamp with time zone'), ('public.cloud_message_links'::regclass, 'id uuid,owner_user_id uuid,cloud_message_id uuid,cloud_deal_id uuid,local_link_id text,link_source text,link_confidence double precision,match_reason text,linked_at timestamp with time zone,link_origin text,link_state text,hidden_from_export boolean,content_hash text,version bigint,origin text,source_updated_at timestamp with time zone,last_change_request_id uuid,created_at timestamp with time zone,updated_at timestamp with time zone,removed_at timestamp with time zone'), ('public.cloud_message_files'::regclass, 'id uuid,owner_user_id uuid,cloud_message_id uuid,local_attachment_id text,blob_id uuid,filename text,mime_type text,size_bytes bigint,not_saved_reason text,content_hash text,version bigint,origin text,source_updated_at timestamp with time zone,last_change_request_id uuid,created_at timestamp with time zone,updated_at timestamp with time zone,removed_at timestamp with time zone'), ('public.cloud_message_conversion_4271'::regclass, 'read_id uuid,old_message_id uuid')) x(rel, cols)),
+    'cloud_messages', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = 'public.cloud_messages'::regclass) AND NOT has_table_privilege('anon', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('authenticated', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('service_role', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_any_column_privilege('anon', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('authenticated', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('service_role', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, REFERENCES') AND has_table_privilege('mcp_reader', 'public.cloud_messages', 'SELECT') AND NOT has_table_privilege('mcp_reader', 'public.cloud_messages', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_messages' AND p.policyname = 'cloud_messages_select_own' AND p.roles = '{mcp_reader}' AND p.cmd = 'SELECT'),
+    'cloud_message_links', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = 'public.cloud_message_links'::regclass) AND NOT has_table_privilege('anon', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('authenticated', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('service_role', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_any_column_privilege('anon', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('authenticated', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('service_role', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, REFERENCES') AND has_table_privilege('mcp_reader', 'public.cloud_message_links', 'SELECT') AND NOT has_table_privilege('mcp_reader', 'public.cloud_message_links', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_message_links' AND p.policyname = 'cloud_message_links_select_own' AND p.roles = '{mcp_reader}' AND p.cmd = 'SELECT'),
+    'cloud_message_files', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = 'public.cloud_message_files'::regclass) AND NOT has_table_privilege('anon', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('authenticated', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('service_role', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_any_column_privilege('anon', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('authenticated', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('service_role', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, REFERENCES') AND has_table_privilege('mcp_reader', 'public.cloud_message_files', 'SELECT') AND NOT has_table_privilege('mcp_reader', 'public.cloud_message_files', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_message_files' AND p.policyname = 'cloud_message_files_select_own' AND p.roles = '{mcp_reader}' AND p.cmd = 'SELECT'),
+    'cloud_message_conversion_4271', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = 'public.cloud_message_conversion_4271'::regclass) AND NOT has_table_privilege('anon', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('authenticated', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('service_role', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_any_column_privilege('anon', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('authenticated', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('service_role', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_table_privilege('mcp_reader', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'),
+    'cross_table_keys', EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_messages_owner_fk' AND k.conrelid = 'public.cloud_messages'::regclass AND k.contype = 'f' AND k.convalidated) AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_message_links_owner_fk' AND k.conrelid = 'public.cloud_message_links'::regclass AND k.contype = 'f' AND k.convalidated) AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_message_files_owner_fk' AND k.conrelid = 'public.cloud_message_files'::regclass AND k.contype = 'f' AND k.convalidated) AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_message_links_deal_fk' AND k.conrelid = 'public.cloud_message_links'::regclass AND k.contype = 'f' AND k.convalidated) AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_message_files_blob_fk' AND k.conrelid = 'public.cloud_message_files'::regclass AND k.contype = 'f' AND k.convalidated),
+    'message_scope', EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.cloud_autosave_settings'::regclass
+                              AND a.attname = 'message_scope' AND NOT a.attisdropped)
+                     AND EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'cloud_autosave_settings_scope_gate'
+                                  AND t.tgrelid = 'public.cloud_autosave_settings'::regclass AND t.tgenabled = 'O'),
+    'retired_refused', (SELECT count(*) FROM pg_catalog.pg_trigger t WHERE t.tgenabled = 'O'
+                         AND ((t.tgname = 'cloud_deal_messages_retired' AND t.tgrelid = 'public.cloud_deal_messages'::regclass)
+                           OR (t.tgname = 'cloud_deal_files_retired' AND t.tgrelid = 'public.cloud_deal_files'::regclass))) = 2,
+    'retired_select_kept', has_table_privilege('authenticated', 'public.cloud_deal_messages', 'SELECT')
+                           AND has_table_privilege('authenticated', 'public.cloud_deal_files', 'SELECT'),
+    'retired_empty', NOT EXISTS (SELECT 1 FROM public.cloud_deal_messages),
+    'retired_named_by_readers_only', (SELECT coalesce(array_agg(x.sig || ' ' || x.m ORDER BY x.sig COLLATE "C"), '{}')
+                                        FROM (SELECT p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')' AS sig, md5(p.prosrc) AS m
+                                                FROM pg_catalog.pg_proc p
+                                               WHERE p.pronamespace = 'public'::regnamespace
+                                                 AND (strpos(p.prosrc, 'cloud_deal_messages') > 0 OR strpos(p.prosrc, 'cloud_deal_files') > 0)) x)
+                                     = ARRAY['_mcp_r_get_message(uuid, integer) 9ca086720cde47ec1c00397aabf4b78a', '_mcp_r_list_deal_messages(uuid, text, boolean, integer, timestamp with time zone, uuid) 6425dc966b1c478e3f0fb6e2631cf9d9', 'mcp_list_my_message_reads(text, integer) 98591cf030d80fe8742b00c231d65f76']) INTO v;
+  SELECT array_agg(e.key ORDER BY e.key) INTO bad FROM jsonb_each(v) e WHERE e.value IS DISTINCT FROM 'true'::jsonb;
+  PERFORM pg_catalog.set_config('keepr.m4271_fk_ms',
+            (round(extract(epoch FROM clock_timestamp() - nullif(current_setting('keepr.m4271_fk_start', true), '')::timestamptz) * 1000))::text, true);
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'POST-CHECK 20261203100000 FAILED: %', bad;
+  END IF;
+END
+$post4271m1$;$uc$; /*UCOPY:end*/
+      EXCEPTION WHEN raise_exception THEN
+        PERFORM set_config('fx.err', SQLERRM, true);
+      END;
+      res := pg_temp.pass(current_setting('fx.err') LIKE 'BACKLOG-4272 M1 conversion refused: % messages whose live copies differ in content' AND to_regclass('public.cloud_messages') IS NULL AND (SELECT count(*) FROM public.cloud_deal_messages m WHERE m.owner_user_id = pg_temp.f('A')) = current_setting('fx.n5')::int AND current_setting('fx.n5')::int >= 2,
+                          'refusal ' || coalesce(nullif(left(current_setting('fx.err'), 160), ''), 'none: M1 applied') || ' new table ' || coalesce(to_regclass('public.cloud_messages')::text, 'absent') || ' old rows ' || current_setting('fx.n5'));
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -448,8 +6101,2167 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:CC6_removed_copy_divergence_refuses*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      -- C-C6: a removed copy whose thread differs from the live copy (pre-M1 producers), then M1: conversion check failed
+      PERFORM set_config('fx.err', '', true);
+      /*UCOPY:m1_rollback*/ EXECUTE $uc$-- rollback-20261203100000.sql (generated by supabase/tests/backlog-4271-m1/gen.py; do not hand-edit)
+-- Rolls migration 20261203100000 back, after 20261203110000's rollback. lock_timeout first; a pre-check (the eleven functions at
+-- this migration's bodies, the three readers at their 20261123180000 bodies); the refusing triggers dropped; every
+-- link written back to cloud_deal_messages as a row with the link's id (content from its message; none on a removed
+-- link) and the read log restored from cloud_message_conversion_4271; the eleven statements of their frozen migrations,
+-- byte for byte; the new triggers, column, tables and functions dropped; the ledger row deleted; a post-check.
+SET LOCAL lock_timeout = '3s';
+DO $prerb4271m1$
+DECLARE r record; bad text[] := '{}'; v text;
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+      ('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)', '59c5fa90b6ddf25d566e210503b4faac'),
+      ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)', 'c582353b0008f98ec084830cd762a3b2'),
+      ('public.cloud_tombstone(uuid,uuid,text,uuid[])', 'dbbeb05a945a1a0bebb638db8254f37c'),
+      ('public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)', 'a6946f271a8d9492595d36dbf4b51f11'),
+      ('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)', '4af58ae42a0b2bb90deec5793599f704'),
+      ('public.cloud_delete_deal(uuid,uuid)', '8890663b333c5bfe6ef6d79dd8174cb4'),
+      ('public._cloud_todo_purge_deal(uuid,uuid)', '682278137a4b376696d45d118f4f6913'),
+      ('public._cloud_fence_unreferenced(uuid,uuid[])', 'd0132bbeebc49feeb596703cdaeac558'),
+      ('public.cloud_blob_erase_claim(boolean,integer,integer)', '3ddf2b6857085524aca99bbc2ee5a7b6'),
+      ('public.cloud_blob_erase_finish(uuid,uuid[],jsonb,text)', '5d6b901cf17134e2a1ee0a84d9fe5d1d'),
+      ('public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)', 'dac1af69659425e8412967b82c59e423'),
+      ('public._mcp_r_get_message(uuid,integer)', '9ca086720cde47ec1c00397aabf4b78a'),
+      ('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)', '6425dc966b1c478e3f0fb6e2631cf9d9'),
+      ('public.mcp_list_my_message_reads(text,integer)', '98591cf030d80fe8742b00c231d65f76')
+    ) x(sig, want) LOOP
+    v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.sig));
+    IF v IS DISTINCT FROM r.want THEN bad := bad || (r.sig || ' ' || coalesce(v, 'missing')); END IF;
+  END LOOP;
+  IF pg_catalog.to_regclass('public.cloud_message_files') IS NOT NULL AND EXISTS (SELECT 1 FROM public.cloud_message_files) THEN
+    bad := bad || 'cloud_message_files has rows (they cannot be restored)'::text;                /*RB:no_files*/
+  END IF;
+  IF cardinality(bad) > 0 THEN
+    RAISE EXCEPTION 'ROLLBACK 20261203100000: not at the expected state: %', bad;
+  END IF;
+END
+$prerb4271m1$;
+DROP TRIGGER IF EXISTS cloud_deal_messages_retired ON public.cloud_deal_messages;
+DROP TRIGGER IF EXISTS cloud_deal_files_retired ON public.cloud_deal_files;
+DO $revconv4271m1$
+BEGIN
+  INSERT INTO public.cloud_deal_messages (id, owner_user_id, cloud_deal_id, channel_kind, local_message_id, local_link_id, channel,
+                                          direction, subject, body_text, body_truncated, participants, thread_key, sent_at,
+                                          received_at, link_source, link_confidence, match_reason, linked_at, link_origin, link_state,
+                                          hidden_from_export, content_hash, version, origin, source_updated_at,
+                                          last_change_request_id, created_at, updated_at, removed_at)
+  SELECT (x.r).* FROM (SELECT row(l.id, l.owner_user_id, l.cloud_deal_id, c.channel_kind, c.local_message_id, l.local_link_id, c.channel, c.direction, CASE WHEN l.removed_at IS NULL THEN c.subject END, CASE WHEN l.removed_at IS NULL THEN c.body_text END, CASE WHEN l.removed_at IS NULL THEN c.body_truncated ELSE false END, CASE WHEN l.removed_at IS NULL THEN c.participants END, c.thread_key, c.sent_at, c.received_at, l.link_source, l.link_confidence, l.match_reason, l.linked_at, l.link_origin, l.link_state, l.hidden_from_export, l.content_hash, l.version, l.origin, l.source_updated_at, l.last_change_request_id, l.created_at, l.updated_at, l.removed_at)::public.cloud_deal_messages AS r
+                         FROM public.cloud_message_links l JOIN public.cloud_messages c ON c.id = l.cloud_message_id) x;
+  UPDATE public.mcp_message_reads r SET cloud_message_id = k.old_message_id
+    FROM public.cloud_message_conversion_4271 k WHERE k.read_id = r.id;
+END
+$revconv4271m1$;
+CREATE OR REPLACE FUNCTION public.cloud_upsert_messages(p_expected_user_id uuid, p_source_install_id uuid, p_cloud_deal_id uuid, p_rows jsonb) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; r jsonb; i integer := 0; out jsonb := '[]'::jsonb;
+        cur record; v_status text; v_body text; v_trunc boolean; v_kind text; v_state text; v_bad text;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_entitled'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:messages*/
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public.cloud_autosave_entitled() IS NOT TRUE THEN                                       /*ENTITLED:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_entitled');
+  END IF;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  IF coalesce((SELECT w.messages_upload FROM public.cloud_release_switches w WHERE w.id), false) IS NOT TRUE THEN      /*GATE:upload:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'feature_off');
+  END IF;
+  SELECT d.id INTO v_deal FROM public.cloud_deals d
+   WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid                                  /*OWNER:messages*/
+     AND d.source_install_id = p_source_install_id                                           /*INSTALL:messages*/
+     AND d.removed_at IS NULL                                                             /*GATE:live:messages*/
+   FOR NO KEY UPDATE;
+  IF v_deal IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_found'); END IF;
+  IF jsonb_typeof(p_rows) IS DISTINCT FROM 'array' THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  IF jsonb_array_length(p_rows) > 500 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:rows:messages*/
+  IF octet_length(p_rows::text) > 16777216 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:bytes:messages*/
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    IF jsonb_typeof(r) IS DISTINCT FROM 'object'
+       OR jsonb_typeof(r -> 'local_id') IS DISTINCT FROM 'string' OR (length(r ->> 'local_id') BETWEEN 1 AND 200) IS NOT TRUE
+       OR ((r ->> 'content_hash') ~ '^[0-9a-f]{64}$') IS NOT TRUE
+       OR (r ->> 'channel_kind') IN ('email', 'text') IS NOT TRUE
+       OR jsonb_typeof(r -> 'hidden_from_export') IS DISTINCT FROM 'boolean'
+       OR (r ? 'base_version' AND jsonb_typeof(r -> 'base_version') <> 'null'
+           AND (jsonb_typeof(r -> 'base_version') <> 'number' OR NOT pg_input_is_valid(r ->> 'base_version', 'bigint'))) THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'invalid_input', 'detail', jsonb_build_object('index', i));
+    END IF;
+    i := i + 1;
+  END LOOP;
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    v_kind := r ->> 'channel_kind';
+    v_bad := public._cloud_bad_field(r, ARRAY['sent_at', 'received_at', 'linked_at', 'source_updated_at'],
+                                     ARRAY['link_confidence'], ARRAY[]::text[], ARRAY[]::text[]);
+    IF v_bad IS NULL AND r ->> 'channel' IS NOT NULL AND (r ->> 'channel') NOT IN ('email', 'sms', 'imessage') THEN v_bad := 'channel'; END IF;
+    IF v_bad IS NULL AND coalesce(r ->> 'link_origin', 'link') NOT IN ('link', 'review_queue') THEN v_bad := 'link_origin'; END IF;
+    IF v_bad IS NOT NULL THEN                                                                /*MSG:values*/
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'invalid_value', 'field', v_bad);
+      CONTINUE;
+    END IF;
+    IF coalesce(r ->> 'link_origin', 'link') = 'review_queue' THEN                            /*MSG:noqueue*/
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'review_queue_not_accepted');
+      CONTINUE;
+    END IF;
+    IF v_kind = 'text' AND r ->> 'thread_key' IS NULL THEN
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'thread_key_required');
+      CONTINUE;
+    END IF;
+    v_body := r ->> 'body_text'; v_trunc := false;
+    IF char_length(v_body) > 1000000 THEN v_body := left(v_body, 1000000); v_trunc := true; END IF;   /*MSG:truncate*/
+    v_state := CASE WHEN coalesce(r ->> 'link_origin', 'link') = 'review_queue' THEN 'suggested'
+                    WHEN r ->> 'match_reason' = 'address_missing' THEN 'needs_review'
+                    ELSE 'linked' END;                                                            /*MSG:linkstate*/
+    INSERT INTO public.cloud_deal_messages (owner_user_id, cloud_deal_id, channel_kind, local_message_id, thread_key, content_hash, version)
+    VALUES (v_uid, v_deal, v_kind, r ->> 'local_id', r ->> 'thread_key', r ->> 'content_hash', 0)
+    ON CONFLICT (cloud_deal_id, channel_kind, local_message_id) DO NOTHING;
+    SELECT * INTO cur FROM public.cloud_deal_messages
+     WHERE cloud_deal_id = v_deal AND channel_kind = v_kind AND local_message_id = r ->> 'local_id' FOR UPDATE;
+    v_status := public._cloud_row_status(cur.version, cur.removed_at, cur.content_hash, r ->> 'content_hash', (r ->> 'base_version')::bigint);
+    IF v_status = 'applied' THEN
+      UPDATE public.cloud_deal_messages SET
+        local_link_id = r ->> 'local_link_id', channel = r ->> 'channel', direction = r ->> 'direction',
+        subject = r ->> 'subject', body_text = v_body, body_truncated = v_trunc,
+        participants = CASE WHEN jsonb_typeof(r -> 'participants') = 'null' THEN NULL ELSE r -> 'participants' END,
+        thread_key = r ->> 'thread_key',
+        sent_at = (r ->> 'sent_at')::timestamptz, received_at = (r ->> 'received_at')::timestamptz,
+        link_source = r ->> 'link_source', link_confidence = (r ->> 'link_confidence')::double precision,
+        match_reason = r ->> 'match_reason', linked_at = (r ->> 'linked_at')::timestamptz,
+        link_origin = coalesce(r ->> 'link_origin', 'link'), link_state = v_state,
+        hidden_from_export = (r ->> 'hidden_from_export')::boolean,
+        source_updated_at = (r ->> 'source_updated_at')::timestamptz,
+        content_hash = r ->> 'content_hash', version = cur.version + 1, updated_at = now(), removed_at = NULL
+       WHERE id = cur.id RETURNING * INTO cur;
+    END IF;
+    out := out || jsonb_build_object('local_id', r ->> 'local_id', 'cloud_id', cur.id, 'version', cur.version,
+                                     'content_hash', cur.content_hash, 'status', v_status, 'body_truncated', cur.body_truncated);
+  END LOOP;
+  UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, clock_timestamp()) WHERE id = v_deal;   /*MSG:touch*/
+  RETURN jsonb_build_object('ok', true, 'results', out);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_upsert_messages(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_upsert_messages(uuid, uuid, uuid, jsonb) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_upsert_files(p_expected_user_id uuid, p_source_install_id uuid, p_cloud_deal_id uuid, p_rows jsonb) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; r jsonb; i integer := 0; out jsonb := '[]'::jsonb;
+        cur record; v_status text; v_bad text; v_msg uuid; v_blob uuid; v_old_blob uuid; v_old_blobs uuid[] := '{}';
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_entitled'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:files*/
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public.cloud_autosave_entitled() IS NOT TRUE THEN                                       /*ENTITLED:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_entitled');
+  END IF;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  IF coalesce((SELECT w.messages_upload FROM public.cloud_release_switches w WHERE w.id), false) IS NOT TRUE THEN      /*GATE:upload:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'feature_off');
+  END IF;
+  SELECT d.id INTO v_deal FROM public.cloud_deals d
+   WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid                                  /*OWNER:files*/
+     AND d.source_install_id = p_source_install_id                                           /*INSTALL:files*/
+     AND d.removed_at IS NULL                                                             /*GATE:live:files*/
+   FOR NO KEY UPDATE;
+  IF v_deal IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_found'); END IF;
+  IF jsonb_typeof(p_rows) IS DISTINCT FROM 'array' THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  IF jsonb_array_length(p_rows) > 500 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:rows:files*/
+  IF octet_length(p_rows::text) > 16777216 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:bytes:files*/
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    IF jsonb_typeof(r) IS DISTINCT FROM 'object'
+       OR jsonb_typeof(r -> 'local_id') IS DISTINCT FROM 'string' OR (length(r ->> 'local_id') BETWEEN 1 AND 200) IS NOT TRUE
+       OR ((r ->> 'content_hash') ~ '^[0-9a-f]{64}$') IS NOT TRUE
+       OR (r ? 'base_version' AND jsonb_typeof(r -> 'base_version') <> 'null'
+           AND (jsonb_typeof(r -> 'base_version') <> 'number' OR NOT pg_input_is_valid(r ->> 'base_version', 'bigint'))) THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'invalid_input', 'detail', jsonb_build_object('index', i));
+    END IF;
+    i := i + 1;
+  END LOOP;
+  -- every blob this call can attach or replace, locked once, in id order
+  PERFORM 1 FROM public.cloud_blobs b
+   WHERE b.owner_user_id = v_uid
+     AND ((b.purge_requested_at IS NULL AND b.sha256 IN (SELECT e ->> 'blob_sha256' FROM jsonb_array_elements(p_rows) e))
+          OR b.id IN (SELECT f.blob_id FROM public.cloud_deal_files f
+                       WHERE f.cloud_deal_id = v_deal
+                         AND f.local_attachment_id IN (SELECT e ->> 'local_id' FROM jsonb_array_elements(p_rows) e)))
+   ORDER BY b.id FOR UPDATE;                                                                 /*FILE:lockblobs*/
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    v_bad := public._cloud_bad_field(r, ARRAY['source_updated_at'], ARRAY[]::text[], ARRAY[]::text[], ARRAY[]::text[]);
+    IF v_bad IS NULL AND (jsonb_typeof(r -> 'filename') IS DISTINCT FROM 'string' OR length(r ->> 'filename') = 0) THEN v_bad := 'filename'; END IF;
+    IF v_bad IS NULL AND r ? 'size_bytes' AND jsonb_typeof(r -> 'size_bytes') <> 'null'
+       AND (jsonb_typeof(r -> 'size_bytes') <> 'number' OR NOT pg_input_is_valid(r ->> 'size_bytes', 'bigint')) THEN v_bad := 'size_bytes'; END IF;
+    IF v_bad IS NULL AND r ->> 'not_saved_reason' IS NOT NULL
+       AND (r ->> 'not_saved_reason') NOT IN ('too_large', 'no_local_file', 'quota_exceeded') THEN v_bad := 'not_saved_reason'; END IF;
+    IF v_bad IS NULL AND r ->> 'message_local_id' IS NOT NULL
+       AND (r ->> 'message_channel_kind') IN ('email', 'text') IS NOT TRUE THEN v_bad := 'message_channel_kind'; END IF;
+    IF v_bad IS NULL AND r ->> 'blob_sha256' IS NOT NULL AND ((r ->> 'blob_sha256') ~ '^[0-9a-f]{64}$') IS NOT TRUE THEN v_bad := 'blob_sha256'; END IF;
+    IF v_bad IS NOT NULL THEN
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'invalid_value', 'field', v_bad);
+      CONTINUE;
+    END IF;
+    v_msg := NULL; v_blob := NULL;
+    IF r ->> 'message_local_id' IS NOT NULL THEN
+      SELECT m.id INTO v_msg FROM public.cloud_deal_messages m
+       WHERE m.cloud_deal_id = v_deal AND m.channel_kind = r ->> 'message_channel_kind'
+         AND m.local_message_id = r ->> 'message_local_id'
+         AND m.removed_at IS NULL;                                                            /*FILE:livemessage*/
+      IF v_msg IS NULL THEN
+        out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'parent_missing');
+        CONTINUE;
+      END IF;
+    END IF;
+    IF r ->> 'blob_sha256' IS NOT NULL THEN
+      SELECT b.id INTO v_blob FROM public.cloud_blobs b
+       WHERE b.owner_user_id = v_uid                                                          /*OWNER:fileblob*/
+         AND b.sha256 = r ->> 'blob_sha256'
+         AND b.uploaded_at IS NOT NULL                                                        /*FILE:uploaded*/
+         AND b.purge_requested_at IS NULL;                                                    /*FILE:unfenced*/
+      IF v_blob IS NULL THEN
+        out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'blob_unavailable');
+        CONTINUE;
+      END IF;
+    END IF;
+    INSERT INTO public.cloud_deal_files (owner_user_id, cloud_deal_id, local_attachment_id, filename, content_hash, version)
+    VALUES (v_uid, v_deal, r ->> 'local_id', r ->> 'filename', r ->> 'content_hash', 0)
+    ON CONFLICT (cloud_deal_id, local_attachment_id) DO NOTHING;
+    SELECT * INTO cur FROM public.cloud_deal_files WHERE cloud_deal_id = v_deal AND local_attachment_id = r ->> 'local_id' FOR UPDATE;
+    v_status := public._cloud_row_status(cur.version, cur.removed_at, cur.content_hash, r ->> 'content_hash', (r ->> 'base_version')::bigint);
+    IF v_status = 'applied' THEN
+      v_old_blob := cur.blob_id;
+      UPDATE public.cloud_deal_files SET
+        cloud_message_id = v_msg, blob_id = v_blob, filename = r ->> 'filename', mime_type = r ->> 'mime_type',
+        size_bytes = (r ->> 'size_bytes')::bigint, not_saved_reason = r ->> 'not_saved_reason',
+        source_updated_at = (r ->> 'source_updated_at')::timestamptz,
+        content_hash = r ->> 'content_hash', version = cur.version + 1, updated_at = now(), removed_at = NULL
+       WHERE id = cur.id RETURNING * INTO cur;
+      IF v_old_blob IS NOT NULL AND v_old_blob IS DISTINCT FROM v_blob THEN
+        v_old_blobs := v_old_blobs || v_old_blob;
+      END IF;
+    END IF;
+    out := out || jsonb_build_object('local_id', r ->> 'local_id', 'cloud_id', cur.id, 'version', cur.version,
+                                     'content_hash', cur.content_hash, 'status', v_status);
+  END LOOP;
+  PERFORM public._cloud_fence_unreferenced(v_uid, v_old_blobs);                              /*FILE:fence*/
+  UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, clock_timestamp()) WHERE id = v_deal;   /*CLOCK:files*/
+  RETURN jsonb_build_object('ok', true, 'results', out);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_tombstone(p_expected_user_id uuid, p_source_install_id uuid, p_kind text, p_cloud_ids uuid[]) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263-4a*/
+DECLARE v_uid uuid := auth.uid(); v_tab text; v_id uuid; out jsonb := '[]'::jsonb;
+        v_row_id uuid; v_row_deal uuid; v_row_removed timestamptz; v_row_version bigint; v_blob uuid; v_deals uuid[];
+        v_fence uuid[] := '{}'; v_now timestamptz;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:tombstone*/
+  -- checklists and items are todo changes (cloud_todo_push) since 20261118120000: no arm for them here
+  v_tab := CASE p_kind WHEN 'party' THEN 'cloud_deal_parties' WHEN 'message' THEN 'cloud_deal_messages'
+                       WHEN 'file' THEN 'cloud_deal_files' END;
+  IF v_tab IS NULL OR p_source_install_id IS NULL OR p_cloud_ids IS NULL OR cardinality(p_cloud_ids) > 1000 THEN   /*CAP:tombstone*/
+    RETURN jsonb_build_object('ok', false, 'error', 'invalid_input');
+  END IF;
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:tombstone*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:tombstone*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  EXECUTE format(
+    'SELECT array_agg(x.id) FROM (SELECT d.id FROM public.cloud_deals d
+       WHERE d.owner_user_id = $1 AND d.source_install_id = $2
+         AND d.id IN (SELECT t.cloud_deal_id FROM public.%I t WHERE t.id = ANY ($3) AND t.owner_user_id = $1)
+       ORDER BY d.id FOR NO KEY UPDATE) x', v_tab)
+    INTO v_deals USING v_uid, p_source_install_id, p_cloud_ids;                              /*TOMB:lockdeals*/
+  v_now := clock_timestamp();                                                                /*CLOCK:tombstone*/
+  FOREACH v_id IN ARRAY p_cloud_ids LOOP
+    v_row_id := NULL;
+    EXECUTE format(
+      'SELECT t.id, t.cloud_deal_id, t.removed_at, t.version FROM public.%I t
+         JOIN public.cloud_deals d ON d.id = t.cloud_deal_id
+        WHERE t.id = $1 AND t.owner_user_id = $2 /*OWNER:tombstone*/
+          AND d.source_install_id = $3 /*INSTALL:tombstone*/
+        FOR UPDATE OF t', v_tab)
+      INTO v_row_id, v_row_deal, v_row_removed, v_row_version USING v_id, v_uid, p_source_install_id;
+    IF v_row_id IS NULL THEN
+      out := out || jsonb_build_object('cloud_id', v_id, 'status', 'not_found');
+      CONTINUE;
+    END IF;
+    IF v_row_removed IS NOT NULL THEN
+      out := out || jsonb_build_object('cloud_id', v_id, 'status', 'unchanged', 'version', v_row_version);
+      CONTINUE;
+    END IF;
+    IF p_kind = 'party' THEN
+      UPDATE public.cloud_deal_parties SET removed_at = now(), version = version + 1, updated_at = now(),
+             display_name = NULL, company = NULL, emails = NULL, phones = NULL, notes = NULL
+       WHERE id = v_row_id RETURNING version INTO v_row_version;
+    ELSIF p_kind = 'message' THEN
+      UPDATE public.cloud_deal_messages SET removed_at = now(), version = version + 1, updated_at = now(),
+             subject = NULL, body_text = NULL, body_truncated = false, participants = NULL          /*TOMB:scrub*/
+       WHERE id = v_row_id RETURNING version INTO v_row_version;
+      -- the message's live file rows are removed in the same call, as kind 'file' removes them; their blobs are fenced below
+      SELECT v_fence || coalesce(array_agg(x.blob_id ORDER BY x.id) FILTER (WHERE x.blob_id IS NOT NULL), '{}')
+        INTO v_fence
+        FROM (SELECT f.id, f.blob_id FROM public.cloud_deal_files f
+               WHERE f.cloud_message_id = v_row_id AND f.cloud_deal_id = v_row_deal AND f.owner_user_id = v_uid
+                 AND f.removed_at IS NULL
+               ORDER BY f.id FOR UPDATE) x;                                                     /*TOMB:msgfiles:lock*/
+      UPDATE public.cloud_deal_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+             filename = NULL, blob_id = NULL
+       WHERE f.cloud_message_id = v_row_id AND f.cloud_deal_id = v_row_deal AND f.owner_user_id = v_uid
+         AND f.removed_at IS NULL;                                                              /*TOMB:msgfiles*/
+    ELSE
+      SELECT f.blob_id INTO v_blob FROM public.cloud_deal_files f WHERE f.id = v_row_id;
+      UPDATE public.cloud_deal_files f SET removed_at = now(), version = version + 1, updated_at = now(),
+             filename = NULL, blob_id = NULL
+       WHERE f.id = v_row_id RETURNING f.version INTO v_row_version;
+      v_fence := v_fence || v_blob;
+    END IF;
+    UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, v_now) WHERE id = v_row_deal;
+    out := out || jsonb_build_object('cloud_id', v_id, 'status', 'removed', 'version', v_row_version);
+  END LOOP;
+  PERFORM public._cloud_fence_unreferenced(v_uid, v_fence);                                  /*TOMB:fence*/
+  RETURN jsonb_build_object('ok', true, 'results', out);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_tombstone(uuid, uuid, text, uuid[]) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_list_install_rows(
+  p_expected_user_id uuid, p_source_install_id uuid, p_kind text, p_after uuid, p_limit integer
+) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263-4a*/
+DECLARE v_uid uuid := auth.uid(); v_limit integer; v_tab text; v_local text; v_deal text; v_removed text;
+        v_rows jsonb; v_n integer; v_last uuid;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:list_rows*/
+  IF p_source_install_id IS NULL OR p_kind IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  SELECT k.tab, k.local_col, k.deal_col, k.removed_expr INTO v_tab, v_local, v_deal, v_removed
+    FROM (VALUES
+      ('deal',           'cloud_deals',                'local_transaction_id', 't.id',            't.removed_at IS NOT NULL'),
+      ('party',          'cloud_deal_parties',         'local_party_id',       't.cloud_deal_id', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')
+      ,('message',       'cloud_deal_messages',        'local_message_id',     't.cloud_deal_id', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')  /*LIST:message*/
+      ,('file',          'cloud_deal_files',           'local_attachment_id',  't.cloud_deal_id', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')  /*LIST:file*/
+    ) k(kind, tab, local_col, deal_col, removed_expr)                                          -- no checklist kinds since 20261118120000                                           /*LIVE:list_rows*/
+   WHERE k.kind = p_kind;
+  IF v_tab IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  v_limit := least(greatest(coalesce(p_limit, 1000), 1), 1000);                               /*CAP:list_rows*/
+  EXECUTE format(
+    'SELECT coalesce(jsonb_agg(jsonb_build_object(''cloud_id'', x.id, ''cloud_deal_id'', x.deal_id, ''local_id'', x.local_id,
+                                                   ''content_hash'', x.content_hash, ''removed'', x.removed) ORDER BY x.id), ''[]''::jsonb),
+            count(*)::integer, (array_agg(x.id ORDER BY x.id DESC))[1]
+       FROM (SELECT t.id, %s AS deal_id, t.%I AS local_id, t.content_hash, (%s) AS removed
+               FROM public.%I t JOIN public.cloud_deals d ON d.id = %s
+              WHERE t.owner_user_id = $1 AND d.owner_user_id = $1 /*OWNER:list_rows*/
+                AND d.source_install_id = $2 /*INSTALL:list_rows*/
+                AND ($3 IS NULL OR t.id > $3)
+              ORDER BY t.id LIMIT $4) x',
+    v_deal, v_local, v_removed, v_tab, v_deal)
+    INTO v_rows, v_n, v_last USING v_uid, p_source_install_id, p_after, v_limit;
+  IF p_kind = 'message' THEN                                                                  /*LIST:channel_kind*/
+    SELECT coalesce(jsonb_agg(e.value || jsonb_build_object('channel_kind', m.channel_kind) ORDER BY e.n), '[]'::jsonb)
+      INTO v_rows
+      FROM jsonb_array_elements(v_rows) WITH ORDINALITY e(value, n)
+      LEFT JOIN public.cloud_deal_messages m ON m.id = (e.value ->> 'cloud_id')::uuid;
+  END IF;
+  RETURN jsonb_build_object('ok', true, 'rows', v_rows,
+                            'next_after', CASE WHEN v_n = v_limit THEN v_last END);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_list_install_rows(uuid, uuid, text, uuid, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_list_install_rows(uuid, uuid, text, uuid, integer) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.set_my_cloud_autosave(p_expected_user_id uuid, p_enabled boolean, p_notice_version integer DEFAULT NULL,
+                                                      p_source_install_id uuid DEFAULT NULL) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_cur integer := public._cloud_autosave_current_notice_version();
+        v_d jsonb; v_fenced integer; v_ai integer;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('success', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('success', false, 'error', 'wrong_account'); END IF;   /*WHO:set*/
+  IF p_enabled IS NULL THEN RETURN jsonb_build_object('success', false, 'error', 'invalid_input'); END IF;
+  -- Default settings row (enabled = false), locked FOR UPDATE below; a refused call can leave it in place.
+  INSERT INTO public.cloud_autosave_settings (user_id) VALUES (v_uid) ON CONFLICT (user_id) DO NOTHING;
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR UPDATE;
+  IF p_enabled THEN
+    IF (SELECT l.licensed FROM public._cloud_autosave_license(v_uid) l) IS NOT TRUE THEN      /*SET:licence*/
+      RETURN jsonb_build_object('success', false, 'error', 'not_licensed');
+    END IF;
+    IF p_notice_version IS DISTINCT FROM v_cur THEN                                          /*SET:notice*/
+      RETURN jsonb_build_object('success', false, 'error', 'notice_outdated');
+    END IF;
+    UPDATE public.cloud_autosave_settings
+       SET enabled = true, notice_version = p_notice_version, accepted_at = now(), enabled_at = now(), updated_at = now()
+     WHERE user_id = v_uid;
+    RETURN jsonb_build_object('success', true, 'enabled', true);
+  END IF;
+  -- One computer (20261123100000): while the switch is on, a computer is active and the caller is licensed, only the
+  -- active computer turns off.
+  IF coalesce((SELECT w.one_computer FROM public.cloud_release_switches w WHERE w.id), false)                 /*SET:active:switch*/
+     AND (SELECT x.active_install_id FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid) IS NOT NULL
+     AND (SELECT l.licensed FROM public._cloud_autosave_license(v_uid) l) IS TRUE THEN                        /*SET:active:licence*/
+    IF p_source_install_id IS NULL THEN                                                                      /*SET:active:required*/
+      RETURN jsonb_build_object('success', false, 'error', 'install_required');
+    END IF;
+    IF p_source_install_id IS DISTINCT FROM
+       (SELECT x.active_install_id FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid) THEN       /*SET:active:other*/
+      RETURN jsonb_build_object('success', false, 'error', 'computer_not_active');
+    END IF;
+  END IF;
+  -- Off: one unit. Any error undoes all of it and the call is refused.
+  BEGIN
+    UPDATE public.cloud_autosave_settings SET enabled = false, disabled_at = now(), updated_at = now() WHERE user_id = v_uid;
+    UPDATE public.cloud_autosave_settings SET active_install_id = NULL, active_since = NULL WHERE user_id = v_uid;   /*SET:active:clear*/
+    PERFORM 1 FROM public.cloud_todo_feed_head h WHERE h.owner_user_id = v_uid FOR UPDATE;      /*SET:head*/
+    SELECT jsonb_build_object(
+      'deals', (SELECT count(*) FROM public.cloud_deals WHERE owner_user_id = v_uid),
+      'parties', (SELECT count(*) FROM public.cloud_deal_parties WHERE owner_user_id = v_uid),
+      'checklists', (SELECT count(*) FROM public.cloud_deal_checklists WHERE owner_user_id = v_uid),
+      'checklist_items', (SELECT count(*) FROM public.cloud_deal_checklist_items WHERE owner_user_id = v_uid),
+      'messages', (SELECT count(*) FROM public.cloud_deal_messages WHERE owner_user_id = v_uid),
+      'files', (SELECT count(*) FROM public.cloud_deal_files WHERE owner_user_id = v_uid),
+      'todo_history', (SELECT count(*) FROM public.cloud_todo_history WHERE owner_user_id = v_uid)) INTO v_d;
+    DELETE FROM public.cloud_todo_history WHERE owner_user_id = v_uid;                            /*SET:history*/
+    DELETE FROM public.cloud_deals WHERE owner_user_id = v_uid;                                  /*SET:delete*/
+    DELETE FROM public.cloud_todo_ops WHERE owner_user_id = v_uid;                                /*SET:ops*/
+    DELETE FROM public.cloud_removed_installs WHERE owner_user_id = v_uid;                        /*SET:installs*/
+    DELETE FROM public.cloud_todo_feed_head WHERE owner_user_id = v_uid;                          /*SET:feed_head*/
+    UPDATE public.cloud_blobs SET purge_requested_at = now()
+     WHERE owner_user_id = v_uid AND purge_requested_at IS NULL;                                 /*SET:fence*/
+    GET DIAGNOSTICS v_fenced = ROW_COUNT;
+    IF to_regprocedure('public._mcp_disconnect_all_for(uuid,text)') IS NOT NULL THEN            /*SET:mcp*/
+      v_ai := public._mcp_disconnect_all_for(v_uid, 'cloud_off');
+    END IF;
+  EXCEPTION WHEN OTHERS THEN                                                                     /*SET:unit*/
+    RETURN jsonb_build_object('success', false, 'error', 'turn_off_failed');
+  END;
+  RETURN jsonb_build_object('success', true, 'enabled', false, 'deleted', v_d, 'blobs_fenced', v_fenced,
+                            'ai_apps_disconnected', v_ai);
+END $f$;
+REVOKE ALL ON FUNCTION public.set_my_cloud_autosave(uuid, boolean, integer, uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.set_my_cloud_autosave(uuid, boolean, integer, uuid) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_delete_deal(p_expected_user_id uuid, p_cloud_deal_id uuid) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; v_d jsonb;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:delete_deal*/
+  IF p_cloud_deal_id IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF NOT EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid) THEN   /*NOHEAD:delete_deal*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_found');
+  END IF;
+  PERFORM public._cloud_todo_take_seq(v_uid, 0);                                             /*HEAD:delete_deal*/
+  SELECT d.id INTO v_deal FROM public.cloud_deals d
+   WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid                                  /*OWNER:delete_deal*/
+   FOR UPDATE;
+  IF v_deal IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_found'); END IF;
+  SELECT jsonb_build_object(
+    'parties', (SELECT count(*) FROM public.cloud_deal_parties WHERE cloud_deal_id = v_deal),
+    'checklists', (SELECT count(*) FROM public.cloud_deal_checklists WHERE cloud_deal_id = v_deal),
+    'checklist_items', (SELECT count(*) FROM public.cloud_deal_checklist_items WHERE cloud_deal_id = v_deal),
+    'messages', (SELECT count(*) FROM public.cloud_deal_messages WHERE cloud_deal_id = v_deal),
+    'files', (SELECT count(*) FROM public.cloud_deal_files WHERE cloud_deal_id = v_deal)) INTO v_d;
+  PERFORM public._cloud_todo_soft_remove_deal(v_uid, v_deal, 'deal',
+            jsonb_build_object('kind', 'desktop', 'ref', NULL, 'label', 'Keepr desktop'));     /*DELETE:soft*/
+  RETURN jsonb_build_object('ok', true, 'deleted', v_d, 'blobs_fenced', 0, 'restorable', true);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_delete_deal(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_delete_deal(uuid, uuid) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public._cloud_todo_purge_deal(p_owner uuid, p_deal uuid) RETURNS text
+LANGUAGE plpgsql VOLATILE SET search_path = '' AS $f$
+DECLARE v_rem timestamptz; v_found boolean; v_blobs uuid[]; v_max bigint; v_mark bigint;
+BEGIN
+  IF p_owner IS NULL OR (auth.uid() IS DISTINCT FROM p_owner AND auth.role() IS DISTINCT FROM 'service_role') THEN   /*PURGEDEAL:caller*/
+    RAISE EXCEPTION 'purge_deal: not allowed' USING ERRCODE = '42501';
+  END IF;
+  PERFORM public._cloud_todo_take_seq(p_owner, 0);
+  SELECT true, d.removed_at INTO v_found, v_rem FROM public.cloud_deals d WHERE d.id = p_deal AND d.owner_user_id = p_owner FOR UPDATE;
+  IF v_found IS NULL THEN RETURN 'not_found'; END IF;
+  IF v_rem IS NULL THEN RETURN 'not_removed'; END IF;                                               /*PURGEDEAL:removed*/
+  SELECT array_agg(DISTINCT f.blob_id) INTO v_blobs FROM public.cloud_deal_files f
+   WHERE f.cloud_deal_id = p_deal AND f.owner_user_id = p_owner AND f.blob_id IS NOT NULL;
+  SELECT greatest((SELECT max(change_seq) FROM public.cloud_deals WHERE id = p_deal),
+                  (SELECT max(change_seq) FROM public.cloud_deal_checklists WHERE cloud_deal_id = p_deal),
+                  (SELECT max(change_seq) FROM public.cloud_deal_checklist_items WHERE cloud_deal_id = p_deal),
+                  (SELECT max(change_seq) FROM public.cloud_todo_history WHERE cloud_deal_id = p_deal)) INTO v_max;
+  DELETE FROM public.cloud_todo_history h WHERE h.cloud_deal_id = p_deal AND h.owner_user_id = p_owner;
+  DELETE FROM public.cloud_deals d WHERE d.id = p_deal AND d.owner_user_id = p_owner;               /*PURGEDEAL:delete*/
+  PERFORM public._cloud_fence_unreferenced(p_owner, v_blobs);                                      /*PURGEDEAL:fence*/
+  v_mark := (public._cloud_todo_take_seq(p_owner, 1))[1];                                         /*MARK:purge_deal*/
+  UPDATE public.cloud_todo_feed_head h SET forgotten_through_seq = greatest(h.forgotten_through_seq, coalesce(v_max, 0)),
+         forgotten_at = v_mark
+   WHERE h.owner_user_id = p_owner;
+  RETURN 'purged';
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_todo_purge_deal(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public._cloud_fence_unreferenced(p_owner uuid, p_blob_ids uuid[]) RETURNS integer
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE n integer;
+BEGIN
+  IF auth.uid() IS DISTINCT FROM p_owner AND auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'not allowed' USING ERRCODE = '42501';
+  END IF;
+  IF p_owner IS NULL OR p_blob_ids IS NULL OR cardinality(p_blob_ids) = 0 THEN RETURN 0; END IF;
+  PERFORM 1 FROM public.cloud_blobs b
+   WHERE b.id = ANY (p_blob_ids) AND b.owner_user_id = p_owner AND b.purge_requested_at IS NULL
+   ORDER BY b.id FOR UPDATE;
+  UPDATE public.cloud_blobs b SET purge_requested_at = now()
+   WHERE b.id = ANY (p_blob_ids) AND b.owner_user_id = p_owner AND b.purge_requested_at IS NULL
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_files f WHERE f.blob_id = b.id);       /*FENCE:unreferenced*/
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_fence_unreferenced(uuid, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.cloud_blob_erase_claim(p_dry_run boolean DEFAULT true, p_limit integer DEFAULT 500,
+  p_row_limit integer DEFAULT 5000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_run uuid;
+  v_cut timestamptz := now() - interval '24 hours';                                          /*AGE:cut*/
+  v_msg uuid[] := '{}';
+  r record;
+  v_k integer;
+  v_n_msg integer := 0;
+  v_n_file integer := 0;
+  v_n_dep integer := 0;
+  v_n_fence integer := 0;
+  v_n_orphan integer := 0;
+  v_n_blobs integer := 0;
+  v_n_rowless integer := 0;
+  v_blobs jsonb := '[]'::jsonb;
+  v_rowless jsonb := '[]'::jsonb;
+  v_owners jsonb := '[]'::jsonb;
+  v_counts jsonb;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000
+     OR p_row_limit IS NULL OR p_row_limit NOT BETWEEN 1 AND 20000 THEN
+    RAISE EXCEPTION 'erase parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+
+  INSERT INTO public.cloud_blob_erase_runs (mode)
+    VALUES (CASE WHEN p_dry_run THEN 'dry_run' ELSE 'live' END)
+    RETURNING id INTO v_run;
+
+  IF p_dry_run THEN                                                                          /*MODE:claim*/
+    SELECT count(*) INTO v_n_msg FROM (
+      SELECT 1 FROM public.cloud_deal_messages m WHERE m.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_dep FROM public.cloud_deal_files f
+     WHERE f.removed_at IS NULL
+       AND f.cloud_message_id IN (SELECT m.id FROM public.cloud_deal_messages m WHERE m.removed_at < v_cut LIMIT p_row_limit);
+    SELECT count(*) INTO v_n_file FROM (
+      SELECT 1 FROM public.cloud_deal_files f WHERE f.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_orphan FROM (
+      SELECT 1 FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NULL
+         AND greatest(b.created_at, coalesce(b.uploaded_at, b.created_at)) < v_cut
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_files f WHERE f.blob_id = b.id)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_n_blobs FROM (
+      SELECT 1 FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_files f WHERE f.blob_id = b.id)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_n_rowless FROM (
+      SELECT 1 FROM storage.objects o
+       WHERE o.bucket_id = 'cloud-deal-files' AND o.created_at < v_cut
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name)
+       LIMIT p_limit) x;
+  ELSE
+    DELETE FROM public.cloud_blob_erase_runs WHERE started_at < now() - interval '30 days';
+    DELETE FROM public.cloud_blob_erase_leases WHERE leased_until < now();
+
+    -- a. message rows removed more than 24 h ago
+    SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_msg FROM (
+      SELECT m.id FROM public.cloud_deal_messages m
+       WHERE m.removed_at < v_cut                                                            /*HARD:messages_age*/
+       ORDER BY m.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) x;
+    -- their live file rows are removed first (cloud_deal_files_message_fk is ON DELETE SET NULL)
+    FOR r IN SELECT f.owner_user_id AS owner, array_agg(f.id ORDER BY f.id) AS ids,
+                    coalesce(array_agg(f.blob_id) FILTER (WHERE f.blob_id IS NOT NULL), '{}') AS blobs
+               FROM (SELECT x.id, x.owner_user_id, x.blob_id FROM public.cloud_deal_files x
+                      WHERE x.cloud_message_id = ANY (v_msg) AND x.removed_at IS NULL
+                      ORDER BY x.id FOR UPDATE) f
+              GROUP BY f.owner_user_id ORDER BY f.owner_user_id LOOP
+      UPDATE public.cloud_deal_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+             filename = NULL, blob_id = NULL                                                 /*HARD:message_files*/
+       WHERE f.id = ANY (r.ids) AND f.removed_at IS NULL;
+      GET DIAGNOSTICS v_k = ROW_COUNT;
+      v_n_dep := v_n_dep + v_k;
+      v_n_fence := v_n_fence + public._cloud_fence_unreferenced(r.owner, r.blobs);
+    END LOOP;
+    DELETE FROM public.cloud_deal_messages m WHERE m.id = ANY (v_msg) AND m.removed_at < v_cut;
+    GET DIAGNOSTICS v_n_msg = ROW_COUNT;
+
+    -- file rows removed more than 24 h ago; a blob such a row still holds is fenced after the row is gone
+    FOR r IN SELECT f.owner_user_id AS owner, array_agg(f.id ORDER BY f.id) AS ids,
+                    coalesce(array_agg(f.blob_id) FILTER (WHERE f.blob_id IS NOT NULL), '{}') AS blobs
+               FROM (SELECT x.id, x.owner_user_id, x.blob_id FROM public.cloud_deal_files x
+                      WHERE x.removed_at < v_cut                                             /*HARD:files_age*/
+                      ORDER BY x.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) f
+              GROUP BY f.owner_user_id ORDER BY f.owner_user_id LOOP
+      DELETE FROM public.cloud_deal_files f WHERE f.id = ANY (r.ids) AND f.removed_at < v_cut;
+      GET DIAGNOSTICS v_k = ROW_COUNT;
+      v_n_file := v_n_file + v_k;
+      v_n_fence := v_n_fence + public._cloud_fence_unreferenced(r.owner, r.blobs);
+    END LOOP;
+
+    -- b. blobs older than 24 h that no file row references: lock, then check references (in the helper)
+    FOR r IN SELECT b.owner_user_id AS owner, array_agg(b.id ORDER BY b.id) AS ids
+               FROM (SELECT x.id, x.owner_user_id FROM public.cloud_blobs x
+                      WHERE x.purge_requested_at IS NULL
+                        AND greatest(x.created_at, coalesce(x.uploaded_at, x.created_at)) < v_cut   /*ORPHAN:age*/
+                        AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_files f WHERE f.blob_id = x.id)
+                      ORDER BY x.created_at, x.id LIMIT p_limit) b
+              GROUP BY b.owner_user_id ORDER BY b.owner_user_id LOOP
+      v_n_orphan := v_n_orphan + public._cloud_fence_unreferenced(r.owner, r.ids);          /*ORPHAN:fence*/
+    END LOOP;
+
+    -- c. fenced blobs that no file row references and no other run holds
+    WITH c AS (
+      SELECT b.id, b.storage_path FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NOT NULL                                                /*ERASE:fenced*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_files f WHERE f.blob_id = b.id)     /*ERASE:unreferenced*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blob_erase_leases l
+                          WHERE l.blob_id = b.id AND l.leased_until >= now())                /*ERASE:lease*/
+       ORDER BY b.purge_requested_at, b.id LIMIT p_limit
+       FOR UPDATE OF b SKIP LOCKED
+    ), l AS (
+      INSERT INTO public.cloud_blob_erase_leases (blob_id, run_id, leased_until)
+      SELECT c.id, v_run, now() + interval '5 minutes' FROM c
+      ON CONFLICT (blob_id) DO UPDATE SET run_id = EXCLUDED.run_id, leased_until = EXCLUDED.leased_until
+      RETURNING blob_id
+    )
+    SELECT coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'path', c.storage_path) ORDER BY c.id), '[]'::jsonb),
+           count(*)::integer
+      INTO v_blobs, v_n_blobs FROM c;
+
+    -- d. objects with no cloud_blobs row (left when a user's rows cascaded away)
+    SELECT coalesce(jsonb_agg(z.name ORDER BY z.name), '[]'::jsonb), count(*)::integer INTO v_rowless, v_n_rowless FROM (
+      SELECT o.name FROM storage.objects o
+       WHERE o.bucket_id = 'cloud-deal-files' AND o.created_at < v_cut                       /*ROWLESS:age*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name)
+       ORDER BY o.created_at, o.name LIMIT p_limit) z;
+  END IF;
+
+  -- e. owners whose non-active computers still have live message or file rows, oldest move first
+  SELECT coalesce(jsonb_agg(o.user_id ORDER BY o.since NULLS FIRST, o.user_id), '[]'::jsonb) INTO v_owners FROM (
+    SELECT s.user_id, s.active_since AS since FROM public.cloud_autosave_settings s
+     WHERE coalesce((SELECT bool_or(w.one_computer) FROM public.cloud_release_switches w), false)   /*OWNERS:switch*/
+       AND s.active_install_id IS NOT NULL
+       AND (EXISTS (SELECT 1 FROM public.cloud_deal_files f JOIN public.cloud_deals d ON d.id = f.cloud_deal_id
+                     WHERE f.owner_user_id = s.user_id AND f.removed_at IS NULL
+                       AND d.source_install_id IS DISTINCT FROM s.active_install_id)
+         OR EXISTS (SELECT 1 FROM public.cloud_deal_messages m JOIN public.cloud_deals d ON d.id = m.cloud_deal_id
+                     WHERE m.owner_user_id = s.user_id AND m.removed_at IS NULL
+                       AND d.source_install_id IS DISTINCT FROM s.active_install_id))
+     ORDER BY s.active_since NULLS FIRST, s.user_id
+     LIMIT 200) o;
+
+  v_counts := jsonb_build_object(
+    'messages_hard_deleted', v_n_msg, 'files_hard_deleted', v_n_file, 'files_removed_with_message', v_n_dep,
+    'blobs_fenced_by_delete', v_n_fence, 'orphans_fenced', v_n_orphan, 'blobs_listed', v_n_blobs,
+    'rowless_listed', v_n_rowless, 'scrub_owners', jsonb_array_length(v_owners),
+    'listing_capped', (v_n_blobs >= p_limit)::integer + (v_n_rowless >= p_limit)::integer);   /*COUNT:listing_capped*/
+  UPDATE public.cloud_blob_erase_runs SET counts = v_counts WHERE id = v_run;
+
+  RETURN jsonb_build_object('run_id', v_run, 'dry_run', p_dry_run, 'counts', v_counts,
+                            'blobs', v_blobs, 'rowless', v_rowless, 'scrub_owners', v_owners);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_blob_erase_claim(boolean, integer, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_claim(boolean, integer, integer) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.cloud_blob_erase_finish(p_run_id uuid, p_blob_ids uuid[], p_counts jsonb, p_outcome text)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_ids uuid[] := coalesce(p_blob_ids, '{}');
+  v_deleted integer := 0;
+  v_counts jsonb;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_outcome IS NULL OR p_outcome NOT IN ('ok', 'partial', 'failed') OR cardinality(v_ids) > 1000 THEN
+    RAISE EXCEPTION 'bad finish argument' USING ERRCODE = '22023';
+  END IF;
+  IF (SELECT r.mode FROM public.cloud_blob_erase_runs r WHERE r.id = p_run_id) IS DISTINCT FROM 'live' THEN
+    v_ids := '{}';                                                                           /*FINISH:live_only*/
+  END IF;
+
+  DELETE FROM public.cloud_blobs b
+   WHERE b.id = ANY (v_ids)
+     AND b.purge_requested_at IS NOT NULL                                                    /*FINISH:fenced*/
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_files f WHERE f.blob_id = b.id)         /*FINISH:unreferenced*/
+     AND NOT EXISTS (SELECT 1 FROM storage.objects o
+                      WHERE o.bucket_id = 'cloud-deal-files' AND o.name = b.storage_path);   /*FINISH:object_gone*/
+  GET DIAGNOSTICS v_deleted = ROW_COUNT;
+  DELETE FROM public.cloud_blob_erase_leases l WHERE l.blob_id = ANY (v_ids);
+
+  -- counts only: snake_case keys with numeric values
+  SELECT coalesce(jsonb_object_agg(k, v), '{}'::jsonb) INTO v_counts
+    FROM jsonb_each(coalesce(p_counts, '{}'::jsonb)) AS e(k, v)
+   WHERE k ~ '^[a-z][a-z0-9_]{0,63}$' AND jsonb_typeof(v) = 'number';
+
+  UPDATE public.cloud_blob_erase_runs r
+     SET ended_at = now(),
+         outcome = p_outcome,
+         counts = v_counts || r.counts || jsonb_build_object(
+                    'blob_rows_deleted', v_deleted,
+                    'blob_rows_kept', cardinality(v_ids) - v_deleted)
+   WHERE r.id = p_run_id;
+
+  RETURN jsonb_build_object('blob_rows_deleted', v_deleted, 'blob_rows_kept', cardinality(v_ids) - v_deleted);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_blob_erase_finish(uuid, uuid[], jsonb, text) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_finish(uuid, uuid[], jsonb, text) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.cloud_blob_erase_scrub(p_run_id uuid, p_owner uuid, p_dry_run boolean DEFAULT true,
+  p_limit integer DEFAULT 1000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_found boolean;
+  v_active uuid;
+  v_on boolean;
+  v_files uuid[] := '{}';
+  v_msgs uuid[] := '{}';
+  v_blobs uuid[] := '{}';
+  v_nf integer := 0;
+  v_nm integer := 0;
+  v_fenced integer := 0;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_owner IS NULL OR p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000 THEN
+    RAISE EXCEPTION 'scrub parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+
+  IF p_dry_run THEN                                                                          /*MODE:scrub*/
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner;
+  ELSE
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner
+       FOR SHARE SKIP LOCKED;                                                                /*SCRUB:settings_lock*/
+  END IF;
+  IF v_found IS NOT TRUE THEN
+    IF EXISTS (SELECT 1 FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner) THEN
+      UPDATE public.cloud_blob_erase_runs r
+         SET counts = r.counts || jsonb_build_object('scrub_skipped', coalesce((r.counts ->> 'scrub_skipped')::bigint, 0) + 1)
+       WHERE r.id = p_run_id;
+      RETURN jsonb_build_object('state', 'skipped', 'scrubbed', 0, 'more', false);
+    END IF;
+    RETURN jsonb_build_object('state', 'none', 'scrubbed', 0, 'more', false);
+  END IF;
+  IF p_dry_run THEN
+    v_on := coalesce((SELECT bool_or(w.one_computer) FROM public.cloud_release_switches w), false);
+  ELSE
+    v_on := coalesce((SELECT bool_or(x.one_computer)
+                        FROM (SELECT w.one_computer FROM public.cloud_release_switches w FOR SHARE) x), false);   /*SCRUB:switch*/
+  END IF;
+  IF NOT v_on OR v_active IS NULL THEN                                                       /*SCRUB:applies*/
+    RETURN jsonb_build_object('state', 'not_applicable', 'scrubbed', 0, 'more', false);
+  END IF;
+
+  IF p_dry_run THEN
+    SELECT count(*) INTO v_nf FROM (
+      SELECT 1 FROM public.cloud_deal_files f
+       WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+         AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = f.cloud_deal_id AND d.owner_user_id = p_owner
+                      AND d.source_install_id IS DISTINCT FROM v_active)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_nm FROM (
+      SELECT 1 FROM public.cloud_deal_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = m.cloud_deal_id AND d.owner_user_id = p_owner
+                      AND d.source_install_id IS DISTINCT FROM v_active)
+       LIMIT p_limit - v_nf) x;
+    UPDATE public.cloud_blob_erase_runs r
+       SET counts = r.counts || jsonb_build_object('rows_would_scrub',
+                      coalesce((r.counts ->> 'rows_would_scrub')::bigint, 0) + v_nf + v_nm)
+     WHERE r.id = p_run_id;
+    RETURN jsonb_build_object('state', 'dry_run', 'scrubbed', 0, 'would_scrub', v_nf + v_nm, 'more', false);
+  END IF;
+
+  -- file rows first (they hold the blobs), id order
+  SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}'),
+         coalesce(array_agg(x.blob_id) FILTER (WHERE x.blob_id IS NOT NULL), '{}')
+    INTO v_files, v_blobs FROM (
+    SELECT f.id, f.blob_id FROM public.cloud_deal_files f
+     WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = f.cloud_deal_id AND d.owner_user_id = p_owner
+                    AND d.source_install_id IS DISTINCT FROM v_active)                       /*SCRUB:inactive_files*/
+     ORDER BY f.id LIMIT p_limit
+     FOR UPDATE OF f) x;
+  UPDATE public.cloud_deal_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+         filename = NULL, blob_id = NULL                                                     /*SCRUB:files*/
+   WHERE f.id = ANY (v_files) AND f.removed_at IS NULL
+     AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = f.cloud_deal_id
+                  AND d.source_install_id IS DISTINCT FROM v_active);                        /*SCRUB:recheck_files*/
+  GET DIAGNOSTICS v_nf = ROW_COUNT;
+
+  IF v_nf < p_limit THEN
+    SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_msgs FROM (
+      SELECT m.id FROM public.cloud_deal_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = m.cloud_deal_id AND d.owner_user_id = p_owner
+                      AND d.source_install_id IS DISTINCT FROM v_active)                     /*SCRUB:inactive_messages*/
+       ORDER BY m.id LIMIT p_limit - v_nf
+       FOR UPDATE OF m) x;
+    UPDATE public.cloud_deal_messages m SET removed_at = now(), version = m.version + 1, updated_at = now(),
+           subject = NULL, body_text = NULL, body_truncated = false, participants = NULL      /*SCRUB:messages*/
+     WHERE m.id = ANY (v_msgs) AND m.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = m.cloud_deal_id
+                    AND d.source_install_id IS DISTINCT FROM v_active);                      /*SCRUB:recheck_messages*/
+    GET DIAGNOSTICS v_nm = ROW_COUNT;
+  END IF;
+
+  v_fenced := public._cloud_fence_unreferenced(p_owner, v_blobs);                            /*SCRUB:fence*/
+
+  UPDATE public.cloud_blob_erase_runs r
+     SET counts = r.counts || jsonb_build_object(
+           'rows_scrubbed', coalesce((r.counts ->> 'rows_scrubbed')::bigint, 0) + v_nf + v_nm,
+           'scrub_batches', coalesce((r.counts ->> 'scrub_batches')::bigint, 0) + 1,
+           'blobs_fenced_by_scrub', coalesce((r.counts ->> 'blobs_fenced_by_scrub')::bigint, 0) + v_fenced)
+   WHERE r.id = p_run_id;
+
+  RETURN jsonb_build_object('state', 'scrubbed', 'scrubbed', v_nf + v_nm, 'files', v_nf, 'messages', v_nm,
+                            'fenced', v_fenced, 'more', (v_nf + v_nm) >= p_limit);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO service_role;
+DROP TRIGGER IF EXISTS cloud_autosave_settings_scope_gate ON public.cloud_autosave_settings;
+ALTER TABLE public.cloud_autosave_settings DROP COLUMN IF EXISTS message_scope;
+DROP TABLE IF EXISTS public.cloud_message_files;
+DROP TABLE IF EXISTS public.cloud_message_links;
+DROP TABLE IF EXISTS public.cloud_messages;
+DROP TABLE IF EXISTS public.cloud_message_conversion_4271;
+DROP FUNCTION IF EXISTS public._cloud_message_orphans(uuid, uuid[]);
+DROP FUNCTION IF EXISTS public._cloud_message_scope_gate();
+DROP FUNCTION IF EXISTS public._cloud_retired_table_refuse();
+DELETE FROM supabase_migrations.schema_migrations WHERE version = '20261203100000';
+DO $postrb4271m1$
+DECLARE r record; bad text[] := '{}'; v text;
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+      ('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)', 'bf47b37b6978a5fd28900f325ad7dccb'),
+      ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)', '1c451a46774bd4795a62ca3f0b506d1d'),
+      ('public.cloud_tombstone(uuid,uuid,text,uuid[])', '0377717bb08178e111b2bff2767ffd85'),
+      ('public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)', 'fc083af905f66bcd6dfc8c0e5aa20636'),
+      ('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)', 'a7c3e96f6503fadf85dc2f6980d8942d'),
+      ('public.cloud_delete_deal(uuid,uuid)', 'b7f555fedb57401163b6bc14545ffd74'),
+      ('public._cloud_todo_purge_deal(uuid,uuid)', '58ed310964e9a1ff42f71df20b597c47'),
+      ('public._cloud_fence_unreferenced(uuid,uuid[])', '3c9306f59e5d3e0ee74613a7e5d2b1a4'),
+      ('public.cloud_blob_erase_claim(boolean,integer,integer)', '3eac70008dafbee6985acb8f5a9e9ba8'),
+      ('public.cloud_blob_erase_finish(uuid,uuid[],jsonb,text)', 'f4423f812a90172c431f0083805598be'),
+      ('public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)', '8ef3f7c2277b9c2e1be3e640ba45f676')
+    ) x(sig, want) LOOP
+    v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.sig));
+    IF v IS DISTINCT FROM r.want THEN bad := bad || (r.sig || ' ' || coalesce(v, 'missing')); END IF;
+  END LOOP;
+  IF pg_catalog.to_regclass('public.cloud_messages') IS NOT NULL OR pg_catalog.to_regclass('public.cloud_message_links') IS NOT NULL
+     OR pg_catalog.to_regclass('public.cloud_message_files') IS NOT NULL OR pg_catalog.to_regclass('public.cloud_message_conversion_4271') IS NOT NULL
+     OR pg_catalog.to_regprocedure('public._cloud_message_orphans(uuid,uuid[])') IS NOT NULL
+     OR EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.cloud_autosave_settings'::regclass
+                 AND a.attname = 'message_scope' AND NOT a.attisdropped)
+     OR EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname IN ('cloud_deal_messages_retired', 'cloud_deal_files_retired'))
+     OR EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261203100000') THEN
+    bad := bad || 'objects of 20261203100000 left'::text;
+  END IF;
+  IF cardinality(bad) > 0 THEN
+    RAISE EXCEPTION 'ROLLBACK POST-CHECK 20261203100000 FAILED: %', bad;
+  END IF;
+END
+$postrb4271m1$;$uc$; /*UCOPY:end*/
+      PERFORM pg_temp.msgs('A', 'IA', 'dD', jsonb_build_array(pg_temp.mrow('k6', 'email', 'Survey', 'Body k6', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-07T10:00:00.000Z', NULL, NULL, false, 'thr-k6-a')));
+      PERFORM set_config('fx.t6', coalesce((pg_temp.tomb('A', 'IA', 'message', ARRAY[pg_temp.f('k6')]) -> 'results' -> 0 ->> 'status')::text, 'null'), true);
+      PERFORM pg_temp.msgs('A', 'IA', 'dE', jsonb_build_array(pg_temp.mrow('k6', 'email', 'Survey', 'Body k6', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-07T10:00:00.000Z', NULL, NULL, false, 'thr-k6-b')));
+      BEGIN
+        /*UCOPY:m1_migration*/ EXECUTE $uc$-- ============================================================================
+-- Migration 20261203100000: message layout (BACKLOG-4272, step 1, M1)
+-- Generated by supabase/tests/backlog-4271-m1/gen.py; do not hand-edit.
+--
+-- New tables: cloud_messages (one row per message per owner, computer, kind and local id), cloud_message_links (one row
+-- per message and deal; every link fact), cloud_message_files (file rows of a message), cloud_message_conversion_4271
+-- (ids only). cloud_deal_messages and cloud_deal_files are kept, emptied by the conversion; a trigger on each refuses
+-- INSERT and UPDATE; authenticated keeps SELECT on them (20261203110000 revokes it).
+-- cloud_autosave_settings.message_scope (only 'deal' is accepted in step 1).
+-- Conversion of existing rows (when the old table has rows and the new ones none): refused when any file or blob row
+-- exists, or when the live copies of one message differ in content; one message per (owner, computer, kind, local id)
+-- with the id of its representative row; one link per old row with the old row's id; the read log names messages;
+-- the old table emptied; every old row is rebuilt from its link and message and compared before anything commits.
+-- Replaced functions (pre-check: each at its old body or at this file's): cloud_upsert_messages, cloud_upsert_files,
+-- cloud_tombstone, cloud_list_install_rows, set_my_cloud_autosave, cloud_delete_deal, _cloud_todo_purge_deal,
+-- _cloud_fence_unreferenced, cloud_blob_erase_claim, cloud_blob_erase_finish, cloud_blob_erase_scrub.
+-- New functions: _cloud_message_orphans, _cloud_message_scope_gate, _cloud_retired_table_refuse.
+--
+-- Versions: link.version advances whenever the record hash on the link changes (and on remove and restore); a
+--   desktop's base_version is the link's version and every answer's version is the link's. message.version is
+--   internal and never returned.
+-- Id kinds are never mixed: after the conversion a message id can equal one of its link ids; every function states
+--   which kind of id it takes (cloud_tombstone 'message': link ids; readers: message ids) and none resolves one id
+--   against both tables.
+-- Lock order: the settings row (FOR SHARE in writers, FOR UPDATE in turn-off), then deals (id order), then messages
+--   (key order: owner, computer, kind, local id), then links (message, deal), then blobs (id order), then file rows.
+--   The erase scrub keeps its own order (settings SKIP LOCKED, switches, files, messages, blobs); the erase claim
+--   skips locked message, link and file rows.
+-- The five cross-table keys (to auth.users, cloud_deals, cloud_blobs) are the last DDL, right before the post-check.
+-- lock_timeout 3s is the first statement: if a lock is not obtained within 3 seconds nothing is applied.
+-- Rollback: supabase/tests/backlog-4271-m1/rollback-20261203100000.sql (after 20261203110000's rollback).
+-- ============================================================================
+
+SET LOCAL lock_timeout = '3s';
+
+DO $pre4271m1$
+DECLARE r record; bad text[] := '{}'; v text;
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+      ('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)', 'bf47b37b6978a5fd28900f325ad7dccb', '59c5fa90b6ddf25d566e210503b4faac'),
+      ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)', '1c451a46774bd4795a62ca3f0b506d1d', 'c582353b0008f98ec084830cd762a3b2'),
+      ('public.cloud_tombstone(uuid,uuid,text,uuid[])', '0377717bb08178e111b2bff2767ffd85', 'dbbeb05a945a1a0bebb638db8254f37c'),
+      ('public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)', 'fc083af905f66bcd6dfc8c0e5aa20636', 'a6946f271a8d9492595d36dbf4b51f11'),
+      ('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)', 'a7c3e96f6503fadf85dc2f6980d8942d', '4af58ae42a0b2bb90deec5793599f704'),
+      ('public.cloud_delete_deal(uuid,uuid)', 'b7f555fedb57401163b6bc14545ffd74', '8890663b333c5bfe6ef6d79dd8174cb4'),
+      ('public._cloud_todo_purge_deal(uuid,uuid)', '58ed310964e9a1ff42f71df20b597c47', '682278137a4b376696d45d118f4f6913'),
+      ('public._cloud_fence_unreferenced(uuid,uuid[])', '3c9306f59e5d3e0ee74613a7e5d2b1a4', 'd0132bbeebc49feeb596703cdaeac558'),
+      ('public.cloud_blob_erase_claim(boolean,integer,integer)', '3eac70008dafbee6985acb8f5a9e9ba8', '3ddf2b6857085524aca99bbc2ee5a7b6'),
+      ('public.cloud_blob_erase_finish(uuid,uuid[],jsonb,text)', 'f4423f812a90172c431f0083805598be', '5d6b901cf17134e2a1ee0a84d9fe5d1d'),
+      ('public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)', '8ef3f7c2277b9c2e1be3e640ba45f676', 'dac1af69659425e8412967b82c59e423')
+    ) x(sig, old_md5, new_md5) LOOP
+    v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.sig));
+    IF v IS NULL OR v NOT IN (r.old_md5, r.new_md5) THEN bad := bad || (r.sig || ' ' || coalesce(v, 'missing')); END IF;
+  END LOOP;
+  IF pg_catalog.to_regclass('public.cloud_release_switches') IS NULL
+     OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_release_switches')
+                     AND a.attname = 'messages_upload' AND NOT a.attisdropped)
+     OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_release_switches')
+                     AND a.attname = 'one_computer' AND NOT a.attisdropped) THEN
+    bad := bad || 'cloud_release_switches'::text;
+  END IF;
+  IF pg_catalog.to_regclass('public.cloud_messages') IS NOT NULL
+     AND (SELECT string_agg(a.attname || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod), ',' ORDER BY a.attnum)
+            FROM pg_catalog.pg_attribute a
+           WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_messages') AND a.attnum > 0 AND NOT a.attisdropped)
+         IS DISTINCT FROM 'id uuid,owner_user_id uuid,source_install_id uuid,channel_kind text,local_message_id text,channel text,direction text,subject text,body_text text,body_truncated boolean,participants jsonb,thread_key text,sent_at timestamp with time zone,received_at timestamp with time zone,scope_reason text,version bigint,origin text,created_at timestamp with time zone,updated_at timestamp with time zone,removed_at timestamp with time zone' THEN
+    bad := bad || 'cloud_messages'::text;
+  END IF;
+  IF cardinality(bad) > 0 THEN
+    RAISE EXCEPTION 'BACKLOG-4272 M1: the database is not at the state this migration needs: %', bad;
+  END IF;
+END
+$pre4271m1$;
+
+-- ============================================================================ tables (internal keys only)
+CREATE TABLE IF NOT EXISTS public.cloud_messages (
+  id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_user_id          uuid NOT NULL,
+  source_install_id      uuid NOT NULL,
+  channel_kind           text NOT NULL CHECK (channel_kind IN ('email', 'text')),
+  local_message_id       text NOT NULL CHECK (length(local_message_id) BETWEEN 1 AND 200),
+  channel                text NULL CHECK (channel IN ('email', 'sms', 'imessage')),
+  direction              text NULL,
+  subject                text NULL,
+  body_text              text NULL CHECK (body_text IS NULL OR char_length(body_text) <= 1000000),
+  body_truncated         boolean NOT NULL DEFAULT false,
+  participants           jsonb NULL,
+  thread_key             text NULL,
+  sent_at                timestamptz NULL,
+  received_at            timestamptz NULL,
+  scope_reason           text NOT NULL DEFAULT 'none' CHECK (scope_reason IN ('none', 'people', 'all')),
+  version                bigint NOT NULL DEFAULT 1,
+  origin                 text NOT NULL DEFAULT 'desktop' CHECK (origin IN ('desktop', 'cloud_user', 'ai_app')),
+  created_at             timestamptz NOT NULL DEFAULT now(),
+  updated_at             timestamptz NOT NULL DEFAULT now(),
+  removed_at             timestamptz NULL,
+  CONSTRAINT cloud_messages_text_thread_ck CHECK (channel_kind <> 'text' OR thread_key IS NOT NULL),
+  CONSTRAINT cloud_messages_removed_scrubbed_ck CHECK (removed_at IS NULL OR (subject IS NULL AND body_text IS NULL AND participants IS NULL)),
+  CONSTRAINT cloud_messages_local_uq UNIQUE (owner_user_id, source_install_id, channel_kind, local_message_id),
+  CONSTRAINT cloud_messages_id_owner_uq UNIQUE (id, owner_user_id)
+);
+CREATE INDEX IF NOT EXISTS cloud_messages_install_idx ON public.cloud_messages (owner_user_id, source_install_id);
+CREATE INDEX IF NOT EXISTS cloud_messages_removed_idx ON public.cloud_messages (removed_at) WHERE removed_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS public.cloud_message_links (
+  id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_user_id          uuid NOT NULL,
+  cloud_message_id       uuid NOT NULL,
+  cloud_deal_id          uuid NOT NULL,
+  local_link_id          text NULL,
+  link_source            text NULL,
+  link_confidence        double precision NULL,
+  match_reason           text NULL,
+  linked_at              timestamptz NULL,
+  link_origin            text NOT NULL DEFAULT 'link' CHECK (link_origin IN ('link', 'review_queue')),
+  link_state             text NOT NULL DEFAULT 'linked' CHECK (link_state IN ('linked', 'needs_review', 'suggested')),
+  hidden_from_export     boolean NOT NULL DEFAULT false,
+  content_hash           text NOT NULL CHECK (content_hash ~ '^[0-9a-f]{64}$'),
+  version                bigint NOT NULL DEFAULT 1,
+  origin                 text NOT NULL DEFAULT 'desktop' CHECK (origin IN ('desktop', 'cloud_user', 'ai_app')),
+  source_updated_at      timestamptz NULL,
+  last_change_request_id uuid NULL,
+  created_at             timestamptz NOT NULL DEFAULT now(),
+  updated_at             timestamptz NOT NULL DEFAULT now(),
+  removed_at             timestamptz NULL,
+  CONSTRAINT cloud_message_links_message_fk FOREIGN KEY (cloud_message_id, owner_user_id)
+    REFERENCES public.cloud_messages(id, owner_user_id) ON DELETE CASCADE,
+  CONSTRAINT cloud_message_links_uq UNIQUE (cloud_message_id, cloud_deal_id)
+);
+CREATE INDEX IF NOT EXISTS cloud_message_links_deal_idx ON public.cloud_message_links (cloud_deal_id, cloud_message_id);
+CREATE INDEX IF NOT EXISTS cloud_message_links_owner_idx ON public.cloud_message_links (owner_user_id);
+CREATE INDEX IF NOT EXISTS cloud_message_links_removed_idx ON public.cloud_message_links (removed_at) WHERE removed_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS public.cloud_message_files (
+  id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_user_id          uuid NOT NULL,
+  cloud_message_id       uuid NOT NULL,
+  local_attachment_id    text NOT NULL CHECK (length(local_attachment_id) BETWEEN 1 AND 200),
+  blob_id                uuid NULL,
+  filename               text NULL,
+  mime_type              text NULL,
+  size_bytes             bigint NULL,
+  not_saved_reason       text NULL CHECK (not_saved_reason IN ('too_large', 'no_local_file', 'quota_exceeded')),
+  content_hash           text NOT NULL CHECK (content_hash ~ '^[0-9a-f]{64}$'),
+  version                bigint NOT NULL DEFAULT 1,
+  origin                 text NOT NULL DEFAULT 'desktop' CHECK (origin IN ('desktop', 'cloud_user', 'ai_app')),
+  source_updated_at      timestamptz NULL,
+  last_change_request_id uuid NULL,
+  created_at             timestamptz NOT NULL DEFAULT now(),
+  updated_at             timestamptz NOT NULL DEFAULT now(),
+  removed_at             timestamptz NULL,
+  CONSTRAINT cloud_message_files_live_name_ck CHECK (removed_at IS NOT NULL OR filename IS NOT NULL),
+  CONSTRAINT cloud_message_files_message_fk FOREIGN KEY (cloud_message_id, owner_user_id)
+    REFERENCES public.cloud_messages(id, owner_user_id) ON DELETE CASCADE,
+  CONSTRAINT cloud_message_files_local_uq UNIQUE (cloud_message_id, local_attachment_id)
+);
+CREATE INDEX IF NOT EXISTS cloud_message_files_blob_idx ON public.cloud_message_files (blob_id);
+CREATE INDEX IF NOT EXISTS cloud_message_files_message_idx ON public.cloud_message_files (cloud_message_id);
+CREATE INDEX IF NOT EXISTS cloud_message_files_owner_idx ON public.cloud_message_files (owner_user_id);
+
+CREATE TABLE IF NOT EXISTS public.cloud_message_conversion_4271 (
+  read_id                uuid PRIMARY KEY,
+  old_message_id         uuid NOT NULL
+);
+
+-- ============================================================================ table privileges and policies
+ALTER TABLE public.cloud_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.cloud_message_links ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.cloud_message_files ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.cloud_message_conversion_4271 ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.cloud_messages FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON TABLE public.cloud_message_links FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON TABLE public.cloud_message_files FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON TABLE public.cloud_message_conversion_4271 FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON TABLE public.cloud_messages TO mcp_reader;
+GRANT SELECT ON TABLE public.cloud_message_links TO mcp_reader;
+GRANT SELECT ON TABLE public.cloud_message_files TO mcp_reader;
+DROP POLICY IF EXISTS cloud_messages_select_own ON public.cloud_messages;
+CREATE POLICY cloud_messages_select_own ON public.cloud_messages
+  FOR SELECT TO mcp_reader USING (owner_user_id = (SELECT auth.uid()));
+DROP POLICY IF EXISTS cloud_message_links_select_own ON public.cloud_message_links;
+CREATE POLICY cloud_message_links_select_own ON public.cloud_message_links
+  FOR SELECT TO mcp_reader USING (owner_user_id = (SELECT auth.uid()));
+DROP POLICY IF EXISTS cloud_message_files_select_own ON public.cloud_message_files;
+CREATE POLICY cloud_message_files_select_own ON public.cloud_message_files
+  FOR SELECT TO mcp_reader USING (owner_user_id = (SELECT auth.uid()));
+
+-- ============================================================================ conversion (only while the old table has rows and the new one none)
+DO $conv4271m1$
+DECLARE n_rows bigint; n_files bigint; n_blobs bigint; n_mis bigint; n_groups bigint; n_msg bigint; n_link bigint; n_map bigint;
+        v_before text; v_after text;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.cloud_deal_messages) OR EXISTS (SELECT 1 FROM public.cloud_messages) THEN
+    RAISE NOTICE 'BACKLOG-4272 M1 conversion: nothing to convert';
+    RETURN;
+  END IF;
+  SELECT count(*) INTO n_files FROM public.cloud_deal_files;
+  SELECT count(*) INTO n_blobs FROM public.cloud_blobs;
+  IF n_files > 0 OR n_blobs > 0 THEN                                                           /*CONV:no_files*/
+    RAISE EXCEPTION 'BACKLOG-4272 M1 conversion refused: % file rows and % blob rows (the conversion carries no files)', n_files, n_blobs;
+  END IF;
+  -- the live copies of one message (same owner, computer, kind and local id) must carry the same content
+  SELECT count(*) INTO n_mis FROM (
+    SELECT 1 FROM public.cloud_deal_messages m JOIN public.cloud_deals d ON d.id = m.cloud_deal_id
+     WHERE m.removed_at IS NULL
+     GROUP BY m.owner_user_id, d.source_install_id, m.channel_kind, m.local_message_id
+    HAVING count(DISTINCT md5(row(m.channel, m.direction, m.subject, m.body_text, m.body_truncated, m.participants,
+                                  m.thread_key, m.sent_at, m.received_at)::text)) > 1) x;
+  IF n_mis > 0 THEN                                                                             /*CONV:mismatch*/
+    RAISE EXCEPTION 'BACKLOG-4272 M1 conversion refused: % messages whose live copies differ in content', n_mis;
+  END IF;
+  SELECT count(*), md5(string_agg(row(m.id, m.owner_user_id, m.cloud_deal_id, m.channel_kind, m.local_message_id, m.local_link_id, m.channel, m.direction, m.subject, m.body_text, m.body_truncated, m.participants, m.thread_key, m.sent_at, m.received_at, m.link_source, m.link_confidence, m.match_reason, m.linked_at, m.link_origin, m.link_state, m.hidden_from_export, m.content_hash, m.version, m.origin, m.source_updated_at, m.last_change_request_id, m.created_at, m.updated_at, m.removed_at)::text, '|' ORDER BY m.id)) INTO n_rows, v_before FROM public.cloud_deal_messages m;
+
+  -- one message per (owner, computer, kind, local id); its id is the id of its representative row: the live row
+  -- updated last (ties: smallest id), or, when every row is removed, the row removed last
+  INSERT INTO public.cloud_messages (id, owner_user_id, source_install_id, channel_kind, local_message_id, channel, direction,
+                                     subject, body_text, body_truncated, participants, thread_key, sent_at, received_at,
+                                     scope_reason, version, origin, created_at, updated_at, removed_at)
+  SELECT g.id, g.owner_user_id, g.inst, g.channel_kind, g.local_message_id, g.channel, g.direction,
+         CASE WHEN g.all_removed THEN NULL ELSE g.subject END, CASE WHEN g.all_removed THEN NULL ELSE g.body_text END,
+         CASE WHEN g.all_removed THEN false ELSE g.body_truncated END, CASE WHEN g.all_removed THEN NULL ELSE g.participants END,
+         g.thread_key, g.sent_at, g.received_at, 'none', g.version, g.origin, g.g_created, g.g_updated,
+         CASE WHEN g.all_removed THEN g.g_removed END
+    FROM (SELECT DISTINCT ON (m.owner_user_id, d.source_install_id, m.channel_kind, m.local_message_id)
+                 m.*, d.source_install_id AS inst,
+                 min(m.created_at) OVER w AS g_created, max(m.updated_at) OVER w AS g_updated,
+                 bool_and(m.removed_at IS NOT NULL) OVER w AS all_removed, max(m.removed_at) OVER w AS g_removed
+            FROM public.cloud_deal_messages m JOIN public.cloud_deals d ON d.id = m.cloud_deal_id
+          WINDOW w AS (PARTITION BY m.owner_user_id, d.source_install_id, m.channel_kind, m.local_message_id)
+           ORDER BY m.owner_user_id, d.source_install_id, m.channel_kind, m.local_message_id,
+                    (m.removed_at IS NULL) DESC, CASE WHEN m.removed_at IS NULL THEN m.updated_at END DESC NULLS LAST,
+                    m.removed_at DESC NULLS LAST, m.id) g;                                        /*CONV:representative*/
+  GET DIAGNOSTICS n_msg = ROW_COUNT;
+
+  -- one link per old row, with the old row's id and every link column unchanged
+  INSERT INTO public.cloud_message_links (id, owner_user_id, cloud_message_id, cloud_deal_id, local_link_id, link_source,
+                                          link_confidence, match_reason, linked_at, link_origin, link_state, hidden_from_export,
+                                          content_hash, version, origin, source_updated_at, last_change_request_id,
+                                          created_at, updated_at, removed_at)
+  SELECT m.id, m.owner_user_id, c.id, m.cloud_deal_id, m.local_link_id, m.link_source, m.link_confidence, m.match_reason,
+         m.linked_at, m.link_origin, m.link_state, m.hidden_from_export, m.content_hash, m.version, m.origin,
+         m.source_updated_at, m.last_change_request_id, m.created_at, m.updated_at, m.removed_at
+    FROM public.cloud_deal_messages m JOIN public.cloud_deals d ON d.id = m.cloud_deal_id
+    JOIN public.cloud_messages c ON c.owner_user_id = m.owner_user_id AND c.source_install_id = d.source_install_id
+                                AND c.channel_kind = m.channel_kind AND c.local_message_id = m.local_message_id;   /*CONV:links*/
+  GET DIAGNOSTICS n_link = ROW_COUNT;
+
+  -- the read log names messages: a read of a non-representative row now names its message (the old id is kept, for the rollback)
+  INSERT INTO public.cloud_message_conversion_4271 (read_id, old_message_id)
+  SELECT r.id, r.cloud_message_id FROM public.mcp_message_reads r
+    JOIN public.cloud_message_links l ON l.id = r.cloud_message_id AND l.owner_user_id = r.user_id
+   WHERE l.cloud_message_id <> l.id;
+  GET DIAGNOSTICS n_map = ROW_COUNT;
+  UPDATE public.mcp_message_reads r SET cloud_message_id = l.cloud_message_id
+    FROM public.cloud_message_links l
+   WHERE l.id = r.cloud_message_id AND l.owner_user_id = r.user_id AND l.cloud_message_id <> l.id;   /*CONV:read_log*/
+
+  DELETE FROM public.cloud_deal_messages;                                                       /*CONV:empty_old*/
+
+  -- every old row comes back, column for column, from its link and its message
+  SELECT count(*) INTO n_groups FROM (SELECT DISTINCT owner_user_id, source_install_id, channel_kind, local_message_id FROM public.cloud_messages) x;
+  SELECT md5(string_agg(row(l.id, l.owner_user_id, l.cloud_deal_id, c.channel_kind, c.local_message_id, l.local_link_id, c.channel, c.direction, CASE WHEN l.removed_at IS NULL THEN c.subject END, CASE WHEN l.removed_at IS NULL THEN c.body_text END, CASE WHEN l.removed_at IS NULL THEN c.body_truncated ELSE false END, CASE WHEN l.removed_at IS NULL THEN c.participants END, c.thread_key, c.sent_at, c.received_at, l.link_source, l.link_confidence, l.match_reason, l.linked_at, l.link_origin, l.link_state, l.hidden_from_export, l.content_hash, l.version, l.origin, l.source_updated_at, l.last_change_request_id, l.created_at, l.updated_at, l.removed_at)::text, '|' ORDER BY l.id)) INTO v_after
+    FROM public.cloud_message_links l JOIN public.cloud_messages c ON c.id = l.cloud_message_id;
+  IF n_link <> n_rows OR n_msg <> n_groups OR v_after IS DISTINCT FROM v_before
+     OR (SELECT count(*) FROM public.cloud_message_links) <> n_rows THEN                       /*CONV:assert*/
+    RAISE EXCEPTION 'BACKLOG-4272 M1 conversion check failed: rows % links % messages % groups % fingerprint %/%',
+      n_rows, n_link, n_msg, n_groups, v_before, v_after;
+  END IF;
+  RAISE NOTICE 'BACKLOG-4272 M1 conversion: % rows, % messages, % read-log rows mapped, fingerprint %', n_rows, n_msg, n_map, v_before;
+END
+$conv4271m1$;
+
+-- ============================================================================ message_scope (only 'deal' in step 1)
+ALTER TABLE public.cloud_autosave_settings ADD COLUMN IF NOT EXISTS message_scope text NOT NULL DEFAULT 'deal'
+  CONSTRAINT cloud_autosave_settings_message_scope_ck CHECK (message_scope IN ('deal', 'people', 'all'));
+CREATE OR REPLACE FUNCTION public._cloud_message_scope_gate() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = '' AS $f$
+/*BODY:4271*/
+BEGIN
+  IF NEW.message_scope IS DISTINCT FROM 'deal' THEN
+    RAISE EXCEPTION 'message_scope % is not available', NEW.message_scope USING ERRCODE = '22023';
+  END IF;
+  RETURN NEW;
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_message_scope_gate() FROM PUBLIC, anon, authenticated, service_role;
+CREATE OR REPLACE TRIGGER cloud_autosave_settings_scope_gate
+  BEFORE INSERT OR UPDATE OF message_scope ON public.cloud_autosave_settings
+  FOR EACH ROW EXECUTE FUNCTION public._cloud_message_scope_gate();
+
+-- ============================================================================ retired tables: kept empty, writes refused
+CREATE OR REPLACE FUNCTION public._cloud_retired_table_refuse() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = '' AS $f$
+/*BODY:4271*/
+BEGIN
+  RAISE EXCEPTION 'table % is retired: messages and their files are stored in cloud_messages, cloud_message_links and cloud_message_files', TG_TABLE_NAME
+    USING ERRCODE = '42809';
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_retired_table_refuse() FROM PUBLIC, anon, authenticated, service_role;
+CREATE OR REPLACE TRIGGER cloud_deal_messages_retired
+  BEFORE INSERT OR UPDATE ON public.cloud_deal_messages
+  FOR EACH ROW EXECUTE FUNCTION public._cloud_retired_table_refuse();
+CREATE OR REPLACE TRIGGER cloud_deal_files_retired
+  BEFORE INSERT OR UPDATE ON public.cloud_deal_files
+  FOR EACH ROW EXECUTE FUNCTION public._cloud_retired_table_refuse();
+
+-- ============================================================================ the orphan rule
+CREATE OR REPLACE FUNCTION public._cloud_message_orphans(p_owner uuid, p_message_ids uuid[]) RETURNS uuid[]
+LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $f$
+/*BODY:4271*/
+-- The orphan rule: of the given messages of p_owner (locked in key order), each live message with scope_reason 'none'
+-- and no live link goes. One that still has link rows (all removed, by a tombstone) is scrubbed and removed with its
+-- live files (the erase job deletes it after 24 h); one with no link row at all (its deal was deleted) is deleted with
+-- its files. Returns the blob ids its files held, to be fenced by the caller.
+DECLARE v_ids uuid[]; v_soft uuid[]; v_hard uuid[]; v_blobs uuid[];
+BEGIN
+  IF p_owner IS NULL OR p_message_ids IS NULL OR cardinality(p_message_ids) = 0 THEN RETURN '{}'; END IF;
+  SELECT coalesce(array_agg(x.id), '{}') INTO v_ids FROM (
+    SELECT m.id FROM public.cloud_messages m
+     WHERE m.owner_user_id = p_owner AND m.id = ANY (p_message_ids)
+     ORDER BY m.source_install_id, m.channel_kind, m.local_message_id FOR UPDATE) x;          /*ORPHAN:keyorder*/
+  SELECT coalesce(array_agg(m.id) FILTER (WHERE EXISTS (SELECT 1 FROM public.cloud_message_links a WHERE a.cloud_message_id = m.id)), '{}'),
+         coalesce(array_agg(m.id) FILTER (WHERE NOT EXISTS (SELECT 1 FROM public.cloud_message_links a WHERE a.cloud_message_id = m.id)), '{}')
+    INTO v_soft, v_hard
+    FROM public.cloud_messages m
+   WHERE m.id = ANY (v_ids) AND m.removed_at IS NULL
+     AND m.scope_reason = 'none'                                                               /*ORPHAN:scope*/
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links l
+                      WHERE l.cloud_message_id = m.id AND l.removed_at IS NULL);               /*ORPHAN:no_live_link*/
+  SELECT coalesce(array_agg(f.blob_id ORDER BY f.id) FILTER (WHERE f.blob_id IS NOT NULL), '{}') INTO v_blobs
+    FROM (SELECT x.id, x.blob_id FROM public.cloud_message_files x
+           WHERE x.cloud_message_id = ANY (v_soft || v_hard) ORDER BY x.id FOR UPDATE) f;
+  UPDATE public.cloud_message_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+         filename = NULL, blob_id = NULL
+   WHERE f.cloud_message_id = ANY (v_soft) AND f.removed_at IS NULL;
+  UPDATE public.cloud_messages m SET removed_at = now(), version = m.version + 1, updated_at = now(),
+         subject = NULL, body_text = NULL, body_truncated = false, participants = NULL
+   WHERE m.id = ANY (v_soft);                                                                 /*ORPHAN:soft*/
+  DELETE FROM public.cloud_messages m WHERE m.id = ANY (v_hard);                              /*ORPHAN:hard*/
+  RETURN v_blobs;
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_message_orphans(uuid, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
+
+-- ============================================================================ replaced functions
+CREATE OR REPLACE FUNCTION public.cloud_upsert_messages(p_expected_user_id uuid, p_source_install_id uuid, p_cloud_deal_id uuid, p_rows jsonb) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; r jsonb; i integer := 0; out jsonb := '[]'::jsonb;
+        cur record; v_status text; v_body text; v_trunc boolean; v_kind text; v_state text; v_bad text;
+        v_msg uuid; v_mtrunc boolean;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_entitled'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:messages*/
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public.cloud_autosave_entitled() IS NOT TRUE THEN                                       /*ENTITLED:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_entitled');
+  END IF;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  IF coalesce((SELECT w.messages_upload FROM public.cloud_release_switches w WHERE w.id), false) IS NOT TRUE THEN      /*GATE:upload:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'feature_off');
+  END IF;
+  SELECT d.id INTO v_deal FROM public.cloud_deals d
+   WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid                                  /*OWNER:messages*/
+     AND d.source_install_id = p_source_install_id                                           /*INSTALL:messages*/
+     AND d.removed_at IS NULL                                                             /*GATE:live:messages*/
+   FOR NO KEY UPDATE;
+  IF v_deal IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_found'); END IF;
+  IF jsonb_typeof(p_rows) IS DISTINCT FROM 'array' THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  IF jsonb_array_length(p_rows) > 500 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:rows:messages*/
+  IF octet_length(p_rows::text) > 16777216 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:bytes:messages*/
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    IF jsonb_typeof(r) IS DISTINCT FROM 'object'
+       OR jsonb_typeof(r -> 'local_id') IS DISTINCT FROM 'string' OR (length(r ->> 'local_id') BETWEEN 1 AND 200) IS NOT TRUE
+       OR ((r ->> 'content_hash') ~ '^[0-9a-f]{64}$') IS NOT TRUE
+       OR (r ->> 'channel_kind') IN ('email', 'text') IS NOT TRUE
+       OR jsonb_typeof(r -> 'hidden_from_export') IS DISTINCT FROM 'boolean'
+       OR (r ? 'base_version' AND jsonb_typeof(r -> 'base_version') <> 'null'
+           AND (jsonb_typeof(r -> 'base_version') <> 'number' OR NOT pg_input_is_valid(r ->> 'base_version', 'bigint'))) THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'invalid_input', 'detail', jsonb_build_object('index', i));
+    END IF;
+    i := i + 1;
+  END LOOP;
+  -- the call's messages in key order (owner, install, kind, local_message_id): the missing rows are inserted in that
+  -- order, then every message of the call is locked in that order; the deal is locked first, above
+  INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, thread_key, scope_reason, version)
+  SELECT v_uid, p_source_install_id, k.kind, k.local_id, k.thread_key, 'none', 0                 /*SCOPE:none*/
+    FROM (SELECT DISTINCT ON (e ->> 'channel_kind', e ->> 'local_id')
+                 e ->> 'channel_kind' AS kind, e ->> 'local_id' AS local_id, e ->> 'thread_key' AS thread_key
+            FROM jsonb_array_elements(p_rows) e
+           WHERE coalesce(e ->> 'link_origin', 'link') <> 'review_queue'
+             AND (e ->> 'channel_kind' = 'email' OR e ->> 'thread_key' IS NOT NULL)
+           ORDER BY e ->> 'channel_kind', e ->> 'local_id') k
+   ORDER BY k.kind, k.local_id
+  ON CONFLICT (owner_user_id, source_install_id, channel_kind, local_message_id) DO NOTHING;     /*MSG:keyorder_insert*/
+  PERFORM 1 FROM public.cloud_messages m
+   WHERE m.owner_user_id = v_uid AND m.source_install_id = p_source_install_id
+     AND (m.channel_kind, m.local_message_id) IN (SELECT e ->> 'channel_kind', e ->> 'local_id' FROM jsonb_array_elements(p_rows) e)
+   ORDER BY m.channel_kind, m.local_message_id
+   FOR UPDATE;                                                                                    /*MSG:keyorder_lock*/
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    v_kind := r ->> 'channel_kind';
+    v_bad := public._cloud_bad_field(r, ARRAY['sent_at', 'received_at', 'linked_at', 'source_updated_at'],
+                                     ARRAY['link_confidence'], ARRAY[]::text[], ARRAY[]::text[]);
+    IF v_bad IS NULL AND r ->> 'channel' IS NOT NULL AND (r ->> 'channel') NOT IN ('email', 'sms', 'imessage') THEN v_bad := 'channel'; END IF;
+    IF v_bad IS NULL AND coalesce(r ->> 'link_origin', 'link') NOT IN ('link', 'review_queue') THEN v_bad := 'link_origin'; END IF;
+    IF v_bad IS NOT NULL THEN                                                                /*MSG:values*/
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'invalid_value', 'field', v_bad);
+      CONTINUE;
+    END IF;
+    IF coalesce(r ->> 'link_origin', 'link') = 'review_queue' THEN                            /*MSG:noqueue*/
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'review_queue_not_accepted');
+      CONTINUE;
+    END IF;
+    IF v_kind = 'text' AND r ->> 'thread_key' IS NULL THEN
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'thread_key_required');
+      CONTINUE;
+    END IF;
+    v_body := r ->> 'body_text'; v_trunc := false;
+    IF char_length(v_body) > 1000000 THEN v_body := left(v_body, 1000000); v_trunc := true; END IF;   /*MSG:truncate*/
+    v_state := CASE WHEN coalesce(r ->> 'link_origin', 'link') = 'review_queue' THEN 'suggested'
+                    WHEN r ->> 'match_reason' = 'address_missing' THEN 'needs_review'
+                    ELSE 'linked' END;                                                            /*MSG:linkstate*/
+    INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, thread_key, version)
+    VALUES (v_uid, p_source_install_id, v_kind, r ->> 'local_id', r ->> 'thread_key', 0)
+    ON CONFLICT (owner_user_id, source_install_id, channel_kind, local_message_id) DO NOTHING;
+    SELECT m.id INTO v_msg FROM public.cloud_messages m
+     WHERE m.owner_user_id = v_uid AND m.source_install_id = p_source_install_id
+       AND m.channel_kind = v_kind AND m.local_message_id = r ->> 'local_id' FOR UPDATE;      /*MSG:message*/
+    INSERT INTO public.cloud_message_links (owner_user_id, cloud_message_id, cloud_deal_id, content_hash, version)
+    VALUES (v_uid, v_msg, v_deal, r ->> 'content_hash', 0)
+    ON CONFLICT (cloud_message_id, cloud_deal_id) DO NOTHING;
+    SELECT * INTO cur FROM public.cloud_message_links
+     WHERE cloud_message_id = v_msg AND cloud_deal_id = v_deal FOR UPDATE;                      /*MSG:link*/
+    v_status := public._cloud_row_status(cur.version, cur.removed_at, cur.content_hash, r ->> 'content_hash', (r ->> 'base_version')::bigint);
+    IF v_status = 'applied' THEN
+      UPDATE public.cloud_message_links SET
+        local_link_id = r ->> 'local_link_id',
+        link_source = r ->> 'link_source', link_confidence = (r ->> 'link_confidence')::double precision,
+        match_reason = r ->> 'match_reason', linked_at = (r ->> 'linked_at')::timestamptz,
+        link_origin = coalesce(r ->> 'link_origin', 'link'), link_state = v_state,
+        hidden_from_export = (r ->> 'hidden_from_export')::boolean,
+        source_updated_at = (r ->> 'source_updated_at')::timestamptz,
+        content_hash = r ->> 'content_hash', version = cur.version + 1, updated_at = now(), removed_at = NULL
+       WHERE id = cur.id RETURNING * INTO cur;
+      UPDATE public.cloud_messages m SET
+        channel = r ->> 'channel', direction = r ->> 'direction',
+        subject = r ->> 'subject', body_text = v_body, body_truncated = v_trunc,
+        participants = CASE WHEN jsonb_typeof(r -> 'participants') = 'null' THEN NULL ELSE r -> 'participants' END,
+        thread_key = r ->> 'thread_key',
+        sent_at = (r ->> 'sent_at')::timestamptz, received_at = (r ->> 'received_at')::timestamptz,
+        version = m.version + 1, updated_at = now(), removed_at = NULL
+       WHERE m.id = v_msg
+         AND (m.removed_at IS NOT NULL OR m.version = 0
+              OR (m.channel, m.direction, m.subject, m.body_text, m.body_truncated, m.participants, m.thread_key, m.sent_at, m.received_at)
+                 IS DISTINCT FROM (r ->> 'channel', r ->> 'direction', r ->> 'subject', v_body, v_trunc,
+                                   CASE WHEN jsonb_typeof(r -> 'participants') = 'null' THEN NULL ELSE r -> 'participants' END,
+                                   r ->> 'thread_key', (r ->> 'sent_at')::timestamptz, (r ->> 'received_at')::timestamptz));   /*MSG:content*/
+    END IF;
+    SELECT m.body_truncated INTO v_mtrunc FROM public.cloud_messages m WHERE m.id = v_msg;
+    out := out || jsonb_build_object('local_id', r ->> 'local_id', 'cloud_id', cur.id, 'version', cur.version,
+                                     'content_hash', cur.content_hash, 'status', v_status, 'body_truncated', v_mtrunc);
+  END LOOP;
+  DELETE FROM public.cloud_messages m
+   WHERE m.owner_user_id = v_uid AND m.source_install_id = p_source_install_id AND m.version = 0
+     AND (m.channel_kind, m.local_message_id) IN (SELECT e ->> 'channel_kind', e ->> 'local_id' FROM jsonb_array_elements(p_rows) e)
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.cloud_message_id = m.id);       /*MSG:unused*/
+  UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, clock_timestamp()) WHERE id = v_deal;   /*MSG:touch*/
+  RETURN jsonb_build_object('ok', true, 'results', out);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_upsert_messages(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_upsert_messages(uuid, uuid, uuid, jsonb) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_upsert_files(p_expected_user_id uuid, p_source_install_id uuid, p_cloud_deal_id uuid, p_rows jsonb) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4271*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; r jsonb; i integer := 0; out jsonb := '[]'::jsonb;
+        cur record; v_status text; v_bad text; v_msg uuid; v_blob uuid; v_old_blob uuid; v_old_blobs uuid[] := '{}';
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_entitled'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:files*/
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public.cloud_autosave_entitled() IS NOT TRUE THEN                                       /*ENTITLED:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_entitled');
+  END IF;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  -- file rows are written from step 4 on (cloud_message_files); until then every call answers feature_off
+  RETURN jsonb_build_object('ok', false, 'error', 'feature_off');                            /*FILE:off*/
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_tombstone(p_expected_user_id uuid, p_source_install_id uuid, p_kind text, p_cloud_ids uuid[]) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263-4a*/
+DECLARE v_uid uuid := auth.uid(); v_tab text; v_id uuid; out jsonb := '[]'::jsonb;
+        v_row_id uuid; v_row_deal uuid; v_row_removed timestamptz; v_row_version bigint; v_blob uuid; v_deals uuid[];
+        v_fence uuid[] := '{}'; v_now timestamptz;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:tombstone*/
+  -- checklists and items are todo changes (cloud_todo_push) since 20261118120000: no arm for them here
+  v_tab := CASE p_kind WHEN 'party' THEN 'cloud_deal_parties' WHEN 'message' THEN 'cloud_message_links'
+                       WHEN 'file' THEN 'cloud_message_files' END;
+  IF v_tab IS NULL OR p_source_install_id IS NULL OR p_cloud_ids IS NULL OR cardinality(p_cloud_ids) > 1000 THEN   /*CAP:tombstone*/
+    RETURN jsonb_build_object('ok', false, 'error', 'invalid_input');
+  END IF;
+  IF p_kind = 'file' THEN RETURN jsonb_build_object('ok', false, 'error', 'feature_off'); END IF;   /*TOMB:file_off*/
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:tombstone*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:tombstone*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  EXECUTE format(
+    'SELECT array_agg(x.id) FROM (SELECT d.id FROM public.cloud_deals d
+       WHERE d.owner_user_id = $1 AND d.source_install_id = $2
+         AND d.id IN (SELECT t.cloud_deal_id FROM public.%I t WHERE t.id = ANY ($3) AND t.owner_user_id = $1)
+       ORDER BY d.id FOR NO KEY UPDATE) x', v_tab)
+    INTO v_deals USING v_uid, p_source_install_id, p_cloud_ids;                              /*TOMB:lockdeals*/
+  IF p_kind = 'message' THEN
+    PERFORM 1 FROM public.cloud_messages m
+     WHERE m.owner_user_id = v_uid
+       AND m.id IN (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = ANY (p_cloud_ids) AND l.owner_user_id = v_uid)
+     ORDER BY m.source_install_id, m.channel_kind, m.local_message_id FOR UPDATE;           /*TOMB:lockmessages*/
+  END IF;
+  v_now := clock_timestamp();                                                                /*CLOCK:tombstone*/
+  FOREACH v_id IN ARRAY p_cloud_ids LOOP
+    v_row_id := NULL;
+    EXECUTE format(
+      'SELECT t.id, t.cloud_deal_id, t.removed_at, t.version FROM public.%I t
+         JOIN public.cloud_deals d ON d.id = t.cloud_deal_id
+        WHERE t.id = $1 AND t.owner_user_id = $2 /*OWNER:tombstone*/
+          AND d.source_install_id = $3 /*INSTALL:tombstone*/
+        FOR UPDATE OF t', v_tab)
+      INTO v_row_id, v_row_deal, v_row_removed, v_row_version USING v_id, v_uid, p_source_install_id;
+    IF v_row_id IS NULL THEN
+      out := out || jsonb_build_object('cloud_id', v_id, 'status', 'not_found');
+      CONTINUE;
+    END IF;
+    IF v_row_removed IS NOT NULL THEN
+      out := out || jsonb_build_object('cloud_id', v_id, 'status', 'unchanged', 'version', v_row_version);
+      CONTINUE;
+    END IF;
+    IF p_kind = 'party' THEN
+      UPDATE public.cloud_deal_parties SET removed_at = now(), version = version + 1, updated_at = now(),
+             display_name = NULL, company = NULL, emails = NULL, phones = NULL, notes = NULL
+       WHERE id = v_row_id RETURNING version INTO v_row_version;
+    ELSIF p_kind = 'message' THEN
+      UPDATE public.cloud_message_links SET removed_at = now(), version = version + 1, updated_at = now()   /*TOMB:link*/
+       WHERE id = v_row_id RETURNING version INTO v_row_version;
+      -- the link's message is scrubbed and removed, with its files, only when no other live link remains; its blobs are
+      -- fenced below
+      v_fence := v_fence || public._cloud_message_orphans(v_uid,
+                   ARRAY(SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = v_row_id));   /*TOMB:orphans*/
+    ELSE
+      SELECT f.blob_id INTO v_blob FROM public.cloud_message_files f WHERE f.id = v_row_id;
+      UPDATE public.cloud_message_files f SET removed_at = now(), version = version + 1, updated_at = now(),
+             filename = NULL, blob_id = NULL
+       WHERE f.id = v_row_id RETURNING f.version INTO v_row_version;
+      v_fence := v_fence || v_blob;
+    END IF;
+    UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, v_now) WHERE id = v_row_deal;
+    out := out || jsonb_build_object('cloud_id', v_id, 'status', 'removed', 'version', v_row_version);
+  END LOOP;
+  PERFORM public._cloud_fence_unreferenced(v_uid, v_fence);                                  /*TOMB:fence*/
+  RETURN jsonb_build_object('ok', true, 'results', out);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_tombstone(uuid, uuid, text, uuid[]) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_list_install_rows(
+  p_expected_user_id uuid, p_source_install_id uuid, p_kind text, p_after uuid, p_limit integer
+) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263-4a*/
+DECLARE v_uid uuid := auth.uid(); v_limit integer; v_tab text; v_local text; v_deal text; v_removed text;
+        v_rows jsonb; v_n integer; v_last uuid;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:list_rows*/
+  IF p_source_install_id IS NULL OR p_kind IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  SELECT k.tab, k.local_col, k.deal_col, k.removed_expr INTO v_tab, v_local, v_deal, v_removed
+    FROM (VALUES
+      ('deal',           'cloud_deals',                'local_transaction_id', 't.id',            't.removed_at IS NOT NULL'),
+      ('party',          'cloud_deal_parties',         'local_party_id',       't.cloud_deal_id', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')
+      ,('message',       'cloud_message_links',        'cloud_message_id',     't.cloud_deal_id', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')  /*LIST:message*/
+      ,('file',          'cloud_message_files',        'local_attachment_id',  '(SELECT l.cloud_deal_id FROM public.cloud_message_links l WHERE l.cloud_message_id = t.cloud_message_id AND l.removed_at IS NULL ORDER BY l.id LIMIT 1)', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')  /*LIST:file*/
+    ) k(kind, tab, local_col, deal_col, removed_expr)                                          -- no checklist kinds since 20261118120000                                           /*LIVE:list_rows*/
+   WHERE k.kind = p_kind;
+  IF v_tab IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  v_limit := least(greatest(coalesce(p_limit, 1000), 1), 1000);                               /*CAP:list_rows*/
+  EXECUTE format(
+    'SELECT coalesce(jsonb_agg(jsonb_build_object(''cloud_id'', x.id, ''cloud_deal_id'', x.deal_id, ''local_id'', x.local_id,
+                                                   ''content_hash'', x.content_hash, ''removed'', x.removed) ORDER BY x.id), ''[]''::jsonb),
+            count(*)::integer, (array_agg(x.id ORDER BY x.id DESC))[1]
+       FROM (SELECT t.id, %s AS deal_id, t.%I AS local_id, t.content_hash, (%s) AS removed
+               FROM public.%I t JOIN public.cloud_deals d ON d.id = %s
+              WHERE t.owner_user_id = $1 AND d.owner_user_id = $1 /*OWNER:list_rows*/
+                AND d.source_install_id = $2 /*INSTALL:list_rows*/
+                AND ($3 IS NULL OR t.id > $3)
+              ORDER BY t.id LIMIT $4) x',
+    v_deal, v_local, v_removed, v_tab, v_deal)
+    INTO v_rows, v_n, v_last USING v_uid, p_source_install_id, p_after, v_limit;
+  IF p_kind = 'message' THEN                                                                  /*LIST:channel_kind*/
+    SELECT coalesce(jsonb_agg(e.value || jsonb_build_object('channel_kind', m.channel_kind, 'local_id', m.local_message_id,
+                                                            'removed', (e.value ->> 'removed')::boolean OR m.removed_at IS NOT NULL)
+                              ORDER BY e.n), '[]'::jsonb)
+      INTO v_rows
+      FROM jsonb_array_elements(v_rows) WITH ORDINALITY e(value, n)
+      LEFT JOIN public.cloud_message_links l ON l.id = (e.value ->> 'cloud_id')::uuid
+      LEFT JOIN public.cloud_messages m ON m.id = l.cloud_message_id;                          /*LIST:message_row*/
+  END IF;
+  RETURN jsonb_build_object('ok', true, 'rows', v_rows,
+                            'next_after', CASE WHEN v_n = v_limit THEN v_last END);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_list_install_rows(uuid, uuid, text, uuid, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_list_install_rows(uuid, uuid, text, uuid, integer) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.set_my_cloud_autosave(p_expected_user_id uuid, p_enabled boolean, p_notice_version integer DEFAULT NULL,
+                                                      p_source_install_id uuid DEFAULT NULL) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_cur integer := public._cloud_autosave_current_notice_version();
+        v_d jsonb; v_fenced integer; v_ai integer;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('success', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('success', false, 'error', 'wrong_account'); END IF;   /*WHO:set*/
+  IF p_enabled IS NULL THEN RETURN jsonb_build_object('success', false, 'error', 'invalid_input'); END IF;
+  -- Default settings row (enabled = false), locked FOR UPDATE below; a refused call can leave it in place.
+  INSERT INTO public.cloud_autosave_settings (user_id) VALUES (v_uid) ON CONFLICT (user_id) DO NOTHING;
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR UPDATE;
+  IF p_enabled THEN
+    IF (SELECT l.licensed FROM public._cloud_autosave_license(v_uid) l) IS NOT TRUE THEN      /*SET:licence*/
+      RETURN jsonb_build_object('success', false, 'error', 'not_licensed');
+    END IF;
+    IF p_notice_version IS DISTINCT FROM v_cur THEN                                          /*SET:notice*/
+      RETURN jsonb_build_object('success', false, 'error', 'notice_outdated');
+    END IF;
+    UPDATE public.cloud_autosave_settings
+       SET enabled = true, notice_version = p_notice_version, accepted_at = now(), enabled_at = now(), updated_at = now()
+     WHERE user_id = v_uid;
+    RETURN jsonb_build_object('success', true, 'enabled', true);
+  END IF;
+  -- One computer (20261123100000): while the switch is on, a computer is active and the caller is licensed, only the
+  -- active computer turns off.
+  IF coalesce((SELECT w.one_computer FROM public.cloud_release_switches w WHERE w.id), false)                 /*SET:active:switch*/
+     AND (SELECT x.active_install_id FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid) IS NOT NULL
+     AND (SELECT l.licensed FROM public._cloud_autosave_license(v_uid) l) IS TRUE THEN                        /*SET:active:licence*/
+    IF p_source_install_id IS NULL THEN                                                                      /*SET:active:required*/
+      RETURN jsonb_build_object('success', false, 'error', 'install_required');
+    END IF;
+    IF p_source_install_id IS DISTINCT FROM
+       (SELECT x.active_install_id FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid) THEN       /*SET:active:other*/
+      RETURN jsonb_build_object('success', false, 'error', 'computer_not_active');
+    END IF;
+  END IF;
+  -- Off: one unit. Any error undoes all of it and the call is refused.
+  BEGIN
+    UPDATE public.cloud_autosave_settings SET enabled = false, disabled_at = now(), updated_at = now() WHERE user_id = v_uid;
+    UPDATE public.cloud_autosave_settings SET active_install_id = NULL, active_since = NULL WHERE user_id = v_uid;   /*SET:active:clear*/
+    PERFORM 1 FROM public.cloud_todo_feed_head h WHERE h.owner_user_id = v_uid FOR UPDATE;      /*SET:head*/
+    SELECT jsonb_build_object(
+      'deals', (SELECT count(*) FROM public.cloud_deals WHERE owner_user_id = v_uid),
+      'parties', (SELECT count(*) FROM public.cloud_deal_parties WHERE owner_user_id = v_uid),
+      'checklists', (SELECT count(*) FROM public.cloud_deal_checklists WHERE owner_user_id = v_uid),
+      'checklist_items', (SELECT count(*) FROM public.cloud_deal_checklist_items WHERE owner_user_id = v_uid),
+      'messages', (SELECT count(*) FROM public.cloud_messages WHERE owner_user_id = v_uid),
+      'files', (SELECT count(*) FROM public.cloud_message_files WHERE owner_user_id = v_uid),
+      'todo_history', (SELECT count(*) FROM public.cloud_todo_history WHERE owner_user_id = v_uid)) INTO v_d;
+    DELETE FROM public.cloud_todo_history WHERE owner_user_id = v_uid;                            /*SET:history*/
+    DELETE FROM public.cloud_deals WHERE owner_user_id = v_uid;                                  /*SET:delete*/
+    DELETE FROM public.cloud_messages WHERE owner_user_id = v_uid;                               /*SET:messages*/
+    DELETE FROM public.cloud_todo_ops WHERE owner_user_id = v_uid;                                /*SET:ops*/
+    DELETE FROM public.cloud_removed_installs WHERE owner_user_id = v_uid;                        /*SET:installs*/
+    DELETE FROM public.cloud_todo_feed_head WHERE owner_user_id = v_uid;                          /*SET:feed_head*/
+    UPDATE public.cloud_blobs SET purge_requested_at = now()
+     WHERE owner_user_id = v_uid AND purge_requested_at IS NULL;                                 /*SET:fence*/
+    GET DIAGNOSTICS v_fenced = ROW_COUNT;
+    IF to_regprocedure('public._mcp_disconnect_all_for(uuid,text)') IS NOT NULL THEN            /*SET:mcp*/
+      v_ai := public._mcp_disconnect_all_for(v_uid, 'cloud_off');
+    END IF;
+  EXCEPTION WHEN OTHERS THEN                                                                     /*SET:unit*/
+    RETURN jsonb_build_object('success', false, 'error', 'turn_off_failed');
+  END;
+  RETURN jsonb_build_object('success', true, 'enabled', false, 'deleted', v_d, 'blobs_fenced', v_fenced,
+                            'ai_apps_disconnected', v_ai);
+END $f$;
+REVOKE ALL ON FUNCTION public.set_my_cloud_autosave(uuid, boolean, integer, uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.set_my_cloud_autosave(uuid, boolean, integer, uuid) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_delete_deal(p_expected_user_id uuid, p_cloud_deal_id uuid) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; v_d jsonb;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:delete_deal*/
+  IF p_cloud_deal_id IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF NOT EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid) THEN   /*NOHEAD:delete_deal*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_found');
+  END IF;
+  PERFORM public._cloud_todo_take_seq(v_uid, 0);                                             /*HEAD:delete_deal*/
+  SELECT d.id INTO v_deal FROM public.cloud_deals d
+   WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid                                  /*OWNER:delete_deal*/
+   FOR UPDATE;
+  IF v_deal IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_found'); END IF;
+  SELECT jsonb_build_object(
+    'parties', (SELECT count(*) FROM public.cloud_deal_parties WHERE cloud_deal_id = v_deal),
+    'checklists', (SELECT count(*) FROM public.cloud_deal_checklists WHERE cloud_deal_id = v_deal),
+    'checklist_items', (SELECT count(*) FROM public.cloud_deal_checklist_items WHERE cloud_deal_id = v_deal),
+    'messages', (SELECT count(*) FROM public.cloud_message_links WHERE cloud_deal_id = v_deal),
+    'files', (SELECT count(*) FROM public.cloud_message_files f
+               WHERE f.cloud_message_id IN (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.cloud_deal_id = v_deal)
+                 AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links o
+                                  WHERE o.cloud_message_id = f.cloud_message_id AND o.cloud_deal_id <> v_deal AND o.removed_at IS NULL))) INTO v_d;
+  PERFORM public._cloud_todo_soft_remove_deal(v_uid, v_deal, 'deal',
+            jsonb_build_object('kind', 'desktop', 'ref', NULL, 'label', 'Keepr desktop'));     /*DELETE:soft*/
+  RETURN jsonb_build_object('ok', true, 'deleted', v_d, 'blobs_fenced', 0, 'restorable', true);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_delete_deal(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_delete_deal(uuid, uuid) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public._cloud_todo_purge_deal(p_owner uuid, p_deal uuid) RETURNS text
+LANGUAGE plpgsql VOLATILE SET search_path = '' AS $f$
+DECLARE v_rem timestamptz; v_found boolean; v_blobs uuid[]; v_max bigint; v_mark bigint; v_msgs uuid[];
+BEGIN
+  IF p_owner IS NULL OR (auth.uid() IS DISTINCT FROM p_owner AND auth.role() IS DISTINCT FROM 'service_role') THEN   /*PURGEDEAL:caller*/
+    RAISE EXCEPTION 'purge_deal: not allowed' USING ERRCODE = '42501';
+  END IF;
+  PERFORM public._cloud_todo_take_seq(p_owner, 0);
+  SELECT true, d.removed_at INTO v_found, v_rem FROM public.cloud_deals d WHERE d.id = p_deal AND d.owner_user_id = p_owner FOR UPDATE;
+  IF v_found IS NULL THEN RETURN 'not_found'; END IF;
+  IF v_rem IS NULL THEN RETURN 'not_removed'; END IF;                                               /*PURGEDEAL:removed*/
+  SELECT coalesce(array_agg(x.id), '{}') INTO v_msgs FROM (
+    SELECT m.id FROM public.cloud_messages m
+     WHERE m.owner_user_id = p_owner
+       AND m.id IN (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.cloud_deal_id = p_deal AND l.owner_user_id = p_owner)
+     ORDER BY m.source_install_id, m.channel_kind, m.local_message_id FOR UPDATE) x;           /*PURGEDEAL:messages*/
+  SELECT greatest((SELECT max(change_seq) FROM public.cloud_deals WHERE id = p_deal),
+                  (SELECT max(change_seq) FROM public.cloud_deal_checklists WHERE cloud_deal_id = p_deal),
+                  (SELECT max(change_seq) FROM public.cloud_deal_checklist_items WHERE cloud_deal_id = p_deal),
+                  (SELECT max(change_seq) FROM public.cloud_todo_history WHERE cloud_deal_id = p_deal)) INTO v_max;
+  DELETE FROM public.cloud_todo_history h WHERE h.cloud_deal_id = p_deal AND h.owner_user_id = p_owner;
+  DELETE FROM public.cloud_deals d WHERE d.id = p_deal AND d.owner_user_id = p_owner;               /*PURGEDEAL:delete*/
+  v_blobs := public._cloud_message_orphans(p_owner, v_msgs);                                       /*PURGEDEAL:orphans*/
+  PERFORM public._cloud_fence_unreferenced(p_owner, v_blobs);                                      /*PURGEDEAL:fence*/
+  v_mark := (public._cloud_todo_take_seq(p_owner, 1))[1];                                         /*MARK:purge_deal*/
+  UPDATE public.cloud_todo_feed_head h SET forgotten_through_seq = greatest(h.forgotten_through_seq, coalesce(v_max, 0)),
+         forgotten_at = v_mark
+   WHERE h.owner_user_id = p_owner;
+  RETURN 'purged';
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_todo_purge_deal(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public._cloud_fence_unreferenced(p_owner uuid, p_blob_ids uuid[]) RETURNS integer
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE n integer;
+BEGIN
+  IF auth.uid() IS DISTINCT FROM p_owner AND auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'not allowed' USING ERRCODE = '42501';
+  END IF;
+  IF p_owner IS NULL OR p_blob_ids IS NULL OR cardinality(p_blob_ids) = 0 THEN RETURN 0; END IF;
+  PERFORM 1 FROM public.cloud_blobs b
+   WHERE b.id = ANY (p_blob_ids) AND b.owner_user_id = p_owner AND b.purge_requested_at IS NULL
+   ORDER BY b.id FOR UPDATE;
+  UPDATE public.cloud_blobs b SET purge_requested_at = now()
+   WHERE b.id = ANY (p_blob_ids) AND b.owner_user_id = p_owner AND b.purge_requested_at IS NULL
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id);    /*FENCE:unreferenced*/
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_fence_unreferenced(uuid, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.cloud_blob_erase_claim(p_dry_run boolean DEFAULT true, p_limit integer DEFAULT 500,
+  p_row_limit integer DEFAULT 5000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_run uuid;
+  v_cut timestamptz := now() - interval '24 hours';                                          /*AGE:cut*/
+  v_msg uuid[] := '{}';
+  v_link uuid[] := '{}';
+  r record;
+  v_k integer;
+  v_n_msg integer := 0;
+  v_n_link integer := 0;
+  v_n_file integer := 0;
+  v_n_dep integer := 0;
+  v_n_fence integer := 0;
+  v_n_orphan integer := 0;
+  v_n_blobs integer := 0;
+  v_n_rowless integer := 0;
+  v_blobs jsonb := '[]'::jsonb;
+  v_rowless jsonb := '[]'::jsonb;
+  v_owners jsonb := '[]'::jsonb;
+  v_counts jsonb;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000
+     OR p_row_limit IS NULL OR p_row_limit NOT BETWEEN 1 AND 20000 THEN
+    RAISE EXCEPTION 'erase parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+
+  INSERT INTO public.cloud_blob_erase_runs (mode)
+    VALUES (CASE WHEN p_dry_run THEN 'dry_run' ELSE 'live' END)
+    RETURNING id INTO v_run;
+
+  IF p_dry_run THEN                                                                          /*MODE:claim*/
+    SELECT count(*) INTO v_n_msg FROM (
+      SELECT 1 FROM public.cloud_messages m WHERE m.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_link FROM (
+      SELECT 1 FROM public.cloud_message_links l WHERE l.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_dep FROM public.cloud_message_files f
+     WHERE f.removed_at IS NULL
+       AND f.cloud_message_id IN (SELECT m.id FROM public.cloud_messages m WHERE m.removed_at < v_cut LIMIT p_row_limit);
+    SELECT count(*) INTO v_n_file FROM (
+      SELECT 1 FROM public.cloud_message_files f WHERE f.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_orphan FROM (
+      SELECT 1 FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NULL
+         AND greatest(b.created_at, coalesce(b.uploaded_at, b.created_at)) < v_cut
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_n_blobs FROM (
+      SELECT 1 FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_n_rowless FROM (
+      SELECT 1 FROM storage.objects o
+       WHERE o.bucket_id = 'cloud-deal-files' AND o.created_at < v_cut
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name)
+       LIMIT p_limit) x;
+  ELSE
+    DELETE FROM public.cloud_blob_erase_runs WHERE started_at < now() - interval '30 days';
+    DELETE FROM public.cloud_blob_erase_leases WHERE leased_until < now();
+
+    -- a. messages removed more than 24 h ago (rows another call holds are skipped)
+    SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_msg FROM (
+      SELECT m.id FROM public.cloud_messages m
+       WHERE m.removed_at < v_cut                                                            /*HARD:messages_age*/
+       ORDER BY m.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) x;
+    -- their live file rows are removed first, their blobs fenced
+    FOR r IN SELECT f.owner_user_id AS owner, array_agg(f.id ORDER BY f.id) AS ids,
+                    coalesce(array_agg(f.blob_id) FILTER (WHERE f.blob_id IS NOT NULL), '{}') AS blobs
+               FROM (SELECT x.id, x.owner_user_id, x.blob_id FROM public.cloud_message_files x
+                      WHERE x.cloud_message_id = ANY (v_msg) AND x.removed_at IS NULL
+                      ORDER BY x.id FOR UPDATE) f
+              GROUP BY f.owner_user_id ORDER BY f.owner_user_id LOOP
+      UPDATE public.cloud_message_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+             filename = NULL, blob_id = NULL                                                 /*HARD:message_files*/
+       WHERE f.id = ANY (r.ids) AND f.removed_at IS NULL;
+      GET DIAGNOSTICS v_k = ROW_COUNT;
+      v_n_dep := v_n_dep + v_k;
+      v_n_fence := v_n_fence + public._cloud_fence_unreferenced(r.owner, r.blobs);
+    END LOOP;
+    -- re-checked inside the DELETE: a message written again since it was selected is kept (its links and files go
+    -- with it by their keys)
+    DELETE FROM public.cloud_messages m WHERE m.id = ANY (v_msg) AND m.removed_at < v_cut;   /*HARD:messages_recheck*/
+    GET DIAGNOSTICS v_n_msg = ROW_COUNT;
+
+    -- b. links removed more than 24 h ago (whatever their message's state; they hold no content)
+    SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_link FROM (
+      SELECT l.id FROM public.cloud_message_links l
+       WHERE l.removed_at < v_cut                                                            /*HARD:links_age*/
+       ORDER BY l.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) x;
+    DELETE FROM public.cloud_message_links l WHERE l.id = ANY (v_link) AND l.removed_at < v_cut;
+    GET DIAGNOSTICS v_n_link = ROW_COUNT;
+
+    -- c. file rows removed more than 24 h ago; a blob such a row still holds is fenced after the row is gone
+    FOR r IN SELECT f.owner_user_id AS owner, array_agg(f.id ORDER BY f.id) AS ids,
+                    coalesce(array_agg(f.blob_id) FILTER (WHERE f.blob_id IS NOT NULL), '{}') AS blobs
+               FROM (SELECT x.id, x.owner_user_id, x.blob_id FROM public.cloud_message_files x
+                      WHERE x.removed_at < v_cut                                             /*HARD:files_age*/
+                      ORDER BY x.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) f
+              GROUP BY f.owner_user_id ORDER BY f.owner_user_id LOOP
+      DELETE FROM public.cloud_message_files f WHERE f.id = ANY (r.ids) AND f.removed_at < v_cut;
+      GET DIAGNOSTICS v_k = ROW_COUNT;
+      v_n_file := v_n_file + v_k;
+      v_n_fence := v_n_fence + public._cloud_fence_unreferenced(r.owner, r.blobs);
+    END LOOP;
+
+    -- d. blobs older than 24 h that no file row references: lock, then check references (in the helper)
+    FOR r IN SELECT b.owner_user_id AS owner, array_agg(b.id ORDER BY b.id) AS ids
+               FROM (SELECT x.id, x.owner_user_id FROM public.cloud_blobs x
+                      WHERE x.purge_requested_at IS NULL
+                        AND greatest(x.created_at, coalesce(x.uploaded_at, x.created_at)) < v_cut   /*ORPHAN:age*/
+                        AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = x.id)
+                      ORDER BY x.created_at, x.id LIMIT p_limit) b
+              GROUP BY b.owner_user_id ORDER BY b.owner_user_id LOOP
+      v_n_orphan := v_n_orphan + public._cloud_fence_unreferenced(r.owner, r.ids);          /*ORPHAN:fence*/
+    END LOOP;
+
+    -- e. fenced blobs that no file row references and no other run holds
+    WITH c AS (
+      SELECT b.id, b.storage_path FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NOT NULL                                                /*ERASE:fenced*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id)  /*ERASE:unreferenced*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blob_erase_leases l
+                          WHERE l.blob_id = b.id AND l.leased_until >= now())                /*ERASE:lease*/
+       ORDER BY b.purge_requested_at, b.id LIMIT p_limit
+       FOR UPDATE OF b SKIP LOCKED
+    ), l AS (
+      INSERT INTO public.cloud_blob_erase_leases (blob_id, run_id, leased_until)
+      SELECT c.id, v_run, now() + interval '5 minutes' FROM c
+      ON CONFLICT (blob_id) DO UPDATE SET run_id = EXCLUDED.run_id, leased_until = EXCLUDED.leased_until
+      RETURNING blob_id
+    )
+    SELECT coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'path', c.storage_path) ORDER BY c.id), '[]'::jsonb),
+           count(*)::integer
+      INTO v_blobs, v_n_blobs FROM c;
+
+    -- f. objects with no cloud_blobs row (left when a user's rows cascaded away)
+    SELECT coalesce(jsonb_agg(z.name ORDER BY z.name), '[]'::jsonb), count(*)::integer INTO v_rowless, v_n_rowless FROM (
+      SELECT o.name FROM storage.objects o
+       WHERE o.bucket_id = 'cloud-deal-files' AND o.created_at < v_cut                       /*ROWLESS:age*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name)
+       ORDER BY o.created_at, o.name LIMIT p_limit) z;
+  END IF;
+
+  -- g. owners whose live messages (or their live files) belong to a computer that is not the active one, by the
+  -- message's own computer; oldest move first
+  SELECT coalesce(jsonb_agg(o.user_id ORDER BY o.since NULLS FIRST, o.user_id), '[]'::jsonb) INTO v_owners FROM (
+    SELECT s.user_id, s.active_since AS since FROM public.cloud_autosave_settings s
+     WHERE coalesce((SELECT bool_or(w.one_computer) FROM public.cloud_release_switches w), false)   /*OWNERS:switch*/
+       AND s.active_install_id IS NOT NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m
+                    WHERE m.owner_user_id = s.user_id AND m.removed_at IS NULL
+                      AND m.source_install_id IS DISTINCT FROM s.active_install_id)                 /*OWNERS:message_install*/
+     ORDER BY s.active_since NULLS FIRST, s.user_id
+     LIMIT 200) o;
+
+  v_counts := jsonb_build_object(
+    'messages_hard_deleted', v_n_msg, 'links_hard_deleted', v_n_link, 'files_hard_deleted', v_n_file,
+    'files_removed_with_message', v_n_dep,
+    'blobs_fenced_by_delete', v_n_fence, 'orphans_fenced', v_n_orphan, 'blobs_listed', v_n_blobs,
+    'rowless_listed', v_n_rowless, 'scrub_owners', jsonb_array_length(v_owners),
+    'listing_capped', (v_n_blobs >= p_limit)::integer + (v_n_rowless >= p_limit)::integer);   /*COUNT:listing_capped*/
+  UPDATE public.cloud_blob_erase_runs SET counts = v_counts WHERE id = v_run;
+
+  RETURN jsonb_build_object('run_id', v_run, 'dry_run', p_dry_run, 'counts', v_counts,
+                            'blobs', v_blobs, 'rowless', v_rowless, 'scrub_owners', v_owners);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_blob_erase_claim(boolean, integer, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_claim(boolean, integer, integer) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.cloud_blob_erase_finish(p_run_id uuid, p_blob_ids uuid[], p_counts jsonb, p_outcome text)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_ids uuid[] := coalesce(p_blob_ids, '{}');
+  v_deleted integer := 0;
+  v_counts jsonb;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_outcome IS NULL OR p_outcome NOT IN ('ok', 'partial', 'failed') OR cardinality(v_ids) > 1000 THEN
+    RAISE EXCEPTION 'bad finish argument' USING ERRCODE = '22023';
+  END IF;
+  IF (SELECT r.mode FROM public.cloud_blob_erase_runs r WHERE r.id = p_run_id) IS DISTINCT FROM 'live' THEN
+    v_ids := '{}';                                                                           /*FINISH:live_only*/
+  END IF;
+
+  DELETE FROM public.cloud_blobs b
+   WHERE b.id = ANY (v_ids)
+     AND b.purge_requested_at IS NOT NULL                                                    /*FINISH:fenced*/
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id)      /*FINISH:unreferenced*/
+     AND NOT EXISTS (SELECT 1 FROM storage.objects o
+                      WHERE o.bucket_id = 'cloud-deal-files' AND o.name = b.storage_path);   /*FINISH:object_gone*/
+  GET DIAGNOSTICS v_deleted = ROW_COUNT;
+  DELETE FROM public.cloud_blob_erase_leases l WHERE l.blob_id = ANY (v_ids);
+
+  -- counts only: snake_case keys with numeric values
+  SELECT coalesce(jsonb_object_agg(k, v), '{}'::jsonb) INTO v_counts
+    FROM jsonb_each(coalesce(p_counts, '{}'::jsonb)) AS e(k, v)
+   WHERE k ~ '^[a-z][a-z0-9_]{0,63}$' AND jsonb_typeof(v) = 'number';
+
+  UPDATE public.cloud_blob_erase_runs r
+     SET ended_at = now(),
+         outcome = p_outcome,
+         counts = v_counts || r.counts || jsonb_build_object(
+                    'blob_rows_deleted', v_deleted,
+                    'blob_rows_kept', cardinality(v_ids) - v_deleted)
+   WHERE r.id = p_run_id;
+
+  RETURN jsonb_build_object('blob_rows_deleted', v_deleted, 'blob_rows_kept', cardinality(v_ids) - v_deleted);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_blob_erase_finish(uuid, uuid[], jsonb, text) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_finish(uuid, uuid[], jsonb, text) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.cloud_blob_erase_scrub(p_run_id uuid, p_owner uuid, p_dry_run boolean DEFAULT true,
+  p_limit integer DEFAULT 1000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_found boolean;
+  v_active uuid;
+  v_on boolean;
+  v_files uuid[] := '{}';
+  v_msgs uuid[] := '{}';
+  v_blobs uuid[] := '{}';
+  v_nf integer := 0;
+  v_nm integer := 0;
+  v_fenced integer := 0;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_owner IS NULL OR p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000 THEN
+    RAISE EXCEPTION 'scrub parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+
+  IF p_dry_run THEN                                                                          /*MODE:scrub*/
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner;
+  ELSE
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner
+       FOR SHARE SKIP LOCKED;                                                                /*SCRUB:settings_lock*/
+  END IF;
+  IF v_found IS NOT TRUE THEN
+    IF EXISTS (SELECT 1 FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner) THEN
+      UPDATE public.cloud_blob_erase_runs r
+         SET counts = r.counts || jsonb_build_object('scrub_skipped', coalesce((r.counts ->> 'scrub_skipped')::bigint, 0) + 1)
+       WHERE r.id = p_run_id;
+      RETURN jsonb_build_object('state', 'skipped', 'scrubbed', 0, 'more', false);
+    END IF;
+    RETURN jsonb_build_object('state', 'none', 'scrubbed', 0, 'more', false);
+  END IF;
+  IF p_dry_run THEN
+    v_on := coalesce((SELECT bool_or(w.one_computer) FROM public.cloud_release_switches w), false);
+  ELSE
+    v_on := coalesce((SELECT bool_or(x.one_computer)
+                        FROM (SELECT w.one_computer FROM public.cloud_release_switches w FOR SHARE) x), false);   /*SCRUB:switch*/
+  END IF;
+  IF NOT v_on OR v_active IS NULL THEN                                                       /*SCRUB:applies*/
+    RETURN jsonb_build_object('state', 'not_applicable', 'scrubbed', 0, 'more', false);
+  END IF;
+
+  IF p_dry_run THEN
+    SELECT count(*) INTO v_nf FROM (
+      SELECT 1 FROM public.cloud_message_files f
+       WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+         AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.owner_user_id = p_owner
+                      AND m.source_install_id IS DISTINCT FROM v_active)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_nm FROM (
+      SELECT 1 FROM public.cloud_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND m.source_install_id IS DISTINCT FROM v_active
+       LIMIT p_limit - v_nf) x;
+    UPDATE public.cloud_blob_erase_runs r
+       SET counts = r.counts || jsonb_build_object('rows_would_scrub',
+                      coalesce((r.counts ->> 'rows_would_scrub')::bigint, 0) + v_nf + v_nm)
+     WHERE r.id = p_run_id;
+    RETURN jsonb_build_object('state', 'dry_run', 'scrubbed', 0, 'would_scrub', v_nf + v_nm, 'more', false);
+  END IF;
+
+  -- file rows first (they hold the blobs), id order; a file belongs to the computer of its message
+  SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}'),
+         coalesce(array_agg(x.blob_id) FILTER (WHERE x.blob_id IS NOT NULL), '{}')
+    INTO v_files, v_blobs FROM (
+    SELECT f.id, f.blob_id FROM public.cloud_message_files f
+     WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.owner_user_id = p_owner
+                    AND m.source_install_id IS DISTINCT FROM v_active)                       /*SCRUB:inactive_files*/
+     ORDER BY f.id LIMIT p_limit
+     FOR UPDATE OF f) x;
+  UPDATE public.cloud_message_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+         filename = NULL, blob_id = NULL                                                     /*SCRUB:files*/
+   WHERE f.id = ANY (v_files) AND f.removed_at IS NULL
+     AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id
+                  AND m.source_install_id IS DISTINCT FROM v_active);                        /*SCRUB:recheck_files*/
+  GET DIAGNOSTICS v_nf = ROW_COUNT;
+
+  IF v_nf < p_limit THEN
+    -- messages of another computer, by the message's own computer, key order; scrubbed and removed with their links
+    SELECT coalesce(array_agg(x.id), '{}') INTO v_msgs FROM (
+      SELECT m.id FROM public.cloud_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND m.source_install_id IS DISTINCT FROM v_active                                   /*SCRUB:inactive_messages*/
+       ORDER BY m.source_install_id, m.channel_kind, m.local_message_id LIMIT p_limit - v_nf
+       FOR UPDATE OF m) x;
+    UPDATE public.cloud_messages m SET removed_at = now(), version = m.version + 1, updated_at = now(),
+           subject = NULL, body_text = NULL, body_truncated = false, participants = NULL      /*SCRUB:messages*/
+     WHERE m.id = ANY (v_msgs) AND m.removed_at IS NULL
+       AND m.source_install_id IS DISTINCT FROM v_active;                                    /*SCRUB:recheck_messages*/
+    GET DIAGNOSTICS v_nm = ROW_COUNT;
+    UPDATE public.cloud_message_links l SET removed_at = now(), version = l.version + 1, updated_at = now()
+     WHERE l.cloud_message_id = ANY (v_msgs) AND l.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = l.cloud_message_id AND m.removed_at IS NOT NULL);   /*SCRUB:links*/
+  END IF;
+
+  v_fenced := public._cloud_fence_unreferenced(p_owner, v_blobs);                            /*SCRUB:fence*/
+
+  UPDATE public.cloud_blob_erase_runs r
+     SET counts = r.counts || jsonb_build_object(
+           'rows_scrubbed', coalesce((r.counts ->> 'rows_scrubbed')::bigint, 0) + v_nf + v_nm,
+           'scrub_batches', coalesce((r.counts ->> 'scrub_batches')::bigint, 0) + 1,
+           'blobs_fenced_by_scrub', coalesce((r.counts ->> 'blobs_fenced_by_scrub')::bigint, 0) + v_fenced)
+   WHERE r.id = p_run_id;
+
+  RETURN jsonb_build_object('state', 'scrubbed', 'scrubbed', v_nf + v_nm, 'files', v_nf, 'messages', v_nm,
+                            'fenced', v_fenced, 'more', (v_nf + v_nm) >= p_limit);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO service_role;
+
+-- ============================================================================ cross-table keys: the last DDL
+-- Adding a key takes SHARE ROW EXCLUSIVE on the table it references (auth.users, cloud_deals, cloud_blobs) until commit.
+ALTER TABLE public.cloud_messages DROP CONSTRAINT IF EXISTS cloud_messages_owner_fk;
+ALTER TABLE public.cloud_message_links DROP CONSTRAINT IF EXISTS cloud_message_links_owner_fk;
+ALTER TABLE public.cloud_message_files DROP CONSTRAINT IF EXISTS cloud_message_files_owner_fk;
+ALTER TABLE public.cloud_message_links DROP CONSTRAINT IF EXISTS cloud_message_links_deal_fk;
+ALTER TABLE public.cloud_message_files DROP CONSTRAINT IF EXISTS cloud_message_files_blob_fk;
+DO $fkt4271m1$ BEGIN PERFORM pg_catalog.set_config('keepr.m4271_fk_start', clock_timestamp()::text, true); END $fkt4271m1$;
+ALTER TABLE public.cloud_messages ADD CONSTRAINT cloud_messages_owner_fk FOREIGN KEY (owner_user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+ALTER TABLE public.cloud_message_links ADD CONSTRAINT cloud_message_links_owner_fk FOREIGN KEY (owner_user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+ALTER TABLE public.cloud_message_files ADD CONSTRAINT cloud_message_files_owner_fk FOREIGN KEY (owner_user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+ALTER TABLE public.cloud_message_links ADD CONSTRAINT cloud_message_links_deal_fk FOREIGN KEY (cloud_deal_id, owner_user_id) REFERENCES public.cloud_deals(id, owner_user_id) ON DELETE CASCADE;
+ALTER TABLE public.cloud_message_files ADD CONSTRAINT cloud_message_files_blob_fk FOREIGN KEY (blob_id, owner_user_id) REFERENCES public.cloud_blobs(id, owner_user_id) ON DELETE SET NULL (blob_id);
+-- ============================================================================ post-check
+DO $post4271m1$
+DECLARE v jsonb; bad text[];
+BEGIN
+  SELECT jsonb_build_object(
+    'cloud_upsert_messages', (SELECT md5(p.prosrc) = '59c5fa90b6ddf25d566e210503b4faac' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)'::regprocedure),
+    'cloud_upsert_files', (SELECT md5(p.prosrc) = 'c582353b0008f98ec084830cd762a3b2' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'::regprocedure),
+    'cloud_tombstone', (SELECT md5(p.prosrc) = 'dbbeb05a945a1a0bebb638db8254f37c' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_tombstone(uuid,uuid,text,uuid[])'::regprocedure),
+    'cloud_list_install_rows', (SELECT md5(p.prosrc) = 'a6946f271a8d9492595d36dbf4b51f11' AND p.prosecdef = true AND p.provolatile = 's'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)'::regprocedure),
+    'set_my_cloud_autosave', (SELECT md5(p.prosrc) = '4af58ae42a0b2bb90deec5793599f704' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.set_my_cloud_autosave(uuid,boolean,integer,uuid)'::regprocedure),
+    'cloud_delete_deal', (SELECT md5(p.prosrc) = '8890663b333c5bfe6ef6d79dd8174cb4' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['authenticated', 'postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_delete_deal(uuid,uuid)'::regprocedure),
+    '_cloud_todo_purge_deal', (SELECT md5(p.prosrc) = '682278137a4b376696d45d118f4f6913' AND p.prosecdef = false AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_todo_purge_deal(uuid,uuid)'::regprocedure),
+    '_cloud_fence_unreferenced', (SELECT md5(p.prosrc) = 'd0132bbeebc49feeb596703cdaeac558' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_fence_unreferenced(uuid,uuid[])'::regprocedure),
+    'cloud_blob_erase_claim', (SELECT md5(p.prosrc) = '3ddf2b6857085524aca99bbc2ee5a7b6' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres', 'service_role']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_blob_erase_claim(boolean,integer,integer)'::regprocedure),
+    'cloud_blob_erase_finish', (SELECT md5(p.prosrc) = '5d6b901cf17134e2a1ee0a84d9fe5d1d' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres', 'service_role']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_blob_erase_finish(uuid,uuid[],jsonb,text)'::regprocedure),
+    'cloud_blob_erase_scrub', (SELECT md5(p.prosrc) = 'dac1af69659425e8412967b82c59e423' AND p.prosecdef = true AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres', 'service_role']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)'::regprocedure),
+    '_cloud_message_orphans', (SELECT md5(p.prosrc) = '8cb9f8a6d17567a2b8e62aa45d0e8458' AND p.prosecdef = false AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_message_orphans(uuid,uuid[])'::regprocedure),
+    '_cloud_message_scope_gate', (SELECT md5(p.prosrc) = '168a10b46aa5a23fcd7e27d4d81b430a' AND p.prosecdef = false AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_message_scope_gate()'::regprocedure),
+    '_cloud_retired_table_refuse', (SELECT md5(p.prosrc) = '00c208f6fcaeb35d19582160dc58240c' AND p.prosecdef = false AND p.provolatile = 'v'
+          AND array_to_string(p.proconfig, ',') = 'search_path=""' AND p.proowner = 'postgres'::regrole::oid
+          AND (SELECT array_agg(DISTINCT a.grantee::regrole::text ORDER BY a.grantee::regrole::text) FROM pg_catalog.aclexplode(p.proacl) a
+                WHERE a.privilege_type = 'EXECUTE') = ARRAY['postgres']
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee = 0)
+        FROM pg_catalog.pg_proc p WHERE p.oid = 'public._cloud_retired_table_refuse()'::regprocedure),
+    'columns', (SELECT bool_and((SELECT string_agg(a.attname || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod), ',' ORDER BY a.attnum)
+                                   FROM pg_catalog.pg_attribute a WHERE a.attrelid = x.rel AND a.attnum > 0 AND NOT a.attisdropped) = x.cols)
+                  FROM (VALUES ('public.cloud_messages'::regclass, 'id uuid,owner_user_id uuid,source_install_id uuid,channel_kind text,local_message_id text,channel text,direction text,subject text,body_text text,body_truncated boolean,participants jsonb,thread_key text,sent_at timestamp with time zone,received_at timestamp with time zone,scope_reason text,version bigint,origin text,created_at timestamp with time zone,updated_at timestamp with time zone,removed_at timestamp with time zone'), ('public.cloud_message_links'::regclass, 'id uuid,owner_user_id uuid,cloud_message_id uuid,cloud_deal_id uuid,local_link_id text,link_source text,link_confidence double precision,match_reason text,linked_at timestamp with time zone,link_origin text,link_state text,hidden_from_export boolean,content_hash text,version bigint,origin text,source_updated_at timestamp with time zone,last_change_request_id uuid,created_at timestamp with time zone,updated_at timestamp with time zone,removed_at timestamp with time zone'), ('public.cloud_message_files'::regclass, 'id uuid,owner_user_id uuid,cloud_message_id uuid,local_attachment_id text,blob_id uuid,filename text,mime_type text,size_bytes bigint,not_saved_reason text,content_hash text,version bigint,origin text,source_updated_at timestamp with time zone,last_change_request_id uuid,created_at timestamp with time zone,updated_at timestamp with time zone,removed_at timestamp with time zone'), ('public.cloud_message_conversion_4271'::regclass, 'read_id uuid,old_message_id uuid')) x(rel, cols)),
+    'cloud_messages', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = 'public.cloud_messages'::regclass) AND NOT has_table_privilege('anon', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('authenticated', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('service_role', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_any_column_privilege('anon', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('authenticated', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('service_role', 'public.cloud_messages', 'SELECT, INSERT, UPDATE, REFERENCES') AND has_table_privilege('mcp_reader', 'public.cloud_messages', 'SELECT') AND NOT has_table_privilege('mcp_reader', 'public.cloud_messages', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_messages' AND p.policyname = 'cloud_messages_select_own' AND p.roles = '{mcp_reader}' AND p.cmd = 'SELECT'),
+    'cloud_message_links', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = 'public.cloud_message_links'::regclass) AND NOT has_table_privilege('anon', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('authenticated', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('service_role', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_any_column_privilege('anon', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('authenticated', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('service_role', 'public.cloud_message_links', 'SELECT, INSERT, UPDATE, REFERENCES') AND has_table_privilege('mcp_reader', 'public.cloud_message_links', 'SELECT') AND NOT has_table_privilege('mcp_reader', 'public.cloud_message_links', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_message_links' AND p.policyname = 'cloud_message_links_select_own' AND p.roles = '{mcp_reader}' AND p.cmd = 'SELECT'),
+    'cloud_message_files', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = 'public.cloud_message_files'::regclass) AND NOT has_table_privilege('anon', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('authenticated', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('service_role', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_any_column_privilege('anon', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('authenticated', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('service_role', 'public.cloud_message_files', 'SELECT, INSERT, UPDATE, REFERENCES') AND has_table_privilege('mcp_reader', 'public.cloud_message_files', 'SELECT') AND NOT has_table_privilege('mcp_reader', 'public.cloud_message_files', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'cloud_message_files' AND p.policyname = 'cloud_message_files_select_own' AND p.roles = '{mcp_reader}' AND p.cmd = 'SELECT'),
+    'cloud_message_conversion_4271', (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = 'public.cloud_message_conversion_4271'::regclass) AND NOT has_table_privilege('anon', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('authenticated', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_table_privilege('service_role', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AND NOT has_any_column_privilege('anon', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('authenticated', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_any_column_privilege('service_role', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, REFERENCES') AND NOT has_table_privilege('mcp_reader', 'public.cloud_message_conversion_4271', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'),
+    'cross_table_keys', EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_messages_owner_fk' AND k.conrelid = 'public.cloud_messages'::regclass AND k.contype = 'f' AND k.convalidated) AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_message_links_owner_fk' AND k.conrelid = 'public.cloud_message_links'::regclass AND k.contype = 'f' AND k.convalidated) AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_message_files_owner_fk' AND k.conrelid = 'public.cloud_message_files'::regclass AND k.contype = 'f' AND k.convalidated) AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_message_links_deal_fk' AND k.conrelid = 'public.cloud_message_links'::regclass AND k.contype = 'f' AND k.convalidated) AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'cloud_message_files_blob_fk' AND k.conrelid = 'public.cloud_message_files'::regclass AND k.contype = 'f' AND k.convalidated),
+    'message_scope', EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.cloud_autosave_settings'::regclass
+                              AND a.attname = 'message_scope' AND NOT a.attisdropped)
+                     AND EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'cloud_autosave_settings_scope_gate'
+                                  AND t.tgrelid = 'public.cloud_autosave_settings'::regclass AND t.tgenabled = 'O'),
+    'retired_refused', (SELECT count(*) FROM pg_catalog.pg_trigger t WHERE t.tgenabled = 'O'
+                         AND ((t.tgname = 'cloud_deal_messages_retired' AND t.tgrelid = 'public.cloud_deal_messages'::regclass)
+                           OR (t.tgname = 'cloud_deal_files_retired' AND t.tgrelid = 'public.cloud_deal_files'::regclass))) = 2,
+    'retired_select_kept', has_table_privilege('authenticated', 'public.cloud_deal_messages', 'SELECT')
+                           AND has_table_privilege('authenticated', 'public.cloud_deal_files', 'SELECT'),
+    'retired_empty', NOT EXISTS (SELECT 1 FROM public.cloud_deal_messages),
+    'retired_named_by_readers_only', (SELECT coalesce(array_agg(x.sig || ' ' || x.m ORDER BY x.sig COLLATE "C"), '{}')
+                                        FROM (SELECT p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')' AS sig, md5(p.prosrc) AS m
+                                                FROM pg_catalog.pg_proc p
+                                               WHERE p.pronamespace = 'public'::regnamespace
+                                                 AND (strpos(p.prosrc, 'cloud_deal_messages') > 0 OR strpos(p.prosrc, 'cloud_deal_files') > 0)) x)
+                                     = ARRAY['_mcp_r_get_message(uuid, integer) 9ca086720cde47ec1c00397aabf4b78a', '_mcp_r_list_deal_messages(uuid, text, boolean, integer, timestamp with time zone, uuid) 6425dc966b1c478e3f0fb6e2631cf9d9', 'mcp_list_my_message_reads(text, integer) 98591cf030d80fe8742b00c231d65f76']) INTO v;
+  SELECT array_agg(e.key ORDER BY e.key) INTO bad FROM jsonb_each(v) e WHERE e.value IS DISTINCT FROM 'true'::jsonb;
+  PERFORM pg_catalog.set_config('keepr.m4271_fk_ms',
+            (round(extract(epoch FROM clock_timestamp() - nullif(current_setting('keepr.m4271_fk_start', true), '')::timestamptz) * 1000))::text, true);
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'POST-CHECK 20261203100000 FAILED: %', bad;
+  END IF;
+END
+$post4271m1$;$uc$; /*UCOPY:end*/
+      EXCEPTION WHEN raise_exception THEN
+        PERFORM set_config('fx.err', SQLERRM, true);
+      END;
+      res := pg_temp.pass(current_setting('fx.t6') = 'removed' AND current_setting('fx.err') LIKE 'BACKLOG-4272 M1 conversion check failed:%' AND to_regclass('public.cloud_messages') IS NULL,
+                          'tombstone ' || current_setting('fx.t6') || ' refusal ' || coalesce(nullif(left(current_setting('fx.err'), 160), ''), 'none: M1 applied') || ' new table ' || coalesce(to_regclass('public.cloud_messages')::text, 'absent'));
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -458,6 +8270,907 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
   END IF;
   -- the rollback part: runs after the units whether or not the call was cut   /*ROLLBACK:part*/
   IF fx_ok THEN fp1b := md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_blobs x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_message_files x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_messages x WHERE x.owner_user_id = ANY (fx_owners)))); END IF;
+  BEGIN
+    EXECUTE $rb$-- rollback-20261203100000.sql (generated by supabase/tests/backlog-4271-m1/gen.py; do not hand-edit)
+-- Rolls migration 20261203100000 back, after 20261203110000's rollback. lock_timeout first; a pre-check (the eleven functions at
+-- this migration's bodies, the three readers at their 20261123180000 bodies); the refusing triggers dropped; every
+-- link written back to cloud_deal_messages as a row with the link's id (content from its message; none on a removed
+-- link) and the read log restored from cloud_message_conversion_4271; the eleven statements of their frozen migrations,
+-- byte for byte; the new triggers, column, tables and functions dropped; the ledger row deleted; a post-check.
+SET LOCAL lock_timeout = '3s';
+DO $prerb4271m1$
+DECLARE r record; bad text[] := '{}'; v text;
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+      ('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)', '59c5fa90b6ddf25d566e210503b4faac'),
+      ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)', 'c582353b0008f98ec084830cd762a3b2'),
+      ('public.cloud_tombstone(uuid,uuid,text,uuid[])', 'dbbeb05a945a1a0bebb638db8254f37c'),
+      ('public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)', 'a6946f271a8d9492595d36dbf4b51f11'),
+      ('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)', '4af58ae42a0b2bb90deec5793599f704'),
+      ('public.cloud_delete_deal(uuid,uuid)', '8890663b333c5bfe6ef6d79dd8174cb4'),
+      ('public._cloud_todo_purge_deal(uuid,uuid)', '682278137a4b376696d45d118f4f6913'),
+      ('public._cloud_fence_unreferenced(uuid,uuid[])', 'd0132bbeebc49feeb596703cdaeac558'),
+      ('public.cloud_blob_erase_claim(boolean,integer,integer)', '3ddf2b6857085524aca99bbc2ee5a7b6'),
+      ('public.cloud_blob_erase_finish(uuid,uuid[],jsonb,text)', '5d6b901cf17134e2a1ee0a84d9fe5d1d'),
+      ('public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)', 'dac1af69659425e8412967b82c59e423'),
+      ('public._mcp_r_get_message(uuid,integer)', '9ca086720cde47ec1c00397aabf4b78a'),
+      ('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)', '6425dc966b1c478e3f0fb6e2631cf9d9'),
+      ('public.mcp_list_my_message_reads(text,integer)', '98591cf030d80fe8742b00c231d65f76')
+    ) x(sig, want) LOOP
+    v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.sig));
+    IF v IS DISTINCT FROM r.want THEN bad := bad || (r.sig || ' ' || coalesce(v, 'missing')); END IF;
+  END LOOP;
+  IF pg_catalog.to_regclass('public.cloud_message_files') IS NOT NULL AND EXISTS (SELECT 1 FROM public.cloud_message_files) THEN
+    bad := bad || 'cloud_message_files has rows (they cannot be restored)'::text;                /*RB:no_files*/
+  END IF;
+  IF cardinality(bad) > 0 THEN
+    RAISE EXCEPTION 'ROLLBACK 20261203100000: not at the expected state: %', bad;
+  END IF;
+END
+$prerb4271m1$;
+DROP TRIGGER IF EXISTS cloud_deal_messages_retired ON public.cloud_deal_messages;
+DROP TRIGGER IF EXISTS cloud_deal_files_retired ON public.cloud_deal_files;
+DO $revconv4271m1$
+BEGIN
+  INSERT INTO public.cloud_deal_messages (id, owner_user_id, cloud_deal_id, channel_kind, local_message_id, local_link_id, channel,
+                                          direction, subject, body_text, body_truncated, participants, thread_key, sent_at,
+                                          received_at, link_source, link_confidence, match_reason, linked_at, link_origin, link_state,
+                                          hidden_from_export, content_hash, version, origin, source_updated_at,
+                                          last_change_request_id, created_at, updated_at, removed_at)
+  SELECT (x.r).* FROM (SELECT row(l.id, l.owner_user_id, l.cloud_deal_id, c.channel_kind, c.local_message_id, l.local_link_id, c.channel, c.direction, CASE WHEN l.removed_at IS NULL THEN c.subject END, CASE WHEN l.removed_at IS NULL THEN c.body_text END, CASE WHEN l.removed_at IS NULL THEN c.body_truncated ELSE false END, CASE WHEN l.removed_at IS NULL THEN c.participants END, c.thread_key, c.sent_at, c.received_at, l.link_source, l.link_confidence, l.match_reason, l.linked_at, l.link_origin, l.link_state, l.hidden_from_export, l.content_hash, l.version, l.origin, l.source_updated_at, l.last_change_request_id, l.created_at, l.updated_at, l.removed_at)::public.cloud_deal_messages AS r
+                         FROM public.cloud_message_links l JOIN public.cloud_messages c ON c.id = l.cloud_message_id) x;
+  UPDATE public.mcp_message_reads r SET cloud_message_id = k.old_message_id
+    FROM public.cloud_message_conversion_4271 k WHERE k.read_id = r.id;
+END
+$revconv4271m1$;
+CREATE OR REPLACE FUNCTION public.cloud_upsert_messages(p_expected_user_id uuid, p_source_install_id uuid, p_cloud_deal_id uuid, p_rows jsonb) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; r jsonb; i integer := 0; out jsonb := '[]'::jsonb;
+        cur record; v_status text; v_body text; v_trunc boolean; v_kind text; v_state text; v_bad text;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_entitled'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:messages*/
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public.cloud_autosave_entitled() IS NOT TRUE THEN                                       /*ENTITLED:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_entitled');
+  END IF;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  IF coalesce((SELECT w.messages_upload FROM public.cloud_release_switches w WHERE w.id), false) IS NOT TRUE THEN      /*GATE:upload:messages*/
+    RETURN jsonb_build_object('ok', false, 'error', 'feature_off');
+  END IF;
+  SELECT d.id INTO v_deal FROM public.cloud_deals d
+   WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid                                  /*OWNER:messages*/
+     AND d.source_install_id = p_source_install_id                                           /*INSTALL:messages*/
+     AND d.removed_at IS NULL                                                             /*GATE:live:messages*/
+   FOR NO KEY UPDATE;
+  IF v_deal IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_found'); END IF;
+  IF jsonb_typeof(p_rows) IS DISTINCT FROM 'array' THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  IF jsonb_array_length(p_rows) > 500 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:rows:messages*/
+  IF octet_length(p_rows::text) > 16777216 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:bytes:messages*/
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    IF jsonb_typeof(r) IS DISTINCT FROM 'object'
+       OR jsonb_typeof(r -> 'local_id') IS DISTINCT FROM 'string' OR (length(r ->> 'local_id') BETWEEN 1 AND 200) IS NOT TRUE
+       OR ((r ->> 'content_hash') ~ '^[0-9a-f]{64}$') IS NOT TRUE
+       OR (r ->> 'channel_kind') IN ('email', 'text') IS NOT TRUE
+       OR jsonb_typeof(r -> 'hidden_from_export') IS DISTINCT FROM 'boolean'
+       OR (r ? 'base_version' AND jsonb_typeof(r -> 'base_version') <> 'null'
+           AND (jsonb_typeof(r -> 'base_version') <> 'number' OR NOT pg_input_is_valid(r ->> 'base_version', 'bigint'))) THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'invalid_input', 'detail', jsonb_build_object('index', i));
+    END IF;
+    i := i + 1;
+  END LOOP;
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    v_kind := r ->> 'channel_kind';
+    v_bad := public._cloud_bad_field(r, ARRAY['sent_at', 'received_at', 'linked_at', 'source_updated_at'],
+                                     ARRAY['link_confidence'], ARRAY[]::text[], ARRAY[]::text[]);
+    IF v_bad IS NULL AND r ->> 'channel' IS NOT NULL AND (r ->> 'channel') NOT IN ('email', 'sms', 'imessage') THEN v_bad := 'channel'; END IF;
+    IF v_bad IS NULL AND coalesce(r ->> 'link_origin', 'link') NOT IN ('link', 'review_queue') THEN v_bad := 'link_origin'; END IF;
+    IF v_bad IS NOT NULL THEN                                                                /*MSG:values*/
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'invalid_value', 'field', v_bad);
+      CONTINUE;
+    END IF;
+    IF coalesce(r ->> 'link_origin', 'link') = 'review_queue' THEN                            /*MSG:noqueue*/
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'review_queue_not_accepted');
+      CONTINUE;
+    END IF;
+    IF v_kind = 'text' AND r ->> 'thread_key' IS NULL THEN
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'thread_key_required');
+      CONTINUE;
+    END IF;
+    v_body := r ->> 'body_text'; v_trunc := false;
+    IF char_length(v_body) > 1000000 THEN v_body := left(v_body, 1000000); v_trunc := true; END IF;   /*MSG:truncate*/
+    v_state := CASE WHEN coalesce(r ->> 'link_origin', 'link') = 'review_queue' THEN 'suggested'
+                    WHEN r ->> 'match_reason' = 'address_missing' THEN 'needs_review'
+                    ELSE 'linked' END;                                                            /*MSG:linkstate*/
+    INSERT INTO public.cloud_deal_messages (owner_user_id, cloud_deal_id, channel_kind, local_message_id, thread_key, content_hash, version)
+    VALUES (v_uid, v_deal, v_kind, r ->> 'local_id', r ->> 'thread_key', r ->> 'content_hash', 0)
+    ON CONFLICT (cloud_deal_id, channel_kind, local_message_id) DO NOTHING;
+    SELECT * INTO cur FROM public.cloud_deal_messages
+     WHERE cloud_deal_id = v_deal AND channel_kind = v_kind AND local_message_id = r ->> 'local_id' FOR UPDATE;
+    v_status := public._cloud_row_status(cur.version, cur.removed_at, cur.content_hash, r ->> 'content_hash', (r ->> 'base_version')::bigint);
+    IF v_status = 'applied' THEN
+      UPDATE public.cloud_deal_messages SET
+        local_link_id = r ->> 'local_link_id', channel = r ->> 'channel', direction = r ->> 'direction',
+        subject = r ->> 'subject', body_text = v_body, body_truncated = v_trunc,
+        participants = CASE WHEN jsonb_typeof(r -> 'participants') = 'null' THEN NULL ELSE r -> 'participants' END,
+        thread_key = r ->> 'thread_key',
+        sent_at = (r ->> 'sent_at')::timestamptz, received_at = (r ->> 'received_at')::timestamptz,
+        link_source = r ->> 'link_source', link_confidence = (r ->> 'link_confidence')::double precision,
+        match_reason = r ->> 'match_reason', linked_at = (r ->> 'linked_at')::timestamptz,
+        link_origin = coalesce(r ->> 'link_origin', 'link'), link_state = v_state,
+        hidden_from_export = (r ->> 'hidden_from_export')::boolean,
+        source_updated_at = (r ->> 'source_updated_at')::timestamptz,
+        content_hash = r ->> 'content_hash', version = cur.version + 1, updated_at = now(), removed_at = NULL
+       WHERE id = cur.id RETURNING * INTO cur;
+    END IF;
+    out := out || jsonb_build_object('local_id', r ->> 'local_id', 'cloud_id', cur.id, 'version', cur.version,
+                                     'content_hash', cur.content_hash, 'status', v_status, 'body_truncated', cur.body_truncated);
+  END LOOP;
+  UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, clock_timestamp()) WHERE id = v_deal;   /*MSG:touch*/
+  RETURN jsonb_build_object('ok', true, 'results', out);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_upsert_messages(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_upsert_messages(uuid, uuid, uuid, jsonb) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_upsert_files(p_expected_user_id uuid, p_source_install_id uuid, p_cloud_deal_id uuid, p_rows jsonb) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; r jsonb; i integer := 0; out jsonb := '[]'::jsonb;
+        cur record; v_status text; v_bad text; v_msg uuid; v_blob uuid; v_old_blob uuid; v_old_blobs uuid[] := '{}';
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_entitled'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:files*/
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public.cloud_autosave_entitled() IS NOT TRUE THEN                                       /*ENTITLED:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_entitled');
+  END IF;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  IF coalesce((SELECT w.messages_upload FROM public.cloud_release_switches w WHERE w.id), false) IS NOT TRUE THEN      /*GATE:upload:files*/
+    RETURN jsonb_build_object('ok', false, 'error', 'feature_off');
+  END IF;
+  SELECT d.id INTO v_deal FROM public.cloud_deals d
+   WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid                                  /*OWNER:files*/
+     AND d.source_install_id = p_source_install_id                                           /*INSTALL:files*/
+     AND d.removed_at IS NULL                                                             /*GATE:live:files*/
+   FOR NO KEY UPDATE;
+  IF v_deal IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_found'); END IF;
+  IF jsonb_typeof(p_rows) IS DISTINCT FROM 'array' THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  IF jsonb_array_length(p_rows) > 500 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:rows:files*/
+  IF octet_length(p_rows::text) > 16777216 THEN RETURN jsonb_build_object('ok', false, 'error', 'batch_too_large'); END IF;   /*CAP:bytes:files*/
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    IF jsonb_typeof(r) IS DISTINCT FROM 'object'
+       OR jsonb_typeof(r -> 'local_id') IS DISTINCT FROM 'string' OR (length(r ->> 'local_id') BETWEEN 1 AND 200) IS NOT TRUE
+       OR ((r ->> 'content_hash') ~ '^[0-9a-f]{64}$') IS NOT TRUE
+       OR (r ? 'base_version' AND jsonb_typeof(r -> 'base_version') <> 'null'
+           AND (jsonb_typeof(r -> 'base_version') <> 'number' OR NOT pg_input_is_valid(r ->> 'base_version', 'bigint'))) THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'invalid_input', 'detail', jsonb_build_object('index', i));
+    END IF;
+    i := i + 1;
+  END LOOP;
+  -- every blob this call can attach or replace, locked once, in id order
+  PERFORM 1 FROM public.cloud_blobs b
+   WHERE b.owner_user_id = v_uid
+     AND ((b.purge_requested_at IS NULL AND b.sha256 IN (SELECT e ->> 'blob_sha256' FROM jsonb_array_elements(p_rows) e))
+          OR b.id IN (SELECT f.blob_id FROM public.cloud_deal_files f
+                       WHERE f.cloud_deal_id = v_deal
+                         AND f.local_attachment_id IN (SELECT e ->> 'local_id' FROM jsonb_array_elements(p_rows) e)))
+   ORDER BY b.id FOR UPDATE;                                                                 /*FILE:lockblobs*/
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    v_bad := public._cloud_bad_field(r, ARRAY['source_updated_at'], ARRAY[]::text[], ARRAY[]::text[], ARRAY[]::text[]);
+    IF v_bad IS NULL AND (jsonb_typeof(r -> 'filename') IS DISTINCT FROM 'string' OR length(r ->> 'filename') = 0) THEN v_bad := 'filename'; END IF;
+    IF v_bad IS NULL AND r ? 'size_bytes' AND jsonb_typeof(r -> 'size_bytes') <> 'null'
+       AND (jsonb_typeof(r -> 'size_bytes') <> 'number' OR NOT pg_input_is_valid(r ->> 'size_bytes', 'bigint')) THEN v_bad := 'size_bytes'; END IF;
+    IF v_bad IS NULL AND r ->> 'not_saved_reason' IS NOT NULL
+       AND (r ->> 'not_saved_reason') NOT IN ('too_large', 'no_local_file', 'quota_exceeded') THEN v_bad := 'not_saved_reason'; END IF;
+    IF v_bad IS NULL AND r ->> 'message_local_id' IS NOT NULL
+       AND (r ->> 'message_channel_kind') IN ('email', 'text') IS NOT TRUE THEN v_bad := 'message_channel_kind'; END IF;
+    IF v_bad IS NULL AND r ->> 'blob_sha256' IS NOT NULL AND ((r ->> 'blob_sha256') ~ '^[0-9a-f]{64}$') IS NOT TRUE THEN v_bad := 'blob_sha256'; END IF;
+    IF v_bad IS NOT NULL THEN
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'invalid_value', 'field', v_bad);
+      CONTINUE;
+    END IF;
+    v_msg := NULL; v_blob := NULL;
+    IF r ->> 'message_local_id' IS NOT NULL THEN
+      SELECT m.id INTO v_msg FROM public.cloud_deal_messages m
+       WHERE m.cloud_deal_id = v_deal AND m.channel_kind = r ->> 'message_channel_kind'
+         AND m.local_message_id = r ->> 'message_local_id'
+         AND m.removed_at IS NULL;                                                            /*FILE:livemessage*/
+      IF v_msg IS NULL THEN
+        out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'parent_missing');
+        CONTINUE;
+      END IF;
+    END IF;
+    IF r ->> 'blob_sha256' IS NOT NULL THEN
+      SELECT b.id INTO v_blob FROM public.cloud_blobs b
+       WHERE b.owner_user_id = v_uid                                                          /*OWNER:fileblob*/
+         AND b.sha256 = r ->> 'blob_sha256'
+         AND b.uploaded_at IS NOT NULL                                                        /*FILE:uploaded*/
+         AND b.purge_requested_at IS NULL;                                                    /*FILE:unfenced*/
+      IF v_blob IS NULL THEN
+        out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'blob_unavailable');
+        CONTINUE;
+      END IF;
+    END IF;
+    INSERT INTO public.cloud_deal_files (owner_user_id, cloud_deal_id, local_attachment_id, filename, content_hash, version)
+    VALUES (v_uid, v_deal, r ->> 'local_id', r ->> 'filename', r ->> 'content_hash', 0)
+    ON CONFLICT (cloud_deal_id, local_attachment_id) DO NOTHING;
+    SELECT * INTO cur FROM public.cloud_deal_files WHERE cloud_deal_id = v_deal AND local_attachment_id = r ->> 'local_id' FOR UPDATE;
+    v_status := public._cloud_row_status(cur.version, cur.removed_at, cur.content_hash, r ->> 'content_hash', (r ->> 'base_version')::bigint);
+    IF v_status = 'applied' THEN
+      v_old_blob := cur.blob_id;
+      UPDATE public.cloud_deal_files SET
+        cloud_message_id = v_msg, blob_id = v_blob, filename = r ->> 'filename', mime_type = r ->> 'mime_type',
+        size_bytes = (r ->> 'size_bytes')::bigint, not_saved_reason = r ->> 'not_saved_reason',
+        source_updated_at = (r ->> 'source_updated_at')::timestamptz,
+        content_hash = r ->> 'content_hash', version = cur.version + 1, updated_at = now(), removed_at = NULL
+       WHERE id = cur.id RETURNING * INTO cur;
+      IF v_old_blob IS NOT NULL AND v_old_blob IS DISTINCT FROM v_blob THEN
+        v_old_blobs := v_old_blobs || v_old_blob;
+      END IF;
+    END IF;
+    out := out || jsonb_build_object('local_id', r ->> 'local_id', 'cloud_id', cur.id, 'version', cur.version,
+                                     'content_hash', cur.content_hash, 'status', v_status);
+  END LOOP;
+  PERFORM public._cloud_fence_unreferenced(v_uid, v_old_blobs);                              /*FILE:fence*/
+  UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, clock_timestamp()) WHERE id = v_deal;   /*CLOCK:files*/
+  RETURN jsonb_build_object('ok', true, 'results', out);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_tombstone(p_expected_user_id uuid, p_source_install_id uuid, p_kind text, p_cloud_ids uuid[]) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263-4a*/
+DECLARE v_uid uuid := auth.uid(); v_tab text; v_id uuid; out jsonb := '[]'::jsonb;
+        v_row_id uuid; v_row_deal uuid; v_row_removed timestamptz; v_row_version bigint; v_blob uuid; v_deals uuid[];
+        v_fence uuid[] := '{}'; v_now timestamptz;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:tombstone*/
+  -- checklists and items are todo changes (cloud_todo_push) since 20261118120000: no arm for them here
+  v_tab := CASE p_kind WHEN 'party' THEN 'cloud_deal_parties' WHEN 'message' THEN 'cloud_deal_messages'
+                       WHEN 'file' THEN 'cloud_deal_files' END;
+  IF v_tab IS NULL OR p_source_install_id IS NULL OR p_cloud_ids IS NULL OR cardinality(p_cloud_ids) > 1000 THEN   /*CAP:tombstone*/
+    RETURN jsonb_build_object('ok', false, 'error', 'invalid_input');
+  END IF;
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:tombstone*/
+    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
+  END IF;
+  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:tombstone*/
+    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
+  END IF;
+  EXECUTE format(
+    'SELECT array_agg(x.id) FROM (SELECT d.id FROM public.cloud_deals d
+       WHERE d.owner_user_id = $1 AND d.source_install_id = $2
+         AND d.id IN (SELECT t.cloud_deal_id FROM public.%I t WHERE t.id = ANY ($3) AND t.owner_user_id = $1)
+       ORDER BY d.id FOR NO KEY UPDATE) x', v_tab)
+    INTO v_deals USING v_uid, p_source_install_id, p_cloud_ids;                              /*TOMB:lockdeals*/
+  v_now := clock_timestamp();                                                                /*CLOCK:tombstone*/
+  FOREACH v_id IN ARRAY p_cloud_ids LOOP
+    v_row_id := NULL;
+    EXECUTE format(
+      'SELECT t.id, t.cloud_deal_id, t.removed_at, t.version FROM public.%I t
+         JOIN public.cloud_deals d ON d.id = t.cloud_deal_id
+        WHERE t.id = $1 AND t.owner_user_id = $2 /*OWNER:tombstone*/
+          AND d.source_install_id = $3 /*INSTALL:tombstone*/
+        FOR UPDATE OF t', v_tab)
+      INTO v_row_id, v_row_deal, v_row_removed, v_row_version USING v_id, v_uid, p_source_install_id;
+    IF v_row_id IS NULL THEN
+      out := out || jsonb_build_object('cloud_id', v_id, 'status', 'not_found');
+      CONTINUE;
+    END IF;
+    IF v_row_removed IS NOT NULL THEN
+      out := out || jsonb_build_object('cloud_id', v_id, 'status', 'unchanged', 'version', v_row_version);
+      CONTINUE;
+    END IF;
+    IF p_kind = 'party' THEN
+      UPDATE public.cloud_deal_parties SET removed_at = now(), version = version + 1, updated_at = now(),
+             display_name = NULL, company = NULL, emails = NULL, phones = NULL, notes = NULL
+       WHERE id = v_row_id RETURNING version INTO v_row_version;
+    ELSIF p_kind = 'message' THEN
+      UPDATE public.cloud_deal_messages SET removed_at = now(), version = version + 1, updated_at = now(),
+             subject = NULL, body_text = NULL, body_truncated = false, participants = NULL          /*TOMB:scrub*/
+       WHERE id = v_row_id RETURNING version INTO v_row_version;
+      -- the message's live file rows are removed in the same call, as kind 'file' removes them; their blobs are fenced below
+      SELECT v_fence || coalesce(array_agg(x.blob_id ORDER BY x.id) FILTER (WHERE x.blob_id IS NOT NULL), '{}')
+        INTO v_fence
+        FROM (SELECT f.id, f.blob_id FROM public.cloud_deal_files f
+               WHERE f.cloud_message_id = v_row_id AND f.cloud_deal_id = v_row_deal AND f.owner_user_id = v_uid
+                 AND f.removed_at IS NULL
+               ORDER BY f.id FOR UPDATE) x;                                                     /*TOMB:msgfiles:lock*/
+      UPDATE public.cloud_deal_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+             filename = NULL, blob_id = NULL
+       WHERE f.cloud_message_id = v_row_id AND f.cloud_deal_id = v_row_deal AND f.owner_user_id = v_uid
+         AND f.removed_at IS NULL;                                                              /*TOMB:msgfiles*/
+    ELSE
+      SELECT f.blob_id INTO v_blob FROM public.cloud_deal_files f WHERE f.id = v_row_id;
+      UPDATE public.cloud_deal_files f SET removed_at = now(), version = version + 1, updated_at = now(),
+             filename = NULL, blob_id = NULL
+       WHERE f.id = v_row_id RETURNING f.version INTO v_row_version;
+      v_fence := v_fence || v_blob;
+    END IF;
+    UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, v_now) WHERE id = v_row_deal;
+    out := out || jsonb_build_object('cloud_id', v_id, 'status', 'removed', 'version', v_row_version);
+  END LOOP;
+  PERFORM public._cloud_fence_unreferenced(v_uid, v_fence);                                  /*TOMB:fence*/
+  RETURN jsonb_build_object('ok', true, 'results', out);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_tombstone(uuid, uuid, text, uuid[]) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_list_install_rows(
+  p_expected_user_id uuid, p_source_install_id uuid, p_kind text, p_after uuid, p_limit integer
+) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263-4a*/
+DECLARE v_uid uuid := auth.uid(); v_limit integer; v_tab text; v_local text; v_deal text; v_removed text;
+        v_rows jsonb; v_n integer; v_last uuid;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:list_rows*/
+  IF p_source_install_id IS NULL OR p_kind IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  SELECT k.tab, k.local_col, k.deal_col, k.removed_expr INTO v_tab, v_local, v_deal, v_removed
+    FROM (VALUES
+      ('deal',           'cloud_deals',                'local_transaction_id', 't.id',            't.removed_at IS NOT NULL'),
+      ('party',          'cloud_deal_parties',         'local_party_id',       't.cloud_deal_id', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')
+      ,('message',       'cloud_deal_messages',        'local_message_id',     't.cloud_deal_id', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')  /*LIST:message*/
+      ,('file',          'cloud_deal_files',           'local_attachment_id',  't.cloud_deal_id', 't.removed_at IS NOT NULL OR d.removed_at IS NOT NULL')  /*LIST:file*/
+    ) k(kind, tab, local_col, deal_col, removed_expr)                                          -- no checklist kinds since 20261118120000                                           /*LIVE:list_rows*/
+   WHERE k.kind = p_kind;
+  IF v_tab IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  v_limit := least(greatest(coalesce(p_limit, 1000), 1), 1000);                               /*CAP:list_rows*/
+  EXECUTE format(
+    'SELECT coalesce(jsonb_agg(jsonb_build_object(''cloud_id'', x.id, ''cloud_deal_id'', x.deal_id, ''local_id'', x.local_id,
+                                                   ''content_hash'', x.content_hash, ''removed'', x.removed) ORDER BY x.id), ''[]''::jsonb),
+            count(*)::integer, (array_agg(x.id ORDER BY x.id DESC))[1]
+       FROM (SELECT t.id, %s AS deal_id, t.%I AS local_id, t.content_hash, (%s) AS removed
+               FROM public.%I t JOIN public.cloud_deals d ON d.id = %s
+              WHERE t.owner_user_id = $1 AND d.owner_user_id = $1 /*OWNER:list_rows*/
+                AND d.source_install_id = $2 /*INSTALL:list_rows*/
+                AND ($3 IS NULL OR t.id > $3)
+              ORDER BY t.id LIMIT $4) x',
+    v_deal, v_local, v_removed, v_tab, v_deal)
+    INTO v_rows, v_n, v_last USING v_uid, p_source_install_id, p_after, v_limit;
+  IF p_kind = 'message' THEN                                                                  /*LIST:channel_kind*/
+    SELECT coalesce(jsonb_agg(e.value || jsonb_build_object('channel_kind', m.channel_kind) ORDER BY e.n), '[]'::jsonb)
+      INTO v_rows
+      FROM jsonb_array_elements(v_rows) WITH ORDINALITY e(value, n)
+      LEFT JOIN public.cloud_deal_messages m ON m.id = (e.value ->> 'cloud_id')::uuid;
+  END IF;
+  RETURN jsonb_build_object('ok', true, 'rows', v_rows,
+                            'next_after', CASE WHEN v_n = v_limit THEN v_last END);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_list_install_rows(uuid, uuid, text, uuid, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_list_install_rows(uuid, uuid, text, uuid, integer) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.set_my_cloud_autosave(p_expected_user_id uuid, p_enabled boolean, p_notice_version integer DEFAULT NULL,
+                                                      p_source_install_id uuid DEFAULT NULL) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_cur integer := public._cloud_autosave_current_notice_version();
+        v_d jsonb; v_fenced integer; v_ai integer;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('success', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('success', false, 'error', 'wrong_account'); END IF;   /*WHO:set*/
+  IF p_enabled IS NULL THEN RETURN jsonb_build_object('success', false, 'error', 'invalid_input'); END IF;
+  -- Default settings row (enabled = false), locked FOR UPDATE below; a refused call can leave it in place.
+  INSERT INTO public.cloud_autosave_settings (user_id) VALUES (v_uid) ON CONFLICT (user_id) DO NOTHING;
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR UPDATE;
+  IF p_enabled THEN
+    IF (SELECT l.licensed FROM public._cloud_autosave_license(v_uid) l) IS NOT TRUE THEN      /*SET:licence*/
+      RETURN jsonb_build_object('success', false, 'error', 'not_licensed');
+    END IF;
+    IF p_notice_version IS DISTINCT FROM v_cur THEN                                          /*SET:notice*/
+      RETURN jsonb_build_object('success', false, 'error', 'notice_outdated');
+    END IF;
+    UPDATE public.cloud_autosave_settings
+       SET enabled = true, notice_version = p_notice_version, accepted_at = now(), enabled_at = now(), updated_at = now()
+     WHERE user_id = v_uid;
+    RETURN jsonb_build_object('success', true, 'enabled', true);
+  END IF;
+  -- One computer (20261123100000): while the switch is on, a computer is active and the caller is licensed, only the
+  -- active computer turns off.
+  IF coalesce((SELECT w.one_computer FROM public.cloud_release_switches w WHERE w.id), false)                 /*SET:active:switch*/
+     AND (SELECT x.active_install_id FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid) IS NOT NULL
+     AND (SELECT l.licensed FROM public._cloud_autosave_license(v_uid) l) IS TRUE THEN                        /*SET:active:licence*/
+    IF p_source_install_id IS NULL THEN                                                                      /*SET:active:required*/
+      RETURN jsonb_build_object('success', false, 'error', 'install_required');
+    END IF;
+    IF p_source_install_id IS DISTINCT FROM
+       (SELECT x.active_install_id FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid) THEN       /*SET:active:other*/
+      RETURN jsonb_build_object('success', false, 'error', 'computer_not_active');
+    END IF;
+  END IF;
+  -- Off: one unit. Any error undoes all of it and the call is refused.
+  BEGIN
+    UPDATE public.cloud_autosave_settings SET enabled = false, disabled_at = now(), updated_at = now() WHERE user_id = v_uid;
+    UPDATE public.cloud_autosave_settings SET active_install_id = NULL, active_since = NULL WHERE user_id = v_uid;   /*SET:active:clear*/
+    PERFORM 1 FROM public.cloud_todo_feed_head h WHERE h.owner_user_id = v_uid FOR UPDATE;      /*SET:head*/
+    SELECT jsonb_build_object(
+      'deals', (SELECT count(*) FROM public.cloud_deals WHERE owner_user_id = v_uid),
+      'parties', (SELECT count(*) FROM public.cloud_deal_parties WHERE owner_user_id = v_uid),
+      'checklists', (SELECT count(*) FROM public.cloud_deal_checklists WHERE owner_user_id = v_uid),
+      'checklist_items', (SELECT count(*) FROM public.cloud_deal_checklist_items WHERE owner_user_id = v_uid),
+      'messages', (SELECT count(*) FROM public.cloud_deal_messages WHERE owner_user_id = v_uid),
+      'files', (SELECT count(*) FROM public.cloud_deal_files WHERE owner_user_id = v_uid),
+      'todo_history', (SELECT count(*) FROM public.cloud_todo_history WHERE owner_user_id = v_uid)) INTO v_d;
+    DELETE FROM public.cloud_todo_history WHERE owner_user_id = v_uid;                            /*SET:history*/
+    DELETE FROM public.cloud_deals WHERE owner_user_id = v_uid;                                  /*SET:delete*/
+    DELETE FROM public.cloud_todo_ops WHERE owner_user_id = v_uid;                                /*SET:ops*/
+    DELETE FROM public.cloud_removed_installs WHERE owner_user_id = v_uid;                        /*SET:installs*/
+    DELETE FROM public.cloud_todo_feed_head WHERE owner_user_id = v_uid;                          /*SET:feed_head*/
+    UPDATE public.cloud_blobs SET purge_requested_at = now()
+     WHERE owner_user_id = v_uid AND purge_requested_at IS NULL;                                 /*SET:fence*/
+    GET DIAGNOSTICS v_fenced = ROW_COUNT;
+    IF to_regprocedure('public._mcp_disconnect_all_for(uuid,text)') IS NOT NULL THEN            /*SET:mcp*/
+      v_ai := public._mcp_disconnect_all_for(v_uid, 'cloud_off');
+    END IF;
+  EXCEPTION WHEN OTHERS THEN                                                                     /*SET:unit*/
+    RETURN jsonb_build_object('success', false, 'error', 'turn_off_failed');
+  END;
+  RETURN jsonb_build_object('success', true, 'enabled', false, 'deleted', v_d, 'blobs_fenced', v_fenced,
+                            'ai_apps_disconnected', v_ai);
+END $f$;
+REVOKE ALL ON FUNCTION public.set_my_cloud_autosave(uuid, boolean, integer, uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.set_my_cloud_autosave(uuid, boolean, integer, uuid) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.cloud_delete_deal(p_expected_user_id uuid, p_cloud_deal_id uuid) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4263*/
+DECLARE v_uid uuid := auth.uid(); v_deal uuid; v_d jsonb;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:delete_deal*/
+  IF p_cloud_deal_id IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
+  IF NOT EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid) THEN   /*NOHEAD:delete_deal*/
+    RETURN jsonb_build_object('ok', false, 'error', 'not_found');
+  END IF;
+  PERFORM public._cloud_todo_take_seq(v_uid, 0);                                             /*HEAD:delete_deal*/
+  SELECT d.id INTO v_deal FROM public.cloud_deals d
+   WHERE d.id = p_cloud_deal_id AND d.owner_user_id = v_uid                                  /*OWNER:delete_deal*/
+   FOR UPDATE;
+  IF v_deal IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_found'); END IF;
+  SELECT jsonb_build_object(
+    'parties', (SELECT count(*) FROM public.cloud_deal_parties WHERE cloud_deal_id = v_deal),
+    'checklists', (SELECT count(*) FROM public.cloud_deal_checklists WHERE cloud_deal_id = v_deal),
+    'checklist_items', (SELECT count(*) FROM public.cloud_deal_checklist_items WHERE cloud_deal_id = v_deal),
+    'messages', (SELECT count(*) FROM public.cloud_deal_messages WHERE cloud_deal_id = v_deal),
+    'files', (SELECT count(*) FROM public.cloud_deal_files WHERE cloud_deal_id = v_deal)) INTO v_d;
+  PERFORM public._cloud_todo_soft_remove_deal(v_uid, v_deal, 'deal',
+            jsonb_build_object('kind', 'desktop', 'ref', NULL, 'label', 'Keepr desktop'));     /*DELETE:soft*/
+  RETURN jsonb_build_object('ok', true, 'deleted', v_d, 'blobs_fenced', 0, 'restorable', true);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_delete_deal(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_delete_deal(uuid, uuid) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public._cloud_todo_purge_deal(p_owner uuid, p_deal uuid) RETURNS text
+LANGUAGE plpgsql VOLATILE SET search_path = '' AS $f$
+DECLARE v_rem timestamptz; v_found boolean; v_blobs uuid[]; v_max bigint; v_mark bigint;
+BEGIN
+  IF p_owner IS NULL OR (auth.uid() IS DISTINCT FROM p_owner AND auth.role() IS DISTINCT FROM 'service_role') THEN   /*PURGEDEAL:caller*/
+    RAISE EXCEPTION 'purge_deal: not allowed' USING ERRCODE = '42501';
+  END IF;
+  PERFORM public._cloud_todo_take_seq(p_owner, 0);
+  SELECT true, d.removed_at INTO v_found, v_rem FROM public.cloud_deals d WHERE d.id = p_deal AND d.owner_user_id = p_owner FOR UPDATE;
+  IF v_found IS NULL THEN RETURN 'not_found'; END IF;
+  IF v_rem IS NULL THEN RETURN 'not_removed'; END IF;                                               /*PURGEDEAL:removed*/
+  SELECT array_agg(DISTINCT f.blob_id) INTO v_blobs FROM public.cloud_deal_files f
+   WHERE f.cloud_deal_id = p_deal AND f.owner_user_id = p_owner AND f.blob_id IS NOT NULL;
+  SELECT greatest((SELECT max(change_seq) FROM public.cloud_deals WHERE id = p_deal),
+                  (SELECT max(change_seq) FROM public.cloud_deal_checklists WHERE cloud_deal_id = p_deal),
+                  (SELECT max(change_seq) FROM public.cloud_deal_checklist_items WHERE cloud_deal_id = p_deal),
+                  (SELECT max(change_seq) FROM public.cloud_todo_history WHERE cloud_deal_id = p_deal)) INTO v_max;
+  DELETE FROM public.cloud_todo_history h WHERE h.cloud_deal_id = p_deal AND h.owner_user_id = p_owner;
+  DELETE FROM public.cloud_deals d WHERE d.id = p_deal AND d.owner_user_id = p_owner;               /*PURGEDEAL:delete*/
+  PERFORM public._cloud_fence_unreferenced(p_owner, v_blobs);                                      /*PURGEDEAL:fence*/
+  v_mark := (public._cloud_todo_take_seq(p_owner, 1))[1];                                         /*MARK:purge_deal*/
+  UPDATE public.cloud_todo_feed_head h SET forgotten_through_seq = greatest(h.forgotten_through_seq, coalesce(v_max, 0)),
+         forgotten_at = v_mark
+   WHERE h.owner_user_id = p_owner;
+  RETURN 'purged';
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_todo_purge_deal(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public._cloud_fence_unreferenced(p_owner uuid, p_blob_ids uuid[]) RETURNS integer
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE n integer;
+BEGIN
+  IF auth.uid() IS DISTINCT FROM p_owner AND auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'not allowed' USING ERRCODE = '42501';
+  END IF;
+  IF p_owner IS NULL OR p_blob_ids IS NULL OR cardinality(p_blob_ids) = 0 THEN RETURN 0; END IF;
+  PERFORM 1 FROM public.cloud_blobs b
+   WHERE b.id = ANY (p_blob_ids) AND b.owner_user_id = p_owner AND b.purge_requested_at IS NULL
+   ORDER BY b.id FOR UPDATE;
+  UPDATE public.cloud_blobs b SET purge_requested_at = now()
+   WHERE b.id = ANY (p_blob_ids) AND b.owner_user_id = p_owner AND b.purge_requested_at IS NULL
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_files f WHERE f.blob_id = b.id);       /*FENCE:unreferenced*/
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END $f$;
+REVOKE ALL ON FUNCTION public._cloud_fence_unreferenced(uuid, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.cloud_blob_erase_claim(p_dry_run boolean DEFAULT true, p_limit integer DEFAULT 500,
+  p_row_limit integer DEFAULT 5000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_run uuid;
+  v_cut timestamptz := now() - interval '24 hours';                                          /*AGE:cut*/
+  v_msg uuid[] := '{}';
+  r record;
+  v_k integer;
+  v_n_msg integer := 0;
+  v_n_file integer := 0;
+  v_n_dep integer := 0;
+  v_n_fence integer := 0;
+  v_n_orphan integer := 0;
+  v_n_blobs integer := 0;
+  v_n_rowless integer := 0;
+  v_blobs jsonb := '[]'::jsonb;
+  v_rowless jsonb := '[]'::jsonb;
+  v_owners jsonb := '[]'::jsonb;
+  v_counts jsonb;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000
+     OR p_row_limit IS NULL OR p_row_limit NOT BETWEEN 1 AND 20000 THEN
+    RAISE EXCEPTION 'erase parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+
+  INSERT INTO public.cloud_blob_erase_runs (mode)
+    VALUES (CASE WHEN p_dry_run THEN 'dry_run' ELSE 'live' END)
+    RETURNING id INTO v_run;
+
+  IF p_dry_run THEN                                                                          /*MODE:claim*/
+    SELECT count(*) INTO v_n_msg FROM (
+      SELECT 1 FROM public.cloud_deal_messages m WHERE m.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_dep FROM public.cloud_deal_files f
+     WHERE f.removed_at IS NULL
+       AND f.cloud_message_id IN (SELECT m.id FROM public.cloud_deal_messages m WHERE m.removed_at < v_cut LIMIT p_row_limit);
+    SELECT count(*) INTO v_n_file FROM (
+      SELECT 1 FROM public.cloud_deal_files f WHERE f.removed_at < v_cut LIMIT p_row_limit) x;
+    SELECT count(*) INTO v_n_orphan FROM (
+      SELECT 1 FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NULL
+         AND greatest(b.created_at, coalesce(b.uploaded_at, b.created_at)) < v_cut
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_files f WHERE f.blob_id = b.id)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_n_blobs FROM (
+      SELECT 1 FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_files f WHERE f.blob_id = b.id)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_n_rowless FROM (
+      SELECT 1 FROM storage.objects o
+       WHERE o.bucket_id = 'cloud-deal-files' AND o.created_at < v_cut
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name)
+       LIMIT p_limit) x;
+  ELSE
+    DELETE FROM public.cloud_blob_erase_runs WHERE started_at < now() - interval '30 days';
+    DELETE FROM public.cloud_blob_erase_leases WHERE leased_until < now();
+
+    -- a. message rows removed more than 24 h ago
+    SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_msg FROM (
+      SELECT m.id FROM public.cloud_deal_messages m
+       WHERE m.removed_at < v_cut                                                            /*HARD:messages_age*/
+       ORDER BY m.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) x;
+    -- their live file rows are removed first (cloud_deal_files_message_fk is ON DELETE SET NULL)
+    FOR r IN SELECT f.owner_user_id AS owner, array_agg(f.id ORDER BY f.id) AS ids,
+                    coalesce(array_agg(f.blob_id) FILTER (WHERE f.blob_id IS NOT NULL), '{}') AS blobs
+               FROM (SELECT x.id, x.owner_user_id, x.blob_id FROM public.cloud_deal_files x
+                      WHERE x.cloud_message_id = ANY (v_msg) AND x.removed_at IS NULL
+                      ORDER BY x.id FOR UPDATE) f
+              GROUP BY f.owner_user_id ORDER BY f.owner_user_id LOOP
+      UPDATE public.cloud_deal_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+             filename = NULL, blob_id = NULL                                                 /*HARD:message_files*/
+       WHERE f.id = ANY (r.ids) AND f.removed_at IS NULL;
+      GET DIAGNOSTICS v_k = ROW_COUNT;
+      v_n_dep := v_n_dep + v_k;
+      v_n_fence := v_n_fence + public._cloud_fence_unreferenced(r.owner, r.blobs);
+    END LOOP;
+    DELETE FROM public.cloud_deal_messages m WHERE m.id = ANY (v_msg) AND m.removed_at < v_cut;
+    GET DIAGNOSTICS v_n_msg = ROW_COUNT;
+
+    -- file rows removed more than 24 h ago; a blob such a row still holds is fenced after the row is gone
+    FOR r IN SELECT f.owner_user_id AS owner, array_agg(f.id ORDER BY f.id) AS ids,
+                    coalesce(array_agg(f.blob_id) FILTER (WHERE f.blob_id IS NOT NULL), '{}') AS blobs
+               FROM (SELECT x.id, x.owner_user_id, x.blob_id FROM public.cloud_deal_files x
+                      WHERE x.removed_at < v_cut                                             /*HARD:files_age*/
+                      ORDER BY x.id LIMIT p_row_limit FOR UPDATE SKIP LOCKED) f
+              GROUP BY f.owner_user_id ORDER BY f.owner_user_id LOOP
+      DELETE FROM public.cloud_deal_files f WHERE f.id = ANY (r.ids) AND f.removed_at < v_cut;
+      GET DIAGNOSTICS v_k = ROW_COUNT;
+      v_n_file := v_n_file + v_k;
+      v_n_fence := v_n_fence + public._cloud_fence_unreferenced(r.owner, r.blobs);
+    END LOOP;
+
+    -- b. blobs older than 24 h that no file row references: lock, then check references (in the helper)
+    FOR r IN SELECT b.owner_user_id AS owner, array_agg(b.id ORDER BY b.id) AS ids
+               FROM (SELECT x.id, x.owner_user_id FROM public.cloud_blobs x
+                      WHERE x.purge_requested_at IS NULL
+                        AND greatest(x.created_at, coalesce(x.uploaded_at, x.created_at)) < v_cut   /*ORPHAN:age*/
+                        AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_files f WHERE f.blob_id = x.id)
+                      ORDER BY x.created_at, x.id LIMIT p_limit) b
+              GROUP BY b.owner_user_id ORDER BY b.owner_user_id LOOP
+      v_n_orphan := v_n_orphan + public._cloud_fence_unreferenced(r.owner, r.ids);          /*ORPHAN:fence*/
+    END LOOP;
+
+    -- c. fenced blobs that no file row references and no other run holds
+    WITH c AS (
+      SELECT b.id, b.storage_path FROM public.cloud_blobs b
+       WHERE b.purge_requested_at IS NOT NULL                                                /*ERASE:fenced*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_files f WHERE f.blob_id = b.id)     /*ERASE:unreferenced*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blob_erase_leases l
+                          WHERE l.blob_id = b.id AND l.leased_until >= now())                /*ERASE:lease*/
+       ORDER BY b.purge_requested_at, b.id LIMIT p_limit
+       FOR UPDATE OF b SKIP LOCKED
+    ), l AS (
+      INSERT INTO public.cloud_blob_erase_leases (blob_id, run_id, leased_until)
+      SELECT c.id, v_run, now() + interval '5 minutes' FROM c
+      ON CONFLICT (blob_id) DO UPDATE SET run_id = EXCLUDED.run_id, leased_until = EXCLUDED.leased_until
+      RETURNING blob_id
+    )
+    SELECT coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'path', c.storage_path) ORDER BY c.id), '[]'::jsonb),
+           count(*)::integer
+      INTO v_blobs, v_n_blobs FROM c;
+
+    -- d. objects with no cloud_blobs row (left when a user's rows cascaded away)
+    SELECT coalesce(jsonb_agg(z.name ORDER BY z.name), '[]'::jsonb), count(*)::integer INTO v_rowless, v_n_rowless FROM (
+      SELECT o.name FROM storage.objects o
+       WHERE o.bucket_id = 'cloud-deal-files' AND o.created_at < v_cut                       /*ROWLESS:age*/
+         AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.storage_path = o.name)
+       ORDER BY o.created_at, o.name LIMIT p_limit) z;
+  END IF;
+
+  -- e. owners whose non-active computers still have live message or file rows, oldest move first
+  SELECT coalesce(jsonb_agg(o.user_id ORDER BY o.since NULLS FIRST, o.user_id), '[]'::jsonb) INTO v_owners FROM (
+    SELECT s.user_id, s.active_since AS since FROM public.cloud_autosave_settings s
+     WHERE coalesce((SELECT bool_or(w.one_computer) FROM public.cloud_release_switches w), false)   /*OWNERS:switch*/
+       AND s.active_install_id IS NOT NULL
+       AND (EXISTS (SELECT 1 FROM public.cloud_deal_files f JOIN public.cloud_deals d ON d.id = f.cloud_deal_id
+                     WHERE f.owner_user_id = s.user_id AND f.removed_at IS NULL
+                       AND d.source_install_id IS DISTINCT FROM s.active_install_id)
+         OR EXISTS (SELECT 1 FROM public.cloud_deal_messages m JOIN public.cloud_deals d ON d.id = m.cloud_deal_id
+                     WHERE m.owner_user_id = s.user_id AND m.removed_at IS NULL
+                       AND d.source_install_id IS DISTINCT FROM s.active_install_id))
+     ORDER BY s.active_since NULLS FIRST, s.user_id
+     LIMIT 200) o;
+
+  v_counts := jsonb_build_object(
+    'messages_hard_deleted', v_n_msg, 'files_hard_deleted', v_n_file, 'files_removed_with_message', v_n_dep,
+    'blobs_fenced_by_delete', v_n_fence, 'orphans_fenced', v_n_orphan, 'blobs_listed', v_n_blobs,
+    'rowless_listed', v_n_rowless, 'scrub_owners', jsonb_array_length(v_owners),
+    'listing_capped', (v_n_blobs >= p_limit)::integer + (v_n_rowless >= p_limit)::integer);   /*COUNT:listing_capped*/
+  UPDATE public.cloud_blob_erase_runs SET counts = v_counts WHERE id = v_run;
+
+  RETURN jsonb_build_object('run_id', v_run, 'dry_run', p_dry_run, 'counts', v_counts,
+                            'blobs', v_blobs, 'rowless', v_rowless, 'scrub_owners', v_owners);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_blob_erase_claim(boolean, integer, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_claim(boolean, integer, integer) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.cloud_blob_erase_finish(p_run_id uuid, p_blob_ids uuid[], p_counts jsonb, p_outcome text)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_ids uuid[] := coalesce(p_blob_ids, '{}');
+  v_deleted integer := 0;
+  v_counts jsonb;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_outcome IS NULL OR p_outcome NOT IN ('ok', 'partial', 'failed') OR cardinality(v_ids) > 1000 THEN
+    RAISE EXCEPTION 'bad finish argument' USING ERRCODE = '22023';
+  END IF;
+  IF (SELECT r.mode FROM public.cloud_blob_erase_runs r WHERE r.id = p_run_id) IS DISTINCT FROM 'live' THEN
+    v_ids := '{}';                                                                           /*FINISH:live_only*/
+  END IF;
+
+  DELETE FROM public.cloud_blobs b
+   WHERE b.id = ANY (v_ids)
+     AND b.purge_requested_at IS NOT NULL                                                    /*FINISH:fenced*/
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_files f WHERE f.blob_id = b.id)         /*FINISH:unreferenced*/
+     AND NOT EXISTS (SELECT 1 FROM storage.objects o
+                      WHERE o.bucket_id = 'cloud-deal-files' AND o.name = b.storage_path);   /*FINISH:object_gone*/
+  GET DIAGNOSTICS v_deleted = ROW_COUNT;
+  DELETE FROM public.cloud_blob_erase_leases l WHERE l.blob_id = ANY (v_ids);
+
+  -- counts only: snake_case keys with numeric values
+  SELECT coalesce(jsonb_object_agg(k, v), '{}'::jsonb) INTO v_counts
+    FROM jsonb_each(coalesce(p_counts, '{}'::jsonb)) AS e(k, v)
+   WHERE k ~ '^[a-z][a-z0-9_]{0,63}$' AND jsonb_typeof(v) = 'number';
+
+  UPDATE public.cloud_blob_erase_runs r
+     SET ended_at = now(),
+         outcome = p_outcome,
+         counts = v_counts || r.counts || jsonb_build_object(
+                    'blob_rows_deleted', v_deleted,
+                    'blob_rows_kept', cardinality(v_ids) - v_deleted)
+   WHERE r.id = p_run_id;
+
+  RETURN jsonb_build_object('blob_rows_deleted', v_deleted, 'blob_rows_kept', cardinality(v_ids) - v_deleted);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_blob_erase_finish(uuid, uuid[], jsonb, text) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_finish(uuid, uuid[], jsonb, text) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.cloud_blob_erase_scrub(p_run_id uuid, p_owner uuid, p_dry_run boolean DEFAULT true,
+  p_limit integer DEFAULT 1000) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+DECLARE
+  v_found boolean;
+  v_active uuid;
+  v_on boolean;
+  v_files uuid[] := '{}';
+  v_msgs uuid[] := '{}';
+  v_blobs uuid[] := '{}';
+  v_nf integer := 0;
+  v_nm integer := 0;
+  v_fenced integer := 0;
+BEGIN
+  IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    RAISE EXCEPTION 'service_role only' USING ERRCODE = '42501';
+  END IF;
+  IF p_owner IS NULL OR p_dry_run IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000 THEN
+    RAISE EXCEPTION 'scrub parameter outside its allowed range' USING ERRCODE = '22023';
+  END IF;
+
+  IF p_dry_run THEN                                                                          /*MODE:scrub*/
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner;
+  ELSE
+    SELECT true, s.active_install_id INTO v_found, v_active
+      FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner
+       FOR SHARE SKIP LOCKED;                                                                /*SCRUB:settings_lock*/
+  END IF;
+  IF v_found IS NOT TRUE THEN
+    IF EXISTS (SELECT 1 FROM public.cloud_autosave_settings s WHERE s.user_id = p_owner) THEN
+      UPDATE public.cloud_blob_erase_runs r
+         SET counts = r.counts || jsonb_build_object('scrub_skipped', coalesce((r.counts ->> 'scrub_skipped')::bigint, 0) + 1)
+       WHERE r.id = p_run_id;
+      RETURN jsonb_build_object('state', 'skipped', 'scrubbed', 0, 'more', false);
+    END IF;
+    RETURN jsonb_build_object('state', 'none', 'scrubbed', 0, 'more', false);
+  END IF;
+  IF p_dry_run THEN
+    v_on := coalesce((SELECT bool_or(w.one_computer) FROM public.cloud_release_switches w), false);
+  ELSE
+    v_on := coalesce((SELECT bool_or(x.one_computer)
+                        FROM (SELECT w.one_computer FROM public.cloud_release_switches w FOR SHARE) x), false);   /*SCRUB:switch*/
+  END IF;
+  IF NOT v_on OR v_active IS NULL THEN                                                       /*SCRUB:applies*/
+    RETURN jsonb_build_object('state', 'not_applicable', 'scrubbed', 0, 'more', false);
+  END IF;
+
+  IF p_dry_run THEN
+    SELECT count(*) INTO v_nf FROM (
+      SELECT 1 FROM public.cloud_deal_files f
+       WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+         AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = f.cloud_deal_id AND d.owner_user_id = p_owner
+                      AND d.source_install_id IS DISTINCT FROM v_active)
+       LIMIT p_limit) x;
+    SELECT count(*) INTO v_nm FROM (
+      SELECT 1 FROM public.cloud_deal_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = m.cloud_deal_id AND d.owner_user_id = p_owner
+                      AND d.source_install_id IS DISTINCT FROM v_active)
+       LIMIT p_limit - v_nf) x;
+    UPDATE public.cloud_blob_erase_runs r
+       SET counts = r.counts || jsonb_build_object('rows_would_scrub',
+                      coalesce((r.counts ->> 'rows_would_scrub')::bigint, 0) + v_nf + v_nm)
+     WHERE r.id = p_run_id;
+    RETURN jsonb_build_object('state', 'dry_run', 'scrubbed', 0, 'would_scrub', v_nf + v_nm, 'more', false);
+  END IF;
+
+  -- file rows first (they hold the blobs), id order
+  SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}'),
+         coalesce(array_agg(x.blob_id) FILTER (WHERE x.blob_id IS NOT NULL), '{}')
+    INTO v_files, v_blobs FROM (
+    SELECT f.id, f.blob_id FROM public.cloud_deal_files f
+     WHERE f.owner_user_id = p_owner AND f.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = f.cloud_deal_id AND d.owner_user_id = p_owner
+                    AND d.source_install_id IS DISTINCT FROM v_active)                       /*SCRUB:inactive_files*/
+     ORDER BY f.id LIMIT p_limit
+     FOR UPDATE OF f) x;
+  UPDATE public.cloud_deal_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
+         filename = NULL, blob_id = NULL                                                     /*SCRUB:files*/
+   WHERE f.id = ANY (v_files) AND f.removed_at IS NULL
+     AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = f.cloud_deal_id
+                  AND d.source_install_id IS DISTINCT FROM v_active);                        /*SCRUB:recheck_files*/
+  GET DIAGNOSTICS v_nf = ROW_COUNT;
+
+  IF v_nf < p_limit THEN
+    SELECT coalesce(array_agg(x.id ORDER BY x.id), '{}') INTO v_msgs FROM (
+      SELECT m.id FROM public.cloud_deal_messages m
+       WHERE m.owner_user_id = p_owner AND m.removed_at IS NULL
+         AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = m.cloud_deal_id AND d.owner_user_id = p_owner
+                      AND d.source_install_id IS DISTINCT FROM v_active)                     /*SCRUB:inactive_messages*/
+       ORDER BY m.id LIMIT p_limit - v_nf
+       FOR UPDATE OF m) x;
+    UPDATE public.cloud_deal_messages m SET removed_at = now(), version = m.version + 1, updated_at = now(),
+           subject = NULL, body_text = NULL, body_truncated = false, participants = NULL      /*SCRUB:messages*/
+     WHERE m.id = ANY (v_msgs) AND m.removed_at IS NULL
+       AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = m.cloud_deal_id
+                    AND d.source_install_id IS DISTINCT FROM v_active);                      /*SCRUB:recheck_messages*/
+    GET DIAGNOSTICS v_nm = ROW_COUNT;
+  END IF;
+
+  v_fenced := public._cloud_fence_unreferenced(p_owner, v_blobs);                            /*SCRUB:fence*/
+
+  UPDATE public.cloud_blob_erase_runs r
+     SET counts = r.counts || jsonb_build_object(
+           'rows_scrubbed', coalesce((r.counts ->> 'rows_scrubbed')::bigint, 0) + v_nf + v_nm,
+           'scrub_batches', coalesce((r.counts ->> 'scrub_batches')::bigint, 0) + 1,
+           'blobs_fenced_by_scrub', coalesce((r.counts ->> 'blobs_fenced_by_scrub')::bigint, 0) + v_fenced)
+   WHERE r.id = p_run_id;
+
+  RETURN jsonb_build_object('state', 'scrubbed', 'scrubbed', v_nf + v_nm, 'files', v_nf, 'messages', v_nm,
+                            'fenced', v_fenced, 'more', (v_nf + v_nm) >= p_limit);
+END $f$;
+REVOKE ALL ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.cloud_blob_erase_scrub(uuid, uuid, boolean, integer) TO service_role;
+DROP TRIGGER IF EXISTS cloud_autosave_settings_scope_gate ON public.cloud_autosave_settings;
+ALTER TABLE public.cloud_autosave_settings DROP COLUMN IF EXISTS message_scope;
+DROP TABLE IF EXISTS public.cloud_message_files;
+DROP TABLE IF EXISTS public.cloud_message_links;
+DROP TABLE IF EXISTS public.cloud_messages;
+DROP TABLE IF EXISTS public.cloud_message_conversion_4271;
+DROP FUNCTION IF EXISTS public._cloud_message_orphans(uuid, uuid[]);
+DROP FUNCTION IF EXISTS public._cloud_message_scope_gate();
+DROP FUNCTION IF EXISTS public._cloud_retired_table_refuse();
+DELETE FROM supabase_migrations.schema_migrations WHERE version = '20261203100000';
+DO $postrb4271m1$
+DECLARE r record; bad text[] := '{}'; v text;
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+      ('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)', 'bf47b37b6978a5fd28900f325ad7dccb'),
+      ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)', '1c451a46774bd4795a62ca3f0b506d1d'),
+      ('public.cloud_tombstone(uuid,uuid,text,uuid[])', '0377717bb08178e111b2bff2767ffd85'),
+      ('public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)', 'fc083af905f66bcd6dfc8c0e5aa20636'),
+      ('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)', 'a7c3e96f6503fadf85dc2f6980d8942d'),
+      ('public.cloud_delete_deal(uuid,uuid)', 'b7f555fedb57401163b6bc14545ffd74'),
+      ('public._cloud_todo_purge_deal(uuid,uuid)', '58ed310964e9a1ff42f71df20b597c47'),
+      ('public._cloud_fence_unreferenced(uuid,uuid[])', '3c9306f59e5d3e0ee74613a7e5d2b1a4'),
+      ('public.cloud_blob_erase_claim(boolean,integer,integer)', '3eac70008dafbee6985acb8f5a9e9ba8'),
+      ('public.cloud_blob_erase_finish(uuid,uuid[],jsonb,text)', 'f4423f812a90172c431f0083805598be'),
+      ('public.cloud_blob_erase_scrub(uuid,uuid,boolean,integer)', '8ef3f7c2277b9c2e1be3e640ba45f676')
+    ) x(sig, want) LOOP
+    v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(r.sig));
+    IF v IS DISTINCT FROM r.want THEN bad := bad || (r.sig || ' ' || coalesce(v, 'missing')); END IF;
+  END LOOP;
+  IF pg_catalog.to_regclass('public.cloud_messages') IS NOT NULL OR pg_catalog.to_regclass('public.cloud_message_links') IS NOT NULL
+     OR pg_catalog.to_regclass('public.cloud_message_files') IS NOT NULL OR pg_catalog.to_regclass('public.cloud_message_conversion_4271') IS NOT NULL
+     OR pg_catalog.to_regprocedure('public._cloud_message_orphans(uuid,uuid[])') IS NOT NULL
+     OR EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.cloud_autosave_settings'::regclass
+                 AND a.attname = 'message_scope' AND NOT a.attisdropped)
+     OR EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname IN ('cloud_deal_messages_retired', 'cloud_deal_files_retired'))
+     OR EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261203100000') THEN
+    bad := bad || 'objects of 20261203100000 left'::text;
+  END IF;
+  IF cardinality(bad) > 0 THEN
+    RAISE EXCEPTION 'ROLLBACK POST-CHECK 20261203100000 FAILED: %', bad;
+  END IF;
+END
+$postrb4271m1$;
+$rb$;
+  EXCEPTION WHEN OTHERS THEN
+    rb_err := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300);
+  END;
   fp0b := md5(concat_ws('|',
       coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
                 FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_fence_unreferenced(uuid,uuid[])')), '(absent d3da5d4a6b6bb0d5c7707554dde8008c)'),

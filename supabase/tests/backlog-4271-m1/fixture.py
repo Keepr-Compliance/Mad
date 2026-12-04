@@ -717,7 +717,25 @@ UNITS_C5.update({
 })
 
 FIXTURE_COPIES['m1_migration'] = (M1_FILE, M1_COPY_START, M1_COPY_END, 'cb0f50bfbfe039e5cf83dd42c561fc77', {})
-ROLLBACK_SQL = {'controls-5': open(os.path.join(HERE, 'rollback-20261203100000.sql'), encoding='utf-8').read()}
+
+# ---------------------------------------------------------------- phase A after controls-5: controls-6, controls-7, mutants-5
+# Their units run M1's rollback and migration INSIDE a unit (the kit's UCOPY slot; mutants.build_phase_a). The fixture is
+# controls-5's, plus every old row of A whole and A's read log, read before the fixture's apply (C-C4 and RBRA compare
+# with them). It leaves M1 applied; the rollback part rolls M1 back (FP0 at its stage-start value). No file row anywhere.
+OLD_ROWS_A = "(SELECT md5(coalesce(string_agg(m::text, '|' ORDER BY m.id), '')) FROM public.cloud_deal_messages m WHERE m.owner_user_id = pg_temp.f('A'))"
+READS_A = ("(SELECT md5(coalesce(string_agg(r.id::text || ':' || r.cloud_message_id::text, '|' ORDER BY r.id), '')) FROM public.mcp_message_reads r"
+           " WHERE r.user_id = pg_temp.f('A'))")
+NEW_ROWS_A = ("md5((SELECT coalesce(string_agg(x::text, '|' ORDER BY x.id), '') FROM public.cloud_messages x WHERE x.owner_user_id = pg_temp.f('A'))"
+              " || '#' || (SELECT coalesce(string_agg(x::text, '|' ORDER BY x.id), '') FROM public.cloud_message_links x WHERE x.owner_user_id = pg_temp.f('A')))")
+_A_ANCHOR = '    -- M1 applied: the committed migration text, EXECUTEd unchanged (FIXTURE_COPIES \'m1_migration\')\n'
+assert FIXTURE_C5.count(_A_ANCHOR) == 1
+FIXTURE_A = FIXTURE_C5.replace(_A_ANCHOR, "    -- every old row of A whole, and A's read log, before the apply (C-C4, RBRA)\n"
+                               f"    PERFORM set_config('fx.old_full', {OLD_ROWS_A}, true);\n"
+                               f"    PERFORM set_config('fx.reads0', {READS_A}, true);\n" + _A_ANCHOR)
+# the folder's own rollback file, whole (K-G slot source), anchored at offset 0 and at its last statement
+M1_RB_FILE = 'rollback-20261203100000.sql'
+FIXTURE_COPIES['m1_rollback'] = (M1_RB_FILE, '-- rollback-20261203100000.sql (generated', '$postrb4271m1$;', '50b11b5e6061e52d01f8c861ac0200c0', {})
+ROLLBACK_SQL = {s: open(os.path.join(HERE, 'rollback-20261203100000.sql'), encoding='utf-8').read() for s in PHASE_A}
 
 # the stages whose units are built (each enabled with its measurement: rule R5)
 BUILT = ['fixtures', 'structure', 'controls-1', 'controls-2', 'controls-3', 'controls-4', 'controls-5']
@@ -737,7 +755,8 @@ CONTROLS = ['controls-1', 'controls-2', 'controls-3', 'controls-4']
 FIXTURE_BODY = {'fixtures': FIXTURE, **{c: FIXTURE for c in CONTROLS},
                 # structure reads the catalogue only: its fixture asserts the committed layout and writes no row
                 'structure': "    PERFORM pg_temp.fx_check('M1 committed', to_regclass('public.cloud_messages') IS NOT NULL);\n",
-                'controls-5': FIXTURE_C5, **{s: FIXTURE for s in D1_MUTANTS}}
+                'controls-5': FIXTURE_C5, **{s: FIXTURE_A for s in ('controls-6', 'controls-7', 'mutants-5')},
+                **{s: FIXTURE for s in D1_MUTANTS}}
 REQUIRES_LEDGER = {s: ['20261203100000'] for s in ['fixtures', 'structure'] + CONTROLS + D1_MUTANTS}   # start from the committed M1 layout
 # The one fragment (reviewer ruling 2 on K1-4): dryrun-eligible-rows.sql, kind 'eligible', composed by the runner in front
 # of controls-3 only. A second foreign owner F2, built through the fixture's producers, in the states the database-wide

@@ -372,7 +372,7 @@
     },
     "CC2m_representative_removed_row": {
       "kind": "mutant",
-      "plan": "h.4 mutant (C-C2 red)",
+      "plan": "h.4 mutant (plan: C-C2 red; traced: M1's own conversion check refuses it first, C-C2 is not reached)",
       "cost": "L",
       "flags": [
         "in_call_apply"
@@ -380,7 +380,7 @@
     },
     "CC3m_links_given_new_ids": {
       "kind": "mutant",
-      "plan": "h.4 mutant (C-C3 red)",
+      "plan": "h.4 mutant (plan: C-C3 red; traced: M1's own conversion check refuses it first, C-C3 is not reached)",
       "cost": "L",
       "flags": [
         "in_call_apply"
@@ -793,14 +793,14 @@
     "supabase/tests/backlog-4271-m1/harness-m1-controls-3.sql": "6028f974928eaaa0f15f9b9b64a5de35",
     "supabase/tests/backlog-4271-m1/harness-m1-controls-4.sql": "4c3f5824e9f797dc4b8341a46edea927",
     "supabase/tests/backlog-4271-m1/harness-m1-controls-5.sql": "d2688c7fb2ffce3e07da2afe2a8c76e1",
-    "supabase/tests/backlog-4271-m1/harness-m1-controls-6.sql": "3d89fec6ec5d0e68fdb31486067e1b05",
-    "supabase/tests/backlog-4271-m1/harness-m1-controls-7.sql": "6a5908fe5b0559e87d0bcca7d612c343",
+    "supabase/tests/backlog-4271-m1/harness-m1-controls-6.sql": "b01becca59e5555cbf10699f910729ca",
+    "supabase/tests/backlog-4271-m1/harness-m1-controls-7.sql": "b6ba8cdbd62935f8c4904b7bea1dd9f6",
     "supabase/tests/backlog-4271-m1/harness-m1-fixtures.sql": "3414cf0a9bc3bbc4a489f12bfb470724",
     "supabase/tests/backlog-4271-m1/harness-m1-mutants-1.sql": "fe25ff2de094e2fad69f9652eb5a2f48",
     "supabase/tests/backlog-4271-m1/harness-m1-mutants-2.sql": "c57c665f484afdc469d717635812b699",
     "supabase/tests/backlog-4271-m1/harness-m1-mutants-3.sql": "0353485c256d4252b67f4588f321b26e",
     "supabase/tests/backlog-4271-m1/harness-m1-mutants-4.sql": "8f61fd4759d3d488dcdc4a01d2de6d3d",
-    "supabase/tests/backlog-4271-m1/harness-m1-mutants-5.sql": "7d9047a37e8f0b2fea55dd290ded9d9d",
+    "supabase/tests/backlog-4271-m1/harness-m1-mutants-5.sql": "5214025ab8c8de275b1a0d17e3a5ddd2",
     "supabase/tests/backlog-4271-m1/harness-m1-mutants-6.sql": "d83e26630c5f61dfcebe0c8511fbde76",
     "supabase/tests/backlog-4271-m1/harness-m1-structure.sql": "95d917281fe75ebcc12b8da6ecc72c4a",
     "supabase/tests/backlog-4271-m1/races/races-1-a.sql": "0d8061e16f30d35bf74baba0dc92753a",
