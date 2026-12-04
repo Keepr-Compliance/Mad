@@ -254,3 +254,12 @@ MUTANT_RULINGS = {
                       'message INSERTs take the deal-gated computer (M1:368 /*INSTALL:messages*/); the conversion groups by the '
                       'deal\'s computer. A message\'s computer always equals its deals\' computer.'),
 }
+
+# Stages whose text changed after their measurement (MEASURED_MS names the measured repo md5 in its calls.log line). Each is
+# re-sent and re-measured in window D1 (nas-plan.md); plain check prints them as STALE and stays honest about it;
+# check --pr is red while this is not empty. An entry whose text still equals its measured text is itself red.
+RESEND_D1 = {
+    'controls-1': 'K1-3: R1 counts its blobs inside the unit',
+    'controls-3': 'K1-3: R5 and R6 count inside the units',
+    'controls-4': 'K1-3: CI5 counts its file rows inside the unit',
+}

@@ -283,9 +283,10 @@ CLAIM = store('c', "pg_temp.call_as(NULL, 'SELECT public.cloud_blob_erase_claim(
 UNITS = {
     # ---------------------------------------------------------------- controls-1
     'R1_turn_off': (
-        store('t', "pg_temp.as_user('A', 'set_my_cloud_autosave', '%L::uuid, %L::boolean, %L::integer, %L::uuid', pg_temp.s('A'), 'false', NULL, NULL)")
+        store('nb', CNT('cloud_blobs', 'A'))
+        + store('t', "pg_temp.as_user('A', 'set_my_cloud_autosave', '%L::uuid, %L::boolean, %L::integer, %L::uuid', pg_temp.s('A'), 'false', NULL, NULL)")
         + check(f"{S('t')} ->> 'success' = 'true' AND {CNT('cloud_messages', 'A')} = 0 AND {CNT('cloud_message_links', 'A')} = 0"
-                f" AND {CNT('cloud_message_files', 'A')} = 0 AND {CNT('cloud_blobs', 'A')} = 2"
+                f" AND {CNT('cloud_message_files', 'A')} = 0 AND current_setting('fx.nb')::int >= 1 AND {CNT('cloud_blobs', 'A')} = current_setting('fx.nb')::int"
                 f" AND (SELECT count(*) FROM public.cloud_blobs b WHERE b.owner_user_id = pg_temp.f('A') AND b.purge_requested_at IS NULL) = 0"
                 f" AND {F_SAME} AND {SWEEP_OK}",
                 f"'turn-off ' || left({S('t')}::text, 120) || ' messages ' || {CNT('cloud_messages', 'A')} || ' links ' || {CNT('cloud_message_links', 'A')}"
@@ -310,12 +311,17 @@ UNITS = {
               "md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_messages x WHERE x.owner_user_id = pg_temp.f('A')),"
               " (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = pg_temp.f('A')),"
               " (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('A'))))")
+        + store('nl', "(SELECT count(*) FROM public.cloud_message_links l WHERE l.cloud_deal_id = pg_temp.f('dD'))")
+        + store('nf', "(SELECT count(*) FROM public.cloud_message_files f WHERE f.cloud_message_id IN (SELECT l.cloud_message_id FROM public.cloud_message_links l"
+                " WHERE l.cloud_deal_id = pg_temp.f('dD')) AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links o WHERE o.cloud_message_id = f.cloud_message_id"
+                " AND o.cloud_deal_id <> pg_temp.f('dD') AND o.removed_at IS NULL))")
         + DELETE_D
         + store('fp1', "md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_messages x WHERE x.owner_user_id = pg_temp.f('A')),"
                 " (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = pg_temp.f('A')),"
                 " (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('A'))))")
         + store('r', "pg_temp.as_user('A', 'cloud_todo_restore', '%L::uuid, %L, %L::uuid, %L::uuid', pg_temp.s('A'), 'deal', pg_temp.s('dD'), NULL)")
-        + check(f"{S('d')} ->> 'ok' = 'true' AND ({S('d')} #>> '{{deleted,messages}}')::int = 4 AND ({S('d')} #>> '{{deleted,files}}')::int = 2"
+        + check(f"{S('d')} ->> 'ok' = 'true' AND current_setting('fx.nl')::int >= 1 AND current_setting('fx.nf')::int >= 1"
+                f" AND ({S('d')} #>> '{{deleted,messages}}')::int = current_setting('fx.nl')::int AND ({S('d')} #>> '{{deleted,files}}')::int = current_setting('fx.nf')::int"
                 f" AND current_setting('fx.fp1') = current_setting('fx.fp0') AND {S('r')} ->> 'ok' = 'true'"
                 f" AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = pg_temp.f('dD') AND d.removed_at IS NULL)"
                 f" AND md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_messages x WHERE x.owner_user_id = pg_temp.f('A')),"
@@ -331,9 +337,14 @@ UNITS = {
           "      UPDATE public.cloud_message_links SET removed_at = now() - interval '25 hours' WHERE id IN (pg_temp.f('k1'), pg_temp.f('k2_D'));\n"
           "      UPDATE public.cloud_messages SET removed_at = now() - interval '23 hours 59 minutes' WHERE id = pg_temp.f('M3');\n"
           "      UPDATE public.cloud_message_links SET removed_at = now() - interval '23 hours 59 minutes' WHERE id = pg_temp.f('k3');\n"
+        + store('nm', "(SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = ANY (fx_owners) AND m.removed_at < now() - interval '24 hours')")
+        + store('nk', "(SELECT count(*) FROM public.cloud_message_links l WHERE l.owner_user_id = ANY (fx_owners) AND l.removed_at < now() - interval '24 hours'"
+                " AND NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = l.cloud_message_id AND m.removed_at < now() - interval '24 hours'))")
         + CLAIM
         + check(f"(SELECT count(*) FROM jsonb_array_elements({S('t')} -> 'results') e WHERE e ->> 'status' = 'removed') = 3"
-                f" AND ({S('c')} #>> '{{counts,messages_hard_deleted}}')::int = 1 AND ({S('c')} #>> '{{counts,links_hard_deleted}}')::int = 1"
+                f" AND current_setting('fx.nm')::int >= 1 AND current_setting('fx.nk')::int >= 1"
+                f" AND ({S('c')} #>> '{{counts,messages_hard_deleted}}')::int = current_setting('fx.nm')::int"
+                f" AND ({S('c')} #>> '{{counts,links_hard_deleted}}')::int = current_setting('fx.nk')::int"
                 f" AND {GONE('M1')} AND {LINK_GONE('k1')} AND {LINK_GONE('k2_D')} AND {LIVE('M2')} AND {LINK_LIVE('k2_E')}"
                 f" AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('M3') AND m.removed_at IS NOT NULL)"
                 f" AND EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.id = pg_temp.f('k3') AND l.removed_at IS NOT NULL)"
@@ -462,11 +473,12 @@ UNITS = {
                         f"'set ' || left({S('w1')}::text, 80) || ' claim ' || left({S('w2')}::text, 80) || ' delete_install ' || left({S('w3')}::text, 80)"
                         f" || ' rows ' || (SELECT count(*) FROM public.cloud_autosave_settings s WHERE s.user_id IN (pg_temp.f('G1'), pg_temp.f('G2'), pg_temp.f('G3')))")),
     'CI5_upsert_files_feature_off': (
-        store('u', "pg_temp.as_user('A', 'cloud_upsert_files', '%L::uuid, %L::uuid, %L::uuid, %L::jsonb', pg_temp.s('A'), pg_temp.s('IA'), pg_temp.s('dD'),"
+        store('nf', CNT('cloud_message_files', 'A'))
+        + store('u', "pg_temp.as_user('A', 'cloud_upsert_files', '%L::uuid, %L::uuid, %L::uuid, %L::jsonb', pg_temp.s('A'), pg_temp.s('IA'), pg_temp.s('dD'),"
               " jsonb_build_array(pg_temp.frow('fz', 'k1', 'new.pdf', 'application/pdf', NULL))::text)")
         + store('tf', "pg_temp.tomb('A', 'IA', 'file', ARRAY[pg_temp.f('f1a')])")
         + check_nosweep(f"(SELECT w.messages_upload FROM public.cloud_release_switches w WHERE w.id) AND {S('u')} ->> 'error' = 'feature_off' AND {S('tf')} ->> 'error' = 'feature_off'"
-                        f" AND {CNT('cloud_message_files', 'A')} = 3 AND {FILE_LIVE('f1a', 'bS')}",
+                        f" AND current_setting('fx.nf')::int >= 1 AND {CNT('cloud_message_files', 'A')} = current_setting('fx.nf')::int AND {FILE_LIVE('f1a', 'bS')}",
                         f"'upsert_files ' || left({S('u')}::text, 100) || ' tombstone file ' || left({S('tf')}::text, 100) || ' files ' || {CNT('cloud_message_files', 'A')}")),
     'CT1_todo_tables_fingerprint_and_purge': (
         DELETE_D

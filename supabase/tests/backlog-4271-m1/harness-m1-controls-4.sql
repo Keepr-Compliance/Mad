@@ -605,9 +605,10 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:CI5_upsert_files_feature_off*/
+      PERFORM set_config('fx.nf', coalesce(((SELECT count(*) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('A')))::text, 'null'), true);
       PERFORM set_config('fx.u', coalesce((pg_temp.as_user('A', 'cloud_upsert_files', '%L::uuid, %L::uuid, %L::uuid, %L::jsonb', pg_temp.s('A'), pg_temp.s('IA'), pg_temp.s('dD'), jsonb_build_array(pg_temp.frow('fz', 'k1', 'new.pdf', 'application/pdf', NULL))::text))::text, 'null'), true);
       PERFORM set_config('fx.tf', coalesce((pg_temp.tomb('A', 'IA', 'file', ARRAY[pg_temp.f('f1a')]))::text, 'null'), true);
-      res := pg_temp.pass((SELECT w.messages_upload FROM public.cloud_release_switches w WHERE w.id) AND pg_temp.j(current_setting('fx.u')) ->> 'error' = 'feature_off' AND pg_temp.j(current_setting('fx.tf')) ->> 'error' = 'feature_off' AND (SELECT count(*) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('A')) = 3 AND (EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.id = pg_temp.f('f1a') AND f.removed_at IS NULL AND f.blob_id = pg_temp.f('bS'))),
+      res := pg_temp.pass((SELECT w.messages_upload FROM public.cloud_release_switches w WHERE w.id) AND pg_temp.j(current_setting('fx.u')) ->> 'error' = 'feature_off' AND pg_temp.j(current_setting('fx.tf')) ->> 'error' = 'feature_off' AND current_setting('fx.nf')::int >= 1 AND (SELECT count(*) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('A')) = current_setting('fx.nf')::int AND (EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.id = pg_temp.f('f1a') AND f.removed_at IS NULL AND f.blob_id = pg_temp.f('bS'))),
                           'upsert_files ' || left(pg_temp.j(current_setting('fx.u'))::text, 100) || ' tombstone file ' || left(pg_temp.j(current_setting('fx.tf'))::text, 100) || ' files ' || (SELECT count(*) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('A')));
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN

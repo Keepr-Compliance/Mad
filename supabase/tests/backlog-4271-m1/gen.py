@@ -107,6 +107,8 @@ README_PARTS['fixture_users'] = '\n'.join(
        '- The conversion (converted rows, link id = message id) and M0 are covered only by the dry-run-only stages of phase A '
        '(controls-5, M1 applied inside the call), not by these hosted-bound stages.'])
 import re as _re
+import hashlib as _hl
+_md5 = lambda t: _hl.md5(t.encode('utf-8')).hexdigest()
 # (table, constraint, referenced table, delete action letter) of each cross-table key, read from the migration's FKS
 _DEL = {'CASCADE': 'c', 'SET NULL': 'n', 'RESTRICT': 'r', 'NO ACTION': 'a'}
 _fk_rows = ', '.join("('{}', '{}', '{}', '{}')".format(
@@ -149,6 +151,26 @@ OUTS.update(MG.OUTS)
 
 # K1-2: each unit writes only the tables UNIT_DIRECT_WRITES declares for it (a static scan of its body, literals included)
 WRITE_TARGET = _re.compile(r'(?i)\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+((?:public|auth)\.\w+)')
+
+
+def measured_text_problems(harnesses=None, resend=None):
+    """each MEASURED_MS entry names the repo md5 it was taken at; the stage text must still have it, unless the stage is
+    declared in RESEND_D1 (then STALE, a warning in plain check, red in check --pr)"""
+    h = HARNESSES if harnesses is None else harnesses
+    rs = dict(getattr(M, 'RESEND_D1', {}) if resend is None else resend)
+    red, stale = [], []
+    for s, e in getattr(M, 'MEASURED_MS', {}).items():
+        mm = _re.search(r'\trepo ([0-9a-f]{32})\t', e[1])
+        cur = _md5(h.get(f'harness-m1-{s}.sql', ''))
+        if not mm:
+            red.append(f'measured: {s}: no repo md5 in its calls.log line')
+        elif mm.group(1) != cur and s not in rs:
+            red.append(f'measured: {s} was measured at {mm.group(1)}, its text is now {cur}: re-send it, or declare it in RESEND_D1')
+        elif mm.group(1) != cur:
+            stale.append(f'STALE (re-send in window D1): {s} measured at {mm.group(1)}, text now {cur} ({rs[s]})')
+        elif s in rs:
+            red.append(f'measured: {s} is declared in RESEND_D1 but its text equals the measured text: remove the entry')
+    return red, stale
 
 
 def unit_write_problems(bodies=None):
@@ -228,12 +250,14 @@ if __name__ == '__main__':
         sp = (KIT.stage_problems(on_disk) + KIT.stage_problems(HARNESSES) + KIT.partition_problems() + KIT.partition_problems(h=on_disk)
               + KIT.static_problems() + KIT.dbwide_problems()
               + [f'static {k}: {x}' for k, v in static_results().items() for x in v] + rollback_rules() + KIT.answer_problems()
-              + KIT.body_problems() + KIT.readme_problems() + unit_write_problems())
+              + KIT.body_problems() + KIT.readme_problems() + unit_write_problems() + measured_text_problems()[0])
+        for x in measured_text_problems()[1]:
+            print(x)
         for x in sp:
             print('STAGE ' + x)
         bad += ['stage rules'] if sp else []
         if '--pr' in a:   # PR mode: no stage may still be a scaffold
-            pr = KIT.pr_problems()
+            pr = KIT.pr_problems() + [f'stale measurement: {s} (RESEND_D1)' for s in getattr(M, 'RESEND_D1', {})]
             for x in pr:
                 print('PR ' + x)
             bad += ['scaffold stages (check --pr)'] if pr else []
@@ -287,6 +311,18 @@ if __name__ == '__main__':
             _hit = [x for x in unit_write_problems({**FX.UNIT_BODIES, _u: _w + FX.UNIT_BODIES[_u]}) if _u in x and 'public.cloud_deals' in x]
             print(('ok   red: ' if _hit else 'FAIL stayed green: ') + f'an undeclared write in {_u}' + (f' -> {_hit[0]}' if _hit else ''))
             rc = rc if _hit else 1
+        # D1 bookkeeping: a stale stage taken out of RESEND_D1 must turn check red
+        _rs = dict(getattr(M, 'RESEND_D1', {}))
+        _st = next(iter(_rs), None)
+        if _st is None:
+            _s0 = next(iter(M.MEASURED_MS))
+            print(f'MUTATION APPLIED the measured text of {_s0} changed with no RESEND_D1 entry')
+            _hit = measured_text_problems({**HARNESSES, f'harness-m1-{_s0}.sql': HARNESSES[f'harness-m1-{_s0}.sql'] + '-- x\n'})[0]
+        else:
+            print(f'MUTATION APPLIED {_st} taken out of RESEND_D1')
+            _hit = measured_text_problems(resend={k: v for k, v in _rs.items() if k != _st})[0]
+        print(('ok   red: ' if _hit else 'FAIL stayed green: ') + 'a measurement whose text changed, undeclared' + (f' -> {_hit[0]}' if _hit else ''))
+        rc = rc if _hit else 1
         sf = static_selftest()
         print('static selftest: OK' if not sf else f'static selftest: {sf} FAILED')
         sys.exit(1 if rc or sf else 0)
