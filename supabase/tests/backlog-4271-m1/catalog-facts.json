@@ -260,63 +260,15 @@
         "in_call_apply"
       ]
     },
-    "R8a_relink_upsert_vs_erase_claim": {
-      "kind": "race",
-      "plan": "h.5 R8a; k.R4.4",
-      "cost": "M",
-      "flags": []
-    },
-    "R8b_upsert_link_vs_purge_deal": {
-      "kind": "race",
-      "plan": "h.5 R8b; k.R4.4",
-      "cost": "M",
-      "flags": []
-    },
-    "R8c_upsert_vs_turn_off": {
-      "kind": "race",
-      "plan": "h.5 R8c; k.R4.4",
-      "cost": "M",
-      "flags": []
-    },
-    "R8d_two_upserts_opposite_order": {
-      "kind": "race",
-      "plan": "h.5 R8d; k.R4.4",
-      "cost": "M",
-      "flags": []
-    },
     "R8e_tombstone_vs_upsert_other_link": {
       "kind": "race",
-      "plan": "h.5 R8e; k.R4.4",
+      "plan": "h.5 R8e; ruling \"K1 at 662c5646c\" 1 (session 1 commits)",
       "cost": "M",
       "flags": []
     },
-    "R8am_recheck_dropped": {
+    "R8em2_tombstone_and_orphan_locks_dropped": {
       "kind": "mutant",
-      "plan": "h.5 R8a mutant",
-      "cost": "M",
-      "flags": []
-    },
-    "R8bm_messages_locked_before_deal": {
-      "kind": "mutant",
-      "plan": "h.5 R8b mutant",
-      "cost": "M",
-      "flags": []
-    },
-    "R8cm_no_settings_lock": {
-      "kind": "mutant",
-      "plan": "h.5 R8c mutant",
-      "cost": "M",
-      "flags": []
-    },
-    "R8dm_array_order_locking": {
-      "kind": "mutant",
-      "plan": "h.5 R8d mutant",
-      "cost": "M",
-      "flags": []
-    },
-    "R8em_orphan_check_outside_message_lock": {
-      "kind": "mutant",
-      "plan": "h.5 R8e mutant",
+      "plan": "h.5 R8e twin: TOMB:lockmessages and ORPHAN:keyorder FOR UPDATE both dropped (double mutant)",
       "cost": "M",
       "flags": []
     },
@@ -345,12 +297,6 @@
       "flags": [
         "table_lock"
       ]
-    },
-    "R6m_cut_dropped_inside_delete": {
-      "kind": "mutant",
-      "plan": "h.1 R6 mutant",
-      "cost": "M",
-      "flags": []
     },
     "R6bm_fence_checks_deal_files": {
       "kind": "mutant",
@@ -697,115 +643,28 @@
         "harness-m1-mutants-7.sql"
       ]
     },
-    "races-1": {
-      "class": "3",
-      "estimate_ms": 5300,
-      "units": [
-        "R8a_relink_upsert_vs_erase_claim"
-      ],
-      "files": [
-        "races/races-1-a.sql",
-        "races/races-1-b.sql"
-      ]
-    },
-    "races-2": {
-      "class": "3",
-      "estimate_ms": 5300,
-      "units": [
-        "R8b_upsert_link_vs_purge_deal"
-      ],
-      "files": [
-        "races/races-2-a.sql",
-        "races/races-2-b.sql"
-      ]
-    },
-    "races-3": {
-      "class": "3",
-      "estimate_ms": 5300,
-      "units": [
-        "R8c_upsert_vs_turn_off"
-      ],
-      "files": [
-        "races/races-3-a.sql",
-        "races/races-3-b.sql"
-      ]
-    },
-    "races-4": {
-      "class": "3",
-      "estimate_ms": 5300,
-      "units": [
-        "R8d_two_upserts_opposite_order"
-      ],
-      "files": [
-        "races/races-4-a.sql",
-        "races/races-4-b.sql"
-      ]
-    },
-    "races-5": {
-      "class": "3",
+    "races-e": {
+      "class": "DRY-RUN ONLY",
       "estimate_ms": 5300,
       "units": [
         "R8e_tombstone_vs_upsert_other_link"
       ],
       "files": [
-        "races/races-5-a.sql",
-        "races/races-5-b.sql"
+        "races/races-e-a.sql",
+        "races/races-e-b.sql",
+        "races/races-e-pre.sql"
       ]
     },
-    "races-1-m": {
-      "class": "DRY-RUN ONLY",
-      "estimate_ms": 6100,
-      "units": [
-        "R8am_recheck_dropped",
-        "R6m_cut_dropped_inside_delete"
-      ],
-      "files": [
-        "races/races-1-m-a.sql",
-        "races/races-1-m-b.sql"
-      ]
-    },
-    "races-2-m": {
+    "races-e-m": {
       "class": "DRY-RUN ONLY",
       "estimate_ms": 5300,
       "units": [
-        "R8bm_messages_locked_before_deal"
+        "R8em2_tombstone_and_orphan_locks_dropped"
       ],
       "files": [
-        "races/races-2-m-a.sql",
-        "races/races-2-m-b.sql"
-      ]
-    },
-    "races-3-m": {
-      "class": "DRY-RUN ONLY",
-      "estimate_ms": 5300,
-      "units": [
-        "R8cm_no_settings_lock"
-      ],
-      "files": [
-        "races/races-3-m-a.sql",
-        "races/races-3-m-b.sql"
-      ]
-    },
-    "races-4-m": {
-      "class": "DRY-RUN ONLY",
-      "estimate_ms": 5300,
-      "units": [
-        "R8dm_array_order_locking"
-      ],
-      "files": [
-        "races/races-4-m-a.sql",
-        "races/races-4-m-b.sql"
-      ]
-    },
-    "races-5-m": {
-      "class": "DRY-RUN ONLY",
-      "estimate_ms": 5300,
-      "units": [
-        "R8em_orphan_check_outside_message_lock"
-      ],
-      "files": [
-        "races/races-5-m-a.sql",
-        "races/races-5-m-b.sql"
+        "races/races-e-m-a.sql",
+        "races/races-e-m-b.sql",
+        "races/races-e-m-pre.sql"
       ]
     }
   },
@@ -832,25 +691,11 @@
     "supabase/tests/backlog-4271-m1/harness-m1-mutants-6.sql": "d83e26630c5f61dfcebe0c8511fbde76",
     "supabase/tests/backlog-4271-m1/harness-m1-mutants-7.sql": "73d1c054044436d696a66c493a761276",
     "supabase/tests/backlog-4271-m1/harness-m1-structure.sql": "95d917281fe75ebcc12b8da6ecc72c4a",
-    "supabase/tests/backlog-4271-m1/races/races-1-a.sql": "0d8061e16f30d35bf74baba0dc92753a",
-    "supabase/tests/backlog-4271-m1/races/races-1-b.sql": "554eb56b8f995d6f7e73b51f6748c8db",
-    "supabase/tests/backlog-4271-m1/races/races-1-m-a.sql": "012d364aad61bbefbba67a5ae2bbc6fd",
-    "supabase/tests/backlog-4271-m1/races/races-1-m-b.sql": "783e9b94a3ca061dfccb59f9fcceaea4",
-    "supabase/tests/backlog-4271-m1/races/races-2-a.sql": "cb77af07f1bd6759773ef1c9cc6344f8",
-    "supabase/tests/backlog-4271-m1/races/races-2-b.sql": "c30202ec99fb9afa41f09cee3822462f",
-    "supabase/tests/backlog-4271-m1/races/races-2-m-a.sql": "5c375b7cfbf3842b58d3bf7205943cd1",
-    "supabase/tests/backlog-4271-m1/races/races-2-m-b.sql": "2654d730053d41f58bf6e6e523ce6963",
-    "supabase/tests/backlog-4271-m1/races/races-3-a.sql": "9ece5180ad2c57334166fb8271943f32",
-    "supabase/tests/backlog-4271-m1/races/races-3-b.sql": "e96a8cc46b13d2dd912344e78d10f993",
-    "supabase/tests/backlog-4271-m1/races/races-3-m-a.sql": "76ae13db0cfe5ee34b0a1f897d10c01b",
-    "supabase/tests/backlog-4271-m1/races/races-3-m-b.sql": "b7d1f2daf80a841e827c3f7f33f89d7a",
-    "supabase/tests/backlog-4271-m1/races/races-4-a.sql": "e88751500f7e82401517c81f4db59fbe",
-    "supabase/tests/backlog-4271-m1/races/races-4-b.sql": "88e0a1537c1f4e2ebfb0e1041d16229b",
-    "supabase/tests/backlog-4271-m1/races/races-4-m-a.sql": "d729ba63c96c795d7938b0a049127d94",
-    "supabase/tests/backlog-4271-m1/races/races-4-m-b.sql": "3ffbdc4dd9931884ff50e7ddc588549c",
-    "supabase/tests/backlog-4271-m1/races/races-5-a.sql": "4228a8210d3a66077549356ffa031a7b",
-    "supabase/tests/backlog-4271-m1/races/races-5-b.sql": "35245ff5aa2b6c910dcfec6f4241fe59",
-    "supabase/tests/backlog-4271-m1/races/races-5-m-a.sql": "d52923b15d8d5eb7fb163049fd20f2dc",
-    "supabase/tests/backlog-4271-m1/races/races-5-m-b.sql": "0dc5b2dd1b9b053ba7d480b348d81828"
+    "supabase/tests/backlog-4271-m1/races/races-e-a.sql": "7689da491cdb7093aa79ead2fb55646c",
+    "supabase/tests/backlog-4271-m1/races/races-e-b.sql": "fc2a0e3917e7823c4ef8df33fe50f77f",
+    "supabase/tests/backlog-4271-m1/races/races-e-m-a.sql": "738271b647933ac377b4b889e3913d27",
+    "supabase/tests/backlog-4271-m1/races/races-e-m-b.sql": "9fdbfc6627c3518d45b48c2121fe06f3",
+    "supabase/tests/backlog-4271-m1/races/races-e-m-pre.sql": "4e647195158572532036b364c4862b8b",
+    "supabase/tests/backlog-4271-m1/races/races-e-pre.sql": "b36cf4eefe18a213e042192838c3de5b"
   }
 }

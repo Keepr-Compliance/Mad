@@ -1,0 +1,412 @@
+"""BACKLOG-4272 (K1), migration 20261203100000: the race R8e as a committing two-session pair, its committed setup, its
+teardown and the database fingerprint (m1-sr-review.md "## K1 at 662c5646c - phase A done; K-H; the race design",
+section 1 R8e). Data and texts only; gen.py reads it by file location and the kit (K-I) writes the pair files from
+RACE_PAIRS.
+
+R8e: session 1 (races/races-e-a.sql, COMMITS) upserts owner RA's message M to deal E through cloud_upsert_messages (M
+reused by its key, E's link added, M locked by M1:403 and :432), then holds M until session 2 is seen blocked on it and
+commits. Session 2 (races/races-e-b.sql, rolled back) tombstones D's link of M through cloud_tombstone; plain M1 locks M
+(:530-534) before its link update, so it waits there; after session 1 commits, the orphan helper's live-link test (:321-328,
+a later statement) sees E's committed link and M is not scrubbed. The twin (races-e-m) installs, in session 2 only, the
+double mutant (TOMB:lockmessages and ORPHAN:keyorder's FOR UPDATE dropped): session 2 then decides "orphan" before session
+1 commits and blocks at the scrub UPDATE (:335-337); the UPDATE re-checks only id = ANY (v_soft) and scrubs M while E's link
+is live. Each pair consumes its own copy of the rows: copy p (plain) and copy t (twin), made by the setup."""
+import hashlib
+
+md5 = lambda t: hashlib.md5(t.encode('utf-8')).hexdigest()
+TAG = 'fxrace4271'
+OWNER_LIKE = f"{TAG}-%-ra@example.test"
+COPIES = {'p': 'races-e', 't': 'races-e-m'}
+WHO = '{"from":"Race Agent <race-agent@example.test>","to":["race-buyer@example.test"]}'
+
+
+def owner():
+    return f"(SELECT u.id FROM auth.users u WHERE u.email LIKE '{OWNER_LIKE}')"
+
+
+def deal(c, k):
+    return f"(SELECT d.id FROM public.cloud_deals d WHERE d.owner_user_id = {owner()} AND d.local_transaction_id = '{TAG}-{c}-{k}')"
+
+
+def install(c):
+    return f"(SELECT d.source_install_id FROM public.cloud_deals d WHERE d.owner_user_id = {owner()} AND d.local_transaction_id = '{TAG}-{c}-e')"
+
+
+def message(c):
+    return (f"(SELECT m.id FROM public.cloud_messages m WHERE m.owner_user_id = {owner()} AND m.channel_kind = 'email'"
+            f" AND m.local_message_id = '{TAG}-{c}-m')")
+
+
+def subject(c):
+    return f'Race offer {c}'
+
+
+def body(c):
+    return f'Race body {c}'
+
+
+def row(c):
+    """M's row, the same in the setup (to D) and in session 1 (to E): same key and content, so session 1 reuses M and
+    changes none of its content (M1:457-461 updates the message only when its content differs or it is new or removed)"""
+    return ("jsonb_build_array(jsonb_build_object("
+            f"'local_id', '{TAG}-{c}-m', 'local_link_id', 'cm-{TAG}-{c}-m', 'content_hash', encode(sha256(convert_to('{TAG}-{c}-m-content', 'UTF8')), 'hex'), "
+            f"'channel_kind', 'email', 'channel', 'email', 'direction', 'inbound', 'subject', '{subject(c)}', 'body_text', '{body(c)}', "
+            f"'participants', '{WHO}'::jsonb, 'thread_key', '{TAG}-thr-{c}', 'sent_at', '2026-01-08T10:00:00.000Z', 'received_at', NULL, "
+            "'link_source', 'auto', 'link_confidence', 1, 'match_reason', NULL, 'linked_at', NULL, 'link_origin', 'link', "
+            "'hidden_from_export', false, 'source_updated_at', NULL))")
+
+
+def link(c, k):
+    return f"(SELECT l.id FROM public.cloud_message_links l WHERE l.cloud_message_id = {message(c)} AND l.cloud_deal_id = {deal(c, k)})"
+
+
+def pre_state(c):
+    """copy c as the setup leaves it: one tagged owner; D and E live; M live with its content; one live link (D's); no
+    link of E; no file row"""
+    o, m = owner(), message(c)
+    return (f"(SELECT count(*) FROM auth.users u WHERE u.email LIKE '{OWNER_LIKE}') = 1"
+            f" AND (SELECT count(*) FROM public.cloud_deals d WHERE d.owner_user_id = {o} AND d.local_transaction_id IN ('{TAG}-{c}-d', '{TAG}-{c}-e')"
+            " AND d.removed_at IS NULL) = 2"
+            f" AND (SELECT count(*) FROM public.cloud_messages m WHERE m.id = {m} AND m.removed_at IS NULL AND m.subject = '{subject(c)}'"
+            f" AND m.body_text = '{body(c)}') = 1"
+            f" AND (SELECT count(*) FROM public.cloud_message_links l WHERE l.cloud_message_id = {m} AND l.removed_at IS NULL) = 1"
+            f" AND (SELECT count(*) FROM public.cloud_message_links l WHERE l.cloud_message_id = {m} AND l.cloud_deal_id = {deal(c, 'd')}"
+            " AND l.removed_at IS NULL) = 1"
+            f" AND (SELECT count(*) FROM public.cloud_message_links l WHERE l.cloud_message_id = {m} AND l.cloud_deal_id = {deal(c, 'e')}) = 0"
+            f" AND (SELECT count(*) FROM public.cloud_message_files f WHERE f.cloud_message_id = {m}) = 0")
+
+
+def fingerprint(c):
+    """md5 of copy c's rows as text (deals, message, its links) and the owner's settings row; the same expression in the
+    setup (after its writes) and in the precondition (before the pair), so equal means untouched since the setup"""
+    o, m = owner(), message(c)
+    return ("md5(concat_ws('|', "
+            f"(SELECT string_agg(d::text, '|' ORDER BY d.id) FROM public.cloud_deals d WHERE d.owner_user_id = {o} AND d.local_transaction_id LIKE '{TAG}-{c}-%'), "
+            f"(SELECT m::text FROM public.cloud_messages m WHERE m.id = {m}), "
+            f"(SELECT string_agg(l::text, '|' ORDER BY l.id) FROM public.cloud_message_links l WHERE l.cloud_message_id = {m}), "
+            f"(SELECT s::text FROM public.cloud_autosave_settings s WHERE s.user_id = {o})))")
+
+
+SWITCH_ROW = "(SELECT w::text FROM public.cloud_release_switches w WHERE w.id)"
+SWITCH_REFUSE = ("(SELECT w.one_computer OR w.messages_upload FROM public.cloud_release_switches w WHERE w.id) IS DISTINCT FROM false")
+
+
+def session1_body(c, stage):
+    """session 1's work: messages_upload on inside its own transaction only (the committed row text read first and
+    restored before the commit, so no committed switch value changes); E's link to M through the real producer as RA.
+    Every id is read as the stage role before the role switch (the authenticated role cannot read auth.users)"""
+    o = owner()
+    return (f"  -- the switch row as committed (one_computer and messages_upload off, as read on the dry-run database), kept to restore it\n"
+            f"  IF {SWITCH_REFUSE} THEN\n"
+            f"    RAISE EXCEPTION 'RACE_REFUSED {stage}: the committed switches are not one_computer = false, messages_upload = false';\n"
+            "  END IF;\n"
+            f"  PERFORM set_config('fx.sw0', {SWITCH_ROW}, true);\n"
+            "  UPDATE public.cloud_release_switches SET messages_upload = true WHERE id;\n"
+            f"  -- the real producer as RA from E's computer: M's row to E (M reused by its key and locked; E's link added)\n"
+            f"  PERFORM set_config('fx.ra', {o}::text, true);\n"
+            f"  PERFORM set_config('fx.ia', {install(c)}::text, true);\n"
+            f"  PERFORM set_config('fx.de', {deal(c, 'e')}::text, true);\n"
+            "  PERFORM set_config('request.jwt.claims', json_build_object('sub', current_setting('fx.ra'), 'role', 'authenticated')::text, true);\n"
+            "  PERFORM set_config('request.jwt.claim.sub', current_setting('fx.ra'), true);\n"
+            "  PERFORM set_config('request.jwt.claim.role', 'authenticated', true);\n"
+            "  EXECUTE 'SET LOCAL ROLE authenticated';\n"
+            f"  PERFORM set_config('fx.s1', public.cloud_upsert_messages(current_setting('fx.ra')::uuid, current_setting('fx.ia')::uuid, current_setting('fx.de')::uuid, {row(c)})::text, true);\n"
+            "  EXECUTE 'RESET ROLE';\n"
+            "  PERFORM set_config('request.jwt.claims', '', true);\n"
+            "  PERFORM set_config('request.jwt.claim.sub', '', true);\n"
+            "  PERFORM set_config('request.jwt.claim.role', '', true);\n"
+            "  UPDATE public.cloud_release_switches SET messages_upload = false WHERE id;\n"
+            f"  IF {SWITCH_ROW} IS DISTINCT FROM current_setting('fx.sw0') THEN\n"
+            f"    RAISE EXCEPTION 'RACE_REFUSED {stage}: the switch row is not restored to its committed text';\n"
+            "  END IF;\n"
+            f"  IF (current_setting('fx.s1')::jsonb ->> 'ok') IS DISTINCT FROM 'true'"
+            f" OR (current_setting('fx.s1')::jsonb -> 'results' -> 0 ->> 'status') IS DISTINCT FROM 'applied'\n"
+            f"     OR (current_setting('fx.s1')::jsonb -> 'results' -> 0 ->> 'cloud_id')::uuid IS DISTINCT FROM {link(c, 'e')}\n"
+            f"     OR (SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = {o} AND m.local_message_id = '{TAG}-{c}-m') <> 1 THEN\n"
+            f"    RAISE EXCEPTION 'RACE_REFUSED {stage}: the upsert of E''s link did not reuse M: %', left(current_setting('fx.s1'), 300);\n"
+            "  END IF;\n")
+
+
+# session 2's fixture: lookups only (no write: session 1 holds the switch row it updated until its commit, and session 2
+# must block on M and nothing else). fx_owners stays empty: session 1 commits a link of RA while session 2 runs, so a
+# fingerprint of RA's rows would differ before and after the units for a reason outside this call.
+def s2_fixture(c):
+    return (f"    PERFORM pg_temp.put('RA', {owner()});\n"
+            f"    PERFORM pg_temp.put('IA', {install(c)});\n"
+            f"    PERFORM pg_temp.put('dD', {deal(c, 'd')});\n"
+            f"    PERFORM pg_temp.put('dE', {deal(c, 'e')});\n"
+            f"    PERFORM pg_temp.put('M', {message(c)});\n"
+            f"    PERFORM pg_temp.put('kD', {link(c, 'd')});\n"
+            f"    PERFORM pg_temp.fx_check('copy {c} found', pg_temp.f('RA') IS NOT NULL AND pg_temp.f('IA') IS NOT NULL AND pg_temp.f('dD') IS NOT NULL\n"
+            "                             AND pg_temp.f('dE') IS NOT NULL AND pg_temp.f('M') IS NOT NULL AND pg_temp.f('kD') IS NOT NULL);\n"
+            f"    PERFORM pg_temp.fx_check('copy {c} in its pre-state', ({pre_state(c)}) IS TRUE);\n")
+
+
+# the declared outcomes (RACE_PAIRS 'outcome'): plain words and the exact assertion, written before the first send
+INTACT = ("(pg_temp.j(current_setting('fx.tomb')) -> 'results' -> 0 ->> 'status') = 'removed'"
+          " AND (SELECT l.removed_at IS NOT NULL FROM public.cloud_message_links l WHERE l.id = pg_temp.f('kD'))"
+          " AND (SELECT m.removed_at IS NULL AND m.subject = '{s}' AND m.body_text = '{b}' FROM public.cloud_messages m WHERE m.id = pg_temp.f('M'))"
+          " AND (SELECT count(*) FROM public.cloud_message_links l WHERE l.cloud_message_id = pg_temp.f('M') AND l.cloud_deal_id = pg_temp.f('dE')"
+          " AND l.removed_at IS NULL) = 1")
+SCRUBBED = ("(pg_temp.j(current_setting('fx.tomb')) -> 'results' -> 0 ->> 'status') = 'removed'"
+            " AND (SELECT m.removed_at IS NOT NULL AND m.subject IS NULL AND m.body_text IS NULL FROM public.cloud_messages m WHERE m.id = pg_temp.f('M'))"
+            " AND (SELECT count(*) FROM public.cloud_message_links l WHERE l.cloud_message_id = pg_temp.f('M') AND l.cloud_deal_id = pg_temp.f('dE')"
+            " AND l.removed_at IS NULL) = 1")
+WORDS_PLAIN = ("after session 1 commits E's link to M, session 2's tombstone of D's link removes D's link and does NOT scrub M: "
+               "M stays live with its subject and body, and E's link to M is live (M is not orphaned)")
+WORDS_TWIN = ("with TOMB:lockmessages and ORPHAN:keyorder's FOR UPDATE both dropped in session 2 only, the tombstone decides "
+              "\"orphan\" before session 1 commits and scrubs M while E's link to M is live: CAUGHT")
+DETAIL = ("'tombstone ' || coalesce(pg_temp.j(current_setting('fx.tomb')) -> 'results' -> 0 ->> 'status', 'none')"
+          " || '; M removed ' || coalesce((SELECT (m.removed_at IS NOT NULL)::text FROM public.cloud_messages m WHERE m.id = pg_temp.f('M')), 'gone')"
+          " || ' subject ' || coalesce((SELECT m.subject FROM public.cloud_messages m WHERE m.id = pg_temp.f('M')), 'null')"
+          " || '; live links of E ' || (SELECT count(*) FROM public.cloud_message_links l WHERE l.cloud_message_id = pg_temp.f('M') AND l.cloud_deal_id = pg_temp.f('dE') AND l.removed_at IS NULL)")
+TOMB = "      PERFORM set_config('fx.tomb', pg_temp.tomb('RA', 'IA', 'message', ARRAY[pg_temp.f('kD')])::text, true);\n"
+
+# the twin's double mutant: both edits are exact-string anchors that must match once (apply_edits raises otherwise)
+TWIN_EDITS = {
+    'cloud_tombstone': [(
+        "  IF p_kind = 'message' THEN\n"
+        "    PERFORM 1 FROM public.cloud_messages m\n"
+        "     WHERE m.owner_user_id = v_uid\n"
+        "       AND m.id IN (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = ANY (p_cloud_ids) AND l.owner_user_id = v_uid)\n"
+        "     ORDER BY m.source_install_id, m.channel_kind, m.local_message_id FOR UPDATE;           /*TOMB:lockmessages*/\n"
+        "  END IF;\n",
+        "  -- TOMB:lockmessages dropped (R8e twin)\n")],
+    '_cloud_message_orphans': [(
+        "     ORDER BY m.source_install_id, m.channel_kind, m.local_message_id FOR UPDATE) x;          /*ORPHAN:keyorder*/",
+        "     ORDER BY m.source_install_id, m.channel_kind, m.local_message_id) x;          /*ORPHAN:keyorder*/")],
+}
+
+
+def build(MU, MG, mig_text, sql_comment):
+    """({unit id: session 2 body}, [installed mutant bodies], {fn: md5 of its mutant body})"""
+    plain = (sql_comment('R8e plain: tombstone of D\'s link while session 1 holds M (it commits E\'s link to M)')
+             + TOMB
+             + f"      res := CASE WHEN {INTACT.format(s=subject('p'), b=body('p'))} THEN 'PASS M intact: ' || {DETAIL}\n"
+             f"                  ELSE 'FAIL not as declared: ' || {DETAIL} END;\n")
+    bodies, inst, proof, pins = [], '', [], {}
+    for fn in ('cloud_tombstone', '_cloud_message_orphans'):
+        hdr, b = MU.fn_parts(mig_text, fn)
+        if md5(b) != MG.NEW_FN_MD5.get(fn, md5(b)):
+            raise ValueError(f'{fn}: the committed body differs from the generated one')
+        mb = MU.apply_edits(f'R8e twin {fn}', b, TWIN_EDITS[fn])
+        if MU.TAG in mb or '$f$' in mb:
+            raise ValueError(f'R8e twin {fn}: a dollar tag in the mutant body')
+        bodies.append(mb)
+        pins[fn] = md5(mb)
+        inst += f"      EXECUTE {MU.TAG}{hdr}{mb}$f$;{MU.TAG};\n"
+        proof.append(MU.md5check(MG.SIGS[fn], md5(mb)))
+    anchors = ' | '.join(' '.join(o.split())[:70] for fn in TWIN_EDITS for o, _n in TWIN_EDITS[fn])
+    twin = (sql_comment(f'mutant anchor: {anchors}; installed in session 2 only, before its key')
+            + inst
+            + f"      PERFORM set_config('fx.inst', ({' AND '.join(proof)})::text, true);\n"
+            + "      /*RACE:go*/\n"
+            + TOMB
+            + f"      res := CASE WHEN current_setting('fx.inst') <> 'true' THEN 'NOT_INSTALLED'\n"
+            f"                  WHEN {SCRUBBED} THEN 'CAUGHT'\n"
+            f"                  WHEN {INTACT.format(s=subject('t'), b=body('t'))} THEN 'MISSED: M intact under the twin: ' || {DETAIL}\n"
+            f"                  ELSE 'FAIL neither as declared: ' || {DETAIL} END;\n")
+    return {'R8e_tombstone_vs_upsert_other_link': plain, 'R8em2_tombstone_and_orphan_locks_dropped': twin}, bodies, pins
+
+
+def race_pairs():
+    """RACE_PAIRS for the model (kit K-I)"""
+    return {
+        'races-e': {'session1': 'races/races-e-a.sql', 'copy': 'p', 'twin': 'races-e-m', 'pre_state_sql': pre_state('p'),
+                    'fingerprint_sql': fingerprint('p'), 'session1_body': session1_body('p', 'races-e'), 'blocked_on': 'cloud_messages',
+                    'outcome': ('R8e_tombstone_vs_upsert_other_link', WORDS_PLAIN, INTACT.format(s=subject('p'), b=body('p')), 'PASS')},
+        'races-e-m': {'session1': 'races/races-e-m-a.sql', 'copy': 't', 'twin_of': 'races-e', 'pre_state_sql': pre_state('t'),
+                      'fingerprint_sql': fingerprint('t'), 'session1_body': session1_body('t', 'races-e-m'), 'blocked_on': 'cloud_messages',
+                      'outcome': ('R8em2_tombstone_and_orphan_locks_dropped', WORDS_TWIN, SCRUBBED, 'CAUGHT')},
+    }
+
+
+# ---------------------------------------------------------------- the files the lane's holder sends around the pairs
+SETUP_PRODUCERS = ('public.assign_member_addon(uuid,uuid,text,boolean,timestamp with time zone)', 'public.set_my_cloud_autosave(uuid,boolean,integer,uuid)',
+                   'public.cloud_upsert_deal(uuid,jsonb)', 'public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)')
+
+
+def setup_text(KIT, FX):
+    """race-setup.sql: COMMITS. One test owner RA (organization, membership, plan, add-on, Keepr Cloud on) and two disjoint
+    copies p and t of the race rows (deals D and E, message M on D), through the real producers and the fixture's declared
+    direct writes; the committed switch row unchanged (messages_upload on inside the call only, the row text restored and
+    compared before the end); the last rows are RACE_SETUP_FP <copy> <md5>, one per copy"""
+    pins = ''.join(f"""  IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{sig}')) IS DISTINCT FROM '{FX.FIXTURE_PRODUCERS_M1[sig]}' THEN
+    RAISE EXCEPTION 'race setup refuses: producer % is not at body %', '{sig}', '{FX.FIXTURE_PRODUCERS_M1[sig]}';
+  END IF;
+""" for sig in SETUP_PRODUCERS)
+    copies = ''
+    for c in ('p', 't'):
+        for k in ('d', 'e'):
+            copies += (f"  PERFORM pg_temp.fx_check('deal {c}-{k} applied', pg_temp.as_user('RA', 'cloud_upsert_deal', '%L::uuid, %L::jsonb', pg_temp.s('RA'),\n"
+                       f"    jsonb_build_object('source_install_id', pg_temp.s('IA'), 'local_id', '{TAG}-{c}-{k}', 'content_hash', pg_temp.h('d:{TAG}-{c}-{k}'),\n"
+                       f"                       'property_address', 'Race {c} {k} Street', 'status', 'active')::text) -> 'results' -> 0 ->> 'status' = 'applied');\n")
+        copies += (f"  PERFORM pg_temp.fx_check('message {c} on D applied', pg_temp.as_user('RA', 'cloud_upsert_messages', '%L::uuid, %L::uuid, %L::uuid, %L::jsonb',\n"
+                   f"    pg_temp.s('RA'), pg_temp.s('IA'), {deal(c, 'd')}::text, ({row(c)})::text) -> 'results' -> 0 ->> 'status' = 'applied');\n")
+    return (f"-- race-setup.sql (generated by {KIT.rel}/gen.py; do not hand-edit)\n"
+            "-- DRY-RUN DATABASE ONLY. COMMITS (sent by the lane's holder, window D2, after FP-db and before the pairs). Its guard\n"
+            "-- refuses the hosted test database and any database without the dry-run marker; it must never be run on production.\n"
+            f"-- {KIT.readme_parts['header_id']} ({KIT.version}), race R8e: one test owner RA ({TAG}-<run>-ra@example.test) with its\n"
+            "-- organization, membership, plan, add-on and Keepr Cloud on, and two disjoint copies of the race rows: copy p for the\n"
+            f"-- plain pair races-e and copy t for its twin races-e-m (deals {TAG}-<copy>-d and -e, message {TAG}-<copy>-m on D).\n"
+            "-- Real producers (body md5 asserted first) and the fixture's declared direct writes. Refuses when any tagged row\n"
+            "-- exists or the committed switches are not both off; turns messages_upload on inside this call only and restores the\n"
+            "-- switch row's text before the end. Its last two rows: RACE_SETUP_FP p <md5> and RACE_SETUP_FP t <md5>.\n"
+            "-- Undo: race-teardown.sql.\n"
+            "SET LOCAL lock_timeout = '3s';\n"
+            "SET LOCAL statement_timeout = '3s';\n"
+            + KIT.guard(True)
+            + "SET LOCAL statement_timeout = '25s';\n"
+            + f"""DO $rsetup{KIT.tag}$
+BEGIN
+  IF EXISTS (SELECT 1 FROM auth.users u WHERE u.email LIKE '{TAG}-%') OR EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.local_transaction_id LIKE '{TAG}-%')
+     OR EXISTS (SELECT 1 FROM public.organizations o WHERE o.slug LIKE '{TAG}-%') THEN
+    RAISE EXCEPTION 'race setup refuses: tagged rows already exist (send race-teardown.sql first)';
+  END IF;
+  IF {SWITCH_REFUSE} THEN
+    RAISE EXCEPTION 'race setup refuses: the committed switches are not one_computer = false, messages_upload = false';
+  END IF;
+  PERFORM set_config('fx.sw0', {SWITCH_ROW}, true);
+{KIT.helpers_region()}{pins}  PERFORM pg_temp.put('RUN', gen_random_uuid());
+  PERFORM pg_temp.put('RA', gen_random_uuid());
+  PERFORM pg_temp.put('O', gen_random_uuid());
+  PERFORM pg_temp.put('IA', gen_random_uuid());
+  -- set directly (the fixture's DIRECT_TABLES): the user, its organization, membership and plan
+  SET LOCAL session_replication_role = replica;
+  INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+  VALUES (pg_temp.f('RA'), '{TAG}-' || left(pg_temp.s('RUN'), 8) || '-ra@example.test', 'authenticated', 'authenticated',
+          '00000000-0000-0000-0000-000000000000', '{{"provider":"email"}}', '{{}}', now(), now());
+  INSERT INTO public.users (id, email, oauth_provider, oauth_id, display_name)
+  VALUES (pg_temp.f('RA'), '{TAG}-' || left(pg_temp.s('RUN'), 8) || '-ra@example.test', 'email', pg_temp.s('RA'), 'Race 4271') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.organizations (id, name, slug) VALUES (pg_temp.f('O'), 'Race 4271', '{TAG}-' || left(pg_temp.s('RUN'), 12));
+  INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status)
+  VALUES (gen_random_uuid(), pg_temp.f('O'), pg_temp.f('RA'), 'agent', 'active');
+  INSERT INTO public.organization_plans (organization_id, plan_id, feature_overrides)
+  VALUES (pg_temp.f('O'), (SELECT id FROM public.plans WHERE tier = 'team' ORDER BY sort_order, name LIMIT 1), '{{"cloud_autosave_assignable":{{"enabled":true}}}}');
+  SET LOCAL session_replication_role = origin;
+  UPDATE public.cloud_release_switches SET messages_upload = true WHERE id;
+  -- the real producers
+  PERFORM set_config('fx.org', pg_temp.s('O'), true);
+  PERFORM set_config('fx.user', pg_temp.s('RA'), true);
+  PERFORM pg_temp.fx_check('addon assigned', pg_temp.j(pg_temp.call_as(NULL,
+    'SELECT public.assign_member_addon(current_setting(''fx.org'')::uuid, current_setting(''fx.user'')::uuid, ''cloud_autosave'', true, NULL::timestamptz)',
+    'service_role')) ->> 'state' = 'assigned');
+  PERFORM pg_temp.fx_check('autosave enabled', pg_temp.as_user('RA', 'set_my_cloud_autosave', '%L::uuid, %L::boolean, %L::integer, %L::uuid',
+                           pg_temp.s('RA'), 'true', '1', NULL) ->> 'success' = 'true');
+{copies}  UPDATE public.cloud_release_switches SET messages_upload = false WHERE id;
+  PERFORM pg_temp.fx_check('the switch row restored to its committed text', {SWITCH_ROW} IS NOT DISTINCT FROM current_setting('fx.sw0'));
+  PERFORM pg_temp.fx_check('copy p in its pre-state', ({pre_state('p')}) IS TRUE);
+  PERFORM pg_temp.fx_check('copy t in its pre-state', ({pre_state('t')}) IS TRUE);
+  PERFORM set_config('fx.fp_p', {fingerprint('p')}, true);
+  PERFORM set_config('fx.fp_t', {fingerprint('t')}, true);
+END
+$rsetup{KIT.tag}$;
+SELECT 'RACE_SETUP_FP p ' || current_setting('fx.fp_p');
+SELECT 'RACE_SETUP_FP t ' || current_setting('fx.fp_t');
+""")
+
+
+def teardown_text(KIT):
+    """race-teardown.sql: COMMITS. Removes the one tagged owner (memberships first; the account cascades every owned
+    row), its public.users row, its organization and plan; then, in the same call, asserts that no tagged row and no row
+    of the owner remains in any table of public or auth with a uuid column owner_user_id or user_id or a key to auth.users
+    or public.users; anything left raises and the whole call rolls back (nothing removed)"""
+    return (f"-- race-teardown.sql (generated by {KIT.rel}/gen.py; do not hand-edit)\n"
+            "-- DRY-RUN DATABASE ONLY. COMMITS (sent by the lane's holder, window D2, after both pairs). Its guard refuses the\n"
+            "-- hosted test database and any database without the dry-run marker; it must never be run on production.\n"
+            f"-- {KIT.readme_parts['header_id']} ({KIT.version}): removes what race-setup.sql made (the one owner {TAG}-<run>-ra@example.test,\n"
+            "-- its organization and plan; every owned row goes by the account's cascades). In the same call it asserts that no\n"
+            "-- tagged row and no row of the owner remains (every uuid column owner_user_id or user_id, and every key to auth.users\n"
+            "-- or public.users, in the public and auth schemas); a remainder raises and nothing is removed. Refuses unless exactly one\n"
+            "-- tagged owner exists and its organizations hold no other member. Last row: RACE_TEARDOWN ...\n"
+            "SET LOCAL lock_timeout = '3s';\n"
+            "SET LOCAL statement_timeout = '3s';\n"
+            + KIT.guard(True)
+            + "SET LOCAL statement_timeout = '25s';\n"
+            + f"""DO $rteardown{KIT.tag}$
+DECLARE v_users uuid[]; v_orgs uuid[]; n bigint; left_over text[] := '{{}}'; t record;
+BEGIN
+  v_users := ARRAY(SELECT u.id FROM auth.users u WHERE u.email LIKE '{TAG}-%' ORDER BY u.id);
+  IF cardinality(v_users) <> 1 OR NOT EXISTS (SELECT 1 FROM auth.users u WHERE u.id = v_users[1] AND u.email LIKE '{OWNER_LIKE}') THEN
+    RAISE EXCEPTION 'race teardown refuses: expected exactly the one tagged owner, found %', cardinality(v_users);
+  END IF;
+  v_orgs := ARRAY(SELECT DISTINCT m.organization_id FROM public.organization_members m WHERE m.user_id = ANY (v_users));
+  IF EXISTS (SELECT 1 FROM public.organization_members m WHERE m.organization_id = ANY (v_orgs) AND m.user_id <> ALL (v_users))
+     OR EXISTS (SELECT 1 FROM public.organizations o WHERE o.id = ANY (v_orgs) AND o.slug NOT LIKE '{TAG}-%') THEN
+    RAISE EXCEPTION 'race teardown refuses: an organization of the owner is not the tagged one or has another member';
+  END IF;
+  DELETE FROM public.organization_members WHERE user_id = ANY (v_users);
+  DELETE FROM auth.users WHERE id = ANY (v_users);
+  DELETE FROM public.users WHERE id = ANY (v_users);
+  DELETE FROM public.organization_plans WHERE organization_id = ANY (v_orgs);
+  DELETE FROM public.organizations WHERE id = ANY (v_orgs);
+  FOR t IN SELECT DISTINCT s.nspname AS sch, c.relname AS tab, a.attname AS col
+             FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace
+            WHERE s.nspname IN ('public', 'auth') AND c.relkind IN ('r', 'p') AND a.attnum > 0 AND NOT a.attisdropped AND a.atttypid = 'uuid'::regtype
+              AND (a.attname IN ('owner_user_id', 'user_id')
+                   OR EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.contype = 'f' AND k.conrelid = c.oid AND a.attnum = ANY (k.conkey)
+                                AND k.confrelid IN ('auth.users'::regclass, 'public.users'::regclass)))
+            ORDER BY 1, 2, 3 LOOP
+    EXECUTE format('SELECT count(*) FROM %I.%I WHERE %I = ANY ($1)', t.sch, t.tab, t.col) INTO n USING v_users;
+    IF n > 0 THEN left_over := left_over || (t.sch || '.' || t.tab || '.' || t.col || ' ' || n); END IF;
+  END LOOP;
+  SELECT count(*) INTO n FROM auth.users WHERE id = ANY (v_users) OR email LIKE '{TAG}-%';
+  IF n > 0 THEN left_over := left_over || ('auth.users ' || n); END IF;
+  SELECT count(*) INTO n FROM public.users WHERE id = ANY (v_users);
+  IF n > 0 THEN left_over := left_over || ('public.users ' || n); END IF;
+  SELECT count(*) INTO n FROM public.cloud_deals WHERE local_transaction_id LIKE '{TAG}-%';
+  IF n > 0 THEN left_over := left_over || ('tagged deals ' || n); END IF;
+  SELECT count(*) INTO n FROM public.cloud_messages WHERE local_message_id LIKE '{TAG}-%';
+  IF n > 0 THEN left_over := left_over || ('tagged messages ' || n); END IF;
+  SELECT count(*) INTO n FROM public.organizations WHERE id = ANY (v_orgs) OR slug LIKE '{TAG}-%';
+  IF n > 0 THEN left_over := left_over || ('organizations ' || n); END IF;
+  SELECT count(*) INTO n FROM public.organization_plans WHERE organization_id = ANY (v_orgs);
+  IF n > 0 THEN left_over := left_over || ('organization_plans ' || n); END IF;
+  IF cardinality(left_over) > 0 THEN
+    RAISE EXCEPTION 'race teardown: rows remain, nothing removed: %', left_over;
+  END IF;
+  PERFORM set_config('fx.td', 'RACE_TEARDOWN removed owners ' || cardinality(v_users) || ' organizations ' || cardinality(v_orgs) || ' remaining 0', true);
+END
+$rteardown{KIT.tag}$;
+SELECT current_setting('fx.td');
+""")
+
+
+def fpdb_text(KIT):
+    """fp-db.sql: reads only; ends in its RAISE. The database fingerprint taken before the race setup and after the race
+    teardown (they must be equal, character for character)"""
+    return (f"-- fp-db.sql (generated by {KIT.rel}/gen.py; do not hand-edit)\n"
+            "-- DRY-RUN DATABASE ONLY. Reads only; ends in its RAISE, so nothing persists. Window D2: the database fingerprint before the\n"
+            "-- race setup and after the race teardown; the two answers must be equal character for character.\n"
+            "-- Counts of every public table named cloud_*, mcp_* or ai_app_*, of auth.users, public.users, public.member_addons and the three\n"
+            "-- organization tables; md5 of the release switch row, mcp_settings, mcp_write_settings, the migration ledger and every\n"
+            "-- public function (name, argument types, md5 of its body). No sequence value is read (identity sequences advance in\n"
+            "-- rolled-back calls). Deterministic: every list is ordered (string_agg ... ORDER BY, the table loop ORDER BY) and no\n"
+            "-- value depends on the time of the call.\n"
+            "SET LOCAL lock_timeout = '3s';\n"
+            "SET LOCAL statement_timeout = '3s';\n"
+            + KIT.guard(True)
+            + "SET LOCAL statement_timeout = '25s';\n"
+            + f"""DO $fpdb{KIT.tag}$
+DECLARE r jsonb := '{{}}'; t record; n bigint;
+BEGIN
+  FOR t IN SELECT c.oid::regclass::text AS name FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace
+            WHERE s.nspname = 'public' AND c.relkind IN ('r', 'p') AND (c.relname LIKE 'cloud\\_%' OR c.relname LIKE 'mcp\\_%' OR c.relname LIKE 'ai\\_app\\_%')
+           UNION ALL SELECT x FROM unnest(ARRAY['auth.users', 'public.users', 'public.member_addons', 'public.organizations',
+                                                'public.organization_members', 'public.organization_plans']) x
+           ORDER BY 1 LOOP
+    EXECUTE format('SELECT count(*) FROM %s', t.name) INTO n;
+    r := r || jsonb_build_object('count:' || t.name, n);
+  END LOOP;
+  r := r || jsonb_build_object(
+    'switches', (SELECT md5(string_agg(w::text, '|' ORDER BY w::text)) FROM public.cloud_release_switches w),
+    'mcp_settings', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text), '')) FROM public.mcp_settings x),
+    'mcp_write_settings', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text), '')) FROM public.mcp_write_settings x),
+    'ledger', (SELECT md5(string_agg(m.version || ':' || coalesce(m.name, ''), '|' ORDER BY m.version)) FROM supabase_migrations.schema_migrations m),
+    'functions', (SELECT md5(string_agg(p.proname || '(' || pg_catalog.pg_get_function_identity_arguments(p.oid) || ') ' || md5(p.prosrc), '|'
+                                        ORDER BY p.proname, pg_catalog.pg_get_function_identity_arguments(p.oid)))
+                    FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace s ON s.oid = p.pronamespace WHERE s.nspname = 'public'));
+  RAISE EXCEPTION 'FPDB_RESULT % md5 %', r, md5(r::text);
+END
+$fpdb{KIT.tag}$;
+""")

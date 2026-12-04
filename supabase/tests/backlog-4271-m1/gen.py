@@ -6,7 +6,9 @@ yet. The stage machinery is ../backlog-4271-common/stagekit.py (shared with the 
 the folder's configuration, texts and entry points. Writes:
 
   harness-m1-<stage>.sql         one call per stage (fixtures, structure, controls-1..6, mutants-1..6)
-  races/races-<k>-a.sql, -b.sql  the two sessions of each race stage
+  races/races-e-a.sql, -b.sql, -pre.sql   the race pair R8e: session 1 (COMMITS), session 2, the precondition (kit K-I);
+                                 races/races-e-m-*.sql the same for its twin
+  races/race-setup.sql, race-teardown.sql, fp-db.sql   the files the lane's holder sends around the pairs (races.py)
   catalog-facts.json             the planned ids, the stage of each, the estimates, md5s of every generated file
   README.md                      the stage table (class, budget, locks) and the call classes, from the same data
 
@@ -18,6 +20,8 @@ the folder's configuration, texts and entry points. Writes:
   python3 gen.py selftest --control-green-ok   the selftest's own control: it must exit 1
   python3 gen.py report <out> <mode>          one call's output: last line OK / CUT / NOT OK (exit 0 / 2 / 1)
   python3 gen.py verdict <out>...             several outputs: every stage of each family given is present once
+  python3 gen.py pair <stage> <s1 out> <s2 out> one race pair, session 1 first: OK / NO RESULT / NOT OK (exit 0 / 4 / 1)
+  python3 gen.py pre <out> <stage> <setup out>  the pair precondition against the setup's fingerprint (exit 0 / 1)
 """
 import importlib.util as _ilu
 import os
@@ -51,10 +55,10 @@ WHAT = {
     'controls-5': 'conversion on the pre-M1 layout: C-C1..C-C3, C-D2, M0 and C-T1\'s catalogue half (M1 applied in the fixture, rolled back by the rollback part).',
     'controls-6': 'second send of the apply file (23505), rollback then re-apply.',
     'controls-7': 'C-C4 round trip, C-C5 live mismatch and C-C6 removed-copy divergence (M1 applied inside the units; not written).',
-    'races-a': 'session A: holds its locks for at most 3 s, then ends in its RAISE.',
-    'races-b': 'session B: the race outcome under lock_timeout.',
-    'races-m-a': 'session A of the race with its mutant installed (DRY-RUN ONLY): holds its locks for at most 3 s.',
-    'races-m-b': 'session B of the race with its mutant installed (DRY-RUN ONLY): the mutant must be caught.',
+    'races-a': "session 1 of R8e (COMMITS): E's link to M through the real upsert, M held until session 2 is seen blocked on it.",
+    'races-b': "session 2 of R8e: the tombstone of D's link while session 1 holds M; M must stay intact (declared outcome).",
+    'races-m-a': "session 1 of the R8e twin (COMMITS; nothing changed in it): the same upsert on copy t.",
+    'races-m-b': "session 2 of the R8e twin: the double mutant installed here only, then the tombstone; M scrubbed = CAUGHT.",
 }
 README_PARTS = {
     'title': f'BACKLOG-4272 (K1): harness of migration {VERSION} (message layout, M1)',
@@ -105,6 +109,11 @@ README_PARTS['fixture_users'] = '\n'.join(
     + [f'- {k}: {v}' for k, v in FX.LEFT_OUT.items()]
     + ['', '### Mutants ruled (recorded, not counted as caught)', '']
     + [f'- `{k}`: {st}: {why}' for k, (st, why) in M.MUTANT_RULINGS.items()]
+    + ['', '### Races (plan h.5; m1-sr-review.md "K1 at 662c5646c" 1)', '',
+       '- `R8e_tombstone_vs_upsert_other_link` (stages `races-e`, twin `races-e-m`): a two-session pair whose session 1 COMMITS, on the '
+       'dry-run database only, each pair on its own copy of the race rows (race-setup.sql, race-teardown.sql). Declared outcomes '
+       '(RACE_PAIRS): plain PASS, twin CAUGHT; the plain pair counts only with its twin CAUGHT in the same window.']
+    + [f'- `{k}`: {st}: {why}' for k, (st, why) in M.RACE_RULINGS.items()]
     + ['', '### Departures from plan h.1 (ruled acceptable)', '',
        '- R2 calls `_cloud_todo_purge_deal` as the daily job does (postgres, claim role service_role), not `_cloud_todo_purge()`: M1 '
        'replaces only the per-deal body; the restorable_until selection is 20261118110000\'s, unchanged by M1. R3 reaches the same body '
@@ -143,6 +152,17 @@ STRUCTURE_UNITS = {
 }
 # the window-D1 mutant units and the negative control (mutants.py), each built from its control's own unit text
 MU = _load('mutants4271m1', os.path.join(HERE, 'mutants.py'))
+# the race pair R8e and its twin (races.py; kit K-I): RACE_PAIRS, session 2's units and fixtures, the twin's mutant bodies
+RC = _load('races4271m1', os.path.join(HERE, 'races.py'))
+_M1_TEXT = open(os.path.join(REPO, 'supabase', 'migrations', FX.M1_FILE), encoding='utf-8').read()
+RACE_UNITS, RACE_BODIES, RACE_MUTANT_MD5 = RC.build(MU, MG, _M1_TEXT, FX.sql_comment)
+M.RACE_PAIRS = RC.race_pairs()
+M.FIXTURE_BODY = {**M.FIXTURE_BODY, **{st: RC.s2_fixture(c) for c, st in RC.COPIES.items()}}
+M.REQUIRES_LEDGER = {**M.REQUIRES_LEDGER, **{st: ['20261203100000'] for st in RC.COPIES.values()}}
+M.EXCLUDES_LEDGER = {**M.EXCLUDES_LEDGER, **{st: ['20261203110000'] for st in RC.COPIES.values()}}
+FX.UNIT_BODIES.update(RACE_UNITS)
+# the twin's install statement is not a write of its unit (as for every mutant unit); its control is the plain race
+MU.CONTROL_OF['R8em2_tombstone_and_orphan_locks_dropped'] = 'R8e_tombstone_vs_upsert_other_link'
 MUT_UNITS, MUT_BODIES = MU.build(FX, MG, K, STRUCTURE_UNITS, open(os.path.join(REPO, 'supabase', 'migrations', FX.M1_FILE), encoding='utf-8').read(),
                                  dbwide=set(M.DBWIDE_CALLS))
 # the rollback part's catalogue fingerprint (FP0): every function M1 writes and its four tables (unless the model names them)
@@ -161,9 +181,48 @@ KIT = K.Kit(here=HERE, rel=REL, version=VERSION, label='harness-m1', tag='4271m1
             static_checks=STATIC_CHECKS, migration_exists=MIGRATION_EXISTS, dbwide_bodies=DBWIDE_BODIES,
             extra_classes={f'apply-{VERSION}.sql': 'commits', f'rollback-{VERSION}.sql': 'commits', 'dryrun-eligible-rows.sql': 'fragment'},
             generated_bodies=[*MG.NEW.values(), *(MG.OLD[fn][2] for fn in MG.OLD),
-                              *(MG.fn_body(MG.SCOPE, fn) for fn in MG.HELPER_SIGS), *MUT_BODIES])
+                              *(MG.fn_body(MG.SCOPE, fn) for fn in MG.HELPER_SIGS), *MUT_BODIES, *RACE_BODIES])
 HARNESSES, OUTS = KIT.HARNESSES, KIT.outs()
 OUTS.update(MG.OUTS)
+# the holder's files around the pairs (window D2): written here, classes below, not stages of the kit
+RACE_FILES = {'races/race-setup.sql': RC.setup_text(KIT, FX), 'races/race-teardown.sql': RC.teardown_text(KIT), 'races/fp-db.sql': RC.fpdb_text(KIT)}
+OUTS.update({f'{REL}/{k}': v for k, v in RACE_FILES.items()})
+# the README's race table gains the three holder files (the kit's table lists the pair files only)
+_rt = OUTS[f'{REL}/README.md']
+_last = max(_rt.rfind(f'| `{f}` |') for f in HARNESSES if f.startswith('races/'))
+_eol = _rt.index('\n', _last) + 1
+OUTS[f'{REL}/README.md'] = _rt[:_eol] + (
+    "| `races/race-setup.sql` | commits | the race setup (window D2, the lane's holder): one test owner, two disjoint copies; prints RACE_SETUP_FP per copy |\n"
+    "| `races/race-teardown.sql` | commits | the race teardown (window D2, the lane's holder): removes what the setup made; asserts nothing of it remains |\n"
+    "| `races/fp-db.sql` | rolled_back | the database fingerprint before the setup and after the teardown: reads only; ends in its RAISE |\n") + _rt[_eol:]
+# the classes of every file in races/ (the portal call-shape test reads this dict; the README's race table must agree)
+RACE_FILE_CLASSES = {'races/races-e-a.sql': 'commits', 'races/races-e-b.sql': 'rolled_back', 'races/races-e-pre.sql': 'rolled_back', 'races/races-e-m-a.sql': 'commits', 'races/races-e-m-b.sql': 'rolled_back', 'races/races-e-m-pre.sql': 'rolled_back', 'races/race-setup.sql': 'commits', 'races/race-teardown.sql': 'commits', 'races/fp-db.sql': 'rolled_back'}
+
+
+def race_file_problems(files=None, classes=None):
+    """the races/ files: each declared in RACE_FILE_CLASSES with the class the kit gives it (setup and teardown commit; FP-db
+    reads), with its class's call shape (call_shape), its dry-run guard, and listed in the README's race table"""
+    files = {**{k: v for k, v in HARNESSES.items() if k.startswith('races/')}, **RACE_FILES} if files is None else files
+    classes = RACE_FILE_CLASSES if classes is None else classes
+    p = []
+    kit_cls = {f: {'commit': 'commits'}.get(KIT.file_kind(f), 'rolled_back') for f in HARNESSES if f.startswith('races/')}
+    want = {**kit_cls, 'races/race-setup.sql': 'commits', 'races/race-teardown.sql': 'commits', 'races/fp-db.sql': 'rolled_back'}
+    if classes != want:
+        p.append(f'races: RACE_FILE_CLASSES differs from the classes of the generated files: {sorted(set(classes.items()) ^ set(want.items()))}')
+    if sorted(files) != sorted(classes):
+        p.append(f'races: files {sorted(set(files) ^ set(classes))} are not exactly the declared ones')
+    for f, t in sorted(files.items()):
+        k = classes.get(f)
+        if k:
+            p += [f'races: {f} ({k}): {x}' for x in call_shape.KINDS[k](t)]
+        if t.count(KIT.guard(True)) != 1:
+            p.append(f'races: {f} without the dry-run guard (refuse the hosted test database, require the dry-run marker)')
+    rd = OUTS[f'{REL}/README.md']
+    rows = dict(_re.findall(r'^\| `(races/[\w.-]+\.sql)` \| (rolled_back|commits) \|', rd, _re.M))
+    if rows != classes:
+        p.append(f'races: the README race table differs: {sorted(set(rows.items()) ^ set(classes.items()))}')
+    return p
+
 
 
 # K1-2: each unit writes only the tables UNIT_DIRECT_WRITES declares for it (a static scan of its body, literals included)
@@ -438,7 +497,7 @@ if __name__ == '__main__':
               + [f'static {k}: {x}' for k, v in static_results().items() for x in v] + rollback_rules() + guard_query_problems() + KIT.answer_problems()
               + KIT.body_problems() + KIT.readme_problems() + unit_write_problems() + measured_text_problems()[0]
               + ([] if _md5(FX.TODO_FP) == FX.TODO_FP_MD5 else ['C-T1: the todo-tables fingerprint expression differs from its source (TODO_FP_MD5)'])
-              + copy_equality_problems() + comment_source_problems() + comment_line_problems() + composed_run_problems())
+              + copy_equality_problems() + comment_source_problems() + comment_line_problems() + composed_run_problems() + race_file_problems())
         for x in measured_text_problems()[1]:
             print(x)
         for x in sp:
@@ -446,12 +505,22 @@ if __name__ == '__main__':
         bad += ['stage rules'] if sp else []
         if '--pr' in a:   # PR mode: no stage may still be a scaffold
             pr = KIT.pr_problems() + [f'stale measurement: {s} (RESEND_D1)' for s in getattr(M, 'RESEND_D1', {})]
+            # a declared race pair counts only with its result recorded from window D2 (RACE_RESULTS: the two calls.log lines and
+            # the pair reporter's verdict at the files' md5s); a plain pair only with its twin recorded OK too
+            rr = dict(getattr(M, 'RACE_RESULTS', {}))
+            for st, sp in sorted(M.RACE_PAIRS.items()):
+                e = rr.get(st) or {}
+                fa, fb = f'races/{st}-a.sql', f'races/{st}-b.sql'
+                if e.get('verdict') != 'OK' or e.get('a_md5') != _md5(HARNESSES[fa]) or e.get('b_md5') != _md5(HARNESSES[fb]):
+                    pr.append(f'race pair {st}: no recorded OK result at its files\' md5s (window D2; RACE_RESULTS)')
+                elif sp.get('twin') and (rr.get(sp['twin']) or {}).get('verdict') != 'OK':
+                    pr.append(f"race pair {st}: its twin {sp['twin']} is not recorded OK in the same window")
             for x in pr:
                 print('PR ' + x)
-            bad += ['scaffold stages (check --pr)'] if pr else []
+            bad += ['scaffold stages or race pairs without a recorded result (check --pr)'] if pr else []
         stale = [k for k in OUTS if disk.get(k) != OUTS[k]]
         races_dir = os.path.join(HERE, 'races')
-        extra = sorted(f for f in (os.listdir(races_dir) if os.path.isdir(races_dir) else []) if f'races/{f}' not in HARNESSES)
+        extra = sorted(f for f in (os.listdir(races_dir) if os.path.isdir(races_dir) else []) if f'races/{f}' not in HARNESSES and f'races/{f}' not in RACE_FILES)
         if extra:
             bad.append(f'races/ files not generated here: {extra}')
         print(f"stages {len(KIT.STAGES)} ({len(HARNESSES)} files); planned ids {len(M.PLANNED)} "
@@ -534,6 +603,22 @@ if __name__ == '__main__':
             _hit = copy_equality_problems(_m)
             print(('ok   red: ' if _hit else 'FAIL stayed green: ') + 'the m1_migration copy with one character changed' + (f' -> {_hit[0]}' if _hit else ''))
             rc = rc if _hit else 1
+        # the R8e twin: an anchor of the double mutant that matches nothing must raise (no silent non-install)
+        _te = {k: list(v) for k, v in RC.TWIN_EDITS.items()}
+        _o0, _n0 = _te['_cloud_message_orphans'][0]
+        try:
+            _te['_cloud_message_orphans'][0] = (applied('the ORPHAN:keyorder anchor of the R8e twin changed by one character', _o0, _o0.replace('FOR UPDATE) x;', 'FOR UPDATE ) x;', 1)), _n0)
+            _saved, RC.TWIN_EDITS = RC.TWIN_EDITS, _te
+            try:
+                RC.build(MU, MG, _M1_TEXT, FX.sql_comment)
+                print('FAIL stayed green: the R8e twin built with an anchor that matches nothing')
+                rc = 1
+            except ValueError as _e:
+                print(f'ok   red: the R8e twin anchor that matches nothing raises -> {_e}')
+            finally:
+                RC.TWIN_EDITS = _saved
+        except NotApplied:
+            rc = 1
         rc = 1 if comment_selftest() else rc
         sf = static_selftest()
         print('static selftest: OK' if not sf else f'static selftest: {sf} FAILED')
@@ -541,7 +626,15 @@ if __name__ == '__main__':
     if a[:1] == ['report']:
         lines, v = KIT.report(open(a[1], encoding='utf-8').read(), a[2] if len(a) > 2 else '')
         print('\n'.join(lines))
-        sys.exit({'OK': 0, 'CUT': 2}.get(v, 1))
+        sys.exit({'OK': 0, 'CUT': 2, 'COMMITTED': 0, 'NO RESULT': 4}.get(v, 1))
+    if a[:1] == ['pair'] and len(a) == 4:
+        lines, v = KIT.report_pair(a[1], open(a[2], encoding='utf-8').read(), open(a[3], encoding='utf-8').read())
+        print('\n'.join(lines))
+        sys.exit({'OK': 0, 'NO RESULT': 4}.get(v, 1))
+    if a[:1] == ['pre'] and len(a) == 4:
+        lines, v = KIT.report_pre(open(a[1], encoding='utf-8').read(), f'{a[2]}-pre', open(a[3], encoding='utf-8').read())
+        print('\n'.join(lines))
+        sys.exit(0 if v == 'OK' else 1)
     if a[:1] == ['verdict']:
         lines, v = KIT.verdict([open(f, encoding='utf-8').read() for f in a[1:]])
         print('\n'.join(lines))
