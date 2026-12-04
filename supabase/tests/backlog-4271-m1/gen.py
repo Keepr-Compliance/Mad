@@ -82,6 +82,20 @@ DBWIDE_BODIES = {'cloud_blob_erase_claim': MG.CLAIM_BODY}
 FX = _load('fixture4271m1', os.path.join(HERE, 'fixture.py'))
 for _k in ('FIXTURE_PRODUCERS', 'DIRECT_TABLES', 'FIXTURE_COPIES', 'FIXTURE_TABLES', 'FIXTURE_BODY', 'REQUIRES_LEDGER', 'EXCLUDES_LEDGER'):
     setattr(M, _k, getattr(FX, _k))
+# the README's fixture section: users, producers, direct tables, unit SUBSTITUTEs and the rows left out (fixture.py)
+README_PARTS['fixture_users'] = '\n'.join(
+    ['Fixture users (invented, created and deleted inside each rolled-back call): `fx4271-owner` (A) and `fx4271-foreign` (F);',
+     'C-I2b adds three new accounts (`fx4271-new-*`); R4 deletes A.', '',
+     '### Fixture (fixtures, controls-1..4): producers, direct tables, SUBSTITUTEs', '',
+     'Real producers (the kit asserts each body md5 before the fixture runs):', '']
+    + [f'- `{k}` `{v}`' for k, v in sorted(FX.FIXTURE_PRODUCERS.items())]
+    + ['', 'Tables the fixture writes directly (DIRECT_TABLES), each with its reason:', '']
+    + [f'- `{k}`: {v}' for k, v in sorted(FX.DIRECT_TABLES.items())]
+    + ['', 'Direct writes inside units (the kit reads only the fixture for F5), each a SUBSTITUTE or a negative control\'s '
+           'violating state, with whether the product can reach that state:', '']
+    + [f'- `{t}`: {what}: {cls}' for t, rows in sorted(FX.UNIT_DIRECT_WRITES.items()) for what, cls in rows]
+    + ['', 'Rows left out, with the reason:', '']
+    + [f'- {k}: {v}' for k, v in FX.LEFT_OUT.items()])
 import re as _re
 # (table, constraint, referenced table, delete action letter) of each cross-table key, read from the migration's FKS
 _DEL = {'CASCADE': 'c', 'SET NULL': 'n', 'RESTRICT': 'r', 'NO ACTION': 'a'}

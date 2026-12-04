@@ -28,7 +28,7 @@ $guard4271m1$;
 SET LOCAL statement_timeout = '25s';
 DO $stage4271m1$
 DECLARE
-  r jsonb := jsonb_build_object('mode', 'controls-3', 'scaffold', true);
+  r jsonb := jsonb_build_object('mode', 'controls-3', 'scaffold', false);
   res text;
   cut boolean := false;
   t_u timestamptz;
@@ -46,6 +46,10 @@ DECLARE
 BEGIN
   r := r || jsonb_build_object('t_start', clock_timestamp(),
     'ledger_version', (SELECT count(*) FROM supabase_migrations.schema_migrations WHERE version = '20261203100000'));
+  IF NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = '20261203100000') THEN   /*LEDGER:check*/
+    na := true;
+    r := r || jsonb_build_object('not_applicable', 'ledger: requires 20261203100000');
+  END IF;
   fp0 := md5(concat_ws('|',
       coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
                 FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_fence_unreferenced(uuid,uuid[])')), '(absent d3da5d4a6b6bb0d5c7707554dde8008c)'),
@@ -358,20 +362,125 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.assign_member_addon(uuid,uuid,text,boolean,timestamp with time zone)')) IS DISTINCT FROM 'bb7adef0e33e289adb26588ab2bacc73' THEN
       RAISE EXCEPTION 'fixture producer % is not at body %', '1', 'bb7adef0e33e289adb26588ab2bacc73';
     END IF;
+    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)')) IS DISTINCT FROM 'e93b0145e909eb893e4a8be7ab05e160' THEN
+      RAISE EXCEPTION 'fixture producer % is not at body %', '2', 'e93b0145e909eb893e4a8be7ab05e160';
+    END IF;
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')) IS DISTINCT FROM 'dbbeb05a945a1a0bebb638db8254f37c' THEN
-      RAISE EXCEPTION 'fixture producer % is not at body %', '2', 'dbbeb05a945a1a0bebb638db8254f37c';
+      RAISE EXCEPTION 'fixture producer % is not at body %', '3', 'dbbeb05a945a1a0bebb638db8254f37c';
     END IF;
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_deal(uuid,jsonb)')) IS DISTINCT FROM '49fe9c6b681dadbc5311c30f4d2f472d' THEN
-      RAISE EXCEPTION 'fixture producer % is not at body %', '3', '49fe9c6b681dadbc5311c30f4d2f472d';
+      RAISE EXCEPTION 'fixture producer % is not at body %', '4', '49fe9c6b681dadbc5311c30f4d2f472d';
     END IF;
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)')) IS DISTINCT FROM '59c5fa90b6ddf25d566e210503b4faac' THEN
-      RAISE EXCEPTION 'fixture producer % is not at body %', '4', '59c5fa90b6ddf25d566e210503b4faac';
+      RAISE EXCEPTION 'fixture producer % is not at body %', '5', '59c5fa90b6ddf25d566e210503b4faac';
     END IF;
     IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)')) IS DISTINCT FROM '4af58ae42a0b2bb90deec5793599f704' THEN
-      RAISE EXCEPTION 'fixture producer % is not at body %', '5', '4af58ae42a0b2bb90deec5793599f704';
+      RAISE EXCEPTION 'fixture producer % is not at body %', '6', '4af58ae42a0b2bb90deec5793599f704';
     END IF;
     /*FIXTURE:body*/
-    fx := fx || jsonb_build_object('placeholder', 'PLACEHOLDER');   /*FIXTURE:placeholder*/
+    PERFORM pg_temp.put('RUN', gen_random_uuid());
+    PERFORM pg_temp.put('A', gen_random_uuid());
+    PERFORM pg_temp.put('O', gen_random_uuid());
+    PERFORM pg_temp.put('IA', gen_random_uuid());
+    -- set directly (DIRECT_TABLES): the user, its organization, membership and plan, the release switches
+    SET LOCAL session_replication_role = replica;
+    INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+    VALUES (pg_temp.f('A'), 'fx4271-owner-' || left(pg_temp.s('RUN'), 8) || '@example.test', 'authenticated', 'authenticated',
+            '00000000-0000-0000-0000-000000000000', '{"provider":"email"}', '{}', now(), now());
+    INSERT INTO public.users (id, email, oauth_provider, oauth_id, display_name)
+    VALUES (pg_temp.f('A'), 'fx4271-owner-' || left(pg_temp.s('RUN'), 8) || '@example.test', 'email', pg_temp.s('A'), 'Fixture 4271') ON CONFLICT (id) DO NOTHING;
+    INSERT INTO public.organizations (id, name, slug) VALUES (pg_temp.f('O'), 'Fixture 4271', 'fx4271-' || left(pg_temp.s('RUN'), 12));
+    INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status)
+    VALUES (gen_random_uuid(), pg_temp.f('O'), pg_temp.f('A'), 'agent', 'active');
+    INSERT INTO public.organization_plans (organization_id, plan_id, feature_overrides)
+    VALUES (pg_temp.f('O'), (SELECT id FROM public.plans WHERE tier = 'team' ORDER BY sort_order, name LIMIT 1), '{"cloud_autosave_assignable":{"enabled":true}}');
+    SET LOCAL session_replication_role = origin;
+    UPDATE public.cloud_release_switches SET one_computer = false, messages_upload = true WHERE id;
+    -- the real producers (FIXTURE_PRODUCERS)
+    -- the ids reach the literal query through two transaction-local settings (K-7b: call_as takes a literal query)
+    PERFORM set_config('fx.org', pg_temp.s('O'), true);
+    PERFORM set_config('fx.user', pg_temp.s('A'), true);
+    PERFORM pg_temp.fx_check('addon assigned', pg_temp.j(pg_temp.call_as(NULL,
+      'SELECT public.assign_member_addon(current_setting(''fx.org'')::uuid, current_setting(''fx.user'')::uuid, ''cloud_autosave'', true, NULL::timestamptz)',
+      'service_role')) ->> 'state' = 'assigned');
+    PERFORM pg_temp.fx_check('autosave enabled', pg_temp.as_user('A', 'set_my_cloud_autosave', '%L::uuid, %L::boolean, %L::integer, %L::uuid',
+                             pg_temp.s('A'), 'true', '1', NULL) ->> 'success' = 'true');
+    PERFORM pg_temp.deal('A', 'IA', 'dD', 'active');
+    PERFORM pg_temp.deal('A', 'IA', 'dE', 'active');
+    -- one message sent to two deals, then re-sent with new content to both
+    PERFORM pg_temp.msgs('A', 'IA', 'dD', jsonb_build_array(pg_temp.mrow('m1', 'email', 'Offer', 'Body v1', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-01T10:00:00.000Z', NULL, NULL, false, 'thr-1')));
+    PERFORM pg_temp.put('m1_D', pg_temp.f('m1'));
+    PERFORM pg_temp.msgs('A', 'IA', 'dE', jsonb_build_array(pg_temp.mrow('m1', 'email', 'Offer', 'Body v1', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-01T10:00:00.000Z', NULL, NULL, false, 'thr-1')));
+    PERFORM pg_temp.put('m1_E', pg_temp.f('m1'));
+    PERFORM pg_temp.msgs('A', 'IA', 'dD', jsonb_build_array(pg_temp.mrow('m1', 'email', 'Offer v2', 'Body v2', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-01T10:00:00.000Z', NULL, NULL, false, 'thr-1')));
+    PERFORM pg_temp.msgs('A', 'IA', 'dE', jsonb_build_array(pg_temp.mrow('m1', 'email', 'Offer v2', 'Body v2', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-01T10:00:00.000Z', NULL, NULL, false, 'thr-1')));
+    -- D's copy removed while E's stays live
+    PERFORM pg_temp.fx_check('D copy removed', pg_temp.tomb('A', 'IA', 'message', ARRAY[pg_temp.f('m1_D')]) -> 'results' -> 0 ->> 'status' = 'removed');
+    -- a text with its thread key
+    PERFORM pg_temp.msgs('A', 'IA', 'dD', jsonb_build_array(
+      pg_temp.mrow('t1', 'text', NULL, 'See you at closing', '{"from":"+15555550100","to":["me"]}', '2026-01-03T10:00:00.000Z', NULL, NULL, true, 'chat-fx4271')));
+    PERFORM pg_temp.msgs('A', 'IA', 'dD', jsonb_build_array(pg_temp.mrow('k1', 'email', 'Inspection', 'Body k1', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-04T10:00:00.000Z', NULL, NULL, false, 'thr-k1')));
+    PERFORM pg_temp.msgs('A', 'IA', 'dD', jsonb_build_array(pg_temp.mrow('k2', 'email', 'Appraisal', 'Body k2', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-05T10:00:00.000Z', NULL, NULL, false, 'thr-k2')));
+    PERFORM pg_temp.put('k2_D', pg_temp.f('k2'));
+    PERFORM pg_temp.msgs('A', 'IA', 'dE', jsonb_build_array(pg_temp.mrow('k2', 'email', 'Appraisal', 'Body k2', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-05T10:00:00.000Z', NULL, NULL, false, 'thr-k2')));
+    PERFORM pg_temp.put('k2_E', pg_temp.f('k2'));
+    PERFORM pg_temp.msgs('A', 'IA', 'dE', jsonb_build_array(pg_temp.mrow('k3', 'email', 'Closing', 'Body k3', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-06T10:00:00.000Z', NULL, NULL, false, 'thr-k3')));
+    PERFORM pg_temp.put('M1', (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = pg_temp.f('k1')));
+    PERFORM pg_temp.put('M2', (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = pg_temp.f('k2_D')));
+    PERFORM pg_temp.put('M3', (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = pg_temp.f('k3')));
+    PERFORM pg_temp.put('Mm1', (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = pg_temp.f('m1_E')));
+    PERFORM pg_temp.put('Mt1', (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = pg_temp.f('t1')));
+    PERFORM pg_temp.fx_check('M2 is one message on two deals', pg_temp.f('M2') = (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = pg_temp.f('k2_E')));
+    PERFORM pg_temp.put('bS', (pg_temp.as_user('A', 'cloud_register_blob', '%L::uuid, %L::uuid, %L, %L::bigint, %L', pg_temp.s('A'), pg_temp.s('IA'),
+                              pg_temp.h('fx4271-blob-shared-' || pg_temp.s('RUN')), '1000', 'application/pdf') ->> 'blob_id')::uuid);
+    PERFORM pg_temp.put('b1', (pg_temp.as_user('A', 'cloud_register_blob', '%L::uuid, %L::uuid, %L, %L::bigint, %L', pg_temp.s('A'), pg_temp.s('IA'),
+                              pg_temp.h('fx4271-blob-one-' || pg_temp.s('RUN')), '2000', 'application/pdf') ->> 'blob_id')::uuid);
+    PERFORM pg_temp.fx_check('two blobs registered', pg_temp.f('bS') IS NOT NULL AND pg_temp.f('b1') IS NOT NULL AND pg_temp.f('bS') <> pg_temp.f('b1'));
+    -- SUBSTITUTE (DIRECT_TABLES): file rows, which no step-1 function writes
+    INSERT INTO public.cloud_message_files (id, owner_user_id, cloud_message_id, local_attachment_id, blob_id, filename, mime_type, size_bytes, content_hash)
+    VALUES (pg_temp.put('f1a', gen_random_uuid()), pg_temp.f('A'), pg_temp.f('M1'), 'att-1a', pg_temp.f('bS'), 'report.pdf', 'application/pdf', 1000, pg_temp.h('f:1a')),
+           (pg_temp.put('f1b', gen_random_uuid()), pg_temp.f('A'), pg_temp.f('M1'), 'att-1b', pg_temp.f('b1'), 'photo.pdf', 'application/pdf', 2000, pg_temp.h('f:1b')),
+           (pg_temp.put('f2', gen_random_uuid()), pg_temp.f('A'), pg_temp.f('M2'), 'att-2', pg_temp.f('bS'), 'report.pdf', 'application/pdf', 1000, pg_temp.h('f:2'));
+    -- the foreign owner F: its own organization, plan, add-on, Keepr Cloud, deal, message, blob and file row
+    PERFORM pg_temp.put('F', gen_random_uuid());
+    PERFORM pg_temp.put('O2', gen_random_uuid());
+    PERFORM pg_temp.put('IF', gen_random_uuid());
+    SET LOCAL session_replication_role = replica;
+    INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+    VALUES (pg_temp.f('F'), 'fx4271-foreign-' || left(pg_temp.s('RUN'), 8) || '@example.test', 'authenticated', 'authenticated',
+            '00000000-0000-0000-0000-000000000000', '{"provider":"email"}', '{}', now(), now());
+    INSERT INTO public.users (id, email, oauth_provider, oauth_id, display_name)
+    VALUES (pg_temp.f('F'), 'fx4271-foreign-' || left(pg_temp.s('RUN'), 8) || '@example.test', 'email', pg_temp.s('F'), 'Fixture 4271 foreign') ON CONFLICT (id) DO NOTHING;
+    INSERT INTO public.organizations (id, name, slug) VALUES (pg_temp.f('O2'), 'Fixture 4271 foreign', 'fx4271f-' || left(pg_temp.s('RUN'), 12));
+    INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status)
+    VALUES (gen_random_uuid(), pg_temp.f('O2'), pg_temp.f('F'), 'agent', 'active');
+    INSERT INTO public.organization_plans (organization_id, plan_id, feature_overrides)
+    VALUES (pg_temp.f('O2'), (SELECT id FROM public.plans WHERE tier = 'team' ORDER BY sort_order, name LIMIT 1), '{"cloud_autosave_assignable":{"enabled":true}}');
+    SET LOCAL session_replication_role = origin;
+    PERFORM set_config('fx.org', pg_temp.s('O2'), true);
+    PERFORM set_config('fx.user', pg_temp.s('F'), true);
+    PERFORM pg_temp.fx_check('foreign addon assigned', pg_temp.j(pg_temp.call_as(NULL,
+      'SELECT public.assign_member_addon(current_setting(''fx.org'')::uuid, current_setting(''fx.user'')::uuid, ''cloud_autosave'', true, NULL::timestamptz)',
+      'service_role')) ->> 'state' = 'assigned');
+    PERFORM pg_temp.fx_check('foreign autosave enabled', pg_temp.as_user('F', 'set_my_cloud_autosave', '%L::uuid, %L::boolean, %L::integer, %L::uuid',
+                             pg_temp.s('F'), 'true', '1', NULL) ->> 'success' = 'true');
+    PERFORM pg_temp.deal('F', 'IF', 'dF', 'active');
+    PERFORM pg_temp.msgs('F', 'IF', 'dF', jsonb_build_array(pg_temp.mrow('kf', 'email', 'Foreign', 'Body kf', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-07T10:00:00.000Z', NULL, NULL, false, 'thr-kf')));
+    PERFORM pg_temp.put('MF', (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = pg_temp.f('kf')));
+    PERFORM pg_temp.put('bF', (pg_temp.as_user('F', 'cloud_register_blob', '%L::uuid, %L::uuid, %L, %L::bigint, %L', pg_temp.s('F'), pg_temp.s('IF'),
+                              pg_temp.h('fx4271-blob-foreign-' || pg_temp.s('RUN')), '1000', 'application/pdf') ->> 'blob_id')::uuid);
+    INSERT INTO public.cloud_message_files (id, owner_user_id, cloud_message_id, local_attachment_id, blob_id, filename, mime_type, size_bytes, content_hash)
+    VALUES (pg_temp.put('fF', gen_random_uuid()), pg_temp.f('F'), pg_temp.f('MF'), 'att-f', pg_temp.f('bF'), 'foreign.pdf', 'application/pdf', 1000, pg_temp.h('f:F'));
+    PERFORM set_config('fx.a', pg_temp.s('A'), true);
+    PERFORM set_config('fx.f', pg_temp.s('F'), true);
+    PERFORM pg_temp.fx_check('five messages of A', (SELECT count(*) FROM public.cloud_messages WHERE owner_user_id = pg_temp.f('A')) = 5);
+    PERFORM pg_temp.fx_check('seven links of A', (SELECT count(*) FROM public.cloud_message_links WHERE owner_user_id = pg_temp.f('A')) = 7);
+    PERFORM pg_temp.fx_check('three file rows of A, one of F', (SELECT count(*) FROM public.cloud_message_files WHERE owner_user_id = pg_temp.f('A')) = 3
+                             AND (SELECT count(*) FROM public.cloud_message_files WHERE owner_user_id = pg_temp.f('F')) = 1);
+    PERFORM pg_temp.fx_check('no blob fenced', NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.owner_user_id IN (pg_temp.f('A'), pg_temp.f('F')) AND b.purge_requested_at IS NOT NULL));
+    fx_owners := ARRAY[pg_temp.f('A'), pg_temp.f('F')];
+    fx := fx || jsonb_build_object('A', pg_temp.f('A'), 'F', pg_temp.f('F'), 'm1_D', pg_temp.f('m1_D'), 'm1_E', pg_temp.f('m1_E'),
+                                   'Ffp', md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_messages x WHERE x.owner_user_id = pg_temp.f('F')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = pg_temp.f('F')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('F')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_blobs x WHERE x.owner_user_id = pg_temp.f('F')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_deals x WHERE x.owner_user_id = pg_temp.f('F')))), 'Afp', md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_messages x WHERE x.owner_user_id = pg_temp.f('A')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = pg_temp.f('A')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('A')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_blobs x WHERE x.owner_user_id = pg_temp.f('A')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_deals x WHERE x.owner_user_id = pg_temp.f('A')))));
     /*FIXTURE:end*/
     fx_ok := true;
   EXCEPTION WHEN OTHERS THEN
@@ -380,7 +489,7 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
   END;
   END IF;
   IF fx_ok THEN
-    fp1 := md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_messages x WHERE x.owner_user_id = ANY (fx_owners))));
+    fp1 := md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_blobs x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_message_files x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_messages x WHERE x.owner_user_id = ANY (fx_owners))));
     r := r || jsonb_build_object('fixture', jsonb_build_object('res', 'ok', 'ms', round(extract(epoch FROM clock_timestamp() - t_f) * 1000)::int,
                                  'owners', coalesce(array_length(fx_owners, 1), 0), 'handles', (SELECT count(*) FROM jsonb_object_keys(fx))));
   END IF;
@@ -396,8 +505,12 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:R5_soft_remove_restore_table_half*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      PERFORM set_config('fx.fp0', coalesce((md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_messages x WHERE x.owner_user_id = pg_temp.f('A')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = pg_temp.f('A')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('A')))))::text, 'null'), true);
+      PERFORM set_config('fx.d', coalesce((pg_temp.as_user('A', 'cloud_delete_deal', '%L::uuid, %L::uuid', pg_temp.s('A'), pg_temp.s('dD')))::text, 'null'), true);
+      PERFORM set_config('fx.fp1', coalesce((md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_messages x WHERE x.owner_user_id = pg_temp.f('A')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = pg_temp.f('A')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('A')))))::text, 'null'), true);
+      PERFORM set_config('fx.r', coalesce((pg_temp.as_user('A', 'cloud_todo_restore', '%L::uuid, %L, %L::uuid, %L::uuid', pg_temp.s('A'), 'deal', pg_temp.s('dD'), NULL))::text, 'null'), true);
+      res := pg_temp.pass(pg_temp.j(current_setting('fx.d')) ->> 'ok' = 'true' AND (pg_temp.j(current_setting('fx.d')) #>> '{deleted,messages}')::int = 4 AND (pg_temp.j(current_setting('fx.d')) #>> '{deleted,files}')::int = 2 AND current_setting('fx.fp1') = current_setting('fx.fp0') AND pg_temp.j(current_setting('fx.r')) ->> 'ok' = 'true' AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = pg_temp.f('dD') AND d.removed_at IS NULL) AND md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_messages x WHERE x.owner_user_id = pg_temp.f('A')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = pg_temp.f('A')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('A')))) = current_setting('fx.fp0') AND (md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_messages x WHERE x.owner_user_id = pg_temp.f('F')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = pg_temp.f('F')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('F')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_blobs x WHERE x.owner_user_id = pg_temp.f('F')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_deals x WHERE x.owner_user_id = pg_temp.f('F')))) = fx ->> 'Ffp') AND ((SELECT count(*) FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id WHERE l.owner_user_id = ANY (fx_owners) AND l.removed_at IS NULL AND m.removed_at IS NOT NULL) + (SELECT count(*) FROM public.cloud_message_links l WHERE l.owner_user_id = ANY (fx_owners) AND NOT EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = l.cloud_deal_id)) + (SELECT count(*) FROM public.cloud_message_files f WHERE f.owner_user_id = ANY (fx_owners) AND (NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id) OR (f.removed_at IS NULL AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.removed_at IS NOT NULL)))) + (SELECT count(*) FROM public.cloud_blobs b WHERE b.owner_user_id = ANY (fx_owners) AND b.purge_requested_at IS NULL AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id AND f.removed_at IS NULL)) + (SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = ANY (fx_owners) AND m.removed_at IS NULL AND m.scope_reason = 'none' AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.cloud_message_id = m.id AND l.removed_at IS NULL)) + ((SELECT count(*) FROM public.cloud_deal_messages) + (SELECT count(*) FROM public.cloud_deal_files))) = 0,
+                          'delete ' || left(pg_temp.j(current_setting('fx.d'))::text, 160) || ' rows unchanged by the remove ' || (current_setting('fx.fp1') = current_setting('fx.fp0')) || ' restore ' || left(pg_temp.j(current_setting('fx.r'))::text, 100) || ' sweep ' || 'a1=' || (SELECT count(*) FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id WHERE l.owner_user_id = ANY (fx_owners) AND l.removed_at IS NULL AND m.removed_at IS NOT NULL) || ' ' || 'a2=' || (SELECT count(*) FROM public.cloud_message_links l WHERE l.owner_user_id = ANY (fx_owners) AND NOT EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = l.cloud_deal_id)) || ' ' || 'a3=' || (SELECT count(*) FROM public.cloud_message_files f WHERE f.owner_user_id = ANY (fx_owners) AND (NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id) OR (f.removed_at IS NULL AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.removed_at IS NOT NULL)))) || ' ' || 'a4=' || (SELECT count(*) FROM public.cloud_blobs b WHERE b.owner_user_id = ANY (fx_owners) AND b.purge_requested_at IS NULL AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id AND f.removed_at IS NULL)) || ' ' || 'a5=' || (SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = ANY (fx_owners) AND m.removed_at IS NULL AND m.scope_reason = 'none' AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.cloud_message_id = m.id AND l.removed_at IS NULL)) || ' ' || 'a6=' || ((SELECT count(*) FROM public.cloud_deal_messages) + (SELECT count(*) FROM public.cloud_deal_files)));
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -421,8 +534,15 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
       IF n_other > 0 THEN
         res := 'NOT_CALLED_OTHER_OWNERS_ROWS';
       ELSE
-        -- placeholder unit: replaced by the unit's real body when its stage is built
-        res := 'PLACEHOLDER';
+        PERFORM set_config('fx.t', coalesce((pg_temp.tomb('A', 'IA', 'message', ARRAY[pg_temp.f('k1'), pg_temp.f('k2_D'), pg_temp.f('k3')]))::text, 'null'), true);
+        -- SUBSTITUTE (UNIT_DIRECT_WRITES): the same rows a day later; M3 and its link one minute short of the cut
+        UPDATE public.cloud_messages SET removed_at = now() - interval '25 hours' WHERE id = pg_temp.f('M1');
+        UPDATE public.cloud_message_links SET removed_at = now() - interval '25 hours' WHERE id IN (pg_temp.f('k1'), pg_temp.f('k2_D'));
+        UPDATE public.cloud_messages SET removed_at = now() - interval '23 hours 59 minutes' WHERE id = pg_temp.f('M3');
+        UPDATE public.cloud_message_links SET removed_at = now() - interval '23 hours 59 minutes' WHERE id = pg_temp.f('k3');
+        PERFORM set_config('fx.c', coalesce((pg_temp.call_as(NULL, 'SELECT public.cloud_blob_erase_claim(false, 500, 5000)', 'service_role'))::text, 'null'), true);
+        res := pg_temp.pass((SELECT count(*) FROM jsonb_array_elements(pg_temp.j(current_setting('fx.t')) -> 'results') e WHERE e ->> 'status' = 'removed') = 3 AND (pg_temp.j(current_setting('fx.c')) #>> '{counts,messages_hard_deleted}')::int = 1 AND (pg_temp.j(current_setting('fx.c')) #>> '{counts,links_hard_deleted}')::int = 1 AND (NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('M1'))) AND (NOT EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.id = pg_temp.f('k1'))) AND (NOT EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.id = pg_temp.f('k2_D'))) AND (EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('M2') AND m.removed_at IS NULL AND m.body_text IS NOT NULL)) AND (EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.id = pg_temp.f('k2_E') AND l.removed_at IS NULL)) AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('M3') AND m.removed_at IS NOT NULL) AND EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.id = pg_temp.f('k3') AND l.removed_at IS NOT NULL) AND (md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_messages x WHERE x.owner_user_id = pg_temp.f('F')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = pg_temp.f('F')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('F')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_blobs x WHERE x.owner_user_id = pg_temp.f('F')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_deals x WHERE x.owner_user_id = pg_temp.f('F')))) = fx ->> 'Ffp') AND ((SELECT count(*) FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id WHERE l.owner_user_id = ANY (fx_owners) AND l.removed_at IS NULL AND m.removed_at IS NOT NULL) + (SELECT count(*) FROM public.cloud_message_links l WHERE l.owner_user_id = ANY (fx_owners) AND NOT EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = l.cloud_deal_id)) + (SELECT count(*) FROM public.cloud_message_files f WHERE f.owner_user_id = ANY (fx_owners) AND (NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id) OR (f.removed_at IS NULL AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.removed_at IS NOT NULL)))) + (SELECT count(*) FROM public.cloud_blobs b WHERE b.owner_user_id = ANY (fx_owners) AND b.purge_requested_at IS NULL AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id AND f.removed_at IS NULL)) + (SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = ANY (fx_owners) AND m.removed_at IS NULL AND m.scope_reason = 'none' AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.cloud_message_id = m.id AND l.removed_at IS NULL)) + ((SELECT count(*) FROM public.cloud_deal_messages) + (SELECT count(*) FROM public.cloud_deal_files))) = 0,
+                            'claim counts ' || coalesce((pg_temp.j(current_setting('fx.c')) -> 'counts')::text, left(pg_temp.j(current_setting('fx.c'))::text, 200)) || ' M1 ' || (NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('M1'))) || ' k2_D gone ' || (NOT EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.id = pg_temp.f('k2_D'))) || ' M3 kept ' || EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('M3')) || ' M2 live ' || (EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('M2') AND m.removed_at IS NULL AND m.body_text IS NOT NULL)) || ' sweep ' || 'a1=' || (SELECT count(*) FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id WHERE l.owner_user_id = ANY (fx_owners) AND l.removed_at IS NULL AND m.removed_at IS NOT NULL) || ' ' || 'a2=' || (SELECT count(*) FROM public.cloud_message_links l WHERE l.owner_user_id = ANY (fx_owners) AND NOT EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = l.cloud_deal_id)) || ' ' || 'a3=' || (SELECT count(*) FROM public.cloud_message_files f WHERE f.owner_user_id = ANY (fx_owners) AND (NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id) OR (f.removed_at IS NULL AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.removed_at IS NOT NULL)))) || ' ' || 'a4=' || (SELECT count(*) FROM public.cloud_blobs b WHERE b.owner_user_id = ANY (fx_owners) AND b.purge_requested_at IS NULL AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id AND f.removed_at IS NULL)) || ' ' || 'a5=' || (SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = ANY (fx_owners) AND m.removed_at IS NULL AND m.scope_reason = 'none' AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.cloud_message_id = m.id AND l.removed_at IS NULL)) || ' ' || 'a6=' || ((SELECT count(*) FROM public.cloud_deal_messages) + (SELECT count(*) FROM public.cloud_deal_files)));
       END IF;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
@@ -447,8 +567,21 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
       IF n_other > 0 THEN
         res := 'NOT_CALLED_OTHER_OWNERS_ROWS';
       ELSE
-        -- placeholder unit: replaced by the unit's real body when its stage is built
-        res := 'PLACEHOLDER';
+        PERFORM set_config('fx.b3', coalesce((pg_temp.as_user('A', 'cloud_register_blob', '%L::uuid, %L::uuid, %L, %L::bigint, %L', pg_temp.s('A'), pg_temp.s('IA'), pg_temp.h('fx4271-blob-three-' || pg_temp.s('RUN')), '3000', 'application/pdf') -> 'blob_id')::text, 'null'), true);
+        PERFORM pg_temp.put('b3', (current_setting('fx.b3')::jsonb #>> '{}')::uuid);
+        PERFORM set_config('request.jwt.claim.role', 'service_role', true);
+        PERFORM set_config('fx.n', coalesce((public._cloud_fence_unreferenced(pg_temp.f('A'), ARRAY[pg_temp.f('bS'), pg_temp.f('b3')]))::text, 'null'), true);
+        PERFORM pg_temp.clear_claims();
+        PERFORM set_config('fx.nS', coalesce(((EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.id = pg_temp.f('bS') AND b.purge_requested_at IS NULL)))::text, 'null'), true);
+        -- SUBSTITUTE (UNIT_DIRECT_WRITES): bS fenced while M1's and M2's file rows still hold it
+        UPDATE public.cloud_blobs SET purge_requested_at = now() WHERE id = pg_temp.f('bS');
+        PERFORM set_config('fx.c', coalesce((pg_temp.call_as(NULL, 'SELECT public.cloud_blob_erase_claim(false, 500, 5000)', 'service_role'))::text, 'null'), true);
+        PERFORM set_config('fx.run', pg_temp.j(current_setting('fx.c')) ->> 'run_id', true);
+        PERFORM set_config('fx.bS', pg_temp.s('bS'), true);
+        PERFORM set_config('fx.b3id', pg_temp.s('b3'), true);
+        PERFORM set_config('fx.fin', coalesce((pg_temp.call_as(NULL, 'SELECT public.cloud_blob_erase_finish(current_setting(''fx.run'')::uuid, ARRAY[current_setting(''fx.bS'')::uuid, current_setting(''fx.b3id'')::uuid], ''{}''::jsonb, ''ok'')', 'service_role'))::text, 'null'), true);
+        res := pg_temp.pass(current_setting('fx.n') = '1' AND current_setting('fx.nS') = 'true' AND EXISTS (SELECT 1 FROM jsonb_array_elements(pg_temp.j(current_setting('fx.c')) -> 'blobs') e WHERE e ->> 'id' = pg_temp.s('b3')) AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(pg_temp.j(current_setting('fx.c')) -> 'blobs') e WHERE e ->> 'id' = pg_temp.s('bS')) AND (pg_temp.j(current_setting('fx.fin')) ->> 'blob_rows_deleted')::int = 1 AND (pg_temp.j(current_setting('fx.fin')) ->> 'blob_rows_kept')::int = 1 AND EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.id = pg_temp.f('bS')) AND NOT EXISTS (SELECT 1 FROM public.cloud_blobs b WHERE b.id = pg_temp.f('b3')) AND (md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_messages x WHERE x.owner_user_id = pg_temp.f('F')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = pg_temp.f('F')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('F')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_blobs x WHERE x.owner_user_id = pg_temp.f('F')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_deals x WHERE x.owner_user_id = pg_temp.f('F')))) = fx ->> 'Ffp'),
+                            'fenced of [bS, b3] ' || current_setting('fx.n') || ' bS unfenced after ' || current_setting('fx.nS') || ' claim blobs ' || left(coalesce((pg_temp.j(current_setting('fx.c')) -> 'blobs')::text, pg_temp.j(current_setting('fx.c'))::text), 200) || ' finish ' || left(pg_temp.j(current_setting('fx.fin'))::text, 120) || ' sweep ' || 'a1=' || (SELECT count(*) FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id WHERE l.owner_user_id = ANY (fx_owners) AND l.removed_at IS NULL AND m.removed_at IS NOT NULL) || ' ' || 'a2=' || (SELECT count(*) FROM public.cloud_message_links l WHERE l.owner_user_id = ANY (fx_owners) AND NOT EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = l.cloud_deal_id)) || ' ' || 'a3=' || (SELECT count(*) FROM public.cloud_message_files f WHERE f.owner_user_id = ANY (fx_owners) AND (NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id) OR (f.removed_at IS NULL AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.removed_at IS NOT NULL)))) || ' ' || 'a4=' || (SELECT count(*) FROM public.cloud_blobs b WHERE b.owner_user_id = ANY (fx_owners) AND b.purge_requested_at IS NULL AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id AND f.removed_at IS NULL)) || ' ' || 'a5=' || (SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = ANY (fx_owners) AND m.removed_at IS NULL AND m.scope_reason = 'none' AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.cloud_message_id = m.id AND l.removed_at IS NULL)) || ' ' || 'a6=' || ((SELECT count(*) FROM public.cloud_deal_messages) + (SELECT count(*) FROM public.cloud_deal_files)));
       END IF;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
@@ -468,8 +601,16 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:R6c_erase_scrub_one_computer*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      PERFORM pg_temp.put('IB', gen_random_uuid());
+      PERFORM pg_temp.deal('A', 'IB', 'dB', 'active');
+      PERFORM pg_temp.msgs('A', 'IB', 'dB', jsonb_build_array(pg_temp.mrow('kb', 'email', 'Other computer', 'Body kb', '{"from":"Seller Agent <seller@example.test>","to":["buyer@example.test"]}', '2026-01-08T10:00:00.000Z', NULL, NULL, false, 'thr-kb')));
+      PERFORM pg_temp.put('MB', (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = pg_temp.f('kb')));
+      PERFORM set_config('fx.cl', coalesce((pg_temp.claim('A', 'IA', false))::text, 'null'), true);
+      UPDATE public.cloud_release_switches SET one_computer = true WHERE id;
+      PERFORM set_config('fx.ia0', coalesce(((SELECT md5(string_agg(x::text, '|' ORDER BY x.id)) FROM public.cloud_messages x WHERE x.owner_user_id = pg_temp.f('A') AND x.source_install_id = pg_temp.f('IA')))::text, 'null'), true);
+      PERFORM set_config('fx.sc', coalesce((pg_temp.call_as(NULL, 'SELECT public.cloud_blob_erase_scrub(NULL::uuid, current_setting(''fx.a'')::uuid, false, 1000)', 'service_role'))::text, 'null'), true);
+      res := pg_temp.pass(pg_temp.j(current_setting('fx.cl')) ->> 'ok' = 'true' AND pg_temp.j(current_setting('fx.sc')) ->> 'state' = 'scrubbed' AND (pg_temp.j(current_setting('fx.sc')) ->> 'messages')::int = 1 AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('MB') AND m.removed_at IS NOT NULL AND m.body_text IS NULL AND m.subject IS NULL) AND EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.id = pg_temp.f('kb') AND l.removed_at IS NOT NULL) AND (SELECT md5(string_agg(x::text, '|' ORDER BY x.id)) FROM public.cloud_messages x WHERE x.owner_user_id = pg_temp.f('A') AND x.source_install_id = pg_temp.f('IA')) = current_setting('fx.ia0') AND (md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_messages x WHERE x.owner_user_id = pg_temp.f('F')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = pg_temp.f('F')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('F')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_blobs x WHERE x.owner_user_id = pg_temp.f('F')), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_deals x WHERE x.owner_user_id = pg_temp.f('F')))) = fx ->> 'Ffp') AND ((SELECT count(*) FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id WHERE l.owner_user_id = ANY (fx_owners) AND l.removed_at IS NULL AND m.removed_at IS NOT NULL) + (SELECT count(*) FROM public.cloud_message_links l WHERE l.owner_user_id = ANY (fx_owners) AND NOT EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = l.cloud_deal_id)) + (SELECT count(*) FROM public.cloud_message_files f WHERE f.owner_user_id = ANY (fx_owners) AND (NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id) OR (f.removed_at IS NULL AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.removed_at IS NOT NULL)))) + (SELECT count(*) FROM public.cloud_blobs b WHERE b.owner_user_id = ANY (fx_owners) AND b.purge_requested_at IS NULL AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id AND f.removed_at IS NULL)) + (SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = ANY (fx_owners) AND m.removed_at IS NULL AND m.scope_reason = 'none' AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.cloud_message_id = m.id AND l.removed_at IS NULL)) + ((SELECT count(*) FROM public.cloud_deal_messages) + (SELECT count(*) FROM public.cloud_deal_files))) = 0,
+                          'claim ' || left(pg_temp.j(current_setting('fx.cl'))::text, 80) || ' scrub ' || left(pg_temp.j(current_setting('fx.sc'))::text, 160) || ' MB ' || coalesce((SELECT m FROM public.cloud_messages m WHERE m.id = pg_temp.f('MB'))::text, 'gone') || ' sweep ' || 'a1=' || (SELECT count(*) FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id WHERE l.owner_user_id = ANY (fx_owners) AND l.removed_at IS NULL AND m.removed_at IS NOT NULL) || ' ' || 'a2=' || (SELECT count(*) FROM public.cloud_message_links l WHERE l.owner_user_id = ANY (fx_owners) AND NOT EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = l.cloud_deal_id)) || ' ' || 'a3=' || (SELECT count(*) FROM public.cloud_message_files f WHERE f.owner_user_id = ANY (fx_owners) AND (NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id) OR (f.removed_at IS NULL AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.removed_at IS NOT NULL)))) || ' ' || 'a4=' || (SELECT count(*) FROM public.cloud_blobs b WHERE b.owner_user_id = ANY (fx_owners) AND b.purge_requested_at IS NULL AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id AND f.removed_at IS NULL)) || ' ' || 'a5=' || (SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = ANY (fx_owners) AND m.removed_at IS NULL AND m.scope_reason = 'none' AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.cloud_message_id = m.id AND l.removed_at IS NULL)) || ' ' || 'a6=' || ((SELECT count(*) FROM public.cloud_deal_messages) + (SELECT count(*) FROM public.cloud_deal_files)));
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -488,8 +629,11 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:R7_orphan_sweep*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      PERFORM set_config('fx.t', coalesce((pg_temp.tomb('A', 'IA', 'message', ARRAY[pg_temp.f('k1')]))::text, 'null'), true);
+      PERFORM set_config('fx.d', coalesce((pg_temp.as_user('A', 'cloud_delete_deal', '%L::uuid, %L::uuid', pg_temp.s('A'), pg_temp.s('dE')))::text, 'null'), true);
+      PERFORM set_config('fx.p', coalesce((pg_temp.as_user('A', 'cloud_purge_deal_now', '%L::uuid, %L::uuid', pg_temp.s('A'), pg_temp.s('dE')))::text, 'null'), true);
+      res := pg_temp.pass(pg_temp.j(current_setting('fx.t')) -> 'results' -> 0 ->> 'status' = 'removed' AND pg_temp.j(current_setting('fx.d')) ->> 'ok' = 'true' AND coalesce(pg_temp.j(current_setting('fx.p')) ->> 'status', pg_temp.j(current_setting('fx.p')) #>> '{}') = 'purged' AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('M1') AND m.removed_at IS NOT NULL) AND (NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('M3'))) AND (EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('M2') AND m.removed_at IS NULL AND m.body_text IS NOT NULL)) AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('Mm1') AND m.removed_at IS NOT NULL) AND ((SELECT count(*) FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id WHERE l.owner_user_id = ANY (fx_owners) AND l.removed_at IS NULL AND m.removed_at IS NOT NULL) + (SELECT count(*) FROM public.cloud_message_links l WHERE l.owner_user_id = ANY (fx_owners) AND NOT EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = l.cloud_deal_id)) + (SELECT count(*) FROM public.cloud_message_files f WHERE f.owner_user_id = ANY (fx_owners) AND (NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id) OR (f.removed_at IS NULL AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.removed_at IS NOT NULL)))) + (SELECT count(*) FROM public.cloud_blobs b WHERE b.owner_user_id = ANY (fx_owners) AND b.purge_requested_at IS NULL AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id AND f.removed_at IS NULL)) + (SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = ANY (fx_owners) AND m.removed_at IS NULL AND m.scope_reason = 'none' AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.cloud_message_id = m.id AND l.removed_at IS NULL)) + ((SELECT count(*) FROM public.cloud_deal_messages) + (SELECT count(*) FROM public.cloud_deal_files))) = 0,
+                          'tomb ' || left(pg_temp.j(current_setting('fx.t'))::text, 80) || ' purge E ' || coalesce(pg_temp.j(current_setting('fx.p')) ->> 'status', pg_temp.j(current_setting('fx.p')) #>> '{}') || ' M1 ' || coalesce((SELECT m FROM public.cloud_messages m WHERE m.id = pg_temp.f('M1'))::text, 'gone') || ' M3 gone ' || (NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('M3'))) || ' m1 ' || coalesce((SELECT m FROM public.cloud_messages m WHERE m.id = pg_temp.f('Mm1'))::text, 'gone') || ' sweep ' || 'a1=' || (SELECT count(*) FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id WHERE l.owner_user_id = ANY (fx_owners) AND l.removed_at IS NULL AND m.removed_at IS NOT NULL) || ' ' || 'a2=' || (SELECT count(*) FROM public.cloud_message_links l WHERE l.owner_user_id = ANY (fx_owners) AND NOT EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = l.cloud_deal_id)) || ' ' || 'a3=' || (SELECT count(*) FROM public.cloud_message_files f WHERE f.owner_user_id = ANY (fx_owners) AND (NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id) OR (f.removed_at IS NULL AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.removed_at IS NOT NULL)))) || ' ' || 'a4=' || (SELECT count(*) FROM public.cloud_blobs b WHERE b.owner_user_id = ANY (fx_owners) AND b.purge_requested_at IS NULL AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id AND f.removed_at IS NULL)) || ' ' || 'a5=' || (SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = ANY (fx_owners) AND m.removed_at IS NULL AND m.scope_reason = 'none' AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.cloud_message_id = m.id AND l.removed_at IS NULL)) || ' ' || 'a6=' || ((SELECT count(*) FROM public.cloud_deal_messages) + (SELECT count(*) FROM public.cloud_deal_files)));
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -508,8 +652,9 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:R7n1_links_without_live_message_inverted*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      UPDATE public.cloud_messages SET removed_at = now(), subject = NULL, body_text = NULL, participants = NULL WHERE id = pg_temp.f('M2');
+      res := pg_temp.pass((SELECT count(*) FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id WHERE l.owner_user_id = ANY (fx_owners) AND l.removed_at IS NULL AND m.removed_at IS NOT NULL) >= 2,
+                          'arm a1 = ' || (SELECT count(*) FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id WHERE l.owner_user_id = ANY (fx_owners) AND l.removed_at IS NULL AND m.removed_at IS NOT NULL));
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -528,8 +673,11 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:R7n2_links_to_missing_deal_inverted*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      SET LOCAL session_replication_role = replica;
+      DELETE FROM public.cloud_deals WHERE id = pg_temp.f('dE');
+      SET LOCAL session_replication_role = origin;
+      res := pg_temp.pass((SELECT count(*) FROM public.cloud_message_links l WHERE l.owner_user_id = ANY (fx_owners) AND NOT EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = l.cloud_deal_id)) >= 1,
+                          'arm a2 = ' || (SELECT count(*) FROM public.cloud_message_links l WHERE l.owner_user_id = ANY (fx_owners) AND NOT EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = l.cloud_deal_id)));
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -548,8 +696,11 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:R7n3_files_of_gone_message_inverted*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      SET LOCAL session_replication_role = replica;
+      DELETE FROM public.cloud_messages WHERE id = pg_temp.f('M1');
+      SET LOCAL session_replication_role = origin;
+      res := pg_temp.pass((SELECT count(*) FROM public.cloud_message_files f WHERE f.owner_user_id = ANY (fx_owners) AND (NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id) OR (f.removed_at IS NULL AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.removed_at IS NOT NULL)))) >= 2,
+                          'arm a3 = ' || (SELECT count(*) FROM public.cloud_message_files f WHERE f.owner_user_id = ANY (fx_owners) AND (NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id) OR (f.removed_at IS NULL AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = f.cloud_message_id AND m.removed_at IS NOT NULL)))));
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -568,8 +719,9 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:R7n4_unfenced_unreferenced_blobs_inverted*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      UPDATE public.cloud_message_files SET removed_at = now(), filename = NULL, blob_id = NULL WHERE id = pg_temp.f('f1b');
+      res := pg_temp.pass((SELECT count(*) FROM public.cloud_blobs b WHERE b.owner_user_id = ANY (fx_owners) AND b.purge_requested_at IS NULL AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id AND f.removed_at IS NULL)) >= 1,
+                          'arm a4 = ' || (SELECT count(*) FROM public.cloud_blobs b WHERE b.owner_user_id = ANY (fx_owners) AND b.purge_requested_at IS NULL AND NOT EXISTS (SELECT 1 FROM public.cloud_message_files f WHERE f.blob_id = b.id AND f.removed_at IS NULL)));
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -588,8 +740,9 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:R7n5_live_linkless_scope_none_inverted*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      UPDATE public.cloud_message_links SET removed_at = now() WHERE id = pg_temp.f('k1');
+      res := pg_temp.pass((SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = ANY (fx_owners) AND m.removed_at IS NULL AND m.scope_reason = 'none' AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.cloud_message_id = m.id AND l.removed_at IS NULL)) >= 1,
+                          'arm a5 = ' || (SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = ANY (fx_owners) AND m.removed_at IS NULL AND m.scope_reason = 'none' AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.cloud_message_id = m.id AND l.removed_at IS NULL)));
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -608,8 +761,12 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:R7n6_retired_tables_rows_inverted*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      SET LOCAL session_replication_role = replica;
+      INSERT INTO public.cloud_deal_messages (owner_user_id, cloud_deal_id, channel_kind, local_message_id, content_hash)
+      VALUES (pg_temp.f('A'), pg_temp.f('dD'), 'email', 'fx4271-n6', pg_temp.h('n6'));
+      SET LOCAL session_replication_role = origin;
+      res := pg_temp.pass(((SELECT count(*) FROM public.cloud_deal_messages) + (SELECT count(*) FROM public.cloud_deal_files)) >= 1,
+                          'arm a6 = ' || ((SELECT count(*) FROM public.cloud_deal_messages) + (SELECT count(*) FROM public.cloud_deal_files)));
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -617,7 +774,7 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     r := r || jsonb_build_object('unit:R7n6_retired_tables_rows_inverted', jsonb_build_object('res', res, 'ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)::int));
   END IF;
   -- the rollback part: runs after the units whether or not the call was cut   /*ROLLBACK:part*/
-  fp1b := CASE WHEN fx_ok THEN md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_messages x WHERE x.owner_user_id = ANY (fx_owners)))) END;
+  fp1b := CASE WHEN fx_ok THEN md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_blobs x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_message_files x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = ANY (fx_owners)), (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text COLLATE "C"), '')) FROM public.cloud_messages x WHERE x.owner_user_id = ANY (fx_owners)))) END;
   fp0b := md5(concat_ws('|',
       coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
                 FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_fence_unreferenced(uuid,uuid[])')), '(absent d3da5d4a6b6bb0d5c7707554dde8008c)'),

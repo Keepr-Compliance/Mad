@@ -2080,14 +2080,29 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         fails += fx_case('fixture: a real body (green)', real, None)
         fails += fx_case("fixture: EXECUTE 'COMMIT'", "    EXECUTE 'COMMIT';\n", 'transaction control')
         fails += fx_case("fixture: set_config(..., false)", "    PERFORM set_config('search_path', 'public', false);\n", 'F2:')
-        fails += fx_case(f'fixture: {TRAP_PICK} called undeclared', f"    PERFORM public.{TRAP_PICK}('x', NULL, 'x', 'x', 1);\n", 'F1:')
-        fails += fx_case(f'fixture: {TRAP_PICK} called and declared (green)', f"    PERFORM public.{TRAP_PICK}('x', NULL, 'x', 'x', 1);\n", None,
-                         FIXTURE_CALLS_TRAPPING={two: [TRAP_PICK]})
+        # K-C 1: a 57014-catching function the folder has NOT declared for this stage
+        und = sorted(set(self.trapping) - set(self.fixture_calls_trapping.get(two, [])))
+        if not und:
+            print(f'FAIL MUTATION NOT APPLIED fixture: no undeclared 57014-catching function for {two}')
+            fails += 1
+        else:
+            fn1 = und[0]
+            fails += fx_case(f'fixture: {fn1} called undeclared', f"    PERFORM public.{fn1}('x', NULL, 'x', 'x', 1);\n", 'F1:')
+            fails += fx_case(f'fixture: {fn1} called and declared (green)', f"    PERFORM public.{fn1}('x', NULL, 'x', 'x', 1);\n", None,
+                             FIXTURE_CALLS_TRAPPING={**self.fixture_calls_trapping, two: [*self.fixture_calls_trapping.get(two, []), fn1]})
         fails += fx_case('fixture: an inner EXCEPTION WHEN OTHERS THEN NULL', "    BEGIN PERFORM 1; EXCEPTION WHEN OTHERS THEN NULL; END;\n", 'F2:')
         fails += fx_case('fixture: RETURN', "    RETURN;\n", 'F2:')
-        fails += fx_case('fixture: a direct INSERT into a table not in DIRECT_TABLES', "    INSERT INTO public.cloud_messages (id) VALUES (gen_random_uuid());\n", 'F5:')
-        fails += fx_case('fixture: a direct INSERT into a DIRECT_TABLES table (green)', "    INSERT INTO auth.users (id) VALUES (gen_random_uuid());\n", None,
-                         DIRECT_TABLES={**self.direct_tables, 'auth.users': 'GoTrue writes it; no SQL producer'})
+        # K-C 2: a table the folder owns rows in that is not in its DIRECT_TABLES
+        cand = sorted((set(self.fixture_tables) | {'public.cloud_messages', 'public.cloud_message_links', 'public.cloud_deals'})
+                      - set(self.direct_tables))
+        if not cand:
+            print('FAIL MUTATION NOT APPLIED fixture: every candidate table is in DIRECT_TABLES')
+            fails += 1
+        else:
+            tb2 = cand[0]
+            fails += fx_case(f'fixture: a direct INSERT into {tb2} (not in DIRECT_TABLES)', f"    INSERT INTO {tb2} DEFAULT VALUES;\n", 'F5:')
+            fails += fx_case(f'fixture: a direct INSERT into {tb2} once it is in DIRECT_TABLES (green)', f"    INSERT INTO {tb2} DEFAULT VALUES;\n", None,
+                             DIRECT_TABLES={**self.direct_tables, tb2: 'selftest green twin'})
         fails += fx_case('fixture: pg_advisory_lock', "    PERFORM pg_advisory_lock(1);\n", 'F3:')
         # F4: the stage with the database-wide unit, its fixture without fx_owners :=
         dbs = next((st for st in self.STAGES if any(u in self.dbwide for u in self.M.STAGE_UNITS.get(st, []))), None)
@@ -2134,8 +2149,38 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         ok = bool(fs) and hand[fs] != self.HARNESSES[fs]
         print(('ok   red: ' if ok else 'FAIL MUTATION NOT APPLIED ') + f"scaffold: {new[:-1]} hand-edited in {fs} -> differs from the generated text (check red)")
         fails += not ok
-        print('MUTATION APPLIED check --pr on a scaffold folder')
-        fails += verdict_line('check --pr on a scaffold folder', self.pr_problems(), 'scaffold:')
+        # K-C 3: check --pr on the real folder: (a) it lists exactly the stages whose derived flag is true; (b) one real unit
+        # turned back into a placeholder adds exactly its stage (or, with no real unit, one scaffold stage made real drops out)
+        def pr_set(k):
+            return {x.split()[1] for x in k.pr_problems() if x.startswith('scaffold: ')}
+        flagged = {s for s in self.STAGES if any("'scaffold', true)" in self.HARNESSES[f] for f in self.files_of(s) if f in self.HARNESSES)}
+        got = pr_set(self)
+        print(('ok   ' if got == flagged else 'FAIL ') + f'check --pr lists exactly the stages flagged scaffold ({len(flagged)}): '
+              + (', '.join(sorted(got)) or 'none') + ('' if got == flagged else f' (flagged: {", ".join(sorted(flagged)) or "none"})'))
+        fails += got != flagged
+        ubody = lambda u: self.unit_body.get(u, self.unit_body[None]) if isinstance(self.unit_body, dict) else self.unit_body
+        real_pick = next(((s, u) for s in self.STAGES if s not in flagged for u in self.units_of(s) if "'PLACEHOLDER'" not in ubody(u)), None)
+        if real_pick:
+            s3, u3 = real_pick
+            ub = dict(self.unit_body) if isinstance(self.unit_body, dict) else {None: self.unit_body}
+            k3 = Kit(**{**self._args, 'unit_body': {**ub, u3: "      res := 'PLACEHOLDER';\n"}})
+            print(f'MUTATION APPLIED check --pr: the real unit {u3} of {s3} turned back into a placeholder')
+            ok = pr_set(k3) == got | {s3}
+            print(('ok   ' if ok else 'FAIL ') + f'check --pr then lists exactly the previous set plus {s3}')
+            fails += not ok
+        elif flagged:
+            s3 = sorted(flagged)[0]
+            k3 = Kit(**{**self._args, 'unit_body': {**({None: self.unit_body} if not isinstance(self.unit_body, dict) else self.unit_body),
+                                                    **{u: "      res := 'PASS real';\n" for u in self.units_of(s3)}},
+                        'model': _with(self.M, FIXTURE_BODY={**{k: v for k, v in self.fixture_body.items() if k is not None}, None: self.fixture_body[None],
+                                                             s3: "    fx := fx || jsonb_build_object('n', 1);\n"})})
+            print(f'MUTATION APPLIED check --pr: every unit and the fixture of {s3} made real')
+            ok = pr_set(k3) == got - {s3}
+            print(('ok   ' if ok else 'FAIL ') + f'check --pr then lists exactly the previous set without {s3}')
+            fails += not ok
+        else:
+            print('FAIL MUTATION NOT APPLIED check --pr: no real unit and no scaffold stage')
+            fails += 1
         # f.1: ledger preconditions in the text
         k = Kit(**{**self._args, 'model': _with(self.M, REQUIRES_LEDGER={two: ['20991231000000']}, EXCLUDES_LEDGER={two: ['20261203100000']})})
         t = k.HARNESSES[ht]
@@ -2305,9 +2350,67 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
             got = self.answer(st, meas)
             fails += got != want
             print(('ok   ' if got == want else 'FAIL ') + f'answer: {name} ({st}): {got!r}, expected {want!r}')
+        # K-C 4: the expected set derived independently of answer_problems(), then three mutations that must move it exactly
+        meas0 = dict(getattr(self.M, 'MEASURED_MS', {}))
+        unsplit0 = dict(getattr(self.M, 'UNSPLITTABLE', {}))
+        hosted = [s for s in self.STAGES if self.stage_class(s) != 'DRY-RUN ONLY']
+        real_st = lambda s: bool([f for f in self.files_of(s) if f in self.HARNESSES]) and not any(
+            "'PLACEHOLDER'" in self.HARNESSES[f] for f in self.files_of(s) if f in self.HARNESSES)
+
+        def expect(meas):
+            e = set()
+            for s in hosted:
+                if real_st(s) and s not in meas:
+                    e.add(f'answer: {s} has real units and no measured dry-run time (ruling F)')
+                v = meas.get(s)
+                ms = v[0] if isinstance(v, (tuple, list)) and v else v
+                if isinstance(ms, int) and ms > ANSWER_EXPECTED_MAX_DRYRUN_MS and not str(unsplit0.get(s, '')).strip():
+                    e.add(f'split:{s}')
+            return e
+
+        def norm(pr):
+            return {(f"split:{x.split()[1]}" if 'split it' in x or 'splitting cannot help' in x else x) for x in pr}
         base_a = self.answer_problems()
-        print(('ok   ' if not base_a else 'FAIL ') + f'answer rules green as given ({len(base_a)} problems)')
-        fails += bool(base_a)
+        ok = norm(base_a) == expect(meas0) and len(base_a) == len(expect(meas0))
+        print(('ok   ' if ok else 'FAIL ') + f'answer rules exactly as expected ({len(base_a)} lines): '
+              + ('; '.join(sorted(norm(base_a))) or 'none') + ('' if ok else f' (expected: {"; ".join(sorted(expect(meas0))) or "none"})'))
+        fails += not ok
+        srcd = lambda ms: (ms, '2026-12-03T00:00:00Z\t1.0s\tfile\trepo x\tsent y\tkt-sql: HTTP 400\tlabel', '0' * 32)
+        n_app = 0
+        rm = next((s for s in hosted if s in meas0 and real_st(s)), None)   # (i) one measurement removed
+        if rm:
+            m = {k: v for k, v in meas0.items() if k != rm}
+            got = norm(self.answer_problems(measured=m))
+            ok = got == expect(meas0) | {f'answer: {rm} has real units and no measured dry-run time (ruling F)'} and got == expect(m)
+            print(f'MUTATION APPLIED answer (i): the measurement of {rm} removed')
+            print(('ok   ' if ok else 'FAIL ') + f'answer (i): {rm} added, nothing else moved')
+            fails += not ok
+            n_app += 1
+        ad = next((s for s in hosted if s not in meas0 and real_st(s)), None)   # (ii) a sourced 2,000 ms for an unmeasured real stage
+        if ad:
+            m = {**meas0, ad: srcd(2000)}
+            got = norm(self.answer_problems(measured=m))
+            ok = got == expect(meas0) - {f'answer: {ad} has real units and no measured dry-run time (ruling F)'} and got == expect(m)
+            print(f'MUTATION APPLIED answer (ii): {ad} given a sourced 2,000 ms')
+            print(('ok   ' if ok else 'FAIL ') + f'answer (ii): {ad} removed, nothing else moved')
+            fails += not ok
+            n_app += 1
+        if not rm and not ad:
+            print('FAIL MUTATION NOT APPLIED answer (i)/(ii): no measured real stage and no unmeasured real stage')
+            fails += 1
+        sp = next((s for s in hosted if s not in unsplit0), None)   # (iii) 3,001 ms, no UNSPLITTABLE entry
+        if sp:
+            m = {**meas0, sp: srcd(3001)}
+            got = norm(self.answer_problems(measured=m))
+            ok = got == expect(m) and f'split:{sp}' in got and f'split:{sp}' not in norm(base_a)
+            print(f'MUTATION APPLIED answer (iii): {sp} measured at 3,001 ms')
+            print(('ok   ' if ok else 'FAIL ') + f'answer (iii): one split line added for {sp}')
+            fails += not ok
+            n_app += 1
+        if n_app < 2:
+            print(f'FAIL MUTATION NOT APPLIED answer: only {n_app} of the three mutations apply')
+            fails += 1
+        h0 = rm or ad or h0   # the "real units, no measurement" case below points at the same derived stage
         f_h0 = next(iter(self.files_of(h0)))
         h = dict(self.HARNESSES); h[f_h0] = h[f_h0].replace("'PLACEHOLDER'", "'PASS real unit'")
         no_meas = {k: v for k, v in dict(getattr(self.M, 'MEASURED_MS', {})).items() if k != h0}
@@ -2373,14 +2476,19 @@ def demo_model(no_race=False):
                                  FINGERPRINT_OBJECTS=['function:public.mcp_get_message(text,bytea,text,text,integer)', 'table:public.mcp_message_reads'],
                                  FIXTURE_TABLES={'public.mcp_message_reads': 'owner_user_id'},
                                  DIRECT_TABLES={'auth.users': 'GoTrue writes it; no SQL producer'},
-                                 FIXTURE_BODY={'controls-4': "    fx_owners := ARRAY[gen_random_uuid()];\n" + FIXTURE_PLACEHOLDER})
+                                 FIXTURE_BODY={'controls-4': "    fx_owners := ARRAY[gen_random_uuid()];\n" + FIXTURE_PLACEHOLDER,
+                                               # K-C: one real hosted-bound stage, measured, so the answer-rule cases have a stage to move
+                                               'fixtures': "    fx := fx || jsonb_build_object('n', 1);\n"},
+                                 MEASURED_MS={'fixtures': (100, '2000-01-01T00:00:00Z\t1.0s\tdemo\trepo x\tsent y\tkt-sql: HTTP 400\tdemo', '0' * 32)},
+                                 MEASURED_FIXTURE_MS={'fixtures': (50, '2000-01-01T00:00:00Z\t1.0s\tdemo\trepo x\tsent y\tkt-sql: HTTP 400\tdemo', '0' * 32)})
 
 
 DEMO_BODY = '\nBEGIN\n  PERFORM 1;\nEND\n'
 
 
 def demo_kit(no_race=False):
-    body = "      res := 'PLACEHOLDER';\n"
+    # K-C: the demo's one real stage (fixtures) has a real unit; every other unit is the placeholder
+    body = {None: "      res := 'PLACEHOLDER';\n", 'FX1_fixture': "      res := pg_temp.pass(true, 'demo real unit');\n"}
     what = {'races-a': 'session A.', 'races-b': 'session B.'}
     parts = {'title': 'demo', 'header_id': 'DEMO', 'not_yet': 'demo.', 'jest': 'demo.test.ts', 'fixture_users': 'demo.'}
     return Kit(here=KIT_HERE, rel='supabase/tests/backlog-4271-common/demo', version='20000101000000', label='harness-demo',
