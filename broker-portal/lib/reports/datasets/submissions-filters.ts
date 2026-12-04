@@ -238,7 +238,7 @@ export function definitionToFilters(definition: unknown): SubmissionsReportFilte
 
 /**
  * Whether the page's filters and sort differ from the saved definition
- * (BACKLOG-4254: "Save changes" shows only then). Both sides go through
+ * (BACKLOG-4254: "Save changes" is enabled and green only then). Both sides go through
  * filtersToViewState, so a 2.48 one-string status and a one-item list, the
  * order of statuses or agents, and default sort or empty values compare equal.
  * The page number is not part of a definition.
