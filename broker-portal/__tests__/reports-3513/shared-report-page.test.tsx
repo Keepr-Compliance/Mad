@@ -144,6 +144,10 @@ const q = {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  // clearAllMocks keeps queued once-replies: drop them so one test's reply cannot reach the next.
+  mockClientRpc.mockReset();
+  mockClientRpc.mockImplementation(async () => ({ data: [], error: null }));
+  mockRefresh.mockReset();
   jest.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -373,7 +377,7 @@ async function renderHeld(w: World, search: Record<string, string>) {
   const wrap = (el: React.ReactElement) => (
     <Held hold={(f) => (start = f)}>{el}</Held>
   );
-  mockRefresh.mockImplementationOnce(() => start(<Slow gate={gate} />));
+  mockRefresh.mockImplementationOnce(() => React.startTransition(() => start(<Slow gate={gate} />)));
   const view = render(wrap(await pageElement('full', w, search)));
   return {
     view,
@@ -468,6 +472,29 @@ describe('Save changes states', () => {
     await held.land({ level: 'owner', definition: sentDefinition() }, search);
     const saved = await screen.findByRole('status');
     expect(saved).toHaveClass('text-sm', 'text-green-600');
+  });
+
+  it('"Saved" comes before the button, so the button does not move when it appears; the refusal stays after it', async () => {
+    mockClientRpc.mockResolvedValueOnce({ data: null, error: { code: '40001', message: 'Report changed', details: null, hint: null } });
+    rpcOk();
+    const search = { status: 'rejected' };
+    const held = await renderHeld({ level: 'owner' }, search);
+    fireEvent.click(q.update()!);
+    const alert = await screen.findByRole('alert');
+    expect(q.update()!.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(q.update()!);
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
+    await held.land({ level: 'owner', definition: sentDefinition() }, search);
+    const saved = await screen.findByRole('status');
+    expect(saved.compareDocumentPosition(q.update()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('both states are h-9, the height of Share and Delete', async () => {
+    const first = await renderPage('full', { level: 'owner' });
+    expect(q.update()).toHaveClass('h-9');
+    first.unmount();
+    await renderPage('full', { level: 'owner' }, { status: 'rejected' });
+    expect(q.update()).toHaveClass('h-9');
   });
 
   it('"Saved" stays until the next change, and does not come back when it is changed back', async () => {

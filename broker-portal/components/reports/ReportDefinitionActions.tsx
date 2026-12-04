@@ -85,11 +85,17 @@ export function UpdateReportButton({ defId, name, description, rowScope, updated
   const enabled = changed && settled;
   return (
     <span className="flex items-center gap-2">
+      {/* Before the button, so the button does not move when it appears. */}
+      {showSaved ? (
+        <span role="status" className="text-sm text-green-600">
+          Saved
+        </span>
+      ) : null}
       <Button
         type="button"
         variant={enabled ? 'success' : 'secondary'}
         // The design system's secondary is white; the disabled state must read as gray.
-        className={enabled ? undefined : '!bg-gray-200 !text-gray-500 !border-gray-200 !opacity-100'}
+        className={enabled ? 'h-9' : 'h-9 !bg-gray-200 !text-gray-500 !border-gray-200 !opacity-100'}
         disabled={!enabled}
         onClick={() => {
           setSaved(false);
@@ -104,11 +110,6 @@ export function UpdateReportButton({ defId, name, description, rowScope, updated
       >
         Save changes
       </Button>
-      {showSaved ? (
-        <span role="status" className="text-sm text-green-600">
-          Saved
-        </span>
-      ) : null}
       {error ? (
         <span role="alert" className="text-sm text-danger-600">
           {error}
