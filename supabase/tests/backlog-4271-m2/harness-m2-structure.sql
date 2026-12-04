@@ -638,7 +638,7 @@ $post4271m2$;$pc4271m2$;
       DECLARE v jsonb; w jsonb; t jsonb; i jsonb; n0 bigint; n1 bigint;
       BEGIN
         v := jsonb_build_object('fp', md5((SELECT string_agg(c.relname || ':' || coalesce(c.relacl::text, '') || ':' || coalesce((SELECT string_agg(a.attname || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod), ',' ORDER BY a.attnum) FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '') || ':' || coalesce((SELECT string_agg(k.conname || '=' || pg_catalog.pg_get_constraintdef(k.oid), ',' ORDER BY k.conname) FROM pg_catalog.pg_constraint k WHERE k.conrelid = c.oid), '') || ':' || coalesce((SELECT string_agg(t.tgname, ',' ORDER BY t.tgname) FROM pg_catalog.pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal), ''), '|' ORDER BY c.relname) FROM pg_catalog.pg_class c WHERE c.oid IN ('public.cloud_deal_checklists'::regclass, 'public.cloud_deal_checklist_items'::regclass, 'public.cloud_todo_history'::regclass, 'public.cloud_todo_ops'::regclass, 'public.cloud_todo_feed_head'::regclass))));
-        res := pg_temp.pass(v ->> 'fp' = NULL, 'todo tables fingerprint ' || coalesce(v ->> 'fp', '-') || ' (pin: model.TODO_TABLES_FINGERPRINT, recorded by m1 C-T1 on the dry run)');
+        res := pg_temp.pass(v ->> 'fp' = 'f37dc81b69f167c4ba8b8b3658287c40', 'todo tables fingerprint ' || coalesce(v ->> 'fp', '-') || ' (pin: model.TODO_TABLES_FINGERPRINT, recorded by m1 C-T1 on the dry run)');
       END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN

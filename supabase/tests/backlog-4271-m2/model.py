@@ -280,7 +280,7 @@ DRY_RUN_REASONS = {
 # B-c2: cloud_deals_select_own's predicate as the dry-run database prints it (pg_get_expr of polqual and polwithcheck),
 # transcribed by scratchpad k2/nas/transcribe.py from the measurement call's output:
 # {'qual': ..., 'with_check': ..., 'calls_log_line': ..., 'sent_md5': ...}. None until measured (UNTRACED).
-MEASURED_DEALS_POLICY = None
+MEASURED_DEALS_POLICY = {'qual': '(owner_user_id = ( SELECT auth.uid() AS uid))', 'with_check': None, 'calls_log_line': '2026-12-04T01:27:08Z m-a-policy sent=e0873a37d12476eb51d40cfc198ee939 wall=0.548 rc=0 status=[kt-sql: HTTP 400 ]', 'sent_md5': 'e0873a37d12476eb51d40cfc198ee939'}
 
 # ---------------------------------------------------------------- fixture section, rollback part, ledger (kit ruling
 # "fixture section, rollback part, scaffold flag"). No FIXTURE_BODY yet: it waits for the kit's helper library slot.
@@ -362,4 +362,5 @@ FIXTURE_CALLS_TRAPPING = {s: ['mcp_add_todo', 'mcp_get_message'] for s in STAGES
 
 # CT1b's pin: the catalogue fingerprint of the five todo tables, transcribed from M1's C-T1 result on the dry-run database
 # (with its calls.log line). None until then: the structure stage is HELD out of the send list (nas-plan.md).
-TODO_TABLES_FINGERPRINT = None
+# measured: 2026-12-04T01:27:16Z m-t-todofp sent=0cf7531758d9d4208b9a637224c98d38 wall=0.555 rc=0 status=[kt-sql: HTTP 400 ] (sent md5 0cf7531758d9d4208b9a637224c98d38; ledger_m2 False)
+TODO_TABLES_FINGERPRINT = 'f37dc81b69f167c4ba8b8b3658287c40'

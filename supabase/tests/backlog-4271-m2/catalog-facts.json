@@ -930,7 +930,7 @@
     "supabase/tests/backlog-4271-m2/harness-m2-mutants-3.sql": "c9e961300f9bc77e6ba7d1ffdabc20ad",
     "supabase/tests/backlog-4271-m2/harness-m2-mutants-4.sql": "4f87afc1c21a9cad9b70e9255031a2a1",
     "supabase/tests/backlog-4271-m2/harness-m2-mutants-5.sql": "3087e88225ef6904df201b6b92cf3863",
-    "supabase/tests/backlog-4271-m2/harness-m2-structure.sql": "82c29ce7b4483c1164f04597ceef4753"
+    "supabase/tests/backlog-4271-m2/harness-m2-structure.sql": "6ce61fbf3cfc9fa7e42946ed068904ea"
   },
   "measured_policy_source": {
     "file": "supabase/tests/backlog-4263-prod/gen.py",
