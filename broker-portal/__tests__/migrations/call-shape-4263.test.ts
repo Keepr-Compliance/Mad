@@ -232,8 +232,8 @@ const FOLDERS: Record<string, Record<string, string>> = {
   'backlog-4271-m2': {
     'harness-m2-fixtures.sql': 'rolled_back', 'harness-m2-structure.sql': 'rolled_back', 'harness-m2-controls-1.sql': 'rolled_back',
     'harness-m2-controls-2.sql': 'rolled_back', 'harness-m2-controls-3.sql': 'rolled_back', 'harness-m2-controls-4.sql': 'rolled_back',
-    'harness-m2-controls-5.sql': 'rolled_back', 'harness-m2-mutants-1.sql': 'rolled_back', 'harness-m2-mutants-2.sql': 'rolled_back',
-    'harness-m2-mutants-3.sql': 'rolled_back', 'harness-m2-mutants-4.sql': 'rolled_back', 'harness-m2-mutants-5.sql': 'rolled_back',
+    'harness-m2-controls-5.sql': 'rolled_back', 'harness-m2-controls-6.sql': 'rolled_back', 'harness-m2-mutants-1.sql': 'rolled_back', 'harness-m2-mutants-2.sql': 'rolled_back',
+    'harness-m2-mutants-3.sql': 'rolled_back', 'harness-m2-mutants-4.sql': 'rolled_back', 'harness-m2-mutants-5.sql': 'rolled_back', 'harness-m2-mutants-6.sql': 'rolled_back',
     'harness-m2-cap.sql': 'rolled_back', 'harness-m2-capture.sql': 'rolled_back',
     'apply-20261203110000.sql': 'commits', 'rollback-20261203110000.sql': 'commits',
   },

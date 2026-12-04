@@ -402,3 +402,12 @@ FIXTURE_CALLS_TRAPPING = {s: ['mcp_add_todo', 'mcp_get_message'] for s in STAGES
 # measured: 2026-12-04T01:27:16Z m-t-todofp sent=0cf7531758d9d4208b9a637224c98d38 wall=0.555 rc=0 status=[kt-sql: HTTP 400 ] (sent md5 0cf7531758d9d4208b9a637224c98d38; ledger_m2 False)
 TODO_TABLES_FINGERPRINT = 'f37dc81b69f167c4ba8b8b3658287c40'
 
+
+# Dry-run sends of the stages added or changed after review 77fc5361c (M1 215c37e4e8a0b3a787fd7d6f7294264a and M2
+# 78b4c31b20eea145f0c4d60315309b0d committed; DRY-RUN ONLY stages, so no MEASURED_MS entry; calls.log in the K2 runner folder):
+#   2026-12-04T03:55:48Z mutants-1  a1a3eefeef2c5b562ce96c2bbf0b4463  OK mutants-1: units=11 (LPm01 CAUGHT with row level security off)
+#   2026-12-04T03:55:57Z mutants-2  a2626bce800360071fd62a5cdde1b90a  OK mutants-2: units=12 (GPm01 CAUGHT with row level security off)
+#   2026-12-04T04:08:05Z controls-6 f0933ceec374ca26f6886c066cacee5c  OK controls-6: units=4
+#   2026-12-04T04:08:13Z mutants-6  124e9f9010a18db6e74db6d4d99f978b  OK mutants-6: units=3 (installed prosrc md5s printed)
+# Each controls-6 / mutants-6 control was turned red once by a hand mutant on a scratch copy first (h2-* in calls.log):
+# only the named unit went FAIL each time; every other unit of its stage stayed GOOD.
