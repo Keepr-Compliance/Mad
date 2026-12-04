@@ -94,6 +94,15 @@ PLANNED = {
     'WP7_enter_updates_last_used_at': ('control', 'c.5 writers: _mcp_enter', 'S', ()),
     'WP8_unused_client_prune': ('control', 'c.5 writers: _mcp_prune_unused_clients', 'S', ()),
     'CN2_notice_claim_carries_can_change_todos': ('control', 'b.2 ai_app_notice_claim edit', 'S', ()),
+    # controls-6 (DRY-RUN ONLY; reviewer "K2 stages on committed M2 at 77fc5361c" §1-2): the readers' owner conditions and the
+    # four select_own policies are two layers of one isolation property; each gets a control that goes red when only that
+    # layer is removed. And each database-wide count is shown to see a foreign eligible row.
+    'LP01r_owner_condition_alone': ('control', 'review 77fc5361c §2: list reader, row level security off on the four tables', 'S', ()),
+    'GP01r_owner_condition_alone': ('control', 'review 77fc5361c §2: get reader, row level security off on the four tables', 'S', ()),
+    'LP01p_policies_alone': ('control', 'review 77fc5361c §2: list reader without its owner conditions, policies on', 'S', ()),
+    'GP01p_policies_alone': ('control', 'review 77fc5361c §2: get reader without its owner conditions, policies on', 'S', ()),
+    'WP8n_prune_count_sees_foreign_client': ('control', 'review 77fc5361c §1: the WP8 precondition count sees a foreign eligible client', 'S', ()),
+    'CN2n_claim_count_sees_foreign_notice': ('control', 'review 77fc5361c §1: the CN2 precondition count sees a foreign due notice', 'S', ()),
     # mutants-1 / mutants-2: one per conjunct, list and get (h.2); each proven installed by body md5
     **{f'LPm{n}_{name}_dropped': ('mutant', f'h.2 list mutant: {what} dropped', 'M', ()) for n, name, what in CONJUNCTS},
     # Conjunct mutants 04-08, 11 and 12 are UNCHECKED for equivalence until each has run on the dry-run database; one that
@@ -133,7 +142,7 @@ PLANNED = {
 # The negative control the generator adds to every mutants stage (not a planned id): a no-op whose proof must read false.
 NEG = 'N0_noop'
 
-STAGES = ['fixtures', 'structure'] + [f'controls-{i}' for i in range(1, 6)] + [f'mutants-{i}' for i in range(1, 6)] + ['cap', 'capture']
+STAGES = ['fixtures', 'structure'] + [f'controls-{i}' for i in range(1, 7)] + [f'mutants-{i}' for i in range(1, 6)] + ['cap', 'capture']
 
 STAGE_UNITS = {
     'fixtures': ['FX1_new_writer_link_id_differs', 'FX2_connections_read_and_todos', 'FX3_message_on_22_deals'],
@@ -156,6 +165,8 @@ STAGE_UNITS = {
     'controls-5': ['WP1_approve_inserts_ceiling_deal', 'WP2_exchange_activates', 'WP3_exchange_replaces_older_connection',
                    'WP4_refresh_and_reuse_delete', 'WP5_disconnect', 'WP6_disconnect_all', 'WP7_enter_updates_last_used_at',
                    'WP8_unused_client_prune', 'CN2_notice_claim_carries_can_change_todos'],
+    'controls-6': ['LP01r_owner_condition_alone', 'GP01r_owner_condition_alone', 'LP01p_policies_alone', 'GP01p_policies_alone',
+                   'WP8n_prune_count_sees_foreign_client', 'CN2n_claim_count_sees_foreign_notice'],
     'mutants-1': [f'LPm{n}_{name}_dropped' for n, name, _w in CONJUNCTS],
     'mutants-2': ['GPm00_live_link_exists_dropped'] + [f'GPm{n}_{name}_dropped' for n, name, _w in CONJUNCTS],
     'mutants-3': ['DMm_deals_more_from_all_links', 'CI4m_get_logged_with_null_deal', 'CW5dm_inactive_computer_check_dropped',
@@ -173,7 +184,7 @@ STAGE_UNITS = {
 
 # DRY-RUN DATABASE ONLY by ruling (ruling D f): every mutants stage, the cap stage (bodies above 200,000 characters) and
 # controls-4 (in-call apply and rollback). The kit adds every stage holding a drops_trigger unit.
-DRY_RUN_ONLY_BY_RULING = {'controls-4', 'cap', 'capture', *[f'mutants-{i}' for i in range(1, 6)]}
+DRY_RUN_ONLY_BY_RULING = {'controls-4', 'controls-6', 'cap', 'capture', *[f'mutants-{i}' for i in range(1, 6)]}
 
 # Units that call a database-wide function. Each first counts other owners' rows (or, for OAuth clients, which have no
 # owner, rows not made by the fixture) the function could act on, as a number only, and does not call it unless the count
@@ -244,6 +255,8 @@ LOCKS = {
     'apply': 'the M2 apply and rollback locks (k.R4.2: ACCESS EXCLUSIVE on mcp_connections, mcp_message_reads, ai_app_connect_notices; SHARE ROW EXCLUSIVE on mcp_connections for its two triggers)',
     'pg_proc': 'the pg_proc rows of the functions it re-creates',
     'trigger_drop': 'ACCESS EXCLUSIVE (DROP TRIGGER) or SHARE ROW EXCLUSIVE (DISABLE TRIGGER) on the table whose trigger it drops or disables',
+    'rls_off': ('ACCESS EXCLUSIVE on cloud_deals, cloud_messages, cloud_message_links and cloud_message_files (ALTER TABLE ... DISABLE '
+                'ROW LEVEL SECURITY inside a unit) until the call ends'),
     'cap_rows': 'ROW EXCLUSIVE on the message tables for the cap fixture (one deal with 50 messages of 1,000,000-character bodies, one with 50 short ones)',
 }
 STAGE_LOCKS = {
@@ -254,8 +267,9 @@ STAGE_LOCKS = {
     'controls-3': ['reads', 'fixture_rows', 'switch_rows'],
     'controls-4': ['reads', 'fixture_rows', 'switch_rows', 'apply', 'pg_proc', 'trigger_drop'],
     'controls-5': ['reads', 'fixture_rows', 'switch_rows', 'dbwide'],
-    'mutants-1': ['reads', 'fixture_rows', 'switch_rows', 'pg_proc'],
-    'mutants-2': ['reads', 'fixture_rows', 'switch_rows', 'pg_proc'],
+    'controls-6': ['reads', 'fixture_rows', 'switch_rows', 'pg_proc', 'rls_off'],
+    'mutants-1': ['reads', 'fixture_rows', 'switch_rows', 'pg_proc', 'rls_off'],
+    'mutants-2': ['reads', 'fixture_rows', 'switch_rows', 'pg_proc', 'rls_off'],
     'mutants-3': ['reads', 'fixture_rows', 'switch_rows', 'pg_proc'],
     'mutants-4': ['reads', 'fixture_rows', 'switch_rows', 'pg_proc', 'trigger_drop'],
     'mutants-5': ['reads', 'cap_rows', 'pg_proc'],
@@ -289,6 +303,7 @@ UNSPLITTABLE = {}
 # Why each DRY-RUN ONLY stage is (the README's stage sentences are generated from these and the stage table)
 DRY_RUN_REASONS = {
     'controls-4': 'second send, rollback and re-apply of M2 inside the call (ruling D)',
+    'controls-6': 'row level security disabled on four message tables inside units: ACCESS EXCLUSIVE until the call ends (review 77fc5361c §2)',
     **{f'mutants-{i}': 'every mutants stage (ruling D)' for i in range(1, 6)},
     'cap': 'bodies above 200,000 characters (ruling D)',
     'capture': 'it captures the frame-v3 fixture on the dry-run database (reviewer M-4)',
@@ -382,17 +397,3 @@ FIXTURE_CALLS_TRAPPING = {s: ['mcp_add_todo', 'mcp_get_message'] for s in STAGES
 # measured: 2026-12-04T01:27:16Z m-t-todofp sent=0cf7531758d9d4208b9a637224c98d38 wall=0.555 rc=0 status=[kt-sql: HTTP 400 ] (sent md5 0cf7531758d9d4208b9a637224c98d38; ledger_m2 False)
 TODO_TABLES_FINGERPRINT = 'f37dc81b69f167c4ba8b8b3658287c40'
 
-# Mutants that stayed green on the dry-run database (phase C, 2026-12-04), each with its reason; PROPOSED by K2 for the
-# reviewer's ruling, not yet ruled. Recorded, not counted as caught: 'equivalent' = no reachable state separates it from the
-# deployed body while the condition named holds. Each stays in its stage in STAGE_UNITS.
-MUTANT_RULINGS = {
-    'LPm01_owner_dropped': (
-        'equivalent (proposed)', 'the list reader runs as mcp_reader under the select_own policies of cloud_deals, cloud_messages, '
-        'cloud_message_links and cloud_message_files (owner_user_id = auth.uid()), so dropping its three owner conditions '
-        'changes no answer (s-mutants-1b: MISSED). With row level security disabled on those four tables inside the unit, '
-        'LP01 catches it (p-mutants-1-rls: CAUGHT). The owner conditions are a second guard; the policies are pinned by the '
-        'migration post-check, ST1 and POL1.'),
-    'GPm01_owner_dropped': (
-        'equivalent (proposed)', 'as LPm01 for the get reader\'s four owner conditions (s-mutants-2b: MISSED; '
-        'p-mutants-2-rls with row level security disabled on the four tables: CAUGHT by GP01).'),
-}

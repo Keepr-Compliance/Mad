@@ -7,7 +7,7 @@
 -- Bounds (error-level only): statement_timeout 3s for the guard and 25s for the stage statement
 -- (a statement past it is cancelled with 57014: the call rolls back and that error is the answer); no unit starts after
 -- 22 s of the call; the rollback part and the final RAISE run after a cut. lock_timeout 3s.
--- Locks until the call ends: ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; row locks on the single-row settings it sets for this call only (mcp_settings, mcp_write_settings, cloud_release_switches), until the call ends: a writer of those rows waits, and so does cloud_blob_erase_scrub, which reads cloud_release_switches FOR SHARE (20261123110000; the hourly erase job at :23); no function body locks the other two; the pg_proc rows of the functions it re-creates.
+-- Locks until the call ends: ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; row locks on the single-row settings it sets for this call only (mcp_settings, mcp_write_settings, cloud_release_switches), until the call ends: a writer of those rows waits, and so does cloud_blob_erase_scrub, which reads cloud_release_switches FOR SHARE (20261123110000; the hourly erase job at :23); no function body locks the other two; the pg_proc rows of the functions it re-creates; ACCESS EXCLUSIVE on cloud_deals, cloud_messages, cloud_message_links and cloud_message_files (ALTER TABLE ... DISABLE ROW LEVEL SECURITY inside a unit) until the call ends.
 -- ONE call that ends in RAISE M4272M2_RESULT, so nothing persists. Read with: gen.py report <out> mutants-2
 SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '3s';
@@ -753,7 +753,7 @@ $fn$;$mut4271m2$);
     BEGIN   /*UNIT:GPm01_owner_dropped*/
       DECLARE v jsonb; w jsonb; t jsonb; i jsonb; n0 bigint; n1 bigint; ok boolean;
       BEGIN
-        -- mutant anchor: x.owner_user_id = v_uid /*OWN:gm_msg*/ | l.owner_user_id = v_uid /*OWN:gm_link*/ | d.owner_user_id = v_uid /*OWN:gm_deal*/ | x.owner_user_id = v_uid /*OWN:gm_row*/; its control: GP01_owner
+        -- mutant anchor: x.owner_user_id = v_uid /*OWN:gm_msg*/ | l.owner_user_id = v_uid /*OWN:gm_link*/ | d.owner_user_id = v_uid /*OWN:gm_deal*/ | x.owner_user_id = v_uid /*OWN:gm_row*/; its control: GP01_owner with row level security off
         PERFORM pg_temp.as_reader($mut4271m2$CREATE OR REPLACE FUNCTION public._mcp_r_get_message(p_message_id uuid, p_part integer)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $fn$
 /*BODY:4271-M2*/
@@ -901,6 +901,10 @@ BEGIN
 END
 $fn$;$mut4271m2$);
         ok := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = to_regprocedure('public._mcp_r_get_message(uuid,integer)')) = '1a74b35a00275d5bf186de15fa584f0a';
+        ALTER TABLE public.cloud_deals DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.cloud_messages DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.cloud_message_links DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.cloud_message_files DISABLE ROW LEVEL SECURITY;
         -- one_computer off in this unit: with it on, the two computer conditions would hide these rows whatever the owner
         -- checks do (so the control could not tell an M2 without owner checks)
         UPDATE public.cloud_release_switches SET one_computer = false WHERE id;

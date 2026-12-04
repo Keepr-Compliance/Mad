@@ -30,6 +30,20 @@ REDIR_K = 'https://claude.ai/api/mcp/auth_callback'
 REDIR_KT = 'https://chatgpt.com/connector_platform_oauth_redirect'
 
 
+# Every SQL comment this folder builds from data goes through sql_comment (reviewer 77fc5361c §5): one line, whatever
+# the text holds. gen.py check reads back every comment it made (COMMENTS) as one whole line of its file, and refuses an
+# f-string here that builds a '--' comment from a value anywhere but in sql_comment. A '--' comment ends only at a
+# newline, so a newline is the one character that matters ('*/' is inert in a line comment and is kept as written).
+COMMENTS = []
+
+
+def sql_comment(text, indent='        '):
+    """one '--' comment line (with its newline) for text, newlines and runs of blanks collapsed to one space"""
+    line = indent + '-- ' + ' '.join(text.split())
+    COMMENTS.append(line)
+    return line + '\n'
+
+
 def lit(s):
     """s as the inside of a single-quoted SQL literal"""
     return s.replace("'", "''")
@@ -257,6 +271,17 @@ CAPFX = """    DECLARE r jsonb; big text; k text;
 
 
 # ---------------------------------------------------------------------------------------------------- controls
+# the four tables the readers read under their select_own policies (row level security), as the reader role mcp_reader
+RLS_TABLES = ['public.cloud_deals', 'public.cloud_messages', 'public.cloud_message_links', 'public.cloud_message_files']
+RLS_OFF = ''.join(f"        ALTER TABLE {t} DISABLE ROW LEVEL SECURITY;\n" for t in RLS_TABLES)
+
+
+def rls_is(on):
+    """every one of the four tables has row level security on (True) or off (False)"""
+    oids = ', '.join(f"'{t}'::regclass" for t in RLS_TABLES)
+    return f"(SELECT bool_and(c.relrowsecurity = {str(on).lower()}) FROM pg_catalog.pg_class c WHERE c.oid IN ({oids}))"
+
+
 OFF = ("        -- one_computer off in this unit: with it on, the two computer conditions would hide these rows whatever the owner\n"
        "        -- checks do (so the control could not tell an M2 without owner checks)\n"
        "        UPDATE public.cloud_release_switches SET one_computer = false WHERE id;\n")
@@ -558,11 +583,11 @@ def build(ctx):
     }
     ANCHORS = {}
 
-    def mutant_unit(uid, install, installed_check, ctl, anchor):
+    def mutant_unit(uid, install, installed_check, ctl, anchor, ctl_name='inline'):
         stmts, cond = c[ctl] if isinstance(ctl, str) else ctl
         ANCHORS[uid] = anchor
         return unit('v jsonb; w jsonb; t jsonb; i jsonb; n0 bigint; n1 bigint; ok boolean;',
-                    f"        -- mutant anchor: {' '.join(anchor.split())}; its control: {ctl if isinstance(ctl, str) else 'inline'}\n{install}"
+                    sql_comment(f"mutant anchor: {anchor}; its control: {ctl if isinstance(ctl, str) else ctl_name}") + install +
                     f"        ok := {installed_check};\n{stmts}",
                     'true', "'x'").replace("        res := pg_temp.pass(true, 'x');\n",
                                            f"        res := CASE WHEN NOT ok THEN 'NOT_INSTALLED' WHEN {cond} THEN 'MISSED' ELSE 'CAUGHT' END;\n")
@@ -574,13 +599,68 @@ def build(ctx):
         mb = reader_mut(uid, new_list, edits)
         extra.append(mb)
         ctl = next(u for u in c if u.startswith(f'LP{n}_'))
-        units[uid] = mutant_unit(uid, f"        PERFORM pg_temp.as_reader($mut4271m2${lhdr}{mb}$fn$;$mut4271m2$);\n", md5check(LIST_SIG, md5(mb)), ctl, ' | '.join(o for o, _n in edits))
+        if n == '01':   # review 77fc5361c §2: the owner conditions alone, so row level security off for the control
+            ctl, cname = (RLS_OFF + c[ctl][0], c[ctl][1]), ctl + ' with row level security off'
+        else:
+            cname = 'inline'
+        units[uid] = mutant_unit(uid, f"        PERFORM pg_temp.as_reader($mut4271m2${lhdr}{mb}$fn$;$mut4271m2$);\n", md5check(LIST_SIG, md5(mb)), ctl, ' | '.join(o for o, _n in edits), cname)
+        if n == '01':
+            owner_list = mb
     for n, edits in GET_EDITS.items():
         uid = next(u for u in M.STAGE_UNITS['mutants-2'] if u.startswith(f'GPm{n}_'))
         mb = reader_mut(uid, new_get, edits)
         extra.append(mb)
         ctl = 'GP07_deal_live' if n == '00' else next(u for u in c if u.startswith(f'GP{n}_'))
-        units[uid] = mutant_unit(uid, f"        PERFORM pg_temp.as_reader($mut4271m2${ghdr}{mb}$fn$;$mut4271m2$);\n", md5check(GET_SIG, md5(mb)), ctl, ' | '.join(o for o, _n in edits))
+        if n == '01':
+            ctl, cname = (RLS_OFF + c[ctl][0], c[ctl][1]), ctl + ' with row level security off'
+        else:
+            cname = 'inline'
+        units[uid] = mutant_unit(uid, f"        PERFORM pg_temp.as_reader($mut4271m2${ghdr}{mb}$fn$;$mut4271m2$);\n", md5check(GET_SIG, md5(mb)), ctl, ' | '.join(o for o, _n in edits), cname)
+        if n == '01':
+            owner_get = mb
+    # controls-6 (DRY-RUN ONLY): each isolation layer alone, and each database-wide count against a foreign eligible row
+    for p_, sig, hdr, ob, ctl in (('LP', LIST_SIG, lhdr, owner_list, 'LP01_owner'), ('GP', GET_SIG, ghdr, owner_get, 'GP01_owner')):
+        st_, cond_ = c[ctl]
+        units[f'{p_}01r_owner_condition_alone'] = U(f"{rls_is(False)} AND {cond_}", RLS_OFF + st_)
+        prosrc = f"(SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = to_regprocedure('{sig}'))"
+        units[f'{p_}01p_policies_alone'] = U(f"{md5check(sig, md5(ob))} AND {rls_is(True)} AND {cond_}",
+            # installed by EXECUTE as the call's role (the kit keeps pg_temp.as_reader to the mutants stages); CREATE OR
+            # REPLACE keeps the owner (mcp_reader) and the grants; the md5 of prosrc proves the install
+            f"        EXECUTE $mut4271m2${hdr}{ob}$fn$;$mut4271m2$;\n" + st_,
+            detail=f"'prosrc ' || coalesce({prosrc}, '-') || ' | ' || left(coalesce(v::text, '') || ' | ' || coalesce(w::text, ''), 500)").replace(
+            "      END;\n", f"        res := res || ' [installed prosrc md5 ' || coalesce({prosrc}, '-') || ', expected {md5(ob)}]';\n      END;\n", 1)
+    reg_n = lambda k, ip: (f"SELECT public.mcp_register_client(current_setting('fx.secret'), current_setting('fx.{k}'), 'Fixture app 4271 {k}', "
+                           f"ARRAY['{REDIR_K}'], decode(current_setting('{ip}'), 'hex'))")
+    cnt_p, cnt_c = M.DBWIDE_COUNT_SQL['_mcp_prune_unused_clients'], M.DBWIDE_COUNT_SQL['ai_app_notice_claim']
+    units['WP8n_prune_count_sees_foreign_client'] = U(
+        "v ->> 'ok' = 'true' AND w ->> 'ok' = 'true' AND (i ->> 'own')::bigint = n0 AND n1 = n0 + 1 AND n1 >= 1",
+        f"        n0 := {cnt_p};\n"
+        "        PERFORM set_config('fx.clientn', 'kpr_c_' || substr(md5('fx4271-clientn-' || pg_temp.s('RUN')), 1, 22), true);\n"
+        f"        v := pg_temp.j(pg_temp.call_as(NULL, '{lit(reg_n('clientn', 'fx.ip'))}', 'anon'));\n"
+        "        -- SUBSTITUTE S7: a client of the fixture's own ip, back-dated 31 days: the count must not move\n"
+        "        UPDATE public.mcp_oauth_clients SET created_at = now() - interval '31 days' WHERE client_id = current_setting('fx.clientn');\n"
+        f"        i := jsonb_build_object('own', {cnt_p});\n"
+        "        PERFORM set_config('fx.clientf', 'kpr_c_' || substr(md5('fx4271-clientf-' || pg_temp.s('RUN')), 1, 22), true);\n"
+        "        PERFORM set_config('fx.ipf', encode(sha256(convert_to('fx4271-client-ip-foreign', 'UTF8')), 'hex'), true);\n"
+        f"        w := pg_temp.j(pg_temp.call_as(NULL, '{lit(reg_n('clientf', 'fx.ipf'))}', 'anon'));\n"
+        "        -- SUBSTITUTE S11: a client of another ip (another app), back-dated 31 days: the count must see it\n"
+        "        UPDATE public.mcp_oauth_clients SET created_at = now() - interval '31 days' WHERE client_id = current_setting('fx.clientf');\n"
+        f"        n1 := {cnt_p};\n",
+        detail="'base ' || n0 || ', own client aged ' || coalesce(i ->> 'own', '-') || ', foreign client aged ' || n1 || ' | ' || left(coalesce(v::text, '') || ' | ' || coalesce(w::text, ''), 400)")
+    units['CN2n_claim_count_sees_foreign_notice'] = U(
+        "(i ->> 'own_due')::bigint >= 1 AND n1 = n0 + 1 AND n1 >= 1",
+        f"        n0 := {cnt_c};\n"
+        "        i := jsonb_build_object('own_due', (SELECT count(*) FROM public.ai_app_connect_notices x WHERE x.user_id = ANY (fx_owners) AND x.status = 'due'));\n"
+        "        -- SUBSTITUTE S12: a third user G outside fx_owners (written as the fixture writes users) and a due notice of G's\n"
+        "        PERFORM pg_temp.put('G', gen_random_uuid());\n"
+        "        SET LOCAL session_replication_role = replica;\n"
+        "        INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)\n"
+        "        VALUES (pg_temp.f('G'), 'fx4271-' || left(pg_temp.s('RUN'), 8) || '-g@example.test', 'authenticated', 'authenticated',\n"
+        "                '00000000-0000-0000-0000-000000000000', '{\"provider\":\"email\"}', '{}', now(), now());\n"
+        "        SET LOCAL session_replication_role = origin;\n"
+        "        INSERT INTO public.ai_app_connect_notices (user_id, provider, replaced) VALUES (pg_temp.f('G'), 'openai', false);\n"
+        f"        n1 := {cnt_c};\n",
+        detail="'base ' || n0 || ', own due ' || coalesce(i ->> 'own_due', '-') || ', with G''s notice ' || n1")
     # mutants-3
     dm = reader_mut('DMm', new_get, [("'more', greatest(count(*) - 20, 0),",
                                       "'more', greatest((SELECT count(*) FROM public.cloud_message_links l2 WHERE l2.cloud_message_id = p_message_id) - 20, 0),")])
@@ -686,6 +766,7 @@ def build(ctx):
         fixture[s] = BASE + D22 + END
     fixture['capture'] = BASE + D22 + NOBODY + END
     fixture['controls-3'] = BASE + END
+    fixture['controls-6'] = BASE + END
     fixture['mutants-3'] = BASE + D22 + END
     fixture['structure'] = MINIMAL
     fixture['cap'] = CAPFX
