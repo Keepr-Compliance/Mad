@@ -315,6 +315,19 @@ NAS_MD5 = 'bbde4ef0aae0710f8ce0c22454224882'
 COMPOSED_LINE = re.compile(r'^composed: fragment (\S+) ([0-9a-f]{32}) stage (\S+) ([0-9a-f]{32})$')
 NOTICE_LINE = re.compile(r'^psql:[^:\n]*:\d+: (?:NOTICE|WARNING|INFO):  ')
 TOUCHED = 'FR4263_TOUCHED'
+# K-G part 1 (m1-sr-review.md "K1 delta at dc8bc71f9", ruling 1): the unit copy slot. A unit may EXECUTE the folder's OWN
+# migration file or its own rollback file, copied whole from a FIXTURE_COPIES entry (or a declared mutant of such a copy),
+# in exactly this form. Inside the region only U1, the database-wide call rule, C2 and F2 are skipped.
+UCOPY_TAG = '$uc$'
+UCOPY_RE = re.compile(r'(?s)/\*UCOPY:(\w+)\*/ EXECUTE \$uc\$(.*?)\$uc\$; /\*UCOPY:end\*/')
+UCOPY_MARK = re.compile(r'/\*UCOPY:(\w+)\*/')
+UCOPY_BARE = re.compile(r'/\*UCOPY:(?!end\*/)(\w+)\*/(?! EXECUTE \$uc\$)')
+# the handler conditions a unit holding a slot may catch around it (besides the kit's own undo handler)
+UCOPY_HANDLER_OK = re.compile(r"(?is)^(?:raise_exception|unique_violation|SQLSTATE\s*'P0001')(?:\s+OR\s+(?:raise_exception|unique_violation|SQLSTATE\s*'P0001'))*$")
+# K-G part 2 (ruling 4c, follow-up A.2): the unguarded fp1b line of the rollback part, kept byte for byte where the
+# fixture tables always exist; the guarded form where the stage's fixture can lack one
+FP1B_OLD = '  fp1b := CASE WHEN fx_ok THEN '
+FP1B_GUARDED = '  IF fx_ok THEN fp1b := '
 
 
 def last_bodies(mig_dir=MIGRATIONS, upto=None):
@@ -597,6 +610,8 @@ class Kit:
         self.fixture_producers = dict(self.producer_sets.get(None, {}))
         self.direct_tables = dict(getattr(model, 'DIRECT_TABLES', {}))
         self.fixture_copies = dict(getattr(model, 'FIXTURE_COPIES', {}))
+        # K-G: declared mutant copies for the unit slot {name: (source copy name, [(old, new), ...], md5 of the mutant text)}
+        self.ucopy_mutants = dict(getattr(model, 'UCOPY_MUTANTS', None) or {})
         self.fixture_calls_trapping = dict(getattr(model, 'FIXTURE_CALLS_TRAPPING', {}))
         self.fixture_tables = dict(getattr(model, 'FIXTURE_TABLES', {}))
         self.fingerprint_objects = list(getattr(model, 'FINGERPRINT_OBJECTS', []))
@@ -771,6 +786,8 @@ $guard{self.tag}$;
         that count is 0 (the record carries the count as a number only)."""
         pre, post = '', ''
         body = self.unit_body.get(uid, self.unit_body[None]) if isinstance(self.unit_body, dict) else self.unit_body
+        if '/*UCOPY:' in body:
+            body = self.expand_ucopy(body)
         if uid in self.calls_trapping:
             pre += '    wo := NULL;\n'
             post += ", 'wrapper_outcome', wo"
@@ -846,7 +863,7 @@ $guard{self.tag}$;
         statement taken from the migration by anchor (each anchor once), md5-checked, then the named substitutions (each
         once). Raises ValueError when anything does not match."""
         f, a, b, want, subs = self.fixture_copies[name]
-        t = open(os.path.join(self.mig_dir, f), encoding='utf-8').read()
+        t = open(self.copy_source_path(f), encoding='utf-8').read()
         if t.count(a) != 1:
             raise ValueError(f'copy {name}: start anchor matches {t.count(a)} times in {f}')
         i = t.index(a)
@@ -861,6 +878,149 @@ $guard{self.tag}$;
                 raise ValueError(f'copy {name}: substitution {old!r} matches {text.count(old)} times')
             text = text.replace(old, new)
         return text
+
+    # ---------------------------------------------------------------- K-G: the unit copy slot and the fp1b guard
+    def own_rollback_file(self):
+        return f'rollback-{self.version}.sql'
+
+    def own_migration_file(self):
+        """the folder's own migration file name (in mig_dir), or None"""
+        own = sorted(x for x in os.listdir(self.mig_dir) if x.endswith('.sql') and x.startswith(self.version + '_'))
+        return own[0] if own else None
+
+    def copy_source_path(self, f):
+        """a copy's source: a migration file, or (only) the folder's own rollback file, which lives in the folder"""
+        if f == self.own_rollback_file() and not os.path.exists(os.path.join(self.mig_dir, f)):
+            return os.path.join(self.here, f)
+        return os.path.join(self.mig_dir, f)
+
+    def whole_copy_problem(self, name):
+        """None when FIXTURE_COPIES[name] is the folder's own migration file or own rollback file copied whole (start
+        anchor at offset 0, only trailing whitespace left out, no substitution); else why not"""
+        if name not in self.fixture_copies:
+            return f'{name} is not a FIXTURE_COPIES entry'
+        f, a, _b, _want, subs = self.fixture_copies[name]
+        if f not in (self.own_migration_file(), self.own_rollback_file()):
+            return f"copy {name} is taken from {f}, not the folder's own migration or rollback file"
+        try:
+            text = self.copy_text(name)
+        except ValueError as e:
+            return str(e)
+        whole = open(self.copy_source_path(f), encoding='utf-8').read()
+        if subs or not whole.startswith(text) or whole[len(text):].strip():
+            return f'copy {name} is not the whole file {f} (start at offset 0, only trailing whitespace left out, no substitution)'
+        return None
+
+    def ucopy_text(self, name, _seen=()):
+        """the text a slot named name must carry: a whole own copy, or a declared mutant of one (each edit's anchor
+        matched exactly once in its source, the result md5-pinned). Raises ValueError."""
+        if name in self.ucopy_mutants:
+            if name in _seen:
+                raise ValueError(f'UCOPY: mutant copy {name} refers to itself')
+            src, edits, want = self.ucopy_mutants[name]
+            text = self.ucopy_text(src, _seen + (name,))
+            if not edits:
+                raise ValueError(f'UCOPY: mutant copy {name} declares no edit')
+            for old, new in edits:
+                if text.count(old) != 1:
+                    raise ValueError(f'UCOPY: mutant copy {name}: anchor {old[:60]!r} matches {text.count(old)} times')
+                text = text.replace(old, new, 1)
+            if md5(text) != want:
+                raise ValueError(f'UCOPY: mutant copy {name} has md5 {md5(text)}, not the declared {want}')
+        else:
+            why = self.whole_copy_problem(name)
+            if why:
+                raise ValueError(f'UCOPY: {why}')
+            text = self.copy_text(name)
+        if UCOPY_TAG in text:
+            raise ValueError(f'UCOPY: the tag {UCOPY_TAG} occurs in copy {name}')
+        return text
+
+    def ucopy_source_file(self, name, _seen=()):
+        """the source file of a copy or of the copy a declared mutant is made from"""
+        while name in self.ucopy_mutants and name not in _seen:
+            _seen += (name,)
+            name = self.ucopy_mutants[name][0]
+        return self.fixture_copies[name][0] if name in self.fixture_copies else None
+
+    def expand_ucopy(self, body):
+        """each bare '/*UCOPY:<name>*/' marker of a unit body becomes the slot statement with its pinned text; a name
+        that has no text stays a bare marker (check reads it red)"""
+        def rep(m):
+            try:
+                return f'/*UCOPY:{m.group(1)}*/ EXECUTE {UCOPY_TAG}{self.ucopy_text(m.group(1))}{UCOPY_TAG}; /*UCOPY:end*/'
+            except (ValueError, OSError):
+                return m.group(0)
+        return UCOPY_BARE.sub(rep, body)
+
+    def slot_problems(self, f, t, t_full=None):
+        """(problems, t with every well-formed slot region blanked): each slot names a declared copy (an own whole copy or
+        a declared mutant), carries exactly its text, and sits inside a unit; no marker outside the form; a unit holding
+        a slot catches around it only raise_exception, SQLSTATE 'P0001' or unique_violation (no WHEN OTHERS but the
+        kit's undo handler). The slot texts are compared on t_full (the stage text as generated); the structure is read
+        and blanked on t (the text with the installed allowed bodies stripped, K-5)"""
+        p, spans = [], []
+        t_full = t if t_full is None else t_full
+        full = [(m.group(1), m.group(2)) for m in UCOPY_RE.finditer(t_full)]
+        blocks = self.unit_blocks(t)
+        slot_units = {u for u, b in blocks if UCOPY_RE.search(b)}
+        inside = lambda i, j: any(b.find(t[i:j]) >= 0 for u, b in blocks if u in slot_units)
+        for i, m in enumerate(UCOPY_RE.finditer(t)):
+            name, got = (full[i] if i < len(full) and full[i][0] == m.group(1) else (m.group(1), m.group(2)))
+            spans.append((m.start(), m.end()))
+            try:
+                want = self.ucopy_text(name)
+            except (ValueError, OSError) as e:
+                if name not in self.fixture_copies and name not in self.ucopy_mutants:
+                    p.append(f'{f}: UCOPY: slot {name} is not a declared copy (FIXTURE_COPIES or UCOPY_MUTANTS)')
+                else:
+                    p.append(f'{f}: {e}')
+                continue
+            if got != want:
+                p.append(f'{f}: UCOPY: the text in slot {name} differs from its pinned copy (md5 {md5(got)}, pinned {md5(want)})')
+            if not inside(m.start(), m.end()):
+                p.append(f'{f}: UCOPY: slot {name} is not inside a unit')
+        n_open = len(re.findall(r'/\*UCOPY:(?!end\*/)\w+\*/', t))
+        if n_open != len(spans) or t.count('/*UCOPY:end*/') != len(spans) or len(full) != len(spans):
+            p.append(f'{f}: UCOPY: a slot marker outside the form /*UCOPY:<name>*/ EXECUTE $uc$<copy>$uc$; /*UCOPY:end*/')
+        out, pos = [], 0
+        for a, b in spans:
+            out.append(t[pos:a] + ' ')
+            pos = b
+        out.append(t[pos:])
+        tb = ''.join(out)
+        for u, b in self.unit_blocks(tb):
+            if u not in slot_units:
+                continue
+            cb = code_only(b)
+            n_oth = len(re.findall(r'(?i)\bWHEN\s+OTHERS\b', cb))
+            if n_oth != 1:
+                p.append(f"{f}: C1: unit {u} holds a UCOPY slot and {n_oth - 1} WHEN OTHERS handler(s) besides the kit's undo")
+            for m in re.finditer(r'(?is)\bEXCEPTION\s+WHEN\s+(.+?)\s+THEN\b', cb):
+                cond = ' '.join(m.group(1).split())
+                if cond.upper() != 'OTHERS' and not UCOPY_HANDLER_OK.match(cond):
+                    p.append(f"{f}: C1: unit {u} holds a UCOPY slot and catches {cond[:60]!r} (only raise_exception, SQLSTATE 'P0001', unique_violation)")
+        return p, tb
+
+    def copies_own_migration(self, stage):
+        """the stage's fixture (COPY) or one of its units (UCOPY) holds a copy of the folder's own migration file"""
+        own = self.own_migration_file()
+        if not own:
+            return False
+        body = self.fixture_body.get(stage, self.fixture_body[None])
+        if any(f'/*COPY:{n}*/' in body and d[0] == own for n, d in self.fixture_copies.items()):
+            return True
+        ub = lambda u: self.unit_body.get(u, self.unit_body[None]) if isinstance(self.unit_body, dict) else self.unit_body
+        for u in (self.M.STAGE_UNITS.get(stage, []) if hasattr(self.M, 'STAGE_UNITS') else []):
+            for m in UCOPY_MARK.finditer(ub(u)):
+                if self.ucopy_source_file(m.group(1)) == own:
+                    return True
+        return False
+
+    def fp1b_guarded(self, stage):
+        """K-G part 2: derived, never typed: the stage's fixture can lack a FIXTURE_TABLES table (EXCLUDES_LEDGER
+        non-empty, or its fixture or units copy the folder's own migration)"""
+        return bool(self.excludes_ledger.get(stage)) or self.copies_own_migration(stage)
 
     def fixture_text(self, stage):
         body = self.fixture_body.get(stage, self.fixture_body[None])
@@ -960,8 +1120,9 @@ $guard{self.tag}$;
 """ if rb else '')
         # K-6a: the data fingerprint first (a migration rollback may drop the fixture tables), then the rollback text,
         # then the catalogue fingerprint
-        return f"""  fp1b := CASE WHEN fx_ok THEN {self.fp1_sql()} END;
-{run}  fp0b := {self.fp0_sql()};
+        fp1b = (f"{FP1B_GUARDED}{self.fp1_sql()}; END IF;\n" if self.fp1b_guarded(stage)
+                else f"{FP1B_OLD}{self.fp1_sql()} END;\n")
+        return f"""{fp1b}{run}  fp0b := {self.fp0_sql()};
   r := r || jsonb_build_object('rollback_part', CASE
     WHEN rb_err IS NOT NULL THEN rb_err
     WHEN na THEN 'ok'
@@ -1051,8 +1212,14 @@ END $stage{self.tag}$;
             tc = traps_cancel(t_scan)
             if tc:
                 p.append(f'{f}: a handler that catches 57014 (the statement bound must end the call): WHEN {tc[0]}')
-            p += self.unit_block_problems(f, t_scan, extra_trapping={n for n, c in installed.items() if c})
-            p += self.fixture_rule_problems(f, stage, t_scan, {n for n, c in installed.items() if c})
+            # K-G: the slot regions are checked here, then blanked for U1, the database-wide call rule, C2 and F2 only
+            sp, t_slot = self.slot_problems(f, t_scan, t)
+            p += sp
+            p += self.unit_block_problems(f, t_slot, extra_trapping={n for n, c in installed.items() if c})
+            p += self.fixture_rule_problems(f, stage, t_scan, {n for n, c in installed.items() if c}, t_slot=t_slot)
+            if self.fp1b_guarded(stage) and FP1B_OLD in t:
+                p.append(f'{f}: fp1b: the stage\'s fixture can lack a fixture table (EXCLUDES_LEDGER or a copy of the own migration) '
+                         'and the rollback part computes fp1b outside IF fx_ok')
             # C4: statement_timeout only in the two top-level SET LOCALs; no transaction control or plain SET in an
             # EXECUTEd text
             code = code_only(t)
@@ -1196,9 +1363,11 @@ END $stage{self.tag}$;
             p.append('statement_timeout (only the runner sets it for a composed call)')
         return p
 
-    def fixture_rule_problems(self, f, stage, t_scan, extra_trapping=()):
-        """F1-F5 on the fixture body, F3 on the whole stage, U1 on every unit"""
+    def fixture_rule_problems(self, f, stage, t_scan, extra_trapping=(), t_slot=None):
+        """F1-F5 on the fixture body, F3 on the whole stage, U1 on every unit (U1 and F2 read t_slot: the UCOPY slot
+        regions blanked, K-G)"""
         p = []
+        t_slot = t_scan if t_slot is None else t_slot
         hi, hj = t_scan.find('/*HELPERS:begin*/'), t_scan.find('/*HELPERS:end*/')
         region = t_scan[hi:hj] if 0 <= hi < hj else ''
         lits = ''.join(m.group(1) for m in re.finditer(r'(?s)EXECUTE \$hk\$(.*?)\$hk\$;', region))
@@ -1211,13 +1380,15 @@ END $stage{self.tag}$;
                 p.append(f'{f}: U1: RETURN in a helper region that is not the pinned file')
         fi, fj = t_scan.find('/*FIXTURE:body*/'), t_scan.find('/*FIXTURE:end*/')
         fxt = t_scan[fi:fj] if 0 <= fi < fj else ''
+        si, sj = t_slot.find('/*FIXTURE:body*/'), t_slot.find('/*FIXTURE:end*/')
+        fxt_slot = t_slot[si:sj] if 0 <= si < sj else ''
         if not fxt:
             p.append(f'{f}: no fixture section (the kit writes one in every stage)')
         nocopy = re.sub(r'(?s)/\*COPY:\w+\*/.*?/\*COPY:end\*/', '', fxt)
         undeclared = [n for n in calls(set(self.trapping) | set(extra_trapping), fxt) if n not in self.fixture_calls_trapping.get(stage, [])]
         if undeclared:
             p.append(f'{f}: F1: the fixture calls {undeclared[0]}, which catches 57014, without FIXTURE_CALLS_TRAPPING')
-        m2 = F2_RE.search(code_only(nocopy))
+        m2 = F2_RE.search(code_only(re.sub(r'(?s)/\*COPY:\w+\*/.*?/\*COPY:end\*/', '', fxt_slot)))
         if m2:
             p.append(f'{f}: F2: the fixture body holds {m2.group(0)[:40]!r} (no handler, RAISE, RETURN, transaction control or session setting)')
         m3 = F3_RE.search(code_only(t_scan))
@@ -1232,7 +1403,7 @@ END $stage{self.tag}$;
             tb = tb if '.' in tb else 'public.' + tb
             if tb not in self.direct_tables:
                 p.append(f'{f}: F5: the fixture writes {tb} directly (not in DIRECT_TABLES; use its producer)')
-        for u, b in self.unit_blocks(t_scan):
+        for u, b in self.unit_blocks(t_slot):
             if RETURN_RE.search(code_only(b)):
                 p.append(f'{f}: U1: unit {u} holds RETURN (it would skip the final RAISE and commit the call)')
         # folder texts: the fixture body and every unit
@@ -2275,6 +2446,129 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
             fails += not ok
         return fails
 
+    def kg_selftest(self, verdict_line):
+        """K-G: the unit copy slot (nine ruled cases and one green twin) and the scoped fp1b guard (four ruled cases).
+        On a folder with its own migration and rollback file the slot cases use them; on the kit's demo model (no own
+        migration) a temporary migrations folder adds a small synthetic own migration and rollback file. Every mutation
+        is an exact replace proven applied."""
+        import shutil
+        import tempfile
+        fails = 0
+        tmp = tempfile.mkdtemp(prefix='kg4271')
+        try:
+            own_mig = self.own_migration_file()
+            own_rb = self.own_rollback_file()
+            args = dict(self._args)
+            if own_mig and os.path.exists(os.path.join(self.here, own_rb)):
+                mig_dir, here = self.mig_dir, self.here
+                other = next(x for x in sorted(os.listdir(mig_dir)) if x.endswith('.sql') and x != own_mig)
+            else:
+                mig_dir, here = os.path.join(tmp, 'migrations'), os.path.join(tmp, 'folder')
+                os.makedirs(mig_dir)
+                os.makedirs(here)
+                for x in os.listdir(self.mig_dir):
+                    if x.endswith('.sql'):
+                        os.symlink(os.path.join(os.path.abspath(self.mig_dir), x), os.path.join(mig_dir, x))
+                own_mig = f'{self.version}_kg_selftest_own.sql'
+                open(os.path.join(mig_dir, own_mig), 'w').write(
+                    "-- kg selftest: the folder's own migration (synthetic)\n-- its body returns early (a RETURN the slot exempts from U1)\nDO $kgm$\nBEGIN\n  IF true THEN\n    RETURN;\n  END IF;\nEND\n$kgm$;\n")
+                open(os.path.join(here, own_rb), 'w').write("-- kg selftest: the folder's own rollback (synthetic)\nDO $kgr$\nBEGIN\n  PERFORM 1;\nEND\n$kgr$;\n\n")
+                other = f'{self.version[:8]}000001_kg_selftest_other.sql'
+                open(os.path.join(mig_dir, other), 'w').write("-- kg selftest: another folder's migration (synthetic)\nDO $kgo$\nBEGIN\n  PERFORM 1;\nEND\n$kgo$;\n")
+
+            def whole(f, base):
+                """a FIXTURE_COPIES entry that copies file f whole: start anchor at offset 0 (grown until unique), end anchor
+                the file's last characters (grown until its first match after the start is the end)"""
+                t = open(os.path.join(base, f), encoding='utf-8').read()
+                body = t.rstrip()
+                k = 40
+                while t.count(body[:k]) != 1:
+                    k += 40
+                e = 12
+                while body.find(body[-e:], k) != len(body) - e:
+                    e += 12
+                return (f, body[:k], body[-e:], md5(body), {})
+            copies = {**self.fixture_copies, 'kg_mig': whole(own_mig, mig_dir), 'kg_rb': whole(own_rb, here), 'kg_other': whole(other, mig_dir)}
+            mig_text = open(os.path.join(mig_dir, own_mig), encoding='utf-8').read().rstrip()
+            line = next(x for x in mig_text.split('\n')[1:] if x.startswith('--') and mig_text.count(x) == 1)
+            mut_text = mig_text.replace(line, line + ' (kg mutant)', 1)
+            muts = {'kg_mut': ('kg_mig', [(line, line + ' (kg mutant)')], md5(mut_text))}
+            dro = (self.P['dro'] or [None])[0]
+            if not dro or not self.M.STAGE_UNITS.get(dro):
+                print('FAIL MUTATION NOT APPLIED K-G: no DRY-RUN ONLY stage with a unit to hold a slot')
+                return 1
+            u0 = self.M.STAGE_UNITS[dro][0]
+            f0 = next(iter(self.files_of(dro)))
+            kg = Kit(**{**args, 'mig_dir': mig_dir, 'here': here, 'model': _with(self.M, FIXTURE_COPIES=copies, UCOPY_MUTANTS=muts)})
+            blk = kg.unit(u0)
+            ph = UNDO_ANCHOR
+            if kg.HARNESSES[f0].count(blk) != 1 or blk.count(ph) != 1:
+                print(f'FAIL MUTATION NOT APPLIED K-G: the unit {u0} or its undo line is not exactly once in {f0}')
+                return 1
+            slot = lambda name, text=None: f'      /*UCOPY:{name}*/ EXECUTE {UCOPY_TAG}{kg.ucopy_text(name) if text is None else text}{UCOPY_TAG}; /*UCOPY:end*/\n'
+
+            def run(name, new_blk, want=None, k=kg):
+                h = {**k.HARNESSES, f0: k.HARNESSES[f0].replace(blk, new_blk, 1)}
+                if h[f0] == k.HARNESSES[f0]:
+                    print(f'FAIL MUTATION NOT APPLIED {name}')
+                    return 1
+                print(f'MUTATION APPLIED {name}')
+                pr = k.stage_problems(h)
+                if want is None:
+                    bad = [x for x in pr if x.startswith(f0) or not x.startswith(('harness', 'races'))]
+                    print(('ok   green: ' if not bad else 'FAIL not green: ') + name + (f' -> {bad[0]}' if bad else ''))
+                    return bool(bad)
+                return verdict_line(name, pr, want)
+            fails += run(f'K-G: a unit of {dro} with the exact own migration copy in the slot (green)', blk.replace(ph, slot('kg_mig') + ph))
+            fails += run('K-G: the same with the own rollback copy (green)', blk.replace(ph, slot('kg_rb') + ph))
+            changed = mig_text.replace(line, line[:-1] + ('x' if line[-1] != 'x' else 'y'), 1)
+            fails += run('K-G: the migration copy in the slot with one character changed (md5)', blk.replace(ph, slot('kg_mig', changed) + ph),
+                         'UCOPY: the text in slot kg_mig differs from its pinned copy')
+            fails += run("K-G: a slot naming a copy whose source is another folder's file", blk.replace(ph, slot('kg_mig').replace('UCOPY:kg_mig', 'UCOPY:kg_other') + ph),
+                         "not the folder's own migration or rollback file")
+            fails += run('K-G: RETURN added outside the region in the same unit (U1)', blk.replace(ph, slot('kg_mig') + '      RETURN;\n' + ph), 'U1:')
+            inl = f'      /*UCOPY:kg_mig*/\n{mig_text}\n      /*UCOPY:end*/\n'
+            fails += run('K-G: the copy inlined as code instead of EXECUTE $uc$...$uc$;', blk.replace(ph, inl + ph), 'UCOPY: a slot marker outside the form')
+            wrap = lambda cond: f"      BEGIN\n  {slot('kg_mig')}        res := 'applied';\n      EXCEPTION WHEN {cond} THEN\n        res := 'refused';\n      END;\n"
+            fails += run('K-G: a WHEN OTHERS handler around the slot (C1)', blk.replace(ph, wrap('OTHERS') + ph), 'C1: unit')
+            fails += run('K-G: a WHEN raise_exception handler around the slot (green twin)', blk.replace(ph, wrap('raise_exception') + ph))
+            fails += run('K-G: a declared mutant copy in the slot (green)', blk.replace(ph, slot('kg_mut') + ph))
+            fails += run('K-G: an undeclared mutant copy in the slot', blk.replace(ph, slot('kg_undeclared', mut_text) + ph),
+                         'UCOPY: slot kg_undeclared is not a declared copy')
+            # part 2: the scoped fp1b guard
+            old_line = f'{FP1B_OLD}{self.fp1_sql()} END;\n'
+            guarded_line = f'{FP1B_GUARDED}{self.fp1_sql()}; END IF;\n'
+            plain = next((s for s in self.STAGES if not self.fp1b_guarded(s) and not is_race(s)), None)
+            if not plain or not self.fingerprint_objects:
+                print('FAIL MUTATION NOT APPLIED K-G fp1b: no stage without the guard, or no fingerprint objects')
+                return fails + 1
+            fpl = next(iter(self.files_of(plain)))
+            ok = self.HARNESSES[fpl].count(old_line) == 1 and FP1B_GUARDED not in self.HARNESSES[fpl]
+            print(('ok   ' if ok else 'FAIL ') + f'K-G fp1b: the committed-layout stage {plain} keeps the old line byte for byte (green)')
+            fails += not ok
+            ke = Kit(**{**args, 'model': _with(self.M, EXCLUDES_LEDGER={**self.excludes_ledger, plain: ['20991231000000']})})
+            print(f'MUTATION APPLIED K-G fp1b: {plain} given EXCLUDES_LEDGER (a phase-A stage)')
+            ok = ke.HARNESSES[fpl].count(guarded_line) == 1 and FP1B_OLD not in ke.HARNESSES[fpl] \
+                and not [x for x in ke.stage_problems({fpl: ke.HARNESSES[fpl]}) if 'fp1b:' in x]
+            print(('ok   green: ' if ok else 'FAIL not green: ') + f'K-G fp1b: the phase-A stage {plain} gets the guarded form')
+            fails += not ok
+            h = {fpl: ke.HARNESSES[fpl].replace(guarded_line, old_line, 1)}
+            print(('MUTATION APPLIED ' if h[fpl] != ke.HARNESSES[fpl] else 'FAIL MUTATION NOT APPLIED ') + 'K-G fp1b: EXCLUDES_LEDGER non-empty, the old line written')
+            fails += h[fpl] == ke.HARNESSES[fpl] or verdict_line('K-G fp1b: EXCLUDES_LEDGER non-empty and the old line', ke.stage_problems(h), 'fp1b:')
+            fb = {**{k: v for k, v in self.fixture_body.items() if k is not None}, None: self.fixture_body[None],
+                  plain: self.fixture_body.get(plain, self.fixture_body[None]) + '    /*COPY:kg_mig*/\n'}
+            kc = Kit(**{**args, 'mig_dir': mig_dir, 'here': here, 'model': _with(self.M, FIXTURE_COPIES=copies, FIXTURE_BODY=fb)})
+            ok = kc.fp1b_guarded(plain) and kc.HARNESSES[fpl].count(guarded_line) == 1
+            print(('ok   ' if ok else 'FAIL ') + f'K-G fp1b: {plain} whose fixture copies the own migration gets the guarded form (derived)')
+            fails += not ok
+            h = {fpl: kc.HARNESSES[fpl].replace(guarded_line, old_line, 1)}
+            print(('MUTATION APPLIED ' if h[fpl] != kc.HARNESSES[fpl] else 'FAIL MUTATION NOT APPLIED ') + 'K-G fp1b: the old line in a stage whose fixture copies the own migration')
+            fails += h[fpl] == kc.HARNESSES[fpl] or verdict_line('K-G fp1b: the old unguarded line in a stage whose fixture copies the own migration',
+                                                                 kc.stage_problems(h), 'fp1b:')
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        return fails
+
     def kf_selftest(self, verdict_line):
         """K-F (ruling 3): per-stage producer pins, derived from the frozen migration files. The function and versions are
         derived from the migrations folder (the last version that redefines a function), so the cases apply on any model."""
@@ -2590,6 +2884,7 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         fails += self.k7_kb_selftest(verdict_line)
         fails += self.kf_selftest(verdict_line)
         fails += self.ke_selftest(verdict_line)
+        fails += self.kg_selftest(verdict_line)
         pp = self.producer_pin_problems()
         print(('ok   ' if not pp else 'FAIL ') + f'K-F: the folder\'s producer pins equal their derivation ({len(pp)} problems)' + (f' -> {pp[0]}' if pp else ''))
         fails += bool(pp)
