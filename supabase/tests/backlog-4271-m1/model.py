@@ -213,12 +213,14 @@ MEASURED_MS = {
     'structure': (75, '2026-12-03T22:49:00Z\t1.0s\tMad/scratchpad/4271/k1/nas/k1c-structure.sql\trepo 95d917281fe75ebcc12b8da6ecc72c4a\tsent c365e2241166dfb31b98fc3ba37e4ea4\tkt-sql: HTTP 400\tk1c-structure', 'c365e2241166dfb31b98fc3ba37e4ea4'),
     'controls-1': (122, '2026-12-03T22:49:11Z\t0.8s\tMad/scratchpad/4271/k1/nas/k1c-controls-1.sql\trepo 9aba905f3c26fef72b1ebae7baa3f809\tsent 7d3370dcbff731f5c590f9e4c27850d2\tkt-sql: HTTP 400\tk1c-controls-1', '7d3370dcbff731f5c590f9e4c27850d2'),
     'controls-2': (206, '2026-12-03T23:04:41Z\t1.4s\tMad/scratchpad/4271/k1/nas/k1c-controls-2.sql\trepo 13d1978798186008767eb4bde8b4319d\tsent 247fe33316dc9e3a6b76f229ae5300d1\tkt-sql: HTTP 400\tk1c-controls-2', '247fe33316dc9e3a6b76f229ae5300d1'),
+    'controls-3': (201, '2026-12-03T23:08:43Z\t1.5s\tMad/scratchpad/4271/k1/nas/k1c-controls-3.sql\trepo 68b2d8eaaee98318e1c6a34a7764cbf6\tsent 94386b11417276414de7c0edef93e923\tkt-sql: HTTP 400\tk1c-controls-3', '94386b11417276414de7c0edef93e923'),
 }
 MEASURED_FIXTURE_MS = {
     'fixtures': (225, '2026-12-03T22:48:36Z\t12.3s\tMad/scratchpad/4271/k1/nas/k1c-fixtures.sql\trepo 11fad8ae42bff366530882ea7f3e3ecf\tsent f65670e5ce32b3c9c79fdedacec4d0ea\tkt-sql: HTTP 400\tk1c-fixtures', 'f65670e5ce32b3c9c79fdedacec4d0ea'),
     'structure': (31, '2026-12-03T22:49:00Z\t1.0s\tMad/scratchpad/4271/k1/nas/k1c-structure.sql\trepo 95d917281fe75ebcc12b8da6ecc72c4a\tsent c365e2241166dfb31b98fc3ba37e4ea4\tkt-sql: HTTP 400\tk1c-structure', 'c365e2241166dfb31b98fc3ba37e4ea4'),
     'controls-1': (83, '2026-12-03T22:49:11Z\t0.8s\tMad/scratchpad/4271/k1/nas/k1c-controls-1.sql\trepo 9aba905f3c26fef72b1ebae7baa3f809\tsent 7d3370dcbff731f5c590f9e4c27850d2\tkt-sql: HTTP 400\tk1c-controls-1', '7d3370dcbff731f5c590f9e4c27850d2'),
     'controls-2': (124, '2026-12-03T23:04:41Z\t1.4s\tMad/scratchpad/4271/k1/nas/k1c-controls-2.sql\trepo 13d1978798186008767eb4bde8b4319d\tsent 247fe33316dc9e3a6b76f229ae5300d1\tkt-sql: HTTP 400\tk1c-controls-2', '247fe33316dc9e3a6b76f229ae5300d1'),
+    'controls-3': (96, '2026-12-03T23:08:43Z\t1.5s\tMad/scratchpad/4271/k1/nas/k1c-controls-3.sql\trepo 68b2d8eaaee98318e1c6a34a7764cbf6\tsent 94386b11417276414de7c0edef93e923\tkt-sql: HTTP 400\tk1c-controls-3', '94386b11417276414de7c0edef93e923'),
 }
 
 # Why each DRY-RUN ONLY stage is (the README's stage sentences are generated from these and the stage table)
