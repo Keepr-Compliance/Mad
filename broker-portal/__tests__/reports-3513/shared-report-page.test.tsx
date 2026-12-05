@@ -60,7 +60,7 @@ jest.mock('next/navigation', () => ({
 
 import SharedReportPage from '@/app/dashboard/reports/d/[id]/page';
 import { SaveAsReport } from '@/components/reports/SaveAsReport';
-import { DeleteReportButton } from '@/components/reports/ReportDefinitionActions';
+import { DeleteReportButton, UpdateReportButton } from '@/components/reports/ReportDefinitionActions';
 import { canReassign } from '@/components/reports/ReassignReport';
 import { resolveDefinitionFilters } from '@/lib/reports/datasets/submissions-filters';
 
@@ -144,6 +144,10 @@ const q = {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  // clearAllMocks keeps queued once-replies: drop them so one test's reply cannot reach the next.
+  mockClientRpc.mockReset();
+  mockClientRpc.mockImplementation(async () => ({ data: [], error: null }));
+  mockRefresh.mockReset();
   jest.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -162,11 +166,11 @@ describe('who gets which action', () => {
     expect(q.del()).toBeNull();
   });
 
-  // BACKLOG-4254: Save changes shows only after a change, so these pages carry one (status=rejected vs the saved 'approved').
+  // BACKLOG-4254: Save changes is always there for an owner or editor; these pages carry a change (status=rejected vs the saved 'approved') so it is enabled.
   it('an agent editor: Share and Save changes, no Delete (V5, Q5)', async () => {
     await renderPage('agent', { level: 'editor' }, { status: 'rejected' });
     expect(q.share()).toBeInTheDocument();
-    expect(q.update()).toBeInTheDocument();
+    expect(q.update()).toBeEnabled();
     expect(q.del()).toBeNull();
   });
 
@@ -179,42 +183,42 @@ describe('who gets which action', () => {
   it('the owner (an agent): Share, Save changes and Delete', async () => {
     await renderPage('agent', { level: 'owner' }, { status: 'rejected' });
     expect(q.share()).toBeInTheDocument();
-    expect(q.update()).toBeInTheDocument();
+    expect(q.update()).toBeEnabled();
     expect(q.del()).toBeInTheDocument();
   });
 });
 
-// BACKLOG-4254: "Save changes" shows only when the page's filters or sort differ from the saved
-// definition. The default definition is the 2.48 shape {filters: {status: 'approved'}, sort: null}.
-describe('Save changes shows only after a change', () => {
-  it('(a) unchanged (no filters in the URL): no Save changes', async () => {
+// BACKLOG-4254: "Save changes" is enabled (green) only when the page's filters or sort differ from the saved
+// definition, and gray and disabled otherwise. The default definition is the 2.48 shape {filters: {status: 'approved'}, sort: null}.
+describe('Save changes is enabled only after a change', () => {
+  it('(a) unchanged (no filters in the URL): Save changes disabled', async () => {
     await renderPage('full', { level: 'owner' });
     expect(q.del()).toBeInTheDocument();
-    expect(q.update()).toBeNull();
+    expect(q.update()).toBeDisabled();
   });
 
   it('(b) a changed status: Save changes', async () => {
     await renderPage('full', { level: 'owner' }, { status: 'rejected' });
-    expect(q.update()).toBeInTheDocument();
+    expect(q.update()).toBeEnabled();
   });
 
   it('(b) no status filter at all (status=all) is a change too', async () => {
     await renderPage('full', { level: 'editor' }, { status: 'all' });
-    expect(q.update()).toBeInTheDocument();
+    expect(q.update()).toBeEnabled();
   });
 
-  it('(c) changed, then changed back: Save changes goes away again', async () => {
+  it('(c) changed, then changed back: Save changes is disabled again', async () => {
     const first = await renderPage('full', { level: 'owner' }, { status: 'rejected' });
-    expect(q.update()).toBeInTheDocument();
+    expect(q.update()).toBeEnabled();
     first.unmount();
     await renderPage('full', { level: 'owner' }, { status: 'approved' });
     expect(q.del()).toBeInTheDocument();
-    expect(q.update()).toBeNull();
+    expect(q.update()).toBeDisabled();
   });
 
-  it('(d) a 2.48 one-string status with the same status in the URL: no Save changes', async () => {
+  it('(d) a 2.48 one-string status with the same status in the URL: Save changes disabled', async () => {
     await renderPage('full', { level: 'owner' }, { status: 'approved' });
-    expect(q.update()).toBeNull();
+    expect(q.update()).toBeDisabled();
   });
 
   it('(d) list order, a one-item list, and an explicit default sort compare equal', async () => {
@@ -225,7 +229,7 @@ describe('Save changes shows only after a change', () => {
       { level: 'owner', definition: { filters: { status: ['rejected', 'approved'], agent: [agentB, agentA] }, sort: { key: 'newest', direction: 'desc' } } },
       { status: 'approved,rejected', agent: `${agentA},${agentB}` }
     );
-    expect(q.update()).toBeNull();
+    expect(q.update()).toBeDisabled();
   });
 
   it('(d) right after a save: the saved definition equals the URL', async () => {
@@ -234,7 +238,7 @@ describe('Save changes shows only after a change', () => {
       sort: 'oldest',
       page: '3',
     });
-    expect(q.update()).toBeNull();
+    expect(q.update()).toBeDisabled();
   });
 
   it('(e) a viewer who changed the filters: no Save changes', async () => {
@@ -245,7 +249,7 @@ describe('Save changes shows only after a change', () => {
 
   it('(f) a sort-only change: Save changes', async () => {
     await renderPage('full', { level: 'owner' }, { status: 'approved', sort: 'oldest' });
-    expect(q.update()).toBeInTheDocument();
+    expect(q.update()).toBeEnabled();
   });
 
   const AGENT = '00000000-0000-4000-8000-0000003513c5'; // pii-allow-uuid: invented fixture id
@@ -256,14 +260,14 @@ describe('Save changes shows only after a change', () => {
   };
   const FULL_URL = { status: 'approved', agent: AGENT, from: '2026-01-01', to: '2026-03-31', sort: 'oldest' };
 
-  it('every filter and the sort untouched, opened with and without them in the URL: no Save changes', async () => {
+  it('every filter and the sort untouched, opened with and without them in the URL: Save changes disabled', async () => {
     const first = await renderPage('full', { level: 'owner', definition: FULL_DEF }, FULL_URL);
     expect(q.del()).toBeInTheDocument();
-    expect(q.update()).toBeNull();
+    expect(q.update()).toBeDisabled();
     first.unmount();
     await renderPage('full', { level: 'owner', definition: FULL_DEF });
     expect(q.del()).toBeInTheDocument();
-    expect(q.update()).toBeNull();
+    expect(q.update()).toBeDisabled();
   });
 
   it.each([
@@ -277,20 +281,20 @@ describe('Save changes shows only after a change', () => {
     ['sort back to the default', { sort: '' }],
   ])('only one thing changed (%s): Save changes', async (_what, patch) => {
     await renderPage('full', { level: 'editor', definition: FULL_DEF }, { ...FULL_URL, ...patch });
-    expect(q.update()).toBeInTheDocument();
+    expect(q.update()).toBeEnabled();
   });
 
-  it('a report saved with no filters and status=all in the URL: no Save changes', async () => {
+  it('a report saved with no filters and status=all in the URL: Save changes disabled', async () => {
     const first = await renderPage('full', { level: 'owner', definition: { filters: {}, sort: null } }, { status: 'all' });
     expect(q.del()).toBeInTheDocument();
-    expect(q.update()).toBeNull();
+    expect(q.update()).toBeDisabled();
     first.unmount();
     await renderPage('full', { level: 'owner', definition: {} }, { status: 'all' });
     expect(q.del()).toBeInTheDocument();
-    expect(q.update()).toBeNull();
+    expect(q.update()).toBeDisabled();
   });
 
-  it('save, then the refresh with the same URL: Save changes goes away', async () => {
+  it('save, then the refresh with the same URL: Save changes is disabled', async () => {
     mockClientRpc.mockResolvedValueOnce({ data: { updated_at: '2026-11-12T11:00:00+00:00' }, error: null });
     const search = { status: 'rejected', sort: 'oldest' };
     const view = await renderPage('full', { level: 'editor' }, search);
@@ -300,7 +304,7 @@ describe('Save changes shows only after a change', () => {
     view.rerender(await pageElement('full', { level: 'editor', definition: saved }, search));
     expect(q.del()).toBeNull();
     expect(q.share()).toBeInTheDocument();
-    expect(q.update()).toBeNull();
+    expect(q.update()).toBeDisabled();
   });
 
   it('a refused save keeps the button and the message, also after a refresh; reverting drops the message for good', async () => {
@@ -314,15 +318,15 @@ describe('Save changes shows only after a change', () => {
     expect(mockRefresh).not.toHaveBeenCalled();
 
     view.rerender(await pageElement('full', { level: 'editor', definition: theirs }, { status: 'rejected' }));
-    expect(q.update()).toBeInTheDocument();
+    expect(q.update()).toBeEnabled();
     expect(screen.getByRole('alert')).toHaveTextContent('Report changed');
 
     view.rerender(await pageElement('full', { level: 'editor', definition: theirs }, { status: 'needs_changes' }));
-    expect(q.update()).toBeNull();
+    expect(q.update()).toBeDisabled();
     expect(screen.queryByRole('alert')).toBeNull();
 
     view.rerender(await pageElement('full', { level: 'editor', definition: theirs }, { status: 'approved' }));
-    expect(q.update()).toBeInTheDocument();
+    expect(q.update()).toBeEnabled();
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -341,6 +345,205 @@ describe('Save changes shows only after a change', () => {
       })
     );
     await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
+  });
+});
+
+// BACKLOG-4254 follow-up: how Save changes looks in each state.
+//
+// router.refresh() runs inside a transition, and in Next the transition stays pending until the new
+// page has rendered. A jest mock of refresh returns at once, which would end it at once, so the
+// held refresh below does what Next does: the refresh call starts an update that suspends (so the
+// transition stays pending and the old page stays on screen) until release() lets it finish.
+function Slow({ gate }: { gate: { released: boolean; promise: Promise<void> } }) {
+  if (!gate.released) throw gate.promise;
+  return null;
+}
+function Held({ children, hold }: { children: React.ReactNode; hold: (start: (slow: React.ReactNode) => void) => void }) {
+  const [slow, setSlow] = React.useState<React.ReactNode>(null);
+  hold(setSlow);
+  return (
+    <React.Suspense fallback={null}>
+      {children}
+      {slow}
+    </React.Suspense>
+  );
+}
+
+async function renderHeld(w: World, search: Record<string, string>) {
+  const gate = { released: false, promise: Promise.resolve() };
+  let resolve: () => void = () => {};
+  gate.promise = new Promise<void>((r) => (resolve = r));
+  let start: (slow: React.ReactNode) => void = () => {};
+  const wrap = (el: React.ReactElement) => (
+    <Held hold={(f) => (start = f)}>{el}</Held>
+  );
+  mockRefresh.mockImplementationOnce(() => React.startTransition(() => start(<Slow gate={gate} />)));
+  const view = render(wrap(await pageElement('full', w, search)));
+  return {
+    view,
+    /** The refresh lands: the new props arrive and the held transition completes. */
+    async land(nextW: World, nextSearch: Record<string, string>) {
+      gate.released = true;
+      const el = await pageElement('full', nextW, nextSearch);
+      resolve();
+      view.rerender(wrap(el));
+    },
+    async rerender(nextW: World, nextSearch: Record<string, string>) {
+      view.rerender(wrap(await pageElement('full', nextW, nextSearch)));
+    },
+  };
+}
+
+describe('Save changes states', () => {
+  const GRAY = ['!bg-gray-200', '!text-gray-500', '!border-gray-200', '!opacity-100'];
+  const GREEN = 'bg-success-600';
+  const rpcOk = () => mockClientRpc.mockResolvedValueOnce({ data: { updated_at: '2026-11-12T11:00:00+00:00' }, error: null });
+  const sentDefinition = () => mockClientRpc.mock.calls.find(([n]) => n === 'broker_report_def_update')![1].p_definition;
+  const expectGray = () => {
+    expect(q.update()).toBeDisabled();
+    for (const c of GRAY) expect(q.update()).toHaveClass(c);
+    expect(q.update()).not.toHaveClass(GREEN);
+  };
+  const expectGreen = () => {
+    expect(q.update()).toBeEnabled();
+    expect(q.update()).toHaveClass(GREEN);
+    for (const c of GRAY) expect(q.update()).not.toHaveClass(c);
+  };
+
+  it.each(['owner', 'editor'] as const)('%s, nothing changed: rendered, disabled and gray', async (level) => {
+    await renderPage('full', { level });
+    expectGray();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('changed: enabled and green, not gray', async () => {
+    await renderPage('full', { level: 'editor' }, { status: 'rejected' });
+    expectGreen();
+  });
+
+  it('a viewer: never, changed or not', async () => {
+    const first = await renderPage('full', { level: 'viewer' }, { status: 'rejected' });
+    expect(q.update()).toBeNull();
+    first.unmount();
+    await renderPage('full', { level: 'viewer' });
+    expect(q.update()).toBeNull();
+  });
+
+  it.each([[null], ['viewer' as const]])('the button itself, level %s: never, changed or not', (level) => {
+    for (const changed of [true, false]) {
+      const { unmount } = render(
+        <UpdateReportButton defId={DEF} name="Q4 deals" description={null} rowScope="all" updatedAt="x" level={level} current={{ filters: {}, sort: null } as never} changed={changed} api={{} as never} />
+      );
+      expect(q.update()).toBeNull();
+      unmount();
+    }
+  });
+
+  it('first load: no "Saved"', async () => {
+    await renderPage('full', { level: 'owner' }, { status: 'rejected' });
+    expect(screen.queryByText('Saved')).toBeNull();
+  });
+
+  it('after a save: gray and disabled from the save until the new props arrive, a second click sends nothing', async () => {
+    rpcOk();
+    const search = { status: 'rejected' };
+    const held = await renderHeld({ level: 'editor' }, search);
+    expectGreen();
+    fireEvent.click(q.update()!);
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
+    // The save resolved, the refresh has not landed: the same stale props, the button still gray.
+    await waitFor(() => expectGray());
+    fireEvent.click(q.update()!);
+    expect(mockClientRpc.mock.calls.filter(([n]) => n === 'broker_report_def_update')).toHaveLength(1);
+    expectGray();
+    // The new props arrive.
+    await held.land({ level: 'editor', definition: sentDefinition() }, search);
+    expect(await screen.findByRole('status')).toHaveTextContent('Saved');
+    expectGray();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('"Saved" has role=status and is green text', async () => {
+    rpcOk();
+    const search = { status: 'rejected' };
+    const held = await renderHeld({ level: 'owner' }, search);
+    fireEvent.click(q.update()!);
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
+    await held.land({ level: 'owner', definition: sentDefinition() }, search);
+    const saved = await screen.findByRole('status');
+    expect(saved).toHaveClass('text-sm', 'text-green-600');
+  });
+
+  it('"Saved" comes before the button, so the button does not move when it appears; the refusal stays after it', async () => {
+    mockClientRpc.mockResolvedValueOnce({ data: null, error: { code: '40001', message: 'Report changed', details: null, hint: null } });
+    rpcOk();
+    const search = { status: 'rejected' };
+    const held = await renderHeld({ level: 'owner' }, search);
+    fireEvent.click(q.update()!);
+    const alert = await screen.findByRole('alert');
+    expect(q.update()!.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(q.update()!);
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
+    await held.land({ level: 'owner', definition: sentDefinition() }, search);
+    const saved = await screen.findByRole('status');
+    expect(saved.compareDocumentPosition(q.update()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('both states are h-9, the height of Share and Delete', async () => {
+    const first = await renderPage('full', { level: 'owner' });
+    expect(q.update()).toHaveClass('h-9');
+    first.unmount();
+    await renderPage('full', { level: 'owner' }, { status: 'rejected' });
+    expect(q.update()).toHaveClass('h-9');
+  });
+
+  it('"Saved" stays until the next change, and does not come back when it is changed back', async () => {
+    rpcOk();
+    const search = { status: 'rejected' };
+    const held = await renderHeld({ level: 'owner' }, search);
+    fireEvent.click(q.update()!);
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
+    const def = sentDefinition();
+    await held.land({ level: 'owner', definition: def }, search);
+    expect(await screen.findByRole('status')).toHaveTextContent('Saved');
+    // Same props again (a re-render, nothing changed): still there.
+    await held.rerender({ level: 'owner', definition: def }, search);
+    expect(screen.getByRole('status')).toHaveTextContent('Saved');
+    // The next change to the filters: gone, button green.
+    await held.rerender({ level: 'owner', definition: def }, { status: 'approved' });
+    expect(screen.queryByRole('status')).toBeNull();
+    expectGreen();
+    // Changed back: gray again and "Saved" does not return.
+    await held.rerender({ level: 'owner', definition: def }, search);
+    expectGray();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('a refresh that ends without new props does not leave the button stuck: enabled again, no "Saved"', async () => {
+    rpcOk();
+    // No hold: the mocked refresh returns at once and the page keeps its old props.
+    await renderPage('full', { level: 'owner' }, { status: 'rejected' });
+    fireEvent.click(q.update()!);
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
+    await waitFor(() => expectGreen());
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('a refused save: the message shows, never together with "Saved"; a later successful save shows "Saved" only', async () => {
+    mockClientRpc.mockResolvedValueOnce({ data: null, error: { code: '40001', message: 'Report changed', details: null, hint: null } });
+    rpcOk();
+    const search = { status: 'rejected' };
+    const held = await renderHeld({ level: 'owner' }, search);
+    fireEvent.click(q.update()!);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Report changed');
+    expect(screen.queryByRole('status')).toBeNull();
+    expectGreen();
+    fireEvent.click(q.update()!);
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
+    expect(screen.queryByRole('alert')).toBeNull();
+    await held.land({ level: 'owner', definition: sentDefinition() }, search);
+    expect(await screen.findByRole('status')).toHaveTextContent('Saved');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });
 

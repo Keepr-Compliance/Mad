@@ -8,8 +8,8 @@
  *
  * The filters are the report's own unless the person changed them on this page
  * (the URL then carries them). Save changes, Share and Delete are offered by
- * level (Save changes only once the filters or sort differ from the saved
- * ones); Reassign when broker_report_def_get says reassign_available (an IT
+ * level (Save changes is gray and disabled until the filters or sort differ from
+ * the saved ones); Reassign when broker_report_def_get says reassign_available (an IT
  * admin, or an admin when the brokerage has no IT admin, when the owner is gone).
  */
 
