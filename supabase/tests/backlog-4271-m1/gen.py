@@ -409,6 +409,9 @@ def rehearsal_problems(rec=None, srcs=None, files=None):
     for f, want in sorted(srcs.items()):
         if _md5(files.get(f, '')) != want:
             p.append(f'rehearsal: the rehearsed text {f} is now {_md5(files.get(f, ""))}, R0 ran it at {want}: a new rehearsal (R0, R0m, R0m2) is needed')
+    for k, e in sorted(dict(getattr(M, 'T0_CALLS', {})).items()):
+        if f"\tsent {e.get('sent')}\t" not in e.get('call', '') or not e.get('call', '').endswith(f'\t{k}') or not e.get('verdict'):
+            p.append(f'rehearsal: T0 call {k}: its calls.log line does not name the recorded sent md5 and label, or no verdict')
     if set(srcs) != {'races/race-setup.sql', 'races/races-e-a.sql', 'races/race-teardown.sql', f'apply-{VERSION}.sql', f'rollback-{VERSION}.sql'}:
         p.append(f'rehearsal: REHEARSED_SOURCES {sorted(srcs)} is not the setup, plain session 1, teardown, apply and rollback')
     return p
@@ -1046,6 +1049,16 @@ if __name__ == '__main__':
                 _hit, rc = [], 1
             print(('ok   red: ' if _hit else 'FAIL stayed green: ') + f'rehearsal record: {_nm}' + (f' -> {_hit[0][:160]}' if _hit else ''))
             rc = rc if _hit else 1
+        _t0 = dict(M.T0_CALLS)
+        try:
+            _t0['t0b'] = {**_t0['t0b'], 'call': applied('T0 record: t0b call line with another sent md5', _t0['t0b']['call'], _t0['t0b']['call'].replace('sent 54d798d4', 'sent 54d798d5', 1))}
+            M.T0_CALLS, _keep = _t0, M.T0_CALLS
+            _hit = rehearsal_problems(files=_rf)
+            M.T0_CALLS = _keep
+        except NotApplied:
+            _hit, rc = [], 1
+        print(('ok   red: ' if _hit else 'FAIL stayed green: ') + 'T0 record: a call line not naming its sent md5' + (f' -> {_hit[0][:160]}' if _hit else ''))
+        rc = rc if _hit else 1
         try:
             _hit = rehearsal_problems(rec={k: v for k, v in M.REHEARSALS.items() if k != 'races/r0m2-rehearsal-teardown-order-unchecked.sql'}, files=_rf)
             print('MUTATION APPLIED rehearsal record: R0m2 dropped from REHEARSALS')

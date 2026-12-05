@@ -373,6 +373,12 @@ REHEARSED_SOURCES = {'races/race-setup.sql': 'ff41c830c95484fc2a7a086ec2acd63e',
                      'rollback-20261203100000.sql': 'fddf64c3c4213ea20a298ae5db90bc6a'}
 # Earlier R0 sends, for the record: r0 2026-12-05T02:11:42Z sent b559d434 NOT OK 42804 (teardown ORDER BY 1 COLLATE, fixed
 # 9cda25c7d); r0b 2026-12-05T03:01:21Z sent 10cd13de OK r0 (170 tables) at the text before c1_vs_c0 / tables_c1 (bcfed7641).
-# T0, the read-only live trigger list (a scratch file, nas/t0-triggers.sql 813cce0ad42a5ebcb9973c1bbe102735 = the review's
-# section 6 text with fp-db's guard): '2026-12-05T03:42:13Z\t0.6s\tMad/scratchpad/4271/k1/nas/t0-triggers.sql\trepo 813cce0ad42a5ebcb9973c1bbe102735\tsent 813cce0ad42a5ebcb9973c1bbe102735\tkt-sql: HTTP 400\tt0' -> NO RESULT, 42725 text || "char" at the
-# event-trigger statement. NOT SATISFIED: t0b-triggers.sql (54d798d4a56933585396326e262216e3, evtenabled::text) is not sent.
+# T0, the read-only live trigger list (scratch files in scratchpad/4271/k1/nas/, the review's section 6 text with fp-db's guard;
+# read with nas/t0read.py against the migrations' final-form list). Each send with its calls.log line; check holds the line
+# to the recorded md5 (the file itself is not in the repository).
+T0_CALLS = {
+    't0': {'call': '2026-12-05T03:42:13Z\t0.6s\tMad/scratchpad/4271/k1/nas/t0-triggers.sql\trepo 813cce0ad42a5ebcb9973c1bbe102735\tsent 813cce0ad42a5ebcb9973c1bbe102735\tkt-sql: HTTP 400\tt0', 'sent': '813cce0ad42a5ebcb9973c1bbe102735',
+           'verdict': 'NO RESULT', 'report': '42725 operator is not unique: text || "char" (the event-trigger statement of the review text)'},
+    't0b': {'call': '2026-12-05T04:26:48Z\t0.7s\tMad/scratchpad/4271/k1/nas/t0b-triggers.sql\trepo 54d798d4a56933585396326e262216e3\tsent 54d798d4a56933585396326e262216e3\tkt-sql: HTTP 400\tt0b', 'sent': '54d798d4a56933585396326e262216e3',
+            'verdict': 'DIFF', 'report': 'DIFF t0: 0 FAIL, 8 DIFF on the closure; 12 live triggers outside it not in the migrations, 0 migration triggers outside it absent live'},
+}
