@@ -486,12 +486,13 @@ def r0_text(KIT, f, mode, teardown_copy):
             + KIT.guard(True)
             + "SET LOCAL statement_timeout = '25s';\n"
             + f"""DO $r0{KIT.tag}$
-DECLARE c0 jsonb; c1 jsonb; c2 jsonb; c3 jsonb; t_c record; n_c bigint; v_s1 text; v_td text := 'not reached'; d21 text; d30 text;
+DECLARE c0 jsonb; c1 jsonb; c2 jsonb; c3 jsonb; t_c record; n_c bigint; v_s1 text; v_td text := 'not reached'; d10 text; d21 text; d30 text;
 BEGIN
   IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '{KIT.version}') THEN
     RAISE EXCEPTION 'R0 refuses: {KIT.version} is applied (R0 runs on the pre-M1 layout)';
   END IF;
-{count_loop('c0')}{slot('m1_apply')}{count_loop('c1')}{slot('race_setup')}{slot('race_s1_plain_nowait')}  v_s1 := current_setting('fx.race_seen', true);
+{count_loop('c0')}{slot('m1_apply')}{count_loop('c1')}  d10 := {count_diff('c0', 'c1')};
+{slot('race_setup')}{slot('race_s1_plain_nowait')}  v_s1 := current_setting('fx.race_seen', true);
   BEGIN
   {slot(teardown_copy)}    v_td := current_setting('fx.td', true);
   EXCEPTION WHEN raise_exception THEN
@@ -500,7 +501,7 @@ BEGIN
 {count_loop('c2')}  d21 := {count_diff('c1', 'c2')};
 {slot('m1_rollback')}{count_loop('c3')}  d30 := {count_diff('c0', 'c3')};
   RAISE EXCEPTION '{R0_MARKER} %', jsonb_build_object('mode', '{mode}', 'teardown_copy', '{teardown_copy}', 'tables', (SELECT count(*) FROM jsonb_object_keys(c0)),
-    'session1', v_s1, 'teardown', v_td, 'c2_vs_c1', coalesce(d21, 'equal'), 'c3_vs_c0', coalesce(d30, 'equal'));
+    'tables_c1', (SELECT count(*) FROM jsonb_object_keys(c1)), 'c1_vs_c0', coalesce(d10, 'equal'), 'session1', v_s1, 'teardown', v_td, 'c2_vs_c1', coalesce(d21, 'equal'), 'c3_vs_c0', coalesce(d30, 'equal'));
 END
 $r0{KIT.tag}$;
 """)

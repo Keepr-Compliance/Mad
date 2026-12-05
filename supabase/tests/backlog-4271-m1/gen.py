@@ -338,6 +338,9 @@ def r0_problems(texts=None):
     return p
 
 
+R0_NEW_TABLES = 4   # M1's tables: cloud_messages, cloud_message_links, cloud_message_files, cloud_message_conversion_4271
+
+
 def r0_report(raw, mode):
     """(lines, verdict) of one R0 call. r0: OK only with the teardown's line, C2 = C1 and C3 = C0 table by table and session 1's
     rehearsal row. A mutant call (R0_FILES) is CAUGHT when its declared detector names public.billing_change_log."""
@@ -349,15 +352,23 @@ def r0_report(raw, mode):
     prob, res = K.transport(raw, RC.R0_MARKER)
     if prob or not isinstance(res, dict) or res.get('mode') != mode:
         return [f'NOT OK {mode}: {prob or "the result is from another call"}'], 'NOT OK'
-    out = [f"{k}: {res.get(k)}" for k in ('mode', 'teardown_copy', 'tables', 'session1', 'teardown', 'c2_vs_c1', 'c3_vs_c0')]
+    out = [f"{k}: {res.get(k)}" for k in ('mode', 'teardown_copy', 'tables', 'tables_c1', 'c1_vs_c0', 'session1', 'teardown', 'c2_vs_c1', 'c3_vs_c0')]
     cp, det = want[mode]
     if res.get('teardown_copy') != cp:
         out.append(f'NOT OK {mode}: the teardown slot holds {res.get("teardown_copy")}, not {cp}')
         return out, 'NOT OK'
     if det is None:
-        ok = (res.get('session1') == RC.S1_DONE and res.get('teardown') == RC.TD_OK and res.get('c2_vs_c1') == 'equal'
+        # the go conditions (m1-sr-review.md "K1 at dda7f2f63" 1a): tables compared > 0; C1 = C0 + M1's four new tables (so
+        # window D2's FP-db, taken with M1 committed, lists tables + 4); session 1's rehearsal row; the teardown's line; C2 = C1
+        # and C3 = C0 in every table
+        nt, nt1 = res.get('tables'), res.get('tables_c1')
+        counted = isinstance(nt, int) and nt > 0 and isinstance(nt1, int) and nt1 == nt + R0_NEW_TABLES
+        ok = (counted and res.get('session1') == RC.S1_DONE and res.get('teardown') == RC.TD_OK and res.get('c2_vs_c1') == 'equal'
               and res.get('c3_vs_c0') == 'equal')
-        out.append(f'OK {mode}: setup, session 1 and teardown ran; C2 = C1 and C3 = C0 in every table' if ok else
+        if not counted:
+            out.append(f'NOT OK {mode}: tables compared {nt}, C1 {nt1}: need more than 0, and C1 = C0 + {R0_NEW_TABLES} (M1\'s new tables)')
+        out.append(f'OK {mode}: setup, session 1 and teardown ran; C2 = C1 and C3 = C0 in every table; tables compared {nt} (C0, C3), '
+                   f'{nt1} (C1, C2) = {nt} + {R0_NEW_TABLES}' if ok else
                    f'NOT OK {mode}: see the lines above (a table that differs, the teardown raised, or session 1 did not finish)')
         return out, 'OK' if ok else 'NOT OK'
     hit = 'public.billing_change_log' in str(res.get(det))
@@ -961,13 +972,16 @@ if __name__ == '__main__':
             print(('ok   ' if _ok else 'FAIL ') + f'{_fm} differs from R0 only by its teardown copy and its names')
             rc = rc if _ok else 1
         _env = lambda o, http='kt-sql: HTTP 400': _json.dumps({'message': f'Failed to run sql query: ERROR:  P0001: {RC.R0_MARKER} ' + _json.dumps(o) + '\nCONTEXT:  PL/pgSQL function inline_code_block line 99 at RAISE\n'}) + f'\n{http}\n'
-        _good = {'mode': 'r0', 'teardown_copy': 'race_teardown', 'tables': 250, 'session1': RC.S1_DONE, 'teardown': RC.TD_OK, 'c2_vs_c1': 'equal', 'c3_vs_c0': 'equal'}
+        _good = {'mode': 'r0', 'teardown_copy': 'race_teardown', 'tables': 250, 'tables_c1': 254, 'c1_vs_c0': 'public.cloud_messages absent->0', 'session1': RC.S1_DONE, 'teardown': RC.TD_OK, 'c2_vs_c1': 'equal', 'c3_vs_c0': 'equal'}
         _bcl = 'public.billing_change_log 12->13'
         for _nm, _raw, _mode, _want in (('R0 as traced', _env(_good), 'r0', 'OK'),
                                         ('R0 with a table that differs after the teardown', _env({**_good, 'c2_vs_c1': _bcl}), 'r0', 'NOT OK'),
                                         ('R0 whose teardown raised', _env({**_good, 'teardown': 'RAISED race teardown: rows remain, nothing removed: {x}'}), 'r0', 'NOT OK'),
                                         ('R0 whose backstop deleted a row (log_backstop 1)', _env({**_good, 'teardown': RC.TD_OK.replace('log_backstop 0', 'log_backstop 1')}), 'r0', 'NOT OK'),
                                         ('R0 answered HTTP 200', _env(_good).replace('HTTP 400', 'HTTP 200'), 'r0', 'NOT OK'),
+                                        ('R0 that compared no table', _env({**_good, 'tables': 0, 'tables_c1': 4}), 'r0', 'NOT OK'),
+                                        ('R0 without the table count', _env({k: v for k, v in _good.items() if k != 'tables'}), 'r0', 'NOT OK'),
+                                        ('R0 whose C1 is not C0 + 4 tables', _env({**_good, 'tables_c1': 253}), 'r0', 'NOT OK'),
                                         ('R0m: the teardown raised naming the log', _env({**_good, 'mode': 'r0m', 'teardown_copy': 'race_teardown_m_order', 'teardown': 'RAISED race teardown: rows remain, nothing removed: {"public.billing_change_log.organization_id 1"}', 'c2_vs_c1': 'auth.users 5->6'}), 'r0m', 'CAUGHT'),
                                         ('R0m: the teardown did not raise', _env({**_good, 'mode': 'r0m', 'teardown_copy': 'race_teardown_m_order'}), 'r0m', 'MISSED'),
                                         ('R0m2: C2 differs in the log', _env({**_good, 'mode': 'r0m2', 'teardown_copy': 'race_teardown_m_order_unchecked', 'c2_vs_c1': _bcl}), 'r0m2', 'CAUGHT'),
