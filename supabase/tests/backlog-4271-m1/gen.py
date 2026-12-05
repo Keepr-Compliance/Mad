@@ -183,10 +183,10 @@ M.UCOPY_MUTANTS = dict(MU.UCOPY_MUTANTS)
 R0_SOURCES = {'race_setup': ('races/race-setup.sql', '-- race-setup.sql (generated', "SELECT 'RACE_SETUP_FP t ' || current_setting('fx.fp_t');",
                              'ff41c830c95484fc2a7a086ec2acd63e', 'eb51c059d32ffe1ecfe500bb631c66a8'),
               'race_teardown': ('races/race-teardown.sql', '-- race-teardown.sql (generated', "SELECT current_setting('fx.td');",
-                                '8e89e698e9a058f274ca1251c20d76d8', '18452d1846f23546760defc99aeca1d1'),
+                                '9aea78ff36e5d45c5617db9cf291e782', 'f0011227916b1ac0dbfbe95f23e0cd50'),
               'race_s1_plain': ('races/races-e-a.sql', '-- races-e-a.sql (generated', "SELECT current_setting('fx.race_seen');",
                                 '7689da491cdb7093aa79ead2fb55646c', 'b7a9b6641150c9bcf5c012ad80a041f7')}
-R0_COPY_MD5 = {'race_s1_plain_nowait': '75cb4e0c27c3fac1fa1301c560845260', 'race_teardown_m_order': '143be107920b65a631da5bb5f6d39bc1', 'race_teardown_m_order_unchecked': '5d65945fc1a925dec103354c973ff7e8'}
+R0_COPY_MD5 = {'race_s1_plain_nowait': '75cb4e0c27c3fac1fa1301c560845260', 'race_teardown_m_order': 'e4b829e185b3fed0b6a83f0d92c4479a', 'race_teardown_m_order_unchecked': 'b69e0a1155a23831cfa5754063e5ceb4'}
 M.SLOT_SOURCES = {f: whole for f, _a, _b, whole, _an in R0_SOURCES.values()}
 M.FIXTURE_COPIES = {**M.FIXTURE_COPIES, **{n: (f, a, b, an, {}) for n, (f, a, b, _w, an) in R0_SOURCES.items()}}
 _rd = lambda f: open(os.path.join(HERE, f), encoding='utf-8').read() if os.path.exists(os.path.join(HERE, f)) else ''
@@ -284,6 +284,8 @@ def holder_file_problems(files=None):
             p.append(f'holder: {f}: statement_timeout must be set by the two top-level SET LOCALs ({K.GUARD_BOUND_S}s, {K.STAGE_BOUND_S}s) and bound every statement')
         if K.COMMIT_DDL.search(c):
             p.append(f'holder: {f}: DDL ({K.COMMIT_DDL.search(c).group(0)!r}) outside the kit helpers region')
+        if '/*UCOPY:' in t or _re.search(r'(?i)\bmutant\s+anchor\b', t):
+            p.append(f'holder: {f}: a copy slot or a mutant anchor in a committing file')
         if K.SESSION_ENDING.search(t) or K.F3_RE.search(c) or K.ADV_XACT_RE.search(c):
             p.append(f'holder: {f}: a session-ending limit, an advisory lock, dblink, HTTP or another F3 call')
         i = t.find('/*RACE:rerun*/')
@@ -363,6 +365,16 @@ def r0_report(raw, mode):
     out.append(f'CAUGHT {mode}: {det} names public.billing_change_log' if hit and not other else
                f'MISSED {mode}: {det} does not name public.billing_change_log as declared')
     return out, 'CAUGHT' if hit and not other else 'MISSED'
+
+# R0's first send (2026-12-05, 42804): `ORDER BY 1 COLLATE "C"` collates the integer 1, not column 1. No generated text may put
+# COLLATE after an integer literal (outside comments)
+INT_COLLATE = _re.compile(r'(?i)(?<![\w.$"\'])\d+\s+COLLATE\b')
+
+
+def collate_literal_problems(texts=None):
+    texts = {k: v for k, v in OUTS.items() if k.endswith('.sql')} if texts is None else texts
+    return [f'collate: {k}: COLLATE after an integer literal ({m.group(0)!r}): name the column' for k, t in sorted(texts.items())
+            for m in [INT_COLLATE.search(K.code_only(t))] if m]
 
 # K1-2: each unit writes only the tables UNIT_DIRECT_WRITES declares for it (a static scan of its body, literals included)
 WRITE_TARGET = _re.compile(r'(?i)\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+((?:public|auth)\.\w+)')
@@ -719,7 +731,7 @@ if __name__ == '__main__':
               + [f'static {k}: {x}' for k, v in static_results().items() for x in v] + rollback_rules() + guard_query_problems() + KIT.answer_problems()
               + KIT.body_problems() + KIT.readme_problems() + unit_write_problems() + measured_text_problems()[0]
               + ([] if _md5(FX.TODO_FP) == FX.TODO_FP_MD5 else ['C-T1: the todo-tables fingerprint expression differs from its source (TODO_FP_MD5)'])
-              + copy_equality_problems() + comment_source_problems() + comment_line_problems() + composed_run_problems() + race_file_problems() + model_problems() + holder_file_problems() + r0_problems() + globals().get('R0_BUILD_PROBLEMS', []))
+              + copy_equality_problems() + comment_source_problems() + comment_line_problems() + composed_run_problems() + race_file_problems() + model_problems() + holder_file_problems() + r0_problems() + collate_literal_problems() + globals().get('R0_BUILD_PROBLEMS', []))
         for x in measured_text_problems()[1]:
             print(x)
         for x in sp:
@@ -887,7 +899,9 @@ if __name__ == '__main__':
                   ('races/race-teardown.sql', 'DDL in the teardown', "  DELETE FROM public.organizations WHERE id = ANY (v_orgs);\n", "  DELETE FROM public.organizations WHERE id = ANY (v_orgs);\n  EXECUTE 'ALTER TABLE public.organizations DISABLE TRIGGER USER';\n", 'DDL'),
                   ('races/race-setup.sql', 'DDL in the setup outside the helpers region', "  UPDATE public.cloud_release_switches SET messages_upload = true WHERE id;\n", "  CREATE TABLE public.fx_race_x (i int);\n  UPDATE public.cloud_release_switches SET messages_upload = true WHERE id;\n", 'DDL'),
                   ('races/race-teardown.sql', 'the second-run refusal removed from the teardown', '   /*RACE:rerun*/', '', 'no refusal on a second run'),
-                  ('races/race-setup.sql', 'the second-run refusal removed from the setup', '   /*RACE:rerun*/', '', 'no refusal on a second run')]
+                  ('races/race-setup.sql', 'the second-run refusal removed from the setup', '   /*RACE:rerun*/', '', 'no refusal on a second run'),
+                  ('races/race-teardown.sql', 'a copy slot in the teardown', "  DELETE FROM public.organizations WHERE id = ANY (v_orgs);\n", "  DELETE FROM public.organizations WHERE id = ANY (v_orgs);\n  /*UCOPY:m1_rollback*/ EXECUTE $uc$SELECT 1;$uc$; /*UCOPY:end*/\n", 'a copy slot or a mutant anchor'),
+                  ('races/race-setup.sql', 'a mutant anchor in the setup', "  UPDATE public.cloud_release_switches SET messages_upload = true WHERE id;\n", "  -- mutant anchor: TOMB:lockmessages dropped\n  UPDATE public.cloud_release_switches SET messages_upload = true WHERE id;\n", 'a copy slot or a mutant anchor')]
         for _f, _nm, _o, _n, _want in _cases:
             _t0 = RACE_FILES[_f]
             try:
@@ -962,6 +976,15 @@ if __name__ == '__main__':
             _v = r0_report(_raw, _mode)[1]
             print(('ok   ' if _v == _want else 'FAIL ') + f'R0 reader: {_nm}: {_v}, expected {_want}')
             rc = rc if _v == _want else 1
+        # COLLATE after an integer literal (R0's first send, 42804)
+        _tf = f'{REL}/races/race-teardown.sql'
+        try:
+            _hit = collate_literal_problems({_tf: applied('ORDER BY 1 COLLATE "C" put back into the teardown', OUTS[_tf],
+                                                          OUTS[_tf].replace('ORDER BY s.nspname COLLATE "C"', 'ORDER BY 1 COLLATE "C"', 1))})
+        except NotApplied:
+            _hit, rc = [], 1
+        print(('ok   red: ' if _hit else 'FAIL stayed green: ') + 'COLLATE after an integer literal' + (f' -> {_hit[0]}' if _hit else ''))
+        rc = rc if _hit else 1
         rc = 1 if comment_selftest() else rc
         sf = static_selftest()
         print('static selftest: OK' if not sf else f'static selftest: {sf} FAILED')

@@ -1783,7 +1783,7 @@ BEGIN
              FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace
             WHERE s.nspname IN ('public', 'auth') AND c.relkind IN ('r', 'p') AND a.attnum > 0 AND NOT a.attisdropped
               AND (a.atttypid = 'uuid'::regtype OR a.attname = 'organization_id')
-            ORDER BY 1 COLLATE "C", 2 COLLATE "C", 3 COLLATE "C" LOOP
+            ORDER BY s.nspname COLLATE "C", c.relname COLLATE "C", a.attname COLLATE "C" LOOP
     IF t.is_uuid THEN
       EXECUTE format('SELECT count(*) FROM %I.%I WHERE %I = ANY ($1)', t.sch, t.tab, t.col) INTO n USING v_ids;
     ELSE
