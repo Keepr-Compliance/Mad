@@ -3264,7 +3264,7 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
                                            md5(body.replace('declared slot source', 'folder file not declared')), {})}
         edits = {'kj_edit': ('kj_src', [(edit_old, edit_new)], md5(body.replace(edit_old, edit_new, 1)))}
         kj = Kit(**{**args, 'mig_dir': mig_dir, 'here': kj_here,
-                    'model': _with(self.M, FIXTURE_COPIES=copies, SLOT_SOURCES={src_f: md5(src)}, UCOPY_EDITS=edits)})
+                    'model': _with(self.M, FIXTURE_COPIES=copies, SLOT_SOURCES={**self.slot_sources, src_f: md5(src)}, UCOPY_EDITS=edits)})
         blk, ph = kj.unit(u0), UNDO_ANCHOR
         slot = lambda name, text=None: f'      /*UCOPY:{name}*/ EXECUTE {UCOPY_TAG}{kj.ucopy_text(name) if text is None else text}{UCOPY_TAG}; /*UCOPY:end*/\n'
 
@@ -3287,7 +3287,7 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         fails += run('K-J: an undeclared edit of the slot source in the slot', blk.replace(ph, slot('kj_src', body.replace(edit_old, "SELECT 'kj source done, not declared';", 1)) + ph),
                      'UCOPY: the text in slot kj_src differs from its pinned copy')
         ko = Kit(**{**args, 'mig_dir': mig_dir, 'here': kj_here,
-                    'model': _with(self.M, FIXTURE_COPIES=copies_o, SLOT_SOURCES={src_f: md5(src)}, UCOPY_EDITS=edits)})
+                    'model': _with(self.M, FIXTURE_COPIES=copies_o, SLOT_SOURCES={**self.slot_sources, src_f: md5(src)}, UCOPY_EDITS=edits)})
         print('MUTATION APPLIED K-J: a slot naming a copy of a folder file not declared in SLOT_SOURCES')
         fails += verdict_line('K-J: a slot naming a copy of a folder file not declared in SLOT_SOURCES',
                               ko.slot_problems(f0, ko.HARNESSES[f0].replace(blk, blk.replace(ph, slot('kj_src').replace('UCOPY:kj_src', 'UCOPY:kj_other') + ph), 1))[0],
@@ -3299,7 +3299,7 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
                               'not its declared')
         open(os.path.join(kj_here, src_f), 'w').write(src)
         kb = Kit(**{**args, 'mig_dir': mig_dir, 'here': kj_here,
-                    'model': _with(self.M, FIXTURE_COPIES=copies, SLOT_SOURCES={src_f: md5(src)}, UCOPY_EDITS=edits, UCOPY_MUTANTS={**self.ucopy_mutants, **edits})})
+                    'model': _with(self.M, FIXTURE_COPIES=copies, SLOT_SOURCES={**self.slot_sources, src_f: md5(src)}, UCOPY_EDITS=edits, UCOPY_MUTANTS={**self.ucopy_mutants, **edits})})
         print('MUTATION APPLIED K-J: kj_edit declared both as an edit copy and as a mutant copy')
         try:
             kb.ucopy_text('kj_edit')
