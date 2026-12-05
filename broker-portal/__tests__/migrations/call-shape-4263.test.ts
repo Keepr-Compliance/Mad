@@ -221,6 +221,14 @@ const FOLDERS: Record<string, Record<string, string>> = {
     'harness-w-mutants-4.sql': 'rolled_back', 'harness-w-bound-probe.sql': 'rolled_back', 'harness-w-cap.sql': 'rolled_back',
     'apply-20261123180000.sql': 'commits', 'rollback-20261123180000.sql': 'commits', 'dryrun-foreign-rows.sql': 'fragment',
   },
+  'backlog-4271-m1': {
+    'harness-m1-fixtures.sql': 'rolled_back', 'harness-m1-structure.sql': 'rolled_back', 'harness-m1-controls-1.sql': 'rolled_back',
+    'harness-m1-controls-2.sql': 'rolled_back', 'harness-m1-controls-3.sql': 'rolled_back', 'harness-m1-controls-4.sql': 'rolled_back',
+    'harness-m1-controls-5.sql': 'rolled_back', 'harness-m1-controls-6.sql': 'rolled_back', 'harness-m1-controls-7.sql': 'rolled_back', 'harness-m1-mutants-1.sql': 'rolled_back',
+    'harness-m1-mutants-2.sql': 'rolled_back', 'harness-m1-mutants-3.sql': 'rolled_back', 'harness-m1-mutants-4.sql': 'rolled_back',
+    'harness-m1-mutants-5.sql': 'rolled_back', 'harness-m1-mutants-6.sql': 'rolled_back', 'harness-m1-mutants-7.sql': 'rolled_back',
+    'apply-20261203100000.sql': 'commits', 'rollback-20261203100000.sql': 'commits', 'dryrun-eligible-rows.sql': 'fragment',
+  },
   'backlog-4263-sync2-erase': {
     'apply-20261123110000.sql': 'commits', 'apply-20261123120000.sql': 'commits', 'rollback-20261123110000.sql': 'commits',
     'rollback-20261123120000.sql': 'commits',
@@ -338,6 +346,28 @@ describe('BACKLOG-4263 call shape', () => {
     });
   }
 
+  // BACKLOG-4272 K1: the race pair R8e (kit K-I): session 1 of each pair and the race setup/teardown commit; the rest end in
+  // their result RAISE. The classes agree in three places: this dict, gen.py's RACE_FILE_CLASSES and the README's race table.
+  const RACES_M1: Record<string, string> = {
+    'races/races-e-a.sql': 'commits', 'races/races-e-b.sql': 'rolled_back', 'races/races-e-pre.sql': 'rolled_back',
+    'races/races-e-m-a.sql': 'commits', 'races/races-e-m-b.sql': 'rolled_back', 'races/races-e-m-pre.sql': 'rolled_back',
+    'races/race-setup.sql': 'commits', 'races/race-teardown.sql': 'commits', 'races/fp-db.sql': 'rolled_back',
+    'races/r0-rehearsal.sql': 'rolled_back', 'races/r0m-rehearsal-teardown-order.sql': 'rolled_back',
+    'races/r0m2-rehearsal-teardown-order-unchecked.sql': 'rolled_back',
+  };
+  it('backlog-4271-m1/races: every .sql file is declared and has its class\'s shape; the classes agree in three places', () => {
+    const files = readdirSync(join(T, 'backlog-4271-m1/races')).filter((f) => f.endsWith('.sql')).map((f) => `races/${f}`).sort();
+    expect(files).toEqual(Object.keys(RACES_M1).sort());
+    for (const [f, kind] of Object.entries(RACES_M1)) expect(`${f} ${problems(kind, read(`backlog-4271-m1/${f}`)).join('; ')}`).toBe(`${f} `);
+    const table = Object.fromEntries([...read('backlog-4271-m1/README.md').matchAll(/^\| `(races\/[\w.-]+\.sql)` \| (rolled_back|commits) \|/gm)].map((m) => [m[1], m[2]]));
+    expect(table).toEqual(RACES_M1);
+    const src = read('backlog-4271-m1/gen.py');
+    const m = /^RACE_FILE_CLASSES = (\{[^}]*\})$/m.exec(src);
+    expect(m).not.toBeNull();
+    expect(JSON.parse((m as RegExpExecArray)[1].replace(/'/g, '"'))).toEqual(RACES_M1);
+    expect(Object.values(RACES_M1).filter((k) => k === 'commits').length).toBe(4);
+  });
+
   const SITES: Record<string, Sites> = JSON.parse(read('backlog-4263-sync2-t/call_sites.json'));
   const SENT: Record<string, number> = { 'backlog-4263-sync2-s1/concurrency': 14, 'backlog-4263-sync2-erase/concurrency': 12, 'backlog-4263-sync2-n/two-session': 11 };
   for (const [folder, n] of Object.entries(SENT)) {
@@ -392,6 +422,26 @@ describe('BACKLOG-4263 call shape', () => {
     const g = read('backlog-4263-sync2-t/gen.py');
     expect(g).toContain("    return [f'not applicable after {W_VERSION} (declared)'], True");
     expect(g).toContain("    if got != {'later_version': W_VERSION} or not msg[m.end() + end:].startswith('\\nCONTEXT:'):");
+  });
+
+  it('after 20261203100000: every stage guard of s2, w and t refuses once, and nothing else in it changed', () => {
+    const hunk = (m: string): string =>
+      "  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261203100000') THEN\n" +
+      `    RAISE EXCEPTION '${m} %', jsonb_build_object('later_version', '20261203100000');\n  END IF;\n`;
+    const files: Array<[string, string]> = [
+      ['backlog-4263-sync2-s2/harness-s2.sql', 'H4263S2_LATER'],
+      ...['harness-t.sql', 'harness-t-fixtures.sql', 'harness-t-structure.sql', 'harness-t-controls.sql', 'harness-t-mutants.sql'].map(
+        (f) => [`backlog-4263-sync2-t/${f}`, 'H4263T_LATER'] as [string, string]),
+      ...['fixtures', 'structure', 'controls', 'mutants-1', 'mutants-2', 'mutants-3', 'mutants-4', 'cap', 'bound-probe'].map(
+        (f) => [`backlog-4263-sync2-w/harness-w-${f}.sql`, 'H4263W_LATER'] as [string, string]),
+    ];
+    for (const [f, m] of files) {
+      const h = read(f);
+      expect(`${f} ${h.split(hunk(m)).length - 1}`).toBe(`${f} 1`);
+      // the refusal is the last statement of the guard block, the guard is the first block
+      expect(h.indexOf(hunk(m))).toBeLessThan(h.indexOf('$guard4263') + 2000);
+    }
+    expect(read('backlog-4263-sync2-erase/harness.py')).toContain('  END IF;\n""" + M1_HUNK + """END\n$guard4263e$;"""');
   });
 
   it('S1: the rollback step declares one outcome after 20261123130000, read from the ledger and the body md5', () => {

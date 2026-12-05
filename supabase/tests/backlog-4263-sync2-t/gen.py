@@ -33,6 +33,22 @@ T_NAME = '20261123140000_backlog_4263_mcp_message_tools.sql'
 T_PATH = f'supabase/migrations/{T_NAME}'
 T_VERSION, T_LEDGER = T_NAME[:14], T_NAME[15:-4]
 md5 = lambda s: hashlib.md5(s.encode('utf-8')).hexdigest()
+
+# Not applicable after 20261203100000 (declared): every stage file's guard gains ONE refusal once the ledger holds
+# that version (the message layout replaced what these stages test). M1_HUNK is the only difference from the files as
+# they ran; selftest proves new bytes minus the hunk = OLD_MD5.
+M1_VERSION = '20261203100000'
+M1_MARKER = 'H4263T_LATER'
+M1_HUNK = (f"  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '{M1_VERSION}') THEN\n"
+           f"    RAISE EXCEPTION '{M1_MARKER} %', jsonb_build_object('later_version', '{M1_VERSION}');\n  END IF;\n")
+# md5 of each stage file as it ran (the run record), before the guard refusal was added
+M1_OLD_MD5 = {
+    "harness-t-controls.sql": "8aca5f613c9ba00ee4b42fbd653ac3c1",
+    "harness-t-fixtures.sql": "4fca70ea22c2c838fd4681a4557d70da",
+    "harness-t-mutants.sql": "7362b6035e32f971f90042b6e65c1122",
+    "harness-t-structure.sql": "dc0e4870df731d7dc69d2a74b855da67",
+    "harness-t.sql": "b892069f3d6f329fdcfffaa60b7fab8e",
+}
 rd = lambda p: open(os.path.join(REPO, p), encoding='utf-8').read()
 T = rd(T_PATH)
 LIB = {n: rd(f'{REL}/lib/{n}.sql') for n in ('helpers', 'fixtures', 'controls')}
@@ -490,7 +506,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE {GUARD_B}) THEN
     RAISE EXCEPTION 'harness-t.sql refuses to run: TEST DATABASE ONLY (test database marker absent)';
   END IF;
-END
+{M1_HUNK}END
 $guard4263t$;
 SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '240s';
@@ -772,6 +788,9 @@ def transport(raw, marker):
 def later_declared(raw):
     """None unless the call ended in the applied check's declared refusal (H4263T_LATER, P0001, one HTTP 400 line);
     then (lines, ok): ok only when it names exactly the later version 20261123180000."""
+    declared_m1 = m1_declared(raw)   # the guard's refusal once 20261203100000 is in the ledger (same marker)
+    if declared_m1 and declared_m1[1]:
+        return declared_m1
     lines = raw.replace('\r\n', '\n').split('\n')
     if [l.strip() for l in lines if l.startswith('kt-sql: HTTP')] != ['kt-sql: HTTP 400']:
         return None
@@ -786,6 +805,50 @@ def later_declared(raw):
     if got != {'later_version': W_VERSION} or not msg[m.end() + end:].startswith('\nCONTEXT:'):
         return [f'NOT OK: {LATER_MARKER} without the later version {W_VERSION}: {json.dumps(got)[:200]}'], False
     return [f'not applicable after {W_VERSION} (declared)'], True
+
+
+def m1_declared(raw):  # the guard refusal; read by later_declared() in the reports
+    """None unless the output is the guard's declared refusal (M1_MARKER, P0001); then (lines, ok): ok only when it names
+    exactly M1_VERSION. Read as 'not applicable after 20261203100000 (declared)'."""
+    text = raw
+    for line in raw.replace('\r\n', '\n').split('\n'):
+        try:
+            j = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(j, dict) and isinstance(j.get('message'), str):
+            text = j['message']
+            break
+    m = re.search(r'P0001: ' + M1_MARKER + r' ', text)
+    if not m:
+        return None
+    try:
+        got, _ = json.JSONDecoder().raw_decode(text[m.end():])
+    except ValueError:
+        return [f'NOT OK: {M1_MARKER} is not complete JSON'], False
+    if got != {'later_version': M1_VERSION}:
+        return [f'NOT OK: {M1_MARKER} without the later version {M1_VERSION}: {json.dumps(got)[:120]}'], False
+    return [f'not applicable after {M1_VERSION} (declared)'], True
+
+
+def m1_selftest(texts):
+    """the one-hunk proof (every changed stage file = its text as it ran plus M1_HUNK once) and the declared-refusal
+    reading; returns the number of failed cases"""
+    bad = 0
+    for f, want in sorted(M1_OLD_MD5.items()):
+        t = texts[f]
+        ok = t.count(M1_HUNK) == 1 and md5(t.replace(M1_HUNK, '', 1)) == want
+        bad += not ok
+        print(('ok   ' if ok else 'FAIL ') + f'one hunk: {f}: new {md5(t)} minus the guard refusal = {want} as it ran')
+    wrapj = lambda m: json.dumps({'message': 'Failed to run sql query: ERROR:  P0001: ' + m + '\nCONTEXT:  PL/pgSQL function inline_code_block line 12 at RAISE\n'}) + '\nkt-sql: HTTP 400\n'
+    for label, raw, want in (('the declared refusal after 20261203100000', wrapj(M1_MARKER + ' ' + json.dumps({'later_version': M1_VERSION})), True),
+                             ('the declared refusal naming another version', wrapj(M1_MARKER + ' ' + json.dumps({'later_version': '20261123170000'})), False),
+                             ('the declared refusal without its JSON', wrapj(M1_MARKER + ' {'), False)):
+        r = m1_declared(raw)
+        ok = r is not None and r[1] is want and (not want or r[0] == [f'not applicable after {M1_VERSION} (declared)'])
+        bad += not ok
+        print(('ok   ' if ok else 'FAIL ') + f'm1 refusal: {label}: {r}')
+    return bad
 
 
 def report(raw, expect=None):
@@ -1189,6 +1252,7 @@ def selftest(green_ok=False):
         print(f"{'ok ' if right else 'BAD'} {name}: report-structure ok={got}, expected {want} for {need!r}")
         bad += not right
     cases += scases
+    bad += m1_selftest({os.path.basename(p): v for p, v in OUTS.items()})
     print(f'selftest: {len(cases)} cases, {bad} wrong')
     return 1 if bad else 0
 

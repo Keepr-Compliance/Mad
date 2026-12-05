@@ -138,7 +138,13 @@ teardown() {  # 0 when clean; otherwise TEARDOWN NOT CLEAN with the ids and the 
 }
 precheck() {  # one read-only call; sets AUTH_BEFORE and ON; refuses (exit 1) unless clean, before anything is created
   guarded pre.sql precheck.sql
-  $K "$tmp/pre.sql" > "$tmp/pre.out" 2>&1 || { echo "refusing to start: precheck failed: $(head -c 300 "$tmp/pre.out")" >&2; exit 1; }
+  local rc=0
+  $K "$tmp/pre.sql" > "$tmp/pre.out" 2>&1 || rc=$?
+  # the guard's declared refusal once the database holds 20261203100000 (H4263CC_LATER): not a failure, exit 3
+  if grep -q 'H4263CC_LATER' "$tmp/pre.out"; then
+    echo "NOT APPLICABLE (declared): the database holds 20261203100000; nothing ran"; exit 3
+  fi
+  [ "$rc" = 0 ] || { echo "refusing to start: precheck failed: $(head -c 300 "$tmp/pre.out")" >&2; exit 1; }
   local line
   line="$(python3 -I "$here/verdict.py" precheck "$tmp/pre.out" "$1")" || { echo "refusing to start: ${line}" >&2; exit 1; }
   PROBE="$line"; AUTH_BEFORE="${line#ok auth_users=}"; AUTH_BEFORE="${AUTH_BEFORE%% *}"; ON="${line#* one_computer=}"; ON="${ON%% *}"
