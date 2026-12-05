@@ -371,11 +371,48 @@ def r0_report(raw, mode):
                    f'{nt1} (C1, C2) = {nt} + {R0_NEW_TABLES}' if ok else
                    f'NOT OK {mode}: see the lines above (a table that differs, the teardown raised, or session 1 did not finish)')
         return out, 'OK' if ok else 'NOT OK'
-    hit = 'public.billing_change_log' in str(res.get(det))
-    other = det == 'c2_vs_c1' and str(res.get('teardown', '')).startswith('RAISED')
-    out.append(f'CAUGHT {mode}: {det} names public.billing_change_log' if hit and not other else
+    # as declared (m1-sr-review.md "K1 at dda7f2f63" 1b, 1c): r0m: the teardown's own remainder RAISE naming the log's
+    # organization_id with 1 row; r0m2: the teardown did not raise and C2 has the log at C1 + 1
+    td = str(res.get('teardown', ''))
+    if det == 'teardown':
+        hit = td.startswith('RAISED race teardown: rows remain, nothing removed:') and '"public.billing_change_log.organization_id 1"' in td
+        other = False
+    else:
+        m = _re.search(r'(?:^|, )public\.billing_change_log (\d+)->(\d+)(?:,|$)', str(res.get(det)))
+        hit = bool(m) and int(m.group(2)) == int(m.group(1)) + 1
+        other = td.startswith('RAISED')
+    out.append(f'CAUGHT {mode}: {det} names public.billing_change_log as declared' if hit and not other else
                f'MISSED {mode}: {det} does not name public.billing_change_log as declared')
     return out, 'CAUGHT' if hit and not other else 'MISSED'
+
+def rehearsal_problems(rec=None, srcs=None, files=None):
+    """the recorded rehearsal sends (model REHEARSALS, REHEARSED_SOURCES): every R0 file recorded with its verdict, its
+    calls.log line naming the sent md5, and the file as generated still at that md5; every rehearsed text still at the md5
+    R0 ran (the window must commit those bytes, apart from session 1's declared edit)"""
+    rec = dict(getattr(M, 'REHEARSALS', {}) if rec is None else rec)
+    srcs = dict(getattr(M, 'REHEARSED_SOURCES', {}) if srcs is None else srcs)
+    if files is None:
+        files = {**{f: RACE_FILES.get(f, '') for f in RC.R0_FILES},
+                 **{f: OUTS.get(f'{REL}/{f}') or open(os.path.join(HERE, f), encoding='utf-8').read() for f in srcs}}
+    p = []
+    for f, (mode, _cp, det) in sorted(RC.R0_FILES.items()):
+        e = rec.get(f)
+        if not e:
+            p.append(f'rehearsal: {f} has no recorded send (REHEARSALS)')
+            continue
+        if e.get('verdict') != ('OK' if det is None else 'CAUGHT'):
+            p.append(f"rehearsal: {f} recorded {e.get('verdict')}, needs {'OK' if det is None else 'CAUGHT'}")
+        if f"\tsent {e.get('sent')}\t" not in e.get('call', '') or f"\trepo {e.get('sent')}\t" not in e.get('call', ''):
+            p.append(f'rehearsal: {f}: its calls.log line does not name the recorded md5 as repo and sent')
+        if _md5(files.get(f, '')) != e.get('sent'):
+            p.append(f"rehearsal: {f} is now {_md5(files.get(f, ''))}, rehearsed at {e.get('sent')}: send it again and record it")
+    for f, want in sorted(srcs.items()):
+        if _md5(files.get(f, '')) != want:
+            p.append(f'rehearsal: the rehearsed text {f} is now {_md5(files.get(f, ""))}, R0 ran it at {want}: a new rehearsal (R0, R0m, R0m2) is needed')
+    if set(srcs) != {'races/race-setup.sql', 'races/races-e-a.sql', 'races/race-teardown.sql', f'apply-{VERSION}.sql', f'rollback-{VERSION}.sql'}:
+        p.append(f'rehearsal: REHEARSED_SOURCES {sorted(srcs)} is not the setup, plain session 1, teardown, apply and rollback')
+    return p
+
 
 # R0's first send (2026-12-05, 42804): `ORDER BY 1 COLLATE "C"` collates the integer 1, not column 1. No generated text may put
 # COLLATE after an integer literal (outside comments)
@@ -742,7 +779,7 @@ if __name__ == '__main__':
               + [f'static {k}: {x}' for k, v in static_results().items() for x in v] + rollback_rules() + guard_query_problems() + KIT.answer_problems()
               + KIT.body_problems() + KIT.readme_problems() + unit_write_problems() + measured_text_problems()[0]
               + ([] if _md5(FX.TODO_FP) == FX.TODO_FP_MD5 else ['C-T1: the todo-tables fingerprint expression differs from its source (TODO_FP_MD5)'])
-              + copy_equality_problems() + comment_source_problems() + comment_line_problems() + composed_run_problems() + race_file_problems() + model_problems() + holder_file_problems() + r0_problems() + collate_literal_problems() + globals().get('R0_BUILD_PROBLEMS', []))
+              + copy_equality_problems() + comment_source_problems() + comment_line_problems() + composed_run_problems() + race_file_problems() + model_problems() + holder_file_problems() + r0_problems() + collate_literal_problems() + rehearsal_problems() + globals().get('R0_BUILD_PROBLEMS', []))
         for x in measured_text_problems()[1]:
             print(x)
         for x in sp:
@@ -985,11 +1022,37 @@ if __name__ == '__main__':
                                         ('R0m: the teardown raised naming the log', _env({**_good, 'mode': 'r0m', 'teardown_copy': 'race_teardown_m_order', 'teardown': 'RAISED race teardown: rows remain, nothing removed: {"public.billing_change_log.organization_id 1"}', 'c2_vs_c1': 'auth.users 5->6'}), 'r0m', 'CAUGHT'),
                                         ('R0m: the teardown did not raise', _env({**_good, 'mode': 'r0m', 'teardown_copy': 'race_teardown_m_order'}), 'r0m', 'MISSED'),
                                         ('R0m2: C2 differs in the log', _env({**_good, 'mode': 'r0m2', 'teardown_copy': 'race_teardown_m_order_unchecked', 'c2_vs_c1': _bcl}), 'r0m2', 'CAUGHT'),
-                                        ('R0m2: C2 equal', _env({**_good, 'mode': 'r0m2', 'teardown_copy': 'race_teardown_m_order_unchecked'}), 'r0m2', 'MISSED')):
+                                        ('R0m2: C2 equal', _env({**_good, 'mode': 'r0m2', 'teardown_copy': 'race_teardown_m_order_unchecked'}), 'r0m2', 'MISSED'),
+                                        ('R0m2: the log up by 2, not 1', _env({**_good, 'mode': 'r0m2', 'teardown_copy': 'race_teardown_m_order_unchecked', 'c2_vs_c1': 'public.billing_change_log 12->14'}), 'r0m2', 'MISSED'),
+                                        ('R0m2: another table named like the log', _env({**_good, 'mode': 'r0m2', 'teardown_copy': 'race_teardown_m_order_unchecked', 'c2_vs_c1': 'public.billing_change_log_x 12->13'}), 'r0m2', 'MISSED'),
+                                        ('R0m: the log named but not by the remainder RAISE', _env({**_good, 'mode': 'r0m', 'teardown_copy': 'race_teardown_m_order', 'teardown': 'RAISED race teardown refuses: {"public.billing_change_log.organization_id 1"}'}), 'r0m', 'MISSED'),
+                                        ('R0m: the log with 2 rows', _env({**_good, 'mode': 'r0m', 'teardown_copy': 'race_teardown_m_order', 'teardown': 'RAISED race teardown: rows remain, nothing removed: {"public.billing_change_log.organization_id 2"}'}), 'r0m', 'MISSED')):
             print(f'MUTATION APPLIED R0 reader: {_nm}')
             _v = r0_report(_raw, _mode)[1]
             print(('ok   ' if _v == _want else 'FAIL ') + f'R0 reader: {_nm}: {_v}, expected {_want}')
             rc = rc if _v == _want else 1
+        # a rehearsed text or an R0 file changed after its rehearsal (REHEARSALS)
+        _rf = {**{f: RACE_FILES[f] for f in RC.R0_FILES}, **{f: OUTS.get(f'{REL}/{f}') or open(os.path.join(HERE, f), encoding='utf-8').read() for f in M.REHEARSED_SOURCES}}
+        print(('ok   ' if not rehearsal_problems(files=_rf) else 'FAIL ') + 'rehearsal record green on the generated texts')
+        rc = rc if not rehearsal_problems(files=_rf) else 1
+        for _nm, _f, _a, _b in (('the teardown after its rehearsal (its backstop DELETE removed)', 'races/race-teardown.sql',
+                                 '  DELETE FROM public.billing_change_log WHERE organization_id = ANY (v_orgs);\n', ''),
+                                ('the setup after its rehearsal', 'races/race-setup.sql', '-- race-setup.sql (generated', '-- race-setup.sql  (generated'),
+                                ('M1 rollback after its rehearsal', f'rollback-{VERSION}.sql', 'cloud_message_files absent', 'cloud_message_files missing'),
+                                ('R0 after its send (one statement bound changed)', 'races/r0-rehearsal.sql', "SET LOCAL statement_timeout = '25s';", "SET LOCAL statement_timeout = '24s';")):
+            try:
+                _hit = rehearsal_problems(files={**_rf, _f: applied(f'rehearsal record: {_nm}', _rf[_f], _rf[_f].replace(_a, _b, 1))})
+            except NotApplied:
+                _hit, rc = [], 1
+            print(('ok   red: ' if _hit else 'FAIL stayed green: ') + f'rehearsal record: {_nm}' + (f' -> {_hit[0][:160]}' if _hit else ''))
+            rc = rc if _hit else 1
+        try:
+            _hit = rehearsal_problems(rec={k: v for k, v in M.REHEARSALS.items() if k != 'races/r0m2-rehearsal-teardown-order-unchecked.sql'}, files=_rf)
+            print('MUTATION APPLIED rehearsal record: R0m2 dropped from REHEARSALS')
+        except Exception as _e:
+            _hit = []
+        print(('ok   red: ' if _hit else 'FAIL stayed green: ') + 'rehearsal record: R0m2 not recorded' + (f' -> {_hit[0][:160]}' if _hit else ''))
+        rc = rc if _hit else 1
         # COLLATE after an integer literal (R0's first send, 42804)
         _tf = f'{REL}/races/race-teardown.sql'
         try:

@@ -355,3 +355,24 @@ COMPOSED_RUNS = {
         },
     },
 }
+
+# Rehearsal sends (dry-run database only; rolled back; the pre-M1 layout), m1-sr-review.md "K1 at dda7f2f63" 1a-c: each R0 file
+# as sent (kind rehearsal sends it unchanged) and the texts R0 rehearsed. gen.py check is red when an R0 file or a rehearsed
+# text no longer has the md5 recorded here: window D2 must commit the bytes R0 ran, apart from the declared edit of session 1
+# (its wait removed, UCOPY_EDITS race_s1_plain_nowait). A change needs a new rehearsal and a new record.
+REHEARSALS = {
+    'races/r0-rehearsal.sql': {'call': '2026-12-05T03:41:24Z\t1.5s\tMad-4272-k1/supabase/tests/backlog-4271-m1/races/r0-rehearsal.sql\trepo cebd3a1b8c55cf7d49073430d5593c9d\tsent cebd3a1b8c55cf7d49073430d5593c9d\tkt-sql: HTTP 400\tr0c', 'sent': 'cebd3a1b8c55cf7d49073430d5593c9d', 'verdict': 'OK',
+                               'report': 'OK r0: setup, session 1 and teardown ran; C2 = C1 and C3 = C0 in every table; tables compared 170 (C0, C3), 174 (C1, C2) = 170 + 4'},
+    'races/r0m-rehearsal-teardown-order.sql': {'call': '2026-12-05T03:41:44Z\t1.0s\tMad-4272-k1/supabase/tests/backlog-4271-m1/races/r0m-rehearsal-teardown-order.sql\trepo adc5ffe800b0deffd91f22b242762504\tsent adc5ffe800b0deffd91f22b242762504\tkt-sql: HTTP 400\tr0m', 'sent': 'adc5ffe800b0deffd91f22b242762504', 'verdict': 'CAUGHT',
+                                               'report': 'teardown: RAISED race teardown: rows remain, nothing removed: {"public.billing_change_log.organization_id 1"}'},
+    'races/r0m2-rehearsal-teardown-order-unchecked.sql': {'call': '2026-12-05T03:42:02Z\t0.8s\tMad-4272-k1/supabase/tests/backlog-4271-m1/races/r0m2-rehearsal-teardown-order-unchecked.sql\trepo b53539d122b38ed844d84a6118817eae\tsent b53539d122b38ed844d84a6118817eae\tkt-sql: HTTP 400\tr0m2', 'sent': 'b53539d122b38ed844d84a6118817eae', 'verdict': 'CAUGHT',
+                                                          'report': 'c2_vs_c1: public.billing_change_log 0->1 (teardown did not raise)'},
+}
+REHEARSED_SOURCES = {'races/race-setup.sql': 'ff41c830c95484fc2a7a086ec2acd63e', 'races/races-e-a.sql': '7689da491cdb7093aa79ead2fb55646c',
+                     'races/race-teardown.sql': '9aea78ff36e5d45c5617db9cf291e782', 'apply-20261203100000.sql': '9851b5458859cf3d1081818b8f54d6a7',
+                     'rollback-20261203100000.sql': 'fddf64c3c4213ea20a298ae5db90bc6a'}
+# Earlier R0 sends, for the record: r0 2026-12-05T02:11:42Z sent b559d434 NOT OK 42804 (teardown ORDER BY 1 COLLATE, fixed
+# 9cda25c7d); r0b 2026-12-05T03:01:21Z sent 10cd13de OK r0 (170 tables) at the text before c1_vs_c0 / tables_c1 (bcfed7641).
+# T0, the read-only live trigger list (a scratch file, nas/t0-triggers.sql 813cce0ad42a5ebcb9973c1bbe102735 = the review's
+# section 6 text with fp-db's guard): '2026-12-05T03:42:13Z\t0.6s\tMad/scratchpad/4271/k1/nas/t0-triggers.sql\trepo 813cce0ad42a5ebcb9973c1bbe102735\tsent 813cce0ad42a5ebcb9973c1bbe102735\tkt-sql: HTTP 400\tt0' -> NO RESULT, 42725 text || "char" at the
+# event-trigger statement. NOT SATISFIED: t0b-triggers.sql (54d798d4a56933585396326e262216e3, evtenabled::text) is not sent.
