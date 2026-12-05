@@ -327,7 +327,18 @@ RACE_RULINGS = {
 
 # Window D2 results of the race pairs (filled after the holder's sends): {stage: {'a_md5', 'b_md5', 'a_call', 'b_call',
 # 'verdict'}}. `check --pr` is red until each pair reads OK here at its files' md5s (the plain pair also needs its twin OK).
-RACE_RESULTS = {}
+RACE_RESULTS = {
+    # window D2, 2026-12-05 (M1 committed by D2-2; the lane's holder; the launcher d2/race-pair.sh 18085051); read with gen.py pair
+    'races-e-m': {'a_md5': '738271b647933ac377b4b889e3913d27', 'b_md5': '1f28a8846c86827c17c0c8dd64ef088d',
+                  'a_call': '2026-12-05T05:13:30Z\t1.0s\tMad-4272-k1/supabase/tests/backlog-4271-m1/races/races-e-m-a.sql\trepo 738271b647933ac377b4b889e3913d27\tsent 738271b647933ac377b4b889e3913d27\tkt-sql: HTTP 200\td2-races-e-m-a',
+                  'b_call': '2026-12-05T05:13:30Z\t1.0s\tMad-4272-k1/supabase/tests/backlog-4271-m1/races/races-e-m-b.sql\trepo 1f28a8846c86827c17c0c8dd64ef088d\tsent 1f28a8846c86827c17c0c8dd64ef088d\tkt-sql: HTTP 400\td2-races-e-m-b',
+                  'verdict': 'OK', 'report': 'OK races-e-m: session 1 committed after RACE_BLOCKED_SEEN (waited_ms=54 tuple_lock_on=cloud_messages); session 2 CAUGHT as declared (R8em2 waited_ms=149)'},
+    'races-e': {'a_md5': '7689da491cdb7093aa79ead2fb55646c', 'b_md5': '8932dd93ebb6a9734d6051838f8cbf26',
+                'a_call': '2026-12-05T05:14:21Z\t1.1s\tMad-4272-k1/supabase/tests/backlog-4271-m1/races/races-e-a.sql\trepo 7689da491cdb7093aa79ead2fb55646c\tsent 7689da491cdb7093aa79ead2fb55646c\tkt-sql: HTTP 200\td2-races-e-a',
+                'b_call': '2026-12-05T05:14:21Z\t1.2s\tMad-4272-k1/supabase/tests/backlog-4271-m1/races/races-e-b.sql\trepo 8932dd93ebb6a9734d6051838f8cbf26\tsent 8932dd93ebb6a9734d6051838f8cbf26\tkt-sql: HTTP 400\td2-races-e-b',
+                'verdict': 'OK', 'condition': 'counts only with its twin races-e-m read OK (CAUGHT) in the same window: both recorded here from window D2',
+                'report': 'OK races-e: session 1 committed after RACE_BLOCKED_SEEN (waited_ms=105 tuple_lock_on=cloud_messages); session 2 PASS as declared (R8e waited_ms=48; M intact, E\'s link live)'},
+}
 
 # Stages whose text changed after their measurement (MEASURED_MS names the measured repo md5 in its calls.log line). Each is
 # re-sent and re-measured in window D1 (nas-plan.md); plain check prints them as STALE and stays honest about it;
@@ -381,4 +392,41 @@ T0_CALLS = {
            'verdict': 'NO RESULT', 'report': '42725 operator is not unique: text || "char" (the event-trigger statement of the review text)'},
     't0b': {'call': '2026-12-05T04:26:48Z\t0.7s\tMad/scratchpad/4271/k1/nas/t0b-triggers.sql\trepo 54d798d4a56933585396326e262216e3\tsent 54d798d4a56933585396326e262216e3\tkt-sql: HTTP 400\tt0b', 'sent': '54d798d4a56933585396326e262216e3',
             'verdict': 'DIFF', 'report': 'DIFF t0: 0 FAIL, 8 DIFF on the closure; 12 live triggers outside it not in the migrations, 0 migration triggers outside it absent live'},
+}
+
+
+# Window D2, 2026-12-05 05:11-05:15 UTC (the lane's holder, after the reviewer's go at c73690493): every call other than the two
+# pairs (RACE_RESULTS), each with its calls.log line and the answer read with gen.py report / pre / fpdb or compared byte for byte.
+# gen.py check holds each line to its sent md5 and label, and every file of this folder named in a line to the repo md5 the line
+# names. Final state read after D2-15 (d2-window/d2-final-state): ledger max 20261123180000, no M1 row, no tagged race rows, 0
+# other active backends.
+WINDOW_D2 = {
+    'd2-1-fp-pre': ('2026-12-05T05:11:15Z\t0.7s\tMad/scratchpad/4271/k1/nas-rollback-m1/fp-pre.sql\trepo 62105f05a6fc536e62275199264dda9e\tsent 62105f05a6fc536e62275199264dda9e\tkt-sql: HTTP 200\td2-1-fp-pre',
+        'byte-equal to nas-rollback-m1/s4-fp-pre-1.out (1f1827dc38f89c0c4d2051912b59e025)'),
+    'd2-2-apply': ('2026-12-05T05:11:22Z\t1.1s\tMad-4272-k1/supabase/tests/backlog-4271-m1/apply-20261203100000.sql\trepo 9851b5458859cf3d1081818b8f54d6a7\tsent 9851b5458859cf3d1081818b8f54d6a7\tkt-sql: HTTP 200\td2-2-apply',
+        'HTTP 200 (M1 committed)'),
+    'd2-3-apply-again': ('2026-12-05T05:11:27Z\t0.8s\tMad-4272-k1/supabase/tests/backlog-4271-m1/apply-20261203100000.sql\trepo 9851b5458859cf3d1081818b8f54d6a7\tsent 9851b5458859cf3d1081818b8f54d6a7\tkt-sql: HTTP 400\td2-3-apply-again',
+        'HTTP 400 23505 duplicate key value violates unique constraint "schema_migrations_pkey"'),
+    'd2-4-canary': ('2026-12-05T05:11:34Z\t0.8s\tMad-4272-k1/supabase/tests/backlog-4271-m1/harness-m1-controls-3.sql\trepo 6028f974928eaaa0f15f9b9b64a5de35\tsent ce5491ba7f42efc41fcc303ae6ccdf65\tkt-sql: HTTP 400\td2-4-canary',
+        'OK controls-3: units=11 problems=0'),
+    'd2-5-fpdb': ('2026-12-05T05:11:47Z\t0.7s\tMad-4272-k1/supabase/tests/backlog-4271-m1/races/fp-db.sql\trepo 964ebd3e8f81e7e0e66d01264b8c4267\tsent 964ebd3e8f81e7e0e66d01264b8c4267\tkt-sql: HTTP 400\td2-5-fpdb',
+        'FPDB_RESULT md5 4bc98cd79b348b73b498ee60d3b1ccda tables 174 (= R0 170 + 4)'),
+    'd2-5b-fpdb': ('2026-12-05T05:12:56Z\t0.6s\tMad-4272-k1/supabase/tests/backlog-4271-m1/races/fp-db.sql\trepo 964ebd3e8f81e7e0e66d01264b8c4267\tsent 964ebd3e8f81e7e0e66d01264b8c4267\tkt-sql: HTTP 400\td2-5b-fpdb',
+        'EQUAL to d2-5-fpdb (gen.py fpdb)'),
+    'd2-6-setup': ('2026-12-05T05:13:11Z\t0.8s\tMad-4272-k1/supabase/tests/backlog-4271-m1/races/race-setup.sql\trepo ff41c830c95484fc2a7a086ec2acd63e\tsent ff41c830c95484fc2a7a086ec2acd63e\tkt-sql: HTTP 200\td2-6-setup',
+        'HTTP 200; RACE_SETUP_FP p 0c5fdd7a18a55921a5fabae036e703bd; RACE_SETUP_FP t 05ff4f309ea33b115732f1b84d645559'),
+    'd2-7-pre-twin': ('2026-12-05T05:13:16Z\t0.6s\tMad-4272-k1/supabase/tests/backlog-4271-m1/races/races-e-m-pre.sql\trepo 4e647195158572532036b364c4862b8b\tsent 4e647195158572532036b364c4862b8b\tkt-sql: HTTP 400\td2-7-pre-twin',
+        "OK races-e-m-pre: 0 other active backends, pre-state, fingerprint = the setup's"),
+    'd2-9-pre-plain': ('2026-12-05T05:14:09Z\t0.6s\tMad-4272-k1/supabase/tests/backlog-4271-m1/races/races-e-pre.sql\trepo b36cf4eefe18a213e042192838c3de5b\tsent b36cf4eefe18a213e042192838c3de5b\tkt-sql: HTTP 400\td2-9-pre-plain',
+        "OK races-e-pre: 0 other active backends, pre-state, fingerprint = the setup's"),
+    'd2-11-teardown': ('2026-12-05T05:14:38Z\t0.8s\tMad-4272-k1/supabase/tests/backlog-4271-m1/races/race-teardown.sql\trepo 9aea78ff36e5d45c5617db9cf291e782\tsent 9aea78ff36e5d45c5617db9cf291e782\tkt-sql: HTTP 200\td2-11-teardown',
+        'HTTP 200; RACE_TEARDOWN removed owners 1 organizations 1 log_backstop 0 remaining 0'),
+    'd2-12-fpdb': ('2026-12-05T05:14:44Z\t0.7s\tMad-4272-k1/supabase/tests/backlog-4271-m1/races/fp-db.sql\trepo 964ebd3e8f81e7e0e66d01264b8c4267\tsent 964ebd3e8f81e7e0e66d01264b8c4267\tkt-sql: HTTP 400\td2-12-fpdb',
+        'EQUAL to d2-5-fpdb (gen.py fpdb)'),
+    'd2-13-rollback': ('2026-12-05T05:14:54Z\t0.8s\tMad-4272-k1/supabase/tests/backlog-4271-m1/rollback-20261203100000.sql\trepo fddf64c3c4213ea20a298ae5db90bc6a\tsent fddf64c3c4213ea20a298ae5db90bc6a\tkt-sql: HTTP 200\td2-13-rollback',
+        'HTTP 200 (M1 rolled back)'),
+    'd2-14-rollback-again': ('2026-12-05T05:15:01Z\t0.6s\tMad-4272-k1/supabase/tests/backlog-4271-m1/rollback-20261203100000.sql\trepo fddf64c3c4213ea20a298ae5db90bc6a\tsent fddf64c3c4213ea20a298ae5db90bc6a\tkt-sql: HTTP 400\td2-14-rollback-again',
+        'HTTP 400 P0001 ROLLBACK 20261203100000: not at the expected state, containing "cloud_message_files absent (20261203100000 is not applied)"'),
+    'd2-15-fp-pre': ('2026-12-05T05:15:02Z\t0.7s\tMad/scratchpad/4271/k1/nas-rollback-m1/fp-pre.sql\trepo 62105f05a6fc536e62275199264dda9e\tsent 62105f05a6fc536e62275199264dda9e\tkt-sql: HTTP 200\td2-15-fp-pre',
+        'byte-equal to d2-1-fp-pre'),
 }

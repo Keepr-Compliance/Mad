@@ -417,6 +417,49 @@ def rehearsal_problems(rec=None, srcs=None, files=None):
     return p
 
 
+D2_LABELS = ('d2-1-fp-pre', 'd2-2-apply', 'd2-3-apply-again', 'd2-4-canary', 'd2-5-fpdb', 'd2-5b-fpdb', 'd2-6-setup', 'd2-7-pre-twin',
+             'd2-9-pre-plain', 'd2-11-teardown', 'd2-12-fpdb', 'd2-13-rollback', 'd2-14-rollback-again', 'd2-15-fp-pre')
+
+
+def window_d2_problems(results=None, window=None, files=None):
+    """window D2 as recorded (model RACE_RESULTS for the two pairs, WINDOW_D2 for every other call): each calls.log line names
+    its label and its sent md5; each file of this folder named in a line still has the repo md5 the line names; both pairs
+    recorded OK at their files' md5s with their lines"""
+    results = dict(getattr(M, 'RACE_RESULTS', {}) if results is None else results)
+    window = dict(getattr(M, 'WINDOW_D2', {}) if window is None else window)
+    pre = f'Mad-4272-k1/{REL}/'
+    def text(rel):
+        if files is not None and rel in files:
+            return files[rel]
+        return OUTS.get(f'{REL}/{rel}') or (open(os.path.join(HERE, rel), encoding='utf-8').read() if os.path.exists(os.path.join(HERE, rel)) else '')
+    def line_problems(name, line):
+        f = line.split('\t')
+        if len(f) < 7 or not f[4].startswith('sent ') or not f[3].startswith('repo ') or f[6] != name:
+            return [f'window D2: {name}: not a calls.log line naming its repo md5, sent md5 and label']
+        rel = f[2][len(pre):] if f[2].startswith(pre) else None
+        if rel is not None and _md5(text(rel)) != f[3][5:]:
+            return [f'window D2: {name}: {rel} is now {_md5(text(rel))}, sent in the window at repo {f[3][5:]}']
+        return []
+    p = []
+    for k in D2_LABELS:
+        if k not in window:
+            p.append(f'window D2: {k} not recorded (WINDOW_D2)')
+    for k, (line, verdict) in sorted(window.items()):
+        p += line_problems(k, line)
+        if not verdict:
+            p.append(f'window D2: {k} without its answer')
+    for st in sorted(M.RACE_PAIRS):
+        e = results.get(st) or {}
+        for side in ('a', 'b'):
+            line = e.get(f'{side}_call', '')
+            p += line_problems(f'd2-{st}-{side}', line) if line else [f'window D2: pair {st} session {side}: no calls.log line']
+            if line and f"\tsent {e.get(f'{side}_md5')}\t" not in line:
+                p.append(f'window D2: pair {st} session {side}: the line does not name the recorded md5')
+        if e.get('verdict') != 'OK':
+            p.append(f'window D2: pair {st} not recorded OK')
+    return p
+
+
 # R0's first send (2026-12-05, 42804): `ORDER BY 1 COLLATE "C"` collates the integer 1, not column 1. No generated text may put
 # COLLATE after an integer literal (outside comments)
 INT_COLLATE = _re.compile(r'(?i)(?<![\w.$"\'])\d+\s+COLLATE\b')
@@ -782,7 +825,7 @@ if __name__ == '__main__':
               + [f'static {k}: {x}' for k, v in static_results().items() for x in v] + rollback_rules() + guard_query_problems() + KIT.answer_problems()
               + KIT.body_problems() + KIT.readme_problems() + unit_write_problems() + measured_text_problems()[0]
               + ([] if _md5(FX.TODO_FP) == FX.TODO_FP_MD5 else ['C-T1: the todo-tables fingerprint expression differs from its source (TODO_FP_MD5)'])
-              + copy_equality_problems() + comment_source_problems() + comment_line_problems() + composed_run_problems() + race_file_problems() + model_problems() + holder_file_problems() + r0_problems() + collate_literal_problems() + rehearsal_problems() + globals().get('R0_BUILD_PROBLEMS', []))
+              + copy_equality_problems() + comment_source_problems() + comment_line_problems() + composed_run_problems() + race_file_problems() + model_problems() + holder_file_problems() + r0_problems() + collate_literal_problems() + rehearsal_problems() + window_d2_problems() + globals().get('R0_BUILD_PROBLEMS', []))
         for x in measured_text_problems()[1]:
             print(x)
         for x in sp:
@@ -1066,6 +1109,20 @@ if __name__ == '__main__':
             _hit = []
         print(('ok   red: ' if _hit else 'FAIL stayed green: ') + 'rehearsal record: R0m2 not recorded' + (f' -> {_hit[0][:160]}' if _hit else ''))
         rc = rc if _hit else 1
+        # window D2 as recorded (RACE_RESULTS, WINDOW_D2)
+        print(('ok   ' if not window_d2_problems() else 'FAIL ') + 'window D2 record green on the generated texts')
+        rc = rc if not window_d2_problems() else 1
+        _fd = OUTS[f'{REL}/races/fp-db.sql']
+        _rr = {k: dict(v) for k, v in M.RACE_RESULTS.items()}
+        for _nm, _kw in (('fp-db.sql changed after the window', {'files': {'races/fp-db.sql': applied('window D2: fp-db.sql changed after the window', _fd, _fd.replace("SET LOCAL statement_timeout = '25s';", "SET LOCAL statement_timeout = '24s';", 1))}}),
+                         ('the twin\'s session 2 line naming another sent md5', {'results': {**_rr, 'races-e-m': {**_rr['races-e-m'], 'b_call': applied('window D2: twin session 2 line with another sent md5', _rr['races-e-m']['b_call'], _rr['races-e-m']['b_call'].replace('sent 1f28a884', 'sent 1f28a885', 1))}}}),
+                         ('the teardown call not recorded', {'window': {k: v for k, v in M.WINDOW_D2.items() if k != 'd2-11-teardown'}}),
+                         ('the plain pair not recorded OK', {'results': {**_rr, 'races-e': {**_rr['races-e'], 'verdict': 'NO RESULT'}}})):
+            _hit = window_d2_problems(**_kw)
+            if _nm in ('the teardown call not recorded', 'the plain pair not recorded OK'):
+                print(f'MUTATION APPLIED window D2: {_nm}')
+            print(('ok   red: ' if _hit else 'FAIL stayed green: ') + f'window D2: {_nm}' + (f' -> {_hit[0][:160]}' if _hit else ''))
+            rc = rc if _hit else 1
         # COLLATE after an integer literal (R0's first send, 42804)
         _tf = f'{REL}/races/race-teardown.sql'
         try:
