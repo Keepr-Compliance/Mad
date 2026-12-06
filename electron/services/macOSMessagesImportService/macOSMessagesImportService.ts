@@ -108,6 +108,7 @@ import type {
   AttachmentsRefusedForSpace,
   ImportRefusedForDiskSpace,
   ImportRunOptions,
+  StoreRunContext,
 } from "./types";
 
 import {
@@ -175,6 +176,15 @@ class MacOSMessagesImportService {
   private forceReimportInProgress = false;
   /** Max import duration before auto-reset (10 minutes) */
   private static readonly MAX_IMPORT_DURATION_MS = 10 * 60 * 1000;
+  /**
+   * BACKLOG-4274 MF4b: who set `isImporting`. A background-owned flag is not
+   * reset by the person's first click: that click aborts the background run.
+   */
+  private importOwner: "background" | "interactive" | null = null;
+  /** BACKLOG-4274 MF4b: when a click aborted the background run that owns the flag. */
+  private backgroundAbortedAt: number | null = null;
+  /** BACKLOG-4274 MF4b: how long an aborted background run may take to stop before a click resets its flag. */
+  private static readonly BACKGROUND_ABORT_GRACE_MS = 60 * 1000;
   /**
    * BACKLOG-2797: settles once the in-flight run has fully released the service
    * (AFTER `importMessages`' finally), so a superseding force run can wait for it.
@@ -357,8 +367,37 @@ class MacOSMessagesImportService {
       }
     }
 
+    const background = options?.background === true;
+
     // Check if import flag is stuck (been true for too long)
-    if (this.isImporting && this.importStartedAt) {
+    //
+    // BACKLOG-4274 X9: a background caller never takes this reset; it is refused
+    // below while the flag is set. MF4b: a flag the BACKGROUND set is not reset
+    // by the person's first call either — that call aborts the background run
+    // (its own controller) and is refused; a call more than 60 s after that
+    // abort, with the flag still set, resets it as before (the run is hung).
+    if (this.isImporting && this.importStartedAt && !background && this.importOwner === "background") {
+      const now = Date.now();
+      if (this.backgroundAbortedAt === null) {
+        if (now - this.importStartedAt > MacOSMessagesImportService.MAX_IMPORT_DURATION_MS) {
+          logService.warn(
+            "Background import running for over 10 minutes; stopping it for this import",
+            MacOSMessagesImportService.SERVICE_NAME
+          );
+          this.backgroundAbortedAt = now;
+          this.abortController?.abort();
+        }
+      } else if (now - this.backgroundAbortedAt > MacOSMessagesImportService.BACKGROUND_ABORT_GRACE_MS) {
+        logService.warn(
+          `Background import did not stop ${Math.round((now - this.backgroundAbortedAt) / 1000)}s after it was aborted, auto-resetting`,
+          MacOSMessagesImportService.SERVICE_NAME
+        );
+        this.isImporting = false;
+        this.importStartedAt = null;
+        this.importOwner = null;
+        this.backgroundAbortedAt = null;
+      }
+    } else if (this.isImporting && this.importStartedAt && !background) {
       const elapsed = Date.now() - this.importStartedAt;
       if (elapsed > MacOSMessagesImportService.MAX_IMPORT_DURATION_MS) {
         logService.warn(
@@ -367,6 +406,8 @@ class MacOSMessagesImportService {
         );
         this.isImporting = false;
         this.importStartedAt = null;
+        this.importOwner = null;
+        this.backgroundAbortedAt = null;
       }
     }
 
@@ -379,7 +420,10 @@ class MacOSMessagesImportService {
     // else, and throwing turned the transaction trigger colliding with a user's
     // own sync into "Sync Completed with Errors".
     if (this.isImporting) {
-      logService.warn(
+      // BACKLOG-4274: a background check meeting a running import is routine
+      // (once a minute during a long import), so it is not a warning.
+      (background ? logService.debug : logService.warn).call(
+        logService,
         "Import already in progress, skipping duplicate request",
         MacOSMessagesImportService.SERVICE_NAME
       );
@@ -404,13 +448,14 @@ class MacOSMessagesImportService {
 
     this.isImporting = true;
     this.importStartedAt = Date.now();
+    this.importOwner = background ? "background" : "interactive";
+    this.backgroundAbortedAt = null;
     // TASK-2047: Create AbortController for clean cancellation
     //
     // BACKLOG-4274 X3: every run gets its OWN controller; `runController` is
     // this run's, captured so nothing aimed at this run can reach a later one.
     const runController = new AbortController();
     this.abortController = runController;
-    const background = options?.background === true;
 
     // BACKLOG-2776: consume a cancel that arrived in the gap before this run
     // took hold. Aborting the controller here (rather than returning early)
@@ -465,12 +510,18 @@ class MacOSMessagesImportService {
     this.currentRun = run;
 
     try {
-      return await this.doImport(userId, onProgress, startTime, plan);
+      return await this.doImport(userId, onProgress, startTime, plan, runController.signal);
     } finally {
       detachSignal?.();
-      this.isImporting = false;
-      this.importStartedAt = null;
-      this.abortController = null;
+      // BACKLOG-4274 MF4b: a run whose flag was reset (hung, then a click took
+      // over) must not clear the flags of the run that replaced it.
+      if (this.abortController === runController) {
+        this.isImporting = false;
+        this.importStartedAt = null;
+        this.importOwner = null;
+        this.backgroundAbortedAt = null;
+        this.abortController = null;
+      }
       if (forceReimport) {
         this.forceReimportInProgress = false;
       }
@@ -560,9 +611,16 @@ class MacOSMessagesImportService {
     userId: string,
     onProgress: ImportProgressCallback | undefined,
     startTime: number,
-    plan: ImportPlan
+    plan: ImportPlan,
+    /**
+     * BACKLOG-4274 MF4b: THIS run's signal. Every cancellation check reads it,
+     * not `this.abortController`, which a later run owns once a hung run's flag
+     * has been reset.
+     */
+    runSignal?: AbortSignal
   ): Promise<MacOSImportResult> {
     const forceReimport = plan.mode === "reprocess";
+    const aborted = (): boolean => (runSignal ?? this.abortController?.signal)?.aborted === true;
     // Check platform - macOS only
     if (os.platform() !== "darwin") {
       return {
@@ -713,7 +771,7 @@ class MacOSMessagesImportService {
         // waited out a 35-second delete of 162,961 messages, because the flag
         // was only read between phases. There is no delete to skip any more,
         // but the early exit is still the cheapest possible answer to a cancel.
-        if (this.abortController?.signal.aborted) {
+        if (aborted()) {
           logService.warn(
             "Force reimport cancelled before it started — nothing was touched",
             MacOSMessagesImportService.SERVICE_NAME
@@ -1027,7 +1085,7 @@ class MacOSMessagesImportService {
 
         while (fetchedCount < totalMessageCount) {
           // Check for cancellation (legacy flag and AbortSignal)
-          if (this.abortController?.signal.aborted) {
+          if (aborted()) {
             queryProgressBar.stop();
             logService.warn(
               `Import cancelled during query phase at ${fetchedCount}/${totalMessageCount}`,
@@ -1120,10 +1178,10 @@ class MacOSMessagesImportService {
         );
 
         // Store messages to app database
-        const messageResult = await this.storeMessages(userId, allMessages, chatMembersMap, chatAccountMap, onProgress, staging);
+        const messageResult = await this.storeMessages(userId, allMessages, chatMembersMap, chatAccountMap, onProgress, staging, { signal: runSignal });
 
         // Store attachments (TASK-1012)
-        const attachmentResult = await this.storeAttachments(userId, attachments, messageResult.messageIdMap, onProgress, staging);
+        const attachmentResult = await this.storeAttachments(userId, attachments, messageResult.messageIdMap, onProgress, staging, { signal: runSignal });
 
         const duration = Date.now() - startTime;
 
@@ -1206,7 +1264,7 @@ class MacOSMessagesImportService {
         // re-import must not, because a partial rebuild is not a re-import of
         // anything. Returning here means the swap below never runs, so the store
         // the user already had simply stays where it is.
-        if (staging && this.abortController?.signal.aborted) {
+        if (staging && aborted()) {
           logService.warn(
             `Force reimport cancelled after staging ${messageResult.stored} messages — the message store was never touched`,
             MacOSMessagesImportService.SERVICE_NAME
@@ -1378,7 +1436,7 @@ class MacOSMessagesImportService {
           // outcome must say so or the UI reports a stopped import as a clean
           // finish. The controller is still live here; `importMessages` nulls it
           // in its `finally`, after this return.
-          cancelled: this.abortController?.signal.aborted || undefined,
+          cancelled: aborted() || undefined,
         };
       } catch (error) {
         await dbClose();
@@ -1552,8 +1610,11 @@ class MacOSMessagesImportService {
      * BACKLOG-2790: non-null on a force re-import — writes go to the staging
      * table instead of to `messages`, and the dedup read is scoped to it.
      */
-    staging?: ForceStaging | null
+    staging?: ForceStaging | null,
+    /** BACKLOG-4274: the run this store belongs to (its signal). */
+    run?: StoreRunContext
   ): Promise<{ stored: number; skipped: number; retagged: number; nullThreadIdCount: number; messageIdMap: Map<string, string> }> {
+    const aborted = (): boolean => (run?.signal ?? this.abortController?.signal)?.aborted === true;
     // Map of macOS message GUID -> internal message ID (TASK-1012)
     const messageIdMap = new Map<string, string>();
 
@@ -1676,7 +1737,7 @@ class MacOSMessagesImportService {
       // BACKLOG-2748: pinned by `macOSMessagesImportService.cancel-2748.test.ts`
       // — cancelling on the first progress event must leave exactly the first
       // BATCH_SIZE messages stored, not the whole corpus.
-      if (this.abortController?.signal.aborted) {
+      if (aborted()) {
         msgProgressBar.stop();
         logService.warn(
           `Import cancelled at batch ${batchNum}/${totalBatches}`,
@@ -2012,13 +2073,16 @@ class MacOSMessagesImportService {
     messageIdMap: Map<string, string>,
     onProgress?: ImportProgressCallback,
     /** BACKLOG-2790: non-null on a force re-import — see `forceStaging.ts`. */
-    staging?: ForceStaging | null
+    staging?: ForceStaging | null,
+    /** BACKLOG-4274: the run this store belongs to (its signal). */
+    run?: StoreRunContext
   ): Promise<{
     stored: number;
     skipped: number;
     updated: number;
     refusedForSpace?: AttachmentsRefusedForSpace;
   }> {
+    const aborted = (): boolean => (run?.signal ?? this.abortController?.signal)?.aborted === true;
     if (attachments.length === 0) {
       return { stored: 0, skipped: 0, updated: 0 };
     }
@@ -2247,7 +2311,7 @@ class MacOSMessagesImportService {
       // long after the user asked it to stop. Pinned by
       // `macOSMessagesImportService.cancel-2748.test.ts`, which cancels at the
       // third of twelve attachments and asserts exactly three files exist.
-      if (this.abortController?.signal.aborted) {
+      if (aborted()) {
         attachProgressBar.stop();
         logService.warn(
           `Attachment import cancelled at ${processed}/${totalAttachments}`,

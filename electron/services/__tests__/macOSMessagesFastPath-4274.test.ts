@@ -248,7 +248,10 @@ macOnly("C-FAST-10: cancel is run-scoped", () => {
     storeSpy = jest.spyOn(svc, "storeMessages").mockImplementation(async () => {
       storeCalls++;
       storeEntered?.();
-      if (storeGate) await storeGate;
+      // Each gate holds exactly one run (the next run to reach storage).
+      const gate = storeGate;
+      storeGate = null;
+      if (gate) await gate;
       return { stored: 0, skipped: 0, retagged: 0, nullThreadIdCount: 0, messageIdMap: new Map() };
     });
     attSpy = jest.spyOn(svc, "storeAttachments").mockImplementation(async () => ({ stored: 0, updated: 0, skipped: 0 }));
@@ -389,5 +392,130 @@ macOnly("C-FAST-10: cancel is run-scoped", () => {
     release();
     expect(wasCancelled(await running)).toBe(true);
     expect(wasCancelled(await macOSMessagesImportService.importMessages("u1", undefined, plan()))).toBe(false);
+  });
+  // ==========================================================================
+  // C-FAST-18, C-FLAG-1…3 (BACKLOG-4274 X9, MF4b): the import flag has an owner
+  // ==========================================================================
+  //
+  // Fake wall clock on `Date.now` only: the chat.db reads and the service's
+  // event-loop yields stay real.
+  describe("the import flag's owner (X9, MF4b)", () => {
+    let clock = 0;
+    let nowSpy: jest.SpyInstance;
+    const MIN = 60_000;
+    beforeEach(() => {
+      clock = Date.UTC(2026, 11, 6, 12, 0, 0);
+      nowSpy = jest.spyOn(Date, "now").mockImplementation(() => clock);
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      (require("../logService").default.warn as jest.Mock).mockClear();
+    });
+    afterEach(() => nowSpy.mockRestore());
+
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const warns = (): string[] => (require("../logService").default.warn as jest.Mock).mock.calls.map((c) => String(c[0]));
+
+    it("C-FAST-18: an interactive run in flight for 11 min; a background call is refused, takes no reset, starts nothing", async () => {
+      const { running, release } = await startHeld();
+      clock += 11 * MIN;
+      const bg = await macOSMessagesImportService.importMessages("u1", undefined, plan(), {
+        background: true,
+        signal: new AbortController().signal,
+      });
+      expect(bg.alreadyInProgress).toBe(true);
+      expect(svc.isImporting).toBe(true);
+      expect(storeCalls).toBe(1);
+      release();
+      const mine = await running;
+      expect(mine.success).toBe(true);
+      expect(wasCancelled(mine)).toBe(false);
+    });
+
+    it("C-FAST-18: a background-owned flag 11 min old; another BACKGROUND call is refused and does not abort the run", async () => {
+      const { running, release } = await startHeld({ background: true, signal: new AbortController().signal });
+      clock += 11 * MIN;
+      const again = await macOSMessagesImportService.importMessages("u1", undefined, plan(), {
+        background: true,
+        signal: new AbortController().signal,
+      });
+      expect(again.alreadyInProgress).toBe(true);
+      expect(storeCalls).toBe(1);
+      release();
+      expect(wasCancelled(await running)).toBe(false);
+    });
+
+    it("C-FLAG-1: background run alive 11 min; the first click is refused, aborts the background run, starts no second run", async () => {
+      const { running, release } = await startHeld({ background: true, signal: new AbortController().signal });
+      clock += 11 * MIN;
+      const click = await macOSMessagesImportService.importMessages("u1", undefined, plan());
+      expect(click.alreadyInProgress).toBe(true);
+      expect(storeCalls).toBe(1);
+      expect(svc.isImporting).toBe(true);
+      release();
+      expect(wasCancelled(await running)).toBe(true);
+    });
+
+    it("C-FLAG-2: background run hung; click 1 aborts and is refused; click 2 at +61 s resets the flag and the import runs", async () => {
+      const { running, release } = await startHeld({ background: true, signal: new AbortController().signal });
+      clock += 11 * MIN;
+      expect((await macOSMessagesImportService.importMessages("u1", undefined, plan())).alreadyInProgress).toBe(true);
+      clock += 61_000;
+      const second = await macOSMessagesImportService.importMessages("u1", undefined, plan());
+      expect(second.alreadyInProgress).toBeUndefined();
+      expect(second.success).toBe(true);
+      expect(wasCancelled(second)).toBe(false);
+      expect(storeCalls).toBe(2);
+      expect(warns().some((w) => w.includes("did not stop"))).toBe(true);
+      release();
+      expect(wasCancelled(await running)).toBe(true);
+    });
+
+    it("C-FLAG-2: the hung run ending later does not clear the flag of the import that replaced it", async () => {
+      const hung = await startHeld({ background: true, signal: new AbortController().signal });
+      clock += 11 * MIN;
+      await macOSMessagesImportService.importMessages("u1", undefined, plan());
+      clock += 61_000;
+      const replacement = await startHeld();
+      expect(storeCalls).toBe(2);
+      hung.release();
+      expect(wasCancelled(await hung.running)).toBe(true);
+      // The replacement is still in flight: its flag must still be set.
+      expect(svc.isImporting).toBe(true);
+      const bg = await macOSMessagesImportService.importMessages("u1", undefined, plan(), {
+        background: true,
+        signal: new AbortController().signal,
+      });
+      expect(bg.alreadyInProgress).toBe(true);
+      expect(storeCalls).toBe(2);
+      replacement.release();
+      expect(wasCancelled(await replacement.running)).toBe(false);
+    });
+
+    it("C-FLAG-3: an aborted background run still stopping; a click 30 s after the abort is refused; once it returns the next click runs", async () => {
+      const { running, release } = await startHeld({ background: true, signal: new AbortController().signal });
+      clock += 11 * MIN;
+      expect((await macOSMessagesImportService.importMessages("u1", undefined, plan())).alreadyInProgress).toBe(true);
+      clock += 30_000;
+      const during = await macOSMessagesImportService.importMessages("u1", undefined, plan());
+      expect(during.alreadyInProgress).toBe(true);
+      expect(storeCalls).toBe(1);
+      release();
+      expect(wasCancelled(await running)).toBe(true);
+      expect(svc.isImporting).toBe(false);
+      const next = await macOSMessagesImportService.importMessages("u1", undefined, plan());
+      expect(next.success).toBe(true);
+      expect(wasCancelled(next)).toBe(false);
+      expect(storeCalls).toBe(2);
+      expect(warns().some((w) => w.includes("did not stop"))).toBe(false);
+    });
+
+    it("pin: an INTERACTIVE-owned flag older than 10 min is still reset by the next click, as before", async () => {
+      const { running, release } = await startHeld();
+      clock += 11 * MIN;
+      const second = await macOSMessagesImportService.importMessages("u1", undefined, plan());
+      expect(second.success).toBe(true);
+      expect(storeCalls).toBe(2);
+      release();
+      await running;
+    });
   });
 });

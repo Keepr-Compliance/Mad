@@ -98,6 +98,12 @@ export interface ImportRunOptions {
   signal?: AbortSignal;
 }
 
+/** BACKLOG-4274: what the store stages need to know about the run they belong to. */
+export interface StoreRunContext {
+  /** This run's signal (never `this.abortController`, which a later run may own). */
+  signal?: AbortSignal;
+}
+
 /**
  * Result of importing macOS messages
  */
