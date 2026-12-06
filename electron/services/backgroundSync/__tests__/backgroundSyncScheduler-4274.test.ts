@@ -480,6 +480,26 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
     );
   });
 
+  describe("MS-3: an email check that reports cancelled (scheduler signal not aborted) owes a full link", () => {
+    it("email cancelled with 2 stored ids → no scoped link this tick, the user is owed, the next tick runs linker.full", async () => {
+      const h = harness();
+      let signalAborted: boolean | null = null;
+      h.email.run.mockImplementationOnce((async (_u: string, o: { full: boolean; signal: AbortSignal }) => {
+        signalAborted = o.signal.aborted;
+        return emailResult({ skipped: "cancelled", stored: 2, storedRows: { messageIds: [], emailIds: ["e1", "e2"] } });
+      }) as unknown as () => Promise<EmailCheckResult>);
+      await h.scheduler.start();
+      await h.onSettings(1);
+      expect(signalAborted).toBe(false);
+      expect(h.linker.scoped).not.toHaveBeenCalled();
+      expect(h.linker.full).not.toHaveBeenCalled();
+      expect(h.scheduler.owedUsers()).toEqual([U]);
+      await h.advance(MIN);
+      expect(h.linker.full).toHaveBeenCalledTimes(1);
+      expect(h.linker.scoped).not.toHaveBeenCalled();
+    });
+  });
+
   describe("change 4: a full walk is due when the last one was another user's", () => {
     const callsFor = (m: jest.Mock, userId: string) =>
       (m.mock.calls as unknown as Array<[string, { full: boolean }]>).filter((c) => c[0] === userId).map((c) => c[1].full);
