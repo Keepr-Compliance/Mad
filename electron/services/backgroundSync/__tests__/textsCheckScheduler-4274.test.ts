@@ -21,6 +21,8 @@ import type { EmailCheckResult, ScopedLinkResult, StoredRows } from "../ports";
 import type { AutoLinkNewMessagesResult } from "../../autoLinkService";
 import type { FastPathOutcome, ImportRunOptions, MacOSImportResult } from "../../macOSMessagesImportService/types";
 import { resolveImportPlan, type ImportPlan } from "../../importPlan";
+import { computeFastMark, blockedRowIds, FAST_PATH_OVERLAP_ROWS, FAST_PATH_PAGE_LIMIT } from "../../macOSMessagesImportService/fastPathMark";
+import type { FastRowState } from "../../macOSMessagesImportService/types";
 
 const A = "user-a-p2s-4274";
 const B = "user-b-p2s-4274";
@@ -305,17 +307,21 @@ describe("textsCheck × the real scheduler (BACKLOG-4274 P2)", () => {
         // insert of row 53 fails every time here (a row neither path can store), so only the mark passes it.
         return ok({ seedMaxRowId: walked++ === 0 ? 50 : 60 });
       }
-      // Like the service: a failed row in the page is reported as blocked even when it is at or below the mark
-      // (re-read in the overlap); released, it is skipped by rule.
+      // Like the service: row 53's insert throws, so it is "failed" on every read, released or not (the release
+      // applies only to a row with no chat link, macOSMessagesImportService.ts `fastRun && !msg.chat_id`; the
+      // insert's catch sets "failed" unconditionally). The mark and the blocked list come from the REAL
+      // computeFastMark / blockedRowIds, so a failed row at or below the mark no longer blocks.
       const from = o.fast.afterRowId;
-      const blocks = o.fast.releasedRowIds?.has(53) !== true;
+      const states = new Map<number, FastRowState>();
+      for (let id = Math.max(0, from - FAST_PATH_OVERLAP_ROWS) + 1; id <= 60; id++) states.set(id, id === 53 ? "failed" : "present");
+      const blocked = blockedRowIds(states, from);
       return ok({
         fastPath: fp({
           mark: from,
           maxRowId: 60,
-          nextMark: blocks ? Math.max(from, 52) : Math.max(from, 60),
-          blockedRowIds: blocks ? [53] : [],
-          held: blocks ? 1 : 0,
+          nextMark: computeFastMark({ mark: from, maxRowId: 60, filled: false, lastReadRowId: 60, rowStates: states }),
+          blockedRowIds: blocked,
+          failed: blocked.length,
         }),
       });
     });
@@ -333,6 +339,112 @@ describe("textsCheck × the real scheduler (BACKLOG-4274 P2)", () => {
     const w = world(quiet, { linkFull: () => fullOk({ totalMessagesLinked: 2 }) });
     await w.start();
     expect(w.order.slice(0, 3)).toEqual(["import:full", "link:full", "kick"]);
+    w.scheduler.stop();
+  });
+});
+
+/**
+ * A Messages database that grows every minute, with the service's row rules (PR #3681 review, scratch model):
+ *   ok     → stored once, then present;
+ *   nolink → fast: held (released by D1 → skipped by rule); a walk stores it thread-less;
+ *   fail   → the insert throws every time, fast and walk: "failed" on every read — a release changes nothing.
+ * The mark and the blocked list come from the REAL computeFastMark / blockedRowIds; the page is the service's
+ * (cursor = mark − 200, at most 2,000 rows). `violations` records any fast run that started from a mark at or above
+ * an ok row that is not stored (the mark passed an unstored row).
+ */
+type Kind = "ok" | "nolink" | "fail";
+function model(opts: { arrive: (minute: number) => Kind[]; walkFails?: (n: number) => boolean }) {
+  const rows: Kind[] = [];
+  const stored = new Set<number>();
+  const violations: number[] = [];
+  let t0 = -1;
+  let lastMinute = -1;
+  let walks = 0;
+  const grow = () => {
+    if (t0 < 0) t0 = Date.now();
+    const minute = Math.floor((Date.now() - t0) / MIN);
+    while (lastMinute < minute) {
+      lastMinute++;
+      for (const k of opts.arrive(lastMinute)) rows.push(k);
+    }
+  };
+  const lowestUnstoredOk = (): number | null => {
+    for (let id = 1; id <= rows.length; id++) if (rows[id - 1] === "ok" && !stored.has(id)) return id;
+    return null;
+  };
+  const importer: Importer = async (_u, _p, o) => {
+    grow();
+    const max = rows.length;
+    if (!o.fast) {
+      const n = walks++;
+      if (opts.walkFails?.(n)) return ok({ success: false, error: "walk failed (model)" });
+      for (let id = 1; id <= max; id++) if (rows[id - 1] !== "fail") stored.add(id);
+      return ok({ seedMaxRowId: max });
+    }
+    const mark = o.fast.afterRowId;
+    const low = lowestUnstoredOk();
+    if (low !== null && mark >= low) violations.push(mark);
+    if (max < mark) return ok({ fastPath: fp({ mark, maxRowId: max, nextMark: max, batchFilled: true, shrunk: true }) });
+    const cursor = Math.max(0, mark - FAST_PATH_OVERLAP_ROWS);
+    const pageIds: number[] = [];
+    for (let id = cursor + 1; id <= max && pageIds.length < FAST_PATH_PAGE_LIMIT; id++) pageIds.push(id);
+    const filled = pageIds.length >= FAST_PATH_PAGE_LIMIT;
+    const states = new Map<number, FastRowState>();
+    for (const id of pageIds) {
+      const k = rows[id - 1];
+      if (stored.has(id)) states.set(id, "present");
+      else if (k === "ok") {
+        stored.add(id);
+        states.set(id, "stored");
+      } else if (k === "nolink") states.set(id, o.fast.releasedRowIds?.has(id) ? "skipped" : "held");
+      else states.set(id, "failed");
+    }
+    const lastRead = pageIds.length ? pageIds[pageIds.length - 1] : null;
+    const blocked = blockedRowIds(states, mark);
+    return ok({
+      fastPath: fp({
+        mark,
+        maxRowId: max,
+        nextMark: computeFastMark({ mark, maxRowId: max, filled, lastReadRowId: lastRead, rowStates: states }),
+        blockedRowIds: blocked,
+        batchFilled: filled,
+        rowsRead: pageIds.length,
+        held: [...states.values()].filter((v) => v === "held").length,
+        failed: [...states.values()].filter((v) => v === "failed").length,
+      }),
+    });
+  };
+  const unstoredOk = () => rows.filter((k, i) => k === "ok" && !stored.has(i + 1)).length;
+  return { importer, rows, stored, violations, unstoredOk, walks: () => walks };
+}
+
+const firstFifty = (mn: number, then: Kind[]): Kind[] => (mn === 0 ? Array<Kind>(50).fill("ok") : then);
+
+describe("worst cases over 2 h: the real scheduler, the real check, the real mark rule (PR #3681 review)", () => {
+  it("S1/W5 (D1): a failed row above the mark with walks that keep failing asks once in 2 h", async () => {
+    const m = model({ arrive: (mn) => firstFifty(mn, mn === 2 ? ["fail"] : ["ok"]), walkFails: (n) => n > 0 });
+    const w = world(m.importer);
+    await w.start();
+    await w.advance(120 * MIN);
+    expect(w.texts.run.mock.calls.length).toBeGreaterThanOrEqual(120);
+    // A released FAILED row stays blocked, so its one bound is the escalation itself (escalatedAt), not the release.
+    expect(w.results.filter((x) => x.r.heldEscalation)).toHaveLength(1);
+    expect(w.fulls()).toBeLessThanOrEqual(3);
+    // The mark stops below the failed row (52, arrived at minute 2) and never passes an unstored text.
+    expect(w.check.markFor(A)).toBe(51);
+    expect(m.violations).toEqual([]);
+    w.scheduler.stop();
+  });
+
+  it("S1/W6 (D1): a failed row, walks complete → one escalation; the moved-up walk's seed passes the row", async () => {
+    const m = model({ arrive: (mn) => firstFifty(mn, mn === 2 ? ["fail"] : ["ok"]) });
+    const w = world(m.importer);
+    await w.start();
+    await w.advance(120 * MIN);
+    expect(w.results.filter((x) => x.r.heldEscalation)).toHaveLength(1);
+    expect(w.fulls()).toBeLessThanOrEqual(3);
+    expect(m.unstoredOk()).toBe(0);
+    expect(m.violations).toEqual([]);
     w.scheduler.stop();
   });
 });
