@@ -2442,38 +2442,7 @@ class EmailSyncService {
     return true;
   }
 
-  /**
-   * BACKLOG-4274 P4: a BACKGROUND run never rejects. The scheduler records a
-   * thrown full-mode email run as a failed walk and waits an hour for the next
-   * one, so an unexpected throw comes back as a typed result (`runFailed`)
-   * instead. By the time it does, the body's `finally` has cleared the run
-   * flag, so the next call is not refused as busy. Interactive and force runs
-   * keep today's behaviour exactly (a throw still rejects).
-   */
   async precacheEmails(
-    userId: string,
-    onProgress?: EmailPrecacheProgressCallback,
-    options?: PrecacheRunOptions,
-  ): Promise<PrecacheRunResult> {
-    if (options?.background !== true || options?.force === true) {
-      return this.runPrecache(userId, onProgress, options);
-    }
-    try {
-      return await this.runPrecache(userId, onProgress, options);
-    } catch (runError) {
-      logService.warn("[BackgroundSync] email run failed", "EmailSyncService", {
-        errorClass: classifyMailboxError(runError),
-      });
-      return {
-        fetched: 0,
-        stored: 0,
-        error: "Background email check failed",
-        runFailed: classifyMailboxError(runError),
-      };
-    }
-  }
-
-  private async runPrecache(
     userId: string,
     onProgress?: EmailPrecacheProgressCallback,
     options?: PrecacheRunOptions,
@@ -3989,6 +3958,24 @@ class EmailSyncService {
       forceSwap,
       ...(trackMarks ? { mailboxes: mailboxReports } : {}),
     };
+    } catch (runError) {
+      // BACKLOG-4274 P4: a BACKGROUND run never rejects. The scheduler records
+      // a thrown full-mode email run as a failed walk and waits an hour for the
+      // next, so an unexpected throw comes back typed (`runFailed`). The
+      // `finally` below still runs, so the run flag is cleared and the next
+      // call is not refused as busy. Interactive and force runs rethrow
+      // exactly as before.
+      if (!isBackground) throw runError;
+      logService.warn("[BackgroundSync] email run failed", "EmailSyncService", {
+        errorClass: classifyMailboxError(runError),
+      });
+      return {
+        fetched: totalFetched,
+        stored: totalStored,
+        error: "Background email check failed",
+        runFailed: classifyMailboxError(runError),
+        mailboxes: mailboxReports,
+      };
     } finally {
       this.precacheInProgress = false;
       this.precacheAbortController = null;
