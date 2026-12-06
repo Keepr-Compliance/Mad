@@ -9,10 +9,21 @@ REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
 M1_FILE = '20261203100000_backlog_4271_message_layout.sql'
 TS_FILE = '20261123140000_backlog_4263_mcp_message_tools.sql'
 _m1 = open(os.path.join(REPO, 'supabase', 'migrations', M1_FILE), encoding='utf-8').read()
+# every '--' comment the folder builds from a value goes through sql_comment (gen.py check CM1 reads the sources, CM2 the
+# generated stage files): one line, newlines and runs of blanks collapsed, so no text can leave the comment
+COMMENTS = []
+
+
+def sql_comment(text, indent='      '):
+    """one '--' comment line (with its newline) for text; newlines and runs of blanks collapsed to one space"""
+    line = indent + '-- ' + ' '.join(str(text).split())
+    COMMENTS.append(line)
+    return line + '\n'
+
 
 # the real producers the fixture calls, at the bodies the database holds with 20261203100000 committed (the kit asserts
 # each md5 first)
-FIXTURE_PRODUCERS = {
+FIXTURE_PRODUCERS_M1 = {
     'public.assign_member_addon(uuid,uuid,text,boolean,timestamp with time zone)': 'bb7adef0e33e289adb26588ab2bacc73',
     'public.set_my_cloud_autosave(uuid,boolean,integer,uuid)': '4af58ae42a0b2bb90deec5793599f704',
     'public.cloud_upsert_deal(uuid,jsonb)': '49fe9c6b681dadbc5311c30f4d2f472d',
@@ -20,6 +31,24 @@ FIXTURE_PRODUCERS = {
     'public.cloud_tombstone(uuid,uuid,text,uuid[])': 'dbbeb05a945a1a0bebb638db8254f37c',
     'public.cloud_register_blob(uuid,uuid,text,bigint,text)': 'e93b0145e909eb893e4a8be7ab05e160',
 }
+# Phase A (reviewer ruling 3, kit K-F): the stages that start from the layout BEFORE 20261203100000 and apply M1 inside the
+# call. Their fixture writes the "before" rows through the pre-M1 producers; the kit derives every pin of this set from
+# the frozen migration files up to the version just before 20261203100000 (20261123180000) and `check` is red when one
+# differs. The in-call assert is the measurement: on a database whose body differs the stage refuses before its fixture.
+PHASE_A = ['controls-5', 'controls-6', 'controls-7', 'mutants-5', 'mutants-7']
+# Window D1 (reviewer ruling 2 at dc8bc71f9): the mutants whose edit is a function body, trigger, key or grant that exists
+# after the apply run on COMMITTED M1, with the hosted-bound fixture (file rows kept: no rollback of M1 runs in them)
+D1_MUTANTS = ['mutants-1', 'mutants-2', 'mutants-3', 'mutants-4', 'mutants-6']
+FIXTURE_PRODUCERS_PRE_M1 = {
+    'public.assign_member_addon(uuid,uuid,text,boolean,timestamp with time zone)': 'bb7adef0e33e289adb26588ab2bacc73',
+    'public.set_my_cloud_autosave(uuid,boolean,integer,uuid)': 'a7c3e96f6503fadf85dc2f6980d8942d',
+    'public.cloud_upsert_deal(uuid,jsonb)': '49fe9c6b681dadbc5311c30f4d2f472d',
+    'public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)': 'bf47b37b6978a5fd28900f325ad7dccb',
+    'public.cloud_tombstone(uuid,uuid,text,uuid[])': '0377717bb08178e111b2bff2767ffd85',
+    'public._mcp_r_get_message(uuid,integer)': '9ca086720cde47ec1c00397aabf4b78a',
+    'public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)': 'fc083af905f66bcd6dfc8c0e5aa20636',
+}
+FIXTURE_PRODUCERS = {None: FIXTURE_PRODUCERS_M1, **{s: FIXTURE_PRODUCERS_PRE_M1 for s in PHASE_A}}
 # tables written directly, each because its real producer is not a SQL function the fixture can call
 DIRECT_TABLES = {
     'auth.users': 'GoTrue writes it (sign-up); no SQL producer',
@@ -35,33 +64,41 @@ DIRECT_TABLES = {
 # writes in one call, or the violating state of a negative control. Listed in the README; the reviewer rules on each.
 UNIT_DIRECT_WRITES = {
     'public.cloud_messages': [
-        ('scope_reason set to all (C-I1)', 'unreachable in step 1: no writer sets scope_reason; the gate refuses message_scope other than deal'),
-        ('removed_at moved 25 h and 23 h 59 min back (R6)', 'reachable: the same row after a day; now() is fixed for the call'),
-        ('a message removed under a live link (R7n1)', 'unreachable by design: the negative control of sweep arm a1'),
-        ('a message deleted with FK triggers off (R7n3)', 'unreachable by design: the negative control of sweep arm a3'),
+        ('scope_reason set to all (C-I1)', 'unreachable in step 1: no writer sets scope_reason; the gate refuses message_scope other than deal',
+         ('CI1_scope_all_message_kept_orphan_half', 'M0_zero_link_message_converted')),
+        ('removed_at moved 25 h and 23 h 59 min back (R6)', 'reachable: the same row after a day; now() is fixed for the call', ('R6_erase_claim_live',)),
+        ('a message removed under a live link (R7n1)', 'unreachable by design: the negative control of sweep arm a1', ('R7n1_links_without_live_message_inverted',)),
+        ('a message deleted with FK triggers off (R7n3)', 'unreachable by design: the negative control of sweep arm a3', ('R7n3_files_of_gone_message_inverted',)),
     ],
     'public.cloud_message_links': [
-        ('removed_at moved back (R6)', 'reachable: the same row after a day'),
-        ('a link removed without the orphan rule (R7n5)', 'unreachable by design: the negative control of sweep arm a5'),
+        ('removed_at moved back (R6)', 'reachable: the same row after a day', ('R6_erase_claim_live',)),
+        ('a link removed without the orphan rule (R7n5)', 'unreachable by design: the negative control of sweep arm a5', ('R7n5_live_linkless_scope_none_inverted',)),
     ],
-    'public.cloud_message_files': [('a file row removed without fencing its blob (R7n4)', 'unreachable by design: the negative control of sweep arm a4')],
-    'public.cloud_blobs': [('a blob fenced while a live file row still holds it (R6b)', 'step-4-only: reachable only once file rows exist, by a fence racing a new reference')],
-    'public.cloud_deals': [('a deal deleted with FK triggers off (R7n2)', 'unreachable by design: the negative control of sweep arm a2')],
-    'public.cloud_deal_messages': [('a row written with triggers off (R7n6, S3)', 'unreachable by design: retired table; the negative control of sweep arm a6 and the row S3 updates')],
-    'public.cloud_autosave_settings': [('message_scope set to all / people / deal (C-I2)', 'no step-1 writer names the column; the refused write is the control')],
-    'public.cloud_release_switches': [('one_computer on (R6c)', "the coordinator's switch UPDATE; no SQL producer")],
-    'public.organization_members': [('membership deleted before the account (R4)', 'the portal path; organization_members blocks an auth.users delete (NO ACTION)')],
-    'auth.users': [('three new accounts (C-I2b) and the owner deleted (R4)', 'GoTrue; no SQL producer')],
+    'public.cloud_message_files': [('a file row removed without fencing its blob (R7n4)', 'unreachable by design: the negative control of sweep arm a4',
+                                    ('R7n4_unfenced_unreferenced_blobs_inverted',))],
+    'public.cloud_blobs': [('a blob fenced while a live file row still holds it (R6b)', 'step-4-only: reachable only once file rows exist, by a fence racing a new reference',
+                            ('R6b_erase_blobs_fence_message_files',))],
+    'public.cloud_deals': [('a deal deleted with FK triggers off (R7n2)', 'unreachable by design: the negative control of sweep arm a2', ('R7n2_links_to_missing_deal_inverted',))],
+    'public.cloud_deal_messages': [('a row written with triggers off (R7n6, S3), and the refused INSERT/UPDATE (S3)', 'unreachable by design: retired table; the '
+                                    'negative control of sweep arm a6, and the writes the trigger must refuse', ('R7n6_retired_tables_rows_inverted', 'S3_retired_tables_refuse_writes'))],
+    'public.cloud_deal_files': [('the refused INSERT (S3)', 'the write the retired-table trigger must refuse', ('S3_retired_tables_refuse_writes',))],
+    'public.cloud_autosave_settings': [('message_scope set to all / people / deal (C-I2)', 'no step-1 writer names the column; the refused write is the control',
+                                        ('CI2_message_scope_all_people_refused',))],
+    'public.cloud_release_switches': [('one_computer on (R6c)', "the coordinator's switch UPDATE; no SQL producer", ('R6c_erase_scrub_one_computer',))],
+    'public.organization_members': [('membership deleted before the account (R4)', 'the portal path; organization_members blocks an auth.users delete (NO ACTION)',
+                                     ('R4_account_deletion', 'M0_zero_link_message_converted'))],
+    'auth.users': [('three new accounts (C-I2b) and the owner deleted (R4)', 'GoTrue; no SQL producer', ('CI2b_settings_writer_paths_green', 'R4_account_deletion', 'M0_zero_link_message_converted'))],
 }
+
 # fixture rows left out, with the reason (the reviewer rules on each)
 LEFT_OUT = {
-    'converted rows (link id = message id)': 'only the conversion writes them, and it runs only inside the apply (controls-5, DRY-RUN ONLY); '
-                                             'the new-writer rows used here are the ones that catch a body joining link id to message id',
+    'converted rows (link id = message id)': 'only the conversion writes them, inside the apply: controls-5 (DRY-RUN ONLY) applies M1 in '
+                                             'its fixture and runs C-C1..C-C3, C-D2 and M0 on them; the hosted-bound stages use new-writer rows',
     "a message whose computer differs from its deal's (R6c)": 'unreachable: cloud_upsert_messages takes the message computer from the deal, and no '
                                                               'function moves a deal; R6c runs on real rows (messages of computer B, active A); '
                                                               'mutant R6cm cannot go red on any reachable state',
-    'M0 (a live message with zero links)': 'a zero-link message never reaches _cloud_message_orphans, so "M0 untouched" would pass under '
-                                          'every wrong M1; C-I1 gives a scope-all message links and removes them by tombstone and by purge',
+    'M0 (a live message with zero links) in the hosted-bound stages': 'built in controls-5 on converted rows (M0_zero_link_message_converted): '
+                                          'a scope-all message whose only link goes with its deal\'s purge, then the account deleted',
     'read-log rows (R4)': 'mcp_message_reads keeps its own key to auth.users, unchanged by M1; no M1 control needs one',
 }
 # copied statements, checked by anchor (file, start anchor, end anchor, md5 of the anchored text, substitutions)
@@ -275,9 +312,10 @@ CLAIM = store('c', "pg_temp.call_as(NULL, 'SELECT public.cloud_blob_erase_claim(
 UNITS = {
     # ---------------------------------------------------------------- controls-1
     'R1_turn_off': (
-        store('t', "pg_temp.as_user('A', 'set_my_cloud_autosave', '%L::uuid, %L::boolean, %L::integer, %L::uuid', pg_temp.s('A'), 'false', NULL, NULL)")
+        store('nb', CNT('cloud_blobs', 'A'))
+        + store('t', "pg_temp.as_user('A', 'set_my_cloud_autosave', '%L::uuid, %L::boolean, %L::integer, %L::uuid', pg_temp.s('A'), 'false', NULL, NULL)")
         + check(f"{S('t')} ->> 'success' = 'true' AND {CNT('cloud_messages', 'A')} = 0 AND {CNT('cloud_message_links', 'A')} = 0"
-                f" AND {CNT('cloud_message_files', 'A')} = 0 AND {CNT('cloud_blobs', 'A')} = 2"
+                f" AND {CNT('cloud_message_files', 'A')} = 0 AND current_setting('fx.nb')::int >= 1 AND {CNT('cloud_blobs', 'A')} = current_setting('fx.nb')::int"
                 f" AND (SELECT count(*) FROM public.cloud_blobs b WHERE b.owner_user_id = pg_temp.f('A') AND b.purge_requested_at IS NULL) = 0"
                 f" AND {F_SAME} AND {SWEEP_OK}",
                 f"'turn-off ' || left({S('t')}::text, 120) || ' messages ' || {CNT('cloud_messages', 'A')} || ' links ' || {CNT('cloud_message_links', 'A')}"
@@ -302,12 +340,17 @@ UNITS = {
               "md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_messages x WHERE x.owner_user_id = pg_temp.f('A')),"
               " (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = pg_temp.f('A')),"
               " (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('A'))))")
+        + store('nl', "(SELECT count(*) FROM public.cloud_message_links l WHERE l.cloud_deal_id = pg_temp.f('dD'))")
+        + store('nf', "(SELECT count(*) FROM public.cloud_message_files f WHERE f.cloud_message_id IN (SELECT l.cloud_message_id FROM public.cloud_message_links l"
+                " WHERE l.cloud_deal_id = pg_temp.f('dD')) AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links o WHERE o.cloud_message_id = f.cloud_message_id"
+                " AND o.cloud_deal_id <> pg_temp.f('dD') AND o.removed_at IS NULL))")
         + DELETE_D
         + store('fp1', "md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_messages x WHERE x.owner_user_id = pg_temp.f('A')),"
                 " (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_links x WHERE x.owner_user_id = pg_temp.f('A')),"
                 " (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('A'))))")
         + store('r', "pg_temp.as_user('A', 'cloud_todo_restore', '%L::uuid, %L, %L::uuid, %L::uuid', pg_temp.s('A'), 'deal', pg_temp.s('dD'), NULL)")
-        + check(f"{S('d')} ->> 'ok' = 'true' AND ({S('d')} #>> '{{deleted,messages}}')::int = 4 AND ({S('d')} #>> '{{deleted,files}}')::int = 2"
+        + check(f"{S('d')} ->> 'ok' = 'true' AND current_setting('fx.nl')::int >= 1 AND current_setting('fx.nf')::int >= 1"
+                f" AND ({S('d')} #>> '{{deleted,messages}}')::int = current_setting('fx.nl')::int AND ({S('d')} #>> '{{deleted,files}}')::int = current_setting('fx.nf')::int"
                 f" AND current_setting('fx.fp1') = current_setting('fx.fp0') AND {S('r')} ->> 'ok' = 'true'"
                 f" AND EXISTS (SELECT 1 FROM public.cloud_deals d WHERE d.id = pg_temp.f('dD') AND d.removed_at IS NULL)"
                 f" AND md5(concat_ws('|', (SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x.id), '')) FROM public.cloud_messages x WHERE x.owner_user_id = pg_temp.f('A')),"
@@ -323,9 +366,14 @@ UNITS = {
           "      UPDATE public.cloud_message_links SET removed_at = now() - interval '25 hours' WHERE id IN (pg_temp.f('k1'), pg_temp.f('k2_D'));\n"
           "      UPDATE public.cloud_messages SET removed_at = now() - interval '23 hours 59 minutes' WHERE id = pg_temp.f('M3');\n"
           "      UPDATE public.cloud_message_links SET removed_at = now() - interval '23 hours 59 minutes' WHERE id = pg_temp.f('k3');\n"
+        + store('nm', "(SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = ANY (fx_owners) AND m.removed_at < now() - interval '24 hours')")
+        + store('nk', "(SELECT count(*) FROM public.cloud_message_links l WHERE l.owner_user_id = ANY (fx_owners) AND l.removed_at < now() - interval '24 hours'"
+                " AND NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = l.cloud_message_id AND m.removed_at < now() - interval '24 hours'))")
         + CLAIM
         + check(f"(SELECT count(*) FROM jsonb_array_elements({S('t')} -> 'results') e WHERE e ->> 'status' = 'removed') = 3"
-                f" AND ({S('c')} #>> '{{counts,messages_hard_deleted}}')::int = 1 AND ({S('c')} #>> '{{counts,links_hard_deleted}}')::int = 1"
+                f" AND current_setting('fx.nm')::int >= 1 AND current_setting('fx.nk')::int >= 1"
+                f" AND ({S('c')} #>> '{{counts,messages_hard_deleted}}')::int = current_setting('fx.nm')::int"
+                f" AND ({S('c')} #>> '{{counts,links_hard_deleted}}')::int = current_setting('fx.nk')::int"
                 f" AND {GONE('M1')} AND {LINK_GONE('k1')} AND {LINK_GONE('k2_D')} AND {LIVE('M2')} AND {LINK_LIVE('k2_E')}"
                 f" AND EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.id = pg_temp.f('M3') AND m.removed_at IS NOT NULL)"
                 f" AND EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.id = pg_temp.f('k3') AND l.removed_at IS NOT NULL)"
@@ -454,11 +502,12 @@ UNITS = {
                         f"'set ' || left({S('w1')}::text, 80) || ' claim ' || left({S('w2')}::text, 80) || ' delete_install ' || left({S('w3')}::text, 80)"
                         f" || ' rows ' || (SELECT count(*) FROM public.cloud_autosave_settings s WHERE s.user_id IN (pg_temp.f('G1'), pg_temp.f('G2'), pg_temp.f('G3')))")),
     'CI5_upsert_files_feature_off': (
-        store('u', "pg_temp.as_user('A', 'cloud_upsert_files', '%L::uuid, %L::uuid, %L::uuid, %L::jsonb', pg_temp.s('A'), pg_temp.s('IA'), pg_temp.s('dD'),"
+        store('nf', CNT('cloud_message_files', 'A'))
+        + store('u', "pg_temp.as_user('A', 'cloud_upsert_files', '%L::uuid, %L::uuid, %L::uuid, %L::jsonb', pg_temp.s('A'), pg_temp.s('IA'), pg_temp.s('dD'),"
               " jsonb_build_array(pg_temp.frow('fz', 'k1', 'new.pdf', 'application/pdf', NULL))::text)")
         + store('tf', "pg_temp.tomb('A', 'IA', 'file', ARRAY[pg_temp.f('f1a')])")
         + check_nosweep(f"(SELECT w.messages_upload FROM public.cloud_release_switches w WHERE w.id) AND {S('u')} ->> 'error' = 'feature_off' AND {S('tf')} ->> 'error' = 'feature_off'"
-                        f" AND {CNT('cloud_message_files', 'A')} = 3 AND {FILE_LIVE('f1a', 'bS')}",
+                        f" AND current_setting('fx.nf')::int >= 1 AND {CNT('cloud_message_files', 'A')} = current_setting('fx.nf')::int AND {FILE_LIVE('f1a', 'bS')}",
                         f"'upsert_files ' || left({S('u')}::text, 100) || ' tombstone file ' || left({S('tf')}::text, 100) || ' files ' || {CNT('cloud_message_files', 'A')}")),
     'CT1_todo_tables_fingerprint_and_purge': (
         DELETE_D
@@ -486,8 +535,216 @@ UNITS = {
                         "'insert messages: ' || left(current_setting('fx.i1'), 70) || ' insert files: ' || left(current_setting('fx.i2'), 70) || ' update messages: ' || left(current_setting('fx.u1'), 70)")),
 }
 
+# ---------------------------------------------------------------- phase A: controls-5 (DRY-RUN ONLY; pre-M1 layout)
+# The stage starts from the layout BEFORE 20261203100000 (EXCLUDES_LEDGER both step-1 versions). Its fixture writes the
+# "before" rows through the PRE-M1 producers (pinned per stage, derived by the kit from the frozen migrations up to
+# 20261123180000), records what the conversion must preserve, then applies M1 by EXECUTE of the committed migration text
+# (FIXTURE_COPIES 'm1_migration': the whole file, anchored and md5-pinned, so the applied text is the committed text).
+# The kit's rollback part EXECUTEs M1's rollback file (ROLLBACK_SQL) and requires the catalogue fingerprint FP0 back at
+# its stage-start value.
+M1_COPY_START = '-- ============================================================================\n-- Migration 20261203100000: message layout'
+M1_COPY_END = 'END\n$post4271m1$;'
+# C-T1's catalogue half: the todo-tables fingerprint expression, copied byte for byte from the reading-side folder
+# (origin/feature/BACKLOG-4272-message-readers-m2 @ 8f6d04fef, supabase/tests/backlog-4271-m2/bodies.py:392-396, TODO_FP);
+# not imported across folders. TODO_FP_MD5 is the md5 of the source expression there; gen.py check compares this copy with it.
+TODO_FP_MD5 = '07538e63bb38a4c9742f6930538e1e6d'
+# The M-T pin: measured on the dry-run database with committed M1 by the reading-side folder's call m-t-todofp
+# (2026-12-04T01:27:16Z, sent md5 0cf7531758d9d4208b9a637224c98d38; that folder's model.TODO_TABLES_FINGERPRINT).
+# C-T1's catalogue half asserts before = after = this pin. None would make the unit fail with 'NOT SET'.
+TODO_TABLES_FINGERPRINT = 'f37dc81b69f167c4ba8b8b3658287c40'
+PIN_SQL = ("'" + TODO_TABLES_FINGERPRINT + "'") if TODO_TABLES_FINGERPRINT else 'NULL::text'
+TODO_FP = ("md5((SELECT string_agg(c.relname || ':' || coalesce(c.relacl::text, '') || ':' || coalesce((SELECT string_agg(a.attname || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod), ',' ORDER BY a.attnum)"
+           " FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '') || ':' || coalesce((SELECT string_agg(k.conname || '=' || pg_catalog.pg_get_constraintdef(k.oid), ',' ORDER BY k.conname)"
+           " FROM pg_catalog.pg_constraint k WHERE k.conrelid = c.oid), '') || ':' || coalesce((SELECT string_agg(t.tgname, ',' ORDER BY t.tgname) FROM pg_catalog.pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal), ''),"
+           " '|' ORDER BY c.relname) FROM pg_catalog.pg_class c WHERE c.oid IN ('public.cloud_deal_checklists'::regclass, 'public.cloud_deal_checklist_items'::regclass,"
+           " 'public.cloud_todo_history'::regclass, 'public.cloud_todo_ops'::regclass, 'public.cloud_todo_feed_head'::regclass)))")
+
+# C-C2: the content of the LIVE copies, and the link facts of every copy (independent of the migration's own assert,
+# which compares the whole old table: these are per owner and split in two, so each half names its own wrong M1)
+OLD_CONTENT = ("(SELECT md5(coalesce(string_agg(row(m.id, m.channel, m.direction, m.subject, m.body_text, m.body_truncated, m.participants, m.thread_key,"
+               " m.sent_at, m.received_at)::text, '|' ORDER BY m.id), '')) FROM public.cloud_deal_messages m WHERE m.owner_user_id = pg_temp.f('A') AND m.removed_at IS NULL)")
+NEW_CONTENT = ("(SELECT md5(coalesce(string_agg(row(l.id, c.channel, c.direction, c.subject, c.body_text, c.body_truncated, c.participants, c.thread_key,"
+               " c.sent_at, c.received_at)::text, '|' ORDER BY l.id), '')) FROM public.cloud_message_links l JOIN public.cloud_messages c ON c.id = l.cloud_message_id"
+               " WHERE l.owner_user_id = pg_temp.f('A') AND l.removed_at IS NULL)")
+OLD_LINKS = ("(SELECT md5(coalesce(string_agg(row(m.id, m.cloud_deal_id, m.local_link_id, m.link_source, m.link_confidence, m.match_reason, m.linked_at,"
+             " m.link_origin, m.link_state, m.hidden_from_export, m.content_hash, m.version, m.origin, m.source_updated_at, m.last_change_request_id,"
+             " m.created_at, m.updated_at, m.removed_at)::text, '|' ORDER BY m.id), '')) FROM public.cloud_deal_messages m WHERE m.owner_user_id = pg_temp.f('A'))")
+NEW_LINKS = ("(SELECT md5(coalesce(string_agg(row(l.id, l.cloud_deal_id, l.local_link_id, l.link_source, l.link_confidence, l.match_reason, l.linked_at,"
+             " l.link_origin, l.link_state, l.hidden_from_export, l.content_hash, l.version, l.origin, l.source_updated_at, l.last_change_request_id,"
+             " l.created_at, l.updated_at, l.removed_at)::text, '|' ORDER BY l.id), '')) FROM public.cloud_message_links l WHERE l.owner_user_id = pg_temp.f('A'))")
+# C-D2: what the desktop's reconcile reads, through the deployed cloud_list_install_rows (before: its 20261123130000 body
+# on the old table; after: M1's body), projected on the keys the reconcile compares
+LIST_PROJ = ("(SELECT md5(coalesce(string_agg(concat_ws(':', e ->> 'cloud_id', e ->> 'local_id', e ->> 'content_hash', e ->> 'removed'), '|'"
+             " ORDER BY e ->> 'cloud_id'), '')) FROM jsonb_array_elements(pg_temp.j(current_setting('fx.{k}')) -> 'rows') e)")
+FIXTURE_C5 = f"""    PERFORM pg_temp.put('RUN', gen_random_uuid());
+    PERFORM pg_temp.put('A', gen_random_uuid());
+    PERFORM pg_temp.put('O', gen_random_uuid());
+    PERFORM pg_temp.put('IA', gen_random_uuid());
+    PERFORM pg_temp.fx_check('the layout before 20261203100000', to_regclass('public.cloud_messages') IS NULL AND to_regclass('public.cloud_deal_messages') IS NOT NULL);
+    -- set directly (DIRECT_TABLES): the user, its organization, membership and plan, the release switches
+    SET LOCAL session_replication_role = replica;
+    INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+    VALUES (pg_temp.f('A'), 'fx4271-owner-' || left(pg_temp.s('RUN'), 8) || '@example.test', 'authenticated', 'authenticated',
+            '00000000-0000-0000-0000-000000000000', '{{"provider":"email"}}', '{{}}', now(), now());
+    INSERT INTO public.users (id, email, oauth_provider, oauth_id, display_name)
+    VALUES (pg_temp.f('A'), 'fx4271-owner-' || left(pg_temp.s('RUN'), 8) || '@example.test', 'email', pg_temp.s('A'), 'Fixture 4271') ON CONFLICT (id) DO NOTHING;
+    INSERT INTO public.organizations (id, name, slug) VALUES (pg_temp.f('O'), 'Fixture 4271', 'fx4271-' || left(pg_temp.s('RUN'), 12));
+    INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status)
+    VALUES (gen_random_uuid(), pg_temp.f('O'), pg_temp.f('A'), 'agent', 'active');
+    INSERT INTO public.organization_plans (organization_id, plan_id, feature_overrides)
+    VALUES (pg_temp.f('O'), (SELECT id FROM public.plans WHERE tier = 'team' ORDER BY sort_order, name LIMIT 1), '{{"cloud_autosave_assignable":{{"enabled":true}}}}');
+    SET LOCAL session_replication_role = origin;
+    UPDATE public.cloud_release_switches SET one_computer = false, messages_upload = true WHERE id;
+    -- the pre-M1 producers (FIXTURE_PRODUCERS['controls-5'])
+    PERFORM set_config('fx.org', pg_temp.s('O'), true);
+    PERFORM set_config('fx.user', pg_temp.s('A'), true);
+    PERFORM pg_temp.fx_check('addon assigned', pg_temp.j(pg_temp.call_as(NULL,
+      'SELECT public.assign_member_addon(current_setting(''fx.org'')::uuid, current_setting(''fx.user'')::uuid, ''cloud_autosave'', true, NULL::timestamptz)',
+      'service_role')) ->> 'state' = 'assigned');
+    PERFORM pg_temp.fx_check('autosave enabled', pg_temp.as_user('A', 'set_my_cloud_autosave', '%L::uuid, %L::boolean, %L::integer, %L::uuid',
+                             pg_temp.s('A'), 'true', '1', NULL) ->> 'success' = 'true');
+    PERFORM pg_temp.deal('A', 'IA', 'dD', 'active');
+    PERFORM pg_temp.deal('A', 'IA', 'dE', 'active');
+    -- m1: one message sent to D and E, re-sent with new content to both; D's copy read (read log), then removed
+    PERFORM pg_temp.msgs('A', 'IA', 'dD', jsonb_build_array(pg_temp.mrow('m1', 'email', 'Offer', 'Body v1', '{WHO}', '2026-01-01T10:00:00.000Z', NULL, NULL, false, 'thr-1')));
+    PERFORM pg_temp.put('m1_D', pg_temp.f('m1'));
+    PERFORM pg_temp.msgs('A', 'IA', 'dE', jsonb_build_array(pg_temp.mrow('m1', 'email', 'Offer', 'Body v1', '{WHO}', '2026-01-01T10:00:00.000Z', NULL, NULL, false, 'thr-1')));
+    PERFORM pg_temp.put('m1_E', pg_temp.f('m1'));
+    PERFORM pg_temp.msgs('A', 'IA', 'dD', jsonb_build_array(pg_temp.mrow('m1', 'email', 'Offer v2', 'Body v2', '{WHO}', '2026-01-01T10:00:00.000Z', NULL, NULL, false, 'thr-1')));
+    PERFORM pg_temp.msgs('A', 'IA', 'dE', jsonb_build_array(pg_temp.mrow('m1', 'email', 'Offer v2', 'Body v2', '{WHO}', '2026-01-01T10:00:00.000Z', NULL, NULL, false, 'thr-1')));
+    PERFORM set_config('fx.m1d', pg_temp.s('m1_D'), true);
+    DECLARE
+      g public.mcp_gate;
+      v_client text := 'fx4271';
+      v_res jsonb;
+    BEGIN
+      -- g has the producer's type public.mcp_gate (20261112170000: call_id bigint, user_id, connection_id, provider, outcome)
+      g := ROW(NULL::bigint, pg_temp.f('A'), NULL::uuid, 'fx4271'::text, 'ok'::text)::public.mcp_gate;
+      -- the real reader's answer for D's copy (its 20261123180000 body), logged by the statement of 20261123140000 (/*LOG:get*/)
+      v_res := pg_temp.j(pg_temp.call_as(pg_temp.f('A'), 'SELECT public._mcp_r_get_message(current_setting(''fx.m1d'')::uuid, 1)', 'postgres'));
+      PERFORM pg_temp.fx_check('the reader answered D''s copy', v_res -> 'message' ->> 'message_id' = pg_temp.s('m1_D'));
+/*COPY:readlog*/
+    END;
+    PERFORM pg_temp.fx_check('D copy removed', pg_temp.tomb('A', 'IA', 'message', ARRAY[pg_temp.f('m1_D')]) -> 'results' -> 0 ->> 'status' = 'removed');
+    -- k2: one message on D and E, both copies live; t1: a text on D only (its message's only copy)
+    PERFORM pg_temp.msgs('A', 'IA', 'dD', jsonb_build_array(pg_temp.mrow('k2', 'email', 'Appraisal', 'Body k2', '{WHO}', '2026-01-05T10:00:00.000Z', NULL, NULL, false, 'thr-k2')));
+    PERFORM pg_temp.put('k2_D', pg_temp.f('k2'));
+    PERFORM pg_temp.msgs('A', 'IA', 'dE', jsonb_build_array(pg_temp.mrow('k2', 'email', 'Appraisal', 'Body k2', '{WHO}', '2026-01-05T10:00:00.000Z', NULL, NULL, false, 'thr-k2')));
+    PERFORM pg_temp.put('k2_E', pg_temp.f('k2'));
+    PERFORM pg_temp.msgs('A', 'IA', 'dD', jsonb_build_array(
+      pg_temp.mrow('t1', 'text', NULL, 'See you at closing', '{{"from":"+15555550100","to":["me"]}}', '2026-01-03T10:00:00.000Z', NULL, NULL, true, 'chat-fx4271')));
+    -- what the conversion must preserve, read before the apply (A's rows; the conversion acts on every owner's rows)
+    PERFORM set_config('fx.n_old', (SELECT count(*) FROM public.cloud_deal_messages m WHERE m.owner_user_id = pg_temp.f('A'))::text, true);
+    PERFORM set_config('fx.n_grp', (SELECT count(*) FROM (SELECT DISTINCT d.source_install_id, m.channel_kind, m.local_message_id FROM public.cloud_deal_messages m
+                                     JOIN public.cloud_deals d ON d.id = m.cloud_deal_id WHERE m.owner_user_id = pg_temp.f('A')) x)::text, true);
+    PERFORM set_config('fx.n_reads', (SELECT count(*) FROM public.mcp_message_reads r WHERE r.user_id = pg_temp.f('A'))::text, true);
+    PERFORM set_config('fx.old_ids', (SELECT md5(string_agg(m.id::text, ',' ORDER BY m.id)) FROM public.cloud_deal_messages m WHERE m.owner_user_id = pg_temp.f('A')), true);
+    PERFORM set_config('fx.old_content', {OLD_CONTENT}, true);
+    PERFORM set_config('fx.old_links', {OLD_LINKS}, true);
+    PERFORM set_config('fx.list0', pg_temp.as_user('A', 'cloud_list_install_rows', '%L::uuid, %L::uuid, %L, %L::uuid, %L::integer', pg_temp.s('A'), pg_temp.s('IA'), 'message', NULL, '1000')::text, true);
+    PERFORM set_config('fx.todo0', {TODO_FP}, true);
+    PERFORM pg_temp.fx_check('before: more old rows than groups, a read, the old list reads every row', current_setting('fx.n_old')::int > current_setting('fx.n_grp')::int
+                             AND current_setting('fx.n_grp')::int >= 1 AND current_setting('fx.n_reads')::int >= 1
+                             AND jsonb_array_length(pg_temp.j(current_setting('fx.list0')) -> 'rows') = current_setting('fx.n_old')::int);
+    -- M1 applied: the committed migration text, EXECUTEd unchanged (FIXTURE_COPIES 'm1_migration')
+    EXECUTE $mig4271c5$/*COPY:m1_migration*/$mig4271c5$;
+    PERFORM pg_temp.fx_check('M1 applied, the old table emptied', to_regclass('public.cloud_messages') IS NOT NULL
+                             AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_messages m WHERE m.owner_user_id = pg_temp.f('A')));
+    PERFORM pg_temp.put('M1', (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = pg_temp.f('m1_E')));
+    PERFORM pg_temp.put('K2', (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = pg_temp.f('k2_D')));
+    PERFORM pg_temp.put('T1', (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = pg_temp.f('t1')));
+    PERFORM set_config('fx.a', pg_temp.s('A'), true);
+    fx_owners := ARRAY[pg_temp.f('A')];
+"""
+
+LIST1 = store('list1', "pg_temp.as_user('A', 'cloud_list_install_rows', '%L::uuid, %L::uuid, %L, %L::uuid, %L::integer', pg_temp.s('A'), pg_temp.s('IA'), 'message', NULL, '1000')")
+UNITS_C5 = {
+    # mutant: one message per old row (no grouping) -> messages n_old; one link per group -> links n_grp
+    'CC1_counts_per_owner': check_nosweep(
+        "current_setting('fx.n_old')::int > current_setting('fx.n_grp')::int AND current_setting('fx.n_grp')::int >= 1 AND current_setting('fx.n_reads')::int >= 1"
+        f" AND {CNT('cloud_message_links', 'A')} = current_setting('fx.n_old')::int AND {CNT('cloud_messages', 'A')} = current_setting('fx.n_grp')::int"
+        " AND (SELECT count(*) FROM public.mcp_message_reads r WHERE r.user_id = pg_temp.f('A')) = current_setting('fx.n_reads')::int"
+        " AND NOT EXISTS (SELECT 1 FROM public.cloud_deal_messages m WHERE m.owner_user_id = pg_temp.f('A'))",
+        f"'old rows ' || current_setting('fx.n_old') || ' links ' || {CNT('cloud_message_links', 'A')} || ' groups ' || current_setting('fx.n_grp')"
+        f" || ' messages ' || {CNT('cloud_messages', 'A')} || ' reads ' || current_setting('fx.n_reads') || ' -> '"
+        " || (SELECT count(*) FROM public.mcp_message_reads r WHERE r.user_id = pg_temp.f('A'))"),
+    # mutant CC2m: the representative chosen as a removed row while a live one exists -> the live copy's content differs
+    'CC2_content_hashes_per_owner': check_nosweep(
+        f"{NEW_CONTENT} = current_setting('fx.old_content') AND {NEW_LINKS} = current_setting('fx.old_links')",
+        f"'live content same ' || ({NEW_CONTENT} = current_setting('fx.old_content')) || ' link facts same ' || ({NEW_LINKS} = current_setting('fx.old_links'))"
+        f" || ' M1 ' || coalesce((SELECT row(c.subject, c.body_text, c.removed_at)::text FROM public.cloud_messages c WHERE c.id = pg_temp.f('M1')), 'gone')"),
+    # mutant CC3m: links given new ids -> the old ids are not the link ids; a read log not mapped -> the read names a link id
+    'CC3_ids_and_read_log': check_nosweep(
+        "(SELECT md5(string_agg(l.id::text, ',' ORDER BY l.id)) FROM public.cloud_message_links l WHERE l.owner_user_id = pg_temp.f('A')) = current_setting('fx.old_ids')"
+        " AND EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.owner_user_id = pg_temp.f('A') AND l.id = l.cloud_message_id)"
+        " AND EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.owner_user_id = pg_temp.f('A') AND l.id <> l.cloud_message_id)"
+        " AND pg_temp.f('M1') = pg_temp.f('m1_E') AND (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = pg_temp.f('m1_D')) = pg_temp.f('M1')"
+        " AND (SELECT r.cloud_message_id FROM public.mcp_message_reads r WHERE r.user_id = pg_temp.f('A')) = pg_temp.f('M1')"
+        " AND EXISTS (SELECT 1 FROM public.cloud_message_conversion_4271 k JOIN public.mcp_message_reads r ON r.id = k.read_id"
+        " WHERE r.user_id = pg_temp.f('A') AND k.old_message_id = pg_temp.f('m1_D'))"
+        " AND NOT EXISTS (SELECT 1 FROM public.mcp_message_reads r WHERE r.user_id = pg_temp.f('A')"
+        " AND NOT EXISTS (SELECT 1 FROM public.cloud_messages c WHERE c.id = r.cloud_message_id))",
+        "'link ids are the old ids ' || ((SELECT md5(string_agg(l.id::text, ',' ORDER BY l.id)) FROM public.cloud_message_links l WHERE l.owner_user_id = pg_temp.f('A')) = current_setting('fx.old_ids'))"
+        " || ' M1 = E copy id ' || (pg_temp.f('M1') = pg_temp.f('m1_E')) || ' read names '"
+        " || coalesce((SELECT r.cloud_message_id::text FROM public.mcp_message_reads r WHERE r.user_id = pg_temp.f('A')), 'none')"
+        " || ' mapped ' || (SELECT count(*) FROM public.cloud_message_conversion_4271 k JOIN public.mcp_message_reads r ON r.id = k.read_id WHERE r.user_id = pg_temp.f('A'))"),
+    # mutant CD2m: cloud_list_install_rows left at its 20261123130000 body -> it reads the emptied old table: 0 rows
+    'CD2_list_install_rows_after_conversion': (
+        LIST1
+        + check_nosweep(f"{S('list1')} ->> 'ok' = 'true' AND jsonb_array_length({S('list1')} -> 'rows') = current_setting('fx.n_old')::int"
+                        f" AND {LIST_PROJ.format(k='list1')} = {LIST_PROJ.format(k='list0')}",
+                        f"'rows ' || coalesce(jsonb_array_length({S('list1')} -> 'rows'), -1) || ' before ' || jsonb_array_length({S('list0')} -> 'rows')"
+                        f" || ' same keys ' || ({LIST_PROJ.format(k='list1')} = {LIST_PROJ.format(k='list0')}) || ' ' || left({S('list1')}::text, 120)")),
+}
+UNITS_C5.update({
+    # M0 on converted rows: t1's message, its only link on D; given scope 'all' (SUBSTITUTE, as C-I1); D deleted for good
+    # -> the message stays, live, with zero links; then the account deleted -> the message goes by its own owner key.
+    # Wrong M1s: a purge that deletes a zero-link scope-all message (gone after the purge); R4m, messages reachable only
+    # through their links (it survives the account deletion)
+    'M0_zero_link_message_converted': (
+        "      -- SUBSTITUTE (UNIT_DIRECT_WRITES): no step-1 writer sets scope_reason\n"
+        "      UPDATE public.cloud_messages SET scope_reason = 'all' WHERE id = pg_temp.f('T1');\n"
+        + DELETE_D + PURGE_D_NOW
+        + store('m0', f"{LIVE('T1')} AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.cloud_message_id = pg_temp.f('T1'))")
+        + "      DELETE FROM public.organization_members WHERE user_id = pg_temp.f('A');\n"
+          "      DELETE FROM auth.users WHERE id = pg_temp.f('A');\n"
+        + check_nosweep(f"{S('d')} ->> 'ok' = 'true' AND {PST} = 'purged' AND current_setting('fx.m0') = 'true'"
+                        f" AND {CNT('cloud_messages', 'A')} = 0 AND {CNT('cloud_message_links', 'A')} = 0",
+                        f"'purge ' || {PST} || ' M0 live with zero links ' || current_setting('fx.m0') || ' after the account deletion: messages ' || {CNT('cloud_messages', 'A')}")),
+    # C-T1's catalogue half: the todo tables' fingerprint before the apply (fixture) = after = the M-T pin
+    'CT1c_todo_tables_catalogue_unchanged_by_m1': check_nosweep(
+        f"current_setting('fx.todo0') = {TODO_FP} AND current_setting('fx.todo0') IS NOT DISTINCT FROM {PIN_SQL}",
+        f"'before ' || current_setting('fx.todo0') || ' after ' || {TODO_FP} || ' pin ' || coalesce({PIN_SQL}, 'NOT SET (fixture.TODO_TABLES_FINGERPRINT)')"),
+})
+
+FIXTURE_COPIES['m1_migration'] = (M1_FILE, M1_COPY_START, M1_COPY_END, 'cb0f50bfbfe039e5cf83dd42c561fc77', {})
+
+# ---------------------------------------------------------------- phase A after controls-5: controls-6, controls-7, mutants-5
+# Their units run M1's rollback and migration INSIDE a unit (the kit's UCOPY slot; mutants.build_phase_a). The fixture is
+# controls-5's, plus every old row of A whole and A's read log, read before the fixture's apply (C-C4 and RBRA compare
+# with them). It leaves M1 applied; the rollback part rolls M1 back (FP0 at its stage-start value). No file row anywhere.
+OLD_ROWS_A = "(SELECT md5(coalesce(string_agg(m::text, '|' ORDER BY m.id), '')) FROM public.cloud_deal_messages m WHERE m.owner_user_id = pg_temp.f('A'))"
+READS_A = ("(SELECT md5(coalesce(string_agg(r.id::text || ':' || r.cloud_message_id::text, '|' ORDER BY r.id), '')) FROM public.mcp_message_reads r"
+           " WHERE r.user_id = pg_temp.f('A'))")
+NEW_ROWS_A = ("md5((SELECT coalesce(string_agg(x::text, '|' ORDER BY x.id), '') FROM public.cloud_messages x WHERE x.owner_user_id = pg_temp.f('A'))"
+              " || '#' || (SELECT coalesce(string_agg(x::text, '|' ORDER BY x.id), '') FROM public.cloud_message_links x WHERE x.owner_user_id = pg_temp.f('A')))")
+_A_ANCHOR = '    -- M1 applied: the committed migration text, EXECUTEd unchanged (FIXTURE_COPIES \'m1_migration\')\n'
+assert FIXTURE_C5.count(_A_ANCHOR) == 1
+FIXTURE_A = FIXTURE_C5.replace(_A_ANCHOR, "    -- every old row of A whole, and A's read log, before the apply (C-C4, RBRA)\n"
+                               f"    PERFORM set_config('fx.old_full', {OLD_ROWS_A}, true);\n"
+                               f"    PERFORM set_config('fx.reads0', {READS_A}, true);\n" + _A_ANCHOR)
+# the folder's own rollback file, whole (K-G slot source), anchored at offset 0 and at its last statement
+M1_RB_FILE = 'rollback-20261203100000.sql'
+FIXTURE_COPIES['m1_rollback'] = (M1_RB_FILE, '-- rollback-20261203100000.sql (generated', '$postrb4271m1$;', 'f4975eb821d4bd56e27525d1392799a1', {})
+# K-H: the folder's own apply file (the migration text, then its ledger row), whole, for SEND2 (controls-6): md5 of the
+# anchored text = the file without its trailing newline; the file itself is 9851b5458859cf3d1081818b8f54d6a7
+M1_AP_FILE = 'apply-20261203100000.sql'
+FIXTURE_COPIES['m1_apply'] = (M1_AP_FILE, '-- apply-20261203100000.sql (generated', "VALUES ('20261203100000', 'backlog_4271_message_layout', ARRAY[]::text[]);",
+                              '007fb3ffb53a8fd985032862b202177a', {})
+ROLLBACK_SQL = {s: open(os.path.join(HERE, 'rollback-20261203100000.sql'), encoding='utf-8').read() for s in PHASE_A}
+
 # the stages whose units are built (each enabled with its measurement: rule R5)
-BUILT = ['fixtures', 'structure', 'controls-1', 'controls-2', 'controls-3', 'controls-4']
+BUILT = ['fixtures', 'structure', 'controls-1', 'controls-2', 'controls-3', 'controls-4', 'controls-5']
 _STAGE = {'controls-1': ['R1_turn_off', 'R2_daily_purge', 'R2b_purge_keeps_message_with_other_live_link'],
           'controls-2': ['R3_delete_for_good', 'R4_account_deletion'],
           'controls-3': ['R5_soft_remove_restore_table_half', 'R6_erase_claim_live', 'R6b_erase_blobs_fence_message_files',
@@ -497,13 +754,22 @@ _STAGE = {'controls-1': ['R1_turn_off', 'R2_daily_purge', 'R2b_purge_keeps_messa
                          'R7n6_retired_tables_rows_inverted'],
           'controls-4': ['R9_unlink_tombstone', 'CI1_scope_all_message_kept_orphan_half', 'CI2_message_scope_all_people_refused',
                          'CI2b_settings_writer_paths_green', 'CI5_upsert_files_feature_off', 'CT1_todo_tables_fingerprint_and_purge',
-                         'S3_retired_tables_refuse_writes']}
+                         'S3_retired_tables_refuse_writes'],
+          'controls-5': list(UNITS_C5)}
+UNITS.update(UNITS_C5)
 CONTROLS = ['controls-1', 'controls-2', 'controls-3', 'controls-4']
 FIXTURE_BODY = {'fixtures': FIXTURE, **{c: FIXTURE for c in CONTROLS},
                 # structure reads the catalogue only: its fixture asserts the committed layout and writes no row
-                'structure': "    PERFORM pg_temp.fx_check('M1 committed', to_regclass('public.cloud_messages') IS NOT NULL);\n"}
-REQUIRES_LEDGER = {s: ['20261203100000'] for s in ['fixtures', 'structure'] + CONTROLS}   # start from the committed M1 layout
-EXCLUDES_LEDGER = {}
+                'structure': "    PERFORM pg_temp.fx_check('M1 committed', to_regclass('public.cloud_messages') IS NOT NULL);\n",
+                'controls-5': FIXTURE_C5, **{s: FIXTURE_A for s in ('controls-6', 'controls-7', 'mutants-5', 'mutants-7')},
+                **{s: FIXTURE for s in D1_MUTANTS}}
+REQUIRES_LEDGER = {s: ['20261203100000'] for s in ['fixtures', 'structure'] + CONTROLS + D1_MUTANTS}   # start from the committed M1 layout
+# The one fragment (reviewer ruling 2 on K1-4): dryrun-eligible-rows.sql, kind 'eligible', composed by the runner in front
+# of controls-3 only. A second foreign owner F2, built through the fixture's producers, in the states the database-wide
+# erase claim acts on; R6 and R6b must answer NOT_CALLED_OTHER_OWNERS_ROWS with a count >= 1, R6c passes (owner-scoped).
+FRAGMENTS = {'dryrun-eligible-rows.sql': {'kind': 'eligible', 'stages': ['controls-3']}}
+# phase A: the layout before both step-1 versions (ruling 3)
+EXCLUDES_LEDGER = {**{s: ['20261203100000', '20261203110000'] for s in PHASE_A}, **{s: ['20261203110000'] for s in D1_MUTANTS}}
 
 UNIT_BODIES = {
     'FX1_new_writer_link_id_differs': (

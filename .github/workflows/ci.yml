@@ -1381,21 +1381,39 @@ jobs:
   # flake under load; they stay local.
   # Pushes to int-portal/** are excluded by this workflow's triggers, so on those
   # branches this job runs on pull requests only.
-  harness-python-gates:
-    name: Harness Python Gates
+  # Split into parallel parts (BACKLOG-4272); limits about 2.5x each part's local run: kit selftest 885 s, kit control
+  # 886 s, backlog-4271-m1 2239 s, the rest 46 s (10 min floor). The final job below keeps the status name.
+  harness-python-gates-part:
+    name: Harness Python Gates part ${{ matrix.part }}
     needs: check-changes
     if: needs.check-changes.outputs.harness-tests-changed == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: ${{ matrix.timeout }}
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: kit-selftest
+            timeout: 40
+          - part: kit-control
+            timeout: 40
+          - part: m1
+            timeout: 95
+          - part: m2
+            timeout: 60
+          - part: rest
+            timeout: 10
     steps:
       - name: Checkout code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
 
-      - name: Run the harness python gates
+      - name: Run the harness python gates (${{ matrix.part }})
+        env:
+          PART: ${{ matrix.part }}
         run: |
           # the shell runs with -e: every exit code is taken through `if`, so a red gate is recorded, not fatal
           set -uo pipefail
@@ -1414,22 +1432,66 @@ jobs:
             if [ "$rc" -eq 1 ]; then echo "negative control exits 1, as it must: $*"
             else echo "::error::negative control exited $rc, not 1: $*"; fail=1; fi
           }
-          gate "$T/backlog-4263-sync2-t/call_shape.py" selftest
-          gate "$T/backlog-4263-sync2-t/call_shape.py" sites
-          gate "$T/backlog-4263-sync2-t/result_detail.py" selftest
-          negative "$T/backlog-4263-sync2-t/result_detail.py" selftest --control-green-ok
-          gate "$T/backlog-4263-sync2-t/result_detail.py" all
-          gate "$T/backlog-4271-common/stagekit.py" selftest
-          negative "$T/backlog-4271-common/stagekit.py" selftest --control-green-ok
-          for d in backlog-4263-sync2-s1 backlog-4263-sync2-s2 backlog-4263-sync2-t backlog-4263-sync2-n backlog-4265 backlog-4266 backlog-4263-sync2-w backlog-4263-pr11 backlog-4263-prod backlog-4271-m1; do
-            gate "$T/$d/gen.py" check
-            gate "$T/$d/gen.py" selftest
-            negative "$T/$d/gen.py" selftest --control-green-ok
-          done
-          gate "$T/backlog-4263-sync2-erase/harness.py" check
-          gate "$T/backlog-4263-sync2-erase/harness.py" selftest
-          negative "$T/backlog-4263-sync2-erase/harness.py" selftest --control-green-ok
+          case "$PART" in
+            kit-selftest)
+              gate "$T/backlog-4271-common/stagekit.py" selftest
+              ;;
+            kit-control)
+              negative "$T/backlog-4271-common/stagekit.py" selftest --control-green-ok
+              ;;
+            m1)
+              for d in backlog-4271-m1; do
+                gate "$T/$d/gen.py" check
+                gate "$T/$d/gen.py" selftest
+                negative "$T/$d/gen.py" selftest --control-green-ok
+              done
+              ;;
+            m2)
+              for d in backlog-4271-m2; do
+                gate "$T/$d/gen.py" check
+                gate "$T/$d/gen.py" check --pr
+                gate "$T/$d/gen.py" selftest
+                negative "$T/$d/gen.py" selftest --control-green-ok
+              done
+              ;;
+            rest)
+              gate "$T/backlog-4263-sync2-t/call_shape.py" selftest
+              gate "$T/backlog-4263-sync2-t/call_shape.py" sites
+              gate "$T/backlog-4263-sync2-t/result_detail.py" selftest
+              negative "$T/backlog-4263-sync2-t/result_detail.py" selftest --control-green-ok
+              gate "$T/backlog-4263-sync2-t/result_detail.py" all
+              for d in backlog-4263-sync2-s1 backlog-4263-sync2-s2 backlog-4263-sync2-t backlog-4263-sync2-n backlog-4265 backlog-4266 backlog-4263-sync2-w backlog-4263-pr11 backlog-4263-prod; do
+                gate "$T/$d/gen.py" check
+                gate "$T/$d/gen.py" selftest
+                negative "$T/$d/gen.py" selftest --control-green-ok
+              done
+              gate "$T/backlog-4263-sync2-erase/harness.py" check
+              gate "$T/backlog-4263-sync2-erase/harness.py" selftest
+              negative "$T/backlog-4263-sync2-erase/harness.py" selftest --control-green-ok
+              ;;
+            *)
+              echo "::error::unknown part $PART"; fail=1
+              ;;
+          esac
           exit $fail
+
+  # The one status named "Harness Python Gates": green only when every part above succeeded; skipped, as before the split,
+  # when no harness test changed
+  harness-python-gates:
+    name: Harness Python Gates
+    needs: [check-changes, harness-python-gates-part]
+    if: always() && needs.check-changes.outputs.harness-tests-changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Every part succeeded
+        env:
+          PARTS: ${{ needs.harness-python-gates-part.result }}
+        run: |
+          echo "parts: $PARTS"
+          if [ "$PARTS" != "success" ]; then echo "::error::harness python gates parts: $PARTS"; exit 1; fi
 
   # BACKLOG-2221: gate the Expo/React Native companion (android-companion/). It has
   # its own package-lock + jest/eslint/tsc but no root CI job covered it, so SMS

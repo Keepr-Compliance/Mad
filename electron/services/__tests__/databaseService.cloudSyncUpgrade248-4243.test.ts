@@ -16,7 +16,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import type { Database as DatabaseType } from "better-sqlite3";
-import { CLOUD_SYNC_TABLES, CLOUD_SYNC_TABLES_DDL, CLOUD_SYNC_TRIGGERS, ELIGIBLE_DEAL_WHERE } from "../db/cloudSyncSql";
+import { CLOUD_SYNC_TABLES, CLOUD_SYNC_TABLES_DDL, CLOUD_SYNC_TRIGGERS, ELIGIBLE_DEAL_WHERE, SCOPE_TRIGGERS } from "../db/cloudSyncSql";
 import { CLOUD_SYNC_TODO_TRIGGERS } from "../db/cloudSyncTodoSql";
 import { archiveDealBeforeDelete, DEAL_ARCHIVE_TABLE } from "../db/cloudSyncDealArchive";
 
@@ -240,7 +240,8 @@ function names(db: DatabaseType, type: "table" | "trigger", like: string): strin
 }
 const ALL_TRIGGERS = CLOUD_SYNC_TRIGGERS.map((t) => t.name).sort();
 /**
- * BACKLOG-4263 PR-4a / P5: the exact 31, by name (16 dirty-mark + 6 todo capture + 9 email and text marks). The six checklist/item
+ * BACKLOG-4263 PR-4a / P5 / BACKLOG-4271 S3-C: the exact 37, by name (16 dirty-mark + 6 todo capture + 9 email and text marks
+ * + 6 "all"-level marks, which mark nothing without the owner's cloud_sync_scope_seen row). The six checklist/item
  * dirty-mark triggers are gone; a list derived only from CLOUD_SYNC_TRIGGERS would follow any change.
  */
 const PINNED_TRIGGERS = [
@@ -267,6 +268,12 @@ const PINNED_TRIGGERS = [
   "trg_cloud_sync_party_delete",
   "trg_cloud_sync_party_insert",
   "trg_cloud_sync_party_update",
+  "trg_cloud_sync_scope_email_delete",
+  "trg_cloud_sync_scope_email_insert",
+  "trg_cloud_sync_scope_email_update",
+  "trg_cloud_sync_scope_msg_delete",
+  "trg_cloud_sync_scope_msg_insert",
+  "trg_cloud_sync_scope_msg_update",
   "trg_cloud_sync_todo_checklist_delete",
   "trg_cloud_sync_todo_checklist_insert",
   "trg_cloud_sync_todo_checklist_update",
@@ -277,8 +284,8 @@ const PINNED_TRIGGERS = [
   "trg_cloud_sync_tx_insert",
   "trg_cloud_sync_tx_update",
 ];
-/** The latest local schema version this build ships (BACKLOG-4263 PR-11c: v85). */
-const LATEST_VERSION = 85;
+/** The latest local schema version this build ships (BACKLOG-4271 S3-C: v86). */
+const LATEST_VERSION = 86;
 /** BACKLOG-4263 PR-11c: the eight columns v85 appends to transaction_checklist_items, in order. */
 const AUTHOR_COLUMNS = ["done_by_kind", "done_by_app", "done_by_at", "done_by_stamp", "note_by_kind", "note_by_app", "note_by_at", "note_by_digest"];
 const versionOf = (db: DatabaseType) => (db.prepare("SELECT version FROM schema_version WHERE id = 1").get() as { version: number }).version;
@@ -377,13 +384,20 @@ function openAs248(file: string): DatabaseType {
  */
 const V84_SCHEMA_SHA256 = "a20726453526e70c70756b1a0cad24ce398bd8fd75da2de19ed5094d14fa14bc";
 const V84_SCHEMA_SQL = (() => {
-  const lines = fs.readFileSync(path.join(__dirname, "..", "..", "database", "schema.sql"), "utf8").split("\n");
+  const all = fs.readFileSync(path.join(__dirname, "..", "..", "database", "schema.sql"), "utf8").split("\n");
+  // BACKLOG-4271 S3-C: the v86 block (its comment lines through its END line) is not in b5fdc730c's file either.
+  const s86 = all.findIndex((l) => l.includes("BACKLOG-4271 S3-C (migration v86"));
+  const e86 = all.findIndex((l) => l.includes("BACKLOG-4271 S3-C END"));
+  const lines = s86 < 0 || e86 < s86 ? all : [...all.slice(0, s86), ...all.slice(e86 + 1)];
   const start = lines.findIndex((l) => l.includes("BACKLOG-4263 PR-11c (migration v85"));
   return start < 0 ? "" : [...lines.slice(0, start), ...lines.slice(start + 10)].join("\n");
 })();
 async function openWithV84Build(): Promise<{ svc: AnyService; db: DatabaseType }> {
   const svc = loadService();
   const chain = (svc.constructor as { MIGRATIONS: Array<{ version: number }> }).MIGRATIONS;
+  // BACKLOG-4271 S3-C: b5fdc730c's list has neither v86 nor v85.
+  expect(chain[chain.length - 1].version).toBe(86);
+  chain.pop();
   expect(chain[chain.length - 1].version).toBe(85);
   chain.pop();
   expect(chain[chain.length - 1].version).toBe(84);
@@ -1427,6 +1441,10 @@ CREATE TABLE IF NOT EXISTS cloud_sync_todo_cursor (
     expect(ALL_TRIGGERS).toEqual(PINNED_TRIGGERS);
     const fired = new Set<string>();
     const TODO = new Set(CLOUD_SYNC_TODO_TRIGGERS.map((t) => t.name));
+    // BACKLOG-4271 S3-C: the six "all"-level triggers mark nothing without the owner's cloud_sync_scope_seen row (none
+    // here) and write cloud_sync_scope_dirty, not cloud_sync_dirty; their firing is proven in cloudSyncScopeTriggers-4271.
+    // They stay present throughout (ALL_TRIGGERS below) while every write of this sweep runs.
+    const SWEPT = CLOUD_SYNC_TRIGGERS.filter((t) => !SCOPE_TRIGGERS.includes(t));
     // Each trigger's own evidence: the dirty-mark triggers move a generation; a todo trigger changes the
     // outbox or the trash (the dirty-mark triggers on the same tables move the generation too, so that
     // sum says nothing about a todo trigger).
@@ -1492,7 +1510,7 @@ CREATE TABLE IF NOT EXISTS cloud_sync_todo_cursor (
       note: "note = 'swept'",
       due_date: "due_date = '2026-12-01'",
     };
-    for (const spec of CLOUD_SYNC_TRIGGERS) {
+    for (const spec of SWEPT) {
       const src = TODO.has(spec.name) ? todoSources[spec.table] : sources[spec.table];
       const event = / INSERT ON | DELETE ON | UPDATE /.exec(` ${spec.sql.split("\n")[1]} `)?.[0].trim().split(" ")[0];
       if (event === "INSERT" && spec.table === "transaction_hidden_texts") {
@@ -1523,7 +1541,7 @@ CREATE TABLE IF NOT EXISTS cloud_sync_todo_cursor (
         }
       }
     }
-    for (const spec of CLOUD_SYNC_TRIGGERS.filter((s) => s.sql.includes(" DELETE ON "))) {
+    for (const spec of SWEPT.filter((s) => s.sql.includes(" DELETE ON "))) {
       if (spec.table === "transaction_hidden_texts") {
         step(spec.name, () => db.prepare("DELETE FROM transaction_hidden_texts WHERE transaction_id = ? AND message_id = ?").run(D1, id(12, 1)));
         continue;
@@ -1547,7 +1565,8 @@ CREATE TABLE IF NOT EXISTS cloud_sync_todo_cursor (
     step("cascade-deal", () => db.prepare("DELETE FROM transactions WHERE id = ?").run(D1));
     // R7: a deal delete (two checklists, their items) records no todo op and no trash row.
     expect(todoPrint()).toBe(todoBeforeDealCascade);
-    expect([...fired].filter((n) => n.startsWith("trg_")).sort()).toEqual(ALL_TRIGGERS);
+    expect([...fired].filter((n) => n.startsWith("trg_")).sort()).toEqual(SWEPT.map((t) => t.name).sort());
+    expect(SWEPT).toHaveLength(31);
     expect(fired.has("bulk") && fired.has("cascade-contact") && fired.has("cascade-deal")).toBe(true);
     expect(count(db, "transaction_contacts")).toBe(302); // D4's, D5's and the 300 bulk parties remain
     expect(dirty(db).filter((r) => r.transaction_id.includes("-0016-"))).toHaveLength(300);

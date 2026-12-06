@@ -983,7 +983,7 @@
     "supabase/tests/backlog-4271-m2/harness-m2-controls-1.sql": "fd75235b2aa7d02d1a8adbdedc0613cc",
     "supabase/tests/backlog-4271-m2/harness-m2-controls-2.sql": "102f13cd3d665d6eea092d4a4149243c",
     "supabase/tests/backlog-4271-m2/harness-m2-controls-3.sql": "fbf728fd000da0ca9e2ed3f7154220b0",
-    "supabase/tests/backlog-4271-m2/harness-m2-controls-4.sql": "4fc0e2bc8e5161c4b80f6a5346644cfd",
+    "supabase/tests/backlog-4271-m2/harness-m2-controls-4.sql": "40817a167d7e1cc29e3195ddc5ef9137",
     "supabase/tests/backlog-4271-m2/harness-m2-controls-5.sql": "afd74eb00146d0dda21a4e5668127dc8",
     "supabase/tests/backlog-4271-m2/harness-m2-controls-6.sql": "f0933ceec374ca26f6886c066cacee5c",
     "supabase/tests/backlog-4271-m2/harness-m2-fixtures.sql": "f8d568bed7abf3ac337cbe8c684f1989",
@@ -997,7 +997,7 @@
   },
   "measured_policy_source": {
     "file": "supabase/tests/backlog-4263-prod/gen.py",
-    "md5": "f6aea10c017a326a3710cacf6b44d0a0",
+    "md5": "21239fc16f8f22dd7c6b5e44d991d9ac",
     "policies": {
       "cloud_message_files.cloud_message_files_select_own": {
         "cmd": "r",

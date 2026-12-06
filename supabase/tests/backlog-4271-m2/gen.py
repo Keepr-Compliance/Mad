@@ -362,8 +362,10 @@ ALTER TABLE public.ai_app_connect_notices ADD COLUMN IF NOT EXISTS can_change_to
 {TRIGGER_DDL}-- ============================================================================ readers (owner mcp_reader)
 {NEW_READER_BLOCK}
 -- ============================================================================ tools, notices, todo writes (owner postgres)
+-- Intentionally callable by anon: MCP tool call get_message from the broker portal server
 {NEW['mcp_get_message']}
 {NEW['mcp_list_my_message_reads']}
+-- Intentionally callable by anon: OAuth token exchange for a registered client (portal secret checked inside)
 {NEW['mcp_exchange_code']}
 {NEW['ai_app_notice_claim']}
 {NEW['_mcp_todo_call']}
@@ -590,6 +592,63 @@ def measured_text_problems(harnesses=None, resend=None):
         elif s in rs:
             red.append(f'measured: {s} is declared in RESEND but its text equals the sent text: remove the entry')
     return red, stale
+
+
+# Ported from the m1 folder (backlog-4271-m1/gen.py; not imported across folders). R0's first send there (2026-12-05,
+# 42804): `ORDER BY 1 COLLATE "C"` collates the integer 1, not column 1. No generated text may put COLLATE after an
+# integer literal (outside comments, literals and quoted names: code_only)
+INT_COLLATE = re.compile(r'(?i)(?<![\w.$"\'])\d+\s+COLLATE\b')
+
+
+def collate_literal_problems(texts=None):
+    texts = {k: v for k, v in OUTS.items() if k.endswith('.sql')} if texts is None else texts
+    return [f'collate: {k}: COLLATE after an integer literal ({m.group(0)!r}): name the column' for k, t in sorted(texts.items())
+            for m in [INT_COLLATE.search(code_only(t))] if m]
+
+
+def model_name_problems(src=None):
+    """model.py: no top-level name assigned twice (read with ast: a later assignment silently replaces an earlier one);
+    ported from the m1 folder's model check (its rulings parts do not apply here: m2 has no off-plan rulings)"""
+    import ast as _ast
+    src = open(os.path.join(HERE, 'model.py'), encoding='utf-8').read() if src is None else src
+    p, seen = [], {}
+    for node in _ast.parse(src).body:
+        targets = node.targets if isinstance(node, _ast.Assign) else [node.target] if isinstance(node, (_ast.AnnAssign, _ast.AugAssign)) else []
+        names = [n.id for t in targets for n in _ast.walk(t) if isinstance(n, _ast.Name)]
+        if isinstance(node, (_ast.FunctionDef, _ast.ClassDef)):
+            names.append(node.name)
+        for n in names:
+            if n in seen and not isinstance(node, _ast.AugAssign):
+                p.append(f'model: top-level name {n} assigned at line {seen[n]} and again at line {node.lineno}')
+            seen.setdefault(n, node.lineno)
+    return p
+
+
+def ported_selftest():
+    """the two checks ported from m1: green on the folder as generated; each red by its own rule under one mutation"""
+    fails = 0
+    base = model_name_problems() + collate_literal_problems()
+    print(('ok   ' if not base else 'FAIL ') + f'ported checks green on the folder as generated ({len(base)} problems)')
+    fails += bool(base)
+    src = open(os.path.join(HERE, 'model.py'), encoding='utf-8').read()
+    for what, new in (('a top-level name of model.py assigned twice (RESEND appended again)', src + '\nRESEND = {}\n'),
+                      ('MEASURED_MS assigned twice (an empty dict appended)', src + '\nMEASURED_MS = {}\n')):
+        pr = [x for x in model_name_problems(applied(what, src, new)) if 'assigned at line' in x]
+        print(('ok   red: ' if pr else 'FAIL not red by its rule: ') + what + (f' -> {pr[0]}' if pr else ''))
+        fails += not pr
+    f = f'{REL}/{FILE_PREFIX}controls-1.sql'
+    t = OUTS[f]
+    hit = re.search(r'ORDER BY \w+\.\w+::text COLLATE "C"', t)
+    if not hit:
+        print('FAIL MUTATION NOT APPLIED: no `ORDER BY <alias>.<column>::text COLLATE "C"` in controls-1 to replace')
+        return fails + 1
+    pr = collate_literal_problems({f: applied('ORDER BY 1 COLLATE "C" put into controls-1', t, t.replace(hit.group(0), 'ORDER BY 1 COLLATE "C"', 1))})
+    print(('ok   red: ' if pr else 'FAIL not red by its rule: ') + 'COLLATE after an integer literal' + (f' -> {pr[0]}' if pr else ''))
+    fails += not pr
+    pr = collate_literal_problems({f: applied('ORDER BY 1 COLLATE "C" inside a comment only', t, t + '-- ORDER BY 1 COLLATE "C"\n')})
+    print(('ok   ' if not pr else 'FAIL ') + 'COLLATE after an integer inside a comment stays green' + (f' -> {pr[0]}' if pr else ''))
+    fails += bool(pr)
+    return fails
 
 
 def run_text_problems(texts=None, pins=None):
@@ -832,7 +891,7 @@ README_PARTS = {
     'title': f'BACKLOG-4272 (K2): harness of migration {VERSION} (message readers, M2)',
     'header_id': 'BACKLOG-4272 M2',
     'not_yet': ('The migration, its apply and rollback files are generated (PR1 cleared: their code equals the texts that ran on the\n'
-                'dry-run database, `model.RUN_CODE_MD5`); the production post-check is not written yet. The frame-v3 fixture was filled by the `capture` stage on the dry-run\n'
+                'dry-run database, `model.RUN_CODE_MD5`); the production post-check is `../backlog-4263-prod/postcheck-20261203110000.sql` (and `postcheck-final-m2.sql`). The frame-v3 fixture was filled by the `capture` stage on the dry-run\n'
                 'database. The m2 foreign-rows fragment (`dryrun-foreign-rows.sql`) is retired, not written (review 77fc5361c §1): the\n'
                 'fixture already carries a foreign owner with every row kind, and the two database-wide counts are negatively\n'
                 'controlled by WP8n and CN2n in controls-6.'),
@@ -1261,7 +1320,7 @@ if __name__ == '__main__':
         sp = (KIT.stage_problems(on_disk) + KIT.stage_problems(HARNESSES) + KIT.partition_problems() + KIT.partition_problems(h=on_disk)
               + KIT.static_problems() + KIT.dbwide_problems() + KIT.answer_problems() + KIT.body_problems() + KIT.readme_problems()
               + KIT.folder_problems() + comment_source_problems() + comment_line_problems() + run_text_problems()
-              + measured_text_problems()[0])
+              + measured_text_problems()[0] + model_name_problems() + collate_literal_problems())
         for x in measured_text_problems()[1]:
             print(x)
         _gp, _gn = run_text_git_problems()
@@ -1298,7 +1357,8 @@ if __name__ == '__main__':
         if a[1:] not in ([], ['--control-green-ok']):
             raise SystemExit(f'unknown arguments {a}')
         ff = 0
-        for case in (migration_selftest, bodies_selftest, lambda: folder_selftest(green_ok), comment_selftest, code_only_selftest, measured_text_selftest):
+        for case in (migration_selftest, bodies_selftest, lambda: folder_selftest(green_ok), comment_selftest, code_only_selftest, measured_text_selftest,
+                     ported_selftest):
             try:
                 ff += case()
             except NotApplied as e:

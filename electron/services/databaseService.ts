@@ -122,6 +122,8 @@ import {
   V85_ADD_NOTE_BY_KIND_SQL,
   V85_ITEMS_TABLE_INFO_SQL,
 } from "./db/migrationV85Sql";
+// BACKLOG-4271 S3-C: migration v86 (the "all" upload level: three local tables).
+import { V86_SCOPE_TABLES_DDL } from "./db/migrationV86Sql";
 import {
   V76_BROKEN_TEXT_IDS_SQL,
   V76_CLEAR_DANGLING_SQL,
@@ -2442,6 +2444,17 @@ class DatabaseService implements IDatabaseService {
         if (!has("note_by_app")) d.exec(V85_ADD_NOTE_BY_APP_SQL);
         if (!has("note_by_at")) d.exec(V85_ADD_NOTE_BY_AT_SQL);
         if (!has("note_by_digest")) d.exec(V85_ADD_NOTE_BY_DIGEST_SQL);
+      },
+    },
+    {
+      version: 86,
+      description:
+        "BACKLOG-4271 the \"all\" upload level: cloud_sync_scope_dirty, cloud_sync_scope_state (and its index), cloud_sync_scope_seen",
+      // CREATE ... IF NOT EXISTS: a fresh install already has them from schema.sql (run before the chain). Empty; no
+      // existing table is rebuilt or altered and no row is written. Their triggers follow the Keepr Cloud trigger
+      // lifecycle after the chain (cloudSyncTriggers.ts). Re-runnable.
+      migrate: (d) => {
+        d.exec(V86_SCOPE_TABLES_DDL);
       },
     },
   ];
