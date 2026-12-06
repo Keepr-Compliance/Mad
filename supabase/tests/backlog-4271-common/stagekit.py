@@ -75,6 +75,22 @@ F2_RE = re.compile(r"(?is)\bEXCEPTION\b|\bRAISE\b|\bRETURN\b|\bCOMMIT\b|\bROLLBA
 # F3: forbidden anywhere in a stage: effects a unit's undo or the final RAISE cannot reverse
 F3_RE = re.compile(r"(?i)\bpg_(?:try_)?advisory_(?:un)?lock(?:_shared)?\s*\(|\bpg_advisory_unlock_all\b|\bdblink\w*\s*\(|\bhttp_\w*\s*\(|\bhttp\s*\(|"
                    r"\bCOPY\b[^;]*\bPROGRAM\b|\blo_export\s*\(|\bpg_cancel_backend\s*\(")
+# K-H, kept by K-I: transaction-level advisory locks and pg_locks are allowed only in the files of a race pair declared in
+# the model's RACE_PAIRS, only with the derived keys; everywhere else they are red.
+# K-I (m1-sr-review.md "K1 at 662c5646c" 1, R8e and "What K1 must build" 1): a declared pair is session 1 (`-a`, the one
+# kind of harness file that COMMITS: it commits by ending without an error, never by a COMMIT statement, because the
+# transport wraps the call in one transaction), session 2 (`-b`, an ordinary rolled-back stage whose one unit races) and the
+# pair precondition (`-pre`, read only). Session 1 polls pg_blocking_pids(<session 2>) up to RACE_WAIT_S and raises when
+# it never sees session 2 blocked on it (nothing committed: NO RESULT).
+ADV_XACT_RE = re.compile(r"(?i)\bpg_(?:try_)?advisory_xact_lock(?:_shared)?\s*\(")
+PG_LOCKS_RE = re.compile(r"(?i)\bpg_locks\b")
+RACE_POLL_S, RACE_WAIT_S, RACE_S2_LOCK_TIMEOUT = '0.05', 15, '20s'
+RACE_SEEN = 'RACE_BLOCKED_SEEN'
+RACE_NOT_SEEN = 'RACE_BLOCK_NOT_SEEN'
+RACE_REFUSED = 'RACE_REFUSED'
+RACE_SETUP_FP = 'RACE_SETUP_FP'   # the committed race setup's row per copy: RACE_SETUP_FP <copy> <md5>
+RACE_BLOCK_TEST = 'pg_catalog.pg_backend_pid() = ANY (pg_catalog.pg_blocking_pids(v_s2))'
+COMMIT_DDL = re.compile(r'(?i)\b(?:CREATE|ALTER|DROP|TRUNCATE|GRANT|REVOKE|COMMENT\s+ON)\b')
 WRITE_RE = re.compile(r"(?i)\b(?:INSERT\s+INTO|DELETE\s+FROM|UPDATE)\s+(?!SET\b)((?:\"?\w+\"?\.)?\"?\w+\"?)")
 RETURN_RE = re.compile(r'(?i)\bRETURN\b')
 TXN_STMT = re.compile(r'(?is)^(?:COMMIT|END|ROLLBACK|ABORT|BEGIN|START\s+TRANSACTION|SAVEPOINT|RELEASE|PREPARE\s+TRANSACTION)\b')
@@ -297,11 +313,70 @@ def executed_texts(t):
 MIGRATIONS = os.path.join(KIT_HERE, '..', '..', 'migrations')
 
 
+_LAST_BODIES = {}
+
+
+# K-E (ruling 2): a fragment of kind 'eligible' may hold exactly one dated write per table, each exactly this statement
+# (after whitespace normalisation), <owner> one PL/pgSQL identifier declared as uuid in the fragment. Everything else
+# stays under f.2 (foreign_rows_problems), which is unchanged for a fragment of kind 'foreign'.
+ELIGIBLE_TABLES = ('cloud_messages', 'cloud_message_links')
+ELIGIBLE_STMT = re.compile(r"(?i)UPDATE public\.(cloud_messages|cloud_message_links) SET removed_at = now\(\) - interval '25 hours' "
+                           r"WHERE owner_user_id = ([A-Za-z_][A-Za-z0-9_]*) AND removed_at IS NOT NULL ;")
+FRAGMENT_KINDS = ('foreign', 'eligible')
+# the fragment composition rule (scaffold-sr-review.md "The fragment composition rule (B4a-c2)", points 2 and 4)
+COMPOSED_REFUSAL = re.compile(r"(?is)\bIF\s+coalesce\s*\(\s*current_setting\s*\(\s*'keepr\.composed'\s*,\s*true\s*\)\s*,\s*''\s*\)\s*=\s*''\s+THEN\s+RAISE\s+EXCEPTION\b")
+NAS_MD5 = 'bbde4ef0aae0710f8ce0c22454224882'
+# what the runner appends to a composed call's output (nasrun.py kind compose): one 'composed:' line and the call's
+# NOTICE lines as psql printed them (shape of k1/nas/i-bound-probe-notice.err: 'psql:<stdin>:47: NOTICE:  00000: ...')
+COMPOSED_LINE = re.compile(r'^composed: fragment (\S+) ([0-9a-f]{32}) stage (\S+) ([0-9a-f]{32})$')
+NOTICE_LINE = re.compile(r'^psql:[^:\n]*:\d+: (?:NOTICE|WARNING|INFO):  ')
+TOUCHED = 'FR4263_TOUCHED'
+# K-G part 1 (m1-sr-review.md "K1 delta at dc8bc71f9", ruling 1): the unit copy slot. A unit may EXECUTE the folder's OWN
+# migration file or its own rollback file, copied whole from a FIXTURE_COPIES entry (or a declared mutant of such a copy),
+# in exactly this form. Inside the region only U1, the database-wide call rule, C2 and F2 are skipped.
+UCOPY_TAG = '$uc$'
+UCOPY_RE = re.compile(r'(?s)/\*UCOPY:(\w+)\*/ EXECUTE \$uc\$(.*?)\$uc\$; /\*UCOPY:end\*/')
+UCOPY_MARK = re.compile(r'/\*UCOPY:(\w+)\*/')
+UCOPY_BARE = re.compile(r'/\*UCOPY:(?!end\*/)(\w+)\*/(?! EXECUTE \$uc\$)')
+# the handler conditions a unit holding a slot may catch around it (besides the kit's own undo handler)
+# K-H: a handler clause follows EXCEPTION or the end of a statement; a CASE expression's WHEN follows CASE or an operand
+UCOPY_HANDLER_CLAUSE = re.compile(r'(?is)(?:\bEXCEPTION|;)\s+WHEN\s+(.+?)\s+THEN\b')
+UCOPY_HANDLER_OK = re.compile(r"(?is)^(?:raise_exception|unique_violation|SQLSTATE\s*'P0001')(?:\s+OR\s+(?:raise_exception|unique_violation|SQLSTATE\s*'P0001'))*$")
+# K-G part 2 (ruling 4c, follow-up A.2): the unguarded fp1b line of the rollback part, kept byte for byte where the
+# fixture tables always exist; the guarded form where the stage's fixture can lack one
+FP1B_OLD = '  fp1b := CASE WHEN fx_ok THEN '
+FP1B_GUARDED = '  IF fx_ok THEN fp1b := '
+
+
 def last_bodies(mig_dir=MIGRATIONS, upto=None):
     """{function name: (version, body)}: the LAST definition of every function, in version order over
-    supabase/migrations/*.sql up to and including version upto (all when None; name keyed; quoted identifiers accepted)"""
+    supabase/migrations/*.sql up to and including version upto (all when None; name keyed; quoted identifiers accepted).
+    Read once per (folder, its files with size and mtime, upto) in a run; a copy is returned."""
+    names = sorted(x for x in os.listdir(mig_dir) if x.endswith('.sql') and (upto is None or x[:14] <= upto))
+    key = (os.path.abspath(mig_dir), upto, tuple((x, os.stat(os.path.join(mig_dir, x)).st_size, os.stat(os.path.join(mig_dir, x)).st_mtime_ns) for x in names))
+    if key not in _LAST_BODIES:
+        _LAST_BODIES[key] = _last_bodies_read(mig_dir, names)
+    return dict(_LAST_BODIES[key])
+
+
+def prev_version(version, mig_dir=MIGRATIONS):
+    """the latest migration version in mig_dir below version (None when there is none)"""
+    lower = sorted(x[:14] for x in os.listdir(mig_dir) if x.endswith('.sql') and x[:14] < version)
+    return lower[-1] if lower else None
+
+
+def producer_sets(fp):
+    """K-F: FIXTURE_PRODUCERS is either flat {signature: body md5} (one set for every stage: today's meaning) or keyed
+    by stage {None: {the folder default}, '<stage>': {...}}, like FIXTURE_BODY. Always returned keyed."""
+    fp = dict(fp or {})
+    if None in fp or any(isinstance(v, dict) for v in fp.values()):
+        return {k: dict(v) for k, v in fp.items()}
+    return {None: fp}
+
+
+def _last_bodies_read(mig_dir, names):
     last = {}
-    for f in sorted(x for x in os.listdir(mig_dir) if x.endswith('.sql') and (upto is None or x[:14] <= upto)):
+    for f in names:
         s = open(os.path.join(mig_dir, f), encoding='utf-8').read()
         for m in re.finditer(r'(?i)CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:"?public"?\s*\.\s*)?"?([A-Za-z_][A-Za-z0-9_]*)"?\s*\(', s):
             b = re.search(r'(?is)\bAS\s+(\$[A-Za-z_0-9]*\$)(.*?)\1', s[m.end():])
@@ -548,9 +623,20 @@ class Kit:
         fb = getattr(model, 'FIXTURE_BODY', None)
         self.fixture_body = fb if isinstance(fb, dict) else {None: fb or FIXTURE_PLACEHOLDER}
         self.fixture_body.setdefault(None, FIXTURE_PLACEHOLDER)
-        self.fixture_producers = dict(getattr(model, 'FIXTURE_PRODUCERS', {}))
+        # K-F: one producer set per stage (keyed form) or one for every stage (flat form); fixture_producers is the default
+        self.producer_sets = producer_sets(getattr(model, 'FIXTURE_PRODUCERS', {}))
+        self.fixture_producers = dict(self.producer_sets.get(None, {}))
         self.direct_tables = dict(getattr(model, 'DIRECT_TABLES', {}))
         self.fixture_copies = dict(getattr(model, 'FIXTURE_COPIES', {}))
+        # K-G: declared mutant copies for the unit slot {name: (source copy name, [(old, new), ...], md5 of the mutant text)}
+        self.ucopy_mutants = dict(getattr(model, 'UCOPY_MUTANTS', None) or {})
+        # K-J: the folder's own files a whole copy may also be taken from {path relative to the folder: md5 of the whole file},
+        # and declared edit copies of a slot source (named for what they are, not mutants) {name: (source copy, [(old, new)], md5)}
+        self.slot_sources = dict(getattr(model, 'SLOT_SOURCES', None) or {})
+        self.ucopy_edits = dict(getattr(model, 'UCOPY_EDITS', None) or {})
+        # K-I: declared race pairs {stage: {'session1': 'races/<stage>-a.sql', 'copy': ..., 'pre_state_sql': ...,
+        # 'fingerprint_sql': ..., 'session1_body': ..., 'outcome': (unit, words, assertion, answer), 'twin' | 'twin_of': ...}}
+        self.pairs = {s: dict(d) for s, d in dict(getattr(model, 'RACE_PAIRS', None) or {}).items()}
         self.fixture_calls_trapping = dict(getattr(model, 'FIXTURE_CALLS_TRAPPING', {}))
         self.fixture_tables = dict(getattr(model, 'FIXTURE_TABLES', {}))
         self.fingerprint_objects = list(getattr(model, 'FINGERPRINT_OBJECTS', []))
@@ -558,6 +644,9 @@ class Kit:
         self.requires_ledger = dict(getattr(model, 'REQUIRES_LEDGER', {}))
         self.excludes_ledger = dict(getattr(model, 'EXCLUDES_LEDGER', {}))
         self.fixture_cost_ms = dict(getattr(model, 'FIXTURE_COST_MS', {}))
+        # K-E: declared fragments {file: {'kind': 'foreign' | 'eligible', 'stages': [...]}}; a fragment file the model does
+        # not declare is checked as before (dryrun-foreign-rows.sql, kind 'foreign', f.2 only)
+        self.fragments = {f: dict(d) for f, d in dict(getattr(model, 'FRAGMENTS', None) or {}).items()}
         self.mig_dir = mig_dir
         # the fixture helpers come from the kit only (the model may not supply them)
         self.helpers_text = getattr(model, '_KIT_HELPERS_TEXT_FOR_SELFTEST', None) or HELPERS_TEXT
@@ -598,7 +687,8 @@ class Kit:
         # (compared as executed_texts() returns them: comments removed)
         texts = [open(os.path.join(mig_dir, x), encoding='utf-8').read() for x in os.listdir(mig_dir) if x.endswith('.sql')]
         texts += [open(os.path.join(here, f), encoding='utf-8').read() for f in (extra_classes or {}) if os.path.exists(os.path.join(here, f))]
-        self.exec_files = {md5(code_only(x)) for x in texts}
+        # K-G: a UCOPY slot carries a file without its trailing whitespace; that text is the same known file
+        self.exec_files = {md5(code_only(x)) for x in texts} | {md5(code_only(x.rstrip())) for x in texts}
         # the folder's other .sql files (apply and rollback files commit by design)
         self.extra_classes = dict(extra_classes or {})
         self.CALL_CLASSES = {**{f: 'rolled_back' for f in self.HARNESSES if '/' not in f}, **self.extra_classes}
@@ -607,7 +697,10 @@ class Kit:
     def files_of(self, stage):
         """{relative file: mode} of one stage"""
         if is_race(stage):
-            return {f'races/{stage}-a.sql': f'{stage}-a', f'races/{stage}-b.sql': f'{stage}-b'}
+            fs = {f'races/{stage}-a.sql': f'{stage}-a', f'races/{stage}-b.sql': f'{stage}-b'}
+            if self.pair_of(stage):   # K-I: a declared pair also has its read-only precondition call
+                fs[f'races/{stage}-pre.sql'] = f'{stage}-pre'
+            return fs
         return {f'{self.file_prefix}{stage}.sql': stage}
 
     def units_of(self, stage, stage_units=None):
@@ -714,7 +807,7 @@ $guard{self.tag}$;
   END IF;
 """
 
-    def unit(self, uid, marker='UNIT'):
+    def unit(self, uid, marker='UNIT', race=None):
         """one unit of work: the cut check, then (unless cut) the unit in its own subtransaction, undone; its record
         carries res and ms. QUERY_CANCELED (57014) is not caught by WHEN OTHERS: the statement bound ends the call.
         A unit declared as calling a 57014-catching function also records that function's outcome (wo); a unit that
@@ -722,6 +815,8 @@ $guard{self.tag}$;
         that count is 0 (the record carries the count as a number only)."""
         pre, post = '', ''
         body = self.unit_body.get(uid, self.unit_body[None]) if isinstance(self.unit_body, dict) else self.unit_body
+        if '/*UCOPY:' in body:
+            body = self.expand_ucopy(body)
         if uid in self.calls_trapping:
             pre += '    wo := NULL;\n'
             post += ", 'wrapper_outcome', wo"
@@ -733,6 +828,10 @@ $guard{self.tag}$;
                     "      ELSE\n" + ''.join('  ' + l + '\n' for l in body.splitlines()) + "      END IF;\n")
             pre += '    n_other := NULL;\n'
             post += ", 'other_owners_rows', n_other"
+        if race:   # K-I: the racing unit of a declared pair's session 2
+            body = self.race_wrap(race, body)
+            pre += '    r_ov := false;\n    r_w := NULL;\n    r_st := NULL;\n'
+            post += ", 'race', jsonb_build_object('session', 's2', 'overlap', r_ov, 'waited_ms', r_w, 'sqlstate', r_st)"
         return f"""  -- {uid}
 {self.cut_check(uid)}  IF cut OR NOT fx_ok THEN
     r := r || jsonb_build_object('unit:{uid}', jsonb_build_object('not_run', true, 'reason',
@@ -797,7 +896,7 @@ $guard{self.tag}$;
         statement taken from the migration by anchor (each anchor once), md5-checked, then the named substitutions (each
         once). Raises ValueError when anything does not match."""
         f, a, b, want, subs = self.fixture_copies[name]
-        t = open(os.path.join(self.mig_dir, f), encoding='utf-8').read()
+        t = open(self.copy_source_path(f), encoding='utf-8').read()
         if t.count(a) != 1:
             raise ValueError(f'copy {name}: start anchor matches {t.count(a)} times in {f}')
         i = t.index(a)
@@ -813,6 +912,382 @@ $guard{self.tag}$;
             text = text.replace(old, new)
         return text
 
+    # ---------------------------------------------------------------- K-G: the unit copy slot and the fp1b guard
+    def own_rollback_file(self):
+        return f'rollback-{self.version}.sql'
+
+    # ---------------------------------------------------------------- K-I: declared race pairs (K-H's keys and decode kept)
+    def pair_of(self, stage):
+        return self.pairs.get(stage) if is_race(stage) else None
+
+    def file_kind(self, f):
+        """'commit' for a declared pair's session 1 (declared by name), 'pre' for its precondition, else 'stage'"""
+        m = re.fullmatch(r'races/(races-[\w-]+?)-(a|b|pre)\.sql', f)
+        sp = self.pair_of(m.group(1)) if m else None
+        if sp and m.group(2) == 'a' and sp.get('session1') == f:
+            return 'commit'
+        if sp and m.group(2) == 'pre':
+            return 'pre'
+        return 'stage'
+
+    @staticmethod
+    def race_key(stage, sess):
+        """the derived advisory key of one session of a race: hashtextextended('fx4271-race-<race id>-s1|s2', 0)"""
+        return f"hashtextextended('fx4271-race-{stage[len('races-'):]}-{sess}', 0)"
+
+    @staticmethod
+    def race_holder(key):
+        """the condition on pg_locks row l: another backend holds the transaction-level advisory lock key (a bigint key:
+        classid high 32 bits, objid low 32 bits, objsubid 1; settled on the dry-run database by kh-pglocks-probe)"""
+        return ("l.locktype = 'advisory' AND l.granted AND l.pid <> pg_catalog.pg_backend_pid()"
+                f" AND l.objsubid = 1 AND ((l.classid::bigint << 32) | l.objid::bigint) = {key}")
+
+    def race_probe(self, key):
+        return f"EXISTS (SELECT 1 FROM pg_catalog.pg_locks l WHERE {self.race_holder(key)})"
+
+    def race_wrap(self, stage, body):
+        """session 2's racing unit: what comes before the body's /*RACE:go*/ line (a mutant install) first; then its key;
+        a poll, up to RACE_WAIT_S, for session 1's key held by another backend (overlap false otherwise: no result); then the
+        rest of the body under lock_timeout RACE_S2_LOCK_TIMEOUT (above session 1's poll bound), timed; a lock timeout is
+        recorded as 55P03"""
+        go = '      /*RACE:go*/\n'
+        before, after = body.split(go, 1) if go in body else ('', body)
+        return (before + f"      PERFORM pg_advisory_xact_lock({self.race_key(stage, 's2')});   /*RACE:s2*/\n"
+                "      t_h := clock_timestamp();\n      LOOP\n"
+                f"        r_ov := {self.race_probe(self.race_key(stage, 's1'))};\n"
+                f"        EXIT WHEN r_ov OR clock_timestamp() - t_h > interval '{RACE_WAIT_S} seconds';\n"
+                f"        PERFORM pg_sleep({RACE_POLL_S});\n      END LOOP;\n"
+                "      IF r_ov THEN\n"
+                f"        PERFORM set_config('lock_timeout', '{RACE_S2_LOCK_TIMEOUT}', true);\n        t_h := clock_timestamp();\n        BEGIN\n"
+                + ''.join('    ' + l + '\n' for l in after.splitlines())
+                + "          r_st := 'ok';\n        EXCEPTION WHEN lock_not_available THEN\n          r_st := SQLSTATE;\n        END;\n"
+                "        r_w := round(extract(epoch FROM clock_timestamp() - t_h) * 1000)::int;\n"
+                "        PERFORM set_config('lock_timeout', '3s', true);\n"
+                "      ELSE\n        res := 'NO_OVERLAP: session 1 never held its key';\n      END IF;\n")
+
+    def commit_text(self, stage):
+        """session 1 of a declared pair: the one kind of harness file that COMMITS (by ending without an error)"""
+        sp = self.pair_of(stage)
+        f, tag = sp['session1'], f'$s1{self.tag}$'
+        k1, k2 = self.race_key(stage, 's1'), self.race_key(stage, 's2')
+        what = self.what.get(f'races{"-m" if stage.endswith("-m") else ""}-a', self.what.get('races-a', ''))
+        return (f"-- {os.path.basename(f)} (generated by {self.rel}/gen.py; do not hand-edit)\n"
+                f"-- DRY-RUN DATABASE ONLY. This file COMMITS: session 1 of race pair {stage} (declared in RACE_PAIRS). Its guard refuses the\n"
+                "-- hosted test database and any database without the dry-run marker; it must never be run on production.\n"
+                f"-- {self.readme_parts['header_id']} ({self.version}), pair {stage}, call {stage}-a: {what}\n"
+                "-- It commits by ending without an error (the transport wraps the call in one transaction); it holds no COMMIT statement.\n"
+                f"-- Session 2 (races/{stage}-b.sql) runs at the same time. This session refuses ({RACE_REFUSED}) unless the transaction is\n"
+                f"-- READ COMMITTED and copy {sp['copy']} is in its pre-state; does its work; takes its key; polls every {RACE_POLL_S} s, up to\n"
+                f"-- {RACE_WAIT_S} s, until session 2 (the holder of session 2's key) is blocked on it (pg_blocking_pids); then prints {RACE_SEEN}\n"
+                f"-- (its last row) and commits. Never seen blocked: it raises {RACE_NOT_SEEN}, nothing is committed, the pair is NO RESULT.\n"
+                f"-- No installed body, copy slot, DDL or changed function may appear in this file. Read with: gen.py pair {stage} <session 1 out> <session 2 out>\n"
+                "SET LOCAL lock_timeout = '3s';\n"
+                f"SET LOCAL statement_timeout = '{GUARD_BOUND_S}s';\n"
+                + self.guard(True)
+                + f"SET LOCAL statement_timeout = '{STAGE_BOUND_S}s';\n"
+                + f"""DO {tag}
+DECLARE
+  t_h timestamptz;
+  v_s2 integer;
+  v_on text;
+BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN   /*RACE:isolation*/
+    RAISE EXCEPTION '{RACE_REFUSED} {stage}: the transaction is %, not read committed', current_setting('transaction_isolation');
+  END IF;
+  IF ({sp['pre_state_sql']}) IS NOT TRUE THEN   /*RACE:pre*/
+    RAISE EXCEPTION '{RACE_REFUSED} {stage}: copy {sp['copy']} is not in its pre-state (absent, consumed or changed)';
+  END IF;
+  /*S1:begin*/
+{sp['session1_body']}  /*S1:end*/
+  PERFORM pg_advisory_xact_lock({k1});   /*RACE:s1*/
+  t_h := clock_timestamp();
+  LOOP
+    SELECT min(l.pid) INTO v_s2 FROM pg_catalog.pg_locks l WHERE {self.race_holder(k2)};
+    EXIT WHEN v_s2 IS NOT NULL AND {RACE_BLOCK_TEST};
+    EXIT WHEN clock_timestamp() - t_h > interval '{RACE_WAIT_S} seconds';
+    PERFORM pg_sleep({RACE_POLL_S});
+  END LOOP;   /*RACE:wait*/
+  IF v_s2 IS NULL OR NOT ({RACE_BLOCK_TEST}) THEN
+    RAISE EXCEPTION '{RACE_NOT_SEEN} {stage}: session 2 (%) not seen blocked on this session within {RACE_WAIT_S} s; nothing committed',
+      coalesce(v_s2::text, 'no holder of its key');
+  END IF;
+  v_on := (SELECT string_agg(DISTINCT l.relation::regclass::text, ',' ORDER BY l.relation::regclass::text)
+             FROM pg_catalog.pg_locks l WHERE l.pid = v_s2 AND l.locktype = 'tuple' AND l.granted);
+  PERFORM set_config('fx.race_seen', '{RACE_SEEN} {stage} waited_ms=' || round(extract(epoch FROM clock_timestamp() - t_h) * 1000)::int
+                     || ' session2=' || v_s2 || ' tuple_lock_on=' || coalesce(v_on, 'none'), true);
+  RAISE NOTICE '%', current_setting('fx.race_seen');
+END
+{tag};
+SELECT current_setting('fx.race_seen');
+""")
+
+    def pre_text(self, stage):
+        """the read-only precondition of a declared pair, sent alone before the pair"""
+        sp = self.pair_of(stage)
+        f, tag = f'races/{stage}-pre.sql', f'$pre{self.tag}$'
+        return (f"-- {os.path.basename(f)} (generated by {self.rel}/gen.py; do not hand-edit)\n"
+                "-- DRY-RUN DATABASE ONLY. Reads only; ends in its result RAISE, so nothing persists.\n"
+                f"-- {self.readme_parts['header_id']} ({self.version}), pair {stage}, call {stage}-pre: the pair precondition, sent alone just before\n"
+                f"-- the pair: 0 other active client backends, READ COMMITTED, copy {sp['copy']} in its pre-state, and copy {sp['copy']}'s\n"
+                "-- fingerprint, which must equal the one the race setup printed for that copy.\n"
+                f"-- Read with: gen.py pre <out> {stage} <setup out>\n"
+                "SET LOCAL lock_timeout = '3s';\n"
+                f"SET LOCAL statement_timeout = '{GUARD_BOUND_S}s';\n"
+                + self.guard(True)
+                + f"SET LOCAL statement_timeout = '{STAGE_BOUND_S}s';\n"
+                + f"""DO {tag}
+DECLARE
+  r jsonb;
+BEGIN
+  r := jsonb_build_object('mode', '{stage}-pre', 'copy', '{sp['copy']}', 'isolation', current_setting('transaction_isolation'),
+    'other_active_backends', (SELECT count(*) FROM pg_catalog.pg_stat_activity a   /*RACE:others*/
+                               WHERE a.pid <> pg_catalog.pg_backend_pid() AND a.state = 'active' AND a.backend_type = 'client backend'),
+    'pre_state', ({sp['pre_state_sql']}),
+    'fingerprint', ({sp['fingerprint_sql']}));
+  RAISE EXCEPTION '{self.result_marker} %', r;
+END
+{tag};
+""")
+
+    def race_problems(self, f, stage, t_scan):
+        """K-H rule kept: advisory transaction locks and pg_locks only in a declared pair's files, only with the derived
+        keys. K-I: a declared session 2 carries its handshake and the declared outcome assertion exactly once"""
+        p, c = [], code_only(t_scan)
+        sp = self.pair_of(stage)
+        if not sp:
+            if ADV_XACT_RE.search(c) or PG_LOCKS_RE.search(c):
+                p.append(f'{f}: F3: an advisory lock or a pg_locks read outside a declared race pair (RACE_PAIRS)')
+            return p
+        want = f'pg_advisory_xact_lock({self.race_key(stage, "s2")})'
+        if '/*RACE:s2*/' not in t_scan or len(ADV_XACT_RE.findall(c)) != 1 or c.count(want) != 1:
+            p.append(f'{f}: K-I: session 2 without its handshake, or an advisory key that is not the derived one ({want})')
+        oc = sp.get('outcome') or (None, None, None, None)
+        if not oc[2] or t_scan.count(oc[2]) != 1:
+            p.append(f'{f}: K-I: the declared outcome assertion of {oc[0]} is not in session 2 exactly once')
+        return p
+
+    def commit_problems(self, f, t, stage):
+        """K-I: the rules of a committing session 1 (instead of the rolled-back stage rules)"""
+        p, sp = [], self.pair_of(stage) or {}
+        c = code_only(t)
+        if sp.get('session1') != f:
+            p.append(f'{f}: K-I: a committing file not declared by name in RACE_PAIRS')
+        if not t.startswith(f'-- {os.path.basename(f)} ') or [x for x in t if ord(x) > 126 or (ord(x) < 32 and x != '\n')]:
+            p.append(f'{f}: header, or a character outside printable ASCII')
+        p += [f'{f}: call shape (commits): {x}' for x in call_shape.commits(t)]
+        if t.count(self.guard(True)) != 1 or t.count(self.REFUSE_HOSTED) != 1 or t.count(NAS_MARKER) != 1 or HOSTED_MD5 in t:
+            p.append(f'{f}: K-I: a committing file without the dry-run-database refusal (refuse the hosted marker, require the dry-run marker)')
+        bv = bound_values(t)
+        if not bv or not bv[0][0].startswith(self.GUARD_DO) or t.count(self.GUARD_DO) != 1:
+            p.append(f'{f}: the guard is not the first statement, exactly once')
+        lt = t.find("SET LOCAL lock_timeout = '3s';\n")
+        if lt < 0 or lt > t.find(self.GUARD_DO):
+            p.append(f'{f}: lock_timeout 3s is not set before the guard')
+        if len(re.findall(r'(?i)statement_timeout', c)) != 2 or [s for s, v in bv if v is None]:
+            p.append(f'{f}: K-I: statement_timeout must be set by the two top-level SET LOCALs and bound every statement')
+        work = [(s, v) for s, v in bv if not s.startswith(self.GUARD_DO)]
+        if [v for _s, v in work if v != STAGE_BOUND_S] or len(work) != 2 or not work[0][0].startswith(f'DO $s1{self.tag}$') \
+                or not work[1][0].startswith("SELECT current_setting('fx.race_seen')"):
+            p.append(f'{f}: K-I: after the guard exactly the session block and the final SELECT of its {RACE_SEEN} line, under {STAGE_BOUND_S}s')
+        if SESSION_ENDING.search(t):
+            p.append(f'{f}: a session-ending limit ({SESSION_ENDING.search(t).group(1)}): bounds are error-level only')
+        if COMMIT_DDL.search(c) or '/*UCOPY:' in t or re.search(r'(?i)\bmutant\s+anchor\b', t):
+            p.append(f'{f}: K-I: a committing file carries a mutant, an installed body, a copy slot or DDL')
+        m3 = F3_RE.search(c)
+        if m3:
+            p.append(f'{f}: F3: {m3.group(0)[:40]!r} (session advisory lock, dblink, HTTP, COPY PROGRAM, lo_export or pg_cancel_backend)')
+        want = f'pg_advisory_xact_lock({self.race_key(stage, "s1")})'
+        if '/*RACE:s1*/' not in t or len(ADV_XACT_RE.findall(c)) != 1 or c.count(want) != 1:
+            p.append(f'{f}: K-I: session 1 without its key, or an advisory key that is not the derived one ({want})')
+        if c.count(RACE_BLOCK_TEST) != 2 or '/*RACE:wait*/' not in t or f"RAISE EXCEPTION '{RACE_NOT_SEEN} " not in c:
+            p.append(f'{f}: K-I: session 1 without the bounded blocking wait (pg_blocking_pids polled, {RACE_NOT_SEEN} raised when not seen)')
+        if '/*RACE:isolation*/' not in t or '/*RACE:pre*/' not in t or not sp.get('pre_state_sql') or c.count(code_only(sp['pre_state_sql'])) < 1:
+            p.append(f'{f}: K-I: session 1 without its isolation and pre-state refusals')
+        if self.result_marker in t or traps_cancel(t):
+            p.append(f'{f}: K-I: a result RAISE or a handler that catches 57014 in a committing file')
+        for m in WRITE_RE.finditer(c):
+            tb = m.group(1).replace('"', '')
+            tb = tb if '.' in tb else 'public.' + tb
+            if tb not in self.direct_tables:
+                p.append(f'{f}: F5: session 1 writes {tb} directly (not in DIRECT_TABLES; use its producer)')
+        for x in executed_texts_deep(t):
+            for st in call_shape.statements(x):
+                if TXN_STMT.match(st.strip()) or SET_SESSION.match(st.strip()):
+                    p.append(f'{f}: an EXECUTEd text holds transaction control or a SET without LOCAL: {" ".join(st.split())[:40]!r}')
+        return p
+
+    def pre_problems(self, f, t, stage):
+        """K-I: the precondition reads only and ends in its result RAISE"""
+        p, sp = [], self.pair_of(stage) or {}
+        c = code_only(t)
+        if not t.startswith(f'-- {os.path.basename(f)} ') or [x for x in t if ord(x) > 126 or (ord(x) < 32 and x != '\n')]:
+            p.append(f'{f}: header, or a character outside printable ASCII')
+        p += [f'{f}: call shape: {x}' for x in call_shape.rolled_back(t)]
+        if t.count(self.guard(True)) != 1 or HOSTED_MD5 in t:
+            p.append(f'{f}: K-I: the precondition without the dry-run-database refusal')
+        bv = bound_values(t)
+        if len(re.findall(r'(?i)statement_timeout', c)) != 2 or [s for s, v in bv if v is None] or not bv or not bv[0][0].startswith(self.GUARD_DO):
+            p.append(f'{f}: K-I: the precondition\'s guard and bounds')
+        if WRITE_RE.search(c) or COMMIT_DDL.search(c) or ADV_XACT_RE.search(c) or F3_RE.search(c) or re.search(r'(?i)\bFOR\s+(?:NO\s+KEY\s+)?(?:UPDATE|SHARE)\b', c):
+            p.append(f'{f}: K-I: the precondition writes, locks or changes something')
+        if '/*RACE:others*/' not in t or c.count(code_only(sp.get('pre_state_sql', '#'))) < 1 or c.count(code_only(sp.get('fingerprint_sql', '#'))) < 1:
+            p.append(f'{f}: K-I: the precondition without the backend count, the pre-state or the fingerprint')
+        return p
+
+    def own_apply_file(self):
+        """K-H: the folder's own apply file (the migration text plus its ledger row), a third whole-copy source"""
+        return f'apply-{self.version}.sql'
+
+    def own_migration_file(self):
+        """the folder's own migration file name (in mig_dir), or None"""
+        own = sorted(x for x in os.listdir(self.mig_dir) if x.endswith('.sql') and x.startswith(self.version + '_'))
+        return own[0] if own else None
+
+    def copy_source_path(self, f):
+        """a copy's source: a migration file, or (only) the folder's own rollback or apply file, which live in the folder"""
+        if f in self.slot_sources or (f in (self.own_rollback_file(), self.own_apply_file()) and not os.path.exists(os.path.join(self.mig_dir, f))):
+            return os.path.join(self.here, f)
+        return os.path.join(self.mig_dir, f)
+
+    def whole_copy_problem(self, name):
+        """None when FIXTURE_COPIES[name] is the folder's own migration, rollback or (K-H) apply file copied whole (start
+        anchor at offset 0, only trailing whitespace left out, no substitution); else why not"""
+        if name not in self.fixture_copies:
+            return f'{name} is not a FIXTURE_COPIES entry'
+        f, a, _b, _want, subs = self.fixture_copies[name]
+        if f not in (self.own_migration_file(), self.own_rollback_file(), self.own_apply_file()) and f not in self.slot_sources:
+            return f"copy {name} is taken from {f}, not the folder's own migration, rollback or apply file or a declared slot source (SLOT_SOURCES)"
+        if f in self.slot_sources:
+            try:
+                got = md5(open(self.copy_source_path(f), encoding='utf-8').read())
+            except OSError as e:
+                return f'slot source {f}: {e}'
+            if got != self.slot_sources[f]:
+                return f'slot source {f} has md5 {got}, not its declared {self.slot_sources[f]} (SLOT_SOURCES)'
+        try:
+            text = self.copy_text(name)
+        except ValueError as e:
+            return str(e)
+        whole = open(self.copy_source_path(f), encoding='utf-8').read()
+        if subs or not whole.startswith(text) or whole[len(text):].strip():
+            return f'copy {name} is not the whole file {f} (start at offset 0, only trailing whitespace left out, no substitution)'
+        return None
+
+    def ucopy_text(self, name, _seen=()):
+        """the text a slot named name must carry: a whole own copy, or a declared mutant of one (each edit's anchor
+        matched exactly once in its source, the result md5-pinned). Raises ValueError."""
+        if name in self.ucopy_mutants or name in self.ucopy_edits:
+            what = 'mutant copy' if name in self.ucopy_mutants else 'edit copy'
+            if name in self.ucopy_mutants and name in self.ucopy_edits:
+                raise ValueError(f'UCOPY: {name} is declared both as a mutant copy and as an edit copy')
+            if name in _seen:
+                raise ValueError(f'UCOPY: {what} {name} refers to itself')
+            src, edits, want = (self.ucopy_mutants.get(name) or self.ucopy_edits[name])
+            text = self.ucopy_text(src, _seen + (name,))
+            if not edits:
+                raise ValueError(f'UCOPY: {what} {name} declares no edit')
+            for old, new in edits:
+                if text.count(old) != 1:
+                    raise ValueError(f'UCOPY: {what} {name}: anchor {old[:60]!r} matches {text.count(old)} times')
+                text = text.replace(old, new, 1)
+            if md5(text) != want:
+                raise ValueError(f'UCOPY: {what} {name} has md5 {md5(text)}, not the declared {want}')
+        else:
+            why = self.whole_copy_problem(name)
+            if why:
+                raise ValueError(f'UCOPY: {why}')
+            text = self.copy_text(name)
+        if UCOPY_TAG in text:
+            raise ValueError(f'UCOPY: the tag {UCOPY_TAG} occurs in copy {name}')
+        return text
+
+    def ucopy_source_file(self, name, _seen=()):
+        """the source file of a copy or of the copy a declared mutant is made from"""
+        while (name in self.ucopy_mutants or name in self.ucopy_edits) and name not in _seen:
+            _seen += (name,)
+            name = (self.ucopy_mutants.get(name) or self.ucopy_edits[name])[0]
+        return self.fixture_copies[name][0] if name in self.fixture_copies else None
+
+    def expand_ucopy(self, body):
+        """each bare '/*UCOPY:<name>*/' marker of a unit body becomes the slot statement with its pinned text; a name
+        that has no text stays a bare marker (check reads it red)"""
+        def rep(m):
+            try:
+                return f'/*UCOPY:{m.group(1)}*/ EXECUTE {UCOPY_TAG}{self.ucopy_text(m.group(1))}{UCOPY_TAG}; /*UCOPY:end*/'
+            except (ValueError, OSError):
+                return m.group(0)
+        return UCOPY_BARE.sub(rep, body)
+
+    def slot_problems(self, f, t, t_full=None):
+        """(problems, t with every well-formed slot region blanked): each slot names a declared copy (an own whole copy or
+        a declared mutant), carries exactly its text, and sits inside a unit; no marker outside the form; a unit holding
+        a slot catches around it only raise_exception, SQLSTATE 'P0001' or unique_violation (no WHEN OTHERS but the
+        kit's undo handler). The slot texts are compared on t_full (the stage text as generated); the structure is read
+        and blanked on t (the text with the installed allowed bodies stripped, K-5)"""
+        p, spans = [], []
+        t_full = t if t_full is None else t_full
+        full = [(m.group(1), m.group(2)) for m in UCOPY_RE.finditer(t_full)]
+        blocks = self.unit_blocks(t)
+        slot_units = {u for u, b in blocks if UCOPY_RE.search(b)}
+        inside = lambda i, j: any(b.find(t[i:j]) >= 0 for u, b in blocks if u in slot_units)
+        for i, m in enumerate(UCOPY_RE.finditer(t)):
+            name, got = (full[i] if i < len(full) and full[i][0] == m.group(1) else (m.group(1), m.group(2)))
+            spans.append((m.start(), m.end()))
+            try:
+                want = self.ucopy_text(name)
+            except (ValueError, OSError) as e:
+                if name not in self.fixture_copies and name not in self.ucopy_mutants and name not in self.ucopy_edits:
+                    p.append(f'{f}: UCOPY: slot {name} is not a declared copy (FIXTURE_COPIES, UCOPY_MUTANTS or UCOPY_EDITS)')
+                else:
+                    p.append(f'{f}: {e}')
+                continue
+            if got != want:
+                p.append(f'{f}: UCOPY: the text in slot {name} differs from its pinned copy (md5 {md5(got)}, pinned {md5(want)})')
+            if not inside(m.start(), m.end()):
+                p.append(f'{f}: UCOPY: slot {name} is not inside a unit')
+        n_open = len(re.findall(r'/\*UCOPY:(?!end\*/)\w+\*/', t))
+        if n_open != len(spans) or t.count('/*UCOPY:end*/') != len(spans) or len(full) != len(spans):
+            p.append(f'{f}: UCOPY: a slot marker outside the form /*UCOPY:<name>*/ EXECUTE $uc$<copy>$uc$; /*UCOPY:end*/')
+        out, pos = [], 0
+        for a, b in spans:
+            out.append(t[pos:a] + ' ')
+            pos = b
+        out.append(t[pos:])
+        tb = ''.join(out)
+        for u, b in self.unit_blocks(tb):
+            if u not in slot_units:
+                continue
+            cb = code_only(b)
+            n_oth = len(re.findall(r'(?i)\bWHEN\s+OTHERS\b', cb))
+            if n_oth != 1:
+                p.append(f"{f}: C1: unit {u} holds a UCOPY slot and {n_oth - 1} WHEN OTHERS handler(s) besides the kit's undo")
+            for m in UCOPY_HANDLER_CLAUSE.finditer(cb):   # K-H: every clause of every handler, not only the first
+                cond = ' '.join(m.group(1).split())
+                if cond.upper() != 'OTHERS' and not UCOPY_HANDLER_OK.match(cond):
+                    p.append(f"{f}: C1: unit {u} holds a UCOPY slot and catches {cond[:60]!r} (only raise_exception, SQLSTATE 'P0001', unique_violation)")
+        return p, tb
+
+    def copies_own_migration(self, stage):
+        """the stage's fixture (COPY) or one of its units (UCOPY) holds a copy of the folder's own migration file"""
+        own = self.own_migration_file()
+        if not own:
+            return False
+        body = self.fixture_body.get(stage, self.fixture_body[None])
+        own = {own, self.own_apply_file()}   # K-H: an apply copy holds the migration text too
+        if any(f'/*COPY:{n}*/' in body and d[0] in own for n, d in self.fixture_copies.items()):
+            return True
+        ub = lambda u: self.unit_body.get(u, self.unit_body[None]) if isinstance(self.unit_body, dict) else self.unit_body
+        for u in (self.M.STAGE_UNITS.get(stage, []) if hasattr(self.M, 'STAGE_UNITS') else []):
+            for m in UCOPY_MARK.finditer(ub(u)):
+                if self.ucopy_source_file(m.group(1)) in own:
+                    return True
+        return False
+
+    def fp1b_guarded(self, stage):
+        """K-G part 2: derived, never typed: the stage's fixture can lack a FIXTURE_TABLES table (EXCLUDES_LEDGER
+        non-empty, or its fixture or units copy the folder's own migration)"""
+        return bool(self.excludes_ledger.get(stage)) or self.copies_own_migration(stage)
+
     def fixture_text(self, stage):
         body = self.fixture_body.get(stage, self.fixture_body[None])
         for name in self.fixture_copies:
@@ -820,6 +1295,41 @@ $guard{self.tag}$;
             if mk in body:
                 body = body.replace(mk, f'{mk}\n{self.copy_text(name)}\n/*COPY:end*/', 1)
         return body
+
+    def producers_for(self, stage):
+        """K-F: the producer set the fixture of this stage asserts (its own, else the folder default)"""
+        return dict(self.producer_sets.get(stage, self.producer_sets.get(None, {})))
+
+    def producer_upto(self, key, excludes=None, version=None):
+        """K-F: the migration version a producer set is derived at: the folder's version, or, for a stage whose
+        EXCLUDES_LEDGER names the folder's version (it starts from the layout before it), the version just before it"""
+        exc = self.excludes_ledger if excludes is None else excludes
+        v = self.version if version is None else version
+        return prev_version(v, self.mig_dir) if key is not None and v in exc.get(key, []) else v
+
+    def producer_pin_problems(self, sets=None, excludes=None, version=None):
+        """K-F: every declared pin equals the derivation from the frozen migration files (last_bodies up to the set's
+        version); a stage-keyed set names a stage of the model"""
+        if sets is None and excludes is None and version is None and getattr(self, '_pin_problems', None) is not None:
+            return list(self._pin_problems)
+        ps = self.producer_sets if sets is None else producer_sets(sets)
+        p = [f'K-F: FIXTURE_PRODUCERS names a stage that does not exist: {k!r}' for k in ps if k is not None and k not in self.STAGES]
+        for k, pins in ps.items():
+            if k is not None and k not in self.STAGES:
+                continue
+            upto = self.producer_upto(k, excludes, version)
+            lb = last_bodies(self.mig_dir, upto) if upto else {}
+            for sig, want in sorted(pins.items()):
+                m = re.match(r'\s*(?:"?public"?\s*\.\s*)?"?([A-Za-z_][A-Za-z0-9_]*)"?\s*\(', sig)
+                got = lb.get(m.group(1).lower()) if m else None
+                if got is None:
+                    p.append(f'K-F: FIXTURE_PRODUCERS[{k!r}] {sig}: no definition in the migrations up to {upto}')
+                elif md5(got[1]) != want:
+                    p.append(f'K-F: FIXTURE_PRODUCERS[{k!r}] {sig} is pinned at {want}, which differs from the derivation '
+                             f'(last_bodies up to {upto}: {md5(got[1])}, defined at {got[0]})')
+        if sets is None and excludes is None and version is None:
+            self._pin_problems = list(p)
+        return p
 
     def ledger_check(self, stage):
         req, exc = self.requires_ledger.get(stage, []), self.excludes_ledger.get(stage, [])
@@ -843,7 +1353,7 @@ $guard{self.tag}$;
         asserts = ''.join(f"""    IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{sig}')) IS DISTINCT FROM '{m}' THEN
       RAISE EXCEPTION 'fixture producer % is not at body %', '{i}', '{m}';
     END IF;
-""" for i, (sig, m) in enumerate(sorted(self.fixture_producers.items()), 1))
+""" for i, (sig, m) in enumerate(sorted(self.producers_for(stage).items()), 1))
         return f"""{self.ledger_check(stage)}  fp0 := {self.fp0_sql()};
   -- the fixture section: built once, NOT undone here (every unit starts from it; the final RAISE undoes everything)
   t_f := clock_timestamp();
@@ -876,8 +1386,9 @@ $guard{self.tag}$;
 """ if rb else '')
         # K-6a: the data fingerprint first (a migration rollback may drop the fixture tables), then the rollback text,
         # then the catalogue fingerprint
-        return f"""  fp1b := CASE WHEN fx_ok THEN {self.fp1_sql()} END;
-{run}  fp0b := {self.fp0_sql()};
+        fp1b = (f"{FP1B_GUARDED}{self.fp1_sql()}; END IF;\n" if self.fp1b_guarded(stage)
+                else f"{FP1B_OLD}{self.fp1_sql()} END;\n")
+        return f"""{fp1b}{run}  fp0b := {self.fp0_sql()};
   r := r || jsonb_build_object('rollback_part', CASE
     WHEN rb_err IS NOT NULL THEN rb_err
     WHEN na THEN 'ok'
@@ -892,11 +1403,13 @@ $guard{self.tag}$;
                 or not self.fingerprint_objects)
 
     def stage_text(self, stage, name, mode, units, dry_run_only, cls, est, what, hold=False):
-        body = ''.join(self.unit(u, 'HOLD' if hold else 'UNIT') for u in units)
+        rsp = self.pair_of(stage) if not hold else None   # K-I: a declared pair's session 2: its one unit races
+        body = ''.join(self.unit(u, 'HOLD' if hold else 'UNIT', race=stage if rsp else None) for u in units)
         extra = ''.join([('  wo text;\n' if any(u in self.calls_trapping for u in units) else ''),
                          ('  n_other bigint;\n' if any(u in self.dbwide for u in units) else ''),
                          "  fx_owners uuid[] := '{}';\n  fx jsonb := '{}';\n  fx_ok boolean := false;\n  na boolean := false;\n  t_f timestamptz;\n"
-                         "  fp0 text;\n  fp1 text;\n  fp0b text;\n  fp1b text;\n  rb_err text;\n"])
+                         "  fp0 text;\n  fp1 text;\n  fp0b text;\n  fp1b text;\n  rb_err text;\n",
+                         ('  r_ov boolean;\n  r_w integer;\n  r_st text;\n  t_h timestamptz;\n' if rsp else '')])
         scaffold = str(self.is_scaffold(stage, units)).lower()
         return (self.header(name, stage, mode, cls, est, what)
                 + "SET LOCAL lock_timeout = '3s';\n"
@@ -926,9 +1439,13 @@ END $stage{self.tag}$;
             dro = cls == 'DRY-RUN ONLY'
             units = self.units_of(stage, stage_units)
             if is_race(stage):
-                (fa, ma), (fb, mb) = self.files_of(stage).items()
+                (fa, ma), (fb, mb) = list(self.files_of(stage).items())[:2]
                 mk = '-m' if stage.endswith('-m') else ''
-                out[fa] = self.stage_text(stage, os.path.basename(fa), ma, [f'{stage}-hold'], dro, cls, est, self.what.get(f'races{mk}-a', self.what['races-a']), hold=True)
+                if self.pair_of(stage):   # K-I: session 1 commits; the precondition reads only
+                    out[fa] = self.commit_text(stage)
+                    out[f'races/{stage}-pre.sql'] = self.pre_text(stage)
+                else:
+                    out[fa] = self.stage_text(stage, os.path.basename(fa), ma, [f'{stage}-hold'], dro, cls, est, self.what.get(f'races{mk}-a', self.what['races-a']), hold=True)
                 out[fb] = self.stage_text(stage, os.path.basename(fb), mb, units, dro, cls, est, self.what.get(f'races{mk}-b', self.what['races-b']))
             else:
                 (f, mode), = self.files_of(stage).items()
@@ -947,6 +1464,13 @@ END $stage{self.tag}$;
                 p.append(f'{f}: not a stage file of this folder')
                 continue
             stage = self.STAGE_OF_MODE[mode]
+            kind = self.file_kind(f)   # K-I: a declared pair's session 1 and precondition have their own rules
+            if kind == 'commit':
+                p += self.commit_problems(f, t, stage)
+                continue
+            if kind == 'pre':
+                p += self.pre_problems(f, t, stage)
+                continue
             dro = self.stage_class(stage, stage_units) == 'DRY-RUN ONLY'
             # K-5: the installed allowed bodies are stripped ONCE; every rule below runs on the stripped text
             t_scan, installed = strip_installed(t, self.allowed_bodies)
@@ -967,8 +1491,14 @@ END $stage{self.tag}$;
             tc = traps_cancel(t_scan)
             if tc:
                 p.append(f'{f}: a handler that catches 57014 (the statement bound must end the call): WHEN {tc[0]}')
-            p += self.unit_block_problems(f, t_scan, extra_trapping={n for n, c in installed.items() if c})
-            p += self.fixture_rule_problems(f, stage, t_scan, {n for n, c in installed.items() if c})
+            # K-G: the slot regions are checked here, then blanked for U1, the database-wide call rule, C2 and F2 only
+            sp, t_slot = self.slot_problems(f, t_scan, t)
+            p += sp
+            p += self.unit_block_problems(f, t_slot, extra_trapping={n for n, c in installed.items() if c})
+            p += self.fixture_rule_problems(f, stage, t_scan, {n for n, c in installed.items() if c}, t_slot=t_slot)
+            if self.fp1b_guarded(stage) and FP1B_OLD in t:
+                p.append(f'{f}: fp1b: the stage\'s fixture can lack a fixture table (EXCLUDES_LEDGER or a copy of the own migration) '
+                         'and the rollback part computes fp1b outside IF fx_ok')
             # C4: statement_timeout only in the two top-level SET LOCALs; no transaction control or plain SET in an
             # EXECUTEd text
             code = code_only(t)
@@ -1022,6 +1552,7 @@ END $stage{self.tag}$;
             p.append(f'helpers md5: {HELPERS_REL} is {md5(self.helpers_text)}, the kit pins {HELPERS_MD5}')
         if self.helpers_override:
             p.append('helpers come from the kit only (the model supplies HELPERS)')
+        p += self.pair_decl_problems()
         if md5(FX_CHECK) != FX_CHECK_MD5:
             p.append('fx_check primitive differs from its pinned md5')
         if not self.fingerprint_objects:
@@ -1032,8 +1563,51 @@ END $stage{self.tag}$;
             except ValueError as e:
                 p.append(f'F5: {e}')
         fr = os.path.join(self.here, 'dryrun-foreign-rows.sql')
-        if os.path.exists(fr):
+        if os.path.exists(fr) and 'dryrun-foreign-rows.sql' not in self.fragments:
             p += self.foreign_rows_problems(open(fr, encoding='utf-8').read())
+        for name, d in sorted(self.fragments.items()):
+            p += self.fragment_decl_problems(name, d)
+            path = os.path.join(self.here, name)
+            if not os.path.exists(path):
+                p.append(f'fragment {name}: declared in FRAGMENTS but the file does not exist')
+            else:
+                p += [f'fragment {name}: {x}' for x in self.fragment_problems(open(path, encoding='utf-8').read(), d.get('kind', 'foreign'))]
+        p += self.producer_pin_problems()
+        return p
+
+    def pair_decl_problems(self, pairs=None):
+        """K-I: each RACE_PAIRS entry is a DRY-RUN ONLY race stage of one unit, names its committing session 1 by file,
+        declares its copy, pre-state, fingerprint, session 1 body and its outcome (unit, plain words, exact assertion,
+        answer: PASS for the plain race, CAUGHT for its twin's mutant); a plain pair and its twin name each other and use
+        disjoint copies"""
+        pairs = self.pairs if pairs is None else pairs
+        p = []
+        for s, sp in sorted(pairs.items()):
+            if not is_race(s) or s not in self.STAGES:
+                p.append(f'K-I: RACE_PAIRS names {s}, which is not a race stage of this folder')
+                continue
+            miss = [k for k in ('session1', 'copy', 'pre_state_sql', 'fingerprint_sql', 'session1_body', 'outcome') if not sp.get(k)]
+            if miss:
+                p.append(f'K-I: RACE_PAIRS[{s}] lacks {miss}')
+                continue
+            if sp['session1'] != f'races/{s}-a.sql':
+                p.append(f"K-I: RACE_PAIRS[{s}] declares session 1 as {sp['session1']}, not races/{s}-a.sql")
+            if self.stage_class(s) != 'DRY-RUN ONLY':
+                p.append(f'K-I: the race pair {s} is not DRY-RUN ONLY (a committing session runs on the dry-run database only)')
+            units = list(self.M.STAGE_UNITS.get(s, []))
+            oc = sp['outcome']
+            kind = self.M.PLANNED.get(units[0], ('?',))[0] if len(units) == 1 else None
+            want = {'race': 'PASS', 'mutant': 'CAUGHT'}.get(kind)
+            if len(units) != 1 or not isinstance(oc, (tuple, list)) or len(oc) != 4 or oc[0] != units[0] or oc[3] != want \
+                    or not str(oc[1]).strip() or not str(oc[2]).strip():
+                p.append(f'K-I: RACE_PAIRS[{s}] outcome must be (its one unit, plain words, the exact assertion, {want or "PASS or CAUGHT"}): '
+                         f'{units}, {str(oc)[:120]}')
+            tw = sp.get('twin') or sp.get('twin_of')
+            back = pairs.get(tw, {}) if tw else {}
+            if not tw or (sp.get('twin') and back.get('twin_of') != s) or (sp.get('twin_of') and back.get('twin') != s):
+                p.append(f'K-I: RACE_PAIRS[{s}] and its twin {tw} do not name each other (twin / twin_of)')
+            elif back.get('copy') == sp['copy']:
+                p.append(f'K-I: {s} and its twin {tw} use the same copy {sp["copy"]} (a pair consumes its rows: two disjoint copies)')
         return p
 
     @staticmethod
@@ -1051,9 +1625,64 @@ END $stage{self.tag}$;
             p.append("foreign rows: a notice in state 'due' (the notice claim would take it)")
         return p
 
-    def fixture_rule_problems(self, f, stage, t_scan, extra_trapping=()):
-        """F1-F5 on the fixture body, F3 on the whole stage, U1 on every unit"""
+    def fragment_decl_problems(self, name, d):
+        """K-E: a FRAGMENTS entry names a known kind and stages of the model"""
         p = []
+        if d.get('kind', 'foreign') not in FRAGMENT_KINDS:
+            p.append(f"fragment {name}: kind {d.get('kind')!r} is not one of {', '.join(FRAGMENT_KINDS)}")
+        st = list(d.get('stages') or [])
+        if not st or [s for s in st if s not in self.STAGES]:
+            p.append(f'fragment {name}: its stages {st} are not stages of the model')
+        return p
+
+    @staticmethod
+    def eligible_rest(text):
+        """K-E: (the fragment's code with the allowed dated writes removed, [problems]): at most one allowed statement per
+        table, each on an owner that is one identifier declared as uuid in the fragment"""
+        c = ' '.join(code_only(text).replace(';', ' ; ').split())
+        p, seen = [], set()
+        for m in list(ELIGIBLE_STMT.finditer(c)):
+            t, owner = m.group(1).lower(), m.group(2)
+            if t in seen:
+                continue   # a second copy stays in the text, where f.2 reads it
+            if owner.lower() == 'owner_user_id' or not re.search(r'(?i)\b' + re.escape(owner) + r'\s+uuid\b', c):
+                p.append(f'the dated write on {t} filters on {owner!r}, which is not a uuid declared in the fragment')
+                continue
+            seen.add(t)
+            c = c.replace(m.group(0), ' ', 1)
+        return c, p
+
+    def fragment_problems(self, text, kind='foreign'):
+        """K-E and the composition rule (point 4) on a declared fragment: claimability (f.2; for kind 'eligible' the one
+        allowed dated write per table removed first), no unsplit hosted md5, the keepr.composed refusal, exactly one
+        dry-run marker, no transaction control, no result RAISE, no statement_timeout"""
+        p, c = [], code_only(text)
+        if kind == 'eligible':
+            rest, ep = self.eligible_rest(text)
+            p += ep + self.foreign_rows_problems(rest)
+        else:
+            p += self.foreign_rows_problems(text)
+        if HOSTED_MD5 in text:
+            p.append('the hosted marker written unsplit (write it split, as the kit\'s REFUSE_HOSTED does)')
+        if not COMPOSED_REFUSAL.search(c):
+            p.append("no keepr.composed refusal (IF coalesce(current_setting('keepr.composed', true), '') = '' THEN RAISE EXCEPTION ...)")
+        if text.count(NAS_MD5) != 1:
+            p.append(f'the dry-run marker appears {text.count(NAS_MD5)} times (want exactly 1)')
+        # ON COMMIT DROP / DELETE ROWS / PRESERVE ROWS is a temp-table option, not transaction control
+        if [st for st in call_shape.statements(text) if TXN_STMT.match(st.strip())] or re.search(
+                r'(?i)\bCOMMIT\b', re.sub(r'(?i)\bON\s+COMMIT\s+(?:DROP|DELETE\s+ROWS|PRESERVE\s+ROWS)\b', ' ', c)):
+            p.append('transaction control (COMMIT, ROLLBACK, BEGIN, SAVEPOINT ...)')
+        if re.search(r"(?i)\bRAISE\s+(?:EXCEPTION\s+)?'[A-Z0-9_]*_RESULT\b", c) or self.result_marker in c:
+            p.append(f'a RAISE of a result marker ({self.result_marker} or *_RESULT)')
+        if re.search(r'(?i)statement_timeout', c):
+            p.append('statement_timeout (only the runner sets it for a composed call)')
+        return p
+
+    def fixture_rule_problems(self, f, stage, t_scan, extra_trapping=(), t_slot=None):
+        """F1-F5 on the fixture body, F3 on the whole stage, U1 on every unit (U1 and F2 read t_slot: the UCOPY slot
+        regions blanked, K-G)"""
+        p = []
+        t_slot = t_scan if t_slot is None else t_slot
         hi, hj = t_scan.find('/*HELPERS:begin*/'), t_scan.find('/*HELPERS:end*/')
         region = t_scan[hi:hj] if 0 <= hi < hj else ''
         lits = ''.join(m.group(1) for m in re.finditer(r'(?s)EXECUTE \$hk\$(.*?)\$hk\$;', region))
@@ -1066,18 +1695,21 @@ END $stage{self.tag}$;
                 p.append(f'{f}: U1: RETURN in a helper region that is not the pinned file')
         fi, fj = t_scan.find('/*FIXTURE:body*/'), t_scan.find('/*FIXTURE:end*/')
         fxt = t_scan[fi:fj] if 0 <= fi < fj else ''
+        si, sj = t_slot.find('/*FIXTURE:body*/'), t_slot.find('/*FIXTURE:end*/')
+        fxt_slot = t_slot[si:sj] if 0 <= si < sj else ''
         if not fxt:
             p.append(f'{f}: no fixture section (the kit writes one in every stage)')
         nocopy = re.sub(r'(?s)/\*COPY:\w+\*/.*?/\*COPY:end\*/', '', fxt)
         undeclared = [n for n in calls(set(self.trapping) | set(extra_trapping), fxt) if n not in self.fixture_calls_trapping.get(stage, [])]
         if undeclared:
             p.append(f'{f}: F1: the fixture calls {undeclared[0]}, which catches 57014, without FIXTURE_CALLS_TRAPPING')
-        m2 = F2_RE.search(code_only(nocopy))
+        m2 = F2_RE.search(code_only(re.sub(r'(?s)/\*COPY:\w+\*/.*?/\*COPY:end\*/', '', fxt_slot)))
         if m2:
             p.append(f'{f}: F2: the fixture body holds {m2.group(0)[:40]!r} (no handler, RAISE, RETURN, transaction control or session setting)')
         m3 = F3_RE.search(code_only(t_scan))
         if m3:
             p.append(f'{f}: F3: {m3.group(0)[:40]!r} (session advisory lock, dblink, HTTP, COPY PROGRAM, lo_export or pg_cancel_backend)')
+        p += self.race_problems(f, stage, t_scan)
         # F4 binds a real fixture; a placeholder fixture leaves the stage a scaffold (its report is NOT OK regardless)
         if (any(u in self.dbwide for u in self.M.STAGE_UNITS.get(stage, [])) and "'PLACEHOLDER'" not in fxt
                 and not re.search(r'\bfx_owners\s*:=', code_only(fxt))):
@@ -1087,7 +1719,7 @@ END $stage{self.tag}$;
             tb = tb if '.' in tb else 'public.' + tb
             if tb not in self.direct_tables:
                 p.append(f'{f}: F5: the fixture writes {tb} directly (not in DIRECT_TABLES; use its producer)')
-        for u, b in self.unit_blocks(t_scan):
+        for u, b in self.unit_blocks(t_slot):
             if RETURN_RE.search(code_only(b)):
                 p.append(f'{f}: U1: unit {u} holds RETURN (it would skip the final RAISE and commit the call)')
         # folder texts: the fixture body and every unit
@@ -1270,7 +1902,10 @@ END $stage{self.tag}$;
                 'commits': 'one call that commits by design (the migration text and its ledger row, or the rollback)',
                 'fragment': 'never alone: put in front of a dry-run call (its rows are undone by that call\'s final RAISE)'}
         classes = '\n'.join(f'| `{f}` | {c} | {sent[c]} |' for f, c in sorted(self.CALL_CLASSES.items()))
-        races = '\n'.join(f'| `{f}` | rolled_back | one call (one session of a race); ends in its result RAISE |' for f in sorted(self.HARNESSES) if '/' in f)
+        rrow = {'commit': 'commits | session 1 of a declared race pair: commits by ending without an error (dry-run database only)',
+                'pre': 'rolled_back | the pair precondition, sent alone before the pair: reads only; ends in its result RAISE',
+                'stage': 'rolled_back | one call (one session of a race); ends in its result RAISE'}
+        races = '\n'.join(f'| `{f}` | {rrow[self.file_kind(f)]} |' for f in sorted(self.HARNESSES) if '/' in f)
         races = ('\nRace sessions (`races/`, one call each; the two sessions of a race run at the same time):\n\n'
                  '| File | Class | Sent as |\n|---|---|---|\n' + races + '\n') if races else ''
         trapping = '\n'.join(f'   - `{n}` (last defined in {v}; ' + ('its own handler' if via is None else f'calls `{via}`') + ')'
@@ -1436,7 +2071,129 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
     # ---------------------------------------------------------------------------------------- reporter
     def expected_units(self, mode):
         stage = self.STAGE_OF_MODE[mode]
+        if self.mode_kind(mode) != 'stage':   # K-I: a declared pair's session 1 and precondition have no units
+            return []
         return [f'{stage}-hold'] if mode.endswith('-a') and is_race(stage) else self.units_of(stage)
+
+    def mode_kind(self, mode):
+        """K-I: 'commit' / 'pre' for a declared pair's session 1 / precondition mode, else 'stage'"""
+        f = next((f for f, m in self.MODE_OF.items() if m == mode), None)
+        return self.file_kind(f) if f else 'stage'
+
+    @staticmethod
+    def committed_rows(raw):
+        """the row lines of a committed nas-sql answer (HTTP 200: one JSON list of {"line": ...}), or None"""
+        lines = [l for l in raw.replace('\r\n', '\n').split('\n') if l.strip()]
+        if not lines or lines[-1].strip() != 'kt-sql: HTTP 200':
+            return None
+        js = [l for l in lines if l.lstrip().startswith('[')]
+        try:
+            rows = json.loads(js[-1]) if js else None
+        except ValueError:
+            return None
+        if not isinstance(rows, list) or not all(isinstance(x, dict) and isinstance(x.get('line'), str) for x in rows):
+            return None
+        return [x['line'] for x in rows]
+
+    def report_commit(self, raw, mode):
+        """K-I: session 1 of a declared pair. COMMITTED only with HTTP 200 and its RACE_BLOCKED_SEEN row; an error answer
+        (refused, block not seen, any other error) committed nothing: NO RESULT; HTTP 200 without the row: NOT OK"""
+        stage = self.STAGE_OF_MODE[mode]
+        if 'kt-sql: HTTP 200' in raw:
+            rows = self.committed_rows(raw)
+            seen = [r for r in (rows or []) if r.startswith(f'{RACE_SEEN} {stage} ')]
+            if len(seen) != 1:
+                return [f'NOT OK {mode}: HTTP 200 (COMMITTED) without exactly one "{RACE_SEEN} {stage}" row: the commit has no proof of the '
+                        f'overlap; an incident: stop and report ({len(seen)} rows)'], 'NOT OK'
+            return [f'session 1 committed after {seen[0]}', f'COMMITTED {mode}'], 'COMMITTED'
+        if 'kt-sql: HTTP 400' in raw:
+            why = RACE_NOT_SEEN if RACE_NOT_SEEN in raw else RACE_REFUSED if RACE_REFUSED in raw else 'another error'
+            first = next((l for l in raw.split('\n') if 'ERROR' in l), '')[:300]
+            return [f'NO RESULT {mode}: session 1 raised ({why}), so nothing was committed: {first}'], 'NO RESULT'
+        return [f'NOT OK {mode}: no committed and no error answer (transport): stop and report'], 'NOT OK'
+
+    def report_pre(self, raw, mode, setup_raw=None):
+        """K-I: the pair precondition: 0 other active client backends, READ COMMITTED, the copy in its pre-state, and the
+        copy's fingerprint equal to the RACE_SETUP_FP row the committed setup printed for that copy"""
+        stage = self.STAGE_OF_MODE[mode]
+        sp = self.pair_of(stage)
+        if 'kt-sql: HTTP 200' in raw:
+            return [f'NOT OK {mode}: HTTP 200: the precondition COMMITTED, an incident: stop'], 'NOT OK'
+        prob, res = transport(raw, self.result_marker)
+        if prob or not isinstance(res, dict) or res.get('mode') != mode:
+            return [f'NOT OK {mode}: {prob or "the result is from another call"}'], 'NOT OK'
+        out, bad = [f'mode: {mode}', f"copy {res.get('copy')}: fingerprint {res.get('fingerprint')}"], 0
+        if res.get('other_active_backends') != 0:
+            out.append(f"BAD  other active client backends: {res.get('other_active_backends')!r} (want 0)")
+            bad += 1
+        if res.get('isolation') != 'read committed':
+            out.append(f"BAD  isolation {res.get('isolation')!r}")
+            bad += 1
+        if res.get('pre_state') is not True:
+            out.append('BAD  the copy is not in its pre-state (absent, consumed or changed): no re-send; teardown, setup, then both pairs again')
+            bad += 1
+        want = None
+        if setup_raw is not None:
+            rows = self.committed_rows(setup_raw) or []
+            got = [r.split()[2] for r in rows if r.startswith(f"{RACE_SETUP_FP} {sp['copy']} ") and len(r.split()) == 3]
+            want = got[0] if len(got) == 1 else None
+        if want is None:
+            out.append(f"BAD  the setup's {RACE_SETUP_FP} row for copy {sp['copy']} is not given or not found (gen.py pre <out> {stage} <setup out>)")
+            bad += 1
+        elif res.get('fingerprint') != want:
+            out.append(f"BAD  fingerprint {res.get('fingerprint')} differs from the setup's {want}")
+            bad += 1
+        out.append(f'NOT OK {mode}: problems={bad}' if bad else f'OK {mode}: 0 other active backends, pre-state, fingerprint = the setup\'s')
+        return out, 'NOT OK' if bad else 'OK'
+
+    def report_pair(self, stage, s1_raw, s2_raw):
+        """K-I: one declared pair, judged session 1 first. Session 1 without RACE_BLOCKED_SEEN and a commit: NO RESULT,
+        whatever session 2 says (it raced nothing that committed). Then session 2 against its declared outcome. A plain
+        pair counts only with its twin read OK (CAUGHT) in the same window: the reporter states that condition."""
+        sp = self.pair_of(stage)
+        if not sp:
+            return [f'NOT OK {stage}: not a declared race pair'], 'NOT OK'
+        l1, v1 = self.report_commit(s1_raw, f'{stage}-a')
+        out = ['session 1: ' + x for x in l1]
+        if v1 != 'COMMITTED':
+            out.append(f'{v1} {stage}: session 1 did not commit after {RACE_SEEN}; session 2 is not judged'
+                       + ('; one re-send of the pair after its precondition reads OK again; a second NO RESULT: stop and report' if v1 == 'NO RESULT' else ''))
+            return out, v1
+        uid, words, _a, answer = sp['outcome']
+        l2, v2 = self.report(s2_raw, f'{stage}-b')
+        out += ['session 2: ' + x for x in l2]
+        seen = next((x for x in l1 if RACE_SEEN in x), '')
+        on = re.search(r'tuple_lock_on=(\S+)', seen)
+        want_on = sp.get('blocked_on')
+        rels = {x.split('.')[-1] for x in on.group(1).split(',')} if on and on.group(1) != 'none' else set()
+        burned = (f'session 1 COMMITTED, so copy {sp["copy"]} is consumed: this pair cannot be re-sent on it. Path: teardown, FP-db equal, '
+                  'a new setup, the precondition, then this pair only (the window\'s one re-send); a second failure of the same pair: stop and report')
+        if want_on and on and on.group(1) == 'none':
+            # K-J (m1-sr-review.md "K1 at 7be4bc974" 1.4): a row-lock waiter always holds the granted tuple lock, so none means
+            # session 2 waited on something else: the pair did not race on the declared row
+            out.append(f'NO RESULT {stage}: session 2 held no granted tuple lock when seen blocked (tuple_lock_on=none; declared {want_on}): '
+                       f'it did not wait on the declared row. {burned}')
+            return out, 'NO RESULT'
+        prob2, res2 = transport(s2_raw, self.result_marker)
+        tomb_err = [u for u, r in ((res2 or {}).items() if not prob2 and isinstance(res2, dict) else [])
+                    if u.startswith('unit:') and isinstance(r, dict) and 'ERR 55P03' in str(r.get('res'))]
+        if tomb_err:
+            # K-J (same ruling): a lock timeout inside the producer call is swallowed by pg_temp.call_as and comes back as its
+            # answer; the race did not complete, so this is no result, not a finding
+            out.append(f'NO RESULT {stage}: session 2\'s call answered ERR 55P03 (lock timeout, caught inside pg_temp.call_as) in '
+                       f'{", ".join(x[5:] for x in tomb_err)}: the race did not complete. {burned}')
+            return out, 'NO RESULT'
+        if want_on and want_on not in rels:
+            out.append(f'NOT OK {stage}: session 2 was blocked on {on.group(1) if on else "?"}, not on {want_on}: the pair did not race on the declared row')
+            return out, 'NOT OK'
+        if v2 != 'OK':
+            out.append(f'NOT OK {stage}: session 1 committed (copy {sp["copy"]} is consumed) and session 2 reads {v2}; declared: {answer} ({words})')
+            return out, 'NOT OK'
+        out.append(f'OK {stage}: session 1 committed after {RACE_SEEN}; session 2 {answer} as declared ({words})')
+        if sp.get('twin'):
+            out.append(f"CONDITION: {stage} counts only with its twin {sp['twin']} read OK (CAUGHT) in the same window; record both")
+        return out, 'OK'
+
 
     def unit_good(self, uid, rec):
         res = str(rec.get('res'))
@@ -1453,8 +2210,31 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         """(lines, verdict) for one call; verdict is 'OK', 'CUT' or 'NOT OK'"""
         if mode not in self.MODES:
             return [f'NOT OK {mode}: unknown mode (one of {", ".join(self.MODES)})'], 'NOT OK'
+        if self.mode_kind(mode) == 'commit':   # K-I: the one kind of call that commits
+            return self.report_commit(raw, mode)
+        if self.mode_kind(mode) == 'pre':
+            return self.report_pre(raw, mode)
+        # K-E: the runner's composed line and the call's NOTICE lines are read here and taken out before the transport
+        lines0 = raw.replace('\r\n', '\n').split('\n')
+        touched = [l.strip() for l in lines0 if TOUCHED in l]
+        comp = [l for l in lines0 if l.startswith('composed: ')]
+        raw = '\n'.join(l for l in lines0 if not l.startswith('composed: ') and not NOTICE_LINE.match(l))
+        eligible, comp_bad = False, []
+        if comp:
+            mc = COMPOSED_LINE.match(comp[0].strip())
+            fd = self.fragments.get(mc.group(1)) if mc else None
+            if len(comp) != 1 or not mc:
+                comp_bad.append(f'composed: {len(comp)} line(s), not one "composed: fragment <file> <md5> stage <file> <md5>"')
+            elif fd is None:
+                comp_bad.append(f'composed with {mc.group(1)}, which is not a fragment declared in FRAGMENTS')
+            elif self.STAGE_OF_MODE[mode] not in fd.get('stages', []) or mc.group(3) not in [os.path.basename(f) for f, m in self.MODE_OF.items() if m == mode]:
+                comp_bad.append(f'composed: {mc.group(1)} is not declared for this call ({mc.group(3)}, stage {self.STAGE_OF_MODE[mode]})')
+            else:
+                eligible = fd.get('kind') == 'eligible'
         if 'kt-sql: HTTP 200' in raw:
             return [f'NOT OK {mode}: HTTP 200: the call COMMITTED, an incident: stop'], 'NOT OK'
+        if touched and stmt_timeout(raw) == 'ok':
+            return [f"NOT OK {mode}: cancelled at a statement bound, and a stage touched another user's rows: {touched[0][:200]}"], 'NOT OK'
         if stmt_timeout(raw) == 'ok':
             return [f'CUT {mode}: cancelled at a statement bound (57014; the {GUARD_BOUND_S} s guard bound or the {STAGE_BOUND_S} s stage '
                     'bound); everything rolled back; no result; not judged; do not re-send (a finer split is a new commit)'], 'CUT'
@@ -1483,12 +2263,34 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
                'source: ' + ('server-log extract' if hd else 'the call\'s answer'), f"fixture: ok ms={fxr.get('ms')}"]
         out += [f'extract source: {hd["source"]}', f'extract call: {hd["call"]}'] if hd else []
         bad, not_run = 0, 0
+        if comp:
+            out.append('composed: ' + (comp[0].strip()[len('composed: '):] if not comp_bad else 'see below') + (' (eligible: database-wide units must not be called)' if eligible else ''))
+        for x in comp_bad:
+            out.append(f'BAD  {x}')
+            bad += 1
+        for x in touched:
+            out.append(f"BAD  a stage touched another user's rows: {x[:200]}")
+            bad += 1
         if res.get('scaffold') is not False:
             out.append('PLACEHOLDER the stage is a scaffold: its units are placeholders, so there is no result')
             bad += 1
         exp = self.expected_units(mode)
+        rsp = self.pair_of(self.STAGE_OF_MODE[mode])
+        if rsp:   # K-I: session 2 of a declared pair: no proven overlap is no result; a lock timeout is never green
+            rr = [(u, (res.get('unit:' + u) or {}).get('race')) for u in exp]
+            nov = [u for u, x in rr if not isinstance(x, dict) or x.get('overlap') is not True]
+            if nov:
+                out.append(f'NO RESULT {mode}: overlap not proven for {nov} (session 1 never held its key)')
+                return out, 'NO RESULT'
         for uid in exp:
             rec = res.get('unit:' + uid)
+            rce = rec.get('race') if isinstance(rec, dict) and rsp else None
+            if isinstance(rce, dict) and rce.get('sqlstate') != 'ok':
+                out.append(f"BAD  {uid} session 2 did not finish its racing statements: {json.dumps(rce)} res {str(rec.get('res'))[:200]}")
+                bad += 1
+                continue
+            if isinstance(rce, dict):
+                out.append(f"race {uid}: {json.dumps(rce)}")
             if not isinstance(rec, dict):
                 out.append(f'MISSING {uid}')
                 bad += 1
@@ -1504,6 +2306,14 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
             elif uid in self.calls_trapping and rec.get('wrapper_outcome') in (None, 'timeout'):
                 out.append(f"BAD  {uid} wrapper outcome {rec.get('wrapper_outcome')!r} (a timeout or none is never green)")
                 bad += 1
+            elif uid in self.dbwide and eligible:
+                n_o = rec.get('other_owners_rows')
+                if str(rec.get('res')) == 'NOT_CALLED_OTHER_OWNERS_ROWS' and isinstance(n_o, int) and not isinstance(n_o, bool) and n_o >= 1:
+                    out.append(f"GOOD {uid} not called: other owners' rows {n_o} (eligible fragment) ms={rec.get('ms')}")
+                else:
+                    out.append(f"BAD  {uid} in an eligible run: {self.dbwide[uid]} must answer NOT_CALLED_OTHER_OWNERS_ROWS with a count >= 1; "
+                               f"got {str(rec.get('res'))[:120]!r}, other owners' rows {n_o!r}")
+                    bad += 1
             elif uid in self.dbwide and not (isinstance(rec.get('other_owners_rows'), int) and rec.get('other_owners_rows') == 0):
                 out.append(f"BAD  {uid} other owners' rows {rec.get('other_owners_rows')!r}: {self.dbwide[uid]} not called")
                 bad += 1
@@ -1587,7 +2397,7 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         dro = [s for s in self.STAGES if not is_race(s) and self.stage_class(s) == 'DRY-RUN ONLY']
         muts = [s for s in self.STAGES if is_mutants(s)]
         mstage = next(s for s in muts if len([u for u in self.M.STAGE_UNITS[s] if self.M.PLANNED[u][0] == 'mutant']) >= 2)
-        race = next((s for s in self.STAGES if is_race(s) and self.M.STAGE_UNITS[s]), None)
+        race = next((s for s in self.STAGES if is_race(s) and self.M.STAGE_UNITS[s] and not self.pair_of(s)), None)   # K-I: undeclared only
         f1 = lambda s: next(iter(self.files_of(s)))
         dbw = [(u, next(f for s in self.STAGES if u in self.M.STAGE_UNITS[s] for f in self.files_of(s) if f'/*UNIT:{u}*/' in self.HARNESSES[f]))
                for u in self.dbwide]
@@ -1613,12 +2423,14 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
                     r['unit:' + uid]['wrapper_outcome'] = 'ok'
                 if uid in self.dbwide:
                     r['unit:' + uid]['other_owners_rows'] = 0
+                if self.pair_of(self.STAGE_OF_MODE[mode]):   # K-I: a declared pair's session 2 records its overlap
+                    r['unit:' + uid]['race'] = {'session': 's2', 'overlap': True, 'waited_ms': 90, 'sqlstate': 'ok'}
             return r
         two, other, ms = P['two'], P['other'], P['mstage']
         u2, uo = self.units_of(two), self.units_of(other)
         mut = next(u for u in M.STAGE_UNITS[ms] if M.PLANNED[u][0] == 'mutant')
         cp = lambda d: json.loads(json.dumps(d))
-        cases = [(f'{m}: all good', m, env(good(m)), 'OK') for m in self.MODES]
+        cases = [(f'{m}: all good', m, env(good(m)), 'OK') for m in self.MODES if self.mode_kind(m) == 'stage']   # K-I: session 1 and the precondition: the pair cases
         m = good(ms); m['unit:' + mut]['res'] = 'MISSED'
         cases.append((f'{ms}: a mutant not caught', ms, env(m), 'OK' if green_ok else 'NOT OK'))
         m = good(ms); m['unit:' + M.NEG]['res'] = 'APPLIED'
@@ -1960,7 +2772,7 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         two, ht = P['f_two'] and P['two'], P['f_two']
         # K-B: a pinned producer whose name is also a function that catches the cancel
         sig = 'public.mcp_add_todo(text,bytea,text,text,text)'
-        kb = Kit(**{**self._args, 'model': _with(self.M, FIXTURE_PRODUCERS={**self.fixture_producers, sig: '0' * 32})})
+        kb = Kit(**{**self._args, 'model': _with(self.M, FIXTURE_PRODUCERS={k: {**v, sig: '0' * 32} for k, v in {None: {}, **self.producer_sets}.items()})})
         pr = [x for x in kb.stage_problems(kb.HARNESSES) if x.startswith(ht) and 'outside any unit' in x]
         print(('ok   green: ' if not pr else 'FAIL not green: ') + 'K-B: mcp_add_todo pinned as a fixture producer: no call read outside any unit' + (f' -> {pr[0]}' if pr else ''))
         fails += bool(pr)
@@ -1996,6 +2808,557 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         pr = [x for x in self.stage_problems(h) if x.startswith(ht) and 'K-7' in x]
         print(('ok   green: ' if not pr and h[ht] != self.HARNESSES[ht] else 'FAIL not green: ') + 'K-7b (b): a literal call_as query reading fx.* settings' + (f' -> {pr[0]}' if pr else ''))
         fails += bool(pr) or h[ht] == self.HARNESSES[ht]
+        return fails
+
+    def ke_selftest(self, verdict_line):
+        """K-E (ruling 2): the fragment kind, the one allowed dated write pair, the composition rule's static checks and the
+        eligible reporter. The fragment text is the folder's declared eligible fragment when it has one, else a minimal
+        built-in one; every mutation is an exact replace proven applied."""
+        fails = 0
+        real = [(n, d) for n, d in sorted(self.fragments.items()) if d.get('kind') == 'eligible' and os.path.exists(os.path.join(self.here, n))]
+        base = open(os.path.join(self.here, real[0][0]), encoding='utf-8').read() if real else (
+            "DO $keg$\nBEGIN\n  IF coalesce(current_setting('keepr.composed', true), '') = '' THEN\n    RAISE EXCEPTION 'refuses: never sent alone';\n  END IF;\n"
+            f"  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE md5(u.id::text) = '{NAS_MD5}') THEN\n    RAISE EXCEPTION 'refuses: dry-run database only';\n  END IF;\n"
+            "END\n$keg$;\nDO $kef$\nDECLARE f2 uuid := gen_random_uuid();\nBEGIN\n"
+            "  UPDATE public.cloud_messages SET removed_at = now() - interval '25 hours' WHERE owner_user_id = f2 AND removed_at IS NOT NULL;\n"
+            "  UPDATE public.cloud_message_links SET removed_at = now() - interval '25 hours' WHERE owner_user_id = f2 AND removed_at IS NOT NULL;\n"
+            "END\n$kef$;\n")
+        print(f"K-E cases on {'the folder fragment ' + real[0][0] if real else 'the built-in eligible fragment'}")
+        m = re.search(r"UPDATE public\.cloud_messages SET removed_at = now\(\) - interval '25 hours' WHERE owner_user_id = (\w+) AND removed_at IS NOT NULL;", base)
+        if not m:
+            print('FAIL MUTATION NOT APPLIED K-E: the allowed statement on cloud_messages is not in the fragment')
+            return 1
+        stmt, owner = m.group(0), m.group(1)
+        g = self.fragment_problems(base, 'eligible')
+        print('MUTATION APPLIED K-E: the exact allowed pair in a fragment of kind eligible (the base text)')
+        print(('ok   green: ' if not g else 'FAIL not green: ') + 'K-E: the exact allowed pair, eligible' + (f' -> {g[0]}' if g else ''))
+        fails += bool(g)
+
+        def case(name, old, new, kind, want, append=False):
+            t = base + new if append else base.replace(old, new, 1)
+            if t == base or (not append and base.count(old) < 1):
+                print(f'FAIL MUTATION NOT APPLIED {name}')
+                return 1
+            print(f'MUTATION APPLIED {name}')
+            return verdict_line(name, self.fragment_problems(t, kind), want)
+        fails += case("K-E: interval '24 hours' instead of 25 (eligible)", stmt, stmt.replace("'25 hours'", "'24 hours'"), 'eligible', 'dated 24 hours back')
+        fails += case('K-E: the 25 h UPDATE without its owner_user_id filter (eligible)', stmt, stmt.replace(f'owner_user_id = {owner} AND ', ''), 'eligible', 'dated 25 hours back')
+        print('MUTATION APPLIED K-E: the exact allowed pair read as a fragment of kind foreign')
+        fails += verdict_line('K-E: the exact allowed statement in a fragment of kind foreign (f.2 unchanged)', self.fragment_problems(base, 'foreign'), 'dated 25 hours back')
+        fails += case('K-E: UPDATE public.cloud_blobs SET purge_requested_at = now() (eligible)', None,
+                      f"DO $kep$\nDECLARE {owner} uuid;\nBEGIN\n  UPDATE public.cloud_blobs SET purge_requested_at = now() WHERE owner_user_id = {owner};\nEND\n$kep$;\n",
+                      'eligible', 'purge_requested_at', append=True)
+        fails += case('K-E: the allowed statement on another table (cloud_message_files)', stmt, stmt.replace('public.cloud_messages', 'public.cloud_message_files'),
+                      'eligible', 'dated 25 hours back')
+        fails += case('K-E: the allowed statement on an owner that is not a declared uuid', stmt, stmt.replace(f'= {owner} AND', '= owner_user_id AND'),
+                      'eligible', 'not a uuid declared in the fragment')
+        # the composition rule's static checks (point 4), each by its own message
+        ref = re.search(r"current_setting\('keepr\.composed', true\)", base)
+        fails += case('composition: the hosted marker written unsplit', None, f"-- {HOSTED_MD5}\n", 'eligible', 'hosted marker written unsplit', append=True)
+        fails += case('composition: the keepr.composed refusal removed', ref.group(0) if ref else '\x00', "current_setting('keepr.other', true)", 'eligible', 'no keepr.composed refusal')
+        fails += case('composition: a second dry-run marker', None, f"-- {NAS_MD5}\n", 'eligible', 'the dry-run marker appears 2 times', append=True)
+        fails += case('composition: COMMIT', None, 'COMMIT;\n', 'eligible', 'transaction control', append=True)
+        t = base + 'CREATE TEMP TABLE ke_ids (k text PRIMARY KEY, v uuid) ON COMMIT DROP;\n'
+        print('MUTATION APPLIED composition: a temp table ON COMMIT DROP (a table option, green)')
+        g = [x for x in self.fragment_problems(t, 'eligible') if 'transaction control' in x]
+        print(('ok   green: ' if not g else 'FAIL not green: ') + 'composition: a temp table ON COMMIT DROP is not transaction control')
+        fails += bool(g)
+        fails += case('composition: statement_timeout', None, "SET LOCAL statement_timeout = '30s';\n", 'eligible', 'statement_timeout', append=True)
+        fails += case('composition: a RAISE of the result marker', None, f"DO $ker$ BEGIN RAISE EXCEPTION '{self.result_marker} %', 1; END $ker$;\n", 'eligible', 'result marker', append=True)
+        # the reporter on a composed eligible run, on the stage of the first database-wide unit
+        if not self.P['dbw']:
+            print('FAIL MUTATION NOT APPLIED K-E reporter: the model has no database-wide unit')
+            return fails + 1
+        du, dfile = self.P['dbw'][0]
+        mode = self.MODE_OF[dfile]
+        dstage = self.STAGE_OF_MODE[mode]
+        ke = Kit(**{**self._args, 'model': _with(self.M, FRAGMENTS={'ke-eligible.sql': {'kind': 'eligible', 'stages': [dstage]},
+                                                                    'ke-foreign.sql': {'kind': 'foreign', 'stages': [dstage]}})})
+        RM = self.result_marker
+        env = lambda obj: json.dumps({'message': f'Failed to run sql query: ERROR:  P0001: {RM} ' + json.dumps(obj) + '\nCONTEXT:  x'}) + '\nkt-sql: HTTP 400\n'
+        comp = lambda fr: f"composed: fragment {fr} {'1' * 32} stage {os.path.basename(dfile)} {'2' * 32}\n"
+        note = lambda txt: f'psql:<stdin>:2650: NOTICE:  00000: {txt}\n'   # shape of k1/nas/i-bound-probe-notice.err
+
+        def res(called=None, n=1):
+            r = {'mode': mode, 'scaffold': False, 'rollback_part': 'ok', 't_start': 'x', 't_end': 'y', 'fixture': {'res': 'ok', 'ms': 3}}
+            for uid in self.expected_units(mode):
+                kind = 'neg' if uid == self.M.NEG else (self.M.PLANNED[uid][0] if uid in self.M.PLANNED else 'hold')
+                r['unit:' + uid] = {'res': {'neg': 'NOT_APPLIED', 'mutant': 'CAUGHT', 'hold': 'HELD 3000 ms'}.get(kind, 'PASS'), 'ms': 5}
+                if uid in self.calls_trapping:
+                    r['unit:' + uid]['wrapper_outcome'] = 'ok'
+                if uid in self.dbwide:
+                    r['unit:' + uid].update({'res': 'NOT_CALLED_OTHER_OWNERS_ROWS', 'other_owners_rows': n} if uid != called else {'res': 'PASS', 'other_owners_rows': 0})
+            return r
+        plain = lambda: dict(res(), **{'unit:' + u: {'res': 'PASS', 'ms': 5, 'other_owners_rows': 0} for u in self.dbwide if u in self.expected_units(mode)})
+        others = [u for u in self.expected_units(mode) if u not in self.dbwide]
+        rcases = [(f'{mode}: eligible run, every database-wide unit NOT_CALLED with count 1, the others PASS ({", ".join(others[:3])}...)', env(res()) + comp('ke-eligible.sql'), 'OK'),
+                  (f'{mode}: eligible run in which {du} was CALLED', env(res(called=du)) + comp('ke-eligible.sql'), 'NOT OK'),
+                  (f'{mode}: eligible run, {du} NOT_CALLED with count 0', env(res(n=0)) + comp('ke-eligible.sql'), 'NOT OK'),
+                  (f'{mode}: eligible run with an FR4263_TOUCHED notice', env(res()) + comp('ke-eligible.sql') + note(f'{TOUCHED} public.cloud_messages DELETE '), 'NOT OK'),
+                  (f'{mode}: eligible run with another NOTICE line (read and removed)', env(res()) + comp('ke-eligible.sql') + note('BACKLOG-4272 M1 conversion: nothing to convert'), 'OK'),
+                  (f'{mode}: plain run with an FR4263_TOUCHED notice', env(plain()) + note(f'{TOUCHED} public.cloud_blobs UPDATE purge_requested_at'), 'NOT OK'),
+                  (f'{mode}: composed with a fragment not declared', env(res()) + comp('ke-undeclared.sql'), 'NOT OK'),
+                  (f'{mode}: composed with a fragment of kind foreign: the count-0 rule unchanged', env(plain()) + comp('ke-foreign.sql'), 'OK')]
+        for name, raw, want in rcases:
+            print(f'MUTATION APPLIED reporter: {name}')
+            _l, got = ke.report(raw, mode)
+            ok = got == want
+            print(('ok   ' if ok else 'FAIL ') + f'reporter: {name}: {got}, expected {want}' + ('' if ok else ' | ' + ' / '.join(x for x in _l if x.startswith(('BAD', 'NOT OK')))[:300]))
+            fails += not ok
+        return fails
+
+    def synth_pairs(self):
+        """K-I selftest: (kit, plain, twin) with a declared pair. A model that declares one uses itself; otherwise the first
+        plain race stage of one race unit whose twin (<stage>-m) has one mutant unit is declared here with selftest bodies"""
+        own = next((s for s, d in sorted(self.pairs.items()) if d.get('twin')), None)
+        if own:
+            return self, own, self.pairs[own]['twin']
+        su, pl = self.M.STAGE_UNITS, self.M.PLANNED
+        plain = next((s for s in self.STAGES if is_race(s) and not s.endswith('-m') and len(su.get(s, [])) == 1 and pl[su[s][0]][0] == 'race'
+                      and len(su.get(s + '-m', [])) == 1 and pl[su[s + '-m'][0]][0] == 'mutant'), None)
+        if not plain:
+            return None, None, None
+        twin = plain + '-m'
+        up, ut = su[plain][0], su[twin][0]
+        pre = "EXISTS (SELECT 1 FROM auth.users u WHERE u.email LIKE 'fxrace4271-%@example.test')"
+        s1 = "  UPDATE public.cloud_release_switches SET messages_upload = messages_upload WHERE id;\n"
+        ap, at = "(SELECT true) /*KI:plain*/", "(SELECT true) /*KI:twin*/"
+        pairs = {plain: {'session1': f'races/{plain}-a.sql', 'copy': 'p', 'twin': twin, 'pre_state_sql': pre, 'fingerprint_sql': "md5('kip')",
+                         'session1_body': s1, 'outcome': (up, 'session 2 reads its declared answer', ap, 'PASS'), 'blocked_on': 'cloud_messages'},
+                 twin: {'session1': f'races/{twin}-a.sql', 'copy': 't', 'twin_of': plain, 'pre_state_sql': pre, 'fingerprint_sql': "md5('kit')",
+                        'session1_body': s1, 'outcome': (ut, 'the twin is caught', at, 'CAUGHT'), 'blocked_on': 'cloud_messages'}}
+        ub = dict(self.unit_body) if isinstance(self.unit_body, dict) else {None: self.unit_body}
+        ub[up] = f"      res := CASE WHEN {ap} THEN 'PASS as declared' ELSE 'FAIL not as declared' END;\n"
+        ub[ut] = f"      res := CASE WHEN {at} THEN 'MISSED: the plain outcome holds under the twin' ELSE 'CAUGHT' END;\n"
+        model = _with(self.M, RACE_PAIRS=pairs, DIRECT_TABLES={**self.direct_tables, 'public.cloud_release_switches': 'selftest'},
+                      DRY_RUN_ONLY_BY_RULING=set(self.M.DRY_RUN_ONLY_BY_RULING) | {plain, twin})
+        return Kit(**{**self._args, 'model': model, 'unit_body': ub}), plain, twin
+
+    def ki_pair_selftest(self, verdict_line):
+        """K-I: the committing session-1 class, its static rules, the precondition and the pair reporter. Every case is an
+        exact replace proven applied (MUTATION APPLIED), or a canned answer given to the reporter."""
+        fails = 0
+        kr, plain, twin = self.synth_pairs()
+        if not kr:
+            print('ok   K-I race pairs: no race stage pair in this model (the pair cases run on a model with one)')
+            return 0
+        fa, fb, fpre = f'races/{plain}-a.sql', f'races/{plain}-b.sql', f'races/{plain}-pre.sql'
+        ta, tb = f'races/{twin}-a.sql', f'races/{twin}-b.sql'
+        mine = [f for f in kr.HARNESSES if f.startswith(('races/' + plain + '-', 'races/' + twin + '-'))]
+        bad = [x for x in kr.stage_problems({f: kr.HARNESSES[f] for f in mine}) if x.startswith(tuple(mine)) or x.startswith('K-I')]
+        print(('ok   green: ' if not bad else 'FAIL not green: ') + f'K-I: the declared pairs {plain} and {twin}: {len(mine)} files pass their rules'
+              + (f' -> {bad[0]}' if bad else ''))
+        fails += bool(bad)
+        ok = kr.file_kind(fa) == 'commit' and kr.file_kind(fpre) == 'pre' and kr.file_kind(fb) == 'stage' and not call_shape.commits(kr.HARNESSES[fa]) \
+            and kr.HARNESSES[fa].rstrip().endswith("SELECT current_setting('fx.race_seen');") and RACE_BLOCK_TEST in kr.HARNESSES[fa]
+        print(('ok   ' if ok else 'FAIL ') + f'K-I: {fa} is the committing class (commits shape, ends in its {RACE_SEEN} row), {fpre} the precondition')
+        fails += not ok
+        if kr is not self:
+            ok = all(kr.HARNESSES[f] == self.HARNESSES[f] for f in self.HARNESSES if f in kr.HARNESSES and f not in mine)
+            print(('ok   ' if ok else 'FAIL ') + 'K-I: declaring the pairs changes their files and no other stage byte')
+            fails += not ok
+
+        def run(name, h, want, k=kr):
+            f0 = next(iter(h))
+            base = k.HARNESSES.get(f0)
+            if h[f0] == base:
+                print(f'FAIL MUTATION NOT APPLIED {name}')
+                return 1
+            print(f'MUTATION APPLIED {name}')
+            return verdict_line(name, k.stage_problems(h), want)
+
+        def rep1(text, old, new):
+            return text.replace(old, new, 1) if text.count(old) == 1 else text
+        s1 = kr.HARNESSES[fa]
+        anchor = '  /*S1:end*/\n'
+        fails += run(f'K-I: a mutant anchor in a committing file ({fa})',
+                     {fa: rep1(s1, anchor, anchor + '  -- mutant anchor: TOMB:lockmessages dropped\n')}, 'K-I: a committing file carries a mutant')
+        inst = "  EXECUTE $kim$CREATE OR REPLACE FUNCTION public.cloud_tombstone() RETURNS void LANGUAGE sql AS $f$ SELECT 1 $f$$kim$;\n"
+        fails += run(f'K-I: an installed body in a committing file ({fa})', {fa: rep1(s1, anchor, anchor + inst)}, 'K-I: a committing file carries a mutant')
+        fails += run(f'K-J: a copy slot (a declared slot source) in a committing file ({fa})',
+                     {fa: rep1(s1, anchor, anchor + f'  /*UCOPY:kj_src*/ EXECUTE {UCOPY_TAG}SELECT 1;{UCOPY_TAG}; /*UCOPY:end*/\n')},
+                     'K-I: a committing file carries a mutant, an installed body, a copy slot or DDL')
+        fails += run(f'K-I: a committing file without the dry-run-database refusal ({fa})', {fa: rep1(s1, self.REFUSE_HOSTED, '')},
+                     'K-I: a committing file without the dry-run-database refusal')
+        wait = f"    EXIT WHEN v_s2 IS NOT NULL AND {RACE_BLOCK_TEST};\n"
+        fails += run(f'K-I: the blocking wait removed ({fa})', {fa: rep1(s1, wait, '')}, 'K-I: session 1 without the bounded blocking wait')
+        nk = Kit(**{**kr._args, 'model': _with(kr.M, RACE_PAIRS={})})
+        print(f'MUTATION APPLIED K-I: the committing text under {fa} with no RACE_PAIRS declaration of it')
+        fails += verdict_line(f'K-I: a committing file not declared in the model ({fa})', nk.stage_problems({fa: s1}), f'{fa}: call shape:')
+        fo = self.P['f_two']
+        fails += run(f'K-I: a second COMMIT-capable file in an ordinary stage ({fo})', {fo: s1}, f'{fo}: call shape:')
+        fails += run(f'K-I: a COMMIT-capable file as the declared session 2 ({tb})', {tb: kr.HARNESSES[ta]}, f'{tb}: call shape:')
+        line = next(x for x in kr.HARNESSES[fb].split('\n') if '/*RACE:s2*/' in x)
+        fails += run(f'K-I: session 2 without its handshake ({fb})', {fb: rep1(kr.HARNESSES[fb], line + '\n', '')}, 'K-I: session 2 without its handshake')
+        oc = kr.pairs[plain]['outcome'][2]
+        fails += run(f'K-I: session 2 without its declared outcome assertion ({fb})', {fb: rep1(kr.HARNESSES[fb], oc, '(SELECT true)')},
+                     'K-I: the declared outcome assertion')
+        plain_st = next((s for s in self.STAGES if not is_race(s) and self.M.STAGE_UNITS.get(s) and s in self.P['dro']), None)
+        if plain_st:
+            fp = next(iter(kr.files_of(plain_st)))
+            blk = kr.unit(self.M.STAGE_UNITS[plain_st][0])
+            fails += run(f'K-H rule kept: an advisory lock in a non-race stage ({plain_st})',
+                         {fp: kr.HARNESSES[fp].replace(blk, blk.replace(UNDO_ANCHOR, '      PERFORM pg_advisory_xact_lock(1);\n' + UNDO_ANCHOR, 1), 1)},
+                         'F3: an advisory lock or a pg_locks read outside')
+            fails += run(f'K-H rule kept: a pg_locks read in a non-race stage ({plain_st})',
+                         {fp: kr.HARNESSES[fp].replace(blk, blk.replace(UNDO_ANCHOR, '      PERFORM count(*) FROM pg_catalog.pg_locks;\n' + UNDO_ANCHOR, 1), 1)},
+                         'F3: an advisory lock or a pg_locks read outside')
+        else:
+            print('FAIL MUTATION NOT APPLIED K-H rule kept: no DRY-RUN ONLY non-race stage with units in this model')
+            fails += 1
+        k1 = kr.race_key(plain, 's1')
+        fails += run(f'K-H rule kept: a session 1 key that is not the derived one ({fa})',
+                     {fa: rep1(s1, f'pg_advisory_xact_lock({k1})', "pg_advisory_xact_lock(hashtextextended('fx4271-race-9-s1', 0))")},
+                     'K-I: session 1 without its key, or an advisory key that is not the derived one')
+        same = {**kr.pairs, twin: {**kr.pairs[twin], 'copy': kr.pairs[plain]['copy']}}
+        print(f'MUTATION APPLIED K-I: {twin} declared on the same copy as {plain}')
+        fails += verdict_line('K-I: the twin on the same copy', kr.pair_decl_problems(same), 'use the same copy')
+        hosted = {**kr.pairs}
+        kh = Kit(**{**kr._args, 'model': _with(kr.M, DRY_RUN_ONLY_BY_RULING=set(kr.M.DRY_RUN_ONLY_BY_RULING) - {plain})})
+        print(f'MUTATION APPLIED K-I: {plain} taken out of DRY_RUN_ONLY_BY_RULING')
+        fails += verdict_line(f'K-I: the pair {plain} not DRY-RUN ONLY', kh.pair_decl_problems(hosted), 'is not DRY-RUN ONLY')
+        # the reporter
+        RM = kr.result_marker
+        env = lambda obj, http='kt-sql: HTTP 400': json.dumps({'message': f'Failed to run sql query: ERROR:  P0001: {RM} ' + json.dumps(obj) + '\nCONTEXT:  x'}) + f'\n{http}\n'
+        com = lambda st, on='cloud_messages', marker=True: json.dumps(([{'line': 'SET'}, {'line': 'DO'}] + (
+            [{'line': f'{RACE_SEEN} {st} waited_ms=120 session2=4242 tuple_lock_on={on}'}] if marker else []))) + '\nkt-sql: HTTP 200\n'
+        err = lambda text: json.dumps({'message': f'Failed to run sql query: ERROR:  P0001: {text}\nCONTEXT:  x'}) + '\nkt-sql: HTTP 400\n'
+
+        def s2(st, res, overlap=True, sqlstate='ok'):
+            mode = f'{st}-b'
+            r = {'mode': mode, 'scaffold': False, 'rollback_part': 'ok', 't_start': 'x', 't_end': 'y', 'fixture': {'res': 'ok', 'ms': 3}}
+            for uid in kr.expected_units(mode):
+                r['unit:' + uid] = {'res': res, 'ms': 5, 'race': {'session': 's2', 'overlap': overlap, 'waited_ms': 90, 'sqlstate': sqlstate}}
+                if uid in kr.dbwide:
+                    r['unit:' + uid]['other_owners_rows'] = 0
+            return env(r)
+        pcases = [('a well-formed plain pair', plain, com(plain), s2(plain, 'PASS as declared'), 'OK'),
+                  ('a well-formed twin pair', twin, com(twin), s2(twin, 'CAUGHT'), 'OK'),
+                  ('session 1 raised "block not seen" (session 2 read FAIL)', plain, err(f'{RACE_NOT_SEEN} {plain}: session 2 (4242) not seen'),
+                   s2(plain, 'FAIL not as declared'), 'NO RESULT'),
+                  ('session 1 refused its pre-state', plain, err(f'{RACE_REFUSED} {plain}: copy p is not in its pre-state'), s2(plain, 'PASS as declared'), 'NO RESULT'),
+                  ('session 2 differs from the declared outcome (plain)', plain, com(plain), s2(plain, 'FAIL not as declared'), 'NOT OK'),
+                  ('session 2 differs from the declared outcome (twin MISSED)', twin, com(twin), s2(twin, 'MISSED: the plain outcome holds under the twin'), 'NOT OK'),
+                  ('session 1 committed without its marker row', plain, com(plain, marker=False), s2(plain, 'PASS as declared'), 'NOT OK'),
+                  ('session 1 committed, session 2 without overlap', plain, com(plain), s2(plain, 'PASS as declared', overlap=False), 'NOT OK'),
+                  ('session 1 committed, session 2 lock timeout', plain, com(plain), s2(plain, 'PASS as declared', sqlstate='55P03'), 'NOT OK'),
+                  ('session 2 blocked on another relation', plain, com(plain, on='cloud_deals'), s2(plain, 'PASS as declared'), 'NOT OK'),
+                  ('K-J: session 1 committed with tuple_lock_on=none', plain, com(plain, on='none'), s2(plain, 'PASS as declared'), 'NO RESULT'),
+                  ('K-J: session 2 tombstone answered ERR 55P03, swallowed by call_as (plain)', plain, com(plain),
+                   s2(plain, 'FAIL not as declared: tombstone "ERR 55P03 canceling statement due to lock timeout"; M removed false subject Race offer p; live links of E 1'),
+                   'NO RESULT'),
+                  ('K-J: the same in the twin', twin, com(twin),
+                   s2(twin, 'FAIL neither as declared: tombstone "ERR 55P03 canceling statement due to lock timeout"; M removed false subject Race offer t; live links of E 1'),
+                   'NO RESULT'),
+                  ('K-J: an ERR of another SQLSTATE in the answer stays NOT OK', plain, com(plain),
+                   s2(plain, 'FAIL not as declared: tombstone "ERR 42501 permission denied"; M removed false subject Race offer p; live links of E 1'), 'NOT OK')]
+        for name, st, r1, r2, want in pcases:
+            print(f'MUTATION APPLIED K-I pair reporter: {name}')
+            lines, got = kr.report_pair(st, r1, r2)
+            ok = got == want and (want != 'OK' or st != plain or any(x.startswith('CONDITION:') for x in lines))
+            print(('ok   ' if ok else 'FAIL ') + f'K-I pair reporter: {name}: {got}, expected {want}' + ('' if ok else ' | ' + ' / '.join(lines)[:300]))
+            fails += not ok
+            self.n_race_cases += 1
+        print(f'MUTATION APPLIED K-I reporter: an HTTP 200 answer of the rolled-back session 2 ({plain}-b)')
+        _l, got = kr.report(s2(plain, 'PASS as declared').replace('kt-sql: HTTP 400', 'kt-sql: HTTP 200'), f'{plain}-b')
+        print(('ok   ' if got == 'NOT OK' else 'FAIL ') + f'K-I reporter: HTTP 200 of a call that is not a declared session 1 stays red: {got}')
+        fails += got != 'NOT OK'
+        fpv = 'f' * 32
+        setup = json.dumps([{'line': f'{RACE_SETUP_FP} p {fpv}'}, {'line': f'{RACE_SETUP_FP} t {"e" * 32}'}]) + '\nkt-sql: HTTP 200\n'
+        pre = lambda **kw: env({**{'mode': f'{plain}-pre', 'copy': 'p', 'isolation': 'read committed', 'other_active_backends': 0,
+                                   'pre_state': True, 'fingerprint': fpv}, **kw})
+        for name, raw, sraw, want in [('a good precondition', pre(), setup, 'OK'),
+                                      ('one other active backend', pre(other_active_backends=1), setup, 'NOT OK'),
+                                      ("a fingerprint other than the setup's", pre(fingerprint='0' * 32), setup, 'NOT OK'),
+                                      ('the copy consumed (pre-state false)', pre(pre_state=False), setup, 'NOT OK'),
+                                      ("the setup's answer not given", pre(), None, 'NOT OK')]:
+            print(f'MUTATION APPLIED K-I precondition reporter: {name}')
+            _l, got = kr.report_pre(raw, f'{plain}-pre', sraw)
+            print(('ok   ' if got == want else 'FAIL ') + f'K-I precondition reporter: {name}: {got}, expected {want}')
+            fails += got != want
+            self.n_race_cases += 1
+        return fails
+
+    def kg_selftest(self, verdict_line):
+        """K-G: the unit copy slot (nine ruled cases and one green twin) and the scoped fp1b guard (four ruled cases).
+        On a folder with its own migration and rollback file the slot cases use them; on the kit's demo model (no own
+        migration) a temporary migrations folder adds a small synthetic own migration and rollback file. Every mutation
+        is an exact replace proven applied."""
+        import shutil
+        import tempfile
+        fails = 0
+        tmp = tempfile.mkdtemp(prefix='kg4271')
+        try:
+            own_mig = self.own_migration_file()
+            own_rb = self.own_rollback_file()
+            args = dict(self._args)
+            own_ap = self.own_apply_file()
+            if own_mig and os.path.exists(os.path.join(self.here, own_rb)) and os.path.exists(os.path.join(self.here, own_ap)):
+                mig_dir, here = self.mig_dir, self.here
+                other = next(x for x in sorted(os.listdir(mig_dir)) if x.endswith('.sql') and x != own_mig)
+            else:
+                mig_dir, here = os.path.join(tmp, 'migrations'), os.path.join(tmp, 'folder')
+                os.makedirs(mig_dir)
+                os.makedirs(here)
+                for x in os.listdir(self.mig_dir):
+                    if x.endswith('.sql'):
+                        os.symlink(os.path.join(os.path.abspath(self.mig_dir), x), os.path.join(mig_dir, x))
+                own_mig = f'{self.version}_kg_selftest_own.sql'
+                open(os.path.join(mig_dir, own_mig), 'w').write(
+                    "-- kg selftest: the folder's own migration (synthetic)\n-- its body returns early (a RETURN the slot exempts from U1)\n"
+                    "-- and it switches role, as a migration may (a SET without LOCAL in a known file)\nSET ROLE postgres;\nRESET ROLE;\nDO $kgm$\nBEGIN\n  IF true THEN\n    RETURN;\n  END IF;\nEND\n$kgm$;\n")
+                open(os.path.join(here, own_rb), 'w').write("-- kg selftest: the folder's own rollback (synthetic)\nDO $kgr$\nBEGIN\n  PERFORM 1;\nEND\n$kgr$;\n\n")
+                open(os.path.join(here, own_ap), 'w').write("-- kh selftest: the folder's own apply file (synthetic): the migration plus its ledger row\nSET ROLE postgres;\nRESET ROLE;\n"
+                                                            "DO $kga$\nBEGIN\n  PERFORM 1;\nEND\n$kga$;\nINSERT INTO supabase_migrations.schema_migrations (version) VALUES ('" + self.version + "');\n")
+                other = f'{self.version[:8]}000001_kg_selftest_other.sql'
+                open(os.path.join(mig_dir, other), 'w').write("-- kg selftest: another folder's migration (synthetic)\nDO $kgo$\nBEGIN\n  PERFORM 1;\nEND\n$kgo$;\n")
+
+            def whole(f, base):
+                """a FIXTURE_COPIES entry that copies file f whole: start anchor at offset 0 (grown until unique), end anchor
+                the file's last characters (grown until its first match after the start is the end)"""
+                t = open(os.path.join(base, f), encoding='utf-8').read()
+                body = t.rstrip()
+                k = 40
+                while t.count(body[:k]) != 1:
+                    k += 40
+                e = 12
+                while body.find(body[-e:], k) != len(body) - e:
+                    e += 12
+                return (f, body[:k], body[-e:], md5(body), {})
+            # K-H: another folder's apply file: a synthetic copy of the own apply file under another version's name, in a
+            # temporary migrations folder that links every real migration (the real folders are never written)
+            mig2 = os.path.join(tmp, 'migrations-kh')
+            os.makedirs(mig2)
+            for x in os.listdir(mig_dir):
+                if x.endswith('.sql'):
+                    os.symlink(os.path.join(os.path.abspath(mig_dir), x), os.path.join(mig2, x))
+            other_ap = f'apply-{int(self.version) + 1}.sql'
+            open(os.path.join(mig2, other_ap), 'w').write(open(os.path.join(here, own_ap), encoding='utf-8').read())
+            mig_dir = mig2
+            copies = {**self.fixture_copies, 'kg_mig': whole(own_mig, mig_dir), 'kg_rb': whole(own_rb, here), 'kg_other': whole(other, mig_dir),
+                      'kh_apply': whole(own_ap, here), 'kh_other_apply': whole(other_ap, mig_dir)}
+            mig_text = open(os.path.join(mig_dir, own_mig), encoding='utf-8').read().rstrip()
+            line = next(x for x in mig_text.split('\n')[1:] if x.startswith('--') and mig_text.count(x) == 1)
+            mut_text = mig_text.replace(line, line + ' (kg mutant)', 1)
+            muts = {'kg_mut': ('kg_mig', [(line, line + ' (kg mutant)')], md5(mut_text))}
+            dro = (self.P['dro'] or [None])[0]
+            if not dro or not self.M.STAGE_UNITS.get(dro):
+                print('FAIL MUTATION NOT APPLIED K-G: no DRY-RUN ONLY stage with a unit to hold a slot')
+                return 1
+            u0 = self.M.STAGE_UNITS[dro][0]
+            f0 = next(iter(self.files_of(dro)))
+            kg = Kit(**{**args, 'mig_dir': mig_dir, 'here': here, 'model': _with(self.M, FIXTURE_COPIES=copies, UCOPY_MUTANTS=muts)})
+            blk = kg.unit(u0)
+            ph = UNDO_ANCHOR
+            if kg.HARNESSES[f0].count(blk) != 1 or blk.count(ph) != 1:
+                print(f'FAIL MUTATION NOT APPLIED K-G: the unit {u0} or its undo line is not exactly once in {f0}')
+                return 1
+            slot = lambda name, text=None: f'      /*UCOPY:{name}*/ EXECUTE {UCOPY_TAG}{kg.ucopy_text(name) if text is None else text}{UCOPY_TAG}; /*UCOPY:end*/\n'
+
+            def run(name, new_blk, want=None, k=kg):
+                h = {**k.HARNESSES, f0: k.HARNESSES[f0].replace(blk, new_blk, 1)}
+                if h[f0] == k.HARNESSES[f0]:
+                    print(f'FAIL MUTATION NOT APPLIED {name}')
+                    return 1
+                print(f'MUTATION APPLIED {name}')
+                pr = k.stage_problems(h)
+                if want is None:
+                    bad = [x for x in pr if x.startswith(f0) or not x.startswith(('harness', 'races'))]
+                    print(('ok   green: ' if not bad else 'FAIL not green: ') + name + (f' -> {bad[0]}' if bad else ''))
+                    return bool(bad)
+                return verdict_line(name, pr, want)
+            fails += run(f'K-G: a unit of {dro} with the exact own migration copy in the slot (green)', blk.replace(ph, slot('kg_mig') + ph))
+            fails += run('K-G: the same with the own rollback copy (green)', blk.replace(ph, slot('kg_rb') + ph))
+            changed = mig_text.replace(line, line[:-1] + ('x' if line[-1] != 'x' else 'y'), 1)
+            fails += run('K-G: the migration copy in the slot with one character changed (md5)', blk.replace(ph, slot('kg_mig', changed) + ph),
+                         'UCOPY: the text in slot kg_mig differs from its pinned copy')
+            fails += run("K-G: a slot naming a copy whose source is another folder's file", blk.replace(ph, slot('kg_mig').replace('UCOPY:kg_mig', 'UCOPY:kg_other') + ph),
+                         "not the folder's own migration, rollback or apply file")
+            fails += run('K-G: RETURN added outside the region in the same unit (U1)', blk.replace(ph, slot('kg_mig') + '      RETURN;\n' + ph), 'U1:')
+            inl = f'      /*UCOPY:kg_mig*/\n{mig_text}\n      /*UCOPY:end*/\n'
+            fails += run('K-G: the copy inlined as code instead of EXECUTE $uc$...$uc$;', blk.replace(ph, inl + ph), 'UCOPY: a slot marker outside the form')
+            wrap = lambda cond: f"      BEGIN\n  {slot('kg_mig')}        res := 'applied';\n      EXCEPTION WHEN {cond} THEN\n        res := 'refused';\n      END;\n"
+            fails += run('K-G: a WHEN OTHERS handler around the slot (C1)', blk.replace(ph, wrap('OTHERS') + ph), 'C1: unit')
+            fails += run('K-G: a WHEN raise_exception handler around the slot (green twin)', blk.replace(ph, wrap('raise_exception') + ph))
+            # K-H: every clause of the handler is read
+            wrap2 = lambda c1, c2: (f"      BEGIN\n  {slot('kg_mig')}        res := 'applied';\n      EXCEPTION WHEN {c1} THEN\n        res := 'refused';\n"
+                                    f"      WHEN {c2} THEN\n        res := 'refused';\n      END;\n")
+            fails += run('K-H: an allowed clause followed by WHEN undefined_table', blk.replace(ph, wrap2('raise_exception', 'undefined_table') + ph),
+                         "catches 'undefined_table'")
+            fails += run('K-H: an allowed clause followed by WHEN OTHERS', blk.replace(ph, wrap2('raise_exception', 'OTHERS') + ph), 'C1: unit')
+            fails += run('K-H: two allowed clauses (green)', blk.replace(ph, wrap2('raise_exception', 'unique_violation') + ph))
+            fails += run('K-H: a CASE WHEN ... THEN ... END expression in the same slot unit (green)',
+                         blk.replace(ph, wrap('raise_exception') + "        res := CASE WHEN res = 'refused' THEN 'refused' ELSE res END;\n" + ph))
+            # K-H (b): the folder's own apply file as a third whole-copy source
+            ap_text = open(os.path.join(here, own_ap), encoding='utf-8').read().rstrip()
+            ap_line = next(x for x in ap_text.split('\n') if ap_text.count(x) == 1 and len(x) > 3)
+            fails += run('K-H: the own apply copy in a slot (green)', blk.replace(ph, slot('kh_apply') + ph))
+            fails += run('K-H: the apply copy in the slot with one character changed (md5)',
+                         blk.replace(ph, slot('kh_apply', ap_text.replace(ap_line, ap_line[:-1] + ('x' if ap_line[-1] != 'x' else 'y'), 1)) + ph),
+                         'UCOPY: the text in slot kh_apply differs from its pinned copy')
+            fails += run("K-H: a slot naming another folder's apply file", blk.replace(ph, slot('kh_apply').replace('UCOPY:kh_apply', 'UCOPY:kh_other_apply') + ph),
+                         "not the folder's own migration, rollback or apply file")
+            send2 = (f"      BEGIN\n  {slot('kh_apply')}        res := 'first applied';\n      END;\n"
+                     f"      BEGIN\n  {slot('kh_apply')}        res := 'second applied';\n      EXCEPTION WHEN unique_violation THEN\n"
+                     "        res := CASE WHEN SQLSTATE = '23505' THEN 'refused 23505' ELSE 'other' END;\n      END;\n")
+            fails += run('K-H: a SEND2-shaped unit: two apply slots, one unique_violation clause (green)', blk.replace(ph, send2 + ph))
+            fails += run('K-G: a declared mutant copy in the slot (green)', blk.replace(ph, slot('kg_mut') + ph))
+            fails += run('K-G: an undeclared mutant copy in the slot', blk.replace(ph, slot('kg_undeclared', mut_text) + ph),
+                         'UCOPY: slot kg_undeclared is not a declared copy')
+            fails += self.kj_cases(tmp, mig_dir, here, own_rb, own_ap, args, dro, u0, f0, verdict_line)
+            # part 2: the scoped fp1b guard
+            old_line = f'{FP1B_OLD}{self.fp1_sql()} END;\n'
+            guarded_line = f'{FP1B_GUARDED}{self.fp1_sql()}; END IF;\n'
+            plain = next((s for s in self.STAGES if not self.fp1b_guarded(s) and not is_race(s)), None)
+            if not plain or not self.fingerprint_objects:
+                print('FAIL MUTATION NOT APPLIED K-G fp1b: no stage without the guard, or no fingerprint objects')
+                return fails + 1
+            fpl = next(iter(self.files_of(plain)))
+            ok = self.HARNESSES[fpl].count(old_line) == 1 and FP1B_GUARDED not in self.HARNESSES[fpl]
+            print(('ok   ' if ok else 'FAIL ') + f'K-G fp1b: the committed-layout stage {plain} keeps the old line byte for byte (green)')
+            fails += not ok
+            ke = Kit(**{**args, 'model': _with(self.M, EXCLUDES_LEDGER={**self.excludes_ledger, plain: ['20991231000000']})})
+            print(f'MUTATION APPLIED K-G fp1b: {plain} given EXCLUDES_LEDGER (a phase-A stage)')
+            ok = ke.HARNESSES[fpl].count(guarded_line) == 1 and FP1B_OLD not in ke.HARNESSES[fpl] \
+                and not [x for x in ke.stage_problems({fpl: ke.HARNESSES[fpl]}) if 'fp1b:' in x]
+            print(('ok   green: ' if ok else 'FAIL not green: ') + f'K-G fp1b: the phase-A stage {plain} gets the guarded form')
+            fails += not ok
+            h = {fpl: ke.HARNESSES[fpl].replace(guarded_line, old_line, 1)}
+            print(('MUTATION APPLIED ' if h[fpl] != ke.HARNESSES[fpl] else 'FAIL MUTATION NOT APPLIED ') + 'K-G fp1b: EXCLUDES_LEDGER non-empty, the old line written')
+            fails += h[fpl] == ke.HARNESSES[fpl] or verdict_line('K-G fp1b: EXCLUDES_LEDGER non-empty and the old line', ke.stage_problems(h), 'fp1b:')
+            fb = {**{k: v for k, v in self.fixture_body.items() if k is not None}, None: self.fixture_body[None],
+                  plain: self.fixture_body.get(plain, self.fixture_body[None]) + '    /*COPY:kg_mig*/\n'}
+            kc = Kit(**{**args, 'mig_dir': mig_dir, 'here': here, 'model': _with(self.M, FIXTURE_COPIES=copies, FIXTURE_BODY=fb)})
+            ok = kc.fp1b_guarded(plain) and kc.HARNESSES[fpl].count(guarded_line) == 1
+            print(('ok   ' if ok else 'FAIL ') + f'K-G fp1b: {plain} whose fixture copies the own migration gets the guarded form (derived)')
+            fails += not ok
+            h = {fpl: kc.HARNESSES[fpl].replace(guarded_line, old_line, 1)}
+            print(('MUTATION APPLIED ' if h[fpl] != kc.HARNESSES[fpl] else 'FAIL MUTATION NOT APPLIED ') + 'K-G fp1b: the old line in a stage whose fixture copies the own migration')
+            fails += h[fpl] == kc.HARNESSES[fpl] or verdict_line('K-G fp1b: the old unguarded line in a stage whose fixture copies the own migration',
+                                                                 kc.stage_problems(h), 'fp1b:')
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        return fails
+
+    def kj_cases(self, tmp, mig_dir, here, own_rb, own_ap, args, dro, u0, f0, verdict_line):
+        """K-J: a declared folder file as a whole-copy slot source (md5-pinned in SLOT_SOURCES) and a declared edit copy of it
+        (UCOPY_EDITS). A temporary folder holds a synthetic source next to links to the own rollback and apply files."""
+        fails = 0
+        kj_here = os.path.join(tmp, 'folder-kj')
+        os.makedirs(os.path.join(kj_here, 'races'))
+        for f in sorted(os.listdir(here)):   # every file of the folder (links; the real folder is never written)
+            if os.path.isfile(os.path.join(here, f)):
+                os.symlink(os.path.abspath(os.path.join(here, f)), os.path.join(kj_here, f))
+        for f in sorted(os.listdir(os.path.join(here, 'races')) if os.path.isdir(os.path.join(here, 'races')) else []):
+            os.symlink(os.path.abspath(os.path.join(here, 'races', f)), os.path.join(kj_here, 'races', f))
+        src_f, other_f = 'races/kj-source.sql', 'races/kj-undeclared.sql'
+        src = ("-- kj selftest: a declared slot source (synthetic)\nSET LOCAL lock_timeout = '3s';\nDO $kjs$\nBEGIN\n  PERFORM 1;\nEND\n$kjs$;\n"
+               "SELECT 'kj source done';\n")
+        open(os.path.join(kj_here, src_f), 'w').write(src)
+        open(os.path.join(kj_here, other_f), 'w').write(src.replace('declared slot source', 'folder file not declared'))
+        body = src.rstrip()
+        edit_old, edit_new = "SELECT 'kj source done';", "SELECT 'kj source done, edited';"
+        copies = {**self.fixture_copies, 'kj_src': (src_f, body[:40], body[-12:], md5(body), {})}
+        # the undeclared folder file is a copy of a separate model only (its source resolves to no file of a declared kind)
+        copies_o = {**copies, 'kj_other': (other_f, body[:40].replace('declared slot source', 'folder file not declared')[:40], body[-12:],
+                                           md5(body.replace('declared slot source', 'folder file not declared')), {})}
+        edits = {'kj_edit': ('kj_src', [(edit_old, edit_new)], md5(body.replace(edit_old, edit_new, 1)))}
+        kj = Kit(**{**args, 'mig_dir': mig_dir, 'here': kj_here,
+                    'model': _with(self.M, FIXTURE_COPIES=copies, SLOT_SOURCES={**self.slot_sources, src_f: md5(src)}, UCOPY_EDITS=edits)})
+        blk, ph = kj.unit(u0), UNDO_ANCHOR
+        slot = lambda name, text=None: f'      /*UCOPY:{name}*/ EXECUTE {UCOPY_TAG}{kj.ucopy_text(name) if text is None else text}{UCOPY_TAG}; /*UCOPY:end*/\n'
+
+        def run(name, new_blk, want=None, k=kj):
+            h = {**k.HARNESSES, f0: k.HARNESSES[f0].replace(blk, new_blk, 1)}
+            if h[f0] == k.HARNESSES[f0]:
+                print(f'FAIL MUTATION NOT APPLIED {name}')
+                return 1
+            print(f'MUTATION APPLIED {name}')
+            pr = k.stage_problems(h)
+            if want is None:
+                bad = [x for x in pr if x.startswith(f0) or not x.startswith(('harness', 'races'))]
+                print(('ok   green: ' if not bad else 'FAIL not green: ') + name + (f' -> {bad[0]}' if bad else ''))
+                return bool(bad)
+            return verdict_line(name, pr, want)
+        fails += run('K-J: a declared slot source copied whole in a slot (green)', blk.replace(ph, slot('kj_src') + ph))
+        fails += run('K-J: a declared edit copy of it in a slot (green)', blk.replace(ph, slot('kj_edit') + ph))
+        fails += run('K-J: the slot source text with one character changed (md5)',
+                     blk.replace(ph, slot('kj_src', body.replace('PERFORM 1;', 'PERFORM 2;', 1)) + ph), 'UCOPY: the text in slot kj_src differs from its pinned copy')
+        fails += run('K-J: an undeclared edit of the slot source in the slot', blk.replace(ph, slot('kj_src', body.replace(edit_old, "SELECT 'kj source done, not declared';", 1)) + ph),
+                     'UCOPY: the text in slot kj_src differs from its pinned copy')
+        ko = Kit(**{**args, 'mig_dir': mig_dir, 'here': kj_here,
+                    'model': _with(self.M, FIXTURE_COPIES=copies_o, SLOT_SOURCES={**self.slot_sources, src_f: md5(src)}, UCOPY_EDITS=edits)})
+        print('MUTATION APPLIED K-J: a slot naming a copy of a folder file not declared in SLOT_SOURCES')
+        fails += verdict_line('K-J: a slot naming a copy of a folder file not declared in SLOT_SOURCES',
+                              ko.slot_problems(f0, ko.HARNESSES[f0].replace(blk, blk.replace(ph, slot('kj_src').replace('UCOPY:kj_src', 'UCOPY:kj_other') + ph), 1))[0],
+                              'or a declared slot source (SLOT_SOURCES)')
+        # the source file on disk changed by one character after its md5 was declared
+        open(os.path.join(kj_here, src_f), 'w').write(src.replace('PERFORM 1;', 'PERFORM 3;', 1))
+        print('MUTATION APPLIED K-J: the declared slot source file changed on disk by one character')
+        fails += verdict_line('K-J: the declared slot source file changed on disk', kj.stage_problems({**kj.HARNESSES, f0: kj.HARNESSES[f0].replace(blk, blk.replace(ph, slot('kj_src', body) + ph), 1)}),
+                              'not its declared')
+        open(os.path.join(kj_here, src_f), 'w').write(src)
+        kb = Kit(**{**args, 'mig_dir': mig_dir, 'here': kj_here,
+                    'model': _with(self.M, FIXTURE_COPIES=copies, SLOT_SOURCES={**self.slot_sources, src_f: md5(src)}, UCOPY_EDITS=edits, UCOPY_MUTANTS={**self.ucopy_mutants, **edits})})
+        print('MUTATION APPLIED K-J: kj_edit declared both as an edit copy and as a mutant copy')
+        try:
+            kb.ucopy_text('kj_edit')
+            print('FAIL stayed green: K-J: a name declared both as an edit copy and as a mutant copy')
+            fails += 1
+        except ValueError as e:
+            print(f'ok   red: K-J: a name declared both as an edit copy and as a mutant copy -> {e}')
+        return fails
+
+    def kf_selftest(self, verdict_line):
+        """K-F (ruling 3): per-stage producer pins, derived from the frozen migration files. The function and versions are
+        derived from the migrations folder (the last version that redefines a function), so the cases apply on any model."""
+        fails = 0
+        P = self.P
+        stg, two = (P['dro'] or [None])[0], P['two']
+        pick = None
+        for v in sorted({x[:14] for x in os.listdir(self.mig_dir) if x.endswith('.sql')}, reverse=True):
+            pv = prev_version(v, self.mig_dir)
+            if not pv:
+                break
+            a, b = last_bodies(self.mig_dir, pv), last_bodies(self.mig_dir, v)
+            diff = sorted(n for n in b if n in a and b[n][0] == v and md5(a[n][1]) != md5(b[n][1]))
+            if diff:
+                pick = (v, pv, diff[0], md5(a[diff[0]][1]), md5(b[diff[0]][1]))
+                break
+        if not pick or not stg:
+            print(f'FAIL MUTATION NOT APPLIED K-F: no redefined function in the migrations or no DRY-RUN ONLY stage ({pick}, {stg})')
+            return 1
+        V, pv, fn, pre, post = pick
+        sig = f'public.{fn}(uuid)'
+        print(f'K-F cases on {fn}: pinned {pre} up to {pv}, {post} up to {V}; pre-layout stage {stg}, folder-default stage {two}')
+        print(f'MUTATION APPLIED K-F: the pre-layout stage {stg} (EXCLUDES_LEDGER {V}) pinned at the post-layout md5 {post}')
+        fails += verdict_line(f'K-F: {stg} pinned at the post-layout md5',
+                              self.producer_pin_problems(sets={None: {sig: post}, stg: {sig: post}}, excludes={stg: [V]}, version=V),
+                              f'FIXTURE_PRODUCERS[{stg!r}] {sig} is pinned at {post}, which differs from the derivation')
+        print('MUTATION APPLIED K-F: a stage-keyed set naming a stage that does not exist')
+        fails += verdict_line('K-F: a set for a stage that does not exist',
+                              self.producer_pin_problems(sets={None: {sig: post}, 'no-such-stage-4271': {sig: post}}, excludes={}, version=V),
+                              "names a stage that does not exist: 'no-such-stage-4271'")
+        print(f'MUTATION APPLIED K-F: both sets present ({stg} at {pre}, the default at {post})')
+        pr = self.producer_pin_problems(sets={None: {sig: post}, stg: {sig: pre}}, excludes={stg: [V]}, version=V)
+        print(('ok   green: ' if not pr else 'FAIL not green: ') + 'K-F: both sets present, each equal to its derivation' + (f' -> {pr[0]}' if pr else ''))
+        fails += bool(pr)
+        asserted = lambda t: set(re.findall(r"RAISE EXCEPTION 'fixture producer % is not at body %', '\d+', '([0-9a-f]{32})'", t))
+        kk = Kit(**{**self._args, 'model': _with(self.M, FIXTURE_PRODUCERS={None: {sig: post}, stg: {sig: pre}})})
+        f_stg, f_two = next(iter(self.files_of(stg))), P['f_two']
+        print(f'MUTATION APPLIED K-F: the generated texts with both sets ({f_stg}, {f_two})')
+        a_stg, a_two = asserted(kk.HARNESSES[f_stg]), asserted(kk.HARNESSES[f_two])
+        ok = a_stg == {pre} and a_two == {post}
+        print(('ok   ' if ok else 'FAIL ') + f'K-F: the producer asserts of {stg} name exactly its own set ({sorted(a_stg)}) and {two} the default ({sorted(a_two)})')
+        fails += not ok
+        kf = Kit(**{**self._args, 'model': _with(self.M, FIXTURE_PRODUCERS={sig: post})})
+        print(f'MUTATION APPLIED K-F: the flat form {{{sig}: {post}}}')
+        sets = {f: asserted(t) for f, t in kf.HARNESSES.items() if kf.file_kind(f) == 'stage'}   # K-I: a pair's session 1 and precondition have no fixture
+        flat_pr = self.producer_pin_problems(sets={sig: post}, excludes={stg: [V]}, version=V)
+        ok = all(x == {post} for x in sets.values()) and not flat_pr
+        print(('ok   ' if ok else 'FAIL ') + f'K-F: the flat form asserts the one set in every stage file ({len(sets)}) and is derived at the folder version'
+              + (f' -> {flat_pr[0]}' if flat_pr else ''))
+        fails += not ok
         return fails
 
     def helpers_selftest(self, verdict_line):
@@ -2259,6 +3622,13 @@ What each `.sql` file in this folder is when it is sent. `gen.py check` compares
         fails += self.fixture_selftest(verdict_line)
         fails += self.helpers_selftest(verdict_line)
         fails += self.k7_kb_selftest(verdict_line)
+        fails += self.kf_selftest(verdict_line)
+        fails += self.ke_selftest(verdict_line)
+        fails += self.kg_selftest(verdict_line)
+        fails += self.ki_pair_selftest(verdict_line)
+        pp = self.producer_pin_problems()
+        print(('ok   ' if not pp else 'FAIL ') + f'K-F: the folder\'s producer pins equal their derivation ({len(pp)} problems)' + (f' -> {pp[0]}' if pp else ''))
+        fails += bool(pp)
         # K-2: a body per unit
         u0 = self.M.STAGE_UNITS[self.P['two']][0]
         dflt = self.unit_body[None] if isinstance(self.unit_body, dict) else self.unit_body
@@ -2506,6 +3876,8 @@ if __name__ == '__main__':
         r1 = demo_kit().selftest(green_ok=g)
         print('== demo model without races (K-1)')
         r2 = demo_kit(no_race=True).selftest(green_ok=g)
-        # the control must turn BOTH red; the plain run passes only when both pass
-        sys.exit((1 if (r1 and r2) else 3) if g else (1 if (r1 or r2) else 0))
+        print('== demo model with its race stages declared as committing pairs (K-I)')
+        r3 = demo_kit().synth_pairs()[0].selftest(green_ok=g)
+        # the control must turn ALL THREE red; the plain run passes only when all pass
+        sys.exit((1 if (r1 and r2 and r3) else 3) if g else (1 if (r1 or r2 or r3) else 0))
     raise SystemExit('usage: stagekit.py selftest [--control-green-ok]')
