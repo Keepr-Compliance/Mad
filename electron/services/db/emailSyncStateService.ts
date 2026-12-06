@@ -209,3 +209,50 @@ export function recordSyncFailure(
     error: message.slice(0, 200),
   });
 }
+
+// ============================================
+// BACKLOG-4274 P4 — THE PERSISTED COVERAGE MARK (`last_reconciled_at`)
+//
+// The receipt time up to which a mailbox's incremental round last COMPLETED:
+// not cancelled, not truncated at the provider's cap, every row committed. The
+// next incremental run starts from it (minus the overlap) instead of from the
+// newest stored row, which any writer — a provider search, a deal sync — can
+// move without having fetched the mail in between.
+//
+// UPDATE ONLY, NEVER INSERT. A new `email_sync_state` row with a NULL
+// `oldest_cached_at` makes `getEmailFloor` report an unbounded active account
+// (`auditCoverageService.ts:476-486`) and would change audit coverage. An
+// account with no row keeps its mark in memory only; that is the stated
+// residual.
+//
+// ONLY FORWARD. The comparison is on `julianday`, so a value in another text
+// format cannot read as newer or older than it is. Written in its own statement
+// AFTER the round's store transaction committed: a crash between the two
+// leaves an older mark, which re-reads already-stored rows (deduplicated).
+// ============================================
+
+export const ADVANCE_RECONCILED_MARK_SQL = sql`UPDATE email_sync_state
+   SET last_reconciled_at = ?, updated_at = CURRENT_TIMESTAMP
+ WHERE user_id = ? AND account_id = ?
+   AND (last_reconciled_at IS NULL OR julianday(last_reconciled_at) < julianday(?))`;
+
+export const SELECT_RECONCILED_MARK_SQL = sql`SELECT last_reconciled_at FROM email_sync_state WHERE user_id = ? AND account_id = ?`;
+
+/** The persisted coverage mark for one mailbox account, or null. */
+export function getReconciledMark(userId: string, accountId: string): string | null {
+  const row = dbGet<{ last_reconciled_at: string | null }>(SELECT_RECONCILED_MARK_SQL, [
+    userId,
+    accountId,
+  ]);
+  return row?.last_reconciled_at ?? null;
+}
+
+/**
+ * Move the persisted mark forward to `markIso`. Returns true when a row moved;
+ * false when the account has no row (never created here) or the stored mark is
+ * already at or past `markIso`.
+ */
+export function advanceReconciledMark(userId: string, accountId: string, markIso: string): boolean {
+  const result = dbRun(ADVANCE_RECONCILED_MARK_SQL, [markIso, userId, accountId, markIso]);
+  return (result?.changes ?? 0) > 0;
+}
