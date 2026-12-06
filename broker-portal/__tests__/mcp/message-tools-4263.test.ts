@@ -1158,8 +1158,20 @@ describe('the captured answers after 20261203110000 (get_message v3)', () => {
   }
   const declared = async (name: string) => (await listed('legacy')).tools.find((t) => t.name === name)!.outputSchema as object;
 
+  /**
+   * md5 of the file as committed (LF). A Windows checkout with core.autocrlf turns the file into CRLF, so the hash is
+   * taken after CRLF -> LF.
+   */
+  const lfMd5 = (text: string) => createHash('md5').update(text.replace(/\r\n/g, '\n'), 'utf8').digest('hex');
+
+  it('the fixture md5 does not depend on the checkout line endings', () => {
+    const lf = readFileSync(FILE, 'utf8').replace(/\r\n/g, '\n');
+    expect(lf).toContain('\n');
+    expect(lfMd5(lf.replace(/\n/g, '\r\n'))).toBe(lfMd5(lf));
+  });
+
   it('are the final captured file (md5, capture stage md5, migration); nothing is pending', () => {
-    expect(createHash('md5').update(readFileSync(FILE)).digest('hex')).toBe('b314bcde2af8f11962b1f970badf3374');
+    expect(lfMd5(readFileSync(FILE, 'utf8'))).toBe('b314bcde2af8f11962b1f970badf3374');
     expect(RAW3._source.captured).toBe(true);
     expect('pending' in RAW3._source).toBe(false);
     expect(RAW3._source.capture_sql).toBe('supabase/tests/backlog-4271-m2/harness-m2-capture.sql');
