@@ -28,6 +28,12 @@ import {
   recordStoredBetaUpdates,
 } from "../services/updateChannelPolicy";
 import sessionService from "../services/sessionService";
+import {
+  backgroundSyncChangeCount,
+  handOffBackgroundSyncSettings,
+  namesBackgroundSync,
+  noteBackgroundSyncChange,
+} from "../services/backgroundSync/backgroundSyncSettings";
 
 /**
  * BACKLOG-4245: whether `userId` is the user the session file names. The
@@ -79,6 +85,7 @@ export function registerPreferenceHandlers(): void {
     ): Promise<PreferenceResponse> => {
       let validatedUserId: string | null = null;
       let betaChangesAtRead = -1;
+      let bgChangesAtRead = -1;
       try {
         logService.debug("[Preferences] Getting preferences", "Preferences", { userId });
 
@@ -87,6 +94,8 @@ export function registerPreferenceHandlers(): void {
         // BACKLOG-4245: a write naming the preference, or a session change,
         // while this read runs makes its beta value stale.
         betaChangesAtRead = betaUpdatesChangeCount();
+        // BACKLOG-4274 (MF5): the same guard for the background sync settings.
+        bgChangesAtRead = backgroundSyncChangeCount();
 
         const preferences =
           (await supabaseService.getPreferences(validatedUserId)) ?? {};
@@ -94,11 +103,13 @@ export function registerPreferenceHandlers(): void {
         // BACKLOG-3469: the read value drives the updater (default on).
         applyAutoDownload(autoDownloadFromPreferences(preferences));
         // BACKLOG-4245: the read value is recorded for the session user only.
-        if (
-          (await isSessionUser(validatedUserId)) &&
-          betaUpdatesChangeCount() === betaChangesAtRead
-        ) {
+        const readForSessionUser = await isSessionUser(validatedUserId);
+        if (readForSessionUser && betaUpdatesChangeCount() === betaChangesAtRead) {
           recordStoredBetaUpdates(validatedUserId, betaUpdatesFromPreferences(preferences));
+        }
+        // BACKLOG-4274: handed to the background sync scheduler unless a newer write replaced it meanwhile.
+        if (readForSessionUser && backgroundSyncChangeCount() === bgChangesAtRead) {
+          handOffBackgroundSyncSettings({ userId: validatedUserId, bag: preferences, source: "cloud" });
         }
 
         return {
@@ -126,11 +137,13 @@ export function registerPreferenceHandlers(): void {
               { copiedAt: copy.copiedAt },
             );
             applyAutoDownload(autoDownloadFromPreferences(copy.preferences));
-            if (
-              (await isSessionUser(validatedUserId)) &&
-              betaUpdatesChangeCount() === betaChangesAtRead
-            ) {
+            const copyForSessionUser = await isSessionUser(validatedUserId);
+            if (copyForSessionUser && betaUpdatesChangeCount() === betaChangesAtRead) {
               recordStoredBetaUpdates(validatedUserId, betaUpdatesFromPreferences(copy.preferences));
+            }
+            // BACKLOG-4274: the copy is handed over under the same stale-read guard.
+            if (copyForSessionUser && backgroundSyncChangeCount() === bgChangesAtRead) {
+              handOffBackgroundSyncSettings({ userId: validatedUserId, bag: copy.preferences, source: "copy" });
             }
             return {
               success: true,
@@ -177,10 +190,19 @@ export function registerPreferenceHandlers(): void {
           any
         >;
 
-        await supabaseService.syncPreferences(
-          validatedUserId,
-          sanitizedPreferences,
-        );
+        try {
+          await supabaseService.syncPreferences(
+            validatedUserId,
+            sanitizedPreferences,
+          );
+          // BACKLOG-4274: the saved bag replaces the scheduler's settings (session user only).
+          if (await isSessionUser(validatedUserId)) {
+            handOffBackgroundSyncSettings({ userId: validatedUserId, bag: sanitizedPreferences, source: "write" });
+          }
+        } finally {
+          // The whole bag was written (or the write failed): a read that ran during it is stale.
+          noteBackgroundSyncChange();
+        }
 
         return {
           success: true,
@@ -238,6 +260,7 @@ export function registerPreferenceHandlers(): void {
         // betas off either way; the next good read restores the stored value.
         const betaUpdates = betaUpdatesInPartial(sanitizedPartialPreferences);
         const betaUpdatesWrite = betaUpdates === null ? null : noteBetaUpdatesWriteStart();
+        const namesBgSync = namesBackgroundSync(sanitizedPartialPreferences);
         if (betaUpdates === false) {
           if (getBetaUpdatesInputs().stored?.userId === validatedUserId) {
             // Recorded only ever for the session user, so no session check is needed.
@@ -274,6 +297,11 @@ export function registerPreferenceHandlers(): void {
             updatedPreferences,
           );
 
+          // BACKLOG-4274: the merged bag (not the partial) goes to the background sync scheduler.
+          if (namesBgSync && (await isSessionUser(validatedUserId))) {
+            handOffBackgroundSyncSettings({ userId: validatedUserId, bag: updatedPreferences, source: "write" });
+          }
+
           // Applied only if nothing named the preference, and no session
           // change happened, since this call started.
           if (
@@ -292,6 +320,7 @@ export function registerPreferenceHandlers(): void {
         } finally {
           // The write has finished (saved or failed): a read that ran during it is stale.
           if (betaUpdates !== null) noteBetaUpdatesChange();
+          if (namesBgSync) noteBackgroundSyncChange();
         }
       } catch (error) {
         logService.error("[Preferences] Failed to update preferences:", "Preferences", { error });

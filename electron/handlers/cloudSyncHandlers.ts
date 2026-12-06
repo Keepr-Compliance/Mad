@@ -33,6 +33,16 @@ import logService from "../services/logService";
 import { recordDealRestoreAuditSync } from "../services/cloudSync/restoreAudit";
 import { portalUrl } from "../utils/portalUrl";
 import { isStrictFeatureAllowed } from "./featureGateHandlers";
+import { BackgroundSyncScheduler } from "../services/backgroundSync/backgroundSyncScheduler";
+import { sessionUserRow } from "../services/backgroundSync/backgroundSyncGate";
+import { setBackgroundSyncSettingsSink } from "../services/backgroundSync/backgroundSyncSettings";
+import { ImportLock } from "../services/backgroundSync/importLock";
+import { textsCheck } from "../services/backgroundSync/textsCheck";
+import { emailCheck } from "../services/backgroundSync/emailCheck";
+import { linkStoredRows } from "../services/backgroundSync/scopedLink";
+import { autoLinkNewMessagesForUser } from "../services/autoLinkService";
+import { readPreferencesCopy } from "../services/preferencesMirror";
+import { isQuitting } from "../bootstrap/quitState";
 
 const MODULE = "CloudSync";
 
@@ -157,6 +167,70 @@ function readProductionEnv(): string | null {
 }
 
 let installed: CloudSyncService | null = null;
+let backgroundSync: BackgroundSyncScheduler | null = null;
+let importLock: ImportLock | null = null;
+
+/** BACKLOG-4274: the background sync scheduler, or null (not installed, or it failed to install). */
+export function getBackgroundSyncScheduler(): BackgroundSyncScheduler | null {
+  return backgroundSync;
+}
+
+/** BACKLOG-4274 contract C3: the one import lock (P2 / P3 / P4 use it), or null when not installed. */
+export function getImportLock(): ImportLock | null {
+  return importLock;
+}
+
+const BG_MODULE = "BackgroundSync";
+
+/**
+ * BACKLOG-4274: builds the scheduler beside the service. Never throws: a failure logs one warning, and the caller
+ * keeps today's wiring (resume kicks the upload) so the cloud sync engine is never lost with it.
+ */
+function createBackgroundSync(service: CloudSyncService, identity: SessionIdentity, projectRef: string | null): BackgroundSyncScheduler | null {
+  try {
+    const lock = new ImportLock({
+      setTimeout: (fn, ms) => setTimeout(fn, ms),
+      clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout),
+      log: { warn: (message) => void logService.warn(message, BG_MODULE) },
+    });
+    const scheduler = new BackgroundSyncScheduler({
+      platform: process.platform,
+      dbReady: () => databaseService.isInitialized(),
+      projectRef,
+      currentSession: () => identity.current(),
+      getAuthUserId: () => supabaseService.getAuthUserId(),
+      readRow: (userId) => sessionUserRow(getRawDatabase() as unknown as SqlDb, projectRef as string, userId),
+      readSettingsCopy: async (userId) => (await readPreferencesCopy(userId))?.preferences ?? null,
+      texts: textsCheck,
+      email: emailCheck,
+      linker: {
+        scoped: (userId, rows, signal) => linkStoredRows(userId, rows, { signal }),
+        full: (userId, signal) => autoLinkNewMessagesForUser(userId, { signal }),
+      },
+      upload: service,
+      lock,
+      isQuitting,
+      setTimeout: (fn, ms) => setTimeout(fn, ms),
+      clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout),
+      now: () => Date.now(),
+      log: {
+        info: (message, meta) => void logService.info(message, BG_MODULE, meta),
+        warn: (message, meta) => void logService.warn(message, BG_MODULE, meta),
+      },
+    });
+    service.onPassOutcome((e) => scheduler.onPassOutcome(e));
+    service.onCloudSyncLocalOff((e) => scheduler.onCloudSyncLocalOff(e));
+    service.onBackOffReset(() => scheduler.onBackOffReset());
+    setBackgroundSyncSettingsSink((h) => void scheduler.handOffSettings(h));
+    importLock = lock;
+    return scheduler;
+  } catch (error) {
+    void logService.warn("[BackgroundSync] Not installed this launch", BG_MODULE, {
+      code: error instanceof Error ? error.name : "unknown",
+    });
+    return null;
+  }
+}
 
 /**
  * The engine root. Idempotent. Never throws: a failure here logs one WARN and
@@ -246,6 +320,8 @@ function installCloudSyncUnguarded(): CloudSyncService {
     }),
   );
   installed = service;
+  const scheduler = createBackgroundSync(service, identity, projectRefFromUrl(configuredUrl));
+  backgroundSync = scheduler;
 
   // Local check only, once the database is open: a timer only when Keepr Cloud is on here.
   void (async () => {
@@ -255,12 +331,23 @@ function installCloudSyncUnguarded(): CloudSyncService {
         if (!ready.ready) return;
       }
       service.refreshSchedule();
+      void scheduler?.start();
     } catch {
       /* the next session event retries */
     }
   })();
   onSessionChanged(() => service.refreshSchedule());
-  powerMonitor.on("resume", () => void service.kick());
+  if (scheduler) {
+    // Subscribed after the identity and refreshSchedule (cloudSyncHandlers.sessionOrder-4263).
+    onSessionChanged(() => void scheduler.onSessionChanged());
+    // BACKLOG-4274: wake kicks the upload first (always), then a full check if the gate allows (C-WAKE-1).
+    powerMonitor.on("resume", () => void scheduler.wake());
+    powerMonitor.on("suspend", () => scheduler.suspend());
+    // will-quit, not before-quit: a quit cancelled with "Keep running" never reaches it (plan change 5).
+    app.on("will-quit", () => scheduler.stop());
+  } else {
+    powerMonitor.on("resume", () => void service.kick());
+  }
   return service;
 }
 
@@ -268,4 +355,8 @@ function installCloudSyncUnguarded(): CloudSyncService {
 export function resetCloudSyncForTests(): void {
   installed?.stop();
   installed = null;
+  backgroundSync?.stop();
+  backgroundSync = null;
+  importLock = null;
+  setBackgroundSyncSettingsSink(null);
 }
