@@ -350,7 +350,12 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
     it.each<["batchFilled" | "heldEscalation"]>([["batchFilled"], ["heldEscalation"]])(
       "a fast tick returning %s → the next tick is a full walk, then fast again",
       async (flag) => {
-        const h = await running();
+        // The first walk COMPLETED (ranFullWalk, as the real check reports it); after a failed walk the move-up
+        // waits 60 min (S2, textsCheckScheduler-4274).
+        const h = harness();
+        h.texts.run.mockResolvedValueOnce(textsResult({ ranFullWalk: true }));
+        await h.scheduler.start();
+        await h.onSettings(1);
         h.texts.run.mockResolvedValueOnce(textsResult({ [flag]: true }));
         await h.advance(MIN);
         await h.advance(MIN);

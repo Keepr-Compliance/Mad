@@ -447,4 +447,104 @@ describe("worst cases over 2 h: the real scheduler, the real check, the real mar
     expect(m.violations).toEqual([]);
     w.scheduler.stop();
   });
+
+  // S2: a filled page or a held row does not move a full walk up within 60 min after a FAILED walk (per user).
+  it("S2/W4: a failed row, walks failing after the first, 30 texts a minute → at most 3 full walks in 2 h; the rows past the page wait for the next successful walk, which stores them all", async () => {
+    let walksFail = true;
+    const m = model({
+      arrive: (mn) => firstFifty(mn, mn === 2 ? ["fail", ...Array<Kind>(29).fill("ok")] : Array<Kind>(30).fill("ok")),
+      walkFails: (n) => n > 0 && walksFail,
+    });
+    const w = world(m.importer);
+    await w.start();
+    await w.advance(120 * MIN);
+    expect(w.fulls()).toBeLessThanOrEqual(3);
+    // The mark stays below the failed row (81, arrived at minute 2); the page from 0 holds 2,000 rows, so the
+    // newer ones are not read by a fast tick while the mark is frozen (3,650 rows at 2 h → 1,650 unstored).
+    // Nothing is lost: they are stored by the next walk that completes.
+    expect(w.check.markFor(A)).toBe(80);
+    expect(m.unstoredOk()).toBe(1650);
+    expect(m.violations).toEqual([]);
+    walksFail = false;
+    await w.advance(10 * MIN);
+    expect(m.unstoredOk()).toBe(0);
+    expect(m.violations).toEqual([]);
+    w.scheduler.stop();
+  });
+
+  it("S2/W7: one held row every tick, walks failing after the first → at most 3 full walks in 2 h", async () => {
+    const m = model({ arrive: (mn) => firstFifty(mn, ["ok", "nolink"]), walkFails: (n) => n > 0 });
+    const w = world(m.importer);
+    await w.start();
+    await w.advance(120 * MIN);
+    expect(w.fulls()).toBeLessThanOrEqual(3);
+    w.scheduler.stop();
+  });
+
+  /** Fast runs whose page is always full; walks per `walk`. */
+  const alwaysFilled = (walk: () => MacOSImportResult): Importer => async (_u, _p, o) =>
+    o.fast ? ok({ fastPath: fp({ mark: o.fast.afterRowId, maxRowId: 5000, nextMark: o.fast.afterRowId + 1, batchFilled: true }) }) : walk();
+
+  it("S2: a texts check that THROWS on full ticks after the first, every page full → at most 3 full walks in 2 h", async () => {
+    const w = world(alwaysFilled(() => ok({ seedMaxRowId: 50 })));
+    await w.start();
+    const real = w.texts.run.getMockImplementation()!;
+    w.texts.run.mockImplementation(async (u, o) => {
+      if (o.full) throw new Error("texts check threw");
+      return real(u, o);
+    });
+    await w.advance(120 * MIN);
+    expect(w.fulls()).toBeLessThanOrEqual(3);
+    w.scheduler.stop();
+  });
+
+  it("S2 unchanged: a walk that COMPLETES after a failed one (wake) → a filled page moves the next walk up again", async () => {
+    let failWalks = true;
+    let fill = false;
+    const w = world(async (u, p, o) => {
+      if (!o.fast) return failWalks ? ok({ success: false, error: "no access" }) : ok({ seedMaxRowId: 50 });
+      return fill ? ok({ fastPath: fp({ mark: o.fast.afterRowId, maxRowId: 2050, nextMark: 2050, batchFilled: true }) }) : quiet(u, p, o);
+    });
+    await w.start();
+    await w.advance(2 * MIN);
+    failWalks = false;
+    await w.scheduler.wake();
+    await w.settle();
+    const n = w.texts.run.mock.calls.length;
+    expect(w.results.at(-1)!.r.ranFullWalk).toBe(true);
+    fill = true;
+    await w.advance(MIN);
+    fill = false;
+    await w.advance(2 * MIN);
+    expect(w.texts.run.mock.calls.slice(n).map((c) => c[1].full)).toEqual([false, true, false]);
+    w.scheduler.stop();
+  });
+
+  it("S2 unchanged: user A's failed walk does not hold back user B: B's filled page moves B's next walk up", async () => {
+    let fillB = false;
+    const w = world(async (u, p, o) => {
+      if (!o.fast) return u === A ? ok({ success: false, error: "no access" }) : ok({ seedMaxRowId: 80 });
+      return fillB ? ok({ fastPath: fp({ mark: o.fast.afterRowId, maxRowId: 2080, nextMark: 2080, batchFilled: true }) }) : quiet(u, p, o);
+    });
+    await w.start(A);
+    await w.advance(2 * MIN);
+    expect(w.results.filter((x) => x.user === A && x.full).map((x) => x.r.ranFullWalk)).toEqual([false]);
+    w.session.userId = B;
+    w.clear(B);
+    await w.scheduler.onSessionChanged({ kind: "saved", userId: B });
+    await w.scheduler.handOffSettings({ userId: B, bag: { backgroundSync: { checkMinutes: 1, uploadMinutes: 1 } }, source: "cloud" });
+    await w.settle();
+    await w.advance(MIN);
+    fillB = true;
+    await w.advance(MIN);
+    fillB = false;
+    await w.advance(2 * MIN);
+    const forB = w.texts.run.mock.calls.filter((c) => c[0] === B).map((c) => c[1].full);
+    const firstFill = w.results.findIndex((x) => x.user === B && x.r.batchFilled);
+    expect(firstFill).toBeGreaterThan(-1);
+    expect(forB[0]).toBe(true);
+    const afterFill = w.texts.run.mock.calls.slice(firstFill + 1).map((c) => c[1].full);
+    expect(afterFill[0]).toBe(true);
+    w.scheduler.stop();
+  });
 });
