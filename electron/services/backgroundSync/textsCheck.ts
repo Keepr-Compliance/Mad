@@ -114,16 +114,32 @@ export function createTextsCheck(deps: TextsCheckDeps): TextsCheckWithState {
   const rowsOf = (ids: string[]): Partial<TextsCheckResult> =>
     ids.length > 0 ? { stored: ids.length, storedRows: { messageIds: [...ids], emailIds: [] } } : {};
 
-  /** D1: count the held rows; ask once per held ROWID, then release it (skipped by rule). */
-  function noteHeld(userId: string, blocked: number[], nextMark: number): boolean {
+  /** Drop held and released ROWIDs at or below the mark: they no longer hold it. */
+  function prune(userId: string, mark: number): void {
+    const table = held.get(userId);
+    if (table) for (const id of Array.from(table.keys())) if (id <= mark) table.delete(id);
+    const rel = released.get(userId);
+    if (rel) for (const id of Array.from(rel)) if (id <= mark) rel.delete(id);
+  }
+
+  /**
+   * D1: count the rows holding the mark (ROWIDs above the mark the run started
+   * from); ask once per held ROWID, then release it (skipped by rule). A row's
+   * escalation survives a completed full walk, so a row neither path can store
+   * asks once, not once per walk.
+   */
+  function noteHeld(userId: string, startMark: number, blockedAll: number[], nextMark: number): boolean {
+    const blocked = blockedAll.filter((id) => id > startMark);
     let table = held.get(userId);
     if (!table) {
       table = new Map();
       held.set(userId, table);
     }
-    for (const id of Array.from(table.keys())) if (!blocked.includes(id) || id <= nextMark) table.delete(id);
+    for (const id of Array.from(table.keys())) if (!blocked.includes(id) && id > nextMark) table.delete(id);
+    prune(userId, nextMark);
     let ask = false;
     for (const id of blocked) {
+      if (id <= nextMark) continue;
       const row = table.get(id) ?? { ticks: 0, escalatedAt: null };
       row.ticks++;
       table.set(id, row);
@@ -153,9 +169,9 @@ export function createTextsCheck(deps: TextsCheckDeps): TextsCheckWithState {
     const cancelled = r.cancelled === true;
     if (r.success && !cancelled) {
       // The seed was read before the walk; every row at or below it was walked.
-      marks.set(userId, typeof r.seedMaxRowId === "number" ? r.seedMaxRowId : 0);
-      held.delete(userId);
-      released.delete(userId);
+      const seed = typeof r.seedMaxRowId === "number" ? r.seedMaxRowId : 0;
+      marks.set(userId, seed);
+      prune(userId, seed);
       deps.recordMacImportRun(userId, startedAtMs);
       // A null reach leaves deepest_import_start as it was (a newer-only walk cannot make it later).
       deps.recordImport(userId, null);
@@ -191,7 +207,7 @@ export function createTextsCheck(deps: TextsCheckDeps): TextsCheckWithState {
     // C-FAST-19: the mark moves only after a completed, uncancelled run.
     if (!r.success || cancelled || !fp) return shape({ ...rowsOf(ids), cancelled });
     marks.set(userId, fp.nextMark);
-    const heldEscalation = noteHeld(userId, fp.blockedRowIds, fp.nextMark);
+    const heldEscalation = noteHeld(userId, mark, fp.blockedRowIds, fp.nextMark);
     deps.log.debug(`${LOG} texts check`, {
       mode: "fast",
       rowsRead: fp.rowsRead,

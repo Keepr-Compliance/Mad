@@ -1,0 +1,338 @@
+/**
+ * @jest-environment node
+ *
+ * BACKLOG-4274 P2: the texts check against the REAL merged scheduler and the real import lock (jest's fake clock).
+ * The importer behind the check is a fake that returns the service's result shapes; the scheduler, the lock and
+ * `createTextsCheck` are the real code.
+ *
+ *   C-FAST-14 (a) a filled page → next tick full; (b) a cancelled walk → next tick full again;
+ *             (c) a failed walk → no further full walk for 60 min, fast ticks continue on the old mark
+ *   C-FAST-13 the mark is per user, the scheduler walks for the new user
+ *   C-SRC-5   a non-Mac source over 2 h → at most 3 full calls
+ *   C-FAST-8  D1: a held row whose moved-up walk is cancelled 3 times → one escalation in the hour
+ *   never rejects: an importer that always throws on full ticks → at most 3 full walks in 2 h
+ *   order: a full tick whose check finds nothing new still runs import → full link → upload kick
+ */
+import { BackgroundSyncScheduler } from "../backgroundSyncScheduler";
+import { ImportLock } from "../importLock";
+import { createTextsCheck, type TextsCheckDeps } from "../textsCheck";
+import type { TextsImportPrefs } from "../textsImportPrefs";
+import type { EmailCheckResult, ScopedLinkResult, StoredRows } from "../ports";
+import type { AutoLinkNewMessagesResult } from "../../autoLinkService";
+import type { FastPathOutcome, ImportRunOptions, MacOSImportResult } from "../../macOSMessagesImportService/types";
+import { resolveImportPlan, type ImportPlan } from "../../importPlan";
+
+const A = "user-a-p2s-4274";
+const B = "user-b-p2s-4274";
+const MIN = 60_000;
+
+const ok = (over: Partial<MacOSImportResult> = {}): MacOSImportResult => ({
+  success: true,
+  messagesImported: 0,
+  messagesSkipped: 0,
+  attachmentsImported: 0,
+  attachmentsUpdated: 0,
+  attachmentsSkipped: 0,
+  duration: 1,
+  ...over,
+});
+const fp = (over: Partial<FastPathOutcome> = {}): FastPathOutcome => ({
+  mark: 0,
+  maxRowId: 0,
+  nextMark: 0,
+  rowsRead: 0,
+  stored: 0,
+  present: 0,
+  skipped: 0,
+  held: 0,
+  failed: 0,
+  blockedRowIds: [],
+  batchFilled: false,
+  shrunk: false,
+  ...over,
+});
+const emailNone = (): EmailCheckResult => ({ available: false, skipped: null, stored: 0, storedRows: { messageIds: [], emailIds: [] }, full: false });
+const scopedOk = (): ScopedLinkResult => ({
+  pairsSelected: 0,
+  pairsProcessed: 0,
+  pairsNotReached: 0,
+  pairsAborted: 0,
+  aborted: false,
+  emailsLinked: 0,
+  messagesLinked: 0,
+  alreadyLinked: 0,
+  errors: 0,
+  durationMs: 1,
+});
+const fullOk = (over: Partial<AutoLinkNewMessagesResult> = {}): AutoLinkNewMessagesResult => ({
+  pairsProcessed: 1,
+  totalEmailsLinked: 0,
+  totalMessagesLinked: 0,
+  totalAlreadyLinked: 0,
+  totalErrors: 0,
+  durationMs: 1,
+  aborted: false,
+  pairsNotReached: 0,
+  pairsAborted: 0,
+  failed: false,
+  ...over,
+});
+
+type Importer = (userId: string, plan: ImportPlan, o: ImportRunOptions) => Promise<MacOSImportResult>;
+
+function world(importer: Importer, opts: { source?: unknown; linkFull?: () => AutoLinkNewMessagesResult } = {}) {
+  const order: string[] = [];
+  const session: { userId: string } = { userId: A };
+  const prefsFor = (): TextsImportPrefs => ({ filters: null, source: opts.source ?? "macos-native", origin: "cloud" });
+  let cleared: ((keep: string | null) => void) | null = null;
+  const imp = jest.fn(async (u: string, p: ImportPlan, o: ImportRunOptions) => {
+    order.push(o.fast ? "import:fast" : "import:full");
+    return importer(u, p, o);
+  });
+  const deps: TextsCheckDeps = {
+    platform: "darwin",
+    importMessages: imp,
+    isSyncInFlight: () => false,
+    getPrefs: () => prefsFor(),
+    readPrefsForWalk: async () => prefsFor(),
+    resolvePlan: (_u, f) => resolveImportPlan({ mode: "delta", storedFilters: f, auditSpans: [] }),
+    recordMacImportRun: jest.fn(),
+    recordImport: jest.fn(),
+    refreshRecency: jest.fn(async () => undefined),
+    expandThreads: jest.fn(async () => undefined),
+    recordExpansionRun: jest.fn(),
+    onPrefsCleared: (l) => {
+      cleared = l;
+      return () => undefined;
+    },
+    now: () => Date.now(),
+    log: { debug: jest.fn(), warn: jest.fn() },
+  };
+  const check = createTextsCheck(deps);
+  const results: Array<{ full: boolean; user: string; r: Awaited<ReturnType<typeof check.run>> }> = [];
+  const texts = {
+    run: jest.fn(async (u: string, o: { full: boolean; signal: AbortSignal }) => {
+      const r = await check.run(u, o);
+      results.push({ full: o.full, user: u, r });
+      return r;
+    }),
+  };
+  const lock = new ImportLock({ setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout) });
+  const linker = {
+    scoped: jest.fn(async (_u: string, _rows: StoredRows, _s: AbortSignal) => {
+      order.push("link:scoped");
+      return scopedOk();
+    }),
+    full: jest.fn(async () => {
+      order.push("link:full");
+      return opts.linkFull ? opts.linkFull() : fullOk();
+    }),
+  };
+  const upload = {
+    kick: jest.fn(async () => {
+      order.push("kick");
+      return null;
+    }),
+    setPassIntervalMs: jest.fn(),
+  };
+  const scheduler = new BackgroundSyncScheduler({
+    platform: "darwin",
+    dbReady: () => true,
+    projectRef: "test-project.supabase.co",
+    currentSession: async () => session,
+    getAuthUserId: () => session.userId,
+    readRow: () => ({ enabled: 1, local_confirmed_at: "2026-11-01T00:00:00.000Z" }),
+    readSettingsCopy: async () => null,
+    texts,
+    email: { run: jest.fn(async () => emailNone()) },
+    linker,
+    upload,
+    lock,
+    isQuitting: () => false,
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout),
+    now: () => Date.now(),
+  });
+  const settle = async () => {
+    for (let i = 0; i < 8; i++) await jest.advanceTimersByTimeAsync(0);
+  };
+  const start = async (userId = A) => {
+    session.userId = userId;
+    await scheduler.start();
+    await scheduler.handOffSettings({ userId, bag: { backgroundSync: { checkMinutes: 1, uploadMinutes: 1 } }, source: "cloud" });
+    await settle();
+  };
+  return {
+    scheduler,
+    check,
+    imp,
+    deps,
+    texts,
+    results,
+    order,
+    linker,
+    upload,
+    session,
+    settle,
+    start,
+    clear: (keep: string | null) => cleared?.(keep),
+    advance: async (ms: number) => {
+      await jest.advanceTimersByTimeAsync(ms);
+      await settle();
+    },
+    fulls: () => texts.run.mock.calls.filter((c) => c[1].full).length,
+  };
+}
+
+/** A Mac whose Messages database never changes: walks seed mark 50; fast runs read nothing new. */
+const quiet: Importer = async (_u, _p, o) =>
+  o.fast ? ok({ fastPath: fp({ mark: o.fast.afterRowId, maxRowId: 50, nextMark: Math.max(o.fast.afterRowId, 50) }) }) : ok({ seedMaxRowId: 50 });
+
+beforeEach(() => jest.useFakeTimers());
+afterEach(() => jest.useRealTimers());
+
+describe("textsCheck × the real scheduler (BACKLOG-4274 P2)", () => {
+  it("control: the first tick walks and seeds the mark; the following ticks are fast", async () => {
+    const w = world(quiet);
+    await w.start();
+    await w.advance(5 * MIN);
+    expect(w.texts.run.mock.calls.map((c) => c[1].full)).toEqual([true, false, false, false, false, false]);
+    expect(w.check.markFor(A)).toBe(50);
+    w.scheduler.stop();
+  });
+
+  it("C-FAST-14 (a): a fast tick whose page filled → the next tick is a full walk, then fast again", async () => {
+    let fill = false;
+    const w = world(async (u, p, o) => (o.fast && fill ? ok({ fastPath: fp({ mark: 50, maxRowId: 2050, nextMark: 2050, batchFilled: true }) }) : quiet(u, p, o)));
+    await w.start();
+    await w.advance(MIN);
+    fill = true;
+    await w.advance(MIN);
+    fill = false;
+    await w.advance(2 * MIN);
+    expect(w.texts.run.mock.calls.map((c) => c[1].full)).toEqual([true, false, false, true, false]);
+    w.scheduler.stop();
+  });
+
+  it("C-FAST-14 (b): a cancelled walk → the next tick is a full walk again; a completed one ends it", async () => {
+    let cancels = 2;
+    const w = world(async (u, p, o) => (!o.fast && cancels-- > 0 ? ok({ cancelled: true, seedMaxRowId: 50 }) : quiet(u, p, o)));
+    await w.start();
+    await w.advance(3 * MIN);
+    expect(w.texts.run.mock.calls.map((c) => c[1].full)).toEqual([true, true, true, false]);
+    expect(w.deps.recordMacImportRun).toHaveBeenCalledTimes(1);
+    w.scheduler.stop();
+  });
+
+  it("C-FAST-14 (c): a failed walk → no further full walk for 60 min; fast ticks continue on the old mark", async () => {
+    let failWalks = false;
+    const w = world(async (u, p, o) => (!o.fast && failWalks ? ok({ success: false, error: "no access" }) : quiet(u, p, o)));
+    await w.start();
+    failWalks = true;
+    await w.advance(60 * MIN);
+    const fullAt = w.texts.run.mock.calls.map((c, i) => (c[1].full ? i : -1)).filter((i) => i >= 0);
+    expect(fullAt).toEqual([0, 60]);
+    expect(w.results[61 - 1].r.ranFullWalk).toBe(false);
+    await w.advance(30 * MIN);
+    expect(w.fulls()).toBe(2);
+    const lastFast = w.imp.mock.calls.filter((c) => c[2].fast).at(-1)!;
+    expect(lastFast[2].fast!.afterRowId).toBe(50);
+    w.scheduler.stop();
+  });
+
+  it("C-FAST-14 (c), no mark yet: a walk that always fails → one full walk an hour, fast ticks read nothing", async () => {
+    const w = world(async (_u, _p, o) => (o.fast ? quiet(_u, _p, o) : ok({ success: false, error: "no access" })));
+    await w.start();
+    await w.advance(120 * MIN);
+    expect(w.fulls()).toBeLessThanOrEqual(3);
+    expect(w.imp.mock.calls.filter((c) => c[2].fast)).toHaveLength(0);
+    w.scheduler.stop();
+  });
+
+  it("C-FAST-13: A walks; B signs in → B's next tick walks for B and seeds B's own mark; A's mark is dropped", async () => {
+    let seed = 50;
+    const w = world(async (u, p, o) => (o.fast ? quiet(u, p, o) : ok({ seedMaxRowId: seed })));
+    await w.start(A);
+    await w.advance(2 * MIN);
+    seed = 80;
+    w.session.userId = B;
+    w.clear(B); // the preferences cache drops A on the session change (textsImportPrefs)
+    await w.scheduler.onSessionChanged({ kind: "saved", userId: B });
+    await w.scheduler.handOffSettings({ userId: B, bag: { backgroundSync: { checkMinutes: 1, uploadMinutes: 1 } }, source: "cloud" });
+    await w.settle();
+    await w.advance(2 * MIN);
+    const forB = w.texts.run.mock.calls.filter((c) => c[0] === B).map((c) => c[1].full);
+    expect(forB[0]).toBe(true);
+    expect(w.check.markFor(B)).toBe(80);
+    expect(w.check.markFor(A)).toBeUndefined();
+    w.scheduler.stop();
+  });
+
+  it("C-SRC-5: a non-Mac source over 2 h → at most 3 full calls, nothing imported, nothing linked", async () => {
+    const w = world(quiet, { source: "iphone-sync" });
+    await w.start();
+    await w.advance(120 * MIN);
+    expect(w.texts.run.mock.calls.length).toBeGreaterThanOrEqual(120);
+    expect(w.fulls()).toBeLessThanOrEqual(3);
+    expect(w.imp).not.toHaveBeenCalled();
+    expect(w.linker.full).not.toHaveBeenCalled();
+    expect(w.linker.scoped).not.toHaveBeenCalled();
+    w.scheduler.stop();
+  });
+
+  it("never rejects: an importer that always throws on full ticks → at most 3 full walks in 2 h", async () => {
+    const w = world(async (u, p, o) => {
+      if (!o.fast) throw new Error("walk exploded");
+      return quiet(u, p, o);
+    });
+    await w.start();
+    await w.advance(120 * MIN);
+    expect(w.fulls()).toBeLessThanOrEqual(3);
+    expect(w.fulls()).toBeGreaterThanOrEqual(2);
+    w.scheduler.stop();
+  });
+
+  it("C-FAST-8 (D1): a held row whose moved-up walk is cancelled 3 times → one escalation in the hour, then the mark passes it", async () => {
+    let walkCancels = 3;
+    let walked = 0;
+    const w = world(async (u, p, o) => {
+      if (!o.fast) {
+        if (o.background && walkCancels > 0 && w.results.some((x) => x.r.heldEscalation)) {
+          walkCancels--;
+          return ok({ cancelled: true, seedMaxRowId: 60 });
+        }
+        // The first walk ran before rows 51–60 arrived (MAX 50). Later walks read MAX 60 first; the walk's own
+        // insert of row 53 fails every time here (a row neither path can store), so only the mark passes it.
+        return ok({ seedMaxRowId: walked++ === 0 ? 50 : 60 });
+      }
+      // Like the service: a failed row in the page is reported as blocked even when it is at or below the mark
+      // (re-read in the overlap); released, it is skipped by rule.
+      const from = o.fast.afterRowId;
+      const blocks = o.fast.releasedRowIds?.has(53) !== true;
+      return ok({
+        fastPath: fp({
+          mark: from,
+          maxRowId: 60,
+          nextMark: blocks ? Math.max(from, 52) : Math.max(from, 60),
+          blockedRowIds: blocks ? [53] : [],
+          held: blocks ? 1 : 0,
+        }),
+      });
+    });
+    await w.start();
+    await w.advance(60 * MIN);
+    expect(w.results.filter((x) => x.r.heldEscalation)).toHaveLength(1);
+    // the first walk, the moved-up walk (3 cancelled attempts + the completed one); no other walk in the hour
+    expect(w.fulls()).toBeLessThanOrEqual(6);
+    expect(walkCancels).toBe(0);
+    expect(w.check.markFor(A)).toBe(60);
+    w.scheduler.stop();
+  });
+
+  it("order: a full tick whose check stores nothing still runs import → full link → upload kick", async () => {
+    const w = world(quiet, { linkFull: () => fullOk({ totalMessagesLinked: 2 }) });
+    await w.start();
+    expect(w.order.slice(0, 3)).toEqual(["import:full", "link:full", "kick"]);
+    w.scheduler.stop();
+  });
+});

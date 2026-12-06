@@ -326,8 +326,10 @@ describe("textsCheck with fake collaborators", () => {
       (f.deps.importMessages as jest.Mock).mockImplementation(async (_u: string, _p: ImportPlan, o: ImportRunOptions) => {
         const rel = o.fast?.releasedRowIds;
         releasedSeen.push(rel ? Array.from(rel) : []);
-        const isReleased = rel?.has(113) === true;
-        return ok({ fastPath: outcome({ mark: 100, nextMark: isReleased ? 120 : 112, maxRowId: 120, blockedRowIds: isReleased ? [] : [113], held: isReleased ? 0 : 1 }) });
+        const from = o.fast!.afterRowId;
+        // Row 113 has no chat link and stays that way; once released it is skipped by rule.
+        const blocks = from < 113 && rel?.has(113) !== true;
+        return ok({ fastPath: outcome({ mark: from, nextMark: blocks ? Math.max(from, 112) : 120, maxRowId: 120, blockedRowIds: blocks ? [113] : [], held: blocks ? 1 : 0 }) });
       });
       for (let t = 0; t < 60; t++) asks.push((await f.check.run(A, { full: false, signal: sig() })).heldEscalation);
       expect(asks.filter(Boolean)).toHaveLength(1);
