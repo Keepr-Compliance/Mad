@@ -178,7 +178,156 @@ def st_MUT1(results=None, anchors=None):
 
 
 STATIC_CHECKS = {'OW2_anon_markers_above_the_five_functions': 'OW2', 'PIN1_guard_pins_equal_derivation': 'PIN1',
-                 'MUT1_every_mutant_applies_once': 'MUT1'}
+                 'MUT1_every_mutant_applies_once': 'MUT1', 'AL1_no_table_alias_is_a_variable': 'AL1'}
+
+
+# AL1 (RUN A issue 4): a table alias with the name of a PL/pgSQL variable in scope is an ambiguity PL/pgSQL reports only
+# when the statement first runs (variable_conflict = error), so no other offline check sees it. Per DO block of a
+# generated file: dollar-quoted texts other than the block's own (EXECUTEd DDL, function bodies: a scope of their own),
+# string literals and comments are blanked; the block is cut at its unit markers (/*UNIT:...*/, /*FIXTURE:body*/); a
+# segment's variables are the block's header DECLAREs plus the segment's own; every FROM / JOIN / UPDATE / INTO item's
+# alias (relation, function call or subquery) that equals one of them is a problem. Deliberately wider than the error
+# (a qualified alias.col on a scalar variable does not raise): a rename is cheap, a run-time error costs a send.
+AL_KEYWORDS = {'where', 'on', 'using', 'join', 'inner', 'left', 'right', 'full', 'cross', 'natural', 'order', 'group',
+               'having', 'limit', 'offset', 'union', 'except', 'intersect', 'window', 'for', 'set', 'values', 'returning',
+               'select', 'from', 'into', 'as', 'lateral', 'only', 'and', 'or', 'not', 'then', 'when', 'else', 'end', 'loop',
+               'is', 'in', 'with', 'default', 'do', 'conflict', 'tablesample', 'fetch', 'strict', 'begin', 'if', 'case',
+               'perform', 'execute', 'raise', 'return', 'exception', 'nothing', 'update', 'delete', 'insert', 'like', 'ilike',
+               'between', 'outer', 'all', 'distinct', 'asc', 'desc', 'nulls', 'first', 'last', 'by', 'skip', 'locked',
+               'nowait', 'share', 'key', 'no'}
+_AL_TOK = re.compile(r'"(?:[^"]|"")*"|[A-Za-z_][A-Za-z0-9_$]*|\d+|::|:=|[(),.;\[\]]|\S')
+
+
+def _al_blank(t):
+    return re.sub(r'[^\n]', ' ', t)
+
+
+def al_strip(body):
+    """body of one DO block (inside its own delimiters): nested dollar quotes, string literals and comments blanked"""
+    out, i, n = [], 0, len(body)
+    while i < n:
+        m = re.compile(r"\$([A-Za-z_][A-Za-z_0-9]*)?\$|'|--|/\*").search(body, i)
+        if not m:
+            out.append(body[i:])
+            break
+        out.append(body[i:m.start()])
+        tok = m.group(0)
+        if tok.startswith('$'):
+            end = body.find(tok, m.end())
+            end = n if end < 0 else end + len(tok)
+        elif tok == "'":
+            j = m.end()
+            while True:
+                j = body.find("'", j)
+                if j < 0:
+                    j = n
+                    break
+                if body[j + 1:j + 2] == "'":
+                    j += 2
+                    continue
+                j += 1
+                break
+            end = j
+        elif tok == '--':
+            end = body.find('\n', m.end())
+            end = n if end < 0 else end
+        else:
+            if body.startswith('/*UNIT:', m.start()) or body.startswith('/*FIXTURE:body*/', m.start()):
+                end = body.find('*/', m.end()) + 2
+                out.append(body[m.start():end])
+                i = end
+                continue
+            end = body.find('*/', m.end())
+            end = n if end < 0 else end + 2
+        out.append(_al_blank(body[m.start():end]))
+        i = end
+    return ''.join(out)
+
+
+def al_decls(seg):
+    """the variable names declared in every DECLARE section of a (stripped) segment"""
+    names = set()
+    for m in re.finditer(r'(?is)\bDECLARE\b(.*?)\bBEGIN\b', seg):
+        for part in m.group(1).split(';'):
+            w = re.match(r'\s*([A-Za-z_][A-Za-z0-9_]*)\s+(?!:=)', part)
+            if w and w.group(1).lower() not in AL_KEYWORDS:
+                names.add(w.group(1).lower())
+    return names
+
+
+def al_aliases(seg):
+    """[(alias, context)] of every FROM / JOIN / UPDATE / INTO item of a (stripped) segment"""
+    toks = _AL_TOK.findall(seg)
+    out, i = [], 0
+
+    def skip_parens(j):
+        d = 0
+        while j < len(toks):
+            d += toks[j] == '('
+            d -= toks[j] == ')'
+            j += 1
+            if d == 0:
+                return j
+        return j
+    while i < len(toks):
+        k = toks[i].lower()
+        if k in ('from', 'join', 'update', 'into'):
+            j = i + 1
+            while True:
+                while j < len(toks) and toks[j].lower() in ('lateral', 'only'):
+                    j += 1
+                if j >= len(toks):
+                    break
+                start = j
+                if toks[j] == '(':
+                    j = skip_parens(j)
+                elif re.match(r'[A-Za-z_"]', toks[j]) and toks[j].lower() not in AL_KEYWORDS:
+                    j += 1
+                    while j + 1 < len(toks) and toks[j] == '.':
+                        j += 2
+                    if j < len(toks) and toks[j] == '(':
+                        j = skip_parens(j)
+                else:
+                    break
+                if j < len(toks) and toks[j].lower() == 'as':
+                    j += 1
+                if j < len(toks) and re.match(r'[A-Za-z_]', toks[j]) and toks[j].lower() not in AL_KEYWORDS:
+                    out.append((toks[j].lower(), ' '.join(toks[max(0, start - 1):j + 1])[:120]))
+                    j += 1
+                if k == 'from' and j < len(toks) and toks[j] == ',':
+                    j += 1
+                    continue
+                break
+            i = max(j, i + 1)
+            continue
+        i += 1
+    return out
+
+
+def alias_problems(h=None):
+    """AL1 over every generated stage file (or the texts given)"""
+    h = HARNESSES if h is None else h
+    p = []
+    for f, text in sorted(h.items()):
+        for m in re.finditer(r'(?s)\bDO\s+(\$[A-Za-z_0-9]*\$)(.*?)\1', text):
+            body = al_strip(m.group(2))
+            cuts = [x.start() for x in re.finditer(r'/\*(?:UNIT:[^*]*|FIXTURE:body)\*/', body)]
+            head = body[:cuts[0]] if cuts else body
+            outer = al_decls(head)
+            segs = [(head, 'header', False)]
+            for a, b in zip(cuts, cuts[1:] + [len(body)]):
+                name = re.match(r'/\*(UNIT:[^*]*|FIXTURE:body)\*/', body[a:]).group(1)
+                undo = re.search(r'RAISE\s+EXCEPTION\s*;\s*EXCEPTION\s+WHEN\s+OTHERS\s+THEN', body[a:b])
+                own = body[a:a + undo.start()] if undo and name.startswith('UNIT:') else body[a:b]
+                segs.append((own, name, True))
+                if len(own) < b - a:
+                    segs.append((body[a + len(own):b], 'after ' + name, False))
+            for seg, name, scoped in segs:
+                scope = outer | (al_decls(seg) if scoped else set())
+                for al, ctx in al_aliases(seg):
+                    if al in scope:
+                        p.append(f'AL1: {f} {m.group(1)} {name}: table alias "{al}" is also a variable in scope ({ctx})')
+    return p
 
 
 def mutant_pr_lines(results=None):
@@ -198,7 +347,7 @@ CLASSES = {f'{FILE_PREFIX}{s}.sql': 'rolled_back' for s in M.STAGES}
 
 
 def static_problems():
-    return st_OW2() + st_PIN1() + st_MUT1()
+    return st_OW2() + st_PIN1() + st_MUT1() + alias_problems()
 
 
 def comment_line_problems(h=None):
@@ -275,6 +424,25 @@ def folder_selftest(green_ok=False):
             print(f'ok   red: MUT1: an anchor that matches nothing -> {e}')
     finally:
         MU.FN_MUTANTS = old
+    # AL1: a planted clash (a unit's item alias renamed to the unit variable t) is red; the generated texts are green
+    f1 = f'{FILE_PREFIX}controls-1.sql'
+    base = HARNESSES[f1]
+    a0 = alias_problems({f1: base})
+    print(('ok   ' if not a0 else 'FAIL ') + f'AL1: the generated controls-1 text has no clash ({len(a0)})')
+    fails += bool(a0)
+    one = 'FROM public.cloud_deal_checklist_items ci WHERE ci.id = pg_temp.f(\'iM1\'))'
+    planted = applied('AL1 a unit alias renamed to the variable t', base, base.replace(one, one.replace(' ci ', ' t ').replace('ci.id', 't.id'), 1))
+    fails += red('AL1: a table alias equal to a unit variable', alias_problems({f1: planted}), 'table alias "t" is also a variable')
+    # the same alias in the stage tail (outside every unit, where t is not declared) is not a clash: scope is per unit
+    tail = '  r := r || jsonb_build_object(\'tail\', (SELECT count(*) FROM public.cloud_deals t));\n'
+    anchor = '  -- CW8_switch_off_read_only\n'
+    outside = applied('AL1 the alias t outside every unit', base, base.replace(anchor, tail + anchor, 1))
+    a2 = alias_problems({f1: outside})
+    print(('ok   ' if not a2 else 'FAIL ') + f'AL1: alias t between two units (t not in scope there) is not flagged ({len(a2)})')
+    fails += bool(a2)
+    # an alias equal to a variable of the stage block's header (outer scope: na) is red, inside or outside a unit
+    hdr = applied('AL1 an alias equal to a header variable', base, base.replace(anchor, tail.replace(' t))', ' na))') + anchor, 1))
+    fails += red('AL1: a table alias equal to a header variable', alias_problems({f1: hdr}), 'table alias "na"')
     # the --pr lines: one UNEXECUTED entry is a line; an executed one is not
     r3 = applied('--pr an executed result', r0, {**r0, 'ATm_partial_kept': r0['ATm_partial_kept'][:2] + ('CAUGHT 2026-12-07T00:00:00Z x',)})
     n0, n3 = len(mutant_pr_lines(r0)), len(mutant_pr_lines(r3))

@@ -93,6 +93,7 @@ PLANNED = {
     'OW2_anon_markers_above_the_five_functions': ('static', 'plan OW2', 'S', ()),
     'PIN1_guard_pins_equal_derivation': ('static', 'R2.4: the guard\'s pinned bodies equal the last bodies of the migrations', 'S', ()),
     'MUT1_every_mutant_applies_once': ('static', 'plan 2.3: each anchor matches exactly once in its last body', 'S', ()),
+    'AL1_no_table_alias_is_a_variable': ('static', 'RUN A issue 4: no table alias equals a PL/pgSQL variable in scope (a run-time ambiguity)', 'S', ()),
 }
 
 # The negative control the kit adds to every mutants stage: nothing installed; every object a mutant touches as committed.
@@ -129,7 +130,8 @@ STAGE_UNITS = {
                   'W7m_day_bump_removed', 'W7m_day_counts_calls'],
     'mutants-4': ['CWLm_lock_ai_dropped', 'CWLm_add_lock_dropped', 'CWLm_submission_order', 'CWUm_confirmed_op_dropped',
                   'CWUm_confirmed_create_dropped', 'CWNm_note_shortened_dropped', 'OW4m_reader_granted_to_anon'],
-    'static': ['OW2_anon_markers_above_the_five_functions', 'PIN1_guard_pins_equal_derivation', 'MUT1_every_mutant_applies_once'],
+    'static': ['OW2_anon_markers_above_the_five_functions', 'PIN1_guard_pins_equal_derivation', 'MUT1_every_mutant_applies_once',
+               'AL1_no_table_alias_is_a_variable'],
 }
 
 # DRY-RUN DATABASE ONLY by ruling (ruling D f): every mutants stage.
@@ -190,9 +192,9 @@ CALLS_TRAPPING = {
 DBWIDE_CALLS = {'CW4bC_notice_claim_after_write': 'ai_app_notice_claim'}
 DBWIDE_COUNT_SQL = {
     'ai_app_notice_claim': (
-        "(SELECT count(*) FROM public.ai_app_connect_notices x WHERE x.user_id <> ALL (fx_owners)"
-        " AND ((x.status = 'due' AND (x.lease_until IS NULL OR x.lease_until <= now()))"
-        " OR (x.status IN ('sent', 'queued', 'failed', 'skipped') AND x.connected_at < now() - interval '30 days')))"),
+        "(SELECT count(*) FROM public.ai_app_connect_notices nt WHERE nt.user_id <> ALL (fx_owners)"
+        " AND ((nt.status = 'due' AND (nt.lease_until IS NULL OR nt.lease_until <= now()))"
+        " OR (nt.status IN ('sent', 'queued', 'failed', 'skipped') AND nt.connected_at < now() - interval '30 days')))"),
 }
 DBWIDE_SOURCE_MD5 = {'ai_app_notice_claim': '3afa9732c3215251ec292b1cf67b70a2'}
 

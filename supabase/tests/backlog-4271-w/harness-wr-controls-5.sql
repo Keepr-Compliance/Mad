@@ -667,7 +667,7 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     res := NULL;
     n_other := NULL;
     BEGIN   /*UNIT:CW4bC_notice_claim_after_write*/
-      n_other := ((SELECT count(*) FROM public.ai_app_connect_notices x WHERE x.user_id <> ALL (fx_owners) AND ((x.status = 'due' AND (x.lease_until IS NULL OR x.lease_until <= now())) OR (x.status IN ('sent', 'queued', 'failed', 'skipped') AND x.connected_at < now() - interval '30 days'))));   /*PRECOND:ai_app_notice_claim*/
+      n_other := ((SELECT count(*) FROM public.ai_app_connect_notices nt WHERE nt.user_id <> ALL (fx_owners) AND ((nt.status = 'due' AND (nt.lease_until IS NULL OR nt.lease_until <= now())) OR (nt.status IN ('sent', 'queued', 'failed', 'skipped') AND nt.connected_at < now() - interval '30 days'))));   /*PRECOND:ai_app_notice_claim*/
       IF n_other > 0 THEN
         res := 'NOT_CALLED_OTHER_OWNERS_ROWS';
       ELSE

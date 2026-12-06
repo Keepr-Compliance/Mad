@@ -2705,7 +2705,7 @@ $fn$;$mutw$;
     BEGIN   /*UNIT:N0_noop*/
       res := CASE WHEN (SELECT bool_and(md5(p.prosrc) IS NOT DISTINCT FROM x.m) FROM (VALUES ('public._cloud_todo_apply(uuid,jsonb,jsonb)'::regprocedure, '015f9e647e988e6c81791d9ee4e6750f'), ('public._cloud_todo_apply_op(uuid,jsonb,text,uuid,jsonb,timestamp with time zone)'::regprocedure, '5b0df6658b9681c281bc64fd8fbc7846'), ('public._cloud_todo_deal_locked(uuid,uuid)'::regprocedure, '3fa102177ec1ec56ae5915bc7d58e675'), ('public._cloud_todo_norm(text,text,jsonb,boolean,timestamp with time zone)'::regprocedure, '96433e825f3415515eb6fdaa237625bd'), ('public._cloud_todo_part_app()'::regprocedure, '73b8a7401e2535dd978a0921feada6ff'), ('public._mcp_conn_can_write(uuid)'::regprocedure, 'b5ca801bf23e9cc20046c36b82efe416'), ('public._mcp_enter(bytea,text,text)'::regprocedure, 'f7add9ef223d29ebc1324bcf5ba93cd9'), ('public._mcp_todo_call(text,bytea,text,text,jsonb)'::regprocedure, '24dc57e7e421bf61eb49e5a51a14436a'), ('public._mcp_writes_on()'::regprocedure, '577abf8a7102c05a6bb43196cc254de2')) x(s, m)
                           LEFT JOIN pg_catalog.pg_proc p ON p.oid = x.s)
-                    AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'zz_fx4273_hist_notice' AND t.tgrelid = 'public.cloud_todo_history'::regclass) AND NOT pg_catalog.pg_has_role('anon', 'mcp_reader', 'MEMBER')
+                    AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger tg WHERE tg.tgname = 'zz_fx4273_hist_notice' AND tg.tgrelid = 'public.cloud_todo_history'::regclass) AND NOT pg_catalog.pg_has_role('anon', 'mcp_reader', 'MEMBER')
                   THEN 'NOT_APPLIED' ELSE 'APPLIED' END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN

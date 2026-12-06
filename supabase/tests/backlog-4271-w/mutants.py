@@ -94,8 +94,8 @@ NOTICE_TRG = ("CREATE FUNCTION public.zz_fx4273_hist_notice() RETURNS trigger LA
               + NOTICE_TRG_BODY + "$f$;")
 NOTICE_TRG_DDL = ('CREATE TRIGGER zz_fx4273_hist_notice AFTER INSERT ON public.cloud_todo_history FOR EACH ROW '
                   'EXECUTE FUNCTION public.zz_fx4273_hist_notice();')
-NOTICE_TRG_PROOF = ("EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'zz_fx4273_hist_notice'"
-                    " AND t.tgrelid = 'public.cloud_todo_history'::regclass)")
+NOTICE_TRG_PROOF = ("EXISTS (SELECT 1 FROM pg_catalog.pg_trigger tg WHERE tg.tgname = 'zz_fx4273_hist_notice'"
+                    " AND tg.tgrelid = 'public.cloud_todo_history'::regclass)")
 GRANT_PROOF = "pg_catalog.pg_has_role('anon', 'mcp_reader', 'MEMBER')"
 KINDS = {'CORE_owner_item_single': 'equivalent', 'EXPm_expiry_dropped_call_only': 'equivalent'}
 

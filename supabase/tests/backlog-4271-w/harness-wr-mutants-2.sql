@@ -2315,7 +2315,7 @@ BEGIN
 END
 $f$;$mutw$;
         EXECUTE $mutw$CREATE TRIGGER zz_fx4273_hist_notice AFTER INSERT ON public.cloud_todo_history FOR EACH ROW EXECUTE FUNCTION public.zz_fx4273_hist_notice();$mutw$;
-        PERFORM set_config('fx.inst', (EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'zz_fx4273_hist_notice' AND t.tgrelid = 'public.cloud_todo_history'::regclass))::text, true);
+        PERFORM set_config('fx.inst', (EXISTS (SELECT 1 FROM pg_catalog.pg_trigger tg WHERE tg.tgname = 'zz_fx4273_hist_notice' AND tg.tgrelid = 'public.cloud_todo_history'::regclass))::text, true);
         s0 := (SELECT coalesce(jsonb_object_agg(q.k, q.v), '{}'::jsonb) FROM (SELECT n.nspname || '.' || c.relname AS k, jsonb_build_array(sum(sx.n_tup_ins), sum(sx.n_tup_upd), sum(sx.n_tup_del)) AS v FROM pg_catalog.pg_stat_xact_all_tables sx JOIN pg_catalog.pg_class c ON c.oid = coalesce((SELECT o.oid FROM pg_catalog.pg_class o WHERE o.reltoastrelid = sx.relid), sx.relid) JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace GROUP BY 1) q);
         v := pg_temp.j(pg_temp.tool('mcp_update_todo', 'KT', format('%L, %L::jsonb, %L', pg_temp.s('iM1'), '{"done":true,"note":"A note from the app"}', NULL)));
         s1 := (SELECT coalesce(jsonb_object_agg(q.k, q.v), '{}'::jsonb) FROM (SELECT n.nspname || '.' || c.relname AS k, jsonb_build_array(sum(sx.n_tup_ins), sum(sx.n_tup_upd), sum(sx.n_tup_del)) AS v FROM pg_catalog.pg_stat_xact_all_tables sx JOIN pg_catalog.pg_class c ON c.oid = coalesce((SELECT o.oid FROM pg_catalog.pg_class o WHERE o.reltoastrelid = sx.relid), sx.relid) JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace GROUP BY 1) q);
@@ -2936,7 +2936,7 @@ $fn$;$mutw$;
     BEGIN   /*UNIT:N0_noop*/
       res := CASE WHEN (SELECT bool_and(md5(p.prosrc) IS NOT DISTINCT FROM x.m) FROM (VALUES ('public._cloud_todo_apply(uuid,jsonb,jsonb)'::regprocedure, '015f9e647e988e6c81791d9ee4e6750f'), ('public._cloud_todo_apply_op(uuid,jsonb,text,uuid,jsonb,timestamp with time zone)'::regprocedure, '5b0df6658b9681c281bc64fd8fbc7846'), ('public._cloud_todo_deal_locked(uuid,uuid)'::regprocedure, '3fa102177ec1ec56ae5915bc7d58e675'), ('public._cloud_todo_norm(text,text,jsonb,boolean,timestamp with time zone)'::regprocedure, '96433e825f3415515eb6fdaa237625bd'), ('public._cloud_todo_part_app()'::regprocedure, '73b8a7401e2535dd978a0921feada6ff'), ('public._mcp_conn_can_write(uuid)'::regprocedure, 'b5ca801bf23e9cc20046c36b82efe416'), ('public._mcp_enter(bytea,text,text)'::regprocedure, 'f7add9ef223d29ebc1324bcf5ba93cd9'), ('public._mcp_todo_call(text,bytea,text,text,jsonb)'::regprocedure, '24dc57e7e421bf61eb49e5a51a14436a'), ('public._mcp_writes_on()'::regprocedure, '577abf8a7102c05a6bb43196cc254de2')) x(s, m)
                           LEFT JOIN pg_catalog.pg_proc p ON p.oid = x.s)
-                    AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'zz_fx4273_hist_notice' AND t.tgrelid = 'public.cloud_todo_history'::regclass) AND NOT pg_catalog.pg_has_role('anon', 'mcp_reader', 'MEMBER')
+                    AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger tg WHERE tg.tgname = 'zz_fx4273_hist_notice' AND tg.tgrelid = 'public.cloud_todo_history'::regclass) AND NOT pg_catalog.pg_has_role('anon', 'mcp_reader', 'MEMBER')
                   THEN 'NOT_APPLIED' ELSE 'APPLIED' END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN

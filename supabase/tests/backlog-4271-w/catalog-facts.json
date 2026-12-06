@@ -543,6 +543,12 @@
       "plan": "plan 2.3: each anchor matches exactly once in its last body",
       "cost": "S",
       "flags": []
+    },
+    "AL1_no_table_alias_is_a_variable": {
+      "kind": "static",
+      "plan": "RUN A issue 4: no table alias equals a PL/pgSQL variable in scope (a run-time ambiguity)",
+      "cost": "S",
+      "flags": []
     }
   },
   "stages": {
@@ -739,19 +745,20 @@
   "static": [
     "OW2_anon_markers_above_the_five_functions",
     "PIN1_guard_pins_equal_derivation",
-    "MUT1_every_mutant_applies_once"
+    "MUT1_every_mutant_applies_once",
+    "AL1_no_table_alias_is_a_variable"
   ],
   "files": {
     "supabase/tests/backlog-4271-w/harness-wr-controls-1.sql": "38f0eeca23a079b17788fc9042510801",
     "supabase/tests/backlog-4271-w/harness-wr-controls-2.sql": "9349571587b526e4ca9e128e9cec13cf",
     "supabase/tests/backlog-4271-w/harness-wr-controls-3.sql": "5304be50e81010c514bbb7137fc26843",
     "supabase/tests/backlog-4271-w/harness-wr-controls-4.sql": "5c2544bfe30276edfd2988a5fdea3463",
-    "supabase/tests/backlog-4271-w/harness-wr-controls-5.sql": "0b4d2cc2132292a04d6de85b95dabffa",
+    "supabase/tests/backlog-4271-w/harness-wr-controls-5.sql": "844dbc5341c1bbc5969f6376a2b4ca4a",
     "supabase/tests/backlog-4271-w/harness-wr-fixtures.sql": "1839fd97950eec663901657f99682f68",
-    "supabase/tests/backlog-4271-w/harness-wr-mutants-1.sql": "fd09d1b75d030049a267a6c593bfbc27",
-    "supabase/tests/backlog-4271-w/harness-wr-mutants-2.sql": "3720ded00b810656d4a40afb525c29fa",
-    "supabase/tests/backlog-4271-w/harness-wr-mutants-3.sql": "5967bbbfce37e84a4bc01d12dea39671",
-    "supabase/tests/backlog-4271-w/harness-wr-mutants-4.sql": "984fc7a9a77370ecf125bbdb5f2616cd",
+    "supabase/tests/backlog-4271-w/harness-wr-mutants-1.sql": "ae335c1ad3fe5b277ac53bffdc8d763d",
+    "supabase/tests/backlog-4271-w/harness-wr-mutants-2.sql": "a88c57a8d1905a7d64ad926d32c2fb4a",
+    "supabase/tests/backlog-4271-w/harness-wr-mutants-3.sql": "784bce15d385fa5d5facc5bd0b224448",
+    "supabase/tests/backlog-4271-w/harness-wr-mutants-4.sql": "6679e5c84c77afefd64f06dcf30fffb3",
     "supabase/tests/backlog-4271-w/harness-wr-structure.sql": "b0a1863342b42f117b33768641a5fb73"
   }
 }
