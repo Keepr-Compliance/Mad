@@ -48,6 +48,11 @@ export interface RunMessagesImportOutcome {
    * proceeding as if the import completed.
    */
   timedOut?: boolean;
+  /**
+   * BACKLOG-4274 R7: the import was stopped before its end. It ran, but it did not
+   * scan back to the audit start, so it is not grounds to export.
+   */
+  cancelled?: boolean;
   error?: string;
 }
 
@@ -278,6 +283,7 @@ export function useAuditCoverageCheck(userId: string): UseAuditCoverageCheckResu
             ran: result.ran,
             importRan: result.importRan,
             floorISO: result.messagesFloorISO,
+            ...(result.cancelled ? { cancelled: true } : {}),
             error: result.error,
           };
         } catch (err) {
