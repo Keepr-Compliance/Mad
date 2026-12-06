@@ -1220,18 +1220,24 @@ describe("gap rounds report progress (ruling after run A, should-fix)", () => {
       return served(opts);
     });
 
-    await emailSyncService.precacheEmails(USER, (event) => log.push({ kind: "progress", event: { ...event } }));
+    const r = await emailSyncService.precacheEmails(USER, (event) => log.push({ kind: "progress", event: { ...event } }));
 
     const gapCalls = log.map((e, i) => (e.kind === "call" && e.gap ? i : -1)).filter((i) => i >= 0);
     expect(gapCalls).toHaveLength(2);
-    // The very next entry after each gap call is its progress event: counts only.
-    // 1999 / 2998: Outlook's `le` is inclusive, so each gap round re-reads its
-    // boundary row, which is deduped.
+    // The very next entry after each gap call is its progress event: counts
+    // only, the count already shown plus the round's new messages. 999 per
+    // round: Outlook's `le` is inclusive, so each gap round re-reads its
+    // boundary row, which is de-duplicated. (This mock emits no fetch progress
+    // of its own, so the count shown before the gap is 0.)
     const after = gapCalls.map((i) => log[i + 1]);
     expect(after).toEqual([
-      { kind: "progress", event: { phase: "fetching", current: 1999, total: 1999, percent: expect.any(Number) } },
-      { kind: "progress", event: { phase: "fetching", current: 2998, total: 2998, percent: expect.any(Number) } },
+      { kind: "progress", event: { phase: "fetching", current: 999, total: 999, percent: expect.any(Number) } },
+      { kind: "progress", event: { phase: "fetching", current: 1998, total: 1998, percent: expect.any(Number) } },
     ]);
+    // The rows the gap rounds stored are in the run's result like any round's.
+    expect(storedExternalIds()).toHaveLength(2998);
+    expect(r.stored).toBe(2998);
+    expect(r.fetched).toBe(2998);
   });
 });
 
