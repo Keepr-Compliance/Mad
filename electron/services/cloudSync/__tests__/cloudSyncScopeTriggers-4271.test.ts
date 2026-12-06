@@ -132,6 +132,19 @@ describe(`Keepr Cloud "all" level: scope triggers (BACKLOG-4271 S3-C) [${DRIVER}
     db.close();
   });
 
+  it("C-OWN-2 two users on one profile: B has a marker but B's Keepr Cloud is off while A's is on; B's writes mark nothing", () => {
+    const db = freshDb();
+    enableUser(db, USER_A);
+    enableUser(db, USER_B);
+    seen(db, USER_B);
+    disable(db, USER_B);
+    writeAll(db, USER_B, 2);
+    db.prepare("UPDATE emails SET subject = 'Changed' WHERE id = ?").run(E(2));
+    db.prepare("DELETE FROM messages WHERE id = ?").run(T(2));
+    expect(marks(db)).toEqual([]);
+    db.close();
+  });
+
   it("C-MARK insert, a watched-column update and a delete each mark once (generation 1, 2, 3); an update of an unwatched column or to the same value marks nothing", () => {
     const db = freshDb();
     enableUser(db, USER_A);
