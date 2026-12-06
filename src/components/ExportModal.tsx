@@ -503,7 +503,8 @@ function ExportModal({
     // the audit start — a floor still above it means nothing older exists).
     // BACKLOG-3892 W1: "complete" says nothing about newer texts — an end gap that is
     // still there after an import that did not run re-surfaces the choice.
-    if ((recheck && recheck.complete && !recheck.textEndGap) || outcome.importRan) {
+    // BACKLOG-4274 R7: a stopped import did not scan back to the audit start.
+    if ((recheck && recheck.complete && !recheck.textEndGap) || (outcome.importRan && !outcome.cancelled)) {
       await proceedWithExport();
       return;
     }

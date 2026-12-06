@@ -893,6 +893,8 @@ export function registerTransactionCrudHandlers(): void {
         imported: result.imported,
         messagesFloorISO: result.messagesFloorISO,
         skipped: result.skipped,
+        // BACKLOG-4274 R7: the import was stopped before its end.
+        ...(result.cancelled ? { cancelled: true as const } : {}),
         error: result.error,
       };
     }, { module: "Transactions" }),

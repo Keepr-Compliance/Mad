@@ -109,3 +109,50 @@ it("complete audit ⇒ exports straight through with no gate", async () => {
   await waitFor(() => expect(exportEnhancedMock).toHaveBeenCalledTimes(1));
   expect(screen.queryByTestId("export-completeness-gate")).toBeNull();
 });
+
+// BACKLOG-4274 R7: "Update now" whose import was stopped before its end. The reply
+// shape is the main handler's (transactionCrudHandlers.ts, ensure-messages-coverage):
+// rows were stored (importRan) but the window was not scanned (cancelled).
+describe("BACKLOG-4274 R7 — a stopped Update does not export", () => {
+  const ensureMock = window.api.transactions.ensureMessagesCoverage as jest.Mock;
+  const INCOMPLETE = {
+    success: true,
+    complete: false,
+    needsMessagesImport: true,
+    messagesImporterAvailable: true,
+    auditStartISO: "2026-01-01T00:00:00.000Z",
+    messagesFloorISO: "2026-05-01T00:00:00.000Z",
+    expansionStale: false,
+  };
+
+  async function clickUpdateNow(): Promise<void> {
+    render(<ExportModal transaction={transaction} userId="user-1" onClose={jest.fn()} onExportComplete={jest.fn()} />);
+    await driveToExport();
+    const updateNow = await screen.findByTestId("export-gate-update-now");
+    await act(async () => {
+      fireEvent.click(updateNow);
+    });
+  }
+
+  it("importRan + cancelled, still incomplete ⇒ the gate again, no export", async () => {
+    completenessMock.mockResolvedValue(INCOMPLETE);
+    ensureMock.mockResolvedValue({
+      success: true, ran: true, importRan: true, cancelled: true, reason: "update", imported: 2,
+      messagesFloorISO: "2026-05-01T00:00:00.000Z",
+    });
+    await clickUpdateNow();
+    await waitFor(() => expect(ensureMock).toHaveBeenCalledTimes(1));
+    expect(await screen.findByTestId("export-completeness-gate")).toBeInTheDocument();
+    expect(exportEnhancedMock).not.toHaveBeenCalled();
+  });
+
+  it("paired positive: importRan, not cancelled ⇒ exports (unchanged)", async () => {
+    completenessMock.mockResolvedValue(INCOMPLETE);
+    ensureMock.mockResolvedValue({
+      success: true, ran: true, importRan: true, reason: "update", imported: 2,
+      messagesFloorISO: "2026-05-01T00:00:00.000Z",
+    });
+    await clickUpdateNow();
+    await waitFor(() => expect(exportEnhancedMock).toHaveBeenCalledTimes(1));
+  });
+});

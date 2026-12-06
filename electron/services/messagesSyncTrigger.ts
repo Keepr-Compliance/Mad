@@ -104,6 +104,8 @@ export interface EnsureMessagesResult {
     | "no_importer"
     | "no_required_start"
     | "import_failed";
+  /** BACKLOG-4274 R7: the import was stopped before it reached its end (rows it stored are kept). */
+  cancelled?: true;
   error?: string;
 }
 
@@ -323,6 +325,7 @@ async function runEnsure(params: {
   let importRan = false;
   let expansionRan = false;
   let imported = 0;
+  let cancelled = false;
 
   try {
     const floorBefore = getMessagesFloorISO(userId);
@@ -400,14 +403,21 @@ async function runEnsure(params: {
       }
       if (result.success) {
         importRan = true;
-        // BACKLOG-3892 W1: when this completed run started = Mac's "last synced".
-        recordMacImportRun(userId, importStartedAtMs);
         imported = result.messagesImported;
-        // Record how far back this import actually scanned (SR D2) so the export
-        // gate can require deepest_import_start <= the audit start.
-        // recordImport keeps the EARLIER of the stored and given value, and a null
-        // reach leaves it unchanged — a newer-only run cannot make it later.
-        recordImport(userId, requiredStart?.toISOString() ?? null);
+        // BACKLOG-4274 R7: a stopped run keeps the rows it stored, but it did not
+        // scan the whole window, so it moves neither marker. Only a run that
+        // reached its end records "last synced" and how far back it scanned.
+        if (result.cancelled) {
+          cancelled = true;
+        } else {
+          // BACKLOG-3892 W1: when this completed run started = Mac's "last synced".
+          recordMacImportRun(userId, importStartedAtMs);
+          // Record how far back this import actually scanned (SR D2) so the export
+          // gate can require deepest_import_start <= the audit start.
+          // recordImport keeps the EARLIER of the stored and given value, and a null
+          // reach leaves it unchanged — a newer-only run cannot make it later.
+          recordImport(userId, requiredStart?.toISOString() ?? null);
+        }
         // Link brand-new older threads too (mirrors the Settings import handler);
         // expansion below then heals already-attached threads' older siblings.
         if (result.messagesImported > 0) {
@@ -499,6 +509,7 @@ async function runEnsure(params: {
       expansionRan,
       messagesFloorISO: floorAfter,
       skipped,
+      ...(cancelled ? { cancelled: true as const } : {}),
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -518,6 +529,7 @@ async function runEnsure(params: {
       importRan,
       expansionRan,
       messagesFloorISO: getMessagesFloorISO(userId),
+      ...(cancelled ? { cancelled: true as const } : {}),
       error: message,
     };
   }
