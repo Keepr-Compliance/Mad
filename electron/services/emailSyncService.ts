@@ -3014,6 +3014,10 @@ class EmailSyncService {
           onStored: onStoredSink,
         });
         noteRound(run, capture, result, true);
+        // One event per gap round, counts only (the rows this mailbox has
+        // stored in this run), so a manual sync's bar is not frozen while the
+        // gap is walked. The percent is held where it is (clamped upward).
+        emitProgress({ phase: "fetching", current: run.stored, total: run.stored, percent: lastPercent });
         if (!capture.settled || capture.abortedAtReturn || !result.committed || result.disconnected) {
           break; // the gap stays as it is
         }
