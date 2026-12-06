@@ -540,6 +540,8 @@ interface FxRow {
   assocType?: number | null;
   assocGuid?: string | null;
   minutesAgo?: number;
+  /** A second chat join for the same ROWID. */
+  extraChat?: number;
 }
 
 const FX_HANDLES: Array<[number, string]> = [
@@ -600,6 +602,7 @@ async function writeFixtureChatDb(file: string, rows: FxRow[]): Promise<void> {
       r.assocGuid ?? null,
     ]);
     if (r.chat !== null) await run(`INSERT INTO chat_message_join (chat_id, message_id) VALUES (?, ?)`, [r.chat, r.rowid]);
+    if (r.extraChat) await run(`INSERT INTO chat_message_join (chat_id, message_id) VALUES (?, ?)`, [r.extraChat, r.rowid]);
     if (r.att) {
       await run(
         `INSERT INTO attachment (ROWID, guid, filename, mime_type, transfer_name, total_bytes, is_outgoing) VALUES (?, ?, ?, 'image/jpeg', ?, 1000, 0)`,
@@ -790,5 +793,393 @@ macOnly("real store over a real chat.db (S1 repair, C-PIN-1)", () => {
     expect(other.thread_id).toBeNull();
     const mine = mockDb!.prepare("SELECT thread_id FROM messages WHERE user_id = ? AND external_id = 'p2-fx-020'").get(USER) as { thread_id: string | null };
     expect(mine.thread_id).toBe("macos-chat-1");
+  });
+});
+
+// ============================================================================
+// The fast run (BACKLOG-4274 P2 commit 9): selection, row states, mark, sink
+// ============================================================================
+
+const sw = (n: number, over: Partial<FxRow> = {}): FxRow => ({
+  rowid: n,
+  guid: `p2-sw-${String(n).padStart(4, "0")}`,
+  text: `sweep ${n}`,
+  chat: 1,
+  ...over,
+});
+const range = (a: number, b: number, over: (n: number) => Partial<FxRow> = () => ({})): FxRow[] =>
+  Array.from({ length: b - a + 1 }, (_, i) => sw(a + i, over(a + i)));
+
+macOnly("the fast run over a real chat.db (selection sweep, states, mark, sink)", () => {
+  let tmpHome: string;
+  let realHome: string | undefined;
+  let chatDb: string;
+  let attSpy: jest.SpyInstance;
+  const attCalls: unknown[][] = [];
+
+  beforeAll(() => {
+    tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "p2-fast-4274-"));
+    fs.mkdirSync(path.join(tmpHome, "Library", "Messages"), { recursive: true });
+    chatDb = path.join(tmpHome, "Library", "Messages", "chat.db");
+    realHome = process.env.HOME;
+    process.env.HOME = tmpHome;
+  });
+  afterAll(() => {
+    if (realHome === undefined) delete process.env.HOME;
+    else process.env.HOME = realHome;
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  });
+  beforeEach(() => {
+    // Never the owner's Messages database: the service builds the path from process.env.HOME.
+    expect(process.env.HOME).toBe(tmpHome);
+    svc.pendingCancellationAt = null;
+    attCalls.length = 0;
+    attSpy = jest.spyOn(svc, "storeAttachments").mockImplementation(async (...args: unknown[]) => {
+      attCalls.push(args);
+      return { stored: 0, updated: 0, skipped: 0 };
+    });
+  });
+  afterEach(() => {
+    attSpy.mockRestore();
+    expect(svc.isImporting).toBe(false);
+  });
+
+  const allTime = () => testImportPlan({ storedFilters: { lookbackMonths: null, maxMessages: null } });
+  const guidsOf = (db: TestDb) =>
+    (db.prepare("SELECT external_id FROM messages WHERE user_id = ? ORDER BY external_id").all(USER) as Array<{ external_id: string }>).map(
+      (r) => r.external_id,
+    );
+  async function walk(rows: FxRow[], plan = allTime()) {
+    await writeFixtureChatDb(chatDb, rows);
+    expect(process.env.HOME).toBe(tmpHome);
+    const r = await macOSMessagesImportService.importMessages(USER, undefined, plan);
+    expect(r.success).toBe(true);
+    return r;
+  }
+  async function fastRun(
+    rows: FxRow[] | null,
+    mark: number,
+    o: { plan?: ReturnType<typeof allTime>; released?: Set<number>; signal?: AbortSignal; onSink?: (ids: string[]) => void } = {},
+  ) {
+    if (rows) await writeFixtureChatDb(chatDb, rows);
+    expect(process.env.HOME).toBe(tmpHome);
+    const sinks: string[][] = [];
+    const r = await macOSMessagesImportService.importMessages(USER, undefined, o.plan ?? allTime(), {
+      background: true,
+      signal: o.signal ?? new AbortController().signal,
+      fast: { afterRowId: mark, releasedRowIds: o.released },
+      sink: (b) => {
+        sinks.push(b.messageIds);
+        o.onSink?.(b.messageIds);
+      },
+    });
+    return { r, sinks, fp: r.fastPath! };
+  }
+
+  interface SweepCase {
+    name: string;
+    seed?: FxRow[];
+    mark: number;
+    rows: FxRow[];
+    plan?: () => ReturnType<typeof allTime>;
+    setup?: (db: TestDb) => void;
+    expectNew: string[];
+    expectNext: number;
+    filled?: boolean;
+    shrunk?: boolean;
+    rowsRead?: number;
+  }
+  const g = (...ns: number[]) => ns.map((n) => sw(n).guid);
+  const gr = (a: number, b: number) => range(a, b).map((r) => r.guid);
+  const twoYears = 60 * 24 * 730;
+
+  const SWEEP: SweepCase[] = [
+    { name: "M < 200: cursor 0, never negative", seed: range(1, 50), mark: 50, rows: range(1, 60), expectNew: gr(51, 60), expectNext: 60, rowsRead: 60 },
+    { name: "X = M, nothing new: overlap re-read only", seed: range(1, 30), mark: 30, rows: range(1, 30), expectNew: [], expectNext: 30, rowsRead: 30 },
+    {
+      name: "X = M, ROWID M deleted and reused by a new message: the new GUID is stored",
+      seed: range(1, 30),
+      mark: 30,
+      rows: [...range(1, 29), sw(30, { guid: "p2-sw-0030-reused" })],
+      expectNew: ["p2-sw-0030-reused"],
+      expectNext: 30,
+    },
+    { name: "X < M (shrunk or restored): mark := X, nothing stored, full walk asked", seed: range(1, 30), mark: 30, rows: range(1, 25), expectNew: [], expectNext: 25, filled: true, shrunk: true },
+    { name: "1,999 new rows from 0: not filled, mark X", mark: 0, rows: range(1, 1999), expectNew: gr(1, 1999), expectNext: 1999, filled: false },
+    { name: "2,000 new rows from 0: filled, mark at the last ROWID read", mark: 0, rows: range(1, 2000), expectNew: gr(1, 2000), expectNext: 2000, filled: true },
+    { name: "2,001 new rows from 0: filled, row 2,001 left for later", mark: 0, rows: range(1, 2001), expectNew: gr(1, 2000), expectNext: 2000, filled: true },
+    {
+      name: "two join rows of one ROWID straddling the limit: filled, stored once",
+      mark: 0,
+      rows: [...range(1, 1999), sw(2000, { extraChat: 2 })],
+      expectNew: gr(1, 2000),
+      expectNext: 2000,
+      filled: true,
+    },
+    { name: "held at the first new ROWID (11)", seed: range(1, 10), mark: 10, rows: range(1, 20, (n) => (n === 11 ? { chat: null } : {})), expectNew: gr(12, 20), expectNext: 10 },
+    {
+      name: "held in the middle (13): rows 14–20 stored, mark 12",
+      seed: range(1, 10),
+      mark: 10,
+      rows: range(1, 20, (n) => (n === 13 ? { chat: null } : {})),
+      expectNew: [...g(11, 12), ...gr(14, 20)],
+      expectNext: 12,
+    },
+    { name: "held at the last new ROWID (20)", seed: range(1, 10), mark: 10, rows: range(1, 20, (n) => (n === 20 ? { chat: null } : {})), expectNew: gr(11, 19), expectNext: 19 },
+    {
+      name: "a held row already present: present, the mark passes it",
+      seed: range(1, 13, (n) => (n === 13 ? { chat: null } : {})),
+      mark: 10,
+      rows: range(1, 20, (n) => (n === 13 ? { chat: null } : {})),
+      expectNew: gr(14, 20),
+      expectNext: 20,
+    },
+    {
+      name: "a held row released by D1: skipped by rule, the mark passes it, it is not stored",
+      seed: range(1, 10),
+      mark: 10,
+      rows: range(1, 20, (n) => (n === 13 ? { chat: null } : {})),
+      expectNew: [...g(11, 12), ...gr(14, 20)],
+      expectNext: 20,
+    },
+    { name: "300 skipped-by-rule rows (no text, no attachment) above M: mark X", seed: range(1, 10), mark: 10, rows: [...range(1, 10), ...range(11, 310, () => ({ text: "" }))], expectNew: [], expectNext: 310 },
+    {
+      name: "only rows outside the window (dated two years ago) above M: mark X",
+      seed: range(1, 10),
+      mark: 10,
+      rows: [...range(1, 10), ...range(11, 20, () => ({ minutesAgo: twoYears }))],
+      plan: () => testImportPlan({ storedFilters: { lookbackMonths: 1, maxMessages: null }, now: new Date() }),
+      expectNew: [],
+      expectNext: 20,
+    },
+    {
+      name: "insert throws (not UNIQUE): failed = held, mark stops below it",
+      seed: range(1, 10),
+      mark: 10,
+      rows: range(1, 20),
+      setup: (db) => db.exec(`CREATE TRIGGER p2_fault BEFORE INSERT ON messages WHEN NEW.external_id = 'p2-sw-0015' BEGIN SELECT RAISE(ABORT, 'p2 injected fault'); END`),
+      expectNew: [...gr(11, 14), ...gr(16, 20)],
+      expectNext: 14,
+    },
+    {
+      name: "the insert changed nothing (another writer won): present, the mark passes it",
+      seed: range(1, 10),
+      mark: 10,
+      rows: range(1, 20),
+      setup: (db) => db.exec(`CREATE TRIGGER p2_ignore BEFORE INSERT ON messages WHEN NEW.external_id = 'p2-sw-0015' BEGIN SELECT RAISE(IGNORE); END`),
+      expectNew: [...gr(11, 14), ...gr(16, 20)],
+      expectNext: 20,
+    },
+    {
+      name: "out-of-order arrival (older date, newer ROWID): stored",
+      seed: range(1, 10),
+      mark: 10,
+      rows: range(1, 20, (n) => (n === 15 ? { minutesAgo: 5000 } : {})),
+      expectNew: gr(11, 20),
+      expectNext: 20,
+    },
+    {
+      name: "a tapback is a new row: stored as a reaction",
+      seed: range(1, 10),
+      mark: 10,
+      rows: range(1, 12, (n) => (n === 12 ? { text: null, assocType: 2000, assocGuid: "p:0/p2-sw-0011" } : {})),
+      expectNew: gr(11, 12),
+      expectNext: 12,
+    },
+    {
+      name: "an edit or unsend changes an existing row: read as present, the stored row is unchanged",
+      seed: range(1, 20),
+      mark: 20,
+      rows: range(1, 20, (n) => (n === 18 ? { text: "edited later" } : {})),
+      expectNew: [],
+      expectNext: 20,
+    },
+    {
+      name: "a restored Messages database with X >= M: new GUIDs below M - 200 wait for the full walk",
+      seed: range(1, 400),
+      mark: 400,
+      rows: range(1, 400, (n) => (n <= 150 ? { guid: `p2-rs-${n}` } : {})),
+      expectNew: [],
+      expectNext: 400,
+      rowsRead: 200,
+    },
+  ];
+
+  it.each(SWEEP.map((c) => [c.name, c] as const))("sweep: %s", async (_name, c) => {
+    if (c.seed) await walk(c.seed, c.plan ? c.plan() : allTime());
+    const before = new Set(guidsOf(mockDb!));
+    c.setup?.(mockDb!);
+    const released = c.name.includes("released by D1") ? new Set([13]) : undefined;
+    const { r, fp } = await fastRun(c.rows, c.mark, { plan: c.plan ? c.plan() : allTime(), released });
+    expect(r.success).toBe(true);
+    expect(r.cancelled).toBeFalsy();
+    const added = guidsOf(mockDb!).filter((x) => !before.has(x));
+    expect(added).toEqual([...c.expectNew].sort());
+    expect(fp.nextMark).toBe(c.expectNext);
+    if (c.filled !== undefined) expect(fp.batchFilled).toBe(c.filled);
+    if (c.shrunk !== undefined) expect(fp.shrunk).toBe(c.shrunk);
+    if (c.rowsRead !== undefined) expect(fp.rowsRead).toBe(c.rowsRead);
+  });
+
+  it("sweep: 300 skipped rows → the NEXT tick from the new mark reads at most 200 rows", async () => {
+    await walk(range(1, 10));
+    const rows = [...range(1, 10), ...range(11, 310, () => ({ text: "" }))];
+    const first = await fastRun(rows, 10);
+    expect(first.fp.nextMark).toBe(310);
+    const second = await fastRun(null, first.fp.nextMark);
+    expect(second.fp.rowsRead).toBe(200);
+  });
+
+  it("sweep: a row committed after the MAX read (ROWID > X) is dropped this tick and stored the next", async () => {
+    await walk(range(1, 10));
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const windowSql = require("../db/macosMessageWindowSql");
+    const spy = jest.spyOn(windowSql, "selectMaxMessageRowId").mockResolvedValueOnce(15);
+    const first = await fastRun(range(1, 20), 10);
+    spy.mockRestore();
+    expect(guidsOf(mockDb!)).toEqual(gr(1, 15));
+    expect(first.fp.nextMark).toBe(15);
+    await fastRun(null, first.fp.nextMark);
+    expect(guidsOf(mockDb!)).toEqual(gr(1, 20));
+  });
+
+  it("sweep: the wall clock moved back a day changes nothing in the selection", async () => {
+    await walk(range(1, 10));
+    const real = Date.now();
+    const nowSpy = jest.spyOn(Date, "now").mockImplementation(() => real - 24 * 3600 * 1000);
+    try {
+      const { fp } = await fastRun(range(1, 20), 10);
+      expect(fp.nextMark).toBe(20);
+      expect(guidsOf(mockDb!)).toEqual(gr(1, 20));
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("C-FAST-4: a row with no chat link is never stored over 5 ticks, rows above it are; once its join appears it is stored in its conversation", async () => {
+    await walk(range(1, 10));
+    let mark = 10;
+    const held = range(1, 20, (n) => (n === 13 ? { chat: null } : {}));
+    for (let t = 0; t < 5; t++) {
+      const { fp } = await fastRun(held, mark);
+      expect(fp.blockedRowIds).toEqual([13]);
+      mark = fp.nextMark;
+      expect(mark).toBe(12);
+      expect(guidsOf(mockDb!)).not.toContain("p2-sw-0013");
+    }
+    expect(guidsOf(mockDb!)).toEqual([...gr(1, 12), ...gr(14, 20)]);
+    const { fp } = await fastRun(range(1, 20), mark);
+    expect(fp.nextMark).toBe(20);
+    const row = mockDb!.prepare("SELECT thread_id FROM messages WHERE external_id = 'p2-sw-0013'").get() as { thread_id: string };
+    expect(row.thread_id).toBe("macos-chat-1");
+  });
+
+  it("C-FAST-6 (fast path): a thread-less stored row in the page is put into its conversation and reported to the sink", async () => {
+    await walk(range(1, 20, (n) => (n === 15 ? { chat: null } : {})));
+    const id15 = (mockDb!.prepare("SELECT id FROM messages WHERE external_id = 'p2-sw-0015'").get() as { id: string }).id;
+    const { r, sinks } = await fastRun(range(1, 20), 20);
+    expect(r.threadsRepaired).toBe(1);
+    expect(sinks.flat()).toEqual([id15]);
+    const row = mockDb!.prepare("SELECT thread_id FROM messages WHERE id = ?").get(id15) as { thread_id: string };
+    expect(row.thread_id).toBe("macos-chat-1");
+  });
+
+  it("C-FAST-9: the fast run never touches thread names", async () => {
+    await walk(range(1, 10));
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const helpers = require("../macOSMessagesImportService/importHelpers");
+    const spy = jest.spyOn(helpers, "syncMacChatThreadNames");
+    try {
+      await fastRun(range(1, 20), 10);
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("C-FAST-15: ids of committed batches reach the sink when batch 3 of 5 throws (the run fails)", async () => {
+    mockDb!.exec(`CREATE TRIGGER p2_full BEFORE INSERT ON messages WHEN NEW.external_id = 'p2-sw-0250' BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+    const { r, sinks } = await fastRun(range(1, 500), 0);
+    expect(r.success).toBe(false);
+    expect(sinks).toHaveLength(2);
+    const stored = (mockDb!.prepare("SELECT id FROM messages WHERE user_id = ? ORDER BY id").all(USER) as Array<{ id: string }>).map((x) => x.id);
+    expect(stored).toHaveLength(200);
+    expect([...sinks.flat()].sort()).toEqual(stored);
+  });
+
+  it("C-FAST-16: a nothing-new fast tick writes 0 info lines and never enters the attachment stage", async () => {
+    await walk(range(1, 30, (n) => (n % 5 === 0 ? { att: 1 } : {})));
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const log = require("../logService").default;
+    (log.info as jest.Mock).mockClear();
+    attCalls.length = 0;
+    const { fp } = await fastRun(range(1, 30, (n) => (n % 5 === 0 ? { att: 1 } : {})), 30);
+    expect(fp.stored).toBe(0);
+    expect((log.info as jest.Mock).mock.calls.map((c) => String(c[0]))).toEqual([]);
+    expect(attCalls).toHaveLength(0);
+  });
+
+  it("the attachment stage gets the new rows' attachments only, with the page's messages", async () => {
+    await walk(range(1, 30, (n) => (n % 5 === 0 ? { att: 1 } : {})));
+    attCalls.length = 0;
+    await fastRun(range(1, 40, (n) => (n % 5 === 0 ? { att: 1 } : {})), 30);
+    expect(attCalls).toHaveLength(1);
+    const atts = attCalls[0][1] as Array<{ message_id: number }>;
+    expect(atts.map((a) => a.message_id)).toEqual([35, 40]);
+  });
+
+  it("C-PREF-P2-1 (service half): a plan without attachments reads none and offers none", async () => {
+    await walk(range(1, 10));
+    attCalls.length = 0;
+    const plan = testImportPlan({ storedFilters: { lookbackMonths: null, maxMessages: null, skipAttachments: true } });
+    expect(plan.fetchAttachments).toBe(false);
+    await fastRun(range(1, 20, (n) => (n % 5 === 0 ? { att: 1 } : {})), 10, { plan });
+    expect(attCalls).toHaveLength(0);
+  });
+
+  it("C-ACID-1: a row the fast run stores in a linked conversation is marked in the same statement (deal and 'all' level)", async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { ensureCloudSyncTriggers } = require("../db/cloudSyncTriggers");
+    expect(ensureCloudSyncTriggers(mockDb!).ok).toBe(true);
+    const deal = "p2-deal-0002";
+    mockDb!.prepare(`INSERT INTO transactions (id, user_id, property_address, status) VALUES (?, ?, '2 Fixture Way', 'active')`).run(deal, USER);
+    mockDb!
+      .prepare(
+        `INSERT INTO cloud_sync_settings (project_ref, user_id, enabled, local_confirmed_at, notice_version, accepted_at, last_state_at)
+         VALUES ('test-project.supabase.co', ?, 1, '2026-11-01T00:00:00.000Z', 1, '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z')`,
+      )
+      .run(USER);
+    mockDb!.prepare(`INSERT INTO cloud_sync_scope_seen (project_ref, owner_user_id, seen_at) VALUES ('test-project.supabase.co', ?, '2026-12-06T00:00:00.000Z')`).run(USER);
+    mockDb!
+      .prepare(`INSERT INTO communications (id, user_id, transaction_id, thread_id, link_source) VALUES ('p2-comm-2', ?, ?, 'macos-chat-1', 'auto')`)
+      .run(USER, deal);
+    mockDb!.exec("DELETE FROM cloud_sync_dirty; DELETE FROM cloud_sync_scope_dirty;");
+    await fastRun(range(1, 3), 0);
+    const dirty = mockDb!.prepare("SELECT transaction_id FROM cloud_sync_dirty").all() as Array<{ transaction_id: string }>;
+    expect(dirty.map((d) => d.transaction_id)).toEqual([deal]);
+    const scope = mockDb!.prepare("SELECT COUNT(*) AS n FROM cloud_sync_scope_dirty WHERE source_table = 'messages'").get() as { n: number };
+    expect(scope.n).toBe(3);
+  });
+
+  it("C-FAST-11: parity — a full walk to ROWID k then the fast run stores the same rows as one full walk", async () => {
+    const rows = corpus().map((r) => (r.chat === null ? { ...r, chat: 2 } : r));
+    // DB A: one full walk.
+    await walk(rows);
+    const a = storedRows(mockDb!);
+    const aAtt = attCalls.map((c) => (c[1] as Array<{ message_guid: string }>).map((x) => x.message_guid)).flat();
+    // DB B: a full walk to ROWID 25, then the fast run from 25.
+    mockDb!.close();
+    mockDb = openTestDb();
+    mockDb.exec(SCHEMA_SQL);
+    mockDb.prepare(`INSERT INTO users_local (id, email, oauth_provider, oauth_id) VALUES (?, ?, 'google', 'oauth-p2')`).run(USER, "agent@example.com");
+    attCalls.length = 0;
+    await walk(rows.filter((r) => r.rowid <= 25));
+    const bWalkAtt = attCalls.map((c) => (c[1] as Array<{ message_guid: string }>).map((x) => x.message_guid)).flat();
+    attCalls.length = 0;
+    const { fp } = await fastRun(rows, 25);
+    expect(fp.nextMark).toBe(44);
+    const bFastAtt = attCalls.map((c) => (c[1] as Array<{ message_guid: string }>).map((x) => x.message_guid)).flat();
+    expect(storedRows(mockDb!)).toEqual(a);
+    expect([...bWalkAtt, ...bFastAtt].sort()).toEqual([...aAtt].sort());
   });
 });

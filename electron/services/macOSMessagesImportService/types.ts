@@ -96,10 +96,64 @@ export interface ImportRunOptions {
    * never cancel a later run. Never goes through `requestCancellation()`.
    */
   signal?: AbortSignal;
+  /**
+   * BACKLOG-4274: read one page above this mark instead of walking the window
+   * (the background texts check). Never combined with a force re-import.
+   */
+  fast?: FastPathRequest;
+  /**
+   * BACKLOG-4274 X5: called after each committed 100-row batch with the ids of
+   * the rows that batch stored or put into their conversation. Rows committed
+   * before a failure are therefore reported even when the run fails.
+   */
+  sink?: (batch: { messageIds: string[] }) => void;
+}
+
+/** BACKLOG-4274: what the texts check asks of one fast run. */
+export interface FastPathRequest {
+  /** Every ROWID at or below the mark is stored, present or skipped by rule. */
+  afterRowId: number;
+  /**
+   * Held ROWIDs whose one moved-up full walk has been asked for (D1): they are
+   * now skipped by rule, so the mark may pass them (the hourly walk stores them).
+   */
+  releasedRowIds?: ReadonlySet<number>;
+}
+
+/** BACKLOG-4274: the state of one chat.db ROWID after a fast run's store. */
+export type FastRowState = "stored" | "present" | "skipped" | "held" | "failed";
+
+/** BACKLOG-4274: what one fast run read and where its mark may move. */
+export interface FastPathOutcome {
+  /** The mark the run started from. */
+  mark: number;
+  /** `MAX(ROWID)` of chat.db's message table, read first. */
+  maxRowId: number;
+  /** The mark this run allows; applied by the caller only after `success && !cancelled`. */
+  nextMark: number;
+  /** Rows the page returned (join rows included). */
+  rowsRead: number;
+  stored: number;
+  present: number;
+  skipped: number;
+  held: number;
+  failed: number;
+  /** Held or failed ROWIDs, ascending (the mark stops below the first). */
+  blockedRowIds: number[];
+  /** The page hit its limit, or chat.db shrank below the mark: a full walk is wanted. */
+  batchFilled: boolean;
+  /** `MAX(ROWID)` was below the mark (rows deleted, or a restored Messages database). */
+  shrunk: boolean;
 }
 
 /** BACKLOG-4274: what the store stages need to know about the run they belong to. */
 export interface StoreRunContext {
+  /** BACKLOG-4274: a fast run — dedup over the page only, rows with no chat link held. */
+  fast?: { releasedRowIds?: ReadonlySet<number> };
+  /** BACKLOG-4274 X5: see `ImportRunOptions.sink`. */
+  sink?: (batch: { messageIds: string[] }) => void;
+  /** BACKLOG-4274: the attachment stage looks up stored messages for these GUIDs only. */
+  existingScope?: readonly string[];
   /** This run's signal (never `this.abortController`, which a later run may own). */
   signal?: AbortSignal;
   /**
@@ -120,6 +174,8 @@ export interface StoreMessagesResult {
   messageIdMap: Map<string, string>;
   /** BACKLOG-4274 S1: their GUIDs, in commit order. */
   repairedGuids: string[];
+  /** BACKLOG-4274: per chat.db ROWID, on a fast run only. */
+  rowStates?: Map<number, FastRowState>;
 }
 
 /**
@@ -131,6 +187,14 @@ export interface MacOSImportResult {
   messagesSkipped: number;
   /** BACKLOG-4274 S1: stored texts put into their conversation by this run (delta imports). */
   threadsRepaired?: number;
+  /** BACKLOG-4274: a fast run's outcome (only when `ImportRunOptions.fast` was given). */
+  fastPath?: FastPathOutcome;
+  /**
+   * BACKLOG-4274: `MAX(ROWID)` read right after chat.db opened, before the walk —
+   * a background full run only. The caller's mark seed (applied only after
+   * `success && !cancelled`).
+   */
+  seedMaxRowId?: number | null;
   attachmentsImported: number;
   attachmentsUpdated: number; // TASK-1122: Count of attachments with updated message_id after re-sync
   attachmentsSkipped: number;

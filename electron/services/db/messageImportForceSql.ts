@@ -383,3 +383,20 @@ export function repairThreadParams(userId: string, threadId: string, externalId:
   const force = forceSetMessages(macOSForceSetFor(userId));
   return [threadId, externalId, ...force.params];
 }
+
+/** The ids of THIS user's stored messages with these external ids (the X5 sink's repaired rows). */
+export function selectMessageIdsForUserIn(
+  db: DatabaseType,
+  userId: string,
+  externalIds: readonly string[],
+): Array<{ id: string; external_id: string }> {
+  const out: Array<{ id: string; external_id: string }> = [];
+  for (const part of chunkList(Array.from(new Set(externalIds)), FAST_PATH_BIND_CHUNK)) {
+    out.push(
+      ...(db
+        .prepare(`SELECT id, external_id FROM messages WHERE user_id = ? AND external_id IN (${marks(part.length)})`)
+        .all(userId, ...part) as Array<{ id: string; external_id: string }>),
+    );
+  }
+  return out;
+}
