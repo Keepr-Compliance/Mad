@@ -862,13 +862,34 @@ describe("the mark moves only after a complete round", () => {
     expect(persistedMark(GMAIL_ACCT)).toBe("2026-07-01T12:00:00.000Z");
   });
 
-  it("an account with no email_sync_state row gets no row; its mark lives only in the carry", async () => {
-    mockOutlookSearch.mockImplementation(serve(mailbox("outlook", 1, "2026-07-01T12:00:00.000Z"), 1000));
+  // Ruling after run A (point 2, control ii). Before: "an account with no
+  // state row gets no row; its mark lives only in the carry" (UPDATE only).
+  // Now: the mark is persisted for every account, so a restart in the middle
+  // of a truncation gap resumes from it instead of from the newest stored row.
+  it("an account with NO state row: truncated round → restart → the first run starts from the persisted mark and walks the gap", async () => {
+    // A complete round on a mailbox with no state row persists its mark.
+    mockOutlookSearch.mockImplementation(serve(mailbox("outlook", 1, "2026-07-01T00:00:00.000Z"), 1000));
+    await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T00:00:00.000Z");
 
-    const r = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
+    // After a long absence: 1,500 newer messages, round 1 truncated, no gap round yet.
+    const box = [...mailbox("outlook", 1, "2026-07-01T00:00:00.000Z"), ...mailbox("outlook", 1500, "2026-07-02T12:00:00.000Z", 60_000, "late")];
+    mockOutlookSearch.mockImplementation(serve(box, 1000));
+    const r1 = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3, maxGapRounds: 0 });
+    expect(reportFor(r1, "outlook")?.carry.gap).not.toBeNull();
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T00:00:00.000Z");
 
-    expect(reportFor(r, "outlook")?.carry.mark).toBe("2026-07-01T12:00:00.000Z");
-    expect((db.prepare(`SELECT COUNT(*) AS n FROM email_sync_state`).get() as { n: number }).n).toBe(0);
+    // Quit and start again: nothing in memory.
+    emailSyncService.forgetMailboxCarry();
+    mockOutlookSearch.mockClear();
+
+    const r2 = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3, maxGapRounds: 2 });
+
+    expect(incrementalAfter(mockOutlookSearch)).toBe("2026-06-30T23:30:00.000Z");
+    expect(rangesOf(mockOutlookSearch).filter((x) => x.before !== null).length).toBeGreaterThan(0);
+    expect(storedExternalIds()).toHaveLength(1501);
+    expect(reportFor(r2, "outlook")?.carry.gap).toBeNull();
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-02T12:00:00.000Z");
   });
 });
 

@@ -3090,7 +3090,7 @@ class EmailSyncService {
         run.carry = { mark, gap: null, pendingMark: null };
         if (run.accountId && mark) {
           try {
-            advanceReconciledMark(userId, run.accountId, mark);
+            advanceReconciledMark(userId, run.accountId, run.provider === "outlook" ? "microsoft" : "google", mark);
           } catch (markError) {
             logService.warn("Could not persist the email coverage mark", "EmailSyncService", {
               provider: run.provider,
