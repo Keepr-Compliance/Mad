@@ -937,14 +937,6 @@ class MacOSMessagesImportService {
       };
 
       try {
-        // BACKLOG-4274: the background texts check's fast run — one page above its mark.
-        if (fast) {
-          return await this.runFastPage(userId, startTime, plan, dbAll, dbClose, aborted, fast, runSignal, options?.sink);
-        }
-        // BACKLOG-4274: a background full walk reads MAX(ROWID) FIRST, before the walk,
-        // so a mark seeded from it never passes a row the walk did not see.
-        const seedMaxRowId = options?.background ? await selectMaxMessageRowId(dbAll) : undefined;
-
         // BACKLOG-2772: the cutoff is READ from the plan, never recomputed here.
         // The arithmetic still lives in `computeImportCutoffNano` — the plan is
         // where its single result is carried. Recomputing it from a filter bag
@@ -952,7 +944,9 @@ class MacOSMessagesImportService {
         // estimate that had just been shown for it (BACKLOG-2760).
         const appleDateCutoffNano: number | null = plan.cutoffNano;
         if (appleDateCutoffNano !== null) {
-          logService.info(
+          // BACKLOG-4274 C-FAST-16: a fast check runs every minute; its lines are debug.
+          (fast ? logService.debug : logService.info).call(
+            logService,
             `Date filter: cutoff ${plan.fetchStartISO} (mode=${plan.mode}, ` +
               `overrides=${plan.overrides.map((o) => o.kind).join(",") || "none"})`,
             MacOSMessagesImportService.SERVICE_NAME
@@ -968,6 +962,15 @@ class MacOSMessagesImportService {
           cutoffNano: plan.cutoffNano,
           protectedSpans: plan.protectedSpans,
         };
+
+        // BACKLOG-4274: the background texts check's fast run — one page above its
+        // mark, over this same window.
+        if (fast) {
+          return await this.runFastPage(userId, startTime, plan, window, dbAll, dbClose, aborted, fast, runSignal, options?.sink);
+        }
+        // BACKLOG-4274: a background full walk reads MAX(ROWID) FIRST, before the walk,
+        // so a mark seeded from it never passes a row the walk did not see.
+        const seedMaxRowId = options?.background ? await selectMaxMessageRowId(dbAll) : undefined;
 
         // BACKLOG-2280: Reactions ARE imported now (stored + attached at render).
         // The counts and the SELECT must therefore cover the SAME scope, INCLUDING
@@ -1649,6 +1652,8 @@ class MacOSMessagesImportService {
     userId: string,
     startTime: number,
     plan: ImportPlan,
+    /** The run's window, built once in `doImport` from the plan. */
+    window: MessageWindow,
     dbAll: Parameters<typeof selectMessageBatch>[0],
     dbClose: () => Promise<void>,
     aborted: () => boolean,
@@ -1693,7 +1698,6 @@ class MacOSMessagesImportService {
       return done(empty({ nextMark: maxRowId, batchFilled: true, shrunk: true }));
     }
 
-    const window: MessageWindow = { cutoffNano: plan.cutoffNano, protectedSpans: plan.protectedSpans };
     const cursor = Math.max(0, mark - FAST_PATH_OVERLAP_ROWS);
     const page = await selectMessageBatch<RawMacMessage>(dbAll, window, null, cursor, FAST_PATH_PAGE_LIMIT);
     const filled = page.length >= FAST_PATH_PAGE_LIMIT;
