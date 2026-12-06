@@ -750,6 +750,29 @@ describe("the mark moves only after a complete round", () => {
     expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T12:00:00.000Z");
   });
 
+  it("a receipt time after the run start never becomes the pending mark or the mark", async () => {
+    const future = outlookEmail({ externalId: "row-2099", receivedAt: "2099-01-01T00:00:00.000Z" });
+    // Truncated: the future row plus 999 others fill the 1,000 cap.
+    mockOutlookSearch.mockImplementation(serve([future, ...mailbox("outlook", 1200, "2026-07-01T12:00:00.000Z")], 1000));
+    const runStart = new Date().toISOString();
+
+    const r1 = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3, maxGapRounds: 0 });
+
+    const pending = reportFor(r1, "outlook")!.carry.pendingMark;
+    expect(pending).toBe("2026-07-01T12:00:00.000Z");
+    expect(pending! <= runStart).toBe(true);
+    expect(persistedMark(OUTLOOK_ACCT)).toBeNull();
+
+    // Complete: the same future row with two others, under the cap.
+    emailSyncService.forgetMailboxCarry();
+    mockOutlookSearch.mockImplementation(serve([future, ...mailbox("outlook", 2, "2026-07-01T12:00:00.000Z", 60_000, "c")], 1000));
+    db.prepare(`DELETE FROM emails WHERE user_id = ?`).run(USER);
+
+    await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
+
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T12:00:00.000Z");
+  });
+
   it("truncated round 1 (returned == cap) keeps the mark and opens a gap", async () => {
     seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T00:00:00.000Z");
     // A mark is only ever set over rows that are stored: the row at the mark.
