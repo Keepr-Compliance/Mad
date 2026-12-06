@@ -185,7 +185,7 @@ describe("emailCheck — skips decided by the check", () => {
   it("a check refused busy by a manual sync does not take that sync's start as its own: a fast call 2 min later fetches nothing", async () => {
     const f = fakes();
     // As the service does: a refused call is not a start (it records only runs it began).
-    f.deps.precache = jest.fn(async (userId: string, o: PrecacheRunOptions) => {
+    f.deps.precache = jest.fn(async (userId: string, o: PrecacheRunOptions): Promise<PrecacheRunResult> => {
       f.state.calls.push({ userId, o, at: Date.now() });
       return { fetched: 0, stored: 0, error: "Precache already in progress", alreadyInProgress: true };
     });
