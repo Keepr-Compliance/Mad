@@ -30,6 +30,7 @@ import {
 } from "../cloudSync/projection";
 import { CLOUD_SYNC_TODO_TABLES, CLOUD_SYNC_TODO_TABLES_DDL, CLOUD_SYNC_TODO_TRIGGERS } from "./cloudSyncTodoSql";
 import { DEAL_ARCHIVE_DDL, DEAL_ARCHIVE_TABLE } from "./cloudSyncDealArchive";
+import { buildScopeTriggers, CLOUD_SYNC_SCOPE_DDL, CLOUD_SYNC_SCOPE_TABLES } from "./cloudSyncScopeSql";
 
 export const CLOUD_SYNC_TABLES_DDL = `CREATE TABLE IF NOT EXISTS cloud_sync_install (
   project_ref  TEXT PRIMARY KEY,
@@ -87,7 +88,8 @@ CREATE TABLE IF NOT EXISTS cloud_sync_runs (
   error_code    TEXT
 );
 ${CLOUD_SYNC_TODO_TABLES_DDL}
-${DEAL_ARCHIVE_DDL}`;
+${DEAL_ARCHIVE_DDL}
+${CLOUD_SYNC_SCOPE_DDL}`;
 
 export const CLOUD_SYNC_TABLES = [
   "cloud_sync_install",
@@ -97,6 +99,7 @@ export const CLOUD_SYNC_TABLES = [
   "cloud_sync_runs",
   ...CLOUD_SYNC_TODO_TABLES,
   DEAL_ARCHIVE_TABLE,
+  ...CLOUD_SYNC_SCOPE_TABLES,
 ] as const;
 
 // ---------------------------------------------------------------- triggers
@@ -268,6 +271,12 @@ export const MESSAGE_TRIGGERS: readonly CloudSyncTriggerSpec[] = [
   }),
 ];
 
+/**
+ * BACKLOG-4271 S3-C: the six "all"-level marks (cloudSyncScopeSql.ts) — every text and email of an owner whose
+ * "level all" marker exists, with or without a deal. Gated per owner; they mark nothing without the marker.
+ */
+export const SCOPE_TRIGGERS: readonly CloudSyncTriggerSpec[] = buildScopeTriggers(MESSAGE_TRIGGER_COLUMNS, EMAIL_TRIGGER_COLUMNS);
+
 export const CLOUD_SYNC_TRIGGERS: readonly CloudSyncTriggerSpec[] = [
   spec("trg_cloud_sync_tx_insert", "transactions", "INSERT", markBody("NEW.id"), { transactions: ["id", "user_id"] }, OWNER_GATE("NEW.user_id")),
   spec(
@@ -328,6 +337,8 @@ export const CLOUD_SYNC_TRIGGERS: readonly CloudSyncTriggerSpec[] = [
   ...CLOUD_SYNC_TODO_TRIGGERS,
   // BACKLOG-4263 P5: a deal's attached emails and texts (selection: cloudSyncMessagesDb.ts).
   ...MESSAGE_TRIGGERS,
+  // BACKLOG-4271 S3-C: the "all" upload level's marks. Same lifecycle rule.
+  ...SCOPE_TRIGGERS,
 ];
 
 // ---------------------------------------------------------------- engine statements

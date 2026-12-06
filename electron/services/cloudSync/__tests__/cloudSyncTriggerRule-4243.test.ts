@@ -42,8 +42,9 @@ const turnOn = (db: TestDb, user = USER_A, project = PROJECT) =>
   enableForUser(db, project, user, { noticeVersion: 1, acceptedAt: "2026-11-01T00:00:00.000Z" });
 
 describe(`Keepr Cloud trigger rule R1 [${DRIVER}]`, () => {
-  it("there are 31 triggers (16 dirty-mark, 6 todo capture, 9 email and text marks: BACKLOG-4263 PR-4a removed the 6 checklist/item dirty-mark triggers, P5 added 9)", () => {
-    expect(CLOUD_SYNC_TRIGGERS).toHaveLength(31);
+  it("there are 37 triggers (16 dirty-mark, 6 todo capture, 9 email and text marks, 6 \"all\"-level marks: BACKLOG-4263 PR-4a removed the 6 checklist/item dirty-mark triggers, P5 added 9, BACKLOG-4271 S3-C added 6)", () => {
+    expect(CLOUD_SYNC_TRIGGERS).toHaveLength(37);
+    expect(CLOUD_SYNC_TRIGGERS.filter((t) => t.name.startsWith("trg_cloud_sync_scope_"))).toHaveLength(6);
     expect(CLOUD_SYNC_TRIGGERS.filter((t) => t.name.startsWith("trg_cloud_sync_todo_"))).toHaveLength(6);
     for (const gone of ["checklist_insert", "checklist_update", "checklist_delete", "item_insert", "item_update", "item_delete"]) {
       expect(CLOUD_SYNC_TRIGGERS.map((t) => t.name)).not.toContain(`trg_cloud_sync_${gone}`);
@@ -164,7 +165,7 @@ describe(`Keepr Cloud trigger rule R1 [${DRIVER}]`, () => {
     const db = freshDb({ triggers: false });
     ensureCloudSyncTriggers(db); // what an earlier build did on every open
     expect(triggers(db)).toEqual(ALL);
-    expect(applyCloudSyncTriggerRule(db)).toMatchObject({ wanted: false, dropped: 31 });
+    expect(applyCloudSyncTriggerRule(db)).toMatchObject({ wanted: false, dropped: 37 });
     expect(triggers(db)).toEqual([]);
   });
 

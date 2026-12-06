@@ -57,9 +57,17 @@ const AUTHOR_COLUMNS = [
 /** `git show b5fdc730c:electron/database/schema.sql | shasum -a 256` (the last v84 build). */
 const V84_SCHEMA_SHA256 = "a20726453526e70c70756b1a0cad24ce398bd8fd75da2de19ed5094d14fa14bc";
 
-/** This build's schema.sql without the v85 block (two comment lines and the eight columns). */
+/** BACKLOG-4271 S3-C: schema.sql's v86 block (its comment lines through its END line), removed for an older build's file. */
+function withoutV86(text: string): string {
+  const lines = text.split("\n");
+  const start = lines.findIndex((l) => l.includes("BACKLOG-4271 S3-C (migration v86"));
+  const end = lines.findIndex((l) => l.includes("BACKLOG-4271 S3-C END"));
+  return start < 0 || end < start ? text : [...lines.slice(0, start), ...lines.slice(end + 1)].join("\n");
+}
+
+/** This build's schema.sql without the v85 block (two comment lines and the eight columns) and the v86 block. */
 function v84Schema(): string {
-  const lines = SCHEMA.split("\n");
+  const lines = withoutV86(SCHEMA).split("\n");
   const start = lines.findIndex((l) => l.includes("BACKLOG-4263 PR-11c (migration v85"));
   if (start < 0) throw new Error("v85 block not found in schema.sql");
   return [...lines.slice(0, start), ...lines.slice(start + 10)].join("\n");
@@ -184,6 +192,8 @@ describe(`migration v85: item author columns (${DRIVER})`, () => {
   it("V85e v85 follows v84 and the chain has no gap", () => {
     const versions = migrations().map((m) => m.version);
     expect(versions.indexOf(85)).toBe(versions.indexOf(84) + 1);
-    expect(Math.max(...versions)).toBe(85);
+    // BACKLOG-4271 S3-C: v86 follows v85.
+    expect(versions.indexOf(86)).toBe(versions.indexOf(85) + 1);
+    expect(Math.max(...versions)).toBe(86);
   });
 });
