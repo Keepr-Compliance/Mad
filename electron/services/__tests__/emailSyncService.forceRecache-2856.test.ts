@@ -342,7 +342,9 @@ describe("BACKLOG-2856 — force re-cache re-fetches the whole window", () => {
     await emailSyncService.precacheEmails(USER);
 
     const { after } = mockOutlookSearch.mock.calls[0][0] as { after: Date };
-    expect(after.toISOString()).toBe("2026-06-01T00:00:00.000Z");
+    // BACKLOG-4274 P4: the newest cached row minus the 30-minute overlap every
+    // non-force start now carries (`INCREMENTAL_OVERLAP_MS`).
+    expect(after.toISOString()).toBe("2026-05-31T23:30:00.000Z");
   });
 
   /**

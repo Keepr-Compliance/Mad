@@ -11,7 +11,8 @@
  *   1. texts check (fast path; or the full walk at the first check after the database opens, on wake, every
  *      60 min, when the last full walk was another user's, or when the check asks for one). A full walk that
  *      completes, returns skipped === null without completing (failed), or throws is recorded; cancelled or busy keeps
- *      it due;
+ *      it due. A fast tick's filled page or held row moves the next walk up, except within 60 min after this
+ *      user's failed walk (S2);
  *   2. email check, when its own cadence is due (emailMinutes = max(checkMinutes, 5)) or its own full walk is due.
  *      Email keeps its own "full due" (first check, wake, every 60 min, when the last was another user's), cleared
  *      only when an email check run in full mode returns skipped === null or throws (a failed walk). A texts walk
@@ -172,6 +173,11 @@ export class BackgroundSyncScheduler {
   private lastEmailAt: number | null = null;
   private appliedIntervalMs: number | null = null;
   private waitingLoggedFor: string | null = null;
+  /**
+   * BACKLOG-4274 S2 (PR #3681 review): when each user's last texts full walk FAILED (returned without completing,
+   * neither cancelled nor busy, or threw). A completed walk removes the entry. In memory.
+   */
+  private readonly failedWalkAt = new Map<string, number>();
   /** Users whose stored rows may not all be linked: the next tick runs the full link for them. In memory. */
   private readonly fullLinkOwed = new Set<string>();
   private readonly gateListeners = new Set<(g: GateState) => void>();
@@ -404,6 +410,12 @@ export class BackgroundSyncScheduler {
 
   // ------------------------------------------------------------ tick
 
+  /** S2: this user's last full walk failed less than 60 min before `now`. */
+  private walkFailedWithinHour(userId: string, now: number): boolean {
+    const at = this.failedWalkAt.get(userId);
+    return at !== undefined && now - at < FULL_WALK_EVERY_MS;
+  }
+
   /** Still the same user, still S-RUN, not told to stop. */
   private stillRunning(userId: string, signal: AbortSignal): boolean {
     return !signal.aborted && !this.stopped && this.gate.sRun && this.sessionUserId === userId;
@@ -456,15 +468,23 @@ export class BackgroundSyncScheduler {
             this.fullWalkDue = false;
             this.lastFullWalkAt = started;
             this.lastFullWalkUser = userId;
+            this.failedWalkAt.set(userId, started);
           }
         } else if (!texts.cancelled && texts.skipped === null) {
           if (full) {
             this.fullWalkDue = false;
             this.lastFullWalkAt = started;
             this.lastFullWalkUser = userId;
+            // A full tick that returned without walking (not cancelled, not busy) is a failed walk.
+            if (texts.ranFullWalk) this.failedWalkAt.delete(userId);
+            else this.failedWalkAt.set(userId, started);
           }
           // Only from a fast tick: a full walk that reported either flag would otherwise run again every tick.
-          if (!full && (texts.batchFilled || texts.heldEscalation)) this.fullWalkDue = true;
+          // S2: and not within 60 min after this user's failed walk — while walks fail, a page that stays full or a
+          // new held row would run a walk every second tick; the hourly walk retries.
+          if (!full && (texts.batchFilled || texts.heldEscalation) && !this.walkFailedWithinHour(userId, started)) {
+            this.fullWalkDue = true;
+          }
         }
         if (email && email.skipped === null) this.lastEmailAt = started;
         // 2b: email's full walk is done when a full-mode run completed, or threw (a failed walk: the next one is

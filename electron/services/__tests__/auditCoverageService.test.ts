@@ -62,12 +62,22 @@ function makeDb(): DatabaseType {
       duplicate_of TEXT,
       associated_message_type INTEGER
     );
+    -- BACKLOG-4274 P4: the real column set (schema.sql email_sync_state, all
+    -- present since migration v46), so the floor query reads the table it
+    -- reads in production. Foreign key omitted (no users_local here).
     CREATE TABLE email_sync_state (
-      user_id TEXT,
-      account_id TEXT,
-      provider TEXT,
-      phase TEXT DEFAULT 'active',
+      user_id TEXT NOT NULL,
+      account_id TEXT NOT NULL,
+      provider TEXT NOT NULL CHECK (provider IN ('google', 'microsoft')),
+      phase TEXT NOT NULL DEFAULT 'active' CHECK (phase IN ('active', 'cleared', 'invalid')),
+      cursor TEXT,
+      newest_cached_at DATETIME,
       oldest_cached_at DATETIME,
+      last_reconciled_at DATETIME,
+      last_error TEXT,
+      failure_count INTEGER NOT NULL DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       PRIMARY KEY (user_id, account_id)
     );
     CREATE TABLE transactions (

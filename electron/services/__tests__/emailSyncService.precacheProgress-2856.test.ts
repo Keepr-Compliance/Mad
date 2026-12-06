@@ -1202,6 +1202,11 @@ describe("the message count never retracts", () => {
       1000, // inbox, mid-page
       2000, // inbox's 2,099, clamped to the 2,000 the call was passed
       2000, // the folder walk holds the mark
+      // BACKLOG-4274 P4: 2,000 returned is over Outlook's 1,000 round cap, so
+      // the run walks 2 gap rounds and reports each. This mock returns the same
+      // 2,000 every call: 0 new after de-duplication, so each shows 2,000.
+      2000, // gap round 1
+      2000, // gap round 2
       2000, // the boundary: the run's total, 2,000 from the inbox + 0 new
       2000, // FETCH_DONE
     ]);
