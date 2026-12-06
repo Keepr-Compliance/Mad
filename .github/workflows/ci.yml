@@ -1449,6 +1449,7 @@ jobs:
             m2)
               for d in backlog-4271-m2; do
                 gate "$T/$d/gen.py" check
+                gate "$T/$d/gen.py" check --pr
                 gate "$T/$d/gen.py" selftest
                 negative "$T/$d/gen.py" selftest --control-green-ok
               done
