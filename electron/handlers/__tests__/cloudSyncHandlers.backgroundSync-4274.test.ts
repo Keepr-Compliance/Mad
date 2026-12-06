@@ -12,11 +12,15 @@ type Listener = (...args: unknown[]) => void;
 const mockPower: Record<string, Listener[]> = {};
 const mockApp: Record<string, Listener[]> = {};
 const mockHandle = jest.fn();
+// A registration the test makes throw, by name.
+let mockThrowOn: string | null = null;
+let mockSessionCalls = 0;
 jest.mock("electron", () => ({
   app: {
     isPackaged: true,
     getAppPath: jest.fn(() => "/app"),
     on: jest.fn((name: string, l: Listener) => {
+      if (name === mockThrowOn) throw new Error("boom");
       (mockApp[name] ??= []).push(l);
     }),
   },
@@ -24,6 +28,7 @@ jest.mock("electron", () => ({
   net: { isOnline: jest.fn(() => true) },
   powerMonitor: {
     on: jest.fn((name: string, l: Listener) => {
+      if (name === mockThrowOn) throw new Error("boom");
       (mockPower[name] ??= []).push(l);
     }),
   },
@@ -46,7 +51,14 @@ jest.mock("../../services/supabaseService", () => ({
 }));
 jest.mock("../../services/sessionService", () => ({ __esModule: true, default: { loadSession: jest.fn(async () => null) } }));
 jest.mock("../../services/sessionSecurityService", () => ({ __esModule: true, default: { getLastActivity: jest.fn(() => null) } }));
-jest.mock("../../services/authEvents", () => ({ onSessionChanged: jest.fn(() => () => undefined) }));
+// The scheduler's subscription is the third one the installer makes (identity, refreshSchedule, scheduler).
+jest.mock("../../services/authEvents", () => ({
+  onSessionChanged: jest.fn(() => {
+    mockSessionCalls++;
+    if (mockThrowOn === "session change" && mockSessionCalls === 3) throw new Error("boom");
+    return () => undefined;
+  }),
+}));
 jest.mock("../../services/deviceService", () => ({ getDeviceId: jest.fn(() => "device-4274") }));
 jest.mock("../featureGateHandlers", () => ({ isStrictFeatureAllowed: jest.fn(async () => false) }));
 
@@ -65,6 +77,8 @@ describe("installCloudSync: background sync wiring (BACKLOG-4274)", () => {
     mockHandle.mockImplementation(() => undefined);
     jest.restoreAllMocks();
     mockWarn.mockClear();
+    mockThrowOn = null;
+    mockSessionCalls = 0;
   });
 
   it("C-WAKE-1: resume kicks the upload once, through the scheduler, while the check gate is false", async () => {
@@ -100,6 +114,19 @@ describe("installCloudSync: background sync wiring (BACKLOG-4274)", () => {
     handOffBackgroundSyncSettings({ userId: "u-4274", bag: { backgroundSync: { checkMinutes: 0 } }, source: "write" });
     expect(handOff).toHaveBeenCalledWith({ userId: "u-4274", bag: { backgroundSync: { checkMinutes: 0 } }, source: "write" });
   });
+
+  it.each(["session change", "resume", "suspend", "will-quit"])(
+    "S4: a throwing %s registration is logged and the engine and the other registrations still start",
+    (name) => {
+      mockThrowOn = name;
+      expect(installCloudSync()).not.toBeNull();
+      expect(getBackgroundSyncScheduler()).not.toBeNull();
+      expect(mockWarn).toHaveBeenCalledWith(`[BackgroundSync] could not register ${name}`, "BackgroundSync", { code: "Error" });
+      if (name !== "resume") expect(mockPower.resume).toHaveLength(1);
+      if (name !== "suspend") expect(mockPower.suspend).toHaveLength(1);
+      if (name !== "will-quit") expect(mockApp["will-quit"]).toHaveLength(1);
+    },
+  );
 
   it("a scheduler that fails to build: the engine stays installed and resume still kicks the upload", async () => {
     const kick = jest.spyOn(CloudSyncService.prototype, "kick").mockResolvedValue(null);

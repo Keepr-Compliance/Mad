@@ -182,6 +182,15 @@ export function getImportLock(): ImportLock | null {
 
 const BG_MODULE = "BackgroundSync";
 
+/** A registration that throws is logged and skipped; the cloud sync engine still starts. */
+function registerGuarded(what: string, register: () => unknown): void {
+  try {
+    register();
+  } catch (error) {
+    void logService.warn(`[BackgroundSync] could not register ${what}`, BG_MODULE, { code: error instanceof Error ? error.name : "unknown" });
+  }
+}
+
 /**
  * BACKLOG-4274: builds the scheduler beside the service. Never throws: a failure logs one warning, and the caller
  * keeps today's wiring (resume kicks the upload) so the cloud sync engine is never lost with it.
@@ -339,12 +348,12 @@ function installCloudSyncUnguarded(): CloudSyncService {
   onSessionChanged(() => service.refreshSchedule());
   if (scheduler) {
     // Subscribed after the identity and refreshSchedule (cloudSyncHandlers.sessionOrder-4263).
-    onSessionChanged((change) => void scheduler.onSessionChanged(change));
+    registerGuarded("session change", () => onSessionChanged((change) => void scheduler.onSessionChanged(change)));
     // BACKLOG-4274: wake kicks the upload first (always), then a full check if the gate allows (C-WAKE-1).
-    powerMonitor.on("resume", () => void scheduler.wake());
-    powerMonitor.on("suspend", () => scheduler.suspend());
+    registerGuarded("resume", () => powerMonitor.on("resume", () => void scheduler.wake()));
+    registerGuarded("suspend", () => powerMonitor.on("suspend", () => scheduler.suspend()));
     // will-quit, not before-quit: a quit cancelled with "Keep running" never reaches it (plan change 5).
-    app.on("will-quit", () => scheduler.stop());
+    registerGuarded("will-quit", () => app.on("will-quit", () => scheduler.stop()));
   } else {
     powerMonitor.on("resume", () => void service.kick());
   }
