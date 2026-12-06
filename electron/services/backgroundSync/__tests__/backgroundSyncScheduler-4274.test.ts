@@ -79,6 +79,8 @@ interface World {
   quitting: boolean;
   /** When set, replaces the session read (a slow read). */
   currentSession?: () => Promise<{ userId: string } | null>;
+  /** When true, reading the settings row throws (the database closed under the read). */
+  rowThrows?: boolean;
 }
 
 function harness(over: Partial<World> = {}) {
@@ -130,7 +132,10 @@ function harness(over: Partial<World> = {}) {
     projectRef: "test-project.supabase.co",
     currentSession: () => (world.currentSession ? world.currentSession() : Promise.resolve(world.session)),
     getAuthUserId: () => world.auth,
-    readRow: () => world.row,
+    readRow: () => {
+      if (world.rowThrows) throw new Error("database closed");
+      return world.row;
+    },
     readSettingsCopy: async () => world.copy,
     texts,
     email,
@@ -583,6 +588,17 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
       expect(aGate.sRun).toBe(true);
       expect(h.scheduler.getGate().sRun).toBe(true);
       expect(h.scheduler.getGate().reason).not.toBe("signed_out");
+    });
+
+    it("S6: the settings row cannot be read (the database closed) → the evaluation resolves to a false gate, never rejects", async () => {
+      const h = await running();
+      expect(h.scheduler.getGate().sRun).toBe(true);
+      h.world.rowThrows = true;
+      await expect(h.scheduler.onSessionChanged({ kind: "saved", userId: U })).resolves.toMatchObject({ sOn: false, sRun: false });
+      expect(h.scheduler.getGate().sRun).toBe(false);
+      const ticksBefore = h.texts.run.mock.calls.length;
+      await h.advance(5 * MIN);
+      expect(h.texts.run.mock.calls.length).toBe(ticksBefore);
     });
 
     it("another user or a sign-out forgets the settings (waiting) and the back-off", async () => {

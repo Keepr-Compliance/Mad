@@ -299,7 +299,12 @@ export class BackgroundSyncScheduler {
       } catch {
         authUserId = null;
       }
-      row = this.deps.projectRef ? this.deps.readRow(userId) : null;
+      try {
+        row = this.deps.projectRef ? this.deps.readRow(userId) : null;
+      } catch {
+        // The database closed under the read (shutdown): no row, so the gate is false. Never a rejection.
+        row = null;
+      }
     }
     const gate = backgroundSyncGate({
       platform: this.deps.platform,
