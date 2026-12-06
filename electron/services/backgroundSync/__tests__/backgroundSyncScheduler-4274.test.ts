@@ -77,6 +77,8 @@ interface World {
   row: { enabled: number; local_confirmed_at: string | null } | null;
   copy: unknown | null | Promise<unknown | null>;
   quitting: boolean;
+  /** When set, replaces the session read (a slow read). */
+  currentSession?: () => Promise<{ userId: string } | null>;
 }
 
 function harness(over: Partial<World> = {}) {
@@ -126,7 +128,7 @@ function harness(over: Partial<World> = {}) {
     platform: world.platform,
     dbReady: () => world.dbReady,
     projectRef: "test-project.supabase.co",
-    currentSession: async () => world.session,
+    currentSession: () => (world.currentSession ? world.currentSession() : Promise.resolve(world.session)),
     getAuthUserId: () => world.auth,
     readRow: () => world.row,
     readSettingsCopy: async () => world.copy,
@@ -564,6 +566,23 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
       await h.settle();
       expect(h.scheduler.getGate().reason).toBe("paused_refused");
       expect(h.intervals.at(-1)).toBe(600_000);
+    });
+
+    it("a superseded evaluation is dropped: an older session read that resolves last does not overwrite the newer gate", async () => {
+      const h = await running();
+      expect(h.scheduler.getGate().sRun).toBe(true);
+      // Evaluation A reads the session slowly and will answer "signed out"; evaluation B reads at once and answers U.
+      let answerA!: (v: { userId: string } | null) => void;
+      h.world.currentSession = () => new Promise((resolve) => (answerA = resolve));
+      const a = h.scheduler.onSessionChanged({ kind: "saved", userId: U });
+      h.world.currentSession = undefined;
+      const b = await h.scheduler.onSessionChanged({ kind: "saved", userId: U });
+      expect(b.sRun).toBe(true);
+      answerA(null);
+      const aGate = await a;
+      expect(aGate.sRun).toBe(true);
+      expect(h.scheduler.getGate().sRun).toBe(true);
+      expect(h.scheduler.getGate().reason).not.toBe("signed_out");
     });
 
     it("another user or a sign-out forgets the settings (waiting) and the back-off", async () => {
