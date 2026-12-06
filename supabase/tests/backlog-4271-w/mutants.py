@@ -135,6 +135,8 @@ NOTICE_TRG_DDL = ('CREATE TRIGGER zz_fx4273_hist_notice AFTER INSERT ON public.c
 NOTICE_TRG_PROOF = ("EXISTS (SELECT 1 FROM pg_catalog.pg_trigger tg WHERE tg.tgname = 'zz_fx4273_hist_notice'"
                     " AND tg.tgrelid = 'public.cloud_todo_history'::regclass)")
 GRANT_PROOF = "pg_catalog.pg_has_role('anon', 'mcp_reader', 'MEMBER')"
+INHERIT_PROOF = ("EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members im WHERE im.roleid = 'mcp_reader'::regrole"
+                 " AND im.member = 'postgres'::regrole AND im.inherit_option)")
 KINDS = {'CORE_owner_item_single': 'equivalent', 'EXPm_expiry_dropped_call_only': 'equivalent',
          'WBm_core_head_timeout_dropped': 'equivalent', 'W5am_seq_lock_dropped': 'equivalent'}
 # the classification each 'equivalent' unit reports when its control still passes (RUN A's two keep the plain wording)
@@ -248,6 +250,16 @@ def build(FX, controls, mig_dir, pins):
         + "        BEGIN\n          EXECUTE 'GRANT mcp_reader TO anon';\n        EXCEPTION WHEN insufficient_privilege OR invalid_grant_operation THEN\n"
           "          PERFORM set_config('fx.grant_err', SQLSTATE || ' ' || left(SQLERRM, 120), true);\n        END;\n"
         + f"        PERFORM set_config('fx.inst', ({GRANT_PROOF})::text, true);\n" + st_
+        + f"        res := CASE WHEN current_setting('fx.inst') <> 'true' THEN 'NOT_INSTALLED: ' || coalesce(current_setting('fx.grant_err', true), 'no error')"
+          f" WHEN ({cond_}) IS NOT TRUE THEN 'CAUGHT' ELSE 'MISSED: OW4_reader_role_layer still passes under the mutant' END;\n      END;\n")
+    # OW4m2 (after the dry-run window): GRANT mcp_reader TO postgres WITH INHERIT TRUE (the same grantor's row gets INHERIT);
+    # OW4's no-inherit term must go red. A refused grant reads NOT_INSTALLED
+    anchors['OW4m2_reader_inherited_by_postgres'] = [('pg_auth_members', 'inherit false', 'GRANT mcp_reader TO postgres WITH INHERIT TRUE')]
+    units['OW4m2_reader_inherited_by_postgres'] = (
+        f"      DECLARE {FX.DECL}\n      BEGIN\n" + FX.sql_comment('mutant OW4m2: GRANT mcp_reader TO postgres WITH INHERIT TRUE; its control OW4_reader_role_layer')
+        + "        BEGIN\n          EXECUTE 'GRANT mcp_reader TO postgres WITH INHERIT TRUE';\n        EXCEPTION WHEN insufficient_privilege OR invalid_grant_operation THEN\n"
+          "          PERFORM set_config('fx.grant_err', SQLSTATE || ' ' || left(SQLERRM, 120), true);\n        END;\n"
+        + f"        PERFORM set_config('fx.inst', ({INHERIT_PROOF})::text, true);\n" + st_
         + f"        res := CASE WHEN current_setting('fx.inst') <> 'true' THEN 'NOT_INSTALLED: ' || coalesce(current_setting('fx.grant_err', true), 'no error')"
           f" WHEN ({cond_}) IS NOT TRUE THEN 'CAUGHT' ELSE 'MISSED: OW4_reader_role_layer still passes under the mutant' END;\n      END;\n")
     # the negative control of every mutants stage: nothing installed; every object a mutant touches as committed

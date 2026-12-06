@@ -407,9 +407,12 @@ def measured_text_problems(measured=None, sent=None, h=None):
     h = HARNESSES if h is None else h
     p = []
     for s, e in dict(M.MEASURED_MS if measured is None else measured).items():
+        # a hosted-kind send substitutes the hosted marker, so e[2] (sent) differs from the repo text by design: compare the
+        # repo md5 the calls.log line names (as m2 does; found when the first real lines were recorded)
         f = f'{FILE_PREFIX}{s}.sql'
-        if f in h and md5(h[f]) != e[2] and s not in M.RESEND:
-            p.append(f'measured text: {f} is {md5(h[f])}, sent {e[2]}')
+        m = re.search(r'\trepo ([0-9a-f]{32})\t', e[1])
+        if f in h and (not m or md5(h[f]) != m.group(1)) and s not in M.RESEND:
+            p.append(f'measured text: {f} is {md5(h[f])}, sent at repo {m.group(1) if m else None}')
     for s, line in dict(M.SENT_DRYRUN if sent is None else sent).items():
         f = f'{FILE_PREFIX}{s}.sql'
         m = re.search(r'repo ([0-9a-f]{32})', line)
@@ -483,6 +486,29 @@ def folder_selftest(green_ok=False):
     p6 = st_MUT2(pins=pins2)
     fails += red('MUT2: six pins', p6, 'MUT2: 6 pins')
     fails += red('MUT2: a stale pin for a named control', p6, 'MUT2: CW8_matrix is pinned with no mutant')
+    # OW4 (after the dry-run window: ERROR 21000 on the dry-run database): the condition reads pg_auth_members by EXISTS only,
+    # and its property holds on the REAL rows of that database (lib/ow4-members-dryrun.out, copied from the lane's read
+    # k5/nas/diag-ow4-members.out: two rows of postgres in mcp_reader, one per grantor). A Python mirror of the two terms
+    # (no row inherits; one row has SET) on the real rows is true; on mutated copies it is false
+    cond = CONTROLS['OW4_reader_role_layer'][1]
+    ok = ('(SELECT NOT m.inherit_option' not in cond and 'AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m' in cond
+          and 'AND EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m' in cond and 'm.set_option)' in cond)
+    print(('ok   ' if ok else 'FAIL ') + 'OW4: no scalar subquery over pg_auth_members; the no-inherit and the SET terms are EXISTS')
+    fails += not ok
+    raw = open(os.path.join(HERE, 'lib', 'ow4-members-dryrun.out'), encoding='utf-8').read()
+
+    def ow4_holds(text):
+        rows = [r['line'] for r in json.loads(text[:text.index('\nkt-sql: HTTP')])]
+        mem = [dict(kv.split('=') for kv in ln.split()[1:]) for ln in rows if ln.split()[0] == 'postgres']
+        return len(mem) >= 1 and not any(m['inherit'] == 'true' for m in mem) and any(m['set'] == 'true' for m in mem)
+    ok = ow4_holds(raw)
+    print(('ok   ' if ok else 'FAIL ') + f'OW4: the property holds on the real dry-run rows ({raw.count("grantor=")} rows)')
+    fails += not ok
+    for nm, after in (('the postgres-grantor row inherits', raw.replace('inherit=false set=true', 'inherit=true set=true', 1)),
+                      ('no row carries SET', raw.replace('set=true', 'set=false', 1))):
+        bad = ow4_holds(applied(f'OW4 real rows: {nm}', raw, after))
+        print(('ok   red: ' if not bad else 'FAIL not red: ') + f'OW4: {nm}')
+        fails += bad
     # AL1: a planted clash (a unit's item alias renamed to the unit variable t) is red; the generated texts are green
     f1 = f'{FILE_PREFIX}controls-1.sql'
     base = HARNESSES[f1]
@@ -503,19 +529,26 @@ def folder_selftest(green_ok=False):
     hdr = applied('AL1 an alias equal to a header variable', base, base.replace(anchor, tail.replace(' t))', ' na))') + anchor, 1))
     fails += red('AL1: a table alias equal to a header variable', alias_problems({f1: hdr}), 'table alias "na"')
     # the --pr lines: one UNEXECUTED entry is a line; an executed one is not
-    r3 = applied('--pr an executed result', r0, {**r0, 'ATm_partial_kept': r0['ATm_partial_kept'][:2] + ('CAUGHT 2026-12-07T00:00:00Z x',)})
+    unex = sorted(k for k, v in r0.items() if str(v[2]).startswith('UNEXECUTED'))
+    pick = unex[0] if unex else 'ATm_partial_kept'
+    r3 = applied('--pr an executed result', r0, {**r0, pick: r0[pick][:2] + ('CAUGHT 2026-12-07T00:00:00Z x',)})
     n0, n3 = len(mutant_pr_lines(r0)), len(mutant_pr_lines(r3))
-    ok = n0 == len(r0) and n3 == n0 - 1
+    ok = n0 == len(unex) and n3 == max(n0 - 1, 0)
     print(('ok   ' if ok else 'FAIL ') + f'--pr: {n0} UNEXECUTED lines; one executed result leaves {n3}')
     fails += not ok
     # the answer rule is in --pr: a hosted-bound stage with real units and no measurement
     ap = [x for x in KIT.answer_problems() if 'no measured dry-run time' in x]
-    ok = len(ap) == len([s for s in M.STAGES if KIT.stage_class(s) != 'DRY-RUN ONLY'])
-    print(('ok   ' if ok else 'FAIL ') + f'--pr: every hosted-bound stage has the "no measured dry-run time" line ({len(ap)})')
+    ok = len(ap) == len([s for s in M.STAGES if KIT.stage_class(s) != 'DRY-RUN ONLY' and s not in M.MEASURED_MS])
+    print(('ok   ' if ok else 'FAIL ') + f'--pr: every unmeasured hosted-bound stage has the "no measured dry-run time" line ({len(ap)})')
     fails += not ok
     # measured text: a measured stage whose text changed is red
     f0 = f'{FILE_PREFIX}controls-1.sql'
-    meas = applied('measured text: a fake measurement of controls-1', {}, {'controls-1': (100, 'line', md5(HARNESSES[f0]))})
+    # the calls.log line shape of nasrun.py (real: k5/nas/calls.log, s6-controls-1): repo md5, then a different sent md5
+    ln = f'2026-12-06T23:29:10Z\t1.2s\tMad/scratchpad/4271/k5/nas/files/{f0}\trepo {md5(HARNESSES[f0])}\tsent {"a" * 32}\tkt-sql: HTTP 400\ts6-controls-1'
+    meas = applied('measured text: a measurement of controls-1 in the real line shape', {}, {'controls-1': (100, ln, 'a' * 32)})
+    mt0 = measured_text_problems(measured=meas)
+    print(('ok   ' if not mt0 else 'FAIL ') + f'measured text: an unchanged hosted-kind stage (sent != repo by the substitution) is green ({len(mt0)})')
+    fails += bool(mt0)
     h = dict(HARNESSES)
     h[f0] = applied('measured text: controls-1 edited after its send', h[f0], h[f0].replace('-- CB_revoked\n', '-- CB_revoked \n', 1))
     fails += red('measured text: a stage changed after its send', measured_text_problems(measured=meas, h=h), 'measured text: ' + f0)

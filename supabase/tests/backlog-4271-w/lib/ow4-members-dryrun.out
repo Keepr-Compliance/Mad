@@ -1,0 +1,2 @@
+[{"line": "postgres inherit=false set=false admin=true grantor=supabase_admin"}, {"line": "postgres inherit=false set=true admin=false grantor=postgres"}]
+kt-sql: HTTP 200

@@ -785,8 +785,15 @@ def structure(M):
         "(SELECT NOT pr.rolcanlogin FROM pg_catalog.pg_roles pr WHERE pr.rolname = 'mcp_reader')"
         " AND NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role', 'authenticator']) rx(rn)"
         "                  WHERE to_regrole(rx.rn) IS NOT NULL AND pg_catalog.pg_has_role(rx.rn, 'mcp_reader', 'MEMBER'))"
-        " AND (SELECT NOT m.inherit_option FROM pg_catalog.pg_auth_members m WHERE m.roleid = 'mcp_reader'::regrole AND m.member = 'postgres'::regrole)",
-        "(SELECT string_agg(m.member::regrole::text || ':' || m.inherit_option, ',') FROM pg_catalog.pg_auth_members m WHERE m.roleid = 'mcp_reader'::regrole)")
+        # 20261112170000:34 GRANT mcp_reader TO postgres WITH INHERIT FALSE, SET TRUE. pg_auth_members holds one row per
+        # grantor (the dry-run database: the creator's implicit admin row from supabase_admin AND postgres's own grant,
+        # k5/nas/diag-ow4-members.out), so no scalar subquery: NO membership row of postgres in mcp_reader inherits, and one
+        # carries SET (the product path: postgres sets the role to make mcp_reader own the _mcp_r_* readers)
+        " AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.roleid = 'mcp_reader'::regrole AND m.member = 'postgres'::regrole AND m.inherit_option)"
+        " AND EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.roleid = 'mcp_reader'::regrole AND m.member = 'postgres'::regrole AND m.set_option)",
+        "(SELECT string_agg(m.member::regrole::text || ':inherit=' || m.inherit_option || ':set=' || m.set_option || ':admin=' || m.admin_option"
+        " || ':grantor=' || m.grantor::regrole::text, ',' ORDER BY m.member::regrole::text COLLATE \"C\", m.grantor::regrole::text COLLATE \"C\")"
+        " FROM pg_catalog.pg_auth_members m WHERE m.roleid = 'mcp_reader'::regrole)")
     want = 'jsonb_build_object(' + ', '.join(f"'{t}', '{','.join(sorted(v))}'" for t, v in sorted(M.WRITE_SET_TRIGGERS.items())) + ')'
     got = ('(SELECT jsonb_object_agg(tx.tn, coalesce((SELECT string_agg(g.tgname, \',\' ORDER BY g.tgname) FROM pg_catalog.pg_trigger g'
            ' WHERE g.tgrelid = tx.tn::regclass AND NOT g.tgisinternal), \'\')) FROM unnest(ARRAY['

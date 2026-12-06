@@ -99,7 +99,9 @@ PLANNED = {
         # fix-up round (build review B1): new mutants, and units repeating an existing mutant's install (mutants.SAME_INSTALL)
         'CBm_resource_dropped_both', 'W4bm_refused_notice', 'RPm_args_dropped', 'CW5em_turnoff_disconnect_dropped', 'W7m_core_title_empty',
         'CORE_owner_item2_on_KF', 'CORE_owner_item2_on_KG', 'W8m_writes_on_true_matrix', 'W4bm_notice_insert_add',
-        'W4bm_notice_insert_remove', 'W4bm_notice_insert_restore', 'W4bm2_history_trigger_notice_pin')},
+        'W4bm_notice_insert_remove', 'W4bm_notice_insert_restore', 'W4bm2_history_trigger_notice_pin',
+        # after the dry-run window (OW4's no-inherit term as EXISTS)
+        'OW4m2_reader_inherited_by_postgres')},
     # expected to stay green (each unit PASSes when its control still passes under it); run, then recorded
     'CORE_owner_item_single': ('equivalent', 'Q-2: the item owner conjunct alone is implied by the deal owner check', 'M', ()),
     'EXPm_expiry_dropped_call_only': ('equivalent', 'review M4: layered (_mcp_enter still refuses)', 'M', ()),
@@ -152,7 +154,7 @@ STAGE_UNITS = {
                   'W7m_core_title_empty'],
     'mutants-4': ['CWLm_lock_ai_dropped', 'CWLm_add_lock_dropped', 'CWLm_submission_order', 'CWUm_confirmed_op_dropped',
                   'CWUm_confirmed_create_dropped', 'CWNm_note_shortened_dropped', 'OW4m_reader_granted_to_anon',
-                  'W8m_writes_on_true_matrix'],
+                  'W8m_writes_on_true_matrix', 'OW4m2_reader_inherited_by_postgres'],
     'mutants-5': ['WBm_block_timeout_dropped', 'WBm_block_restore_dropped', 'WBm_core_head_timeout_dropped', 'WBm_busy_handler_dropped',
                   'WBm_counter_handler_dropped', 'WBm_counter_timeout_dropped', 'W5am2_head_bypassed', 'W5am_seq_lock_dropped',
                   'W5em_settings_first_dropped', 'CWPm_purged_dropped'],
@@ -271,10 +273,31 @@ STAGE_LOCKS = {
 
 # Measured dry-run time of each hosted-bound stage: (ms, calls.log line, sent md5). EMPTY: RUN A sends nothing. RUN B's
 # dry-run window fills it; `gen.py check --pr` stays red until every hosted-bound stage with real units has an entry.
-MEASURED_MS = {}
-MEASURED_FIXTURE_MS = {}
+# Recorded from the K5 dry-run window, sitting 2 (2026-12-06 23:27-23:31 UTC, k5/nas/calls.log; reports by `gen.py report`).
+# structure and mutants-4 are NOT recorded: their texts changed after the window (OW4's ERROR 21000, fixed); RUN C re-measures them.
+MEASURED_MS = {
+    'fixtures': (484, '2026-12-06T23:27:31Z\t1.5s\tMad/scratchpad/4271/k5/nas/files/harness-wr-fixtures.sql\trepo ee600aca2a62b83329f2f65e5a776873\tsent 094dfb06065dc2b3ac38e18d0491acdb\tkt-sql: HTTP 400\ts5-fixtures', '094dfb06065dc2b3ac38e18d0491acdb'),
+    'controls-1': (643, '2026-12-06T23:29:10Z\t1.2s\tMad/scratchpad/4271/k5/nas/files/harness-wr-controls-1.sql\trepo 1977835f02b92a5d0cf6ed856b48ef0f\tsent a1e63fa8d03bfd0a2a7221b57c719470\tkt-sql: HTTP 400\ts6-controls-1', 'a1e63fa8d03bfd0a2a7221b57c719470'),
+    'controls-2': (1697, '2026-12-06T23:29:21Z\t2.3s\tMad/scratchpad/4271/k5/nas/files/harness-wr-controls-2.sql\trepo bab2498ef97c853609a35a84a68b2deb\tsent db2e8d9d6dc1cca68c96e517dd8fc965\tkt-sql: HTTP 400\ts6-controls-2', 'db2e8d9d6dc1cca68c96e517dd8fc965'),
+    'controls-3': (416, '2026-12-06T23:29:33Z\t1.0s\tMad/scratchpad/4271/k5/nas/files/harness-wr-controls-3.sql\trepo 9a0747f2b6fd67bd2746f044380bbe81\tsent 8f83f4dda0cf123c92e4a879ef473a73\tkt-sql: HTTP 400\ts6-controls-3', '8f83f4dda0cf123c92e4a879ef473a73'),
+    'controls-4': (650, '2026-12-06T23:29:44Z\t1.2s\tMad/scratchpad/4271/k5/nas/files/harness-wr-controls-4.sql\trepo 77aa06f02561c1ed02985fe82277b287\tsent b86ebee633fa4d044309a6868171375a\tkt-sql: HTTP 400\ts6-controls-4', 'b86ebee633fa4d044309a6868171375a'),
+}
+MEASURED_FIXTURE_MS = {
+    'fixtures': (452, '2026-12-06T23:27:31Z\t1.5s\tMad/scratchpad/4271/k5/nas/files/harness-wr-fixtures.sql\trepo ee600aca2a62b83329f2f65e5a776873\tsent 094dfb06065dc2b3ac38e18d0491acdb\tkt-sql: HTTP 400\ts5-fixtures', '094dfb06065dc2b3ac38e18d0491acdb'),
+    'controls-1': (420, '2026-12-06T23:29:10Z\t1.2s\tMad/scratchpad/4271/k5/nas/files/harness-wr-controls-1.sql\trepo 1977835f02b92a5d0cf6ed856b48ef0f\tsent a1e63fa8d03bfd0a2a7221b57c719470\tkt-sql: HTTP 400\ts6-controls-1', 'a1e63fa8d03bfd0a2a7221b57c719470'),
+    'controls-2': (313, '2026-12-06T23:29:21Z\t2.3s\tMad/scratchpad/4271/k5/nas/files/harness-wr-controls-2.sql\trepo bab2498ef97c853609a35a84a68b2deb\tsent db2e8d9d6dc1cca68c96e517dd8fc965\tkt-sql: HTTP 400\ts6-controls-2', 'db2e8d9d6dc1cca68c96e517dd8fc965'),
+    'controls-3': (200, '2026-12-06T23:29:33Z\t1.0s\tMad/scratchpad/4271/k5/nas/files/harness-wr-controls-3.sql\trepo 9a0747f2b6fd67bd2746f044380bbe81\tsent 8f83f4dda0cf123c92e4a879ef473a73\tkt-sql: HTTP 400\ts6-controls-3', '8f83f4dda0cf123c92e4a879ef473a73'),
+    'controls-4': (294, '2026-12-06T23:29:44Z\t1.2s\tMad/scratchpad/4271/k5/nas/files/harness-wr-controls-4.sql\trepo 77aa06f02561c1ed02985fe82277b287\tsent b86ebee633fa4d044309a6868171375a\tkt-sql: HTTP 400\ts6-controls-4', 'b86ebee633fa4d044309a6868171375a'),
+}
 UNSPLITTABLE = {}
-SENT_DRYRUN = {}
+SENT_DRYRUN = {
+    'controls-5': '2026-12-06T23:28:59Z\t0.7s\tMad/scratchpad/4271/k5/nas/files/harness-wr-controls-5.sql\trepo daf4937f9403647481edf195be0379cf\tsent daf4937f9403647481edf195be0379cf\tkt-sql: HTTP 400\ts6-controls-5',
+    'controls-6': '2026-12-06T23:29:55Z\t1.1s\tMad/scratchpad/4271/k5/nas/files/harness-wr-controls-6.sql\trepo e4fef539e1544ccf77fd5c5107c562c9\tsent e4fef539e1544ccf77fd5c5107c562c9\tkt-sql: HTTP 400\ts6-controls-6',
+    'mutants-1': '2026-12-06T23:28:14Z\t1.6s\tMad/scratchpad/4271/k5/nas/files/harness-wr-mutants-1.sql\trepo 3a7bf604d432b64685bc341724515594\tsent 3a7bf604d432b64685bc341724515594\tkt-sql: HTTP 400\ts5-mutants-1',
+    'mutants-2': '2026-12-06T23:28:00Z\t4.0s\tMad/scratchpad/4271/k5/nas/files/harness-wr-mutants-2.sql\trepo d1cdaf827a1db2f64d0731c898574ddd\tsent d1cdaf827a1db2f64d0731c898574ddd\tkt-sql: HTTP 400\ts5-mutants-2',
+    'mutants-3': '2026-12-06T23:28:25Z\t1.4s\tMad/scratchpad/4271/k5/nas/files/harness-wr-mutants-3.sql\trepo 1a8188f535bee88fbe7a5fccc956b3a5\tsent 1a8188f535bee88fbe7a5fccc956b3a5\tkt-sql: HTTP 400\ts5-mutants-3',
+    'mutants-5': '2026-12-06T23:28:47Z\t1.4s\tMad/scratchpad/4271/k5/nas/files/harness-wr-mutants-5.sql\trepo f31dd483bb1dd01931ec19392f65d3b4\tsent f31dd483bb1dd01931ec19392f65d3b4\tkt-sql: HTTP 400\ts5-mutants-5',
+}
 RESEND = {}
 
 # FP0: the objects a stage may re-create (every mutant's function, each undone by its unit) and the tables it writes.
@@ -386,7 +409,7 @@ MUTANT_RESULTS = {
     'W8m2_enter_enabled_dropped': ('CW8_mcp_off_disabled', 'red: MCP off still writes', 'UNEXECUTED'),
     'OWm_secret_ignored': ('CB_wrong_secret', 'red: a wrong portal secret writes', 'UNEXECUTED'),
     'CORE_owner_item_single': ('CB_foreign_item_three_tools', 'equivalent: the deal owner check (core :756) still answers not_found', 'UNEXECUTED'),
-    'CORE_owner_item2': ('CB_foreign_item_three_tools', 'red: the foreign item is answered as found', 'UNEXECUTED'),
+    'CORE_owner_item2': ('CB_foreign_item_three_tools', 'red: the foreign item is found by the owner-less item and deal lookups; the part write still filters owner = A (0 rows on F\'s item) and the history insert breaks cloud_todo_history_deal_fk (23503), so M2 answers error, not not_found (the add on dF, create path, stays not_found)', 'UNEXECUTED'),
     'EXPm2_expiry_dropped_both': ('CB_expired_token', 'red: an expired token writes', 'UNEXECUTED'),
     'EXPm_expiry_dropped_call_only': ('CB_expired_token', 'layered: _mcp_enter still answers not_connected, no call-log row', 'UNEXECUTED'),
     'EXPm_expiry_dropped_enter_only': ('CB_expired_token', 'red by the call-log row /*LOCK:same_user*/ writes (R2.D4)', 'UNEXECUTED'),
@@ -432,8 +455,8 @@ MUTANT_RESULTS = {
     # fix-up round (build review B1). Each entry says WHY the mutant turns its control red (read from the control's
     # assertion in fixture.controls() and the mutant's edit in mutants.py); the *_on_* / *_add ... units repeat an existing
     # mutant's install (mutants.SAME_INSTALL) against another control
-    'CORE_owner_item2_on_KF': ('CB_foreign_token_on_own_item', 'red: the item and deal lookups of the core drop the owner, so F\'s own connection KF finds A\'s iM1 and A\'s deal, the update is no longer not_found and A\'s row iM1 changes', 'UNEXECUTED'),
-    'CORE_owner_item2_on_KG': ('CB_org_member_not_owner', 'red: as on KF; G (A\'s organisation, not the owner) writes A\'s iM1 through KG instead of not_found', 'UNEXECUTED'),
+    'CORE_owner_item2_on_KF': ('CB_foreign_token_on_own_item', 'red: the item (core :740) and deal (:756) lookups drop the owner, so F\'s connection KF finds A\'s iM1 and deal; the part write still filters owner_user_id = F (core :428, 0 rows) and the first history insert pairs F with A\'s deal and breaks cloud_todo_history_deal_fk (23503), so M2\'s WHEN OTHERS answers error, not not_found; A\'s row is unchanged. The add on A\'s deal (create path, not edited) stays not_found', 'UNEXECUTED'),
+    'CORE_owner_item2_on_KG': ('CB_org_member_not_owner', 'red: as on KF, for G (A\'s organisation, not the owner) through KG: error (23503 on cloud_todo_history_deal_fk), not not_found', 'UNEXECUTED'),
     'CBm_resource_dropped_both': ('CB_resource_mismatch', 'red: both lookups (_mcp_todo_call :703, _mcp_enter 20261112170000:345) drop c.resource = p_resource, so KT\'s token with another resource is connected and the update applies instead of not_connected', 'UNEXECUTED'),
     'W8m_writes_on_true_matrix': ('CW8_matrix', 'red: _mcp_writes_on() answers true with the switch off, so KT\'s update of iM2 applies (the sweep wants read_only) and write access reads write:true', 'UNEXECUTED'),
     'W4bm_notice_insert_add': ('CW4b_no_write_outside_set_add', 'red: the notice insert sits before v_frame, which every applied tool reaches, so the add moves public.ai_app_connect_notices, outside the traced set', 'UNEXECUTED'),
@@ -443,6 +466,7 @@ MUTANT_RESULTS = {
     'W4bm2_history_trigger_notice_pin': ('CW4bT_write_set_trigger_pin', 'red: the planted trigger zz_fx4273_hist_notice on cloud_todo_history is a non-internal trigger the pin does not list', 'UNEXECUTED'),
     'RPm_args_dropped': ('CWR_changed_arguments_new_write', 'red: a::text dropped from the /*REPLAY:op_id*/ hash, so the second update with the same request id and a new title gets the first op id and is a replay: one title history row and the title stays Title one', 'UNEXECUTED'),
     'CW5em_turnoff_disconnect_dropped': ('CW5e_write_then_turn_off', 'red: set_my_cloud_autosave /*SET:mcp*/ (M1 :689) never disconnects, so A\'s connections survive the turn-off (the control asserts none is left)', 'UNEXECUTED'),
+    'OW4m2_reader_inherited_by_postgres': ('OW4_reader_role_layer', 'red: a membership row of postgres in mcp_reader with INHERIT true (the GRANT of 20261112170000:34 says INHERIT FALSE); NOT_INSTALLED if the grant is refused', 'UNEXECUTED'),
     'W7m_core_title_empty': ('CW7_title_empty_and_blank', 'red: the core title rule BETWEEN 1 AND 300 becomes BETWEEN 0 AND 300 (the only empty-title refusal on the path: the outer check is <= 2000 only), so the empty and blank titles are added or applied, not invalid_input', 'UNEXECUTED'),
 }
 # Controls recorded as a pin of current behaviour with NO mutant (build review B1: at most five, each with its reason).
@@ -453,13 +477,71 @@ PINNED_NO_MUTANT = {
                    'the fixture and the call that could find a deleted row, so no mutant can turn it red (a status mutant changes nothing)'),
     'CWR_replay_uses_day_budget': ('pins today\'s behaviour (review M9): a replayed request still bumps the day counter; the bump precedes the '
                                    'replay lookup by design, and the property pinned is a cost, not a guard a mutant could remove'),
-    'CWD_remove_restore_sweep': ('a sweep of answers already guarded by mutants of their own branches (CWDm_ai_on_removed, the template rule via '
-                                 'ATm_partial_kept); its added value is the answer table for repeated and template calls, today\'s behaviour'),
+    'CWD_remove_restore_sweep': ('pins today\'s answer table for repeated and template remove/restore calls; the template rules it reaches, '
+                                 'RULE:my_items_list_stays (core :774-777) and RULE:ai_restore (:793-795), have NO mutant (ATm_partial_kept '
+                                 'mutates /*WRITE:all_or_nothing*/, not these rules); a recorded gap of the pin, not covered elsewhere'),
     'CWD_purged_deal_not_found': ('pins today\'s behaviour (review S1): a purged deal has no row left, so every tool answers not_found from the '
                                   'absence of the row itself; no branch exists whose removal would find a purged deal'),
     'CW4bC_notice_claim_after_write': ('DRY-RUN ONLY claim side (review M6.4); on this database it may answer NOT_CALLED_OTHER_OWNERS_ROWS (no '
                                        'evidence); a mutant of the global claim would act on every owner\'s rows and is not run'),
 }
+# Results recorded from the dry-run window (sitting 2): every unit of mutants-1, -2, -3, -5 as its stage reported it
+# (`gen.py report`, all OK). mutants-4 is re-measured in RUN C (its text changed with OW4's condition).
+RECORDED_RESULTS = {
+    'OW5m_core_owner': 'CAUGHT 2026-12-06T23:28:14Z mutants-1 sent 3a7bf604d432b64685bc341724515594 (9 ms)',
+    'CORE_owner_item2': 'CAUGHT 2026-12-06T23:28:14Z mutants-1 sent 3a7bf604d432b64685bc341724515594 (113 ms)',
+    'OWm_secret_ignored': 'CAUGHT 2026-12-06T23:28:14Z mutants-1 sent 3a7bf604d432b64685bc341724515594 (23 ms)',
+    'W8m_writes_on_true': 'CAUGHT 2026-12-06T23:28:14Z mutants-1 sent 3a7bf604d432b64685bc341724515594 (23 ms)',
+    'CORE_owner_item2_on_KF': 'CAUGHT 2026-12-06T23:28:14Z mutants-1 sent 3a7bf604d432b64685bc341724515594 (84 ms)',
+    'CORE_owner_item2_on_KG': 'CAUGHT 2026-12-06T23:28:14Z mutants-1 sent 3a7bf604d432b64685bc341724515594 (61 ms)',
+    'CORE_owner_item_single': 'PASS as classified 2026-12-06T23:28:14Z mutants-1 sent 3a7bf604d432b64685bc341724515594 (50 ms)',
+    'W3m2_call_gate_dropped': 'CAUGHT 2026-12-06T23:28:14Z mutants-1 sent 3a7bf604d432b64685bc341724515594 (53 ms)',
+    'W3m_gate_ignores_scope': 'CAUGHT 2026-12-06T23:28:14Z mutants-1 sent 3a7bf604d432b64685bc341724515594 (75 ms)',
+    'KINDm2_kind_dropped_both': 'CAUGHT 2026-12-06T23:28:14Z mutants-1 sent 3a7bf604d432b64685bc341724515594 (24 ms)',
+    'CBm_resource_dropped_both': 'CAUGHT 2026-12-06T23:28:14Z mutants-1 sent 3a7bf604d432b64685bc341724515594 (50 ms)',
+    'EXPm2_expiry_dropped_both': 'CAUGHT 2026-12-06T23:28:14Z mutants-1 sent 3a7bf604d432b64685bc341724515594 (33 ms)',
+    'W8m2_enter_enabled_dropped': 'CAUGHT 2026-12-06T23:28:14Z mutants-1 sent 3a7bf604d432b64685bc341724515594 (9 ms)',
+    'EXPm_expiry_dropped_call_only': 'PASS as classified 2026-12-06T23:28:14Z mutants-1 sent 3a7bf604d432b64685bc341724515594 (19 ms)',
+    'EXPm_expiry_dropped_enter_only': 'CAUGHT 2026-12-06T23:28:14Z mutants-1 sent 3a7bf604d432b64685bc341724515594 (7 ms)',
+    'ATm_partial_kept': 'CAUGHT 2026-12-06T23:28:00Z mutants-2 sent d1cdaf827a1db2f64d0731c898574ddd (53 ms)',
+    'RPm_op_id_random': 'CAUGHT 2026-12-06T23:28:00Z mutants-2 sent d1cdaf827a1db2f64d0731c898574ddd (83 ms)',
+    'W4m_part_app_null': 'CAUGHT 2026-12-06T23:28:00Z mutants-2 sent d1cdaf827a1db2f64d0731c898574ddd (19 ms)',
+    'W5am_ai_base_null': 'CAUGHT 2026-12-06T23:28:00Z mutants-2 sent d1cdaf827a1db2f64d0731c898574ddd (19 ms)',
+    'W4bm_notice_insert': 'CAUGHT 2026-12-06T23:28:00Z mutants-2 sent d1cdaf827a1db2f64d0731c898574ddd (301 ms)',
+    'W4bm_refused_notice': 'CAUGHT 2026-12-06T23:28:00Z mutants-2 sent d1cdaf827a1db2f64d0731c898574ddd (498 ms)',
+    'W4m_kind_cloud_user': 'CAUGHT 2026-12-06T23:28:00Z mutants-2 sent d1cdaf827a1db2f64d0731c898574ddd (28 ms)',
+    'W4m_label_client_name': 'CAUGHT 2026-12-06T23:28:00Z mutants-2 sent d1cdaf827a1db2f64d0731c898574ddd (17 ms)',
+    'W4bm_notice_insert_add': 'CAUGHT 2026-12-06T23:28:00Z mutants-2 sent d1cdaf827a1db2f64d0731c898574ddd (492 ms)',
+    'W4m_ref_first_connection': 'CAUGHT 2026-12-06T23:28:00Z mutants-2 sent d1cdaf827a1db2f64d0731c898574ddd (27 ms)',
+    'W4bm_notice_insert_remove': 'CAUGHT 2026-12-06T23:28:00Z mutants-2 sent d1cdaf827a1db2f64d0731c898574ddd (377 ms)',
+    'W4bm_notice_insert_restore': 'CAUGHT 2026-12-06T23:28:00Z mutants-2 sent d1cdaf827a1db2f64d0731c898574ddd (492 ms)',
+    'W4bm2_history_trigger_notice': 'CAUGHT 2026-12-06T23:28:00Z mutants-2 sent d1cdaf827a1db2f64d0731c898574ddd (367 ms)',
+    'W4bm2_history_trigger_notice_pin': 'CAUGHT 2026-12-06T23:28:00Z mutants-2 sent d1cdaf827a1db2f64d0731c898574ddd (5 ms)',
+    'RPm_args_dropped': 'CAUGHT 2026-12-06T23:28:25Z mutants-3 sent 1a8188f535bee88fbe7a5fccc956b3a5 (34 ms)',
+    'W7m_add_title_cap': 'CAUGHT 2026-12-06T23:28:25Z mutants-3 sent 1a8188f535bee88fbe7a5fccc956b3a5 (46 ms)',
+    'W7m_upd_title_cap': 'CAUGHT 2026-12-06T23:28:25Z mutants-3 sent 1a8188f535bee88fbe7a5fccc956b3a5 (58 ms)',
+    'CWDm_ai_on_removed': 'CAUGHT 2026-12-06T23:28:25Z mutants-3 sent 1a8188f535bee88fbe7a5fccc956b3a5 (58 ms)',
+    'W7m_core_note_4000': 'CAUGHT 2026-12-06T23:28:25Z mutants-3 sent 1a8188f535bee88fbe7a5fccc956b3a5 (46 ms)',
+    'W7m_core_title_300': 'CAUGHT 2026-12-06T23:28:25Z mutants-3 sent 1a8188f535bee88fbe7a5fccc956b3a5 (62 ms)',
+    'W7m_add_title_bytes': 'CAUGHT 2026-12-06T23:28:25Z mutants-3 sent 1a8188f535bee88fbe7a5fccc956b3a5 (50 ms)',
+    'W7m_core_title_empty': 'CAUGHT 2026-12-06T23:28:25Z mutants-3 sent 1a8188f535bee88fbe7a5fccc956b3a5 (51 ms)',
+    'W7m_day_bump_removed': 'CAUGHT 2026-12-06T23:28:25Z mutants-3 sent 1a8188f535bee88fbe7a5fccc956b3a5 (23 ms)',
+    'W7m_day_counts_calls': 'CAUGHT 2026-12-06T23:28:25Z mutants-3 sent 1a8188f535bee88fbe7a5fccc956b3a5 (42 ms)',
+    'CWEm_entitled_dropped': 'CAUGHT 2026-12-06T23:28:25Z mutants-3 sent 1a8188f535bee88fbe7a5fccc956b3a5 (62 ms)',
+    'W5dxm_inactive_skips_removed': 'CAUGHT 2026-12-06T23:28:25Z mutants-3 sent 1a8188f535bee88fbe7a5fccc956b3a5 (31 ms)',
+    'CW5em_turnoff_disconnect_dropped': 'CAUGHT 2026-12-06T23:28:25Z mutants-3 sent 1a8188f535bee88fbe7a5fccc956b3a5 (40 ms)',
+    'CWPm_purged_dropped': 'CAUGHT 2026-12-06T23:28:47Z mutants-5 sent f31dd483bb1dd01931ec19392f65d3b4 (77 ms)',
+    'W5am2_head_bypassed': 'CAUGHT 2026-12-06T23:28:47Z mutants-5 sent f31dd483bb1dd01931ec19392f65d3b4 (21 ms)',
+    'W5am_seq_lock_dropped': 'PASS as classified 2026-12-06T23:28:47Z mutants-5 sent f31dd483bb1dd01931ec19392f65d3b4 (14 ms)',
+    'WBm_busy_handler_dropped': 'CAUGHT 2026-12-06T23:28:47Z mutants-5 sent f31dd483bb1dd01931ec19392f65d3b4 (53 ms)',
+    'WBm_block_restore_dropped': 'CAUGHT 2026-12-06T23:28:47Z mutants-5 sent f31dd483bb1dd01931ec19392f65d3b4 (35 ms)',
+    'WBm_block_timeout_dropped': 'CAUGHT 2026-12-06T23:28:47Z mutants-5 sent f31dd483bb1dd01931ec19392f65d3b4 (48 ms)',
+    'W5em_settings_first_dropped': 'CAUGHT 2026-12-06T23:28:47Z mutants-5 sent f31dd483bb1dd01931ec19392f65d3b4 (11 ms)',
+    'WBm_counter_handler_dropped': 'CAUGHT 2026-12-06T23:28:47Z mutants-5 sent f31dd483bb1dd01931ec19392f65d3b4 (41 ms)',
+    'WBm_counter_timeout_dropped': 'CAUGHT 2026-12-06T23:28:47Z mutants-5 sent f31dd483bb1dd01931ec19392f65d3b4 (24 ms)',
+    'WBm_core_head_timeout_dropped': 'PASS as classified 2026-12-06T23:28:47Z mutants-5 sent f31dd483bb1dd01931ec19392f65d3b4 (31 ms)',
+}
+MUTANT_RESULTS.update({k: v[:2] + (RECORDED_RESULTS[k],) for k, v in MUTANT_RESULTS.items() if k in RECORDED_RESULTS})
 # C2 for the mutant and equivalence units: each runs its control's own statements, so it calls what its control calls
 CALLS_TRAPPING.update({m: list(CALLS_TRAPPING[v[0]]) for m, v in MUTANT_RESULTS.items() if v[0] in CALLS_TRAPPING})
 # Classification runs of RUN B's controls (review §5), listed so that none is forgotten: recorded there.

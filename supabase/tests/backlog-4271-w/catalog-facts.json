@@ -670,6 +670,12 @@
       "cost": "M",
       "flags": []
     },
+    "OW4m2_reader_inherited_by_postgres": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: OW4m2_reader_inherited_by_postgres",
+      "cost": "M",
+      "flags": []
+    },
     "CORE_owner_item_single": {
       "kind": "equivalent",
       "plan": "Q-2: the item owner conjunct alone is implied by the deal owner check",
@@ -926,7 +932,7 @@
     },
     "mutants-4": {
       "class": "DRY-RUN ONLY",
-      "estimate_ms": 8200,
+      "estimate_ms": 9000,
       "units": [
         "CWLm_lock_ai_dropped",
         "CWLm_add_lock_dropped",
@@ -936,6 +942,7 @@
         "CWNm_note_shortened_dropped",
         "OW4m_reader_granted_to_anon",
         "W8m_writes_on_true_matrix",
+        "OW4m2_reader_inherited_by_postgres",
         "N0_noop"
       ],
       "files": [
@@ -981,8 +988,8 @@
     "supabase/tests/backlog-4271-w/harness-wr-mutants-1.sql": "3a7bf604d432b64685bc341724515594",
     "supabase/tests/backlog-4271-w/harness-wr-mutants-2.sql": "d1cdaf827a1db2f64d0731c898574ddd",
     "supabase/tests/backlog-4271-w/harness-wr-mutants-3.sql": "1a8188f535bee88fbe7a5fccc956b3a5",
-    "supabase/tests/backlog-4271-w/harness-wr-mutants-4.sql": "2d0f5fd26ddd8c0d86fb9504dd1d13ee",
+    "supabase/tests/backlog-4271-w/harness-wr-mutants-4.sql": "dea29ba95f9c201886cb7e10f539d05e",
     "supabase/tests/backlog-4271-w/harness-wr-mutants-5.sql": "f31dd483bb1dd01931ec19392f65d3b4",
-    "supabase/tests/backlog-4271-w/harness-wr-structure.sql": "171fe03423d210710fdbe4f06308c175"
+    "supabase/tests/backlog-4271-w/harness-wr-structure.sql": "2f7a3d35b5863501a03de16347cf9eeb"
   }
 }
