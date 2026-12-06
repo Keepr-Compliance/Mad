@@ -207,11 +207,122 @@ def col_def(text):
 DEL = {'cascade': 'c', 'restrict': 'r', 'set null': 'n', 'set default': 'd', 'no action': 'a'}
 
 
+FK_REFS = re.compile(r'REFERENCES\s+(\w+)\.(\w+)\s*\(([^)]*)\)\s*(?:ON\s+DELETE\s+(CASCADE|RESTRICT|SET NULL|SET DEFAULT|NO ACTION)'
+                     r'(?:\s*\(([^)]*)\))?)?\s*$', re.I)
+
+
 def fk_detail(refs):
-    m = re.match(r'REFERENCES\s+(\w+)\.(\w+)\s*\(([^)]*)\)\s*(?:ON\s+DELETE\s+(CASCADE|RESTRICT|SET NULL|SET DEFAULT|NO ACTION))?\s*$', ws(refs), re.I)
+    m = FK_REFS.match(ws(refs))
     assert m, refs
     cols = ','.join(c.strip() for c in m.group(3).split(','))
     return f'{m.group(1)}.{m.group(2)}({cols}) on delete {DEL[(m.group(4) or "no action").lower()]}'
+
+
+def fk_delete_cols(refs):
+    """The column list of ON DELETE SET NULL (...) / SET DEFAULT (...) ('' when none; pg_constraint.confdelsetcols)."""
+    m = FK_REFS.match(ws(refs))
+    assert m, refs
+    assert not m.group(5) or m.group(4).upper() in ('SET NULL', 'SET DEFAULT'), ('delete columns on', m.group(4))
+    return ','.join(c.strip() for c in (m.group(5) or '').split(',') if c.strip())
+
+
+check_value = lambda e: f'c ({",".join(check_cols(e))}) [{",".join(check_literals(e))}]'
+
+
+def table_constraint(t, dd):
+    """One 'CONSTRAINT name ...' element (CREATE TABLE element, or ALTER TABLE ... ADD CONSTRAINT) ->
+    (name, value, CHECK expression or None, foreign key delete columns). Anything else stops the generator."""
+    mk = re.match(r'CONSTRAINT (\w+) CHECK\s*\(', dd, re.I)
+    if mk:
+        close = paren(dd, mk.end() - 1)
+        assert not dd[close + 1:].strip(), ('text after a CHECK constraint', dd)
+        e = dd[mk.end() - 1:close + 1]
+        return mk.group(1), check_value(e), e, ''
+    mc = re.match(r'CONSTRAINT (\w+) (FOREIGN KEY|UNIQUE) \(([^)]*)\)\s*(.*)$', dd, re.I)
+    assert mc, ('constraint not modelled', dd)
+    cname, ck, ccols, rest = mc.groups()
+    ccols = ','.join(x.strip() for x in ccols.split(','))
+    if ck.upper() == 'FOREIGN KEY':
+        return cname, f'f ({ccols}) ' + fk_detail(rest), None, fk_delete_cols(rest)
+    return cname, f'u ({ccols})', None, ''
+
+
+def add_column(t, part):
+    """'ADD COLUMN [IF NOT EXISTS] name type ... [CONSTRAINT n CHECK (...)]' -> (name, type with not null, [constraints]).
+    A column constraint other than a named CHECK stops the generator."""
+    ma = re.match(r'ADD COLUMN (?:IF NOT EXISTS )?(.*)$', part, re.I | re.S)
+    assert ma, part
+    name, typ, notnull, rest = col_def(ma.group(1))
+    cons = []
+    mk = re.search(r'\bCONSTRAINT (\w+) CHECK\s*\(', rest, re.I)
+    if mk:
+        cons.append(table_constraint(t, ws(rest[mk.start():])))
+        rest = rest[:mk.start()]
+    assert not re.search(r'\b(CHECK|REFERENCES|UNIQUE|PRIMARY|CONSTRAINT|GENERATED)\b', rest, re.I), ('column constraint not modelled', part)
+    return name, typ + (' not null' if notnull else ''), cons
+
+
+def table_grant(privs, verb, priv, roles):
+    """GRANT/REVOKE of table privileges on a table the lane created: privs is role -> set of privilege names.
+    GRANT ALL and column-level grants are not modelled: they stop the generator."""
+    assert re.fullmatch(r'[A-Z]+(, ?[A-Z]+)*', priv.upper()), ('table privilege list not modelled', priv)
+    ps = {p.strip().upper() for p in priv.split(',')}
+    for r in roles:
+        if verb.upper() == 'GRANT':
+            assert 'ALL' not in ps, ('GRANT ALL on a table not modelled', roles)
+            privs[r] = privs.get(r, set()) | ps
+        elif 'ALL' in ps:
+            privs.pop(r, None)
+        else:
+            assert 'ALL' not in privs.get(r, set()), ('partial REVOKE from a default grant not modelled', r)
+            privs.get(r, set()).difference_update(ps)
+            if r in privs and not privs[r]:
+                privs.pop(r)
+    return privs
+
+
+def rls_enable(tables, t):
+    assert t in tables, ('RLS enabled on a table the lane did not create', t)
+    tables[t]['rls'] = True
+    return tables[t]
+
+
+def do_tag(v, s, body):
+    """A DO block is accepted only by its dollar tag on DO_TAGS[v], and its body creates no function, table or policy
+    and grants nothing."""
+    tag = s.split()[1]
+    assert tag in DO_TAGS.get(v, ()), ('DO block not on the list', v, tag)
+    assert not re.search(r'CREATE (OR REPLACE )?FUNCTION|CREATE TABLE|CREATE POLICY|GRANT |REVOKE ', body, re.I), ('DO block with a catalogue effect', v, tag)
+    return tag
+
+
+def lock_timeout_first(text):
+    """True only when the file's FIRST statement (comments aside) is a top-level SET LOCAL lock_timeout (the apply-wrappers
+    rule). A set_config('lock_timeout', ...) inside a later block bounds only that block: it does not count."""
+    st = split(text)
+    return bool(st) and bool(re.match(r"SET LOCAL lock_timeout\s*=\s*'\d+(?:ms|s)'$", ws(st[0][1].rstrip().rstrip(';')), re.I))
+
+
+POLCMD = {'ALL': 'all', 'SELECT': 'select', 'INSERT': 'insert', 'UPDATE': 'update', 'DELETE': 'delete'}
+
+
+def parse_policy(s):
+    """('create', table, name, value, USING text) for CREATE POLICY; ('drop', table, name) for DROP POLICY [IF EXISTS];
+    None otherwise. value = '<command> to <roles> <permissive|restrictive>' (roles sorted, PUBLIC as 'public').
+    WITH CHECK and a policy on another schema stop the generator."""
+    m = re.match(r'DROP POLICY (?:IF EXISTS )?(\w+) ON public\.(\w+)$', s, re.I)
+    if m:
+        return ('drop', m.group(2), m.group(1))
+    m = re.match(r'CREATE POLICY (\w+) ON public\.(\w+)(?: AS (PERMISSIVE|RESTRICTIVE))?(?: FOR (ALL|SELECT|INSERT|UPDATE|DELETE))?'
+                 r'(?: TO ((?:\w+)(?:, ?\w+)*))? USING \(', s, re.I)
+    if not m:
+        assert not re.match(r'(CREATE|DROP|ALTER) POLICY', s, re.I), ('policy statement not modelled', s[:120])
+        return None
+    close = paren(s, m.end() - 1)
+    assert not s[close + 1:].strip(), ('policy text after USING not modelled (WITH CHECK)', s[:120])
+    roles = C({('public' if r.strip().upper() == 'PUBLIC' else r.strip()) for r in (m.group(5) or 'PUBLIC').split(',')})
+    value = f"{POLCMD[(m.group(4) or 'ALL').upper()]} to {','.join(roles)} {(m.group(3) or 'PERMISSIVE').lower()}"
+    return ('create', m.group(2), m.group(1), value, s[m.end() - 1:close + 1])
 
 
 # ------------------------------------------------------------------------------------------------ the model
@@ -226,7 +337,22 @@ def pre_lane_function(name):
 
 
 state = {'fn': {}, 'dropped': set(), 'tables': {}, 'cols': {}, 'cons': {}, 'conexpr': {}, 'idx': {}, 'cron': {}, 'ledger': set(), 'trg': {}, 'trg_when': {},
-         'sr_revoked': set()}
+         'sr_revoked': set(), 'fkdelcols': {}, 'pol': {}}
+# DO blocks the generator accepts, by dollar tag per version: none creates a function, table or policy or grants
+# (checked below), and cron.schedule calls in them are read as cron jobs. Any other DO block stops the generator.
+DO_TAGS = {'20261118100000': ('$chk4263$',), '20261118110000': ('$precheck4263$', '$backfill4263$', '$cron4263$'),
+           '20261118120000': ('$precheck4263a$', '$backfill4263a$', '$scrubbed4263a$'),
+           '20261118130000': ('$precheck4263p5$', '$scope4263p5$', '$chk4263p5$'), '20261118140000': ('$pre4263p6$',),
+           '20261118150000': ('$chk4263p8$',), '20261118160000': ('$pre4263addr$', '$post4263addr$'),
+           '20261118170000': ('$pre4263age$', '$post4263age$'), '20261118180000': ('$pre4263notice$', '$post4263notice$'),
+           '20261118190000': ('$pre4263bounds$', '$cron4263bounds$', '$post4263bounds$'), '20261119100000': ('$precheck4263w$',),
+           '20261123100000': ('$pre4263s1$', '$backfill4263s1$', '$post4263s1$'), '20261123110000': ('$pre4263e1$', '$secret4263e1$'),
+           '20261123120000': ('$cron4263e3$',), '20261123130000': ('$pre4263s2$', '$post4263s2$'),
+           '20261123140000': ('$pre4263t$', '$cron4263t$', '$chk4263t$'), '20261123150000': ('$pre4263n$', '$bump4263n$', '$post4263n$'),
+           '20261123160000': ('$pre4265$', '$post4265$'), '20261123170000': ('$pre4266$', '$post4266$'),
+           '20261123180000': ('$pre4263w$', '$post4263w$'),
+           # 20261203100000: pre-check, conversion (rows only), the key-timing setting, post-check
+           '20261203100000': ('$pre4271m1$', '$conv4271m1$', '$fkt4271m1$', '$post4271m1$')}
 # data values a migration sets and its post-check pins (one row of a settings table; no personal data): version -> [(name, value)]
 DATA_SET = {'20261123150000': [('mcp_settings.notice_version', '2')],
             # BACKLOG-4266: the notice row the exchange must write passes the notice table's provider CHECK for every
@@ -386,6 +512,56 @@ def trigger_selftest(green_ok=False):
     case('a dropped pinned trigger reads absent', lambda: full_facts(
         ['DROP TRIGGER part_app ON public.items', part_app.replace('part_app', 'other')], names=('part_app', 'other'))['trigger when part_app'],
          ('trigger when', '(absent)'))
+    # BACKLOG-4271 (20261203100000): the statement kinds the layout migration adds, as the splitter hands them over
+    case('table-level CHECK in CREATE TABLE', lambda: table_constraint('x', "CONSTRAINT x_ck CHECK (k <> 'text' OR tk IS NOT NULL)"),
+         ('x_ck', 'c (k,tk) [text]', "(k <> 'text' OR tk IS NOT NULL)", ''))
+    case('table-level CHECK with text after it', lambda: table_constraint('x', 'CONSTRAINT x_ck CHECK (a > 0) NOT VALID'),
+         ('AssertionError', 'text after a CHECK constraint'))
+    case('ADD COLUMN with a named CHECK', lambda: add_column('s', "ADD COLUMN IF NOT EXISTS sc text NOT NULL DEFAULT 'deal' "
+                                                                  "CONSTRAINT s_sc_ck CHECK (sc IN ('deal', 'all'))"),
+         ('sc', 'text not null', [('s_sc_ck', 'c (sc) [all,deal]', "(sc IN ('deal', 'all'))", '')]))
+    case('ADD COLUMN with REFERENCES', lambda: add_column('s', 'ADD COLUMN b uuid REFERENCES public.y(id)'),
+         ('AssertionError', 'column constraint not modelled'))
+    case('ADD CONSTRAINT FOREIGN KEY ON DELETE SET NULL (column)', lambda: table_constraint(
+        'f', 'CONSTRAINT f_blob_fk FOREIGN KEY (blob_id, owner_user_id) REFERENCES public.b(id, owner_user_id) ON DELETE SET NULL (blob_id)'),
+         ('f_blob_fk', 'f (blob_id,owner_user_id) public.b(id,owner_user_id) on delete ' + ('c' if green_ok else 'n'), None, 'blob_id'))
+    case('ADD CONSTRAINT FOREIGN KEY ON DELETE CASCADE', lambda: table_constraint(
+        'm', 'CONSTRAINT m_owner_fk FOREIGN KEY (owner_user_id) REFERENCES auth.users(id) ON DELETE CASCADE'),
+         ('m_owner_fk', 'f (owner_user_id) auth.users(id) on delete c', None, ''))
+    case('delete columns on CASCADE', lambda: table_constraint('m', 'CONSTRAINT m_fk FOREIGN KEY (a) REFERENCES public.y(id) ON DELETE CASCADE (a)'),
+         ('AssertionError', 'delete columns on'))
+    def grants():
+        privs = {r: {'ALL'} for r in ('anon', 'authenticated', 'service_role')}
+        table_grant(privs, 'REVOKE', 'ALL', ['PUBLIC', 'anon', 'authenticated', 'service_role'])
+        return table_grant(privs, 'GRANT', 'SELECT', ['mcp_reader'])
+    case('table REVOKE ALL then GRANT SELECT', grants, {'mcp_reader': {'SELECT'}})
+    case('table GRANT of two privileges', lambda: table_grant({}, 'GRANT', 'SELECT, TRUNCATE', ['authenticated']),
+         {'authenticated': {'SELECT', 'TRUNCATE'}})
+    case('column-level table GRANT', lambda: table_grant({}, 'GRANT', 'SELECT (subject)', ['authenticated']),
+         ('AssertionError', 'table privilege list not modelled'))
+    case('table GRANT ALL', lambda: table_grant({}, 'GRANT', 'ALL', ['mcp_reader']), ('AssertionError', 'GRANT ALL on a table not modelled'))
+    case('ENABLE ROW LEVEL SECURITY', lambda: rls_enable({'x': {'rls': False}}, 'x'), {'rls': True})
+    case('ENABLE ROW LEVEL SECURITY on a table the lane did not create', lambda: rls_enable({}, 'x'),
+         ('AssertionError', 'RLS enabled on a table the lane did not create'))
+    case('CREATE POLICY FOR SELECT TO one role', lambda: parse_policy(
+        'CREATE POLICY m_select_own ON public.m FOR SELECT TO mcp_reader USING (owner_user_id = (SELECT auth.uid()))'),
+         ('create', 'm', 'm_select_own', 'select to mcp_reader permissive', '(owner_user_id = (SELECT auth.uid()))'))
+    case('CREATE POLICY defaults', lambda: parse_policy('CREATE POLICY p ON public.m USING (true)'),
+         ('create', 'm', 'p', 'all to public permissive', '(true)'))
+    case('DROP POLICY IF EXISTS', lambda: parse_policy('DROP POLICY IF EXISTS m_select_own ON public.m'), ('drop', 'm', 'm_select_own'))
+    case('CREATE POLICY WITH CHECK', lambda: parse_policy('CREATE POLICY p ON public.m FOR INSERT TO a USING (true) WITH CHECK (true)'),
+         ('AssertionError', 'policy text after USING not modelled (WITH CHECK)'))
+    case('ALTER POLICY', lambda: parse_policy('ALTER POLICY p ON public.m TO b'), ('AssertionError', 'policy statement not modelled'))
+    case('DO block on the list', lambda: do_tag('20261203100000', 'DO $fkt4271m1$ BEGIN END $fkt4271m1$', ' BEGIN END '), '$fkt4271m1$')
+    case('DO block not on the list', lambda: do_tag('20261203100000', 'DO $x4271$ BEGIN END $x4271$', ' BEGIN END '),
+         ('AssertionError', 'DO block not on the list'))
+    # apply-order flag (B2-c2)
+    case('lock_timeout first: SET LOCAL as the first statement', lambda: lock_timeout_first("-- c\nSET LOCAL lock_timeout = '3s';\nCREATE TABLE public.x (a int);\n"), True)
+    case('lock_timeout only through set_config in a later block', lambda: lock_timeout_first(
+        "CREATE TABLE public.x (a int);\nDO $b$ BEGIN PERFORM set_config('lock_timeout', '1000ms', true); END $b$;\n"), False)
+    case('SET LOCAL lock_timeout after another statement', lambda: lock_timeout_first("SELECT 1;\nSET LOCAL lock_timeout = '3s';\n"), False)
+    case('listed DO block that grants', lambda: do_tag('20261203100000', 'DO $conv4271m1$ ... $conv4271m1$', ' GRANT SELECT ON TABLE public.x TO anon; '),
+         ('AssertionError', 'DO block with a catalogue effect'))
     bad = 0
     for label, ok, got, want in cases:
         bad += not ok
@@ -461,20 +637,15 @@ for f in MIGS:
                 touch(v, 'fn', sig)
             elif kind.upper() in ('TABLE', 'SEQUENCE'):
                 objs = [o.strip() for o in obj.split(',')]
-                assert verb.upper() == 'REVOKE' and all(o.startswith('public.') for o in objs), s
+                assert all(o.startswith('public.') for o in objs), s
                 for t in (o[len('public.'):] for o in objs):
                     if t not in state['tables']:
                         # a relation created before the lane: only REVOKE ALL ... FROM service_role (BACKLOG-4265)
-                        assert priv.upper() == 'ALL' and roles == ['service_role'], s
+                        assert verb.upper() == 'REVOKE' and priv.upper() == 'ALL' and roles == ['service_role'], s
                         state['sr_revoked'].add(t)
                         touch(v, 'pretables', t)
                         continue
-                    privs = state['tables'][t]['privs']
-                    for r in roles:
-                        if priv.upper() == 'ALL':
-                            privs.pop(r, None)
-                        else:
-                            privs.get(r, set()).discard(priv.upper())
+                    table_grant(state['tables'][t]['privs'], verb, priv, roles)
             else:
                 assert obj == 'public' and priv.upper() == 'CREATE' and roles == ['mcp_reader'], s
             continue
@@ -492,16 +663,13 @@ for f in MIGS:
             cols, cons = [], {}
             for d in commas(code[m.end():close]):
                 dd = ws(d)
-                mc = re.match(r'CONSTRAINT (\w+) (FOREIGN KEY|UNIQUE|PRIMARY KEY|CHECK) \((.*?)\)\s*(.*)$', dd, re.I)
-                if mc:
-                    cname, ck, ccols, rest = mc.groups()
-                    ccols = ','.join(x.strip() for x in ccols.split(','))
-                    if ck.upper() == 'FOREIGN KEY':
-                        cons[cname] = f'f ({ccols}) ' + fk_detail(rest)
-                    elif ck.upper() == 'UNIQUE':
-                        cons[cname] = f'u ({ccols})'
-                    else:
-                        raise AssertionError(dd)
+                if re.match(r'CONSTRAINT ', dd, re.I):
+                    cname, val, e, delcols = table_constraint(t, dd)
+                    cons[cname] = val
+                    if e is not None:
+                        state['conexpr'][f'{t}.{cname}'] = e
+                    if delcols:
+                        state['fkdelcols'][f'{t}.{cname}'] = delcols
                     continue
                 mp = re.match(r'PRIMARY KEY \((.*)\)$', dd, re.I)
                 if mp:
@@ -550,26 +718,32 @@ for f in MIGS:
             if t not in state['tables']:
                 touch(v, 'pretables', t)
             if re.fullmatch(r'ENABLE ROW LEVEL SECURITY', rest, re.I):
-                state['tables'][t]['rls'] = True
+                rls_enable(state['tables'], t)
                 continue
             md = re.fullmatch(r'DROP CONSTRAINT IF EXISTS (\w+)', rest, re.I)
             if md:
                 state['cons'].pop(f'{t}.{md.group(1)}', None)
+                state['conexpr'].pop(f'{t}.{md.group(1)}', None)
+                state['fkdelcols'].pop(f'{t}.{md.group(1)}', None)
                 continue
-            mc = re.fullmatch(r'ADD CONSTRAINT (\w+) CHECK \((.*)\)', rest, re.I)
-            if mc:
-                e = '(' + mc.group(2) + ')'
-                state['cons'][f'{t}.{mc.group(1)}'] = f'c ({",".join(check_cols(e))}) [{",".join(check_literals(e))}]'
-                state['conexpr'][f'{t}.{mc.group(1)}'] = e
-                touch(v, 'cons', f'{t}.{mc.group(1)}')
+            if re.match(r'ADD CONSTRAINT ', rest, re.I):
+                cname, val, e, delcols = table_constraint(t, rest[len('ADD '):])
+                state['cons'][f'{t}.{cname}'] = val
+                if e is not None:
+                    state['conexpr'][f'{t}.{cname}'] = e
+                if delcols:
+                    state['fkdelcols'][f'{t}.{cname}'] = delcols
+                touch(v, 'cons', f'{t}.{cname}')
                 continue
             if re.match(r'ADD COLUMN', rest, re.I):
                 for part in commas(rest):
-                    ma = re.match(r'ADD COLUMN (?:IF NOT EXISTS )?(.*)$', part, re.I)
-                    assert ma, part
-                    name, typ, notnull, _ = col_def(ma.group(1))
-                    state['cols'][f'{t}.{name}'] = typ + (' not null' if notnull else '')
+                    name, typ, cons = add_column(t, part)
+                    state['cols'][f'{t}.{name}'] = typ
                     touch(v, 'cols', f'{t}.{name}')
+                    for cname, val, e, _d in cons:
+                        state['cons'][f'{t}.{cname}'] = val
+                        state['conexpr'][f'{t}.{cname}'] = e
+                        touch(v, 'cons', f'{t}.{cname}')
                 continue
             raise AssertionError(('unknown ALTER TABLE', s[:120]))
         tr = parse_trigger(s)
@@ -583,8 +757,20 @@ for f in MIGS:
             stmt_kinds.setdefault('LOCK', 0)
             stmt_kinds['LOCK'] += 1
             continue
+        pol = parse_policy(s)
+        if pol:
+            t, name = pol[1], pol[2]
+            assert t in state['tables'], ('policy on a table the lane did not create', t)
+            if pol[0] == 'create':
+                state['pol'][f'{t}.{name}'] = {'value': pol[3], 'using': pol[4]}
+            else:
+                state['pol'].pop(f'{t}.{name}', None)
+            state['tables'][t]['policies'] = ','.join(C(k.split('.', 1)[1] for k in state['pol'] if k.split('.', 1)[0] == t))
+            touch(v, 'tables', t)
+            continue
         if head.startswith('DO $'):
             body = raw[spans[0][0]:spans[0][1]]
+            do_tag(v, s, body)
             assert not re.search(r'CREATE (OR REPLACE )?FUNCTION|CREATE TABLE|CREATE POLICY|GRANT |REVOKE ', body, re.I), (v, s[:60])
             for mc in re.finditer(r"cron\.schedule\('([^']*)', '([^']*)', '([^']*)'\)", body):
                 state['cron'][mc.group(1)] = {'schedule': mc.group(2), 'command': mc.group(3), 'username': role}
@@ -605,7 +791,7 @@ for f in MIGS:
 
 assert set(stmt_kinds) <= {'DO', 'SET', 'INSERT', 'SELECT', 'COMMENT', 'LOCK'}, stmt_kinds
 for t, x in state['tables'].items():
-    assert not x['privs'], ('a created table keeps default grants; the check would rest on default privileges', t, x['privs'])
+    assert not any('ALL' in p for p in x['privs'].values()), ('a created table keeps default grants; the check would rest on default privileges', t, x['privs'])
 
 
 # ------------------------------------------------------------------------------------------------ labels
@@ -683,11 +869,55 @@ PREDICTED_CHECKDEF = {
     'submission_checklist_items.submission_checklist_items_note_by_note_ck': "CHECK (((note_by_kind IS NULL) OR (NULLIF(btrim(note), ''::text) IS NOT NULL)))",
     'submission_checklist_items.submission_checklist_items_note_by_v_ck': 'CHECK (((note_by_kind IS NULL) OR ((attribution_v IS NOT NULL) AND (attribution_v = 1))))',
 }
+# >>> MEASURED_DRYRUN
+# (written by the transcription script; do not hand-edit)
+# Measured on the dry-run database (PostgreSQL 170006) in one rolled-back call that applied
+# 20261203100000 and read the catalogue: call 2026-12-03T11:46:09Z, sent md5 c5bdaddb0e90466343fa84340d936df3 (calls.log, label b2-measure2).
+# Policy source / source_deparsed: the USING text as written in the migration and the catalogue deparse of it
+# (a scratch policy on the same table): call 2026-12-03T11:56:43Z, sent md5 f30603983194d992146ce1c50011eb3b (calls.log, label b2-proof).
+MEASURED_CHECKDEF_DRYRUN = {
+    "cloud_autosave_settings.cloud_autosave_settings_message_scope_ck": "CHECK ((message_scope = ANY (ARRAY['deal'::text, 'people'::text, 'all'::text])))",
+    "cloud_message_files.cloud_message_files_content_hash_check": "CHECK ((content_hash ~ '^[0-9a-f]{64}$'::text))",
+    "cloud_message_files.cloud_message_files_live_name_ck": "CHECK (((removed_at IS NOT NULL) OR (filename IS NOT NULL)))",
+    "cloud_message_files.cloud_message_files_local_attachment_id_check": "CHECK (((length(local_attachment_id) >= 1) AND (length(local_attachment_id) <= 200)))",
+    "cloud_message_files.cloud_message_files_not_saved_reason_check": "CHECK ((not_saved_reason = ANY (ARRAY['too_large'::text, 'no_local_file'::text, 'quota_exceeded'::text])))",
+    "cloud_message_files.cloud_message_files_origin_check": "CHECK ((origin = ANY (ARRAY['desktop'::text, 'cloud_user'::text, 'ai_app'::text])))",
+    "cloud_message_links.cloud_message_links_content_hash_check": "CHECK ((content_hash ~ '^[0-9a-f]{64}$'::text))",
+    "cloud_message_links.cloud_message_links_link_origin_check": "CHECK ((link_origin = ANY (ARRAY['link'::text, 'review_queue'::text])))",
+    "cloud_message_links.cloud_message_links_link_state_check": "CHECK ((link_state = ANY (ARRAY['linked'::text, 'needs_review'::text, 'suggested'::text])))",
+    "cloud_message_links.cloud_message_links_origin_check": "CHECK ((origin = ANY (ARRAY['desktop'::text, 'cloud_user'::text, 'ai_app'::text])))",
+    "cloud_messages.cloud_messages_body_text_check": "CHECK (((body_text IS NULL) OR (char_length(body_text) <= 1000000)))",
+    "cloud_messages.cloud_messages_channel_check": "CHECK ((channel = ANY (ARRAY['email'::text, 'sms'::text, 'imessage'::text])))",
+    "cloud_messages.cloud_messages_channel_kind_check": "CHECK ((channel_kind = ANY (ARRAY['email'::text, 'text'::text])))",
+    "cloud_messages.cloud_messages_local_message_id_check": "CHECK (((length(local_message_id) >= 1) AND (length(local_message_id) <= 200)))",
+    "cloud_messages.cloud_messages_origin_check": "CHECK ((origin = ANY (ARRAY['desktop'::text, 'cloud_user'::text, 'ai_app'::text])))",
+    "cloud_messages.cloud_messages_removed_scrubbed_ck": "CHECK (((removed_at IS NULL) OR ((subject IS NULL) AND (body_text IS NULL) AND (participants IS NULL))))",
+    "cloud_messages.cloud_messages_scope_reason_check": "CHECK ((scope_reason = ANY (ARRAY['none'::text, 'people'::text, 'all'::text])))",
+    "cloud_messages.cloud_messages_text_thread_ck": "CHECK (((channel_kind <> 'text'::text) OR (thread_key IS NOT NULL)))",
+}
+MEASURED_PREDICATE_DRYRUN = {
+    "cloud_message_links_removed_idx": "(removed_at IS NOT NULL)",
+    "cloud_messages_removed_idx": "(removed_at IS NOT NULL)",
+}
+MEASURED_POLICY_DRYRUN = {
+    "cloud_message_files.cloud_message_files_select_own": {"cmd": "r", "roles": "mcp_reader", "permissive": True, "qual": "(owner_user_id = ( SELECT auth.uid() AS uid))", "with_check": None, "source": "(owner_user_id = (SELECT auth.uid()))", "source_deparsed": "(owner_user_id = ( SELECT auth.uid() AS uid))"},
+    "cloud_message_links.cloud_message_links_select_own": {"cmd": "r", "roles": "mcp_reader", "permissive": True, "qual": "(owner_user_id = ( SELECT auth.uid() AS uid))", "with_check": None, "source": "(owner_user_id = (SELECT auth.uid()))", "source_deparsed": "(owner_user_id = ( SELECT auth.uid() AS uid))"},
+    "cloud_messages.cloud_messages_select_own": {"cmd": "r", "roles": "mcp_reader", "permissive": True, "qual": "(owner_user_id = ( SELECT auth.uid() AS uid))", "with_check": None, "source": "(owner_user_id = (SELECT auth.uid()))", "source_deparsed": "(owner_user_id = ( SELECT auth.uid() AS uid))"},
+}
+# <<< MEASURED_DRYRUN
+# CHECKs whose full text is MUST HOLD (scope, privacy after removal, what readers show); every other CHECK text is
+# report only. Their texts are the measured ones (MEASURED_CHECKDEF_DRYRUN).
+MUST_TEXT_CHECKS = ('cloud_autosave_settings.cloud_autosave_settings_message_scope_ck', 'cloud_messages.cloud_messages_scope_reason_check',
+                    'cloud_messages.cloud_messages_removed_scrubbed_ck', 'cloud_message_links.cloud_message_links_link_state_check')
+assert all(k in MEASURED_CHECKDEF_DRYRUN for k in MUST_TEXT_CHECKS)
 PREDICTED_PREDICATE = {
     'cloud_computer_move_notices_due_idx': MEASURED_PREDICATE['ai_app_connect_notices_due_idx'],
 }
-CHECKDEF_TEXT = {**MEASURED_CHECKDEF, **PREDICTED_CHECKDEF}
-PREDICATE_TEXT = {**MEASURED_PREDICATE, **PREDICTED_PREDICATE}
+CHECKDEF_TEXT = {**MEASURED_CHECKDEF, **PREDICTED_CHECKDEF, **MEASURED_CHECKDEF_DRYRUN}
+PREDICATE_TEXT = {**MEASURED_PREDICATE, **PREDICTED_PREDICATE, **MEASURED_PREDICATE_DRYRUN}
+assert not set(MEASURED_CHECKDEF_DRYRUN) & (set(MEASURED_CHECKDEF) | set(PREDICTED_CHECKDEF))
+assert not set(MEASURED_PREDICATE_DRYRUN) & (set(MEASURED_PREDICATE) | set(PREDICTED_PREDICATE))
+POLCMD_CATALOG = {'r': 'select', 'a': 'insert', 'w': 'update', 'd': 'delete', '*': 'all'}
 AUTH_FINAL_MEASURED = ['mcp_authorize_approve(text,bytea,text,bytea)', 'mcp_authorize_deny(text,bytea,text)', 'mcp_authorize_view(text,bytea)',
                        'mcp_disconnect(uuid)', 'mcp_disconnect_all_mine()', 'mcp_list_my_connections()']
 # report_only the final-state check returns on keepr-test (measured): service_role holds every privilege on the six
@@ -786,13 +1016,22 @@ def facts(st, keys):
         out[f'relation {t} kind'] = ('relation kind', x['kind'])
         out[f'relation {t} owner'] = ('relation owner', x['owner'])
         for r in API_ROLES:
-            out[f'relation {t} grants {r}'] = ('relation grants api role', '')
-        out[f'relation {t} grants other roles'] = ('grants to other roles', '')
+            out[f'relation {t} grants {r}'] = ('relation grants api role', ','.join(C(x['privs'].get(r, ()))))
+        out[f'relation {t} grants other roles'] = ('grants to other roles', ','.join(C(f'{r}:{p}' for r, ps in x['privs'].items()
+                                                                                   if r not in API_ROLES for p in ps)))
+        if x['kind'] == 'r' and t in keys.get('colgrants', ()):
+            out[f'relation {t} column grants'] = ('relation column grants', '')
         if x['kind'] == 'r':
             out[f'relation {t} rls'] = ('relation rls', str(x['rls']).lower())
             out[f'relation {t} force_rls'] = ('relation force_rls', 'false')
             out[f'relation {t} triggers'] = ('relation triggers', ','.join(C(n for n, d in st['trg'].items() if d.split(' ')[0] == t)))
             out[f'relation {t} policies'] = ('relation policies', x['policies'])
+            for pn in (x['policies'].split(',') if x['policies'] else []):
+                out[f'policy {t}.{pn}'] = ('policy', st['pol'][f'{t}.{pn}']['value'])
+                # the USING and WITH CHECK texts are MUST HOLD: a policy with the right name, command and roles but
+                # another predicate must fail ('(none)' when the policy has none)
+                out[f'policy {t}.{pn} qual'] = ('policy qual text', MEASURED_POLICY_DRYRUN[f'{t}.{pn}']['qual'])
+                out[f'policy {t}.{pn} with check'] = ('policy with check text', MEASURED_POLICY_DRYRUN[f'{t}.{pn}']['with_check'] or '(none)')
             out[f'relation {t} columns'] = ('relation columns', x['columns'])
         else:
             out[f'relation {t} sequence type'] = ('relation sequence type', x['seqtype'])
@@ -809,7 +1048,9 @@ def facts(st, keys):
     for k in keys['cons']:
         out[f'constraint {k}'] = ('constraint', st['cons'].get(k, '(absent)'))
         if k in st['cons'] and st['cons'][k].startswith('c '):
-            out[f'constraint {k} definition'] = ('check definition text', checkdef(st, k))
+            out[f'constraint {k} definition'] = ('check definition text, must hold' if k in MUST_TEXT_CHECKS else 'check definition text', checkdef(st, k))
+        if k in st['fkdelcols']:
+            out[f'constraint {k} delete columns'] = ('foreign key delete columns', st['fkdelcols'][k])
     for k in keys['idx']:
         out[f'index {k}'] = ('index', st['idx'][k])
         if st['idx'][k].endswith('partial=true'):
@@ -836,7 +1077,13 @@ def keys_of(v):
     p = per[v]
     return {'fn': p['fn'], 'dropped': [d for d in p['dropped'] if d not in p['fn']], 'tables': p['tables'], 'cols': p['cols'],
             'cons': p['cons'], 'idx': p['idx'], 'cron': p['cron'], 'ledger': [v], 'pretables': p['pretables'], 'trg': p['trg'],
-            'data': p['data']}
+            'data': p['data'], 'colgrants': colgrant_tables(p['state'], p['tables'], v)}
+
+
+# column-level grants (pg_attribute.attacl) on created tables: pinned (none, MUST HOLD) in every file of a stage from
+# 20261203100000 on; the files before it keep the bytes they were applied with
+COLGRANTS_FROM = '20261203100000'
+colgrant_tables = lambda st, tables, last: [t for t in tables if st['tables'][t]['kind'] == 'r'] if last >= COLGRANTS_FROM else []
 
 
 FINAL = per[LAST]['state']
@@ -847,6 +1094,8 @@ def final_keys(versions, st):
     keys = {k: [] for k in ('fn', 'dropped', 'tables', 'cols', 'cons', 'idx', 'cron', 'ledger', 'pretables', 'trg', 'data')}
     for v in versions:
         for k, xs in keys_of(v).items():
+            if k == 'colgrants':
+                continue
             for x in xs:
                 if k == 'fn' and x not in st['fn']:
                     k2 = 'dropped'
@@ -857,13 +1106,24 @@ def final_keys(versions, st):
                 if x not in keys[k2]:
                     keys[k2].append(x)
     keys['cons'] = [c for c in keys['cons'] if c in st['cons']]
+    keys['colgrants'] = colgrant_tables(st, keys['tables'], max(versions))
     return keys
 
 
 FINAL_KEYS = final_keys(TEN_VERSIONS, FINAL)
+# Named finals: postcheck-<name>.sql is the state after every lane version <= its last, in version order. New finals are
+# appended, never renamed. The last final covers the highest version; every final below it is FROZEN: its bytes are
+# pinned here (and in expected.json) and the generator stops if it would write them differently.
+NAMED_FINALS = [('final-249', '20261123180000'), ('final-m1', '20261203100000')]
+FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45895b40c95b8f7524e047f'}
+FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final-m1.'}
+assert [n for n, _ in NAMED_FINALS][0] == F249 and [l for _, l in NAMED_FINALS] == sorted({l for _, l in NAMED_FINALS})
+assert NAMED_FINALS[-1][1] == VERSIONS[-1], ('the last named final does not cover the highest version; append a final', VERSIONS[-1])
+assert set(FROZEN) == {'final'} | {n for n, l in NAMED_FINALS if l < VERSIONS[-1]}, 'every final below the highest version is frozen'
+FINAL_LAST = {'final': LAST, **dict(NAMED_FINALS)}
 FINALS = {'final': (FINAL, FINAL_KEYS)}
-if LATER:
-    FINALS[F249] = (per[VERSIONS[-1]]['state'], final_keys(VERSIONS, per[VERSIONS[-1]]['state']))
+for _n, _l in NAMED_FINALS:
+    FINALS[_n] = (per[_l]['state'], final_keys([v for v in VERSIONS if v <= _l], per[_l]['state']))
 stage_of = lambda k: FINALS[k][0] if k in FINALS else per[k]['state']
 keys_at = lambda k: FINALS[k][1] if k in FINALS else keys_of(k)
 
@@ -881,10 +1141,20 @@ assert set(MEASURED_CHECKDEF) == {k for k in FINAL['cons'] if FINAL['cons'][k].s
     set(MEASURED_CHECKDEF) ^ {k for k in FINAL['cons'] if FINAL['cons'][k].startswith('c ')}
 for k, text in MEASURED_CHECKDEF.items():  # the measured text holds exactly the literal set the migration wrote
     assert C(set(lits_ordered(text))) == check_literals(FINAL['conexpr'][k]), k
-for k, text in PREDICTED_CHECKDEF.items():  # the predicted text holds exactly the literal set the later migration wrote
+for k, text in {**PREDICTED_CHECKDEF, **MEASURED_CHECKDEF_DRYRUN}.items():  # each text holds exactly the literal set the migration wrote
     assert C(set(lits_ordered(text))) == check_literals(stage_of(VERSIONS[-1])['conexpr'][k]), k
 assert {k for k in stage_of(VERSIONS[-1])['cons'] if stage_of(VERSIONS[-1])['cons'][k].startswith('c ')
-        and k not in FINAL['cons']} == set(PREDICTED_CHECKDEF), 'a later CHECK without a predicted text'
+        and k not in FINAL['cons']} == set(PREDICTED_CHECKDEF) | set(MEASURED_CHECKDEF_DRYRUN), 'a later CHECK without a predicted or measured text'
+# the measured policies are exactly the lane's policies, with the command and roles the parser read
+assert set(MEASURED_POLICY_DRYRUN) == set(stage_of(VERSIONS[-1])['pol']), set(MEASURED_POLICY_DRYRUN) ^ set(stage_of(VERSIONS[-1])['pol'])
+for k, x in MEASURED_POLICY_DRYRUN.items():
+    # the transcription matches the migration: the USING text the parser read is the text the catalogue deparsed, and
+    # that deparse is the measured text (whitespace collapsed; both PostgreSQL 17)
+    assert ws(x['source']) == ws(stage_of(VERSIONS[-1])['pol'][k]['using']), ('policy USING differs from the migration', k)
+    assert ws(x['source_deparsed']) == ws(x['qual']), ('measured policy USING is not the deparse of the migration text', k)
+    assert x['with_check'] is None, ('WITH CHECK measured but not parsed', k)
+    assert stage_of(VERSIONS[-1])['pol'][k]['value'] == f"{POLCMD_CATALOG[x['cmd']]} to {x['roles']} {'permissive' if x['permissive'] else 'restrictive'}", k
+assert set(MEASURED_PREDICATE_DRYRUN) == {i for i, d in stage_of(VERSIONS[-1])['idx'].items() if d.endswith('partial=true')} - set(MEASURED_PREDICATE) - set(PREDICTED_PREDICATE)
 _apply100 = rd('supabase/tests/backlog-4263/apply-20261118100000.sql').replace("''", "'")
 assert checkdef(per[FIRST]['state'], 'mcp_call_log.mcp_call_log_tool_check') in _apply100, 'rebuilt 100000 tool CHECK text differs from the PR-1 apply file'
 known = {'_mcp_r_list_all_deals(text,date,date,uuid)': '6ea286c67274464080b19fa439b5d9ac',
@@ -915,10 +1185,12 @@ PRED = {k: {j: predicted_diffs(k, j) for j in VERSIONS if j > k} for k in VERSIO
 # plus, for a file run after later migrations, the report-only pins those migrations changed (the tool CHECK text)
 TEST_REPORT = {k: sorted({i for i, (kind, _) in WANT[k].items() if kind == SERVICE_ROLE_EXCEPTION}
                          | set(predicted_diffs(k, 'final', must_only=False) if k != 'final' else [])) for k in ['final'] + TEN_VERSIONS}
-LAST_FINAL = F249 if LATER else 'final'
-for k in [v for v in VERSIONS if v not in TEN_VERSIONS] + ([F249] if LATER else []):
+LAST_FINAL = NAMED_FINALS[-1][0]
+# a later version, or a named final, is compared with the first named final at or after it
+final_of = lambda k: k if k in FINAL_LAST and k != 'final' else next(n for n, l in NAMED_FINALS if l >= k)
+for k in [v for v in VERSIONS if v not in TEN_VERSIONS] + [n for n, _ in NAMED_FINALS]:
     TEST_REPORT[k] = sorted({i for i, (kind, _) in WANT[k].items() if kind == SERVICE_ROLE_EXCEPTION}
-                            | set(predicted_diffs(k, F249, must_only=False) if k != F249 else []))
+                            | set(predicted_diffs(k, final_of(k), must_only=False) if k != final_of(k) else []))
 
 SUPERSEDED = {}
 for k in VERSIONS:
@@ -966,15 +1238,16 @@ def render(k):
         x = st['tables'][t]
         rel_rows.append(row(t, x['kind'], x['owner'], str(x.get('rls', False)).lower(), x.get('columns', ''), x.get('seqtype', '')))
         for r in API_ROLES:
-            rx_rows.append(row(t, 'relation', r, '', 'relation grants api role'))
-        rx_rows.append(row(t, 'relation', '*', '', 'grants to other roles'))
+            rx_rows.append(row(t, 'relation', r, want[f'relation {t} grants {r}'], 'relation grants api role'))
+        rx_rows.append(row(t, 'relation', '*', want[f'relation {t} grants other roles'], 'grants to other roles'))
     for t in keys['pretables']:
         for r in API_ROLES:
             rx_rows.append(row(t, 'table', r, WANT[k][f'table {t} grants {r}'][1], WANT[k][f'table {t} grants {r}'][0]))
         rx_rows.append(row(t, 'table', '*', '', 'grants to other roles'))
     col_rows = [row(c.split('.')[0], c.split('.')[1], want['column ' + c]) for c in keys['cols']]
     con_rows = [row(c.split('.')[0], c.split('.')[1], want['constraint ' + c]) for c in keys['cons']]
-    cdef_rows = [row(c.split('.')[0], c.split('.')[1], want[f'constraint {c} definition']) for c in keys['cons'] if f'constraint {c} definition' in want]
+    cdef_rows = [row(c.split('.')[0], c.split('.')[1], want[f'constraint {c} definition']) for c in keys['cons']
+                 if f'constraint {c} definition' in want and c not in MUST_TEXT_CHECKS]
     idx_rows = [row(i, want['index ' + i]) for i in keys['idx']]
     pred_rows = [row(i, want[f'index {i} predicate']) for i in keys['idx'] if f'index {i} predicate' in want]
     cron_rows = [row(j, want['cron job ' + j]) for j in keys['cron']]
@@ -992,7 +1265,7 @@ def render(k):
 -- """ + (f"""State right after migration {per[k]['file']}
 --   (migration file md5 {per[k]['file_md5']}). Run it right after that migration, before the next one.""" if k not in FINALS else
            """State after all ten migrations 20261118100000 .. 20261118190000 (each object at its latest definition).""" if k == 'final' else
-           f"""State after every lane migration through {VERSIONS[-1]} (each object at its latest definition); the 2.49 final.""") + f"""
+           f"""State after every lane migration through {FINAL_LAST[k]} (each object at its latest definition); {FINAL_TEXT[k]}""") + f"""
 -- Read-only: one SELECT over pg_catalog, cron.job and supabase_migrations.schema_migrations.
 -- Returns one row (postcheck, report_only). postcheck = 'ok' when every MUST HOLD assertion holds; report_only lists the
 -- differences of the REPORT ONLY assertions ('' when none). A MUST HOLD difference fails with:
@@ -1034,6 +1307,35 @@ def render(k):
             extra += FULL_TRIGGER_CHECKS.replace('@@LISTS@@', ',\n            '.join(row(*x) for x in lists)).replace(
                 '@@WHENS@@', ',\n            '.join(row(*x) for x in whens))
         ctes[-1] = CHECKS[:-1] + extra.replace('@@DATA_CASE@@', case) + ')'
+    # 20261203100000 on: policies, delete columns, column grants; and the trigger and policy name lists of the created
+    # tables read from the rel CTE when one is not empty (the earlier files keep the fixed empty want)
+    pols = [i[len('policy '):] for i in want if i.startswith('policy ') and not i.endswith((' qual', ' with check'))]
+    new = ''
+    if pols:
+        new += POLICY_CHECKS.replace('@@POLS@@', ',\n            '.join(row(*p.split('.', 1), want['policy ' + p]) for p in pols)).replace(
+            '@@QUALS@@', ',\n            '.join(row(*p.split('.', 1), want[f'policy {p} qual']) for p in pols)).replace(
+            '@@WCHKS@@', ',\n            '.join(row(*p.split('.', 1), want[f'policy {p} with check']) for p in pols))
+    mtc = [c for c in keys['cons'] if c in MUST_TEXT_CHECKS and f'constraint {c} definition' in want]
+    if mtc:
+        new += MUST_TEXT_CHECKS_SQL.replace('@@MTC@@', ',\n            '.join(row(*c.split('.', 1), want[f'constraint {c} definition']) for c in mtc))
+    fkd = [i[len('constraint '):-len(' delete columns')] for i in want if i.startswith('constraint ') and i.endswith(' delete columns')]
+    if fkd:
+        new += FKDEL_CHECKS.replace('@@FKDEL@@', ',\n            '.join(row(*c.split('.', 1), want[f'constraint {c} delete columns']) for c in fkd))
+    colg = [i[len('relation '):-len(' column grants')] for i in want if i.endswith(' column grants')]
+    if colg:
+        new += COLGRANT_CHECKS.replace('@@COLG@@', ',\n            '.join(row(t, want[f'relation {t} column grants']) for t in colg))
+    lists = [t for t in keys['tables'] if st['tables'][t]['kind'] == 'r' and (want[f'relation {t} triggers'] or want[f'relation {t} policies'])]
+    if lists:
+        assert colg, ('a created table with triggers or policies in a file before', COLGRANTS_FROM, k)
+        ctes[3] = values('rel', 'name, kind, owner, rls, cols, seqtype, trgs, pols',
+                         [row(t, x['kind'], x['owner'], str(x.get('rls', False)).lower(), x.get('columns', ''), x.get('seqtype', ''),
+                              want.get(f'relation {t} triggers', ''), want.get(f'relation {t} policies', ''))
+                          for t, x in ((t, st['tables'][t]) for t in keys['tables'])])
+        for a, b in zip(REL_WANT_FIXED, REL_WANT_COLS):
+            assert ctes[-1].count(a) == 1
+            ctes[-1] = ctes[-1].replace(a, b)
+    if new:
+        ctes[-1] = ctes[-1][:-1] + new + ')'
     return head + 'WITH\n' + ',\n'.join(ctes) + '\n' + FINAL_SELECT.replace('@@LABEL@@', k)
 
 
@@ -1168,7 +1470,54 @@ CHECKS = """checks(id, kind, want, got) AS (
                                         AND (pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') OR pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE'))
                                         AND p.oid NOT IN (SELECT pg_catalog.to_regprocedure(w.sig)::oid FROM sweep_want w WHERE pg_catalog.to_regprocedure(w.sig) IS NOT NULL)), 'none')
 )"""
-NEW_KINDS = ('trigger', 'data value', 'trigger list', 'trigger when')
+NEW_KINDS = ('trigger', 'data value', 'trigger list', 'trigger when', 'check definition text, must hold',
+             # 20261203100000 on: only in the files that pin one (the earlier files keep their bytes)
+             'policy', 'policy qual text', 'policy with check text', 'foreign key delete columns', 'relation column grants')
+# the four kinds' readings, appended to the checks of a file that pins one of them
+POLICY_CHECKS = """  UNION ALL
+  SELECT 'policy ' || x.tbl || '.' || x.name, 'policy', x.want,
+         coalesce((SELECT CASE y.polcmd WHEN 'r' THEN 'select' WHEN 'a' THEN 'insert' WHEN 'w' THEN 'update' WHEN 'd' THEN 'delete' WHEN '*' THEN 'all' END
+                          || ' to ' || (SELECT string_agg(z.r, ',' ORDER BY z.r COLLATE "C")
+                                          FROM (SELECT CASE WHEN o = 0 THEN 'public' ELSE o::regrole::text END AS r FROM unnest(y.polroles) o) z)
+                          || CASE WHEN y.polpermissive THEN ' permissive' ELSE ' restrictive' END
+                     FROM pg_catalog.pg_policy y WHERE y.polrelid = pg_catalog.to_regclass('public.' || x.tbl) AND y.polname = x.name), '(absent)')
+    FROM (VALUES @@POLS@@) x(tbl, name, want)
+  UNION ALL
+  SELECT 'policy ' || x.tbl || '.' || x.name || ' qual', 'policy qual text', x.want,
+         (SELECT pg_catalog.pg_get_expr(y.polqual, y.polrelid) FROM pg_catalog.pg_policy y
+           WHERE y.polrelid = pg_catalog.to_regclass('public.' || x.tbl) AND y.polname = x.name)
+    FROM (VALUES @@QUALS@@) x(tbl, name, want)
+  UNION ALL
+  SELECT 'policy ' || x.tbl || '.' || x.name || ' with check', 'policy with check text', x.want,
+         (SELECT coalesce(pg_catalog.pg_get_expr(y.polwithcheck, y.polrelid), '(none)') FROM pg_catalog.pg_policy y
+           WHERE y.polrelid = pg_catalog.to_regclass('public.' || x.tbl) AND y.polname = x.name)
+    FROM (VALUES @@WCHKS@@) x(tbl, name, want)
+"""
+MUST_TEXT_CHECKS_SQL = """  UNION ALL
+  SELECT 'constraint ' || x.tbl || '.' || x.name || ' definition', 'check definition text, must hold', x.want,
+         (SELECT pg_catalog.pg_get_constraintdef(k.oid) FROM pg_catalog.pg_constraint k
+           WHERE k.conrelid = pg_catalog.to_regclass('public.' || x.tbl) AND k.conname = x.name)
+    FROM (VALUES @@MTC@@) x(tbl, name, want)
+"""
+FKDEL_CHECKS = """  UNION ALL
+  SELECT 'constraint ' || x.tbl || '.' || x.name || ' delete columns', 'foreign key delete columns', x.want,
+         coalesce((SELECT string_agg(a.attname::text, ',' ORDER BY u.ord) FROM pg_catalog.pg_constraint k
+                     CROSS JOIN LATERAL unnest(k.confdelsetcols) WITH ORDINALITY u(n, ord)
+                     JOIN pg_catalog.pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.n
+                    WHERE k.conrelid = pg_catalog.to_regclass('public.' || x.tbl) AND k.conname = x.name), '')
+    FROM (VALUES @@FKDEL@@) x(tbl, name, want)
+"""
+COLGRANT_CHECKS = """  UNION ALL
+  SELECT 'relation ' || x.tbl || ' column grants', 'relation column grants', x.want,
+         coalesce((SELECT string_agg(z.s, ',' ORDER BY z.s COLLATE "C")
+                     FROM (SELECT a.attname::text || ':' || CASE WHEN e.grantee = 0 THEN 'PUBLIC' ELSE e.grantee::regrole::text END || ':' || e.privilege_type AS s
+                             FROM pg_catalog.pg_attribute a CROSS JOIN LATERAL pg_catalog.aclexplode(a.attacl) e
+                            WHERE a.attrelid = pg_catalog.to_regclass('public.' || x.tbl) AND a.attnum > 0 AND NOT a.attisdropped
+                              AND a.attacl IS NOT NULL) z), '')
+    FROM (VALUES @@COLG@@) x(tbl, want)
+"""
+REL_WANT_FIXED = ("('triggers', CASE WHEN r.kind = 'r' THEN '' END,", "('policies', CASE WHEN r.kind = 'r' THEN '' END,")
+REL_WANT_COLS = ("('triggers', CASE WHEN r.kind = 'r' THEN r.trgs END,", "('policies', CASE WHEN r.kind = 'r' THEN r.pols END,")
 EXTRA_CHECKS = """  UNION ALL
   SELECT 'trigger ' || g.name, 'trigger', g.want,
          coalesce((SELECT string_agg(g.tbl || ' '
@@ -1216,9 +1565,11 @@ FINAL_SELECT = """SELECT CASE WHEN f.must IS NULL THEN 'ok'
                  WHERE c.got IS DISTINCT FROM c.want) d) f;
 """
 
-RUN_ORDER = ['final'] + VERSIONS + ([F249] if LATER else [])
+RUN_ORDER = ['final'] + VERSIONS + [n for n, _ in NAMED_FINALS]
 VERIFY_ORDER = ['final'] + TEN_VERSIONS  # the test-database harness below covers the ten (unchanged)
 FILES = {k: render(k) for k in RUN_ORDER}
+for _n, _m in FROZEN.items():  # a frozen final is never written differently
+    assert md5(FILES[_n]) == _m, ('FROZEN FINAL WOULD MOVE', _n, md5(FILES[_n]), _m)
 
 
 # ------------------------------------------------------------------------------------------------ test-project verification files
@@ -1435,7 +1786,10 @@ expected = {
                        'pins': {i: {'label': label(kind), 'kind': kind, 'want': w} for i, (kind, w) in WANT[k].items()}} for k in RUN_ORDER},
     'fails_after': {k: {j: PRED[k][j] for j in PRED[k] if PRED[k][j]} for k in VERSIONS},
     'expected_at_final_state': {k: ('ok' if not predicted_diffs(k, 'final') else predicted_diffs(k, 'final')) for k in TEN_VERSIONS},
-    **({'expected_at_final_249_state': {k: ('ok' if not predicted_diffs(k, F249) else predicted_diffs(k, F249)) for k in VERSIONS}} if LATER else {}),
+    **{f"expected_at_{n.replace('-', '_')}_state": {k: ('ok' if not predicted_diffs(k, n) else predicted_diffs(k, n)) for k in VERSIONS if k <= l}
+       for n, l in NAMED_FINALS},
+    'named_finals': [{'name': n, 'last': l, 'versions': [v for v in VERSIONS if v <= l], 'frozen_md5': FROZEN.get(n)} for n, l in NAMED_FINALS],
+    'frozen_finals': FROZEN,
     'report_only_expected_on_keepr_test': TEST_REPORT,
     'controls': {c[0]: {'postcheck': c[1], 'expect': c[4], 'text': c[5]} for c in CONTROLS},
     'superseded_bodies_required_by_later_pre_checks': SUPERSEDED,
@@ -1443,7 +1797,8 @@ expected = {
     'pre_lane_table_grants_from_pre_lane_migrations': PRE_GRANTS,
 }
 assert not predicted_diffs('final', 'final')
-assert not LATER or not predicted_diffs(F249, F249)
+for _n, _ in NAMED_FINALS:
+    assert not predicted_diffs(_n, _n), _n
 
 rows = []
 for k in VERSIONS:
@@ -1467,11 +1822,17 @@ LATER_NOTE = ("" if not LATER else f"""
 Later lane migrations ({', '.join(f'`{f[:14]}`' for f in LATER)}) each have their own `postcheck-<version>.sql`, run
 right after that migration. `postcheck-final.sql` is unchanged and still describes the state after the ten: production
 runs it before the first later migration, and it fails after one (expected; see the table below).
-`postcheck-{F249}.sql` describes the state after the last lane migration (`{VERSIONS[-1]}`); it is run on production
-only, at the end of the 2.49 release run. On the test project it is expected to fail while any later migration is
-not yet applied there. The test-database harness in `../backlog-4263-prod-verify/` covers the ten only.
-CHECK texts and partial-index predicates first written after the ten are not measured: each is the measured text of an
-identical expression on an earlier table (`gen.py`, `PREDICTED_CHECKDEF`, `PREDICTED_PREDICATE`; report only).
+Named finals (`gen.py`, `NAMED_FINALS`): `postcheck-<name>.sql` is the state after every lane migration up to and
+including its last version, in version order. """ + '; '.join(f'`postcheck-{n}.sql`: through `{l}`' for n, l in NAMED_FINALS) + f""".
+New finals are appended, never renamed. Every final below the highest version is frozen: its md5 is in `expected.json`
+(`frozen_finals`) and `gen.py` stops if it would write it differently. A named final run on the test project is
+expected to fail while any migration it covers is not yet applied there. The test-database harness in
+`../backlog-4263-prod-verify/` covers the ten only.
+CHECK texts and partial-index predicates first written after the ten up to `20261123180000` are not measured: each is
+the measured text of an identical expression on an earlier table (`gen.py`, `PREDICTED_CHECKDEF`,
+`PREDICTED_PREDICATE`; report only). Those of `20261203100000`, and its policy USING texts, were measured on the
+dry-run database in one rolled-back call (`gen.py`, `MEASURED_CHECKDEF_DRYRUN`, `MEASURED_PREDICATE_DRYRUN`,
+`MEASURED_POLICY_DRYRUN`; report only).
 """)
 readme = f"""# Production post-checks for migrations {FIRST} .. {VERSIONS[-1]} (BACKLOG-4263)
 
@@ -1583,7 +1944,8 @@ Expected; each cell lists the MUST HOLD ids that differ.
 | `gen.py` | Generator and `check` / `report` modes |
 | `postcheck-<version>.sql` | Read-only post-check per migration |
 | `postcheck-final.sql` | Read-only post-check of the state after the ten (frozen: production runs it before the later ones) |""" + ("" if not LATER else f"""
-| `postcheck-{F249}.sql` | Read-only post-check of the state after the last lane migration (production, end of the 2.49 run) |""") + """
+""" + ''.join(f"""
+| `postcheck-{n}.sql` | Read-only post-check of the state after every lane migration through `{l}`{' (frozen)' if n in FROZEN else ''} |""" for n, l in NAMED_FINALS)) + """
 | `expected.json` | Pinned facts with labels, callable lists per stage, predicted failures |
 
 Every `.sql` file in this folder is read-only. The test-database harness (`verify-run.sql`, `verify-controls.sql`) is
@@ -1593,6 +1955,38 @@ in `../backlog-4263-prod-verify/` and is never run on production.
 OUTS = {f'postcheck-{k}.sql': FILES[k] for k in RUN_ORDER}
 OUTS['expected.json'] = json.dumps(expected, indent=2, ensure_ascii=False) + '\n'
 OUTS['README.md'] = readme
+
+
+# ------------------------------------------------------------------------------------------------ apply-order.txt
+APPLY_ORDER_FROM = '20261112170000'
+CREATES = re.compile(r'CREATE (?:OR REPLACE )?(?:UNIQUE )?(TABLE|FUNCTION|INDEX|TRIGGER|POLICY|SEQUENCE|VIEW|TYPE|EXTENSION|SCHEMA)'
+                     r'(?: IF NOT EXISTS)? (?:CONCURRENTLY )?((?:public\.|auth\.|extensions\.)?\w+)', re.I)
+
+
+def apply_order_line(f):
+    text = open(os.path.join(MIGDIR, f), encoding='utf-8').read()
+    stmts = [ws(code) for _, code, _ in split(text)]
+    lock = lock_timeout_first(text)
+    made = []
+    for x in stmts:
+        m = CREATES.match(x)
+        if m and f'{m.group(1).lower()} {m.group(2)}' not in made:
+            made.append(f'{m.group(1).lower()} {m.group(2)}')
+    pc = f'postcheck-{f[:14]}.sql' if f[:14] in VERSIONS else '-'
+    return (f'{f[:14]} | {f} | {md5(text)} | transport_lock_timeout: {str(not lock).lower()} | postcheck: {pc} | '
+            f'creates: {", ".join(made) if made else "(none at top level)"}')
+
+
+APPLY_FILES = sorted(f for f in os.listdir(MIGDIR) if f.endswith('.sql') and f[:14] >= APPLY_ORDER_FROM)
+assert [f for f in APPLY_FILES if f[:14] in VERSIONS] == [f for f in MIGS if f[:14] >= APPLY_ORDER_FROM]
+OUTS['apply-order.txt'] = (f"""# apply-order.txt (generated by {REL}/gen.py; do not hand-edit)
+# Migration files from {APPLY_ORDER_FROM} in version order, one per line:
+#   version | file | file md5 | transport_lock_timeout | postcheck | creates
+# transport_lock_timeout: false only when the file's first statement (comments aside) is a top-level SET LOCAL
+#   lock_timeout; otherwise true, and the sender puts SET LOCAL lock_timeout = '3s'; in front of it. postcheck: the read-only post-check to run right after it (lane files), '-' for other files.
+# creates: the objects its top-level statements create (objects created inside DO blocks are not listed).
+# A file is pending only when neither its version nor its name is in the target ledger.
+""" + '\n'.join(apply_order_line(f) for f in APPLY_FILES) + '\n')
 VERIFY_README = f"""# Test-database harness for the BACKLOG-4263 production post-checks
 
 **TEST DATABASE ONLY. Never run on production.** Generated by `../backlog-4263-prod/gen.py`; do not hand-edit.
@@ -1697,6 +2091,8 @@ ALL_OUTS.update({os.path.join(VDIR, k): v for k, v in VOUTS.items()})
 if len(sys.argv) > 1 and sys.argv[1] == 'check':
     extra = [f for f in os.listdir(HERE) if f.startswith('verify-')]
     bad = [os.path.relpath(k, REPO) for k, v in ALL_OUTS.items() if not os.path.exists(k) or open(k, encoding='utf-8').read() != v] + extra
+    bad += [f'postcheck-{n}.sql (FROZEN, md5 {m})' for n, m in FROZEN.items()
+            if not os.path.exists(os.path.join(HERE, f'postcheck-{n}.sql')) or md5(open(os.path.join(HERE, f'postcheck-{n}.sql'), encoding='utf-8').read()) != m]
     print('differs: ' + ', '.join(bad) if bad else 'all generated files match')
     sys.exit(1 if bad else 0)
 os.makedirs(VDIR, exist_ok=True)

@@ -28,6 +28,26 @@ MIG = os.path.join(REPO, 'supabase', 'migrations')
 S1_NAME = '20261123100000_backlog_4263_one_computer.sql'
 REL = 'supabase/tests/backlog-4263-sync2-s1'
 md5 = lambda s: hashlib.md5(s.encode('utf-8')).hexdigest()
+
+# Not applicable after 20261203100000 (declared): the stage guard (harness-s1.sql) and the concurrency guard
+# (concurrency/guard.sql, and every concurrency file that embeds it) gain ONE refusal once the ledger holds that
+# version. selftest proves new bytes minus the hunk = M1_OLD_MD5 for every changed file.
+M1_VERSION = '20261203100000'
+M1_MARKER = 'H4263S1_LATER'
+M1_MARKER_CC = 'H4263CC_LATER'   # the concurrency guard (erase's guard.sql is a byte copy of it, so the same code)
+M1_HUNK = (f"  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '{M1_VERSION}') THEN\n"
+           f"    RAISE EXCEPTION '{M1_MARKER} %', jsonb_build_object('later_version', '{M1_VERSION}');\n  END IF;\n")
+M1_HUNK_CC = M1_HUNK.replace(M1_MARKER, M1_MARKER_CC)
+# md5 of each changed file as it ran (the run record), before the refusal was added
+M1_OLD_MD5 = {
+    "harness-s1.sql": "e194907f65687e5449146d761fc9ac78",
+    "concurrency/guard.sql": "41591f28b104127178169e17d41a6bc6",
+    "concurrency/drop-mutants.sql": "58d9989ab40edb235657df09e2e79f82",
+    "concurrency/mutant-claim-read-before-lock.sql": "bb76ffdbad1c1d859c127030ea46ea16",
+    "concurrency/mutant-confirm-nolock.sql": "9ac281b8772783014feda028246ee0ff",
+    "concurrency/mutant-deal-gate-before-lock.sql": "998490740b09587466fb992184e98d95",
+    "concurrency/mutant-off-check-before-lock.sql": "3a916c80a3f790f6bb8cbbb27c3f421a",
+}
 rd = lambda n: open(os.path.join(MIG, n), encoding='utf-8').read().replace('\r\n', '\n')
 M1 = rd('20261112190000_backlog_4236_cloud_autosave_schema.sql')
 M2 = rd('20261118110000_backlog_4263_todo_server_core.sql')
@@ -697,7 +717,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE {GUARD_B}) THEN
     RAISE EXCEPTION 'harness-s1.sql refuses to run: TEST DATABASE ONLY (test database marker absent)';
   END IF;
-END
+{M1_HUNK}END
 $guard4263s1$;
 SET LOCAL lock_timeout = '3s';
 DO $applied4263s1$
@@ -792,7 +812,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE {GUARD_B}) THEN
     RAISE EXCEPTION 'refuses to run: TEST DATABASE ONLY (test database marker absent)';
   END IF;
-END
+{M1_HUNK_CC}END
 $guard4263s1cc$;
 """
 DEAL_GATE = gate_lines('cloud_upsert_deal', 'deal')
@@ -870,9 +890,57 @@ def unwrap(raw):
 GREEN_OK = False  # selftest's own control flips this to make report() count GREEN mutants as ok; it must then go red
 
 
+def m1_declared(raw):
+    """None unless the output is the guard's declared refusal (M1_MARKER, P0001); then (lines, ok): ok only when it names
+    exactly M1_VERSION. Read as 'not applicable after 20261203100000 (declared)'."""
+    text = raw
+    for line in raw.replace('\r\n', '\n').split('\n'):
+        try:
+            j = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(j, dict) and isinstance(j.get('message'), str):
+            text = j['message']
+            break
+    m = re.search(r'P0001: ' + M1_MARKER + r' ', text)
+    if not m:
+        return None
+    try:
+        got, _ = json.JSONDecoder().raw_decode(text[m.end():])
+    except ValueError:
+        return [f'NOT OK: {M1_MARKER} is not complete JSON'], False
+    if got != {'later_version': M1_VERSION}:
+        return [f'NOT OK: {M1_MARKER} without the later version {M1_VERSION}: {json.dumps(got)[:120]}'], False
+    return [f'not applicable after {M1_VERSION} (declared)'], True
+
+
+def m1_selftest(texts):
+    """the one-hunk proof (every changed stage file = its text as it ran plus M1_HUNK once) and the declared-refusal
+    reading; returns the number of failed cases"""
+    bad = 0
+    for f, want in sorted(M1_OLD_MD5.items()):
+        t = texts[f]
+        hk = M1_HUNK_CC if f.startswith('concurrency/') else M1_HUNK
+        ok = t.count(hk) == 1 and md5(t.replace(hk, '', 1)) == want
+        bad += not ok
+        print(('ok   ' if ok else 'FAIL ') + f'one hunk: {f}: new {md5(t)} minus the guard refusal = {want} as it ran')
+    wrapj = lambda m: json.dumps({'message': 'Failed to run sql query: ERROR:  P0001: ' + m + '\nCONTEXT:  PL/pgSQL function inline_code_block line 12 at RAISE\n'}) + '\nkt-sql: HTTP 400\n'
+    for label, raw, want in (('the declared refusal after 20261203100000', wrapj(M1_MARKER + ' ' + json.dumps({'later_version': M1_VERSION})), True),
+                             ('the declared refusal naming another version', wrapj(M1_MARKER + ' ' + json.dumps({'later_version': '20261123170000'})), False),
+                             ('the declared refusal without its JSON', wrapj(M1_MARKER + ' {'), False)):
+        r = m1_declared(raw)
+        ok = r is not None and r[1] is want and (not want or r[0] == [f'not applicable after {M1_VERSION} (declared)'])
+        bad += not ok
+        print(('ok   ' if ok else 'FAIL ') + f'm1 refusal: {label}: {r}')
+    return bad
+
+
 def report(raw):
     """(printed lines, ok). ok only when every control is PASS, every mutant is applied and RED on its primary control
     (FAIL:, not ERROR), no mutant carries an error, and the rollback step is ok. Anything unreadable is not ok."""
+    declared = m1_declared(raw)
+    if declared:
+        return declared
     msg = unwrap(raw)
     i = msg.find('S1_RESULT ')
     if i < 0:
@@ -972,6 +1040,7 @@ if len(sys.argv) > 1 and sys.argv[1] == 'selftest':
         GREEN_OK = True
         print('MUTATION APPLIED report() counts GREEN mutants as ok')
     f = selftest()
+    f += ['m1'] if m1_selftest({os.path.relpath(k, HERE): v for k, v in OUTS.items()}) else []
     print(f'selftest: {"all cases as expected" if not f else "FAILED: " + ", ".join(f)}')
     sys.exit(1 if f else 0)
 if len(sys.argv) > 1 and sys.argv[1] == 'check':
