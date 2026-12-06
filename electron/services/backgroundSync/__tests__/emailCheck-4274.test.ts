@@ -345,6 +345,20 @@ describe("emailCheck — per-mailbox back-off (C-EMAIL-BACKOFF)", () => {
     expect(await nextRun(f, 6 * MIN)).toEqual([]);
   });
 
+  it("a token-paused mailbox whose token row is then removed (disconnected): the pause is dropped and the next run fetches", async () => {
+    const f = fakes();
+    f.state.impl = async () => ({ fetched: 0, stored: 0, mailboxes: [mailbox("outlook", OUT, "token_expired"), mailbox("gmail", GML, null)] });
+    await f.check.run(A, { full: false, signal: signal() });
+    expect(f.check.backoffAccounts(A)).toEqual([OUT]);
+    f.state.impl = async () => ({ fetched: 0, stored: 0, mailboxes: [mailbox("gmail", GML, null)] });
+    f.state.stamps.set(`${A}:microsoft`, null);
+
+    expect(await nextRun(f, 6 * MIN)).toEqual([]);
+    expect(f.state.calls).toHaveLength(2);
+    expect(f.check.backoffAccounts(A)).toEqual([]);
+    expect(f.state.warns).toEqual([]);
+  });
+
   it("API errors back off 5, 10, 20, 40, then 60 min; a success resets the steps", async () => {
     const f = fakes();
     // As the service reports it: a mailbox in skipAccounts is not attempted.
