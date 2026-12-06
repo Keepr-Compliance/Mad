@@ -10,6 +10,14 @@ import { enableUser, freshDb, USER_A, USER_B } from "./helpers/fixtures";
 import { makeEngine, startAndPass, type Engine } from "./helpers/engine";
 import { PASS_INTERVAL_MS } from "../cloudSyncService";
 import type { CloudSyncLocalOffEvent, PassOutcomeEvent } from "../../backgroundSync/ports";
+import { BackgroundSyncScheduler } from "../../backgroundSync/backgroundSyncScheduler";
+import { sessionUserRow } from "../../backgroundSync/backgroundSyncGate";
+import { ImportLock } from "../../backgroundSync/importLock";
+import { textsCheck } from "../../backgroundSync/textsCheck";
+import { emailCheck } from "../../backgroundSync/emailCheck";
+import { disableForUser } from "../../db/cloudSyncDbService";
+import { PROJECT } from "./helpers/fixtures";
+import type { TestDb } from "./helpers/sqlite";
 
 const live = (e: Engine) => e.timers.filter((t) => !t.cleared);
 const period = (e: Engine) => {
@@ -17,6 +25,51 @@ const period = (e: Engine) => {
   return l.length === 1 ? l[0].ms : `${l.length} live timers`;
 };
 const flush = () => new Promise<void>((r) => setTimeout(r, 0));
+const settle = async () => {
+  for (let i = 0; i < 6; i++) await flush();
+};
+
+/** The real scheduler wired to the real service the way installCloudSync wires it (timers recorded, never run). */
+function withScheduler(db: TestDb, e: Engine) {
+  const checkTimers: Array<{ fn: () => void; ms: number }> = [];
+  const logs: string[] = [];
+  const linker = { scoped: jest.fn(), full: jest.fn() };
+  const scheduler = new BackgroundSyncScheduler({
+    platform: "darwin",
+    dbReady: () => true,
+    projectRef: PROJECT,
+    currentSession: () => e.identity.current(),
+    getAuthUserId: () => e.authUser.id,
+    readRow: (u) => sessionUserRow(db, PROJECT, u),
+    readSettingsCopy: async () => null,
+    texts: textsCheck,
+    email: emailCheck,
+    linker,
+    upload: e.service,
+    lock: new ImportLock({ setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout) }),
+    isQuitting: () => false,
+    setTimeout: (fn, ms) => {
+      checkTimers.push({ fn, ms });
+      return checkTimers.length;
+    },
+    clearTimeout: () => undefined,
+    now: () => Date.now(),
+    log: { info: (m) => logs.push(m), warn: (m) => logs.push(m) },
+  });
+  e.service.onPassOutcome((o) => scheduler.onPassOutcome(o));
+  e.service.onCloudSyncLocalOff((o) => scheduler.onCloudSyncLocalOff(o));
+  e.service.onBackOffReset(() => scheduler.onBackOffReset());
+  const settings = async (uploadMinutes: number, checkMinutes = 1) => {
+    await scheduler.handOffSettings({ userId: USER_A, bag: { backgroundSync: { checkMinutes, uploadMinutes } }, source: "cloud" });
+    await settle();
+  };
+  return { scheduler, checkTimers, logs, linker, settings };
+}
+
+/** A pass that returns this outcome (the runner's own state is not changed). */
+function nextPassReturns(e: Engine, outcome: string) {
+  jest.spyOn(e.service.runner!, "runPass").mockResolvedValueOnce({ outcome, failed: 0 } as never);
+}
 
 describe(`Keepr Cloud upload interval and hooks (BACKLOG-4274) [${DRIVER}]`, () => {
   describe("C-UPLOAD-INT (service half)", () => {
@@ -191,6 +244,113 @@ describe(`Keepr Cloud upload interval and hooks (BACKLOG-4274) [${DRIVER}]`, () 
       expect((await e.service.retry()).success).toBe(true);
       await flush();
       expect(n).toBe(2);
+    });
+  });
+
+  describe("with the real scheduler (C-UPLOAD-INT, C-OFF-1, C-BACKOFF-1, MF3: the service's own upload timer)", () => {
+    it.each<[string, (db: TestDb) => void]>([
+      ["(a) session user off, ANOTHER user on", (db) => enableUser(db, USER_B)],
+      [
+        "(b) session user off, turn-off owed",
+        (db) => {
+          enableUser(db);
+          disableForUser(db, PROJECT, USER_A, true, new Date());
+        },
+      ],
+    ])("C-OFF-1 %s: the existing upload timer stays at 60 000 through a 5-minute setting and refusals; P1 creates no timer and calls nothing", async (_n, setup) => {
+      const db = freshDb();
+      setup(db);
+      const e = makeEngine(db);
+      // offline: the owed deletion stays owed (an online pass would settle it and drop the timer)
+      e.online.value = false;
+      e.service.refreshSchedule();
+      await e.service.runner!.whenIdle();
+      expect(period(e)).toBe(60_000);
+      const w = withScheduler(db, e);
+      await w.scheduler.start();
+      await w.settings(5);
+      for (const o of ["other_computer", "paused", "blocked"]) {
+        nextPassReturns(e, o);
+        await e.service.kick();
+        await settle();
+      }
+      expect(w.scheduler.getGate().sOn).toBe(false);
+      expect(period(e)).toBe(60_000);
+      expect(e.timers).toHaveLength(1);
+      expect(e.service.getPassIntervalMs()).toBe(60_000);
+      expect(w.checkTimers).toHaveLength(0);
+      expect(w.linker.scoped).not.toHaveBeenCalled();
+      expect(w.linker.full).not.toHaveBeenCalled();
+      expect(w.logs).toEqual([]);
+    });
+
+    it("C-UPLOAD-INT: Keepr Cloud on, upload every 5 minutes → the one live timer is 300 000 and kick() still runs a pass", async () => {
+      const db = freshDb();
+      enableUser(db);
+      const e = makeEngine(db);
+      await startAndPass(e);
+      const w = withScheduler(db, e);
+      await w.scheduler.start();
+      await w.settings(5);
+      expect(w.scheduler.getGate()).toEqual({ sOn: true, sRun: true, reason: "running" });
+      expect(period(e)).toBe(300_000);
+      expect(await e.service.kick()).not.toBeNull();
+    });
+
+    it("MF3 rule 3: on at 5 minutes, then turned off in Settings → the interval is back to 60 000 (no timer left, none created)", async () => {
+      const db = freshDb();
+      enableUser(db);
+      const e = makeEngine(db);
+      await startAndPass(e);
+      const w = withScheduler(db, e);
+      await w.scheduler.start();
+      await w.settings(5);
+      expect(period(e)).toBe(300_000);
+      expect((await e.service.turnOff()).success).toBe(true);
+      await settle();
+      expect(w.scheduler.getGate().sOn).toBe(false);
+      expect(e.service.getPassIntervalMs()).toBe(60_000);
+      expect(live(e)).toHaveLength(0);
+    });
+
+    it("C-BACKOFF-1 (service): a refused pass doubles the live upload period, kick() still runs; a done pass restores it", async () => {
+      const db = freshDb();
+      enableUser(db);
+      const e = makeEngine(db);
+      await startAndPass(e);
+      const w = withScheduler(db, e);
+      await w.scheduler.start();
+      await w.settings(1);
+      e.server.reason = "zz_future_reason";
+      expect((await e.service.kick())!.outcome).toBe("paused");
+      await settle();
+      expect(period(e)).toBe(120_000);
+      expect(w.scheduler.getGate().reason).toBe("paused_refused");
+      expect((await e.service.kick())!.outcome).toBe("paused");
+      await settle();
+      expect(period(e)).toBe(240_000);
+      e.server.reason = undefined;
+      const s = await e.service.kick();
+      expect(["done", "idle"]).toContain(s!.outcome);
+      await settle();
+      expect(period(e)).toBe(60_000);
+      expect(w.scheduler.getGate().reason).toBe("running");
+    });
+
+    it("C-OFF-2 (real service): turned off elsewhere → not_enabled → the check gate and the upload timer both stop", async () => {
+      const db = freshDb();
+      enableUser(db);
+      const e = makeEngine(db);
+      await startAndPass(e);
+      const w = withScheduler(db, e);
+      await w.scheduler.start();
+      await w.settings(5);
+      e.server.enabled = false;
+      expect((await e.service.kick())!.outcome).toBe("not_enabled");
+      await settle();
+      expect(w.scheduler.getGate().sOn).toBe(false);
+      expect(live(e)).toHaveLength(0);
+      expect(e.service.getPassIntervalMs()).toBe(60_000);
     });
   });
 });
