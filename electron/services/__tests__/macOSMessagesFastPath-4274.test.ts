@@ -436,18 +436,22 @@ macOnly("C-FAST-10: cancel is run-scoped", () => {
       (log.debug as jest.Mock).mockClear();
       const LINE = "Import already in progress, skipping duplicate request";
       const { running, release } = await startHeld();
-      const bg = await macOSMessagesImportService.importMessages("u1", undefined, plan(), {
-        background: true,
-        signal: new AbortController().signal,
-      });
-      expect(bg.alreadyInProgress).toBe(true);
-      expect(warns().filter((w) => w === LINE)).toHaveLength(0);
-      expect((log.debug as jest.Mock).mock.calls.filter((c) => c[0] === LINE)).toHaveLength(1);
-      const click = await macOSMessagesImportService.importMessages("u1", undefined, plan());
-      expect(click.alreadyInProgress).toBe(true);
-      expect(warns().filter((w) => w === LINE)).toHaveLength(1);
-      release();
-      await running;
+      // Released in `finally`: a failed expectation must not leave the import flag set for the next test.
+      try {
+        const bg = await macOSMessagesImportService.importMessages("u1", undefined, plan(), {
+          background: true,
+          signal: new AbortController().signal,
+        });
+        expect(bg.alreadyInProgress).toBe(true);
+        expect(warns().filter((w) => w === LINE)).toHaveLength(0);
+        expect((log.debug as jest.Mock).mock.calls.filter((c) => c[0] === LINE)).toHaveLength(1);
+        const click = await macOSMessagesImportService.importMessages("u1", undefined, plan());
+        expect(click.alreadyInProgress).toBe(true);
+        expect(warns().filter((w) => w === LINE)).toHaveLength(1);
+      } finally {
+        release();
+        await running;
+      }
     });
 
     it("C-FAST-18: a background-owned flag 11 min old; another BACKGROUND call is refused and does not abort the run", async () => {
