@@ -1459,6 +1459,118 @@ export interface AutoLinkNewMessagesResult {
   totalErrors: number;
   /** Duration in milliseconds */
   durationMs: number;
+  /**
+   * BACKLOG-4274 (MF4): the caller's signal stopped the run between pairs.
+   * Always set by `autoLinkNewMessagesForUser`; optional so existing typed mocks compile.
+   */
+  aborted?: boolean;
+  /** BACKLOG-4274: pairs never started because the signal stopped the run. */
+  pairsNotReached?: number;
+  /**
+   * BACKLOG-4274: pairs whose own run threw. `autoLinkCommunicationsForContact`
+   * catches its throw and sets `aborted` without counting it in `errors`, so
+   * `totalErrors` alone cannot see it.
+   */
+  pairsAborted?: number;
+  /** BACKLOG-4274: the run itself threw (the pair read); the counts are zero/partial. */
+  failed?: boolean;
+}
+
+/** A live contact/deal pair, as LIVE_TRANSACTION_CONTACT_PAIRS_SQL returns it. */
+export interface ContactDealPair {
+  contact_id: string;
+  transaction_id: string;
+}
+
+/** What a run over a list of contact/deal pairs did (BACKLOG-4274). */
+export interface PairRunResult {
+  pairsProcessed: number;
+  pairsNotReached: number;
+  pairsAborted: number;
+  aborted: boolean;
+  emailsLinked: number;
+  messagesLinked: number;
+  alreadyLinked: number;
+  errors: number;
+}
+
+/**
+ * BACKLOG-4274: every (contact, transaction) pair on the user's LIVE deals, in the
+ * full linker's order (`ORDER BY tc.transaction_id`). Removed parties excluded.
+ */
+export function readLiveContactDealPairs(userId: string): ContactDealPair[] {
+  return dbAll<ContactDealPair>(LIVE_TRANSACTION_CONTACT_PAIRS_SQL, withLiveTransactionParam([userId]));
+}
+
+/**
+ * BACKLOG-4274: a contact's match keys, derived exactly as this linker derives
+ * them (`getContactInfo`, then the candidate reads): email keys for
+ * `email_participants.email_address IN (...)`, phone keys for
+ * `participants_flat LIKE '%key%'`. The user's own address is NOT removed here
+ * (the per-pair run removes it); a selection by these keys is a superset.
+ */
+export function readContactMatchKeys(contactId: string): { emailKeys: string[]; phoneKeys: string[] } {
+  const emailRows = dbAll<{ email: string }>(AUTOLINK_CONTACT_EMAILS_SQL, [contactId]);
+  const phoneRows = dbAll<{ phone_e164: string }>(AUTOLINK_CONTACT_PHONES_SQL, [contactId]);
+  return {
+    emailKeys: emailRows.map((r) => contactEmailKey(r.email)),
+    phoneKeys: contactPhoneLikeKeys(phoneRows.map((r) => r.phone_e164)),
+  };
+}
+
+/**
+ * BACKLOG-4274: run `autoLinkCommunicationsForContact` for each pair, in order,
+ * one at a time. The one loop behind the full and the scoped link.
+ *
+ * MF4: `signal` is checked BETWEEN pairs, never inside one. A pair is one call,
+ * and each thread link inside it is its own transaction, so a stop leaves every
+ * started pair complete and the rest untouched; they are reported as
+ * `pairsNotReached` for the caller to owe a full link.
+ */
+export async function linkContactDealPairs(
+  pairs: readonly ContactDealPair[],
+  options: { caller: string; signal?: AbortSignal },
+): Promise<PairRunResult> {
+  const run: PairRunResult = {
+    pairsProcessed: 0,
+    pairsNotReached: 0,
+    pairsAborted: 0,
+    aborted: false,
+    emailsLinked: 0,
+    messagesLinked: 0,
+    alreadyLinked: 0,
+    errors: 0,
+  };
+  for (let i = 0; i < pairs.length; i++) {
+    if (options.signal?.aborted) {
+      run.aborted = true;
+      run.pairsNotReached = pairs.length - i;
+      break;
+    }
+    const pair = pairs[i];
+    try {
+      const linkResult = await autoLinkCommunicationsForContact({
+        caller: options.caller,
+        contactId: pair.contact_id,
+        transactionId: pair.transaction_id,
+      });
+
+      run.pairsProcessed++;
+      run.emailsLinked += linkResult.emailsLinked;
+      run.messagesLinked += linkResult.messagesLinked;
+      run.alreadyLinked += linkResult.alreadyLinked;
+      run.errors += linkResult.errors;
+      if (linkResult.aborted) run.pairsAborted++;
+    } catch (error) {
+      run.errors++;
+      await logService.warn(
+        `Auto-link failed for contact ${pair.contact_id} -> transaction ${pair.transaction_id}`,
+        "AutoLinkService",
+        { error: error instanceof Error ? error.message : "Unknown" }
+      );
+    }
+  }
+  return run;
 }
 
 /**
@@ -1485,7 +1597,8 @@ const AUTO_LINK_DEBOUNCE_MS = 2000; // 2 seconds
  * @returns Result with counts of linked communications
  */
 export async function autoLinkNewMessagesForUser(
-  userId: string
+  userId: string,
+  options: { signal?: AbortSignal } = {},
 ): Promise<AutoLinkNewMessagesResult> {
   // BACKLOG-3837: every sync / import end comes through here — warm the audit coverage
   // floors on a dedicated worker (fire-and-forget, off main). Never blocks the link.
@@ -1505,6 +1618,10 @@ export async function autoLinkNewMessagesForUser(
     totalAlreadyLinked: 0,
     totalErrors: 0,
     durationMs: 0,
+    aborted: false,
+    pairsNotReached: 0,
+    pairsAborted: 0,
+    failed: false,
   };
 
   try {
@@ -1522,10 +1639,7 @@ export async function autoLinkNewMessagesForUser(
     // on every sync — the same failure `ignored_communications` prevents for
     // individually unlinked emails.
 
-    const pairs = dbAll<{ contact_id: string; transaction_id: string }>(
-      LIVE_TRANSACTION_CONTACT_PAIRS_SQL,
-      withLiveTransactionParam([userId]),
-    );
+    const pairs = readLiveContactDealPairs(userId);
 
     if (pairs.length === 0) {
       await logService.debug(
@@ -1543,29 +1657,17 @@ export async function autoLinkNewMessagesForUser(
       { userId, pairCount: pairs.length }
     );
 
-    // Process each contact-transaction pair
-    for (const pair of pairs) {
-      try {
-        const linkResult = await autoLinkCommunicationsForContact({
-          caller: "postImport",
-          contactId: pair.contact_id,
-          transactionId: pair.transaction_id,
-        });
-
-        result.pairsProcessed++;
-        result.totalEmailsLinked += linkResult.emailsLinked;
-        result.totalMessagesLinked += linkResult.messagesLinked;
-        result.totalAlreadyLinked += linkResult.alreadyLinked;
-        result.totalErrors += linkResult.errors;
-      } catch (error) {
-        result.totalErrors++;
-        await logService.warn(
-          `Auto-link failed for contact ${pair.contact_id} -> transaction ${pair.transaction_id}`,
-          "AutoLinkService",
-          { error: error instanceof Error ? error.message : "Unknown" }
-        );
-      }
-    }
+    // Process each contact-transaction pair (BACKLOG-4274: one shared loop; the
+    // signal, when given, is checked between pairs).
+    const run = await linkContactDealPairs(pairs, { caller: "postImport", signal: options.signal });
+    result.pairsProcessed = run.pairsProcessed;
+    result.totalEmailsLinked = run.emailsLinked;
+    result.totalMessagesLinked = run.messagesLinked;
+    result.totalAlreadyLinked = run.alreadyLinked;
+    result.totalErrors = run.errors;
+    result.aborted = run.aborted;
+    result.pairsNotReached = run.pairsNotReached;
+    result.pairsAborted = run.pairsAborted;
 
     result.durationMs = Date.now() - startTime;
 
@@ -1613,6 +1715,7 @@ export async function autoLinkNewMessagesForUser(
       `Auto-link after sync failed: ${errorMessage}`,
       "AutoLinkService"
     );
+    result.failed = true;
     result.durationMs = Date.now() - startTime;
     return result;
   }
