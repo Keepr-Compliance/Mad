@@ -449,7 +449,10 @@ describe("worst cases over 2 h: the real scheduler, the real check, the real mar
   });
 
   // S2: a filled page or a held row does not move a full walk up within 60 min after a FAILED walk (per user).
-  it("S5 (D1 after a restore): a reused ROWID is held again, not skipped by the old row's release", async () => {
+  it.each<[string, number]>([
+    ["new texts one a minute", 1],
+    ["a burst of 20 new texts in the first minute", 20],
+  ])("S5 (D1 after a restore, %s): a reused ROWID is held again, not skipped by the old row's release", async (_n, perTick) => {
     // No-link row 53 escalates; its moved-up walk reads a RESTORED Messages database (MAX 40); new texts then reuse
     // ROWIDs 41…, and a new no-link text lands on 53. Service rules: a released no-link row is "skipped", otherwise
     // "held"; a shrink → nextMark = MAX, batchFilled, shrunk; the mark and the blocked list from the real rule.
@@ -464,7 +467,7 @@ describe("worst cases over 2 h: the real scheduler, the real check, the real mar
         }
         return ok({ seedMaxRowId: restored ? max : 50 });
       }
-      if (restored && max < 60) max++;
+      if (restored && max < 60) max = Math.min(60, max + perTick);
       const mark = o.fast.afterRowId;
       if (max < mark) return ok({ fastPath: fp({ mark, maxRowId: max, nextMark: max, batchFilled: true, shrunk: true }) });
       const states = new Map<number, FastRowState>();
