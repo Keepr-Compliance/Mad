@@ -96,3 +96,31 @@ describe("advanceReconciledMark", () => {
     expect(getReconciledMark(USER, "acct-other")).toBeNull();
   });
 });
+
+describe("two Keepr users on one Mac", () => {
+  // Account ids are per-user token ids in practice; the SAME id string under
+  // two users is used here so that a statement keyed without the user is seen.
+  const OTHER = "user-4274-b";
+  beforeEach(() => {
+    db.prepare(
+      `INSERT INTO users_local (id, email, oauth_provider, oauth_id) VALUES (?, 'second@example.org', 'google', 'oid-4274-b')`,
+    ).run(OTHER);
+    db.prepare(
+      `INSERT INTO email_sync_state (user_id, account_id, provider, last_reconciled_at) VALUES (?, ?, 'microsoft', '2026-07-01T08:00:00.000Z')`,
+    ).run(USER, ACCT);
+    db.prepare(
+      `INSERT INTO email_sync_state (user_id, account_id, provider, last_reconciled_at) VALUES (?, ?, 'microsoft', '2026-07-01T06:00:00.000Z')`,
+    ).run(OTHER, ACCT);
+  });
+
+  it("user B never reads user A's mark", () => {
+    expect(getReconciledMark(OTHER, ACCT)).toBe("2026-07-01T06:00:00.000Z");
+    expect(getReconciledMark(USER, ACCT)).toBe("2026-07-01T08:00:00.000Z");
+  });
+
+  it("user B's advance never moves user A's mark", () => {
+    expect(advanceReconciledMark(OTHER, ACCT, "2026-07-01T12:00:00.000Z")).toBe(true);
+    expect(getReconciledMark(USER, ACCT)).toBe("2026-07-01T08:00:00.000Z");
+    expect(getReconciledMark(OTHER, ACCT)).toBe("2026-07-01T12:00:00.000Z");
+  });
+});

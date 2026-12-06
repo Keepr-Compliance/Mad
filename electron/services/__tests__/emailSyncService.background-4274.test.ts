@@ -872,3 +872,116 @@ describe("two Keepr users on one Mac", () => {
   });
 });
 
+// ===========================================================================
+// THE GAP WALK (MF4)
+// ===========================================================================
+describe("the truncation gap walk", () => {
+  it("C-EMAIL-GAP: a truncated round opens a gap that the same run walks and closes, then the mark advances", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T00:00:00.000Z");
+    const box = mailbox("outlook", 1500, "2026-07-02T12:00:00.000Z");
+    mockOutlookSearch.mockImplementation(serve(box, 1000));
+
+    const r = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
+
+    expect(rangesOf(mockOutlookSearch)).toEqual([
+      { after: "2026-06-30T23:30:00.000Z", before: null },
+      { after: "2026-06-30T23:30:00.000Z", before: "2026-07-01T19:21:00.000Z" },
+    ]);
+    expect(storedExternalIds()).toHaveLength(1500);
+    expect(reportFor(r, "outlook")).toMatchObject({ gapRounds: 1, carry: { mark: "2026-07-02T12:00:00.000Z", gap: null, pendingMark: null } });
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-02T12:00:00.000Z");
+  });
+
+  it("a full (deadline-free) run with 3 × the cap closes the gap inside the same run", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-06-20T00:00:00.000Z");
+    const box = mailbox("outlook", 3000, "2026-07-02T12:00:00.000Z");
+    mockOutlookSearch.mockImplementation(serve(box, 1000));
+
+    const r = await emailSyncService.precacheEmails(USER);
+
+    expect(storedExternalIds()).toHaveLength(3000);
+    expect(reportFor(r, "outlook")?.carry).toEqual({ mark: "2026-07-02T12:00:00.000Z", gap: null, pendingMark: null });
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-02T12:00:00.000Z");
+  });
+
+  it("terminates: equal timestamps forever → each upper bound strictly lower, at most maxGapRounds rounds", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T00:00:00.000Z");
+    let calls = 0;
+    mockOutlookSearch.mockImplementation(async () => {
+      calls += 1;
+      if (calls > 60) throw new Error("call-count bound exceeded");
+      // A thousand messages, all stamped with the same receipt instant.
+      return Array.from({ length: 1000 }, (_, i) =>
+        outlookEmail({ externalId: `same-${calls}-${i}`, receivedAt: "2026-07-01T12:00:00.000Z" }),
+      );
+    });
+
+    const r = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
+
+    const befores = rangesOf(mockOutlookSearch)
+      .map((x) => x.before)
+      .filter((b): b is string => b !== null);
+    expect(calls).toBe(1 + 20);
+    for (let i = 1; i < befores.length; i += 1) expect(befores[i] < befores[i - 1]).toBe(true);
+    expect(reportFor(r, "outlook")?.carry.gap).not.toBeNull();
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T00:00:00.000Z");
+  });
+
+  it("a second truncation while a gap is open merges into one interval", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T00:00:00.000Z");
+    mockOutlookSearch.mockImplementation(serve(mailbox("outlook", 1500, "2026-07-03T12:00:00.000Z"), 1000));
+
+    const r = await emailSyncService.precacheEmails(USER, undefined, {
+      background: true,
+      windowMonths: 3,
+      maxGapRounds: 0,
+      carryByAccount: {
+        [OUTLOOK_ACCT]: {
+          mark: "2026-07-01T00:00:00.000Z",
+          gap: { after: "2026-06-30T23:30:00.000Z", before: "2026-07-01T06:00:00.000Z" },
+          pendingMark: "2026-07-02T00:00:00.000Z",
+        },
+      },
+    });
+
+    // Top round from pendingMark − 30 min; its oldest is 2026-07-02T19:21Z.
+    expect(incrementalAfter(mockOutlookSearch)).toBe("2026-07-01T23:30:00.000Z");
+    expect(reportFor(r, "outlook")?.carry).toEqual({
+      mark: "2026-07-01T00:00:00.000Z",
+      gap: { after: "2026-06-30T23:30:00.000Z", before: "2026-07-02T19:21:00.000Z" },
+      pendingMark: "2026-07-03T12:00:00.000Z",
+    });
+  });
+
+  it("new mail first: with a gap open, the first provider call is the top round", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T00:00:00.000Z");
+    mockOutlookSearch.mockImplementation(serve(mailbox("outlook", 10, "2026-07-03T12:00:00.000Z"), 1000));
+
+    await emailSyncService.precacheEmails(USER, undefined, {
+      background: true,
+      windowMonths: 3,
+      carryByAccount: {
+        [OUTLOOK_ACCT]: {
+          mark: "2026-07-01T00:00:00.000Z",
+          gap: { after: "2026-06-30T23:30:00.000Z", before: "2026-07-01T06:00:00.000Z" },
+          pendingMark: "2026-07-02T00:00:00.000Z",
+        },
+      },
+    });
+
+    expect(rangesOf(mockOutlookSearch)[0].before).toBeNull();
+    expect(rangesOf(mockOutlookSearch)[1].before).toBe("2026-07-01T06:00:00.000Z");
+  });
+
+  it("Gmail's gap round includes the second holding its upper bound (before: is exclusive)", async () => {
+    connect("gmail");
+    seedStateRow(GMAIL_ACCT, "google", "2026-07-01T00:00:00.000Z");
+    const box = mailbox("gmail", 2500, "2026-07-03T12:00:00.000Z");
+    mockGmailSearch.mockImplementation(serve(box, 2000));
+
+    await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3, maxGapRounds: 1 });
+
+    const oldestOfTop = box[1999].receivedAt.getTime();
+    expect(rangesOf(mockGmailSearch)[1].before).toBe(new Date(oldestOfTop + 1000).toISOString());
+  });
+});
