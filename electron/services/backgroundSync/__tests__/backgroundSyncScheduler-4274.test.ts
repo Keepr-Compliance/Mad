@@ -369,6 +369,21 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
     });
   });
 
+  describe("T-CANCEL: a full walk that did not complete stays due", () => {
+    it.each<[string, Partial<TextsCheckResult>]>([
+      ["cancelled", { cancelled: true }],
+      ["skipped busy", { skipped: "busy" }],
+    ])("a full tick returning %s → the next tick is a full walk again; once it completes, fast", async (_n, result) => {
+      const h = harness();
+      h.texts.run.mockResolvedValueOnce(textsResult(result));
+      await h.scheduler.start();
+      await h.onSettings(1);
+      await h.advance(MIN);
+      await h.advance(MIN);
+      expect(h.texts.run.mock.calls.map((c) => c[1].full)).toEqual([true, true, false]);
+    });
+  });
+
   describe("C-LINK-4: the full link after a completed full walk is unconditional", () => {
     it("ranFullWalk, stored 0 → linker.full once, never the scoped link", async () => {
       const h = harness();
