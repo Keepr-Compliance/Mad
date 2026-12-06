@@ -140,3 +140,254 @@ describe("C-ACID-2 (store half): a batch is all-or-nothing", () => {
     expect(got[99]).toBe("p2-acid-100");
   });
 });
+
+// ============================================================================
+// C-FAST-10: cancel is run-scoped (BACKLOG-4274 X3)
+// ============================================================================
+//
+// chat.db is a real SQLite file in a temp HOME, written with the real `sqlite3`
+// driver (the cap.test.ts pattern); HOME is redirected before any import call,
+// so the owner's Messages database is never opened. Storage is stubbed with a
+// gate so a run can be held "in flight" while the test cancels.
+
+jest.mock("sqlite3", () =>
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  require(require("path").join(__dirname, "..", "..", "..", "node_modules", "sqlite3")),
+);
+jest.mock("../permissionService", () => ({
+  __esModule: true,
+  default: { checkFullDiskAccess: jest.fn(async () => ({ hasPermission: true })) },
+}));
+jest.mock("../supportAccess/trace", () => ({ __esModule: true, supportTrace: jest.fn() }));
+
+import os from "os";
+import { testImportPlan } from "./helpers/importPlanFixture";
+import { MAC_EPOCH } from "../../constants";
+
+interface CancelInternals {
+  storeMessages: (...args: unknown[]) => Promise<unknown>;
+  storeAttachments: (...args: unknown[]) => Promise<unknown>;
+  pendingCancellationAt: number | null;
+  isImporting: boolean;
+}
+const svc = macOSMessagesImportService as unknown as CancelInternals;
+
+async function writeChatDb(file: string, count: number): Promise<void> {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const sqlite3 = require("sqlite3");
+  const h = await new Promise<{
+    run: (sql: string, p: unknown[], cb: (e: Error | null) => void) => void;
+    close: (cb: (e: Error | null) => void) => void;
+  }>((res, rej) => {
+    const d = new sqlite3.Database(file, sqlite3.OPEN_READWRITE | sqlite3.OPEN_CREATE, (e: Error | null) => (e ? rej(e) : res(d)));
+  });
+  const run = (sql: string, p: unknown[] = []) => new Promise<void>((res, rej) => h.run(sql, p, (e) => (e ? rej(e) : res())));
+  for (const ddl of [
+    `CREATE TABLE message (ROWID INTEGER PRIMARY KEY, guid TEXT, text TEXT, attributedBody BLOB, date INTEGER,
+       is_from_me INTEGER, handle_id INTEGER, service TEXT, cache_has_attachments INTEGER,
+       associated_message_type INTEGER, associated_message_guid TEXT)`,
+    `CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT)`,
+    `CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, account_login TEXT, display_name TEXT)`,
+    `CREATE TABLE chat_handle_join (chat_id INTEGER, handle_id INTEGER)`,
+    `CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER)`,
+    `CREATE TABLE attachment (ROWID INTEGER PRIMARY KEY, guid TEXT, filename TEXT, mime_type TEXT,
+       transfer_name TEXT, total_bytes INTEGER, is_outgoing INTEGER)`,
+    `CREATE TABLE message_attachment_join (attachment_id INTEGER, message_id INTEGER)`,
+  ]) {
+    await run(ddl);
+  }
+  await run(`INSERT INTO handle (ROWID, id) VALUES (1, '+12025550142')`);
+  await run(`INSERT INTO chat (ROWID, account_login, display_name) VALUES (1, 'E:agent@example.com', NULL)`);
+  await run(`INSERT INTO chat_handle_join (chat_id, handle_id) VALUES (1, 1)`);
+  const nowSec = Math.floor((Date.now() - MAC_EPOCH) / 1000);
+  for (let n = 1; n <= count; n++) {
+    await run(
+      `INSERT INTO message VALUES (?, ?, ?, NULL, ?, 0, 1, 'iMessage', 0, NULL, NULL)`,
+      [n, `p2-cancel-${n}`, `fixture ${n}`, (nowSec - n * 60) * 1_000_000_000],
+    );
+    await run(`INSERT INTO chat_message_join (chat_id, message_id) VALUES (1, ?)`, [n]);
+  }
+  await new Promise<void>((res, rej) => h.close((e) => (e ? rej(e) : res())));
+}
+
+/** The run reported itself as cancelled (query-phase or after it). */
+const wasCancelled = (r: { cancelled?: boolean }): boolean => r.cancelled === true;
+
+const macOnly = process.platform === "darwin" ? describe : describe.skip;
+
+macOnly("C-FAST-10: cancel is run-scoped", () => {
+  let tmpHome: string;
+  let realHome: string | undefined;
+  let storeGate: Promise<void> | null = null;
+  let storeEntered: (() => void) | null = null;
+  let storeCalls = 0;
+
+  beforeAll(async () => {
+    tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "p2-cancel-4274-"));
+    fs.mkdirSync(path.join(tmpHome, "Library", "Messages"), { recursive: true });
+    await writeChatDb(path.join(tmpHome, "Library", "Messages", "chat.db"), 5);
+    realHome = process.env.HOME;
+    process.env.HOME = tmpHome;
+  });
+  afterAll(() => {
+    if (realHome === undefined) delete process.env.HOME;
+    else process.env.HOME = realHome;
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  });
+
+  let storeSpy: jest.SpyInstance;
+  let attSpy: jest.SpyInstance;
+  beforeEach(() => {
+    // Never the owner's Messages database: the service builds the path from
+    // process.env.HOME (macOSMessagesImportService.ts, the chat.db path join).
+    expect(process.env.HOME).toBe(tmpHome);
+    svc.pendingCancellationAt = null;
+    storeGate = null;
+    storeEntered = null;
+    storeCalls = 0;
+    storeSpy = jest.spyOn(svc, "storeMessages").mockImplementation(async () => {
+      storeCalls++;
+      storeEntered?.();
+      if (storeGate) await storeGate;
+      return { stored: 0, skipped: 0, retagged: 0, nullThreadIdCount: 0, messageIdMap: new Map() };
+    });
+    attSpy = jest.spyOn(svc, "storeAttachments").mockImplementation(async () => ({ stored: 0, updated: 0, skipped: 0 }));
+  });
+  afterEach(() => {
+    storeSpy.mockRestore();
+    attSpy.mockRestore();
+    expect(svc.isImporting).toBe(false);
+  });
+
+  const plan = () => testImportPlan({ storedFilters: { lookbackMonths: null, maxMessages: null } });
+
+  it("control: an uncancelled interactive run reaches storage and is not cancelled", async () => {
+    const r = await macOSMessagesImportService.importMessages("u1", undefined, plan());
+    expect(r.success).toBe(true);
+    expect(wasCancelled(r)).toBe(false);
+    expect(storeCalls).toBe(1);
+  });
+
+  it("pin: a cancel armed before an INTERACTIVE run is consumed by it (BACKLOG-2776)", async () => {
+    macOSMessagesImportService.requestCancellation();
+    expect(svc.pendingCancellationAt).not.toBeNull();
+    const r = await macOSMessagesImportService.importMessages("u1", undefined, plan());
+    expect(wasCancelled(r)).toBe(true);
+    expect(svc.pendingCancellationAt).toBeNull();
+    const next = await macOSMessagesImportService.importMessages("u1", undefined, plan());
+    expect(wasCancelled(next)).toBe(false);
+  });
+
+  it("pin: requestCancellation() during a run cancels that run and arms nothing for the next", async () => {
+    let entered!: () => void;
+    const inStore = new Promise<void>((r) => (entered = r));
+    storeEntered = entered;
+    let release!: () => void;
+    storeGate = new Promise<void>((r) => (release = r));
+    const running = macOSMessagesImportService.importMessages("u1", undefined, plan());
+    await inStore;
+    macOSMessagesImportService.requestCancellation();
+    expect(svc.pendingCancellationAt).toBeNull();
+    release();
+    expect(wasCancelled(await running)).toBe(true);
+    storeGate = null;
+    storeEntered = null;
+    expect(wasCancelled(await macOSMessagesImportService.importMessages("u1", undefined, plan()))).toBe(false);
+  });
+
+  /** Start a run and resolve once it is inside storage (in flight). */
+  async function startHeld(
+    options?: { background?: boolean; signal?: AbortSignal },
+  ): Promise<{ running: Promise<{ cancelled?: boolean; success: boolean }>; release: () => void }> {
+    let entered!: () => void;
+    const inStore = new Promise<void>((r) => (entered = r));
+    storeEntered = entered;
+    let release!: () => void;
+    storeGate = new Promise<void>((r) => (release = r));
+    const running = macOSMessagesImportService.importMessages("u1", undefined, plan(), options);
+    await inStore;
+    storeEntered = null;
+    return {
+      running,
+      release: () => {
+        storeGate = null;
+        release();
+      },
+    };
+  }
+
+  it("(b) a cancel the person armed survives a background run, which is NOT cancelled by it; their next import is", async () => {
+    macOSMessagesImportService.requestCancellation();
+    const armed = svc.pendingCancellationAt;
+    expect(armed).not.toBeNull();
+    const bg = await macOSMessagesImportService.importMessages("u1", undefined, plan(), {
+      background: true,
+      signal: new AbortController().signal,
+    });
+    expect(bg.success).toBe(true);
+    expect(wasCancelled(bg)).toBe(false);
+    expect(svc.pendingCancellationAt).toBe(armed);
+    const mine = await macOSMessagesImportService.importMessages("u1", undefined, plan());
+    expect(wasCancelled(mine)).toBe(true);
+    expect(svc.pendingCancellationAt).toBeNull();
+  });
+
+  it("(a) the lock's signal aborted DURING a background run cancels that run", async () => {
+    const lock = new AbortController();
+    const { running, release } = await startHeld({ background: true, signal: lock.signal });
+    lock.abort();
+    release();
+    expect(wasCancelled(await running)).toBe(true);
+  });
+
+  it("(a) a signal already aborted at entry cancels the run, and leaves the person's armed cancel alone", async () => {
+    macOSMessagesImportService.requestCancellation();
+    const armed = svc.pendingCancellationAt;
+    const lock = new AbortController();
+    lock.abort();
+    const bg = await macOSMessagesImportService.importMessages("u1", undefined, plan(), { background: true, signal: lock.signal });
+    expect(wasCancelled(bg)).toBe(true);
+    expect(storeCalls).toBe(0);
+    expect(svc.pendingCancellationAt).toBe(armed);
+  });
+
+  it("(a) the lock's signal aborted AFTER the background run returned does not cancel the next interactive import", async () => {
+    const lock = new AbortController();
+    const bg = await macOSMessagesImportService.importMessages("u1", undefined, plan(), { background: true, signal: lock.signal });
+    expect(wasCancelled(bg)).toBe(false);
+    lock.abort();
+    expect(svc.pendingCancellationAt).toBeNull();
+    expect(wasCancelled(await macOSMessagesImportService.importMessages("u1", undefined, plan()))).toBe(false);
+  });
+
+  it("(a) an old run's signal aborted WHILE a later interactive run is in flight does not cancel the later run", async () => {
+    const lock = new AbortController();
+    await macOSMessagesImportService.importMessages("u1", undefined, plan(), { background: true, signal: lock.signal });
+    const { running, release } = await startHeld();
+    lock.abort();
+    release();
+    expect(wasCancelled(await running)).toBe(false);
+  });
+
+  it("(a) the lock's abort never reports a force re-import, waiting for the background run to stop, as cancelled", async () => {
+    const lock = new AbortController();
+    const { running, release } = await startHeld({ background: true, signal: lock.signal });
+    // The person's re-import aborts the background run's controller and waits for it to settle.
+    const force = macOSMessagesImportService.importMessages("u1", undefined, testImportPlan({ mode: "reprocess" }));
+    await new Promise((r) => setImmediate(r));
+    lock.abort();
+    release();
+    expect(wasCancelled(await running)).toBe(true);
+    const forced = await force;
+    expect(wasCancelled(forced)).toBe(false);
+  });
+
+  it("(c) requestCancellation() during a background run cancels it, arms nothing, and the next interactive import runs", async () => {
+    const { running, release } = await startHeld({ background: true, signal: new AbortController().signal });
+    macOSMessagesImportService.requestCancellation();
+    expect(svc.pendingCancellationAt).toBeNull();
+    release();
+    expect(wasCancelled(await running)).toBe(true);
+    expect(wasCancelled(await macOSMessagesImportService.importMessages("u1", undefined, plan()))).toBe(false);
+  });
+});

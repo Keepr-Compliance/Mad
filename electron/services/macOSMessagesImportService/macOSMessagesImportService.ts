@@ -107,6 +107,7 @@ import type {
   RawMacAttachment,
   AttachmentsRefusedForSpace,
   ImportRefusedForDiskSpace,
+  ImportRunOptions,
 } from "./types";
 
 import {
@@ -267,11 +268,14 @@ class MacOSMessagesImportService {
    * @param userId - User ID
    * @param onProgress - Progress callback
    * @param plan - The resolved import plan (see `services/importPlan.ts`)
+   * @param options - BACKLOG-4274: how the run was started (background, and a
+   *   signal that cancels this run only). Omitted by every interactive caller.
    */
   async importMessages(
     userId: string,
     onProgress: ImportProgressCallback | undefined,
-    plan: ImportPlan
+    plan: ImportPlan,
+    options?: ImportRunOptions
   ): Promise<MacOSImportResult> {
     const startTime = Date.now();
     const forceReimport = plan.mode === "reprocess";
@@ -401,24 +405,51 @@ class MacOSMessagesImportService {
     this.isImporting = true;
     this.importStartedAt = Date.now();
     // TASK-2047: Create AbortController for clean cancellation
-    this.abortController = new AbortController();
+    //
+    // BACKLOG-4274 X3: every run gets its OWN controller; `runController` is
+    // this run's, captured so nothing aimed at this run can reach a later one.
+    const runController = new AbortController();
+    this.abortController = runController;
+    const background = options?.background === true;
 
     // BACKLOG-2776: consume a cancel that arrived in the gap before this run
     // took hold. Aborting the controller here (rather than returning early)
     // routes the run down the ordinary cancellation path, so it reports itself
     // as cancelled exactly like any other stopped import — and, for a force
     // re-import, before the clear phase has destroyed anything.
-    const armedAt = this.pendingCancellationAt;
-    this.pendingCancellationAt = null;
-    if (
-      armedAt !== null &&
-      Date.now() - armedAt <= MacOSMessagesImportService.PENDING_CANCEL_TTL_MS
-    ) {
-      logService.info(
-        "Applying cancellation requested before this import started",
-        MacOSMessagesImportService.SERVICE_NAME
-      );
-      this.abortController.abort();
+    //
+    // BACKLOG-4274 X3: only an interactive run consumes it. The cancel was the
+    // person's, for the import they started; a background run neither applies
+    // nor clears it.
+    if (!background) {
+      const armedAt = this.pendingCancellationAt;
+      this.pendingCancellationAt = null;
+      if (
+        armedAt !== null &&
+        Date.now() - armedAt <= MacOSMessagesImportService.PENDING_CANCEL_TTL_MS
+      ) {
+        logService.info(
+          "Applying cancellation requested before this import started",
+          MacOSMessagesImportService.SERVICE_NAME
+        );
+        runController.abort();
+      }
+    }
+
+    // BACKLOG-4274 X3: the caller's signal cancels this run only — it aborts
+    // `runController` (never `this.abortController`, which a later run owns,
+    // and never `requestCancellation()`, which would arm a cancel for the next
+    // run). The listener is removed in the finally below.
+    let detachSignal: (() => void) | null = null;
+    const signal = options?.signal;
+    if (signal) {
+      if (signal.aborted) {
+        runController.abort();
+      } else {
+        const onAbort = () => runController.abort();
+        signal.addEventListener("abort", onAbort, { once: true });
+        detachSignal = () => signal.removeEventListener("abort", onAbort);
+      }
     }
 
     if (forceReimport) {
@@ -436,6 +467,7 @@ class MacOSMessagesImportService {
     try {
       return await this.doImport(userId, onProgress, startTime, plan);
     } finally {
+      detachSignal?.();
       this.isImporting = false;
       this.importStartedAt = null;
       this.abortController = null;

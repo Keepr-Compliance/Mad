@@ -79,6 +79,26 @@ export interface ImportRefusedForDiskSpace {
 }
 
 /**
+ * BACKLOG-4274 P2: how a run was started. Every existing caller passes none,
+ * which is today's interactive import.
+ */
+export interface ImportRunOptions {
+  /**
+   * Started by the background scheduler, not by the person. A background run
+   * neither consumes nor clears a cancel the person armed before a run started
+   * (`requestCancellation()` with no run in flight): that cancel is theirs, and
+   * it waits for their next import.
+   */
+  background?: boolean;
+  /**
+   * Cancels THIS run only. Aborting it aborts the run's own controller; after
+   * the run has returned it does nothing (the listener is removed), so it can
+   * never cancel a later run. Never goes through `requestCancellation()`.
+   */
+  signal?: AbortSignal;
+}
+
+/**
  * Result of importing macOS messages
  */
 export interface MacOSImportResult {
