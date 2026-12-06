@@ -3027,10 +3027,16 @@ class EmailSyncService {
           onStored: onStoredSink,
         });
         noteRound(run, capture, result, true);
-        // One event per gap round, counts only (the rows this mailbox has
-        // stored in this run), so a manual sync's bar is not frozen while the
-        // gap is walked. The percent is held where it is (clamped upward).
-        emitProgress({ phase: "fetching", current: run.stored, total: run.stored, percent: lastPercent });
+        // Gap rounds count in the run's totals like every other round.
+        totalFetched += result.fetched;
+        totalStored += result.stored;
+        // One event per gap round, counts only: this round's new messages
+        // (after de-duplication, as the run's totals count them) added to the
+        // count already shown, so a manual sync's bar is not frozen while the
+        // gap is walked and its count never goes back (BACKLOG-2856). The
+        // percent is held where it is (clamped upward).
+        const shown = progressCurrent + result.fetched;
+        emitProgress({ phase: "fetching", current: shown, total: shown, percent: lastPercent });
         if (!capture.settled || capture.abortedAtReturn || !result.committed || result.disconnected) {
           break; // the gap stays as it is
         }
