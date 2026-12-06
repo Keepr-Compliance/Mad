@@ -909,15 +909,24 @@ describe("the truncation gap walk", () => {
     expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-02T12:00:00.000Z");
   });
 
-  it("a full (deadline-free) run with 3 × the cap closes the gap inside the same run", async () => {
+  // Ruling after run A: every caller is bounded (manual 2 gap rounds). The
+  // earlier rule "a full run closes the gap within that run" is withdrawn; the
+  // carry and the persisted mark hold the remainder for the next sync.
+  it("a manual sync with 3 × the cap walks 2 gap rounds; the next manual sync continues and closes the gap", async () => {
     seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-06-20T00:00:00.000Z");
     const box = mailbox("outlook", 3000, "2026-07-02T12:00:00.000Z");
     mockOutlookSearch.mockImplementation(serve(box, 1000));
 
-    const r = await emailSyncService.precacheEmails(USER);
+    const r1 = await emailSyncService.precacheEmails(USER);
+
+    expect(reportFor(r1, "outlook")?.gapRounds).toBe(2);
+    expect(reportFor(r1, "outlook")?.carry.gap).not.toBeNull();
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-06-20T00:00:00.000Z");
+
+    const r2 = await emailSyncService.precacheEmails(USER);
 
     expect(storedExternalIds()).toHaveLength(3000);
-    expect(reportFor(r, "outlook")?.carry).toEqual({ mark: "2026-07-02T12:00:00.000Z", gap: null, pendingMark: null });
+    expect(reportFor(r2, "outlook")?.carry).toEqual({ mark: "2026-07-02T12:00:00.000Z", gap: null, pendingMark: null });
     expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-02T12:00:00.000Z");
   });
 
@@ -933,7 +942,9 @@ describe("the truncation gap walk", () => {
       );
     });
 
-    const r = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
+    // An explicit cap: this control is about the strictly lower bound and the
+    // cap itself, not the default (C-GAP-MANUAL pins the default).
+    const r = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3, maxGapRounds: 20 });
 
     const befores = rangesOf(mockOutlookSearch)
       .map((x) => x.before)

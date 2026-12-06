@@ -1256,7 +1256,7 @@ export const OUTLOOK_ROUND_CAP = 1000;
 /** Gmail's list is cut at the `maxResults` the round passes. */
 export const GMAIL_ROUND_CAP = EMAIL_FETCH_SAFETY_CAP;
 /** Gap rounds per mailbox per run (MF4). */
-export const DEFAULT_MAX_GAP_ROUNDS = 20;
+export const DEFAULT_MAX_GAP_ROUNDS = 2;
 /** A row that fails to store on this many consecutive runs stops holding the mark. */
 export const ROW_FAILURE_SKIP_AFTER = 3;
 
