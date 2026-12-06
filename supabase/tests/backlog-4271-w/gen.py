@@ -95,14 +95,17 @@ README_PARTS = {
     'header_id': 'BACKLOG-4273 K5 write controls',
     'not_yet': ('No migration belongs to this folder (the kit runs it at the pseudo-version 20261203110001, just after M2): every stage requires 20261119100000, 20261203100000 and 20261203110000 in the\n'
                 'ledger (else not_applicable) and the pinned bodies of the write path (`model.FIXTURE_PRODUCERS`; else the fixture\n'
-                'fails before any unit). RUN A built it offline only: no stage has been sent anywhere, no mutant has run\n'
+                'fails before any unit). Built offline only (RUN A, RUN B): no stage has been sent anywhere, no mutant has run\n'
                 '(`model.MUTANT_RESULTS`: all UNEXECUTED), and `gen.py check --pr` is red until the dry-run window records them.\n'
-                'RUN B adds the busy-bound controls (C-WB1..3, the two-session pair WB-P), the lock-order observers, the purged-item\n'
-                'unit, the jest control C-W5b, the CI part and the call-shape entry (scratchpad k5/plan.md Revision 2, R2.8).\n\n'
+                'RUN B added the busy-bound controls C-WB1..3, the lock-order observers C-W5a-o and C-W5e-o and the purged-item unit\n'
+                '(controls-6, DRY-RUN ONLY) with their mutants (mutants-5), the offline alias check AL1, and the two-session pair WB-P\n'
+                'with its two twins (`two-session/`, DRY-RUN ONLY, outside CI\'s database calls: its own README). The coordinator\n'
+                'condition W5 ("an AI write waits at most 2 s, then answers busy and writes nothing") counts as met only when C-WB1,\n'
+                'C-WB2, C-WB3, WB-P and both twins are recorded.\n\n'
                 'The write path has no impersonation check by design: the guard is at consent (`mcp_authorize_view` and\n'
                 '`mcp_authorize_approve` refuse `impersonating`, 20261118130000:765, :821). Whether an impersonated session presents\n'
                 'the target\'s uid is NOT ESTABLISHED.'),
-    'jest': 'no jest file (RUN B adds C-W5b to electron/services/cloudSync/__tests__/cloudSyncTodoPull-4263.test.ts)',
+    'jest': 'electron/services/cloudSync/__tests__/cloudSyncTodoPull-4263.test.ts',
     'fixture_users': ('Fixture users and connections (invented, created and deleted inside each rolled-back call): A (owner), F (another\n'
                       'organisation), G (A\'s organisation, not the owner of A\'s rows); KX (revoked), KR (`mcp:read`: requested\n'
                       '`mcp:todos` while the write switch was off), KT (`mcp:todos`, openai; its client registered the name "You"), KF, KG.\n'
@@ -118,7 +121,11 @@ README_PARTS = {
                       'SUBSTITUTE rows (no real producer can make them; each for the reviewer to rule):\n\n'
                       '| # | Row | Why | Where |\n|---|---|---|---|\n'
                       '| S-W3 | an access token whose expires_at is in the past | now() is fixed inside one call; no producer ages a token | CB_expired_token: UPDATE mcp_tokens.expires_at |\n'
-                      '| S-W4 | transaction_submissions rows (submitted, under_review, needs_changes, resubmitted, approved, uploading) | the agent\'s RLS insert and the broker\'s updates are not a SQL producer a stage can call | CWL_lock_state_sweep: INSERT |\n\n'
+                      '| S-W4 | transaction_submissions rows (submitted, under_review, needs_changes, resubmitted, approved, uploading) | the agent\'s RLS insert and the broker\'s updates are not a SQL producer a stage can call | CWL_lock_state_sweep: INSERT |\n'
+                      '| S-W1 | removed_at of two removed items moved back (31 days; 29 days 23 hours) | now() is fixed inside one call; no producer ages a removal | CWP_purged_item_not_restorable: UPDATE, then the real daily purge |\n'
+                      '| S-W2 | a trigger raising lock_not_available (55P03) at the item write or the day-counter upsert | one session cannot wait on its own lock; it stands in for a lock wait at a DML point only (LOCK:settings_first is WB-P\'s) | CWB2, CWB3: observer triggers |\n'
+                      '| S-W5 | WB-P\'s OAuth client, connection and access token | session 2 must know the token digest; the real exchange makes a random token and a connect notice row | two-session/wbp-setup.sql: INSERT |\n'
+                      '| S-W6 | G\'s settings row deleted and inserted again with the same values | the fixture\'s set_my_cloud_autosave keeps its own FOR UPDATE lock on the row\'s new version (PG source knowledge, UNTRACED), which would hide the call\'s lock; the unit asserts the row is unlocked before the call | CW5e_settings_locked_before_connection_row: DELETE, INSERT |\n\n'
                       'Mutant results (`model.MUTANT_RESULTS`): each names the unit it must turn red; every one is UNEXECUTED.'),
 }
 
@@ -509,8 +516,11 @@ if __name__ == '__main__':
         if a[1:] not in ([], ['--pr']):
             raise SystemExit(f'unknown arguments {a}')
         bad = []
-        if not call_shape.gen_check(HERE, CLASSES):
+        # the classes as a literal (call-shape-4263.test.ts reads them from this line); equal to CLASSES (one per stage)
+        if not call_shape.gen_check(HERE, {'harness-wr-fixtures.sql': 'rolled_back', 'harness-wr-structure.sql': 'rolled_back', 'harness-wr-controls-1.sql': 'rolled_back', 'harness-wr-controls-2.sql': 'rolled_back', 'harness-wr-controls-3.sql': 'rolled_back', 'harness-wr-controls-4.sql': 'rolled_back', 'harness-wr-controls-5.sql': 'rolled_back', 'harness-wr-controls-6.sql': 'rolled_back', 'harness-wr-mutants-1.sql': 'rolled_back', 'harness-wr-mutants-2.sql': 'rolled_back', 'harness-wr-mutants-3.sql': 'rolled_back', 'harness-wr-mutants-4.sql': 'rolled_back', 'harness-wr-mutants-5.sql': 'rolled_back'}):
             bad.append('call shape (folder)')
+        if {'harness-wr-fixtures.sql': 'rolled_back', 'harness-wr-structure.sql': 'rolled_back', 'harness-wr-controls-1.sql': 'rolled_back', 'harness-wr-controls-2.sql': 'rolled_back', 'harness-wr-controls-3.sql': 'rolled_back', 'harness-wr-controls-4.sql': 'rolled_back', 'harness-wr-controls-5.sql': 'rolled_back', 'harness-wr-controls-6.sql': 'rolled_back', 'harness-wr-mutants-1.sql': 'rolled_back', 'harness-wr-mutants-2.sql': 'rolled_back', 'harness-wr-mutants-3.sql': 'rolled_back', 'harness-wr-mutants-4.sql': 'rolled_back', 'harness-wr-mutants-5.sql': 'rolled_back'} != CLASSES:
+            bad.append('the literal call classes differ from one rolled_back call per stage')
         if KIT.CALL_CLASSES != CLASSES:
             bad.append('CALL_CLASSES differ from the classes written in check')
         disk = {k: open(os.path.join(REPO, k), encoding='utf-8').read() for k in OUTS if os.path.exists(os.path.join(REPO, k))}

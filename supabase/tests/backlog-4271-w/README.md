@@ -4,10 +4,13 @@
 final RAISE. Each unit of work is a placeholder (`lib/unit-placeholder.sql`) until its stage is built, and `gen.py
 report` reads every placeholder as `NOT OK`. No migration belongs to this folder (the kit runs it at the pseudo-version 20261203110001, just after M2): every stage requires 20261119100000, 20261203100000 and 20261203110000 in the
 ledger (else not_applicable) and the pinned bodies of the write path (`model.FIXTURE_PRODUCERS`; else the fixture
-fails before any unit). RUN A built it offline only: no stage has been sent anywhere, no mutant has run
+fails before any unit). Built offline only (RUN A, RUN B): no stage has been sent anywhere, no mutant has run
 (`model.MUTANT_RESULTS`: all UNEXECUTED), and `gen.py check --pr` is red until the dry-run window records them.
-RUN B adds the busy-bound controls (C-WB1..3, the two-session pair WB-P), the lock-order observers, the purged-item
-unit, the jest control C-W5b, the CI part and the call-shape entry (scratchpad k5/plan.md Revision 2, R2.8).
+RUN B added the busy-bound controls C-WB1..3, the lock-order observers C-W5a-o and C-W5e-o and the purged-item unit
+(controls-6, DRY-RUN ONLY) with their mutants (mutants-5), the offline alias check AL1, and the two-session pair WB-P
+with its two twins (`two-session/`, DRY-RUN ONLY, outside CI's database calls: its own README). The coordinator
+condition W5 ("an AI write waits at most 2 s, then answers busy and writes nothing") counts as met only when C-WB1,
+C-WB2, C-WB3, WB-P and both twins are recorded.
 
 The write path has no impersonation check by design: the guard is at consent (`mcp_authorize_view` and
 `mcp_authorize_approve` refuse `impersonating`, 20261118130000:765, :821). Whether an impersonated session presents
@@ -123,7 +126,7 @@ restore sequence values (`nextval`): no unit may assert a sequence value or a ga
 | mutants-4 | `harness-wr-mutants-4.sql` | DRY-RUN DATABASE ONLY (its guard refuses the hosted test database) | 7400 | unmeasured | n/a | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; row locks on the single-row settings it sets for this call only (mcp_settings, mcp_write_settings, cloud_release_switches), until the call ends: a writer of those rows waits, and so does cloud_blob_erase_scrub, which reads cloud_release_switches FOR SHARE (20261123110000); the write tools read mcp_settings and mcp_write_settings without a lock; the pg_proc rows of the functions it re-creates (each undone by its unit); the pg_auth_members row of a GRANT mcp_reader TO anon tried inside one unit (undone by the unit) | `CWLm_lock_ai_dropped`, `CWLm_add_lock_dropped`, `CWLm_submission_order`, `CWUm_confirmed_op_dropped`, `CWUm_confirmed_create_dropped`, `CWNm_note_shortened_dropped`, `OW4m_reader_granted_to_anon`, `N0_noop` |
 | mutants-5 | `harness-wr-mutants-5.sql` | DRY-RUN DATABASE ONLY (its guard refuses the hosted test database) | 9800 | unmeasured | n/a | ACCESS SHARE on the relations it reads (the guard's, the catalogue, the ledger); ROW EXCLUSIVE on the tables it inserts its own fixture rows into, and row locks on those rows only; row locks on the single-row settings it sets for this call only (mcp_settings, mcp_write_settings, cloud_release_switches), until the call ends: a writer of those rows waits, and so does cloud_blob_erase_scrub, which reads cloud_release_switches FOR SHARE (20261123110000); the write tools read mcp_settings and mcp_write_settings without a lock; the pg_proc rows of the functions it re-creates (each undone by its unit); SHARE ROW EXCLUSIVE on cloud_deal_checklist_items, cloud_todo_feed_head, mcp_rate_counters and mcp_connections while units create observer triggers there (undone by each unit; the locks are held to the final RAISE): every other writer of those tables waits for the whole call; the daily purge _cloud_todo_purge() inside one unit: it locks and scrubs EVERY owner's eligible rows (removed more than 30 days ago, old history and ledger rows) and their feed heads, undone by the unit; the row locks are held to the final RAISE | `WBm_block_timeout_dropped`, `WBm_block_restore_dropped`, `WBm_core_head_timeout_dropped`, `WBm_busy_handler_dropped`, `WBm_counter_handler_dropped`, `WBm_counter_timeout_dropped`, `W5am2_head_bypassed`, `W5am_seq_lock_dropped`, `W5em_settings_first_dropped`, `CWPm_purged_dropped`, `N0_noop` |
 
-Static checks (no database; `gen.py check` and `no jest file (RUN B adds C-W5b to electron/services/cloudSync/__tests__/cloudSyncTodoPull-4263.test.ts)`, once the
+Static checks (no database; `gen.py check` and `electron/services/cloudSync/__tests__/cloudSyncTodoPull-4263.test.ts`, once the
 migration is written): `OW2_anon_markers_above_the_five_functions`, `PIN1_guard_pins_equal_derivation`, `MUT1_every_mutant_applies_once`, `AL1_no_table_alias_is_a_variable`.
 
 Fixture users and connections (invented, created and deleted inside each rolled-back call): A (owner), F (another
@@ -146,6 +149,10 @@ SUBSTITUTE rows (no real producer can make them; each for the reviewer to rule):
 |---|---|---|---|
 | S-W3 | an access token whose expires_at is in the past | now() is fixed inside one call; no producer ages a token | CB_expired_token: UPDATE mcp_tokens.expires_at |
 | S-W4 | transaction_submissions rows (submitted, under_review, needs_changes, resubmitted, approved, uploading) | the agent's RLS insert and the broker's updates are not a SQL producer a stage can call | CWL_lock_state_sweep: INSERT |
+| S-W1 | removed_at of two removed items moved back (31 days; 29 days 23 hours) | now() is fixed inside one call; no producer ages a removal | CWP_purged_item_not_restorable: UPDATE, then the real daily purge |
+| S-W2 | a trigger raising lock_not_available (55P03) at the item write or the day-counter upsert | one session cannot wait on its own lock; it stands in for a lock wait at a DML point only (LOCK:settings_first is WB-P's) | CWB2, CWB3: observer triggers |
+| S-W5 | WB-P's OAuth client, connection and access token | session 2 must know the token digest; the real exchange makes a random token and a connect notice row | two-session/wbp-setup.sql: INSERT |
+| S-W6 | G's settings row deleted and inserted again with the same values | the fixture's set_my_cloud_autosave keeps its own FOR UPDATE lock on the row's new version (PG source knowledge, UNTRACED), which would hide the call's lock; the unit asserts the row is unlocked before the call | CW5e_settings_locked_before_connection_row: DELETE, INSERT |
 
 Mutant results (`model.MUTANT_RESULTS`): each names the unit it must turn red; every one is UNEXECUTED.
 

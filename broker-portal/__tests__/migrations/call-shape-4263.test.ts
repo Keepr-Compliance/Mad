@@ -237,6 +237,12 @@ const FOLDERS: Record<string, Record<string, string>> = {
     'harness-m2-cap.sql': 'rolled_back', 'harness-m2-capture.sql': 'rolled_back',
     'apply-20261203110000.sql': 'commits', 'rollback-20261203110000.sql': 'commits',
   },
+  'backlog-4271-w': {
+    'harness-wr-fixtures.sql': 'rolled_back', 'harness-wr-structure.sql': 'rolled_back', 'harness-wr-controls-1.sql': 'rolled_back', 'harness-wr-controls-2.sql': 'rolled_back',
+    'harness-wr-controls-3.sql': 'rolled_back', 'harness-wr-controls-4.sql': 'rolled_back', 'harness-wr-controls-5.sql': 'rolled_back', 'harness-wr-controls-6.sql': 'rolled_back',
+    'harness-wr-mutants-1.sql': 'rolled_back', 'harness-wr-mutants-2.sql': 'rolled_back', 'harness-wr-mutants-3.sql': 'rolled_back', 'harness-wr-mutants-4.sql': 'rolled_back',
+    'harness-wr-mutants-5.sql': 'rolled_back',
+  },
   'backlog-4263-sync2-erase': {
     'apply-20261123110000.sql': 'commits', 'apply-20261123120000.sql': 'commits', 'rollback-20261123110000.sql': 'commits',
     'rollback-20261123120000.sql': 'commits',
@@ -374,6 +380,26 @@ describe('BACKLOG-4263 call shape', () => {
     expect(m).not.toBeNull();
     expect(JSON.parse((m as RegExpExecArray)[1].replace(/'/g, '"'))).toEqual(RACES_M1);
     expect(Object.values(RACES_M1).filter((k) => k === 'commits').length).toBe(4);
+  });
+
+  // BACKLOG-4273 K5: WB-P, the two-session pair for the busy bound (dry-run database only, outside the kit): its setup and
+  // teardown commit; both sessions, the twins and the precondition end in their result RAISE. The classes agree in three
+  // places: this dict, two-session/wbp.py's WBP_FILE_CLASSES and the two-session README's table.
+  const WBP_W: Record<string, string> = {
+    'two-session/wbp-setup.sql': 'commits', 'two-session/wbp-pre.sql': 'rolled_back', 'two-session/wbp-s1.sql': 'rolled_back',
+    'two-session/wbp-s2.sql': 'rolled_back', 'two-session/wbp-s2-t1.sql': 'rolled_back', 'two-session/wbp-s2-t2.sql': 'rolled_back',
+    'two-session/wbp-teardown.sql': 'commits',
+  };
+  it('backlog-4271-w/two-session: every .sql file is declared and has its class\'s shape; the classes agree in three places', () => {
+    const files = readdirSync(join(T, 'backlog-4271-w/two-session')).filter((f) => f.endsWith('.sql')).map((f) => `two-session/${f}`).sort();
+    expect(files).toEqual(Object.keys(WBP_W).sort());
+    for (const [f, kind] of Object.entries(WBP_W)) expect(`${f} ${problems(kind, read(`backlog-4271-w/${f}`)).join('; ')}`).toBe(`${f} `);
+    const table = Object.fromEntries([...read('backlog-4271-w/two-session/README.md').matchAll(/^\| `(two-session\/[\w.-]+\.sql)` \| (rolled_back|commits) \|/gm)].map((m) => [m[1], m[2]]));
+    expect(table).toEqual(WBP_W);
+    const m = /^WBP_FILE_CLASSES = (\{[^}]*\})$/m.exec(read('backlog-4271-w/two-session/wbp.py'));
+    expect(m).not.toBeNull();
+    expect(JSON.parse((m as RegExpExecArray)[1].replace(/'/g, '"'))).toEqual(WBP_W);
+    expect(Object.values(WBP_W).filter((k) => k === 'commits').length).toBe(2);
   });
 
   const SITES: Record<string, Sites> = JSON.parse(read('backlog-4263-sync2-t/call_sites.json'));

@@ -77,8 +77,9 @@ S1_WAIT_S, S1_HOLD_S, S2_WAIT_S = 15, 8, 15
 S2_LOCK_TIMEOUT, S2_STATEMENT_TIMEOUT = '20s', '25s'
 WINDOW_MS = (1900, 2600)                             # the bound's PASS window (review §2)
 BUSY = {'ok': False, 'error': 'busy'}
-FILE_CLASSES = {'wbp-setup.sql': 'commits', 'wbp-pre.sql': 'rolled_back', 'wbp-s1.sql': 'rolled_back', 'wbp-s2.sql': 'rolled_back',
-                'wbp-s2-t1.sql': 'rolled_back', 'wbp-s2-t2.sql': 'rolled_back', 'wbp-teardown.sql': 'commits'}
+# one line: call-shape-4263.test.ts reads it
+WBP_FILE_CLASSES = {'two-session/wbp-setup.sql': 'commits', 'two-session/wbp-pre.sql': 'rolled_back', 'two-session/wbp-s1.sql': 'rolled_back', 'two-session/wbp-s2.sql': 'rolled_back', 'two-session/wbp-s2-t1.sql': 'rolled_back', 'two-session/wbp-s2-t2.sql': 'rolled_back', 'two-session/wbp-teardown.sql': 'commits'}
+FILE_CLASSES = {k.split('/', 1)[1]: v for k, v in WBP_FILE_CLASSES.items()}
 VARIANTS = {'pristine': 'wbp-s2.sql', 'twin1': 'wbp-s2-t1.sql', 'twin2': 'wbp-s2-t2.sql'}
 
 OWNER = f"(SELECT u.id FROM auth.users u WHERE u.email LIKE '{OWNER_LIKE}')"
