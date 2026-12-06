@@ -17,9 +17,12 @@
  *   - never rejects: every path returns an `EmailCheckResult`;
  *   - offline → `skipped: "offline"`, decided here, before any work;
  *   - the 5-minute floor, counted from the user's last precache START (any
- *     caller, manual syncs included). Inside it a fast call returns
- *     `skipped: null` without fetching; a full call returns `busy` (the
- *     scheduler keeps the full walk due and calls again next tick);
+ *     caller, manual syncs included). Inside it a full call returns `busy` (the
+ *     scheduler keeps the full walk due and calls again next tick), and a fast
+ *     call returns `skipped: null` without fetching — unless that last start
+ *     was this check's own run: the scheduler already spaced the fast call 5
+ *     minutes from tick start, and the precache start sits later in its tick
+ *     (after the texts step), so re-measuring from it would refuse due runs;
  *   - another precache running → `busy`;
  *   - three abort sources, kept apart:
  *       the scheduler's signal (a click, sign-out, quit) → `cancelled`;
@@ -114,16 +117,20 @@ export function createEmailCheck(deps: EmailCheckDeps): EmailCheckInstance {
   const backoff = new Map<string, BackoffEntry>();
   const keyOf = (userId: string, accountId: string): string => `${userId}:${accountId}`;
   let lastUser: string | null = null;
+  /** Per user: the service's start time of this check's own last precache. */
+  const ownStarts = new Map<string, number>();
 
   const entriesOf = (userId: string): BackoffEntry[] =>
     [...backoff.entries()].filter(([key]) => key.startsWith(`${userId}:`)).map(([, e]) => e);
 
   const forgetUser = (userId: string): void => {
     for (const key of [...backoff.keys()]) if (key.startsWith(`${userId}:`)) backoff.delete(key);
+    ownStarts.delete(userId);
     deps.forgetCarry(userId);
   };
   const forgetAll = (): void => {
     backoff.clear();
+    ownStarts.clear();
     deps.forgetCarry();
     lastUser = null;
   };
@@ -220,7 +227,8 @@ export function createEmailCheck(deps: EmailCheckDeps): EmailCheckInstance {
       const now = deps.now();
       const lastStart = deps.lastPrecacheStartedAt(userId);
       if (lastStart !== null && now - lastStart < EMAIL_FLOOR_MS) {
-        return full ? result("busy") : result(null);
+        if (full) return result("busy");
+        if (ownStarts.get(userId) !== lastStart) return result(null);
       }
 
       const skipAccounts = await activeSkips(userId, now);
@@ -264,6 +272,8 @@ export function createEmailCheck(deps: EmailCheckDeps): EmailCheckInstance {
         deps.clearTimeout(timer);
         o.signal.removeEventListener("abort", onSchedulerAbort);
       }
+      const startedAt = deps.lastPrecacheStartedAt(userId);
+      if (startedAt !== null && !r.alreadyInProgress) ownStarts.set(userId, startedAt);
 
       if (r.alreadyInProgress) return result("busy");
       const aborted = o.signal.aborted || deadlineHit || r.cancelled === true;
