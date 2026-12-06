@@ -472,9 +472,19 @@ export class BackgroundSyncScheduler {
   private async runFullLink(userId: string, signal: AbortSignal): Promise<number> {
     try {
       const r = await this.deps.linker.full(userId, signal);
-      // Cleared only by a full link that certainly linked everything (run A: "0 errors" does not mean that).
-      if (r.aborted === false && r.pairsAborted === 0 && r.failed === false) this.fullLinkOwed.delete(userId);
-      else this.fullLinkOwed.add(userId);
+      if (r.aborted === false) {
+        // Ran to its end: not owed again. A pair that threw (run A: "0 errors" does not show it) or a failed
+        // selection is retried by the next hourly full walk, whose full link always runs; retrying every
+        // tick would repeat the same failure. Counts only in the log.
+        this.fullLinkOwed.delete(userId);
+        const pairsAborted = r.pairsAborted ?? 0;
+        if (pairsAborted > 0 || r.failed === true) {
+          this.deps.log?.warn(`${LOG} full link incomplete`, { pairsAborted, failed: r.failed === true });
+        }
+      } else {
+        // Stopped (click, gate, quit): rows may be unlinked, so the next tick runs it again.
+        this.fullLinkOwed.add(userId);
+      }
       return (r.totalEmailsLinked ?? 0) + (r.totalMessagesLinked ?? 0);
     } catch {
       this.fullLinkOwed.add(userId);

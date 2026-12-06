@@ -416,22 +416,75 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
       expect(h.linker.full).toHaveBeenCalledTimes(1);
     });
 
-    it("owed is cleared only by a clean full link: totalErrors 0 with pairsAborted 1 keeps it owed", async () => {
+    it("owed is kept by a full link that did not run to its end (aborted, even with 0 errors); cleared by one that did", async () => {
       const h = await owedThenFull((h) => {
         h.linker.scoped.mockRejectedValueOnce(new Error("x"));
-        h.linker.full.mockResolvedValueOnce(fullOk({ totalErrors: 0, pairsAborted: 1 }));
-        h.linker.full.mockResolvedValueOnce(fullOk({ failed: true }));
-        h.linker.full.mockResolvedValueOnce(fullOk({ aborted: true, pairsNotReached: 4 }));
+        h.linker.full.mockResolvedValueOnce(fullOk({ totalErrors: 0, aborted: true, pairsNotReached: 2 }));
+        h.linker.full.mockResolvedValueOnce(fullOk({ totalErrors: 0, aborted: true, pairsNotReached: 1 }));
+        h.linker.full.mockResolvedValueOnce(fullOk({ pairsAborted: 1 }));
       });
       await h.advance(MIN);
       expect(h.scheduler.owedUsers()).toEqual([U]);
       await h.advance(MIN);
       expect(h.scheduler.owedUsers()).toEqual([U]);
       await h.advance(MIN);
-      expect(h.scheduler.owedUsers()).toEqual([U]);
-      await h.advance(MIN);
       expect(h.scheduler.owedUsers()).toEqual([]);
-      expect(h.linker.full).toHaveBeenCalledTimes(4);
+      expect(h.linker.full).toHaveBeenCalledTimes(3);
+    });
+
+    describe("S1: a full link that ran to its end with failures is retried by the next full walk, not every tick", () => {
+      /** Every full-walk tick reports a completed walk; the full link always returns `result`. */
+      async function fullLinkAlways(result: Partial<AutoLinkNewMessagesResult>) {
+        const h = harness();
+        h.texts.run.mockImplementation(async (_u, o) => textsResult({ ranFullWalk: o.full }));
+        h.linker.full.mockImplementation(async () => fullOk(result));
+        await h.scheduler.start();
+        await h.onSettings(1);
+        await h.advance(120 * MIN);
+        return h;
+      }
+
+      it("(i) a pair that threw on every run: 2 h at a 1-min check → at most 3 full links, owed not set, one count-only warning per link", async () => {
+        const h = await fullLinkAlways({ pairsAborted: 1 });
+        const calls = h.linker.full.mock.calls.length;
+        expect(calls).toBeGreaterThanOrEqual(1);
+        expect(calls).toBeLessThanOrEqual(3);
+        expect(h.scheduler.owedUsers()).toEqual([]);
+        expect(h.logs.filter((l) => l === "[BackgroundSync] full link incomplete")).toHaveLength(calls);
+      });
+
+      it("(ii) the same with failed: true", async () => {
+        const h = await fullLinkAlways({ failed: true });
+        const calls = h.linker.full.mock.calls.length;
+        expect(calls).toBeGreaterThanOrEqual(1);
+        expect(calls).toBeLessThanOrEqual(3);
+        expect(h.scheduler.owedUsers()).toEqual([]);
+      });
+
+      it("(iii) an aborted owed full link stays owed: the next tick calls linker.full again", async () => {
+        const h = await owedThenFull((h) => {
+          h.linker.scoped.mockRejectedValueOnce(new Error("x"));
+          h.linker.full.mockResolvedValueOnce(fullOk({ aborted: true, pairsNotReached: 4 }));
+        });
+        await h.advance(MIN);
+        expect(h.linker.full).toHaveBeenCalledTimes(1);
+        expect(h.scheduler.owedUsers()).toEqual([U]);
+        await h.advance(MIN);
+        expect(h.linker.full).toHaveBeenCalledTimes(2);
+        expect(h.scheduler.owedUsers()).toEqual([]);
+      });
+
+      it("a full link that throws stays owed (nothing is known to be linked)", async () => {
+        const h = await owedThenFull((h) => {
+          h.linker.scoped.mockRejectedValueOnce(new Error("x"));
+          h.linker.full.mockRejectedValueOnce(new Error("y"));
+        });
+        await h.advance(MIN);
+        expect(h.scheduler.owedUsers()).toEqual([U]);
+        await h.advance(MIN);
+        expect(h.linker.full).toHaveBeenCalledTimes(2);
+        expect(h.scheduler.owedUsers()).toEqual([]);
+      });
     });
 
     it("owed is per user: user B's tick does not run a full link owed to user A", async () => {
