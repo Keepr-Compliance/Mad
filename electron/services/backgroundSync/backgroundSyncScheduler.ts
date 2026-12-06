@@ -19,8 +19,10 @@
  *      stored rows;
  *   4. after the run, if anything was stored or linked: an upload kick.
  *
- * "Full link owed" (per user, in memory) is set whenever stored rows were not certainly linked, and cleared only by
- * a full link that returned aborted === false && pairsAborted === 0 && failed === false. See handover ACID notes.
+ * "Full link owed" (per user, in memory) is set whenever stored rows were not certainly linked, and cleared by a full
+ * link that ran to its end (aborted === false). One that ran to its end with failures (pairsAborted > 0 or
+ * failed === true), or that threw, logs one count-only warning and is retried by the next hourly full walk's full
+ * link, not every tick. See handover ACID notes.
  */
 import { PASS_INTERVAL_MS } from "../cloudSync/cloudSyncService";
 import type { SettingsRow } from "../db/cloudSyncDbService";
@@ -518,7 +520,11 @@ export class BackgroundSyncScheduler {
       }
       return (r.totalEmailsLinked ?? 0) + (r.totalMessagesLinked ?? 0);
     } catch {
-      this.fullLinkOwed.add(userId);
+      // Change 3: the full linker catches internally, so a throw is unexpected. Handled as `failed: true`: not owed
+      // again (a persistent throw would otherwise retry every tick), one count-only warning, and the next hourly
+      // full walk's full link retries it.
+      this.fullLinkOwed.delete(userId);
+      this.deps.log?.warn(`${LOG} full link incomplete`, { pairsAborted: 0, failed: true });
       return 0;
     }
   }

@@ -602,16 +602,34 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
         expect(h.scheduler.owedUsers()).toEqual([]);
       });
 
-      it("a full link that throws stays owed (nothing is known to be linked)", async () => {
+      it("change 3: an owed full link that throws is handled as failed: owed cleared, one count-only warning, not retried next tick", async () => {
         const h = await owedThenFull((h) => {
           h.linker.scoped.mockRejectedValueOnce(new Error("x"));
           h.linker.full.mockRejectedValueOnce(new Error("y"));
         });
-        await h.advance(MIN);
         expect(h.scheduler.owedUsers()).toEqual([U]);
         await h.advance(MIN);
-        expect(h.linker.full).toHaveBeenCalledTimes(2);
+        expect(h.linker.full).toHaveBeenCalledTimes(1);
         expect(h.scheduler.owedUsers()).toEqual([]);
+        expect(h.logs.filter((l) => l === "[BackgroundSync] full link incomplete")).toHaveLength(1);
+        await h.advance(MIN);
+        expect(h.linker.full).toHaveBeenCalledTimes(1);
+      });
+
+      it("change 3: the full link always throws, nothing owed beforehand, 2 h at a 1-min check → 2 or 3 full links (one per full walk), owed empty, one warning per link", async () => {
+        const h = harness();
+        h.texts.run.mockImplementation(async (_u, o) => textsResult({ ranFullWalk: o.full }));
+        h.linker.full.mockImplementation(async () => {
+          throw new Error("full link failed");
+        });
+        await h.scheduler.start();
+        await h.onSettings(1);
+        await h.advance(120 * MIN);
+        const calls = h.linker.full.mock.calls.length;
+        expect(calls).toBeGreaterThanOrEqual(2);
+        expect(calls).toBeLessThanOrEqual(3);
+        expect(h.scheduler.owedUsers()).toEqual([]);
+        expect(h.logs.filter((l) => l === "[BackgroundSync] full link incomplete")).toHaveLength(calls);
       });
     });
 
