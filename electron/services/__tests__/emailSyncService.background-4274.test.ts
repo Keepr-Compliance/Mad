@@ -497,13 +497,18 @@ describe("run options", () => {
     await flush();
     const callsBefore = mockOutlookSearch.mock.calls.length;
 
-    const second = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
+    // Released in `finally`: a failed assertion must not leave the first run
+    // holding the flag for every later test in this file.
+    try {
+      const second = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
 
-    expect(second.alreadyInProgress).toBe(true);
-    expect(second.error).toBe("Precache already in progress");
-    expect(mockOutlookSearch.mock.calls.length).toBe(callsBefore);
-    release([]);
-    await first;
+      expect(second.alreadyInProgress).toBe(true);
+      expect(second.error).toBe("Precache already in progress");
+      expect(mockOutlookSearch.mock.calls.length).toBe(callsBefore);
+    } finally {
+      release([]);
+      await first;
+    }
   });
 
   it("C-EMAIL-ROWS: committed rows reach the sink after each batch, even when a later round throws", async () => {
@@ -639,10 +644,10 @@ describe("run options", () => {
     run.abort();
     await flush();
     await flush();
-    expect(settled).toBe(false);
-
+    const settledBeforeRelease = settled;
     release([]);
     const result = await pending;
+    expect(settledBeforeRelease).toBe(false);
     expect(result.cancelled).toBe(true);
     const next = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
     expect(next.alreadyInProgress).toBeUndefined();
