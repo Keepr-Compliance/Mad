@@ -408,6 +408,62 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
     });
   });
 
+  describe("2b: email has its own 'full due'; a busy texts check keeps only the texts walk due", () => {
+    const emailFulls = (h: ReturnType<typeof harness>) =>
+      (h.email.run.mock.calls as unknown as Array<[string, { full: boolean }]>).filter((c) => c[1].full).length;
+
+    it("texts busy for 10 ticks → texts.run full 10 times; email.run full exactly once, and on its own 5-min cadence", async () => {
+      const h = harness();
+      for (let i = 0; i < 10; i++) h.texts.run.mockResolvedValueOnce(textsResult({ skipped: "busy" }));
+      await h.scheduler.start();
+      await h.onSettings(1);
+      for (let i = 0; i < 9; i++) await h.advance(MIN);
+      expect(h.texts.run.mock.calls.map((c) => c[1].full)).toEqual(Array(10).fill(true));
+      expect(emailFulls(h)).toBe(1);
+      expect(h.email.run).toHaveBeenCalledTimes(2);
+    });
+
+    it("hourly: 61 min at a 1-min check → email.run full twice (start and +60 min)", async () => {
+      const h = await running();
+      await h.advance(61 * MIN);
+      expect(emailFulls(h)).toBe(2);
+    });
+
+    it("wake makes the email check due and full at once, off its 5-min cadence", async () => {
+      const h = await running();
+      await h.advance(3 * MIN);
+      const before = h.email.run.mock.calls.length;
+      await h.scheduler.wake();
+      await h.settle();
+      expect(h.email.run.mock.calls.length).toBe(before + 1);
+      expect((h.email.run.mock.calls.at(-1) as unknown as [string, { full: boolean }])[1].full).toBe(true);
+    });
+
+    it.each<[EmailCheckResult["skipped"]]>([["offline"], ["busy"], ["cancelled"]])(
+      "an email full run that returns skipped %s stays due: the next tick runs email full again",
+      async (skipped) => {
+        const h = harness();
+        h.email.run.mockResolvedValueOnce(emailResult({ skipped }));
+        await h.scheduler.start();
+        await h.onSettings(1);
+        await h.advance(MIN);
+        expect((h.email.run.mock.calls as unknown as Array<[string, { full: boolean }]>).map((c) => c[1].full)).toEqual([true, true]);
+      },
+    );
+
+    it("email.run always rejects, 2 h at a 1-min check → 2 or 3 email full runs (one per hour)", async () => {
+      const h = harness();
+      h.email.run.mockImplementation(async () => {
+        throw new Error("email check failed");
+      });
+      await h.scheduler.start();
+      await h.onSettings(1);
+      await h.advance(120 * MIN);
+      expect(emailFulls(h)).toBeGreaterThanOrEqual(2);
+      expect(emailFulls(h)).toBeLessThanOrEqual(3);
+    });
+  });
+
   describe("C-LINK-4: the full link after a completed full walk is unconditional", () => {
     it("ranFullWalk, stored 0 → linker.full once, never the scoped link", async () => {
       const h = harness();

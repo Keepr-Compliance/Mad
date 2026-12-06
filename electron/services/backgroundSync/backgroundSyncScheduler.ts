@@ -10,7 +10,10 @@
  * One check tick (self-rescheduling setTimeout, never two at once), inside ImportLock.runBackground:
  *   1. texts check (fast path; or the full walk at the first check after the database opens, on wake, every
  *      60 min, or when the check asks for one);
- *   2. email check, when its own cadence is due (emailMinutes = max(checkMinutes, 5));
+ *   2. email check, when its own cadence is due (emailMinutes = max(checkMinutes, 5)) or its own full walk is due.
+ *      Email keeps its own "full due" (first check, wake, every 60 min), cleared only when an email check run in full
+ *      mode returns skipped === null or throws (a failed walk). A texts walk kept due by "busy" never drags email
+ *      into full mode (2b);
  *   3. link, in the same held run and with its signal (MF4): the full link after a completed full walk
  *      (unconditionally, C-LINK-4) or when a full link is owed for the user; otherwise the scoped link for the
  *      stored rows;
@@ -156,6 +159,9 @@ export class BackgroundSyncScheduler {
   private nextTickNow = true;
   private fullWalkDue = true;
   private lastFullWalkAt: number | null = null;
+  /** 2b: the email check's own full walk, independent of the texts walk. */
+  private emailFullDue = true;
+  private lastEmailFullAt: number | null = null;
   private lastEmailAt: number | null = null;
   private appliedIntervalMs: number | null = null;
   private waitingLoggedFor: string | null = null;
@@ -230,6 +236,7 @@ export class BackgroundSyncScheduler {
     void this.deps.upload.kick();
     this.resetBackOff();
     this.fullWalkDue = true;
+    this.emailFullDue = true;
     this.nextTickNow = true;
     this.clearTimer();
     return this.evaluate();
@@ -411,17 +418,20 @@ export class BackgroundSyncScheduler {
       if (userId === null || settings === null || settings.checkMinutes === 0) return;
       const started = this.deps.now();
       const full = this.fullWalkDue || this.lastFullWalkAt === null || started - this.lastFullWalkAt >= FULL_WALK_EVERY_MS;
-      const emailDue = full || this.lastEmailAt === null || started - this.lastEmailAt >= emailMinutes(settings) * MINUTE;
+      const emailFull =
+        this.emailFullDue || this.lastEmailFullAt === null || started - this.lastEmailFullAt >= FULL_WALK_EVERY_MS;
+      const emailDue = emailFull || this.lastEmailAt === null || started - this.lastEmailAt >= emailMinutes(settings) * MINUTE;
       this.nextTickNow = false;
       let stored = 0;
       let linked = 0;
       let ranFull = false;
       // "full" whenever a full walk or a full link may run, so a click aborts it at the next pair (MF4).
-      const kind = full || this.fullLinkOwed.has(userId) ? "full" : "fast";
+      const kind = full || emailFull || this.fullLinkOwed.has(userId) ? "full" : "fast";
       const run = await this.deps.lock.runBackground(kind, async (lockSignal) => {
         const signal = anySignal(lockSignal, tickAbort.signal);
         const texts = await this.runCheck(() => this.deps.texts.run(userId, { full, signal }));
-        const email = emailDue && !signal.aborted ? await this.runCheck(() => this.deps.email.run(userId, { full, signal })) : null;
+        const emailRan = emailDue && !signal.aborted;
+        const email = emailRan ? await this.runCheck(() => this.deps.email.run(userId, { full: emailFull, signal })) : null;
         if (texts === null) {
           // 2a: a texts check that threw on a full tick is a failed walk, as a failed walk that returns is: the
           // next full walk is the hourly one, not the next tick. On a fast tick nothing changes.
@@ -437,6 +447,12 @@ export class BackgroundSyncScheduler {
           if (texts.batchFilled || texts.heldEscalation) this.fullWalkDue = true;
         }
         if (email && email.skipped === null) this.lastEmailAt = started;
+        // 2b: email's full walk is done when a full-mode run completed, or threw (a failed walk: the next one is
+        // the hourly one). busy / offline / cancelled keep it due.
+        if (emailRan && emailFull && (email === null || email.skipped === null)) {
+          this.emailFullDue = false;
+          this.lastEmailFullAt = started;
+        }
         stored = (texts?.stored ?? 0) + (email?.stored ?? 0);
         const rows = mergeRows(texts?.storedRows ?? { messageIds: [], emailIds: [] }, email?.storedRows ?? { messageIds: [], emailIds: [] });
         const walked = !!texts && texts.ranFullWalk && !texts.cancelled;
