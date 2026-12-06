@@ -388,6 +388,11 @@ const SHAPES: Shape[] = [
   },
   { name: "empty mailbox", both: true, rows: [], outlook: FLOOR, gmail: FLOOR },
   {
+    name: "newest row within 30 min of the window floor: starts at the floor, never before it",
+    rows: [{ source: "outlook", sentAt: "2026-06-01T00:10:00.000Z", receivedAt: "2026-06-01T00:10:00.000Z" }],
+    outlook: FLOOR,
+  },
+  {
     // Today's MAX compares TEXT: '2026-07-01T10…' sorts after '2026-07-01 11…',
     // so today reads the OLDER row. Normalised, the newest is 11:00.
     name: "NAMED: mixed text formats (today's text MAX reads the older row)",
@@ -773,6 +778,58 @@ describe("the mark moves only after a complete round", () => {
     expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T12:00:00.000Z");
   });
 
+  it("the mark row records the mailbox's provider", async () => {
+    connect("both");
+    mockOutlookSearch.mockImplementation(serve(mailbox("outlook", 2, "2026-07-01T12:00:00.000Z"), 1000));
+    mockGmailSearch.mockImplementation(serve(mailbox("gmail", 2, "2026-07-01T12:00:00.000Z"), 2000));
+
+    await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
+
+    const providers = db
+      .prepare(`SELECT account_id, provider FROM email_sync_state WHERE user_id = ? ORDER BY account_id`)
+      .all(USER);
+    expect(providers).toEqual([
+      { account_id: GMAIL_ACCT, provider: "google" },
+      { account_id: OUTLOOK_ACCT, provider: "microsoft" },
+    ]);
+  });
+
+  it("a row with no receipt time that fails to store: no mark is set", async () => {
+    // As the Outlook mapper builds it when Graph sends no receivedDateTime: an invalid Date.
+    const undated = { ...outlookEmail({ externalId: "row-undated", receivedAt: "2026-07-01T10:00:00.000Z" }), date: new Date(NaN), receivedAt: new Date(NaN) };
+    const dated = mailbox("outlook", 2, "2026-07-01T12:00:00.000Z");
+    mockOutlookSearch.mockImplementation(async (o: RangeCall) => [...(await serve(dated, 1000)(o)), undated]);
+    failInsertOf("row-undated");
+
+    const r = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
+
+    expect(reportFor(r, "outlook")).toMatchObject({ failedRowsHeld: 1, carry: { mark: null } });
+    expect(persistedMark(OUTLOOK_ACCT)).toBeNull();
+  });
+
+  it("an open gap is not walked in a run whose round 1 did not commit", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T00:00:00.000Z");
+    seedRow({ source: "outlook", sentAt: "2026-07-01T00:00:00.000Z", receivedAt: "2026-07-01T00:00:00.000Z" });
+    mockOutlookSearch.mockImplementation(serve(mailbox("outlook", 1500, "2026-07-02T12:00:00.000Z"), 1000));
+    await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3, maxGapRounds: 0 }); // leaves a gap open
+    // New mail since, so round 1 has rows to write; its write fails.
+    mockOutlookSearch.mockReset();
+    mockOutlookSearch.mockImplementation(
+      serve([...mailbox("outlook", 5, "2026-07-02T13:00:00.000Z", 60_000, "new"), ...mailbox("outlook", 1500, "2026-07-02T12:00:00.000Z")], 1000),
+    );
+    mockRawDbOverride = {
+      prepare: (sql: string) => db.prepare(sql),
+      transaction: () => () => {
+        throw Object.assign(new Error("database or disk is full"), { code: "SQLITE_FULL" });
+      },
+    };
+
+    const r = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3, maxGapRounds: 2 });
+
+    expect(reportFor(r, "outlook")?.carry.gap).not.toBeNull();
+    expect(rangesOf(mockOutlookSearch).filter((x) => x.before !== null)).toEqual([]);
+  });
+
   it("truncated round 1 (returned == cap) keeps the mark and opens a gap", async () => {
     seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T00:00:00.000Z");
     // A mark is only ever set over rows that are stored: the row at the mark.
@@ -1015,6 +1072,48 @@ describe("the truncation gap walk", () => {
     for (let i = 1; i < befores.length; i += 1) expect(befores[i] < befores[i - 1]).toBe(true);
     expect(reportFor(r, "outlook")?.carry.gap).not.toBeNull();
     expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T00:00:00.000Z");
+  });
+
+  it("Gmail: equal timestamps forever → each upper bound one second lower (its before: is second-granular)", async () => {
+    connect("gmail");
+    seedStateRow(GMAIL_ACCT, "google", "2026-07-01T00:00:00.000Z");
+    let calls = 0;
+    mockGmailSearch.mockImplementation(async () => {
+      calls += 1;
+      if (calls > 10) throw new Error("call-count bound exceeded");
+      return Array.from({ length: 2000 }, (_, i) =>
+        gmailEmail({ externalId: `same-${calls}-${i}`, receivedAt: "2026-07-01T12:00:00.000Z" }),
+      );
+    });
+
+    await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3, maxGapRounds: 3 });
+
+    const befores = rangesOf(mockGmailSearch)
+      .map((x) => x.before)
+      .filter((b): b is string => b !== null)
+      .map((b) => new Date(b).getTime());
+    expect(befores).toHaveLength(3);
+    for (let i = 1; i < befores.length; i += 1) expect(befores[i - 1] - befores[i]).toBe(1000);
+  });
+
+  it("a gap round whose oldest row sits exactly on the gap's lower bound keeps a one-instant gap and fetches the rest of that instant", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T00:00:00.000Z");
+    seedRow({ source: "outlook", sentAt: "2026-07-01T00:00:00.000Z", receivedAt: "2026-07-01T00:00:00.000Z" });
+    const after = "2026-06-30T23:30:00.000Z";
+    // Round 1: the newest 1,000. The gap round reads its inclusive upper bound
+    // again, then 998 spaced rows, then the first of five rows received at `after`.
+    const box = [
+      ...mailbox("outlook", 1000, "2026-07-02T12:00:00.000Z", 60_000, "top"),
+      ...mailbox("outlook", 998, "2026-07-01T10:00:00.000Z", 30_000, "mid"),
+      ...Array.from({ length: 5 }, (_, i) => outlookEmail({ externalId: `edge-${i}`, receivedAt: after })),
+    ];
+    mockOutlookSearch.mockImplementation(serve(box, 1000));
+
+    const r = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3, maxGapRounds: 2 });
+
+    expect(rangesOf(mockOutlookSearch).slice(-1)[0]).toEqual({ after, before: after });
+    expect(storedExternalIds().filter((id) => id.startsWith("edge-"))).toHaveLength(5);
+    expect(reportFor(r, "outlook")?.carry.gap).toBeNull();
   });
 
   it("a second truncation while a gap is open merges into one interval", async () => {

@@ -148,6 +148,15 @@ describe("emailCheck — skips decided by the check", () => {
     expect(f.deps.precache).not.toHaveBeenCalled();
   });
 
+  it("isOnline throwing is not read as offline: the run fetches", async () => {
+    const f = fakes();
+    f.deps.isOnline = () => {
+      throw new Error("net unavailable");
+    };
+    expect((await f.check.run(A, { full: false, signal: signal() })).skipped).toBeNull();
+    expect(f.deps.precache).toHaveBeenCalledTimes(1);
+  });
+
   it("an aborted signal before the start → cancelled, nothing fetched", async () => {
     const f = fakes();
     const c = new AbortController();
@@ -412,6 +421,39 @@ describe("emailCheck — per-mailbox back-off (C-EMAIL-BACKOFF)", () => {
     f.state.impl = async () => ({ fetched: 0, stored: 0, cancelled: true, mailboxes: [mailbox("outlook", OUT, "other")] });
     await f.check.run(A, { full: false, signal: signal() });
     expect(f.check.backoffAccounts(A)).toEqual([]);
+  });
+
+  it("a run that ended at its deadline, even one the service did not report as cancelled, does not grow the back-off", async () => {
+    const f = fakes();
+    f.state.impl = () =>
+      new Promise((res) =>
+        setTimeout(() => res({ fetched: 0, stored: 0, mailboxes: [mailbox("outlook", OUT, "other")] }), BACKGROUND_DEADLINE_MS + 10_000),
+      );
+    const pending = f.check.run(A, { full: false, signal: signal() });
+    await jest.advanceTimersByTimeAsync(BACKGROUND_DEADLINE_MS + 20_000);
+    expect((await pending).skipped).toBeNull();
+    expect(f.check.backoffAccounts(A)).toEqual([]);
+  });
+
+  it("a sign-out during the run: the run's failures do not re-create the forgotten user's back-off", async () => {
+    const f = fakes();
+    f.state.impl = async () => {
+      f.check.onSessionChanged({ kind: "cleared", userId: null });
+      return { fetched: 0, stored: 0, mailboxes: [mailbox("outlook", OUT, "other")] };
+    };
+    await f.check.run(A, { full: false, signal: signal() });
+    expect(f.check.backoffAccounts(A)).toEqual([]);
+  });
+
+  it("a token pause stays while the token row cannot be read", async () => {
+    const f = fakes();
+    f.state.impl = async () => ({ fetched: 0, stored: 0, mailboxes: [mailbox("outlook", OUT, "token_expired")] });
+    await f.check.run(A, { full: false, signal: signal() });
+    f.state.impl = async () => ({ fetched: 0, stored: 0, mailboxes: [] });
+    f.deps.readTokenStamp = async () => {
+      throw new Error("token store unreadable");
+    };
+    expect(await nextRun(f, 6 * MIN)).toEqual([OUT]);
   });
 
   it("C-EMAIL-ISO: one mailbox's failure never blocks or hides the other's rows", async () => {
