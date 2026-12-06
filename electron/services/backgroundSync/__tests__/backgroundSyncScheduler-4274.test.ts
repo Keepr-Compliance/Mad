@@ -343,6 +343,261 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
     });
   });
 
+  describe("T-FILL: a filled page or a held row asks for a full walk on the next tick", () => {
+    it.each<["batchFilled" | "heldEscalation"]>([["batchFilled"], ["heldEscalation"]])(
+      "a fast tick returning %s → the next tick is a full walk, then fast again",
+      async (flag) => {
+        const h = await running();
+        h.texts.run.mockResolvedValueOnce(textsResult({ [flag]: true }));
+        await h.advance(MIN);
+        await h.advance(MIN);
+        await h.advance(MIN);
+        expect(h.texts.run.mock.calls.map((c) => c[1].full)).toEqual([true, false, true, false]);
+      },
+    );
+
+    it.each<["batchFilled" | "heldEscalation"]>([["batchFilled"], ["heldEscalation"]])(
+      "a FULL tick returning %s does not ask for another full walk: the next tick is fast",
+      async (flag) => {
+        const h = harness();
+        h.texts.run.mockResolvedValueOnce(textsResult({ [flag]: true }));
+        await h.scheduler.start();
+        await h.onSettings(1);
+        await h.advance(MIN);
+        await h.advance(MIN);
+        expect(h.texts.run.mock.calls.map((c) => c[1].full)).toEqual([true, false, false]);
+      },
+    );
+
+    it.each<[string, Partial<TextsCheckResult>]>([
+      ["batchFilled + cancelled", { batchFilled: true, cancelled: true }],
+      ["heldEscalation + cancelled", { heldEscalation: true, cancelled: true }],
+      ["batchFilled + busy", { batchFilled: true, skipped: "busy" }],
+    ])("a fast tick returning %s (stored 0) does not ask for a full walk: the next tick is fast", async (_n, result) => {
+      const h = await running();
+      h.texts.run.mockResolvedValueOnce(textsResult({ stored: 0, ...result }));
+      await h.advance(MIN);
+      await h.advance(MIN);
+      expect(h.texts.run.mock.calls.map((c) => c[1].full)).toEqual([true, false, false]);
+    });
+  });
+
+  describe("T-CANCEL: a full walk that did not complete stays due", () => {
+    it.each<[string, Partial<TextsCheckResult>]>([
+      ["cancelled", { cancelled: true }],
+      ["skipped busy", { skipped: "busy" }],
+    ])("a full tick returning %s → the next tick is a full walk again; once it completes, fast", async (_n, result) => {
+      const h = harness();
+      h.texts.run.mockResolvedValueOnce(textsResult(result));
+      await h.scheduler.start();
+      await h.onSettings(1);
+      await h.advance(MIN);
+      await h.advance(MIN);
+      expect(h.texts.run.mock.calls.map((c) => c[1].full)).toEqual([true, true, false]);
+    });
+  });
+
+  describe("2a: a texts check that throws on a full tick counts as a failed walk", () => {
+    it("texts.run always rejects, 2 h at a 1-min check → 2 or 3 full walks (one per hour), the fast ticks keep running", async () => {
+      const h = harness();
+      h.texts.run.mockImplementation(async () => {
+        throw new Error("texts check failed");
+      });
+      await h.scheduler.start();
+      await h.onSettings(1);
+      await h.advance(120 * MIN);
+      const fulls = h.texts.run.mock.calls.filter((c) => c[1].full).length;
+      expect(fulls).toBeGreaterThanOrEqual(2);
+      expect(fulls).toBeLessThanOrEqual(3);
+      expect(h.texts.run.mock.calls.length).toBeGreaterThanOrEqual(120);
+    });
+
+    it("a throw on a fast tick changes nothing: the next tick is fast", async () => {
+      const h = await running();
+      h.texts.run.mockRejectedValueOnce(new Error("texts check failed"));
+      await h.advance(MIN);
+      await h.advance(MIN);
+      expect(h.texts.run.mock.calls.map((c) => c[1].full)).toEqual([true, false, false]);
+    });
+  });
+
+  describe("2b: email has its own 'full due'; a busy texts check keeps only the texts walk due", () => {
+    const emailFulls = (h: ReturnType<typeof harness>) =>
+      (h.email.run.mock.calls as unknown as Array<[string, { full: boolean }]>).filter((c) => c[1].full).length;
+
+    it("texts busy for 10 ticks → texts.run full 10 times; email.run full exactly once, and on its own 5-min cadence", async () => {
+      const h = harness();
+      for (let i = 0; i < 10; i++) h.texts.run.mockResolvedValueOnce(textsResult({ skipped: "busy" }));
+      await h.scheduler.start();
+      await h.onSettings(1);
+      for (let i = 0; i < 9; i++) await h.advance(MIN);
+      expect(h.texts.run.mock.calls.map((c) => c[1].full)).toEqual(Array(10).fill(true));
+      expect(emailFulls(h)).toBe(1);
+      expect(h.email.run).toHaveBeenCalledTimes(2);
+    });
+
+    it("hourly: 61 min at a 1-min check → email.run full twice (start and +60 min)", async () => {
+      const h = await running();
+      await h.advance(61 * MIN);
+      expect(emailFulls(h)).toBe(2);
+    });
+
+    it("wake makes the email check due and full at once, off its 5-min cadence", async () => {
+      const h = await running();
+      await h.advance(3 * MIN);
+      const before = h.email.run.mock.calls.length;
+      await h.scheduler.wake();
+      await h.settle();
+      expect(h.email.run.mock.calls.length).toBe(before + 1);
+      expect((h.email.run.mock.calls.at(-1) as unknown as [string, { full: boolean }])[1].full).toBe(true);
+    });
+
+    it.each<[EmailCheckResult["skipped"]]>([["offline"], ["busy"], ["cancelled"]])(
+      "an email full run that returns skipped %s stays due: the next tick runs email full again",
+      async (skipped) => {
+        const h = harness();
+        h.email.run.mockResolvedValueOnce(emailResult({ skipped }));
+        await h.scheduler.start();
+        await h.onSettings(1);
+        await h.advance(MIN);
+        expect((h.email.run.mock.calls as unknown as Array<[string, { full: boolean }]>).map((c) => c[1].full)).toEqual([true, true]);
+      },
+    );
+
+    it("email.run always rejects, 2 h at a 1-min check → 2 or 3 email full runs (one per hour)", async () => {
+      const h = harness();
+      h.email.run.mockImplementation(async () => {
+        throw new Error("email check failed");
+      });
+      await h.scheduler.start();
+      await h.onSettings(1);
+      await h.advance(120 * MIN);
+      expect(emailFulls(h)).toBeGreaterThanOrEqual(2);
+      expect(emailFulls(h)).toBeLessThanOrEqual(3);
+    });
+
+    it("a click aborts a full tick during texts → email is not run that tick, and its full walk stays due", async () => {
+      const h = harness();
+      let clicked = false;
+      h.texts.run.mockImplementationOnce(async (_u: string, o: { full: boolean; signal: AbortSignal }) => {
+        // Not awaited: the click waits for this held run, so awaiting it here would deadlock.
+        void h.lock.beforeInteractive().then((r) => {
+          if (r.result === "ok") r.lease.release();
+        });
+        clicked = o.signal.aborted;
+        return textsResult({ cancelled: true });
+      });
+      await h.scheduler.start();
+      await h.onSettings(1);
+      expect(clicked).toBe(true);
+      expect(h.email.run).not.toHaveBeenCalled();
+      await h.advance(MIN);
+      expect((h.email.run.mock.calls[0] as unknown as [string, { full: boolean }])[1].full).toBe(true);
+    });
+  });
+
+  describe("MS-2: an email check that returns offline or busy stays due (non-full tick)", () => {
+    it.each<[EmailCheckResult["skipped"]]>([["offline"], ["busy"]])(
+      "email completes at t0; the non-full email run at t0+5 returns %s → email.run again at t0+6, not full",
+      async (skipped) => {
+        const h = await running();
+        expect(h.email.run).toHaveBeenCalledTimes(1);
+        h.email.run.mockResolvedValueOnce(emailResult({ skipped }));
+        await h.advance(5 * MIN);
+        const calls = () => h.email.run.mock.calls as unknown as Array<[string, { full: boolean }]>;
+        expect(calls().map((c) => c[1].full)).toEqual([true, false]);
+        await h.advance(MIN);
+        expect(calls().map((c) => c[1].full)).toEqual([true, false, false]);
+      },
+    );
+  });
+
+  describe("MS-3: an email check that reports cancelled (scheduler signal not aborted) owes a full link", () => {
+    it("email cancelled with 2 stored ids → no scoped link this tick, the user is owed, the next tick runs linker.full", async () => {
+      const h = harness();
+      let signalAborted: boolean | null = null;
+      h.email.run.mockImplementationOnce((async (_u: string, o: { full: boolean; signal: AbortSignal }) => {
+        signalAborted = o.signal.aborted;
+        return emailResult({ skipped: "cancelled", stored: 2, storedRows: { messageIds: [], emailIds: ["e1", "e2"] } });
+      }) as unknown as () => Promise<EmailCheckResult>);
+      await h.scheduler.start();
+      await h.onSettings(1);
+      expect(signalAborted).toBe(false);
+      expect(h.linker.scoped).not.toHaveBeenCalled();
+      expect(h.linker.full).not.toHaveBeenCalled();
+      expect(h.scheduler.owedUsers()).toEqual([U]);
+      await h.advance(MIN);
+      expect(h.linker.full).toHaveBeenCalledTimes(1);
+      expect(h.linker.scoped).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("Q4: the lock kind — 'full' for any full walk or owed link, 'email' for a non-full email step, else 'fast'", () => {
+    it("ticks t0..t6: full (both full), full (email full only), fast ×4, email (non-full email due)", async () => {
+      const h = harness();
+      const kinds: string[] = [];
+      const real = h.lock.runBackground.bind(h.lock);
+      jest.spyOn(h.lock, "runBackground").mockImplementation((kind, fn) => {
+        kinds.push(kind);
+        return real(kind, fn);
+      });
+      h.email.run.mockResolvedValueOnce(emailResult({ skipped: "offline" }));
+      await h.scheduler.start();
+      await h.onSettings(1);
+      for (let i = 0; i < 6; i++) await h.advance(MIN);
+      expect(h.texts.run.mock.calls.map((c) => c[1].full)).toEqual([true, false, false, false, false, false, false]);
+      expect((h.email.run.mock.calls as unknown as Array<[string, { full: boolean }]>).map((c) => c[1].full)).toEqual([true, true, false]);
+      expect(kinds).toEqual(["full", "full", "fast", "fast", "fast", "fast", "email"]);
+    });
+  });
+
+  describe("change 4: a full walk is due when the last one was another user's", () => {
+    const callsFor = (m: jest.Mock, userId: string) =>
+      (m.mock.calls as unknown as Array<[string, { full: boolean }]>).filter((c) => c[0] === userId).map((c) => c[1].full);
+
+    it("A's walk completes; B signs in → B's first tick, at the regular interval, runs texts and email as full walks", async () => {
+      const h = await running();
+      await h.advance(2 * MIN);
+      expect(callsFor(h.texts.run, U)).toEqual([true, false, false]);
+      h.world.session = { userId: OTHER };
+      h.world.auth = OTHER;
+      await h.scheduler.onSessionChanged({ kind: "saved", userId: OTHER });
+      await h.onSettings(1, 1, OTHER);
+      expect(callsFor(h.texts.run, OTHER)).toEqual([]);
+      await h.advance(MIN);
+      expect(callsFor(h.texts.run, OTHER)).toEqual([true]);
+      expect(callsFor(h.email.run, OTHER)).toEqual([true]);
+      await h.advance(MIN);
+      expect(callsFor(h.texts.run, OTHER)).toEqual([true, false]);
+    });
+
+    it.each<[string, (h: ReturnType<typeof harness>) => Promise<void>]>([
+      ["A signs out and back in", async (h) => {
+        h.world.session = null;
+        h.world.auth = null;
+        await h.scheduler.onSessionChanged({ kind: "cleared", userId: null });
+        h.world.session = { userId: U };
+        h.world.auth = U;
+        await h.scheduler.onSessionChanged({ kind: "saved", userId: U });
+      }],
+      ["the session lookup returns null for the same user (database not ready), then A again", async (h) => {
+        h.world.dbReady = false;
+        await h.scheduler.onSessionChanged({ kind: "saved", userId: U });
+        expect(h.scheduler.getGate().sRun).toBe(false);
+        h.world.dbReady = true;
+        await h.scheduler.onSessionChanged({ kind: "saved", userId: U });
+      }],
+    ])("%s → no extra walk: the next ticks are fast", async (_n, interrupt) => {
+      const h = await running();
+      await h.advance(2 * MIN);
+      await interrupt(h);
+      await h.onSettings(1);
+      await h.advance(MIN);
+      await h.advance(MIN);
+      expect(callsFor(h.texts.run, U)).toEqual([true, false, false, false, false]);
+    });
+  });
+
   describe("C-LINK-4: the full link after a completed full walk is unconditional", () => {
     it("ranFullWalk, stored 0 → linker.full once, never the scoped link", async () => {
       const h = harness();
@@ -481,16 +736,34 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
         expect(h.scheduler.owedUsers()).toEqual([]);
       });
 
-      it("a full link that throws stays owed (nothing is known to be linked)", async () => {
+      it("change 3: an owed full link that throws is handled as failed: owed cleared, one count-only warning, not retried next tick", async () => {
         const h = await owedThenFull((h) => {
           h.linker.scoped.mockRejectedValueOnce(new Error("x"));
           h.linker.full.mockRejectedValueOnce(new Error("y"));
         });
-        await h.advance(MIN);
         expect(h.scheduler.owedUsers()).toEqual([U]);
         await h.advance(MIN);
-        expect(h.linker.full).toHaveBeenCalledTimes(2);
+        expect(h.linker.full).toHaveBeenCalledTimes(1);
         expect(h.scheduler.owedUsers()).toEqual([]);
+        expect(h.logs.filter((l) => l === "[BackgroundSync] full link incomplete")).toHaveLength(1);
+        await h.advance(MIN);
+        expect(h.linker.full).toHaveBeenCalledTimes(1);
+      });
+
+      it("change 3: the full link always throws, nothing owed beforehand, 2 h at a 1-min check → 2 or 3 full links (one per full walk), owed empty, one warning per link", async () => {
+        const h = harness();
+        h.texts.run.mockImplementation(async (_u, o) => textsResult({ ranFullWalk: o.full }));
+        h.linker.full.mockImplementation(async () => {
+          throw new Error("full link failed");
+        });
+        await h.scheduler.start();
+        await h.onSettings(1);
+        await h.advance(120 * MIN);
+        const calls = h.linker.full.mock.calls.length;
+        expect(calls).toBeGreaterThanOrEqual(2);
+        expect(calls).toBeLessThanOrEqual(3);
+        expect(h.scheduler.owedUsers()).toEqual([]);
+        expect(h.logs.filter((l) => l === "[BackgroundSync] full link incomplete")).toHaveLength(calls);
       });
     });
 

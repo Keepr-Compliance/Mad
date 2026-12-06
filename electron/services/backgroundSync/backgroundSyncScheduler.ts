@@ -9,15 +9,22 @@
  *
  * One check tick (self-rescheduling setTimeout, never two at once), inside ImportLock.runBackground:
  *   1. texts check (fast path; or the full walk at the first check after the database opens, on wake, every
- *      60 min, or when the check asks for one);
- *   2. email check, when its own cadence is due (emailMinutes = max(checkMinutes, 5));
+ *      60 min, when the last full walk was another user's, or when the check asks for one). A full walk that
+ *      completes, returns skipped === null without completing (failed), or throws is recorded; cancelled or busy keeps
+ *      it due;
+ *   2. email check, when its own cadence is due (emailMinutes = max(checkMinutes, 5)) or its own full walk is due.
+ *      Email keeps its own "full due" (first check, wake, every 60 min, when the last was another user's), cleared
+ *      only when an email check run in full mode returns skipped === null or throws (a failed walk). A texts walk
+ *      kept due by "busy" never drags email into full mode (2b);
  *   3. link, in the same held run and with its signal (MF4): the full link after a completed full walk
  *      (unconditionally, C-LINK-4) or when a full link is owed for the user; otherwise the scoped link for the
  *      stored rows;
  *   4. after the run, if anything was stored or linked: an upload kick.
  *
- * "Full link owed" (per user, in memory) is set whenever stored rows were not certainly linked, and cleared only by
- * a full link that returned aborted === false && pairsAborted === 0 && failed === false. See handover ACID notes.
+ * "Full link owed" (per user, in memory) is set whenever stored rows were not certainly linked, and cleared by a full
+ * link that ran to its end (aborted === false). One that ran to its end with failures (pairsAborted > 0 or
+ * failed === true), or that threw, logs one count-only warning and is retried by the next hourly full walk's full
+ * link, not every tick. See handover ACID notes.
  */
 import { PASS_INTERVAL_MS } from "../cloudSync/cloudSyncService";
 import type { SettingsRow } from "../db/cloudSyncDbService";
@@ -156,6 +163,12 @@ export class BackgroundSyncScheduler {
   private nextTickNow = true;
   private fullWalkDue = true;
   private lastFullWalkAt: number | null = null;
+  /** Change 4: whose walk lastFullWalkAt is. A walk for another user does not count for this one. */
+  private lastFullWalkUser: string | null = null;
+  /** 2b: the email check's own full walk, independent of the texts walk. */
+  private emailFullDue = true;
+  private lastEmailFullAt: number | null = null;
+  private lastEmailFullUser: string | null = null;
   private lastEmailAt: number | null = null;
   private appliedIntervalMs: number | null = null;
   private waitingLoggedFor: string | null = null;
@@ -230,6 +243,7 @@ export class BackgroundSyncScheduler {
     void this.deps.upload.kick();
     this.resetBackOff();
     this.fullWalkDue = true;
+    this.emailFullDue = true;
     this.nextTickNow = true;
     this.clearTimer();
     return this.evaluate();
@@ -410,26 +424,56 @@ export class BackgroundSyncScheduler {
       // A superseded evaluation returns the previous gate: re-check what this tick needs.
       if (userId === null || settings === null || settings.checkMinutes === 0) return;
       const started = this.deps.now();
-      const full = this.fullWalkDue || this.lastFullWalkAt === null || started - this.lastFullWalkAt >= FULL_WALK_EVERY_MS;
-      const emailDue = full || this.lastEmailAt === null || started - this.lastEmailAt >= emailMinutes(settings) * MINUTE;
+      // Change 4: compared here, in the tick, not in evaluate(): a null session lookup for the same user (database not
+      // ready, an epoch change) must not cause a walk, and the walk comes at the next regular tick (D7).
+      const full =
+        this.fullWalkDue ||
+        this.lastFullWalkAt === null ||
+        started - this.lastFullWalkAt >= FULL_WALK_EVERY_MS ||
+        this.lastFullWalkUser !== userId;
+      const emailFull =
+        this.emailFullDue ||
+        this.lastEmailFullAt === null ||
+        started - this.lastEmailFullAt >= FULL_WALK_EVERY_MS ||
+        this.lastEmailFullUser !== userId;
+      const emailDue = emailFull || this.lastEmailAt === null || started - this.lastEmailAt >= emailMinutes(settings) * MINUTE;
       this.nextTickNow = false;
       let stored = 0;
       let linked = 0;
       let ranFull = false;
-      // "full" whenever a full walk or a full link may run, so a click aborts it at the next pair (MF4).
-      const kind = full || this.fullLinkOwed.has(userId) ? "full" : "fast";
+      // "full" whenever a full walk or a full link may run, so a click aborts it at the next pair (MF4). "email" when
+      // only a non-full email step is due: network-bound, so a click aborts it too (Q4). Otherwise "fast" (waited for).
+      const kind = full || emailFull || this.fullLinkOwed.has(userId) ? "full" : emailDue ? "email" : "fast";
       const run = await this.deps.lock.runBackground(kind, async (lockSignal) => {
         const signal = anySignal(lockSignal, tickAbort.signal);
         const texts = await this.runCheck(() => this.deps.texts.run(userId, { full, signal }));
-        const email = emailDue && !signal.aborted ? await this.runCheck(() => this.deps.email.run(userId, { full, signal })) : null;
-        if (texts && !texts.cancelled && texts.skipped === null) {
+        const emailRan = emailDue && !signal.aborted;
+        const email = emailRan ? await this.runCheck(() => this.deps.email.run(userId, { full: emailFull, signal })) : null;
+        if (texts === null) {
+          // 2a: a texts check that threw on a full tick is a failed walk, as a failed walk that returns is: the
+          // next full walk is the hourly one, not the next tick. On a fast tick nothing changes.
           if (full) {
             this.fullWalkDue = false;
             this.lastFullWalkAt = started;
+            this.lastFullWalkUser = userId;
           }
-          if (texts.batchFilled || texts.heldEscalation) this.fullWalkDue = true;
+        } else if (!texts.cancelled && texts.skipped === null) {
+          if (full) {
+            this.fullWalkDue = false;
+            this.lastFullWalkAt = started;
+            this.lastFullWalkUser = userId;
+          }
+          // Only from a fast tick: a full walk that reported either flag would otherwise run again every tick.
+          if (!full && (texts.batchFilled || texts.heldEscalation)) this.fullWalkDue = true;
         }
         if (email && email.skipped === null) this.lastEmailAt = started;
+        // 2b: email's full walk is done when a full-mode run completed, or threw (a failed walk: the next one is
+        // the hourly one). busy / offline / cancelled keep it due.
+        if (emailRan && emailFull && (email === null || email.skipped === null)) {
+          this.emailFullDue = false;
+          this.lastEmailFullAt = started;
+          this.lastEmailFullUser = userId;
+        }
         stored = (texts?.stored ?? 0) + (email?.stored ?? 0);
         const rows = mergeRows(texts?.storedRows ?? { messageIds: [], emailIds: [] }, email?.storedRows ?? { messageIds: [], emailIds: [] });
         const walked = !!texts && texts.ranFullWalk && !texts.cancelled;
@@ -464,7 +508,10 @@ export class BackgroundSyncScheduler {
     }
   }
 
-  /** A check that throws is logged and treated as storing nothing known. */
+  /**
+   * A check that throws is logged and treated as storing nothing known. A texts check that throws on a full tick
+   * is recorded as a failed walk (2a); rows it stored before the throw are linked by the next full walk's full link.
+   */
   private async runCheck<T extends TextsCheckResult | EmailCheckResult>(fn: () => Promise<T>): Promise<T | null> {
     try {
       return await fn();
@@ -492,7 +539,11 @@ export class BackgroundSyncScheduler {
       }
       return (r.totalEmailsLinked ?? 0) + (r.totalMessagesLinked ?? 0);
     } catch {
-      this.fullLinkOwed.add(userId);
+      // Change 3: the full linker catches internally, so a throw is unexpected. Handled as `failed: true`: not owed
+      // again (a persistent throw would otherwise retry every tick), one count-only warning, and the next hourly
+      // full walk's full link retries it.
+      this.fullLinkOwed.delete(userId);
+      this.deps.log?.warn(`${LOG} full link incomplete`, { pairsAborted: 0, failed: true });
       return 0;
     }
   }
