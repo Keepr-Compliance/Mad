@@ -121,6 +121,14 @@ describe(`Keepr Cloud "all" level: scope triggers (BACKLOG-4271 S3-C) [${DRIVER}
     db.prepare("UPDATE emails SET subject = 'Changed' WHERE id = ?").run(E(2));
     db.prepare("DELETE FROM messages WHERE id = ?").run(T(2));
     expect(marks(db).filter((m) => m.owner_user_id !== USER_A || ![E(1), T(1)].includes(m.local_row_id))).toEqual([]);
+    // B reaches the "all" level too: B's next writes mark under B, never under A.
+    seen(db, USER_B);
+    writeAll(db, USER_B, 3);
+    expect(marks(db).filter((m) => [E(3), T(3)].includes(m.local_row_id))).toEqual([
+      { owner_user_id: USER_B, source_table: "emails", local_row_id: E(3), generation: 1 },
+      { owner_user_id: USER_B, source_table: "messages", local_row_id: T(3), generation: 1 },
+    ]);
+    expect(marks(db).filter((m) => m.owner_user_id === USER_A).map((m) => m.local_row_id).sort()).toEqual([E(1), T(1)].sort());
     db.close();
   });
 
