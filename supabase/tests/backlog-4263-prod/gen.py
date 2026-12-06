@@ -287,6 +287,35 @@ def rls_enable(tables, t):
     return tables[t]
 
 
+def pre_revoke(rev, t, verb, priv, roles):
+    """REVOKE of named table privileges from PUBLIC, anon or authenticated on a table created before the lane: rev is
+    table -> role -> set of privilege names revoked. A GRANT, or a revoke from another role, stops the generator."""
+    assert verb.upper() == 'REVOKE', ('GRANT on a table created before the lane not modelled', t, roles)
+    assert re.fullmatch(r'[A-Z]+(, ?[A-Z]+)*', priv.upper()), ('table privilege list not modelled', priv)
+    assert set(roles) <= {'PUBLIC', 'anon', 'authenticated'}, ('revoke on a table created before the lane from', roles)
+    for r in roles:
+        rev.setdefault(t, {}).setdefault(r, set()).update(p.strip().upper() for p in priv.split(','))
+    return rev
+
+
+def pre_grant_after(granted, revoked):
+    """A replayed pre-lane grant ('A,B' or '') less the privileges a lane migration revoked (ALL revokes every one)."""
+    revoked = set(revoked)
+    return '' if 'ALL' in revoked else ','.join(C({x for x in granted.split(',') if x} - revoked))
+
+
+def drop_not_null(st, t, col):
+    """ALTER COLUMN <col> DROP NOT NULL on a table the lane created: the column (in the table's column list and as a
+    column pin) loses ' not null'. A column that is not NOT NULL, or a table the lane did not create, stops the generator."""
+    assert t in st['tables'], ('DROP NOT NULL on a table the lane did not create', t)
+    cols = st['tables'][t]['columns'].split(', ')
+    hit = [i for i, c in enumerate(cols) if c.split(' ')[0] == col]
+    assert len(hit) == 1 and cols[hit[0]].endswith(' not null'), ('DROP NOT NULL on a column that is not NOT NULL', t, col)
+    cols[hit[0]] = cols[hit[0]][:-len(' not null')]
+    st['tables'][t]['columns'] = ', '.join(cols)
+    st['cols'][f'{t}.{col}'] = cols[hit[0]].split(' ', 1)[1]
+
+
 def do_tag(v, s, body):
     """A DO block is accepted only by its dollar tag on DO_TAGS[v], and its body creates no function, table or policy
     and grants nothing."""
@@ -337,7 +366,7 @@ def pre_lane_function(name):
 
 
 state = {'fn': {}, 'dropped': set(), 'tables': {}, 'cols': {}, 'cons': {}, 'conexpr': {}, 'idx': {}, 'cron': {}, 'ledger': set(), 'trg': {}, 'trg_when': {},
-         'sr_revoked': set(), 'fkdelcols': {}, 'pol': {}}
+         'sr_revoked': set(), 'fkdelcols': {}, 'pol': {}, 'pre_revoked': {}, 'prepol': {}}
 # DO blocks the generator accepts, by dollar tag per version: none creates a function, table or policy or grants
 # (checked below), and cron.schedule calls in them are read as cron jobs. Any other DO block stops the generator.
 DO_TAGS = {'20261118100000': ('$chk4263$',), '20261118110000': ('$precheck4263$', '$backfill4263$', '$cron4263$'),
@@ -352,7 +381,9 @@ DO_TAGS = {'20261118100000': ('$chk4263$',), '20261118110000': ('$precheck4263$'
            '20261123160000': ('$pre4265$', '$post4265$'), '20261123170000': ('$pre4266$', '$post4266$'),
            '20261123180000': ('$pre4263w$', '$post4263w$'),
            # 20261203100000: pre-check, conversion (rows only), the key-timing setting, post-check
-           '20261203100000': ('$pre4271m1$', '$conv4271m1$', '$fkt4271m1$', '$post4271m1$')}
+           '20261203100000': ('$pre4271m1$', '$conv4271m1$', '$fkt4271m1$', '$post4271m1$'),
+           # 20261203110000: pre-check (the seven bodies before or after), post-check
+           '20261203110000': ('$pre4271m2$', '$post4271m2$')}
 # data values a migration sets and its post-check pins (one row of a settings table; no personal data): version -> [(name, value)]
 DATA_SET = {'20261123150000': [('mcp_settings.notice_version', '2')],
             # BACKLOG-4266: the notice row the exchange must write passes the notice table's provider CHECK for every
@@ -365,6 +396,36 @@ DATA_EXPR = {'mcp_settings.notice_version': '(SELECT s.notice_version::text FROM
              'provider CHECK of ai_app_connect_notices = mcp_connections':
                  f"(SELECT CASE WHEN x.a IS NOT NULL AND x.a = x.b THEN 'equal' ELSE coalesce(x.a, '(none)') || ' <> ' || coalesce(x.b, '(none)') END "
                  f"FROM (SELECT {_PROVIDER_CHECK('ai_app_connect_notices')} AS a, {_PROVIDER_CHECK('mcp_connections')} AS b) x)"}
+# BACKLOG-4272 (20261203110000): the readers rely on cloud_deals_select_own (created before the lane, 20261112190000) as
+# their policy layer; its command, roles, USING and WITH CHECK are MUST HOLD in the files of that version and later finals.
+# USING as the dry-run database deparsed it: supabase/tests/backlog-4271-m2/model.py MEASURED_DEALS_POLICY (call
+# 2026-12-04T01:27:08Z m-a-policy, sent md5 e0873a37d12476eb51d40cfc198ee939); command and roles are read from the
+# pre-lane CREATE POLICY below (asserted), and M2's own post-check requires the same four values.
+PRE_LANE_POLICY_PINS = {'20261203110000': {'cloud_deals.cloud_deals_select_own': {
+    'value': 'select to authenticated permissive', 'qual': '(owner_user_id = ( SELECT auth.uid() AS uid))', 'with_check': None,
+    'source_file': '20261112190000_backlog_4236_cloud_autosave_schema.sql'}}}
+# Tables a migration does not change but whose policies its own post-check requires (M2's reader_policies): their
+# relation pins (policies with USING and WITH CHECK, grants, RLS, triggers, columns) are repeated in that version's file.
+RELIED_ON_TABLES = {'20261203110000': ['cloud_messages', 'cloud_message_links', 'cloud_message_files']}
+DATA_SET['20261203110000'] = [
+    # the policy list of cloud_deals: the pinned policy is the only one (M2's post-check: count 1)
+    ('policies on cloud_deals', 'cloud_deals_select_own'),
+    # the two retired tables: no API role holds a column privilege (table privileges are the pre-lane table pins)
+    ('column privileges of anon, authenticated, service_role on cloud_deal_messages, cloud_deal_files', '(none)'),
+    # no function in public names a retired table
+    ('functions in public naming cloud_deal_messages or cloud_deal_files', '(none)')]
+_RETIRED_COLPRIV = ' UNION ALL '.join(
+    f"SELECT '{r} {t}' AS x WHERE pg_catalog.has_any_column_privilege('{r}', 'public.{t}', 'SELECT, INSERT, UPDATE, REFERENCES')"
+    for t in ('cloud_deal_messages', 'cloud_deal_files') for r in ('anon', 'authenticated', 'service_role'))
+DATA_EXPR.update({
+    'policies on cloud_deals': "(SELECT coalesce(string_agg(y.polname::text, ',' ORDER BY y.polname::text COLLATE \"C\"), '') "
+                               "FROM pg_catalog.pg_policy y WHERE y.polrelid = 'public.cloud_deals'::regclass)",
+    'column privileges of anon, authenticated, service_role on cloud_deal_messages, cloud_deal_files':
+        f"(SELECT coalesce(string_agg(z.x, ', ' ORDER BY z.x COLLATE \"C\"), '(none)') FROM ({_RETIRED_COLPRIV}) z)",
+    'functions in public naming cloud_deal_messages or cloud_deal_files':
+        "(SELECT coalesce(string_agg(p.oid::regprocedure::text, ', ' ORDER BY p.oid::regprocedure::text COLLATE \"C\"), '(none)') "
+        "FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace "
+        "AND (strpos(p.prosrc, 'cloud_deal_messages') > 0 OR strpos(p.prosrc, 'cloud_deal_files') > 0))"})
 per = {}          # version -> what the migration touched
 default_dep = {}  # assertion id -> why it rests on a default or on state from before the lane
 stmt_kinds = {}
@@ -555,6 +616,22 @@ def trigger_selftest(green_ok=False):
     case('DO block on the list', lambda: do_tag('20261203100000', 'DO $fkt4271m1$ BEGIN END $fkt4271m1$', ' BEGIN END '), '$fkt4271m1$')
     case('DO block not on the list', lambda: do_tag('20261203100000', 'DO $x4271$ BEGIN END $x4271$', ' BEGIN END '),
          ('AssertionError', 'DO block not on the list'))
+    # BACKLOG-4272 (20261203110000): the statement kinds the readers migration adds
+    case('DO block of 20261203110000 on the list', lambda: do_tag('20261203110000', 'DO $post4271m2$ BEGIN END $post4271m2$', ' BEGIN END '), '$post4271m2$')
+    def dnn(col='b', tbl='x', cols='a uuid not null, b uuid not null'):
+        st = {'tables': {'x': {'columns': cols}}, 'cols': {}}
+        drop_not_null(st, tbl, col)
+        return st['tables']['x']['columns'], st['cols']
+    case('ALTER COLUMN DROP NOT NULL', dnn, ('a uuid not null, b uuid' if not green_ok else 'a uuid not null, b uuid not null', {'x.b': 'uuid'}))
+    case('DROP NOT NULL on a nullable column', lambda: dnn(cols='a uuid not null, b uuid'),
+         ('AssertionError', 'DROP NOT NULL on a column that is not NOT NULL'))
+    case('DROP NOT NULL on a table the lane did not create', lambda: dnn(tbl='y'), ('AssertionError', 'DROP NOT NULL on a table the lane did not create'))
+    case('REVOKE SELECT on a pre-lane table from authenticated', lambda: pre_grant_after('SELECT', pre_revoke({}, 't', 'REVOKE', 'SELECT', ['authenticated'])['t']['authenticated']), '')
+    case('REVOKE of one of two privileges', lambda: pre_grant_after('INSERT,SELECT', {'SELECT'}), 'INSERT')
+    case('GRANT on a pre-lane table', lambda: pre_revoke({}, 't', 'GRANT', 'SELECT', ['authenticated']),
+         ('AssertionError', 'GRANT on a table created before the lane not modelled'))
+    case('REVOKE on a pre-lane table from another role', lambda: pre_revoke({}, 't', 'REVOKE', 'SELECT', ['mcp_reader']),
+         ('AssertionError', 'revoke on a table created before the lane from'))
     # apply-order flag (B2-c2)
     case('lock_timeout first: SET LOCAL as the first statement', lambda: lock_timeout_first("-- c\nSET LOCAL lock_timeout = '3s';\nCREATE TABLE public.x (a int);\n"), True)
     case('lock_timeout only through set_config in a later block', lambda: lock_timeout_first(
@@ -581,7 +658,8 @@ def touch(v, kind, key):
 for f in MIGS:
     v = f[:14]
     per[v] = {'file': f'supabase/migrations/{f}', 'file_md5': md5(rd(f'supabase/migrations/{f}')),
-              'fn': [], 'dropped': [], 'tables': [], 'cols': [], 'cons': [], 'idx': [], 'cron': [], 'pretables': [], 'trg': [], 'data': []}
+              'fn': [], 'dropped': [], 'tables': [], 'cols': [], 'cons': [], 'idx': [], 'cron': [], 'pretables': [], 'trg': [], 'data': [],
+              'prepol': []}
     text = rd(f'supabase/migrations/{f}')
     role = 'postgres'
     stmts = split(text)
@@ -639,10 +717,16 @@ for f in MIGS:
                 objs = [o.strip() for o in obj.split(',')]
                 assert all(o.startswith('public.') for o in objs), s
                 for t in (o[len('public.'):] for o in objs):
-                    if t not in state['tables']:
+                    if t not in state['tables'] and roles == ['service_role']:
                         # a relation created before the lane: only REVOKE ALL ... FROM service_role (BACKLOG-4265)
-                        assert verb.upper() == 'REVOKE' and priv.upper() == 'ALL' and roles == ['service_role'], s
+                        assert verb.upper() == 'REVOKE' and priv.upper() == 'ALL', s
                         state['sr_revoked'].add(t)
+                        touch(v, 'pretables', t)
+                        continue
+                    if t not in state['tables']:
+                        # a relation created before the lane: a REVOKE of named privileges from PUBLIC, anon or
+                        # authenticated (20261203110000); the pin is the replayed pre-lane grant minus what was revoked
+                        pre_revoke(state['pre_revoked'], t, verb, priv, roles)
                         touch(v, 'pretables', t)
                         continue
                     table_grant(state['tables'][t]['privs'], verb, priv, roles)
@@ -735,10 +819,18 @@ for f in MIGS:
                     state['fkdelcols'][f'{t}.{cname}'] = delcols
                 touch(v, 'cons', f'{t}.{cname}')
                 continue
+            mn = re.fullmatch(r'ALTER COLUMN (\w+) DROP NOT NULL', rest, re.I)
+            if mn:
+                drop_not_null(state, t, mn.group(1))
+                touch(v, 'cols', f'{t}.{mn.group(1)}')
+                continue
             if re.match(r'ADD COLUMN', rest, re.I):
                 for part in commas(rest):
                     name, typ, cons = add_column(t, part)
                     state['cols'][f'{t}.{name}'] = typ
+                    if t in state['tables']:
+                        # a column added to a table the lane created is part of that table's column list
+                        state['tables'][t]['columns'] += f', {name} {typ}'
                     touch(v, 'cols', f'{t}.{name}')
                     for cname, val, e, _d in cons:
                         state['cons'][f'{t}.{cname}'] = val
@@ -786,6 +878,12 @@ for f in MIGS:
     for _name, _val in DATA_SET.get(v, []):
         state.setdefault('data', {})[_name] = _val
         touch(v, 'data', _name)
+    for _k, _x in PRE_LANE_POLICY_PINS.get(v, {}).items():
+        state['prepol'][_k] = _x
+        touch(v, 'prepol', _k)
+    for _t in RELIED_ON_TABLES.get(v, []):
+        assert _t in state['tables'], ('relied-on table the lane did not create', v, _t)
+        touch(v, 'tables', _t)
     state['ledger'].add(v)
     per[v]['state'] = json.loads(json.dumps(state, default=lambda o: C(o) if isinstance(o, set) else o))
 
@@ -910,6 +1008,10 @@ MEASURED_POLICY_DRYRUN = {
 MUST_TEXT_CHECKS = ('cloud_autosave_settings.cloud_autosave_settings_message_scope_ck', 'cloud_messages.cloud_messages_scope_reason_check',
                     'cloud_messages.cloud_messages_removed_scrubbed_ck', 'cloud_message_links.cloud_message_links_link_state_check')
 assert all(k in MEASURED_CHECKDEF_DRYRUN for k in MUST_TEXT_CHECKS)
+# 20261203110000 (BACKLOG-4272): NOT measured; the measured text of the identical scope CHECK on cloud_autosave_settings
+# with the column changed (report only; the literal set stays MUST HOLD)
+PREDICTED_CHECKDEF['mcp_connections.mcp_connections_message_scope_max_ck'] = MEASURED_CHECKDEF_DRYRUN[
+    'cloud_autosave_settings.cloud_autosave_settings_message_scope_ck'].replace('(message_scope =', '(message_scope_max =')
 PREDICTED_PREDICATE = {
     'cloud_computer_move_notices_due_idx': MEASURED_PREDICATE['ai_app_connect_notices_due_idx'],
 }
@@ -1041,8 +1143,14 @@ def facts(st, keys):
             if r == 'service_role':
                 out[f'table {t} grants service_role'] = (('pre-lane table grants api role' if t in st['sr_revoked'] else SERVICE_ROLE_EXCEPTION), '')
             else:
-                out[f'table {t} grants {r}'] = ('pre-lane table grants api role', g[r])
+                out[f'table {t} grants {r}'] = ('pre-lane table grants api role', pre_grant_after(g[r], st.get('pre_revoked', {}).get(t, {}).get(r, ())))
         out[f'table {t} grants other roles'] = ('grants to other roles', '')
+    for k in keys.get('prepol', []):
+        # a policy on a table created before the lane, pinned by a lane migration that relies on it (PRE_LANE_POLICY_PINS)
+        x = st['prepol'][k]
+        out[f'policy {k}'] = ('policy', x['value'])
+        out[f'policy {k} qual'] = ('policy qual text', x['qual'])
+        out[f'policy {k} with check'] = ('policy with check text', x['with_check'] or '(none)')
     for k in keys['cols']:
         out[f'column {k}'] = ('column', st['cols'][k])
     for k in keys['cons']:
@@ -1077,7 +1185,7 @@ def keys_of(v):
     p = per[v]
     return {'fn': p['fn'], 'dropped': [d for d in p['dropped'] if d not in p['fn']], 'tables': p['tables'], 'cols': p['cols'],
             'cons': p['cons'], 'idx': p['idx'], 'cron': p['cron'], 'ledger': [v], 'pretables': p['pretables'], 'trg': p['trg'],
-            'data': p['data'], 'colgrants': colgrant_tables(p['state'], p['tables'], v)}
+            'data': p['data'], 'prepol': p['prepol'], 'colgrants': colgrant_tables(p['state'], p['tables'], v)}
 
 
 # column-level grants (pg_attribute.attacl) on created tables: pinned (none, MUST HOLD) in every file of a stage from
@@ -1091,7 +1199,7 @@ PRE_GRANTS = {t: pre_lane_table_grants(t) for v in VERSIONS for t in per[v]['pre
 
 
 def final_keys(versions, st):
-    keys = {k: [] for k in ('fn', 'dropped', 'tables', 'cols', 'cons', 'idx', 'cron', 'ledger', 'pretables', 'trg', 'data')}
+    keys = {k: [] for k in ('fn', 'dropped', 'tables', 'cols', 'cons', 'idx', 'cron', 'ledger', 'pretables', 'trg', 'data', 'prepol')}
     for v in versions:
         for k, xs in keys_of(v).items():
             if k == 'colgrants':
@@ -1114,9 +1222,10 @@ FINAL_KEYS = final_keys(TEN_VERSIONS, FINAL)
 # Named finals: postcheck-<name>.sql is the state after every lane version <= its last, in version order. New finals are
 # appended, never renamed. The last final covers the highest version; every final below it is FROZEN: its bytes are
 # pinned here (and in expected.json) and the generator stops if it would write them differently.
-NAMED_FINALS = [('final-249', '20261123180000'), ('final-m1', '20261203100000')]
-FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45895b40c95b8f7524e047f'}
-FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final-m1.'}
+NAMED_FINALS = [('final-249', '20261123180000'), ('final-m1', '20261203100000'), ('final-m2', '20261203110000')]
+FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45895b40c95b8f7524e047f',
+          'final-m1': '53e349bb6303df75e7f900291de287b6'}
+FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final-m1.', 'final-m2': 'the named final final-m2.'}
 assert [n for n, _ in NAMED_FINALS][0] == F249 and [l for _, l in NAMED_FINALS] == sorted({l for _, l in NAMED_FINALS})
 assert NAMED_FINALS[-1][1] == VERSIONS[-1], ('the last named final does not cover the highest version; append a final', VERSIONS[-1])
 assert set(FROZEN) == {'final'} | {n for n, l in NAMED_FINALS if l < VERSIONS[-1]}, 'every final below the highest version is frozen'
@@ -1154,6 +1263,19 @@ for k, x in MEASURED_POLICY_DRYRUN.items():
     assert ws(x['source_deparsed']) == ws(x['qual']), ('measured policy USING is not the deparse of the migration text', k)
     assert x['with_check'] is None, ('WITH CHECK measured but not parsed', k)
     assert stage_of(VERSIONS[-1])['pol'][k]['value'] == f"{POLCMD_CATALOG[x['cmd']]} to {x['roles']} {'permissive' if x['permissive'] else 'restrictive'}", k
+# a pinned pre-lane policy: its command and roles are those of the CREATE POLICY in the pre-lane file it names, and its
+# USING (comments out, whitespace ignored) is the same text as a lane policy USING whose measured deparse is the pinned qual
+for _v, _pins in PRE_LANE_POLICY_PINS.items():
+    for k, x in _pins.items():
+        _t, _pn = k.split('.', 1)
+        _src = re.sub(r'/\*.*?\*/', '', rd(f"supabase/migrations/{x['source_file']}"), flags=re.S)
+        _m = [mm for mm in re.finditer(r'CREATE POLICY (\w+) ON public\.(\w+)\s+FOR (\w+) TO (\w+) USING (\(.*?\));', _src, re.S)
+              if mm.group(1) == _pn and mm.group(2) == _t]
+        assert len(_m) == 1 and x['value'] == f"{_m[0].group(3).lower()} to {_m[0].group(4)} permissive", ('pre-lane policy command or roles', k)
+        assert any(re.sub(r'\s+', '', y['source']) == re.sub(r'\s+', '', _m[0].group(5)) and y['qual'] == x['qual'] and y['with_check'] is None
+                   for y in MEASURED_POLICY_DRYRUN.values()), ('pre-lane policy USING is not a measured deparse', k)
+        assert x['with_check'] is None and _pn not in _src.split(_m[0].group(0), 1)[1], ('pre-lane policy changed later in its file', k)
+        assert not any(re.search(r'POLICY\s+' + _pn + r'\b', rd(f'supabase/migrations/{f}')) for f in MIGS), ('pinned pre-lane policy changed by the lane', k)
 assert set(MEASURED_PREDICATE_DRYRUN) == {i for i, d in stage_of(VERSIONS[-1])['idx'].items() if d.endswith('partial=true')} - set(MEASURED_PREDICATE) - set(PREDICTED_PREDICATE)
 _apply100 = rd('supabase/tests/backlog-4263/apply-20261118100000.sql').replace("''", "'")
 assert checkdef(per[FIRST]['state'], 'mcp_call_log.mcp_call_log_tool_check') in _apply100, 'rebuilt 100000 tool CHECK text differs from the PR-1 apply file'
