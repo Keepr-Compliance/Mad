@@ -519,3 +519,276 @@ macOnly("C-FAST-10: cancel is run-scoped", () => {
     });
   });
 });
+
+// ============================================================================
+// Real store, real chat.db: the missing-thread repair (S1), C-PIN-1
+// ============================================================================
+//
+// The app database is `mockDb` (openTestDb + the real schema.sql, beforeEach
+// above). chat.db is rebuilt from a row list before each import, in a temp HOME.
+// `storeAttachments` is spied: its INPUTS are compared, no file is copied.
+
+interface FxRow {
+  rowid: number;
+  guid: string;
+  text: string | null;
+  fromMe?: 0 | 1;
+  handle?: number;
+  service?: string;
+  chat: number | null;
+  att?: 0 | 1;
+  assocType?: number | null;
+  assocGuid?: string | null;
+  minutesAgo?: number;
+}
+
+const FX_HANDLES: Array<[number, string]> = [
+  [1, "+12025550101"],
+  [2, "+12025550102"],
+  [3, "+12025550103"],
+];
+/** chat 1: one-to-one with handle 1; chat 2: a group of handles 1–3. */
+const FX_CHATS: Array<[number, string, number[]]> = [
+  [1, "E:agent@example.com", [1]],
+  [2, "P:+12025550109", [1, 2, 3]],
+];
+
+async function writeFixtureChatDb(file: string, rows: FxRow[]): Promise<void> {
+  fs.rmSync(file, { force: true });
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const sqlite3 = require("sqlite3");
+  const h = await new Promise<{
+    run: (sql: string, p: unknown[], cb: (e: Error | null) => void) => void;
+    exec: (sql: string, cb: (e: Error | null) => void) => void;
+    close: (cb: (e: Error | null) => void) => void;
+  }>((res, rej) => {
+    const d = new sqlite3.Database(file, sqlite3.OPEN_READWRITE | sqlite3.OPEN_CREATE, (e: Error | null) => (e ? rej(e) : res(d)));
+  });
+  const run = (sql: string, p: unknown[] = []) => new Promise<void>((res, rej) => h.run(sql, p, (e) => (e ? rej(e) : res())));
+  await new Promise<void>((res, rej) => h.exec("BEGIN", (e) => (e ? rej(e) : res())));
+  for (const ddl of [
+    `CREATE TABLE message (ROWID INTEGER PRIMARY KEY, guid TEXT, text TEXT, attributedBody BLOB, date INTEGER,
+       is_from_me INTEGER, handle_id INTEGER, service TEXT, cache_has_attachments INTEGER,
+       associated_message_type INTEGER, associated_message_guid TEXT)`,
+    `CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT)`,
+    `CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, account_login TEXT, display_name TEXT)`,
+    `CREATE TABLE chat_handle_join (chat_id INTEGER, handle_id INTEGER)`,
+    `CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER)`,
+    `CREATE TABLE attachment (ROWID INTEGER PRIMARY KEY, guid TEXT, filename TEXT, mime_type TEXT,
+       transfer_name TEXT, total_bytes INTEGER, is_outgoing INTEGER)`,
+    `CREATE TABLE message_attachment_join (attachment_id INTEGER, message_id INTEGER)`,
+  ]) {
+    await run(ddl);
+  }
+  for (const [id, v] of FX_HANDLES) await run(`INSERT INTO handle (ROWID, id) VALUES (?, ?)`, [id, v]);
+  for (const [id, login, members] of FX_CHATS) {
+    await run(`INSERT INTO chat (ROWID, account_login, display_name) VALUES (?, ?, NULL)`, [id, login]);
+    for (const m of members) await run(`INSERT INTO chat_handle_join (chat_id, handle_id) VALUES (?, ?)`, [id, m]);
+  }
+  const nowSec = Math.floor((Date.now() - MAC_EPOCH) / 1000);
+  for (const r of rows) {
+    await run(`INSERT INTO message VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`, [
+      r.rowid,
+      r.guid,
+      r.text,
+      (nowSec - (r.minutesAgo ?? 1000 - r.rowid) * 60) * 1_000_000_000,
+      r.fromMe ?? 0,
+      r.handle ?? 1,
+      r.service ?? "iMessage",
+      r.att ?? 0,
+      r.assocType ?? null,
+      r.assocGuid ?? null,
+    ]);
+    if (r.chat !== null) await run(`INSERT INTO chat_message_join (chat_id, message_id) VALUES (?, ?)`, [r.chat, r.rowid]);
+    if (r.att) {
+      await run(
+        `INSERT INTO attachment (ROWID, guid, filename, mime_type, transfer_name, total_bytes, is_outgoing) VALUES (?, ?, ?, 'image/jpeg', ?, 1000, 0)`,
+        [r.rowid, `att-${r.guid}`, `~/Library/Messages/Attachments/fx/${r.guid}.jpg`, `${r.guid}.jpg`],
+      );
+      await run(`INSERT INTO message_attachment_join (attachment_id, message_id) VALUES (?, ?)`, [r.rowid, r.rowid]);
+    }
+  }
+  await new Promise<void>((res, rej) => h.exec("COMMIT", (e) => (e ? rej(e) : res())));
+  await new Promise<void>((res, rej) => h.close((e) => (e ? rej(e) : res())));
+}
+
+/** The ≥ 40-row corpus: 1:1 and group texts, own-account sends, reactions, a retention skip, attachments, no-join rows. */
+function corpus(): FxRow[] {
+  const rows: FxRow[] = [];
+  for (let n = 1; n <= 44; n++) {
+    const guid = `p2-fx-${String(n).padStart(3, "0")}`;
+    const r: FxRow = { rowid: n, guid, text: `fixture text ${n}`, chat: n % 3 === 0 ? 2 : 1, handle: (n % 3) + 1, fromMe: (n % 4 === 0 ? 1 : 0) as 0 | 1 };
+    if (n % 11 === 0) Object.assign(r, { text: null, assocType: 2000, assocGuid: `p:0/p2-fx-${String(n - 1).padStart(3, "0")}` });
+    if (n === 17) Object.assign(r, { text: "" }); // no text, no attachment: skipped by rule
+    if (n % 9 === 0) r.att = 1;
+    if (n === 20 || n === 31) r.chat = null; // no chat join (yet)
+    rows.push(r);
+  }
+  return rows;
+}
+
+interface StoredRow {
+  external_id: string;
+  thread_id: string | null;
+  channel: string;
+  direction: string;
+  body_text: string | null;
+  participants: string | null;
+  participants_flat: string | null;
+  sent_at: string;
+  has_attachments: number;
+  message_type: string | null;
+  metadata: string | null;
+  associated_message_type: number | null;
+  associated_message_guid: string | null;
+}
+function storedRows(db: TestDb, user = USER): StoredRow[] {
+  return db
+    .prepare(
+      `SELECT external_id, thread_id, channel, direction, body_text, participants, participants_flat, sent_at,
+              has_attachments, message_type, metadata, associated_message_type, associated_message_guid
+         FROM messages WHERE user_id = ? ORDER BY external_id`,
+    )
+    .all(user) as StoredRow[];
+}
+
+macOnly("real store over a real chat.db (S1 repair, C-PIN-1)", () => {
+  let tmpHome: string;
+  let realHome: string | undefined;
+  let chatDb: string;
+  let attSpy: jest.SpyInstance;
+  const attCalls: unknown[][] = [];
+
+  beforeAll(() => {
+    tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "p2-store-4274-"));
+    fs.mkdirSync(path.join(tmpHome, "Library", "Messages"), { recursive: true });
+    chatDb = path.join(tmpHome, "Library", "Messages", "chat.db");
+    realHome = process.env.HOME;
+    process.env.HOME = tmpHome;
+  });
+  afterAll(() => {
+    if (realHome === undefined) delete process.env.HOME;
+    else process.env.HOME = realHome;
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  });
+  beforeEach(() => {
+    // Never the owner's Messages database: the service builds the path from process.env.HOME.
+    expect(process.env.HOME).toBe(tmpHome);
+    expect(chatDb.startsWith(tmpHome)).toBe(true);
+    svc.pendingCancellationAt = null;
+    attCalls.length = 0;
+    attSpy = jest.spyOn(svc, "storeAttachments").mockImplementation(async (...args: unknown[]) => {
+      attCalls.push(args);
+      return { stored: 0, updated: 0, skipped: 0 };
+    });
+  });
+  afterEach(() => {
+    attSpy.mockRestore();
+    expect(svc.isImporting).toBe(false);
+  });
+
+  const walkPlan = () => testImportPlan({ storedFilters: { lookbackMonths: null, maxMessages: null } });
+  const walk = async (rows: FxRow[]) => {
+    await writeFixtureChatDb(chatDb, rows);
+    expect(process.env.HOME).toBe(tmpHome);
+    const r = await macOSMessagesImportService.importMessages(USER, undefined, walkPlan());
+    expect(r.success).toBe(true);
+    return r;
+  };
+  const withJoins = (rows: FxRow[]): FxRow[] => rows.map((r) => (r.chat === null ? { ...r, chat: 1 } : r));
+
+  it("C-PIN-1: the interactive walk stores the corpus; a second walk after the joins appear changes ONLY the thread-less rows' thread", async () => {
+    const first = await walk(corpus());
+    const before = storedRows(mockDb!);
+    expect(before.length).toBeGreaterThanOrEqual(40);
+    const nulls = before.filter((r) => r.thread_id === null).map((r) => r.external_id);
+    expect(nulls).toEqual(["p2-fx-020", "p2-fx-031"]);
+    expect(first.threadsRepaired ?? 0).toBe(0);
+
+    const second = await walk(withJoins(corpus()));
+    const after = storedRows(mockDb!);
+    expect(second.messagesImported).toBe(0);
+    expect(second.threadsRepaired).toBe(2);
+    expect(after.map((r) => r.external_id)).toEqual(before.map((r) => r.external_id));
+    for (let i = 0; i < before.length; i++) {
+      if (nulls.includes(before[i].external_id)) {
+        expect(after[i]).toEqual({ ...before[i], thread_id: "macos-chat-1" });
+      } else {
+        expect(after[i]).toEqual(before[i]);
+      }
+    }
+    // A third walk changes nothing at all.
+    const third = await walk(withJoins(corpus()));
+    expect(third.threadsRepaired).toBe(0);
+    expect(storedRows(mockDb!)).toEqual(after);
+  });
+
+  it("C-FAST-6 (full walk): a repaired row marks the deal its conversation is linked to (Keepr Cloud on)", async () => {
+    await walk(corpus());
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { ensureCloudSyncTriggers } = require("../db/cloudSyncTriggers");
+    expect(ensureCloudSyncTriggers(mockDb!).ok).toBe(true);
+    const deal = "p2-deal-0001";
+    mockDb!.prepare(`INSERT INTO transactions (id, user_id, property_address, status) VALUES (?, ?, '1 Fixture Way', 'active')`).run(deal, USER);
+    mockDb!
+      .prepare(
+        `INSERT INTO cloud_sync_settings (project_ref, user_id, enabled, local_confirmed_at, notice_version, accepted_at, last_state_at)
+         VALUES ('test-project.supabase.co', ?, 1, '2026-11-01T00:00:00.000Z', 1, '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z')`,
+      )
+      .run(USER);
+    mockDb!
+      .prepare(`INSERT INTO communications (id, user_id, transaction_id, thread_id, link_source) VALUES ('p2-comm-1', ?, ?, 'macos-chat-1', 'auto')`)
+      .run(USER, deal);
+    mockDb!.exec("DELETE FROM cloud_sync_dirty");
+    await walk(withJoins(corpus()));
+    const dirty = mockDb!.prepare("SELECT transaction_id FROM cloud_sync_dirty").all() as Array<{ transaction_id: string }>;
+    expect(dirty.map((d) => d.transaction_id)).toEqual([deal]);
+  });
+
+  it("C-FAST-17: an iPhone-origin row with the same GUID and no thread is never repaired", async () => {
+    mockDb!
+      .prepare(
+        `INSERT INTO messages (id, user_id, channel, external_id, direction, body_text, thread_id, sent_at, metadata)
+         VALUES ('p2-ios-1', ?, 'imessage', 'p2-fx-020', 'inbound', 'x', NULL, '2026-01-01T00:00:00.000Z', '{"source":"iphone_sync"}')`,
+      )
+      .run(USER);
+    await walk(corpus().filter((r) => r.rowid !== 20));
+    const r = await walk(withJoins(corpus()));
+    expect(r.threadsRepaired).toBe(1); // p2-fx-031 only
+    const ios = mockDb!.prepare("SELECT thread_id FROM messages WHERE id = 'p2-ios-1'").get() as { thread_id: string | null };
+    expect(ios.thread_id).toBeNull();
+  });
+
+  it("Q8: a stored row without the importer's source tag stays as it is", async () => {
+    await walk(corpus());
+    mockDb!.prepare(`UPDATE messages SET metadata = '{}' WHERE external_id = 'p2-fx-020'`).run();
+    const r = await walk(withJoins(corpus()));
+    expect(r.threadsRepaired).toBe(1);
+    const row = mockDb!.prepare("SELECT thread_id FROM messages WHERE external_id = 'p2-fx-020'").get() as { thread_id: string | null };
+    expect(row.thread_id).toBeNull();
+  });
+
+  it("a database the repair read cannot run on (no checklist-member table) still imports; nothing is repaired", async () => {
+    await walk(corpus());
+    mockDb!.exec("DROP TABLE transaction_checklist_link_members");
+    const r = await walk(withJoins(corpus()));
+    expect(r.threadsRepaired).toBe(0);
+    expect(storedRows(mockDb!).filter((x) => x.thread_id === null)).toHaveLength(2);
+  });
+
+  it("another user's thread-less row with the same GUID is not repaired by this user's walk", async () => {
+    mockDb!.prepare(`INSERT INTO users_local (id, email, oauth_provider, oauth_id) VALUES ('user-p2-other', 'other@example.org', 'google', 'oauth-p2-o')`).run();
+    mockDb!
+      .prepare(
+        `INSERT INTO messages (id, user_id, channel, external_id, direction, body_text, thread_id, sent_at, metadata)
+         VALUES ('p2-other-1', 'user-p2-other', 'imessage', 'p2-fx-020', 'inbound', 'x', NULL, '2026-01-01T00:00:00.000Z', '{"source":"macos_messages"}')`,
+      )
+      .run();
+    await walk(corpus());
+    await walk(withJoins(corpus()));
+    const other = mockDb!.prepare("SELECT thread_id FROM messages WHERE id = 'p2-other-1'").get() as { thread_id: string | null };
+    expect(other.thread_id).toBeNull();
+    const mine = mockDb!.prepare("SELECT thread_id FROM messages WHERE user_id = ? AND external_id = 'p2-fx-020'").get(USER) as { thread_id: string | null };
+    expect(mine.thread_id).toBe("macos-chat-1");
+  });
+});

@@ -48,6 +48,9 @@ import {
   selectAttachmentStoragePaths,
   selectExistingExternalIds,
   selectExistingMessageIds,
+  selectNullThreadMacTexts,
+  prepareRepairThread,
+  repairThreadParams,
   selectStoredAttachmentKeys,
 } from "../db/messageImportForceSql";
 import {
@@ -109,6 +112,7 @@ import type {
   ImportRefusedForDiskSpace,
   ImportRunOptions,
   StoreRunContext,
+  StoreMessagesResult,
 } from "./types";
 
 import {
@@ -1196,6 +1200,7 @@ class MacOSMessagesImportService {
             skipped: messageResult.skipped,
             // BACKLOG-2302: historical reactions self-healed to pills in place.
             retagged: messageResult.retagged,
+            threadsRepaired: messageResult.threadsRepaired,
             nullThreadIdCount: messageResult.nullThreadIdCount,
             attachmentsImported: attachmentResult.stored,
             attachmentsUpdated: attachmentResult.updated,
@@ -1413,6 +1418,8 @@ class MacOSMessagesImportService {
           duration,
           totalAvailable: filteredMessageCount,
           wasCapped: importWasCapped,
+          // BACKLOG-4274 S1: stored texts put into their conversation by this run.
+          threadsRepaired: messageResult.threadsRepaired,
           // BACKLOG-2794: what the window COVERS, beside what the run FETCHED.
           //
           // The same `targetMessageCount` the support trace above reports as
@@ -1613,14 +1620,15 @@ class MacOSMessagesImportService {
     staging?: ForceStaging | null,
     /** BACKLOG-4274: the run this store belongs to (its signal). */
     run?: StoreRunContext
-  ): Promise<{ stored: number; skipped: number; retagged: number; nullThreadIdCount: number; messageIdMap: Map<string, string> }> {
+  ): Promise<StoreMessagesResult> {
     const aborted = (): boolean => (run?.signal ?? this.abortController?.signal)?.aborted === true;
     // Map of macOS message GUID -> internal message ID (TASK-1012)
     const messageIdMap = new Map<string, string>();
 
     if (messages.length === 0) {
-      return { stored: 0, skipped: 0, retagged: 0, nullThreadIdCount: 0, messageIdMap };
+      return { stored: 0, skipped: 0, retagged: 0, nullThreadIdCount: 0, threadsRepaired: 0, messageIdMap, repairedGuids: [] };
     }
+    const repairedGuids: string[] = [];
 
     let stored = 0;
     let skipped = 0;
@@ -1720,6 +1728,32 @@ class MacOSMessagesImportService {
     // tagged, subsequent imports re-tag nothing and never touch fresh reactions.
     const retagReactionStmt = prepareRetagReaction(db, target);
 
+    // BACKLOG-4274 S1/X6: put a stored macOS text into its conversation when it
+    // was stored without one (no chat join at the time) and chat.db now records
+    // it. Delta imports only (a force run rebuilds every row). One read of the
+    // user's thread-less macOS texts — the rows chat.db can rebuild
+    // (`forceSetMessages`), so an iPhone-synced row or a checklist text is never
+    // touched — then a guarded UPDATE per match inside the batch transaction.
+    // A failure here never fails the import: the row simply stays as it was.
+    let nullThreadGuids = new Set<string>();
+    let repairThreadStmt: ReturnType<typeof prepareRepairThread> | null = null;
+    if (target.mode === "delta") {
+      try {
+        nullThreadGuids = new Set(selectNullThreadMacTexts(db, userId, run?.repairScope ?? null));
+        if (nullThreadGuids.size > 0) repairThreadStmt = prepareRepairThread(db, userId);
+      } catch (repairReadError) {
+        nullThreadGuids = new Set();
+        repairThreadStmt = null;
+        logService.warn(
+          `Thread repair skipped for this import: ${
+            repairReadError instanceof Error ? repairReadError.message : "Unknown error"
+          }`,
+          MacOSMessagesImportService.SERVICE_NAME
+        );
+      }
+    }
+    let threadsRepaired = 0;
+
     // Process in batches
     const totalBatches = Math.ceil(messages.length / BATCH_SIZE);
 
@@ -1795,6 +1829,9 @@ class MacOSMessagesImportService {
         }
       }
 
+      // BACKLOG-4274: GUIDs whose thread this batch repaired (reported after commit).
+      const batchRepaired: string[] = [];
+
       // Use a transaction for each batch (synchronous)
       const insertBatch = db.transaction((msgs: RawMacMessage[]) => {
         for (const msg of msgs) {
@@ -1806,6 +1843,18 @@ class MacOSMessagesImportService {
 
           // Check for duplicate using Set (O(1))
           if (existingIds.has(msg.guid)) {
+            // BACKLOG-4274 S1: the missing-thread repair (see above). Once per
+            // GUID per run; 0 changes when the row is no longer thread-less.
+            if (repairThreadStmt && msg.chat_id && nullThreadGuids.has(msg.guid)) {
+              nullThreadGuids.delete(msg.guid);
+              const repairResult = repairThreadStmt.run(
+                ...repairThreadParams(userId, `macos-chat-${msg.chat_id}`, msg.guid)
+              );
+              if (repairResult.changes > 0) {
+                threadsRepaired++;
+                batchRepaired.push(msg.guid);
+              }
+            }
             // BACKLOG-2302: Before treating an already-stored GUID as an inert
             // skip, self-heal historical reactions. If the chat.db row is a
             // tapback (associated_message_type in 2000–3005) but the stored row
@@ -2035,6 +2084,7 @@ class MacOSMessagesImportService {
 
       // Execute batch
       insertBatch(batch);
+      for (const g of batchRepaired) repairedGuids.push(g);
 
       // Update progress bar
       msgProgressBar.update(end);
@@ -2059,7 +2109,15 @@ class MacOSMessagesImportService {
     // Stop progress bar
     msgProgressBar.stop();
 
-    return { stored, skipped, retagged, nullThreadIdCount, messageIdMap };
+    if (threadsRepaired > 0) {
+      // Counts only.
+      logService.info(
+        `Put ${threadsRepaired} stored message(s) into their conversation`,
+        MacOSMessagesImportService.SERVICE_NAME
+      );
+    }
+
+    return { stored, skipped, retagged, nullThreadIdCount, threadsRepaired, messageIdMap, repairedGuids };
   }
 
   /**

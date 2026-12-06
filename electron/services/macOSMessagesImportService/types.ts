@@ -102,6 +102,24 @@ export interface ImportRunOptions {
 export interface StoreRunContext {
   /** This run's signal (never `this.abortController`, which a later run may own). */
   signal?: AbortSignal;
+  /**
+   * BACKLOG-4274 S1: the GUIDs the missing-thread repair may consider; omitted =
+   * every thread-less macOS text of the user (the full walk).
+   */
+  repairScope?: readonly string[];
+}
+
+/** What `storeMessages` returns. */
+export interface StoreMessagesResult {
+  stored: number;
+  skipped: number;
+  retagged: number;
+  nullThreadIdCount: number;
+  /** BACKLOG-4274 S1: stored texts put into their conversation this run. */
+  threadsRepaired: number;
+  messageIdMap: Map<string, string>;
+  /** BACKLOG-4274 S1: their GUIDs, in commit order. */
+  repairedGuids: string[];
 }
 
 /**
@@ -111,6 +129,8 @@ export interface MacOSImportResult {
   success: boolean;
   messagesImported: number;
   messagesSkipped: number;
+  /** BACKLOG-4274 S1: stored texts put into their conversation by this run (delta imports). */
+  threadsRepaired?: number;
   attachmentsImported: number;
   attachmentsUpdated: number; // TASK-1122: Count of attachments with updated message_id after re-sync
   attachmentsSkipped: number;
