@@ -109,3 +109,56 @@ describe("searchEmails $filter path — what existing callers receive is unchang
     });
   }
 });
+
+describe("searchEmails $filter path — reports whether Graph has more (onPagingEnd)", () => {
+  const run = async (signal?: AbortSignal) => {
+    const ends: Array<{ moreAvailable: boolean }> = [];
+    const out = await outlookFetchService.searchEmails({
+      after: new Date("2026-06-01T00:00:00.000Z"),
+      signal,
+      onPagingEnd: (e) => ends.push(e),
+    });
+    return { out, ends };
+  };
+
+  it("a short page WITH a continuation → more available; the array is what the loop returned (30)", async () => {
+    serve(500, { 0: { value: page(30, 0), next: true } });
+    const { out, ends } = await run();
+    expect(out).toHaveLength(30);
+    expect(ends).toEqual([{ moreAvailable: true }]);
+  });
+
+  it("a full page, then a short final page WITHOUT a continuation → nothing more", async () => {
+    SHAPES["a full page, then a short final page"]();
+    const { out, ends } = await run();
+    expect({ length: out.length, sha256: digest(out) }).toEqual(DIGESTS["a full page, then a short final page"]);
+    expect(ends).toEqual([{ moreAvailable: false }]);
+  });
+
+  it("exactly one full page, no continuation → nothing more", async () => {
+    SHAPES["exactly one full page, no continuation"]();
+    const { ends } = await run();
+    expect(ends).toEqual([{ moreAvailable: false }]);
+  });
+
+  it("an empty result → nothing more", async () => {
+    SHAPES["an empty result"]();
+    const { ends } = await run();
+    expect(ends).toEqual([{ moreAvailable: false }]);
+  });
+
+  it("the page cap reached → more available, even when the 10th page carries no continuation", async () => {
+    serve(5000, {}, (skip) => ({ value: page(100, skip), next: false }));
+    const { out, ends } = await run();
+    expect(out).toHaveLength(1000);
+    expect(ends).toEqual([{ moreAvailable: true }]);
+  });
+
+  it("a cancel stops the paging → reported as more available (unknown)", async () => {
+    SHAPES["a full page, then a short final page"]();
+    const ac = new AbortController();
+    ac.abort();
+    const { ends } = await run(ac.signal);
+    expect(ends).toEqual([{ moreAvailable: true }]);
+  });
+});
