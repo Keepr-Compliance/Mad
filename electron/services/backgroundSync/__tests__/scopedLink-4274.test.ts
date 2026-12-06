@@ -27,6 +27,7 @@ jest.mock("@sentry/electron/main", () => ({
 import logService from "../../logService";
 import { autoLinkNewMessagesForUser } from "../../autoLinkService";
 import { linkStoredRows, selectScopedPairs, type StoredRows } from "../scopedLink";
+import * as scopedLinkDb from "../../db/scopedLinkDb";
 import {
   DRIVER,
   USER,
@@ -252,8 +253,16 @@ describe(`BACKLOG-4274 scoped link [${DRIVER}]`, () => {
     it("a failed pair selection rejects (the caller owes a full link)", async () => {
       const f = openFixtureDb();
       opened.push(f);
-      f.db.exec("DROP TABLE email_participants");
-      await expect(linkStoredRows(USER, { messageIds: [], emailIds: ["e1"] })).rejects.toThrow();
+      // A failing selection read, driver-independent. (A dropped table threw on node:sqlite but not on the bundled
+      // driver in CI; cause untraced, so the read itself is made to fail.)
+      const read = jest.spyOn(scopedLinkDb, "readStoredEmailAddresses").mockImplementation(() => {
+        throw new Error("selection read failed");
+      });
+      try {
+        await expect(linkStoredRows(USER, { messageIds: [], emailIds: ["e1"] })).rejects.toThrow("selection read failed");
+      } finally {
+        read.mockRestore();
+      }
     });
 
     it("a pair whose run throws is counted in pairsAborted, not thrown", async () => {
