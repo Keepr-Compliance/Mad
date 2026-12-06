@@ -337,6 +337,17 @@ describe("textsCheck with fake collaborators", () => {
       expect(releasedSeen[HELD_TICKS_BEFORE_ESCALATION]).toEqual([113]);
       expect(f.check.markFor(A)).toBe(120);
     });
+    it("pin: the threshold is 5 — ticks 1–4 holding the mark ask nothing, the 5th asks", async () => {
+      const f = fake();
+      f.cache.set(A, prefs());
+      await f.check.run(A, { full: true, signal: sig() });
+      (f.deps.importMessages as jest.Mock).mockImplementation(async (_u: string, _p: ImportPlan, o: ImportRunOptions) =>
+        ok({ fastPath: outcome({ mark: o.fast!.afterRowId, nextMark: 112, maxRowId: 120, blockedRowIds: [113], held: 1 }) }),
+      );
+      const asks: boolean[] = [];
+      for (let t = 0; t < 6; t++) asks.push((await f.check.run(A, { full: false, signal: sig() })).heldEscalation);
+      expect(asks).toEqual([false, false, false, false, true, false]);
+    });
     it("a completed full walk clears the held table and the released rows", async () => {
       const f = fake();
       f.cache.set(A, prefs());

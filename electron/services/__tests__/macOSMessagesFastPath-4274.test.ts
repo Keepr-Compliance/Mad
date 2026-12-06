@@ -430,6 +430,26 @@ macOnly("C-FAST-10: cancel is run-scoped", () => {
       expect(wasCancelled(mine)).toBe(false);
     });
 
+    it("C-FAST-16 family: a background call meeting a running import logs 'already in progress' at debug, never warn; a second click still warns", async () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const log = require("../logService").default;
+      (log.debug as jest.Mock).mockClear();
+      const LINE = "Import already in progress, skipping duplicate request";
+      const { running, release } = await startHeld();
+      const bg = await macOSMessagesImportService.importMessages("u1", undefined, plan(), {
+        background: true,
+        signal: new AbortController().signal,
+      });
+      expect(bg.alreadyInProgress).toBe(true);
+      expect(warns().filter((w) => w === LINE)).toHaveLength(0);
+      expect((log.debug as jest.Mock).mock.calls.filter((c) => c[0] === LINE)).toHaveLength(1);
+      const click = await macOSMessagesImportService.importMessages("u1", undefined, plan());
+      expect(click.alreadyInProgress).toBe(true);
+      expect(warns().filter((w) => w === LINE)).toHaveLength(1);
+      release();
+      await running;
+    });
+
     it("C-FAST-18: a background-owned flag 11 min old; another BACKGROUND call is refused and does not abort the run", async () => {
       const { running, release } = await startHeld({ background: true, signal: new AbortController().signal });
       clock += 11 * MIN;
