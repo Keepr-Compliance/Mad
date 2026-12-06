@@ -47,6 +47,7 @@ import {
 import type { SqlDb } from "./cloudSyncSqlDb";
 import { SEED_TODO_COUNTER_SQL } from "./cloudSyncTodoSql";
 import { deleteDealArchiveForUser, deleteDealArchiveOtherProjects, noteDealRemovedOnline } from "./cloudSyncDealArchive";
+import { clearScopeEverywhere, clearScopeForUser, clearScopeOtherProjects } from "./cloudSyncScopeSql";
 import {
   pendingTodoRemovals,
   requeueTodoRemovals,
@@ -140,6 +141,8 @@ export function ensureInstall(db: SqlDb, projectRef: string, deviceId: string, n
       }
       db.exec("DELETE FROM cloud_sync_state");
       db.exec("DELETE FROM cloud_sync_dirty");
+      // BACKLOG-4271 S3-C: every user's "all"-level marks, records and markers go with the old install ids too.
+      clearScopeEverywhere(db);
       // BACKLOG-4263 D6/E1: every user's todo rows, every counter row and every stop go with the old install ids.
       clearTodoStateEverywhere(db);
       db.exec("UPDATE cloud_sync_settings SET enabled = 0, local_confirmed_at = NULL");
@@ -197,6 +200,8 @@ export function forgetOtherProjects(db: SqlDb, projectRef: string): void {
     deleteDealArchiveOtherProjects(db, projectRef);
     const anyEnabled = db.prepare("SELECT 1 FROM cloud_sync_settings WHERE enabled = 1 LIMIT 1").get();
     if (!anyEnabled) db.exec("DELETE FROM cloud_sync_dirty");
+    // BACKLOG-4271 S3-C: the other project's "all"-level records and markers; the marks as cloud_sync_dirty's.
+    clearScopeOtherProjects(db, projectRef, !!anyEnabled);
     applyCloudSyncTriggerRule(db);
   })();
 }
@@ -251,6 +256,8 @@ export function enableForUser(
       // A fresh enable trusts no earlier record of what was saved online.
       db.prepare(DELETE_STATE_FOR_USER_SQL).run(projectRef, userId);
       db.prepare(MARK_ALL_ELIGIBLE_FOR_USER_SQL).run(userId);
+      // BACKLOG-4271 S3-C: the "all"-level records, marker and marks are equally untrusted.
+      clearScopeForUser(db, projectRef, userId);
       // BACKLOG-4263 N3 / D6: the user's todos start afresh (clear, counter, full pull owed) and the initial
       // scan queues every checklist and item, all in this transaction.
       startTodoTracking(db, projectRef, userId, now);
@@ -282,6 +289,8 @@ export function reclaimInstallForUser(db: SqlDb, projectRef: string, userId: str
   db.transaction(() => {
     db.prepare(DELETE_STATE_FOR_USER_SQL).run(projectRef, userId);
     db.prepare(MARK_ALL_ELIGIBLE_FOR_USER_SQL).run(userId);
+    // BACKLOG-4271 S3-C: the "all"-level records, marker and marks are forgotten with the deal records.
+    clearScopeForUser(db, projectRef, userId);
     startTodoTracking(db, projectRef, userId, now);
   })();
 }
@@ -306,6 +315,8 @@ export function clearUserSyncState(db: SqlDb, projectRef: string, userId: string
     );
     // BACKLOG-4263 D6/E1: outbox, shadow, cursor, parked rows, notices, trash and the stop.
     clearTodoStateForUser(db, projectRef, userId);
+    // BACKLOG-4271 S3-C: this user's "all"-level records, marker and marks.
+    clearScopeForUser(db, projectRef, userId);
     // BACKLOG-4263 PR-4c (plan §14 F6): turning Keepr Cloud off ends the 30-day restore of this user's deleted
     // deals (a Delete for good still owed goes too: turning off deletes the online copy anyway).
     deleteDealArchiveForUser(db, userId);
@@ -345,6 +356,8 @@ export function applyAcceptedAt(db: SqlDb, projectRef: string, userId: string, a
     if (!s || s.accepted_at === acceptedAt) return false;
     db.prepare(DELETE_STATE_FOR_USER_SQL).run(projectRef, userId);
     db.prepare(MARK_ALL_ELIGIBLE_FOR_USER_SQL).run(userId);
+    // BACKLOG-4271 S3-C: everything online is new, so the "all"-level records, marker and marks go too.
+    clearScopeForUser(db, projectRef, userId);
     db.prepare("UPDATE cloud_sync_settings SET accepted_at = ? WHERE project_ref = ? AND user_id = ?").run(
       acceptedAt,
       projectRef,
@@ -773,6 +786,9 @@ export function applyMoveHere(db: SqlDb, projectRef: string, userId: string, now
     }
     db.prepare(DELETE_STATE_AFTER_MOVE_SQL).run(projectRef, userId);
     db.prepare(MARK_ALL_ELIGIBLE_FOR_USER_SQL).run(userId);
+    // BACKLOG-4271 S3-C: message records the erase job may have scrubbed are forgotten too (the reclaim branch
+    // above goes through reclaimInstallForUser, which clears them).
+    clearScopeForUser(db, projectRef, userId);
   })();
 }
 

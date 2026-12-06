@@ -8,7 +8,8 @@
  */
 const mockHandle = jest.fn();
 jest.mock("electron", () => ({
-  app: { isPackaged: true, getAppPath: jest.fn(() => "/app") },
+  // BACKLOG-4274: installCloudSync stops the background sync scheduler on will-quit.
+  app: { isPackaged: true, getAppPath: jest.fn(() => "/app"), on: jest.fn() },
   ipcMain: { handle: mockHandle },
   net: { isOnline: jest.fn(() => true) },
   powerMonitor: { on: jest.fn() },

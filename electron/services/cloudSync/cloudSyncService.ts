@@ -21,6 +21,7 @@ import * as store from "../db/cloudSyncDbService";
 import * as todoStore from "../db/cloudSyncTodoDbService";
 import * as archive from "../db/cloudSyncDealArchive";
 import * as screens from "../db/cloudSyncTodoScreensDb";
+import type { CloudSyncLocalOffEvent, PassOutcomeEvent } from "../backgroundSync/ports";
 import type {
   CloudSyncDeleteForGoodResult,
   CloudSyncPausedReason,
@@ -80,6 +81,11 @@ export class CloudSyncService {
   readonly todoWatcher: TodoOutboxWatcher | null;
   /** The session epoch at the last sign-out: the watcher stays stopped until the next session event. */
   private signedOutAtEpoch: number | null = null;
+  /** BACKLOG-4274: the upload interval; set by the background sync scheduler only while S-ON (MF3). */
+  private passIntervalMs = PASS_INTERVAL_MS;
+  private readonly outcomeListeners = new Set<(e: PassOutcomeEvent) => void>();
+  private readonly localOffListeners = new Set<(e: CloudSyncLocalOffEvent) => void>();
+  private readonly backOffResetListeners = new Set<() => void>();
 
   constructor(private readonly deps: CloudSyncServiceDeps) {
     const projectRef = deps.projectRef;
@@ -138,8 +144,77 @@ export class CloudSyncService {
       this.installId = r.installId;
       this.installEpoch = restoreEpoch();
       if (r.created) this.installCreatedThisLaunch = true;
+      // BACKLOG-4274: a rebind turned every user off here (cloudSyncDbService ensureInstall).
+      if (r.rebound) this.emitDeferred(this.localOffListeners, { scope: "all", cause: "install_rebound" });
     }
     return this.installId;
+  }
+
+  // ------------------------------------------------------------ background sync hooks (BACKLOG-4274)
+
+  /** Every pass outcome that kick() saw (a summary other than "queued", or a thrown pass). */
+  onPassOutcome(listener: (e: PassOutcomeEvent) => void): () => void {
+    this.outcomeListeners.add(listener);
+    return () => this.outcomeListeners.delete(listener);
+  }
+
+  /** Keepr Cloud was turned off here: for one user (turn-off) or for every user (install rebound). */
+  onCloudSyncLocalOff(listener: (e: CloudSyncLocalOffEvent) => void): () => void {
+    this.localOffListeners.add(listener);
+    return () => this.localOffListeners.delete(listener);
+  }
+
+  /** The person acted (turn on, confirm, use this computer, reclaim, retry, forget the other project): reset back-off. */
+  onBackOffReset(listener: () => void): () => void {
+    this.backOffResetListeners.add(listener);
+    return () => this.backOffResetListeners.delete(listener);
+  }
+
+  /**
+   * The upload interval (MF3). Never creates a timer: with no timer it only records the value for the next
+   * refreshSchedule; with a timer it arms the new interval first and then clears the old one, so `timer` is never
+   * null while Keepr Cloud is on here (kick() returns null on a null timer).
+   */
+  setPassIntervalMs(ms: number): void {
+    if (!Number.isFinite(ms) || ms <= 0 || ms === this.passIntervalMs) return;
+    this.passIntervalMs = ms;
+    if (this.timer === null) return;
+    const previous = this.timer;
+    this.timer = this.deps.setInterval(() => void this.kick(), ms);
+    this.deps.clearInterval(previous);
+  }
+
+  /** The interval the next (or current) upload timer uses. */
+  getPassIntervalMs(): number {
+    return this.passIntervalMs;
+  }
+
+  private emitOutcome(e: PassOutcomeEvent): void {
+    for (const l of [...this.outcomeListeners]) {
+      try {
+        l(e);
+      } catch {
+        /* a listener fault is never a pass failure */
+      }
+    }
+  }
+
+  /** Deferred and guarded: raised inside ensureInstallId (during a pass), so listeners never re-enter synchronously. */
+  private emitDeferred<T>(listeners: Set<(e: T) => void>, e: T): void {
+    if (listeners.size === 0) return;
+    queueMicrotask(() => {
+      for (const l of [...listeners]) {
+        try {
+          l(e);
+        } catch {
+          /* a listener fault never affects the service */
+        }
+      }
+    });
+  }
+
+  private emitBackOffReset(): void {
+    this.emitDeferred(this.backOffResetListeners as Set<(e: void) => void>, undefined);
   }
 
   // ------------------------------------------------------------ scheduler
@@ -165,7 +240,7 @@ export class CloudSyncService {
       active = isActive();
     }
     if (active && this.timer === null) {
-      this.timer = this.deps.setInterval(() => void this.kick(), PASS_INTERVAL_MS);
+      this.timer = this.deps.setInterval(() => void this.kick(), this.passIntervalMs);
       void this.kick();
     } else if (!active && this.timer !== null) {
       this.deps.clearInterval(this.timer);
@@ -195,6 +270,7 @@ export class CloudSyncService {
       const code = (error as { code?: unknown } | null)?.code;
       this.deps.log?.warn("[CloudSync] Pass failed", { code: typeof code === "string" ? code : error instanceof Error ? error.name : "unknown" });
       if (starting) this.todoWatcher?.passEnded(null);
+      this.emitOutcome({ kind: "thrown" });
       return null;
     }
     if (summary.outcome !== "queued") {
@@ -213,6 +289,7 @@ export class CloudSyncService {
         /* a closed window is not a pass failure */
       }
     }
+    if (summary.outcome !== "queued") this.emitOutcome({ kind: "summary", outcome: summary.outcome });
     return summary;
   }
 
@@ -454,6 +531,7 @@ export class CloudSyncService {
     store.enableForUser(this.deps.db(), this.deps.projectRef as string, userId, { noticeVersion, acceptedAt }, this.now());
     this.runner?.turnOffDropped.delete(userId);
     this.refreshSchedule();
+    this.emitBackOffReset();
     void this.kick();
     return { success: true };
   }
@@ -479,6 +557,7 @@ export class CloudSyncService {
     );
     this.runner?.turnOffDropped.delete(userId);
     this.refreshSchedule();
+    this.emitBackOffReset();
     void this.kick();
     return { success: true };
   }
@@ -526,6 +605,7 @@ export class CloudSyncService {
     this.runner.turnOffDropped.delete(userId);
     this.failedPasses = 0;
     this.refreshSchedule();
+    this.emitBackOffReset();
     void this.kick();
     return { success: true };
   }
@@ -543,6 +623,7 @@ export class CloudSyncService {
     const db = this.deps.db();
     const ref = this.deps.projectRef as string;
     store.disableForUser(db, ref, userId, true, this.now());
+    this.emitDeferred(this.localOffListeners, { scope: "user", userId, cause: "turn_off" });
     await this.stopPassAndForget(userId);
     const res = await (this.runner as CloudSyncRunner).settleOwedTurnOff(userId);
     if (res.kind === "ok") {
@@ -623,6 +704,7 @@ export class CloudSyncService {
     const r = await this.runner.reclaimInstall(userId, this.ensureInstallId());
     if (!r.ok) return { success: false, error: r.code };
     this.refreshSchedule();
+    this.emitBackOffReset();
     await this.kick();
     return { success: true };
   }
@@ -688,6 +770,8 @@ export class CloudSyncService {
     if (!userId) return { success: false, error: "signed_out" };
     store.forgetOtherProjects(this.deps.db(), this.deps.projectRef as string);
     this.refreshSchedule();
+    // BACKLOG-4274 should-fix 6: no pass outcome follows this, so the back-off is told directly.
+    this.emitBackOffReset();
     return { success: true };
   }
 
@@ -696,6 +780,7 @@ export class CloudSyncService {
     if (!userId) return { success: false, error: "signed_out" };
     this.failedPasses = 0;
     this.refreshSchedule();
+    this.emitBackOffReset();
     await this.kick();
     return { success: true };
   }
