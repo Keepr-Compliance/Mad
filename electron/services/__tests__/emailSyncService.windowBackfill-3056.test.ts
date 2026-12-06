@@ -361,9 +361,10 @@ describe("the window did not widen — nothing extra may be fetched", () => {
     expect(mockOutlookSearchAll).toHaveBeenCalledTimes(1);
     expect(backfillRanges(mockOutlookSearch)).toEqual([]);
     // The incremental round still starts at the newest cached row — the clamp
-    // this item does NOT remove.
+    // this item does NOT remove. BACKLOG-4274 P4: minus the 30-minute overlap
+    // every non-force start now carries (`INCREMENTAL_OVERLAP_MS`).
     expect(rangesOf(mockOutlookSearch)[0]).toEqual({
-      after: "2026-06-15T09:00:00.000Z",
+      after: "2026-06-15T08:30:00.000Z",
       before: null,
     });
   });
@@ -384,9 +385,10 @@ describe("widening the window opens a gap that must be fetched", () => {
 
     await emailSyncService.precacheEmails(USER);
 
-    // The incremental range is unchanged: still clamped to the newest row.
+    // The incremental range is unchanged: still clamped to the newest row
+    // (minus the BACKLOG-4274 P4 30-minute overlap).
     expect(rangesOf(mockOutlookSearch)).toContainEqual({
-      after: "2026-07-20T09:00:00.000Z",
+      after: "2026-07-20T08:30:00.000Z",
       before: null,
     });
     // And the gap [configured floor .. oldest cached) is now asked for.
@@ -560,10 +562,10 @@ describe("boundaries of the gap decision", () => {
     expect(backfillRanges(mockOutlookSearch)).toEqual([
       { after: "2025-09-01T00:00:00.000Z", before: "2026-06-15T09:00:00.000Z" },
     ]);
-    // The same row is both bounds' source: newest for the clamp, oldest for the
-    // backfill.
+    // The same row is both bounds' source: newest for the clamp (minus the
+    // BACKLOG-4274 P4 30-minute overlap), oldest for the backfill.
     expect(rangesOf(mockOutlookSearch)).toContainEqual({
-      after: "2026-06-15T09:00:00.000Z",
+      after: "2026-06-15T08:30:00.000Z",
       before: null,
     });
   });

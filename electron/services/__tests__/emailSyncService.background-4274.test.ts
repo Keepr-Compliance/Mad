@@ -1,0 +1,418 @@
+/**
+ * @jest-environment node
+ */
+// ===========================================================================
+// BACKLOG-4274 P4 — where an incremental email run starts, and what it may
+// claim to have covered.
+// ===========================================================================
+//
+// WHY THE DATABASE IS REAL HERE
+// Every claim below is about rows and about a start computed from rows. A
+// mocked `dbGet` can only confirm that strings reached a spy. `dbConnection`
+// therefore points at a real database loaded from `schema.sql`, on the
+// production driver in CI and on `node:sqlite` where that driver cannot load
+// (`openTestDb`, BACKLOG-2427). Only the network is mocked.
+//
+// FIXTURE PROVENANCE
+// `outlookEmail()` is the shape transcribed in
+// `emailSyncService.windowBackfill-3056.test.ts:177-225` from a capture of the
+// real `outlookFetchService._parseMessage` (cc/bcc as EMPTY STRINGS, `sentDate`
+// beside `date`/`receivedAt`). `gmailEmail()` follows the literal object built
+// by `gmailFetchService._parseMessage` (`gmailFetchService.ts:786-833`): `date`
+// and `receivedAt` are the receive time, `sentDate` the `Date:` header, `raw`
+// zeroed to `{}`. Addresses use the reserved example.com / example.org domains.
+
+import * as nodePath from "path";
+import * as fs from "fs";
+import { openTestDb, type TestDb } from "./helpers/syncSqliteDriver";
+
+let db: TestDb;
+
+jest.mock("../db/core/dbConnection", () => ({
+  dbGet: (sql: string, params: unknown[] = []) => db.prepare(sql).get(...params),
+  dbAll: (sql: string, params: unknown[] = []) => db.prepare(sql).all(...params),
+  dbRun: (sql: string, params: unknown[] = []) => db.prepare(sql).run(...params),
+  getRawDatabase: () => db,
+}));
+
+const mockGetOAuthToken = jest.fn();
+jest.mock("../databaseService", () => ({
+  __esModule: true,
+  default: {
+    getOAuthToken: (...a: unknown[]) => mockGetOAuthToken(...a),
+    upsertEmailAttachmentMetadata: jest.fn(),
+  },
+}));
+
+const mockOutlookInit = jest.fn();
+const mockOutlookSearch = jest.fn();
+const mockOutlookSearchAll = jest.fn();
+jest.mock("../outlookFetchService", () => ({
+  __esModule: true,
+  default: {
+    initialize: (...a: unknown[]) => mockOutlookInit(...a),
+    searchEmails: (...a: unknown[]) => mockOutlookSearch(...a),
+    searchAllFolders: (...a: unknown[]) => mockOutlookSearchAll(...a),
+    getAttachments: jest.fn().mockResolvedValue([]),
+  },
+}));
+
+const mockGmailInit = jest.fn();
+const mockGmailSearch = jest.fn();
+const mockGmailSearchAll = jest.fn();
+jest.mock("../gmailFetchService", () => ({
+  __esModule: true,
+  default: {
+    initialize: (...a: unknown[]) => mockGmailInit(...a),
+    searchEmails: (...a: unknown[]) => mockGmailSearch(...a),
+    searchAllLabels: (...a: unknown[]) => mockGmailSearchAll(...a),
+  },
+}));
+
+const mockRetryOnNetwork = jest.fn((fn: () => Promise<unknown>) => fn());
+jest.mock("../networkResilience", () => ({
+  retryOnNetwork: (fn: () => Promise<unknown>) => mockRetryOnNetwork(fn),
+  networkResilienceService: {},
+}));
+
+let mockCacheSince = new Date("2026-06-01T00:00:00Z");
+const mockGetCacheMonths = jest.fn(() => Promise.resolve(3));
+const mockComputeSince = jest.fn((_months: number) => mockCacheSince);
+jest.mock("../../utils/preferenceHelper", () => ({
+  getEmailCacheDurationMonths: (...a: unknown[]) => mockGetCacheMonths(...(a as [])),
+  computeEmailCacheSinceDate: (m: number) => mockComputeSince(m),
+}));
+
+const mockReprocess = jest.fn().mockResolvedValue({ scanned: 0, rewritten: 0, unchanged: 0, batches: 0 });
+jest.mock("../emailDerivationReprocessService", () => ({
+  reprocessEmailDerivations: (...a: unknown[]) => mockReprocess(...a),
+}));
+
+const mockRecordSyncOutcome = jest.fn();
+jest.mock("../syncOutcomeSupabase", () => ({
+  recordSyncOutcome: (...a: unknown[]) => mockRecordSyncOutcome(...a),
+}));
+
+const mockOcrDrain = jest.fn();
+jest.mock("../ocr/attachmentOcrQueue", () => ({
+  requestOcrDrainAfterSync: (...a: unknown[]) => mockOcrDrain(...a),
+}));
+
+jest.mock("../mailFolderCaptureService", () => ({
+  recordMailFoldersForFetchedEmails: jest.fn().mockResolvedValue(undefined),
+}));
+
+jest.mock("@sentry/electron/main", () => ({
+  addBreadcrumb: jest.fn(),
+  captureException: jest.fn(),
+}));
+
+const mockLog = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
+jest.mock("../logService", () => ({ __esModule: true, default: mockLog }));
+
+import emailSyncService from "../emailSyncService";
+import { getCachedEmailSentAtBounds } from "../db/emailCacheWindow";
+import { computeEmailHash } from "../../utils/emailHash";
+
+const SCHEMA = nodePath.join(__dirname, "..", "..", "database", "schema.sql");
+const USER = "user-4274";
+const OUTLOOK_ACCT = "acct-outlook";
+const GMAIL_ACCT = "acct-gmail";
+
+const OUTLOOK_TOKEN = { id: OUTLOOK_ACCT, access_token: "at", connected_email_address: "agent@example.com" };
+const GMAIL_TOKEN = { id: GMAIL_ACCT, access_token: "at", connected_email_address: "agent@example.org" };
+
+// ---------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------
+
+function outlookEmail(args: { externalId: string; receivedAt: string; sentAt?: string }) {
+  const subject = `Counter-offer follow-up ${args.externalId}`;
+  const from = "Casey Can <dana@example.com>";
+  const receivedDate = new Date(args.receivedAt);
+  const sentDate = new Date(args.sentAt ?? new Date(receivedDate.getTime() - 60_000).toISOString());
+  const bodyPlain = "Paragraph one.\nParagraph two.";
+  return {
+    id: args.externalId,
+    threadId: `AAQkAGI2THk9xQ==${args.externalId}`,
+    subject,
+    from,
+    to: "agent@example.com",
+    cc: "",
+    bcc: "",
+    date: receivedDate,
+    sentDate,
+    body: "<html><body><p>Paragraph one.</p><p>Paragraph two.</p></body></html>",
+    bodyPlain,
+    snippet: "Paragraph one. Paragraph two.",
+    hasAttachments: false,
+    attachmentCount: 0,
+    participants: [
+      { email_address: "dana@example.com", display_name: "Casey Can", role: "from" as const, position: 0 },
+      { email_address: "agent@example.com", display_name: "Agent", role: "to" as const, position: 0 },
+    ],
+    inferenceClassification: "focused",
+    parentFolderId: "AQMkADYAAAIBDAAAAA==",
+    messageIdHeader: `<${args.externalId}@example.com>`,
+    inReplyTo: null,
+    references: null,
+    receivedAt: receivedDate,
+    labels: [],
+    bulkMailHeaders: null,
+    contentHash: computeEmailHash({ subject, from, sentDate, bodyPlain }),
+    ingestSource: "filter" as const,
+  };
+}
+
+function gmailEmail(args: { externalId: string; receivedAt: string; sentAt?: string }) {
+  const subject = `Inspection window ${args.externalId}`;
+  const from = "Morgan Moved <sam@example.org>";
+  const receivedDate = new Date(args.receivedAt);
+  const sentDate = new Date(args.sentAt ?? args.receivedAt);
+  const bodyPlain = "Line one.\nLine two.";
+  return {
+    id: args.externalId,
+    threadId: `thr-${args.externalId}`,
+    subject,
+    from,
+    to: "agent@example.org",
+    cc: null,
+    bcc: null,
+    date: receivedDate,
+    sentDate,
+    body: "<div>Line one.</div><div>Line two.</div>",
+    bodyPlain,
+    snippet: "Line one. Line two.",
+    hasAttachments: false,
+    attachmentCount: 0,
+    attachments: [],
+    labels: ["INBOX"],
+    raw: {},
+    messageIdHeader: `<${args.externalId}@example.org>`,
+    inReplyTo: null,
+    references: null,
+    receivedAt: receivedDate,
+    bulkMailHeaders: null,
+    contentHash: computeEmailHash({ subject, from, sentDate: receivedDate, bodyPlain }),
+    participants: [
+      { email_address: "sam@example.org", display_name: "Morgan Moved", role: "from" as const, position: 0 },
+      { email_address: "agent@example.org", display_name: "Agent", role: "to" as const, position: 0 },
+    ],
+  };
+}
+
+function seedParents(): void {
+  db.prepare(
+    `INSERT INTO users_local (id, email, oauth_provider, oauth_id) VALUES (?, ?, 'microsoft', ?)`,
+  ).run(USER, "agent@example.com", "oid-4274");
+  db.prepare(
+    `INSERT INTO oauth_tokens (id, user_id, provider, purpose, connected_email_address)
+     VALUES (?, ?, 'microsoft', 'mailbox', 'agent@example.com')`,
+  ).run(OUTLOOK_ACCT, USER);
+  db.prepare(
+    `INSERT INTO oauth_tokens (id, user_id, provider, purpose, connected_email_address)
+     VALUES (?, ?, 'google', 'mailbox', 'agent@example.org')`,
+  ).run(GMAIL_ACCT, USER);
+}
+
+let seedCounter = 0;
+/** A row already cached before the run under test. */
+function seedRow(args: {
+  source: "outlook" | "gmail";
+  account?: string | null;
+  sentAt: string | null;
+  receivedAt: string | null;
+}): string {
+  seedCounter += 1;
+  const id = `seed-${seedCounter}`;
+  const account =
+    args.account === undefined ? (args.source === "outlook" ? OUTLOOK_ACCT : GMAIL_ACCT) : args.account;
+  db.prepare(
+    `INSERT INTO emails
+       (id, user_id, external_id, source, account_id, subject, body_plain, body_html,
+        sender, recipients, sent_at, received_at, message_id_header, derived_version)
+     VALUES (?, ?, ?, ?, ?, ?, 'seeded', '<p>seeded</p>', 'dana@example.com', 'agent@example.com', ?, ?, ?, 0)`,
+  ).run(id, USER, `ext-${id}`, args.source, account, `Seeded ${id}`, args.sentAt, args.receivedAt, `<${id}@example.com>`);
+  return id;
+}
+
+interface RangeCall {
+  after?: Date | null;
+  before?: Date | null;
+}
+const rangesOf = (mock: jest.Mock): Array<{ after: string; before: string | null }> =>
+  mock.mock.calls.map(([opts]) => {
+    const { after, before } = opts as RangeCall;
+    return { after: after ? after.toISOString() : "(none)", before: before ? before.toISOString() : null };
+  });
+/** The first round with no upper bound — the incremental ("top") round. */
+const incrementalAfter = (mock: jest.Mock): string | undefined =>
+  rangesOf(mock).find((r) => r.before === null)?.after;
+
+function connect(which: "outlook" | "gmail" | "both"): void {
+  mockGetOAuthToken.mockImplementation(async (_u: string, provider: string) => {
+    if (provider === "microsoft" && which !== "gmail") return OUTLOOK_TOKEN;
+    if (provider === "google" && which !== "outlook") return GMAIL_TOKEN;
+    return null;
+  });
+  mockOutlookInit.mockResolvedValue(which !== "gmail");
+  mockGmailInit.mockResolvedValue(which !== "outlook");
+}
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  db = openTestDb();
+  db.exec("PRAGMA foreign_keys = OFF");
+  db.exec(fs.readFileSync(SCHEMA, "utf8"));
+  db.exec("PRAGMA foreign_keys = ON");
+  seedParents();
+  mockCacheSince = new Date("2026-06-01T00:00:00Z");
+  connect("outlook");
+  mockOutlookSearch.mockResolvedValue([]);
+  mockOutlookSearchAll.mockResolvedValue([]);
+  mockGmailSearch.mockResolvedValue([]);
+  mockGmailSearchAll.mockResolvedValue([]);
+});
+
+afterEach(() => {
+  db.close();
+});
+
+// ===========================================================================
+// THE TWO SHIPPED DEFECTS. Both are RED against the code at 5edf0c5d4 (start
+// = per-user MAX(sent_at)); see the hand-over for the captured red.
+// ===========================================================================
+describe("shipped defects in the incremental start", () => {
+  it("C-EMAIL-3: a future-dated sent_at does not move the start past the real newest receipt", async () => {
+    seedRow({ source: "outlook", sentAt: "2026-07-01T10:00:00.000Z", receivedAt: "2026-07-01T10:00:00.000Z" });
+    // A sender clock set to 2099: today this row alone blinds the mailbox.
+    seedRow({ source: "outlook", sentAt: "2099-01-01T00:00:00.000Z", receivedAt: "2026-07-01T09:00:00.000Z" });
+
+    await emailSyncService.precacheEmails(USER);
+
+    expect(incrementalAfter(mockOutlookSearch)).toBeDefined();
+    expect(incrementalAfter(mockOutlookSearch)! <= "2026-07-01T10:00:00.000Z").toBe(true);
+  });
+
+  it("C-EMAIL-2: a lagging mailbox starts at ITS newest, not the other mailbox's", async () => {
+    connect("both");
+    seedRow({ source: "outlook", sentAt: "2026-07-01T10:00:00.000Z", receivedAt: "2026-07-01T10:00:00.000Z" });
+    seedRow({ source: "gmail", sentAt: "2026-07-01T12:00:00.000Z", receivedAt: "2026-07-01T12:00:00.000Z" });
+
+    await emailSyncService.precacheEmails(USER);
+
+    expect(incrementalAfter(mockOutlookSearch)).toBeDefined();
+    expect(incrementalAfter(mockOutlookSearch)! <= "2026-07-01T10:00:00.000Z").toBe(true);
+  });
+
+  it("(today's reader is still the one the backfill and review state read)", () => {
+    seedRow({ source: "outlook", sentAt: "2026-07-01T10:00:00.000Z", receivedAt: null });
+    expect(getCachedEmailSentAtBounds(USER).newest).toBe("2026-07-01T10:00:00.000Z");
+  });
+});
+
+// ===========================================================================
+// C-SEED-SWEEP (MF3 d) — the interactive start may NOT fetch less than today.
+//
+// For each row shape, "today's start" is computed with the REAL reader the old
+// rule used (`getCachedEmailSentAtBounds`, per user, MAX(sent_at)) and the old
+// clamp; the new start must be at or before it — except the two NAMED cases,
+// asserted the other way. Every shape also pins an ABSOLUTE expected start,
+// because `new <= today` alone cannot see a mutant that is still earlier than a
+// blinded "today" (future filter dropped) or that borrows another account's
+// newest (per-source fallback restored).
+// ===========================================================================
+const FLOOR = "2026-06-01T00:00:00.000Z";
+type Shape = {
+  name: string;
+  rows: Array<{ source: "outlook" | "gmail"; account?: string | null; sentAt: string | null; receivedAt: string | null }>;
+  both?: boolean;
+  outlook: string;
+  gmail?: string;
+  /** Named exception: the new start is LATER than today's. */
+  later?: true;
+};
+const SHAPES: Shape[] = [
+  { name: "receipt before send", rows: [{ source: "outlook", sentAt: "2026-07-01T10:00:00.000Z", receivedAt: "2026-07-01T09:50:00.000Z" }], outlook: "2026-07-01T09:20:00.000Z" },
+  { name: "receipt equal to send", rows: [{ source: "outlook", sentAt: "2026-07-01T10:00:00.000Z", receivedAt: "2026-07-01T10:00:00.000Z" }], outlook: "2026-07-01T09:30:00.000Z" },
+  { name: "receipt 10 min after send", rows: [{ source: "outlook", sentAt: "2026-07-01T10:00:00.000Z", receivedAt: "2026-07-01T10:10:00.000Z" }], outlook: "2026-07-01T09:40:00.000Z" },
+  { name: "NAMED: receipt 40 min after send", rows: [{ source: "outlook", sentAt: "2026-07-01T10:00:00.000Z", receivedAt: "2026-07-01T10:40:00.000Z" }], outlook: "2026-07-01T10:10:00.000Z", later: true },
+  { name: "NULL receipt", rows: [{ source: "outlook", sentAt: "2026-07-01T10:00:00.000Z", receivedAt: null }], outlook: "2026-07-01T09:30:00.000Z" },
+  {
+    name: "future send, no receipt, beside a normal row",
+    rows: [
+      { source: "outlook", sentAt: "2099-01-01T00:00:00.000Z", receivedAt: null },
+      { source: "outlook", sentAt: "2026-07-01T10:00:00.000Z", receivedAt: "2026-07-01T10:00:00.000Z" },
+    ],
+    outlook: "2026-07-01T09:30:00.000Z",
+  },
+  {
+    name: "future send with a receipt, beside a normal row",
+    rows: [
+      { source: "outlook", sentAt: "2099-01-01T00:00:00.000Z", receivedAt: "2026-07-01T09:00:00.000Z" },
+      { source: "outlook", sentAt: "2026-07-01T10:00:00.000Z", receivedAt: "2026-07-01T10:00:00.000Z" },
+    ],
+    outlook: "2026-07-01T09:30:00.000Z",
+  },
+  {
+    name: "a NULL account_id row is not this mailbox's",
+    rows: [
+      { source: "outlook", account: null, sentAt: "2026-07-01T11:00:00.000Z", receivedAt: "2026-07-01T11:00:00.000Z" },
+      { source: "outlook", sentAt: "2026-07-01T10:00:00.000Z", receivedAt: "2026-07-01T10:00:00.000Z" },
+    ],
+    outlook: "2026-07-01T09:30:00.000Z",
+  },
+  {
+    name: "rows under an OLD account id only (reconnected / different account): starts at the floor",
+    rows: [{ source: "outlook", account: "acct-outlook-old", sentAt: "2026-07-01T11:00:00.000Z", receivedAt: "2026-07-01T11:00:00.000Z" }],
+    outlook: FLOOR,
+  },
+  {
+    name: "two providers: each from its own newest",
+    both: true,
+    rows: [
+      { source: "outlook", sentAt: "2026-07-01T10:00:00.000Z", receivedAt: "2026-07-01T10:00:00.000Z" },
+      { source: "gmail", sentAt: "2026-07-01T12:00:00.000Z", receivedAt: "2026-07-01T12:00:00.000Z" },
+    ],
+    outlook: "2026-07-01T09:30:00.000Z",
+    gmail: "2026-07-01T11:30:00.000Z",
+  },
+  { name: "empty mailbox", both: true, rows: [], outlook: FLOOR, gmail: FLOOR },
+  {
+    // Today's MAX compares TEXT: '2026-07-01T10…' sorts after '2026-07-01 11…',
+    // so today reads the OLDER row. Normalised, the newest is 11:00.
+    name: "NAMED: mixed text formats (today's text MAX reads the older row)",
+    rows: [
+      { source: "outlook", sentAt: "2026-07-01 11:00:00", receivedAt: "2026-07-01 11:00:00" },
+      { source: "outlook", sentAt: "2026-07-01T10:00:00.000Z", receivedAt: "2026-07-01T10:00:00.000Z" },
+    ],
+    outlook: "2026-07-01T10:30:00.000Z",
+    later: true,
+  },
+];
+
+describe("C-SEED-SWEEP: new start vs today's, per row shape", () => {
+  it.each(SHAPES.map((s) => [s.name, s] as const))("%s", async (_name, shape) => {
+    if (shape.both) connect("both");
+    for (const r of shape.rows) seedRow(r);
+    const bounds = getCachedEmailSentAtBounds(USER);
+    const floor = new Date(FLOOR);
+    const todayStart =
+      bounds.newest && new Date(bounds.newest) > floor ? new Date(bounds.newest).toISOString() : FLOOR;
+
+    await emailSyncService.precacheEmails(USER);
+
+    const outlookAfter = incrementalAfter(mockOutlookSearch);
+    expect(outlookAfter).toBe(shape.outlook);
+    if (shape.later) {
+      expect(outlookAfter! > todayStart).toBe(true);
+    } else {
+      expect(outlookAfter! <= todayStart).toBe(true);
+    }
+    if (shape.gmail) {
+      const gmailAfter = incrementalAfter(mockGmailSearch);
+      expect(gmailAfter).toBe(shape.gmail);
+      expect(gmailAfter! <= todayStart).toBe(true);
+    }
+  });
+});

@@ -67,3 +67,45 @@ export function getCachedEmailSentAtBounds(userId: string): CachedEmailBounds {
   );
   return { oldest: row?.oldest ?? null, newest: row?.newest ?? null };
 }
+
+// ============================================
+// BACKLOG-4274 P4 — THE INCREMENTAL SEED, PER MAILBOX ACCOUNT, ON RECEIPT TIME
+//
+// `getCachedEmailSentAtBounds` above stays byte-identical: the backfill decision
+// and `reviewStateService` still read it. The incremental START no longer does,
+// for three traced reasons:
+//
+//   - it is per USER, so a mailbox that stalled while the other kept syncing
+//     restarts at the other mailbox's newest and its own gap is never asked for;
+//   - `sent_at` is the SENDER's clock, while both provider queries filter on
+//     RECEIPT time — one message from a sender whose clock reads 2099 moved the
+//     start into the future and stopped every incremental fetch;
+//   - account, not provider: a reconnect gets a new `oauth_tokens.id`.
+//
+// `COALESCE(received_at, sent_at)`: rows written before BACKLOG-2512 carry no
+// receipt time. Values AFTER NOW are ignored, not clamped — clamping would move
+// the start to now and skip everything between the real newest row and now.
+// `strftime`/`julianday` normalise mixed text formats; an unparseable value is
+// NULL there and drops out of both the filter and the MAX.
+// ============================================
+
+export const CACHED_EMAIL_NEWEST_RECEIPT_FOR_ACCOUNT_SQL = sql`SELECT MAX(strftime('%Y-%m-%dT%H:%M:%fZ', COALESCE(received_at, sent_at))) AS newest_receipt
+  FROM emails
+  WHERE user_id = ? AND account_id = ?
+    AND julianday(COALESCE(received_at, sent_at)) <= julianday(?)`;
+
+/**
+ * The newest receipt time (ISO, UTC) cached for one mailbox account, ignoring
+ * values later than `nowIso`. Null when the account has no usable row.
+ */
+export function getNewestCachedReceiptForAccount(
+  userId: string,
+  accountId: string,
+  nowIso: string,
+): string | null {
+  const row = dbGet<{ newest_receipt: string | null }>(
+    CACHED_EMAIL_NEWEST_RECEIPT_FOR_ACCOUNT_SQL,
+    [userId, accountId, nowIso],
+  );
+  return row?.newest_receipt ?? null;
+}

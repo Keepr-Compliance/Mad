@@ -35,7 +35,10 @@ import { supportTrace } from "./supportAccess/trace";
 import { countEmailsByUser, getEmailByExternalId } from "./db/emailDbService";
 // BACKLOG-3056: the two ends of the locally cached window, read together. See
 // the gap comment in `precacheEmails`.
-import { getCachedEmailSentAtBounds } from "./db/emailCacheWindow";
+import {
+  getCachedEmailSentAtBounds,
+  getNewestCachedReceiptForAccount,
+} from "./db/emailCacheWindow";
 import type { BulkMailHeaders } from "../utils/bulkMailHeaders";
 import { CURRENT_DERIVATION_VERSION } from "../utils/derivationVersion";
 import { reprocessEmailDerivations } from "./emailDerivationReprocessService";
@@ -130,6 +133,26 @@ export const EMAIL_FETCH_SAFETY_CAP = 2000;
  * transactionSyncTrigger reuses the exact same threshold.
  */
 export const EMAIL_CACHE_FRESHNESS_MS = 10 * 60 * 1000; // 10 minutes
+
+/**
+ * BACKLOG-4274 P4: every non-force incremental start reaches 30 minutes behind
+ * the point it starts from. Catches a message whose receipt stamp precedes the
+ * moment it became visible to the query (delivery into a folder, server lag).
+ * Re-read rows are dropped by `fetchStoreAndDedup`'s pre-check.
+ */
+export const INCREMENTAL_OVERLAP_MS = 30 * 60 * 1000;
+
+/**
+ * BACKLOG-4274 P4: the incremental start for one mailbox — `base` minus the
+ * overlap, never earlier than the configured window `floor`. `base` null (an
+ * account with nothing cached of its own) starts at the floor.
+ */
+export function incrementalStartFrom(base: string | null, floor: Date): Date {
+  if (!base) return floor;
+  const start = new Date(new Date(base).getTime() - INCREMENTAL_OVERLAP_MS);
+  if (Number.isNaN(start.getTime())) return floor;
+  return start > floor ? start : floor;
+}
 
 // ============================================
 // TASK-2070: Provider error classification
@@ -2391,13 +2414,11 @@ class EmailSyncService {
     if (cachedBounds?.newest) {
       precacheMode = "re-cache";
     }
-    let fetchSinceDate = cacheSinceDate;
-    if (cachedBounds?.newest) {
-      const latestCached = new Date(cachedBounds.newest);
-      if (latestCached > cacheSinceDate) {
-        fetchSinceDate = latestCached;
-      }
-    }
+    // BACKLOG-4274 P4: the incremental START is no longer read here. It was
+    // `max(cacheSinceDate, MAX(sent_at) over the user)`; it is now decided per
+    // mailbox account, on receipt time, with an overlap — see `startFor` below,
+    // after the tokens are known. `cachedBounds` still feeds the run mode above
+    // and the backfill decision below, unchanged.
 
     // ---------------------------------------------------------------------
     // BACKLOG-3056 — THE GAP THE CLAMP ABOVE CANNOT REACH
@@ -2440,24 +2461,6 @@ class EmailSyncService {
         : null;
     precacheBackfill = backfillWindow !== null;
 
-    logService.info("Email pre-cache date range computed", "EmailSyncService", {
-      cacheDurationMonths,
-      cacheSinceDate: cacheSinceDate.toISOString(),
-      fetchSinceDate: fetchSinceDate.toISOString(),
-      isIncremental: !!cachedBounds?.newest,
-      // BACKLOG-3056: this bug was found in the founder's own dev log, by
-      // reading `cacheSinceDate` against `fetchSinceDate`. The gap decision is
-      // logged beside them so the same reading answers "and did it backfill?".
-      oldestCached: cachedBounds?.oldest ?? null,
-      backfill: backfillWindow
-        ? {
-            after: backfillWindow.after.toISOString(),
-            before: backfillWindow.before.toISOString(),
-          }
-        : "none",
-      force: isForce,
-    });
-
     const seenEmailIds = new Set<string>();
     // BACKLOG-2960: `totalFetched` / `totalStored` are declared above the `try`
     // so the timing line in the `finally` reads the counts this run actually
@@ -2480,6 +2483,44 @@ class EmailSyncService {
       logService.info("No email provider connected, skipping pre-cache", "EmailSyncService");
       return { fetched: 0, stored: 0 };
     }
+
+    // BACKLOG-4274 P4 — WHERE EACH MAILBOX'S INCREMENTAL ROUND STARTS.
+    //
+    // Per mailbox ACCOUNT, from the newest RECEIPT time cached for that account
+    // (future values ignored), minus `INCREMENTAL_OVERLAP_MS`, never earlier
+    // than the configured window. A force run reads none of it: it re-fetches
+    // the whole window by construction (BACKLOG-2856, unchanged).
+    const runNowIso = new Date(runStartedAt).toISOString();
+    const startFor = (token: { id?: string | null } | null): Date => {
+      if (isForce || !token) return cacheSinceDate;
+      const base = token.id
+        ? getNewestCachedReceiptForAccount(userId, token.id, runNowIso)
+        : null;
+      return incrementalStartFrom(base, cacheSinceDate);
+    };
+    const outlookSince = startFor(microsoftToken);
+    const gmailSince = startFor(googleToken);
+
+    logService.info("Email pre-cache date range computed", "EmailSyncService", {
+      cacheDurationMonths,
+      cacheSinceDate: cacheSinceDate.toISOString(),
+      fetchSince: {
+        outlook: microsoftToken ? outlookSince.toISOString() : null,
+        gmail: googleToken ? gmailSince.toISOString() : null,
+      },
+      isIncremental: !!cachedBounds?.newest,
+      // BACKLOG-3056: this bug was found in the founder's own dev log, by
+      // reading `cacheSinceDate` against the fetch start. The gap decision is
+      // logged beside them so the same reading answers "and did it backfill?".
+      oldestCached: cachedBounds?.oldest ?? null,
+      backfill: backfillWindow
+        ? {
+            after: backfillWindow.after.toISOString(),
+            before: backfillWindow.before.toISOString(),
+          }
+        : "none",
+      force: isForce,
+    });
 
     // BACKLOG-2856: providers this run COULD rebuild, from the connected tokens.
     // BACKLOG-3910a: a force run is applied only when every one of them
@@ -2591,7 +2632,7 @@ class EmailSyncService {
               mailboxGeneration: outlookMailboxGeneration,
               fetchFn: () => outlookFetchService.searchEmails({
                 maxResults: EMAIL_FETCH_SAFETY_CAP,
-                after: fetchSinceDate,
+                after: outlookSince,
                 // BACKLOG-2856: the signal reaches the paging loop and the HTTP
                 // request, not just the boundary check above.
                 signal: mailboxScopes.microsoft.signal,
@@ -2656,7 +2697,7 @@ class EmailSyncService {
                 mailboxGeneration: outlookMailboxGeneration,
                 fetchFn: () => outlookFetchService.searchAllFolders({
                   maxResults: EMAIL_FETCH_SAFETY_CAP,
-                  after: fetchSinceDate,
+                  after: outlookSince,
                   // BACKLOG-2856: THE call the founder's 28.3 seconds were spent
                   // inside. It walks every folder under one await; without the
                   // signal the next boundary check below is unreachable until it
@@ -2781,7 +2822,7 @@ class EmailSyncService {
               mailboxGeneration: gmailMailboxGeneration,
               fetchFn: () => gmailFetchService.searchEmails({
                 maxResults: EMAIL_FETCH_SAFETY_CAP,
-                after: fetchSinceDate,
+                after: gmailSince,
                 signal: mailboxScopes.google.signal,
                 // TWO PASSES, TWO DENOMINATORS, AND ONLY THE SECOND ONE IS REAL.
                 //
@@ -2840,7 +2881,7 @@ class EmailSyncService {
                 mailboxGeneration: gmailMailboxGeneration,
                 fetchFn: () => gmailFetchService.searchAllLabels({
                   maxResults: EMAIL_FETCH_SAFETY_CAP,
-                  after: fetchSinceDate,
+                  after: gmailSince,
                   signal: mailboxScopes.google.signal,
                   // Labels completed — the Gmail mirror of the folder walk.
                   onProgress: (p) => emitProgress({
