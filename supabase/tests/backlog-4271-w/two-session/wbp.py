@@ -739,13 +739,31 @@ def rehearse_report(raw):
     return [json.dumps(a, sort_keys=True), 'OK rehearse' if not why else 'NOT OK rehearse: ' + '; '.join(why)], 'OK' if not why else 'NOT OK'
 
 
+# The venue's HTTP 200 answer (real: k1/nas/d2-6-setup.out, d2-11-teardown.out, the same guard + SET LOCAL + DO + SELECT
+# layout): ONE JSON array of rows {"line": <text>}, one per command tag ("SET", "DO") and one per selected value, then the
+# line `kt-sql: HTTP 200`; NOTICE lines go to the .err file. Strict: exactly that, the marker row last and once.
+COMMIT_TAGS = {'SET', 'DO'}
+
+
 def commit_report(raw, marker):
     raw = (raw or '').replace('\r\n', '\n')
     st = [l.strip() for l in raw.split('\n') if l.startswith('kt-sql: HTTP')]
-    m = re.search(marker + r'[^"\\]*', raw)
-    if st[-1:] != ['kt-sql: HTTP 200'] or not m:
-        return [f'NOT OK: {st[-1:] or "no status"}: ' + raw[:200].replace('\n', ' ')], 'NOT OK'
-    line = m.group(0)
+    bad = lambda why: ([f'NOT OK: {why}: ' + raw[:200].replace('\n', ' ')], 'NOT OK')
+    if st != ['kt-sql: HTTP 200']:
+        return bad(st[-1:] or 'no status')
+    try:
+        rows = json.loads(raw[:raw.index('\nkt-sql: HTTP')].strip())
+    except ValueError:
+        return bad('the rows are not one JSON array')
+    if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) and set(r) == {'line'} and isinstance(r['line'], str) for r in rows):
+        return bad('the rows are not all {"line": <text>}')
+    lines = [r['line'] for r in rows]
+    hits = [x for x in lines if x.startswith(marker + ' ')]
+    if len(hits) != 1 or lines[-1] != hits[0] or any(x not in COMMIT_TAGS for x in lines[:-1]):
+        return bad(f'want the command tags {sorted(COMMIT_TAGS)} then one {marker} row last, got {[x[:30] for x in lines]}')
+    line = hits[0]
+    if marker == 'WBP_SETUP' and not re.fullmatch(r'WBP_SETUP item [0-9a-f]{32} hist \d+ log 0', line):
+        return [f'NOT OK: {line}'], 'NOT OK'
     if marker == 'WBP_TEARDOWN' and not re.fullmatch(r'WBP_TEARDOWN removed owners 1 organizations 1 clients 1 log_backstop \d+ remaining 0', line):
         return [f'NOT OK: {line}'], 'NOT OK'
     return [line, 'OK'], 'OK'
@@ -823,7 +841,20 @@ def selftest():
         got = pre_report(env('WBP_PRE', d))[1]
         print(('ok   ' if got == want else 'FAIL ') + f'{nm}: {got} (want {want})')
         fails += got != want
-    td_ok = '[{"current_setting": "WBP_TEARDOWN removed owners 1 organizations 1 clients 1 log_backstop 0 remaining 0"}]\nkt-sql: HTTP 200\n'
+    # the row layout copied from this venue's real answers to the same file layout (k1/nas/d2-11-teardown.out, d2-6-setup.out:
+    # SET, SET, DO from the guard, SET, DO from the body, then the selected line), only the selected line's text is WB-P's
+    real = lambda line: json.dumps([{'line': 'SET'}, {'line': 'SET'}, {'line': 'DO'}, {'line': 'SET'}, {'line': 'DO'}, {'line': line}]) + '\nkt-sql: HTTP 200\n'
+    td_ok = real('WBP_TEARDOWN removed owners 1 organizations 1 clients 1 log_backstop 0 remaining 0')
+    su_ok = real('WBP_SETUP item ' + 'a' * 32 + ' hist 1 log 0')
+    for nm, raw, want, mk in (('setup as specified', su_ok, 'OK', 'WBP_SETUP'),
+                              ('setup: an extra command row after the line', applied('setup extra row', su_ok, su_ok.replace('}]\nkt-sql', '}, {"line": "DO"}]\nkt-sql')), 'NOT OK', 'WBP_SETUP'),
+                              ('setup: the line cut', applied('setup cut', su_ok, su_ok.replace(' log 0"', ' lo"')), 'NOT OK', 'WBP_SETUP'),
+                              ('teardown: rows under another key', applied('teardown key', td_ok, td_ok.replace('{"line": "WBP_TEARDOWN', '{"current_setting": "WBP_TEARDOWN')), 'NOT OK', 'WBP_TEARDOWN'),
+                              ('teardown: the line twice', applied('teardown twice', td_ok, td_ok.replace('[{"line": "SET"}', '[{"line": "WBP_TEARDOWN removed owners 1 organizations 1 clients 1 log_backstop 0 remaining 0"}', 1)), 'NOT OK', 'WBP_TEARDOWN')):
+        n += 1
+        got = commit_report(raw, mk)[1]
+        print(('ok   ' if got == want else 'FAIL ') + f'{nm}: {got} (want {want})')
+        fails += got != want
     for nm, raw, want in (('teardown as specified', td_ok, 'OK'),
                           ('teardown: rows remain', applied('teardown remainder', td_ok, env('XX', {}).replace('P0001: XX {}', 'P0001: wbp teardown: rows remain, nothing removed: {public.x.y 1}')), 'NOT OK'),
                           ('teardown: refused (found 0)', applied('teardown found 0', td_ok, td_ok.replace('owners 1', 'owners 0')), 'NOT OK')):
