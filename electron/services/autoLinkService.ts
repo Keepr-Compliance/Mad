@@ -208,6 +208,40 @@ interface TransactionInfo {
 // ============================================
 
 /**
+ * BACKLOG-4274: the linker's own match keys, exported so the scoped link
+ * (`backgroundSync/scopedLink.ts`) selects contacts by exactly the test this
+ * linker applies. One copy: `getContactInfo`, `findCandidateEmailsWithMatch` and
+ * `findMessagesByContactPhones` call these.
+ */
+
+/** A contact email as the linker matches it against `email_participants.email_address`. */
+export function contactEmailKey(email: string): string {
+  return email.toLowerCase().trim();
+}
+
+/**
+ * A contact's stored `contact_phones.phone_e164` values as the linker reads them:
+ * `normalizePhone` (E.164; an `@` value is kept lowercased), unparseable values
+ * dropped. Order and duplicates are kept: one `LIKE` arm per value.
+ */
+export function contactPhonesE164(phoneE164Values: readonly string[]): string[] {
+  return phoneE164Values
+    .map((p) => normalizePhone(p))
+    .filter((p): p is string => p !== null);
+}
+
+/**
+ * The substring a text's `participants_flat` must contain for this phone to match
+ * (`participants_flat LIKE '%key%'`): the digits, last 10 of them.
+ * `participants_flat` may store a number with or without its country code
+ * ("12065550142" vs "2065550142"), so the last 10 digits find both.
+ */
+export function phoneLikeKey(phoneE164: string): string {
+  const digits = phoneE164.replace(/\D/g, "");
+  return digits.length > 10 ? digits.slice(-10) : digits;
+}
+
+/**
  * Get a contact's email addresses and phone numbers
  */
 async function getContactInfo(contactId: string): Promise<ContactInfo | null> {
@@ -220,13 +254,11 @@ async function getContactInfo(contactId: string): Promise<ContactInfo | null> {
 
   // Get all email addresses for this contact
   const emailRows = dbAll<{ email: string }>(AUTOLINK_CONTACT_EMAILS_SQL, [contactId]);
-  const emails = emailRows.map((r) => r.email.toLowerCase().trim());
+  const emails = emailRows.map((r) => contactEmailKey(r.email));
 
   // Get all phone numbers for this contact
   const phoneRows = dbAll<{ phone_e164: string }>(AUTOLINK_CONTACT_PHONES_SQL, [contactId]);
-  const phoneNumbers = phoneRows
-    .map((r) => normalizePhone(r.phone_e164))
-    .filter((p): p is string => p !== null);
+  const phoneNumbers = contactPhonesE164(phoneRows.map((r) => r.phone_e164));
 
   // BACKLOG-1340: Sentry breadcrumb for contact email resolution diagnostics
   hostErrorReporter.addBreadcrumb({
@@ -345,7 +377,7 @@ async function findCandidateEmailsWithMatch(
   // Filter out user's own email from contact emails
   // The user's email should never be treated as a contact
   const contactEmails = emails.filter((email) => {
-    const normalizedEmail = email.toLowerCase().trim();
+    const normalizedEmail = contactEmailKey(email);
     return normalizedEmail !== userEmail;
   });
 
@@ -369,7 +401,7 @@ async function findCandidateEmailsWithMatch(
   //     in normalized lowercase form — exact match, indexed, BCC-aware.
   //   - Normalization to lowercase happens at INSERT time, so the WHERE
   //     clause is `ep.email_address IN (?, ?, ...)` against the index.
-  const emailParams = contactEmails.map((e) => e.toLowerCase().trim());
+  const emailParams = contactEmails.map((e) => contactEmailKey(e));
 
   // BACKLOG-2311: Address filtering moved OUT of SQL and into JS.
   //
@@ -556,14 +588,9 @@ async function findMessagesByContactPhones(
   // BACKLOG-1560: Extra param for ignored_communications SQL-level suppression
   const params: (string | number)[] = [userId, transactionId, transactionId, transactionId];
 
-  // Add phone patterns — use last 10 digits for suffix matching.
-  // participants_flat may store phones with or without country code
-  // (e.g. "12065550142" vs "2065550142"), so matching on the last 10
-  // digits ensures both formats are found.
+  // Add phone patterns — the last 10 digits, suffix matching (phoneLikeKey).
   for (const phone of phoneNumbers) {
-    const digits = phone.replace(/\D/g, "");
-    const matchDigits = digits.length > 10 ? digits.slice(-10) : digits;
-    params.push(`%${matchDigits}%`);
+    params.push(`%${phoneLikeKey(phone)}%`);
   }
 
   // Add date range
