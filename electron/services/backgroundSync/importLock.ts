@@ -9,7 +9,7 @@
  * - `runBackground` never waits: it is refused while another background run or
  *   any interactive lease is held. The run gets its own AbortSignal.
  * - `beforeInteractive` is counted from the moment it is called (so no tick can
- *   take the lock while the click waits), aborts a held "full" run, waits at most
+ *   take the lock while the click waits), aborts a held "full" or "email" run, waits at most
  *   `waitMs`, and returns a LEASE the caller holds until its own run has finished
  *   (try/finally; P3 wires the callers). Leases are counted: a second interactive
  *   caller while one is held also gets "ok"; the services' own flags keep today's
@@ -77,19 +77,19 @@ export class ImportLock {
   }
 
   /**
-   * Aborts the held background run's signal only when its kind is "full"; waits at most `waitMs` for it to end.
-   * The caller holds the lease until its own run has finished (try/finally) — P3 wires it.
+   * Aborts the held background run's signal when its kind is "full" or "email"; waits at most `waitMs` for it to
+   * end. The caller holds the lease until its own run has finished (try/finally) — P3 wires it.
    *
-   * A "fast" run is bounded (2,000 rows) and finishes. An "email" run is not aborted as written, so a click may
-   * wait up to `waitMs` behind it and then get "busy"; P4 decides whether its background run is abortable at safe
-   * points (should-fix 10).
+   * A "fast" run is bounded (2,000 rows) and finishes, so it is waited for, not aborted. An "email" run is
+   * network-bound, so it is aborted like a full walk (Q4); the email check stops at its next safe point. Aborting
+   * an "email" run also cancels that tick's fast texts check, which the next tick runs again.
    */
   async beforeInteractive(): Promise<{ result: "ok"; lease: InteractiveLease } | { result: "busy" }> {
     // Counted at entry: from here no background run can start, during the wait included.
     this.leases++;
     const held = this.held;
     if (held) {
-      if (held.kind === "full") held.controller.abort();
+      if (held.kind === "full" || held.kind === "email") held.controller.abort();
       let timer: unknown = null;
       const timedOut = new Promise<"timeout">((resolve) => {
         timer = this.deps.setTimeout(() => resolve("timeout"), this.deps.waitMs ?? INTERACTIVE_WAIT_MS);

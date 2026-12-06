@@ -441,8 +441,9 @@ export class BackgroundSyncScheduler {
       let stored = 0;
       let linked = 0;
       let ranFull = false;
-      // "full" whenever a full walk or a full link may run, so a click aborts it at the next pair (MF4).
-      const kind = full || emailFull || this.fullLinkOwed.has(userId) ? "full" : "fast";
+      // "full" whenever a full walk or a full link may run, so a click aborts it at the next pair (MF4). "email" when
+      // only a non-full email step is due: network-bound, so a click aborts it too (Q4). Otherwise "fast" (waited for).
+      const kind = full || emailFull || this.fullLinkOwed.has(userId) ? "full" : emailDue ? "email" : "fast";
       const run = await this.deps.lock.runBackground(kind, async (lockSignal) => {
         const signal = anySignal(lockSignal, tickAbort.signal);
         const texts = await this.runCheck(() => this.deps.texts.run(userId, { full, signal }));

@@ -500,6 +500,25 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
     });
   });
 
+  describe("Q4: the lock kind — 'full' for any full walk or owed link, 'email' for a non-full email step, else 'fast'", () => {
+    it("ticks t0..t6: full (both full), full (email full only), fast ×4, email (non-full email due)", async () => {
+      const h = harness();
+      const kinds: string[] = [];
+      const real = h.lock.runBackground.bind(h.lock);
+      jest.spyOn(h.lock, "runBackground").mockImplementation((kind, fn) => {
+        kinds.push(kind);
+        return real(kind, fn);
+      });
+      h.email.run.mockResolvedValueOnce(emailResult({ skipped: "offline" }));
+      await h.scheduler.start();
+      await h.onSettings(1);
+      for (let i = 0; i < 6; i++) await h.advance(MIN);
+      expect(h.texts.run.mock.calls.map((c) => c[1].full)).toEqual([true, false, false, false, false, false, false]);
+      expect((h.email.run.mock.calls as unknown as Array<[string, { full: boolean }]>).map((c) => c[1].full)).toEqual([true, true, false]);
+      expect(kinds).toEqual(["full", "full", "fast", "fast", "fast", "fast", "email"]);
+    });
+  });
+
   describe("change 4: a full walk is due when the last one was another user's", () => {
     const callsFor = (m: jest.Mock, userId: string) =>
       (m.mock.calls as unknown as Array<[string, { full: boolean }]>).filter((c) => c[0] === userId).map((c) => c[1].full);
