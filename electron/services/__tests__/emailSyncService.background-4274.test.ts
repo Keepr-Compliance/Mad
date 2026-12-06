@@ -1508,3 +1508,39 @@ describe("C-RECONNECT: a mailbox whose rows are all under its old account id", (
     }
   });
 });
+
+// ===========================================================================
+// A GAP ROUND THAT IS CANCELLED PART-WAY DOES NOT COMPLETE THE GAP (review B2).
+// Gmail reports no "more"; 300 rows is under its cap, so only the abort tells
+// this round apart from a complete one.
+// ===========================================================================
+describe("an aborted gap round leaves the gap and the mark unchanged", () => {
+  for (const provider of ["gmail", "outlook"] as const) {
+    it(provider, async () => {
+      connect(provider);
+      const acct = provider === "gmail" ? GMAIL_ACCT : OUTLOOK_ACCT;
+      const cap = provider === "gmail" ? 2000 : 1000;
+      seedStateRow(acct, provider === "gmail" ? "google" : "microsoft", "2026-06-10T00:00:00.000Z");
+      const box = mailbox(provider, cap * 3, "2026-07-20T12:00:00.000Z");
+      const run = new AbortController();
+      const full = serve(box, cap);
+      (provider === "gmail" ? mockGmailSearch : mockOutlookSearch).mockImplementation(
+        async (o: RangeCall & { onPagingEnd?: (end: { moreAvailable: boolean }) => void }) => {
+          if (o.before) {
+            run.abort();
+            o.onPagingEnd?.({ moreAvailable: true });
+            return (await full(o)).slice(0, 300);
+          }
+          const r = await full(o);
+          o.onPagingEnd?.({ moreAvailable: r.length >= cap });
+          return r;
+        },
+      );
+
+      const r = await emailSyncService.precacheEmails(USER, undefined, { signal: run.signal, maxGapRounds: 2 });
+
+      expect(r.mailboxes?.find((m) => m.provider === provider)?.carry.gap).not.toBeNull();
+      expect(persistedMark(acct)).toBe("2026-06-10T00:00:00.000Z");
+    });
+  }
+});
