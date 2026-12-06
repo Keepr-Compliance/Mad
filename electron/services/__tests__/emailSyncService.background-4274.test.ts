@@ -1234,3 +1234,35 @@ describe("gap rounds report progress (ruling after run A, should-fix)", () => {
     ]);
   });
 });
+
+// ===========================================================================
+// The 5-minute floor of the background check counts EVERY precache start,
+// manual syncs included (plan should-fix 3). The service records it per user.
+// ===========================================================================
+describe("getLastPrecacheStartedAt", () => {
+  it("records each user's last start; another user's stays null; a refused (busy) call is not a start", async () => {
+    const B = "user-4274-floor-b";
+    const before = emailSyncService.getLastPrecacheStartedAt(B);
+    expect(before).toBeNull();
+
+    let release: () => void = () => undefined;
+    mockOutlookSearch.mockImplementationOnce(() => new Promise((res) => (release = () => res([]))));
+    const t0 = Date.now();
+    const held = emailSyncService.precacheEmails(USER);
+    try {
+      await new Promise((r) => setTimeout(r, 5));
+      const started = emailSyncService.getLastPrecacheStartedAt(USER);
+      expect(started).not.toBeNull();
+      expect(started!).toBeGreaterThanOrEqual(t0);
+      await new Promise((r) => setTimeout(r, 5));
+
+      const refused = await emailSyncService.precacheEmails(USER);
+      expect(refused.alreadyInProgress).toBe(true);
+      expect(emailSyncService.getLastPrecacheStartedAt(USER)).toBe(started);
+      expect(emailSyncService.getLastPrecacheStartedAt(B)).toBeNull();
+    } finally {
+      release();
+      await held;
+    }
+  });
+});
