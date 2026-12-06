@@ -115,7 +115,7 @@ describe("BACKLOG-4274 C-PREF-1: preferences hand-off to the background sync sch
   });
 
   it("stale-read guard: a get in flight, an update sets Off, the get resolves with the old bag → only the Off is handed over", async () => {
-    let releaseRead: (v: unknown) => void = () => undefined;
+    let releaseRead: (v: Record<string, unknown>) => void = () => undefined;
     cloud.getPreferences.mockImplementationOnce(() => new Promise((r) => (releaseRead = r)));
     const pendingGet = call("preferences:get", USER);
     cloud.getPreferences.mockResolvedValueOnce(ON);
