@@ -1485,6 +1485,13 @@ function classifyMailboxError(error: unknown): "token_expired" | "network" | "ot
 class EmailSyncService {
   private precacheInProgress = false;
   /**
+   * BACKLOG-4274 P4: when each user's last precache started (any caller: a
+   * manual sync, the sign-in path, the background check). The check's 5-minute
+   * floor reads it, so a background fetch does not follow a manual one at once.
+   * In memory, keyed by user; a refused (busy) call is not a start.
+   */
+  private lastPrecacheStartByUser = new Map<string, number>();
+  /**
    * BACKLOG-2856: the in-flight pre-cache's cancellation handle, mirroring
    * `MacOSMessagesImportService`'s own `abortController`. Non-null only while a
    * run is in progress; `requestPrecacheCancellation` aborts it and every loop
@@ -2466,6 +2473,11 @@ class EmailSyncService {
     }
   }
 
+  /** BACKLOG-4274 P4: when this user's last precache started (epoch ms), or null. */
+  getLastPrecacheStartedAt(userId: string): number | null {
+    return this.lastPrecacheStartByUser.get(userId) ?? null;
+  }
+
   requestPrecacheCancellation(): boolean {
     if (!this.precacheInProgress || !this.precacheAbortController) {
       logService.info(
@@ -2501,6 +2513,7 @@ class EmailSyncService {
       return { fetched: 0, stored: 0, error: "Precache already in progress", alreadyInProgress: true };
     }
     this.precacheInProgress = true;
+    this.lastPrecacheStartByUser.set(userId, Date.now());
     // BACKLOG-2856: the force run's staging handle, held here so every exit path
     // — success, thrown error, or the `finally` below — can drop it. Live is
     // untouched until `swapEmailStagingIntoLive`, so an abandoned run costs two
