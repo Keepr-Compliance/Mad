@@ -35,7 +35,11 @@ import { supportTrace } from "./supportAccess/trace";
 import { countEmailsByUser, getEmailByExternalId } from "./db/emailDbService";
 // BACKLOG-3056: the two ends of the locally cached window, read together. See
 // the gap comment in `precacheEmails`.
-import { getCachedEmailSentAtBounds } from "./db/emailCacheWindow";
+import {
+  getCachedEmailSentAtBounds,
+  getNewestCachedReceiptForAccount,
+  getNewestCachedReceiptForSource,
+} from "./db/emailCacheWindow";
 import type { BulkMailHeaders } from "../utils/bulkMailHeaders";
 import { CURRENT_DERIVATION_VERSION } from "../utils/derivationVersion";
 import { reprocessEmailDerivations } from "./emailDerivationReprocessService";
@@ -77,6 +81,7 @@ function drainOcrAfterSync(): void {
 // new export there would arrive `undefined` and render `dbMs=NaN`. The pure
 // module is unmocked, and reports 0 when nothing instrumented ran.
 import { readDbTimeMs } from "./db/core/dbTiming";
+import { advanceReconciledMark, getReconciledMark } from "./db/emailSyncStateService";
 import gmailFetchService from "./gmailFetchService";
 import outlookFetchService from "./outlookFetchService";
 import {
@@ -130,6 +135,26 @@ export const EMAIL_FETCH_SAFETY_CAP = 2000;
  * transactionSyncTrigger reuses the exact same threshold.
  */
 export const EMAIL_CACHE_FRESHNESS_MS = 10 * 60 * 1000; // 10 minutes
+
+/**
+ * BACKLOG-4274 P4: every non-force incremental start reaches 30 minutes behind
+ * the point it starts from. Catches a message whose receipt stamp precedes the
+ * moment it became visible to the query (delivery into a folder, server lag).
+ * Re-read rows are dropped by `fetchStoreAndDedup`'s pre-check.
+ */
+export const INCREMENTAL_OVERLAP_MS = 30 * 60 * 1000;
+
+/**
+ * BACKLOG-4274 P4: the incremental start for one mailbox — `base` minus the
+ * overlap, never earlier than the configured window `floor`. `base` null (an
+ * account with nothing cached of its own) starts at the floor.
+ */
+export function incrementalStartFrom(base: string | null, floor: Date): Date {
+  if (!base) return floor;
+  const start = new Date(new Date(base).getTime() - INCREMENTAL_OVERLAP_MS);
+  if (Number.isNaN(start.getTime())) return floor;
+  return start > floor ? start : floor;
+}
 
 // ============================================
 // TASK-2070: Provider error classification
@@ -590,6 +615,22 @@ async function persistEmailAttachmentMetadata(args: {
   }
 }
 
+/** What one `fetchStoreAndDedup` call did (BACKLOG-4274 P4 adds the last four). */
+interface StoreRoundResult {
+  fetched: number;
+  stored: number;
+  errors: number;
+  duplicates: number;
+  /** Local `emails.id`s inserted, populated only after the transaction committed. */
+  insertedIds: string[];
+  /** Rows not on disk after this call, with their receipt time. */
+  failed: Array<{ externalId: string; receivedAt: string | null }>;
+  /** False only when the batch's transaction threw before or at COMMIT. */
+  committed: boolean;
+  /** True when the disconnect gate stopped the call before any write. */
+  disconnected: boolean;
+}
+
 async function fetchStoreAndDedup(params: {
   provider: "outlook" | "gmail";
   fetchFn: () => Promise<StoreableEmail[]>;
@@ -625,12 +666,18 @@ async function fetchStoreAndDedup(params: {
    * late for a later round of a run that initialized earlier.
    */
   mailboxGeneration?: number;
+  /**
+   * BACKLOG-4274 P4: called with the local `emails.id`s this batch inserted,
+   * AFTER its transaction committed — never before, and never for a batch whose
+   * transaction threw. A throw from the sink is swallowed: the rows are stored.
+   */
+  onStored?: (emailIds: string[]) => void;
   // BACKLOG-1831: cache HITS for this batch = writePlan.duplicates (exact dupes,
   // already cached) + writePlan.resurrections.length (re-deliveries remapped in
   // place, i.e. the message was already cached under a different provider id).
   // `stored` is the cache MISSES. Surfacing these turns the already-computed
   // dedup signal into the experiment's success metric.
-}): Promise<{ fetched: number; stored: number; errors: number; duplicates: number }> {
+}): Promise<StoreRoundResult> {
   const { provider, fetchFn, userId, seenIds, ingestSourceOverride, getAttachmentsFn, force } = params;
   const mailboxProvider: MailboxProvider = provider === "outlook" ? "microsoft" : "google";
   const mailboxGeneration = params.mailboxGeneration ?? currentMailboxGeneration(mailboxProvider);
@@ -643,8 +690,25 @@ async function fetchStoreAndDedup(params: {
     );
     return true;
   };
-  const nothingWritten = { fetched: 0, stored: 0, errors: 0, duplicates: 0 };
+  const nothingWritten: StoreRoundResult = {
+    fetched: 0,
+    stored: 0,
+    errors: 0,
+    duplicates: 0,
+    insertedIds: [],
+    failed: [],
+    committed: false,
+    disconnected: true,
+  };
   if (disconnectedSinceFetchStarted("before-fetch")) return nothingWritten;
+  // BACKLOG-4274 P4: rows whose INSERT failed (per-row catch, or the whole
+  // batch when the transaction itself threw), with their receipt time, and
+  // whether the batch's transaction COMMITTED. `stored`/`errors` keep their
+  // historical meaning; a COMMIT-time throw leaves `stored` counted and
+  // `errors` at 0 in the catch below, so neither can say "this is on disk".
+  const failedRows: Array<{ externalId: string; receivedAt: string | null }> = [];
+  let committed = true;
+  let insertedIds: string[] = [];
   let fetched = 0;
   let stored = 0;
   let errors = 0;
@@ -808,6 +872,9 @@ async function fetchStoreAndDedup(params: {
   // BACKLOG-1769: also enter the transaction when there are only resurrection
   // remaps (re-deliveries) and nothing brand-new to insert.
   if (emailsToInsert.length > 0 || writePlan.resurrections.length > 0) {
+    // BACKLOG-4274 P4: anything that throws from here until the transaction
+    // returns leaves this batch off disk.
+    committed = false;
     try {
       const db = getRawDatabase();
       const crypto = await import("crypto");
@@ -1006,6 +1073,10 @@ async function fetchStoreAndDedup(params: {
             stored++;
           } catch (emailError) {
             errors++;
+            failedRows.push({
+              externalId: email.id,
+              receivedAt: toIsoStringOrNull(email.receivedAt ?? email.date),
+            });
             logService.warn(`Failed to store ${provider} email in batch`, "Transactions", {
               error: emailError instanceof Error ? emailError.message : "Unknown",
             });
@@ -1019,6 +1090,17 @@ async function fetchStoreAndDedup(params: {
       // disconnect can land between this check and the write.
       if (disconnectedSinceFetchStarted("before-write")) return nothingWritten;
       runTransaction();
+      committed = true;
+      insertedIds = [...insertedEmailMap.values()];
+      if (insertedIds.length > 0 && params.onStored) {
+        try {
+          params.onStored(insertedIds);
+        } catch (sinkError) {
+          logService.warn("Stored-rows sink threw; the rows are stored", "EmailSyncService", {
+            error: sinkError instanceof Error ? sinkError.message : "Unknown",
+          });
+        }
+      }
 
       // BACKLOG-1769: surface resurrection remaps for observability (ghost fix).
       if (writePlan.resurrections.length > 0) {
@@ -1047,6 +1129,17 @@ async function fetchStoreAndDedup(params: {
         force,
       });
     } catch (batchError) {
+      // BACKLOG-4274 P4: a throw before or at COMMIT means NOTHING of this
+      // batch is on disk, whatever the per-row counters say.
+      if (!committed) {
+        failedRows.length = 0;
+        for (const email of emailsToInsert) {
+          failedRows.push({
+            externalId: email.id,
+            receivedAt: toIsoStringOrNull(email.receivedAt ?? email.date),
+          });
+        }
+      }
       // If the entire batch transaction fails, log and count all as errors
       errors += emailsToInsert.length - stored;
       logService.warn(`Batch email insert failed for ${provider}`, "Transactions", {
@@ -1068,7 +1161,16 @@ async function fetchStoreAndDedup(params: {
   // BACKLOG-1831: cache hits = exact duplicates + resurrection remaps (both mean
   // "already in the local cache"). `stored` is the misses.
   const duplicates = writePlan.duplicates + writePlan.resurrections.length;
-  return { fetched, stored, errors, duplicates };
+  return {
+    fetched,
+    stored,
+    errors,
+    duplicates,
+    insertedIds,
+    failed: failedRows,
+    committed,
+    disconnected: false,
+  };
 }
 
 /**
@@ -1141,6 +1243,240 @@ function resolvePrecacheBuild(): string {
   return packageVersion && packageVersion.length > 0 ? packageVersion : "unknown";
 }
 
+// ============================================
+// BACKLOG-4274 P4 — RUN OPTIONS, THE PER-MAILBOX CARRY AND REPORT
+// ============================================
+
+/**
+ * Outlook's incremental round returns at most `MAX_GRAPH_PAGES` (10) pages of
+ * `$top=100` (`outlookFetchService.ts:370, :880`). That constant is not
+ * exported; this one must move with it. A returned length AT this value means
+ * the round may have stopped before the oldest message in its window.
+ */
+export const OUTLOOK_ROUND_CAP = 1000;
+/** Gmail's list is cut at the `maxResults` the round passes. */
+export const GMAIL_ROUND_CAP = EMAIL_FETCH_SAFETY_CAP;
+/** Gap rounds per mailbox per run (MF4). */
+export const DEFAULT_MAX_GAP_ROUNDS = 2;
+/** A row that fails to store on this many consecutive runs stops holding the mark. */
+export const ROW_FAILURE_SKIP_AFTER = 3;
+
+/**
+ * What a caller keeps for one mailbox account BETWEEN runs (in memory). All
+ * values are ISO receipt times. `before` is inclusive.
+ */
+export interface MailboxCarry {
+  /** Receipt time up to which the last complete incremental round covered. */
+  mark: string | null;
+  /** A truncated window not yet walked. */
+  gap: { after: string; before: string } | null;
+  /** Newest receipt seen while `gap` is open; becomes the mark when it closes. */
+  pendingMark: string | null;
+}
+
+export interface MailboxRunReport {
+  provider: "outlook" | "gmail";
+  accountId: string | null;
+  /** A provider fetch was made for this mailbox. */
+  attempted: boolean;
+  /** Why it was not attempted, when it was not. */
+  skippedReason?: "skip_account" | "no_floor" | "not_ready";
+  /** Round 1 resolved, was not aborted, was under the cap, committed, no held row. */
+  complete: boolean;
+  /** Round 1 (or the last gap round) returned the provider's cap. */
+  truncated: boolean;
+  /** The carry to hand back on the next run. */
+  carry: MailboxCarry;
+  /** Rows inserted for this mailbox this run (all rounds). */
+  stored: number;
+  gapRounds: number;
+  /** Failed rows still holding the mark below them. */
+  failedRowsHeld: number;
+  errorClass: "token_expired" | "network" | "other" | null;
+}
+
+export interface PrecacheRunOptions {
+  force?: boolean;
+  /**
+   * A scheduler check (BACKLOG-4274): skips the repair pass, the network
+   * preference read, the backfill round, network retries and the info lines;
+   * one count-only `[BackgroundSync] email` line instead.
+   */
+  background?: boolean;
+  /** Aborts THIS run only; linked into the run's own controller. */
+  signal?: AbortSignal;
+  /** The window floor, read by the caller; skips the network preference read. */
+  windowMonths?: number;
+  /** In-memory carry per mailbox account id, from the previous run. */
+  carryByAccount?: Readonly<Record<string, MailboxCarry>>;
+  /** Mailbox account ids in back-off: not fetched this run. */
+  skipAccounts?: readonly string[];
+  /** Local `emails.id`s after each committed batch. */
+  onStored?: (emailIds: string[]) => void;
+  /** Write the `sync_outcomes` row. Default true; false when `scheduled`. */
+  recordOutcome?: boolean;
+  /**
+   * A run started by the background scheduler (background OR full). Such a run
+   * never rejects: an unexpected throw comes back as `runFailed`. Implied by
+   * `background`.
+   */
+  scheduled?: boolean;
+  maxGapRounds?: number;
+}
+
+const EMPTY_CARRY: MailboxCarry = { mark: null, gap: null, pendingMark: null };
+
+function laterIso(a: string | null, b: string | null): string | null {
+  if (!a) return b;
+  if (!b) return a;
+  return new Date(a).getTime() >= new Date(b).getTime() ? a : b;
+}
+
+function earlierIso(a: string | null, b: string | null): string | null {
+  if (!a) return b;
+  if (!b) return a;
+  return new Date(a).getTime() <= new Date(b).getTime() ? a : b;
+}
+
+/** Raw facts about one provider round, captured BEFORE `seenIds` filtering. */
+interface RoundCapture {
+  /** Length of the array the provider call returned. */
+  returned: number;
+  /** Newest receipt time in the batch, ignoring values after `nowMs`. */
+  newest: string | null;
+  /**
+   * Oldest receipt time in the batch — the MIN over the whole batch, never by
+   * position: Gmail's list order is provider behaviour this code does not rely
+   * on (UNTRACED).
+   */
+  oldest: string | null;
+  /** The run's (or mailbox's) signal was aborted when the call returned. */
+  abortedAtReturn: boolean;
+  /** The call resolved (did not throw). */
+  settled: boolean;
+  /** Provider ids in the batch. */
+  ids: string[];
+  /**
+   * The provider said it had more for this window than it returned (Outlook's
+   * `onPagingEnd`: a continuation on the last page, the page cap, or a cancel).
+   * Read beside the count: a short page is not proof of the end.
+   */
+  moreAvailable: boolean;
+}
+
+function newRoundCapture(): RoundCapture {
+  return { returned: 0, newest: null, oldest: null, abortedAtReturn: false, settled: false, ids: [], moreAvailable: false };
+}
+
+/**
+ * Wrap a provider call so the round's raw length and receipt range are known.
+ * The call is AWAITED, never raced against the signal: a precache must not
+ * return while one of its provider calls is still running (MF5).
+ */
+function captureRound(
+  fetch: (onPagingEnd: (end: { moreAvailable: boolean }) => void) => Promise<StoreableEmail[]>,
+  signal: AbortSignal,
+  nowMs: number,
+  capture: RoundCapture,
+): () => Promise<StoreableEmail[]> {
+  return async () => {
+    capture.moreAvailable = false;
+    const emails = await fetch((end) => {
+      capture.moreAvailable = end.moreAvailable;
+    });
+    capture.settled = true;
+    capture.abortedAtReturn = signal.aborted;
+    capture.returned = emails.length;
+    for (const email of emails) {
+      capture.ids.push(email.id);
+      const receipt = toIsoStringOrNull(email.receivedAt ?? email.date);
+      if (!receipt) continue;
+      capture.oldest = earlierIso(capture.oldest, receipt);
+      if (new Date(receipt).getTime() <= nowMs) {
+        capture.newest = laterIso(capture.newest, receipt);
+      }
+    }
+    return emails;
+  };
+}
+
+export interface PrecacheRunResult {
+  fetched: number;
+  stored: number;
+  error?: string;
+  /**
+   * BACKLOG-4274 P4: set on the refusal when another precache holds the run
+   * flag. Typed so a caller does not have to match the `error` text, which
+   * stays as it was.
+   */
+  alreadyInProgress?: true;
+  /** BACKLOG-4274 P4: one entry per connected mailbox (non-force runs). */
+  mailboxes?: MailboxRunReport[];
+  /** BACKLOG-4274 P4: a background run threw; see `precacheEmails`. */
+  runFailed?: "token_expired" | "network" | "other";
+  /**
+   * BACKLOG-2856: the user stopped the run via `requestPrecacheCancellation`.
+   * Set only when the abort was observed BEFORE the swap committed — a cancel
+   * that lands after the swap is too late to mean anything and the run reports
+   * its real success, because the mail has already been rebuilt.
+   *
+   * Never accompanied by `error`: a cancel is the user getting what they asked
+   * for, and painting it as a failure would be wrong.
+   */
+  cancelled?: boolean;
+  /** BACKLOG-2856: present only on a force run that reached the swap. */
+  forceSwap?: ForceSwapResult;
+  /**
+   * BACKLOG-3910a: a force run that applied NOTHING because a connected
+   * mailbox did not finish its fetch. Names each such mailbox and whether its
+   * failure was an expired token, so the UI can say which mailbox and what
+   * to do next. Always accompanied by `error`.
+   */
+  forceNotApplied?: ForceNotApplied;
+  // BACKLOG-2127: set ONLY for auth-class (token expiry) failures so the
+  // sync UI can surface a reconnect prompt instead of a green "0 new".
+  // Transient/network failures leave this undefined so the sync still
+  // completes (see AC: NOT_CONNECTED / transient must not error).
+  providerError?: {
+    provider: "microsoft" | "google";
+    message: string;
+    tokenExpired: boolean;
+  };
+}
+
+/** One mailbox's state inside one `precacheEmails` run (BACKLOG-4274 P4). */
+interface MailboxRun {
+  provider: "outlook" | "gmail";
+  accountId: string | null;
+  /** Start of the incremental ("top") round. */
+  since: Date;
+  /** Coverage the mark may not fall below: carry mark or persisted mark. */
+  prior: string | null;
+  inputCarry: MailboxCarry;
+  carry: MailboxCarry;
+  skippedReason?: "skip_account" | "no_floor" | "not_ready";
+  attempted: boolean;
+  /** Round 1 resolved un-aborted and its store committed. */
+  canAdvance: boolean;
+  /** The last round that decided the gap returned the cap. */
+  truncated: boolean;
+  top: RoundCapture | null;
+  topStore: StoreRoundResult | null;
+  /** Provider id → receipt time of rows that failed to store (top + gap rounds). */
+  failedHold: Map<string, string | null>;
+  /** Provider ids returned and not failed (top + gap rounds). */
+  seenOk: Set<string>;
+  stored: number;
+  gapRounds: number;
+  errorClass: "token_expired" | "network" | "other" | null;
+}
+
+function classifyMailboxError(error: unknown): "token_expired" | "network" | "other" {
+  if (isTokenExpiryError(error)) return "token_expired";
+  if (isNetworkError(error)) return "network";
+  return "other";
+}
+
 /**
  * TASK-2066: EmailSyncService encapsulates the full email sync orchestration.
  *
@@ -1149,6 +1485,13 @@ function resolvePrecacheBuild(): string {
  */
 class EmailSyncService {
   private precacheInProgress = false;
+  /**
+   * BACKLOG-4274 P4: when each user's last precache started (any caller: a
+   * manual sync, the sign-in path, the background check). The check's 5-minute
+   * floor reads it, so a background fetch does not follow a manual one at once.
+   * In memory, keyed by user; a refused (busy) call is not a start.
+   */
+  private lastPrecacheStartByUser = new Map<string, number>();
   /**
    * BACKLOG-2856: the in-flight pre-cache's cancellation handle, mirroring
    * `MacOSMessagesImportService`'s own `abortController`. Non-null only while a
@@ -1176,6 +1519,20 @@ class EmailSyncService {
    */
   private precacheAbortController: AbortController | null = null;
   private lastPrecacheCompletedAt: number | null = null;
+  /**
+   * BACKLOG-4274 P4 (MF1): consecutive-run failure count per `user:account:providerId`
+   * for rows whose INSERT failed. In memory: a restart starts the count over,
+   * which only means a failing row holds the mark for up to three more runs.
+   */
+  private rowFailureStreak = new Map<string, number>();
+  /**
+   * BACKLOG-4274 P4: the carry of the last non-force run per `user:account`,
+   * used when the caller passes none (an interactive sync). Without it a
+   * truncation gap larger than one run's round cap would be re-walked from the
+   * top on every manual sync and never reach its bottom. In memory only: a
+   * restart starts from the persisted mark and re-opens the gap.
+   */
+  private carryMemory = new Map<string, MailboxCarry>();
 
   /**
    * Returns true if the email cache was populated recently enough to be trusted.
@@ -2103,6 +2460,25 @@ class EmailSyncService {
    *
    * @returns true if a run was in flight and has been asked to stop.
    */
+  /**
+   * BACKLOG-4274 P4: drop the in-memory carry of one user (or of everyone).
+   * For a session change; the persisted mark is untouched.
+   */
+  forgetMailboxCarry(userId?: string): void {
+    if (!userId) {
+      this.carryMemory.clear();
+      return;
+    }
+    for (const key of [...this.carryMemory.keys()]) {
+      if (key.startsWith(`${userId}:`)) this.carryMemory.delete(key);
+    }
+  }
+
+  /** BACKLOG-4274 P4: when this user's last precache started (epoch ms), or null. */
+  getLastPrecacheStartedAt(userId: string): number | null {
+    return this.lastPrecacheStartByUser.get(userId) ?? null;
+  }
+
   requestPrecacheCancellation(): boolean {
     if (!this.precacheInProgress || !this.precacheAbortController) {
       logService.info(
@@ -2119,40 +2495,8 @@ class EmailSyncService {
   async precacheEmails(
     userId: string,
     onProgress?: EmailPrecacheProgressCallback,
-    options?: { force?: boolean },
-  ): Promise<{
-    fetched: number;
-    stored: number;
-    error?: string;
-    /**
-     * BACKLOG-2856: the user stopped the run via `requestPrecacheCancellation`.
-     * Set only when the abort was observed BEFORE the swap committed — a cancel
-     * that lands after the swap is too late to mean anything and the run reports
-     * its real success, because the mail has already been rebuilt.
-     *
-     * Never accompanied by `error`: a cancel is the user getting what they asked
-     * for, and painting it as a failure would be wrong.
-     */
-    cancelled?: boolean;
-    /** BACKLOG-2856: present only on a force run that reached the swap. */
-    forceSwap?: ForceSwapResult;
-    /**
-     * BACKLOG-3910a: a force run that applied NOTHING because a connected
-     * mailbox did not finish its fetch. Names each such mailbox and whether its
-     * failure was an expired token, so the UI can say which mailbox and what
-     * to do next. Always accompanied by `error`.
-     */
-    forceNotApplied?: ForceNotApplied;
-    // BACKLOG-2127: set ONLY for auth-class (token expiry) failures so the
-    // sync UI can surface a reconnect prompt instead of a green "0 new".
-    // Transient/network failures leave this undefined so the sync still
-    // completes (see AC: NOT_CONNECTED / transient must not error).
-    providerError?: {
-      provider: "microsoft" | "google";
-      message: string;
-      tokenExpired: boolean;
-    };
-  }> {
+    options?: PrecacheRunOptions,
+  ): Promise<PrecacheRunResult> {
     if (this.precacheInProgress) {
       logService.info("[EmailSync] Precache already in progress, skipping", "EmailSync");
       // BACKLOG-2856 — DELIBERATELY NO TERMINAL PROGRESS EVENT ON THIS PATH.
@@ -2167,9 +2511,10 @@ class EmailSyncService {
       // `error` below — and the renderer clears its bar on promise resolution
       // regardless of events, which is the stronger guarantee anyway. Covered at
       // the handler/renderer boundary, not here.
-      return { fetched: 0, stored: 0, error: "Precache already in progress" };
+      return { fetched: 0, stored: 0, error: "Precache already in progress", alreadyInProgress: true };
     }
     this.precacheInProgress = true;
+    this.lastPrecacheStartByUser.set(userId, Date.now());
     // BACKLOG-2856: the force run's staging handle, held here so every exit path
     // — success, thrown error, or the `finally` below — can drop it. Live is
     // untouched until `swapEmailStagingIntoLive`, so an abandoned run costs two
@@ -2180,6 +2525,29 @@ class EmailSyncService {
     const abort = new AbortController();
     this.precacheAbortController = abort;
     const isCancelled = (): boolean => abort.signal.aborted;
+    // BACKLOG-4274 P4: a scheduler check. Never a force run.
+    const isBackground = options?.background === true && !isForce;
+    // The caller's run-scoped signal stops THIS run through the same controller
+    // the Settings Cancel uses, so every existing checkpoint honours it. It is
+    // never a global: a later run is not affected by an earlier signal.
+    const runSignal = options?.signal;
+    const onRunSignalAbort = (): void => abort.abort();
+    if (runSignal) {
+      if (runSignal.aborted) abort.abort();
+      else runSignal.addEventListener("abort", onRunSignalAbort, { once: true });
+    }
+    // Info lines an interactive run writes; a background check writes one
+    // count-only line at the end instead (E6).
+    const runInfo = (message: string, data?: Record<string, unknown>): void => {
+      if (!isBackground) logService.info(message, "EmailSyncService", data);
+    };
+    const trackMarks = !isForce;
+    // A scheduler run (background or full) never rejects and writes no outcome row.
+    const isScheduled = !isForce && (isBackground || options?.scheduled === true);
+    const mailboxReports: MailboxRunReport[] = [];
+    // One network attempt in the background; the next check is the retry.
+    const providerBlock = <T>(fn: () => Promise<T>, label: string): Promise<T> =>
+      isBackground ? fn() : retryOnNetwork(fn, undefined, label);
     // BACKLOG-3903: one scope per provider. Disconnecting a mailbox aborts its
     // provider's rounds (and only those — the other provider's rounds carry on
     // and a disconnect is not reported as the user's Cancel). The user's Cancel
@@ -2259,7 +2627,7 @@ class EmailSyncService {
     let forceStaging: EmailForceStaging | null = null;
     let forceSwap: ForceSwapResult | undefined;
     try {
-    logService.info("Starting email pre-cache", "EmailSyncService", { userId, force: isForce });
+    runInfo("Starting email pre-cache", { userId, force: isForce });
 
     // BACKLOG-2857 — repair rows produced by a superseded derivation, BEFORE any
     // fetching.
@@ -2282,7 +2650,7 @@ class EmailSyncService {
     // is stamped with the current derivation by construction. Running it anyway
     // would rewrite the whole corpus immediately before discarding it — and it
     // writes LIVE, which a force run's whole design is to avoid until the swap.
-    if (!isForce) {
+    if (!isForce && !isBackground) {
     // BACKLOG-2856: the repair pass is the FIRST thing an ordinary re-cache
     // waits through and on a large mailbox it is minutes of it, so it reports
     // before anything fetch-related. `percent` holds at REPAIRING while
@@ -2350,10 +2718,24 @@ class EmailSyncService {
       data: { userId },
     });
 
-    // Read user's cache duration preference
-    const cacheDurationMonths = await getEmailCacheDurationMonths(userId);
+    // Read user's cache duration preference.
+    // BACKLOG-4274 P4: a caller that already holds it (the scheduler reads the
+    // local preferences copy, E9) passes `windowMonths`, and a background check
+    // never makes the network read. With neither, `windowFloor` is null and a
+    // mailbox with no start of its own is not fetched — never a default window.
+    const cacheDurationMonths =
+      options?.windowMonths !== undefined
+        ? options.windowMonths
+        : isBackground
+          ? undefined
+          : await getEmailCacheDurationMonths(userId);
     precacheWindowMonths = cacheDurationMonths;
-    const cacheSinceDate = computeEmailCacheSinceDate(cacheDurationMonths);
+    const windowFloor: Date | null =
+      cacheDurationMonths !== undefined ? computeEmailCacheSinceDate(cacheDurationMonths) : null;
+    // Only a background check without a window reaches the fallback, and on
+    // that path nothing fetches from `cacheSinceDate` (no force, no backfill;
+    // `startFor` reads `windowFloor`).
+    const cacheSinceDate: Date = windowFloor ?? new Date(runStartedAt);
 
     // Incremental: find the latest cached email timestamp.
     //
@@ -2391,13 +2773,11 @@ class EmailSyncService {
     if (cachedBounds?.newest) {
       precacheMode = "re-cache";
     }
-    let fetchSinceDate = cacheSinceDate;
-    if (cachedBounds?.newest) {
-      const latestCached = new Date(cachedBounds.newest);
-      if (latestCached > cacheSinceDate) {
-        fetchSinceDate = latestCached;
-      }
-    }
+    // BACKLOG-4274 P4: the incremental START is no longer read here. It was
+    // `max(cacheSinceDate, MAX(sent_at) over the user)`; it is now decided per
+    // mailbox account, on receipt time, with an overlap — see `startFor` below,
+    // after the tokens are known. `cachedBounds` still feeds the run mode above
+    // and the backfill decision below, unchanged.
 
     // ---------------------------------------------------------------------
     // BACKLOG-3056 — THE GAP THE CLAMP ABOVE CANNOT REACH
@@ -2435,28 +2815,10 @@ class EmailSyncService {
     // a founder decision and is deliberately not smuggled in here.
     const oldestCached = cachedBounds?.oldest ? new Date(cachedBounds.oldest) : null;
     const backfillWindow =
-      oldestCached && cacheSinceDate < oldestCached
+      oldestCached && !isBackground && windowFloor && cacheSinceDate < oldestCached
         ? { after: cacheSinceDate, before: oldestCached }
         : null;
     precacheBackfill = backfillWindow !== null;
-
-    logService.info("Email pre-cache date range computed", "EmailSyncService", {
-      cacheDurationMonths,
-      cacheSinceDate: cacheSinceDate.toISOString(),
-      fetchSinceDate: fetchSinceDate.toISOString(),
-      isIncremental: !!cachedBounds?.newest,
-      // BACKLOG-3056: this bug was found in the founder's own dev log, by
-      // reading `cacheSinceDate` against `fetchSinceDate`. The gap decision is
-      // logged beside them so the same reading answers "and did it backfill?".
-      oldestCached: cachedBounds?.oldest ?? null,
-      backfill: backfillWindow
-        ? {
-            after: backfillWindow.after.toISOString(),
-            before: backfillWindow.before.toISOString(),
-          }
-        : "none",
-      force: isForce,
-    });
 
     const seenEmailIds = new Set<string>();
     // BACKLOG-2960: `totalFetched` / `totalStored` are declared above the `try`
@@ -2477,9 +2839,334 @@ class EmailSyncService {
     const microsoftToken = await databaseService.getOAuthToken(userId, "microsoft", "mailbox");
 
     if (!googleToken && !microsoftToken) {
-      logService.info("No email provider connected, skipping pre-cache", "EmailSyncService");
+      runInfo("No email provider connected, skipping pre-cache");
       return { fetched: 0, stored: 0 };
     }
+
+    // BACKLOG-4274 P4 — WHERE EACH MAILBOX'S INCREMENTAL ROUND STARTS.
+    //
+    // Per mailbox ACCOUNT, from the newest RECEIPT time cached for that account
+    // (future values ignored), minus `INCREMENTAL_OVERLAP_MS`, never earlier
+    // than the configured window. A force run reads none of it: it re-fetches
+    // the whole window by construction (BACKLOG-2856, unchanged).
+    //
+    // The point it starts from, in this order (MF2):
+    //   1. the caller's in-memory carry (`carryByAccount`) — the pending mark
+    //      while a truncation gap is open, else the mark;
+    //   2. the persisted mark `email_sync_state.last_reconciled_at`;
+    //   3. the data seed above.
+    // `prior` is the coverage the mark may never fall below.
+    const runNowIso = new Date(runStartedAt).toISOString();
+    const maxGapRounds = options?.maxGapRounds ?? DEFAULT_MAX_GAP_ROUNDS;
+    const skipAccounts = new Set(options?.skipAccounts ?? []);
+    const openMailboxRun = (
+      provider: "outlook" | "gmail",
+      token: { id?: string | null } | null,
+    ): MailboxRun => {
+      const accountId = token?.id ?? null;
+      const callerCarry = accountId ? options?.carryByAccount?.[accountId] : undefined;
+      const rememberedCarry =
+        !callerCarry && accountId && !isForce ? this.carryMemory.get(`${userId}:${accountId}`) : undefined;
+      let inputCarry: MailboxCarry = callerCarry ?? EMPTY_CARRY;
+      if (rememberedCarry) {
+        // Remembered from an earlier run of this process: used only while the
+        // rows still back it (the newest cached row is at or after what it
+        // claims to have seen). Rows removed since (a Force re-cache, a
+        // restored database) make it stale, and it is dropped.
+        const backed = rememberedCarry.pendingMark ?? rememberedCarry.mark;
+        // Backed by the account's own rows, else by the user's rows of the
+        // same provider (a reconnect: rows keep their old account id).
+        const newest =
+          getNewestCachedReceiptForAccount(userId, accountId as string, runNowIso) ??
+          getNewestCachedReceiptForSource(userId, provider, runNowIso);
+        if (!backed || (newest && new Date(newest).getTime() >= new Date(backed).getTime())) {
+          inputCarry = rememberedCarry;
+        } else {
+          this.carryMemory.delete(`${userId}:${accountId}`);
+        }
+      }
+      const run: MailboxRun = {
+        provider,
+        accountId,
+        since: cacheSinceDate,
+        prior: null,
+        inputCarry,
+        carry: { ...inputCarry },
+        attempted: false,
+        canAdvance: false,
+        truncated: false,
+        top: null,
+        topStore: null,
+        failedHold: new Map(),
+        seenOk: new Set(),
+        stored: 0,
+        gapRounds: 0,
+        errorClass: null,
+      };
+      if (isForce || !token) return run;
+      if (accountId && skipAccounts.has(accountId)) {
+        run.skippedReason = "skip_account";
+        return run;
+      }
+      const persisted = accountId ? getReconciledMark(userId, accountId) : null;
+      run.prior = laterIso(inputCarry.mark, persisted);
+      const seed = accountId ? getNewestCachedReceiptForAccount(userId, accountId, runNowIso) : null;
+      // A mark can only have been set over rows that were stored (or already
+      // present), so the newest cached row is at or after it. When it is NOT
+      // — rows removed since — the start falls back to the rows, so a run
+      // never starts later than the data says it may (no row → the floor).
+      // What BACKS a mark: the account's own rows, else the rows this user
+      // holds for the same provider under any account id. A complete round
+      // that found every row already present (a reconnect: rows keep their old
+      // account id) sets a mark the account's own rows cannot back. Without a
+      // mark the start is the account's OWN rows only (no row → the floor):
+      // another mailbox's rows never set a start.
+      const backing = seed ?? getNewestCachedReceiptForSource(userId, provider, runNowIso);
+      const coverage = run.prior ? (backing ? earlierIso(run.prior, backing) : null) : seed;
+      const base = inputCarry.pendingMark ?? coverage;
+      if (windowFloor) {
+        run.since = incrementalStartFrom(base, windowFloor);
+      } else if (base) {
+        run.since = new Date(new Date(base).getTime() - INCREMENTAL_OVERLAP_MS);
+      } else {
+        run.skippedReason = "no_floor";
+      }
+      return run;
+    };
+    const outlookRun = openMailboxRun("outlook", microsoftToken);
+    const gmailRun = openMailboxRun("gmail", googleToken);
+    const outlookSince = outlookRun.since;
+    const gmailSince = gmailRun.since;
+    const onStoredSink = isForce ? undefined : options?.onStored;
+    const capFor = (provider: "outlook" | "gmail"): number =>
+      provider === "outlook" ? OUTLOOK_ROUND_CAP : GMAIL_ROUND_CAP;
+    /** Truncated: the round returned its cap, or the provider said it has more. */
+    const roundTruncated = (provider: "outlook" | "gmail", c: RoundCapture): boolean =>
+      c.returned >= capFor(provider) || c.moreAvailable;
+
+    /** A `retryOnNetwork` re-run starts the mailbox's round state over. */
+    const beginAttempt = (run: MailboxRun): RoundCapture => {
+      run.carry = { ...run.inputCarry };
+      run.canAdvance = false;
+      run.truncated = false;
+      run.gapRounds = 0;
+      run.top = null;
+      run.topStore = null;
+      run.attempted = true;
+      return newRoundCapture();
+    };
+
+    /** Rows stored count for every round; failures hold the mark for top and gap rounds only. */
+    const noteRound = (
+      run: MailboxRun,
+      capture: RoundCapture | null,
+      result: StoreRoundResult,
+      holds: boolean,
+    ): void => {
+      run.stored += result.stored;
+      if (!holds || !capture) return;
+      const failedIds = new Set(result.failed.map((f) => f.externalId));
+      for (const f of result.failed) run.failedHold.set(f.externalId, f.receivedAt);
+      for (const id of capture.ids) if (!failedIds.has(id)) run.seenOk.add(id);
+    };
+
+    /**
+     * MF1 + MF4: after round 1's store has COMMITTED, decide whether this run
+     * may move the mark at all, and open (or widen) a truncation gap.
+     */
+    const openGapFromTop = (run: MailboxRun, top: RoundCapture, store: StoreRoundResult): void => {
+      run.top = top;
+      run.topStore = store;
+      if (!trackMarks) return;
+      run.canAdvance =
+        top.settled && !top.abortedAtReturn && store.committed && !store.disconnected;
+      if (!run.canAdvance) return;
+      run.truncated = roundTruncated(run.provider, top);
+      if (run.truncated) {
+        const opened = {
+          after: run.since.toISOString(),
+          before: top.oldest ?? run.since.toISOString(),
+        };
+        const open = run.carry.gap;
+        // A second truncation while a gap is open: one interval covering both.
+        run.carry.gap = open
+          ? {
+              after: earlierIso(open.after, opened.after) ?? opened.after,
+              before: laterIso(open.before, opened.before) ?? opened.before,
+            }
+          : opened;
+      }
+      run.carry.pendingMark = laterIso(run.carry.pendingMark, top.newest);
+    };
+
+    /**
+     * MF4: walk an open gap with an upper bound that strictly decreases, at
+     * most `maxGapRounds` rounds, stopping at the first round that does not
+     * complete. Outlook's `le` is inclusive; Gmail's `before:` is exclusive and
+     * second-granular, so its call is passed one second more.
+     */
+    const walkGap = async (
+      run: MailboxRun,
+      mailboxGeneration: number,
+      search: (
+        after: Date,
+        before: Date,
+        onPagingEnd: (end: { moreAvailable: boolean }) => void,
+      ) => Promise<StoreableEmail[]>,
+      signal: AbortSignal,
+      getAttachmentsFn?: (messageId: string) => Promise<Array<{ id: string; name: string; contentType: string; size: number }>>,
+    ): Promise<void> => {
+      const stepMs = run.provider === "outlook" ? 1 : 1000;
+      while (
+        run.carry.gap &&
+        run.canAdvance &&
+        run.gapRounds < maxGapRounds &&
+        !isCancelled() &&
+        !signal.aborted
+      ) {
+        const { after, before } = run.carry.gap;
+        const beforeMs = new Date(before).getTime();
+        const callBefore = new Date(run.provider === "gmail" ? beforeMs + 1000 : beforeMs);
+        const capture = newRoundCapture();
+        run.gapRounds += 1;
+        const result = await fetchStoreAndDedup({
+          provider: run.provider,
+          mailboxGeneration,
+          fetchFn: captureRound((onPagingEnd) => search(new Date(after), callBefore, onPagingEnd), signal, runStartedAt, capture),
+          userId,
+          seenIds: seenEmailIds,
+          getAttachmentsFn,
+          onStored: onStoredSink,
+        });
+        noteRound(run, capture, result, true);
+        // Gap rounds count in the run's totals like every other round.
+        totalFetched += result.fetched;
+        totalStored += result.stored;
+        // One event per gap round, counts only: this round's new messages
+        // (after de-duplication, as the run's totals count them) added to the
+        // count already shown, so a manual sync's bar is not frozen while the
+        // gap is walked and its count never goes back (BACKLOG-2856). The
+        // percent is held where it is (clamped upward).
+        const shown = progressCurrent + result.fetched;
+        emitProgress({ phase: "fetching", current: shown, total: shown, percent: lastPercent });
+        if (!capture.settled || capture.abortedAtReturn || !result.committed || result.disconnected) {
+          break; // the gap stays as it is
+        }
+        run.carry.pendingMark = laterIso(run.carry.pendingMark, capture.newest);
+        run.truncated = roundTruncated(run.provider, capture);
+        if (!run.truncated) {
+          run.carry.gap = null;
+          break;
+        }
+        let nextBefore = capture.oldest ?? before;
+        if (new Date(nextBefore).getTime() >= beforeMs) {
+          nextBefore = new Date(beforeMs - stepMs).toISOString();
+          logService.warn("Email gap round did not move its upper bound; stepped down", "EmailSyncService", {
+            provider: run.provider,
+            stepMs,
+          });
+        }
+        run.carry.gap =
+          new Date(nextBefore).getTime() < new Date(after).getTime()
+            ? null
+            : { after, before: nextBefore };
+      }
+    };
+
+    /**
+     * MF1 + MF2: the mark moves only when round 1 completed and no gap is open,
+     * to the newest receipt seen, held 1 ms below the oldest row that failed to
+     * store (unless it has failed `ROW_FAILURE_SKIP_AFTER` runs in a row), never
+     * below `prior`. Persisted after the stores above have committed.
+     */
+    const settleMailbox = (run: MailboxRun): void => {
+      if (!trackMarks) return;
+      const held: Array<string | null> = [];
+      let skippedByRule = 0;
+      if (run.accountId) {
+        for (const [externalId, receivedAt] of run.failedHold) {
+          const key = `${userId}:${run.accountId}:${externalId}`;
+          const streak = (this.rowFailureStreak.get(key) ?? 0) + 1;
+          this.rowFailureStreak.set(key, streak);
+          if (streak >= ROW_FAILURE_SKIP_AFTER) skippedByRule += 1;
+          else held.push(receivedAt);
+        }
+        for (const id of run.seenOk) this.rowFailureStreak.delete(`${userId}:${run.accountId}:${id}`);
+      } else {
+        for (const receivedAt of run.failedHold.values()) held.push(receivedAt);
+      }
+      if (skippedByRule > 0) {
+        logService.warn("Email rows skipped after repeated store failures", "EmailSyncService", {
+          provider: run.provider,
+          count: skippedByRule,
+        });
+      }
+
+      if (!run.attempted || !run.canAdvance) {
+        // Unchanged — reported with the coverage already known (carry or disk).
+        run.carry = { ...run.inputCarry, mark: run.prior ?? run.inputCarry.mark };
+      } else if (run.carry.gap) {
+        run.carry = { ...run.carry, mark: run.prior };
+      } else {
+        let candidate = run.carry.pendingMark;
+        if (held.length > 0) {
+          if (held.some((r) => r === null)) {
+            candidate = null;
+          } else {
+            const oldestHeld = (held as string[]).reduce((a, b) => earlierIso(a, b) ?? a);
+            candidate = earlierIso(candidate, new Date(new Date(oldestHeld).getTime() - 1).toISOString());
+          }
+        }
+        const mark = laterIso(run.prior, candidate);
+        run.carry = { mark, gap: null, pendingMark: null };
+        if (run.accountId && mark) {
+          try {
+            advanceReconciledMark(userId, run.accountId, run.provider === "outlook" ? "microsoft" : "google", mark);
+          } catch (markError) {
+            logService.warn("Could not persist the email coverage mark", "EmailSyncService", {
+              provider: run.provider,
+              error: markError instanceof Error ? markError.message : String(markError),
+            });
+          }
+        }
+      }
+
+      if (run.accountId) this.carryMemory.set(`${userId}:${run.accountId}`, run.carry);
+      mailboxReports.push({
+        provider: run.provider,
+        accountId: run.accountId,
+        attempted: run.attempted,
+        ...(run.attempted ? {} : { skippedReason: run.skippedReason ?? "not_ready" }),
+        complete: run.attempted && run.canAdvance && !(run.top && roundTruncated(run.provider, run.top)) && held.length === 0,
+        truncated: run.attempted && run.truncated,
+        carry: run.carry,
+        stored: run.stored,
+        gapRounds: run.gapRounds,
+        failedRowsHeld: held.length,
+        errorClass: run.errorClass,
+      });
+    };
+
+    runInfo("Email pre-cache date range computed", {
+      cacheDurationMonths,
+      cacheSinceDate: cacheSinceDate.toISOString(),
+      fetchSince: {
+        outlook: microsoftToken && !outlookRun.skippedReason ? outlookSince.toISOString() : null,
+        gmail: googleToken && !gmailRun.skippedReason ? gmailSince.toISOString() : null,
+      },
+      isIncremental: !!cachedBounds?.newest,
+      // BACKLOG-3056: this bug was found in the founder's own dev log, by
+      // reading `cacheSinceDate` against the fetch start. The gap decision is
+      // logged beside them so the same reading answers "and did it backfill?".
+      oldestCached: cachedBounds?.oldest ?? null,
+      backfill: backfillWindow
+        ? {
+            after: backfillWindow.after.toISOString(),
+            before: backfillWindow.before.toISOString(),
+          }
+        : "none",
+      force: isForce,
+    });
 
     // BACKLOG-2856: providers this run COULD rebuild, from the connected tokens.
     // BACKLOG-3910a: a force run is applied only when every one of them
@@ -2543,7 +3230,7 @@ class EmailSyncService {
     });
 
     // Fetch from Outlook (no contact filter = all emails)
-    if (microsoftToken && !isCancelled()) {
+    if (microsoftToken && !isCancelled() && !outlookRun.skippedReason) {
       // The count the Outlook rounds report against. `totalFetched` only grows
       // at the very end of the retried block below, so reading it here gives
       // every `retryOnNetwork` attempt the same base as reading it inside would.
@@ -2580,18 +3267,21 @@ class EmailSyncService {
         return outlookReported;
       };
       try {
-        await retryOnNetwork(async () => {
+        await providerBlock(async () => {
           // BACKLOG-3903: bound to the token this initialize loads.
           const outlookMailboxGeneration = currentMailboxGeneration("microsoft");
           const outlookReady = await outlookFetchService.initialize(userId);
           if (outlookReady) {
+            // BACKLOG-4274 P4: round 1's raw length and receipt range.
+            const outlookTop = beginAttempt(outlookRun);
             // Fetch inbox emails (no contact filter fetches all)
             const inboxResult = await fetchStoreAndDedup({
               provider: "outlook",
               mailboxGeneration: outlookMailboxGeneration,
-              fetchFn: () => outlookFetchService.searchEmails({
+              fetchFn: captureRound((onPagingEnd) => outlookFetchService.searchEmails({
                 maxResults: EMAIL_FETCH_SAFETY_CAP,
-                after: fetchSinceDate,
+                after: outlookSince,
+                onPagingEnd,
                 // BACKLOG-2856: the signal reaches the paging loop and the HTTP
                 // request, not just the boundary check above.
                 signal: mailboxScopes.microsoft.signal,
@@ -2621,12 +3311,15 @@ class EmailSyncService {
                     p.hasEstimate ? p.percentage / 100 : 0,
                   ),
                 }),
-              }),
+              }), mailboxScopes.microsoft.signal, runStartedAt, outlookTop),
               userId,
               seenIds: seenEmailIds,
               getAttachmentsFn: (msgId) => outlookFetchService.getAttachments(msgId),
               force: forceStaging ?? undefined,
+              onStored: onStoredSink,
             });
+            noteRound(outlookRun, outlookTop, inboxResult, true);
+            openGapFromTop(outlookRun, outlookTop, inboxResult);
 
             // Also search all folders (sent, archives, custom folders)
             let allFolderResult = { fetched: 0, stored: 0, errors: 0 };
@@ -2656,7 +3349,7 @@ class EmailSyncService {
                 mailboxGeneration: outlookMailboxGeneration,
                 fetchFn: () => outlookFetchService.searchAllFolders({
                   maxResults: EMAIL_FETCH_SAFETY_CAP,
-                  after: fetchSinceDate,
+                  after: outlookSince,
                   // BACKLOG-2856: THE call the founder's 28.3 seconds were spent
                   // inside. It walks every folder under one await; without the
                   // signal the next boundary check below is unreachable until it
@@ -2684,7 +3377,9 @@ class EmailSyncService {
                 seenIds: seenEmailIds,
                 getAttachmentsFn: (msgId) => outlookFetchService.getAttachments(msgId),
                 force: forceStaging ?? undefined,
+                onStored: onStoredSink,
               });
+              noteRound(outlookRun, null, allFolderResult as StoreRoundResult, false);
               }
             } catch (folderError) {
               if (isNetworkError(folderError)) throw folderError;
@@ -2694,6 +3389,23 @@ class EmailSyncService {
               });
             }
 
+            // BACKLOG-4274 P4 (MF4): new mail first (the two rounds above), then
+            // the truncation gap, if one is open.
+            await walkGap(
+              outlookRun,
+              outlookMailboxGeneration,
+              (after, before, onPagingEnd) =>
+                outlookFetchService.searchEmails({
+                  maxResults: EMAIL_FETCH_SAFETY_CAP,
+                  after,
+                  before,
+                  onPagingEnd,
+                  signal: mailboxScopes.microsoft.signal,
+                }),
+              mailboxScopes.microsoft.signal,
+              (msgId) => outlookFetchService.getAttachments(msgId),
+            );
+
             if (allFoldersComplete && !rebuiltProviders.includes("outlook")) {
               rebuiltProviders.push("outlook");
             }
@@ -2701,15 +3413,16 @@ class EmailSyncService {
             totalFetched += inboxResult.fetched + allFolderResult.fetched;
             totalStored += inboxResult.stored + allFolderResult.stored;
 
-            logService.info("Outlook pre-cache complete", "EmailSyncService", {
+            runInfo("Outlook pre-cache complete", {
               inboxFetched: inboxResult.fetched,
               allFoldersFetched: allFolderResult.fetched,
               totalStored: inboxResult.stored + allFolderResult.stored,
             });
           }
-        }, undefined, "OutlookPrecache");
+        }, "OutlookPrecache");
       } catch (outlookError) {
         failedPrecacheProviders.add("outlook");
+        outlookRun.errorClass = classifyMailboxError(outlookError);
         logService.warn("Outlook pre-cache failed", "EmailSyncService", {
           error: outlookError instanceof Error ? outlookError.message : "Unknown",
         });
@@ -2728,6 +3441,8 @@ class EmailSyncService {
         // Don't fail entirely; continue to Gmail
       }
     }
+
+    if (microsoftToken) settleMailbox(outlookRun);
 
     // KNOWN RESIDUAL: THIS EVENT CAN STEP THE COUNT DOWN, AND IT IS NOT CLAMPED.
     //
@@ -2760,7 +3475,7 @@ class EmailSyncService {
     // Fetch from Gmail (no contact filter = all emails).
     // Skipped outright if the user cancelled during the Outlook round — a cancel
     // must stop the NEXT unit of work, not merely stop the current one early.
-    if (googleToken && !isCancelled()) {
+    if (googleToken && !isCancelled() && !gmailRun.skippedReason) {
       // Same base and same high-water rule as the Outlook rounds above, and
       // declared outside the retried callback for the same reason: a
       // `retryOnNetwork` re-run must not start the reported count over.
@@ -2771,17 +3486,19 @@ class EmailSyncService {
         return gmailReported;
       };
       try {
-        await retryOnNetwork(async () => {
+        await providerBlock(async () => {
           // BACKLOG-3903: bound to the token this initialize loads.
           const gmailMailboxGeneration = currentMailboxGeneration("google");
           const gmailReady = await gmailFetchService.initialize(userId);
           if (gmailReady) {
+            // BACKLOG-4274 P4: round 1's raw length and receipt range.
+            const gmailTop = beginAttempt(gmailRun);
             const gmailResult = await fetchStoreAndDedup({
               provider: "gmail",
               mailboxGeneration: gmailMailboxGeneration,
-              fetchFn: () => gmailFetchService.searchEmails({
+              fetchFn: captureRound(() => gmailFetchService.searchEmails({
                 maxResults: EMAIL_FETCH_SAFETY_CAP,
-                after: fetchSinceDate,
+                after: gmailSince,
                 signal: mailboxScopes.google.signal,
                 // TWO PASSES, TWO DENOMINATORS, AND ONLY THE SECOND ONE IS REAL.
                 //
@@ -2815,11 +3532,14 @@ class EmailSyncService {
                         p.fetched / EMAIL_FETCH_SAFETY_CAP,
                       ),
                 }),
-              }),
+              }), mailboxScopes.google.signal, runStartedAt, gmailTop),
               userId,
               seenIds: seenEmailIds,
               force: forceStaging ?? undefined,
+              onStored: onStoredSink,
             });
+            noteRound(gmailRun, gmailTop, gmailResult, true);
+            openGapFromTop(gmailRun, gmailTop, gmailResult);
 
             // Also search all labels (archives, custom labels)
             let allLabelResult = { fetched: 0, stored: 0, errors: 0 };
@@ -2840,7 +3560,7 @@ class EmailSyncService {
                 mailboxGeneration: gmailMailboxGeneration,
                 fetchFn: () => gmailFetchService.searchAllLabels({
                   maxResults: EMAIL_FETCH_SAFETY_CAP,
-                  after: fetchSinceDate,
+                  after: gmailSince,
                   signal: mailboxScopes.google.signal,
                   // Labels completed — the Gmail mirror of the folder walk.
                   onProgress: (p) => emitProgress({
@@ -2859,7 +3579,9 @@ class EmailSyncService {
                 userId,
                 seenIds: seenEmailIds,
                 force: forceStaging ?? undefined,
+                onStored: onStoredSink,
               });
+              noteRound(gmailRun, null, allLabelResult as StoreRoundResult, false);
               }
             } catch (labelError) {
               if (isNetworkError(labelError)) throw labelError;
@@ -2869,6 +3591,20 @@ class EmailSyncService {
               });
             }
 
+            // BACKLOG-4274 P4 (MF4): the truncation gap, after the new mail.
+            await walkGap(
+              gmailRun,
+              gmailMailboxGeneration,
+              (after, before) =>
+                gmailFetchService.searchEmails({
+                  maxResults: EMAIL_FETCH_SAFETY_CAP,
+                  after,
+                  before,
+                  signal: mailboxScopes.google.signal,
+                }),
+              mailboxScopes.google.signal,
+            );
+
             if (allLabelsComplete && !rebuiltProviders.includes("gmail")) {
               rebuiltProviders.push("gmail");
             }
@@ -2876,15 +3612,16 @@ class EmailSyncService {
             totalFetched += gmailResult.fetched + allLabelResult.fetched;
             totalStored += gmailResult.stored + allLabelResult.stored;
 
-            logService.info("Gmail pre-cache complete", "EmailSyncService", {
+            runInfo("Gmail pre-cache complete", {
               searchFetched: gmailResult.fetched,
               allLabelsFetched: allLabelResult.fetched,
               totalStored: gmailResult.stored + allLabelResult.stored,
             });
           }
-        }, undefined, "GmailPrecache");
+        }, "GmailPrecache");
       } catch (gmailError) {
         failedPrecacheProviders.add("gmail");
+        gmailRun.errorClass = classifyMailboxError(gmailError);
         logService.warn("Gmail pre-cache failed", "EmailSyncService", {
           error: gmailError instanceof Error ? gmailError.message : "Unknown",
         });
@@ -2900,6 +3637,8 @@ class EmailSyncService {
         }
       }
     }
+
+    if (googleToken) settleMailbox(gmailRun);
 
     // -------------------------------------------------------------------
     // BACKLOG-3056 — THE BACKFILL ROUND: [cacheSinceDate .. oldestCached)
@@ -3123,14 +3862,14 @@ class EmailSyncService {
     // cancel arriving during or after the swap is too late, and the run reports
     // the success it actually achieved.
     if (isCancelled()) {
-      logService.info(
-        "Email pre-cache cancelled before the swap — the email store was never touched",
-        "EmailSyncService",
-        { userId, staged: totalStored, force: isForce },
-      );
+      runInfo("Email pre-cache cancelled before the swap — the email store was never touched", {
+        userId,
+        staged: totalStored,
+        force: isForce,
+      });
       progressOutcome = "cancelled";
       this.lastPrecacheCompletedAt = Date.now();
-      return { fetched: totalFetched, stored: totalStored, cancelled: true };
+      return { fetched: totalFetched, stored: totalStored, cancelled: true, mailboxes: mailboxReports };
     }
 
     // BACKLOG-3903: a force run holds everything it fetched in staging until
@@ -3297,7 +4036,7 @@ class EmailSyncService {
     // forgets it. Marking the outcome is all this line has to do.
     progressOutcome = "success";
 
-    logService.info("Email pre-cache complete", "EmailSyncService", {
+    runInfo("Email pre-cache complete", {
       totalFetched,
       totalStored,
       userId,
@@ -3311,12 +4050,38 @@ class EmailSyncService {
     });
 
     this.lastPrecacheCompletedAt = Date.now();
-    // BACKLOG-3943: same post-sync OCR drain as the deal sync.
-    drainOcrAfterSync();
-    return { fetched: totalFetched, stored: totalStored, providerError, forceSwap };
+    // BACKLOG-3943: same post-sync OCR drain as the deal sync. A background
+    // check that stored nothing has nothing to drain.
+    if (!isBackground || totalStored > 0) drainOcrAfterSync();
+    return {
+      fetched: totalFetched,
+      stored: totalStored,
+      providerError,
+      forceSwap,
+      ...(trackMarks ? { mailboxes: mailboxReports } : {}),
+    };
+    } catch (runError) {
+      // BACKLOG-4274 P4: a BACKGROUND run never rejects. The scheduler records
+      // a thrown full-mode email run as a failed walk and waits an hour for the
+      // next, so an unexpected throw comes back typed (`runFailed`). The
+      // `finally` below still runs, so the run flag is cleared and the next
+      // call is not refused as busy. Interactive and force runs rethrow
+      // exactly as before.
+      if (!isScheduled) throw runError;
+      logService.warn("[BackgroundSync] email run failed", "EmailSyncService", {
+        errorClass: classifyMailboxError(runError),
+      });
+      return {
+        fetched: totalFetched,
+        stored: totalStored,
+        error: "Background email check failed",
+        runFailed: classifyMailboxError(runError),
+        mailboxes: mailboxReports,
+      };
     } finally {
       this.precacheInProgress = false;
       this.precacheAbortController = null;
+      runSignal?.removeEventListener("abort", onRunSignalAbort);
       mailboxScopes.microsoft.close();
       mailboxScopes.google.close();
 
@@ -3359,17 +4124,43 @@ class EmailSyncService {
           build: resolvePrecacheBuild(),
           dbMs,
         };
-        logService.info(
-          formatEmailPrecacheTimingLine(timing),
-          "EmailSyncService",
-          { ...timing, userId },
-        );
+        if (isBackground) {
+          // BACKLOG-4274 P4 (E6): the one line a background check writes.
+          // Counts only — no subjects, addresses or ids. Debug when nothing
+          // was stored and no mailbox failed.
+          const quiet = totalStored === 0 && failedPrecacheProviders.size === 0;
+          const line = "[BackgroundSync] email";
+          const data = {
+            outcome: timing.outcome,
+            checked: totalFetched,
+            written: totalStored,
+            mailboxes: mailboxReports.map((m) => ({
+              provider: m.provider,
+              attempted: m.attempted,
+              complete: m.complete,
+              truncated: m.truncated,
+              gapRounds: m.gapRounds,
+              stored: m.stored,
+              errorClass: m.errorClass,
+            })),
+            elapsedMs,
+          };
+          if (quiet) logService.debug(line, "EmailSyncService", data);
+          else logService.info(line, "EmailSyncService", data);
+        } else {
+          logService.info(
+            formatEmailPrecacheTimingLine(timing),
+            "EmailSyncService",
+            { ...timing, userId },
+          );
+        }
         // BACKLOG-4130: the same run to sync_outcomes. Inside this `try` on
         // purpose: a synchronous throw from the builder must not skip
         // `forceStaging.drop()` below. The send itself never throws (async,
         // fire-and-forget); `userId` is never passed — the writer uses the
         // signed-in auth uid.
-        recordSyncOutcome(
+        // BACKLOG-4274 P4 (Q5): a scheduler run passes `recordOutcome: false`.
+        if ((options?.recordOutcome ?? !isScheduled) !== false) recordSyncOutcome(
           buildEmailPrecacheOutcomeRow(timing, {
             runStartedAt,
             windowMonths: precacheWindowMonths,

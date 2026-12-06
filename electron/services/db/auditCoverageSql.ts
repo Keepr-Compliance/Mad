@@ -39,11 +39,19 @@ export const MESSAGES_FLOOR_SQL = sql`SELECT MIN(m.sent_at) AS floor
 /**
  * How far back each ACTIVE email account has been cached. One bound parameter: user id.
  *
+ * BACKLOG-4274 P4: a row that holds ONLY the email coverage mark (written by
+ * `advanceReconciledMark` for an account the deal path never bounded: no
+ * bounds, no cursor, no failure, no error) is left out, so it counts exactly
+ * as no row did before it existed.
+ *
  * Returns one row per active account, not an aggregate, because the caller's rule is
  * "if ANY active account is unbounded there is a gap" — a MAX over the set would hide
  * exactly the account that makes the answer null.
  */
-export const EMAIL_SYNC_FLOOR_SQL = sql`SELECT oldest_cached_at FROM email_sync_state WHERE user_id = ? AND phase = 'active'`;
+export const EMAIL_SYNC_FLOOR_SQL = sql`SELECT oldest_cached_at FROM email_sync_state
+ WHERE user_id = ? AND phase = 'active'
+   AND NOT (oldest_cached_at IS NULL AND newest_cached_at IS NULL AND cursor IS NULL
+            AND failure_count = 0 AND last_error IS NULL AND last_reconciled_at IS NOT NULL)`;
 
 /**
  * A transaction's own dates, for bounding its audit window. Two bound parameters:

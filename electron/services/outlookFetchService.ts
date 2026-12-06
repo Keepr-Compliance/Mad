@@ -250,6 +250,16 @@ interface EmailSearchOptions {
    * WHAT IT HAS rather than throwing (see `utils/fetchCancellation.ts` for why).
    */
   signal?: AbortSignal;
+  /**
+   * BACKLOG-4274 P4: told once, when the `$filter` + `$skip` path stops paging,
+   * whether Graph has more for this window than the call returned:
+   * - the last page fetched carried `@odata.nextLink`, or
+   * - the page cap was hit, or
+   * - a cancel stopped the paging (unknown, so "more").
+   * The array returned is the same either way. Not called on the `$search`
+   * path, or when the call throws.
+   */
+  onPagingEnd?: (end: { moreAvailable: boolean }) => void;
 }
 
 /**
@@ -703,6 +713,7 @@ class OutlookFetchService {
     contactEmails,
     onProgress,
     signal,
+    onPagingEnd,
   }: EmailSearchOptions = {}): Promise<ParsedEmail[]> {
     try {
       if (!this.accessToken) {
@@ -831,6 +842,8 @@ class OutlookFetchService {
         let skip = initialSkip;
         let pageCount = 0;
         let hitPageCap = false;
+        let stoppedByCancel = false;
+        let lastPageHadNext = false;
         do {
           pageCount++;
           const top = `$top=${pageSize}`;
@@ -859,10 +872,14 @@ class OutlookFetchService {
             // cancel means "stop doing more work", not "discard the work already
             // paid for", and the caller reads the shortfall as the proof the
             // cancel did something.
-            if (isFetchCancelledError(error)) break;
+            if (isFetchCancelledError(error)) {
+              stoppedByCancel = true;
+              break;
+            }
             throw error;
           }
           const messages = data.value || [];
+          lastPageHadNext = !!data["@odata.nextLink"];
           allMessages.push(...messages);
           skip += pageSize;
 
@@ -879,6 +896,11 @@ class OutlookFetchService {
           if (maxResults && allMessages.length >= maxResults) break;
           if (pageCount >= MAX_GRAPH_PAGES) { hitPageCap = true; break; }
         } while (true);
+
+        // BACKLOG-4274 P4: a short page ends this loop (above), whether or not
+        // Graph says there is more. Report the continuation signal so a caller
+        // that claims coverage does not read a short page as the end.
+        onPagingEnd?.({ moreAvailable: hitPageCap || stoppedByCancel || lastPageHadNext });
 
         if (hitPageCap) {
           logService.warn(
