@@ -356,6 +356,19 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
       },
     );
 
+    it.each<["batchFilled" | "heldEscalation"]>([["batchFilled"], ["heldEscalation"]])(
+      "a FULL tick returning %s does not ask for another full walk: the next tick is fast",
+      async (flag) => {
+        const h = harness();
+        h.texts.run.mockResolvedValueOnce(textsResult({ [flag]: true }));
+        await h.scheduler.start();
+        await h.onSettings(1);
+        await h.advance(MIN);
+        await h.advance(MIN);
+        expect(h.texts.run.mock.calls.map((c) => c[1].full)).toEqual([true, false, false]);
+      },
+    );
+
     it.each<[string, Partial<TextsCheckResult>]>([
       ["batchFilled + cancelled", { batchFilled: true, cancelled: true }],
       ["heldEscalation + cancelled", { heldEscalation: true, cancelled: true }],

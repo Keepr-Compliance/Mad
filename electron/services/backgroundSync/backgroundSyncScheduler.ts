@@ -463,7 +463,8 @@ export class BackgroundSyncScheduler {
             this.lastFullWalkAt = started;
             this.lastFullWalkUser = userId;
           }
-          if (texts.batchFilled || texts.heldEscalation) this.fullWalkDue = true;
+          // Only from a fast tick: a full walk that reported either flag would otherwise run again every tick.
+          if (!full && (texts.batchFilled || texts.heldEscalation)) this.fullWalkDue = true;
         }
         if (email && email.skipped === null) this.lastEmailAt = started;
         // 2b: email's full walk is done when a full-mode run completed, or threw (a failed walk: the next one is
