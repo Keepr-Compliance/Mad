@@ -1266,3 +1266,82 @@ describe("getLastPrecacheStartedAt", () => {
     }
   });
 });
+
+// ===========================================================================
+// The background check on the REAL service (MF5 check half; restart).
+// The check's clock is injected: the test fires its deadline by hand.
+// ===========================================================================
+import { createEmailCheck, type EmailCheckDeps } from "../backgroundSync/emailCheck";
+
+function realServiceCheck(overrides: Partial<EmailCheckDeps> = {}) {
+  let fireDeadline: (() => void) | null = null;
+  const deps: EmailCheckDeps = {
+    precache: (u, o) => emailSyncService.precacheEmails(u, undefined, o),
+    lastPrecacheStartedAt: () => null, // the floor is the check's own control; not under test here
+    forgetCarry: (u) => emailSyncService.forgetMailboxCarry(u),
+    isOnline: () => true,
+    readWindowMonths: async () => 3,
+    readTokenStamp: async () => null,
+    now: () => Date.now(),
+    setTimeout: (fn) => {
+      fireDeadline = fn;
+      return 1;
+    },
+    clearTimeout: () => undefined,
+    ...overrides,
+  };
+  return { check: createEmailCheck(deps), fireDeadline: () => fireDeadline?.() };
+}
+
+describe("the background check on the real service", () => {
+  it("C-EMAIL-DEADLINE (MF5): a provider call that ignores the signal → the check returns only after it ended; the next precache is not refused; the mark does not move", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T00:00:00.000Z");
+    seedRow({ source: "outlook", sentAt: "2026-07-01T00:00:00.000Z", receivedAt: "2026-07-01T00:00:00.000Z" });
+    let release: (v: unknown[]) => void = () => undefined;
+    let called!: () => void;
+    const searched = new Promise<void>((r) => (called = r));
+    mockOutlookSearch.mockImplementationOnce(
+      () =>
+        new Promise((res) => {
+          release = res; // ignores the signal
+          called();
+        }),
+    );
+    const { check, fireDeadline } = realServiceCheck();
+    let settled = false;
+    const p = check.run(USER, { full: false, signal: new AbortController().signal }).then((r) => {
+      settled = true;
+      return r;
+    });
+    await searched;
+    fireDeadline();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(settled).toBe(false);
+
+    release([outlookEmail({ externalId: "late-1", receivedAt: "2026-07-01T12:00:00.000Z" })]);
+    const r = await p;
+
+    expect(r.skipped).toBeNull();
+    const next = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
+    expect(next.alreadyInProgress).toBeUndefined();
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T00:00:00.000Z");
+  });
+
+  it("restart: a new check instance with nothing in memory → its first full run starts from the persisted mark and walks the gap", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T00:00:00.000Z");
+    seedRow({ source: "outlook", sentAt: "2026-07-01T00:00:00.000Z", receivedAt: "2026-07-01T00:00:00.000Z" });
+    mockOutlookSearch.mockImplementation(serve(mailbox("outlook", 1500, "2026-07-02T12:00:00.000Z"), 1000));
+    // Before the restart: a background run, truncated, no gap rounds (background walks none).
+    await realServiceCheck().check.run(USER, { full: false, signal: new AbortController().signal });
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T00:00:00.000Z");
+    emailSyncService.forgetMailboxCarry();
+    mockOutlookSearch.mockClear();
+
+    const r = await realServiceCheck().check.run(USER, { full: true, signal: new AbortController().signal });
+
+    expect(r.skipped).toBeNull();
+    expect(incrementalAfter(mockOutlookSearch)).toBe("2026-06-30T23:30:00.000Z");
+    expect(rangesOf(mockOutlookSearch).some((x) => x.before !== null)).toBe(true);
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-02T12:00:00.000Z");
+  });
+});
