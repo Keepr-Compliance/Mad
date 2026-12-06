@@ -37,6 +37,9 @@ BEGIN
     'call_body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_todo_call(text,bytea,text,text,jsonb)')),
     'pair_keys_held', (SELECT count(*) FROM pg_catalog.pg_locks l WHERE l.locktype = 'advisory' AND l.classid = 4273 AND l.objid IN (1, 2)),
     'other_active_backends', (SELECT count(*) FROM pg_catalog.pg_stat_activity a
-                               WHERE a.pid <> pg_catalog.pg_backend_pid() AND a.state = 'active' AND a.backend_type = 'client backend'));
+                               WHERE a.pid <> pg_catalog.pg_backend_pid() AND a.state = 'active' AND a.backend_type = 'client backend'),
+    'idle_in_transaction', (SELECT count(*) FROM pg_catalog.pg_stat_activity a
+                             WHERE a.pid <> pg_catalog.pg_backend_pid() AND a.state IN ('idle in transaction', 'idle in transaction (aborted)')
+                               AND a.backend_type = 'client backend'));
 END
 $wpre4273$;

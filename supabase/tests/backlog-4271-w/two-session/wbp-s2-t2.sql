@@ -37,6 +37,7 @@ DECLARE
   t1 timestamptz;
   v_ans text;
   v_err text;
+  v_call text;
   v_inst boolean;
   r jsonb;
 BEGIN
@@ -317,13 +318,16 @@ $fn$$mutw$;   /*WBP:twin*/
   END IF;
   r := jsonb_build_object('variant', 'twin2', 'installed', v_inst, 'handshake', true, 'lock_timeout', current_setting('lock_timeout'),
          'item_before', (SELECT md5(t::text) FROM public.cloud_deal_checklist_items t WHERE t.id = (SELECT t.id FROM public.cloud_deal_checklist_items t WHERE t.owner_user_id = (SELECT u.id FROM auth.users u WHERE u.email LIKE 'fx4273wbp-%-a@example.test') AND t.local_item_id = 'fx4273wbp-i1')), 'hist_before', (SELECT count(*) FROM public.cloud_todo_history h WHERE h.owner_user_id = (SELECT u.id FROM auth.users u WHERE u.email LIKE 'fx4273wbp-%-a@example.test')), 'log_before', (SELECT count(*) FROM public.mcp_call_log l WHERE l.user_id = (SELECT u.id FROM auth.users u WHERE u.email LIKE 'fx4273wbp-%-a@example.test')));
-  -- the call as the portal makes it (anon, the portal secret, the access token's digest)
+  -- WBP:call (built before the role switch, as the session's own role: it reads auth.users and cloud_deal_checklist_items, which anon cannot)
+  v_call := format('SELECT public.mcp_update_todo(%L, %L::bytea, %L, %L, %L::jsonb, NULL)', current_setting('fx.secret'), sha256(convert_to('fx4273wbp-at-' || (SELECT u.id FROM auth.users u WHERE u.email LIKE 'fx4273wbp-%-a@example.test')::text, 'UTF8')), 'https://fx4273wbp.example.test/api/mcp', (SELECT t.id FROM public.cloud_deal_checklist_items t WHERE t.owner_user_id = (SELECT u.id FROM auth.users u WHERE u.email LIKE 'fx4273wbp-%-a@example.test') AND t.local_item_id = 'fx4273wbp-i1')::text, '{"done":true}');
+  -- the call as the portal makes it (anon, the portal secret, the access token's digest); after the role switch only
+  -- the finished text runs
   t0 := clock_timestamp();
   BEGIN
     PERFORM set_config('request.jwt.claims', '{"role":"anon"}', true);
     PERFORM set_config('request.jwt.claim.role', 'anon', true);
     EXECUTE 'SET LOCAL ROLE anon';
-    EXECUTE format('SELECT public.mcp_update_todo(%L, %L::bytea, %L, %L, %L::jsonb, NULL)', current_setting('fx.secret'), sha256(convert_to('fx4273wbp-at-' || (SELECT u.id FROM auth.users u WHERE u.email LIKE 'fx4273wbp-%-a@example.test')::text, 'UTF8')), 'https://fx4273wbp.example.test/api/mcp', (SELECT t.id FROM public.cloud_deal_checklist_items t WHERE t.owner_user_id = (SELECT u.id FROM auth.users u WHERE u.email LIKE 'fx4273wbp-%-a@example.test') AND t.local_item_id = 'fx4273wbp-i1')::text, '{"done":true}') INTO v_ans;
+    EXECUTE v_call INTO v_ans;
     EXECUTE 'RESET ROLE';
   EXCEPTION WHEN OTHERS THEN
     EXECUTE 'RESET ROLE';

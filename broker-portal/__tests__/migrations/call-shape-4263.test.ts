@@ -383,12 +383,12 @@ describe('BACKLOG-4263 call shape', () => {
   });
 
   // BACKLOG-4273 K5: WB-P, the two-session pair for the busy bound (dry-run database only, outside the kit): its setup and
-  // teardown commit; both sessions, the twins and the precondition end in their result RAISE. The classes agree in three
+  // teardown commit; both sessions, the twins, the precondition and the rehearsal end in their result RAISE. The classes agree in three
   // places: this dict, two-session/wbp.py's WBP_FILE_CLASSES and the two-session README's table.
   const WBP_W: Record<string, string> = {
     'two-session/wbp-setup.sql': 'commits', 'two-session/wbp-pre.sql': 'rolled_back', 'two-session/wbp-s1.sql': 'rolled_back',
     'two-session/wbp-s2.sql': 'rolled_back', 'two-session/wbp-s2-t1.sql': 'rolled_back', 'two-session/wbp-s2-t2.sql': 'rolled_back',
-    'two-session/wbp-teardown.sql': 'commits',
+    'two-session/wbp-teardown.sql': 'commits', 'two-session/wbp-rehearse.sql': 'rolled_back',
   };
   it('backlog-4271-w/two-session: every .sql file is declared and has its class\'s shape; the classes agree in three places', () => {
     const files = readdirSync(join(T, 'backlog-4271-w/two-session')).filter((f) => f.endsWith('.sql')).map((f) => `two-session/${f}`).sort();

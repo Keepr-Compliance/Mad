@@ -15,18 +15,30 @@ met only when C-WB1, C-WB2, C-WB3 (stage controls-6), WB-P and both twins are re
 | `two-session/wbp-s2-t1.sql` | rolled_back |
 | `two-session/wbp-s2-t2.sql` | rolled_back |
 | `two-session/wbp-teardown.sql` | commits |
+| `two-session/wbp-rehearse.sql` | rolled_back |
 
 ## What each answer must be
 
 | Pair | Session 2 body (md5) | Required verdict (`wbp.py report <variant> <s1.out> <s2.out>`) |
 |---|---|---|
 | pristine | `_mcp_todo_call` as deployed (24dc57e7e421bf61eb49e5a51a14436a) | PASS: session 1 saw session 2 blocked, holding a tuple lock on public.cloud_autosave_settings, and saw it released after 1900-2600 ms; session 2 answered exactly {"ok":false,"error":"busy"} after 1900-2600 ms; its todo row, history count and call-log count unchanged |
-| twin1 | without the bound at :706 (cfc6fc26ec916ea01234c8d9fa1b9c24) | CAUGHT: the same overlap, and session 2's call took more than 2600 ms (it waits until session 1 lets go after 8 s) |
-| twin2 | without the handler at :709-711 (02240f084e0a681392ad425eab933dbc) | CAUGHT: the same overlap, a wait of at least 1900 ms, and an answer that is not exactly busy (the raw 55P03) |
+| twin1 | without the bound at :706 (cfc6fc26ec916ea01234c8d9fa1b9c24) | CAUGHT: the same overlap, session 2's call took more than 2600 ms (it waits until session 1 lets go after 8 s), and session 1 still saw it blocked past 2600 ms |
+| twin2 | without the handler at :709-711 (02240f084e0a681392ad425eab933dbc) | CAUGHT: the same overlap, and the raw error is the lock timeout 55P03 after 1900-2600 ms while session 1 held it 1900-2600 ms |
 
 NO RESULT, never a pass: session 1 never saw session 2 blocked; session 2 never saw session 1's lock (handshake); a lock
 other than the settings row; a call faster than 1900 ms (it never waited on session 1); a twin body not installed;
-an answer missing or not parseable; any HTTP 200 (an incident: a session must never commit).
+an answer missing or not parseable; any HTTP 200 (an incident: a session must never commit); the pristine pair with no todo
+before the call (item_before null); twin 1 with session 1 letting go inside the window; twin 2 with an error other than
+55P03, after 2600 ms, or with session 1's hold outside 1900-2600 ms.
+
+Session 2 (all three variants) and the rehearsal make the call through ONE text (`wbp.py check`: rule FRAGMENT): the call
+text, which reads auth.users and cloud_deal_checklist_items, is built as the session's own role BEFORE `SET LOCAL ROLE
+anon`; after the switch only the finished text runs (rule ROLE-READ: no statement between a role switch and its RESET ROLE
+reads a table).
+
+`wbp-rehearse.sql` (rolled back, sent once before the setup): the setup's and the teardown's statements byte for byte (rule
+REHEARSE), one uncontended update through the same call text between them, then the RAISE `WBP_REHEARSE` carrying the
+setup line, the call (it must answer applied) and the teardown's count line (`wbp.py rehearse <out>`).
 
 ## Why a failed or killed pair leaves the database unchanged (from the files)
 

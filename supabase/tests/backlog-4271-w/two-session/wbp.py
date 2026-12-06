@@ -19,6 +19,9 @@ Files (two-session/, generated; do not hand-edit):
                     duration and what it wrote; ends in its RAISE. The twins first install, INSIDE their own rolled-back
                     transaction, _mcp_todo_call without :706's bound (t1) or without :709-711's handler (t2), proven by
                     the body md5 before the call.
+  wbp-rehearse.sql  rolled back. The setup's and the teardown's statements byte for byte, with ONE uncontended update
+                    between them through session 2's exact call fragment (it must answer applied); sent once before the setup
+                    (build review B6), so the committing texts have run once before they commit.
   wbp-teardown.sql  COMMITS. Removes what the setup made (organization, account and its rows by cascade, public.users, the
                     OAuth client, an activity-log backstop); asserts that nothing tagged remains; a remainder raises and
                     nothing is removed.
@@ -29,6 +32,7 @@ Files (two-session/, generated; do not hand-edit):
   python3 -I wbp.py check               regenerate in memory; exit 1 if a file differs or a rule below is red
   python3 -I wbp.py report <variant> <s1.out> <s2.out>   PASS / FAIL (pristine), CAUGHT / MISSED (twins), NO RESULT
   python3 -I wbp.py pre <pre.out>       OK / NOT OK
+  python3 -I wbp.py rehearse <out>      OK / NOT OK (wbp-rehearse.sql: setup, one applied call, teardown, all rolled back)
   python3 -I wbp.py setup <setup.out>   OK / NOT OK (prints the setup's item md5)
   python3 -I wbp.py teardown <td.out>   OK / NOT OK
   python3 -I wbp.py selftest            the reporter's and the checks' own cases (canned answers; each case through applied())
@@ -78,7 +82,7 @@ S2_LOCK_TIMEOUT, S2_STATEMENT_TIMEOUT = '20s', '25s'
 WINDOW_MS = (1900, 2600)                             # the bound's PASS window (review §2)
 BUSY = {'ok': False, 'error': 'busy'}
 # one line: call-shape-4263.test.ts reads it
-WBP_FILE_CLASSES = {'two-session/wbp-setup.sql': 'commits', 'two-session/wbp-pre.sql': 'rolled_back', 'two-session/wbp-s1.sql': 'rolled_back', 'two-session/wbp-s2.sql': 'rolled_back', 'two-session/wbp-s2-t1.sql': 'rolled_back', 'two-session/wbp-s2-t2.sql': 'rolled_back', 'two-session/wbp-teardown.sql': 'commits'}
+WBP_FILE_CLASSES = {'two-session/wbp-setup.sql': 'commits', 'two-session/wbp-pre.sql': 'rolled_back', 'two-session/wbp-s1.sql': 'rolled_back', 'two-session/wbp-s2.sql': 'rolled_back', 'two-session/wbp-s2-t1.sql': 'rolled_back', 'two-session/wbp-s2-t2.sql': 'rolled_back', 'two-session/wbp-teardown.sql': 'commits', 'two-session/wbp-rehearse.sql': 'rolled_back'}
 FILE_CLASSES = {k.split('/', 1)[1]: v for k, v in WBP_FILE_CLASSES.items()}
 VARIANTS = {'pristine': 'wbp-s2.sql', 'twin1': 'wbp-s2-t1.sql', 'twin2': 'wbp-s2-t2.sql'}
 
@@ -159,6 +163,12 @@ def j(q):
 
 
 def setup():
+    return header('wbp-setup.sql', ['One test owner A with its rows (real producers) and one mcp:todos connection (substitute S-W5). Undo: wbp-teardown.sql.',
+                                    'Refuses when any tagged row exists. Last row: WBP_SETUP item <md5> hist <n> log 0.'], True) + guard() + setup_do() + "SELECT current_setting('fx.out');\n"
+
+
+def setup_do():
+    """the setup's statement and DO block (wbp-setup.sql and wbp-rehearse.sql hold these bytes)"""
     lit = lambda s: s.replace("'", "''")
     deal = (f"SELECT to_jsonb(public.cloud_upsert_deal(current_setting(''fx.a'')::uuid, jsonb_build_object(''source_install_id'', current_setting(''fx.ia''), "
             f"''local_id'', ''{TAG}-d'', ''content_hash'', encode(sha256(convert_to(''{TAG}-d'', ''UTF8'')), ''hex''), "
@@ -168,7 +178,7 @@ def setup():
             f"''local_id'', ''{TAG}-l'', ''template_id'', ''keepr:my-items'', ''template_name'', ''My items''), "
             f"jsonb_build_object(''op_id'', gen_random_uuid(), ''kind'', ''create_item'', ''deal_id'', current_setting(''fx.d''), "
             f"''checklist_local_id'', ''{TAG}-l'', ''local_id'', ''{TAG}-i1'', ''title'', ''Call the lender''))))")
-    body = f"""SET LOCAL statement_timeout = '25s';
+    return f"""SET LOCAL statement_timeout = '25s';
 DO $wsetup4273$
 BEGIN
   IF EXISTS (SELECT 1 FROM auth.users u WHERE u.email LIKE '{TAG}-%') OR EXISTS (SELECT 1 FROM public.organizations o WHERE o.slug LIKE '{TAG}-%')
@@ -218,10 +228,7 @@ BEGIN
   PERFORM set_config('fx.out', 'WBP_SETUP item ' || {ITEM_FP} || ' hist ' || {HIST_N} || ' log ' || {LOG_N}, true);
 END
 $wsetup4273$;
-SELECT current_setting('fx.out');
 """
-    return header('wbp-setup.sql', ['One test owner A with its rows (real producers) and one mcp:todos connection (substitute S-W5). Undo: wbp-teardown.sql.',
-                                    'Refuses when any tagged row exists. Last row: WBP_SETUP item <md5> hist <n> log 0.'], True) + guard() + body
 
 
 def pre():
@@ -238,7 +245,10 @@ BEGIN
     'call_body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_todo_call(text,bytea,text,text,jsonb)')),
     'pair_keys_held', {keys},
     'other_active_backends', (SELECT count(*) FROM pg_catalog.pg_stat_activity a
-                               WHERE a.pid <> pg_catalog.pg_backend_pid() AND a.state = 'active' AND a.backend_type = 'client backend'));
+                               WHERE a.pid <> pg_catalog.pg_backend_pid() AND a.state = 'active' AND a.backend_type = 'client backend'),
+    'idle_in_transaction', (SELECT count(*) FROM pg_catalog.pg_stat_activity a
+                             WHERE a.pid <> pg_catalog.pg_backend_pid() AND a.state IN ('idle in transaction', 'idle in transaction (aborted)')
+                               AND a.backend_type = 'client backend'));
 END
 $wpre4273$;
 """
@@ -306,6 +316,40 @@ $ws14273$;
                                  f'then until session 2 is no longer blocked (at most {S1_HOLD_S} s). Read with: wbp.py report <variant> <s1.out> <s2.out>'], False) + guard() + body
 
 
+CALL_TEXT = (f"format('SELECT public.mcp_update_todo(%L, %L::bytea, %L, %L, %L::jsonb, NULL)', current_setting('fx.secret'), {DIGEST}, '{RES}', "
+             f"{ITEM}::text, '{{\"done\":true}}')")
+CALL_BEGIN, CALL_END = '  -- WBP:call (built before the role switch', '  t1 := clock_timestamp();\n'
+
+
+def call_fragment():
+    """the call as the portal makes it, ONE text for session 2 (all three variants) and the rehearsal (build review B5, B6):
+    the call text, which reads auth.users and cloud_deal_checklist_items, is built first as the session's own role; after
+    SET LOCAL ROLE anon nothing but the finished text runs (wbp.py check: rule ROLE-READ)"""
+    return (f"{CALL_BEGIN}, as the session's own role: it reads auth.users and cloud_deal_checklist_items, which anon cannot)\n"
+            f"  v_call := {CALL_TEXT};\n"
+            "  -- the call as the portal makes it (anon, the portal secret, the access token's digest); after the role switch only\n"
+            "  -- the finished text runs\n"
+            "  t0 := clock_timestamp();\n"
+            "  BEGIN\n"
+            "    PERFORM set_config('request.jwt.claims', '{\"role\":\"anon\"}', true);\n"
+            "    PERFORM set_config('request.jwt.claim.role', 'anon', true);\n"
+            "    EXECUTE 'SET LOCAL ROLE anon';\n"
+            "    EXECUTE v_call INTO v_ans;\n"
+            "    EXECUTE 'RESET ROLE';\n"
+            "  EXCEPTION WHEN OTHERS THEN\n"
+            "    EXECUTE 'RESET ROLE';\n"
+            "    v_err := SQLSTATE || ' ' || left(SQLERRM, 200);\n"
+            "  END;\n"
+            f"{CALL_END}")
+
+
+def fragment_of(text):
+    """the call fragment as it stands in a generated file (None when absent)"""
+    a = text.find(CALL_BEGIN)
+    b = text.find(CALL_END, a)
+    return text[a:b + len(CALL_END)] if a >= 0 and b >= 0 else None
+
+
 def s2(variant):
     hdr, body, tag = twin_bodies()[variant]
     if '$mutw$' in body:
@@ -315,8 +359,6 @@ def s2(variant):
     words = {'pristine': '_mcp_todo_call as deployed (its body md5 is asserted; nothing is installed)',
              'twin1': 'twin 1: _mcp_todo_call without the 2 s bound before LOCK:settings_first (M2 :706), installed in this transaction only',
              'twin2': 'twin 2: _mcp_todo_call without the lock_not_available handler of LOCK:settings_first (M2 :709-711), installed in this transaction only'}[variant]
-    call = (f"format('SELECT public.mcp_update_todo(%L, %L::bytea, %L, %L, %L::jsonb, NULL)', current_setting('fx.secret'), {DIGEST}, '{RES}', "
-            f"{ITEM}::text, '{{\"done\":true}}')")
     text = f"""SET LOCAL lock_timeout = '{S2_LOCK_TIMEOUT}';
 SET LOCAL statement_timeout = '{S2_STATEMENT_TIMEOUT}';
 DO $ws24273$
@@ -328,6 +370,7 @@ DECLARE
   t1 timestamptz;
   v_ans text;
   v_err text;
+  v_call text;
   v_inst boolean;
   r jsonb;
 BEGIN
@@ -355,20 +398,7 @@ BEGIN
   END IF;
   r := jsonb_build_object('variant', '{variant}', 'installed', v_inst, 'handshake', true, 'lock_timeout', current_setting('lock_timeout'),
          'item_before', {ITEM_FP}, 'hist_before', {HIST_N}, 'log_before', {LOG_N});
-  -- the call as the portal makes it (anon, the portal secret, the access token's digest)
-  t0 := clock_timestamp();
-  BEGIN
-    PERFORM set_config('request.jwt.claims', '{{"role":"anon"}}', true);
-    PERFORM set_config('request.jwt.claim.role', 'anon', true);
-    EXECUTE 'SET LOCAL ROLE anon';
-    EXECUTE {call} INTO v_ans;
-    EXECUTE 'RESET ROLE';
-  EXCEPTION WHEN OTHERS THEN
-    EXECUTE 'RESET ROLE';
-    v_err := SQLSTATE || ' ' || left(SQLERRM, 200);
-  END;
-  t1 := clock_timestamp();
-  r := r || jsonb_build_object('call_ms', round(extract(epoch FROM t1 - t0) * 1000), 'answer', v_ans::jsonb, 'error', v_err,
+{call_fragment()}  r := r || jsonb_build_object('call_ms', round(extract(epoch FROM t1 - t0) * 1000), 'answer', v_ans::jsonb, 'error', v_err,
          'item_after', {ITEM_FP}, 'hist_after', {HIST_N}, 'log_after', {LOG_N});
   RAISE EXCEPTION 'WBP_S2 %', r;
 END
@@ -379,7 +409,13 @@ $ws24273$;
 
 
 def teardown():
-    body = f"""SET LOCAL statement_timeout = '25s';
+    return header('wbp-teardown.sql', ['Removes what wbp-setup.sql made and asserts nothing tagged remains (a remainder raises; nothing is removed).',
+                                       'Last row: WBP_TEARDOWN removed owners 1 organizations 1 clients 1 log_backstop <n> remaining 0.'], True) + guard(ledger=False) + teardown_do() + "SELECT current_setting('fx.td');\n"
+
+
+def teardown_do():
+    """the teardown's statement and DO block (wbp-teardown.sql and wbp-rehearse.sql hold these bytes)"""
+    return f"""SET LOCAL statement_timeout = '25s';
 DO $wteardown4273$
 DECLARE v_users uuid[]; v_orgs uuid[]; v_ids uuid[]; v_clients text[]; n bigint; n_log bigint; left_over text[] := '{{}}'; t record;
 BEGIN
@@ -441,10 +477,46 @@ BEGIN
                      || ' clients ' || cardinality(v_clients) || ' log_backstop ' || n_log || ' remaining 0', true);
 END
 $wteardown4273$;
-SELECT current_setting('fx.td');
 """
-    return header('wbp-teardown.sql', ['Removes what wbp-setup.sql made and asserts nothing tagged remains (a remainder raises; nothing is removed).',
-                                       'Last row: WBP_TEARDOWN removed owners 1 organizations 1 clients 1 log_backstop <n> remaining 0.'], True) + guard(ledger=False) + body
+
+
+def rehearse():
+    """B6: the committing setup and teardown run once, rolled back, before the pair: the setup's DO block, ONE uncontended
+    call through session 2's exact call fragment (it must answer applied), the teardown's DO block with its count line, then
+    the RAISE that carries the three; nothing persists"""
+    body = f"""SET LOCAL statement_timeout = '25s';
+DO $wcall4273$
+-- the uncontended call, through the same fragment as session 2 (pristine body, asserted)
+DECLARE
+  t0 timestamptz;
+  t1 timestamptz;
+  v_ans text;
+  v_err text;
+  v_call text;
+BEGIN
+  IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_todo_call(text,bytea,text,text,jsonb)')) IS DISTINCT FROM '{PIN_CALL}' THEN
+    RAISE EXCEPTION 'wbp rehearse refuses: _mcp_todo_call is not at body {PIN_CALL}';
+  END IF;
+  -- the portal secret and the two switches for this transaction only (as session 2)
+  PERFORM set_config('fx.secret', '{TAG}-secret-' || md5(clock_timestamp()::text), true);
+  UPDATE public.mcp_settings SET portal_secret_prev_sha256 = sha256(convert_to(current_setting('fx.secret'), 'UTF8')), enabled = true WHERE id;
+  UPDATE public.mcp_write_settings SET writes_enabled = true WHERE id;
+  PERFORM set_config('fx.item_before', coalesce({ITEM_FP}, 'null'), true);
+{call_fragment()}  PERFORM set_config('fx.call', jsonb_build_object('answer', v_ans::jsonb, 'error', v_err, 'call_ms', round(extract(epoch FROM t1 - t0) * 1000),
+                                     'item_before', current_setting('fx.item_before'), 'item_after', {ITEM_FP}, 'hist', {HIST_N}, 'log', {LOG_N})::text, true);
+END
+$wcall4273$;
+"""
+    tail = """DO $wrehearse4273$
+BEGIN
+  RAISE EXCEPTION 'WBP_REHEARSE %', jsonb_build_object('setup', current_setting('fx.out', true), 'call', current_setting('fx.call', true)::jsonb,
+                                                      'teardown', current_setting('fx.td', true));
+END
+$wrehearse4273$;
+"""
+    return header('wbp-rehearse.sql', ['The committing setup and teardown run once inside ONE rolled-back call before the pair (build review B6): the setup,',
+                                       'one uncontended update through session 2\'s exact call fragment (it must answer applied), the teardown with its count',
+                                       'line, then the RAISE that carries the three. Read with: wbp.py rehearse <out>'], False) + guard() + setup_do() + body + teardown_do() + tail
 
 
 def readme():
@@ -466,12 +538,23 @@ met only when C-WB1, C-WB2, C-WB3 (stage controls-6), WB-P and both twins are re
 | Pair | Session 2 body (md5) | Required verdict (`wbp.py report <variant> <s1.out> <s2.out>`) |
 |---|---|---|
 | pristine | `_mcp_todo_call` as deployed ({md5(tb['pristine'][1])}) | PASS: session 1 saw session 2 blocked, holding a tuple lock on public.cloud_autosave_settings, and saw it released after {WINDOW_MS[0]}-{WINDOW_MS[1]} ms; session 2 answered exactly {{"ok":false,"error":"busy"}} after {WINDOW_MS[0]}-{WINDOW_MS[1]} ms; its todo row, history count and call-log count unchanged |
-| twin1 | without the bound at :706 ({md5(tb['twin1'][1])}) | CAUGHT: the same overlap, and session 2's call took more than {WINDOW_MS[1]} ms (it waits until session 1 lets go after {S1_HOLD_S} s) |
-| twin2 | without the handler at :709-711 ({md5(tb['twin2'][1])}) | CAUGHT: the same overlap, a wait of at least {WINDOW_MS[0]} ms, and an answer that is not exactly busy (the raw 55P03) |
+| twin1 | without the bound at :706 ({md5(tb['twin1'][1])}) | CAUGHT: the same overlap, session 2's call took more than {WINDOW_MS[1]} ms (it waits until session 1 lets go after {S1_HOLD_S} s), and session 1 still saw it blocked past {WINDOW_MS[1]} ms |
+| twin2 | without the handler at :709-711 ({md5(tb['twin2'][1])}) | CAUGHT: the same overlap, and the raw error is the lock timeout 55P03 after {WINDOW_MS[0]}-{WINDOW_MS[1]} ms while session 1 held it {WINDOW_MS[0]}-{WINDOW_MS[1]} ms |
 
 NO RESULT, never a pass: session 1 never saw session 2 blocked; session 2 never saw session 1's lock (handshake); a lock
 other than the settings row; a call faster than {WINDOW_MS[0]} ms (it never waited on session 1); a twin body not installed;
-an answer missing or not parseable; any HTTP 200 (an incident: a session must never commit).
+an answer missing or not parseable; any HTTP 200 (an incident: a session must never commit); the pristine pair with no todo
+before the call (item_before null); twin 1 with session 1 letting go inside the window; twin 2 with an error other than
+55P03, after {WINDOW_MS[1]} ms, or with session 1's hold outside {WINDOW_MS[0]}-{WINDOW_MS[1]} ms.
+
+Session 2 (all three variants) and the rehearsal make the call through ONE text (`wbp.py check`: rule FRAGMENT): the call
+text, which reads auth.users and cloud_deal_checklist_items, is built as the session's own role BEFORE `SET LOCAL ROLE
+anon`; after the switch only the finished text runs (rule ROLE-READ: no statement between a role switch and its RESET ROLE
+reads a table).
+
+`wbp-rehearse.sql` (rolled back, sent once before the setup): the setup's and the teardown's statements byte for byte (rule
+REHEARSE), one uncontended update through the same call text between them, then the RAISE `WBP_REHEARSE` carrying the
+setup line, the call (it must answer applied) and the teardown's count line (`wbp.py rehearse <out>`).
 
 ## Why a failed or killed pair leaves the database unchanged (from the files)
 
@@ -489,7 +572,8 @@ an answer missing or not parseable; any HTTP 200 (an incident: a session must ne
 
 
 def files():
-    out = {'wbp-setup.sql': setup(), 'wbp-pre.sql': pre(), 'wbp-s1.sql': s1(), 'wbp-teardown.sql': teardown(), 'README.md': readme()}
+    out = {'wbp-setup.sql': setup(), 'wbp-pre.sql': pre(), 'wbp-s1.sql': s1(), 'wbp-teardown.sql': teardown(), 'wbp-rehearse.sql': rehearse(),
+           'README.md': readme()}
     for v, f in VARIANTS.items():
         out[f] = s2(v)
     return out
@@ -519,6 +603,25 @@ def problems(fs=None):
             p.append(f'{f}: session 2\'s own timeouts are not set before its statement')
     if len({md5(b[1]) for b in tb.values()}) != 3:
         p.append('the three bodies are not distinct')
+    # ROLE-READ (build review B5): between a role switch and the next RESET ROLE nothing reads a table (a statement there
+    # runs as the switched-to role: anon cannot read auth.users or the cloud tables)
+    for f, t in sorted(fs.items()):
+        if not f.endswith('.sql'):
+            continue
+        for m in re.finditer(r'(?i)SET\s+LOCAL\s+ROLE\b', t):
+            end = t.find('RESET ROLE', m.end())
+            span = t[m.end():end if end >= 0 else len(t)]
+            hit = re.search(r'(?i)\bFROM\b|\bJOIN\b|\(\s*SELECT\b|\bpg_temp\.', span)
+            if hit:
+                p.append(f'{f}: ROLE-READ: a statement after the role switch reads a table ({span[max(0, hit.start() - 40):hit.end() + 40].strip()[:120]!r})')
+    # FRAGMENT (build review B6): session 2 (every variant) and the rehearsal make the call through byte-identical text
+    frs = {f: fragment_of(fs[f]) for f in list(VARIANTS.values()) + ['wbp-rehearse.sql']}
+    if any(v is None for v in frs.values()) or len(set(frs.values())) != 1 or call_fragment() not in frs.values():
+        p.append('FRAGMENT: the call text differs between ' + ', '.join(f'{f} {md5(v) if v else None}' for f, v in sorted(frs.items())))
+    # the rehearsal holds the setup's and the teardown's statements byte for byte, and ends in its RAISE
+    r = fs['wbp-rehearse.sql']
+    if setup_do() not in r or teardown_do() not in r or not r.rstrip().endswith('$wrehearse4273$;'):
+        p.append('wbp-rehearse.sql: REHEARSE: the setup or teardown text differs from the committing files, or the RAISE is not last')
     return p
 
 
@@ -568,6 +671,10 @@ def report(variant, s1_raw, s2_raw):
         return nores(f'session 2\'s call took {ms} ms: it never waited on session 1 for the bound')
     busy = b.get('answer') == BUSY and b.get('error') is None
     if variant == 'pristine':
+        # B2: the todo must exist before the call, or "nothing written" is vacuous (a missing todo still answers busy: the
+        # refusal comes before any argument check, M2 :704-714)
+        if not b.get('item_before'):
+            return nores('the todo did not exist before the call (item_before null): "nothing written" would be vacuous')
         why = []
         if not busy:
             why.append(f"answer {b.get('answer')!r} error {b.get('error')!r}, not exactly busy")
@@ -580,11 +687,23 @@ def report(variant, s1_raw, s2_raw):
         return (out + ([f'PASS pristine: busy after {ms} ms, held {a.get("held_ms")} ms, nothing written'] if not why
                        else [f'FAIL pristine: {"; ".join(why)}']), 'PASS' if not why else 'FAIL')
     if variant == 'twin1':
-        return (out + [f'CAUGHT twin1: the wait lasted {ms} ms (> {hi})'], 'CAUGHT') if ms > hi else \
-               (out + [f'MISSED twin1: answered after {ms} ms with the bound removed'], 'MISSED')
+        if ms <= hi:
+            return (out + [f'MISSED twin1: answered after {ms} ms with the bound removed'], 'MISSED')
+        # B2: the long call counts only when session 1 still saw it blocked past the window (it did not let go early)
+        if a.get('released') is not False and not ((a.get('held_ms') or 0) > hi):
+            return nores(f"session 2's call took {ms} ms, but session 1 released it after {a.get('held_ms')} ms (not blocked past {hi})")
+        return (out + [f'CAUGHT twin1: the wait lasted {ms} ms (> {hi}), session 1 held {a.get("held_ms")} ms'], 'CAUGHT')
     if variant == 'twin2':
-        return (out + [f"CAUGHT twin2: answer {b.get('answer')!r} error {b.get('error')!r} after {ms} ms"], 'CAUGHT') if not busy else \
-               (out + [f'MISSED twin2: busy after {ms} ms with the handler removed'], 'MISSED')
+        if busy:
+            return (out + [f'MISSED twin2: busy after {ms} ms with the handler removed'], 'MISSED')
+        # B2: the raw error must be the lock timeout, at the bound, while session 1 held it inside the window
+        if not str(b.get('error') or '').startswith('55P03'):
+            return nores(f"answer {b.get('answer')!r} error {b.get('error')!r}: not the lock timeout 55P03")
+        if ms > hi:
+            return nores(f'the 55P03 came after {ms} ms, above {hi}: not the 2 s bound')
+        if a.get('released') is not True or not (lo <= (a.get('held_ms') or 0) <= hi):
+            return nores(f"session 1 released {a.get('released')} after {a.get('held_ms')} ms (want {lo}-{hi})")
+        return (out + [f"CAUGHT twin2: error {b.get('error')!r} after {ms} ms, session 1 held {a.get('held_ms')} ms"], 'CAUGHT')
     raise SystemExit(f'variant? {variant}')
 
 
@@ -595,8 +714,29 @@ def pre_report(raw):
     why = [k for k, ok in (('owners', a.get('owners') == 1), ('settings_enabled', a.get('settings_enabled') is True),
                            ('connection_active', a.get('connection_active') is True), ('token_valid', a.get('token_valid') == 1),
                            ('call_body', a.get('call_body') == PIN_CALL), ('pair_keys_held', a.get('pair_keys_held') == 0),
-                           ('other_active_backends', a.get('other_active_backends') == 0), ('log', a.get('log') == 0)) if not ok]
+                           ('other_active_backends', a.get('other_active_backends') == 0),
+                           ('idle_in_transaction', a.get('idle_in_transaction') == 0), ('log', a.get('log') == 0)) if not ok]
     return [json.dumps(a, sort_keys=True), 'OK pre' if not why else f'NOT OK pre: {", ".join(why)}'], 'OK' if not why else 'NOT OK'
+
+
+def rehearse_report(raw):
+    """B6: OK only when the setup line, an applied call (with the todo there before and changed after) and the teardown's
+    count line are all present in the one RAISE"""
+    e, a = _msg(raw, 'WBP_REHEARSE')
+    if e:
+        return [f'NOT OK rehearse: {e}'], 'NOT OK'
+    c = a.get('call') or {}
+    ans = c.get('answer') if isinstance(c.get('answer'), dict) else {}
+    why = []
+    if not re.fullmatch(r'WBP_SETUP item [0-9a-f]{32} hist \d+ log 0', str(a.get('setup'))):
+        why.append(f"setup {a.get('setup')!r}")
+    if not (ans.get('ok') is True and (ans.get('result') or {}).get('status') == 'applied' and c.get('error') is None):
+        why.append(f"call answer {c.get('answer')!r} error {c.get('error')!r}, not applied")
+    if not re.fullmatch(r'[0-9a-f]{32}', str(c.get('item_before'))) or c.get('item_after') == c.get('item_before'):
+        why.append(f"todo before {c.get('item_before')!r} after {c.get('item_after')!r}")
+    if not re.fullmatch(r'WBP_TEARDOWN removed owners 1 organizations 1 clients 1 log_backstop \d+ remaining 0', str(a.get('teardown'))):
+        why.append(f"teardown {a.get('teardown')!r}")
+    return [json.dumps(a, sort_keys=True), 'OK rehearse' if not why else 'NOT OK rehearse: ' + '; '.join(why)], 'OK' if not why else 'NOT OK'
 
 
 def commit_report(raw, marker):
@@ -662,11 +802,22 @@ def selftest():
     case('twin2: still busy (the handler is not what answers)', 'twin2', S1, applied('twin2 busy', T2, {**T2, 'answer': BUSY, 'error': None}), 'MISSED')
     case('twin2: raw error in 0.1 s (never waited on session 1)', 'twin2', S1, applied('twin2 0.1 s', T2, {**T2, 'call_ms': 100}), 'NO RESULT')
     case('twin2: session 1 never saw it', 'twin2', applied('twin2 s1 not seen', S1, {'seen': False}), T2, 'NO RESULT')
+    # build review B2: a verdict for the wrong reason reads NO RESULT
+    case('twin1: a long call, but session 1 let go after 2.0 s (not blocked past the window)', 'twin1',
+         applied('twin1 s1 released at 2000', S1T1, {**S1T1, 'released': True, 'held_ms': 2000}), T1, 'NO RESULT')
+    case('twin2: an error that is not the lock timeout (42501)', 'twin2', S1,
+         applied('twin2 error 42501', T2, {**T2, 'error': '42501 permission denied for table users'}), 'NO RESULT')
+    case('twin2: the 55P03 after 3.1 s (not at the bound)', 'twin2', applied('twin2 s1 held 3050', S1, {**S1, 'held_ms': 3050}),
+         applied('twin2 55P03 at 3100', T2, {**T2, 'call_ms': 3100}), 'NO RESULT')
+    case('twin2: session 1 never released it (held 8 s)', 'twin2', applied('twin2 s1 not released', S1, {**S1, 'released': False, 'held_ms': 8001}), T2, 'NO RESULT')
+    case('pristine: no todo before the call (item_before null)', 'pristine', S1,
+         applied('pristine item_before null', S2, {**S2, 'item_before': None, 'item_after': None}), 'NO RESULT')
     # the precondition and the committing answers
     P = {'owners': 1, 'settings_enabled': True, 'connection_active': True, 'token_valid': 1, 'item': 'a' * 32, 'hist': 2, 'log': 0,
-         'call_body': PIN_CALL, 'pair_keys_held': 0, 'other_active_backends': 0}
+         'call_body': PIN_CALL, 'pair_keys_held': 0, 'other_active_backends': 0, 'idle_in_transaction': 0}
     for nm, d, want in (('pre as specified', P, 'OK'), ('pre: a stale session holds a pair key', applied('pre key held', P, {**P, 'pair_keys_held': 1}), 'NOT OK'),
                         ('pre: another backend active', applied('pre other active', P, {**P, 'other_active_backends': 1}), 'NOT OK'),
+                        ('pre: another backend idle in transaction', applied('pre idle in transaction', P, {**P, 'idle_in_transaction': 1}), 'NOT OK'),
                         ('pre: _mcp_todo_call not as deployed', applied('pre body', P, {**P, 'call_body': 'f' * 32}), 'NOT OK')):
         n += 1
         got = pre_report(env('WBP_PRE', d))[1]
@@ -680,6 +831,20 @@ def selftest():
         got = commit_report(raw, 'WBP_TEARDOWN')[1]
         print(('ok   ' if got == want else 'FAIL ') + f'{nm}: {got} (want {want})')
         fails += got != want
+    # the rehearsal (build review B6)
+    R = {'setup': 'WBP_SETUP item ' + 'a' * 32 + ' hist 2 log 0',
+         'call': {'answer': {'ok': True, 'result': {'status': 'applied'}}, 'error': None, 'call_ms': 40, 'item_before': 'a' * 32,
+                  'item_after': 'b' * 32, 'hist': 3, 'log': 1},
+         'teardown': 'WBP_TEARDOWN removed owners 1 organizations 1 clients 1 log_backstop 0 remaining 0'}
+    for nm, d, want in (('rehearse as specified', R, 'OK'),
+                        ('rehearse: the call answered busy', applied('rehearse busy', R, {**R, 'call': {**R['call'], 'answer': BUSY}}), 'NOT OK'),
+                        ('rehearse: the call answered 42501', applied('rehearse 42501', R, {**R, 'call': {**R['call'], 'answer': None, 'error': '42501 permission denied'}}), 'NOT OK'),
+                        ('rehearse: the todo unchanged', applied('rehearse todo unchanged', R, {**R, 'call': {**R['call'], 'item_after': 'a' * 32}}), 'NOT OK'),
+                        ('rehearse: no teardown line', applied('rehearse no teardown', R, {**R, 'teardown': None}), 'NOT OK')):
+        n += 1
+        got = rehearse_report(env('WBP_REHEARSE', d))[1]
+        print(('ok   ' if got == want else 'FAIL ') + f'{nm}: {got} (want {want})')
+        fails += got != want
     # the file checks: each rule red on a planted text
     fs = files()
     base = problems(fs)
@@ -691,7 +856,12 @@ def selftest():
             ('session 2 without its own lock bound', 'wbp-s2.sql', f"SET LOCAL lock_timeout = '{S2_LOCK_TIMEOUT}';", "SET LOCAL lock_timeout = '3s';", 'own timeouts'),
             ('session 1 that commits (its final RAISE dropped)', 'wbp-s1.sql', "  RAISE EXCEPTION 'WBP_S1 %', r;\n", '', 'rolled_back'),
             ('twin 2 whose proof names the pristine body', 'wbp-s2-t2.sql', md5(twin_bodies()['twin2'][1]), PIN_CALL, 'installed-body proof'),
-            ('a second dry-run marker', 'wbp-pre.sql', '-- The pair precondition', f'-- {NAS} The pair precondition', 'KIND')):
+            ('a second dry-run marker', 'wbp-pre.sql', '-- The pair precondition', f'-- {NAS} The pair precondition', 'KIND'),
+            ('session 2 as built before B5: the call text built after SET LOCAL ROLE anon', 'wbp-s2.sql', '    EXECUTE v_call INTO v_ans;\n',
+             f'    EXECUTE {CALL_TEXT} INTO v_ans;\n', 'ROLE-READ'),
+            ('the rehearsal\'s call text differs from session 2\'s', 'wbp-rehearse.sql', "'{\"done\":true}')", "'{\"done\":false}')", 'FRAGMENT'),
+            ('twin 1\'s call text differs from the pristine one', 'wbp-s2-t1.sql', "%L::jsonb, NULL)'", "%L::jsonb, 'x')'", 'FRAGMENT'),
+            ('the rehearsal\'s teardown differs from wbp-teardown.sql', 'wbp-rehearse.sql', "DELETE FROM public.billing_change_log", "DELETE FROM public.billing_change_log /*x*/", 'REHEARSE')):
         n += 1
         fs2 = dict(fs)
         fs2[f] = applied(nm, fs[f], fs[f].replace(old, new, 1))
@@ -726,6 +896,10 @@ if __name__ == '__main__':
                           open(a[3], encoding='utf-8').read() if os.path.exists(a[3]) else '')
         print('\n'.join(lines))
         sys.exit({'PASS': 0, 'CAUGHT': 0, 'NO RESULT': 2}.get(v, 1))
+    elif a[:1] == ['rehearse'] and len(a) == 2:
+        lines, v = rehearse_report(open(a[1], encoding='utf-8').read() if os.path.exists(a[1]) else '')
+        print('\n'.join(lines))
+        sys.exit(0 if v == 'OK' else 1)
     elif a[:1] == ['pre'] and len(a) == 2:
         lines, v = pre_report(open(a[1], encoding='utf-8').read())
         print('\n'.join(lines))
