@@ -462,6 +462,25 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
       expect(emailFulls(h)).toBeGreaterThanOrEqual(2);
       expect(emailFulls(h)).toBeLessThanOrEqual(3);
     });
+
+    it("a click aborts a full tick during texts → email is not run that tick, and its full walk stays due", async () => {
+      const h = harness();
+      let clicked = false;
+      h.texts.run.mockImplementationOnce(async (_u: string, o: { full: boolean; signal: AbortSignal }) => {
+        // Not awaited: the click waits for this held run, so awaiting it here would deadlock.
+        void h.lock.beforeInteractive().then((r) => {
+          if (r.result === "ok") r.lease.release();
+        });
+        clicked = o.signal.aborted;
+        return textsResult({ cancelled: true });
+      });
+      await h.scheduler.start();
+      await h.onSettings(1);
+      expect(clicked).toBe(true);
+      expect(h.email.run).not.toHaveBeenCalled();
+      await h.advance(MIN);
+      expect((h.email.run.mock.calls[0] as unknown as [string, { full: boolean }])[1].full).toBe(true);
+    });
   });
 
   describe("MS-2: an email check that returns offline or busy stays due (non-full tick)", () => {
