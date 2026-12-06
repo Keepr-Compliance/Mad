@@ -95,7 +95,11 @@ PLANNED = {
         'W7m_day_bump_removed', 'W7m_day_counts_calls', 'CWLm_lock_ai_dropped', 'CWLm_add_lock_dropped', 'CWLm_submission_order',
         'CWUm_confirmed_op_dropped', 'CWUm_confirmed_create_dropped', 'CWNm_note_shortened_dropped', 'OW4m_reader_granted_to_anon',
         'WBm_block_timeout_dropped', 'WBm_block_restore_dropped', 'WBm_busy_handler_dropped', 'WBm_counter_handler_dropped',
-        'WBm_counter_timeout_dropped', 'W5am2_head_bypassed', 'W5em_settings_first_dropped', 'CWPm_purged_dropped')},
+        'WBm_counter_timeout_dropped', 'W5am2_head_bypassed', 'W5em_settings_first_dropped', 'CWPm_purged_dropped',
+        # fix-up round (build review B1): new mutants, and units repeating an existing mutant's install (mutants.SAME_INSTALL)
+        'CBm_resource_dropped_both', 'W4bm_refused_notice', 'RPm_args_dropped', 'CW5em_turnoff_disconnect_dropped', 'W7m_core_title_empty',
+        'CORE_owner_item2_on_KF', 'CORE_owner_item2_on_KG', 'W8m_writes_on_true_matrix', 'W4bm_notice_insert_add',
+        'W4bm_notice_insert_remove', 'W4bm_notice_insert_restore', 'W4bm2_history_trigger_notice_pin')},
     # expected to stay green (each unit PASSes when its control still passes under it); run, then recorded
     'CORE_owner_item_single': ('equivalent', 'Q-2: the item owner conjunct alone is implied by the deal owner check', 'M', ()),
     'EXPm_expiry_dropped_call_only': ('equivalent', 'review M4: layered (_mcp_enter still refuses)', 'M', ()),
@@ -106,6 +110,7 @@ PLANNED = {
     'PIN1_guard_pins_equal_derivation': ('static', 'R2.4: the guard\'s pinned bodies equal the last bodies of the migrations', 'S', ()),
     'MUT1_every_mutant_applies_once': ('static', 'plan 2.3: each anchor matches exactly once in its last body', 'S', ()),
     'AL1_no_table_alias_is_a_variable': ('static', 'RUN A issue 4: no table alias equals a PL/pgSQL variable in scope (a run-time ambiguity)', 'S', ()),
+    'MUT2_every_control_has_a_mutant_or_pin': ('static', 'build review B1: every control unit is named by a built mutant unit, or recorded in PINNED_NO_MUTANT with a reason (at most 5)', 'S', ()),
 }
 
 # The negative control the kit adds to every mutants stage: nothing installed; every object a mutant touches as committed.
@@ -135,20 +140,24 @@ STAGE_UNITS = {
                    'CW5a_head_taken_before_item_write', 'CW5e_settings_locked_before_connection_row', 'CWP_purged_item_not_restorable'],
     'mutants-1': ['W3m_gate_ignores_scope', 'W3m2_call_gate_dropped', 'W8m_writes_on_true', 'W8m2_enter_enabled_dropped',
                   'OWm_secret_ignored', 'CORE_owner_item_single', 'CORE_owner_item2', 'EXPm2_expiry_dropped_both',
-                  'EXPm_expiry_dropped_call_only', 'EXPm_expiry_dropped_enter_only', 'KINDm2_kind_dropped_both', 'OW5m_core_owner'],
+                  'EXPm_expiry_dropped_call_only', 'EXPm_expiry_dropped_enter_only', 'KINDm2_kind_dropped_both', 'OW5m_core_owner',
+                  'CORE_owner_item2_on_KF', 'CORE_owner_item2_on_KG', 'CBm_resource_dropped_both'],
     'mutants-2': ['W4m_kind_cloud_user', 'W4m_label_client_name', 'W4m_ref_first_connection', 'W5am_ai_base_null',
                   'W4m_part_app_null', 'W4bm_notice_insert', 'W4bm2_history_trigger_notice', 'ATm_partial_kept',
-                  'RPm_op_id_random'],
+                  'RPm_op_id_random', 'W4bm_notice_insert_add', 'W4bm_notice_insert_remove', 'W4bm_notice_insert_restore',
+                  'W4bm_refused_notice', 'W4bm2_history_trigger_notice_pin'],
     'mutants-3': ['CWDm_ai_on_removed', 'W5dxm_inactive_skips_removed', 'CWEm_entitled_dropped', 'W7m_add_title_cap',
                   'W7m_upd_title_cap', 'W7m_add_title_bytes', 'W7m_core_title_300', 'W7m_core_note_4000',
-                  'W7m_day_bump_removed', 'W7m_day_counts_calls'],
+                  'W7m_day_bump_removed', 'W7m_day_counts_calls', 'RPm_args_dropped', 'CW5em_turnoff_disconnect_dropped',
+                  'W7m_core_title_empty'],
     'mutants-4': ['CWLm_lock_ai_dropped', 'CWLm_add_lock_dropped', 'CWLm_submission_order', 'CWUm_confirmed_op_dropped',
-                  'CWUm_confirmed_create_dropped', 'CWNm_note_shortened_dropped', 'OW4m_reader_granted_to_anon'],
+                  'CWUm_confirmed_create_dropped', 'CWNm_note_shortened_dropped', 'OW4m_reader_granted_to_anon',
+                  'W8m_writes_on_true_matrix'],
     'mutants-5': ['WBm_block_timeout_dropped', 'WBm_block_restore_dropped', 'WBm_core_head_timeout_dropped', 'WBm_busy_handler_dropped',
                   'WBm_counter_handler_dropped', 'WBm_counter_timeout_dropped', 'W5am2_head_bypassed', 'W5am_seq_lock_dropped',
                   'W5em_settings_first_dropped', 'CWPm_purged_dropped'],
     'static': ['OW2_anon_markers_above_the_five_functions', 'PIN1_guard_pins_equal_derivation', 'MUT1_every_mutant_applies_once',
-               'AL1_no_table_alias_is_a_variable'],
+               'AL1_no_table_alias_is_a_variable', 'MUT2_every_control_has_a_mutant_or_pin'],
 }
 
 # DRY-RUN DATABASE ONLY by ruling (ruling D f): every mutants stage.
@@ -420,6 +429,36 @@ MUTANT_RESULTS = {
     'W5am_seq_lock_dropped': ('CW5a_head_taken_before_item_write', 'not separable by C-W5a-o (review M8): the head UPDATE still locks and advances the head; the cross-deal feed order is pinned only by take_seq\'s body md5 (postcheck-final-m2.sql:12), UNPROVEN under contention', 'UNEXECUTED'),
     'W5em_settings_first_dropped': ('CW5e_settings_locked_before_connection_row', 'red: the connection row is updated before the settings row is locked', 'UNEXECUTED'),
     'CWPm_purged_dropped': ('CWP_purged_item_not_restorable', 'red: the purged item is restored', 'UNEXECUTED'),
+    # fix-up round (build review B1). Each entry says WHY the mutant turns its control red (read from the control's
+    # assertion in fixture.controls() and the mutant's edit in mutants.py); the *_on_* / *_add ... units repeat an existing
+    # mutant's install (mutants.SAME_INSTALL) against another control
+    'CORE_owner_item2_on_KF': ('CB_foreign_token_on_own_item', 'red: the item and deal lookups of the core drop the owner, so F\'s own connection KF finds A\'s iM1 and A\'s deal, the update is no longer not_found and A\'s row iM1 changes', 'UNEXECUTED'),
+    'CORE_owner_item2_on_KG': ('CB_org_member_not_owner', 'red: as on KF; G (A\'s organisation, not the owner) writes A\'s iM1 through KG instead of not_found', 'UNEXECUTED'),
+    'CBm_resource_dropped_both': ('CB_resource_mismatch', 'red: both lookups (_mcp_todo_call :703, _mcp_enter 20261112170000:345) drop c.resource = p_resource, so KT\'s token with another resource is connected and the update applies instead of not_connected', 'UNEXECUTED'),
+    'W8m_writes_on_true_matrix': ('CW8_matrix', 'red: _mcp_writes_on() answers true with the switch off, so KT\'s update of iM2 applies (the sweep wants read_only) and write access reads write:true', 'UNEXECUTED'),
+    'W4bm_notice_insert_add': ('CW4b_no_write_outside_set_add', 'red: the notice insert sits before v_frame, which every applied tool reaches, so the add moves public.ai_app_connect_notices, outside the traced set', 'UNEXECUTED'),
+    'W4bm_notice_insert_remove': ('CW4b_no_write_outside_set_remove', 'red: as for add; the remove reaches v_frame and the notice insert', 'UNEXECUTED'),
+    'W4bm_notice_insert_restore': ('CW4b_no_write_outside_set_restore', 'red: as for add; the restore reaches v_frame and the notice insert', 'UNEXECUTED'),
+    'W4bm_refused_notice': ('CW4b_no_write_outside_set_refused', 'red: a notice insert on the read_only refusal (M2 :724) moves ai_app_connect_notices, outside the three tables a refusal may touch', 'UNEXECUTED'),
+    'W4bm2_history_trigger_notice_pin': ('CW4bT_write_set_trigger_pin', 'red: the planted trigger zz_fx4273_hist_notice on cloud_todo_history is a non-internal trigger the pin does not list', 'UNEXECUTED'),
+    'RPm_args_dropped': ('CWR_changed_arguments_new_write', 'red: a::text dropped from the /*REPLAY:op_id*/ hash, so the second update with the same request id and a new title gets the first op id and is a replay: one title history row and the title stays Title one', 'UNEXECUTED'),
+    'CW5em_turnoff_disconnect_dropped': ('CW5e_write_then_turn_off', 'red: set_my_cloud_autosave /*SET:mcp*/ (M1 :689) never disconnects, so A\'s connections survive the turn-off (the control asserts none is left)', 'UNEXECUTED'),
+    'W7m_core_title_empty': ('CW7_title_empty_and_blank', 'red: the core title rule BETWEEN 1 AND 300 becomes BETWEEN 0 AND 300 (the only empty-title refusal on the path: the outer check is <= 2000 only), so the empty and blank titles are added or applied, not invalid_input', 'UNEXECUTED'),
+}
+# Controls recorded as a pin of current behaviour with NO mutant (build review B1: at most five, each with its reason).
+# gen.py check (MUT2) is red when a control has neither a built mutant unit naming it nor an entry here.
+PINNED_NO_MUTANT = {
+    'CB_revoked': ('the fixture disconnects KX through mcp_disconnect before any unit installs a body, and the disconnect DELETEs the '
+                   'connection with its tokens by cascade (20261112170000:980-982); no body the unit can re-create is consulted between '
+                   'the fixture and the call that could find a deleted row, so no mutant can turn it red (a status mutant changes nothing)'),
+    'CWR_replay_uses_day_budget': ('pins today\'s behaviour (review M9): a replayed request still bumps the day counter; the bump precedes the '
+                                   'replay lookup by design, and the property pinned is a cost, not a guard a mutant could remove'),
+    'CWD_remove_restore_sweep': ('a sweep of answers already guarded by mutants of their own branches (CWDm_ai_on_removed, the template rule via '
+                                 'ATm_partial_kept); its added value is the answer table for repeated and template calls, today\'s behaviour'),
+    'CWD_purged_deal_not_found': ('pins today\'s behaviour (review S1): a purged deal has no row left, so every tool answers not_found from the '
+                                  'absence of the row itself; no branch exists whose removal would find a purged deal'),
+    'CW4bC_notice_claim_after_write': ('DRY-RUN ONLY claim side (review M6.4); on this database it may answer NOT_CALLED_OTHER_OWNERS_ROWS (no '
+                                       'evidence); a mutant of the global claim would act on every owner\'s rows and is not run'),
 }
 # C2 for the mutant and equivalence units: each runs its control's own statements, so it calls what its control calls
 CALLS_TRAPPING.update({m: list(CALLS_TRAPPING[v[0]]) for m, v in MUTANT_RESULTS.items() if v[0] in CALLS_TRAPPING})

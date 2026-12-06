@@ -598,6 +598,78 @@
       "cost": "M",
       "flags": []
     },
+    "CBm_resource_dropped_both": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: CBm_resource_dropped_both",
+      "cost": "M",
+      "flags": []
+    },
+    "W4bm_refused_notice": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W4bm_refused_notice",
+      "cost": "M",
+      "flags": []
+    },
+    "RPm_args_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: RPm_args_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "CW5em_turnoff_disconnect_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: CW5em_turnoff_disconnect_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "W7m_core_title_empty": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W7m_core_title_empty",
+      "cost": "M",
+      "flags": []
+    },
+    "CORE_owner_item2_on_KF": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: CORE_owner_item2_on_KF",
+      "cost": "M",
+      "flags": []
+    },
+    "CORE_owner_item2_on_KG": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: CORE_owner_item2_on_KG",
+      "cost": "M",
+      "flags": []
+    },
+    "W8m_writes_on_true_matrix": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W8m_writes_on_true_matrix",
+      "cost": "M",
+      "flags": []
+    },
+    "W4bm_notice_insert_add": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W4bm_notice_insert_add",
+      "cost": "M",
+      "flags": []
+    },
+    "W4bm_notice_insert_remove": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W4bm_notice_insert_remove",
+      "cost": "M",
+      "flags": []
+    },
+    "W4bm_notice_insert_restore": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W4bm_notice_insert_restore",
+      "cost": "M",
+      "flags": []
+    },
+    "W4bm2_history_trigger_notice_pin": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W4bm2_history_trigger_notice_pin",
+      "cost": "M",
+      "flags": []
+    },
     "CORE_owner_item_single": {
       "kind": "equivalent",
       "plan": "Q-2: the item owner conjunct alone is implied by the deal owner check",
@@ -643,6 +715,12 @@
     "AL1_no_table_alias_is_a_variable": {
       "kind": "static",
       "plan": "RUN A issue 4: no table alias equals a PL/pgSQL variable in scope (a run-time ambiguity)",
+      "cost": "S",
+      "flags": []
+    },
+    "MUT2_every_control_has_a_mutant_or_pin": {
+      "kind": "static",
+      "plan": "build review B1: every control unit is named by a built mutant unit, or recorded in PINNED_NO_MUTANT with a reason (at most 5)",
       "cost": "S",
       "flags": []
     }
@@ -776,7 +854,7 @@
     },
     "mutants-1": {
       "class": "DRY-RUN ONLY",
-      "estimate_ms": 11400,
+      "estimate_ms": 13800,
       "units": [
         "W3m_gate_ignores_scope",
         "W3m2_call_gate_dropped",
@@ -790,6 +868,9 @@
         "EXPm_expiry_dropped_enter_only",
         "KINDm2_kind_dropped_both",
         "OW5m_core_owner",
+        "CORE_owner_item2_on_KF",
+        "CORE_owner_item2_on_KG",
+        "CBm_resource_dropped_both",
         "N0_noop"
       ],
       "files": [
@@ -798,7 +879,7 @@
     },
     "mutants-2": {
       "class": "DRY-RUN ONLY",
-      "estimate_ms": 9000,
+      "estimate_ms": 13000,
       "units": [
         "W4m_kind_cloud_user",
         "W4m_label_client_name",
@@ -809,6 +890,11 @@
         "W4bm2_history_trigger_notice",
         "ATm_partial_kept",
         "RPm_op_id_random",
+        "W4bm_notice_insert_add",
+        "W4bm_notice_insert_remove",
+        "W4bm_notice_insert_restore",
+        "W4bm_refused_notice",
+        "W4bm2_history_trigger_notice_pin",
         "N0_noop"
       ],
       "files": [
@@ -817,7 +903,7 @@
     },
     "mutants-3": {
       "class": "DRY-RUN ONLY",
-      "estimate_ms": 9800,
+      "estimate_ms": 12200,
       "units": [
         "CWDm_ai_on_removed",
         "W5dxm_inactive_skips_removed",
@@ -829,6 +915,9 @@
         "W7m_core_note_4000",
         "W7m_day_bump_removed",
         "W7m_day_counts_calls",
+        "RPm_args_dropped",
+        "CW5em_turnoff_disconnect_dropped",
+        "W7m_core_title_empty",
         "N0_noop"
       ],
       "files": [
@@ -837,7 +926,7 @@
     },
     "mutants-4": {
       "class": "DRY-RUN ONLY",
-      "estimate_ms": 7400,
+      "estimate_ms": 8200,
       "units": [
         "CWLm_lock_ai_dropped",
         "CWLm_add_lock_dropped",
@@ -846,6 +935,7 @@
         "CWUm_confirmed_create_dropped",
         "CWNm_note_shortened_dropped",
         "OW4m_reader_granted_to_anon",
+        "W8m_writes_on_true_matrix",
         "N0_noop"
       ],
       "files": [
@@ -877,7 +967,8 @@
     "OW2_anon_markers_above_the_five_functions",
     "PIN1_guard_pins_equal_derivation",
     "MUT1_every_mutant_applies_once",
-    "AL1_no_table_alias_is_a_variable"
+    "AL1_no_table_alias_is_a_variable",
+    "MUT2_every_control_has_a_mutant_or_pin"
   ],
   "files": {
     "supabase/tests/backlog-4271-w/harness-wr-controls-1.sql": "1977835f02b92a5d0cf6ed856b48ef0f",
@@ -887,11 +978,11 @@
     "supabase/tests/backlog-4271-w/harness-wr-controls-5.sql": "daf4937f9403647481edf195be0379cf",
     "supabase/tests/backlog-4271-w/harness-wr-controls-6.sql": "e4fef539e1544ccf77fd5c5107c562c9",
     "supabase/tests/backlog-4271-w/harness-wr-fixtures.sql": "ee600aca2a62b83329f2f65e5a776873",
-    "supabase/tests/backlog-4271-w/harness-wr-mutants-1.sql": "06f752104a6ac1d05a5f74ff5909b9f5",
-    "supabase/tests/backlog-4271-w/harness-wr-mutants-2.sql": "0cb88a8f737f959942fa60efe18b33c8",
-    "supabase/tests/backlog-4271-w/harness-wr-mutants-3.sql": "aedb0c2510df61fc8e16bad7a98ee8fa",
-    "supabase/tests/backlog-4271-w/harness-wr-mutants-4.sql": "f00ce6bc603095bf5af493a92f8d2dec",
-    "supabase/tests/backlog-4271-w/harness-wr-mutants-5.sql": "64f9e71174837d4ee091ed0123a64c7d",
+    "supabase/tests/backlog-4271-w/harness-wr-mutants-1.sql": "3a7bf604d432b64685bc341724515594",
+    "supabase/tests/backlog-4271-w/harness-wr-mutants-2.sql": "d1cdaf827a1db2f64d0731c898574ddd",
+    "supabase/tests/backlog-4271-w/harness-wr-mutants-3.sql": "1a8188f535bee88fbe7a5fccc956b3a5",
+    "supabase/tests/backlog-4271-w/harness-wr-mutants-4.sql": "2d0f5fd26ddd8c0d86fb9504dd1d13ee",
+    "supabase/tests/backlog-4271-w/harness-wr-mutants-5.sql": "f31dd483bb1dd01931ec19392f65d3b4",
     "supabase/tests/backlog-4271-w/harness-wr-structure.sql": "171fe03423d210710fdbe4f06308c175"
   }
 }

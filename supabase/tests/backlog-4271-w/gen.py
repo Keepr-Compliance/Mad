@@ -102,6 +102,12 @@ README_PARTS = {
                 'with its two twins (`two-session/`, DRY-RUN ONLY, outside CI\'s database calls: its own README). The coordinator\n'
                 'condition W5 ("an AI write waits at most 2 s, then answers busy and writes nothing") counts as met only when C-WB1,\n'
                 'C-WB2, C-WB3, WB-P and both twins are recorded.\n\n'
+                'Every control has a mutant that names it (`model.MUTANT_RESULTS`; some repeat an existing install against another\n'
+                'control: `mutants.SAME_INSTALL`) or is one of at most five recorded pins of current behaviour with no mutant\n'
+                '(`model.PINNED_NO_MUTANT`, each with its reason); `gen.py check` (MUT2) is red otherwise.\n\n'
+                '`ledger_version` reads 0 in every stage answer of this folder, and that is not "M2 not applied": the kit counts\n'
+                'the ledger rows of its own version, and this folder runs at the pseudo-version 20261203110001, which has no\n'
+                'migration file and so no ledger row. Nothing reads the field; the guard checks the three real ledger rows.\n\n'
                 'The write path has no impersonation check by design: the guard is at consent (`mcp_authorize_view` and\n'
                 '`mcp_authorize_approve` refuse `impersonating`, 20261118130000:765, :821). Whether an impersonated session presents\n'
                 'the target\'s uid is NOT ESTABLISHED.'),
@@ -186,8 +192,35 @@ def st_MUT1(results=None, anchors=None):
     return p
 
 
+def st_MUT2(units=None, pins=None):
+    """MUT2 (build review B1): every control unit (kind 'control', hosted-bound or DRY-RUN ONLY) is named by a BUILT mutant
+    unit placed in a mutants stage (derived from the unit text: its comment names the control and the body holds the
+    control's own condition), or is recorded in PINNED_NO_MUTANT with a reason; at most five pins; a pin for a control that
+    a mutant names is stale"""
+    units = MUT_UNITS if units is None else units
+    pins = M.PINNED_NO_MUTANT if pins is None else pins
+    placed = {u for s in M.STAGES if K.is_mutants(s) for u in M.STAGE_UNITS[s] if M.PLANNED.get(u, ('',))[0] == 'mutant'}
+    named = {}
+    for u, body in units.items():
+        m = re.search(r'; its control (\w+)\n', body)
+        if u in placed and m and m.group(1) in CONTROLS and CONTROLS[m.group(1)][1] in body:
+            named.setdefault(m.group(1), []).append(u)
+    p = []
+    for c in sorted(u for u, v in M.PLANNED.items() if v[0] == 'control'):
+        where = 'DRY-RUN ONLY' if any(c in M.STAGE_UNITS[s] for s in M.DRY_RUN_ONLY_BY_RULING) else 'hosted-bound'
+        if c not in named and not str(pins.get(c, '')).strip():
+            p.append(f'MUT2: {c} ({where}) has no built mutant unit naming it and no recorded pin (PINNED_NO_MUTANT)')
+        if c in named and c in pins:
+            p.append(f'MUT2: {c} is pinned with no mutant, but {", ".join(sorted(named[c]))} names it: a stale pin')
+    p += [f'MUT2: PINNED_NO_MUTANT names {c}, which is not a control of this folder' for c in sorted(pins) if M.PLANNED.get(c, ('',))[0] != 'control']
+    if len(pins) > 5:
+        p.append(f'MUT2: {len(pins)} pins without a mutant (at most 5, build review B1)')
+    return p
+
+
 STATIC_CHECKS = {'OW2_anon_markers_above_the_five_functions': 'OW2', 'PIN1_guard_pins_equal_derivation': 'PIN1',
-                 'MUT1_every_mutant_applies_once': 'MUT1', 'AL1_no_table_alias_is_a_variable': 'AL1'}
+                 'MUT1_every_mutant_applies_once': 'MUT1', 'AL1_no_table_alias_is_a_variable': 'AL1',
+                 'MUT2_every_control_has_a_mutant_or_pin': 'MUT2'}
 
 
 # AL1 (RUN A issue 4): a table alias with the name of a PL/pgSQL variable in scope is an ambiguity PL/pgSQL reports only
@@ -356,7 +389,7 @@ CLASSES = {f'{FILE_PREFIX}{s}.sql': 'rolled_back' for s in M.STAGES}
 
 
 def static_problems():
-    return st_OW2() + st_PIN1() + st_MUT1() + alias_problems()
+    return st_OW2() + st_PIN1() + st_MUT1() + st_MUT2() + alias_problems()
 
 
 def comment_line_problems(h=None):
@@ -433,6 +466,23 @@ def folder_selftest(green_ok=False):
             print(f'ok   red: MUT1: an anchor that matches nothing -> {e}')
     finally:
         MU.FN_MUTANTS = old
+    # MUT2: the built state is green; a planted gap is red both ways (a pin removed; a built mutant unit dropped); a sixth
+    # pin is red; a pin for a control a mutant names is red
+    m2 = st_MUT2()
+    print(('ok   ' if not m2 else 'FAIL ') + f'MUT2: the built units and pins leave no control unnamed ({len(m2)})')
+    fails += bool(m2)
+    pins0 = dict(M.PINNED_NO_MUTANT)
+    pins1 = applied('MUT2 the CB_revoked pin removed', pins0, {k: v for k, v in pins0.items() if k != 'CB_revoked'})
+    fails += red('MUT2: a control with no mutant and its pin removed', st_MUT2(pins=pins1), 'MUT2: CB_revoked (hosted-bound) has no built mutant unit')
+    u1 = applied('MUT2 the built unit RPm_args_dropped dropped', MUT_UNITS, {k: v for k, v in MUT_UNITS.items() if k != 'RPm_args_dropped'})
+    fails += red('MUT2: a hosted-bound control whose only mutant unit is not built', st_MUT2(units=u1), 'MUT2: CWR_changed_arguments_new_write (hosted-bound)')
+    u2 = applied('MUT2 RPm_args_dropped built without its control\'s condition', MUT_UNITS,
+                 {**MUT_UNITS, 'RPm_args_dropped': MUT_UNITS['RPm_args_dropped'].replace(CONTROLS['CWR_changed_arguments_new_write'][1], 'true')})
+    fails += red('MUT2: a unit that names a control but does not run its condition', st_MUT2(units=u2), 'MUT2: CWR_changed_arguments_new_write')
+    pins2 = applied('MUT2 a sixth pin', pins0, {**pins0, 'CW8_matrix': 'x'})
+    p6 = st_MUT2(pins=pins2)
+    fails += red('MUT2: six pins', p6, 'MUT2: 6 pins')
+    fails += red('MUT2: a stale pin for a named control', p6, 'MUT2: CW8_matrix is pinned with no mutant')
     # AL1: a planted clash (a unit's item alias renamed to the unit variable t) is red; the generated texts are green
     f1 = f'{FILE_PREFIX}controls-1.sql'
     base = HARNESSES[f1]

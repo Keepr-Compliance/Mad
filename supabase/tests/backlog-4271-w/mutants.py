@@ -25,10 +25,12 @@ SIGS = {
     '_cloud_todo_part_app': 'public._cloud_todo_part_app()',
     '_mcp_bump_n': 'public._mcp_bump_n(text,interval,integer,integer)',
     '_cloud_todo_take_seq': 'public._cloud_todo_take_seq(uuid,integer)',
+    'set_my_cloud_autosave': 'public.set_my_cloud_autosave(uuid,boolean,integer,uuid)',
 }
 CALL = '_mcp_todo_call'
 EXP = ("     AND t.kind = 'access'\n     AND t.expires_at > now()\n", "     AND t.kind = 'access'\n")
 KIND = ("     AND t.kind = 'access'\n     AND t.expires_at > now()\n", "     AND t.expires_at > now()\n")
+RES = ("     AND c.status = 'active'\n     AND c.resource = p_resource;", "     AND c.status = 'active';")
 
 
 def line_edit(marker, old, new):
@@ -101,7 +103,28 @@ FN_MUTANTS = [
     ('W5am_seq_lock_dropped', [('_cloud_todo_take_seq', [line_edit('/*SEQ:lock*/', ' FOR UPDATE;', ';')])]),
     ('W5em_settings_first_dropped', [(CALL, [line_edit('/*LOCK:settings_first*/', 'PERFORM 1 FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid FOR SHARE;', 'PERFORM 1;')])]),
     ('CWPm_purged_dropped', [('_cloud_todo_apply_op', [line_edit('/*MERGE:purged*/', "IF c.purged_at IS NOT NULL OR (ent = 'item' AND t.purged_at IS NOT NULL) THEN", 'IF false THEN')])]),
+    # fix-up round (build review B1): one mutant for each hosted-bound control that had none
+    ('CBm_resource_dropped_both', [(CALL, [RES]), ('_mcp_enter', [RES])]),
+    ('W4bm_refused_notice', [(CALL, [("    PERFORM public._mcp_finish(g.call_id, 'read_only', 0, v_t0);\n",
+                                      "    INSERT INTO public.ai_app_connect_notices (user_id, provider, replaced) VALUES (g.user_id, g.provider, false);\n"
+                                      "    PERFORM public._mcp_finish(g.call_id, 'read_only', 0, v_t0);\n")])]),
+    ('RPm_args_dropped', [(CALL, [line_edit('/*REPLAY:op_id*/', "md5(concat_ws('|', 'mcp-todo', g.connection_id::text, p_tool, v_key, a::text))",
+                                            "md5(concat_ws('|', 'mcp-todo', g.connection_id::text, p_tool, v_key))")])]),
+    ('CW5em_turnoff_disconnect_dropped', [('set_my_cloud_autosave', [line_edit('/*SET:mcp*/', "IF to_regprocedure('public._mcp_disconnect_all_for(uuid,text)') IS NOT NULL THEN", 'IF false THEN')])]),
+    ('W7m_core_title_empty', [('_cloud_todo_norm', [('(char_length(btrim(v)) BETWEEN 1 AND 300)', '(char_length(btrim(v)) BETWEEN 0 AND 300)')])]),
 ]
+# fix-up round (B1): a second unit with the SAME install as an existing mutant, run against another control (one unit per
+# (mutant, control): two controls run in sequence inside one unit would share its subtransaction, and a single CAUGHT would
+# hide a control that still passes). {unit: the mutant whose install it repeats}
+SAME_INSTALL = {
+    'CORE_owner_item2_on_KF': 'CORE_owner_item2',
+    'CORE_owner_item2_on_KG': 'CORE_owner_item2',
+    'W8m_writes_on_true_matrix': 'W8m_writes_on_true',
+    'W4bm_notice_insert_add': 'W4bm_notice_insert',
+    'W4bm_notice_insert_remove': 'W4bm_notice_insert',
+    'W4bm_notice_insert_restore': 'W4bm_notice_insert',
+    'W4bm2_history_trigger_notice_pin': 'W4bm2_history_trigger_notice',
+}
 # W4bm2: a trigger on cloud_todo_history that inserts a notice (the trigger-borne form of a per-change notice)
 NOTICE_TRG_BODY = ("\nBEGIN\n  INSERT INTO public.ai_app_connect_notices (user_id, provider, replaced) VALUES (NEW.owner_user_id, 'openai', false);\n"
                    "  RETURN NEW;\nEND\n")
@@ -191,7 +214,8 @@ def build(FX, controls, mig_dir, pins):
         units[uid] = (f"      DECLARE {FX.DECL}\n      BEGIN\n" + FX.sql_comment(comment) + install
                       + f"        PERFORM set_config('fx.inst', ({proof})::text, true);\n" + st + ans + "      END;\n")
 
-    for uid, fe in FN_MUTANTS:
+    for uid0, fe in FN_MUTANTS:
+      for uid in [uid0] + sorted(u for u, b in SAME_INSTALL.items() if b == uid0):
         install, proof, words = '', [], []
         anchors[uid] = []
         for fn, edits in fe:
@@ -200,19 +224,22 @@ def build(FX, controls, mig_dir, pins):
             if TAG in mb:
                 raise ValueError(f'{uid}: the install tag is in the mutant body')
             anchors[uid] += [(fn, o, n) for o, n in done]
-            bodies.append(mb)
-            from_stagekit_traps = re.search(r'(?i)\bquery_canceled\b', body)
-            if from_stagekit_traps:
-                declared.append((body, mb))
+            if uid == uid0:
+                bodies.append(mb)
+                from_stagekit_traps = re.search(r'(?i)\bquery_canceled\b', body)
+                if from_stagekit_traps:
+                    declared.append((body, mb))
             install += f"        EXECUTE {TAG}{hdr}{mb}{tag};{TAG};\n"
             proof.append(md5check(SIGS[fn], md5(mb)))
             words.append(fn + ': ' + ' | '.join(' '.join(o.split()) for o, _n in done))
         ctl = controls_of(uid)
         wrap(uid, f'mutant {uid}: ' + '; '.join(words) + f'; its control {ctl}', install, ' AND '.join(proof), ctl)
-    # W4bm2: the trigger form
-    anchors['W4bm2_history_trigger_notice'] = [('cloud_todo_history', 'no trigger', NOTICE_TRG_DDL)]
-    wrap('W4bm2_history_trigger_notice', 'mutant W4bm2: a trigger on cloud_todo_history inserts a notice; its control CW4b_no_write_outside_set_update',
-         f"        EXECUTE {TAG}{NOTICE_TRG}{TAG};\n        EXECUTE {TAG}{NOTICE_TRG_DDL}{TAG};\n", NOTICE_TRG_PROOF, 'CW4b_no_write_outside_set_update')
+    # W4bm2: the trigger form (and its same-install units)
+    for uid in ['W4bm2_history_trigger_notice'] + sorted(u for u, b in SAME_INSTALL.items() if b == 'W4bm2_history_trigger_notice'):
+        ctl = controls_of(uid)
+        anchors[uid] = [('cloud_todo_history', 'no trigger', NOTICE_TRG_DDL)]
+        wrap(uid, f'mutant {uid}: a trigger on cloud_todo_history inserts a notice; its control {ctl}',
+             f"        EXECUTE {TAG}{NOTICE_TRG}{TAG};\n        EXECUTE {TAG}{NOTICE_TRG_DDL}{TAG};\n", NOTICE_TRG_PROOF, ctl)
     # OW4m: GRANT mcp_reader TO anon; a refused install reads NOT_INSTALLED (review M1: whether the stage role may is NOT ESTABLISHED)
     anchors['OW4m_reader_granted_to_anon'] = [('pg_auth_members', 'none', 'GRANT mcp_reader TO anon')]
     st_, cond_ = controls['OW4_reader_role_layer']
