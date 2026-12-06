@@ -1079,3 +1079,77 @@ describe("a remembered carry the rows no longer back is dropped", () => {
     expect(incrementalAfter(mockOutlookSearch)).toBe(FLOOR);
   });
 });
+
+// ===========================================================================
+// A SHORT PAGE IS NOT PROOF OF THE END (Outlook `onPagingEnd`)
+//
+// `outlookFetchService.searchEmails` stops its `$filter` loop at the first
+// short page and reports, through `onPagingEnd`, whether Graph still had more
+// (a continuation on the last page, the page cap, or a cancel). This server
+// stands in for that loop: it returns at most `page` messages of the window,
+// newest first, and reports `moreAvailable` when the window holds more.
+// Whether Graph actually sends short pages here is NOT ESTABLISHED; the code
+// follows the signal either way.
+// ===========================================================================
+function serveShortPages(box: Fixture[], page: number) {
+  return async ({ after, before, onPagingEnd }: RangeCall & { onPagingEnd?: (e: { moreAvailable: boolean }) => void }): Promise<Fixture[]> => {
+    const inWindow = box
+      .filter((e) => (!after || e.receivedAt >= after) && (!before || e.receivedAt <= before))
+      .sort((x, y) => y.receivedAt.getTime() - x.receivedAt.getTime());
+    onPagingEnd?.({ moreAvailable: inWindow.length > page });
+    return inWindow.slice(0, page);
+  };
+}
+
+describe("a round Graph reports as unfinished is not complete", () => {
+  const MARK = "2026-07-01T00:00:00.000Z";
+  beforeEach(() => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", MARK);
+    // A mark is only ever set over rows that are stored: the row at the mark.
+    seedRow({ source: "outlook", sentAt: MARK, receivedAt: MARK });
+  });
+
+  it("(a) a short page WITH a continuation → not complete, mark unchanged in memory and on disk, gap open", async () => {
+    mockOutlookSearch.mockImplementation(serveShortPages(mailbox("outlook", 50, "2026-07-01T12:00:00.000Z"), 30));
+
+    const r = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3, maxGapRounds: 0 });
+
+    const rep = reportFor(r, "outlook")!;
+    expect(rep).toMatchObject({ complete: false, truncated: true });
+    expect(rep.carry.mark).toBe(MARK);
+    expect(rep.carry.gap).toEqual({ after: "2026-06-30T23:30:00.000Z", before: "2026-07-01T11:31:00.000Z" });
+    expect(persistedMark(OUTLOOK_ACCT)).toBe(MARK);
+  });
+
+  it("(b) ten short rounds, each with a continuation, 300 rows in all (under the cap) → still not complete, gap open", async () => {
+    mockOutlookSearch.mockImplementation(serveShortPages(mailbox("outlook", 400, "2026-07-01T12:00:00.000Z"), 30));
+
+    const r = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3, maxGapRounds: 9 });
+
+    const rep = reportFor(r, "outlook")!;
+    expect(mockOutlookSearch).toHaveBeenCalledTimes(10);
+    expect(rep.gapRounds).toBe(9);
+    expect(rep.complete).toBe(false);
+    expect(rep.carry.gap).not.toBeNull();
+    expect(rep.carry.mark).toBe(MARK);
+    expect(persistedMark(OUTLOOK_ACCT)).toBe(MARK);
+  });
+
+  it("(c) a short page WITHOUT a continuation → complete, the mark advances (the fix does not hold it forever)", async () => {
+    mockOutlookSearch.mockImplementation(serveShortPages(mailbox("outlook", 30, "2026-07-01T12:00:00.000Z"), 30));
+
+    const r = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3, maxGapRounds: 0 });
+
+    expect(reportFor(r, "outlook")).toMatchObject({ complete: true, truncated: false, carry: { gap: null } });
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T12:00:00.000Z");
+  });
+
+  it("(d) the page cap hit (1,000 returned, more reported) → not complete, mark unchanged", async () => {
+    mockOutlookSearch.mockImplementation(serveShortPages(mailbox("outlook", 1200, "2026-07-01T12:00:00.000Z", 1000), 1000));
+
+    const r = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3, maxGapRounds: 0 });
+
+    expect(reportFor(r, "outlook")).toMatchObject({ complete: false, truncated: true });
+    expect(persistedMark(OUTLOOK_ACCT)).toBe(MARK);
+  });
+});
