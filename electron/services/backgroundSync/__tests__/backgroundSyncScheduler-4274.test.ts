@@ -343,6 +343,32 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
     });
   });
 
+  describe("T-FILL: a filled page or a held row asks for a full walk on the next tick", () => {
+    it.each<["batchFilled" | "heldEscalation"]>([["batchFilled"], ["heldEscalation"]])(
+      "a fast tick returning %s → the next tick is a full walk, then fast again",
+      async (flag) => {
+        const h = await running();
+        h.texts.run.mockResolvedValueOnce(textsResult({ [flag]: true }));
+        await h.advance(MIN);
+        await h.advance(MIN);
+        await h.advance(MIN);
+        expect(h.texts.run.mock.calls.map((c) => c[1].full)).toEqual([true, false, true, false]);
+      },
+    );
+
+    it.each<[string, Partial<TextsCheckResult>]>([
+      ["batchFilled + cancelled", { batchFilled: true, cancelled: true }],
+      ["heldEscalation + cancelled", { heldEscalation: true, cancelled: true }],
+      ["batchFilled + busy", { batchFilled: true, skipped: "busy" }],
+    ])("a fast tick returning %s (stored 0) does not ask for a full walk: the next tick is fast", async (_n, result) => {
+      const h = await running();
+      h.texts.run.mockResolvedValueOnce(textsResult({ stored: 0, ...result }));
+      await h.advance(MIN);
+      await h.advance(MIN);
+      expect(h.texts.run.mock.calls.map((c) => c[1].full)).toEqual([true, false, false]);
+    });
+  });
+
   describe("C-LINK-4: the full link after a completed full walk is unconditional", () => {
     it("ranFullWalk, stored 0 → linker.full once, never the scoped link", async () => {
       const h = harness();
