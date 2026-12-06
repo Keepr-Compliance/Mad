@@ -256,6 +256,8 @@ export function enableForUser(
       // A fresh enable trusts no earlier record of what was saved online.
       db.prepare(DELETE_STATE_FOR_USER_SQL).run(projectRef, userId);
       db.prepare(MARK_ALL_ELIGIBLE_FOR_USER_SQL).run(userId);
+      // BACKLOG-4271 S3-C: the "all"-level records, marker and marks are equally untrusted.
+      clearScopeForUser(db, projectRef, userId);
       // BACKLOG-4263 N3 / D6: the user's todos start afresh (clear, counter, full pull owed) and the initial
       // scan queues every checklist and item, all in this transaction.
       startTodoTracking(db, projectRef, userId, now);
@@ -287,6 +289,8 @@ export function reclaimInstallForUser(db: SqlDb, projectRef: string, userId: str
   db.transaction(() => {
     db.prepare(DELETE_STATE_FOR_USER_SQL).run(projectRef, userId);
     db.prepare(MARK_ALL_ELIGIBLE_FOR_USER_SQL).run(userId);
+    // BACKLOG-4271 S3-C: the "all"-level records, marker and marks are forgotten with the deal records.
+    clearScopeForUser(db, projectRef, userId);
     startTodoTracking(db, projectRef, userId, now);
   })();
 }
@@ -352,6 +356,8 @@ export function applyAcceptedAt(db: SqlDb, projectRef: string, userId: string, a
     if (!s || s.accepted_at === acceptedAt) return false;
     db.prepare(DELETE_STATE_FOR_USER_SQL).run(projectRef, userId);
     db.prepare(MARK_ALL_ELIGIBLE_FOR_USER_SQL).run(userId);
+    // BACKLOG-4271 S3-C: everything online is new, so the "all"-level records, marker and marks go too.
+    clearScopeForUser(db, projectRef, userId);
     db.prepare("UPDATE cloud_sync_settings SET accepted_at = ? WHERE project_ref = ? AND user_id = ?").run(
       acceptedAt,
       projectRef,
@@ -780,6 +786,9 @@ export function applyMoveHere(db: SqlDb, projectRef: string, userId: string, now
     }
     db.prepare(DELETE_STATE_AFTER_MOVE_SQL).run(projectRef, userId);
     db.prepare(MARK_ALL_ELIGIBLE_FOR_USER_SQL).run(userId);
+    // BACKLOG-4271 S3-C: message records the erase job may have scrubbed are forgotten too (the reclaim branch
+    // above goes through reclaimInstallForUser, which clears them).
+    clearScopeForUser(db, projectRef, userId);
   })();
 }
 

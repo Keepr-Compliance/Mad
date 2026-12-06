@@ -14,6 +14,7 @@
  *   C-LIFE    the triggers follow the Keepr Cloud trigger lifecycle (created at turn-on, dropped at turn-off, repaired)
  *   C-NOCHG-1 the 31 deal-path triggers are byte-for-byte those of c67c4664d
  *   C-OFF-3   each clear site removes exactly its rows of the three tables, and (E4) the cloud_sync_dirty rows
+ *   C-DISTRUST each of the four places that throw away a user's deal upload records also clears that user's scope rows
  */
 import crypto from "crypto";
 import { DRIVER, type TestDb } from "./helpers/sqlite";
@@ -22,7 +23,16 @@ import { addEmail, addText, fz, retag } from "./helpers/messageFixtures";
 import { DEVICE_1, DEVICE_2 } from "./helpers/engine";
 import { CLOUD_SYNC_TRIGGERS, SCOPE_TRIGGERS } from "../../db/cloudSyncSql";
 import { applyCloudSyncTriggerRule, ensureCloudSyncTriggers, repairCloudSyncTriggersIfMissing } from "../../db/cloudSyncTriggers";
-import { clearUserSyncState, disableForUser, enableForUser, ensureInstall, forgetOtherProjects } from "../../db/cloudSyncDbService";
+import {
+  applyAcceptedAt,
+  applyMoveHere,
+  clearUserSyncState,
+  disableForUser,
+  enableForUser,
+  ensureInstall,
+  forgetOtherProjects,
+  reclaimInstallForUser,
+} from "../../db/cloudSyncDbService";
 
 interface Mark {
   owner_user_id: string;
@@ -307,6 +317,132 @@ describe(`Keepr Cloud "all" level: the three clears (BACKLOG-4271 S3-C, C-OFF-3 
       dirty: [USER_B],
       dealDirty: [D2],
     });
+    db.close();
+  });
+});
+
+describe(`Keepr Cloud "all" level: the four distrust sites also clear the scope rows (BACKLOG-4271 S3-C fix-up, S1) [${DRIVER}]`, () => {
+  const D1 = dealId(42711);
+  const D2 = dealId(42712);
+  const scope = (db: TestDb) => {
+    const col = (sql: string) => (db.prepare(sql).all() as Array<{ k: string }>).map((r) => r.k);
+    return {
+      state: col("SELECT project_ref || '/' || owner_user_id AS k FROM cloud_sync_scope_state ORDER BY k"),
+      seen: col("SELECT project_ref || '/' || owner_user_id AS k FROM cloud_sync_scope_seen ORDER BY k"),
+      dirty: col("SELECT owner_user_id AS k FROM cloud_sync_scope_dirty ORDER BY k"),
+    };
+  };
+  /** Same shape as the C-OFF-3 fixture: A and B under PROJECT, A under OTHER_PROJECT, one mark each for A and B. */
+  function fixture(): TestDb {
+    const db = freshDb({ triggers: false });
+    insertDeal(db, D1, USER_A);
+    insertDeal(db, D2, USER_B);
+    const state = db.prepare(
+      "INSERT INTO cloud_sync_scope_state (project_ref, owner_user_id, channel_kind, wire_id, local_row_id, msg_at, updated_at) VALUES (?, ?, ?, ?, ?, '2026-10-01T09:00:00.000Z', '2026-12-06T00:00:00.000Z')",
+    );
+    for (const [project, user, n] of [
+      [PROJECT, USER_A, 1],
+      [PROJECT, USER_B, 2],
+      [OTHER_PROJECT, USER_A, 3],
+    ] as const) {
+      state.run(project, user, "text", `guid-${n}`, T(n));
+      seen(db, user, project);
+    }
+    const mark = db.prepare(
+      "INSERT INTO cloud_sync_scope_dirty (owner_user_id, source_table, local_row_id, generation, marked_at) VALUES (?, 'messages', ?, 1, '2026-12-06T00:00:00.000Z')",
+    );
+    mark.run(USER_A, T(1));
+    mark.run(USER_B, T(2));
+    return db;
+  }
+  /** What every arm expects: A's rows for PROJECT are gone; A under OTHER_PROJECT and all of B stay. */
+  const AFTER_A = {
+    state: [`${OTHER_PROJECT}/${USER_A}`, `${PROJECT}/${USER_B}`],
+    seen: [`${OTHER_PROJECT}/${USER_A}`, `${PROJECT}/${USER_B}`],
+    dirty: [USER_B],
+  };
+  const DEAL_STATE_SQL = "SELECT COUNT(*) AS n FROM cloud_sync_state WHERE project_ref = ? AND owner_user_id = ?";
+  const dealRecord = (db: TestDb) =>
+    db
+      .prepare(
+        "INSERT INTO cloud_sync_state (project_ref, owner_user_id, entity, local_id, transaction_id, cloud_id, content_hash, updated_at) VALUES (?, ?, 'deal', ?, ?, ?, 'h', '2026-12-06T00:00:00.000Z')",
+      )
+      .run(PROJECT, USER_A, D1, D1, fz(4271, 99));
+
+  it("S1 fresh turn-on (enableForUser): A's scope rows go with A's deal records; A's other project and all of B stay", () => {
+    const db = fixture();
+    dealRecord(db);
+    enableForUser(db, PROJECT, USER_A, { noticeVersion: 1, acceptedAt: "2026-12-06T00:00:00.000Z" });
+    expect((db.prepare(DEAL_STATE_SQL).get(PROJECT, USER_A) as { n: number }).n).toBe(0);
+    expect(scope(db)).toEqual(AFTER_A);
+    db.close();
+  });
+
+  it("S1 reclaim (reclaimInstallForUser): A's scope rows go with A's deal records; A's other project and all of B stay", () => {
+    const db = fixture();
+    dealRecord(db);
+    reclaimInstallForUser(db, PROJECT, USER_A);
+    expect((db.prepare(DEAL_STATE_SQL).get(PROJECT, USER_A) as { n: number }).n).toBe(0);
+    expect(scope(db)).toEqual(AFTER_A);
+    db.close();
+  });
+
+  it("S1 turned off and on elsewhere (applyAcceptedAt): a changed accepted_at clears A's scope rows; an unchanged one clears nothing", () => {
+    const db = fixture();
+    dealRecord(db);
+    db.prepare("INSERT INTO cloud_sync_settings (project_ref, user_id, enabled, accepted_at) VALUES (?, ?, 1, '2026-12-01T00:00:00.000Z')").run(PROJECT, USER_A);
+    const before = scope(db);
+    expect(applyAcceptedAt(db, PROJECT, USER_A, "2026-12-01T00:00:00.000Z")).toBe(false);
+    expect(scope(db)).toEqual(before);
+    expect(applyAcceptedAt(db, PROJECT, USER_A, "2026-12-05T00:00:00.000Z")).toBe(true);
+    expect((db.prepare(DEAL_STATE_SQL).get(PROJECT, USER_A) as { n: number }).n).toBe(0);
+    expect(scope(db)).toEqual(AFTER_A);
+    db.close();
+  });
+
+  it("S1 account moved here (applyMoveHere, no reclaim): A's scope rows go; A's other project and all of B stay", () => {
+    const db = fixture();
+    db.prepare("INSERT INTO cloud_sync_state (project_ref, owner_user_id, entity, local_id, transaction_id, cloud_id, content_hash, updated_at) VALUES (?, ?, 'message', ?, ?, ?, 'h', '2026-12-06T00:00:00.000Z')").run(
+      PROJECT,
+      USER_A,
+      T(1),
+      D1,
+      fz(4271, 98),
+    );
+    applyMoveHere(db, PROJECT, USER_A);
+    expect((db.prepare(DEAL_STATE_SQL).get(PROJECT, USER_A) as { n: number }).n).toBe(0);
+    expect(scope(db)).toEqual(AFTER_A);
+    db.close();
+  });
+
+  // Atomicity: when the scope clear fails, the existing reset at the same site is rolled back with it. The fixture
+  // plants a trigger that aborts any delete of a scope record; its name is outside the trg_cloud_sync_ prefix, so the
+  // trigger rule leaves it alone.
+  const SITES: Array<[string, (db: TestDb) => void, () => string]> = [
+    ["enableForUser", (db) => enableForUser(db, PROJECT, USER_A, { noticeVersion: 1, acceptedAt: "2026-12-06T00:00:00.000Z" }), () => "deal"],
+    ["reclaimInstallForUser", (db) => reclaimInstallForUser(db, PROJECT, USER_A), () => "deal"],
+    [
+      "applyAcceptedAt",
+      (db) => {
+        db.prepare("INSERT INTO cloud_sync_settings (project_ref, user_id, enabled, accepted_at) VALUES (?, ?, 1, '2026-12-01T00:00:00.000Z')").run(PROJECT, USER_A);
+        applyAcceptedAt(db, PROJECT, USER_A, "2026-12-05T00:00:00.000Z");
+      },
+      () => "deal",
+    ],
+    ["applyMoveHere", (db) => applyMoveHere(db, PROJECT, USER_A), () => "message"],
+  ];
+  it.each(SITES)("S1 atomic, %s: a failing scope clear rolls back the deal-record reset and the marks of the same site", (_name, run, entity) => {
+    const db = fixture();
+    db.prepare(
+      "INSERT INTO cloud_sync_state (project_ref, owner_user_id, entity, local_id, transaction_id, cloud_id, content_hash, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'h', '2026-12-06T00:00:00.000Z')",
+    ).run(PROJECT, USER_A, entity(), entity() === "deal" ? D1 : T(1), D1, fz(4271, 97));
+    db.exec("CREATE TRIGGER boom_4271 BEFORE DELETE ON cloud_sync_scope_dirty BEGIN SELECT RAISE(ABORT, 'boom-4271'); END");
+    const scopeBefore = scope(db);
+    const dirtyBefore = db.prepare("SELECT COUNT(*) AS n FROM cloud_sync_dirty").get() as { n: number };
+    expect(() => run(db)).toThrow(/boom-4271/);
+    expect((db.prepare(DEAL_STATE_SQL).get(PROJECT, USER_A) as { n: number }).n).toBe(1);
+    expect(scope(db)).toEqual(scopeBefore);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM cloud_sync_dirty").get()).toEqual(dirtyBefore);
     db.close();
   });
 });
