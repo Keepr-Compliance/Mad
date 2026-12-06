@@ -44,6 +44,7 @@ import {
   getIgnoredCommunicationIdsForTransaction,
 } from "./db/communicationDbService";
 import { computeTransactionDateRange } from "../utils/emailDateRange";
+import { MATCHING_DIGIT_FLOOR } from "../utils/phoneNormalization";
 import { readOneToOneThreadIndexOn } from "./db/threadIdentityIndexDb";
 import {
   readMaxMessageRowidOn,
@@ -235,10 +236,32 @@ export function contactPhonesE164(phoneE164Values: readonly string[]): string[] 
  * (`participants_flat LIKE '%key%'`): the digits, last 10 of them.
  * `participants_flat` may store a number with or without its country code
  * ("12065550142" vs "2065550142"), so the last 10 digits find both.
+ *
+ * BACKLOG-4274 (MF1): `null` = this value may not be used to match texts.
+ *   - A value containing `@` (an email address saved in a phone field) gives no
+ *     key. Its digits, if any, are not a phone number.
+ *   - Fewer than MATCHING_DIGIT_FLOOR (7) digits gives no key, the floor the
+ *     repo already applies to match candidates (`phoneNormalization.ts`) and to
+ *     this same `participants_flat LIKE` join (`wizardMessageScansDb.ts`). Below
+ *     it a key is a fragment ("" matched every text; "2" nearly every text).
+ * A 7-digit key passes and keeps its substring match (a known looseness: it
+ * matches that local number in any area code).
  */
-export function phoneLikeKey(phoneE164: string): string {
+export function phoneLikeKey(phoneE164: string): string | null {
+  if (phoneE164.includes("@")) return null;
   const digits = phoneE164.replace(/\D/g, "");
+  if (digits.length < MATCHING_DIGIT_FLOOR) return null;
   return digits.length > 10 ? digits.slice(-10) : digits;
+}
+
+/** The `LIKE` keys for a contact's stored phones: one per usable value, in order. */
+export function contactPhoneLikeKeys(phoneE164Values: readonly string[]): string[] {
+  return phoneLikeKeys(contactPhonesE164(phoneE164Values));
+}
+
+/** `phoneLikeKey` over E.164 values, dropping the values that give no key. */
+function phoneLikeKeys(phonesE164: readonly string[]): string[] {
+  return phonesE164.map((p) => phoneLikeKey(p)).filter((k): k is string => k !== null);
 }
 
 /**
@@ -579,7 +602,10 @@ async function findMessagesByContactPhones(
   transactionId: string,
   dateRange: { start: Date; end: Date }
 ): Promise<MessageWithThread[]> {
-  if (phoneNumbers.length === 0) {
+  // BACKLOG-4274 (MF1): only values that give a key build an arm. No key, no read:
+  // zero arms would build `AND ()` (the worker refuses phoneCount < 1).
+  const keys = phoneLikeKeys(phoneNumbers);
+  if (keys.length === 0) {
     return [];
   }
 
@@ -589,8 +615,8 @@ async function findMessagesByContactPhones(
   const params: (string | number)[] = [userId, transactionId, transactionId, transactionId];
 
   // Add phone patterns — the last 10 digits, suffix matching (phoneLikeKey).
-  for (const phone of phoneNumbers) {
-    params.push(`%${phoneLikeKey(phone)}%`);
+  for (const key of keys) {
+    params.push(`%${key}%`);
   }
 
   // Add date range
@@ -605,7 +631,7 @@ async function findMessagesByContactPhones(
   // This is the primary defense — prevents suppressed threads from even being returned.
   // The JS-level filter in autoLinkForContact is the backup layer.
 
-  return readCandidateMessageThreads(userId, phoneNumbers.length, params);
+  return readCandidateMessageThreads(userId, keys.length, params);
 }
 
 /** Thread links per event-loop turn in autoLinkCommunicationsForContact (BACKLOG-3868). */

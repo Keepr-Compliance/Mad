@@ -25,7 +25,8 @@ jest.mock("@sentry/electron/main", () => ({
   captureMessage: jest.fn(),
 }));
 
-import { autoLinkNewMessagesForUser } from "../autoLinkService";
+import { autoLinkNewMessagesForUser, contactPhoneLikeKeys } from "../autoLinkService";
+import logService from "../logService";
 import {
   DRIVER,
   USER,
@@ -53,8 +54,6 @@ function addUnrelated(f: FixtureDb): void {
   addText(f.db, 903, { from: "+17735550123" }); // flat 17735550123
 }
 const U1 = `${DEAL}|thread:macos-chat-901`;
-const U2 = `${DEAL}|thread:macos-chat-902`;
-const U3 = `${DEAL}|thread:macos-chat-903`;
 const OWN = `${DEAL}|thread:macos-chat-1`;
 
 interface PhoneCase {
@@ -82,20 +81,36 @@ const PHONE_CASES: PhoneCase[] = [
   // "+" is what the create writer stores for an email typed as a phone
   // (normalizeToE164: no digits, no leading "+"): `normalizePhone("+")` drops it.
   { name: "create path, email typed as phone → stored \"+\" → no key", path: "create", phones: ["pat@example.test"], links: [], keys: [] },
-  // TODAY'S BEHAVIOUR — the four rows below are changed by MF1 (commit 3).
-  { name: "TODAY: short code (edit) matches any number containing it", path: "edit", phones: ["50186"], own: { from: "50186" }, links: [OWN, U2], keys: ["%50186%"] },
-  { name: "TODAY: email address in the phone field (edit) → empty key, every text", path: "edit", phones: ["pat@example.test"], links: [U1, U2, U3], keys: ["%%"] },
-  { name: "TODAY: email with one digit in the phone field (edit) → key \"2\"", path: "edit", phones: ["pat2@example.test"], links: [U1, U2, U3], keys: ["%2%"] },
-  { name: "TODAY: SMS-gateway email in the phone field (edit) → its digits", path: "edit", phones: ["4155550142@sms.example.test"], own: { from: "+14155550142" }, links: [OWN], keys: ["%4155550142%"] },
+  // MF1 (BACKLOG-4274): a value with `@`, or fewer than 7 digits, gives no key.
+  // Before MF1 these four rows linked [OWN, U2], [U1, U2, U3], [U1, U2, U3], [OWN].
+  { name: "MF1: short code (edit) gives no key", path: "edit", phones: ["50186"], own: { from: "50186" }, links: [], keys: [] },
+  { name: "MF1: email address in the phone field (edit) gives no key", path: "edit", phones: ["pat@example.test"], links: [], keys: [] },
+  { name: "MF1: email with one digit in the phone field (edit) gives no key", path: "edit", phones: ["pat2@example.test"], links: [], keys: [] },
+  { name: "MF1: SMS-gateway email (10 digits + @) in the phone field gives no key", path: "edit", phones: ["4155550142@sms.example.test"], own: { from: "+14155550142" }, links: [], keys: [] },
+  // Boundary sweep at the floor (MATCHING_DIGIT_FLOOR = 7). The 6-digit value IS a
+  // substring of the own handle, so only the floor keeps it out.
+  { name: "MF1 floor: 6 digits (edit) gives no key", path: "edit", phones: ["550142"], own: { from: "+14155550142" }, links: [], keys: [] },
+  { name: "MF1 floor: 7 digits (edit) keeps today's substring match", path: "edit", phones: ["5550142"], own: { from: "+14155550142" }, links: [OWN], keys: ["%5550142%"] },
+  { name: "MF1 floor: 8 digits (edit) keeps today's substring match", path: "edit", phones: ["55550142"], own: { from: "+14155550142" }, links: [OWN], keys: ["%55550142%"] },
+  // KNOWN LOOSENESS, recorded and NOT fixed by MF1: a 7-digit key is a substring
+  // of any number ending in those 7 digits, in any area code.
+  { name: "KNOWN LOOSENESS: 7 digits also match another area code's number", path: "edit", phones: ["555-0142"], own: { from: "+13125550142" }, links: [OWN], keys: ["%5550142%"] },
 ];
 
 describe(`BACKLOG-4274 full linker absolute outcome [${DRIVER}]`, () => {
   let f: FixtureDb;
   beforeEach(() => {
+    jest.clearAllMocks();
     f = openFixtureDb();
     addDeal(f.db, DEAL);
   });
-  afterEach(() => f.db.close());
+  afterEach(() => {
+    f.db.close();
+    // A pair whose run THREW is not counted in `totalErrors`: the per-contact catch
+    // sets only `aborted`, which the full linker does not sum. So "0 errors" alone
+    // cannot tell "linked nothing" from "threw". The catch logs at error level.
+    expect(logService.error).not.toHaveBeenCalled();
+  });
 
   describe.each(PHONE_CASES)("text: $name", (c) => {
     it("links exactly the expected threads and binds exactly the expected keys", async () => {
@@ -115,6 +130,88 @@ describe(`BACKLOG-4274 full linker absolute outcome [${DRIVER}]`, () => {
       // AUTOLINK_CONTACT_PHONES_SQL's row order, which has no ORDER BY (index order),
       // so the order itself is not pinned.
       expect([...boundKeys(f.likeReads)].sort()).toEqual([...c.keys].sort());
+    });
+  });
+
+  describe("MF1: no match-everything key", () => {
+    it("key pin: @ values and values under 7 digits give no key; order and duplicates kept", () => {
+      expect(
+        contactPhoneLikeKeys([
+          "",
+          "+",
+          "pat@example.test",
+          "pat2@example.test",
+          "50186",
+          "550142",
+          "555-0142",
+          "+14155550142",
+          "4155550142@sms.example.test",
+          "(415) 555-0142",
+          "55550142",
+        ]),
+      ).toEqual(["5550142", "4155550142", "4155550142", "55550142"]);
+    });
+
+    it("a phone field holding an e-mail address links zero unrelated threads", async () => {
+      const contactId = createContact("Pat", {});
+      editContactPhones(contactId, ["pat@example.test"]);
+      assign(f.db, DEAL, contactId);
+      addUnrelated(f);
+
+      const result = await autoLinkNewMessagesForUser(USER);
+
+      expect(result.totalErrors).toBe(0);
+      expect(result.pairsProcessed).toBe(1);
+      expect(linksOf(f.db, DEAL)).toEqual([]);
+      // zero keys: the candidate read is not issued at all (no `AND ()`)
+      expect(f.likeReads).toEqual([]);
+    });
+
+    it("one good and one bad phone link exactly the good number's thread (arms = filtered keys)", async () => {
+      const contactId = createContact("Pat", {});
+      editContactPhones(contactId, ["pat@example.test", "+14155550142"]);
+      assign(f.db, DEAL, contactId);
+      addText(f.db, 1, { from: "+14155550142" });
+      addUnrelated(f);
+
+      const result = await autoLinkNewMessagesForUser(USER);
+
+      expect(result.totalErrors).toBe(0);
+      expect(linksOf(f.db, DEAL)).toEqual([OWN]);
+      expect(boundKeys(f.likeReads)).toEqual(["%4155550142%"]);
+      // the statement has exactly as many LIKE arms as bound keys
+      expect(f.likeReads).toHaveLength(1);
+      expect(f.likeReads[0].sql.match(/participants_flat LIKE/g)).toHaveLength(1);
+    });
+
+    it("a bad phone with a good email still links the email, and no text", async () => {
+      const contactId = createContact("Pat", { email: "pat.lee@example.test" });
+      editContactPhones(contactId, ["pat@example.test"]);
+      assign(f.db, DEAL, contactId);
+      addEmail("from", { sender: "pat.lee@example.test", recipients: "agent@example.test" });
+      addUnrelated(f);
+
+      const result = await autoLinkNewMessagesForUser(USER);
+
+      expect(result.totalErrors).toBe(0);
+      expect(linksOf(f.db, DEAL)).toEqual([`${DEAL}|email:from`]);
+    });
+
+    it("deletes no existing link: a thread linked earlier by a bad key stays linked", async () => {
+      const contactId = createContact("Pat", {});
+      editContactPhones(contactId, ["pat@example.test"]);
+      assign(f.db, DEAL, contactId);
+      addUnrelated(f);
+      // the row shape createThreadCommunicationReferenceSync writes (communicationDbService.ts)
+      f.db.prepare(
+        `INSERT INTO communications (id, user_id, thread_id, transaction_id, link_source, link_confidence, linked_at)
+         VALUES ('comm-earlier', ?, 'macos-chat-901', ?, 'auto', 0.9, CURRENT_TIMESTAMP)`,
+      ).run(USER, DEAL);
+
+      const result = await autoLinkNewMessagesForUser(USER);
+
+      expect(result.totalErrors).toBe(0);
+      expect(linksOf(f.db, DEAL)).toEqual([U1]);
     });
   });
 
