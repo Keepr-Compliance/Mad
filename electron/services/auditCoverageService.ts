@@ -514,6 +514,17 @@ export async function isMessagesImporterAvailable(): Promise<boolean> {
 }
 
 /**
+ * BACKLOG-4274 P3: whether "Update now" (an import of THIS Mac's Messages) is
+ * offered. Only when the renderer-sent chosen source is this Mac, or none was
+ * sent; another chosen source is never offered it and is not probed. Using the
+ * renderer's own `chosen` keeps "offered" equal to what the renderer believes.
+ */
+async function macImporterOffered(chosen: TextSource | null): Promise<boolean> {
+  if (chosen !== null && chosen !== "mac") return false;
+  return isMessagesImporterAvailable();
+}
+
+/**
  * Coverage for a PROPOSED audit start (date-selection time). Never throws — on
  * error returns a safe "no gap" result so the create/edit flow is never blocked
  * by a detection failure (the export gate remains the backstop).
@@ -530,7 +541,7 @@ export async function getAuditCoverage(
   try {
     const messagesFloorISO = getMessagesFloorISO(userId);
     const email = getEmailFloor(userId);
-    const messagesImporterAvailable = await isMessagesImporterAvailable();
+    const messagesImporterAvailable = await macImporterOffered(chosen);
     // BACKLOG-3837: the per-source floors are read on a dedicated worker only; null = pending.
     const sourceCoverage = await getSourceCoverageAsync(userId);
 
@@ -610,7 +621,7 @@ export async function checkExportCompleteness(
 
     const messagesFloorISO = getMessagesFloorISO(userId);
     const expansionStale = isExpansionStale(userId);
-    const messagesImporterAvailable = await isMessagesImporterAvailable();
+    const messagesImporterAvailable = await macImporterOffered(chosen);
 
     // BACKLOG-2308: a rejected transaction is a dead deal with NO audit-completeness
     // obligation. The import floor (readNonRejectedTransactions) EXCLUDES

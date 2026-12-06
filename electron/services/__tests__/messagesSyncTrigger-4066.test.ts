@@ -47,8 +47,19 @@ jest.mock("../db/messageImportStateService", () => ({
   getDeepestImportStart: jest.fn(),
 }));
 jest.mock("../importPlanInputs", () => ({
-  resolveImportPlanForUser: jest.fn(),
+  resolveImportPlanFromFilters: jest.fn(),
   readNonRejectedTransactions: jest.fn(),
+}));
+// BACKLOG-4274 P3: the trigger's one preferences read. The stand-in returns what
+// the real read (`readTextsImportPrefsForWalk`) returns for the bag a user with no
+// stored preferences gets from the cloud: `{}` (supabaseService.ts getPreferences,
+// `data?.preferences || {}`) -> no filters, no source (the Mac default, on).
+jest.mock("../messagesTriggerSource", () => ({
+  isMacPlatform: () => true,
+  readTriggerTextsPrefs: jest.fn(async () => ({
+    prefs: { filters: null, source: undefined, origin: "cloud" },
+    outcome: "cloud",
+  })),
 }));
 
 import macOSMessagesImportService from "../macOSMessagesImportService";
@@ -60,7 +71,7 @@ import {
   sourceCoverageGaps,
 } from "../auditCoverageService";
 import { getDeepestImportStart, recordImport } from "../db/messageImportStateService";
-import { readNonRejectedTransactions, resolveImportPlanForUser } from "../importPlanInputs";
+import { readNonRejectedTransactions, resolveImportPlanFromFilters } from "../importPlanInputs";
 import {
   ensureTransactionMessagesSynced,
   __resetMessagesSyncStateForTests,
@@ -79,7 +90,7 @@ const importMessages = macOSMessagesImportService.importMessages as jest.Mock;
 const markerMock = readMacLastImportISO as jest.Mock;
 const recordRunMock = recordMacImportRun as jest.Mock;
 const importerMock = isMessagesImporterAvailable as jest.Mock;
-const planMock = resolveImportPlanForUser as jest.Mock;
+const planMock = resolveImportPlanFromFilters as jest.Mock;
 const recordImportMock = recordImport as jest.Mock;
 
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -95,7 +106,7 @@ beforeEach(() => {
   importMessages.mockResolvedValue({ success: true, messagesImported: 2 });
   markerMock.mockReturnValue(ago(20 * DAY));
   importerMock.mockResolvedValue(true);
-  planMock.mockResolvedValue({ mode: "delta" });
+  planMock.mockReturnValue({ mode: "delta" });
   (getMessagesFloorISO as jest.Mock).mockReturnValue(FLOOR);
   (getDeepestImportStart as jest.Mock).mockReturnValue(null);
   (readNonRejectedTransactions as jest.Mock).mockReturnValue([]);
@@ -109,7 +120,7 @@ describe("BACKLOG-4066 — an Update click fetches newer texts", () => {
     const result = await click();
 
     expect(importMessages).toHaveBeenCalledTimes(1);
-    expect(planMock).toHaveBeenCalledWith({ userId: USER, mode: "delta", requestedStartISO: START });
+    expect(planMock).toHaveBeenCalledWith({ userId: USER, mode: "delta", storedFilters: null, requestedStartISO: START });
     expect(importMessages.mock.calls[0][2]).toEqual({ mode: "delta" });
     expect(recordRunMock).toHaveBeenCalledTimes(1);
     expect(recordRunMock).toHaveBeenCalledWith(USER, NOW);
@@ -123,7 +134,7 @@ describe("BACKLOG-4066 — an Update click fetches newer texts", () => {
     const result = await click("update", null);
 
     expect(importMessages).toHaveBeenCalledTimes(1);
-    expect(planMock).toHaveBeenCalledWith({ userId: USER, mode: "delta", requestedStartISO: null });
+    expect(planMock).toHaveBeenCalledWith({ userId: USER, mode: "delta", storedFilters: null, requestedStartISO: null });
     expect(recordImportMock).toHaveBeenCalledWith(USER, null);
     expect(result.skipped).toBeUndefined();
   });

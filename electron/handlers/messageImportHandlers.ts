@@ -257,7 +257,11 @@ export function registerMessageImportHandlers(): void {
 
         if (result.success) {
           // BACKLOG-3892 W1: when this completed run started = Mac's "last synced".
-          recordMacImportRun(validUserId, importStartTime ?? Date.now());
+          // BACKLOG-4274 R7: only a run that reached its end. A stopped run keeps
+          // its rows (recency and linking below still run for them).
+          if (!result.cancelled) {
+            recordMacImportRun(validUserId, importStartTime ?? Date.now());
+          }
           Sentry.addBreadcrumb({
             category: 'sync',
             message: 'macOS Messages import completed',
