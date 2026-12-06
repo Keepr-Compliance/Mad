@@ -47,6 +47,7 @@ import {
 import type { SqlDb } from "./cloudSyncSqlDb";
 import { SEED_TODO_COUNTER_SQL } from "./cloudSyncTodoSql";
 import { deleteDealArchiveForUser, deleteDealArchiveOtherProjects, noteDealRemovedOnline } from "./cloudSyncDealArchive";
+import { clearScopeEverywhere, clearScopeForUser, clearScopeOtherProjects } from "./cloudSyncScopeSql";
 import {
   pendingTodoRemovals,
   requeueTodoRemovals,
@@ -140,6 +141,8 @@ export function ensureInstall(db: SqlDb, projectRef: string, deviceId: string, n
       }
       db.exec("DELETE FROM cloud_sync_state");
       db.exec("DELETE FROM cloud_sync_dirty");
+      // BACKLOG-4271 S3-C: every user's "all"-level marks, records and markers go with the old install ids too.
+      clearScopeEverywhere(db);
       // BACKLOG-4263 D6/E1: every user's todo rows, every counter row and every stop go with the old install ids.
       clearTodoStateEverywhere(db);
       db.exec("UPDATE cloud_sync_settings SET enabled = 0, local_confirmed_at = NULL");
@@ -197,6 +200,8 @@ export function forgetOtherProjects(db: SqlDb, projectRef: string): void {
     deleteDealArchiveOtherProjects(db, projectRef);
     const anyEnabled = db.prepare("SELECT 1 FROM cloud_sync_settings WHERE enabled = 1 LIMIT 1").get();
     if (!anyEnabled) db.exec("DELETE FROM cloud_sync_dirty");
+    // BACKLOG-4271 S3-C: the other project's "all"-level records and markers; the marks as cloud_sync_dirty's.
+    clearScopeOtherProjects(db, projectRef, !!anyEnabled);
     applyCloudSyncTriggerRule(db);
   })();
 }
@@ -306,6 +311,8 @@ export function clearUserSyncState(db: SqlDb, projectRef: string, userId: string
     );
     // BACKLOG-4263 D6/E1: outbox, shadow, cursor, parked rows, notices, trash and the stop.
     clearTodoStateForUser(db, projectRef, userId);
+    // BACKLOG-4271 S3-C: this user's "all"-level records, marker and marks.
+    clearScopeForUser(db, projectRef, userId);
     // BACKLOG-4263 PR-4c (plan §14 F6): turning Keepr Cloud off ends the 30-day restore of this user's deleted
     // deals (a Delete for good still owed goes too: turning off deletes the online copy anyway).
     deleteDealArchiveForUser(db, userId);

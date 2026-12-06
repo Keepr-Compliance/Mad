@@ -2348,6 +2348,42 @@ CREATE TABLE IF NOT EXISTS cloud_sync_deal_archive (
   schema_version INTEGER NOT NULL,
   purge_owed_at  TEXT
 );
+-- BACKLOG-4271 S3-C (migration v86 creates them on existing databases): the "all" upload level, local side.
+-- Marks, records and the per-owner "level all" marker; the triggers are created in code (cloudSyncScopeSql.ts),
+-- never here. Mirror: CLOUD_SYNC_SCOPE_DDL in electron/services/db/cloudSyncScopeSql.ts.
+CREATE TABLE IF NOT EXISTS cloud_sync_scope_dirty (
+  owner_user_id TEXT NOT NULL,
+  source_table  TEXT NOT NULL CHECK (source_table IN ('messages', 'emails')),
+  local_row_id  TEXT NOT NULL,
+  generation    INTEGER NOT NULL,
+  marked_at     TEXT NOT NULL,
+  PRIMARY KEY (owner_user_id, source_table, local_row_id)
+);
+CREATE TABLE IF NOT EXISTS cloud_sync_scope_state (
+  project_ref     TEXT NOT NULL,
+  owner_user_id   TEXT NOT NULL,
+  channel_kind    TEXT NOT NULL CHECK (channel_kind IN ('text', 'email')),
+  wire_id         TEXT NOT NULL,
+  local_row_id    TEXT NOT NULL,
+  cloud_id        TEXT,
+  content_hash    TEXT,
+  hash_version    INTEGER,
+  msg_at          TEXT NOT NULL,
+  removed         INTEGER NOT NULL DEFAULT 0 CHECK (removed IN (0, 1)),
+  last_status     TEXT,
+  last_error_code TEXT,
+  updated_at      TEXT NOT NULL,
+  PRIMARY KEY (project_ref, owner_user_id, channel_kind, wire_id)
+);
+CREATE INDEX IF NOT EXISTS idx_cloud_sync_scope_state_age
+  ON cloud_sync_scope_state (project_ref, owner_user_id, removed, msg_at);
+CREATE TABLE IF NOT EXISTS cloud_sync_scope_seen (
+  project_ref   TEXT NOT NULL,
+  owner_user_id TEXT NOT NULL,
+  seen_at       TEXT NOT NULL,
+  PRIMARY KEY (project_ref, owner_user_id)
+);
+-- BACKLOG-4271 S3-C END
 -- BACKLOG-4243 END
 
 -- Initialize schema version if not exists.

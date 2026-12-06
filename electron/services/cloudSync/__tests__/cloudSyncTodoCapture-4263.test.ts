@@ -95,7 +95,7 @@ function opsOf(db: TestDb, run: () => void): string[] {
 }
 
 describe(`Keepr Cloud todo capture [${DRIVER}]`, () => {
-  it("there are 6 todo triggers, all in CLOUD_SYNC_TRIGGERS under the trg_cloud_sync_ prefix (31 in all after P5)", () => {
+  it("there are 6 todo triggers, all in CLOUD_SYNC_TRIGGERS under the trg_cloud_sync_ prefix (31 in all after P5, 37 after BACKLOG-4271 S3-C)", () => {
     expect(CLOUD_SYNC_TODO_TRIGGERS.map((t) => t.name).sort()).toEqual([
       "trg_cloud_sync_todo_checklist_delete",
       "trg_cloud_sync_todo_checklist_insert",
@@ -106,7 +106,7 @@ describe(`Keepr Cloud todo capture [${DRIVER}]`, () => {
     ]);
     const db = setup();
     const live = db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'trg_cloud_sync_%'").all() as Row[];
-    expect(live).toHaveLength(31);
+    expect(live).toHaveLength(37);
     expect(live.map((r) => r.name).sort()).toEqual(CLOUD_SYNC_TRIGGERS.map((t) => t.name).sort());
     db.close();
   });

@@ -1041,6 +1041,49 @@ const ALLOWED_EVOLUTION: AllowedEvolution[] = [
     why: "BACKLOG-4263: produced by the PRIMARY KEY; not declared separately.",
     ref: "BACKLOG-4263",
   },
+  // BACKLOG-4271 S3-C: migration v86 (the "all" upload level's local tables).
+  {
+    key: "TABLE:cloud_sync_scope_dirty",
+    what: "New table: one mark per (owner, source table, local row) of a text or email that changed, written by the scope triggers.",
+    why: "BACKLOG-4271 S3-C: the \"all\" upload level, local side. Declared in schema.sql (IF NOT EXISTS) and created by migration v86 too; its triggers are created in code after the chain, never here.",
+    ref: "BACKLOG-4271",
+  },
+  {
+    key: "TABLE:cloud_sync_scope_state",
+    what: "New table: what the cloud last confirmed for an owner's text or email at the \"all\" upload level.",
+    why: "BACKLOG-4271 S3-C: the \"all\" upload level, local side. Declared in schema.sql (IF NOT EXISTS) and created by migration v86 too; its triggers are created in code after the chain, never here.",
+    ref: "BACKLOG-4271",
+  },
+  {
+    key: "TABLE:cloud_sync_scope_seen",
+    what: "New table: the per-owner \"level all\" marker; without it the scope triggers mark nothing.",
+    why: "BACKLOG-4271 S3-C: the \"all\" upload level, local side. Declared in schema.sql (IF NOT EXISTS) and created by migration v86 too; its triggers are created in code after the chain, never here.",
+    ref: "BACKLOG-4271",
+  },
+  {
+    key: "INDEX:idx_cloud_sync_scope_state_age",
+    what: "New index on cloud_sync_scope_state (project_ref, owner_user_id, removed, msg_at).",
+    why: "BACKLOG-4271 S3-C: the ageing sweep of records that left the window. Declared in schema.sql (IF NOT EXISTS) and created by migration v86 too.",
+    ref: "BACKLOG-4271",
+  },
+  {
+    key: "INDEX:sqlite_autoindex_cloud_sync_scope_dirty_1",
+    what: "SQLite's automatic index for cloud_sync_scope_dirty' primary key.",
+    why: "BACKLOG-4271: produced by the PRIMARY KEY; not declared separately.",
+    ref: "BACKLOG-4271",
+  },
+  {
+    key: "INDEX:sqlite_autoindex_cloud_sync_scope_state_1",
+    what: "SQLite's automatic index for cloud_sync_scope_state' primary key.",
+    why: "BACKLOG-4271: produced by the PRIMARY KEY; not declared separately.",
+    ref: "BACKLOG-4271",
+  },
+  {
+    key: "INDEX:sqlite_autoindex_cloud_sync_scope_seen_1",
+    what: "SQLite's automatic index for cloud_sync_scope_seen' primary key.",
+    why: "BACKLOG-4271: produced by the PRIMARY KEY; not declared separately.",
+    ref: "BACKLOG-4271",
+  },
 ];
 
 const ALLOWED_KEYS = new Set(ALLOWED_EVOLUTION.map((d) => d.key));
