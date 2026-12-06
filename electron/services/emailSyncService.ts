@@ -18,7 +18,6 @@ import {
   clearSyncCursor,
   prepareEmailInsert,
   prepareParticipantInsert,
-  selectEarliestByParticipants,
   selectExistingByMessageIdHeader,
   selectExistingExternalIds,
   selectLegacyCandidatesBySubject,
@@ -26,6 +25,7 @@ import {
   type EmailWriteTarget,
 } from "./db/emailSyncSql";
 import logService from "./logService";
+import { connectedAccountPlans, planFetchWindows } from "./emailCoveragePlan";
 import { autoLinkCommunicationsForContact } from "./autoLinkService";
 import { runFullSweepOnce } from "./autoLinkSweepGuard";
 import type { AutoLinkResult } from "./autoLinkService";
@@ -2233,32 +2233,20 @@ class EmailSyncService {
    * for the audit period are in the local DB before auto-link searches it.
    */
   /**
-   * Check if local email cache extends back to before the audit start for given contact emails.
-   * If we have cached emails from before the audit period started, a provider fetch is redundant.
+   * The provider is skipped only when every connected mailbox account's
+   * durable bounds cover [auditStart, now] (the deal path's rule,
+   * `planFetchWindows`) and no account holds an open gap in this process.
    */
-  private localCacheCoversAuditPeriod(
-    userId: string,
-    contactEmails: string[],
-    auditStart: Date,
-  ): boolean {
-    if (contactEmails.length === 0) return false;
-
-    // BACKLOG-1722: Junction-backed exact lookup replaces the previous
-    // LOWER(sender) IN (...) OR LOWER(recipients) LIKE ... scan, which
-    // could miss BCC-only and Outlook display-name-only matches and was
-    // unindexed for the LIKE clause.
-    const row = selectEarliestByParticipants(userId, contactEmails);
-
-    if (!row || row.total === 0 || !row.earliest) {
-      return false;
-    }
-
-    const earliest = new Date(row.earliest);
-    const covers = earliest <= auditStart;
+  private localCacheCoversAuditPeriod(userId: string, auditStart: Date, now: Date): boolean {
+    const accounts = connectedAccountPlans(userId);
+    const uncovered = planFetchWindows(accounts, auditStart, now);
+    const gapOpen = accounts.filter((a) => this.carryMemory.get(`${userId}:${a.accountId}`)?.gap).length;
+    const covers = uncovered.length === 0 && gapOpen === 0;
 
     logService.info(`Cache coverage check for contact`, "EmailSyncService", {
-      cachedEmails: row.total,
-      earliest: earliest.toISOString(),
+      accounts: accounts.length,
+      uncoveredWindows: uncovered.length,
+      gapOpen,
       auditStart: auditStart.toISOString(),
       covers,
     });
@@ -2323,7 +2311,7 @@ class EmailSyncService {
       const emailFetchSinceDate = computeTransactionDateRange(transactionDetails).start;
 
       // Skip provider fetch if local cache already covers the audit period for this contact
-      if (this.localCacheCoversAuditPeriod(userId, contactEmails, emailFetchSinceDate)) {
+      if (this.localCacheCoversAuditPeriod(userId, emailFetchSinceDate, new Date())) {
         logService.info(`Skipping provider fetch — local cache covers audit period for contact`, "EmailSyncService", {
           transactionId,
           contactId,

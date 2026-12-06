@@ -234,31 +234,6 @@ export function selectLegacyCandidatesBySubject(
   );
 }
 
-/**
- * The earliest mail involving any of a contact's addresses, and how many rows
- * that covers — the "we have history back to X" figure.
- *
- * Reads the `email_participants` junction rather than scanning `emails`, so a
- * BCC-only appearance still counts. Width derives from the addresses bound.
- */
-export function selectEarliestByParticipants(
-  userId: string,
-  addresses: readonly string[],
-): { earliest: string | null; total: number } | undefined {
-  if (addresses.length === 0) return undefined;
-  const placeholders = placeholderList(addresses.length);
-  return dbGet<{ earliest: string | null; total: number }>(
-    sql`
-  SELECT MIN(e.sent_at) as earliest, COUNT(DISTINCT e.id) as total
-  FROM email_participants ep
-  JOIN emails e ON e.id = ep.email_id
-  WHERE e.user_id = ?
-    AND ep.email_address IN (${placeholders})
-`,
-    [userId, ...addresses],
-  );
-}
-
 /** Reset the provider cursor so the next run starts from the beginning. */
 export function clearSyncCursor(userId: string): void {
   dbRun(CLEAR_SYNC_CURSOR_SQL, [userId]);
