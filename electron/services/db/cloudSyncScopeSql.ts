@@ -122,12 +122,15 @@ export function buildScopeTriggers(messageCols: readonly string[], emailCols: re
 }
 
 // ---------------------------------------------------------------- clears (called by cloudSyncDbService.ts)
+// Each is its own transaction (nested as a savepoint inside the caller's), so the three tables clear together.
 
 /** Machine re-bind (every install id replaced): every row of the three tables, every user. */
 export function clearScopeEverywhere(db: SqlDb): void {
-  db.prepare("DELETE FROM cloud_sync_scope_dirty").run();
-  db.prepare("DELETE FROM cloud_sync_scope_state").run();
-  db.prepare("DELETE FROM cloud_sync_scope_seen").run();
+  db.transaction(() => {
+    db.prepare("DELETE FROM cloud_sync_scope_dirty").run();
+    db.prepare("DELETE FROM cloud_sync_scope_state").run();
+    db.prepare("DELETE FROM cloud_sync_scope_seen").run();
+  })();
 }
 
 /**
@@ -135,14 +138,18 @@ export function clearScopeEverywhere(db: SqlDb): void {
  * when no user is enabled any more — the caller decides that, as it does for cloud_sync_dirty.
  */
 export function clearScopeOtherProjects(db: SqlDb, projectRef: string, anyEnabled: boolean): void {
-  db.prepare("DELETE FROM cloud_sync_scope_state WHERE project_ref <> ?").run(projectRef);
-  db.prepare("DELETE FROM cloud_sync_scope_seen WHERE project_ref <> ?").run(projectRef);
-  if (!anyEnabled) db.prepare("DELETE FROM cloud_sync_scope_dirty").run();
+  db.transaction(() => {
+    db.prepare("DELETE FROM cloud_sync_scope_state WHERE project_ref <> ?").run(projectRef);
+    db.prepare("DELETE FROM cloud_sync_scope_seen WHERE project_ref <> ?").run(projectRef);
+    if (!anyEnabled) db.prepare("DELETE FROM cloud_sync_scope_dirty").run();
+  })();
 }
 
 /** One user's Keepr Cloud is turned off here: that user's records and marker for this project, and all its marks. */
 export function clearScopeForUser(db: SqlDb, projectRef: string, userId: string): void {
-  db.prepare("DELETE FROM cloud_sync_scope_state WHERE project_ref = ? AND owner_user_id = ?").run(projectRef, userId);
-  db.prepare("DELETE FROM cloud_sync_scope_seen WHERE project_ref = ? AND owner_user_id = ?").run(projectRef, userId);
-  db.prepare("DELETE FROM cloud_sync_scope_dirty WHERE owner_user_id = ?").run(userId);
+  db.transaction(() => {
+    db.prepare("DELETE FROM cloud_sync_scope_state WHERE project_ref = ? AND owner_user_id = ?").run(projectRef, userId);
+    db.prepare("DELETE FROM cloud_sync_scope_seen WHERE project_ref = ? AND owner_user_id = ?").run(projectRef, userId);
+    db.prepare("DELETE FROM cloud_sync_scope_dirty WHERE owner_user_id = ?").run(userId);
+  })();
 }

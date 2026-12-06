@@ -85,7 +85,9 @@ interface CatalogRow {
 const catalog = (db: TestDb): CatalogRow[] =>
   db.prepare("SELECT type, name, tbl_name, rootpage, sql FROM sqlite_master ORDER BY type, name").all() as CatalogRow[];
 const newObjectText = (db: TestDb) =>
-  (db.prepare(`SELECT name, sql FROM sqlite_master WHERE name IN (${NEW_OBJECTS.map(() => "?").join(", ")}) ORDER BY name`).all(...NEW_OBJECTS) as Array<{ name: string; sql: string }>);
+  (db.prepare(`SELECT name, sql FROM sqlite_master WHERE name IN (${NEW_OBJECTS.map(() => "?").join(", ")}) ORDER BY name`).all(...NEW_OBJECTS) as Array<{ name: string; sql: string }>)
+    // a Windows checkout may give schema.sql CRLF line ends; SQLite keeps the text as written
+    .map((o) => ({ name: o.name, sql: o.sql.replace(/\r\n/g, "\n") }));
 
 /** Every row of every table, as sorted JSON (a table's row order is not part of the claim). */
 function rows(db: TestDb, tables: string[]): Record<string, string[]> {
