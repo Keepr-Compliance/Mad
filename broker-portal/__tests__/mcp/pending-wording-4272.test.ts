@@ -1,0 +1,111 @@
+/**
+ * @jest-environment node
+ *
+ * BACKLOG-4272 (K3, plan §7 Q5, review ruling K3-c): texts served before the founder approved their wording.
+ *
+ * lib/wording/pendingWording.ts holds each such text. This suite checks that:
+ *   1. the registry holds exactly the planned entries (P1, P4);
+ *   2. each text exists only in the registry (no copy inlined elsewhere) and is served in exactly one place, which
+ *      reads it from the registry;
+ *   3. THE GATE: on a pull request into develop or main (GitHub Actions sets GITHUB_EVENT_NAME and GITHUB_BASE_REF in
+ *      every step; ci.yml runs the portal jest on pull requests into main and develop), the run fails while any entry is
+ *      unapproved, naming the entries. Pull requests into an integration branch, pushes and local runs stay green.
+ */
+
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { PENDING_WORDING, type PendingText } from '@/lib/wording/pendingWording';
+import { TOOL_MESSAGES } from '@/lib/mcp/tools/text';
+import { buildAiAppConnectedEmail } from '@/lib/email/templates/ai-app-connected';
+
+const ROOT = path.resolve(__dirname, '../..');
+const REGISTRY = 'lib/wording/pendingWording.ts';
+const ENTRIES = Object.entries(PENDING_WORDING) as Array<[string, PendingText]>;
+
+const files: string[] = [];
+const walk = (dir: string) => {
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) walk(p);
+    else if (/\.(ts|tsx)$/.test(e.name)) files.push(p);
+  }
+};
+for (const d of ['lib', 'app', 'components']) if (existsSync(path.join(ROOT, d))) walk(path.join(ROOT, d));
+const SOURCES = files.map((f) => [path.relative(ROOT, f).split(path.sep).join('/'), readFileSync(f, 'utf8')] as const);
+const filesWith = (needle: string) => SOURCES.filter(([, src]) => src.includes(needle)).map(([f]) => f).sort();
+
+/** The gate. Unapproved entries that block this run: only on a pull request into develop or main. */
+function blockingEntries(env: Record<string, string | undefined>, entries = ENTRIES): string[] {
+  const release = env.GITHUB_EVENT_NAME === 'pull_request' && (env.GITHUB_BASE_REF === 'develop' || env.GITHUB_BASE_REF === 'main');
+  if (!release) return [];
+  return entries.filter(([, e]) => e.approved !== true).map(([k, e]) => `${e.id} ${k} (${e.servedAt})`);
+}
+
+describe('the pending-wording registry', () => {
+  it('reads the source tree', () => {
+    expect(SOURCES.length).toBeGreaterThan(50);
+    expect(SOURCES.map(([f]) => f)).toContain(REGISTRY);
+  });
+
+  it('holds exactly P1 (computer_not_active) and P4 (the connect e-mail todos line)', () => {
+    expect(ENTRIES.map(([k, e]) => [k, e.id])).toEqual([
+      ['computer_not_active', 'P1'],
+      ['connect_email_can_change_todos', 'P4'],
+    ]);
+    for (const [, e] of ENTRIES) expect(e.text.length).toBeGreaterThan(20);
+  });
+
+  it.each(ENTRIES)('%s: its text exists only in the registry (every apostrophe-free fragment of 15+ characters)', (_k, e) => {
+    const fragments = e.text.split("'").filter((f) => f.trim().length >= 15);
+    expect(fragments.length).toBeGreaterThan(0);
+    for (const f of fragments) expect([f, filesWith(f)]).toEqual([f, [REGISTRY]]);
+  });
+
+  it.each([
+    ['computer_not_active', 'lib/mcp/tools/text.ts'],
+    ['connect_email_can_change_todos', 'lib/email/templates/ai-app-connected.ts'],
+  ])('%s is read from the registry in exactly one place: %s', (key, place) => {
+    expect(filesWith(`PENDING_WORDING.${key}`)).toEqual([place]);
+  });
+
+  it('the served texts are the registry texts', () => {
+    expect(TOOL_MESSAGES.computer_not_active).toBe(PENDING_WORDING.computer_not_active.text);
+    const mail = buildAiAppConnectedEmail({
+      provider: 'anthropic',
+      replaced: false,
+      connectedAt: '2026-11-18T14:05:56.767534+00:00',
+      portalOrigin: 'https://portal.example.test',
+      canChangeTodos: true,
+    });
+    expect(mail.text).toContain(`\n${PENDING_WORDING.connect_email_can_change_todos.text}\n`);
+  });
+});
+
+describe('the release gate (GITHUB_EVENT_NAME, GITHUB_BASE_REF)', () => {
+  const unapproved: Array<[string, PendingText]> = [['x', { id: 'P9', servedAt: 'somewhere', text: 'a pending text', approved: false }]];
+  const approved: Array<[string, PendingText]> = [['x', { id: 'P9', servedAt: 'somewhere', text: 'a pending text', approved: true }]];
+
+  it.each([
+    ['pull request into develop', { GITHUB_EVENT_NAME: 'pull_request', GITHUB_BASE_REF: 'develop' }, ['P9 x (somewhere)']],
+    ['pull request into main', { GITHUB_EVENT_NAME: 'pull_request', GITHUB_BASE_REF: 'main' }, ['P9 x (somewhere)']],
+    ['pull request into an integration branch', { GITHUB_EVENT_NAME: 'pull_request', GITHUB_BASE_REF: 'int-portal/cloud-messages-1' }, []],
+    ['pull request into an int/ branch', { GITHUB_EVENT_NAME: 'pull_request', GITHUB_BASE_REF: 'int/release-2.49' }, []],
+    ['push to develop (no base)', { GITHUB_EVENT_NAME: 'push', GITHUB_BASE_REF: '' }, []],
+    ['push with a base set', { GITHUB_EVENT_NAME: 'push', GITHUB_BASE_REF: 'develop' }, []],
+    ['a local run (neither set)', {}, []],
+  ])('%s', (_l, env, expected) => {
+    expect(blockingEntries(env, unapproved)).toEqual(expected);
+    expect(blockingEntries(env, approved)).toEqual([]);
+  });
+
+  it('this run: no unapproved wording on a pull request into develop or main', () => {
+    const blocking = blockingEntries(process.env);
+    if (blocking.length > 0) {
+      throw new Error(
+        `Wording not approved by the founder yet (lib/wording/pendingWording.ts): ${blocking.join('; ')}. ` +
+          'Approve each text (set approved: true with the approved wording) before merging into develop or main.'
+      );
+    }
+    expect(blocking).toEqual([]);
+  });
+});

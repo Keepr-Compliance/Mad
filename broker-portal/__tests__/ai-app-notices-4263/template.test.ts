@@ -14,6 +14,7 @@ import {
 } from '@/lib/email/templates/ai-app-connected';
 import { PROVIDER_LABELS } from '@/lib/mcp/account/messages';
 import { buildSimpleNotice } from '@/lib/email/templates/simple-notice';
+import { PENDING_WORDING } from '@/lib/wording/pendingWording';
 
 const hrefs = (html: string) => [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]).sort();
 
@@ -21,13 +22,16 @@ const ORIGIN = 'https://portal.example.test';
 const AT = '2026-11-18T14:05:56.767534+00:00';
 
 function render(over: Partial<AiAppConnectedParams> = {}) {
-  return buildAiAppConnectedEmail({ provider: 'anthropic', replaced: false, connectedAt: AT, portalOrigin: ORIGIN, ...over });
+  return buildAiAppConnectedEmail({ provider: 'anthropic', replaced: false, connectedAt: AT, portalOrigin: ORIGIN, canChangeTodos: false, ...over });
 }
+
+/** BACKLOG-4272: the pending P4 line (lib/wording/pendingWording.ts), shown only when the connection may change todos. */
+const TODOS_LINE = PENDING_WORDING.connect_email_can_change_todos.text;
 
 const CASES: Array<[string, AiAppConnectedParams, string, string[]]> = [
   [
     'Claude, first connection',
-    { provider: 'anthropic', replaced: false, connectedAt: AT, portalOrigin: ORIGIN },
+    { provider: 'anthropic', replaced: false, connectedAt: AT, portalOrigin: ORIGIN, canChangeTodos: false },
     'Claude was connected to your Keepr account',
     [
       'On 18 November 2026 at 14:05 UTC, you allowed Claude (Anthropic) to read your Keepr data.',
@@ -37,7 +41,7 @@ const CASES: Array<[string, AiAppConnectedParams, string, string[]]> = [
   ],
   [
     'Claude, replaced',
-    { provider: 'anthropic', replaced: true, connectedAt: AT, portalOrigin: ORIGIN },
+    { provider: 'anthropic', replaced: true, connectedAt: AT, portalOrigin: ORIGIN, canChangeTodos: false },
     'Claude was connected to your Keepr account',
     [
       'On 18 November 2026 at 14:05 UTC, you allowed Claude (Anthropic) to read your Keepr data.',
@@ -48,7 +52,7 @@ const CASES: Array<[string, AiAppConnectedParams, string, string[]]> = [
   ],
   [
     'ChatGPT, first connection',
-    { provider: 'openai', replaced: false, connectedAt: AT, portalOrigin: ORIGIN },
+    { provider: 'openai', replaced: false, connectedAt: AT, portalOrigin: ORIGIN, canChangeTodos: false },
     'ChatGPT was connected to your Keepr account',
     [
       'On 18 November 2026 at 14:05 UTC, you allowed ChatGPT (OpenAI) to read your Keepr data.',
@@ -58,10 +62,33 @@ const CASES: Array<[string, AiAppConnectedParams, string, string[]]> = [
   ],
   [
     'ChatGPT, replaced',
-    { provider: 'openai', replaced: true, connectedAt: AT, portalOrigin: ORIGIN },
+    { provider: 'openai', replaced: true, connectedAt: AT, portalOrigin: ORIGIN, canChangeTodos: false },
     'ChatGPT was connected to your Keepr account',
     [
       'On 18 November 2026 at 14:05 UTC, you allowed ChatGPT (OpenAI) to read your Keepr data.',
+      'This replaces your earlier ChatGPT connection.',
+      'If this was you, you do not need to do anything.',
+      'If you did not start this from your own ChatGPT account just before allowing it, open AI apps and disconnect it now — even if you clicked Allow.',
+    ],
+  ],
+  [
+    'Claude, first connection, may change todos',
+    { provider: 'anthropic', replaced: false, connectedAt: AT, portalOrigin: ORIGIN, canChangeTodos: true },
+    'Claude was connected to your Keepr account',
+    [
+      'On 18 November 2026 at 14:05 UTC, you allowed Claude (Anthropic) to read your Keepr data.',
+      TODOS_LINE,
+      'If this was you, you do not need to do anything.',
+      'If you did not start this from your own Claude account just before allowing it, open AI apps and disconnect it now — even if you clicked Allow.',
+    ],
+  ],
+  [
+    'ChatGPT, replaced, may change todos',
+    { provider: 'openai', replaced: true, connectedAt: AT, portalOrigin: ORIGIN, canChangeTodos: true },
+    'ChatGPT was connected to your Keepr account',
+    [
+      'On 18 November 2026 at 14:05 UTC, you allowed ChatGPT (OpenAI) to read your Keepr data.',
+      TODOS_LINE,
       'This replaces your earlier ChatGPT connection.',
       'If this was you, you do not need to do anything.',
       'If you did not start this from your own ChatGPT account just before allowing it, open AI apps and disconnect it now — even if you clicked Allow.',
@@ -97,6 +124,23 @@ describe('ai-app-connected email text', () => {
       expect(lines[0]).toContain(' \u2014 ');
       expect(lines[0]).not.toContain(' - ');
       expect(mail.text).toContain('If this was you, you do not need to do anything.\n\nIf you did not start this');
+    }
+  });
+
+  it('the todos line appears exactly once when canChangeTodos is true, and never otherwise', () => {
+    expect(TODOS_LINE).toBe('It can also add, change, remove and restore your todos.');
+    expect(PENDING_WORDING.connect_email_can_change_todos.id).toBe('P4');
+    for (const provider of ['anthropic', 'openai'] as const) {
+      for (const replaced of [false, true]) {
+        const on = render({ provider, replaced, canChangeTodos: true });
+        for (const part of [on.text, on.html]) expect(part.split(TODOS_LINE).length - 1).toBe(1);
+        const off = render({ provider, replaced, canChangeTodos: false });
+        for (const part of [off.subject, off.text, off.html]) expect(part).not.toContain('todos');
+        // a missing or non-true value (an older caller, a hostile object) is "no"
+        for (const odd of [undefined, 'true', 1, null]) {
+          expect(render({ provider, replaced, canChangeTodos: odd as unknown as boolean })).toEqual(off);
+        }
+      }
     }
   });
 
@@ -137,11 +181,11 @@ describe('the date line is UTC, "D Month YYYY at HH:MM UTC"', () => {
   });
 });
 
-describe('only the four inputs can reach the email', () => {
-  it('the parameter type has exactly provider, replaced, connectedAt and portalOrigin', () => {
+describe('only the five inputs can reach the email', () => {
+  it('the parameter type has exactly provider, replaced, connectedAt, portalOrigin and canChangeTodos', () => {
     // Compile-time: a key added to or removed from AiAppConnectedParams breaks this line (ts-jest).
-    const keys: Record<keyof AiAppConnectedParams, true> = { provider: true, replaced: true, connectedAt: true, portalOrigin: true };
-    expect(Object.keys(keys).sort()).toEqual(['connectedAt', 'portalOrigin', 'provider', 'replaced']);
+    const keys: Record<keyof AiAppConnectedParams, true> = { provider: true, replaced: true, connectedAt: true, portalOrigin: true, canChangeTodos: true };
+    expect(Object.keys(keys).sort()).toEqual(['canChangeTodos', 'connectedAt', 'portalOrigin', 'provider', 'replaced']);
   });
 
   it('a notice object carrying extra keys renders exactly as one without them', () => {
@@ -150,6 +194,7 @@ describe('only the four inputs can reach the email', () => {
       replaced: true,
       connectedAt: AT,
       portalOrigin: ORIGIN,
+      canChangeTodos: false,
       client_name: 'Claude ‮example.evil‬ https://evil.example/login',
       clientName: 'https://evil.example',
       redirect_uri: 'https://evil.example/callback',
@@ -159,7 +204,7 @@ describe('only the four inputs can reach the email', () => {
       token: 'tok_should_not_appear',
     };
     const withExtra = buildAiAppConnectedEmail(hostile as AiAppConnectedParams);
-    const plain = buildAiAppConnectedEmail({ provider: 'anthropic', replaced: true, connectedAt: AT, portalOrigin: ORIGIN });
+    const plain = buildAiAppConnectedEmail({ provider: 'anthropic', replaced: true, connectedAt: AT, portalOrigin: ORIGIN, canChangeTodos: false });
     expect(withExtra).toEqual(plain);
     const all = `${withExtra.subject}\n${withExtra.html}\n${withExtra.text}`;
     for (const bad of ['evil', '‮', '‬', 'notice-id', '123 Main', 'tok_']) expect(all).not.toContain(bad);
