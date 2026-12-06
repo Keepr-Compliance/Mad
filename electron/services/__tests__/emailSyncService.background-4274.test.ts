@@ -74,9 +74,9 @@ jest.mock("../gmailFetchService", () => ({
   },
 }));
 
-const mockRetryOnNetwork = jest.fn((fn: () => Promise<unknown>) => fn());
+const mockRetryOnNetwork = jest.fn((fn: () => Promise<unknown>, ..._rest: unknown[]) => fn());
 jest.mock("../networkResilience", () => ({
-  retryOnNetwork: (fn: () => Promise<unknown>) => mockRetryOnNetwork(fn),
+  retryOnNetwork: (fn: () => Promise<unknown>, ...rest: unknown[]) => mockRetryOnNetwork(fn, ...rest),
   networkResilienceService: {},
 }));
 
@@ -2004,5 +2004,106 @@ describe("a mailbox's first round that does not finish", () => {
     restart();
     await emailSyncService.precacheEmails(USER, undefined, bg);
     expect(incrementalAfter(mockOutlookSearch)).toBe(FLOOR);
+  });
+});
+
+// ===========================================================================
+// A WAIT BETWEEN RETRIES ENDS WHEN THE RUN IS ABORTED.
+// The provider blocks hand their mailbox's signal to the network-retry
+// wrapper; the provider fetch hands it to the request retries (its own suite:
+// retryWaitAbort-4274). An abort during a Retry-After wait comes back as the
+// fetch returning what it has, so the run is cancelled and the mailbox carries
+// no error: the check records nothing against it.
+// ===========================================================================
+import { withRetry } from "../../utils/apiRateLimit";
+import { isFetchCancelledError } from "../../utils/fetchCancellation";
+import { invalidateMailboxFetches } from "../mailboxFetchGeneration";
+
+describe("a wait between retries ends when the run is aborted", () => {
+  it("every provider block of a non-background run hands its mailbox's signal to the network retries, linked to the run's signal", async () => {
+    connect("both");
+    // Young mailboxes under a 12-month window: each provider also runs its backfill block.
+    seedRow({ source: "outlook", sentAt: "2026-06-15T09:00:00.000Z", receivedAt: "2026-06-15T09:00:00.000Z" });
+    seedRow({ source: "gmail", sentAt: "2026-06-15T09:00:00.000Z", receivedAt: "2026-06-15T09:00:00.000Z" });
+    mockCacheSince = new Date("2025-09-01T00:00:00Z");
+    const seen: Array<{ label: unknown; live: boolean }> = [];
+    mockRetryOnNetwork.mockImplementation((fn: () => Promise<unknown>, _config: unknown, label: unknown, signal: unknown) => {
+      seen.push({ label, live: signal instanceof AbortSignal && !signal.aborted });
+      return fn();
+    });
+    await emailSyncService.precacheEmails(USER, undefined, { scheduled: true, maxGapRounds: 3, signal: new AbortController().signal });
+    expect(seen).toEqual([
+      { label: "OutlookPrecache", live: true },
+      { label: "GmailPrecache", live: true },
+      { label: "OutlookBackfill", live: true },
+      { label: "GmailBackfill", live: true },
+    ]);
+
+    // The signal handed over is the run's: aborting the run aborts it.
+    const run = new AbortController();
+    let handed: AbortSignal | undefined;
+    mockRetryOnNetwork.mockImplementation((fn: () => Promise<unknown>, _config: unknown, _label: unknown, signal: unknown) => {
+      handed = signal as AbortSignal;
+      run.abort();
+      return fn();
+    });
+    await emailSyncService.precacheEmails(USER, undefined, { scheduled: true, maxGapRounds: 3, signal: run.signal });
+    expect(handed?.aborted).toBe(true);
+  });
+
+  it("a mailbox disconnected during its block ends that block's network-retry wait, and only that block's", async () => {
+    connect("both");
+    const states: Record<string, boolean> = {};
+    mockRetryOnNetwork.mockImplementation((fn: () => Promise<unknown>, _config: unknown, label: unknown, signal: unknown) => {
+      if (label === "GmailPrecache") invalidateMailboxFetches("google");
+      states[String(label)] = (signal as AbortSignal).aborted;
+      return fn();
+    });
+    await emailSyncService.precacheEmails(USER, undefined, { scheduled: true, maxGapRounds: 3 });
+    expect(states).toEqual({ OutlookPrecache: false, GmailPrecache: true });
+  });
+
+  it("an abort during a Retry-After wait: the check returns cancelled at once, the mailbox carries no error and gets no back-off", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T00:00:00.000Z");
+    seedRow({ source: "outlook", sentAt: "2026-07-01T00:00:00.000Z", receivedAt: "2026-07-01T00:00:00.000Z" });
+    // The fetch service's shape around a request (outlookFetchService.ts graphRequest + the
+    // `$filter` page loop): the request retries through `withRetry` with the round's signal;
+    // a `FetchCancelledError` returns the pages it has and reports more available.
+    let requests = 0;
+    mockOutlookSearch.mockImplementation(async (o: RangeCall & { signal?: AbortSignal; onPagingEnd?: (end: { moreAvailable: boolean }) => void }) => {
+      try {
+        return await withRetry(
+          async () => {
+            requests += 1;
+            throw Object.assign(new Error("Request failed with status code 429"), { response: { status: 429, headers: { "retry-after": "60" } } });
+          },
+          { signal: o.signal, context: "OutlookFetch" },
+        );
+      } catch (error) {
+        if (isFetchCancelledError(error)) {
+          o.onPagingEnd?.({ moreAvailable: true });
+          return [];
+        }
+        throw error;
+      }
+    });
+    const scheduler = new AbortController();
+    const { check } = realServiceCheck();
+    const started = Date.now();
+    const p = check.run(USER, { full: false, signal: scheduler.signal });
+    setTimeout(() => scheduler.abort(), 50);
+    const r = await p;
+
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(r.skipped).toBe("cancelled");
+    expect(requests).toBe(1);
+    expect(check.backoffAccounts(USER)).toEqual([]);
+    // The same run through the service: the mailbox report carries no error.
+    const ctl = new AbortController();
+    setTimeout(() => ctl.abort(), 50);
+    const direct = await emailSyncService.precacheEmails(USER, undefined, { background: true, scheduled: true, windowMonths: 3, maxGapRounds: 0, signal: ctl.signal });
+    expect(direct.cancelled).toBe(true);
+    expect(reportFor(direct, "outlook")?.errorClass).toBeNull();
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T00:00:00.000Z");
   });
 });
