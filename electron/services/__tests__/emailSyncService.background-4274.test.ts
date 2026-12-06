@@ -1164,3 +1164,26 @@ describe("a round Graph reports as unfinished is not complete", () => {
     expect(persistedMark(OUTLOOK_ACCT)).toBe(MARK);
   });
 });
+
+// ===========================================================================
+// C-GAP-MANUAL (ruling after run A): a caller that passes no gap-round count
+// (the manual sync `emails:precache`, the sign-in path) walks exactly 2.
+// ===========================================================================
+describe("C-GAP-MANUAL", () => {
+  it("a Gmail backlog of 10 × the cap: one manual sync makes exactly 2 gap searches and leaves the gap open", async () => {
+    connect("gmail");
+    // The row sits at the window floor, so the interactive backfill round (which
+    // also sends a `before`) has nothing to do: every call with `before` is a gap round.
+    seedStateRow(GMAIL_ACCT, "google", "2026-06-01T00:00:00.000Z");
+    seedRow({ source: "gmail", sentAt: "2026-06-01T00:00:00.000Z", receivedAt: "2026-06-01T00:00:00.000Z" });
+    mockGmailSearch.mockImplementation(serve(mailbox("gmail", 10 * 2000, "2026-07-20T12:00:00.000Z", 30_000), 2000));
+
+    const r = await emailSyncService.precacheEmails(USER);
+
+    const gapSearches = rangesOf(mockGmailSearch).filter((x) => x.before !== null);
+    expect(gapSearches).toHaveLength(2);
+    expect(reportFor(r, "gmail")).toMatchObject({ gapRounds: 2, complete: false });
+    expect(reportFor(r, "gmail")?.carry.gap).not.toBeNull();
+    expect(persistedMark(GMAIL_ACCT)).toBe("2026-06-01T00:00:00.000Z");
+  });
+});
