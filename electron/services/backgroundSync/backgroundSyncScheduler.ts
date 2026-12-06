@@ -422,7 +422,14 @@ export class BackgroundSyncScheduler {
         const signal = anySignal(lockSignal, tickAbort.signal);
         const texts = await this.runCheck(() => this.deps.texts.run(userId, { full, signal }));
         const email = emailDue && !signal.aborted ? await this.runCheck(() => this.deps.email.run(userId, { full, signal })) : null;
-        if (texts && !texts.cancelled && texts.skipped === null) {
+        if (texts === null) {
+          // 2a: a texts check that threw on a full tick is a failed walk, as a failed walk that returns is: the
+          // next full walk is the hourly one, not the next tick. On a fast tick nothing changes.
+          if (full) {
+            this.fullWalkDue = false;
+            this.lastFullWalkAt = started;
+          }
+        } else if (!texts.cancelled && texts.skipped === null) {
           if (full) {
             this.fullWalkDue = false;
             this.lastFullWalkAt = started;
@@ -464,7 +471,10 @@ export class BackgroundSyncScheduler {
     }
   }
 
-  /** A check that throws is logged and treated as storing nothing known. */
+  /**
+   * A check that throws is logged and treated as storing nothing known. A texts check that throws on a full tick
+   * is recorded as a failed walk (2a); rows it stored before the throw are linked by the next full walk's full link.
+   */
   private async runCheck<T extends TextsCheckResult | EmailCheckResult>(fn: () => Promise<T>): Promise<T | null> {
     try {
       return await fn();

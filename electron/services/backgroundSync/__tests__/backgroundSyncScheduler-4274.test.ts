@@ -384,6 +384,30 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
     });
   });
 
+  describe("2a: a texts check that throws on a full tick counts as a failed walk", () => {
+    it("texts.run always rejects, 2 h at a 1-min check → 2 or 3 full walks (one per hour), the fast ticks keep running", async () => {
+      const h = harness();
+      h.texts.run.mockImplementation(async () => {
+        throw new Error("texts check failed");
+      });
+      await h.scheduler.start();
+      await h.onSettings(1);
+      await h.advance(120 * MIN);
+      const fulls = h.texts.run.mock.calls.filter((c) => c[1].full).length;
+      expect(fulls).toBeGreaterThanOrEqual(2);
+      expect(fulls).toBeLessThanOrEqual(3);
+      expect(h.texts.run.mock.calls.length).toBeGreaterThanOrEqual(120);
+    });
+
+    it("a throw on a fast tick changes nothing: the next tick is fast", async () => {
+      const h = await running();
+      h.texts.run.mockRejectedValueOnce(new Error("texts check failed"));
+      await h.advance(MIN);
+      await h.advance(MIN);
+      expect(h.texts.run.mock.calls.map((c) => c[1].full)).toEqual([true, false, false]);
+    });
+  });
+
   describe("C-LINK-4: the full link after a completed full walk is unconditional", () => {
     it("ranFullWalk, stored 0 → linker.full once, never the scoped link", async () => {
       const h = harness();
