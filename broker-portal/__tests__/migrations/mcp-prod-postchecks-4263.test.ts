@@ -166,6 +166,9 @@ const ALLOWED_FUNCTIONS = new Set<string>([
   'acldefault', 'aclexplode', 'array_to_string', 'coalesce', 'current_database', 'format_type', 'has_function_privilege',
   'md5', 'pg_get_constraintdef', 'pg_get_expr', 'regexp_matches', 'string_agg', 'substr', 'to_regclass',
   'to_regprocedure', 'to_regrole', 'unnest',
+  // BACKLOG-4272 (postcheck-20261203110000.sql, postcheck-final-m2.sql): the retired tables' column privileges and the
+  // functions whose body names a retired table; both read the catalogue only
+  'has_any_column_privilege', 'strpos',
 ]);
 const ALLOWED_KEYWORDS = new Set<string>(['all', 'and', 'as', 'else', 'exists', 'filter', 'from', 'in', 'lateral', 'select', 'then', 'values', 'where']);
 /**
@@ -384,6 +387,54 @@ describe('BACKLOG-4263 production post-checks', () => {
       if (API.includes(role) && !allowed) expect(`${name} ${role} ${isReport(kind)}`).toBe(`${name} ${role} false`);
     }
     expect(pc).toMatch(/AS postcheck,\n\s+coalesce\(f\.rep, ''\) AS report_only/);
+  });
+
+  /**
+   * BACKLOG-4272: what migration 20261203110000's own post-check requires, read from the migration text (not from
+   * gen.py), is MUST HOLD in its post-check and in every named final that covers it.
+   */
+  const M2 = '20261203110000';
+  it.each([M2, ...NAMED.filter((f) => f.last >= M2).map((f) => f.name)])('postcheck-%s pins what migration 20261203110000 requires of the catalogue', (k) => {
+    const mig = MIG.get(M2)!;
+    const post = mig.slice(mig.indexOf('DO $post4271m2$'));
+    const pc = read(FILE(k));
+    const rules = new Map([...pc.slice(pc.indexOf('rule(kind, must) AS (VALUES'), pc.indexOf('checks(id, kind')).matchAll(/\('([^']+)', (true|false)\)/g)].map((r) => [r[1], r[2]]));
+    const must = (kind: string): string => `${kind} ${rules.get(kind)}`;
+    // the policy layer the readers rely on: command, roles, USING and WITH CHECK as the migration's post-check states them
+    const pol = /p\.tablename = 'cloud_deals' AND p\.policyname = 'cloud_deals_select_own' AND p\.permissive = 'PERMISSIVE' AND p\.cmd = 'SELECT' AND p\.roles = '\{(\w+)\}' AND p\.qual = '((?:[^']|'')*)' AND p\.with_check IS NULL/.exec(post);
+    expect(pol).not.toBeNull();
+    const lit = (x: string): string => `'${x.replace(/'/g, "''")}'`;
+    const polRow = (want: string): string => `(${lit('cloud_deals')}, ${lit('cloud_deals_select_own')}, ${lit(want)})`;
+    expect(pc).toContain(polRow(`select to ${pol![1]} permissive`));
+    expect(pc).toContain(polRow(pol![2].replace(/''/g, "'")));
+    expect(pc).toContain(polRow('(none)'));
+    for (const kind of ['policy', 'policy qual text', 'policy with check text', 'pre-lane table grants api role', 'column', 'function security_definer', 'function config', 'trigger', 'data value'])
+      expect(must(kind)).toBe(`${kind} true`);
+    // authenticated's SELECT on the two retired tables is revoked
+    expect(mig).toMatch(/^REVOKE SELECT ON TABLE public\.cloud_deal_messages, public\.cloud_deal_files FROM authenticated;$/m);
+    const rx = cte(pc, 'rx(name, src, role, want, kind)').map((r) => r.join(' | '));
+    for (const t of ['cloud_deal_messages', 'cloud_deal_files']) expect(rx).toContain(`${t} | table | authenticated |  | pre-lane table grants api role`);
+    // the two new columns and the read-log deal key that became nullable
+    const col = cte(pc, 'col(tbl, name, want)').map((r) => r.join(' | '));
+    expect(col).toEqual(expect.arrayContaining(['mcp_connections | message_scope_max | text not null', 'mcp_message_reads | cloud_deal_id | uuid',
+      'ai_app_connect_notices | can_change_todos | boolean not null']));
+    // the readers: security definer, empty search_path, owned by mcp_reader, executable by mcp_reader and by no API role
+    const fn = cte(pc, 'fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par)');
+    const fx = cte(pc, 'fx(sig, role, want, kind)').map((r) => r.join(' | '));
+    for (const sig of ['_mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)', '_mcp_r_get_message(uuid,integer)']) {
+      const r = fn.find((x) => x[0] === `public.${sig}`)!;
+      expect(`${sig} ${r[2]} ${r[3]} ${r[6]}`).toBe(`${sig} mcp_reader true search_path=""`);
+      for (const role of API) expect(fx).toContain(`public.${sig} | ${role} | ${role === 'mcp_reader'} | function execute api role`);
+    }
+    // the triggers on mcp_connections that keep the scope and the message scope fixed
+    const trg = cte(pc, 'trg(name, tbl, want)').map((r) => r[0]);
+    expect(trg).toEqual(expect.arrayContaining(['mcp_connections_scope_fixed', 'mcp_connections_scope_max_fixed']));
+    // no function names a retired table; no API role holds a column privilege on one; cloud_deals has one policy
+    expect(post).toContain('retired_named_by_no_function');
+    const dat = cte(pc, 'dat(name, want)').map((r) => r.join(' | '));
+    expect(dat).toEqual(expect.arrayContaining(['policies on cloud_deals | cloud_deals_select_own',
+      'column privileges of anon, authenticated, service_role on cloud_deal_messages, cloud_deal_files | (none)',
+      'functions in public naming cloud_deal_messages or cloud_deal_files | (none)']));
   });
 
   it('the apply file for 20261118100000 holds the migration as it is at HEAD', () => {

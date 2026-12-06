@@ -1401,6 +1401,8 @@ jobs:
             timeout: 40
           - part: m1
             timeout: 95
+          - part: m2
+            timeout: 60
           - part: rest
             timeout: 10
     steps:
@@ -1440,6 +1442,14 @@ jobs:
             m1)
               for d in backlog-4271-m1; do
                 gate "$T/$d/gen.py" check
+                gate "$T/$d/gen.py" selftest
+                negative "$T/$d/gen.py" selftest --control-green-ok
+              done
+              ;;
+            m2)
+              for d in backlog-4271-m2; do
+                gate "$T/$d/gen.py" check
+                gate "$T/$d/gen.py" check --pr
                 gate "$T/$d/gen.py" selftest
                 negative "$T/$d/gen.py" selftest --control-green-ok
               done
