@@ -37,7 +37,7 @@
 
 import type { Database as DatabaseType, Statement } from "better-sqlite3";
 
-import { dbAll, dbGet, dbRun } from "./core/dbConnection";
+import { dbAll, dbRun } from "./core/dbConnection";
 import { sql, type SafeSql } from "./core/sqlText";
 import { emailForceReadView, type EmailForceSet } from "./emailForceSetSql";
 import type { StagingTableName } from "./stagingDdlSql";

@@ -189,6 +189,28 @@ describe("a contact assignment skips the provider only when every account's boun
     });
   }
 
+  // The boundary, swept: bounds that start exactly at the audit start and end exactly at now cover it; one
+  // millisecond short at either end does not.
+  for (const [name, oldestMs, newestMs, expectAsked] of [
+    ["oldest = audit start, newest = now", 0, 0, false],
+    ["oldest 1 ms after the audit start", 1, 0, true],
+    ["oldest 1 ms before the audit start", -1, 0, false],
+    ["newest 1 ms before now", 0, -1, true],
+    ["newest 1 ms after now", 0, 1, false],
+  ] as const) {
+    it(`boundary: ${name} → ${expectAsked ? "asked" : "not asked"}`, async () => {
+      connect("microsoft");
+      bounds(
+        OUTLOOK_ACCT,
+        "microsoft",
+        new Date(AUDIT_START.getTime() + oldestMs).toISOString(),
+        new Date(NOW.getTime() + newestMs).toISOString(),
+      );
+      await assign();
+      expect(asked()).toBe(expectAsked);
+    });
+  }
+
   it("asked at most once per provider per assignment", async () => {
     connect("microsoft", "google");
     await assign();

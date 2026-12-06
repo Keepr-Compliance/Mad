@@ -2075,7 +2075,8 @@ describe("a wait between retries ends when the run is aborted", () => {
         return await withRetry(
           async () => {
             requests += 1;
-            throw Object.assign(new Error("Request failed with status code 429"), { response: { status: 429, headers: { "retry-after": "60" } } });
+            // A 1 s Retry-After keeps a broken build's run short; the 60 s case is the unit suite's (retryWaitAbort-4274).
+            throw Object.assign(new Error("Request failed with status code 429"), { response: { status: 429, headers: { "retry-after": "1" } } });
           },
           { signal: o.signal, context: "OutlookFetch" },
         );
@@ -2094,7 +2095,7 @@ describe("a wait between retries ends when the run is aborted", () => {
     setTimeout(() => scheduler.abort(), 50);
     const r = await p;
 
-    expect(Date.now() - started).toBeLessThan(5000);
+    expect(Date.now() - started).toBeLessThan(500);
     expect(r.skipped).toBe("cancelled");
     expect(requests).toBe(1);
     expect(check.backoffAccounts(USER)).toEqual([]);
