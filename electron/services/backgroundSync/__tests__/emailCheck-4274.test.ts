@@ -580,6 +580,7 @@ async function withScheduler(f: ReturnType<typeof fakes>, textsMs: (full: boolea
     email,
     linker,
     logs,
+    lock,
     advance: async (ms: number) => {
       await jest.advanceTimersByTimeAsync(ms);
       await flush();
@@ -717,6 +718,53 @@ describe("emailCheck × the real scheduler", () => {
       h.stop();
     });
   }
+
+  // A run ended by the SCHEDULER's signal (here the lock's interactive wait, as a click does: it aborts the held
+  // run) is not the check's own either: the next fast call is held to 5 minutes after its start.
+  it("C-EMAIL-SCHEDULER-CANCEL-CADENCE: every background run aborted by the scheduler's signal → over 2 h no two fetches within 5 min", async () => {
+    const f = fakes();
+    let lock: ImportLock | null = null;
+    const runSignals: AbortSignal[] = [];
+    f.state.impl = (_u, o) =>
+      new Promise((res) => {
+        if (!o.background) {
+          setTimeout(() => res({ fetched: 0, stored: 0, mailboxes: [] }), 5_000);
+          return;
+        }
+        runSignals.push(o.signal as AbortSignal);
+        // The service settles 1 s after its signal aborts, reporting the run as cancelled.
+        o.signal?.addEventListener("abort", () => setTimeout(() => res({ fetched: 0, stored: 0, cancelled: true, mailboxes: [] }), 1_000), { once: true });
+        // A click 5 s into the run: the lock aborts the held run, waits for it, then the click's lease ends.
+        setTimeout(() => {
+          void lock?.beforeInteractive().then((r) => {
+            if (r.result === "ok") r.lease.release();
+          });
+        }, 5_000);
+      });
+    const h = await withScheduler(f);
+    lock = h.lock;
+    await h.advance(120 * MIN);
+    const checks = await Promise.all(
+      h.email.run.mock.calls.map(async (c, i) => ({
+        full: c[1].full,
+        schedulerAborted: c[1].signal.aborted,
+        skipped: ((await h.email.run.mock.results[i].value) as EmailCheckResult).skipped,
+      })),
+    );
+    const backgroundFetches = f.state.calls.filter((c) => c.o.background).length;
+    // Every background fetch was ended by the scheduler's signal and the check returned cancelled for it.
+    expect(backgroundFetches).toBeGreaterThan(0);
+    expect(runSignals.every((sig) => sig.aborted)).toBe(true);
+    const cancelled = checks.filter((x) => x.skipped === "cancelled");
+    expect(cancelled.length).toBe(backgroundFetches);
+    expect(cancelled.every((x) => !x.full && x.schedulerAborted)).toBe(true);
+    const starts = f.state.calls.map((c) => c.at);
+    const gaps = starts.slice(1).map((t, i) => t - starts[i]);
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(EMAIL_FLOOR_MS);
+    expect(starts.length).toBeGreaterThanOrEqual(15);
+    expect(starts.length).toBeLessThanOrEqual(25);
+    h.stop();
+  });
 
   // The scheduler counts email's 5 minutes from TICK START; the next tick is set checkMinutes after the tick ENDS.
   // The first tick here takes 54 s (a 46 s texts full walk + an 8 s full fetch), so with 2 s fast ticks a later
