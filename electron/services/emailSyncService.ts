@@ -1355,10 +1355,16 @@ interface RoundCapture {
   settled: boolean;
   /** Provider ids in the batch. */
   ids: string[];
+  /**
+   * The provider said it had more for this window than it returned (Outlook's
+   * `onPagingEnd`: a continuation on the last page, the page cap, or a cancel).
+   * Read beside the count: a short page is not proof of the end.
+   */
+  moreAvailable: boolean;
 }
 
 function newRoundCapture(): RoundCapture {
-  return { returned: 0, newest: null, oldest: null, abortedAtReturn: false, settled: false, ids: [] };
+  return { returned: 0, newest: null, oldest: null, abortedAtReturn: false, settled: false, ids: [], moreAvailable: false };
 }
 
 /**
@@ -1367,13 +1373,16 @@ function newRoundCapture(): RoundCapture {
  * return while one of its provider calls is still running (MF5).
  */
 function captureRound(
-  fetch: () => Promise<StoreableEmail[]>,
+  fetch: (onPagingEnd: (end: { moreAvailable: boolean }) => void) => Promise<StoreableEmail[]>,
   signal: AbortSignal,
   nowMs: number,
   capture: RoundCapture,
 ): () => Promise<StoreableEmail[]> {
   return async () => {
-    const emails = await fetch();
+    capture.moreAvailable = false;
+    const emails = await fetch((end) => {
+      capture.moreAvailable = end.moreAvailable;
+    });
     capture.settled = true;
     capture.abortedAtReturn = signal.aborted;
     capture.returned = emails.length;
@@ -2906,6 +2915,9 @@ class EmailSyncService {
     const onStoredSink = isForce ? undefined : options?.onStored;
     const capFor = (provider: "outlook" | "gmail"): number =>
       provider === "outlook" ? OUTLOOK_ROUND_CAP : GMAIL_ROUND_CAP;
+    /** Truncated: the round returned its cap, or the provider said it has more. */
+    const roundTruncated = (provider: "outlook" | "gmail", c: RoundCapture): boolean =>
+      c.returned >= capFor(provider) || c.moreAvailable;
 
     /** A `retryOnNetwork` re-run starts the mailbox's round state over. */
     const beginAttempt = (run: MailboxRun): RoundCapture => {
@@ -2944,7 +2956,7 @@ class EmailSyncService {
       run.canAdvance =
         top.settled && !top.abortedAtReturn && store.committed && !store.disconnected;
       if (!run.canAdvance) return;
-      run.truncated = top.returned >= capFor(run.provider);
+      run.truncated = roundTruncated(run.provider, top);
       if (run.truncated) {
         const opened = {
           after: run.since.toISOString(),
@@ -2971,7 +2983,11 @@ class EmailSyncService {
     const walkGap = async (
       run: MailboxRun,
       mailboxGeneration: number,
-      search: (after: Date, before: Date) => Promise<StoreableEmail[]>,
+      search: (
+        after: Date,
+        before: Date,
+        onPagingEnd: (end: { moreAvailable: boolean }) => void,
+      ) => Promise<StoreableEmail[]>,
       signal: AbortSignal,
       getAttachmentsFn?: (messageId: string) => Promise<Array<{ id: string; name: string; contentType: string; size: number }>>,
     ): Promise<void> => {
@@ -2991,7 +3007,7 @@ class EmailSyncService {
         const result = await fetchStoreAndDedup({
           provider: run.provider,
           mailboxGeneration,
-          fetchFn: captureRound(() => search(new Date(after), callBefore), signal, runStartedAt, capture),
+          fetchFn: captureRound((onPagingEnd) => search(new Date(after), callBefore, onPagingEnd), signal, runStartedAt, capture),
           userId,
           seenIds: seenEmailIds,
           getAttachmentsFn,
@@ -3002,7 +3018,7 @@ class EmailSyncService {
           break; // the gap stays as it is
         }
         run.carry.pendingMark = laterIso(run.carry.pendingMark, capture.newest);
-        run.truncated = capture.returned >= capFor(run.provider);
+        run.truncated = roundTruncated(run.provider, capture);
         if (!run.truncated) {
           run.carry.gap = null;
           break;
@@ -3086,7 +3102,7 @@ class EmailSyncService {
         accountId: run.accountId,
         attempted: run.attempted,
         ...(run.attempted ? {} : { skippedReason: run.skippedReason ?? "not_ready" }),
-        complete: run.attempted && run.canAdvance && !(run.top && run.top.returned >= capFor(run.provider)) && held.length === 0,
+        complete: run.attempted && run.canAdvance && !(run.top && roundTruncated(run.provider, run.top)) && held.length === 0,
         truncated: run.attempted && run.truncated,
         carry: run.carry,
         stored: run.stored,
@@ -3227,9 +3243,10 @@ class EmailSyncService {
             const inboxResult = await fetchStoreAndDedup({
               provider: "outlook",
               mailboxGeneration: outlookMailboxGeneration,
-              fetchFn: captureRound(() => outlookFetchService.searchEmails({
+              fetchFn: captureRound((onPagingEnd) => outlookFetchService.searchEmails({
                 maxResults: EMAIL_FETCH_SAFETY_CAP,
                 after: outlookSince,
+                onPagingEnd,
                 // BACKLOG-2856: the signal reaches the paging loop and the HTTP
                 // request, not just the boundary check above.
                 signal: mailboxScopes.microsoft.signal,
@@ -3342,11 +3359,12 @@ class EmailSyncService {
             await walkGap(
               outlookRun,
               outlookMailboxGeneration,
-              (after, before) =>
+              (after, before, onPagingEnd) =>
                 outlookFetchService.searchEmails({
                   maxResults: EMAIL_FETCH_SAFETY_CAP,
                   after,
                   before,
+                  onPagingEnd,
                   signal: mailboxScopes.microsoft.signal,
                 }),
               mailboxScopes.microsoft.signal,
