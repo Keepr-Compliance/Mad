@@ -221,7 +221,11 @@ export function createTextsCheck(deps: TextsCheckDeps): TextsCheckWithState {
       // The seed was read before the walk; every row at or below it was walked.
       const seed = typeof r.seedMaxRowId === "number" ? r.seedMaxRowId : 0;
       marks.set(userId, seed);
-      prune(userId, seed);
+      // S5: drop every held and released row. The walk covered every row the fast path has seen (they were at or
+      // below the seed) — except after a Messages database restore lowered MAX, when a ROWID above the seed may be
+      // reused by a different message: an old release must never skip it.
+      held.delete(userId);
+      released.delete(userId);
       deps.recordMacImportRun(userId, startedAtMs);
       // A null reach leaves deepest_import_start as it was (a newer-only walk cannot make it later).
       deps.recordImport(userId, null);

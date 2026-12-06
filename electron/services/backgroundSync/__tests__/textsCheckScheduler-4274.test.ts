@@ -449,6 +449,46 @@ describe("worst cases over 2 h: the real scheduler, the real check, the real mar
   });
 
   // S2: a filled page or a held row does not move a full walk up within 60 min after a FAILED walk (per user).
+  it("S5 (D1 after a restore): a reused ROWID is held again, not skipped by the old row's release", async () => {
+    // No-link row 53 escalates; its moved-up walk reads a RESTORED Messages database (MAX 40); new texts then reuse
+    // ROWIDs 41…, and a new no-link text lands on 53. Service rules: a released no-link row is "skipped", otherwise
+    // "held"; a shrink → nextMark = MAX, batchFilled, shrunk; the mark and the blocked list from the real rule.
+    let max = 60;
+    let restored = false;
+    const seen: FastRowState[] = [];
+    const w = world(async (_u, _p, o) => {
+      if (!o.fast) {
+        if (w.results.some((x) => x.r.heldEscalation) && !restored) {
+          restored = true;
+          max = 40;
+        }
+        return ok({ seedMaxRowId: restored ? max : 50 });
+      }
+      if (restored && max < 60) max++;
+      const mark = o.fast.afterRowId;
+      if (max < mark) return ok({ fastPath: fp({ mark, maxRowId: max, nextMark: max, batchFilled: true, shrunk: true }) });
+      const states = new Map<number, FastRowState>();
+      for (let id = Math.max(0, mark - FAST_PATH_OVERLAP_ROWS) + 1; id <= max; id++) {
+        states.set(id, id === 53 ? (o.fast.releasedRowIds?.has(53) ? "skipped" : "held") : id > mark ? "stored" : "present");
+      }
+      if (restored && max >= 53) seen.push(states.get(53)!);
+      return ok({
+        fastPath: fp({
+          mark,
+          maxRowId: max,
+          blockedRowIds: blockedRowIds(states, mark),
+          nextMark: computeFastMark({ mark, maxRowId: max, filled: false, lastReadRowId: max, rowStates: states }),
+        }),
+      });
+    });
+    await w.start();
+    await w.advance(40 * MIN);
+    expect(restored).toBe(true);
+    // The new text on ROWID 53 is a different message: the old row's release must not skip it.
+    expect(seen[0]).toBe("held");
+    w.scheduler.stop();
+  });
+
   it("S2/W4: a failed row, walks failing after the first, 30 texts a minute → at most 3 full walks in 2 h; the rows past the page wait for the next successful walk, which stores them all", async () => {
     let walksFail = true;
     const m = model({
