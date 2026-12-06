@@ -8,7 +8,7 @@
 import { BackgroundSyncScheduler, outcomeEffect, uploadIntervalMs, FULL_WALK_EVERY_MS } from "../backgroundSyncScheduler";
 import { ImportLock } from "../importLock";
 import { textsCheck } from "../textsCheck";
-import { emailCheck } from "../emailCheck";
+import { UNAVAILABLE_EMAIL_RESULT } from "../emailCheck";
 import type {
   EmailCheckResult,
   ObservedOutcome,
@@ -233,9 +233,13 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
     it("the stubs store nothing, so nothing links and nothing kicks", async () => {
       const h = harness();
       const t = jest.spyOn(textsCheck, "run");
-      const em = jest.spyOn(emailCheck, "run");
+      // BACKLOG-4274 P4: the email check is no longer a stub (its controls are in
+      // emailCheck-4274.test.ts); its production wiring reads the session file and
+      // the database, which a unit test must not. The email port returns the stub's
+      // value, so this test still pins "nothing stored → nothing links or kicks".
+      const em = jest.fn(async () => UNAVAILABLE_EMAIL_RESULT);
       (h.texts.run as jest.Mock).mockImplementation((u: string, o: { full: boolean; signal: AbortSignal }) => textsCheck.run(u, o));
-      (h.email.run as jest.Mock).mockImplementation((u: string, o: { full: boolean; signal: AbortSignal }) => emailCheck.run(u, o));
+      (h.email.run as jest.Mock).mockImplementation(em);
       await h.scheduler.start();
       await h.onSettings(1);
       await h.advance(2 * 60 * MIN);
@@ -245,7 +249,6 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
       expect(h.linker.full).not.toHaveBeenCalled();
       expect(h.upload.kick).not.toHaveBeenCalled();
       t.mockRestore();
-      em.mockRestore();
     });
   });
 
