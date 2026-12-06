@@ -24,6 +24,7 @@
 
 import logService from "../services/logService";
 import { isChromiumNetError } from "./networkErrors";
+import { FetchCancelledError } from "./fetchCancellation";
 
 /**
  * Options for the withRetry function
@@ -37,6 +38,13 @@ export interface RetryOptions {
   maxDelay?: number;
   /** Context for logging (e.g., "OutlookFetch", "GmailFetch") */
   context?: string;
+  /**
+   * Ends a wait between attempts as soon as it aborts; the call then rejects
+   * with `FetchCancelledError` and makes no further attempt. The wait itself is
+   * never shortened while the signal is live: a `Retry-After` is honoured in
+   * full.
+   */
+  signal?: AbortSignal;
 }
 
 /**
@@ -275,6 +283,7 @@ export async function withRetry<T>(
     baseDelay = 1000,
     maxDelay = 30000,
     context = "API",
+    signal,
   } = options;
 
   let lastError: unknown;
@@ -324,8 +333,10 @@ export async function withRetry<T>(
         );
       }
 
-      // Wait before retrying
-      await sleep(delay);
+      // Wait before retrying. An abort ends the wait at once and no further
+      // attempt is made.
+      await waitUnlessAborted(delay, signal);
+      if (signal?.aborted) throw new FetchCancelledError(`${context}:retryWait`);
     }
   }
 
@@ -333,12 +344,27 @@ export async function withRetry<T>(
 }
 
 /**
- * Promise-based sleep function
+ * Promise-based sleep. With a signal, it resolves as soon as the
+ * signal aborts (at once if it already has); the timer and the listener are
+ * removed on either exit.
  *
  * @param ms - Milliseconds to sleep
+ * @param signal - Ends the sleep early when it aborts
  */
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+export function waitUnlessAborted(ms: number, signal?: AbortSignal): Promise<void> {
+  if (!signal) return new Promise((resolve) => setTimeout(resolve, ms));
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 /**
@@ -388,7 +414,7 @@ export function createApiThrottler(minDelayMs: number = 100): ApiThrottler {
 
       if (elapsed < minDelayMs) {
         const waitTime = minDelayMs - elapsed;
-        await sleep(waitTime);
+        await waitUnlessAborted(waitTime);
       }
 
       lastRequestTime = Date.now();

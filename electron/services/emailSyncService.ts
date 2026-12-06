@@ -2547,8 +2547,9 @@ class EmailSyncService {
     const isScheduled = !isForce && (isBackground || options?.scheduled === true);
     const mailboxReports: MailboxRunReport[] = [];
     // One network attempt in the background; the next check is the retry.
-    const providerBlock = <T>(fn: () => Promise<T>, label: string): Promise<T> =>
-      isBackground ? fn() : retryOnNetwork(fn, undefined, label);
+    // The provider's signal ends a wait between network retries at once.
+    const providerBlock = <T>(fn: () => Promise<T>, label: string, signal: AbortSignal): Promise<T> =>
+      isBackground ? fn() : retryOnNetwork(fn, undefined, label, signal);
     // BACKLOG-3903: one scope per provider. Disconnecting a mailbox aborts its
     // provider's rounds (and only those — the other provider's rounds carry on
     // and a disconnect is not reported as the user's Cancel). The user's Cancel
@@ -3466,7 +3467,7 @@ class EmailSyncService {
               totalStored: inboxResult.stored + allFolderResult.stored,
             });
           }
-        }, "OutlookPrecache");
+        }, "OutlookPrecache", mailboxScopes.microsoft.signal);
       } catch (outlookError) {
         failedPrecacheProviders.add("outlook");
         outlookRun.errorClass = classifyMailboxError(outlookError);
@@ -3665,7 +3666,7 @@ class EmailSyncService {
               totalStored: gmailResult.stored + allLabelResult.stored,
             });
           }
-        }, "GmailPrecache");
+        }, "GmailPrecache", mailboxScopes.google.signal);
       } catch (gmailError) {
         failedPrecacheProviders.add("gmail");
         gmailRun.errorClass = classifyMailboxError(gmailError);
@@ -3791,7 +3792,7 @@ class EmailSyncService {
               allFoldersFetched: folderBackfill.fetched,
               totalStored: inboxBackfill.stored + folderBackfill.stored,
             });
-          }, undefined, "OutlookBackfill");
+          }, undefined, "OutlookBackfill", mailboxScopes.microsoft.signal);
         } catch (outlookError) {
           logService.warn("Outlook window backfill failed", "EmailSyncService", {
             error: outlookError instanceof Error ? outlookError.message : "Unknown",
@@ -3860,7 +3861,7 @@ class EmailSyncService {
               allLabelsFetched: labelBackfill.fetched,
               totalStored: searchBackfill.stored + labelBackfill.stored,
             });
-          }, undefined, "GmailBackfill");
+          }, undefined, "GmailBackfill", mailboxScopes.google.signal);
         } catch (gmailError) {
           logService.warn("Gmail window backfill failed", "EmailSyncService", {
             error: gmailError instanceof Error ? gmailError.message : "Unknown",
