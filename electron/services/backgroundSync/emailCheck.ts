@@ -20,7 +20,8 @@
  *     caller, manual syncs included). Inside it a full call returns `busy` (the
  *     scheduler keeps the full walk due and calls again next tick), and a fast
  *     call returns `skipped: null` without fetching — unless that last start
- *     was this check's own run: the scheduler already spaced the fast call 5
+ *     was this check's own run that returned `skipped: null` (a cancelled or
+ *     refused run is not): the scheduler already spaced the fast call 5
  *     minutes from tick start, and the precache start sits later in its tick
  *     (after the texts step), so re-measuring from it would refuse due runs;
  *   - another precache running → `busy`;
@@ -272,9 +273,6 @@ export function createEmailCheck(deps: EmailCheckDeps): EmailCheckInstance {
         deps.clearTimeout(timer);
         o.signal.removeEventListener("abort", onSchedulerAbort);
       }
-      const startedAt = deps.lastPrecacheStartedAt(userId);
-      if (startedAt !== null && !r.alreadyInProgress) ownStarts.set(userId, startedAt);
-
       if (r.alreadyInProgress) return result("busy");
       const aborted = o.signal.aborted || deadlineHit || r.cancelled === true;
       // A session change during the run already forgot this user: do not re-create their entries.
@@ -289,6 +287,11 @@ export function createEmailCheck(deps: EmailCheckDeps): EmailCheckInstance {
           stored: ids.size,
         });
       }
+      // Only a run that returns `skipped: null` (complete, deadline, runFailed)
+      // counts as this check's own for the floor: a cancelled or refused run's
+      // start still holds the next fast call to 5 minutes after it.
+      const startedAt = deps.lastPrecacheStartedAt(userId);
+      if (startedAt !== null) ownStarts.set(userId, startedAt);
       return result(null);
     } catch (error) {
       deps.log?.warn(`${LOG} check failed`, { code: error instanceof Error ? error.name : "unknown" });

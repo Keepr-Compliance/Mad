@@ -173,6 +173,29 @@ describe("emailCheck — skips decided by the check", () => {
     expect(f.deps.precache).toHaveBeenCalledTimes(1);
   });
 
+  it("a check refused busy by a manual sync does not take that sync's start as its own: a fast call 2 min later fetches nothing", async () => {
+    const f = fakes();
+    // As the service does: a refused call is not a start (it records only runs it began).
+    f.deps.precache = jest.fn(async (userId: string, o: PrecacheRunOptions) => {
+      f.state.calls.push({ userId, o, at: Date.now() });
+      return { fetched: 0, stored: 0, error: "Precache already in progress", alreadyInProgress: true };
+    });
+    // A manual sync starts after the floor was read, while the check reads its window.
+    f.deps.readWindowMonths = async () => {
+      f.state.lastStart.set(A, Date.now());
+      return 3;
+    };
+    expect((await f.check.run(A, { full: false, signal: signal() })).skipped).toBe("busy");
+
+    jest.advanceTimersByTime(2 * MIN);
+    f.deps.readWindowMonths = async () => 3;
+    f.deps.precache = jest.fn(async () => ({ fetched: 0, stored: 0, mailboxes: [] }));
+    const r = await f.check.run(A, { full: false, signal: signal() });
+
+    expect(r).toMatchObject({ skipped: null, stored: 0 });
+    expect(f.deps.precache).not.toHaveBeenCalled();
+  });
+
   it("C-EMAIL-BUSY (check half): another precache running → busy", async () => {
     const f = fakes();
     f.state.impl = async () => ({ fetched: 0, stored: 0, error: "Precache already in progress", alreadyInProgress: true });
@@ -615,6 +638,29 @@ describe("emailCheck × the real scheduler", () => {
     expect(h.linker.full.mock.calls.length).toBeLessThanOrEqual(3);
     h.stop();
   });
+
+  // Only a run that returns `skipped: null` is the check's own for the floor: a cancelled run's start
+  // still holds the next fast call to 5 minutes after it.
+  for (const [name, cancelledWhen] of [
+    ["every background run cancelled (the Settings Cancel), full runs complete", (o: PrecacheRunOptions) => o.background === true],
+    ["every run cancelled (the Settings Cancel)", () => true],
+  ] as const) {
+    it(`C-EMAIL-CANCEL-CADENCE: ${name} → over 2 h at most 25 fetches, no two within 5 min`, async () => {
+      const f = fakes();
+      f.state.impl = async (_u, o) => {
+        await new Promise((r) => setTimeout(r, 5_000));
+        return { fetched: 0, stored: 0, cancelled: cancelledWhen(o) ? true : undefined, mailboxes: [] };
+      };
+      const h = await withScheduler(f);
+      await h.advance(120 * MIN);
+      const starts = f.state.calls.map((c) => c.at);
+      const gaps = starts.slice(1).map((t, i) => t - starts[i]);
+      expect(starts.length).toBeGreaterThanOrEqual(20);
+      expect(starts.length).toBeLessThanOrEqual(25);
+      expect(Math.min(...gaps)).toBeGreaterThanOrEqual(EMAIL_FLOOR_MS);
+      h.stop();
+    });
+  }
 
   // The scheduler counts email's 5 minutes from TICK START; the next tick is set checkMinutes after the tick ENDS.
   // The first tick here takes 54 s (a 46 s texts full walk + an 8 s full fetch), so with 2 s fast ticks a later
