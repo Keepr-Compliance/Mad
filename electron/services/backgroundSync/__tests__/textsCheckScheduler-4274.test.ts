@@ -498,6 +498,29 @@ describe("worst cases over 2 h: the real scheduler, the real check, the real mar
     w.scheduler.stop();
   });
 
+  it("S4: under 3 GB free after the first walk → at most 3 full walks and at most 13 importer calls in 2 h", async () => {
+    let walked = false;
+    const w = world(async (_u, _p, o) => {
+      if (!o.fast && !walked) {
+        walked = true;
+        return ok({ seedMaxRowId: 50 });
+      }
+      return ok({
+        success: false,
+        error: "Keepr needs about 3 GB of free disk space to import your messages",
+        refusedForDiskSpace: { requiredBytes: 3072 * 1024 * 1024, availableBytes: 1_000_000_000, snapshotCount: null, phase: "before" },
+      });
+    });
+    await w.start();
+    await w.advance(120 * MIN);
+    expect(w.texts.run.mock.calls.length).toBeGreaterThanOrEqual(120);
+    expect(w.fulls()).toBeLessThanOrEqual(3);
+    // The first walk, then one preflight every 10 min.
+    expect(w.imp.mock.calls.length).toBeLessThanOrEqual(13);
+    expect((w.deps.log.warn as jest.Mock).mock.calls.filter((c) => String(c[0]).includes("disk space")).length).toBeLessThanOrEqual(2);
+    w.scheduler.stop();
+  });
+
   it("S2 unchanged: a walk that COMPLETES after a failed one (wake) → a filled page moves the next walk up again", async () => {
     let failWalks = true;
     let fill = false;

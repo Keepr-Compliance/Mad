@@ -44,6 +44,11 @@ export const UNAVAILABLE_TEXTS_RESULT: TextsCheckResult = Object.freeze({
 /** D1: fast ticks a row may hold the mark before it asks for one moved-up full walk. */
 export const HELD_TICKS_BEFORE_ESCALATION = 5;
 
+/** S4: after the import refused for disk space, the check does not call the importer again for this long. */
+export const LOW_DISK_RECHECK_MS = 10 * 60_000;
+/** S4: at most one low-disk warning per user in this time. */
+export const LOW_DISK_WARN_EVERY_MS = 60 * 60_000;
+
 export interface TextsCheckLog {
   debug(message: string, data?: Record<string, unknown>): void;
   warn(message: string, data?: Record<string, unknown>): void;
@@ -104,10 +109,13 @@ export function createTextsCheck(deps: TextsCheckDeps): TextsCheckWithState {
   const marks = new Map<string, number>();
   const held = new Map<string, Map<number, HeldRow>>();
   const released = new Map<string, Set<number>>();
+  /** S4: when the importer last refused this user's run for disk space, and when that was last logged at warn. */
+  const diskRefusedAt = new Map<string, number>();
+  const diskWarnedAt = new Map<string, number>();
   let subscribed = false;
 
   const dropAllBut = (keep: string | null): void => {
-    for (const m of [marks, held, released] as Array<Map<string, unknown>>) {
+    for (const m of [marks, held, released, diskRefusedAt, diskWarnedAt] as Array<Map<string, unknown>>) {
       for (const u of Array.from(m.keys())) if (u !== keep) m.delete(u);
     }
   };
@@ -130,6 +138,29 @@ export function createTextsCheck(deps: TextsCheckDeps): TextsCheckWithState {
   });
   const rowsOf = (ids: string[]): Partial<TextsCheckResult> =>
     ids.length > 0 ? { stored: ids.length, storedRows: { messageIds: [...ids], emailIds: [] } } : {};
+
+  /**
+   * S4: the importer refused for disk space (nothing was written). Remember it, so the next ticks do not run the
+   * preflight again for 10 min; one warning an hour per user. Not available, and NOT busy: a full tick that gets this
+   * is a failed walk (retried in 60 min), never a walk kept due every tick.
+   */
+  function diskRefused(userId: string, r: MacOSImportResult): TextsCheckResult | null {
+    if (!r.refusedForDiskSpace) {
+      diskRefusedAt.delete(userId);
+      return null;
+    }
+    const now = deps.now();
+    diskRefusedAt.set(userId, now);
+    const warned = diskWarnedAt.get(userId);
+    if (warned === undefined || now - warned >= LOW_DISK_WARN_EVERY_MS) {
+      diskWarnedAt.set(userId, now);
+      deps.log.warn(`${LOG} texts check paused: not enough free disk space`, {
+        requiredBytes: r.refusedForDiskSpace.requiredBytes,
+        availableBytes: r.refusedForDiskSpace.availableBytes,
+      });
+    }
+    return UNAVAILABLE_TEXTS_RESULT;
+  }
 
   /** Drop held and released ROWIDs at or below the mark: they no longer hold it. */
   function prune(userId: string, mark: number): void {
@@ -183,6 +214,8 @@ export function createTextsCheck(deps: TextsCheckDeps): TextsCheckWithState {
       sink: (b) => ids.push(...b.messageIds),
     });
     if (r.alreadyInProgress) return shape({ skipped: "busy" });
+    const low = diskRefused(userId, r);
+    if (low) return low;
     const cancelled = r.cancelled === true;
     if (r.success && !cancelled) {
       // The seed was read before the walk; every row at or below it was walked.
@@ -214,6 +247,8 @@ export function createTextsCheck(deps: TextsCheckDeps): TextsCheckWithState {
       sink: (b) => ids.push(...b.messageIds),
     });
     if (r.alreadyInProgress) return shape({ skipped: "busy" });
+    const low = diskRefused(userId, r);
+    if (low) return low;
     const fp = r.fastPath;
     const cancelled = r.cancelled === true;
     // C-FAST-19: the mark moves only after a completed, uncancelled run.
@@ -249,6 +284,9 @@ export function createTextsCheck(deps: TextsCheckDeps): TextsCheckWithState {
         if (!macMessagesSyncOnMain(prefs.source)) return UNAVAILABLE_TEXTS_RESULT;
         if (o.signal.aborted) return shape({ cancelled: true });
         if (deps.isSyncInFlight(userId)) return shape({ skipped: "busy" });
+        // S4: refused for disk space less than 10 min ago → not available, without running the preflight again.
+        const refusedAt = diskRefusedAt.get(userId);
+        if (refusedAt !== undefined && deps.now() - refusedAt < LOW_DISK_RECHECK_MS) return UNAVAILABLE_TEXTS_RESULT;
         if (o.full) return await fullWalk(userId, prefs, o.signal, ids);
         const mark = marks.get(userId);
         // No mark for this user: nothing until a full walk seeds one (the scheduler decides when).

@@ -363,6 +363,82 @@ describe("textsCheck with fake collaborators", () => {
     });
   });
 
+  describe("S4: the importer refused for disk space (under 3 GB free)", () => {
+    const MIN = 60_000;
+    // The refused shape, as the service returns it (macOSMessagesImportService.ts, the DB-write preflight).
+    const refused = (): MacOSImportResult =>
+      ok({
+        success: false,
+        error: "Keepr needs about 3 GB of free disk space to import your messages",
+        refusedForDiskSpace: { requiredBytes: 3072 * 1024 * 1024, availableBytes: 1_000_000_000, snapshotCount: null, phase: "before" },
+      });
+    /** A walk at minute −1 seeds the mark (the disk filled up afterwards); every later call is refused until freed. */
+    async function lowDisk() {
+      let t = Date.UTC(2026, 11, 6, 11, 59, 0);
+      let diskFull = false;
+      const f = fake({ now: () => t }, async (_u, _p, o) => {
+        if (diskFull) return refused();
+        return o.fast ? ok({ fastPath: outcome({ mark: o.fast.afterRowId, nextMark: o.fast.afterRowId }) }) : ok({ seedMaxRowId: 100 });
+      });
+      f.cache.set(A, prefs());
+      await f.check.run(A, { full: true, signal: sig() });
+      expect(f.check.markFor(A)).toBe(100);
+      diskFull = true;
+      (f.deps.importMessages as jest.Mock).mockClear();
+      (f.deps.recordMacImportRun as jest.Mock).mockClear();
+      const warnLines = () => (f.deps.log.warn as jest.Mock).mock.calls.filter((c) => String(c[0]).includes("disk space")).length;
+      return { f, warnLines, tick: (full: boolean) => f.check.run(A, { full, signal: sig() }), at: (m: number) => (t = Date.UTC(2026, 11, 6, 12, 0, 0) + m * MIN), freeDisk: () => (diskFull = false) };
+    }
+
+    it("a full tick: 'not available', never busy (the scheduler records a failed walk, not a walk due every tick)", async () => {
+      const w = await lowDisk();
+      w.at(0);
+      expect(await w.tick(true)).toEqual(UNAVAILABLE_TEXTS_RESULT);
+      expect(w.f.check.markFor(A)).toBe(100);
+      expect(w.f.deps.recordMacImportRun).not.toHaveBeenCalled();
+    });
+
+    it("the importer runs at most once every 10 min while refused; one warning an hour per user", async () => {
+      const w = await lowDisk();
+      w.at(0);
+      await w.tick(false);
+      // Every minute for 2 h, fast and full ticks alike.
+      for (let m = 1; m <= 120; m++) {
+        w.at(m);
+        expect(await w.tick(m % 60 === 0)).toEqual(UNAVAILABLE_TEXTS_RESULT);
+      }
+      const calls = (w.f.deps.importMessages as jest.Mock).mock.calls.length;
+      // Minutes 0, 10, 20, … 120: 13 preflights instead of 121.
+      expect(calls).toBe(13);
+      // Minutes 0, 60, 120.
+      expect(w.warnLines()).toBe(3);
+    });
+
+    it("boundary: 9 min after a refusal the importer is not called; at 10 min it is", async () => {
+      const w = await lowDisk();
+      w.at(0);
+      await w.tick(false);
+      w.at(9);
+      await w.tick(false);
+      expect(w.f.deps.importMessages).toHaveBeenCalledTimes(1);
+      w.at(10);
+      await w.tick(false);
+      expect(w.f.deps.importMessages).toHaveBeenCalledTimes(2);
+    });
+
+    it("space freed: the first call after the 10 min runs the walk; later ticks are ordinary again", async () => {
+      const w = await lowDisk();
+      w.at(0);
+      await w.tick(true);
+      w.freeDisk();
+      w.at(10);
+      expect((await w.tick(true)).ranFullWalk).toBe(true);
+      w.at(11);
+      expect((await w.tick(false)).available).toBe(true);
+      expect(w.f.deps.importMessages).toHaveBeenCalledTimes(3);
+    });
+  });
+
   describe("never rejects", () => {
     it.each<[string, boolean]>([
       ["full", true],

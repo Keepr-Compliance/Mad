@@ -394,6 +394,73 @@ macOnly("C-FAST-10: cancel is run-scoped", () => {
     expect(wasCancelled(await macOSMessagesImportService.importMessages("u1", undefined, plan()))).toBe(false);
   });
   // ==========================================================================
+  // S4 (PR #3681 review): the 3 GB import preflight on a Mac with little free disk
+  // ==========================================================================
+  //
+  // The free-space reading and the Time Machine snapshot count are faked: the test never reads the real disk and
+  // never spawns `tmutil`.
+  describe("S4: the import preflight under 3 GB free", () => {
+    let diskSpy: jest.SpyInstance;
+    let snapSpy: jest.SpyInstance;
+    const AVAILABLE = 1_000_000_000;
+    beforeEach(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      diskSpy = jest.spyOn(require("../../utils/diskSpace"), "getAvailableDiskBytes").mockResolvedValue(AVAILABLE);
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      snapSpy = jest.spyOn(require("../../utils/localSnapshots"), "readLocalSnapshotCount").mockResolvedValue(4);
+      const log = logOf();
+      log.warn.mockClear();
+      log.debug.mockClear();
+    });
+    afterEach(() => {
+      diskSpy.mockRestore();
+      snapSpy.mockRestore();
+    });
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const logOf = () => require("../logService").default as { warn: jest.Mock; debug: jest.Mock };
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const required = (): number => require("../diagnostics/diskSpaceDiagnostics").DISK_SPACE_THRESHOLDS.messagesImport * 1024 * 1024;
+    const refusalLine = () =>
+      `Refusing macOS Messages import for disk space: needs ${required()} bytes, ${AVAILABLE} available. Nothing was written.`;
+    const meta = (snapshotCount: number | null) => ({ requiredBytes: required(), availableBytes: AVAILABLE, snapshotCount, forceReimport: false });
+
+    it("pin: an interactive import is refused every time with the snapshot count, the person's message and a warning", async () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { describeDiskShortfall } = require("../../utils/diskSpace");
+      const message = describeDiskShortfall({ requiredBytes: required(), availableBytes: AVAILABLE, snapshotCount: 4, phase: "before" });
+      for (let i = 0; i < 2; i++) {
+        const r = await macOSMessagesImportService.importMessages("u1", undefined, plan());
+        expect(r).toMatchObject({
+          success: false,
+          error: message,
+          refusedForDiskSpace: { requiredBytes: required(), availableBytes: AVAILABLE, snapshotCount: 4, phase: "before" },
+        });
+      }
+      expect(storeCalls).toBe(0);
+      expect(snapSpy).toHaveBeenCalledTimes(2);
+      expect(logOf().warn.mock.calls.filter((c) => c[0] === refusalLine())).toEqual([
+        [refusalLine(), "MacOSMessagesImportService", meta(4)],
+        [refusalLine(), "MacOSMessagesImportService", meta(4)],
+      ]);
+    });
+
+    it("a background run is refused the same way, without the snapshot subprocess and below warn level", async () => {
+      const r = await macOSMessagesImportService.importMessages("u1", undefined, plan(), {
+        background: true,
+        signal: new AbortController().signal,
+      });
+      expect(r).toMatchObject({
+        success: false,
+        refusedForDiskSpace: { requiredBytes: required(), availableBytes: AVAILABLE, snapshotCount: null, phase: "before" },
+      });
+      expect(storeCalls).toBe(0);
+      expect(snapSpy).not.toHaveBeenCalled();
+      expect(logOf().warn.mock.calls.filter((c) => c[0] === refusalLine())).toHaveLength(0);
+      expect(logOf().debug.mock.calls.filter((c) => c[0] === refusalLine())).toEqual([[refusalLine(), "MacOSMessagesImportService", meta(null)]]);
+    });
+  });
+
+  // ==========================================================================
   // C-FAST-18, C-FLAG-1…3 (BACKLOG-4274 X9, MF4b): the import flag has an owner
   // ==========================================================================
   //

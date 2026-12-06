@@ -756,8 +756,12 @@ class MacOSMessagesImportService {
       preflightAvailableBytes < preflightRequiredBytes
     ) {
       // Read ONLY on the refusal path — an import that fits must not pay for a
-      // `tmutil` subprocess.
-      const snapshotCount = await readLocalSnapshotCount();
+      // `tmutil` subprocess. BACKLOG-4274 S4: a background run (the minute
+      // check) has no person to read the advice, so it spawns no subprocess
+      // and logs below warn level; the texts check re-tries at most every
+      // 10 min and warns once an hour per user.
+      const background = options?.background === true;
+      const snapshotCount = background ? null : await readLocalSnapshotCount();
       const message = describeDiskShortfall({
         requiredBytes: preflightRequiredBytes,
         availableBytes: preflightAvailableBytes,
@@ -765,7 +769,8 @@ class MacOSMessagesImportService {
         phase: "before",
       });
 
-      logService.warn(
+      (background ? logService.debug : logService.warn).call(
+        logService,
         `Refusing macOS Messages import for disk space: needs ${preflightRequiredBytes} bytes, ` +
           `${preflightAvailableBytes} available. Nothing was written.`,
         MacOSMessagesImportService.SERVICE_NAME,
