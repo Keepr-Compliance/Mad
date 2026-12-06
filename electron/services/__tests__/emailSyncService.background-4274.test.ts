@@ -28,11 +28,16 @@ import { openTestDb, type TestDb } from "./helpers/syncSqliteDriver";
 
 let db: TestDb;
 
+/**
+ * When set, `getRawDatabase()` hands the service this handle instead — used to
+ * make the store's transaction throw the way a full disk does (MF6).
+ */
+let mockRawDbOverride: unknown = null;
 jest.mock("../db/core/dbConnection", () => ({
   dbGet: (sql: string, params: unknown[] = []) => db.prepare(sql).get(...params),
   dbAll: (sql: string, params: unknown[] = []) => db.prepare(sql).all(...params),
   dbRun: (sql: string, params: unknown[] = []) => db.prepare(sql).run(...params),
-  getRawDatabase: () => db,
+  getRawDatabase: () => mockRawDbOverride ?? db,
 }));
 
 const mockGetOAuthToken = jest.fn();
@@ -275,6 +280,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  mockRawDbOverride = null;
   db.close();
 });
 
@@ -416,3 +422,264 @@ describe("C-SEED-SWEEP: new start vs today's, per row shape", () => {
     }
   });
 });
+
+// ===========================================================================
+// Helpers for the run-option, completeness and gap controls
+// ===========================================================================
+type Fixture = ReturnType<typeof outlookEmail> | ReturnType<typeof gmailEmail>;
+
+/** `n` messages, newest first, `stepMs` apart, the newest received at `newestIso`. */
+function mailbox(
+  provider: "outlook" | "gmail",
+  n: number,
+  newestIso: string,
+  stepMs = 60_000,
+  prefix = "m",
+): Fixture[] {
+  const newest = new Date(newestIso).getTime();
+  const make = provider === "outlook" ? outlookEmail : gmailEmail;
+  return Array.from({ length: n }, (_, i) =>
+    make({ externalId: `${prefix}-${provider}-${i}`, receivedAt: new Date(newest - i * stepMs).toISOString() }),
+  );
+}
+
+/**
+ * The provider's window query over a fixed mailbox: receipt >= after, receipt
+ * <= before (Outlook `le` is inclusive), newest first, cut at `cap`.
+ */
+function serve(box: Fixture[], cap: number) {
+  return async ({ after, before }: RangeCall): Promise<Fixture[]> =>
+    box
+      .filter((e) => (!after || e.receivedAt >= after) && (!before || e.receivedAt <= before))
+      .sort((x, y) => y.receivedAt.getTime() - x.receivedAt.getTime())
+      .slice(0, cap);
+}
+
+function seedStateRow(account: string, provider: "microsoft" | "google", mark: string | null = null): void {
+  db.prepare(
+    `INSERT INTO email_sync_state (user_id, account_id, provider, last_reconciled_at) VALUES (?, ?, ?, ?)`,
+  ).run(USER, account, provider, mark);
+}
+
+const persistedMark = (account: string): string | null =>
+  (
+    db.prepare(`SELECT last_reconciled_at FROM email_sync_state WHERE user_id = ? AND account_id = ?`).get(USER, account) as
+      | { last_reconciled_at: string | null }
+      | undefined
+  )?.last_reconciled_at ?? null;
+
+const storedExternalIds = (): string[] =>
+  (db.prepare(`SELECT external_id FROM emails WHERE user_id = ? AND id NOT LIKE 'seed-%' ORDER BY external_id`).all(USER) as Array<{
+    external_id: string;
+  }>).map((r) => r.external_id);
+
+type RunResult = Awaited<ReturnType<typeof emailSyncService.precacheEmails>>;
+const reportFor = (r: RunResult, provider: "outlook" | "gmail") => r.mailboxes?.find((m) => m.provider === provider);
+
+/** Make one provider id's INSERT fail inside the batch (a statement-level abort). */
+function failInsertOf(externalId: string): void {
+  db.exec(
+    `CREATE TRIGGER zz_fail_insert BEFORE INSERT ON emails WHEN NEW.external_id = '${externalId}'
+     BEGIN SELECT RAISE(ABORT, 'forced insert failure'); END;`,
+  );
+}
+
+const flush = () => new Promise((r) => setImmediate(r));
+
+// ===========================================================================
+// RUN OPTIONS (E5, E6) — typed busy, the stored-rows sink, the background skips
+// ===========================================================================
+describe("run options", () => {
+  it("C-EMAIL-BUSY: a second precache while one runs is refused with a typed flag and fetches nothing", async () => {
+    let release: (v: Fixture[]) => void = () => undefined;
+    mockOutlookSearch.mockImplementationOnce(() => new Promise<Fixture[]>((r) => (release = r)));
+    const first = emailSyncService.precacheEmails(USER);
+    await flush();
+    const callsBefore = mockOutlookSearch.mock.calls.length;
+
+    const second = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
+
+    expect(second.alreadyInProgress).toBe(true);
+    expect(second.error).toBe("Precache already in progress");
+    expect(mockOutlookSearch.mock.calls.length).toBe(callsBefore);
+    release([]);
+    await first;
+  });
+
+  it("C-EMAIL-ROWS: committed rows reach the sink after each batch, even when a later round throws", async () => {
+    mockOutlookSearch.mockImplementation(serve(mailbox("outlook", 2, "2026-07-01T12:00:00.000Z"), 1000));
+    mockOutlookSearchAll.mockRejectedValue(new Error("folder walk failed"));
+    const sunk: string[] = [];
+
+    await emailSyncService.precacheEmails(USER, undefined, {
+      background: true,
+      windowMonths: 3,
+      onStored: (ids) => sunk.push(...ids),
+    });
+
+    const localIds = (db.prepare(`SELECT id FROM emails WHERE user_id = ? ORDER BY id`).all(USER) as Array<{ id: string }>).map((r) => r.id);
+    expect(localIds).toHaveLength(2);
+    expect([...sunk].sort()).toEqual(localIds);
+  });
+
+  it("C-EMAIL-BF: a background run never backfills; the same fixture without the flag does once", async () => {
+    // Young mailbox: one cached row, a 12-month window reaching far behind it.
+    seedRow({ source: "outlook", sentAt: "2026-06-15T09:00:00.000Z", receivedAt: "2026-06-15T09:00:00.000Z" });
+    mockCacheSince = new Date("2025-09-01T00:00:00Z");
+    const backfills = () => rangesOf(mockOutlookSearch).filter((r) => r.before !== null).length;
+
+    await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 12 });
+    expect(backfills()).toBe(0);
+
+    mockOutlookSearch.mockClear();
+    await emailSyncService.precacheEmails(USER, undefined, { windowMonths: 12 });
+    expect(backfills()).toBe(1);
+  });
+
+  // Progress events go only to a callback the caller passes (the scheduler
+  // passes none); that half is emailCheck's control (should-fix 5, RUN B).
+  it("C-EMAIL-NOSIDE: a background run with nothing new makes no preference read, repair, outcome row, retry wrapper, OCR drain or info line", async () => {
+    seedRow({ source: "outlook", sentAt: "2026-07-01T10:00:00.000Z", receivedAt: "2026-07-01T10:00:00.000Z" });
+
+    await emailSyncService.precacheEmails(USER, undefined, {
+      background: true,
+      windowMonths: 3,
+      recordOutcome: false,
+    });
+
+    expect(mockOutlookSearch).toHaveBeenCalledTimes(1);
+    expect(mockGetCacheMonths).not.toHaveBeenCalled();
+    expect(mockReprocess).not.toHaveBeenCalled();
+    expect(mockRecordSyncOutcome).not.toHaveBeenCalled();
+    expect(mockRetryOnNetwork).not.toHaveBeenCalled();
+    expect(mockOcrDrain).not.toHaveBeenCalled();
+    expect(mockLog.info).not.toHaveBeenCalled();
+    expect(mockLog.debug).toHaveBeenCalledWith("[BackgroundSync] email", "EmailSyncService", expect.any(Object));
+  });
+
+  it("the same fixture WITHOUT the flag still does all of those (the interactive path is unchanged)", async () => {
+    seedRow({ source: "outlook", sentAt: "2026-07-01T10:00:00.000Z", receivedAt: "2026-07-01T10:00:00.000Z" });
+
+    await emailSyncService.precacheEmails(USER);
+
+    expect(mockGetCacheMonths).toHaveBeenCalledTimes(1);
+    expect(mockReprocess).toHaveBeenCalledTimes(1);
+    expect(mockRecordSyncOutcome).toHaveBeenCalledTimes(1);
+    expect(mockRetryOnNetwork).toHaveBeenCalled();
+    expect(mockOcrDrain).toHaveBeenCalledTimes(1);
+    expect(mockLog.info).toHaveBeenCalledWith("Starting email pre-cache", "EmailSyncService", expect.any(Object));
+  });
+
+  it("C-EMAIL-FLOOR (service half): no window and no start of its own → that mailbox is not fetched", async () => {
+    connect("both");
+    seedRow({ source: "gmail", sentAt: "2026-07-01T12:00:00.000Z", receivedAt: "2026-07-01T12:00:00.000Z" });
+
+    const result = await emailSyncService.precacheEmails(USER, undefined, { background: true });
+
+    expect(mockOutlookSearch).not.toHaveBeenCalled();
+    expect(reportFor(result, "outlook")?.skippedReason).toBe("no_floor");
+    // Gmail has its own start, so it runs without a window.
+    expect(incrementalAfter(mockGmailSearch)).toBe("2026-07-01T11:30:00.000Z");
+    expect(mockGetCacheMonths).not.toHaveBeenCalled();
+  });
+
+  it("skipAccounts: a mailbox in back-off is not fetched; the other is", async () => {
+    connect("both");
+    const result = await emailSyncService.precacheEmails(USER, undefined, {
+      background: true,
+      windowMonths: 3,
+      skipAccounts: [GMAIL_ACCT],
+    });
+
+    expect(mockGmailSearch).not.toHaveBeenCalled();
+    expect(mockOutlookSearch).toHaveBeenCalledTimes(1);
+    expect(reportFor(result, "gmail")?.skippedReason).toBe("skip_account");
+  });
+
+  it("C-EMAIL-CANCEL (service half): the run signal stops the run; committed rows are reported, the mark does not move", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T09:00:00.000Z");
+    const run = new AbortController();
+    const box = mailbox("outlook", 2, "2026-07-01T12:00:00.000Z");
+    // The cancel lands while round 1 is in flight; the service returns the
+    // pages it already has (the fetch services' documented cancel behaviour).
+    mockOutlookSearch.mockImplementation(async () => {
+      run.abort();
+      return box;
+    });
+    const sunk: string[] = [];
+
+    const result = await emailSyncService.precacheEmails(USER, undefined, {
+      background: true,
+      windowMonths: 3,
+      signal: run.signal,
+      onStored: (ids) => sunk.push(...ids),
+    });
+
+    expect(result.cancelled).toBe(true);
+    expect(sunk).toHaveLength(2);
+    expect(reportFor(result, "outlook")?.carry.mark).toBe("2026-07-01T09:00:00.000Z");
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T09:00:00.000Z");
+    expect(mockOutlookSearchAll).not.toHaveBeenCalled();
+  });
+
+  it("C-SVC-SETTLE (MF5 service half): an aborted run resolves only after its in-flight provider call settles", async () => {
+    const run = new AbortController();
+    let release: (v: Fixture[]) => void = () => undefined;
+    // A provider call that ignores the signal (a `withRetry` sleep does).
+    mockOutlookSearch.mockImplementationOnce(() => new Promise<Fixture[]>((r) => (release = r)));
+    let settled = false;
+    const pending = emailSyncService
+      .precacheEmails(USER, undefined, { background: true, windowMonths: 3, signal: run.signal })
+      .then((r) => {
+        settled = true;
+        return r;
+      });
+    await flush();
+
+    run.abort();
+    await flush();
+    await flush();
+    expect(settled).toBe(false);
+
+    release([]);
+    const result = await pending;
+    expect(result.cancelled).toBe(true);
+    const next = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
+    expect(next.alreadyInProgress).toBeUndefined();
+  });
+});
+
+describe("a background run never rejects and never leaves the run flag set", () => {
+  it("an unexpected throw comes back typed; the very next call is not refused as busy", async () => {
+    mockGetOAuthToken.mockRejectedValueOnce(new Error("token store unreadable"));
+
+    const failed = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
+
+    expect(failed).toMatchObject({ runFailed: "other", stored: 0 });
+    const next = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
+    expect(next.alreadyInProgress).toBeUndefined();
+    expect(mockOutlookSearch).toHaveBeenCalledTimes(1);
+  });
+
+  it("the same throw on an INTERACTIVE run still rejects, as today", async () => {
+    mockGetOAuthToken.mockRejectedValueOnce(new Error("token store unreadable"));
+    await expect(emailSyncService.precacheEmails(USER)).rejects.toMatchObject({ message: "token store unreadable" });
+  });
+
+  it("after an ABORTED background run the very next call runs (not busy)", async () => {
+    const run = new AbortController();
+    mockOutlookSearch.mockImplementationOnce(async () => {
+      run.abort();
+      return [];
+    });
+    const aborted = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3, signal: run.signal });
+    expect(aborted.cancelled).toBe(true);
+
+    const next = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
+
+    expect(next.alreadyInProgress).toBeUndefined();
+    expect(next.cancelled).toBeUndefined();
+    expect(mockOutlookSearch).toHaveBeenCalledTimes(2);
+  });
+});
+
