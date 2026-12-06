@@ -339,7 +339,7 @@ function installCloudSyncUnguarded(): CloudSyncService {
   onSessionChanged(() => service.refreshSchedule());
   if (scheduler) {
     // Subscribed after the identity and refreshSchedule (cloudSyncHandlers.sessionOrder-4263).
-    onSessionChanged(() => void scheduler.onSessionChanged());
+    onSessionChanged((change) => void scheduler.onSessionChanged(change));
     // BACKLOG-4274: wake kicks the upload first (always), then a full check if the gate allows (C-WAKE-1).
     powerMonitor.on("resume", () => void scheduler.wake());
     powerMonitor.on("suspend", () => scheduler.suspend());

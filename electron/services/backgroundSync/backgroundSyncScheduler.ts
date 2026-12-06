@@ -152,7 +152,6 @@ export class BackgroundSyncScheduler {
   private timer: unknown = null;
   private tickRunning = false;
   private tickAbort: AbortController | null = null;
-  private started = false;
   private stopped = false;
   private nextTickNow = true;
   private fullWalkDue = true;
@@ -168,18 +167,26 @@ export class BackgroundSyncScheduler {
 
   // ------------------------------------------------------------ inputs
 
-  /** Once the database is open: the first evaluation. The first tick (if S-RUN) runs at once, as a full walk. */
+  /**
+   * Once the database is open: the first evaluation. The first tick (if S-RUN) runs at once, as a full walk.
+   * Not a gate: if the database-ready wait gave up, a later session event evaluates the same way.
+   */
   start(): Promise<GateState> {
-    this.started = true;
     return this.evaluate();
   }
 
-  /** The signed-in session changed: forget the settings, the back-off and any read in flight. */
-  onSessionChanged(): Promise<GateState> {
-    noteBackgroundSyncChange();
-    this.settings = { state: "waiting" };
-    this.copyReadFor = null;
-    this.resetBackOff();
+  /**
+   * A session event. A session file save for the SAME user (a token refresh, the preferences copy write) only
+   * re-evaluates. A sign-out or another user forgets the settings, the back-off and any read in flight.
+   */
+  onSessionChanged(change?: { kind: "saved" | "cleared"; userId: string | null }): Promise<GateState> {
+    const sameUser = !!change && change.kind === "saved" && change.userId !== null && change.userId === this.sessionUserId;
+    if (!sameUser) {
+      noteBackgroundSyncChange();
+      this.settings = { state: "waiting" };
+      this.copyReadFor = null;
+      this.resetBackOff();
+    }
     return this.evaluate();
   }
 
@@ -274,7 +281,7 @@ export class BackgroundSyncScheduler {
     const seq = ++this.evalSeq;
     let session: { userId: string } | null = null;
     try {
-      session = this.started && this.deps.dbReady() ? await this.deps.currentSession() : null;
+      session = this.deps.dbReady() ? await this.deps.currentSession() : null;
     } catch {
       session = null;
     }
@@ -296,7 +303,7 @@ export class BackgroundSyncScheduler {
     }
     const gate = backgroundSyncGate({
       platform: this.deps.platform,
-      dbReady: this.started && this.deps.dbReady(),
+      dbReady: this.deps.dbReady(),
       projectRef: this.deps.projectRef,
       sessionUserId: userId,
       authUserId,
@@ -393,8 +400,10 @@ export class BackgroundSyncScheduler {
     try {
       const gate = await this.evaluate();
       if (!gate.sRun || tickAbort.signal.aborted) return;
-      const userId = this.sessionUserId as string;
-      const settings = this.resolvedFor(userId) as BackgroundSyncSettings;
+      const userId = this.sessionUserId;
+      const settings = this.resolvedFor(userId);
+      // A superseded evaluation returns the previous gate: re-check what this tick needs.
+      if (userId === null || settings === null || settings.checkMinutes === 0) return;
       const started = this.deps.now();
       const full = this.fullWalkDue || this.lastFullWalkAt === null || started - this.lastFullWalkAt >= FULL_WALK_EVERY_MS;
       const emailDue = full || this.lastEmailAt === null || started - this.lastEmailAt >= emailMinutes(settings) * MINUTE;
@@ -402,7 +411,9 @@ export class BackgroundSyncScheduler {
       let stored = 0;
       let linked = 0;
       let ranFull = false;
-      const run = await this.deps.lock.runBackground(full ? "full" : "fast", async (lockSignal) => {
+      // "full" whenever a full walk or a full link may run, so a click aborts it at the next pair (MF4).
+      const kind = full || this.fullLinkOwed.has(userId) ? "full" : "fast";
+      const run = await this.deps.lock.runBackground(kind, async (lockSignal) => {
         const signal = anySignal(lockSignal, tickAbort.signal);
         const texts = await this.runCheck(() => this.deps.texts.run(userId, { full, signal }));
         const email = emailDue && !signal.aborted ? await this.runCheck(() => this.deps.email.run(userId, { full, signal })) : null;

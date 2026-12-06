@@ -473,6 +473,65 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
     });
   });
 
+  describe("MF4: an owed full link on a regular tick is abortable too", () => {
+    it("owed → the next (non-full-walk) tick holds the lock as 'full'; a click aborts the full link's signal", async () => {
+      const h = harness();
+      h.texts.run.mockImplementation(async () => textsResult({ stored: 1, storedRows: { messageIds: ["m1"], emailIds: [] } }));
+      h.linker.scoped.mockRejectedValueOnce(new Error("selection failed"));
+      await h.scheduler.start();
+      await h.onSettings(1);
+      expect(h.scheduler.owedUsers()).toEqual([U]);
+      let linkSignal: AbortSignal | null = null;
+      let finishLink: () => void = () => undefined;
+      h.linker.full.mockImplementationOnce(async (_u, signal) => {
+        linkSignal = signal;
+        await new Promise<void>((r) => {
+          finishLink = r;
+        });
+        return fullOk({ aborted: signal.aborted, pairsNotReached: signal.aborted ? 3 : 0 });
+      });
+      await h.advance(MIN);
+      expect(h.texts.run.mock.calls.at(-1)![1].full).toBe(false);
+      expect(linkSignal).not.toBeNull();
+      const click = h.lock.beforeInteractive();
+      expect(linkSignal!.aborted).toBe(true);
+      finishLink();
+      const r = await click;
+      expect(r.result).toBe("ok");
+      if (r.result === "ok") r.lease.release();
+      expect(h.scheduler.owedUsers()).toEqual([U]);
+    });
+  });
+
+  describe("session events", () => {
+    it("a save for the SAME user (token refresh, preferences copy write) keeps the settings and the back-off", async () => {
+      const h = await running({}, 1, 5);
+      await h.outcome("other_computer");
+      await h.scheduler.onSessionChanged({ kind: "saved", userId: U });
+      await h.settle();
+      expect(h.scheduler.getGate().reason).toBe("paused_refused");
+      expect(h.intervals.at(-1)).toBe(600_000);
+    });
+
+    it("another user or a sign-out forgets the settings (waiting) and the back-off", async () => {
+      const h = await running({}, 1, 5);
+      await h.outcome("other_computer");
+      h.world.session = { userId: OTHER };
+      h.world.auth = OTHER;
+      await h.scheduler.onSessionChanged({ kind: "saved", userId: OTHER });
+      await h.settle();
+      expect(h.scheduler.getGate().reason).toBe("waiting_for_settings");
+      expect(h.intervals.at(-1)).toBe(60_000);
+    });
+
+    it("start() is not a gate: if the database-ready wait gave up, a later session event starts the check", async () => {
+      const h = harness();
+      await h.scheduler.onSessionChanged({ kind: "saved", userId: U });
+      await h.onSettings(1);
+      expect(h.texts.run).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe("C-BACKOFF-1 and MF3 (scheduler half)", () => {
     it("refusals double the upload interval 2,4,8,15 min (then stays at 15) and pause the check; a done pass resets both", async () => {
       const h = await running();
