@@ -739,7 +739,10 @@ describe("the mark moves only after a complete round", () => {
     const box = mailbox("outlook", 2, "2026-07-01T12:00:00.000Z");
     mockOutlookSearch.mockImplementation(serve(box, 1000));
     await emailSyncService.precacheEmails(USER); // stores both, interactive
+    // Start run 2 with no mark anywhere (as after a restart on a fresh state
+    // row): the only way to a mark is this run's own returned rows.
     db.prepare(`UPDATE email_sync_state SET last_reconciled_at = NULL`).run();
+    emailSyncService.forgetMailboxCarry();
 
     const r2 = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
 
