@@ -486,6 +486,8 @@ describe("worst cases over 2 h: the real scheduler, the real check, the real mar
     expect(restored).toBe(true);
     // The new text on ROWID 53 is a different message: the old row's release must not skip it.
     expect(seen[0]).toBe("held");
+    // …and, as a new held row, it asks for its own moved-up walk once: 2 escalations in all.
+    expect(w.results.filter((x) => x.r.heldEscalation)).toHaveLength(2);
     w.scheduler.stop();
   });
 
