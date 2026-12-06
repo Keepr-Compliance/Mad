@@ -1454,6 +1454,32 @@ describe("C-RECONNECT: a mailbox whose rows are all under its old account id", (
     expect(incrementalAfter(mockOutlookSearch)).toBe("2026-07-01T09:30:00.000Z");
   });
 
+  it("a future-dated row of the provider does not back the mark: the older real row caps it", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T12:00:00.000Z");
+    seedRow({ source: "outlook", account: "acct-outlook-OLD", sentAt: "2026-07-01T10:00:00.000Z", receivedAt: "2026-07-01T10:00:00.000Z" });
+    seedRow({ source: "outlook", account: "acct-outlook-OLD", sentAt: "2099-01-01T00:00:00.000Z", receivedAt: "2099-01-01T00:00:00.000Z" });
+
+    await emailSyncService.precacheEmails(USER, undefined, bg);
+
+    expect(incrementalAfter(mockOutlookSearch)).toBe("2026-07-01T09:30:00.000Z");
+  });
+
+  it("another Keepr user's rows never back the mark", async () => {
+    const B = "user-4274-b";
+    db.prepare(
+      `INSERT INTO users_local (id, email, oauth_provider, oauth_id) VALUES (?, 'second@example.org', 'google', 'oid-4274-b')`,
+    ).run(B);
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T12:00:00.000Z");
+    db.prepare(
+      `INSERT INTO emails (id, user_id, external_id, source, account_id, subject, body_plain, body_html, sender, recipients, sent_at, received_at, message_id_header, derived_version)
+       VALUES ('other-user-row', ?, 'ext-other-user-row', 'outlook', 'acct-outlook-OLD', 's', 'b', '<p>b</p>', 'dana@example.com', 'agent@example.com', ?, ?, '<other-user-row@example.com>', 0)`,
+    ).run(B, "2026-07-01T12:00:00.000Z", "2026-07-01T12:00:00.000Z");
+
+    await emailSyncService.precacheEmails(USER, undefined, bg);
+
+    expect(incrementalAfter(mockOutlookSearch)).toBe(FLOOR);
+  });
+
   it("another provider's rows never back the mark", async () => {
     seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T12:00:00.000Z");
     seedRow({ source: "gmail", account: "acct-gmail-OLD", sentAt: "2026-07-01T12:00:00.000Z", receivedAt: "2026-07-01T12:00:00.000Z" });
