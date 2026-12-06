@@ -120,6 +120,14 @@ import type { OAuthProvider } from "../types/models";
 import { sendToMainWindow } from "../windowRegistry";
 
 /**
+ * BACKLOG-4274 P3: shown after "Older messages could not be imported:" when an
+ * Update click could not read the person's text-source preference (no cloud, no
+ * local copy, nothing cached), so nothing was imported. Placeholder S5: the
+ * wording is the owner's and not decided.
+ */
+export const UPDATE_HELD_MESSAGE = "[P3-S5 held-update]";
+
+/**
  * Register transaction CRUD IPC handlers
  */
 export function registerTransactionCrudHandlers(): void {
@@ -885,8 +893,12 @@ export function registerTransactionCrudHandlers(): void {
       });
       // Notify open TransactionDetails views to silently refresh their text list.
       emitMessagesSyncComplete(validatedTransactionId || null, result);
+      // BACKLOG-4274 P3 (review M7): the renderer keeps only `error` from this
+      // reply (useAuditCoverageCheck), so a hold reaches the person through it.
+      const error =
+        result.error ?? (result.skipped === "held" ? UPDATE_HELD_MESSAGE : undefined);
       return {
-        success: !result.error,
+        success: !error,
         ran: result.ran,
         importRan: result.importRan,
         reason: result.reason,
@@ -895,7 +907,7 @@ export function registerTransactionCrudHandlers(): void {
         skipped: result.skipped,
         // BACKLOG-4274 R7: the import was stopped before its end.
         ...(result.cancelled ? { cancelled: true as const } : {}),
-        error: result.error,
+        error,
       };
     }, { module: "Transactions" }),
   );

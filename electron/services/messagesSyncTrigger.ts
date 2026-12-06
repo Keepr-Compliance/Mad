@@ -72,9 +72,18 @@ import {
 } from "./db/messageImportStateService";
 // BACKLOG-2772: the ONE assembler + resolver every import entry point calls.
 import {
-  resolveImportPlanForUser,
+  resolveImportPlanFromFilters,
   readNonRejectedTransactions,
 } from "./importPlanInputs";
+// BACKLOG-4274 P3: the person's chosen text source decides whether this Mac's
+// Messages are imported here, as it does for every other import path.
+import { macMessagesSyncOnMain } from "./backgroundSync/macMessagesSourcePolicy";
+import {
+  getTextsImportPrefs,
+  textsImportChangeCount,
+  type TextsImportPrefs,
+} from "./backgroundSync/textsImportPrefs";
+import { isMacPlatform, readTriggerTextsPrefs } from "./messagesTriggerSource";
 import {
   emitBackgroundImportStarted,
   emitBackgroundImportFinished,
@@ -103,10 +112,24 @@ export interface EnsureMessagesResult {
     | "covered"
     | "no_importer"
     | "no_required_start"
-    | "import_failed";
+    | "import_failed"
+    /** BACKLOG-4274 P3: the chosen text source is a known source other than this Mac. */
+    | "not_mac_source"
+    /** BACKLOG-4274 P3: the preferences could not be read (no cloud, no copy, no cache). */
+    | "held";
   /** BACKLOG-4274 R7: the import was stopped before it reached its end (rows it stored are kept). */
   cancelled?: true;
   error?: string;
+}
+
+/**
+ * BACKLOG-4274 P3: what the chosen text source says for this Mac. Unset or a
+ * value this build does not know is ON (BACKLOG-3749, `macMessagesSyncOnMain`);
+ * a known other source is off; no preferences at all is a hold.
+ */
+function sourceRuleBlocks(prefs: TextsImportPrefs | null): "not_mac_source" | "held" | null {
+  if (!prefs) return "held";
+  return macMessagesSyncOnMain(prefs.source) ? null : "not_mac_source";
 }
 
 /**
@@ -329,7 +352,6 @@ async function runEnsure(params: {
 
   try {
     const floorBefore = getMessagesFloorISO(userId);
-    const importerAvailable = await isMessagesImporterAvailable();
 
     // Gap = the required start predates the imported floor. When floor is null
     // (nothing imported) there is nothing to WIDEN — initial import is a
@@ -373,12 +395,35 @@ async function runEnsure(params: {
     // and then there is nothing newer to fetch.
     const wantsNewer = params.wantsNewer && macMarkerIsStale(readMacLastImportISO(userId));
     const wantsImport = (gap && !alreadyScannedDeep) || wantsNewer;
-    if (wantsImport && importerAvailable) {
+
+    // BACKLOG-4274 P3 — the order is fixed: an import is wanted → ONE preferences
+    // read → the text-source rule → the Full Disk Access probe → the import.
+    // Nothing is read and nothing is probed when no import is wanted, and a
+    // known other source never reaches the probe or this Mac's Messages.
+    let importerAvailable = false;
+    let sourceBlocked: "not_mac_source" | "held" | null = null;
+    let prefs: TextsImportPrefs | null = null;
+    if (wantsImport && isMacPlatform()) {
+      prefs = (await readTriggerTextsPrefs(userId)).prefs;
+      const changesAtRead = textsImportChangeCount();
+      sourceBlocked = sourceRuleBlocks(prefs);
+      if (!sourceBlocked) {
+        importerAvailable = await isMessagesImporterAvailable();
+        // A preferences write or a session change landed after the read: the
+        // cached entry it left is newer. Source and filters both come from it.
+        if (textsImportChangeCount() !== changesAtRead) {
+          prefs = getTextsImportPrefs(userId);
+          sourceBlocked = sourceRuleBlocks(prefs);
+        }
+      }
+    }
+    if (wantsImport && !sourceBlocked && importerAvailable && prefs) {
       // A delta plan has no upper bound (importPlan.ts), so one run fetches the
-      // older AND the newer texts.
-      const plan = await resolveImportPlanForUser({
+      // older AND the newer texts. Built from the same read as the source rule.
+      const plan = resolveImportPlanFromFilters({
         userId,
         mode: "delta",
+        storedFilters: prefs.filters,
         requestedStartISO: requiredStart?.toISOString() ?? null,
       });
 
@@ -470,6 +515,7 @@ async function runEnsure(params: {
     // !gap, or BACKLOG-2305: a prior import already scanned at least this deep
     // (the redundant device import was intentionally suppressed above).
     else if (!wantsImport) skipped = "covered";
+    else if (sourceBlocked) skipped = sourceBlocked;
     else if (!importerAvailable) skipped = "no_importer";
     else skipped = "import_failed";
 
@@ -495,6 +541,7 @@ async function runEnsure(params: {
       already_scanned_deep: alreadyScannedDeep,
       wants_newer: wantsNewer,
       importer_available: importerAvailable,
+      source_blocked: sourceBlocked,
       import_ran: importRan,
       imported,
       expansion_ran: expansionRan,

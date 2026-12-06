@@ -57,6 +57,19 @@ jest.mock("../auditCoverageService", () => {
   };
 });
 
+// BACKLOG-4274 P3: the trigger's one preferences read, stubbed with what the real
+// read returns for a bag with no stored filters and no source (the Mac default,
+// on). The resolver's documented defaults then apply, as they did when this
+// suite's unconfigured preferences read failed and fell back to them. The
+// platform is pinned so the Windows shards exercise the same path.
+jest.mock("../messagesTriggerSource", () => ({
+  isMacPlatform: () => true,
+  readTriggerTextsPrefs: jest.fn(async () => ({
+    prefs: { filters: null, source: undefined, origin: "cloud" },
+    outcome: "cloud",
+  })),
+}));
+
 import { setDb } from "../db/core/dbConnection";
 import { SOURCE_COVERAGE_UPSERT_SQL } from "../db/auditCoverageSql";
 import { recordMacImportRun } from "../macImportMarker";
