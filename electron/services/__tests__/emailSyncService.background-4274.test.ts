@@ -1351,3 +1351,134 @@ describe("the background check on the real service", () => {
     expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-02T12:00:00.000Z");
   });
 });
+
+// ===========================================================================
+// A MARK IS BACKED BY THE USER'S ROWS FOR THE SAME PROVIDER WHEN THE MAILBOX
+// HAS NONE OF ITS OWN (senior review B1).
+//
+// A Disconnect then Connect gives the mailbox a new token id. Messages already
+// cached keep the old id (a present row is never re-stamped), so the new id has
+// no rows of its own until a new message is stored. Rows of the same provider
+// under any account id may back (cap) a mark or carry this account id earned;
+// they never set a start on their own (no mark → the account's own rows, or the
+// window floor), so a different mailbox of the same provider still starts at
+// the floor (plan review MF3 c).
+// ===========================================================================
+describe("C-RECONNECT: a mailbox whose rows are all under its old account id", () => {
+  const bg = { background: true, scheduled: true, windowMonths: 3, maxGapRounds: 0 } as const;
+  function preStoreUnder(account: string | null, box: Fixture[]) {
+    for (const e of box) {
+      db.prepare(
+        `INSERT INTO emails (id, user_id, external_id, source, account_id, subject, body_plain, body_html, sender, recipients, sent_at, received_at, message_id_header, derived_version)
+         VALUES (?, ?, ?, 'outlook', ?, 's', 'b', '<p>b</p>', 'dana@example.com', 'agent@example.com', ?, ?, ?, 0)`,
+      ).run(`pre-${e.id}`, USER, e.id, account, e.receivedAt.toISOString(), e.receivedAt.toISOString(), e.messageIdHeader);
+    }
+  }
+  const rowsUnder = (account: string | null): number =>
+    (
+      db
+        .prepare(`SELECT COUNT(*) AS n FROM emails WHERE user_id = ? AND account_id IS ?`)
+        .get(USER, account) as { n: number }
+    ).n;
+
+  it("after one complete round, later runs start from the mark, not the window floor", async () => {
+    const box = mailbox("outlook", 600, "2026-07-01T12:00:00.000Z");
+    preStoreUnder("acct-outlook-OLD", box);
+    mockOutlookSearch.mockImplementation(serve(box, 1000));
+    await emailSyncService.precacheEmails(USER, undefined, bg);
+    expect(incrementalAfter(mockOutlookSearch)).toBe(FLOOR);
+    for (const opts of [bg, undefined]) {
+      mockOutlookSearch.mockClear();
+      await emailSyncService.precacheEmails(USER, undefined, opts);
+      expect(incrementalAfter(mockOutlookSearch)).toBe("2026-07-01T11:30:00.000Z");
+    }
+  });
+
+  it("1,500 rows (round 1 truncated): the next run continues from the carry; once a manual sync closes the gap, runs start from the mark", async () => {
+    const box = mailbox("outlook", 1500, "2026-07-01T12:00:00.000Z");
+    preStoreUnder("acct-outlook-OLD", box);
+    mockOutlookSearch.mockImplementation(serve(box, 1000));
+    await emailSyncService.precacheEmails(USER, undefined, bg);
+    expect(incrementalAfter(mockOutlookSearch)).toBe(FLOOR);
+    mockOutlookSearch.mockClear();
+    await emailSyncService.precacheEmails(USER, undefined, bg);
+    expect(incrementalAfter(mockOutlookSearch)).toBe("2026-07-01T11:30:00.000Z");
+    mockOutlookSearch.mockClear();
+    const manual = await emailSyncService.precacheEmails(USER);
+    expect(manual.mailboxes?.[0]?.carry.gap).toBeNull();
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T12:00:00.000Z");
+    mockOutlookSearch.mockClear();
+    await emailSyncService.precacheEmails(USER, undefined, bg);
+    expect(incrementalAfter(mockOutlookSearch)).toBe("2026-07-01T11:30:00.000Z");
+  });
+
+  it("the old-id rows written by the store itself (one run under the old token id, then the new id)", async () => {
+    const box = mailbox("outlook", 600, "2026-07-01T12:00:00.000Z");
+    mockOutlookSearch.mockImplementation(serve(box, 1000));
+    mockGetOAuthToken.mockImplementation(async (_u: string, provider: string) =>
+      provider === "microsoft" ? { ...OUTLOOK_TOKEN, id: "acct-outlook-OLD" } : null,
+    );
+    await emailSyncService.precacheEmails(USER, undefined, bg);
+    expect(rowsUnder("acct-outlook-OLD")).toBe(600);
+    connect("outlook"); // reconnected: the token row now has OUTLOOK_ACCT
+    mockOutlookSearch.mockClear();
+    await emailSyncService.precacheEmails(USER, undefined, bg);
+    expect(incrementalAfter(mockOutlookSearch)).toBe(FLOOR);
+    expect(rowsUnder(OUTLOOK_ACCT)).toBe(0);
+    for (const opts of [bg, undefined]) {
+      mockOutlookSearch.mockClear();
+      await emailSyncService.precacheEmails(USER, undefined, opts);
+      expect(incrementalAfter(mockOutlookSearch)).toBe("2026-07-01T11:30:00.000Z");
+    }
+  });
+
+  it("rows with no account id at all back the mark the same way", async () => {
+    const box = mailbox("outlook", 600, "2026-07-01T12:00:00.000Z");
+    preStoreUnder(null, box);
+    mockOutlookSearch.mockImplementation(serve(box, 1000));
+    await emailSyncService.precacheEmails(USER, undefined, bg);
+    expect(incrementalAfter(mockOutlookSearch)).toBe(FLOOR);
+    for (const opts of [bg, undefined]) {
+      mockOutlookSearch.mockClear();
+      await emailSyncService.precacheEmails(USER, undefined, opts);
+      expect(incrementalAfter(mockOutlookSearch)).toBe("2026-07-01T11:30:00.000Z");
+    }
+  });
+
+  it("a mark with no rows of its own is still capped by the provider's rows: they are older → start from them", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T12:00:00.000Z");
+    seedRow({ source: "outlook", account: "acct-outlook-OLD", sentAt: "2026-07-01T10:00:00.000Z", receivedAt: "2026-07-01T10:00:00.000Z" });
+
+    await emailSyncService.precacheEmails(USER, undefined, bg);
+
+    expect(incrementalAfter(mockOutlookSearch)).toBe("2026-07-01T09:30:00.000Z");
+  });
+
+  it("another provider's rows never back the mark", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T12:00:00.000Z");
+    seedRow({ source: "gmail", account: "acct-gmail-OLD", sentAt: "2026-07-01T12:00:00.000Z", receivedAt: "2026-07-01T12:00:00.000Z" });
+
+    await emailSyncService.precacheEmails(USER, undefined, bg);
+
+    expect(incrementalAfter(mockOutlookSearch)).toBe(FLOOR);
+  });
+
+  it("a DIFFERENT mailbox of the same provider, newly connected: its first run starts at the floor and stores all its mail, even mail older than the first mailbox's newest", async () => {
+    // The first mailbox's rows, newest 2026-07-01 12:00, under its own (now gone) id.
+    preStoreUnder("acct-outlook-FIRST", mailbox("outlook", 600, "2026-07-01T12:00:00.000Z", 60_000, "first"));
+    // The second mailbox: 50 messages, all older than the first mailbox's newest.
+    const second = mailbox("outlook", 50, "2026-06-20T12:00:00.000Z", 60_000, "second");
+    mockOutlookSearch.mockImplementation(serve(second, 1000));
+
+    await emailSyncService.precacheEmails(USER, undefined, bg);
+
+    expect(incrementalAfter(mockOutlookSearch)).toBe(FLOOR);
+    expect(rowsUnder(OUTLOOK_ACCT)).toBe(50);
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-06-20T12:00:00.000Z");
+    for (const opts of [bg, undefined]) {
+      mockOutlookSearch.mockClear();
+      await emailSyncService.precacheEmails(USER, undefined, opts);
+      expect(incrementalAfter(mockOutlookSearch)).toBe("2026-06-20T11:30:00.000Z");
+    }
+  });
+});

@@ -109,3 +109,27 @@ export function getNewestCachedReceiptForAccount(
   );
   return row?.newest_receipt ?? null;
 }
+
+/**
+ * The same newest receipt over every row this user holds for one provider,
+ * whatever its account id (an older token id, or none). It only BACKS a mark
+ * an account already earned (the mark is never later than it); it never sets
+ * a start on its own, so a different mailbox of the same provider is not
+ * started from another mailbox's newest row.
+ */
+export const CACHED_EMAIL_NEWEST_RECEIPT_FOR_SOURCE_SQL = sql`SELECT MAX(strftime('%Y-%m-%dT%H:%M:%fZ', COALESCE(received_at, sent_at))) AS newest_receipt
+  FROM emails
+  WHERE user_id = ? AND source = ?
+    AND julianday(COALESCE(received_at, sent_at)) <= julianday(?)`;
+
+export function getNewestCachedReceiptForSource(
+  userId: string,
+  source: "outlook" | "gmail",
+  nowIso: string,
+): string | null {
+  const row = dbGet<{ newest_receipt: string | null }>(
+    CACHED_EMAIL_NEWEST_RECEIPT_FOR_SOURCE_SQL,
+    [userId, source, nowIso],
+  );
+  return row?.newest_receipt ?? null;
+}

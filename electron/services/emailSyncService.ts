@@ -38,6 +38,7 @@ import { countEmailsByUser, getEmailByExternalId } from "./db/emailDbService";
 import {
   getCachedEmailSentAtBounds,
   getNewestCachedReceiptForAccount,
+  getNewestCachedReceiptForSource,
 } from "./db/emailCacheWindow";
 import type { BulkMailHeaders } from "../utils/bulkMailHeaders";
 import { CURRENT_DERIVATION_VERSION } from "../utils/derivationVersion";
@@ -2873,8 +2874,12 @@ class EmailSyncService {
         // claims to have seen). Rows removed since (a Force re-cache, a
         // restored database) make it stale, and it is dropped.
         const backed = rememberedCarry.pendingMark ?? rememberedCarry.mark;
-        const newest = getNewestCachedReceiptForAccount(userId, accountId as string, runNowIso);
-        if (!backed || (newest && new Date(newest).getTime() >= new Date(backed).getTime())) {
+        // Backed by the account's own rows, else by the user's rows of the
+        // same provider (a reconnect: rows keep their old account id).
+        const newest =
+          getNewestCachedReceiptForAccount(userId, accountId as string, runNowIso) ??
+          getNewestCachedReceiptForSource(userId, provider, runNowIso);
+        if (!backed || (newest &&new Date(newest).getTime() >= new Date(backed).getTime())) {
           inputCarry = rememberedCarry;
         } else {
           this.carryMemory.delete(`${userId}:${accountId}`);
@@ -2910,7 +2915,14 @@ class EmailSyncService {
       // present), so the newest cached row is at or after it. When it is NOT
       // — rows removed since — the start falls back to the rows, so a run
       // never starts later than the data says it may (no row → the floor).
-      const coverage = run.prior ? (seed ? earlierIso(run.prior, seed) : null) : seed;
+      // What BACKS a mark: the account's own rows, else the rows this user
+      // holds for the same provider under any account id. A complete round
+      // that found every row already present (a reconnect: rows keep their old
+      // account id) sets a mark the account's own rows cannot back. Without a
+      // mark the start is the account's OWN rows only (no row → the floor):
+      // another mailbox's rows never set a start.
+      const backing = seed ?? getNewestCachedReceiptForSource(userId, provider, runNowIso);
+      const coverage = run.prior ? (backing ? earlierIso(run.prior, backing) : null) : seed;
       const base = inputCarry.pendingMark ?? coverage;
       if (windowFloor) {
         run.since = incrementalStartFrom(base, windowFloor);
