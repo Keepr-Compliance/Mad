@@ -2879,7 +2879,7 @@ class EmailSyncService {
         const newest =
           getNewestCachedReceiptForAccount(userId, accountId as string, runNowIso) ??
           getNewestCachedReceiptForSource(userId, provider, runNowIso);
-        if (!backed || (newest &&new Date(newest).getTime() >= new Date(backed).getTime())) {
+        if (!backed || (newest && new Date(newest).getTime() >= new Date(backed).getTime())) {
           inputCarry = rememberedCarry;
         } else {
           this.carryMemory.delete(`${userId}:${accountId}`);
