@@ -362,8 +362,10 @@ ALTER TABLE public.ai_app_connect_notices ADD COLUMN IF NOT EXISTS can_change_to
 {TRIGGER_DDL}-- ============================================================================ readers (owner mcp_reader)
 {NEW_READER_BLOCK}
 -- ============================================================================ tools, notices, todo writes (owner postgres)
+-- Intentionally callable by anon: MCP tool call get_message from the broker portal server
 {NEW['mcp_get_message']}
 {NEW['mcp_list_my_message_reads']}
+-- Intentionally callable by anon: OAuth token exchange for a registered client (portal secret checked inside)
 {NEW['mcp_exchange_code']}
 {NEW['ai_app_notice_claim']}
 {NEW['_mcp_todo_call']}

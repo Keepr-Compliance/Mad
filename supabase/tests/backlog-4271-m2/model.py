@@ -439,4 +439,6 @@ SENT_DRYRUN = {
 # Stages whose text changed after their last send, each with the reason. check prints each as STALE; check --pr is red
 # while this is not empty; an entry whose text still equals its sent text is itself red. M2 was rolled back on the dry-run
 # database at 04:22 UTC 2026-12-04, so these cannot be re-sent there until the lane applies M2 again.
-RESEND = {}
+RESEND = {
+    'controls-4': 'it EXECUTEs the apply file whole; the apply text gained two whole-line marker comments (lane decision 14): cycle 3',
+}

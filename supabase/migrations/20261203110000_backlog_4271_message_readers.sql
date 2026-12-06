@@ -353,6 +353,7 @@ RESET ROLE;
 REVOKE CREATE ON SCHEMA public FROM mcp_reader;
 
 -- ============================================================================ tools, notices, todo writes (owner postgres)
+-- Intentionally callable by anon: MCP tool call get_message from the broker portal server
 CREATE OR REPLACE FUNCTION public.mcp_get_message(p_secret text, p_at_digest bytea, p_resource text, p_message_id text, p_part integer)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
 DECLARE
@@ -483,6 +484,7 @@ $fn$;
 REVOKE ALL ON FUNCTION public.mcp_list_my_message_reads(text, integer) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.mcp_list_my_message_reads(text, integer) TO authenticated;
 
+-- Intentionally callable by anon: OAuth token exchange for a registered client (portal secret checked inside)
 CREATE OR REPLACE FUNCTION public.mcp_exchange_code(p_secret text, p_code_digest bytea, p_code_verifier text, p_client_id text, p_redirect_uri text,
                                                     p_resource text, p_at_digest bytea, p_rt_digest bytea)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
