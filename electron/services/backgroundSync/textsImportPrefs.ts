@@ -129,24 +129,24 @@ function dropAllExcept(keepUserId: string | null): void {
   }
 }
 
+/** The user the last session event named (null: none yet, or signed out). */
+let lastSessionUserId: string | null = null;
+
 /**
- * Session change rule:
- *   cleared                   → every entry dropped; a read in flight is stale.
- *   saved, another user       → every entry but that user's dropped; a read in flight is stale.
- *   saved, a user with no id  → treated as cleared (nobody to keep).
- *   saved, a cached user only → kept (a refresh or a preferences-copy write).
+ * Session change rule — the scheduler's (`backgroundSyncScheduler.ts`
+ * `onSessionChanged`): only a "saved" event for the SAME user as the previous
+ * event keeps state (a token refresh, or the preferences-copy write a successful
+ * read makes, `sessionService.ts` `saved`). Anything else — "cleared", a "saved"
+ * for another user (with or without a "cleared" first), or a "saved" with no
+ * user — drops every entry but the new user's and makes a read in flight stale.
  */
 export function handleTextsImportSessionChange(change: SessionChange): void {
-  if (change.kind === "cleared" || change.userId === null) {
-    noteTextsImportChange();
-    dropAllExcept(null);
-    return;
-  }
-  const others = Array.from(entries.keys()).some((u) => u !== change.userId);
-  if (others) {
-    noteTextsImportChange();
-    dropAllExcept(change.userId);
-  }
+  const sameUser =
+    change.kind === "saved" && change.userId !== null && change.userId === lastSessionUserId;
+  lastSessionUserId = change.kind === "saved" ? change.userId : null;
+  if (sameUser) return;
+  noteTextsImportChange();
+  dropAllExcept(change.kind === "saved" ? change.userId : null);
 }
 
 let unsubscribeSession: (() => void) | null = null;
@@ -207,6 +207,7 @@ export async function readTextsImportPrefsForWalk(
 /** Tests only. Keeps the session subscription (installed once, by registerPreferenceHandlers). */
 export function resetTextsImportPrefsForTests(): void {
   entries.clear();
+  lastSessionUserId = null;
   clearedListeners.clear();
   changeCount = 0;
 }

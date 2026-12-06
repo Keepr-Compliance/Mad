@@ -216,6 +216,9 @@ describe("BACKLOG-4274 P2: texts import preferences cache", () => {
   describe("C-PREF-P2-4: cleared on sign-out or another user, kept for the same user", () => {
     const dropped: Array<string | null> = [];
     beforeEach(() => {
+      // The producer's shapes (sessionService.ts): "saved" with the session's user id on sign-in,
+      // refresh and the preferences-copy write; "cleared" with null on sign-out.
+      emitSessionChanged({ kind: "saved", userId: USER });
       dropped.length = 0;
       onTextsImportPrefsCleared((keep) => dropped.push(keep));
       handOffTextsImportPrefs({ userId: USER, bag: STORED, origin: "cloud" });
@@ -237,6 +240,25 @@ describe("BACKLOG-4274 P2: texts import preferences cache", () => {
       emitSessionChanged({ kind: "saved", userId: USER });
       expect(getTextsImportPrefs(USER)).toMatchObject({ source: "macos-native" });
       expect(dropped).toEqual([]);
+    });
+
+    it("a saved event with no user (unknown) is treated as a sign-out", () => {
+      emitSessionChanged({ kind: "saved", userId: null });
+      expect(getTextsImportPrefs(USER)).toBeNull();
+      expect(dropped).toEqual([null]);
+    });
+
+    it("another user signs in with no sign-out first, while the walk's read for the first user is in flight → that read is not recorded", async () => {
+      resetTextsImportPrefsForTests(); // empty cache: the first user has no entry yet
+      emitSessionChanged({ kind: "saved", userId: USER });
+      let releaseRead: (v: Record<string, unknown>) => void = () => undefined;
+      cloud.getPreferences.mockImplementationOnce(() => new Promise((r) => (releaseRead = r)));
+      const walk = readTextsImportPrefsForWalk(USER, walkDeps);
+      await new Promise((r) => setImmediate(r));
+      emitSessionChanged({ kind: "saved", userId: OTHER });
+      releaseRead(STORED);
+      expect(await walk).toEqual({ prefs: null, outcome: "none" });
+      expect(getTextsImportPrefs(USER)).toBeNull();
     });
 
     it("after sign-out, the same user's next walk reads again rather than using a dropped entry", async () => {
