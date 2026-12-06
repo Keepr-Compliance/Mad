@@ -9,7 +9,7 @@
  *
  * The result is sent as the database returned it (no cutting, no re-encoding): a body in parts joins back exactly to
  * the shown body (body_text as the database answers it, which can differ from the stored text: see
- * body_spaces_shortened in shapes.ts, get_message v2 only). A v1 answer is passed on without the flag; nothing is added.
+ * body_spaces_shortened in shapes.ts, get_message v2 and v3). A v1 answer is passed on without the flag; nothing is added.
  */
 
 import type { CallToolResult, Tool } from '@modelcontextprotocol/server';
