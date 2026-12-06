@@ -457,7 +457,183 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
       RAISE EXCEPTION 'fixture producer % is not at body %', '29', '4af58ae42a0b2bb90deec5793599f704';
     END IF;
     /*FIXTURE:body*/
-    fx := fx || jsonb_build_object('placeholder', 'PLACEHOLDER');   /*FIXTURE:placeholder*/
+    DECLARE r jsonb; w jsonb; k text;
+    BEGIN
+    PERFORM pg_temp.fx_check('the triggers the write path needs exist',
+      EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid = 'public.cloud_deal_checklist_items'::regclass AND t.tgname = 'cloud_deal_checklist_items_part_app' AND NOT t.tgisinternal)
+      AND EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid = 'public.mcp_connections'::regclass AND t.tgname = 'mcp_connections_scope_fixed' AND NOT t.tgisinternal));
+    PERFORM pg_temp.put('RUN', gen_random_uuid());
+    PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['A', 'F', 'G', 'O', 'OF', 'IA', 'IB', 'IF']) x;
+    fx_owners := ARRAY[pg_temp.f('A'), pg_temp.f('F'), pg_temp.f('G')];
+    -- DIRECT: the users, their organizations, membership and plans (GoTrue and the billing flows write them)
+    SET LOCAL session_replication_role = replica;
+    INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+    SELECT pg_temp.f(x), 'fx4273-' || left(pg_temp.s('RUN'), 8) || '-' || lower(x) || '@example.test', 'authenticated', 'authenticated',
+           '00000000-0000-0000-0000-000000000000', '{"provider":"email"}', '{}', now(), now() FROM unnest(ARRAY['A', 'F', 'G']) x;
+    INSERT INTO public.users (id, email, oauth_provider, oauth_id, display_name)
+    SELECT pg_temp.f(x), 'fx4273-' || left(pg_temp.s('RUN'), 8) || '-' || lower(x) || '@example.test', 'email', pg_temp.s(x), 'Fixture 4273 ' || x
+      FROM unnest(ARRAY['A', 'F', 'G']) x ON CONFLICT (id) DO NOTHING;
+    INSERT INTO public.organizations (id, name, slug)
+    VALUES (pg_temp.f('O'), 'Fixture 4273', 'fx4273-' || left(pg_temp.s('RUN'), 12)), (pg_temp.f('OF'), 'Fixture 4273 F', 'fx4273f-' || left(pg_temp.s('RUN'), 12));
+    INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status)
+    SELECT gen_random_uuid(), pg_temp.f(m.o), pg_temp.f(m.u), 'agent', 'active' FROM (VALUES ('O', 'A'), ('O', 'G'), ('OF', 'F')) m(o, u);
+    INSERT INTO public.organization_plans (organization_id, plan_id, feature_overrides)
+    SELECT pg_temp.f(o), (SELECT id FROM public.plans WHERE tier = 'team' ORDER BY sort_order, name LIMIT 1), '{"cloud_autosave_assignable":{"enabled":true}}'
+      FROM unnest(ARRAY['O', 'OF']) o;
+    SET LOCAL session_replication_role = origin;
+    -- DIRECT: the release switch, the write switch and the MCP settings for this call (the coordinator's and the portal's)
+    UPDATE public.cloud_release_switches SET one_computer = false WHERE id;
+    UPDATE public.mcp_settings SET portal_secret_prev_sha256 = sha256(convert_to(pg_temp.secret(), 'UTF8')), enabled = true WHERE id;
+    UPDATE public.mcp_write_settings SET writes_enabled = true WHERE id;
+    PERFORM set_config('fx.secret', pg_temp.secret(), true);
+    PERFORM set_config('fx.client', pg_temp.client(), true);
+    PERFORM set_config('fx.res', pg_temp.res(), true);
+    PERFORM set_config('fx.verifier', 'fx4273-verifier-' || replace(pg_temp.s('RUN'), '-', ''), true);
+    PERFORM set_config('fx.chal', public._mcp_b64url(sha256(convert_to(current_setting('fx.verifier'), 'UTF8'))), true);
+    PERFORM set_config('fx.bind', encode(sha256(convert_to('fx4273-bind-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+    PERFORM set_config('fx.ip', encode(sha256(convert_to('fx4273-client-ip', 'UTF8')), 'hex'), true);
+    PERFORM set_config('fx.A', pg_temp.s('A'), true);
+    -- entitlement and Keepr Cloud on (assign_member_addon as service_role; set_my_cloud_autosave as the user)
+    FOREACH k IN ARRAY ARRAY['A', 'F', 'G'] LOOP
+      PERFORM set_config('fx.O', pg_temp.s(CASE WHEN k = 'F' THEN 'OF' ELSE 'O' END), true);
+      PERFORM set_config('fx.u', pg_temp.s(k), true);
+      r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.assign_member_addon(current_setting(''fx.O'')::uuid, current_setting(''fx.u'')::uuid, ''cloud_autosave'', true, NULL::timestamptz)', 'service_role'));
+      PERFORM pg_temp.fx_check('assign ' || k, r ->> 'state' = 'assigned');
+      r := pg_temp.as_user(k, 'set_my_cloud_autosave', '%L::uuid, %L::boolean, %L::integer, %L::uuid', pg_temp.s(k), 'true',
+                           (SELECT public._cloud_autosave_current_notice_version())::text, NULL);
+      PERFORM pg_temp.fx_check('enable ' || k, r ->> 'success' = 'true');
+    END LOOP;
+    PERFORM set_config('fx.O', pg_temp.s('O'), true);
+    PERFORM set_config('fx.u', pg_temp.s('A'), true);
+    -- deals (cloud_upsert_deal); dU not confirmed (status rejected)
+    PERFORM pg_temp.deal('A', 'IA', x, 'active') FROM unnest(ARRAY['dD', 'dX', 'dP']) x;
+    PERFORM pg_temp.deal('A', 'IA', 'dU', 'rejected');
+    PERFORM pg_temp.deal('A', 'IB', 'dB', 'active');
+    PERFORM pg_temp.deal('F', 'IF', 'dF', 'active');
+    PERFORM pg_temp.fx_check('dU not confirmed, dD confirmed', (SELECT NOT is_confirmed FROM public.cloud_deals WHERE id = pg_temp.f('dU'))
+                             AND (SELECT is_confirmed FROM public.cloud_deals WHERE id = pg_temp.f('dD')));
+    -- checklists and todos as the desktop pushes them (cloud_todo_push)
+    r := pg_temp.as_user('A', 'cloud_todo_push', '%L::uuid, %L::uuid, %L, %L::jsonb', pg_temp.s('A'), pg_temp.s('IA'), NULL,
+                         jsonb_build_array(jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'create_checklist', 'deal_id', pg_temp.s('dD'), 'local_id', 'fx4273-LM', 'template_id', 'keepr:my-items', 'template_name', 'My items'), jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'create_checklist', 'deal_id', pg_temp.s('dD'), 'local_id', 'fx4273-LT', 'template_id', 'fx4273-tpl', 'template_name', 'Brokerage list'), jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'create_checklist', 'deal_id', pg_temp.s('dX'), 'local_id', 'fx4273-LX', 'template_id', 'keepr:my-items', 'template_name', 'My items'), jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'create_checklist', 'deal_id', pg_temp.s('dU'), 'local_id', 'fx4273-LU', 'template_id', 'keepr:my-items', 'template_name', 'My items'), jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'create_checklist', 'deal_id', pg_temp.s('dP'), 'local_id', 'fx4273-LP', 'template_id', 'keepr:my-items', 'template_name', 'My items'), jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'create_item', 'deal_id', pg_temp.s('dD'), 'checklist_local_id', 'fx4273-LM', 'local_id', 'fx4273-iM1', 'title', 'Call the lender'), jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'create_item', 'deal_id', pg_temp.s('dD'), 'checklist_local_id', 'fx4273-LM', 'local_id', 'fx4273-iM2', 'title', 'Order the inspection'), jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'create_item', 'deal_id', pg_temp.s('dD'), 'checklist_local_id', 'fx4273-LM', 'local_id', 'fx4273-iM3', 'title', 'Book the movers'), jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'create_item', 'deal_id', pg_temp.s('dD'), 'checklist_local_id', 'fx4273-LM', 'local_id', 'fx4273-iN1000', 'title', 'Note of 1000', 'note', repeat('b', 1000)), jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'create_item', 'deal_id', pg_temp.s('dD'), 'checklist_local_id', 'fx4273-LM', 'local_id', 'fx4273-iN1001', 'title', 'Note of 1001', 'note', repeat('b', 1001)), jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'create_item', 'deal_id', pg_temp.s('dD'), 'checklist_local_id', 'fx4273-LM', 'local_id', 'fx4273-iNM', 'title', 'Note with a number', 'note', 'Card on file 123-45-6789 thanks'), jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'create_item', 'deal_id', pg_temp.s('dD'), 'checklist_local_id', 'fx4273-LT', 'local_id', 'fx4273-iT1', 'title', 'Signed disclosure'), jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'create_item', 'deal_id', pg_temp.s('dX'), 'checklist_local_id', 'fx4273-LX', 'local_id', 'fx4273-iX', 'title', 'On the removed deal'), jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'create_item', 'deal_id', pg_temp.s('dU'), 'checklist_local_id', 'fx4273-LU', 'local_id', 'fx4273-iU', 'title', 'On the unconfirmed deal'), jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'create_item', 'deal_id', pg_temp.s('dP'), 'checklist_local_id', 'fx4273-LP', 'local_id', 'fx4273-iP', 'title', 'On the purged deal'))::text);
+    PERFORM pg_temp.fx_check('push A from IA', r ->> 'ok' = 'true' AND jsonb_array_length(r -> 'results') = 15
+                             AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r -> 'results') e WHERE e ->> 'status' NOT IN ('added', 'removed')));
+    r := pg_temp.as_user('A', 'cloud_todo_push', '%L::uuid, %L::uuid, %L, %L::jsonb', pg_temp.s('A'), pg_temp.s('IB'), NULL,
+                         jsonb_build_array(jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'create_checklist', 'deal_id', pg_temp.s('dB'), 'local_id', 'fx4273-LB', 'template_id', 'keepr:my-items', 'template_name', 'My items'), jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'create_item', 'deal_id', pg_temp.s('dB'), 'checklist_local_id', 'fx4273-LB', 'local_id', 'fx4273-iB', 'title', 'On the other computer'), jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'create_item', 'deal_id', pg_temp.s('dB'), 'checklist_local_id', 'fx4273-LB', 'local_id', 'fx4273-iBr', 'title', 'Removed on the other computer'))::text);
+    PERFORM pg_temp.fx_check('push A from IB', r ->> 'ok' = 'true' AND jsonb_array_length(r -> 'results') = 3
+                             AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r -> 'results') e WHERE e ->> 'status' NOT IN ('added', 'removed')));
+    r := pg_temp.as_user('F', 'cloud_todo_push', '%L::uuid, %L::uuid, %L, %L::jsonb', pg_temp.s('F'), pg_temp.s('IF'), NULL,
+                         jsonb_build_array(jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'create_checklist', 'deal_id', pg_temp.s('dF'), 'local_id', 'fx4273-LF', 'template_id', 'keepr:my-items', 'template_name', 'My items'), jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'create_item', 'deal_id', pg_temp.s('dF'), 'checklist_local_id', 'fx4273-LF', 'local_id', 'fx4273-iF', 'title', 'Another person todo'))::text);
+    PERFORM pg_temp.fx_check('push F from IF', r ->> 'ok' = 'true' AND jsonb_array_length(r -> 'results') = 2
+                             AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r -> 'results') e WHERE e ->> 'status' NOT IN ('added', 'removed')));
+    PERFORM pg_temp.put(x, (SELECT t.id FROM public.cloud_deal_checklist_items t WHERE t.owner_user_id = pg_temp.f('A') AND t.local_item_id = 'fx4273-' || x))
+       FROM unnest(ARRAY['iM1', 'iM2', 'iM3', 'iN1000', 'iN1001', 'iNM', 'iT1', 'iX', 'iU', 'iP', 'iB', 'iBr']) x;
+    PERFORM pg_temp.put(x, (SELECT t.id FROM public.cloud_deal_checklist_items t WHERE t.owner_user_id = pg_temp.f('F') AND t.local_item_id = 'fx4273-' || x))
+       FROM unnest(ARRAY['iF']) x;
+    PERFORM pg_temp.put(x, (SELECT t.id FROM public.cloud_deal_checklists t WHERE t.owner_user_id = pg_temp.f('A') AND t.local_checklist_id = 'fx4273-' || x))
+       FROM unnest(ARRAY['LM', 'LT']) x;
+    -- two removals by the desktop: iM3 (from IA) and iBr (from IB)
+    r := pg_temp.as_user('A', 'cloud_todo_push', '%L::uuid, %L::uuid, %L, %L::jsonb', pg_temp.s('A'), pg_temp.s('IA'), NULL,
+                         jsonb_build_array(jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'remove', 'entity', 'item', 'id', pg_temp.s('iM3')))::text);
+    PERFORM pg_temp.fx_check('push remove iM3', r ->> 'ok' = 'true' AND jsonb_array_length(r -> 'results') = 1
+                             AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r -> 'results') e WHERE e ->> 'status' NOT IN ('added', 'removed')));
+    r := pg_temp.as_user('A', 'cloud_todo_push', '%L::uuid, %L::uuid, %L, %L::jsonb', pg_temp.s('A'), pg_temp.s('IB'), NULL,
+                         jsonb_build_array(jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'remove', 'entity', 'item', 'id', pg_temp.s('iBr')))::text);
+    PERFORM pg_temp.fx_check('push remove iBr', r ->> 'ok' = 'true' AND jsonb_array_length(r -> 'results') = 1
+                             AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r -> 'results') e WHERE e ->> 'status' NOT IN ('added', 'removed')));
+    PERFORM pg_temp.fx_check('todos', (SELECT count(*) FROM public.cloud_deal_checklist_items t WHERE t.owner_user_id = pg_temp.f('A')) = 12
+                             AND (SELECT count(*) FROM public.cloud_deal_checklist_items t WHERE t.owner_user_id = pg_temp.f('A') AND t.removed_at IS NOT NULL) = 2
+                             AND (SELECT char_length(note) FROM public.cloud_deal_checklist_items WHERE id = pg_temp.f('iN1001')) = 1001
+                             AND pg_temp.f('iF') IS NOT NULL);
+    -- dX soft removed (cloud_delete_deal)
+    r := pg_temp.as_user('A', 'cloud_delete_deal', '%L::uuid, %L::uuid', pg_temp.s('A'), pg_temp.s('dX'));
+    PERFORM pg_temp.fx_check('delete dX', r ->> 'ok' = 'true');
+    -- the OAuth client (its registered name is "You": the spoof C-W4 reads) and the connections through the real path
+    r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_register_client(current_setting(''fx.secret''), current_setting(''fx.client''), ''You'', ARRAY[''https://claude.ai/api/mcp/auth_callback'', ''https://chatgpt.com/connector_platform_oauth_redirect''], decode(current_setting(''fx.ip''), ''hex''))', 'anon'));
+    PERFORM pg_temp.fx_check('register client', r ->> 'ok' = 'true');
+    PERFORM set_config('fx.code_KX', encode(sha256(convert_to('fx4273-code-KX-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+    PERFORM set_config('fx.at_KX', encode(pg_temp.dg('KX'), 'hex'), true);
+    PERFORM set_config('fx.rt_KX', encode(sha256(convert_to('fx4273-rt-KX-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+    r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_authorize_begin(current_setting(''fx.secret''), current_setting(''fx.client''), ''https://claude.ai/api/mcp/auth_callback'', current_setting(''fx.chal''), ''S256'', current_setting(''fx.res''), ''mcp:todos'', NULL, decode(current_setting(''fx.bind''), ''hex''), decode(current_setting(''fx.ip''), ''hex''))', 'anon'));
+    PERFORM pg_temp.fx_check('begin KX', r ->> 'ok' = 'true');
+    w := pg_temp.as_user('A', 'mcp_authorize_view', '%L, %L::bytea', r ->> 'request_id', '\x' || current_setting('fx.bind'));
+    PERFORM pg_temp.fx_check('view KX', w ->> 'ok' = 'true');
+    w := pg_temp.as_user('A', 'mcp_authorize_approve', '%L, %L::bytea, %L, %L::bytea', r ->> 'request_id', '\x' || current_setting('fx.bind'),
+                         w ->> 'nonce', '\x' || current_setting('fx.code_KX'));
+    PERFORM pg_temp.fx_check('approve KX', w ->> 'ok' = 'true');
+    r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_exchange_code(current_setting(''fx.secret''), decode(current_setting(''fx.code_KX''), ''hex''), current_setting(''fx.verifier''), current_setting(''fx.client''), ''https://claude.ai/api/mcp/auth_callback'', current_setting(''fx.res''), decode(current_setting(''fx.at_KX''), ''hex''), decode(current_setting(''fx.rt_KX''), ''hex''))', 'anon'));
+    PERFORM pg_temp.fx_check('exchange KX', r ->> 'ok' = 'true');
+    PERFORM pg_temp.put('KX', (SELECT c.id FROM public.mcp_connections c WHERE c.user_id = pg_temp.f('A') AND c.redirect_uri = 'https://claude.ai/api/mcp/auth_callback' AND c.status = 'active'));
+    PERFORM pg_temp.fx_check('connection KX active', pg_temp.f('KX') IS NOT NULL);
+    w := pg_temp.as_user('A', 'mcp_disconnect', '%L::uuid', pg_temp.s('KX'));
+    PERFORM pg_temp.fx_check('disconnect KX', w ->> 'ok' = 'true' AND NOT EXISTS (SELECT 1 FROM public.mcp_connections c WHERE c.id = pg_temp.f('KX')));
+    UPDATE public.mcp_write_settings SET writes_enabled = false WHERE id;
+    PERFORM set_config('fx.code_KR', encode(sha256(convert_to('fx4273-code-KR-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+    PERFORM set_config('fx.at_KR', encode(pg_temp.dg('KR'), 'hex'), true);
+    PERFORM set_config('fx.rt_KR', encode(sha256(convert_to('fx4273-rt-KR-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+    r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_authorize_begin(current_setting(''fx.secret''), current_setting(''fx.client''), ''https://claude.ai/api/mcp/auth_callback'', current_setting(''fx.chal''), ''S256'', current_setting(''fx.res''), ''mcp:todos'', NULL, decode(current_setting(''fx.bind''), ''hex''), decode(current_setting(''fx.ip''), ''hex''))', 'anon'));
+    PERFORM pg_temp.fx_check('begin KR', r ->> 'ok' = 'true');
+    w := pg_temp.as_user('A', 'mcp_authorize_view', '%L, %L::bytea', r ->> 'request_id', '\x' || current_setting('fx.bind'));
+    PERFORM pg_temp.fx_check('view KR', w ->> 'ok' = 'true');
+    w := pg_temp.as_user('A', 'mcp_authorize_approve', '%L, %L::bytea, %L, %L::bytea', r ->> 'request_id', '\x' || current_setting('fx.bind'),
+                         w ->> 'nonce', '\x' || current_setting('fx.code_KR'));
+    PERFORM pg_temp.fx_check('approve KR', w ->> 'ok' = 'true');
+    r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_exchange_code(current_setting(''fx.secret''), decode(current_setting(''fx.code_KR''), ''hex''), current_setting(''fx.verifier''), current_setting(''fx.client''), ''https://claude.ai/api/mcp/auth_callback'', current_setting(''fx.res''), decode(current_setting(''fx.at_KR''), ''hex''), decode(current_setting(''fx.rt_KR''), ''hex''))', 'anon'));
+    PERFORM pg_temp.fx_check('exchange KR', r ->> 'ok' = 'true');
+    PERFORM pg_temp.put('KR', (SELECT c.id FROM public.mcp_connections c WHERE c.user_id = pg_temp.f('A') AND c.redirect_uri = 'https://claude.ai/api/mcp/auth_callback' AND c.status = 'active'));
+    PERFORM pg_temp.fx_check('connection KR active', pg_temp.f('KR') IS NOT NULL);
+    UPDATE public.mcp_write_settings SET writes_enabled = true WHERE id;
+    PERFORM set_config('fx.code_KT', encode(sha256(convert_to('fx4273-code-KT-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+    PERFORM set_config('fx.at_KT', encode(pg_temp.dg('KT'), 'hex'), true);
+    PERFORM set_config('fx.rt_KT', encode(sha256(convert_to('fx4273-rt-KT-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+    r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_authorize_begin(current_setting(''fx.secret''), current_setting(''fx.client''), ''https://chatgpt.com/connector_platform_oauth_redirect'', current_setting(''fx.chal''), ''S256'', current_setting(''fx.res''), ''mcp:todos'', NULL, decode(current_setting(''fx.bind''), ''hex''), decode(current_setting(''fx.ip''), ''hex''))', 'anon'));
+    PERFORM pg_temp.fx_check('begin KT', r ->> 'ok' = 'true');
+    w := pg_temp.as_user('A', 'mcp_authorize_view', '%L, %L::bytea', r ->> 'request_id', '\x' || current_setting('fx.bind'));
+    PERFORM pg_temp.fx_check('view KT', w ->> 'ok' = 'true');
+    w := pg_temp.as_user('A', 'mcp_authorize_approve', '%L, %L::bytea, %L, %L::bytea', r ->> 'request_id', '\x' || current_setting('fx.bind'),
+                         w ->> 'nonce', '\x' || current_setting('fx.code_KT'));
+    PERFORM pg_temp.fx_check('approve KT', w ->> 'ok' = 'true');
+    r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_exchange_code(current_setting(''fx.secret''), decode(current_setting(''fx.code_KT''), ''hex''), current_setting(''fx.verifier''), current_setting(''fx.client''), ''https://chatgpt.com/connector_platform_oauth_redirect'', current_setting(''fx.res''), decode(current_setting(''fx.at_KT''), ''hex''), decode(current_setting(''fx.rt_KT''), ''hex''))', 'anon'));
+    PERFORM pg_temp.fx_check('exchange KT', r ->> 'ok' = 'true');
+    PERFORM pg_temp.put('KT', (SELECT c.id FROM public.mcp_connections c WHERE c.user_id = pg_temp.f('A') AND c.redirect_uri = 'https://chatgpt.com/connector_platform_oauth_redirect' AND c.status = 'active'));
+    PERFORM pg_temp.fx_check('connection KT active', pg_temp.f('KT') IS NOT NULL);
+    PERFORM set_config('fx.code_KF', encode(sha256(convert_to('fx4273-code-KF-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+    PERFORM set_config('fx.at_KF', encode(pg_temp.dg('KF'), 'hex'), true);
+    PERFORM set_config('fx.rt_KF', encode(sha256(convert_to('fx4273-rt-KF-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+    r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_authorize_begin(current_setting(''fx.secret''), current_setting(''fx.client''), ''https://chatgpt.com/connector_platform_oauth_redirect'', current_setting(''fx.chal''), ''S256'', current_setting(''fx.res''), ''mcp:todos'', NULL, decode(current_setting(''fx.bind''), ''hex''), decode(current_setting(''fx.ip''), ''hex''))', 'anon'));
+    PERFORM pg_temp.fx_check('begin KF', r ->> 'ok' = 'true');
+    w := pg_temp.as_user('F', 'mcp_authorize_view', '%L, %L::bytea', r ->> 'request_id', '\x' || current_setting('fx.bind'));
+    PERFORM pg_temp.fx_check('view KF', w ->> 'ok' = 'true');
+    w := pg_temp.as_user('F', 'mcp_authorize_approve', '%L, %L::bytea, %L, %L::bytea', r ->> 'request_id', '\x' || current_setting('fx.bind'),
+                         w ->> 'nonce', '\x' || current_setting('fx.code_KF'));
+    PERFORM pg_temp.fx_check('approve KF', w ->> 'ok' = 'true');
+    r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_exchange_code(current_setting(''fx.secret''), decode(current_setting(''fx.code_KF''), ''hex''), current_setting(''fx.verifier''), current_setting(''fx.client''), ''https://chatgpt.com/connector_platform_oauth_redirect'', current_setting(''fx.res''), decode(current_setting(''fx.at_KF''), ''hex''), decode(current_setting(''fx.rt_KF''), ''hex''))', 'anon'));
+    PERFORM pg_temp.fx_check('exchange KF', r ->> 'ok' = 'true');
+    PERFORM pg_temp.put('KF', (SELECT c.id FROM public.mcp_connections c WHERE c.user_id = pg_temp.f('F') AND c.redirect_uri = 'https://chatgpt.com/connector_platform_oauth_redirect' AND c.status = 'active'));
+    PERFORM pg_temp.fx_check('connection KF active', pg_temp.f('KF') IS NOT NULL);
+    PERFORM set_config('fx.code_KG', encode(sha256(convert_to('fx4273-code-KG-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+    PERFORM set_config('fx.at_KG', encode(pg_temp.dg('KG'), 'hex'), true);
+    PERFORM set_config('fx.rt_KG', encode(sha256(convert_to('fx4273-rt-KG-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+    r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_authorize_begin(current_setting(''fx.secret''), current_setting(''fx.client''), ''https://chatgpt.com/connector_platform_oauth_redirect'', current_setting(''fx.chal''), ''S256'', current_setting(''fx.res''), ''mcp:todos'', NULL, decode(current_setting(''fx.bind''), ''hex''), decode(current_setting(''fx.ip''), ''hex''))', 'anon'));
+    PERFORM pg_temp.fx_check('begin KG', r ->> 'ok' = 'true');
+    w := pg_temp.as_user('G', 'mcp_authorize_view', '%L, %L::bytea', r ->> 'request_id', '\x' || current_setting('fx.bind'));
+    PERFORM pg_temp.fx_check('view KG', w ->> 'ok' = 'true');
+    w := pg_temp.as_user('G', 'mcp_authorize_approve', '%L, %L::bytea, %L, %L::bytea', r ->> 'request_id', '\x' || current_setting('fx.bind'),
+                         w ->> 'nonce', '\x' || current_setting('fx.code_KG'));
+    PERFORM pg_temp.fx_check('approve KG', w ->> 'ok' = 'true');
+    r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_exchange_code(current_setting(''fx.secret''), decode(current_setting(''fx.code_KG''), ''hex''), current_setting(''fx.verifier''), current_setting(''fx.client''), ''https://chatgpt.com/connector_platform_oauth_redirect'', current_setting(''fx.res''), decode(current_setting(''fx.at_KG''), ''hex''), decode(current_setting(''fx.rt_KG''), ''hex''))', 'anon'));
+    PERFORM pg_temp.fx_check('exchange KG', r ->> 'ok' = 'true');
+    PERFORM pg_temp.put('KG', (SELECT c.id FROM public.mcp_connections c WHERE c.user_id = pg_temp.f('G') AND c.redirect_uri = 'https://chatgpt.com/connector_platform_oauth_redirect' AND c.status = 'active'));
+    PERFORM pg_temp.fx_check('connection KG active', pg_temp.f('KG') IS NOT NULL);
+    PERFORM pg_temp.fx_check('scopes and names', (SELECT scope FROM public.mcp_connections WHERE id = pg_temp.f('KR')) = 'mcp:read'
+                             AND (SELECT scope = 'mcp:todos' AND provider = 'openai' AND client_name = 'You' FROM public.mcp_connections WHERE id = pg_temp.f('KT'))
+                             AND (SELECT scope FROM public.mcp_connections WHERE id = pg_temp.f('KF')) = 'mcp:todos'
+                             AND (SELECT scope FROM public.mcp_connections WHERE id = pg_temp.f('KG')) = 'mcp:todos');
+    -- one computer per account on; A's active computer IA (cloud_claim_install)
+    UPDATE public.cloud_release_switches SET one_computer = true WHERE id;
+    r := pg_temp.claim('A', 'IA', false);
+    PERFORM pg_temp.fx_check('claim IA', r ->> 'ok' = 'true');
+    fx := fx || jsonb_build_object('A', pg_temp.s('A'), 'F', pg_temp.s('F'), 'G', pg_temp.s('G'), 'KT', pg_temp.s('KT'), 'KR', pg_temp.s('KR'));
+    END;
     /*FIXTURE:end*/
     fx_ok := true;
   EXCEPTION WHEN OTHERS THEN

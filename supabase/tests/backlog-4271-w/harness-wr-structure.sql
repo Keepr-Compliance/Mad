@@ -28,7 +28,7 @@ $guard4273w$;
 SET LOCAL statement_timeout = '25s';
 DO $stage4273w$
 DECLARE
-  r jsonb := jsonb_build_object('mode', 'structure', 'scaffold', true);
+  r jsonb := jsonb_build_object('mode', 'structure', 'scaffold', false);
   res text;
   cut boolean := false;
   t_u timestamptz;
@@ -456,7 +456,11 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
       RAISE EXCEPTION 'fixture producer % is not at body %', '29', '4af58ae42a0b2bb90deec5793599f704';
     END IF;
     /*FIXTURE:body*/
-    fx := fx || jsonb_build_object('placeholder', 'PLACEHOLDER');   /*FIXTURE:placeholder*/
+    PERFORM pg_temp.fx_check('the triggers the write path needs exist',
+      EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid = 'public.cloud_deal_checklist_items'::regclass AND t.tgname = 'cloud_deal_checklist_items_part_app' AND NOT t.tgisinternal)
+      AND EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid = 'public.mcp_connections'::regclass AND t.tgname = 'mcp_connections_scope_fixed' AND NOT t.tgisinternal));
+    PERFORM pg_temp.put('RUN', gen_random_uuid());
+    PERFORM pg_temp.fx_check('structure reads the catalogue only', true);
     /*FIXTURE:end*/
     fx_ok := true;
   EXCEPTION WHEN OTHERS THEN
@@ -481,8 +485,10 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:OW4_reader_role_layer*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; x jsonb; y jsonb; z jsonb; t jsonb; r jsonb; s0 jsonb; s1 jsonb; dd jsonb;
+      BEGIN
+        res := pg_temp.pass((SELECT NOT pr.rolcanlogin FROM pg_catalog.pg_roles pr WHERE pr.rolname = 'mcp_reader') AND NOT EXISTS (SELECT 1 FROM unnest(ARRAY['anon', 'authenticated', 'service_role', 'authenticator']) rx(rn)                  WHERE to_regrole(rx.rn) IS NOT NULL AND pg_catalog.pg_has_role(rx.rn, 'mcp_reader', 'MEMBER')) AND (SELECT NOT m.inherit_option FROM pg_catalog.pg_auth_members m WHERE m.roleid = 'mcp_reader'::regrole AND m.member = 'postgres'::regrole), (SELECT string_agg(m.member::regrole::text || ':' || m.inherit_option, ',') FROM pg_catalog.pg_auth_members m WHERE m.roleid = 'mcp_reader'::regrole));
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -501,8 +507,10 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:CW4bT_write_set_trigger_pin*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; x jsonb; y jsonb; z jsonb; t jsonb; r jsonb; s0 jsonb; s1 jsonb; dd jsonb;
+      BEGIN
+        res := pg_temp.pass((SELECT jsonb_object_agg(tx.tn, coalesce((SELECT string_agg(g.tgname, ',' ORDER BY g.tgname) FROM pg_catalog.pg_trigger g WHERE g.tgrelid = tx.tn::regclass AND NOT g.tgisinternal), '')) FROM unnest(ARRAY['public.cloud_deal_checklist_items', 'public.cloud_deal_checklists', 'public.cloud_todo_feed_head', 'public.cloud_todo_history', 'public.cloud_todo_ops', 'public.mcp_call_log', 'public.mcp_connections', 'public.mcp_rate_counters']) tx(tn)) = jsonb_build_object('public.cloud_deal_checklist_items', 'cloud_deal_checklist_items_part_app', 'public.cloud_deal_checklists', '', 'public.cloud_todo_feed_head', '', 'public.cloud_todo_history', '', 'public.cloud_todo_ops', '', 'public.mcp_call_log', '', 'public.mcp_connections', 'mcp_connections_scope_fixed,mcp_connections_scope_max_fixed,mcp_connections_version_fixed', 'public.mcp_rate_counters', ''), (SELECT jsonb_object_agg(tx.tn, coalesce((SELECT string_agg(g.tgname, ',' ORDER BY g.tgname) FROM pg_catalog.pg_trigger g WHERE g.tgrelid = tx.tn::regclass AND NOT g.tgisinternal), '')) FROM unnest(ARRAY['public.cloud_deal_checklist_items', 'public.cloud_deal_checklists', 'public.cloud_todo_feed_head', 'public.cloud_todo_history', 'public.cloud_todo_ops', 'public.mcp_call_log', 'public.mcp_connections', 'public.mcp_rate_counters']) tx(tn))::text);
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
