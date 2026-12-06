@@ -83,6 +83,23 @@ export interface TextsCheckWithState extends TextsCheck {
 
 const LOG = "[BackgroundSync]";
 
+/**
+ * After a completed walk: the attached-thread expansion, and its run marker only
+ * when it succeeded (an expansion that failed leaves the marker as it was, so the
+ * export gate keeps asking). One step and its own marker, as in the deal trigger.
+ */
+export async function expandThenRecord(
+  userId: string,
+  deps: Pick<TextsCheckDeps, "expandThreads" | "recordExpansionRun" | "log">,
+): Promise<void> {
+  try {
+    await deps.expandThreads(userId);
+    deps.recordExpansionRun(userId);
+  } catch (e) {
+    deps.log.warn(`${LOG} thread expansion failed after the background walk`, { code: e instanceof Error ? e.name : "unknown" });
+  }
+}
+
 export function createTextsCheck(deps: TextsCheckDeps): TextsCheckWithState {
   const marks = new Map<string, number>();
   const held = new Map<string, Map<number, HeldRow>>();
@@ -180,12 +197,7 @@ export function createTextsCheck(deps: TextsCheckDeps): TextsCheckWithState {
       } catch (e) {
         deps.log.warn(`${LOG} recency refresh failed after the background walk`, { code: e instanceof Error ? e.name : "unknown" });
       }
-      try {
-        await deps.expandThreads(userId);
-        deps.recordExpansionRun(userId);
-      } catch (e) {
-        deps.log.warn(`${LOG} thread expansion failed after the background walk`, { code: e instanceof Error ? e.name : "unknown" });
-      }
+      await expandThenRecord(userId, deps);
       return shape({ ...rowsOf(ids), ranFullWalk: true });
     }
     // Cancelled: the walk stays due (the scheduler). Failed: recorded as walked, retried in 60 min.
