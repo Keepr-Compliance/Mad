@@ -1187,3 +1187,29 @@ describe("C-GAP-MANUAL", () => {
     expect(persistedMark(GMAIL_ACCT)).toBe("2026-06-01T00:00:00.000Z");
   });
 });
+
+describe("gap rounds report progress (ruling after run A, should-fix)", () => {
+  it("a manual sync emits one count-only progress event after each gap round", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-06-20T00:00:00.000Z");
+    const box = mailbox("outlook", 3000, "2026-07-02T12:00:00.000Z");
+    const log: Array<{ kind: "call"; gap: boolean } | { kind: "progress"; event: Record<string, unknown> }> = [];
+    const served = serve(box, 1000);
+    mockOutlookSearch.mockImplementation(async (opts: RangeCall) => {
+      log.push({ kind: "call", gap: !!opts.before });
+      return served(opts);
+    });
+
+    await emailSyncService.precacheEmails(USER, (event) => log.push({ kind: "progress", event: { ...event } }));
+
+    const gapCalls = log.map((e, i) => (e.kind === "call" && e.gap ? i : -1)).filter((i) => i >= 0);
+    expect(gapCalls).toHaveLength(2);
+    // The very next entry after each gap call is its progress event: counts only.
+    // 1999 / 2998: Outlook's `le` is inclusive, so each gap round re-reads its
+    // boundary row, which is deduped.
+    const after = gapCalls.map((i) => log[i + 1]);
+    expect(after).toEqual([
+      { kind: "progress", event: { phase: "fetching", current: 1999, total: 1999, percent: expect.any(Number) } },
+      { kind: "progress", event: { phase: "fetching", current: 2998, total: 2998, percent: expect.any(Number) } },
+    ]);
+  });
+});
