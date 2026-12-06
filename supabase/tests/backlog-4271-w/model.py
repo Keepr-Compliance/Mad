@@ -76,6 +76,14 @@ PLANNED = {
     'CWN_note_shortened': ('control', 'review M3 C-WN', 'M', ()),
     # controls-5 (DRY-RUN ONLY): the claim side of C-W4b (review M6.4; never in a hosted-bound stage)
     'CW4bC_notice_claim_after_write': ('control', 'review M6.4: after an applied write the global notice claim returns no row the write made or changed', 'M', ()),
+    # controls-6 (DRY-RUN ONLY, RUN B): the busy bounds (review §2 C-WB1..3, substitute S-W2), the lock order (C-W5a-o,
+    # C-W5e-o with substitute S-W6) and the purged item (review M5, substitute S-W1 + the database-wide daily purge)
+    'CWB1_block_lock_timeout_in_force': ('control', 'review §2 C-WB1: every item and head write inside the block runs under lock_timeout 2s; the caller\'s own value is back after the call', 'M', ()),
+    'CWB2_block_lock_wait_answers_busy': ('control', 'review §2 C-WB2 (S-W2): a lock error at the item write -> exactly busy for all four tools, nothing written, call log busy', 'M', ()),
+    'CWB3_counter_wait_answers_busy': ('control', 'review §2 C-WB3 (S-W2): the day counter upsert runs under 1s; a lock error there -> busy, nothing counted or written', 'M', ()),
+    'CW5a_head_taken_before_item_write': ('control', 'plan C-W5a-o: an item row that takes a feed number finds the head already advanced to it', 'M', ()),
+    'CW5e_settings_locked_before_connection_row': ('control', 'plan C-W5e-o (S-W6): the caller\'s settings row is locked before _mcp_enter updates the connection row', 'M', ()),
+    'CWP_purged_item_not_restorable': ('control', 'review M5, S1 (S-W1 + the daily purge): a purged item answers not_restorable to restore and not_found to update and remove; 29 d 23 h is restored', 'M', ()),
     # mutants (DRY-RUN ONLY); MUTANT_RESULTS names the unit each must turn red
     **{m: ('mutant', f'plan 2.3 / review: {m}', 'M', ()) for m in (
         'W3m_gate_ignores_scope', 'W3m2_call_gate_dropped', 'W8m_writes_on_true', 'W8m2_enter_enabled_dropped',
@@ -85,10 +93,14 @@ PLANNED = {
         'ATm_partial_kept', 'RPm_op_id_random', 'CWDm_ai_on_removed', 'W5dxm_inactive_skips_removed', 'CWEm_entitled_dropped',
         'W7m_add_title_cap', 'W7m_upd_title_cap', 'W7m_add_title_bytes', 'W7m_core_title_300', 'W7m_core_note_4000',
         'W7m_day_bump_removed', 'W7m_day_counts_calls', 'CWLm_lock_ai_dropped', 'CWLm_add_lock_dropped', 'CWLm_submission_order',
-        'CWUm_confirmed_op_dropped', 'CWUm_confirmed_create_dropped', 'CWNm_note_shortened_dropped', 'OW4m_reader_granted_to_anon')},
+        'CWUm_confirmed_op_dropped', 'CWUm_confirmed_create_dropped', 'CWNm_note_shortened_dropped', 'OW4m_reader_granted_to_anon',
+        'WBm_block_timeout_dropped', 'WBm_block_restore_dropped', 'WBm_busy_handler_dropped', 'WBm_counter_handler_dropped',
+        'WBm_counter_timeout_dropped', 'W5am2_head_bypassed', 'W5em_settings_first_dropped', 'CWPm_purged_dropped')},
     # expected to stay green (each unit PASSes when its control still passes under it); run, then recorded
     'CORE_owner_item_single': ('equivalent', 'Q-2: the item owner conjunct alone is implied by the deal owner check', 'M', ()),
     'EXPm_expiry_dropped_call_only': ('equivalent', 'review M4: layered (_mcp_enter still refuses)', 'M', ()),
+    'WBm_core_head_timeout_dropped': ('equivalent', 'review §2: layered (M2 :827 still bounds the head wait)', 'M', ()),
+    'W5am_seq_lock_dropped': ('equivalent', 'review M8: not separable by C-W5a-o (classification run)', 'M', ()),
     # static: gen.py check (no database)
     'OW2_anon_markers_above_the_five_functions': ('static', 'plan OW2', 'S', ()),
     'PIN1_guard_pins_equal_derivation': ('static', 'R2.4: the guard\'s pinned bodies equal the last bodies of the migrations', 'S', ()),
@@ -99,7 +111,7 @@ PLANNED = {
 # The negative control the kit adds to every mutants stage: nothing installed; every object a mutant touches as committed.
 NEG = 'N0_noop'
 
-STAGES = ['fixtures', 'structure', 'controls-1', 'controls-2', 'controls-3', 'controls-4', 'controls-5', 'mutants-1', 'mutants-2', 'mutants-3', 'mutants-4']
+STAGES = ['fixtures', 'structure', 'controls-1', 'controls-2', 'controls-3', 'controls-4', 'controls-5', 'controls-6', 'mutants-1', 'mutants-2', 'mutants-3', 'mutants-4', 'mutants-5']
 
 STAGE_UNITS = {
     'fixtures': ['FXW1_connections_through_the_real_path', 'FXW2_deals_and_todos_through_producers'],
@@ -119,6 +131,8 @@ STAGE_UNITS = {
                    'CW7_note_edges', 'CW7_day_cap_sweep', 'CW7_day_cap_counts_parts', 'CWL_locked_deal_four_tools',
                    'CWL_lock_state_sweep', 'CWU_unconfirmed_deal', 'CWN_note_shortened'],
     'controls-5': ['CW4bC_notice_claim_after_write'],
+    'controls-6': ['CWB1_block_lock_timeout_in_force', 'CWB2_block_lock_wait_answers_busy', 'CWB3_counter_wait_answers_busy',
+                   'CW5a_head_taken_before_item_write', 'CW5e_settings_locked_before_connection_row', 'CWP_purged_item_not_restorable'],
     'mutants-1': ['W3m_gate_ignores_scope', 'W3m2_call_gate_dropped', 'W8m_writes_on_true', 'W8m2_enter_enabled_dropped',
                   'OWm_secret_ignored', 'CORE_owner_item_single', 'CORE_owner_item2', 'EXPm2_expiry_dropped_both',
                   'EXPm_expiry_dropped_call_only', 'EXPm_expiry_dropped_enter_only', 'KINDm2_kind_dropped_both', 'OW5m_core_owner'],
@@ -130,13 +144,21 @@ STAGE_UNITS = {
                   'W7m_day_bump_removed', 'W7m_day_counts_calls'],
     'mutants-4': ['CWLm_lock_ai_dropped', 'CWLm_add_lock_dropped', 'CWLm_submission_order', 'CWUm_confirmed_op_dropped',
                   'CWUm_confirmed_create_dropped', 'CWNm_note_shortened_dropped', 'OW4m_reader_granted_to_anon'],
+    'mutants-5': ['WBm_block_timeout_dropped', 'WBm_block_restore_dropped', 'WBm_core_head_timeout_dropped', 'WBm_busy_handler_dropped',
+                  'WBm_counter_handler_dropped', 'WBm_counter_timeout_dropped', 'W5am2_head_bypassed', 'W5am_seq_lock_dropped',
+                  'W5em_settings_first_dropped', 'CWPm_purged_dropped'],
     'static': ['OW2_anon_markers_above_the_five_functions', 'PIN1_guard_pins_equal_derivation', 'MUT1_every_mutant_applies_once',
                'AL1_no_table_alias_is_a_variable'],
 }
 
 # DRY-RUN DATABASE ONLY by ruling (ruling D f): every mutants stage.
-DRY_RUN_ONLY_BY_RULING = {'controls-5', *{f'mutants-{i}' for i in range(1, 5)}}
-DRY_RUN_REASONS = {'controls-5': 'it calls the global notice claim ai_app_notice_claim (review M6.4: never on the hosted test database)', **{f'mutants-{i}': 'every mutants stage (ruling D); it re-creates function bodies, and mutants-2 creates a trigger' for i in range(1, 5)}}
+DRY_RUN_ONLY_BY_RULING = {'controls-5', 'controls-6', *{f'mutants-{i}' for i in range(1, 6)}}
+DRY_RUN_REASONS = {'controls-5': 'it calls the global notice claim ai_app_notice_claim (review M6.4: never on the hosted test database)',
+                   'controls-6': ('its units create observer triggers on cloud_deal_checklist_items, cloud_todo_feed_head, mcp_rate_counters and '
+                                  'mcp_connections (substitute S-W2 raises lock errors), and CWP_purged_item_not_restorable calls the daily purge '
+                                  '_cloud_todo_purge(), which purges EVERY user\'s eligible rows inside the rolled-back call (review M5): never hosted'),
+                   **{f'mutants-{i}': 'every mutants stage (ruling D); it re-creates function bodies, and mutants-2 creates a trigger' for i in range(1, 5)},
+                   'mutants-5': 'every mutants stage (ruling D); it re-creates function bodies, creates controls-6\'s observer triggers and calls the daily purge (every user\'s rows)'}
 
 # C2: every unit that calls a write tool (or mcp_write_access, which catches nothing, is not listed). The list of
 # functions that catch 57014 is derived by the kit; a unit calling one undeclared is red.
@@ -184,6 +206,12 @@ CALLS_TRAPPING = {
     'CWL_lock_state_sweep': ['mcp_update_todo'],
     'CWU_unconfirmed_deal': _T,
     'CWN_note_shortened': ['mcp_update_todo'],
+    'CWB1_block_lock_timeout_in_force': ['mcp_update_todo'],
+    'CWB2_block_lock_wait_answers_busy': _T,
+    'CWB3_counter_wait_answers_busy': _T,
+    'CW5a_head_taken_before_item_write': ['mcp_update_todo'],
+    'CW5e_settings_locked_before_connection_row': ['mcp_update_todo'],
+    'CWP_purged_item_not_restorable': ['mcp_remove_todo', 'mcp_restore_todo', 'mcp_update_todo'],
 }
 
 # The one database-wide unit (review M6.4, DRY-RUN ONLY): it first counts other owners' notices the claim could act on and
@@ -210,6 +238,11 @@ LOCKS = {
     'trigger_ddl': 'SHARE ROW EXCLUSIVE on cloud_todo_history while one unit creates a trigger there (undone by the unit; the lock is held to the final RAISE)',
     'dbwide': 'as fixture rows; the global notice claim is called only when its count of other owners\' rows is 0 (it then locks and leases the fixture\'s own due notices only)',
     'role_grant': 'the pg_auth_members row of a GRANT mcp_reader TO anon tried inside one unit (undone by the unit)',
+    'observer_ddl': ('SHARE ROW EXCLUSIVE on cloud_deal_checklist_items, cloud_todo_feed_head, mcp_rate_counters and mcp_connections while '
+                     'units create observer triggers there (undone by each unit; the locks are held to the final RAISE): every other writer of '
+                     'those tables waits for the whole call'),
+    'purge': ('the daily purge _cloud_todo_purge() inside one unit: it locks and scrubs EVERY owner\'s eligible rows (removed more than 30 '
+              'days ago, old history and ledger rows) and their feed heads, undone by the unit; the row locks are held to the final RAISE'),
 }
 STAGE_LOCKS = {
     'fixtures': ['reads', 'fixture_rows', 'switch_rows'],
@@ -223,6 +256,8 @@ STAGE_LOCKS = {
     'mutants-2': ['reads', 'fixture_rows', 'switch_rows', 'pg_proc', 'trigger_ddl'],
     'mutants-3': ['reads', 'fixture_rows', 'switch_rows', 'pg_proc'],
     'mutants-4': ['reads', 'fixture_rows', 'switch_rows', 'pg_proc', 'role_grant'],
+    'controls-6': ['reads', 'fixture_rows', 'switch_rows', 'pg_proc', 'observer_ddl', 'purge'],
+    'mutants-5': ['reads', 'fixture_rows', 'switch_rows', 'pg_proc', 'observer_ddl', 'purge'],
 }
 
 # Measured dry-run time of each hosted-bound stage: (ms, calls.log line, sent md5). EMPTY: RUN A sends nothing. RUN B's
@@ -244,6 +279,8 @@ FINGERPRINT_OBJECTS = [
     'function:public._cloud_todo_norm(text,text,jsonb,boolean,timestamp with time zone)',
     'function:public._cloud_todo_deal_locked(uuid,uuid)',
     'function:public._cloud_todo_part_app()',
+    'function:public._mcp_bump_n(text,interval,integer,integer)',
+    'function:public._cloud_todo_take_seq(uuid,integer)',
     'table:public.mcp_connections', 'table:public.mcp_tokens', 'table:public.mcp_call_log', 'table:public.cloud_todo_history',
     'table:public.cloud_deal_checklist_items', 'table:public.cloud_deal_checklists',
 ]
@@ -372,8 +409,19 @@ MUTANT_RESULTS = {
     'CWUm_confirmed_create_dropped': ('CWU_unconfirmed_deal', 'red: an add on an unconfirmed deal applies', 'UNEXECUTED'),
     'CWNm_note_shortened_dropped': ('CWN_note_shortened', 'red: a note the app saw shortened is replaced', 'UNEXECUTED'),
     'OW4m_reader_granted_to_anon': ('OW4_reader_role_layer', 'red, or NOT_INSTALLED if the stage role may not grant mcp_reader (then OW4 rests on its catalogue read)', 'UNEXECUTED'),
+    # RUN B (mutants-5)
+    'WBm_block_timeout_dropped': ('CWB1_block_lock_timeout_in_force', 'red: the item and head writes run under the caller\'s 7s', 'UNEXECUTED'),
+    'WBm_block_restore_dropped': ('CWB1_block_lock_timeout_in_force', 'red: 2s left in force after the call', 'UNEXECUTED'),
+    'WBm_core_head_timeout_dropped': ('CWB1_block_lock_timeout_in_force', 'layered: M2 :827 still sets 2s before the core (run and record)', 'UNEXECUTED'),
+    'WBm_busy_handler_dropped': ('CWB2_block_lock_wait_answers_busy', 'red: error instead of busy', 'UNEXECUTED'),
+    'WBm_counter_handler_dropped': ('CWB3_counter_wait_answers_busy', 'red: a raw 55P03 instead of busy', 'UNEXECUTED'),
+    'WBm_counter_timeout_dropped': ('CWB3_counter_wait_answers_busy', 'red: the counter upsert runs under the caller\'s 7s, not 1s', 'UNEXECUTED'),
+    'W5am2_head_bypassed': ('CW5a_head_taken_before_item_write', 'red: the item takes a number the head does not hold', 'UNEXECUTED'),
+    'W5am_seq_lock_dropped': ('CW5a_head_taken_before_item_write', 'not separable by C-W5a-o (review M8): the head UPDATE still locks and advances the head; the cross-deal feed order is pinned only by take_seq\'s body md5 (postcheck-final-m2.sql:12), UNPROVEN under contention', 'UNEXECUTED'),
+    'W5em_settings_first_dropped': ('CW5e_settings_locked_before_connection_row', 'red: the connection row is updated before the settings row is locked', 'UNEXECUTED'),
+    'CWPm_purged_dropped': ('CWP_purged_item_not_restorable', 'red: the purged item is restored', 'UNEXECUTED'),
 }
 # C2 for the mutant and equivalence units: each runs its control's own statements, so it calls what its control calls
 CALLS_TRAPPING.update({m: list(CALLS_TRAPPING[v[0]]) for m, v in MUTANT_RESULTS.items() if v[0] in CALLS_TRAPPING})
 # Classification runs of RUN B's controls (review §5), listed so that none is forgotten: recorded there.
-RUN_B_CLASSIFICATIONS = ['W5am_seq_lock_dropped (not separable by C-W5a-o)', 'WBm_core_head_timeout_dropped (layered)']
+RUN_B_CLASSIFICATIONS = ['W5am_seq_lock_dropped (not separable by C-W5a-o)', 'WBm_core_head_timeout_dropped (layered)']   # built in mutants-5 (RUN B)

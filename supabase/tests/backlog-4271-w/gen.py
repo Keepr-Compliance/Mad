@@ -72,7 +72,7 @@ MU._CONTROL_OF = {k: v[0] for k, v in M.MUTANT_RESULTS.items()}
 MUT_UNITS, MUT_BODIES, DECLARED, ANCHORS, COMMITTED = MU.build(FX, CONTROLS, MIG_DIR, PINS)
 # The stages whose fixture and unit bodies are written (the build order of plan R2.8; a stage not listed keeps the
 # kit's placeholders, and its report reads NOT OK)
-BUILT = ['fixtures', 'structure', 'controls-1', 'controls-2', 'controls-3', 'controls-4', 'controls-5', 'mutants-1', 'mutants-2', 'mutants-3', 'mutants-4']
+BUILT = ['fixtures', 'structure', 'controls-1', 'controls-2', 'controls-3', 'controls-4', 'controls-5', 'controls-6', 'mutants-1', 'mutants-2', 'mutants-3', 'mutants-4', 'mutants-5']
 _ALL_UNITS = {**FX_UNITS, **MUT_UNITS}
 # the fixture is written with the fixtures stage (every stage builds the same fixture; structure a minimal one)
 M.FIXTURE_BODY = FIXTURE_BODIES if 'fixtures' in BUILT else {}
@@ -87,6 +87,8 @@ WHAT = {
     'controls-3': 'replay (C-WR), removed and purged deals (C-WD), the inactive computer (C-W5d-x), turn-off (C-W5e-r), not_entitled.',
     'controls-4': 'bounds (C-W7: titles, notes, day cap) and the AI-only refusals (C-WL locked, C-WU unconfirmed, C-WN shortened note).',
     'controls-5': 'the claim side of C-W4b: the global notice claim after an applied write (DRY-RUN ONLY, review M6.4).',
+    'controls-6': ('the busy bounds (C-WB1..3), the lock order (C-W5a-o, C-W5e-o) and the purged item (DRY-RUN ONLY: observer triggers, '
+                   'substitute lock errors, and the daily purge, which acts on EVERY user\'s eligible rows inside the rolled-back call).'),
 }
 README_PARTS = {
     'title': 'BACKLOG-4273 (K5): database-side controls of the four todo write tools',
@@ -340,7 +342,7 @@ def mutant_pr_lines(results=None):
 ARGS = dict(here=HERE, rel=REL, version=KIT_VERSION, label='harness-wr', tag='4273w', result_marker='M4273W_RESULT',
             file_prefix=FILE_PREFIX, model=M, unit_body=UNIT_BODIES, what=WHAT, readme_parts=README_PARTS,
             static_checks=STATIC_CHECKS, migration_exists=True, dbwide_bodies={'ai_app_notice_claim': K.last_bodies(MIG_DIR, VERSION)['ai_app_notice_claim'][1]}, extra_classes={},
-            generated_bodies=list(MUT_BODIES), declared_mutants=tuple(DECLARED))
+            generated_bodies=list(MUT_BODIES) + list(FX.OBS_BODIES), declared_mutants=tuple(DECLARED))
 KIT = K.Kit(**ARGS)
 HARNESSES, OUTS = KIT.HARNESSES, KIT.outs()
 CLASSES = {f'{FILE_PREFIX}{s}.sql': 'rolled_back' for s in M.STAGES}

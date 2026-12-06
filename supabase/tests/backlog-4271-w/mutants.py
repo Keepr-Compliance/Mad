@@ -23,6 +23,8 @@ SIGS = {
     '_cloud_todo_norm': 'public._cloud_todo_norm(text,text,jsonb,boolean,timestamp with time zone)',
     '_cloud_todo_deal_locked': 'public._cloud_todo_deal_locked(uuid,uuid)',
     '_cloud_todo_part_app': 'public._cloud_todo_part_app()',
+    '_mcp_bump_n': 'public._mcp_bump_n(text,interval,integer,integer)',
+    '_cloud_todo_take_seq': 'public._cloud_todo_take_seq(uuid,integer)',
 }
 CALL = '_mcp_todo_call'
 EXP = ("     AND t.kind = 'access'\n     AND t.expires_at > now()\n", "     AND t.kind = 'access'\n")
@@ -86,6 +88,19 @@ FN_MUTANTS = [
     ('CWUm_confirmed_create_dropped', [('_cloud_todo_apply_op', [line_edit('/*AI:confirmed_create*/', 'IF d.id IS NULL OR (v_ai AND d.is_confirmed IS NOT TRUE) THEN', 'IF d.id IS NULL THEN')])]),
     ('CWNm_note_shortened_dropped', [(CALL, [line_edit('/*NOTE:shortened*/', "IF jsonb_typeof(v_old) = 'string' AND public._mcp_clean(v_old #>> '{}', 1000) IS DISTINCT FROM (v_old #>> '{}') THEN",
                                                        'IF false THEN')])]),
+    # RUN B (mutants-5): the busy bounds (review §2), the lock order (C-W5a-o, C-W5e-o), the purged item (M5)
+    ('WBm_block_timeout_dropped', [(CALL, [line_edit('/*LOCK:timeout*/', "PERFORM set_config('lock_timeout', '2s', true);", 'PERFORM 1;')])]),
+    ('WBm_block_restore_dropped', [(CALL, [line_edit('/*LOCK:restore*/', "PERFORM set_config('lock_timeout', v_lt0, true);", 'PERFORM 1;')])]),
+    ('WBm_core_head_timeout_dropped', [('_cloud_todo_apply', [("    PERFORM set_config('lock_timeout', '2s', true);\n    BEGIN\n      PERFORM public._cloud_todo_take_seq(p_owner, 0);",
+                                                               "    PERFORM 1;\n    BEGIN\n      PERFORM public._cloud_todo_take_seq(p_owner, 0);")])]),
+    ('WBm_busy_handler_dropped', [(CALL, [("    WHEN lock_not_available THEN v_first := 'busy';\n", '')])]),
+    ('WBm_counter_handler_dropped', [('_mcp_bump_n', [("  EXCEPTION WHEN lock_not_available THEN\n    PERFORM set_config('lock_timeout', v_old, true);\n    RETURN 'busy';\n", '')])]),
+    ('WBm_counter_timeout_dropped', [('_mcp_bump_n', [("PERFORM set_config('lock_timeout', '1000ms', true);", 'PERFORM 1;')])]),
+    ('W5am2_head_bypassed', [('_cloud_todo_take_seq', [line_edit('/*SEQ:lock*/', ' FOR UPDATE;', ';'),
+                                                       ("  UPDATE public.cloud_todo_feed_head h SET last_seq = r[p_n] WHERE h.owner_user_id = p_owner;\n", '')])]),
+    ('W5am_seq_lock_dropped', [('_cloud_todo_take_seq', [line_edit('/*SEQ:lock*/', ' FOR UPDATE;', ';')])]),
+    ('W5em_settings_first_dropped', [(CALL, [line_edit('/*LOCK:settings_first*/', 'PERFORM 1 FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid FOR SHARE;', 'PERFORM 1;')])]),
+    ('CWPm_purged_dropped', [('_cloud_todo_apply_op', [line_edit('/*MERGE:purged*/', "IF c.purged_at IS NOT NULL OR (ent = 'item' AND t.purged_at IS NOT NULL) THEN", 'IF false THEN')])]),
 ]
 # W4bm2: a trigger on cloud_todo_history that inserts a notice (the trigger-borne form of a per-change notice)
 NOTICE_TRG_BODY = ("\nBEGIN\n  INSERT INTO public.ai_app_connect_notices (user_id, provider, replaced) VALUES (NEW.owner_user_id, 'openai', false);\n"
@@ -97,7 +112,13 @@ NOTICE_TRG_DDL = ('CREATE TRIGGER zz_fx4273_hist_notice AFTER INSERT ON public.c
 NOTICE_TRG_PROOF = ("EXISTS (SELECT 1 FROM pg_catalog.pg_trigger tg WHERE tg.tgname = 'zz_fx4273_hist_notice'"
                     " AND tg.tgrelid = 'public.cloud_todo_history'::regclass)")
 GRANT_PROOF = "pg_catalog.pg_has_role('anon', 'mcp_reader', 'MEMBER')"
-KINDS = {'CORE_owner_item_single': 'equivalent', 'EXPm_expiry_dropped_call_only': 'equivalent'}
+KINDS = {'CORE_owner_item_single': 'equivalent', 'EXPm_expiry_dropped_call_only': 'equivalent',
+         'WBm_core_head_timeout_dropped': 'equivalent', 'W5am_seq_lock_dropped': 'equivalent'}
+# the classification each 'equivalent' unit reports when its control still passes (RUN A's two keep the plain wording)
+CLASS_WORD = {'WBm_core_head_timeout_dropped': 'layered (the block bound M2 :827 still bounds the head wait)',
+              'W5am_seq_lock_dropped': 'not separable by C-W5a-o (review M8: the head UPDATE still locks and advances the head)'}
+# N0: no observer or mutant function of this folder is left in public (zz_fx4273_*)
+NO_ZZ = "NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc zp WHERE zp.pronamespace = 'public'::regnamespace AND zp.proname LIKE 'zz!_fx4273!_%' ESCAPE '!')"
 
 
 def last_statements(mig_dir, names, upto=VERSION):
@@ -161,7 +182,9 @@ def build(FX, controls, mig_dir, pins):
         st, cond = controls[ctl]
         if KINDS.get(uid) == 'equivalent':
             ans = (f"        res := CASE WHEN current_setting('fx.inst') <> 'true' THEN 'NOT_INSTALLED' WHEN ({cond}) IS TRUE"
-                   f" THEN 'PASS as classified: {ctl} still passes under the installed mutant' ELSE 'FAIL the classification does not hold: {ctl} red under the mutant' END;\n")
+                   + (f" THEN 'PASS as classified: {CLASS_WORD[uid]}: {ctl} still passes under the installed mutant'" if uid in CLASS_WORD
+               else f" THEN 'PASS as classified: {ctl} still passes under the installed mutant'")
+            + f" ELSE 'FAIL the classification does not hold: {ctl} red under the mutant' END;\n")
         else:
             ans = (f"        res := CASE WHEN current_setting('fx.inst') <> 'true' THEN 'NOT_INSTALLED' WHEN ({cond}) IS NOT TRUE THEN 'CAUGHT'"
                    f" ELSE 'MISSED: {ctl} still passes under the mutant' END;\n")
@@ -206,7 +229,7 @@ def build(FX, controls, mig_dir, pins):
     units['N0_noop'] = (
         f"      res := CASE WHEN (SELECT bool_and(md5(p.prosrc) IS NOT DISTINCT FROM x.m) FROM (VALUES {vals}) x(s, m)\n"
         "                          LEFT JOIN pg_catalog.pg_proc p ON p.oid = x.s)\n"
-        f"                    AND NOT {NOTICE_TRG_PROOF} AND NOT {GRANT_PROOF}\n"
+        f"                    AND NOT {NOTICE_TRG_PROOF} AND NOT {GRANT_PROOF} AND {NO_ZZ}\n"
         "                  THEN 'NOT_APPLIED' ELSE 'APPLIED' END;\n")
     return units, bodies, declared, anchors, committed
 

@@ -631,6 +631,149 @@ def controls(M):
         " AND (SELECT note FROM public.cloud_deal_checklist_items WHERE id = pg_temp.f('iN1000')) = 'Replaced by the app'"
         f" AND (SELECT count(*) FROM public.cloud_todo_history h WHERE h.owner_user_id = pg_temp.f('A') AND h.id > {g('hid')}::bigint) = 1"
         f" AND {LAST('KT', 3)} = 'ok,refused,refused'")
+
+    # ------------------------------------------------------------------ controls-6 (DRY-RUN ONLY): busy bounds, lock order,
+    # the purged item. Every unit creates its own observer function and trigger (undone with the unit).
+    for uid, (stmts, cond) in controls6().items():
+        c[uid] = (stmts, cond)
+    return c
+
+
+# ---------------------------------------------------------------------------------------------------- controls-6
+OBS = '$obsw$'
+
+
+OBS_BODIES = []   # every observer body (the kit's K-3: a unit may install only a body the folder declares it generates)
+
+
+def obs_fn(name, body):
+    """CREATE an observer trigger function (EXECUTEd; undone with the unit) and revoke it from the API roles"""
+    fbody = f"\nBEGIN\n{body}  RETURN NEW;\nEND "
+    if fbody not in OBS_BODIES:
+        OBS_BODIES.append(fbody)
+    return (f"        EXECUTE {OBS}CREATE FUNCTION public.{name}() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $f${fbody}$f${OBS};\n"
+            f"        EXECUTE {OBS}REVOKE ALL ON FUNCTION public.{name}() FROM PUBLIC, anon, authenticated, service_role{OBS};\n")
+
+
+def obs_trg(name, when, table, fn):
+    return f"        EXECUTE {OBS}CREATE TRIGGER {name} {when} ON public.{table} FOR EACH ROW EXECUTE FUNCTION public.{fn}(){OBS};\n"
+
+
+SENTINEL = "        PERFORM set_config('lock_timeout', '7s', true);\n"
+LT_IS = lambda want: f"current_setting('lock_timeout')::interval = interval '{want}'"
+# an observation list fx.<k>: 'a;b;...;' -> its entries
+ENTRIES = lambda k: f"(SELECT array_agg(e ORDER BY o) FROM unnest(string_to_array(rtrim(coalesce(current_setting('fx.{k}', true), ''), ';'), ';')) WITH ORDINALITY u(e, o) WHERE e <> '')"
+APPEND = lambda k, expr: f"    PERFORM pg_catalog.set_config('fx.{k}', coalesce(pg_catalog.current_setting('fx.{k}', true), '') || {expr} || ';', true);\n"
+# this transaction holds a row lock on G's settings row (pr5 c_lock_order's test: xmax in progress; a stale xmax of an
+# aborted subtransaction is not counted)
+G_SETTINGS_LOCKED = ("coalesce((SELECT st.xmax::text <> '0' AND pg_catalog.pg_xact_status((((pg_catalog.pg_current_xact_id()::text::bigint >> 32) << 32)"
+                     " + st.xmax::text::bigint)::text::xid8) = 'in progress' FROM public.cloud_autosave_settings st WHERE st.user_id = {u}), false)")
+
+
+def controls6():
+    c = {}
+    a_only = "  IF NEW.owner_user_id::text = pg_catalog.current_setting('fx.A', true) THEN\n"
+    # C-WB1: every DML lock point inside the write block runs under the block's 2 s bound, whatever the caller set, and
+    # the caller's own lock_timeout is back after the call (review §2 C-WB1)
+    c['CWB1_block_lock_timeout_in_force'] = (
+        sql_comment('C-WB1: observers record lock_timeout at every item and feed-head row write; the unit sets 7s first (a sentinel the bound must override)')
+        + obs_fn('zz_fx4273_wb_obs', a_only + APPEND('wb_obs', "TG_TABLE_NAME || '=' || pg_catalog.current_setting('lock_timeout')") + "  END IF;\n")
+        + obs_trg('zz_fx4273_wb_obs', 'BEFORE UPDATE', 'cloud_deal_checklist_items', 'zz_fx4273_wb_obs')
+        + obs_trg('zz_fx4273_wb_obs', 'BEFORE UPDATE', 'cloud_todo_feed_head', 'zz_fx4273_wb_obs')
+        + SENTINEL + upd('v', 'KT', I1, "'{\"done\":true,\"title\":\"x\"}'")
+        + st('lt1', "current_setting('lock_timeout')")
+        + "        dd := to_jsonb(" + ENTRIES('wb_obs') + ");\n",
+        f"{STAT('v', 'applied')} AND {g('lt1')}::interval = interval '7 s'"
+        " AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(dd) e WHERE e LIKE 'cloud_deal_checklist_items=%')"
+        " AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(dd) e WHERE e LIKE 'cloud_todo_feed_head=%')"
+        " AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(dd) e WHERE split_part(e, '=', 2)::interval <> interval '2 s')")
+    # C-WB2 (substitute S-W2): a lock error raised at the item write inside the block -> each tool answers exactly busy,
+    # writes nothing, logs busy, and the caller's lock_timeout is back
+    raise_on = "        PERFORM set_config('fx.wb_raise', 'on', true);\n"
+    c['CWB2_block_lock_wait_answers_busy'] = (
+        sql_comment('SUBSTITUTE S-W2: a trigger raises lock_not_available (55P03) at the item write of A, standing in for a lock wait past the block bound at a DML point')
+        + obs_fn('zz_fx4273_wb_raise', a_only + "    IF pg_catalog.current_setting('fx.wb_raise', true) = 'on' THEN\n"
+                 "      RAISE EXCEPTION USING ERRCODE = 'lock_not_available', MESSAGE = 'fx4273 S-W2 lock wait';\n    END IF;\n  END IF;\n")
+        + obs_trg('zz_fx4273_wb_raise', 'BEFORE INSERT OR UPDATE', 'cloud_deal_checklist_items', 'zz_fx4273_wb_raise')
+        + st('r1', ROW('iM1')) + st('r2', ROW('iM2')) + st('r3', ROW('iM3')) + st('ha', HIST_A) + st('oa', OPS_A) + st('na', ITEMS_A) + st('d0', DAY)
+        + SENTINEL + raise_on
+        + upd('v', 'KT', I1, DONE) + add('w', 'KT', s('dD'), "'Busy add'") + rem('x', 'KT', I2) + rst('y', 'KT', I3)
+        + st('lt1', "current_setting('lock_timeout')"),
+        "v = '{\"ok\":false,\"error\":\"busy\"}'::jsonb AND w = '{\"ok\":false,\"error\":\"busy\"}'::jsonb"
+        " AND x = '{\"ok\":false,\"error\":\"busy\"}'::jsonb AND y = '{\"ok\":false,\"error\":\"busy\"}'::jsonb"
+        f" AND {ROW('iM1')} = {g('r1')} AND {ROW('iM2')} = {g('r2')} AND {ROW('iM3')} = {g('r3')}"
+        f" AND {HIST_A} = {g('ha')}::bigint AND {OPS_A} = {g('oa')}::bigint AND {ITEMS_A} = {g('na')}::bigint"
+        f" AND {DAY} = {g('d0')}::numeric + 4 AND {LAST('KT', 4)} = 'busy,busy,busy,busy' AND {g('lt1')}::interval = interval '7 s'")
+    # C-WB3 (S-W2): the day counter's own 1 s bound (recorded by an applied call) and its handler (a lock error raised at
+    # the counter upsert -> busy, nothing counted, nothing written)
+    c['CWB3_counter_wait_answers_busy'] = (
+        sql_comment('SUBSTITUTE S-W2: a trigger on mcp_rate_counters records lock_timeout at the day-counter upsert of A and, once switched on, raises lock_not_available there')
+        + obs_fn('zz_fx4273_wb_ctr', "  IF NEW.bucket = 'todo_write_user:' || pg_catalog.current_setting('fx.A', true) THEN\n"
+                 + APPEND('wb_ctr', "pg_catalog.current_setting('lock_timeout')")
+                 + "    IF pg_catalog.current_setting('fx.wb_raise', true) = 'on' THEN\n"
+                   "      RAISE EXCEPTION USING ERRCODE = 'lock_not_available', MESSAGE = 'fx4273 S-W2 counter lock wait';\n    END IF;\n  END IF;\n")
+        + obs_trg('zz_fx4273_wb_ctr', 'BEFORE INSERT', 'mcp_rate_counters', 'zz_fx4273_wb_ctr')
+        + SENTINEL + upd('z', 'KT', I1, DONE)
+        + st('r2', ROW('iM2')) + st('r3', ROW('iM3')) + st('ha', HIST_A) + st('oa', OPS_A) + st('na', ITEMS_A) + st('d0', DAY)
+        + raise_on
+        + upd('v', 'KT', I2, DONE) + add('w', 'KT', s('dD'), "'Counter busy add'") + rem('x', 'KT', I2) + rst('y', 'KT', I3)
+        + st('lt1', "current_setting('lock_timeout')") + "        dd := to_jsonb(" + ENTRIES('wb_ctr') + ");\n",
+        f"{STAT('z', 'applied')} AND jsonb_array_length(dd) = 1 AND (dd ->> 0)::interval = interval '1000 ms'"
+        " AND v = '{\"ok\":false,\"error\":\"busy\"}'::jsonb AND w = '{\"ok\":false,\"error\":\"busy\"}'::jsonb"
+        " AND x = '{\"ok\":false,\"error\":\"busy\"}'::jsonb AND y = '{\"ok\":false,\"error\":\"busy\"}'::jsonb"
+        f" AND {ROW('iM2')} = {g('r2')} AND {ROW('iM3')} = {g('r3')} AND {HIST_A} = {g('ha')}::bigint AND {OPS_A} = {g('oa')}::bigint"
+        f" AND {ITEMS_A} = {g('na')}::bigint AND {DAY} = {g('d0')}::numeric AND {LAST('KT', 4)} = 'busy,busy,busy,busy'"
+        f" AND {g('lt1')}::interval = interval '7 s'")
+    # C-W5a-o: when an item row takes a new feed number, the owner's feed head already holds it (the head was locked and
+    # advanced before the number was used: _cloud_todo_take_seq :223/:233). The observer compares NEW.change_seq with the
+    # head's last_seq at the item's BEFORE UPDATE (fires after the SET has run take_seq)
+    c['CW5a_head_taken_before_item_write'] = (
+        sql_comment('C-W5a-o: at each item write that takes a new number, the feed head of A already reads that number or more')
+        + obs_fn('zz_fx4273_w5a', a_only.replace('  IF NEW', '  IF NEW.change_seq IS DISTINCT FROM OLD.change_seq AND NEW', 1)
+                 + APPEND('w5a', "NEW.change_seq::text || '<=' || coalesce((SELECT hd.last_seq FROM public.cloud_todo_feed_head hd WHERE hd.owner_user_id = NEW.owner_user_id)::text, 'none')")
+                 + "  END IF;\n")
+        + obs_trg('zz_fx4273_w5a', 'BEFORE UPDATE', 'cloud_deal_checklist_items', 'zz_fx4273_w5a')
+        + upd('v', 'KT', I1, "'{\"done\":true,\"title\":\"Call the lender soon\"}'")
+        + "        dd := to_jsonb(" + ENTRIES('w5a') + ");\n",
+        f"{STAT('v', 'applied')} AND jsonb_array_length(dd) >= 1"
+        " AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(dd) e WHERE split_part(e, '<=', 2) = 'none'"
+        "                 OR split_part(e, '<=', 1)::bigint > split_part(e, '<=', 2)::bigint)")
+    # C-W5e-o: when _mcp_enter updates the connection row, this transaction already holds the caller's settings row
+    # (M2 :708 settings_first). The caller is G (KG): A's settings row is locked by the fixture's own producers, which
+    # would hide the call's lock. SUBSTITUTE S-W6: G's settings row re-written as a fresh tuple first (the same values),
+    # because the fixture's set_my_cloud_autosave locked it FOR UPDATE and an UPDATE by the same transaction keeps that lock
+    # on the new version (PG source knowledge, UNTRACED here); the unit asserts the precondition (not locked before the
+    # call), so a pre-locked row reads FAIL, never a pass.
+    gl = G_SETTINGS_LOCKED.format(u="pg_temp.f('G')")
+    c['CW5e_settings_locked_before_connection_row'] = (
+        sql_comment('SUBSTITUTE S-W6: G settings row deleted and inserted again with the same values (a fresh tuple no lock of this transaction is on)')
+        + "        DELETE FROM public.cloud_autosave_settings st WHERE st.user_id = pg_temp.f('G') RETURNING to_jsonb(st.*) INTO s0;\n"
+          "        INSERT INTO public.cloud_autosave_settings SELECT * FROM jsonb_populate_record(NULL::public.cloud_autosave_settings, s0);\n"
+        + st('pre', gl)
+        + obs_fn('zz_fx4273_w5e', "  IF NEW.user_id::text = pg_catalog.current_setting('fx.G', true) THEN\n"
+                 + APPEND('w5e', G_SETTINGS_LOCKED.format(u='NEW.user_id') + '::text') + "  END IF;\n")
+        + obs_trg('zz_fx4273_w5e', 'BEFORE UPDATE', 'mcp_connections', 'zz_fx4273_w5e')
+        + "        PERFORM set_config('fx.G', pg_temp.s('G'), true);\n"
+        + upd('v', 'KG', I1, DONE)
+        + "        dd := to_jsonb(" + ENTRIES('w5e') + ");\n",
+        f"s0 IS NOT NULL AND {g('pre')} = 'false' AND {ERR('v', 'not_found')} AND dd = '[\"true\"]'::jsonb")
+    # the purged item (review M5, S1): S-W1 moves two removals back (31 d and 29 d 23 h), the real daily purge runs (it
+    # purges EVERY owner's eligible rows inside this rolled-back call: DRY-RUN ONLY), then restore answers ok with status
+    # not_restorable for the purged item (M2 :857; not_restorable is not in M2's error list :890) and restored for the
+    # other; update and remove of the purged item answer the error not_found (M2 :858)
+    c['CWP_purged_item_not_restorable'] = (
+        sql_comment('SUBSTITUTE S-W1: removed_at of two removed items moved back (31 days; 29 days 23 hours); then the real _cloud_todo_purge(), which acts on every owner (DRY-RUN ONLY)')
+        + rem('z', 'KT', I2)
+        + "        UPDATE public.cloud_deal_checklist_items ci SET removed_at = now() - interval '31 days' WHERE ci.id = pg_temp.f('iM3');\n"
+          "        UPDATE public.cloud_deal_checklist_items ci SET removed_at = now() - interval '29 days 23 hours' WHERE ci.id = pg_temp.f('iM2');\n"
+          "        t := public._cloud_todo_purge();\n"
+        + st('p3', "(SELECT purged_at IS NOT NULL FROM public.cloud_deal_checklist_items WHERE id = pg_temp.f('iM3'))")
+        + st('p2', "(SELECT purged_at IS NULL FROM public.cloud_deal_checklist_items WHERE id = pg_temp.f('iM2'))")
+        + st('r3', ROW('iM3'))
+        + rst('v', 'KT', I3) + upd('w', 'KT', I3, DONE) + rem('x', 'KT', I3) + rst('y', 'KT', I2),
+        f"{STAT('z', 'removed')} AND jsonb_typeof(t) = 'object' AND {g('p3')} = 'true' AND {g('p2')} = 'true'"
+        f" AND {STAT('v', 'not_restorable')} AND {ERR('w', 'not_found')} AND {ERR('x', 'not_found')} AND {STAT('y', 'restored')}"
+        f" AND {ROW('iM3')} = {g('r3')}")
     return c
 
 

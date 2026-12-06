@@ -298,6 +298,42 @@
       "cost": "M",
       "flags": []
     },
+    "CWB1_block_lock_timeout_in_force": {
+      "kind": "control",
+      "plan": "review \u00a72 C-WB1: every item and head write inside the block runs under lock_timeout 2s; the caller's own value is back after the call",
+      "cost": "M",
+      "flags": []
+    },
+    "CWB2_block_lock_wait_answers_busy": {
+      "kind": "control",
+      "plan": "review \u00a72 C-WB2 (S-W2): a lock error at the item write -> exactly busy for all four tools, nothing written, call log busy",
+      "cost": "M",
+      "flags": []
+    },
+    "CWB3_counter_wait_answers_busy": {
+      "kind": "control",
+      "plan": "review \u00a72 C-WB3 (S-W2): the day counter upsert runs under 1s; a lock error there -> busy, nothing counted or written",
+      "cost": "M",
+      "flags": []
+    },
+    "CW5a_head_taken_before_item_write": {
+      "kind": "control",
+      "plan": "plan C-W5a-o: an item row that takes a feed number finds the head already advanced to it",
+      "cost": "M",
+      "flags": []
+    },
+    "CW5e_settings_locked_before_connection_row": {
+      "kind": "control",
+      "plan": "plan C-W5e-o (S-W6): the caller's settings row is locked before _mcp_enter updates the connection row",
+      "cost": "M",
+      "flags": []
+    },
+    "CWP_purged_item_not_restorable": {
+      "kind": "control",
+      "plan": "review M5, S1 (S-W1 + the daily purge): a purged item answers not_restorable to restore and not_found to update and remove; 29 d 23 h is restored",
+      "cost": "M",
+      "flags": []
+    },
     "W3m_gate_ignores_scope": {
       "kind": "mutant",
       "plan": "plan 2.3 / review: W3m_gate_ignores_scope",
@@ -514,6 +550,54 @@
       "cost": "M",
       "flags": []
     },
+    "WBm_block_timeout_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: WBm_block_timeout_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "WBm_block_restore_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: WBm_block_restore_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "WBm_busy_handler_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: WBm_busy_handler_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "WBm_counter_handler_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: WBm_counter_handler_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "WBm_counter_timeout_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: WBm_counter_timeout_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "W5am2_head_bypassed": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W5am2_head_bypassed",
+      "cost": "M",
+      "flags": []
+    },
+    "W5em_settings_first_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W5em_settings_first_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "CWPm_purged_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: CWPm_purged_dropped",
+      "cost": "M",
+      "flags": []
+    },
     "CORE_owner_item_single": {
       "kind": "equivalent",
       "plan": "Q-2: the item owner conjunct alone is implied by the deal owner check",
@@ -523,6 +607,18 @@
     "EXPm_expiry_dropped_call_only": {
       "kind": "equivalent",
       "plan": "review M4: layered (_mcp_enter still refuses)",
+      "cost": "M",
+      "flags": []
+    },
+    "WBm_core_head_timeout_dropped": {
+      "kind": "equivalent",
+      "plan": "review \u00a72: layered (M2 :827 still bounds the head wait)",
+      "cost": "M",
+      "flags": []
+    },
+    "W5am_seq_lock_dropped": {
+      "kind": "equivalent",
+      "plan": "review M8: not separable by C-W5a-o (classification run)",
       "cost": "M",
       "flags": []
     },
@@ -663,6 +759,21 @@
         "harness-wr-controls-5.sql"
       ]
     },
+    "controls-6": {
+      "class": "DRY-RUN ONLY",
+      "estimate_ms": 6300,
+      "units": [
+        "CWB1_block_lock_timeout_in_force",
+        "CWB2_block_lock_wait_answers_busy",
+        "CWB3_counter_wait_answers_busy",
+        "CW5a_head_taken_before_item_write",
+        "CW5e_settings_locked_before_connection_row",
+        "CWP_purged_item_not_restorable"
+      ],
+      "files": [
+        "harness-wr-controls-6.sql"
+      ]
+    },
     "mutants-1": {
       "class": "DRY-RUN ONLY",
       "estimate_ms": 11400,
@@ -740,6 +851,26 @@
       "files": [
         "harness-wr-mutants-4.sql"
       ]
+    },
+    "mutants-5": {
+      "class": "DRY-RUN ONLY",
+      "estimate_ms": 9800,
+      "units": [
+        "WBm_block_timeout_dropped",
+        "WBm_block_restore_dropped",
+        "WBm_core_head_timeout_dropped",
+        "WBm_busy_handler_dropped",
+        "WBm_counter_handler_dropped",
+        "WBm_counter_timeout_dropped",
+        "W5am2_head_bypassed",
+        "W5am_seq_lock_dropped",
+        "W5em_settings_first_dropped",
+        "CWPm_purged_dropped",
+        "N0_noop"
+      ],
+      "files": [
+        "harness-wr-mutants-5.sql"
+      ]
     }
   },
   "static": [
@@ -749,16 +880,18 @@
     "AL1_no_table_alias_is_a_variable"
   ],
   "files": {
-    "supabase/tests/backlog-4271-w/harness-wr-controls-1.sql": "38f0eeca23a079b17788fc9042510801",
-    "supabase/tests/backlog-4271-w/harness-wr-controls-2.sql": "9349571587b526e4ca9e128e9cec13cf",
-    "supabase/tests/backlog-4271-w/harness-wr-controls-3.sql": "5304be50e81010c514bbb7137fc26843",
-    "supabase/tests/backlog-4271-w/harness-wr-controls-4.sql": "5c2544bfe30276edfd2988a5fdea3463",
-    "supabase/tests/backlog-4271-w/harness-wr-controls-5.sql": "844dbc5341c1bbc5969f6376a2b4ca4a",
-    "supabase/tests/backlog-4271-w/harness-wr-fixtures.sql": "1839fd97950eec663901657f99682f68",
-    "supabase/tests/backlog-4271-w/harness-wr-mutants-1.sql": "ae335c1ad3fe5b277ac53bffdc8d763d",
-    "supabase/tests/backlog-4271-w/harness-wr-mutants-2.sql": "a88c57a8d1905a7d64ad926d32c2fb4a",
-    "supabase/tests/backlog-4271-w/harness-wr-mutants-3.sql": "784bce15d385fa5d5facc5bd0b224448",
-    "supabase/tests/backlog-4271-w/harness-wr-mutants-4.sql": "6679e5c84c77afefd64f06dcf30fffb3",
-    "supabase/tests/backlog-4271-w/harness-wr-structure.sql": "b0a1863342b42f117b33768641a5fb73"
+    "supabase/tests/backlog-4271-w/harness-wr-controls-1.sql": "1977835f02b92a5d0cf6ed856b48ef0f",
+    "supabase/tests/backlog-4271-w/harness-wr-controls-2.sql": "bab2498ef97c853609a35a84a68b2deb",
+    "supabase/tests/backlog-4271-w/harness-wr-controls-3.sql": "9a0747f2b6fd67bd2746f044380bbe81",
+    "supabase/tests/backlog-4271-w/harness-wr-controls-4.sql": "77aa06f02561c1ed02985fe82277b287",
+    "supabase/tests/backlog-4271-w/harness-wr-controls-5.sql": "daf4937f9403647481edf195be0379cf",
+    "supabase/tests/backlog-4271-w/harness-wr-controls-6.sql": "e4fef539e1544ccf77fd5c5107c562c9",
+    "supabase/tests/backlog-4271-w/harness-wr-fixtures.sql": "ee600aca2a62b83329f2f65e5a776873",
+    "supabase/tests/backlog-4271-w/harness-wr-mutants-1.sql": "06f752104a6ac1d05a5f74ff5909b9f5",
+    "supabase/tests/backlog-4271-w/harness-wr-mutants-2.sql": "0cb88a8f737f959942fa60efe18b33c8",
+    "supabase/tests/backlog-4271-w/harness-wr-mutants-3.sql": "aedb0c2510df61fc8e16bad7a98ee8fa",
+    "supabase/tests/backlog-4271-w/harness-wr-mutants-4.sql": "f00ce6bc603095bf5af493a92f8d2dec",
+    "supabase/tests/backlog-4271-w/harness-wr-mutants-5.sql": "64f9e71174837d4ee091ed0123a64c7d",
+    "supabase/tests/backlog-4271-w/harness-wr-structure.sql": "171fe03423d210710fdbe4f06308c175"
   }
 }

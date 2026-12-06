@@ -72,6 +72,10 @@ BEGIN
                 FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_todo_deal_locked(uuid,uuid)')), '(absent a731d0e9760f19ac6bacc00123cd2d22)'),
       coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
                 FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_todo_part_app()')), '(absent 42dea82534fb82fe39c0163a7e19b008)'),
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_bump_n(text,interval,integer,integer)')), '(absent 13cad746275833ef8eb5c34b54137ad8)'),
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_todo_take_seq(uuid,integer)')), '(absent 7d998231358ee2b219075010707708c2)'),
       coalesce((SELECT coalesce(c.relacl::text, '') || ';' || c.relrowsecurity::text
                 || ';' || coalesce((SELECT string_agg(a.attname::text || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull::text, ',' ORDER BY a.attnum)
                                     FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '')
@@ -3386,9 +3390,9 @@ END $f$;$mutw$;
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:N0_noop*/
-      res := CASE WHEN (SELECT bool_and(md5(p.prosrc) IS NOT DISTINCT FROM x.m) FROM (VALUES ('public._cloud_todo_apply(uuid,jsonb,jsonb)'::regprocedure, '015f9e647e988e6c81791d9ee4e6750f'), ('public._cloud_todo_apply_op(uuid,jsonb,text,uuid,jsonb,timestamp with time zone)'::regprocedure, '5b0df6658b9681c281bc64fd8fbc7846'), ('public._cloud_todo_deal_locked(uuid,uuid)'::regprocedure, '3fa102177ec1ec56ae5915bc7d58e675'), ('public._cloud_todo_norm(text,text,jsonb,boolean,timestamp with time zone)'::regprocedure, '96433e825f3415515eb6fdaa237625bd'), ('public._cloud_todo_part_app()'::regprocedure, '73b8a7401e2535dd978a0921feada6ff'), ('public._mcp_conn_can_write(uuid)'::regprocedure, 'b5ca801bf23e9cc20046c36b82efe416'), ('public._mcp_enter(bytea,text,text)'::regprocedure, 'f7add9ef223d29ebc1324bcf5ba93cd9'), ('public._mcp_todo_call(text,bytea,text,text,jsonb)'::regprocedure, '24dc57e7e421bf61eb49e5a51a14436a'), ('public._mcp_writes_on()'::regprocedure, '577abf8a7102c05a6bb43196cc254de2')) x(s, m)
+      res := CASE WHEN (SELECT bool_and(md5(p.prosrc) IS NOT DISTINCT FROM x.m) FROM (VALUES ('public._cloud_todo_apply(uuid,jsonb,jsonb)'::regprocedure, '015f9e647e988e6c81791d9ee4e6750f'), ('public._cloud_todo_apply_op(uuid,jsonb,text,uuid,jsonb,timestamp with time zone)'::regprocedure, '5b0df6658b9681c281bc64fd8fbc7846'), ('public._cloud_todo_deal_locked(uuid,uuid)'::regprocedure, '3fa102177ec1ec56ae5915bc7d58e675'), ('public._cloud_todo_norm(text,text,jsonb,boolean,timestamp with time zone)'::regprocedure, '96433e825f3415515eb6fdaa237625bd'), ('public._cloud_todo_part_app()'::regprocedure, '73b8a7401e2535dd978a0921feada6ff'), ('public._cloud_todo_take_seq(uuid,integer)'::regprocedure, '6e14cd3db1cac8afc87b8f44ca80816e'), ('public._mcp_bump_n(text,interval,integer,integer)'::regprocedure, 'ee9a6777820f6fc4433ef97660a1b701'), ('public._mcp_conn_can_write(uuid)'::regprocedure, 'b5ca801bf23e9cc20046c36b82efe416'), ('public._mcp_enter(bytea,text,text)'::regprocedure, 'f7add9ef223d29ebc1324bcf5ba93cd9'), ('public._mcp_todo_call(text,bytea,text,text,jsonb)'::regprocedure, '24dc57e7e421bf61eb49e5a51a14436a'), ('public._mcp_writes_on()'::regprocedure, '577abf8a7102c05a6bb43196cc254de2')) x(s, m)
                           LEFT JOIN pg_catalog.pg_proc p ON p.oid = x.s)
-                    AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger tg WHERE tg.tgname = 'zz_fx4273_hist_notice' AND tg.tgrelid = 'public.cloud_todo_history'::regclass) AND NOT pg_catalog.pg_has_role('anon', 'mcp_reader', 'MEMBER')
+                    AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger tg WHERE tg.tgname = 'zz_fx4273_hist_notice' AND tg.tgrelid = 'public.cloud_todo_history'::regclass) AND NOT pg_catalog.pg_has_role('anon', 'mcp_reader', 'MEMBER') AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc zp WHERE zp.pronamespace = 'public'::regnamespace AND zp.proname LIKE 'zz!_fx4273!_%' ESCAPE '!')
                   THEN 'NOT_APPLIED' ELSE 'APPLIED' END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
@@ -3417,6 +3421,10 @@ END $f$;$mutw$;
                 FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_todo_deal_locked(uuid,uuid)')), '(absent a731d0e9760f19ac6bacc00123cd2d22)'),
       coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
                 FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_todo_part_app()')), '(absent 42dea82534fb82fe39c0163a7e19b008)'),
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_bump_n(text,interval,integer,integer)')), '(absent 13cad746275833ef8eb5c34b54137ad8)'),
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_todo_take_seq(uuid,integer)')), '(absent 7d998231358ee2b219075010707708c2)'),
       coalesce((SELECT coalesce(c.relacl::text, '') || ';' || c.relrowsecurity::text
                 || ';' || coalesce((SELECT string_agg(a.attname::text || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull::text, ',' ORDER BY a.attnum)
                                     FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '')

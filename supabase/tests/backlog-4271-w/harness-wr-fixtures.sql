@@ -68,6 +68,10 @@ BEGIN
                 FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_todo_deal_locked(uuid,uuid)')), '(absent a731d0e9760f19ac6bacc00123cd2d22)'),
       coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
                 FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_todo_part_app()')), '(absent 42dea82534fb82fe39c0163a7e19b008)'),
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_bump_n(text,interval,integer,integer)')), '(absent 13cad746275833ef8eb5c34b54137ad8)'),
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_todo_take_seq(uuid,integer)')), '(absent 7d998231358ee2b219075010707708c2)'),
       coalesce((SELECT coalesce(c.relacl::text, '') || ';' || c.relrowsecurity::text
                 || ';' || coalesce((SELECT string_agg(a.attname::text || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull::text, ',' ORDER BY a.attnum)
                                     FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '')
@@ -710,6 +714,10 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
                 FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_todo_deal_locked(uuid,uuid)')), '(absent a731d0e9760f19ac6bacc00123cd2d22)'),
       coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
                 FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_todo_part_app()')), '(absent 42dea82534fb82fe39c0163a7e19b008)'),
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_bump_n(text,interval,integer,integer)')), '(absent 13cad746275833ef8eb5c34b54137ad8)'),
+      coalesce((SELECT md5(p.prosrc) || p.proowner::regrole::text || p.prosecdef::text || coalesce(p.proacl::text, '')
+                FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_todo_take_seq(uuid,integer)')), '(absent 7d998231358ee2b219075010707708c2)'),
       coalesce((SELECT coalesce(c.relacl::text, '') || ';' || c.relrowsecurity::text
                 || ';' || coalesce((SELECT string_agg(a.attname::text || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull::text, ',' ORDER BY a.attnum)
                                     FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '')
