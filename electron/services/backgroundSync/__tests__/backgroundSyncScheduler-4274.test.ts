@@ -464,6 +464,22 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
     });
   });
 
+  describe("MS-2: an email check that returns offline or busy stays due (non-full tick)", () => {
+    it.each<[EmailCheckResult["skipped"]]>([["offline"], ["busy"]])(
+      "email completes at t0; the non-full email run at t0+5 returns %s → email.run again at t0+6, not full",
+      async (skipped) => {
+        const h = await running();
+        expect(h.email.run).toHaveBeenCalledTimes(1);
+        h.email.run.mockResolvedValueOnce(emailResult({ skipped }));
+        await h.advance(5 * MIN);
+        const calls = () => h.email.run.mock.calls as unknown as Array<[string, { full: boolean }]>;
+        expect(calls().map((c) => c[1].full)).toEqual([true, false]);
+        await h.advance(MIN);
+        expect(calls().map((c) => c[1].full)).toEqual([true, false, false]);
+      },
+    );
+  });
+
   describe("change 4: a full walk is due when the last one was another user's", () => {
     const callsFor = (m: jest.Mock, userId: string) =>
       (m.mock.calls as unknown as Array<[string, { full: boolean }]>).filter((c) => c[0] === userId).map((c) => c[1].full);
