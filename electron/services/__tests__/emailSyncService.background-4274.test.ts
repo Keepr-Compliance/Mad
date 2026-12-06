@@ -951,6 +951,24 @@ describe("the truncation gap walk", () => {
     expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-02T12:00:00.000Z");
   });
 
+  it("a row that fails to store in a GAP round holds the mark 1 ms below it when the gap closes", async () => {
+    const box = mailbox("outlook", 1500, "2026-07-02T12:00:00.000Z");
+    mockOutlookSearch.mockImplementation(serve(box, 1000));
+    // Message 1200 is in the gap round (round 1 returns the newest 1,000).
+    failInsertOf("m-outlook-1200");
+    expect(box[1200].receivedAt.toISOString()).toBe("2026-07-01T16:00:00.000Z");
+
+    const r = await emailSyncService.precacheEmails(USER, undefined, { maxGapRounds: 2 });
+
+    const rep = reportFor(r, "outlook")!;
+    expect(rep.gapRounds).toBe(1);
+    expect(rep.carry.gap).toBeNull();
+    expect(rep.failedRowsHeld).toBe(1);
+    expect(rep.carry.mark).toBe("2026-07-01T15:59:59.999Z");
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T15:59:59.999Z");
+    expect(storedExternalIds()).toHaveLength(1499);
+  });
+
   it("terminates: equal timestamps forever → each upper bound strictly lower, at most maxGapRounds rounds", async () => {
     seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T00:00:00.000Z");
     let calls = 0;
