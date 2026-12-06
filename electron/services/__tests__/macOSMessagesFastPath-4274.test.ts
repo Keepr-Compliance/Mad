@@ -1055,6 +1055,111 @@ macOnly("the fast run over a real chat.db (selection sweep, states, mark, sink)"
     expect(guidsOf(mockDb!)).toEqual(gr(1, 20));
   });
 
+  it("sweep: a FULL page whose last rows were committed after the MAX read → the mark stops at MAX, those rows wait", async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const windowSql = require("../db/macosMessageWindowSql");
+    const spy = jest.spyOn(windowSql, "selectMaxMessageRowId").mockResolvedValueOnce(1990);
+    const first = await fastRun(range(1, 2000), 0);
+    spy.mockRestore();
+    expect(first.fp.batchFilled).toBe(true);
+    expect(first.fp.rowsRead).toBe(2000);
+    expect(first.fp.nextMark).toBe(1990);
+    expect(guidsOf(mockDb!)).toEqual(gr(1, 1990));
+  });
+
+  it("S3: a fast run reads only its page — no whole-user dedup read, no whole-user repair read, attachments scoped to the page; a walk reads each once", async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const sql = require("../db/messageImportForceSql");
+    const dedupAll = jest.spyOn(sql, "selectExistingExternalIds");
+    const repairRead = jest.spyOn(sql, "selectNullThreadMacTexts");
+    try {
+      const rows = range(1, 30, (n) => (n % 5 === 0 ? { att: 1 } : {}));
+      // Control: the walk reads the whole user's ids and thread-less rows once, and scopes no attachment read.
+      await walk(rows.filter((r) => r.rowid <= 20));
+      expect(dedupAll).toHaveBeenCalledTimes(1);
+      expect(repairRead.mock.calls.map((c) => c[2])).toEqual([null]);
+      expect(attCalls).toHaveLength(1);
+      expect((attCalls[0][5] as { existingScope?: string[] } | undefined)?.existingScope).toBeUndefined();
+      dedupAll.mockClear();
+      repairRead.mockClear();
+      attCalls.length = 0;
+
+      await fastRun(rows, 20);
+      expect(dedupAll).not.toHaveBeenCalled();
+      // The repair read is scoped to the page's GUIDs (the overlap 1–20 and the new rows 21–30), never the user.
+      expect(repairRead).toHaveBeenCalledTimes(1);
+      expect([...(repairRead.mock.calls[0][2] as string[])].sort()).toEqual(gr(1, 30));
+      // storeAttachments is stubbed here (it copies files); its whole-table message lookup is replaced by the
+      // page-scoped one exactly when `existingScope` is passed (macOSMessagesImportService.ts, storeAttachments).
+      expect(attCalls).toHaveLength(1);
+      expect([...((attCalls[0][5] as { existingScope: string[] }).existingScope)].sort()).toEqual(gr(1, 30));
+    } finally {
+      dedupAll.mockRestore();
+      repairRead.mockRestore();
+    }
+  });
+
+  it("FLAG-8: a background walk hung in its store, its flag reset by a second click → once released it commits at most the batch it was preparing", async () => {
+    let clock = Date.UTC(2026, 11, 6, 12, 0, 0);
+    const nowSpy = jest.spyOn(Date, "now").mockImplementation(() => clock);
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const parser = require("../../utils/messageParser");
+    const realText = parser.getMessageText;
+    const gates: Array<{ guid: string; entered: () => void; wait: Promise<void>; release: () => void; used: boolean }> = [];
+    const gate = (guid: string) => {
+      let entered!: () => void;
+      let release!: () => void;
+      const inside = new Promise<void>((r) => (entered = r));
+      const wait = new Promise<void>((r) => (release = r));
+      const g = { guid, entered, wait, release, used: false };
+      gates.push(g);
+      return { inside, release: () => release() };
+    };
+    const textSpy = jest.spyOn(parser, "getMessageText").mockImplementation(async (m: unknown) => {
+      const msg = m as { text: string | null };
+      const g = gates.find((x) => !x.used && msg.text === `sweep ${x.guid}`);
+      if (g) {
+        g.used = true;
+        g.entered();
+        await g.wait;
+      }
+      return realText(m);
+    });
+    const count = () => (mockDb!.prepare("SELECT COUNT(*) AS n FROM messages WHERE user_id = ?").get(USER) as { n: number }).n;
+    try {
+      await writeFixtureChatDb(chatDb, range(1, 500));
+      expect(process.env.HOME).toBe(tmpHome);
+      // The background walk hangs while preparing batch 2 (row 150); batch 1 (rows 1–100) is committed.
+      const hung = gate("150");
+      const bg = macOSMessagesImportService.importMessages(USER, undefined, allTime(), {
+        background: true,
+        signal: new AbortController().signal,
+      });
+      await hung.inside;
+      expect(count()).toBe(100);
+      clock += 11 * 60_000;
+      // Click 1 aborts the background run's own controller and is refused.
+      expect((await macOSMessagesImportService.importMessages(USER, undefined, allTime())).alreadyInProgress).toBe(true);
+      clock += 61_000;
+      // Click 2 resets the flag and starts its own import; it is held before its first insert (row 101).
+      const clickHeld = gate("101");
+      const click = macOSMessagesImportService.importMessages(USER, undefined, allTime());
+      await clickHeld.inside;
+      hung.release();
+      expect((await bg).cancelled).toBe(true);
+      // At most the batch the hung run was preparing (101–200); never the remaining 300 beside the click's import.
+      expect(count()).toBeLessThanOrEqual(200);
+      clickHeld.release();
+      const r = await click;
+      expect(r.success).toBe(true);
+      expect(count()).toBe(500);
+    } finally {
+      for (const g of gates) g.release();
+      textSpy.mockRestore();
+      nowSpy.mockRestore();
+    }
+  });
+
   it("sweep: the wall clock moved back a day changes nothing in the selection", async () => {
     await walk(range(1, 10));
     const real = Date.now();
