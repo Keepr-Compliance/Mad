@@ -423,8 +423,10 @@ RUN_TEXTS_MD5 = {'migration': '78b4c31b20eea145f0c4d60315309b0d', 'apply': 'af8a
 # measured-text check compares that md5 with the stage text, as it does for MEASURED_MS (review 77fc5361c, the standing
 # rule: every generator commit proves every measured stage byte-identical).
 SENT_DRYRUN = {
-    # controls-4: re-sent unchanged by the lane's holder on the final apply text 926ba828f06f7bdce384501f41731942 (cycle 2)
-    'controls-4': '2026-12-04T05:00:00Z\t1.3s\tMad/scratchpad/4271/k2/nas-cycle2-m2/files/harness-m2-controls-4.sql\trepo 4fc0e2bc8e5161c4b80f6a5346644cfd\tsent 4fc0e2bc8e5161c4b80f6a5346644cfd\tkt-sql: HTTP 400\ts-controls-4-c2',
+    # controls-4: re-sent by the lane's holder in cycle 3 (lane decision 14) on its new bytes (the apply file with the two
+    # anon markers, cbc2ef465d1b032f5fce894aa8ce4e8c): OK controls-4: units=4 problems=0 (k2/nas/calls.log; cycle 2's send was
+    # 4fc0e2bc8e5161c4b80f6a5346644cfd at 2026-12-04T05:00:00Z on apply 926ba828f06f7bdce384501f41731942)
+    'controls-4': '2026-12-06T14:42:36Z\t1.0s\tMad/scratchpad/4271/k2/nas-cycle3-m2/files/harness-m2-controls-4.sql\trepo 40817a167d7e1cc29e3195ddc5ef9137\tsent 40817a167d7e1cc29e3195ddc5ef9137\tkt-sql: HTTP 400\ts-controls-4-c3',
     'controls-6': '2026-12-04T04:08:05Z\t1.1s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-controls-6.sql\trepo f0933ceec374ca26f6886c066cacee5c\tsent f0933ceec374ca26f6886c066cacee5c\tkt-sql: HTTP 400\ts-controls-6',
     'mutants-1': '2026-12-04T03:55:48Z\t2.7s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-mutants-1.sql\trepo a1a3eefeef2c5b562ce96c2bbf0b4463\tsent a1a3eefeef2c5b562ce96c2bbf0b4463\tkt-sql: HTTP 400\ts-mutants-1-c',
     'mutants-2': '2026-12-04T03:55:57Z\t1.9s\tMad-4272-k2/supabase/tests/backlog-4271-m2/harness-m2-mutants-2.sql\trepo a2626bce800360071fd62a5cdde1b90a\tsent a2626bce800360071fd62a5cdde1b90a\tkt-sql: HTTP 400\ts-mutants-2-c',
@@ -439,6 +441,4 @@ SENT_DRYRUN = {
 # Stages whose text changed after their last send, each with the reason. check prints each as STALE; check --pr is red
 # while this is not empty; an entry whose text still equals its sent text is itself red. M2 was rolled back on the dry-run
 # database at 04:22 UTC 2026-12-04, so these cannot be re-sent there until the lane applies M2 again.
-RESEND = {
-    'controls-4': 'it EXECUTEs the apply file whole; the apply text gained two whole-line marker comments (lane decision 14): cycle 3',
-}
+RESEND = {}
