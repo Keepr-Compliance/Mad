@@ -24,6 +24,8 @@
 import type { Database as DatabaseType, Statement } from "better-sqlite3";
 
 import {
+  forceSetMessages,
+  macOSForceSetFor,
   macosForceReadView,
   survivingAttachments,
   type MacOSForceSet,
@@ -271,4 +273,113 @@ export function prepareRecordAttachmentSkips(db: DatabaseType, target: ImportTar
          AND (metadata IS NULL OR json_valid(metadata))
          AND json_extract(COALESCE(metadata, '{}'), '$.attachmentSkips') IS NOT json(@skips)
     `);
+}
+
+// ---------------------------------------------------------------------------
+// BACKLOG-4274 P2: the texts fast path's reads, and the NULL-thread repair
+// ---------------------------------------------------------------------------
+
+/** Bound values per IN (…) list: well under SQLite's 999 default with the other binds. */
+export const FAST_PATH_BIND_CHUNK = 400;
+
+function chunkList<T>(values: readonly T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < values.length; i += size) out.push(values.slice(i, i + size));
+  return out;
+}
+
+const marks = (n: number): string => Array.from({ length: n }, () => "?").join(", ");
+
+/**
+ * `selectExistingExternalIds` restricted to `externalIds`: the same view and the
+ * same predicate (`user_id = ? AND external_id IS NOT NULL`, every source), so
+ * the fast path deduplicates exactly as the full walk does, over one page.
+ */
+export function selectExistingExternalIdsIn(
+  db: DatabaseType,
+  target: ImportTarget,
+  userId: string,
+  externalIds: readonly string[],
+): string[] {
+  const view = messagesView(target, "external_id, user_id");
+  const out: string[] = [];
+  for (const part of chunkList(Array.from(new Set(externalIds)), FAST_PATH_BIND_CHUNK)) {
+    const rows = db
+      .prepare(
+        `
+      SELECT external_id FROM ${view.sql}
+      WHERE user_id = ? AND external_id IS NOT NULL AND external_id IN (${marks(part.length)})
+    `,
+      )
+      .all(...view.params, userId, ...part) as Array<{ external_id: string }>;
+    for (const r of rows) out.push(r.external_id);
+  }
+  return out;
+}
+
+/** `selectExistingMessageIds` restricted to `externalIds` (no user filter, as the original). */
+export function selectExistingMessageIdsIn(
+  db: DatabaseType,
+  target: ImportTarget,
+  externalIds: readonly string[],
+): Array<{ id: string; external_id: string }> {
+  const view = messagesView(target, "id, external_id");
+  const out: Array<{ id: string; external_id: string }> = [];
+  for (const part of chunkList(Array.from(new Set(externalIds)), FAST_PATH_BIND_CHUNK)) {
+    out.push(
+      ...(db
+        .prepare(`SELECT id, external_id FROM ${view.sql} WHERE external_id IS NOT NULL AND external_id IN (${marks(part.length)})`)
+        .all(...view.params, ...part) as Array<{ id: string; external_id: string }>),
+    );
+  }
+  return out;
+}
+
+/**
+ * The user's stored macOS texts whose `thread_id` is NULL — inside the repo's
+ * definition of "rows chat.db can rebuild" (`forceSetMessages`: this importer's
+ * `metadata.source`, its two channels, json_valid-guarded, not a checklist
+ * text). An iPhone-synced row with the same GUID shape is outside it.
+ *
+ * `externalIds` null → the whole user (the full walk); a list → only those
+ * GUIDs (the fast path's page); an empty list → nothing, without a query.
+ */
+export function selectNullThreadMacTexts(
+  db: DatabaseType,
+  userId: string,
+  externalIds: readonly string[] | null,
+): string[] {
+  const force = forceSetMessages(macOSForceSetFor(userId));
+  const base = `SELECT external_id FROM messages WHERE thread_id IS NULL AND ${force.sql}`;
+  if (externalIds === null) {
+    return (db.prepare(base).all(...force.params) as Array<{ external_id: string }>).map((r) => r.external_id);
+  }
+  const out: string[] = [];
+  for (const part of chunkList(Array.from(new Set(externalIds)), FAST_PATH_BIND_CHUNK)) {
+    const rows = db
+      .prepare(`${base} AND external_id IN (${marks(part.length)})`)
+      .all(...force.params, ...part) as Array<{ external_id: string }>;
+    for (const r of rows) out.push(r.external_id);
+  }
+  return out;
+}
+
+/**
+ * Put a stored macOS text into its conversation. Bind with `repairThreadParams`
+ * (thread id, external id, then the force-set values, which carry the user id). Changes only a row that still has no thread and is
+ * inside the same macOS set as `selectNullThreadMacTexts`; anything else is 0 changes.
+ * `thread_id` is a watched column, so the Keepr Cloud update triggers mark the row
+ * in the same statement.
+ */
+export function prepareRepairThread(db: DatabaseType, userId: string): Statement {
+  const force = forceSetMessages(macOSForceSetFor(userId));
+  return db.prepare(
+    `UPDATE messages SET thread_id = ? WHERE external_id = ? AND thread_id IS NULL AND ${force.sql}`,
+  );
+}
+
+/** The bind list for `prepareRepairThread(db, userId)`. */
+export function repairThreadParams(userId: string, threadId: string, externalId: string): unknown[] {
+  const force = forceSetMessages(macOSForceSetFor(userId));
+  return [threadId, externalId, ...force.params];
 }
