@@ -1312,8 +1312,14 @@ export interface PrecacheRunOptions {
   skipAccounts?: readonly string[];
   /** Local `emails.id`s after each committed batch. */
   onStored?: (emailIds: string[]) => void;
-  /** Write the `sync_outcomes` row. Default true; scheduler runs pass false. */
+  /** Write the `sync_outcomes` row. Default true; false when `scheduled`. */
   recordOutcome?: boolean;
+  /**
+   * A run started by the background scheduler (background OR full). Such a run
+   * never rejects: an unexpected throw comes back as `runFailed`. Implied by
+   * `background`.
+   */
+  scheduled?: boolean;
   maxGapRounds?: number;
 }
 
@@ -1502,6 +1508,14 @@ class EmailSyncService {
    * which only means a failing row holds the mark for up to three more runs.
    */
   private rowFailureStreak = new Map<string, number>();
+  /**
+   * BACKLOG-4274 P4: the carry of the last non-force run per `user:account`,
+   * used when the caller passes none (an interactive sync). Without it a
+   * truncation gap larger than one run's round cap would be re-walked from the
+   * top on every manual sync and never reach its bottom. In memory only: a
+   * restart starts from the persisted mark and re-opens the gap.
+   */
+  private carryMemory = new Map<string, MailboxCarry>();
 
   /**
    * Returns true if the email cache was populated recently enough to be trusted.
@@ -2429,6 +2443,20 @@ class EmailSyncService {
    *
    * @returns true if a run was in flight and has been asked to stop.
    */
+  /**
+   * BACKLOG-4274 P4: drop the in-memory carry of one user (or of everyone).
+   * For a session change; the persisted mark is untouched.
+   */
+  forgetMailboxCarry(userId?: string): void {
+    if (!userId) {
+      this.carryMemory.clear();
+      return;
+    }
+    for (const key of [...this.carryMemory.keys()]) {
+      if (key.startsWith(`${userId}:`)) this.carryMemory.delete(key);
+    }
+  }
+
   requestPrecacheCancellation(): boolean {
     if (!this.precacheInProgress || !this.precacheAbortController) {
       logService.info(
@@ -2491,6 +2519,8 @@ class EmailSyncService {
       if (!isBackground) logService.info(message, "EmailSyncService", data);
     };
     const trackMarks = !isForce;
+    // A scheduler run (background or full) never rejects and writes no outcome row.
+    const isScheduled = !isForce && (isBackground || options?.scheduled === true);
     const mailboxReports: MailboxRunReport[] = [];
     // One network attempt in the background; the next check is the retry.
     const providerBlock = <T>(fn: () => Promise<T>, label: string): Promise<T> =>
@@ -2812,7 +2842,9 @@ class EmailSyncService {
     ): MailboxRun => {
       const accountId = token?.id ?? null;
       const inputCarry: MailboxCarry =
-        (accountId && options?.carryByAccount?.[accountId]) || EMPTY_CARRY;
+        (accountId &&
+          (options?.carryByAccount?.[accountId] ?? this.carryMemory.get(`${userId}:${accountId}`))) ||
+        EMPTY_CARRY;
       const run: MailboxRun = {
         provider,
         accountId,
@@ -2838,10 +2870,13 @@ class EmailSyncService {
       }
       const persisted = accountId ? getReconciledMark(userId, accountId) : null;
       run.prior = laterIso(inputCarry.mark, persisted);
-      const base =
-        inputCarry.pendingMark ??
-        run.prior ??
-        (accountId ? getNewestCachedReceiptForAccount(userId, accountId, runNowIso) : null);
+      const seed = accountId ? getNewestCachedReceiptForAccount(userId, accountId, runNowIso) : null;
+      // A mark can only have been set over rows that were stored (or already
+      // present), so the newest cached row is at or after it. When it is NOT
+      // — rows removed since — the start falls back to the rows, so a run
+      // never starts later than the data says it may (no row → the floor).
+      const coverage = run.prior ? (seed ? earlierIso(run.prior, seed) : null) : seed;
+      const base = inputCarry.pendingMark ?? coverage;
       if (windowFloor) {
         run.since = incrementalStartFrom(base, windowFloor);
       } else if (base) {
@@ -3032,6 +3067,7 @@ class EmailSyncService {
         }
       }
 
+      if (run.accountId) this.carryMemory.set(`${userId}:${run.accountId}`, run.carry);
       mailboxReports.push({
         provider: run.provider,
         accountId: run.accountId,
@@ -3965,7 +4001,7 @@ class EmailSyncService {
       // `finally` below still runs, so the run flag is cleared and the next
       // call is not refused as busy. Interactive and force runs rethrow
       // exactly as before.
-      if (!isBackground) throw runError;
+      if (!isScheduled) throw runError;
       logService.warn("[BackgroundSync] email run failed", "EmailSyncService", {
         errorClass: classifyMailboxError(runError),
       });
@@ -4058,7 +4094,7 @@ class EmailSyncService {
         // fire-and-forget); `userId` is never passed — the writer uses the
         // signed-in auth uid.
         // BACKLOG-4274 P4 (Q5): a scheduler run passes `recordOutcome: false`.
-        if (options?.recordOutcome !== false) recordSyncOutcome(
+        if ((options?.recordOutcome ?? !isScheduled) !== false) recordSyncOutcome(
           buildEmailPrecacheOutcomeRow(timing, {
             runStartedAt,
             windowMonths: precacheWindowMonths,

@@ -266,6 +266,9 @@ function connect(which: "outlook" | "gmail" | "both"): void {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  // The service is a module singleton; its in-memory carry must not leak
+  // from one test to the next.
+  emailSyncService.forgetMailboxCarry();
   db = openTestDb();
   db.exec("PRAGMA foreign_keys = OFF");
   db.exec(fs.readFileSync(SCHEMA, "utf8"));
@@ -746,6 +749,8 @@ describe("the mark moves only after a complete round", () => {
 
   it("truncated round 1 (returned == cap) keeps the mark and opens a gap", async () => {
     seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T00:00:00.000Z");
+    // A mark is only ever set over rows that are stored: the row at the mark.
+    seedRow({ source: "outlook", sentAt: "2026-07-01T00:00:00.000Z", receivedAt: "2026-07-01T00:00:00.000Z" });
     mockOutlookSearch.mockImplementation(serve(mailbox("outlook", 1500, "2026-07-02T12:00:00.000Z"), 1000));
 
     const r = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3, maxGapRounds: 0 });
@@ -805,6 +810,8 @@ describe("the mark moves only after a complete round", () => {
 
   it("MF6: the fetch succeeds and the store transaction throws (disk full) → 0 rows, mark unchanged, next run asks from the old mark", async () => {
     seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T09:00:00.000Z");
+    // A mark is only ever set over rows that are stored: the row at the mark.
+    seedRow({ source: "outlook", sentAt: "2026-07-01T09:00:00.000Z", receivedAt: "2026-07-01T09:00:00.000Z" });
     mockOutlookSearch.mockImplementation(serve(mailbox("outlook", 2, "2026-07-01T12:00:00.000Z"), 1000));
     const diskFull = Object.assign(new Error("database or disk is full"), { code: "SQLITE_FULL" });
     mockRawDbOverride = {
@@ -883,6 +890,8 @@ describe("two Keepr users on one Mac", () => {
 describe("the truncation gap walk", () => {
   it("C-EMAIL-GAP: a truncated round opens a gap that the same run walks and closes, then the mark advances", async () => {
     seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T00:00:00.000Z");
+    // A mark is only ever set over rows that are stored: the row at the mark.
+    seedRow({ source: "outlook", sentAt: "2026-07-01T00:00:00.000Z", receivedAt: "2026-07-01T00:00:00.000Z" });
     const box = mailbox("outlook", 1500, "2026-07-02T12:00:00.000Z");
     mockOutlookSearch.mockImplementation(serve(box, 1000));
 
@@ -988,5 +997,64 @@ describe("the truncation gap walk", () => {
 
     const oldestOfTop = box[1999].receivedAt.getTime();
     expect(rangesOf(mockGmailSearch)[1].before).toBe(new Date(oldestOfTop + 1000).toISOString());
+  });
+});
+
+// ===========================================================================
+// SENIOR CHECK-POINTS ADDED AFTER THE FIRST HAND-OVER DRAFT
+// ===========================================================================
+describe("the persisted mark never makes a start later than the rows allow", () => {
+  it("a mark LATER than the newest cached row (rows removed since) starts from the row, not the mark", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T12:00:00.000Z");
+    seedRow({ source: "outlook", sentAt: "2026-07-01T10:00:00.000Z", receivedAt: "2026-07-01T10:00:00.000Z" });
+    const todayStart = getCachedEmailSentAtBounds(USER).newest!;
+
+    await emailSyncService.precacheEmails(USER);
+
+    expect(incrementalAfter(mockOutlookSearch)).toBe("2026-07-01T09:30:00.000Z");
+    expect(incrementalAfter(mockOutlookSearch)! <= todayStart).toBe(true);
+  });
+
+  it("a mark with NO cached row of its own starts from the window floor", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T12:00:00.000Z");
+
+    await emailSyncService.precacheEmails(USER);
+
+    expect(incrementalAfter(mockOutlookSearch)).toBe(FLOOR);
+  });
+});
+
+describe("a scheduler FULL run never rejects either", () => {
+  it("scheduled (not background): an unexpected throw comes back typed, writes no outcome row, and the next call runs", async () => {
+    mockGetOAuthToken.mockRejectedValueOnce(new Error("token store unreadable"));
+
+    const failed = await emailSyncService.precacheEmails(USER, undefined, { scheduled: true });
+
+    expect(failed).toMatchObject({ runFailed: "other" });
+    expect(mockRecordSyncOutcome).not.toHaveBeenCalled();
+    // A full run still does the full-run work (repair pass, preference read).
+    expect(mockReprocess).toHaveBeenCalledTimes(1);
+    const next = await emailSyncService.precacheEmails(USER, undefined, { scheduled: true });
+    expect(next.alreadyInProgress).toBeUndefined();
+    expect(mockOutlookSearch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("interactive syncs converge on a backlog larger than one run's gap cap", () => {
+  it("each manual sync continues the gap the previous one left, until the mark advances", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-06-20T00:00:00.000Z");
+    seedRow({ source: "outlook", sentAt: "2026-06-20T00:00:00.000Z", receivedAt: "2026-06-20T00:00:00.000Z" });
+    mockOutlookSearch.mockImplementation(serve(mailbox("outlook", 5000, "2026-07-02T12:00:00.000Z"), 1000));
+    const counts: number[] = [];
+
+    for (let i = 0; i < 5; i += 1) {
+      await emailSyncService.precacheEmails(USER, undefined, { maxGapRounds: 1 });
+      counts.push(storedExternalIds().length);
+    }
+
+    // Each gap round re-reads its inclusive upper bound (Outlook `le`), so a
+    // round adds 999 new rows, not 1000.
+    expect(counts).toEqual([1999, 2998, 3997, 4996, 5000]);
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-02T12:00:00.000Z");
   });
 });
