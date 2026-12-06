@@ -464,6 +464,53 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
     });
   });
 
+  describe("change 4: a full walk is due when the last one was another user's", () => {
+    const callsFor = (m: jest.Mock, userId: string) =>
+      (m.mock.calls as unknown as Array<[string, { full: boolean }]>).filter((c) => c[0] === userId).map((c) => c[1].full);
+
+    it("A's walk completes; B signs in → B's first tick, at the regular interval, runs texts and email as full walks", async () => {
+      const h = await running();
+      await h.advance(2 * MIN);
+      expect(callsFor(h.texts.run, U)).toEqual([true, false, false]);
+      h.world.session = { userId: OTHER };
+      h.world.auth = OTHER;
+      await h.scheduler.onSessionChanged({ kind: "saved", userId: OTHER });
+      await h.onSettings(1, 1, OTHER);
+      expect(callsFor(h.texts.run, OTHER)).toEqual([]);
+      await h.advance(MIN);
+      expect(callsFor(h.texts.run, OTHER)).toEqual([true]);
+      expect(callsFor(h.email.run, OTHER)).toEqual([true]);
+      await h.advance(MIN);
+      expect(callsFor(h.texts.run, OTHER)).toEqual([true, false]);
+    });
+
+    it.each<[string, (h: ReturnType<typeof harness>) => Promise<void>]>([
+      ["A signs out and back in", async (h) => {
+        h.world.session = null;
+        h.world.auth = null;
+        await h.scheduler.onSessionChanged({ kind: "cleared", userId: null });
+        h.world.session = { userId: U };
+        h.world.auth = U;
+        await h.scheduler.onSessionChanged({ kind: "saved", userId: U });
+      }],
+      ["the session lookup returns null for the same user (database not ready), then A again", async (h) => {
+        h.world.dbReady = false;
+        await h.scheduler.onSessionChanged({ kind: "saved", userId: U });
+        expect(h.scheduler.getGate().sRun).toBe(false);
+        h.world.dbReady = true;
+        await h.scheduler.onSessionChanged({ kind: "saved", userId: U });
+      }],
+    ])("%s → no extra walk: the next ticks are fast", async (_n, interrupt) => {
+      const h = await running();
+      await h.advance(2 * MIN);
+      await interrupt(h);
+      await h.onSettings(1);
+      await h.advance(MIN);
+      await h.advance(MIN);
+      expect(callsFor(h.texts.run, U)).toEqual([true, false, false, false, false]);
+    });
+  });
+
   describe("C-LINK-4: the full link after a completed full walk is unconditional", () => {
     it("ranFullWalk, stored 0 → linker.full once, never the scoped link", async () => {
       const h = harness();
