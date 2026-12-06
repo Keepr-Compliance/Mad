@@ -253,8 +253,9 @@ describe(`BACKLOG-4274 scoped link [${DRIVER}]`, () => {
     it("a failed pair selection rejects (the caller owes a full link)", async () => {
       const f = openFixtureDb();
       opened.push(f);
-      // A failing selection read, driver-independent. (A dropped table threw on node:sqlite but not on the bundled
-      // driver in CI; cause untraced, so the read itself is made to fail.)
+      // A failing selection read that does not depend on the driver's error class. The bundled driver's error
+      // class comes from the first test file in a jest worker, so `rejects.toThrow()` on a driver error can report
+      // "did not throw" in later files although the promise rejected. A plain Error avoids that.
       const read = jest.spyOn(scopedLinkDb, "readStoredEmailAddresses").mockImplementation(() => {
         throw new Error("selection read failed");
       });
