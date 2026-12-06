@@ -683,3 +683,192 @@ describe("a background run never rejects and never leaves the run flag set", () 
   });
 });
 
+// ===========================================================================
+// COMPLETENESS AND THE MARK (MF1, MF2, MF6)
+// ===========================================================================
+describe("the mark moves only after a complete round", () => {
+  it("a complete round advances the mark to the newest receipt and persists it; the next run starts from it", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft");
+    mockOutlookSearch.mockImplementation(serve(mailbox("outlook", 3, "2026-07-01T12:00:00.000Z"), 1000));
+
+    const r1 = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
+
+    expect(reportFor(r1, "outlook")).toMatchObject({ complete: true, truncated: false, carry: { mark: "2026-07-01T12:00:00.000Z", gap: null } });
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T12:00:00.000Z");
+  });
+
+  it("C-EMAIL-4: a search/attach write after a complete round does not move the next start", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft");
+    mockOutlookSearch.mockImplementation(serve(mailbox("outlook", 1, "2026-07-01T10:00:00.000Z"), 1000));
+    await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T10:00:00.000Z");
+    // A provider search (or a deal sync) stores ONE message received at 12:00
+    // under this account; nothing between 10:00 and 12:00 was fetched.
+    seedRow({ source: "outlook", sentAt: "2026-07-01T12:00:00.000Z", receivedAt: "2026-07-01T12:00:00.000Z" });
+    mockOutlookSearch.mockClear();
+
+    // An INTERACTIVE run (no carry): the persisted mark wins over the data.
+    await emailSyncService.precacheEmails(USER);
+
+    expect(incrementalAfter(mockOutlookSearch)).toBe("2026-07-01T09:30:00.000Z");
+  });
+
+  it("the in-memory carry wins over the persisted mark and the data", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T06:00:00.000Z");
+    seedRow({ source: "outlook", sentAt: "2026-07-01T12:00:00.000Z", receivedAt: "2026-07-01T12:00:00.000Z" });
+
+    await emailSyncService.precacheEmails(USER, undefined, {
+      background: true,
+      windowMonths: 3,
+      carryByAccount: { [OUTLOOK_ACCT]: { mark: "2026-07-01T08:00:00.000Z", gap: null, pendingMark: null } },
+    });
+
+    expect(incrementalAfter(mockOutlookSearch)).toBe("2026-07-01T07:30:00.000Z");
+  });
+
+  it("C-EMAIL-7: a complete round in which every row was already stored still advances the mark", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft");
+    const box = mailbox("outlook", 2, "2026-07-01T12:00:00.000Z");
+    mockOutlookSearch.mockImplementation(serve(box, 1000));
+    await emailSyncService.precacheEmails(USER); // stores both, interactive
+    db.prepare(`UPDATE email_sync_state SET last_reconciled_at = NULL`).run();
+
+    const r2 = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
+
+    expect(reportFor(r2, "outlook")?.stored).toBe(0);
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T12:00:00.000Z");
+  });
+
+  it("truncated round 1 (returned == cap) keeps the mark and opens a gap", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T00:00:00.000Z");
+    mockOutlookSearch.mockImplementation(serve(mailbox("outlook", 1500, "2026-07-02T12:00:00.000Z"), 1000));
+
+    const r = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3, maxGapRounds: 0 });
+
+    const rep = reportFor(r, "outlook")!;
+    expect(rep.truncated).toBe(true);
+    expect(rep.complete).toBe(false);
+    expect(rep.carry.mark).toBe("2026-07-01T00:00:00.000Z");
+    expect(rep.carry.gap).toEqual({ after: "2026-06-30T23:30:00.000Z", before: "2026-07-01T19:21:00.000Z" });
+    expect(rep.carry.pendingMark).toBe("2026-07-02T12:00:00.000Z");
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T00:00:00.000Z");
+  });
+
+  it("own signal aborted after round 1 returned partial pages → the mark is kept", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T09:00:00.000Z");
+    const run = new AbortController();
+    mockOutlookSearch.mockImplementation(async (opts: RangeCall) => {
+      const got = await serve(mailbox("outlook", 3, "2026-07-01T12:00:00.000Z"), 1000)(opts);
+      run.abort();
+      return got.slice(0, 2);
+    });
+
+    const r = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3, signal: run.signal });
+
+    expect(storedExternalIds()).toHaveLength(2);
+    expect(reportFor(r, "outlook")?.carry.mark).toBe("2026-07-01T09:00:00.000Z");
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T09:00:00.000Z");
+  });
+
+  it("one row's INSERT fails → the mark stops 1 ms below that row; after 3 failing runs the row stops holding it", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft");
+    const box = [
+      outlookEmail({ externalId: "row-10", receivedAt: "2026-07-01T10:00:00.000Z" }),
+      outlookEmail({ externalId: "row-11", receivedAt: "2026-07-01T11:00:00.000Z" }),
+      outlookEmail({ externalId: "row-12", receivedAt: "2026-07-01T12:00:00.000Z" }),
+    ];
+    mockOutlookSearch.mockImplementation(serve(box, 1000));
+    failInsertOf("row-11");
+
+    const r1 = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
+    expect(storedExternalIds()).toEqual(["row-10", "row-12"]);
+    expect(reportFor(r1, "outlook")).toMatchObject({ complete: false, failedRowsHeld: 1 });
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T10:59:59.999Z");
+
+    await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T10:59:59.999Z");
+
+    const r3 = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
+    expect(reportFor(r3, "outlook")?.failedRowsHeld).toBe(0);
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T12:00:00.000Z");
+    expect(mockLog.warn).toHaveBeenCalledWith(
+      "Email rows skipped after repeated store failures",
+      "EmailSyncService",
+      { provider: "outlook", count: 1 },
+    );
+  });
+
+  it("MF6: the fetch succeeds and the store transaction throws (disk full) → 0 rows, mark unchanged, next run asks from the old mark", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T09:00:00.000Z");
+    mockOutlookSearch.mockImplementation(serve(mailbox("outlook", 2, "2026-07-01T12:00:00.000Z"), 1000));
+    const diskFull = Object.assign(new Error("database or disk is full"), { code: "SQLITE_FULL" });
+    mockRawDbOverride = {
+      prepare: (sql: string) => db.prepare(sql),
+      transaction: () => () => {
+        throw diskFull;
+      },
+    };
+    const sunk: string[] = [];
+
+    const r = await emailSyncService.precacheEmails(USER, undefined, {
+      background: true,
+      windowMonths: 3,
+      onStored: (ids) => sunk.push(...ids),
+    });
+
+    expect(storedExternalIds()).toEqual([]);
+    expect(sunk).toEqual([]);
+    expect(reportFor(r, "outlook")).toMatchObject({ complete: false, carry: { mark: "2026-07-01T09:00:00.000Z" } });
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T09:00:00.000Z");
+    expect(mockLog.warn).toHaveBeenCalledWith(
+      "Batch email insert failed for outlook",
+      "Transactions",
+      expect.objectContaining({ error: "database or disk is full" }),
+    );
+
+    mockRawDbOverride = null;
+    mockOutlookSearch.mockClear();
+    await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
+    expect(incrementalAfter(mockOutlookSearch)).toBe("2026-07-01T08:30:00.000Z");
+  });
+
+  it("C-EMAIL-ISO: one mailbox's failure neither blocks nor moves the other's", async () => {
+    connect("both");
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T09:00:00.000Z");
+    seedStateRow(GMAIL_ACCT, "google");
+    mockOutlookSearch.mockRejectedValue(new Error("Graph said no"));
+    mockGmailSearch.mockImplementation(serve(mailbox("gmail", 2, "2026-07-01T12:00:00.000Z"), 2000));
+
+    const r = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
+
+    expect(reportFor(r, "outlook")).toMatchObject({ errorClass: "other", complete: false, carry: { mark: "2026-07-01T09:00:00.000Z" } });
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T09:00:00.000Z");
+    expect(reportFor(r, "gmail")).toMatchObject({ complete: true, stored: 2, carry: { mark: "2026-07-01T12:00:00.000Z" } });
+    expect(persistedMark(GMAIL_ACCT)).toBe("2026-07-01T12:00:00.000Z");
+  });
+
+  it("an account with no email_sync_state row gets no row; its mark lives only in the carry", async () => {
+    mockOutlookSearch.mockImplementation(serve(mailbox("outlook", 1, "2026-07-01T12:00:00.000Z"), 1000));
+
+    const r = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
+
+    expect(reportFor(r, "outlook")?.carry.mark).toBe("2026-07-01T12:00:00.000Z");
+    expect((db.prepare(`SELECT COUNT(*) AS n FROM email_sync_state`).get() as { n: number }).n).toBe(0);
+  });
+});
+
+describe("two Keepr users on one Mac", () => {
+  it("user B's start never reads user A's rows, even under the same account id string", async () => {
+    const B = "user-4274-b";
+    db.prepare(
+      `INSERT INTO users_local (id, email, oauth_provider, oauth_id) VALUES (?, 'second@example.org', 'google', 'oid-4274-b')`,
+    ).run(B);
+    // A's rows carry the id string of the account B is connected with.
+    seedRow({ source: "outlook", account: OUTLOOK_ACCT, sentAt: "2026-07-01T12:00:00.000Z", receivedAt: "2026-07-01T12:00:00.000Z" });
+
+    await emailSyncService.precacheEmails(B, undefined, { background: true, windowMonths: 3 });
+
+    expect(incrementalAfter(mockOutlookSearch)).toBe(FLOOR);
+  });
+});
+
