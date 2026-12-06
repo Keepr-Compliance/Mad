@@ -410,6 +410,9 @@ import {
 
 const SCHEMA_SQL = fs.readFileSync(path.join(__dirname, "..", "..", "..", "database", "schema.sql"), "utf8");
 
+/** One clock for every fixture write in this file. */
+const FIXTURE_NOW_SEC = Math.floor((Date.now() - MAC_EPOCH) / 1000);
+
 interface Row {
   rowid: number;
   guid?: string;
@@ -448,7 +451,7 @@ async function writeChatDb(file: string, rows: Row[]): Promise<void> {
   await run(`INSERT INTO handle (ROWID, id) VALUES (1, '+12025550104')`);
   await run(`INSERT INTO chat (ROWID, account_login, display_name) VALUES (1, 'E:agent@example.com', NULL)`);
   await run(`INSERT INTO chat_handle_join (chat_id, handle_id) VALUES (1, 1)`);
-  const nowSec = Math.floor((Date.now() - MAC_EPOCH) / 1000);
+  const nowSec = FIXTURE_NOW_SEC;
   for (const r of rows) {
     await run(`INSERT INTO message VALUES (?, ?, ?, NULL, ?, 0, 1, 'iMessage', ?, NULL, NULL)`, [
       r.rowid,

@@ -24,10 +24,14 @@ export interface FastMarkInput {
   rowStates: ReadonlyMap<number, FastRowState>;
 }
 
-/** Held or failed ROWIDs, ascending. */
-export function blockedRowIds(rowStates: ReadonlyMap<number, FastRowState>): number[] {
+/**
+ * Held or failed ROWIDs above the mark, ascending. A row at or below the mark is
+ * re-read in the overlap only: the mark already passed it (stored, present,
+ * skipped, or released by D1), so it can no longer hold the mark.
+ */
+export function blockedRowIds(rowStates: ReadonlyMap<number, FastRowState>, aboveMark: number): number[] {
   const out: number[] = [];
-  for (const [id, st] of rowStates) if (st === "held" || st === "failed") out.push(id);
+  for (const [id, st] of rowStates) if ((st === "held" || st === "failed") && id > aboveMark) out.push(id);
   return out.sort((a, b) => a - b);
 }
 
@@ -39,7 +43,7 @@ export function blockedRowIds(rowStates: ReadonlyMap<number, FastRowState>): num
  * The caller applies the result only after `success && !cancelled` (C-FAST-19).
  */
 export function computeFastMark(i: FastMarkInput): number {
-  const blocked = blockedRowIds(i.rowStates);
+  const blocked = blockedRowIds(i.rowStates, i.mark);
   if (blocked.length > 0) return Math.max(i.mark, blocked[0] - 1);
   if (i.filled && i.lastReadRowId !== null) return Math.max(i.mark, Math.min(i.lastReadRowId, i.maxRowId));
   return Math.max(i.mark, i.maxRowId);

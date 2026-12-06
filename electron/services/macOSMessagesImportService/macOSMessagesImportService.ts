@@ -1753,7 +1753,7 @@ class MacOSMessagesImportService {
       skipped: count("skipped"),
       held: count("held"),
       failed: count("failed"),
-      blockedRowIds: blockedRowIds(rowStates),
+      blockedRowIds: blockedRowIds(rowStates, mark),
       batchFilled: filled,
     });
     if (outcome.stored > 0 || messageResult.threadsRepaired > 0) {

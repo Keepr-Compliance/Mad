@@ -528,6 +528,8 @@ macOnly("C-FAST-10: cancel is run-scoped", () => {
 // above). chat.db is rebuilt from a row list before each import, in a temp HOME.
 // `storeAttachments` is spied: its INPUTS are compared, no file is copied.
 
+const FIXTURE_NOW_SEC = Math.floor((Date.now() - MAC_EPOCH) / 1000);
+
 interface FxRow {
   rowid: number;
   guid: string;
@@ -587,7 +589,9 @@ async function writeFixtureChatDb(file: string, rows: FxRow[]): Promise<void> {
     await run(`INSERT INTO chat (ROWID, account_login, display_name) VALUES (?, ?, NULL)`, [id, login]);
     for (const m of members) await run(`INSERT INTO chat_handle_join (chat_id, handle_id) VALUES (?, ?)`, [id, m]);
   }
-  const nowSec = Math.floor((Date.now() - MAC_EPOCH) / 1000);
+  // One clock for every fixture write in this file: two chat.db files written a second apart must
+  // describe the same messages (C-FAST-11 compares stored rows column by column).
+  const nowSec = FIXTURE_NOW_SEC;
   for (const r of rows) {
     await run(`INSERT INTO message VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`, [
       r.rowid,
@@ -941,6 +945,14 @@ macOnly("the fast run over a real chat.db (selection sweep, states, mark, sink)"
       rows: range(1, 20, (n) => (n === 13 ? { chat: null } : {})),
       expectNew: [...g(11, 12), ...gr(14, 20)],
       expectNext: 20,
+    },
+    {
+      name: "a row with no chat link at or below the mark (re-read in the overlap, never stored): it holds nothing; new rows advance the mark",
+      seed: range(1, 20).filter((r) => r.rowid !== 13),
+      mark: 20,
+      rows: range(1, 25, (n) => (n === 13 ? { chat: null } : {})),
+      expectNew: gr(21, 25),
+      expectNext: 25,
     },
     { name: "300 skipped-by-rule rows (no text, no attachment) above M: mark X", seed: range(1, 10), mark: 10, rows: [...range(1, 10), ...range(11, 310, () => ({ text: "" }))], expectNew: [], expectNext: 310 },
     {
