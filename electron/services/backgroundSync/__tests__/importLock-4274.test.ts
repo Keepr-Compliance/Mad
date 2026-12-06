@@ -118,6 +118,23 @@ describe("ImportLock (BACKLOG-4274 C3)", () => {
     if (r.result === "ok") r.lease.release();
   });
 
+  it("Q4: a click during a background EMAIL run aborts its signal; the click gets its lease once the run ends", async () => {
+    const { lock } = makeLock();
+    let seen: AbortSignal | null = null;
+    const run = lock.runBackground("email", (signal) => {
+      seen = signal;
+      // The fake email step ends only when it is told to stop.
+      return new Promise<boolean>((resolve) => signal.addEventListener("abort", () => resolve(true), { once: true }));
+    });
+    const click = lock.beforeInteractive();
+    await jest.advanceTimersByTimeAsync(INTERACTIVE_WAIT_MS);
+    const r = await click;
+    expect(seen!.aborted).toBe(true);
+    expect(r.result).toBe("ok");
+    expect(await run).toEqual({ ran: true, value: true });
+    if (r.result === "ok") r.lease.release();
+  });
+
   it("a click during a FAST run does not abort it, and waits for it", async () => {
     const { lock } = makeLock();
     let seen: AbortSignal | null = null;
