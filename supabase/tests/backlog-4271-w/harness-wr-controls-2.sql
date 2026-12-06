@@ -28,7 +28,7 @@ $guard4273w$;
 SET LOCAL statement_timeout = '25s';
 DO $stage4273w$
 DECLARE
-  r jsonb := jsonb_build_object('mode', 'controls-2', 'scaffold', true);
+  r jsonb := jsonb_build_object('mode', 'controls-2', 'scaffold', false);
   res text;
   cut boolean := false;
   t_u timestamptz;
@@ -659,8 +659,18 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     res := NULL;
     wo := NULL;
     BEGIN   /*UNIT:CW4_one_history_row_per_part*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; x jsonb; y jsonb; z jsonb; t jsonb; r jsonb; s0 jsonb; s1 jsonb; dd jsonb;
+      BEGIN
+        PERFORM set_config('fx.hid', coalesce(((SELECT coalesce(max(h.id), 0) FROM public.cloud_todo_history h))::text, 'null'), true);
+        PERFORM set_config('fx.o0', coalesce(((SELECT count(*) FROM public.cloud_todo_ops o WHERE o.owner_user_id = pg_temp.f('A')))::text, 'null'), true);
+        v := pg_temp.j(pg_temp.tool('mcp_update_todo', 'KT', format('%L, %L::jsonb, %L', pg_temp.s('iM1'), '{"done":true,"title":"Call the lender today"}', NULL)));
+        wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(v) = 'object' AND (v ->> 'ok') = 'true'
+              THEN 'ok' ELSE coalesce(v ->> 'error', 'no answer') END END;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        dd := (SELECT jsonb_agg(jsonb_build_object('part', h.part, 'kind', h.actor_kind, 'ref', h.actor_ref, 'label', h.actor_label, 'outcome', h.outcome) ORDER BY h.part)
+               FROM public.cloud_todo_history h WHERE h.owner_user_id = pg_temp.f('A') AND h.id > current_setting('fx.hid')::bigint AND h.kind = 'change');
+        res := pg_temp.pass(v ->> 'ok' = 'true' AND v -> 'result' ->> 'status' = 'applied' AND (SELECT count(*) FROM public.cloud_todo_history h WHERE h.owner_user_id = pg_temp.f('A') AND h.id > current_setting('fx.hid')::bigint AND h.kind = 'change') = 2 AND (SELECT count(*) FROM public.cloud_todo_history h WHERE h.owner_user_id = pg_temp.f('A') AND h.id > current_setting('fx.hid')::bigint AND h.kind = 'conflict') = 0 AND (SELECT count(*) FROM public.cloud_todo_ops o WHERE o.owner_user_id = pg_temp.f('A')) = current_setting('fx.o0')::bigint + 2 AND dd = jsonb_build_array(jsonb_build_object('part', 'done', 'kind', 'ai_app', 'ref', pg_temp.s('KT'), 'label', 'ChatGPT', 'outcome', 'applied'), jsonb_build_object('part', 'title', 'kind', 'ai_app', 'ref', pg_temp.s('KT'), 'label', 'ChatGPT', 'outcome', 'applied')) AND (SELECT string_agg(lx.outcome, ',' ORDER BY lx.id) FROM (SELECT l.id, l.outcome FROM public.mcp_call_log l WHERE l.connection_id = pg_temp.f('KT') AND l.event = 'call' ORDER BY l.id DESC LIMIT 1) lx) = 'ok' AND (SELECT rows_returned FROM public.mcp_call_log WHERE connection_id = pg_temp.f('KT') ORDER BY id DESC LIMIT 1) = 2, left(jsonb_build_object('v', v, 'w', w, 'x', x, 'y', y, 'z', z, 't', t, 'dd', dd)::text, 900));
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -680,8 +690,15 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     res := NULL;
     wo := NULL;
     BEGIN   /*UNIT:CW4_label_from_provider_not_client*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; x jsonb; y jsonb; z jsonb; t jsonb; r jsonb; s0 jsonb; s1 jsonb; dd jsonb;
+      BEGIN
+        PERFORM set_config('fx.hid', coalesce(((SELECT coalesce(max(h.id), 0) FROM public.cloud_todo_history h))::text, 'null'), true);
+        v := pg_temp.j(pg_temp.tool('mcp_add_todo', 'KT', format('%L, %L, %L, %L, %L', pg_temp.s('dD'), 'Added by the app', NULL, NULL, NULL)));
+        wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(v) = 'object' AND (v ->> 'ok') = 'true'
+              THEN 'ok' ELSE coalesce(v ->> 'error', 'no answer') END END;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        res := pg_temp.pass(v ->> 'ok' = 'true' AND v -> 'result' ->> 'status' = 'added' AND (SELECT client_name FROM public.mcp_connections WHERE id = pg_temp.f('KT')) = 'You' AND (SELECT h.actor_label = 'ChatGPT' AND h.actor_kind = 'ai_app' AND h.actor_ref = pg_temp.s('KT') FROM public.cloud_todo_history h      WHERE h.owner_user_id = pg_temp.f('A') AND h.id > current_setting('fx.hid')::bigint AND h.entity = 'item' AND h.part = 'created') AND (SELECT created_by_kind = 'ai_app' AND created_by_ref = pg_temp.s('KT') FROM public.cloud_deal_checklist_items WHERE id = (v -> 'result' -> 'item' ->> 'item_id')::uuid), left(jsonb_build_object('v', v, 'w', w, 'x', x, 'y', y, 'z', z, 't', t, 'dd', dd)::text, 900));
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -701,8 +718,36 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     res := NULL;
     wo := NULL;
     BEGIN   /*UNIT:CW4_two_apps_two_refs*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; x jsonb; y jsonb; z jsonb; t jsonb; r jsonb; s0 jsonb; s1 jsonb; dd jsonb;
+      BEGIN
+        -- a second app of A (claude.ai, mcp:todos) through the real path; its exchange replaces KR inside this unit only
+        PERFORM set_config('fx.code_KT2', encode(sha256(convert_to('fx4273-code-KT2-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+        PERFORM set_config('fx.at_KT2', encode(pg_temp.dg('KT2'), 'hex'), true);
+        PERFORM set_config('fx.rt_KT2', encode(sha256(convert_to('fx4273-rt-KT2-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+        r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_authorize_begin(current_setting(''fx.secret''), current_setting(''fx.client''), ''https://claude.ai/api/mcp/auth_callback'', current_setting(''fx.chal''), ''S256'', current_setting(''fx.res''), ''mcp:todos'', NULL, decode(current_setting(''fx.bind''), ''hex''), decode(current_setting(''fx.ip''), ''hex''))', 'anon'));
+        PERFORM pg_temp.fx_check('begin KT2', r ->> 'ok' = 'true');
+        w := pg_temp.as_user('A', 'mcp_authorize_view', '%L, %L::bytea', r ->> 'request_id', '\x' || current_setting('fx.bind'));
+        PERFORM pg_temp.fx_check('view KT2', w ->> 'ok' = 'true');
+        w := pg_temp.as_user('A', 'mcp_authorize_approve', '%L, %L::bytea, %L, %L::bytea', r ->> 'request_id', '\x' || current_setting('fx.bind'),
+                             w ->> 'nonce', '\x' || current_setting('fx.code_KT2'));
+        PERFORM pg_temp.fx_check('approve KT2', w ->> 'ok' = 'true');
+        r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_exchange_code(current_setting(''fx.secret''), decode(current_setting(''fx.code_KT2''), ''hex''), current_setting(''fx.verifier''), current_setting(''fx.client''), ''https://claude.ai/api/mcp/auth_callback'', current_setting(''fx.res''), decode(current_setting(''fx.at_KT2''), ''hex''), decode(current_setting(''fx.rt_KT2''), ''hex''))', 'anon'));
+        PERFORM pg_temp.fx_check('exchange KT2', r ->> 'ok' = 'true');
+        PERFORM pg_temp.put('KT2', (SELECT c.id FROM public.mcp_connections c WHERE c.user_id = pg_temp.f('A') AND c.redirect_uri = 'https://claude.ai/api/mcp/auth_callback' AND c.status = 'active'));
+        PERFORM pg_temp.fx_check('connection KT2 active', pg_temp.f('KT2') IS NOT NULL);
+        PERFORM set_config('fx.hid', coalesce(((SELECT coalesce(max(h.id), 0) FROM public.cloud_todo_history h))::text, 'null'), true);
+        v := pg_temp.j(pg_temp.tool('mcp_update_todo', 'KT2', format('%L, %L::jsonb, %L', pg_temp.s('iM1'), '{"done":true}', NULL)));
+        wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(v) = 'object' AND (v ->> 'ok') = 'true'
+              THEN 'ok' ELSE coalesce(v ->> 'error', 'no answer') END END;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        w := pg_temp.j(pg_temp.tool('mcp_update_todo', 'KT', format('%L, %L::jsonb, %L', pg_temp.s('iM1'), '{"title":"Call the lender now"}', NULL)));
+        wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(w) = 'object' AND (w ->> 'ok') = 'true'
+              THEN 'ok' ELSE coalesce(w ->> 'error', 'no answer') END END;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        dd := (SELECT jsonb_agg(jsonb_build_array(h.part, h.actor_ref, h.actor_label) ORDER BY h.id) FROM public.cloud_todo_history h
+               WHERE h.owner_user_id = pg_temp.f('A') AND h.id > current_setting('fx.hid')::bigint AND h.kind = 'change');
+        res := pg_temp.pass(pg_temp.f('KT2') IS NOT NULL AND (SELECT provider FROM public.mcp_connections WHERE id = pg_temp.f('KT2')) = 'anthropic' AND v ->> 'ok' = 'true' AND v -> 'result' ->> 'status' = 'applied' AND w ->> 'ok' = 'true' AND w -> 'result' ->> 'status' = 'applied' AND dd = jsonb_build_array(jsonb_build_array('done', pg_temp.s('KT2'), 'Claude'), jsonb_build_array('title', pg_temp.s('KT'), 'ChatGPT')), left(jsonb_build_object('v', v, 'w', w, 'x', x, 'y', y, 'z', z, 't', t, 'dd', dd)::text, 900));
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -722,8 +767,17 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     res := NULL;
     wo := NULL;
     BEGIN   /*UNIT:CW4_pull_carries_app*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; x jsonb; y jsonb; z jsonb; t jsonb; r jsonb; s0 jsonb; s1 jsonb; dd jsonb;
+      BEGIN
+        PERFORM set_config('fx.ia', pg_temp.s('IA'), true);
+        v := pg_temp.j(pg_temp.tool('mcp_update_todo', 'KT', format('%L, %L::jsonb, %L', pg_temp.s('iM1'), '{"done":true}', NULL)));
+        wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(v) = 'object' AND (v ->> 'ok') = 'true'
+              THEN 'ok' ELSE coalesce(v ->> 'error', 'no answer') END END;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        w := pg_temp.j(pg_temp.call_as(pg_temp.f('A'), 'SELECT public.cloud_todo_pull(current_setting(''fx.A'')::uuid, current_setting(''fx.ia'')::uuid, 0, 500, NULL)', 'authenticated'));
+        x := (SELECT e FROM jsonb_array_elements(w -> 'rows') e WHERE e ->> 'entity' = 'item' AND e ->> 'cloud_id' = pg_temp.s('iM1') ORDER BY (e ->> 'change_seq')::bigint DESC LIMIT 1);
+        res := pg_temp.pass(v ->> 'ok' = 'true' AND v -> 'result' ->> 'status' = 'applied' AND w ->> 'ok' = 'true' AND x -> 'parts' -> 'done' ->> 'app' = 'openai' AND x -> 'parts' -> 'done' ->> 'by' = 'ai_app:' || pg_temp.s('KT') AND (x -> 'parts' -> 'note' ->> 'app') IS NULL, left(jsonb_build_object('v', v, 'w', w, 'x', x, 'y', y, 'z', z, 't', t, 'dd', dd)::text, 900));
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -743,8 +797,19 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     res := NULL;
     wo := NULL;
     BEGIN   /*UNIT:CW4b_no_write_outside_set_update*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; x jsonb; y jsonb; z jsonb; t jsonb; r jsonb; s0 jsonb; s1 jsonb; dd jsonb;
+      BEGIN
+        s0 := (SELECT coalesce(jsonb_object_agg(q.k, q.v), '{}'::jsonb) FROM (SELECT n.nspname || '.' || c.relname AS k, jsonb_build_array(sum(sx.n_tup_ins), sum(sx.n_tup_upd), sum(sx.n_tup_del)) AS v FROM pg_catalog.pg_stat_xact_all_tables sx JOIN pg_catalog.pg_class c ON c.oid = coalesce((SELECT o.oid FROM pg_catalog.pg_class o WHERE o.reltoastrelid = sx.relid), sx.relid) JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace GROUP BY 1) q);
+        v := pg_temp.j(pg_temp.tool('mcp_update_todo', 'KT', format('%L, %L::jsonb, %L', pg_temp.s('iM1'), '{"done":true,"note":"A note from the app"}', NULL)));
+        s1 := (SELECT coalesce(jsonb_object_agg(q.k, q.v), '{}'::jsonb) FROM (SELECT n.nspname || '.' || c.relname AS k, jsonb_build_array(sum(sx.n_tup_ins), sum(sx.n_tup_upd), sum(sx.n_tup_del)) AS v FROM pg_catalog.pg_stat_xact_all_tables sx JOIN pg_catalog.pg_class c ON c.oid = coalesce((SELECT o.oid FROM pg_catalog.pg_class o WHERE o.reltoastrelid = sx.relid), sx.relid) JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace GROUP BY 1) q);
+        wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(v) = 'object' AND (v ->> 'ok') = 'true'
+              THEN 'ok' ELSE coalesce(v ->> 'error', 'no answer') END END;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        dd := (SELECT coalesce(jsonb_object_agg(a.key, jsonb_build_array((a.value ->> 0)::bigint - coalesce((b.value ->> 0)::bigint, 0),
+                 (a.value ->> 1)::bigint - coalesce((b.value ->> 1)::bigint, 0), (a.value ->> 2)::bigint - coalesce((b.value ->> 2)::bigint, 0))), '{}'::jsonb)
+               FROM jsonb_each(s1) a LEFT JOIN jsonb_each(s0) b ON b.key = a.key WHERE a.value IS DISTINCT FROM b.value);
+        res := pg_temp.pass(v ->> 'ok' = 'true' AND v -> 'result' ->> 'status' = 'applied' AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys(dd) k WHERE k <> ALL (ARRAY['public.mcp_connections', 'public.mcp_call_log', 'public.mcp_rate_counters', 'public.cloud_todo_feed_head', 'public.cloud_deal_checklists', 'public.cloud_deal_checklist_items', 'public.cloud_todo_history', 'public.cloud_todo_ops'])) AND coalesce((dd -> 'public.cloud_todo_history' ->> 0)::bigint, 0) >= 1, left(jsonb_build_object('v', v, 'w', w, 'x', x, 'y', y, 'z', z, 't', t, 'dd', dd)::text, 900));
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -764,8 +829,19 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     res := NULL;
     wo := NULL;
     BEGIN   /*UNIT:CW4b_no_write_outside_set_add*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; x jsonb; y jsonb; z jsonb; t jsonb; r jsonb; s0 jsonb; s1 jsonb; dd jsonb;
+      BEGIN
+        s0 := (SELECT coalesce(jsonb_object_agg(q.k, q.v), '{}'::jsonb) FROM (SELECT n.nspname || '.' || c.relname AS k, jsonb_build_array(sum(sx.n_tup_ins), sum(sx.n_tup_upd), sum(sx.n_tup_del)) AS v FROM pg_catalog.pg_stat_xact_all_tables sx JOIN pg_catalog.pg_class c ON c.oid = coalesce((SELECT o.oid FROM pg_catalog.pg_class o WHERE o.reltoastrelid = sx.relid), sx.relid) JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace GROUP BY 1) q);
+        v := pg_temp.j(pg_temp.tool('mcp_add_todo', 'KT', format('%L, %L, %L, %L, %L', pg_temp.s('dD'), 'Counted add', NULL, NULL, NULL)));
+        s1 := (SELECT coalesce(jsonb_object_agg(q.k, q.v), '{}'::jsonb) FROM (SELECT n.nspname || '.' || c.relname AS k, jsonb_build_array(sum(sx.n_tup_ins), sum(sx.n_tup_upd), sum(sx.n_tup_del)) AS v FROM pg_catalog.pg_stat_xact_all_tables sx JOIN pg_catalog.pg_class c ON c.oid = coalesce((SELECT o.oid FROM pg_catalog.pg_class o WHERE o.reltoastrelid = sx.relid), sx.relid) JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace GROUP BY 1) q);
+        wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(v) = 'object' AND (v ->> 'ok') = 'true'
+              THEN 'ok' ELSE coalesce(v ->> 'error', 'no answer') END END;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        dd := (SELECT coalesce(jsonb_object_agg(a.key, jsonb_build_array((a.value ->> 0)::bigint - coalesce((b.value ->> 0)::bigint, 0),
+                 (a.value ->> 1)::bigint - coalesce((b.value ->> 1)::bigint, 0), (a.value ->> 2)::bigint - coalesce((b.value ->> 2)::bigint, 0))), '{}'::jsonb)
+               FROM jsonb_each(s1) a LEFT JOIN jsonb_each(s0) b ON b.key = a.key WHERE a.value IS DISTINCT FROM b.value);
+        res := pg_temp.pass(v ->> 'ok' = 'true' AND v -> 'result' ->> 'status' = 'added' AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys(dd) k WHERE k <> ALL (ARRAY['public.mcp_connections', 'public.mcp_call_log', 'public.mcp_rate_counters', 'public.cloud_todo_feed_head', 'public.cloud_deal_checklists', 'public.cloud_deal_checklist_items', 'public.cloud_todo_history', 'public.cloud_todo_ops'])) AND coalesce((dd -> 'public.cloud_todo_history' ->> 0)::bigint, 0) >= 1, left(jsonb_build_object('v', v, 'w', w, 'x', x, 'y', y, 'z', z, 't', t, 'dd', dd)::text, 900));
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -785,8 +861,19 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     res := NULL;
     wo := NULL;
     BEGIN   /*UNIT:CW4b_no_write_outside_set_remove*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; x jsonb; y jsonb; z jsonb; t jsonb; r jsonb; s0 jsonb; s1 jsonb; dd jsonb;
+      BEGIN
+        s0 := (SELECT coalesce(jsonb_object_agg(q.k, q.v), '{}'::jsonb) FROM (SELECT n.nspname || '.' || c.relname AS k, jsonb_build_array(sum(sx.n_tup_ins), sum(sx.n_tup_upd), sum(sx.n_tup_del)) AS v FROM pg_catalog.pg_stat_xact_all_tables sx JOIN pg_catalog.pg_class c ON c.oid = coalesce((SELECT o.oid FROM pg_catalog.pg_class o WHERE o.reltoastrelid = sx.relid), sx.relid) JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace GROUP BY 1) q);
+        v := pg_temp.j(pg_temp.tool('mcp_remove_todo', 'KT', format('%L, %L', pg_temp.s('iM2'), NULL)));
+        s1 := (SELECT coalesce(jsonb_object_agg(q.k, q.v), '{}'::jsonb) FROM (SELECT n.nspname || '.' || c.relname AS k, jsonb_build_array(sum(sx.n_tup_ins), sum(sx.n_tup_upd), sum(sx.n_tup_del)) AS v FROM pg_catalog.pg_stat_xact_all_tables sx JOIN pg_catalog.pg_class c ON c.oid = coalesce((SELECT o.oid FROM pg_catalog.pg_class o WHERE o.reltoastrelid = sx.relid), sx.relid) JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace GROUP BY 1) q);
+        wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(v) = 'object' AND (v ->> 'ok') = 'true'
+              THEN 'ok' ELSE coalesce(v ->> 'error', 'no answer') END END;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        dd := (SELECT coalesce(jsonb_object_agg(a.key, jsonb_build_array((a.value ->> 0)::bigint - coalesce((b.value ->> 0)::bigint, 0),
+                 (a.value ->> 1)::bigint - coalesce((b.value ->> 1)::bigint, 0), (a.value ->> 2)::bigint - coalesce((b.value ->> 2)::bigint, 0))), '{}'::jsonb)
+               FROM jsonb_each(s1) a LEFT JOIN jsonb_each(s0) b ON b.key = a.key WHERE a.value IS DISTINCT FROM b.value);
+        res := pg_temp.pass(v ->> 'ok' = 'true' AND v -> 'result' ->> 'status' = 'removed' AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys(dd) k WHERE k <> ALL (ARRAY['public.mcp_connections', 'public.mcp_call_log', 'public.mcp_rate_counters', 'public.cloud_todo_feed_head', 'public.cloud_deal_checklists', 'public.cloud_deal_checklist_items', 'public.cloud_todo_history', 'public.cloud_todo_ops'])) AND coalesce((dd -> 'public.cloud_todo_history' ->> 0)::bigint, 0) >= 1, left(jsonb_build_object('v', v, 'w', w, 'x', x, 'y', y, 'z', z, 't', t, 'dd', dd)::text, 900));
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -806,8 +893,19 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     res := NULL;
     wo := NULL;
     BEGIN   /*UNIT:CW4b_no_write_outside_set_restore*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; x jsonb; y jsonb; z jsonb; t jsonb; r jsonb; s0 jsonb; s1 jsonb; dd jsonb;
+      BEGIN
+        s0 := (SELECT coalesce(jsonb_object_agg(q.k, q.v), '{}'::jsonb) FROM (SELECT n.nspname || '.' || c.relname AS k, jsonb_build_array(sum(sx.n_tup_ins), sum(sx.n_tup_upd), sum(sx.n_tup_del)) AS v FROM pg_catalog.pg_stat_xact_all_tables sx JOIN pg_catalog.pg_class c ON c.oid = coalesce((SELECT o.oid FROM pg_catalog.pg_class o WHERE o.reltoastrelid = sx.relid), sx.relid) JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace GROUP BY 1) q);
+        v := pg_temp.j(pg_temp.tool('mcp_restore_todo', 'KT', format('%L, %L', pg_temp.s('iM3'), NULL)));
+        s1 := (SELECT coalesce(jsonb_object_agg(q.k, q.v), '{}'::jsonb) FROM (SELECT n.nspname || '.' || c.relname AS k, jsonb_build_array(sum(sx.n_tup_ins), sum(sx.n_tup_upd), sum(sx.n_tup_del)) AS v FROM pg_catalog.pg_stat_xact_all_tables sx JOIN pg_catalog.pg_class c ON c.oid = coalesce((SELECT o.oid FROM pg_catalog.pg_class o WHERE o.reltoastrelid = sx.relid), sx.relid) JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace GROUP BY 1) q);
+        wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(v) = 'object' AND (v ->> 'ok') = 'true'
+              THEN 'ok' ELSE coalesce(v ->> 'error', 'no answer') END END;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        dd := (SELECT coalesce(jsonb_object_agg(a.key, jsonb_build_array((a.value ->> 0)::bigint - coalesce((b.value ->> 0)::bigint, 0),
+                 (a.value ->> 1)::bigint - coalesce((b.value ->> 1)::bigint, 0), (a.value ->> 2)::bigint - coalesce((b.value ->> 2)::bigint, 0))), '{}'::jsonb)
+               FROM jsonb_each(s1) a LEFT JOIN jsonb_each(s0) b ON b.key = a.key WHERE a.value IS DISTINCT FROM b.value);
+        res := pg_temp.pass(v ->> 'ok' = 'true' AND v -> 'result' ->> 'status' = 'restored' AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys(dd) k WHERE k <> ALL (ARRAY['public.mcp_connections', 'public.mcp_call_log', 'public.mcp_rate_counters', 'public.cloud_todo_feed_head', 'public.cloud_deal_checklists', 'public.cloud_deal_checklist_items', 'public.cloud_todo_history', 'public.cloud_todo_ops'])) AND coalesce((dd -> 'public.cloud_todo_history' ->> 0)::bigint, 0) >= 1, left(jsonb_build_object('v', v, 'w', w, 'x', x, 'y', y, 'z', z, 't', t, 'dd', dd)::text, 900));
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -827,8 +925,19 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     res := NULL;
     wo := NULL;
     BEGIN   /*UNIT:CW4b_no_write_outside_set_refused*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; x jsonb; y jsonb; z jsonb; t jsonb; r jsonb; s0 jsonb; s1 jsonb; dd jsonb;
+      BEGIN
+        s0 := (SELECT coalesce(jsonb_object_agg(q.k, q.v), '{}'::jsonb) FROM (SELECT n.nspname || '.' || c.relname AS k, jsonb_build_array(sum(sx.n_tup_ins), sum(sx.n_tup_upd), sum(sx.n_tup_del)) AS v FROM pg_catalog.pg_stat_xact_all_tables sx JOIN pg_catalog.pg_class c ON c.oid = coalesce((SELECT o.oid FROM pg_catalog.pg_class o WHERE o.reltoastrelid = sx.relid), sx.relid) JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace GROUP BY 1) q);
+        v := pg_temp.j(pg_temp.tool('mcp_update_todo', 'KR', format('%L, %L::jsonb, %L', pg_temp.s('iM1'), '{"done":true}', NULL)));
+        s1 := (SELECT coalesce(jsonb_object_agg(q.k, q.v), '{}'::jsonb) FROM (SELECT n.nspname || '.' || c.relname AS k, jsonb_build_array(sum(sx.n_tup_ins), sum(sx.n_tup_upd), sum(sx.n_tup_del)) AS v FROM pg_catalog.pg_stat_xact_all_tables sx JOIN pg_catalog.pg_class c ON c.oid = coalesce((SELECT o.oid FROM pg_catalog.pg_class o WHERE o.reltoastrelid = sx.relid), sx.relid) JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace GROUP BY 1) q);
+        wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(v) = 'object' AND (v ->> 'ok') = 'true'
+              THEN 'ok' ELSE coalesce(v ->> 'error', 'no answer') END END;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        dd := (SELECT coalesce(jsonb_object_agg(a.key, jsonb_build_array((a.value ->> 0)::bigint - coalesce((b.value ->> 0)::bigint, 0),
+                 (a.value ->> 1)::bigint - coalesce((b.value ->> 1)::bigint, 0), (a.value ->> 2)::bigint - coalesce((b.value ->> 2)::bigint, 0))), '{}'::jsonb)
+               FROM jsonb_each(s1) a LEFT JOIN jsonb_each(s0) b ON b.key = a.key WHERE a.value IS DISTINCT FROM b.value);
+        res := pg_temp.pass(v ->> 'ok' = 'false' AND v ->> 'error' = 'read_only' AND coalesce((dd -> 'public.cloud_todo_history' ->> 0)::bigint, 0) = 0 AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys(dd) k WHERE k <> ALL (ARRAY['public.mcp_connections', 'public.mcp_call_log', 'public.mcp_rate_counters'])) AND coalesce((dd -> 'public.mcp_call_log' ->> 0)::bigint, 0) >= 1, left(jsonb_build_object('v', v, 'w', w, 'x', x, 'y', y, 'z', z, 't', t, 'dd', dd)::text, 900));
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -848,8 +957,18 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     res := NULL;
     wo := NULL;
     BEGIN   /*UNIT:CWA_partial_refusal_writes_nothing*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; x jsonb; y jsonb; z jsonb; t jsonb; r jsonb; s0 jsonb; s1 jsonb; dd jsonb;
+      BEGIN
+        PERFORM set_config('fx.r1', coalesce(((SELECT md5(ci::text) FROM public.cloud_deal_checklist_items ci WHERE ci.id = pg_temp.f('iT1')))::text, 'null'), true);
+        PERFORM set_config('fx.hid', coalesce(((SELECT coalesce(max(h.id), 0) FROM public.cloud_todo_history h))::text, 'null'), true);
+        PERFORM set_config('fx.o0', coalesce(((SELECT count(*) FROM public.cloud_todo_ops o WHERE o.owner_user_id = pg_temp.f('A')))::text, 'null'), true);
+        PERFORM set_config('fx.d0', coalesce((coalesce((SELECT sum(rc.count) FROM public.mcp_rate_counters rc WHERE rc.bucket = 'todo_write_user:' || pg_temp.s('A')), 0))::text, 'null'), true);
+        v := pg_temp.j(pg_temp.tool('mcp_update_todo', 'KT', format('%L, %L::jsonb, %L', pg_temp.s('iT1'), '{"done":true,"title":"x"}', NULL)));
+        wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(v) = 'object' AND (v ->> 'ok') = 'true'
+              THEN 'ok' ELSE coalesce(v ->> 'error', 'no answer') END END;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        res := pg_temp.pass(v ->> 'ok' = 'true' AND v -> 'result' ->> 'status' = 'not_allowed' AND (SELECT md5(ci::text) FROM public.cloud_deal_checklist_items ci WHERE ci.id = pg_temp.f('iT1')) = current_setting('fx.r1') AND (SELECT count(*) FROM public.cloud_todo_history h WHERE h.owner_user_id = pg_temp.f('A') AND h.id > current_setting('fx.hid')::bigint) = 0 AND (SELECT count(*) FROM public.cloud_todo_ops o WHERE o.owner_user_id = pg_temp.f('A')) = current_setting('fx.o0')::bigint AND coalesce((SELECT sum(rc.count) FROM public.mcp_rate_counters rc WHERE rc.bucket = 'todo_write_user:' || pg_temp.s('A')), 0) = current_setting('fx.d0')::numeric + 2 AND (SELECT string_agg(lx.outcome, ',' ORDER BY lx.id) FROM (SELECT l.id, l.outcome FROM public.mcp_call_log l WHERE l.connection_id = pg_temp.f('KT') AND l.event = 'call' ORDER BY l.id DESC LIMIT 1) lx) = 'refused', left(jsonb_build_object('v', v, 'w', w, 'x', x, 'y', y, 'z', z, 't', t, 'dd', dd)::text, 900));
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;

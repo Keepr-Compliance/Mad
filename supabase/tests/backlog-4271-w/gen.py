@@ -72,7 +72,7 @@ MU._CONTROL_OF = {k: v[0] for k, v in M.MUTANT_RESULTS.items()}
 MUT_UNITS, MUT_BODIES, DECLARED, ANCHORS, COMMITTED = MU.build(FX, CONTROLS, MIG_DIR, PINS)
 # The stages whose fixture and unit bodies are written (the build order of plan R2.8; a stage not listed keeps the
 # kit's placeholders, and its report reads NOT OK)
-BUILT = ['fixtures', 'structure']
+BUILT = ['fixtures', 'structure', 'controls-1', 'controls-2', 'controls-3', 'controls-4', 'controls-5']
 _ALL_UNITS = {**FX_UNITS, **MUT_UNITS}
 # the fixture is written with the fixtures stage (every stage builds the same fixture; structure a minimal one)
 M.FIXTURE_BODY = FIXTURE_BODIES if 'fixtures' in BUILT else {}

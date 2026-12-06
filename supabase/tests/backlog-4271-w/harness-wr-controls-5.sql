@@ -31,7 +31,7 @@ $guard4273w$;
 SET LOCAL statement_timeout = '25s';
 DO $stage4273w$
 DECLARE
-  r jsonb := jsonb_build_object('mode', 'controls-5', 'scaffold', true);
+  r jsonb := jsonb_build_object('mode', 'controls-5', 'scaffold', false);
   res text;
   cut boolean := false;
   t_u timestamptz;
@@ -671,8 +671,13 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
       IF n_other > 0 THEN
         res := 'NOT_CALLED_OTHER_OWNERS_ROWS';
       ELSE
-        -- placeholder unit: replaced by the unit's real body when its stage is built
-        res := 'PLACEHOLDER';
+        DECLARE v jsonb; w jsonb; x jsonb; y jsonb; z jsonb; t jsonb; r jsonb; s0 jsonb; s1 jsonb; dd jsonb;
+        BEGIN
+          w := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.ai_app_notice_claim(50)', 'service_role'));
+          s0 := current_setting('fx.notes0')::jsonb;
+          s1 := current_setting('fx.notes1')::jsonb;
+          res := pg_temp.pass(current_setting('fx.claim_write') = 'applied' AND jsonb_array_length(s0) >= 1 AND s1 = s0 AND jsonb_typeof(w) = 'array' AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(w) e WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(s0) b WHERE b ->> 0 = e ->> 'id')), left(jsonb_build_object('v', v, 'w', w, 'x', x, 'y', y, 'z', z, 't', t, 'dd', dd)::text, 900));
+        END;
       END IF;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
