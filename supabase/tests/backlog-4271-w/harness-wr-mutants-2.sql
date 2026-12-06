@@ -31,7 +31,7 @@ $guard4273w$;
 SET LOCAL statement_timeout = '25s';
 DO $stage4273w$
 DECLARE
-  r jsonb := jsonb_build_object('mode', 'mutants-2', 'scaffold', true);
+  r jsonb := jsonb_build_object('mode', 'mutants-2', 'scaffold', false);
   res text;
   cut boolean := false;
   t_u timestamptz;
@@ -662,8 +662,276 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     res := NULL;
     wo := NULL;
     BEGIN   /*UNIT:W4m_kind_cloud_user*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; x jsonb; y jsonb; z jsonb; t jsonb; r jsonb; s0 jsonb; s1 jsonb; dd jsonb;
+      BEGIN
+        -- mutant W4m_kind_cloud_user: _mcp_todo_call: jsonb_build_object('kind', 'ai_app', 'ref', g.connection_id::text,; its control CW4_one_history_row_per_part
+        EXECUTE $mutw$CREATE OR REPLACE FUNCTION public._mcp_todo_call(p_secret text, p_at_digest bytea, p_resource text, p_tool text, a jsonb)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
+DECLARE
+  g       public.mcp_gate;
+  v_t0    timestamptz := clock_timestamp();
+  v_b     text;
+  v_uuid  text := '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
+  v_item  uuid;
+  v_deal  uuid;
+  v_req   text := a ->> 'request_id';
+  v_ch    jsonb := a -> 'changes';
+  v_ops   jsonb := '[]'::jsonb;
+  v_key   text;
+  v_op    jsonb;
+  v_note_op uuid;
+  v_res   jsonb;
+  v_r     jsonb;
+  v_st    text;
+  v_first text;
+  v_wrote integer := 0;
+  v_any   boolean := false;
+  v_c0    text;
+  v_s0    text;
+  v_r0    text;
+  v_lt0   text;
+  v_old   jsonb;
+  v_order integer;
+  v_out   text;
+  v_frame jsonb;
+  v_uid   uuid;
+  v_n     integer;
+  v_inst  uuid;
+BEGIN
+  IF public._mcp_secret_ok(p_secret) IS NOT TRUE THEN
+    RETURN public._mcp_refuse('not_connected');
+  END IF;
+  -- which of the three claim settings PostgREST set on entry, as three booleans (no value is logged)
+  RAISE LOG 'mcp_todo_call claims_on_entry claims=% sub=% role=%',                                 /*CLAIMS:observe*/
+    current_setting('request.jwt.claims', true) IS NOT NULL, current_setting('request.jwt.claim.sub', true) IS NOT NULL,
+    current_setting('request.jwt.claim.role', true) IS NOT NULL;
+  -- Lock order: the owner's settings row FOR SHARE first, before _mcp_enter locks the connection row, as every
+  -- other writer takes settings first (turn-off: settings, head, rows, then the connections). The owner is read
+  -- here without a lock and checked again against _mcp_enter's answer.
+  SELECT c.user_id INTO v_uid
+    FROM public.mcp_tokens t
+    JOIN public.mcp_connections c ON c.id = t.connection_id
+    JOIN public.mcp_settings s ON s.id
+   WHERE t.token_sha256 = sha256(p_at_digest)
+     AND octet_length(p_at_digest) = 32
+     AND t.kind = 'access'
+     AND t.expires_at > now()
+     AND t.pepper_version = s.pepper_version
+     AND c.status = 'active'
+     AND c.resource = p_resource;
+  IF v_uid IS NOT NULL THEN
+    v_lt0 := current_setting('lock_timeout');
+    PERFORM set_config('lock_timeout', '2s', true);
+    BEGIN
+      PERFORM 1 FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid FOR SHARE;           /*LOCK:settings_first*/
+    EXCEPTION WHEN lock_not_available THEN
+      PERFORM set_config('lock_timeout', v_lt0, true);
+      RETURN public._mcp_refuse('busy');
+    END;
+    PERFORM set_config('lock_timeout', v_lt0, true);
+  END IF;
+  g := public._mcp_enter(p_at_digest, p_resource, p_tool);
+  IF g.outcome IS DISTINCT FROM 'ok' THEN
+    RETURN public._mcp_refuse(g.outcome);
+  END IF;
+  IF g.user_id IS DISTINCT FROM v_uid THEN                                                         /*LOCK:same_user*/
+    PERFORM public._mcp_finish(g.call_id, 'not_connected', 0, v_t0);
+    RETURN public._mcp_refuse('not_connected');
+  END IF;
+  IF public._mcp_conn_can_write(g.connection_id) IS NOT TRUE THEN                                  /*WRITE:gate*/
+    PERFORM public._mcp_finish(g.call_id, 'read_only', 0, v_t0);
+    RETURN public._mcp_refuse('read_only');
+  END IF;
+
+  -- ---------------------------------------------------------------- arguments
+  IF (jsonb_typeof(a -> 'request_id') IN ('null') OR a -> 'request_id' IS NULL
+      OR (jsonb_typeof(a -> 'request_id') = 'string' AND v_req ~ '^[A-Za-z0-9._:-]{1,100}$')) IS NOT TRUE THEN   /*ARG:request_id*/
+    v_first := 'invalid_input';
+  ELSIF p_tool IN ('update_todo', 'remove_todo', 'restore_todo') THEN
+    IF ((a ->> 'item_id') ~ v_uuid) IS NOT TRUE THEN                                                  /*ARG:item_id*/
+      v_first := 'invalid_input';
+    ELSE
+      v_item := (a ->> 'item_id')::uuid;
+    END IF;
+  ELSIF p_tool = 'add_todo' THEN
+    IF ((a ->> 'deal_id') ~ v_uuid) IS NOT TRUE                                                       /*ARG:deal_id*/
+       OR (jsonb_typeof(a -> 'title') = 'string' AND char_length(a ->> 'title') <= 2000) IS NOT TRUE   /*ARG:add_title*/
+       OR (jsonb_typeof(a -> 'note') = 'null' OR a -> 'note' IS NULL
+           OR (jsonb_typeof(a -> 'note') = 'string' AND char_length(a ->> 'note') <= 16000)) IS NOT TRUE   /*ARG:add_note*/
+       OR (jsonb_typeof(a -> 'due_date') = 'null' OR a -> 'due_date' IS NULL
+           OR (jsonb_typeof(a -> 'due_date') = 'string' AND (a ->> 'due_date') ~ '^\d{4}-\d{2}-\d{2}$')) IS NOT TRUE THEN   /*ARG:add_due*/
+      v_first := 'invalid_input';
+    ELSE
+      v_deal := (a ->> 'deal_id')::uuid;
+    END IF;
+  ELSE
+    v_first := 'invalid_input';
+  END IF;
+  IF v_first IS NULL AND p_tool = 'update_todo' THEN
+    IF (jsonb_typeof(v_ch) = 'object' AND v_ch <> '{}'::jsonb
+        AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys(v_ch) k WHERE k NOT IN ('done', 'title', 'note', 'due_date'))     /*ARG:changes_keys*/
+        AND (NOT v_ch ? 'done' OR jsonb_typeof(v_ch -> 'done') = 'boolean')
+        AND (NOT v_ch ? 'title' OR (jsonb_typeof(v_ch -> 'title') = 'string' AND char_length(v_ch ->> 'title') <= 2000))
+        AND (NOT v_ch ? 'note' OR jsonb_typeof(v_ch -> 'note') = 'null'
+             OR (jsonb_typeof(v_ch -> 'note') = 'string' AND char_length(v_ch ->> 'note') <= 16000))
+        AND (NOT v_ch ? 'due_date' OR jsonb_typeof(v_ch -> 'due_date') = 'null'
+             OR (jsonb_typeof(v_ch -> 'due_date') = 'string' AND (v_ch ->> 'due_date') ~ '^\d{4}-\d{2}-\d{2}$'))) IS NOT TRUE THEN
+      v_first := 'invalid_input';
+    END IF;
+  END IF;
+  IF v_first IS NOT NULL THEN
+    PERFORM public._mcp_finish(g.call_id, v_first, 0, v_t0);
+    RETURN public._mcp_refuse(v_first);
+  END IF;
+  -- one_computer: a change to a deal saved from a computer that is not the person's active one is refused and writes
+  -- nothing (no history row, no day count). The deal is looked up among the caller's own rows only (the item through
+  -- its checklist, removed items included); an unknown item or deal, or another account's, skips this check and gets
+  -- the answer it gets today.
+  SELECT d.source_install_id INTO v_inst
+    FROM public.cloud_deals d
+   WHERE d.owner_user_id = g.user_id /*OWN:inactive_deal*/
+     AND d.id = CASE WHEN p_tool = 'add_todo' THEN v_deal
+                     ELSE (SELECT c.cloud_deal_id
+                             FROM public.cloud_deal_checklist_items t
+                             JOIN public.cloud_deal_checklists c ON c.id = t.cloud_checklist_id
+                                                                AND c.owner_user_id = g.user_id /*OWN:inactive_checklist*/
+                            WHERE t.id = v_item AND t.owner_user_id = g.user_id /*OWN:inactive_item*/) END;
+  IF FOUND AND public._cloud_install_inactive(g.user_id, v_inst) THEN                              /*WRITE:inactive_computer*/
+    PERFORM public._mcp_finish(g.call_id, 'refused', 0, v_t0);
+    RETURN public._mcp_refuse('computer_not_active');
+  END IF;
+  -- 500 changes a day per user: each part of an update counts, one for every other tool
+  v_n := CASE WHEN p_tool = 'update_todo' THEN (SELECT count(*) FROM jsonb_object_keys(v_ch))::integer ELSE 1 END;   /*WRITE:day_parts*/
+  v_b := public._mcp_bump_n('todo_write_user:' || g.user_id::text, interval '1 day', 500, v_n);   /*WRITE:day*/
+  IF v_b IS DISTINCT FROM 'ok' THEN
+    PERFORM public._mcp_finish(g.call_id, coalesce(v_b, 'busy'), 0, v_t0);
+    RETURN public._mcp_refuse(coalesce(v_b, 'busy'));
+  END IF;
+
+  -- ---------------------------------------------------------------- ops (op ids from request_id when given)
+  IF p_tool = 'update_todo' THEN
+    FOREACH v_key IN ARRAY ARRAY['done', 'title', 'note', 'due_date'] LOOP
+      CONTINUE WHEN NOT v_ch ? v_key;
+      v_op := jsonb_build_object(
+        'op_id', CASE WHEN v_req IS NULL THEN gen_random_uuid()
+                      ELSE md5(concat_ws('|', 'mcp-todo', g.connection_id::text, p_tool, v_key, a::text))::uuid END,   /*REPLAY:op_id*/
+        'kind', 'set', 'entity', 'item', 'id', v_item,
+        'part', CASE v_key WHEN 'due_date' THEN 'due' ELSE v_key END,
+        'value', v_ch -> v_key);
+      IF v_key = 'note' THEN v_note_op := (v_op ->> 'op_id')::uuid; END IF;
+      v_ops := v_ops || jsonb_build_array(v_op);
+    END LOOP;
+  ELSE
+    v_op := jsonb_build_object(
+      'op_id', CASE WHEN v_req IS NULL THEN gen_random_uuid()
+                    ELSE md5(concat_ws('|', 'mcp-todo', g.connection_id::text, p_tool, a::text))::uuid END,
+      'kind', CASE p_tool WHEN 'add_todo' THEN 'create_item' WHEN 'remove_todo' THEN 'remove' ELSE 'restore' END);
+    IF p_tool = 'add_todo' THEN
+      v_op := v_op || jsonb_build_object('deal_id', v_deal, 'title', a -> 'title',
+                                         'note', coalesce(a -> 'note', 'null'::jsonb), 'due_date', coalesce(a -> 'due_date', 'null'::jsonb));
+    ELSE
+      v_op := v_op || jsonb_build_object('entity', 'item', 'id', v_item);
+    END IF;
+    v_ops := jsonb_build_array(v_op);
+  END IF;
+
+  -- ---------------------------------------------------------------- the write: one block, the owner's claims inside only
+  v_c0 := current_setting('request.jwt.claims', true);                                             /*CLAIMS:save*/
+  v_s0 := current_setting('request.jwt.claim.sub', true);
+  v_r0 := current_setting('request.jwt.claim.role', true);
+  v_lt0 := current_setting('lock_timeout');
+  BEGIN
+    -- every lock wait in the block is bounded (the core's own head wait is 2 s too); a wait past it answers busy
+    PERFORM set_config('lock_timeout', '2s', true);                                                /*LOCK:timeout*/
+    PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', g.user_id, 'role', 'authenticated')::text, true);
+    PERFORM set_config('request.jwt.claim.sub', g.user_id::text, true);
+    PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+    IF p_tool = 'add_todo' THEN
+      -- the next free place on the deal's live My items list, as the desktop adds one (0 for a new list)
+      SELECT coalesce(max(t.sort_order) + 1, 0) INTO v_order                                       /*ADD:order*/
+        FROM public.cloud_deal_checklist_items t
+        JOIN public.cloud_deal_checklists c ON c.id = t.cloud_checklist_id
+       WHERE c.cloud_deal_id = v_deal AND c.owner_user_id = g.user_id AND c.template_id = 'keepr:my-items'
+         AND c.removed_at IS NULL AND c.purged_at IS NULL AND t.removed_at IS NULL AND t.purged_at IS NULL;
+      v_ops := jsonb_build_array((v_ops -> 0) || jsonb_build_object('sort_order', v_order));
+    END IF;
+    v_res := public._cloud_todo_apply(g.user_id,
+               jsonb_build_object('kind', 'cloud_user', 'ref', g.connection_id::text,
+                                  'label', CASE g.provider WHEN 'anthropic' THEN 'Claude' WHEN 'openai' THEN 'ChatGPT' END),   /*ACTOR:label*/
+               v_ops);
+    IF v_res ->> 'ok' IS DISTINCT FROM 'true' THEN
+      v_first := CASE WHEN v_res ->> 'error' IN ('not_entitled', 'busy') THEN v_res ->> 'error' ELSE 'error' END;
+      RAISE EXCEPTION USING ERRCODE = 'MC002', MESSAGE = 'mcp write refused';
+    END IF;
+    FOR v_r IN SELECT x FROM jsonb_array_elements(v_res -> 'results') x LOOP
+      v_st := v_r ->> 'status';
+      IF v_st IN ('applied', 'added', 'removed', 'restored') THEN
+        v_wrote := v_wrote + 1; v_any := true;
+      ELSIF v_st IN ('unchanged', 'already_added', 'already_removed', 'not_removed') THEN
+        NULL;
+      ELSE
+        v_first := CASE WHEN v_st IN ('locked', 'not_allowed') THEN v_st
+                        WHEN v_st = 'refused_removed' THEN 'is_removed'
+                        WHEN v_st = 'not_restorable' AND p_tool = 'restore_todo' THEN 'not_restorable'
+                        WHEN v_st IN ('not_found', 'not_restorable') THEN 'not_found'
+                        WHEN v_st = 'rejected' THEN 'invalid_input'
+                        ELSE 'error' END;
+        RAISE EXCEPTION USING ERRCODE = 'MC002', MESSAGE = 'mcp write refused';                    /*WRITE:all_or_nothing*/
+      END IF;
+    END LOOP;
+    -- a note the app could not have seen whole (shortened or masked when read) is not replaced
+    IF v_note_op IS NOT NULL THEN
+      SELECT h.old_value INTO v_old FROM public.cloud_todo_history h
+       WHERE h.owner_user_id = g.user_id AND h.op_id = v_note_op AND h.part = 'note' AND h.kind = 'change' AND h.outcome = 'applied'
+       ORDER BY h.id DESC LIMIT 1;
+      IF jsonb_typeof(v_old) = 'string' AND public._mcp_clean(v_old #>> '{}', 1000) IS DISTINCT FROM (v_old #>> '{}') THEN   /*NOTE:shortened*/
+        v_first := 'note_was_shortened';
+        RAISE EXCEPTION USING ERRCODE = 'MC002', MESSAGE = 'mcp write refused';
+      END IF;
+    END IF;
+    IF p_tool = 'add_todo' THEN
+      v_item := (v_res -> 'results' -> 0 ->> 'cloud_id')::uuid;
+    END IF;
+    PERFORM set_config('request.jwt.claims', coalesce(v_c0, ''), true);                            /*CLAIMS:restore*/
+    PERFORM set_config('request.jwt.claim.sub', coalesce(v_s0, ''), true);
+    PERFORM set_config('request.jwt.claim.role', coalesce(v_r0, ''), true);
+    PERFORM set_config('lock_timeout', v_lt0, true);                                               /*LOCK:restore*/
+  EXCEPTION
+    -- a failed block is rolled back with its claim settings; v_first says why
+    WHEN SQLSTATE 'MC002' THEN NULL;
+    WHEN lock_not_available THEN v_first := 'busy';
+    WHEN deadlock_detected THEN v_first := 'busy';
+    WHEN query_canceled THEN v_first := 'timeout';
+    WHEN OTHERS THEN v_first := 'error';
+  END;
+
+  IF v_first IN ('not_connected', 'disabled', 'rate_limited', 'busy', 'read_only', 'not_entitled', 'invalid_input', 'not_found', 'timeout', 'error') THEN
+    PERFORM public._mcp_finish(g.call_id, v_first, 0, v_t0);
+    RETURN public._mcp_refuse(v_first);
+  END IF;
+  v_frame := jsonb_build_object(
+    'kind', 'keepr.todo_change',
+    'v', 1,
+    'about', 'The answer to one change to a todo in the person''s Keepr account. status says what happened; locked, not_allowed, is_removed, not_restorable and note_was_shortened mean nothing was changed. item is the todo as it is now. Every change records this app''s name and shows in the Keepr desktop app.',
+    'status', coalesce(v_first, CASE p_tool
+                                  WHEN 'update_todo' THEN CASE WHEN v_any THEN 'applied' ELSE 'unchanged' END
+                                  ELSE v_res -> 'results' -> 0 ->> 'status' END),
+    'item', public._mcp_todo_item_out(g.user_id, v_item));
+  PERFORM public._mcp_finish(g.call_id, CASE WHEN v_first IS NULL THEN 'ok' ELSE 'refused' END, CASE WHEN v_first IS NULL THEN v_wrote ELSE 0 END, v_t0);
+  RETURN jsonb_build_object('ok', true, 'result', v_frame);
+END
+$fn$;$mutw$;
+        PERFORM set_config('fx.inst', ((SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_todo_call(text,bytea,text,text,jsonb)')) IS NOT DISTINCT FROM '33a9f13ac0b58899b7c743d5b9bf07c9')::text, true);
+        PERFORM set_config('fx.hid', coalesce(((SELECT coalesce(max(h.id), 0) FROM public.cloud_todo_history h))::text, 'null'), true);
+        PERFORM set_config('fx.o0', coalesce(((SELECT count(*) FROM public.cloud_todo_ops o WHERE o.owner_user_id = pg_temp.f('A')))::text, 'null'), true);
+        v := pg_temp.j(pg_temp.tool('mcp_update_todo', 'KT', format('%L, %L::jsonb, %L', pg_temp.s('iM1'), '{"done":true,"title":"Call the lender today"}', NULL)));
+        wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(v) = 'object' AND (v ->> 'ok') = 'true'
+              THEN 'ok' ELSE coalesce(v ->> 'error', 'no answer') END END;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        dd := (SELECT jsonb_agg(jsonb_build_object('part', h.part, 'kind', h.actor_kind, 'ref', h.actor_ref, 'label', h.actor_label, 'outcome', h.outcome) ORDER BY h.part)
+               FROM public.cloud_todo_history h WHERE h.owner_user_id = pg_temp.f('A') AND h.id > current_setting('fx.hid')::bigint AND h.kind = 'change');
+        res := CASE WHEN current_setting('fx.inst') <> 'true' THEN 'NOT_INSTALLED' WHEN (v ->> 'ok' = 'true' AND v -> 'result' ->> 'status' = 'applied' AND (SELECT count(*) FROM public.cloud_todo_history h WHERE h.owner_user_id = pg_temp.f('A') AND h.id > current_setting('fx.hid')::bigint AND h.kind = 'change') = 2 AND (SELECT count(*) FROM public.cloud_todo_history h WHERE h.owner_user_id = pg_temp.f('A') AND h.id > current_setting('fx.hid')::bigint AND h.kind = 'conflict') = 0 AND (SELECT count(*) FROM public.cloud_todo_ops o WHERE o.owner_user_id = pg_temp.f('A')) = current_setting('fx.o0')::bigint + 2 AND dd = jsonb_build_array(jsonb_build_object('part', 'done', 'kind', 'ai_app', 'ref', pg_temp.s('KT'), 'label', 'ChatGPT', 'outcome', 'applied'), jsonb_build_object('part', 'title', 'kind', 'ai_app', 'ref', pg_temp.s('KT'), 'label', 'ChatGPT', 'outcome', 'applied')) AND (SELECT string_agg(lx.outcome, ',' ORDER BY lx.id) FROM (SELECT l.id, l.outcome FROM public.mcp_call_log l WHERE l.connection_id = pg_temp.f('KT') AND l.event = 'call' ORDER BY l.id DESC LIMIT 1) lx) = 'ok' AND (SELECT rows_returned FROM public.mcp_call_log WHERE connection_id = pg_temp.f('KT') ORDER BY id DESC LIMIT 1) = 2) IS NOT TRUE THEN 'CAUGHT' ELSE 'MISSED: CW4_one_history_row_per_part still passes under the mutant' END;
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -683,8 +951,273 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     res := NULL;
     wo := NULL;
     BEGIN   /*UNIT:W4m_label_client_name*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; x jsonb; y jsonb; z jsonb; t jsonb; r jsonb; s0 jsonb; s1 jsonb; dd jsonb;
+      BEGIN
+        -- mutant W4m_label_client_name: _mcp_todo_call: 'label', CASE g.provider WHEN 'anthropic' THEN 'Claude' WHEN 'openai' THEN 'ChatGPT' END); its control CW4_label_from_provider_not_client
+        EXECUTE $mutw$CREATE OR REPLACE FUNCTION public._mcp_todo_call(p_secret text, p_at_digest bytea, p_resource text, p_tool text, a jsonb)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
+DECLARE
+  g       public.mcp_gate;
+  v_t0    timestamptz := clock_timestamp();
+  v_b     text;
+  v_uuid  text := '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
+  v_item  uuid;
+  v_deal  uuid;
+  v_req   text := a ->> 'request_id';
+  v_ch    jsonb := a -> 'changes';
+  v_ops   jsonb := '[]'::jsonb;
+  v_key   text;
+  v_op    jsonb;
+  v_note_op uuid;
+  v_res   jsonb;
+  v_r     jsonb;
+  v_st    text;
+  v_first text;
+  v_wrote integer := 0;
+  v_any   boolean := false;
+  v_c0    text;
+  v_s0    text;
+  v_r0    text;
+  v_lt0   text;
+  v_old   jsonb;
+  v_order integer;
+  v_out   text;
+  v_frame jsonb;
+  v_uid   uuid;
+  v_n     integer;
+  v_inst  uuid;
+BEGIN
+  IF public._mcp_secret_ok(p_secret) IS NOT TRUE THEN
+    RETURN public._mcp_refuse('not_connected');
+  END IF;
+  -- which of the three claim settings PostgREST set on entry, as three booleans (no value is logged)
+  RAISE LOG 'mcp_todo_call claims_on_entry claims=% sub=% role=%',                                 /*CLAIMS:observe*/
+    current_setting('request.jwt.claims', true) IS NOT NULL, current_setting('request.jwt.claim.sub', true) IS NOT NULL,
+    current_setting('request.jwt.claim.role', true) IS NOT NULL;
+  -- Lock order: the owner's settings row FOR SHARE first, before _mcp_enter locks the connection row, as every
+  -- other writer takes settings first (turn-off: settings, head, rows, then the connections). The owner is read
+  -- here without a lock and checked again against _mcp_enter's answer.
+  SELECT c.user_id INTO v_uid
+    FROM public.mcp_tokens t
+    JOIN public.mcp_connections c ON c.id = t.connection_id
+    JOIN public.mcp_settings s ON s.id
+   WHERE t.token_sha256 = sha256(p_at_digest)
+     AND octet_length(p_at_digest) = 32
+     AND t.kind = 'access'
+     AND t.expires_at > now()
+     AND t.pepper_version = s.pepper_version
+     AND c.status = 'active'
+     AND c.resource = p_resource;
+  IF v_uid IS NOT NULL THEN
+    v_lt0 := current_setting('lock_timeout');
+    PERFORM set_config('lock_timeout', '2s', true);
+    BEGIN
+      PERFORM 1 FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid FOR SHARE;           /*LOCK:settings_first*/
+    EXCEPTION WHEN lock_not_available THEN
+      PERFORM set_config('lock_timeout', v_lt0, true);
+      RETURN public._mcp_refuse('busy');
+    END;
+    PERFORM set_config('lock_timeout', v_lt0, true);
+  END IF;
+  g := public._mcp_enter(p_at_digest, p_resource, p_tool);
+  IF g.outcome IS DISTINCT FROM 'ok' THEN
+    RETURN public._mcp_refuse(g.outcome);
+  END IF;
+  IF g.user_id IS DISTINCT FROM v_uid THEN                                                         /*LOCK:same_user*/
+    PERFORM public._mcp_finish(g.call_id, 'not_connected', 0, v_t0);
+    RETURN public._mcp_refuse('not_connected');
+  END IF;
+  IF public._mcp_conn_can_write(g.connection_id) IS NOT TRUE THEN                                  /*WRITE:gate*/
+    PERFORM public._mcp_finish(g.call_id, 'read_only', 0, v_t0);
+    RETURN public._mcp_refuse('read_only');
+  END IF;
+
+  -- ---------------------------------------------------------------- arguments
+  IF (jsonb_typeof(a -> 'request_id') IN ('null') OR a -> 'request_id' IS NULL
+      OR (jsonb_typeof(a -> 'request_id') = 'string' AND v_req ~ '^[A-Za-z0-9._:-]{1,100}$')) IS NOT TRUE THEN   /*ARG:request_id*/
+    v_first := 'invalid_input';
+  ELSIF p_tool IN ('update_todo', 'remove_todo', 'restore_todo') THEN
+    IF ((a ->> 'item_id') ~ v_uuid) IS NOT TRUE THEN                                                  /*ARG:item_id*/
+      v_first := 'invalid_input';
+    ELSE
+      v_item := (a ->> 'item_id')::uuid;
+    END IF;
+  ELSIF p_tool = 'add_todo' THEN
+    IF ((a ->> 'deal_id') ~ v_uuid) IS NOT TRUE                                                       /*ARG:deal_id*/
+       OR (jsonb_typeof(a -> 'title') = 'string' AND char_length(a ->> 'title') <= 2000) IS NOT TRUE   /*ARG:add_title*/
+       OR (jsonb_typeof(a -> 'note') = 'null' OR a -> 'note' IS NULL
+           OR (jsonb_typeof(a -> 'note') = 'string' AND char_length(a ->> 'note') <= 16000)) IS NOT TRUE   /*ARG:add_note*/
+       OR (jsonb_typeof(a -> 'due_date') = 'null' OR a -> 'due_date' IS NULL
+           OR (jsonb_typeof(a -> 'due_date') = 'string' AND (a ->> 'due_date') ~ '^\d{4}-\d{2}-\d{2}$')) IS NOT TRUE THEN   /*ARG:add_due*/
+      v_first := 'invalid_input';
+    ELSE
+      v_deal := (a ->> 'deal_id')::uuid;
+    END IF;
+  ELSE
+    v_first := 'invalid_input';
+  END IF;
+  IF v_first IS NULL AND p_tool = 'update_todo' THEN
+    IF (jsonb_typeof(v_ch) = 'object' AND v_ch <> '{}'::jsonb
+        AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys(v_ch) k WHERE k NOT IN ('done', 'title', 'note', 'due_date'))     /*ARG:changes_keys*/
+        AND (NOT v_ch ? 'done' OR jsonb_typeof(v_ch -> 'done') = 'boolean')
+        AND (NOT v_ch ? 'title' OR (jsonb_typeof(v_ch -> 'title') = 'string' AND char_length(v_ch ->> 'title') <= 2000))
+        AND (NOT v_ch ? 'note' OR jsonb_typeof(v_ch -> 'note') = 'null'
+             OR (jsonb_typeof(v_ch -> 'note') = 'string' AND char_length(v_ch ->> 'note') <= 16000))
+        AND (NOT v_ch ? 'due_date' OR jsonb_typeof(v_ch -> 'due_date') = 'null'
+             OR (jsonb_typeof(v_ch -> 'due_date') = 'string' AND (v_ch ->> 'due_date') ~ '^\d{4}-\d{2}-\d{2}$'))) IS NOT TRUE THEN
+      v_first := 'invalid_input';
+    END IF;
+  END IF;
+  IF v_first IS NOT NULL THEN
+    PERFORM public._mcp_finish(g.call_id, v_first, 0, v_t0);
+    RETURN public._mcp_refuse(v_first);
+  END IF;
+  -- one_computer: a change to a deal saved from a computer that is not the person's active one is refused and writes
+  -- nothing (no history row, no day count). The deal is looked up among the caller's own rows only (the item through
+  -- its checklist, removed items included); an unknown item or deal, or another account's, skips this check and gets
+  -- the answer it gets today.
+  SELECT d.source_install_id INTO v_inst
+    FROM public.cloud_deals d
+   WHERE d.owner_user_id = g.user_id /*OWN:inactive_deal*/
+     AND d.id = CASE WHEN p_tool = 'add_todo' THEN v_deal
+                     ELSE (SELECT c.cloud_deal_id
+                             FROM public.cloud_deal_checklist_items t
+                             JOIN public.cloud_deal_checklists c ON c.id = t.cloud_checklist_id
+                                                                AND c.owner_user_id = g.user_id /*OWN:inactive_checklist*/
+                            WHERE t.id = v_item AND t.owner_user_id = g.user_id /*OWN:inactive_item*/) END;
+  IF FOUND AND public._cloud_install_inactive(g.user_id, v_inst) THEN                              /*WRITE:inactive_computer*/
+    PERFORM public._mcp_finish(g.call_id, 'refused', 0, v_t0);
+    RETURN public._mcp_refuse('computer_not_active');
+  END IF;
+  -- 500 changes a day per user: each part of an update counts, one for every other tool
+  v_n := CASE WHEN p_tool = 'update_todo' THEN (SELECT count(*) FROM jsonb_object_keys(v_ch))::integer ELSE 1 END;   /*WRITE:day_parts*/
+  v_b := public._mcp_bump_n('todo_write_user:' || g.user_id::text, interval '1 day', 500, v_n);   /*WRITE:day*/
+  IF v_b IS DISTINCT FROM 'ok' THEN
+    PERFORM public._mcp_finish(g.call_id, coalesce(v_b, 'busy'), 0, v_t0);
+    RETURN public._mcp_refuse(coalesce(v_b, 'busy'));
+  END IF;
+
+  -- ---------------------------------------------------------------- ops (op ids from request_id when given)
+  IF p_tool = 'update_todo' THEN
+    FOREACH v_key IN ARRAY ARRAY['done', 'title', 'note', 'due_date'] LOOP
+      CONTINUE WHEN NOT v_ch ? v_key;
+      v_op := jsonb_build_object(
+        'op_id', CASE WHEN v_req IS NULL THEN gen_random_uuid()
+                      ELSE md5(concat_ws('|', 'mcp-todo', g.connection_id::text, p_tool, v_key, a::text))::uuid END,   /*REPLAY:op_id*/
+        'kind', 'set', 'entity', 'item', 'id', v_item,
+        'part', CASE v_key WHEN 'due_date' THEN 'due' ELSE v_key END,
+        'value', v_ch -> v_key);
+      IF v_key = 'note' THEN v_note_op := (v_op ->> 'op_id')::uuid; END IF;
+      v_ops := v_ops || jsonb_build_array(v_op);
+    END LOOP;
+  ELSE
+    v_op := jsonb_build_object(
+      'op_id', CASE WHEN v_req IS NULL THEN gen_random_uuid()
+                    ELSE md5(concat_ws('|', 'mcp-todo', g.connection_id::text, p_tool, a::text))::uuid END,
+      'kind', CASE p_tool WHEN 'add_todo' THEN 'create_item' WHEN 'remove_todo' THEN 'remove' ELSE 'restore' END);
+    IF p_tool = 'add_todo' THEN
+      v_op := v_op || jsonb_build_object('deal_id', v_deal, 'title', a -> 'title',
+                                         'note', coalesce(a -> 'note', 'null'::jsonb), 'due_date', coalesce(a -> 'due_date', 'null'::jsonb));
+    ELSE
+      v_op := v_op || jsonb_build_object('entity', 'item', 'id', v_item);
+    END IF;
+    v_ops := jsonb_build_array(v_op);
+  END IF;
+
+  -- ---------------------------------------------------------------- the write: one block, the owner's claims inside only
+  v_c0 := current_setting('request.jwt.claims', true);                                             /*CLAIMS:save*/
+  v_s0 := current_setting('request.jwt.claim.sub', true);
+  v_r0 := current_setting('request.jwt.claim.role', true);
+  v_lt0 := current_setting('lock_timeout');
+  BEGIN
+    -- every lock wait in the block is bounded (the core's own head wait is 2 s too); a wait past it answers busy
+    PERFORM set_config('lock_timeout', '2s', true);                                                /*LOCK:timeout*/
+    PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', g.user_id, 'role', 'authenticated')::text, true);
+    PERFORM set_config('request.jwt.claim.sub', g.user_id::text, true);
+    PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+    IF p_tool = 'add_todo' THEN
+      -- the next free place on the deal's live My items list, as the desktop adds one (0 for a new list)
+      SELECT coalesce(max(t.sort_order) + 1, 0) INTO v_order                                       /*ADD:order*/
+        FROM public.cloud_deal_checklist_items t
+        JOIN public.cloud_deal_checklists c ON c.id = t.cloud_checklist_id
+       WHERE c.cloud_deal_id = v_deal AND c.owner_user_id = g.user_id AND c.template_id = 'keepr:my-items'
+         AND c.removed_at IS NULL AND c.purged_at IS NULL AND t.removed_at IS NULL AND t.purged_at IS NULL;
+      v_ops := jsonb_build_array((v_ops -> 0) || jsonb_build_object('sort_order', v_order));
+    END IF;
+    v_res := public._cloud_todo_apply(g.user_id,
+               jsonb_build_object('kind', 'ai_app', 'ref', g.connection_id::text,
+                                  'label', (SELECT c.client_name FROM public.mcp_connections c WHERE c.id = g.connection_id)),   /*ACTOR:label*/
+               v_ops);
+    IF v_res ->> 'ok' IS DISTINCT FROM 'true' THEN
+      v_first := CASE WHEN v_res ->> 'error' IN ('not_entitled', 'busy') THEN v_res ->> 'error' ELSE 'error' END;
+      RAISE EXCEPTION USING ERRCODE = 'MC002', MESSAGE = 'mcp write refused';
+    END IF;
+    FOR v_r IN SELECT x FROM jsonb_array_elements(v_res -> 'results') x LOOP
+      v_st := v_r ->> 'status';
+      IF v_st IN ('applied', 'added', 'removed', 'restored') THEN
+        v_wrote := v_wrote + 1; v_any := true;
+      ELSIF v_st IN ('unchanged', 'already_added', 'already_removed', 'not_removed') THEN
+        NULL;
+      ELSE
+        v_first := CASE WHEN v_st IN ('locked', 'not_allowed') THEN v_st
+                        WHEN v_st = 'refused_removed' THEN 'is_removed'
+                        WHEN v_st = 'not_restorable' AND p_tool = 'restore_todo' THEN 'not_restorable'
+                        WHEN v_st IN ('not_found', 'not_restorable') THEN 'not_found'
+                        WHEN v_st = 'rejected' THEN 'invalid_input'
+                        ELSE 'error' END;
+        RAISE EXCEPTION USING ERRCODE = 'MC002', MESSAGE = 'mcp write refused';                    /*WRITE:all_or_nothing*/
+      END IF;
+    END LOOP;
+    -- a note the app could not have seen whole (shortened or masked when read) is not replaced
+    IF v_note_op IS NOT NULL THEN
+      SELECT h.old_value INTO v_old FROM public.cloud_todo_history h
+       WHERE h.owner_user_id = g.user_id AND h.op_id = v_note_op AND h.part = 'note' AND h.kind = 'change' AND h.outcome = 'applied'
+       ORDER BY h.id DESC LIMIT 1;
+      IF jsonb_typeof(v_old) = 'string' AND public._mcp_clean(v_old #>> '{}', 1000) IS DISTINCT FROM (v_old #>> '{}') THEN   /*NOTE:shortened*/
+        v_first := 'note_was_shortened';
+        RAISE EXCEPTION USING ERRCODE = 'MC002', MESSAGE = 'mcp write refused';
+      END IF;
+    END IF;
+    IF p_tool = 'add_todo' THEN
+      v_item := (v_res -> 'results' -> 0 ->> 'cloud_id')::uuid;
+    END IF;
+    PERFORM set_config('request.jwt.claims', coalesce(v_c0, ''), true);                            /*CLAIMS:restore*/
+    PERFORM set_config('request.jwt.claim.sub', coalesce(v_s0, ''), true);
+    PERFORM set_config('request.jwt.claim.role', coalesce(v_r0, ''), true);
+    PERFORM set_config('lock_timeout', v_lt0, true);                                               /*LOCK:restore*/
+  EXCEPTION
+    -- a failed block is rolled back with its claim settings; v_first says why
+    WHEN SQLSTATE 'MC002' THEN NULL;
+    WHEN lock_not_available THEN v_first := 'busy';
+    WHEN deadlock_detected THEN v_first := 'busy';
+    WHEN query_canceled THEN v_first := 'timeout';
+    WHEN OTHERS THEN v_first := 'error';
+  END;
+
+  IF v_first IN ('not_connected', 'disabled', 'rate_limited', 'busy', 'read_only', 'not_entitled', 'invalid_input', 'not_found', 'timeout', 'error') THEN
+    PERFORM public._mcp_finish(g.call_id, v_first, 0, v_t0);
+    RETURN public._mcp_refuse(v_first);
+  END IF;
+  v_frame := jsonb_build_object(
+    'kind', 'keepr.todo_change',
+    'v', 1,
+    'about', 'The answer to one change to a todo in the person''s Keepr account. status says what happened; locked, not_allowed, is_removed, not_restorable and note_was_shortened mean nothing was changed. item is the todo as it is now. Every change records this app''s name and shows in the Keepr desktop app.',
+    'status', coalesce(v_first, CASE p_tool
+                                  WHEN 'update_todo' THEN CASE WHEN v_any THEN 'applied' ELSE 'unchanged' END
+                                  ELSE v_res -> 'results' -> 0 ->> 'status' END),
+    'item', public._mcp_todo_item_out(g.user_id, v_item));
+  PERFORM public._mcp_finish(g.call_id, CASE WHEN v_first IS NULL THEN 'ok' ELSE 'refused' END, CASE WHEN v_first IS NULL THEN v_wrote ELSE 0 END, v_t0);
+  RETURN jsonb_build_object('ok', true, 'result', v_frame);
+END
+$fn$;$mutw$;
+        PERFORM set_config('fx.inst', ((SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_todo_call(text,bytea,text,text,jsonb)')) IS NOT DISTINCT FROM '0fc3ccd0dd20b3415a0cd00c8e1fa4fa')::text, true);
+        PERFORM set_config('fx.hid', coalesce(((SELECT coalesce(max(h.id), 0) FROM public.cloud_todo_history h))::text, 'null'), true);
+        v := pg_temp.j(pg_temp.tool('mcp_add_todo', 'KT', format('%L, %L, %L, %L, %L', pg_temp.s('dD'), 'Added by the app', NULL, NULL, NULL)));
+        wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(v) = 'object' AND (v ->> 'ok') = 'true'
+              THEN 'ok' ELSE coalesce(v ->> 'error', 'no answer') END END;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        res := CASE WHEN current_setting('fx.inst') <> 'true' THEN 'NOT_INSTALLED' WHEN (v ->> 'ok' = 'true' AND v -> 'result' ->> 'status' = 'added' AND (SELECT client_name FROM public.mcp_connections WHERE id = pg_temp.f('KT')) = 'You' AND (SELECT h.actor_label = 'ChatGPT' AND h.actor_kind = 'ai_app' AND h.actor_ref = pg_temp.s('KT') FROM public.cloud_todo_history h      WHERE h.owner_user_id = pg_temp.f('A') AND h.id > current_setting('fx.hid')::bigint AND h.entity = 'item' AND h.part = 'created') AND (SELECT created_by_kind = 'ai_app' AND created_by_ref = pg_temp.s('KT') FROM public.cloud_deal_checklist_items WHERE id = (v -> 'result' -> 'item' ->> 'item_id')::uuid)) IS NOT TRUE THEN 'CAUGHT' ELSE 'MISSED: CW4_label_from_provider_not_client still passes under the mutant' END;
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -704,8 +1237,294 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     res := NULL;
     wo := NULL;
     BEGIN   /*UNIT:W4m_ref_first_connection*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; x jsonb; y jsonb; z jsonb; t jsonb; r jsonb; s0 jsonb; s1 jsonb; dd jsonb;
+      BEGIN
+        -- mutant W4m_ref_first_connection: _mcp_todo_call: jsonb_build_object('kind', 'ai_app', 'ref', g.connection_id::text,; its control CW4_two_apps_two_refs
+        EXECUTE $mutw$CREATE OR REPLACE FUNCTION public._mcp_todo_call(p_secret text, p_at_digest bytea, p_resource text, p_tool text, a jsonb)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
+DECLARE
+  g       public.mcp_gate;
+  v_t0    timestamptz := clock_timestamp();
+  v_b     text;
+  v_uuid  text := '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
+  v_item  uuid;
+  v_deal  uuid;
+  v_req   text := a ->> 'request_id';
+  v_ch    jsonb := a -> 'changes';
+  v_ops   jsonb := '[]'::jsonb;
+  v_key   text;
+  v_op    jsonb;
+  v_note_op uuid;
+  v_res   jsonb;
+  v_r     jsonb;
+  v_st    text;
+  v_first text;
+  v_wrote integer := 0;
+  v_any   boolean := false;
+  v_c0    text;
+  v_s0    text;
+  v_r0    text;
+  v_lt0   text;
+  v_old   jsonb;
+  v_order integer;
+  v_out   text;
+  v_frame jsonb;
+  v_uid   uuid;
+  v_n     integer;
+  v_inst  uuid;
+BEGIN
+  IF public._mcp_secret_ok(p_secret) IS NOT TRUE THEN
+    RETURN public._mcp_refuse('not_connected');
+  END IF;
+  -- which of the three claim settings PostgREST set on entry, as three booleans (no value is logged)
+  RAISE LOG 'mcp_todo_call claims_on_entry claims=% sub=% role=%',                                 /*CLAIMS:observe*/
+    current_setting('request.jwt.claims', true) IS NOT NULL, current_setting('request.jwt.claim.sub', true) IS NOT NULL,
+    current_setting('request.jwt.claim.role', true) IS NOT NULL;
+  -- Lock order: the owner's settings row FOR SHARE first, before _mcp_enter locks the connection row, as every
+  -- other writer takes settings first (turn-off: settings, head, rows, then the connections). The owner is read
+  -- here without a lock and checked again against _mcp_enter's answer.
+  SELECT c.user_id INTO v_uid
+    FROM public.mcp_tokens t
+    JOIN public.mcp_connections c ON c.id = t.connection_id
+    JOIN public.mcp_settings s ON s.id
+   WHERE t.token_sha256 = sha256(p_at_digest)
+     AND octet_length(p_at_digest) = 32
+     AND t.kind = 'access'
+     AND t.expires_at > now()
+     AND t.pepper_version = s.pepper_version
+     AND c.status = 'active'
+     AND c.resource = p_resource;
+  IF v_uid IS NOT NULL THEN
+    v_lt0 := current_setting('lock_timeout');
+    PERFORM set_config('lock_timeout', '2s', true);
+    BEGIN
+      PERFORM 1 FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid FOR SHARE;           /*LOCK:settings_first*/
+    EXCEPTION WHEN lock_not_available THEN
+      PERFORM set_config('lock_timeout', v_lt0, true);
+      RETURN public._mcp_refuse('busy');
+    END;
+    PERFORM set_config('lock_timeout', v_lt0, true);
+  END IF;
+  g := public._mcp_enter(p_at_digest, p_resource, p_tool);
+  IF g.outcome IS DISTINCT FROM 'ok' THEN
+    RETURN public._mcp_refuse(g.outcome);
+  END IF;
+  IF g.user_id IS DISTINCT FROM v_uid THEN                                                         /*LOCK:same_user*/
+    PERFORM public._mcp_finish(g.call_id, 'not_connected', 0, v_t0);
+    RETURN public._mcp_refuse('not_connected');
+  END IF;
+  IF public._mcp_conn_can_write(g.connection_id) IS NOT TRUE THEN                                  /*WRITE:gate*/
+    PERFORM public._mcp_finish(g.call_id, 'read_only', 0, v_t0);
+    RETURN public._mcp_refuse('read_only');
+  END IF;
+
+  -- ---------------------------------------------------------------- arguments
+  IF (jsonb_typeof(a -> 'request_id') IN ('null') OR a -> 'request_id' IS NULL
+      OR (jsonb_typeof(a -> 'request_id') = 'string' AND v_req ~ '^[A-Za-z0-9._:-]{1,100}$')) IS NOT TRUE THEN   /*ARG:request_id*/
+    v_first := 'invalid_input';
+  ELSIF p_tool IN ('update_todo', 'remove_todo', 'restore_todo') THEN
+    IF ((a ->> 'item_id') ~ v_uuid) IS NOT TRUE THEN                                                  /*ARG:item_id*/
+      v_first := 'invalid_input';
+    ELSE
+      v_item := (a ->> 'item_id')::uuid;
+    END IF;
+  ELSIF p_tool = 'add_todo' THEN
+    IF ((a ->> 'deal_id') ~ v_uuid) IS NOT TRUE                                                       /*ARG:deal_id*/
+       OR (jsonb_typeof(a -> 'title') = 'string' AND char_length(a ->> 'title') <= 2000) IS NOT TRUE   /*ARG:add_title*/
+       OR (jsonb_typeof(a -> 'note') = 'null' OR a -> 'note' IS NULL
+           OR (jsonb_typeof(a -> 'note') = 'string' AND char_length(a ->> 'note') <= 16000)) IS NOT TRUE   /*ARG:add_note*/
+       OR (jsonb_typeof(a -> 'due_date') = 'null' OR a -> 'due_date' IS NULL
+           OR (jsonb_typeof(a -> 'due_date') = 'string' AND (a ->> 'due_date') ~ '^\d{4}-\d{2}-\d{2}$')) IS NOT TRUE THEN   /*ARG:add_due*/
+      v_first := 'invalid_input';
+    ELSE
+      v_deal := (a ->> 'deal_id')::uuid;
+    END IF;
+  ELSE
+    v_first := 'invalid_input';
+  END IF;
+  IF v_first IS NULL AND p_tool = 'update_todo' THEN
+    IF (jsonb_typeof(v_ch) = 'object' AND v_ch <> '{}'::jsonb
+        AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys(v_ch) k WHERE k NOT IN ('done', 'title', 'note', 'due_date'))     /*ARG:changes_keys*/
+        AND (NOT v_ch ? 'done' OR jsonb_typeof(v_ch -> 'done') = 'boolean')
+        AND (NOT v_ch ? 'title' OR (jsonb_typeof(v_ch -> 'title') = 'string' AND char_length(v_ch ->> 'title') <= 2000))
+        AND (NOT v_ch ? 'note' OR jsonb_typeof(v_ch -> 'note') = 'null'
+             OR (jsonb_typeof(v_ch -> 'note') = 'string' AND char_length(v_ch ->> 'note') <= 16000))
+        AND (NOT v_ch ? 'due_date' OR jsonb_typeof(v_ch -> 'due_date') = 'null'
+             OR (jsonb_typeof(v_ch -> 'due_date') = 'string' AND (v_ch ->> 'due_date') ~ '^\d{4}-\d{2}-\d{2}$'))) IS NOT TRUE THEN
+      v_first := 'invalid_input';
+    END IF;
+  END IF;
+  IF v_first IS NOT NULL THEN
+    PERFORM public._mcp_finish(g.call_id, v_first, 0, v_t0);
+    RETURN public._mcp_refuse(v_first);
+  END IF;
+  -- one_computer: a change to a deal saved from a computer that is not the person's active one is refused and writes
+  -- nothing (no history row, no day count). The deal is looked up among the caller's own rows only (the item through
+  -- its checklist, removed items included); an unknown item or deal, or another account's, skips this check and gets
+  -- the answer it gets today.
+  SELECT d.source_install_id INTO v_inst
+    FROM public.cloud_deals d
+   WHERE d.owner_user_id = g.user_id /*OWN:inactive_deal*/
+     AND d.id = CASE WHEN p_tool = 'add_todo' THEN v_deal
+                     ELSE (SELECT c.cloud_deal_id
+                             FROM public.cloud_deal_checklist_items t
+                             JOIN public.cloud_deal_checklists c ON c.id = t.cloud_checklist_id
+                                                                AND c.owner_user_id = g.user_id /*OWN:inactive_checklist*/
+                            WHERE t.id = v_item AND t.owner_user_id = g.user_id /*OWN:inactive_item*/) END;
+  IF FOUND AND public._cloud_install_inactive(g.user_id, v_inst) THEN                              /*WRITE:inactive_computer*/
+    PERFORM public._mcp_finish(g.call_id, 'refused', 0, v_t0);
+    RETURN public._mcp_refuse('computer_not_active');
+  END IF;
+  -- 500 changes a day per user: each part of an update counts, one for every other tool
+  v_n := CASE WHEN p_tool = 'update_todo' THEN (SELECT count(*) FROM jsonb_object_keys(v_ch))::integer ELSE 1 END;   /*WRITE:day_parts*/
+  v_b := public._mcp_bump_n('todo_write_user:' || g.user_id::text, interval '1 day', 500, v_n);   /*WRITE:day*/
+  IF v_b IS DISTINCT FROM 'ok' THEN
+    PERFORM public._mcp_finish(g.call_id, coalesce(v_b, 'busy'), 0, v_t0);
+    RETURN public._mcp_refuse(coalesce(v_b, 'busy'));
+  END IF;
+
+  -- ---------------------------------------------------------------- ops (op ids from request_id when given)
+  IF p_tool = 'update_todo' THEN
+    FOREACH v_key IN ARRAY ARRAY['done', 'title', 'note', 'due_date'] LOOP
+      CONTINUE WHEN NOT v_ch ? v_key;
+      v_op := jsonb_build_object(
+        'op_id', CASE WHEN v_req IS NULL THEN gen_random_uuid()
+                      ELSE md5(concat_ws('|', 'mcp-todo', g.connection_id::text, p_tool, v_key, a::text))::uuid END,   /*REPLAY:op_id*/
+        'kind', 'set', 'entity', 'item', 'id', v_item,
+        'part', CASE v_key WHEN 'due_date' THEN 'due' ELSE v_key END,
+        'value', v_ch -> v_key);
+      IF v_key = 'note' THEN v_note_op := (v_op ->> 'op_id')::uuid; END IF;
+      v_ops := v_ops || jsonb_build_array(v_op);
+    END LOOP;
+  ELSE
+    v_op := jsonb_build_object(
+      'op_id', CASE WHEN v_req IS NULL THEN gen_random_uuid()
+                    ELSE md5(concat_ws('|', 'mcp-todo', g.connection_id::text, p_tool, a::text))::uuid END,
+      'kind', CASE p_tool WHEN 'add_todo' THEN 'create_item' WHEN 'remove_todo' THEN 'remove' ELSE 'restore' END);
+    IF p_tool = 'add_todo' THEN
+      v_op := v_op || jsonb_build_object('deal_id', v_deal, 'title', a -> 'title',
+                                         'note', coalesce(a -> 'note', 'null'::jsonb), 'due_date', coalesce(a -> 'due_date', 'null'::jsonb));
+    ELSE
+      v_op := v_op || jsonb_build_object('entity', 'item', 'id', v_item);
+    END IF;
+    v_ops := jsonb_build_array(v_op);
+  END IF;
+
+  -- ---------------------------------------------------------------- the write: one block, the owner's claims inside only
+  v_c0 := current_setting('request.jwt.claims', true);                                             /*CLAIMS:save*/
+  v_s0 := current_setting('request.jwt.claim.sub', true);
+  v_r0 := current_setting('request.jwt.claim.role', true);
+  v_lt0 := current_setting('lock_timeout');
+  BEGIN
+    -- every lock wait in the block is bounded (the core's own head wait is 2 s too); a wait past it answers busy
+    PERFORM set_config('lock_timeout', '2s', true);                                                /*LOCK:timeout*/
+    PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', g.user_id, 'role', 'authenticated')::text, true);
+    PERFORM set_config('request.jwt.claim.sub', g.user_id::text, true);
+    PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+    IF p_tool = 'add_todo' THEN
+      -- the next free place on the deal's live My items list, as the desktop adds one (0 for a new list)
+      SELECT coalesce(max(t.sort_order) + 1, 0) INTO v_order                                       /*ADD:order*/
+        FROM public.cloud_deal_checklist_items t
+        JOIN public.cloud_deal_checklists c ON c.id = t.cloud_checklist_id
+       WHERE c.cloud_deal_id = v_deal AND c.owner_user_id = g.user_id AND c.template_id = 'keepr:my-items'
+         AND c.removed_at IS NULL AND c.purged_at IS NULL AND t.removed_at IS NULL AND t.purged_at IS NULL;
+      v_ops := jsonb_build_array((v_ops -> 0) || jsonb_build_object('sort_order', v_order));
+    END IF;
+    v_res := public._cloud_todo_apply(g.user_id,
+               jsonb_build_object('kind', 'ai_app', 'ref', (SELECT min(c.id::text) FROM public.mcp_connections c WHERE c.user_id = g.user_id),
+                                  'label', CASE g.provider WHEN 'anthropic' THEN 'Claude' WHEN 'openai' THEN 'ChatGPT' END),   /*ACTOR:label*/
+               v_ops);
+    IF v_res ->> 'ok' IS DISTINCT FROM 'true' THEN
+      v_first := CASE WHEN v_res ->> 'error' IN ('not_entitled', 'busy') THEN v_res ->> 'error' ELSE 'error' END;
+      RAISE EXCEPTION USING ERRCODE = 'MC002', MESSAGE = 'mcp write refused';
+    END IF;
+    FOR v_r IN SELECT x FROM jsonb_array_elements(v_res -> 'results') x LOOP
+      v_st := v_r ->> 'status';
+      IF v_st IN ('applied', 'added', 'removed', 'restored') THEN
+        v_wrote := v_wrote + 1; v_any := true;
+      ELSIF v_st IN ('unchanged', 'already_added', 'already_removed', 'not_removed') THEN
+        NULL;
+      ELSE
+        v_first := CASE WHEN v_st IN ('locked', 'not_allowed') THEN v_st
+                        WHEN v_st = 'refused_removed' THEN 'is_removed'
+                        WHEN v_st = 'not_restorable' AND p_tool = 'restore_todo' THEN 'not_restorable'
+                        WHEN v_st IN ('not_found', 'not_restorable') THEN 'not_found'
+                        WHEN v_st = 'rejected' THEN 'invalid_input'
+                        ELSE 'error' END;
+        RAISE EXCEPTION USING ERRCODE = 'MC002', MESSAGE = 'mcp write refused';                    /*WRITE:all_or_nothing*/
+      END IF;
+    END LOOP;
+    -- a note the app could not have seen whole (shortened or masked when read) is not replaced
+    IF v_note_op IS NOT NULL THEN
+      SELECT h.old_value INTO v_old FROM public.cloud_todo_history h
+       WHERE h.owner_user_id = g.user_id AND h.op_id = v_note_op AND h.part = 'note' AND h.kind = 'change' AND h.outcome = 'applied'
+       ORDER BY h.id DESC LIMIT 1;
+      IF jsonb_typeof(v_old) = 'string' AND public._mcp_clean(v_old #>> '{}', 1000) IS DISTINCT FROM (v_old #>> '{}') THEN   /*NOTE:shortened*/
+        v_first := 'note_was_shortened';
+        RAISE EXCEPTION USING ERRCODE = 'MC002', MESSAGE = 'mcp write refused';
+      END IF;
+    END IF;
+    IF p_tool = 'add_todo' THEN
+      v_item := (v_res -> 'results' -> 0 ->> 'cloud_id')::uuid;
+    END IF;
+    PERFORM set_config('request.jwt.claims', coalesce(v_c0, ''), true);                            /*CLAIMS:restore*/
+    PERFORM set_config('request.jwt.claim.sub', coalesce(v_s0, ''), true);
+    PERFORM set_config('request.jwt.claim.role', coalesce(v_r0, ''), true);
+    PERFORM set_config('lock_timeout', v_lt0, true);                                               /*LOCK:restore*/
+  EXCEPTION
+    -- a failed block is rolled back with its claim settings; v_first says why
+    WHEN SQLSTATE 'MC002' THEN NULL;
+    WHEN lock_not_available THEN v_first := 'busy';
+    WHEN deadlock_detected THEN v_first := 'busy';
+    WHEN query_canceled THEN v_first := 'timeout';
+    WHEN OTHERS THEN v_first := 'error';
+  END;
+
+  IF v_first IN ('not_connected', 'disabled', 'rate_limited', 'busy', 'read_only', 'not_entitled', 'invalid_input', 'not_found', 'timeout', 'error') THEN
+    PERFORM public._mcp_finish(g.call_id, v_first, 0, v_t0);
+    RETURN public._mcp_refuse(v_first);
+  END IF;
+  v_frame := jsonb_build_object(
+    'kind', 'keepr.todo_change',
+    'v', 1,
+    'about', 'The answer to one change to a todo in the person''s Keepr account. status says what happened; locked, not_allowed, is_removed, not_restorable and note_was_shortened mean nothing was changed. item is the todo as it is now. Every change records this app''s name and shows in the Keepr desktop app.',
+    'status', coalesce(v_first, CASE p_tool
+                                  WHEN 'update_todo' THEN CASE WHEN v_any THEN 'applied' ELSE 'unchanged' END
+                                  ELSE v_res -> 'results' -> 0 ->> 'status' END),
+    'item', public._mcp_todo_item_out(g.user_id, v_item));
+  PERFORM public._mcp_finish(g.call_id, CASE WHEN v_first IS NULL THEN 'ok' ELSE 'refused' END, CASE WHEN v_first IS NULL THEN v_wrote ELSE 0 END, v_t0);
+  RETURN jsonb_build_object('ok', true, 'result', v_frame);
+END
+$fn$;$mutw$;
+        PERFORM set_config('fx.inst', ((SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_todo_call(text,bytea,text,text,jsonb)')) IS NOT DISTINCT FROM '610f382a503845ed56c77e14c5f02900')::text, true);
+        -- a second app of A (claude.ai, mcp:todos) through the real path; its exchange replaces KR inside this unit only
+        PERFORM set_config('fx.code_KT2', encode(sha256(convert_to('fx4273-code-KT2-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+        PERFORM set_config('fx.at_KT2', encode(pg_temp.dg('KT2'), 'hex'), true);
+        PERFORM set_config('fx.rt_KT2', encode(sha256(convert_to('fx4273-rt-KT2-' || pg_temp.s('RUN'), 'UTF8')), 'hex'), true);
+        r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_authorize_begin(current_setting(''fx.secret''), current_setting(''fx.client''), ''https://claude.ai/api/mcp/auth_callback'', current_setting(''fx.chal''), ''S256'', current_setting(''fx.res''), ''mcp:todos'', NULL, decode(current_setting(''fx.bind''), ''hex''), decode(current_setting(''fx.ip''), ''hex''))', 'anon'));
+        PERFORM pg_temp.fx_check('begin KT2', r ->> 'ok' = 'true');
+        w := pg_temp.as_user('A', 'mcp_authorize_view', '%L, %L::bytea', r ->> 'request_id', '\x' || current_setting('fx.bind'));
+        PERFORM pg_temp.fx_check('view KT2', w ->> 'ok' = 'true');
+        w := pg_temp.as_user('A', 'mcp_authorize_approve', '%L, %L::bytea, %L, %L::bytea', r ->> 'request_id', '\x' || current_setting('fx.bind'),
+                             w ->> 'nonce', '\x' || current_setting('fx.code_KT2'));
+        PERFORM pg_temp.fx_check('approve KT2', w ->> 'ok' = 'true');
+        r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.mcp_exchange_code(current_setting(''fx.secret''), decode(current_setting(''fx.code_KT2''), ''hex''), current_setting(''fx.verifier''), current_setting(''fx.client''), ''https://claude.ai/api/mcp/auth_callback'', current_setting(''fx.res''), decode(current_setting(''fx.at_KT2''), ''hex''), decode(current_setting(''fx.rt_KT2''), ''hex''))', 'anon'));
+        PERFORM pg_temp.fx_check('exchange KT2', r ->> 'ok' = 'true');
+        PERFORM pg_temp.put('KT2', (SELECT c.id FROM public.mcp_connections c WHERE c.user_id = pg_temp.f('A') AND c.redirect_uri = 'https://claude.ai/api/mcp/auth_callback' AND c.status = 'active'));
+        PERFORM pg_temp.fx_check('connection KT2 active', pg_temp.f('KT2') IS NOT NULL);
+        PERFORM set_config('fx.hid', coalesce(((SELECT coalesce(max(h.id), 0) FROM public.cloud_todo_history h))::text, 'null'), true);
+        v := pg_temp.j(pg_temp.tool('mcp_update_todo', 'KT2', format('%L, %L::jsonb, %L', pg_temp.s('iM1'), '{"done":true}', NULL)));
+        wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(v) = 'object' AND (v ->> 'ok') = 'true'
+              THEN 'ok' ELSE coalesce(v ->> 'error', 'no answer') END END;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        w := pg_temp.j(pg_temp.tool('mcp_update_todo', 'KT', format('%L, %L::jsonb, %L', pg_temp.s('iM1'), '{"title":"Call the lender now"}', NULL)));
+        wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(w) = 'object' AND (w ->> 'ok') = 'true'
+              THEN 'ok' ELSE coalesce(w ->> 'error', 'no answer') END END;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        dd := (SELECT jsonb_agg(jsonb_build_array(h.part, h.actor_ref, h.actor_label) ORDER BY h.id) FROM public.cloud_todo_history h
+               WHERE h.owner_user_id = pg_temp.f('A') AND h.id > current_setting('fx.hid')::bigint AND h.kind = 'change');
+        res := CASE WHEN current_setting('fx.inst') <> 'true' THEN 'NOT_INSTALLED' WHEN (pg_temp.f('KT2') IS NOT NULL AND (SELECT provider FROM public.mcp_connections WHERE id = pg_temp.f('KT2')) = 'anthropic' AND v ->> 'ok' = 'true' AND v -> 'result' ->> 'status' = 'applied' AND w ->> 'ok' = 'true' AND w -> 'result' ->> 'status' = 'applied' AND dd = jsonb_build_array(jsonb_build_array('done', pg_temp.s('KT2'), 'Claude'), jsonb_build_array('title', pg_temp.s('KT'), 'ChatGPT'))) IS NOT TRUE THEN 'CAUGHT' ELSE 'MISSED: CW4_two_apps_two_refs still passes under the mutant' END;
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -725,8 +1544,387 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     res := NULL;
     wo := NULL;
     BEGIN   /*UNIT:W5am_ai_base_null*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; x jsonb; y jsonb; z jsonb; t jsonb; r jsonb; s0 jsonb; s1 jsonb; dd jsonb;
+      BEGIN
+        -- mutant W5am_ai_base_null: _cloud_todo_apply_op: ELSE (cur ->> 'rev')::bigint END; /*MERGE:ai_base*/; its control CW4_one_history_row_per_part
+        EXECUTE $mutw$CREATE OR REPLACE FUNCTION public._cloud_todo_apply_op(p_owner uuid, p_actor jsonb, p_by text, p_inst uuid, op jsonb, p_recv timestamptz) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SET search_path = '' AS $f$
+DECLARE
+  v_kind text := p_actor ->> 'kind';
+  v_desk boolean := (p_actor ->> 'kind') = 'desktop';
+  v_ai boolean := (p_actor ->> 'kind') = 'ai_app';
+  k text := op ->> 'kind';
+  ent text := coalesce(op ->> 'entity', CASE WHEN op ->> 'kind' = 'create_checklist' THEN 'checklist' ELSE 'item' END);
+  v_opid uuid := (op ->> 'op_id')::uuid;
+  v_eff timestamptz; v_es bigint;
+  d public.cloud_deals%ROWTYPE; c public.cloud_deal_checklists%ROWTYPE; t public.cloud_deal_checklist_items%ROWTYPE;
+  v_id uuid; v_lid text; v_json jsonb; cur jsonb; nv jsonb; v_part text; v_base bigint; v_status text; v_conf boolean := false;
+  v_rem_self boolean; v_rem_parent boolean; v_my boolean; v_wins boolean; v_cur_eff timestamptz; v_outcome text;
+  v_title jsonb; v_note jsonb; v_due jsonb; v_done jsonb; v_order jsonb; v_desc text; v_doc text; v_req boolean;
+  pt text; r jsonb; v_tid uuid; v_did uuid; v_cid uuid; v_on_removed boolean;
+  -- Founder switch (PR-5 question): may an AI app restore a removed item of a brokerage checklist? Default no.
+  v_ai_restore_template boolean := false;                                                      /*SWITCH:ai_restore_template_item*/
+BEGIN
+  -- every field an op may carry and the JSON types it accepts; any other type rejects this op alone
+  SELECT string_agg(f.k, ',' ORDER BY f.k) INTO pt FROM (VALUES
+      ('entity', ARRAY['string']), ('id', ARRAY['string']), ('deal_id', ARRAY['string']), ('local_id', ARRAY['string']), ('checklist_local_id', ARRAY['string']), ('checklist_id', ARRAY['string']),
+      ('template_id', ARRAY['string']), ('template_name', ARRAY['string','null']), ('sort_order', ARRAY['number','null']), ('is_private', ARRAY['boolean','null']),
+      ('title', ARRAY['string']), ('note', ARRAY['string','null']), ('due_date', ARRAY['string','null']), ('done', ARRAY['boolean','object']),
+      ('description', ARRAY['string','null']), ('is_required', ARRAY['boolean','null']), ('expected_document_type', ARRAY['string','null']),
+      ('local_created_at', ARRAY['string','null']), ('part', ARRAY['string']), ('base_rev', ARRAY['number','null']), ('edit_seq', ARRAY['number','null']),
+      ('clock_stepped', ARRAY['boolean','null']), ('held_locked', ARRAY['boolean','null']), ('_eff', ARRAY['string','null'])) f(k, types)
+   WHERE op ? f.k AND (jsonb_typeof(op -> f.k) <> ALL (f.types)                         /*TYPES:gate*/
+                       OR (f.k IN ('base_rev', 'edit_seq') AND jsonb_typeof(op -> f.k) = 'number' AND NOT pg_input_is_valid(op ->> f.k, 'bigint')));
+  IF pt IS NOT NULL THEN
+    RETURN jsonb_build_object('op_id', (op ->> 'op_id')::uuid, 'status', 'rejected', 'reason', 'invalid_value', 'field', pt);
+  END IF;
+  -- a malformed uuid field is a final refusal of this op (kept for replay), never an order-dependent one
+  SELECT string_agg(u.fk, ',' ORDER BY u.fk) INTO pt FROM unnest(ARRAY['id', 'deal_id', 'checklist_id']) u(fk)
+   WHERE op ? u.fk AND jsonb_typeof(op -> u.fk) = 'string' AND NOT pg_input_is_valid(op ->> u.fk, 'uuid');   /*TYPES:uuid*/
+  IF pt IS NOT NULL THEN
+    RETURN jsonb_build_object('op_id', (op ->> 'op_id')::uuid, 'status', 'rejected', 'reason', 'invalid_value', 'field', pt);
+  END IF;
+  -- ids are parsed here, before any statement uses them, and compared as uuids (any letter case)
+  IF pg_input_is_valid(op ->> 'id', 'uuid') THEN v_tid := (op ->> 'id')::uuid; END IF;
+  IF pg_input_is_valid(op ->> 'deal_id', 'uuid') THEN v_did := (op ->> 'deal_id')::uuid; END IF;
+  IF pg_input_is_valid(op ->> 'checklist_id', 'uuid') THEN v_cid := (op ->> 'checklist_id')::uuid; END IF;
+  v_eff := CASE WHEN NOT v_desk THEN p_recv
+                WHEN pg_input_is_valid(op ->> '_eff', 'timestamptz') THEN (op ->> '_eff')::timestamptz
+                ELSE '-infinity'::timestamptz END;
+  v_es := CASE WHEN v_desk AND jsonb_typeof(op -> 'edit_seq') = 'number' AND pg_input_is_valid(op ->> 'edit_seq', 'bigint')
+               THEN (op ->> 'edit_seq')::bigint END;
+
+  -- ---------------------------------------------------------------- create_checklist (desktop only)
+  IF k = 'create_checklist' THEN
+    IF NOT v_desk THEN RETURN jsonb_build_object('op_id', v_opid, 'status', 'not_allowed'); END IF;
+    SELECT * INTO d FROM public.cloud_deals x
+     WHERE x.id = v_did
+       AND x.owner_user_id = p_owner AND x.source_install_id = p_inst;                         /*OWNER:create_checklist*/
+    IF d.id IS NULL THEN RETURN jsonb_build_object('op_id', v_opid, 'status', 'not_found'); END IF;
+    v_lid := op ->> 'local_id';
+    IF jsonb_typeof(op -> 'local_id') IS DISTINCT FROM 'string' OR (length(v_lid) BETWEEN 1 AND 200) IS NOT TRUE
+       OR jsonb_typeof(op -> 'template_id') IS DISTINCT FROM 'string' OR (length(op ->> 'template_id') BETWEEN 1 AND 200) IS NOT TRUE
+       OR (op ? 'template_name' AND jsonb_typeof(op -> 'template_name') NOT IN ('null', 'string'))
+       OR length(op ->> 'template_name') > 200 THEN
+      RETURN jsonb_build_object('op_id', v_opid, 'status', 'rejected', 'reason', 'invalid_value', 'field', 'checklist');
+    END IF;
+    nv := public._cloud_todo_norm('checklist', 'order', coalesce(op -> 'sort_order', 'null'::jsonb), false, p_recv);
+    IF (nv ->> 'ok')::boolean IS NOT TRUE THEN
+      RETURN jsonb_build_object('op_id', v_opid, 'status', 'rejected', 'reason', 'invalid_value', 'field', 'sort_order');
+    END IF;
+    SELECT * INTO c FROM public.cloud_deal_checklists x WHERE x.cloud_deal_id = d.id AND x.local_checklist_id = v_lid;
+    IF c.id IS NULL THEN
+      SELECT * INTO c FROM public.cloud_deal_checklists x WHERE x.cloud_deal_id = d.id AND v_lid = ANY (x.mapped_local_ids);   /*MYITEMS:alias_create*/
+      IF c.id IS NOT NULL THEN
+        RETURN jsonb_build_object('op_id', v_opid, 'status', 'mapped', 'entity', 'checklist', 'cloud_id', c.id, 'local_id', c.local_checklist_id,
+                 'cloud_deal_id', d.id, 'parts', public._cloud_todo_checklist_json(c) -> 'parts', 'conflict', false);
+      END IF;
+    END IF;
+    IF c.id IS NOT NULL THEN
+      RETURN jsonb_build_object('op_id', v_opid, 'status', 'exists', 'entity', 'checklist', 'cloud_id', c.id, 'local_id', c.local_checklist_id,
+               'cloud_deal_id', d.id, 'parts', public._cloud_todo_checklist_json(c) -> 'parts', 'conflict', false);
+    END IF;
+    IF op ->> 'template_id' = 'keepr:my-items' THEN
+      SELECT * INTO c FROM public.cloud_deal_checklists x
+       WHERE x.cloud_deal_id = d.id AND x.template_id = 'keepr:my-items' AND x.removed_at IS NULL AND x.purged_at IS NULL;
+      IF c.id IS NOT NULL THEN                                                                 /*MYITEMS:map*/
+        UPDATE public.cloud_deal_checklists SET mapped_local_ids = mapped_local_ids || v_lid       /*MYITEMS:alias_record*/
+         WHERE id = c.id AND NOT (v_lid = ANY (mapped_local_ids));
+        RETURN jsonb_build_object('op_id', v_opid, 'status', 'mapped', 'entity', 'checklist', 'cloud_id', c.id, 'local_id', c.local_checklist_id,
+                 'cloud_deal_id', d.id, 'parts', public._cloud_todo_checklist_json(c) -> 'parts', 'conflict', false);
+      END IF;
+    END IF;
+    v_id := gen_random_uuid();
+    INSERT INTO public.cloud_deal_checklists (id, owner_user_id, cloud_deal_id, local_checklist_id, template_id, template_name, sort_order,
+        is_private, content_hash, origin, created_by_kind, created_by_ref, change_seq, order_eff_at, order_by, order_edit_seq,
+        removed_eff_at, removed_by)
+    VALUES (v_id, p_owner, d.id, v_lid, op ->> 'template_id', op ->> 'template_name', (nv ->> 'value')::integer,
+        (op ->> 'template_id') = 'keepr:my-items' OR coalesce((op ->> 'is_private') = 'true', false),
+        encode(sha256(convert_to(v_id::text, 'UTF8')), 'hex'), 'desktop', 'desktop', p_actor ->> 'ref',
+        (public._cloud_todo_take_seq(p_owner, 1))[1], v_eff, p_by, v_es, v_eff, p_by)
+    RETURNING * INTO c;
+    PERFORM public._cloud_todo_hist(p_owner, d.id, 'checklist', c.id, 'change', 'created', NULL,
+              jsonb_build_object('template_id', c.template_id, 'template_name', c.template_name), 'applied', p_actor, NULL, v_eff, p_recv, v_opid);
+    RETURN jsonb_build_object('op_id', v_opid, 'status', 'added', 'entity', 'checklist', 'cloud_id', c.id, 'local_id', c.local_checklist_id,
+             'cloud_deal_id', d.id, 'parts', public._cloud_todo_checklist_json(c) -> 'parts', 'conflict', false);
+  END IF;
+
+  -- ---------------------------------------------------------------- create_item
+  IF k = 'create_item' THEN
+    SELECT * INTO d FROM public.cloud_deals x
+     WHERE x.id = v_did
+       AND x.owner_user_id = p_owner                                                          /*OWNER:create_item*/
+       AND (NOT v_desk OR x.source_install_id = p_inst);
+    IF d.id IS NULL OR (v_ai AND d.is_confirmed IS NOT TRUE) THEN                              /*AI:confirmed_create*/
+      RETURN jsonb_build_object('op_id', v_opid, 'status', 'not_found');
+    END IF;
+    IF v_ai AND public._cloud_todo_deal_locked(p_owner, d.id) THEN
+      RETURN jsonb_build_object('op_id', v_opid, 'status', 'locked', 'cloud_deal_id', d.id);
+    END IF;
+    IF NOT v_desk AND d.removed_at IS NOT NULL THEN
+      RETURN jsonb_build_object('op_id', v_opid, 'status', 'refused_removed', 'cloud_deal_id', d.id);
+    END IF;
+    -- values
+    v_title := public._cloud_todo_norm('item', 'title', coalesce(op -> 'title', 'null'::jsonb), NOT v_desk, p_recv);
+    v_note := public._cloud_todo_norm('item', 'note', coalesce(op -> 'note', 'null'::jsonb), NOT v_desk, p_recv);
+    v_due := public._cloud_todo_norm('item', 'due', coalesce(op -> 'due_date', 'null'::jsonb), NOT v_desk, p_recv);
+    v_done := public._cloud_todo_norm('item', 'done', coalesce(op -> 'done', 'false'::jsonb), NOT v_desk, p_recv);
+    v_order := public._cloud_todo_norm('item', 'order', coalesce(op -> 'sort_order', 'null'::jsonb), NOT v_desk, p_recv);
+    v_desc := CASE WHEN jsonb_typeof(op -> 'description') = 'string' THEN op ->> 'description' END;
+    IF NOT v_desk AND v_desc IS NOT NULL THEN v_desc := public._mcp_strip(v_desc); END IF;
+    v_doc := op ->> 'expected_document_type';
+    v_req := CASE WHEN jsonb_typeof(op -> 'is_required') = 'boolean' THEN (op ->> 'is_required')::boolean ELSE false END;
+    pt := CASE WHEN (v_title ->> 'ok')::boolean IS NOT TRUE THEN 'title' WHEN (v_note ->> 'ok')::boolean IS NOT TRUE THEN 'note'
+               WHEN (v_due ->> 'ok')::boolean IS NOT TRUE THEN 'due_date' WHEN (v_done ->> 'ok')::boolean IS NOT TRUE THEN 'done'
+               WHEN (v_order ->> 'ok')::boolean IS NOT TRUE THEN 'sort_order'
+               WHEN char_length(v_desc) > 2000 THEN 'description'
+               WHEN v_doc IS NOT NULL AND v_doc NOT IN ('offer', 'inspection', 'disclosure', 'contract', 'appraisal',
+                                                        'amendment', 'addendum', 'title', 'closing', 'other') THEN 'expected_document_type'
+               WHEN op ? 'local_created_at' AND jsonb_typeof(op -> 'local_created_at') <> 'null'
+                    AND NOT pg_input_is_valid(op ->> 'local_created_at', 'timestamptz') THEN 'local_created_at'
+               WHEN v_desk AND (jsonb_typeof(op -> 'local_id') IS DISTINCT FROM 'string' OR (length(op ->> 'local_id') BETWEEN 1 AND 200) IS NOT TRUE) THEN 'local_id'
+               END;
+    IF pt IS NOT NULL THEN RETURN jsonb_build_object('op_id', v_opid, 'status', 'rejected', 'reason', 'invalid_value', 'field', pt); END IF;
+    -- the checklist: the desktop names it; every other actor adds to the deal's My items list
+    IF v_desk THEN
+      -- the parent by cloud id (checklist_id) or by local id, the desktop's own or one answered 'mapped'; always on this deal
+      SELECT * INTO c FROM public.cloud_deal_checklists x
+       WHERE x.cloud_deal_id = d.id                                                            /*PARENT:deal*/
+         AND ((v_cid IS NOT NULL AND x.id = v_cid)                                                      /*PARENT:by_id*/
+              OR (NOT op ? 'checklist_id' AND (x.local_checklist_id = op ->> 'checklist_local_id'
+                                               OR (op ->> 'checklist_local_id') = ANY (x.mapped_local_ids))))   /*PARENT:alias*/
+       ORDER BY (x.local_checklist_id = op ->> 'checklist_local_id') DESC NULLS LAST
+       LIMIT 1;
+      IF c.id IS NULL OR c.purged_at IS NOT NULL THEN
+        RETURN jsonb_build_object('op_id', v_opid, 'status', 'rejected', 'reason', 'parent_missing');
+      END IF;
+    ELSE
+      SELECT * INTO c FROM public.cloud_deal_checklists x
+       WHERE x.cloud_deal_id = d.id AND x.template_id = 'keepr:my-items' AND x.removed_at IS NULL AND x.purged_at IS NULL;
+      IF c.id IS NULL THEN                                                                     /*MYITEMS:create*/
+        v_id := gen_random_uuid();
+        INSERT INTO public.cloud_deal_checklists (id, owner_user_id, cloud_deal_id, local_checklist_id, template_id, template_name, sort_order,
+            is_private, content_hash, origin, created_by_kind, created_by_ref, change_seq, order_eff_at, order_by, removed_eff_at, removed_by)
+        VALUES (v_id, p_owner, d.id, v_id::text, 'keepr:my-items', 'My items', NULL, true,
+            encode(sha256(convert_to(v_id::text, 'UTF8')), 'hex'), v_kind, v_kind, p_actor ->> 'ref',
+            (public._cloud_todo_take_seq(p_owner, 1))[1], v_eff, p_by, v_eff, p_by)
+        RETURNING * INTO c;
+        PERFORM public._cloud_todo_hist(p_owner, d.id, 'checklist', c.id, 'change', 'created', NULL,
+                  jsonb_build_object('template_id', c.template_id, 'template_name', c.template_name), 'applied', p_actor, NULL, v_eff, p_recv, v_opid);
+      END IF;
+    END IF;
+    v_lid := CASE WHEN v_desk THEN op ->> 'local_id' END;
+    -- a retried desktop create: every part it carries is merged as a change with no base
+    IF v_desk THEN
+      SELECT * INTO t FROM public.cloud_deal_checklist_items x WHERE x.cloud_deal_id = d.id AND x.local_item_id = v_lid;
+      IF t.id IS NOT NULL THEN
+        IF t.purged_at IS NOT NULL THEN RETURN jsonb_build_object('op_id', v_opid, 'status', 'not_restorable', 'cloud_id', t.id); END IF;
+        FOREACH pt IN ARRAY ARRAY['done', 'title', 'note', 'due', 'order'] LOOP
+          IF NOT (op ? CASE pt WHEN 'due' THEN 'due_date' WHEN 'order' THEN 'sort_order' ELSE pt END) THEN CONTINUE; END IF;
+          r := public._cloud_todo_apply_op(p_owner, p_actor, p_by, p_inst,
+                 jsonb_build_object('op_id', v_opid, 'kind', 'set', 'entity', 'item', 'id', t.id, 'part', pt, '_eff', op ->> '_eff',
+                   'value', CASE pt WHEN 'done' THEN v_done -> 'value' WHEN 'title' THEN v_title -> 'value' WHEN 'note' THEN v_note -> 'value'
+                                    WHEN 'due' THEN v_due -> 'value' ELSE v_order -> 'value' END,
+                   'edit_seq', op -> 'edit_seq'), p_recv);
+          v_conf := v_conf OR coalesce((r ->> 'conflict')::boolean, false);
+        END LOOP;
+        SELECT * INTO t FROM public.cloud_deal_checklist_items x WHERE x.id = t.id;
+        RETURN jsonb_build_object('op_id', v_opid, 'status', 'exists', 'entity', 'item', 'cloud_id', t.id, 'local_id', t.local_item_id,
+                 'cloud_deal_id', d.id, 'parts', public._cloud_todo_item_json(t) -> 'parts', 'conflict', v_conf);
+      END IF;
+    ELSE
+      -- a repeated add by the same app: same title on this deal within 10 minutes
+      SELECT * INTO t FROM public.cloud_deal_checklist_items x
+       WHERE x.cloud_deal_id = d.id AND x.owner_user_id = p_owner AND x.created_by_kind = v_kind
+         AND x.created_by_ref IS NOT DISTINCT FROM p_actor ->> 'ref' AND x.removed_at IS NULL
+         AND lower(btrim(x.title)) = lower(btrim(v_title ->> 'value'))
+         AND x.created_at > now() - interval '10 minutes'                                     /*ADD:window*/
+       ORDER BY x.created_at DESC LIMIT 1;
+      IF t.id IS NOT NULL THEN
+        RETURN jsonb_build_object('op_id', v_opid, 'status', 'already_added', 'entity', 'item', 'cloud_id', t.id, 'local_id', t.local_item_id,
+                 'cloud_deal_id', d.id, 'parts', public._cloud_todo_item_json(t) -> 'parts', 'conflict', false);
+      END IF;
+    END IF;
+    v_id := gen_random_uuid();
+    INSERT INTO public.cloud_deal_checklist_items (id, owner_user_id, cloud_deal_id, cloud_checklist_id, local_item_id, title, description,
+        is_required, expected_document_type, is_checked, checked_at, note, sort_order, due_date, local_created_at, is_private,
+        content_hash, origin, created_by_kind, created_by_ref, change_seq,
+        done_eff_at, done_by, done_edit_seq, title_eff_at, title_by, title_edit_seq, note_eff_at, note_by, note_edit_seq,
+        due_eff_at, due_by, due_edit_seq, order_eff_at, order_by, order_edit_seq, removed_eff_at, removed_by)
+    VALUES (v_id, p_owner, d.id, c.id, coalesce(v_lid, v_id::text), v_title ->> 'value', v_desc,
+        v_req, v_doc, (v_done -> 'value' ->> 'is_checked')::boolean, (v_done -> 'value' ->> 'checked_at')::timestamptz,
+        v_note ->> 'value', (v_order ->> 'value')::integer, (v_due ->> 'value')::date,
+        (op ->> 'local_created_at')::timestamptz, c.is_private,
+        encode(sha256(convert_to(v_id::text, 'UTF8')), 'hex'), v_kind, v_kind, p_actor ->> 'ref',
+        (public._cloud_todo_take_seq(p_owner, 1))[1],
+        v_eff, p_by, v_es, v_eff, p_by, v_es, v_eff, p_by, v_es, v_eff, p_by, v_es, v_eff, p_by, v_es, v_eff, p_by)
+    RETURNING * INTO t;
+    PERFORM public._cloud_todo_hist(p_owner, d.id, 'item', t.id, 'change', 'created', NULL,
+              public._cloud_todo_item_json(t) -> 'parts', 'applied', p_actor, NULL, v_eff, p_recv, v_opid);
+    RETURN jsonb_build_object('op_id', v_opid, 'status', 'added', 'entity', 'item', 'cloud_id', t.id, 'local_id', t.local_item_id,
+             'cloud_deal_id', d.id, 'parts', public._cloud_todo_item_json(t) -> 'parts', 'conflict', false);
+  END IF;
+
+  -- ---------------------------------------------------------------- set / remove / restore: find the row
+  IF k NOT IN ('set', 'remove', 'restore') OR ent NOT IN ('item', 'checklist') THEN
+    RETURN jsonb_build_object('op_id', v_opid, 'status', 'rejected', 'reason', 'invalid_value', 'field', 'kind');
+  END IF;
+  IF ent = 'item' THEN
+    SELECT * INTO t FROM public.cloud_deal_checklist_items x
+     WHERE x.owner_user_id = p_owner                                                          /*OWNER:item*/
+       AND (x.id = v_tid
+            OR (NOT op ? 'id' AND x.cloud_deal_id = v_did
+                AND x.local_item_id = op ->> 'local_id'));
+    IF t.id IS NULL THEN RETURN jsonb_build_object('op_id', v_opid, 'status', 'not_found'); END IF;
+    SELECT * INTO c FROM public.cloud_deal_checklists x WHERE x.id = t.cloud_checklist_id;
+    v_id := t.id; v_lid := t.local_item_id;
+  ELSE
+    SELECT * INTO c FROM public.cloud_deal_checklists x
+     WHERE x.owner_user_id = p_owner                                                          /*OWNER:checklist*/
+       AND (x.id = v_tid
+            OR (NOT op ? 'id' AND x.cloud_deal_id = v_did
+                AND (x.local_checklist_id = op ->> 'local_id' OR (op ->> 'local_id') = ANY (x.mapped_local_ids))));   /*CHECKLIST:alias*/
+    IF c.id IS NULL THEN RETURN jsonb_build_object('op_id', v_opid, 'status', 'not_found'); END IF;
+    v_id := c.id; v_lid := c.local_checklist_id;
+  END IF;
+  SELECT * INTO d FROM public.cloud_deals x WHERE x.id = c.cloud_deal_id AND x.owner_user_id = p_owner;
+  IF d.id IS NULL OR (v_desk AND d.source_install_id IS DISTINCT FROM p_inst)                     /*INSTALL:op*/
+     OR (v_ai AND d.is_confirmed IS NOT TRUE) THEN                                               /*AI:confirmed_op*/
+    RETURN jsonb_build_object('op_id', v_opid, 'status', 'not_found');
+  END IF;
+  IF c.purged_at IS NOT NULL OR (ent = 'item' AND t.purged_at IS NOT NULL) THEN                 /*MERGE:purged*/
+    RETURN jsonb_build_object('op_id', v_opid, 'status', 'not_restorable', 'entity', ent, 'cloud_id', v_id);
+  END IF;
+  IF v_ai AND public._cloud_todo_deal_locked(p_owner, d.id) THEN                                  /*LOCK:ai*/
+    RETURN jsonb_build_object('op_id', v_opid, 'status', 'locked', 'entity', ent, 'cloud_id', v_id, 'cloud_deal_id', d.id);
+  END IF;
+  v_my := c.template_id = 'keepr:my-items';
+  v_rem_self := CASE WHEN ent = 'item' THEN t.removed_at IS NOT NULL ELSE c.removed_at IS NOT NULL END;
+  v_rem_parent := d.removed_at IS NOT NULL OR (ent = 'item' AND c.removed_at IS NOT NULL);      /*MERGE:parents*/
+  v_json := CASE WHEN ent = 'item' THEN public._cloud_todo_item_json(t) ELSE public._cloud_todo_checklist_json(c) END;
+
+  -- ---------------------------------------------------------------- remove
+  IF k = 'remove' THEN
+    IF (NOT v_desk AND (ent = 'checklist' OR NOT v_my))
+       OR (ent = 'checklist' AND v_my) THEN                                                          /*RULE:my_items_list_stays*/
+      -- the My items list itself is removed only with its deal (BACKLOG-3966); its items are removed one by one
+      RETURN jsonb_build_object('op_id', v_opid, 'status', 'not_allowed', 'entity', ent, 'cloud_id', v_id);
+    END IF;
+    IF v_rem_self THEN
+      RETURN jsonb_build_object('op_id', v_opid, 'status', 'already_removed', 'entity', ent, 'cloud_id', v_id, 'local_id', v_lid,
+               'cloud_deal_id', d.id, 'parts', v_json -> 'parts', 'conflict', false);
+    END IF;
+    IF NOT v_desk AND v_rem_parent THEN
+      RETURN jsonb_build_object('op_id', v_opid, 'status', 'refused_removed', 'entity', ent, 'cloud_id', v_id);
+    END IF;
+    PERFORM public._cloud_todo_write_part(p_owner, ent, v_id, 'removed',
+              jsonb_build_object('removed_at', clock_timestamp(), 'kind', ent), v_eff, p_by, v_es);
+    PERFORM public._cloud_todo_hist(p_owner, d.id, ent, v_id, 'change', 'removed', v_json -> 'parts' -> 'removed' -> 'value',
+              jsonb_build_object('kind', ent), 'removed', p_actor, NULL, v_eff, p_recv, v_opid);
+    v_status := 'removed';
+  -- ---------------------------------------------------------------- restore
+  ELSIF k = 'restore' THEN
+    IF v_ai AND (ent = 'checklist' OR (NOT v_my AND NOT v_ai_restore_template)) THEN               /*RULE:ai_restore*/
+      RETURN jsonb_build_object('op_id', v_opid, 'status', 'not_allowed', 'entity', ent, 'cloud_id', v_id);
+    END IF;
+    IF NOT v_rem_self THEN
+      RETURN jsonb_build_object('op_id', v_opid, 'status', 'not_removed', 'entity', ent, 'cloud_id', v_id, 'local_id', v_lid,
+               'cloud_deal_id', d.id, 'parts', v_json -> 'parts', 'conflict', false);
+    END IF;
+    IF v_rem_parent THEN
+      RETURN jsonb_build_object('op_id', v_opid, 'status', 'refused_removed', 'entity', ent, 'cloud_id', v_id);
+    END IF;
+    IF ent = 'checklist' AND c.template_id = 'keepr:my-items' AND EXISTS (
+         SELECT 1 FROM public.cloud_deal_checklists x WHERE x.cloud_deal_id = d.id AND x.template_id = 'keepr:my-items'
+            AND x.removed_at IS NULL AND x.purged_at IS NULL AND x.id <> c.id) THEN
+      RETURN jsonb_build_object('op_id', v_opid, 'status', 'not_restorable', 'reason', 'my_items_exists', 'entity', ent, 'cloud_id', v_id);
+    END IF;
+    PERFORM public._cloud_todo_write_part(p_owner, ent, v_id, 'removed', jsonb_build_object('removed_at', NULL, 'kind', NULL), v_eff, p_by, v_es);
+    PERFORM public._cloud_todo_hist(p_owner, d.id, ent, v_id, 'change', 'removed', v_json -> 'parts' -> 'removed' -> 'value', NULL,
+              'restored', p_actor, NULL, v_eff, p_recv, v_opid);
+    v_status := 'restored';
+  -- ---------------------------------------------------------------- set
+  ELSE
+    v_part := op ->> 'part';
+    IF v_part IS NULL OR v_part NOT IN ('done', 'title', 'note', 'due', 'order') OR (ent = 'checklist' AND v_part <> 'order') THEN
+      RETURN jsonb_build_object('op_id', v_opid, 'status', 'rejected', 'reason', 'invalid_value', 'field', 'part');
+    END IF;
+    IF NOT v_desk AND (v_part = 'order' OR (v_part = 'title' AND NOT v_my)) THEN                /*RULE:template*/
+      RETURN jsonb_build_object('op_id', v_opid, 'status', 'not_allowed', 'entity', ent, 'cloud_id', v_id);
+    END IF;
+    nv := public._cloud_todo_norm(ent, v_part, coalesce(op -> 'value', 'null'::jsonb), NOT v_desk, p_recv);
+    IF (nv ->> 'ok')::boolean IS NOT TRUE THEN
+      RETURN jsonb_build_object('op_id', v_opid, 'status', 'rejected', 'reason', 'invalid_value', 'field', nv ->> 'field');
+    END IF;
+    nv := nv -> 'value';
+    cur := v_json -> 'parts' -> v_part;
+    -- 1. removal through the item, its checklist or its deal: an AI write is refused; a desktop write goes
+    --    through steps 2-4 like any other and, when it wins, is kept on the removed row for a restore
+    v_on_removed := v_rem_self OR v_rem_parent;                                                   /*MERGE:removed*/
+    IF v_on_removed AND NOT v_desk THEN
+      RETURN jsonb_build_object('op_id', v_opid, 'status', 'refused_removed', 'entity', ent, 'cloud_id', v_id);
+    END IF;
+    -- 2. equal value
+    IF public._cloud_todo_same(v_part, cur -> 'value', nv) THEN                                   /*MERGE:equal*/
+      PERFORM public._cloud_todo_hist(p_owner, d.id, ent, v_id, 'change', v_part, cur -> 'value', nv, 'unchanged',
+                p_actor, NULL, v_eff, p_recv, v_opid);
+      v_status := 'unchanged';
+    ELSE
+      v_base := CASE WHEN v_desk THEN CASE WHEN jsonb_typeof(op -> 'base_rev') = 'number' AND pg_input_is_valid(op ->> 'base_rev', 'bigint')
+                                          THEN (op ->> 'base_rev')::bigint END
+                     ELSE NULL::bigint END;                                           /*MERGE:ai_base*/
+      -- 3. causal: the base matches, or a later edit from the install that wrote the current value
+      IF v_base IS NOT DISTINCT FROM (cur ->> 'rev')::bigint                                     /*MERGE:causal*/
+         OR (v_desk AND cur ->> 'by' = p_by AND v_es IS NOT NULL
+             AND v_es > coalesce((cur ->> 'edit_seq')::bigint, -1)) THEN                         /*MERGE:edit_seq*/
+        v_outcome := CASE WHEN v_on_removed THEN 'applied_to_removed'
+                          WHEN v_desk AND (op ->> 'held_locked') = 'true' THEN 'held_locked' ELSE 'applied' END;
+        PERFORM public._cloud_todo_write_part(p_owner, ent, v_id, v_part, nv, v_eff, p_by, v_es);
+        PERFORM public._cloud_todo_hist(p_owner, d.id, ent, v_id, 'change', v_part, cur -> 'value', nv, v_outcome,
+                  p_actor, NULL, v_eff, p_recv, v_opid);
+        v_status := CASE WHEN v_on_removed THEN 'applied_to_removed' ELSE 'applied' END;
+      ELSE
+        -- 4. concurrent: the later effective time wins; on a full tie the stored value stays
+        v_cur_eff := coalesce((cur ->> 'at')::timestamptz, '-infinity'::timestamptz);
+        v_wins := (v_eff, v_kind) > (v_cur_eff, split_part(coalesce(cur ->> 'by', ''), ':', 1));   /*MERGE:later*/
+        v_conf := true;
+        IF v_wins THEN
+          PERFORM public._cloud_todo_write_part(p_owner, ent, v_id, v_part, nv, v_eff, p_by, v_es);
+          v_outcome := CASE WHEN v_on_removed THEN 'applied_to_removed' ELSE 'applied' END;
+          PERFORM public._cloud_todo_hist(p_owner, d.id, ent, v_id, 'change', v_part, cur -> 'value', nv, v_outcome,
+                    p_actor, NULL, v_eff, p_recv, v_opid);
+          PERFORM public._cloud_todo_hist(p_owner, d.id, ent, v_id, 'conflict', v_part, cur -> 'value', nv, v_outcome,
+                    p_actor, cur ->> 'by', v_eff, p_recv, v_opid);
+          v_status := v_outcome;
+        ELSE
+          PERFORM public._cloud_todo_hist(p_owner, d.id, ent, v_id, 'change', v_part, cur -> 'value', nv, 'lost',     /*MERGE:lost_history*/
+                    p_actor, cur ->> 'by', v_eff, p_recv, v_opid);
+          PERFORM public._cloud_todo_hist(p_owner, d.id, ent, v_id, 'conflict', v_part, nv, cur -> 'value', 'lost',
+                    p_actor, cur ->> 'by', v_eff, p_recv, v_opid);
+          v_status := 'lost';
+        END IF;
+      END IF;
+    END IF;
+  END IF;
+  IF ent = 'item' THEN
+    SELECT * INTO t FROM public.cloud_deal_checklist_items x WHERE x.id = v_id; v_json := public._cloud_todo_item_json(t);
+  ELSE
+    SELECT * INTO c FROM public.cloud_deal_checklists x WHERE x.id = v_id; v_json := public._cloud_todo_checklist_json(c);
+  END IF;
+  RETURN jsonb_build_object('op_id', v_opid, 'status', v_status, 'entity', ent, 'cloud_id', v_id, 'local_id', v_lid,
+           'cloud_deal_id', d.id, 'parts', v_json -> 'parts', 'conflict', v_conf);
+END $f$;$mutw$;
+        PERFORM set_config('fx.inst', ((SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_todo_apply_op(uuid,jsonb,text,uuid,jsonb,timestamp with time zone)')) IS NOT DISTINCT FROM '4096b2355d20df1b81d642fd73366376')::text, true);
+        PERFORM set_config('fx.hid', coalesce(((SELECT coalesce(max(h.id), 0) FROM public.cloud_todo_history h))::text, 'null'), true);
+        PERFORM set_config('fx.o0', coalesce(((SELECT count(*) FROM public.cloud_todo_ops o WHERE o.owner_user_id = pg_temp.f('A')))::text, 'null'), true);
+        v := pg_temp.j(pg_temp.tool('mcp_update_todo', 'KT', format('%L, %L::jsonb, %L', pg_temp.s('iM1'), '{"done":true,"title":"Call the lender today"}', NULL)));
+        wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(v) = 'object' AND (v ->> 'ok') = 'true'
+              THEN 'ok' ELSE coalesce(v ->> 'error', 'no answer') END END;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        dd := (SELECT jsonb_agg(jsonb_build_object('part', h.part, 'kind', h.actor_kind, 'ref', h.actor_ref, 'label', h.actor_label, 'outcome', h.outcome) ORDER BY h.part)
+               FROM public.cloud_todo_history h WHERE h.owner_user_id = pg_temp.f('A') AND h.id > current_setting('fx.hid')::bigint AND h.kind = 'change');
+        res := CASE WHEN current_setting('fx.inst') <> 'true' THEN 'NOT_INSTALLED' WHEN (v ->> 'ok' = 'true' AND v -> 'result' ->> 'status' = 'applied' AND (SELECT count(*) FROM public.cloud_todo_history h WHERE h.owner_user_id = pg_temp.f('A') AND h.id > current_setting('fx.hid')::bigint AND h.kind = 'change') = 2 AND (SELECT count(*) FROM public.cloud_todo_history h WHERE h.owner_user_id = pg_temp.f('A') AND h.id > current_setting('fx.hid')::bigint AND h.kind = 'conflict') = 0 AND (SELECT count(*) FROM public.cloud_todo_ops o WHERE o.owner_user_id = pg_temp.f('A')) = current_setting('fx.o0')::bigint + 2 AND dd = jsonb_build_array(jsonb_build_object('part', 'done', 'kind', 'ai_app', 'ref', pg_temp.s('KT'), 'label', 'ChatGPT', 'outcome', 'applied'), jsonb_build_object('part', 'title', 'kind', 'ai_app', 'ref', pg_temp.s('KT'), 'label', 'ChatGPT', 'outcome', 'applied')) AND (SELECT string_agg(lx.outcome, ',' ORDER BY lx.id) FROM (SELECT l.id, l.outcome FROM public.mcp_call_log l WHERE l.connection_id = pg_temp.f('KT') AND l.event = 'call' ORDER BY l.id DESC LIMIT 1) lx) = 'ok' AND (SELECT rows_returned FROM public.mcp_call_log WHERE connection_id = pg_temp.f('KT') ORDER BY id DESC LIMIT 1) = 2) IS NOT TRUE THEN 'CAUGHT' ELSE 'MISSED: CW4_one_history_row_per_part still passes under the mutant' END;
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -746,8 +1944,57 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     res := NULL;
     wo := NULL;
     BEGIN   /*UNIT:W4m_part_app_null*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; x jsonb; y jsonb; z jsonb; t jsonb; r jsonb; s0 jsonb; s1 jsonb; dd jsonb;
+      BEGIN
+        -- mutant W4m_part_app_null: _cloud_todo_part_app: SELECT c.provider INTO NEW.done_app FROM public.mcp_connections c; its control CW4_pull_carries_app
+        EXECUTE $mutw$CREATE OR REPLACE FUNCTION public._cloud_todo_part_app() RETURNS trigger
+LANGUAGE plpgsql VOLATILE SET search_path = '' AS $f$
+DECLARE
+  v_re   constant text := '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$';
+  v_ref  text;
+  v_done boolean;
+  v_note boolean;
+BEGIN
+  /*BODY:4263-11a-part-app*/
+  IF TG_OP = 'INSERT' THEN
+    v_done := true;
+    v_note := true;
+  ELSE
+    v_done := NEW.done_rev IS DISTINCT FROM OLD.done_rev;                                         /*APP:rev*/
+    v_note := NEW.note_rev IS DISTINCT FROM OLD.note_rev;
+  END IF;
+  IF v_done THEN
+    NEW.done_app := NULL;
+    IF left(NEW.done_by, 7) = 'ai_app:' THEN                                                      /*APP:only_ai*/
+      v_ref := substr(NEW.done_by, 8);
+      IF v_ref ~ v_re THEN                                                                        /*APP:ref*/
+        SELECT NULL::text INTO NEW.done_app FROM public.mcp_connections c
+         WHERE c.id = v_ref::uuid AND c.user_id = NEW.owner_user_id;
+      END IF;
+    END IF;
+  END IF;
+  IF v_note THEN
+    NEW.note_app := NULL;
+    IF left(NEW.note_by, 7) = 'ai_app:' THEN
+      v_ref := substr(NEW.note_by, 8);
+      IF v_ref ~ v_re THEN
+        SELECT c.provider INTO NEW.note_app FROM public.mcp_connections c
+         WHERE c.id = v_ref::uuid AND c.user_id = NEW.owner_user_id;
+      END IF;
+    END IF;
+  END IF;
+  RETURN NEW;
+END $f$;$mutw$;
+        PERFORM set_config('fx.inst', ((SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_todo_part_app()')) IS NOT DISTINCT FROM '4bb5d75c740c9bae59f811c163ca14b5')::text, true);
+        PERFORM set_config('fx.ia', pg_temp.s('IA'), true);
+        v := pg_temp.j(pg_temp.tool('mcp_update_todo', 'KT', format('%L, %L::jsonb, %L', pg_temp.s('iM1'), '{"done":true}', NULL)));
+        wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(v) = 'object' AND (v ->> 'ok') = 'true'
+              THEN 'ok' ELSE coalesce(v ->> 'error', 'no answer') END END;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        w := pg_temp.j(pg_temp.call_as(pg_temp.f('A'), 'SELECT public.cloud_todo_pull(current_setting(''fx.A'')::uuid, current_setting(''fx.ia'')::uuid, 0, 500, NULL)', 'authenticated'));
+        x := (SELECT e FROM jsonb_array_elements(w -> 'rows') e WHERE e ->> 'entity' = 'item' AND e ->> 'cloud_id' = pg_temp.s('iM1') ORDER BY (e ->> 'change_seq')::bigint DESC LIMIT 1);
+        res := CASE WHEN current_setting('fx.inst') <> 'true' THEN 'NOT_INSTALLED' WHEN (v ->> 'ok' = 'true' AND v -> 'result' ->> 'status' = 'applied' AND w ->> 'ok' = 'true' AND x -> 'parts' -> 'done' ->> 'app' = 'openai' AND x -> 'parts' -> 'done' ->> 'by' = 'ai_app:' || pg_temp.s('KT') AND (x -> 'parts' -> 'note' ->> 'app') IS NULL) IS NOT TRUE THEN 'CAUGHT' ELSE 'MISSED: CW4_pull_carries_app still passes under the mutant' END;
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -767,8 +2014,278 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     res := NULL;
     wo := NULL;
     BEGIN   /*UNIT:W4bm_notice_insert*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; x jsonb; y jsonb; z jsonb; t jsonb; r jsonb; s0 jsonb; s1 jsonb; dd jsonb;
+      BEGIN
+        -- mutant W4bm_notice_insert: _mcp_todo_call: v_frame := jsonb_build_object(; its control CW4b_no_write_outside_set_update
+        EXECUTE $mutw$CREATE OR REPLACE FUNCTION public._mcp_todo_call(p_secret text, p_at_digest bytea, p_resource text, p_tool text, a jsonb)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
+DECLARE
+  g       public.mcp_gate;
+  v_t0    timestamptz := clock_timestamp();
+  v_b     text;
+  v_uuid  text := '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
+  v_item  uuid;
+  v_deal  uuid;
+  v_req   text := a ->> 'request_id';
+  v_ch    jsonb := a -> 'changes';
+  v_ops   jsonb := '[]'::jsonb;
+  v_key   text;
+  v_op    jsonb;
+  v_note_op uuid;
+  v_res   jsonb;
+  v_r     jsonb;
+  v_st    text;
+  v_first text;
+  v_wrote integer := 0;
+  v_any   boolean := false;
+  v_c0    text;
+  v_s0    text;
+  v_r0    text;
+  v_lt0   text;
+  v_old   jsonb;
+  v_order integer;
+  v_out   text;
+  v_frame jsonb;
+  v_uid   uuid;
+  v_n     integer;
+  v_inst  uuid;
+BEGIN
+  IF public._mcp_secret_ok(p_secret) IS NOT TRUE THEN
+    RETURN public._mcp_refuse('not_connected');
+  END IF;
+  -- which of the three claim settings PostgREST set on entry, as three booleans (no value is logged)
+  RAISE LOG 'mcp_todo_call claims_on_entry claims=% sub=% role=%',                                 /*CLAIMS:observe*/
+    current_setting('request.jwt.claims', true) IS NOT NULL, current_setting('request.jwt.claim.sub', true) IS NOT NULL,
+    current_setting('request.jwt.claim.role', true) IS NOT NULL;
+  -- Lock order: the owner's settings row FOR SHARE first, before _mcp_enter locks the connection row, as every
+  -- other writer takes settings first (turn-off: settings, head, rows, then the connections). The owner is read
+  -- here without a lock and checked again against _mcp_enter's answer.
+  SELECT c.user_id INTO v_uid
+    FROM public.mcp_tokens t
+    JOIN public.mcp_connections c ON c.id = t.connection_id
+    JOIN public.mcp_settings s ON s.id
+   WHERE t.token_sha256 = sha256(p_at_digest)
+     AND octet_length(p_at_digest) = 32
+     AND t.kind = 'access'
+     AND t.expires_at > now()
+     AND t.pepper_version = s.pepper_version
+     AND c.status = 'active'
+     AND c.resource = p_resource;
+  IF v_uid IS NOT NULL THEN
+    v_lt0 := current_setting('lock_timeout');
+    PERFORM set_config('lock_timeout', '2s', true);
+    BEGIN
+      PERFORM 1 FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid FOR SHARE;           /*LOCK:settings_first*/
+    EXCEPTION WHEN lock_not_available THEN
+      PERFORM set_config('lock_timeout', v_lt0, true);
+      RETURN public._mcp_refuse('busy');
+    END;
+    PERFORM set_config('lock_timeout', v_lt0, true);
+  END IF;
+  g := public._mcp_enter(p_at_digest, p_resource, p_tool);
+  IF g.outcome IS DISTINCT FROM 'ok' THEN
+    RETURN public._mcp_refuse(g.outcome);
+  END IF;
+  IF g.user_id IS DISTINCT FROM v_uid THEN                                                         /*LOCK:same_user*/
+    PERFORM public._mcp_finish(g.call_id, 'not_connected', 0, v_t0);
+    RETURN public._mcp_refuse('not_connected');
+  END IF;
+  IF public._mcp_conn_can_write(g.connection_id) IS NOT TRUE THEN                                  /*WRITE:gate*/
+    PERFORM public._mcp_finish(g.call_id, 'read_only', 0, v_t0);
+    RETURN public._mcp_refuse('read_only');
+  END IF;
+
+  -- ---------------------------------------------------------------- arguments
+  IF (jsonb_typeof(a -> 'request_id') IN ('null') OR a -> 'request_id' IS NULL
+      OR (jsonb_typeof(a -> 'request_id') = 'string' AND v_req ~ '^[A-Za-z0-9._:-]{1,100}$')) IS NOT TRUE THEN   /*ARG:request_id*/
+    v_first := 'invalid_input';
+  ELSIF p_tool IN ('update_todo', 'remove_todo', 'restore_todo') THEN
+    IF ((a ->> 'item_id') ~ v_uuid) IS NOT TRUE THEN                                                  /*ARG:item_id*/
+      v_first := 'invalid_input';
+    ELSE
+      v_item := (a ->> 'item_id')::uuid;
+    END IF;
+  ELSIF p_tool = 'add_todo' THEN
+    IF ((a ->> 'deal_id') ~ v_uuid) IS NOT TRUE                                                       /*ARG:deal_id*/
+       OR (jsonb_typeof(a -> 'title') = 'string' AND char_length(a ->> 'title') <= 2000) IS NOT TRUE   /*ARG:add_title*/
+       OR (jsonb_typeof(a -> 'note') = 'null' OR a -> 'note' IS NULL
+           OR (jsonb_typeof(a -> 'note') = 'string' AND char_length(a ->> 'note') <= 16000)) IS NOT TRUE   /*ARG:add_note*/
+       OR (jsonb_typeof(a -> 'due_date') = 'null' OR a -> 'due_date' IS NULL
+           OR (jsonb_typeof(a -> 'due_date') = 'string' AND (a ->> 'due_date') ~ '^\d{4}-\d{2}-\d{2}$')) IS NOT TRUE THEN   /*ARG:add_due*/
+      v_first := 'invalid_input';
+    ELSE
+      v_deal := (a ->> 'deal_id')::uuid;
+    END IF;
+  ELSE
+    v_first := 'invalid_input';
+  END IF;
+  IF v_first IS NULL AND p_tool = 'update_todo' THEN
+    IF (jsonb_typeof(v_ch) = 'object' AND v_ch <> '{}'::jsonb
+        AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys(v_ch) k WHERE k NOT IN ('done', 'title', 'note', 'due_date'))     /*ARG:changes_keys*/
+        AND (NOT v_ch ? 'done' OR jsonb_typeof(v_ch -> 'done') = 'boolean')
+        AND (NOT v_ch ? 'title' OR (jsonb_typeof(v_ch -> 'title') = 'string' AND char_length(v_ch ->> 'title') <= 2000))
+        AND (NOT v_ch ? 'note' OR jsonb_typeof(v_ch -> 'note') = 'null'
+             OR (jsonb_typeof(v_ch -> 'note') = 'string' AND char_length(v_ch ->> 'note') <= 16000))
+        AND (NOT v_ch ? 'due_date' OR jsonb_typeof(v_ch -> 'due_date') = 'null'
+             OR (jsonb_typeof(v_ch -> 'due_date') = 'string' AND (v_ch ->> 'due_date') ~ '^\d{4}-\d{2}-\d{2}$'))) IS NOT TRUE THEN
+      v_first := 'invalid_input';
+    END IF;
+  END IF;
+  IF v_first IS NOT NULL THEN
+    PERFORM public._mcp_finish(g.call_id, v_first, 0, v_t0);
+    RETURN public._mcp_refuse(v_first);
+  END IF;
+  -- one_computer: a change to a deal saved from a computer that is not the person's active one is refused and writes
+  -- nothing (no history row, no day count). The deal is looked up among the caller's own rows only (the item through
+  -- its checklist, removed items included); an unknown item or deal, or another account's, skips this check and gets
+  -- the answer it gets today.
+  SELECT d.source_install_id INTO v_inst
+    FROM public.cloud_deals d
+   WHERE d.owner_user_id = g.user_id /*OWN:inactive_deal*/
+     AND d.id = CASE WHEN p_tool = 'add_todo' THEN v_deal
+                     ELSE (SELECT c.cloud_deal_id
+                             FROM public.cloud_deal_checklist_items t
+                             JOIN public.cloud_deal_checklists c ON c.id = t.cloud_checklist_id
+                                                                AND c.owner_user_id = g.user_id /*OWN:inactive_checklist*/
+                            WHERE t.id = v_item AND t.owner_user_id = g.user_id /*OWN:inactive_item*/) END;
+  IF FOUND AND public._cloud_install_inactive(g.user_id, v_inst) THEN                              /*WRITE:inactive_computer*/
+    PERFORM public._mcp_finish(g.call_id, 'refused', 0, v_t0);
+    RETURN public._mcp_refuse('computer_not_active');
+  END IF;
+  -- 500 changes a day per user: each part of an update counts, one for every other tool
+  v_n := CASE WHEN p_tool = 'update_todo' THEN (SELECT count(*) FROM jsonb_object_keys(v_ch))::integer ELSE 1 END;   /*WRITE:day_parts*/
+  v_b := public._mcp_bump_n('todo_write_user:' || g.user_id::text, interval '1 day', 500, v_n);   /*WRITE:day*/
+  IF v_b IS DISTINCT FROM 'ok' THEN
+    PERFORM public._mcp_finish(g.call_id, coalesce(v_b, 'busy'), 0, v_t0);
+    RETURN public._mcp_refuse(coalesce(v_b, 'busy'));
+  END IF;
+
+  -- ---------------------------------------------------------------- ops (op ids from request_id when given)
+  IF p_tool = 'update_todo' THEN
+    FOREACH v_key IN ARRAY ARRAY['done', 'title', 'note', 'due_date'] LOOP
+      CONTINUE WHEN NOT v_ch ? v_key;
+      v_op := jsonb_build_object(
+        'op_id', CASE WHEN v_req IS NULL THEN gen_random_uuid()
+                      ELSE md5(concat_ws('|', 'mcp-todo', g.connection_id::text, p_tool, v_key, a::text))::uuid END,   /*REPLAY:op_id*/
+        'kind', 'set', 'entity', 'item', 'id', v_item,
+        'part', CASE v_key WHEN 'due_date' THEN 'due' ELSE v_key END,
+        'value', v_ch -> v_key);
+      IF v_key = 'note' THEN v_note_op := (v_op ->> 'op_id')::uuid; END IF;
+      v_ops := v_ops || jsonb_build_array(v_op);
+    END LOOP;
+  ELSE
+    v_op := jsonb_build_object(
+      'op_id', CASE WHEN v_req IS NULL THEN gen_random_uuid()
+                    ELSE md5(concat_ws('|', 'mcp-todo', g.connection_id::text, p_tool, a::text))::uuid END,
+      'kind', CASE p_tool WHEN 'add_todo' THEN 'create_item' WHEN 'remove_todo' THEN 'remove' ELSE 'restore' END);
+    IF p_tool = 'add_todo' THEN
+      v_op := v_op || jsonb_build_object('deal_id', v_deal, 'title', a -> 'title',
+                                         'note', coalesce(a -> 'note', 'null'::jsonb), 'due_date', coalesce(a -> 'due_date', 'null'::jsonb));
+    ELSE
+      v_op := v_op || jsonb_build_object('entity', 'item', 'id', v_item);
+    END IF;
+    v_ops := jsonb_build_array(v_op);
+  END IF;
+
+  -- ---------------------------------------------------------------- the write: one block, the owner's claims inside only
+  v_c0 := current_setting('request.jwt.claims', true);                                             /*CLAIMS:save*/
+  v_s0 := current_setting('request.jwt.claim.sub', true);
+  v_r0 := current_setting('request.jwt.claim.role', true);
+  v_lt0 := current_setting('lock_timeout');
+  BEGIN
+    -- every lock wait in the block is bounded (the core's own head wait is 2 s too); a wait past it answers busy
+    PERFORM set_config('lock_timeout', '2s', true);                                                /*LOCK:timeout*/
+    PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', g.user_id, 'role', 'authenticated')::text, true);
+    PERFORM set_config('request.jwt.claim.sub', g.user_id::text, true);
+    PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+    IF p_tool = 'add_todo' THEN
+      -- the next free place on the deal's live My items list, as the desktop adds one (0 for a new list)
+      SELECT coalesce(max(t.sort_order) + 1, 0) INTO v_order                                       /*ADD:order*/
+        FROM public.cloud_deal_checklist_items t
+        JOIN public.cloud_deal_checklists c ON c.id = t.cloud_checklist_id
+       WHERE c.cloud_deal_id = v_deal AND c.owner_user_id = g.user_id AND c.template_id = 'keepr:my-items'
+         AND c.removed_at IS NULL AND c.purged_at IS NULL AND t.removed_at IS NULL AND t.purged_at IS NULL;
+      v_ops := jsonb_build_array((v_ops -> 0) || jsonb_build_object('sort_order', v_order));
+    END IF;
+    v_res := public._cloud_todo_apply(g.user_id,
+               jsonb_build_object('kind', 'ai_app', 'ref', g.connection_id::text,
+                                  'label', CASE g.provider WHEN 'anthropic' THEN 'Claude' WHEN 'openai' THEN 'ChatGPT' END),   /*ACTOR:label*/
+               v_ops);
+    IF v_res ->> 'ok' IS DISTINCT FROM 'true' THEN
+      v_first := CASE WHEN v_res ->> 'error' IN ('not_entitled', 'busy') THEN v_res ->> 'error' ELSE 'error' END;
+      RAISE EXCEPTION USING ERRCODE = 'MC002', MESSAGE = 'mcp write refused';
+    END IF;
+    FOR v_r IN SELECT x FROM jsonb_array_elements(v_res -> 'results') x LOOP
+      v_st := v_r ->> 'status';
+      IF v_st IN ('applied', 'added', 'removed', 'restored') THEN
+        v_wrote := v_wrote + 1; v_any := true;
+      ELSIF v_st IN ('unchanged', 'already_added', 'already_removed', 'not_removed') THEN
+        NULL;
+      ELSE
+        v_first := CASE WHEN v_st IN ('locked', 'not_allowed') THEN v_st
+                        WHEN v_st = 'refused_removed' THEN 'is_removed'
+                        WHEN v_st = 'not_restorable' AND p_tool = 'restore_todo' THEN 'not_restorable'
+                        WHEN v_st IN ('not_found', 'not_restorable') THEN 'not_found'
+                        WHEN v_st = 'rejected' THEN 'invalid_input'
+                        ELSE 'error' END;
+        RAISE EXCEPTION USING ERRCODE = 'MC002', MESSAGE = 'mcp write refused';                    /*WRITE:all_or_nothing*/
+      END IF;
+    END LOOP;
+    -- a note the app could not have seen whole (shortened or masked when read) is not replaced
+    IF v_note_op IS NOT NULL THEN
+      SELECT h.old_value INTO v_old FROM public.cloud_todo_history h
+       WHERE h.owner_user_id = g.user_id AND h.op_id = v_note_op AND h.part = 'note' AND h.kind = 'change' AND h.outcome = 'applied'
+       ORDER BY h.id DESC LIMIT 1;
+      IF jsonb_typeof(v_old) = 'string' AND public._mcp_clean(v_old #>> '{}', 1000) IS DISTINCT FROM (v_old #>> '{}') THEN   /*NOTE:shortened*/
+        v_first := 'note_was_shortened';
+        RAISE EXCEPTION USING ERRCODE = 'MC002', MESSAGE = 'mcp write refused';
+      END IF;
+    END IF;
+    IF p_tool = 'add_todo' THEN
+      v_item := (v_res -> 'results' -> 0 ->> 'cloud_id')::uuid;
+    END IF;
+    PERFORM set_config('request.jwt.claims', coalesce(v_c0, ''), true);                            /*CLAIMS:restore*/
+    PERFORM set_config('request.jwt.claim.sub', coalesce(v_s0, ''), true);
+    PERFORM set_config('request.jwt.claim.role', coalesce(v_r0, ''), true);
+    PERFORM set_config('lock_timeout', v_lt0, true);                                               /*LOCK:restore*/
+  EXCEPTION
+    -- a failed block is rolled back with its claim settings; v_first says why
+    WHEN SQLSTATE 'MC002' THEN NULL;
+    WHEN lock_not_available THEN v_first := 'busy';
+    WHEN deadlock_detected THEN v_first := 'busy';
+    WHEN query_canceled THEN v_first := 'timeout';
+    WHEN OTHERS THEN v_first := 'error';
+  END;
+
+  IF v_first IN ('not_connected', 'disabled', 'rate_limited', 'busy', 'read_only', 'not_entitled', 'invalid_input', 'not_found', 'timeout', 'error') THEN
+    PERFORM public._mcp_finish(g.call_id, v_first, 0, v_t0);
+    RETURN public._mcp_refuse(v_first);
+  END IF;
+  INSERT INTO public.ai_app_connect_notices (user_id, provider, replaced) VALUES (g.user_id, g.provider, false);
+  v_frame := jsonb_build_object(
+    'kind', 'keepr.todo_change',
+    'v', 1,
+    'about', 'The answer to one change to a todo in the person''s Keepr account. status says what happened; locked, not_allowed, is_removed, not_restorable and note_was_shortened mean nothing was changed. item is the todo as it is now. Every change records this app''s name and shows in the Keepr desktop app.',
+    'status', coalesce(v_first, CASE p_tool
+                                  WHEN 'update_todo' THEN CASE WHEN v_any THEN 'applied' ELSE 'unchanged' END
+                                  ELSE v_res -> 'results' -> 0 ->> 'status' END),
+    'item', public._mcp_todo_item_out(g.user_id, v_item));
+  PERFORM public._mcp_finish(g.call_id, CASE WHEN v_first IS NULL THEN 'ok' ELSE 'refused' END, CASE WHEN v_first IS NULL THEN v_wrote ELSE 0 END, v_t0);
+  RETURN jsonb_build_object('ok', true, 'result', v_frame);
+END
+$fn$;$mutw$;
+        PERFORM set_config('fx.inst', ((SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_todo_call(text,bytea,text,text,jsonb)')) IS NOT DISTINCT FROM '4c98efdf88fc1ee07347cdea11e08504')::text, true);
+        s0 := (SELECT coalesce(jsonb_object_agg(q.k, q.v), '{}'::jsonb) FROM (SELECT n.nspname || '.' || c.relname AS k, jsonb_build_array(sum(sx.n_tup_ins), sum(sx.n_tup_upd), sum(sx.n_tup_del)) AS v FROM pg_catalog.pg_stat_xact_all_tables sx JOIN pg_catalog.pg_class c ON c.oid = coalesce((SELECT o.oid FROM pg_catalog.pg_class o WHERE o.reltoastrelid = sx.relid), sx.relid) JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace GROUP BY 1) q);
+        v := pg_temp.j(pg_temp.tool('mcp_update_todo', 'KT', format('%L, %L::jsonb, %L', pg_temp.s('iM1'), '{"done":true,"note":"A note from the app"}', NULL)));
+        s1 := (SELECT coalesce(jsonb_object_agg(q.k, q.v), '{}'::jsonb) FROM (SELECT n.nspname || '.' || c.relname AS k, jsonb_build_array(sum(sx.n_tup_ins), sum(sx.n_tup_upd), sum(sx.n_tup_del)) AS v FROM pg_catalog.pg_stat_xact_all_tables sx JOIN pg_catalog.pg_class c ON c.oid = coalesce((SELECT o.oid FROM pg_catalog.pg_class o WHERE o.reltoastrelid = sx.relid), sx.relid) JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace GROUP BY 1) q);
+        wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(v) = 'object' AND (v ->> 'ok') = 'true'
+              THEN 'ok' ELSE coalesce(v ->> 'error', 'no answer') END END;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        dd := (SELECT coalesce(jsonb_object_agg(a.key, jsonb_build_array((a.value ->> 0)::bigint - coalesce((b.value ->> 0)::bigint, 0),
+                 (a.value ->> 1)::bigint - coalesce((b.value ->> 1)::bigint, 0), (a.value ->> 2)::bigint - coalesce((b.value ->> 2)::bigint, 0))), '{}'::jsonb)
+               FROM jsonb_each(s1) a LEFT JOIN jsonb_each(s0) b ON b.key = a.key WHERE a.value IS DISTINCT FROM b.value);
+        res := CASE WHEN current_setting('fx.inst') <> 'true' THEN 'NOT_INSTALLED' WHEN (v ->> 'ok' = 'true' AND v -> 'result' ->> 'status' = 'applied' AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys(dd) k WHERE k <> ALL (ARRAY['public.mcp_connections', 'public.mcp_call_log', 'public.mcp_rate_counters', 'public.cloud_todo_feed_head', 'public.cloud_deal_checklists', 'public.cloud_deal_checklist_items', 'public.cloud_todo_history', 'public.cloud_todo_ops'])) AND coalesce((dd -> 'public.cloud_todo_history' ->> 0)::bigint, 0) >= 1) IS NOT TRUE THEN 'CAUGHT' ELSE 'MISSED: CW4b_no_write_outside_set_update still passes under the mutant' END;
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -788,8 +2305,28 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     res := NULL;
     wo := NULL;
     BEGIN   /*UNIT:W4bm2_history_trigger_notice*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; x jsonb; y jsonb; z jsonb; t jsonb; r jsonb; s0 jsonb; s1 jsonb; dd jsonb;
+      BEGIN
+        -- mutant W4bm2: a trigger on cloud_todo_history inserts a notice; its control CW4b_no_write_outside_set_update
+        EXECUTE $mutw$CREATE FUNCTION public.zz_fx4273_hist_notice() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $f$
+BEGIN
+  INSERT INTO public.ai_app_connect_notices (user_id, provider, replaced) VALUES (NEW.owner_user_id, 'openai', false);
+  RETURN NEW;
+END
+$f$;$mutw$;
+        EXECUTE $mutw$CREATE TRIGGER zz_fx4273_hist_notice AFTER INSERT ON public.cloud_todo_history FOR EACH ROW EXECUTE FUNCTION public.zz_fx4273_hist_notice();$mutw$;
+        PERFORM set_config('fx.inst', (EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'zz_fx4273_hist_notice' AND t.tgrelid = 'public.cloud_todo_history'::regclass))::text, true);
+        s0 := (SELECT coalesce(jsonb_object_agg(q.k, q.v), '{}'::jsonb) FROM (SELECT n.nspname || '.' || c.relname AS k, jsonb_build_array(sum(sx.n_tup_ins), sum(sx.n_tup_upd), sum(sx.n_tup_del)) AS v FROM pg_catalog.pg_stat_xact_all_tables sx JOIN pg_catalog.pg_class c ON c.oid = coalesce((SELECT o.oid FROM pg_catalog.pg_class o WHERE o.reltoastrelid = sx.relid), sx.relid) JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace GROUP BY 1) q);
+        v := pg_temp.j(pg_temp.tool('mcp_update_todo', 'KT', format('%L, %L::jsonb, %L', pg_temp.s('iM1'), '{"done":true,"note":"A note from the app"}', NULL)));
+        s1 := (SELECT coalesce(jsonb_object_agg(q.k, q.v), '{}'::jsonb) FROM (SELECT n.nspname || '.' || c.relname AS k, jsonb_build_array(sum(sx.n_tup_ins), sum(sx.n_tup_upd), sum(sx.n_tup_del)) AS v FROM pg_catalog.pg_stat_xact_all_tables sx JOIN pg_catalog.pg_class c ON c.oid = coalesce((SELECT o.oid FROM pg_catalog.pg_class o WHERE o.reltoastrelid = sx.relid), sx.relid) JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace GROUP BY 1) q);
+        wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(v) = 'object' AND (v ->> 'ok') = 'true'
+              THEN 'ok' ELSE coalesce(v ->> 'error', 'no answer') END END;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        dd := (SELECT coalesce(jsonb_object_agg(a.key, jsonb_build_array((a.value ->> 0)::bigint - coalesce((b.value ->> 0)::bigint, 0),
+                 (a.value ->> 1)::bigint - coalesce((b.value ->> 1)::bigint, 0), (a.value ->> 2)::bigint - coalesce((b.value ->> 2)::bigint, 0))), '{}'::jsonb)
+               FROM jsonb_each(s1) a LEFT JOIN jsonb_each(s0) b ON b.key = a.key WHERE a.value IS DISTINCT FROM b.value);
+        res := CASE WHEN current_setting('fx.inst') <> 'true' THEN 'NOT_INSTALLED' WHEN (v ->> 'ok' = 'true' AND v -> 'result' ->> 'status' = 'applied' AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys(dd) k WHERE k <> ALL (ARRAY['public.mcp_connections', 'public.mcp_call_log', 'public.mcp_rate_counters', 'public.cloud_todo_feed_head', 'public.cloud_deal_checklists', 'public.cloud_deal_checklist_items', 'public.cloud_todo_history', 'public.cloud_todo_ops'])) AND coalesce((dd -> 'public.cloud_todo_history' ->> 0)::bigint, 0) >= 1) IS NOT TRUE THEN 'CAUGHT' ELSE 'MISSED: CW4b_no_write_outside_set_update still passes under the mutant' END;
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -809,8 +2346,276 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     res := NULL;
     wo := NULL;
     BEGIN   /*UNIT:ATm_partial_kept*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; x jsonb; y jsonb; z jsonb; t jsonb; r jsonb; s0 jsonb; s1 jsonb; dd jsonb;
+      BEGIN
+        -- mutant ATm_partial_kept: _mcp_todo_call: RAISE EXCEPTION USING ERRCODE = 'MC002', MESSAGE = 'mcp write refused'; /*WRITE:all_or_nothing*/; its control CWA_partial_refusal_writes_nothing
+        EXECUTE $mutw$CREATE OR REPLACE FUNCTION public._mcp_todo_call(p_secret text, p_at_digest bytea, p_resource text, p_tool text, a jsonb)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
+DECLARE
+  g       public.mcp_gate;
+  v_t0    timestamptz := clock_timestamp();
+  v_b     text;
+  v_uuid  text := '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
+  v_item  uuid;
+  v_deal  uuid;
+  v_req   text := a ->> 'request_id';
+  v_ch    jsonb := a -> 'changes';
+  v_ops   jsonb := '[]'::jsonb;
+  v_key   text;
+  v_op    jsonb;
+  v_note_op uuid;
+  v_res   jsonb;
+  v_r     jsonb;
+  v_st    text;
+  v_first text;
+  v_wrote integer := 0;
+  v_any   boolean := false;
+  v_c0    text;
+  v_s0    text;
+  v_r0    text;
+  v_lt0   text;
+  v_old   jsonb;
+  v_order integer;
+  v_out   text;
+  v_frame jsonb;
+  v_uid   uuid;
+  v_n     integer;
+  v_inst  uuid;
+BEGIN
+  IF public._mcp_secret_ok(p_secret) IS NOT TRUE THEN
+    RETURN public._mcp_refuse('not_connected');
+  END IF;
+  -- which of the three claim settings PostgREST set on entry, as three booleans (no value is logged)
+  RAISE LOG 'mcp_todo_call claims_on_entry claims=% sub=% role=%',                                 /*CLAIMS:observe*/
+    current_setting('request.jwt.claims', true) IS NOT NULL, current_setting('request.jwt.claim.sub', true) IS NOT NULL,
+    current_setting('request.jwt.claim.role', true) IS NOT NULL;
+  -- Lock order: the owner's settings row FOR SHARE first, before _mcp_enter locks the connection row, as every
+  -- other writer takes settings first (turn-off: settings, head, rows, then the connections). The owner is read
+  -- here without a lock and checked again against _mcp_enter's answer.
+  SELECT c.user_id INTO v_uid
+    FROM public.mcp_tokens t
+    JOIN public.mcp_connections c ON c.id = t.connection_id
+    JOIN public.mcp_settings s ON s.id
+   WHERE t.token_sha256 = sha256(p_at_digest)
+     AND octet_length(p_at_digest) = 32
+     AND t.kind = 'access'
+     AND t.expires_at > now()
+     AND t.pepper_version = s.pepper_version
+     AND c.status = 'active'
+     AND c.resource = p_resource;
+  IF v_uid IS NOT NULL THEN
+    v_lt0 := current_setting('lock_timeout');
+    PERFORM set_config('lock_timeout', '2s', true);
+    BEGIN
+      PERFORM 1 FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid FOR SHARE;           /*LOCK:settings_first*/
+    EXCEPTION WHEN lock_not_available THEN
+      PERFORM set_config('lock_timeout', v_lt0, true);
+      RETURN public._mcp_refuse('busy');
+    END;
+    PERFORM set_config('lock_timeout', v_lt0, true);
+  END IF;
+  g := public._mcp_enter(p_at_digest, p_resource, p_tool);
+  IF g.outcome IS DISTINCT FROM 'ok' THEN
+    RETURN public._mcp_refuse(g.outcome);
+  END IF;
+  IF g.user_id IS DISTINCT FROM v_uid THEN                                                         /*LOCK:same_user*/
+    PERFORM public._mcp_finish(g.call_id, 'not_connected', 0, v_t0);
+    RETURN public._mcp_refuse('not_connected');
+  END IF;
+  IF public._mcp_conn_can_write(g.connection_id) IS NOT TRUE THEN                                  /*WRITE:gate*/
+    PERFORM public._mcp_finish(g.call_id, 'read_only', 0, v_t0);
+    RETURN public._mcp_refuse('read_only');
+  END IF;
+
+  -- ---------------------------------------------------------------- arguments
+  IF (jsonb_typeof(a -> 'request_id') IN ('null') OR a -> 'request_id' IS NULL
+      OR (jsonb_typeof(a -> 'request_id') = 'string' AND v_req ~ '^[A-Za-z0-9._:-]{1,100}$')) IS NOT TRUE THEN   /*ARG:request_id*/
+    v_first := 'invalid_input';
+  ELSIF p_tool IN ('update_todo', 'remove_todo', 'restore_todo') THEN
+    IF ((a ->> 'item_id') ~ v_uuid) IS NOT TRUE THEN                                                  /*ARG:item_id*/
+      v_first := 'invalid_input';
+    ELSE
+      v_item := (a ->> 'item_id')::uuid;
+    END IF;
+  ELSIF p_tool = 'add_todo' THEN
+    IF ((a ->> 'deal_id') ~ v_uuid) IS NOT TRUE                                                       /*ARG:deal_id*/
+       OR (jsonb_typeof(a -> 'title') = 'string' AND char_length(a ->> 'title') <= 2000) IS NOT TRUE   /*ARG:add_title*/
+       OR (jsonb_typeof(a -> 'note') = 'null' OR a -> 'note' IS NULL
+           OR (jsonb_typeof(a -> 'note') = 'string' AND char_length(a ->> 'note') <= 16000)) IS NOT TRUE   /*ARG:add_note*/
+       OR (jsonb_typeof(a -> 'due_date') = 'null' OR a -> 'due_date' IS NULL
+           OR (jsonb_typeof(a -> 'due_date') = 'string' AND (a ->> 'due_date') ~ '^\d{4}-\d{2}-\d{2}$')) IS NOT TRUE THEN   /*ARG:add_due*/
+      v_first := 'invalid_input';
+    ELSE
+      v_deal := (a ->> 'deal_id')::uuid;
+    END IF;
+  ELSE
+    v_first := 'invalid_input';
+  END IF;
+  IF v_first IS NULL AND p_tool = 'update_todo' THEN
+    IF (jsonb_typeof(v_ch) = 'object' AND v_ch <> '{}'::jsonb
+        AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys(v_ch) k WHERE k NOT IN ('done', 'title', 'note', 'due_date'))     /*ARG:changes_keys*/
+        AND (NOT v_ch ? 'done' OR jsonb_typeof(v_ch -> 'done') = 'boolean')
+        AND (NOT v_ch ? 'title' OR (jsonb_typeof(v_ch -> 'title') = 'string' AND char_length(v_ch ->> 'title') <= 2000))
+        AND (NOT v_ch ? 'note' OR jsonb_typeof(v_ch -> 'note') = 'null'
+             OR (jsonb_typeof(v_ch -> 'note') = 'string' AND char_length(v_ch ->> 'note') <= 16000))
+        AND (NOT v_ch ? 'due_date' OR jsonb_typeof(v_ch -> 'due_date') = 'null'
+             OR (jsonb_typeof(v_ch -> 'due_date') = 'string' AND (v_ch ->> 'due_date') ~ '^\d{4}-\d{2}-\d{2}$'))) IS NOT TRUE THEN
+      v_first := 'invalid_input';
+    END IF;
+  END IF;
+  IF v_first IS NOT NULL THEN
+    PERFORM public._mcp_finish(g.call_id, v_first, 0, v_t0);
+    RETURN public._mcp_refuse(v_first);
+  END IF;
+  -- one_computer: a change to a deal saved from a computer that is not the person's active one is refused and writes
+  -- nothing (no history row, no day count). The deal is looked up among the caller's own rows only (the item through
+  -- its checklist, removed items included); an unknown item or deal, or another account's, skips this check and gets
+  -- the answer it gets today.
+  SELECT d.source_install_id INTO v_inst
+    FROM public.cloud_deals d
+   WHERE d.owner_user_id = g.user_id /*OWN:inactive_deal*/
+     AND d.id = CASE WHEN p_tool = 'add_todo' THEN v_deal
+                     ELSE (SELECT c.cloud_deal_id
+                             FROM public.cloud_deal_checklist_items t
+                             JOIN public.cloud_deal_checklists c ON c.id = t.cloud_checklist_id
+                                                                AND c.owner_user_id = g.user_id /*OWN:inactive_checklist*/
+                            WHERE t.id = v_item AND t.owner_user_id = g.user_id /*OWN:inactive_item*/) END;
+  IF FOUND AND public._cloud_install_inactive(g.user_id, v_inst) THEN                              /*WRITE:inactive_computer*/
+    PERFORM public._mcp_finish(g.call_id, 'refused', 0, v_t0);
+    RETURN public._mcp_refuse('computer_not_active');
+  END IF;
+  -- 500 changes a day per user: each part of an update counts, one for every other tool
+  v_n := CASE WHEN p_tool = 'update_todo' THEN (SELECT count(*) FROM jsonb_object_keys(v_ch))::integer ELSE 1 END;   /*WRITE:day_parts*/
+  v_b := public._mcp_bump_n('todo_write_user:' || g.user_id::text, interval '1 day', 500, v_n);   /*WRITE:day*/
+  IF v_b IS DISTINCT FROM 'ok' THEN
+    PERFORM public._mcp_finish(g.call_id, coalesce(v_b, 'busy'), 0, v_t0);
+    RETURN public._mcp_refuse(coalesce(v_b, 'busy'));
+  END IF;
+
+  -- ---------------------------------------------------------------- ops (op ids from request_id when given)
+  IF p_tool = 'update_todo' THEN
+    FOREACH v_key IN ARRAY ARRAY['done', 'title', 'note', 'due_date'] LOOP
+      CONTINUE WHEN NOT v_ch ? v_key;
+      v_op := jsonb_build_object(
+        'op_id', CASE WHEN v_req IS NULL THEN gen_random_uuid()
+                      ELSE md5(concat_ws('|', 'mcp-todo', g.connection_id::text, p_tool, v_key, a::text))::uuid END,   /*REPLAY:op_id*/
+        'kind', 'set', 'entity', 'item', 'id', v_item,
+        'part', CASE v_key WHEN 'due_date' THEN 'due' ELSE v_key END,
+        'value', v_ch -> v_key);
+      IF v_key = 'note' THEN v_note_op := (v_op ->> 'op_id')::uuid; END IF;
+      v_ops := v_ops || jsonb_build_array(v_op);
+    END LOOP;
+  ELSE
+    v_op := jsonb_build_object(
+      'op_id', CASE WHEN v_req IS NULL THEN gen_random_uuid()
+                    ELSE md5(concat_ws('|', 'mcp-todo', g.connection_id::text, p_tool, a::text))::uuid END,
+      'kind', CASE p_tool WHEN 'add_todo' THEN 'create_item' WHEN 'remove_todo' THEN 'remove' ELSE 'restore' END);
+    IF p_tool = 'add_todo' THEN
+      v_op := v_op || jsonb_build_object('deal_id', v_deal, 'title', a -> 'title',
+                                         'note', coalesce(a -> 'note', 'null'::jsonb), 'due_date', coalesce(a -> 'due_date', 'null'::jsonb));
+    ELSE
+      v_op := v_op || jsonb_build_object('entity', 'item', 'id', v_item);
+    END IF;
+    v_ops := jsonb_build_array(v_op);
+  END IF;
+
+  -- ---------------------------------------------------------------- the write: one block, the owner's claims inside only
+  v_c0 := current_setting('request.jwt.claims', true);                                             /*CLAIMS:save*/
+  v_s0 := current_setting('request.jwt.claim.sub', true);
+  v_r0 := current_setting('request.jwt.claim.role', true);
+  v_lt0 := current_setting('lock_timeout');
+  BEGIN
+    -- every lock wait in the block is bounded (the core's own head wait is 2 s too); a wait past it answers busy
+    PERFORM set_config('lock_timeout', '2s', true);                                                /*LOCK:timeout*/
+    PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', g.user_id, 'role', 'authenticated')::text, true);
+    PERFORM set_config('request.jwt.claim.sub', g.user_id::text, true);
+    PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+    IF p_tool = 'add_todo' THEN
+      -- the next free place on the deal's live My items list, as the desktop adds one (0 for a new list)
+      SELECT coalesce(max(t.sort_order) + 1, 0) INTO v_order                                       /*ADD:order*/
+        FROM public.cloud_deal_checklist_items t
+        JOIN public.cloud_deal_checklists c ON c.id = t.cloud_checklist_id
+       WHERE c.cloud_deal_id = v_deal AND c.owner_user_id = g.user_id AND c.template_id = 'keepr:my-items'
+         AND c.removed_at IS NULL AND c.purged_at IS NULL AND t.removed_at IS NULL AND t.purged_at IS NULL;
+      v_ops := jsonb_build_array((v_ops -> 0) || jsonb_build_object('sort_order', v_order));
+    END IF;
+    v_res := public._cloud_todo_apply(g.user_id,
+               jsonb_build_object('kind', 'ai_app', 'ref', g.connection_id::text,
+                                  'label', CASE g.provider WHEN 'anthropic' THEN 'Claude' WHEN 'openai' THEN 'ChatGPT' END),   /*ACTOR:label*/
+               v_ops);
+    IF v_res ->> 'ok' IS DISTINCT FROM 'true' THEN
+      v_first := CASE WHEN v_res ->> 'error' IN ('not_entitled', 'busy') THEN v_res ->> 'error' ELSE 'error' END;
+      RAISE EXCEPTION USING ERRCODE = 'MC002', MESSAGE = 'mcp write refused';
+    END IF;
+    FOR v_r IN SELECT x FROM jsonb_array_elements(v_res -> 'results') x LOOP
+      v_st := v_r ->> 'status';
+      IF v_st IN ('applied', 'added', 'removed', 'restored') THEN
+        v_wrote := v_wrote + 1; v_any := true;
+      ELSIF v_st IN ('unchanged', 'already_added', 'already_removed', 'not_removed') THEN
+        NULL;
+      ELSE
+        v_first := CASE WHEN v_st IN ('locked', 'not_allowed') THEN v_st
+                        WHEN v_st = 'refused_removed' THEN 'is_removed'
+                        WHEN v_st = 'not_restorable' AND p_tool = 'restore_todo' THEN 'not_restorable'
+                        WHEN v_st IN ('not_found', 'not_restorable') THEN 'not_found'
+                        WHEN v_st = 'rejected' THEN 'invalid_input'
+                        ELSE 'error' END;
+        EXIT;                    /*WRITE:all_or_nothing*/
+      END IF;
+    END LOOP;
+    -- a note the app could not have seen whole (shortened or masked when read) is not replaced
+    IF v_note_op IS NOT NULL THEN
+      SELECT h.old_value INTO v_old FROM public.cloud_todo_history h
+       WHERE h.owner_user_id = g.user_id AND h.op_id = v_note_op AND h.part = 'note' AND h.kind = 'change' AND h.outcome = 'applied'
+       ORDER BY h.id DESC LIMIT 1;
+      IF jsonb_typeof(v_old) = 'string' AND public._mcp_clean(v_old #>> '{}', 1000) IS DISTINCT FROM (v_old #>> '{}') THEN   /*NOTE:shortened*/
+        v_first := 'note_was_shortened';
+        RAISE EXCEPTION USING ERRCODE = 'MC002', MESSAGE = 'mcp write refused';
+      END IF;
+    END IF;
+    IF p_tool = 'add_todo' THEN
+      v_item := (v_res -> 'results' -> 0 ->> 'cloud_id')::uuid;
+    END IF;
+    PERFORM set_config('request.jwt.claims', coalesce(v_c0, ''), true);                            /*CLAIMS:restore*/
+    PERFORM set_config('request.jwt.claim.sub', coalesce(v_s0, ''), true);
+    PERFORM set_config('request.jwt.claim.role', coalesce(v_r0, ''), true);
+    PERFORM set_config('lock_timeout', v_lt0, true);                                               /*LOCK:restore*/
+  EXCEPTION
+    -- a failed block is rolled back with its claim settings; v_first says why
+    WHEN SQLSTATE 'MC002' THEN NULL;
+    WHEN lock_not_available THEN v_first := 'busy';
+    WHEN deadlock_detected THEN v_first := 'busy';
+    WHEN query_canceled THEN v_first := 'timeout';
+    WHEN OTHERS THEN v_first := 'error';
+  END;
+
+  IF v_first IN ('not_connected', 'disabled', 'rate_limited', 'busy', 'read_only', 'not_entitled', 'invalid_input', 'not_found', 'timeout', 'error') THEN
+    PERFORM public._mcp_finish(g.call_id, v_first, 0, v_t0);
+    RETURN public._mcp_refuse(v_first);
+  END IF;
+  v_frame := jsonb_build_object(
+    'kind', 'keepr.todo_change',
+    'v', 1,
+    'about', 'The answer to one change to a todo in the person''s Keepr account. status says what happened; locked, not_allowed, is_removed, not_restorable and note_was_shortened mean nothing was changed. item is the todo as it is now. Every change records this app''s name and shows in the Keepr desktop app.',
+    'status', coalesce(v_first, CASE p_tool
+                                  WHEN 'update_todo' THEN CASE WHEN v_any THEN 'applied' ELSE 'unchanged' END
+                                  ELSE v_res -> 'results' -> 0 ->> 'status' END),
+    'item', public._mcp_todo_item_out(g.user_id, v_item));
+  PERFORM public._mcp_finish(g.call_id, CASE WHEN v_first IS NULL THEN 'ok' ELSE 'refused' END, CASE WHEN v_first IS NULL THEN v_wrote ELSE 0 END, v_t0);
+  RETURN jsonb_build_object('ok', true, 'result', v_frame);
+END
+$fn$;$mutw$;
+        PERFORM set_config('fx.inst', ((SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_todo_call(text,bytea,text,text,jsonb)')) IS NOT DISTINCT FROM '5f074698e61404ccb16ef26167733744')::text, true);
+        PERFORM set_config('fx.r1', coalesce(((SELECT md5(ci::text) FROM public.cloud_deal_checklist_items ci WHERE ci.id = pg_temp.f('iT1')))::text, 'null'), true);
+        PERFORM set_config('fx.hid', coalesce(((SELECT coalesce(max(h.id), 0) FROM public.cloud_todo_history h))::text, 'null'), true);
+        PERFORM set_config('fx.o0', coalesce(((SELECT count(*) FROM public.cloud_todo_ops o WHERE o.owner_user_id = pg_temp.f('A')))::text, 'null'), true);
+        PERFORM set_config('fx.d0', coalesce((coalesce((SELECT sum(rc.count) FROM public.mcp_rate_counters rc WHERE rc.bucket = 'todo_write_user:' || pg_temp.s('A')), 0))::text, 'null'), true);
+        v := pg_temp.j(pg_temp.tool('mcp_update_todo', 'KT', format('%L, %L::jsonb, %L', pg_temp.s('iT1'), '{"done":true,"title":"x"}', NULL)));
+        wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(v) = 'object' AND (v ->> 'ok') = 'true'
+              THEN 'ok' ELSE coalesce(v ->> 'error', 'no answer') END END;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        res := CASE WHEN current_setting('fx.inst') <> 'true' THEN 'NOT_INSTALLED' WHEN (v ->> 'ok' = 'true' AND v -> 'result' ->> 'status' = 'not_allowed' AND (SELECT md5(ci::text) FROM public.cloud_deal_checklist_items ci WHERE ci.id = pg_temp.f('iT1')) = current_setting('fx.r1') AND (SELECT count(*) FROM public.cloud_todo_history h WHERE h.owner_user_id = pg_temp.f('A') AND h.id > current_setting('fx.hid')::bigint) = 0 AND (SELECT count(*) FROM public.cloud_todo_ops o WHERE o.owner_user_id = pg_temp.f('A')) = current_setting('fx.o0')::bigint AND coalesce((SELECT sum(rc.count) FROM public.mcp_rate_counters rc WHERE rc.bucket = 'todo_write_user:' || pg_temp.s('A')), 0) = current_setting('fx.d0')::numeric + 2 AND (SELECT string_agg(lx.outcome, ',' ORDER BY lx.id) FROM (SELECT l.id, l.outcome FROM public.mcp_call_log l WHERE l.connection_id = pg_temp.f('KT') AND l.event = 'call' ORDER BY l.id DESC LIMIT 1) lx) = 'refused') IS NOT TRUE THEN 'CAUGHT' ELSE 'MISSED: CWA_partial_refusal_writes_nothing still passes under the mutant' END;
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -830,8 +2635,287 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     res := NULL;
     wo := NULL;
     BEGIN   /*UNIT:RPm_op_id_random*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      DECLARE v jsonb; w jsonb; x jsonb; y jsonb; z jsonb; t jsonb; r jsonb; s0 jsonb; s1 jsonb; dd jsonb;
+      BEGIN
+        -- mutant RPm_op_id_random: _mcp_todo_call: ELSE md5(concat_ws('|', 'mcp-todo', g.connection_id::text, p_tool, v_key, a::text))::uuid END, /*REPLAY:op_id*/; its control CWR_replay_same_request_id
+        EXECUTE $mutw$CREATE OR REPLACE FUNCTION public._mcp_todo_call(p_secret text, p_at_digest bytea, p_resource text, p_tool text, a jsonb)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
+DECLARE
+  g       public.mcp_gate;
+  v_t0    timestamptz := clock_timestamp();
+  v_b     text;
+  v_uuid  text := '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
+  v_item  uuid;
+  v_deal  uuid;
+  v_req   text := a ->> 'request_id';
+  v_ch    jsonb := a -> 'changes';
+  v_ops   jsonb := '[]'::jsonb;
+  v_key   text;
+  v_op    jsonb;
+  v_note_op uuid;
+  v_res   jsonb;
+  v_r     jsonb;
+  v_st    text;
+  v_first text;
+  v_wrote integer := 0;
+  v_any   boolean := false;
+  v_c0    text;
+  v_s0    text;
+  v_r0    text;
+  v_lt0   text;
+  v_old   jsonb;
+  v_order integer;
+  v_out   text;
+  v_frame jsonb;
+  v_uid   uuid;
+  v_n     integer;
+  v_inst  uuid;
+BEGIN
+  IF public._mcp_secret_ok(p_secret) IS NOT TRUE THEN
+    RETURN public._mcp_refuse('not_connected');
+  END IF;
+  -- which of the three claim settings PostgREST set on entry, as three booleans (no value is logged)
+  RAISE LOG 'mcp_todo_call claims_on_entry claims=% sub=% role=%',                                 /*CLAIMS:observe*/
+    current_setting('request.jwt.claims', true) IS NOT NULL, current_setting('request.jwt.claim.sub', true) IS NOT NULL,
+    current_setting('request.jwt.claim.role', true) IS NOT NULL;
+  -- Lock order: the owner's settings row FOR SHARE first, before _mcp_enter locks the connection row, as every
+  -- other writer takes settings first (turn-off: settings, head, rows, then the connections). The owner is read
+  -- here without a lock and checked again against _mcp_enter's answer.
+  SELECT c.user_id INTO v_uid
+    FROM public.mcp_tokens t
+    JOIN public.mcp_connections c ON c.id = t.connection_id
+    JOIN public.mcp_settings s ON s.id
+   WHERE t.token_sha256 = sha256(p_at_digest)
+     AND octet_length(p_at_digest) = 32
+     AND t.kind = 'access'
+     AND t.expires_at > now()
+     AND t.pepper_version = s.pepper_version
+     AND c.status = 'active'
+     AND c.resource = p_resource;
+  IF v_uid IS NOT NULL THEN
+    v_lt0 := current_setting('lock_timeout');
+    PERFORM set_config('lock_timeout', '2s', true);
+    BEGIN
+      PERFORM 1 FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid FOR SHARE;           /*LOCK:settings_first*/
+    EXCEPTION WHEN lock_not_available THEN
+      PERFORM set_config('lock_timeout', v_lt0, true);
+      RETURN public._mcp_refuse('busy');
+    END;
+    PERFORM set_config('lock_timeout', v_lt0, true);
+  END IF;
+  g := public._mcp_enter(p_at_digest, p_resource, p_tool);
+  IF g.outcome IS DISTINCT FROM 'ok' THEN
+    RETURN public._mcp_refuse(g.outcome);
+  END IF;
+  IF g.user_id IS DISTINCT FROM v_uid THEN                                                         /*LOCK:same_user*/
+    PERFORM public._mcp_finish(g.call_id, 'not_connected', 0, v_t0);
+    RETURN public._mcp_refuse('not_connected');
+  END IF;
+  IF public._mcp_conn_can_write(g.connection_id) IS NOT TRUE THEN                                  /*WRITE:gate*/
+    PERFORM public._mcp_finish(g.call_id, 'read_only', 0, v_t0);
+    RETURN public._mcp_refuse('read_only');
+  END IF;
+
+  -- ---------------------------------------------------------------- arguments
+  IF (jsonb_typeof(a -> 'request_id') IN ('null') OR a -> 'request_id' IS NULL
+      OR (jsonb_typeof(a -> 'request_id') = 'string' AND v_req ~ '^[A-Za-z0-9._:-]{1,100}$')) IS NOT TRUE THEN   /*ARG:request_id*/
+    v_first := 'invalid_input';
+  ELSIF p_tool IN ('update_todo', 'remove_todo', 'restore_todo') THEN
+    IF ((a ->> 'item_id') ~ v_uuid) IS NOT TRUE THEN                                                  /*ARG:item_id*/
+      v_first := 'invalid_input';
+    ELSE
+      v_item := (a ->> 'item_id')::uuid;
+    END IF;
+  ELSIF p_tool = 'add_todo' THEN
+    IF ((a ->> 'deal_id') ~ v_uuid) IS NOT TRUE                                                       /*ARG:deal_id*/
+       OR (jsonb_typeof(a -> 'title') = 'string' AND char_length(a ->> 'title') <= 2000) IS NOT TRUE   /*ARG:add_title*/
+       OR (jsonb_typeof(a -> 'note') = 'null' OR a -> 'note' IS NULL
+           OR (jsonb_typeof(a -> 'note') = 'string' AND char_length(a ->> 'note') <= 16000)) IS NOT TRUE   /*ARG:add_note*/
+       OR (jsonb_typeof(a -> 'due_date') = 'null' OR a -> 'due_date' IS NULL
+           OR (jsonb_typeof(a -> 'due_date') = 'string' AND (a ->> 'due_date') ~ '^\d{4}-\d{2}-\d{2}$')) IS NOT TRUE THEN   /*ARG:add_due*/
+      v_first := 'invalid_input';
+    ELSE
+      v_deal := (a ->> 'deal_id')::uuid;
+    END IF;
+  ELSE
+    v_first := 'invalid_input';
+  END IF;
+  IF v_first IS NULL AND p_tool = 'update_todo' THEN
+    IF (jsonb_typeof(v_ch) = 'object' AND v_ch <> '{}'::jsonb
+        AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys(v_ch) k WHERE k NOT IN ('done', 'title', 'note', 'due_date'))     /*ARG:changes_keys*/
+        AND (NOT v_ch ? 'done' OR jsonb_typeof(v_ch -> 'done') = 'boolean')
+        AND (NOT v_ch ? 'title' OR (jsonb_typeof(v_ch -> 'title') = 'string' AND char_length(v_ch ->> 'title') <= 2000))
+        AND (NOT v_ch ? 'note' OR jsonb_typeof(v_ch -> 'note') = 'null'
+             OR (jsonb_typeof(v_ch -> 'note') = 'string' AND char_length(v_ch ->> 'note') <= 16000))
+        AND (NOT v_ch ? 'due_date' OR jsonb_typeof(v_ch -> 'due_date') = 'null'
+             OR (jsonb_typeof(v_ch -> 'due_date') = 'string' AND (v_ch ->> 'due_date') ~ '^\d{4}-\d{2}-\d{2}$'))) IS NOT TRUE THEN
+      v_first := 'invalid_input';
+    END IF;
+  END IF;
+  IF v_first IS NOT NULL THEN
+    PERFORM public._mcp_finish(g.call_id, v_first, 0, v_t0);
+    RETURN public._mcp_refuse(v_first);
+  END IF;
+  -- one_computer: a change to a deal saved from a computer that is not the person's active one is refused and writes
+  -- nothing (no history row, no day count). The deal is looked up among the caller's own rows only (the item through
+  -- its checklist, removed items included); an unknown item or deal, or another account's, skips this check and gets
+  -- the answer it gets today.
+  SELECT d.source_install_id INTO v_inst
+    FROM public.cloud_deals d
+   WHERE d.owner_user_id = g.user_id /*OWN:inactive_deal*/
+     AND d.id = CASE WHEN p_tool = 'add_todo' THEN v_deal
+                     ELSE (SELECT c.cloud_deal_id
+                             FROM public.cloud_deal_checklist_items t
+                             JOIN public.cloud_deal_checklists c ON c.id = t.cloud_checklist_id
+                                                                AND c.owner_user_id = g.user_id /*OWN:inactive_checklist*/
+                            WHERE t.id = v_item AND t.owner_user_id = g.user_id /*OWN:inactive_item*/) END;
+  IF FOUND AND public._cloud_install_inactive(g.user_id, v_inst) THEN                              /*WRITE:inactive_computer*/
+    PERFORM public._mcp_finish(g.call_id, 'refused', 0, v_t0);
+    RETURN public._mcp_refuse('computer_not_active');
+  END IF;
+  -- 500 changes a day per user: each part of an update counts, one for every other tool
+  v_n := CASE WHEN p_tool = 'update_todo' THEN (SELECT count(*) FROM jsonb_object_keys(v_ch))::integer ELSE 1 END;   /*WRITE:day_parts*/
+  v_b := public._mcp_bump_n('todo_write_user:' || g.user_id::text, interval '1 day', 500, v_n);   /*WRITE:day*/
+  IF v_b IS DISTINCT FROM 'ok' THEN
+    PERFORM public._mcp_finish(g.call_id, coalesce(v_b, 'busy'), 0, v_t0);
+    RETURN public._mcp_refuse(coalesce(v_b, 'busy'));
+  END IF;
+
+  -- ---------------------------------------------------------------- ops (op ids from request_id when given)
+  IF p_tool = 'update_todo' THEN
+    FOREACH v_key IN ARRAY ARRAY['done', 'title', 'note', 'due_date'] LOOP
+      CONTINUE WHEN NOT v_ch ? v_key;
+      v_op := jsonb_build_object(
+        'op_id', CASE WHEN v_req IS NULL THEN gen_random_uuid()
+                      ELSE gen_random_uuid() END,   /*REPLAY:op_id*/
+        'kind', 'set', 'entity', 'item', 'id', v_item,
+        'part', CASE v_key WHEN 'due_date' THEN 'due' ELSE v_key END,
+        'value', v_ch -> v_key);
+      IF v_key = 'note' THEN v_note_op := (v_op ->> 'op_id')::uuid; END IF;
+      v_ops := v_ops || jsonb_build_array(v_op);
+    END LOOP;
+  ELSE
+    v_op := jsonb_build_object(
+      'op_id', CASE WHEN v_req IS NULL THEN gen_random_uuid()
+                    ELSE md5(concat_ws('|', 'mcp-todo', g.connection_id::text, p_tool, a::text))::uuid END,
+      'kind', CASE p_tool WHEN 'add_todo' THEN 'create_item' WHEN 'remove_todo' THEN 'remove' ELSE 'restore' END);
+    IF p_tool = 'add_todo' THEN
+      v_op := v_op || jsonb_build_object('deal_id', v_deal, 'title', a -> 'title',
+                                         'note', coalesce(a -> 'note', 'null'::jsonb), 'due_date', coalesce(a -> 'due_date', 'null'::jsonb));
+    ELSE
+      v_op := v_op || jsonb_build_object('entity', 'item', 'id', v_item);
+    END IF;
+    v_ops := jsonb_build_array(v_op);
+  END IF;
+
+  -- ---------------------------------------------------------------- the write: one block, the owner's claims inside only
+  v_c0 := current_setting('request.jwt.claims', true);                                             /*CLAIMS:save*/
+  v_s0 := current_setting('request.jwt.claim.sub', true);
+  v_r0 := current_setting('request.jwt.claim.role', true);
+  v_lt0 := current_setting('lock_timeout');
+  BEGIN
+    -- every lock wait in the block is bounded (the core's own head wait is 2 s too); a wait past it answers busy
+    PERFORM set_config('lock_timeout', '2s', true);                                                /*LOCK:timeout*/
+    PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', g.user_id, 'role', 'authenticated')::text, true);
+    PERFORM set_config('request.jwt.claim.sub', g.user_id::text, true);
+    PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+    IF p_tool = 'add_todo' THEN
+      -- the next free place on the deal's live My items list, as the desktop adds one (0 for a new list)
+      SELECT coalesce(max(t.sort_order) + 1, 0) INTO v_order                                       /*ADD:order*/
+        FROM public.cloud_deal_checklist_items t
+        JOIN public.cloud_deal_checklists c ON c.id = t.cloud_checklist_id
+       WHERE c.cloud_deal_id = v_deal AND c.owner_user_id = g.user_id AND c.template_id = 'keepr:my-items'
+         AND c.removed_at IS NULL AND c.purged_at IS NULL AND t.removed_at IS NULL AND t.purged_at IS NULL;
+      v_ops := jsonb_build_array((v_ops -> 0) || jsonb_build_object('sort_order', v_order));
+    END IF;
+    v_res := public._cloud_todo_apply(g.user_id,
+               jsonb_build_object('kind', 'ai_app', 'ref', g.connection_id::text,
+                                  'label', CASE g.provider WHEN 'anthropic' THEN 'Claude' WHEN 'openai' THEN 'ChatGPT' END),   /*ACTOR:label*/
+               v_ops);
+    IF v_res ->> 'ok' IS DISTINCT FROM 'true' THEN
+      v_first := CASE WHEN v_res ->> 'error' IN ('not_entitled', 'busy') THEN v_res ->> 'error' ELSE 'error' END;
+      RAISE EXCEPTION USING ERRCODE = 'MC002', MESSAGE = 'mcp write refused';
+    END IF;
+    FOR v_r IN SELECT x FROM jsonb_array_elements(v_res -> 'results') x LOOP
+      v_st := v_r ->> 'status';
+      IF v_st IN ('applied', 'added', 'removed', 'restored') THEN
+        v_wrote := v_wrote + 1; v_any := true;
+      ELSIF v_st IN ('unchanged', 'already_added', 'already_removed', 'not_removed') THEN
+        NULL;
+      ELSE
+        v_first := CASE WHEN v_st IN ('locked', 'not_allowed') THEN v_st
+                        WHEN v_st = 'refused_removed' THEN 'is_removed'
+                        WHEN v_st = 'not_restorable' AND p_tool = 'restore_todo' THEN 'not_restorable'
+                        WHEN v_st IN ('not_found', 'not_restorable') THEN 'not_found'
+                        WHEN v_st = 'rejected' THEN 'invalid_input'
+                        ELSE 'error' END;
+        RAISE EXCEPTION USING ERRCODE = 'MC002', MESSAGE = 'mcp write refused';                    /*WRITE:all_or_nothing*/
+      END IF;
+    END LOOP;
+    -- a note the app could not have seen whole (shortened or masked when read) is not replaced
+    IF v_note_op IS NOT NULL THEN
+      SELECT h.old_value INTO v_old FROM public.cloud_todo_history h
+       WHERE h.owner_user_id = g.user_id AND h.op_id = v_note_op AND h.part = 'note' AND h.kind = 'change' AND h.outcome = 'applied'
+       ORDER BY h.id DESC LIMIT 1;
+      IF jsonb_typeof(v_old) = 'string' AND public._mcp_clean(v_old #>> '{}', 1000) IS DISTINCT FROM (v_old #>> '{}') THEN   /*NOTE:shortened*/
+        v_first := 'note_was_shortened';
+        RAISE EXCEPTION USING ERRCODE = 'MC002', MESSAGE = 'mcp write refused';
+      END IF;
+    END IF;
+    IF p_tool = 'add_todo' THEN
+      v_item := (v_res -> 'results' -> 0 ->> 'cloud_id')::uuid;
+    END IF;
+    PERFORM set_config('request.jwt.claims', coalesce(v_c0, ''), true);                            /*CLAIMS:restore*/
+    PERFORM set_config('request.jwt.claim.sub', coalesce(v_s0, ''), true);
+    PERFORM set_config('request.jwt.claim.role', coalesce(v_r0, ''), true);
+    PERFORM set_config('lock_timeout', v_lt0, true);                                               /*LOCK:restore*/
+  EXCEPTION
+    -- a failed block is rolled back with its claim settings; v_first says why
+    WHEN SQLSTATE 'MC002' THEN NULL;
+    WHEN lock_not_available THEN v_first := 'busy';
+    WHEN deadlock_detected THEN v_first := 'busy';
+    WHEN query_canceled THEN v_first := 'timeout';
+    WHEN OTHERS THEN v_first := 'error';
+  END;
+
+  IF v_first IN ('not_connected', 'disabled', 'rate_limited', 'busy', 'read_only', 'not_entitled', 'invalid_input', 'not_found', 'timeout', 'error') THEN
+    PERFORM public._mcp_finish(g.call_id, v_first, 0, v_t0);
+    RETURN public._mcp_refuse(v_first);
+  END IF;
+  v_frame := jsonb_build_object(
+    'kind', 'keepr.todo_change',
+    'v', 1,
+    'about', 'The answer to one change to a todo in the person''s Keepr account. status says what happened; locked, not_allowed, is_removed, not_restorable and note_was_shortened mean nothing was changed. item is the todo as it is now. Every change records this app''s name and shows in the Keepr desktop app.',
+    'status', coalesce(v_first, CASE p_tool
+                                  WHEN 'update_todo' THEN CASE WHEN v_any THEN 'applied' ELSE 'unchanged' END
+                                  ELSE v_res -> 'results' -> 0 ->> 'status' END),
+    'item', public._mcp_todo_item_out(g.user_id, v_item));
+  PERFORM public._mcp_finish(g.call_id, CASE WHEN v_first IS NULL THEN 'ok' ELSE 'refused' END, CASE WHEN v_first IS NULL THEN v_wrote ELSE 0 END, v_t0);
+  RETURN jsonb_build_object('ok', true, 'result', v_frame);
+END
+$fn$;$mutw$;
+        PERFORM set_config('fx.inst', ((SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_todo_call(text,bytea,text,text,jsonb)')) IS NOT DISTINCT FROM '6767aa9d6be11ec31b4506ae279a3221')::text, true);
+        v := pg_temp.j(pg_temp.tool('mcp_update_todo', 'KT', format('%L, %L::jsonb, %L', pg_temp.s('iM1'), '{"done":true}', 'fx4273-r1')));
+        wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(v) = 'object' AND (v ->> 'ok') = 'true'
+              THEN 'ok' ELSE coalesce(v ->> 'error', 'no answer') END END;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        PERFORM set_config('fx.h1', coalesce(((SELECT count(*) FROM public.cloud_todo_history h WHERE h.owner_user_id = pg_temp.f('A')))::text, 'null'), true);
+        PERFORM set_config('fx.o1', coalesce(((SELECT count(*) FROM public.cloud_todo_ops o WHERE o.owner_user_id = pg_temp.f('A')))::text, 'null'), true);
+        w := pg_temp.j(pg_temp.tool('mcp_update_todo', 'KT', format('%L, %L::jsonb, %L', pg_temp.s('iM1'), '{"done":true}', 'fx4273-r1')));
+        wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(w) = 'object' AND (w ->> 'ok') = 'true'
+              THEN 'ok' ELSE coalesce(w ->> 'error', 'no answer') END END;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        x := pg_temp.j(pg_temp.tool('mcp_add_todo', 'KT', format('%L, %L, %L, %L, %L', pg_temp.s('dD'), 'Replayed add', NULL, NULL, 'fx4273-r2')));
+        wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(x) = 'object' AND (x ->> 'ok') = 'true'
+              THEN 'ok' ELSE coalesce(x ->> 'error', 'no answer') END END;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        PERFORM set_config('fx.n1', coalesce(((SELECT count(*) FROM public.cloud_deal_checklist_items ci WHERE ci.owner_user_id = pg_temp.f('A')))::text, 'null'), true);
+        y := pg_temp.j(pg_temp.tool('mcp_add_todo', 'KT', format('%L, %L, %L, %L, %L', pg_temp.s('dD'), 'Replayed add', NULL, NULL, 'fx4273-r2')));
+        wo := CASE WHEN wo IS NOT NULL AND wo <> 'ok' THEN wo ELSE CASE WHEN jsonb_typeof(y) = 'object' AND (y ->> 'ok') = 'true'
+              THEN 'ok' ELSE coalesce(y ->> 'error', 'no answer') END END;
+        IF wo = 'timeout' THEN RAISE EXCEPTION 'tool answered timeout'; END IF;
+        res := CASE WHEN current_setting('fx.inst') <> 'true' THEN 'NOT_INSTALLED' WHEN (v ->> 'ok' = 'true' AND v -> 'result' ->> 'status' = 'applied' AND w ->> 'ok' = 'true' AND w -> 'result' ->> 'status' = 'applied' AND (SELECT count(*) FROM public.cloud_todo_history h WHERE h.owner_user_id = pg_temp.f('A')) = current_setting('fx.h1')::bigint + 1 AND (SELECT count(*) FROM public.cloud_todo_ops o WHERE o.owner_user_id = pg_temp.f('A')) = current_setting('fx.o1')::bigint + 1 AND x ->> 'ok' = 'true' AND x -> 'result' ->> 'status' = 'added' AND y ->> 'ok' = 'true' AND y -> 'result' ->> 'status' = 'added' AND x -> 'result' -> 'item' ->> 'item_id' = y -> 'result' -> 'item' ->> 'item_id' AND (SELECT count(*) FROM public.cloud_deal_checklist_items ci WHERE ci.owner_user_id = pg_temp.f('A')) = current_setting('fx.n1')::bigint) IS NOT TRUE THEN 'CAUGHT' ELSE 'MISSED: CWR_replay_same_request_id still passes under the mutant' END;
+      END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
@@ -850,8 +2934,10 @@ BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE_CHECK %', name; END IF; EN
     t_u := clock_timestamp();
     res := NULL;
     BEGIN   /*UNIT:N0_noop*/
-      -- placeholder unit: replaced by the unit's real body when its stage is built
-      res := 'PLACEHOLDER';
+      res := CASE WHEN (SELECT bool_and(md5(p.prosrc) IS NOT DISTINCT FROM x.m) FROM (VALUES ('public._cloud_todo_apply(uuid,jsonb,jsonb)'::regprocedure, '015f9e647e988e6c81791d9ee4e6750f'), ('public._cloud_todo_apply_op(uuid,jsonb,text,uuid,jsonb,timestamp with time zone)'::regprocedure, '5b0df6658b9681c281bc64fd8fbc7846'), ('public._cloud_todo_deal_locked(uuid,uuid)'::regprocedure, '3fa102177ec1ec56ae5915bc7d58e675'), ('public._cloud_todo_norm(text,text,jsonb,boolean,timestamp with time zone)'::regprocedure, '96433e825f3415515eb6fdaa237625bd'), ('public._cloud_todo_part_app()'::regprocedure, '73b8a7401e2535dd978a0921feada6ff'), ('public._mcp_conn_can_write(uuid)'::regprocedure, 'b5ca801bf23e9cc20046c36b82efe416'), ('public._mcp_enter(bytea,text,text)'::regprocedure, 'f7add9ef223d29ebc1324bcf5ba93cd9'), ('public._mcp_todo_call(text,bytea,text,text,jsonb)'::regprocedure, '24dc57e7e421bf61eb49e5a51a14436a'), ('public._mcp_writes_on()'::regprocedure, '577abf8a7102c05a6bb43196cc254de2')) x(s, m)
+                          LEFT JOIN pg_catalog.pg_proc p ON p.oid = x.s)
+                    AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'zz_fx4273_hist_notice' AND t.tgrelid = 'public.cloud_todo_history'::regclass) AND NOT pg_catalog.pg_has_role('anon', 'mcp_reader', 'MEMBER')
+                  THEN 'NOT_APPLIED' ELSE 'APPLIED' END;
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
       IF SQLERRM <> 'undo-unit' THEN res := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
