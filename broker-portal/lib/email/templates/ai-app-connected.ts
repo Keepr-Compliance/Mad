@@ -1,14 +1,17 @@
 /**
  * "Claude was connected to your Keepr account" (BACKLOG-4263 PR-10.8): sent a few minutes after an
- * AI app's connection to the person's Keepr account turns active. Founder-approved wording.
+ * AI app's connection to the person's Keepr account turns active. Founder-approved wording, except the
+ * line shown when the connection may change todos (BACKLOG-4272): PENDING wording, read from
+ * lib/wording/pendingWording.ts (P4), not approved yet.
  *
- * The only inputs are the four fields below. The app-chosen client name, the redirect host, deal
+ * The only inputs are the five fields below. The app-chosen client name, the redirect host, deal
  * or contact data, tokens and the notice id never reach this module, so they cannot appear in the
  * email. Layout: buildSimpleNotice, like the other short notices.
  */
 
 import { buildSimpleNotice } from './simple-notice';
 import { PROVIDER_LABELS, type Provider } from '@/lib/mcp/account/messages';
+import { PENDING_WORDING } from '@/lib/wording/pendingWording';
 import type { EmailContent } from '../types';
 
 export interface AiAppConnectedParams {
@@ -19,6 +22,8 @@ export interface AiAppConnectedParams {
   connectedAt: string;
   /** The portal's own origin, e.g. https://app.keeprcompliance.com (no trailing slash). */
   portalOrigin: string;
+  /** The connection may change todos (the claim's can_change_todos; false when the database did not say). */
+  canChangeTodos: boolean;
 }
 
 /** Short app names for the subject and the "replaces" line; PROVIDER_LABELS has the long form. */
@@ -58,8 +63,9 @@ export function aiAppConnectedSubject(provider: Provider): string {
 }
 
 export function aiAppConnectedLines(params: AiAppConnectedParams): string[] {
-  const { provider, replaced, connectedAt } = params;
+  const { provider, replaced, connectedAt, canChangeTodos } = params;
   const lines = [`On ${formatConnectedAt(connectedAt)}, you allowed ${PROVIDER_LABELS[provider]} to read your Keepr data.`];
+  if (canChangeTodos === true) lines.push(PENDING_WORDING.connect_email_can_change_todos.text);
   if (replaced === true) lines.push(`This replaces your earlier ${PROVIDER_SHORT_NAMES[provider]} connection.`);
   lines.push('If this was you, you do not need to do anything.');
   lines.push(

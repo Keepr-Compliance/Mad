@@ -28,6 +28,7 @@ import type { McpRequestContext } from '@modelcontextprotocol/server';
 import { WRITE_TOOLS } from '@/lib/mcp/tools/todos';
 import { GET_DEAL_CHECKLISTS_TOOL } from '@/lib/mcp/tools/checklists';
 import { TOOL_MESSAGES } from '@/lib/mcp/tools/text';
+import { PENDING_WORDING } from '@/lib/wording/pendingWording';
 import { OAUTH_ENV, PORTAL_SECRET, RESOURCE, refusal } from './oauth/fixtures';
 
 // BACKLOG-4263 PR-10: the request limits count per module instance; each test starts from zero.
@@ -343,6 +344,46 @@ describe('refusals and failures', () => {
     expect(r.isError).toBe(true);
     expect(r.content[0].text).toBe(text);
   });
+
+  /**
+   * BACKLOG-4272: computer_not_active. Transcribed from the producer, not captured into a fixture file:
+   * supabase/migrations/20261203110000_backlog_4271_message_readers.sql:779-781 (_mcp_todo_call: the deal's computer is
+   * not the active one -> _mcp_finish(..., 'refused', ...) then _mcp_refuse('computer_not_active')), and _mcp_refuse
+   * (20261112170000:198-201) builds {ok:false, error:<code>}. Proven on the dry-run database by the unit
+   * CW5d_refused_on_inactive_computer_deal (stage controls-3, 2026-12-04 01:54:02Z, error = 'computer_not_active').
+   * All four write tools go through _mcp_todo_call (20261118130000:486, :496, :506, :516).
+   * The text is PENDING wording (lib/wording/pendingWording.ts P1).
+   */
+  const REFUSED_INACTIVE = { ok: false, error: 'computer_not_active' };
+  it.each([
+    ['update_todo', 'mcp_update_todo', { item_id: fid(1), done: true }],
+    ['add_todo', 'mcp_add_todo', { deal_id: fid(2), title: 'Call the lender' }],
+    ['remove_todo', 'mcp_remove_todo', { item_id: fid(3) }],
+    ['restore_todo', 'mcp_restore_todo', { item_id: fid(3) }],
+  ])('%s: computer_not_active is a tool error with its own fixed text', async (tool, fn, args) => {
+    toolAnswer = clone(REFUSED_INACTIVE);
+    const r = await call(tool, args);
+    expect(calls(fn)).toHaveLength(1);
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toBe(TOOL_MESSAGES.computer_not_active);
+    expect(r.content[0].text).not.toBe(TOOL_MESSAGES.unavailable);
+    expect(r.structuredContent).toBeUndefined();
+  });
+
+  it('the computer_not_active text is the pending P1 text', () => {
+    expect(TOOL_MESSAGES.computer_not_active).toBe(PENDING_WORDING.computer_not_active.text);
+    expect(PENDING_WORDING.computer_not_active.id).toBe('P1');
+  });
+
+  it.each([[{ ok: false, error: 'computer_not_active', extra: 1 }], [{ ok: false, error: 'Computer_not_active' }]])(
+    'a malformed refusal %p is still "could not answer"',
+    async (a) => {
+      toolAnswer = a;
+      const r = await call('update_todo', { item_id: fid(1), done: true });
+      expect(r.isError).toBe(true);
+      expect(r.content[0].text).toBe(TOOL_MESSAGES.unavailable);
+    }
+  );
 });
 
 // ---------------------------------------------------------------- frames and parity with the migration

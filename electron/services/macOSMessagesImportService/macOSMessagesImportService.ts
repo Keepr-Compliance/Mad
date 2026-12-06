@@ -33,8 +33,18 @@ import {
   countMessagesInWindow,
   selectAttachmentSizes,
   selectMessageBatch,
+  selectMaxMessageRowId,
+  selectChatMemberHandlesForChats,
+  selectChatAccountLoginsForChats,
+  selectMessageAttachmentsInRowIdRange,
   type MessageWindow,
 } from "../db/macosMessageWindowSql";
+import {
+  FAST_PATH_OVERLAP_ROWS,
+  FAST_PATH_PAGE_LIMIT,
+  blockedRowIds,
+  computeFastMark,
+} from "./fastPathMark";
 import { macOSForceSetFor } from "../db/macosForceSetSql";
 import {
   type ImportTarget,
@@ -48,6 +58,12 @@ import {
   selectAttachmentStoragePaths,
   selectExistingExternalIds,
   selectExistingMessageIds,
+  selectNullThreadMacTexts,
+  prepareRepairThread,
+  repairThreadParams,
+  selectExistingExternalIdsIn,
+  selectExistingMessageIdsIn,
+  selectMessageIdsForUserIn,
   selectStoredAttachmentKeys,
 } from "../db/messageImportForceSql";
 import {
@@ -107,6 +123,12 @@ import type {
   RawMacAttachment,
   AttachmentsRefusedForSpace,
   ImportRefusedForDiskSpace,
+  ImportRunOptions,
+  StoreRunContext,
+  StoreMessagesResult,
+  FastPathRequest,
+  FastPathOutcome,
+  FastRowState,
 } from "./types";
 
 import {
@@ -157,6 +179,34 @@ import { AttachmentDedupIndex, storedExtension } from "../attachmentDedupIndex";
 import { removeFilesLeftByForceSwap } from "./forceFileCleanup";
 import { readStoredAttachment } from "../atRest/attachmentReader";
 
+/** chat_id → member handles (the full walk's and the fast path's chat member map). */
+function buildChatMembersMap(rows: readonly ChatMemberRow[]): Map<number, string[]> {
+  const map = new Map<number, string[]>();
+  for (const row of rows) {
+    const members = map.get(row.chat_id) || [];
+    members.push(row.handle_id);
+    map.set(row.chat_id, members);
+  }
+  return map;
+}
+
+/** chat_id → the person's own identifier in that chat, "P:"/"E:" prefix stripped. */
+function buildChatAccountMap(rows: readonly ChatAccountRow[]): Map<number, string> {
+  const map = new Map<number, string>();
+  for (const row of rows) {
+    if (row.account_login) {
+      let identifier = row.account_login;
+      if (identifier.startsWith("P:") || identifier.startsWith("E:")) {
+        identifier = identifier.substring(2);
+      }
+      if (identifier) {
+        map.set(row.chat_id, identifier);
+      }
+    }
+  }
+  return map;
+}
+
 /**
  * macOS Messages Import Service
  * Handles importing messages from the macOS Messages app
@@ -174,6 +224,15 @@ class MacOSMessagesImportService {
   private forceReimportInProgress = false;
   /** Max import duration before auto-reset (10 minutes) */
   private static readonly MAX_IMPORT_DURATION_MS = 10 * 60 * 1000;
+  /**
+   * BACKLOG-4274 MF4b: who set `isImporting`. A background-owned flag is not
+   * reset by the person's first click: that click aborts the background run.
+   */
+  private importOwner: "background" | "interactive" | null = null;
+  /** BACKLOG-4274 MF4b: when a click aborted the background run that owns the flag. */
+  private backgroundAbortedAt: number | null = null;
+  /** BACKLOG-4274 MF4b: how long an aborted background run may take to stop before a click resets its flag. */
+  private static readonly BACKGROUND_ABORT_GRACE_MS = 60 * 1000;
   /**
    * BACKLOG-2797: settles once the in-flight run has fully released the service
    * (AFTER `importMessages`' finally), so a superseding force run can wait for it.
@@ -267,11 +326,14 @@ class MacOSMessagesImportService {
    * @param userId - User ID
    * @param onProgress - Progress callback
    * @param plan - The resolved import plan (see `services/importPlan.ts`)
+   * @param options - BACKLOG-4274: how the run was started (background, and a
+   *   signal that cancels this run only). Omitted by every interactive caller.
    */
   async importMessages(
     userId: string,
     onProgress: ImportProgressCallback | undefined,
-    plan: ImportPlan
+    plan: ImportPlan,
+    options?: ImportRunOptions
   ): Promise<MacOSImportResult> {
     const startTime = Date.now();
     const forceReimport = plan.mode === "reprocess";
@@ -353,8 +415,37 @@ class MacOSMessagesImportService {
       }
     }
 
+    const background = options?.background === true;
+
     // Check if import flag is stuck (been true for too long)
-    if (this.isImporting && this.importStartedAt) {
+    //
+    // BACKLOG-4274 X9: a background caller never takes this reset; it is refused
+    // below while the flag is set. MF4b: a flag the BACKGROUND set is not reset
+    // by the person's first call either — that call aborts the background run
+    // (its own controller) and is refused; a call more than 60 s after that
+    // abort, with the flag still set, resets it as before (the run is hung).
+    if (this.isImporting && this.importStartedAt && !background && this.importOwner === "background") {
+      const now = Date.now();
+      if (this.backgroundAbortedAt === null) {
+        if (now - this.importStartedAt > MacOSMessagesImportService.MAX_IMPORT_DURATION_MS) {
+          logService.warn(
+            "Background import running for over 10 minutes; stopping it for this import",
+            MacOSMessagesImportService.SERVICE_NAME
+          );
+          this.backgroundAbortedAt = now;
+          this.abortController?.abort();
+        }
+      } else if (now - this.backgroundAbortedAt > MacOSMessagesImportService.BACKGROUND_ABORT_GRACE_MS) {
+        logService.warn(
+          `Background import did not stop ${Math.round((now - this.backgroundAbortedAt) / 1000)}s after it was aborted, auto-resetting`,
+          MacOSMessagesImportService.SERVICE_NAME
+        );
+        this.isImporting = false;
+        this.importStartedAt = null;
+        this.importOwner = null;
+        this.backgroundAbortedAt = null;
+      }
+    } else if (this.isImporting && this.importStartedAt && !background) {
       const elapsed = Date.now() - this.importStartedAt;
       if (elapsed > MacOSMessagesImportService.MAX_IMPORT_DURATION_MS) {
         logService.warn(
@@ -363,6 +454,8 @@ class MacOSMessagesImportService {
         );
         this.isImporting = false;
         this.importStartedAt = null;
+        this.importOwner = null;
+        this.backgroundAbortedAt = null;
       }
     }
 
@@ -375,7 +468,10 @@ class MacOSMessagesImportService {
     // else, and throwing turned the transaction trigger colliding with a user's
     // own sync into "Sync Completed with Errors".
     if (this.isImporting) {
-      logService.warn(
+      // BACKLOG-4274: a background check meeting a running import is routine
+      // (once a minute during a long import), so it is not a warning.
+      (background ? logService.debug : logService.warn).call(
+        logService,
         "Import already in progress, skipping duplicate request",
         MacOSMessagesImportService.SERVICE_NAME
       );
@@ -400,25 +496,53 @@ class MacOSMessagesImportService {
 
     this.isImporting = true;
     this.importStartedAt = Date.now();
+    this.importOwner = background ? "background" : "interactive";
+    this.backgroundAbortedAt = null;
     // TASK-2047: Create AbortController for clean cancellation
-    this.abortController = new AbortController();
+    //
+    // BACKLOG-4274 X3: every run gets its OWN controller; `runController` is
+    // this run's, captured so nothing aimed at this run can reach a later one.
+    const runController = new AbortController();
+    this.abortController = runController;
 
     // BACKLOG-2776: consume a cancel that arrived in the gap before this run
     // took hold. Aborting the controller here (rather than returning early)
     // routes the run down the ordinary cancellation path, so it reports itself
     // as cancelled exactly like any other stopped import — and, for a force
     // re-import, before the clear phase has destroyed anything.
-    const armedAt = this.pendingCancellationAt;
-    this.pendingCancellationAt = null;
-    if (
-      armedAt !== null &&
-      Date.now() - armedAt <= MacOSMessagesImportService.PENDING_CANCEL_TTL_MS
-    ) {
-      logService.info(
-        "Applying cancellation requested before this import started",
-        MacOSMessagesImportService.SERVICE_NAME
-      );
-      this.abortController.abort();
+    //
+    // BACKLOG-4274 X3: only an interactive run consumes it. The cancel was the
+    // person's, for the import they started; a background run neither applies
+    // nor clears it.
+    if (!background) {
+      const armedAt = this.pendingCancellationAt;
+      this.pendingCancellationAt = null;
+      if (
+        armedAt !== null &&
+        Date.now() - armedAt <= MacOSMessagesImportService.PENDING_CANCEL_TTL_MS
+      ) {
+        logService.info(
+          "Applying cancellation requested before this import started",
+          MacOSMessagesImportService.SERVICE_NAME
+        );
+        runController.abort();
+      }
+    }
+
+    // BACKLOG-4274 X3: the caller's signal cancels this run only — it aborts
+    // `runController` (never `this.abortController`, which a later run owns,
+    // and never `requestCancellation()`, which would arm a cancel for the next
+    // run). The listener is removed in the finally below.
+    let detachSignal: (() => void) | null = null;
+    const signal = options?.signal;
+    if (signal) {
+      if (signal.aborted) {
+        runController.abort();
+      } else {
+        const onAbort = () => runController.abort();
+        signal.addEventListener("abort", onAbort, { once: true });
+        detachSignal = () => signal.removeEventListener("abort", onAbort);
+      }
     }
 
     if (forceReimport) {
@@ -434,11 +558,18 @@ class MacOSMessagesImportService {
     this.currentRun = run;
 
     try {
-      return await this.doImport(userId, onProgress, startTime, plan);
+      return await this.doImport(userId, onProgress, startTime, plan, runController.signal, options);
     } finally {
-      this.isImporting = false;
-      this.importStartedAt = null;
-      this.abortController = null;
+      detachSignal?.();
+      // BACKLOG-4274 MF4b: a run whose flag was reset (hung, then a click took
+      // over) must not clear the flags of the run that replaced it.
+      if (this.abortController === runController) {
+        this.isImporting = false;
+        this.importStartedAt = null;
+        this.importOwner = null;
+        this.backgroundAbortedAt = null;
+        this.abortController = null;
+      }
       if (forceReimport) {
         this.forceReimportInProgress = false;
       }
@@ -528,9 +659,30 @@ class MacOSMessagesImportService {
     userId: string,
     onProgress: ImportProgressCallback | undefined,
     startTime: number,
-    plan: ImportPlan
+    plan: ImportPlan,
+    /**
+     * BACKLOG-4274 MF4b: THIS run's signal. Every cancellation check reads it,
+     * not `this.abortController`, which a later run owns once a hung run's flag
+     * has been reset.
+     */
+    runSignal?: AbortSignal,
+    options?: ImportRunOptions
   ): Promise<MacOSImportResult> {
     const forceReimport = plan.mode === "reprocess";
+    const fast = options?.fast;
+    if (fast && forceReimport) {
+      return {
+        success: false,
+        messagesImported: 0,
+        messagesSkipped: 0,
+        attachmentsImported: 0,
+        attachmentsUpdated: 0,
+        attachmentsSkipped: 0,
+        duration: Date.now() - startTime,
+        error: "A fast check never re-imports",
+      };
+    }
+    const aborted = (): boolean => (runSignal ?? this.abortController?.signal)?.aborted === true;
     // Check platform - macOS only
     if (os.platform() !== "darwin") {
       return {
@@ -604,8 +756,12 @@ class MacOSMessagesImportService {
       preflightAvailableBytes < preflightRequiredBytes
     ) {
       // Read ONLY on the refusal path — an import that fits must not pay for a
-      // `tmutil` subprocess.
-      const snapshotCount = await readLocalSnapshotCount();
+      // `tmutil` subprocess. BACKLOG-4274 S4: a background run (the minute
+      // check) has no person to read the advice, so it spawns no subprocess
+      // and logs below warn level; the texts check re-tries at most every
+      // 10 min and warns once an hour per user.
+      const background = options?.background === true;
+      const snapshotCount = background ? null : await readLocalSnapshotCount();
       const message = describeDiskShortfall({
         requiredBytes: preflightRequiredBytes,
         availableBytes: preflightAvailableBytes,
@@ -613,7 +769,8 @@ class MacOSMessagesImportService {
         phase: "before",
       });
 
-      logService.warn(
+      (background ? logService.debug : logService.warn).call(
+        logService,
         `Refusing macOS Messages import for disk space: needs ${preflightRequiredBytes} bytes, ` +
           `${preflightAvailableBytes} available. Nothing was written.`,
         MacOSMessagesImportService.SERVICE_NAME,
@@ -681,7 +838,7 @@ class MacOSMessagesImportService {
         // waited out a 35-second delete of 162,961 messages, because the flag
         // was only read between phases. There is no delete to skip any more,
         // but the early exit is still the cheapest possible answer to a cancel.
-        if (this.abortController?.signal.aborted) {
+        if (aborted()) {
           logService.warn(
             "Force reimport cancelled before it started — nothing was touched",
             MacOSMessagesImportService.SERVICE_NAME
@@ -737,7 +894,9 @@ class MacOSMessagesImportService {
         "Library/Messages/chat.db"
       );
 
-      logService.info(
+      // BACKLOG-4274 C-FAST-16: a fast check runs every minute; its lines are debug.
+      (fast ? logService.debug : logService.info).call(
+        logService,
         `Opening macOS Messages database`,
         MacOSMessagesImportService.SERVICE_NAME
       );
@@ -790,7 +949,9 @@ class MacOSMessagesImportService {
         // estimate that had just been shown for it (BACKLOG-2760).
         const appleDateCutoffNano: number | null = plan.cutoffNano;
         if (appleDateCutoffNano !== null) {
-          logService.info(
+          // BACKLOG-4274 C-FAST-16: a fast check runs every minute; its lines are debug.
+          (fast ? logService.debug : logService.info).call(
+            logService,
             `Date filter: cutoff ${plan.fetchStartISO} (mode=${plan.mode}, ` +
               `overrides=${plan.overrides.map((o) => o.kind).join(",") || "none"})`,
             MacOSMessagesImportService.SERVICE_NAME
@@ -806,6 +967,15 @@ class MacOSMessagesImportService {
           cutoffNano: plan.cutoffNano,
           protectedSpans: plan.protectedSpans,
         };
+
+        // BACKLOG-4274: the background texts check's fast run — one page above its
+        // mark, over this same window.
+        if (fast) {
+          return await this.runFastPage(userId, startTime, plan, window, dbAll, dbClose, aborted, fast, runSignal, options?.sink);
+        }
+        // BACKLOG-4274: a background full walk reads MAX(ROWID) FIRST, before the walk,
+        // so a mark seeded from it never passes a row the walk did not see.
+        const seedMaxRowId = options?.background ? await selectMaxMessageRowId(dbAll) : undefined;
 
         // BACKLOG-2280: Reactions ARE imported now (stored + attached at render).
         // The counts and the SELECT must therefore cover the SAME scope, INCLUDING
@@ -916,12 +1086,7 @@ class MacOSMessagesImportService {
         const chatMemberRows = await dbAll<ChatMemberRow>(MACOS_CHAT_MEMBER_HANDLES_SQL);
 
         // Build a map of chat_id -> array of member handles
-        const chatMembersMap = new Map<number, string[]>();
-        for (const row of chatMemberRows) {
-          const members = chatMembersMap.get(row.chat_id) || [];
-          members.push(row.handle_id);
-          chatMembersMap.set(row.chat_id, members);
-        }
+        const chatMembersMap = buildChatMembersMap(chatMemberRows);
 
         logService.info(
           `Loaded ${chatMembersMap.size} chat member lists`,
@@ -936,19 +1101,7 @@ class MacOSMessagesImportService {
 
         // Build a map of chat_id -> user's account_login (phone number or email)
         // account_login has prefixes: "P:" for phone, "E:" for email - strip them
-        const chatAccountMap = new Map<number, string>();
-        for (const row of chatAccountRows) {
-          if (row.account_login) {
-            // Strip "P:" or "E:" prefix from account_login
-            let identifier = row.account_login;
-            if (identifier.startsWith("P:") || identifier.startsWith("E:")) {
-              identifier = identifier.substring(2);
-            }
-            if (identifier) {
-              chatAccountMap.set(row.chat_id, identifier);
-            }
-          }
-        }
+        const chatAccountMap = buildChatAccountMap(chatAccountRows);
 
         logService.info(
           `Loaded ${chatAccountMap.size} chat account mappings`,
@@ -995,7 +1148,7 @@ class MacOSMessagesImportService {
 
         while (fetchedCount < totalMessageCount) {
           // Check for cancellation (legacy flag and AbortSignal)
-          if (this.abortController?.signal.aborted) {
+          if (aborted()) {
             queryProgressBar.stop();
             logService.warn(
               `Import cancelled during query phase at ${fetchedCount}/${totalMessageCount}`,
@@ -1088,10 +1241,13 @@ class MacOSMessagesImportService {
         );
 
         // Store messages to app database
-        const messageResult = await this.storeMessages(userId, allMessages, chatMembersMap, chatAccountMap, onProgress, staging);
+        const messageResult = await this.storeMessages(userId, allMessages, chatMembersMap, chatAccountMap, onProgress, staging, {
+          signal: runSignal,
+          sink: options?.sink,
+        });
 
         // Store attachments (TASK-1012)
-        const attachmentResult = await this.storeAttachments(userId, attachments, messageResult.messageIdMap, onProgress, staging);
+        const attachmentResult = await this.storeAttachments(userId, attachments, messageResult.messageIdMap, onProgress, staging, { signal: runSignal });
 
         const duration = Date.now() - startTime;
 
@@ -1106,6 +1262,7 @@ class MacOSMessagesImportService {
             skipped: messageResult.skipped,
             // BACKLOG-2302: historical reactions self-healed to pills in place.
             retagged: messageResult.retagged,
+            threadsRepaired: messageResult.threadsRepaired,
             nullThreadIdCount: messageResult.nullThreadIdCount,
             attachmentsImported: attachmentResult.stored,
             attachmentsUpdated: attachmentResult.updated,
@@ -1174,7 +1331,7 @@ class MacOSMessagesImportService {
         // re-import must not, because a partial rebuild is not a re-import of
         // anything. Returning here means the swap below never runs, so the store
         // the user already had simply stays where it is.
-        if (staging && this.abortController?.signal.aborted) {
+        if (staging && aborted()) {
           logService.warn(
             `Force reimport cancelled after staging ${messageResult.stored} messages — the message store was never touched`,
             MacOSMessagesImportService.SERVICE_NAME
@@ -1323,6 +1480,9 @@ class MacOSMessagesImportService {
           duration,
           totalAvailable: filteredMessageCount,
           wasCapped: importWasCapped,
+          // BACKLOG-4274 S1: stored texts put into their conversation by this run.
+          threadsRepaired: messageResult.threadsRepaired,
+          ...(seedMaxRowId !== undefined ? { seedMaxRowId } : {}),
           // BACKLOG-2794: what the window COVERS, beside what the run FETCHED.
           //
           // The same `targetMessageCount` the support trace above reports as
@@ -1346,7 +1506,7 @@ class MacOSMessagesImportService {
           // outcome must say so or the UI reports a stopped import as a clean
           // finish. The controller is still live here; `importMessages` nulls it
           // in its `finally`, after this return.
-          cancelled: this.abortController?.signal.aborted || undefined,
+          cancelled: aborted() || undefined,
         };
       } catch (error) {
         await dbClose();
@@ -1480,6 +1640,150 @@ class MacOSMessagesImportService {
   }
 
   /**
+   * BACKLOG-4274 P2: the background texts check's fast run (plan §4).
+   *
+   * Reads `MAX(ROWID)` first, then ONE page of the full walk's own query
+   * (`selectMessageBatch`, no cap ROWID) from `mark − 200`, at most 2,000 rows,
+   * and drops rows above that MAX. The chat member and account maps are loaded
+   * for the page's chats only, attachments for its ROWID range only (X4). The
+   * store stage is the full walk's, with the dedup read scoped to the page and a
+   * row with no chat link HELD (never stored without its conversation). No count
+   * or cap query, no thread-name sync, no persisted marker.
+   *
+   * Every line it writes is debug, except one count-only info line when it
+   * stored or repaired something (C-FAST-16).
+   */
+  private async runFastPage(
+    userId: string,
+    startTime: number,
+    plan: ImportPlan,
+    /** The run's window, built once in `doImport` from the plan. */
+    window: MessageWindow,
+    dbAll: Parameters<typeof selectMessageBatch>[0],
+    dbClose: () => Promise<void>,
+    aborted: () => boolean,
+    fast: FastPathRequest,
+    runSignal: AbortSignal | undefined,
+    sink: ((batch: { messageIds: string[] }) => void) | undefined
+  ): Promise<MacOSImportResult> {
+    const mark = Math.max(0, Math.floor(fast.afterRowId));
+    const maxRowId = (await selectMaxMessageRowId(dbAll)) ?? 0;
+    const empty = (over: Partial<FastPathOutcome>): FastPathOutcome => ({
+      mark,
+      maxRowId,
+      nextMark: mark,
+      rowsRead: 0,
+      stored: 0,
+      present: 0,
+      skipped: 0,
+      held: 0,
+      failed: 0,
+      blockedRowIds: [],
+      batchFilled: false,
+      shrunk: false,
+      ...over,
+    });
+    const done = (outcome: FastPathOutcome, extra: Partial<MacOSImportResult> = {}): MacOSImportResult => ({
+      success: true,
+      messagesImported: outcome.stored,
+      messagesSkipped: outcome.skipped,
+      attachmentsImported: 0,
+      attachmentsUpdated: 0,
+      attachmentsSkipped: 0,
+      duration: Date.now() - startTime,
+      cancelled: aborted() || undefined,
+      fastPath: outcome,
+      ...extra,
+    });
+
+    // Rows deleted, or a restored / replaced Messages database: lower the mark,
+    // store nothing, ask for a full walk.
+    if (maxRowId < mark) {
+      await dbClose();
+      return done(empty({ nextMark: maxRowId, batchFilled: true, shrunk: true }));
+    }
+
+    const cursor = Math.max(0, mark - FAST_PATH_OVERLAP_ROWS);
+    const page = await selectMessageBatch<RawMacMessage>(dbAll, window, null, cursor, FAST_PATH_PAGE_LIMIT);
+    const filled = page.length >= FAST_PATH_PAGE_LIMIT;
+    const lastReadRowId = page.length > 0 ? page[page.length - 1].id : null;
+    // A row written after the MAX read is left for the next tick.
+    const kept = page.filter((m) => m.id <= maxRowId);
+
+    if (kept.length === 0) {
+      await dbClose();
+      return done(
+        empty({
+          rowsRead: page.length,
+          nextMark: computeFastMark({ mark, maxRowId, filled, lastReadRowId, rowStates: new Map() }),
+          batchFilled: filled,
+        })
+      );
+    }
+
+    const chatIds = Array.from(new Set(kept.map((m) => m.chat_id).filter((c): c is number => typeof c === "number")));
+    const chatMembersMap = buildChatMembersMap(await selectChatMemberHandlesForChats<ChatMemberRow>(dbAll, chatIds));
+    const chatAccountMap = buildChatAccountMap(await selectChatAccountLoginsForChats<ChatAccountRow>(dbAll, chatIds));
+    const lastKept = kept[kept.length - 1].id;
+    const attachments = !plan.fetchAttachments
+      ? []
+      : await selectMessageAttachmentsInRowIdRange<RawMacAttachment>(dbAll, cursor, lastKept);
+    await dbClose();
+
+    const pageGuids = Array.from(new Set(kept.map((m) => m.guid).filter((g): g is string => typeof g === "string")));
+    const messageResult = await this.storeMessages(userId, kept, chatMembersMap, chatAccountMap, undefined, null, {
+      signal: runSignal,
+      fast: { releasedRowIds: fast.releasedRowIds },
+      repairScope: pageGuids,
+      sink,
+    });
+    // Attachments of rows above the mark, or of a row this run stored (a reused
+    // ROWID in the overlap). An overlap row stored on an earlier tick is not
+    // re-offered: that would load the attachment stage's whole-table sets every
+    // minute. A late-downloaded file on such a row arrives with the hourly walk.
+    const freshAttachments = attachments.filter(
+      (a) => a.message_id > mark || messageResult.messageIdMap.has(a.message_guid)
+    );
+    const attachmentResult =
+      freshAttachments.length > 0
+        ? await this.storeAttachments(userId, freshAttachments, messageResult.messageIdMap, undefined, null, {
+            signal: runSignal,
+            existingScope: pageGuids,
+          })
+        : { stored: 0, updated: 0, skipped: 0 };
+
+    const rowStates: ReadonlyMap<number, FastRowState> = messageResult.rowStates ?? new Map();
+    const count = (st: FastRowState) => Array.from(rowStates.values()).filter((v) => v === st).length;
+    const outcome = empty({
+      rowsRead: page.length,
+      nextMark: computeFastMark({ mark, maxRowId, filled, lastReadRowId, rowStates }),
+      stored: count("stored"),
+      present: count("present"),
+      skipped: count("skipped"),
+      held: count("held"),
+      failed: count("failed"),
+      blockedRowIds: blockedRowIds(rowStates, mark),
+      batchFilled: filled,
+    });
+    if (outcome.stored > 0 || messageResult.threadsRepaired > 0) {
+      // Counts only.
+      logService.info(
+        `Background texts check stored ${outcome.stored} message(s)`,
+        MacOSMessagesImportService.SERVICE_NAME,
+        { repaired: messageResult.threadsRepaired, held: outcome.held, attachments: attachmentResult.stored }
+      );
+    }
+    return done(outcome, {
+      threadsRepaired: messageResult.threadsRepaired,
+      attachmentsImported: attachmentResult.stored,
+      attachmentsUpdated: attachmentResult.updated,
+      attachmentsSkipped: attachmentResult.skipped,
+      attachmentsSkippedByChoice: !plan.fetchAttachments || undefined,
+      attachmentsRefusedForSpace: "refusedForSpace" in attachmentResult ? attachmentResult.refusedForSpace : undefined,
+    });
+  }
+
+  /**
    * BACKLOG-2775 / BACKLOG-2790: the outcome of a force re-import that was
    * stopped before its swap — every count 0, because the store IS exactly what
    * it was before the run.
@@ -1520,14 +1824,18 @@ class MacOSMessagesImportService {
      * BACKLOG-2790: non-null on a force re-import — writes go to the staging
      * table instead of to `messages`, and the dedup read is scoped to it.
      */
-    staging?: ForceStaging | null
-  ): Promise<{ stored: number; skipped: number; retagged: number; nullThreadIdCount: number; messageIdMap: Map<string, string> }> {
+    staging?: ForceStaging | null,
+    /** BACKLOG-4274: the run this store belongs to (its signal). */
+    run?: StoreRunContext
+  ): Promise<StoreMessagesResult> {
+    const aborted = (): boolean => (run?.signal ?? this.abortController?.signal)?.aborted === true;
     // Map of macOS message GUID -> internal message ID (TASK-1012)
     const messageIdMap = new Map<string, string>();
 
     if (messages.length === 0) {
-      return { stored: 0, skipped: 0, retagged: 0, nullThreadIdCount: 0, messageIdMap };
+      return { stored: 0, skipped: 0, retagged: 0, nullThreadIdCount: 0, threadsRepaired: 0, messageIdMap, repairedGuids: [] };
     }
+    const repairedGuids: string[] = [];
 
     let stored = 0;
     let skipped = 0;
@@ -1538,9 +1846,18 @@ class MacOSMessagesImportService {
 
     // Get database instance
     const db = databaseService.getRawDatabase();
+    // BACKLOG-4274: a fast run (every minute) logs at debug; see runFastPage.
+    const fastRun = run?.fast;
+    const info = (fastRun ? logService.debug : logService.info).bind(logService);
+    const released = fastRun?.releasedRowIds;
+    const rowStates = new Map<number, FastRowState>();
+    const setState = (rowId: number, st: FastRowState): void => {
+      // The first join row of a ROWID decides its state.
+      if (fastRun && !rowStates.has(rowId)) rowStates.set(rowId, st);
+    };
 
     // Load existing external_ids for deduplication (O(1) lookup)
-    logService.info(
+    info(
       `Loading existing message IDs for deduplication...`,
       MacOSMessagesImportService.SERVICE_NAME
     );
@@ -1599,9 +1916,19 @@ class MacOSMessagesImportService {
           attachmentsTable: staging.attachmentsTable,
         }
       : { mode: "delta" };
-    const existingIds = new Set<string>(selectExistingExternalIds(db, target, userId));
+    // BACKLOG-4274: a fast run reads the same predicate over its page's GUIDs only.
+    const existingIds = new Set<string>(
+      fastRun
+        ? selectExistingExternalIdsIn(
+            db,
+            target,
+            userId,
+            messages.map((m) => m.guid).filter((g): g is string => typeof g === "string")
+          )
+        : selectExistingExternalIds(db, target, userId)
+    );
 
-    logService.info(
+    info(
       `Found ${existingIds.size} existing messages`,
       MacOSMessagesImportService.SERVICE_NAME
     );
@@ -1627,10 +1954,36 @@ class MacOSMessagesImportService {
     // tagged, subsequent imports re-tag nothing and never touch fresh reactions.
     const retagReactionStmt = prepareRetagReaction(db, target);
 
+    // BACKLOG-4274 S1/X6: put a stored macOS text into its conversation when it
+    // was stored without one (no chat join at the time) and chat.db now records
+    // it. Delta imports only (a force run rebuilds every row). One read of the
+    // user's thread-less macOS texts — the rows chat.db can rebuild
+    // (`forceSetMessages`), so an iPhone-synced row or a checklist text is never
+    // touched — then a guarded UPDATE per match inside the batch transaction.
+    // A failure here never fails the import: the row simply stays as it was.
+    let nullThreadGuids = new Set<string>();
+    let repairThreadStmt: ReturnType<typeof prepareRepairThread> | null = null;
+    if (target.mode === "delta") {
+      try {
+        nullThreadGuids = new Set(selectNullThreadMacTexts(db, userId, run?.repairScope ?? null));
+        if (nullThreadGuids.size > 0) repairThreadStmt = prepareRepairThread(db, userId);
+      } catch (repairReadError) {
+        nullThreadGuids = new Set();
+        repairThreadStmt = null;
+        logService.warn(
+          `Thread repair skipped for this import: ${
+            repairReadError instanceof Error ? repairReadError.message : "Unknown error"
+          }`,
+          MacOSMessagesImportService.SERVICE_NAME
+        );
+      }
+    }
+    let threadsRepaired = 0;
+
     // Process in batches
     const totalBatches = Math.ceil(messages.length / BATCH_SIZE);
 
-    logService.info(
+    info(
       `Processing ${messages.length} messages in ${totalBatches} batches`,
       MacOSMessagesImportService.SERVICE_NAME
     );
@@ -1644,7 +1997,7 @@ class MacOSMessagesImportService {
       // BACKLOG-2748: pinned by `macOSMessagesImportService.cancel-2748.test.ts`
       // — cancelling on the first progress event must leave exactly the first
       // BATCH_SIZE messages stored, not the whole corpus.
-      if (this.abortController?.signal.aborted) {
+      if (aborted()) {
         msgProgressBar.stop();
         logService.warn(
           `Import cancelled at batch ${batchNum}/${totalBatches}`,
@@ -1702,17 +2055,35 @@ class MacOSMessagesImportService {
         }
       }
 
+      // BACKLOG-4274: GUIDs whose thread this batch repaired, and ids it stored
+      // (both reported to the sink once the batch has committed).
+      const batchRepaired: string[] = [];
+      const batchStoredIds: string[] = [];
+
       // Use a transaction for each batch (synchronous)
       const insertBatch = db.transaction((msgs: RawMacMessage[]) => {
         for (const msg of msgs) {
           // Validate GUID
           if (!isValidGuid(msg.guid)) {
+            setState(msg.id, "skipped");
             skipped++;
             continue;
           }
 
           // Check for duplicate using Set (O(1))
           if (existingIds.has(msg.guid)) {
+            // BACKLOG-4274 S1: the missing-thread repair (see above). Once per
+            // GUID per run; 0 changes when the row is no longer thread-less.
+            if (repairThreadStmt && msg.chat_id && nullThreadGuids.has(msg.guid)) {
+              nullThreadGuids.delete(msg.guid);
+              const repairResult = repairThreadStmt.run(
+                ...repairThreadParams(userId, `macos-chat-${msg.chat_id}`, msg.guid)
+              );
+              if (repairResult.changes > 0) {
+                threadsRepaired++;
+                batchRepaired.push(msg.guid);
+              }
+            }
             // BACKLOG-2302: Before treating an already-stored GUID as an inert
             // skip, self-heal historical reactions. If the chat.db row is a
             // tapback (associated_message_type in 2000–3005) but the stored row
@@ -1729,10 +2100,12 @@ class MacOSMessagesImportService {
                 msg.guid
               );
               if (retagResult.changes > 0) {
+                setState(msg.id, "present");
                 retagged++;
                 continue;
               }
             }
+            setState(msg.id, "present");
             skipped++;
             continue;
           }
@@ -1754,6 +2127,21 @@ class MacOSMessagesImportService {
           // attachment, since linking is gated on the parent message being stored)
           // and legitimate messages like "[link]". Reactions bypass this check.
           if (!isReaction && !shouldRetainMessageContent(messageText, msg.cache_has_attachments)) {
+            setState(msg.id, "skipped");
+            skipped++;
+            continue;
+          }
+
+          // BACKLOG-4274 M1: a fast run never stores a row with no chat link —
+          // stored without its conversation it would never reach its deal. It is
+          // HELD (the mark stops below it; the full walk stores it), unless its
+          // one moved-up walk has been asked for (D1): then it is skipped by rule.
+          if (fastRun && !msg.chat_id) {
+            if (released?.has(msg.id)) {
+              setState(msg.id, "skipped");
+            } else {
+              setState(msg.id, "held");
+            }
             skipped++;
             continue;
           }
@@ -1877,6 +2265,9 @@ class MacOSMessagesImportService {
             );
 
             stored++;
+            // BACKLOG-4274: INSERT OR IGNORE that changed nothing — another writer
+            // (iPhone sync shares the GUID space) has the row: present, not stored.
+            setState(msg.id, insertResult.changes > 0 ? "stored" : "present");
             // Add to set to catch duplicates within same batch
             existingIds.add(msg.guid);
 
@@ -1896,6 +2287,7 @@ class MacOSMessagesImportService {
             // the attachment finds no message id and is skipped.
             if (insertResult.changes > 0) {
               messageIdMap.set(msg.guid, messageId);
+              batchStoredIds.push(messageId);
             }
           } catch (insertError) {
             /**
@@ -1935,6 +2327,7 @@ class MacOSMessagesImportService {
                 { guid: msg.guid, error: errMsg }
               );
             }
+            setState(msg.id, "failed");
             skipped++;
           }
         }
@@ -1942,6 +2335,14 @@ class MacOSMessagesImportService {
 
       // Execute batch
       insertBatch(batch);
+      for (const g of batchRepaired) repairedGuids.push(g);
+      // BACKLOG-4274 X5: the batch has committed; report its rows now, so rows
+      // stored before a later failure still reach the link.
+      if (run?.sink && target.mode === "delta" && (batchStoredIds.length > 0 || batchRepaired.length > 0)) {
+        const repairedIds =
+          batchRepaired.length > 0 ? selectMessageIdsForUserIn(db, userId, batchRepaired).map((r) => r.id) : [];
+        run.sink({ messageIds: [...batchStoredIds, ...repairedIds] });
+      }
 
       // Update progress bar
       msgProgressBar.update(end);
@@ -1966,7 +2367,24 @@ class MacOSMessagesImportService {
     // Stop progress bar
     msgProgressBar.stop();
 
-    return { stored, skipped, retagged, nullThreadIdCount, messageIdMap };
+    if (threadsRepaired > 0) {
+      // Counts only.
+      logService.info(
+        `Put ${threadsRepaired} stored message(s) into their conversation`,
+        MacOSMessagesImportService.SERVICE_NAME
+      );
+    }
+
+    return {
+      stored,
+      skipped,
+      retagged,
+      nullThreadIdCount,
+      threadsRepaired,
+      messageIdMap,
+      repairedGuids,
+      ...(fastRun ? { rowStates } : {}),
+    };
   }
 
   /**
@@ -1980,13 +2398,16 @@ class MacOSMessagesImportService {
     messageIdMap: Map<string, string>,
     onProgress?: ImportProgressCallback,
     /** BACKLOG-2790: non-null on a force re-import — see `forceStaging.ts`. */
-    staging?: ForceStaging | null
+    staging?: ForceStaging | null,
+    /** BACKLOG-4274: the run this store belongs to (its signal). */
+    run?: StoreRunContext
   ): Promise<{
     stored: number;
     skipped: number;
     updated: number;
     refusedForSpace?: AttachmentsRefusedForSpace;
   }> {
+    const aborted = (): boolean => (run?.signal ?? this.abortController?.signal)?.aborted === true;
     if (attachments.length === 0) {
       return { stored: 0, skipped: 0, updated: 0 };
     }
@@ -2065,7 +2486,10 @@ class MacOSMessagesImportService {
     // these are the only messages an attachment can be linked to — anything else
     // is skipped by the copy loop without writing a byte.
     const existingMessageIdMap = new Map<string, string>();
-    const existingMsgRows = selectExistingMessageIds(db, target);
+    // BACKLOG-4274: a fast run looks up only its page's messages (X4).
+    const existingMsgRows = run?.existingScope
+      ? selectExistingMessageIdsIn(db, target, run.existingScope)
+      : selectExistingMessageIds(db, target);
     for (const row of existingMsgRows) {
       existingMessageIdMap.set(row.external_id, row.id);
     }
@@ -2215,7 +2639,7 @@ class MacOSMessagesImportService {
       // long after the user asked it to stop. Pinned by
       // `macOSMessagesImportService.cancel-2748.test.ts`, which cancels at the
       // third of twelve attachments and asserts exactly three files exist.
-      if (this.abortController?.signal.aborted) {
+      if (aborted()) {
         attachProgressBar.stop();
         logService.warn(
           `Attachment import cancelled at ${processed}/${totalAttachments}`,

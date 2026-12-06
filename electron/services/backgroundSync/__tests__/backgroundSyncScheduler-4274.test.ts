@@ -7,7 +7,7 @@
  */
 import { BackgroundSyncScheduler, outcomeEffect, uploadIntervalMs, FULL_WALK_EVERY_MS } from "../backgroundSyncScheduler";
 import { ImportLock } from "../importLock";
-import { textsCheck } from "../textsCheck";
+import { UNAVAILABLE_TEXTS_RESULT } from "../textsCheck";
 import { UNAVAILABLE_EMAIL_RESULT } from "../emailCheck";
 import type {
   EmailCheckResult,
@@ -232,13 +232,13 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
   describe("should-fix 4: P1's real stubs, Keepr Cloud on, 2 h → ticks run, 0 linker calls, 0 check-driven kicks", () => {
     it("the stubs store nothing, so nothing links and nothing kicks", async () => {
       const h = harness();
-      const t = jest.spyOn(textsCheck, "run");
-      // BACKLOG-4274 P4: the email check is no longer a stub (its controls are in
-      // emailCheck-4274.test.ts); its production wiring reads the session file and
-      // the database, which a unit test must not. The email port returns the stub's
-      // value, so this test still pins "nothing stored → nothing links or kicks".
+      // BACKLOG-4274 P2 + P4: neither check is a stub any more (their controls are in textsCheck-4274 /
+      // textsCheckScheduler-4274 and emailCheck-4274); their production wiring reads the preferences, the session
+      // file and the database, which a unit test must not. Both ports return the stubs' values, so this test still
+      // pins "nothing stored → nothing links or kicks".
+      const t = jest.fn(async () => UNAVAILABLE_TEXTS_RESULT);
       const em = jest.fn(async () => UNAVAILABLE_EMAIL_RESULT);
-      (h.texts.run as jest.Mock).mockImplementation((u: string, o: { full: boolean; signal: AbortSignal }) => textsCheck.run(u, o));
+      (h.texts.run as jest.Mock).mockImplementation(t);
       (h.email.run as jest.Mock).mockImplementation(em);
       await h.scheduler.start();
       await h.onSettings(1);
@@ -248,7 +248,6 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
       expect(h.linker.scoped).not.toHaveBeenCalled();
       expect(h.linker.full).not.toHaveBeenCalled();
       expect(h.upload.kick).not.toHaveBeenCalled();
-      t.mockRestore();
     });
   });
 
@@ -350,7 +349,12 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
     it.each<["batchFilled" | "heldEscalation"]>([["batchFilled"], ["heldEscalation"]])(
       "a fast tick returning %s → the next tick is a full walk, then fast again",
       async (flag) => {
-        const h = await running();
+        // The first walk COMPLETED (ranFullWalk, as the real check reports it); after a failed walk the move-up
+        // waits 60 min (S2, textsCheckScheduler-4274).
+        const h = harness();
+        h.texts.run.mockResolvedValueOnce(textsResult({ ranFullWalk: true }));
+        await h.scheduler.start();
+        await h.onSettings(1);
         h.texts.run.mockResolvedValueOnce(textsResult({ [flag]: true }));
         await h.advance(MIN);
         await h.advance(MIN);
@@ -363,7 +367,7 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
       "a FULL tick returning %s does not ask for another full walk: the next tick is fast",
       async (flag) => {
         const h = harness();
-        h.texts.run.mockResolvedValueOnce(textsResult({ [flag]: true }));
+        h.texts.run.mockResolvedValueOnce(textsResult({ [flag]: true, ranFullWalk: true }));
         await h.scheduler.start();
         await h.onSettings(1);
         await h.advance(MIN);
@@ -377,7 +381,10 @@ describe("BackgroundSyncScheduler (BACKLOG-4274)", () => {
       ["heldEscalation + cancelled", { heldEscalation: true, cancelled: true }],
       ["batchFilled + busy", { batchFilled: true, skipped: "busy" }],
     ])("a fast tick returning %s (stored 0) does not ask for a full walk: the next tick is fast", async (_n, result) => {
-      const h = await running();
+      const h = harness();
+      h.texts.run.mockResolvedValueOnce(textsResult({ ranFullWalk: true }));
+      await h.scheduler.start();
+      await h.onSettings(1);
       h.texts.run.mockResolvedValueOnce(textsResult({ stored: 0, ...result }));
       await h.advance(MIN);
       await h.advance(MIN);

@@ -5,7 +5,7 @@
  * The service client and sendEmail are mocked at the module boundary; nothing reaches a network.
  */
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   ADDRESS_A,
@@ -18,8 +18,10 @@ import {
   USER_B,
   USER_NOT_FOUND,
   claimRow,
+  claimRow7,
   type ClaimRow,
 } from './fixtures';
+import { PENDING_WORDING } from '@/lib/wording/pendingWording';
 
 type Answer = { data: unknown; error: unknown };
 
@@ -211,6 +213,15 @@ describe('claim', () => {
     ['an element that is an array', [[NOTICE_A]]],
     ['one bad element among good ones', [claimRow(), { ...claimRow({ id: NOTICE_B }), provider: 'x' }]],
     ['more rows than asked for', Array.from({ length: 21 }, () => claimRow())],
+    // BACKLOG-4272: the 7-key element is accepted only exactly, with a boolean can_change_todos
+    ['7 keys plus an unknown key', [{ ...claimRow7({ can_change_todos: true }), email: ADDRESS_A }]],
+    ['can_change_todos as a string', [{ ...claimRow7(), can_change_todos: 'true' }]],
+    ['can_change_todos null', [{ ...claimRow7(), can_change_todos: null }]],
+    ['can_change_todos as 1', [{ ...claimRow7(), can_change_todos: 1 }]],
+    [
+      'can_change_todos in place of replaced',
+      [{ id: NOTICE_A, user_id: USER_A, attempts: 1, provider: 'anthropic', connected_at: '2026-11-18T14:05:56.767534+00:00', can_change_todos: true }],
+    ],
   ];
   it.each(malformed)('malformed answer (%s) -> nothing sent, done never called', async (_l, data) => {
     claim(data);
@@ -222,6 +233,75 @@ describe('claim', () => {
     expect(doneCalls()).toHaveLength(0);
     expect(db.getUserCalls).toHaveLength(0);
     expect(logs.flat()).toContain('[cron/ai-app-notices] claim_answer_invalid');
+  });
+});
+
+describe('the claim answer from migration 20261203110000 on (can_change_todos, BACKLOG-4272)', () => {
+  const TODOS_LINE = PENDING_WORDING.connect_email_can_change_todos.text;
+
+  it.each([
+    ['7 keys, can_change_todos true', claimRow7({ can_change_todos: true }), true],
+    ['7 keys, can_change_todos false', claimRow7({ can_change_todos: false }), false],
+    ['6 keys (a database before 20261203110000)', claimRow(), false],
+  ] as const)('%s -> one e-mail sent; the todos line only when true', async (_l, row, todos) => {
+    claim([row]);
+    db.users[USER_A] = user(ADDRESS_A);
+    const { body } = await run();
+    expect(body).toEqual({ claimed: 1, sent: 1, queued: 0, skipped: 0, failed: 0 });
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    const arg = mockSend.mock.calls[0][0];
+    expect(arg.text.split(TODOS_LINE).length - 1).toBe(todos ? 1 : 0);
+    expect(arg.html.split(TODOS_LINE).length - 1).toBe(todos ? 1 : 0);
+    expect(doneCalls()).toEqual([{ p_id: NOTICE_A, p_attempts: 1, p_status: 'sent', p_error: null }]);
+  });
+
+  it('6-key and 7-key-false e-mails are the same e-mail', async () => {
+    db.users[USER_A] = user(ADDRESS_A);
+    claim([claimRow()]);
+    await run();
+    claim([claimRow7({ can_change_todos: false })]);
+    await run();
+    expect(mockSend).toHaveBeenCalledTimes(2);
+    expect(mockSend.mock.calls[1][0]).toEqual(mockSend.mock.calls[0][0]);
+  });
+
+  it('6-key and 7-key rows in one answer are both accepted', async () => {
+    claim([claimRow7({ can_change_todos: true }), claimRow({ id: NOTICE_B, user_id: USER_B })]);
+    db.users[USER_A] = user(ADDRESS_A);
+    db.users[USER_B] = user(ADDRESS_B);
+    const { body } = await run();
+    expect(body).toEqual({ claimed: 2, sent: 2, queued: 0, skipped: 0, failed: 0 });
+    const byTo = Object.fromEntries(mockSend.mock.calls.map(([a]) => [a.to, a.text.includes(TODOS_LINE)]));
+    expect(byTo).toEqual({ [ADDRESS_A]: true, [ADDRESS_B]: false });
+  });
+});
+
+/**
+ * BACKLOG-4272 (K3-15): no e-mail for AI-app changes. The connect e-mail is the only AI-app e-mail: its template is
+ * built only by the notice job, and nothing under lib/mcp sends e-mail. Read from the source tree, every .ts/.tsx file.
+ */
+describe('the connect e-mail is the only AI-app e-mail', () => {
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (/\.(ts|tsx)$/.test(e.name)) files.push(p);
+    }
+  };
+  const ROOT = path.resolve(__dirname, '../..');
+  for (const d of ['lib', 'app', 'components']) if (existsSync(path.join(ROOT, d))) walk(path.join(ROOT, d));
+  const rel = (f: string) => path.relative(ROOT, f).split(path.sep).join('/');
+  const using = (needle: string) => files.filter((f) => readFileSync(f, 'utf8').includes(needle)).map(rel).sort();
+
+  it('reads the source tree', () => expect(files.length).toBeGreaterThan(50));
+  it('only the notice job builds the connect e-mail', () => {
+    expect(using('buildAiAppConnectedEmail')).toEqual(['lib/aiApps/connectNotices.ts', 'lib/email/templates/ai-app-connected.ts']);
+  });
+  it('nothing under lib/mcp or app/api/mcp sends e-mail', () => {
+    const senders = using('sendEmail').filter((f) => f.startsWith('lib/mcp/') || f.startsWith('app/api/mcp/'));
+    expect(senders).toEqual([]);
+    expect(using('@/lib/email/').filter((f) => f.startsWith('lib/mcp/') || f.startsWith('app/api/mcp/'))).toEqual([]);
   });
 });
 

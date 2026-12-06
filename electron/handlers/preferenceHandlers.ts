@@ -34,6 +34,13 @@ import {
   namesBackgroundSync,
   noteBackgroundSyncChange,
 } from "../services/backgroundSync/backgroundSyncSettings";
+import {
+  handOffTextsImportPrefs,
+  installTextsImportPrefsSessionListener,
+  namesTextsImport,
+  noteTextsImportChange,
+  textsImportChangeCount,
+} from "../services/backgroundSync/textsImportPrefs";
 
 /**
  * BACKLOG-4245: whether `userId` is the user the session file names. The
@@ -76,6 +83,9 @@ interface PreferenceResponse {
  * Register all preference-related IPC handlers
  */
 export function registerPreferenceHandlers(): void {
+  // BACKLOG-4274 P2: the texts check's filters/source cache is dropped on sign-out or a user change.
+  installTextsImportPrefsSessionListener();
+
   // Get user preferences
   ipcMain.handle(
     "preferences:get",
@@ -86,6 +96,7 @@ export function registerPreferenceHandlers(): void {
       let validatedUserId: string | null = null;
       let betaChangesAtRead = -1;
       let bgChangesAtRead = -1;
+      let textsChangesAtRead = -1;
       try {
         logService.debug("[Preferences] Getting preferences", "Preferences", { userId });
 
@@ -96,6 +107,8 @@ export function registerPreferenceHandlers(): void {
         betaChangesAtRead = betaUpdatesChangeCount();
         // BACKLOG-4274 (MF5): the same guard for the background sync settings.
         bgChangesAtRead = backgroundSyncChangeCount();
+        // BACKLOG-4274 P2 (MF2): and for the texts check's filters and source.
+        textsChangesAtRead = textsImportChangeCount();
 
         const preferences =
           (await supabaseService.getPreferences(validatedUserId)) ?? {};
@@ -110,6 +123,9 @@ export function registerPreferenceHandlers(): void {
         // BACKLOG-4274: handed to the background sync scheduler unless a newer write replaced it meanwhile.
         if (readForSessionUser && backgroundSyncChangeCount() === bgChangesAtRead) {
           handOffBackgroundSyncSettings({ userId: validatedUserId, bag: preferences, source: "cloud" });
+        }
+        if (readForSessionUser && textsImportChangeCount() === textsChangesAtRead) {
+          handOffTextsImportPrefs({ userId: validatedUserId, bag: preferences, origin: "cloud" });
         }
 
         return {
@@ -144,6 +160,9 @@ export function registerPreferenceHandlers(): void {
             // BACKLOG-4274: the copy is handed over under the same stale-read guard.
             if (copyForSessionUser && backgroundSyncChangeCount() === bgChangesAtRead) {
               handOffBackgroundSyncSettings({ userId: validatedUserId, bag: copy.preferences, source: "copy" });
+            }
+            if (copyForSessionUser && textsImportChangeCount() === textsChangesAtRead) {
+              handOffTextsImportPrefs({ userId: validatedUserId, bag: copy.preferences, origin: "copy" });
             }
             return {
               success: true,
@@ -198,10 +217,12 @@ export function registerPreferenceHandlers(): void {
           // BACKLOG-4274: the saved bag replaces the scheduler's settings (session user only).
           if (await isSessionUser(validatedUserId)) {
             handOffBackgroundSyncSettings({ userId: validatedUserId, bag: sanitizedPreferences, source: "write" });
+            handOffTextsImportPrefs({ userId: validatedUserId, bag: sanitizedPreferences, origin: "write" });
           }
         } finally {
           // The whole bag was written (or the write failed): a read that ran during it is stale.
           noteBackgroundSyncChange();
+          noteTextsImportChange();
         }
 
         return {
@@ -261,6 +282,7 @@ export function registerPreferenceHandlers(): void {
         const betaUpdates = betaUpdatesInPartial(sanitizedPartialPreferences);
         const betaUpdatesWrite = betaUpdates === null ? null : noteBetaUpdatesWriteStart();
         const namesBgSync = namesBackgroundSync(sanitizedPartialPreferences);
+        const namesTexts = namesTextsImport(sanitizedPartialPreferences);
         if (betaUpdates === false) {
           if (getBetaUpdatesInputs().stored?.userId === validatedUserId) {
             // Recorded only ever for the session user, so no session check is needed.
@@ -301,6 +323,10 @@ export function registerPreferenceHandlers(): void {
           if (namesBgSync && (await isSessionUser(validatedUserId))) {
             handOffBackgroundSyncSettings({ userId: validatedUserId, bag: updatedPreferences, source: "write" });
           }
+          // BACKLOG-4274 P2 (MF2): the merged bag (a source-only update keeps the stored filters).
+          if (namesTexts && (await isSessionUser(validatedUserId))) {
+            handOffTextsImportPrefs({ userId: validatedUserId, bag: updatedPreferences, origin: "write" });
+          }
 
           // Applied only if nothing named the preference, and no session
           // change happened, since this call started.
@@ -321,6 +347,7 @@ export function registerPreferenceHandlers(): void {
           // The write has finished (saved or failed): a read that ran during it is stale.
           if (betaUpdates !== null) noteBetaUpdatesChange();
           if (namesBgSync) noteBackgroundSyncChange();
+          if (namesTexts) noteTextsImportChange();
         }
       } catch (error) {
         logService.error("[Preferences] Failed to update preferences:", "Preferences", { error });

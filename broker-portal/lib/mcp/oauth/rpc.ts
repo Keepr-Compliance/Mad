@@ -384,6 +384,9 @@ export const DATA_TOOL_ERRORS = [
   'error',
   // BACKLOG-4263 PR-5: a write tool on a connection that may not write (migration 20261118130000)
   'read_only',
+  // BACKLOG-4272 M2 (migration 20261203110000) _mcp_todo_call: a todo change to a deal saved from a computer that is
+  // not the person's active Keepr Cloud computer. Nothing is written.
+  'computer_not_active',
 ] as const;
 export type DataToolError = (typeof DATA_TOOL_ERRORS)[number];
 
@@ -564,6 +567,7 @@ export async function listTodosFor(cfg: ClientConfig, a: ListTodosArgs): Promise
 // mcp_add_todo(p_secret, p_at_digest, p_resource, p_deal_id text, p_title text, p_note text, p_due_date text, p_request_id text)
 // mcp_remove_todo / mcp_restore_todo(p_secret, p_at_digest, p_resource, p_item_id text, p_request_id text)
 //   -> {ok:true, result:<keepr.todo_change v1>} | {ok:false, error:<DATA_TOOL_ERRORS>}
+//   From migration 20261203110000 (BACKLOG-4272 M2) _mcp_todo_call also refuses with 'computer_not_active'.
 // ---------------------------------------------------------------------------
 
 type WriteAccessResult = { kind: 'ok'; write: boolean } | { kind: 'not_connected' } | Transport;
@@ -646,9 +650,10 @@ export async function removeOrRestoreTodoFor(
 // mcp_list_deal_messages(p_secret, p_at_digest, p_resource, p_deal_id text, p_channel text, p_review text,
 //                        p_limit integer, p_cursor text)
 // mcp_get_message(p_secret, p_at_digest, p_resource, p_message_id text, p_part integer)
-//   -> {ok:true, result:<keepr.list_deal_messages v1 | keepr.get_message v1|v2>} | {ok:false, error:<DATA_TOOL_ERRORS>}
-//   get_message v2 (planned migration 20261123180000) adds body_spaces_shortened; this portal accepts get v1 and v2,
-//   and list v1 only (shapes.ts).
+//   -> {ok:true, result:<keepr.list_deal_messages v1 | keepr.get_message v1|v2|v3>} | {ok:false, error:<DATA_TOOL_ERRORS>}
+//   get_message v2 (migration 20261123180000) adds body_spaces_shortened; get_message v3 (migration 20261203110000,
+//   BACKLOG-4272) moves deal_id, review_state and hidden_from_export into message.deals. This portal accepts get v1,
+//   v2 and v3, and list v1 only (shapes.ts).
 // ---------------------------------------------------------------------------
 
 type MessageAccessResult = { kind: 'ok'; messages: boolean } | { kind: 'not_connected' } | Transport;

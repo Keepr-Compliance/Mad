@@ -118,7 +118,17 @@ export interface TestDb {
    *   nested, outer catches it   TypeError, the outer commits its own rows
    *   any thenable, not only a native Promise   TypeError, rows []
    */
-  transaction<T>(fn: () => T): () => T;
+  /*
+   * -------------------------------------------------------------------------
+   * THE CALLABLE FORWARDS ITS ARGUMENTS (BACKLOG-4274 MF5)
+   * -------------------------------------------------------------------------
+   * better-sqlite3's `db.transaction(fn)` returns a function that passes its
+   * arguments to `fn`; production calls it that way
+   * (`db.transaction((msgs) => ...)(batch)` in the macOS import). This helper
+   * used to return a zero-argument callable, so `msgs` arrived `undefined` on
+   * both engines and such a batch stored nothing without throwing.
+   */
+  transaction<A extends unknown[], T>(fn: (...args: A) => T): (...args: A) => T;
 }
 
 export type SqliteEngine = "better-sqlite3" | "node:sqlite";
@@ -163,8 +173,8 @@ function wrap(db: {
     },
     exec: (sql: string) => db.exec(sql),
     close: () => db.close(),
-    transaction<T>(fn: () => T): () => T {
-      return () => {
+    transaction<A extends unknown[], T>(fn: (...args: A) => T): (...args: A) => T {
+      return (...args: A) => {
         const isTop = depth === 0;
         // Named per depth so concurrent siblings at the same level cannot
         // release each other's savepoint.
@@ -172,7 +182,7 @@ function wrap(db: {
         depth++;
         db.exec(isTop ? "BEGIN" : `SAVEPOINT ${savepoint}`);
         try {
-          const result = fn();
+          const result = fn(...args);
           // Same check, same message, same point (before COMMIT/RELEASE) as the
           // production driver; the catch below rolls back.
           if (result && typeof (result as { then?: unknown }).then === "function") {

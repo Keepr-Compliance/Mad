@@ -46,6 +46,19 @@ export function claimRow(over: Partial<ClaimRow> = {}): ClaimRow {
   };
 }
 
+/**
+ * BACKLOG-4272: the claim element from migration 20261203110000 (M2) on: the same keys plus can_change_todos, a boolean
+ * that is never null (column ai_app_connect_notices.can_change_todos boolean NOT NULL DEFAULT false, M2 :50; returned
+ * at M2 :636-639, the KEYS:claim line). Transcribed from the producer; no captured answer.
+ */
+export interface ClaimRow7 extends ClaimRow {
+  can_change_todos: boolean;
+}
+
+export function claimRow7(over: Partial<ClaimRow7> = {}): ClaimRow7 {
+  return { ...claimRow(), can_change_todos: false, ...over };
+}
+
 export const MISSING_CLAIM_FUNCTION = {
   code: 'PGRST202',
   details:
