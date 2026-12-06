@@ -1,0 +1,405 @@
+"""BACKLOG-4273 (K5): the database-side controls of the four todo write tools (update_todo, add_todo, remove_todo,
+restore_todo). No migration belongs to this folder: every stage runs on 20261119100000, 20261203100000 (M1) and
+20261203110000 (M2) committed. The stage machinery is ../backlog-4271-common/stagekit.py (shared with the other step-1
+folders); this file holds the folder's configuration, its offline checks and its entry points. Writes:
+
+  harness-wr-<stage>.sql   one call per stage (fixtures, structure, controls-1..4, mutants-1..4)
+  catalog-facts.json       the planned ids, the stage of each, the estimates, md5s of every generated file
+  README.md                the stage table (class, budget, locks), the derived C2 list and the call classes
+
+  python3 gen.py              write the files
+  python3 gen.py check        regenerate in memory; exit 1 if a written file differs, a stage rule, the partition or a
+                              static check of this folder is red, or a call class differs from the README's
+  python3 gen.py check --pr   also red while a hosted-bound stage has no dry-run measurement or a mutant is UNEXECUTED
+  python3 gen.py selftest     this folder's cases (each through applied(): a case whose input equals the unmutated one
+                              is a hard failure), then the kit's selftest on this folder
+  python3 gen.py selftest --control-green-ok   the selftest's own control: it must exit 1
+  python3 gen.py report <out> <mode>          one call's output: last line OK / CUT / NOT OK (exit 0 / 2 / 1)
+  python3 gen.py verdict <out>...             several outputs: every stage of each family given is present once
+"""
+import hashlib
+import importlib.util as _ilu
+import json
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
+REL = 'supabase/tests/backlog-4271-w'
+VERSION = '20261203110000'
+# The kit's version for this folder: a version with no migration file, just after M2. The folder has no migration of its
+# own; the kit derives the trapping list and the body pins up to this version (so M2 included) and would otherwise take
+# M2's file for this folder's own migration (its K-G selftest builds a synthetic one under the folder's version).
+KIT_VERSION = '20261203110001'
+MIG_DIR = os.path.join(REPO, 'supabase', 'migrations')
+md5 = lambda s: hashlib.md5(s.encode('utf-8')).hexdigest()
+
+
+def _load(name, path):
+    spec = _ilu.spec_from_file_location(name, path)
+    mod = _ilu.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+M = _load('model4271w', os.path.join(HERE, 'model.py'))
+K = _load('stagekit4271w', os.path.join(HERE, '..', 'backlog-4271-common', 'stagekit.py'))
+FX = _load('fixture4271w', os.path.join(HERE, 'fixture.py'))
+MU = _load('mutants4271w', os.path.join(HERE, 'mutants.py'))
+call_shape = K.call_shape
+FILE_PREFIX = 'harness-wr-'
+UNIT_BODY = open(os.path.join(HERE, 'lib', 'unit-placeholder.sql'), encoding='utf-8').read()
+
+
+class NotApplied(Exception):
+    pass
+
+
+def applied(name, before, after):
+    """THE selftest helper (m2's rule): every case builds its input through it; an input equal to the unmutated one is a
+    hard failure (counted neither red nor green); otherwise it prints MUTATION APPLIED"""
+    if before == after:
+        raise NotApplied(name)
+    print(f'MUTATION APPLIED {name}')
+    return after
+
+
+# ---------------------------------------------------------------------------------------------------- bodies
+PINS = {re.match(r'public\.(\w+)\(', s).group(1): m for s, m in M.FIXTURE_PRODUCERS.items()}
+FIXTURE_BODIES, FX_UNITS, CONTROLS = FX.build(M)
+MU._CONTROL_OF = {k: v[0] for k, v in M.MUTANT_RESULTS.items()}
+MUT_UNITS, MUT_BODIES, DECLARED, ANCHORS, COMMITTED = MU.build(FX, CONTROLS, MIG_DIR, PINS)
+# The stages whose fixture and unit bodies are written (the build order of plan R2.8; a stage not listed keeps the
+# kit's placeholders, and its report reads NOT OK)
+BUILT = []
+_ALL_UNITS = {**FX_UNITS, **MUT_UNITS}
+# the fixture is written with the fixtures stage (every stage builds the same fixture; structure a minimal one)
+M.FIXTURE_BODY = FIXTURE_BODIES if 'fixtures' in BUILT else {}
+UNIT_BODIES = {None: UNIT_BODY, **{u: b for u, b in _ALL_UNITS.items()
+                                   if any(u in M.STAGE_UNITS[s] or (u == M.NEG and K.is_mutants(s)) for s in BUILT)}}
+
+WHAT = {
+    'fixtures': 'the fixture alone (users A, F, G; deals and todos through their producers; connections KX revoked, KR read, KT, KF, KG through the real path).',
+    'structure': 'the reader role layer (OW4) and the trigger pin of the traced write set (reads the catalogue only).',
+    'controls-1': 'who may write: C-W3, C-W8, the C-W3x boundaries (revoked, wrong secret, resource, expired and refresh tokens, foreign item and token, an org member), OW5.',
+    'controls-2': 'what one write writes: C-W4 (history, label, two apps, the pull), C-W4b (table counters against the traced write set), C-WA.',
+    'controls-3': 'replay (C-WR), removed and purged deals (C-WD), the inactive computer (C-W5d-x), turn-off (C-W5e-r), not_entitled.',
+    'controls-4': 'bounds (C-W7: titles, notes, day cap) and the AI-only refusals (C-WL locked, C-WU unconfirmed, C-WN shortened note).',
+    'controls-5': 'the claim side of C-W4b: the global notice claim after an applied write (DRY-RUN ONLY, review M6.4).',
+}
+README_PARTS = {
+    'title': 'BACKLOG-4273 (K5): database-side controls of the four todo write tools',
+    'header_id': 'BACKLOG-4273 K5 write controls',
+    'not_yet': ('No migration belongs to this folder (the kit runs it at the pseudo-version 20261203110001, just after M2): every stage requires 20261119100000, 20261203100000 and 20261203110000 in the\n'
+                'ledger (else not_applicable) and the pinned bodies of the write path (`model.FIXTURE_PRODUCERS`; else the fixture\n'
+                'fails before any unit). RUN A built it offline only: no stage has been sent anywhere, no mutant has run\n'
+                '(`model.MUTANT_RESULTS`: all UNEXECUTED), and `gen.py check --pr` is red until the dry-run window records them.\n'
+                'RUN B adds the busy-bound controls (C-WB1..3, the two-session pair WB-P), the lock-order observers, the purged-item\n'
+                'unit, the jest control C-W5b, the CI part and the call-shape entry (scratchpad k5/plan.md Revision 2, R2.8).\n\n'
+                'The write path has no impersonation check by design: the guard is at consent (`mcp_authorize_view` and\n'
+                '`mcp_authorize_approve` refuse `impersonating`, 20261118130000:765, :821). Whether an impersonated session presents\n'
+                'the target\'s uid is NOT ESTABLISHED.'),
+    'jest': 'no jest file (RUN B adds C-W5b to electron/services/cloudSync/__tests__/cloudSyncTodoPull-4263.test.ts)',
+    'fixture_users': ('Fixture users and connections (invented, created and deleted inside each rolled-back call): A (owner), F (another\n'
+                      'organisation), G (A\'s organisation, not the owner of A\'s rows); KX (revoked), KR (`mcp:read`: requested\n'
+                      '`mcp:todos` while the write switch was off), KT (`mcp:todos`, openai; its client registered the name "You"), KF, KG.\n'
+                      'A user holds at most two live connections through the real path (two allow-listed redirect URIs; an exchange replaces\n'
+                      'the user\'s other connection on the same URI): the second app KT2 is built inside the one unit that needs it.\n\n'
+                      'Fixture producers (real, through the kit\'s helper library): assign_member_addon (service_role), set_my_cloud_autosave,\n'
+                      'cloud_upsert_deal, cloud_delete_deal, cloud_todo_push (the desktop), cloud_claim_install, mcp_register_client,\n'
+                      'mcp_authorize_begin, mcp_exchange_code (anon), mcp_authorize_view, mcp_authorize_approve, mcp_disconnect (the user).\n'
+                      'Units also call cloud_purge_deal_now, cloud_todo_pull, _mcp_bump_n (the day counter), _cloud_todo_apply (OW5, as\n'
+                      'postgres with the claims of F, then A) and _cloud_todo_deal_locked (the lock sweep). Written directly (no SQL\n'
+                      'producer): the users, organizations, memberships and plans, the release and write switches, the MCP settings for the\n'
+                      'call (`model.DIRECT_TABLES`).\n\n'
+                      'SUBSTITUTE rows (no real producer can make them; each for the reviewer to rule):\n\n'
+                      '| # | Row | Why | Where |\n|---|---|---|---|\n'
+                      '| S-W3 | an access token whose expires_at is in the past | now() is fixed inside one call; no producer ages a token | CB_expired_token: UPDATE mcp_tokens.expires_at |\n'
+                      '| S-W4 | transaction_submissions rows (submitted, under_review, needs_changes, resubmitted, approved, uploading) | the agent\'s RLS insert and the broker\'s updates are not a SQL producer a stage can call | CWL_lock_state_sweep: INSERT |\n\n'
+                      'Mutant results (`model.MUTANT_RESULTS`): each names the unit it must turn red; every one is UNEXECUTED.'),
+}
+
+
+# ---------------------------------------------------------------------------------------------------- static checks
+OW2_FILE = 'supabase/migrations/20261118130000_backlog_4263_mcp_todo_write_tools.sql'
+OW2_FUNCS = ('mcp_write_access', 'mcp_update_todo', 'mcp_add_todo', 'mcp_remove_todo', 'mcp_restore_todo')
+OW2_MARK = '-- Intentionally callable by anon'
+
+
+def st_OW2(text=None):
+    """OW2: each of the five anon-callable functions has the marker comment on the line directly above its CREATE"""
+    text = open(os.path.join(REPO, OW2_FILE), encoding='utf-8').read() if text is None else text
+    lines, p = text.split('\n'), []
+    for fn in OW2_FUNCS:
+        at = [i for i, ln in enumerate(lines) if ln.startswith(f'CREATE OR REPLACE FUNCTION public.{fn}(')]
+        if len(at) != 1 or at[0] == 0 or not lines[at[0] - 1].startswith(OW2_MARK):
+            p.append(f'OW2: {fn}: the line above its CREATE is not "{OW2_MARK} ..."')
+    return p
+
+
+def derive_triggers(tables, mig_dir=MIG_DIR, upto=VERSION):
+    """{table: sorted trigger names}: every CREATE [OR REPLACE] [CONSTRAINT] TRIGGER and DROP TRIGGER on the table, in version order"""
+    cre = re.compile(r'(?is)CREATE\s+(?:OR\s+REPLACE\s+)?(?:CONSTRAINT\s+)?TRIGGER\s+"?(\w+)"?\s+.*?\bON\s+(?:"?public"?\.)?"?(\w+)"?')
+    drp = re.compile(r'(?is)DROP\s+TRIGGER\s+(?:IF\s+EXISTS\s+)?"?(\w+)"?\s+ON\s+(?:"?public"?\.)?"?(\w+)"?')
+    st = {t.split('.', 1)[1]: set() for t in tables}
+    for f in sorted(x for x in os.listdir(mig_dir) if x.endswith('.sql') and x[:14] <= upto):
+        s = re.sub(r'--[^\n]*', '', open(os.path.join(mig_dir, f), encoding='utf-8').read())
+        ev = [(m.start(), 'c', m.group(1), m.group(2)) for m in cre.finditer(s)] + [(m.start(), 'd', m.group(1), m.group(2)) for m in drp.finditer(s)]
+        for _p, k, n, t in sorted(ev):
+            if t in st:
+                (st[t].add if k == 'c' else st[t].discard)(n)
+    return {f'public.{t}': sorted(v) for t, v in st.items()}
+
+
+def st_PIN1(kit=None, triggers=None):
+    """PIN1: the guard's pinned bodies equal the derivation (kit K-F), and the trigger pin equals the migration scan"""
+    kit = KIT if kit is None else kit
+    trg = M.WRITE_SET_TRIGGERS if triggers is None else triggers
+    p = [f'PIN1: {x}' for x in kit.producer_pin_problems()]
+    d = derive_triggers(list(trg))
+    if {k: sorted(v) for k, v in trg.items()} != d:
+        p.append(f'PIN1: WRITE_SET_TRIGGERS differs from the migration scan: {d}')
+    return p
+
+
+def st_MUT1(results=None, anchors=None):
+    """MUT1: every mutant and equivalence unit has exactly one MUTANT_RESULTS entry naming a control unit of a controls or
+    structure stage; every function mutant's anchors were applied exactly once (MU.build raises otherwise)"""
+    res = M.MUTANT_RESULTS if results is None else results
+    anc = ANCHORS if anchors is None else anchors
+    muts = {u for u, v in M.PLANNED.items() if v[0] in ('mutant', 'equivalent')}
+    ctl = {u for s in M.STAGES if not K.is_mutants(s) for u in M.STAGE_UNITS[s]}
+    p = [f'MUT1: {u} has no MUTANT_RESULTS entry' for u in sorted(muts - set(res))]
+    p += [f'MUT1: MUTANT_RESULTS names {u}, which is not a planned mutant' for u in sorted(set(res) - muts)]
+    p += [f'MUT1: {u} names control {v[0]}, which is not a control of this folder' for u, v in sorted(res.items()) if v[0] not in ctl]
+    p += [f'MUT1: {u} has no applied anchor' for u in sorted(muts) if not anc.get(u)]
+    return p
+
+
+STATIC_CHECKS = {'OW2_anon_markers_above_the_five_functions': 'OW2', 'PIN1_guard_pins_equal_derivation': 'PIN1',
+                 'MUT1_every_mutant_applies_once': 'MUT1'}
+
+
+def mutant_pr_lines(results=None):
+    res = M.MUTANT_RESULTS if results is None else results
+    return [f'mutant {u} is {v[2]} (must turn {v[0]} red: {v[1]}); run it on the dry-run database (review M10)'
+            for u, v in sorted(res.items()) if str(v[2]).startswith('UNEXECUTED')]
+
+
+# ---------------------------------------------------------------------------------------------------- the kit
+ARGS = dict(here=HERE, rel=REL, version=KIT_VERSION, label='harness-wr', tag='4273w', result_marker='M4273W_RESULT',
+            file_prefix=FILE_PREFIX, model=M, unit_body=UNIT_BODIES, what=WHAT, readme_parts=README_PARTS,
+            static_checks=STATIC_CHECKS, migration_exists=True, dbwide_bodies={'ai_app_notice_claim': K.last_bodies(MIG_DIR, VERSION)['ai_app_notice_claim'][1]}, extra_classes={},
+            generated_bodies=list(MUT_BODIES), declared_mutants=tuple(DECLARED))
+KIT = K.Kit(**ARGS)
+HARNESSES, OUTS = KIT.HARNESSES, KIT.outs()
+CLASSES = {f'{FILE_PREFIX}{s}.sql': 'rolled_back' for s in M.STAGES}
+
+
+def static_problems():
+    return st_OW2() + st_PIN1() + st_MUT1()
+
+
+def comment_line_problems(h=None):
+    """CM2: every comment fixture.sql_comment made is one whole line of a generated stage file"""
+    h = HARNESSES if h is None else h
+    lines = {ln for t in h.values() for ln in t.split('\n')}
+    used = [v for v in UNIT_BODIES.values()] + [v for v in M.FIXTURE_BODY.values()]   # comments of the bodies written (BUILT)
+    return [f'CM2: a built comment is not one whole line: {c.strip()[:100]}' for c in FX.COMMENTS
+            if c not in lines and any(c + '\n' in b for b in used)]
+
+
+def measured_text_problems(measured=None, sent=None, h=None):
+    """every measured or sent stage's text still equals the md5 it was sent with (the standing rule: a generator change
+    leaves every measured stage byte-identical); empty today (RUN A sends nothing)"""
+    h = HARNESSES if h is None else h
+    p = []
+    for s, e in dict(M.MEASURED_MS if measured is None else measured).items():
+        f = f'{FILE_PREFIX}{s}.sql'
+        if f in h and md5(h[f]) != e[2] and s not in M.RESEND:
+            p.append(f'measured text: {f} is {md5(h[f])}, sent {e[2]}')
+    for s, line in dict(M.SENT_DRYRUN if sent is None else sent).items():
+        f = f'{FILE_PREFIX}{s}.sql'
+        m = re.search(r'repo ([0-9a-f]{32})', line)
+        if f in h and (not m or md5(h[f]) != m.group(1)) and s not in M.RESEND:
+            p.append(f'sent text: {f} differs from its last dry-run send')
+    return p
+
+
+def pr_problems():
+    """`check --pr` only: no measurement yet for a hosted-bound stage with real units (R2.D7; the kit's answer rule), every
+    mutant still UNEXECUTED, a scaffold, a stale stage"""
+    return (KIT.answer_problems() + mutant_pr_lines() + KIT.pr_problems()
+            + [f'stale stage text: {s} (RESEND)' for s in M.RESEND])
+
+
+# ---------------------------------------------------------------------------------------------------- selftest
+def folder_selftest(green_ok=False):
+    fails = 0
+
+    def red(name, pr, want):
+        hit = [x for x in pr if want in x]
+        print(('ok   red: ' if hit else 'FAIL not red by its rule: ') + name + (f' -> {hit[0]}' if hit else f' ({len(pr)} other problems)'))
+        return 0 if hit else 1
+    # OW2: a marker deleted
+    src = open(os.path.join(REPO, OW2_FILE), encoding='utf-8').read()
+    mk = '-- Intentionally callable by anon: MCP tool call add_todo'
+    fails += red('OW2: the add_todo marker deleted', st_OW2(applied('OW2 marker deleted', src, src.replace(mk, '-- add_todo', 1))), 'OW2: mcp_add_todo')
+    # PIN1: a trigger added to the pin, and one pinned body changed
+    trg = dict(M.WRITE_SET_TRIGGERS)
+    trg2 = applied('PIN1 an extra trigger in the pin', trg, {**trg, 'public.cloud_todo_history': ['zz_extra']})
+    fails += red('PIN1: an extra trigger in the pin', st_PIN1(triggers=trg2), 'WRITE_SET_TRIGGERS differs')
+    fp = dict(M.FIXTURE_PRODUCERS)
+    k0 = 'public._mcp_todo_call(text,bytea,text,text,jsonb)'
+    fp2 = applied('PIN1 the _mcp_todo_call pin changed', fp, {**fp, k0: '4523f7f6' + fp[k0][8:]})
+    kit2 = K.Kit(**{**ARGS, 'model': K._with(M, FIXTURE_PRODUCERS=fp2)})
+    fails += red('PIN1: the _mcp_todo_call pin changed', st_PIN1(kit=kit2), 'pinned at 4523f7f6')
+    # MUT1: an entry removed; an entry naming a unit that is not a control
+    r0 = dict(M.MUTANT_RESULTS)
+    r1 = applied('MUT1 an entry removed', r0, {k: v for k, v in r0.items() if k != 'ATm_partial_kept'})
+    fails += red('MUT1: an entry removed', st_MUT1(results=r1), 'ATm_partial_kept has no MUTANT_RESULTS entry')
+    r2 = applied('MUT1 a control renamed', r0, {**r0, 'ATm_partial_kept': ('CWA_no_such_unit',) + r0['ATm_partial_kept'][1:]})
+    fails += red('MUT1: a control that does not exist', st_MUT1(results=r2), 'CWA_no_such_unit')
+    # MUT1: an anchor that no longer matches makes the build raise
+    old = MU.FN_MUTANTS
+    try:
+        bad = applied('MUT1 an anchor edited', old, [(u, [(fn, [(e[0] + ' /*x*/', e[1]) if e[0] != 'LINE' else e for e in edits]) for fn, edits in fe])
+                                                     if u == 'OWm_secret_ignored' else (u, fe) for u, fe in old])
+        MU.FN_MUTANTS = bad
+        try:
+            MU.build(FX, CONTROLS, MIG_DIR, PINS)
+            print('FAIL not red by its rule: MUT1: an anchor that matches nothing')
+            fails += 1
+        except ValueError as e:
+            print(f'ok   red: MUT1: an anchor that matches nothing -> {e}')
+    finally:
+        MU.FN_MUTANTS = old
+    # the --pr lines: one UNEXECUTED entry is a line; an executed one is not
+    r3 = applied('--pr an executed result', r0, {**r0, 'ATm_partial_kept': r0['ATm_partial_kept'][:2] + ('CAUGHT 2026-12-07T00:00:00Z x',)})
+    n0, n3 = len(mutant_pr_lines(r0)), len(mutant_pr_lines(r3))
+    ok = n0 == len(r0) and n3 == n0 - 1
+    print(('ok   ' if ok else 'FAIL ') + f'--pr: {n0} UNEXECUTED lines; one executed result leaves {n3}')
+    fails += not ok
+    # the answer rule is in --pr: a hosted-bound stage with real units and no measurement
+    ap = [x for x in KIT.answer_problems() if 'no measured dry-run time' in x]
+    ok = len(ap) == len([s for s in M.STAGES if KIT.stage_class(s) != 'DRY-RUN ONLY'])
+    print(('ok   ' if ok else 'FAIL ') + f'--pr: every hosted-bound stage has the "no measured dry-run time" line ({len(ap)})')
+    fails += not ok
+    # measured text: a measured stage whose text changed is red
+    f0 = f'{FILE_PREFIX}controls-1.sql'
+    meas = applied('measured text: a fake measurement of controls-1', {}, {'controls-1': (100, 'line', md5(HARNESSES[f0]))})
+    h = dict(HARNESSES)
+    h[f0] = applied('measured text: controls-1 edited after its send', h[f0], h[f0].replace('-- CB_revoked\n', '-- CB_revoked \n', 1))
+    fails += red('measured text: a stage changed after its send', measured_text_problems(measured=meas, h=h), 'measured text: ' + f0)
+    # C2 on this folder: the declared calls of a unit removed from CALLS_TRAPPING is red
+    pick = 'CW3_read_scope_all_tools_read_only'
+    und = K.Kit(**{**ARGS, 'model': K._with(M, CALLS_TRAPPING=applied(f'{pick} removed from CALLS_TRAPPING', M.CALLS_TRAPPING,
+                                                                       {k: v for k, v in M.CALLS_TRAPPING.items() if k != pick}))})
+    fails += red(f'C2: {pick} undeclared', und.stage_problems(und.HARNESSES), f'unit {pick} calls')
+    # a 'timeout' tool outcome reads NOT OK (the canned answer as the stage gives it otherwise reads OK)
+    mode = next(m for m in KIT.MODES if pick in KIT.expected_units(m))
+    for outcome, want in (('ok', 'OK'), ('timeout', 'NOT OK'), (None, 'NOT OK')):
+        r = {'mode': mode, 'scaffold': False, 'rollback_part': 'ok', 'fixture': {'res': 'ok', 'ms': 3}}
+        for u in KIT.expected_units(mode):
+            r['unit:' + u] = {'res': 'PASS', 'ms': 5}
+            if u in KIT.calls_trapping:
+                r['unit:' + u]['wrapper_outcome'] = 'ok'
+        r0j = json.dumps(r)
+        if outcome is None:
+            del r['unit:' + pick]['wrapper_outcome']
+        else:
+            r['unit:' + pick]['wrapper_outcome'] = outcome
+        if outcome != 'ok':
+            applied(f'{pick} tool outcome {outcome!r} in a canned {mode} answer', r0j, json.dumps(r))
+        raw = json.dumps({'message': f'Failed to run sql query: ERROR:  P0001: {KIT.result_marker} ' + json.dumps(r) + '\nCONTEXT:  x'}) + '\nkt-sql: HTTP 400\n'
+        _l, got = KIT.report(raw, mode)
+        want = 'OK' if green_ok and outcome == 'timeout' else want
+        print(('ok   ' if got == want else 'FAIL ') + f'report {mode}: {pick} tool outcome {outcome!r}: {got}, expected {want}')
+        fails += got != want
+    # a mutant unit answering MISSED or NOT_INSTALLED reads NOT OK; CAUGHT reads OK
+    mm = next(m for m in KIT.MODES if 'ATm_partial_kept' in KIT.expected_units(m))
+    for ans, want in (('CAUGHT', 'OK'), ('MISSED: x', 'NOT OK'), ('NOT_INSTALLED', 'NOT OK')):
+        r = {'mode': mm, 'scaffold': False, 'rollback_part': 'ok', 'fixture': {'res': 'ok', 'ms': 3}}
+        for u in KIT.expected_units(mm):
+            r['unit:' + u] = {'res': 'NOT_APPLIED' if u == M.NEG else ('PASS as classified' if M.PLANNED[u][0] == 'equivalent' else 'CAUGHT'), 'ms': 5}
+            if u in KIT.calls_trapping:
+                r['unit:' + u]['wrapper_outcome'] = 'ok'
+        r['unit:ATm_partial_kept']['res'] = ans
+        raw = json.dumps({'message': f'Failed to run sql query: ERROR:  P0001: {KIT.result_marker} ' + json.dumps(r) + '\nCONTEXT:  x'}) + '\nkt-sql: HTTP 400\n'
+        _l, got = KIT.report(raw, mm)
+        print(('ok   ' if got == want else 'FAIL ') + f'report {mm}: ATm_partial_kept {ans!r}: {got}, expected {want}')
+        fails += got != want
+    return fails
+
+
+if __name__ == '__main__':
+    a = sys.argv[1:]
+    if a[:1] == ['check']:
+        if a[1:] not in ([], ['--pr']):
+            raise SystemExit(f'unknown arguments {a}')
+        bad = []
+        if not call_shape.gen_check(HERE, CLASSES):
+            bad.append('call shape (folder)')
+        if KIT.CALL_CLASSES != CLASSES:
+            bad.append('CALL_CLASSES differ from the classes written in check')
+        disk = {k: open(os.path.join(REPO, k), encoding='utf-8').read() for k in OUTS if os.path.exists(os.path.join(REPO, k))}
+        on_disk = {k[len(REL) + 1:]: v for k, v in disk.items() if k[len(REL) + 1:] in HARNESSES}
+        sp = (KIT.stage_problems(on_disk) + KIT.stage_problems(HARNESSES) + KIT.partition_problems() + KIT.partition_problems(h=on_disk)
+              + KIT.static_problems() + KIT.dbwide_problems() + KIT.body_problems() + KIT.readme_problems() + KIT.folder_problems()
+              + static_problems() + comment_line_problems() + measured_text_problems())
+        for x in sp:
+            print('STAGE ' + x)
+        bad += ['stage rules'] if sp else []
+        stale = [k for k in OUTS if disk.get(k) != OUTS[k]]
+        extra = sorted(f for f in os.listdir(HERE) if f.endswith('.sql') and f not in HARNESSES)
+        if extra:
+            bad.append(f'.sql files not generated here: {extra}')
+        print(f"stages {len(KIT.STAGES)} ({len(HARNESSES)} files); planned ids {len(M.PLANNED)} "
+              f"({sum(1 for v in M.PLANNED.values() if v[0] in ('mutant', 'equivalent'))} mutants, {len(M.STAGE_UNITS['static'])} static); "
+              f"estimates max {max(KIT.estimate_ms(s) for s in KIT.STAGES)} ms (budget {K.STAGE_BUDGET_MS})")
+        for s in KIT.STAGES:
+            tr = sorted({fn for u in KIT.units_of(s) for fn in KIT.calls_trapping.get(u, [])})
+            print(f'  {s:11} class {KIT.stage_class(s):12} est {KIT.estimate_ms(s):5} ms  units {len(KIT.units_of(s)):2}'
+                  + (f'  calls {", ".join(tr)}' if tr else ''))
+        print(f"deployed functions that catch 57014 (derived): {len(K.TRAPPING)}")
+        print(f'static ids with a check: {len(STATIC_CHECKS)}/{len(M.STAGE_UNITS["static"])}; mutant anchors applied: '
+              f'{sum(len(v) for v in ANCHORS.values())} in {len(ANCHORS)} mutants')
+        print('differs: ' + ', '.join(stale) if stale else 'all generated files match')
+        pr = pr_problems()
+        for x in pr:
+            print(('PR ' if a[1:] == ['--pr'] else 'WARNING (fails `gen.py check --pr`): ') + x)
+        if a[1:] == ['--pr'] and pr:
+            bad.append(f'not ready for the PR ({len(pr)} lines)')
+        if bad:
+            print('NOT OK: ' + '; '.join(bad))
+        sys.exit(1 if stale or bad else 0)
+    if a[:1] == ['selftest']:
+        green_ok = a[1:2] == ['--control-green-ok']
+        if a[1:] not in ([], ['--control-green-ok']):
+            raise SystemExit(f'unknown arguments {a}')
+        try:
+            ff = folder_selftest(green_ok)
+        except NotApplied as e:
+            print(f'FAIL MUTATION NOT APPLIED {e}')
+            ff = 1
+        kf = KIT.selftest(green_ok=green_ok)
+        print(f'folder cases: {"OK" if not ff else f"{ff} FAILED"}')
+        sys.exit(1 if ff or kf else 0)
+    if a[:1] == ['report']:
+        lines, v = KIT.report(open(a[1], encoding='utf-8').read(), a[2] if len(a) > 2 else '')
+        print('\n'.join(lines))
+        sys.exit({'OK': 0, 'CUT': 2}.get(v, 1))
+    if a[:1] == ['verdict']:
+        lines, v = KIT.verdict([open(f, encoding='utf-8').read() for f in a[1:]])
+        print('\n'.join(lines))
+        sys.exit({'OK': 0, 'CUT': 2}.get(v, 1))
+    if a:
+        raise SystemExit(f'unknown arguments {a}')
+    _sp = KIT.stage_problems(HARNESSES) + KIT.partition_problems()
+    if _sp:
+        raise SystemExit('STAGE CHECKS RED:\n' + '\n'.join(_sp))
+    for k, v in OUTS.items():
+        with open(os.path.join(REPO, k), 'w', encoding='utf-8', newline='\n') as fh:
+            fh.write(v)
+    print(f'wrote {len(OUTS)} files')
