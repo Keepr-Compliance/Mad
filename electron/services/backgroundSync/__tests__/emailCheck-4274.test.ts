@@ -457,7 +457,7 @@ const fullLinkOk = (): AutoLinkNewMessagesResult => ({
   failed: false,
 });
 
-async function withScheduler(f: ReturnType<typeof fakes>) {
+async function withScheduler(f: ReturnType<typeof fakes>, textsMs: (full: boolean) => number = () => 0) {
   const logs: string[] = [];
   const lock = new ImportLock({ setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout) });
   const email = { run: jest.fn((u: string, o: { full: boolean; signal: AbortSignal }) => f.check.run(u, o)) };
@@ -476,7 +476,13 @@ async function withScheduler(f: ReturnType<typeof fakes>) {
     getAuthUserId: () => A,
     readRow: () => ({ enabled: 1, local_confirmed_at: "2026-11-01T00:00:00.000Z" }),
     readSettingsCopy: async () => null,
-    texts: { run: jest.fn(async () => textsResult()) },
+    texts: {
+      run: jest.fn(async (_u: string, o: { full: boolean; signal: AbortSignal }) => {
+        const ms = textsMs(o.full);
+        if (ms > 0) await new Promise((r) => setTimeout(r, ms));
+        return textsResult();
+      }),
+    },
     email,
     linker,
     upload: { kick: jest.fn(async () => null), setPassIntervalMs: jest.fn() },
@@ -607,6 +613,25 @@ describe("emailCheck × the real scheduler", () => {
     expect(fulls).toBeGreaterThanOrEqual(2);
     expect(fulls).toBeLessThanOrEqual(3);
     expect(h.linker.full.mock.calls.length).toBeLessThanOrEqual(3);
+    h.stop();
+  });
+
+  // The scheduler counts email's 5 minutes from TICK START; the next tick is set checkMinutes after the tick ENDS.
+  // The first tick here takes 54 s (a 46 s texts full walk + an 8 s full fetch), so with 2 s fast ticks a later
+  // tick starts exactly 5:00 after it. The service's last precache start is 46 s after that first tick started,
+  // so a floor counted from it would refuse that tick's fetch, and email would wait 10 min.
+  it("C-EMAIL-CADENCE: with real durations (a 46 s texts full walk, 2 s fast checks, 8 s fetches) email still runs every 5–6 min, not every 10", async () => {
+    const f = fakes();
+    f.state.impl = async () => {
+      await new Promise((r) => setTimeout(r, 8_000));
+      return { fetched: 0, stored: 0, mailboxes: [] };
+    };
+    const h = await withScheduler(f, (full) => (full ? 46_000 : 2_000));
+    await h.advance(FULL_WALK_EVERY_MS - 2 * MIN);
+    const starts = f.state.calls.map((c) => c.at);
+    const gaps = starts.slice(1).map((t, i) => t - starts[i]);
+    expect(starts.length).toBeGreaterThanOrEqual(10);
+    expect(Math.max(...gaps)).toBeLessThan(7 * MIN);
     h.stop();
   });
 });
