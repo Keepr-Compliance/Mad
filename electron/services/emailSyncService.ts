@@ -2841,10 +2841,23 @@ class EmailSyncService {
       token: { id?: string | null } | null,
     ): MailboxRun => {
       const accountId = token?.id ?? null;
-      const inputCarry: MailboxCarry =
-        (accountId &&
-          (options?.carryByAccount?.[accountId] ?? this.carryMemory.get(`${userId}:${accountId}`))) ||
-        EMPTY_CARRY;
+      const callerCarry = accountId ? options?.carryByAccount?.[accountId] : undefined;
+      const rememberedCarry =
+        !callerCarry && accountId && !isForce ? this.carryMemory.get(`${userId}:${accountId}`) : undefined;
+      let inputCarry: MailboxCarry = callerCarry ?? EMPTY_CARRY;
+      if (rememberedCarry) {
+        // Remembered from an earlier run of this process: used only while the
+        // rows still back it (the newest cached row is at or after what it
+        // claims to have seen). Rows removed since (a Force re-cache, a
+        // restored database) make it stale, and it is dropped.
+        const backed = rememberedCarry.pendingMark ?? rememberedCarry.mark;
+        const newest = getNewestCachedReceiptForAccount(userId, accountId as string, runNowIso);
+        if (!backed || (newest && new Date(newest).getTime() >= new Date(backed).getTime())) {
+          inputCarry = rememberedCarry;
+        } else {
+          this.carryMemory.delete(`${userId}:${accountId}`);
+        }
+      }
       const run: MailboxRun = {
         provider,
         accountId,

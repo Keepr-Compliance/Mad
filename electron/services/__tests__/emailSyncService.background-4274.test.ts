@@ -1058,3 +1058,21 @@ describe("interactive syncs converge on a backlog larger than one run's gap cap"
     expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-02T12:00:00.000Z");
   });
 });
+
+describe("a remembered carry the rows no longer back is dropped", () => {
+  it("rows removed since the last sync (a Force re-cache, a restored file) → no stale gap round", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-06-20T00:00:00.000Z");
+    seedRow({ source: "outlook", sentAt: "2026-06-20T00:00:00.000Z", receivedAt: "2026-06-20T00:00:00.000Z" });
+    mockOutlookSearch.mockImplementation(serve(mailbox("outlook", 1500, "2026-07-02T12:00:00.000Z"), 1000));
+    await emailSyncService.precacheEmails(USER, undefined, { maxGapRounds: 0 }); // leaves a gap open
+    db.prepare(`DELETE FROM emails WHERE user_id = ?`).run(USER);
+    mockOutlookSearch.mockReset();
+    mockOutlookSearch.mockResolvedValue([]);
+
+    await emailSyncService.precacheEmails(USER, undefined, { maxGapRounds: 1 });
+
+    // No row of its own: the floor, and no round for the forgotten gap.
+    expect(rangesOf(mockOutlookSearch).filter((r) => r.before !== null && r.after !== FLOOR)).toEqual([]);
+    expect(incrementalAfter(mockOutlookSearch)).toBe(FLOOR);
+  });
+});
