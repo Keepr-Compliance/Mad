@@ -71,9 +71,10 @@ export function CloudTodosProvider({
   useEffect(() => {
     setData(OFF);
     void reload();
+    // BACKLOG-4273: the Keepr Cloud parts only. The checklists themselves re-read on main's per-deal signal
+    // (TransactionDetails), on every tab, once per pass.
     const off = cloudTodosService.onChanged(() => {
       void reload();
-      latest.current();
     });
     return off;
   }, [reload]);

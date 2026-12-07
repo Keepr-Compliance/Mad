@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { transactionOpenService } from "../../../services/transactionOpenService";
 import { checklistService } from "../../../services/checklistService";
+import { cloudTodosService } from "../../../services/cloudTodosService";
 import { subscribeTransactionsViewClosed } from "../../../appCore/openTransactionRequest";
 import type { RecentlyOpenedTransaction } from "../../../../electron/types/transactionOpen";
 import type { OpenRequiredChecklistItems } from "../../../../electron/types/checklistTodo";
@@ -70,6 +71,8 @@ export function useDashboardPanels(
   const reload = useCallback(() => setReloadKey((k) => k + 1), []);
 
   useEffect(() => subscribeTransactionsViewClosed(reload), [reload]);
+  // BACKLOG-4273: a Keepr Cloud pass changed todos here (an AI app's add, tick or removal): both panels read again.
+  useEffect(() => cloudTodosService.onChanged(reload), [reload]);
 
   // Recent does not wait for the plan gate: it is read once per mount and
   // per reload, whatever the gate answers.
