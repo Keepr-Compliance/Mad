@@ -267,7 +267,7 @@ export function registerMessageImportHandlers(): void {
         const adoptable =
           wait.result === "ok" && !forceReimport && installedInteractiveWalkPort()?.runsFor(validUserId) === true;
         if (adoptable) {
-          // ONE read, as `resolveImportPlanForUser` makes; only its failure is told apart from "nothing stored".
+          // ONE read, as `resolveImportPlanForUser` makes; only its failure is told apart from the no-filters case.
           let storedFilters: StoredImportFilters | null = null;
           try {
             storedFilters = await loadStoredImportFilters(validUserId, { failOnError: true });
