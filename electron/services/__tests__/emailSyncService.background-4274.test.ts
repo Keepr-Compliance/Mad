@@ -795,6 +795,27 @@ describe("the mark moves only after a complete round", () => {
     ]);
   });
 
+  it("the mark row records the mailbox's provider when a completed round writes the first row (a caller carry holds the mark)", async () => {
+    connect("both");
+    mockOutlookSearch.mockImplementation(serve(mailbox("outlook", 2, "2026-07-01T12:00:00.000Z"), 1000));
+    mockGmailSearch.mockImplementation(serve(mailbox("gmail", 2, "2026-07-01T12:00:00.000Z"), 2000));
+    const carry = { mark: "2026-06-30T00:00:00.000Z", gap: null, pendingMark: null };
+
+    await emailSyncService.precacheEmails(USER, undefined, {
+      background: true,
+      windowMonths: 3,
+      carryByAccount: { [OUTLOOK_ACCT]: carry, [GMAIL_ACCT]: carry },
+    });
+
+    const providers = db
+      .prepare(`SELECT account_id, provider, last_reconciled_at FROM email_sync_state WHERE user_id = ? ORDER BY account_id`)
+      .all(USER);
+    expect(providers).toEqual([
+      { account_id: GMAIL_ACCT, provider: "google", last_reconciled_at: "2026-07-01T12:00:00.000Z" },
+      { account_id: OUTLOOK_ACCT, provider: "microsoft", last_reconciled_at: "2026-07-01T12:00:00.000Z" },
+    ]);
+  });
+
   it("a row with no receipt time that fails to store: no mark is set", async () => {
     // As the Outlook mapper builds it when Graph sends no receivedDateTime: an invalid Date.
     const undated = { ...outlookEmail({ externalId: "row-undated", receivedAt: "2026-07-01T10:00:00.000Z" }), date: new Date(NaN), receivedAt: new Date(NaN) };
