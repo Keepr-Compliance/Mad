@@ -121,6 +121,12 @@ export { computeEmailFetchSinceDate } from "../utils/emailDateRange";
 /**
  * Register email sync IPC handlers (scan + sync-and-fetch)
  */
+/** BACKLOG-4274 PR-C (M8): the scheduler's reusable full email walk, or null. */
+function reusableEmailWalk(userId: string): { fetched: number; stored: number } | null {
+  const summary = installedInteractiveWalkPort()?.reusableWalk(userId, "email") ?? null;
+  return summary && summary.reusable ? summary : null;
+}
+
 /**
  * BACKLOG-4274 PR-C (M9, email choice "gap round owed → the walk stays due"). The person's precache runs 2 gap
  * rounds (`DEFAULT_MAX_GAP_ROUNDS`), the full check 3 (`FULL_GAP_ROUNDS`). The run counts as the check's full walk
@@ -488,6 +494,8 @@ export function registerEmailSyncHandlers(): void {
       event: IpcMainInvokeEvent,
       userId: string,
       force?: unknown,
+      // BACKLOG-4274 PR-C (M8): "auto" only from the dashboard's automatic sync. Anything else is a click.
+      origin?: unknown,
     ): Promise<TransactionResponse> => {
       // BACKLOG-2856: coerced to a STRICT boolean, never passed through as
       // whatever crossed the IPC boundary. This flag is the difference between
@@ -500,6 +508,23 @@ export function registerEmailSyncHandlers(): void {
       const validatedUserId = validateUserId(userId);
       if (!validatedUserId) {
         throw new ValidationError("User ID validation failed", "userId");
+      }
+
+      // BACKLOG-4274 PR-C (M8): the automatic launch sync reuses the background check's full email walk when it
+      // COMPLETED for this user within max(checkMinutes, 5) min, timing not Off, with no mailbox skipped, failed
+      // or in a token pause (emailCheck decides "reusable"). Before the rate limit and the wait: a reuse fetches
+      // nothing and never waits for, or aborts, a running check. Otherwise today's path below.
+      if (origin === "auto" && !forceRecache) {
+        let reused: ReturnType<typeof reusableEmailWalk> = null;
+        try {
+          reused = reusableEmailWalk(validatedUserId);
+        } catch {
+          reused = null;
+        }
+        if (reused) {
+          logService.info("Email launch sync: the background check's completed walk is reused", "Transactions");
+          return { success: true, emailsFetched: reused.fetched, emailsStored: reused.stored };
+        }
       }
 
       // Rate limit check - 30 second cooldown per user

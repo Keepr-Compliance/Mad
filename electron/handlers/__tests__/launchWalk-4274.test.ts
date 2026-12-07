@@ -458,8 +458,6 @@ interface EmailReply {
 const textsClick = (userId = A, force = false) => textsHandler({}, userId, force) as Promise<TextsReply>;
 const emailClick = (userId = A, force = false) => emailHandler({}, userId, force) as Promise<EmailReply>;
 
-/** Texts fetches (window walks) and email fetches (non-background precaches). */
-const fetches = () => ({ texts: T.walks.length, email: M.fetches.length });
 
 beforeAll(() => {
   registerMessageImportHandlers();
@@ -470,8 +468,7 @@ beforeAll(() => {
 
 let w: World;
 
-beforeEach(() => {
-  jest.useFakeTimers({ now: new Date("2026-12-07T21:00:00.000Z") });
+function resetProducers(): void {
   T.max = 50;
   T.walks = [];
   T.fastPages = [];
@@ -497,6 +494,11 @@ beforeEach(() => {
   mockLoadFilters.mockResolvedValue({ lookbackMonths: 3 });
   resetInteractiveWaitForTests();
   resetSessionListenersForTests();
+}
+
+beforeEach(() => {
+  jest.useFakeTimers({ now: new Date("2026-12-07T21:00:00.000Z") });
+  resetProducers();
   w = world();
 });
 
@@ -766,10 +768,10 @@ async function syncFirstEmail(checkMinutes = 1): Promise<EmailReply> {
 }
 
 describe("M9 email — choice 'gap round owed → the walk stays due'", () => {
-  it("control: sync first, the next tick 10 min later (past the 5-min floor) → no second full email fetch (email 1)", async () => {
-    const r = await syncFirstEmail(10);
+  it("control: sync first, the next tick 15 min later (past the 5-min floor) → no second full email fetch (email 1)", async () => {
+    const r = await syncFirstEmail(15);
     expect(r.success).toBe(true);
-    await w.advance(10 * MIN);
+    await w.advance(15 * MIN);
     expect(w.emailFull()).not.toContain(true);
     expect(M.fetches).toEqual([{ by: "person", full: false }]);
   });
@@ -791,8 +793,8 @@ describe("M9 email — choice 'gap round owed → the walk stays due'", () => {
         }),
       ],
     };
-    await syncFirstEmail(10);
-    await w.advance(10 * MIN);
+    await syncFirstEmail(15);
+    await w.advance(15 * MIN);
     expect(M.fetches.map((f) => f.by)).toEqual(["person", "background"]);
   });
 
@@ -803,13 +805,13 @@ describe("M9 email — choice 'gap round owed → the walk stays due'", () => {
     ["no mailbox reports (a force run's shape)", { mailboxes: undefined }],
   ])("not adopted after %s: the check's full walk stays due", async (_n, over) => {
     M.personResult = over as Partial<PrecacheRunResult>;
-    await syncFirstEmail(10);
-    await w.advance(10 * MIN);
+    await syncFirstEmail(15);
+    await w.advance(15 * MIN);
     expect(M.fetches.map((f) => f.by)).toEqual(["person", "background"]);
   });
 
   it("a Force re-cache is never adopted", async () => {
-    await w.startNoTick(10);
+    await w.startNoTick(15);
     const note = jest.spyOn(w.scheduler, "noteInteractiveWalk");
     await emailClick(A, true);
     expect(note).not.toHaveBeenCalled();
@@ -830,7 +832,7 @@ describe("M9 email — choice 'gap round owed → the walk stays due'", () => {
   });
 
   it("binding 1 + 4 (email): a click whose wait timed out runs without a lease (the lock still busy with the hung run) and is NOT adopted", async () => {
-    await w.startNoTick(10);
+    await w.startNoTick(15);
     let end!: () => void;
     void w.lock.runBackground("full", () => new Promise<void>((r) => (end = r)));
     const note = jest.spyOn(w.scheduler, "noteInteractiveWalk");
@@ -845,12 +847,281 @@ describe("M9 email — choice 'gap round owed → the walk stays due'", () => {
   });
 
   it("binding 4: the run's owner comes from the service — a refusal by another holder's flag (owner scheduled) is never adopted", async () => {
-    await w.startNoTick(10);
+    await w.startNoTick(15);
     M.running = "scheduled"; // the service flag is held by a background check (owner field `scheduled`)
     const note = jest.spyOn(w.scheduler, "noteInteractiveWalk");
     const r = await emailClick();
     expect(r.success).toBe(false);
     expect(note).not.toHaveBeenCalled();
     M.running = null;
+  });
+});
+
+// ================================================================== M8 — reuse, and C-LAUNCH-1
+
+const autoTexts = (userId = A) => textsHandler({}, userId, false, "auto") as Promise<TextsReply>;
+const autoEmail = (userId = A) => emailHandler({}, userId, false, "auto") as Promise<EmailReply>;
+/** The dashboard's automatic sync: the emails leg, then the messages leg (SyncOrchestratorService order). */
+async function launchSync(): Promise<{ email: EmailReply; texts: TextsReply }> {
+  const email = await autoEmail();
+  await w.settle();
+  const texts = await autoTexts();
+  await w.settle();
+  return { email, texts };
+}
+/** Completed fetches only; aborted parts are listed apart. */
+const completed = () => ({
+  texts: T.walks.filter((x) => !x.cancelled).length,
+  email: M.fetches.length,
+});
+const abortedTextsParts = () => T.walks.filter((x) => x.cancelled).length;
+
+/** The texts walk summary as `textsCheck` stores it (the producer's walk result, minus `success`). */
+const WALK_SUMMARY = {
+  messagesImported: 3,
+  messagesSkipped: 0,
+  attachmentsImported: 0,
+  attachmentsUpdated: 0,
+  attachmentsSkipped: 0,
+  duration: 1,
+  totalAvailable: 40,
+  wasCapped: false,
+  coveredCount: 40,
+};
+
+describe("C-LAUNCH-1: every ordering of the launch (texts / email completed fetches)", () => {
+  it("sync first → 1 / 1 (A)", async () => {
+    await w.startNoTick(15);
+    let releaseMail!: () => void;
+    M.hold = new Promise<void>((r) => (releaseMail = r));
+    const email = autoEmail();
+    await microtasks();
+    await w.settle(); // the first tick fires: refused interactive_held
+    releaseMail();
+    M.hold = null;
+    await email;
+    await autoTexts();
+    await w.advance(15 * MIN); // the next tick lands past the 5-min floor
+    expect(completed()).toEqual({ texts: 1, email: 1 });
+    expect(w.textsFull()).not.toContain(true);
+    expect(w.emailFull()).not.toContain(true);
+  });
+
+  it("tick mid-run → 1 + the aborted part / 1 (A)", async () => {
+    T.hold = new Promise<void>(() => undefined); // the tick's walk is still running when the sync arrives
+    await w.start(15);
+    T.hold = null; // only that walk hangs (it waits on the old promise until aborted)
+    await launchSync();
+    await w.advance(15 * MIN);
+    expect(completed()).toEqual({ texts: 1, email: 1 });
+    expect(abortedTextsParts()).toBe(1);
+    expect(T.walks.map((x) => `${x.by}:${x.cancelled ? "aborted" : "done"}`)).toEqual(["background:aborted", "person:done"]);
+  });
+
+  it("tick done within the age window → 1 / 1 (B): the legs return the walk's summary, nothing fetched", async () => {
+    await w.start(1);
+    expect(completed()).toEqual({ texts: 1, email: 1 });
+    await w.advance(MIN);
+    const { email, texts } = await launchSync();
+    expect(completed()).toEqual({ texts: 1, email: 1 });
+    expect(texts).toEqual({ success: true, ...WALK_SUMMARY });
+    expect(email).toEqual({ success: true, emailsFetched: 4, emailsStored: 2 });
+    expect(mockPersonImport).not.toHaveBeenCalled();
+  });
+
+  it("tick done but older than the window → 2 / 2 (B declines)", async () => {
+    await w.start(1);
+    await w.advance(6 * MIN);
+    await launchSync();
+    expect(completed()).toEqual({ texts: 2, email: 2 });
+  });
+
+  it("timing set Off after a walk → 2 / 2", async () => {
+    await w.start(1);
+    await w.setCheckMinutes(0);
+    await launchSync();
+    expect(completed()).toEqual({ texts: 2, email: 2 });
+  });
+
+  it("timing Off from launch → 1 / 1 (no tick; today's single interactive path)", async () => {
+    await w.start(0);
+    await launchSync();
+    await w.advance(120 * MIN);
+    expect(completed()).toEqual({ texts: 1, email: 1 });
+    expect(w.textsFull()).toEqual([]);
+  });
+
+  it("both in the same second, the person's lease first → 1 / 1", async () => {
+    await w.startNoTick(15);
+    const sync = launchSync(); // same instant as the scheduled tick
+    await sync;
+    await w.advance(15 * MIN);
+    expect(completed()).toEqual({ texts: 1, email: 1 });
+  });
+
+  it("both in the same second, the tick first → 1 / 1 (the tick is aborted before it stores anything)", async () => {
+    T.hold = new Promise<void>(() => undefined);
+    await w.startNoTick(15);
+    await jest.advanceTimersByTimeAsync(0); // the tick takes the lock first
+    T.hold = null;
+    await launchSync();
+    await w.advance(15 * MIN);
+    expect(completed()).toEqual({ texts: 1, email: 1 });
+  });
+
+  it("dead token at launch → email 2 by design (the reconnect prompt needs a person-started run), texts 1", async () => {
+    M.checkResult = { mailboxes: [mailbox({ errorClass: "token_expired", complete: false, stored: 0 })] };
+    M.personResult = { providerError: { provider: "microsoft", message: "expired", tokenExpired: true } };
+    await w.start(1);
+    await w.advance(MIN);
+    const { email, texts } = await launchSync();
+    expect(completed()).toEqual({ texts: 1, email: 2 });
+    expect(email).toMatchObject({ success: false, providerError: { tokenExpired: true } });
+    expect(texts).toEqual({ success: true, ...WALK_SUMMARY });
+  });
+
+  it("C-LAUNCH-OFF: Keepr Cloud off → today's calls exactly (one import, three arguments; one precache), nothing reused", async () => {
+    w.enabled.value = false;
+    await w.start(1);
+    await launchSync();
+    expect(completed()).toEqual({ texts: 1, email: 1 });
+    expect(mockPersonImport.mock.calls[0]).toHaveLength(3);
+    expect(mockPrecache).toHaveBeenCalledTimes(1);
+  });
+
+  it("C-LAUNCH-OFF (after a walk): Keepr Cloud turned off after a completed walk → the walk is not reused", async () => {
+    await w.start(1);
+    w.enabled.value = false;
+    w.scheduler.onBackOffReset(); // re-evaluates the gate: false
+    await w.settle();
+    expect(w.scheduler.getGate().sRun).toBe(false);
+    await launchSync();
+    expect(completed()).toEqual({ texts: 2, email: 2 });
+  });
+});
+
+describe("M8: reuse only a COMPLETED walk, for this user, within max(checkMinutes, 5) min, timing not Off", () => {
+  it("M8 control: a walk that completed 3 h ago (hidden start) → the auto legs fetch", async () => {
+    await w.start(1);
+    w.scheduler.stop(); // no tick after the hidden start
+    jest.setSystemTime(Date.now() + 3 * 60 * MIN);
+    await launchSync();
+    expect(completed()).toEqual({ texts: 2, email: 2 });
+  });
+
+  it.each([
+    [1, 5],
+    [15, 15],
+  ])("age sweep, checkMinutes %i (window %i min, inclusive): just inside and exactly at → reused; just outside → fetched", async (check, windowMin) => {
+    const W = windowMin * MIN;
+    for (const [offset, reused] of [
+      [-1, true],
+      [0, true],
+      [1, false],
+    ] as Array<[number, boolean]>) {
+      w.scheduler.stop();
+      resetProducers();
+      w = world();
+      await w.start(check);
+      const completedAt = Date.now(); // fake clock: the walk completed at the start instant
+      w.scheduler.stop(); // no further tick: only the clock moves
+      jest.setSystemTime(completedAt + W + offset);
+      await launchSync();
+      expect({ offset, ...completed() }).toEqual({ offset, ...(reused ? { texts: 1, email: 1 } : { texts: 2, email: 2 }) });
+    }
+  });
+
+  it("a walk is reused at most once: a second automatic sync within the window fetches", async () => {
+    await w.start(1);
+    await launchSync();
+    expect(completed()).toEqual({ texts: 1, email: 1 });
+    await launchSync();
+    expect(completed()).toEqual({ texts: 2, email: 2 });
+  });
+
+  it("wrong build — reuse for another user: A's walk is never B's", async () => {
+    await w.start(1);
+    w.session.userId = B;
+    await w.scheduler.onSessionChanged({ kind: "saved", userId: B });
+    await w.settle();
+    expect(w.scheduler.reusableWalk(B, "texts")).toBeNull();
+    expect(w.scheduler.reusableWalk(A, "texts")).toBeNull();
+  });
+
+  it("wrong build — reuse of a FAILED walk: the launch sync imports", async () => {
+    w.scheduler.stop();
+    w = world({
+      backgroundImport: async (plan, o) => {
+        if (!o.fast) {
+          T.walks.push({ by: "background", cancelled: true, seed: undefined, mode: plan.mode });
+          return okImport({ success: false, error: "Failed to open chat.db" });
+        }
+        return textsProducer("background", plan, o);
+      },
+    });
+    await w.start(1);
+    const { texts } = await launchSync();
+    expect(mockPersonImport).toHaveBeenCalledTimes(1);
+    expect(texts.success).toBe(true);
+  });
+
+  it("wrong build — reuse of a CANCELLED walk: a completed walk followed by a cancelled one is not reused", async () => {
+    await w.start(1); // walk 1 completes
+    T.hold = new Promise<void>(() => undefined);
+    await w.scheduler.wake(); // a full walk again
+    await w.settle();
+    T.hold = null;
+    w.scheduler.stop(); // aborts it: cancelled
+    await w.settle();
+    expect(T.walks.map((x) => x.cancelled)).toEqual([false, true]);
+    await launchSync();
+    expect(mockPersonImport).toHaveBeenCalledTimes(1);
+  });
+
+  it("wrong build — origin on a click: a person's Sync (no origin) within the window still fetches", async () => {
+    await w.start(1);
+    await emailClick();
+    await textsClick();
+    expect(completed()).toEqual({ texts: 2, email: 2 });
+  });
+
+  it("a Force re-import never reuses, even with origin auto", async () => {
+    await w.start(1);
+    await textsHandler({}, A, true, "auto");
+    expect(mockPersonImport).toHaveBeenCalledTimes(1);
+  });
+
+  it("C-LAUNCH-CAP: a capped walk's summary reaches the leg exactly as the person's own run would", async () => {
+    const capped = { wasCapped: true, totalAvailable: 100, coveredCount: 40 };
+    w.scheduler.stop();
+    w = world({
+      backgroundImport: async (plan, o) => {
+        const r = await textsProducer("background", plan, o);
+        return o.fast ? r : { ...r, ...capped };
+      },
+    });
+    await w.start(1);
+    const reused = await autoTexts();
+    T.personResult = capped;
+    const own = await textsClick();
+    const pick = (r: TextsReply) => ({ wasCapped: r.wasCapped, totalAvailable: r.totalAvailable, coveredCount: r.coveredCount, messagesImported: r.messagesImported });
+    expect(pick(reused)).toEqual({ wasCapped: true, totalAvailable: 100, coveredCount: 40, messagesImported: 3 });
+    expect(pick(reused)).toEqual(pick(own));
+  });
+
+  it("C-LAUNCH-TOKEN: a walk that skipped a mailbox in back-off is not reused (the person's run would fetch it)", async () => {
+    // Walks 1 and 2 fail on the mailbox (network): back-off 5, then 10 min. Walk 3 skips it (`skipAccounts`).
+    M.checkResult = { mailboxes: [mailbox({ errorClass: "network", complete: false, stored: 0 })] };
+    await w.start(15);
+    await w.advance(6 * MIN);
+    await w.scheduler.wake();
+    await w.settle();
+    M.checkResult = { mailboxes: [mailbox({ attempted: false, skippedReason: "skip_account", complete: false, stored: 0 })] };
+    await w.advance(6 * MIN);
+    await w.scheduler.wake();
+    await w.settle();
+    const email = await autoEmail();
+    expect(M.fetches.map((f) => f.by)).toEqual(["background", "background", "background", "person"]);
+    expect(email).toMatchObject({ success: true });
   });
 });

@@ -243,6 +243,13 @@ export interface SyncRequest {
   options?: {
     forceReimport?: boolean;
     overrideCap?: boolean;
+    /**
+     * BACKLOG-4274 PR-C (M8): set ONLY by the dashboard's automatic sync (useAutoRefresh effect). The emails
+     * and messages legs then pass it to main, which may reuse the background check's walk that completed
+     * moments ago instead of fetching the same texts and email again. A person's "Sync now", the Settings
+     * buttons and every other request never carry it.
+     */
+    origin?: 'auto';
   };
 }
 
@@ -643,7 +650,7 @@ class SyncOrchestratorServiceClass {
     });
 
     // Register emails sync (all platforms - API-based)
-    this.registerSyncFunction('emails', async (userId, onProgress, _options, signal) => {
+    this.registerSyncFunction('emails', async (userId, onProgress, options, signal) => {
       logger.info('[SyncOrchestrator] Starting emails sync');
       // BACKLOG-3421: this leg reports NO percentage until the pre-cache
       // producer emits a real one.
@@ -751,8 +758,11 @@ class SyncOrchestratorServiceClass {
       let busyWarning: string | undefined;
       try {
         logger.info('[SyncOrchestrator] Starting email pre-cache');
+        // BACKLOG-4274 PR-C (M8): the origin travels only for the automatic launch sync.
         const { providerError, rateLimited, busyBackground, error } =
-          await window.api.transactions.precacheEmails(userId);
+          options?.origin === 'auto'
+            ? await window.api.transactions.precacheEmails(userId, false, 'auto')
+            : await window.api.transactions.precacheEmails(userId);
         if (providerError?.tokenExpired) {
           const providerLabel = providerError.provider === 'microsoft' ? 'Outlook' : 'Gmail';
           throw new EmailReconnectError(
@@ -864,10 +874,11 @@ class SyncOrchestratorServiceClass {
           // to be re-typed HERE to be visible — which is how `rolledBack` would
           // have gone missing. The canonical type now matches the bridge, so the
           // call needs no cast and new fields arrive on their own.
-          const result = await window.api.messages.importMacOSMessages(
-            userId,
-            options?.forceReimport
-          );
+          // BACKLOG-4274 PR-C (M8): the origin travels only for the automatic launch sync.
+          const result =
+            options?.origin === 'auto'
+              ? await window.api.messages.importMacOSMessages(userId, options?.forceReimport, 'auto')
+              : await window.api.messages.importMacOSMessages(userId, options?.forceReimport);
           // BACKLOG-2748: the cancel check comes BEFORE the success check on
           // purpose. A cancel during the query phase returns success:false with
           // error:"Import cancelled", and the throw below would turn the user's

@@ -296,7 +296,24 @@ export function createEmailCheck(deps: EmailCheckDeps): EmailCheckInstance {
       // start still holds the next fast call to 5 minutes after it.
       const startedAt = deps.lastPrecacheStartedAt(userId);
       if (startedAt !== null) ownStarts.set(userId, startedAt);
-      return result(null);
+      if (!full) return result(null);
+      // BACKLOG-4274 PR-C (M8): whether this full run may stand in for the person's own precache at launch.
+      // Not when it used its deadline or failed, skipped a mailbox for back-off (the person's run would have
+      // fetched it), had a mailbox error, or left a mailbox in a token pause (the reconnect prompt needs a
+      // person-started run: "dead token, 2 by design").
+      const at = deps.now();
+      const tokenPaused = entriesOf(userId).some((e) => e.kind === "token" && at < e.until);
+      const mailboxes = r.mailboxes;
+      const reusable =
+        !deadlineHit &&
+        !r.runFailed &&
+        r.cancelled !== true &&
+        !r.error &&
+        skipAccounts.length === 0 &&
+        !tokenPaused &&
+        Array.isArray(mailboxes) &&
+        mailboxes.every((m) => m.attempted && m.errorClass === null);
+      return { ...result(null), walkSummary: { reusable, fetched: r.fetched, stored: r.stored } };
     } catch (error) {
       deps.log?.warn(`${LOG} check failed`, { code: error instanceof Error ? error.name : "unknown" });
       return result(null);

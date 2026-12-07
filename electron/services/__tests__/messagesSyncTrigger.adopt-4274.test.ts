@@ -83,7 +83,11 @@ import supabaseService from "../supabaseService";
 import { readPreferencesCopy } from "../preferencesMirror";
 import { resetTextsImportPrefsForTests } from "../backgroundSync/textsImportPrefs";
 import { ImportLock, INTERACTIVE_WAIT_MS, installImportLock } from "../backgroundSync/importLock";
-import { installInteractiveWalkPort, type InteractiveWalkDetail } from "../backgroundSync/interactiveWalkPort";
+import {
+  installInteractiveWalkPort,
+  type InteractiveWalkDetail,
+  type InteractiveWalkPort,
+} from "../backgroundSync/interactiveWalkPort";
 import { resetInteractiveWaitForTests } from "../backgroundSync/interactiveWait";
 import { resetSessionListenersForTests } from "../authEvents";
 import {
@@ -208,6 +212,8 @@ function installPort(gate: { sRun: boolean }) {
       adoptions.push({ userId, lane, detail, tickAtAdoption });
       return true;
     },
+    // M8 is not this caller's: the deal trigger never reuses a walk.
+    reusableWalk: (() => null) as InteractiveWalkPort["reusableWalk"],
   });
   return adoptions;
 }

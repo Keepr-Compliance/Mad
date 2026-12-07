@@ -28,6 +28,8 @@ const mockOrchestratorState = {
   pendingRequest: null,
 };
 
+/** BACKLOG-4274 PR-C (M8): the dashboard's automatic sync carries this; triggerRefresh never does. */
+const AUTO_ORIGIN = { origin: "auto" };
 const mockRequestSync = jest.fn().mockReturnValue({ started: true, needsConfirmation: false });
 const mockForceSync = jest.fn();
 const mockAcceptPending = jest.fn();
@@ -189,7 +191,8 @@ describe("useAutoRefresh", () => {
       // Should have called requestSync with contacts and messages (macOS)
       expect(mockRequestSync).toHaveBeenCalledWith(
         ['contacts', 'emails', 'messages'],
-        'test-user-123'
+        'test-user-123',
+        AUTO_ORIGIN,
       );
     });
 
@@ -215,7 +218,8 @@ describe("useAutoRefresh", () => {
       // Should include emails since hasAIAddon is true
       expect(mockRequestSync).toHaveBeenCalledWith(
         ['contacts', 'emails', 'messages'],
-        'test-user-123'
+        'test-user-123',
+        AUTO_ORIGIN,
       );
     });
 
@@ -353,6 +357,21 @@ describe("useAutoRefresh", () => {
       );
     });
 
+    it("BACKLOG-4274 PR-C should-fix 7: a person's Sync now never carries origin \"auto\" (exactly two arguments)", async () => {
+      (usePlatform as jest.Mock).mockReturnValue({ isMacOS: true });
+      const { result } = renderHook(() => useAutoRefresh(defaultOptions));
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      mockRequestSync.mockClear();
+      await act(async () => {
+        await result.current.triggerRefresh();
+      });
+      expect(mockRequestSync).toHaveBeenCalledTimes(1);
+      expect(mockRequestSync.mock.calls[0]).toHaveLength(2);
+    });
+
     it("should sync only Outlook contacts on non-macOS platforms with email connected", async () => {
       (usePlatform as jest.Mock).mockReturnValue({ isMacOS: false });
 
@@ -468,7 +487,8 @@ describe("useAutoRefresh", () => {
       // The interrupted messages sync now completes cleanly in the fresh process.
       expect(mockRequestSync).toHaveBeenCalledWith(
         ['contacts', 'emails', 'messages'],
-        'test-user-123'
+        'test-user-123',
+        AUTO_ORIGIN,
       );
     });
   });
@@ -504,7 +524,8 @@ describe("useAutoRefresh", () => {
 
       expect(mockRequestSync).toHaveBeenCalledWith(
         ['contacts', 'emails'],
-        'test-user-123'
+        'test-user-123',
+        AUTO_ORIGIN,
       );
     });
 
@@ -531,7 +552,8 @@ describe("useAutoRefresh", () => {
 
       expect(mockRequestSync).toHaveBeenCalledWith(
         ['contacts', 'emails', 'messages'],
-        'test-user-123'
+        'test-user-123',
+        AUTO_ORIGIN,
       );
     });
 
@@ -699,7 +721,7 @@ describe("useAutoRefresh", () => {
         });
 
         expect(mockRequestSync).toHaveBeenCalledTimes(1);
-        expect(mockRequestSync).toHaveBeenCalledWith(['contacts', 'emails'], 'test-user-123');
+        expect(mockRequestSync).toHaveBeenCalledWith(['contacts', 'emails'], 'test-user-123', AUTO_ORIGIN);
         expect(mockPreferencesGet).toHaveBeenCalledTimes(1);
       });
 
@@ -772,7 +794,8 @@ describe("useAutoRefresh", () => {
       // Should have contacts + emails but NOT messages
       expect(mockRequestSync).toHaveBeenCalledWith(
         ['contacts', 'emails'],
-        'test-user-123'
+        'test-user-123',
+        AUTO_ORIGIN,
       );
     });
 
@@ -805,7 +828,8 @@ describe("useAutoRefresh", () => {
       // Should include messages for macos-native
       expect(mockRequestSync).toHaveBeenCalledWith(
         ['contacts', 'emails', 'messages'],
-        'test-user-123'
+        'test-user-123',
+        AUTO_ORIGIN,
       );
     });
 
@@ -1271,7 +1295,8 @@ describe("useAutoRefresh", () => {
       expect(mockRequestSync).toHaveBeenCalledTimes(1);
       expect(mockRequestSync).toHaveBeenCalledWith(
         ['contacts', 'emails'],
-        'test-user-123'
+        'test-user-123',
+        AUTO_ORIGIN,
       );
 
       mockRequestSync.mockClear();
@@ -1289,7 +1314,8 @@ describe("useAutoRefresh", () => {
       expect(mockRequestSync).toHaveBeenCalledTimes(1);
       expect(mockRequestSync).toHaveBeenCalledWith(
         ['contacts', 'emails', 'messages'],
-        'test-user-123'
+        'test-user-123',
+        AUTO_ORIGIN,
       );
     });
 
@@ -1313,7 +1339,8 @@ describe("useAutoRefresh", () => {
       expect(mockRequestSync).toHaveBeenCalledTimes(1);
       expect(mockRequestSync).toHaveBeenCalledWith(
         ['contacts', 'emails', 'messages'],
-        'test-user-123'
+        'test-user-123',
+        AUTO_ORIGIN,
       );
 
       mockRequestSync.mockClear();
@@ -1350,7 +1377,8 @@ describe("useAutoRefresh", () => {
       expect(mockRequestSync).toHaveBeenCalledTimes(1);
       expect(mockRequestSync).toHaveBeenCalledWith(
         ['contacts', 'emails'],
-        'test-user-123'
+        'test-user-123',
+        AUTO_ORIGIN,
       );
 
       mockRequestSync.mockClear();
@@ -1406,7 +1434,8 @@ describe("useAutoRefresh", () => {
       expect(mockRequestSync).toHaveBeenCalledTimes(1);
       expect(mockRequestSync).toHaveBeenCalledWith(
         ['contacts', 'emails', 'messages'],
-        'test-user-123'
+        'test-user-123',
+        AUTO_ORIGIN,
       );
     });
 
@@ -1430,7 +1459,8 @@ describe("useAutoRefresh", () => {
       expect(mockRequestSync).toHaveBeenCalledTimes(1);
       expect(mockRequestSync).toHaveBeenCalledWith(
         ['contacts', 'emails', 'messages'],
-        'test-user-123'
+        'test-user-123',
+        AUTO_ORIGIN,
       );
 
       mockRequestSync.mockClear();
@@ -1475,7 +1505,8 @@ describe("useAutoRefresh", () => {
       expect(mockRequestSync).toHaveBeenCalledTimes(1);
       expect(mockRequestSync).toHaveBeenCalledWith(
         ['contacts', 'emails'],
-        'test-user-123'
+        'test-user-123',
+        AUTO_ORIGIN,
       );
     });
   });
@@ -1509,7 +1540,8 @@ describe("useAutoRefresh", () => {
       expect(mockRequestSync).toHaveBeenCalledTimes(1);
       expect(mockRequestSync).toHaveBeenCalledWith(
         ['contacts', 'messages'],
-        'test-user-123'
+        'test-user-123',
+        AUTO_ORIGIN,
       );
     });
 
@@ -1687,7 +1719,7 @@ describe("useAutoRefresh", () => {
 
       // First attempt fires (contacts + emails; no messages because perms unresolved).
       expect(mockRequestSync).toHaveBeenCalledTimes(1);
-      expect(mockRequestSync).toHaveBeenCalledWith(['contacts', 'emails'], 'test-user-123');
+      expect(mockRequestSync).toHaveBeenCalledWith(['contacts', 'emails'], 'test-user-123', AUTO_ORIGIN);
       mockRequestSync.mockClear();
 
       // Return to the dashboard with permissions STILL unresolved — cooldown blocks it.
@@ -1736,7 +1768,8 @@ describe("useAutoRefresh", () => {
       expect(mockRequestSync).toHaveBeenCalledTimes(1);
       expect(mockRequestSync).toHaveBeenCalledWith(
         expect.arrayContaining(['contacts']),
-        'different-user-456'
+        'different-user-456',
+        AUTO_ORIGIN,
       );
     });
   });
@@ -1902,7 +1935,8 @@ describe("useAutoRefresh", () => {
       expect(mockRequestSync).toHaveBeenCalledTimes(1);
       expect(mockRequestSync).toHaveBeenCalledWith(
         expect.arrayContaining(['contacts']),
-        'test-user-123'
+        'test-user-123',
+        AUTO_ORIGIN,
       );
     });
 

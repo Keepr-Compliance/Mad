@@ -19,7 +19,7 @@
  * - a held row asks for one moved-up full walk, then is skipped by rule (D1);
  * - `run` never rejects (MF3).
  */
-import { NO_ROWS, type CheckRunOptions, type TextsCheck, type TextsCheckResult } from "./ports";
+import { NO_ROWS, type CheckRunOptions, type TextsCheck, type TextsCheckResult, type TextsWalkSummary } from "./ports";
 import { macMessagesSyncOnMain } from "./macMessagesSourcePolicy";
 import {
   getTextsImportPrefs,
@@ -238,7 +238,20 @@ export function createTextsCheck(deps: TextsCheckDeps): TextsCheckWithState {
         deps.log.warn(`${LOG} recency refresh failed after the background walk`, { code: e instanceof Error ? e.name : "unknown" });
       }
       await expandThenRecord(userId, deps);
-      return shape({ ...rowsOf(ids), ranFullWalk: true });
+      // BACKLOG-4274 PR-C (M8): what the dashboard's messages leg reads, for a reuse within the age window.
+      const walkSummary: TextsWalkSummary = {
+        messagesImported: r.messagesImported,
+        messagesSkipped: r.messagesSkipped,
+        attachmentsImported: r.attachmentsImported,
+        attachmentsUpdated: r.attachmentsUpdated,
+        attachmentsSkipped: r.attachmentsSkipped,
+        duration: r.duration,
+        ...(r.totalAvailable !== undefined ? { totalAvailable: r.totalAvailable } : {}),
+        ...(r.wasCapped !== undefined ? { wasCapped: r.wasCapped } : {}),
+        ...(r.coveredCount !== undefined ? { coveredCount: r.coveredCount } : {}),
+        ...(r.attachmentsRefusedForSpace !== undefined ? { attachmentsRefusedForSpace: r.attachmentsRefusedForSpace } : {}),
+      };
+      return shape({ ...rowsOf(ids), ranFullWalk: true, walkSummary });
     }
     // Cancelled: the walk stays due (the scheduler). Failed: recorded as walked, retried in 60 min.
     return shape({ ...rowsOf(ids), cancelled });

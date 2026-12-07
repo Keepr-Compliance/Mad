@@ -9,7 +9,40 @@ import type { PassOutcome } from "../cloudSync/runner";
 import type { AutoLinkNewMessagesResult } from "../autoLinkService";
 import type { ScopedLinkResult, StoredRows } from "./scopedLink";
 import type { GateReason, GateState } from "../../types/ipc/window-api-background-sync";
+import type { MacOSImportResult } from "../macOSMessagesImportService/types";
+
 export type { StoredRows, ScopedLinkResult, GateReason, GateState };
+
+/**
+ * BACKLOG-4274 PR-C (M8): what a completed texts walk returned, in the fields the dashboard's
+ * messages leg reads (SyncOrchestratorService). Reused as the leg's result only when the walk
+ * completed for this user within max(checkMinutes, 5) minutes.
+ */
+export type TextsWalkSummary = Pick<
+  MacOSImportResult,
+  | "messagesImported"
+  | "messagesSkipped"
+  | "attachmentsImported"
+  | "attachmentsUpdated"
+  | "attachmentsSkipped"
+  | "duration"
+  | "totalAvailable"
+  | "wasCapped"
+  | "coveredCount"
+  | "attachmentsRefusedForSpace"
+>;
+
+/** BACKLOG-4274 PR-C (M8): a full email check that reached the end of its precache. */
+export interface EmailWalkSummary {
+  /**
+   * The run may stand in for the person's own precache: not cancelled, no deadline, no
+   * `runFailed`, no mailbox skipped for back-off, every mailbox fetched with no error, and no
+   * mailbox in a token pause after it (the reconnect prompt needs a person-started run).
+   */
+  reusable: boolean;
+  fetched: number;
+  stored: number;
+}
 
 export const NO_ROWS: StoredRows = Object.freeze({ messageIds: Object.freeze([]), emailIds: Object.freeze([]) }) as StoredRows;
 
@@ -36,6 +69,8 @@ export interface TextsCheckResult {
   batchFilled: boolean;
   /** A held row asks for one moved-up full walk (the D1 bound is P2's). */
   heldEscalation: boolean;
+  /** BACKLOG-4274 PR-C (M8): set only when `ranFullWalk` (a completed, uncancelled walk). */
+  walkSummary?: TextsWalkSummary;
 }
 export interface TextsCheck {
   run(userId: string, o: CheckRunOptions): Promise<TextsCheckResult>;
@@ -53,6 +88,8 @@ export interface EmailCheckResult {
   stored: number;
   storedRows: StoredRows;
   full: boolean;
+  /** BACKLOG-4274 PR-C (M8): set only by a full run that reached the end of its precache. */
+  walkSummary?: EmailWalkSummary;
 }
 export interface EmailCheck {
   run(userId: string, o: CheckRunOptions): Promise<EmailCheckResult>;

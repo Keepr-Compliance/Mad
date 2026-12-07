@@ -44,12 +44,14 @@ import type {
   CloudSyncLocalOffEvent,
   EmailCheck,
   EmailCheckResult,
+  EmailWalkSummary,
   GateState,
   Linker,
   PassOutcomeEvent,
   StoredRows,
   TextsCheck,
   TextsCheckResult,
+  TextsWalkSummary,
   UploadControl,
 } from "./ports";
 import type { InteractiveWalkDetail, InteractiveWalkPort, WalkLane } from "./interactiveWalkPort";
@@ -181,6 +183,13 @@ export class BackgroundSyncScheduler implements InteractiveWalkPort {
   private readonly failedWalkAt = new Map<string, number>();
   /** Users whose stored rows may not all be linked: the next tick runs the full link for them. In memory. */
   private readonly fullLinkOwed = new Set<string>();
+  /**
+   * BACKLOG-4274 PR-C (M8): the last texts / email full walk of a tick, when it COMPLETED: the user, the time it
+   * completed, and what it returned. Any full walk that does not complete clears it. Not `lastFullWalkAt`: that is
+   * stamped at tick start, is also set by failed walks, and by an adopted interactive walk. In memory.
+   */
+  private completedTexts: { userId: string; at: number; summary: TextsWalkSummary } | null = null;
+  private completedEmail: { userId: string; at: number; summary: EmailWalkSummary } | null = null;
   private readonly gateListeners = new Set<(g: GateState) => void>();
 
   constructor(private readonly deps: BackgroundSyncSchedulerDeps) {}
@@ -320,6 +329,24 @@ export class BackgroundSyncScheduler implements InteractiveWalkPort {
     }
     this.deps.log?.info(`${LOG} interactive walk counted`, { lane });
     return true;
+  }
+
+  /**
+   * M8 B: the scheduler's walk that COMPLETED for this user within max(checkMinutes, 5) minutes (inclusive),
+   * timing not Off, gate S-RUN for this user. Never waits for a running tick. Consumed: reused at most once.
+   */
+  reusableWalk(userId: string, lane: "texts"): TextsWalkSummary | null;
+  reusableWalk(userId: string, lane: "email"): EmailWalkSummary | null;
+  reusableWalk(userId: string, lane: WalkLane): TextsWalkSummary | EmailWalkSummary | null {
+    const settings = this.resolvedFor(userId);
+    if (!this.runsFor(userId) || !settings || settings.checkMinutes === 0) return null;
+    const record = lane === "texts" ? this.completedTexts : this.completedEmail;
+    if (!record || record.userId !== userId) return null;
+    const age = this.deps.now() - record.at;
+    if (age < 0 || age > emailMinutes(settings) * MINUTE) return null;
+    if (lane === "texts") this.completedTexts = null;
+    else this.completedEmail = null;
+    return record.summary;
   }
 
   // ------------------------------------------------------------ gate
@@ -501,7 +528,21 @@ export class BackgroundSyncScheduler implements InteractiveWalkPort {
         const signal = anySignal(lockSignal, tickAbort.signal);
         const texts = await this.runCheck(() => this.deps.texts.run(userId, { full, signal }));
         const emailRan = emailDue && !signal.aborted;
+        // PR-C (M8): a full walk that completed is recorded with the time it completed; any other full tick
+        // (cancelled, busy, failed, thrown) clears the record, so a reuse never stands for an older walk.
+        if (full) {
+          this.completedTexts =
+            texts && texts.ranFullWalk && !texts.cancelled && texts.walkSummary
+              ? { userId, at: this.deps.now(), summary: texts.walkSummary }
+              : null;
+        }
         const email = emailRan ? await this.runCheck(() => this.deps.email.run(userId, { full: emailFull, signal })) : null;
+        if (emailRan && emailFull) {
+          this.completedEmail =
+            email && email.skipped === null && email.walkSummary?.reusable === true
+              ? { userId, at: this.deps.now(), summary: email.walkSummary }
+              : null;
+        }
         if (texts === null) {
           // 2a: a texts check that threw on a full tick is a failed walk, as a failed walk that returns is: the
           // next full walk is the hourly one, not the next tick. On a fast tick nothing changes.

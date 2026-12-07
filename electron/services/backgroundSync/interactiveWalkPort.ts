@@ -11,7 +11,12 @@
  *   user). Keepr Cloud off: false, so no seed read and no adoption.
  * - `noteInteractiveWalk` (M9 A): a person's completed walk counts as the scheduler's walk for
  *   that user. Called while the caller still holds its lease. Returns whether it was adopted.
+ * - `reusableWalk` (M8 B): the scheduler's walk that COMPLETED for this user within
+ *   max(checkMinutes, 5) minutes, timing not Off; null otherwise. Never waits for a running tick.
+ *   A walk is reused at most once.
  */
+import type { EmailWalkSummary, TextsWalkSummary } from "./ports";
+
 export type WalkLane = "texts" | "email";
 
 export interface InteractiveWalkDetail {
@@ -24,6 +29,8 @@ export interface InteractiveWalkDetail {
 export interface InteractiveWalkPort {
   runsFor(userId: string): boolean;
   noteInteractiveWalk(userId: string, lane: WalkLane, startedAt: number, detail: InteractiveWalkDetail): boolean;
+  reusableWalk(userId: string, lane: "texts"): TextsWalkSummary | null;
+  reusableWalk(userId: string, lane: "email"): EmailWalkSummary | null;
 }
 
 let installed: InteractiveWalkPort | null = null;

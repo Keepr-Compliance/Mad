@@ -204,7 +204,12 @@ export interface WindowApiMessages {
    * @param forceReimport - delete existing macOS messages and re-import all.
    *   Atomic: the clear and the re-import share one transaction.
    */
-  importMacOSMessages: (userId: string, forceReimport?: boolean) => Promise<{
+  importMacOSMessages: (
+    userId: string,
+    forceReimport?: boolean,
+    /** BACKLOG-4274 PR-C (M8): only the dashboard's automatic sync passes "auto". */
+    origin?: "auto",
+  ) => Promise<{
     success: boolean;
     messagesImported: number;
     messagesSkipped: number;

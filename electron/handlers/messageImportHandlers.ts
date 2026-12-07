@@ -50,6 +50,7 @@ import { handleBusy } from "../utils/busyIpc";
 import { recordMacImportRun } from "../services/macImportMarker";
 import { cancelInteractiveWaiters, waitForBackground } from "../services/backgroundSync/interactiveWait";
 import { installedInteractiveWalkPort } from "../services/backgroundSync/interactiveWalkPort";
+import type { TextsWalkSummary } from "../services/backgroundSync/ports";
 
 /**
  * BACKLOG-4274 P3: the error (and the orchestrator's warning) when a click waited for a
@@ -167,7 +168,9 @@ export function registerMessageImportHandlers(): void {
     async (
       _event: IpcMainInvokeEvent,
       userId: string,
-      forceReimport = false
+      forceReimport = false,
+      // BACKLOG-4274 PR-C (M8): "auto" only from the dashboard's automatic sync. Anything else is a click.
+      origin?: unknown
     ): Promise<MacOSImportResult> => {
       // BACKLOG-551: Verify user exists in database (ID may have been migrated)
       //
@@ -199,6 +202,22 @@ export function registerMessageImportHandlers(): void {
           duration: 0,
           error: "No valid user found in database",
         };
+      }
+
+      // BACKLOG-4274 PR-C (M8): the automatic launch sync reuses the background check's walk when it
+      // COMPLETED for this user within max(checkMinutes, 5) min and timing is not Off. Before the wait:
+      // a reuse never waits for, and never aborts, a running check. Otherwise today's path below.
+      if (origin === "auto" && forceReimport !== true) {
+        let reused: TextsWalkSummary | null = null;
+        try {
+          reused = installedInteractiveWalkPort()?.reusableWalk(validUserId, "texts") ?? null;
+        } catch {
+          reused = null;
+        }
+        if (reused) {
+          logService.info("macOS Messages launch sync: the background check's completed walk is reused", "MessageImportHandlers");
+          return { success: true, ...reused };
+        }
       }
 
       // BACKLOG-4274 P3: wait for a running background check instead of being refused by it.
