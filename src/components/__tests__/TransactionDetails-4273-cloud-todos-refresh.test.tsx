@@ -204,6 +204,33 @@ describe("BACKLOG-4273: a pulled todo reaches the open deal", () => {
     expect(screen.getByTestId("transaction-details-modal")).toBe(modalBefore);
   });
 
+  /**
+   * The counts follow a pulled tick. Derived from the producer's BEFORE envelope (the transcribed row) by changing
+   * only the existing required My item's `isChecked`/`checkedAt` and the two counters the producer derives from it
+   * (requiredDone on the My items detail and on the deal total: one more required item is done). No new row shape.
+   */
+  const TICKED = () => {
+    const e = BEFORE();
+    const mine = e.checklists.find((d) => d.checklist.isPrivate)!;
+    mine.items[0].isChecked = true;
+    mine.items[0].checkedAt = "2026-12-07T10:00:34.608Z" as never;
+    mine.requiredDone = 1;
+    e.requiredDone = 1;
+    return e;
+  };
+
+  it("T10: Checklist open, a pulled tick on the required My item moves the My items count and the deal's required line", async () => {
+    await openDeal();
+    await openChecklistTab();
+    expect(screen.getByTestId("my-items-count")).toHaveTextContent("0 of 1 done");
+    expect(modal().getAllByText("0 of 2 required done").length).toBeGreaterThan(0);
+    envelopes.set(TXN_A, TICKED());
+    await mainPass([TXN_A]);
+    await settle();
+    expect(screen.getByTestId("my-items-count")).toHaveTextContent("1 of 1 done");
+    expect(modal().getAllByText("1 of 2 required done").length).toBeGreaterThan(0);
+  });
+
   it("T5: Checklist open, the deal-less signal alone: no checklists:get, the Keepr Cloud parts re-read", async () => {
     await openDeal();
     await openChecklistTab();
