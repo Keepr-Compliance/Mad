@@ -518,7 +518,11 @@ export function registerEmailSyncHandlers(): void {
         let reused: ReturnType<typeof reusableEmailWalk> = null;
         try {
           reused = reusableEmailWalk(validatedUserId);
-        } catch {
+        } catch (reuseError) {
+          // A throwing port read means "nothing to reuse": the fetch below runs as before.
+          logService.debug("[BACKLOG-4274] reading the background check's walk threw; fetching as before", "Transactions", {
+            code: reuseError instanceof Error ? reuseError.name : "unknown",
+          });
           reused = null;
         }
         if (reused) {

@@ -339,10 +339,14 @@ export class BackgroundSyncScheduler implements InteractiveWalkPort {
   reusableWalk(userId: string, lane: "email"): EmailWalkSummary | null;
   reusableWalk(userId: string, lane: WalkLane): TextsWalkSummary | EmailWalkSummary | null {
     const settings = this.resolvedFor(userId);
+    // The Off check is not redundant with the gate: handOffSettings sets `this.settings` at once, but
+    // evaluate() awaits the session before it updates `this.gate`, so for that one await the gate still reads
+    // S-RUN after timing is set Off. Pinned by launchWalk-4274 "SF3".
     if (!this.runsFor(userId) || !settings || settings.checkMinutes === 0) return null;
     const record = lane === "texts" ? this.completedTexts : this.completedEmail;
     if (!record || record.userId !== userId) return null;
     const age = this.deps.now() - record.at;
+    // age < 0: the clock moved back since the walk finished. Not reusable; the caller fetches (the safe side).
     if (age < 0 || age > emailMinutes(settings) * MINUTE) return null;
     if (lane === "texts") this.completedTexts = null;
     else this.completedEmail = null;

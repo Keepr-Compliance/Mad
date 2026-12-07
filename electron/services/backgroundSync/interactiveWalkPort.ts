@@ -15,6 +15,7 @@
  *   max(checkMinutes, 5) minutes, timing not Off; null otherwise. Never waits for a running tick.
  *   A walk is reused at most once.
  */
+import logService from "../logService";
 import type { EmailWalkSummary, TextsWalkSummary } from "./ports";
 
 export type WalkLane = "texts" | "email";
@@ -50,7 +51,10 @@ export function installedInteractiveWalkPort(): InteractiveWalkPort | null {
 export function interactiveWalkGateRunsFor(userId: string): boolean {
   try {
     return installed?.runsFor(userId) === true;
-  } catch {
+  } catch (gateError) {
+    logService.debug("[BACKLOG-4274] reading the background sync gate threw; importing as before", "InteractiveWalkPort", {
+      code: gateError instanceof Error ? gateError.name : "unknown",
+    });
     return false;
   }
 }

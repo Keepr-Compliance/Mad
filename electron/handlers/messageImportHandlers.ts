@@ -211,7 +211,11 @@ export function registerMessageImportHandlers(): void {
         let reused: TextsWalkSummary | null = null;
         try {
           reused = installedInteractiveWalkPort()?.reusableWalk(validUserId, "texts") ?? null;
-        } catch {
+        } catch (reuseError) {
+          // A throwing port read means "nothing to reuse": the import below runs as before.
+          logService.debug("[BACKLOG-4274] reading the background check's walk threw; importing as before", "MessageImportHandlers", {
+            code: reuseError instanceof Error ? reuseError.name : "unknown",
+          });
           reused = null;
         }
         if (reused) {

@@ -815,6 +815,8 @@ describe("M9 email — choice 'gap round owed → the walk stays due'", () => {
 
   it.each([
     ["a mailbox error", { mailboxes: [mailbox({ errorClass: "network" as const, complete: false })] }],
+    // SF1: a mailbox whose top round did not complete, with no error and no gap, is still not adopted.
+    ["a mailbox that did not complete (no error, no gap)", { mailboxes: [mailbox({ complete: false })] }],
     ["an expired token (providerError)", { providerError: { provider: "microsoft" as const, message: "expired", tokenExpired: true } }],
     ["a cancel", { cancelled: true }],
     ["no mailbox reports (a force run's shape)", { mailboxes: undefined }],
@@ -1038,6 +1040,40 @@ describe("M8: reuse only a COMPLETED walk, for this user, within max(checkMinute
     await w.start(1);
     w.scheduler.stop(); // no tick after the hidden start
     jest.setSystemTime(Date.now() + 3 * 60 * MIN);
+    await launchSync();
+    expect(completed()).toEqual({ texts: 2, email: 2 });
+  });
+
+  it("SF2: the age counts from the moment the walk FINISHED, not from the tick's start (a 3-min walk, window 15 min)", async () => {
+    T.hold = new Promise<void>((r) => setTimeout(r, 3 * MIN)); // the tick's walk takes 3 min on the fake clock
+    await w.start(15);
+    T.hold = null; // only that walk is slow
+    await w.advance(3 * MIN); // the walk finishes now
+    const finishedAt = Date.now();
+    w.scheduler.stop(); // no further tick
+    jest.setSystemTime(finishedAt + 15 * MIN); // exactly the window after the FINISH (18 min after the start)
+    await launchSync();
+    expect(completed().texts).toBe(1); // reused; a record stamped at the tick's start is 18 min old and fetches
+  });
+
+  it("SF3: timing set Off makes reuse refuse at once, while the gate still reads S-RUN (the await in evaluate)", async () => {
+    await w.start(1); // a completed walk is on record
+    w.scheduler.stop();
+    const settled = w.scheduler.handOffSettings({ userId: A, bag: { backgroundSync: { checkMinutes: 0, uploadMinutes: 1 } }, source: "write" });
+    expect(w.scheduler.runsFor(A)).toBe(true); // the premise: the gate has not caught up yet
+    expect(w.scheduler.reusableWalk(A, "texts")).toBeNull();
+    expect(w.scheduler.reusableWalk(A, "email")).toBeNull();
+    await settled;
+  });
+
+  it("SF4: a completed-walk time in the future (the clock moved back) is never reused: both legs fetch", async () => {
+    await w.start(1);
+    const completedAt = Date.now();
+    w.scheduler.stop();
+    jest.setSystemTime(completedAt - 1); // 1 ms before the walk finished: age is negative
+    expect(w.scheduler.reusableWalk(A, "texts")).toBeNull();
+    expect(w.scheduler.reusableWalk(A, "email")).toBeNull();
+    jest.setSystemTime(completedAt - MIN);
     await launchSync();
     expect(completed()).toEqual({ texts: 2, email: 2 });
   });
