@@ -12,16 +12,19 @@
  *
  *   CHECKLIST_FIXTURE_WRITE=1 npx jest electron/services/db/__tests__/checklistRendererFixtures-4273.test.ts
  *
- * THE PULLED ROW IS TRANSCRIBED, NOT INVENTED. Source: stage R6-pre on the NAS dry-run database, a rolled-back call
- * (main checkout: scratchpad/4271/handtest-fixes/nas/R6-pre.sql, answer R6-pre.answer.txt, the row alone in
- * R6-pre.pull-row.json). Stage R0 (R0.answer.txt) showed that database's bodies of cloud_todo_pull,
- * _cloud_todo_item_json and _cloud_todo_apply_op equal the hosted pins (postcheck-final-m2.sql, backlog-4271-w
- * model.py). The add went through _cloud_todo_apply with the op _mcp_todo_call builds (its NAS body is older than
- * hosted, so the tool itself was not called). It is the row as pulled BEFORE the BACKLOG-4273 server change:
- * `is_required: false`.
+ * THE PULLED ROW IS TRANSCRIBED, NOT INVENTED. Source: stage R6 on the NAS dry-run database, a rolled-back call
+ * (main checkout: scratchpad/4271/handtest-fixes/pr2/R6.stage.sql, answer R6.answer.txt, the row alone in
+ * R6.pull-row.json). R6 is PR 1's stage R6-pre (scratchpad/4271/handtest-fixes/nas/R6-pre.sql) with the text of
+ * migration 20261207100000 run first in the same call. Stage R0 (pr2/R0.answer.txt) showed that database's bodies of
+ * cloud_todo_pull, _cloud_todo_item_json and _cloud_todo_apply_op equal the hosted pins (postcheck-final-m2.sql,
+ * backlog-4271-w model.py). The add went through _cloud_todo_apply with the op _mcp_todo_call builds (its NAS body is
+ * older than hosted, so the tool itself was not called here). It is the row as pulled AFTER the BACKLOG-4273 server
+ * change: `is_required: true`. Against R6-pre's row it differs only in is_required, ids, timestamps and change_seq.
  * Substituted, and nothing else: cloud_id/local_id -> AI_ITEM; cloud_deal_id and cloud_checklist_id -> the fake
  * server's ids for this deal and its My items list; every `ai_app:<connection id>` -> `ai_app:conn-1`; change_seq ->
  * the next sequence of this run. Values, part shapes, revs and timestamps are as answered.
+ *
+ * `ticked`: the person then ticks "Call lender" on the desktop (setChecklistItemChecked, the checklists:check writer).
  */
 import * as fs from "fs";
 import * as nodePath from "path";
@@ -47,7 +50,7 @@ import { makeEngine, startAndPass } from "../../cloudSync/__tests__/helpers/engi
 import { enableForUser } from "../cloudSyncDbService";
 import { getTodoCursor } from "../cloudSyncTodoDbService";
 import { applyTodoPage } from "../cloudSyncTodoPullDb";
-import { getChecklistsForTransaction } from "../checklistDbService";
+import { getChecklistsForTransaction, setChecklistItemChecked } from "../checklistDbService";
 import { MY_ITEMS_TEMPLATE_ID } from "../checklistPrivacy";
 import { INSERT_CHECKLIST_ITEM_SQL, INSERT_CHECKLIST_SQL, INSERT_PRIVATE_CHECKLIST_SQL } from "../checklistSql";
 
@@ -66,21 +69,21 @@ const FIXTURE = nodePath.join(
   "__tests__", "fixtures", "checklistFixtures-4273.json",
 );
 
-/** R6-pre's pulled row (see the header), with the substitutions listed there. */
+/** R6's pulled row (see the header), with the substitutions listed there. */
 function pulledAiAdd(cloudDealId: string, cloudChecklistId: string, changeSeq: number): Record<string, unknown> {
   const by = "ai_app:conn-1";
-  const at = "2026-12-07T10:00:34.608115+00:00";
+  const at = "2026-12-07T11:34:47.938349+00:00";
   return {
     cloud_checklist_id: cloudChecklistId,
     cloud_deal_id: cloudDealId,
     cloud_id: AI_ITEM,
     change_seq: changeSeq,
-    created_at: "2026-12-07T10:00:34.171068+00:00",
+    created_at: "2026-12-07T11:34:47.713029+00:00",
     created_by: by,
     description: null,
     entity: "item",
     expected_document_type: null,
-    is_required: false,
+    is_required: true,
     local_created_at: null,
     local_id: AI_ITEM,
     parts: {
@@ -138,7 +141,9 @@ async function produce(): Promise<Record<string, unknown>> {
   );
   expect(counts).toMatchObject({ applied: 1, localWrites: 1 });
   const after = await getChecklistsForTransaction(DEAL, "agent");
-  return normalize({ transactionId: DEAL, aiItemId: AI_ITEM, before, after }) as Record<string, unknown>;
+  expect(await setChecklistItemChecked(I2, true)).toBe(true);
+  const ticked = await getChecklistsForTransaction(DEAL, "agent");
+  return normalize({ transactionId: DEAL, aiItemId: AI_ITEM, before, after, ticked }) as Record<string, unknown>;
 }
 
 afterEach(() => db?.close());

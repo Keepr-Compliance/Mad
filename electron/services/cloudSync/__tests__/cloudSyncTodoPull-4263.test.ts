@@ -241,8 +241,12 @@ describe(`Keepr Cloud todo puller [${DRIVER}]`, () => {
       const { db, e } = await synced();
       const added = e.server.aiAdd(onlineList(e, MY), "Book the movers");
       const before = allOps(e).length;
+      const requiredHere = () => (db.prepare("SELECT COUNT(*) AS n FROM transaction_checklist_items WHERE checklist_id = ? AND is_required = 1").get(MY) as { n: number }).n;
+      const requiredBefore = requiredHere();
       await pass(e);
-      expect(item(db, added.id)).toMatchObject({ checklist_id: MY, title: "Book the movers", is_checked: 0 });
+      // BACKLOG-4273: the AI app's add is required (the server's row says so) and counts with the person's own items
+      expect(item(db, added.id)).toMatchObject({ checklist_id: MY, title: "Book the movers", is_checked: 0, is_required: 1 });
+      expect(requiredHere()).toBe(requiredBefore + 1);
       expect(shadow(db, added.id)).toMatchObject({ cloud_id: added.id, title_rev: 1 });
       expect(allOps(e)).toHaveLength(before);
       // the daily scan finds nothing to send for it

@@ -9,13 +9,15 @@
  *
  * Envelopes are producer output: fixtures/checklistFixtures-4273.json, written by
  * electron/services/db/__tests__/checklistRendererFixtures-4273.test.ts (a real pulled row through applyTodoPage,
- * then checklists:get). The pulled row is from before the server change, so the AI-added item is not required and
- * the counts do not move in this fixture; the row and its marker do.
+ * then checklists:get). The pulled row is from after the BACKLOG-4273 server change (stage R6, the producer's header):
+ * the AI-added item is required, so it joins the counts (My items 0 of 1 -> 0 of 2, the deal 0 of 2 -> 0 of 3) and a
+ * desktop tick moves them (1 of 2, 1 of 3: the producer's `ticked`).
  *
  * Harness copied from TransactionDetails-3595-checklist-refresh.test.tsx (the real tree: list -> card -> details).
  *
  * Wrong implementations this suite catches (controls run, pm_comments on BACKLOG-4273):
- *   T2  main sends only the deal-less signal (unfixed main): the Overview-then-Checklist path stays stale
+ *   T2  main sends only the deal-less signal (unfixed main): the Overview-then-Checklist path stays stale;
+ *       and (BACKLOG-4273 F2) an AI-added item pulled as not required: the counts do not move
  *   T3  the provider keeps its own checklists re-read: two reads per pass
  *   T5  a bare deal-less listener added to TransactionDetails: every deal re-reads on every todo change
  *   T6  the per-deal listener without its id check
@@ -80,6 +82,7 @@ jest.mock("@/hooks/useFeatureGate", () => ({
 const clone = <T,>(v: unknown): T => JSON.parse(JSON.stringify(v)) as T;
 const BEFORE = () => clone<ChecklistsForTransaction>(produced.before);
 const AFTER = () => clone<ChecklistsForTransaction>(produced.after);
+const TICKED = () => clone<ChecklistsForTransaction>(produced.ticked);
 const TXN_A = produced.transactionId;
 const TXN_B = "txn-4273-b";
 const AI = produced.aiItemId;
@@ -179,15 +182,20 @@ describe("BACKLOG-4273: a pulled todo reaches the open deal", () => {
     await settle();
   };
 
-  it("T2: Overview open while the pull lands, then Checklist: the AI app's row and its marker are there", async () => {
+  it("T2: Overview open while the pull lands, then Checklist: the AI app's row, its marker, and the counts that include it", async () => {
     await openDeal();
-    expect(screen.getByTestId("overview-checklist")).toBeInTheDocument();
+    const overview = () => within(screen.getByTestId("overview-checklist"));
+    expect(overview().getByText("0 of 2 required done")).toBeInTheDocument();
     pullLands();
     await mainPass([TXN_A]);
     await settle();
+    expect(overview().getByText("0 of 3 required done")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("tab-checklist"));
     await waitFor(() => expect(modal().getAllByText(AI_TITLE).length).toBeGreaterThan(0));
     await waitFor(() => expect(screen.getByTestId(`checklist-marker-${AI}`)).toBeInTheDocument());
+    expect(screen.getByTestId("my-items-count")).toHaveTextContent("0 of 2 done");
+    expect(modal().getAllByText("0 of 3 required done").length).toBeGreaterThan(0);
+    expect(modal().getByText("includes 0 of 2 of your items")).toBeInTheDocument();
   });
 
   it("T3: Checklist open, one pass (both signals): exactly one checklists:get, the row appears in place", async () => {
@@ -204,31 +212,18 @@ describe("BACKLOG-4273: a pulled todo reaches the open deal", () => {
     expect(screen.getByTestId("transaction-details-modal")).toBe(modalBefore);
   });
 
-  /**
-   * The counts follow a pulled tick. Derived from the producer's BEFORE envelope (the transcribed row) by changing
-   * only the existing required My item's `isChecked`/`checkedAt` and the two counters the producer derives from it
-   * (requiredDone on the My items detail and on the deal total: one more required item is done). No new row shape.
-   */
-  const TICKED = () => {
-    const e = BEFORE();
-    const mine = e.checklists.find((d) => d.checklist.isPrivate)!;
-    mine.items[0].isChecked = true;
-    mine.items[0].checkedAt = "2026-12-07T10:00:34.608Z" as never;
-    mine.requiredDone = 1;
-    e.requiredDone = 1;
-    return e;
-  };
-
-  it("T10: Checklist open, a pulled tick on the required My item moves the My items count and the deal's required line", async () => {
+  it("T10: Checklist open with the AI app's item pulled, a pulled tick on the other My item moves both counts", async () => {
+    envelopes.set(TXN_A, AFTER());
     await openDeal();
     await openChecklistTab();
-    expect(screen.getByTestId("my-items-count")).toHaveTextContent("0 of 1 done");
-    expect(modal().getAllByText("0 of 2 required done").length).toBeGreaterThan(0);
+    expect(screen.getByTestId("my-items-count")).toHaveTextContent("0 of 2 done");
+    expect(modal().getAllByText("0 of 3 required done").length).toBeGreaterThan(0);
     envelopes.set(TXN_A, TICKED());
     await mainPass([TXN_A]);
     await settle();
-    expect(screen.getByTestId("my-items-count")).toHaveTextContent("1 of 1 done");
-    expect(modal().getAllByText("1 of 2 required done").length).toBeGreaterThan(0);
+    expect(screen.getByTestId("my-items-count")).toHaveTextContent("1 of 2 done");
+    expect(modal().getAllByText("1 of 3 required done").length).toBeGreaterThan(0);
+    expect(modal().getByText("includes 1 of 2 of your items")).toBeInTheDocument();
   });
 
   it("T5: Checklist open, the deal-less signal alone: no checklists:get, the Keepr Cloud parts re-read", async () => {

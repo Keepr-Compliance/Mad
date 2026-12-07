@@ -1076,7 +1076,9 @@ export class FakeServer {
     const t: FakeTodo = {
       id, owner: checklist.owner, dealId: checklist.dealId, entity: "item", localId: id, checklistId: checklist.id, templateId: null, removed: false,
       changeSeq: this.nextSeq(checklist.owner),
-      fields: { description: null, is_required: false, expected_document_type: null, local_created_at: null },
+      // BACKLOG-4273 (migration 20261207100000): an AI app's add to My items is stored required. Observed on the real
+      // functions: stage R6 (scratchpad/4271/handtest-fixes/pr2/R6.answer.txt) pulls this row with is_required: true.
+      fields: { description: null, is_required: true, expected_document_type: null, local_created_at: null },
       parts: {
         done: { rev: 1, value: { is_checked: false, checked_at: null }, at: atMs, by, edit_seq: null },
         title: { rev: 1, value: title, at: atMs, by, edit_seq: null },
