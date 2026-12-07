@@ -529,6 +529,7 @@ class OutlookFetchService {
       baseDelay: 1000,
       maxDelay: 30000,
       context: "OutlookFetch",
+      signal,
     };
 
     return withRetry(async () => {

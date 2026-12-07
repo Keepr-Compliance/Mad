@@ -74,9 +74,9 @@ jest.mock("../gmailFetchService", () => ({
   },
 }));
 
-const mockRetryOnNetwork = jest.fn((fn: () => Promise<unknown>) => fn());
+const mockRetryOnNetwork = jest.fn((fn: () => Promise<unknown>, ..._rest: unknown[]) => fn());
 jest.mock("../networkResilience", () => ({
-  retryOnNetwork: (fn: () => Promise<unknown>) => mockRetryOnNetwork(fn),
+  retryOnNetwork: (fn: () => Promise<unknown>, ...rest: unknown[]) => mockRetryOnNetwork(fn, ...rest),
   networkResilienceService: {},
 }));
 
@@ -766,7 +766,8 @@ describe("the mark moves only after a complete round", () => {
     const pending = reportFor(r1, "outlook")!.carry.pendingMark;
     expect(pending).toBe("2026-07-01T12:00:00.000Z");
     expect(pending! <= runStart).toBe(true);
-    expect(persistedMark(OUTLOOK_ACCT)).toBeNull();
+    // Only the value written before the first fetch (the window floor).
+    expect(persistedMark(OUTLOOK_ACCT)).toBe(FLOOR);
 
     // Complete: the same future row with two others, under the cap.
     emailSyncService.forgetMailboxCarry();
@@ -794,6 +795,27 @@ describe("the mark moves only after a complete round", () => {
     ]);
   });
 
+  it("the mark row records the mailbox's provider when a completed round writes the first row (a caller carry holds the mark)", async () => {
+    connect("both");
+    mockOutlookSearch.mockImplementation(serve(mailbox("outlook", 2, "2026-07-01T12:00:00.000Z"), 1000));
+    mockGmailSearch.mockImplementation(serve(mailbox("gmail", 2, "2026-07-01T12:00:00.000Z"), 2000));
+    const carry = { mark: "2026-06-30T00:00:00.000Z", gap: null, pendingMark: null };
+
+    await emailSyncService.precacheEmails(USER, undefined, {
+      background: true,
+      windowMonths: 3,
+      carryByAccount: { [OUTLOOK_ACCT]: carry, [GMAIL_ACCT]: carry },
+    });
+
+    const providers = db
+      .prepare(`SELECT account_id, provider, last_reconciled_at FROM email_sync_state WHERE user_id = ? ORDER BY account_id`)
+      .all(USER);
+    expect(providers).toEqual([
+      { account_id: GMAIL_ACCT, provider: "google", last_reconciled_at: "2026-07-01T12:00:00.000Z" },
+      { account_id: OUTLOOK_ACCT, provider: "microsoft", last_reconciled_at: "2026-07-01T12:00:00.000Z" },
+    ]);
+  });
+
   it("a row with no receipt time that fails to store: no mark is set", async () => {
     // As the Outlook mapper builds it when Graph sends no receivedDateTime: an invalid Date.
     const undated = { ...outlookEmail({ externalId: "row-undated", receivedAt: "2026-07-01T10:00:00.000Z" }), date: new Date(NaN), receivedAt: new Date(NaN) };
@@ -804,7 +826,8 @@ describe("the mark moves only after a complete round", () => {
     const r = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
 
     expect(reportFor(r, "outlook")).toMatchObject({ failedRowsHeld: 1, carry: { mark: null } });
-    expect(persistedMark(OUTLOOK_ACCT)).toBeNull();
+    // Only the value written before the first fetch (the window floor).
+    expect(persistedMark(OUTLOOK_ACCT)).toBe(FLOOR);
   });
 
   it("an open gap is not walked in a run whose round 1 did not commit", async () => {
@@ -1683,4 +1706,503 @@ describe("an aborted gap round leaves the gap and the mark unchanged", () => {
       expect(persistedMark(acct)).toBe("2026-06-10T00:00:00.000Z");
     });
   }
+});
+
+// ===========================================================================
+// A MAILBOX WITH NO MARK GETS ONE BEFORE ITS FIRST FETCH: the start that run
+// computed (its own newest row, else the window floor). Until a round
+// completes, no later run starts above it, so a first round that does not
+// finish (cancelled part-way, cut by a budget, truncated, failed, or ended by a
+// crash) leaves nothing it did not fetch behind a later start.
+// ===========================================================================
+describe("a mailbox's first round that does not finish", () => {
+  const bg = { background: true, scheduled: true, windowMonths: 3, maxGapRounds: 0 } as const;
+  const full = { scheduled: true, maxGapRounds: 3 } as const;
+  const HOUR = 3_600_000;
+  type Other = "none" | "gmail-row" | "old-id-row";
+  const withOther = (other: Other): void => {
+    if (other === "gmail-row") seedRow({ source: "gmail", sentAt: "2026-06-02T00:00:00.000Z", receivedAt: "2026-06-02T00:00:00.000Z" });
+    if (other === "old-id-row") {
+      seedRow({ source: "outlook", account: "acct-outlook-OLD", sentAt: "2026-06-02T00:00:00.000Z", receivedAt: "2026-06-02T00:00:00.000Z" });
+    }
+  };
+  const restart = (): void => emailSyncService.forgetMailboxCarry();
+  /** The provider returns the newest `keep` rows of the window and the run is aborted (a cancel or a budget). */
+  const cutAfter = (box: Fixture[], keep: number, run: AbortController) => async (o: RangeCall) => {
+    const got = await serve(box, 1000)(o);
+    if (got.length <= keep) return got;
+    run.abort();
+    return got.slice(0, keep);
+  };
+  const ownRows = (account = OUTLOOK_ACCT): number =>
+    (db.prepare(`SELECT COUNT(*) AS n FROM emails WHERE user_id = ? AND account_id = ? AND id NOT LIKE 'seed-%'`).get(USER, account) as { n: number }).n;
+
+  for (const other of ["none", "gmail-row", "old-id-row"] as const) {
+    it(`a new mailbox's first round cancelled after storing 20 of 50 (other cached mail: ${other}): bg, restart, full → all 50`, async () => {
+      withOther(other);
+      const box = mailbox("outlook", 50, "2026-06-20T12:00:00.000Z", HOUR, "first");
+      const run = new AbortController();
+      mockOutlookSearch.mockImplementation(cutAfter(box, 20, run));
+      const r1 = await emailSyncService.precacheEmails(USER, undefined, { ...bg, signal: run.signal });
+      expect(r1.cancelled).toBe(true);
+      expect(ownRows()).toBe(20);
+
+      mockOutlookSearch.mockReset();
+      mockOutlookSearch.mockImplementation(serve(box, 1000));
+      await emailSyncService.precacheEmails(USER, undefined, bg);
+      restart();
+      await emailSyncService.precacheEmails(USER, undefined, full);
+      expect(ownRows()).toBe(50);
+      expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-06-20T12:00:00.000Z");
+      mockOutlookSearch.mockClear();
+      await emailSyncService.precacheEmails(USER);
+      expect(ownRows()).toBe(50);
+    });
+  }
+
+  it("the mark is on disk before the first provider call (what a crash between two committed batches leaves)", async () => {
+    let atFirstCall: string | null | undefined;
+    mockOutlookSearch.mockImplementation(async (o: RangeCall) => {
+      if (atFirstCall === undefined) atFirstCall = persistedMark(OUTLOOK_ACCT);
+      return serve(mailbox("outlook", 5, "2026-06-20T12:00:00.000Z"), 1000)(o);
+    });
+    await emailSyncService.precacheEmails(USER, undefined, bg);
+    expect(atFirstCall).toBe(FLOOR);
+  });
+
+  it("a mailbox holding rows and no mark (an earlier version's cache): its top round cut after 20 of 50 new → bg, restart, full → all 50", async () => {
+    seedRow({ source: "outlook", sentAt: "2026-06-10T09:00:00.000Z", receivedAt: "2026-06-10T09:00:00.000Z" });
+    seedRow({ source: "outlook", sentAt: "2026-06-12T09:00:00.000Z", receivedAt: "2026-06-12T09:00:00.000Z" });
+    const box = mailbox("outlook", 50, "2026-06-20T12:00:00.000Z", HOUR, "new");
+    const run = new AbortController();
+    mockOutlookSearch.mockImplementation(cutAfter(box, 20, run));
+    await emailSyncService.precacheEmails(USER, undefined, { ...bg, signal: run.signal });
+    expect(incrementalAfter(mockOutlookSearch)).toBe("2026-06-12T08:30:00.000Z");
+    expect(ownRows()).toBe(20);
+
+    mockOutlookSearch.mockReset();
+    mockOutlookSearch.mockImplementation(serve(box, 1000));
+    await emailSyncService.precacheEmails(USER, undefined, bg);
+    restart();
+    await emailSyncService.precacheEmails(USER, undefined, full);
+    expect(ownRows()).toBe(50);
+  });
+
+  for (const shape of ["new mailbox", "mailbox holding rows"] as const) {
+    it(`${shape}: a first round truncated at the cap, then a restart, then a full run → every message`, async () => {
+      withOther("gmail-row");
+      if (shape === "mailbox holding rows") {
+        seedRow({ source: "outlook", sentAt: "2026-06-10T09:00:00.000Z", receivedAt: "2026-06-10T09:00:00.000Z" });
+      }
+      const box = mailbox("outlook", 1500, "2026-07-01T12:00:00.000Z");
+      mockOutlookSearch.mockImplementation(serve(box, 1000));
+      await emailSyncService.precacheEmails(USER, undefined, bg);
+      expect(ownRows()).toBe(1000);
+      restart();
+      await emailSyncService.precacheEmails(USER, undefined, full);
+      expect(ownRows()).toBe(1500);
+      expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T12:00:00.000Z");
+    });
+  }
+
+  it("an older row another path stores under the same account after a cut first round does not shorten what the next run asks for", async () => {
+    withOther("gmail-row");
+    const box = mailbox("outlook", 50, "2026-06-20T12:00:00.000Z", HOUR, "first");
+    const run = new AbortController();
+    mockOutlookSearch.mockImplementation(cutAfter(box, 20, run));
+    await emailSyncService.precacheEmails(USER, undefined, { ...bg, signal: run.signal });
+    // A deal or contact fetch stores one older in-window message under this account.
+    seedRow({ source: "outlook", sentAt: "2026-06-05T09:00:00.000Z", receivedAt: "2026-06-05T09:00:00.000Z" });
+    mockOutlookSearch.mockReset();
+    mockOutlookSearch.mockImplementation(serve(box, 1000));
+    await emailSyncService.precacheEmails(USER, undefined, full);
+    expect(ownRows()).toBe(50);
+    restart();
+    mockOutlookSearch.mockClear();
+    await emailSyncService.precacheEmails(USER, undefined, full);
+    expect(ownRows()).toBe(50);
+  });
+
+  it("progress accumulates: a 5,000-message mailbox, every background round cut after 300 rows, mail arriving, one full run an hour → every message; requests per run bounded", async () => {
+    withOther("gmail-row");
+    let box = mailbox("outlook", 5000, "2026-07-01T12:00:00.000Z");
+    let arrived = 0;
+    const perRun: number[] = [];
+    const runOnce = async (opts: object, cut: boolean): Promise<void> => {
+      // Mail arrives between runs.
+      const fresh = mailbox("outlook", 3, new Date(Date.parse("2026-07-01T12:00:00.000Z") + (arrived + 3) * 60_000).toISOString(), 60_000, `arr${arrived}`);
+      arrived += 3;
+      box = [...fresh, ...box];
+      const run = new AbortController();
+      mockOutlookSearch.mockReset();
+      mockOutlookSearch.mockImplementation(cut ? cutAfter(box, 300, run) : serve(box, 1000));
+      await emailSyncService.precacheEmails(USER, undefined, cut ? { ...bg, signal: run.signal } : full);
+      perRun.push(mockOutlookSearch.mock.calls.length);
+      starts.push(incrementalAfter(mockOutlookSearch));
+    };
+    const starts: Array<string | undefined> = [];
+    const stored: number[] = [];
+    for (let hour = 0; hour < 3; hour++) {
+      for (let tick = 0; tick < 11; tick++) await runOnce(bg, true);
+      await runOnce(full, false);
+      stored.push(ownRows());
+    }
+    // Background runs after the first: one top round each, from the newest
+    // stored row (new mail only), never the window floor again.
+    expect(Math.max(...perRun.filter((_, i) => i % 12 !== 11))).toBe(1);
+    expect(starts[0]).toBe(FLOOR);
+    expect(starts.slice(1).filter((a) => a === FLOOR)).toEqual([]);
+    // Full runs: one top round, at most 3 gap rounds, and the window backfill.
+    expect(Math.max(...perRun.filter((_, i) => i % 12 === 11))).toBeLessThanOrEqual(5);
+    expect(stored[0]).toBeLessThan(stored[1]);
+    while (ownRows() < box.length && perRun.length < 200) await runOnce(full, false);
+    expect(ownRows()).toBe(box.length);
+    expect(persistedMark(OUTLOOK_ACCT)).toBe(box[0].receivedAt.toISOString());
+  });
+
+  for (const restarts of [false, true] as const) {
+    it(`ten background rounds in a row cut short while more mail arrives than one round keeps${restarts ? "; restarts between some" : ""} → every message`, async () => {
+      withOther("gmail-row");
+      let box = mailbox("outlook", 2000, "2026-07-01T12:00:00.000Z");
+      for (let i = 0; i < 10; i++) {
+        // 400 new messages arrive before each run; each round keeps 300.
+        box = [...mailbox("outlook", 400, new Date(Date.parse("2026-07-01T12:00:00.000Z") + (i + 1) * 400 * 60_000).toISOString(), 60_000, `w${i}`), ...box];
+        const run = new AbortController();
+        mockOutlookSearch.mockReset();
+        mockOutlookSearch.mockImplementation(cutAfter(box, 300, run));
+        await emailSyncService.precacheEmails(USER, undefined, { ...bg, signal: run.signal });
+        if (restarts && (i === 4 || i === 7)) restart();
+      }
+      mockOutlookSearch.mockReset();
+      mockOutlookSearch.mockImplementation(serve(box, 1000));
+      for (let i = 0; i < 20 && ownRows() < box.length; i++) await emailSyncService.precacheEmails(USER, undefined, full);
+      expect(ownRows()).toBe(box.length);
+      expect(persistedMark(OUTLOOK_ACCT)).toBe(box[0].receivedAt.toISOString());
+    });
+  }
+
+  it("disconnected and reconnected (a new account id) during an incomplete first round → the new id fetches the window and gets its own mark", async () => {
+    withOther("gmail-row");
+    const box = mailbox("outlook", 50, "2026-06-20T12:00:00.000Z", HOUR, "first");
+    const run = new AbortController();
+    mockOutlookSearch.mockImplementation(cutAfter(box, 20, run));
+    await emailSyncService.precacheEmails(USER, undefined, { ...bg, signal: run.signal });
+    mockGetOAuthToken.mockImplementation(async (_u: string, provider: string) =>
+      provider === "microsoft" ? { ...OUTLOOK_TOKEN, id: "acct-outlook-NEW" } : null,
+    );
+    mockOutlookSearch.mockReset();
+    mockOutlookSearch.mockImplementation(serve(box, 1000));
+    await emailSyncService.precacheEmails(USER, undefined, bg);
+    expect(incrementalAfter(mockOutlookSearch)).toBe(FLOOR);
+    expect(ownRows(OUTLOOK_ACCT) + ownRows("acct-outlook-NEW")).toBe(50);
+    expect(persistedMark("acct-outlook-NEW")).toBe("2026-06-20T12:00:00.000Z");
+  });
+
+  it("two mailboxes in one run: Gmail in a cut first round, Outlook with a mark → Outlook starts from its mark as before, Gmail recovers", async () => {
+    connect("both");
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-06-20T10:00:00.000Z");
+    seedRow({ source: "outlook", sentAt: "2026-06-20T10:00:00.000Z", receivedAt: "2026-06-20T10:00:00.000Z" });
+    const gbox = mailbox("gmail", 50, "2026-06-20T12:00:00.000Z", HOUR, "g");
+    const run = new AbortController();
+    mockGmailSearch.mockImplementation(async (o: RangeCall) => {
+      const got = await serve(gbox, 2000)(o);
+      if (got.length <= 20) return got;
+      run.abort();
+      return got.slice(0, 20);
+    });
+    await emailSyncService.precacheEmails(USER, undefined, { ...bg, signal: run.signal });
+    expect(incrementalAfter(mockOutlookSearch)).toBe("2026-06-20T09:30:00.000Z");
+    mockGmailSearch.mockReset();
+    mockGmailSearch.mockImplementation(serve(gbox, 2000));
+    mockOutlookSearch.mockClear();
+    restart();
+    await emailSyncService.precacheEmails(USER, undefined, full);
+    expect(incrementalAfter(mockOutlookSearch)).toBe("2026-06-20T09:30:00.000Z");
+    expect(ownRows(GMAIL_ACCT)).toBe(50);
+  });
+
+  it("a mailbox whose mark was not written by this process: a cut round leaves the next start at the mark", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-06-10T00:00:00.000Z");
+    seedRow({ source: "outlook", sentAt: "2026-06-10T00:00:00.000Z", receivedAt: "2026-06-10T00:00:00.000Z" });
+    const box = mailbox("outlook", 50, "2026-06-20T12:00:00.000Z", HOUR, "m");
+    const run = new AbortController();
+    mockOutlookSearch.mockImplementation(cutAfter(box, 20, run));
+    await emailSyncService.precacheEmails(USER, undefined, { ...bg, signal: run.signal });
+    mockOutlookSearch.mockReset();
+    mockOutlookSearch.mockImplementation(serve(box, 1000));
+    await emailSyncService.precacheEmails(USER, undefined, bg);
+    expect(incrementalAfter(mockOutlookSearch)).toBe("2026-06-09T23:30:00.000Z");
+  });
+
+  it("after this process's first round completes, a cut round leaves the next start at the mark", async () => {
+    const box = mailbox("outlook", 5, "2026-06-10T12:00:00.000Z", HOUR, "a");
+    mockOutlookSearch.mockImplementation(serve(box, 1000));
+    await emailSyncService.precacheEmails(USER, undefined, bg);
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-06-10T12:00:00.000Z");
+    const more = [...mailbox("outlook", 50, "2026-06-20T12:00:00.000Z", HOUR, "b"), ...box];
+    const run = new AbortController();
+    mockOutlookSearch.mockReset();
+    mockOutlookSearch.mockImplementation(cutAfter(more, 20, run));
+    await emailSyncService.precacheEmails(USER, undefined, { ...bg, signal: run.signal });
+    mockOutlookSearch.mockReset();
+    mockOutlookSearch.mockImplementation(serve(more, 1000));
+    await emailSyncService.precacheEmails(USER, undefined, bg);
+    expect(incrementalAfter(mockOutlookSearch)).toBe("2026-06-10T11:30:00.000Z");
+  });
+
+  it("a cut first round whose store did not commit keeps nothing: the next run starts at the window floor", async () => {
+    withOther("gmail-row");
+    const box = mailbox("outlook", 50, "2026-06-20T12:00:00.000Z", HOUR, "first");
+    const run = new AbortController();
+    mockOutlookSearch.mockImplementation(cutAfter(box, 20, run));
+    mockRawDbOverride = {
+      prepare: (q: string) => db.prepare(q),
+      exec: (q: string) => db.exec(q),
+      transaction: () => () => {
+        throw new Error("database or disk is full");
+      },
+    };
+    await emailSyncService.precacheEmails(USER, undefined, { ...bg, signal: run.signal });
+    mockRawDbOverride = null;
+    expect(ownRows()).toBe(0);
+    mockOutlookSearch.mockReset();
+    mockOutlookSearch.mockImplementation(serve(box, 1000));
+    await emailSyncService.precacheEmails(USER, undefined, bg);
+    expect(incrementalAfter(mockOutlookSearch)).toBe(FLOOR);
+  });
+
+  it("a caller carry with an open gap and no mark: the first mark written is the gap's lower bound", async () => {
+    seedRow({ source: "outlook", sentAt: "2026-07-01T12:00:00.000Z", receivedAt: "2026-07-01T12:00:00.000Z" });
+    let atFirstCall: string | null | undefined;
+    mockOutlookSearch.mockImplementation(async () => {
+      if (atFirstCall === undefined) atFirstCall = persistedMark(OUTLOOK_ACCT);
+      return [];
+    });
+    await emailSyncService.precacheEmails(USER, undefined, {
+      ...bg,
+      carryByAccount: {
+        [OUTLOOK_ACCT]: { mark: null, gap: { after: "2026-06-05T00:00:00.000Z", before: "2026-06-25T00:00:00.000Z" }, pendingMark: "2026-07-01T12:00:00.000Z" },
+      },
+    });
+    expect(atFirstCall).toBe("2026-06-05T00:00:00.000Z");
+  });
+
+  for (const forget of ["a restart", "that user's carry forgotten (sign-out, user switch)"] as const) {
+    it(`${forget} ends the first round of this process: a cut round after it leaves the next start at the first mark`, async () => {
+      withOther("gmail-row");
+      const box = mailbox("outlook", 50, "2026-06-20T12:00:00.000Z", HOUR, "first");
+      // Writes the first mark (the floor); cut before anything returned, so no round completes.
+      const first = new AbortController();
+      mockOutlookSearch.mockImplementation(async () => {
+        first.abort();
+        return [];
+      });
+      await emailSyncService.precacheEmails(USER, undefined, { ...bg, signal: first.signal });
+      expect(persistedMark(OUTLOOK_ACCT)).toBe(FLOOR);
+      if (forget === "a restart") restart();
+      else emailSyncService.forgetMailboxCarry(USER);
+      const run = new AbortController();
+      mockOutlookSearch.mockReset();
+      mockOutlookSearch.mockImplementation(cutAfter(box, 20, run));
+      await emailSyncService.precacheEmails(USER, undefined, { ...bg, signal: run.signal });
+      mockOutlookSearch.mockReset();
+      mockOutlookSearch.mockImplementation(serve(box, 1000));
+      await emailSyncService.precacheEmails(USER, undefined, bg);
+      expect(incrementalAfter(mockOutlookSearch)).toBe(FLOOR);
+    });
+  }
+
+  it("a cut first round in which one row failed to store is not kept: once the failure clears, that row is stored", async () => {
+    const box = mailbox("outlook", 50, "2026-06-20T12:00:00.000Z", HOUR, "first");
+    const run = new AbortController();
+    mockOutlookSearch.mockImplementation(cutAfter(box, 20, run));
+    failInsertOf("first-outlook-10");
+    await emailSyncService.precacheEmails(USER, undefined, { ...bg, signal: run.signal });
+    db.exec("DROP TRIGGER zz_fail_insert");
+    mockOutlookSearch.mockReset();
+    mockOutlookSearch.mockImplementation(serve(box, 1000));
+    await emailSyncService.precacheEmails(USER, undefined, bg);
+    expect(storedExternalIds()).toContain("first-outlook-10");
+    await emailSyncService.precacheEmails(USER, undefined, full);
+    expect(ownRows()).toBe(50);
+  });
+
+  it("a first round cut before anything returned: the next run still starts at the window floor", async () => {
+    withOther("gmail-row");
+    const run = new AbortController();
+    mockOutlookSearch.mockImplementation(async () => {
+      run.abort();
+      return [];
+    });
+    await emailSyncService.precacheEmails(USER, undefined, { ...bg, signal: run.signal });
+    mockOutlookSearch.mockReset();
+    mockOutlookSearch.mockResolvedValue([]);
+    restart();
+    await emailSyncService.precacheEmails(USER, undefined, bg);
+    expect(incrementalAfter(mockOutlookSearch)).toBe(FLOOR);
+  });
+});
+
+// ===========================================================================
+// A WAIT BETWEEN RETRIES ENDS WHEN THE RUN IS ABORTED.
+// The provider blocks hand their mailbox's signal to the network-retry
+// wrapper; the provider fetch hands it to the request retries (its own suite:
+// retryWaitAbort-4274). An abort during a Retry-After wait comes back as the
+// fetch returning what it has, so the run is cancelled and the mailbox carries
+// no error: the check records nothing against it.
+// ===========================================================================
+import { withRetry } from "../../utils/apiRateLimit";
+import { isFetchCancelledError } from "../../utils/fetchCancellation";
+import { invalidateMailboxFetches } from "../mailboxFetchGeneration";
+
+describe("a wait between retries ends when the run is aborted", () => {
+  it("every provider block of a non-background run hands its mailbox's signal to the network retries, linked to the run's signal", async () => {
+    connect("both");
+    // Young mailboxes under a 12-month window: each provider also runs its backfill block.
+    seedRow({ source: "outlook", sentAt: "2026-06-15T09:00:00.000Z", receivedAt: "2026-06-15T09:00:00.000Z" });
+    seedRow({ source: "gmail", sentAt: "2026-06-15T09:00:00.000Z", receivedAt: "2026-06-15T09:00:00.000Z" });
+    mockCacheSince = new Date("2025-09-01T00:00:00Z");
+    const seen: Array<{ label: unknown; live: boolean }> = [];
+    mockRetryOnNetwork.mockImplementation((fn: () => Promise<unknown>, _config: unknown, label: unknown, signal: unknown) => {
+      seen.push({ label, live: signal instanceof AbortSignal && !signal.aborted });
+      return fn();
+    });
+    await emailSyncService.precacheEmails(USER, undefined, { scheduled: true, maxGapRounds: 3, signal: new AbortController().signal });
+    expect(seen).toEqual([
+      { label: "OutlookPrecache", live: true },
+      { label: "GmailPrecache", live: true },
+      { label: "OutlookBackfill", live: true },
+      { label: "GmailBackfill", live: true },
+    ]);
+
+    // The signal handed over is the run's: aborting the run aborts it.
+    const run = new AbortController();
+    let handed: AbortSignal | undefined;
+    mockRetryOnNetwork.mockImplementation((fn: () => Promise<unknown>, _config: unknown, _label: unknown, signal: unknown) => {
+      handed = signal as AbortSignal;
+      run.abort();
+      return fn();
+    });
+    await emailSyncService.precacheEmails(USER, undefined, { scheduled: true, maxGapRounds: 3, signal: run.signal });
+    expect(handed?.aborted).toBe(true);
+  });
+
+  it("a mailbox disconnected during its block ends that block's network-retry wait, and only that block's", async () => {
+    connect("both");
+    const states: Record<string, boolean> = {};
+    mockRetryOnNetwork.mockImplementation((fn: () => Promise<unknown>, _config: unknown, label: unknown, signal: unknown) => {
+      if (label === "GmailPrecache") invalidateMailboxFetches("google");
+      states[String(label)] = (signal as AbortSignal).aborted;
+      return fn();
+    });
+    await emailSyncService.precacheEmails(USER, undefined, { scheduled: true, maxGapRounds: 3 });
+    expect(states).toEqual({ OutlookPrecache: false, GmailPrecache: true });
+  });
+
+  it("an abort during a Retry-After wait: the check returns cancelled at once, the mailbox carries no error and gets no back-off", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T00:00:00.000Z");
+    seedRow({ source: "outlook", sentAt: "2026-07-01T00:00:00.000Z", receivedAt: "2026-07-01T00:00:00.000Z" });
+    // The fetch service's shape around a request (outlookFetchService.ts graphRequest + the
+    // `$filter` page loop): the request retries through `withRetry` with the round's signal;
+    // a `FetchCancelledError` returns the pages it has and reports more available.
+    let requests = 0;
+    mockOutlookSearch.mockImplementation(async (o: RangeCall & { signal?: AbortSignal; onPagingEnd?: (end: { moreAvailable: boolean }) => void }) => {
+      try {
+        return await withRetry(
+          async () => {
+            requests += 1;
+            // A 1 s Retry-After keeps a broken build's run short; the 60 s case is the unit suite's (retryWaitAbort-4274).
+            throw Object.assign(new Error("Request failed with status code 429"), { response: { status: 429, headers: { "retry-after": "1" } } });
+          },
+          { signal: o.signal, context: "OutlookFetch" },
+        );
+      } catch (error) {
+        if (isFetchCancelledError(error)) {
+          o.onPagingEnd?.({ moreAvailable: true });
+          return [];
+        }
+        throw error;
+      }
+    });
+    const scheduler = new AbortController();
+    const { check } = realServiceCheck();
+    const p = check.run(USER, { full: false, signal: scheduler.signal });
+    setTimeout(() => scheduler.abort(), 50);
+    const r = await p;
+
+    expect(r.skipped).toBe("cancelled");
+    expect(requests).toBe(1);
+    expect(check.backoffAccounts(USER)).toEqual([]);
+    // The same run through the service: the mailbox report carries no error.
+    const ctl = new AbortController();
+    setTimeout(() => ctl.abort(), 50);
+    const direct = await emailSyncService.precacheEmails(USER, undefined, { background: true, scheduled: true, windowMonths: 3, maxGapRounds: 0, signal: ctl.signal });
+    expect(direct.cancelled).toBe(true);
+    expect(reportFor(direct, "outlook")?.errorClass).toBeNull();
+    expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T00:00:00.000Z");
+  });
+});
+
+
+describe("an abort during the wait between network retries ends the block as a cancel does", () => {
+  const realRetry = (jest.requireActual("../networkResilience") as typeof import("../networkResilience")).retryOnNetwork;
+  const socketReset = (): Error => Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+  beforeEach(() => {
+    mockRetryOnNetwork.mockImplementation((fn: () => Promise<unknown>, ...rest: unknown[]) =>
+      realRetry(fn, ...(rest as [undefined, string, AbortSignal])),
+    );
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T00:00:00.000Z");
+    seedRow({ source: "outlook", sentAt: "2026-07-01T00:00:00.000Z", receivedAt: "2026-07-01T00:00:00.000Z" });
+    mockOutlookSearch.mockRejectedValue(socketReset());
+  });
+
+  for (const source of ["the run's signal (a scheduled full run)", "the Settings Cancel (a manual sync)"] as const) {
+    it(`${source}: cancelled, no error on the mailbox, one attempt, the mark unchanged`, async () => {
+      const run = new AbortController();
+      const p =
+        source === "the run's signal (a scheduled full run)"
+          ? emailSyncService.precacheEmails(USER, undefined, { scheduled: true, maxGapRounds: 3, signal: run.signal })
+          : emailSyncService.precacheEmails(USER);
+      await new Promise((r) => setTimeout(r, 50)); // inside the first 1 s wait
+      if (source === "the run's signal (a scheduled full run)") run.abort();
+      else emailSyncService.requestPrecacheCancellation();
+      const r = await p;
+      expect(r.cancelled).toBe(true);
+      expect(r.error).toBeUndefined();
+      expect(reportFor(r, "outlook")?.errorClass).toBeNull();
+      expect(mockOutlookSearch).toHaveBeenCalledTimes(1);
+      expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T00:00:00.000Z");
+    });
+  }
+
+  it("through the check: the Settings Cancel during a full run's network-retry wait → cancelled, no back-off", async () => {
+    const { check } = realServiceCheck();
+    const p = check.run(USER, { full: true, signal: new AbortController().signal });
+    await new Promise((r) => setTimeout(r, 50));
+    emailSyncService.requestPrecacheCancellation();
+    const r = await p;
+    expect(r.skipped).toBe("cancelled");
+    expect(mockOutlookSearch).toHaveBeenCalledTimes(1);
+    expect(check.backoffAccounts(USER)).toEqual([]);
+  });
+
+  it("with no abort, network errors on every attempt are still the mailbox's network error", async () => {
+    mockRetryOnNetwork.mockImplementation((fn: () => Promise<unknown>, _config: unknown, label: unknown, signal: unknown) =>
+      realRetry(fn, { maxRetries: 1, baseDelayMs: 10, maxDelayMs: 10 }, label as string, signal as AbortSignal),
+    );
+    const r = await emailSyncService.precacheEmails(USER, undefined, { scheduled: true, maxGapRounds: 3, signal: new AbortController().signal });
+    expect(r.cancelled).toBeUndefined();
+    // Two attempts of the provider block and two of the backfill block.
+    expect(mockOutlookSearch).toHaveBeenCalledTimes(4);
+    expect(reportFor(r, "outlook")?.errorClass).toBe("network");
+  });
+
+  it("with no abort, a network error is still retried after its wait", async () => {
+    mockOutlookSearch.mockReset();
+    mockOutlookSearch.mockRejectedValueOnce(socketReset()).mockResolvedValue([]);
+    const r = await emailSyncService.precacheEmails(USER, undefined, { scheduled: true, maxGapRounds: 3, signal: new AbortController().signal });
+    expect(r.cancelled).toBeUndefined();
+    expect(mockOutlookSearch.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(reportFor(r, "outlook")?.errorClass).toBeNull();
+  }, 10_000);
 });

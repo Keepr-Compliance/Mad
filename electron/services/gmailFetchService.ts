@@ -239,7 +239,7 @@ class GmailFetchService {
         throw error;
       }
     };
-    return withRetry(guarded, this.retryOptions);
+    return withRetry(guarded, { ...this.retryOptions, signal });
   }
 
   /**

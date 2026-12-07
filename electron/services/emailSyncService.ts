@@ -26,6 +26,7 @@ import {
   type EmailWriteTarget,
 } from "./db/emailSyncSql";
 import logService from "./logService";
+import { connectedAccountPlans, planFetchWindows } from "./emailCoveragePlan";
 import { autoLinkCommunicationsForContact } from "./autoLinkService";
 import { runFullSweepOnce } from "./autoLinkSweepGuard";
 import type { AutoLinkResult } from "./autoLinkService";
@@ -1458,6 +1459,8 @@ interface MailboxRun {
   attempted: boolean;
   /** Round 1 resolved un-aborted and its store committed. */
   canAdvance: boolean;
+  /** Round 1 was cut short in a first round of this process; its rows opened a gap. */
+  cutKept: boolean;
   /** The last round that decided the gap returned the cap. */
   truncated: boolean;
   top: RoundCapture | null;
@@ -1533,6 +1536,13 @@ class EmailSyncService {
    * restart starts from the persisted mark and re-opens the gap.
    */
   private carryMemory = new Map<string, MailboxCarry>();
+  /**
+   * `user:account` of each mailbox this process wrote a first mark for and
+   * that has not completed a round since. While a key is here, a round cut
+   * short after storing keeps what it stored in the carry (an open gap below
+   * the rows it returned) instead of being fetched again from the start.
+   */
+  private firstRoundOpen = new Set<string>();
 
   /**
    * Returns true if the email cache was populated recently enough to be trusted.
@@ -2224,13 +2234,17 @@ class EmailSyncService {
    * for the audit period are in the local DB before auto-link searches it.
    */
   /**
-   * Check if local email cache extends back to before the audit start for given contact emails.
-   * If we have cached emails from before the audit period started, a provider fetch is redundant.
+   * The provider is skipped only when both hold:
+   * - this contact's earliest cached email is at or before the audit start;
+   * - every connected mailbox account's durable bounds cover [auditStart, now]
+   *   (the deal path's rule, `planFetchWindows`) and no account holds an open
+   *   gap in this process.
    */
   private localCacheCoversAuditPeriod(
     userId: string,
     contactEmails: string[],
     auditStart: Date,
+    now: Date,
   ): boolean {
     if (contactEmails.length === 0) return false;
 
@@ -2239,17 +2253,18 @@ class EmailSyncService {
     // could miss BCC-only and Outlook display-name-only matches and was
     // unindexed for the LIKE clause.
     const row = selectEarliestByParticipants(userId, contactEmails);
-
-    if (!row || row.total === 0 || !row.earliest) {
-      return false;
-    }
-
-    const earliest = new Date(row.earliest);
-    const covers = earliest <= auditStart;
+    const contactCovers = !!row?.earliest && new Date(row.earliest) <= auditStart;
+    const accounts = connectedAccountPlans(userId);
+    const uncovered = planFetchWindows(accounts, auditStart, now);
+    const gapOpen = accounts.filter((a) => this.carryMemory.get(`${userId}:${a.accountId}`)?.gap).length;
+    const covers = contactCovers && uncovered.length === 0 && gapOpen === 0;
 
     logService.info(`Cache coverage check for contact`, "EmailSyncService", {
-      cachedEmails: row.total,
-      earliest: earliest.toISOString(),
+      cachedEmails: row?.total ?? 0,
+      earliest: row?.earliest ?? null,
+      accounts: accounts.length,
+      uncoveredWindows: uncovered.length,
+      gapOpen,
       auditStart: auditStart.toISOString(),
       covers,
     });
@@ -2314,7 +2329,7 @@ class EmailSyncService {
       const emailFetchSinceDate = computeTransactionDateRange(transactionDetails).start;
 
       // Skip provider fetch if local cache already covers the audit period for this contact
-      if (this.localCacheCoversAuditPeriod(userId, contactEmails, emailFetchSinceDate)) {
+      if (this.localCacheCoversAuditPeriod(userId, contactEmails, emailFetchSinceDate, new Date())) {
         logService.info(`Skipping provider fetch — local cache covers audit period for contact`, "EmailSyncService", {
           transactionId,
           contactId,
@@ -2467,10 +2482,14 @@ class EmailSyncService {
   forgetMailboxCarry(userId?: string): void {
     if (!userId) {
       this.carryMemory.clear();
+      this.firstRoundOpen.clear();
       return;
     }
     for (const key of [...this.carryMemory.keys()]) {
       if (key.startsWith(`${userId}:`)) this.carryMemory.delete(key);
+    }
+    for (const key of [...this.firstRoundOpen]) {
+      if (key.startsWith(`${userId}:`)) this.firstRoundOpen.delete(key);
     }
   }
 
@@ -2546,8 +2565,17 @@ class EmailSyncService {
     const isScheduled = !isForce && (isBackground || options?.scheduled === true);
     const mailboxReports: MailboxRunReport[] = [];
     // One network attempt in the background; the next check is the retry.
-    const providerBlock = <T>(fn: () => Promise<T>, label: string): Promise<T> =>
-      isBackground ? fn() : retryOnNetwork(fn, undefined, label);
+    // The provider's signal ends a wait between network retries at once; the
+    // block then ends as a cancel does (no provider error).
+    const providerBlock = async <T>(fn: () => Promise<T>, label: string, signal: AbortSignal): Promise<T | undefined> => {
+      if (isBackground) return fn();
+      try {
+        return await retryOnNetwork(fn, undefined, label, signal);
+      } catch (error) {
+        if (signal.aborted && isNetworkError(error)) return undefined;
+        throw error;
+      }
+    };
     // BACKLOG-3903: one scope per provider. Disconnecting a mailbox aborts its
     // provider's rounds (and only those — the other provider's rounds carry on
     // and a disconnect is not reported as the user's Cancel). The user's Cancel
@@ -2894,6 +2922,7 @@ class EmailSyncService {
         carry: { ...inputCarry },
         attempted: false,
         canAdvance: false,
+        cutKept: false,
         truncated: false,
         top: null,
         topStore: null,
@@ -2931,6 +2960,28 @@ class EmailSyncService {
       } else {
         run.skippedReason = "no_floor";
       }
+      // A mailbox with no mark gets one BEFORE its first fetch: the point this
+      // run's start already takes as covered (its own newest row, else the
+      // window floor; never above an open gap's lower bound). Until a round
+      // completes, every later start is held at or below it by the rules
+      // above, so a round that does not finish (cancelled, cut by a budget,
+      // truncated, failed, or ended by a crash) leaves nothing unfetched behind
+      // a later start. This run keeps `prior` empty: the value is read from the
+      // next run on.
+      if (!run.prior && accountId && !run.skippedReason) {
+        const claim = earlierIso(base ?? windowFloor?.toISOString() ?? null, inputCarry.gap?.after ?? null);
+        if (claim) {
+          try {
+            advanceReconciledMark(userId, accountId, provider === "outlook" ? "microsoft" : "google", claim);
+            this.firstRoundOpen.add(`${userId}:${accountId}`);
+          } catch (markError) {
+            logService.warn("Could not persist the email coverage mark", "EmailSyncService", {
+              provider,
+              error: markError instanceof Error ? markError.message : String(markError),
+            });
+          }
+        }
+      }
       return run;
     };
     const outlookRun = openMailboxRun("outlook", microsoftToken);
@@ -2948,6 +2999,7 @@ class EmailSyncService {
     const beginAttempt = (run: MailboxRun): RoundCapture => {
       run.carry = { ...run.inputCarry };
       run.canAdvance = false;
+      run.cutKept = false;
       run.truncated = false;
       run.gapRounds = 0;
       run.top = null;
@@ -2980,7 +3032,32 @@ class EmailSyncService {
       if (!trackMarks) return;
       run.canAdvance =
         top.settled && !top.abortedAtReturn && store.committed && !store.disconnected;
-      if (!run.canAdvance) return;
+      if (!run.canAdvance) {
+        // A first round of this process cut short after its rows committed:
+        // the rows it returned are the newest of its window (newest first, as
+        // a truncated round's are), so the window below the oldest of them is
+        // an open gap and the next start may follow its newest. Without this,
+        // each run would fetch the same newest part again from the start.
+        // (`committed` is false whenever the disconnect gate stopped the write.)
+        // A cut whose store reported failed rows is not kept: the next start
+        // stays where it was, so those rows are asked for again.
+        if (
+          run.accountId &&
+          this.firstRoundOpen.has(`${userId}:${run.accountId}`) &&
+          store.committed &&
+          store.failed.length === 0 &&
+          top.oldest
+        ) {
+          const cut = { after: run.since.toISOString(), before: top.oldest };
+          const open = run.carry.gap;
+          run.carry.gap = open
+            ? { after: earlierIso(open.after, cut.after) ?? cut.after, before: laterIso(open.before, cut.before) ?? cut.before }
+            : cut;
+          run.carry.pendingMark = laterIso(run.carry.pendingMark, top.newest);
+          run.cutKept = true;
+        }
+        return;
+      }
       run.truncated = roundTruncated(run.provider, top);
       if (run.truncated) {
         const opened = {
@@ -3102,7 +3179,10 @@ class EmailSyncService {
         });
       }
 
-      if (!run.attempted || !run.canAdvance) {
+      if (run.attempted && run.cutKept) {
+        // A cut first round: its gap and pending mark are kept; the mark is not.
+        run.carry = { ...run.carry, mark: run.prior ?? run.inputCarry.mark };
+      } else if (!run.attempted || !run.canAdvance) {
         // Unchanged — reported with the coverage already known (carry or disk).
         run.carry = { ...run.inputCarry, mark: run.prior ?? run.inputCarry.mark };
       } else if (run.carry.gap) {
@@ -3119,6 +3199,8 @@ class EmailSyncService {
         }
         const mark = laterIso(run.prior, candidate);
         run.carry = { mark, gap: null, pendingMark: null };
+        // A round completed: from here on this mailbox follows the mark rules.
+        if (run.accountId) this.firstRoundOpen.delete(`${userId}:${run.accountId}`);
         if (run.accountId && mark) {
           try {
             advanceReconciledMark(userId, run.accountId, run.provider === "outlook" ? "microsoft" : "google", mark);
@@ -3419,7 +3501,7 @@ class EmailSyncService {
               totalStored: inboxResult.stored + allFolderResult.stored,
             });
           }
-        }, "OutlookPrecache");
+        }, "OutlookPrecache", mailboxScopes.microsoft.signal);
       } catch (outlookError) {
         failedPrecacheProviders.add("outlook");
         outlookRun.errorClass = classifyMailboxError(outlookError);
@@ -3618,7 +3700,7 @@ class EmailSyncService {
               totalStored: gmailResult.stored + allLabelResult.stored,
             });
           }
-        }, "GmailPrecache");
+        }, "GmailPrecache", mailboxScopes.google.signal);
       } catch (gmailError) {
         failedPrecacheProviders.add("gmail");
         gmailRun.errorClass = classifyMailboxError(gmailError);
@@ -3744,7 +3826,7 @@ class EmailSyncService {
               allFoldersFetched: folderBackfill.fetched,
               totalStored: inboxBackfill.stored + folderBackfill.stored,
             });
-          }, undefined, "OutlookBackfill");
+          }, undefined, "OutlookBackfill", mailboxScopes.microsoft.signal);
         } catch (outlookError) {
           logService.warn("Outlook window backfill failed", "EmailSyncService", {
             error: outlookError instanceof Error ? outlookError.message : "Unknown",
@@ -3813,7 +3895,7 @@ class EmailSyncService {
               allLabelsFetched: labelBackfill.fetched,
               totalStored: searchBackfill.stored + labelBackfill.stored,
             });
-          }, undefined, "GmailBackfill");
+          }, undefined, "GmailBackfill", mailboxScopes.google.signal);
         } catch (gmailError) {
           logService.warn("Gmail window backfill failed", "EmailSyncService", {
             error: gmailError instanceof Error ? gmailError.message : "Unknown",
