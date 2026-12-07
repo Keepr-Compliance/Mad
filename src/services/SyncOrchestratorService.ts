@@ -738,9 +738,12 @@ class SyncOrchestratorServiceClass {
             });
           })
         : undefined;
+      // BACKLOG-4274 P3: set when a background email check would not stop in time.
+      let busyWarning: string | undefined;
       try {
         logger.info('[SyncOrchestrator] Starting email pre-cache');
-        const { providerError, rateLimited } = await window.api.transactions.precacheEmails(userId);
+        const { providerError, rateLimited, busyBackground, error } =
+          await window.api.transactions.precacheEmails(userId);
         if (providerError?.tokenExpired) {
           const providerLabel = providerError.provider === 'microsoft' ? 'Outlook' : 'Gmail';
           throw new EmailReconnectError(
@@ -755,6 +758,11 @@ class SyncOrchestratorServiceClass {
         // flag, never on the error text.
         if (rateLimited) {
           logger.info('[SyncOrchestrator] Email pre-cache refused by the rate limiter — nothing was fetched');
+        } else if (busyBackground) {
+          // BACKLOG-4274 P3: nothing was fetched. A warning on the item (placeholder S2,
+          // carried in `error` from main), never a completed run and never a coalesce.
+          logger.info('[SyncOrchestrator] Email pre-cache refused: a background check did not stop in time');
+          busyWarning = error;
         } else {
           logger.info('[SyncOrchestrator] Email pre-cache complete');
         }
@@ -776,6 +784,7 @@ class SyncOrchestratorServiceClass {
       // clear the indeterminate flag and paint a determinate "100%" on a leg
       // that is still 'running' and has fetched nothing.
       logger.info('[SyncOrchestrator] Emails sync complete');
+      return busyWarning ? { warning: busyWarning } : undefined;
     });
 
     // Register messages sync (macOS only - local iMessage database)
@@ -872,6 +881,15 @@ class SyncOrchestratorServiceClass {
               importedCount: result.messagesImported,
               rolledBack: result.rolledBack,
             };
+          }
+          // BACKLOG-4274 P3: the click waited for a background check that did not
+          // stop, and the service still refused. Nothing was imported: a warning
+          // (placeholder S1, carried in `error` from main), never "done", never a
+          // coalesce, never a red failure. Checked before the coalesce and the throw.
+          if (result.busyBackground) {
+            logger.info('[SyncOrchestrator] Messages import refused: a background check did not stop in time');
+            onProgress(100);
+            return { warning: result.error };
           }
           // BACKLOG-2794: a COLLISION is not a failure, and like the cancel
           // above it has to be caught before the throw below.
