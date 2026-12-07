@@ -1110,6 +1110,49 @@ describe("the truncation gap walk", () => {
     expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-02T12:00:00.000Z");
   });
 
+  it("BACKLOG-4274 R1 wiring (gap round): the run's Outlook signal reaches the gap round's store and its attachment step; a cancel after the first attachment request there stops the rest", async () => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T00:00:00.000Z");
+    seedRow({ source: "outlook", sentAt: "2026-07-01T00:00:00.000Z", receivedAt: "2026-07-01T00:00:00.000Z" });
+    // The same 1,500-message mailbox as C-EMAIL-GAP: round 1 returns the newest
+    // 1,000 (truncated), the gap round the 500 older ones. Only the older 500
+    // carry attachments, so every attachment request below is a gap-round one.
+    const box = mailbox("outlook", 1500, "2026-07-02T12:00:00.000Z").map((e, i) =>
+      i >= 1000 ? { ...e, hasAttachments: true, attachmentCount: 1 } : e,
+    );
+    mockOutlookSearch.mockImplementation(serve(box, 1000));
+    const run = new AbortController();
+    const getAttachments = (jest.requireMock("../outlookFetchService") as {
+      default: { getAttachments: jest.Mock };
+    }).default.getAttachments;
+    getAttachments.mockImplementation(async () => {
+      run.abort();
+      return [];
+    });
+
+    let result: Awaited<ReturnType<typeof emailSyncService.precacheEmails>>;
+    try {
+      result = await emailSyncService.precacheEmails(USER, undefined, {
+        background: true,
+        windowMonths: 3,
+        signal: run.signal,
+      });
+    } finally {
+      getAttachments.mockResolvedValue([]);
+    }
+
+    // The gap round ran (a second search with an upper bound) and was cut by the abort.
+    expect(rangesOf(mockOutlookSearch)[1]?.before).toBe("2026-07-01T19:21:00.000Z");
+    expect(result.cancelled).toBe(true);
+    // One request, for a gap-round message; none after the abort.
+    expect(getAttachments).toHaveBeenCalledTimes(1);
+    expect(String(getAttachments.mock.calls[0][0])).toMatch(/^m-outlook-1[0-4]\d\d$/);
+    // The in-flight request received the run's signal (the one initialize got).
+    const initSignal = mockOutlookInit.mock.calls[0]?.[1] as AbortSignal | undefined;
+    expect(initSignal).toBeInstanceOf(AbortSignal);
+    expect(initSignal?.aborted).toBe(true);
+    expect(getAttachments.mock.calls[0][1]).toBe(initSignal);
+  });
+
   // Ruling after run A: every caller is bounded (manual 2 gap rounds). The
   // earlier rule "a full run closes the gap within that run" is withdrawn; the
   // carry and the persisted mark hold the remainder for the next sync.

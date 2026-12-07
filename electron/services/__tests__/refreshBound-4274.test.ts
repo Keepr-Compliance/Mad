@@ -43,6 +43,7 @@ import {
   MAILBOX_TOKEN_REFRESH_TIMEOUT_MS,
 } from "../oauthRefreshFailure";
 import { isFetchCancelledError } from "../../utils/fetchCancellation";
+import { apiThrottlers } from "../../utils/apiRateLimit";
 import * as Sentry from "@sentry/electron/main";
 
 const mockDb = databaseService as jest.Mocked<typeof databaseService>;
@@ -162,6 +163,9 @@ async function settle(signal?: AbortSignal) {
 
 beforeEach(() => {
   jest.useFakeTimers();
+  // The throttler keeps its last-request time in module state; a fake clock
+  // restarts near real time, so without this a case waits on the one before it.
+  apiThrottlers.microsoftGraph.reset();
   (Sentry.captureException as jest.Mock).mockClear();
   calls = [];
   abortDuringRefresh = null;

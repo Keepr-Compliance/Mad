@@ -197,6 +197,9 @@ describe("BACKLOG-4274 R1 — attachment metadata after an abort", () => {
       }),
     );
     expect(r.insertedIds).toHaveLength(5);
+    // Nothing after the commit may throw: the batch's catch would log a false
+    // "Batch email insert failed" warning for a batch that is on disk.
+    expect(mockWarn.mock.calls.filter((c) => String(c[0]).includes("Batch email insert failed"))).toHaveLength(0);
   });
 
   it("C-R1-ATT-GMAIL (MF-2): a Gmail batch stored with the signal already aborted still writes its payload metadata", async () => {
