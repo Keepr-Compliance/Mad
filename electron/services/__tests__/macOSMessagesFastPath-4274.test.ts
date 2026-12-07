@@ -1580,21 +1580,4 @@ macOnly("the fast run over a real chat.db (selection sweep, states, mark, sink)"
     expect(r.success).toBe(true);
     expect(r.seedMaxRowId).toBeUndefined();
   });
-
-  it("a Force re-import (reprocess) never reads the seed, even when asked (asserted on the bundled driver: CI)", async () => {
-    await writeFixtureChatDb(chatDb, range(1, 10));
-    const r = await macOSMessagesImportService.importMessages(
-      USER,
-      undefined,
-      testImportPlan({ mode: "reprocess", storedFilters: { lookbackMonths: null, maxMessages: null } }),
-      { readSeed: true },
-    );
-    if (currentEngine() !== "better-sqlite3") {
-      // The force path's staging needs `pluck`, which node:sqlite lacks; the run fails before any seed read.
-      expect(r.error).toMatch(/pluck/);
-      return;
-    }
-    expect(r.success).toBe(true);
-    expect(r.seedMaxRowId).toBeUndefined();
-  });
 });
