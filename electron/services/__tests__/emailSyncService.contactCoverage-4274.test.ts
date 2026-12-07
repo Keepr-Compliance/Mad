@@ -4,10 +4,11 @@
 // ===========================================================================
 // BACKLOG-4274 — WHEN A CONTACT ASSIGNMENT ASKS THE PROVIDER.
 //
-// The rule: the provider fetch is skipped only when every connected mailbox
+// The rule: the provider fetch is skipped only when this contact's earliest
+// cached email is at or before the audit start AND every connected mailbox
 // account's durable bounds (`email_sync_state.oldest_cached_at` /
 // `newest_cached_at`) cover [audit start, now] — the deal path's
-// `planFetchWindows` — and no account holds an open gap in this process.
+// `planFetchWindows` — AND no account holds an open gap in this process.
 //
 // The database is real (schema.sql on `openTestDb`); the bounds are written by
 // the deal path's own writer (`updateCachedBounds`), the open gap is the carry
@@ -111,6 +112,8 @@ beforeEach(() => {
   db.exec("PRAGMA foreign_keys = OFF");
   db.exec(fs.readFileSync(SCHEMA, "utf8"));
   db.prepare(`INSERT INTO users_local (id, email, oauth_provider, oauth_id) VALUES (?, 'agent@example.com', 'microsoft', 'oid-c')`).run(USER);
+  // The contact's history reaches back before the audit start (every case below unless removed).
+  cachedContactEmail("e-old", "2026-01-15T09:00:00.000Z");
   outlookSpy = jest.spyOn(svc, "fetchOutlookEmails").mockResolvedValue({ fetched: 0, stored: 0 });
   gmailSpy = jest.spyOn(svc, "fetchGmailEmails").mockResolvedValue({ fetched: 0, stored: 0 });
 });
@@ -132,11 +135,22 @@ describe("a contact assignment skips the provider only when every account's boun
 
   it("the contact's earliest cached email predates the audit start but no account has bounds → asked", async () => {
     connect("microsoft");
-    cachedContactEmail("e-old", "2026-01-15T09:00:00.000Z");
     cachedContactEmail("e-new", "2026-07-10T09:00:00.000Z");
     await assign();
     expect(asked()).toBe(true);
   });
+
+  for (const history of ["no cached email at all", "cached emails only after the audit start"] as const) {
+    it(`every account covered, no gap open, but the contact has ${history} (added after the deal synced) → asked`, async () => {
+      db.prepare(`DELETE FROM emails`).run();
+      if (history === "cached emails only after the audit start") cachedContactEmail("e-late", "2026-05-01T09:00:00.000Z");
+      connect("microsoft", "google");
+      bounds(OUTLOOK_ACCT, "microsoft", "2026-01-01T00:00:00.000Z", FUTURE_END);
+      bounds(GMAIL_ACCT, "google", "2026-01-01T00:00:00.000Z", FUTURE_END);
+      await assign();
+      expect(asked()).toBe(true);
+    });
+  }
 
   it("bounds that do not reach the audit start → asked", async () => {
     connect("microsoft");
@@ -206,6 +220,20 @@ describe("a contact assignment skips the provider only when every account's boun
         new Date(AUDIT_START.getTime() + oldestMs).toISOString(),
         new Date(NOW.getTime() + newestMs).toISOString(),
       );
+      await assign();
+      expect(asked()).toBe(expectAsked);
+    });
+  }
+
+  for (const [name, offsetMs, expectAsked] of [
+    ["the contact's earliest cached email exactly at the audit start", 0, false],
+    ["the contact's earliest cached email 1 ms after the audit start", 1, true],
+  ] as const) {
+    it(`boundary: ${name} → ${expectAsked ? "asked" : "not asked"}`, async () => {
+      db.prepare(`DELETE FROM emails`).run();
+      cachedContactEmail("e-edge", new Date(AUDIT_START.getTime() + offsetMs).toISOString());
+      connect("microsoft");
+      bounds(OUTLOOK_ACCT, "microsoft", "2026-01-01T00:00:00.000Z", FUTURE_END);
       await assign();
       expect(asked()).toBe(expectAsked);
     });

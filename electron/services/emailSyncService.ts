@@ -18,6 +18,7 @@ import {
   clearSyncCursor,
   prepareEmailInsert,
   prepareParticipantInsert,
+  selectEarliestByParticipants,
   selectExistingByMessageIdHeader,
   selectExistingExternalIds,
   selectLegacyCandidatesBySubject,
@@ -2233,17 +2234,34 @@ class EmailSyncService {
    * for the audit period are in the local DB before auto-link searches it.
    */
   /**
-   * The provider is skipped only when every connected mailbox account's
-   * durable bounds cover [auditStart, now] (the deal path's rule,
-   * `planFetchWindows`) and no account holds an open gap in this process.
+   * The provider is skipped only when both hold:
+   * - this contact's earliest cached email is at or before the audit start;
+   * - every connected mailbox account's durable bounds cover [auditStart, now]
+   *   (the deal path's rule, `planFetchWindows`) and no account holds an open
+   *   gap in this process.
    */
-  private localCacheCoversAuditPeriod(userId: string, auditStart: Date, now: Date): boolean {
+  private localCacheCoversAuditPeriod(
+    userId: string,
+    contactEmails: string[],
+    auditStart: Date,
+    now: Date,
+  ): boolean {
+    if (contactEmails.length === 0) return false;
+
+    // BACKLOG-1722: Junction-backed exact lookup replaces the previous
+    // LOWER(sender) IN (...) OR LOWER(recipients) LIKE ... scan, which
+    // could miss BCC-only and Outlook display-name-only matches and was
+    // unindexed for the LIKE clause.
+    const row = selectEarliestByParticipants(userId, contactEmails);
+    const contactCovers = !!row?.earliest && new Date(row.earliest) <= auditStart;
     const accounts = connectedAccountPlans(userId);
     const uncovered = planFetchWindows(accounts, auditStart, now);
     const gapOpen = accounts.filter((a) => this.carryMemory.get(`${userId}:${a.accountId}`)?.gap).length;
-    const covers = uncovered.length === 0 && gapOpen === 0;
+    const covers = contactCovers && uncovered.length === 0 && gapOpen === 0;
 
     logService.info(`Cache coverage check for contact`, "EmailSyncService", {
+      cachedEmails: row?.total ?? 0,
+      earliest: row?.earliest ?? null,
       accounts: accounts.length,
       uncoveredWindows: uncovered.length,
       gapOpen,
@@ -2311,7 +2329,7 @@ class EmailSyncService {
       const emailFetchSinceDate = computeTransactionDateRange(transactionDetails).start;
 
       // Skip provider fetch if local cache already covers the audit period for this contact
-      if (this.localCacheCoversAuditPeriod(userId, emailFetchSinceDate, new Date())) {
+      if (this.localCacheCoversAuditPeriod(userId, contactEmails, emailFetchSinceDate, new Date())) {
         logService.info(`Skipping provider fetch — local cache covers audit period for contact`, "EmailSyncService", {
           transactionId,
           contactId,
@@ -2547,9 +2565,17 @@ class EmailSyncService {
     const isScheduled = !isForce && (isBackground || options?.scheduled === true);
     const mailboxReports: MailboxRunReport[] = [];
     // One network attempt in the background; the next check is the retry.
-    // The provider's signal ends a wait between network retries at once.
-    const providerBlock = <T>(fn: () => Promise<T>, label: string, signal: AbortSignal): Promise<T> =>
-      isBackground ? fn() : retryOnNetwork(fn, undefined, label, signal);
+    // The provider's signal ends a wait between network retries at once; the
+    // block then ends as a cancel does (no provider error).
+    const providerBlock = async <T>(fn: () => Promise<T>, label: string, signal: AbortSignal): Promise<T | undefined> => {
+      if (isBackground) return fn();
+      try {
+        return await retryOnNetwork(fn, undefined, label, signal);
+      } catch (error) {
+        if (signal.aborted && isNetworkError(error)) return undefined;
+        throw error;
+      }
+    };
     // BACKLOG-3903: one scope per provider. Disconnecting a mailbox aborts its
     // provider's rounds (and only those — the other provider's rounds carry on
     // and a disconnect is not reported as the user's Cancel). The user's Cancel
@@ -3013,7 +3039,15 @@ class EmailSyncService {
         // an open gap and the next start may follow its newest. Without this,
         // each run would fetch the same newest part again from the start.
         // (`committed` is false whenever the disconnect gate stopped the write.)
-        if (run.accountId && this.firstRoundOpen.has(`${userId}:${run.accountId}`) && store.committed && top.oldest) {
+        // A cut whose store reported failed rows is not kept: the next start
+        // stays where it was, so those rows are asked for again.
+        if (
+          run.accountId &&
+          this.firstRoundOpen.has(`${userId}:${run.accountId}`) &&
+          store.committed &&
+          store.failed.length === 0 &&
+          top.oldest
+        ) {
           const cut = { after: run.since.toISOString(), before: top.oldest };
           const open = run.carry.gap;
           run.carry.gap = open

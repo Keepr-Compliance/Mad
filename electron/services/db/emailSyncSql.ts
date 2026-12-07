@@ -37,7 +37,7 @@
 
 import type { Database as DatabaseType, Statement } from "better-sqlite3";
 
-import { dbAll, dbRun } from "./core/dbConnection";
+import { dbAll, dbGet, dbRun } from "./core/dbConnection";
 import { sql, type SafeSql } from "./core/sqlText";
 import { emailForceReadView, type EmailForceSet } from "./emailForceSetSql";
 import type { StagingTableName } from "./stagingDdlSql";
@@ -231,6 +231,31 @@ export function selectLegacyCandidatesBySubject(
              AND subject IS NOT NULL
              AND LOWER(TRIM(subject)) IN (${placeholders})`,
     [...src.params, userId, ...normalisedSubjects],
+  );
+}
+
+/**
+ * The earliest mail involving any of a contact's addresses, and how many rows
+ * that covers — the "we have history back to X" figure.
+ *
+ * Reads the `email_participants` junction rather than scanning `emails`, so a
+ * BCC-only appearance still counts. Width derives from the addresses bound.
+ */
+export function selectEarliestByParticipants(
+  userId: string,
+  addresses: readonly string[],
+): { earliest: string | null; total: number } | undefined {
+  if (addresses.length === 0) return undefined;
+  const placeholders = placeholderList(addresses.length);
+  return dbGet<{ earliest: string | null; total: number }>(
+    sql`
+  SELECT MIN(e.sent_at) as earliest, COUNT(DISTINCT e.id) as total
+  FROM email_participants ep
+  JOIN emails e ON e.id = ep.email_id
+  WHERE e.user_id = ?
+    AND ep.email_address IN (${placeholders})
+`,
+    [userId, ...addresses],
   );
 }
 
