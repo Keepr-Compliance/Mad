@@ -966,6 +966,11 @@ export interface WindowApiTransactions {
     error?: string;
     rateLimited?: boolean;
     /**
+     * BACKLOG-4274 P3: a background email check would not stop within the wait, so
+     * nothing was fetched. `error` carries the placeholder the person sees (S2).
+     */
+    busyBackground?: boolean;
+    /**
      * BACKLOG-2127: set when a provider's OAuth token is expired/revoked.
      * The renderer sync flow throws on `tokenExpired` so the emails item
      * enters an error state (reconnect prompt) instead of reporting a green

@@ -298,6 +298,23 @@ macOnly("C-FAST-10: cancel is run-scoped", () => {
     expect(wasCancelled(await macOSMessagesImportService.importMessages("u1", undefined, plan()))).toBe(false);
   });
 
+  it("M11 (BACKLOG-4274 P3, service half): a cancel that already stopped a waiting click (armIfIdle false) arms nothing; a re-click within 10 s imports", async () => {
+    macOSMessagesImportService.requestCancellation({ armIfIdle: false });
+    expect(svc.pendingCancellationAt).toBeNull();
+    const reclick = await macOSMessagesImportService.importMessages("u1", undefined, plan());
+    expect(reclick.success).toBe(true);
+    expect(wasCancelled(reclick)).toBe(false);
+    expect(storeCalls).toBe(1);
+  });
+
+  it("M11 (service half): armIfIdle false still stops a run in flight", async () => {
+    const { running, release } = await startHeld();
+    macOSMessagesImportService.requestCancellation({ armIfIdle: false });
+    release();
+    expect(wasCancelled(await running)).toBe(true);
+    expect(svc.pendingCancellationAt).toBeNull();
+  });
+
   /** Start a run and resolve once it is inside storage (in flight). */
   async function startHeld(
     options?: { background?: boolean; signal?: AbortSignal },
@@ -597,6 +614,113 @@ macOnly("C-FAST-10: cancel is run-scoped", () => {
       expect(wasCancelled(next)).toBe(false);
       expect(storeCalls).toBe(2);
       expect(warns().some((w) => w.includes("did not stop"))).toBe(false);
+    });
+
+    it("C-STAMP (BACKLOG-4274 P3 M3): the lock's signal aborts a background run that never stops; a click 30 s later is refused, a click 61 s later resets and imports", async () => {
+      const lock = new AbortController();
+      const { running, release } = await startHeld({ background: true, signal: lock.signal });
+      let later: { success: boolean; alreadyInProgress?: boolean; cancelled?: boolean } | null = null;
+      // Released in `finally`: a failed expectation must not leave the hung run's flag set for the next test.
+      try {
+        clock += 2 * MIN; // well inside the 10-minute path: only the signal's stamp can make the reset reachable
+        lock.abort();
+        clock += 30_000;
+        const early = await macOSMessagesImportService.importMessages("u1", undefined, plan());
+        expect(early.alreadyInProgress).toBe(true);
+        expect(storeCalls).toBe(1);
+        clock += 31_000;
+        later = await macOSMessagesImportService.importMessages("u1", undefined, plan());
+      } finally {
+        release();
+      }
+      expect(later!.alreadyInProgress).toBeUndefined();
+      expect(later!.success).toBe(true);
+      expect(wasCancelled(later!)).toBe(false);
+      expect(storeCalls).toBe(2);
+      expect(warns().some((w) => w.includes("did not stop"))).toBe(true);
+      expect(wasCancelled(await running)).toBe(true);
+    });
+
+    it("C-STAMP: a signal already aborted when the background run starts stamps it too (the other branch)", async () => {
+      const lock = new AbortController();
+      lock.abort();
+      // The run stops at its first check, so the stamp is read where the run body starts.
+      const stamps: Array<number | null> = [];
+      const internals = macOSMessagesImportService as unknown as { backgroundAbortedAt: number | null };
+      const queryStamp = jest.spyOn(macOSMessagesImportService as unknown as { doImport: (...a: unknown[]) => Promise<unknown> }, "doImport");
+      queryStamp.mockImplementation(async () => {
+        stamps.push(internals.backgroundAbortedAt);
+        return { success: true, messagesImported: 0, messagesSkipped: 0, attachmentsImported: 0, attachmentsUpdated: 0, attachmentsSkipped: 0, duration: 0, cancelled: true };
+      });
+      try {
+        await macOSMessagesImportService.importMessages("u1", undefined, plan(), { background: true, signal: lock.signal });
+      } finally {
+        queryStamp.mockRestore();
+      }
+      expect(stamps).toEqual([clock]);
+    });
+
+    it("M12 (BACKLOG-4274 P3): a background run aborted by the lock's signal never stops; a Force re-import 65 s later resets it and the reprocess runs", async () => {
+      const internals = macOSMessagesImportService as unknown as { forceSupersedeWaitMs: number };
+      const savedWait = internals.forceSupersedeWaitMs;
+      // Short real wait so the wrong order (supersede first) fails in milliseconds, not 30 s.
+      internals.forceSupersedeWaitMs = 50;
+      const lock = new AbortController();
+      const { running, release } = await startHeld({ background: true, signal: lock.signal });
+      let force: { success: boolean; error?: string; cancelled?: boolean } | null = null;
+      let bodyModes: string[] = [];
+      // The reprocess body itself (clear phase) needs the bundled driver; this control is about
+      // the gate in front of it, so the body is stubbed for the Force call only.
+      const body = jest
+        .spyOn(macOSMessagesImportService as unknown as { doImport: (...a: unknown[]) => Promise<unknown> }, "doImport")
+        .mockResolvedValueOnce({
+          success: true, messagesImported: 0, messagesSkipped: 0, attachmentsImported: 0,
+          attachmentsUpdated: 0, attachmentsSkipped: 0, duration: 0,
+        });
+      try {
+        lock.abort(); // t0
+        clock += 65_000;
+        force = await macOSMessagesImportService.importMessages(
+          "u1",
+          undefined,
+          testImportPlan({ mode: "reprocess", storedFilters: { lookbackMonths: null, maxMessages: null } }),
+        );
+      } finally {
+        internals.forceSupersedeWaitMs = savedWait;
+        bodyModes = body.mock.calls.map((c) => (c[3] as { mode: string }).mode);
+        body.mockRestore();
+        release();
+      }
+      expect(force!.error).toBeUndefined();
+      expect(force!.success).toBe(true);
+      expect(bodyModes).toEqual(["reprocess"]);
+      expect(warns().some((w) => w.includes("auto-resetting before the force re-import"))).toBe(true);
+      expect(wasCancelled(await running)).toBe(true);
+    });
+
+    it("M12 pin: a background run aborted only 30 s ago is still superseded (waited for), not reset", async () => {
+      const internals = macOSMessagesImportService as unknown as { forceSupersedeWaitMs: number };
+      const savedWait = internals.forceSupersedeWaitMs;
+      internals.forceSupersedeWaitMs = 50;
+      const lock = new AbortController();
+      const { running, release } = await startHeld({ background: true, signal: lock.signal });
+      let force: { success: boolean; error?: string } | null = null;
+      try {
+        lock.abort();
+        clock += 30_000;
+        force = await macOSMessagesImportService.importMessages(
+          "u1",
+          undefined,
+          testImportPlan({ mode: "reprocess", storedFilters: { lookbackMonths: null, maxMessages: null } }),
+        );
+      } finally {
+        internals.forceSupersedeWaitMs = savedWait;
+        release();
+      }
+      expect(force!.success).toBe(false);
+      expect(force!.error).toBe("The previous import is still stopping. Try the re-import again in a minute.");
+      expect(storeCalls).toBe(1);
+      await running;
     });
 
     it("pin: an INTERACTIVE-owned flag older than 10 min is still reset by the next click, as before", async () => {

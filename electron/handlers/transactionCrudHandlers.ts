@@ -128,6 +128,13 @@ import { sendToMainWindow } from "../windowRegistry";
 export const UPDATE_HELD_MESSAGE = "[P3-S5 held-update]";
 
 /**
+ * BACKLOG-4274 P3 (review M7): shown after "Older messages could not be imported:" when an
+ * Update click waited for a background check, the check did not stop, and the texts service
+ * still refused the import. Placeholder S3: the wording is the owner's and not decided.
+ */
+export const UPDATE_BUSY_MESSAGE = "[P3-S3 busy-update]";
+
+/**
  * Register transaction CRUD IPC handlers
  */
 export function registerTransactionCrudHandlers(): void {
@@ -896,7 +903,12 @@ export function registerTransactionCrudHandlers(): void {
       // BACKLOG-4274 P3 (review M7): the renderer keeps only `error` from this
       // reply (useAuditCoverageCheck), so a hold reaches the person through it.
       const error =
-        result.error ?? (result.skipped === "held" ? UPDATE_HELD_MESSAGE : undefined);
+        result.error ??
+        (result.skipped === "held"
+          ? UPDATE_HELD_MESSAGE
+          : result.skipped === "busy"
+            ? UPDATE_BUSY_MESSAGE
+            : undefined);
       return {
         success: !error,
         ran: result.ran,

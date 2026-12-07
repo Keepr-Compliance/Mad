@@ -369,6 +369,28 @@ class MacOSMessagesImportService {
       if (blockedBy) return this.reprocessBlockedResult(blockedBy);
     }
 
+    // BACKLOG-4274 P3 (review M12): a background run that was aborted more than
+    // the grace ago and still holds the flag is hung. Waiting for it to stop
+    // (the supersede below) would end in "still stopping" on every Force click
+    // for as long as it hangs, so reset its flag first, exactly as the hung-run
+    // reset below does, and skip the wait.
+    if (
+      forceReimport &&
+      this.isImporting &&
+      this.importOwner === "background" &&
+      this.backgroundAbortedAt !== null &&
+      Date.now() - this.backgroundAbortedAt > MacOSMessagesImportService.BACKGROUND_ABORT_GRACE_MS
+    ) {
+      logService.warn(
+        `Background import did not stop ${Math.round((Date.now() - this.backgroundAbortedAt) / 1000)}s after it was aborted, auto-resetting before the force re-import`,
+        MacOSMessagesImportService.SERVICE_NAME
+      );
+      this.isImporting = false;
+      this.importStartedAt = null;
+      this.importOwner = null;
+      this.backgroundAbortedAt = null;
+    }
+
     // Force reimport takes priority - cancel any running import
     if (forceReimport && this.isImporting) {
       logService.warn(
@@ -420,10 +442,13 @@ class MacOSMessagesImportService {
     // Check if import flag is stuck (been true for too long)
     //
     // BACKLOG-4274 X9: a background caller never takes this reset; it is refused
-    // below while the flag is set. MF4b: a flag the BACKGROUND set is not reset
-    // by the person's first call either — that call aborts the background run
-    // (its own controller) and is refused; a call more than 60 s after that
-    // abort, with the flag still set, resets it as before (the run is hung).
+    // below while the flag is set. MF4b: a flag the BACKGROUND set is reset only
+    // once that run has been aborted and has had 60 s to stop. Two things abort
+    // it: the caller's signal (the import lock, when a click waits for it; the
+    // listener below stamps `backgroundAbortedAt`, review M3), or a person's call
+    // more than 10 minutes into the run (here, which aborts its controller and is
+    // refused). A person's call more than 60 s after either abort, with the flag
+    // still set, resets it (the run is hung). Until then the call is refused.
     if (this.isImporting && this.importStartedAt && !background && this.importOwner === "background") {
       const now = Date.now();
       if (this.backgroundAbortedAt === null) {
@@ -485,6 +510,9 @@ class MacOSMessagesImportService {
         duration: 0,
         error: "Import already in progress",
         alreadyInProgress: true,
+        // BACKLOG-4274 P3: the flag is held by a background check (the Settings
+        // handler and the deal trigger report busy only for this refusal).
+        ...(this.importOwner === "background" ? { heldByBackground: true as const } : {}),
       };
     }
 
@@ -535,11 +563,28 @@ class MacOSMessagesImportService {
     // run). The listener is removed in the finally below.
     let detachSignal: (() => void) | null = null;
     const signal = options?.signal;
+    // BACKLOG-4274 P3 (review M3): when the caller's signal stops a BACKGROUND run
+    // that still owns the flag, record when, so the hung-run reset above becomes
+    // reachable 60 s later. Owner-guarded: an old signal never stamps a later run.
+    const stampBackgroundAbort = () => {
+      if (
+        background &&
+        this.abortController === runController &&
+        this.importOwner === "background" &&
+        this.backgroundAbortedAt === null
+      ) {
+        this.backgroundAbortedAt = Date.now();
+      }
+    };
     if (signal) {
       if (signal.aborted) {
         runController.abort();
+        stampBackgroundAbort();
       } else {
-        const onAbort = () => runController.abort();
+        const onAbort = () => {
+          runController.abort();
+          stampBackgroundAbort();
+        };
         signal.addEventListener("abort", onAbort, { once: true });
         detachSignal = () => signal.removeEventListener("abort", onAbort);
       }
@@ -630,8 +675,13 @@ class MacOSMessagesImportService {
    * offering the button and this service setting `isImporting` reached nothing,
    * so the "Cancelling…" acknowledgement was a placebo and the user had to press
    * again — which is what the founder did.
+   *
+   * BACKLOG-4274 P3 (review M11): `armIfIdle: false` when the cancel channel already
+   * cancelled a click that was waiting for a background check. That click is the run
+   * the person meant; arming as well would cancel their next import started within
+   * 10 s. A run in flight is still stopped either way.
    */
-  requestCancellation(): void {
+  requestCancellation(options?: { armIfIdle?: boolean }): void {
     // BACKLOG-2797: a force run waiting for the previous run to stop is the run
     // the user is cancelling. Wake it so it returns cancelled.
     for (const wake of this.supersedeWaiters) wake();
@@ -642,6 +692,14 @@ class MacOSMessagesImportService {
         MacOSMessagesImportService.SERVICE_NAME
       );
       this.abortController?.abort();
+      return;
+    }
+
+    if (options?.armIfIdle === false) {
+      logService.info(
+        "Import cancellation reached a click waiting for a background check; nothing armed",
+        MacOSMessagesImportService.SERVICE_NAME
+      );
       return;
     }
 

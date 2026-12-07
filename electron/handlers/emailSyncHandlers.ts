@@ -42,6 +42,13 @@ import {
 
 import { sendToMainWindow } from "../windowRegistry";
 import { handleBusy } from "../utils/busyIpc";
+import { cancelInteractiveWaiters, waitForBackground } from "../services/backgroundSync/interactiveWait";
+
+/**
+ * BACKLOG-4274 P3: the error when a click waited for a background email check, the check did
+ * not stop within the wait, and it still holds the precache. Placeholder S2: the wording is the owner's and not decided.
+ */
+export const BUSY_EMAIL_MESSAGE = "[P3-S2 busy-email]";
 
 interface ScanOptions {
   onProgress?: (progress: unknown) => void;
@@ -507,9 +514,38 @@ export function registerEmailSyncHandlers(): void {
         sendToMainWindow(EMAIL_PRECACHE_PROGRESS_CHANNEL, progress);
       };
 
-      const result = await emailSyncService.precacheEmails(validatedUserId, onProgress, {
-        force: forceRecache,
-      });
+      // BACKLOG-4274 P3: wait for a running background email check instead of being refused by
+      // it. After validation and the rate limit, so a refused click aborts nothing.
+      const wait = await waitForBackground("email", validatedUserId);
+      if (wait.result === "cancelled") {
+        logService.info("Email pre-cache cancelled while waiting for a background check", "Transactions");
+        return {
+          success: false,
+          cancelled: true,
+          error: "Re-cache cancelled. Your emails were left unchanged.",
+          emailsFetched: 0,
+          emailsStored: 0,
+        };
+      }
+      // MF1: on "timeout" the precache is called WITHOUT a lease. The held run may be a texts
+      // stage with the email service idle; the service's own run flag refuses a second email run.
+      const lease = wait.result === "ok" ? wait.lease : null;
+
+      let result: Awaited<ReturnType<typeof emailSyncService.precacheEmails>>;
+      try {
+        result = await emailSyncService.precacheEmails(validatedUserId, onProgress, {
+          force: forceRecache,
+        });
+      } finally {
+        lease?.release();
+      }
+
+      // MF1: busy only when the wait timed out AND a background email check still holds the
+      // precache. A refusal by the person's own earlier run keeps today's reply (the error branch).
+      if (wait.result === "timeout" && result.alreadyInProgress && result.heldByBackground) {
+        logService.warn("Email pre-cache refused: a background check did not stop in time", "Transactions");
+        return { success: false, busyBackground: true, error: BUSY_EMAIL_MESSAGE };
+      }
 
       // BACKLOG-2856: a cancelled run is neither a success nor an error.
       //
@@ -597,14 +633,18 @@ export function registerEmailSyncHandlers(): void {
     wrapHandler(async (
       _event: IpcMainInvokeEvent,
     ): Promise<TransactionResponse> => {
+      // BACKLOG-4274 P3: a click waiting for a background email check is the run the person is
+      // cancelling; flip it first. The service cancel still runs (it stops a run in flight).
+      const flipped = cancelInteractiveWaiters("email");
       const cancelling = emailSyncService.requestPrecacheCancellation();
       logService.info("Email pre-cache cancellation requested via IPC", "Transactions", {
         cancelling,
+        waitersCancelled: flipped,
       });
       // `success` reports whether a run was actually asked to stop. False is not
       // an error — it means the run had already finished, which from the user's
       // point of view is the same outcome they wanted.
-      return { success: cancelling };
+      return { success: cancelling || flipped > 0 };
     }, { module: "Transactions" }),
   );
 }

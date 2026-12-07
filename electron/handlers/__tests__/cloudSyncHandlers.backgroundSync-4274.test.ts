@@ -66,6 +66,7 @@ import { getBackgroundSyncScheduler, getImportLock, installCloudSync, resetCloud
 import { CloudSyncService } from "../../services/cloudSync/cloudSyncService";
 import { BackgroundSyncScheduler } from "../../services/backgroundSync/backgroundSyncScheduler";
 import { handOffBackgroundSyncSettings } from "../../services/backgroundSync/backgroundSyncSettings";
+import { installedImportLock } from "../../services/backgroundSync/importLock";
 
 const emit = (bag: Record<string, Listener[]>, name: string) => (bag[name] ?? []).forEach((l) => l());
 
@@ -93,6 +94,16 @@ describe("installCloudSync: background sync wiring (BACKLOG-4274)", () => {
     expect(wake).toHaveBeenCalledTimes(1);
     expect(kick).toHaveBeenCalledTimes(1);
     expect(getBackgroundSyncScheduler()!.getGate().sOn).toBe(false);
+  });
+
+  it("BACKLOG-4274 P3: the lock the interactive wait reads is the installed one; a reset clears it", () => {
+    jest.spyOn(CloudSyncService.prototype, "kick").mockResolvedValue(null);
+    expect(installedImportLock()).toBeNull();
+    expect(installCloudSync()).not.toBeNull();
+    expect(getImportLock()).not.toBeNull();
+    expect(installedImportLock()).toBe(getImportLock());
+    resetCloudSyncForTests();
+    expect(installedImportLock()).toBeNull();
   });
 
   it("will-quit stops the scheduler; suspend suspends it", () => {

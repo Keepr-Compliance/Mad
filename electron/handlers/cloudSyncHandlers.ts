@@ -37,7 +37,7 @@ import { isStrictFeatureAllowed } from "./featureGateHandlers";
 import { BackgroundSyncScheduler } from "../services/backgroundSync/backgroundSyncScheduler";
 import { sessionUserRow } from "../services/backgroundSync/backgroundSyncGate";
 import { setBackgroundSyncSettingsSink } from "../services/backgroundSync/backgroundSyncSettings";
-import { ImportLock } from "../services/backgroundSync/importLock";
+import { ImportLock, installImportLock } from "../services/backgroundSync/importLock";
 import { textsCheck } from "../services/backgroundSync/textsCheck";
 import { emailCheck } from "../services/backgroundSync/emailCheck";
 import { linkStoredRows } from "../services/backgroundSync/scopedLink";
@@ -233,6 +233,8 @@ function createBackgroundSync(service: CloudSyncService, identity: SessionIdenti
     service.onBackOffReset(() => scheduler.onBackOffReset());
     setBackgroundSyncSettingsSink((h) => void scheduler.handOffSettings(h));
     importLock = lock;
+    // BACKLOG-4274 P3: the interactive callers' wait reads the lock from here.
+    installImportLock(lock);
     return scheduler;
   } catch (error) {
     void logService.warn("[BackgroundSync] Not installed this launch", BG_MODULE, {
@@ -373,5 +375,6 @@ export function resetCloudSyncForTests(): void {
   backgroundSync?.stop();
   backgroundSync = null;
   importLock = null;
+  installImportLock(null);
   setBackgroundSyncSettingsSink(null);
 }

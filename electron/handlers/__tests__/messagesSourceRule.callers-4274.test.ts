@@ -163,7 +163,8 @@ import enhancedExportService from "../../services/enhancedExportService";
 import folderExportService from "../../services/folderExportService";
 import { resetTextsImportPrefsForTests } from "../../services/backgroundSync/textsImportPrefs";
 import { __resetMessagesSyncStateForTests } from "../../services/messagesSyncTrigger";
-import { registerTransactionCrudHandlers, UPDATE_HELD_MESSAGE } from "../transactionCrudHandlers";
+import { registerTransactionCrudHandlers, UPDATE_HELD_MESSAGE, UPDATE_BUSY_MESSAGE } from "../transactionCrudHandlers";
+import { ImportLock, INTERACTIVE_WAIT_MS, installImportLock } from "../../services/backgroundSync/importLock";
 import { registerTransactionExportHandlers } from "../transactionExportHandlers";
 
 const USER = randomUUID();
@@ -377,5 +378,46 @@ describe("R7: the Update reply says a stopped import was stopped", () => {
 describe("placeholder", () => {
   it("S5 is a named placeholder, not owner wording", () => {
     expect(UPDATE_HELD_MESSAGE).toBe("[P3-S5 held-update]");
+  });
+});
+
+describe("M7 (BACKLOG-4274 P3 PR-B): a busy Update reaches the person through `error`", () => {
+  afterEach(() => {
+    installImportLock(null);
+    jest.useRealTimers();
+  });
+
+  it("a background check that never stops and a service that still refuses -> the reply carries S3", async () => {
+    getPreferences.mockResolvedValue({ messages: { source: "macos-native" } });
+    // Transcribed from macOSMessagesImportService.ts, the concurrent-import refusal (background owner).
+    importMessages.mockResolvedValue({
+      success: false,
+      messagesImported: 0,
+      messagesSkipped: 0,
+      attachmentsImported: 0,
+      attachmentsUpdated: 0,
+      attachmentsSkipped: 0,
+      duration: 0,
+      error: "Import already in progress",
+      alreadyInProgress: true,
+      heldByBackground: true,
+    });
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate"] });
+    const lock = new ImportLock({
+      setTimeout: (fn, ms) => setTimeout(fn, ms),
+      clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout),
+      log: { warn: () => undefined },
+    });
+    installImportLock(lock);
+    void lock.runBackground("full", () => new Promise<void>(() => undefined));
+    const pending = handler("transactions:ensure-messages-coverage")({}, USER, GAP_START, TXN) as Promise<Record<string, unknown>>;
+    await jest.advanceTimersByTimeAsync(INTERACTIVE_WAIT_MS);
+    const reply = await pending;
+    expect(importMessages).toHaveBeenCalledTimes(1);
+    expect(reply).toMatchObject({ success: false, importRan: false, skipped: "busy", error: UPDATE_BUSY_MESSAGE });
+  });
+
+  it("S3 is a named placeholder, not owner wording", () => {
+    expect(UPDATE_BUSY_MESSAGE).toBe("[P3-S3 busy-update]");
   });
 });

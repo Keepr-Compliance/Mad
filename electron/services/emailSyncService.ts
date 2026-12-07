@@ -1451,6 +1451,12 @@ export interface PrecacheRunResult {
    * stays as it was.
    */
   alreadyInProgress?: true;
+  /**
+   * BACKLOG-4274 P3 (PR-B, review MF1): on that refusal, the run holding the
+   * flag is a background check (`scheduled`). Absent when the holder is a
+   * person's own run or the sign-in precache.
+   */
+  heldByBackground?: true;
   /** BACKLOG-4274 P4: one entry per connected mailbox (non-force runs). */
   mailboxes?: MailboxRunReport[];
   /** BACKLOG-4274 P4: a background run threw; see `precacheEmails`. */
@@ -1528,6 +1534,8 @@ function classifyMailboxError(error: unknown): "token_expired" | "network" | "ot
  */
 class EmailSyncService {
   private precacheInProgress = false;
+  /** BACKLOG-4274 P3 (MF1): the run holding `precacheInProgress` is a background check. */
+  private precacheHeldByScheduled = false;
   /**
    * BACKLOG-4274 P4: when each user's last precache started (any caller: a
    * manual sync, the sign-in path, the background check). The check's 5-minute
@@ -2570,9 +2578,18 @@ class EmailSyncService {
       // `error` below — and the renderer clears its bar on promise resolution
       // regardless of events, which is the stronger guarantee anyway. Covered at
       // the handler/renderer boundary, not here.
-      return { fetched: 0, stored: 0, error: "Precache already in progress", alreadyInProgress: true };
+      return {
+        fetched: 0,
+        stored: 0,
+        error: "Precache already in progress",
+        alreadyInProgress: true,
+        ...(this.precacheHeldByScheduled ? { heldByBackground: true as const } : {}),
+      };
     }
     this.precacheInProgress = true;
+    // BACKLOG-4274 P3 (MF1): who holds the flag. `scheduled` is set only by the background check
+    // (emailCheck.ts), for its fast and its full runs alike.
+    this.precacheHeldByScheduled = options?.scheduled === true;
     this.lastPrecacheStartByUser.set(userId, Date.now());
     // BACKLOG-2856: the force run's staging handle, held here so every exit path
     // — success, thrown error, or the `finally` below — can drop it. Live is
@@ -4211,6 +4228,7 @@ class EmailSyncService {
       };
     } finally {
       this.precacheInProgress = false;
+      this.precacheHeldByScheduled = false;
       this.precacheAbortController = null;
       runSignal?.removeEventListener("abort", onRunSignalAbort);
       mailboxScopes.microsoft.close();
