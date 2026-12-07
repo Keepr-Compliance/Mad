@@ -1031,6 +1031,21 @@ describe("M8: reuse only a COMPLETED walk, for this user, within max(checkMinute
     }
   });
 
+  it("reuse never waits for, nor aborts, a running check", async () => {
+    await w.start(1); // walk completed (on record)
+    let signal: AbortSignal | null = null;
+    let end!: () => void;
+    const held = w.lock.runBackground("fast", (s) => {
+      signal = s;
+      return new Promise<void>((r) => (end = r));
+    });
+    const texts = await autoTexts();
+    expect(texts).toEqual({ success: true, ...WALK_SUMMARY });
+    expect(signal!.aborted).toBe(false);
+    end();
+    await held;
+  });
+
   it("a walk is reused at most once: a second automatic sync within the window fetches", async () => {
     await w.start(1);
     await launchSync();
@@ -1041,9 +1056,11 @@ describe("M8: reuse only a COMPLETED walk, for this user, within max(checkMinute
 
   it("wrong build — reuse for another user: A's walk is never B's", async () => {
     await w.start(1);
+    w.scheduler.stop(); // no walk for B: only A's completed walk is on record
     w.session.userId = B;
     await w.scheduler.onSessionChanged({ kind: "saved", userId: B });
-    await w.settle();
+    await w.scheduler.handOffSettings({ userId: B, bag: { backgroundSync: { checkMinutes: 1, uploadMinutes: 1 } }, source: "cloud" });
+    expect(w.scheduler.runsFor(B)).toBe(true);
     expect(w.scheduler.reusableWalk(B, "texts")).toBeNull();
     expect(w.scheduler.reusableWalk(A, "texts")).toBeNull();
   });
