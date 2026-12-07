@@ -761,7 +761,7 @@ describe("emailCheck × the real scheduler", () => {
     const starts = f.state.calls.map((c) => c.at);
     const gaps = starts.slice(1).map((t, i) => t - starts[i]);
     expect(Math.min(...gaps)).toBeGreaterThanOrEqual(EMAIL_FLOOR_MS);
-    expect(starts.length).toBeGreaterThanOrEqual(15);
+    expect(starts.length).toBeGreaterThanOrEqual(20);
     expect(starts.length).toBeLessThanOrEqual(25);
     h.stop();
   });
