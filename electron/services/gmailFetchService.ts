@@ -1,6 +1,7 @@
 import { google, gmail_v1, Auth } from "googleapis";
 import { gaxiosNetFetch } from "./mainNetFetch";
 import { persistRefreshedGoogleTokens } from "./googleTokenRefreshWriter";
+import { MAILBOX_TOKEN_REFRESH_TIMEOUT_MS } from "./oauthRefreshFailure";
 import {
   FetchCancelledError,
   isFetchCancelledError,
@@ -26,6 +27,30 @@ import {
   apiThrottlers,
   RetryOptions,
 } from "../utils/apiRateLimit";
+
+/**
+ * BACKLOG-4274 R1: the options of one request the Gmail client is about to
+ * send. A request to Google's token URL (the library's own auto-refresh) gets
+ * the 15 s bound and no gaxios retry of any kind; every other request (the
+ * Gmail API itself, attachment downloads included) is returned untouched.
+ */
+export function boundGoogleTokenRequest<
+  O extends { url?: string | URL; timeout?: number; retryConfig?: object },
+>(opts: O, tokenUrl: string): O {
+  let target: string;
+  try {
+    const u = new URL(String(opts.url ?? ""));
+    target = `${u.origin}${u.pathname}`;
+  } catch {
+    return opts;
+  }
+  if (target !== tokenUrl) return opts;
+  return {
+    ...opts,
+    timeout: MAILBOX_TOKEN_REFRESH_TIMEOUT_MS,
+    retryConfig: { ...(opts.retryConfig ?? {}), retry: 0, noResponseRetries: 0 },
+  };
+}
 
 /**
  * Email attachment metadata.
@@ -275,6 +300,13 @@ class GmailFetchService {
         clientSecret: process.env.GOOGLE_CLIENT_SECRET,
         redirectUri: process.env.GOOGLE_REDIRECT_URI,
         transporterOptions: { fetchImplementation: gaxiosNetFetch },
+      });
+      // BACKLOG-4274 R1: the library's auto-refresh carries no abort signal of
+      // ours, so it is bounded instead — on the token URL only. A client-wide
+      // timeout would also cut a Gmail attachment download longer than 15 s.
+      const tokenUrl = String(oauth2Client.endpoints?.oauth2TokenUrl ?? "");
+      oauth2Client.gaxios?.interceptors?.request.add({
+        resolved: async (opts) => boundGoogleTokenRequest(opts, tokenUrl),
       });
 
       // Set credentials
