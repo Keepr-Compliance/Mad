@@ -50,6 +50,11 @@ export interface TodoSendSummary {
   dropped: number;
   waiting: number;
   calls: number;
+  /**
+   * BACKLOG-4273: local transaction ids where a confirmed answer wrote the server's value onto a local row (no
+   * repeats). An outbox row with no transaction id adds none.
+   */
+  deals: string[];
 }
 
 function chunks(ops: Array<{ op: WireOp; row: todos.SendableRow }>): Array<Array<{ op: WireOp; row: todos.SendableRow }>> {
@@ -72,7 +77,7 @@ function chunks(ops: Array<{ op: WireOp; row: todos.SendableRow }>): Array<Array
 
 export async function sendTodos(deps: TodoSendDeps): Promise<TodoSendSummary> {
   const { db, projectRef, userId } = deps;
-  const summary: TodoSendSummary = { outcome: "idle", sent: 0, confirmed: 0, retried: 0, dropped: 0, waiting: 0, calls: 0 };
+  const summary: TodoSendSummary = { outcome: "idle", sent: 0, confirmed: 0, retried: 0, dropped: 0, waiting: 0, calls: 0, deals: [] };
   // R8 / D2 (persisted stop): a stopped user's pass returns before any call (runner.ts, before the state read), so
   // the sender never runs for that user; the stop is recorded below when a push itself answers install_removed.
 
@@ -133,8 +138,10 @@ export async function sendTodos(deps: TodoSendDeps): Promise<TodoSendSummary> {
         summary.retried++;
         continue;
       }
-      todos.confirmTodoAnswer(db, e.row, answer, action, deps.now());
+      const confirmed = todos.confirmTodoAnswer(db, e.row, answer, action, deps.now());
       summary.confirmed++;
+      const tx = e.row.transaction_id;
+      if (confirmed.localWrites.length > 0 && tx && !summary.deals.includes(tx)) summary.deals.push(tx);
     }
     if (stop) {
       todos.recordInstallRemoved(db, projectRef, userId, deps.now());

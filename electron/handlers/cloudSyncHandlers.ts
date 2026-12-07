@@ -18,6 +18,7 @@ import { CloudClient, type RpcTransport } from "../services/cloudSync/cloudClien
 import { CloudSyncService } from "../services/cloudSync/cloudSyncService";
 import { CloudTodoScreens } from "../services/cloudSync/todoScreens";
 import { sendToMainWindow } from "../windowRegistry";
+import { notifyChecklistsChanged } from "../services/submissionChecklistPull";
 import { devGuardReason, DEV_OVERRIDE_ENV, projectRefFromUrl } from "../services/cloudSync/environment";
 import { SessionIdentity } from "../services/cloudSync/session";
 import type { SqlDb } from "../services/db/cloudSyncSqlDb";
@@ -310,6 +311,11 @@ function installCloudSyncUnguarded(): CloudSyncService {
     // todo changes.
     onTodosChanged: () => {
       sendToMainWindow("cloud-todos:changed");
+    },
+    // BACKLOG-4273: an open deal whose checklist rows the pass wrote re-reads them on any tab (the deal screen's
+    // existing per-deal listener filters by id). One event per deal.
+    onTodoDealsChanged: (transactionIds) => {
+      for (const id of new Set(transactionIds)) notifyChecklistsChanged(id);
     },
   });
   registerCloudSyncHandlers(service);

@@ -44,6 +44,11 @@ export interface TodoPullDeps {
   pageSize?: number;
   /** BACKLOG-4263 PR-4c: see PullCtx.auditRestore. */
   auditRestore?: PullCtx["auditRestore"];
+  /**
+   * BACKLOG-4273: called with each page's counts right after that page's transaction committed, so a later page that
+   * fails cannot take an earlier page's deals with it.
+   */
+  onPage?: (counts: PageCounts) => void;
 }
 
 export interface TodoPullSummary {
@@ -56,6 +61,8 @@ export interface TodoPullSummary {
   localWrites: number;
   parked: number;
   held: number;
+  /** BACKLOG-4273: local transaction ids whose checklist rows the committed pages wrote or deleted (no repeats). */
+  deals: string[];
 }
 
 function int(v: unknown): number | null {
@@ -75,6 +82,7 @@ export async function pullTodos(deps: TodoPullDeps): Promise<TodoPullSummary> {
     localWrites: 0,
     parked: 0,
     held: 0,
+    deals: [],
   };
   const add = (c: PageCounts) => {
     summary.localWrites += c.localWrites;
@@ -82,6 +90,7 @@ export async function pullTodos(deps: TodoPullDeps): Promise<TodoPullSummary> {
     summary.held += c.held;
     summary.scanned += c.scanned;
     if (c.fullPullDone) summary.fullPullDone = true;
+    for (const d of c.deals) if (!summary.deals.includes(d)) summary.deals.push(d);
   };
   for (;;) {
     // The start pair, read in one transaction: a stored last_seq without its horizon (never written by this
@@ -158,6 +167,7 @@ export async function pullTodos(deps: TodoPullDeps): Promise<TodoPullSummary> {
         },
         limit,
       );
+      deps.onPage?.(counts);
       summary.pages++;
       summary.rows += rows.length;
       add(counts);

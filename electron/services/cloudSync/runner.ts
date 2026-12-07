@@ -41,6 +41,7 @@ import * as todoStore from "../db/cloudSyncTodoDbService";
 import * as archive from "../db/cloudSyncDealArchive";
 import { sendTodos, type TodoSendSummary } from "./todos/sender";
 import { pullTodos, type TodoPullSummary } from "./todos/puller";
+import type { PageCounts } from "../db/cloudSyncTodoPullDb";
 
 export const SAVED_ROW_STATUSES = ["applied", "unchanged"] as const;
 
@@ -138,7 +139,26 @@ export interface RunnerDeps {
    * (throws to cancel it). Without it no restore runs: a restore is never left unaudited.
    */
   auditRestore?: (entry: { userId: string; transactionId: string; archivedAt: string; via: "computer" | "online" }) => void;
+  /**
+   * BACKLOG-4273: once per runPass, after its last iteration (and after a thrown one): what the todo pull and the
+   * todo answers changed on this computer, summed over every iteration of the pass. Not called when nothing changed,
+   * nor when the pass ended signed out, on another account or computer, turned off, or under a new session.
+   */
+  onTodoActivity?: (activity: TodoActivity) => void;
 }
+
+/** BACKLOG-4273: one pass's local todo changes (RunnerDeps.onTodoActivity). */
+export interface TodoActivity {
+  /** Local transaction ids whose checklist rows were written or deleted, each once. */
+  deals: string[];
+  /** Local checklist/item rows the pull wrote or deleted. */
+  localWrites: number;
+  /** This computer's todo changes the server answered. */
+  confirmed: number;
+}
+
+/** BACKLOG-4273: a pass that ends like this sends no todo activity (its earlier iterations' included). */
+const ACTIVITY_DROPPED: ReadonlySet<PassOutcome> = new Set<PassOutcome>(["wrong_account", "signed_out", "not_enabled", "other_computer"]);
 
 /** BACKLOG-4263 PR-4c (Q8): where one "Delete for good" stands after a try. */
 export type DealPurgeStatus =
@@ -201,6 +221,8 @@ export class CloudSyncRunner {
   lastSummary: PassSummary | null = null;
   /** Server writes this pass that the server accepted (upsert saved, delete, mark synced). */
   private sentThisPass = 0;
+  /** BACKLOG-4273: the running runPass's todo activity collector (null between passes). */
+  private activity: { deals: Set<string>; localWrites: number; confirmed: number } | null = null;
   /** BACKLOG-4263 PR-4b: the user the running pass is pinned to (for the install_removed stop). */
   private passUser: string | null = null;
   /** BACKLOG-4263 PR-4b (D2): users whose install_removed stop was checked online this launch (once each). */
@@ -487,14 +509,25 @@ export class CloudSyncRunner {
       return Promise.resolve({ outcome: "queued", done: 0, failed: 0 });
     }
     const loop = async (): Promise<PassSummary> => {
-      let summary: PassSummary;
-      do {
-        this.queued = false;
-        this.stopRequested = false;
-        this.sentThisPass = 0;
-        summary = await this.passOnce();
-      } while (this.queued && summary.outcome === "done");
-      return summary;
+      // BACKLOG-4273: one collector per runPass, across every iteration (a kick queued during the pass that pulled
+      // must not erase what it pulled), emitted once, after the last iteration or a thrown one.
+      const activity = { deals: new Set<string>(), localWrites: 0, confirmed: 0, dropped: false };
+      const epoch = this.deps.identity.epoch;
+      this.activity = activity;
+      try {
+        let summary: PassSummary;
+        do {
+          this.queued = false;
+          this.stopRequested = false;
+          this.sentThisPass = 0;
+          summary = await this.passOnce();
+          if (ACTIVITY_DROPPED.has(summary.outcome)) activity.dropped = true;
+        } while (this.queued && summary.outcome === "done");
+        return summary;
+      } finally {
+        this.activity = null;
+        if (!activity.dropped && this.deps.identity.epoch === epoch) this.emitTodoActivity(activity);
+      }
     };
     this.running = loop().finally(() => {
       this.running = null;
@@ -641,8 +674,11 @@ export class CloudSyncRunner {
         stopOn: (res: CallResult) => this.stopOn(res),
         log: this.log,
         auditRestore: deps.auditRestore,
+        // BACKLOG-4273 (C1): each pull page's deals as soon as its transaction committed.
+        onPage: (c: PageCounts) => this.collectTodoActivity(c.deals, c.localWrites, 0),
       };
       todoSummary = await sendTodos(todoDeps);
+      this.collectTodoActivity(todoSummary.deals, 0, todoSummary.confirmed);
       if (todoSummary.confirmed > 0) this.sentThisPass++;
       // BACKLOG-4263 PR-4b: push, then pull (plan W26). After a full pull its last page scanned (cloudSyncTodoPullDb):
       // what the scan queued goes in this same pass.
@@ -650,6 +686,7 @@ export class CloudSyncRunner {
         pullSummary = await pullTodos(todoDeps);
         if (pullSummary.scanned > 0 || pullSummary.held > 0) {
           afterPull = await sendTodos(todoDeps);
+          this.collectTodoActivity(afterPull.deals, 0, afterPull.confirmed);
           if (afterPull.confirmed > 0) this.sentThisPass++;
         }
       }
@@ -722,6 +759,24 @@ export class CloudSyncRunner {
     if (this.stopRequested) throw new StopPass("stopped");
     if (this.deps.identity.epoch !== pinned.epoch) throw new StopPass("stopped");
     if (this.deps.getAuthUserId() !== pinned.userId) throw new StopPass("identity_mismatch");
+  }
+
+  /** BACKLOG-4273: a committed pull page's or a send's local changes, into this runPass's collector. */
+  private collectTodoActivity(deals: readonly string[], localWrites: number, confirmed: number): void {
+    const a = this.activity;
+    if (!a) return;
+    for (const d of deals) a.deals.add(d);
+    a.localWrites += localWrites;
+    a.confirmed += confirmed;
+  }
+
+  private emitTodoActivity(a: { deals: Set<string>; localWrites: number; confirmed: number }): void {
+    if (a.deals.size === 0 && a.localWrites === 0 && a.confirmed === 0) return;
+    try {
+      this.deps.onTodoActivity?.({ deals: [...a.deals], localWrites: a.localWrites, confirmed: a.confirmed });
+    } catch {
+      /* a closed window is not a pass failure */
+    }
   }
 
   private finish(summary: PassSummary): PassSummary {

@@ -610,7 +610,8 @@ describe(`Keepr Cloud todo screens, main side [${DRIVER}]`, () => {
       db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("too late", I1));
       const r = await e.service.kick();
       expect(r!.todos).toMatchObject({ confirmed: 1, retried: 0 });
-      expect(r!.pull!.localWrites).toBe(0);
+      // BACKLOG-4273: the pull deletes the purged item here, and a delete is now a local write (was 0).
+      expect(r!.pull!.localWrites).toBe(1);
       expect(e.todosChanged.count).toBe(base + 1);
       expect((await s.forDeal(deal)).notices.map((n) => n.kind)).toContain("not_accepted");
     });
@@ -660,7 +661,10 @@ describe(`Keepr Cloud todo screens, main side [${DRIVER}]`, () => {
       expect(calls(e, "cloud_todo_push")).toBe(pushes);
     });
 
-    describe("sweep over the pass summary (shapes taken from a real pass, counts set per case)", () => {
+    // BACKLOG-4273: the event is sent by the runner once per runPass from what the pass collected (no longer by kick()
+    // from the last summary). The sweep drives one runPass whose iteration hands the runner these counts, the way
+    // passOnce does (pull pages, then each send), and returns the case's outcome.
+    describe("sweep over the pass's todo activity (shapes taken from a real pass, counts set per case)", () => {
       const cases: Array<[string, { pullWrites: number; first?: number; afterPull?: number; outcome?: "done" | "stopped" }, number]> = [
         ["first send only", { pullWrites: 0, first: 1 }, 1],
         ["after-pull send only", { pullWrites: 0, first: 0, afterPull: 1 }, 1],
@@ -685,7 +689,16 @@ describe(`Keepr Cloud todo screens, main side [${DRIVER}]`, () => {
         };
         if (c.afterPull === undefined) delete (summary as { todosAfterPull?: unknown }).todosAfterPull;
         const base = e.todosChanged.count;
-        jest.spyOn(e.service.runner!, "runPass").mockResolvedValueOnce(summary);
+        const runner = e.service.runner! as unknown as {
+          passOnce: () => Promise<typeof summary>;
+          collectTodoActivity: (deals: readonly string[], localWrites: number, confirmed: number) => void;
+        };
+        jest.spyOn(runner, "passOnce").mockImplementationOnce(async () => {
+          runner.collectTodoActivity([], c.pullWrites, 0);
+          runner.collectTodoActivity([], 0, c.first ?? 0);
+          if (c.afterPull !== undefined) runner.collectTodoActivity([], 0, c.afterPull);
+          return summary;
+        });
         await e.service.kick();
         expect(e.todosChanged.count).toBe(base + events);
       });

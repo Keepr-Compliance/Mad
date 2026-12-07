@@ -101,6 +101,11 @@ export interface PageCounts {
   events: number;
   held: number;
   localWrites: number;
+  /**
+   * BACKLOG-4273: the local transaction ids whose checklist or item rows this page wrote or deleted. Filled from the
+   * page's own set only when the page's transaction returns (a rolled-back page carries none).
+   */
+  deals: string[];
   /** True on the last page of a pull (a short page). */
   complete: boolean;
   /** True when this page finished a full pull. */
@@ -189,6 +194,7 @@ class Page {
     events: 0,
     held: 0,
     localWrites: 0,
+    deals: [],
     complete: false,
     fullPullDone: false,
     scanned: 0,
@@ -196,6 +202,8 @@ class Page {
   };
   private readonly by: string;
   private readonly at: string;
+  /** BACKLOG-4273: local transaction ids whose checklist rows this page wrote or deleted (see PageCounts.deals). */
+  readonly deals = new Set<string>();
   /** cloud deal id -> local transaction id, from this page's deal rows */
   private readonly dealRows = new Map<string, string>();
 
@@ -387,7 +395,13 @@ class Page {
    * PR-11c: an item's done or note value and its author in ONE statement. `author` null (a re-applied failed write)
    * writes NULL into the part's author columns. The stamp is the `checked_at` of this same `set`.
    */
+  /** BACKLOG-4273: a local checklist or item row of deal `tx` was written or deleted in this page. */
+  private touched(tx: string): void {
+    this.deals.add(tx);
+  }
+
   private writeLocal(
+    tx: string,
     entity: string,
     localId: string,
     part: TodoPart,
@@ -408,6 +422,7 @@ class Page {
       )
       .run(...Object.values(set), localId);
     this.counts.localWrites++;
+    this.touched(tx);
   }
 
   /** plan §2.4: keep this computer's value on a locked deal; the op wins causally against the pulled rev. */
@@ -512,6 +527,8 @@ class Page {
       guardHeld: true,
       refuseWhileRemovalPending: true,
     });
+    // BACKLOG-4273: the restored deal's checklists are back on this computer.
+    if (r.ok) this.touched(localId);
     return r.ok;
   }
 
@@ -656,7 +673,7 @@ class Page {
         // A purge waits too: the server no longer holds the content, so the local row is its only copy while the
         // deal is locked; once unlocked the purge applies like any other.
         if (local && locked) return "park_locked";
-        if (local) this.deleteLocal(entity, localId);
+        if (local) this.deleteLocal(tx, entity, localId);
         this.db
           .prepare(
             "DELETE FROM cloud_sync_todo_state WHERE project_ref = ? AND owner_user_id = ? AND entity = ? AND local_id = ?",
@@ -699,7 +716,7 @@ class Page {
           parts,
           skip,
         );
-        if (local && !pending.has("removed")) this.deleteLocal(entity, localId);
+        if (local && !pending.has("removed")) this.deleteLocal(tx, entity, localId);
         this.counts.applied++;
         return "ok";
       }
@@ -767,7 +784,7 @@ class Page {
         writes.push({ part: p, value: a.value });
       }
       this.writeShadow(entity, localId, tx, cloudId, cloudDealId, parts, skip);
-      for (const w of writes) this.writeLocal(entity, localId, w.part, w.value, pulledAuthor(parts[w.part]));
+      for (const w of writes) this.writeLocal(tx, entity, localId, w.part, w.value, pulledAuthor(parts[w.part]));
       if (entity === "item") this.markChanged(localId, writes.map((w) => ({ part: w.part, pulled: parts[w.part] })));
       if (changed || writes.length > 0) this.counts.applied++;
       else this.counts.unchanged++;
@@ -775,12 +792,15 @@ class Page {
     })();
   }
 
-  private deleteLocal(entity: string, localId: string): void {
+  /** BACKLOG-4273: a removal is a local write too (the deal and the deal-less signal both follow it). */
+  private deleteLocal(tx: string, entity: string, localId: string): void {
     const table =
       entity === "item"
         ? "transaction_checklist_items"
         : "transaction_checklists";
     this.db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(localId);
+    this.counts.localWrites++;
+    this.touched(tx);
   }
 
   private trash(entity: string, localId: string): Row | null {
@@ -820,7 +840,7 @@ class Page {
     if (!checklist) return "park_parent";
     const trash = this.trash("item", localId);
     const old = obj(trash?.item) ?? {};
-    this.insertItem(localId, checklist, row, parts, old);
+    this.insertItem(tx, localId, checklist, row, parts, old);
     this.restoreLinks(localId, trash);
     this.dropTrash("item", localId);
     this.writeShadow(
@@ -843,6 +863,7 @@ class Page {
   }
 
   private insertItem(
+    tx: string,
     localId: string,
     checklist: string,
     row: Row,
@@ -887,6 +908,7 @@ class Page {
         noteBy.note_by_digest,
       );
     this.counts.localWrites++;
+    this.touched(tx);
   }
 
   /** Links and members from the trash, where the evidence they point to still exists (plan W35). */
@@ -1026,6 +1048,7 @@ class Page {
       )
       .run(localId, tx, templateId, name, order ?? 0, str(old.selected_at));
     this.counts.localWrites++;
+    this.touched(tx);
     this.dropTrash("checklist", localId);
     this.writeShadow(
       "checklist",
@@ -1063,6 +1086,7 @@ class Page {
       try {
         this.db.transaction(() => {
           this.insertItem(
+            tx,
             it.local_id,
             localId,
             {},
@@ -1135,7 +1159,7 @@ class Page {
       try {
         this.db.transaction(() => {
           if (!samePart(part, partValue(part, local), v))
-            this.writeLocal(n.entity, n.local_id, part, v, null);
+            this.writeLocal(str(local.tx) as string, n.entity, n.local_id, part, v, null);
           dismiss.run(this.at, n.id);
         })();
         this.counts.reapplied++;
@@ -1226,6 +1250,8 @@ export function applyTodoPage(
       ctx.userId,
     );
     const counts = p.counts;
+    // BACKLOG-4273: a copy, handed out with the counts when this transaction returns (after its commit).
+    counts.deals = [...p.deals];
     counts.complete = page.rows.length < limit;
     if (counts.complete) {
       if (full) {
