@@ -255,6 +255,21 @@ describe("runEnsure counts its completed walk as the background check's walk (BA
     expect(adoptions).toEqual([]);
   });
 
+  it("MF1: a capped walk (the trigger's wider window may keep other rows) is not adopted", async () => {
+    const adoptions = installPort({ sRun: true });
+    importMessages.mockResolvedValue({ ...SEEDED, wasCapped: true });
+    await run("create");
+    expect(importMessages).toHaveBeenCalledTimes(1);
+    expect(adoptions).toEqual([]);
+  });
+
+  it("MF1: an uncapped walk (wasCapped false) is adopted", async () => {
+    const adoptions = installPort({ sRun: true });
+    importMessages.mockResolvedValue({ ...SEEDED, wasCapped: false });
+    await run("create");
+    expect(adoptions).toHaveLength(1);
+  });
+
   it("a failed walk is not adopted", async () => {
     const adoptions = installPort({ sRun: true });
     importMessages.mockResolvedValue({ success: false, messagesImported: 0, error: "Failed to open chat.db", seedMaxRowId: 812 });

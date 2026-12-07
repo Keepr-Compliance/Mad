@@ -475,7 +475,9 @@ async function runEnsure(params: {
                 ? await macOSMessagesImportService.importMessages(userId, onProgress, plan, { readSeed: true })
                 : await macOSMessagesImportService.importMessages(userId, onProgress, plan);
               // PR-C (M9): adopted BEFORE the lease is released. Only a completed, uncancelled delta walk.
-              if (readSeed && result.success && !result.cancelled && result.seedMaxRowId !== undefined) {
+              // A CAPPED walk is never adopted (MF1): the cap keeps the newest N rows by ROWID inside the date window,
+              // and this plan's window can be wider than the background walk's, so it can keep a different set.
+              if (readSeed && result.success && !result.cancelled && result.wasCapped !== true && result.seedMaxRowId !== undefined) {
                 try {
                   installedInteractiveWalkPort()?.noteInteractiveWalk(userId, "texts", importStartedAtMs, {
                     seed: result.seedMaxRowId,
