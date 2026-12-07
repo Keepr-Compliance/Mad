@@ -599,6 +599,50 @@ macOnly("C-FAST-10: cancel is run-scoped", () => {
       expect(warns().some((w) => w.includes("did not stop"))).toBe(false);
     });
 
+    it("C-STAMP (BACKLOG-4274 P3 M3): the lock's signal aborts a background run that never stops; a click 30 s later is refused, a click 61 s later resets and imports", async () => {
+      const lock = new AbortController();
+      const { running, release } = await startHeld({ background: true, signal: lock.signal });
+      let later: { success: boolean; alreadyInProgress?: boolean; cancelled?: boolean } | null = null;
+      // Released in `finally`: a failed expectation must not leave the hung run's flag set for the next test.
+      try {
+        clock += 2 * MIN; // well inside the 10-minute path: only the signal's stamp can make the reset reachable
+        lock.abort();
+        clock += 30_000;
+        const early = await macOSMessagesImportService.importMessages("u1", undefined, plan());
+        expect(early.alreadyInProgress).toBe(true);
+        expect(storeCalls).toBe(1);
+        clock += 31_000;
+        later = await macOSMessagesImportService.importMessages("u1", undefined, plan());
+      } finally {
+        release();
+      }
+      expect(later!.alreadyInProgress).toBeUndefined();
+      expect(later!.success).toBe(true);
+      expect(wasCancelled(later!)).toBe(false);
+      expect(storeCalls).toBe(2);
+      expect(warns().some((w) => w.includes("did not stop"))).toBe(true);
+      expect(wasCancelled(await running)).toBe(true);
+    });
+
+    it("C-STAMP: a signal already aborted when the background run starts stamps it too (the other branch)", async () => {
+      const lock = new AbortController();
+      lock.abort();
+      // The run stops at its first check, so the stamp is read where the run body starts.
+      const stamps: Array<number | null> = [];
+      const internals = macOSMessagesImportService as unknown as { backgroundAbortedAt: number | null };
+      const queryStamp = jest.spyOn(macOSMessagesImportService as unknown as { doImport: (...a: unknown[]) => Promise<unknown> }, "doImport");
+      queryStamp.mockImplementation(async () => {
+        stamps.push(internals.backgroundAbortedAt);
+        return { success: true, messagesImported: 0, messagesSkipped: 0, attachmentsImported: 0, attachmentsUpdated: 0, attachmentsSkipped: 0, duration: 0, cancelled: true };
+      });
+      try {
+        await macOSMessagesImportService.importMessages("u1", undefined, plan(), { background: true, signal: lock.signal });
+      } finally {
+        queryStamp.mockRestore();
+      }
+      expect(stamps).toEqual([clock]);
+    });
+
     it("pin: an INTERACTIVE-owned flag older than 10 min is still reset by the next click, as before", async () => {
       const { running, release } = await startHeld();
       clock += 11 * MIN;

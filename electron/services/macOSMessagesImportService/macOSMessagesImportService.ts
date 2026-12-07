@@ -420,10 +420,13 @@ class MacOSMessagesImportService {
     // Check if import flag is stuck (been true for too long)
     //
     // BACKLOG-4274 X9: a background caller never takes this reset; it is refused
-    // below while the flag is set. MF4b: a flag the BACKGROUND set is not reset
-    // by the person's first call either — that call aborts the background run
-    // (its own controller) and is refused; a call more than 60 s after that
-    // abort, with the flag still set, resets it as before (the run is hung).
+    // below while the flag is set. MF4b: a flag the BACKGROUND set is reset only
+    // once that run has been aborted and has had 60 s to stop. Two things abort
+    // it: the caller's signal (the import lock, when a click waits for it; the
+    // listener below stamps `backgroundAbortedAt`, review M3), or a person's call
+    // more than 10 minutes into the run (here, which aborts its controller and is
+    // refused). A person's call more than 60 s after either abort, with the flag
+    // still set, resets it (the run is hung). Until then the call is refused.
     if (this.isImporting && this.importStartedAt && !background && this.importOwner === "background") {
       const now = Date.now();
       if (this.backgroundAbortedAt === null) {
@@ -535,11 +538,28 @@ class MacOSMessagesImportService {
     // run). The listener is removed in the finally below.
     let detachSignal: (() => void) | null = null;
     const signal = options?.signal;
+    // BACKLOG-4274 P3 (review M3): when the caller's signal stops a BACKGROUND run
+    // that still owns the flag, record when, so the hung-run reset above becomes
+    // reachable 60 s later. Owner-guarded: an old signal never stamps a later run.
+    const stampBackgroundAbort = () => {
+      if (
+        background &&
+        this.abortController === runController &&
+        this.importOwner === "background" &&
+        this.backgroundAbortedAt === null
+      ) {
+        this.backgroundAbortedAt = Date.now();
+      }
+    };
     if (signal) {
       if (signal.aborted) {
         runController.abort();
+        stampBackgroundAbort();
       } else {
-        const onAbort = () => runController.abort();
+        const onAbort = () => {
+          runController.abort();
+          stampBackgroundAbort();
+        };
         signal.addEventListener("abort", onAbort, { once: true });
         detachSignal = () => signal.removeEventListener("abort", onAbort);
       }
