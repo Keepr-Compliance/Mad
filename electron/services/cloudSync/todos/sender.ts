@@ -40,6 +40,8 @@ export interface TodoSendDeps {
   /** The runner's shared stop codes (wrong_account, not_entitled, not_authorized; throws). */
   stopOn: (res: CallResult) => void;
   log?: { warn(message: string, meta?: Record<string, unknown>): void };
+  /** BACKLOG-4273: called with a deal's local id as soon as a confirmed answer wrote its rows (before any later call can stop the pass). */
+  onDeal?: (transactionId: string) => void;
 }
 
 export interface TodoSendSummary {
@@ -141,7 +143,10 @@ export async function sendTodos(deps: TodoSendDeps): Promise<TodoSendSummary> {
       const confirmed = todos.confirmTodoAnswer(db, e.row, answer, action, deps.now());
       summary.confirmed++;
       const tx = e.row.transaction_id;
-      if (confirmed.localWrites.length > 0 && tx && !summary.deals.includes(tx)) summary.deals.push(tx);
+      if (confirmed.localWrites.length > 0 && tx) {
+        deps.onDeal?.(tx);
+        if (!summary.deals.includes(tx)) summary.deals.push(tx);
+      }
     }
     if (stop) {
       todos.recordInstallRemoved(db, projectRef, userId, deps.now());

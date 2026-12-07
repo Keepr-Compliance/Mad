@@ -676,6 +676,8 @@ export class CloudSyncRunner {
         auditRestore: deps.auditRestore,
         // BACKLOG-4273 (C1): each pull page's deals as soon as its transaction committed.
         onPage: (c: PageCounts) => this.collectTodoActivity(c.deals, c.localWrites, 0),
+        // BACKLOG-4273: each confirmed answer's deal, as it is applied (a later call may stop the pass).
+        onDeal: (tx: string) => this.collectTodoActivity([tx], 0, 0),
       };
       todoSummary = await sendTodos(todoDeps);
       this.collectTodoActivity(todoSummary.deals, 0, todoSummary.confirmed);

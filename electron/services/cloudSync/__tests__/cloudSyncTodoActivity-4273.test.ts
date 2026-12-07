@@ -232,6 +232,36 @@ describe(`BACKLOG-4273: the deals a pass changed [${DRIVER}]`, () => {
       expect(e.todoDeals).toEqual([[A]]);
     });
 
+    it("S3: batch 1 confirms a winner on A, then a stop ends the pass before batch 2 -> A is still sent", async () => {
+      const { db, A, e } = await synced();
+      // more than one call's worth of synced items on deal B (MAX_OPS_PER_CALL = 200), so their notes need two calls
+      const ids: string[] = [];
+      for (let i = 0; i < 205; i++) {
+        const id = `ffffffff-0000-4000-8000-${String(i).padStart(12, "0")}`;
+        ids.push(id);
+        db.prepare(INSERT_CHECKLIST_ITEM_SQL).run(id, MYB, `Extra ${i}`, null, 1, null, 0);
+      }
+      await pass(e);
+      e.todoDeals.length = 0;
+      e.todosChanged.count = 0;
+      const t = onlineItem(e, IA1);
+      t.parts.note = { rev: t.parts.note.rev + 1, value: "from the phone", at: Date.now() + 60_000, by: "ai_app:conn-1", edit_seq: null };
+      db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("desk", IA1)); // edited first: it is in call 1
+      for (const id of ids) db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("n", id));
+      const real = e.client.todoPush.bind(e.client);
+      let calls = 0;
+      jest.spyOn(e.client, "todoPush").mockImplementation(async (...args: Parameters<typeof real>) => {
+        calls++;
+        const res = await real(...args);
+        if (calls === 1) e.service.runner!.requestStop(); // call 2's guard() ends the pass "stopped"
+        return res;
+      });
+      await e.service.kick();
+      expect(calls).toBe(1);
+      expect(item(db, IA1)!.note).toBe("from the phone"); // call 1 held A's op and wrote the winner here
+      expect(e.todoDeals).toEqual([[A]]);
+    });
+
     it("S2: a plain confirm (the server kept this computer's value) names no deal, though the event is sent", async () => {
       const { db, e } = await synced();
       db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("desk", IA1));
