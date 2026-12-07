@@ -19,6 +19,14 @@ import { SUPPORT_CLOSING_LINE } from "./diagnostics/userFacingErrors";
 
 export type MailboxProviderName = "Microsoft" | "Google";
 
+/**
+ * BACKLOG-4274 R1: the longest one mailbox token-refresh request may take
+ * (Microsoft's token POST; Google's token URL only, never a Gmail API request).
+ * Same bound the Graph requests use (TASK-2056). A timeout is a network failure
+ * (`isTransientRefreshFailure` true), never an expired grant.
+ */
+export const MAILBOX_TOKEN_REFRESH_TIMEOUT_MS = 15_000;
+
 /** What `refreshAccessToken` returns (Microsoft and Google alike). */
 export interface RefreshAccessTokenResult {
   success: boolean;

@@ -662,6 +662,13 @@ class OutlookFetchService {
               // Retry the request with new token (mark as retry to avoid infinite loop)
               return this._graphRequest<T>(endpoint, method, data, true, extraHeaders, signal, retryOverride);
             } catch (refreshError) {
+              // BACKLOG-4274 R1 — FIRST, ahead of every classification. The
+              // refresh POST carries no signal (an answered refresh is always
+              // kept), so the caller's abort is honoured here: a refresh that
+              // fails after a Cancel is a cancel, never "reconnect".
+              if (signal?.aborted) {
+                throw new FetchCancelledError(`graphRequest:${endpoint}:tokenRefresh`);
+              }
               logService.error("Token refresh failed", "OutlookFetch", {
                 error: refreshError,
               });

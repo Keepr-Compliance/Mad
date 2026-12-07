@@ -1,0 +1,262 @@
+/**
+ * @jest-environment node
+ */
+/**
+ * BACKLOG-4274 R1 — the Outlook token refresh is bounded and an abort is
+ * honoured right after it, never as "reconnect".
+ *
+ * Harness copied from refreshClassification-3799: the real axios installed on
+ * the net.fetch seam, the real microsoftAuthService refresh code and the real
+ * outlookFetchService 401 -> refresh path. Only the network answer is staged.
+ * Fixtures transcribed from that suite (Graph 401 body, invalid_grant body) and
+ * from microsoftAuthService's `TokenResponse` type (the 200 body).
+ *
+ * Fake timers: axios's own timeout timer (composeSignals) and the throttler run
+ * on them, so the 15 s bound is measured, not waited for.
+ */
+
+import axios from "axios";
+
+const mockNetFetch = jest.fn();
+
+jest.mock("electron", () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const base = jest.requireActual("../../../tests/__mocks__/electron.js");
+  return {
+    ...base,
+    app: { ...base.app, isReady: () => true, whenReady: () => Promise.resolve() },
+    net: { ...(base.net ?? {}), fetch: (...args: unknown[]) => mockNetFetch(...args) },
+  };
+});
+jest.mock("../databaseService");
+jest.mock("../logService", () => ({
+  __esModule: true,
+  default: { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() },
+}));
+
+import databaseService from "../databaseService";
+import { installMainNetAxios } from "../mainNetFetch";
+import outlookFetchService from "../outlookFetchService";
+import { isTokenExpiryError } from "../emailSyncService";
+import {
+  isTransientRefreshFailure,
+  MAILBOX_TOKEN_REFRESH_TIMEOUT_MS,
+} from "../oauthRefreshFailure";
+import { isFetchCancelledError } from "../../utils/fetchCancellation";
+
+const mockDb = databaseService as jest.Mocked<typeof databaseService>;
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+const GRAPH_401 = { error: { code: "InvalidAuthenticationToken" } };
+const INVALID_GRANT = {
+  error: "invalid_grant",
+  error_description: "AADSTS70008: refresh token expired",
+};
+const TOKEN_OK = {
+  access_token: "new-at",
+  refresh_token: "new-rt",
+  expires_in: 3600,
+  scope: "Mail.Read",
+};
+
+type Svc = {
+  accessToken: string;
+  refreshToken: string | null;
+  userId: string | null;
+  tokenId: string | null;
+  _graphRequest: (...a: unknown[]) => Promise<unknown>;
+};
+const svc = outlookFetchService as unknown as Svc;
+
+let savedAdapter: unknown;
+let savedEnv: unknown;
+
+beforeAll(() => {
+  Object.defineProperty(process.versions, "electron", {
+    value: "38.8.6",
+    configurable: true,
+    enumerable: true,
+  });
+  process.env.MICROSOFT_CLIENT_ID = "test-ms-client";
+  savedAdapter = axios.defaults.adapter;
+  savedEnv = axios.defaults.env;
+  installMainNetAxios(axios);
+});
+
+afterAll(() => {
+  delete (process.versions as Record<string, string | undefined>).electron;
+  axios.defaults.adapter = savedAdapter as typeof axios.defaults.adapter;
+  axios.defaults.env = savedEnv as typeof axios.defaults.env;
+});
+
+/** When set, aborted 100 ms after the token POST starts. */
+let abortDuringRefresh: AbortController | null = null;
+
+/** Every staged request, with the signal the transport received. */
+let calls: Array<{ url: string; signal: AbortSignal | undefined }>;
+
+function signalOf(input: unknown, init?: RequestInit): AbortSignal | undefined {
+  return (init?.signal ?? (input as Request | undefined)?.signal ?? undefined) as
+    | AbortSignal
+    | undefined;
+}
+
+/** A request that never answers; it rejects only when its own signal fires. */
+function hang(signal: AbortSignal | undefined): Promise<Response> {
+  return new Promise((_res, rej) => {
+    signal?.addEventListener(
+      "abort",
+      () => rej(Object.assign(new Error("The operation was aborted."), { name: "AbortError" })),
+      { once: true },
+    );
+  });
+}
+
+/** Graph answers 401; the token endpoint answers with `token`. */
+function stage(token: (signal: AbortSignal | undefined) => Promise<Response>): void {
+  mockNetFetch.mockImplementation(async (input: unknown, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : (input as Request).url;
+    const signal = signalOf(input, init);
+    calls.push({ url, signal });
+    if (url.includes("graph.microsoft.com")) return json(GRAPH_401, 401);
+    // The caller's abort lands 100 ms after the refresh POST went out.
+    if (abortDuringRefresh) setTimeout(() => abortDuringRefresh?.abort(), 100);
+    return token(signal);
+  });
+}
+
+const tokenCalls = () => calls.filter((c) => !c.url.includes("graph.microsoft.com"));
+const graphCalls = () => calls.filter((c) => c.url.includes("graph.microsoft.com"));
+
+/** Runs the request on fake timers until it settles; returns the error and when. */
+async function settle(signal?: AbortSignal) {
+  const t0 = Date.now();
+  let settledAt: number | null = null;
+  let outcome: unknown;
+  const p = svc
+    ._graphRequest("/me/messages", "GET", null, false, undefined, signal)
+    .then(
+      (v) => {
+        outcome = { resolved: v };
+      },
+      (e: unknown) => {
+        outcome = e;
+      },
+    )
+    .finally(() => {
+      settledAt = Date.now() - t0;
+    });
+  for (let i = 0; i < 120 && settledAt === null; i += 1) {
+    await jest.advanceTimersByTimeAsync(250);
+  }
+  await p;
+  return { err: outcome, ms: settledAt as unknown as number };
+}
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  calls = [];
+  abortDuringRefresh = null;
+  mockNetFetch.mockReset();
+  mockDb.updateOAuthToken.mockReset();
+  mockDb.updateOAuthToken.mockResolvedValue(undefined as never);
+  svc.accessToken = "old-at";
+  svc.refreshToken = "old-rt";
+  svc.userId = "user-4274";
+  svc.tokenId = "tok-1";
+});
+
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+describe("BACKLOG-4274 R1 — Outlook token refresh bound", () => {
+  it("the bound is 15 s", () => {
+    expect(MAILBOX_TOKEN_REFRESH_TIMEOUT_MS).toBe(15_000);
+  });
+
+  it("C-R1-TO-OUT: a token endpoint that never answers settles at the bound as can't-reach, not reconnect; no token write", async () => {
+    stage((s) => hang(s));
+    const { err, ms } = await settle(new AbortController().signal);
+    expect(ms).toBeGreaterThanOrEqual(MAILBOX_TOKEN_REFRESH_TIMEOUT_MS);
+    expect(ms).toBeLessThan(MAILBOX_TOKEN_REFRESH_TIMEOUT_MS + 1_000);
+    expect((err as Error).message).toBe("Can't reach Microsoft. Keepr will keep trying.");
+    expect(isTokenExpiryError(err)).toBe(false);
+    expect(isTransientRefreshFailure((err as { cause?: unknown }).cause)).toBe(true);
+    expect(tokenCalls()).toHaveLength(1);
+    expect(mockDb.updateOAuthToken).not.toHaveBeenCalled();
+  });
+
+  it("C-R1-ABORT-OUT (a): abort during a refresh that then times out -> a cancel, not reconnect; the POST was not aborted by it", async () => {
+    stage((s) => hang(s));
+    const ctrl = new AbortController();
+    abortDuringRefresh = ctrl;
+    const { err, ms } = await settle(ctrl.signal);
+    // The POST carries no caller signal: the abort at 100 ms did not end it.
+    expect(tokenCalls()).toHaveLength(1);
+    expect(ms).toBeGreaterThanOrEqual(MAILBOX_TOKEN_REFRESH_TIMEOUT_MS);
+    expect(ms).toBeLessThan(MAILBOX_TOKEN_REFRESH_TIMEOUT_MS + 1_000);
+    expect(isFetchCancelledError(err)).toBe(true);
+    expect(isTokenExpiryError(err)).toBe(false);
+    expect(mockDb.updateOAuthToken).not.toHaveBeenCalled();
+  });
+
+  it("C-R1-ABORT-OUT (b): abort during a refresh the endpoint then REJECTS -> a cancel, not reconnect", async () => {
+    let tokenSignalAbortedAtAnswer: boolean | null = null;
+    stage(async (s) => {
+      await new Promise((r) => setTimeout(r, 2_000));
+      tokenSignalAbortedAtAnswer = s?.aborted ?? false;
+      return json(INVALID_GRANT, 400);
+    });
+    const ctrl = new AbortController();
+    abortDuringRefresh = ctrl;
+    const { err, ms } = await settle(ctrl.signal);
+    expect(tokenSignalAbortedAtAnswer).toBe(false);
+    expect(ms).toBeLessThan(3_000);
+    expect(isFetchCancelledError(err)).toBe(true);
+    expect(isTokenExpiryError(err)).toBe(false);
+    expect(mockDb.updateOAuthToken).not.toHaveBeenCalled();
+  });
+
+  it("C-R1-ABORT-OUT (c): abort during a refresh that then SUCCEEDS -> the new tokens are stored, no further Graph request, a cancel", async () => {
+    stage(async () => {
+      await new Promise((r) => setTimeout(r, 2_000));
+      return json(TOKEN_OK, 200);
+    });
+    const ctrl = new AbortController();
+    abortDuringRefresh = ctrl;
+    const { err } = await settle(ctrl.signal);
+    expect(isFetchCancelledError(err)).toBe(true);
+    expect(isTokenExpiryError(err)).toBe(false);
+    expect((err as Error).message).not.toMatch(/reconnect/i);
+    expect(graphCalls()).toHaveLength(1);
+    expect(mockDb.updateOAuthToken).toHaveBeenCalledTimes(1);
+    expect(mockDb.updateOAuthToken).toHaveBeenCalledWith(
+      "tok-1",
+      expect.objectContaining({ access_token: "new-at", refresh_token: "new-rt" }),
+    );
+  });
+
+  it("no abort: a refresh that succeeds retries the request once with the new token (unchanged behaviour)", async () => {
+    let graphN = 0;
+    mockNetFetch.mockImplementation(async (input: unknown, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : (input as Request).url;
+      calls.push({ url, signal: signalOf(input, init) });
+      if (url.includes("graph.microsoft.com")) {
+        graphN += 1;
+        return graphN === 1 ? json(GRAPH_401, 401) : json({ value: [] }, 200);
+      }
+      return json(TOKEN_OK, 200);
+    });
+    const { err } = await settle(new AbortController().signal);
+    expect(err).toEqual({ resolved: { value: [] } });
+    expect(graphCalls()).toHaveLength(2);
+    expect(mockDb.updateOAuthToken).toHaveBeenCalledTimes(1);
+  });
+});
