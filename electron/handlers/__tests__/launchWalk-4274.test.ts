@@ -617,13 +617,51 @@ describe("M9: a person's completed walk counts as the scheduler's walk (texts)",
     expect(w.textsCheck.markFor(A)).toBe(50);
     w.session.userId = B;
     await w.scheduler.onSessionChanged({ kind: "saved", userId: B });
+    await w.scheduler.handOffSettings({ userId: B, bag: { backgroundSync: { checkMinutes: 1, uploadMinutes: 1 } }, source: "cloud" });
     await w.settle();
+    expect(w.scheduler.getGate().sRun).toBe(true); // S-RUN — for B
     // A click for A arrives after B signed in (the renderer had A's id): the gate runs for B, not A.
     T.max = 90;
     await textsClick(A);
     expect(mockPersonImport.mock.calls[0]).toHaveLength(3);
     expect(w.textsCheck.markFor(A)).toBe(50);
     expect(w.scheduler.noteInteractiveWalk(A, "texts", Date.now(), { seed: 90, stored: 1 })).toBe(false);
+  });
+
+  it("S5 kept: adoption drops released rows — after a restore lowered MAX, a reused ROWID above the seed is not skipped", async () => {
+    // Fast pages as the service's fast run reports them (fastPathMark: the mark stops before the first held row,
+    // and passes a held row only when it is released): row 80 has no chat link yet, so it is held.
+    w.scheduler.stop();
+    w = world({
+      backgroundImport: async (plan, o) => {
+        if (o.fast) {
+          T.fastPages.push({ afterRowId: o.fast.afterRowId });
+          const released = o.fast.releasedRowIds?.has(80) === true;
+          return okImport({
+            fastPath: {
+              ...fastPathOf(o.fast.afterRowId),
+              maxRowId: 81,
+              nextMark: released ? 81 : 79,
+              blockedRowIds: [80],
+              held: released ? 0 : 1,
+            },
+          });
+        }
+        return textsProducer("background", plan, o);
+      },
+    });
+    await w.start(1); // the walk seeds mark 50
+    await w.advance(5 * MIN); // five fast ticks hold row 80 (mark 79); the fifth asks once and releases it
+    expect(w.textsCheck.markFor(A)).toBe(79);
+    // Before the moved-up walk runs, a Messages restore has lowered MAX to 61 and the person's walk is adopted
+    // with seed 61 (it replaces the moved-up walk). A new text then reuses ROWID 80, again with no chat link.
+    T.max = 61;
+    await textsClick();
+    expect(w.textsCheck.markFor(A)).toBe(61);
+    await w.advance(MIN);
+    // The old release is gone: row 80 holds the mark (79) instead of being skipped by rule (the mark would be 81).
+    expect(w.textsFull()).toEqual([true, false, false, false, false, false, false]);
+    expect(w.textsCheck.markFor(A)).toBe(79);
   });
 
   it("no seed, no adoption: noteInteractiveWalk refuses a texts walk whose seed was not read", async () => {
