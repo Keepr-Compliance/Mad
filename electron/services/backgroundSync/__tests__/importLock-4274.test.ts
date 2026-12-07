@@ -181,4 +181,35 @@ describe("ImportLock (BACKLOG-4274 C3)", () => {
     expect(lock.isBusy()).toBe(true);
     expect(await lock.runBackground("fast", async () => 1)).toEqual({ ran: false, reason: "background_busy" });
   });
+
+  it("M1: a run that ignored its abort is not waited on twice — a click 70 s after the first gets 'busy' in under 1 s", async () => {
+    const { lock } = makeLock();
+    void lock.runBackground("full", () => new Promise<void>(() => undefined));
+    const t0 = Date.now();
+    const first = lock.beforeInteractive();
+    await jest.advanceTimersByTimeAsync(INTERACTIVE_WAIT_MS);
+    expect(await first).toEqual({ result: "busy" });
+    expect(Date.now() - t0).toBe(INTERACTIVE_WAIT_MS);
+    await jest.advanceTimersByTimeAsync(70_000 - INTERACTIVE_WAIT_MS);
+    const t1 = Date.now();
+    let settled: unknown = null;
+    void lock.beforeInteractive().then((r) => (settled = r));
+    await jest.advanceTimersByTimeAsync(0);
+    expect(settled).toEqual({ result: "busy" });
+    expect(Date.now() - t1).toBeLessThan(1_000);
+    // the refused click holds nothing
+    expect(await lock.runBackground("fast", async () => 1)).toEqual({ ran: false, reason: "background_busy" });
+  });
+
+  it("M1: a second click during the first's wait waits only until the first abort + the bound, not a new full bound", async () => {
+    const { lock } = makeLock();
+    void lock.runBackground("email", () => new Promise<void>(() => undefined));
+    const first = lock.beforeInteractive();
+    await jest.advanceTimersByTimeAsync(30_000);
+    let second: unknown = null;
+    void lock.beforeInteractive().then((r) => (second = r));
+    await jest.advanceTimersByTimeAsync(INTERACTIVE_WAIT_MS - 30_000);
+    expect(await first).toEqual({ result: "busy" });
+    expect(second).toEqual({ result: "busy" });
+  });
 });

@@ -32,6 +32,8 @@ export interface ImportLockDeps {
   /** How long a lease lives without a release (default 10 min). */
   leaseMaxMs?: number;
   log?: { warn(message: string): void };
+  /** Clock for `abortedAt` (default Date.now). */
+  now?: () => number;
 }
 
 /**
@@ -48,6 +50,12 @@ interface HeldRun {
   kind: BackgroundKind;
   controller: AbortController;
   done: Promise<void>;
+  /**
+   * BACKLOG-4274 P3 (review M1): when a click first aborted this run (epoch ms), or null. Every
+   * click waits until `abortedAt + waitMs` at most, never a fresh full bound: a run that ignored
+   * its abort is not waited on twice.
+   */
+  abortedAt: number | null;
 }
 
 export type BackgroundRunResult<T> =
@@ -71,6 +79,7 @@ export class ImportLock {
       done: new Promise<void>((resolve) => {
         finish = resolve;
       }),
+      abortedAt: null,
     };
     this.held = held;
     try {
@@ -96,10 +105,18 @@ export class ImportLock {
     this.leases++;
     const held = this.held;
     if (held) {
+      const now = (this.deps.now ?? Date.now)();
+      if (held.abortedAt === null) held.abortedAt = now;
       held.controller.abort();
+      // M1: the bound runs from the FIRST abort of this run. A click after it has passed does not wait.
+      const remainingMs = held.abortedAt + (this.deps.waitMs ?? INTERACTIVE_WAIT_MS) - now;
+      if (remainingMs <= 0) {
+        this.leases--;
+        return { result: "busy" };
+      }
       let timer: unknown = null;
       const timedOut = new Promise<"timeout">((resolve) => {
-        timer = this.deps.setTimeout(() => resolve("timeout"), this.deps.waitMs ?? INTERACTIVE_WAIT_MS);
+        timer = this.deps.setTimeout(() => resolve("timeout"), remainingMs);
       });
       const r = await Promise.race([held.done.then(() => "done" as const), timedOut]);
       if (timer !== null) this.deps.clearTimeout(timer);
