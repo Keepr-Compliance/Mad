@@ -225,3 +225,20 @@ describe("BACKLOG-4274 R1 — Gmail token refresh bound (token URL only)", () =>
     expect(tokenCalls).toBe(0);
   });
 });
+
+describe("BACKLOG-4274 R1 — Gmail label list takes the run's signal", () => {
+  it("listLabelCatalogSource on an aborted signal: a cancel and no request", async () => {
+    stage((s) => after(60_000, s, () => json({})));
+    const ctrl = new AbortController();
+    ctrl.abort();
+    const err = await (
+      gmailFetchService as unknown as {
+        listLabelCatalogSource: (m: number, s?: AbortSignal) => Promise<unknown>;
+      }
+    )
+      .listLabelCatalogSource(0, ctrl.signal)
+      .catch((e: unknown) => e);
+    expect(isFetchCancelledError(err)).toBe(true);
+    expect(apiCalls + tokenCalls).toBe(0);
+  });
+});

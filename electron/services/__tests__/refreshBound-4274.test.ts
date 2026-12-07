@@ -43,6 +43,7 @@ import {
   MAILBOX_TOKEN_REFRESH_TIMEOUT_MS,
 } from "../oauthRefreshFailure";
 import { isFetchCancelledError } from "../../utils/fetchCancellation";
+import * as Sentry from "@sentry/electron/main";
 
 const mockDb = databaseService as jest.Mocked<typeof databaseService>;
 
@@ -161,6 +162,7 @@ async function settle(signal?: AbortSignal) {
 
 beforeEach(() => {
   jest.useFakeTimers();
+  (Sentry.captureException as jest.Mock).mockClear();
   calls = [];
   abortDuringRefresh = null;
   mockNetFetch.mockReset();
@@ -258,5 +260,33 @@ describe("BACKLOG-4274 R1 — Outlook token refresh bound", () => {
     expect(err).toEqual({ resolved: { value: [] } });
     expect(graphCalls()).toHaveLength(2);
     expect(mockDb.updateOAuthToken).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("BACKLOG-4274 R1 — Outlook requests after the store take the run's signal", () => {
+  type Src = {
+    getAttachments: (id: string, s?: AbortSignal) => Promise<unknown>;
+    listFolderCatalogSource: (maxAgeMs: number, s?: AbortSignal) => Promise<unknown>;
+  };
+  const src = outlookFetchService as unknown as Src;
+
+  it("getAttachments on an aborted signal: a cancel, no request, no error log, no Sentry event", async () => {
+    stage((s) => hang(s));
+    const ctrl = new AbortController();
+    ctrl.abort();
+    const err = await src.getAttachments("m-1", ctrl.signal).catch((e: unknown) => e);
+    expect(isFetchCancelledError(err)).toBe(true);
+    expect(calls).toHaveLength(0);
+    expect(Sentry.captureException).not.toHaveBeenCalled();
+  });
+
+  it("listFolderCatalogSource on an aborted signal: a cancel, no folder walk and no $batch request", async () => {
+    stage((s) => hang(s));
+    (outlookFetchService as unknown as { lastDiscoveredFolders: unknown }).lastDiscoveredFolders = null;
+    const ctrl = new AbortController();
+    ctrl.abort();
+    const err = await src.listFolderCatalogSource(0, ctrl.signal).catch((e: unknown) => e);
+    expect(isFetchCancelledError(err)).toBe(true);
+    expect(calls).toHaveLength(0);
   });
 });

@@ -971,11 +971,16 @@ class GmailFetchService {
    */
   async listLabelCatalogSource(
     maxAgeMs: number,
+    signal?: AbortSignal,
   ): Promise<Array<{ id: string | null; name: string | null; type: string | null }>> {
     const cached = this.lastListedLabels;
     if (cached && Date.now() - cached.at <= maxAgeMs) return cached.labels;
     if (!this.gmail) throw new Error("Gmail API not initialized. Call initialize() first.");
-    const response = await this._throttledCall(() => this.gmail!.users.labels.list({ userId: "me" }));
+    // BACKLOG-4274 R1: the run's signal ends this request and its retry waits.
+    const response = await this._throttledCall(
+      () => this.gmail!.users.labels.list({ userId: "me" }, { signal }),
+      signal,
+    );
     const labels = (response.data.labels || []).map((l) => ({
       id: l.id ?? null,
       name: l.name ?? null,
