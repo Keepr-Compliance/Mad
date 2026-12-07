@@ -49,7 +49,7 @@ import { sendToMainWindow } from "../windowRegistry";
 import { handleBusy } from "../utils/busyIpc";
 import { recordMacImportRun } from "../services/macImportMarker";
 import { cancelInteractiveWaiters, waitForBackground } from "../services/backgroundSync/interactiveWait";
-import { installedInteractiveWalkPort } from "../services/backgroundSync/interactiveWalkPort";
+import { installedInteractiveWalkPort, interactiveWalkGateRunsFor } from "../services/backgroundSync/interactiveWalkPort";
 import type { TextsWalkSummary } from "../services/backgroundSync/ports";
 
 /**
@@ -265,7 +265,7 @@ export function registerMessageImportHandlers(): void {
       let readSeed = false;
       try {
         const adoptable =
-          wait.result === "ok" && !forceReimport && installedInteractiveWalkPort()?.runsFor(validUserId) === true;
+          wait.result === "ok" && !forceReimport && interactiveWalkGateRunsFor(validUserId);
         if (adoptable) {
           // ONE read, as `resolveImportPlanForUser` makes; only its failure is told apart from the no-filters case.
           let storedFilters: StoredImportFilters | null = null;

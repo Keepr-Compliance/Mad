@@ -42,3 +42,15 @@ export function installInteractiveWalkPort(port: InteractiveWalkPort | null): vo
 export function installedInteractiveWalkPort(): InteractiveWalkPort | null {
   return installed;
 }
+
+/**
+ * The gate read the callers make before asking for the seed. A throw counts as "not under the gate": the person's
+ * import then runs exactly as before PR-C (no seed, no adoption) and is never failed by this read.
+ */
+export function interactiveWalkGateRunsFor(userId: string): boolean {
+  try {
+    return installed?.runsFor(userId) === true;
+  } catch {
+    return false;
+  }
+}

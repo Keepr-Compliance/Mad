@@ -740,12 +740,27 @@ describe("M9: adoption happens while the lease is held, and never for a lease-le
     end();
   });
 
-  it("binding 2: a throw in the adoption decision (the gate read, inside the plan's try) releases the lease", async () => {
+  it("a throwing gate read never fails the person's import: it runs as before PR-C (no seed, no adoption)", async () => {
     await w.start();
     jest.spyOn(w.scheduler, "runsFor").mockImplementation(() => {
       throw new Error("gate read failed");
     });
-    await expect(textsClick()).rejects.toThrow("gate read failed");
+    const note = jest.spyOn(w.scheduler, "noteInteractiveWalk");
+    const r = await textsClick();
+    expect(r.success).toBe(true);
+    expect(mockPersonImport.mock.calls[0]).toHaveLength(3);
+    expect(note).not.toHaveBeenCalled();
+    expect(w.lock.isBusy()).toBe(false);
+  });
+
+  it("binding 2: a throw on the adoptable planning path (after the one read, inside the plan's try) releases the lease", async () => {
+    await w.start();
+    const { resolveImportPlanFromFilters } = jest.requireMock("../../services/importPlanInputs") as { resolveImportPlanFromFilters: jest.Mock };
+    resolveImportPlanFromFilters.mockImplementationOnce(() => {
+      throw new Error("plan failed");
+    });
+    await expect(textsClick()).rejects.toThrow("plan failed");
+    expect(mockLoadFilters).toHaveBeenCalledWith(A, { failOnError: true });
     expect(mockPersonImport).not.toHaveBeenCalled();
     expect(w.lock.isBusy()).toBe(false);
   });
@@ -916,6 +931,24 @@ describe("C-LAUNCH-1: every ordering of the launch (texts / email completed fetc
     expect(completed()).toEqual({ texts: 1, email: 1 });
     expect(abortedTextsParts()).toBe(1);
     expect(T.walks.map((x) => `${x.by}:${x.cancelled ? "aborted" : "done"}`)).toEqual(["background:aborted", "person:done"]);
+  });
+
+  it("tick mid-run in its EMAIL stage → texts 1 (the tick's completed walk is reused) / email 1 + the aborted part", async () => {
+    M.hold = new Promise<void>(() => undefined); // the tick's email check is still running when the sync arrives
+    await w.start(15);
+    M.hold = null; // only that precache hangs
+    expect(completed()).toEqual({ texts: 1, email: 1 }); // the tick's texts walk is done; its email walk started
+    const { email, texts } = await launchSync();
+    expect(texts).toEqual({ success: true, ...WALK_SUMMARY }); // reused: the walk had completed before the abort
+    expect(email.success).toBe(true);
+    expect(M.fetches.map((f) => f.by)).toEqual(["background", "person"]); // the background one was aborted
+    expect(T.walks.map((x) => x.by)).toEqual(["background"]);
+    // The aborted tick skipped its link after a completed walk: the full link is owed to the next tick (C-LINK-4).
+    expect(w.scheduler.owedUsers()).toEqual([A]);
+    await w.advance(15 * MIN);
+    expect(w.linkFull).toHaveBeenCalled();
+    expect(w.scheduler.owedUsers()).toEqual([]);
+    expect(completed()).toEqual({ texts: 1, email: 2 });
   });
 
   it("tick done within the age window → 1 / 1 (B): the legs return the walk's summary, nothing fetched", async () => {

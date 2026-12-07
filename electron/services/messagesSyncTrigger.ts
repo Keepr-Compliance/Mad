@@ -91,7 +91,7 @@ import {
 import logService from "./logService";
 import { readMacLastImportISO, recordMacImportRun } from "./macImportMarker";
 import { waitForBackground, type InteractiveWaitResult } from "./backgroundSync/interactiveWait";
-import { installedInteractiveWalkPort } from "./backgroundSync/interactiveWalkPort";
+import { installedInteractiveWalkPort, interactiveWalkGateRunsFor } from "./backgroundSync/interactiveWalkPort";
 
 /**
  * "update" = the user clicked an Update button (BACKLOG-4066). Only it may run a
@@ -469,7 +469,7 @@ async function runEnsure(params: {
               // BACKLOG-4274 PR-C (M9, should-fix 4): with a lease and the gate S-RUN for this user, the
               // seed is read before the walk so the walk can count as the background check's walk. The
               // filters already come from a successful read (`prefs` non-null; never the defaults).
-              const readSeed = wait.result === "ok" && installedInteractiveWalkPort()?.runsFor(userId) === true;
+              const readSeed = wait.result === "ok" && interactiveWalkGateRunsFor(userId);
               importStartedAtMs = Date.now();
               result = readSeed
                 ? await macOSMessagesImportService.importMessages(userId, onProgress, plan, { readSeed: true })
