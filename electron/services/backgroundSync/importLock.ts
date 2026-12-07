@@ -9,7 +9,7 @@
  * - `runBackground` never waits: it is refused while another background run or
  *   any interactive lease is held. The run gets its own AbortSignal.
  * - `beforeInteractive` is counted from the moment it is called (so no tick can
- *   take the lock while the click waits), aborts a held "full" or "email" run, waits at most
+ *   take the lock while the click waits), aborts the held run of any kind, waits at most
  *   `waitMs`, and returns a LEASE the caller holds until its own run has finished
  *   (try/finally; P3 wires the callers). Leases are counted: a second interactive
  *   caller while one is held also gets "ok"; the services' own flags keep today's
@@ -27,14 +27,20 @@ export interface InteractiveLease {
 export interface ImportLockDeps {
   setTimeout: (fn: () => void, ms: number) => unknown;
   clearTimeout: (handle: unknown) => void;
-  /** How long an interactive caller waits for a background run (default 30 s). */
+  /** How long an interactive caller waits for a background run (default 65 s). */
   waitMs?: number;
   /** How long a lease lives without a release (default 10 min). */
   leaseMaxMs?: number;
   log?: { warn(message: string): void };
 }
 
-export const INTERACTIVE_WAIT_MS = 30_000;
+/**
+ * BACKLOG-4274 P3 (review M2): 65 s. The texts service resets a background run that has not
+ * stopped 60 s after it was aborted (macOSMessagesImportService BACKGROUND_ABORT_GRACE_MS),
+ * so a click that waited this long finds that reset available. Under the renderer's 180 s
+ * idle watchdog for "Update now".
+ */
+export const INTERACTIVE_WAIT_MS = 65_000;
 export const LEASE_MAX_MS = 10 * 60_000;
 export const LEASE_EXPIRED_LOG = "[BackgroundSync] interactive lease expired";
 
@@ -77,19 +83,20 @@ export class ImportLock {
   }
 
   /**
-   * Aborts the held background run's signal when its kind is "full" or "email"; waits at most `waitMs` for it to
-   * end. The caller holds the lease until its own run has finished (try/finally) — P3 wires it.
+   * Aborts the held background run's signal, whatever its kind; waits at most `waitMs` for it to end. The caller
+   * holds the lease until its own run has finished (try/finally).
    *
-   * A "fast" run is bounded (2,000 rows) and finishes, so it is waited for, not aborted. An "email" run is
-   * network-bound, so it is aborted like a full walk (Q4); the email check stops at its next safe point. Aborting
-   * an "email" run also cancels that tick's fast texts check, which the next tick runs again.
+   * BACKLOG-4274 P3 (O2): a "fast" run is aborted too. A cancelled fast run leaves its mark unchanged and the next
+   * tick repeats it (C-FAST-19). Cost: when the stopped fast run had stored rows, the next tick is a "full" one and
+   * runs the full link (`fullLinkOwed`). An "email" run is network-bound and stops at its next safe point; aborting
+   * it also cancels that tick's fast texts check, which the next tick runs again.
    */
   async beforeInteractive(): Promise<{ result: "ok"; lease: InteractiveLease } | { result: "busy" }> {
     // Counted at entry: from here no background run can start, during the wait included.
     this.leases++;
     const held = this.held;
     if (held) {
-      if (held.kind === "full" || held.kind === "email") held.controller.abort();
+      held.controller.abort();
       let timer: unknown = null;
       const timedOut = new Promise<"timeout">((resolve) => {
         timer = this.deps.setTimeout(() => resolve("timeout"), this.deps.waitMs ?? INTERACTIVE_WAIT_MS);

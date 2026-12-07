@@ -135,7 +135,7 @@ describe("ImportLock (BACKLOG-4274 C3)", () => {
     if (r.result === "ok") r.lease.release();
   });
 
-  it("a click during a FAST run does not abort it, and waits for it", async () => {
+  it("BACKLOG-4274 P3 O2: a click during a FAST run aborts it too, and gets its lease once the run ends", async () => {
     const { lock } = makeLock();
     let seen: AbortSignal | null = null;
     const ended = deferred();
@@ -144,9 +144,16 @@ describe("ImportLock (BACKLOG-4274 C3)", () => {
       await ended.promise;
     });
     const click = lock.beforeInteractive();
-    expect(seen!.aborted).toBe(false);
+    expect(seen!.aborted).toBe(true);
     ended.resolve();
-    expect((await click).result).toBe("ok");
+    const r = await click;
+    expect(r.result).toBe("ok");
+    if (r.result === "ok") r.lease.release();
+    expect(lock.isBusy()).toBe(false);
+  });
+
+  it("BACKLOG-4274 P3 M2: the wait bound is 65 s", () => {
+    expect(INTERACTIVE_WAIT_MS).toBe(65_000);
   });
 
   it("the click is counted from entry: while it waits, no new background run can start", async () => {
@@ -164,7 +171,7 @@ describe("ImportLock (BACKLOG-4274 C3)", () => {
     if (r.result === "ok") r.lease.release();
   });
 
-  it("a background run that never ends: the click gives up after 30 s with 'busy' and holds nothing", async () => {
+  it("a background run that never ends: the click gives up after the bound with 'busy' and holds nothing", async () => {
     const { lock } = makeLock();
     void lock.runBackground("email", () => new Promise<void>(() => undefined));
     const click = lock.beforeInteractive();
