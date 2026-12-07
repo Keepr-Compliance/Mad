@@ -112,10 +112,11 @@ interface ImportResult {
   busyBackground?: boolean;
 }
 
-const importClick = (userId = USER) =>
+const importClick = (userId = USER, forceReimport?: boolean) =>
   (registered.get("messages:import-macos") as (e: IpcMainInvokeEvent, u: string, f?: boolean) => Promise<ImportResult>)(
     EVENT,
     userId,
+    forceReimport,
   );
 
 const SUCCESS = {
@@ -309,6 +310,24 @@ describe("messages:import-macos waits for a background check (BACKLOG-4274 P3)",
     await settle();
     expect(mockImportMessages).not.toHaveBeenCalled();
     expect(lock.isBusy()).toBe(false);
+  });
+
+  it("a plain Import cancelled during the wait is NOT reported as a rolled-back re-import; a Force re-import is", async () => {
+    const bg = holdBackground("full");
+    const plain = importClick();
+    await settle();
+    cancelListener();
+    const rp = await plain;
+    expect(rp.cancelled).toBe(true);
+    expect(rp.rolledBack).toBeUndefined();
+    const force = importClick(USER, true);
+    await settle();
+    cancelListener();
+    const rf = await force;
+    expect(rf.cancelled).toBe(true);
+    expect(rf.rolledBack).toBe(true);
+    bg.end();
+    await bg.run;
   });
 
   it("M11 pin: Cancel with no waiter is unchanged — the service is asked to cancel with its default (arming) behaviour", () => {

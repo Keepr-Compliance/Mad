@@ -249,7 +249,8 @@ export function registerMessageImportHandlers(): void {
       const wait = await waitForBackground("texts", validUserId);
       if (wait.result === "cancelled") {
         logService.info("macOS Messages import cancelled while waiting for a background check", "MessageImportHandlers");
-        // Nothing ran: the same shape as a run cancelled before it changed anything.
+        // Nothing ran. `rolledBack` only for a Force re-import: the panel words that case
+        // "Re-import cancelled. Nothing changed"; a plain Import reads as "Import cancelled."
         return {
           success: false,
           messagesImported: 0,
@@ -260,7 +261,7 @@ export function registerMessageImportHandlers(): void {
           duration: 0,
           error: "Import cancelled",
           cancelled: true,
-          rolledBack: true,
+          ...(forceReimport ? { rolledBack: true } : {}),
         };
       }
       // M4: on "timeout" the importer is called WITHOUT a lease; the service resets a hung run.
