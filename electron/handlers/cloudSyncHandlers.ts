@@ -38,6 +38,7 @@ import { BackgroundSyncScheduler } from "../services/backgroundSync/backgroundSy
 import { sessionUserRow } from "../services/backgroundSync/backgroundSyncGate";
 import { setBackgroundSyncSettingsSink } from "../services/backgroundSync/backgroundSyncSettings";
 import { ImportLock, installImportLock } from "../services/backgroundSync/importLock";
+import { installInteractiveWalkPort } from "../services/backgroundSync/interactiveWalkPort";
 import { textsCheck } from "../services/backgroundSync/textsCheck";
 import { emailCheck } from "../services/backgroundSync/emailCheck";
 import { linkStoredRows } from "../services/backgroundSync/scopedLink";
@@ -235,6 +236,8 @@ function createBackgroundSync(service: CloudSyncService, identity: SessionIdenti
     importLock = lock;
     // BACKLOG-4274 P3: the interactive callers' wait reads the lock from here.
     installImportLock(lock);
+    // BACKLOG-4274 PR-C: the interactive callers' adoption and launch reuse read the scheduler from here.
+    installInteractiveWalkPort(scheduler);
     return scheduler;
   } catch (error) {
     void logService.warn("[BackgroundSync] Not installed this launch", BG_MODULE, {

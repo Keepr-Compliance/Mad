@@ -1032,8 +1032,11 @@ class MacOSMessagesImportService {
           return await this.runFastPage(userId, startTime, plan, window, dbAll, dbClose, aborted, fast, runSignal, options?.sink);
         }
         // BACKLOG-4274: a background full walk reads MAX(ROWID) FIRST, before the walk,
-        // so a mark seeded from it never passes a row the walk did not see.
-        const seedMaxRowId = options?.background ? await selectMaxMessageRowId(dbAll) : undefined;
+        // so a mark seeded from it never passes a row the walk did not see. PR-C (M9):
+        // an interactive delta walk reads it too when its caller asks (`readSeed`, only
+        // under the background check's gate), so the walk can be adopted as the check's.
+        const readSeed = options?.background === true || (options?.readSeed === true && !forceReimport);
+        const seedMaxRowId = readSeed ? await selectMaxMessageRowId(dbAll) : undefined;
 
         // BACKLOG-2280: Reactions ARE imported now (stored + attached at render).
         // The counts and the SELECT must therefore cover the SAME scope, INCLUDING

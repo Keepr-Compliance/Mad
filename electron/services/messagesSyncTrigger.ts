@@ -91,6 +91,7 @@ import {
 import logService from "./logService";
 import { readMacLastImportISO, recordMacImportRun } from "./macImportMarker";
 import { waitForBackground, type InteractiveWaitResult } from "./backgroundSync/interactiveWait";
+import { installedInteractiveWalkPort, interactiveWalkGateRunsFor } from "./backgroundSync/interactiveWalkPort";
 
 /**
  * "update" = the user clicked an Update button (BACKLOG-4066). Only it may run a
@@ -465,12 +466,29 @@ async function runEnsure(params: {
                 storedFilters: prefs.filters,
                 requestedStartISO: requiredStart?.toISOString() ?? null,
               });
+              // BACKLOG-4274 PR-C (M9, should-fix 4): with a lease and the gate S-RUN for this user, the
+              // seed is read before the walk so the walk can count as the background check's walk. The
+              // filters already come from a successful read (`prefs` non-null; never the defaults).
+              const readSeed = wait.result === "ok" && interactiveWalkGateRunsFor(userId);
               importStartedAtMs = Date.now();
-              result = await macOSMessagesImportService.importMessages(
-                userId,
-                onProgress,
-                plan,
-              );
+              result = readSeed
+                ? await macOSMessagesImportService.importMessages(userId, onProgress, plan, { readSeed: true })
+                : await macOSMessagesImportService.importMessages(userId, onProgress, plan);
+              // PR-C (M9): adopted BEFORE the lease is released. Only a completed, uncancelled delta walk.
+              // A CAPPED walk is never adopted (MF1): the cap keeps the newest N rows by ROWID inside the date window,
+              // and this plan's window can be wider than the background walk's, so it can keep a different set.
+              if (readSeed && result.success && !result.cancelled && result.wasCapped !== true && result.seedMaxRowId !== undefined) {
+                try {
+                  installedInteractiveWalkPort()?.noteInteractiveWalk(userId, "texts", importStartedAtMs, {
+                    seed: result.seedMaxRowId,
+                    stored: result.messagesImported,
+                  });
+                } catch (adoptError) {
+                  logService.warn("[BACKLOG-4274] could not count the import as the background check's walk", "MessagesSyncTrigger", {
+                    code: adoptError instanceof Error ? adoptError.name : "unknown",
+                  });
+                }
+              }
             }
           }
         } finally {

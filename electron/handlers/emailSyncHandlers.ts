@@ -43,6 +43,8 @@ import {
 import { sendToMainWindow } from "../windowRegistry";
 import { handleBusy } from "../utils/busyIpc";
 import { cancelInteractiveWaiters, waitForBackground } from "../services/backgroundSync/interactiveWait";
+import { installedInteractiveWalkPort } from "../services/backgroundSync/interactiveWalkPort";
+import type { PrecacheRunResult } from "../services/emailSyncService";
 
 /**
  * BACKLOG-4274 P3: the error when a click waited for a background email check, the check did
@@ -119,6 +121,26 @@ export { computeEmailFetchSinceDate } from "../utils/emailDateRange";
 /**
  * Register email sync IPC handlers (scan + sync-and-fetch)
  */
+/** BACKLOG-4274 PR-C (M8): the scheduler's reusable full email walk, or null. */
+function reusableEmailWalk(userId: string): { fetched: number; stored: number } | null {
+  const summary = installedInteractiveWalkPort()?.reusableWalk(userId, "email") ?? null;
+  return summary && summary.reusable ? summary : null;
+}
+
+/**
+ * BACKLOG-4274 PR-C (M9, email choice "gap round owed → the walk stays due"). The person's precache runs 2 gap
+ * rounds (`DEFAULT_MAX_GAP_ROUNDS`), the full check 3 (`FULL_GAP_ROUNDS`). The run counts as the check's full walk
+ * only when no gap round is owed: every mailbox fetched, complete, with no error and NO gap left open. Then the
+ * check's third round would have had nothing to walk. When a gap is left open (or anything else is unsure) the
+ * check's full walk stays due and walks it, after the 5-minute floor. Never touches the service's carry or mark.
+ * `alreadyInProgress` = another holder's flag refused this call: not this call's run, never adopted.
+ */
+export function emailRunAdoptable(r: PrecacheRunResult): boolean {
+  if (r.alreadyInProgress || r.cancelled || r.error || r.runFailed || r.providerError) return false;
+  if (!Array.isArray(r.mailboxes)) return false;
+  return r.mailboxes.every((m) => m.attempted && m.complete && m.errorClass === null && m.carry.gap === null);
+}
+
 export function registerEmailSyncHandlers(): void {
   // Cancel ongoing scan
   ipcMain.handle(
@@ -472,6 +494,8 @@ export function registerEmailSyncHandlers(): void {
       event: IpcMainInvokeEvent,
       userId: string,
       force?: unknown,
+      // BACKLOG-4274 PR-C (M8): "auto" only from the dashboard's automatic sync. Anything else is a click.
+      origin?: unknown,
     ): Promise<TransactionResponse> => {
       // BACKLOG-2856: coerced to a STRICT boolean, never passed through as
       // whatever crossed the IPC boundary. This flag is the difference between
@@ -484,6 +508,27 @@ export function registerEmailSyncHandlers(): void {
       const validatedUserId = validateUserId(userId);
       if (!validatedUserId) {
         throw new ValidationError("User ID validation failed", "userId");
+      }
+
+      // BACKLOG-4274 PR-C (M8): the automatic launch sync reuses the background check's full email walk when it
+      // COMPLETED for this user within max(checkMinutes, 5) min, timing not Off, with no mailbox skipped, failed
+      // or in a token pause (emailCheck decides "reusable"). Before the rate limit and the wait: a reuse fetches
+      // nothing and never waits for, or aborts, a running check. Otherwise today's path below.
+      if (origin === "auto" && !forceRecache) {
+        let reused: ReturnType<typeof reusableEmailWalk> = null;
+        try {
+          reused = reusableEmailWalk(validatedUserId);
+        } catch (reuseError) {
+          // A throwing port read means "nothing to reuse": the fetch below runs as before.
+          logService.debug("[BACKLOG-4274] reading the background check's walk threw; fetching as before", "Transactions", {
+            code: reuseError instanceof Error ? reuseError.name : "unknown",
+          });
+          reused = null;
+        }
+        if (reused) {
+          logService.info("Email launch sync: the background check's completed walk is reused", "Transactions");
+          return { success: true, emailsFetched: reused.fetched, emailsStored: reused.stored };
+        }
       }
 
       // Rate limit check - 30 second cooldown per user
@@ -532,10 +577,26 @@ export function registerEmailSyncHandlers(): void {
       const lease = wait.result === "ok" ? wait.lease : null;
 
       let result: Awaited<ReturnType<typeof emailSyncService.precacheEmails>>;
+      const precacheStartedAt = Date.now();
       try {
         result = await emailSyncService.precacheEmails(validatedUserId, onProgress, {
           force: forceRecache,
         });
+        // BACKLOG-4274 PR-C (M9): BEFORE the lease is released. Only with a lease of this click's own wait
+        // (`wait.result`), never read from the lock: after a timeout the click runs without one and a check may
+        // run beside it (PR-B MF1). Only this call's own run (owner interactive: not refused by another
+        // holder's flag), a non-force run, completed with nothing owed (see `emailRunAdoptable`).
+        if (wait.result === "ok" && !forceRecache && emailRunAdoptable(result)) {
+          try {
+            installedInteractiveWalkPort()?.noteInteractiveWalk(validatedUserId, "email", precacheStartedAt, {
+              stored: result.stored,
+            });
+          } catch (adoptError) {
+            logService.warn("Could not count the pre-cache as the background check's walk", "Transactions", {
+              code: adoptError instanceof Error ? adoptError.name : "unknown",
+            });
+          }
+        }
       } finally {
         lease?.release();
       }

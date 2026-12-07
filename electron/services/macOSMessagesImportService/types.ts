@@ -107,6 +107,13 @@ export interface ImportRunOptions {
    * before a failure are therefore reported even when the run fails.
    */
   sink?: (batch: { messageIds: string[] }) => void;
+  /**
+   * BACKLOG-4274 PR-C (M9, should-fix 4): read `MAX(ROWID)` BEFORE this interactive delta walk, as a
+   * background walk does, and return it as `seedMaxRowId`. Passed only while the background check's gate
+   * is S-RUN for this user, so the walk can be adopted as the check's walk. Ignored for a force re-import
+   * and a fast page.
+   */
+  readSeed?: boolean;
 }
 
 /** BACKLOG-4274: what the texts check asks of one fast run. */

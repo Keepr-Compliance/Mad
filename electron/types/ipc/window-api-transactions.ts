@@ -959,7 +959,12 @@ export interface WindowApiTransactions {
    * Parity with the macOS messages Force Re-import: it cascade-deletes every
    * email↔transaction link, so the caller must confirm that with the user first.
    */
-  precacheEmails: (userId: string, force?: boolean) => Promise<{
+  precacheEmails: (
+    userId: string,
+    force?: boolean,
+    /** BACKLOG-4274 PR-C (M8): only the dashboard's automatic sync passes "auto". */
+    origin?: "auto",
+  ) => Promise<{
     success: boolean;
     emailsFetched?: number;
     emailsStored?: number;
