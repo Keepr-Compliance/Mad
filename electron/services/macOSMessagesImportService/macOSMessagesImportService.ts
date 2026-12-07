@@ -369,6 +369,28 @@ class MacOSMessagesImportService {
       if (blockedBy) return this.reprocessBlockedResult(blockedBy);
     }
 
+    // BACKLOG-4274 P3 (review M12): a background run that was aborted more than
+    // the grace ago and still holds the flag is hung. Waiting for it to stop
+    // (the supersede below) would end in "still stopping" on every Force click
+    // for as long as it hangs, so reset its flag first, exactly as the hung-run
+    // reset below does, and skip the wait.
+    if (
+      forceReimport &&
+      this.isImporting &&
+      this.importOwner === "background" &&
+      this.backgroundAbortedAt !== null &&
+      Date.now() - this.backgroundAbortedAt > MacOSMessagesImportService.BACKGROUND_ABORT_GRACE_MS
+    ) {
+      logService.warn(
+        `Background import did not stop ${Math.round((Date.now() - this.backgroundAbortedAt) / 1000)}s after it was aborted, auto-resetting before the force re-import`,
+        MacOSMessagesImportService.SERVICE_NAME
+      );
+      this.isImporting = false;
+      this.importStartedAt = null;
+      this.importOwner = null;
+      this.backgroundAbortedAt = null;
+    }
+
     // Force reimport takes priority - cancel any running import
     if (forceReimport && this.isImporting) {
       logService.warn(
