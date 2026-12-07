@@ -1,0 +1,149 @@
+{
+  "transactionId": "id-1",
+  "aiItemId": "id-2",
+  "before": {
+    "checklists": [
+      {
+        "checklist": {
+          "id": "id-3",
+          "transactionId": "id-1",
+          "templateId": "tpl-1",
+          "templateName": "Purchase",
+          "sortOrder": 0,
+          "selectedAt": "2026-03-10T12:00:00.000Z",
+          "isPrivate": false
+        },
+        "items": [
+          {
+            "id": "id-4",
+            "checklistId": "id-3",
+            "title": "Inspection",
+            "description": null,
+            "isRequired": true,
+            "expectedDocumentType": "inspection",
+            "isChecked": false,
+            "checkedAt": null,
+            "note": null,
+            "sortOrder": 0,
+            "dueDate": null
+          }
+        ],
+        "linksByItemId": {},
+        "requiredDone": 0,
+        "requiredTotal": 1,
+        "allItemsChecked": false
+      },
+      {
+        "checklist": {
+          "id": "id-5",
+          "transactionId": "id-1",
+          "templateId": "keepr:my-items",
+          "templateName": "My items",
+          "sortOrder": 1,
+          "selectedAt": "2026-03-10T12:00:00.000Z",
+          "isPrivate": true
+        },
+        "items": [
+          {
+            "id": "id-6",
+            "checklistId": "id-5",
+            "title": "Call lender",
+            "description": null,
+            "isRequired": true,
+            "expectedDocumentType": null,
+            "isChecked": false,
+            "checkedAt": null,
+            "note": null,
+            "sortOrder": 0,
+            "dueDate": null
+          }
+        ],
+        "linksByItemId": {},
+        "requiredDone": 0,
+        "requiredTotal": 1,
+        "allItemsChecked": false
+      }
+    ],
+    "requiredDone": 0,
+    "requiredTotal": 2
+  },
+  "after": {
+    "checklists": [
+      {
+        "checklist": {
+          "id": "id-3",
+          "transactionId": "id-1",
+          "templateId": "tpl-1",
+          "templateName": "Purchase",
+          "sortOrder": 0,
+          "selectedAt": "2026-03-10T12:00:00.000Z",
+          "isPrivate": false
+        },
+        "items": [
+          {
+            "id": "id-4",
+            "checklistId": "id-3",
+            "title": "Inspection",
+            "description": null,
+            "isRequired": true,
+            "expectedDocumentType": "inspection",
+            "isChecked": false,
+            "checkedAt": null,
+            "note": null,
+            "sortOrder": 0,
+            "dueDate": null
+          }
+        ],
+        "linksByItemId": {},
+        "requiredDone": 0,
+        "requiredTotal": 1,
+        "allItemsChecked": false
+      },
+      {
+        "checklist": {
+          "id": "id-5",
+          "transactionId": "id-1",
+          "templateId": "keepr:my-items",
+          "templateName": "My items",
+          "sortOrder": 1,
+          "selectedAt": "2026-03-10T12:00:00.000Z",
+          "isPrivate": true
+        },
+        "items": [
+          {
+            "id": "id-6",
+            "checklistId": "id-5",
+            "title": "Call lender",
+            "description": null,
+            "isRequired": true,
+            "expectedDocumentType": null,
+            "isChecked": false,
+            "checkedAt": null,
+            "note": null,
+            "sortOrder": 0,
+            "dueDate": null
+          },
+          {
+            "id": "id-2",
+            "checklistId": "id-5",
+            "title": "Order the appraisal",
+            "description": null,
+            "isRequired": false,
+            "expectedDocumentType": null,
+            "isChecked": false,
+            "checkedAt": null,
+            "note": null,
+            "sortOrder": 0,
+            "dueDate": null
+          }
+        ],
+        "linksByItemId": {},
+        "requiredDone": 0,
+        "requiredTotal": 1,
+        "allItemsChecked": false
+      }
+    ],
+    "requiredDone": 0,
+    "requiredTotal": 2
+  }
+}

@@ -30,6 +30,17 @@ type Mocks = Record<string, jest.Mock>;
 const checklists = () => window.api.checklists as unknown as Mocks;
 let cloud: Mocks;
 let changed: (() => void) | null = null;
+// BACKLOG-4273: main now sends, with `cloud-todos:changed`, the per-deal `transaction-checklists-changed` for every deal
+// the pass wrote; TransactionDetails answers it with the checklist instance's refresh (TransactionDetails.tsx, the
+// onChecklistsChanged listener). The harness mounts the tab alone, so it holds that refresh here.
+let dealChanged: (() => Promise<void>) | null = null;
+/** What this computer's own removal delivers: main names no deal for it (the answer carries no part), so only this signal. */
+const ownPass = () => changed!();
+/** What a pass that PULLED a change to this deal delivers to the open deal screen (both signals). */
+const mainPass = () => {
+  changed!();
+  void dealChanged!();
+};
 
 const data = fixtureChecklistsWithMyItems();
 const template = data.checklists.find((d) => !d.checklist.isPrivate)!;
@@ -50,6 +61,7 @@ const conflict = (over: Partial<CloudTodoNotice> = {}): CloudTodoNotice => ({
 
 function Harness({ overrides = {} }: { overrides?: Partial<TransactionChecklistTabProps> }) {
   const checklist = useTransactionChecklist("txn-1");
+  dealChanged = checklist.refresh;
   return (
     <TransactionChecklistTab
       checklist={checklist}
@@ -78,6 +90,7 @@ async function show(answer: CloudTodosForDeal, list: ChecklistsForTransaction = 
 
 beforeEach(() => {
   changed = null;
+  dealChanged = null;
   cloud = {
     getForDeal: jest.fn(),
     dismissNotice: jest.fn().mockResolvedValue({ success: true }),
@@ -340,11 +353,13 @@ describe("Checklist tab — Keepr Cloud parts (PR-6)", () => {
     expect((await screen.findByRole("listitem")).textContent).toBe("Claude");
   });
 
-  it("Recently removed is read again when the checklists change (a delete here shows without reopening)", async () => {
+  // Models a removal pulled from another computer (both signals). The user's own delete sends only the Keepr Cloud
+  // signal; that is the "own removal" cases below.
+  it("Recently removed is read again when the checklists change (a removal pulled from another computer shows without reopening)", async () => {
     await show(ON);
     const before = cloud.listRemoved.mock.calls.length;
     checklists().get.mockResolvedValue({ success: true, checklists: fixtureChecklistsWithMyItems() });
-    await act(async () => changed!());
+    await act(async () => mainPass());
     await waitFor(() => expect(cloud.listRemoved.mock.calls.length).toBeGreaterThan(before));
   });
 
@@ -362,10 +377,13 @@ describe("Checklist tab — Keepr Cloud parts (PR-6)", () => {
 
   it.each([
     // Over IPC every answer is a new object: both the checklists and the Keepr Cloud parts change identity.
-    ["both change (as over IPC)", true, true],
-    ["only the Keepr Cloud parts change identity", false, true],
-    ["only the checklists change identity", true, false],
-  ])("own removal: the event after the server's answer shows it in Recently removed without reopening (%s)", async (_n, freshChecklists, freshCloud) => {
+    // These two get what production sends after the user's own removal: cloud-todos:changed alone.
+    ["both change (as over IPC)", true, true, ownPass],
+    ["only the Keepr Cloud parts change identity", false, true, ownPass],
+    // SYNTHETIC (IPC cannot produce it): same Keepr Cloud parts, new checklists. Only a pulled change sends the per-deal
+    // signal that re-reads the checklists, so this case models a removal pulled from another computer (mainPass).
+    ["synthetic, pulled removal: only the checklists change identity", true, false, mainPass],
+  ])("own removal: the event after the server's answer shows it in Recently removed without reopening (%s)", async (_n, freshChecklists, freshCloud, signal) => {
     const same = { success: true, checklists: data };
     checklists().get.mockImplementation(async () => (freshChecklists ? { success: true, checklists: fixtureChecklistsWithMyItems() } : same));
     cloud.getForDeal.mockImplementation(async () => (freshCloud ? { ...ON, notices: [], markers: {} } : ON));
@@ -375,11 +393,11 @@ describe("Checklist tab — Keepr Cloud parts (PR-6)", () => {
     await act(async () => undefined);
     expect(screen.queryByTestId("checklist-removed-c-own")).toBeNull();
     cloud.listRemoved.mockResolvedValue({ success: true, items: [REMOVED_ITEM] });
-    await act(async () => changed!());
+    await act(async () => signal());
     expect(await screen.findByTestId("checklist-removed-c-own")).toHaveTextContent("Order the appraisal");
   });
 
-  describe("the event while the user is editing (it now follows his own edits about once a minute)", () => {
+  describe("the event while the user is editing (the checklists re-read only on the per-deal signal, which main sends for a pulled change)", () => {
     // As over IPC: a new object per answer, and the checklist answer arrives in a later task (held, then released),
     // so a frame between the event and the answer is rendered.
     const fireAsOverIpc = async () => {
@@ -389,7 +407,7 @@ describe("Checklist tab — Keepr Cloud parts (PR-6)", () => {
       );
       cloud.getForDeal.mockImplementation(async () => ({ ...ON, notices: [], markers: {} }));
       const gets = checklists().get.mock.calls.length;
-      await act(async () => changed!());
+      await act(async () => mainPass());
       await act(async () => undefined);
       expect(checklists().get.mock.calls.length).toBe(gets + 1);
       await act(async () => release());
@@ -428,13 +446,16 @@ describe("Checklist tab — Keepr Cloud parts (PR-6)", () => {
     });
   });
 
-  it("cloud-todos:changed re-reads the checklists and the Keepr Cloud parts", async () => {
+  // BACKLOG-4273 (T9, inverted from PR-6): the checklists re-read on main's per-deal signal (TransactionDetails),
+  // which main sends with this one for every deal the pass wrote; re-reading them here too read twice per pass.
+  it("cloud-todos:changed re-reads the Keepr Cloud parts and NOT the checklists", async () => {
     await show(ON);
     const gets = checklists().get.mock.calls.length;
     const reads = cloud.getForDeal.mock.calls.length;
     expect(changed).not.toBeNull();
     await act(async () => changed!());
-    await waitFor(() => expect(checklists().get.mock.calls.length).toBeGreaterThan(gets));
-    expect(cloud.getForDeal.mock.calls.length).toBeGreaterThan(reads);
+    await waitFor(() => expect(cloud.getForDeal.mock.calls.length).toBeGreaterThan(reads));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+    expect(checklists().get.mock.calls.length).toBe(gets);
   });
 });

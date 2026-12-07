@@ -35,6 +35,8 @@ export interface Engine {
   /** BACKLOG-4263 PR-6: the client the service uses, and how many times a pass reported todos changed here. */
   client: CloudClient;
   todosChanged: { count: number };
+  /** BACKLOG-4273: every per-deal todo signal the service sent (onTodoDealsChanged), one entry per call. */
+  todoDeals: string[][];
 }
 
 export function makeEngine(db: TestDb, opts: { user?: string; projectRef?: string | null; server?: FakeServer } = {}): Engine {
@@ -64,12 +66,16 @@ export function makeEngine(db: TestDb, opts: { user?: string; projectRef?: strin
   const audits: Engine["audits"] = [];
   const client = new CloudClient(server.transport, 5_000);
   const todosChanged = { count: 0 };
+  const todoDeals: string[][] = [];
   const service = new CloudSyncService({
     db: () => db,
     dbReady: () => true,
     client,
     onTodosChanged: () => {
       todosChanged.count++;
+    },
+    onTodoDealsChanged: (ids) => {
+      todoDeals.push([...ids]);
     },
     turnOffPullMs: 2_000,
     identity,
@@ -131,6 +137,7 @@ export function makeEngine(db: TestDb, opts: { user?: string; projectRef?: strin
     audits,
     client,
     todosChanged,
+    todoDeals,
   };
 }
 

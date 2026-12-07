@@ -10,7 +10,7 @@
  * the plan feature map already in memory carries a Keepr Cloud key.
  */
 import type { CloudClient } from "./cloudClient";
-import { CloudSyncRunner, type PassSummary, type RunnerDeps, type RunnerLog } from "./runner";
+import { CloudSyncRunner, type PassSummary, type RunnerDeps, type RunnerLog, type TodoActivity } from "./runner";
 import { isNoticeSupported } from "./notice";
 import { TodoOutboxWatcher } from "./todoOutboxWatcher";
 import { otherComputerActive, parseState, type ServerState } from "./stateReader";
@@ -64,6 +64,11 @@ export interface CloudSyncServiceDeps {
    * (main -> renderer `cloud-todos:changed`).
    */
   onTodosChanged?: () => void;
+  /**
+   * BACKLOG-4273: a pass wrote or deleted checklist rows of these local transactions (main -> renderer
+   * `transaction-checklists-changed`, one per deal). Sent with onTodosChanged, from the runner, once per pass.
+   */
+  onTodoDealsChanged?: (transactionIds: string[]) => void;
   /** BACKLOG-4263 PR-6: how long turn-off waits for its best-effort pull (default 10 s). */
   turnOffPullMs?: number;
 }
@@ -103,6 +108,7 @@ export class CloudSyncService {
           log: deps.log,
           reportFailure: deps.reportFailure,
           auditRestore: deps.auditRestore,
+          onTodoActivity: (a) => this.todoActivity(a),
           launchFacts: () => ({
             installCreatedThisLaunch: this.installCreatedThisLaunch,
             restoredThisLaunch: restoreEpoch() > 0,
@@ -279,18 +285,32 @@ export class CloudSyncService {
     }
     // BACKLOG-4263 P2: a dropped turn-off also leaves this computer off (other_computer after the owed marker went).
     if (summary.outcome === "not_enabled" || summary.outcome === "other_computer") this.refreshSchedule();
-    // BACKLOG-4263: also after the server answered this computer's own todo changes (a kept or refused change, a
-    // removal), so an open History and Recently removed read again. Reads only: handling the event queues nothing.
-    const confirmed = (summary.todos?.confirmed ?? 0) + (summary.todosAfterPull?.confirmed ?? 0);
-    if ((summary.pull?.localWrites ?? 0) > 0 || confirmed > 0) {
+    if (summary.outcome !== "queued") this.emitOutcome({ kind: "summary", outcome: summary.outcome });
+    return summary;
+  }
+
+  /**
+   * BACKLOG-4263 PR-6 / BACKLOG-4273: after a pass (the runner calls this once per runPass, so a re-run after a
+   * queued kick or a locked action is not lost) the open screens read again: `cloud-todos:changed` when the pull
+   * wrote here or the server answered this computer's todo changes (History, Recently removed, markers), and one
+   * per-deal signal per deal whose checklist rows changed (the open deal's checklists and counts). Reads only:
+   * handling the events queues nothing.
+   */
+  private todoActivity(a: TodoActivity): void {
+    if (a.localWrites > 0 || a.confirmed > 0) {
       try {
         this.deps.onTodosChanged?.();
       } catch {
         /* a closed window is not a pass failure */
       }
     }
-    if (summary.outcome !== "queued") this.emitOutcome({ kind: "summary", outcome: summary.outcome });
-    return summary;
+    if (a.deals.length > 0) {
+      try {
+        this.deps.onTodoDealsChanged?.(a.deals);
+      } catch {
+        /* a closed window is not a pass failure */
+      }
+    }
   }
 
   stop(): void {
