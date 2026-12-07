@@ -207,6 +207,27 @@ describe("emails:precache waits for a background email check (BACKLOG-4274 P3)",
     expect(r.error).toBe("Precache already in progress");
   });
 
+  // ---------------------------------------------------------------------------
+  // PR-B review MF2: the lease is held while the person's precache runs.
+  // ---------------------------------------------------------------------------
+  it("MF2 (email): while the precache is pending the lock is busy and a background run is refused 'interactive_held'; free after", async () => {
+    let finish!: () => void;
+    mockPrecacheEmails.mockImplementationOnce(
+      () => new Promise((res) => (finish = () => res({ fetched: 4, stored: 2 }))),
+    );
+    const click = precache({}, "user-1") as Promise<PrecacheReply>;
+    await settle();
+    expect(mockPrecacheEmails).toHaveBeenCalledTimes(1);
+    expect(lock.isBusy()).toBe(true);
+    const tick = jest.fn(async () => 1);
+    expect(await lock.runBackground("email", tick)).toEqual({ ran: false, reason: "interactive_held" });
+    expect(tick).not.toHaveBeenCalled();
+    finish();
+    expect((await click).success).toBe(true);
+    expect(lock.isBusy()).toBe(false);
+    expect(await lock.runBackground("email", tick)).toEqual({ ran: true, value: 1 });
+  });
+
   it("C-CANCEL-2 + M10: Cancel during the wait → cancelled reply, precache never called, cancel reports success, late lease released", async () => {
     const bg = holdBackground();
     const click = precache({}, "user-1") as Promise<PrecacheReply>;

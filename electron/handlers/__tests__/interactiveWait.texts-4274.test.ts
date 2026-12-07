@@ -219,6 +219,24 @@ describe("messages:import-macos waits for a background check (BACKLOG-4274 P3)",
     expect(lock.isBusy()).toBe(false);
   });
 
+  it("MF2 (texts): while the import is pending the lock is busy and a background run is refused 'interactive_held'; free after", async () => {
+    let finish!: () => void;
+    mockImportMessages.mockImplementationOnce(
+      () => new Promise((res) => (finish = () => res({ ...SUCCESS }))),
+    );
+    const click = importClick();
+    await settle();
+    expect(mockImportMessages).toHaveBeenCalledTimes(1);
+    expect(lock.isBusy()).toBe(true);
+    const tick = jest.fn(async () => 1);
+    expect(await lock.runBackground("fast", tick)).toEqual({ ran: false, reason: "interactive_held" });
+    expect(tick).not.toHaveBeenCalled();
+    finish();
+    expect((await click).success).toBe(true);
+    expect(lock.isBusy()).toBe(false);
+    expect(await lock.runBackground("fast", tick)).toEqual({ ran: true, value: 1 });
+  });
+
   it("C-LOCK-1 (texts) O2: a FAST run is aborted too and waited for", async () => {
     const bg = holdBackground("fast");
     const click = importClick();

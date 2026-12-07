@@ -214,6 +214,22 @@ describe("runEnsure waits for a background check (BACKLOG-4274 P3)", () => {
     expect(lock.isBusy()).toBe(false);
   });
 
+  it("MF2 (trigger): while the import is pending the lock is busy and a background run is refused 'interactive_held'; free after", async () => {
+    let finish!: () => void;
+    importMessages.mockImplementationOnce(() => new Promise((res) => (finish = () => res({ ...SUCCESS }))));
+    const p = run("create");
+    await settle();
+    expect(importMessages).toHaveBeenCalledTimes(1);
+    expect(lock.isBusy()).toBe(true);
+    const tick = jest.fn(async () => 1);
+    expect(await lock.runBackground("fast", tick)).toEqual({ ran: false, reason: "interactive_held" });
+    expect(tick).not.toHaveBeenCalled();
+    finish();
+    expect((await p).importRan).toBe(true);
+    expect(lock.isBusy()).toBe(false);
+    expect(await lock.runBackground("fast", tick)).toEqual({ ran: true, value: 1 });
+  });
+
   it("wrong build: no import wanted (covered) → no wait, the held background run is NOT aborted", async () => {
     const bg = holdBackground("full");
     const r = await run("create", COVERED_START);
