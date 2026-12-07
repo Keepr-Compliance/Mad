@@ -274,13 +274,14 @@ STAGE_LOCKS = {
 # Measured dry-run time of each hosted-bound stage: (ms, calls.log line, sent md5). EMPTY: RUN A sends nothing. RUN B's
 # dry-run window fills it; `gen.py check --pr` stays red until every hosted-bound stage with real units has an entry.
 # Recorded from the K5 dry-run window, sitting 2 (2026-12-06 23:27-23:31 UTC, k5/nas/calls.log; reports by `gen.py report`).
-# structure and mutants-4 are NOT recorded: their texts changed after the window (OW4's ERROR 21000, fixed); RUN C re-measures them.
+# structure and mutants-4: recorded from RUN C (2026-12-07 00:15 UTC, k5/nas-plan-c.md), after OW4's fix (ERROR 21000 in the window).
 MEASURED_MS = {
     'fixtures': (484, '2026-12-06T23:27:31Z\t1.5s\tMad/scratchpad/4271/k5/nas/files/harness-wr-fixtures.sql\trepo ee600aca2a62b83329f2f65e5a776873\tsent 094dfb06065dc2b3ac38e18d0491acdb\tkt-sql: HTTP 400\ts5-fixtures', '094dfb06065dc2b3ac38e18d0491acdb'),
     'controls-1': (643, '2026-12-06T23:29:10Z\t1.2s\tMad/scratchpad/4271/k5/nas/files/harness-wr-controls-1.sql\trepo 1977835f02b92a5d0cf6ed856b48ef0f\tsent a1e63fa8d03bfd0a2a7221b57c719470\tkt-sql: HTTP 400\ts6-controls-1', 'a1e63fa8d03bfd0a2a7221b57c719470'),
     'controls-2': (1697, '2026-12-06T23:29:21Z\t2.3s\tMad/scratchpad/4271/k5/nas/files/harness-wr-controls-2.sql\trepo bab2498ef97c853609a35a84a68b2deb\tsent db2e8d9d6dc1cca68c96e517dd8fc965\tkt-sql: HTTP 400\ts6-controls-2', 'db2e8d9d6dc1cca68c96e517dd8fc965'),
     'controls-3': (416, '2026-12-06T23:29:33Z\t1.0s\tMad/scratchpad/4271/k5/nas/files/harness-wr-controls-3.sql\trepo 9a0747f2b6fd67bd2746f044380bbe81\tsent 8f83f4dda0cf123c92e4a879ef473a73\tkt-sql: HTTP 400\ts6-controls-3', '8f83f4dda0cf123c92e4a879ef473a73'),
     'controls-4': (650, '2026-12-06T23:29:44Z\t1.2s\tMad/scratchpad/4271/k5/nas/files/harness-wr-controls-4.sql\trepo 77aa06f02561c1ed02985fe82277b287\tsent b86ebee633fa4d044309a6868171375a\tkt-sql: HTTP 400\ts6-controls-4', 'b86ebee633fa4d044309a6868171375a'),
+    'structure': (129, '2026-12-07T00:15:08Z\t0.7s\tMad/scratchpad/4271/k5/nas-c/files/harness-wr-structure.sql\trepo 2f7a3d35b5863501a03de16347cf9eeb\tsent 1d16d6444fc8889530cc32ba77567935\tkt-sql: HTTP 400\tc4-structure', '1d16d6444fc8889530cc32ba77567935'),
 }
 MEASURED_FIXTURE_MS = {
     'fixtures': (452, '2026-12-06T23:27:31Z\t1.5s\tMad/scratchpad/4271/k5/nas/files/harness-wr-fixtures.sql\trepo ee600aca2a62b83329f2f65e5a776873\tsent 094dfb06065dc2b3ac38e18d0491acdb\tkt-sql: HTTP 400\ts5-fixtures', '094dfb06065dc2b3ac38e18d0491acdb'),
@@ -288,6 +289,7 @@ MEASURED_FIXTURE_MS = {
     'controls-2': (313, '2026-12-06T23:29:21Z\t2.3s\tMad/scratchpad/4271/k5/nas/files/harness-wr-controls-2.sql\trepo bab2498ef97c853609a35a84a68b2deb\tsent db2e8d9d6dc1cca68c96e517dd8fc965\tkt-sql: HTTP 400\ts6-controls-2', 'db2e8d9d6dc1cca68c96e517dd8fc965'),
     'controls-3': (200, '2026-12-06T23:29:33Z\t1.0s\tMad/scratchpad/4271/k5/nas/files/harness-wr-controls-3.sql\trepo 9a0747f2b6fd67bd2746f044380bbe81\tsent 8f83f4dda0cf123c92e4a879ef473a73\tkt-sql: HTTP 400\ts6-controls-3', '8f83f4dda0cf123c92e4a879ef473a73'),
     'controls-4': (294, '2026-12-06T23:29:44Z\t1.2s\tMad/scratchpad/4271/k5/nas/files/harness-wr-controls-4.sql\trepo 77aa06f02561c1ed02985fe82277b287\tsent b86ebee633fa4d044309a6868171375a\tkt-sql: HTTP 400\ts6-controls-4', 'b86ebee633fa4d044309a6868171375a'),
+    'structure': (87, '2026-12-07T00:15:08Z\t0.7s\tMad/scratchpad/4271/k5/nas-c/files/harness-wr-structure.sql\trepo 2f7a3d35b5863501a03de16347cf9eeb\tsent 1d16d6444fc8889530cc32ba77567935\tkt-sql: HTTP 400\tc4-structure', '1d16d6444fc8889530cc32ba77567935'),
 }
 UNSPLITTABLE = {}
 SENT_DRYRUN = {
@@ -297,6 +299,7 @@ SENT_DRYRUN = {
     'mutants-2': '2026-12-06T23:28:00Z\t4.0s\tMad/scratchpad/4271/k5/nas/files/harness-wr-mutants-2.sql\trepo d1cdaf827a1db2f64d0731c898574ddd\tsent d1cdaf827a1db2f64d0731c898574ddd\tkt-sql: HTTP 400\ts5-mutants-2',
     'mutants-3': '2026-12-06T23:28:25Z\t1.4s\tMad/scratchpad/4271/k5/nas/files/harness-wr-mutants-3.sql\trepo 1a8188f535bee88fbe7a5fccc956b3a5\tsent 1a8188f535bee88fbe7a5fccc956b3a5\tkt-sql: HTTP 400\ts5-mutants-3',
     'mutants-5': '2026-12-06T23:28:47Z\t1.4s\tMad/scratchpad/4271/k5/nas/files/harness-wr-mutants-5.sql\trepo f31dd483bb1dd01931ec19392f65d3b4\tsent f31dd483bb1dd01931ec19392f65d3b4\tkt-sql: HTTP 400\ts5-mutants-5',
+    'mutants-4': '2026-12-07T00:15:19Z\t1.5s\tMad/scratchpad/4271/k5/nas-c/files/harness-wr-mutants-4.sql\trepo dea29ba95f9c201886cb7e10f539d05e\tsent dea29ba95f9c201886cb7e10f539d05e\tkt-sql: HTTP 400\tc5-mutants-4',
 }
 RESEND = {}
 
@@ -482,11 +485,11 @@ PINNED_NO_MUTANT = {
                                  'mutates /*WRITE:all_or_nothing*/, not these rules); a recorded gap of the pin, not covered elsewhere'),
     'CWD_purged_deal_not_found': ('pins today\'s behaviour (review S1): a purged deal has no row left, so every tool answers not_found from the '
                                   'absence of the row itself; no branch exists whose removal would find a purged deal'),
-    'CW4bC_notice_claim_after_write': ('DRY-RUN ONLY claim side (review M6.4); on this database it may answer NOT_CALLED_OTHER_OWNERS_ROWS (no '
-                                       'evidence); a mutant of the global claim would act on every owner\'s rows and is not run'),
+    'CW4bC_notice_claim_after_write': ('DRY-RUN ONLY claim side (review M6.4). In the dry-run window the claim WAS called (PASS, other_owners_rows 0, '
+                                       's6-controls-5); a mutant of the global claim would act on every owner\'s rows and is not run'),
 }
 # Results recorded from the dry-run window (sitting 2): every unit of mutants-1, -2, -3, -5 as its stage reported it
-# (`gen.py report`, all OK). mutants-4 is re-measured in RUN C (its text changed with OW4's condition).
+# (`gen.py report`, all OK); mutants-4 from RUN C (its text changed with OW4's condition).
 RECORDED_RESULTS = {
     'OW5m_core_owner': 'CAUGHT 2026-12-06T23:28:14Z mutants-1 sent 3a7bf604d432b64685bc341724515594 (9 ms)',
     'CORE_owner_item2': 'CAUGHT 2026-12-06T23:28:14Z mutants-1 sent 3a7bf604d432b64685bc341724515594 (113 ms)',
@@ -540,6 +543,15 @@ RECORDED_RESULTS = {
     'WBm_counter_handler_dropped': 'CAUGHT 2026-12-06T23:28:47Z mutants-5 sent f31dd483bb1dd01931ec19392f65d3b4 (41 ms)',
     'WBm_counter_timeout_dropped': 'CAUGHT 2026-12-06T23:28:47Z mutants-5 sent f31dd483bb1dd01931ec19392f65d3b4 (24 ms)',
     'WBm_core_head_timeout_dropped': 'PASS as classified 2026-12-06T23:28:47Z mutants-5 sent f31dd483bb1dd01931ec19392f65d3b4 (31 ms)',
+    'CWLm_lock_ai_dropped': 'CAUGHT 2026-12-07T00:15:19Z mutants-4 sent dea29ba95f9c201886cb7e10f539d05e (80 ms)',
+    'CWLm_add_lock_dropped': 'CAUGHT 2026-12-07T00:15:19Z mutants-4 sent dea29ba95f9c201886cb7e10f539d05e (56 ms)',
+    'CWLm_submission_order': 'CAUGHT 2026-12-07T00:15:19Z mutants-4 sent dea29ba95f9c201886cb7e10f539d05e (47 ms)',
+    'CWUm_confirmed_op_dropped': 'CAUGHT 2026-12-07T00:15:19Z mutants-4 sent dea29ba95f9c201886cb7e10f539d05e (70 ms)',
+    'W8m_writes_on_true_matrix': 'CAUGHT 2026-12-07T00:15:19Z mutants-4 sent dea29ba95f9c201886cb7e10f539d05e (41 ms)',
+    'CWNm_note_shortened_dropped': 'CAUGHT 2026-12-07T00:15:19Z mutants-4 sent dea29ba95f9c201886cb7e10f539d05e (58 ms)',
+    'OW4m_reader_granted_to_anon': 'CAUGHT 2026-12-07T00:15:19Z mutants-4 sent dea29ba95f9c201886cb7e10f539d05e (1 ms)',
+    'CWUm_confirmed_create_dropped': 'CAUGHT 2026-12-07T00:15:19Z mutants-4 sent dea29ba95f9c201886cb7e10f539d05e (44 ms)',
+    'OW4m2_reader_inherited_by_postgres': 'CAUGHT 2026-12-07T00:15:19Z mutants-4 sent dea29ba95f9c201886cb7e10f539d05e (1 ms)',
 }
 MUTANT_RESULTS.update({k: v[:2] + (RECORDED_RESULTS[k],) for k, v in MUTANT_RESULTS.items() if k in RECORDED_RESULTS})
 # C2 for the mutant and equivalence units: each runs its control's own statements, so it calls what its control calls
