@@ -136,11 +136,17 @@ export async function refreshMailFolderCatalog(
   try {
     let entries: MailFolderEntry[];
     if (provider === "gmail") {
-      const labels = await gmailFetchService.listLabelCatalogSource(maxAgeMs, opts.signal);
+      // The signal is passed only when there is one, so a caller without a
+      // signal makes exactly the call it made before (BACKLOG-4274 R1).
+      const labels = opts.signal
+        ? await gmailFetchService.listLabelCatalogSource(maxAgeMs, opts.signal)
+        : await gmailFetchService.listLabelCatalogSource(maxAgeMs);
       lastCatalogSourceFingerprint.set(accountId, fingerprint(provider, labels));
       entries = buildGmailCatalog(labels);
     } else {
-      const src = await outlookFetchService.listFolderCatalogSource(maxAgeMs, opts.signal);
+      const src = opts.signal
+        ? await outlookFetchService.listFolderCatalogSource(maxAgeMs, opts.signal)
+        : await outlookFetchService.listFolderCatalogSource(maxAgeMs);
       lastCatalogSourceFingerprint.set(accountId, fingerprint(provider, src.folders));
       entries = buildOutlookCatalog(src.folders, new Set(src.systemFolderIds));
     }
