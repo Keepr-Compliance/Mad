@@ -1250,8 +1250,6 @@ export function applyTodoPage(
       ctx.userId,
     );
     const counts = p.counts;
-    // BACKLOG-4273: a copy, handed out with the counts when this transaction returns (after its commit).
-    counts.deals = [...p.deals];
     counts.complete = page.rows.length < limit;
     if (counts.complete) {
       if (full) {
@@ -1278,6 +1276,9 @@ export function applyTodoPage(
     // guard is gone (the scan writes its ops itself; the guard only matters to the capture triggers).
     if (counts.fullPullDone)
       counts.scanned = scanTodos(db, ctx.projectRef, ctx.userId, ctx.now);
+    // BACKLOG-4273: a copy, taken after the last local write of this page (the re-applied failed writes above
+    // included) and handed out with the counts when this transaction returns, after its commit.
+    counts.deals = [...p.deals];
     return counts;
   })();
 }

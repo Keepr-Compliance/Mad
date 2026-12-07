@@ -178,6 +178,46 @@ describe(`BACKLOG-4273: the deals a pass changed [${DRIVER}]`, () => {
     });
   });
 
+  // ================================================================ P (every writer site)
+  describe("P: every local writer names its deal", () => {
+    it("P8: a list new online with no items (createChecklist alone) -> deals = [A]", async () => {
+      const { db, A, e } = await synced();
+      const my = onlineList(e, MYA);
+      const list: FakeTodo = {
+        ...my,
+        id: fid(97, 1),
+        localId: fid(97, 1),
+        templateId: "tpl-new",
+        fields: { template_name: "Closing", is_private: false },
+        changeSeq: e.server.nextSeq(USER_A),
+        parts: { ...my.parts, order: { rev: 1, value: null, at: Date.now(), by: "ai_app:conn-1", edit_seq: null } },
+      };
+      e.server.todos.push(list);
+      const r = await e.service.kick();
+      expect(db.prepare("SELECT transaction_id FROM transaction_checklists WHERE id = ?").get(list.id)).toEqual({ transaction_id: A });
+      expect(r!.pull).toMatchObject({ localWrites: 1, deals: [A] });
+      expect(e.todoDeals).toEqual([[A]]);
+    });
+
+    it("P9: a failed local write-back re-applied after the last page (reapplyFailedWrites alone) -> deals = [A]", async () => {
+      const { db, A, e } = await synced();
+      e.server.aiSet(onlineItem(e, IA1), "note", "the winner");
+      await pass(e);
+      e.todoDeals.length = 0;
+      // as a confirm whose write-back failed leaves it: shadow on the winner, local row on the old value, a notice
+      db.prepare("INSERT INTO cloud_sync_applying (id, started_at) VALUES (1, 'x')").run();
+      db.prepare(SET_CHECKLIST_ITEM_NOTE_SQL).run(...noteItemArgs("the loser", IA1));
+      db.exec("DELETE FROM cloud_sync_applying");
+      db.prepare(
+        "INSERT INTO cloud_sync_todo_notices (project_ref, owner_user_id, entity, local_id, part, kind, created_at) VALUES (?, ?, 'item', ?, 'note', 'local_write_failed', 'x')",
+      ).run(PROJECT, USER_A, IA1);
+      const r = await e.service.kick();
+      expect(item(db, IA1)!.note).toBe("the winner");
+      expect(r!.pull).toMatchObject({ rows: 0, localWrites: 1, deals: [A] });
+      expect(e.todoDeals).toEqual([[A]]);
+    });
+  });
+
   // ================================================================ S
   describe("S: the sender", () => {
     it("S1: an own edit answered 'lost' writes the winner here -> todos.deals = [A], one per-deal signal", async () => {
