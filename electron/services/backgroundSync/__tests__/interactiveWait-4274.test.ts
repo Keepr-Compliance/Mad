@@ -15,6 +15,7 @@ import {
   waitForBackground,
 } from "../interactiveWait";
 import { emitSessionChanged, resetSessionListenersForTests } from "../../authEvents";
+import * as authEvents from "../../authEvents";
 
 const USER = "user-p3-wait";
 
@@ -113,6 +114,40 @@ describe("waitForBackground (BACKLOG-4274 P3)", () => {
       expect(r).toEqual({ result: "timeout" });
     });
   }
+
+  // PR-B review SF2: each wait subscribes to session changes for its own life only.
+  it("SF2: every settled wait (ok, timeout, cancelled) removes its session listener", async () => {
+    const unsubscribed = jest.fn();
+    const real = authEvents.onSessionChanged;
+    const spy = jest.spyOn(authEvents, "onSessionChanged").mockImplementation((listener) => {
+      const off = real(listener);
+      return () => {
+        unsubscribed();
+        off();
+      };
+    });
+    try {
+      const lock = makeLock();
+      // ok
+      const r1 = await waitForBackground("texts", USER);
+      if (r1.result === "ok") r1.lease.release();
+      // cancelled
+      const bg = holdBackground(lock, "full");
+      const c = waitForBackground("texts", USER);
+      cancelInteractiveWaiters("texts");
+      await c;
+      // timeout
+      const t = waitForBackground("email", USER);
+      await jest.advanceTimersByTimeAsync(INTERACTIVE_WAIT_MS);
+      expect(await t).toEqual({ result: "timeout" });
+      bg.end();
+      await bg.run;
+      expect(spy).toHaveBeenCalledTimes(3);
+      expect(unsubscribed).toHaveBeenCalledTimes(3);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 
   it("C-CANCEL + M10: a cancelled waiter returns 'cancelled' and releases the lease that arrives later (isBusy false)", async () => {
     const lock = makeLock();
