@@ -7,11 +7,12 @@
  * (importLock.ts, M1/M2). Results:
  *
  * - `ok` + lease: the caller runs, and releases the lease when its own import returns.
- * - `timeout` (texts lane only, review M4): the run did not stop in time. The caller calls the
- *   importer WITHOUT a lease; the texts service resets a background run that has not stopped
- *   60 s after its abort (M3 stamp), so the person's import runs. Only if the service still
- *   refuses (`alreadyInProgress` from a background-owned flag) does the caller report busy.
- * - `busy` (email lane only): the run did not stop in time. Nothing is fetched.
+ * - `timeout` (both lanes, review M4 and PR-B review MF1): the run did not stop in time. The
+ *   caller calls the importer / precache WITHOUT a lease and the service decides. The held run
+ *   may be in a stage of another kind (a tick runs texts, then email): the email service is then
+ *   idle and the click runs. The texts service resets a background run that has not stopped 60 s
+ *   after its abort (M3 stamp). Only if the service still refuses with a background-owned flag
+ *   (`alreadyInProgress` + `heldByBackground`) does the caller report busy.
  * - `cancelled`: the person pressed Cancel (the lane's cancel channel), or signed out / another
  *   user signed in, during the wait. Nothing runs.
  *
@@ -31,7 +32,6 @@ export type WaitLane = "texts" | "email";
 export type InteractiveWaitResult =
   | { result: "ok"; lease: InteractiveLease }
   | { result: "timeout" }
-  | { result: "busy" }
   | { result: "cancelled" };
 
 interface Waiter {
@@ -100,8 +100,8 @@ export async function waitForBackground(lane: WaitLane, userId: string): Promise
       return { result: "cancelled" };
     }
     if (first.result === "ok") return first;
-    // M4: the one timeout rule. Texts go on to the service (hung-run reset); email reports busy.
-    return lane === "texts" ? { result: "timeout" } : { result: "busy" };
+    // M4 / MF1: the one timeout rule, both lanes. The caller goes on to its service without a lease.
+    return { result: "timeout" };
   } finally {
     waiters.delete(waiter);
     unsubscribe();

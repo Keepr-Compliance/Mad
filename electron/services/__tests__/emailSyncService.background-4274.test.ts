@@ -2354,3 +2354,103 @@ describe("an abort during the wait between network retries ends the block as a c
     expect(reportFor(r, "outlook")?.errorClass).toBeNull();
   }, 10_000);
 });
+
+// ===========================================================================
+// BACKLOG-4274 PR-B review MF1 — who holds the precache. A click whose wait timed out calls
+// the precache WITHOUT a lease; the handler reports busy (S2) only when the refusal says a
+// background check holds the run flag. REAL service and REAL emailCheck; only the Outlook
+// search is held open (the same seam as C-EMAIL-DEADLINE above).
+// ===========================================================================
+describe("PR-B MF1: the precache records who holds it", () => {
+  /** The next Outlook search does not answer until released. */
+  function holdNextSearch() {
+    let release: (v: unknown[]) => void = () => undefined;
+    let reached!: () => void;
+    const searched = new Promise<void>((r) => (reached = r));
+    mockOutlookSearch.mockImplementationOnce(
+      () =>
+        new Promise((res) => {
+          release = res;
+          reached();
+        }),
+    );
+    return { searched, release: () => release([]) };
+  }
+
+  beforeEach(() => {
+    seedStateRow(OUTLOOK_ACCT, "microsoft", "2026-07-01T00:00:00.000Z");
+    seedRow({ source: "outlook", sentAt: "2026-07-01T00:00:00.000Z", receivedAt: "2026-07-01T00:00:00.000Z" });
+  });
+
+  for (const full of [false, true]) {
+    it(`a background check (${full ? "full" : "fast"}) holds the precache → a person's precache is refused with heldByBackground`, async () => {
+      const held = holdNextSearch();
+      const { check } = realServiceCheck();
+      const bg = check.run(USER, { full, signal: new AbortController().signal });
+      await held.searched;
+      try {
+        const refused = await emailSyncService.precacheEmails(USER);
+        expect(refused).toEqual({
+          fetched: 0,
+          stored: 0,
+          error: "Precache already in progress",
+          alreadyInProgress: true,
+          heldByBackground: true,
+        });
+      } finally {
+        held.release();
+        await bg;
+      }
+    });
+  }
+
+  it("a person's own run holds the precache → a second click is refused WITHOUT heldByBackground (today's reply); so is the sign-in precache shape", async () => {
+    const held = holdNextSearch();
+    const own = emailSyncService.precacheEmails(USER, undefined, { force: false });
+    await held.searched;
+    try {
+      const second = await emailSyncService.precacheEmails(USER, undefined, { force: false });
+      expect(second).toEqual({ fetched: 0, stored: 0, error: "Precache already in progress", alreadyInProgress: true });
+      const signIn = await emailSyncService.precacheEmails(USER);
+      expect(signIn.heldByBackground).toBeUndefined();
+    } finally {
+      held.release();
+      await own;
+    }
+  });
+
+  it("interleaving: a background check starting during a person's lease-less run is refused (skipped 'busy', fetches nothing) and runs normally once that run ended", async () => {
+    const held = holdNextSearch();
+    const own = emailSyncService.precacheEmails(USER);
+    await held.searched;
+    const { check } = realServiceCheck();
+    const searchesBefore = mockOutlookSearch.mock.calls.length;
+    try {
+      const refused = await check.run(USER, { full: false, signal: new AbortController().signal });
+      expect(refused.skipped).toBe("busy");
+      expect(mockOutlookSearch.mock.calls.length).toBe(searchesBefore);
+    } finally {
+      held.release();
+      await own;
+    }
+    const after = await check.run(USER, { full: false, signal: new AbortController().signal });
+    expect(after.skipped).toBeNull();
+    expect(mockOutlookSearch.mock.calls.length).toBeGreaterThan(searchesBefore);
+  });
+
+  it("after a background check ended, a person's run that holds the precache is not reported as background", async () => {
+    const { check } = realServiceCheck();
+    expect((await check.run(USER, { full: false, signal: new AbortController().signal })).skipped).toBeNull();
+    const held = holdNextSearch();
+    const own = emailSyncService.precacheEmails(USER);
+    await held.searched;
+    try {
+      const refused = await emailSyncService.precacheEmails(USER);
+      expect(refused.alreadyInProgress).toBe(true);
+      expect(refused.heldByBackground).toBeUndefined();
+    } finally {
+      held.release();
+      await own;
+    }
+  });
+});

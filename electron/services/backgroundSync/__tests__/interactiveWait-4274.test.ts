@@ -99,13 +99,20 @@ describe("waitForBackground (BACKLOG-4274 P3)", () => {
     expect(r).toEqual({ result: "timeout" });
   });
 
-  it("M4: a run that never stops → email lane 'busy' at 65 s", async () => {
-    const lock = makeLock();
-    holdBackground(lock, "email");
-    const click = waitForBackground("email", USER);
-    await jest.advanceTimersByTimeAsync(INTERACTIVE_WAIT_MS);
-    expect(await click).toEqual({ result: "busy" });
-  });
+  // PR-B review MF1: the email lane times out like texts; the caller goes to the precache, which
+  // decides from its own run flag (the held run may be a texts stage with email idle).
+  for (const kind of ["email", "full"] as const) {
+    it(`M4 / MF1: a ${kind} run that never stops → email lane 'timeout' at 65 s (caller goes to the precache)`, async () => {
+      const lock = makeLock();
+      holdBackground(lock, kind);
+      let r: unknown = null;
+      void waitForBackground("email", USER).then((x) => (r = x));
+      await jest.advanceTimersByTimeAsync(INTERACTIVE_WAIT_MS - 1);
+      expect(r).toBeNull();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(r).toEqual({ result: "timeout" });
+    });
+  }
 
   it("C-CANCEL + M10: a cancelled waiter returns 'cancelled' and releases the lease that arrives later (isBusy false)", async () => {
     const lock = makeLock();

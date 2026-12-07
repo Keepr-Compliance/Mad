@@ -72,6 +72,21 @@ interface PrecacheReply {
   emailsFetched?: number;
 }
 
+/**
+ * The precache's refusal, transcribed from `emailSyncService.precacheEmails` and asserted on the
+ * REAL service in `emailSyncService.background-4274.test.ts` ("PR-B MF1: the precache records who
+ * holds it"): held by a background check (`scheduled`) ...
+ */
+const REFUSED_BY_BACKGROUND_CHECK = {
+  fetched: 0,
+  stored: 0,
+  error: "Precache already in progress",
+  alreadyInProgress: true,
+  heldByBackground: true,
+};
+/** ... and held by a person's own run (no `heldByBackground`). */
+const REFUSED_BY_OWN_RUN = { fetched: 0, stored: 0, error: "Precache already in progress", alreadyInProgress: true };
+
 let lock: ImportLock;
 
 function holdBackground() {
@@ -100,6 +115,8 @@ describe("emails:precache waits for a background email check (BACKLOG-4274 P3)",
   beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
+    // reset, not only clear: a `mockResolvedValueOnce` a test did not consume must not leak
+    mockPrecacheEmails.mockReset();
     mockCanExecute.mockReturnValue({ allowed: true });
     mockPrecacheEmails.mockResolvedValue({ fetched: 4, stored: 2 });
     mockRequestPrecacheCancellation.mockReturnValue(false);
@@ -131,14 +148,63 @@ describe("emails:precache waits for a background email check (BACKLOG-4274 P3)",
     expect(lock.isBusy()).toBe(false);
   });
 
-  it("C-LOCK-3: a run that never stops → typed busy at 65 s with S2; never alreadyInProgress; nothing fetched", async () => {
-    holdBackground();
+  // ---------------------------------------------------------------------------
+  // PR-B review MF1: the held run may not be an email run. A tick runs texts, then email
+  // (backgroundSyncScheduler.ts); while its texts stage has not stopped the email service is
+  // idle. On a timeout the click calls the precache WITHOUT a lease and the service decides.
+  // ---------------------------------------------------------------------------
+  for (const kind of ["full", "email"] as const) {
+    it(`MF1-1 (${kind}): the held run never stops and the email service is idle → at 65 s the precache runs (no lease) and its result is returned, not busy`, async () => {
+      lock.runBackground(kind, () => new Promise<void>(() => undefined));
+      const click = precache({}, "user-1") as Promise<PrecacheReply>;
+      await jest.advanceTimersByTimeAsync(INTERACTIVE_WAIT_MS - 1);
+      expect(mockPrecacheEmails).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      const r = await click;
+      expect(mockPrecacheEmails).toHaveBeenCalledTimes(1);
+      expect(r).toEqual({ success: true, emailsFetched: 4, emailsStored: 2 });
+      expect(r.busyBackground).toBeUndefined();
+    });
+  }
+
+  it("MF1-1 + M1: a second email click after the timeout reaches the precache at once (0 ms on the clock)", async () => {
+    lock.runBackground("full", () => new Promise<void>(() => undefined));
+    const first = precache({}, "user-1") as Promise<PrecacheReply>;
+    await jest.advanceTimersByTimeAsync(INTERACTIVE_WAIT_MS);
+    await first;
+    const second = precache({}, "user-1") as Promise<PrecacheReply>;
+    await settle();
+    expect(mockPrecacheEmails).toHaveBeenCalledTimes(2);
+    expect((await second).success).toBe(true);
+  });
+
+  it("MF1-2: timeout and a BACKGROUND email check still holds the precache → typed busy with S2; never alreadyInProgress", async () => {
+    lock.runBackground("email", () => new Promise<void>(() => undefined));
+    mockPrecacheEmails.mockResolvedValueOnce({ ...REFUSED_BY_BACKGROUND_CHECK });
     const click = precache({}, "user-1") as Promise<PrecacheReply>;
     await jest.advanceTimersByTimeAsync(INTERACTIVE_WAIT_MS);
     const r = await click;
+    expect(mockPrecacheEmails).toHaveBeenCalledTimes(1);
     expect(r).toEqual({ success: false, busyBackground: true, error: BUSY_EMAIL_MESSAGE });
     expect(BUSY_EMAIL_MESSAGE).toBe("[P3-S2 busy-email]");
-    expect(mockPrecacheEmails).not.toHaveBeenCalled();
+    expect(r.alreadyInProgress).toBeUndefined();
+  });
+
+  it("MF1-3: timeout and the person's OWN earlier email run holds the precache → today's reply, not S2", async () => {
+    lock.runBackground("full", () => new Promise<void>(() => undefined));
+    mockPrecacheEmails.mockResolvedValueOnce({ ...REFUSED_BY_OWN_RUN });
+    const click = precache({}, "user-1") as Promise<PrecacheReply>;
+    await jest.advanceTimersByTimeAsync(INTERACTIVE_WAIT_MS);
+    const r = await click;
+    expect(r).toEqual({ success: false, error: "Precache already in progress", emailsFetched: 0, emailsStored: 0 });
+    expect(r.busyBackground).toBeUndefined();
+  });
+
+  it("MF1 pin: after an OK wait a refusal is today's reply even if flagged background (the lock frees only after a background precache returns)", async () => {
+    mockPrecacheEmails.mockResolvedValueOnce({ ...REFUSED_BY_BACKGROUND_CHECK });
+    const r = (await precache({}, "user-1")) as PrecacheReply;
+    expect(r.busyBackground).toBeUndefined();
+    expect(r.error).toBe("Precache already in progress");
   });
 
   it("C-CANCEL-2 + M10: Cancel during the wait → cancelled reply, precache never called, cancel reports success, late lease released", async () => {

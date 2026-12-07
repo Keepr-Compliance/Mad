@@ -45,8 +45,8 @@ import { handleBusy } from "../utils/busyIpc";
 import { cancelInteractiveWaiters, waitForBackground } from "../services/backgroundSync/interactiveWait";
 
 /**
- * BACKLOG-4274 P3: the error when a click waited for a background email check and the check
- * did not stop within the wait. Placeholder S2: the wording is the owner's and not decided.
+ * BACKLOG-4274 P3: the error when a click waited for a background email check, the check did
+ * not stop within the wait, and it still holds the precache. Placeholder S2: the wording is the owner's and not decided.
  */
 export const BUSY_EMAIL_MESSAGE = "[P3-S2 busy-email]";
 
@@ -527,11 +527,9 @@ export function registerEmailSyncHandlers(): void {
           emailsStored: 0,
         };
       }
-      if (wait.result !== "ok") {
-        // M4: email has no hung-run reset; a check that did not stop within the wait is busy.
-        logService.warn("Email pre-cache refused: a background check did not stop in time", "Transactions");
-        return { success: false, busyBackground: true, error: BUSY_EMAIL_MESSAGE };
-      }
+      // MF1: on "timeout" the precache is called WITHOUT a lease. The held run may be a texts
+      // stage with the email service idle; the service's own run flag refuses a second email run.
+      const lease = wait.result === "ok" ? wait.lease : null;
 
       let result: Awaited<ReturnType<typeof emailSyncService.precacheEmails>>;
       try {
@@ -539,7 +537,14 @@ export function registerEmailSyncHandlers(): void {
           force: forceRecache,
         });
       } finally {
-        wait.lease.release();
+        lease?.release();
+      }
+
+      // MF1: busy only when the wait timed out AND a background email check still holds the
+      // precache. A refusal by the person's own earlier run keeps today's reply (the error branch).
+      if (wait.result === "timeout" && result.alreadyInProgress && result.heldByBackground) {
+        logService.warn("Email pre-cache refused: a background check did not stop in time", "Transactions");
+        return { success: false, busyBackground: true, error: BUSY_EMAIL_MESSAGE };
       }
 
       // BACKLOG-2856: a cancelled run is neither a success nor an error.
