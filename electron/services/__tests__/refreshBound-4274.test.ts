@@ -409,3 +409,36 @@ describe("BACKLOG-4274 R1 (MF-4) — the address repair in Outlook initialize ta
     });
   });
 });
+
+describe("BACKLOG-4274 R1 — the health poll's refresh is bounded too", () => {
+  it("a token endpoint that never answers: the connection check settles at the bound, still connected, can't-reach", async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const connectionStatusService = require("../connectionStatusService").default as {
+      clearCache: () => void;
+      checkMicrosoftConnection: (u: string) => Promise<{ connected: boolean; error?: { type?: string } }>;
+    };
+    connectionStatusService.clearCache();
+    mockDb.getOAuthToken.mockResolvedValue({
+      id: "tok-1",
+      access_token: "old-at",
+      refresh_token: "old-rt",
+      token_expires_at: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+      connected_email_address: "a@example.test",
+      scopes_granted: "[]",
+    } as never);
+    mockDb.getOAuthTokenSyncTime.mockResolvedValue(null as never);
+    stage((s) => hang(s));
+    const t0 = Date.now();
+    let settledAt: number | null = null;
+    const p = connectionStatusService.checkMicrosoftConnection("user-4274").finally(() => {
+      settledAt = Date.now() - t0;
+    });
+    for (let i = 0; i < 120 && settledAt === null; i += 1) await jest.advanceTimersByTimeAsync(250);
+    const s = await p;
+    expect(settledAt as unknown as number).toBeGreaterThanOrEqual(MAILBOX_TOKEN_REFRESH_TIMEOUT_MS);
+    expect(settledAt as unknown as number).toBeLessThan(MAILBOX_TOKEN_REFRESH_TIMEOUT_MS + 1_000);
+    expect(s.connected).toBe(true);
+    expect(s.error?.type).toBe("PROVIDER_UNREACHABLE");
+    expect(mockDb.updateOAuthToken).not.toHaveBeenCalled();
+  });
+});

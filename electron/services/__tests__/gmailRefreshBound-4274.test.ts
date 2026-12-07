@@ -41,6 +41,7 @@ jest.mock("../oauthRefreshFailure", () => ({
 }));
 
 import databaseService from "../databaseService";
+import { persistRefreshedGoogleTokens } from "../googleTokenRefreshWriter";
 import gmailFetchService, { boundGoogleTokenRequest } from "../gmailFetchService";
 import { isTokenExpiryError } from "../emailSyncService";
 import { isNetworkError } from "../../utils/networkErrors";
@@ -244,5 +245,49 @@ describe("BACKLOG-4274 R1 — Gmail label list takes the run's signal", () => {
       .catch((e: unknown) => e);
     expect(isFetchCancelledError(err)).toBe(true);
     expect(apiCalls + tokenCalls).toBe(0);
+  });
+});
+
+describe("BACKLOG-4274 R1 — Gmail token writes around a timeout or an abort", () => {
+  const persist = persistRefreshedGoogleTokens as jest.Mock;
+  beforeEach(() => persist.mockClear());
+
+  it("a timed-out refresh writes no token; an aborted one neither", async () => {
+    stage((s) => after(60_000, s, () => json({})));
+    await within(svc.gmail.users.messages.list({ userId: "me" }), 3_000);
+    const ctrl = new AbortController();
+    setTimeout(() => ctrl.abort(), 100);
+    await within(
+      svc._throttledCall(
+        () => svc.gmail.users.messages.list({ userId: "me" }, { signal: ctrl.signal }),
+        ctrl.signal,
+      ),
+      3_000,
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    expect(persist).not.toHaveBeenCalled();
+  });
+
+  it("a refresh that SUCCEEDS after the abort is still written; the call ends as a cancel", async () => {
+    // google-auth-library's token response shape (CredentialRequest): access_token, expires_in, scope, token_type.
+    stage((s) =>
+      after(200, s, () =>
+        json({ access_token: "new-at", expires_in: 3599, scope: "https://www.googleapis.com/auth/gmail.readonly", token_type: "Bearer" }),
+      ),
+    );
+    const ctrl = new AbortController();
+    setTimeout(() => ctrl.abort(), 100);
+    const { r } = await within(
+      svc._throttledCall(
+        () => svc.gmail.users.messages.list({ userId: "me" }, { signal: ctrl.signal }),
+        ctrl.signal,
+      ),
+      3_000,
+    );
+    await new Promise((res) => setTimeout(res, 50));
+    expect(isFetchCancelledError((r as { e?: unknown }).e)).toBe(true);
+    expect(tokenCalls).toBe(1);
+    expect(persist).toHaveBeenCalledTimes(1);
+    expect(persist.mock.calls[0][1]).toEqual(expect.objectContaining({ access_token: "new-at" }));
   });
 });

@@ -670,6 +670,48 @@ describe("run options", () => {
     expect(getAttachments.mock.calls[0][1]).toBe(initSignal);
   });
 
+  it("BACKLOG-4274 R1 wiring (Gmail): the Gmail store hands the run's Gmail signal to the folder / catalogue step", async () => {
+    const recordFolders = (jest.requireMock("../mailFolderCaptureService") as {
+      recordMailFoldersForFetchedEmails: jest.Mock;
+    }).recordMailFoldersForFetchedEmails;
+    connect("gmail");
+    const run = new AbortController();
+    mockGmailSearch.mockImplementationOnce(async () => {
+      run.abort();
+      return mailbox("gmail", 2, "2026-07-01T12:00:00.000Z");
+    });
+    const sunk: string[] = [];
+    const r = await emailSyncService.precacheEmails(USER, undefined, {
+      background: true,
+      windowMonths: 3,
+      signal: run.signal,
+      onStored: (ids) => sunk.push(...ids),
+    });
+    expect(r.cancelled).toBe(true);
+    // The pages fetched before the cancel are stored (MF-6).
+    expect(sunk).toHaveLength(2);
+    const params = recordFolders.mock.calls[0]?.[0] as { provider: string; signal?: AbortSignal } | undefined;
+    expect(params?.provider).toBe("gmail");
+    expect(params?.signal).toBeInstanceOf(AbortSignal);
+    expect(params?.signal?.aborted).toBe(true);
+  });
+
+  it("BACKLOG-4274 R1 (MF-3 service half): a run handed an already-aborted signal returns at once and asks no provider", async () => {
+    connect("both");
+    const run = new AbortController();
+    run.abort();
+    const t0 = Date.now();
+    const r = await emailSyncService.precacheEmails(USER, undefined, {
+      background: true,
+      windowMonths: 3,
+      signal: run.signal,
+    });
+    expect(Date.now() - t0).toBeLessThan(1_000);
+    expect(r.cancelled).toBe(true);
+    expect(mockOutlookSearch).not.toHaveBeenCalled();
+    expect(mockGmailSearch).not.toHaveBeenCalled();
+  });
+
   it("C-SVC-SETTLE (MF5 service half): an aborted run resolves only after its in-flight provider call settles", async () => {
     const run = new AbortController();
     let release: (v: Fixture[]) => void = () => undefined;
@@ -1529,6 +1571,30 @@ describe("the background check on the real service", () => {
     const next = await emailSyncService.precacheEmails(USER, undefined, { background: true, windowMonths: 3 });
     expect(next.alreadyInProgress).toBeUndefined();
     expect(persistedMark(OUTLOOK_ACCT)).toBe("2026-07-01T00:00:00.000Z");
+  });
+
+  it("C-R1-CLASS: an Outlook refresh that timed out (can't reach) backs the mailbox off 5 min, never the 60-min token pause", async () => {
+    // The error the bounded refresh produces (refreshBound-4274 C-R1-TO-OUT):
+    // outlookFetchService's can't-reach wrapper around axios's timeout error
+    // (axios composeSignals: AxiosError "timeout of 15000ms exceeded", ETIMEDOUT).
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { AxiosError } = require("axios") as typeof import("axios");
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { providerUnreachableMessage } = require("../oauthRefreshFailure") as typeof import("../oauthRefreshFailure");
+    const timedOut = new AxiosError("timeout of 15000ms exceeded", AxiosError.ETIMEDOUT);
+    const refreshError = Object.assign(new Error("Failed to refresh access token"), { cause: timedOut });
+    const cantReach = Object.assign(new Error(providerUnreachableMessage("Microsoft")), { cause: refreshError });
+    mockOutlookSearch.mockReset();
+    mockOutlookSearch.mockRejectedValueOnce(cantReach).mockResolvedValue([]);
+    let now = Date.parse("2026-07-03T09:00:00.000Z");
+    const { check } = realServiceCheck({ now: () => now });
+    await check.run(USER, { full: false, signal: new AbortController().signal });
+    const searchesAfterFirst = mockOutlookSearch.mock.calls.length;
+    expect(searchesAfterFirst).toBeGreaterThanOrEqual(1);
+    // 6 minutes later: past the 5-minute error back-off, inside a 60-minute token pause.
+    now += 6 * 60_000;
+    await check.run(USER, { full: false, signal: new AbortController().signal });
+    expect(mockOutlookSearch.mock.calls.length).toBeGreaterThan(searchesAfterFirst);
   });
 
   it("restart: a new check instance with nothing in memory → its first full run starts from the persisted mark and walks the gap", async () => {
