@@ -90,6 +90,7 @@ import {
 } from "./messagesBackgroundImportSignal";
 import logService from "./logService";
 import { readMacLastImportISO, recordMacImportRun } from "./macImportMarker";
+import { waitForBackground, type InteractiveWaitResult } from "./backgroundSync/interactiveWait";
 
 /**
  * "update" = the user clicked an Update button (BACKLOG-4066). Only it may run a
@@ -116,7 +117,12 @@ export interface EnsureMessagesResult {
     /** BACKLOG-4274 P3: the chosen text source is a known source other than this Mac. */
     | "not_mac_source"
     /** BACKLOG-4274 P3: the preferences could not be read (no cloud, no copy, no cache). */
-    | "held";
+    | "held"
+    /**
+     * BACKLOG-4274 P3: the import waited for a background check, the check did not stop,
+     * and the texts service still refused this import.
+     */
+    | "busy";
   /** BACKLOG-4274 R7: the import was stopped before it reached its end (rows it stored are kept). */
   cancelled?: true;
   error?: string;
@@ -349,6 +355,9 @@ async function runEnsure(params: {
   let expansionRan = false;
   let imported = 0;
   let cancelled = false;
+  /** BACKLOG-4274 P3: how the wait for a background check ended (null: no import was attempted). */
+  let waitOutcome: InteractiveWaitResult["result"] | null = null;
+  let busy = false;
 
   try {
     const floorBefore = getMessagesFloorISO(userId);
@@ -403,9 +412,10 @@ async function runEnsure(params: {
     let importerAvailable = false;
     let sourceBlocked: "not_mac_source" | "held" | null = null;
     let prefs: TextsImportPrefs | null = null;
+    let changesAtRead = 0;
     if (wantsImport && isMacPlatform()) {
       prefs = (await readTriggerTextsPrefs(userId)).prefs;
-      const changesAtRead = textsImportChangeCount();
+      changesAtRead = textsImportChangeCount();
       sourceBlocked = sourceRuleBlocks(prefs);
       if (!sourceBlocked) {
         importerAvailable = await isMessagesImporterAvailable();
@@ -418,35 +428,71 @@ async function runEnsure(params: {
       }
     }
     if (wantsImport && !sourceBlocked && importerAvailable && prefs) {
-      // A delta plan has no upper bound (importPlan.ts), so one run fetches the
-      // older AND the newer texts. Built from the same read as the source rule.
-      const plan = resolveImportPlanFromFilters({
-        userId,
-        mode: "delta",
-        storedFilters: prefs.filters,
-        requestedStartISO: requiredStart?.toISOString() ?? null,
-      });
-
       // BACKLOG-2772: announce the run so the renderer can mirror it into the
       // sync queue as an external item. Until now this import had no queue item
       // and therefore NO CANCEL SURFACE AT ALL — the service's cancel is global
       // and would have stopped it, but nothing ever offered the button. A deal
       // created on a large library started an unstoppable full-device scan.
+      //
+      // BACKLOG-4274 P3: announced BEFORE the wait below, so the queue item and
+      // its Cancel exist while this run waits for a background check.
       emitBackgroundImportStarted(userId, reason);
-      const importStartedAtMs = Date.now();
+      let importStartedAtMs = Date.now();
       let result: MacOSImportResult | undefined;
       try {
-        result = await macOSMessagesImportService.importMessages(
-          userId,
-          onProgress,
-          plan,
-        );
+        // BACKLOG-4274 P3: wait for a running background check instead of being
+        // refused by it. Only here, where an import will really run.
+        const wait = await waitForBackground("texts", userId);
+        waitOutcome = wait.result;
+        // M4: on "timeout" the importer is called WITHOUT a lease (the service
+        // resets a background run that has not stopped 60 s after its abort).
+        const lease = wait.result === "ok" ? wait.lease : null;
+        try {
+          if (wait.result !== "cancelled") {
+            // Review MF-7a: the wait can last 65 s. A preferences write or a
+            // session change in that time leaves a newer cached entry; source
+            // AND filters both come from it, so the plan is built only now.
+            if (textsImportChangeCount() !== changesAtRead) {
+              prefs = getTextsImportPrefs(userId);
+              sourceBlocked = sourceRuleBlocks(prefs);
+            }
+            if (!sourceBlocked && prefs) {
+              // A delta plan has no upper bound (importPlan.ts), so one run fetches the
+              // older AND the newer texts. Built from the same read as the source rule.
+              const plan = resolveImportPlanFromFilters({
+                userId,
+                mode: "delta",
+                storedFilters: prefs.filters,
+                requestedStartISO: requiredStart?.toISOString() ?? null,
+              });
+              importStartedAtMs = Date.now();
+              result = await macOSMessagesImportService.importMessages(
+                userId,
+                onProgress,
+                plan,
+              );
+            }
+          }
+        } finally {
+          // Released when the import returns, before the awaited link below.
+          lease?.release();
+        }
       } finally {
         // In a `finally` so a throw cannot strand a spinning queue item that
         // the user can never dismiss.
         emitBackgroundImportFinished(userId, reason);
       }
-      if (result.success) {
+      if (waitOutcome === "cancelled") {
+        // The person pressed Cancel (or signed out) while this run waited. Nothing ran.
+        cancelled = true;
+        logService.info(
+          "[BACKLOG-2292] targeted messages import cancelled while waiting for a background check",
+          "MessagesSyncTrigger",
+          { reason },
+        );
+      } else if (!result) {
+        // The source rule blocked after the wait (MF-7a): nothing imported, labelled below.
+      } else if (result.success) {
         importRan = true;
         imported = result.messagesImported;
         // BACKLOG-4274 R7: a stopped run keeps the rows it stored, but it did not
@@ -477,6 +523,9 @@ async function runEnsure(params: {
           }
         }
       } else {
+        // BACKLOG-4274 P3 (M4): the wait timed out and the background check still
+        // holds the service — busy, not a failure of this run.
+        if (waitOutcome === "timeout" && result.alreadyInProgress && result.heldByBackground) busy = true;
         // Non-macOS / no-FDA / already-in-progress → degrade; do NOT record import.
         logService.info(
           "[BACKLOG-2292] targeted messages import did not run",
@@ -517,6 +566,10 @@ async function runEnsure(params: {
     else if (!wantsImport) skipped = "covered";
     else if (sourceBlocked) skipped = sourceBlocked;
     else if (!importerAvailable) skipped = "no_importer";
+    // BACKLOG-4274 P3 (MF-7c): before the fall-through below.
+    else if (busy) skipped = "busy";
+    // A wait the person cancelled ran nothing; `cancelled` says so, not a failure label.
+    else if (waitOutcome === "cancelled") skipped = undefined;
     else skipped = "import_failed";
 
     logService.info("[BACKLOG-2292] messages sync completed", "MessagesSyncTrigger", {
