@@ -246,6 +246,10 @@ export function createEmailCheck(deps: EmailCheckDeps): EmailCheckInstance {
       let deadlineHit = false;
       const onSchedulerAbort = (): void => controller.abort();
       o.signal.addEventListener("abort", onSchedulerAbort, { once: true });
+      // BACKLOG-4274 R1 (MF-3): an abort that landed during the reads above
+      // fired before this listener existed; a listener added to an aborted
+      // signal never runs. Carry it over now.
+      if (o.signal.aborted) controller.abort();
       const timer = deps.setTimeout(
         () => {
           deadlineHit = true;
