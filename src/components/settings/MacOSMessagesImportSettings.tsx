@@ -286,6 +286,11 @@ export function MacOSMessagesImportSettings({
      * Not a success and not a failure — no counts here mean anything.
      */
     coalesced?: boolean;
+    /**
+     * BACKLOG-4274 P3 (MF3): refused because a background check did not stop.
+     * Nothing was imported; the strip shows only the main process's text.
+     */
+    busy?: boolean;
   } | null>(null);
 
   // BACKLOG-2748: the cancel has been sent and the import has not stopped yet.
@@ -1618,6 +1623,15 @@ export function MacOSMessagesImportSettings({
       setLastResult({ success: true, messagesImported: 0, coalesced: true });
       return;
     }
+    // BACKLOG-4274 P3 (MF3): the click waited for a background check that did not
+    // stop, and nothing was imported. Same shape as the coalesced case above: its
+    // own line, ahead of the success branch, and no coverage.
+    if (messagesItem?.status === 'complete' && messagesItem.busy) {
+      setResultDismissed(false);
+      setLastCoverage(null);
+      setLastResult({ success: true, messagesImported: 0, busy: true, warning: messagesItem.warning });
+      return;
+    }
     // BACKLOG-2794: cancelled while still queued — the leg never ran, so there
     // is nothing to report but the cancel itself. It reuses the 2748 cancelled
     // copy with a zero count, which already reads correctly for this case
@@ -1691,7 +1705,7 @@ export function MacOSMessagesImportSettings({
         refusedForDiskSpace: messagesItem.errorKind === 'disk_space_refused' || undefined,
       });
     }
-  }, [messagesItem?.status, messagesItem?.error, messagesItem?.errorKind, messagesItem?.warning, messagesItem?.importedCount, messagesItem?.cancelled, messagesItem?.rolledBack, messagesItem?.coalesced]);
+  }, [messagesItem?.status, messagesItem?.error, messagesItem?.errorKind, messagesItem?.warning, messagesItem?.importedCount, messagesItem?.cancelled, messagesItem?.rolledBack, messagesItem?.coalesced, messagesItem?.busy]);
 
   // BACKLOG-2748: the "Cancelling..." state is cleared when the run leaves
   // 'running' — otherwise the NEXT import would render its Cancel button
@@ -2195,7 +2209,7 @@ export function MacOSMessagesImportSettings({
         <div
           data-testid="import-result"
           className={`relative mb-3 p-2 pr-7 rounded text-xs ${
-            lastResult.cancelled || lastResult.coalesced || lastResult.refusedForDiskSpace
+            lastResult.cancelled || lastResult.coalesced || lastResult.busy || lastResult.refusedForDiskSpace
               ? "bg-yellow-50 text-yellow-700 border border-yellow-200"
               : lastResult.success
                 ? "bg-green-50 text-green-700 border border-green-200"
@@ -2209,6 +2223,10 @@ export function MacOSMessagesImportSettings({
               already running". */}
           {lastResult.coalesced ? (
             <>An import is already running — this request joined it.</>
+          ) : lastResult.busy ? (
+            // BACKLOG-4274 P3 (MF3): the main process's text only (a placeholder
+            // until the owner words it); no count, no success sentence.
+            <>{lastResult.warning}</>
           ) : lastResult.cancelled ? (
             // BACKLOG-2775: a cancelled FORCE re-import kept nothing and lost
             // nothing — its clear and its re-import shared one transaction that
@@ -2279,7 +2297,7 @@ export function MacOSMessagesImportSettings({
               the import result carries. The clause is still stripped from the
               warning channel on arrival (`stripStaleCapClause`) because this
               strip does not carry that sentence at all. */}
-          {lastResult.success && !lastResult.cancelled && lastCoverage && (
+          {lastResult.success && !lastResult.cancelled && !lastResult.busy && lastCoverage && (
             <span data-testid="import-coverage" className="text-gray-700">
               {" "}
               Your store now covers{" "}
@@ -2301,7 +2319,7 @@ export function MacOSMessagesImportSettings({
               e.g. the pre-flight refused the attachment copy for disk space.
               BACKLOG-2749: the orchestrator's cap clause has already been
               stripped from this string — see `stripStaleCapClause`. */}
-          {lastResult.success && lastResult.warning && (
+          {lastResult.success && !lastResult.busy && lastResult.warning && (
             <span data-testid="import-warning" className="block mt-1 text-amber-700">
               {lastResult.warning}
             </span>

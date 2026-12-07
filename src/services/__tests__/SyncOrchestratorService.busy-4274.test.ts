@@ -116,6 +116,18 @@ describe('BACKLOG-4274 P3 — busy from a background check shows as a warning', 
     expect(item?.warning).toBe('[P3-S1 busy-texts]');
     expect(item?.coalesced).toBeUndefined();
     expect(item?.error).toBeUndefined();
+    // MF3: typed, so the Settings strip and the dashboard branch on it, never on the text.
+    expect(item?.busy).toBe(true);
+    expect(item?.importedCount).toBeUndefined();
+  });
+
+  it('MF3: the busy flag does not outlive its run — the next successful run clears it', async () => {
+    importResult = { ...TEXTS_BUSY };
+    expect((await runLeg('messages'))?.busy).toBe(true);
+    importResult = { success: true, messagesImported: 5, messagesSkipped: 0 };
+    const item = await runLeg('messages');
+    expect(item?.busy).toBeUndefined();
+    expect(item?.importedCount).toBe(5);
   });
 
   it('messages leg pin: a coalesce (alreadyInProgress) is unchanged — no warning', async () => {
@@ -123,6 +135,7 @@ describe('BACKLOG-4274 P3 — busy from a background check shows as a warning', 
     const item = await runLeg('messages');
     expect(item?.coalesced).toBe(true);
     expect(item?.warning).toBeUndefined();
+    expect(item?.busy).toBeUndefined();
   });
 
   it('messages leg pin: a genuine failure still errors', async () => {
@@ -137,11 +150,13 @@ describe('BACKLOG-4274 P3 — busy from a background check shows as a warning', 
     expect(item?.status).toBe('complete');
     expect(item?.warning).toBe('[P3-S2 busy-email]');
     expect(item?.coalesced).toBeUndefined();
+    expect(item?.busy).toBe(true);
   });
 
   it('emails leg pin: a clean precache has no warning', async () => {
     const item = await runLeg('emails');
     expect(item?.status).toBe('complete');
     expect(item?.warning).toBeUndefined();
+    expect(item?.busy).toBeUndefined();
   });
 });

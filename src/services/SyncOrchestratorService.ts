@@ -166,6 +166,13 @@ export interface SyncItem {
    */
   coalesced?: boolean;
   /**
+   * BACKLOG-4274 P3 (PR-B review MF3): the click waited for a background check
+   * that did not stop, and nothing was imported or fetched. The item is
+   * `'complete'` with the placeholder in `warning` and no `importedCount`;
+   * surfaces must not report it as a success.
+   */
+  busy?: boolean;
+  /**
    * BACKLOG-2775: the cancelled run was a force re-import that rolled back.
    * `importedCount` is 0 and the store is byte-identical to before the run.
    */
@@ -265,6 +272,8 @@ export interface SyncResult {
    * {@link SyncItem.coalesced}.
    */
   coalesced?: boolean;
+  /** BACKLOG-4274 P3: refused because a background check did not stop. See {@link SyncItem.busy}. */
+  busy?: boolean;
 }
 
 /**
@@ -784,7 +793,7 @@ class SyncOrchestratorServiceClass {
       // clear the indeterminate flag and paint a determinate "100%" on a leg
       // that is still 'running' and has fetched nothing.
       logger.info('[SyncOrchestrator] Emails sync complete');
-      return busyWarning ? { warning: busyWarning } : undefined;
+      return busyWarning ? { warning: busyWarning, busy: true } : undefined;
     });
 
     // Register messages sync (macOS only - local iMessage database)
@@ -889,7 +898,7 @@ class SyncOrchestratorServiceClass {
           if (result.busyBackground) {
             logger.info('[SyncOrchestrator] Messages import refused: a background check did not stop in time');
             onProgress(100);
-            return { warning: result.error };
+            return { warning: result.error, busy: true };
           }
           // BACKLOG-2794: a COLLISION is not a failure, and like the cancel
           // above it has to be caught before the throw below.
@@ -1648,6 +1657,10 @@ class SyncOrchestratorServiceClass {
           // that did not happen — see `SyncItem.coalesced`.
           const coalesced =
             rawResult && typeof rawResult === 'object' ? rawResult.coalesced : undefined;
+          // BACKLOG-4274 P3 (MF3): refused by a background check that did not stop.
+          // Passed explicitly (undefined included) so it never outlives its run.
+          const busy =
+            rawResult && typeof rawResult === 'object' ? rawResult.busy : undefined;
 
           Sentry.addBreadcrumb({
             category: 'sync',
@@ -1662,7 +1675,7 @@ class SyncOrchestratorServiceClass {
           // Mark complete (clear phase), attach warning + imported count if returned
           // BACKLOG-2776: `cancelRequested` is cleared here — the request has been
           // served, and leaving it set would freeze the NEXT run's progress at 0.
-          this.updateQueueItem(type, { status: 'complete', progress: 100, phase: undefined, warning: warning || undefined, importedCount, cancelled, rolledBack, coalesced, cancelRequested: undefined });
+          this.updateQueueItem(type, { status: 'complete', progress: 100, phase: undefined, warning: warning || undefined, importedCount, cancelled, rolledBack, coalesced, busy, cancelRequested: undefined });
         } catch (error) {
           // Check if it was cancelled
           if (this.abortController?.signal.aborted) {
