@@ -626,6 +626,12 @@ describe("M9: a person's completed walk counts as the scheduler's walk (texts)",
     expect(w.scheduler.noteInteractiveWalk(A, "texts", Date.now(), { seed: 90, stored: 1 })).toBe(false);
   });
 
+  it("no seed, no adoption: noteInteractiveWalk refuses a texts walk whose seed was not read", async () => {
+    await w.start();
+    expect(w.scheduler.noteInteractiveWalk(A, "texts", Date.now(), { stored: 1 })).toBe(false);
+    expect(w.scheduler.noteInteractiveWalk(A, "texts", Date.now(), { seed: null, stored: 1 })).toBe(true); // an empty chat.db: MAX = null → 0
+  });
+
   it("should-fix 2: a person's walk that stored 0 owes the full link; one that stored rows does not", async () => {
     T.personResult = { messagesImported: 0 };
     await syncFirstTexts();
@@ -733,9 +739,11 @@ describe("M9 email — choice 'gap round owed → the walk stays due'", () => {
   it("a person's run that left a GAP open (a gap round owed) is not adopted: the check's full walk stays due and walks it", async () => {
     M.personResult = {
       mailboxes: [
+        // A gap opened by an earlier truncated round; this run's top round completed and its 2 gap rounds did not
+        // close it (`complete` covers the top round only, emailSyncService.ts mailboxReports.push).
         mailbox({
-          complete: false,
-          truncated: true,
+          complete: true,
+          truncated: false,
           gapRounds: 2,
           carry: {
             mark: null,
