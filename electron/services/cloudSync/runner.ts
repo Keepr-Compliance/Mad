@@ -158,7 +158,7 @@ export interface TodoActivity {
 }
 
 /** BACKLOG-4273: a pass that ends like this sends no todo activity (its earlier iterations' included). */
-const ACTIVITY_DROPPED: ReadonlySet<PassOutcome> = new Set<PassOutcome>(["wrong_account", "signed_out", "not_enabled", "other_computer"]);
+const ACTIVITY_DROPPED: ReadonlySet<PassOutcome> = new Set<PassOutcome>(["wrong_account", "signed_out", "identity_mismatch", "not_enabled", "other_computer"]);
 
 /** BACKLOG-4263 PR-4c (Q8): where one "Delete for good" stands after a try. */
 export type DealPurgeStatus =

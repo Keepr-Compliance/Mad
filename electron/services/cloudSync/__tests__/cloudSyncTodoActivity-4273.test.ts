@@ -316,7 +316,7 @@ describe(`BACKLOG-4273: the deals a pass changed [${DRIVER}]`, () => {
       expect(e.todoDeals).toHaveLength(1);
     });
 
-    it.each(["wrong_account", "signed_out", "not_enabled", "other_computer"] as const)(
+    it.each(["wrong_account", "signed_out", "identity_mismatch", "not_enabled", "other_computer"] as const)(
       "K9: the first iteration writes A, the second ends %s -> nothing is sent",
       async (outcome) => {
         const { e } = await synced();

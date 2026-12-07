@@ -527,8 +527,6 @@ class Page {
       guardHeld: true,
       refuseWhileRemovalPending: true,
     });
-    // BACKLOG-4273: the restored deal's checklists are back on this computer.
-    if (r.ok) this.touched(localId);
     return r.ok;
   }
 
