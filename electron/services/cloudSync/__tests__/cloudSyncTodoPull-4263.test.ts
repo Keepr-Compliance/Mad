@@ -386,6 +386,43 @@ describe(`Keepr Cloud todo puller [${DRIVER}]`, () => {
     });
   });
 
+  // ================================================================ C-W5b (BACKLOG-4273 K5)
+  describe("C-W5b: an AI app's change made while this computer is offline", () => {
+    it("is applied once on reconnect; the next pull applies nothing; a later AI change (the next number) is not skipped", async () => {
+      const { db, e } = await synced();
+      const t = e.server.transport;
+      // offline: every call fails as a network error
+      setTransport(e, async () => {
+        throw new Error("network");
+      });
+      e.server.aiSet(onlineItem(e, I1), "note", "from the app while offline");
+      await pass(e);
+      expect(item(db, I1)!.note).toBeNull();
+      // back online: the change is applied once
+      setTransport(e, t);
+      const before = pulls(e).length;
+      await pass(e);
+      expect(pulls(e).length).toBeGreaterThan(before);
+      expect(item(db, I1)!.note).toBe("from the app while offline");
+      const seq = cursor(db)!.last_seq;
+      const row = item(db, I1);
+      const state = shadow(db, I1);
+      // the next pull applies nothing (the cursor, the row and its shadow unchanged; nothing to send)
+      const again = pulls(e).length;
+      await pass(e);
+      expect(pulls(e).length).toBeGreaterThan(again);
+      expect(cursor(db)!.last_seq).toBe(seq);
+      expect(item(db, I1)).toEqual(row);
+      expect(shadow(db, I1)).toEqual(state);
+      expect(outbox(db)).toEqual([]);
+      // a later AI change takes the next number after the cursor; it must be fetched, not skipped
+      e.server.aiSet(onlineItem(e, I2), "note", "a later change");
+      await pass(e);
+      expect(item(db, I2)!.note).toBe("a later change");
+      expect(cursor(db)!.last_seq).toBeGreaterThan(seq);
+    });
+  });
+
   // ================================================================ CUR
   describe("CUR: the cursor pair and resync", () => {
     it("a full pull starts at 0 without a horizon; every later call sends the stored next_after and horizon; no pass restarts a full pull", async () => {

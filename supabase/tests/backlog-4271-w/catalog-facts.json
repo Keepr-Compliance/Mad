@@ -1,0 +1,995 @@
+{
+  "version": "20261203110001",
+  "scaffold": true,
+  "rules": {
+    "call_limit_s": 30,
+    "guard_bound_s": 3,
+    "stage_bound_s": 25,
+    "cut_after_s": 22,
+    "stage_budget_ms": 15000,
+    "hosted_body_max": 200000
+  },
+  "planned": {
+    "FXW1_connections_through_the_real_path": {
+      "kind": "fixture",
+      "plan": "plan 2.1, R2.7: KR read (approved with the switch off), KT todos, KX revoked, KF, KG",
+      "cost": "S",
+      "flags": []
+    },
+    "FXW2_deals_and_todos_through_producers": {
+      "kind": "fixture",
+      "plan": "plan 2.1: deals by cloud_upsert_deal, todos by cloud_todo_push as the desktop",
+      "cost": "S",
+      "flags": []
+    },
+    "OW4_reader_role_layer": {
+      "kind": "control",
+      "plan": "review M1: mcp_reader cannot log in, no API role is a member of it, postgres INHERIT FALSE",
+      "cost": "S",
+      "flags": []
+    },
+    "CW4bT_write_set_trigger_pin": {
+      "kind": "control",
+      "plan": "review M6.3: the non-internal triggers of every write-set table equal the traced list",
+      "cost": "S",
+      "flags": []
+    },
+    "CW3_read_scope_all_tools_read_only": {
+      "kind": "control",
+      "plan": "plan C-W3",
+      "cost": "M",
+      "flags": []
+    },
+    "CW8_switch_off_read_only": {
+      "kind": "control",
+      "plan": "plan C-W8",
+      "cost": "M",
+      "flags": []
+    },
+    "CW8_matrix": {
+      "kind": "control",
+      "plan": "plan C-W8 boundary sweep (switch x scope)",
+      "cost": "M",
+      "flags": []
+    },
+    "CW8_mcp_off_disabled": {
+      "kind": "control",
+      "plan": "plan C-W8 (MCP off)",
+      "cost": "M",
+      "flags": []
+    },
+    "CB_revoked": {
+      "kind": "control",
+      "plan": "plan C-W3x",
+      "cost": "S",
+      "flags": []
+    },
+    "CB_wrong_secret": {
+      "kind": "control",
+      "plan": "plan C-W3x; OW3",
+      "cost": "S",
+      "flags": []
+    },
+    "CB_resource_mismatch": {
+      "kind": "control",
+      "plan": "plan C-W3x",
+      "cost": "S",
+      "flags": []
+    },
+    "CB_expired_token": {
+      "kind": "control",
+      "plan": "review M4 (substitute S-W3)",
+      "cost": "S",
+      "flags": []
+    },
+    "CB_refresh_token_as_access": {
+      "kind": "control",
+      "plan": "review M4",
+      "cost": "S",
+      "flags": []
+    },
+    "CB_foreign_item_three_tools": {
+      "kind": "control",
+      "plan": "plan C-W3x",
+      "cost": "M",
+      "flags": []
+    },
+    "CB_foreign_token_on_own_item": {
+      "kind": "control",
+      "plan": "plan C-W3x",
+      "cost": "M",
+      "flags": []
+    },
+    "CB_org_member_not_owner": {
+      "kind": "control",
+      "plan": "review M3 (user G)",
+      "cost": "M",
+      "flags": []
+    },
+    "OW5_core_refuses_other_owner": {
+      "kind": "control",
+      "plan": "plan OW5 (as postgres with F's claims, R2.D2)",
+      "cost": "S",
+      "flags": []
+    },
+    "CW4_one_history_row_per_part": {
+      "kind": "control",
+      "plan": "plan C-W4",
+      "cost": "M",
+      "flags": []
+    },
+    "CW4_label_from_provider_not_client": {
+      "kind": "control",
+      "plan": "plan C-W4",
+      "cost": "M",
+      "flags": []
+    },
+    "CW4_two_apps_two_refs": {
+      "kind": "control",
+      "plan": "plan C-W4 (former C-W5c ii)",
+      "cost": "M",
+      "flags": []
+    },
+    "CW4_pull_carries_app": {
+      "kind": "control",
+      "plan": "plan C-W4 (needs 20261119100000)",
+      "cost": "M",
+      "flags": []
+    },
+    "CW4b_no_write_outside_set_update": {
+      "kind": "control",
+      "plan": "plan C-W4b, review M6",
+      "cost": "M",
+      "flags": []
+    },
+    "CW4b_no_write_outside_set_add": {
+      "kind": "control",
+      "plan": "plan C-W4b, review M6",
+      "cost": "M",
+      "flags": []
+    },
+    "CW4b_no_write_outside_set_remove": {
+      "kind": "control",
+      "plan": "plan C-W4b, review M6",
+      "cost": "M",
+      "flags": []
+    },
+    "CW4b_no_write_outside_set_restore": {
+      "kind": "control",
+      "plan": "plan C-W4b, review M6",
+      "cost": "M",
+      "flags": []
+    },
+    "CW4b_no_write_outside_set_refused": {
+      "kind": "control",
+      "plan": "plan C-W4b, review M6",
+      "cost": "M",
+      "flags": []
+    },
+    "CWA_partial_refusal_writes_nothing": {
+      "kind": "control",
+      "plan": "plan C-WA (ACID A)",
+      "cost": "M",
+      "flags": []
+    },
+    "CWR_replay_same_request_id": {
+      "kind": "control",
+      "plan": "plan C-WR",
+      "cost": "M",
+      "flags": []
+    },
+    "CWR_changed_arguments_new_write": {
+      "kind": "control",
+      "plan": "review M9 (pinned as today)",
+      "cost": "M",
+      "flags": []
+    },
+    "CWR_replay_uses_day_budget": {
+      "kind": "control",
+      "plan": "review M9 (pinned as today)",
+      "cost": "M",
+      "flags": []
+    },
+    "CWD_deleted_deal_is_removed": {
+      "kind": "control",
+      "plan": "plan C-WD",
+      "cost": "M",
+      "flags": []
+    },
+    "CWD_remove_restore_sweep": {
+      "kind": "control",
+      "plan": "plan C-WD",
+      "cost": "M",
+      "flags": []
+    },
+    "CWD_purged_deal_not_found": {
+      "kind": "control",
+      "plan": "review S1 (R2.D5)",
+      "cost": "M",
+      "flags": []
+    },
+    "CW5dx_remove_restore_inactive": {
+      "kind": "control",
+      "plan": "plan C-W5d-x (Q1)",
+      "cost": "M",
+      "flags": []
+    },
+    "CW5e_write_then_turn_off": {
+      "kind": "control",
+      "plan": "plan C-W5e-r",
+      "cost": "M",
+      "flags": []
+    },
+    "CWE_not_entitled": {
+      "kind": "control",
+      "plan": "review S2",
+      "cost": "M",
+      "flags": []
+    },
+    "CW7_title_edges_add": {
+      "kind": "control",
+      "plan": "plan C-W7 (R2.D1)",
+      "cost": "M",
+      "flags": []
+    },
+    "CW7_title_edges_update": {
+      "kind": "control",
+      "plan": "plan C-W7 (R2.D1)",
+      "cost": "M",
+      "flags": []
+    },
+    "CW7_title_multibyte": {
+      "kind": "control",
+      "plan": "review S3 (R2.D1)",
+      "cost": "M",
+      "flags": []
+    },
+    "CW7_title_empty_and_blank": {
+      "kind": "control",
+      "plan": "review S3",
+      "cost": "M",
+      "flags": []
+    },
+    "CW7_note_edges": {
+      "kind": "control",
+      "plan": "plan C-W7 (R2.D1)",
+      "cost": "M",
+      "flags": []
+    },
+    "CW7_day_cap_sweep": {
+      "kind": "control",
+      "plan": "plan C-W7",
+      "cost": "M",
+      "flags": []
+    },
+    "CW7_day_cap_counts_parts": {
+      "kind": "control",
+      "plan": "plan C-W7",
+      "cost": "M",
+      "flags": []
+    },
+    "CWL_locked_deal_four_tools": {
+      "kind": "control",
+      "plan": "review M3 C-WL",
+      "cost": "M",
+      "flags": []
+    },
+    "CWL_lock_state_sweep": {
+      "kind": "control",
+      "plan": "review M3 C-WL (substitute S-W4)",
+      "cost": "M",
+      "flags": []
+    },
+    "CWU_unconfirmed_deal": {
+      "kind": "control",
+      "plan": "review M3 C-WU",
+      "cost": "M",
+      "flags": []
+    },
+    "CWN_note_shortened": {
+      "kind": "control",
+      "plan": "review M3 C-WN",
+      "cost": "M",
+      "flags": []
+    },
+    "CW4bC_notice_claim_after_write": {
+      "kind": "control",
+      "plan": "review M6.4: after an applied write the global notice claim returns no row the write made or changed",
+      "cost": "M",
+      "flags": []
+    },
+    "CWB1_block_lock_timeout_in_force": {
+      "kind": "control",
+      "plan": "review \u00a72 C-WB1: every item and head write inside the block runs under lock_timeout 2s; the caller's own value is back after the call",
+      "cost": "M",
+      "flags": []
+    },
+    "CWB2_block_lock_wait_answers_busy": {
+      "kind": "control",
+      "plan": "review \u00a72 C-WB2 (S-W2): a lock error at the item write -> exactly busy for all four tools, nothing written, call log busy",
+      "cost": "M",
+      "flags": []
+    },
+    "CWB3_counter_wait_answers_busy": {
+      "kind": "control",
+      "plan": "review \u00a72 C-WB3 (S-W2): the day counter upsert runs under 1s; a lock error there -> busy, nothing counted or written",
+      "cost": "M",
+      "flags": []
+    },
+    "CW5a_head_taken_before_item_write": {
+      "kind": "control",
+      "plan": "plan C-W5a-o: an item row that takes a feed number finds the head already advanced to it",
+      "cost": "M",
+      "flags": []
+    },
+    "CW5e_settings_locked_before_connection_row": {
+      "kind": "control",
+      "plan": "plan C-W5e-o (S-W6): the caller's settings row is locked before _mcp_enter updates the connection row",
+      "cost": "M",
+      "flags": []
+    },
+    "CWP_purged_item_not_restorable": {
+      "kind": "control",
+      "plan": "review M5, S1 (S-W1 + the daily purge): a purged item answers not_restorable to restore and not_found to update and remove; 29 d 23 h is restored",
+      "cost": "M",
+      "flags": []
+    },
+    "W3m_gate_ignores_scope": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W3m_gate_ignores_scope",
+      "cost": "M",
+      "flags": []
+    },
+    "W3m2_call_gate_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W3m2_call_gate_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "W8m_writes_on_true": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W8m_writes_on_true",
+      "cost": "M",
+      "flags": []
+    },
+    "W8m2_enter_enabled_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W8m2_enter_enabled_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "OWm_secret_ignored": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: OWm_secret_ignored",
+      "cost": "M",
+      "flags": []
+    },
+    "CORE_owner_item2": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: CORE_owner_item2",
+      "cost": "M",
+      "flags": []
+    },
+    "EXPm2_expiry_dropped_both": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: EXPm2_expiry_dropped_both",
+      "cost": "M",
+      "flags": []
+    },
+    "EXPm_expiry_dropped_enter_only": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: EXPm_expiry_dropped_enter_only",
+      "cost": "M",
+      "flags": []
+    },
+    "KINDm2_kind_dropped_both": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: KINDm2_kind_dropped_both",
+      "cost": "M",
+      "flags": []
+    },
+    "OW5m_core_owner": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: OW5m_core_owner",
+      "cost": "M",
+      "flags": []
+    },
+    "W4m_kind_cloud_user": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W4m_kind_cloud_user",
+      "cost": "M",
+      "flags": []
+    },
+    "W4m_label_client_name": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W4m_label_client_name",
+      "cost": "M",
+      "flags": []
+    },
+    "W4m_ref_first_connection": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W4m_ref_first_connection",
+      "cost": "M",
+      "flags": []
+    },
+    "W5am_ai_base_null": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W5am_ai_base_null",
+      "cost": "M",
+      "flags": []
+    },
+    "W4m_part_app_null": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W4m_part_app_null",
+      "cost": "M",
+      "flags": []
+    },
+    "W4bm_notice_insert": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W4bm_notice_insert",
+      "cost": "M",
+      "flags": []
+    },
+    "W4bm2_history_trigger_notice": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W4bm2_history_trigger_notice",
+      "cost": "M",
+      "flags": []
+    },
+    "ATm_partial_kept": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: ATm_partial_kept",
+      "cost": "M",
+      "flags": []
+    },
+    "RPm_op_id_random": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: RPm_op_id_random",
+      "cost": "M",
+      "flags": []
+    },
+    "CWDm_ai_on_removed": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: CWDm_ai_on_removed",
+      "cost": "M",
+      "flags": []
+    },
+    "W5dxm_inactive_skips_removed": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W5dxm_inactive_skips_removed",
+      "cost": "M",
+      "flags": []
+    },
+    "CWEm_entitled_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: CWEm_entitled_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "W7m_add_title_cap": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W7m_add_title_cap",
+      "cost": "M",
+      "flags": []
+    },
+    "W7m_upd_title_cap": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W7m_upd_title_cap",
+      "cost": "M",
+      "flags": []
+    },
+    "W7m_add_title_bytes": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W7m_add_title_bytes",
+      "cost": "M",
+      "flags": []
+    },
+    "W7m_core_title_300": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W7m_core_title_300",
+      "cost": "M",
+      "flags": []
+    },
+    "W7m_core_note_4000": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W7m_core_note_4000",
+      "cost": "M",
+      "flags": []
+    },
+    "W7m_day_bump_removed": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W7m_day_bump_removed",
+      "cost": "M",
+      "flags": []
+    },
+    "W7m_day_counts_calls": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W7m_day_counts_calls",
+      "cost": "M",
+      "flags": []
+    },
+    "CWLm_lock_ai_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: CWLm_lock_ai_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "CWLm_add_lock_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: CWLm_add_lock_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "CWLm_submission_order": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: CWLm_submission_order",
+      "cost": "M",
+      "flags": []
+    },
+    "CWUm_confirmed_op_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: CWUm_confirmed_op_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "CWUm_confirmed_create_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: CWUm_confirmed_create_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "CWNm_note_shortened_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: CWNm_note_shortened_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "OW4m_reader_granted_to_anon": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: OW4m_reader_granted_to_anon",
+      "cost": "M",
+      "flags": []
+    },
+    "WBm_block_timeout_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: WBm_block_timeout_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "WBm_block_restore_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: WBm_block_restore_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "WBm_busy_handler_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: WBm_busy_handler_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "WBm_counter_handler_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: WBm_counter_handler_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "WBm_counter_timeout_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: WBm_counter_timeout_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "W5am2_head_bypassed": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W5am2_head_bypassed",
+      "cost": "M",
+      "flags": []
+    },
+    "W5em_settings_first_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W5em_settings_first_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "CWPm_purged_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: CWPm_purged_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "CBm_resource_dropped_both": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: CBm_resource_dropped_both",
+      "cost": "M",
+      "flags": []
+    },
+    "W4bm_refused_notice": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W4bm_refused_notice",
+      "cost": "M",
+      "flags": []
+    },
+    "RPm_args_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: RPm_args_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "CW5em_turnoff_disconnect_dropped": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: CW5em_turnoff_disconnect_dropped",
+      "cost": "M",
+      "flags": []
+    },
+    "W7m_core_title_empty": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W7m_core_title_empty",
+      "cost": "M",
+      "flags": []
+    },
+    "CORE_owner_item2_on_KF": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: CORE_owner_item2_on_KF",
+      "cost": "M",
+      "flags": []
+    },
+    "CORE_owner_item2_on_KG": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: CORE_owner_item2_on_KG",
+      "cost": "M",
+      "flags": []
+    },
+    "W8m_writes_on_true_matrix": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W8m_writes_on_true_matrix",
+      "cost": "M",
+      "flags": []
+    },
+    "W4bm_notice_insert_add": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W4bm_notice_insert_add",
+      "cost": "M",
+      "flags": []
+    },
+    "W4bm_notice_insert_remove": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W4bm_notice_insert_remove",
+      "cost": "M",
+      "flags": []
+    },
+    "W4bm_notice_insert_restore": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W4bm_notice_insert_restore",
+      "cost": "M",
+      "flags": []
+    },
+    "W4bm2_history_trigger_notice_pin": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: W4bm2_history_trigger_notice_pin",
+      "cost": "M",
+      "flags": []
+    },
+    "OW4m2_reader_inherited_by_postgres": {
+      "kind": "mutant",
+      "plan": "plan 2.3 / review: OW4m2_reader_inherited_by_postgres",
+      "cost": "M",
+      "flags": []
+    },
+    "CORE_owner_item_single": {
+      "kind": "equivalent",
+      "plan": "Q-2: the item owner conjunct alone is implied by the deal owner check",
+      "cost": "M",
+      "flags": []
+    },
+    "EXPm_expiry_dropped_call_only": {
+      "kind": "equivalent",
+      "plan": "review M4: layered (_mcp_enter still refuses)",
+      "cost": "M",
+      "flags": []
+    },
+    "WBm_core_head_timeout_dropped": {
+      "kind": "equivalent",
+      "plan": "review \u00a72: layered (M2 :827 still bounds the head wait)",
+      "cost": "M",
+      "flags": []
+    },
+    "W5am_seq_lock_dropped": {
+      "kind": "equivalent",
+      "plan": "review M8: not separable by C-W5a-o (classification run)",
+      "cost": "M",
+      "flags": []
+    },
+    "OW2_anon_markers_above_the_five_functions": {
+      "kind": "static",
+      "plan": "plan OW2",
+      "cost": "S",
+      "flags": []
+    },
+    "PIN1_guard_pins_equal_derivation": {
+      "kind": "static",
+      "plan": "R2.4: the guard's pinned bodies equal the last bodies of the migrations",
+      "cost": "S",
+      "flags": []
+    },
+    "MUT1_every_mutant_applies_once": {
+      "kind": "static",
+      "plan": "plan 2.3: each anchor matches exactly once in its last body",
+      "cost": "S",
+      "flags": []
+    },
+    "AL1_no_table_alias_is_a_variable": {
+      "kind": "static",
+      "plan": "RUN A issue 4: no table alias equals a PL/pgSQL variable in scope (a run-time ambiguity)",
+      "cost": "S",
+      "flags": []
+    },
+    "MUT2_every_control_has_a_mutant_or_pin": {
+      "kind": "static",
+      "plan": "build review B1: every control unit is named by a built mutant unit, or recorded in PINNED_NO_MUTANT with a reason (at most 5)",
+      "cost": "S",
+      "flags": []
+    }
+  },
+  "stages": {
+    "fixtures": {
+      "class": "2",
+      "estimate_ms": 2100,
+      "units": [
+        "FXW1_connections_through_the_real_path",
+        "FXW2_deals_and_todos_through_producers"
+      ],
+      "files": [
+        "harness-wr-fixtures.sql"
+      ]
+    },
+    "structure": {
+      "class": "1",
+      "estimate_ms": 2100,
+      "units": [
+        "OW4_reader_role_layer",
+        "CW4bT_write_set_trigger_pin"
+      ],
+      "files": [
+        "harness-wr-structure.sql"
+      ]
+    },
+    "controls-1": {
+      "class": "2",
+      "estimate_ms": 8900,
+      "units": [
+        "CW3_read_scope_all_tools_read_only",
+        "CW8_switch_off_read_only",
+        "CW8_matrix",
+        "CW8_mcp_off_disabled",
+        "CB_revoked",
+        "CB_wrong_secret",
+        "CB_resource_mismatch",
+        "CB_expired_token",
+        "CB_refresh_token_as_access",
+        "CB_foreign_item_three_tools",
+        "CB_foreign_token_on_own_item",
+        "CB_org_member_not_owner",
+        "OW5_core_refuses_other_owner"
+      ],
+      "files": [
+        "harness-wr-controls-1.sql"
+      ]
+    },
+    "controls-2": {
+      "class": "2",
+      "estimate_ms": 9500,
+      "units": [
+        "CW4_one_history_row_per_part",
+        "CW4_label_from_provider_not_client",
+        "CW4_two_apps_two_refs",
+        "CW4_pull_carries_app",
+        "CW4b_no_write_outside_set_update",
+        "CW4b_no_write_outside_set_add",
+        "CW4b_no_write_outside_set_remove",
+        "CW4b_no_write_outside_set_restore",
+        "CW4b_no_write_outside_set_refused",
+        "CWA_partial_refusal_writes_nothing"
+      ],
+      "files": [
+        "harness-wr-controls-2.sql"
+      ]
+    },
+    "controls-3": {
+      "class": "2",
+      "estimate_ms": 8700,
+      "units": [
+        "CWR_replay_same_request_id",
+        "CWR_changed_arguments_new_write",
+        "CWR_replay_uses_day_budget",
+        "CWD_deleted_deal_is_removed",
+        "CWD_remove_restore_sweep",
+        "CWD_purged_deal_not_found",
+        "CW5dx_remove_restore_inactive",
+        "CW5e_write_then_turn_off",
+        "CWE_not_entitled"
+      ],
+      "files": [
+        "harness-wr-controls-3.sql"
+      ]
+    },
+    "controls-4": {
+      "class": "2",
+      "estimate_ms": 10300,
+      "units": [
+        "CW7_title_edges_add",
+        "CW7_title_edges_update",
+        "CW7_title_multibyte",
+        "CW7_title_empty_and_blank",
+        "CW7_note_edges",
+        "CW7_day_cap_sweep",
+        "CW7_day_cap_counts_parts",
+        "CWL_locked_deal_four_tools",
+        "CWL_lock_state_sweep",
+        "CWU_unconfirmed_deal",
+        "CWN_note_shortened"
+      ],
+      "files": [
+        "harness-wr-controls-4.sql"
+      ]
+    },
+    "controls-5": {
+      "class": "DRY-RUN ONLY",
+      "estimate_ms": 2300,
+      "units": [
+        "CW4bC_notice_claim_after_write"
+      ],
+      "files": [
+        "harness-wr-controls-5.sql"
+      ]
+    },
+    "controls-6": {
+      "class": "DRY-RUN ONLY",
+      "estimate_ms": 6300,
+      "units": [
+        "CWB1_block_lock_timeout_in_force",
+        "CWB2_block_lock_wait_answers_busy",
+        "CWB3_counter_wait_answers_busy",
+        "CW5a_head_taken_before_item_write",
+        "CW5e_settings_locked_before_connection_row",
+        "CWP_purged_item_not_restorable"
+      ],
+      "files": [
+        "harness-wr-controls-6.sql"
+      ]
+    },
+    "mutants-1": {
+      "class": "DRY-RUN ONLY",
+      "estimate_ms": 13800,
+      "units": [
+        "W3m_gate_ignores_scope",
+        "W3m2_call_gate_dropped",
+        "W8m_writes_on_true",
+        "W8m2_enter_enabled_dropped",
+        "OWm_secret_ignored",
+        "CORE_owner_item_single",
+        "CORE_owner_item2",
+        "EXPm2_expiry_dropped_both",
+        "EXPm_expiry_dropped_call_only",
+        "EXPm_expiry_dropped_enter_only",
+        "KINDm2_kind_dropped_both",
+        "OW5m_core_owner",
+        "CORE_owner_item2_on_KF",
+        "CORE_owner_item2_on_KG",
+        "CBm_resource_dropped_both",
+        "N0_noop"
+      ],
+      "files": [
+        "harness-wr-mutants-1.sql"
+      ]
+    },
+    "mutants-2": {
+      "class": "DRY-RUN ONLY",
+      "estimate_ms": 13000,
+      "units": [
+        "W4m_kind_cloud_user",
+        "W4m_label_client_name",
+        "W4m_ref_first_connection",
+        "W5am_ai_base_null",
+        "W4m_part_app_null",
+        "W4bm_notice_insert",
+        "W4bm2_history_trigger_notice",
+        "ATm_partial_kept",
+        "RPm_op_id_random",
+        "W4bm_notice_insert_add",
+        "W4bm_notice_insert_remove",
+        "W4bm_notice_insert_restore",
+        "W4bm_refused_notice",
+        "W4bm2_history_trigger_notice_pin",
+        "N0_noop"
+      ],
+      "files": [
+        "harness-wr-mutants-2.sql"
+      ]
+    },
+    "mutants-3": {
+      "class": "DRY-RUN ONLY",
+      "estimate_ms": 12200,
+      "units": [
+        "CWDm_ai_on_removed",
+        "W5dxm_inactive_skips_removed",
+        "CWEm_entitled_dropped",
+        "W7m_add_title_cap",
+        "W7m_upd_title_cap",
+        "W7m_add_title_bytes",
+        "W7m_core_title_300",
+        "W7m_core_note_4000",
+        "W7m_day_bump_removed",
+        "W7m_day_counts_calls",
+        "RPm_args_dropped",
+        "CW5em_turnoff_disconnect_dropped",
+        "W7m_core_title_empty",
+        "N0_noop"
+      ],
+      "files": [
+        "harness-wr-mutants-3.sql"
+      ]
+    },
+    "mutants-4": {
+      "class": "DRY-RUN ONLY",
+      "estimate_ms": 9000,
+      "units": [
+        "CWLm_lock_ai_dropped",
+        "CWLm_add_lock_dropped",
+        "CWLm_submission_order",
+        "CWUm_confirmed_op_dropped",
+        "CWUm_confirmed_create_dropped",
+        "CWNm_note_shortened_dropped",
+        "OW4m_reader_granted_to_anon",
+        "W8m_writes_on_true_matrix",
+        "OW4m2_reader_inherited_by_postgres",
+        "N0_noop"
+      ],
+      "files": [
+        "harness-wr-mutants-4.sql"
+      ]
+    },
+    "mutants-5": {
+      "class": "DRY-RUN ONLY",
+      "estimate_ms": 9800,
+      "units": [
+        "WBm_block_timeout_dropped",
+        "WBm_block_restore_dropped",
+        "WBm_core_head_timeout_dropped",
+        "WBm_busy_handler_dropped",
+        "WBm_counter_handler_dropped",
+        "WBm_counter_timeout_dropped",
+        "W5am2_head_bypassed",
+        "W5am_seq_lock_dropped",
+        "W5em_settings_first_dropped",
+        "CWPm_purged_dropped",
+        "N0_noop"
+      ],
+      "files": [
+        "harness-wr-mutants-5.sql"
+      ]
+    }
+  },
+  "static": [
+    "OW2_anon_markers_above_the_five_functions",
+    "PIN1_guard_pins_equal_derivation",
+    "MUT1_every_mutant_applies_once",
+    "AL1_no_table_alias_is_a_variable",
+    "MUT2_every_control_has_a_mutant_or_pin"
+  ],
+  "files": {
+    "supabase/tests/backlog-4271-w/harness-wr-controls-1.sql": "1977835f02b92a5d0cf6ed856b48ef0f",
+    "supabase/tests/backlog-4271-w/harness-wr-controls-2.sql": "bab2498ef97c853609a35a84a68b2deb",
+    "supabase/tests/backlog-4271-w/harness-wr-controls-3.sql": "9a0747f2b6fd67bd2746f044380bbe81",
+    "supabase/tests/backlog-4271-w/harness-wr-controls-4.sql": "77aa06f02561c1ed02985fe82277b287",
+    "supabase/tests/backlog-4271-w/harness-wr-controls-5.sql": "daf4937f9403647481edf195be0379cf",
+    "supabase/tests/backlog-4271-w/harness-wr-controls-6.sql": "e4fef539e1544ccf77fd5c5107c562c9",
+    "supabase/tests/backlog-4271-w/harness-wr-fixtures.sql": "ee600aca2a62b83329f2f65e5a776873",
+    "supabase/tests/backlog-4271-w/harness-wr-mutants-1.sql": "3a7bf604d432b64685bc341724515594",
+    "supabase/tests/backlog-4271-w/harness-wr-mutants-2.sql": "d1cdaf827a1db2f64d0731c898574ddd",
+    "supabase/tests/backlog-4271-w/harness-wr-mutants-3.sql": "1a8188f535bee88fbe7a5fccc956b3a5",
+    "supabase/tests/backlog-4271-w/harness-wr-mutants-4.sql": "dea29ba95f9c201886cb7e10f539d05e",
+    "supabase/tests/backlog-4271-w/harness-wr-mutants-5.sql": "f31dd483bb1dd01931ec19392f65d3b4",
+    "supabase/tests/backlog-4271-w/harness-wr-structure.sql": "2f7a3d35b5863501a03de16347cf9eeb"
+  }
+}

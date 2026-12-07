@@ -1382,7 +1382,9 @@ jobs:
   # Pushes to int-portal/** are excluded by this workflow's triggers, so on those
   # branches this job runs on pull requests only.
   # Split into parallel parts (BACKLOG-4272); limits about 2.5x each part's local run: kit selftest 885 s, kit control
-  # 886 s, backlog-4271-m1 2239 s, the rest 46 s (10 min floor). The final job below keeps the status name.
+  # 886 s, backlog-4271-m1 2239 s, the rest 46 s (10 min floor); BACKLOG-4273 K5: backlog-4271-w (check, selftest, the
+  # two-session pair's check and selftest) 845 s (selftest 823 s), its negative control 819 s. The final job below keeps the
+  # status name. backlog-4271-w's `check --pr` is in part w since its dry-run window and RUN C were recorded.
   harness-python-gates-part:
     name: Harness Python Gates part ${{ matrix.part }}
     needs: check-changes
@@ -1405,6 +1407,10 @@ jobs:
             timeout: 60
           - part: rest
             timeout: 10
+          - part: w
+            timeout: 35
+          - part: w-control
+            timeout: 35
     steps:
       - name: Checkout code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -1453,6 +1459,16 @@ jobs:
                 gate "$T/$d/gen.py" selftest
                 negative "$T/$d/gen.py" selftest --control-green-ok
               done
+              ;;
+            w)
+              gate "$T/backlog-4271-w/gen.py" check
+              gate "$T/backlog-4271-w/gen.py" check --pr
+              gate "$T/backlog-4271-w/gen.py" selftest
+              gate "$T/backlog-4271-w/two-session/wbp.py" check
+              gate "$T/backlog-4271-w/two-session/wbp.py" selftest
+              ;;
+            w-control)
+              negative "$T/backlog-4271-w/gen.py" selftest --control-green-ok
               ;;
             rest)
               gate "$T/backlog-4263-sync2-t/call_shape.py" selftest
