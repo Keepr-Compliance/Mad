@@ -510,6 +510,9 @@ class MacOSMessagesImportService {
         duration: 0,
         error: "Import already in progress",
         alreadyInProgress: true,
+        // BACKLOG-4274 P3: the flag is held by a background check (the Settings
+        // handler and the deal trigger report busy only for this refusal).
+        ...(this.importOwner === "background" ? { heldByBackground: true as const } : {}),
       };
     }
 
@@ -672,8 +675,13 @@ class MacOSMessagesImportService {
    * offering the button and this service setting `isImporting` reached nothing,
    * so the "Cancelling…" acknowledgement was a placebo and the user had to press
    * again — which is what the founder did.
+   *
+   * BACKLOG-4274 P3 (review M11): `armIfIdle: false` when the cancel channel already
+   * cancelled a click that was waiting for a background check. That click is the run
+   * the person meant; arming as well would cancel their next import started within
+   * 10 s. A run in flight is still stopped either way.
    */
-  requestCancellation(): void {
+  requestCancellation(options?: { armIfIdle?: boolean }): void {
     // BACKLOG-2797: a force run waiting for the previous run to stop is the run
     // the user is cancelling. Wake it so it returns cancelled.
     for (const wake of this.supersedeWaiters) wake();
@@ -684,6 +692,14 @@ class MacOSMessagesImportService {
         MacOSMessagesImportService.SERVICE_NAME
       );
       this.abortController?.abort();
+      return;
+    }
+
+    if (options?.armIfIdle === false) {
+      logService.info(
+        "Import cancellation reached a click waiting for a background check; nothing armed",
+        MacOSMessagesImportService.SERVICE_NAME
+      );
       return;
     }
 

@@ -47,6 +47,14 @@ import type { MessageAttachmentMeta, TextAttachmentDataResult } from "../types/i
 import { sendToMainWindow } from "../windowRegistry";
 import { handleBusy } from "../utils/busyIpc";
 import { recordMacImportRun } from "../services/macImportMarker";
+import { cancelInteractiveWaiters, waitForBackground } from "../services/backgroundSync/interactiveWait";
+
+/**
+ * BACKLOG-4274 P3: the error (and the orchestrator's warning) when a click waited for a
+ * background check, the check did not stop, and the service still refused. Placeholder S1:
+ * the wording is the owner's and not decided.
+ */
+export const BUSY_TEXTS_MESSAGE = "[P3-S1 busy-texts]";
 
 /**
  * Attachment info with base64 data for IPC transfer (TASK-1012)
@@ -236,6 +244,28 @@ export function registerMessageImportHandlers(): void {
         },
       });
 
+      // BACKLOG-4274 P3: wait for a running background check instead of being refused by it.
+      // After the user check and the plan, so a click that would import nothing aborts nothing.
+      const wait = await waitForBackground("texts", validUserId);
+      if (wait.result === "cancelled") {
+        logService.info("macOS Messages import cancelled while waiting for a background check", "MessageImportHandlers");
+        // Nothing ran: the same shape as a run cancelled before it changed anything.
+        return {
+          success: false,
+          messagesImported: 0,
+          messagesSkipped: 0,
+          attachmentsImported: 0,
+          attachmentsUpdated: 0,
+          attachmentsSkipped: 0,
+          duration: 0,
+          error: "Import cancelled",
+          cancelled: true,
+          rolledBack: true,
+        };
+      }
+      // M4: on "timeout" the importer is called WITHOUT a lease; the service resets a hung run.
+      const lease = wait.result === "ok" ? wait.lease : null;
+
       // TASK-1710: Track import start time for elapsed time calculation
       importStartTime = Date.now();
 
@@ -249,11 +279,30 @@ export function registerMessageImportHandlers(): void {
       };
 
       try {
-        const result = await macOSMessagesImportService.importMessages(
-          validUserId,
-          onProgress,
-          plan
-        );
+        let result: MacOSImportResult;
+        try {
+          result = await macOSMessagesImportService.importMessages(
+            validUserId,
+            onProgress,
+            plan
+          );
+        } finally {
+          // Released when the import returns, before recency and the fire-and-forget link.
+          lease?.release();
+        }
+
+        // BACKLOG-4274 P3 (M4): the wait timed out and the background check still holds the
+        // service. Typed busy, never `alreadyInProgress` (the orchestrator would show "done").
+        if (wait.result === "timeout" && !result.success && result.alreadyInProgress && result.heldByBackground) {
+          logService.warn(
+            "macOS Messages import refused: a background check did not stop in time",
+            "MessageImportHandlers"
+          );
+          const { alreadyInProgress: _coalesce, heldByBackground: _owner, ...rest } = result;
+          void _coalesce;
+          void _owner;
+          return { ...rest, success: false, busyBackground: true, error: BUSY_TEXTS_MESSAGE };
+        }
 
         if (result.success) {
           // BACKLOG-3892 W1: when this completed run started = Mac's "last synced".
@@ -642,7 +691,11 @@ export function registerMessageImportHandlers(): void {
    */
   ipcMain.on(MESSAGES_IMPORT_CANCEL_CHANNEL, () => {
     logService.info("Import cancel requested via IPC", "MessageImportHandlers");
-    macOSMessagesImportService.requestCancellation();
+    // BACKLOG-4274 P3 (M11): a click waiting for a background check is the run the person is
+    // cancelling. Flip it first; when one was flipped, do not arm a cancel for the next run
+    // (a re-click within 10 s would be cancelled at once). A run already in flight still stops.
+    const flipped = cancelInteractiveWaiters("texts");
+    macOSMessagesImportService.requestCancellation(flipped > 0 ? { armIfIdle: false } : undefined);
   });
 
   /**

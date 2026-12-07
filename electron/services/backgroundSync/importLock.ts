@@ -152,3 +152,17 @@ export class ImportLock {
     };
   }
 }
+
+/**
+ * BACKLOG-4274 P3: the lock installed for this launch (cloudSyncHandlers sets it beside its own
+ * `getImportLock`), or null. Read by `interactiveWait.ts`, which must not load the cloud-sync graph.
+ */
+let installedLock: ImportLock | null = null;
+
+export function installImportLock(lock: ImportLock | null): void {
+  installedLock = lock;
+}
+
+export function installedImportLock(): ImportLock | null {
+  return installedLock;
+}

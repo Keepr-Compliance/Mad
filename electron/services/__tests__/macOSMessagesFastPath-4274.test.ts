@@ -298,6 +298,23 @@ macOnly("C-FAST-10: cancel is run-scoped", () => {
     expect(wasCancelled(await macOSMessagesImportService.importMessages("u1", undefined, plan()))).toBe(false);
   });
 
+  it("M11 (BACKLOG-4274 P3, service half): a cancel that already stopped a waiting click (armIfIdle false) arms nothing; a re-click within 10 s imports", async () => {
+    macOSMessagesImportService.requestCancellation({ armIfIdle: false });
+    expect(svc.pendingCancellationAt).toBeNull();
+    const reclick = await macOSMessagesImportService.importMessages("u1", undefined, plan());
+    expect(reclick.success).toBe(true);
+    expect(wasCancelled(reclick)).toBe(false);
+    expect(storeCalls).toBe(1);
+  });
+
+  it("M11 (service half): armIfIdle false still stops a run in flight", async () => {
+    const { running, release } = await startHeld();
+    macOSMessagesImportService.requestCancellation({ armIfIdle: false });
+    release();
+    expect(wasCancelled(await running)).toBe(true);
+    expect(svc.pendingCancellationAt).toBeNull();
+  });
+
   /** Start a run and resolve once it is inside storage (in flight). */
   async function startHeld(
     options?: { background?: boolean; signal?: AbortSignal },

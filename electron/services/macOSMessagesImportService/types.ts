@@ -240,6 +240,18 @@ export interface MacOSImportResult {
    */
   alreadyInProgress?: boolean;
   /**
+   * BACKLOG-4274 P3: set with `alreadyInProgress` when the run holding the service
+   * is a background check (not another interactive import).
+   */
+  heldByBackground?: true;
+  /**
+   * BACKLOG-4274 P3: a click waited for a background check, the check did not stop,
+   * and the service still refused. `success` is false and `alreadyInProgress` is NOT
+   * set, so the orchestrator never coalesces it as done. `error` carries the
+   * placeholder the person sees (S1).
+   */
+  busyBackground?: true;
+  /**
    * BACKLOG-2743: Set when the pre-flight free-space check refused the
    * attachment copy. The messages themselves ARE imported (this is why the
    * result still reports success) — only the attachment files were skipped.

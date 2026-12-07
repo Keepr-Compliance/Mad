@@ -228,6 +228,11 @@ export interface WindowApiMessages {
      * turning the refusal into a red error row.
      */
     alreadyInProgress?: boolean;
+    /**
+     * BACKLOG-4274 P3: refused because a background check would not stop within the
+     * wait. Not a coalesce and not a failure: the leg shows `error` as a warning.
+     */
+    busyBackground?: boolean;
     /** BACKLOG-2743: pre-flight free-space check refused the attachment copy */
     attachmentsRefusedForSpace?: AttachmentsRefusedForSpace;
     /**
