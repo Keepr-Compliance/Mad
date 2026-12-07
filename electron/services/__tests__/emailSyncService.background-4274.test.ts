@@ -1587,7 +1587,11 @@ describe("the background check on the real service", () => {
     mockOutlookSearch.mockReset();
     mockOutlookSearch.mockRejectedValueOnce(cantReach).mockResolvedValue([]);
     let now = Date.parse("2026-07-03T09:00:00.000Z");
-    const { check } = realServiceCheck({ now: () => now });
+    // A stable token row, so a token pause (if one were recorded) would hold.
+    const { check } = realServiceCheck({
+      now: () => now,
+      readTokenStamp: async () => ({ id: OUTLOOK_ACCT, grantedAt: "2026-06-01T00:00:00.000Z" }),
+    });
     await check.run(USER, { full: false, signal: new AbortController().signal });
     const searchesAfterFirst = mockOutlookSearch.mock.calls.length;
     expect(searchesAfterFirst).toBeGreaterThanOrEqual(1);
