@@ -290,3 +290,122 @@ describe("BACKLOG-4274 R1 — Outlook requests after the store take the run's si
     expect(calls).toHaveLength(0);
   });
 });
+
+describe("BACKLOG-4274 R1 (MF-4) — the address repair in Outlook initialize takes the run's signal", () => {
+  const ROW_NO_ADDRESS = {
+    id: "tok-1",
+    access_token: "old-at",
+    refresh_token: "old-rt",
+    token_expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    connected_email_address: null,
+    scopes_granted: "[]",
+  };
+
+  /** `/me` answers via `me(n)` (n = 1 for the first call); the token URL via `token`. */
+  function stageRepair(
+    ctrl: AbortController,
+    me: (n: number, signal: AbortSignal | undefined) => Promise<Response>,
+    token: (signal: AbortSignal | undefined) => Promise<Response>,
+  ): void {
+    let meN = 0;
+    mockNetFetch.mockImplementation(async (input: unknown, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : (input as Request).url;
+      const signal = signalOf(input, init);
+      calls.push({ url, signal });
+      if (url.includes("graph.microsoft.com")) {
+        meN += 1;
+        // The click lands 100 ms after the repair's first request went out.
+        if (meN === 1) setTimeout(() => ctrl.abort(), 100);
+        return me(meN, signal);
+      }
+      return token(signal);
+    });
+  }
+
+  async function initSettle(ctrl: AbortController) {
+    const t0 = Date.now();
+    let settledAt: number | null = null;
+    let outcome: unknown;
+    const p = outlookFetchService
+      .initialize("user-4274", ctrl.signal)
+      .then(
+        (v) => {
+          outcome = v;
+        },
+        (e: unknown) => {
+          outcome = e;
+        },
+      )
+      .finally(() => {
+        settledAt = Date.now() - t0;
+      });
+    for (let i = 0; i < 200 && settledAt === null; i += 1) {
+      await jest.advanceTimersByTimeAsync(250);
+    }
+    await p;
+    return { outcome, ms: settledAt as unknown as number };
+  }
+
+  beforeEach(() => {
+    mockDb.getOAuthToken.mockResolvedValue(ROW_NO_ADDRESS as never);
+  });
+
+  it("C-R1-REPAIR (a): /me hangs, abort at +100 ms -> initialize returns at once, no address written", async () => {
+    const ctrl = new AbortController();
+    stageRepair(ctrl, (_n, s) => hang(s), (s) => hang(s));
+    const { outcome, ms } = await initSettle(ctrl);
+    expect(outcome).toBe(true);
+    expect(ms).toBeLessThan(1_000);
+    expect(mockDb.updateOAuthToken).not.toHaveBeenCalled();
+  });
+
+  it("C-R1-REPAIR (b): /me 401, the refresh answers at 2 s -> token stored, the retried /me is not sent", async () => {
+    const ctrl = new AbortController();
+    stageRepair(
+      ctrl,
+      (n, s) => (n === 1 ? Promise.resolve(json(GRAPH_401, 401)) : hang(s)),
+      async () => {
+        await new Promise((r) => setTimeout(r, 2_000));
+        return json(TOKEN_OK, 200);
+      },
+    );
+    const { outcome, ms } = await initSettle(ctrl);
+    expect(outcome).toBe(true);
+    expect(ms).toBeLessThan(3_000);
+    expect(graphCalls()).toHaveLength(1);
+    expect(mockDb.updateOAuthToken).toHaveBeenCalledTimes(1);
+    expect(mockDb.updateOAuthToken).toHaveBeenCalledWith(
+      "tok-1",
+      expect.objectContaining({ access_token: "new-at", refresh_token: "new-rt" }),
+    );
+  });
+
+  it("C-R1-REPAIR (c), the worst case: /me 401, the refresh never answers -> initialize returns at the refresh bound", async () => {
+    const ctrl = new AbortController();
+    stageRepair(
+      ctrl,
+      (n, s) => (n === 1 ? Promise.resolve(json(GRAPH_401, 401)) : hang(s)),
+      (s) => hang(s),
+    );
+    const { outcome, ms } = await initSettle(ctrl);
+    expect(outcome).toBe(true);
+    expect(ms).toBeGreaterThanOrEqual(MAILBOX_TOKEN_REFRESH_TIMEOUT_MS);
+    expect(ms).toBeLessThan(MAILBOX_TOKEN_REFRESH_TIMEOUT_MS + 1_000);
+    expect(graphCalls()).toHaveLength(1);
+    expect(mockDb.updateOAuthToken).not.toHaveBeenCalled();
+  });
+
+  it("no abort: the repair writes the address from /me (unchanged)", async () => {
+    const ctrl = new AbortController();
+    mockNetFetch.mockImplementation(async (input: unknown, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : (input as Request).url;
+      calls.push({ url, signal: signalOf(input, init) });
+      return json({ mail: "agent@example.test", userPrincipalName: "agent@example.test" }, 200);
+    });
+    const { outcome } = await initSettle(ctrl);
+    expect(outcome).toBe(true);
+    expect(mockDb.updateOAuthToken).toHaveBeenCalledWith("tok-1", {
+      connected_email_address: "agent@example.test",
+    });
+  });
+});

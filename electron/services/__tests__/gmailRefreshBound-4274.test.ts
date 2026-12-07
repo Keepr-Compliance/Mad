@@ -161,7 +161,11 @@ describe("BACKLOG-4274 R1 — Gmail token refresh bound (token URL only)", () =>
     const api = { url: "https://gmail.googleapis.com/gmail/v1/users/me/messages", retryConfig: { x: 1 } };
     expect(boundGoogleTokenRequest(api, TOKEN_URL)).toBe(api);
     const tok = boundGoogleTokenRequest(
-      { url: TOKEN_URL, retryConfig: { httpMethodsToRetry: ["POST"] } },
+      { url: TOKEN_URL, retryConfig: { httpMethodsToRetry: ["POST"] } } as {
+        url: string;
+        timeout?: number;
+        retryConfig?: object;
+      },
       TOKEN_URL,
     );
     expect(tok.timeout).toBe(T);

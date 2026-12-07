@@ -635,6 +635,41 @@ describe("run options", () => {
     expect(mockOutlookSearchAll).not.toHaveBeenCalled();
   });
 
+  it("BACKLOG-4274 R1 wiring: the run's Outlook signal reaches initialize and the attachment step; a cancel after the first attachment request stops the rest", async () => {
+    const run = new AbortController();
+    const box = mailbox("outlook", 3, "2026-07-01T12:00:00.000Z").map((e) => ({
+      ...e,
+      hasAttachments: true,
+      attachmentCount: 1,
+    }));
+    mockOutlookSearch.mockResolvedValue(box);
+    const getAttachments = (jest.requireMock("../outlookFetchService") as {
+      default: { getAttachments: jest.Mock };
+    }).default.getAttachments;
+    getAttachments.mockImplementation(async () => {
+      run.abort();
+      return [];
+    });
+
+    let result: Awaited<ReturnType<typeof emailSyncService.precacheEmails>>;
+    try {
+      result = await emailSyncService.precacheEmails(USER, undefined, {
+        background: true,
+        windowMonths: 3,
+        signal: run.signal,
+      });
+    } finally {
+      getAttachments.mockResolvedValue([]);
+    }
+
+    expect(result.cancelled).toBe(true);
+    const initSignal = mockOutlookInit.mock.calls[0]?.[1] as AbortSignal | undefined;
+    expect(initSignal).toBeInstanceOf(AbortSignal);
+    expect(initSignal?.aborted).toBe(true);
+    expect(getAttachments).toHaveBeenCalledTimes(1);
+    expect(getAttachments.mock.calls[0][1]).toBe(initSignal);
+  });
+
   it("C-SVC-SETTLE (MF5 service half): an aborted run resolves only after its in-flight provider call settles", async () => {
     const run = new AbortController();
     let release: (v: Fixture[]) => void = () => undefined;

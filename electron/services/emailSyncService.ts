@@ -3393,7 +3393,7 @@ class EmailSyncService {
         await providerBlock(async () => {
           // BACKLOG-3903: bound to the token this initialize loads.
           const outlookMailboxGeneration = currentMailboxGeneration("microsoft");
-          const outlookReady = await outlookFetchService.initialize(userId);
+          const outlookReady = await outlookFetchService.initialize(userId, mailboxScopes.microsoft.signal);
           if (outlookReady) {
             // BACKLOG-4274 P4: round 1's raw length and receipt range.
             const outlookTop = beginAttempt(outlookRun);
@@ -3819,7 +3819,7 @@ class EmailSyncService {
           await retryOnNetwork(async () => {
             // BACKLOG-3903: bound to the token this initialize loads.
             const outlookMailboxGeneration = currentMailboxGeneration("microsoft");
-            const outlookReady = await outlookFetchService.initialize(userId);
+            const outlookReady = await outlookFetchService.initialize(userId, mailboxScopes.microsoft.signal);
             if (!outlookReady) return;
 
             const inboxBackfill = await fetchStoreAndDedup({
