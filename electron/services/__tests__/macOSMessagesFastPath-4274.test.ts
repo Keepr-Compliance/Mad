@@ -1514,4 +1514,87 @@ macOnly("the fast run over a real chat.db (selection sweep, states, mark, sink)"
     expect(storedRows(mockDb!)).toEqual(a);
     expect([...bWalkAtt, ...bFastAtt].sort()).toEqual([...aAtt].sort());
   });
+
+  // ==========================================================================
+  // BACKLOG-4274 PR-C (M9, should-fix 4): the seed of a person's delta walk
+  // ==========================================================================
+  /** Rows written into the SAME chat.db file (never a new file: the walk's open handle must see them). */
+  async function appendRows(rows: FxRow[]): Promise<void> {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const sqlite3 = require("sqlite3");
+    const h = await new Promise<{
+      run: (sql: string, p: unknown[], cb: (e: Error | null) => void) => void;
+      close: (cb: (e: Error | null) => void) => void;
+    }>((res, rej) => {
+      const d = new sqlite3.Database(chatDb, sqlite3.OPEN_READWRITE, (e: Error | null) => (e ? rej(e) : res(d)));
+    });
+    const run = (sql: string, p: unknown[]) => new Promise<void>((res, rej) => h.run(sql, p, (e) => (e ? rej(e) : res())));
+    for (const r of rows) {
+      await run(`INSERT INTO message VALUES (?, ?, ?, NULL, ?, 0, 1, 'iMessage', 0, NULL, NULL)`, [
+        r.rowid,
+        r.guid,
+        r.text,
+        (FIXTURE_NOW_SEC - (1000 - r.rowid) * 60) * 1_000_000_000,
+      ]);
+      await run(`INSERT INTO chat_message_join (chat_id, message_id) VALUES (1, ?)`, [r.rowid]);
+    }
+    await new Promise<void>((res, rej) => h.close((e) => (e ? rej(e) : res())));
+  }
+
+  /** 300 texts arrive while the walk runs: right after its first message SELECT returned. */
+  function arriveDuringWalk(rows: FxRow[]): jest.SpyInstance {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const sql = require("../db/macosMessageWindowSql") as typeof import("../db/macosMessageWindowSql");
+    const realBatch = sql.selectMessageBatch;
+    let arrived = false;
+    return jest.spyOn(sql, "selectMessageBatch").mockImplementation(async (...a: Parameters<typeof realBatch>) => {
+      const batch = await realBatch(...a);
+      if (!arrived) {
+        arrived = true;
+        await appendRows(rows);
+      }
+      return batch;
+    });
+  }
+
+  it("C-ADOPT-SEED (service): `readSeed` reads MAX(ROWID) BEFORE the walk; 300 texts arriving during the walk are above the seed, and the fast page from the seed stores them", async () => {
+    await writeFixtureChatDb(chatDb, range(1, 10));
+    const spy = arriveDuringWalk(range(11, 310));
+    let r: Awaited<ReturnType<typeof macOSMessagesImportService.importMessages>>;
+    try {
+      r = await macOSMessagesImportService.importMessages(USER, undefined, allTime(), { readSeed: true });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(r.success).toBe(true);
+    expect(r.messagesImported).toBe(10); // the walk counted its window first: the late rows are not in it
+    expect(r.seedMaxRowId).toBe(10);
+    const { fp } = await fastRun(null, r.seedMaxRowId!);
+    expect(fp.nextMark).toBe(310);
+    expect(guidsOf(mockDb!)).toEqual(gr(1, 310));
+  });
+
+  it("Keepr Cloud off (no `readSeed`, not background): no MAX(ROWID) read, no seed", async () => {
+    await writeFixtureChatDb(chatDb, range(1, 10));
+    const r = await macOSMessagesImportService.importMessages(USER, undefined, allTime());
+    expect(r.success).toBe(true);
+    expect(r.seedMaxRowId).toBeUndefined();
+  });
+
+  it("a Force re-import (reprocess) never reads the seed, even when asked (asserted on the bundled driver: CI)", async () => {
+    await writeFixtureChatDb(chatDb, range(1, 10));
+    const r = await macOSMessagesImportService.importMessages(
+      USER,
+      undefined,
+      testImportPlan({ mode: "reprocess", storedFilters: { lookbackMonths: null, maxMessages: null } }),
+      { readSeed: true },
+    );
+    if (currentEngine() !== "better-sqlite3") {
+      // The force path's staging needs `pluck`, which node:sqlite lacks; the run fails before any seed read.
+      expect(r.error).toMatch(/pluck/);
+      return;
+    }
+    expect(r.success).toBe(true);
+    expect(r.seedMaxRowId).toBeUndefined();
+  });
 });

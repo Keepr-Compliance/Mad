@@ -25,6 +25,7 @@ import {
 // rather than left unused.
 import {
   resolveImportPlanForUser,
+  resolveImportPlanFromFilters,
   loadStoredImportFilters,
 } from "../services/importPlanInputs";
 import type { StoredImportFilters } from "../services/importPlan";
@@ -48,6 +49,7 @@ import { sendToMainWindow } from "../windowRegistry";
 import { handleBusy } from "../utils/busyIpc";
 import { recordMacImportRun } from "../services/macImportMarker";
 import { cancelInteractiveWaiters, waitForBackground } from "../services/backgroundSync/interactiveWait";
+import { installedInteractiveWalkPort } from "../services/backgroundSync/interactiveWalkPort";
 
 /**
  * BACKLOG-4274 P3: the error (and the orchestrator's warning) when a click waited for a
@@ -238,11 +240,33 @@ export function registerMessageImportHandlers(): void {
       // window... it's more about the processing of msgs" (founder, 2026-08-20).
       // SF1: a throw while planning must not keep the lease (it would hold off background checks).
       let plan: Awaited<ReturnType<typeof resolveImportPlanForUser>>;
+      // BACKLOG-4274 PR-C (M9): this walk may count as the background check's walk only with a lease,
+      // as a delta walk, under the gate for this user, with filters from a SUCCESSFUL read (a failed
+      // read falls back to the defaults, a narrower window than the check's). Then the seed is read.
+      let readSeed = false;
       try {
-        plan = await resolveImportPlanForUser({
-          userId: validUserId,
-          mode: forceReimport ? "reprocess" : "delta",
-        });
+        const adoptable =
+          wait.result === "ok" && !forceReimport && installedInteractiveWalkPort()?.runsFor(validUserId) === true;
+        if (adoptable) {
+          // ONE read, as `resolveImportPlanForUser` makes; only its failure is told apart from "nothing stored".
+          let storedFilters: StoredImportFilters | null = null;
+          try {
+            storedFilters = await loadStoredImportFilters(validUserId, { failOnError: true });
+            readSeed = true;
+          } catch (readError) {
+            logService.warn(
+              "Failed to load import filter preferences; falling back to the stored defaults",
+              "MessageImportHandlers",
+              { error: readError instanceof Error ? readError.message : String(readError) }
+            );
+          }
+          plan = resolveImportPlanFromFilters({ userId: validUserId, mode: "delta", storedFilters });
+        } else {
+          plan = await resolveImportPlanForUser({
+            userId: validUserId,
+            mode: forceReimport ? "reprocess" : "delta",
+          });
+        }
         logService.info(
           `Starting macOS Messages import for user`,
           "MessageImportHandlers",
@@ -287,14 +311,27 @@ export function registerMessageImportHandlers(): void {
         });
       };
 
+      const walkStartedAt = importStartTime ?? Date.now();
       try {
         let result: MacOSImportResult;
         try {
-          result = await macOSMessagesImportService.importMessages(
-            validUserId,
-            onProgress,
-            plan
-          );
+          result = readSeed
+            ? await macOSMessagesImportService.importMessages(validUserId, onProgress, plan, { readSeed: true })
+            : await macOSMessagesImportService.importMessages(validUserId, onProgress, plan);
+          // BACKLOG-4274 PR-C (M9): BEFORE the lease is released, so no check can start a second walk in
+          // between. Only a completed, uncancelled delta walk with its seed.
+          if (readSeed && result.success && !result.cancelled && plan.mode === "delta" && result.seedMaxRowId !== undefined) {
+            try {
+              installedInteractiveWalkPort()?.noteInteractiveWalk(validUserId, "texts", walkStartedAt, {
+                seed: result.seedMaxRowId,
+                stored: result.messagesImported,
+              });
+            } catch (adoptError) {
+              logService.warn("Could not count the import as the background check's walk", "MessageImportHandlers", {
+                code: adoptError instanceof Error ? adoptError.name : "unknown",
+              });
+            }
+          }
         } finally {
           // Released when the import returns, before recency and the fire-and-forget link.
           lease?.release();

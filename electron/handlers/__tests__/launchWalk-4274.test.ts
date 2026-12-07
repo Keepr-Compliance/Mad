@@ -1,0 +1,810 @@
+/**
+ * @jest-environment node
+ */
+/**
+ * BACKLOG-4274 PR-C — one fetch per launch (M9 adoption; M8 reuse and C-LAUNCH-1 follow in this file).
+ *
+ * REAL: the two handlers (`messages:import-macos`, `emails:precache`), the import lock, `interactiveWait`,
+ * the background sync scheduler, `createTextsCheck` and `createEmailCheck`. FAKE: the two producers below
+ * (the texts importer and the email precache), one each, shared by the person's run and the background check
+ * exactly as the real services are.
+ *
+ * Producer shapes are transcribed, not invented:
+ *  - texts walk success: macOSMessagesImportService.ts `doImport` success return (`success: true`, counts,
+ *    `totalAvailable`, `wasCapped`, `seedMaxRowId` when read, `coveredCount`); the seed is read when
+ *    `background` or (`readSeed` and not reprocess) — the service line this PR changes;
+ *  - texts fast page: `runFastPage`'s `done(...)` (`fastPath` with `nextMark`);
+ *  - concurrent refusal: `error: "Import already in progress"`, `alreadyInProgress`, `heldByBackground` when the
+ *    background owns the flag;
+ *  - email: `precacheEmails`' success return (`fetched`, `stored`, `providerError`, `mailboxes` on a non-force
+ *    run) with each `MailboxRunReport` built as at emailSyncService.ts `mailboxReports.push({...})`; its refusal
+ *    `{ error: "Precache already in progress", alreadyInProgress: true, heldByBackground? }`.
+ *
+ * Counting: a texts FETCH is one window walk (fast pages are counted apart); an email FETCH is one precache that
+ * is not a background (fast) run — the person's own, or the check's full one.
+ *
+ * Fixture ids are invented.
+ */
+
+type IpcHandler = (event: unknown, ...args: unknown[]) => Promise<unknown>;
+const handlers = new Map<string, IpcHandler>();
+
+jest.mock("electron", () => ({
+  ipcMain: {
+    handle: (channel: string, fn: IpcHandler) => {
+      handlers.set(channel, fn);
+    },
+    on: jest.fn(),
+  },
+  BrowserWindow: jest.fn(),
+  app: { isPackaged: false },
+}));
+jest.mock("../../utils/wrapHandler", () => ({ wrapHandler: (fn: IpcHandler) => fn }));
+jest.mock("../../services/sessionSecurityService", () => ({
+  __esModule: true,
+  default: { runBusy: (_c: string, fn: () => Promise<unknown>) => fn() },
+}));
+jest.mock("@sentry/electron/main", () => ({ addBreadcrumb: jest.fn(), captureException: jest.fn() }));
+jest.mock("../../services/logService", () => {
+  const m = { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() };
+  return { __esModule: true, default: m, logService: m };
+});
+jest.mock("../../services/databaseService", () => ({
+  __esModule: true,
+  default: { getUserById: async (id: string) => ({ id }), getRawDatabase: () => null },
+}));
+
+const mockPersonImport = jest.fn();
+jest.mock("../../services/macOSMessagesImportService", () => ({
+  __esModule: true,
+  default: {
+    importMessages: (...a: unknown[]) => mockPersonImport(...a),
+    requestCancellation: jest.fn(),
+  },
+}));
+jest.mock("../../services/messageRecencyRefresh", () => ({ refreshMessageRecencyAfterImport: jest.fn(async () => undefined) }));
+jest.mock("../../services/autoLinkService", () => ({
+  autoLinkNewMessagesForUser: jest.fn().mockResolvedValue(undefined),
+  expandAttachedThreadsForUser: jest.fn().mockResolvedValue(undefined),
+}));
+const mockLoadFilters = jest.fn();
+jest.mock("../../services/importPlanInputs", () => {
+  const { resolveImportPlan } = jest.requireActual("../../services/importPlan");
+  return {
+    resolveImportPlanForUser: jest.fn(async (o: { mode: string }) =>
+      resolveImportPlan({ mode: o.mode, storedFilters: null, auditSpans: [] }),
+    ),
+    resolveImportPlanFromFilters: jest.fn((o: { mode: string; storedFilters: unknown }) =>
+      resolveImportPlan({ mode: o.mode, storedFilters: o.storedFilters, auditSpans: [] }),
+    ),
+    loadStoredImportFilters: (...a: unknown[]) => mockLoadFilters(...a),
+  };
+});
+jest.mock("../../services/macImportMarker", () => ({ recordMacImportRun: jest.fn() }));
+
+const mockPrecache = jest.fn();
+jest.mock("../../services/emailSyncService", () => ({
+  __esModule: true,
+  default: {
+    precacheEmails: (...a: unknown[]) => mockPrecache(...a),
+    requestPrecacheCancellation: jest.fn(),
+  },
+  EMAIL_FETCH_SAFETY_CAP: 0,
+  SENT_ITEMS_SAFETY_CAP: 0,
+}));
+jest.mock("../../utils/rateLimit", () => ({ rateLimiters: { precache: { canExecute: () => ({ allowed: true }) } } }));
+jest.mock("../../services/transactionService", () => ({ __esModule: true, default: {} }));
+jest.mock("../../services/db/contactDbService", () => ({ getEmailsByContactId: jest.fn() }));
+jest.mock("../../services/transactionSyncTrigger", () => ({ triggerBatchTransactionSyncInBackground: jest.fn() }));
+jest.mock("../../utils/emailDateRange", () => ({ computeEmailFetchSinceDate: jest.fn() }));
+jest.mock("../../utils/validation", () => ({
+  ValidationError: class ValidationError extends Error {},
+  validateUserId: (id: string) => id,
+  validateTransactionId: (id: string) => id,
+  sanitizeObject: (o: unknown) => o,
+}));
+
+import { registerMessageImportHandlers } from "../messageImportHandlers";
+import { registerEmailSyncHandlers } from "../emailSyncHandlers";
+import { BackgroundSyncScheduler } from "../../services/backgroundSync/backgroundSyncScheduler";
+import { ImportLock, installImportLock, installedImportLock } from "../../services/backgroundSync/importLock";
+import { resetInteractiveWaitForTests } from "../../services/backgroundSync/interactiveWait";
+import { installInteractiveWalkPort } from "../../services/backgroundSync/interactiveWalkPort";
+import { createTextsCheck } from "../../services/backgroundSync/textsCheck";
+import { createEmailCheck } from "../../services/backgroundSync/emailCheck";
+import { resetSessionListenersForTests } from "../../services/authEvents";
+import type { ImportRunOptions, MacOSImportResult } from "../../services/macOSMessagesImportService/types";
+import type { ImportPlan } from "../../services/importPlan";
+import type { MailboxRunReport, PrecacheRunOptions, PrecacheRunResult } from "../../services/emailSyncService";
+import type { ScopedLinkResult } from "../../services/backgroundSync/ports";
+import type { AutoLinkNewMessagesResult } from "../../services/autoLinkService";
+
+const A = "user-a-pc-4274";
+const B = "user-b-pc-4274";
+const MIN = 60_000;
+
+// ------------------------------------------------------------------ the texts producer (one chat.db)
+
+interface TextsWorld {
+  max: number;
+  walks: Array<{ by: "person" | "background"; cancelled: boolean; seed: number | undefined; mode: string }>;
+  fastPages: Array<{ afterRowId: number }>;
+  running: "person" | "background" | null;
+  /** While set, a window walk waits here (abortable by its signal) — "tick mid-run". */
+  hold: Promise<void> | null;
+  personResult: Partial<MacOSImportResult>;
+  /** Called at the moment the person's walk returns, BEFORE the handler sees it. */
+  onPersonWalkReturned: (() => void) | null;
+}
+
+const T: TextsWorld = { max: 50, walks: [], fastPages: [], running: null, hold: null, personResult: {}, onPersonWalkReturned: null };
+
+const okImport = (over: Partial<MacOSImportResult> = {}): MacOSImportResult => ({
+  success: true,
+  messagesImported: 0,
+  messagesSkipped: 0,
+  attachmentsImported: 0,
+  attachmentsUpdated: 0,
+  attachmentsSkipped: 0,
+  duration: 1,
+  ...over,
+});
+
+/** `runFastPage`'s outcome for a quiet chat.db: nothing new above the mark. */
+function fastPathOf(mark: number) {
+  return {
+    mark,
+    maxRowId: T.max,
+    nextMark: Math.max(mark, T.max),
+    rowsRead: 0,
+    stored: 0,
+    present: 0,
+    skipped: 0,
+    held: 0,
+    failed: 0,
+    blockedRowIds: [] as number[],
+    batchFilled: false,
+    shrunk: false,
+  };
+}
+
+function abortable(p: Promise<void>, signal?: AbortSignal): Promise<void> {
+  if (!signal) return p;
+  return new Promise<void>((resolve) => {
+    if (signal.aborted) return resolve();
+    signal.addEventListener("abort", () => resolve(), { once: true });
+    void p.then(resolve);
+  });
+}
+
+async function textsProducer(by: "person" | "background", plan: ImportPlan, o: ImportRunOptions | undefined): Promise<MacOSImportResult> {
+  if (T.running) {
+    return okImport({
+      success: false,
+      error: "Import already in progress",
+      alreadyInProgress: true,
+      ...(T.running === "background" ? { heldByBackground: true as const } : {}),
+    });
+  }
+  T.running = by;
+  try {
+    if (o?.fast) {
+      T.fastPages.push({ afterRowId: o.fast.afterRowId });
+      return okImport({ fastPath: fastPathOf(o.fast.afterRowId) });
+    }
+    // The service line this PR changes: the seed is read FIRST, before the walk.
+    const readSeed = o?.background === true || (o?.readSeed === true && plan.mode !== "reprocess");
+    const seed = readSeed ? T.max : undefined;
+    if (T.hold) await abortable(T.hold, o?.signal);
+    const cancelled = o?.signal?.aborted === true;
+    const extra = by === "person" ? T.personResult : {};
+    const r = okImport({
+      messagesImported: 3,
+      totalAvailable: 40,
+      wasCapped: false,
+      coveredCount: 40,
+      ...(seed !== undefined ? { seedMaxRowId: seed } : {}),
+      ...(cancelled ? { cancelled: true } : {}),
+      ...extra,
+    });
+    T.walks.push({ by, cancelled: r.cancelled === true || !r.success, seed, mode: plan.mode });
+    if (by === "person") T.onPersonWalkReturned?.();
+    return r;
+  } finally {
+    T.running = null;
+  }
+}
+
+// ------------------------------------------------------------------ the email producer (one service)
+
+interface MailWorld {
+  fetches: Array<{ by: "person" | "background"; full: boolean }>;
+  fastRuns: number;
+  running: "scheduled" | "interactive" | null;
+  lastStart: Map<string, number>;
+  hold: Promise<void> | null;
+  /** Override the person's / the check's result. */
+  personResult: Partial<PrecacheRunResult> | null;
+  checkResult: Partial<PrecacheRunResult> | null;
+  onPersonPrecacheReturned: (() => void) | null;
+}
+const M: MailWorld = {
+  fetches: [],
+  fastRuns: 0,
+  running: null,
+  lastStart: new Map(),
+  hold: null,
+  personResult: null,
+  checkResult: null,
+  onPersonPrecacheReturned: null,
+};
+
+/** One mailbox report, as `mailboxReports.push({...})` builds it for a complete round. */
+const mailbox = (over: Partial<MailboxRunReport> = {}): MailboxRunReport => ({
+  provider: "outlook",
+  accountId: "acct-pc-1",
+  attempted: true,
+  complete: true,
+  truncated: false,
+  carry: { mark: "2026-12-07T20:00:00.000Z", gap: null, pendingMark: null },
+  stored: 2,
+  gapRounds: 0,
+  failedRowsHeld: 0,
+  errorClass: null,
+  ...over,
+});
+
+async function precacheProducer(userId: string, options: PrecacheRunOptions | undefined): Promise<PrecacheRunResult> {
+  if (M.running) {
+    return {
+      fetched: 0,
+      stored: 0,
+      error: "Precache already in progress",
+      alreadyInProgress: true,
+      ...(M.running === "scheduled" ? { heldByBackground: true as const } : {}),
+    };
+  }
+  M.running = options?.scheduled === true ? "scheduled" : "interactive";
+  M.lastStart.set(userId, Date.now());
+  try {
+    const person = options?.scheduled !== true;
+    if (options?.background) M.fastRuns++;
+    else M.fetches.push({ by: person ? "person" : "background", full: !person });
+    if (M.hold) await abortable(M.hold, options?.signal);
+    if (options?.signal?.aborted) return { fetched: 1, stored: 1, cancelled: true, mailboxes: [mailbox()] };
+    const over = person ? M.personResult : M.checkResult;
+    const r: PrecacheRunResult = { fetched: 4, stored: 2, providerError: undefined, mailboxes: [mailbox()], ...(over ?? {}) };
+    if (person) M.onPersonPrecacheReturned?.();
+    return r;
+  } finally {
+    M.running = null;
+  }
+}
+
+// ------------------------------------------------------------------ the world
+
+const fullLinkOk = (): AutoLinkNewMessagesResult => ({
+  pairsProcessed: 0,
+  totalEmailsLinked: 0,
+  totalMessagesLinked: 0,
+  totalAlreadyLinked: 0,
+  totalErrors: 0,
+  durationMs: 1,
+  aborted: false,
+  pairsNotReached: 0,
+  pairsAborted: 0,
+  failed: false,
+});
+const scopedOk = (): ScopedLinkResult => ({
+  pairsSelected: 0,
+  pairsProcessed: 0,
+  pairsNotReached: 0,
+  pairsAborted: 0,
+  aborted: false,
+  emailsLinked: 0,
+  messagesLinked: 0,
+  alreadyLinked: 0,
+  errors: 0,
+  durationMs: 1,
+});
+
+interface World {
+  scheduler: BackgroundSyncScheduler;
+  lock: ImportLock;
+  textsCheck: ReturnType<typeof createTextsCheck>;
+  session: { userId: string };
+  enabled: { value: boolean };
+  textsFull: () => boolean[];
+  emailFull: () => boolean[];
+  linkFull: jest.Mock;
+  start: (checkMinutes?: number) => Promise<void>;
+  /** The gate evaluated and the first tick scheduled, NOT run (no timer advanced). */
+  startNoTick: (checkMinutes?: number) => Promise<void>;
+  setCheckMinutes: (m: number) => Promise<void>;
+  settle: () => Promise<void>;
+  advance: (ms: number) => Promise<void>;
+}
+
+function world(opts: { backgroundImport?: (plan: ImportPlan, o: ImportRunOptions) => Promise<MacOSImportResult> } = {}): World {
+  const session = { userId: A };
+  const enabled = { value: true };
+  const lock = new ImportLock({
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout),
+    log: { warn: () => undefined },
+  });
+  const prefs = { filters: { lookbackMonths: 3 }, source: "macos-native", origin: "cloud" as const };
+  const textsCheck = createTextsCheck({
+    platform: "darwin",
+    importMessages: (_u, plan, o) => (opts.backgroundImport ? opts.backgroundImport(plan, o) : textsProducer("background", plan, o)),
+    isSyncInFlight: () => false,
+    getPrefs: () => prefs,
+    readPrefsForWalk: async () => prefs,
+    resolvePlan: (_u, filters) =>
+      jest.requireActual("../../services/importPlan").resolveImportPlan({ mode: "delta", storedFilters: filters, auditSpans: [] }),
+    recordMacImportRun: jest.fn(),
+    recordImport: jest.fn(),
+    refreshRecency: jest.fn(async () => undefined),
+    expandThreads: jest.fn(async () => undefined),
+    recordExpansionRun: jest.fn(),
+    onPrefsCleared: () => () => undefined,
+    now: () => Date.now(),
+    log: { debug: jest.fn(), warn: jest.fn() },
+  });
+  const emailCheck = createEmailCheck({
+    precache: (userId, options) => precacheProducer(userId, options),
+    lastPrecacheStartedAt: (userId) => M.lastStart.get(userId) ?? null,
+    forgetCarry: () => undefined,
+    isOnline: () => true,
+    readWindowMonths: async () => 3,
+    readTokenStamp: async () => ({ id: "tok-pc-1", grantedAt: null }),
+    now: () => Date.now(),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout),
+  });
+  const textsRuns: boolean[] = [];
+  const emailRuns: boolean[] = [];
+  const linkFull = jest.fn(async () => fullLinkOk());
+  const scheduler = new BackgroundSyncScheduler({
+    platform: "darwin",
+    dbReady: () => true,
+    projectRef: "test-project.supabase.co",
+    currentSession: async () => session,
+    getAuthUserId: () => session.userId,
+    readRow: () => (enabled.value ? { enabled: 1, local_confirmed_at: "2026-11-01T00:00:00.000Z" } : null),
+    readSettingsCopy: async () => null,
+    texts: {
+      run: (u, o) => {
+        textsRuns.push(o.full);
+        return textsCheck.run(u, o);
+      },
+      adoptWalk: (u, seed) => textsCheck.adoptWalk(u, seed),
+    },
+    email: {
+      run: (u, o) => {
+        emailRuns.push(o.full);
+        return emailCheck.run(u, o);
+      },
+    },
+    linker: { scoped: jest.fn(async () => scopedOk()), full: linkFull },
+    upload: { kick: jest.fn(async () => null), setPassIntervalMs: jest.fn() },
+    lock,
+    isQuitting: () => false,
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout),
+    now: () => Date.now(),
+  });
+  installImportLock(lock);
+  installInteractiveWalkPort(scheduler);
+  const settle = async () => {
+    for (let i = 0; i < 12; i++) await jest.advanceTimersByTimeAsync(0);
+  };
+  const setCheckMinutes = async (m: number) => {
+    await scheduler.handOffSettings({ userId: session.userId, bag: { backgroundSync: { checkMinutes: m, uploadMinutes: 1 } }, source: "write" });
+    await settle();
+  };
+  return {
+    scheduler,
+    lock,
+    textsCheck,
+    session,
+    enabled,
+    textsFull: () => textsRuns,
+    emailFull: () => emailRuns,
+    linkFull,
+    start: async (checkMinutes = 1) => {
+      await scheduler.start();
+      await scheduler.handOffSettings({
+        userId: session.userId,
+        bag: { backgroundSync: { checkMinutes, uploadMinutes: 1 } },
+        source: "cloud",
+      });
+      await settle();
+    },
+    startNoTick: async (checkMinutes = 1) => {
+      await scheduler.start();
+      await scheduler.handOffSettings({
+        userId: session.userId,
+        bag: { backgroundSync: { checkMinutes, uploadMinutes: 1 } },
+        source: "cloud",
+      });
+    },
+    setCheckMinutes,
+    settle,
+    advance: async (ms: number) => {
+      await jest.advanceTimersByTimeAsync(ms);
+      await settle();
+    },
+  };
+}
+
+// ------------------------------------------------------------------ the two clicks
+
+let textsHandler: IpcHandler;
+let emailHandler: IpcHandler;
+
+interface TextsReply extends Partial<MacOSImportResult> {
+  success: boolean;
+}
+interface EmailReply {
+  success: boolean;
+  emailsFetched?: number;
+  emailsStored?: number;
+  error?: string;
+  providerError?: unknown;
+  busyBackground?: boolean;
+}
+
+const textsClick = (userId = A, force = false) => textsHandler({}, userId, force) as Promise<TextsReply>;
+const emailClick = (userId = A, force = false) => emailHandler({}, userId, force) as Promise<EmailReply>;
+
+/** Texts fetches (window walks) and email fetches (non-background precaches). */
+const fetches = () => ({ texts: T.walks.length, email: M.fetches.length });
+
+beforeAll(() => {
+  registerMessageImportHandlers();
+  registerEmailSyncHandlers();
+  textsHandler = handlers.get("messages:import-macos")!;
+  emailHandler = handlers.get("emails:precache")!;
+});
+
+let w: World;
+
+beforeEach(() => {
+  jest.useFakeTimers({ now: new Date("2026-12-07T21:00:00.000Z") });
+  T.max = 50;
+  T.walks = [];
+  T.fastPages = [];
+  T.running = null;
+  T.hold = null;
+  T.personResult = {};
+  T.onPersonWalkReturned = null;
+  M.fetches = [];
+  M.fastRuns = 0;
+  M.running = null;
+  M.lastStart = new Map();
+  M.hold = null;
+  M.personResult = null;
+  M.checkResult = null;
+  M.onPersonPrecacheReturned = null;
+  mockPersonImport.mockReset();
+  mockPersonImport.mockImplementation((_u: string, _p: unknown, plan: ImportPlan, o?: ImportRunOptions) =>
+    textsProducer("person", plan, o),
+  );
+  mockPrecache.mockReset();
+  mockPrecache.mockImplementation((u: string, _p: unknown, o?: PrecacheRunOptions) => precacheProducer(u, o));
+  mockLoadFilters.mockReset();
+  mockLoadFilters.mockResolvedValue({ lookbackMonths: 3 });
+  resetInteractiveWaitForTests();
+  resetSessionListenersForTests();
+  w = world();
+});
+
+afterEach(() => {
+  w.scheduler.stop();
+  installImportLock(null);
+  installInteractiveWalkPort(null);
+  jest.useRealTimers();
+});
+
+const microtasks = async () => {
+  for (let i = 0; i < 30; i++) await Promise.resolve();
+};
+
+/**
+ * "Sync first": the gate is S-RUN and the first tick is scheduled (a 0 ms timer) but has not run when the
+ * person's lease is taken. The tick then fires while the person's walk is in progress and is refused.
+ */
+async function syncFirstTexts(checkMinutes = 1): Promise<TextsReply> {
+  await w.startNoTick(checkMinutes);
+  let releaseWalk!: () => void;
+  T.hold = new Promise<void>((r) => (releaseWalk = r));
+  const click = textsClick();
+  await microtasks();
+  expect(w.lock.isBusy()).toBe(true); // the lease is held before the tick
+  await w.settle(); // the first tick fires: refused (interactive_held)
+  releaseWalk();
+  T.hold = null;
+  const r = await click;
+  await w.settle();
+  return r;
+}
+
+// ================================================================== M9 — adoption
+
+describe("M9: a person's completed walk counts as the scheduler's walk (texts)", () => {
+  it("control: sync first → the tick is refused while the person walks; afterwards fast ticks only (texts 1 walk)", async () => {
+    const r = await syncFirstTexts();
+    expect(r.success).toBe(true);
+    await w.advance(5 * MIN);
+    expect(T.walks.map((x) => x.by)).toEqual(["person"]);
+    expect(w.textsFull().every((full) => full === false)).toBe(true);
+    expect(w.textsFull().length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("C-ADOPT-SEED: the seed read BEFORE the person's walk is the mark the next fast tick reads from", async () => {
+    T.max = 70;
+    T.onPersonWalkReturned = () => {
+      T.max = 75; // texts that arrived during the walk: above the seed
+    };
+    await syncFirstTexts();
+    expect(w.textsCheck.markFor(A)).toBe(70);
+    await w.advance(MIN);
+    expect(T.fastPages[0]).toEqual({ afterRowId: 70 });
+  });
+
+  it("the seed is passed ONLY under the gate: Keepr Cloud off → the importer gets today's three arguments", async () => {
+    w.enabled.value = false;
+    await w.start();
+    const r = await textsClick();
+    expect(r.success).toBe(true);
+    expect(mockPersonImport).toHaveBeenCalledTimes(1);
+    expect(mockPersonImport.mock.calls[0]).toHaveLength(3);
+    expect(T.walks[0].seed).toBeUndefined();
+    expect(mockLoadFilters).not.toHaveBeenCalled();
+  });
+
+  it("under the gate the importer is asked for the seed, and the filters come from one read that must succeed", async () => {
+    await w.start();
+    await w.advance(MIN); // the first tick's walk completes
+    await textsClick();
+    const call = mockPersonImport.mock.calls[0];
+    expect(call[3]).toEqual({ readSeed: true });
+    expect(mockLoadFilters).toHaveBeenCalledTimes(1);
+    expect(mockLoadFilters).toHaveBeenCalledWith(A, { failOnError: true });
+  });
+
+  it.each([
+    ["cancelled", { cancelled: true }],
+    ["failed", { success: false, error: "Import failed: disk" }],
+  ])("a %s person walk is NOT adopted: the next tick walks", async (_n, over) => {
+    T.personResult = over as Partial<MacOSImportResult>;
+    await syncFirstTexts();
+    await w.advance(MIN);
+    expect(w.textsFull()).toContain(true);
+    expect(T.walks.filter((x) => x.by === "background")).toHaveLength(1);
+  });
+
+  it("a Force re-import (reprocess) is NOT adopted and reads no seed", async () => {
+    let releaseWalk!: () => void;
+    T.hold = new Promise<void>((r) => (releaseWalk = r));
+    await w.startNoTick();
+    const click = textsClick(A, true);
+    await microtasks();
+    await w.settle();
+    releaseWalk();
+    T.hold = null;
+    await click;
+    await w.settle();
+    expect(T.walks[0]).toMatchObject({ by: "person", mode: "reprocess", seed: undefined });
+    expect(mockPersonImport.mock.calls[0]).toHaveLength(3); // `readSeed` is never asked for a reprocess
+    await w.advance(MIN);
+    expect(T.walks.filter((x) => x.by === "background")).toHaveLength(1);
+  });
+
+  it("wrong build — filters from a FAILED read (defaults): the import runs as today, NOT adopted, no seed read", async () => {
+    mockLoadFilters.mockRejectedValue(new Error("network down"));
+    const r = await syncFirstTexts();
+    expect(r.success).toBe(true);
+    expect(T.walks[0]).toMatchObject({ by: "person", seed: undefined });
+    await w.advance(MIN);
+    expect(T.walks.filter((x) => x.by === "background")).toHaveLength(1);
+  });
+
+  it("wrong build — wrong user after a sign-in switch: B's walk is not adopted for A, and A's state is not touched", async () => {
+    await w.start();
+    await w.advance(MIN); // A's first walk
+    expect(w.textsCheck.markFor(A)).toBe(50);
+    w.session.userId = B;
+    await w.scheduler.onSessionChanged({ kind: "saved", userId: B });
+    await w.settle();
+    // A click for A arrives after B signed in (the renderer had A's id): the gate runs for B, not A.
+    T.max = 90;
+    await textsClick(A);
+    expect(mockPersonImport.mock.calls[0]).toHaveLength(3);
+    expect(w.textsCheck.markFor(A)).toBe(50);
+    expect(w.scheduler.noteInteractiveWalk(A, "texts", Date.now(), { seed: 90, stored: 1 })).toBe(false);
+  });
+
+  it("should-fix 2: a person's walk that stored 0 owes the full link; one that stored rows does not", async () => {
+    T.personResult = { messagesImported: 0 };
+    await syncFirstTexts();
+    expect(w.scheduler.owedUsers()).toEqual([A]);
+    T.personResult = { messagesImported: 5 };
+    w.scheduler.stop();
+    w = world();
+    await syncFirstTexts();
+    expect(w.scheduler.owedUsers()).toEqual([]);
+  });
+
+  it("should-fix 3: adoption clears a stale failed walk, so a filled fast page moves the walk up at once", async () => {
+    let failWalks = true;
+    let fill = false;
+    w.scheduler.stop();
+    w = world({
+      backgroundImport: async (plan, o) => {
+        if (!o.fast && failWalks) {
+          T.walks.push({ by: "background", cancelled: true, seed: undefined, mode: plan.mode });
+          return okImport({ success: false, error: "Failed to open chat.db" });
+        }
+        if (o.fast && fill) {
+          T.fastPages.push({ afterRowId: o.fast.afterRowId });
+          return okImport({ fastPath: { ...fastPathOf(o.fast.afterRowId), maxRowId: 2050, nextMark: 2050, rowsRead: 2000, present: 2000, batchFilled: true } });
+        }
+        return textsProducer("background", plan, o);
+      },
+    });
+    await w.start(); // tick 1: the walk fails → failedWalkAt set, no walk for 60 min
+    failWalks = false;
+    await textsClick(); // adopted: failedWalkAt cleared
+    fill = true;
+    await w.advance(MIN); // a fast tick fills its page → the walk moves up
+    fill = false;
+    await w.advance(MIN);
+    expect(w.textsFull()).toEqual([true, false, true]);
+  });
+});
+
+describe("M9: adoption happens while the lease is held, and never for a lease-less run (texts)", () => {
+  it("binding 3: adopted BEFORE the lease release — a tick started at that moment is refused interactive_held", async () => {
+    await w.start();
+    const probes: Array<Promise<string>> = [];
+    const real = w.scheduler.noteInteractiveWalk.bind(w.scheduler);
+    jest.spyOn(w.scheduler, "noteInteractiveWalk").mockImplementation((...a) => {
+      probes.push(w.lock.runBackground("fast", async () => undefined).then((r) => (r.ran ? "ran" : r.reason)));
+      return real(...a);
+    });
+    await textsClick();
+    expect(probes).toHaveLength(1);
+    expect(await probes[0]).toBe("interactive_held");
+    expect(w.lock.isBusy()).toBe(false);
+  });
+
+  it("binding 1 (texts): a click whose wait timed out runs WITHOUT a lease and is not adopted (no seed asked)", async () => {
+    await w.startNoTick();
+    let end!: () => void;
+    void w.lock.runBackground("full", () => new Promise<void>((r) => (end = r))); // a run that ignores its abort
+    const note = jest.spyOn(w.scheduler, "noteInteractiveWalk");
+    const click = textsClick();
+    await jest.advanceTimersByTimeAsync(65_001);
+    const r = await click;
+    expect(r.success).toBe(true);
+    expect(mockPersonImport.mock.calls[0]).toHaveLength(3);
+    expect(note).not.toHaveBeenCalled();
+    end();
+  });
+
+  it("binding 2: a throw in the adoption decision (the gate read, inside the plan's try) releases the lease", async () => {
+    await w.start();
+    jest.spyOn(w.scheduler, "runsFor").mockImplementation(() => {
+      throw new Error("gate read failed");
+    });
+    await expect(textsClick()).rejects.toThrow("gate read failed");
+    expect(mockPersonImport).not.toHaveBeenCalled();
+    expect(w.lock.isBusy()).toBe(false);
+  });
+});
+
+/** The person's email lease is taken before the scheduler's first tick. */
+async function syncFirstEmail(checkMinutes = 1): Promise<EmailReply> {
+  await w.startNoTick(checkMinutes);
+  let release!: () => void;
+  M.hold = new Promise<void>((r) => (release = r));
+  const click = emailClick();
+  await microtasks();
+  expect(w.lock.isBusy()).toBe(true);
+  await w.settle();
+  release();
+  M.hold = null;
+  const r = await click;
+  await w.settle();
+  return r;
+}
+
+describe("M9 email — choice 'gap round owed → the walk stays due'", () => {
+  it("control: sync first, the next tick 10 min later (past the 5-min floor) → no second full email fetch (email 1)", async () => {
+    const r = await syncFirstEmail(10);
+    expect(r.success).toBe(true);
+    await w.advance(10 * MIN);
+    expect(w.emailFull()).not.toContain(true);
+    expect(M.fetches).toEqual([{ by: "person", full: false }]);
+  });
+
+  it("a person's run that left a GAP open (a gap round owed) is not adopted: the check's full walk stays due and walks it", async () => {
+    M.personResult = {
+      mailboxes: [
+        mailbox({
+          complete: false,
+          truncated: true,
+          gapRounds: 2,
+          carry: {
+            mark: null,
+            gap: { after: "2026-11-01T00:00:00.000Z", before: "2026-11-20T00:00:00.000Z" },
+            pendingMark: "2026-12-07T20:00:00.000Z",
+          },
+        }),
+      ],
+    };
+    await syncFirstEmail(10);
+    await w.advance(10 * MIN);
+    expect(M.fetches.map((f) => f.by)).toEqual(["person", "background"]);
+  });
+
+  it.each([
+    ["a mailbox error", { mailboxes: [mailbox({ errorClass: "network" as const, complete: false })] }],
+    ["an expired token (providerError)", { providerError: { provider: "microsoft" as const, message: "expired", tokenExpired: true } }],
+    ["a cancel", { cancelled: true }],
+    ["no mailbox reports (a force run's shape)", { mailboxes: undefined }],
+  ])("not adopted after %s: the check's full walk stays due", async (_n, over) => {
+    M.personResult = over as Partial<PrecacheRunResult>;
+    await syncFirstEmail(10);
+    await w.advance(10 * MIN);
+    expect(M.fetches.map((f) => f.by)).toEqual(["person", "background"]);
+  });
+
+  it("a Force re-cache is never adopted", async () => {
+    await w.startNoTick(10);
+    const note = jest.spyOn(w.scheduler, "noteInteractiveWalk");
+    await emailClick(A, true);
+    expect(note).not.toHaveBeenCalled();
+  });
+
+  it("binding 3 (email): adopted BEFORE the lease release — a tick started at that moment is refused interactive_held", async () => {
+    await w.start();
+    await w.advance(6 * MIN); // past the first walk and the floor
+    const probes: Array<Promise<string>> = [];
+    const real = w.scheduler.noteInteractiveWalk.bind(w.scheduler);
+    jest.spyOn(w.scheduler, "noteInteractiveWalk").mockImplementation((...a) => {
+      probes.push(w.lock.runBackground("fast", async () => undefined).then((r) => (r.ran ? "ran" : r.reason)));
+      return real(...a);
+    });
+    await emailClick();
+    expect(probes).toHaveLength(1);
+    expect(await probes[0]).toBe("interactive_held");
+  });
+
+  it("binding 1 + 4 (email): a click whose wait timed out runs without a lease (the lock still busy with the hung run) and is NOT adopted", async () => {
+    await w.startNoTick(10);
+    let end!: () => void;
+    void w.lock.runBackground("full", () => new Promise<void>((r) => (end = r)));
+    const note = jest.spyOn(w.scheduler, "noteInteractiveWalk");
+    const click = emailClick();
+    await jest.advanceTimersByTimeAsync(65_001);
+    const r = await click;
+    expect(r.success).toBe(true);
+    // The lock says "busy" here (the hung run) — a build that reads the lease or the owner from the lock adopts.
+    expect(installedImportLock()?.isBusy()).toBe(true);
+    expect(note).not.toHaveBeenCalled();
+    end();
+  });
+
+  it("binding 4: the run's owner comes from the service — a refusal by another holder's flag (owner scheduled) is never adopted", async () => {
+    await w.startNoTick(10);
+    M.running = "scheduled"; // the service flag is held by a background check (owner field `scheduled`)
+    const note = jest.spyOn(w.scheduler, "noteInteractiveWalk");
+    const r = await emailClick();
+    expect(r.success).toBe(false);
+    expect(note).not.toHaveBeenCalled();
+    M.running = null;
+  });
+});

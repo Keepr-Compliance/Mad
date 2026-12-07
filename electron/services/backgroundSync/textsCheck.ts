@@ -84,6 +84,7 @@ interface HeldRow {
 export interface TextsCheckWithState extends TextsCheck {
   /** Tests and diagnostics: this user's mark (undefined: none). */
   markFor(userId: string): number | undefined;
+  adoptWalk(userId: string, seed: number): void;
 }
 
 const LOG = "[BackgroundSync]";
@@ -172,9 +173,11 @@ export function createTextsCheck(deps: TextsCheckDeps): TextsCheckWithState {
 
   /**
    * D1: count the rows holding the mark (ROWIDs above the mark the run started
-   * from); ask once per held ROWID, then release it (skipped by rule). A row's
-   * escalation survives a completed full walk, so a row neither path can store
-   * asks once, not once per walk.
+   * from); ask once per held ROWID, then release it (skipped by rule). Between
+   * full walks a row neither path can store asks once, not once per tick. A
+   * completed full walk — the scheduler's, or a person's walk adopted as one
+   * (`adoptWalk`) — drops every held and released row (S5), so after it a row
+   * that still holds the mark may ask once more.
    */
   function noteHeld(userId: string, startMark: number, blockedAll: number[], nextMark: number): boolean {
     const blocked = blockedAll.filter((id) => id > startMark);
@@ -273,6 +276,18 @@ export function createTextsCheck(deps: TextsCheckDeps): TextsCheckWithState {
 
   return {
     markFor: (userId) => marks.get(userId),
+    /**
+     * BACKLOG-4274 PR-C (M9): a person's completed delta walk, over the window a background walk uses (filters
+     * from a successful read), counts as this user's walk: the mark is the seed read BEFORE that walk, exactly as
+     * after a background walk (`fullWalk` above), and held / released rows are dropped (S5). The caller
+     * (the scheduler's `noteInteractiveWalk`) checks the conditions; this only writes the state.
+     */
+    adoptWalk(userId: string, seed: number): void {
+      ensureSubscribed();
+      marks.set(userId, seed);
+      held.delete(userId);
+      released.delete(userId);
+    },
     async run(userId: string, o: CheckRunOptions): Promise<TextsCheckResult> {
       const ids: string[] = [];
       try {

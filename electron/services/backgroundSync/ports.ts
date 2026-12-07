@@ -9,7 +9,6 @@ import type { PassOutcome } from "../cloudSync/runner";
 import type { AutoLinkNewMessagesResult } from "../autoLinkService";
 import type { ScopedLinkResult, StoredRows } from "./scopedLink";
 import type { GateReason, GateState } from "../../types/ipc/window-api-background-sync";
-
 export type { StoredRows, ScopedLinkResult, GateReason, GateState };
 
 export const NO_ROWS: StoredRows = Object.freeze({ messageIds: Object.freeze([]), emailIds: Object.freeze([]) }) as StoredRows;
@@ -40,6 +39,12 @@ export interface TextsCheckResult {
 }
 export interface TextsCheck {
   run(userId: string, o: CheckRunOptions): Promise<TextsCheckResult>;
+  /**
+   * BACKLOG-4274 PR-C (M9): a person's completed delta walk counts as this user's walk. Sets the
+   * fast-path mark to `seed` (MAX(ROWID) read BEFORE that walk) and drops held / released rows,
+   * as a completed background walk does. Absent: the scheduler adopts nothing.
+   */
+  adoptWalk?(userId: string, seed: number): void;
 }
 
 export interface EmailCheckResult {

@@ -52,6 +52,7 @@ import type {
   TextsCheckResult,
   UploadControl,
 } from "./ports";
+import type { InteractiveWalkDetail, InteractiveWalkPort, WalkLane } from "./interactiveWalkPort";
 
 const MINUTE = 60_000;
 /** The full walk runs at least this often (plan B1). */
@@ -149,7 +150,7 @@ function mergeRows(a: StoredRows, b: StoredRows): StoredRows {
 
 const LOG = "[BackgroundSync]";
 
-export class BackgroundSyncScheduler {
+export class BackgroundSyncScheduler implements InteractiveWalkPort {
   private settings: SettingsResolution = { state: "waiting" };
   private copyReadFor: string | null = null;
   private sessionUserId: string | null = null;
@@ -279,6 +280,46 @@ export class BackgroundSyncScheduler {
   /** Tests and diagnostics: users owed a full link. */
   owedUsers(): string[] {
     return [...this.fullLinkOwed];
+  }
+
+  // ------------------------------------------------------------ interactive walks (BACKLOG-4274 PR-C)
+
+  /** The gate is S-RUN for this user (should-fix 4: the seed is read only then). */
+  runsFor(userId: string): boolean {
+    return this.gate.sRun && this.sessionUserId === userId;
+  }
+
+  /**
+   * M9 A: a person's completed walk counts as this user's scheduler walk. The CALLER decides that the walk
+   * qualifies (completed, not cancelled, a delta walk, filters from a successful read, a lease held — see the
+   * handlers); this method refuses when the gate is not S-RUN for this user, and for texts when no seed was read.
+   * Synchronous and all-or-nothing: the texts mark is set first (the only step that could throw), then every
+   * disjunct of the tick's `full` / `emailFull` is satisfied together. Called while the caller holds its lease, so
+   * no tick can read the state half-written.
+   */
+  noteInteractiveWalk(userId: string, lane: WalkLane, startedAt: number, detail: InteractiveWalkDetail): boolean {
+    if (!this.runsFor(userId)) return false;
+    if (lane === "texts") {
+      const adoptWalk = this.deps.texts.adoptWalk;
+      // No seed, no mark: clearing the walk with no mark would stop fast ticks until the hourly walk.
+      if (detail.seed === undefined || !adoptWalk) return false;
+      adoptWalk.call(this.deps.texts, userId, typeof detail.seed === "number" ? detail.seed : 0);
+      this.fullWalkDue = false;
+      this.lastFullWalkAt = startedAt;
+      this.lastFullWalkUser = userId;
+      // should-fix 3: a stale failure would otherwise hold off the moved-up walk (S2) for up to an hour.
+      this.failedWalkAt.delete(userId);
+      // should-fix 2 (C-LINK-4 kept): when the person's run stored rows, its own link ran; when it stored 0,
+      // rows from before a crash may still be unlinked, so the next tick runs the full link.
+      if (detail.stored === 0) this.fullLinkOwed.add(userId);
+    } else {
+      this.emailFullDue = false;
+      this.lastEmailFullAt = startedAt;
+      this.lastEmailFullUser = userId;
+      this.lastEmailAt = startedAt;
+    }
+    this.deps.log?.info(`${LOG} interactive walk counted`, { lane });
+    return true;
   }
 
   // ------------------------------------------------------------ gate
