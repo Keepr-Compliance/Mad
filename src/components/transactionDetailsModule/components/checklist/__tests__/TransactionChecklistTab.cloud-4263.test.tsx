@@ -34,7 +34,9 @@ let changed: (() => void) | null = null;
 // the pass wrote; TransactionDetails answers it with the checklist instance's refresh (TransactionDetails.tsx, the
 // onChecklistsChanged listener). The harness mounts the tab alone, so it holds that refresh here.
 let dealChanged: (() => Promise<void>) | null = null;
-/** What one pass that wrote this deal delivers to the open deal screen. */
+/** What this computer's own removal delivers: main names no deal for it (the answer carries no part), so only this signal. */
+const ownPass = () => changed!();
+/** What a pass that PULLED a change to this deal delivers to the open deal screen (both signals). */
 const mainPass = () => {
   changed!();
   void dealChanged!();
@@ -351,7 +353,9 @@ describe("Checklist tab — Keepr Cloud parts (PR-6)", () => {
     expect((await screen.findByRole("listitem")).textContent).toBe("Claude");
   });
 
-  it("Recently removed is read again when the checklists change (a delete here shows without reopening)", async () => {
+  // Models a removal pulled from another computer (both signals). The user's own delete sends only the Keepr Cloud
+  // signal; that is the "own removal" cases below.
+  it("Recently removed is read again when the checklists change (a removal pulled from another computer shows without reopening)", async () => {
     await show(ON);
     const before = cloud.listRemoved.mock.calls.length;
     checklists().get.mockResolvedValue({ success: true, checklists: fixtureChecklistsWithMyItems() });
@@ -373,10 +377,13 @@ describe("Checklist tab — Keepr Cloud parts (PR-6)", () => {
 
   it.each([
     // Over IPC every answer is a new object: both the checklists and the Keepr Cloud parts change identity.
-    ["both change (as over IPC)", true, true],
-    ["only the Keepr Cloud parts change identity", false, true],
-    ["only the checklists change identity", true, false],
-  ])("own removal: the event after the server's answer shows it in Recently removed without reopening (%s)", async (_n, freshChecklists, freshCloud) => {
+    // These two get what production sends after the user's own removal: cloud-todos:changed alone.
+    ["both change (as over IPC)", true, true, ownPass],
+    ["only the Keepr Cloud parts change identity", false, true, ownPass],
+    // SYNTHETIC (IPC cannot produce it): same Keepr Cloud parts, new checklists. Only a pulled change sends the per-deal
+    // signal that re-reads the checklists, so this case models a removal pulled from another computer (mainPass).
+    ["synthetic, pulled removal: only the checklists change identity", true, false, mainPass],
+  ])("own removal: the event after the server's answer shows it in Recently removed without reopening (%s)", async (_n, freshChecklists, freshCloud, signal) => {
     const same = { success: true, checklists: data };
     checklists().get.mockImplementation(async () => (freshChecklists ? { success: true, checklists: fixtureChecklistsWithMyItems() } : same));
     cloud.getForDeal.mockImplementation(async () => (freshCloud ? { ...ON, notices: [], markers: {} } : ON));
@@ -386,11 +393,11 @@ describe("Checklist tab — Keepr Cloud parts (PR-6)", () => {
     await act(async () => undefined);
     expect(screen.queryByTestId("checklist-removed-c-own")).toBeNull();
     cloud.listRemoved.mockResolvedValue({ success: true, items: [REMOVED_ITEM] });
-    await act(async () => mainPass());
+    await act(async () => signal());
     expect(await screen.findByTestId("checklist-removed-c-own")).toHaveTextContent("Order the appraisal");
   });
 
-  describe("the event while the user is editing (it now follows his own edits about once a minute)", () => {
+  describe("the event while the user is editing (the checklists re-read only on the per-deal signal, which main sends for a pulled change)", () => {
     // As over IPC: a new object per answer, and the checklist answer arrives in a later task (held, then released),
     // so a frame between the event and the answer is rendered.
     const fireAsOverIpc = async () => {
