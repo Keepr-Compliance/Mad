@@ -283,6 +283,17 @@ describe("messages:import-macos waits for a background check (BACKLOG-4274 P3)",
     expect(r.busyBackground).toBeUndefined();
   });
 
+  it("timeout, but the service is held by an INTERACTIVE run (a person's import after a hung-run reset) → today's coalesce, not busy", async () => {
+    holdBackground("full");
+    // Transcribed refusal with an interactive owner: no heldByBackground.
+    mockImportMessages.mockResolvedValueOnce({ ...REFUSED_BY_BACKGROUND, heldByBackground: undefined });
+    const click = importClick();
+    await jest.advanceTimersByTimeAsync(INTERACTIVE_WAIT_MS);
+    const r = await click;
+    expect(r.alreadyInProgress).toBe(true);
+    expect(r.busyBackground).toBeUndefined();
+  });
+
   it("C-CANCEL-1 + M10 + M11: Cancel during the wait → cancelled, importer never called, the late lease released, nothing armed", async () => {
     const bg = holdBackground("full");
     const click = importClick();

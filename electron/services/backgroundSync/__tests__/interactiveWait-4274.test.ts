@@ -177,6 +177,23 @@ describe("waitForBackground (BACKLOG-4274 P3)", () => {
     expect(lock.isBusy()).toBe(false);
   });
 
+  it("a cancel queued between the lock's answer and the waiter resuming still cancels it and releases the lease (the `flipped` check)", async () => {
+    // A lock that answers at once. The cancel is queued as a microtask BEFORE the waiter subscribes
+    // to the answer, so the race settles with the lock's "ok" first and the cancel lands right after.
+    let released = 0;
+    const fake = {
+      beforeInteractive: () => {
+        // A promise reaction, not queueMicrotask (jest's fake timers fake queueMicrotask).
+        void Promise.resolve().then(() => cancelInteractiveWaiters("texts"));
+        return Promise.resolve({ result: "ok" as const, lease: { release: () => void released++ } });
+      },
+    };
+    installImportLock(fake as unknown as ImportLock);
+    expect(await waitForBackground("texts", USER)).toEqual({ result: "cancelled" });
+    await jest.advanceTimersByTimeAsync(0);
+    expect(released).toBe(1);
+  });
+
   it("wrong build: a second waiter does not jump the first — neither gets a lease before the held run ends, and they resolve in arrival order", async () => {
     const lock = makeLock();
     const bg = holdBackground(lock, "full");
