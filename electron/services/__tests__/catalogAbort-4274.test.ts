@@ -104,16 +104,26 @@ describe("BACKLOG-4274 R1 — catalogue refresh after an abort", () => {
   it("the live signal reaches the source request; a cancel in flight leaves the throttle unused", async () => {
     const t0 = 1_800_000_000_000;
     const ctrl = new AbortController();
+    // Read outside the mock: an expect() inside it would be swallowed by the
+    // refresh's own catch, which never throws.
+    let received: AbortSignal | undefined;
     mockListLabels.mockImplementationOnce(async (_maxAge: number, signal?: AbortSignal) => {
-      expect(signal).toBe(ctrl.signal);
+      received = signal;
       ctrl.abort();
       throw new FetchCancelledError("gmail:throttledCall");
     });
     await refreshMailFolderCatalog("gmail", USER, ACCT, t0, { signal: ctrl.signal });
+    expect(received).toBe(ctrl.signal);
     expect(mockReplaceCatalog).not.toHaveBeenCalled();
     await refreshMailFolderCatalog("gmail", USER, ACCT, t0 + 60_000);
     expect(mockListLabels).toHaveBeenCalledTimes(2);
     expect(mockReplaceCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  it("the live signal reaches the Outlook folder source too", async () => {
+    const ctrl = new AbortController();
+    await refreshMailFolderCatalog("outlook", USER, ACCT, 1_800_000_000_000, { signal: ctrl.signal });
+    expect(mockListFolders).toHaveBeenCalledWith(expect.any(Number), ctrl.signal);
   });
 
   it("no signal: the throttle still holds a second refresh within 10 minutes (unchanged)", async () => {
