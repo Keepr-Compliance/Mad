@@ -199,53 +199,9 @@ export function registerMessageImportHandlers(): void {
         };
       }
 
-      // BACKLOG-2772: ONE resolver decides what this run fetches.
-      //
-      // Everything that used to happen here — loading the preference object,
-      // resolving `lookbackMonths`, collapsing `maxMessages` with `??`
-      // (BACKLOG-2733), running a non-rejected-transaction query and folding the
-      // earliest audit start into an `auditPeriodStart` field — is DELETED, not
-      // moved behind a flag. It lives in `resolveImportPlanForUser`, which the
-      // estimate channel and the transaction trigger call as well, so the three
-      // can no longer reach different answers from the same stored state.
-      //
-      // D2': the button chooses the processing MODE and nothing else. Both modes
-      // cover the same window — "force re-import will always cover the whole
-      // window... it's more about the processing of msgs" (founder, 2026-08-20).
-      const plan = await resolveImportPlanForUser({
-        userId: validUserId,
-        mode: forceReimport ? "reprocess" : "delta",
-      });
-      logService.info(
-        `Starting macOS Messages import for user`,
-        "MessageImportHandlers",
-        {
-          userId: validUserId,
-          mode: plan.mode,
-          fetchStartISO: plan.fetchStartISO,
-          effectiveCap: plan.effectiveCap,
-          protectedSpans: plan.protectedSpans.length,
-          fetchAttachments: plan.fetchAttachments,
-          overrides: plan.overrides.map((o) => o.kind),
-        }
-      );
-
-      Sentry.addBreadcrumb({
-        category: 'sync',
-        message: 'macOS Messages import started',
-        level: 'info',
-        data: {
-          syncType: 'messages',
-          platform: 'macos',
-          operation: 'messages-import',
-          mode: plan.mode,
-          effectiveCap: plan.effectiveCap,
-          protectedSpanCount: plan.protectedSpans.length,
-        },
-      });
-
       // BACKLOG-4274 P3: wait for a running background check instead of being refused by it.
-      // After the user check and the plan, so a click that would import nothing aborts nothing.
+      // After the user check, so a click for an unknown user aborts nothing. The plan is built AFTER
+      // the wait (PR-B review SF1), so preferences changed during the wait reach this import.
       const wait = await waitForBackground("texts", validUserId);
       if (wait.result === "cancelled") {
         logService.info("macOS Messages import cancelled while waiting for a background check", "MessageImportHandlers");
@@ -266,6 +222,58 @@ export function registerMessageImportHandlers(): void {
       }
       // M4: on "timeout" the importer is called WITHOUT a lease; the service resets a hung run.
       const lease = wait.result === "ok" ? wait.lease : null;
+
+      // BACKLOG-2772: ONE resolver decides what this run fetches.
+      //
+      // Everything that used to happen here — loading the preference object,
+      // resolving `lookbackMonths`, collapsing `maxMessages` with `??`
+      // (BACKLOG-2733), running a non-rejected-transaction query and folding the
+      // earliest audit start into an `auditPeriodStart` field — is DELETED, not
+      // moved behind a flag. It lives in `resolveImportPlanForUser`, which the
+      // estimate channel and the transaction trigger call as well, so the three
+      // can no longer reach different answers from the same stored state.
+      //
+      // D2': the button chooses the processing MODE and nothing else. Both modes
+      // cover the same window — "force re-import will always cover the whole
+      // window... it's more about the processing of msgs" (founder, 2026-08-20).
+      // SF1: a throw while planning must not keep the lease (it would hold off background checks).
+      let plan: Awaited<ReturnType<typeof resolveImportPlanForUser>>;
+      try {
+        plan = await resolveImportPlanForUser({
+          userId: validUserId,
+          mode: forceReimport ? "reprocess" : "delta",
+        });
+        logService.info(
+          `Starting macOS Messages import for user`,
+          "MessageImportHandlers",
+          {
+            userId: validUserId,
+            mode: plan.mode,
+            fetchStartISO: plan.fetchStartISO,
+            effectiveCap: plan.effectiveCap,
+            protectedSpans: plan.protectedSpans.length,
+            fetchAttachments: plan.fetchAttachments,
+            overrides: plan.overrides.map((o) => o.kind),
+          }
+        );
+
+        Sentry.addBreadcrumb({
+          category: 'sync',
+          message: 'macOS Messages import started',
+          level: 'info',
+          data: {
+            syncType: 'messages',
+            platform: 'macos',
+            operation: 'messages-import',
+            mode: plan.mode,
+            effectiveCap: plan.effectiveCap,
+            protectedSpanCount: plan.protectedSpans.length,
+          },
+        });
+      } catch (planError) {
+        lease?.release();
+        throw planError;
+      }
 
       // TASK-1710: Track import start time for elapsed time calculation
       importStartTime = Date.now();

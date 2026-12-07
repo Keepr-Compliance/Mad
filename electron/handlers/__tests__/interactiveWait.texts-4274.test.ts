@@ -92,6 +92,7 @@ import { ImportLock, INTERACTIVE_WAIT_MS, installImportLock } from "../../servic
 import { resetInteractiveWaitForTests } from "../../services/backgroundSync/interactiveWait";
 import { emitSessionChanged, resetSessionListenersForTests } from "../../services/authEvents";
 import { MESSAGES_IMPORT_CANCEL_CHANNEL } from "../../types/ipc/messageChannels";
+import { resolveImportPlanForUser } from "../../services/importPlanInputs";
 
 const USER = "3f2a1c60-0000-4000-8000-000000004274";  // pii-allow-uuid: invented, not from any live row
 const SCHEMA_PATH = path.join(__dirname, "../../database/schema.sql");
@@ -235,6 +236,33 @@ describe("messages:import-macos waits for a background check (BACKLOG-4274 P3)",
     expect((await click).success).toBe(true);
     expect(lock.isBusy()).toBe(false);
     expect(await lock.runBackground("fast", tick)).toEqual({ ran: true, value: 1 });
+  });
+
+  it("SF1: the plan is built AFTER the wait — preferences changed during the wait reach the import", async () => {
+    let lookbackMonths = 12;
+    (resolveImportPlanForUser as jest.Mock).mockImplementationOnce(async (o: { mode: string }) => ({
+      mode: o.mode,
+      protectedSpans: [],
+      overrides: [],
+      lookbackMonths,
+    }));
+    const bg = holdBackground("full");
+    const click = importClick();
+    await settle();
+    expect(bg.signal().aborted).toBe(true);
+    lookbackMonths = 6; // the person changes the window while the click waits
+    bg.end();
+    expect((await click).success).toBe(true);
+    expect(mockImportMessages).toHaveBeenCalledTimes(1);
+    expect(mockImportMessages.mock.calls[0][2]).toMatchObject({ lookbackMonths: 6 });
+  });
+
+  it("SF1: a plan that throws after the wait releases the lease (a background run can start at once)", async () => {
+    (resolveImportPlanForUser as jest.Mock).mockRejectedValueOnce(new Error("plan failed"));
+    await expect(importClick()).rejects.toThrow("plan failed");
+    expect(mockImportMessages).not.toHaveBeenCalled();
+    expect(lock.isBusy()).toBe(false);
+    expect(await lock.runBackground("fast", async () => 1)).toEqual({ ran: true, value: 1 });
   });
 
   it("C-LOCK-1 (texts) O2: a FAST run is aborted too and waited for", async () => {
