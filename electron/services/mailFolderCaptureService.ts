@@ -82,8 +82,13 @@ export async function recordMailFoldersForFetchedEmails(params: {
   emails: ReadonlyArray<{ id: string; parentFolderId?: string | null; labels?: readonly string[] | null }>;
   /** The force re-cache run this batch belongs to (its staging object); absent otherwise. */
   forceRun?: object;
+  /**
+   * BACKLOG-4274 R1: the run's signal. The folder ids above are still recorded
+   * (local, no request); the catalogue refresh is skipped once it has fired.
+   */
+  signal?: AbortSignal;
 }): Promise<void> {
-  const { provider, userId, accountId, emails, forceRun } = params;
+  const { provider, userId, accountId, emails, forceRun, signal } = params;
   const messages = emails.map((e) => ({ externalId: e.id, folderIds: folderIdsForMessage(provider, e) }));
   try {
     for (let i = 0; i < messages.length; i += REFS_PER_TRANSACTION) {
@@ -97,7 +102,7 @@ export async function recordMailFoldersForFetchedEmails(params: {
       error: error instanceof Error ? error.message : "Unknown",
     });
   }
-  await refreshMailFolderCatalog(provider, userId, accountId, Date.now(), { forceRun });
+  await refreshMailFolderCatalog(provider, userId, accountId, Date.now(), { forceRun, signal });
 }
 
 /** Rebuild the account's folder / label names (throttled; never throws). */
@@ -106,8 +111,11 @@ export async function refreshMailFolderCatalog(
   userId: string,
   accountId: string,
   now: number = Date.now(),
-  opts: { forceRun?: object } = {},
+  opts: { forceRun?: object; signal?: AbortSignal } = {},
 ): Promise<void> {
+  // BACKLOG-4274 R1 (MF-5): an aborted run makes no request and, returning
+  // before the stamp below, does not use up the throttle for the next store.
+  if (opts.signal?.aborted) return;
   // A force re-cache refreshes once per run per account, from a walk / list made now.
   let forceFirst = false;
   if (opts.forceRun) {
@@ -128,11 +136,17 @@ export async function refreshMailFolderCatalog(
   try {
     let entries: MailFolderEntry[];
     if (provider === "gmail") {
-      const labels = await gmailFetchService.listLabelCatalogSource(maxAgeMs);
+      // The signal is passed only when there is one, so a caller without a
+      // signal makes exactly the call it made before (BACKLOG-4274 R1).
+      const labels = opts.signal
+        ? await gmailFetchService.listLabelCatalogSource(maxAgeMs, opts.signal)
+        : await gmailFetchService.listLabelCatalogSource(maxAgeMs);
       lastCatalogSourceFingerprint.set(accountId, fingerprint(provider, labels));
       entries = buildGmailCatalog(labels);
     } else {
-      const src = await outlookFetchService.listFolderCatalogSource(maxAgeMs);
+      const src = opts.signal
+        ? await outlookFetchService.listFolderCatalogSource(maxAgeMs, opts.signal)
+        : await outlookFetchService.listFolderCatalogSource(maxAgeMs);
       lastCatalogSourceFingerprint.set(accountId, fingerprint(provider, src.folders));
       entries = buildOutlookCatalog(src.folders, new Set(src.systemFolderIds));
     }

@@ -397,8 +397,9 @@ class OutlookFetchService {
   /**
    * Initialize Outlook API with user's OAuth tokens
    * @param userId - User ID to fetch tokens for
+   * @param signal - BACKLOG-4274 R1: the run's signal, for the address repair below
    */
-  async initialize(userId: string): Promise<boolean> {
+  async initialize(userId: string, signal?: AbortSignal): Promise<boolean> {
     try {
       this.userId = userId;
       // Cleared first so a failed lookup cannot leave the previous row's id.
@@ -430,7 +431,7 @@ class OutlookFetchService {
       // lost its address is repaired here, before that read. Runs only after
       // the id and both tokens above are set, so a 401 can reach the refresh.
       if (!tokenRecord.connected_email_address) {
-        await this.repairMissingMailboxAddress(tokenRecord.id);
+        await this.repairMissingMailboxAddress(tokenRecord.id, signal);
       }
 
       logService.debug("Initialized successfully", "OutlookFetch");
@@ -454,7 +455,7 @@ class OutlookFetchService {
    * every Outlook sync, so the default retry schedule would hold each sync for
    * over half a minute when the request keeps failing.
    */
-  private async repairMissingMailboxAddress(tokenId: string): Promise<void> {
+  private async repairMissingMailboxAddress(tokenId: string, signal?: AbortSignal): Promise<void> {
     try {
       const profile = await this._graphRequest<{
         mail?: string | null;
@@ -465,7 +466,9 @@ class OutlookFetchService {
         null,
         false,
         undefined,
-        undefined,
+        // BACKLOG-4274 R1 (MF-4): an abort ends the request, and the request
+        // retried after a token refresh, instead of each running its 15 s.
+        signal,
         { maxRetries: 0 },
       );
       // Same mapping the Microsoft connect uses.
@@ -482,6 +485,10 @@ class OutlookFetchService {
       });
       logService.info("Mailbox address repaired from Graph", "OutlookFetch");
     } catch (error) {
+      if (isFetchCancelledError(error)) {
+        logService.info("Mailbox address repair stopped by a cancel", "OutlookFetch");
+        return;
+      }
       logService.warn(
         "Mailbox address repair failed; continuing without it",
         "OutlookFetch",
@@ -662,6 +669,13 @@ class OutlookFetchService {
               // Retry the request with new token (mark as retry to avoid infinite loop)
               return this._graphRequest<T>(endpoint, method, data, true, extraHeaders, signal, retryOverride);
             } catch (refreshError) {
+              // BACKLOG-4274 R1 — FIRST, ahead of every classification. The
+              // refresh POST carries no signal (an answered refresh is always
+              // kept), so the caller's abort is honoured here: a refresh that
+              // fails after a Cancel is a cancel, never "reconnect".
+              if (signal?.aborted) {
+                throw new FetchCancelledError(`graphRequest:${endpoint}:tokenRefresh`);
+              }
               logService.error("Token refresh failed", "OutlookFetch", {
                 error: refreshError,
               });
@@ -1565,13 +1579,21 @@ class OutlookFetchService {
    * @param messageId - Outlook message ID
    * @returns Array of attachment metadata (no file bytes)
    */
-  async getAttachments(messageId: string): Promise<GraphAttachment[]> {
+  async getAttachments(messageId: string, signal?: AbortSignal): Promise<GraphAttachment[]> {
     try {
       const data = await this._graphRequest<GraphApiResponse<GraphAttachment>>(
         `/me/messages/${messageId}/attachments?$select=id,name,contentType,size`,
+        "GET",
+        null,
+        false,
+        undefined,
+        // BACKLOG-4274 R1: the run's signal, so a Cancel ends this request.
+        signal,
       );
       return data.value || [];
     } catch (error) {
+      // BACKLOG-4274 R1: a cancel is not a failure: no error log, no Sentry event.
+      if (isFetchCancelledError(error)) throw error;
       logService.error("Failed to get attachments", "OutlookFetch", { error });
       Sentry.captureException(error, {
         tags: { service: "outlook-fetch", operation: "getAttachments" },
@@ -1743,13 +1765,17 @@ class OutlookFetchService {
    * folders, resolved by WELL-KNOWN NAME in one `$batch` (never by display name, which
    * is localized). A well-known folder the mailbox lacks answers 404 and is skipped.
    */
-  async listFolderCatalogSource(maxAgeMs: number): Promise<{
+  async listFolderCatalogSource(maxAgeMs: number, signal?: AbortSignal): Promise<{
     folders: Array<{ id: string; displayName: string; parentFolderId?: string }>;
     systemFolderIds: string[];
   }> {
     const cached = this.lastDiscoveredFolders;
     const folders =
-      cached && Date.now() - cached.at <= maxAgeMs ? cached.folders : await this.discoverFolders();
+      cached && Date.now() - cached.at <= maxAgeMs
+        ? cached.folders
+        : await this.discoverFolders(undefined, 5, signal);
+    // BACKLOG-4274 R1: a walk cut short by an abort is not a catalogue.
+    throwIfCancelled(signal, "listFolderCatalogSource");
     const requests = OUTLOOK_SYSTEM_WELL_KNOWN_NAMES.map((name, idx) => ({
       id: String(idx),
       method: "GET",
@@ -1757,7 +1783,7 @@ class OutlookFetchService {
     }));
     const resp = await this._graphRequest<{
       responses?: Array<{ id: string; status: number; body?: { id?: string } }>;
-    }>("/$batch", "POST", { requests });
+    }>("/$batch", "POST", { requests }, false, undefined, signal);
     const systemFolderIds: string[] = [];
     for (const r of resp?.responses ?? []) {
       if (r.status === 200 && typeof r.body?.id === "string") systemFolderIds.push(r.body.id);

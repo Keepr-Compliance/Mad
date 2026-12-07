@@ -65,6 +65,7 @@ import { buildEmailPrecacheOutcomeRow } from "./emailPrecacheOutcome";
 import { recordSyncOutcome } from "./syncOutcomeSupabase";
 import { getRawDatabase } from "./db/core/dbConnection";
 import { recordMailFoldersForFetchedEmails } from "./mailFolderCaptureService";
+import { isFetchCancelledError } from "../utils/fetchCancellation";
 import { selectForceRemovableAttachmentPaths } from "./db/emailForceSetSql";
 import { removeOrphanedAttachmentFiles } from "./emailForceOrphanFiles";
 import { requestOcrDrainAfterSync } from "./ocr/attachmentOcrQueue";
@@ -536,9 +537,15 @@ async function persistEmailAttachmentMetadata(args: {
   provider: "outlook" | "gmail";
   getAttachmentsFn?: (
     messageId: string,
+    signal?: AbortSignal,
   ) => Promise<
     Array<{ id: string; name: string; contentType: string; size: number }>
   >;
+  /**
+   * BACKLOG-4274 R1: the run's signal. Once it has fired no further metadata
+   * REQUEST is made; metadata already in hand (Gmail's payload) is still written.
+   */
+  signal?: AbortSignal;
   /**
    * BACKLOG-2856: during a force re-cache the `emailId` below belongs to a row
    * that exists only in staging, so writing an `attachments` row for it now
@@ -547,7 +554,9 @@ async function persistEmailAttachmentMetadata(args: {
    */
   force?: EmailForceStaging;
 }): Promise<void> {
-  const { emailsToInsert, insertedEmailMap, provider, getAttachmentsFn, force } = args;
+  const { emailsToInsert, insertedEmailMap, provider, getAttachmentsFn, force, signal } = args;
+  /** BACKLOG-4274 R1: emails whose metadata request was skipped or cut by an abort. */
+  let skippedForAbort = 0;
 
   // BACKLOG-2551 — THE sync-side gate, the counterpart to the one inside
   // emailAttachmentService.downloadEmailAttachments. Two chokepoints, both of
@@ -584,7 +593,15 @@ async function persistEmailAttachmentMetadata(args: {
       // Provider list response carried no attachment filenames (Outlook): fetch
       // metadata only. contentBytes are never requested (see getAttachments $select).
       if (meta.length === 0 && email.hasAttachments && getAttachmentsFn) {
-        const fetched = await getAttachmentsFn(email.id);
+        // BACKLOG-4274 R1 (MF-2): an abort skips the REQUEST only, never the
+        // iteration, so metadata already in hand is still written below.
+        if (signal?.aborted) {
+          skippedForAbort += 1;
+          continue;
+        }
+        const fetched = await (signal
+          ? getAttachmentsFn(email.id, signal)
+          : getAttachmentsFn(email.id));
         meta = normalizeAttachmentMeta(fetched);
       }
 
@@ -604,6 +621,11 @@ async function persistEmailAttachmentMetadata(args: {
         }
       }
     } catch (err) {
+      // BACKLOG-4274 R1: the request in flight was cut by the abort; not a failure.
+      if (isFetchCancelledError(err)) {
+        skippedForAbort += 1;
+        continue;
+      }
       logService.warn(
         "BACKLOG-1870: failed to persist attachment metadata during sync",
         "Transactions",
@@ -613,6 +635,13 @@ async function persistEmailAttachmentMetadata(args: {
         },
       );
     }
+  }
+  if (skippedForAbort > 0) {
+    logService.info(
+      `Stopped: attachment names not fetched for ${skippedForAbort} email(s)`,
+      "Transactions",
+      { provider, skipped: skippedForAbort },
+    );
   }
 }
 
@@ -645,7 +674,13 @@ async function fetchStoreAndDedup(params: {
    */
   ingestSourceOverride?: "manual";
   /** For Outlook: function to get Graph API attachments by message ID */
-  getAttachmentsFn?: (messageId: string) => Promise<Array<{ id: string; name: string; contentType: string; size: number }>>;
+  getAttachmentsFn?: (messageId: string, signal?: AbortSignal) => Promise<Array<{ id: string; name: string; contentType: string; size: number }>>;
+  /**
+   * BACKLOG-4274 R1: the run's signal, for the steps AFTER the commit: the
+   * attachment-metadata requests and the folder / label catalogue refresh. It
+   * never stops the write itself. Absent, both behave as before.
+   */
+  signal?: AbortSignal;
   /**
    * BACKLOG-2856: present only during a force re-cache. When set, this batch is
    * written into the run's STAGING tables and the live `emails` table is neither
@@ -679,7 +714,7 @@ async function fetchStoreAndDedup(params: {
   // `stored` is the cache MISSES. Surfacing these turns the already-computed
   // dedup signal into the experiment's success metric.
 }): Promise<StoreRoundResult> {
-  const { provider, fetchFn, userId, seenIds, ingestSourceOverride, getAttachmentsFn, force } = params;
+  const { provider, fetchFn, userId, seenIds, ingestSourceOverride, getAttachmentsFn, force, signal } = params;
   const mailboxProvider: MailboxProvider = provider === "outlook" ? "microsoft" : "google";
   const mailboxGeneration = params.mailboxGeneration ?? currentMailboxGeneration(mailboxProvider);
   const disconnectedSinceFetchStarted = (stage: string): boolean => {
@@ -1128,6 +1163,7 @@ async function fetchStoreAndDedup(params: {
         insertedEmailMap,
         getAttachmentsFn,
         force,
+        signal,
       });
     } catch (batchError) {
       // BACKLOG-4274 P4: a throw before or at COMMIT means NOTHING of this
@@ -1156,7 +1192,7 @@ async function fetchStoreAndDedup(params: {
   // the provider message id, so a force re-cache's staging needs nothing extra.
   // Never throws; never writes after a disconnect (BACKLOG-3903).
   if (accountId && newEmails.length > 0 && !isMailboxGenerationStale(mailboxProvider, mailboxGeneration)) {
-    await recordMailFoldersForFetchedEmails({ provider, userId, accountId, emails: newEmails, forceRun: force });
+    await recordMailFoldersForFetchedEmails({ provider, userId, accountId, emails: newEmails, forceRun: force, signal });
   }
 
   // BACKLOG-1831: cache hits = exact duplicates + resurrection remaps (both mean
@@ -1200,16 +1236,20 @@ export async function storeParsedEmailsForAccount(params: {
    */
   getAttachmentsFn?: (
     messageId: string,
+    signal?: AbortSignal,
   ) => Promise<
     Array<{ id: string; name: string; contentType: string; size: number }>
   >;
-}): Promise<{ fetched: number; stored: number; errors: number; duplicates: number }> {
+  /** BACKLOG-4274 R1: see `fetchStoreAndDedup`'s `signal`. Absent for every production caller. */
+  signal?: AbortSignal;
+}): Promise<StoreRoundResult> {
   return fetchStoreAndDedup({
     provider: params.provider,
     fetchFn: async () => params.emails,
     userId: params.userId,
     seenIds: params.seenIds ?? new Set<string>(),
     getAttachmentsFn: params.getAttachmentsFn,
+    signal: params.signal,
   });
 }
 
@@ -3091,7 +3131,7 @@ class EmailSyncService {
         onPagingEnd: (end: { moreAvailable: boolean }) => void,
       ) => Promise<StoreableEmail[]>,
       signal: AbortSignal,
-      getAttachmentsFn?: (messageId: string) => Promise<Array<{ id: string; name: string; contentType: string; size: number }>>,
+      getAttachmentsFn?: (messageId: string, signal?: AbortSignal) => Promise<Array<{ id: string; name: string; contentType: string; size: number }>>,
     ): Promise<void> => {
       const stepMs = run.provider === "outlook" ? 1 : 1000;
       while (
@@ -3113,6 +3153,7 @@ class EmailSyncService {
           userId,
           seenIds: seenEmailIds,
           getAttachmentsFn,
+          signal,
           onStored: onStoredSink,
         });
         noteRound(run, capture, result, true);
@@ -3352,7 +3393,7 @@ class EmailSyncService {
         await providerBlock(async () => {
           // BACKLOG-3903: bound to the token this initialize loads.
           const outlookMailboxGeneration = currentMailboxGeneration("microsoft");
-          const outlookReady = await outlookFetchService.initialize(userId);
+          const outlookReady = await outlookFetchService.initialize(userId, mailboxScopes.microsoft.signal);
           if (outlookReady) {
             // BACKLOG-4274 P4: round 1's raw length and receipt range.
             const outlookTop = beginAttempt(outlookRun);
@@ -3396,7 +3437,8 @@ class EmailSyncService {
               }), mailboxScopes.microsoft.signal, runStartedAt, outlookTop),
               userId,
               seenIds: seenEmailIds,
-              getAttachmentsFn: (msgId) => outlookFetchService.getAttachments(msgId),
+              signal: mailboxScopes.microsoft.signal,
+              getAttachmentsFn: (msgId, s) => outlookFetchService.getAttachments(msgId, s),
               force: forceStaging ?? undefined,
               onStored: onStoredSink,
             });
@@ -3457,7 +3499,8 @@ class EmailSyncService {
                 }),
                 userId,
                 seenIds: seenEmailIds,
-                getAttachmentsFn: (msgId) => outlookFetchService.getAttachments(msgId),
+                signal: mailboxScopes.microsoft.signal,
+                getAttachmentsFn: (msgId, s) => outlookFetchService.getAttachments(msgId, s),
                 force: forceStaging ?? undefined,
                 onStored: onStoredSink,
               });
@@ -3485,7 +3528,7 @@ class EmailSyncService {
                   signal: mailboxScopes.microsoft.signal,
                 }),
               mailboxScopes.microsoft.signal,
-              (msgId) => outlookFetchService.getAttachments(msgId),
+              (msgId, s) => outlookFetchService.getAttachments(msgId, s),
             );
 
             if (allFoldersComplete && !rebuiltProviders.includes("outlook")) {
@@ -3617,6 +3660,7 @@ class EmailSyncService {
               }), mailboxScopes.google.signal, runStartedAt, gmailTop),
               userId,
               seenIds: seenEmailIds,
+              signal: mailboxScopes.google.signal,
               force: forceStaging ?? undefined,
               onStored: onStoredSink,
             });
@@ -3660,6 +3704,7 @@ class EmailSyncService {
                 }),
                 userId,
                 seenIds: seenEmailIds,
+                signal: mailboxScopes.google.signal,
                 force: forceStaging ?? undefined,
                 onStored: onStoredSink,
               });
@@ -3774,7 +3819,7 @@ class EmailSyncService {
           await retryOnNetwork(async () => {
             // BACKLOG-3903: bound to the token this initialize loads.
             const outlookMailboxGeneration = currentMailboxGeneration("microsoft");
-            const outlookReady = await outlookFetchService.initialize(userId);
+            const outlookReady = await outlookFetchService.initialize(userId, mailboxScopes.microsoft.signal);
             if (!outlookReady) return;
 
             const inboxBackfill = await fetchStoreAndDedup({
@@ -3788,7 +3833,8 @@ class EmailSyncService {
               }),
               userId,
               seenIds: seenEmailIds,
-              getAttachmentsFn: (msgId) => outlookFetchService.getAttachments(msgId),
+              signal: mailboxScopes.microsoft.signal,
+              getAttachmentsFn: (msgId, s) => outlookFetchService.getAttachments(msgId, s),
             });
 
             let folderBackfill = { fetched: 0, stored: 0, errors: 0 };
@@ -3805,7 +3851,8 @@ class EmailSyncService {
                   }),
                   userId,
                   seenIds: seenEmailIds,
-                  getAttachmentsFn: (msgId) => outlookFetchService.getAttachments(msgId),
+                  signal: mailboxScopes.microsoft.signal,
+                  getAttachmentsFn: (msgId, s) => outlookFetchService.getAttachments(msgId, s),
                 });
               }
             } catch (folderError) {
@@ -3862,6 +3909,7 @@ class EmailSyncService {
               }),
               userId,
               seenIds: seenEmailIds,
+              signal: mailboxScopes.google.signal,
             });
 
             let labelBackfill = { fetched: 0, stored: 0, errors: 0 };
@@ -3878,6 +3926,7 @@ class EmailSyncService {
                   }),
                   userId,
                   seenIds: seenEmailIds,
+                  signal: mailboxScopes.google.signal,
                 });
               }
             } catch (labelError) {
