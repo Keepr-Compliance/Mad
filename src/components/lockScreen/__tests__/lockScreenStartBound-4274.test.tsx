@@ -22,6 +22,8 @@
  * S5  locked main, `lock:get-state` rejects: as S2.
  * S6  StrictMode (effects run twice): as S2; the database is opened once.
  * S7  unlocked main answering in time: the app at once, no wait.
+ * S8  `lock:get-state` answers "not locked" after the bound: the app stays, no
+ *     lock screen, the database is not opened (also under StrictMode).
  */
 import React from "react";
 import { render, screen, act } from "@testing-library/react";
@@ -243,4 +245,26 @@ it("S6 StrictMode: locked main, get-state never answers: the lock screen; the da
   expect(opened.database).toBe(1);
   expect(opened.keyStore).toBe(1);
   expect(mockListeners.get("lock:refused")?.size ?? 0).toBe(0);
+});
+
+describe("S8 a late answer that says NOT locked leaves the app alone", () => {
+  it.each([
+    ["plain", false],
+    ["StrictMode", true],
+  ])("%s", async (_name, strict) => {
+    let answer!: (v: unknown) => void;
+    getState = () => new Promise((r) => (answer = r));
+    mount(strict);
+    await advance(LOCK_STATE_START_TIMEOUT_MS + 10);
+    expect(screen.getByTestId("the-app")).toBeInTheDocument();
+    await act(async () => {
+      answer({ locked: false });
+    });
+    await advance(0);
+    await advance(5_000);
+    expect(screen.getByTestId("the-app")).toBeInTheDocument();
+    expect(screen.queryByText(LOCK_SCREEN_TEXT.heading)).toBeNull();
+    expect(opened.database).toBe(0);
+    expect(opened.keyStore).toBe(0);
+  });
 });
