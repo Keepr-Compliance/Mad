@@ -47,6 +47,7 @@ import type {
   EmailWalkSummary,
   GateState,
   Linker,
+  ObservedOutcome,
   PassOutcomeEvent,
   StoredRows,
   TextsCheck,
@@ -61,6 +62,21 @@ const MINUTE = 60_000;
 export const FULL_WALK_EVERY_MS = 60 * MINUTE;
 /** The back-off's ceiling (plan B5: 1 → 2 → 4 → 8 → 15 min). */
 export const BACKOFF_CAP_MS = 15 * MINUTE;
+
+/**
+ * BACKLOG-4274 P5a (menu-bar icon): what the menu reads. `settings` is the resolved settings of the session user, or
+ * null. `lastCheckedAt` is when this user's last check tick finished, `lastOutcome` the last upload pass outcome seen
+ * while this user was the session user; both are null for any other user. In memory only.
+ */
+export interface SchedulerStatus {
+  gate: GateState;
+  settings: BackgroundSyncSettings | null;
+  lastCheckedAt: number | null;
+  lastOutcome: ObservedOutcome | "thrown" | null;
+}
+
+/** The answer to checkNow(): a tick was started, or why not. */
+export type CheckNowResult = { started: true } | { started: false; reason: "not_running" | "busy" | "stopped" };
 
 export interface SchedulerLog {
   info(message: string, meta?: Record<string, unknown>): void;
@@ -191,6 +207,10 @@ export class BackgroundSyncScheduler implements InteractiveWalkPort {
   private completedTexts: { userId: string; at: number; summary: TextsWalkSummary } | null = null;
   private completedEmail: { userId: string; at: number; summary: EmailWalkSummary } | null = null;
   private readonly gateListeners = new Set<(g: GateState) => void>();
+  /** P5a: the status the menu-bar icon reads (written at tick end and in onPassOutcome only). */
+  private lastChecked: { userId: string; at: number } | null = null;
+  private lastOutcomeSeen: { userId: string | null; outcome: ObservedOutcome | "thrown" } | null = null;
+  private readonly statusListeners = new Set<() => void>();
 
   constructor(private readonly deps: BackgroundSyncSchedulerDeps) {}
 
@@ -231,6 +251,7 @@ export class BackgroundSyncScheduler implements InteractiveWalkPort {
   }
 
   onPassOutcome(e: PassOutcomeEvent): void {
+    this.lastOutcomeSeen = { userId: this.sessionUserId, outcome: e.kind === "thrown" ? "thrown" : e.outcome };
     const effect = outcomeEffect(e);
     // MF3: the back-off acts only while S-ON is true.
     if (this.gate.sOn) {
@@ -284,6 +305,36 @@ export class BackgroundSyncScheduler implements InteractiveWalkPort {
 
   getGate(): GateState {
     return this.gate;
+  }
+
+  /**
+   * P5a (menu-bar "Check now"): when S-RUN and no tick is running, the pending timer is cleared and one tick runs now.
+   * It does not reset the back-off, mark a full walk due, or kick the upload.
+   */
+  checkNow(): CheckNowResult {
+    if (this.stopped || this.deps.isQuitting()) return { started: false, reason: "stopped" };
+    if (!this.gate.sRun) return { started: false, reason: "not_running" };
+    if (this.tickRunning) return { started: false, reason: "busy" };
+    this.clearTimer();
+    void this.tick();
+    return { started: true };
+  }
+
+  /** P5a: the menu-bar icon's status. Values recorded for another user are not returned. */
+  getStatus(): SchedulerStatus {
+    const userId = this.sessionUserId;
+    return {
+      gate: this.gate,
+      settings: this.resolvedFor(userId),
+      lastCheckedAt: this.lastChecked && userId !== null && this.lastChecked.userId === userId ? this.lastChecked.at : null,
+      lastOutcome: this.lastOutcomeSeen && userId !== null && this.lastOutcomeSeen.userId === userId ? this.lastOutcomeSeen.outcome : null,
+    };
+  }
+
+  /** P5a: called at the end of every tick. A listener that throws does not stop the others. */
+  onStatusChanged(listener: () => void): () => void {
+    this.statusListeners.add(listener);
+    return () => this.statusListeners.delete(listener);
   }
 
   /** Tests and diagnostics: users owed a full link. */
@@ -599,6 +650,7 @@ export class BackgroundSyncScheduler implements InteractiveWalkPort {
         }
       });
       if (!run.ran) return;
+      this.lastChecked = { userId, at: this.deps.now() };
       if ((stored > 0 || linked > 0) && this.stillRunning(userId, tickAbort.signal) && !this.deps.isQuitting()) {
         void this.deps.upload.kick();
       }
@@ -611,6 +663,13 @@ export class BackgroundSyncScheduler implements InteractiveWalkPort {
       if (this.tickAbort === tickAbort) this.tickAbort = null;
       this.tickRunning = false;
       if (!this.stopped && !this.deps.isQuitting()) void this.evaluate();
+      for (const l of [...this.statusListeners]) {
+        try {
+          l();
+        } catch {
+          /* a listener fault never stops the scheduler */
+        }
+      }
     }
   }
 
