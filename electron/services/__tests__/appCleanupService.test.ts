@@ -141,6 +141,45 @@ describe("AppCleanupService", () => {
       expect(new Set(result.dataPaths)).toEqual(new Set(["/data/keepr"]));
     });
 
+    it.each([
+      ["an empty string", ""],
+      ["whitespace only", "  "],
+    ])("macOS: %s as the app name lists no cache folder (never the Caches folder itself)", (_label, appName) => {
+      const getPath = (name: string): string =>
+        ({
+          userData: "/Users/me/Library/Application Support/keepr",
+          sessionData: "/Users/me/Library/Application Support/keepr",
+          logs: "/Users/me/Library/Logs/keepr",
+          home: "/Users/me",
+        }[name] ?? "");
+      const result = enumerateArtifacts({
+        platform: "darwin",
+        exePath: "/Applications/Keepr.app/Contents/MacOS/Keepr",
+        getPath: getPath as never,
+        existsSync: () => true,
+        appName,
+      });
+      expect(result.dataPaths.filter((p) => p.includes("/Library/Caches"))).toEqual([]);
+    });
+
+    it("macOS: app.getName() returning an empty string lists no cache folder", () => {
+      mockGetName.mockReturnValueOnce("");
+      const getPath = (name: string): string =>
+        ({
+          userData: "/Users/me/Library/Application Support/keepr",
+          sessionData: "/Users/me/Library/Application Support/keepr",
+          logs: "/Users/me/Library/Logs/keepr",
+          home: "/Users/me",
+        }[name] ?? "");
+      const result = enumerateArtifacts({
+        platform: "darwin",
+        exePath: "/Applications/Keepr.app/Contents/MacOS/Keepr",
+        getPath: getPath as never,
+        existsSync: () => true,
+      });
+      expect(result.dataPaths.filter((p) => p.includes("/Library/Caches"))).toEqual([]);
+    });
+
     it("Windows: userData + %LOCALAPPDATA%\\keepr + keepr-updater (existence-checked superset)", () => {
       const getPath = (name: string): string =>
         ({
@@ -304,6 +343,22 @@ describe("AppCleanupService", () => {
       expect(runCommand.mock.calls).toEqual([
         ["security", ["delete-generic-password", "-s", "keepr-qa Safe Storage"]],
       ]);
+    });
+
+    it.each([
+      ["an empty string", ""],
+      ["whitespace only", "   \t"],
+    ])("macOS: %s as the app name runs no keychain command", async (_label, name) => {
+      const runCommand = jest.fn().mockResolvedValue(undefined);
+      await expect(clearSecrets("darwin", runCommand, name)).resolves.toBeUndefined();
+      expect(runCommand).not.toHaveBeenCalled();
+    });
+
+    it("macOS: app.getName() returning an empty string runs no keychain command", async () => {
+      mockGetName.mockReturnValueOnce("");
+      const runCommand = jest.fn().mockResolvedValue(undefined);
+      await expect(clearSecrets("darwin", runCommand)).resolves.toBeUndefined();
+      expect(runCommand).not.toHaveBeenCalled();
     });
 
     it("macOS: swallows non-zero exit (entry absent)", async () => {

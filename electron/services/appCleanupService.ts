@@ -57,6 +57,10 @@ const MODULE = "AppCleanupService";
  * name (the QA identity, "keepr-qa") clears its own item and never the installed
  * app's ("keepr Safe Storage") (BACKLOG-4274).
  */
+function isBlankName(name: string | undefined | null): boolean {
+  return typeof name !== "string" || name.trim() === "";
+}
+
 function macKeychainService(name: string): string {
   return `${name} Safe Storage`;
 }
@@ -260,10 +264,17 @@ function extraDataPaths(
       );
     }
   } else if (platform === "darwin") {
-    out.push(
-      path.posix.join(homeDir, "Library", "Caches", name),
-      path.posix.join(homeDir, "Library", "Caches", `${name}-updater`),
-    );
+    if (isBlankName(name)) {
+      logService.warn(
+        "[AppCleanup] App name is empty; skipping the macOS cache folders",
+        MODULE,
+      );
+    } else {
+      out.push(
+        path.posix.join(homeDir, "Library", "Caches", name),
+        path.posix.join(homeDir, "Library", "Caches", `${name}-updater`),
+      );
+    }
   }
   return out.filter((p) => existsSync(p));
 }
@@ -402,11 +413,19 @@ export async function clearSecrets(
   appName?: string,
 ): Promise<void> {
   if (platform === "darwin") {
+    const name = appName ?? app.getName();
+    if (isBlankName(name)) {
+      logService.warn(
+        "[AppCleanup] App name is empty; skipping the macOS keychain step",
+        MODULE,
+      );
+      return;
+    }
     try {
       await runCommand("security", [
         "delete-generic-password",
         "-s",
-        macKeychainService(appName ?? app.getName()),
+        macKeychainService(name),
       ]);
       logService.info(
         "[AppCleanup] Cleared macOS keychain generic password",
