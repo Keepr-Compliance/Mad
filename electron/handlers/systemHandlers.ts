@@ -36,6 +36,7 @@ import { getDbPath, getEncryptionKey } from "../services/db/core/dbConnection";
 import log from "electron-log";
 import * as Sentry from "@sentry/electron/main";
 import logService from "../services/logService";
+import { refuseUnlockFor } from "../services/windowLock/unlockSignIn";
 import failureLogService from "../services/failureLogService";
 import { wrapHandler } from "../utils/wrapHandler";
 import {
@@ -574,7 +575,18 @@ export function registerSystemHandlers(): void {
         // TASK-1507D: Create pending deep link user if exists
         // This handles the case where deep link auth completed before DB was ready
         const pendingUser = getAndClearPendingDeepLinkUser();
-        if (pendingUser) {
+        // BACKLOG-4274 (L3) check 4: while the window is locked, a pending
+        // sign-in for another account is dropped; nothing is provisioned or written.
+        const lockedRefusal = pendingUser
+          ? await refuseUnlockFor({ id: pendingUser.supabaseId, email: pendingUser.email })
+          : null;
+        if (pendingUser && lockedRefusal) {
+          logService.warn(
+            "Pending deep link user dropped: the window is locked",
+            "System",
+            { refusal: lockedRefusal },
+          );
+        } else if (pendingUser) {
           logService.info(
             "Processing pending deep link user",
             "System",
