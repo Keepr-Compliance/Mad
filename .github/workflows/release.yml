@@ -170,6 +170,33 @@ jobs:
           } > .env.production
           echo ".env.production created with $(wc -l < .env.production) lines"
 
+      # BACKLOG-4274: build-info.json is packaged by build.extraResources into
+      # Contents/Resources. This step is its only writer; the file is gitignored
+      # and no local script creates it, so a local or CI package has none.
+      # Must stay before packaging. Shape is read by the packaged app.
+      - name: Write release marker (BACKLOG-4274)
+        shell: node {0}
+        run: |
+          const fs = require("fs");
+          const path = require("path");
+          const pkg = JSON.parse(fs.readFileSync(path.join(process.cwd(), "package.json"), "utf8"));
+          const appId = pkg.build && pkg.build.appId;
+          const productName = pkg.build && pkg.build.productName;
+          const runId = process.env.GITHUB_RUN_ID;
+          if (!appId || !productName || !runId) {
+            console.log("::error::release marker: appId, productName or GITHUB_RUN_ID is missing");
+            process.exit(1);
+          }
+          const marker = { release: true, appId, productName, runId: String(runId) };
+          const file = path.join(process.cwd(), "build-info.json");
+          fs.writeFileSync(file, JSON.stringify(marker) + "\n");
+          const back = JSON.parse(fs.readFileSync(file, "utf8"));
+          if (JSON.stringify(back) !== JSON.stringify(marker)) {
+            console.log("::error::release marker: read-back differs from what was written");
+            process.exit(1);
+          }
+          console.log("build-info.json: " + JSON.stringify(back));
+
       - name: Package and Sign macOS App
         env:
           # Code signing. Hand the packager the keychain the Import step already
