@@ -10,12 +10,14 @@
  */
 
 const mockExit = jest.fn();
+const mockGetName = jest.fn(() => "keepr");
 jest.mock("electron", () => ({
   app: {
     get isPackaged() {
       return true;
     },
     getPath: jest.fn(() => "/tmp/test"),
+    getName: () => mockGetName(),
     exit: (...args: unknown[]) => mockExit(...args),
   },
 }));
@@ -92,6 +94,34 @@ describe("AppCleanupService", () => {
       expect(result.appPath).toBe("/Applications/Keepr.app");
       expect(result.windowsUninstaller).toBeNull();
       expect(result.appPathUnsafe).toBe(false);
+    });
+
+    // BACKLOG-4274 P5c: the QA build ("keepr-qa") removes its own caches only.
+    it("macOS: cache folders are named after the running app (QA build -> keepr-qa)", () => {
+      mockGetName.mockReturnValueOnce("keepr-qa");
+      const getPath = (name: string): string =>
+        ({
+          userData: "/Users/me/Library/Application Support/keepr-qa",
+          sessionData: "/Users/me/Library/Application Support/keepr-qa",
+          logs: "/Users/me/Library/Logs/keepr-qa",
+          home: "/Users/me",
+        }[name] ?? "");
+      // Both apps' caches exist; only the QA ones may be listed.
+      const existsSync = (p: string): boolean => p.startsWith("/Users/me/Library/Caches/");
+      const result = enumerateArtifacts({
+        platform: "darwin",
+        exePath: "/Applications/Keepr QA.app/Contents/MacOS/Keepr QA",
+        getPath: getPath as never,
+        existsSync,
+      });
+      expect(new Set(result.dataPaths)).toEqual(
+        new Set([
+          "/Users/me/Library/Application Support/keepr-qa",
+          "/Users/me/Library/Logs/keepr-qa",
+          "/Users/me/Library/Caches/keepr-qa",
+          "/Users/me/Library/Caches/keepr-qa-updater",
+        ]),
+      );
     });
 
     it("macOS: non-existent updater caches are NOT injected", () => {
@@ -253,6 +283,26 @@ describe("AppCleanupService", () => {
         "delete-generic-password",
         "-s",
         "keepr Safe Storage",
+      ]);
+    });
+
+    // BACKLOG-4274 P5c: a build under another name (the QA identity) must clear its
+    // own keychain item, never the installed app's "keepr Safe Storage".
+    it("macOS: the service is named after the running app (QA build -> keepr-qa Safe Storage)", async () => {
+      mockGetName.mockReturnValueOnce("keepr-qa");
+      const runCommand = jest.fn().mockResolvedValue(undefined);
+      await clearSecrets("darwin", runCommand);
+      expect(mockGetName).toHaveBeenCalled();
+      expect(runCommand.mock.calls).toEqual([
+        ["security", ["delete-generic-password", "-s", "keepr-qa Safe Storage"]],
+      ]);
+    });
+
+    it("macOS: an explicit app name wins over app.getName()", async () => {
+      const runCommand = jest.fn().mockResolvedValue(undefined);
+      await clearSecrets("darwin", runCommand, "keepr-qa");
+      expect(runCommand.mock.calls).toEqual([
+        ["security", ["delete-generic-password", "-s", "keepr-qa Safe Storage"]],
       ]);
     });
 

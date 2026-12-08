@@ -51,8 +51,15 @@ const execFileAsync = promisify(execFile);
 
 const MODULE = "AppCleanupService";
 
-/** macOS keychain generic-password service used by Electron safeStorage. */
-const MAC_KEYCHAIN_SERVICE = "keepr Safe Storage";
+/**
+ * macOS keychain generic-password service used by Electron safeStorage:
+ * "<app name> Safe Storage". Derived from app.getName() so a build under another
+ * name (the QA identity, "keepr-qa") clears its own item and never the installed
+ * app's ("keepr Safe Storage") (BACKLOG-4274).
+ */
+function macKeychainService(name: string): string {
+  return `${name} Safe Storage`;
+}
 /** Windows Credential Manager targets historically written by the app. */
 const WINDOWS_CRED_TARGETS = ["keepr", "Keepr", "Keepr Safe Storage"];
 
@@ -232,8 +239,9 @@ export function isWindowsInstallDirSafeToDelete(
  * app.getPath does not surface, so our enumeration remains a SUPERSET:
  *   - Windows: %LOCALAPPDATA%\keepr and %LOCALAPPDATA%\keepr-updater
  *     (electron-updater download cache; can hold a full installer).
- *   - macOS: ~/Library/Caches/keepr and ~/Library/Caches/keepr-updater
- *     (electron-updater cache uses "<appName>-updater").
+ *   - macOS: ~/Library/Caches/<app name> and ~/Library/Caches/<app name>-updater
+ *     (electron-updater cache uses "<appName>-updater"); <app name> is
+ *     app.getName(), "keepr" in production (BACKLOG-4274).
  * Only paths that exist are returned, so we never inject phantom targets.
  */
 function extraDataPaths(
@@ -241,6 +249,7 @@ function extraDataPaths(
   homeDir: string,
   localAppData: string | undefined,
   existsSync: (p: string) => boolean,
+  name: string,
 ): string[] {
   const out: string[] = [];
   if (platform === "win32") {
@@ -252,8 +261,8 @@ function extraDataPaths(
     }
   } else if (platform === "darwin") {
     out.push(
-      path.posix.join(homeDir, "Library", "Caches", "keepr"),
-      path.posix.join(homeDir, "Library", "Caches", "keepr-updater"),
+      path.posix.join(homeDir, "Library", "Caches", name),
+      path.posix.join(homeDir, "Library", "Caches", `${name}-updater`),
     );
   }
   return out.filter((p) => existsSync(p));
@@ -302,6 +311,8 @@ export function enumerateArtifacts(deps?: {
   getPath?: (name: "userData" | "sessionData" | "logs" | "home") => string;
   existsSync?: (p: string) => boolean;
   localAppData?: string;
+  /** app.getName() — names the macOS cache folders. */
+  appName?: string;
 }): CleanupArtifacts {
   const platform = deps?.platform ?? process.platform;
   const getPath =
@@ -324,7 +335,13 @@ export function enumerateArtifacts(deps?: {
     userData,
     safeGetPath(getPath, "sessionData"),
     safeGetPath(getPath, "logs"),
-    ...extraDataPaths(platform, homeDir, localAppData, existsSync),
+    ...extraDataPaths(
+      platform,
+      homeDir,
+      localAppData,
+      existsSync,
+      platform === "darwin" ? (deps?.appName ?? app.getName()) : "",
+    ),
     ...legacyDataPaths(platform, userData, homeDir, existsSync),
   ];
 
@@ -381,13 +398,15 @@ export async function clearSecrets(
   ) => Promise<void> = async (file, args) => {
     await execFileAsync(file, args);
   },
+  /** app.getName(); read only on macOS. */
+  appName?: string,
 ): Promise<void> {
   if (platform === "darwin") {
     try {
       await runCommand("security", [
         "delete-generic-password",
         "-s",
-        MAC_KEYCHAIN_SERVICE,
+        macKeychainService(appName ?? app.getName()),
       ]);
       logService.info(
         "[AppCleanup] Cleared macOS keychain generic password",
