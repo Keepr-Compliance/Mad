@@ -91,3 +91,54 @@ export function arrivedFromDesktop(): boolean {
     return false;
   }
 }
+
+/**
+ * BACKLOG-4274 (L3p): the desktop app adds `purpose=unlock` when the sign-in
+ * was started at its lock screen.
+ *
+ * Unlike the `from` marker above, this one is CLEARED by a fresh
+ * `from=desktop` that does not carry the parameter, so a later ordinary
+ * sign-in in the same tab is never treated as an unlock. A re-entry with no
+ * `from` at all (the stale-session bounce, "Try Again") leaves it unchanged:
+ * that is still the same sign-in.
+ */
+export const PURPOSE_PARAM = 'purpose';
+
+/** Value of `purpose` that marks a sign-in started at the desktop lock screen. */
+export const UNLOCK_PURPOSE_VALUE = 'unlock';
+
+/** sessionStorage key the unlock marker is carried in across the OAuth round trip. */
+export const UNLOCK_PURPOSE_STORAGE_KEY = 'keepr:auth:purpose-unlock';
+
+/**
+ * Record (or clear) the unlock marker for this tab.
+ *
+ * - `from=desktop` and `purpose=unlock`: set.
+ * - `from=desktop` without `purpose=unlock`: removed.
+ * - no `from=desktop`: unchanged.
+ */
+export function notePurpose(fromParam: string | null, purposeParam: string | null): void {
+  if (fromParam !== FROM_DESKTOP_VALUE) return;
+  try {
+    if (purposeParam === UNLOCK_PURPOSE_VALUE) {
+      window.sessionStorage.setItem(UNLOCK_PURPOSE_STORAGE_KEY, '1');
+    } else {
+      window.sessionStorage.removeItem(UNLOCK_PURPOSE_STORAGE_KEY);
+    }
+  } catch {
+    // Storage unavailable: arrivedForUnlock() answers false, which is the
+    // ordinary desktop sign-in.
+  }
+}
+
+/**
+ * Was this tab's sign-in started at the desktop lock screen? Read-only.
+ * Storage unavailable → false (the ordinary desktop sign-in).
+ */
+export function arrivedForUnlock(): boolean {
+  try {
+    return window.sessionStorage.getItem(UNLOCK_PURPOSE_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
