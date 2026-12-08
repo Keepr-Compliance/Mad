@@ -1,0 +1,17 @@
+name: QA identity build (placeholder)
+
+# Placeholder. GitHub only offers "Run workflow" for a workflow file that exists
+# on the default branch, so a file with this name must exist here first.
+# The real workflow replaces this file through the normal release.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  placeholder:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Print placeholder notice
+        run: echo "This is a placeholder for the QA identity build workflow. It builds nothing."
