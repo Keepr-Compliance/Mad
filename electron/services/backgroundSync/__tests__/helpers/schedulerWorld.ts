@@ -110,5 +110,5 @@ export function schedulerWorld(over: Partial<SchedulerWorld> = {}) {
     await scheduler.onSessionChanged({ kind: "saved", userId: world.session?.userId ?? null });
     await settle();
   };
-  return { world, scheduler, texts, email, upload, settle, onSettings, outcome, reevaluate };
+  return { world, scheduler, lock, texts, email, upload, settle, onSettings, outcome, reevaluate };
 }

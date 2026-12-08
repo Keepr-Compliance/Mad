@@ -120,6 +120,32 @@ describe("checkNow", () => {
     await h.settle();
   });
 
+  it("does not reset the back-off: a click while paused leaves the pause in place", async () => {
+    const h = await running();
+    await h.outcome("other_computer");
+    expect(h.scheduler.getGate().reason).toBe("paused_refused");
+    expect(h.scheduler.checkNow()).toEqual({ started: false, reason: "not_running" });
+    await h.reevaluate();
+    expect(h.scheduler.getGate().reason).toBe("paused_refused");
+    expect(h.scheduler.getGate().sRun).toBe(false);
+  });
+
+  it("does not stamp 'last checked' when the import lock refuses the check", async () => {
+    jest.setSystemTime(new Date("2026-12-08T12:00:00.000Z"));
+    const h = await running(15);
+    const stamped = h.scheduler.getStatus().lastCheckedAt;
+    expect(stamped).toBe(Date.parse("2026-12-08T12:00:00.000Z"));
+    await jest.advanceTimersByTimeAsync(60_000);
+    const held = await h.lock.beforeInteractive();
+    expect(held.result).toBe("ok");
+    const before = h.texts.run.mock.calls.length;
+    expect(h.scheduler.checkNow()).toEqual({ started: true });
+    await h.settle();
+    expect(h.texts.run.mock.calls.length).toBe(before);
+    expect(h.scheduler.getStatus().lastCheckedAt).toBe(stamped);
+    if (held.result === "ok") held.lease.release();
+  });
+
   it("refuses after stop and while quitting", async () => {
     const h = await running();
     h.world.quitting = true;
