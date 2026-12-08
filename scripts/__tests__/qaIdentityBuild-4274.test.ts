@@ -253,6 +253,8 @@ describe("BACKLOG-4274 P5c QA-identity build", () => {
       ["another variable", "${{ vars.QA_BROKER_PORTAL_URL }}\n        run: node scripts/ci/check-qa-identity-build.mjs --settings\n", "${{ vars.SCRATCH_REPO }}\n        run: node scripts/ci/check-qa-identity-build.mjs --settings\n"],
       ["packaging through npm run package", PACKAGER_LINE, "run: npm run package"],
       ["packaging through npm run package:qa", PACKAGER_LINE, "run: npm run package:qa"],
+      ["an extra npm run package step", UPLOAD, extraStep("        run: npm run package\n")],
+      ["a second packager call through another runner", UPLOAD, extraStep("        run: pnpm exec electron-builder --mac\n")],
       ["a second electron-builder invocation", UPLOAD, extraStep("        run: npx electron-builder --config electron-builder.qa.cjs --mac --publish never\n")],
       ["--config dropped (production identity)", PACKAGER_LINE, PACKAGER_LINE.replace("--config electron-builder.qa.cjs ", "")],
       ["packager via node_modules/.bin", PACKAGER_LINE, "run: node_modules/.bin/electron-builder --config electron-builder.qa.cjs --mac --publish never"],
