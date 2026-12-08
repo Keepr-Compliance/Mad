@@ -15,6 +15,8 @@
  *   PACKAGE   build.extraResources ships the file to Resources/build-info.json;
  *             electron-builder's own matcher + copy (no packaging) copies it
  *             when present and skips it without throwing when absent.
+ *   GUARD     scripts/afterPack.js refuses a package whose Resources marker was
+ *             not written by this run (runId differs from GITHUB_RUN_ID).
  *   TRACKED   git does not track build-info.json anywhere, and ignores it.
  *   WRITERS   no other tracked or untracked-unignored text file writes
  *             `release: true` or names build-info.json (allow-list below).
@@ -39,7 +41,13 @@ const STEP_NAME = "Write release marker (BACKLOG-4274)";
  * Adding a path here is the review point: P5a's reader and P5c's QA workflow
  * are expected to add themselves.
  */
-const ALLOWED = new Set<string>([RELEASE_YML, SELF]);
+const ALLOWED = new Set<string>([
+  RELEASE_YML,
+  SELF,
+  // afterPack refuses a package whose marker this run did not write (P5b fix-up, SF0).
+  "scripts/afterPack.js",
+  "scripts/release/markerGuard.js",
+]);
 
 /** `release: true`, quoted or unquoted key; `prerelease: true` does not match. */
 const RELEASE_TRUE = /(^|[^A-Za-z0-9_$])["']?release["']?\s*:\s*true\b/m;
@@ -115,6 +123,14 @@ describe("BACKLOG-4274 P5b release marker", () => {
       expect(body).toMatch(/^\s*shell: node \{0\}$/m);
     });
 
+    it("the step has no working-directory or continue-on-error, and the job has no defaults", () => {
+      const body = code(markerStep().body);
+      expect(body).not.toMatch(/^\s*working-directory:/m);
+      expect(body).not.toMatch(/^\s*continue-on-error:/m);
+      expect(code(jobText(workflowText(), "release-macos"))).not.toMatch(/^ {4}defaults:/m);
+      expect(code(workflowText())).not.toMatch(/^defaults:/m);
+    });
+
     it("nothing else in release.yml names the marker or writes release: true", () => {
       const text = workflowText();
       const step = markerStep().body;
@@ -144,12 +160,14 @@ describe("BACKLOG-4274 P5b release marker", () => {
     });
 
     /** As the runner does for `shell: node {0}`: script in a temp file, cwd = checkout. */
-    function runStep(runId: string | undefined) {
+    function runStep(runId: string | undefined, ref?: string) {
       const script = path.join(scriptDir, "step");
       writeFileSync(script, runScript(markerStep()));
       const env: NodeJS.ProcessEnv = { ...process.env };
       delete env.GITHUB_RUN_ID;
+      delete env.GITHUB_REF;
       if (runId !== undefined) env.GITHUB_RUN_ID = runId;
+      if (ref !== undefined) env.GITHUB_REF = ref;
       return spawnSync(process.execPath, [script], { cwd, env, encoding: "utf8" });
     }
 
@@ -167,6 +185,23 @@ describe("BACKLOG-4274 P5b release marker", () => {
       expect(Object.keys(written)).toEqual(["release", "appId", "productName", "runId"]);
       expect(pkg.build.appId).toBe("com.keeprcompliance.keepr");
       expect(pkg.build.productName).toBe("Keepr");
+    });
+
+    it.each([
+      "refs/heads/main",
+      "refs/heads/beta/9.9.9-beta.1",
+      "refs/heads/rehearsal/x",
+      "refs/heads/test/x",
+    ])("writes the same marker, release: true, for ref %s", (ref) => {
+      const r = runStep("424242", ref);
+      expect(r.stderr).toBe("");
+      expect(r.status).toBe(0);
+      expect(JSON.parse(readFileSync(path.join(cwd, MARKER), "utf8"))).toStrictEqual({
+        release: true,
+        appId: pkg.build.appId,
+        productName: pkg.build.productName,
+        runId: "424242",
+      });
     });
 
     it("fails and writes nothing when GITHUB_RUN_ID is missing", () => {
@@ -222,6 +257,75 @@ describe("BACKLOG-4274 P5b release marker", () => {
     it("electron-builder's copy skips a missing file without throwing", async () => {
       const out = await copyWith(false);
       expect(existsSync(out)).toBe(false);
+    });
+  });
+
+  describe("GUARD: afterPack refuses a marker this run did not write", () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const guard = require("../../../../scripts/release/markerGuard");
+    const ok = { ok: true };
+    const refused = expect.objectContaining({ ok: false, error: expect.stringContaining(MARKER) });
+    const file = (runId: unknown) => JSON.stringify({ runId }) + "\n";
+
+    it("file written by this run passes; absent file passes in CI and locally", () => {
+      expect(guard.checkReleaseMarker(file("424242"), "424242")).toEqual(ok);
+      expect(guard.checkReleaseMarker(null, "424242")).toEqual(ok);
+      expect(guard.checkReleaseMarker(null, undefined)).toEqual(ok);
+      expect(guard.checkReleaseMarker(null, "")).toEqual(ok);
+    });
+
+    it("file from another run, or with GITHUB_RUN_ID unset or empty, is refused", () => {
+      expect(guard.checkReleaseMarker(file("111"), "424242")).toEqual(refused);
+      expect(guard.checkReleaseMarker(file("424242"), undefined)).toEqual(refused);
+      expect(guard.checkReleaseMarker(file("424242"), "")).toEqual(refused);
+    });
+
+    it("an unparseable, empty, non-object or runId-less file is refused", () => {
+      for (const text of ["", "{", "not json", "null", "[]", "7", '"x"', "{}", '{"release":true}']) {
+        expect({ text, r: guard.checkReleaseMarker(text, "424242") }).toEqual({ text, r: refused });
+      }
+    });
+
+    it("runId is compared as an exact string: a number or a padded id is refused", () => {
+      expect(guard.checkReleaseMarker(file(424242), "424242")).toEqual(refused);
+      expect(guard.checkReleaseMarker(file("0424242"), "424242")).toEqual(refused);
+      expect(guard.checkReleaseMarker(file("424242 "), "424242")).toEqual(refused);
+      expect(guard.checkReleaseMarker(file("42"), "424242")).toEqual(refused);
+    });
+
+    describe("assertNoForeignMarker reads the Resources directory", () => {
+      const dirs: string[] = [];
+      afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+      const resources = (content?: string) => {
+        const d = mkdtempSync(path.join(os.tmpdir(), "marker-guard-"));
+        dirs.push(d);
+        if (content !== undefined) writeFileSync(path.join(d, MARKER), content);
+        return d;
+      };
+
+      it("passes with no file and with this run's file; throws on a stray or damaged file", () => {
+        expect(() => guard.assertNoForeignMarker(resources(), {})).not.toThrow();
+        expect(() => guard.assertNoForeignMarker(resources(), { GITHUB_RUN_ID: "5" })).not.toThrow();
+        expect(() => guard.assertNoForeignMarker(resources(file("5")), { GITHUB_RUN_ID: "5" })).not.toThrow();
+        expect(() => guard.assertNoForeignMarker(resources(file("5")), {})).toThrow(/GITHUB_RUN_ID is not set/);
+        expect(() => guard.assertNoForeignMarker(resources(file("4")), { GITHUB_RUN_ID: "5" })).toThrow(/not this run/);
+        expect(() => guard.assertNoForeignMarker(resources("{"), { GITHUB_RUN_ID: "5" })).toThrow(/not valid JSON/);
+      });
+
+      it("a marker path that cannot be read as a file (a directory) is refused", () => {
+        const d = resources();
+        mkdirSync(path.join(d, MARKER));
+        expect(() => guard.assertNoForeignMarker(d, { GITHUB_RUN_ID: "5" })).toThrow(/cannot be read/);
+      });
+    });
+
+    it("afterPack.js calls the guard on the packager's resources dir, before any existing step", () => {
+      const src = readFileSync(path.join(REPO, "scripts/afterPack.js"), "utf8");
+      const call = src.indexOf("assertNoForeignMarker(context.packager.getResourcesDir(context.appOutDir), process.env)");
+      expect(call).toBeGreaterThan(-1);
+      expect(src.split("assertNoForeignMarker(")).toHaveLength(2); // exactly one call
+      expect(call).toBeLessThan(src.indexOf("placePinnedTools(context"));
+      expect(call).toBeLessThan(src.indexOf("resolveFuseGate(process.env"));
     });
   });
 
@@ -287,7 +391,7 @@ describe("BACKLOG-4274 P5b release marker", () => {
       expect(hits).toEqual([]);
       // Not vacuous: the scan really read the packaging entry points.
       expect(scanned).toBeGreaterThan(1000);
-      for (const must of ["package.json", ".github/workflows/ci.yml", "scripts/afterPack.js", "electron/main.ts"]) {
+      for (const must of ["package.json", ".github/workflows/ci.yml", "scripts/afterPack.fuse-gate.js", "electron/main.ts"]) {
         expect(seen.has(must)).toBe(true);
       }
     });
