@@ -1486,6 +1486,10 @@ jobs:
               negative "$T/backlog-4263-sync2-erase/harness.py" selftest --control-green-ok
               # BACKLOG-4273-req has a generator check only (no selftest, no negative control)
               gate "$T/backlog-4273-req/gen.py" check
+              # BACKLOG-4271 S3-A part 1 (migration 20261209100000): check, selftest, negative control (about 2 s locally)
+              gate "$T/backlog-4271-s3a/gen.py" check
+              gate "$T/backlog-4271-s3a/gen.py" selftest
+              negative "$T/backlog-4271-s3a/gen.py" selftest --control-green-ok
               ;;
             *)
               echo "::error::unknown part $PART"; fail=1
