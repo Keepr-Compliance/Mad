@@ -14,4 +14,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Print placeholder notice
-        run: echo "This is a placeholder for the QA identity build workflow. It builds nothing."
+        run: |
+          echo "This is a placeholder. The real QA identity build runs only when dispatched with --ref set to a branch that carries it."
+          exit 1
