@@ -358,8 +358,7 @@ describe("performance (a number for the hand-over, no threshold)", () => {
     for (let i = 0; i < N; i += 1) await gated(event, i);
     const gatedMs = performance.now() - t0;
     const perCallNs = ((gatedMs - rawMs) / N) * 1e6;
-    // eslint-disable-next-line no-console
-    console.log(`[4274 perf] N=${N} raw=${rawMs.toFixed(1)}ms gated=${gatedMs.toFixed(1)}ms overhead/call=${perCallNs.toFixed(0)}ns`);
+    process.stdout.write(`[4274 perf] N=${N} raw=${rawMs.toFixed(1)}ms gated=${gatedMs.toFixed(1)}ms overhead/call=${perCallNs.toFixed(0)}ns` + "\n"); // tests/setup.js silences console
     expect(Number.isFinite(perCallNs)).toBe(true);
   });
 });
