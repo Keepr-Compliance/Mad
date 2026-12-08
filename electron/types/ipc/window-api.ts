@@ -30,6 +30,7 @@ import type { WindowApiCloudSync } from "./window-api-cloud-sync";
 import type { WindowApiCloudTodos } from "./window-api-cloud-todos";
 import type { WindowApiRcsImport } from "./window-api-rcs-import";
 import type { WindowApiAtRest } from "./window-api-at-rest";
+import type { WindowApiLock } from "./window-api-lock";
 import type { WindowApiEntitlement } from "./window-api-entitlement";
 import type { WindowApiPayment } from "./window-api-payment";
 import type { WindowApiBilling } from "./window-api-billing";
@@ -103,6 +104,8 @@ export interface WindowApi extends WindowApiEvents {
   billing: WindowApiBilling;
   support: WindowApiSupport;
   atRest?: WindowApiAtRest;
+  /** Window lock (BACKLOG-4274 L3). Optional: an older preload has no bridge. */
+  lock?: WindowApiLock;
 }
 
 // Note: The global Window augmentation (declare global) lives in src/window.d.ts

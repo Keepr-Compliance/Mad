@@ -270,6 +270,17 @@ import { initializationBroadcaster } from "./services/initializationBroadcaster"
 import { atRestStartup } from "./services/atRest/startup";
 import { getBackupAtRest } from "./services/atRest/backupAtRest";
 import { registerAtRestHandlers } from "./handlers/atRestHandlers";
+import { registerWindowLockHandlers } from "./handlers/windowLockHandlers";
+import {
+  accountFromAccessToken,
+  finishLockedSignIn,
+  lockedSignInError,
+  refuseUnlockFor,
+  refusesLegacyCallback,
+  restoreLockedSdkSession,
+  snapshotLockedSdkSession,
+} from "./services/windowLock/unlockSignIn";
+import { isWindowLocked } from "./services/windowLock/lockState";
 import sessionService from "./services/sessionService";
 import submissionService from "./services/submissionService";
 import {
@@ -581,6 +592,12 @@ async function handleDeepLinkCallback(url: string): Promise<void> {
         accessToken = claimed.access_token;
         refreshToken = claimed.refresh_token;
       } else {
+        // BACKLOG-4274 (L3): while the window is locked only the claim-code format is accepted.
+        if (refusesLegacyCallback()) {
+          log.warn("[DeepLink] Callback in the legacy format refused while the window is locked");
+          sendToRenderer("auth:deep-link-error", lockedSignInError("legacy_format"));
+          return;
+        }
         // Legacy flow: tokens embedded directly in URL (deprecated)
         // TASK-1508A: Parse tokens from both query params AND URL fragment
         // Supabase OAuth returns tokens in fragment (#access_token=...) not query params (?access_token=...)
@@ -636,6 +653,15 @@ async function handleDeepLinkCallback(url: string): Promise<void> {
 
       // TASK-1507: Step 1 - Verify tokens and establish session using setSession()
       // Per SR Engineer review: Use setSession() instead of getUser() for proper session establishment
+      // BACKLOG-4274 (L3) check 1: while locked, only the locked account may sign in.
+      const lockedRefusal = await refuseUnlockFor(accountFromAccessToken(accessToken));
+      if (lockedRefusal) {
+        log.warn("[DeepLink] Sign-in refused while the window is locked:", lockedRefusal);
+        sendToRenderer("auth:deep-link-error", lockedSignInError(lockedRefusal));
+        return;
+      }
+      const lockedSdkSnapshot = await snapshotLockedSdkSession();
+
       log.info("[DeepLink] Setting session with tokens...");
       // BACKLOG-3555: before main's identity changes (see signInState.ts).
       noteSignIn();
@@ -768,8 +794,17 @@ async function handleDeepLinkCallback(url: string): Promise<void> {
       // The renderer needs the LOCAL SQLite user ID (not Supabase UUID) for FK constraints
       let localUserId = user.id; // Default to Supabase UUID as fallback
       let localUser: User | null = null; // Hoisted for session save logic
+      let lockedSignInSaved = false; // BACKLOG-4274 (L3)
 
       if (databaseService.isInitialized()) {
+        // BACKLOG-4274 (L3) check 2: the verified account, before anything is written.
+        const refusedBeforeSave = await refuseUnlockFor({ id: user.id, email: userEmail });
+        if (refusedBeforeSave) {
+          log.warn("[DeepLink] Sign-in refused before save while the window is locked:", refusedBeforeSave);
+          await restoreLockedSdkSession(lockedSdkSnapshot);
+          sendToRenderer("auth:deep-link-error", lockedSignInError(refusedBeforeSave));
+          return;
+        }
         // Database is ready - provision the user row and session row now, in
         // one transaction (BACKLOG-3322; the same call the deferred-DB drain makes).
         log.info("[DeepLink] Database initialized, creating local user");
@@ -818,7 +853,8 @@ async function handleDeepLinkCallback(url: string): Promise<void> {
                 access_token: accessToken,
                 refresh_token: refreshToken,
               },
-            });
+            }, { keepPreviousFileOnFailure: isWindowLocked() }); // BACKLOG-4274 (L3): see signInState.ts
+            lockedSignInSaved = saved;
             if (saved) {
               log.info("[DeepLink] Session saved successfully with Supabase tokens");
             } else {
@@ -834,6 +870,14 @@ async function handleDeepLinkCallback(url: string): Promise<void> {
           log.warn("[DeepLink] Local user not provisioned, using Supabase ID");
         }
       } else {
+        // BACKLOG-4274 (L3) check 3: while locked, nothing is deferred to the database open.
+        const refusedBeforeDefer = await refuseUnlockFor({ id: user.id, email: userEmail }, { databaseOpen: false });
+        if (refusedBeforeDefer) {
+          log.warn("[DeepLink] Sign-in refused (database closed) while the window is locked:", refusedBeforeDefer);
+          await restoreLockedSdkSession(lockedSdkSnapshot);
+          sendToRenderer("auth:deep-link-error", lockedSignInError(refusedBeforeDefer));
+          return;
+        }
         // Database not ready yet - store for later
         // User will be created after DB initialization in system-handlers.ts
         log.info("[DeepLink] Database not initialized, storing pending user");
@@ -841,6 +885,13 @@ async function handleDeepLinkCallback(url: string): Promise<void> {
         log.info("[DeepLink] Stored pending user for later creation:", redactId(deepLinkUserData.supabaseId));
         // Note: localUserId remains as Supabase UUID since we can't query local DB yet
         // The renderer will need to handle this case (existing flow before TASK-1507F)
+      }
+
+      // BACKLOG-4274 (L3): a sign-in at the lock screen ends here. Only a saved
+      // session ends the lock (main reloads the window, which then restores it).
+      if (isWindowLocked()) {
+        finishLockedSignIn(lockedSignInSaved, sendToRenderer);
+        return;
       }
 
       // BACKLOG-546: Check if user needs to accept terms
@@ -1948,6 +1999,7 @@ app.whenReady().then(async () => {
   // never throws; a taken port leaves it "unavailable" and the app runs on.
   registerRcsImportHandlers();
   registerAtRestHandlers();
+  registerWindowLockHandlers(); // BACKLOG-4274 (L3)
   void startRcsExtensionBridge();
   registerAttachmentHandlers();
   registerContactHandlers();

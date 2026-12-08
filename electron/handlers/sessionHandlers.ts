@@ -19,6 +19,7 @@ import sessionSecurityService from "../services/sessionSecurityService";
 import { enforceSessionIdle } from "../services/sessionIdleEnforcer";
 import auditService from "../services/auditService";
 import logService from "../services/logService";
+import { isWindowLocked } from "../services/windowLock/lockState";
 import { setSyncUserId } from "./syncHandlers";
 import failureLogService from "../services/failureLogService";
 import { getDeviceId, registerDevice } from "../services/deviceService";
@@ -1337,7 +1338,9 @@ async function handleOpenAuthInBrowser(): Promise<{ success: boolean; error?: st
     // Use broker portal for provider selection page
     // Production: app.keeprcompliance.com, Dev: localhost:3001 (via .env.development)
     const brokerPortalUrl = process.env.BROKER_PORTAL_URL || 'https://app.keeprcompliance.com';
-    const authUrl = `${brokerPortalUrl}/auth/desktop?from=desktop`;
+    // BACKLOG-4274 (L3): a sign-in started at the lock screen says so; decided
+    // in main from the lock state, never from the renderer.
+    const authUrl = `${brokerPortalUrl}/auth/desktop?from=desktop${isWindowLocked() ? "&purpose=unlock" : ""}`;
 
     await logService.info("Opening auth URL in browser", "AuthHandlers", {
       url: authUrl,

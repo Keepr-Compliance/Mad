@@ -8,7 +8,7 @@
  * to show the keychain explanation screen before completing the login.
  */
 
-import { useState, useEffect, useCallback, useRef, useSyncExternalStore } from "react";
+import { useState, useEffect, useCallback, useRef, useSyncExternalStore, type ReactNode } from "react";
 import type { User, Subscription } from "../../electron/types/models";
 import logger from '../utils/logger';
 import { getSignInNotice, subscribeSignInNotice } from "../services/sessionActivityService";
@@ -90,6 +90,22 @@ export interface DeepLinkAuthData {
   isNewUser?: boolean; // BACKLOG-546: Based on terms acceptance, not transaction count
 }
 
+/**
+ * BACKLOG-4274 (L3): the same screen shown as the window lock screen. Absent
+ * = the sign-in screen exactly as before.
+ */
+export interface LoginLockScreen {
+  heading: string;
+  /** Shown under the heading only when main returned whose Keepr it is. */
+  accountName?: string;
+  /** Shown in the notice box in place of the sign-in notice. */
+  notice: string;
+  /** The lock screen's own text for an `auth:deep-link-error` code; undefined = handled as on the sign-in screen. */
+  errorTextForCode: (code: string) => string | undefined;
+  /** Rendered under the sign-in button (the lock screen's sign-out). */
+  secondaryAction: ReactNode;
+}
+
 interface LoginProps {
   onLoginSuccess: (
     user: User,
@@ -104,6 +120,8 @@ interface LoginProps {
   onLicenseBlocked?: (data: { userId: string; blockReason: string }) => void;
   /** TASK-1507: Called when device limit is reached */
   onDeviceLimitReached?: (data: { userId: string; deviceCount: number; deviceLimit: number }) => void;
+  /** BACKLOG-4274 (L3): render as the window lock screen. */
+  lockScreen?: LoginLockScreen;
 }
 
 const Login = ({
@@ -111,12 +129,14 @@ const Login = ({
   onDeepLinkAuthSuccess,
   onLicenseBlocked,
   onDeviceLimitReached,
+  lockScreen,
 }: LoginProps) => {
   const [loading, setLoading] = useState(false);
   const [provider, setProvider] = useState<"google" | "microsoft" | "browser" | null>(null);
   const [error, setError] = useState<string | null>(null);
   // BACKLOG-3833: why the user is here (e.g. signed out for inactivity)
   const signInNotice = useSyncExternalStore(subscribeSignInNotice, getSignInNotice);
+  const notice = lockScreen ? lockScreen.notice : signInNotice;
   // TASK-1507: Track when browser auth is in progress
   const [browserAuthInProgress, setBrowserAuthInProgress] = useState(false);
 
@@ -209,6 +229,17 @@ const Login = ({
     logger.error(`[Login] Deep link auth error (attempt ${retryAttempt + 1}):`, data);
     clearRetryTimers();
 
+    // BACKLOG-4274 (L3): the lock screen's own refusals. Not retried.
+    const lockScreenText = lockScreen?.errorTextForCode(data.code);
+    if (lockScreenText) {
+      setBrowserAuthInProgress(false);
+      setLoading(false);
+      setProvider(null);
+      setIsRetrying(false);
+      setError(lockScreenText);
+      return;
+    }
+
     // BACKLOG-3768: a network/TLS failure in main. Show main's message (it
     // names the cause) AND the Try Again button. Not auto-retried.
     if (data.code === "CONNECTION_FAILED") {
@@ -295,7 +326,7 @@ const Login = ({
         setError("Failed to retry authentication");
       }
     }, delay);
-  }, [retryAttempt, clearRetryTimers]);
+  }, [retryAttempt, clearRetryTimers, lockScreen]);
 
   /**
    * Handle license blocked event
@@ -480,7 +511,7 @@ const Login = ({
             className="mt-4 text-[21px] font-extrabold tracking-[-0.02em]"
             style={{ color: '#14162B' }}
           >
-            Sign in to Keepr
+            {lockScreen ? lockScreen.heading : "Sign in to Keepr"}
           </h1>
           <p
             className="mt-2.5 text-[11px] font-bold uppercase tracking-[0.13em]"
@@ -488,16 +519,21 @@ const Login = ({
           >
             Desktop
           </p>
+          {lockScreen?.accountName && (
+            <p data-testid="lock-screen-account" className="mt-2 text-sm" style={{ color: '#6C7180' }}>
+              {lockScreen.accountName}
+            </p>
+          )}
         </div>
 
         {/* BACKLOG-3833: sign-out reason */}
-        {signInNotice && !error && (
+        {notice && !error && (
           <div
             role="status"
             data-testid="sign-in-notice"
             className="mb-6 p-4 bg-blue-50 border border-blue-200 rounded-lg"
           >
-            <p className="text-sm text-blue-800">{signInNotice}</p>
+            <p className="text-sm text-blue-800">{notice}</p>
           </div>
         )}
 
@@ -572,7 +608,12 @@ const Login = ({
             </div>
           )}
 
-        {/* Legal footer (BACKLOG-2126) — external links open in the default browser */}
+        {/* BACKLOG-4274 (L3): the lock screen's sign-out */}
+        {lockScreen && <div className="mt-3">{lockScreen.secondaryAction}</div>}
+
+        {/* Legal footer (BACKLOG-2126) — external links open in the default browser.
+            Not on the lock screen: opening a link is refused while locked. */}
+        {!lockScreen && (
         <p
           className="mt-6 text-center text-xs leading-relaxed"
           style={{ color: '#9297A6' }}
@@ -597,6 +638,7 @@ const Login = ({
           </button>
           .
         </p>
+        )}
       </div>
     </div>
   );

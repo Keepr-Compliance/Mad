@@ -142,7 +142,7 @@ describe("BACKLOG-4274: the door registry matches the executed preload", () => {
     expect(bad).toEqual([]);
   });
 
-  it("the channels allowed while locked are exactly these 26 (a change here is a reviewed decision)", () => {
+  it("the channels allowed while locked are exactly these 28 (a change here is a reviewed decision)", () => {
     const reg = lockRegistry();
     const allowed = (["invoke", "send", "push"] as ChannelKind[]).flatMap((k) =>
       Object.keys(reg[k])
@@ -155,6 +155,9 @@ describe("BACKLOG-4274: the door registry matches the executed preload", () => {
         "invoke app:download-update",
         "invoke auth:open-in-browser",
         "invoke error-logging:submit",
+        // BACKLOG-4274 (L3): the lock screen's state read and sign-out; no arguments, no user data.
+        "invoke lock:get-state",
+        "invoke lock:sign-out",
         "invoke system:get-init-stage",
         "invoke system:get-secure-storage-status",
         "invoke system:has-encryption-key-store",

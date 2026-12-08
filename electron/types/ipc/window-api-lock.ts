@@ -1,0 +1,33 @@
+/**
+ * WindowApi lock sub-interface — BACKLOG-4274 (L3).
+ *
+ * The renderer's view of `window.api.lock`: whether the window is locked, and
+ * the lock screen's sign-out. Both channels are allowed while the window is
+ * locked (`ipcLockRegistry.json`). Neither takes an argument.
+ */
+
+export const LOCK_GET_STATE_CHANNEL = "lock:get-state";
+export const LOCK_SIGN_OUT_CHANNEL = "lock:sign-out";
+
+/**
+ * `auth:deep-link-error` codes main sends for a sign-in made at the lock
+ * screen. The renderer keeps its own copy (it cannot import values from
+ * electron/); `lockScreenText-4274.test.ts` checks the two agree.
+ */
+export const LOCKED_SIGN_IN_ERROR_CODES = {
+  /** The browser sign-in was for an account other than the locked one. */
+  otherAccount: "LOCKED_OTHER_ACCOUNT",
+  /** The sign-in did not finish (not saved, legacy link format, database not open, locked account unreadable). */
+  unlockFailed: "LOCKED_UNLOCK_FAILED",
+} as const;
+
+export interface WindowLockView {
+  locked: boolean;
+  /** Present only while locked AND when main is built to show whose Keepr it is. */
+  account?: { name: string };
+}
+
+export interface WindowApiLock {
+  getState(): Promise<WindowLockView>;
+  signOut(): Promise<{ success: boolean }>;
+}

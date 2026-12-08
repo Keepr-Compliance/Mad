@@ -33,3 +33,4 @@ export { paymentBridge, paymentEventBridge } from "./paymentBridge";
 export { billingBridge } from "./billingBridge";
 export { supportBridge } from "./supportBridge";
 export { atRestBridge } from "./atRestBridge";
+export { lockBridge } from "./lockBridge";
