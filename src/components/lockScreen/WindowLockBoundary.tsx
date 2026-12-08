@@ -27,7 +27,7 @@ type BoundaryState =
   | { status: "checking" }
   | { status: "unlocked" }
   | { status: "opening-database" }
-  | { status: "locked"; accountName?: string };
+  | { status: "locked"; accountName?: string; signOutOnly?: boolean };
 
 export function WindowLockBoundary({ children }: { children: React.ReactNode }): React.ReactElement {
   const [state, setState] = useState<BoundaryState>({ status: "checking" });
@@ -44,7 +44,7 @@ export function WindowLockBoundary({ children }: { children: React.ReactNode }):
       setState({ status: "opening-database" });
       await windowLockService.openDatabaseForLockedStart();
       if (cancelled) return;
-      setState({ status: "locked", accountName: view.account?.name });
+      setState({ status: "locked", accountName: view.account?.name, signOutOnly: view.signOutOnly === true });
     };
 
     const run = async () => {
@@ -72,6 +72,6 @@ export function WindowLockBoundary({ children }: { children: React.ReactNode }):
   }, []);
 
   if (state.status === "unlocked") return <>{children}</>;
-  if (state.status === "locked") return <LockScreen accountName={state.accountName} />;
+  if (state.status === "locked") return <LockScreen accountName={state.accountName} signOutOnly={state.signOutOnly} />;
   return <LoadingScreen phase={state.status === "checking" ? "checking-storage" : "initializing-db"} />;
 }

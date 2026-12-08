@@ -13,6 +13,8 @@ export const LOCK_SCREEN_TEXT = {
   otherAccount: "[LOCK-S4 notice after an account other than the locked one signed in]",
   unlockFailed: "[LOCK-S7 notice after a sign-in at the lock screen did not finish]",
   signOutFailed: "[LOCK-S8 notice after the lock screen's sign-out did not finish]",
+  /** BACKLOG-4274 (L3b): the last sign-in was not saved, so only sign-out is offered. */
+  signOutOnly: "[LOCK-S9 notice when the lock screen offers sign-out only because the last sign-in was not saved]",
 } as const;
 
 /** Copy of `LOCKED_SIGN_IN_ERROR_CODES` in electron/types/ipc/window-api-lock.ts (values cannot be imported from electron/). */

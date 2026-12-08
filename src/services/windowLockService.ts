@@ -44,7 +44,10 @@ export const windowLockService = {
       const view = await bridge.getState();
       if (!view || view.locked !== true) return NOT_LOCKED;
       const name = view.account?.name;
-      return typeof name === "string" && name.length > 0 ? { locked: true, account: { name } } : { locked: true };
+      const locked: WindowLockView =
+        typeof name === "string" && name.length > 0 ? { locked: true, account: { name } } : { locked: true };
+      // BACKLOG-4274 (L3b): only the exact value true turns the sign-in off.
+      return view.signOutOnly === true ? { ...locked, signOutOnly: true } : locked;
     } catch {
       return NOT_LOCKED;
     }

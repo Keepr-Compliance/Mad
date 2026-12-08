@@ -31,6 +31,12 @@ export interface WindowLockView {
   locked: boolean;
   /** Present only while locked AND when main is built to show whose Keepr it is. */
   account?: { name: string };
+  /**
+   * BACKLOG-4274 (L3b): present (true) only while locked AND the last sign-in's
+   * session was not saved, so no sign-in can unlock: the lock screen offers
+   * sign-out only.
+   */
+  signOutOnly?: true;
 }
 
 export interface WindowApiLock {

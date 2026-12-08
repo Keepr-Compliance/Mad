@@ -24,7 +24,8 @@ import { getMainWindow } from "../../windowRegistry";
 import { clearWindowLock, isWindowLocked } from "./lockState";
 import { resetIpcLockRefusalLog } from "./ipcLockGate";
 import { resetDroppedPushLog } from "./mainWindowGuards";
-import { LOCKED_SIGN_IN_ERROR_CODES } from "../../types/ipc/window-api-lock";
+import { LOCKED_SIGN_IN_ERROR_CODES, type WindowLockView } from "../../types/ipc/window-api-lock";
+import { isSessionFileAwaitingWrite } from "../sessionFileState";
 import { signOutLocalSession } from "../../handlers/sessionSignOut";
 
 /** Whether the lock screen names whose Keepr it is. Owner decision F-L8; default: not shown. */
@@ -214,13 +215,23 @@ export async function signOutFromLockScreen(deps: UnlockDeps = defaultDeps): Pro
   }
 }
 
+/**
+ * BACKLOG-4274 (L3b): whether a locked window can only be signed out. True
+ * while the last sign-in's session file is waiting for a write that failed
+ * (`sessionFileState`): every read of the stored account is then refused, so
+ * no sign-in can match it. Synchronous; reads no session.
+ */
+export function lockedSignOutOnly(): boolean {
+  return isSessionFileAwaitingWrite() === true;
+}
+
 /** `lock:get-state`. No account data unless LOCK_SCREEN_SHOWS_ACCOUNT. */
-export async function lockStateForWindow(
-  showAccount: boolean = LOCK_SCREEN_SHOWS_ACCOUNT,
-): Promise<{ locked: boolean; account?: { name: string } }> {
+export async function lockStateForWindow(showAccount: boolean = LOCK_SCREEN_SHOWS_ACCOUNT): Promise<WindowLockView> {
   const locked = isWindowLocked();
-  if (!locked || !showAccount) return { locked };
+  if (!locked) return { locked };
+  const base: WindowLockView = lockedSignOutOnly() ? { locked, signOutOnly: true } : { locked };
+  if (!showAccount) return base;
   const stored = await lockedAccount();
   const name = stored?.display_name || stored?.email || "";
-  return name ? { locked, account: { name } } : { locked };
+  return name ? { ...base, account: { name } } : base;
 }

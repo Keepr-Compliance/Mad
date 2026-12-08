@@ -14,6 +14,8 @@ it("placeholders", () => {
     otherAccount: "[LOCK-S4 notice after an account other than the locked one signed in]",
     unlockFailed: "[LOCK-S7 notice after a sign-in at the lock screen did not finish]",
     signOutFailed: "[LOCK-S8 notice after the lock screen's sign-out did not finish]",
+    // BACKLOG-4274 (L3b)
+    signOutOnly: "[LOCK-S9 notice when the lock screen offers sign-out only because the last sign-in was not saved]",
   });
 });
 

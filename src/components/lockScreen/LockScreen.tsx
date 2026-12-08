@@ -18,11 +18,13 @@ import { LOCK_SCREEN_TEXT, lockScreenErrorText } from "./lockScreenText";
 interface LockScreenProps {
   /** Whose Keepr this is; present only when main is built to show it. */
   accountName?: string;
+  /** BACKLOG-4274 (L3b): no sign-in can unlock (the last sign-in was not saved); offer sign-out only. */
+  signOutOnly?: boolean;
 }
 
 const noop = (): void => undefined;
 
-export function LockScreen({ accountName }: LockScreenProps): React.ReactElement {
+export function LockScreen({ accountName, signOutOnly = false }: LockScreenProps): React.ReactElement {
   const [signingOut, setSigningOut] = useState(false);
   const [signOutFailed, setSignOutFailed] = useState(false);
 
@@ -43,7 +45,12 @@ export function LockScreen({ accountName }: LockScreenProps): React.ReactElement
       lockScreen={{
         heading: LOCK_SCREEN_TEXT.heading,
         accountName,
-        notice: signOutFailed ? LOCK_SCREEN_TEXT.signOutFailed : LOCK_SCREEN_TEXT.reason,
+        notice: signOutFailed
+          ? LOCK_SCREEN_TEXT.signOutFailed
+          : signOutOnly
+            ? LOCK_SCREEN_TEXT.signOutOnly
+            : LOCK_SCREEN_TEXT.reason,
+        signInHidden: signOutOnly,
         errorTextForCode: lockScreenErrorText,
         secondaryAction: (
           <button
