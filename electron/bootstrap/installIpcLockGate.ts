@@ -15,12 +15,17 @@ import log from "electron-log";
 import { installIpcLockGate, verifyIpcLockGateCoverage, type GateTarget } from "../services/windowLock/ipcLockGate";
 import { isWindowLocked } from "../services/windowLock/lockState";
 import { attachMainWindowLockGuards, type GuardedWindow } from "../services/windowLock/mainWindowGuards";
+import { noticeRefusalTo } from "../services/windowLock/refusalNotice";
 
 const target = ipcMain as unknown as GateTarget;
 
 installIpcLockGate(target, {
   isLocked: isWindowLocked,
   log: (line) => log.info(line),
+  // BACKLOG-4274 (L3b): a window showing the app while locked switches to the lock screen.
+  onRefused: (event) => {
+    noticeRefusalTo(event);
+  },
 });
 
 /** The push filter and the window-open handler, for a main window. Called from `createWindow()`. */

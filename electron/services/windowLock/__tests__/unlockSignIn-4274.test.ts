@@ -9,9 +9,10 @@
  * writes through saveSignInSession (`user` = the local users_local row with
  * `id`, `email`, `oauth_id`; `sessionToken`; `supabaseTokens`), as read by
  * `sessionService.peekSession()` (`{ status: "ok", session }` / `none` /
- * `unreadable`, sessionService.ts). A pre-1507G file keeps a local id that
- * differs from the Supabase id; the same-email rule covers it
- * (accountIdentity.ts, as the token write-back uses it).
+ * `unreadable`, sessionService.ts).
+ *
+ * BACKLOG-4274 (L3b): the account checks and the legacy-format refusal moved
+ * to `signInCallbackLock.ts`; their tests are in `signInCallbackLock-4274`.
  */
 const mockPeek = jest.fn();
 const mockClearSession = jest.fn();
@@ -47,8 +48,6 @@ import {
   finishLockedSignIn,
   lockStateForWindow,
   lockedSignInError,
-  refuseUnlockFor,
-  refusesLegacyCallback,
   restoreLockedSdkSession,
   signOutFromLockScreen,
   snapshotLockedSdkSession,
@@ -84,44 +83,6 @@ beforeEach(() => {
 
 afterAll(() => setWindowLocked(false));
 
-describe("refuseUnlockFor", () => {
-  it("not locked: always goes on, and never reads the stored session", async () => {
-    expect(await refuseUnlockFor({ id: "someone-else", email: "b@example.com" })).toBeNull();
-    expect(await refuseUnlockFor(null)).toBeNull();
-    expect(await refuseUnlockFor({ id: "x" }, { databaseOpen: false })).toBeNull();
-    expect(mockPeek).not.toHaveBeenCalled();
-  });
-
-  it("locked: the locked account goes on (same id, or same email under a legacy local id)", async () => {
-    setWindowLocked(true);
-    expect(await refuseUnlockFor({ id: "local-a" })).toBeNull();
-    expect(await refuseUnlockFor({ id: "supabase-a", email: " A@Example.com " })).toBeNull();
-  });
-
-  it("locked: any other account is refused", async () => {
-    setWindowLocked(true);
-    expect(await refuseUnlockFor({ id: "supabase-b", email: "b@example.com" })).toBe("other_account");
-    expect(await refuseUnlockFor({ id: "supabase-b", email: null })).toBe("other_account");
-    expect(await refuseUnlockFor(null)).toBe("other_account");
-  });
-
-  it("locked: an unreadable or missing stored session refuses every account", async () => {
-    setWindowLocked(true);
-    mockPeek.mockResolvedValueOnce({ status: "unreadable" });
-    expect(await refuseUnlockFor({ id: "local-a", email: "a@example.com" })).toBe("account_unknown");
-    mockPeek.mockResolvedValueOnce({ status: "none" });
-    expect(await refuseUnlockFor({ id: "local-a", email: "a@example.com" })).toBe("account_unknown");
-    mockPeek.mockRejectedValueOnce(new Error("read failed"));
-    expect(await refuseUnlockFor({ id: "local-a", email: "a@example.com" })).toBe("account_unknown");
-  });
-
-  it("locked with the database closed: refused, other account first", async () => {
-    setWindowLocked(true);
-    expect(await refuseUnlockFor({ id: "local-a" }, { databaseOpen: false })).toBe("database_closed");
-    expect(await refuseUnlockFor({ id: "b", email: "b@example.com" }, { databaseOpen: false })).toBe("other_account");
-  });
-});
-
 describe("accountFromAccessToken", () => {
   it("reads sub and email from the payload", () => {
     expect(accountFromAccessToken(jwt({ sub: "supabase-a", email: "a@example.com" }))).toEqual({
@@ -144,12 +105,6 @@ describe("error payloads and the legacy format", () => {
     for (const r of ["account_unknown", "database_closed", "not_finished", "legacy_format"] as const) {
       expect(lockedSignInError(r).code).toBe("LOCKED_UNLOCK_FAILED");
     }
-  });
-
-  it("the legacy callback is refused only while locked", () => {
-    expect(refusesLegacyCallback()).toBe(false);
-    setWindowLocked(true);
-    expect(refusesLegacyCallback()).toBe(true);
   });
 });
 
@@ -183,10 +138,8 @@ describe("finishLockedSignIn", () => {
 });
 
 describe("snapshot and restore of the locked account's cloud session", () => {
-  it("snapshot only while locked", async () => {
+  it("snapshot: the cloud session main holds (called only by a callback that began locked)", async () => {
     mockGetAuthSession.mockResolvedValue({ userId: "supabase-a", accessToken: "live-at", refreshToken: "live-rt" });
-    expect(await snapshotLockedSdkSession()).toBeNull();
-    setWindowLocked(true);
     expect(await snapshotLockedSdkSession()).toEqual({ accessToken: "live-at", refreshToken: "live-rt" });
   });
 

@@ -8,6 +8,12 @@
 
 export const LOCK_GET_STATE_CHANNEL = "lock:get-state";
 export const LOCK_SIGN_OUT_CHANNEL = "lock:sign-out";
+/**
+ * BACKLOG-4274 (L3b): main -> renderer, no payload. Sent when main refused a
+ * request because the window is locked, so a window that started as unlocked
+ * (its `lock:get-state` failed or was late) shows the lock screen.
+ */
+export const LOCK_REFUSED_CHANNEL = "lock:refused";
 
 /**
  * `auth:deep-link-error` codes main sends for a sign-in made at the lock
@@ -25,9 +31,17 @@ export interface WindowLockView {
   locked: boolean;
   /** Present only while locked AND when main is built to show whose Keepr it is. */
   account?: { name: string };
+  /**
+   * BACKLOG-4274 (L3b): present (true) only while locked AND the last sign-in's
+   * session was not saved, so no sign-in can unlock: the lock screen offers
+   * sign-out only.
+   */
+  signOutOnly?: true;
 }
 
 export interface WindowApiLock {
   getState(): Promise<WindowLockView>;
   signOut(): Promise<{ success: boolean }>;
+  /** BACKLOG-4274 (L3b): called when main refused a request because the window is locked. Returns the unsubscribe. */
+  onRefused(callback: () => void): () => void;
 }

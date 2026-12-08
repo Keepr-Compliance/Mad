@@ -36,7 +36,8 @@ import { getDbPath, getEncryptionKey } from "../services/db/core/dbConnection";
 import log from "electron-log";
 import * as Sentry from "@sentry/electron/main";
 import logService from "../services/logService";
-import { refuseUnlockFor } from "../services/windowLock/unlockSignIn";
+import { refuseLockedSignIn } from "../services/windowLock/signInCallbackLock";
+import { isWindowLocked } from "../services/windowLock/lockState";
 import failureLogService from "../services/failureLogService";
 import { wrapHandler } from "../utils/wrapHandler";
 import {
@@ -578,7 +579,7 @@ export function registerSystemHandlers(): void {
         // BACKLOG-4274 (L3) check 4: while the window is locked, a pending
         // sign-in for another account is dropped; nothing is provisioned or written.
         const lockedRefusal = pendingUser
-          ? await refuseUnlockFor({ id: pendingUser.supabaseId, email: pendingUser.email })
+          ? await refuseLockedSignIn(isWindowLocked(), { id: pendingUser.supabaseId })
           : null;
         if (pendingUser && lockedRefusal) {
           logService.warn(

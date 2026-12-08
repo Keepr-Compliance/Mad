@@ -2,17 +2,12 @@
  * BACKLOG-4274 (L3): a browser sign-in made while the window is locked.
  *
  * While the window is locked, a sign-in may only unlock it for the SAME
- * account whose session is stored on this computer. The checks below are
- * called from four places on the sign-in path:
- *   1. `handleDeepLinkCallback` (main.ts), before `noteSignIn` / `setSession`,
- *      with the account named in the incoming access token;
- *   2. the same function, before provisioning and `saveSignInSession`, with
- *      the account `setSession` verified;
- *   3. the same function, before `setPendingDeepLinkUser` (database closed);
- *   4. `system:initialize-secure-storage` (systemHandlers.ts), before a
- *      pending deep-link user is provisioned.
- * When the window is not locked every check answers "go on" and the sign-in
- * path runs exactly as before.
+ * account whose session is stored on this computer. The decisions (checks
+ * 1-4, the legacy format, the save option) live in `signInCallbackLock.ts`
+ * (BACKLOG-4274 L3b), which reads the lock once per sign-in callback. This
+ * file holds the steps those decisions call: the stored account, the cloud
+ * session snapshot and restore, the end of a locked sign-in, the lock
+ * screen's sign-out and `lock:get-state`.
  *
  * The lock ends (`clearWindowLock`) only here: after a same-account sign-in
  * whose session file was saved, and after the lock screen's sign-out removed
@@ -22,7 +17,6 @@
  * `loadSession` deletes a file past its expiry time.
  */
 import type { User } from "../../types/models";
-import { isSameAccount } from "../accountIdentity";
 import sessionService from "../sessionService";
 import supabaseService from "../supabaseService";
 import logService from "../logService";
@@ -30,7 +24,8 @@ import { getMainWindow } from "../../windowRegistry";
 import { clearWindowLock, isWindowLocked } from "./lockState";
 import { resetIpcLockRefusalLog } from "./ipcLockGate";
 import { resetDroppedPushLog } from "./mainWindowGuards";
-import { LOCKED_SIGN_IN_ERROR_CODES } from "../../types/ipc/window-api-lock";
+import { LOCKED_SIGN_IN_ERROR_CODES, type WindowLockView } from "../../types/ipc/window-api-lock";
+import { isSessionFileAwaitingWrite } from "../sessionFileState";
 import { signOutLocalSession } from "../../handlers/sessionSignOut";
 
 /** Whether the lock screen names whose Keepr it is. Owner decision F-L8; default: not shown. */
@@ -38,9 +33,9 @@ export const LOCK_SCREEN_SHOWS_ACCOUNT = false;
 
 export type UnlockRefusal = "other_account" | "account_unknown" | "database_closed";
 
+/** The account a sign-in is for: its user id (BACKLOG-4274 L3b: e-mail addresses are not compared). */
 export interface IncomingAccount {
   id: string;
-  email?: string | null;
 }
 
 /** The account stored on this computer (session.json), or null when it cannot be read. Never deletes. */
@@ -53,17 +48,15 @@ export async function lockedAccount(): Promise<User | null> {
   }
 }
 
-function sameAccount(stored: User, incoming: IncomingAccount): boolean {
-  if (stored.id && stored.id === incoming.id) return true;
-  return isSameAccount(stored, { id: incoming.id, email: incoming.email ?? null });
-}
-
 /**
- * The account an access token names (`sub`, `email`), read WITHOUT verifying
- * the token. Used only to refuse: a pass is followed by `setSession`, which
- * verifies, and by check 2 on the verified account.
+ * The account an access token names (`sub`, and `email` which the decision
+ * does not read), read WITHOUT verifying the token. Used only to refuse: a
+ * pass is followed by `setSession`, which verifies, and by check 2 on the
+ * verified account.
  */
-export function accountFromAccessToken(token: string | null | undefined): IncomingAccount | null {
+export function accountFromAccessToken(
+  token: string | null | undefined,
+): (IncomingAccount & { email: string | null }) | null {
   if (typeof token !== "string") return null;
   const parts = token.split(".");
   if (parts.length < 2) return null;
@@ -77,24 +70,6 @@ export function accountFromAccessToken(token: string | null | undefined): Incomi
   }
 }
 
-/**
- * null = go on. While NOT locked: always null. While locked: null only for
- * the locked account (and, when `databaseOpen` is false, never: an unlock
- * needs the open database, which the locked start opens before the lock
- * screen shows).
- */
-export async function refuseUnlockFor(
-  incoming: IncomingAccount | null,
-  opts: { databaseOpen?: boolean } = {},
-): Promise<UnlockRefusal | null> {
-  if (!isWindowLocked()) return null;
-  const stored = await lockedAccount();
-  if (!stored) return "account_unknown";
-  if (!incoming || !sameAccount(stored, incoming)) return "other_account";
-  if (opts.databaseOpen === false) return "database_closed";
-  return null;
-}
-
 /** The `auth:deep-link-error` payload for a refusal or an unlock that did not finish. */
 export function lockedSignInError(refusal: UnlockRefusal | "not_finished" | "legacy_format"): {
   error: string;
@@ -106,19 +81,16 @@ export function lockedSignInError(refusal: UnlockRefusal | "not_finished" | "leg
   return { error: "Sign-in did not finish", code: LOCKED_SIGN_IN_ERROR_CODES.unlockFailed };
 }
 
-/** The callback format that carries tokens in the URL is refused while the window is locked (claim code only). */
-export function refusesLegacyCallback(): boolean {
-  return isWindowLocked();
-}
-
 export interface SdkSnapshot {
   accessToken: string;
   refreshToken: string;
 }
 
-/** While locked: the cloud session main holds now, so a refused sign-in can put it back. null when not locked. */
+/**
+ * The cloud session main holds now, so a refused sign-in can put it back.
+ * Called only by a sign-in callback that began locked (`signInCallbackLock.ts`).
+ */
 export async function snapshotLockedSdkSession(): Promise<SdkSnapshot | null> {
-  if (!isWindowLocked()) return null;
   try {
     const current = await supabaseService.getAuthSession();
     if (current?.accessToken && current.refreshToken) {
@@ -186,16 +158,17 @@ function endLock(deps: UnlockDeps): void {
 }
 
 /**
- * The end of a sign-in made while locked. `saved` is `saveSignInSession`'s
- * answer: only `true` ends the lock. Anything else leaves the window locked
- * and the stored session as it was, and tells the lock screen.
+ * The end of a sign-in callback that began locked. `saved` is
+ * `saveSignInSession`'s answer: only `true` ends the lock. Anything else
+ * leaves the window locked and the stored session as it was, and tells the
+ * lock screen. The lock is not read again here (BACKLOG-4274 L3b).
  */
 export function finishLockedSignIn(
   saved: boolean,
   send: (channel: string, payload: unknown) => void,
   deps: UnlockDeps = defaultDeps,
 ): void {
-  if (saved && isWindowLocked()) {
+  if (saved === true) {
     void logService.info("[WindowLock] unlocked by sign-in", "WindowLock");
     endLock(deps);
     return;
@@ -242,13 +215,23 @@ export async function signOutFromLockScreen(deps: UnlockDeps = defaultDeps): Pro
   }
 }
 
+/**
+ * BACKLOG-4274 (L3b): whether a locked window can only be signed out. True
+ * while the last sign-in's session file is waiting for a write that failed
+ * (`sessionFileState`): every read of the stored account is then refused, so
+ * no sign-in can match it. Synchronous; reads no session.
+ */
+export function lockedSignOutOnly(): boolean {
+  return isSessionFileAwaitingWrite() === true;
+}
+
 /** `lock:get-state`. No account data unless LOCK_SCREEN_SHOWS_ACCOUNT. */
-export async function lockStateForWindow(
-  showAccount: boolean = LOCK_SCREEN_SHOWS_ACCOUNT,
-): Promise<{ locked: boolean; account?: { name: string } }> {
+export async function lockStateForWindow(showAccount: boolean = LOCK_SCREEN_SHOWS_ACCOUNT): Promise<WindowLockView> {
   const locked = isWindowLocked();
-  if (!locked || !showAccount) return { locked };
+  if (!locked) return { locked };
+  const base: WindowLockView = lockedSignOutOnly() ? { locked, signOutOnly: true } : { locked };
+  if (!showAccount) return base;
   const stored = await lockedAccount();
   const name = stored?.display_name || stored?.email || "";
-  return name ? { locked, account: { name } } : { locked };
+  return name ? { ...base, account: { name } } : base;
 }

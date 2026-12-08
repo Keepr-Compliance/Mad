@@ -104,6 +104,8 @@ export interface LoginLockScreen {
   errorTextForCode: (code: string) => string | undefined;
   /** Rendered under the sign-in button (the lock screen's sign-out). */
   secondaryAction: ReactNode;
+  /** BACKLOG-4274 (L3b): no sign-in button (the lock screen offers sign-out only). */
+  signInHidden?: boolean;
 }
 
 interface LoginProps {
@@ -595,7 +597,7 @@ const Login = ({
         )}
 
         {/* Initial Login Buttons */}
-        {!((provider === "microsoft" || provider === "google" || provider === "browser") && loading) && (
+        {!lockScreen?.signInHidden && !((provider === "microsoft" || provider === "google" || provider === "browser") && loading) && (
             <div>
               {/* SPRINT-062: Browser Sign In (Deep Link Flow) - Primary login method */}
               <button

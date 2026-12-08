@@ -142,7 +142,7 @@ describe("BACKLOG-4274: the door registry matches the executed preload", () => {
     expect(bad).toEqual([]);
   });
 
-  it("the channels allowed while locked are exactly these 28 (a change here is a reviewed decision)", () => {
+  it("the channels allowed while locked are exactly these 29 (a change here is a reviewed decision)", () => {
     const reg = lockRegistry();
     const allowed = (["invoke", "send", "push"] as ChannelKind[]).flatMap((k) =>
       Object.keys(reg[k])
@@ -166,6 +166,8 @@ describe("BACKLOG-4274: the door registry matches the executed preload", () => {
         "push auth:deep-link-device-limit",
         "push auth:deep-link-error",
         "push auth:deep-link-license-blocked",
+        // BACKLOG-4274 (L3b): main refused a request because the window is locked; no payload.
+        "push lock:refused",
         "push system:init-stage",
         "push update-available",
         "push update-downloaded",

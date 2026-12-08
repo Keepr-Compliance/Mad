@@ -21,6 +21,10 @@
  *   W   clearWindowLock is the only lock write outside lockState.ts and tests,
  *       and only unlockSignIn.ts calls it.
  * Each check's refusal returns (the block ends in `return;`).
+ *
+ * BACKLOG-4274 (L3b): the checks are methods of the object
+ * `beginSignInCallback()` returns (the lock read once per callback); the
+ * pinned strings name those calls.
  */
 import fs from "fs";
 import path from "path";
@@ -68,7 +72,7 @@ const main = functionBody(read("main.ts"), "async function handleDeepLinkCallbac
 describe("handleDeepLinkCallback calls the lock checks in the right places", () => {
   it("L: the legacy branch refuses while locked before reading any token", () => {
     const legacy = at(main, "// Legacy flow: tokens embedded directly in URL (deprecated)");
-    const refusal = at(main, "if (refusesLegacyCallback())");
+    const refusal = at(main, "if (signInLock.refusesLegacyFormat())");
     const claimElse = main.lastIndexOf("} else {", legacy);
     expect(refusal).toBeGreaterThan(claimElse);
     expect(refusal).toBeLessThan(legacy);
@@ -77,7 +81,7 @@ describe("handleDeepLinkCallback calls the lock checks in the right places", () 
   });
 
   it("C1: the account check precedes noteSignIn and setSession, and returns on refusal", () => {
-    const check = at(main, "const lockedRefusal = await refuseUnlockFor(accountFromAccessToken(accessToken));");
+    const check = at(main, "const lockedRefusal = await signInLock.refuse(accountFromAccessToken(accessToken));");
     expect(check).toBeLessThan(at(main, "noteSignIn();"));
     expect(check).toBeLessThan(at(main, ".auth.setSession({"));
     expect(ifBlockAt(main, at(main, "if (lockedRefusal)"))).toMatch(/return;\s*}$/);
@@ -85,7 +89,7 @@ describe("handleDeepLinkCallback calls the lock checks in the right places", () 
 
   it("C2: the database-open branch starts with the account check, before provisioning and the save", () => {
     const branch = at(main, "if (databaseService.isInitialized()) {");
-    const check = at(main, "const refusedBeforeSave = await refuseUnlockFor({ id: user.id, email: userEmail });");
+    const check = at(main, "const refusedBeforeSave = await signInLock.refuse({ id: user.id });");
     const between = main.slice(branch + "if (databaseService.isInitialized()) {".length, check);
     expect(between.replace(/\/\/[^\n]*/g, "").trim()).toBe("");
     expect(check).toBeLessThan(at(main, "provisioned = await provisionDeepLinkSignIn(deepLinkUserData);"));
@@ -98,7 +102,7 @@ describe("handleDeepLinkCallback calls the lock checks in the right places", () 
   it("C3: the database-closed branch checks with databaseOpen: false before setPendingDeepLinkUser", () => {
     const check = at(
       main,
-      "const refusedBeforeDefer = await refuseUnlockFor({ id: user.id, email: userEmail }, { databaseOpen: false });",
+      "const refusedBeforeDefer = await signInLock.refuse({ id: user.id }, { databaseOpen: false });",
     );
     expect(check).toBeGreaterThan(at(main, "if (databaseService.isInitialized()) {"));
     expect(check).toBeLessThan(at(main, "setPendingDeepLinkUser(deepLinkUserData);"));
@@ -108,7 +112,7 @@ describe("handleDeepLinkCallback calls the lock checks in the right places", () 
   });
 
   it("F: a sign-in while locked ends at finishLockedSignIn, after both branches and before the success push", () => {
-    const finish = at(main, "if (isWindowLocked()) {\n        finishLockedSignIn(lockedSignInSaved, sendToRenderer);\n        return;\n      }");
+    const finish = at(main, "if (signInLock.locked) {\n        finishLockedSignIn(lockedSignInSaved, sendToRenderer);\n        return;\n      }");
     expect(finish).toBeGreaterThan(at(main, "setPendingDeepLinkUser(deepLinkUserData);"));
     expect(finish).toBeLessThan(at(main, '"auth:deep-link-callback",'));
     expect(finish).toBeLessThan(at(main, "focusMainWindow();\n\n      // BACKLOG-2149"));
@@ -117,7 +121,7 @@ describe("handleDeepLinkCallback calls the lock checks in the right places", () 
   });
 
   it("K: the save keeps the stored session readable on failure exactly when locked", () => {
-    expect(at(main, "}, { keepPreviousFileOnFailure: isWindowLocked() });")).toBeGreaterThan(
+    expect(at(main, "}, { keepPreviousFileOnFailure: signInLock.keepPreviousFileOnFailure() });")).toBeGreaterThan(
       at(main, "const saved = await saveSignInSession({"),
     );
   });
