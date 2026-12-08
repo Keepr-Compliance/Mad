@@ -16,7 +16,9 @@
  * app is replaced by the lock screen — the app tree unmounted — as soon as
  * either main's late answer says locked, or main pushes `lock:refused` (it
  * refused one of the app's requests). Neither can happen while main is not
- * locked.
+ * locked. On `lock:refused` the state is read again (same bound) so the lock
+ * screen carries `signOutOnly` and the account name; if that read gives no
+ * answer, the lock screen shows as locked, with Sign in.
  */
 import { useEffect, useState } from "react";
 import { LoadingScreen } from "../../appCore/state/machine/components/LoadingScreen";
@@ -35,6 +37,7 @@ export function WindowLockBoundary({ children }: { children: React.ReactNode }):
   useEffect(() => {
     let cancelled = false;
     let switching = false;
+    let refusing = false;
     let unsubscribe: () => void = () => undefined;
 
     const showLockScreen = async (view: WindowLockView) => {
@@ -47,6 +50,16 @@ export function WindowLockBoundary({ children }: { children: React.ReactNode }):
       setState({ status: "locked", accountName: view.account?.name, signOutOnly: view.signOutOnly === true });
     };
 
+    // A refusal means main is locked. Re-read its state for the sign-out-only
+    // flag and the account name; no answer in time (or an unlocked answer, which
+    // main cannot give here) still shows the lock screen, with Sign in.
+    const showAfterRefusal = async () => {
+      if (cancelled || switching || refusing) return;
+      refusing = true;
+      const reread = await windowLockService.getStartState();
+      await showLockScreen(reread.view.locked ? reread.view : { locked: true });
+    };
+
     const run = async () => {
       const start = await windowLockService.getStartState();
       if (cancelled) return;
@@ -56,7 +69,7 @@ export function WindowLockBoundary({ children }: { children: React.ReactNode }):
       }
       setState({ status: "unlocked" });
       unsubscribe = windowLockService.onRefused(() => {
-        void showLockScreen({ locked: true });
+        void showAfterRefusal();
       });
       if (start.lateAnswer) {
         void start.lateAnswer.then((late) => {

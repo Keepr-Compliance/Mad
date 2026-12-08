@@ -24,6 +24,10 @@
  * S7  unlocked main answering in time: the app at once, no wait.
  * S8  `lock:get-state` answers "not locked" after the bound: the app stays, no
  *     lock screen, the database is not opened (also under StrictMode).
+ * R1  `lock:refused`: the state is read again; `signOutOnly: true` shows no
+ *     Sign in and the sign-out-only notice (also under StrictMode).
+ * R2  `lock:refused`, the re-read fails or never answers: the lock screen with
+ *     Sign in; the app is not left mounted.
  */
 import React from "react";
 import { render, screen, act } from "@testing-library/react";
@@ -189,6 +193,8 @@ it("S2 locked main, get-state never answers: app after the bound, then the lock 
   mount();
   await advance(LOCK_STATE_START_TIMEOUT_MS + 10);
   expect(appMounts).toBe(1);
+  // The refusal re-reads the state; it stays silent too, so the lock screen shows after one more bound.
+  await advance(LOCK_STATE_START_TIMEOUT_MS + 10);
   await advance(0);
   expect(screen.getByText(LOCK_SCREEN_TEXT.heading)).toBeInTheDocument();
   expect(screen.queryByTestId("the-app")).toBeNull();
@@ -239,6 +245,7 @@ it("S6 StrictMode: locked main, get-state never answers: the lock screen; the da
   getState = never;
   mount(true);
   await advance(LOCK_STATE_START_TIMEOUT_MS + 10);
+  await advance(LOCK_STATE_START_TIMEOUT_MS + 10);
   await advance(0);
   expect(screen.getByText(LOCK_SCREEN_TEXT.heading)).toBeInTheDocument();
   expect(screen.queryByTestId("the-app")).toBeNull();
@@ -266,5 +273,57 @@ describe("S8 a late answer that says NOT locked leaves the app alone", () => {
     expect(screen.queryByText(LOCK_SCREEN_TEXT.heading)).toBeNull();
     expect(opened.database).toBe(0);
     expect(opened.keyStore).toBe(0);
+  });
+});
+
+describe("R `lock:refused` re-reads the state for the lock screen", () => {
+  /** First read never answers (the start goes on); later reads answer with `second`. */
+  function refusedStart(second: () => Promise<unknown>) {
+    setWindowLocked(true);
+    let reads = 0;
+    getState = () => (++reads === 1 ? never() : second());
+    return () => reads;
+  }
+
+  it.each([
+    ["plain", false],
+    ["StrictMode", true],
+  ])("R1 signOutOnly answered by the re-read: no Sign in, the notice (%s)", async (_name, strict) => {
+    const reads = refusedStart(async () => ({ locked: true, signOutOnly: true }));
+    mount(strict);
+    await advance(LOCK_STATE_START_TIMEOUT_MS + 10);
+    await advance(0);
+    await advance(0);
+    expect(screen.getByText(LOCK_SCREEN_TEXT.heading)).toBeInTheDocument();
+    expect(screen.queryByText("Sign in")).toBeNull();
+    expect(screen.getByTestId("sign-in-notice")).toHaveTextContent(LOCK_SCREEN_TEXT.signOutOnly);
+    expect(screen.queryByTestId("the-app")).toBeNull();
+    expect(reads()).toBeGreaterThanOrEqual(2);
+    expect(opened.database).toBe(1);
+  });
+
+  it("R2a the re-read fails: the lock screen with Sign in", async () => {
+    refusedStart(async () => {
+      throw new Error("main failed");
+    });
+    mount();
+    await advance(LOCK_STATE_START_TIMEOUT_MS + 10);
+    await advance(0);
+    await advance(0);
+    expect(screen.getByText(LOCK_SCREEN_TEXT.heading)).toBeInTheDocument();
+    expect(screen.getByText("Sign in")).toBeInTheDocument();
+    expect(screen.queryByTestId("the-app")).toBeNull();
+  });
+
+  it("R2b the re-read never answers: after the bound, the lock screen with Sign in", async () => {
+    refusedStart(never);
+    mount();
+    await advance(LOCK_STATE_START_TIMEOUT_MS + 10);
+    expect(screen.queryByText(LOCK_SCREEN_TEXT.heading)).toBeNull();
+    await advance(LOCK_STATE_START_TIMEOUT_MS + 10);
+    await advance(0);
+    expect(screen.getByText(LOCK_SCREEN_TEXT.heading)).toBeInTheDocument();
+    expect(screen.getByText("Sign in")).toBeInTheDocument();
+    expect(screen.queryByTestId("the-app")).toBeNull();
   });
 });
