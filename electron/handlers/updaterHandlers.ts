@@ -218,39 +218,7 @@ export function registerUpdaterHandlers(): void {
   });
 
   // Install update and restart
-  ipcMain.on("install-update", () => {
-    // BACKLOG-3927: nothing is downloaded in the Store build; never install.
-    if (isSelfUpdateDisabled()) {
-      logService.warn("install-update ignored: Store build", "UpdaterHandlers");
-      return;
-    }
-    logService.info("Installing update...", "UpdaterHandlers");
-    // TASK-2330: Track when user triggers install so Sentry breadcrumb trail
-    // shows the full lifecycle: check -> available -> downloaded -> install
-    Sentry.addBreadcrumb({ category: "auto-updater", message: "User triggered install-update", level: "info" });
-    // BACKLOG-3816: Restart to update does not ask about securing the iPhone backup;
-    // waitForQuitBlockers seals the index files first.
-    noteSystemQuit("update");
-
-    // Ensure app relaunches after update
-    // Parameters: isSilent, isForceRunAfter
-    // false = show installer, true = force run after install
-    void waitForQuitBlockers().then(() => setImmediate(() => {
-      // BACKLOG-3283: native quitAndInstall closes windows before before-quit.
-      markQuitting();
-      app.removeAllListeners("window-all-closed");
-      // BACKLOG-3454: the live window. The captured one may be destroyed after a
-      // macOS Dock reopen, and `close()` on a destroyed window throws.
-      const liveWindow = getMainWindow();
-      if (liveWindow) {
-        liveWindow.removeAllListeners("close");
-        liveWindow.close();
-      }
-      // Re-armed here: the wait above can outlast the reset window.
-      noteSystemQuit("update");
-      autoUpdater.quitAndInstall(false, true);
-    }));
-  });
+  ipcMain.on("install-update", () => installDownloadedUpdate());
 
   // BACKLOG-1905: one-click, platform-correct manual installer.
   // When an auto-update fails and the user clicks "Download installer", open the
@@ -318,4 +286,42 @@ export function registerUpdaterHandlers(): void {
       return { success: false, error: message };
     }
   });
+}
+
+/**
+ * Install the downloaded update and restart. The `install-update` channel and the
+ * menu-bar icon's update item (BACKLOG-4274 P5a) both call this.
+ */
+export function installDownloadedUpdate(): void {
+  // BACKLOG-3927: nothing is downloaded in the Store build; never install.
+  if (isSelfUpdateDisabled()) {
+    logService.warn("install-update ignored: Store build", "UpdaterHandlers");
+    return;
+  }
+  logService.info("Installing update...", "UpdaterHandlers");
+  // TASK-2330: Track when user triggers install so Sentry breadcrumb trail
+  // shows the full lifecycle: check -> available -> downloaded -> install
+  Sentry.addBreadcrumb({ category: "auto-updater", message: "User triggered install-update", level: "info" });
+  // BACKLOG-3816: Restart to update does not ask about securing the iPhone backup;
+  // waitForQuitBlockers seals the index files first.
+  noteSystemQuit("update");
+
+  // Ensure app relaunches after update
+  // Parameters: isSilent, isForceRunAfter
+  // false = show installer, true = force run after install
+  void waitForQuitBlockers().then(() => setImmediate(() => {
+    // BACKLOG-3283: native quitAndInstall closes windows before before-quit.
+    markQuitting();
+    app.removeAllListeners("window-all-closed");
+    // BACKLOG-3454: the live window. The captured one may be destroyed after a
+    // macOS Dock reopen, and `close()` on a destroyed window throws.
+    const liveWindow = getMainWindow();
+    if (liveWindow) {
+      liveWindow.removeAllListeners("close");
+      liveWindow.close();
+    }
+    // Re-armed here: the wait above can outlast the reset window.
+    noteSystemQuit("update");
+    autoUpdater.quitAndInstall(false, true);
+  }));
 }

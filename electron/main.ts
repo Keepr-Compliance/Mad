@@ -316,6 +316,8 @@ import {
   registerDiagnosticLogHandlers,
   registerFailureLogHandlers,
 } from "./handlers";
+// BACKLOG-4274 P5a: the menu-bar icon.
+import { installMenuBar } from "./bootstrap/installMenuBar";
 
 // Configure logging for auto-updater.
 // BACKLOG-2898: capacity is explicit — the inherited 1 MB default rotated 19
@@ -2042,6 +2044,8 @@ app.whenReady().then(async () => {
   } catch {
     log.warn("[CloudSync] install threw");
   }
+  // BACKLOG-4274 P5a: the menu-bar icon (macOS; shown while Keepr Cloud is on here). Never throws.
+  installMenuBar({ createWindow });
 
   // Register per-transaction paywall entitlement handlers (BACKLOG-2006a)
   registerEntitlementHandlers();
