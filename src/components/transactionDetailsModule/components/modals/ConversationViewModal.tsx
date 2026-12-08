@@ -4,6 +4,8 @@
  * Supports inline display of image/GIF attachments (TASK-1012).
  */
 import React, { useEffect, useState, useRef } from "react";
+import { createPortal } from "react-dom";
+import { useEscapeToClose } from "../../../../hooks/useEscapeToClose";
 import { ResponsiveModal } from "../../../common/ResponsiveModal";
 import { AuditPeriodToggle } from "../AuditPeriodToggle";
 import type { MessageLike } from "../MessageThreadCard";
@@ -158,6 +160,10 @@ function AttachmentImage({
   const [isNearView, setIsNearView] = useState(false);
   const [dataUrl, setDataUrl] = useState<string | null>(null);
   const [dataFailed, setDataFailed] = useState(false);
+  // BACKLOG-4274: the full-size view is shown inside the app window; the app
+  // no longer opens child windows.
+  const [showFullSize, setShowFullSize] = useState(false);
+  useEscapeToClose(showFullSize, () => setShowFullSize(false));
   const placeholderRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -243,14 +249,26 @@ function AttachmentImage({
           setIsLoading(false);
           setImageError(true);
         }}
-        onClick={() => {
-          // Open in new window for full-size view
-          const win = window.open("", "_blank");
-          if (win) {
-            win.document.write(`<img src="${dataUrl}" style="max-width: 100%; height: auto;" />`);
-          }
-        }}
+        onClick={() => setShowFullSize(true)}
       />
+      {showFullSize &&
+        createPortal(
+          <div
+            data-testid="attachment-image-full-size"
+            role="dialog"
+            aria-modal="true"
+            aria-label={attachment.filename || "Attachment"}
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4 cursor-zoom-out"
+            onClick={() => setShowFullSize(false)}
+          >
+            <img
+              src={dataUrl}
+              alt={attachment.filename || "Attachment"}
+              className="max-w-full max-h-full object-contain"
+            />
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
