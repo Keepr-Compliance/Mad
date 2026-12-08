@@ -27,6 +27,7 @@ import { isWindowLocked } from "./lockState";
 import { lockWindow } from "./lockWindow";
 import {
   HOLD_CLOCK_SKEW_MS,
+  HOLD_IDLE_MS,
   LAST_INPUT_PERSIST_MS,
   authorizedAt,
   cloudOnHereFor,
@@ -94,7 +95,24 @@ export async function enforceHold(
   }
   if (isWindowLocked()) return "locked";
 
+  // The stored state, when the in-memory state was lost (a restart whose start read did not answer, a
+  // crash): a stored lock marker locks; a stored last input past the idle limit locks in a process that
+  // has no activity record for this session yet.
+  if (typeof input.session.lockedAt === "number") {
+    await deps.lock(input.session.lockReason === "day" ? "day" : "idle");
+    return "locked";
+  }
   const now = deps.now();
+  const storedInput = input.session.lastInputAt;
+  if (
+    sessionSecurityService.getLastActivity(input.token) === null &&
+    typeof storedInput === "number" &&
+    now - storedInput > HOLD_IDLE_MS
+  ) {
+    await deps.lock("idle");
+    return "locked";
+  }
+
   const clockWentBack = lastCheckAt !== null && now < lastCheckAt - HOLD_CLOCK_SKEW_MS;
   lastCheckAt = now;
 
@@ -115,6 +133,12 @@ export async function enforceHold(
 
   const updates: Partial<HoldSessionFields> = {};
   if (input.session.backgroundHold !== true) updates.backgroundHold = true;
+  // A hold session with no stored last input (just signed in: a sign-in replaces the file) gets one now,
+  // so a restart soon after the sign-in is not read as "input unknown".
+  if (typeof input.session.lastInputAt !== "number" && !input.recordActivity) {
+    updates.lastInputAt = now;
+    lastInputPersistedAt = now;
+  }
   if (input.recordActivity) {
     sessionSecurityService.recordActivity(input.token);
     if (now - lastInputPersistedAt >= LAST_INPUT_PERSIST_MS) {
@@ -170,19 +194,33 @@ export async function applyStartWindowLock(
     const timedOut = new Promise<null>((resolve) => {
       timer = setTimeout(() => resolve(null), deps.timeoutMs ?? START_LOCK_READ_TIMEOUT_MS);
     });
-    const peek = await Promise.race([deps.peek(), timedOut]);
+    const read = deps.peek();
+    const peek = await Promise.race([read, timedOut]);
     if (timer !== undefined) clearTimeout(timer);
-    if (!peek || peek.status !== "ok" || !peek.session) return null;
-    if (peek.session.backgroundHold !== true) return null;
-    const reason = startLockReason(peek.session, deps.now());
-    if (reason) {
-      void logService.info("[WindowLock] start comes up locked", "WindowLock", { reason });
-      await deps.lock(reason);
+    if (peek === null) {
+      // No answer in time: the window is not held up, and the answer is applied when it comes.
+      void logService.warn("[WindowLock] start read of the session not answered in time; applied when it answers", "WindowLock");
+      void read.then((late) => decideStart(late, deps)).catch(() => undefined);
+      return null;
     }
-    return reason;
+    return await decideStart(peek, deps);
   } catch {
     return null;
   }
+}
+
+async function decideStart(
+  peek: { status: string; session?: HoldSessionFields },
+  deps: HoldDeps,
+): Promise<HoldLockReason | null> {
+  if (peek.status !== "ok" || !peek.session) return null;
+  if (peek.session.backgroundHold !== true) return null;
+  const reason = startLockReason(peek.session, deps.now());
+  if (reason) {
+    void logService.info("[WindowLock] start comes up locked", "WindowLock", { reason });
+    await deps.lock(reason);
+  }
+  return reason;
 }
 
 export interface PowerEvents {
