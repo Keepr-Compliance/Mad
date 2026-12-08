@@ -167,6 +167,12 @@ const DECISION_NAMES = [
   "lockedSignInError",
   "refuseUnlockFor",
   "refusesLegacyCallback",
+  // lockState.ts: the lock itself
+  "isWindowLocked",
+  "setWindowLocked",
+  "clearWindowLock",
+  "windowLockState",
+  "onWindowLockChange",
 ];
 
 describe("BACKLOG-4274 (L3b): the lock is read once and the decision cannot be replaced in main.ts", () => {
@@ -216,6 +222,22 @@ describe("BACKLOG-4274 (L3b): the lock is read once and the decision cannot be r
         .importClause!.namedBindings!.getText(sourceFile)
         .replace(/\s+/g, " "),
     ).toBe("{ beginSignInCallback }");
+  });
+
+  it("every import of a windowLock module is named imports only, without aliases (no namespace, no default)", () => {
+    const imports = sourceFile.statements.filter(ts.isImportDeclaration).filter((d) =>
+      /\/windowLock(\/|Handlers)/.test((d.moduleSpecifier as ts.StringLiteral).text),
+    );
+    expect(imports.length).toBeGreaterThanOrEqual(2);
+    for (const d of imports) {
+      const mod = (d.moduleSpecifier as ts.StringLiteral).text;
+      const clause = d.importClause;
+      expect({ mod, default: clause?.name?.text }).toEqual({ mod, default: undefined });
+      expect({ mod, named: !!clause?.namedBindings && ts.isNamedImports(clause.namedBindings) }).toEqual({ mod, named: true });
+      for (const el of (clause!.namedBindings as ts.NamedImports).elements) {
+        expect({ mod, alias: el.propertyName?.text }).toEqual({ mod, alias: undefined });
+      }
+    }
   });
 
   it("no require, dynamic import or import-equals reaches a windowLock module, and no string names a decision", () => {

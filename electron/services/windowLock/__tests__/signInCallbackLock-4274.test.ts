@@ -144,9 +144,8 @@ describe("I: the identity rule — the user id decides", () => {
     lock.end();
   });
 
-  it("locked: an edited user_metadata e-mail equal to the locked account's does not unlock (check 2's input)", async () => {
+  it("locked: checks 2 and 3 with another id are refused whatever e-mail the user carries", async () => {
     setWindowLocked(true);
-    // What main.ts builds for check 2: the verified user, whose e-mail may come from user_metadata.
     const user = { id: "supabase-b", email: "", user_metadata: { email: "a@example.com" } };
     const lock = beginSignInCallback();
     expect(await lock.refuse({ id: user.id })).toBe("other_account");
