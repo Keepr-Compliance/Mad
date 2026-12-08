@@ -42,10 +42,10 @@ export function reportIpcLockGateCoverage(): void {
     if (ungated.length > 0) {
       log.warn(`[IpcLockGate] registered outside the gate: ${ungated.join(", ")}`);
     } else {
-      log.info(
-        `[IpcLockGate] coverage: every ipcMain listener went through the gate` +
-          (invokeHandlersReadable ? "" : "; invoke handler table unreadable, invoke coverage UNKNOWN"),
-      );
+      log.info("[IpcLockGate] coverage: every ipcMain listener went through the gate");
+    }
+    if (!invokeHandlersReadable) {
+      log.warn("[IpcLockGate] invoke handler table unreadable: invoke coverage UNKNOWN");
     }
   } catch {
     // Diagnostics only.
