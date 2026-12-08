@@ -61,6 +61,18 @@ const CASES: Array<{ migration: string; apply: string; version: string; name: st
     version: '20261123180000',
     name: 'backlog_4263_mcp_message_whitespace',
   },
+  {
+    migration: 'supabase/migrations/20261203110000_backlog_4271_message_readers.sql',
+    apply: 'supabase/tests/backlog-4271-m2/apply-20261203110000.sql',
+    version: '20261203110000',
+    name: 'backlog_4271_message_readers',
+  },
+  {
+    migration: 'supabase/migrations/20261207100000_backlog_4273_ai_todo_required.sql',
+    apply: 'supabase/tests/backlog-4273-req/apply-20261207100000.sql',
+    version: '20261207100000',
+    name: 'backlog_4273_ai_todo_required',
+  },
 ];
 
 describe.each(CASES)('apply file $apply', ({ migration, apply, version, name, lockTimeout, appliedWithout }) => {

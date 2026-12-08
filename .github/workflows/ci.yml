@@ -1484,6 +1484,8 @@ jobs:
               gate "$T/backlog-4263-sync2-erase/harness.py" check
               gate "$T/backlog-4263-sync2-erase/harness.py" selftest
               negative "$T/backlog-4263-sync2-erase/harness.py" selftest --control-green-ok
+              # BACKLOG-4273-req has a generator check only (no selftest, no negative control)
+              gate "$T/backlog-4273-req/gen.py" check
               ;;
             *)
               echo "::error::unknown part $PART"; fail=1

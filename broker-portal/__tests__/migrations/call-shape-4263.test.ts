@@ -402,6 +402,24 @@ describe('BACKLOG-4263 call shape', () => {
     expect(Object.values(WBP_W).filter((k) => k === 'commits').length).toBe(2);
   });
 
+  // BACKLOG-4272 K6: the desktop recorded pass (K4): both stage files end in their result RAISE. The classes agree in three
+  // places: this dict, desktop.py's FILES (the stage files it writes) and the README's desktop-pass table.
+  const DESKTOP_M1: Record<string, string> = {
+    'desktop-pass/dp-newids.sql': 'rolled_back', 'desktop-pass/dp-real.sql': 'rolled_back',
+  };
+  it('backlog-4271-m1/desktop-pass: every .sql file is declared and has its class\'s shape; the classes agree in three places', () => {
+    const files = readdirSync(join(T, 'backlog-4271-m1/desktop-pass')).filter((f) => f.endsWith('.sql')).map((f) => `desktop-pass/${f}`).sort();
+    expect(files).toEqual(Object.keys(DESKTOP_M1).sort());
+    for (const [f, kind] of Object.entries(DESKTOP_M1)) expect(`${f} ${problems(kind, read(`backlog-4271-m1/${f}`)).join('; ')}`).toBe(`${f} `);
+    const table = Object.fromEntries([...read('backlog-4271-m1/README.md').matchAll(/^\| `(desktop-pass\/[\w.-]+\.sql)` \| (rolled_back|commits) \|/gm)].map((m) => [m[1], m[2]]));
+    expect(table).toEqual(DESKTOP_M1);
+    const src = read('backlog-4271-m1/desktop.py');
+    expect(src).toMatch(/^DIR = 'desktop-pass'$/m);
+    const written = [...src.matchAll(/^ {4}f'\{DIR\}\/([\w.-]+\.sql)': /gm)].map((m) => `desktop-pass/${m[1]}`).sort();
+    expect(written).toHaveLength(2);
+    expect(written).toEqual(Object.keys(DESKTOP_M1).sort());
+  });
+
   const SITES: Record<string, Sites> = JSON.parse(read('backlog-4263-sync2-t/call_sites.json'));
   const SENT: Record<string, number> = { 'backlog-4263-sync2-s1/concurrency': 14, 'backlog-4263-sync2-erase/concurrency': 12, 'backlog-4263-sync2-n/two-session': 11 };
   for (const [folder, n] of Object.entries(SENT)) {
@@ -422,13 +440,13 @@ describe('BACKLOG-4263 call shape', () => {
     expect(composed.length).toBe(11);
   });
 
-  it('the result-detail rule: R3/R4 are on for all eight harness folders, R1/R2 for backlog-4265', () => {
+  it('the result-detail rule: R3/R4 are on for all eleven harness folders, R1/R2 for backlog-4265', () => {
     const rd = read('backlog-4263-sync2-t/result_detail.py');
     const shared = /^SHARED = \(([^)]*)\)/m.exec(rd);
     expect(shared).not.toBeNull();
     const names = [...(shared as RegExpExecArray)[1].matchAll(/'([\w-]+)'/g)].map((m) => m[1]).sort();
     expect(names).toEqual(['backlog-4263-sync2-erase', 'backlog-4263-sync2-n', 'backlog-4263-sync2-s1', 'backlog-4263-sync2-s2',
-      'backlog-4263-sync2-t', 'backlog-4263-sync2-w', 'backlog-4265', 'backlog-4266']);
+      'backlog-4263-sync2-t', 'backlog-4263-sync2-w', 'backlog-4265', 'backlog-4266', 'backlog-4271-m2', 'backlog-4271-w', 'backlog-4273-req']);
     expect(rd).toContain("    'backlog-4265': True,");
     expect(rd).toContain('    if name in SHARED:\n        out += folder_shared(here)');
   });
@@ -444,6 +462,7 @@ describe('BACKLOG-4263 call shape', () => {
       'backlog-4266': ['ai_app_notice_claim'],
       'backlog-4265': ['cloud_blob_erase_claim', 'cloud_blob_erase_scrub'],
       'backlog-4263-sync2-t': [], 'backlog-4263-sync2-s2': [], 'backlog-4263-sync2-n': [], 'backlog-4263-sync2-w': [],
+      'backlog-4271-m2': ['ai_app_notice_claim'], 'backlog-4271-w': ['ai_app_notice_claim'], 'backlog-4273-req': [],
     });
   });
 

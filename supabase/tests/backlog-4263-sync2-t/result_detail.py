@@ -325,7 +325,7 @@ def folder_shared(here):
 # an error handler records 'ERROR ' || SQLSTATE || left(SQLERRM, n), and a constraint violation carries the row values
 # in its DETAIL, which no folder reads (R3 keeps it that way).
 SHARED = ('backlog-4265', 'backlog-4263-sync2-s1', 'backlog-4263-sync2-s2', 'backlog-4263-sync2-t', 'backlog-4263-sync2-n',
-          'backlog-4263-sync2-erase', 'backlog-4266', 'backlog-4263-sync2-w')
+          'backlog-4263-sync2-erase', 'backlog-4266', 'backlog-4263-sync2-w', 'backlog-4271-m2', 'backlog-4271-w', 'backlog-4273-req')
 # Product functions whose answer covers more than the caller's own rows, per folder (read from what each folder's
 # texts call), and the folder's own pg_temp wrappers that return such an answer.
 #   erase: the claim lists every fenced blob, rowless object and scrub owner; scrub, finish and note answer for a run;
@@ -333,6 +333,9 @@ SHARED = ('backlog-4265', 'backlog-4263-sync2-s1', 'backlog-4263-sync2-s2', 'bac
 #   4266: the connect-notice claim lists every due notice.  4265: it calls the erase claim and scrub.
 #   t, n and w: none. w's readers answer for the fixture caller only. t's database-wide job _mcp_prune_message_reads answers an integer count, and every other call of t, n
 #   and s2 answers for the fixture caller only. The erase invoke answers a pg_net request number.
+#   4271-m2 and 4271-w: the connect-notice claim (named in their texts); m2's _mcp_prune_unused_clients answers an integer
+#   count, as t's prune does; every other call answers for the fixture caller only. 4273-req: none (todo writes and
+#   reads for the fixture caller).
 DBWIDE = {
     'backlog-4263-sync2-erase': ['cloud_blob_erase_claim', 'cloud_blob_erase_scrub', 'cloud_blob_erase_finish',
                                  'cloud_blob_erase_note', 'cloud_blob_erase_secret',
@@ -344,6 +347,9 @@ DBWIDE = {
     'backlog-4263-sync2-s2': [],
     'backlog-4263-sync2-n': [],
     'backlog-4263-sync2-w': [],
+    'backlog-4271-m2': ['ai_app_notice_claim'],
+    'backlog-4271-w': ['ai_app_notice_claim'],
+    'backlog-4273-req': [],
 }
 # fields of those answers that hold a count, a boolean or a fixed state word, never a row value (read from the
 # functions' RETURN statements: erase claim counts/dry_run, scrub, finish, note)
