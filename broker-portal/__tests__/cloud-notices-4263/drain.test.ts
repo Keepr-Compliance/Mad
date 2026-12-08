@@ -386,6 +386,22 @@ describe('property 6: a crash between send and done', () => {
     expect(doneCalls().at(-1)).toEqual({ p_id: MOVE_A, p_attempts: 2, p_status: 'sent', p_error: null });
   });
 
+  it('a send that ended queued, then a crash before done: the next run records queued without a second email', async () => {
+    addNotice(MOVE_A, USER_A);
+    mockSend.mockImplementation(sendAccepts('queued')); // the log row is written with status 'queued'
+    doneThrows = true;
+    await run();
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(statusOf(MOVE_A)).toBe('due');
+    expect(deliveryLog.map((r) => r.status)).toEqual(['queued']);
+    doneThrows = false;
+    now += 5 * MIN + 1;
+    await run();
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(statusOf(MOVE_A)).toBe('queued');
+    expect(doneCalls().at(-1)).toEqual({ p_id: MOVE_A, p_attempts: 2, p_status: 'queued', p_error: null });
+  });
+
   it('a connect-notice log row for the same id does not count as an earlier send', async () => {
     addNotice(MOVE_A, USER_A);
     deliveryLog.push({ status: 'sent', metadata: { kind: 'ai_app_connected', notice_id: MOVE_A } });
