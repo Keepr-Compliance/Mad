@@ -25,7 +25,7 @@ const MARKER_FILENAME = 'build-info.json';
  */
 function checkReleaseMarker(text, runIdEnv) {
   if (text === null) return { ok: true };
-  const hint = `Delete ${MARKER_FILENAME} from the checkout; only the release workflow may write it.`;
+  const hint = `Delete ${MARKER_FILENAME} from the checkout; it is written only by the release and QA-identity workflow steps.`;
   if (typeof runIdEnv !== 'string' || runIdEnv === '') {
     return { ok: false, error: `${MARKER_FILENAME} is present but GITHUB_RUN_ID is not set. ${hint}` };
   }
