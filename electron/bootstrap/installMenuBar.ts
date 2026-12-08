@@ -37,6 +37,8 @@ let tray: Tray | null = null;
 let installed = false;
 let updateReady = false;
 let imageUnavailableLogged = false;
+/** Set at will-quit, before the icon is destroyed: a status event after that must not create it again. */
+let quitting = false;
 /** Tests only: what install subscribed, so a reset can remove it. */
 const unsubscribers: Array<() => void> = [];
 
@@ -103,6 +105,7 @@ function destroyTray(): void {
 }
 
 function refresh(scheduler: BackgroundSyncScheduler, deps: MenuBarDeps): void {
+  if (quitting) return;
   try {
     const status = scheduler.getStatus();
     if (!status.gate.sOn) {
@@ -157,7 +160,10 @@ export function installMenuBar(deps: MenuBarDeps): void {
     autoUpdater.on("update-downloaded", onDownloaded);
     unsubscribers.push(() => autoUpdater.removeListener("update-downloaded", onDownloaded));
     // will-quit, not before-quit: a quit cancelled with "Keep running" keeps the icon.
-    app.on("will-quit", destroyTray);
+    app.on("will-quit", () => {
+      quitting = true;
+      destroyTray();
+    });
     update();
   } catch {
     void logService.warn("[MenuBar] not installed this launch", MODULE);
@@ -171,4 +177,5 @@ export function resetMenuBarForTests(): void {
   installed = false;
   updateReady = false;
   imageUnavailableLogged = false;
+  quitting = false;
 }
