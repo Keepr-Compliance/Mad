@@ -5,11 +5,11 @@ const path = require('node:path');
  * BACKLOG-4274 P5b: refuse to package a release marker that this run did not write.
  *
  * build-info.json is copied into Resources by build.extraResources before afterPack runs. The
- * only legitimate writer is the release workflow's marker step, which stamps its own
- * GITHUB_RUN_ID. A file with any other run id (or none) is a stray copy from somewhere else and
+ * only legitimate writers are the marker steps of the release workflow and of the QA-identity
+ * workflow (qa-identity-build.yml), each of which stamps its own GITHUB_RUN_ID. A file with any other run id (or none) is a stray copy from somewhere else and
  * must not ship, so the package fails.
  *
- *   file absent                              -> ok (local, ci.yml and QA packages have none)
+ *   file absent                              -> ok (local, ci.yml and package:qa* packages have none)
  *   file present, GITHUB_RUN_ID unset/empty  -> refuse
  *   file present, unparseable / not an object / runId not a string -> refuse
  *   file present, runId !== GITHUB_RUN_ID (exact string compare)   -> refuse
@@ -25,7 +25,7 @@ const MARKER_FILENAME = 'build-info.json';
  */
 function checkReleaseMarker(text, runIdEnv) {
   if (text === null) return { ok: true };
-  const hint = `Delete ${MARKER_FILENAME} from the checkout; only the release workflow may write it.`;
+  const hint = `Delete ${MARKER_FILENAME} from the checkout; it is written only by the release and QA-identity workflow steps.`;
   if (typeof runIdEnv !== 'string' || runIdEnv === '') {
     return { ok: false, error: `${MARKER_FILENAME} is present but GITHUB_RUN_ID is not set. ${hint}` };
   }
