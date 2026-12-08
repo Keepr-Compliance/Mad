@@ -23,6 +23,10 @@ export interface PendingText {
 export const PENDING_WORDING: {
   readonly computer_not_active: PendingText;
   readonly connect_email_can_change_todos: PendingText;
+  readonly move_email_subject: PendingText;
+  readonly move_email_moved: PendingText;
+  readonly move_email_if_you: PendingText;
+  readonly move_email_if_not_you: PendingText;
 } = {
   computer_not_active: {
     id: 'P1',
@@ -34,6 +38,32 @@ export const PENDING_WORDING: {
     id: 'P4',
     servedAt: 'lib/email/templates/ai-app-connected.ts aiAppConnectedLines (only when the connection may change todos)',
     text: 'It can also add, change, remove and restore your todos.',
+    approved: false,
+  },
+  // BACKLOG-4263 K9: the e-mail sent when Keepr Cloud moves to another computer. `{when}` is replaced with the
+  // move's time (the notice's moved_at, formatted as the connect e-mail formats its time).
+  move_email_subject: {
+    id: 'K9-1',
+    servedAt: 'lib/email/templates/cloud-computer-moved.ts cloudComputerMovedSubject (the subject and the heading)',
+    text: 'Keepr Cloud moved to another computer',
+    approved: false,
+  },
+  move_email_moved: {
+    id: 'K9-2',
+    servedAt: 'lib/email/templates/cloud-computer-moved.ts cloudComputerMovedLines (first line)',
+    text: 'On {when}, Keepr Cloud on your account started saving from a different computer.',
+    approved: false,
+  },
+  move_email_if_you: {
+    id: 'K9-3',
+    servedAt: 'lib/email/templates/cloud-computer-moved.ts cloudComputerMovedLines (second line)',
+    text: 'If you chose this, you do not need to do anything.',
+    approved: false,
+  },
+  move_email_if_not_you: {
+    id: 'K9-4',
+    servedAt: 'lib/email/templates/cloud-computer-moved.ts cloudComputerMovedLines (third line)',
+    text: 'If you did not, contact Keepr support now.',
     approved: false,
   },
 };

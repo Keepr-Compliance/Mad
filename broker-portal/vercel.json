@@ -37,6 +37,10 @@
     {
       "path": "/api/cron/ai-app-notices",
       "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron/cloud-notices",
+      "schedule": "*/5 * * * *"
     }
   ]
 }
