@@ -17,6 +17,7 @@ import path from 'node:path';
 import { PENDING_WORDING, type PendingText } from '@/lib/wording/pendingWording';
 import { TOOL_MESSAGES } from '@/lib/mcp/tools/text';
 import { buildAiAppConnectedEmail } from '@/lib/email/templates/ai-app-connected';
+import { buildCloudComputerMovedEmail } from '@/lib/email/templates/cloud-computer-moved';
 
 const ROOT = path.resolve(__dirname, '../..');
 const REGISTRY = 'lib/wording/pendingWording.ts';
@@ -47,10 +48,14 @@ describe('the pending-wording registry', () => {
     expect(SOURCES.map(([f]) => f)).toContain(REGISTRY);
   });
 
-  it('holds exactly P1 (computer_not_active) and P4 (the connect e-mail todos line)', () => {
+  it('holds exactly P1 (computer_not_active), P4 (the connect e-mail todos line) and K9-1..4 (the move e-mail)', () => {
     expect(ENTRIES.map(([k, e]) => [k, e.id])).toEqual([
       ['computer_not_active', 'P1'],
       ['connect_email_can_change_todos', 'P4'],
+      ['move_email_subject', 'K9-1'],
+      ['move_email_moved', 'K9-2'],
+      ['move_email_if_you', 'K9-3'],
+      ['move_email_if_not_you', 'K9-4'],
     ]);
     for (const [, e] of ENTRIES) expect(e.text.length).toBeGreaterThan(20);
   });
@@ -64,6 +69,10 @@ describe('the pending-wording registry', () => {
   it.each([
     ['computer_not_active', 'lib/mcp/tools/text.ts'],
     ['connect_email_can_change_todos', 'lib/email/templates/ai-app-connected.ts'],
+    ['move_email_subject', 'lib/email/templates/cloud-computer-moved.ts'],
+    ['move_email_moved', 'lib/email/templates/cloud-computer-moved.ts'],
+    ['move_email_if_you', 'lib/email/templates/cloud-computer-moved.ts'],
+    ['move_email_if_not_you', 'lib/email/templates/cloud-computer-moved.ts'],
   ])('%s is read from the registry in exactly one place: %s', (key, place) => {
     expect(filesWith(`PENDING_WORDING.${key}`)).toEqual([place]);
   });
@@ -78,6 +87,13 @@ describe('the pending-wording registry', () => {
       canChangeTodos: true,
     });
     expect(mail.text).toContain(`\n${PENDING_WORDING.connect_email_can_change_todos.text}\n`);
+    const move = buildCloudComputerMovedEmail({ movedAt: '2026-11-23T09:41:07.123456+00:00', portalOrigin: 'https://portal.example.test' });
+    expect(move.subject).toBe(PENDING_WORDING.move_email_subject.text);
+    expect(move.text).toContain(
+      `\n${PENDING_WORDING.move_email_moved.text.replace('{when}', '23 November 2026 at 09:41 UTC')}\n`
+    );
+    expect(move.text).toContain(`\n${PENDING_WORDING.move_email_if_you.text}\n`);
+    expect(move.text).toContain(`\n${PENDING_WORDING.move_email_if_not_you.text}\n`);
   });
 });
 
