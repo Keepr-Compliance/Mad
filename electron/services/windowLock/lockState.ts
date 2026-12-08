@@ -39,6 +39,16 @@ export function onWindowLockChange(listener: Listener): () => void {
   };
 }
 
+/**
+ * BACKLOG-4274 (L3): end the lock. The only lock-state write production code
+ * makes before the lock-trigger piece exists; it can never set the lock.
+ * Callers: `unlockSignIn.ts` only (a saved same-account sign-in at the lock
+ * screen, and the lock screen's sign-out). Pinned by `unlockWiring-4274.test.ts`.
+ */
+export function clearWindowLock(): void {
+  setWindowLocked(false);
+}
+
 /** Set the state. Not called by production code in L1. */
 export function setWindowLocked(next: boolean): void {
   if (next === locked) return;

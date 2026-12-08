@@ -213,6 +213,8 @@
     "llm:set-api-key": "refuse",
     "llm:update-preferences": "refuse",
     "llm:validate-key": "refuse",
+    "lock:get-state": "allow",
+    "lock:sign-out": "allow",
     "messages:get-attachment-data": "refuse",
     "messages:get-attachments": "refuse",
     "messages:get-attachments-batch": "refuse",
