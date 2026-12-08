@@ -9,6 +9,10 @@ import "./bootstrap/installAppDataPaths";
 // MUST stay directly after the import above (it writes to the log path that
 // one sets) and before installSentry. Pinned by nodeCaDenylist-4052.test.ts.
 import "./bootstrap/installNodeCaDenylist";
+// BACKLOG-4274: the window-lock gate on ipcMain. Before installSentry (whose
+// init registers ipcMain listeners) and before the reply-size patch and every
+// handler module. Pinned by ipcLockWiring-4274.test.ts.
+import { guardMainWindow, reportIpcLockGateCoverage } from "./bootstrap/installIpcLockGate";
 // BACKLOG-2962: Sentry BEFORE the composition root, so a capability missing at
 // launch reaches Sentry before the app exits. It must stay AFTER the import
 // above (its offline queue path is read from `userData` at init) and BEFORE the
@@ -1278,6 +1282,7 @@ function createWindow(): void {
   // goes to the destroyed first window and is dropped in silence. THE SOLE
   // WRITER: `windowRecreation-3454.test.ts` fails if this call leaves.
   setMainWindow(mainWindow);
+  guardMainWindow(mainWindow); // BACKLOG-4274: push filter + window-open handler
 
   // BACKLOG-3456: crash / unresponsive recovery for THIS window. Here, not in
   // whenReady, so a window macOS `activate` rebuilds after the last one closed
@@ -2085,6 +2090,7 @@ app.whenReady().then(async () => {
     );
     log.info("[AutoUpdater][DEV] Registered app:__simulate-update-error IPC (dev only)");
   }
+  reportIpcLockGateCoverage(); // BACKLOG-4274: every listener registered so far went through the gate
 
   // ==========================================
   // PERIODIC UPDATE CHECKS (TASK-1970)
