@@ -461,13 +461,13 @@ describe('BACKLOG-4263 call shape', () => {
     expect(composed.length).toBe(11);
   });
 
-  it('the result-detail rule: R3/R4 are on for the eleven harness folders listed (not backlog-4271-m1, see BACKLOG-4272 K6b), R1/R2 for backlog-4265', () => {
+  it('the result-detail rule: R3/R4 are on for the twelve harness folders listed (backlog-4271-m1 with its recorded exemption, BACKLOG-4272 K6c), R1/R2 for backlog-4265', () => {
     const rd = read('backlog-4263-sync2-t/result_detail.py');
     const shared = /^SHARED = \(([^)]*)\)/m.exec(rd);
     expect(shared).not.toBeNull();
     const names = [...(shared as RegExpExecArray)[1].matchAll(/'([\w-]+)'/g)].map((m) => m[1]).sort();
     expect(names).toEqual(['backlog-4263-sync2-erase', 'backlog-4263-sync2-n', 'backlog-4263-sync2-s1', 'backlog-4263-sync2-s2',
-      'backlog-4263-sync2-t', 'backlog-4263-sync2-w', 'backlog-4265', 'backlog-4266', 'backlog-4271-m2', 'backlog-4271-w', 'backlog-4273-req']);
+      'backlog-4263-sync2-t', 'backlog-4263-sync2-w', 'backlog-4265', 'backlog-4266', 'backlog-4271-m1', 'backlog-4271-m2', 'backlog-4271-w', 'backlog-4273-req']);
     expect(rd).toContain("    'backlog-4265': True,");
     expect(rd).toContain('    if name in SHARED:\n        out += folder_shared(here)');
   });
@@ -483,8 +483,35 @@ describe('BACKLOG-4263 call shape', () => {
       'backlog-4266': ['ai_app_notice_claim'],
       'backlog-4265': ['cloud_blob_erase_claim', 'cloud_blob_erase_scrub'],
       'backlog-4263-sync2-t': [], 'backlog-4263-sync2-s2': [], 'backlog-4263-sync2-n': [], 'backlog-4263-sync2-w': [],
+      'backlog-4271-m1': ['cloud_blob_erase_claim', 'cloud_blob_erase_finish', 'cloud_blob_erase_scrub'],
       'backlog-4271-m2': ['ai_app_notice_claim'], 'backlog-4271-w': ['ai_app_notice_claim'], 'backlog-4273-req': [],
     });
+  });
+
+  it('the result-detail recorded exemption (BACKLOG-4272 K6c) is the exact seven entries, applies to backlog-4271-m1 only, and is applied through check()', () => {
+    const rd = read('backlog-4263-sync2-t/result_detail.py');
+    const start = rd.indexOf('EXEMPT = (');
+    const block = rd.slice(start, rd.indexOf('\n)\n', start));
+    const entry = /\(\s*'([^']*)',\s*'([^']*)',\s*'([0-9a-f]{32})',\s*(\d+),\s*'([^']*)',\s*'([^']*)',\s*'([^']*)'\s*\)/g;
+    const got = [...block.matchAll(entry)].map((m) => [m[1], m[2], m[3], Number(m[4]), m[5], m[6], m[7]]);
+    const rule = 'R4 database-wide answer passed to set_config';
+    const c3 = 'backlog-4271-m1/model.py:221,243 (dry-run D1-4), :351-371 (composed run), :410 (window D2); hosted test database window, recorded on the tracker';
+    const f = 'backlog-4271-m1';
+    expect(got).toEqual([
+      [f, 'harness-m1-controls-3.sql', '6028f974928eaaa0f15f9b9b64a5de35', 547, rule, 'latent-fallback', c3],
+      [f, 'harness-m1-controls-3.sql', '6028f974928eaaa0f15f9b9b64a5de35', 582, rule, 'real-pattern-guarded', c3],
+      [f, 'harness-m1-controls-3.sql', '6028f974928eaaa0f15f9b9b64a5de35', 586, rule, 'rule-conservative', c3],
+      [f, 'harness-m1-controls-3.sql', '6028f974928eaaa0f15f9b9b64a5de35', 615, rule, 'rule-conservative', c3],
+      [f, 'harness-m1-mutants-2.sql', 'c57c665f484afdc469d717635812b699', 567, rule, 'rule-conservative', 'backlog-4271-m1/model.py:224,246 (dry-run D1-10)'],
+      [f, 'harness-m1-mutants-2.sql', 'c57c665f484afdc469d717635812b699', 571, rule, 'rule-conservative', 'backlog-4271-m1/model.py:224,246 (dry-run D1-10)'],
+      [f, 'harness-m1-mutants-3.sql', '0353485c256d4252b67f4588f321b26e', 633, rule, 'rule-conservative', 'backlog-4271-m1/model.py:225,247 (dry-run D1-11)'],
+    ]);
+    // every parenthesised group in the block is an entry the pattern read (none skipped by a typo)
+    expect((block.match(/^    \('/gm) ?? []).length).toBe(7);
+    expect(rd).toContain("EXEMPT_FOLDER = 'backlog-4271-m1'");
+    expect(rd).toContain("    if name == EXEMPT_FOLDER:\n        out, problems = apply_exempt(here, out)");
+    expect(rd).toContain('if md5[file] != want:');
+    expect(rd).toContain('if folder != EXEMPT_FOLDER:');
   });
 
   it('T-S: after 20261123180000 the applied check raises one declared refusal, read from the ledger and the body md5s', () => {
