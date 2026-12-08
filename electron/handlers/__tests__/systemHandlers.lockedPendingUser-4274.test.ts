@@ -226,3 +226,5 @@ describe("BACKLOG-4274 check 4: a pending sign-in drained while the window is lo
     expect(h.mockSaveSession).toHaveBeenCalledTimes(1);
   });
 });
+
+export {};
