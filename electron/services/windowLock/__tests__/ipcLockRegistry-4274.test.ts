@@ -142,7 +142,7 @@ describe("BACKLOG-4274: the door registry matches the executed preload", () => {
     expect(bad).toEqual([]);
   });
 
-  it("the channels allowed while locked are exactly these 27 (a change here is a reviewed decision)", () => {
+  it("the channels allowed while locked are exactly these 26 (a change here is a reviewed decision)", () => {
     const reg = lockRegistry();
     const allowed = (["invoke", "send", "push"] as ChannelKind[]).flatMap((k) =>
       Object.keys(reg[k])
@@ -158,7 +158,6 @@ describe("BACKLOG-4274: the door registry matches the executed preload", () => {
         "invoke system:get-init-stage",
         "invoke system:get-secure-storage-status",
         "invoke system:has-encryption-key-store",
-        "invoke system:initialize-database",
         "invoke system:initialize-secure-storage",
         "invoke system:is-database-initialized",
         "push auth:deep-link-device-limit",

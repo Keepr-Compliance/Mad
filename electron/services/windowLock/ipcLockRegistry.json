@@ -319,7 +319,7 @@
     "system:get-secure-storage-status": "allow",
     "system:has-encryption-key-store": "allow",
     "system:health-check": "refuse",
-    "system:initialize-database": "allow",
+    "system:initialize-database": "refuse",
     "system:initialize-secure-storage": "allow",
     "system:is-database-initialized": "allow",
     "system:open-privacy-pane": "refuse",
