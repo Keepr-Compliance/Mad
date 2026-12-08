@@ -73,11 +73,4 @@ describe("ConversationViewModal full-size image (BACKLOG-4274)", () => {
     expect(screen.queryByTestId("attachment-image-full-size")).toBeNull();
     open.mockRestore();
   });
-
-  it("Escape closes it", async () => {
-    const { open } = await openImage();
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByTestId("attachment-image-full-size")).toBeNull();
-    open.mockRestore();
-  });
 });

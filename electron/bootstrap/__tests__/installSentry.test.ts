@@ -300,7 +300,7 @@ describe("installSentry: the init call transcribed from main.ts (BACKLOG-2962)",
       "renderer",
       {
         exception: {
-          values: [{ type: "Error", value: "Error invoking remote method 'contacts:get-all': Error: KEEPR_LOCKED: the Keepr window is locked" }],
+          values: [{ type: "Error", value: "Error invoking remote method 'contacts:get-all': WindowLockedError: KEEPR_LOCKED: the Keepr window is locked" }],
         },
       },
     ],

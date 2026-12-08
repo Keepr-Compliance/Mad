@@ -5,7 +5,6 @@
  */
 import React, { useEffect, useState, useRef } from "react";
 import { createPortal } from "react-dom";
-import { useEscapeToClose } from "../../../../hooks/useEscapeToClose";
 import { ResponsiveModal } from "../../../common/ResponsiveModal";
 import { AuditPeriodToggle } from "../AuditPeriodToggle";
 import type { MessageLike } from "../MessageThreadCard";
@@ -161,9 +160,10 @@ function AttachmentImage({
   const [dataUrl, setDataUrl] = useState<string | null>(null);
   const [dataFailed, setDataFailed] = useState(false);
   // BACKLOG-4274: the full-size view is shown inside the app window; the app
-  // no longer opens child windows.
+  // no longer opens child windows. A click closes it. No Escape handler: an
+  // ancestor layer (Settings) owns Escape and defers only to overlays inside
+  // its own root, which this portal is not.
   const [showFullSize, setShowFullSize] = useState(false);
-  useEscapeToClose(showFullSize, () => setShowFullSize(false));
   const placeholderRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {

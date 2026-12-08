@@ -3,9 +3,15 @@
  * electron/electron `lib/browser/ipc-main-impl.ts` at tag v44.9.3 (the repo's
  * Electron, `node_modules/electron/package.json` 44.9.3), read with
  * `gh api 'repos/electron/electron/contents/lib/browser/ipc-main-impl.ts?ref=v44.9.3'`.
- * The class body below is that file's, unchanged except for types. The two
- * dispatch helpers at the bottom stand in for Electron's renderer → main
- * routing (an invoke calls the stored handler; a send emits the channel).
+ * The class body below is that file's, unchanged except for types.
+ *
+ * The dispatch helpers at the bottom follow `lib/browser/ipc-dispatch.ts` at the
+ * same tag: an invoke finds the first target whose `_invokeHandlers` has the
+ * channel and calls `handler(event, ...args)`; an error crosses to the renderer
+ * as `error.toString()`, and `lib/renderer/api/ipc-renderer.ts` rethrows it as
+ * `Error invoking remote method '<channel>': <that string>`. A send emits the
+ * channel on `ipcMain` (and on the webContents / frame `ipc` emitters, which
+ * this repo does not use — `ipcLockWiring-4274` keeps that at zero).
  */
 import { EventEmitter } from "events";
 
@@ -49,6 +55,16 @@ export async function invoke(ipc: IpcMainImpl, channel: string, ...args: unknown
   const handler = ipc._invokeHandlers.get(channel);
   if (!handler) throw new Error(`No handler registered for '${channel}'`);
   return await handler({ sender: { id: 1 } }, ...args);
+}
+
+/** The message a renderer's rejected `ipcRenderer.invoke` carries, per ipc-dispatch.ts + ipc-renderer.ts. */
+export async function rendererInvokeErrorMessage(ipc: IpcMainImpl, channel: string, ...args: unknown[]): Promise<string | null> {
+  try {
+    await invoke(ipc, channel, ...args);
+    return null;
+  } catch (error) {
+    return `Error invoking remote method '${channel}': ${String(error)}`;
+  }
 }
 
 /** A renderer `ipcRenderer.send(channel, ...args)` as main sees it. */

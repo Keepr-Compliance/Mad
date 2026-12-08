@@ -20,7 +20,7 @@ import {
   resetIpcActivityForTests,
   wrapHandleForReplySize,
 } from "../../ipcReplySize";
-import { IpcMainImpl, invoke, send } from "./helpers/electronIpcMain44";
+import { IpcMainImpl, invoke, rendererInvokeErrorMessage, send } from "./helpers/electronIpcMain44";
 
 // A refused and an allowed channel of each kind, read from the registry (ipcLockPolicy.ts).
 const REFUSED_INVOKE = "contacts:get-all";
@@ -325,7 +325,7 @@ describe("MF-16: lock refusals are recognised as such for error reporting", () =
     [
       {
         exception: {
-          values: [{ type: "Error", value: "Error invoking remote method 'contacts:get-all': Error: KEEPR_LOCKED: the Keepr window is locked" }],
+          values: [{ type: "Error", value: "Error invoking remote method 'contacts:get-all': WindowLockedError: KEEPR_LOCKED: the Keepr window is locked" }],
         },
       },
       true,
@@ -336,6 +336,15 @@ describe("MF-16: lock refusals are recognised as such for error reporting", () =
     [null, false],
   ])("%j → %s", (event, expected) => {
     expect(isWindowLockRefusalEvent(event)).toBe(expected);
+  });
+
+  it("the message a renderer receives for a refusal (built as Electron 44 builds it) is recognised", async () => {
+    const { ipc, lock } = setup();
+    ipc.handle(REFUSED_INVOKE, async () => "x");
+    lock(true);
+    const message = await rendererInvokeErrorMessage(ipc, REFUSED_INVOKE);
+    expect(message).toBe(`Error invoking remote method '${REFUSED_INVOKE}': WindowLockedError: KEEPR_LOCKED: the Keepr window is locked`);
+    expect(isWindowLockRefusalEvent({ exception: { values: [{ type: "Error", value: message }] } })).toBe(true);
   });
 });
 

@@ -121,9 +121,12 @@ describe("no production code sets the lock in L1", () => {
 });
 
 describe("no IPC registration path that bypasses the patched ipcMain", () => {
-  it("electron/ and src/ production code has no per-contents ipc, prepend/addListener on ipcMain, or message ports", () => {
+  it("electron/ and src/ production code has no per-contents ipc, ipc-message listeners, prepend/addListener on ipcMain, or message ports", () => {
+    // Electron 44 ipc-dispatch.ts also emits a renderer send as "ipc-message" on
+    // the webContents and on webContents.ipc / webFrameMain.ipc, and looks up
+    // invoke handlers there first. None of those is gated, so none may be used.
     const pattern =
-      /\.ipc\.(handle|handleOnce|on|once|addListener|prependListener)\(|ipcMain\.(addListener|prependListener|prependOnceListener)\(|MessageChannelMain|utilityProcess\.fork/;
+      /\.ipc\.(handle|handleOnce|on|once|addListener|prependListener)\(|["'`]ipc-message(-sync)?["'`]|ipcMain\.(addListener|prependListener|prependOnceListener)\(|MessageChannelMain|utilityProcess\.fork/;
     const files = [...sourceFiles(path.join(REPO, "electron")), ...sourceFiles(path.join(REPO, "src"))];
     expect(files.length).toBeGreaterThan(500);
     const hits = files.filter((f) => pattern.test(fs.readFileSync(f, "utf8"))).map((f) => path.relative(REPO, f));
