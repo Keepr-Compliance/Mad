@@ -33,10 +33,17 @@ outside comments, string literals included (an EXECUTE or format text). What R1/
 variable that holds text of another row; a field taken out with ->> or #>>; a value that reaches the output another
 way; SQL assembled at run time; and the composed texts a folder lists in COMPOSED (each is checked in its own folder).
 
+EXEMPT   a recorded exemption (BACKLOG-4272 K6c) for seven R4 findings in the backlog-4271-m1 stage files that are
+recorded as sent. An entry holds folder, file, the file's md5, line, a prefix of the finding's rule text, a reason class
+and a pointer to the send record. It applies only in backlog-4271-m1 and only while the file's md5 is the recorded one:
+a different md5 voids the file's entries (its findings are red). An entry that matches no finding is red. Every run
+prints the exemptions it applied. The list is to be removed when those stage files are regenerated.
+
 `python3 result_detail.py all`   every folder, as gen.py check runs it (exit 1 on any finding)
 `python3 result_detail.py dry <folder>...`   R1/R2 findings for folders, whether enabled or not (exit 0)
 `python3 result_detail.py selftest [--control-green-ok]`   the rules against their own cases
 """
+import hashlib
 import os
 import re
 import sys
@@ -305,7 +312,11 @@ def check(here):
     out = folder_findings(here) if ENABLED.get(name, False) else []
     if name in SHARED:
         out += folder_shared(here)
-    return ['RESULT DETAIL %s:%d %s: %s' % f for f in sorted(set(out))]
+    out = sorted(set(out))
+    problems = []
+    if name == EXEMPT_FOLDER:
+        out, problems = apply_exempt(here, out)
+    return problems + ['RESULT DETAIL %s:%d %s: %s' % f for f in out]
 
 
 def folder_shared(here):
@@ -325,9 +336,68 @@ def folder_shared(here):
 # an error handler records 'ERROR ' || SQLSTATE || left(SQLERRM, n), and a constraint violation carries the row values
 # in its DETAIL, which no folder reads (R3 keeps it that way).
 SHARED = ('backlog-4265', 'backlog-4263-sync2-s1', 'backlog-4263-sync2-s2', 'backlog-4263-sync2-t', 'backlog-4263-sync2-n',
-          'backlog-4263-sync2-erase', 'backlog-4266', 'backlog-4263-sync2-w', 'backlog-4271-m2', 'backlog-4271-w', 'backlog-4273-req')
-# Not listed: backlog-4271-m1. With its erase functions in DBWIDE its harness has 7 R4 findings (set_config of the erase
-# answers); its stage files are recorded as sent, so the fix waits on a ruling (BACKLOG-4272 K6b-1).
+          'backlog-4263-sync2-erase', 'backlog-4266', 'backlog-4263-sync2-w', 'backlog-4271-m1', 'backlog-4271-m2', 'backlog-4271-w', 'backlog-4273-req')
+# backlog-4271-m1 is listed with EXEMPT (below): seven of its findings are recorded, not fixed (BACKLOG-4272 K6c).
+# ---------------------------------------------------------------------------------------------------- recorded exemption
+# A recorded exemption, not a rule change: seven R4 findings in three backlog-4271-m1 stage files whose md5s are records
+# of sends that already happened (the reason classes are defined on the BACKLOG-4272 tracker item). It applies to
+# EXEMPT_FOLDER only, and to a file only while the file's md5 is the one recorded here; remove the whole list when those
+# stage files are regenerated (carry the answers in variables, not set_config).
+# Entry: (folder, file, file md5, line, prefix of the finding's rule text, reason class, send-record pointer)
+EXEMPT_FOLDER = 'backlog-4271-m1'
+EXEMPT = (
+    ('backlog-4271-m1', 'harness-m1-controls-3.sql', '6028f974928eaaa0f15f9b9b64a5de35', 547,
+     'R4 database-wide answer passed to set_config', 'latent-fallback',
+     'backlog-4271-m1/model.py:221,243 (dry-run D1-4), :351-371 (composed run), :410 (window D2); hosted test database window, recorded on the tracker'),
+    ('backlog-4271-m1', 'harness-m1-controls-3.sql', '6028f974928eaaa0f15f9b9b64a5de35', 582,
+     'R4 database-wide answer passed to set_config', 'real-pattern-guarded',
+     'backlog-4271-m1/model.py:221,243 (dry-run D1-4), :351-371 (composed run), :410 (window D2); hosted test database window, recorded on the tracker'),
+    ('backlog-4271-m1', 'harness-m1-controls-3.sql', '6028f974928eaaa0f15f9b9b64a5de35', 586,
+     'R4 database-wide answer passed to set_config', 'rule-conservative',
+     'backlog-4271-m1/model.py:221,243 (dry-run D1-4), :351-371 (composed run), :410 (window D2); hosted test database window, recorded on the tracker'),
+    ('backlog-4271-m1', 'harness-m1-controls-3.sql', '6028f974928eaaa0f15f9b9b64a5de35', 615,
+     'R4 database-wide answer passed to set_config', 'rule-conservative',
+     'backlog-4271-m1/model.py:221,243 (dry-run D1-4), :351-371 (composed run), :410 (window D2); hosted test database window, recorded on the tracker'),
+    ('backlog-4271-m1', 'harness-m1-mutants-2.sql', 'c57c665f484afdc469d717635812b699', 567,
+     'R4 database-wide answer passed to set_config', 'rule-conservative',
+     'backlog-4271-m1/model.py:224,246 (dry-run D1-10)'),
+    ('backlog-4271-m1', 'harness-m1-mutants-2.sql', 'c57c665f484afdc469d717635812b699', 571,
+     'R4 database-wide answer passed to set_config', 'rule-conservative',
+     'backlog-4271-m1/model.py:224,246 (dry-run D1-10)'),
+    ('backlog-4271-m1', 'harness-m1-mutants-3.sql', '0353485c256d4252b67f4588f321b26e', 633,
+     'R4 database-wide answer passed to set_config', 'rule-conservative',
+     'backlog-4271-m1/model.py:225,247 (dry-run D1-11)'),
+)
+
+
+def apply_exempt(here, found):
+    """(findings left, problems) for the folder at `here`, read as EXEMPT_FOLDER. found = [(file, line, rule, text)].
+    Prints the exemptions applied (count and sites) on every run."""
+    problems, used, applied = [], set(), []
+    md5 = {}
+    for e in EXEMPT:
+        folder, file, want, line, rule, reason, record = e
+        if folder != EXEMPT_FOLDER:
+            problems.append('RESULT DETAIL EXEMPT entry %s:%d names folder %s; only %s may be exempted (entry not applied)'
+                            % (file, line, folder, EXEMPT_FOLDER))
+            continue
+        path = os.path.join(here, file)
+        if file not in md5:
+            md5[file] = hashlib.md5(open(path, 'rb').read()).hexdigest() if os.path.isfile(path) else None
+        if md5[file] != want:
+            problems.append('RESULT DETAIL EXEMPT entry %s:%d VOID: file md5 is %s, recorded %s (regenerated stage file: '
+                            'rewrite it and remove its entries)' % (file, line, md5[file], want))
+            continue
+        hit = [i for i, f in enumerate(found) if i not in used and f[0] == file and f[1] == line and f[2].startswith(rule)]
+        if not hit:
+            problems.append('RESULT DETAIL EXEMPT entry %s:%d matches no finding (stale or mistyped entry)' % (file, line))
+            continue
+        used.add(hit[0])
+        applied.append('%s:%d [%s]' % (file, line, reason))
+    print('result-detail: %d exemption(s) applied in %s (recorded exemption, BACKLOG-4272 K6c): %s'
+          % (len(applied), EXEMPT_FOLDER, '; '.join(applied) if applied else 'none'))
+    return [f for i, f in enumerate(found) if i not in used], problems
+
 # Product functions whose answer covers more than the caller's own rows, per folder (read from what each folder's
 # texts call), and the folder's own pg_temp wrappers that return such an answer.
 #   erase: the claim lists every fenced blob, rowless object and scrub owner; scrub, finish and note answer for a run;
@@ -349,6 +419,7 @@ DBWIDE = {
     'backlog-4263-sync2-s2': [],
     'backlog-4263-sync2-n': [],
     'backlog-4263-sync2-w': [],
+    'backlog-4271-m1': ['cloud_blob_erase_claim', 'cloud_blob_erase_finish', 'cloud_blob_erase_scrub'],
     'backlog-4271-m2': ['ai_app_notice_claim'],
     'backlog-4271-w': ['ai_app_notice_claim'],
     'backlog-4273-req': [],
