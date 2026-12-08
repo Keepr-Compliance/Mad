@@ -27,6 +27,18 @@ export function sessionUserRow(
   }
 }
 
+/**
+ * BACKLOG-4274 (L2a): "Keepr Cloud on here" for a user, from their own row: a project, the row present,
+ * enabled = 1 and local_confirmed_at set. The gate's own test; the window lock reads it through
+ * `installCloudOnHereReader` (cloudSyncHandlers.ts).
+ */
+export function cloudOnHereRow(
+  projectRef: string | null,
+  row: Pick<SettingsRow, "enabled" | "local_confirmed_at"> | null,
+): boolean {
+  return !!projectRef && row !== null && row.enabled === 1 && row.local_confirmed_at !== null;
+}
+
 export interface GateInputs {
   platform: string;
   dbReady: boolean;
@@ -43,7 +55,7 @@ export function backgroundSyncGate(i: GateInputs): GateState {
   if (i.platform !== "darwin") return { sOn: false, sRun: false, reason: "not_mac" };
   if (!i.dbReady) return { sOn: false, sRun: false, reason: "db_not_ready" };
   if (i.sessionUserId === null || i.authUserId !== i.sessionUserId) return { sOn: false, sRun: false, reason: "signed_out" };
-  if (!i.projectRef || i.row === null || i.row.enabled !== 1 || i.row.local_confirmed_at === null) {
+  if (!cloudOnHereRow(i.projectRef, i.row)) {
     return { sOn: false, sRun: false, reason: "cloud_off_here" };
   }
   if (i.settings.state !== "resolved" || i.settings.userId !== i.sessionUserId) {

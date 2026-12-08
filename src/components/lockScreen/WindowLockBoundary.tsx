@@ -16,9 +16,13 @@
  * app is replaced by the lock screen — the app tree unmounted — as soon as
  * either main's late answer says locked, or main pushes `lock:refused` (it
  * refused one of the app's requests). Neither can happen while main is not
- * locked. On `lock:refused` the state is read again (same bound) so the lock
- * screen carries `signOutOnly` and the account name; if that read gives no
- * answer, the lock screen shows as locked, with Sign in.
+ * locked.
+ *
+ * BACKLOG-4274 (L2a): on `lock:refused` the app is unmounted AT ONCE (the
+ * plain loading screen the start uses) and main is asked again (same bound).
+ * Locked -> the lock screen, with `signOutOnly` and the account name. A real
+ * "not locked" answer is main's state -> the app is mounted again. No answer
+ * (a failed call, or none in time) -> the lock screen, with Sign in.
  */
 import { useEffect, useState } from "react";
 import { LoadingScreen } from "../../appCore/state/machine/components/LoadingScreen";
@@ -50,14 +54,27 @@ export function WindowLockBoundary({ children }: { children: React.ReactNode }):
       setState({ status: "locked", accountName: view.account?.name, signOutOnly: view.signOutOnly === true });
     };
 
-    // A refusal means main is locked. Re-read its state for the sign-out-only
-    // flag and the account name; no answer in time (or an unlocked answer, which
-    // main cannot give here) still shows the lock screen, with Sign in.
+    const showApp = () => {
+      setState({ status: "unlocked" });
+      unsubscribe = windowLockService.onRefused(() => {
+        void showAfterRefusal();
+      });
+    };
+
+    // A refusal: take the app off screen at once, then ask main again.
     const showAfterRefusal = async () => {
       if (cancelled || switching || refusing) return;
       refusing = true;
-      const reread = await windowLockService.getStartState();
-      await showLockScreen(reread.view.locked ? reread.view : { locked: true });
+      unsubscribe();
+      setState({ status: "checking" });
+      const reread = await windowLockService.readStateBounded();
+      if (cancelled || switching) return;
+      if (reread && !reread.locked) {
+        refusing = false;
+        showApp();
+        return;
+      }
+      await showLockScreen(reread ?? { locked: true });
     };
 
     const run = async () => {
@@ -67,10 +84,7 @@ export function WindowLockBoundary({ children }: { children: React.ReactNode }):
         await showLockScreen(start.view);
         return;
       }
-      setState({ status: "unlocked" });
-      unsubscribe = windowLockService.onRefused(() => {
-        void showAfterRefusal();
-      });
+      showApp();
       if (start.lateAnswer) {
         void start.lateAnswer.then((late) => {
           if (late.locked) void showLockScreen(late);

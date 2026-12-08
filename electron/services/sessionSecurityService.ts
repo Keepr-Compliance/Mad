@@ -73,7 +73,7 @@ class SessionSecurityService {
    * the idle clock restarts from that moment (`idleFloor`).
    */
   static readonly BUSY_MAX_MS = 6 * 60 * 60 * 1000; // a leaked token stops counting after 6 h
-  private busyTokens: Map<number, { label: string; startedAt: number }> = new Map();
+  private busyTokens: Map<number, { label: string; startedAt: number; waitingOnDialog?: boolean }> = new Map();
   private nextBusyId = 1;
   /** Earliest moment idle time may be measured from (set by busy end / user Reload). */
   private idleFloor = 0;
@@ -93,8 +93,13 @@ class SessionSecurityService {
   }
 
   /** Run `fn` as a busy operation; the token always ends. */
-  async runBusy<T>(label: string, fn: () => Promise<T>): Promise<T> {
+  async runBusy<T>(label: string, fn: () => Promise<T>, onToken?: (token: number) => void): Promise<T> {
     const token = this.beginBusy(label);
+    try {
+      onToken?.(token);
+    } catch {
+      // Noting the token never stops the operation.
+    }
     try {
       return await fn();
     } finally {
@@ -111,8 +116,18 @@ class SessionSecurityService {
     this.idleFloor = Math.max(this.idleFloor, Date.now());
   }
 
+  /**
+   * BACKLOG-4274 (L2a): a busy operation waiting on a native dialog (a save
+   * sheet). Such a token does not hold off a hold session's window lock
+   * (`holdIdleExceeded`); `checkSessionValidity` counts it as before.
+   */
+  setBusyWaitingOnDialog(token: number, waiting: boolean): void {
+    const t = this.busyTokens.get(token);
+    if (t) t.waitingOnDialog = waiting;
+  }
+
   /** True while a non-expired busy token exists. Tokens past BUSY_MAX_MS are dropped. */
-  private isBusy(now: number): boolean {
+  private isBusy(now: number, ignoreDialogWaits = false): boolean {
     for (const [id, t] of this.busyTokens) {
       if (now - t.startedAt > SessionSecurityService.BUSY_MAX_MS) {
         this.busyTokens.delete(id);
@@ -120,7 +135,9 @@ class SessionSecurityService {
         this.idleFloor = Math.max(this.idleFloor, t.startedAt + SessionSecurityService.BUSY_MAX_MS);
       }
     }
-    return this.busyTokens.size > 0;
+    if (!ignoreDialogWaits) return this.busyTokens.size > 0;
+    for (const t of this.busyTokens.values()) if (!t.waitingOnDialog) return true;
+    return false;
   }
 
   /**
@@ -228,6 +245,26 @@ class SessionSecurityService {
     }
 
     return { valid: true };
+  }
+
+  /**
+   * BACKLOG-4274 (L2a): the idle test for a hold session (Keepr Cloud on, on a
+   * Mac), which LOCKS the window instead of signing out. Same measure as
+   * `checkSessionValidity`'s idle arm (busy tokens, `idleFloor`, a fresh
+   * process starts tracking now) but it never deletes the activity record:
+   * work that runs while the window is locked reads it.
+   */
+  holdIdleExceeded(sessionToken: string): boolean {
+    const now = Date.now();
+    if (this.isBusy(now, true) && this.lastActivityMap.has(sessionToken)) {
+      this.lastActivityMap.set(sessionToken, now);
+    }
+    const recorded = this.lastActivityMap.get(sessionToken);
+    if (!recorded) {
+      this.lastActivityMap.set(sessionToken, now);
+      return false;
+    }
+    return now - Math.max(recorded, this.idleFloor) > this.IDLE_TIMEOUT_MS;
   }
 
   /**

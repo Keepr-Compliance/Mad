@@ -35,7 +35,9 @@ import { recordDealRestoreAuditSync } from "../services/cloudSync/restoreAudit";
 import { portalUrl } from "../utils/portalUrl";
 import { isStrictFeatureAllowed } from "./featureGateHandlers";
 import { BackgroundSyncScheduler } from "../services/backgroundSync/backgroundSyncScheduler";
-import { sessionUserRow } from "../services/backgroundSync/backgroundSyncGate";
+import { cloudOnHereRow, sessionUserRow } from "../services/backgroundSync/backgroundSyncGate";
+import { getSettings } from "../services/db/cloudSyncDbService";
+import { installCloudOnHereReader } from "../services/windowLock/holdRules";
 import { setBackgroundSyncSettingsSink } from "../services/backgroundSync/backgroundSyncSettings";
 import { ImportLock, installImportLock } from "../services/backgroundSync/importLock";
 import { installInteractiveWalkPort } from "../services/backgroundSync/interactiveWalkPort";
@@ -248,6 +250,24 @@ function createBackgroundSync(service: CloudSyncService, identity: SessionIdenti
 }
 
 /**
+ * BACKLOG-4274 (L2a): the window lock reads "Keepr Cloud on here" from the same row and test as the
+ * scheduler's gate. Unknown (quitting, database closed, a failed read) answers null, so the lock keeps
+ * the flag it stored; no row answers off.
+ */
+function installWindowLockCloudReader(projectRef: string | null): void {
+  installCloudOnHereReader((userId) => {
+    if (isQuitting() || !databaseService.isInitialized()) return null;
+    if (!projectRef) return false;
+    try {
+      const row = getSettings(getRawDatabase() as unknown as SqlDb, projectRef, userId);
+      return cloudOnHereRow(projectRef, row ? { enabled: row.enabled, local_confirmed_at: row.local_confirmed_at } : null);
+    } catch {
+      return null;
+    }
+  });
+}
+
+/**
  * The engine root. Idempotent. Never throws: a failure here logs one WARN and
  * leaves Keepr Cloud off for this launch; the rest of startup continues.
  */
@@ -340,6 +360,7 @@ function installCloudSyncUnguarded(): CloudSyncService {
     }),
   );
   installed = service;
+  installWindowLockCloudReader(projectRefFromUrl(configuredUrl));
   const scheduler = createBackgroundSync(service, identity, projectRefFromUrl(configuredUrl));
   backgroundSync = scheduler;
 

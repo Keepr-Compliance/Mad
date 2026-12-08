@@ -1,0 +1,212 @@
+/**
+ * BACKLOG-4274 (L2a): the two lock triggers (30 minutes idle, 24 hours after
+ * sign-in) for a hold session, the start rule, and the wake check.
+ *
+ * Where they run (all main process, no window needed):
+ * - `enforceHold`: from the once-a-minute idle check and the input heartbeat
+ *   (`sessionIdleEnforcer.ts`), before today's sign-out logic. Not hold ->
+ *   returns null and today's logic runs unchanged.
+ * - `lockIfHoldDue`: from `auth:get-current-user` before it would delete an
+ *   expired or idle session, so a hold session is locked there too.
+ * - `applyStartWindowLock`: awaited before the first window is created.
+ * - `installHoldWakeCheck`: on wake from sleep and on the Mac's screen
+ *   unlock, a hold check runs at once (a deadline passed while asleep locks
+ *   before the window is seen).
+ *
+ * Activity = what today's idle rule counts (BACKLOG-3833): the window's input
+ * heartbeat (`session:user-activity`), the two session checks, person-started
+ * busy operations, the Reload click. While locked every one of those requests
+ * is refused by the IPC gate, and this module does nothing while locked:
+ * input at the lock screen neither unlocks nor postpones anything.
+ */
+import logService from "../logService";
+import sessionService from "../sessionService";
+import sessionSecurityService from "../sessionSecurityService";
+import { parseDbTimestamp } from "../../utils/dbTimestamp";
+import { isWindowLocked } from "./lockState";
+import { lockWindow } from "./lockWindow";
+import {
+  HOLD_CLOCK_SKEW_MS,
+  LAST_INPUT_PERSIST_MS,
+  authorizedAt,
+  cloudOnHereFor,
+  dayLockDue,
+  isHoldSession,
+  startLockReason,
+  type HoldLockReason,
+  type HoldSessionFields,
+} from "./holdRules";
+
+export interface HoldRow {
+  created_at: string;
+  expires_at: string;
+}
+
+export interface HoldDeps {
+  platform: string;
+  now: () => number;
+  lock: (reason: HoldLockReason) => Promise<unknown>;
+  persist: (updates: Partial<HoldSessionFields>) => Promise<unknown>;
+}
+
+const defaultDeps = (): HoldDeps => ({
+  platform: process.platform,
+  now: () => Date.now(),
+  lock: (reason) => lockWindow(reason),
+  persist: (updates) => sessionService.updateSession(updates),
+});
+
+let lastCheckAt: number | null = null;
+let lastInputPersistedAt = 0;
+
+/** Test seam. */
+export function resetHoldTriggersForTests(): void {
+  lastCheckAt = null;
+  lastInputPersistedAt = 0;
+}
+
+async function persistQuietly(deps: HoldDeps, updates: Partial<HoldSessionFields>): Promise<void> {
+  try {
+    await deps.persist(updates);
+  } catch (error) {
+    void logService.warn("[WindowLock] session flag write failed", "WindowLock", {
+      error: error instanceof Error ? error.message : "Unknown error",
+    });
+  }
+}
+
+/**
+ * The hold check. Returns "locked" when it locked the window (or it already
+ * was), "active" for a hold session that stays open, or null when the session
+ * is not a hold session (the caller then runs today's sign-out logic).
+ */
+export async function enforceHold(
+  input: { token: string; userId: string; row: HoldRow; session: HoldSessionFields; recordActivity: boolean },
+  deps: HoldDeps = defaultDeps(),
+): Promise<"locked" | "active" | null> {
+  const hold = isHoldSession({ platform: deps.platform, userId: input.userId, storedFlag: input.session.backgroundHold });
+  if (!hold) {
+    // Keepr Cloud read as off here: the session is an ordinary one again.
+    if (input.session.backgroundHold === true && !isWindowLocked() && cloudOnHereFor(input.userId) === false) {
+      await persistQuietly(deps, { backgroundHold: false });
+    }
+    return null;
+  }
+  if (isWindowLocked()) return "locked";
+
+  const now = deps.now();
+  const clockWentBack = lastCheckAt !== null && now < lastCheckAt - HOLD_CLOCK_SKEW_MS;
+  lastCheckAt = now;
+
+  const day = dayLockDue({
+    now,
+    rowExpiresAt: parseDbTimestamp(input.row.expires_at)?.getTime() ?? null,
+    rowCreatedAt: parseDbTimestamp(input.row.created_at)?.getTime() ?? null,
+    authorizedAt: authorizedAt(input.session),
+  });
+  if (day) {
+    await deps.lock("day");
+    return "locked";
+  }
+  if (clockWentBack || sessionSecurityService.holdIdleExceeded(input.token)) {
+    await deps.lock("idle");
+    return "locked";
+  }
+
+  const updates: Partial<HoldSessionFields> = {};
+  if (input.session.backgroundHold !== true) updates.backgroundHold = true;
+  if (input.recordActivity) {
+    sessionSecurityService.recordActivity(input.token);
+    if (now - lastInputPersistedAt >= LAST_INPUT_PERSIST_MS) {
+      updates.lastInputAt = now;
+      lastInputPersistedAt = now;
+    }
+  }
+  if (Object.keys(updates).length > 0) await persistQuietly(deps, updates);
+  return "active";
+}
+
+/**
+ * For `auth:get-current-user`: a hold session whose 24-hour or idle deadline
+ * has passed is locked here instead of being deleted. True when the window is
+ * (now) locked; false for anything else (not hold, still open, no row).
+ */
+export async function lockIfHoldDue(
+  session: HoldSessionFields & { sessionToken?: string; user?: { id?: string } },
+  readRow: (token: string) => (HoldRow & { user_id: string }) | null,
+  deps: HoldDeps = defaultDeps(),
+): Promise<boolean> {
+  try {
+    if (isWindowLocked()) return true;
+    const token = session.sessionToken;
+    if (!token) return false;
+    const row = readRow(token);
+    if (!row) return false;
+    const result = await enforceHold({ token, userId: row.user_id, row, session, recordActivity: false }, deps);
+    return result === "locked";
+  } catch {
+    return false;
+  }
+}
+
+export const START_LOCK_READ_TIMEOUT_MS = 2_000;
+
+/**
+ * The start rule, awaited before the first window is created. Reads
+ * session.json (no delete, no rewrite) at most START_LOCK_READ_TIMEOUT_MS. A
+ * hold session (`backgroundHold` stored, on a Mac) comes up locked by
+ * `startLockReason`. No file, an unreadable file, no answer in time, or a
+ * session that is not a hold session: starts unlocked, as today. Never throws.
+ */
+export async function applyStartWindowLock(
+  deps: HoldDeps & {
+    peek: () => Promise<{ status: string; session?: HoldSessionFields }>;
+    timeoutMs?: number;
+  } = { ...defaultDeps(), peek: () => sessionService.peekSession() },
+): Promise<HoldLockReason | null> {
+  try {
+    if (deps.platform !== "darwin") return null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), deps.timeoutMs ?? START_LOCK_READ_TIMEOUT_MS);
+    });
+    const peek = await Promise.race([deps.peek(), timedOut]);
+    if (timer !== undefined) clearTimeout(timer);
+    if (!peek || peek.status !== "ok" || !peek.session) return null;
+    if (peek.session.backgroundHold !== true) return null;
+    const reason = startLockReason(peek.session, deps.now());
+    if (reason) {
+      void logService.info("[WindowLock] start comes up locked", "WindowLock", { reason });
+      await deps.lock(reason);
+    }
+    return reason;
+  } catch {
+    return null;
+  }
+}
+
+export interface PowerEvents {
+  on(event: "resume" | "unlock-screen", listener: () => void): unknown;
+}
+
+let wakeInstalled = false;
+
+/** On wake and on the Mac's screen unlock, run `check` at once. Installed once; never throws. */
+export function installHoldWakeCheck(check: () => void, power?: PowerEvents | null): void {
+  if (wakeInstalled) return;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const events = power ?? (require("electron").powerMonitor as PowerEvents | undefined);
+    if (!events || typeof events.on !== "function") return;
+    events.on("resume", () => check());
+    events.on("unlock-screen", () => check());
+    wakeInstalled = true;
+  } catch {
+    // No power events (tests, or not ready): the minute check still runs.
+  }
+}
+
+/** Test seam. */
+export function resetHoldWakeCheckForTests(): void {
+  wakeInstalled = false;
+}

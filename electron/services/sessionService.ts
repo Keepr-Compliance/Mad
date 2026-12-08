@@ -40,6 +40,26 @@ interface SessionData {
   // an offline launch can use it. Read and written only by preferencesMirror.ts.
   // Cleared with the session file on sign-out / expiry.
   preferencesCopy?: PreferencesCopy;
+  // BACKLOG-4274 (L2a): the window lock. See windowLock/holdRules.ts.
+  // backgroundHold: Keepr Cloud is on here for this user (a Mac), read from
+  //   the user's own settings row; such a session is locked, not signed out.
+  // windowAuthorizedAt: the last sign-in (every full save); the 24-hour lock counts from it.
+  // lockedAt / lockReason: the window was locked (a restart comes up locked).
+  // lastInputAt: the last window input, written at most every 5 minutes.
+  backgroundHold?: boolean;
+  windowAuthorizedAt?: number;
+  lockedAt?: number;
+  lockReason?: "idle" | "day";
+  lastInputAt?: number;
+}
+
+/**
+ * BACKLOG-4274 (L2a): a hold session (flag stored, on a Mac) is not deleted at
+ * its 24-hour expiry by `loadSession`: the window is locked instead
+ * (`windowLock/holdTriggers.ts`), and work that runs while locked reads it.
+ */
+function keptPastExpiry(session: SessionData, platform: string = process.platform): boolean {
+  return platform === "darwin" && session.backgroundHold === true;
 }
 
 /**
@@ -323,7 +343,11 @@ export class SessionService {
       // clear queued ahead of it has run, whether it may still write.
       if (opts?.proceed && !opts.proceed()) return false;
       this.generation++;
-      const ok = await this._writeSession(sessionData);
+      // BACKLOG-4274 (L2a): a full save is a sign-in; the 24-hour window lock counts from it.
+      const ok = await this._writeSession({
+        ...sessionData,
+        windowAuthorizedAt: sessionData.windowAuthorizedAt ?? Date.now(),
+      });
       // BACKLOG-4076: the sign-in write ends the "previous session on disk"
       // window inside this critical section, so the next queued op (a token
       // write-back) already reads the new file. Only a write that succeeded.
@@ -408,7 +432,7 @@ export class SessionService {
       const { session, needsMigration } = result;
 
       // Check if session is expired (absolute timeout)
-      if (session.expiresAt && Date.now() > session.expiresAt) {
+      if (session.expiresAt && Date.now() > session.expiresAt && !keptPastExpiry(session)) {
         await logService.info("Session expired, clearing...", "SessionService");
         await this._clearSessionInternal();
         return null;

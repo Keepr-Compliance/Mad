@@ -1,9 +1,8 @@
 /**
  * BACKLOG-4274 (L1): the window-lock state, in memory.
  *
- * L1 ships the state and its readers only. NOTHING in production sets it:
- * `setWindowLocked` is called by tests and, later, by the lock trigger piece.
- * `windowLockNoProductionSetter-4274` fails if a production file imports it.
+ * L1 shipped the state and its readers. BACKLOG-4274 (L2a): the lock is set
+ * by `lockWindow.ts` only, and cleared by `clearWindowLock` (unlockSignIn.ts).
  *
  * The state starts "not locked" and there is no "unknown" state: a start
  * never refuses requests while something is still being read.
@@ -16,7 +15,18 @@ export interface WindowLockState {
 type Listener = (state: WindowLockState) => void;
 
 let locked = false;
+let lockCount = 0;
 const listeners = new Set<Listener>();
+
+/**
+ * BACKLOG-4274 (L2a): how many times the window has been locked in this
+ * process. A handler that waited on a native dialog compares it before and
+ * after: a lock (even one already ended) while the dialog was open discards
+ * the dialog's result.
+ */
+export function windowLockCount(): number {
+  return lockCount;
+}
 
 /** Whether the window is locked right now. */
 export function isWindowLocked(): boolean {
@@ -49,10 +59,14 @@ export function clearWindowLock(): void {
   setWindowLocked(false);
 }
 
-/** Set the state. Not called by production code in L1. */
+/**
+ * Set the state. BACKLOG-4274 (L2a): the only production caller is
+ * `lockWindow.ts` (pinned by `ipcLockWiring-4274.test.ts`).
+ */
 export function setWindowLocked(next: boolean): void {
   if (next === locked) return;
   locked = next;
+  if (next) lockCount++;
   const snapshot = windowLockState();
   listeners.forEach((listener) => {
     try {

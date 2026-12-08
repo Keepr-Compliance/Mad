@@ -6,7 +6,7 @@
  *     reply-size patch and every handler module; createWindow guards each main
  *     window; the coverage report runs after the handlers are registered.
  *   The bootstrap module is the one that patches the real `ipcMain`.
- *   No production file sets the lock (L1 ships the state, not a trigger).
+ *   Only lockWindow.ts sets the lock (BACKLOG-4274 L2a).
  *   No registration path that bypasses `ipcMain`'s patched methods exists.
  */
 import fs from "fs";
@@ -95,13 +95,14 @@ describe("the bootstrap module patches the real ipcMain", () => {
   });
 });
 
-describe("no production code sets the lock in L1", () => {
-  it("no file outside lockState.ts and tests imports or calls setWindowLocked", () => {
+describe("who sets the lock (BACKLOG-4274 L2a: lockWindow.ts only)", () => {
+  it("no file outside lockState.ts, lockWindow.ts and tests imports or calls setWindowLocked", () => {
     const files = [...sourceFiles(path.join(REPO, "electron")), ...sourceFiles(path.join(REPO, "src"))];
     expect(files.length).toBeGreaterThan(500);
     const offenders: string[] = [];
     for (const file of files) {
       if (file.endsWith(path.join("windowLock", "lockState.ts"))) continue;
+      if (file.endsWith(path.join("windowLock", "lockWindow.ts"))) continue;
       const text = fs.readFileSync(file, "utf8");
       if (!text.includes("setWindowLocked")) continue;
       const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
