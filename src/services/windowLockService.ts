@@ -8,12 +8,32 @@
  * A missing bridge or a failed call reads as NOT locked: the main process
  * refuses every data request while locked, so the renderer never has to fail
  * closed — and a start must never be refused because the answer was unknown.
+ *
+ * BACKLOG-4274 (L3b): the start waits for main's answer at most
+ * LOCK_STATE_START_TIMEOUT_MS, then starts as not locked. Two things then
+ * still turn the window into the lock screen: a late answer that says locked,
+ * and main's `lock:refused` push (a request refused because main is locked).
  */
 import type { WindowLockView } from "../../electron/types/ipc/window-api-lock";
 
 export type { WindowLockView };
 
 const NOT_LOCKED: WindowLockView = { locked: false };
+
+/**
+ * How long the start waits for `lock:get-state`. Main answers it
+ * synchronously; LoadingOrchestrator bounds each of its own start calls at 2 s.
+ */
+export const LOCK_STATE_START_TIMEOUT_MS = 3_000;
+
+export interface StartLockState {
+  /** What the start goes on with: main's answer, or not locked when there was none in time. */
+  view: WindowLockView;
+  /** True when main did not answer within the bound; `lateAnswer` then settles with its answer. */
+  timedOut: boolean;
+  /** Main's answer when it comes after the bound; null when it came in time. Never rejects. */
+  lateAnswer: Promise<WindowLockView> | null;
+}
 
 export const windowLockService = {
   /** `{ locked: false }` unless main answered `locked: true`. */
@@ -27,6 +47,37 @@ export const windowLockService = {
       return typeof name === "string" && name.length > 0 ? { locked: true, account: { name } } : { locked: true };
     } catch {
       return NOT_LOCKED;
+    }
+  },
+
+  /**
+   * The start's read: `getState()`, waiting at most `timeoutMs`. On time-out
+   * the start goes on as not locked and `lateAnswer` carries the answer.
+   */
+  async getStartState(timeoutMs: number = LOCK_STATE_START_TIMEOUT_MS): Promise<StartLockState> {
+    const answer = windowLockService.getState();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<"timed-out">((resolve) => {
+      timer = setTimeout(() => resolve("timed-out"), timeoutMs);
+    });
+    const first = await Promise.race([answer, timedOut]);
+    if (timer !== undefined) clearTimeout(timer);
+    if (first === "timed-out") return { view: NOT_LOCKED, timedOut: true, lateAnswer: answer };
+    return { view: first, timedOut: false, lateAnswer: null };
+  },
+
+  /**
+   * Subscribe to main's `lock:refused` push. Returns the unsubscribe; a
+   * missing bridge subscribes nothing.
+   */
+  onRefused(callback: () => void): () => void {
+    const bridge = typeof window !== "undefined" ? window.api?.lock : undefined;
+    if (!bridge || typeof bridge.onRefused !== "function") return () => undefined;
+    try {
+      const unsubscribe = bridge.onRefused(callback);
+      return typeof unsubscribe === "function" ? unsubscribe : () => undefined;
+    } catch {
+      return () => undefined;
     }
   },
 

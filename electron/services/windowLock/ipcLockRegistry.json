@@ -450,6 +450,7 @@
     "google:mailbox-connected": "refuse",
     "google:mailbox-disconnected": "refuse",
     "learn:run-progress": "refuse",
+    "lock:refused": "allow",
     "messages:background-import-finished": "refuse",
     "messages:background-import-started": "refuse",
     "messages:import-progress": "refuse",

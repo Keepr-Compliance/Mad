@@ -76,6 +76,11 @@ export interface GateTarget {
 export interface GateDeps {
   isLocked: () => boolean;
   log: (line: string) => void;
+  /**
+   * BACKLOG-4274 (L3b): called on every refusal with the request's event
+   * (`event.sender` is the window that asked). Never called while not locked.
+   */
+  onRefused?: (event: unknown) => void;
 }
 
 export interface GateInstallResult {
@@ -103,7 +108,12 @@ function isGated(fn: unknown): boolean {
   return typeof inner === "function" && GATED.has(inner);
 }
 
-function noteRefusal(deps: GateDeps, channel: string, at: "entry" | "reply" | "message"): void {
+function noteRefusal(deps: GateDeps, channel: string, at: "entry" | "reply" | "message", event?: unknown): void {
+  try {
+    deps.onRefused?.(event);
+  } catch {
+    // Telling the window never changes a refusal.
+  }
   try {
     const seen = refusalCounts.get(channel);
     if (seen === undefined) {
@@ -133,7 +143,7 @@ export function gateInvokeListener(channel: string, listener: AnyListener, deps:
   const allowed = isAllowedWhileLocked("invoke", channel);
   const gated = async function (this: unknown, ...args: unknown[]): Promise<unknown> {
     if (!allowed && deps.isLocked()) {
-      noteRefusal(deps, channel, "entry");
+      noteRefusal(deps, channel, "entry", args[0]);
       throw new WindowLockedError();
     }
     let result: unknown;
@@ -141,13 +151,13 @@ export function gateInvokeListener(channel: string, listener: AnyListener, deps:
       result = await listener.apply(this, args);
     } catch (error) {
       if (!allowed && deps.isLocked()) {
-        noteRefusal(deps, channel, "reply");
+        noteRefusal(deps, channel, "reply", args[0]);
         throw new WindowLockedError();
       }
       throw error;
     }
     if (!allowed && deps.isLocked()) {
-      noteRefusal(deps, channel, "reply");
+      noteRefusal(deps, channel, "reply", args[0]);
       throw new WindowLockedError();
     }
     return result;
@@ -162,7 +172,7 @@ export function gateSendListener(channel: string, listener: AnyListener, deps: G
   const allowed = isAllowedWhileLocked("send", channel);
   const gated = function (this: unknown, ...args: unknown[]): unknown {
     if (!allowed && deps.isLocked()) {
-      noteRefusal(deps, channel, "message");
+      noteRefusal(deps, channel, "message", args[0]);
       return undefined;
     }
     return listener.apply(this, args);
@@ -211,7 +221,7 @@ export function installIpcLockGate(target: GateTarget, deps: GateDeps): GateInst
     const wrapper = function (this: unknown, ...args: unknown[]): unknown {
       // A refused message does not use up a `once` listener.
       if (!isAllowedWhileLocked("send", channel) && deps.isLocked()) {
-        noteRefusal(deps, channel, "message");
+        noteRefusal(deps, channel, "message", args[0]);
         return undefined;
       }
       target.removeListener(channel, wrapper);
