@@ -47,6 +47,10 @@ const ALLOWED = new Set<string>([
   // afterPack refuses a package whose marker this run did not write (P5b fix-up, SF0).
   "scripts/afterPack.js",
   "scripts/release/markerGuard.js",
+  // P5c: the QA-identity build writes its own marker (QA appId/productName, its run id).
+  ".github/workflows/qa-identity-build.yml",
+  "scripts/ci/check-qa-identity-build.mjs",
+  "scripts/__tests__/qaIdentityBuild-4274.test.ts",
 ]);
 
 /** `release: true`, quoted or unquoted key; `prerelease: true` does not match. */
