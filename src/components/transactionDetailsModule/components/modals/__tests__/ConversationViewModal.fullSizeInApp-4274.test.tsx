@@ -73,4 +73,42 @@ describe("ConversationViewModal full-size image (BACKLOG-4274)", () => {
     expect(screen.queryByTestId("attachment-image-full-size")).toBeNull();
     open.mockRestore();
   });
+
+  it("Escape closes only the full-size view: the modal and a listener underneath do not get it", async () => {
+    const onClose = jest.fn();
+    const underneath = jest.fn();
+    window.addEventListener("keydown", underneath);
+    try {
+      render(<ConversationViewModal messages={[message]} phoneNumber="+14155550100" contactName="Test Contact" onClose={onClose} />);
+      fireEvent.click(await screen.findByAltText("IMG_1.jpg"));
+      expect(screen.getByTestId("attachment-image-full-size")).toBeInTheDocument();
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(screen.queryByTestId("attachment-image-full-size")).toBeNull();
+      expect(underneath).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+      // With the view closed, Escape is left to whatever is underneath.
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(underneath).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("keydown", underneath);
+    }
+  });
+
+  it("moves focus into the full-size view when it opens and back to where it was when it closes", async () => {
+    render(
+      <div>
+        <button type="button">outside</button>
+        <ConversationViewModal messages={[message]} phoneNumber="+14155550100" contactName="Test Contact" onClose={jest.fn()} />
+      </div>,
+    );
+    const img = await screen.findByAltText("IMG_1.jpg");
+    const outside = screen.getByRole("button", { name: "outside" });
+    outside.focus();
+    fireEvent.click(img);
+    const full = screen.getByTestId("attachment-image-full-size");
+    expect(document.activeElement).toBe(full);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("attachment-image-full-size")).toBeNull();
+    expect(document.activeElement).toBe(outside);
+  });
 });
