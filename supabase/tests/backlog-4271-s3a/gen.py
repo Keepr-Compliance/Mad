@@ -15,6 +15,7 @@ Writes, from lib/ddl.sql, lib/functions.sql and the migrations that last wrote t
 `python3 gen.py bodies`        prints every body md5 and every mutant md5
 `python3 gen.py report <answer> <stage>`   reads one saved answer (the dry-run sender's first line, {"message": ...})
                                and prints OK <stage> | NOT OK <stage> ... (exit 0 / 1)
+`python3 gen.py pair <order> <s1 answer> <s2 answer>`   the two-session verdict (order: off-first | setter-first)
 `python3 gen.py selftest`      the reporter on transcribed real answers, then mutations of the generated texts
 `python3 gen.py selftest --control-green-ok`   the selftest's own control: it must exit 1
 
@@ -429,7 +430,7 @@ CREATE FUNCTION pg_temp.sc(k text, inst text, scope text, td int, ed int, nv int
                          pg_temp.s(k), pg_temp.s(inst), scope, td::text, ed::text, nv::text)
 $h$;
 CREATE FUNCTION pg_temp.st(k text) RETURNS jsonb LANGUAGE sql AS $h$
-  SELECT pg_temp.as_user(k, 'get_my_cloud_autosave_state', '')
+  SELECT pg_temp.j(pg_temp.call_as(pg_temp.f(k), 'SELECT public.get_my_cloud_autosave_state()', 'authenticated'))
 $h$;
 CREATE FUNCTION pg_temp.off(k text, inst text) RETURNS jsonb LANGUAGE sql AS $h$
   SELECT pg_temp.as_user(k, 'set_my_cloud_autosave', '%L::uuid, %L::boolean, %L::integer, %L::uuid', pg_temp.s(k), 'false', NULL, pg_temp.s(inst))
@@ -628,16 +629,17 @@ UNITS = [
          "v IS FALSE AND s -> 'settings' -> 'message_scope_available' = 'false'::jsonb",
          "jsonb_build_object('v', v, 'avail', s -> 'settings' -> 'message_scope_available')"),
     # C-SET-IMP: an active support session refuses before any write (no request expiry, no notice, no level, no generation)
-    unit('SET_IMP_refused_before_write', 'a jsonb; b jsonb; c jsonb;',
+    unit('SET_IMP_refused_before_write', 'a jsonb; b jsonb; c jsonb; r1 boolean; n1 jsonb; g1 int;',
          "      PERFORM pg_temp.ready();\n"
          "      INSERT INTO public.impersonation_sessions (admin_user_id, target_user_id, status, expires_at, session_expires_at)\n"
          "      VALUES (pg_temp.f('A'), pg_temp.f('B'), 'active', now() + interval '1 hour', now() + interval '1 hour');\n"
          "      a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);\n      b := pg_temp.sc('A', 'IA', 'deal', NULL, NULL, NULL);\n"
+         "      r1 := pg_temp.req_live();\n      n1 := pg_temp.notices('A');\n      g1 := (pg_temp.srow('A') ->> 'gen')::int;\n"
          "      UPDATE public.impersonation_sessions SET session_expires_at = now() - interval '1 second' WHERE admin_user_id = pg_temp.f('A');\n"
          "      c := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);\n",
-         f"a {ERR('impersonating')} AND b {ERR('impersonating')} AND c {OK} AND c ->> 'changed' = 'true'"
-         " AND pg_temp.notices('A') = '[\"level_raised\"]' AND (pg_temp.srow('A') ->> 'gen')::int = 1",
-         "jsonb_build_object('a', a, 'b', b, 'c', c)"),
+         f"a {ERR('impersonating')} AND b {ERR('impersonating')} AND r1 AND n1 = '[]' AND g1 = 0 AND pg_temp.srow('A') IS NOT NULL"
+         f" AND c {OK} AND c ->> 'changed' = 'true' AND pg_temp.notices('A') = '[\"level_raised\"]' AND (pg_temp.srow('A') ->> 'gen')::int = 1",
+         "jsonb_build_object('a', a, 'b', b, 'r1', r1, 'n1', n1, 'g1', g1, 'c', c)"),
     # input: 'people', windows outside 1..366 or NULL at 'all', windows at 'deal', NULL level; none writes
     unit('SET_INPUT_refused', 'a jsonb; b jsonb; c jsonb; d jsonb; e jsonb; f jsonb;',
          "      PERFORM pg_temp.ready();\n"
@@ -712,7 +714,7 @@ UNITS = [
     # fallback, batched (bytes above the threshold and a live run with the scope step): readers hidden at once (enabled
     # false), messages left to the purge, turning on refused purge_pending; the purge deletes them in batches, then on
     unit('PURGE1_batched_turn_off', 'o jsonb; s jsonb; n1 jsonb; pp jsonb; k int := 0; n2 jsonb; fx bigint; b0 bigint;',
-         "      PERFORM pg_temp.loose('A', 'IA', 'L1', 8);\n      PERFORM pg_temp.loose('A', 'IA', 'L2', 8);\n      PERFORM pg_temp.loose('B', 'IB', 'LB', 1);\n"
+         "      PERFORM pg_temp.loose('A', 'IA', 'L1', 8);\n      PERFORM pg_temp.loose('A', 'IA', 'L2', 8);\n      PERFORM pg_temp.put('IZ', '00000000-0000-0000-0000-000000000000');   -- sorts first in key order\n      PERFORM pg_temp.loose('B', 'IZ', 'LB', 1);\n"
          "      PERFORM pg_temp.run('RL', 'live', 'ok', interval '30 minutes', true);\n"
          "      fx := (SELECT count(*) FROM public.cloud_off_purges);\n      b0 := pg_temp.msgs_of('B');\n"
          "      o := pg_temp.off('A', 'IA');\n      s := pg_temp.st('A');\n      n1 := pg_temp.turn_on('A');\n"
@@ -821,9 +823,12 @@ MUTANTS = {
     'lower_gated': ('set_my_cloud_message_scope', "  IF v_raise OR v_widen THEN                                                                             /*SCOPE:gated*/",
                     "  IF v_raise OR v_widen OR v_lower OR v_narrow THEN", 'lower and narrow gated like a raise', ['G4_active_computer']),
     'imp_late': ('set_my_cloud_message_scope',
-                 "  IF public._mcp_impersonating(v_uid) IS NOT FALSE THEN                                                  /*SCOPE:impersonating*/\n"
-                 "    RETURN jsonb_build_object('ok', false, 'error', 'impersonating');\n  END IF;\n", '',
-                 'the support-session check missing', ['SET_IMP_refused_before_write']),
+                 [("  IF public._mcp_impersonating(v_uid) IS NOT FALSE THEN                                                  /*SCOPE:impersonating*/\n"
+                   "    RETURN jsonb_build_object('ok', false, 'error', 'impersonating');\n  END IF;\n", ''),
+                  ("   WHERE r.claimed_by = v_uid AND r.status = 'pending' AND r.expires_at > now();\n",
+                   "   WHERE r.claimed_by = v_uid AND r.status = 'pending' AND r.expires_at > now();\n"
+                   "  IF public._mcp_impersonating(v_uid) IS NOT FALSE THEN\n    RETURN jsonb_build_object('ok', false, 'error', 'impersonating');\n  END IF;\n")],
+                 None, 'the support-session check moved below the request expiry (a write before the refusal)', ['SET_IMP_refused_before_write']),
     'notice_on_repeat': ('set_my_cloud_message_scope', "  IF NOT (v_raise OR v_lower OR v_widen OR v_narrow) THEN                                                /*SCOPE:unchanged*/\n",
                          "  IF NOT (v_raise OR v_lower OR v_widen OR v_narrow) THEN\n    INSERT INTO public.cloud_account_notices (user_id, kind) VALUES (v_uid, 'level_raised');\n",
                          'a notice written for a repeated call', ['NOT1_GEN_sequence']),
@@ -841,16 +846,22 @@ MUTANTS = {
                           'turning on while a purge is owed', ['PURGE1_batched_turn_off']),
     'batched_no_job': ('set_my_cloud_autosave', ' AND public._cloud_erase_job_live();', ';',
                        'the batched path without a live erase job', ['PURGE2_no_live_job_in_call', 'R1_turn_off_deletes_in_call']),
-    'purge_all_owners': ('cloud_off_purge', "        FROM public.cloud_messages m\n       WHERE m.owner_user_id = v_owner\n",
-                         "        FROM public.cloud_messages m\n", 'the purge reads every owner', ['PURGE1_batched_turn_off']),
+    'purge_all_owners': ('cloud_off_purge',
+                         [("        FROM public.cloud_messages m\n       WHERE m.owner_user_id = v_owner\n", "        FROM public.cloud_messages m\n"),
+                          ("     WHERE m.id = c.id AND m.owner_user_id = v_owner AND (c.n = 1 OR c.run <= v_cap);",
+                           "     WHERE m.id = c.id AND (c.n = 1 OR c.run <= v_cap);")],
+                         None, 'the purge batch not keyed by the owner (another owner\'s row, first in key order, is deleted)',
+                         ['PURGE1_batched_turn_off']),
 }
 
 
 def mutant_stmt(k):
     fn, anchor, repl, _w, _u = MUTANTS[k]
     s = STMT[fn]
-    once(s, anchor, f'mutant {k}')
-    return s.replace(anchor, repl)
+    for a, b in (anchor if isinstance(anchor, list) else [(anchor, repl)]):
+        once(s, a, f'mutant {k}')
+        s = s.replace(a, b)
+    return s
 
 
 MUT_MD5 = {k: md5(body(mutant_stmt(k))) for k in MUTANTS}
@@ -925,6 +936,20 @@ def c6(variant):
 
 
 C6_VARIANTS = ['clean'] + list(C6)
+# the post-check key (or pre-check text) each variant must name, besides any other row it turns red
+C6_EXPECT = {
+    'grant_setter_anon': 'set_my_cloud_message_scope execute anon',
+    'grant_purge_authenticated': 'cloud_off_purge execute authenticated',
+    'helper_public': '_cloud_scope_ready execute public',
+    'notices_rls_off': 'cloud_account_notices rls',
+    'purges_select_authenticated': 'cloud_off_purges no privilege authenticated',
+    'column_write_authenticated': 'cloud_autosave_settings.scope_generation no write authenticated',
+    'purge_names_settings': 'cloud_off_purge names none of the 19',
+    'setter_not_definer': 'set_my_cloud_message_scope definer owner config',
+    'step_written_elsewhere': 'bodies naming scope_step_at',
+    'run_twice': f'BACKLOG-4271 S3-A {V}: the database is not at the state this migration needs',
+}
+assert set(C6_EXPECT) == set(C6)
 
 ROLLBACK_STAGE = (head('rollback', 'the apply file, then the rollback file, then a read') + APPLY + '\n' + ROLLBACK + f"""
 DO $rb$
@@ -1008,10 +1033,11 @@ def ts_session(order, which):
     hold = f"""  -- hold: wait (at most 15 s) until a backend is blocked by this one
   t0 := clock_timestamp();
   LOOP
-    SELECT a.pid INTO other FROM pg_catalog.pg_stat_activity a WHERE pg_backend_pid() = ANY (pg_catalog.pg_blocking_pids(a.pid)) LIMIT 1;
+    SELECT x.pid INTO other FROM pg_catalog.pg_stat_activity x WHERE pg_backend_pid() = ANY (pg_catalog.pg_blocking_pids(x.pid)) LIMIT 1;
     EXIT WHEN other IS NOT NULL OR clock_timestamp() - t0 > interval '15 seconds';
     PERFORM pg_sleep(0.05);
   END LOOP;
+  IF other IS NOT NULL THEN PERFORM pg_sleep(1.0); END IF;   -- session 2 waits at least this long on the settings row
   RAISE EXCEPTION 'S3A_TS_S1 %', jsonb_build_object('order', '{order}', 'answer_ok', a IS NOT NULL AND (a ->> 'ok' = 'true' OR a ->> 'success' = 'true'),
                                                     'seen_blocked', other IS NOT NULL, 'held_ms', (extract(epoch FROM clock_timestamp() - t0) * 1000)::int)::text;""" if which == 1 else f"""  -- wait (at most 15 s) for session 1's advisory lock, then call; the call waits on the settings row
   t0 := clock_timestamp();
@@ -1034,8 +1060,8 @@ BEGIN
   IF v_uid IS NULL OR current_setting('transaction_isolation') <> 'read committed' THEN
     RAISE EXCEPTION 'S3A_TS_REFUSED fixture owner missing or not READ COMMITTED';
   END IF;
-  PERFORM pg_advisory_xact_lock({k1 if which == 1 else k2});
-{pre}{hold}
+{pre}  PERFORM pg_advisory_xact_lock({k1 if which == 1 else k2});
+{hold}
 END
 $ts$;
 """)
@@ -1092,7 +1118,7 @@ def report(raw, stage):
         if v == 'clean':
             ok = st == 'P0001' and text.startswith('S3A_C6 clean: post-check passed')
         else:
-            ok = st == 'P0001' and ('POST-CHECK ' + V + ' FAILED' in text or 'BACKLOG-4271 S3-A ' + V in text)
+            ok = st == 'P0001' and v in C6_EXPECT and C6_EXPECT[v] in text and ('POST-CHECK ' + V + ' FAILED' in text or 'BACKLOG-4271 S3-A ' + V in text)
         return ok, (f'OK {stage}' if ok else f'NOT OK {stage}: {st} {text[:200]}')
     if stage == 'rollback':
         if st != 'P0001' or not text.startswith('S3A_ROLLBACK {'):
@@ -1107,6 +1133,31 @@ def report(raw, stage):
         ok = st == 'P0001' and text.startswith('S3A_R0 {')
         return ok, (f'OK {stage}: {text[7:300]}' if ok else f'NOT OK {stage}: {st} {text[:200]}')
     return False, f'NOT OK {stage}: unknown stage'
+
+
+def pair(s1_raw, s2_raw, order):
+    """two-session verdict -> (ok, line). Any non-error answer is an incident (a session committed)."""
+    out = []
+    for raw, mk in ((s1_raw, 'S3A_TS_S1 '), (s2_raw, 'S3A_TS_S2 ')):
+        st, text = message_of(raw)
+        if st is None:
+            return False, f'NOT OK pair {order}: {mk.strip()} {text}'
+        if st != 'P0001' or not text.startswith(mk + '{'):
+            return False, f'NO RESULT pair {order}: {mk.strip()} answered {st} {text[:160]}'
+        try:
+            out.append(json.loads(text[len(mk):]))
+        except ValueError:
+            return False, f'NO RESULT pair {order}: {mk.strip()} answer is not complete JSON'
+    a, b = out
+    if a.get('order') != order or b.get('order') != order:
+        return False, f'NOT OK pair {order}: answers of another pair'
+    if not (a.get('answer_ok') and a.get('seen_blocked')):
+        return False, f'NO RESULT pair {order}: session 1 did not see session 2 blocked ({a})'
+    if not b.get('saw_session1'):
+        return False, f'NO RESULT pair {order}: session 2 never saw session 1 ({b})'
+    if not (b.get('answer_ok') and isinstance(b.get('waited_ms'), int) and b['waited_ms'] >= 900):
+        return False, f'NOT OK pair {order}: session 2 {b}'
+    return True, f'OK pair {order}: session 2 waited {b["waited_ms"]} ms on the settings row and answered after session 1 let go'
 
 
 # ------------------------------------------------------------------------------------------------ outputs
@@ -1203,6 +1254,8 @@ def static_problems(outs):
 REAL = {
     'controls-fix-v2': '{"message": "Failed to run sql query: ERROR:  P0001: CONTROLS-ANSWER {\\"meta\\": {\\"mode\\": \\"fix\\", \\"apply_op_md5\\": \\"578937ce684aca20cc9c7d6d6c4bd71c\\"}, \\"units\\": {\\"R1_ai_add_required\\": \\"PASS\\", \\"R6_pull_row_required\\": \\"PASS\\", \\"R8_locked_deal_no_row\\": \\"PASS\\", \\"R3_replay_same_request\\": \\"PASS\\", \\"R7_chatgpt_add_required\\": \\"PASS\\", \\"R2_open_required_counters\\": \\"PASS\\", \\"R4_desktop_adds_unchanged\\": \\"PASS\\", \\"ACID_A_add_history_seq_together\\": \\"PASS\\", \\"ACID_B_desktop_edit_after_ai_add\\": \\"PASS\\", \\"R5_remove_restore_keeps_required\\": \\"PASS\\", \\"R9_cloud_user_direct_not_required\\": \\"PASS\\"}}\\nCONTEXT:  PL/pgSQL function inline_code_block line 161 at RAISE\\n"}\n',
     'c6-clean': '{"message": "Failed to run sql query: ERROR:  P0001: C6-ANSWER clean: post-check passed, body 578937ce684aca20cc9c7d6d6c4bd71c\\nCONTEXT:  PL/pgSQL function inline_code_block line 1 at RAISE\\n"}\nkt-sql: HTTP 400\n',
+    # backlog-4271-w two-session pair, session 1 (scratchpad/4271/k5/nas/w4-pristine-a.out, first line)
+    'wbp-s1': '{"message": "Failed to run sql query: ERROR:  P0001: WBP_S1 {\\"seen\\": true, \\"s2_pid\\": 21563, \\"held_ms\\": 1998, \\"released\\": true, \\"seen_after_ms\\": 24, \\"tuple_lock_on\\": \\"public.cloud_autosave_settings\\"}\\nCONTEXT:  PL/pgSQL function inline_code_block line 51 at RAISE\\n"}\n',
     'c6-grant_added': '{"message": "Failed to run sql query: ERROR:  P0001: POST-CHECK 20261207100000 FAILED: {no_execute,proacl} (now {\\"proacl\\": [\\"postgres=X/postgres\\", \\"authenticated=X/postgres\\"], \\"proowner\\": \\"postgres\\", \\"proconfig\\": [\\"search_path=\\\\\\"\\\\\\"\\"]}, before {\\"proacl\\": [\\"postgres=X/postgres\\"], \\"proowner\\": \\"postgres\\", \\"proconfig\\": [\\"search_path=\\\\\\"\\\\\\"\\"]})\\nCONTEXT:  PL/pgSQL function inline_code_block line 16 at RAISE\\n"}\nkt-sql: HTTP 400\n',
 }
 
@@ -1246,9 +1299,27 @@ def selftest(green_ok=False):
     cases.append(('mode mismatch', fix, 'controls-gate_noflag', False))
     old_c6 = message_of(REAL['c6-clean'])[1]
     cases.append(('c6 clean', envelope('c6-clean', old_c6, 'S3A_C6 clean: post-check passed'), 'c6-clean', True))
-    cases.append(('c6 variant refused', envelope('c6-grant_added', message_of(REAL['c6-grant_added'])[1], f'POST-CHECK {V} FAILED: {{x}}'), 'c6-grant_setter_anon', True))
+    cases.append(('c6 variant refused', envelope('c6-grant_added', message_of(REAL['c6-grant_added'])[1],
+                                                 f'POST-CHECK {V} FAILED: {{"set_my_cloud_message_scope body","set_my_cloud_message_scope execute anon"}}'), 'c6-grant_setter_anon', True))
+    cases.append(('c6 variant refused for another row only', envelope('c6-grant_added', message_of(REAL['c6-grant_added'])[1],
+                                                 f'POST-CHECK {V} FAILED: {{"set_my_cloud_message_scope body"}}'), 'c6-grant_setter_anon', False))
     cases.append(('c6 variant accepted', envelope('c6-clean', old_c6, 'S3A_C6 grant_setter_anon: NOT REFUSED (the migration accepted the change)'), 'c6-grant_setter_anon', False))
     cases.append(('a success answer', '[{"result": "S3A_C6 clean"}]\n', 'c6-clean', False))
+    wold = message_of(REAL['wbp-s1'])[1]
+    s1 = lambda d: envelope('wbp-s1', wold, 'S3A_TS_S1 ' + json.dumps(d))
+    s2 = lambda d: envelope('wbp-s1', wold, 'S3A_TS_S2 ' + json.dumps(d))
+    A1 = {'order': 'off-first', 'answer_ok': True, 'seen_blocked': True, 'held_ms': 1050}
+    B1 = {'order': 'off-first', 'saw_session1': True, 'waited_ms': 1010, 'answer_ok': True, 'error': None}
+    pcases = [('pair pass', s1(A1), s2(B1), True), ('pair s2 did not wait', s1(A1), s2(dict(B1, waited_ms=40)), False),
+              ('pair s1 never saw s2', s1(dict(A1, seen_blocked=False)), s2(B1), False),
+              ('pair s2 refused', s1(A1), s2(dict(B1, answer_ok=False, error='turn_off_failed')), False),
+              ('pair s2 committed', s1(A1), '[{"result": "x"}]\n', False), ('pair other order', s1(dict(A1, order='setter-first')), s2(B1), False)]
+    for name, r1, r2, want in pcases:
+        got, line = pair(r1, r2, 'off-first')
+        if green_ok:
+            got = True
+        if got != want:
+            bad.append(f'{name}: got {got} ({line[:100]})')
     for name, raw, stage, want in cases:
         got, line = report(raw, stage)
         if green_ok:
@@ -1259,7 +1330,9 @@ def selftest(green_ok=False):
     muts = [('guard removed', f'{REL}/harness-s3a-controls-fix.sql', '/*REFUSE:hosted*/', ''),
             ('a COMMIT added', f'{REL}/harness-s3a-c6-clean.sql', "DO $c6$ BEGIN", "COMMIT;\nDO $c6$ BEGIN"),
             ('a cancel handler', f'{REL}/harness-s3a-r0.sql', 'DECLARE v jsonb;\nBEGIN', 'DECLARE v jsonb;\nBEGIN\n  BEGIN NULL; EXCEPTION WHEN query_canceled THEN NULL; END;'),
-            ('placeholder refusal removed', MIG, NAS_MARKER, "true")]
+            ('placeholder refusal removed', MIG, NAS_MARKER, "true"),
+            ('a statement that cannot run in a transaction', MIG, 'CREATE INDEX IF NOT EXISTS cloud_account_notices_user_idx',
+             'CREATE INDEX CONCURRENTLY IF NOT EXISTS cloud_account_notices_user_idx')]
     for name, p, a, b in muts:
         t = dict(OUTS)
         if a not in t[p]:
@@ -1294,6 +1367,10 @@ if __name__ == '__main__':
         sys.exit(0 if ok else 1)
     if cmd[:1] == ['report'] and len(cmd) == 3:
         ok, line = report(open(cmd[1], encoding='utf-8').read(), cmd[2])
+        print(line)
+        sys.exit(0 if ok else 1)
+    if cmd[:1] == ['pair'] and len(cmd) == 4:
+        ok, line = pair(open(cmd[2], encoding='utf-8').read(), open(cmd[3], encoding='utf-8').read(), cmd[1])
         print(line)
         sys.exit(0 if ok else 1)
     if cmd[:1] == ['selftest']:

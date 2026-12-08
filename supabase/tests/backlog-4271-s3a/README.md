@@ -52,7 +52,7 @@ Mutants (`MUTANTS` in gen.py; the units each must turn red):
 - `ready_nocoalesce` (_cloud_scope_ready, md5 `06dc9e850ab337ebba6b066b12ca804d`): a missing switch row reads NULL -> G5_switch_row_missing
 - `active_copy` (set_my_cloud_message_scope, md5 `d331019743fcc37e45d14e677ffe201d`): the turn-off rule copied: no active computer lets any computer raise -> G4_active_computer
 - `lower_gated` (set_my_cloud_message_scope, md5 `359d75f420ee5d00bd94c3c657234115`): lower and narrow gated like a raise -> G4_active_computer
-- `imp_late` (set_my_cloud_message_scope, md5 `68b8db4d836c29a5fe27263fad6e2e82`): the support-session check missing -> SET_IMP_refused_before_write
+- `imp_late` (set_my_cloud_message_scope, md5 `e941bb0bf401a6ab05bf76e4410dae45`): the support-session check moved below the request expiry (a write before the refusal) -> SET_IMP_refused_before_write
 - `notice_on_repeat` (set_my_cloud_message_scope, md5 `3392538abdf1dfe59cd6228f484d28e4`): a notice written for a repeated call -> NOT1_GEN_sequence
 - `gen_not_raised` (set_my_cloud_message_scope, md5 `456d6d6b9734cafdf8ff0c8ae7f36503`): the setter does not raise the generation -> NOT1_GEN_sequence, SET_IMP_refused_before_write, ST1_state_keys
 - `off_gen_kept` (set_my_cloud_autosave, md5 `c7d9f2510a391a7fe94a5693a3faaeb6`): a turn-off keeps the generation -> OFF2_reset_on_turn_off, NOT1_GEN_sequence
@@ -60,7 +60,7 @@ Mutants (`MUTANTS` in gen.py; the units each must turn red):
 - `off_no_delete` (set_my_cloud_autosave, md5 `da009cc69aa30cecb2106a90dd7ec228`): a turn-off leaves the messages -> R1_turn_off_deletes_in_call, PURGE2_no_live_job_in_call
 - `on_no_purge_check` (set_my_cloud_autosave, md5 `cf317c6c5a2f23e639afcaad7e60c3ff`): turning on while a purge is owed -> PURGE1_batched_turn_off
 - `batched_no_job` (set_my_cloud_autosave, md5 `0d4c2f7fc31f94ffe3c0beb57e4fc42f`): the batched path without a live erase job -> PURGE2_no_live_job_in_call, R1_turn_off_deletes_in_call
-- `purge_all_owners` (cloud_off_purge, md5 `5400957359beed44a51bbec124966da9`): the purge reads every owner -> PURGE1_batched_turn_off
+- `purge_all_owners` (cloud_off_purge, md5 `f792087759c259f74628c4669581a962`): the purge batch not keyed by the owner (another owner's row, first in key order, is deleted) -> PURGE1_batched_turn_off
 
 C6 variants: `clean`, `grant_setter_anon`, `grant_purge_authenticated`, `helper_public`, `notices_rls_off`, `purges_select_authenticated`, `column_write_authenticated`, `purge_names_settings`, `setter_not_definer`, `step_written_elsewhere`, `run_twice`.
 

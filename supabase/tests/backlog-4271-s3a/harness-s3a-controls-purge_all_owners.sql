@@ -840,7 +840,7 @@ CREATE FUNCTION pg_temp.sc(k text, inst text, scope text, td int, ed int, nv int
                          pg_temp.s(k), pg_temp.s(inst), scope, td::text, ed::text, nv::text)
 $h$;
 CREATE FUNCTION pg_temp.st(k text) RETURNS jsonb LANGUAGE sql AS $h$
-  SELECT pg_temp.as_user(k, 'get_my_cloud_autosave_state', '')
+  SELECT pg_temp.j(pg_temp.call_as(pg_temp.f(k), 'SELECT public.get_my_cloud_autosave_state()', 'authenticated'))
 $h$;
 CREATE FUNCTION pg_temp.off(k text, inst text) RETURNS jsonb LANGUAGE sql AS $h$
   SELECT pg_temp.as_user(k, 'set_my_cloud_autosave', '%L::uuid, %L::boolean, %L::integer, %L::uuid', pg_temp.s(k), 'false', NULL, pg_temp.s(inst))
@@ -945,7 +945,7 @@ BEGIN
     AND (pg_temp.srow('A') ->> 'enabled')::boolean AND pg_temp.msgs_of('A') = 1 AND pg_temp.notices('A') = '[]', NULL);
 END
 $fx$;
--- MUTANT purge_all_owners: the purge reads every owner. Created directly after the migration text (its post-check would refuse it).
+-- MUTANT purge_all_owners: the purge batch not keyed by the owner (another owner's row, first in key order, is deleted). Created directly after the migration text (its post-check would refuse it).
 CREATE OR REPLACE FUNCTION public.cloud_off_purge(p_run_id uuid, p_dry_run boolean, p_limit integer)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
 DECLARE v_mode text; v_ended timestamptz; v_owner uuid; v_cap bigint := public._cloud_off_inline_max_bytes();
@@ -977,7 +977,7 @@ BEGIN
        LIMIT v_lim)
     DELETE FROM public.cloud_messages m
      USING c
-     WHERE m.id = c.id AND m.owner_user_id = v_owner AND (c.n = 1 OR c.run <= v_cap);           /*PURGE:batch*/
+     WHERE m.id = c.id AND (c.n = 1 OR c.run <= v_cap);           /*PURGE:batch*/
     GET DIAGNOSTICS v_n = ROW_COUNT;
     IF NOT EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.owner_user_id = v_owner) THEN
       DELETE FROM public.cloud_off_purges p WHERE p.owner_user_id = v_owner;                     /*PURGE:done*/
@@ -991,7 +991,7 @@ BEGIN
 END $f$;
 DO $mut$
 BEGIN
-  IF (SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('public.cloud_off_purge(uuid,boolean,integer)')) IS DISTINCT FROM '5400957359beed44a51bbec124966da9' THEN
+  IF (SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('public.cloud_off_purge(uuid,boolean,integer)')) IS DISTINCT FROM 'f792087759c259f74628c4669581a962' THEN
     RAISE EXCEPTION 'MUTANT purge_all_owners NOT APPLIED';
   END IF;
 END
@@ -1126,16 +1126,19 @@ BEGIN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('G5_switch_row_missing', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   BEGIN
-    DECLARE a jsonb; b jsonb; c jsonb;
+    DECLARE a jsonb; b jsonb; c jsonb; r1 boolean; n1 jsonb; g1 int;
     BEGIN
       PERFORM pg_temp.ready();
       INSERT INTO public.impersonation_sessions (admin_user_id, target_user_id, status, expires_at, session_expires_at)
       VALUES (pg_temp.f('A'), pg_temp.f('B'), 'active', now() + interval '1 hour', now() + interval '1 hour');
       a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);
       b := pg_temp.sc('A', 'IA', 'deal', NULL, NULL, NULL);
+      r1 := pg_temp.req_live();
+      n1 := pg_temp.notices('A');
+      g1 := (pg_temp.srow('A') ->> 'gen')::int;
       UPDATE public.impersonation_sessions SET session_expires_at = now() - interval '1 second' WHERE admin_user_id = pg_temp.f('A');
       c := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);
-      res := res || jsonb_build_object('SET_IMP_refused_before_write', pg_temp.pass(a ->> 'error' = 'impersonating' AND b ->> 'error' = 'impersonating' AND c ->> 'ok' = 'true' AND c ->> 'changed' = 'true' AND pg_temp.notices('A') = '["level_raised"]' AND (pg_temp.srow('A') ->> 'gen')::int = 1, left((jsonb_build_object('a', a, 'b', b, 'c', c))::text, 900)));
+      res := res || jsonb_build_object('SET_IMP_refused_before_write', pg_temp.pass(a ->> 'error' = 'impersonating' AND b ->> 'error' = 'impersonating' AND r1 AND n1 = '[]' AND g1 = 0 AND pg_temp.srow('A') IS NOT NULL AND c ->> 'ok' = 'true' AND c ->> 'changed' = 'true' AND pg_temp.notices('A') = '["level_raised"]' AND (pg_temp.srow('A') ->> 'gen')::int = 1, left((jsonb_build_object('a', a, 'b', b, 'r1', r1, 'n1', n1, 'g1', g1, 'c', c))::text, 900)));
       RAISE EXCEPTION 'undo-unit';
     END;
   EXCEPTION WHEN OTHERS THEN
@@ -1260,7 +1263,8 @@ BEGIN
     BEGIN
       PERFORM pg_temp.loose('A', 'IA', 'L1', 8);
       PERFORM pg_temp.loose('A', 'IA', 'L2', 8);
-      PERFORM pg_temp.loose('B', 'IB', 'LB', 1);
+      PERFORM pg_temp.put('IZ', '00000000-0000-0000-0000-000000000000');   -- sorts first in key order
+      PERFORM pg_temp.loose('B', 'IZ', 'LB', 1);
       PERFORM pg_temp.run('RL', 'live', 'ok', interval '30 minutes', true);
       fx := (SELECT count(*) FROM public.cloud_off_purges);
       b0 := pg_temp.msgs_of('B');

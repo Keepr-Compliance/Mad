@@ -1,0 +1,118 @@
+/**
+ * BACKLOG-4271 step 3, S3-A part 1 — migration 20261209100000 (message level setting). CI has no database: file text only.
+ *
+ * 1. The harness folder backlog-4271-s3a is registered in every list a harness folder must be in: roles.py FOLDERS,
+ *    result_detail.py SHARED and DBWIDE, the call-shape declaration, the apply-wrapper CASES and the CI gate lines.
+ *    Three of those lists have no test of their own that sees a missing folder.
+ * 2. The turn-off byte threshold: while the generator's THRESHOLD is the placeholder, the migration carries the marker
+ *    and its dry-run-only refusal, and the production post-check pins "threshold set" (which reads false until then).
+ * 3. The migration's service_role functions name none of the 19 relations of service-role-revoke-4265.test.ts, and the
+ *    level is written only through the setter's flag.
+ */
+
+import { readFileSync } from 'fs';
+import { join } from 'path';
+
+const REPO = join(__dirname, '../../..');
+const read = (p: string): string => readFileSync(join(REPO, p), 'utf8').replace(/\r\n?/g, '\n');
+const FOLDER = 'backlog-4271-s3a';
+const MIG = read('supabase/migrations/20261209100000_backlog_4271_message_scope_setting.sql');
+const GEN = read(`supabase/tests/${FOLDER}/gen.py`);
+
+describe('BACKLOG-4271 S3-A: the harness folder is in every list', () => {
+  it('roles.py FOLDERS', () => {
+    const t = read('supabase/tests/backlog-4263-sync2-t/roles.py');
+    const block = /^FOLDERS = \[([^\]]*)\]/m.exec(t);
+    expect(block).not.toBeNull();
+    expect((block as RegExpExecArray)[1]).toContain(`'${FOLDER}'`);
+  });
+
+  it('result_detail.py SHARED and DBWIDE (with the purge and the notice claim)', () => {
+    const t = read('supabase/tests/backlog-4263-sync2-t/result_detail.py');
+    const shared = /^SHARED = \(([^)]*)\)/m.exec(t);
+    expect(shared).not.toBeNull();
+    expect((shared as RegExpExecArray)[1]).toContain(`'${FOLDER}'`);
+    const dbwide = t.slice(t.indexOf('DBWIDE = {'), t.indexOf('}', t.indexOf('DBWIDE = {')));
+    expect(dbwide).toContain(`'${FOLDER}': ['cloud_off_purge', 'cloud_account_notice_claim', 'pg_temp.purge']`);
+  });
+
+  it('the call-shape declaration of its files and two-session files', () => {
+    const t = read('broker-portal/__tests__/migrations/call-shape-4263.test.ts');
+    expect(t).toContain(`it('${FOLDER}: every .sql file is declared and has its class\\'s shape'`);
+    expect(t).toContain(`readdirSync(join(T, '${FOLDER}'))`);
+    expect(t).toContain(`readdirSync(join(T, '${FOLDER}/two-session'))`);
+  });
+
+  it('the apply-wrapper CASES', () => {
+    const t = read('broker-portal/__tests__/migrations/apply-wrappers-4263.test.ts');
+    expect(t).toContain(`apply: 'supabase/tests/${FOLDER}/apply-20261209100000.sql',`);
+  });
+
+  it('the CI harness gates: check, selftest and the negative control', () => {
+    const t = read('.github/workflows/ci.yml');
+    expect(t).toContain(`gate "$T/${FOLDER}/gen.py" check`);
+    expect(t).toContain(`gate "$T/${FOLDER}/gen.py" selftest`);
+    expect(t).toContain(`negative "$T/${FOLDER}/gen.py" selftest --control-green-ok`);
+  });
+});
+
+describe('BACKLOG-4271 S3-A: the turn-off byte threshold', () => {
+  const placeholder = /^THRESHOLD = None$/m.test(GEN);
+
+  it('the generator either keeps the placeholder or sets a positive whole number', () => {
+    expect(placeholder || /^THRESHOLD = [1-9][0-9]*$/m.test(GEN)).toBe(true);
+  });
+
+  it('the placeholder marker and the dry-run-only refusal are in the migration exactly while the placeholder is', () => {
+    const marker = (MIG.match(/S3A_THRESHOLD_PLACEHOLDER/g) ?? []).length;
+    const refusal = MIG.includes("bad := bad || 'threshold not set'::text;");
+    expect(`${placeholder} ${marker} ${refusal}`).toBe(placeholder ? 'true 2 true' : 'false 0 false');
+  });
+
+  it('the production post-check of 20261209100000 pins the threshold as set', () => {
+    const pc = read('supabase/tests/backlog-4263-prod/postcheck-20261209100000.sql');
+    expect(pc).toContain('turn-off byte threshold set');
+    expect(pc).toContain("strpos(p.prosrc, 'S3A_THRESHOLD_PLACEHOLDER') = 0");
+  });
+});
+
+describe('BACKLOG-4271 S3-A: service_role bodies and the level gate', () => {
+  const RELS = ['cloud_deal_messages', 'cloud_deal_files', 'cloud_blobs', 'mcp_settings', 'mcp_redirect_allowlist', 'mcp_oauth_clients',
+    'mcp_authorization_requests', 'mcp_connections', 'mcp_authorization_codes', 'mcp_tokens', 'mcp_rate_counters', 'mcp_call_log',
+    'cloud_deals', 'cloud_deal_parties', 'cloud_deal_checklists', 'cloud_deal_checklist_items', 'cloud_autosave_settings',
+    'member_addons', 'mcp_call_log_id_seq'];
+  const body = (name: string): string => {
+    const start = MIG.indexOf(`CREATE OR REPLACE FUNCTION public.${name}(`);
+    expect(start).toBeGreaterThan(0);
+    const open = MIG.indexOf('AS $f$', start) + 'AS $f$'.length;
+    return MIG.slice(open, MIG.indexOf('$f$;', open));
+  };
+
+  it('every function granted to service_role in this migration names none of the 19 relations', () => {
+    const granted = [...MIG.matchAll(/^GRANT EXECUTE ON FUNCTION public\.(\w+)\([^)]*\) TO service_role;$/gm)].map((m) => m[1]).sort();
+    expect(granted).toEqual(['cloud_account_notice_claim', 'cloud_account_notice_done', 'cloud_off_purge']);
+    for (const f of granted) {
+      const hits = RELS.filter((r) => new RegExp(`\\b${r}\\b`).test(body(f)));
+      expect(`${f}: ${hits.join(',')}`).toBe(`${f}: `);
+    }
+  });
+
+  it('the setter sets the flag on just before its one settings write and off right after', () => {
+    const b = body('set_my_cloud_message_scope');
+    const on = b.indexOf("set_config('keepr.scope_setter', 'on', true)");
+    const write = b.indexOf('UPDATE public.cloud_autosave_settings x');
+    const off = b.indexOf("set_config('keepr.scope_setter', 'off', true)");
+    expect(on).toBeGreaterThan(0);
+    expect(on < write && write < off).toBe(true);
+    expect((b.match(/UPDATE public\.cloud_autosave_settings/g) ?? []).length).toBe(1);
+    expect(body('_cloud_message_scope_gate')).toContain("current_setting('keepr.scope_setter', true) = 'on'");
+  });
+
+  it('the impersonation refusal comes before every write in the setter', () => {
+    const b = body('set_my_cloud_message_scope');
+    const imp = b.indexOf('_mcp_impersonating(v_uid)');
+    const firstWrite = Math.min(...['UPDATE public.', 'INSERT INTO public.', 'DELETE FROM public.'].map((w) => b.indexOf(w)).filter((i) => i >= 0));
+    expect(imp).toBeGreaterThan(0);
+    expect(imp).toBeLessThan(firstWrite);
+  });
+});

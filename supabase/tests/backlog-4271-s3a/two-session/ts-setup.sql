@@ -227,7 +227,7 @@ CREATE FUNCTION pg_temp.sc(k text, inst text, scope text, td int, ed int, nv int
                          pg_temp.s(k), pg_temp.s(inst), scope, td::text, ed::text, nv::text)
 $h$;
 CREATE FUNCTION pg_temp.st(k text) RETURNS jsonb LANGUAGE sql AS $h$
-  SELECT pg_temp.as_user(k, 'get_my_cloud_autosave_state', '')
+  SELECT pg_temp.j(pg_temp.call_as(pg_temp.f(k), 'SELECT public.get_my_cloud_autosave_state()', 'authenticated'))
 $h$;
 CREATE FUNCTION pg_temp.off(k text, inst text) RETURNS jsonb LANGUAGE sql AS $h$
   SELECT pg_temp.as_user(k, 'set_my_cloud_autosave', '%L::uuid, %L::boolean, %L::integer, %L::uuid', pg_temp.s(k), 'false', NULL, pg_temp.s(inst))

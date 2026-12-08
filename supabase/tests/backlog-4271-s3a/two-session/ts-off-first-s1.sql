@@ -223,15 +223,16 @@ BEGIN
   IF v_uid IS NULL OR current_setting('transaction_isolation') <> 'read committed' THEN
     RAISE EXCEPTION 'S3A_TS_REFUSED fixture owner missing or not READ COMMITTED';
   END IF;
-  PERFORM pg_advisory_xact_lock(427101);
   a := pg_temp.j(pg_temp.call_as(v_uid, format('SELECT to_jsonb(public.set_my_cloud_autosave(%L::uuid, false, NULL::integer, NULL::uuid))', v_uid), 'authenticated'));
+  PERFORM pg_advisory_xact_lock(427101);
   -- hold: wait (at most 15 s) until a backend is blocked by this one
   t0 := clock_timestamp();
   LOOP
-    SELECT a.pid INTO other FROM pg_catalog.pg_stat_activity a WHERE pg_backend_pid() = ANY (pg_catalog.pg_blocking_pids(a.pid)) LIMIT 1;
+    SELECT x.pid INTO other FROM pg_catalog.pg_stat_activity x WHERE pg_backend_pid() = ANY (pg_catalog.pg_blocking_pids(x.pid)) LIMIT 1;
     EXIT WHEN other IS NOT NULL OR clock_timestamp() - t0 > interval '15 seconds';
     PERFORM pg_sleep(0.05);
   END LOOP;
+  IF other IS NOT NULL THEN PERFORM pg_sleep(1.0); END IF;   -- session 2 waits at least this long on the settings row
   RAISE EXCEPTION 'S3A_TS_S1 %', jsonb_build_object('order', 'off-first', 'answer_ok', a IS NOT NULL AND (a ->> 'ok' = 'true' OR a ->> 'success' = 'true'),
                                                     'seen_blocked', other IS NOT NULL, 'held_ms', (extract(epoch FROM clock_timestamp() - t0) * 1000)::int)::text;
 END

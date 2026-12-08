@@ -840,7 +840,7 @@ CREATE FUNCTION pg_temp.sc(k text, inst text, scope text, td int, ed int, nv int
                          pg_temp.s(k), pg_temp.s(inst), scope, td::text, ed::text, nv::text)
 $h$;
 CREATE FUNCTION pg_temp.st(k text) RETURNS jsonb LANGUAGE sql AS $h$
-  SELECT pg_temp.as_user(k, 'get_my_cloud_autosave_state', '')
+  SELECT pg_temp.j(pg_temp.call_as(pg_temp.f(k), 'SELECT public.get_my_cloud_autosave_state()', 'authenticated'))
 $h$;
 CREATE FUNCTION pg_temp.off(k text, inst text) RETURNS jsonb LANGUAGE sql AS $h$
   SELECT pg_temp.as_user(k, 'set_my_cloud_autosave', '%L::uuid, %L::boolean, %L::integer, %L::uuid', pg_temp.s(k), 'false', NULL, pg_temp.s(inst))
@@ -945,7 +945,7 @@ BEGIN
     AND (pg_temp.srow('A') ->> 'enabled')::boolean AND pg_temp.msgs_of('A') = 1 AND pg_temp.notices('A') = '[]', NULL);
 END
 $fx$;
--- MUTANT imp_late: the support-session check missing. Created directly after the migration text (its post-check would refuse it).
+-- MUTANT imp_late: the support-session check moved below the request expiry (a write before the refusal). Created directly after the migration text (its post-check would refuse it).
 CREATE OR REPLACE FUNCTION public.set_my_cloud_message_scope(p_expected_user_id uuid, p_source_install_id uuid, p_scope text,
                                                            p_text_days integer, p_email_days integer, p_scope_notice integer)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
@@ -1001,6 +1001,9 @@ BEGIN
   END IF;
   UPDATE public.mcp_authorization_requests r SET expires_at = '-infinity'                                /*SCOPE:requests*/
    WHERE r.claimed_by = v_uid AND r.status = 'pending' AND r.expires_at > now();
+  IF public._mcp_impersonating(v_uid) IS NOT FALSE THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'impersonating');
+  END IF;
   PERFORM set_config('keepr.scope_setter', 'on', true);                                                  /*SCOPE:flag_on*/
   UPDATE public.cloud_autosave_settings x
      SET message_scope = p_scope, scope_text_days = p_text_days, scope_email_days = p_email_days,
@@ -1020,7 +1023,7 @@ BEGIN
 END $f$;
 DO $mut$
 BEGIN
-  IF (SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('public.set_my_cloud_message_scope(uuid,uuid,text,integer,integer,integer)')) IS DISTINCT FROM '68b8db4d836c29a5fe27263fad6e2e82' THEN
+  IF (SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('public.set_my_cloud_message_scope(uuid,uuid,text,integer,integer,integer)')) IS DISTINCT FROM 'e941bb0bf401a6ab05bf76e4410dae45' THEN
     RAISE EXCEPTION 'MUTANT imp_late NOT APPLIED';
   END IF;
 END
@@ -1155,16 +1158,19 @@ BEGIN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('G5_switch_row_missing', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   BEGIN
-    DECLARE a jsonb; b jsonb; c jsonb;
+    DECLARE a jsonb; b jsonb; c jsonb; r1 boolean; n1 jsonb; g1 int;
     BEGIN
       PERFORM pg_temp.ready();
       INSERT INTO public.impersonation_sessions (admin_user_id, target_user_id, status, expires_at, session_expires_at)
       VALUES (pg_temp.f('A'), pg_temp.f('B'), 'active', now() + interval '1 hour', now() + interval '1 hour');
       a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);
       b := pg_temp.sc('A', 'IA', 'deal', NULL, NULL, NULL);
+      r1 := pg_temp.req_live();
+      n1 := pg_temp.notices('A');
+      g1 := (pg_temp.srow('A') ->> 'gen')::int;
       UPDATE public.impersonation_sessions SET session_expires_at = now() - interval '1 second' WHERE admin_user_id = pg_temp.f('A');
       c := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);
-      res := res || jsonb_build_object('SET_IMP_refused_before_write', pg_temp.pass(a ->> 'error' = 'impersonating' AND b ->> 'error' = 'impersonating' AND c ->> 'ok' = 'true' AND c ->> 'changed' = 'true' AND pg_temp.notices('A') = '["level_raised"]' AND (pg_temp.srow('A') ->> 'gen')::int = 1, left((jsonb_build_object('a', a, 'b', b, 'c', c))::text, 900)));
+      res := res || jsonb_build_object('SET_IMP_refused_before_write', pg_temp.pass(a ->> 'error' = 'impersonating' AND b ->> 'error' = 'impersonating' AND r1 AND n1 = '[]' AND g1 = 0 AND pg_temp.srow('A') IS NOT NULL AND c ->> 'ok' = 'true' AND c ->> 'changed' = 'true' AND pg_temp.notices('A') = '["level_raised"]' AND (pg_temp.srow('A') ->> 'gen')::int = 1, left((jsonb_build_object('a', a, 'b', b, 'r1', r1, 'n1', n1, 'g1', g1, 'c', c))::text, 900)));
       RAISE EXCEPTION 'undo-unit';
     END;
   EXCEPTION WHEN OTHERS THEN
@@ -1289,7 +1295,8 @@ BEGIN
     BEGIN
       PERFORM pg_temp.loose('A', 'IA', 'L1', 8);
       PERFORM pg_temp.loose('A', 'IA', 'L2', 8);
-      PERFORM pg_temp.loose('B', 'IB', 'LB', 1);
+      PERFORM pg_temp.put('IZ', '00000000-0000-0000-0000-000000000000');   -- sorts first in key order
+      PERFORM pg_temp.loose('B', 'IZ', 'LB', 1);
       PERFORM pg_temp.run('RL', 'live', 'ok', interval '30 minutes', true);
       fx := (SELECT count(*) FROM public.cloud_off_purges);
       b0 := pg_temp.msgs_of('B');
