@@ -243,6 +243,7 @@ import { registerFeatureGateHandlers } from "./handlers/featureGateHandlers";
 // BACKLOG-4120: Learn mode ("Help Keepr learn"). Separate from AI detection.
 import { registerLearnModeHandlers } from "./handlers/learnModeHandlers";
 import { installCloudSync } from "./handlers/cloudSyncHandlers";
+import { installMenuBar } from "./bootstrap/installMenuBar";
 import { registerLearnSuppressHandlers } from "./handlers/learnSuppressHandlers";
 import { openQuestionAttachment } from "./services/learnAttachmentDownload";
 import { registerEntitlementHandlers } from "./handlers/entitlementHandlers";
@@ -2042,6 +2043,8 @@ app.whenReady().then(async () => {
   } catch {
     log.warn("[CloudSync] install threw");
   }
+  // BACKLOG-4274 P5a: the menu-bar icon (macOS; shown while Keepr Cloud is on here). Never throws.
+  installMenuBar({ createWindow });
 
   // Register per-transaction paywall entitlement handlers (BACKLOG-2006a)
   registerEntitlementHandlers();
