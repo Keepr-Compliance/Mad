@@ -186,7 +186,8 @@ const PENDING_B = {
   subscriptionStatus: "trial",
 };
 const PENDING_A = { ...PENDING_B, supabaseId: "supabase-a", email: "a@example.com" };
-const STORED_A = { id: "local-a", email: "a@example.com", oauth_id: "oauth-a" };
+// BACKLOG-4274 (L3b): the users_local row provisionDeepLinkLogin writes (id and oauth_id = the Supabase id).
+const STORED_A = { id: "supabase-a", email: "a@example.com", oauth_id: "supabase-a" };
 const LOCAL_B = { id: "supabase-b", email: "b@example.com", oauth_provider: "google", subscription_tier: "free", subscription_status: "trial" };
 const LOCAL_A = { ...LOCAL_B, id: "local-a", email: "a@example.com" };
 const AUTH = { userId: "supabase-b", accessToken: "at", refreshToken: "rt" };
@@ -209,6 +210,15 @@ describe("BACKLOG-4274 check 4: a pending sign-in drained while the window is lo
     await h.initHandler();
     expect(h.mockProvisionDeepLinkSignIn).toHaveBeenCalledWith(PENDING_A);
     expect(h.mockSaveSession).toHaveBeenCalledTimes(1);
+    expect(h.isLocked()).toBe(true);
+  });
+
+  it("BACKLOG-4274 (L3b): locked as A, pending user with another id but A's e-mail: dropped", async () => {
+    const sameEmail = { ...PENDING_B, email: "a@example.com" };
+    const h = setup({ pendingUser: sameEmail, createdLocalUser: LOCAL_B, authSession: AUTH, locked: true, storedUser: STORED_A });
+    await h.initHandler();
+    expect(h.mockProvisionDeepLinkSignIn).not.toHaveBeenCalled();
+    expect(h.mockSaveSession).not.toHaveBeenCalled();
     expect(h.isLocked()).toBe(true);
   });
 

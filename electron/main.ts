@@ -275,12 +275,9 @@ import {
   accountFromAccessToken,
   finishLockedSignIn,
   lockedSignInError,
-  refuseUnlockFor,
-  refusesLegacyCallback,
   restoreLockedSdkSession,
-  snapshotLockedSdkSession,
 } from "./services/windowLock/unlockSignIn";
-import { isWindowLocked } from "./services/windowLock/lockState";
+import { beginSignInCallback } from "./services/windowLock/signInCallbackLock";
 import sessionService from "./services/sessionService";
 import submissionService from "./services/submissionService";
 import {
@@ -513,6 +510,8 @@ async function claimTokensFromEdgeFunction(claimId: string): Promise<{
  * @param url - The deep link URL to process
  */
 async function handleDeepLinkCallback(url: string): Promise<void> {
+  // BACKLOG-4274 (L3b): the lock is read once, here; every lock decision below uses this value.
+  const signInLock = beginSignInCallback();
   try {
     const parsed = new URL(url);
 
@@ -593,7 +592,7 @@ async function handleDeepLinkCallback(url: string): Promise<void> {
         refreshToken = claimed.refresh_token;
       } else {
         // BACKLOG-4274 (L3): while the window is locked only the claim-code format is accepted.
-        if (refusesLegacyCallback()) {
+        if (signInLock.refusesLegacyFormat()) {
           log.warn("[DeepLink] Callback in the legacy format refused while the window is locked");
           sendToRenderer("auth:deep-link-error", lockedSignInError("legacy_format"));
           return;
@@ -654,13 +653,13 @@ async function handleDeepLinkCallback(url: string): Promise<void> {
       // TASK-1507: Step 1 - Verify tokens and establish session using setSession()
       // Per SR Engineer review: Use setSession() instead of getUser() for proper session establishment
       // BACKLOG-4274 (L3) check 1: while locked, only the locked account may sign in.
-      const lockedRefusal = await refuseUnlockFor(accountFromAccessToken(accessToken));
+      const lockedRefusal = await signInLock.refuse(accountFromAccessToken(accessToken));
       if (lockedRefusal) {
         log.warn("[DeepLink] Sign-in refused while the window is locked:", lockedRefusal);
         sendToRenderer("auth:deep-link-error", lockedSignInError(lockedRefusal));
         return;
       }
-      const lockedSdkSnapshot = await snapshotLockedSdkSession();
+      const lockedSdkSnapshot = await signInLock.snapshotSdkSession();
 
       log.info("[DeepLink] Setting session with tokens...");
       // BACKLOG-3555: before main's identity changes (see signInState.ts).
@@ -798,7 +797,7 @@ async function handleDeepLinkCallback(url: string): Promise<void> {
 
       if (databaseService.isInitialized()) {
         // BACKLOG-4274 (L3) check 2: the verified account, before anything is written.
-        const refusedBeforeSave = await refuseUnlockFor({ id: user.id, email: userEmail });
+        const refusedBeforeSave = await signInLock.refuse({ id: user.id });
         if (refusedBeforeSave) {
           log.warn("[DeepLink] Sign-in refused before save while the window is locked:", refusedBeforeSave);
           await restoreLockedSdkSession(lockedSdkSnapshot);
@@ -853,7 +852,7 @@ async function handleDeepLinkCallback(url: string): Promise<void> {
                 access_token: accessToken,
                 refresh_token: refreshToken,
               },
-            }, { keepPreviousFileOnFailure: isWindowLocked() }); // BACKLOG-4274 (L3): see signInState.ts
+            }, { keepPreviousFileOnFailure: signInLock.keepPreviousFileOnFailure() }); // BACKLOG-4274 (L3): see signInState.ts
             lockedSignInSaved = saved;
             if (saved) {
               log.info("[DeepLink] Session saved successfully with Supabase tokens");
@@ -871,7 +870,7 @@ async function handleDeepLinkCallback(url: string): Promise<void> {
         }
       } else {
         // BACKLOG-4274 (L3) check 3: while locked, nothing is deferred to the database open.
-        const refusedBeforeDefer = await refuseUnlockFor({ id: user.id, email: userEmail }, { databaseOpen: false });
+        const refusedBeforeDefer = await signInLock.refuse({ id: user.id }, { databaseOpen: false });
         if (refusedBeforeDefer) {
           log.warn("[DeepLink] Sign-in refused (database closed) while the window is locked:", refusedBeforeDefer);
           await restoreLockedSdkSession(lockedSdkSnapshot);
@@ -889,7 +888,7 @@ async function handleDeepLinkCallback(url: string): Promise<void> {
 
       // BACKLOG-4274 (L3): a sign-in at the lock screen ends here. Only a saved
       // session ends the lock (main reloads the window, which then restores it).
-      if (isWindowLocked()) {
+      if (signInLock.locked) {
         finishLockedSignIn(lockedSignInSaved, sendToRenderer);
         return;
       }
@@ -991,6 +990,8 @@ async function handleDeepLinkCallback(url: string): Promise<void> {
       error: "Authentication failed",
       code: "UNKNOWN_ERROR",
     });
+  } finally {
+    signInLock.end();
   }
 }
 
