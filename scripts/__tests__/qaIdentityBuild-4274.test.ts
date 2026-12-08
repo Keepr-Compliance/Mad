@@ -108,10 +108,18 @@ const ALLOWED_SCRIPTS = new Set([
 ]);
 const PACKAGER_LINE = "run: npx electron-builder --config electron-builder.qa.cjs --mac --publish never";
 
-function jobNames(t: string): string[] {
+/** The text under a top-level `jobs:` line, up to the next top-level key. */
+function jobsBlock(t: string): string | null {
   const at = t.indexOf("\njobs:\n");
-  if (at === -1) return [];
-  return [...t.slice(at + 7).matchAll(/^ {2}([A-Za-z0-9_-]+):\s*$/gm)].map((m) => m[1]);
+  if (at === -1) return null;
+  const rest = t.slice(at + 7);
+  const next = rest.search(/^\S/m);
+  return next === -1 ? rest : rest.slice(0, next);
+}
+
+function jobNames(t: string): string[] {
+  const block = jobsBlock(t);
+  return block === null ? [] : [...block.matchAll(/^ {2}([A-Za-z0-9_-]+):\s*$/gm)].map((m) => m[1]);
 }
 
 function stepNames(t: string): string[] {
@@ -144,6 +152,10 @@ function checkWorkflow(text: string): string[] {
 
   // Structure: one job, no environment, no reusable workflow, pinned runner.
   const jobs = jobNames(t);
+  // R1: every two-space line under jobs: is a bare job name (nothing after the colon).
+  for (const m of (jobsBlock(t) ?? "").matchAll(/^ {2}(?! )(.*)$/gm)) {
+    if (!/^[A-Za-z0-9_-]+:$/.test(m[1])) errs.push(`job line is not a bare job name: ${m[1]}`);
+  }
   if (jobs.length !== 1) errs.push(`expected exactly one job, found ${jobs.length}`);
   if (/^\s*environment:/m.test(t)) errs.push("environment: present");
   if (/^ {4}uses:/m.test(t)) errs.push("job-level uses: (reusable workflow) present");
@@ -152,6 +164,10 @@ function checkWorkflow(text: string): string[] {
   const runsOn = [...t.matchAll(/^\s*runs-on:\s*(.+?)\s*$/gm)].map((m) => m[1].replace(/^["']|["']$/g, ""));
   if (runsOn.length !== 1 || runsOn[0] !== RUNNER.label) errs.push(`runs-on is not exactly ${RUNNER.label}`);
   if (/^ {4}strategy:/m.test(t)) errs.push("matrix strategy present");
+
+  // R2: no one-line (flow) mapping or sequence values. R3: no anchors, aliases or merge keys.
+  if (/:[ \t]*[[{]|^[ \t]*(?:-[ \t]+)?[[{]/m.test(t)) errs.push("flow-style mapping or sequence present");
+  if (/(?:^|[:,-])[ \t]*[&*][A-Za-z_][\w-]*/m.test(t) || /^[ \t]*(?:-[ \t]+)?<<[ \t]*:/m.test(t)) errs.push("YAML anchor, alias or merge key present");
 
   // Actions: pinned set only.
   for (const m of t.matchAll(/uses:\s*([^\s#]+)/g)) {
@@ -183,7 +199,7 @@ function checkWorkflow(text: string): string[] {
   if (nodeShells.length !== 1 || nodeShells[0] !== "node {0}") errs.push("expected exactly one shell: node {0} step (the marker)");
 
   // Anything that reaches a feed or a release.
-  if (/(^|[\s;|&(])gh\s/m.test(t)) errs.push("gh command present");
+  if (/(^|[\s;|&("'])gh\s/m.test(t)) errs.push("gh command present");
   if (/\b(curl|wget)\b/.test(t)) errs.push("curl/wget present");
   if (/keepr-releases|keepr-feed|publish-feed|SCRATCH_FEED|feed-preflight|KEEPR_QA_BUILD|latest-mac\.yml|\.blockmap/.test(t)) {
     errs.push("feed, update-metadata or QA-fuse name present");
@@ -268,6 +284,13 @@ describe("BACKLOG-4274 P5c QA-identity build", () => {
       ["environment:", "    timeout-minutes: 60\n", "    timeout-minutes: 60\n    environment: feed-beta\n"],
       ["secrets: inherit", "    timeout-minutes: 60\n", "    timeout-minutes: 60\n    secrets: inherit\n"],
       ["a job-level uses: (reusable workflow)", "jobs:\n", "jobs:\n  feed:\n    uses: ./.github/workflows/release.yml\n"],
+      ["a second job written in one-line style", "          retention-days: 7\n", "          retention-days: 7\n  extra: {runs-on: ubuntu-latest, steps: [{run: \"gh api user\"}]}\n"],
+      ["a quoted gh command in a step", UPLOAD, extraStep("        run: \"gh api user\"\n")],
+      ["a job line with a value after the colon", "jobs:\n", "jobs:\n  extra: other\n"],
+      ["a YAML anchor", "    timeout-minutes: 60\n", "    timeout-minutes: &t 60\n"],
+      ["a YAML alias", "    timeout-minutes: 60\n", "    timeout-minutes: 60\n    spare: *t\n"],
+      ["a YAML merge key", "    timeout-minutes: 60\n", "    timeout-minutes: 60\n    <<: *t\n"],
+      ["a flow-style sequence value", "    timeout-minutes: 60\n", "    timeout-minutes: 60\n    spare: [a, b]\n"],
       ["a second job", "jobs:\n", "jobs:\n  other:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n"],
       ["the Keepr.app literal", `"${APP}"\n\n      - name: Verify the package ships`, `"${APP}" release/mac/Keepr.app\n\n      - name: Verify the package ships`],
       ["runs-on not the recorded label", "    runs-on: macos-26\n", "    runs-on: macos-15\n"],
