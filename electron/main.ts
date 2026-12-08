@@ -243,7 +243,6 @@ import { registerFeatureGateHandlers } from "./handlers/featureGateHandlers";
 // BACKLOG-4120: Learn mode ("Help Keepr learn"). Separate from AI detection.
 import { registerLearnModeHandlers } from "./handlers/learnModeHandlers";
 import { installCloudSync } from "./handlers/cloudSyncHandlers";
-import { installMenuBar } from "./bootstrap/installMenuBar";
 import { registerLearnSuppressHandlers } from "./handlers/learnSuppressHandlers";
 import { openQuestionAttachment } from "./services/learnAttachmentDownload";
 import { registerEntitlementHandlers } from "./handlers/entitlementHandlers";
@@ -317,6 +316,8 @@ import {
   registerDiagnosticLogHandlers,
   registerFailureLogHandlers,
 } from "./handlers";
+// BACKLOG-4274 P5a: the menu-bar icon.
+import { installMenuBar } from "./bootstrap/installMenuBar";
 
 // Configure logging for auto-updater.
 // BACKLOG-2898: capacity is explicit — the inherited 1 MB default rotated 19

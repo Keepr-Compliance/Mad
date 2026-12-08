@@ -263,6 +263,7 @@ export class BackgroundSyncScheduler implements InteractiveWalkPort {
       }
     }
     if (effect !== "neutral") void this.evaluate();
+    this.emitStatus();
   }
 
   onCloudSyncLocalOff(_e: CloudSyncLocalOffEvent): void {
@@ -331,10 +332,20 @@ export class BackgroundSyncScheduler implements InteractiveWalkPort {
     };
   }
 
-  /** P5a: called at the end of every tick. A listener that throws does not stop the others. */
+  /** P5a: called at the end of every tick and after every pass outcome. A listener that throws does not stop the others. */
   onStatusChanged(listener: () => void): () => void {
     this.statusListeners.add(listener);
     return () => this.statusListeners.delete(listener);
+  }
+
+  private emitStatus(): void {
+    for (const l of [...this.statusListeners]) {
+      try {
+        l();
+      } catch {
+        /* a listener fault never stops the scheduler */
+      }
+    }
   }
 
   /** Tests and diagnostics: users owed a full link. */
@@ -663,13 +674,7 @@ export class BackgroundSyncScheduler implements InteractiveWalkPort {
       if (this.tickAbort === tickAbort) this.tickAbort = null;
       this.tickRunning = false;
       if (!this.stopped && !this.deps.isQuitting()) void this.evaluate();
-      for (const l of [...this.statusListeners]) {
-        try {
-          l();
-        } catch {
-          /* a listener fault never stops the scheduler */
-        }
-      }
+      this.emitStatus();
     }
   }
 

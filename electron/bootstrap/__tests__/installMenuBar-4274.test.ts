@@ -175,6 +175,21 @@ describe("C-GATE-1: the icon follows the real scheduler's gate", () => {
   });
 });
 
+describe("the status line follows a pass outcome that leaves the gate unchanged", () => {
+  it("paused after a thrown pass, then another computer: the line changes with no tick in between", async () => {
+    const h = await world();
+    installMenuBar({ createWindow });
+    await h.onSettings(5);
+    await h.outcome("thrown");
+    expect(labels()[0]).toBe("[P5a-S5 problem — open Keepr]");
+    const ticks = h.texts.run.mock.calls.length;
+    await h.outcome("other_computer");
+    expect(h.scheduler.getGate().reason).toBe("paused_refused");
+    expect(h.texts.run.mock.calls.length).toBe(ticks);
+    expect(labels()[0]).toBe("[P5a-S2 paused — another computer is saving]");
+  });
+});
+
 describe("C-OFF-tray: Keepr Cloud off or not a Mac", () => {
   it("Keepr Cloud off here: no Tray is constructed", async () => {
     await world({ row: null });
