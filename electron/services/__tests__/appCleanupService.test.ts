@@ -10,12 +10,14 @@
  */
 
 const mockExit = jest.fn();
+const mockGetName = jest.fn(() => "keepr");
 jest.mock("electron", () => ({
   app: {
     get isPackaged() {
       return true;
     },
     getPath: jest.fn(() => "/tmp/test"),
+    getName: () => mockGetName(),
     exit: (...args: unknown[]) => mockExit(...args),
   },
 }));
@@ -94,6 +96,34 @@ describe("AppCleanupService", () => {
       expect(result.appPathUnsafe).toBe(false);
     });
 
+    // BACKLOG-4274 P5c: the QA build ("keepr-qa") removes its own caches only.
+    it("macOS: cache folders are named after the running app (QA build -> keepr-qa)", () => {
+      mockGetName.mockReturnValueOnce("keepr-qa");
+      const getPath = (name: string): string =>
+        ({
+          userData: "/Users/me/Library/Application Support/keepr-qa",
+          sessionData: "/Users/me/Library/Application Support/keepr-qa",
+          logs: "/Users/me/Library/Logs/keepr-qa",
+          home: "/Users/me",
+        }[name] ?? "");
+      // Both apps' caches exist; only the QA ones may be listed.
+      const existsSync = (p: string): boolean => p.startsWith("/Users/me/Library/Caches/");
+      const result = enumerateArtifacts({
+        platform: "darwin",
+        exePath: "/Applications/Keepr QA.app/Contents/MacOS/Keepr QA",
+        getPath: getPath as never,
+        existsSync,
+      });
+      expect(new Set(result.dataPaths)).toEqual(
+        new Set([
+          "/Users/me/Library/Application Support/keepr-qa",
+          "/Users/me/Library/Logs/keepr-qa",
+          "/Users/me/Library/Caches/keepr-qa",
+          "/Users/me/Library/Caches/keepr-qa-updater",
+        ]),
+      );
+    });
+
     it("macOS: non-existent updater caches are NOT injected", () => {
       const getPath = (name: string): string =>
         ({
@@ -109,6 +139,45 @@ describe("AppCleanupService", () => {
         existsSync: () => false,
       });
       expect(new Set(result.dataPaths)).toEqual(new Set(["/data/keepr"]));
+    });
+
+    it.each([
+      ["an empty string", ""],
+      ["whitespace only", "  "],
+    ])("macOS: %s as the app name lists no cache folder (never the Caches folder itself)", (_label, appName) => {
+      const getPath = (name: string): string =>
+        ({
+          userData: "/Users/me/Library/Application Support/keepr",
+          sessionData: "/Users/me/Library/Application Support/keepr",
+          logs: "/Users/me/Library/Logs/keepr",
+          home: "/Users/me",
+        }[name] ?? "");
+      const result = enumerateArtifacts({
+        platform: "darwin",
+        exePath: "/Applications/Keepr.app/Contents/MacOS/Keepr",
+        getPath: getPath as never,
+        existsSync: () => true,
+        appName,
+      });
+      expect(result.dataPaths.filter((p) => p.includes("/Library/Caches"))).toEqual([]);
+    });
+
+    it("macOS: app.getName() returning an empty string lists no cache folder", () => {
+      mockGetName.mockReturnValueOnce("");
+      const getPath = (name: string): string =>
+        ({
+          userData: "/Users/me/Library/Application Support/keepr",
+          sessionData: "/Users/me/Library/Application Support/keepr",
+          logs: "/Users/me/Library/Logs/keepr",
+          home: "/Users/me",
+        }[name] ?? "");
+      const result = enumerateArtifacts({
+        platform: "darwin",
+        exePath: "/Applications/Keepr.app/Contents/MacOS/Keepr",
+        getPath: getPath as never,
+        existsSync: () => true,
+      });
+      expect(result.dataPaths.filter((p) => p.includes("/Library/Caches"))).toEqual([]);
     });
 
     it("Windows: userData + %LOCALAPPDATA%\\keepr + keepr-updater (existence-checked superset)", () => {
@@ -254,6 +323,42 @@ describe("AppCleanupService", () => {
         "-s",
         "keepr Safe Storage",
       ]);
+    });
+
+    // BACKLOG-4274 P5c: a build under another name (the QA identity) must clear its
+    // own keychain item, never the installed app's "keepr Safe Storage".
+    it("macOS: the service is named after the running app (QA build -> keepr-qa Safe Storage)", async () => {
+      mockGetName.mockReturnValueOnce("keepr-qa");
+      const runCommand = jest.fn().mockResolvedValue(undefined);
+      await clearSecrets("darwin", runCommand);
+      expect(mockGetName).toHaveBeenCalled();
+      expect(runCommand.mock.calls).toEqual([
+        ["security", ["delete-generic-password", "-s", "keepr-qa Safe Storage"]],
+      ]);
+    });
+
+    it("macOS: an explicit app name wins over app.getName()", async () => {
+      const runCommand = jest.fn().mockResolvedValue(undefined);
+      await clearSecrets("darwin", runCommand, "keepr-qa");
+      expect(runCommand.mock.calls).toEqual([
+        ["security", ["delete-generic-password", "-s", "keepr-qa Safe Storage"]],
+      ]);
+    });
+
+    it.each([
+      ["an empty string", ""],
+      ["whitespace only", "   \t"],
+    ])("macOS: %s as the app name runs no keychain command", async (_label, name) => {
+      const runCommand = jest.fn().mockResolvedValue(undefined);
+      await expect(clearSecrets("darwin", runCommand, name)).resolves.toBeUndefined();
+      expect(runCommand).not.toHaveBeenCalled();
+    });
+
+    it("macOS: app.getName() returning an empty string runs no keychain command", async () => {
+      mockGetName.mockReturnValueOnce("");
+      const runCommand = jest.fn().mockResolvedValue(undefined);
+      await expect(clearSecrets("darwin", runCommand)).resolves.toBeUndefined();
+      expect(runCommand).not.toHaveBeenCalled();
     });
 
     it("macOS: swallows non-zero exit (entry absent)", async () => {

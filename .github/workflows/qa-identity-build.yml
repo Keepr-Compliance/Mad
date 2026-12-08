@@ -1,0 +1,222 @@
+name: QA identity build (BACKLOG-4274)
+
+# Builds a signed and notarised Mac app under the QA identity ("Keepr QA",
+# com.keeprcompliance.keepr.qa) that reads the TEST database. Started by hand only.
+# It publishes nothing: the app is kept as an artifact of the run for 7 days.
+#
+# Needs in the repository's Actions settings:
+#   secrets   QA_SUPABASE_URL, QA_SUPABASE_ANON_KEY   (the test project)
+#   variable  QA_BROKER_PORTAL_URL                    (the test portal)
+# The run stops at its first step when any of them is empty.
+#
+# scripts/__tests__/qaIdentityBuild-4274.test.ts pins what this file may contain
+# (an allow-list: secrets, actions, scripts, one packager call with --publish never).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-identity-build
+  cancel-in-progress: false
+
+jobs:
+  qa-macos:
+    name: QA identity build (macOS arm64)
+    # BACKLOG-3198: pinned label; must equal .github/macos-runner.json "label".
+    runs-on: macos-26
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.23.4'
+
+      # First, before anything is installed or signed: refuse a run without the
+      # test database settings, or with settings that point at production.
+      - name: Refuse to start without the QA database settings
+        env:
+          QA_SUPABASE_URL: ${{ secrets.QA_SUPABASE_URL }}
+          QA_SUPABASE_ANON_KEY: ${{ secrets.QA_SUPABASE_ANON_KEY }}
+          QA_BROKER_PORTAL_URL: ${{ vars.QA_BROKER_PORTAL_URL }}
+        run: node scripts/ci/check-qa-identity-build.mjs --settings
+
+      - name: Check the QA key against the test project
+        env:
+          QA_SUPABASE_URL: ${{ secrets.QA_SUPABASE_URL }}
+          QA_SUPABASE_ANON_KEY: ${{ secrets.QA_SUPABASE_ANON_KEY }}
+          QA_BROKER_PORTAL_URL: ${{ vars.QA_BROKER_PORTAL_URL }}
+        run: node scripts/ci/check-qa-identity-build.mjs --settings-live
+
+      - name: Print the ref and commit being built
+        run: |
+          echo "ref: ${GITHUB_REF}"
+          echo "sha: ${GITHUB_SHA}"
+
+      # BACKLOG-3198: refuse to sign on a macOS version nobody has recorded.
+      - name: Assert macOS runner matches the recorded version
+        run: node scripts/ci/check-macos-runner.mjs --host
+
+      - name: Install dependencies
+        run: npm install
+
+      # BACKLOG-4052: fetch node_modules/electron/dist (licence files are copied from it).
+      - name: Download Electron binary and assert licence files
+        run: node scripts/ci/ensure-electron-dist.js
+
+      - name: Verify offline pass public key is set
+        run: node scripts/ci/check-offline-pass-keys.mjs
+
+      - name: Build application
+        run: npm run build
+
+      # As release.yml, except that a missing or unusable certificate stops the
+      # run: the QA build is never packaged unsigned.
+      - name: Import Apple Certificate
+        id: import-cert
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          if [ -z "$MACOS_CERTIFICATE" ]; then
+            echo "::error::No signing certificate configured; the QA build is never unsigned"
+            exit 1
+          fi
+
+          KEYCHAIN_PATH=$RUNNER_TEMP/app-signing.keychain-db
+          KEYCHAIN_PASSWORD=$(openssl rand -base64 32)
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" $KEYCHAIN_PATH
+          security set-keychain-settings -lut 21600 $KEYCHAIN_PATH
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" $KEYCHAIN_PATH
+
+          echo "$MACOS_CERTIFICATE" | tr -d '\n\r ' | base64 --decode > $RUNNER_TEMP/certificate.p12
+
+          security import $RUNNER_TEMP/certificate.p12 -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k $KEYCHAIN_PATH
+          security list-keychain -d user -s $KEYCHAIN_PATH
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" $KEYCHAIN_PATH
+
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
+          if ! security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep -q "Developer ID Application"; then
+            echo "::error::No valid Developer ID Application identity in the signing keychain"
+            exit 1
+          fi
+
+          echo "Certificate imported successfully"
+          echo "keychain_path=$KEYCHAIN_PATH" >> $GITHUB_OUTPUT
+
+      # After the build, so nothing overwrites it. Test database and test portal;
+      # no error-reporting address.
+      - name: Write QA environment file
+        env:
+          QA_SUPABASE_URL: ${{ secrets.QA_SUPABASE_URL }}
+          QA_SUPABASE_ANON_KEY: ${{ secrets.QA_SUPABASE_ANON_KEY }}
+          QA_BROKER_PORTAL_URL: ${{ vars.QA_BROKER_PORTAL_URL }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          MICROSOFT_CLIENT_ID: ${{ secrets.MICROSOFT_CLIENT_ID }}
+          MICROSOFT_TENANT_ID: ${{ secrets.MICROSOFT_TENANT_ID }}
+        run: node scripts/ci/check-qa-identity-build.mjs --write-env
+
+      # BACKLOG-4274: the QA build's release marker, written the same way as
+      # release.yml's "Write release marker" step, with the QA identity read from
+      # electron-builder.qa.cjs. build-info.json is packaged by build.extraResources.
+      # Must stay before packaging.
+      - name: Write QA release marker (BACKLOG-4274)
+        shell: node {0}
+        run: |
+          const fs = require("fs");
+          const path = require("path");
+          const qa = require(path.join(process.cwd(), "electron-builder.qa.cjs"));
+          const appId = qa.appId;
+          const productName = qa.productName;
+          const runId = process.env.GITHUB_RUN_ID;
+          if (!appId || !productName || !runId) {
+            console.log("::error::QA release marker: appId, productName or GITHUB_RUN_ID is missing");
+            process.exit(1);
+          }
+          const marker = { release: true, appId, productName, runId: String(runId) };
+          const file = path.join(process.cwd(), "build-info.json");
+          fs.writeFileSync(file, JSON.stringify(marker) + "\n");
+          const back = JSON.parse(fs.readFileSync(file, "utf8"));
+          if (JSON.stringify(back) !== JSON.stringify(marker)) {
+            console.log("::error::QA release marker: read-back differs from what was written");
+            process.exit(1);
+          }
+          console.log("build-info.json: " + JSON.stringify(back));
+
+      # CSC_KEYCHAIN as in release.yml (BACKLOG-3192): CSC_LINK and CSC_KEY_PASSWORD
+      # must stay ABSENT. No GitHub token and no error-reporting token are passed.
+      - name: Package, sign and notarise (QA identity, never published)
+        env:
+          CSC_KEYCHAIN: ${{ steps.import-cert.outputs.keychain_path }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: npx electron-builder --config electron-builder.qa.cjs --mac --publish never
+
+      # BACKLOG-3192: the packager's own keychain path appends its root-certs
+      # keychain to the search list; its presence means CSC_KEYCHAIN was ignored.
+      - name: Verify the signing keychain path was honoured
+        if: always()
+        run: |
+          security list-keychains -d user
+          if security list-keychains -d user | grep -q "electron-builder-root-certs.keychain"; then
+            echo "::error::The packager built its own keychain -- CSC_KEYCHAIN was not honoured"
+            exit 1
+          fi
+          echo "OK: no packager-managed keychain in the search list."
+
+      - name: Verify macOS signing and notarisation
+        run: |
+          set -euo pipefail
+          APP="release/mac-arm64/Keepr QA.app"
+          if [ ! -d "$APP" ]; then
+            echo "::error::Missing $APP"
+            ls -la release/ || true
+            exit 1
+          fi
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          # Capture first, match second (see release.yml: grep -q in a pipe can SIGPIPE codesign).
+          INFO=$(codesign -dv --verbose=4 "$APP" 2>&1)
+          grep -q "Notarization Ticket=stapled" <<<"$INFO" || {
+            echo "::error::$APP has no stapled notarisation ticket"
+            echo "$INFO"
+            exit 1
+          }
+          xcrun stapler validate "$APP"
+          spctl -a -t exec -vv "$APP"
+          ls release/*.dmg >/dev/null
+
+      - name: Verify the package contains no build output
+        run: node scripts/ci/check-package-sanity.mjs --output-dir release --max-content-mb 400 "release/mac-arm64/Keepr QA.app"
+
+      - name: Verify the package contains the third-party licence files
+        run: node scripts/ci/check-packaged-notices.mjs mac "release/mac-arm64/Keepr QA.app"
+
+      - name: Verify the package ships no Google Maps key
+        run: node scripts/ci/check-packaged-secrets.mjs mac "release/mac-arm64/Keepr QA.app"
+
+      # Test database (not production), QA identity, keepr URL scheme, packed name,
+      # no update feed file, this run's QA marker. Prints no value.
+      - name: Verify the QA bundle
+        env:
+          QA_SUPABASE_URL: ${{ secrets.QA_SUPABASE_URL }}
+        run: node scripts/ci/check-qa-identity-build.mjs --bundle "release/mac-arm64/Keepr QA.app"
+
+      - name: Upload the QA build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: keepr-qa-macos
+          path: |
+            release/*.dmg
+            release/*.zip
+          if-no-files-found: error
+          retention-days: 7

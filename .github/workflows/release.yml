@@ -171,8 +171,9 @@ jobs:
           echo ".env.production created with $(wc -l < .env.production) lines"
 
       # BACKLOG-4274: build-info.json is packaged by build.extraResources into
-      # Contents/Resources. This step is its only writer; the file is gitignored
-      # and no local script creates it, so a local or CI package has none.
+      # Contents/Resources. This step and qa-identity-build.yml's QA marker step are
+      # its only writers; the file is gitignored and no local script creates it, so
+      # a local or ci.yml package has none.
       # Must stay before packaging. Shape is read by the packaged app.
       - name: Write release marker (BACKLOG-4274)
         shell: node {0}
