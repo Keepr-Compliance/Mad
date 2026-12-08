@@ -66,6 +66,9 @@ describe("getStatus", () => {
 describe("checkNow", () => {
   it("runs one tick now when running, without waiting for the interval", async () => {
     const h = await running(15);
+    // 10 minutes into the 15-minute wait: the pending tick is replaced, not added to.
+    await jest.advanceTimersByTimeAsync(10 * 60_000);
+    await h.settle();
     const before = h.texts.run.mock.calls.length;
     expect(h.scheduler.checkNow()).toEqual({ started: true });
     await h.settle();

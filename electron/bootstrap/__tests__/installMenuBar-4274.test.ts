@@ -221,6 +221,9 @@ describe("one icon only", () => {
     setWindowLocked(false);
     expect(mockState.trays).toHaveLength(1);
     expect(liveTrays()).toHaveLength(1);
+    // The second install subscribed nothing.
+    expect(mockUpdater.listenerCount("update-downloaded")).toBe(1);
+    expect(mockApp.on.mock.calls.filter(([ev]) => ev === "will-quit")).toHaveLength(1);
   });
 
   it("off then on again: the old icon is destroyed before a new one exists", async () => {
