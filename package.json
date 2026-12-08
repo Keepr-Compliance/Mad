@@ -311,6 +311,10 @@
         "filter": [
           "**/*"
         ]
+      },
+      {
+        "from": "build-info.json",
+        "to": "build-info.json"
       }
     ]
   },

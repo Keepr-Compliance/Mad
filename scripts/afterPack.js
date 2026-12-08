@@ -1,6 +1,7 @@
 const { flipFuses, FuseVersion, FuseV1Options } = require('@electron/fuses');
 const { resolveFuseGate, writeQaMarker } = require('./afterPack.fuse-gate');
 const { placePinnedTools, channelOf } = require('./release/pinnedIphoneTools');
+const { assertNoForeignMarker } = require('./release/markerGuard');
 
 /**
  * afterPack hook for electron-builder.
@@ -28,6 +29,11 @@ module.exports = async function afterPack(context) {
   }[context.electronPlatformName];
 
   const electronBinaryPath = `${context.appOutDir}/${context.packager.appInfo.productFilename}${ext}`;
+
+  // BACKLOG-4274 P5b: a Resources/build-info.json that this run did not write (runId differs from
+  // GITHUB_RUN_ID, or no run id at all) fails the package. Resources dir: the same call as below
+  // (app-builder-lib platformPackager.js getResourcesDir: macOS .../Contents/Resources, else resources).
+  assertNoForeignMarker(context.packager.getResourcesDir(context.appOutDir), process.env);
 
   // BACKLOG-3814: place the pinned, already-signed iPhone tools. package.json leaves
   // resources/win/libimobiledevice out of extraResources because electron-builder signs every
