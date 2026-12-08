@@ -512,6 +512,8 @@ describe('BACKLOG-4263 call shape', () => {
     expect(rd).toContain("    if name == EXEMPT_FOLDER:\n        out, problems = apply_exempt(here, out)");
     expect(rd).toContain('if md5[file] != want:');
     expect(rd).toContain('if folder != EXEMPT_FOLDER:');
+    expect(rd).toContain("print('result-detail: %d exemption(s) applied in %s (recorded exemption, BACKLOG-4272 K6c): %s'");
+    expect(rd).toContain('hit = [i for i, f in enumerate(found) if i not in used and f[0] == file and f[1] == line and f[2].startswith(rule)]');
   });
 
   it('T-S: after 20261123180000 the applied check raises one declared refusal, read from the ledger and the body md5s', () => {
