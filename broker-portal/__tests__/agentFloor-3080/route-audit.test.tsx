@@ -960,6 +960,10 @@ const KNOWN_ROUTE_HANDLERS = [
   // BACKLOG-3863 PR-2: GET only, Bearer JWT (verifyBearerUser); reads the
   // verified caller's own plan, no request-supplied ids. Display only.
   'app/api/billing/plan-summary/route.ts',
+  // BACKLOG-4274 (L3p): POST only, Bearer JWT (verifyBearerUserWithToken); user id and session
+  // id come from the verified token, the body and query are never read. Touches only the
+  // caller's own tracked desktop sessions.
+  'app/api/desktop/revoke-other-sessions/route.ts',
   // BACKLOG-3962 PR3a: GET only, CRON_SECRET bearer (isAuthorizedCronRequest); no session, no
   // request-supplied ids. Switch rows, claims and organizations come from the due query.
   'app/api/cron/domain-capture-switch/route.ts',
@@ -1194,7 +1198,7 @@ describe('discovery can see what it claims to see', () => {
     ).toEqual(['app/api/download/route.ts', 'app/auth/callback/route.tsx']);
     const handlers = discoverRouteHandlers();
     expect(handlers).toContain('app/setup/consent/callback/route.ts');
-    expect(handlers.length).toBe(38); // base 28; BACKLOG-4238: + oauth/authorize, oauth/token; + oauth/metadata, oauth/register; BACKLOG-4237: + mcp, mcp/resource-metadata; BACKLOG-3962: + cron/domain-recheck, cron/domain-capture-switch; BACKLOG-3851 PR-2c: + email/seat-limit-reached; BACKLOG-4027: + email/last-admin-kept; BACKLOG-3863: + billing/plan-summary; BACKLOG-3676: + billing/agent-prices, payments/subscription-session; BACKLOG-4263: + cron/ai-app-notices; BACKLOG-4263 K9: + cron/cloud-notices
+    expect(handlers.length).toBe(39); // base 28; BACKLOG-4274: + desktop/revoke-other-sessions; BACKLOG-4238: + oauth/authorize, oauth/token; + oauth/metadata, oauth/register; BACKLOG-4237: + mcp, mcp/resource-metadata; BACKLOG-3962: + cron/domain-recheck, cron/domain-capture-switch; BACKLOG-3851 PR-2c: + email/seat-limit-reached; BACKLOG-4027: + email/last-admin-kept; BACKLOG-3863: + billing/plan-summary; BACKLOG-3676: + billing/agent-prices, payments/subscription-session; BACKLOG-4263: + cron/ai-app-notices; BACKLOG-4263 K9: + cron/cloud-notices
   });
 
   it('recognises both directive quote styles, every export form, and function-level directives', () => {

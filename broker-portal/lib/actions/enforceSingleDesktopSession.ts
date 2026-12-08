@@ -38,8 +38,18 @@ export interface EnforceSingleDesktopResult {
   reason?: 'no_token' | 'unverified' | 'list_error' | 'revoke_error' | 'error';
 }
 
+export interface EnforceSingleDesktopOptions {
+  /**
+   * BACKLOG-4274 (L3p): TRACK the current session only; skip LIST and REVOKE. Used by the desktop
+   * callback for a sign-in started at the desktop lock screen, whose revoke runs after the desktop
+   * has saved the new session (app/api/desktop/revoke-other-sessions). It can only do less.
+   */
+  trackOnly?: boolean;
+}
+
 export async function enforceSingleDesktopSession(
   accessToken: string,
+  options: EnforceSingleDesktopOptions = {},
 ): Promise<EnforceSingleDesktopResult> {
   try {
     if (!accessToken) return { ok: false, revoked: 0, reason: 'no_token' };
@@ -61,30 +71,32 @@ export async function enforceSingleDesktopSession(
     // tracked and cannot appear in the "others" list regardless of this value).
     const currentSessionId = decodeSessionId(accessToken);
 
-    // Order: LIST -> REVOKE -> TRACK (SR BLOCKING-4).
-    const { data: others, error: listError } = await supabase.rpc('list_other_desktop_sessions', {
-      p_user_id: userId,
-      p_current_session_id: currentSessionId,
-    });
-    if (listError) {
-      return { ok: false, revoked: 0, reason: 'list_error' };
-    }
-
-    const ids = selectSessionsToRevoke(
-      (others ?? []) as TrackedDesktopSession[],
-      currentSessionId,
-    );
-
     let revoked = 0;
-    if (ids.length > 0) {
-      const { data: count, error: revokeError } = await supabase.rpc('revoke_desktop_sessions', {
+    if (options?.trackOnly !== true) {
+      // Order: LIST -> REVOKE -> TRACK (SR BLOCKING-4).
+      const { data: others, error: listError } = await supabase.rpc('list_other_desktop_sessions', {
         p_user_id: userId,
-        p_session_ids: ids,
+        p_current_session_id: currentSessionId,
       });
-      if (revokeError) {
-        return { ok: false, revoked: 0, reason: 'revoke_error' };
+      if (listError) {
+        return { ok: false, revoked: 0, reason: 'list_error' };
       }
-      revoked = typeof count === 'number' ? count : 0;
+
+      const ids = selectSessionsToRevoke(
+        (others ?? []) as TrackedDesktopSession[],
+        currentSessionId,
+      );
+
+      if (ids.length > 0) {
+        const { data: count, error: revokeError } = await supabase.rpc('revoke_desktop_sessions', {
+          p_user_id: userId,
+          p_session_ids: ids,
+        });
+        if (revokeError) {
+          return { ok: false, revoked: 0, reason: 'revoke_error' };
+        }
+        revoked = typeof count === 'number' ? count : 0;
+      }
     }
 
     // Track the current session LAST so the NEXT desktop login revokes it. A track failure must
