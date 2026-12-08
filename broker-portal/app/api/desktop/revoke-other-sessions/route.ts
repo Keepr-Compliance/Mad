@@ -11,9 +11,9 @@
  * - 409 `not_tracked_desktop` when the caller's session is not one of the user's live tracked
  *   desktop sessions; nothing is revoked.
  * - 200 `{ revoked }` otherwise. 503 when the database call fails.
- * - POST only: any other method is answered 405 by Next.js. There is no OPTIONS handler, so a
- *   browser preflight from another origin is answered 405 as well. The desktop app calls this route
- *   from its main process.
+ * - POST only. Next.js answers GET, PUT, PATCH and DELETE with 405, and OPTIONS with 204 plus an
+ *   Allow header and no CORS headers, so a browser on another origin cannot complete a preflight.
+ *   The desktop app calls this route from its main process.
  */
 
 import { NextResponse } from 'next/server';

@@ -210,7 +210,7 @@ describe('POST /api/desktop/revoke-other-sessions', () => {
     },
   );
 
-  it('exports POST only (any other method is 405 from Next.js)', () => {
+  it('exports POST only', () => {
     const handlers = Object.keys(routeModule).filter((k) =>
       ['GET', 'HEAD', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'POST'].includes(k),
     );
