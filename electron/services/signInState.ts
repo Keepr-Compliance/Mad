@@ -3,6 +3,7 @@ import * as Sentry from "@sentry/electron/main";
 import logService from "./logService";
 import sessionService from "./sessionService";
 import supabaseService from "./supabaseService";
+import { revokeOtherDesktopSessionsAfterSave } from "./desktopSessionRevoke";
 import {
   getSessionClearRequests,
   isSessionFileAwaitingWrite,
@@ -190,6 +191,10 @@ export async function saveSignInSession(
     );
     if (saved) {
       markSignInSessionWritten();
+      // BACKLOG-4274 (L3p): only now, with the new session saved, ask the portal to revoke this
+      // user's other desktop sessions, with the token that was just saved. Not awaited; never
+      // throws; runs for every sign-in, at the lock screen or not.
+      void revokeOtherDesktopSessionsAfterSave(attemptData.supabaseTokens?.access_token ?? "");
       if (attempt > 0) {
         void logService.info("Sign-in session written on retry", "SignInState", { attempt });
       }
