@@ -130,6 +130,58 @@ describe("BACKLOG-4274: the door registry matches the executed preload", () => {
     expect({ unclassified, stale }).toEqual({ unclassified: [], stale: [] });
   });
 
+  it("the file holds only the values allow and refuse", () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const raw = require("../ipcLockRegistry.json") as Record<string, Record<string, unknown>>;
+    expect(Object.keys(raw).sort()).toEqual(["invoke", "push", "send"]);
+    const bad = Object.entries(raw).flatMap(([kind, table]) =>
+      Object.entries(table)
+        .filter(([, v]) => v !== "allow" && v !== "refuse")
+        .map(([c, v]) => `${kind} ${c}=${String(v)}`),
+    );
+    expect(bad).toEqual([]);
+  });
+
+  it("the channels allowed while locked are exactly these 27 (a change here is a reviewed decision)", () => {
+    const reg = lockRegistry();
+    const allowed = (["invoke", "send", "push"] as ChannelKind[]).flatMap((k) =>
+      Object.keys(reg[k])
+        .filter((c) => reg[k][c] === "allow")
+        .map((c) => `${k} ${c}`),
+    );
+    expect(allowed.sort()).toEqual(
+      [
+        "invoke app:check-for-updates",
+        "invoke app:download-update",
+        "invoke auth:open-in-browser",
+        "invoke error-logging:submit",
+        "invoke system:get-init-stage",
+        "invoke system:get-secure-storage-status",
+        "invoke system:has-encryption-key-store",
+        "invoke system:initialize-database",
+        "invoke system:initialize-secure-storage",
+        "invoke system:is-database-initialized",
+        "push auth:deep-link-device-limit",
+        "push auth:deep-link-error",
+        "push auth:deep-link-license-blocked",
+        "push system:init-stage",
+        "push update-available",
+        "push update-downloaded",
+        "push update-error",
+        "push update-progress",
+        "send install-update",
+        "send log:renderer",
+        "send sentry-ipc.envelope",
+        "send sentry-ipc.metric",
+        "send sentry-ipc.scope",
+        "send sentry-ipc.start",
+        "send sentry-ipc.status",
+        "send sentry-ipc.structured-log",
+        "send telemetry:screen-name",
+      ].sort(),
+    );
+  });
+
   it("reports the counts (for the hand-over)", () => {
     const reg = lockRegistry();
     const count = (k: ChannelKind, cls: string): number => Object.values(reg[k]).filter((v) => v === cls).length;
