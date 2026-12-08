@@ -246,6 +246,27 @@ present and created by none of them; `auth.users.on_auth_user_created`, `auth.us
 `public.organization_members.org_members_track_deactivation` and `public.users.users_keep_onboarding_completed` are absent; M1's
 three triggers were absent because M1 was not applied at that read.
 
+## The desktop recorded pass (K4, C-D1b; `desktop.py`)
+
+Generated into `desktop-pass/` from `desktop-pass/script.json`: the desktop's own message requests, written by
+`electron/services/cloudSync/__tests__/cloudSyncMessagesLayout-4271.test.ts` in capture mode (`K4_CAPTURE=1`) and pinned
+by its parity test. Each stage file is ONE call on the dry-run database, on the PRE-M1 layout, that ends in its RAISE
+`K4_RESULT`: the requests of passes p1 and p1b through the pre-M1 functions, M1 EXECUTEd inside the call (md5 read back
+first), the requests of passes p2a, p2b and p2c through the new functions, then every answer and the stage's own units.
+
+| File | Class | Conversion copy (md5) | Required verdict |
+|---|---|---|---|
+| `desktop-pass/dp-real.sql` | rolled_back | `m1_migration` (cb0f50bfbfe039e5cf83dd42c561fc77) | PASS |
+| `desktop-pass/dp-newids.sql` | rolled_back | `m1_mig_cc3m2` (f20e56aac3166466e9f9bfbfcb5f53ca) | CAUGHT |
+
+Units: `U1_list_after_conversion_keeps_ids_and_hashes`, `U2_resend_keeps_link_ids_new_rows_get_new_ids`, `U3_tombstone_of_converted_link_removes_it`, `U4_next_listing_complete_no_duplicates`, `U5_one_message_per_owner_links_separate`. PASS = all PASS; CAUGHT = each of
+`U1_list_after_conversion_keeps_ids_and_hashes`, `U2_resend_keeps_link_ids_new_rows_get_new_ids`, `U3_tombstone_of_converted_link_removes_it` red under the new-ids copy.
+
+`gen.py desktop-record <out> <mode> <recording.json>` turns one answer into `desktop-pass/recorded-<mode>.json` (every server
+uuid mapped to `00000000-0000-0000-0d40-<n>` by first appearance; only allow-listed keys and value shapes kept; the md5s of
+the stage text and script recorded). `gen.py check` is red when a recording was taken from another stage text or script, or
+does not read its required verdict. The jest suite replays `recorded-real.json` (green) and `recorded-newids.json` (caught).
+
 ## The runner
 
 - Hosted test database: the coordinator's send caps apply (per UTC day); the class above says what each send needs.
