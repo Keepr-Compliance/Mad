@@ -289,7 +289,7 @@ describe("BACKLOG-4274 P5c QA-identity build", () => {
       ["a job line with a value after the colon", "jobs:\n", "jobs:\n  extra: other\n"],
       ["a YAML anchor", "    timeout-minutes: 60\n", "    timeout-minutes: &t 60\n"],
       ["a YAML alias", "    timeout-minutes: 60\n", "    timeout-minutes: 60\n    spare: *t\n"],
-      ["a YAML merge key", "    timeout-minutes: 60\n", "    timeout-minutes: 60\n    <<: *t\n"],
+      ["a YAML merge key", "    timeout-minutes: 60\n", "    timeout-minutes: 60\n    <<: t\n"],
       ["a flow-style sequence value", "    timeout-minutes: 60\n", "    timeout-minutes: 60\n    spare: [a, b]\n"],
       ["a second job", "jobs:\n", "jobs:\n  other:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n"],
       ["the Keepr.app literal", `"${APP}"\n\n      - name: Verify the package ships`, `"${APP}" release/mac/Keepr.app\n\n      - name: Verify the package ships`],
