@@ -266,25 +266,81 @@ def role_migrations():
 
 
 # rollback files, apply files and harnesses of the role-switching migrations (and the lane's 20261123* folders)
-# every test folder of the hosted-MCP and Keepr Cloud migrations (20261112..20261207): every .sql file in it, nested
-# folders included (rollback files, apply files, harnesses and the pieces composed harnesses are built from)
+# the test folders of the hosted-MCP and Keepr Cloud migrations (20261112..20261207): every .sql file in each, nested
+# folders included (rollback files, apply files, harnesses and the pieces composed harnesses are built from), except the
+# FRAGMENTS below. A listed folder that does not exist is an error (a misspelt name would read nothing).
 FOLDERS = ['backlog-4236', 'backlog-4238', 'backlog-4243', 'backlog-4244', 'backlog-4245', 'backlog-4263', 'backlog-4263-pr2',
            'backlog-4263-pr4a', 'backlog-4263-pr4b', 'backlog-4263-pr4c', 'backlog-4263-pr5', 'backlog-4263-pr6',
            'backlog-4263-pr8', 'backlog-4263-prod', 'backlog-4263-prod-verify', 'backlog-4263-addr', 'backlog-4263-age', 'backlog-4263-bounds', 'backlog-4263-notice',
            'backlog-4263-sync2-s1', 'backlog-4263-sync2-s2', 'backlog-4263-sync2-erase', 'backlog-4263-sync2-t',
            'backlog-4263-sync2-n', 'backlog-4265', 'backlog-4266', 'backlog-4263-sync2-w', 'backlog-4263-pr11',
-           'backlog-4271-m1', 'backlog-4271-w', 'backlog-4273-req']
+           'backlog-4271-m1', 'backlog-4271-m2', 'backlog-4271-w', 'backlog-4273-req']
+
+# Fragments: .sql files of a listed folder that are never sent alone. Each is composed, byte for byte, into the texts
+# named here, inside ONE `SET ROLE <role>;` ... `RESET ROLE;` block; read alone it would run as the session user. Each
+# is excluded from the plain read by its exact path (no folder or pattern rule) and is read instead under that role,
+# after fragment_problems() holds it to: present, exactly once in every text named, inside the block of that role (the
+# nearest role switch before it is `SET ROLE <role>;`, the nearest after it is `RESET ROLE;`), no role switch of its own.
+_M2_TEXTS = ('supabase/migrations/20261203110000_backlog_4271_message_readers.sql',
+             'supabase/tests/backlog-4271-m2/apply-20261203110000.sql')
+FRAGMENTS = {
+    'supabase/tests/backlog-4271-m2/lib/reader-get.sql': ('mcp_reader', _M2_TEXTS),
+    'supabase/tests/backlog-4271-m2/lib/reader-list.sql': ('mcp_reader', _M2_TEXTS),
+}
+_SWITCH = re.compile(r'(?im)^[ \t]*(?:SET[ \t]+(?:LOCAL[ \t]+|SESSION[ \t]+)?ROLE[ \t]+(?:TO[ \t]+|=[ \t]*)?([A-Za-z_][A-Za-z0-9_]*)|RESET[ \t]+ROLE)[ \t]*;')
 
 
-def lane_files():
-    out = []
-    for d in FOLDERS:
-        p = os.path.join(REPO, 'supabase', 'tests', d)
-        if not os.path.isdir(p):
+def fragment_problems(fragments=None, texts=None):
+    """texts: path -> text to use instead of the file on disk (controls)."""
+    fr = FRAGMENTS if fragments is None else fragments
+    def rd(rel):
+        if texts is not None and rel in texts:
+            return texts[rel]
+        p = os.path.join(REPO, rel)
+        return open(p, encoding='utf-8').read() if os.path.isfile(p) else None
+    p = []
+    for f, (role, hosts) in sorted(fr.items()):
+        t = rd(f)
+        if not t:
+            p.append(f'fragment {f}: missing or empty')
             continue
+        if _SWITCH.search(t):
+            p.append(f'fragment {f}: has a role switch of its own')
+        for h in hosts:
+            ht = rd(h)
+            if ht is None:
+                p.append(f'fragment {f}: {h} missing')
+                continue
+            n = ht.count(t)
+            if n != 1:
+                p.append(f'fragment {f}: appears {n} times in {h}, not once')
+                continue
+            i = ht.index(t)
+            before = list(_SWITCH.finditer(ht, 0, i))
+            after = _SWITCH.search(ht, i + len(t))
+            if not before or (before[-1].group(1) or '').lower() != role.lower():
+                p.append(f'fragment {f}: in {h} the role switch before it is not SET ROLE {role}')
+            if not after or after.group(1) is not None:
+                p.append(f'fragment {f}: in {h} the role switch after it is not RESET ROLE')
+    return p
+
+
+def lane_files(folders=None, fragments=None):
+    """every .sql of the listed folders except the fragments; red (SystemExit) on a listed folder that does not exist or
+    on a fragment that is not where FRAGMENTS says"""
+    fr = FRAGMENTS if fragments is None else fragments
+    missing = [d for d in (FOLDERS if folders is None else folders) if not os.path.isdir(os.path.join(REPO, 'supabase', 'tests', d))]
+    if missing:
+        raise SystemExit('roles.py: listed folder(s) do not exist: ' + ', '.join(missing))
+    fp = fragment_problems(fr)
+    if fp:
+        raise SystemExit('roles.py: fragment rule red:\n' + '\n'.join(fp))
+    out = []
+    for d in (FOLDERS if folders is None else folders):
+        p = os.path.join(REPO, 'supabase', 'tests', d)
         for dp, _, fs in os.walk(p):
             out += [os.path.relpath(os.path.join(dp, f), REPO) for f in fs if f.endswith('.sql')]
-    return sorted(out)
+    return sorted(x for x in out if x not in fr)
 
 
 def erase_harness_text():
@@ -298,10 +354,20 @@ def erase_harness_text():
     return text
 
 
-def check(files, extra=None, texts=None):
-    """texts: file -> text to use instead of the file on disk (a generator checking what it is about to write)."""
+def check(files, extra=None, texts=None, fragments=None):
+    """texts: file -> text to use instead of the file on disk (a generator checking what it is about to write).
+    fragments: {path: (role, ...)} read under that role (default FRAGMENTS; {} for none), each under the name
+    '<path> (fragment, role <role>)'."""
     base = model_after_migrations()
     per = {}
+    for f, (role, _) in sorted((FRAGMENTS if fragments is None else fragments).items()):
+        m = Model()
+        m.owner = dict(base.owner)
+        raw = (texts or {}).get(f)
+        if raw is None:
+            raw = open(os.path.join(REPO, f), encoding='utf-8').read()
+        m.run({'file': f, 'raw': raw}, raw, role, top=True)
+        per[f'{f} (fragment, role {role})'] = m.ops
     for f in files:
         m = Model()
         m.owner = dict(base.owner)
@@ -321,7 +387,7 @@ def check(files, extra=None, texts=None):
 def main(argv):
     files = argv or lane_files()
     extra = {} if argv else {'supabase/tests/backlog-4263-sync2-erase/harness.py run --print': erase_harness_text()}
-    per = check(files, extra)
+    per = check(files, extra, fragments=None if not argv else {})
     bad = 0
     print('role-switching migrations: ' + ', '.join(os.path.basename(x)[:14] for x in role_migrations()))
     mig = [o for o in model_after_migrations().ops if o[4] != o[5]]

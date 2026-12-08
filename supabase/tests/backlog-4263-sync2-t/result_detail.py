@@ -326,6 +326,8 @@ def folder_shared(here):
 # in its DETAIL, which no folder reads (R3 keeps it that way).
 SHARED = ('backlog-4265', 'backlog-4263-sync2-s1', 'backlog-4263-sync2-s2', 'backlog-4263-sync2-t', 'backlog-4263-sync2-n',
           'backlog-4263-sync2-erase', 'backlog-4266', 'backlog-4263-sync2-w', 'backlog-4271-m2', 'backlog-4271-w', 'backlog-4273-req')
+# Not listed: backlog-4271-m1. With its erase functions in DBWIDE its harness has 7 R4 findings (set_config of the erase
+# answers); its stage files are recorded as sent, so the fix waits on a ruling (BACKLOG-4272 K6b-1).
 # Product functions whose answer covers more than the caller's own rows, per folder (read from what each folder's
 # texts call), and the folder's own pg_temp wrappers that return such an answer.
 #   erase: the claim lists every fenced blob, rowless object and scrub owner; scrub, finish and note answer for a run;
@@ -743,6 +745,11 @@ if __name__ == '__main__':
     if a[:1] == ['all']:
         # the rule for every folder, as each folder's gen.py check runs it (R1/R2 where ENABLED; R3/R4 everywhere)
         bad = 0
+        # a listed folder that does not exist would be read as empty and report 0 findings: refuse it
+        missing = [f for f in SHARED if not os.path.isdir(os.path.join(TESTS, f))]
+        if missing:
+            print('listed folder(s) do not exist: ' + ', '.join(missing))
+            sys.exit(1)
         for f in SHARED:
             ps = check(os.path.join(TESTS, f))
             for x in ps:
