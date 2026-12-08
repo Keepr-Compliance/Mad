@@ -235,6 +235,14 @@ _b = _rt.index('\n\n', _a)
 _rt = _rt[:_a] + README_STATUS + _rt[_b:]
 _r = _rt.index('## The runner\n')
 OUTS[f'{REL}/README.md'] = _rt[:_r] + README_RESULTS + '\n' + _rt[_r:]
+# K4 (BACKLOG-4272, C-D1b): the desktop recorded pass (desktop.py). Its stage files go under desktop-pass/, generated from the
+# desktop's own requests (desktop-pass/script.json, written by the jest suite in capture mode); not stages of the kit
+DP = _load('desktop4271m1', os.path.join(HERE, 'desktop.py'))
+DESKTOP_FILES = DP.build(KIT, FX, HERE)
+OUTS.update({f'{REL}/{k}': v for k, v in DESKTOP_FILES.items()})
+_rt = OUTS[f'{REL}/README.md']
+_r = _rt.index('## The runner\n')
+OUTS[f'{REL}/README.md'] = _rt[:_r] + DP.README + '\n' + _rt[_r:]
 # the classes of every file in races/ (the portal call-shape test reads this dict; the README's race table must agree)
 RACE_FILE_CLASSES = {'races/races-e-a.sql': 'commits', 'races/races-e-b.sql': 'rolled_back', 'races/races-e-pre.sql': 'rolled_back', 'races/races-e-m-a.sql': 'commits', 'races/races-e-m-b.sql': 'rolled_back', 'races/races-e-m-pre.sql': 'rolled_back', 'races/race-setup.sql': 'commits', 'races/race-teardown.sql': 'commits', 'races/fp-db.sql': 'rolled_back', 'races/r0-rehearsal.sql': 'rolled_back', 'races/r0m-rehearsal-teardown-order.sql': 'rolled_back', 'races/r0m2-rehearsal-teardown-order-unchecked.sql': 'rolled_back'}
 
@@ -835,7 +843,7 @@ if __name__ == '__main__':
               + [f'static {k}: {x}' for k, v in static_results().items() for x in v] + rollback_rules() + guard_query_problems() + KIT.answer_problems()
               + KIT.body_problems() + KIT.readme_problems() + unit_write_problems() + measured_text_problems()[0]
               + ([] if _md5(FX.TODO_FP) == FX.TODO_FP_MD5 else ['C-T1: the todo-tables fingerprint expression differs from its source (TODO_FP_MD5)'])
-              + copy_equality_problems() + comment_source_problems() + comment_line_problems() + composed_run_problems() + race_file_problems() + model_problems() + holder_file_problems() + r0_problems() + collate_literal_problems() + rehearsal_problems() + window_d2_problems() + globals().get('R0_BUILD_PROBLEMS', []))
+              + DP.problems(KIT, HERE, OUTS, REL) + copy_equality_problems() + comment_source_problems() + comment_line_problems() + composed_run_problems() + race_file_problems() + model_problems() + holder_file_problems() + r0_problems() + collate_literal_problems() + rehearsal_problems() + window_d2_problems() + globals().get('R0_BUILD_PROBLEMS', []))
         for x in measured_text_problems()[1]:
             print(x)
         for x in sp:
@@ -1162,6 +1170,20 @@ if __name__ == '__main__':
         lines, v = r0_report(open(a[1], encoding='utf-8').read(), a[2])
         print('\n'.join(lines))
         sys.exit(0 if v in ('OK', 'CAUGHT') else 1)
+    if a[:1] == ['desktop-record'] and len(a) == 4:
+        # K4: one runner output of a desktop-pass stage -> the scrubbed recording the jest suite replays
+        _st = [f for f, v in DP.FILES.items() if v[0] == a[2]]
+        if len(_st) != 1:
+            raise SystemExit(f'unknown mode {a[2]}; one of {sorted(v[0] for v in DP.FILES.values())}')
+        _src = {'stage': _st[0], 'stage_md5': _md5(OUTS[f'{REL}/{_st[0]}']), 'script_md5': _md5(open(os.path.join(HERE, DP.SCRIPT), encoding='utf-8').read()),
+                'raw_md5': _md5(open(a[1], encoding='utf-8').read())}
+        _rec, _n = DP.record(open(a[1], encoding='utf-8').read(), a[2], _src)
+        with open(a[3], 'w', encoding='utf-8', newline='\n') as fh:
+            fh.write(DP.zid_encode(_json.dumps(_rec, indent=1, sort_keys=True, ensure_ascii=False)) + '\n')
+        _v = DP.verdict(_rec)
+        print(f'{a[2]}: {_n} server ids mapped to placeholders; units ' + ', '.join(f'{k} {v[:120]}' for k, v in sorted(_rec["units"].items())))
+        print(f'{_v} {a[2]}')
+        sys.exit(0 if _v.startswith(DP.FILES[_st[0]][3]) else 1)
     if a[:1] == ['fpdb'] and len(a) == 3:
         lines, v = fpdb_compare(open(a[1], encoding='utf-8').read(), open(a[2], encoding='utf-8').read())
         print('\n'.join(lines))
@@ -1176,6 +1198,7 @@ if __name__ == '__main__':
     if _sp:
         raise SystemExit('STAGE CHECKS RED:\n' + '\n'.join(_sp))
     os.makedirs(os.path.join(HERE, 'races'), exist_ok=True)
+    os.makedirs(os.path.join(HERE, DP.DIR), exist_ok=True)
     for k, v in OUTS.items():
         with open(os.path.join(REPO, k), 'w', encoding='utf-8', newline='\n') as fh:
             fh.write(v)
