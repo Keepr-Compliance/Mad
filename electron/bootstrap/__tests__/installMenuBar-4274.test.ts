@@ -262,6 +262,49 @@ describe("one icon only", () => {
   });
 });
 
+describe("after quit the icon is not created again", () => {
+  const emptyTexts = {
+    available: true,
+    skipped: null,
+    stored: 0,
+    storedRows: { messageIds: [], emailIds: [] },
+    ranFullWalk: false,
+    cancelled: false,
+    batchFilled: false,
+    heldEscalation: false,
+  };
+
+  it("a check that was running at quit finishes after will-quit: one icon was ever created, none exists", async () => {
+    const h = await world();
+    mockApp.on("will-quit", () => h.scheduler.stop());
+    installMenuBar({ createWindow });
+    await h.onSettings(15);
+    let release: () => void = () => undefined;
+    h.texts.run.mockImplementationOnce(() => new Promise((resolve) => (release = () => resolve(emptyTexts))));
+    expect(h.scheduler.checkNow()).toEqual({ started: true });
+    await h.settle();
+    click("[P5a-A3 quit Keepr]");
+    expect(liveTrays()).toHaveLength(0);
+    release();
+    await h.settle();
+    expect(mockState.trays).toHaveLength(1);
+    expect(liveTrays()).toHaveLength(0);
+  });
+
+  it("an upload pass result arrives after will-quit: one icon was ever created, none exists", async () => {
+    const h = await world();
+    mockApp.on("will-quit", () => h.scheduler.stop());
+    installMenuBar({ createWindow });
+    await h.onSettings(15);
+    click("[P5a-A3 quit Keepr]");
+    expect(liveTrays()).toHaveLength(0);
+    await h.outcome("done");
+    await h.outcome("other_computer");
+    expect(mockState.trays).toHaveLength(1);
+    expect(liveTrays()).toHaveLength(0);
+  });
+});
+
 describe("C-TRAY-2: the actions", () => {
   it("Open Keepr shows the existing main window", async () => {
     await world();
