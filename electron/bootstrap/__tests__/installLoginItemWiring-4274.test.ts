@@ -13,6 +13,7 @@ import * as path from "path";
 const mockUserData = fs.mkdtempSync(path.join(os.tmpdir(), "liw4274-"));
 const mockEnv = { isPackaged: false, exe: "/x/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron" };
 const mockGate = { sOn: false, listeners: new Set<(g: unknown) => void>() };
+const mockWin = { visible: true, focus: new Set<() => void>() };
 const mockShow = jest.fn();
 const mockService = {
   turnedOn: new Set<(e: { userId: string }) => void>(),
@@ -32,6 +33,10 @@ jest.mock("electron", () => ({
     getPath: (name: string) => (name === "userData" ? mockUserData : mockEnv.exe),
     setLoginItemSettings: jest.fn(),
     getLoginItemSettings: jest.fn(),
+    on: jest.fn((ev: string, l: () => void) => {
+      if (ev === "browser-window-focus") mockWin.focus.add(l);
+    }),
+    removeListener: jest.fn((ev: string, l: () => void) => mockWin.focus.delete(l)),
   },
   dialog: { showMessageBox: (...a: unknown[]) => mockShow(...a) },
 }));
@@ -45,6 +50,7 @@ jest.mock("../../handlers/cloudSyncHandlers", () => ({
     },
   }),
 }));
+jest.mock("../../windowRegistry", () => ({ getMainWindow: () => ({ isDestroyed: () => false, isVisible: () => mockWin.visible }) }));
 jest.mock("../../services/logService", () => ({ __esModule: true, default: { warn: jest.fn(), info: jest.fn() } }));
 
 import { ASKED_FILE, installLoginItem, openAtLoginForMenu, resetLoginItemForTests } from "../installLoginItem";
@@ -77,6 +83,8 @@ beforeEach(() => {
   mockService.turnedOn.clear();
   mockGate.sOn = false;
   mockGate.listeners.clear();
+  mockWin.visible = true;
+  mockWin.focus.clear();
   electron.app.setLoginItemSettings.mockClear();
   electron.app.getLoginItemSettings.mockClear();
   mockEnv.isPackaged = false;
@@ -160,4 +168,18 @@ it("an unpackaged build never calls the macOS login-item API (recording port onl
   await turnOn();
   expect(electron.app.setLoginItemSettings).not.toHaveBeenCalled();
   expect(electron.app.getLoginItemSettings).not.toHaveBeenCalled();
+});
+
+it("PR C seam: Keepr Cloud on at start with the window not visible → no question until a window is shown (browser-window-focus)", async () => {
+  resetLoginItemForTests();
+  mockGate.sOn = true;
+  mockWin.visible = false;
+  mockShow.mockResolvedValue({ response: 1, checkboxChecked: false });
+  installLoginItem();
+  await flush();
+  expect(mockShow).not.toHaveBeenCalled();
+  mockWin.visible = true;
+  for (const l of [...mockWin.focus]) l();
+  await flush();
+  expect(mockShow).toHaveBeenCalledTimes(1);
 });

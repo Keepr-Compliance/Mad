@@ -76,7 +76,7 @@ function openMainWindow(deps: MenuBarDeps): void {
   deps.createWindow();
 }
 
-function runAction(action: MenuBarAction, scheduler: BackgroundSyncScheduler, deps: MenuBarDeps): void {
+function runAction(action: MenuBarAction, scheduler: BackgroundSyncScheduler, deps: MenuBarDeps, checked = false): void {
   try {
     if (action === "open") openMainWindow(deps);
     else if (action === "quit") app.quit();
@@ -84,7 +84,8 @@ function runAction(action: MenuBarAction, scheduler: BackgroundSyncScheduler, de
     else if (isWindowLocked()) return;
     else if (action === "check-now") scheduler.checkNow();
     else if (action === "install-update") installDownloadedUpdate();
-    else if (action === "toggle-open-at-login") toggleOpenAtLoginFromMenu();
+    // The checkbox's new checked value is the person's choice; it is applied, then the tick is re-read.
+    else if (action === "toggle-open-at-login") toggleOpenAtLoginFromMenu(checked);
   } catch {
     void logService.warn("[MenuBar] action failed", MODULE, { action });
   }
@@ -101,7 +102,10 @@ function toTemplate(items: MenuBarItem[], scheduler: BackgroundSyncScheduler, de
         label: item.label,
         checked: item.checked,
         enabled: item.enabled,
-        click: () => runAction(item.action, scheduler, deps),
+        // Electron passes the clicked item, already toggled: its `checked` is the person's choice.
+        click: (menuItem) => {
+          if (menuItem && typeof menuItem.checked === "boolean") runAction(item.action, scheduler, deps, menuItem.checked);
+        },
       };
     }
     return { label: item.label, enabled: item.enabled, click: () => runAction(item.action, scheduler, deps) };

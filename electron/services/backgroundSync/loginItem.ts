@@ -34,7 +34,16 @@ export const RECORDING_FILE = "login-item.json";
 /** The recording port's own owner record (never the real one). */
 export const RECORDING_OWNER_FILE = "login-item-owner.recording.json";
 
-export type LoginItemStatus = "not-registered" | "enabled" | "requires-approval" | "not-found";
+/**
+ * The four values Electron 44 documents (electron.d.ts 44.9.3 :22868), plus "unknown" for any other or missing value
+ * (e.g. after an Electron upgrade). "unknown" keeps Keepr's owner record, shows no tick and asks nothing.
+ */
+export type LoginItemStatus = "not-registered" | "enabled" | "requires-approval" | "not-found" | "unknown";
+
+/** Only these two mean "macOS has no such item": the only statuses that let Keepr forget it added one. */
+function isGone(status: LoginItemStatus): boolean {
+  return status === "not-registered" || status === "not-found";
+}
 
 export interface LoginItemReading {
   openAtLogin: boolean;
@@ -97,7 +106,7 @@ export function portRefusal(env: LoginItemEnv): PortRefusal | null {
 }
 
 function normalizeStatus(s: unknown): LoginItemStatus {
-  return s === "enabled" || s === "requires-approval" || s === "not-found" ? s : "not-registered";
+  return s === "enabled" || s === "requires-approval" || s === "not-found" || s === "not-registered" ? s : "unknown";
 }
 
 const realPort: LoginItemPort = {
@@ -236,7 +245,7 @@ export function readOpenAtLogin(given?: LoginItemEnv): OpenAtLoginState {
     const port = loginItemPort(env);
     if (!port) return UNAVAILABLE;
     const r = port.read();
-    if ((r.status === "not-registered" || r.status === "not-found") && readOwner(env, port.kind)) deleteOwner(env, port.kind);
+    if (isGone(r.status) && readOwner(env, port.kind)) deleteOwner(env, port.kind);
     return { on: r.status === "enabled", status: r.status, port: port.kind };
   } catch {
     void logService.warn("[LoginItem] read failed", MODULE);
@@ -257,13 +266,13 @@ export function setOpenAtLogin(on: boolean, given?: LoginItemEnv, addedBy: strin
       writeOwner(env, port.kind, addedBy);
       port.write(true);
       const r = port.read();
-      if (r.status === "not-registered" || r.status === "not-found") deleteOwner(env, port.kind);
+      if (isGone(r.status)) deleteOwner(env, port.kind);
       void logService.info("[LoginItem] switched on", MODULE, { port: port.kind, status: r.status });
       return { on: r.status === "enabled", status: r.status, port: port.kind };
     }
     port.write(false);
     const r = port.read();
-    if (r.status !== "enabled") deleteOwner(env, port.kind);
+    if (isGone(r.status)) deleteOwner(env, port.kind);
     void logService.info("[LoginItem] switched off", MODULE, { port: port.kind, status: r.status });
     return { on: r.status === "enabled", status: r.status, port: port.kind };
   } catch {
@@ -296,7 +305,7 @@ export function removeLoginItemKeeprAdded(cause: RemovalCause, forUser: string |
     }
     const r = setOpenAtLogin(false, env);
     void logService.info("[LoginItem] removed", MODULE, { cause, status: r.status });
-    return !r.on;
+    return isGone(r.status as LoginItemStatus);
   } catch {
     void logService.warn("[LoginItem] removal failed", MODULE, { cause });
     return false;

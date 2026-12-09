@@ -19,6 +19,7 @@ const BASE: AskInputs = {
   inFlight: false,
   answer: null,
   status: "not-registered",
+  windowVisible: true,
 };
 
 describe("askDecision", () => {
@@ -37,6 +38,10 @@ describe("askDecision", () => {
     ["locked", { locked: true }, "wait_for_unlock"],
     ["locked and answered", { locked: true, answer: "no" }, "no"],
     ["locked, a copy that cannot register", { locked: true, available: false }, "no"],
+    ["status unknown (an unrecognised value)", { status: "unknown" }, "no"],
+    ["status unknown and locked", { status: "unknown", locked: true }, "no"],
+    ["no visible window (PR C hidden start)", { windowVisible: false }, "wait_for_window"],
+    ["no visible window, already answered", { windowVisible: false, answer: "no" }, "no"],
   ];
   it.each(ROWS)("%s → %s", (_l, over, expected) => {
     expect(askDecision({ ...BASE, ...over })).toBe(expected);
@@ -62,6 +67,7 @@ describe("the tick", () => {
     ["not-registered", false],
     ["not-found", false],
     ["unavailable", false],
+    ["unknown", false],
   ])("%s → %s", (status, on) => {
     expect(tickFor(status as Parameters<typeof tickFor>[0])).toBe(on);
   });

@@ -253,10 +253,10 @@ describe("C-LOGIN-3 / C-SWITCH-1: the switch reports what the system says", () =
     expect(hasOwnerRecord(e)).toBe(false);
   });
 
-  it("an unknown status from macOS is treated as not registered", () => {
+  it("an unknown status from macOS is not on", () => {
     const e = env();
     macStatus = "something-new";
-    expect(readOpenAtLogin(e).on).toBe(false);
+    expect(readOpenAtLogin(e)).toMatchObject({ on: false, status: "unknown" });
   });
 
   it("never throws: a failing getLoginItemSettings reads as off", () => {
@@ -358,21 +358,48 @@ describe("PR 3715 must-fix 1: a copy that cannot register never touches the inst
 describe("PR 3715 must-fix 3: every status Electron 44 reports (electron.d.ts 44.9.3 :22868)", () => {
   // node_modules/electron/electron.d.ts (44.9.3 installed; package.json pins 44.10.2, whose d.ts was not read):
   //   status: ('not-registered' | 'enabled' | 'requires-approval' | 'not-found');
-  const SWEEP: Array<[string, boolean, boolean]> = [
-    // status, tick on, owner record kept by a read
-    ["enabled", true, true],
-    ["requires-approval", false, true],
-    ["not-registered", false, false],
-    ["not-found", false, false],
-    ["a value Electron does not list", false, false],
+  // C1 (delta review): ONLY "not-registered" and "not-found" let Keepr forget it added the item. Anything else is
+  // "unknown": record kept, no tick (and, in the policy, no question).
+  const SWEEP: Array<[string, unknown, boolean, boolean, string]> = [
+    // label, status, tick on, owner record kept by a read, status reported
+    ["enabled", "enabled", true, true, "enabled"],
+    ["requires-approval", "requires-approval", false, true, "requires-approval"],
+    ["not-registered", "not-registered", false, false, "not-registered"],
+    ["not-found", "not-found", false, false, "not-found"],
+    ["an invented value", "pending-review", false, true, "unknown"],
+    ["undefined (missing)", undefined, false, true, "unknown"],
+    ["empty string", "", false, true, "unknown"],
   ];
-  it.each(SWEEP)("read of %s: tick %s, owner record kept %s", (status, on, ownerKept) => {
+  it.each(SWEEP)("read of %s: tick %s, owner record kept %s", (_l, status, on, ownerKept, reported) => {
     const e = env();
     setOpenAtLogin(true, e, "user-a");
-    macStatus = status;
+    macStatus = status as string;
     const r = readOpenAtLogin(e);
     expect(r.on).toBe(on);
+    expect(r.status).toBe(reported);
     expect(hasOwnerRecord(e)).toBe(ownerKept);
+  });
+
+  it("a throwing read: unavailable, record kept", () => {
+    const e = env();
+    setOpenAtLogin(true, e, "user-a");
+    mockApp.getLoginItemSettings.mockImplementation(() => {
+      throw new Error("boom");
+    });
+    expect(readOpenAtLogin(e)).toEqual({ on: false, status: "unavailable", port: "none" });
+    expect(fs.existsSync(path.join(e.userData, OWNER_FILE))).toBe(true);
+  });
+
+  it("switching off when macOS then reports an unknown status: the record is kept, and removal reports nothing removed", () => {
+    const e = env();
+    setOpenAtLogin(true, e, "user-a");
+    mockApp.setLoginItemSettings.mockImplementation(() => {
+      macStatus = "pending-review";
+    });
+    expect(setOpenAtLogin(false, e).status).toBe("unknown");
+    expect(hasOwnerRecord(e)).toBe(true);
+    expect(removeLoginItemKeeprAdded("turn_off", "user-a", e)).toBe(false);
+    expect(hasOwnerRecord(e)).toBe(true);
   });
 });
 

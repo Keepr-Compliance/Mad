@@ -33,9 +33,14 @@ export interface AskInputs {
   answer: RecordedAnswer;
   /** What the system reports now. */
   status: LoginItemStatus | "unavailable";
+  /**
+   * A Keepr window is shown. The seam for PR C (hidden start): a question is never shown with no visible window; it
+   * waits until a window is shown.
+   */
+  windowVisible: boolean;
 }
 
-export type AskDecision = "ask" | "wait_for_unlock" | "no";
+export type AskDecision = "ask" | "wait_for_unlock" | "wait_for_window" | "no";
 
 /**
  * Asked when a run that can register the item sees Keepr Cloud on here with no recorded answer. Never on Windows,
@@ -44,13 +49,14 @@ export type AskDecision = "ask" | "wait_for_unlock" | "no";
  */
 export function askDecision(i: AskInputs): AskDecision {
   if (i.platform !== "darwin") return "no";
-  if (!i.available || i.status === "unavailable") return "no";
+  if (!i.available || i.status === "unavailable" || i.status === "unknown") return "no";
   if (!i.cloudOnHere) return "no";
   if (i.answer === "yes") return "no";
   if (i.answer === "no" && !ASK_AGAIN_AFTER_NOT_NOW) return "no";
   if (i.status === "enabled") return "no";
   if (i.inFlight) return "no";
   if (i.locked) return "wait_for_unlock";
+  if (!i.windowVisible) return "wait_for_window";
   return "ask";
 }
 
