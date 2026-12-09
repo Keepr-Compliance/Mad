@@ -331,6 +331,45 @@ describe("BACKLOG-4274 L2a: the stored lock state is applied before a pending si
     expect(h.isLocked()).toBe(false);
     expect(h.mockProvisionDeepLinkSignIn).not.toHaveBeenCalled();
   });
+
+  // BACKLOG-4277 merged: the locked account is matched by the stored user's id only. Stored user V keeps
+  // the account id A in oauth_id (a local id that never became the account id). The stored file carries a
+  // lock marker; memory is unlocked, so the stored-state decision locks before the drain.
+  const STORED_V = { id: "local-v", email: "v@example.com", oauth_id: "supabase-a" };
+  const HOLD_V_LOCKED = { ...HOLD_A, user: STORED_V, lockedAt: NOW - 1000, lockReason: "idle" };
+  const refusalLogged = () =>
+    mockDeferredDbLog.warn.mock.calls.filter((c) => c[0] === "Pending deep link user dropped: the window is locked").map((c) => (c[2] as { refusal: string }).refusal);
+
+  it("Q13 stored V locked, V's account readable, pending account = V's oauth_id only: dropped as another account", async () => {
+    mockDeferredDbLog.warn.mockClear();
+    const h = setup({ pendingUser: PENDING_A, createdLocalUser: LOCAL_A, authSession: { ...AUTH, userId: "supabase-a" },
+      storedUser: STORED_V, previous: { status: "ok", session: HOLD_V_LOCKED } });
+    await h.initHandler();
+    dropped(h);
+    expect(h.isLocked()).toBe(true);
+    expect(refusalLogged()).toEqual(["other_account"]);
+  });
+
+  it("Q14 the same while the sign-in wait makes the stored account unreadable (production drain): dropped, account unknown", async () => {
+    mockDeferredDbLog.warn.mockClear();
+    const h = setup({ pendingUser: PENDING_A, createdLocalUser: LOCAL_A, authSession: { ...AUTH, userId: "supabase-a" },
+      storedUnreadable: true, previous: { status: "ok", session: HOLD_V_LOCKED } });
+    await h.initHandler();
+    dropped(h);
+    expect(h.isLocked()).toBe(true);
+    expect(refusalLogged()).toEqual(["account_unknown"]);
+  });
+
+  it("Q15 control: stored V locked and readable, pending V's own id: goes on (provisioned), still locked", async () => {
+    mockDeferredDbLog.warn.mockClear();
+    const pendingV = { ...PENDING_A, supabaseId: "local-v", email: "v@example.com" };
+    const h = setup({ pendingUser: pendingV, createdLocalUser: { ...LOCAL_A, id: "local-v" }, authSession: { ...AUTH, userId: "local-v" },
+      storedUser: STORED_V, previous: { status: "ok", session: HOLD_V_LOCKED } });
+    await h.initHandler();
+    expect(h.mockProvisionDeepLinkSignIn).toHaveBeenCalledWith(pendingV);
+    expect(h.isLocked()).toBe(true);
+    expect(refusalLogged()).toEqual([]);
+  });
 });
 
 export {};
