@@ -55,6 +55,10 @@ export interface LoginItemControllerDeps {
   isQuitting: () => boolean;
   isLocked: () => boolean;
   onLockChange: (l: () => void) => () => void;
+  /** A Keepr window is shown now (PR C seam: hidden start keeps this false until the window is shown). */
+  windowVisible: () => boolean;
+  /** Fires when a Keepr window is shown or focused, so a held question can be shown then. */
+  onWindowShown: (l: () => void) => () => void;
   /** Shows the question. true = yes, false = no, null = it could not be shown. */
   ask: () => Promise<boolean | null>;
   readAnswer: () => RecordedAnswer;
@@ -107,17 +111,20 @@ export function openAtLoginForMenu(): boolean | null {
   }
 }
 
-/** The menu item's click. Refused while the window is locked. Toggles from a fresh read, never from the checkbox. */
-export function toggleOpenAtLoginFromMenu(): void {
+/**
+ * The menu item's click. `checked` is the item's NEW checked value: what the person saw and chose. It is applied as
+ * is (never inverted from a fresh read, which a stale tick would turn into the opposite of their choice); the menu
+ * then re-renders from macOS's read-back. Refused while the window is locked.
+ */
+export function toggleOpenAtLoginFromMenu(checked: boolean): void {
   const d = deps;
   if (!d) return;
   void (async () => {
     try {
       if (d.isLocked() || !d.loginItem.available()) return;
-      const now = tickFor(d.loginItem.read().status);
-      const user = now ? null : await d.sessionUser();
+      const user = checked ? await d.sessionUser() : null;
       if (d.isLocked()) return;
-      d.loginItem.set(!now, user);
+      d.loginItem.set(checked, user);
     } catch {
       void logService.warn("[LoginItem] menu switch failed", MODULE);
     }
@@ -135,11 +142,12 @@ async function maybeAsk(cloudOnHere: boolean): Promise<void> {
       available: d.loginItem.available(),
       cloudOnHere,
       locked: d.isLocked(),
+      windowVisible: d.windowVisible(),
       inFlight: askInFlight,
       answer: d.readAnswer(),
       status: d.loginItem.read().status,
     });
-    if (decision === "wait_for_unlock") pendingAsk = true;
+    if (decision === "wait_for_unlock" || decision === "wait_for_window") pendingAsk = true;
     if (decision !== "ask") return;
   } catch {
     return;
@@ -243,7 +251,8 @@ function askedFile(): string {
 
 function productionDeps(): LoginItemControllerDeps {
   /* eslint-disable @typescript-eslint/no-var-requires */
-  const { dialog } = require("electron") as typeof import("electron");
+  const { app, dialog } = require("electron") as typeof import("electron");
+  const { getMainWindow } = require("../windowRegistry") as typeof import("../windowRegistry");
   const handlers = require("../handlers/cloudSyncHandlers") as typeof import("../handlers/cloudSyncHandlers");
   const { isQuitting } = require("./quitState") as typeof import("./quitState");
   const lock = require("../services/windowLock/lockState") as typeof import("../services/windowLock/lockState");
@@ -274,6 +283,15 @@ function productionDeps(): LoginItemControllerDeps {
     isQuitting,
     isLocked: lock.isWindowLocked,
     onLockChange: lock.onWindowLockChange,
+    windowVisible: () => {
+      const w = getMainWindow();
+      return !!w && !w.isDestroyed() && w.isVisible();
+    },
+    onWindowShown: (l) => {
+      const handler = () => l();
+      app.on("browser-window-focus", handler);
+      return () => app.removeListener("browser-window-focus", handler);
+    },
     ask: async () => {
       try {
         const r = await dialog.showMessageBox({
@@ -347,6 +365,11 @@ export function installLoginItemWith(d: LoginItemControllerDeps): void {
     unsubscribers.push(
       d.onLockChange(() => {
         if (pendingAsk && !d.isLocked()) void maybeAsk(d.gate()?.sOn === true);
+      }),
+    );
+    unsubscribers.push(
+      d.onWindowShown(() => {
+        if (pendingAsk) void maybeAsk(d.gate()?.sOn === true);
       }),
     );
     if (d.gate()?.sOn) void maybeAsk(true);

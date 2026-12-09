@@ -52,6 +52,7 @@ interface WorldState {
   /** Forces what the system reports (e.g. requires-approval); null = derived from `on`. */
   status: LoginItemStatus | null;
   cloudOffFor: string | null;
+  windowVisible: boolean;
 }
 
 function world(init: Partial<WorldState> = {}, over: Partial<LoginItemControllerDeps> = {}) {
@@ -60,6 +61,7 @@ function world(init: Partial<WorldState> = {}, over: Partial<LoginItemController
     outcome: new Set<(e: PassOutcomeEvent) => void>(),
     turnedOn: new Set<(e: { userId: string }) => void>(),
     gate: new Set<(g: GateState) => void>(),
+    windowShown: new Set<() => void>(),
   };
   const sub = <T>(set: Set<T>) => (l: T) => {
     set.add(l);
@@ -75,6 +77,7 @@ function world(init: Partial<WorldState> = {}, over: Partial<LoginItemController
     owner: false,
     status: null,
     cloudOffFor: null,
+    windowVisible: true,
     ...init,
   };
   const answers: Array<ReturnType<typeof deferred<boolean | null>>> = [];
@@ -95,6 +98,8 @@ function world(init: Partial<WorldState> = {}, over: Partial<LoginItemController
     isQuitting: () => state.quitting,
     isLocked: isWindowLocked,
     onLockChange: onWindowLockChange,
+    windowVisible: () => state.windowVisible,
+    onWindowShown: sub(listeners.windowShown),
     ask: jest.fn(() => {
       order.push("ask");
       const a = deferred<boolean | null>();
@@ -149,6 +154,11 @@ function world(init: Partial<WorldState> = {}, over: Partial<LoginItemController
     },
     outcome: async (e: PassOutcomeEvent) => {
       for (const l of [...listeners.outcome]) l(e);
+      await flush();
+    },
+    windowShown: async () => {
+      state.windowVisible = true;
+      for (const l of [...listeners.windowShown]) l();
       await flush();
     },
   };
@@ -354,9 +364,40 @@ describe("who is asked (loginItemAskPolicy.ts)", () => {
     expect(w.d.ask).not.toHaveBeenCalled();
     expect(w.d.recordAnswer).not.toHaveBeenCalled();
     expect(openAtLoginForMenu()).toBeNull();
-    toggleOpenAtLoginFromMenu();
+    toggleOpenAtLoginFromMenu(true);
     await flush();
     expect(w.d.loginItem.set).not.toHaveBeenCalled();
+  });
+
+  it("C1: an unknown status (unrecognised value) asks nothing and shows no tick", async () => {
+    const w = world({ status: "unknown" });
+    await w.emit.turnedOn();
+    expect(w.d.ask).not.toHaveBeenCalled();
+    expect(openAtLoginForMenu()).toBe(false);
+  });
+});
+
+describe("no visible window (seam for PR C, hidden start)", () => {
+  it("Keepr Cloud on at a start with no visible window: no question until a window is shown", async () => {
+    const w = world({ gate: ON, windowVisible: false });
+    await flush();
+    expect(w.d.ask).not.toHaveBeenCalled();
+    await w.emit.windowShown();
+    expect(w.d.ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("a window shown with nothing held: no question", async () => {
+    const w = world({ answer: "no" });
+    await w.emit.windowShown();
+    expect(w.d.ask).not.toHaveBeenCalled();
+  });
+
+  it("held for a window, then Keepr Cloud turned off: no question when the window shows", async () => {
+    const w = world({ gate: ON, windowVisible: false });
+    await flush();
+    await w.emit.localOff({ scope: "user", userId: USER, cause: "turn_off" });
+    await w.emit.windowShown();
+    expect(w.d.ask).not.toHaveBeenCalled();
   });
 });
 
@@ -455,20 +496,40 @@ describe("the menu switch (owner row 78d6392d)", () => {
     expect(openAtLoginForMenu()).toBeNull();
   });
 
-  it("reads what the system says; a click toggles from a fresh read and announces the change", async () => {
+  it("C2: a click applies the item's new checked value, with the account on switch-on, and announces the change", async () => {
     const w = world({ answer: "no" });
     const changed = jest.fn();
     onOpenAtLoginChanged(changed);
     expect(openAtLoginForMenu()).toBe(false);
-    toggleOpenAtLoginFromMenu();
+    toggleOpenAtLoginFromMenu(true);
     await flush();
     expect(w.d.loginItem.set).toHaveBeenLastCalledWith(true, USER);
     expect(openAtLoginForMenu()).toBe(true);
-    w.state.on = false; // the person removed it in System Settings
-    toggleOpenAtLoginFromMenu();
+    toggleOpenAtLoginFromMenu(false);
+    await flush();
+    expect(w.d.loginItem.set).toHaveBeenLastCalledWith(false, null);
+    expect(openAtLoginForMenu()).toBe(false);
+    expect(changed).toHaveBeenCalledTimes(2);
+  });
+
+  it("C2 stale tick: removed in System Settings while the menu still shows it ticked; the person unticks → OFF", async () => {
+    const w = world({ answer: "no", on: true, owner: USER });
+    // The menu was built while on (ticked). The person removes it in System Settings; no refresh in between.
+    w.state.on = false;
+    w.state.owner = false;
+    toggleOpenAtLoginFromMenu(false); // they unticked
+    await flush();
+    expect(w.d.loginItem.set).toHaveBeenLastCalledWith(false, null);
+    expect(w.state.on).toBe(false);
+  });
+
+  it("C2 mirror: added in System Settings while the menu still shows it unticked; the person ticks → ON for that account", async () => {
+    const w = world({ answer: "no" });
+    w.state.on = true; // added by hand; the menu still shows unticked
+    toggleOpenAtLoginFromMenu(true); // they ticked
     await flush();
     expect(w.d.loginItem.set).toHaveBeenLastCalledWith(true, USER);
-    expect(changed).toHaveBeenCalledTimes(2);
+    expect(w.state.on).toBe(true);
   });
 
   it("requires-approval shows unticked (must-fix 3)", () => {
@@ -479,7 +540,7 @@ describe("the menu switch (owner row 78d6392d)", () => {
   it("a click while the window is locked changes nothing", async () => {
     const w = world({ answer: "no" });
     setWindowLocked(true);
-    toggleOpenAtLoginFromMenu();
+    toggleOpenAtLoginFromMenu(true);
     await flush();
     expect(w.d.loginItem.set).not.toHaveBeenCalled();
   });
@@ -488,7 +549,8 @@ describe("the menu switch (owner row 78d6392d)", () => {
 describe("Windows: no item, no question", () => {
   it("installLoginItemWith off macOS subscribes nothing, logs nothing and the menu has no item", async () => {
     const w = world({}, { platform: "win32" });
-    const n = w.listeners.turnedOn.size + w.listeners.localOff.size + w.listeners.outcome.size + w.listeners.gate.size;
+    const n =
+      w.listeners.turnedOn.size + w.listeners.localOff.size + w.listeners.outcome.size + w.listeners.gate.size + w.listeners.windowShown.size;
     expect(n).toBe(0);
     await w.emit.turnedOn();
     expect(w.d.ask).not.toHaveBeenCalled();

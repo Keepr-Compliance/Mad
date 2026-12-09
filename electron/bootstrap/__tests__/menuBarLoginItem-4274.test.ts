@@ -9,7 +9,12 @@ import * as path from "path";
 import { EventEmitter } from "events";
 import { schedulerWorld } from "../../services/backgroundSync/__tests__/helpers/schedulerWorld";
 
-type Item = { id?: string; label?: string; enabled?: boolean; type?: string; checked?: boolean; click?: () => void };
+type Item = { id?: string; label?: string; enabled?: boolean; type?: string; checked?: boolean; click?: (self?: Item) => void };
+/** As Electron does for a checkbox: toggle `checked`, then call click with the item. */
+const electronClick = (i: Item) => {
+  i.checked = !i.checked;
+  i.click!(i);
+};
 const mockState = {
   trays: [] as MockTray[],
   appListeners: {} as Record<string, Array<(...a: unknown[]) => void>>,
@@ -115,6 +120,8 @@ function controller(h: Awaited<ReturnType<typeof world>>, init: { answer?: "yes"
     isQuitting: () => false,
     isLocked: isWindowLocked,
     onLockChange: onWindowLockChange,
+    windowVisible: () => true,
+    onWindowShown: () => () => undefined,
     ask: jest.fn(init.ask ?? (async () => true)),
     readAnswer: () => state.answer,
     recordAnswer: jest.fn((a: "yes" | "no" | null) => {
@@ -172,11 +179,11 @@ describe("the menu-bar item", () => {
     const h = await world();
     const c = controller(h);
     installMenuBar({ createWindow: jest.fn() });
-    item()!.click!();
+    electronClick(item()!);
     await h.settle();
     expect(c.d.loginItem.set).toHaveBeenLastCalledWith(true, h.world.session!.userId);
     expect(item()!.checked).toBe(true);
-    item()!.click!();
+    electronClick(item()!);
     await h.settle();
     expect(c.d.loginItem.set).toHaveBeenLastCalledWith(false, null);
     expect(item()!.checked).toBe(false);
@@ -212,7 +219,32 @@ describe("the menu-bar item", () => {
     installMenuBar({ createWindow: jest.fn() });
     const stale = item()!;
     setWindowLocked(true);
-    stale.click!();
+    electronClick(stale);
+    await h.settle();
+    expect(c.d.loginItem.set).not.toHaveBeenCalled();
+  });
+
+  it("C2: a stale tick (removed in System Settings, no refresh) unticked by the person → switched OFF, then re-read", async () => {
+    const h = await world();
+    const c = controller(h);
+    installMenuBar({ createWindow: jest.fn() });
+    electronClick(item()!); // on
+    await h.settle();
+    const ticked = item()!;
+    expect(ticked.checked).toBe(true);
+    c.state.on = false; // removed in System Settings; the open menu still shows a tick
+    electronClick(ticked); // the person unticks
+    await h.settle();
+    expect(c.d.loginItem.set).toHaveBeenLastCalledWith(false, null);
+    expect(c.state.on).toBe(false);
+    expect(item()!.checked).toBe(false);
+  });
+
+  it("a click with no item passed (not how Electron calls it) does nothing", async () => {
+    const h = await world();
+    const c = controller(h);
+    installMenuBar({ createWindow: jest.fn() });
+    item()!.click!();
     await h.settle();
     expect(c.d.loginItem.set).not.toHaveBeenCalled();
   });
