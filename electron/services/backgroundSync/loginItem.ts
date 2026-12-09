@@ -31,6 +31,8 @@ import { readReleaseMarker, type ReleaseMarkerReading } from "./releaseMarker";
 const MODULE = "LoginItem";
 export const OWNER_FILE = "login-item-owner.json";
 export const RECORDING_FILE = "login-item.json";
+/** The recording port's own owner record (never the real one). */
+export const RECORDING_OWNER_FILE = "login-item-owner.recording.json";
 
 export type LoginItemStatus = "not-registered" | "enabled" | "requires-approval" | "not-found";
 
@@ -135,32 +137,69 @@ function recordingPort(userData: string): LoginItemPort {
   };
 }
 
-/** The port for this call. Evaluated every time: nothing is cached at import. */
-export function loginItemPort(env: LoginItemEnv = currentLoginItemEnv()): LoginItemPort {
-  return portRefusal(env) === null ? realPort : recordingPort(env.userData);
+/**
+ * What this run may do with the login item (PR 3715 review must-fix 1-2; lane decision on the tracker):
+ *   real      — the macOS login item (every check passed);
+ *   recording — a run whose profile is its own (unpackaged dev run, KEEPR_USER_DATA_DIR, --user-data-dir): the
+ *               recording file and a recording owner record, so the code path is exercisable;
+ *   none      — off macOS, or a PACKAGED run refused for its location or marker. A packaged run uses the installed
+ *               app's own profile, so it shows no item, asks nothing and writes none of the login-item files.
+ */
+export type LoginItemMode = "real" | "recording" | "none";
+
+export function loginItemMode(env: LoginItemEnv): LoginItemMode {
+  const refusal = portRefusal(env);
+  if (refusal === null) return "real";
+  if (refusal === "not_packaged" || refusal === "user_data_dir_env" || refusal === "user_data_dir_switch") return "recording";
+  return "none";
+}
+
+/** The port for this call, or null when this run may not touch any login item. Evaluated every time. */
+export function loginItemPort(env: LoginItemEnv = currentLoginItemEnv()): LoginItemPort | null {
+  const mode = loginItemMode(env);
+  return mode === "real" ? realPort : mode === "recording" ? recordingPort(env.userData) : null;
 }
 
 // ------------------------------------------------------------ owner record O
 
-function ownerFile(env: LoginItemEnv): string {
-  return path.join(env.userData, OWNER_FILE);
+/** The real port's owner record; a recording port keeps its own, so it can never touch the real one. */
+function ownerFile(env: LoginItemEnv, kind: "real" | "recording"): string {
+  return path.join(env.userData, kind === "real" ? OWNER_FILE : RECORDING_OWNER_FILE);
 }
 
-export function hasOwnerRecord(env: LoginItemEnv = currentLoginItemEnv()): boolean {
+interface OwnerRecord {
+  /** The Keepr account that switched it on, or null when not known (an older record). */
+  addedBy: string | null;
+}
+
+function readOwner(env: LoginItemEnv, kind: "real" | "recording"): OwnerRecord | null {
+  let text: string;
   try {
-    return fs.statSync(ownerFile(env)).isFile();
+    text = fs.readFileSync(ownerFile(env, kind), "utf8");
   } catch {
-    return false;
+    return null;
+  }
+  try {
+    const v = JSON.parse(text) as { addedBy?: unknown };
+    return { addedBy: v && typeof v === "object" && typeof v.addedBy === "string" ? v.addedBy : null };
+  } catch {
+    return { addedBy: null };
   }
 }
 
-function writeOwner(env: LoginItemEnv): void {
-  writeJsonAtomic(ownerFile(env), { v: 1, registeredAt: new Date().toISOString() });
+/** Whether Keepr's owner record exists for this run's port (none: false). */
+export function hasOwnerRecord(env: LoginItemEnv = currentLoginItemEnv()): boolean {
+  const port = loginItemPort(env);
+  return port !== null && readOwner(env, port.kind) !== null;
 }
 
-function deleteOwner(env: LoginItemEnv): void {
+function writeOwner(env: LoginItemEnv, kind: "real" | "recording", addedBy: string | null): void {
+  writeJsonAtomic(ownerFile(env, kind), { v: 2, registeredAt: new Date().toISOString(), addedBy });
+}
+
+function deleteOwner(env: LoginItemEnv, kind: "real" | "recording"): void {
   try {
-    fs.rmSync(ownerFile(env), { force: true });
+    fs.rmSync(ownerFile(env, kind), { force: true });
   } catch {
     /* gone already */
   }
@@ -169,70 +208,98 @@ function deleteOwner(env: LoginItemEnv): void {
 // ------------------------------------------------------------ operations
 
 export interface OpenAtLoginState {
-  /** True only when macOS (or the recording port) reports the item enabled. requires-approval is not on. */
+  /** True only when the system reports "enabled". requires-approval, not-registered and not-found are not on. */
   on: boolean;
-  status: LoginItemStatus;
-  port: "real" | "recording";
+  status: LoginItemStatus | "unavailable";
+  port: "real" | "recording" | "none";
+}
+
+const UNAVAILABLE: OpenAtLoginState = { on: false, status: "unavailable", port: "none" };
+
+/** Whether this run offers the login item at all (menu item, question). Never throws. */
+export function loginItemAvailable(given?: LoginItemEnv): boolean {
+  try {
+    return loginItemPort(given ?? currentLoginItemEnv()) !== null;
+  } catch {
+    return false;
+  }
 }
 
 /**
- * Reads what the system says now. Repair (review N3): an owner record with no
- * registered item means the person removed it in System Settings, or a crash hit
- * between two writes; the record is deleted. Never throws.
+ * Reads what the system says now. Repair (review N3): this port's owner record with no registered item means the
+ * person removed it in System Settings, or a crash hit between two writes; the record is deleted. A run with no port
+ * reads "unavailable" and touches nothing. Never throws.
  */
 export function readOpenAtLogin(given?: LoginItemEnv): OpenAtLoginState {
   try {
     const env = given ?? currentLoginItemEnv();
     const port = loginItemPort(env);
+    if (!port) return UNAVAILABLE;
     const r = port.read();
-    if ((r.status === "not-registered" || r.status === "not-found") && hasOwnerRecord(env)) deleteOwner(env);
+    if ((r.status === "not-registered" || r.status === "not-found") && readOwner(env, port.kind)) deleteOwner(env, port.kind);
     return { on: r.status === "enabled", status: r.status, port: port.kind };
   } catch {
     void logService.warn("[LoginItem] read failed", MODULE);
-    return { on: false, status: "not-registered", port: "recording" };
+    return UNAVAILABLE;
   }
 }
 
-/** The person's switch (menu bar now; settings in P6). Returns what the system reports after the write. Never throws. */
-export function setOpenAtLogin(on: boolean, given?: LoginItemEnv): OpenAtLoginState {
+/**
+ * The person's switch (menu bar now; settings in P6). Returns what the system reports after the write; `addedBy` is
+ * the Keepr account switching it on. A run with no port does nothing. Never throws.
+ */
+export function setOpenAtLogin(on: boolean, given?: LoginItemEnv, addedBy: string | null = null): OpenAtLoginState {
   try {
     const env = given ?? currentLoginItemEnv();
     const port = loginItemPort(env);
+    if (!port) return UNAVAILABLE;
     if (on) {
-      writeOwner(env);
+      writeOwner(env, port.kind, addedBy);
       port.write(true);
       const r = port.read();
-      if (r.status === "not-registered" || r.status === "not-found") deleteOwner(env);
+      if (r.status === "not-registered" || r.status === "not-found") deleteOwner(env, port.kind);
       void logService.info("[LoginItem] switched on", MODULE, { port: port.kind, status: r.status });
       return { on: r.status === "enabled", status: r.status, port: port.kind };
     }
     port.write(false);
     const r = port.read();
-    if (r.status !== "enabled") deleteOwner(env);
+    if (r.status !== "enabled") deleteOwner(env, port.kind);
     void logService.info("[LoginItem] switched off", MODULE, { port: port.kind, status: r.status });
     return { on: r.status === "enabled", status: r.status, port: port.kind };
   } catch {
     void logService.warn("[LoginItem] switch failed", MODULE, { on });
-    return { on: false, status: "not-registered", port: "recording" };
+    return UNAVAILABLE;
   }
 }
 
 export type RemovalCause = "turn_off" | "install_rebound" | "not_enabled" | "reset" | "cleanup";
 
 /**
- * A turn-off path: removes the login item only when Keepr registered it (O present).
- * Off macOS it does nothing. Never throws.
+ * A turn-off path: removes the login item only when Keepr registered it (owner record present for this run's port).
+ * `forUser`: the Keepr account whose Keepr Cloud was turned off; an item another account switched on is kept (PR
+ * 3715 SF-3). null = every account (install rebind, reset, cleanup). An owner record without an account (older
+ * record) matches any. A run with no port does nothing, so the installed copy can still remove what it added.
+ * Returns whether an item was removed. Never throws.
  */
-export function removeLoginItemKeeprAdded(cause: RemovalCause, given?: LoginItemEnv): void {
+export function removeLoginItemKeeprAdded(cause: RemovalCause, forUser: string | null = null, given?: LoginItemEnv): boolean {
   try {
-    if (process.platform !== "darwin" && given === undefined) return;
+    if (process.platform !== "darwin" && given === undefined) return false;
     const env = given ?? currentLoginItemEnv();
-    if (env.platform !== "darwin") return;
-    if (!hasOwnerRecord(env)) return;
+    if (env.platform !== "darwin") return false;
+    const port = loginItemPort(env);
+    if (!port) return false;
+    const owner = readOwner(env, port.kind);
+    if (!owner) return false;
+    if (forUser !== null && owner.addedBy !== null && owner.addedBy !== forUser) {
+      void logService.info("[LoginItem] kept: switched on by another account", MODULE, { cause });
+      return false;
+    }
     const r = setOpenAtLogin(false, env);
     void logService.info("[LoginItem] removed", MODULE, { cause, status: r.status });
+    return !r.on;
   } catch {
     void logService.warn("[LoginItem] removal failed", MODULE, { cause });
+    return false;
   }
 }
 

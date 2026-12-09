@@ -2,10 +2,11 @@
  * BACKLOG-4274 P5a PR B: "open Keepr at login" — the controller (macOS only).
  *
  * Installed once from `whenReady`, after the Keepr Cloud engine. It
- *   - ASKS once, when the person turns Keepr Cloud on here (owner row 684f143e: Keepr asks, explains it is needed for
- *     Keepr Cloud sync to work properly, and turns it on only on yes). The answer is recorded in
- *     `<userData>/login-item-asked.json`; the question is never asked again on this Mac profile. Not shown while the
- *     window is locked: it waits for the unlock in this process;
+ *   - ASKS (owner row 684f143e: Keepr asks, explains it is needed for Keepr Cloud sync to work properly, and turns it
+ *     on only on yes) when the policy in loginItemAskPolicy.ts says so: a run that can register the item sees Keepr
+ *     Cloud on here with no recorded answer. The answer is recorded in `<userData>/login-item-asked.json`. Not shown
+ *     while the window is locked: it waits for the unlock in this process. A packaged copy that cannot register the
+ *     item (outside /Applications, no release marker) asks nothing, shows no item and writes no login-item file;
  *   - removes the login item Keepr added (owner record, loginItem.ts) on the explicit turn-off events only (plan
  *     review MF-5): Keepr Cloud turned off here, an install rebind, and a `not_enabled` pass outcome confirmed by a
  *     direct row read (database open, not quitting). Never on the gate's `cloud_off_here`, which a quit can produce.
@@ -19,6 +20,7 @@ import * as path from "path";
 import type { GateState } from "../types/ipc/window-api-background-sync";
 import type { CloudSyncLocalOffEvent, PassOutcomeEvent } from "../services/backgroundSync/ports";
 import {
+  loginItemAvailable,
   logLoginItemAtStart,
   readOpenAtLogin,
   removeLoginItemKeeprAdded,
@@ -28,6 +30,7 @@ import {
 } from "../services/backgroundSync/loginItem";
 import logService from "../services/logService";
 import { MENU_BAR_TEXT } from "./menuBarText";
+import { answerAfterTurnOffRemoval, askDecision, tickFor, type RecordedAnswer } from "./loginItemAskPolicy";
 
 const MODULE = "LoginItem";
 export const ASKED_FILE = "login-item-asked.json";
@@ -42,27 +45,34 @@ export interface LoginItemControllerDeps {
   platform: string;
   service: LoginItemServiceHooks | null;
   gate: () => GateState | null;
+  onGateChanged: (l: (g: GateState) => void) => () => void;
   sessionUser: () => Promise<string | null>;
-  /** True only when the session user's own row says enabled = 0, read now, database open, not quitting. */
-  cloudOffHereForSessionUser: () => Promise<boolean>;
+  /**
+   * The session user's id when their own row says enabled = 0, read now, database open, not quitting; otherwise
+   * null.
+   */
+  cloudOffHereForSessionUser: () => Promise<string | null>;
   isQuitting: () => boolean;
   isLocked: () => boolean;
   onLockChange: (l: () => void) => () => void;
   /** Shows the question. true = yes, false = no, null = it could not be shown. */
   ask: () => Promise<boolean | null>;
-  hasAsked: () => boolean;
-  recordAsked: (answer: "yes" | "no") => void;
+  readAnswer: () => RecordedAnswer;
+  /** Records the answer; null clears it. */
+  recordAnswer: (answer: RecordedAnswer) => void;
   loginItem: {
+    /** Whether this run offers the item at all (a refused packaged copy: false). */
+    available: () => boolean;
     read: () => OpenAtLoginState;
-    set: (on: boolean) => OpenAtLoginState;
-    removeKeeprAdded: (cause: RemovalCause) => void;
+    set: (on: boolean, addedBy: string | null) => OpenAtLoginState;
+    removeKeeprAdded: (cause: RemovalCause, forUser: string | null) => boolean;
     logAtStart: () => void;
   };
 }
 
 let deps: LoginItemControllerDeps | null = null;
 let askInFlight = false;
-let pendingAskUser: string | null = null;
+let pendingAsk = false;
 const unsubscribers: Array<() => void> = [];
 const changeListeners = new Set<() => void>();
 
@@ -82,11 +92,16 @@ export function onOpenAtLoginChanged(listener: () => void): () => void {
   return () => changeListeners.delete(listener);
 }
 
-/** For the menu: whether the login item is on now, or null when there is no item (controller not installed). */
+/**
+ * For the menu: whether the login item is on now (the system's answer), or null when there is no item: controller
+ * not installed, or a run that cannot register it (a refused packaged copy).
+ */
 export function openAtLoginForMenu(): boolean | null {
   if (!deps) return null;
   try {
-    return deps.loginItem.read().on;
+    if (!deps.loginItem.available()) return null;
+    const r = deps.loginItem.read();
+    return r.status === "unavailable" ? null : tickFor(r.status);
   } catch {
     return null;
   }
@@ -94,49 +109,63 @@ export function openAtLoginForMenu(): boolean | null {
 
 /** The menu item's click. Refused while the window is locked. Toggles from a fresh read, never from the checkbox. */
 export function toggleOpenAtLoginFromMenu(): void {
-  if (!deps) return;
-  try {
-    if (deps.isLocked()) return;
-    const now = deps.loginItem.read().on;
-    deps.loginItem.set(!now);
-  } catch {
-    void logService.warn("[LoginItem] menu switch failed", MODULE);
-  }
-  emitChanged();
+  const d = deps;
+  if (!d) return;
+  void (async () => {
+    try {
+      if (d.isLocked() || !d.loginItem.available()) return;
+      const now = tickFor(d.loginItem.read().status);
+      const user = now ? null : await d.sessionUser();
+      if (d.isLocked()) return;
+      d.loginItem.set(!now, user);
+    } catch {
+      void logService.warn("[LoginItem] menu switch failed", MODULE);
+    }
+    emitChanged();
+  })();
 }
 
-async function maybeAsk(userId: string, fromPending: boolean): Promise<void> {
+/** Applies the policy (loginItemAskPolicy.ts) and, when it says so, shows the question. */
+async function maybeAsk(cloudOnHere: boolean): Promise<void> {
   const d = deps;
-  if (!d || askInFlight) return;
+  if (!d) return;
   try {
-    if (d.hasAsked()) return;
-    if (fromPending && !d.gate()?.sOn) {
-      pendingAskUser = null;
-      return;
-    }
-    if (d.isLocked()) {
-      pendingAskUser = userId;
-      return;
-    }
-    askInFlight = true;
-    pendingAskUser = null;
+    const decision = askDecision({
+      platform: d.platform,
+      available: d.loginItem.available(),
+      cloudOnHere,
+      locked: d.isLocked(),
+      inFlight: askInFlight,
+      answer: d.readAnswer(),
+      status: d.loginItem.read().status,
+    });
+    if (decision === "wait_for_unlock") pendingAsk = true;
+    if (decision !== "ask") return;
+  } catch {
+    return;
+  }
+  askInFlight = true;
+  pendingAsk = false;
+  try {
+    const userId = await d.sessionUser();
+    if (!userId) return;
     const answer = await d.ask();
     if (answer === null) return;
     // Answered while the window locked: the answer is discarded and the question waits for the unlock.
     if (d.isLocked()) {
-      pendingAskUser = userId;
+      pendingAsk = true;
       return;
     }
     if (answer === false) {
-      d.recordAsked("no");
+      d.recordAnswer("no");
       return;
     }
     // Yes: only while Keepr Cloud is still on here for the same person, and the app is not quitting.
     if (d.isQuitting() || !d.gate()?.sOn) return;
     if ((await d.sessionUser()) !== userId) return;
     if (d.isQuitting() || d.isLocked()) return;
-    d.loginItem.set(true);
-    d.recordAsked("yes");
+    d.loginItem.set(true, userId);
+    d.recordAnswer("yes");
     emitChanged();
   } catch {
     void logService.warn("[LoginItem] question failed", MODULE);
@@ -145,14 +174,21 @@ async function maybeAsk(userId: string, fromPending: boolean): Promise<void> {
   }
 }
 
+/** Keepr Cloud turned off: remove the item Keepr added, then let the policy decide what the recorded answer becomes. */
+function removeOnTurnOff(d: LoginItemControllerDeps, cause: RemovalCause, forUser: string | null): void {
+  const removed = d.loginItem.removeKeeprAdded(cause, forUser);
+  const before = d.readAnswer();
+  const after = answerAfterTurnOffRemoval(before, removed);
+  if (after !== before) d.recordAnswer(after);
+  emitChanged();
+}
+
 async function onPassOutcome(e: PassOutcomeEvent): Promise<void> {
   const d = deps;
   if (!d || e.kind !== "summary" || e.outcome !== "not_enabled") return;
   try {
-    if (await d.cloudOffHereForSessionUser()) {
-      d.loginItem.removeKeeprAdded("not_enabled");
-      emitChanged();
-    }
+    const offFor = await d.cloudOffHereForSessionUser();
+    if (offFor) removeOnTurnOff(d, "not_enabled", offFor);
   } catch {
     /* never a pass failure */
   }
@@ -163,7 +199,7 @@ async function onPassOutcome(e: PassOutcomeEvent): Promise<void> {
 /**
  * Review MF-5: "Keepr Cloud is off here" only from the session user's own row, read now: enabled = 0, with the
  * database open and the app not quitting, before and after the session read. A failed read, no row, no project or no
- * session user is NOT off. Never throws.
+ * session user is NOT off. Returns the user whose row says off, or null. Never throws.
  */
 export async function cloudOffHereByRow(r: {
   isQuitting: () => boolean;
@@ -171,16 +207,31 @@ export async function cloudOffHereByRow(r: {
   projectRef: string | null;
   sessionUser: () => Promise<string | null>;
   readRow: (projectRef: string, userId: string) => { enabled: number } | null;
-}): Promise<boolean> {
+}): Promise<string | null> {
   try {
     const open = () => !r.isQuitting() && r.dbOpen();
-    if (!r.projectRef || !open()) return false;
+    if (!r.projectRef || !open()) return null;
     const userId = await r.sessionUser();
-    if (!userId || !open()) return false;
+    if (!userId || !open()) return null;
     const row = r.readRow(r.projectRef, userId);
-    return row !== null && row.enabled === 0;
+    return row !== null && row.enabled === 0 ? userId : null;
   } catch {
-    return false;
+    return null;
+  }
+}
+
+/** The recorded answer. A file that exists but cannot be read as yes counts as "no" (never nag). */
+export function readAnswerFile(file: string): RecordedAnswer {
+  let text: string;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+  try {
+    return (JSON.parse(text) as { answer?: unknown }).answer === "yes" ? "yes" : "no";
+  } catch {
+    return "no";
   }
 }
 
@@ -203,6 +254,7 @@ function productionDeps(): LoginItemControllerDeps {
     platform: process.platform,
     service,
     gate: () => scheduler?.getStatus().gate ?? null,
+    onGateChanged: (l) => (scheduler ? scheduler.onGateChanged(l) : () => undefined),
     sessionUser: async () => (service ? service.localSessionUser() : null),
     cloudOffHereForSessionUser: () => {
       /* eslint-disable @typescript-eslint/no-var-requires */
@@ -238,23 +290,22 @@ function productionDeps(): LoginItemControllerDeps {
         return null;
       }
     },
-    hasAsked: () => {
-      try {
-        return fs.statSync(askedFile()).isFile();
-      } catch {
-        return false;
-      }
-    },
-    recordAsked: (answer) => {
+    readAnswer: () => readAnswerFile(askedFile()),
+    recordAnswer: (answer) => {
       const file = askedFile();
+      if (answer === null) {
+        fs.rmSync(file, { force: true });
+        return;
+      }
       const tmp = `${file}.${process.pid}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify({ v: 1, answer, at: new Date().toISOString() }) + "\n");
       fs.renameSync(tmp, file);
     },
     loginItem: {
+      available: () => loginItemAvailable(),
       read: () => readOpenAtLogin(),
-      set: (on) => setOpenAtLogin(on),
-      removeKeeprAdded: (cause) => removeLoginItemKeeprAdded(cause),
+      set: (on, addedBy) => setOpenAtLogin(on, undefined, addedBy),
+      removeKeeprAdded: (cause, forUser) => removeLoginItemKeeprAdded(cause, forUser),
       logAtStart: () => logLoginItemAtStart(),
     },
   };
@@ -280,18 +331,25 @@ export function installLoginItemWith(d: LoginItemControllerDeps): void {
     deps = d;
     unsubscribers.push(
       d.service.onCloudSyncLocalOff((e) => {
-        pendingAskUser = null;
-        d.loginItem.removeKeeprAdded(e.cause);
-        emitChanged();
+        pendingAsk = false;
+        removeOnTurnOff(d, e.cause, e.scope === "user" ? e.userId : null);
       }),
     );
     unsubscribers.push(d.service.onPassOutcome((e) => void onPassOutcome(e)));
-    unsubscribers.push(d.service.onTurnedOnHere((e) => void maybeAsk(e.userId, false)));
+    // The turn-on event itself says Keepr Cloud is on here, before the gate has re-read the row.
+    unsubscribers.push(d.service.onTurnedOnHere(() => void maybeAsk(true)));
+    // Keepr Cloud seen on here (a start, a sign-in, or a turn-on made by a copy that could not register the item).
     unsubscribers.push(
-      d.onLockChange(() => {
-        if (pendingAskUser !== null && !d.isLocked()) void maybeAsk(pendingAskUser, true);
+      d.onGateChanged((g) => {
+        if (g.sOn) void maybeAsk(true);
       }),
     );
+    unsubscribers.push(
+      d.onLockChange(() => {
+        if (pendingAsk && !d.isLocked()) void maybeAsk(d.gate()?.sOn === true);
+      }),
+    );
+    if (d.gate()?.sOn) void maybeAsk(true);
   } catch {
     void logService.warn("[LoginItem] not installed this launch", MODULE);
   }
@@ -303,7 +361,7 @@ export function resetLoginItemForTests(): void {
   changeListeners.clear();
   deps = null;
   askInFlight = false;
-  pendingAskUser = null;
+  pendingAsk = false;
 }
 
 /**

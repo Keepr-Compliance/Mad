@@ -20,7 +20,10 @@ jest.mock("../../logService", () => ({ __esModule: true, default: { warn: jest.f
 
 import {
   currentLoginItemEnv,
+  loginItemAvailable,
+  loginItemMode,
   OWNER_FILE,
+  RECORDING_OWNER_FILE,
   RECORDING_FILE,
   hasOwnerRecord,
   loginItemPort,
@@ -107,29 +110,24 @@ describe("C-LOGIN: only an installed release build gets the real login item", ()
   it("packaged + darwin + /Applications + valid marker → the real port (mainAppService)", () => {
     const e = env();
     expect(portRefusal(e)).toBeNull();
-    expect(loginItemPort(e).kind).toBe("real");
+    expect(loginItemPort(e)!.kind).toBe("real");
     expect(setOpenAtLogin(true, e)).toEqual({ on: true, status: "enabled", port: "real" });
     expect(mockApp.setLoginItemSettings).toHaveBeenCalledWith({ openAtLogin: true, type: "mainAppService" });
     expect(recorded(e)).toBeNull();
   });
 
-  const REFUSED: Array<[string, Partial<LoginItemEnv> & { markerFile?: unknown | null }, string]> = [
-    ["Windows", { platform: "win32" }, "not_mac"],
+  type Over = Partial<LoginItemEnv> & { markerFile?: unknown | null };
+  // A run whose profile is its own: the recording file, never macOS.
+  const RECORDING: Array<[string, Over, string]> = [
     ["unpackaged (npm run dev)", { isPackaged: false, exePath: "/x/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron" }, "not_packaged"],
     ["KEEPR_USER_DATA_DIR set", { userDataDirEnv: "/tmp/fixture" }, "user_data_dir_env"],
     ["--user-data-dir switch", { userDataDirSwitch: true }, "user_data_dir_switch"],
-    ["a local package in dist/mac-arm64", { exePath: "/Users/someone/Mad/dist/mac-arm64/Keepr.app/Contents/MacOS/Keepr" }, "not_in_applications"],
-    ["release/mac-arm64 (electron-builder output)", { exePath: "/Users/someone/Mad/release/mac-arm64/Keepr.app/Contents/MacOS/Keepr" }, "not_in_applications"],
-    ["translocated from Downloads", { exePath: "/private/var/folders/xx/AppTranslocation/ABC/d/Keepr.app/Contents/MacOS/Keepr" }, "not_in_applications"],
-    ["a path that only contains /Applications/", { exePath: "/Users/someone/Applications/Keepr.app/Contents/MacOS/Keepr" }, "not_in_applications"],
-    ["packaged + /Applications + NO marker (a locally packaged build copied there)", { markerFile: null }, "no_release_marker"],
-    ["packaged + /Applications + a QA marker in a release bundle", { markerFile: { ...REL_MARKER, appId: "com.keeprcompliance.keepr.qa", productName: "Keepr QA" } }, "no_release_marker"],
-    ["packaged + /Applications + marker release:false", { markerFile: { ...REL_MARKER, release: false } }, "no_release_marker"],
   ];
-  it.each(REFUSED)("%s → recording port; switching on never calls setLoginItemSettings", (_l, over, reason) => {
+  it.each(RECORDING)("%s → recording port; switching on never calls setLoginItemSettings", (_l, over, reason) => {
     const e = env(over);
     expect(portRefusal(e)).toBe(reason);
-    expect(loginItemPort(e).kind).toBe("recording");
+    expect(loginItemMode(e)).toBe("recording");
+    expect(loginItemPort(e)!.kind).toBe("recording");
     expect(setOpenAtLogin(true, e)).toEqual({ on: true, status: "enabled", port: "recording" });
     expect(recorded(e)).toEqual({ v: 1, openAtLogin: true });
     expect(setOpenAtLogin(false, e)).toEqual({ on: false, status: "not-registered", port: "recording" });
@@ -138,13 +136,39 @@ describe("C-LOGIN: only an installed release build gets the real login item", ()
     expect(mockApp.getLoginItemSettings).not.toHaveBeenCalled();
   });
 
-  it("the port is chosen at every call: the same process moves from recording to real when its marker appears", () => {
+  // Off macOS, or a PACKAGED run refused for where it runs from or its marker: it shares the installed app's profile,
+  // so it has no item at all and writes nothing (PR 3715 review must-fix 2; lane decision).
+  const NONE: Array<[string, Over, string]> = [
+    ["Windows", { platform: "win32" }, "not_mac"],
+    ["a local package in dist/mac-arm64", { exePath: "/Users/someone/Mad/dist/mac-arm64/Keepr.app/Contents/MacOS/Keepr" }, "not_in_applications"],
+    ["release/mac-arm64 (electron-builder output)", { exePath: "/Users/someone/Mad/release/mac-arm64/Keepr.app/Contents/MacOS/Keepr" }, "not_in_applications"],
+    ["translocated from Downloads", { exePath: "/private/var/folders/xx/AppTranslocation/ABC/d/Keepr.app/Contents/MacOS/Keepr" }, "not_in_applications"],
+    ["a path that only contains /Applications/", { exePath: "/Users/someone/Applications/Keepr.app/Contents/MacOS/Keepr" }, "not_in_applications"],
+    ["packaged + /Applications + NO marker (a locally packaged build copied there)", { markerFile: null }, "no_release_marker"],
+    ["packaged + /Applications + a QA marker in a release bundle", { markerFile: { ...REL_MARKER, appId: "com.keeprcompliance.keepr.qa", productName: "Keepr QA" } }, "no_release_marker"],
+    ["packaged + /Applications + marker release:false", { markerFile: { ...REL_MARKER, release: false } }, "no_release_marker"],
+  ];
+  it.each(NONE)("%s → no item: unavailable, no file written, no macOS call", (_l, over, reason) => {
+    const e = env(over);
+    expect(portRefusal(e)).toBe(reason);
+    expect(loginItemMode(e)).toBe("none");
+    expect(loginItemPort(e)).toBeNull();
+    expect(loginItemAvailable(e)).toBe(false);
+    expect(readOpenAtLogin(e)).toEqual({ on: false, status: "unavailable", port: "none" });
+    expect(setOpenAtLogin(true, e, "user-a")).toEqual({ on: false, status: "unavailable", port: "none" });
+    expect(removeLoginItemKeeprAdded("turn_off", "user-a", e)).toBe(false);
+    expect(fs.readdirSync(e.userData)).toEqual([]);
+    expect(mockApp.setLoginItemSettings).not.toHaveBeenCalled();
+    expect(mockApp.getLoginItemSettings).not.toHaveBeenCalled();
+  });
+
+  it("the port is chosen at every call: the same process moves from none to real when its marker appears", () => {
     const e = env({ markerFile: null });
-    expect(loginItemPort(e).kind).toBe("recording");
+    expect(loginItemPort(e)).toBeNull();
     // Point the marker read at a bundle that has one.
     const withMarker = env();
     e.marker = withMarker.marker;
-    expect(loginItemPort(e).kind).toBe("real");
+    expect(loginItemPort(e)!.kind).toBe("real");
   });
 
   it("the marker is read only after the cheaper checks refuse nothing (unpackaged never reads it)", () => {
@@ -240,7 +264,7 @@ describe("C-LOGIN-3 / C-SWITCH-1: the switch reports what the system says", () =
     mockApp.getLoginItemSettings.mockImplementation(() => {
       throw new Error("boom");
     });
-    expect(readOpenAtLogin(e)).toEqual({ on: false, status: "not-registered", port: "recording" });
+    expect(readOpenAtLogin(e)).toEqual({ on: false, status: "unavailable", port: "none" });
     expect(setOpenAtLogin(true, e).on).toBe(false);
   });
 });
@@ -250,7 +274,7 @@ describe("removal of the item Keepr added", () => {
     const e = env();
     setOpenAtLogin(true, e);
     mockApp.setLoginItemSettings.mockClear();
-    removeLoginItemKeeprAdded("turn_off", e);
+    expect(removeLoginItemKeeprAdded("turn_off", null, e)).toBe(true);
     expect(mockApp.setLoginItemSettings).toHaveBeenCalledWith({ openAtLogin: false, type: "mainAppService" });
     expect(macStatus).toBe("not-registered");
     expect(hasOwnerRecord(e)).toBe(false);
@@ -260,7 +284,7 @@ describe("removal of the item Keepr added", () => {
   it("without the owner record (an item the person added by hand): untouched, zero login-item calls", () => {
     const e = env();
     macStatus = "enabled";
-    removeLoginItemKeeprAdded("turn_off", e);
+    expect(removeLoginItemKeeprAdded("turn_off", null, e)).toBe(false);
     expect(mockApp.setLoginItemSettings).not.toHaveBeenCalled();
     expect(mockApp.getLoginItemSettings).not.toHaveBeenCalled();
     expect(macStatus).toBe("enabled");
@@ -269,9 +293,86 @@ describe("removal of the item Keepr added", () => {
   it("off macOS: nothing", () => {
     const e = env({ platform: "win32" });
     fs.writeFileSync(path.join(e.userData, OWNER_FILE), "{}");
-    removeLoginItemKeeprAdded("reset", e);
+    removeLoginItemKeeprAdded("reset", null, e);
     expect(mockApp.setLoginItemSettings).not.toHaveBeenCalled();
-    expect(hasOwnerRecord(e)).toBe(true);
+    expect(fs.existsSync(path.join(e.userData, OWNER_FILE))).toBe(true);
+  });
+
+  it("SF-3: an item another Keepr account switched on is kept on this account's turn-off; the same account removes it", () => {
+    const e = env();
+    setOpenAtLogin(true, e, "user-a");
+    expect(removeLoginItemKeeprAdded("turn_off", "user-b", e)).toBe(false);
+    expect(removeLoginItemKeeprAdded("not_enabled", "user-b", e)).toBe(false);
+    expect(macStatus).toBe("enabled");
+    expect(removeLoginItemKeeprAdded("turn_off", "user-a", e)).toBe(true);
+    expect(macStatus).toBe("not-registered");
+  });
+
+  it("an install rebind (every account) or a reset removes it whoever switched it on", () => {
+    for (const cause of ["install_rebound", "reset", "cleanup"] as const) {
+      const e = env();
+      setOpenAtLogin(true, e, "user-a");
+      expect(removeLoginItemKeeprAdded(cause, null, e)).toBe(true);
+    }
+  });
+
+  it("an older owner record with no account matches any account", () => {
+    const e = env();
+    setOpenAtLogin(true, e);
+    fs.writeFileSync(path.join(e.userData, OWNER_FILE), JSON.stringify({ v: 1, registeredAt: "2026-12-09T00:00:00.000Z" }));
+    expect(removeLoginItemKeeprAdded("turn_off", "user-b", e)).toBe(true);
+  });
+
+  it("a recording run keeps its own owner record: it never creates or deletes the real one", () => {
+    const real = env();
+    setOpenAtLogin(true, real, "user-a");
+    const dev = { ...real, isPackaged: false };
+    expect(setOpenAtLogin(false, dev)).toMatchObject({ port: "recording" });
+    expect(readOpenAtLogin(dev)).toMatchObject({ port: "recording" });
+    expect(fs.existsSync(path.join(real.userData, OWNER_FILE))).toBe(true);
+    expect(fs.existsSync(path.join(real.userData, RECORDING_OWNER_FILE))).toBe(false);
+    setOpenAtLogin(true, dev);
+    expect(fs.existsSync(path.join(real.userData, RECORDING_OWNER_FILE))).toBe(true);
+    setOpenAtLogin(false, dev);
+    expect(fs.existsSync(path.join(real.userData, OWNER_FILE))).toBe(true);
+  });
+});
+
+describe("PR 3715 must-fix 1: a copy that cannot register never touches the installed copy's owner record", () => {
+  it("installed copy: yes; translocated copy (same profile): menu read, switch and turn-off; installed copy: turn-off removes the macOS item", () => {
+    const installed = env();
+    expect(setOpenAtLogin(true, installed, "user-a")).toMatchObject({ on: true, port: "real" });
+    const translocated: LoginItemEnv = { ...installed, exePath: "/private/var/folders/xx/AppTranslocation/ABC/d/Keepr.app/Contents/MacOS/Keepr" };
+    const before = fs.readFileSync(path.join(installed.userData, OWNER_FILE), "utf8");
+    readOpenAtLogin(translocated);
+    setOpenAtLogin(false, translocated);
+    setOpenAtLogin(true, translocated, "user-a");
+    removeLoginItemKeeprAdded("turn_off", "user-a", translocated);
+    expect(fs.readFileSync(path.join(installed.userData, OWNER_FILE), "utf8")).toBe(before);
+    expect(macStatus).toBe("enabled");
+    expect(removeLoginItemKeeprAdded("turn_off", "user-a", installed)).toBe(true);
+    expect(macStatus).toBe("not-registered");
+  });
+});
+
+describe("PR 3715 must-fix 3: every status Electron 44 reports (electron.d.ts 44.9.3 :22868)", () => {
+  // node_modules/electron/electron.d.ts (44.9.3 installed; package.json pins 44.10.2, whose d.ts was not read):
+  //   status: ('not-registered' | 'enabled' | 'requires-approval' | 'not-found');
+  const SWEEP: Array<[string, boolean, boolean]> = [
+    // status, tick on, owner record kept by a read
+    ["enabled", true, true],
+    ["requires-approval", false, true],
+    ["not-registered", false, false],
+    ["not-found", false, false],
+    ["a value Electron does not list", false, false],
+  ];
+  it.each(SWEEP)("read of %s: tick %s, owner record kept %s", (status, on, ownerKept) => {
+    const e = env();
+    setOpenAtLogin(true, e, "user-a");
+    macStatus = status;
+    const r = readOpenAtLogin(e);
+    expect(r.on).toBe(on);
+    expect(hasOwnerRecord(e)).toBe(ownerKept);
   });
 });
 

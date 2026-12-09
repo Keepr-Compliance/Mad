@@ -95,8 +95,8 @@ async function world(over: Parameters<typeof schedulerWorld>[0] = {}) {
   return h;
 }
 
-function controller(h: Awaited<ReturnType<typeof world>>) {
-  const state = { on: false };
+function controller(h: Awaited<ReturnType<typeof world>>, init: { answer?: "yes" | "no" | null; available?: boolean; ask?: () => Promise<boolean | null> } = {}) {
+  const state = { on: false, answer: (init.answer === undefined ? "no" : init.answer) as "yes" | "no" | null, available: init.available ?? true };
   const turnedOn = new Set<(e: { userId: string }) => void>();
   const d: LoginItemControllerDeps = {
     platform: "darwin",
@@ -109,21 +109,29 @@ function controller(h: Awaited<ReturnType<typeof world>>) {
       },
     },
     gate: () => h.scheduler.getStatus().gate,
+    onGateChanged: (l) => h.scheduler.onGateChanged(l),
     sessionUser: async () => h.world.session?.userId ?? null,
-    cloudOffHereForSessionUser: async () => false,
+    cloudOffHereForSessionUser: async () => null,
     isQuitting: () => false,
     isLocked: isWindowLocked,
     onLockChange: onWindowLockChange,
-    ask: jest.fn(async () => true),
-    hasAsked: () => false,
-    recordAsked: jest.fn(),
+    ask: jest.fn(init.ask ?? (async () => true)),
+    readAnswer: () => state.answer,
+    recordAnswer: jest.fn((a: "yes" | "no" | null) => {
+      state.answer = a;
+    }),
     loginItem: {
-      read: jest.fn(() => ({ on: state.on, status: state.on ? ("enabled" as const) : ("not-registered" as const), port: "recording" as const })),
+      available: () => state.available,
+      read: jest.fn(() =>
+        state.available
+          ? { on: state.on, status: state.on ? ("enabled" as const) : ("not-registered" as const), port: "real" as const }
+          : { on: false, status: "unavailable" as const, port: "none" as const },
+      ),
       set: jest.fn((on: boolean) => {
         state.on = on;
-        return { on, status: on ? ("enabled" as const) : ("not-registered" as const), port: "recording" as const };
+        return { on, status: on ? ("enabled" as const) : ("not-registered" as const), port: "real" as const };
       }),
-      removeKeeprAdded: jest.fn(),
+      removeKeeprAdded: jest.fn(() => false),
       logAtStart: jest.fn(),
     },
   };
@@ -165,10 +173,12 @@ describe("the menu-bar item", () => {
     const c = controller(h);
     installMenuBar({ createWindow: jest.fn() });
     item()!.click!();
-    expect(c.d.loginItem.set).toHaveBeenLastCalledWith(true);
+    await h.settle();
+    expect(c.d.loginItem.set).toHaveBeenLastCalledWith(true, h.world.session!.userId);
     expect(item()!.checked).toBe(true);
     item()!.click!();
-    expect(c.d.loginItem.set).toHaveBeenLastCalledWith(false);
+    await h.settle();
+    expect(c.d.loginItem.set).toHaveBeenLastCalledWith(false, null);
     expect(item()!.checked).toBe(false);
   });
 
@@ -203,6 +213,7 @@ describe("the menu-bar item", () => {
     const stale = item()!;
     setWindowLocked(true);
     stale.click!();
+    await h.settle();
     expect(c.d.loginItem.set).not.toHaveBeenCalled();
   });
 
@@ -220,29 +231,38 @@ describe("the menu-bar item", () => {
     expect(live()).toHaveLength(0);
   });
 
-  it("after yes to the question the menu shows it on, without a tick", async () => {
-    const h = await world();
-    const c = controller(h);
+  it("after yes to the question the menu shows it on, without a tick (REAL gate turning on)", async () => {
+    const h = await world({ row: null });
+    const c = controller(h, { answer: null });
     installMenuBar({ createWindow: jest.fn() });
-    expect(item()!.checked).toBe(false);
-    for (const l of c.turnedOn) l({ userId: h.world.session!.userId });
-    for (let i = 0; i < 6; i++) await Promise.resolve();
-    expect(c.d.loginItem.set).toHaveBeenCalledWith(true);
+    expect(live()).toHaveLength(0);
+    h.world.row = { enabled: 1, local_confirmed_at: "2026-11-01T00:00:00.000Z" };
+    await h.reevaluate();
+    await h.settle();
+    expect(c.d.ask).toHaveBeenCalledTimes(1);
+    expect(c.d.loginItem.set).toHaveBeenCalledWith(true, h.world.session!.userId);
     expect(item()!.checked).toBe(true);
   });
 
   it("the question with the REAL gate: Keepr Cloud turned off before the answer → nothing switched on", async () => {
     const h = await world();
-    const c = controller(h);
     let answer!: (v: boolean) => void;
-    (c.d.ask as jest.Mock).mockImplementation(() => new Promise<boolean>((r) => (answer = r)));
-    for (const l of c.turnedOn) l({ userId: h.world.session!.userId });
+    const c = controller(h, { answer: null, ask: () => new Promise<boolean>((r) => (answer = r)) });
     await h.settle();
+    expect(c.d.ask).toHaveBeenCalledTimes(1);
     h.world.row = { enabled: 0, local_confirmed_at: null };
     await h.reevaluate();
     expect(h.scheduler.getStatus().gate.sOn).toBe(false);
     answer(true);
     await h.settle();
     expect(c.d.loginItem.set).not.toHaveBeenCalled();
+  });
+
+  it("must-fix 2: a copy that cannot register the item has no item in the menu", async () => {
+    const h = await world();
+    controller(h, { available: false });
+    installMenuBar({ createWindow: jest.fn() });
+    expect(live()).toHaveLength(1);
+    expect(item()).toBeUndefined();
   });
 });

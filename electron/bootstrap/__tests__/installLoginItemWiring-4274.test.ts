@@ -11,6 +11,8 @@ import * as os from "os";
 import * as path from "path";
 
 const mockUserData = fs.mkdtempSync(path.join(os.tmpdir(), "liw4274-"));
+const mockEnv = { isPackaged: false, exe: "/x/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron" };
+const mockGate = { sOn: false, listeners: new Set<(g: unknown) => void>() };
 const mockShow = jest.fn();
 const mockService = {
   turnedOn: new Set<(e: { userId: string }) => void>(),
@@ -24,8 +26,10 @@ const mockService = {
 };
 jest.mock("electron", () => ({
   app: {
-    isPackaged: false,
-    getPath: (name: string) => (name === "userData" ? mockUserData : "/x/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"),
+    get isPackaged() {
+      return mockEnv.isPackaged;
+    },
+    getPath: (name: string) => (name === "userData" ? mockUserData : mockEnv.exe),
     setLoginItemSettings: jest.fn(),
     getLoginItemSettings: jest.fn(),
   },
@@ -33,7 +37,13 @@ jest.mock("electron", () => ({
 }));
 jest.mock("../../handlers/cloudSyncHandlers", () => ({
   getCloudSyncService: () => mockService,
-  getBackgroundSyncScheduler: () => ({ getStatus: () => ({ gate: { sOn: true, sRun: true, reason: "running" } }) }),
+  getBackgroundSyncScheduler: () => ({
+    getStatus: () => ({ gate: mockGate.sOn ? { sOn: true, sRun: true, reason: "running" } : { sOn: false, sRun: false, reason: "cloud_off_here" } }),
+    onGateChanged: (l: (g: unknown) => void) => {
+      mockGate.listeners.add(l);
+      return () => mockGate.listeners.delete(l);
+    },
+  }),
 }));
 jest.mock("../../services/logService", () => ({ __esModule: true, default: { warn: jest.fn(), info: jest.fn() } }));
 
@@ -47,7 +57,9 @@ const flush = async () => {
   for (let i = 0; i < 8; i++) await new Promise<void>((r) => setImmediate(r));
 };
 const turnOn = async () => {
+  mockGate.sOn = true;
   for (const l of [...mockService.turnedOn]) l({ userId: "user-a" });
+  for (const l of [...mockGate.listeners]) l({ sOn: true, sRun: true, reason: "running" });
   await flush();
 };
 const read = (f: string) => {
@@ -63,6 +75,12 @@ beforeEach(() => {
   for (const f of fs.readdirSync(mockUserData)) fs.rmSync(path.join(mockUserData, f), { force: true });
   mockShow.mockReset();
   mockService.turnedOn.clear();
+  mockGate.sOn = false;
+  mockGate.listeners.clear();
+  electron.app.setLoginItemSettings.mockClear();
+  electron.app.getLoginItemSettings.mockClear();
+  mockEnv.isPackaged = false;
+  mockEnv.exe = "/x/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron";
   resetLoginItemForTests();
   installLoginItem();
 });
@@ -100,9 +118,32 @@ it("not now / dismissed (button 1): nothing switched on; recorded as no for good
   expect(read(RECORDING_FILE)).toBeNull();
   expect(read(ASKED_FILE)).toMatchObject({ answer: "no" });
   resetLoginItemForTests();
-  installLoginItem(); // a later launch reads the same file
+  installLoginItem(); // a later launch, Keepr Cloud on: reads the same file
+  await flush();
   await turnOn();
   expect(mockShow).toHaveBeenCalledTimes(1);
+});
+
+it("Keepr Cloud already on at start, never answered: asked once at start", async () => {
+  resetLoginItemForTests();
+  mockGate.sOn = true;
+  mockShow.mockResolvedValue({ response: 1, checkboxChecked: false });
+  installLoginItem();
+  await flush();
+  expect(mockShow).toHaveBeenCalledTimes(1);
+});
+
+it("must-fix 2: a PACKAGED copy outside /Applications asks nothing, has no item and writes no file into the profile", async () => {
+  resetLoginItemForTests();
+  mockEnv.isPackaged = true;
+  mockEnv.exe = "/Users/someone/Downloads/Keepr.app/Contents/MacOS/Keepr";
+  mockShow.mockResolvedValue({ response: 0, checkboxChecked: false });
+  installLoginItem();
+  await turnOn();
+  expect(mockShow).not.toHaveBeenCalled();
+  expect(openAtLoginForMenu()).toBeNull();
+  expect(fs.readdirSync(mockUserData)).toEqual([]);
+  expect(electron.app.setLoginItemSettings).not.toHaveBeenCalled();
 });
 
 it("the box failed to show: nothing recorded; asked again at the next turn-on", async () => {

@@ -242,13 +242,11 @@ export function checkBundle(app, env) {
   const asarPath = path.join(res, "app.asar");
   let packed = null;
   let readError = null;
-  // One retry: a single failed read of a file that was just written has been seen once on a Windows runner.
-  for (let attempt = 0; attempt < 2 && packed === null; attempt++) {
-    try {
-      packed = readPackedPackageJson(asarPath);
-    } catch (e) {
-      readError = e;
-    }
+  // No retry: the one failure seen (a Windows test run) has no named cause, so a failure is reported, with its error.
+  try {
+    packed = readPackedPackageJson(asarPath);
+  } catch (e) {
+    readError = e;
   }
   if (packed !== null) {
     if (packed.name !== id.name) errs.push("packed package.json name is not the QA name");

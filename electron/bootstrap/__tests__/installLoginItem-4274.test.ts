@@ -1,10 +1,11 @@
 /**
  * @jest-environment node
  *
- * BACKLOG-4274 P5a PR B: the "open at login" controller — the question at turn-on (owner row 684f143e), the
- * menu switch (row 78d6392d), and the removal paths (review MF-5). The service hooks are a fake emitter with the
- * service's own event shapes (ports.ts:122-127, cloudSyncService onTurnedOnHere); the window lock is the REAL
- * lockState. The login item itself is a fake: nothing here reaches macOS.
+ * BACKLOG-4274 P5a PR B: the "open at login" controller — the question (owner row 684f143e, who-is-asked policy in
+ * loginItemAskPolicy.ts), the menu switch (row 78d6392d), and the removal paths (review MF-5, PR 3715 SF-3). The
+ * service hooks are a fake emitter with the service's own event shapes (ports.ts:122-127, cloudSyncService
+ * onTurnedOnHere); the window lock is the REAL lockState. The login item is a fake that keeps an owner record like
+ * loginItem.ts does; nothing here reaches macOS.
  */
 jest.mock("electron", () => ({ app: { isPackaged: false, getPath: () => "/unused" } }));
 jest.mock("../../services/logService", () => ({ __esModule: true, default: { warn: jest.fn(), info: jest.fn() } }));
@@ -20,7 +21,9 @@ import {
   type LoginItemControllerDeps,
 } from "../installLoginItem";
 import type { CloudSyncLocalOffEvent, PassOutcomeEvent } from "../../services/backgroundSync/ports";
+import type { LoginItemStatus } from "../../services/backgroundSync/loginItem";
 import type { GateState } from "../../types/ipc/window-api-background-sync";
+import type { RecordedAnswer } from "../loginItemAskPolicy";
 import { isWindowLocked, onWindowLockChange, setWindowLocked } from "../../services/windowLock/lockState";
 
 const ON: GateState = { sOn: true, sRun: true, reason: "running" };
@@ -28,7 +31,7 @@ const OFF: GateState = { sOn: false, sRun: false, reason: "cloud_off_here" };
 const USER = "user-a";
 
 const flush = async () => {
-  for (let i = 0; i < 6; i++) await Promise.resolve();
+  for (let i = 0; i < 8; i++) await Promise.resolve();
 };
 
 function deferred<T>() {
@@ -37,19 +40,47 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function world(over: Partial<LoginItemControllerDeps> = {}) {
+interface WorldState {
+  gate: GateState | null;
+  user: string | null;
+  quitting: boolean;
+  answer: RecordedAnswer;
+  available: boolean;
+  on: boolean;
+  /** Keepr's owner record: the account that switched it on, or false (none). */
+  owner: string | false;
+  /** Forces what the system reports (e.g. requires-approval); null = derived from `on`. */
+  status: LoginItemStatus | null;
+  cloudOffFor: string | null;
+}
+
+function world(init: Partial<WorldState> = {}, over: Partial<LoginItemControllerDeps> = {}) {
   const listeners = {
     localOff: new Set<(e: CloudSyncLocalOffEvent) => void>(),
     outcome: new Set<(e: PassOutcomeEvent) => void>(),
     turnedOn: new Set<(e: { userId: string }) => void>(),
+    gate: new Set<(g: GateState) => void>(),
   };
   const sub = <T>(set: Set<T>) => (l: T) => {
     set.add(l);
     return () => set.delete(l);
   };
-  const state = { gate: ON as GateState | null, user: USER as string | null, quitting: false, asked: null as null | "yes" | "no", on: false, cloudOff: false };
+  const state: WorldState = {
+    gate: OFF,
+    user: USER,
+    quitting: false,
+    answer: null,
+    available: true,
+    on: false,
+    owner: false,
+    status: null,
+    cloudOffFor: null,
+    ...init,
+  };
   const answers: Array<ReturnType<typeof deferred<boolean | null>>> = [];
   const order: string[] = [];
+  const status = (): LoginItemStatus | "unavailable" =>
+    !state.available ? "unavailable" : state.status ?? (state.on ? "enabled" : "not-registered");
   const d: LoginItemControllerDeps = {
     platform: "darwin",
     service: {
@@ -58,8 +89,9 @@ function world(over: Partial<LoginItemControllerDeps> = {}) {
       onTurnedOnHere: sub(listeners.turnedOn),
     },
     gate: () => state.gate,
+    onGateChanged: sub(listeners.gate),
     sessionUser: async () => state.user,
-    cloudOffHereForSessionUser: jest.fn(async () => state.cloudOff),
+    cloudOffHereForSessionUser: jest.fn(async () => state.cloudOffFor),
     isQuitting: () => state.quitting,
     isLocked: isWindowLocked,
     onLockChange: onWindowLockChange,
@@ -69,30 +101,49 @@ function world(over: Partial<LoginItemControllerDeps> = {}) {
       answers.push(a);
       return a.promise;
     }),
-    hasAsked: () => state.asked !== null,
-    recordAsked: jest.fn((answer: "yes" | "no") => {
+    readAnswer: () => state.answer,
+    recordAnswer: jest.fn((answer: RecordedAnswer) => {
       order.push(`record:${answer}`);
-      state.asked = answer;
+      state.answer = answer;
     }),
     loginItem: {
-      read: jest.fn(() => ({ on: state.on, status: state.on ? ("enabled" as const) : ("not-registered" as const), port: "recording" as const })),
-      set: jest.fn((on: boolean) => {
+      available: () => state.available,
+      read: jest.fn(() => ({ on: status() === "enabled", status: status(), port: state.available ? ("real" as const) : ("none" as const) })),
+      set: jest.fn((on: boolean, addedBy: string | null) => {
         order.push(`set:${on}`);
         state.on = on;
-        return { on, status: on ? ("enabled" as const) : ("not-registered" as const), port: "recording" as const };
+        state.owner = on ? (addedBy ?? "?") : false;
+        return { on, status: status(), port: "real" as const };
       }),
-      removeKeeprAdded: jest.fn(),
+      removeKeeprAdded: jest.fn((cause: string, forUser: string | null) => {
+        order.push(`remove:${cause}`);
+        if (state.owner === false) return false;
+        if (forUser !== null && state.owner !== forUser) return false;
+        state.on = false;
+        state.owner = false;
+        return true;
+      }),
       logAtStart: jest.fn(),
     },
     ...over,
   };
   installLoginItemWith(d);
   const emit = {
+    /** As the service and the scheduler do at a turn-on here: the event, then the gate re-read. */
     turnedOn: async (userId = USER) => {
+      state.gate = ON;
       for (const l of [...listeners.turnedOn]) l({ userId });
+      await flush();
+      for (const l of [...listeners.gate]) l(ON);
+      await flush();
+    },
+    gate: async (g: GateState) => {
+      state.gate = g;
+      for (const l of [...listeners.gate]) l(g);
       await flush();
     },
     localOff: async (e: CloudSyncLocalOffEvent) => {
+      state.gate = OFF;
       for (const l of [...listeners.localOff]) l(e);
       await flush();
     },
@@ -115,17 +166,17 @@ beforeEach(() => {
 afterEach(() => setWindowLocked(false));
 
 describe("the question at turn-on (owner row 684f143e)", () => {
-  it("asks once when Keepr Cloud is turned on here; yes → the login item is switched on, then the answer recorded", async () => {
+  it("asks when Keepr Cloud is turned on here; yes → switched on for that account, then the answer recorded", async () => {
     const w = world();
     await w.emit.turnedOn();
     expect(w.d.ask).toHaveBeenCalledTimes(1);
     expect(w.d.loginItem.set).not.toHaveBeenCalled();
     await w.answer(true);
     expect(w.order).toEqual(["ask", "set:true", "record:yes"]);
-    expect(w.state.on).toBe(true);
+    expect(w.d.loginItem.set).toHaveBeenCalledWith(true, USER);
   });
 
-  it("no → nothing switched on; the answer recorded", async () => {
+  it("not now → nothing switched on; the answer recorded", async () => {
     const w = world();
     await w.emit.turnedOn();
     await w.answer(false);
@@ -133,25 +184,13 @@ describe("the question at turn-on (owner row 684f143e)", () => {
     expect(w.order).toEqual(["ask", "record:no"]);
   });
 
-  it("asked once per Mac profile: a later turn-on asks nothing (after yes and after no)", async () => {
-    for (const first of [true, false]) {
-      resetLoginItemForTests();
-      const w = world();
-      await w.emit.turnedOn();
-      await w.answer(first);
-      await w.emit.turnedOn();
-      await w.emit.turnedOn();
-      expect(w.d.ask).toHaveBeenCalledTimes(1);
-    }
-  });
-
   it("nothing is recorded before the person answers (the question is open)", async () => {
     const w = world();
     await w.emit.turnedOn();
-    expect(w.d.recordAsked).not.toHaveBeenCalled();
+    expect(w.d.recordAnswer).not.toHaveBeenCalled();
   });
 
-  it("two turn-on events while the question is open: one question", async () => {
+  it("the turn-on event and the gate re-read together: one question; a second turn-on while it is open: still one", async () => {
     const w = world();
     await w.emit.turnedOn();
     await w.emit.turnedOn();
@@ -162,12 +201,12 @@ describe("the question at turn-on (owner row 684f143e)", () => {
     const w = world();
     await w.emit.turnedOn();
     await w.answer(null);
-    expect(w.d.recordAsked).not.toHaveBeenCalled();
+    expect(w.d.recordAnswer).not.toHaveBeenCalled();
     await w.emit.turnedOn();
     expect(w.d.ask).toHaveBeenCalledTimes(2);
   });
 
-  it("no question without a turn-on: gate changes, sign-in, pass outcomes and a start never ask", async () => {
+  it("no question from pass outcomes or turn-off events", async () => {
     const w = world();
     await w.emit.outcome({ kind: "summary", outcome: "done" });
     await w.emit.outcome({ kind: "summary", outcome: "not_enabled" });
@@ -182,7 +221,7 @@ describe("the question at turn-on (owner row 684f143e)", () => {
       w.state.gate = OFF;
       await w.answer(true);
       expect(w.d.loginItem.set).not.toHaveBeenCalled();
-      expect(w.d.recordAsked).not.toHaveBeenCalled();
+      expect(w.d.recordAnswer).not.toHaveBeenCalled();
     });
 
     it("another person signed in before yes: nothing switched on", async () => {
@@ -207,7 +246,7 @@ describe("the question at turn-on (owner row 684f143e)", () => {
       setWindowLocked(true);
       await w.answer(true);
       expect(w.d.loginItem.set).not.toHaveBeenCalled();
-      expect(w.d.recordAsked).not.toHaveBeenCalled();
+      expect(w.d.recordAnswer).not.toHaveBeenCalled();
       setWindowLocked(false);
       await flush();
       expect(w.d.ask).toHaveBeenCalledTimes(2);
@@ -247,39 +286,117 @@ describe("the question at turn-on (owner row 684f143e)", () => {
   });
 });
 
-describe("removal of the login item (review MF-5: explicit events only)", () => {
-  it("Keepr Cloud turned off here → removed (turn_off)", async () => {
+describe("who is asked (loginItemAskPolicy.ts)", () => {
+  it("Keepr Cloud already on with no recorded answer (turned on from a copy that could not register): asked at start", async () => {
+    const w = world({ gate: ON });
+    await flush();
+    expect(w.d.ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("…or when the gate first reads on (sign-in, database open)", async () => {
     const w = world();
+    await w.emit.gate(ON);
+    expect(w.d.ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("not now is never re-asked: not at the next start, not at a later turn-on [AWAITS OWNER: ASK_AGAIN_AFTER_NOT_NOW]", async () => {
+    const w = world({ gate: ON, answer: "no" });
+    await flush();
     await w.emit.localOff({ scope: "user", userId: USER, cause: "turn_off" });
-    expect(w.d.loginItem.removeKeeprAdded).toHaveBeenCalledWith("turn_off");
+    await w.emit.turnedOn();
+    await w.emit.gate(ON);
+    expect(w.d.ask).not.toHaveBeenCalled();
+    expect(w.state.answer).toBe("no");
   });
 
-  it("an install rebind turned every user off → removed (install_rebound)", async () => {
+  it("yes, then Keepr removed the item on a Keepr Cloud turn-off: the answer is cleared and the next turn-on asks [AWAITS OWNER: ASK_AGAIN_AFTER_KEEPR_REMOVED_IT]", async () => {
     const w = world();
+    await w.emit.turnedOn();
+    await w.answer(true);
+    await w.emit.localOff({ scope: "user", userId: USER, cause: "turn_off" });
+    expect(w.state.on).toBe(false);
+    expect(w.state.answer).toBeNull();
+    await w.emit.turnedOn();
+    expect(w.d.ask).toHaveBeenCalledTimes(2);
+  });
+
+  it("yes, then the PERSON removed the item in System Settings: Keepr Cloud off/on asks nothing (their choice)", async () => {
+    const w = world();
+    await w.emit.turnedOn();
+    await w.answer(true);
+    // Removed in System Settings: macOS reports not-registered; the read repair deleted the owner record.
+    w.state.on = false;
+    w.state.owner = false;
+    await w.emit.localOff({ scope: "user", userId: USER, cause: "turn_off" });
+    expect(w.state.answer).toBe("yes");
+    await w.emit.turnedOn();
+    expect(w.d.ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("already enabled when Keepr Cloud is turned on (added by hand): no question, nothing recorded", async () => {
+    const w = world({ on: true });
+    await w.emit.turnedOn();
+    expect(w.d.ask).not.toHaveBeenCalled();
+    expect(w.d.recordAnswer).not.toHaveBeenCalled();
+  });
+
+  it("requires-approval: the question is asked (yes registers again)", async () => {
+    const w = world({ status: "requires-approval" });
+    await w.emit.turnedOn();
+    expect(w.d.ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("PR 3715 must-fix 2: a copy that cannot register the item never asks, never records, has no menu item", async () => {
+    const w = world({ available: false, gate: ON });
+    await flush();
+    await w.emit.turnedOn();
+    await w.emit.gate(ON);
+    expect(w.d.ask).not.toHaveBeenCalled();
+    expect(w.d.recordAnswer).not.toHaveBeenCalled();
+    expect(openAtLoginForMenu()).toBeNull();
+    toggleOpenAtLoginFromMenu();
+    await flush();
+    expect(w.d.loginItem.set).not.toHaveBeenCalled();
+  });
+});
+
+describe("removal of the login item (review MF-5: explicit events only)", () => {
+  it("Keepr Cloud turned off here → removed for that account (turn_off)", async () => {
+    const w = world({ on: true, owner: USER });
+    await w.emit.localOff({ scope: "user", userId: USER, cause: "turn_off" });
+    expect(w.d.loginItem.removeKeeprAdded).toHaveBeenCalledWith("turn_off", USER);
+    expect(w.state.on).toBe(false);
+  });
+
+  it("SF-3: another account's turn-off keeps the item this account switched on", async () => {
+    const w = world({ on: true, owner: USER });
+    await w.emit.localOff({ scope: "user", userId: "user-b", cause: "turn_off" });
+    expect(w.d.loginItem.removeKeeprAdded).toHaveBeenCalledWith("turn_off", "user-b");
+    expect(w.state.on).toBe(true);
+  });
+
+  it("an install rebind turned every user off → removed for every account", async () => {
+    const w = world({ on: true, owner: USER });
     await w.emit.localOff({ scope: "all", cause: "install_rebound" });
-    expect(w.d.loginItem.removeKeeprAdded).toHaveBeenCalledWith("install_rebound");
+    expect(w.d.loginItem.removeKeeprAdded).toHaveBeenCalledWith("install_rebound", null);
   });
 
-  it("not_enabled AND the row read says off → removed", async () => {
-    const w = world();
-    w.state.cloudOff = true;
+  it("not_enabled AND the row read says off → removed for the account the row belongs to", async () => {
+    const w = world({ on: true, owner: USER, cloudOffFor: USER });
     await w.emit.outcome({ kind: "summary", outcome: "not_enabled" });
     expect(w.d.cloudOffHereForSessionUser).toHaveBeenCalledTimes(1);
-    expect(w.d.loginItem.removeKeeprAdded).toHaveBeenCalledWith("not_enabled");
+    expect(w.d.loginItem.removeKeeprAdded).toHaveBeenCalledWith("not_enabled", USER);
   });
 
-  it("C-LOGIN-4: not_enabled but the row read does not confirm off (quit race, read failed) → kept", async () => {
-    const w = world();
-    w.state.cloudOff = false;
-    // The gate reads cloud_off_here (a quit racing a read gives that): it must not decide removal.
+  it("C-LOGIN-4: not_enabled but the row read does not confirm off (quit race, read failed) → kept, even with the gate at cloud_off_here", async () => {
+    const w = world({ cloudOffFor: null });
     w.state.gate = OFF;
     await w.emit.outcome({ kind: "summary", outcome: "not_enabled" });
     expect(w.d.loginItem.removeKeeprAdded).not.toHaveBeenCalled();
   });
 
   it("other outcomes never remove it, and never read the row", async () => {
-    const w = world();
-    w.state.cloudOff = true;
+    const w = world({ cloudOffFor: USER });
     for (const outcome of ["done", "other_computer", "paused", "blocked", "offline", "signed_out", "wrong_account", "install_removed"] as const) {
       await w.emit.outcome({ kind: "summary", outcome } as PassOutcomeEvent);
     }
@@ -292,7 +409,7 @@ describe("removal of the login item (review MF-5: explicit events only)", () => 
     const w = world();
     setWindowLocked(true);
     await w.emit.localOff({ scope: "user", userId: USER, cause: "turn_off" });
-    expect(w.d.loginItem.removeKeeprAdded).toHaveBeenCalledWith("turn_off");
+    expect(w.d.loginItem.removeKeeprAdded).toHaveBeenCalledWith("turn_off", USER);
   });
 });
 
@@ -304,8 +421,8 @@ describe("C-LOGIN-4: cloudOffHereByRow — off only from the row, read now", () 
     sessionUser: async () => USER as string | null,
     readRow: jest.fn((): { enabled: number } | null => ({ enabled: 0 })),
   });
-  it("enabled = 0 for the session user → off", async () => {
-    expect(await cloudOffHereByRow(base())).toBe(true);
+  it("enabled = 0 for the session user → off, for that user", async () => {
+    expect(await cloudOffHereByRow(base())).toBe(USER);
   });
   it.each<[string, (b: ReturnType<typeof base>) => void]>([
     ["enabled = 1", (b) => b.readRow.mockReturnValue({ enabled: 1 })],
@@ -318,7 +435,7 @@ describe("C-LOGIN-4: cloudOffHereByRow — off only from the row, read now", () 
   ])("%s → not off", async (_l, change) => {
     const b = base();
     change(b);
-    expect(await cloudOffHereByRow(b)).toBe(false);
+    expect(await cloudOffHereByRow(b)).toBeNull();
   });
   it("quitting starts while the session is read → not off, and the row is not read", async () => {
     const b = base();
@@ -328,7 +445,7 @@ describe("C-LOGIN-4: cloudOffHereByRow — off only from the row, read now", () 
       quitting = true;
       return USER;
     };
-    expect(await cloudOffHereByRow(b)).toBe(false);
+    expect(await cloudOffHereByRow(b)).toBeNull();
     expect(b.readRow).not.toHaveBeenCalled();
   });
 });
@@ -338,32 +455,41 @@ describe("the menu switch (owner row 78d6392d)", () => {
     expect(openAtLoginForMenu()).toBeNull();
   });
 
-  it("reads what the system says; a click toggles from a fresh read and announces the change", () => {
-    const w = world();
+  it("reads what the system says; a click toggles from a fresh read and announces the change", async () => {
+    const w = world({ answer: "no" });
     const changed = jest.fn();
     onOpenAtLoginChanged(changed);
     expect(openAtLoginForMenu()).toBe(false);
     toggleOpenAtLoginFromMenu();
-    expect(w.d.loginItem.set).toHaveBeenLastCalledWith(true);
+    await flush();
+    expect(w.d.loginItem.set).toHaveBeenLastCalledWith(true, USER);
     expect(openAtLoginForMenu()).toBe(true);
     w.state.on = false; // the person removed it in System Settings
     toggleOpenAtLoginFromMenu();
-    expect(w.d.loginItem.set).toHaveBeenLastCalledWith(true);
+    await flush();
+    expect(w.d.loginItem.set).toHaveBeenLastCalledWith(true, USER);
     expect(changed).toHaveBeenCalledTimes(2);
   });
 
-  it("a click while the window is locked changes nothing", () => {
-    const w = world();
+  it("requires-approval shows unticked (must-fix 3)", () => {
+    world({ answer: "no", status: "requires-approval" });
+    expect(openAtLoginForMenu()).toBe(false);
+  });
+
+  it("a click while the window is locked changes nothing", async () => {
+    const w = world({ answer: "no" });
     setWindowLocked(true);
     toggleOpenAtLoginFromMenu();
+    await flush();
     expect(w.d.loginItem.set).not.toHaveBeenCalled();
   });
 });
 
 describe("Windows: no item, no question", () => {
   it("installLoginItemWith off macOS subscribes nothing, logs nothing and the menu has no item", async () => {
-    const w = world({ platform: "win32" });
-    expect(w.listeners.turnedOn.size + w.listeners.localOff.size + w.listeners.outcome.size).toBe(0);
+    const w = world({}, { platform: "win32" });
+    const n = w.listeners.turnedOn.size + w.listeners.localOff.size + w.listeners.outcome.size + w.listeners.gate.size;
+    expect(n).toBe(0);
     await w.emit.turnedOn();
     expect(w.d.ask).not.toHaveBeenCalled();
     expect(w.d.loginItem.logAtStart).not.toHaveBeenCalled();
@@ -386,6 +512,7 @@ describe("install", () => {
     expect(w.listeners.turnedOn.size).toBe(1);
     expect(w.listeners.localOff.size).toBe(1);
     expect(w.listeners.outcome.size).toBe(1);
+    expect(w.listeners.gate.size).toBe(1);
   });
 
   it("logs the start-time line once (MF-8)", () => {
