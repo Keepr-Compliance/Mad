@@ -127,9 +127,13 @@ BEGIN
   RETURN CASE WHEN cardinality(r) > 0 THEN array_to_string(r, '; ') END;
 END $h$;
 DO $volstate$
-DECLARE v jsonb; slots jsonb; limits jsonb; owed bigint; wf jsonb;
+DECLARE v jsonb; slots jsonb; limits jsonb; owed bigint; wf jsonb; arch jsonb;
 BEGIN
   wf := pg_temp.wal_facts();
+  BEGIN
+    SELECT jsonb_build_object('archived_count', a.archived_count, 'failed_count', a.failed_count) INTO arch FROM pg_catalog.pg_stat_archiver a;
+  EXCEPTION WHEN OTHERS THEN arch := NULL;
+  END;
   BEGIN
     SELECT coalesce(jsonb_agg(jsonb_build_object('name', s.slot_name, 'active', s.active,
              'retained_bytes', pg_catalog.pg_wal_lsn_diff(pg_catalog.pg_current_wal_lsn(), s.restart_lsn)) ORDER BY s.slot_name), '[]')
@@ -160,6 +164,7 @@ BEGIN
                    'indexes', pg_catalog.pg_indexes_size(pg_catalog.to_regclass('public.' || t.name))) END)
                    FROM unnest(ARRAY['cloud_messages', 'cloud_message_links', 'cloud_deals', 'cloud_message_files', 'cloud_off_purges']) AS t(name))),
     'wal_facts', wf,
+    'archiver_counts', arch,
     'wal_refusal', pg_temp.wal_refusal(wf),
     'wal', (SELECT jsonb_object_agg(g.name, g.setting || coalesce(g.unit, '')) FROM pg_catalog.pg_settings g
              WHERE g.name IN ('max_wal_size', 'min_wal_size', 'wal_keep_size', 'checkpoint_timeout', 'full_page_writes',

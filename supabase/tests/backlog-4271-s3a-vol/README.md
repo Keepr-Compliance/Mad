@@ -92,12 +92,13 @@ while archiving is on and failing, or while an inactive replication slot holds l
 | `vol-grow-f-t2.sql` | commits | `c5b11547c4afeffe5dcd242c0e8084f4` |
 | `vol-grow-f-t3.sql` | commits | `7653fd32f92bc73c482b4b6fe3089a26` |
 | `vol-grow-g.sql` | commits | `7a2de4122e2dc121c2a7571d80858cdf` |
-| `vol-m-off-f.sql` | rolled_back | `3a9edb9cc7c13a525ba316514d5ff693` |
-| `vol-m-off-g.sql` | rolled_back | `47572f13f0616bceac42996c04163274` |
-| `vol-m-purge.sql` | rolled_back | `4f08e54d0e18ddf91224e7899518e4ea` |
+| `vol-m-off-f.sql` | rolled_back | `182083f24813dcc77c6514444b0d6001` |
+| `vol-m-off-g.sql` | rolled_back | `de0bd23bff442d864160f4de64cb7a9a` |
+| `vol-m-purge.sql` | rolled_back | `f5649c90528e39c43899d4054050df0f` |
+| `vol-m-purge-g.sql` | rolled_back | `558df71b553afe7b4177b7ade25f5cc8` |
 | `vol-m-scan.sql` | rolled_back | `4234055eb7649c2ebc11bc8aff29be3c` |
 | `vol-setup.sql` | commits | `20a218c8c150782045d7606be289e2b5` |
 | `vol-shrink-f-th.sql` | commits | `25e45f50e1aebbbb4cb414d59edd4c1b` |
 | `vol-shrink-f-tq.sql` | commits | `3ea5cd502050f7312904859d1b4e067e` |
-| `vol-state.sql` | rolled_back | `c0e23d4985e206412e795b1926792c57` |
+| `vol-state.sql` | rolled_back | `47d8a27b48ef8ac8778add669624f461` |
 | `vol-teardown.sql` | commits | `5619f4b623144716cce7bf7b6180ef26` |

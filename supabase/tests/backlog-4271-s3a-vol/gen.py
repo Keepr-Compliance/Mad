@@ -29,6 +29,7 @@ VOLUME (MF-1): made-up message volume for two fixture owners, built in byte tier
 `python3 gen.py presit <step> <answer>`  reads one saved pre-sitting answer: PASS / STOP (exit 0 / 1); step P1..P15, P3v, or
                                          lost-P3|lost-P5|lost-P6|lost-P7|lost-P10 (the presit-read answer after a LOST committing send)
 `python3 gen.py state <start|built|empty> <vol-state answer>`   reads a vol-state answer (log-file refusal, rows, links, owners)
+`python3 gen.py final <final-m2|final-4273r|final-s3a1> <answer>`   a final post-check answer on the dry-run database: AS EXPECTED / RECORD AND ASK / STOP
 `python3 gen.py census <before answer> <after answer>`   the proof of empty: the fixture was found before, nothing is found after
 `python3 gen.py space <before> <peak> <after>`   database and table sizes before, at peak and after teardown (three vol-state answers)
 `python3 gen.py fpcmp <ref> <end> rehearsal|skipped`   K5's end-compare rule on two fingerprint answers
@@ -148,14 +149,23 @@ def disk_estimate(f_rows, g_rows=G_ROWS):
 # ================================================================================================ PR-1's migration
 MIGRATION = rd(MIG)
 # the threshold function's statement, as PR-1's migration has it (placeholder or a set value)
-_THR = re.search(r"CREATE OR REPLACE FUNCTION public\._cloud_off_inline_max_bytes\(\) RETURNS bigint\n"
-                 r"LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path = '' AS \$f\$\n  SELECT [^\n]*\n\$f\$;\n", MIGRATION)
-assert _THR, 'the threshold function statement is not in the migration text'
-THR_STMT = _THR.group(0)
+BYTES_FN, ROWS_FN = '_cloud_off_inline_max_bytes', '_cloud_off_inline_max_rows'
 
 
-def thr_stmt(sql_value):
-    return re.sub(r"\n  SELECT [^\n]*\n", f"\n  SELECT {sql_value}\n", THR_STMT)
+def _thr(fn):
+    m = re.search(r"CREATE OR REPLACE FUNCTION public\." + fn + r"\(\) RETURNS bigint\n"
+                  r"LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path = '' AS \$f\$\n  SELECT [^\n]*\n\$f\$;\n", MIGRATION)
+    assert m, f'the threshold function {fn} is not in the migration text'
+    return m.group(0)
+
+
+THR_STMT, THR_ROWS_STMT = _thr(BYTES_FN), _thr(ROWS_FN)
+THRESHOLD_BYTES_PR1 = int(re.search(r'SELECT (\d+)::bigint', THR_STMT).group(1))
+THRESHOLD_ROWS_PR1 = int(re.search(r'SELECT (\d+)::bigint', THR_ROWS_STMT).group(1))
+
+
+def thr_stmt(sql_value, fn=BYTES_FN):
+    return re.sub(r"\n  SELECT [^\n]*\n", f"\n  SELECT {sql_value}\n", THR_STMT if fn == BYTES_FN else THR_ROWS_STMT)
 
 
 # ================================================================================================ shared SQL
@@ -370,9 +380,13 @@ $presit$;
 # ================================================================================================ volume files
 STATE = (head('vol-state', 'rolled_back', 'volume state read: owners, rows, links, stored bytes, sizes, log-file facts and their refusal, role limits, layout')
          + HELPERS + WAL_HELPERS + f"""DO $volstate$
-DECLARE v jsonb; slots jsonb; limits jsonb; owed bigint; wf jsonb;
+DECLARE v jsonb; slots jsonb; limits jsonb; owed bigint; wf jsonb; arch jsonb;
 BEGIN
   wf := pg_temp.wal_facts();
+  BEGIN
+    SELECT jsonb_build_object('archived_count', a.archived_count, 'failed_count', a.failed_count) INTO arch FROM pg_catalog.pg_stat_archiver a;
+  EXCEPTION WHEN OTHERS THEN arch := NULL;
+  END;
   BEGIN
     SELECT coalesce(jsonb_agg(jsonb_build_object('name', s.slot_name, 'active', s.active,
              'retained_bytes', pg_catalog.pg_wal_lsn_diff(pg_catalog.pg_current_wal_lsn(), s.restart_lsn)) ORDER BY s.slot_name), '[]')
@@ -393,6 +407,7 @@ BEGIN
     'sizes', {SIZES},
     'space', {SPACE},
     'wal_facts', wf,
+    'archiver_counts', arch,
     'wal_refusal', pg_temp.wal_refusal(wf),
     'wal', (SELECT jsonb_object_agg(g.name, g.setting || coalesce(g.unit, '')) FROM pg_catalog.pg_settings g
              WHERE g.name IN ('max_wal_size', 'min_wal_size', 'wal_keep_size', 'checkpoint_timeout', 'full_page_writes',
@@ -683,20 +698,38 @@ END
 $volv3a$;
 """
 
-THR_MAX = thr_stmt('9223372036854775807::bigint  /*VOL: in-call path in this call*/')
-THR_MAX_CHECK = """DO $volthr$
-BEGIN
-  IF public._cloud_off_inline_max_bytes() <> 9223372036854775807 THEN RAISE EXCEPTION 'VOL_FIXTURE threshold override not applied'; END IF;
-END
-$volthr$;
-"""
+I64MAX = '9223372036854775807'
+
+
+def stmt_body(stmt):
+    """the text PostgreSQL stores as prosrc: what lies between the dollar quotes"""
+    return stmt.split('AS $f$', 1)[1].rsplit('$f$;', 1)[0]
+
+
+def override_block(bytes_value, rows_value, why):
+    """Round 4: the migration has TWO threshold functions (bytes, rows). A measuring file overrides BOTH, so it forces exactly the path
+    it measures, and checks both overrides by the md5 of the stored body (prosrc), not by a value that another body could also return.
+    bytes_value / rows_value: a SQL literal, or None to leave that function to the caller (the byte cap of vol-m-purge is dynamic)."""
+    sql, checks = '', []
+    for fn, val in ((BYTES_FN, bytes_value), (ROWS_FN, rows_value)):
+        if val is None:
+            continue
+        st = thr_stmt(f'{val}::bigint  /*VOL: {why}*/', fn)
+        sql += st
+        checks.append(f"(SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.{fn}()')) IS DISTINCT FROM '{md5(stmt_body(st))}'")
+    chk = ("DO $volthr$\nBEGIN\n  IF " + "\n     OR ".join(checks)
+           + " THEN RAISE EXCEPTION 'VOL_FIXTURE threshold override not applied'; END IF;   /*VOL:thr_check*/\nEND\n$volthr$;\n")
+    return sql + chk
+
+
+THR_INCALL = override_block(I64MAX, I64MAX, 'in-call path in this call')
 
 
 def m_off(k):
     name = f'vol-m-off-{k}'
     return name, (head(name, 'rolled_back', f'volume measure: PR-1 migration text, then one turn-off of owner {k.upper()} (in-call delete), timed; then undone')
                   + HELPERS + WAL_HELPERS + V3A_ABSENT + WAL_GUARD_DO + '-- ======== PR-1 migration text (20261209100000), unchanged\n' + MIGRATION
-                  + '\n-- ======== FIXTURE: the byte threshold at its maximum in this call, so the turn-off deletes in the call\n' + THR_MAX + THR_MAX_CHECK
+                  + '\n-- ======== FIXTURE: BOTH thresholds (bytes and rows) at their maximum in this call, so the turn-off deletes in the call\n' + THR_INCALL
                   + f"""DO $voloff$
 DECLARE v_u uuid := {OWNER(k)}; t0 timestamptz; t1 timestamptz; a text; j jsonb; w0 pg_lsn; v_wal numeric; b0 jsonb; b1 jsonb;
         v_left bigint; v_rows bigint; v_bytes bigint; v_ok boolean; v_why text; v_links bigint; v_links_left bigint; v_deals bigint; v_deals_left bigint;
@@ -761,7 +794,8 @@ $volscan$;
 """)
 
 PURGE = (head('vol-m-purge', 'rolled_back', 'volume measure: PR-1 migration text, threshold = half of F stored bytes, batched turn-off of F, one cloud_off_purge, timed')
-         + HELPERS + WAL_HELPERS + V3A_ABSENT + WAL_GUARD_DO + '-- ======== PR-1 migration text (20261209100000), unchanged\n' + MIGRATION + f"""
+         + HELPERS + WAL_HELPERS + V3A_ABSENT + WAL_GUARD_DO + '-- ======== PR-1 migration text (20261209100000), unchanged\n' + MIGRATION
+         + '\n-- ======== FIXTURE: the row threshold at its maximum (the byte threshold is set below, half of F)\n' + override_block(None, I64MAX, 'row term out of this measure') + f"""
 DO $volpurge$
 DECLARE v_u uuid := {OWNER('f')}; v_rows bigint; v_bytes bigint; v_cap bigint; v_run uuid; t0 timestamptz; t1 timestamptz; t2 timestamptz; t3 timestamptz;
         a text; j jsonb; p text; pj jsonb; v_rows2 bigint; v_bytes2 bigint; v_owed boolean; v_ok boolean; v_why text; w0 pg_lsn; v_wal numeric; v_links_left bigint;
@@ -772,6 +806,7 @@ BEGIN
   -- FIXTURE: the byte threshold = half of F's stored bytes (the value PR-0 recommends if this tier is the largest passing one)
   EXECUTE replace({'$thr$' + thr_stmt('@@CAP@@::bigint  /*VOL: half of the tier in this call*/') + '$thr$'}, '@@CAP@@', v_cap::text);
   IF public._cloud_off_inline_max_bytes() IS DISTINCT FROM v_cap THEN RAISE EXCEPTION 'VOL_FIXTURE threshold override not applied'; END IF;
+  -- the row threshold stays out of this measure (the byte term alone sends F to the batched path)
   -- FIXTURE (DIRECT, as the erase job's claim and finish write it): one finished live run whose scope round started
   INSERT INTO public.cloud_blob_erase_runs (mode, outcome, started_at, ended_at, scope_step_at, counts)
   VALUES ('live', 'ok', now() - interval '11 minutes', now() - interval '10 minutes', now() - interval '10 minutes', '{{"fx4271vol": 1}}')
@@ -809,6 +844,80 @@ END
 $volpurge$;
 """)
 
+
+# Round 4: owner G (100,000 rows, 100,000 links, one deal) on the BATCHED path: the row threshold at 0 and the byte threshold at its
+# maximum, a finished live run with scope_step_at planted as vol-m-purge does. Records: (i) the byte/row scan alone, timed (the
+# turn-off's own read: messages count + stored bytes, and the file rows it adds to the row count); (ii) the batched turn-off: its
+# duration, the log (WAL) written around it, the block counters, and did-work checks (success, a purge owed, the links gone, the deal
+# gone, every message still there); (iii) one cloud_off_purge(run, false, 5000) for G: duration, rows and bytes handled, log.
+PURGE_G = (head('vol-m-purge-g', 'rolled_back', 'volume measure: PR-1 migration text, row threshold 0 and byte threshold at maximum, batched turn-off of G (links in the call), one cloud_off_purge, timed')
+           + HELPERS + WAL_HELPERS + V3A_ABSENT + WAL_GUARD_DO + '-- ======== PR-1 migration text (20261209100000), unchanged\n' + MIGRATION
+           + '\n-- ======== FIXTURE: the row threshold at 0 and the byte threshold at its maximum, so the batched path is taken by the row term\n'
+           + override_block(I64MAX, '0', 'batched path by the row term in this call') + f"""
+DO $volpurgeg$
+DECLARE v_u uuid := {OWNER('g')}; v_run uuid; v_rows bigint; v_files bigint; v_bytes bigint; v_links bigint; v_deals bigint;
+        s0 timestamptz; s1 timestamptz; t0 timestamptz; t1 timestamptz; t2 timestamptz; t3 timestamptz; a text; j jsonb; p text; pj jsonb;
+        w0 pg_lsn; w1 pg_lsn; v_wal_off numeric; v_wal_purge numeric; b0 jsonb; b1 jsonb; v_links_left bigint; v_deals_left bigint; v_msgs_after bigint;
+        v_owed boolean; v_rows2 bigint; v_bytes2 bigint; v_ok boolean; v_why text;
+BEGIN
+  IF v_u IS NULL THEN RAISE EXCEPTION 'VOL_REFUSED no fixture owner g'; END IF;
+  -- (i) the scan alone, as the turn-off reads it: messages (count, stored bytes) and file rows (they count as rows)
+  s0 := clock_timestamp();
+  SELECT count(*), coalesce(sum(pg_catalog.pg_column_size(m.body_text)), 0) INTO v_rows, v_bytes FROM public.cloud_messages m WHERE m.owner_user_id = v_u;
+  SELECT count(*) INTO v_files FROM public.cloud_message_files f WHERE f.owner_user_id = v_u;
+  s1 := clock_timestamp();
+  SELECT count(*) INTO v_links FROM public.cloud_message_links l WHERE l.owner_user_id = v_u;
+  SELECT count(*) INTO v_deals FROM public.cloud_deals d WHERE d.owner_user_id = v_u;
+  -- FIXTURE (DIRECT, as the erase job's claim and finish write it): one finished live run whose scope round started
+  INSERT INTO public.cloud_blob_erase_runs (mode, outcome, started_at, ended_at, scope_step_at, counts)
+  VALUES ('live', 'ok', now() - interval '11 minutes', now() - interval '10 minutes', now() - interval '10 minutes', '{{"fx4271vol": 1}}')
+  RETURNING id INTO v_run;
+  IF NOT public._cloud_erase_job_live() THEN RAISE EXCEPTION 'VOL_FIXTURE the live run is not seen'; END IF;
+  -- (ii) the batched turn-off: the owner's deal (and with it the links) goes in this call; the messages stay for the purge
+  b0 := pg_temp.blocks();
+  w0 := pg_temp.wal();
+  t0 := clock_timestamp();
+  a := pg_temp.call_as(v_u, format('SELECT to_jsonb(public.set_my_cloud_autosave(%L::uuid, false, NULL::integer, NULL::uuid))', v_u), 'authenticated');
+  t1 := clock_timestamp();
+  w1 := pg_temp.wal();
+  v_wal_off := pg_catalog.pg_wal_lsn_diff(w1, w0);
+  b1 := pg_temp.blocks();
+  SELECT count(*) INTO v_links_left FROM public.cloud_message_links l WHERE l.owner_user_id = v_u;
+  SELECT count(*) INTO v_deals_left FROM public.cloud_deals d WHERE d.owner_user_id = v_u;
+  SELECT count(*) INTO v_msgs_after FROM public.cloud_messages m WHERE m.owner_user_id = v_u;
+  j := pg_temp.j(a);
+  v_owed := EXISTS (SELECT 1 FROM public.cloud_off_purges o WHERE o.owner_user_id = v_u);
+  -- FIXTURE: G's owed purge first in line (another owner may owe one on this database)
+  UPDATE public.cloud_off_purges SET requested_at = now() - interval '100 years' WHERE owner_user_id = v_u;
+  -- (iii) one purge call for G
+  w0 := pg_temp.wal();
+  t2 := clock_timestamp();
+  p := pg_temp.call_as(NULL, format('SELECT public.cloud_off_purge(%L::uuid, false, 5000)', v_run), 'service_role');
+  t3 := clock_timestamp();
+  v_wal_purge := pg_catalog.pg_wal_lsn_diff(pg_temp.wal(), w0);
+  pj := pg_temp.j(p);
+  SELECT count(*), coalesce(sum(pg_catalog.pg_column_size(m.body_text)), 0) INTO v_rows2, v_bytes2 FROM public.cloud_messages m WHERE m.owner_user_id = v_u;
+  v_ok := j ->> 'success' = 'true' AND v_owed AND v_rows > 0 AND v_msgs_after = v_rows AND (j -> 'deleted' ->> 'messages')::bigint = v_rows   /*VOL:did_work*/
+          AND v_links > 0 AND v_links_left = 0 AND v_deals > 0 AND v_deals_left = 0 AND (j -> 'deleted' ->> 'deals')::bigint = v_deals   /*VOL:links_did_work*/
+          AND pj ->> 'ok' = 'true' AND pj ->> 'state' IN ('more', 'purged') AND (pj ->> 'rows')::bigint = v_rows - v_rows2 AND v_rows - v_rows2 > 0;
+  v_why := CASE WHEN j ->> 'success' IS DISTINCT FROM 'true' THEN 'turn-off answered ' || left(a, 200)
+                WHEN NOT v_owed THEN 'the turn-off did not take the batched path'
+                WHEN v_msgs_after <> v_rows THEN 'messages deleted in the batched turn-off: ' || v_rows || ' before, ' || v_msgs_after || ' after'
+                WHEN v_links = 0 OR v_deals = 0 THEN 'owner G has no links or no deal: not the fixture'
+                WHEN v_links_left <> 0 OR v_deals_left <> 0 THEN 'links or deals left after the batched turn-off: ' || v_links_left || ' / ' || v_deals_left
+                WHEN (j -> 'deleted' ->> 'deals')::bigint IS DISTINCT FROM v_deals THEN 'deals counted ' || coalesce(j -> 'deleted' ->> 'deals', 'null') || ' of ' || v_deals
+                WHEN pj ->> 'ok' IS DISTINCT FROM 'true' THEN 'purge answered no ok (state ' || coalesce(pj ->> 'state', 'none') || ')'
+                WHEN v_rows - v_rows2 <= 0 THEN 'the purge deleted none of G''s rows'
+                WHEN (pj ->> 'rows')::bigint IS DISTINCT FROM v_rows - v_rows2 THEN 'purge rows ' || (pj ->> 'rows') || ' but G lost ' || (v_rows - v_rows2) END;
+  RAISE EXCEPTION 'VOL_M_PURGE_G %', jsonb_build_object('measured', v_ok, 'why', v_why, 'rows', v_rows, 'files', v_files, 'stored', v_bytes, 'links', v_links, 'deals', v_deals,
+    'scan_ms', pg_temp.ms(s0, s1), 'off_batched_ms', pg_temp.ms(t0, t1), 'off_wal_bytes', v_wal_off, 'blocks_before', b0, 'blocks_after', b1,
+    'links_left', v_links_left, 'deals_left', v_deals_left, 'messages_after_off', v_msgs_after, 'owed', v_owed,
+    'purge_ms', pg_temp.ms(t2, t3), 'purge_state', pj ->> 'state', 'purge_rows', v_rows - v_rows2, 'purge_bytes', v_bytes - v_bytes2, 'purge_wal_bytes', v_wal_purge,
+    'thr_rows', public._cloud_off_inline_max_rows(), 'thr_bytes', public._cloud_off_inline_max_bytes(), 'sizes', {SIZES})::text;
+END
+$volpurgeg$;
+""")
+
 GROW_FILES = dict([grow('g', G_ROWS, CHUNK_G, MAX_ADD_G, str(G_LEN),
                         f'volume grow: COMMITS owner G small rows ({G_LEN} characters) toward {G_ROWS}, time-boxed; re-send until done')]
                   + [grow('f', TIERS[t], CHUNK_F, MAX_ADD_F, LEN_F_SQL,
@@ -816,11 +925,11 @@ GROW_FILES = dict([grow('g', G_ROWS, CHUNK_G, MAX_ADD_G, str(G_LEN),
                      for t in UP])
 SHRINK_FILES = dict(shrink(t) for t in DOWN)
 VOL_FILES = {'vol-state': STATE, 'vol-census': CENSUS, 'vol-setup': SETUP, **GROW_FILES, **SHRINK_FILES, 'vol-teardown': TEARDOWN,
-             'vol-m-scan': SCAN, 'vol-m-off-f': m_off('f')[1], 'vol-m-off-g': m_off('g')[1], 'vol-m-purge': PURGE}
+             'vol-m-scan': SCAN, 'vol-m-off-f': m_off('f')[1], 'vol-m-off-g': m_off('g')[1], 'vol-m-purge': PURGE, 'vol-m-purge-g': PURGE_G}
 KIND = {n: ('commits' if n in ('vol-setup', 'vol-teardown') or n.startswith(('vol-grow-', 'vol-shrink-')) else 'rolled_back') for n in VOL_FILES}
 KIND.update({'presit-read': 'rolled_back', 'presit-fp-pre': 'fragment', 'presit-fp-cols': 'fragment'})
 MARKER = {'vol-state': 'VOL_STATE', 'vol-census': 'VOL_CENSUS', 'vol-setup': 'VOL_SETUP', 'vol-teardown': 'VOL_TEARDOWN', 'vol-m-scan': 'VOL_M_SCAN',
-          'vol-m-off-f': 'VOL_M_OFF', 'vol-m-off-g': 'VOL_M_OFF', 'vol-m-purge': 'VOL_M_PURGE', 'presit-read': 'PRESIT_STATE'}
+          'vol-m-off-f': 'VOL_M_OFF', 'vol-m-off-g': 'VOL_M_OFF', 'vol-m-purge': 'VOL_M_PURGE', 'vol-m-purge-g': 'VOL_M_PURGE_G', 'presit-read': 'PRESIT_STATE'}
 MARKER.update({n: 'VOL_GROW' for n in GROW_FILES})
 MARKER.update({n: 'VOL_SHRINK' for n in SHRINK_FILES})
 
@@ -972,6 +1081,50 @@ REAL = {
     'v03-setup': ('[{"line": "SET"}, {"line": "SET"}, {"line": "DO"}, {"line": "SET"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "DO"}, {"line": "VOL_SETUP {\\"rows\\": 0, \\"deals\\": 2, \\"owners\\": 2, \\"enabled\\": 2}"}]\nkt-sql: HTTP 200\n', 'e4de7dc10c730303b3cc51dc4bd7b7b8'),
     # first real send 4: vol-grow-g, the 42P01 refusal of the first real grow (03:01:55); nothing committed; scratchpad/4271/window-nas-vol/run/v04-grow-g-1.out md5 a1eb5446cef379b0a3acb01e0f978611
     'v04-grow-refused': ('{"message": "Failed to run sql query: ERROR:  42P01: relation \\"public.cloud_off_purges\\" does not exist\\nLINE 1: ...ff_purges\') IS NOT NULL AND EXISTS (SELECT 1 FROM public.clo...\\n                                                             ^\\nQUERY:  pg_catalog.to_regclass(\'public.cloud_off_purges\') IS NOT NULL AND EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = v_owner)\\nCONTEXT:  PL/pgSQL function inline_code_block line 9 at IF\\n"}\nkt-sql: HTTP 400\n', 'a1eb5446cef379b0a3acb01e0f978611'),
+    # REAL, window-nas-vol/run/t1-scan.out md5 8b86bd657f9d991834c168fd2e3c12ef
+    'n-t1-scan': ('{"message": "Failed to run sql query: ERROR:  P0001: VOL_M_SCAN {\\"sizes\\": {\\"heap\\": 84869120, \\"toast\\": 196608000, \\"total\\": 312066048, \\"indexes\\": 28262400, \\"database\\": 495430803}, \\"blocks\\": {\\"heap_hit\\": 26787, \\"toast_hit\\": 0, \\"heap_fetched\\": 39081, \\"toast_fetched\\": 0}, \\"owners\\": {\\"f\\": {\\"raw\\": 204800000, \\"rows\\": 20000, \\"links\\": 6666, \\"stored\\": 204864000, \\"ms_count\\": 14, \\"ms_octet_length\\": 10, \\"stored_over_raw\\": 1.0003, \\"ms_pg_column_size\\": 11}, \\"g\\": {\\"raw\\": 40000000, \\"rows\\": 100000, \\"links\\": 100000, \\"stored\\": 40400000, \\"ms_count\\": 36, \\"ms_octet_length\\": 20, \\"stored_over_raw\\": 1.0100, \\"ms_pg_column_size\\": 22}}}\\nCONTEXT:  PL/pgSQL function inline_code_block line 18 at RAISE\\n"}\nkt-sql: HTTP 400\n', '8b86bd657f9d991834c168fd2e3c12ef'),
+    # REAL, window-nas-vol/run/t2-scan.out md5 e542eb8f44e913480ca35c9268a5a38f
+    'n-t2-scan': ('{"message": "Failed to run sql query: ERROR:  P0001: VOL_M_SCAN {\\"sizes\\": {\\"heap\\": 106708992, \\"toast\\": 393216000, \\"total\\": 537149440, \\"indexes\\": 32636928, \\"database\\": 722988179}, \\"blocks\\": {\\"heap_hit\\": 32100, \\"toast_hit\\": 0, \\"heap_fetched\\": 55080, \\"toast_fetched\\": 0}, \\"owners\\": {\\"f\\": {\\"raw\\": 409600000, \\"rows\\": 40000, \\"links\\": 13333, \\"stored\\": 409728000, \\"ms_count\\": 28, \\"ms_octet_length\\": 29, \\"stored_over_raw\\": 1.0003, \\"ms_pg_column_size\\": 33}, \\"g\\": {\\"raw\\": 40000000, \\"rows\\": 100000, \\"links\\": 100000, \\"stored\\": 40400000, \\"ms_count\\": 50, \\"ms_octet_length\\": 60, \\"stored_over_raw\\": 1.0100, \\"ms_pg_column_size\\": 64}}}\\nCONTEXT:  PL/pgSQL function inline_code_block line 18 at RAISE\\n"}\nkt-sql: HTTP 400\n', 'e542eb8f44e913480ca35c9268a5a38f'),
+    # REAL, window-nas-vol/run/t3-scan.out md5 8723cfe0e48b1e304023845fe8866738
+    'n-t3-scan': ('{"message": "Failed to run sql query: ERROR:  P0001: VOL_M_SCAN {\\"sizes\\": {\\"heap\\": 155860992, \\"toast\\": 835584000, \\"total\\": 1044914176, \\"indexes\\": 43810816, \\"database\\": 1236241555}, \\"blocks\\": {\\"heap_hit\\": 68100, \\"toast_hit\\": 0, \\"heap_fetched\\": 91080, \\"toast_fetched\\": 0}, \\"owners\\": {\\"f\\": {\\"raw\\": 870400000, \\"rows\\": 85000, \\"links\\": 28333, \\"stored\\": 870672000, \\"ms_count\\": 25, \\"ms_octet_length\\": 18, \\"stored_over_raw\\": 1.0003, \\"ms_pg_column_size\\": 20}, \\"g\\": {\\"raw\\": 40000000, \\"rows\\": 100000, \\"links\\": 100000, \\"stored\\": 40400000, \\"ms_count\\": 24, \\"ms_octet_length\\": 27, \\"stored_over_raw\\": 1.0100, \\"ms_pg_column_size\\": 27}}}\\nCONTEXT:  PL/pgSQL function inline_code_block line 18 at RAISE\\n"}\nkt-sql: HTTP 400\n', '8723cfe0e48b1e304023845fe8866738'),
+    # REAL, window-nas-vol/run/t1-off-f.out md5 ea7ac22839acfaaee574d8d9135fe996
+    'n-t1-off-f': ('{"message": "Failed to run sql query: ERROR:  P0001: VOL_M_OFF {\\"ms\\": 679, \\"why\\": null, \\"rows\\": 20000, \\"deals\\": 1, \\"links\\": 6666, \\"owner\\": \\"f\\", \\"sizes\\": {\\"heap\\": 84869120, \\"toast\\": 196608000, \\"total\\": 312057856, \\"indexes\\": 28262400, \\"database\\": 495398035}, \\"stored\\": 204864000, \\"measured\\": true, \\"wal_bytes\\": 7747448, \\"blocks_after\\": {\\"heap_hit\\": 87880, \\"toast_hit\\": 97115, \\"heap_fetched\\": 88002, \\"toast_fetched\\": 120000}, \\"blocks_before\\": {\\"heap_hit\\": 0, \\"toast_hit\\": 0, \\"heap_fetched\\": 0, \\"toast_fetched\\": 0}}\\nCONTEXT:  PL/pgSQL function inline_code_block line 34 at RAISE\\n"}\nkt-sql: HTTP 400\n', 'ea7ac22839acfaaee574d8d9135fe996'),
+    # REAL, window-nas-vol/run/t2-off-f.out md5 baf4944895895502b97fd329a59c7532
+    'n-t2-off-f': ('{"message": "Failed to run sql query: ERROR:  P0001: VOL_M_OFF {\\"ms\\": 2941, \\"why\\": null, \\"rows\\": 40000, \\"deals\\": 1, \\"links\\": 13333, \\"owner\\": \\"f\\", \\"sizes\\": {\\"heap\\": 106708992, \\"toast\\": 393216000, \\"total\\": 537149440, \\"indexes\\": 32636928, \\"database\\": 723029139}, \\"stored\\": 409728000, \\"measured\\": true, \\"wal_bytes\\": 207433920, \\"blocks_after\\": {\\"heap_hit\\": 168722, \\"toast_hit\\": 206999, \\"heap_fetched\\": 177335, \\"toast_fetched\\": 255000}, \\"blocks_before\\": {\\"heap_hit\\": 0, \\"toast_hit\\": 0, \\"heap_fetched\\": 0, \\"toast_fetched\\": 0}}\\nCONTEXT:  PL/pgSQL function inline_code_block line 34 at RAISE\\n"}\nkt-sql: HTTP 400\n', 'baf4944895895502b97fd329a59c7532'),
+    # REAL, window-nas-vol/run/t3-off-f.out md5 135c91a9e7e2864460426e91c3615710
+    'n-t3-off-f': ('{"message": "Failed to run sql query: ERROR:  P0001: VOL_M_OFF {\\"ms\\": 9272, \\"why\\": null, \\"rows\\": 85000, \\"deals\\": 1, \\"links\\": 28333, \\"owner\\": \\"f\\", \\"sizes\\": {\\"heap\\": 155860992, \\"toast\\": 835584000, \\"total\\": 1044914176, \\"indexes\\": 43810816, \\"database\\": 1236274323}, \\"stored\\": 870672000, \\"measured\\": true, \\"wal_bytes\\": 949818328, \\"blocks_after\\": {\\"heap_hit\\": 351375, \\"toast_hit\\": 474297, \\"heap_fetched\\": 374002, \\"toast_fetched\\": 576300}, \\"blocks_before\\": {\\"heap_hit\\": 0, \\"toast_hit\\": 0, \\"heap_fetched\\": 0, \\"toast_fetched\\": 0}}\\nCONTEXT:  PL/pgSQL function inline_code_block line 34 at RAISE\\n"}\nkt-sql: HTTP 400\n', '135c91a9e7e2864460426e91c3615710'),
+    # REAL, window-nas-vol/run/t1-off-g.out md5 9d6e62ddd30a92b0c9b36fa651f3a356
+    'n-t1-off-g': ('{"message": "Failed to run sql query: ERROR:  P0001: VOL_M_OFF {\\"ms\\": 3081, \\"why\\": null, \\"rows\\": 100000, \\"deals\\": 1, \\"links\\": 100000, \\"owner\\": \\"g\\", \\"sizes\\": {\\"heap\\": 84869120, \\"toast\\": 196608000, \\"total\\": 312066048, \\"indexes\\": 28262400, \\"database\\": 495305231}, \\"stored\\": 40400000, \\"measured\\": true, \\"wal_bytes\\": 18281992, \\"blocks_after\\": {\\"heap_hit\\": 411537, \\"toast_hit\\": 0, \\"heap_fetched\\": 434541, \\"toast_fetched\\": 0}, \\"blocks_before\\": {\\"heap_hit\\": 0, \\"toast_hit\\": 0, \\"heap_fetched\\": 0, \\"toast_fetched\\": 0}}\\nCONTEXT:  PL/pgSQL function inline_code_block line 34 at RAISE\\n"}\nkt-sql: HTTP 400\n', '9d6e62ddd30a92b0c9b36fa651f3a356'),
+    # REAL, window-nas-vol/run/t1-purge.out md5 693caabf206f8ffd12eef1a47511a9dc
+    'n-t1-purge': ('{"message": "Failed to run sql query: ERROR:  P0001: VOL_M_PURGE {\\"cap\\": 102432000, \\"why\\": null, \\"rows\\": 20000, \\"sizes\\": {\\"heap\\": 84869120, \\"toast\\": 196608000, \\"total\\": 312066048, \\"indexes\\": 28262400, \\"database\\": 495488147}, \\"stored\\": 204864000, \\"measured\\": true, \\"purge_ms\\": 825, \\"wal_bytes\\": 2625024, \\"purge_rows\\": 5000, \\"purge_bytes\\": 75792000, \\"purge_state\\": \\"more\\", \\"off_batched_ms\\": 49, \\"links_left_after_turn_off\\": 0}\\nCONTEXT:  PL/pgSQL function inline_code_block line 45 at RAISE\\n"}\nkt-sql: HTTP 400\n', '693caabf206f8ffd12eef1a47511a9dc'),
+    # REAL, window-nas-vol/run/t2-purge.out md5 93a1dea973ae30d845f5b61ce558b764
+    'n-t2-purge': ('{"message": "Failed to run sql query: ERROR:  P0001: VOL_M_PURGE {\\"cap\\": 204864000, \\"why\\": null, \\"rows\\": 40000, \\"sizes\\": {\\"heap\\": 106708992, \\"toast\\": 393216000, \\"total\\": 537149440, \\"indexes\\": 32636928, \\"database\\": 723045523}, \\"stored\\": 409728000, \\"measured\\": true, \\"purge_ms\\": 1258, \\"wal_bytes\\": 86529680, \\"purge_rows\\": 5000, \\"purge_bytes\\": 75792000, \\"purge_state\\": \\"more\\", \\"off_batched_ms\\": 91, \\"links_left_after_turn_off\\": 0}\\nCONTEXT:  PL/pgSQL function inline_code_block line 45 at RAISE\\n"}\nkt-sql: HTTP 400\n', '93a1dea973ae30d845f5b61ce558b764'),
+    # REAL, window-nas-vol/run/t3-purge.out md5 c4e3619512f6ead0fb15b080d657bb50
+    'n-t3-purge': ('{"message": "Failed to run sql query: ERROR:  P0001: VOL_M_PURGE {\\"cap\\": 435336000, \\"why\\": null, \\"rows\\": 85000, \\"sizes\\": {\\"heap\\": 155860992, \\"toast\\": 835584000, \\"total\\": 1044914176, \\"indexes\\": 43810816, \\"database\\": 1236298899}, \\"stored\\": 870672000, \\"measured\\": true, \\"purge_ms\\": 900, \\"wal_bytes\\": 86529680, \\"purge_rows\\": 5000, \\"purge_bytes\\": 75792000, \\"purge_state\\": \\"more\\", \\"off_batched_ms\\": 158, \\"links_left_after_turn_off\\": 0}\\nCONTEXT:  PL/pgSQL function inline_code_block line 45 at RAISE\\n"}\nkt-sql: HTTP 400\n', 'c4e3619512f6ead0fb15b080d657bb50'),
+    # REAL, window-nas-vol/run/t1-grow-2.out md5 3a8ec29f4334fae11f67c45a6b59ec47
+    'n-t1-grow-2': ('[{"line": "SET"}, {"line": "SET"}, {"line": "DO"}, {"line": "SET"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "DO"}, {"line": "VOL_GROW {\\"ms\\": 2685, \\"done\\": true, \\"rows\\": 20000, \\"added\\": 4750, \\"links\\": 6666, \\"owner\\": \\"f\\", \\"sizes\\": {\\"heap\\": 84860928, \\"toast\\": 196608000, \\"total\\": 312041472, \\"indexes\\": 28254208, \\"database\\": 495332499}, \\"stored\\": 204864000, \\"target\\": 20000, \\"keep_cap\\": 1300000000, \\"added_raw\\": 48640000, \\"wal_bytes\\": 56269992, \\"added_stored\\": 48655200, \\"fixture_bytes\\": 355459072, \\"wal_dir_bytes\\": 436207616, \\"links_expected\\": 6666}"}]\nkt-sql: HTTP 200\n', '3a8ec29f4334fae11f67c45a6b59ec47'),
+    # REAL, window-nas-vol/run/t3-grow-1.out md5 47f1c6b0bb72eba49a9e3cdb479c6432
+    'n-t3-grow-1': ('[{"line": "SET"}, {"line": "SET"}, {"line": "DO"}, {"line": "SET"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "DO"}, {"line": "VOL_GROW {\\"ms\\": 10389, \\"done\\": false, \\"rows\\": 55250, \\"added\\": 15250, \\"links\\": 18416, \\"owner\\": \\"f\\", \\"sizes\\": {\\"heap\\": 123363328, \\"toast\\": 543129600, \\"total\\": 709181440, \\"indexes\\": 36388864, \\"database\\": 897010835}, \\"stored\\": 565936800, \\"target\\": 85000, \\"keep_cap\\": 1300000000, \\"added_raw\\": 156160000, \\"wal_bytes\\": 200237248, \\"added_stored\\": 156208800, \\"fixture_bytes\\": 757063680, \\"wal_dir_bytes\\": 1073741824, \\"links_expected\\": 18416}"}]\nkt-sql: HTTP 200\n', '47f1c6b0bb72eba49a9e3cdb479c6432'),
+    # REAL, window-nas-vol/run/t3-grow-4.out md5 7f310843cb1b563c3339a4ab8e092f3a
+    'n-t3-grow-4': ('[{"line": "SET"}, {"line": "SET"}, {"line": "DO"}, {"line": "SET"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "DO"}, {"line": "VOL_GROW {\\"ms\\": 1218, \\"done\\": true, \\"rows\\": 85000, \\"added\\": 1000, \\"links\\": 28333, \\"owner\\": \\"f\\", \\"sizes\\": {\\"heap\\": 155860992, \\"toast\\": 835584000, \\"total\\": 1044914176, \\"indexes\\": 43810816, \\"database\\": 1236225171}, \\"stored\\": 870672000, \\"target\\": 85000, \\"keep_cap\\": 1300000000, \\"added_raw\\": 10240000, \\"wal_bytes\\": 11918096, \\"added_stored\\": 10243200, \\"fixture_bytes\\": 1096237056, \\"wal_dir_bytes\\": 1073741824, \\"links_expected\\": 28333}"}]\nkt-sql: HTTP 200\n', '7f310843cb1b563c3339a4ab8e092f3a'),
+    # REAL, window-nas-vol/run/v05-grow-g-3.out md5 c2afdfc0002a86056375d9b4980b3dff
+    'n-v05-grow-g-3': ('[{"line": "SET"}, {"line": "SET"}, {"line": "DO"}, {"line": "SET"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "DO"}, {"line": "VOL_GROW {\\"ms\\": 2584, \\"done\\": true, \\"rows\\": 100000, \\"added\\": 10000, \\"links\\": 100000, \\"owner\\": \\"g\\", \\"sizes\\": {\\"heap\\": 63021056, \\"toast\\": 0, \\"total\\": 86892544, \\"indexes\\": 23822336, \\"database\\": 267578515}, \\"stored\\": 40400000, \\"target\\": 100000, \\"keep_cap\\": 1300000000, \\"added_raw\\": 4000000, \\"wal_bytes\\": 18457888, \\"added_stored\\": 4040000, \\"fixture_bytes\\": 127705088, \\"wal_dir_bytes\\": 184549376, \\"links_expected\\": 100000}"}]\nkt-sql: HTTP 200\n', 'c2afdfc0002a86056375d9b4980b3dff'),
+    # REAL, window-nas-vol/run/v07-state-built-t1.out md5 bcd08ae6c32a92b4959aafb43ba78f32
+    'n-v07-state-built-t1': ('{"message": "Failed to run sql query: ERROR:  P0001: VOL_STATE {\\"wal\\": {\\"max_wal_size\\": \\"1024MB\\", \\"min_wal_size\\": \\"80MB\\", \\"wal_keep_size\\": \\"0MB\\", \\"shared_buffers\\": \\"163848kB\\", \\"full_page_writes\\": \\"on\\", \\"checkpoint_timeout\\": \\"300s\\", \\"server_version_num\\": \\"170006\\", \\"max_slot_wal_keep_size\\": \\"4096MB\\", \\"default_toast_compression\\": \\"pglz\\"}, \\"rows\\": {\\"f\\": 20000, \\"g\\": 100000}, \\"deals\\": {\\"f\\": 1, \\"g\\": 1}, \\"links\\": {\\"f\\": 6666, \\"g\\": 100000}, \\"sizes\\": {\\"heap\\": 84860928, \\"toast\\": 196608000, \\"total\\": 312041472, \\"indexes\\": 28254208, \\"database\\": 495332499}, \\"slots\\": [], \\"space\\": {\\"tables\\": {\\"cloud_deals\\": {\\"total\\": 253952, \\"indexes\\": 204800}, \\"cloud_messages\\": {\\"total\\": 312041472, \\"indexes\\": 28254208}, \\"cloud_off_purges\\": null, \\"cloud_message_files\\": {\\"total\\": 49152, \\"indexes\\": 40960}, \\"cloud_message_links\\": {\\"total\\": 43163648, \\"indexes\\": 19505152}}, \\"database\\": 495332499}, \\"ledger\\": {\\"20261203100000\\": true, \\"20261203110000\\": true, \\"20261207100000\\": true, \\"20261209100000\\": false, \\"20261209110000\\": false}, \\"limits\\": {\\"anon\\": [\\"statement_timeout=3s\\"], \\"service_role\\": null, \\"authenticated\\": [\\"statement_timeout=8s\\"], \\"authenticator\\": [\\"session_preload_libraries=safeupdate\\", \\"statement_timeout=8s\\", \\"lock_timeout=8s\\"]}, \\"owners\\": {\\"f\\": true, \\"g\\": true}, \\"stored\\": {\\"f\\": 204864000, \\"g\\": 40400000}, \\"wal_facts\\": {\\"role\\": \\"postgres\\", \\"slots_n\\": 0, \\"archiver\\": {\\"failing\\": false, \\"failed_count\\": 0, \\"last_failed_time\\": null, \\"last_archived_time\\": \\"2026-12-09T03:44:34.289107+00:00\\"}, \\"archive_mode\\": \\"on\\", \\"is_superuser\\": \\"off\\", \\"can_ls_waldir\\": true, \\"wal_dir_bytes\\": 436207616, \\"max_wal_size_bytes\\": 1073741824, \\"archive_command_set\\": true, \\"archive_library_set\\": false, \\"wal_keep_size_bytes\\": 0, \\"slots_inactive_holding\\": 0}, \\"owed_purges\\": null, \\"wal_refusal\\": null, \\"one_computer\\": false, \\"other_active\\": 0}\\nCONTEXT:  PL/pgSQL function inline_code_block line 47 at RAISE\\n"}\nkt-sql: HTTP 400\n', 'bcd08ae6c32a92b4959aafb43ba78f32'),
+    # REAL, window-nas-vol/run/v-state-built-t3.out md5 fd9a0a27ee88a73442a84209c25b32ff
+    'n-v-state-built-t3': ('{"message": "Failed to run sql query: ERROR:  P0001: VOL_STATE {\\"wal\\": {\\"max_wal_size\\": \\"1024MB\\", \\"min_wal_size\\": \\"80MB\\", \\"wal_keep_size\\": \\"0MB\\", \\"shared_buffers\\": \\"163848kB\\", \\"full_page_writes\\": \\"on\\", \\"checkpoint_timeout\\": \\"300s\\", \\"server_version_num\\": \\"170006\\", \\"max_slot_wal_keep_size\\": \\"4096MB\\", \\"default_toast_compression\\": \\"pglz\\"}, \\"rows\\": {\\"f\\": 85000, \\"g\\": 100000}, \\"deals\\": {\\"f\\": 1, \\"g\\": 1}, \\"links\\": {\\"f\\": 28333, \\"g\\": 100000}, \\"sizes\\": {\\"heap\\": 155860992, \\"toast\\": 835584000, \\"total\\": 1044914176, \\"indexes\\": 43810816, \\"database\\": 1236225171}, \\"slots\\": [], \\"space\\": {\\"tables\\": {\\"cloud_deals\\": {\\"total\\": 253952, \\"indexes\\": 204800}, \\"cloud_messages\\": {\\"total\\": 1044914176, \\"indexes\\": 43810816}, \\"cloud_off_purges\\": null, \\"cloud_message_files\\": {\\"total\\": 49152, \\"indexes\\": 40960}, \\"cloud_message_links\\": {\\"total\\": 51068928, \\"indexes\\": 22609920}}, \\"database\\": 1236225171}, \\"ledger\\": {\\"20261203100000\\": true, \\"20261203110000\\": true, \\"20261207100000\\": true, \\"20261209100000\\": false, \\"20261209110000\\": false}, \\"limits\\": {\\"anon\\": [\\"statement_timeout=3s\\"], \\"service_role\\": null, \\"authenticated\\": [\\"statement_timeout=8s\\"], \\"authenticator\\": [\\"session_preload_libraries=safeupdate\\", \\"statement_timeout=8s\\", \\"lock_timeout=8s\\"]}, \\"owners\\": {\\"f\\": true, \\"g\\": true}, \\"stored\\": {\\"f\\": 870672000, \\"g\\": 40400000}, \\"wal_facts\\": {\\"role\\": \\"postgres\\", \\"slots_n\\": 0, \\"archiver\\": {\\"failing\\": false, \\"failed_count\\": 0, \\"last_failed_time\\": null, \\"last_archived_time\\": \\"2026-12-09T03:46:18.836072+00:00\\"}, \\"archive_mode\\": \\"on\\", \\"is_superuser\\": \\"off\\", \\"can_ls_waldir\\": true, \\"wal_dir_bytes\\": 1073741824, \\"max_wal_size_bytes\\": 1073741824, \\"archive_command_set\\": true, \\"archive_library_set\\": false, \\"wal_keep_size_bytes\\": 0, \\"slots_inactive_holding\\": 0}, \\"owed_purges\\": null, \\"wal_refusal\\": null, \\"one_computer\\": false, \\"other_active\\": 0}\\nCONTEXT:  PL/pgSQL function inline_code_block line 47 at RAISE\\n"}\nkt-sql: HTTP 400\n', 'fd9a0a27ee88a73442a84209c25b32ff'),
+    # REAL, window-nas-vol/run/v06-dry-teardown-g.out md5 21de88e879c64ab7beefec3a5ef55ca5
+    'n-v06-dry-teardown-g': ('{"message": "Failed to run sql query: ERROR:  P0001: VOL_DRY_TEARDOWN {\\"ms\\": 2010, \\"phase\\": 1, \\"sizes\\": {\\"heap\\": 63021056, \\"toast\\": 0, \\"total\\": 86892544, \\"indexes\\": 23822336, \\"database\\": 267578515}, \\"deleted\\": 33450, \\"rows_left\\": 66550, \\"wal_bytes\\": 5904520, \\"wal_dir_bytes\\": 201326592}\\nCONTEXT:  PL/pgSQL function inline_code_block line 75 at RAISE\\n"}\nkt-sql: HTTP 400\n', '21de88e879c64ab7beefec3a5ef55ca5'),
+    # REAL, window-nas-vol/run/v08-dry-shrink-th.out md5 3bc33edacea99b82f300c6891d5c0bf6
+    'n-v08-dry-shrink-th': ('{"message": "Failed to run sql query: ERROR:  P0001: VOL_DRY_SHRINK {\\"ms\\": 2068, \\"done\\": false, \\"rows\\": 18775, \\"sizes\\": {\\"heap\\": 84860928, \\"toast\\": 196608000, \\"total\\": 312041472, \\"indexes\\": 28254208, \\"database\\": 495332499}, \\"target\\": 10000, \\"deleted\\": 1225, \\"wal_bytes\\": 475744, \\"above_target\\": 8775}\\nCONTEXT:  PL/pgSQL function inline_code_block line 27 at RAISE\\n"}\nkt-sql: HTTP 400\n', '3bc33edacea99b82f300c6891d5c0bf6'),
+    # REAL, window-nas-vol/run/v09-dry-grow-t2.out md5 d4405da7d948c520b37b3d1115268013
+    'n-v09-dry-grow-t2': ('{"message": "Failed to run sql query: ERROR:  P0001: VOL_DRY_GROW {\\"ms\\": 64, \\"done\\": false, \\"rows\\": 20005, \\"added\\": 5, \\"links\\": 6668, \\"owner\\": \\"f\\", \\"sizes\\": {\\"heap\\": 84869120, \\"toast\\": 196608000, \\"total\\": 312057856, \\"indexes\\": 28262400, \\"database\\": 495348883}, \\"stored\\": 204869140, \\"target\\": 40000, \\"keep_cap\\": 1300000000, \\"added_raw\\": 5120, \\"wal_bytes\\": 13488, \\"added_stored\\": 5140, \\"fixture_bytes\\": 355475456, \\"wal_dir_bytes\\": 436207616, \\"links_expected\\": 6668}\\nCONTEXT:  PL/pgSQL function inline_code_block line 65 at RAISE\\n"}\nkt-sql: HTTP 400\n', 'd4405da7d948c520b37b3d1115268013'),
+    # REAL, window-nas-vol/run/v10-dry-teardown-fg.out md5 dfcbdd02034e4de48e0bba5f79dac0c6
+    'n-v10-dry-teardown-fg': ('{"message": "Failed to run sql query: ERROR:  P0001: VOL_DRY_TEARDOWN {\\"ms\\": 2063, \\"phase\\": 1, \\"sizes\\": {\\"heap\\": 84869120, \\"toast\\": 196608000, \\"total\\": 312057856, \\"indexes\\": 28262400, \\"database\\": 495348883}, \\"deleted\\": 1345, \\"rows_left\\": 118655, \\"wal_bytes\\": 522200, \\"wal_dir_bytes\\": 436207616}\\nCONTEXT:  PL/pgSQL function inline_code_block line 75 at RAISE\\n"}\nkt-sql: HTTP 400\n', 'dfcbdd02034e4de48e0bba5f79dac0c6'),
+    # REAL, window-nas-vol/run/v01b-archive-kind.out md5 7912fb57009664766486a8d2acbbef88
+    'n-v01b-archive-kind': ('[{"line": "ARCHIVE_KIND noop len=9 archived_count=3 failed_count=0 last_wal=00000001000000040000009C"}]\nkt-sql: HTTP 200\n', '7912fb57009664766486a8d2acbbef88'),
+    # REAL, window-nas-presit/run/p13-final-4273r.out md5 f1deedd3ea311667ae64ee97fac595db
+    'n-p13-final-4273r': ('{"message": "Failed to run sql query: ERROR:  22P02: invalid input syntax for type integer: \\"POSTCHECK final-4273r FAILED: cron job cloud-blob-erase: want 23 * * * * | SELECT public.cloud_blob_erase_invoke() | postgres | active | this database, got 23 * * * * | SELECT public.cloud_blob_erase_invoke() | postgres | inactive | this database | cron job cloud-todo-purge: want 37 4 * * * | SELECT public._cloud_todo_purge() | postgres | active | this database, got 37 4 * * * | SELECT public._cloud_todo_purge() | postgres | inactive | this database | cron job mcp-message-reads-prune: want 41 3 * * * | SELECT public._mcp_prune_message_reads() | postgres | active | this database, got 41 3 * * * | SELECT public._mcp_prune_message_reads() | postgres | inactive | this database | cron job mcp-unused-client-prune: want 53 3 * * * | SELECT public._mcp_prune_unused_clients() | postgres | active | this database, got 53 3 * * * | SELECT public._mcp_prune_unused_clients() | postgres | inactive | this database || REPORT ONLY: table submission_checklist_items grants service_role: want , got DELETE,INSERT,MAINTAIN,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE\\"\\n"}\nkt-sql: HTTP 400\n', 'f1deedd3ea311667ae64ee97fac595db'),
 }
 
 
@@ -1278,7 +1431,7 @@ def report(raw, name):
         if not ok:
             return 'NOT_OK', f'NOT_OK {name}: the dry run answered, but not as the real file would need: {why}', p
         return 'OK', f'OK {name}: dry run ok, rolled back ({why}); it does not prove the commit or the real duration', p
-    if name.startswith('vol-m-off') or name == 'vol-m-purge':
+    if name.startswith('vol-m-off') or name in ('vol-m-purge', 'vol-m-purge-g'):
         if p.get('measured') is not True:
             return 'NOT_MEASURED', f'NOT_MEASURED {name}: {p.get("why")} (the timed call did not do its work: no timing counts)', p
     if name == 'vol-state':
@@ -1290,7 +1443,9 @@ def report(raw, name):
 
 
 # ================================================================================================ log files (V1), state, census, space
-# SHAPE ASSUMED, unproven until the first send: no saved answer of the new vol-state fields exists (pg_stat_archiver,
+# SHAPES NOW REAL (round 4): the vol-state fields (pg_stat_archiver, pg_ls_waldir, slots, sizes, role) are in the answers of the first real sends
+# (REAL 'v01-state', 'n-v07-state-built-t1', 'n-v-state-built-t3'). Still ASSUMED: the real answers of teardown phase 1 and 2 (only dry runs exist) and of vol-m-purge-g (unsent).
+# Older note: no saved answer of the new vol-state fields existed (pg_stat_archiver,
 # pg_ls_waldir, pg_replication_slots have never been read on the dry-run database). The envelope is real (r0-envelope).
 def parse_ts(x):
     """a jsonb timestamptz text -> datetime (fractional digits padded to six: PostgreSQL strips trailing zeros)"""
@@ -1433,13 +1588,21 @@ def space_report(before_raw, peak_raw, after_raw):
     ok = ps[0].get('rows') == {'f': 0, 'g': 0} and ps[2].get('rows') == {'f': 0, 'g': 0} and ps[2].get('owners') == {'f': False, 'g': False}
     if not ok:
         lines.append('NOT A CLEAN COMPARISON: before and after must both show owners false and rows 0')
+    ab = [(p.get('archiver_counts') or {}).get('archived_count') for p in (ps[0], ps[2])]
+    if all(isinstance(x, int) for x in ab):
+        lines.append(f'archived log files between before and after: {ab[1] - ab[0]} (archived_count {ab[0]} -> {ab[1]}) x 16 MB = {(ab[1] - ab[0]) * 16} MB that passed through the archiver')
+    else:
+        lines.append(f'archived_count: not in these state answers ({ab[0]!r} before, {ab[1]!r} after); only a vol-state at or after the round 4 text reads it')
+    lines.append('the archive command is a no-op (the lane\'s read, window-nas-vol/run/v01b-archive-kind.out, 2026-12-09 03:01 UTC: ARCHIVE_KIND noop len=9 archived_count=3): '
+                 'archived log files are not kept anywhere, so count x 16 MB is log that went through the archiver, not disk the NAS keeps. The state answers cannot show the '
+                 'command\'s kind (they carry only set / empty), so this line is the lane\'s read, not a fact read from them')
     d = sp[2]['database'] - sp[0]['database']
     lines.append(f'the database kept {d} bytes after teardown ({"more" if d > 0 else "less or equal"} than before); at peak it held {sp[1]["database"] - sp[0]["database"]} bytes more than before')
     return ok, lines
 
 
 def dry_check(name, p):
-    """a dry-run twin's payload -> (ok, why). SHAPE ASSUMED (no real answer of a twin existed when this was written)."""
+    """a dry-run twin's payload -> (ok, why). Shapes REAL for grow (with rows present), shrink, teardown phase 1 and the refusal of setup (REAL 'n-v06'..'n-v10'); a teardown PHASE 2 payload is real only as a dry run."""
     real = DRY_OF[name]
     if real.startswith('vol-grow-'):
         every = EVERY_G if real == 'vol-grow-g' else EVERY_F
@@ -1466,6 +1629,9 @@ def tier_of(rows):
 
 
 LADDER = ['tq', 'th', 't1', 't2', 't3']   # ascending
+ROW_REMEASURE_LIMIT_MS = 4500   # SR delta 4: if G's re-measured in-call turn-off exceeds about this, the row threshold is lowered proportionally in PR-1
+LINKS_IN_CALL_LIMIT_MS = 1500   # SR delta 4: a batched turn-off at or under half the budget keeps the links in the call (rule a); more defers them (rule b)
+FULL_PAGE_RATIO = 0.2           # ESTIMATE, a rule of thumb: log written / stored bytes under this means few full-page images (measured right after the build)
 
 
 def ladder(answers, limit_ms=L_MS):
@@ -1479,8 +1645,9 @@ def ladder(answers, limit_ms=L_MS):
              f'authenticated role\'s {limit_ms // 1000}-second limit: SET LOCAL ROLE does not apply a role\'s own settings, so a call over {limit_ms} ms '
              'that finishes under 25 s is not a call the API would have let finish',
              f'links are in the number: owner F has a link on every {EVERY_F}rd row, owner G one per row; the turn-off deletes the owner\'s deals and the links go with them', '',
-             'tier | F rows | F links | F stored bytes | off ms | purge ms (rows, bytes per call) | scan ms pcs / octet | heap / toast / indexes / total bytes | commits | verdict']
+             'tier | F rows | F links | F stored bytes | off ms | off WAL MB | purge ms (rows, bytes per call) | purge WAL MB | scan ms pcs / octet | heap / toast / indexes / total bytes | commits | verdict']
     res, problems, gms, commits, unbuildable = {}, [], None, {}, set()
+    gfirst, gre, gpurge = [], [], []   # owner G: the first in-call measure, re-measures, the batched measure
     for (t, stage), raw in sorted(answers.items()):
         if stage.startswith('grow-'):
             v, line, _p = report(raw, 'vol-grow-f-' + t if t in UP else 'vol-shrink-f-' + t)
@@ -1494,21 +1661,35 @@ def ladder(answers, limit_ms=L_MS):
             else:
                 problems.append(f'{t} {stage}: {line}')
             continue
-        name = {'scan': 'vol-m-scan', 'off-f': 'vol-m-off-f', 'off-g': 'vol-m-off-g', 'purge': 'vol-m-purge'}.get(stage)
+        name = {'scan': 'vol-m-scan', 'off-f': 'vol-m-off-f', 'off-g': 'vol-m-off-g', 'purge': 'vol-m-purge', 'purge-g': 'vol-m-purge-g'}.get(stage)
+        if name is None and re.match(r'^off-g-re[0-9]*$', stage):
+            name = 'vol-m-off-g'   # a second G measure, labelled as a re-measure
         if name is None:
             problems.append(f'{t} {stage}: unknown stage')
             continue
         v, line, p = report(raw, name)
         r = res.setdefault(t, {})
-        if stage == 'off-g':
+        if stage == 'purge-g':
             if v == 'OK' and (p.get('rows'), p.get('links')) != (G_ROWS, links_of('g', G_ROWS)):
-                problems.append(f'{t} off-g: G has {p.get("rows")} rows and {p.get("links")} links (want {G_ROWS} and {links_of("g", G_ROWS)}): not used')
+                problems.append(f'{t} purge-g: G has {p.get("rows")} rows and {p.get("links")} links (want {G_ROWS} and {links_of("g", G_ROWS)}): not used')
             elif v == 'OK':
-                gms = max(gms or 0, p['ms'])
+                gpurge.append((t, p))
             elif v == 'OVER':
-                gms = STAGE_TIMEOUT_MS
+                problems.append(f'{t} purge-g: cancelled at the {STAGE_TIMEOUT_MS} ms statement bound (over every budget): the links cannot stay in the call')
             else:
-                problems.append(f'{t} off-g: {line}')
+                problems.append(f'{t} purge-g: {line}')
+            continue
+        if stage.startswith('off-g'):
+            if v == 'OK' and (p.get('rows'), p.get('links')) != (G_ROWS, links_of('g', G_ROWS)):
+                problems.append(f'{t} {stage}: G has {p.get("rows")} rows and {p.get("links")} links (want {G_ROWS} and {links_of("g", G_ROWS)}): not used')
+            elif v == 'OK':
+                gms = max(gms or 0, p['ms']) if stage == 'off-g' else gms
+                (gfirst if stage == 'off-g' else gre).append((t, stage, p))
+            elif v == 'OVER':
+                gms = STAGE_TIMEOUT_MS if stage == 'off-g' else gms
+                (gfirst if stage == 'off-g' else gre).append((t, stage, {'ms': STAGE_TIMEOUT_MS, 'wal_bytes': None, 'over': True}))
+            else:
+                problems.append(f'{t} {stage}: {line}')
             continue
         if v == 'OVER':
             r[stage] = 'OVER'
@@ -1543,8 +1724,9 @@ def ladder(answers, limit_ms=L_MS):
         pg_ms = STAGE_TIMEOUT_MS if pg == 'OVER' else pg['purge_ms']
         ok = off_ms <= b and pg_ms <= b
         z = sc.get('sizes', {})
-        lines.append(f"{t} | {sc['owners']['f']['rows']} | {sc['owners']['f']['links']} | {sc['owners']['f']['stored']} | {'>=' if off == 'OVER' else ''}{off_ms} | "
-                     f"{'>=' if pg == 'OVER' else ''}{pg_ms} ({'-' if pg == 'OVER' else pg['purge_rows']}, {'-' if pg == 'OVER' else pg['purge_bytes']}) | "
+        mb = lambda x: '-' if not isinstance(x, (int, float)) else f'{x / 1048576:.1f}'
+        lines.append(f"{t} | {sc['owners']['f']['rows']} | {sc['owners']['f']['links']} | {sc['owners']['f']['stored']} | {'>=' if off == 'OVER' else ''}{off_ms} | {mb(None if off == 'OVER' else off.get('wal_bytes'))} | "
+                     f"{'>=' if pg == 'OVER' else ''}{pg_ms} ({'-' if pg == 'OVER' else pg['purge_rows']}, {'-' if pg == 'OVER' else pg['purge_bytes']}) | {mb(None if pg == 'OVER' else pg.get('wal_bytes'))} | "
                      f"{sc['owners']['f']['ms_pg_column_size']} / {sc['owners']['f']['ms_octet_length']} | "
                      f"{z.get('heap')} / {z.get('toast')} / {z.get('indexes')} / {z.get('total')} | {commits.get(t, 0)} | {'PASS' if ok else 'OVER BUDGET'}")
         r['_ok'], r['_stored'] = ok, sc['owners']['f']['stored']
@@ -1558,16 +1740,55 @@ def ladder(answers, limit_ms=L_MS):
             break
         usable.append(t)
     lines.append('')
+    mbs = lambda x: '-' if not isinstance(x, (int, float)) else f'{x / 1048576:.1f}'
     if gms is None:
         lines.append('rows: owner G not measured (send vol-m-off-g.sql)')
         problems.append('owner G not measured')
-    elif gms <= b:
-        lines.append(f'rows: owner G ({G_ROWS} rows of {G_LEN} characters) turned off in {gms} ms <= {b}: no row term needed up to {G_ROWS} rows (above: UNMEASURED)')
     else:
-        rows_cap = G_ROWS * b // gms // 2
-        lines.append(f'rows: owner G ({G_ROWS} small rows) took {">=" if gms >= STAGE_TIMEOUT_MS else ""}{gms} ms > {b}: a ROW TERM IS NEEDED; '
-                     f'recommended row cap {rows_cap} (half the rows that fit the budget, linear)')
-        problems.append('row term needed (PR-1 needs a row term before a threshold is final)')
+        t0_, _st, p0 = gfirst[0]
+        lines.append(f'rows: owner G ({G_ROWS} rows, {links_of("g", G_ROWS)} links), in-call turn-off, FIRST measure at {t0_}: {">=" if gms >= STAGE_TIMEOUT_MS else ""}{gms} ms (log {mbs(p0.get("wal_bytes"))} MB)')
+        if gms > b:
+            lines.append(f'  above the {b} ms budget: the migration\'s row threshold {THRESHOLD_ROWS_PR1} caps an owner (in-call time at the threshold about {gms * THRESHOLD_ROWS_PR1 // G_ROWS} ms: '
+                         f'EXTRAPOLATION, linear, from this one point)')
+        if gre:
+            for t1_, st1, p1 in gre:
+                lines.append(f'  RE-MEASURE ({st1}, tier {t1_}): {p1["ms"]} ms (log {mbs(p1.get("wal_bytes"))} MB)')
+            last = gre[-1][2]['ms']
+            if last > ROW_REMEASURE_LIMIT_MS:
+                lines.append(f'  the re-measure is over {ROW_REMEASURE_LIMIT_MS} ms: lower the row threshold in PR-1 proportionally BEFORE merge: '
+                             f'{THRESHOLD_ROWS_PR1} x {ROW_REMEASURE_LIMIT_MS} / {last} = {THRESHOLD_ROWS_PR1 * ROW_REMEASURE_LIMIT_MS // last}')
+                problems.append(f'G re-measure {last} ms > {ROW_REMEASURE_LIMIT_MS}: the row threshold must be lowered in PR-1')
+            else:
+                lines.append(f'  the re-measure is within about {ROW_REMEASURE_LIMIT_MS} ms: the row threshold {THRESHOLD_ROWS_PR1} stands')
+        else:
+            lines.append('  no re-measure of G yet (G\'s pages were new at the first measure: it is the optimistic case; send vol-m-off-g again, label -re)')
+    for tg, pg_ in gpurge:
+        off = pg_['off_batched_ms']
+        lines.append(f'links in the batched turn-off (owner G, tier {tg}): scan alone {pg_.get("scan_ms")} ms ({pg_.get("rows")} rows + {pg_.get("files")} file rows); '
+                     f'turn-off {off} ms with {pg_["links"]} links and {pg_["deals"]} deal, log {mbs(pg_.get("off_wal_bytes"))} MB; purge call {pg_.get("purge_ms")} ms '
+                     f'({pg_.get("purge_rows")} rows, {pg_.get("purge_bytes")} bytes, log {mbs(pg_.get("purge_wal_bytes"))} MB)')
+        per = off * 1000.0 / pg_['links']
+        fits = int(8000 * pg_['links'] / off) if off else None
+        pts = [f'G: {per:.1f} us a link, about {fits} links fit {L_MS} ms (EXTRAPOLATION from one point)']
+        for t, r in res.items():
+            if r.get('purge') not in (None, 'OVER'):
+                fl = links_of('f', r['purge']['rows'])
+                if fl and r['purge'].get('off_batched_ms') is not None:
+                    pts.append(f'F at {t}: {r["purge"]["off_batched_ms"]} ms with {fl} links = at most {r["purge"]["off_batched_ms"] * 1000.0 / fl:.1f} us a link (includes the scan)')
+        lines.append('  ' + '; '.join(pts))
+        if off <= LINKS_IN_CALL_LIMIT_MS:
+            lines.append(f'  RULE (a): {off} ms <= {LINKS_IN_CALL_LIMIT_MS} ms (half of the {b} ms budget): the links may stay in the call for V_3a; record the per-link rate and a link bound; '
+                         'a link term (or deferral) is owed before PR-3 deploys anywhere')
+        else:
+            lines.append(f'  RULE (b): {off} ms > {LINKS_IN_CALL_LIMIT_MS} ms: the link deletes must be deferred (batched before the deals go) before PR-3 deploys; a design change for PR-2/PR-3')
+    fresh = []
+    for t in LADDER:
+        r = res.get(t, {})
+        if r.get('off-f') not in (None, 'OVER') and r.get('scan') and isinstance(r['off-f'].get('wal_bytes'), (int, float)):
+            ratio = r['off-f']['wal_bytes'] / max(r['scan']['owners']['f']['stored'], 1)
+            fresh.append(f'{t} {ratio:.2f}' + (' (few full-page images: measured in the cycle of its build, the OPTIMISTIC case)' if ratio < FULL_PAGE_RATIO else ' (paid full-page images)'))
+    if fresh:
+        lines.append(f'log written by the whole-tier turn-off / stored bytes (ESTIMATE rule of thumb, under {FULL_PAGE_RATIO} = few full-page images): ' + '; '.join(fresh))
     thr, nxt = None, None
     if usable:
         top = usable[-1]
@@ -1598,7 +1819,7 @@ def ladder(answers, limit_ms=L_MS):
 def ladder_dir(d, limit_ms):
     ans = {}
     for f in sorted(os.listdir(d)):
-        m = re.match(r'^(tq|th|t1|t2|t3)-(scan|off-f|off-g|purge|grow-[0-9]+)\.out$', f)
+        m = re.match(r'^(tq|th|t1|t2|t3)-(scan|off-f|off-g-re[0-9]*|off-g|purge-g|purge|grow-[0-9]+)\.out$', f)
         if m:
             ans[(m.group(1), m.group(2))] = open(os.path.join(d, f), encoding='utf-8').read()
     return ladder(ans, limit_ms)
@@ -1916,21 +2137,38 @@ def static_problems(outs):
                 bad.append(f'{n}: the links-match rule is not intact')
             if re.search(r"slot_cap|v_slot", text):
                 bad.append(f'{n}: the old slot cap is back')
-        if n in ('vol-m-off-f', 'vol-m-off-g', 'vol-m-purge'):
+        if n in ('vol-m-off-f', 'vol-m-off-g', 'vol-m-purge', 'vol-m-purge-g'):
             if MIGRATION not in text:
                 bad.append(f'{n}: PR-1 migration text not embedded unchanged')
             if "IF w IS NOT NULL THEN RAISE EXCEPTION 'VOL_REFUSED log files: %', w; END IF;   /*VOL:wal_refuse*/" not in text:
                 bad.append(f'{n}: the log-file refusal is not the rule')
-            if n != 'vol-m-purge' and "AND v_links > 0 AND v_links_left = 0 AND v_deals > 0 AND v_deals_left = 0 AND (j -> 'deleted' ->> 'deals')::bigint = v_deals;   /*VOL:links_did_work*/" not in text:
+            if n in ('vol-m-off-f', 'vol-m-off-g') and "AND v_links > 0 AND v_links_left = 0 AND v_deals > 0 AND v_deals_left = 0 AND (j -> 'deleted' ->> 'deals')::bigint = v_deals;   /*VOL:links_did_work*/" not in text:
                 bad.append(f'{n}: the links / deals did-work rule is not intact')
             if n == 'vol-m-purge' and "AND v_links_left = 0;   /*VOL:links_did_work*/" not in text:
                 bad.append(f'{n}: the links did-work rule is not intact')
             if '/*VOL:did_work*/' not in text or "'measured', v_ok" not in text:
                 bad.append(f'{n}: does not assert that the timed call did its work')
-            if n != 'vol-m-purge' and ("(j -> 'deleted' ->> 'messages')::bigint = v_rows AND v_rows > 0 AND v_left = 0" not in text or 'RAISE SQLSTATE \'VL001\'' not in text):
+            if n in ('vol-m-off-f', 'vol-m-off-g') and ("(j -> 'deleted' ->> 'messages')::bigint = v_rows AND v_rows > 0 AND v_left = 0" not in text or 'RAISE SQLSTATE \'VL001\'' not in text):
                 bad.append(f'{n}: the deleted-count / rows-left / undo rule is not intact')
-            if n == 'vol-m-purge' and "pj ->> 'state' IN ('more', 'purged') AND (pj ->> 'rows')::bigint = v_rows - v_rows2 AND v_rows - v_rows2 > 0" not in text:
+            if n in ('vol-m-purge', 'vol-m-purge-g') and "pj ->> 'state' IN ('more', 'purged') AND (pj ->> 'rows')::bigint = v_rows - v_rows2 AND v_rows - v_rows2 > 0" not in text:
                 bad.append(f'{n}: the purge did-work rule is not intact')
+            if n == 'vol-m-purge-g' and ("AND v_links > 0 AND v_links_left = 0 AND v_deals > 0 AND v_deals_left = 0 AND (j -> 'deleted' ->> 'deals')::bigint = v_deals   /*VOL:links_did_work*/" not in text
+                                         or 'v_msgs_after = v_rows' not in text or "(j -> 'deleted' ->> 'messages')::bigint = v_rows" not in text):
+                bad.append(f'{n}: the batched did-work rule (links gone, deal gone, messages still there) is not intact')
+            # round 4: BOTH threshold functions are overridden, each file forcing exactly the path it measures; typed here, not built from the templates
+            for fn in ('_cloud_off_inline_max_bytes', '_cloud_off_inline_max_rows'):
+                if text.count(f'CREATE OR REPLACE FUNCTION public.{fn}()') != 2:
+                    bad.append(f'{n}: {fn} is not overridden once after the migration text')
+            if '/*VOL:thr_check*/' not in text or text.count('IS DISTINCT FROM \'') < 1:
+                bad.append(f'{n}: the md5 check of the threshold override is missing')
+            want_inc = {'vol-m-off-f': 2, 'vol-m-off-g': 2}.get(n, 0)
+            if text.count('SELECT 9223372036854775807::bigint  /*VOL: in-call path in this call*/') != want_inc:
+                bad.append(f'{n}: the in-call threshold override (both at maximum) is not the rule')
+            if n == 'vol-m-purge-g' and (text.count('SELECT 0::bigint  /*VOL: batched path by the row term in this call*/') != 1
+                                         or text.count('SELECT 9223372036854775807::bigint  /*VOL: batched path by the row term in this call*/') != 1):
+                bad.append(f'{n}: row threshold 0 and byte threshold at maximum is not the rule')
+            if n == 'vol-m-purge' and text.count('SELECT 9223372036854775807::bigint  /*VOL: row term out of this measure*/') != 1:
+                bad.append(f'{n}: the row threshold is not out of this measure')
         if n == 'vol-m-scan' and ('/*VOL:scan_pcs*/' not in text or '/*VOL:scan_octet*/' not in text or '/*VOL:scan_links*/' not in text):
             bad.append(f'{n}: the scans are not all there')
         if n in ('vol-setup', 'vol-dry-setup') and ('/*VOL:deal*/' not in text or 'public.cloud_upsert_deal(%L::uuid' not in text or "md5('fx4271vol-user-' || k)::uuid" not in text or "md5('fx4271vol-org')::uuid" not in text):
@@ -2000,7 +2238,7 @@ def check():
 # ================================================================================================ selftest
 def selftest_new(expect, fails, env, commit_env):
     """the cases of the fix-up round after the offline review (V1, V2, S1-S4, item 7). Answer SHAPES for the new vol-state fields,
-    the census and the lost-answer states are ASSUMED (no real answer exists): unproven until the first send. Every text mutation
+    the census WITH the fixture present and the lost-answer states are ASSUMED (the first real answers are the zero baseline v02 and the dry runs): unproven until the first send. Every text mutation
     here is applied to the generated SQL and must turn a static rule red."""
     # ---- V2: the constants agree with the approved sentence's figures
     expect('figures: 1.3 GB kept', f'{KEEP_GB} GB' == SENTENCE_FIGURES['kept'] and KEEP_BYTES == 1_300_000_000, True)
@@ -2047,7 +2285,7 @@ def selftest_new(expect, fails, env, commit_env):
     expect('settings stop: wal_keep_size 3 GB with 1 GB stops', wal_settings_stop({**healthy, 'wal_keep_size_bytes': 3 * 1024 ** 3}) is not None, True)
     expect('settings stop: unknown stops', wal_settings_stop({**healthy, 'max_wal_size_bytes': None}) is not None, True)
 
-    # ---- vol-state answers (shape ASSUMED)
+    # ---- vol-state answers (synthetic payloads; the REAL shape is tested in selftest_round3/4)
     st = {'owners': {'f': False, 'g': False}, 'rows': {'f': 0, 'g': 0}, 'links': {'f': 0, 'g': 0}, 'deals': {'f': 0, 'g': 0}, 'stored': {'f': 0, 'g': 0},
           'ledger': {'20261203100000': True, '20261203110000': True, '20261207100000': True, '20261209100000': False, '20261209110000': False},
           'wal_facts': healthy, 'wal_refusal': None, 'other_active': 0,
@@ -2080,7 +2318,7 @@ def selftest_new(expect, fails, env, commit_env):
     expect('space: rows left after teardown: not a clean comparison', not ok, True)
     expect('space: an answer without sizes STOP', not space_report(env('VOL_STATE', st), env('VOL_STATE', pk), env('VOL_STATE', {k: v for k, v in af.items() if k != 'space'}))[0], True)
 
-    # ---- S3: the census (shape ASSUMED)
+    # ---- S3: the census with the fixture present (shape ASSUMED; the REAL zero baseline is tested in round 3)
     cb = {'ids': {'users': ['a', 'b'], 'orgs': ['c']}, 'columns': 312, 'refs': {'auth.users.id': 2, 'public.organizations.id': 1, 'public.cloud_messages.owner_user_id': 200000}, 'slow': [], 'owners_by_email': 2, 'orgs_by_slug': 1, 'ms': 4100}
     ca = {**cb, 'refs': {}, 'owners_by_email': 0, 'orgs_by_slug': 0, 'ms': 3900}
     expect('census: found before, nothing after: PROVEN EMPTY', census_check(env('VOL_CENSUS', cb), env('VOL_CENSUS', ca))[0], True)
@@ -2101,7 +2339,7 @@ def selftest_new(expect, fails, env, commit_env):
     expect('P3v ledger_n 228 STOP', presit('P3v', real('s2v-fp').replace('ledger_n=227', 'ledger_n=228'))[0], False)
     expect('P3v is a pre-sitting step after P3 and before P4', [x[0] for x in PRESIT][2:5] == ['P3', 'P3v', 'P4'], True)
 
-    # ---- S4: the lost-answer readers (payload ASSUMED; ledger_n/max 227 and 230 TRACED in s2v-fp / s4c-fp, 228, 229 DERIVED)
+    # ---- S4: the lost-answer readers (payload REAL for presit-read per the SR delta read of the sitting; ledger_n/max 227 and 230 TRACED in s2v-fp / s4c-fp, 228, 229 DERIVED)
     def pstate(st_tuple, **over):
         led = dict(zip(LOST_VERSIONS, st_tuple[:6]))
         return env('PRESIT_STATE', {'ledger': led, 'ledger_n': st_tuple[6], 'ledger_max': st_tuple[7], 'other_active': 0, **over})
@@ -2223,7 +2461,7 @@ def selftest_round3(expect, fails, env, commit_env, tier_set, gok, off):
     expect('archive settings read in an error block (unknown, not a failed file)', "EXCEPTION WHEN OTHERS THEN ac := NULL; al := NULL; cfg_ok := false;" in OUTS[f'{REL}/vol-state.sql'], True)
     # ---- t3 = 85,000 (SR delta ruling a)
     expect('t3 is 85000 rows, 870400000 raw bytes, estimate at least 10 % under the 1.3 GB', TIERS['t3'] == 85000 and f_bytes(85000) == 870_400_000 and sum(disk_estimate(85000)) < 0.9 * KEEP_BYTES, True)
-    # ---- dry-run twins: readers (payload shape ASSUMED: no real twin answer existed)
+    # ---- dry-run twins: readers (synthetic payloads here; the REAL twin answers are tested in round 4)
     for tn, real_n in DRY_OF.items():
         expect(f'twin {tn}: is a rolled-back file with its own marker', KIND[tn] == 'rolled_back' and MARKER[tn].startswith(DRY_PREFIX), True)
         expect(f'twin {tn}: differs from {real_n} only by the listed substitutions', dry_twin(real_n, VOL_FILES[real_n])[0] == VOL_FILES[tn], True)
@@ -2265,6 +2503,111 @@ def selftest_round3(expect, fails, env, commit_env, tier_set, gok, off):
     expect('ladder: t3 unbuildable while t2 is not measured: not final (grow t2 next)', thr is None and rc == 1 and any('grow to t2' in x for x in lines), True)
     lines, thr, rc = ladder({**tier_set('t1', 800, 300), **gok, ('t2', 'grow-1'): refused})
     expect('ladder: t2 refused by the cap while t1 passed: FINAL at t1', thr == (f_bytes(TIERS['t1']) + TIERS['t1'] * 4) // 2 and rc == 0, True)
+
+
+def selftest_round4(expect, fails, env, commit_env, tier_set, gok, off):
+    """round 4: the saved answers of the build and the four measures (REAL), the final-migration kit, the G batched measure, the final post-check CLI"""
+    import copy
+    R = real
+    # ---- REAL answers of the build, the state and the dry runs with rows present
+    for key, name in (('n-t1-grow-2', 'vol-grow-f-t1'), ('n-t3-grow-1', 'vol-grow-f-t3'), ('n-t3-grow-4', 'vol-grow-f-t3'), ('n-v05-grow-g-3', 'vol-grow-g')):
+        v, line, p = report(R(key), name)
+        expect(f'REAL {key}: committed OK, rows and links as planned', v == 'OK' and p['links'] == p['links_expected'], True)
+    expect('REAL t3-grow-4: done, 85000 rows, 28333 links, 870672000 stored bytes', report(R('n-t3-grow-4'), 'vol-grow-f-t3')[2]['done'] is True and report(R('n-t3-grow-4'), 'vol-grow-f-t3')[2]['stored'] == 870672000, True)
+    expect('REAL t3-grow-1: not done (time box), still OK', report(R('n-t3-grow-1'), 'vol-grow-f-t3')[2]['done'] is False, True)
+    for key in ('n-v07-state-built-t1', 'n-v-state-built-t3'):
+        expect(f'REAL {key}: state (built) OK', report(R(key), 'vol-state')[0] == 'OK', True)
+    sb3 = state_of(R('n-v-state-built-t3'), 'VOL_STATE')
+    expect('REAL state at t3: F 85000 rows / 28333 links, G 100000 rows / 100000 links, one deal each', (sb3['rows'], sb3['links'], sb3['deals']) == ({'f': 85000, 'g': 100000}, {'f': 28333, 'g': 100000}, {'f': 1, 'g': 1}), True)
+    expect('REAL dry teardown with rows (phase 1): OK', report(R('n-v06-dry-teardown-g'), 'vol-dry-teardown')[0] == 'OK', True)
+    expect('REAL dry teardown F and G rows (phase 1): OK', report(R('n-v10-dry-teardown-fg'), 'vol-dry-teardown')[0] == 'OK', True)
+    expect('REAL dry shrink with rows above target: OK', report(R('n-v08-dry-shrink-th'), 'vol-dry-shrink-f-th')[0] == 'OK', True)
+    expect('REAL dry grow with 20,000 rows present: 5 added, links as planned: OK', report(R('n-v09-dry-grow-t2'), 'vol-dry-grow-f-t2')[0] == 'OK', True)
+    # ---- the ladder on the REAL answers of the build and the measures (the lane's sitting of 2026-12-09)
+    A = {('t1', 'scan'): R('n-t1-scan'), ('t2', 'scan'): R('n-t2-scan'), ('t3', 'scan'): R('n-t3-scan'), ('t1', 'off-f'): R('n-t1-off-f'), ('t2', 'off-f'): R('n-t2-off-f'),
+         ('t3', 'off-f'): R('n-t3-off-f'), ('t1', 'off-g'): R('n-t1-off-g'), ('t1', 'purge'): R('n-t1-purge'), ('t2', 'purge'): R('n-t2-purge'), ('t3', 'purge'): R('n-t3-purge'),
+         ('t1', 'grow-1'): R('n-t1-grow-2'), ('t3', 'grow-1'): R('n-t3-grow-4')}
+    lines, thr, rc = ladder(A)
+    st2 = state_of(R('n-t2-scan'), 'VOL_M_SCAN')['owners']['f']['stored']
+    expect('REAL ladder: THRESHOLD = t2 stored / 2 = the 204,864,000 PR-1 carries, final (t3 measured over budget)', thr == st2 // 2 == THRESHOLD_BYTES_PR1 and rc == 0, True)
+    expect('REAL ladder: the table has the WAL columns', any('off WAL MB' in x for x in lines) and any(x.startswith('t3 |') and '| 905.8 |' in x for x in lines), True)
+    wl = [x for x in lines if x.startswith('log written by the whole-tier turn-off')]
+    expect('REAL ladder: t1 is flagged as measured in the cycle of its build (few full-page images), t2 and t3 as paid', bool(wl) and 't1 0.04 (few full-page images' in wl[0] and 't3 1.09 (paid full-page images)' in wl[0], True)
+    expect('REAL ladder: G first measure 3081 ms is shown with the migration row threshold and the extrapolation', any('FIRST measure at t1: 3081 ms' in x for x in lines) and any(str(THRESHOLD_ROWS_PR1) in x and 'EXTRAPOLATION' in x for x in lines), True)
+    expect('REAL ladder: no re-measure of G yet is said, and it is not a blocker', any('no re-measure of G yet' in x for x in lines), True)
+    expect('REAL ladder: the stated bar is the timing comparison note', any('TIMING COMPARISON' in x for x in lines), True)
+    # ---- G re-measure (SR delta 4 point 3)
+    gre = lambda ms, wal=18_000_000: env('VOL_M_OFF', {**off, 'owner': 'g', 'rows': G_ROWS, 'links': G_ROWS, 'ms': ms, 'wal_bytes': wal})
+    lines, thr, rc = ladder({**A, ('t3', 'off-g-re'): gre(4000, 300_000_000)})
+    expect('re-measure within 4,500 ms: both are shown, the row threshold stands, still final', any('RE-MEASURE' in x and '4000 ms' in x for x in lines) and any('threshold ' + str(THRESHOLD_ROWS_PR1) + ' stands' in x for x in lines) and rc == 0, True)
+    lines, thr, rc = ladder({**A, ('t3', 'off-g-re'): gre(6000, 300_000_000)})
+    expect('re-measure over 4,500 ms: the proportional row threshold is printed and the ladder is not final', any(f'{THRESHOLD_ROWS_PR1} x 4500 / 6000 = {THRESHOLD_ROWS_PR1 * 4500 // 6000}' in x for x in lines) and thr is None and rc == 1, True)
+    lines, thr, rc = ladder({**A, ('t3', 'off-g-re'): gre(4501)})
+    expect('re-measure at 4,501 ms is over the limit (boundary)', thr is None and rc == 1, True)
+    lines, thr, rc = ladder({**A, ('t3', 'off-g-re'): gre(4500)})
+    expect('re-measure at exactly 4,500 ms is within it (boundary)', thr is not None and rc == 0, True)
+    lines, thr, rc = ladder({**A, ('t3', 'off-g-re'): gre(3000), ('t3', 'off-g-re2'): gre(5000)})
+    expect('two re-measures: both are reported, the LAST decides', sum('RE-MEASURE' in x for x in lines) == 2 and thr is None, True)
+    lines, thr, rc = ladder({**A, ('t3', 'off-g-re'): real('cancel')})
+    expect('a re-measure cancelled at the statement bound is over every limit', thr is None and rc == 1, True)
+    # ---- the G batched measure (shape ASSUMED: it had not been sent when this was written)
+    pg = {'measured': True, 'why': None, 'rows': G_ROWS, 'files': 0, 'stored': 40_400_000, 'links': G_ROWS, 'deals': 1, 'scan_ms': 30, 'off_batched_ms': 700, 'off_wal_bytes': 20_000_000,
+          'links_left': 0, 'deals_left': 0, 'messages_after_off': G_ROWS, 'owed': True, 'purge_ms': 900, 'purge_state': 'more', 'purge_rows': 5000, 'purge_bytes': 2_000_000, 'purge_wal_bytes': 8_000_000}
+    lines, thr, rc = ladder({**A, ('t3', 'purge-g'): env('VOL_M_PURGE_G', pg)})
+    expect('purge-g 700 ms: rule (a), the per-link rate, the links that fit 8000 ms and the F point are printed, labelled an extrapolation',
+           any('RULE (a)' in x for x in lines) and any('7.0 us a link' in x and 'EXTRAPOLATION' in x and '1142857 links' in x for x in lines) and any('F at t3: 158 ms with 28333 links' in x for x in lines), True)
+    lines, thr, rc = ladder({**A, ('t3', 'purge-g'): env('VOL_M_PURGE_G', {**pg, 'off_batched_ms': 1501})})
+    expect('purge-g 1501 ms: rule (b), the links must be deferred', any('RULE (b)' in x for x in lines), True)
+    lines, thr, rc = ladder({**A, ('t3', 'purge-g'): env('VOL_M_PURGE_G', {**pg, 'off_batched_ms': 1500})})
+    expect('purge-g exactly 1500 ms: rule (a) (boundary)', any('RULE (a)' in x for x in lines), True)
+    expect('purge-g did nothing: NOT_MEASURED', report(env('VOL_M_PURGE_G', {**pg, 'measured': False, 'why': 'messages deleted in the batched turn-off'}), 'vol-m-purge-g')[0] == 'NOT_MEASURED', True)
+    expect('purge-g with another owner\'s numbers is not used', ladder({**A, ('t3', 'purge-g'): env('VOL_M_PURGE_G', {**pg, 'links': 5})})[1] is None, True)
+    expect('purge-g cancelled at the bound: a problem, no THRESHOLD', ladder({**A, ('t3', 'purge-g'): real('cancel')})[1] is None, True)
+    # ---- the final post-check reader on the REAL saved answers (window-nas-presit/run: p8-final-m2.out = k5/nas/s4b-final.out, md5 29fe2675; p13-final-4273r.out)
+    for nm, key in (('final-m2', 's4b-final'), ('final-4273r', 'n-p13-final-4273r')):
+        expect(f'final reader: the REAL {nm} answer is AS EXPECTED', final_check(R(key), nm)[0], True)
+    s3a1 = R('s4b-final').replace('POSTCHECK final-m2 FAILED', 'POSTCHECK final-s3a1 FAILED')
+    expect('final reader: final-s3a1 (DERIVED from the real answer by its name: no real answer of it exists yet) is AS EXPECTED', final_check(s3a1, 'final-s3a1')[0], True)
+    expect('final reader: a name that is not the answer\'s STOP', not final_check(s3a1, 'final-m2')[0], True)
+    mu = {'a cron job missing': s3a1.replace(' | cron job mcp-unused-client-prune: want 53 3 * * * | SELECT public._mcp_prune_unused_clients() | postgres | active | this database, got 53 3 * * * | SELECT public._mcp_prune_unused_clients() | postgres | inactive | this database', ''),
+          'extra difference': s3a1.replace(' || REPORT ONLY', ' | ledger row 20261209100000: want true, got false || REPORT ONLY'),
+          'report only changed': s3a1.replace('TRIGGER,TRUNCATE,UPDATE', 'TRIGGER,UPDATE'),
+          'a job active': s3a1.replace('postgres | inactive | this database | cron job cloud-todo-purge', 'postgres | active | this database | cron job cloud-todo-purge'),
+          'truncated': s3a1[:len(s3a1) // 2]}
+    for k, raw in mu.items():
+        assert raw != s3a1, k
+        expect(f'final reader: mutation STOP: {k}', not final_check(raw, 'final-s3a1')[0], True)
+    expect('final reader: the PASSED shape is RECORD AND ASK, exit 1', (lambda r: (not r[0]) and r[1].startswith('RECORD AND ASK final-s3a1'))(final_check('[{"line": "ok|"}]\nkt-sql: HTTP 200\n', 'final-s3a1')), True)
+    # ---- space: archived count x 16 MB, and the no-op archive command
+    sA = {**state_of(R('n-v07-state-built-t1'), 'VOL_STATE'), 'rows': {'f': 0, 'g': 0}, 'owners': {'f': False, 'g': False}, 'archiver_counts': {'archived_count': 3, 'failed_count': 0}}
+    sB = {**sA, 'archiver_counts': {'archived_count': 13, 'failed_count': 0}}
+    ok, lines = space_report(env('VOL_STATE', sA), env('VOL_STATE', sA), env('VOL_STATE', sB))
+    expect('space: archived 10 files = 160 MB, and the no-op archive command is said', any('10 (archived_count 3 -> 13) x 16 MB = 160 MB' in x for x in lines) and any('no-op' in x and 'v01b-archive-kind.out' in x for x in lines), True)
+    ok, lines = space_report(R('v01-state'), R('v01-state'), R('v01-state'))
+    expect('space: the real start answer carries no archived_count: said, with the no-op note', any('archived_count: not in these state answers' in x for x in lines) and any('no-op' in x for x in lines), True)
+    kinds = state_of(R('n-v01b-archive-kind'), 'ARCHIVE_KIND') if False else None
+    expect('the lane\'s read of the archive kind is the transcribed real answer (a no-op, 9 characters)', 'ARCHIVE_KIND noop len=9 archived_count=3' in R('n-v01b-archive-kind'), True)
+    # ---- text mutations of the final-migration kit
+    tm = {
+        'R4 in-call: the rows threshold not at maximum': ('vol-m-off-f', 'SELECT 9223372036854775807::bigint  /*VOL: in-call path in this call*/\n$f$;\nDO $volthr$', 'SELECT 1::bigint  /*VOL: in-call path in this call*/\n$f$;\nDO $volthr$'),
+        'R4 in-call G: the md5 check removed': ('vol-m-off-g', '/*VOL:thr_check*/', ''),
+        'R4 purge: the rows override removed': ('vol-m-purge', 'SELECT 9223372036854775807::bigint  /*VOL: row term out of this measure*/', 'SELECT 5::bigint  /*VOL: row term out of this measure*/'),
+        'R4 purge-g: the row threshold not 0': ('vol-m-purge-g', 'SELECT 0::bigint  /*VOL: batched path by the row term in this call*/', 'SELECT 9::bigint  /*VOL: batched path by the row term in this call*/'),
+        'R4 purge-g: the byte threshold not at maximum': ('vol-m-purge-g', 'SELECT 9223372036854775807::bigint  /*VOL: batched path by the row term in this call*/', 'SELECT 1000::bigint  /*VOL: batched path by the row term in this call*/'),
+        'R4 purge-g: links did-work rule weakened': ('vol-m-purge-g', 'AND v_links > 0 AND v_links_left = 0 AND v_deals > 0 AND v_deals_left = 0', 'AND true'),
+        'R4 purge-g: messages-still-there rule removed': ('vol-m-purge-g', 'v_msgs_after = v_rows AND ', ''),
+        'R4 purge-g: the log-file guard removed': ('vol-m-purge-g', 'IF w IS NOT NULL THEN RAISE', 'IF false THEN RAISE'),
+        'R4 off-f: a static reference before the embedded migration': ('vol-m-off-f', 'DO $volwal$', 'SELECT 1 FROM public.cloud_off_purges;\nDO $volwal$'),
+    }
+    for k, (n, old, new) in tm.items():
+        path = f'{REL}/{n}.sql'
+        src = OUTS[path]
+        if src.count(old) < 1:
+            fails.append(f'text mutation anchor absent: {k}')
+            continue
+        mutated = dict(OUTS)
+        mutated[path] = src.replace(old, new, 1)
+        expect(f'text mutation red: {k}', bool([b for b in static_problems(mutated) if b.startswith(n)]), True)
 
 
 def selftest(green_ok=False):
@@ -2408,7 +2751,7 @@ def selftest(green_ok=False):
     lines, thr, rc = ladder({**tier_set('t1', 5000, 300), **tier_set('t2', 900, 300), **gok})
     expect('ladder not monotone flagged, larger tier not used', rc == 1 and thr is None, True)
     lines, thr, rc = ladder({**tier_set('t1', 800, 300), ('t1', 'off-g'): env('VOL_M_OFF', {**off, 'owner': 'g', 'rows': G_ROWS, 'links': G_ROWS, 'ms': 6000})})
-    expect('ladder G over budget -> row term needed', any('ROW TERM IS NEEDED' in x for x in lines), True)
+    expect('ladder G over budget: the migration row threshold caps it (extrapolation line), not a blocker', any('caps an owner' in x and 'EXTRAPOLATION' in x for x in lines), True)
     lines, thr, rc = ladder({**a, ('t2', 'off-f'): env('VOL_M_OFF', {**off, 'rows': 20000, 'links': 6666, 'ms': 800})})
     expect('ladder an off answer of another tier: not used, no final THRESHOLD', thr is None and rc == 1 and any('not tier t2' in x for x in lines), True)
     _l, thr, rc = ladder({k: v for k, v in a.items() if k[1] != 'off-g'})
@@ -2418,7 +2761,7 @@ def selftest(green_ok=False):
     lines, thr, rc = ladder({**tier_set('t1', 5000, 300), ('th', 'scan'): tier_set('th', 1, 1)[('th', 'scan')], ('tq', 'scan'): tier_set('tq', 1, 1)[('tq', 'scan')], **gok})
     expect('ladder both down tiers incomplete: no crash, no THRESHOLD', thr is None and rc == 1, True)
     lines, thr, rc = ladder({**a, ('t1', 'off-g'): env('VOL_M_OFF', {**off, 'owner': 'g', 'rows': G_ROWS, 'links': G_ROWS, 'ms': 6000})})
-    expect('ladder G over budget: provisional only', thr is None and rc == 1, True)
+    expect('ladder G over budget: the byte threshold is still final (the row threshold lives in the migration)', thr is not None and rc == 0, True)
     gr = commit_env('VOL_GROW', {**g, 'target': 20000, 'rows': 20000, 'done': True, 'ms': 8000})
     lines, thr, rc = ladder({**a, ('t1', 'grow-1'): gr, ('t1', 'grow-2'): gr})
     expect('ladder counts the commits of a tier', any(x.startswith('t1 |') and '| 2 | PASS' in x for x in lines) and rc == 0, True)
@@ -2473,6 +2816,7 @@ def selftest(green_ok=False):
     expect('generated texts: no static problem', not static_problems(OUTS), True)
     selftest_new(expect, fails, env, commit_env)
     selftest_round3(expect, fails, env, commit_env, tier_set, gok, off)
+    selftest_round4(expect, fails, env, commit_env, tier_set, gok, off)
     if count[0] == 0:
         fails.append('zero cases ran')
     return fails, count[0]
@@ -2510,6 +2854,10 @@ def main(argv):
     if cmd == 'space':
         ok, lines = space_report(*[open(a, encoding='utf-8').read() for a in argv[2:5]])
         print('\n'.join(lines))
+        return 0 if ok else 1
+    if cmd == 'final':
+        ok, line = final_check(open(argv[3], encoding='utf-8').read(), argv[2])
+        print(line)
         return 0 if ok else 1
     if cmd == 'audit':
         lines, bad = audit_report(OUTS)
