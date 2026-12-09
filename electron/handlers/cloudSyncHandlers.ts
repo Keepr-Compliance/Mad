@@ -183,6 +183,11 @@ let installed: CloudSyncService | null = null;
 let backgroundSync: BackgroundSyncScheduler | null = null;
 let importLock: ImportLock | null = null;
 
+/** BACKLOG-4274 P5a PR B: the installed Keepr Cloud service (the login item's turn-off and turn-on hooks), or null. */
+export function getCloudSyncService(): CloudSyncService | null {
+  return installed;
+}
+
 /** BACKLOG-4274: the background sync scheduler, or null (not installed, or it failed to install). */
 export function getBackgroundSyncScheduler(): BackgroundSyncScheduler | null {
   return backgroundSync;

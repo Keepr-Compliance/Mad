@@ -18,4 +18,12 @@ export const MENU_BAR_TEXT = {
   open: "[P5a-A2 open Keepr]",
   quit: "[P5a-A3 quit Keepr]",
   restartToUpdate: "[P5a-A4 restart to update]",
+  // BACKLOG-4274 P5a PR B: the "open at login" menu item and the question asked once when Keepr Cloud is turned on
+  // here (owner rows 684f143e, 78d6392d). Direction for Q2 from the owner: it is needed for Keepr Cloud sync to work
+  // properly. The exact sentences are his to approve.
+  openAtLogin: "[P5a-A5 open Keepr at login]",
+  askMessage: "[P5a-Q1 ask: open Keepr when you log in to this Mac?]",
+  askDetail: "[P5a-Q2 why: needed for Keepr Cloud sync to work properly]",
+  askYes: "[P5a-Q3 yes, open at login]",
+  askNo: "[P5a-Q4 not now]",
 } as const;

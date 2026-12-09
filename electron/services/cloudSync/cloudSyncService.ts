@@ -97,6 +97,8 @@ export class CloudSyncService {
   private readonly outcomeListeners = new Set<(e: PassOutcomeEvent) => void>();
   private readonly localOffListeners = new Set<(e: CloudSyncLocalOffEvent) => void>();
   private readonly backOffResetListeners = new Set<() => void>();
+  /** BACKLOG-4274 P5a PR B: the person turned Keepr Cloud on here (turn on, confirm, use this computer when it was off). */
+  private readonly turnedOnHereListeners = new Set<(e: { userId: string }) => void>();
   /** BACKLOG-4274 (L2b): each finished pass with the server's reason class (the background hold reads it). */
   private readonly passFinishedListeners = new Set<(e: PassFinishedEvent) => void>();
 
@@ -212,6 +214,15 @@ export class CloudSyncService {
   onBackOffReset(listener: () => void): () => void {
     this.backOffResetListeners.add(listener);
     return () => this.backOffResetListeners.delete(listener);
+  }
+
+  /**
+   * BACKLOG-4274 P5a PR B: the person enabled Keepr Cloud on this computer (turn on, confirm this computer, or use
+   * this computer when it was off here). Raised after the local row is enabled; deferred like the other hooks.
+   */
+  onTurnedOnHere(listener: (e: { userId: string }) => void): () => void {
+    this.turnedOnHereListeners.add(listener);
+    return () => this.turnedOnHereListeners.delete(listener);
   }
 
   /**
@@ -601,6 +612,7 @@ export class CloudSyncService {
     this.runner?.turnOffDropped.delete(userId);
     this.refreshSchedule();
     this.emitBackOffReset();
+    this.emitDeferred(this.turnedOnHereListeners, { userId });
     void this.kick();
     return { success: true };
   }
@@ -627,6 +639,7 @@ export class CloudSyncService {
     this.runner?.turnOffDropped.delete(userId);
     this.refreshSchedule();
     this.emitBackOffReset();
+    this.emitDeferred(this.turnedOnHereListeners, { userId });
     void this.kick();
     return { success: true };
   }
@@ -662,7 +675,9 @@ export class CloudSyncService {
     if (!otherComputerActive(read.state, installId)) return { success: false, error: "not_other_computer" };
     const r = await this.runner.moveHere(userId, installId);
     if (!r.ok) return { success: false, error: r.code };
+    let enabledHere = false;
     if (store.getSettings(this.deps.db(), this.deps.projectRef as string, userId)?.enabled !== 1) {
+      enabledHere = true;
       store.enableForUser(
         this.deps.db(),
         this.deps.projectRef as string,
@@ -675,6 +690,7 @@ export class CloudSyncService {
     this.failedPasses = 0;
     this.refreshSchedule();
     this.emitBackOffReset();
+    if (enabledHere) this.emitDeferred(this.turnedOnHereListeners, { userId });
     void this.kick();
     return { success: true };
   }

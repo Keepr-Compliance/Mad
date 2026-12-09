@@ -18,5 +18,10 @@ it("placeholders", () => {
     open: "[P5a-A2 open Keepr]",
     quit: "[P5a-A3 quit Keepr]",
     restartToUpdate: "[P5a-A4 restart to update]",
+    openAtLogin: "[P5a-A5 open Keepr at login]",
+    askMessage: "[P5a-Q1 ask: open Keepr when you log in to this Mac?]",
+    askDetail: "[P5a-Q2 why: needed for Keepr Cloud sync to work properly]",
+    askYes: "[P5a-Q3 yes, open at login]",
+    askNo: "[P5a-Q4 not now]",
   });
 });
