@@ -38,10 +38,8 @@
  * ---------------------------------------------------------------------------
  *   - remove the `dbTransaction` wrapper in `provisionDeepLinkLogin`  -> D1, D2
  *     (and writeAtomicity.guard "NO NEW multi-write function")
- *   - drop the email lookup (OAuth id only)                            -> D3, D5
- *   - skip `migrateUserIdForUnification` in the wrapper                -> D5
- *   - move the migration inside the transaction                        -> D3, D5
- *   - rethrow the migration error in the wrapper's catch               -> D8
+ *   (BACKLOG-4277: the lookup is by users_local.id only and the wrapper no
+ *   longer migrates; D3, D5, D8 and D13 assert that instead.)
  *
  * BACKLOG-3340 (D9-D13, and audit counts in D1/D2/D5/D7): the LOGIN entry is
  * part of the same transaction and carries no session or resource id; a failed
@@ -232,18 +230,21 @@ describe("BACKLOG-3322 deep-link provisioning is one transaction", () => {
     });
   });
 
-  it("D3 email is looked up first: same email under another id and OAuth id gets the session, no UNIQUE throw", () => {
+  it("D3 same email under another id and OAuth id: the account gets its own user and the session, no UNIQUE throw (BACKLOG-4277)", () => {
     const real = seedDb();
     setDb(real);
     const u = deepLinkUser();
     insertUser(real, u.supabaseId, u.email, "legacy-subject");
-    const r = provisionDeepLinkLogin({ ...u, supabaseId: randomUUID() });
-    expect(r.user.id).toBe(u.supabaseId);
-    expect(r.isNewUser).toBe(false);
+    const incomingId = randomUUID();
+    const r = provisionDeepLinkLogin({ ...u, supabaseId: incomingId });
+    expect(r.user.id).toBe(incomingId);
+    expect(r.isNewUser).toBe(true);
+    expect(r.user.email).toBe(`${incomingId}@unknown.local`);
     expect({ users: count(real, "users_local"), sessions: count(real, "sessions") }).toEqual({
-      users: 1,
+      users: 2,
       sessions: 1,
     });
+    expect(real.prepare("SELECT user_id FROM sessions").all()).toEqual([{ user_id: incomingId }]);
   });
 
   it("D4 OAuth id fallback: another email, same (provider, oauth id) -> no second user", () => {
@@ -260,23 +261,26 @@ describe("BACKLOG-3322 deep-link provisioning is one transaction", () => {
     });
   });
 
-  it("D5 legacy id: a user found by email under an old id (with a child row) is migrated; every session is on the Supabase id", async () => {
+  it("D5 a user under an old id holding (provider, Supabase id) is not used: the account gets its own user and session; the old user's session stays (BACKLOG-4277)", async () => {
     const real = seedDb();
     setDb(real);
     const u = deepLinkUser();
     const oldId = randomUUID();
-    insertUser(real, oldId, u.email, "legacy-subject");
+    insertUser(real, oldId, u.email, u.supabaseId);
     real
       .prepare("INSERT INTO sessions (id, user_id, session_token, expires_at) VALUES (?, ?, ?, ?)")
       .run(randomUUID(), oldId, randomUUID(), "2099-01-01");
     const r = await provisionDeepLinkSignIn(u);
     expect(r.user.id).toBe(u.supabaseId);
-    const sessionUsers = (real.prepare("SELECT user_id FROM sessions").all() as { user_id: string }[]).map(
+    expect(r.isNewUser).toBe(true);
+    const sessionUsers = (real.prepare("SELECT user_id FROM sessions ORDER BY user_id = ?").all(u.supabaseId) as { user_id: string }[]).map(
       (row) => row.user_id,
     );
-    expect(sessionUsers).toEqual([u.supabaseId, u.supabaseId]);
-    expect(real.prepare("SELECT id FROM users_local").all()).toEqual([{ id: u.supabaseId }]);
-    // BACKLOG-3340: one LOGIN, on the migrated id (the migration writes none).
+    expect(sessionUsers).toEqual([oldId, u.supabaseId]);
+    const old = real.prepare("SELECT id, email, oauth_id FROM users_local WHERE id = ?").get(oldId);
+    expect(old).toEqual({ id: oldId, email: u.email, oauth_id: u.supabaseId });
+    expect(count(real, "users_local")).toBe(2);
+    // BACKLOG-3340: one LOGIN, on the account's own user.
     expect(real.prepare("SELECT user_id, action FROM audit_logs").all()).toEqual([
       { user_id: u.supabaseId, action: "LOGIN" },
     ]);
@@ -326,32 +330,24 @@ describe("BACKLOG-3322 deep-link provisioning is one transaction", () => {
     expect(carrying).toEqual([]);
   });
 
-  it("D8 the legacy-id migration fails (real driver, real UNIQUE conflict): the sign-in still completes on the OLD id, the error is logged not thrown", async () => {
+  it("D8 a sign-in never rewrites a users_local id: an injected failure on that update is never reached (BACKLOG-4277)", async () => {
     const real = seedDb();
-    setDb(real);
     const u = deepLinkUser();
     const oldId = randomUUID();
-    // The legacy user, found by email under an id that is not the Supabase id.
-    insertUser(real, oldId, u.email, "legacy-subject");
-    // A different row already holds the Supabase id, so the migration's
-    // `UPDATE users_local SET id = <supabaseId>` hits the primary key and the
-    // real migrateUserIdForUnification throws (and rolls back). Not stubbed.
-    insertUser(real, u.supabaseId, `other-${randomUUID()}@example.test`, "other-subject");
+    // A user under an old id holding (provider, Supabase id).
+    insertUser(real, oldId, u.email, u.supabaseId);
+    setDb(throwingAfter(real, /UPDATE users_local SET id/i));
     (logService.error as jest.Mock).mockClear();
 
     const r = await provisionDeepLinkSignIn(u);
 
-    expect(r.user.id).toBe(oldId);
-    expect(r.isNewUser).toBe(false);
+    expect(r.user.id).toBe(u.supabaseId);
+    expect(r.isNewUser).toBe(true);
     expect(real.prepare("SELECT id FROM users_local WHERE email = ?").all(u.email)).toEqual([{ id: oldId }]);
     expect(real.prepare("SELECT user_id, session_token FROM sessions").all()).toEqual([
-      { user_id: oldId, session_token: r.sessionToken },
+      { user_id: u.supabaseId, session_token: r.sessionToken },
     ]);
-    expect(logService.error).toHaveBeenCalledWith(
-      "[DeepLink] Failed to migrate local user ID",
-      "LoginProvisioning",
-      expect.objectContaining({ error: expect.any(String) }),
-    );
+    expect(logService.error).not.toHaveBeenCalled();
   });
 
   it("D9 the LOGIN insert fails (real CHECK-style abort): no user, no session, no audit row", () => {
@@ -379,34 +375,22 @@ describe("BACKLOG-3322 deep-link provisioning is one transaction", () => {
     ]);
   });
 
-  it("D13 legacy user whose migration failed, then the session insert fails: one LOGIN_FAILED on the LEGACY id", async () => {
+  it("D13 a user under an old id holding (provider, Supabase id), then the session insert fails: rolled back, nothing recorded against the old user (BACKLOG-4277)", async () => {
     const real = seedDb();
     const u = deepLinkUser();
     const oldId = randomUUID();
-    // The legacy user, found by email under an id that is not the Supabase id.
-    // No row holds the Supabase id, so a LOGIN_FAILED written on it has no
-    // users_local row and the foreign key refuses it.
-    insertUser(real, oldId, u.email, "legacy-subject");
-    // The migration's primary-record update fails (and rolls back), then the
-    // provisioning transaction's session insert fails. Injected rather than
-    // D8's conflicting row: that row would give the Supabase id a users_local
-    // row to point at.
-    setDb(throwingAfter(throwingAfter(real, /UPDATE users_local SET id/i), /INSERT INTO sessions/i));
+    insertUser(real, oldId, u.email, u.supabaseId);
+    setDb(throwingAfter(real, /INSERT INTO sessions/i));
     (logService.error as jest.Mock).mockClear();
 
     await expect(provisionDeepLinkSignIn(u)).rejects.toThrow(/INJECTED/);
     await settle();
 
-    expect(logService.error).toHaveBeenCalledWith(
-      "[DeepLink] Failed to migrate local user ID",
-      "LoginProvisioning",
-      expect.objectContaining({ error: expect.any(String) }),
-    );
+    // The new user rolled back with the session, so no row holds the Supabase
+    // id and no LOGIN_FAILED can be written; none is written on the old id.
     expect(real.prepare("SELECT id FROM users_local").all()).toEqual([{ id: oldId }]);
     expect(count(real, "sessions")).toBe(0);
-    expect(real.prepare("SELECT user_id, action, success FROM audit_logs").all()).toEqual([
-      { user_id: oldId, action: "LOGIN_FAILED", success: 0 },
-    ]);
+    expect(real.prepare("SELECT user_id, action, success FROM audit_logs").all()).toEqual([]);
   });
 
   it("D11 a first sign-in with a provider users_local refuses (BACKLOG-4096 shape): no rows anywhere, one Sentry report", async () => {

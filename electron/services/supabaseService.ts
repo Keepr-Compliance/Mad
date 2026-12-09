@@ -730,12 +730,8 @@ class SupabaseService {
         // sessionService's lock, against the file on disk at write time. Same id,
         // or the same-account rule (a pre-1507G file keeps its legacy local id,
         // so a bare id compare would skip every rotation for it: BACKLOG-2332).
+        // BACKLOG-4277: that rule is by account id only (accountIdentity.ts).
         const rotatedFor = session.user;
-        const rotatedEmail =
-          rotatedFor.email ||
-          (typeof (rotatedFor.user_metadata as Record<string, unknown> | undefined)?.email === "string"
-            ? ((rotatedFor.user_metadata as Record<string, unknown>).email as string)
-            : null);
         void sessionService
           .updateSession(
             {
@@ -748,7 +744,7 @@ class SupabaseService {
               proceed: (current) => {
                 const fileUser = current.user;
                 if (fileUser?.id === rotatedFor.id) return true;
-                if (fileUser && isSameAccount(fileUser, { id: rotatedFor.id, email: rotatedEmail })) return true;
+                if (fileUser && isSameAccount(fileUser, { id: rotatedFor.id })) return true;
                 logService.warn(
                   "[Supabase] Rotated tokens belong to a different account than session.json; not written",
                   "SupabaseService",

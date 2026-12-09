@@ -298,6 +298,7 @@ import {
 } from "./services/signInState";
 
 export { getAndClearPendingDeepLinkUser } from "./services/signInState";
+import { signInEmails } from "./services/accountIdentity";
 
 import { applyLogFileConfig } from "./config/logFileConfig";
 
@@ -696,12 +697,13 @@ async function handleDeepLinkCallback(url: string): Promise<void> {
       log.info("[DeepLink] Session established for user:", redactId(user.id));
       // BACKLOG-3956: one helper normalizes here AND for the renderer payload below.
       const provider = (normalizeOAuthProvider(user.app_metadata?.provider) || "google") as OAuthProvider;
-      // Extract email - Azure/Microsoft may have empty user.email but email in user_metadata
-      const userEmail = user.email || user.user_metadata?.email || "";
+      // BACKLOG-4277: identityEmail (user.email only) finds or creates the local
+      // user; displayEmail (falls back to user_metadata.email) goes to the renderer.
+      const { identityEmail, displayEmail: userEmail } = signInEmails(user);
       // BACKLOG-3340: who a sign-in denied below is recorded against. Built from
       // the same two consts as deepLinkUserData, so the failure lookup finds the
       // row provisioning writes.
-      const signInIdentity = { supabaseId: user.id, email: userEmail, provider };
+      const signInIdentity = { supabaseId: user.id, email: identityEmail, provider };
 
       // TASK-1507: Step 2 - Validate license
       log.info("[DeepLink] Validating license for user:", redactId(user.id));
@@ -783,7 +785,7 @@ async function handleDeepLinkCallback(url: string): Promise<void> {
 
       const deepLinkUserData: PendingDeepLinkUser = {
         supabaseId: user.id,
-        email: userEmail,
+        email: identityEmail,
         displayName: user.user_metadata?.full_name,
         avatarUrl: user.user_metadata?.avatar_url,
         provider,

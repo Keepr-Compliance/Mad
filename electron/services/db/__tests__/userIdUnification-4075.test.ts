@@ -125,7 +125,8 @@ describe("BACKLOG-4075: migrateUserIdForUnification on the migrated schema", () 
       email: EMAIL,
       display_name: "agent",
       oauth_provider: "google",
-      oauth_id: "google-sub-legacy",
+      // BACKLOG-4277: the row carries the account id (a pre-1507G deep-link row); only such a row is moved.
+      oauth_id: SUPA,
       subscription_tier: "free",
       subscription_status: "trial",
       is_active: true,
@@ -252,7 +253,7 @@ describe("BACKLOG-4075: migrateUserIdForUnification on the migrated schema", () 
   it("U3 a failure on the first statement (users_local primary key) changes nothing and leaves foreign keys ON; does not prove rollback", async () => {
     seedLegacy();
     // A second local row already holding the target id: the users_local UPDATE collides on the primary key.
-    createUserSync({ id: SUPA, email: "other-4075@example.test", oauth_provider: "google", oauth_id: SUPA, is_active: true } as never);
+    createUserSync({ id: SUPA, email: "other-4075@example.test", oauth_provider: "microsoft", oauth_id: SUPA, is_active: true } as never);
     expect((db.prepare("SELECT id FROM users_local ORDER BY id").all() as Array<{ id: string }>).map((r) => r.id)).toEqual([SUPA, LEGACY]);
     // Not `.rejects.toThrow`: the native driver's SqliteError can come from another
     // test file's realm in the same worker, so `instanceof Error` (which toThrow
