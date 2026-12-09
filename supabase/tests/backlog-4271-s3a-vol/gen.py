@@ -1998,13 +1998,13 @@ def selftest(green_ok=False):
     expect('m-off HTTP 200 NOT_OK', report(w2, 'vol-m-off-f')[0] == 'NOT_OK', True)
     expect('m-off another marker NOT_OK', report(env('VOL_M_SCAN', off), 'vol-m-off-f')[0] == 'NOT_OK', True)
     # 6. the ladder on synthetic answers (shape real, numbers invented for the arithmetic only)
-    def tier_set(t, off_ms, purge_ms, stored=None):
+    def tier_set(t, off_ms, purge_ms, stored=None, links=None):
         rows = TIERS[t]
         st = stored if stored is not None else f_bytes(rows) + rows * 4
-        sc = {'owners': {'f': {'rows': rows, 'links': links_of('f', rows), 'stored': st, 'raw': f_bytes(rows), 'ms_count': 5, 'ms_pg_column_size': 40, 'ms_octet_length': 45},
+        sc = {'owners': {'f': {'rows': rows, 'links': links_of('f', rows) if links is None else links, 'stored': st, 'raw': f_bytes(rows), 'ms_count': 5, 'ms_pg_column_size': 40, 'ms_octet_length': 45},
                          'g': {'rows': G_ROWS, 'links': G_ROWS}}}
         return {(t, 'scan'): env('VOL_M_SCAN', sc),
-                (t, 'off-f'): real('cancel') if off_ms is None else env('VOL_M_OFF', {**off, 'rows': rows, 'links': links_of('f', rows), 'ms': off_ms}),
+                (t, 'off-f'): real('cancel') if off_ms is None else env('VOL_M_OFF', {**off, 'rows': rows, 'links': links_of('f', rows) if links is None else links, 'ms': off_ms}),
                 (t, 'purge'): env('VOL_M_PURGE', {'measured': True, 'rows': rows, 'stored': st, 'purge_ms': purge_ms, 'purge_rows': 5000, 'purge_bytes': 1,
                                                   'links_left_after_turn_off': 0})}
     gok = {('t1', 'off-g'): env('VOL_M_OFF', {**off, 'owner': 'g', 'rows': G_ROWS, 'links': G_ROWS, 'ms': 900})}
@@ -2039,6 +2039,13 @@ def selftest(green_ok=False):
     lines, thr, rc = ladder({**tier_set('t1', 800, 300), **gok, ('t1', 'off-f'): env('VOL_M_OFF', {**off, 'measured': False, 'why': 'x'})})
     expect('ladder a NOT_MEASURED off is no pass', thr is None, True)
     expect('ladder budget at L 8000 is 3000', budget_ms(8000) == 3000, True)
+    # S2: a ladder built without the planned links is not used
+    lines, thr, rc = ladder({**tier_set('t1', 800, 300, links=0), **gok})
+    expect('ladder: a tier measured without its links (a third of F rows) gives no THRESHOLD', thr is None and rc == 1 and any('not the planned fixture' in x for x in lines), True)
+    lines, thr, rc = ladder({**tier_set('t1', 800, 300), ('t1', 'purge'): env('VOL_M_PURGE', {'measured': True, 'rows': 20000, 'stored': 1, 'purge_ms': 300, 'purge_rows': 5000, 'purge_bytes': 1, 'links_left_after_turn_off': 5}), **gok})
+    expect('ladder: links left after the batched turn-off: purge not used', thr is None and any('links left after the batched turn-off' in x for x in lines), True)
+    lines, thr, rc = ladder({**tier_set('t1', 800, 300), ('t1', 'off-g'): env('VOL_M_OFF', {**off, 'owner': 'g', 'rows': G_ROWS, 'links': 0, 'ms': 900})})
+    expect('ladder: owner G measured without its links: not used, no THRESHOLD', thr is None and any('off-g: G has' in x for x in lines), True)
     # 7. tier arithmetic and the disk estimate
     expect('tier bytes exact', [f_bytes(TIERS[t]) for t in ('tq', 'th', 't1', 't2', 't3')] == [51200000, 102400000, 204800000, 409600000, 1024000000], True)
     expect('tier rows increase', [TIERS[t] for t in DOWN[::-1] + UP] == sorted(TIERS.values()), True)
