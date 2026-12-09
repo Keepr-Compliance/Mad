@@ -24,9 +24,28 @@ jest.mock("../../sessionService", () => ({
   __esModule: true,
   default: { peekSession: (...a: unknown[]) => mockPeek(...a), clearSession: jest.fn() },
 }));
+// The SDK boundary: it ACCEPTS any session it is given (the worst case for a late restore).
+const sdk = { user: null as string | null, calls: [] as string[] };
 jest.mock("../../supabaseService", () => ({
   __esModule: true,
-  default: { getAuthSession: jest.fn(async () => null), getClient: () => ({ auth: { setSession: jest.fn() } }), getAuthUserId: () => null },
+  default: {
+    getAuthSession: jest.fn(async () => null),
+    getAuthUserId: () => sdk.user,
+    getClient: () => ({
+      auth: {
+        setSession: async (t: { access_token: string }) => {
+          sdk.calls.push(`setSession:${t.access_token}`);
+          sdk.user = "user-held-4274";
+          return { data: { user: { id: sdk.user } }, error: null };
+        },
+        signOut: async (o: { scope: string }) => {
+          sdk.calls.push(`signOut:${o.scope}`);
+          sdk.user = null;
+          return { error: null };
+        },
+      },
+    }),
+  },
 }));
 jest.mock("../../logService", () => ({
   __esModule: true,
@@ -45,6 +64,7 @@ import {
   type HeldSession,
 } from "../backgroundHold";
 import { beginSignInCallback, refuseLockedSignIn, signInCallbacksInFlight } from "../signInCallbackLock";
+import { restoreLockedSdkSession } from "../unlockSignIn";
 import { setWindowLocked } from "../lockState";
 
 const USER = "user-held-4274";
@@ -132,6 +152,8 @@ beforeEach(() => {
   setWindowLocked(false);
   mockPeek.mockReset();
   open = [];
+  sdk.user = null;
+  sdk.calls = [];
 });
 afterEach(() => {
   for (const cb of open) cb.end();
@@ -223,5 +245,44 @@ describe("C4 a callback that finishes after the forced end", () => {
     expect(await refuseLockedSignIn(false, { id: USER })).toBeNull();
     late.end();
     expect(signInCallbacksInFlight()).toBe(0);
+  });
+});
+
+describe("C5 the late refusal's restore of the ended user's cloud session", () => {
+  it("the SDK accepts the snapshot, yet no cloud session of the ended user is left in main and the hold is not held by main", async () => {
+    const { w, deps } = world();
+    setWindowLocked(true);
+    const late = startCallback();
+    jest.setSystemTime(Date.now() + TWO_MINUTES + 1);
+    expect(await endHold("cloud_off", deps)).toBe("ended");
+    setWindowLocked(false);
+    mockPeek.mockResolvedValue({ status: "none" });
+    expect(await late.refuse({ id: USER })).toBe("account_unknown");
+
+    // main.ts: restoreLockedSdkSession(snapshot) after the refusal.
+    await restoreLockedSdkSession({ accessToken: "snap-at", refreshToken: "snap-rt" });
+    expect(sdk.user).toBeNull();
+    expect(sdk.calls).toEqual([]); // not even set
+    expect(sdk.calls.filter((c) => c.startsWith("signOut") && c !== "signOut:local")).toEqual([]);
+    expect(w.stored).toBeNull();
+    // Nothing for the minute check to pick up either.
+    expect(await checkHeldSession({ allowUnlockedRestore: true, poll: true }, deps)).toBe("not-held");
+    late.end();
+  });
+
+  it("a hold end that lands while the restore runs: the restored session is signed out, local scope", async () => {
+    mockPeek
+      .mockResolvedValueOnce({ status: "ok", session: { user: { id: USER }, sessionToken: TOKEN } })
+      .mockResolvedValue({ status: "none" });
+    await restoreLockedSdkSession({ accessToken: "snap-at", refreshToken: "snap-rt" });
+    expect(sdk.calls).toEqual(["setSession:snap-at", "signOut:local"]);
+    expect(sdk.user).toBeNull();
+  });
+
+  it("a restore that begins while the stored session still exists is unchanged (puts the snapshot back, no sign-out)", async () => {
+    mockPeek.mockResolvedValue({ status: "ok", session: { user: { id: USER }, sessionToken: TOKEN } });
+    await restoreLockedSdkSession({ accessToken: "snap-at", refreshToken: "snap-rt" });
+    expect(sdk.calls).toEqual(["setSession:snap-at"]);
+    expect(sdk.user).toBe(USER);
   });
 });

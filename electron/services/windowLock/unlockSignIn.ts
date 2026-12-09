@@ -122,10 +122,19 @@ export async function restoreLockedSdkSession(snapshot: SdkSnapshot | null): Pro
       void logService.warn("[WindowLock] refused sign-in: no stored cloud session to restore", "WindowLock");
       return;
     }
+    // The locked account's stored session is gone (a hold end signed it out while this
+    // sign-in ran): there is no account to put the cloud session back for.
+    const gone = async (): Promise<boolean> => (await sessionService.peekSession()).status === "none";
+    if (await gone()) {
+      void logService.info("[WindowLock] refused sign-in: the locked account was signed out; cloud session not restored", "WindowLock");
+      return;
+    }
     await supabaseService.getClient().auth.setSession({
       access_token: tokens.accessToken,
       refresh_token: tokens.refreshToken,
     });
+    // It may have been signed out while the restore ran: this computer's session only.
+    if (await gone()) await supabaseService.getClient().auth.signOut({ scope: "local" });
   } catch (error) {
     void logService.warn("[WindowLock] refused sign-in: restoring the cloud session failed", "WindowLock", {
       error: error instanceof Error ? error.message : "Unknown error",
