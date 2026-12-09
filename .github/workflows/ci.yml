@@ -1382,7 +1382,7 @@ jobs:
   # Pushes to int-portal/** are excluded by this workflow's triggers, so on those
   # branches this job runs on pull requests only.
   # Split into parallel parts (BACKLOG-4272); limits about 2.5x each part's local run: kit selftest 885 s, kit control
-  # 886 s, backlog-4271-m1 2239 s, the rest 46 s (10 min floor); BACKLOG-4273 K5: backlog-4271-w (check, selftest, the
+  # 886 s, backlog-4271-m1 2239 s, the rest 46 s (10 min floor; 81 s with BACKLOG-4271 S3-A part 1); BACKLOG-4273 K5: backlog-4271-w (check, selftest, the
   # two-session pair's check and selftest) 845 s (selftest 823 s), its negative control 819 s. The final job below keeps the
   # status name. backlog-4271-w's `check --pr` is in part w since its dry-run window and RUN C were recorded.
   harness-python-gates-part:
@@ -1486,6 +1486,10 @@ jobs:
               negative "$T/backlog-4263-sync2-erase/harness.py" selftest --control-green-ok
               # BACKLOG-4273-req has a generator check only (no selftest, no negative control)
               gate "$T/backlog-4273-req/gen.py" check
+              # BACKLOG-4271 S3-A part 1 (migration 20261209100000): check, selftest, negative control (about 2 s locally)
+              gate "$T/backlog-4271-s3a/gen.py" check
+              gate "$T/backlog-4271-s3a/gen.py" selftest
+              negative "$T/backlog-4271-s3a/gen.py" selftest --control-green-ok
               ;;
             *)
               echo "::error::unknown part $PART"; fail=1

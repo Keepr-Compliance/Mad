@@ -266,7 +266,7 @@ def role_migrations():
 
 
 # rollback files, apply files and harnesses of the role-switching migrations (and the lane's 20261123* folders)
-# the test folders of the hosted-MCP and Keepr Cloud migrations (20261112..20261207): every .sql file in each, nested
+# the test folders of the hosted-MCP and Keepr Cloud migrations (20261112..20261209): every .sql file in each, nested
 # folders included (rollback files, apply files, harnesses and the pieces composed harnesses are built from), except the
 # FRAGMENTS below. A listed folder that does not exist is an error (a misspelt name would read nothing).
 FOLDERS = ['backlog-4236', 'backlog-4238', 'backlog-4243', 'backlog-4244', 'backlog-4245', 'backlog-4263', 'backlog-4263-pr2',
@@ -274,7 +274,7 @@ FOLDERS = ['backlog-4236', 'backlog-4238', 'backlog-4243', 'backlog-4244', 'back
            'backlog-4263-pr8', 'backlog-4263-prod', 'backlog-4263-prod-verify', 'backlog-4263-addr', 'backlog-4263-age', 'backlog-4263-bounds', 'backlog-4263-notice',
            'backlog-4263-sync2-s1', 'backlog-4263-sync2-s2', 'backlog-4263-sync2-erase', 'backlog-4263-sync2-t',
            'backlog-4263-sync2-n', 'backlog-4265', 'backlog-4266', 'backlog-4263-sync2-w', 'backlog-4263-pr11',
-           'backlog-4271-m1', 'backlog-4271-m2', 'backlog-4271-w', 'backlog-4273-req']
+           'backlog-4271-m1', 'backlog-4271-m2', 'backlog-4271-w', 'backlog-4273-req', 'backlog-4271-s3a']
 
 # Fragments: .sql files of a listed folder that are never sent alone. Each is composed, byte for byte, into the texts
 # named here, inside ONE `SET ROLE <role>;` ... `RESET ROLE;` block; read alone it would run as the session user. Each
