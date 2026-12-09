@@ -51,7 +51,7 @@ Mutants (`MUTANTS` in gen.py; the units each must turn red):
 - `live_nomode` (_cloud_erase_job_live, md5 `f0542f66620a64d48c5f71786bf930d7`): dry-run evidence accepted -> G3_age_mode_outcome, PURGE2_no_live_job_in_call
 - `ready_nocoalesce` (_cloud_scope_ready, md5 `06dc9e850ab337ebba6b066b12ca804d`): a missing switch row reads NULL -> G5_switch_row_missing
 - `active_copy` (set_my_cloud_message_scope, md5 `d331019743fcc37e45d14e677ffe201d`): the turn-off rule copied: no active computer lets any computer raise -> G4_active_computer
-- `lower_gated` (set_my_cloud_message_scope, md5 `359d75f420ee5d00bd94c3c657234115`): lower and narrow gated like a raise -> G4_active_computer, NOT1_GEN_sequence
+- `lower_gated` (set_my_cloud_message_scope, md5 `359d75f420ee5d00bd94c3c657234115`): lower and narrow gated like a raise -> G4_active_computer, NOT1_GEN_sequence, REQ_expired_each_kind
 - `imp_late` (set_my_cloud_message_scope, md5 `e941bb0bf401a6ab05bf76e4410dae45`): the support-session check moved below the request expiry (a write before the refusal) -> SET_IMP_refused_before_write
 - `expire_raise_only` (set_my_cloud_message_scope, md5 `3f1df78413edb896ad6a3fe66e938ec5`): only a raise expires pending requests -> REQ_expired_each_kind
 - `notice_on_repeat` (set_my_cloud_message_scope, md5 `3392538abdf1dfe59cd6228f484d28e4`): a notice written for a repeated call -> NOT1_GEN_sequence

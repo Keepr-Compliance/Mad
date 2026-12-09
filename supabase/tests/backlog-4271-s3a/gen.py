@@ -871,7 +871,7 @@ MUTANTS = {
                     "AND s.active_install_id IS NOT NULL AND p_source_install_id IS DISTINCT FROM s.active_install_id THEN",
                     'the turn-off rule copied: no active computer lets any computer raise', ['G4_active_computer']),
     'lower_gated': ('set_my_cloud_message_scope', "  IF v_raise OR v_widen THEN                                                                             /*SCOPE:gated*/",
-                    "  IF v_raise OR v_widen OR v_lower OR v_narrow THEN", 'lower and narrow gated like a raise', ['G4_active_computer', 'NOT1_GEN_sequence']),
+                    "  IF v_raise OR v_widen OR v_lower OR v_narrow THEN", 'lower and narrow gated like a raise', ['G4_active_computer', 'NOT1_GEN_sequence', 'REQ_expired_each_kind']),
     'imp_late': ('set_my_cloud_message_scope',
                  [("  IF public._mcp_impersonating(v_uid) IS NOT FALSE THEN                                                  /*SCOPE:impersonating*/\n"
                    "    RETURN jsonb_build_object('ok', false, 'error', 'impersonating');\n  END IF;\n", ''),
