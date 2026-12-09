@@ -279,6 +279,12 @@ describe("C5 the late refusal's restore of the ended user's cloud session", () =
     expect(sdk.user).toBeNull();
   });
 
+  it("an unreadable stored session is not 'gone': the snapshot is put back, no sign-out", async () => {
+    mockPeek.mockResolvedValue({ status: "unreadable" });
+    await restoreLockedSdkSession({ accessToken: "snap-at", refreshToken: "snap-rt" });
+    expect(sdk.calls).toEqual(["setSession:snap-at"]);
+  });
+
   it("a restore that begins while the stored session still exists is unchanged (puts the snapshot back, no sign-out)", async () => {
     mockPeek.mockResolvedValue({ status: "ok", session: { user: { id: USER }, sessionToken: TOKEN } });
     await restoreLockedSdkSession({ accessToken: "snap-at", refreshToken: "snap-rt" });
