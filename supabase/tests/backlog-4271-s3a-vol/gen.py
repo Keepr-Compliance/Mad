@@ -1838,7 +1838,7 @@ def selftest_new(expect, fails, env, commit_env):
 
     # ---- item 7 and S2 in the ladder output
     lines, _t, _r = ladder({})
-    expect('ladder says the bar is a timing comparison under the file\'s own 25 s limit, not the role\'s 8 s', any('TIMING COMPARISON' in x and '25-second' in x and '8-second' in x for x in lines), True)
+    expect('ladder says the bar is a timing comparison under the file\'s own 25 s limit, not the role\'s 8 s', any('TIMING COMPARISON' in x and '25-second' in x and "NOT under the authenticated role's 8-second limit" in x for x in lines), True)
     expect('ladder says links are in the number', any('links are in the number' in x for x in lines), True)
     expect('links_of: F one third, G all', (links_of('f', 100000), links_of('g', 100000), links_of('f', 20000)) == (33333, 100000, 6666), True)
 
