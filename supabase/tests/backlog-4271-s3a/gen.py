@@ -1793,6 +1793,15 @@ def selftest(green_ok=False):
             got = True
         if got != want:
             bad.append(f'{name}: got {got} ({line[:100]})')
+    # the wrong-order readings, written out here (not derived from WAITS): each must read NOT OK
+    for n, wrong_rel in (('lower-vs-off', 'public.mcp_authorization_requests'), ('off-vs-lower', 'public.mcp_authorization_requests'),
+                         ('purge-vs-off', 'public.cloud_messages')):
+        a0, b0 = good[n]
+        got, line = cpair(n, c1(dict(a0, pair=n, held_ms=1050, blocked_on=wrong_rel)), s2(dict(b0, pair=n, saw_session1=True)))
+        if (got if not green_ok else False):
+            bad.append(f'cpair {n}: the wrong-order reading {wrong_rel} read OK')
+        elif green_ok:
+            bad.append('control')
     # the missing-lock answer reads NOT OK (not NO RESULT); the never-started answer reads NO RESULT
     if not green_ok:
         if not cpair('lower-vs-off', envelope('wbp-s1', wold, 'S3A_TS_C1_NOT_SEEN lower-vs-off: session 2 started but never blocked; nothing committed'), s2({}), )[1].startswith('NOT OK'):
