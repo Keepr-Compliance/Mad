@@ -122,10 +122,26 @@ describe("D: decideLockedSignIn", () => {
 });
 
 describe("I: the identity rule — the user id decides", () => {
-  it("the stored id or oauth_id equal to the incoming id is the same account", () => {
+  it("the stored user's id equal to the incoming id is the same account, whatever oauth_id holds", () => {
     expect(isLockedAccount(STORED_A, "supabase-a")).toBe(true);
-    expect(isLockedAccount(LEGACY_STORED, "supabase-a")).toBe(true); // by oauth_id
     expect(isLockedAccount(LEGACY_STORED, "local-a")).toBe(true); // by id
+    expect(isLockedAccount({ id: "local-a", oauth_id: "other" }, "local-a")).toBe(true);
+  });
+
+  it("a stored oauth_id equal to the incoming id is not the same account", () => {
+    expect(isLockedAccount(LEGACY_STORED, "supabase-a")).toBe(false);
+  });
+
+  it("locked: an account matching only the stored oauth_id is refused as another account", () => {
+    expect(
+      decideLockedSignIn({ locked: true, stored: { id: "local-v", oauth_id: "supabase-a" }, incoming: { id: "supabase-a" }, databaseOpen: true }),
+    ).toBe("other_account");
+  });
+
+  it("locked: the stored user's own id goes on, whatever oauth_id holds", () => {
+    expect(
+      decideLockedSignIn({ locked: true, stored: { id: "local-v", oauth_id: "supabase-a" }, incoming: { id: "local-v" }, databaseOpen: true }),
+    ).toBeNull();
   });
 
   it("another id is another account, whatever its e-mail", () => {

@@ -169,6 +169,8 @@ jest.mock("../services/failureLogService", () => ({
 // Mock @sentry/electron/main
 jest.mock("@sentry/electron/main", () => ({
   captureException: jest.fn(),
+  // BACKLOG-4277's restore branches report with captureMessage.
+  captureMessage: jest.fn(),
   setUser: jest.fn(),
 }));
 
@@ -440,6 +442,106 @@ describe("BACKLOG-4274 L2a: start order (security review finding 2)", () => {
     mockPeekSession.mockResolvedValue({ status: "ok", session: createMockSession() });
     const result = (await handlers["auth:get-current-user"]()) as { success: boolean; user?: { id: string } };
     expect(result.user?.id).toBe("user-123");
+    expect(isWindowLocked()).toBe(false);
+  });
+});
+
+/**
+ * BACKLOG-4274 (L2a) after the BACKLOG-4277 merge: the restore path gained two
+ * branches after the hold check — a local user found under another id signs
+ * the saved session out (deleteSession + clearSession), and a placeholder
+ * e-mail is replaced by the account's own e-mail in the returned user. A
+ * stored locked hold session must answer "Window locked" before either runs.
+ *
+ * M1  locked hold session, local user found under another id: no user, no
+ *     sign-out (the session file and row stay), the window locked.
+ * M1c the same fixture, Keepr Cloud off (not a hold session): the 4277 branch
+ *     runs and signs out (proves the fixture reaches that branch).
+ * M2  locked hold session, placeholder e-mail: no user, the SDK not read.
+ * M2c the same fixture, Keepr Cloud off: the user is returned with the
+ *     account's own e-mail (proves the fixture reaches withAccountEmail).
+ */
+describe("BACKLOG-4274 L2a: the hold check precedes the BACKLOG-4277 restore branches", () => {
+  const handlers: Record<string, (...args: unknown[]) => Promise<unknown>> = {};
+  const realPlatform = process.platform;
+  let cloudOn = true;
+  const now = Date.now();
+  const sqlite = (ms: number) => new Date(ms).toISOString().replace("T", " ").slice(0, 19);
+  const freshRow = { user_id: "user-123", created_at: sqlite(now - 3600_000), last_accessed_at: sqlite(now), expires_at: new Date(now + 20 * 3600_000).toISOString() };
+  const lockedHold = { backgroundHold: true, lockedAt: now - 3600_000, lockReason: "idle", windowAuthorizedAt: now - 3600_000, lastInputAt: now - 2 * 3600_000 };
+
+  beforeAll(() => {
+    registerSessionHandlers();
+    for (const [channel, handler] of mockIpcHandle.mock.calls) handlers[channel] = handler;
+  });
+  beforeEach(() => {
+    jest.clearAllMocks();
+    Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+    setWindowLocked(false);
+    resetHoldTriggersForTests();
+    resetCloudOnHereReaderForTests();
+    cloudOn = true;
+    installCloudOnHereReader(() => cloudOn);
+    mockUpdateSession.mockResolvedValue(true);
+    mockGetSession.mockResolvedValue({ data: { session: null } });
+    mockGetUser.mockResolvedValue({ data: { user: { id: "user-123" } }, error: null });
+    mockDbGetSessionTimes.mockReturnValue(freshRow);
+  });
+  afterEach(() => {
+    Object.defineProperty(process, "platform", { value: realPlatform, configurable: true });
+    setWindowLocked(false);
+  });
+
+  /** The saved user has no row under its own id; a row under another id carries its e-mail. */
+  function underAnotherId(session: ReturnType<typeof createMockSession>) {
+    setupReturningUserMocks(session);
+    mockDbGetUserById.mockResolvedValue(null);
+    mockDbGetUserByEmail.mockResolvedValue(createMockDbUser({ id: "other-local-id" }));
+    mockDbGetUserByOAuthId.mockResolvedValue(null);
+  }
+
+  /** The saved user's row carries the placeholder e-mail; the SDK holds the same account with a real one. */
+  function placeholderEmail(session: ReturnType<typeof createMockSession>) {
+    setupReturningUserMocks(session);
+    mockDbGetUserById.mockResolvedValue(createMockDbUser({ email: "user-123@unknown.local" }));
+    mockGetSession.mockResolvedValue({ data: { session: { user: { id: "user-123", email: "real@example.com" } } } });
+  }
+
+  it("M1 locked hold session, local user under another id: no user, no sign-out, locked", async () => {
+    underAnotherId(createMockSession(lockedHold));
+    const result = (await handlers["auth:get-current-user"]()) as { success: boolean; error?: string; user?: unknown };
+    expect(result).toEqual({ success: false, error: "Window locked" });
+    expect(isWindowLocked()).toBe(true);
+    expect(mockDbDeleteSession).not.toHaveBeenCalled();
+    expect(mockClearSession).not.toHaveBeenCalled();
+    expect(mockDbGetUserByEmail).not.toHaveBeenCalled();
+  });
+
+  it("M1c control: the same fixture with Keepr Cloud off reaches the 4277 branch and signs out", async () => {
+    cloudOn = false;
+    underAnotherId(createMockSession(lockedHold));
+    const result = (await handlers["auth:get-current-user"]()) as { success: boolean; error?: string };
+    expect(result).toEqual({ success: false, error: "Session belongs to a different account" });
+    expect(mockDbDeleteSession).toHaveBeenCalledWith("test-session-token");
+    expect(mockClearSession).toHaveBeenCalled();
+    expect(isWindowLocked()).toBe(false);
+  });
+
+  it("M2 locked hold session, placeholder e-mail: no user, the SDK session not read", async () => {
+    placeholderEmail(createMockSession({ ...lockedHold, user: { ...createMockSession().user, email: "user-123@unknown.local" } }));
+    const result = (await handlers["auth:get-current-user"]()) as { success: boolean; error?: string; user?: unknown };
+    expect(result).toEqual({ success: false, error: "Window locked" });
+    expect(isWindowLocked()).toBe(true);
+    expect(mockGetSession).not.toHaveBeenCalled();
+  });
+
+  it("M2c control: the same fixture with Keepr Cloud off returns the user with the account's own e-mail", async () => {
+    cloudOn = false;
+    placeholderEmail(createMockSession({ ...lockedHold, user: { ...createMockSession().user, email: "user-123@unknown.local" } }));
+    const result = (await handlers["auth:get-current-user"]()) as { success: boolean; user?: { id: string; email: string } };
+    expect(result.success).toBe(true);
+    expect(result.user?.id).toBe("user-123");
+    expect(result.user?.email).toBe("real@example.com");
     expect(isWindowLocked()).toBe(false);
   });
 });
