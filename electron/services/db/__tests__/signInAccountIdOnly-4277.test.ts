@@ -358,6 +358,15 @@ describe("BACKLOG-4277 sign-in: the same account still finds its own local user"
     expect(owned(N)).toEqual([1, 1, 2]);
   });
 
+  it("L4 own row with another oauth_id and an older e-mail, server e-mail set: found by id, sign-in completes", async () => {
+    seedLocalUser(N, "older-address-4277@example.com", "provider-sub-other");
+    const r = await provisionDeepLinkSignIn(pendingFrom(tokenUser(N, N_EMAIL, {})));
+    expect(r.user.id).toBe(N);
+    expect(r.isNewUser).toBe(false);
+    expect(users()).toEqual([{ id: N, email: "older-address-4277@example.com", oauth_provider: "microsoft", oauth_id: "provider-sub-other" }]);
+    expect(owned(N)).toEqual([1, 1, 2]);
+  });
+
   it("L3 the same account again after its row was unified: same row, no further move", async () => {
     seedLocalUser(LEGACY, N_EMAIL, N, "google");
     await provisionDeepLinkSignIn(pendingFrom(tokenUser(N, N_EMAIL, {}, "google")));
