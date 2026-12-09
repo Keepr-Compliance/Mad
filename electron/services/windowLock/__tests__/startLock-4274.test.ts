@@ -177,3 +177,41 @@ it("S6 the start rule runs once the database is open, and only once", async () =
   await jest.advanceTimersByTimeAsync(10_000);
   expect(apply).toHaveBeenCalledTimes(1);
 });
+
+describe("S7 the first check of a session in a process holds a stored hold session to the start rule", () => {
+  const row = { created_at: new Date(NOW - HOUR).toISOString().replace("T", " ").slice(0, 19), expires_at: new Date(NOW + 23 * HOUR).toISOString() };
+  it("stored flag, no last-input time, no activity record: locked", async () => {
+    const { d, locks } = deps(ok(fresh));
+    const r = await enforceHold({ token: "s7a", userId: "u", row, session: { ...fresh, lastInputAt: undefined }, recordActivity: false }, d);
+    expect(r).toBe("locked");
+    expect(locks).toEqual(["idle"]);
+  });
+  it("the same with an activity record already in this process: not the start rule (open)", async () => {
+    const { d, locks } = deps(ok(fresh));
+    sessionSecurityService.recordActivity("s7b");
+    const r = await enforceHold({ token: "s7b", userId: "u", row, session: { ...fresh, lastInputAt: undefined }, recordActivity: false }, d);
+    expect(r).toBe("active");
+    expect(locks).toEqual([]);
+  });
+});
+
+describe("S8 lockIfStoredHoldLocks (answers given without the local session check)", () => {
+  it.each([
+    ["stored lock marker", { status: "ok", session: { ...fresh, lockedAt: NOW - HOUR } }, true],
+    ["stored, input 31 min old", { status: "ok", session: { ...fresh, lastInputAt: NOW - 31 * MIN } }, true],
+    ["stored, fresh", { status: "ok", session: fresh }, false],
+    ["no flag, marker", { status: "ok", session: { ...fresh, backgroundHold: undefined, lockedAt: NOW } }, false],
+    ["unreadable", { status: "unreadable" }, false],
+    ["none", { status: "none" }, false],
+  ] as Array<[string, { status: string; session?: HoldSessionFields }, boolean]>)("%s -> %s", async (_n, answer, expected) => {
+    const { lockIfStoredHoldLocks } = await import("../holdTriggers");
+    const { d } = deps(async () => answer);
+    expect(await lockIfStoredHoldLocks(d)).toBe(expected);
+    expect(isWindowLocked()).toBe(expected);
+  });
+  it("Windows -> false", async () => {
+    const { lockIfStoredHoldLocks } = await import("../holdTriggers");
+    const { d } = deps(async () => ({ status: "ok", session: { ...fresh, lockedAt: NOW } }), "win32");
+    expect(await lockIfStoredHoldLocks(d)).toBe(false);
+  });
+});

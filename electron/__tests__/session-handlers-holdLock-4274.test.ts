@@ -339,3 +339,97 @@ describe("BACKLOG-4274 L2a: get-current-user locks a due hold session", () => {
     expect(mockDbValidateSession).toHaveBeenCalled();
   });
 });
+
+/**
+ * Security review finding 2: the start order. Before the database is open the
+ * handler can answer from the cloud session main holds (two fallback
+ * branches). A stored hold session that the start rule would lock must not be
+ * answered there, and a hold check that fails must not mean unlocked.
+ *
+ * R1  database not ready, stored lock marker, the cloud session holds a user:
+ *     no user is returned; the window is locked.
+ * R2  the handler throws after the hold check passes (catch fallback), stored
+ *     lock state: no user is returned.
+ * R3  database ready, a fresh process, stored hold flag with no last-input
+ *     time (the start rule's "input unknown" arm): locked before any user is
+ *     returned.
+ * R4  the hold check itself fails, stored hold flag: locked (fail closed).
+ * R5  non-hold (no stored flag), database not ready: the fallback user as today.
+ */
+describe("BACKLOG-4274 L2a: start order (security review finding 2)", () => {
+  const handlers: Record<string, (...args: unknown[]) => Promise<unknown>> = {};
+  const realPlatform = process.platform;
+  const now = Date.now();
+  const sqlite = (ms: number) => new Date(ms).toISOString().replace("T", " ").slice(0, 19);
+  const freshRow = { user_id: "user-123", created_at: sqlite(now - 3600_000), last_accessed_at: sqlite(now), expires_at: new Date(now + 20 * 3600_000).toISOString() };
+  const lockedStored = () =>
+    createMockSession({ backgroundHold: true, lockedAt: now - 3600_000, lockReason: "idle", windowAuthorizedAt: now - 3600_000, lastInputAt: now - 2 * 3600_000 });
+
+  beforeAll(() => {
+    registerSessionHandlers();
+    for (const [channel, handler] of mockIpcHandle.mock.calls) handlers[channel] = handler;
+  });
+  beforeEach(() => {
+    jest.clearAllMocks();
+    Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+    setWindowLocked(false);
+    resetHoldTriggersForTests();
+    resetCloudOnHereReaderForTests();
+    installCloudOnHereReader(() => true);
+    mockUpdateSession.mockResolvedValue(true);
+    mockGetSession.mockResolvedValue({ data: { session: { user: { id: "user-123", email: "test@example.com", user_metadata: { full_name: "Test User" }, app_metadata: { provider: "google" } } } } });
+  });
+  afterEach(() => {
+    Object.defineProperty(process, "platform", { value: realPlatform, configurable: true });
+    setWindowLocked(false);
+  });
+
+  it("R1 database not ready, stored lock marker: no user, locked", async () => {
+    mockDbIsInitialized.mockReturnValue(false);
+    mockWhenDbReady.mockResolvedValue({ ready: false, timedOut: true });
+    mockPeekSession.mockResolvedValue({ status: "ok", session: lockedStored() });
+    const result = (await handlers["auth:get-current-user"]()) as { success: boolean; user?: unknown };
+    expect(result.user).toBeUndefined();
+    expect(result.success).toBe(false);
+    expect(isWindowLocked()).toBe(true);
+  });
+
+  it("R2 the catch fallback with stored lock state: no user", async () => {
+    setupReturningUserMocks(createMockSession({ backgroundHold: true, windowAuthorizedAt: now - 3600_000, lastInputAt: now - 60_000 }));
+    mockDbGetSessionTimes.mockReturnValue(freshRow);
+    // The hold check passes; the session is locked on disk by the time the fallback runs.
+    mockDbValidateSession.mockRejectedValue(new Error("db failed"));
+    mockPeekSession.mockResolvedValue({ status: "ok", session: lockedStored() });
+    const result = (await handlers["auth:get-current-user"]()) as { success: boolean; user?: unknown };
+    expect(result.user).toBeUndefined();
+    expect(isWindowLocked()).toBe(true);
+  });
+
+  it("R3 fresh process, stored hold flag, no last-input time: locked before any user", async () => {
+    setupReturningUserMocks(createMockSession({ backgroundHold: true, windowAuthorizedAt: now - 3600_000 }));
+    mockDbGetSessionTimes.mockReturnValue(freshRow);
+    const result = (await handlers["auth:get-current-user"]()) as { success: boolean; user?: unknown };
+    expect(result.user).toBeUndefined();
+    expect(isWindowLocked()).toBe(true);
+    expect(mockDbValidateSession).not.toHaveBeenCalled();
+  });
+
+  it("R4 the hold check fails, stored hold flag: locked (fail closed)", async () => {
+    setupReturningUserMocks(createMockSession({ backgroundHold: true, windowAuthorizedAt: now - 3600_000, lastInputAt: now - 60_000 }));
+    mockDbGetSessionTimes.mockImplementation(() => {
+      throw new Error("row read failed");
+    });
+    const result = (await handlers["auth:get-current-user"]()) as { success: boolean; user?: unknown };
+    expect(result.user).toBeUndefined();
+    expect(isWindowLocked()).toBe(true);
+  });
+
+  it("R5 not hold, database not ready: the fallback user as today", async () => {
+    mockDbIsInitialized.mockReturnValue(false);
+    mockWhenDbReady.mockResolvedValue({ ready: false, timedOut: true });
+    mockPeekSession.mockResolvedValue({ status: "ok", session: createMockSession() });
+    const result = (await handlers["auth:get-current-user"]()) as { success: boolean; user?: { id: string } };
+    expect(result.user?.id).toBe("user-123");
+    expect(isWindowLocked()).toBe(false);
+  });
+});

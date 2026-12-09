@@ -120,9 +120,20 @@ export async function enforceHold(
     return "locked";
   }
 
+  // The first check of this session in this process: a stored hold session is held to the start rule
+  // (lock marker, last sign-in, last input known and recent), whether or not the start rule ran.
+  const freshInProcess = sessionSecurityService.getLastActivity(input.token) === null;
+  if (freshInProcess && input.session.backgroundHold === true) {
+    const reason = startLockReason(input.session, now);
+    if (reason) {
+      await deps.lock(reason);
+      return "locked";
+    }
+  }
+
   const storedInput = input.session.lastInputAt;
   if (
-    sessionSecurityService.getLastActivity(input.token) === null &&
+    freshInProcess &&
     typeof storedInput === "number" &&
     now - storedInput > HOLD_IDLE_MS
   ) {
@@ -175,7 +186,43 @@ export async function lockIfHoldDue(
     const result = await enforceHold({ token, userId: row.user_id, row, session, recordActivity: false }, deps);
     return result === "locked";
   } catch {
+    // A hold check that fails never opens a stored hold session: it locks (fail closed).
+    if (deps.platform === "darwin" && session.backgroundHold === true) {
+      try {
+        await deps.lock("idle");
+      } catch {
+        // lockWindow sets the in-memory lock before any step that can fail.
+      }
+      return true;
+    }
     return false;
+  }
+}
+
+/**
+ * For the answers `auth:get-current-user` gives WITHOUT the local session
+ * check (database not open yet; an error on the way): a stored hold session
+ * that the start rule would lock is locked here, and no user is given out.
+ * True when the window is (now) locked. An unreadable or absent file, or a
+ * session that is not a stored hold session: false (today's answer).
+ */
+export async function lockIfStoredHoldLocks(
+  deps: HoldDeps & { peek: () => Promise<{ status: string; session?: HoldSessionFields }> } = {
+    ...defaultDeps(),
+    peek: () => sessionService.peekSession(),
+  },
+): Promise<boolean> {
+  if (isWindowLocked()) return true;
+  try {
+    if (deps.platform !== "darwin") return false;
+    const peek = await deps.peek();
+    if (peek.status !== "ok" || !peek.session || peek.session.backgroundHold !== true) return false;
+    const reason = startLockReason(peek.session, deps.now());
+    if (!reason) return false;
+    await deps.lock(reason);
+    return true;
+  } catch {
+    return isWindowLocked();
   }
 }
 

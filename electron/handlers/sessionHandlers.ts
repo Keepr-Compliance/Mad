@@ -60,7 +60,7 @@ import {
   signOutLocalSession,
   wasSignedOutHere,
 } from "./sessionSignOut";
-import { lockIfHoldDue } from "../services/windowLock/holdTriggers";
+import { lockIfHoldDue, lockIfStoredHoldLocks } from "../services/windowLock/holdTriggers";
 
 /**
  * BACKLOG-3833: renderer input heartbeat. The renderer already sends at most
@@ -725,6 +725,8 @@ async function handleGetCurrentUser(): Promise<CurrentUserResponse> {
         const client = supabaseService.getClient();
         const { data: { session: supaSession } } = await client.auth.getSession();
         if (supaSession?.user) {
+          // BACKLOG-4274 (L2a): a stored hold session the start rule locks gets no user here.
+          if (await lockIfStoredHoldLocks()) return { success: false, error: "Window locked" };
           return buildSupabaseFallbackUserResponse(supaSession.user);
         }
         return {
@@ -1148,6 +1150,8 @@ async function handleGetCurrentUser(): Promise<CurrentUserResponse> {
       const client = supabaseService.getClient();
       const { data: { session: supaSession } } = await client.auth.getSession();
       if (supaSession?.user) {
+        // BACKLOG-4274 (L2a): a stored hold session the start rule locks gets no user here.
+        if (await lockIfStoredHoldLocks()) return { success: false, error: "Window locked" };
         return buildSupabaseFallbackUserResponse(supaSession.user);
       }
     } catch {
