@@ -38,6 +38,15 @@ import { BackgroundSyncScheduler } from "../services/backgroundSync/backgroundSy
 import { cloudOnHereRow, sessionUserRow } from "../services/backgroundSync/backgroundSyncGate";
 import { getSettings } from "../services/db/cloudSyncDbService";
 import { installCloudOnHereReader } from "../services/windowLock/holdRules";
+import {
+  HOLD_PASS_STOP_BOUND_MS,
+  installBackgroundHold,
+  installHoldBackgroundControl,
+  isHeldByMain,
+  markBackgroundHoldForStoredUser,
+  onHoldCloudOffHere,
+  onHoldPassFinished,
+} from "../services/windowLock/backgroundHold";
 import { setBackgroundSyncSettingsSink } from "../services/backgroundSync/backgroundSyncSettings";
 import { ImportLock, installImportLock } from "../services/backgroundSync/importLock";
 import { installInteractiveWalkPort } from "../services/backgroundSync/interactiveWalkPort";
@@ -268,6 +277,51 @@ function installWindowLockCloudReader(projectRef: string | null): void {
 }
 
 /**
+ * BACKLOG-4274 (L2b): the background hold (windowLock/backgroundHold.ts) gets the controls it needs to stop and
+ * resume background work, and hears pass outcomes, Keepr Cloud turned off here, and Keepr Cloud turned on. Its
+ * restore and minute check start once the database is open (polled: the open is renderer-driven and can happen
+ * after the engine's own database-ready wait gives up). Registration failures are logged and skipped.
+ */
+function installWindowLockBackgroundHold(
+  service: CloudSyncService,
+  identity: SessionIdentity,
+  scheduler: BackgroundSyncScheduler | null,
+): void {
+  registerGuarded("background hold", () => {
+    installHoldBackgroundControl({
+      stop: async () => {
+        // Order: no user for the background first, then the running check is aborted, then the upload pass.
+        identity.invalidate();
+        void scheduler?.onSessionChanged();
+        await service.stopPassNow(HOLD_PASS_STOP_BOUND_MS);
+      },
+      resume: (userId) => {
+        void scheduler?.onSessionChanged({ kind: "saved", userId });
+        service.refreshSchedule();
+      },
+    });
+    service.onPassFinished((e) => void onHoldPassFinished(e));
+    service.onCloudSyncLocalOff(() => void onHoldCloudOffHere());
+    service.onBackOffReset(() => void markBackgroundHoldForStoredUser());
+    const startWhenDbOpen = (): void => {
+      let ready = false;
+      try {
+        ready = databaseService.isInitialized();
+      } catch {
+        ready = false;
+      }
+      if (ready) {
+        void installBackgroundHold().catch(() => undefined);
+        return;
+      }
+      const t = setTimeout(startWhenDbOpen, 1_000);
+      if (typeof t === "object" && t && "unref" in t) t.unref();
+    };
+    if (process.platform === "darwin") startWhenDbOpen();
+  });
+}
+
+/**
  * The engine root. Idempotent. Never throws: a failure here logs one WARN and
  * leaves Keepr Cloud off for this launch; the rest of startup continues.
  */
@@ -288,6 +342,8 @@ function installCloudSyncUnguarded(): CloudSyncService {
     loadSession: () => sessionService.loadSession(),
     getLastActivity: (token) => sessionSecurityService.getLastActivity(token),
     onSessionChanged,
+    // BACKLOG-4274 (L2b): a background-hold session main restored itself (the window may be locked).
+    isHeldByMain: (token, userId) => isHeldByMain(token, userId),
   });
   const configuredUrl = process.env.SUPABASE_URL;
   const log = {
@@ -363,6 +419,7 @@ function installCloudSyncUnguarded(): CloudSyncService {
   installWindowLockCloudReader(projectRefFromUrl(configuredUrl));
   const scheduler = createBackgroundSync(service, identity, projectRefFromUrl(configuredUrl));
   backgroundSync = scheduler;
+  installWindowLockBackgroundHold(service, identity, scheduler);
 
   // Local check only, once the database is open: a timer only when Keepr Cloud is on here.
   void (async () => {
