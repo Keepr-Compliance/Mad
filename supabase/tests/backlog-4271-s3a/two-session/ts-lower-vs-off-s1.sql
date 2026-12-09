@@ -218,7 +218,7 @@ CREATE FUNCTION pg_temp.sorted(a jsonb) RETURNS jsonb LANGUAGE sql IMMUTABLE AS 
   SELECT coalesce(jsonb_agg(e ORDER BY e #>> '{}'), '[]') FROM jsonb_array_elements(a) e
 $h$;
 DO $ts$
-DECLARE v_uid uuid := (SELECT u.id FROM auth.users u WHERE u.email = 'fx4271s3a-race1@example.test'); a jsonb; t0 timestamptz; other int; rel text;
+DECLARE v_uid uuid := (SELECT u.id FROM auth.users u WHERE u.email = 'fx4271s3a-race1@example.test'); a jsonb; t0 timestamptz; other int; rel text; started boolean := false;
 BEGIN
   IF v_uid IS NULL OR current_setting('transaction_isolation') <> 'read committed' OR (true) IS NOT TRUE THEN
     RAISE EXCEPTION 'S3A_TS_REFUSED lower-vs-off: fixture owner missing, its precondition false, or not READ COMMITTED; nothing committed';
@@ -229,11 +229,17 @@ BEGIN
   t0 := clock_timestamp();
   LOOP
     SELECT x.pid INTO other FROM pg_catalog.pg_stat_activity x WHERE pg_backend_pid() = ANY (pg_catalog.pg_blocking_pids(x.pid)) LIMIT 1;
+    started := started OR EXISTS (SELECT 1 FROM pg_catalog.pg_locks l WHERE l.locktype = 'advisory' AND l.objid = 427112 AND l.granted AND l.pid <> pg_backend_pid());
     EXIT WHEN other IS NOT NULL OR clock_timestamp() - t0 > interval '15 seconds';
     PERFORM pg_sleep(0.05);
   END LOOP;
-  IF other IS NULL THEN RAISE EXCEPTION 'S3A_TS_C1_NOT_SEEN lower-vs-off: session 2 never blocked; nothing committed'; END IF;
-  rel := (SELECT string_agg(DISTINCT l.relation::regclass::text, ',' ORDER BY l.relation::regclass::text) FROM pg_catalog.pg_locks l
+  IF other IS NULL AND started THEN
+    RAISE EXCEPTION 'S3A_TS_C1_NOT_SEEN lower-vs-off: session 2 started but never blocked; nothing committed';
+  END IF;
+  IF other IS NULL THEN RAISE EXCEPTION 'S3A_TS_C1_NOT_SEEN lower-vs-off: session 2 never started; nothing committed'; END IF;
+  -- the tables of the tuple locks session 2 holds while it waits (schema-qualified, as backlog-4271-w/two-session/wbp.py)
+  rel := (SELECT string_agg(DISTINCT n.nspname || '.' || c.relname, ',' ORDER BY n.nspname || '.' || c.relname)
+            FROM pg_catalog.pg_locks l JOIN pg_catalog.pg_class c ON c.oid = l.relation JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
            WHERE l.pid = other AND l.locktype = 'tuple' AND l.granted);
   PERFORM pg_sleep(1.0);
   PERFORM set_config('fx.c1', jsonb_build_object('pair', 'lower-vs-off', 'answer', jsonb_build_object('ok', (a ->> 'ok') = 'true' OR (a ->> 'success') = 'true', 'changed', (a ->> 'changed') = 'true',

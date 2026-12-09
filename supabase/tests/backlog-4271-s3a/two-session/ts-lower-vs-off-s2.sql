@@ -218,7 +218,7 @@ CREATE FUNCTION pg_temp.sorted(a jsonb) RETURNS jsonb LANGUAGE sql IMMUTABLE AS 
   SELECT coalesce(jsonb_agg(e ORDER BY e #>> '{}'), '[]') FROM jsonb_array_elements(a) e
 $h$;
 DO $ts$
-DECLARE v_uid uuid := (SELECT u.id FROM auth.users u WHERE u.email = 'fx4271s3a-race1@example.test'); a jsonb; t0 timestamptz; seen boolean; before bigint;
+DECLARE v_uid uuid := (SELECT u.id FROM auth.users u WHERE u.email = 'fx4271s3a-race1@example.test'); a jsonb; t0 timestamptz; seen boolean; before bigint; waited int;
 BEGIN
   IF v_uid IS NULL OR current_setting('transaction_isolation') <> 'read committed' THEN
     RAISE EXCEPTION 'S3A_TS_REFUSED lower-vs-off: fixture owner missing or not READ COMMITTED';
@@ -235,8 +235,10 @@ BEGIN
   t0 := clock_timestamp();
   SET LOCAL lock_timeout = '20s';
   a := pg_temp.j(pg_temp.call_as(v_uid, format('SELECT to_jsonb(public.set_my_cloud_autosave(%L::uuid, false, NULL::integer, NULL::uuid))', v_uid), 'authenticated'));
+  waited := (extract(epoch FROM clock_timestamp() - t0) * 1000)::int;
+  PERFORM pg_sleep(0.5);   -- keeps the advisory lock so session 1 sees that this session ran
   RAISE EXCEPTION 'S3A_TS_S2 %', jsonb_build_object('pair', 'lower-vs-off', 'saw_session1', seen,
-    'waited_ms', (extract(epoch FROM clock_timestamp() - t0) * 1000)::int, 'answer', jsonb_build_object('ok', (a ->> 'ok') = 'true' OR (a ->> 'success') = 'true', 'changed', (a ->> 'changed') = 'true',
+    'waited_ms', waited, 'answer', jsonb_build_object('ok', (a ->> 'ok') = 'true' OR (a ->> 'success') = 'true', 'changed', (a ->> 'changed') = 'true',
       'purge_pending', (a ->> 'error') = 'purge_pending', 'state', a ->> 'state', 'rows', (a ->> 'rows')::int),
     'owner_rows_deleted', before - (SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = v_uid),
     'after', jsonb_build_object(

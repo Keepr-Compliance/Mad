@@ -17,6 +17,7 @@ Writes, from lib/ddl.sql, lib/functions.sql and the migrations that last wrote t
                                and prints OK <stage> | NOT OK <stage> ... (exit 0 / 1)
 `python3 gen.py pair <order> <s1 answer> <s2 answer>`   the two-session verdict (order: off-first | setter-first)
 `python3 gen.py cpair <name> <s1 answer> <s2 answer>`   a committing pair's verdict (names: CPAIR_ORDER)
+`python3 gen.py queue`         the owed-purge queue walked through CPAIR_ORDER
 `python3 gen.py selftest`      the reporter on transcribed real answers, then mutations of the generated texts
 `python3 gen.py selftest --control-green-ok`   the selftest's own control: it must exit 1
 
@@ -1200,8 +1201,12 @@ CPAIRS = {
                     "(SELECT p.owner_user_id FROM public.cloud_off_purges p ORDER BY p.requested_at, p.owner_user_id LIMIT 1) = v_uid", (427115, 427116)),
     'purge-vs-off': ('5', 'purge_one', 'off', 'blocked',
                      "(SELECT p.owner_user_id FROM public.cloud_off_purges p ORDER BY p.requested_at, p.owner_user_id LIMIT 1) = v_uid", (427117, 427118)),
-    'on-vs-purge': ('4', 'on', 'purge_all', 'fixed', 'EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = v_uid)', (427119, 427120)),
-    'off-vs-purge': ('6', 'off', 'purge_all', 'fixed', 'EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = v_uid)', (427121, 427122)),
+    # SKIP LOCKED pairs: the owner must be the OLDEST owed owner (so a purge without SKIP LOCKED would take its row) and a
+    # younger owed owner must exist (so the correct purge falls through to it); see QUEUE_WALK
+    'on-vs-purge': ('5', 'on', 'purge_all', 'fixed',
+                    "(SELECT p.owner_user_id FROM public.cloud_off_purges p ORDER BY p.requested_at, p.owner_user_id LIMIT 1) = v_uid AND EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id <> v_uid)", (427119, 427120)),
+    'off-vs-purge': ('5', 'off', 'purge_all', 'fixed',
+                     "(SELECT p.owner_user_id FROM public.cloud_off_purges p ORDER BY p.requested_at, p.owner_user_id LIMIT 1) = v_uid AND EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id <> v_uid)", (427121, 427122)),
 }
 CPAIR_ORDER = ['lower-vs-off', 'off-vs-lower', 'purge-vs-on', 'purge-vs-off', 'on-vs-purge', 'off-vs-purge']
 assert sorted(CPAIR_ORDER) == sorted(CPAIRS)
@@ -1229,11 +1234,17 @@ def ts_commit(name, which):
   t0 := clock_timestamp();
   LOOP
     SELECT x.pid INTO other FROM pg_catalog.pg_stat_activity x WHERE pg_backend_pid() = ANY (pg_catalog.pg_blocking_pids(x.pid)) LIMIT 1;
+    started := started OR EXISTS (SELECT 1 FROM pg_catalog.pg_locks l WHERE l.locktype = 'advisory' AND l.objid = {k2} AND l.granted AND l.pid <> pg_backend_pid());
     EXIT WHEN other IS NOT NULL OR clock_timestamp() - t0 > interval '15 seconds';
     PERFORM pg_sleep(0.05);
   END LOOP;
-  IF other IS NULL THEN RAISE EXCEPTION 'S3A_TS_C1_NOT_SEEN {name}: session 2 never blocked; nothing committed'; END IF;
-  rel := (SELECT string_agg(DISTINCT l.relation::regclass::text, ',' ORDER BY l.relation::regclass::text) FROM pg_catalog.pg_locks l
+  IF other IS NULL AND started THEN
+    RAISE EXCEPTION 'S3A_TS_C1_NOT_SEEN {name}: session 2 started but never blocked; nothing committed';
+  END IF;
+  IF other IS NULL THEN RAISE EXCEPTION 'S3A_TS_C1_NOT_SEEN {name}: session 2 never started; nothing committed'; END IF;
+  -- the tables of the tuple locks session 2 holds while it waits (schema-qualified, as backlog-4271-w/two-session/wbp.py)
+  rel := (SELECT string_agg(DISTINCT n.nspname || '.' || c.relname, ',' ORDER BY n.nspname || '.' || c.relname)
+            FROM pg_catalog.pg_locks l JOIN pg_catalog.pg_class c ON c.oid = l.relation JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
            WHERE l.pid = other AND l.locktype = 'tuple' AND l.granted);
   PERFORM pg_sleep(1.0);""" if hold == 'blocked' else f"""  -- hold: until session 2 holds its advisory lock (at most 15 s), then 3 s while it runs
   t0 := clock_timestamp();
@@ -1247,7 +1258,7 @@ def ts_commit(name, which):
   END IF;
   PERFORM pg_sleep(3.0);""")
         body_sql = f"""DO $ts$
-DECLARE v_uid uuid := {uid}; a jsonb; t0 timestamptz; other int; rel text;
+DECLARE v_uid uuid := {uid}; a jsonb; t0 timestamptz; other int; rel text; started boolean := false;
 BEGIN
   IF v_uid IS NULL OR current_setting('transaction_isolation') <> 'read committed' OR ({pre}) IS NOT TRUE THEN
     RAISE EXCEPTION 'S3A_TS_REFUSED {name}: fixture owner missing, its precondition false, or not READ COMMITTED; nothing committed';
@@ -1266,7 +1277,7 @@ SELECT 'S3A_TS_C1 ' || current_setting('fx.c1') AS result;
                          'ONE call that COMMITS its call on the two-session fixture (declared committing session 1).')
                 + rd(HELPERS) + body_sql)
     body_sql = f"""DO $ts$
-DECLARE v_uid uuid := {uid}; a jsonb; t0 timestamptz; seen boolean; before bigint;
+DECLARE v_uid uuid := {uid}; a jsonb; t0 timestamptz; seen boolean; before bigint; waited int;
 BEGIN
   IF v_uid IS NULL OR current_setting('transaction_isolation') <> 'read committed' THEN
     RAISE EXCEPTION 'S3A_TS_REFUSED {name}: fixture owner missing or not READ COMMITTED';
@@ -1283,8 +1294,10 @@ BEGIN
   t0 := clock_timestamp();
   SET LOCAL lock_timeout = '20s';
   a := pg_temp.j(pg_temp.call_as(v_uid, {call}, '{role}'));
+  waited := (extract(epoch FROM clock_timestamp() - t0) * 1000)::int;
+  PERFORM pg_sleep(0.5);   -- keeps the advisory lock so session 1 sees that this session ran
   RAISE EXCEPTION 'S3A_TS_S2 %', jsonb_build_object('pair', '{name}', 'saw_session1', seen,
-    'waited_ms', (extract(epoch FROM clock_timestamp() - t0) * 1000)::int, 'answer', {ANS},
+    'waited_ms', waited, 'answer', {ANS},
     'owner_rows_deleted', before - (SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = v_uid),
     'after', {AFTER})::text;
 END
@@ -1400,34 +1413,94 @@ def success_last_line(raw):
 
 ST = lambda b: b['answer']
 # per committing pair: what both answers must show (a wrong order or a missing lock shows as the named difference)
+# What session 2's wait looks like in pg_locks (WAITS, hand-over "wait-kind table"): a set of correct readings of
+# blocked_on (schema.table of the tuple locks session 2 holds while it waits; None = no tuple lock, a wait on the
+# transaction id only) and the one reading a wrong build gives. Where the correct reading cannot be known without a
+# run, the set holds every correct possibility: "first send tells which".
+SETTINGS, PURGES, REQS, MSGS = 'public.cloud_autosave_settings', 'public.cloud_off_purges', 'public.mcp_authorization_requests', 'public.cloud_messages'
+WAITS = {
+    'lower-vs-off': ({None, SETTINGS}, REQS),
+    'off-vs-lower': ({SETTINGS, None}, REQS),
+    'purge-vs-on': ({PURGES, None}, None),
+    'purge-vs-off': ({PURGES, None}, MSGS),
+}
+FIRST_SEND_TELLS = sorted(WAITS)   # each accepts two readings until a real answer shows which one Postgres gives
+
+
+def blocked_ok(name, a):
+    ok_set, wrong = WAITS[name]
+    return a.get('blocked_on') in ok_set and (wrong is None or a.get('blocked_on') != wrong)
+
+
 CPAIR_EXPECT = {
     'lower-vs-off': lambda a, b: [
         ('s1 lowered (a changed call)', ST(a)['ok'] and ST(a)['changed']),
-        ('s2 blocked on the settings row', a['blocked_on'] == 'cloud_autosave_settings'),
+        ('s2 waited on the settings row or its transaction, not on a request row', blocked_ok('lower-vs-off', a)),
         ('s2 waited >= 900 ms', b['waited_ms'] >= 900), ('s2 turned off', ST(b)['ok']),
         ('after: deal, generation 2, the request gone, one level_lowered notice',
          b['after'] == dict(b['after'], scope='deal', gen=2, requests=0, notices=['level_lowered']))],
     'off-vs-lower': lambda a, b: [
-        ('s1 turned off', ST(a)['ok']), ('s2 blocked on the settings row (not on a request row)', a['blocked_on'] == 'cloud_autosave_settings'),
+        ('s1 turned off', ST(a)['ok']),
+        ('s2 waited on the settings row, not on a request row', blocked_ok('off-vs-lower', a)),
         ('s2 waited >= 900 ms', b['waited_ms'] >= 900), ('s2 answered unchanged', ST(b)['ok'] and not ST(b)['changed']),
         ('after: deal, generation 1, the request gone, no notice', b['after'] == dict(b['after'], scope='deal', gen=1, requests=0, notices=[]))],
     'purge-vs-on': lambda a, b: [
         ('s1 purged the owner (2 rows)', ST(a)['state'] == 'purged' and ST(a)['rows'] == 2),
-        ('s2 blocked on the purge row', a['blocked_on'] == 'cloud_off_purges'),
+        ('s2 waited on the purge row', blocked_ok('purge-vs-on', a)),
         ('s2 waited >= 900 ms', b['waited_ms'] >= 900), ('s2 turned on (not purge_pending)', ST(b)['ok'] and not ST(b)['purge_pending']),
         ('after: on, nothing owed, no message', b['after'] == dict(b['after'], enabled=True, owed=False, msgs=0))],
     'purge-vs-off': lambda a, b: [
         ('s1 purged one row (more left)', ST(a)['state'] == 'more' and ST(a)['rows'] == 1),
-        ('s2 blocked on the purge row (not on a message row)', a['blocked_on'] == 'cloud_off_purges'),
+        ('s2 waited on the purge row, not on a message row', blocked_ok('purge-vs-off', a)),
         ('s2 waited >= 900 ms', b['waited_ms'] >= 900), ('s2 turned off', ST(b)['ok']),
         ('after: nothing owed, no message', b['after'] == dict(b['after'], owed=False, msgs=0))],
+    # SKIP LOCKED: the purge must not wait and must fall through to the younger owed owner (state purged or more)
     'on-vs-purge': lambda a, b: [
         ('s1 refused purge_pending', ST(a)['purge_pending']), ('s2 did not wait (< 500 ms)', b['waited_ms'] < 500),
+        ('s2 purged the younger owed owner', ST(b)['state'] in ('purged', 'more')),
         ("s2 deleted none of the owner's rows", b['owner_rows_deleted'] == 0), ('after (in s2): still owed', b['after'].get('owed') is True)],
     'off-vs-purge': lambda a, b: [
         ('s1 turned off', ST(a)['ok']), ('s2 did not wait (< 500 ms)', b['waited_ms'] < 500),
+        ('s2 purged the younger owed owner', ST(b)['state'] in ('purged', 'more')),
         ("s2 deleted none of the owner's rows", b['owner_rows_deleted'] == 0)],
 }
+
+# The owed-purge queue walked through CPAIR_ORDER, from the setup's rows and each pair's COMMITTED writes (session 2
+# always rolls back). Entries: owner key -> [owed since (hours ago, larger = older), message rows].
+QUEUE_SETUP = {'3': [3.0, 2], '5': [2.0, 3], '4': [1.0, 2], '6': [0.5, 2]}
+S1_EFFECT = {'purge_all': 'oldest purged', 'purge_one': 'oldest -1 row', 'on': 'none (refused purge_pending)',
+             'off': 'the owner, if owed, purged in the call', 'setter_lower': 'none'}
+
+
+def queue_walk(order=None):
+    """-> (rows of the table, problems). Fails when a pair's precondition cannot hold in the order (CPAIR_ORDER)."""
+    q = {k: list(v) for k, v in QUEUE_SETUP.items()}
+    oldest = lambda: max(q, key=lambda k: (q[k][0], k)) if q else None
+    rows, bad = [], []
+    for n in (order or CPAIR_ORDER):
+        k, c1, c2, hold, pre, _keys = CPAIRS[n]
+        before = {o: tuple(v) for o, v in q.items()}
+        if c1 in ('purge_all', 'purge_one') or c2 in ('purge_all', 'purge_one'):
+            if oldest() != k:
+                bad.append(f'{n}: owner {k} is not the oldest owed owner ({oldest()})')
+            if hold == 'fixed' and len(q) < 2:
+                bad.append(f'{n}: no younger owed owner to fall through to')
+        if c1 == 'purge_all':
+            q.pop(oldest())
+        elif c1 == 'purge_one':
+            o = oldest()
+            q[o][1] -= 1
+            if q[o][1] == 0:
+                q.pop(o)
+        elif c1 == 'off' and k in q:
+            q.pop(k)
+        rows.append((n, k, sorted(((o, v[0], v[1]) for o, v in before.items()), key=lambda x: -x[1]),
+                     S1_EFFECT[c1], sorted(((o, v[0], v[1]) for o, v in q.items()), key=lambda x: -x[1])))
+    return rows, bad
+
+
+QUEUE_ROWS, _qbad = queue_walk()
+assert not _qbad, _qbad
 assert sorted(CPAIR_EXPECT) == sorted(CPAIRS)
 
 
@@ -1437,7 +1510,10 @@ def cpair(name, s1_raw, s2_raw):
     last = success_last_line(s1_raw)
     if last is None:
         st, text = message_of(s1_raw)
-        return False, f'NO RESULT {name}: session 1 did not commit ({st} {str(text)[:140]})'
+        if text and 'started but never blocked' in str(text):
+            return False, f'NOT OK {name}: session 2 ran without waiting on session 1 (a missing lock); nothing committed'
+        tail = ' A second NO RESULT on this pair counts as red.' if name in WAITS else ''
+        return False, f'NO RESULT {name}: session 1 did not commit ({st} {str(text)[:140]}); re-send once.{tail}'
     if not last.startswith('S3A_TS_C1 {'):
         return False, f'NOT OK {name}: session 1 committed without its row ({last[:100]}): stop and report'
     a = json.loads(last[len('S3A_TS_C1 '):])
@@ -1655,52 +1731,79 @@ def selftest(green_ok=False):
               ('pair s1 never saw s2', s1(dict(A1, seen_blocked=False)), s2(B1), False),
               ('pair s2 refused', s1(A1), s2(dict(B1, answer_ok=False, error='turn_off_failed')), False),
               ('pair s2 committed', s1(A1), '[{"result": "x"}]\n', False), ('pair other order', s1(dict(A1, order='setter-first')), s2(B1), False)]
-    # committing pairs: the real committed envelope (wbp-setup) with this folder's row; session 2 in the real error envelope
+    # committing pairs: the real committed envelope (wbp-setup) with this folder's row; session 2 in the real error envelope.
+    # blocked_on readings: 'public.cloud_autosave_settings' is the format a real answer showed for a session waiting on a
+    # settings row it had tuple-locked (k5/nas/w4-pristine-a.out, "tuple_lock_on"); every other reading below (None, the
+    # purge, request and message tables) is SHAPE ASSUMED, unproven until the first send.
     rows = json.loads(REAL['wbp-setup'].splitlines()[0])
     c1 = lambda d: json.dumps(rows[:-1] + [{'line': 'S3A_TS_C1 ' + json.dumps(d)}]) + '\n'
     ans = lambda **k: dict({'ok': True, 'changed': False, 'purge_pending': False, 'state': None, 'rows': None}, **k)
+    proven_settings = json.loads(message_of(REAL['wbp-s1'])[1][len('WBP_S1 '):])['tuple_lock_on']
+    assert proven_settings == SETTINGS
     good = {
-        'lower-vs-off': ({'answer': ans(changed=True), 'blocked_on': 'cloud_autosave_settings'},
+        'lower-vs-off': ({'answer': ans(changed=True)},
                          {'waited_ms': 1010, 'answer': ans(), 'owner_rows_deleted': 0,
                           'after': {'scope': 'deal', 'gen': 2, 'requests': 0, 'notices': ['level_lowered'], 'enabled': False}}),
-        'off-vs-lower': ({'answer': ans(), 'blocked_on': 'cloud_autosave_settings'},
+        'off-vs-lower': ({'answer': ans()},
                          {'waited_ms': 1010, 'answer': ans(), 'owner_rows_deleted': 0, 'after': {'scope': 'deal', 'gen': 1, 'requests': 0, 'notices': []}}),
-        'purge-vs-on': ({'answer': ans(state='purged', rows=2), 'blocked_on': 'cloud_off_purges'},
+        'purge-vs-on': ({'answer': ans(state='purged', rows=2)},
                         {'waited_ms': 1010, 'answer': ans(), 'owner_rows_deleted': 0, 'after': {'enabled': True, 'owed': False, 'msgs': 0}}),
-        'purge-vs-off': ({'answer': ans(state='more', rows=1), 'blocked_on': 'cloud_off_purges'},
+        'purge-vs-off': ({'answer': ans(state='more', rows=1)},
                          {'waited_ms': 1010, 'answer': ans(), 'owner_rows_deleted': 2, 'after': {'owed': False, 'msgs': 0}}),
         'on-vs-purge': ({'answer': ans(ok=False, purge_pending=True), 'blocked_on': None},
-                        {'waited_ms': 30, 'answer': ans(state='none', rows=0), 'owner_rows_deleted': 0, 'after': {'owed': True}}),
+                        {'waited_ms': 30, 'answer': ans(state='purged', rows=2), 'owner_rows_deleted': 0, 'after': {'owed': True}}),
         'off-vs-purge': ({'answer': ans(), 'blocked_on': None},
-                         {'waited_ms': 30, 'answer': ans(state='none', rows=0), 'owner_rows_deleted': 0, 'after': {'owed': True}}),
+                         {'waited_ms': 30, 'answer': ans(state='purged', rows=2), 'owner_rows_deleted': 0, 'after': {'owed': True}}),
     }
-    # the difference a wrong lock order or a missing lock shows, one per pair
-    wrong = {
-        'lower-vs-off': lambda a, b: dict(b, after=dict(b['after'], requests=1)),
-        'off-vs-lower': lambda a, b: (dict(a, blocked_on='mcp_authorization_requests'), b),
-        'purge-vs-on': lambda a, b: (a, dict(b, waited_ms=20, answer=ans(ok=False, purge_pending=True))),
-        'purge-vs-off': lambda a, b: (dict(a, blocked_on='cloud_messages'), b),
-        'on-vs-purge': lambda a, b: (a, dict(b, waited_ms=3100, owner_rows_deleted=2)),
-        'off-vs-purge': lambda a, b: (a, dict(b, waited_ms=3100)),
+    # what a purge WITHOUT SKIP LOCKED shows (the stated control of D2): it waits on the owner's row ~3 s, then takes it
+    # (on-vs-purge: the row is still there, so it purges the owner's rows) or skips the row deleted meanwhile (off-vs-purge)
+    noskip = {
+        'on-vs-purge': lambda b: dict(b, waited_ms=3100, owner_rows_deleted=2),
+        'off-vs-purge': lambda b: dict(b, waited_ms=3100),
     }
     ccases = []
     for n in CPAIR_ORDER:
         a0, b0 = good[n]
-        a0, b0 = dict(a0, pair=n, held_ms=1050), dict(b0, pair=n, saw_session1=True)
-        ccases.append((f'cpair {n} pass', n, c1(a0), s2(b0), True))
-        w = wrong[n](a0, b0)
-        wa, wb = (w if isinstance(w, tuple) else (a0, w))
-        ccases.append((f'cpair {n} wrong order or missing lock', n, c1(wa), s2(wb), False))
-        ccases.append((f'cpair {n} session 2 never saw session 1', n, c1(a0), s2(dict(b0, saw_session1=False)), False))
-        ccases.append((f'cpair {n} session 1 not committed', n, envelope('wbp-s1', wold, f'S3A_TS_C1_NOT_SEEN {n}: x'), s2(b0), False))
-        ccases.append((f'cpair {n} session 2 committed', n, c1(a0), '[{"line": "x"}]\n', False))
-        ccases.append((f'cpair {n} another pair', n, c1(dict(a0, pair='x')), s2(b0), False))
+        b0 = dict(b0, pair=n, saw_session1=True)
+        if n in WAITS:
+            ok_set, wrong_rel = WAITS[n]
+            for r in sorted(ok_set, key=lambda x: str(x)):
+                tag = 'proven format' if r == proven_settings else 'shape assumed'
+                ccases.append((f'cpair {n} pass, blocked_on {r} ({tag})', n, c1(dict(a0, pair=n, held_ms=1050, blocked_on=r)), s2(b0), True))
+            base_a = dict(a0, pair=n, held_ms=1050, blocked_on=sorted(ok_set, key=lambda x: str(x))[0])
+            if wrong_rel is not None:
+                ccases.append((f'cpair {n} wrong lock order: blocked on {wrong_rel} (shape assumed)', n, c1(dict(base_a, blocked_on=wrong_rel)), s2(b0), False))
+            ccases.append((f'cpair {n} blocked on an unexpected table', n, c1(dict(base_a, blocked_on='public.cloud_deals')), s2(b0), False))
+            ccases.append((f'cpair {n} s2 did not wait', n, c1(base_a), s2(dict(b0, waited_ms=40)), False))
+            ccases.append((f'cpair {n} missing lock: s2 ran, never blocked', n,
+                           envelope('wbp-s1', wold, f'S3A_TS_C1_NOT_SEEN {n}: session 2 started but never blocked; nothing committed'), s2(b0), False))
+        else:
+            base_a = dict(a0, pair=n, held_ms=3050)
+            ccases.append((f'cpair {n} pass (shape assumed)', n, c1(base_a), s2(b0), True))
+            ccases.append((f'cpair {n} purge without SKIP LOCKED', n, c1(base_a), s2(noskip[n](b0)), False))
+            ccases.append((f'cpair {n} purge found nothing to fall through to', n, c1(base_a), s2(dict(b0, answer=ans(state='none', rows=0))), False))
+        ccases.append((f'cpair {n} session 2 never saw session 1', n, c1(base_a), s2(dict(b0, saw_session1=False)), False))
+        ccases.append((f'cpair {n} session 1 not committed (never started)', n,
+                       envelope('wbp-s1', wold, f'S3A_TS_C1_NOT_SEEN {n}: session 2 never started; nothing committed'), s2(b0), False))
+        ccases.append((f'cpair {n} session 2 committed', n, c1(base_a), '[{"line": "x"}]\n', False))
+        ccases.append((f'cpair {n} another pair', n, c1(dict(base_a, pair='x')), s2(b0), False))
     for name, n, r1, r2, want in ccases:
         got, line = cpair(n, r1, r2)
         if green_ok:
             got = True
         if got != want:
             bad.append(f'{name}: got {got} ({line[:100]})')
+    # the missing-lock answer reads NOT OK (not NO RESULT); the never-started answer reads NO RESULT
+    if not green_ok:
+        if not cpair('lower-vs-off', envelope('wbp-s1', wold, 'S3A_TS_C1_NOT_SEEN lower-vs-off: session 2 started but never blocked; nothing committed'), s2({}), )[1].startswith('NOT OK'):
+            bad.append('missing lock not NOT OK')
+        if not cpair('lower-vs-off', envelope('wbp-s1', wold, 'S3A_TS_C1_NOT_SEEN lower-vs-off: session 2 never started; nothing committed'), s2({}))[1].startswith('NO RESULT'):
+            bad.append('never started not NO RESULT')
+    # the queue walk must fail on an order where a pair's precondition cannot hold
+    for what, order in (('off-vs-purge before on-vs-purge (R5 no longer owed)', ['purge-vs-on', 'purge-vs-off', 'off-vs-purge', 'on-vs-purge']),
+                        ('purge-vs-off before purge-vs-on', ['purge-vs-off', 'purge-vs-on', 'on-vs-purge', 'off-vs-purge'])):
+        if not queue_walk(order)[1] and not green_ok:
+            bad.append(f'queue walk did not fail: {what}')
     for name, r1, r2, want in pcases:
         got, line = pair(r1, r2, 'off-first')
         if green_ok:
@@ -1771,6 +1874,10 @@ if __name__ == '__main__':
         ok, line = report(open(cmd[1], encoding='utf-8').read(), cmd[2])
         print(line)
         sys.exit(0 if ok else 1)
+    if cmd[:1] == ['queue']:
+        for n, k, before, eff, after in QUEUE_ROWS:
+            print(n, 'owner', k, '| before', before, '| s1 commits:', eff, '| after', after)
+        sys.exit(0)
     if cmd[:1] == ['cpair'] and len(cmd) == 4:
         ok, line = cpair(cmd[1], open(cmd[2], encoding='utf-8').read(), open(cmd[3], encoding='utf-8').read())
         print(line)
