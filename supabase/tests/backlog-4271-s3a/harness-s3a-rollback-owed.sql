@@ -882,14 +882,15 @@ CREATE FUNCTION pg_temp.req_live() RETURNS boolean LANGUAGE sql VOLATILE AS $h$
   SELECT (SELECT r.expires_at > now() FROM public.mcp_authorization_requests r WHERE r.id = pg_temp.tx('RQ'))
 $h$;
 -- a fresh pending request claimed by A (DIRECT: a copy of RQ with a new 22-character id); its liveness by key
-CREATE FUNCTION pg_temp.req_copy(k text) RETURNS text LANGUAGE plpgsql AS $h$
-DECLARE v text := public._mcp_b64url(uuid_send(gen_random_uuid()));
+-- (plpgsql: the parameter and local are not named k or v, the columns of t_txt its ON CONFLICT names)
+CREATE FUNCTION pg_temp.req_copy(p_key text) RETURNS text LANGUAGE plpgsql AS $h$
+DECLARE v_id text := public._mcp_b64url(uuid_send(gen_random_uuid()));
 BEGIN
   INSERT INTO public.mcp_authorization_requests
-  SELECT (jsonb_populate_record(r, jsonb_build_object('id', v, 'expires_at', now() + interval '10 minutes'))).*
+  SELECT (jsonb_populate_record(r, jsonb_build_object('id', v_id, 'expires_at', now() + interval '10 minutes'))).*
     FROM public.mcp_authorization_requests r WHERE r.id = pg_temp.tx('RQ');
-  INSERT INTO pg_temp.t_txt VALUES (k, v) ON CONFLICT (k) DO UPDATE SET v = excluded.v;
-  RETURN v;
+  INSERT INTO pg_temp.t_txt VALUES (p_key, v_id) ON CONFLICT (k) DO UPDATE SET v = excluded.v;
+  RETURN v_id;
 END $h$;
 CREATE FUNCTION pg_temp.live_req(k text) RETURNS boolean LANGUAGE sql VOLATILE AS $h$
   SELECT (SELECT r.expires_at > now() FROM public.mcp_authorization_requests r WHERE r.id = pg_temp.tx(k))
@@ -982,8 +983,8 @@ INSERT INTO public.cloud_off_purges (owner_user_id, bytes) VALUES (pg_temp.f('A'
 -- Undoes supabase/migrations/20261209100000_backlog_4271_message_scope_setting.sql: puts back the statements of _cloud_message_scope_gate (20261203100000), get_my_cloud_autosave_state
 -- (20261123100000) and set_my_cloud_autosave (20261203100000) byte for byte with their grants, drops the new functions,
 -- tables, columns and constraint, and removes the ledger row.
--- Pre-check: every body is the one 20261209100000 wrote; no stored level other than 'deal'; no owed purge; no due notice. Else
--- nothing changes. Post-check: the three old bodies; the new objects gone; no ledger row.
+-- Pre-check: every body is the one 20261209100000 wrote (checked first, so a database without it is refused before a new table is
+-- named); no stored level other than 'deal'; no owed purge; no due notice. Else nothing changes. Post-check: the three old bodies; the new objects gone; no ledger row.
 -- One transaction. lock_timeout 3s first.
 SET LOCAL lock_timeout = '3s';
 DO $pre4271s3arb$
@@ -1011,6 +1012,10 @@ BEGIN
   IF v IS DISTINCT FROM '33a50469afc6e47d787b85e172db87aa' THEN bad := bad || ('cloud_account_notice_claim ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_account_notice_done(uuid,integer,text,text)'));
   IF v IS DISTINCT FROM '926c4e6f0307e4d8e2f9f1dfee5b489e' THEN bad := bad || ('cloud_account_notice_done ' || coalesce(v, 'missing')); END IF;
+  -- bodies first: a database without 20261209100000 (its tables absent) is refused here, before any statement names a new table
+  IF cardinality(bad) > 0 THEN
+    RAISE EXCEPTION 'ROLLBACK 20261209100000 REFUSED, nothing changed: %', bad;
+  END IF;
   IF EXISTS (SELECT 1 FROM public.cloud_autosave_settings s WHERE s.message_scope <> 'deal') THEN
     bad := bad || 'a level other than deal is stored'::text;
   END IF;

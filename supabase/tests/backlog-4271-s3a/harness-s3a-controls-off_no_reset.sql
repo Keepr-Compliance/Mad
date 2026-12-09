@@ -887,14 +887,15 @@ CREATE FUNCTION pg_temp.req_live() RETURNS boolean LANGUAGE sql VOLATILE AS $h$
   SELECT (SELECT r.expires_at > now() FROM public.mcp_authorization_requests r WHERE r.id = pg_temp.tx('RQ'))
 $h$;
 -- a fresh pending request claimed by A (DIRECT: a copy of RQ with a new 22-character id); its liveness by key
-CREATE FUNCTION pg_temp.req_copy(k text) RETURNS text LANGUAGE plpgsql AS $h$
-DECLARE v text := public._mcp_b64url(uuid_send(gen_random_uuid()));
+-- (plpgsql: the parameter and local are not named k or v, the columns of t_txt its ON CONFLICT names)
+CREATE FUNCTION pg_temp.req_copy(p_key text) RETURNS text LANGUAGE plpgsql AS $h$
+DECLARE v_id text := public._mcp_b64url(uuid_send(gen_random_uuid()));
 BEGIN
   INSERT INTO public.mcp_authorization_requests
-  SELECT (jsonb_populate_record(r, jsonb_build_object('id', v, 'expires_at', now() + interval '10 minutes'))).*
+  SELECT (jsonb_populate_record(r, jsonb_build_object('id', v_id, 'expires_at', now() + interval '10 minutes'))).*
     FROM public.mcp_authorization_requests r WHERE r.id = pg_temp.tx('RQ');
-  INSERT INTO pg_temp.t_txt VALUES (k, v) ON CONFLICT (k) DO UPDATE SET v = excluded.v;
-  RETURN v;
+  INSERT INTO pg_temp.t_txt VALUES (p_key, v_id) ON CONFLICT (k) DO UPDATE SET v = excluded.v;
+  RETURN v_id;
 END $h$;
 CREATE FUNCTION pg_temp.live_req(k text) RETURNS boolean LANGUAGE sql VOLATILE AS $h$
   SELECT (SELECT r.expires_at > now() FROM public.mcp_authorization_requests r WHERE r.id = pg_temp.tx(k))
@@ -1434,23 +1435,25 @@ BEGIN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('PURGE3_refusals_and_dry_run', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   BEGIN
-    DECLARE o jsonb; a jsonb; inner_ok boolean; gone boolean;
+    DECLARE o jsonb; a jsonb; inner_ok boolean; gone boolean; rq_set boolean; rq_off boolean;
     BEGIN
       PERFORM pg_temp.loose('A', 'IA', 'L5', 8);
       PERFORM pg_temp.ready();
       BEGIN
         a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);
+        rq_set := pg_temp.req_live();   -- expired by the setter, row kept
         o := pg_temp.off('A', 'IA');
+        rq_off := pg_temp.req_live();   -- the turn-off deletes the caller's requests: NULL
         inner_ok := a ->> 'ok' = 'true' AND o ->> 'success' = 'true'
                     AND EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f('A'))
-                    AND pg_temp.notices('A') = '["level_raised"]' AND NOT pg_temp.req_live();
+                    AND pg_temp.notices('A') = '["level_raised"]' AND rq_set IS FALSE AND rq_off IS NULL;
         RAISE EXCEPTION 'undo-inner';
       EXCEPTION WHEN OTHERS THEN IF SQLERRM <> 'undo-inner' THEN RAISE; END IF;
       END;
       gone := (pg_temp.srow('A') ->> 'enabled')::boolean AND pg_temp.srow('A') ->> 'scope' = 'deal' AND (pg_temp.srow('A') ->> 'gen')::int = 0
               AND NOT EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f('A'))
               AND pg_temp.notices('A') = '[]' AND pg_temp.req_live() AND pg_temp.msgs_of('A') = 2;
-      res := res || jsonb_build_object('ACID_units_undone_together', pg_temp.pass(inner_ok AND gone, left((jsonb_build_object('inner_ok', inner_ok, 'gone', gone))::text, 900)));
+      res := res || jsonb_build_object('ACID_units_undone_together', pg_temp.pass(inner_ok AND gone, left((jsonb_build_object('inner_ok', inner_ok, 'gone', gone, 'rq_set', rq_set, 'rq_off', rq_off, 'a_ok', a -> 'ok', 'o_success', o -> 'success'))::text, 900)));
       RAISE EXCEPTION 'undo-unit';
     END;
   EXCEPTION WHEN OTHERS THEN
@@ -1479,8 +1482,8 @@ BEGIN
       a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);
       IF fx = 0 THEN nc := pg_temp.call_as(NULL, 'SELECT public.cloud_account_notice_claim(10)', 'service_role'); END IF;
       SELECT n.id, n.attempts INTO nid, att FROM public.cloud_account_notices n WHERE n.user_id = pg_temp.f('A');
-      nd := pg_temp.call_as(NULL, format('SELECT public.cloud_account_notice_done(%L::uuid, %s, %L, NULL)', nid, att, 'sent'), 'service_role');
-      res := res || jsonb_build_object('NOTICE_claim_done', pg_temp.pass(fx = 0 AND nc IS NOT NULL AND jsonb_array_length(pg_temp.j(nc)) = 1 AND att = 1 AND nd = 'true' AND (SELECT n.status FROM public.cloud_account_notices n WHERE n.id = nid) = 'sent', left((jsonb_build_object('fx', fx, 'claimed', jsonb_array_length(pg_temp.j(nc)), 'att', att, 'done', nd = 'true'))::text, 900)));
+      nd := pg_temp.call_as(NULL, format('SELECT to_jsonb(public.cloud_account_notice_done(%L::uuid, %s, %L, NULL))', nid, att, 'sent'), 'service_role');
+      res := res || jsonb_build_object('NOTICE_claim_done', pg_temp.pass(fx = 0 AND nc IS NOT NULL AND jsonb_array_length(pg_temp.j(nc)) = 1 AND att = 1 AND nd = 'true' AND (SELECT n.status FROM public.cloud_account_notices n WHERE n.id = nid) = 'sent', left((jsonb_build_object('fx', fx, 'claimed', jsonb_array_length(pg_temp.j(nc)), 'att', att, 'done', nd = 'true', 'done_answer', left(nd, 120)))::text, 900)));
       RAISE EXCEPTION 'undo-unit';
     END;
   EXCEPTION WHEN OTHERS THEN
@@ -1570,6 +1573,6 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('GRANT1_privileges', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
-  RAISE EXCEPTION 'S3A_CONTROLS %', jsonb_build_object('mode', 'off_no_reset', 'units', res)::text;
+  RAISE EXCEPTION 'S3A_CONTROLS %', jsonb_build_object('mode', 'off_no_reset', 'build', 'dffeb1ddc4c11d0083f2b800f5fc7153', 'units', res)::text;
 END
 $units$;
