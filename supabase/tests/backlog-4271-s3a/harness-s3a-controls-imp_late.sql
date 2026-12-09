@@ -245,7 +245,7 @@ $h$;
 SET LOCAL lock_timeout = '3s';
 
 DO $pre4271s3a$
-DECLARE r record; bad text[] := '{}'; v text; n bigint := 0;
+DECLARE r record; bad text[] := '{}'; v text;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
       ('public._cloud_message_scope_gate()', '168a10b46aa5a23fcd7e27d4d81b430a'),
@@ -263,21 +263,8 @@ BEGIN
                  WHERE a.attrelid IN (pg_catalog.to_regclass('public.cloud_autosave_settings'), pg_catalog.to_regclass('public.cloud_release_switches'),
                                       pg_catalog.to_regclass('public.cloud_blob_erase_runs'))
                    AND a.attname IN ('scope_text_days', 'scope_email_days', 'scope_raised_at', 'scope_lowered_at', 'scope_accepted_notice', 'scope_generation', 'messages_all', 'scope_step_at') AND NOT a.attisdropped)
-     OR pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()') IS NOT NULL OR pg_catalog.to_regprocedure('public._cloud_scope_notice_current()') IS NOT NULL OR pg_catalog.to_regprocedure('public._cloud_erase_job_live()') IS NOT NULL OR pg_catalog.to_regprocedure('public._cloud_scope_ready()') IS NOT NULL OR pg_catalog.to_regprocedure('public.set_my_cloud_message_scope(uuid,uuid,text,integer,integer,integer)') IS NOT NULL OR pg_catalog.to_regprocedure('public.cloud_off_purge(uuid,boolean,integer)') IS NOT NULL OR pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)') IS NOT NULL OR pg_catalog.to_regprocedure('public.cloud_account_notice_done(uuid,integer,text,text)') IS NOT NULL THEN
+     OR pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()') IS NOT NULL OR pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()') IS NOT NULL OR pg_catalog.to_regprocedure('public._cloud_scope_notice_current()') IS NOT NULL OR pg_catalog.to_regprocedure('public._cloud_erase_job_live()') IS NOT NULL OR pg_catalog.to_regprocedure('public._cloud_scope_ready()') IS NOT NULL OR pg_catalog.to_regprocedure('public.set_my_cloud_message_scope(uuid,uuid,text,integer,integer,integer)') IS NOT NULL OR pg_catalog.to_regprocedure('public.cloud_off_purge(uuid,boolean,integer)') IS NOT NULL OR pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)') IS NOT NULL OR pg_catalog.to_regprocedure('public.cloud_account_notice_done(uuid,integer,text,text)') IS NOT NULL THEN
     bad := bad || 'objects of 20261209100000 already present'::text;
-  END IF;
-  -- S3A_THRESHOLD_PLACEHOLDER: the turn-off byte threshold is not set yet; this text applies on the dry-run database only.
-  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE md5(u.id::text) = 'bbde4ef0aae0710f8ce0c22454224882') THEN
-    bad := bad || 'threshold not set'::text;
-  END IF;
-  IF EXISTS (SELECT 1 FROM auth.users u WHERE md5(u.id::text) = ('53a38518' || '7695375e2e8695625a20a77a')) THEN
-    bad := bad || 'threshold not set (test database)'::text;
-  END IF;
-  IF pg_catalog.to_regclass('public.pm_backlog_items') IS NOT NULL THEN
-    EXECUTE 'SELECT count(*) FROM public.pm_backlog_items' INTO n;
-  END IF;
-  IF n > 100 OR coalesce((SELECT s.n_live_tup FROM pg_catalog.pg_stat_user_tables s WHERE s.relid = pg_catalog.to_regclass('public.pm_backlog_items')), 0) > 100 THEN
-    bad := bad || 'threshold not set (tracker rows)'::text;
   END IF;
   IF cardinality(bad) > 0 THEN
     RAISE EXCEPTION 'BACKLOG-4271 S3-A 20261209100000: the database is not at the state this migration needs: %', bad;
@@ -333,9 +320,15 @@ REVOKE TRUNCATE ON TABLE public.cloud_off_purges FROM anon, authenticated;
 -- ============================================================================ constants and readers (no API role)
 CREATE OR REPLACE FUNCTION public._cloud_off_inline_max_bytes() RETURNS bigint
 LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path = '' AS $f$
-  SELECT 0::bigint  /*S3A_THRESHOLD_PLACEHOLDER: set by the S3-A volume measurement before merge*/
+  SELECT 204864000::bigint
 $f$;
 REVOKE ALL ON FUNCTION public._cloud_off_inline_max_bytes() FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public._cloud_off_inline_max_rows() RETURNS bigint
+LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path = '' AS $f$
+  SELECT 48685::bigint
+$f$;
+REVOKE ALL ON FUNCTION public._cloud_off_inline_max_rows() FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public._cloud_scope_notice_current() RETURNS integer
 LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path = '' AS $f$
@@ -500,7 +493,7 @@ CREATE OR REPLACE FUNCTION public.set_my_cloud_autosave(p_expected_user_id uuid,
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
 /*BODY:4263*/
 DECLARE v_uid uuid := auth.uid(); v_cur integer := public._cloud_autosave_current_notice_version();
-        v_d jsonb; v_fenced integer; v_ai integer; v_bytes bigint; v_batched boolean;
+        v_d jsonb; v_fenced integer; v_ai integer; v_bytes bigint; v_rows bigint; v_batched boolean;
 BEGIN
   IF v_uid IS NULL THEN RETURN jsonb_build_object('success', false, 'error', 'not_authorized'); END IF;
   IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('success', false, 'error', 'wrong_account'); END IF;   /*WHO:set*/
@@ -537,11 +530,15 @@ BEGIN
       RETURN jsonb_build_object('success', false, 'error', 'computer_not_active');
     END IF;
   END IF;
-  -- Messages are deleted in this call, or, above the byte threshold while the erase job runs live, by the erase job
+  -- Messages are deleted in this call, or, above the byte or row threshold while the erase job runs live, by the erase job
   -- in batches (cloud_off_purge). Either way the readers stop at once (enabled = false).
-  SELECT coalesce(sum(pg_column_size(m.body_text)), 0) INTO v_bytes
+  -- Bytes and rows the in-call delete would remove through the messages (their files go with them; links go with the
+  -- deals on either path, so they are not counted).
+  SELECT coalesce(sum(pg_column_size(m.body_text)), 0), count(*) INTO v_bytes, v_rows
     FROM public.cloud_messages m WHERE m.owner_user_id = v_uid;                                  /*SET:bytes*/
-  v_batched := v_bytes > public._cloud_off_inline_max_bytes() AND public._cloud_erase_job_live();   /*SET:batched*/
+  v_rows := v_rows + (SELECT count(*) FROM public.cloud_message_files f WHERE f.owner_user_id = v_uid);   /*SET:rows*/
+  v_batched := (v_bytes > public._cloud_off_inline_max_bytes() OR v_rows > public._cloud_off_inline_max_rows())
+               AND public._cloud_erase_job_live();                                               /*SET:batched*/
   -- Off: one unit. Any error undoes all of it and the call is refused.
   BEGIN
     UPDATE public.cloud_autosave_settings SET enabled = false, disabled_at = now(), updated_at = now() WHERE user_id = v_uid;
@@ -713,12 +710,18 @@ DO $post4271s3a$
 DECLARE bad text[];
 BEGIN
   SELECT array_agg(c.k ORDER BY c.k) INTO bad FROM (VALUES
-    ('_cloud_off_inline_max_bytes body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()')) IS NOT DISTINCT FROM '551272ccf79de3cc44059a2aaddfda72'),
+    ('_cloud_off_inline_max_bytes body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()')) IS NOT DISTINCT FROM 'fbf73d1354c48367a0fb7dfec0440653'),
     ('_cloud_off_inline_max_bytes definer owner config', (SELECT p.prosecdef = false AND p.proowner::regrole::text = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()')) IS TRUE),
     ('_cloud_off_inline_max_bytes execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()'), 'EXECUTE') = false),
     ('_cloud_off_inline_max_bytes execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()'), 'EXECUTE') = false),
     ('_cloud_off_inline_max_bytes execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()'), 'EXECUTE') = false),
     ('_cloud_off_inline_max_bytes execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()'), 'EXECUTE') = false),
+    ('_cloud_off_inline_max_rows body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()')) IS NOT DISTINCT FROM '8c423f0b54490d40bf64a12a8ed0c8df'),
+    ('_cloud_off_inline_max_rows definer owner config', (SELECT p.prosecdef = false AND p.proowner::regrole::text = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()')) IS TRUE),
+    ('_cloud_off_inline_max_rows execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()'), 'EXECUTE') = false),
+    ('_cloud_off_inline_max_rows execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()'), 'EXECUTE') = false),
+    ('_cloud_off_inline_max_rows execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()'), 'EXECUTE') = false),
+    ('_cloud_off_inline_max_rows execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()'), 'EXECUTE') = false),
     ('_cloud_scope_notice_current body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_scope_notice_current()')) IS NOT DISTINCT FROM 'fec954e3b0179e1aa32dd80f4805d50b'),
     ('_cloud_scope_notice_current definer owner config', (SELECT p.prosecdef = false AND p.proowner::regrole::text = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_scope_notice_current()')) IS TRUE),
     ('_cloud_scope_notice_current execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public._cloud_scope_notice_current()'), 'EXECUTE') = false),
@@ -755,7 +758,7 @@ BEGIN
     ('get_my_cloud_autosave_state execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'), 'EXECUTE') = false),
     ('get_my_cloud_autosave_state execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'), 'EXECUTE') = true),
     ('get_my_cloud_autosave_state execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'), 'EXECUTE') = false),
-    ('set_my_cloud_autosave body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)')) IS NOT DISTINCT FROM 'd3205065d4bfd7f51f1be983b51c2d42'),
+    ('set_my_cloud_autosave body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)')) IS NOT DISTINCT FROM 'a24848f4d61353f179068e315c2e6e40'),
     ('set_my_cloud_autosave definer owner config', (SELECT p.prosecdef = true AND p.proowner::regrole::text = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)')) IS TRUE),
     ('set_my_cloud_autosave execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)'), 'EXECUTE') = false),
     ('set_my_cloud_autosave execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)'), 'EXECUTE') = false),
@@ -830,6 +833,7 @@ BEGIN
     ('bodies naming scope_generation', (SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text), '{}') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc LIKE '%scope\_generation%') = ARRAY['get_my_cloud_autosave_state', 'set_my_cloud_autosave', 'set_my_cloud_message_scope']::text[]),
     ('bodies naming cloud_account_notices', (SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text), '{}') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc LIKE '%cloud\_account\_notices%') = ARRAY['cloud_account_notice_claim', 'cloud_account_notice_done', 'set_my_cloud_message_scope']::text[]),
     ('bodies naming _cloud_off_inline_max_bytes', (SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text), '{}') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc LIKE '%\_cloud\_off\_inline\_max\_bytes%') = ARRAY['cloud_off_purge', 'set_my_cloud_autosave']::text[]),
+    ('bodies naming _cloud_off_inline_max_rows', (SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text), '{}') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc LIKE '%\_cloud\_off\_inline\_max\_rows%') = ARRAY['set_my_cloud_autosave']::text[]),
     ('cloud_off_purge names none of the 19', (SELECT p.prosrc !~ '\m(cloud_deal_messages|cloud_deal_files|cloud_blobs|mcp_settings|mcp_redirect_allowlist|mcp_oauth_clients|mcp_authorization_requests|mcp_connections|mcp_authorization_codes|mcp_tokens|mcp_rate_counters|mcp_call_log|cloud_deals|cloud_deal_parties|cloud_deal_checklists|cloud_deal_checklist_items|cloud_autosave_settings|member_addons|mcp_call_log_id_seq)\M' FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_off_purge(uuid,boolean,integer)')) IS TRUE),
     ('cloud_account_notice_claim names none of the 19', (SELECT p.prosrc !~ '\m(cloud_deal_messages|cloud_deal_files|cloud_blobs|mcp_settings|mcp_redirect_allowlist|mcp_oauth_clients|mcp_authorization_requests|mcp_connections|mcp_authorization_codes|mcp_tokens|mcp_rate_counters|mcp_call_log|cloud_deals|cloud_deal_parties|cloud_deal_checklists|cloud_deal_checklist_items|cloud_autosave_settings|member_addons|mcp_call_log_id_seq)\M' FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)')) IS TRUE),
     ('cloud_account_notice_done names none of the 19', (SELECT p.prosrc !~ '\m(cloud_deal_messages|cloud_deal_files|cloud_blobs|mcp_settings|mcp_redirect_allowlist|mcp_oauth_clients|mcp_authorization_requests|mcp_connections|mcp_authorization_codes|mcp_tokens|mcp_rate_counters|mcp_call_log|cloud_deals|cloud_deal_parties|cloud_deal_checklists|cloud_deal_checklist_items|cloud_autosave_settings|member_addons|mcp_call_log_id_seq)\M' FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_account_notice_done(uuid,integer,text,text)')) IS TRUE),
@@ -841,15 +845,20 @@ BEGIN
 END
 $post4271s3a$;
 
--- FIXTURE THRESHOLD: _cloud_off_inline_max_bytes() answers 0 in this call (md5 581a4a2aad68907383188b95fde14cfd), whatever THRESHOLD is.
+-- FIXTURE THRESHOLD: both threshold functions read fx.thr_bytes / fx.thr_rows in this call (defaults 0 bytes, 1000000000 rows), whatever the migration's values are.
 CREATE OR REPLACE FUNCTION public._cloud_off_inline_max_bytes() RETURNS bigint
-LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path = '' AS $f$
-  SELECT 0::bigint
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $f$
+  SELECT coalesce(nullif(current_setting('fx.thr_bytes', true), '')::bigint, 0::bigint)
+$f$;
+CREATE OR REPLACE FUNCTION public._cloud_off_inline_max_rows() RETURNS bigint
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $f$
+  SELECT coalesce(nullif(current_setting('fx.thr_rows', true), '')::bigint, 1000000000::bigint)
 $f$;
 DO $thr$
 BEGIN
-  IF (SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()')) IS DISTINCT FROM '581a4a2aad68907383188b95fde14cfd'
-     OR public._cloud_off_inline_max_bytes() <> 0 THEN
+  IF (SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()')) IS DISTINCT FROM '9e41421a314398a7a1f23fde1592bcf5'
+     OR (SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()')) IS DISTINCT FROM 'aceefd5e3d1648bff35a172c3d9f2b41'
+     OR public._cloud_off_inline_max_bytes() <> 0 OR public._cloud_off_inline_max_rows() <> 1000000000 THEN
     RAISE EXCEPTION 'FIXTURE THRESHOLD NOT APPLIED';
   END IF;
 END
@@ -921,6 +930,57 @@ CREATE FUNCTION pg_temp.loose(k text, inst text, lid text, kb int) RETURNS uuid 
   VALUES (pg_temp.f(k), pg_temp.f(inst), 'email', 'fx4271s3a-' || lid, 'email', 'Fixture ' || lid, repeat(md5(lid), kb * 32),
           now() - interval '1 day', 'all')
   RETURNING pg_temp.put(lid, id)
+$h$;
+-- one SELECT as database role dbr while the request claims say role cr (to reach a body's own caller check past the
+-- EXECUTE grant); same shape and answer as pg_temp.call_as
+CREATE FUNCTION pg_temp.call_claim(dbr text, cr text, q text) RETURNS text LANGUAGE plpgsql AS $h$
+DECLARE j jsonb;
+BEGIN
+  BEGIN
+    PERFORM set_config('request.jwt.claims', json_build_object('role', cr)::text, true);
+    PERFORM set_config('request.jwt.claim.sub', '', true);
+    PERFORM set_config('request.jwt.claim.role', cr, true);
+    EXECUTE format('SET LOCAL ROLE %I', dbr);
+    EXECUTE q INTO j;
+    EXECUTE 'RESET ROLE';
+    PERFORM pg_temp.clear_claims();
+    RETURN coalesce(j::text, 'null');
+  EXCEPTION WHEN OTHERS THEN
+    EXECUTE 'RESET ROLE';
+    PERFORM pg_temp.clear_claims();
+    RETURN 'ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200);
+  END;
+END $h$;
+CREATE FUNCTION pg_temp.deals_of(k text) RETURNS bigint LANGUAGE sql VOLATILE AS $h$
+  SELECT count(*) FROM public.cloud_deals d WHERE d.owner_user_id = pg_temp.f(k)
+$h$;
+-- the turn-off's path for user k at the given thresholds (fx.thr_bytes / fx.thr_rows, read by the fixture threshold
+-- functions), in its own subtransaction, undone: 'batched' (owner's purge row written, every message kept), 'inline' (no
+-- purge row, no message left), 'failed' (not success), 'other'
+CREATE FUNCTION pg_temp.off_path(k text, inst text, tb bigint, tr bigint) RETURNS text LANGUAGE plpgsql AS $h$
+DECLARE o jsonb; m0 bigint := pg_temp.msgs_of(k); r text;
+BEGIN
+  BEGIN
+    PERFORM set_config('fx.thr_bytes', tb::text, true);
+    PERFORM set_config('fx.thr_rows', tr::text, true);
+    o := pg_temp.off(k, inst);
+    r := CASE WHEN o ->> 'success' IS DISTINCT FROM 'true' THEN 'failed'
+              WHEN EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f(k)) AND pg_temp.msgs_of(k) = m0 THEN 'batched'
+              WHEN NOT EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f(k)) AND pg_temp.msgs_of(k) = 0 THEN 'inline'
+              ELSE 'other' END;
+    RAISE EXCEPTION 'undo-cell';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-cell' THEN r := 'ERROR ' || SQLSTATE; END IF;
+  END;
+  RETURN r;
+END $h$;
+-- the stored body bytes and the message + message-file rows of user k, as the turn-off counts them
+CREATE FUNCTION pg_temp.off_bytes(k text) RETURNS bigint LANGUAGE sql VOLATILE AS $h$
+  SELECT coalesce(sum(pg_column_size(m.body_text)), 0) FROM public.cloud_messages m WHERE m.owner_user_id = pg_temp.f(k)
+$h$;
+CREATE FUNCTION pg_temp.off_rows(k text) RETURNS bigint LANGUAGE sql VOLATILE AS $h$
+  SELECT (SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = pg_temp.f(k))
+       + (SELECT count(*) FROM public.cloud_message_files f WHERE f.owner_user_id = pg_temp.f(k))
 $h$;
 -- service_role call of the purge
 CREATE FUNCTION pg_temp.purge(run text, dry boolean, lim int) RETURNS jsonb LANGUAGE sql AS $h$
@@ -1420,25 +1480,24 @@ BEGIN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('PURGE3_refusals_and_dry_run', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   BEGIN
-    DECLARE o jsonb; a jsonb; inner_ok boolean; gone boolean; rq_set boolean; rq_off boolean;
+    DECLARE a jsonb; s0 jsonb; o jsonb; s1 jsonb; m0 bigint; d0 bigint; rq boolean; fx bigint;
     BEGIN
       PERFORM pg_temp.loose('A', 'IA', 'L5', 8);
       PERFORM pg_temp.ready();
-      BEGIN
-        a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);
-        rq_set := pg_temp.req_live();   -- expired by the setter, row kept
-        o := pg_temp.off('A', 'IA');
-        rq_off := pg_temp.req_live();   -- the turn-off deletes the caller's requests: NULL
-        inner_ok := a ->> 'ok' = 'true' AND o ->> 'success' = 'true'
-                    AND EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f('A'))
-                    AND pg_temp.notices('A') = '["level_raised"]' AND rq_set IS FALSE AND rq_off IS NULL;
-        RAISE EXCEPTION 'undo-inner';
-      EXCEPTION WHEN OTHERS THEN IF SQLERRM <> 'undo-inner' THEN RAISE; END IF;
-      END;
-      gone := (pg_temp.srow('A') ->> 'enabled')::boolean AND pg_temp.srow('A') ->> 'scope' = 'deal' AND (pg_temp.srow('A') ->> 'gen')::int = 0
-              AND NOT EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f('A'))
-              AND pg_temp.notices('A') = '[]' AND pg_temp.req_live() AND pg_temp.msgs_of('A') = 2;
-      res := res || jsonb_build_object('ACID_units_undone_together', pg_temp.pass(inner_ok AND gone, left((jsonb_build_object('inner_ok', inner_ok, 'gone', gone, 'rq_set', rq_set, 'rq_off', rq_off, 'a_ok', a -> 'ok', 'o_success', o -> 'success'))::text, 900)));
+      a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);
+      PERFORM pg_temp.req_copy('RA');   -- a pending request after the setter
+      fx := (SELECT count(*) FROM public.cloud_off_purges);
+      s0 := pg_temp.srow('A');
+      m0 := pg_temp.msgs_of('A');
+      d0 := pg_temp.deals_of('A');
+      -- DECLARED FIXTURE (this unit only, undone with it): a failure inside the turn-off's unit, at its delete of the
+      -- owner's removed-install rows (after the purge row, the deals and the level reset; before the AI-app disconnect)
+      CREATE FUNCTION public.fx4271s3a_fail() RETURNS trigger LANGUAGE plpgsql AS $t$ BEGIN RAISE EXCEPTION 'fx4271s3a injected failure'; END $t$;
+      CREATE TRIGGER fx4271s3a_fail BEFORE DELETE ON public.cloud_removed_installs FOR EACH STATEMENT EXECUTE FUNCTION public.fx4271s3a_fail();
+      o := pg_temp.off('A', 'IA');
+      s1 := pg_temp.srow('A');
+      rq := pg_temp.live_req('RA');
+      res := res || jsonb_build_object('ACID_units_undone_together', pg_temp.pass(fx = 0 AND a ->> 'ok' = 'true' AND o ->> 'success' = 'false' AND o ->> 'error' = 'turn_off_failed' AND NOT EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f('A')) AND s1 = s0 AND (s1 ->> 'enabled')::boolean AND s1 ->> 'scope' = 'all' AND (s1 ->> 'gen')::int = 1 AND pg_temp.msgs_of('A') = m0 AND m0 = 2 AND pg_temp.deals_of('A') = d0 AND d0 = 1 AND rq IS TRUE AND pg_temp.notices('A') = '["level_raised"]', left((jsonb_build_object('fx', fx, 'a_ok', a -> 'ok', 'o', o, 'owed', EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f('A')), 's0', s0, 's1', s1, 'm0', m0, 'm1', pg_temp.msgs_of('A'), 'd0', d0, 'd1', pg_temp.deals_of('A'), 'rq', rq))::text, 900)));
       RAISE EXCEPTION 'undo-unit';
     END;
   EXCEPTION WHEN OTHERS THEN
@@ -1475,6 +1534,145 @@ BEGIN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('NOTICE_claim_done', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   BEGIN
+    DECLARE a jsonb; fx bigint; nid uuid; att int; d1 text; d2 text; st text; le text;
+    BEGIN
+      PERFORM pg_temp.ready();
+      fx := (SELECT count(*) FROM public.cloud_account_notices n WHERE n.status = 'due');
+      a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);
+      IF fx = 0 THEN PERFORM pg_temp.call_as(NULL, 'SELECT public.cloud_account_notice_claim(10)', 'service_role'); END IF;
+      SELECT n.id, n.attempts INTO nid, att FROM public.cloud_account_notices n WHERE n.user_id = pg_temp.f('A');
+      d1 := pg_temp.call_as(NULL, format('SELECT to_jsonb(public.cloud_account_notice_done(%L::uuid, %s, %L, NULL))', nid, att, 'sent'), 'service_role');
+      d2 := pg_temp.call_as(NULL, format('SELECT to_jsonb(public.cloud_account_notice_done(%L::uuid, %s, %L, %L))', nid, att, 'failed', 'second'), 'service_role');
+      SELECT n.status, n.last_error INTO st, le FROM public.cloud_account_notices n WHERE n.id = nid;
+      res := res || jsonb_build_object('NOTICE2_done_twice', pg_temp.pass(fx = 0 AND att = 1 AND d1 = 'true' AND d2 = 'false' AND st = 'sent' AND le IS NULL, left((jsonb_build_object('fx', fx, 'att', att, 'd1', left(d1, 80), 'd2', left(d2, 80), 'status', st, 'last_error', le))::text, 900)));
+      RAISE EXCEPTION 'undo-unit';
+    END;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('NOTICE2_done_twice', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  BEGIN
+    DECLARE a jsonb; fx bigint; cl1 text; cl2 text; att int;
+    BEGIN
+      PERFORM pg_temp.ready();
+      fx := (SELECT count(*) FROM public.cloud_account_notices n WHERE n.status = 'due');
+      a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);
+      IF fx = 0 THEN
+        cl1 := pg_temp.call_as(NULL, 'SELECT public.cloud_account_notice_claim(10)', 'service_role');
+        cl2 := pg_temp.call_as(NULL, 'SELECT public.cloud_account_notice_claim(10)', 'service_role');
+      END IF;
+      SELECT n.attempts INTO att FROM public.cloud_account_notices n WHERE n.user_id = pg_temp.f('A');
+      res := res || jsonb_build_object('NOTICE3_claim_in_lease', pg_temp.pass(fx = 0 AND jsonb_array_length(pg_temp.j(cl1)) = 1 AND jsonb_array_length(pg_temp.j(cl2)) = 0 AND att = 1, left((jsonb_build_object('fx', fx, 'claimed_first', jsonb_array_length(pg_temp.j(cl1)), 'claimed_second', jsonb_array_length(pg_temp.j(cl2)), 'att', att))::text, 900)));
+      RAISE EXCEPTION 'undo-unit';
+    END;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('NOTICE3_claim_in_lease', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  BEGIN
+    DECLARE a jsonb; nid uuid; cl4 text; dn4 text; st text;
+    BEGIN
+      PERFORM pg_temp.ready();
+      a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);
+      SELECT n.id INTO nid FROM public.cloud_account_notices n WHERE n.user_id = pg_temp.f('A');
+      cl4 := pg_temp.call_claim('service_role', 'authenticated', 'SELECT public.cloud_account_notice_claim(10)');
+      dn4 := pg_temp.call_claim('service_role', 'authenticated', format('SELECT to_jsonb(public.cloud_account_notice_done(%L::uuid, 0, %L, NULL))', nid, 'sent'));
+      SELECT n.status INTO st FROM public.cloud_account_notices n WHERE n.id = nid;
+      res := res || jsonb_build_object('NOTICE4_job_role_only', pg_temp.pass(nid IS NOT NULL AND cl4 LIKE 'ERR 42501 Unauthorized%' AND dn4 LIKE 'ERR 42501 Unauthorized%' AND st = 'due', left((jsonb_build_object('claim_refused', cl4 LIKE 'ERR 42501 Unauthorized%', 'done_refused', dn4 LIKE 'ERR 42501 Unauthorized%', 'done_answer', left(dn4, 80), 'status', st))::text, 900)));
+      RAISE EXCEPTION 'undo-unit';
+    END;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('NOTICE4_job_role_only', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  BEGIN
+    DECLARE n bigint; b bigint; p1 text; p2 text; p3 text;
+    BEGIN
+      PERFORM pg_temp.loose('A', 'IA', 'T1a', 1); PERFORM pg_temp.loose('A', 'IA', 'T1b', 1); PERFORM pg_temp.loose('A', 'IA', 'T1c', 1);
+      PERFORM pg_temp.run('RT', 'live', 'ok', interval '30 minutes', true);
+      n := pg_temp.off_rows('A'); b := pg_temp.off_bytes('A');
+      p1 := pg_temp.off_path('A', 'IA', b + 1000000, n - 1);
+      p2 := pg_temp.off_path('A', 'IA', b + 1000000, n);
+      p3 := pg_temp.off_path('A', 'IA', b + 1000000, n + 1);
+      res := res || jsonb_build_object('TERM1_rows_boundary', pg_temp.pass(n = 4 AND p1 = 'batched' AND p2 = 'inline' AND p3 = 'inline', left((jsonb_build_object('n', n, 'below', p1, 'at', p2, 'above', p3))::text, 900)));
+      RAISE EXCEPTION 'undo-unit';
+    END;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('TERM1_rows_boundary', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  BEGIN
+    DECLARE n bigint; b bigint; p1 text; p2 text; p3 text;
+    BEGIN
+      PERFORM pg_temp.loose('A', 'IA', 'T2a', 1); PERFORM pg_temp.loose('A', 'IA', 'T2b', 1); PERFORM pg_temp.loose('A', 'IA', 'T2c', 1);
+      PERFORM pg_temp.run('RT', 'live', 'ok', interval '30 minutes', true);
+      n := pg_temp.off_rows('A'); b := pg_temp.off_bytes('A');
+      p1 := pg_temp.off_path('A', 'IA', b - 1, n + 1000);
+      p2 := pg_temp.off_path('A', 'IA', b, n + 1000);
+      p3 := pg_temp.off_path('A', 'IA', b + 1, n + 1000);
+      res := res || jsonb_build_object('TERM2_bytes_boundary', pg_temp.pass(b > 0 AND p1 = 'batched' AND p2 = 'inline' AND p3 = 'inline', left((jsonb_build_object('b', b, 'below', p1, 'at', p2, 'above', p3))::text, 900)));
+      RAISE EXCEPTION 'undo-unit';
+    END;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('TERM2_bytes_boundary', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  BEGIN
+    DECLARE n bigint; b bigint; p1 text; p2 text; p3 text;
+    BEGIN
+      PERFORM pg_temp.loose('A', 'IA', 'T3a', 1); PERFORM pg_temp.loose('A', 'IA', 'T3b', 1); PERFORM pg_temp.loose('A', 'IA', 'T3c', 1);
+      PERFORM pg_temp.run('RT', 'live', 'ok', interval '30 minutes', true);
+      n := pg_temp.off_rows('A'); b := pg_temp.off_bytes('A');
+      p1 := pg_temp.off_path('A', 'IA', b, n - 1);   -- rows over, bytes at (not over)
+      p2 := pg_temp.off_path('A', 'IA', b - 1, n);   -- bytes over, rows at
+      p3 := pg_temp.off_path('A', 'IA', b, n);       -- both at: neither over
+      res := res || jsonb_build_object('TERM3_either_term', pg_temp.pass(p1 = 'batched' AND p2 = 'batched' AND p3 = 'inline', left((jsonb_build_object('rows_over', p1, 'bytes_over', p2, 'neither', p3))::text, 900)));
+      RAISE EXCEPTION 'undo-unit';
+    END;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('TERM3_either_term', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  BEGIN
+    DECLARE n bigint; b bigint; p1 text; p2 text;
+    BEGIN
+      PERFORM pg_temp.loose('A', 'IA', 'T4a', 1); PERFORM pg_temp.loose('A', 'IA', 'T4b', 1); PERFORM pg_temp.loose('A', 'IA', 'T4c', 1);
+      n := pg_temp.off_rows('A'); b := pg_temp.off_bytes('A');
+      p1 := pg_temp.off_path('A', 'IA', b + 1000000, n - 1);   -- rows over, no live erase job
+      p2 := pg_temp.off_path('A', 'IA', b - 1, n + 1000);      -- bytes over, no live erase job
+      res := res || jsonb_build_object('TERM4_no_live_job', pg_temp.pass(NOT public._cloud_erase_job_live() AND p1 = 'inline' AND p2 = 'inline', left((jsonb_build_object('rows_over', p1, 'bytes_over', p2))::text, 900)));
+      RAISE EXCEPTION 'undo-unit';
+    END;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('TERM4_no_live_job', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  BEGIN
+    DECLARE nm bigint; nf bigint; b bigint; p1 text; p2 text;
+    BEGIN
+      PERFORM pg_temp.loose('A', 'IA', 'T5a', 1); PERFORM pg_temp.loose('A', 'IA', 'T5b', 1); PERFORM pg_temp.loose('A', 'IA', 'T5c', 1);
+      PERFORM pg_temp.run('RT', 'live', 'ok', interval '30 minutes', true);
+      INSERT INTO public.cloud_message_files (owner_user_id, cloud_message_id, local_attachment_id, filename, content_hash)
+      SELECT m.owner_user_id, m.id, 'fx4271s3a-att', 'fixture.pdf', repeat('a', 64) FROM public.cloud_messages m
+       WHERE m.owner_user_id = pg_temp.f('A') AND m.local_message_id = 'fx4271s3a-T5a';
+      nm := pg_temp.msgs_of('A'); nf := pg_temp.off_rows('A'); b := pg_temp.off_bytes('A');
+      p1 := pg_temp.off_path('A', 'IA', b + 1000000, nm);       -- messages alone at the threshold; the file puts it over
+      p2 := pg_temp.off_path('A', 'IA', b + 1000000, nm + 1);   -- messages + file at the threshold
+      res := res || jsonb_build_object('TERM5_files_count', pg_temp.pass(nf = nm + 1 AND p1 = 'batched' AND p2 = 'inline', left((jsonb_build_object('nm', nm, 'nf', nf, 'file_over', p1, 'at', p2))::text, 900)));
+      RAISE EXCEPTION 'undo-unit';
+    END;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('TERM5_files_count', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  BEGIN
+    DECLARE n bigint; b bigint; p1 text;
+    BEGIN
+      PERFORM pg_temp.loose('A', 'IA', 'T6a', 1); PERFORM pg_temp.loose('A', 'IA', 'T6b', 1); PERFORM pg_temp.loose('A', 'IA', 'T6c', 1);
+      PERFORM pg_temp.loose('B', 'IB', 'T6d', 1); PERFORM pg_temp.loose('B', 'IB', 'T6e', 1); PERFORM pg_temp.loose('B', 'IB', 'T6f', 1);
+      PERFORM pg_temp.loose('B', 'IB', 'T6g', 1); PERFORM pg_temp.loose('B', 'IB', 'T6h', 1);
+      PERFORM pg_temp.run('RT', 'live', 'ok', interval '30 minutes', true);
+      n := pg_temp.off_rows('A'); b := pg_temp.off_bytes('A');
+      p1 := pg_temp.off_path('A', 'IA', b + 1000000, n);
+      res := res || jsonb_build_object('TERM6_owner_rows_only', pg_temp.pass(n = 4 AND pg_temp.msgs_of('B') = 5 AND p1 = 'inline', left((jsonb_build_object('n', n, 'b_msgs', pg_temp.msgs_of('B'), 'path', p1))::text, 900)));
+      RAISE EXCEPTION 'undo-unit';
+    END;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('TERM6_owner_rows_only', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  BEGIN
     DECLARE bad text[];
     BEGIN
       SELECT array_agg(x.k) INTO bad FROM (VALUES
@@ -1482,6 +1680,10 @@ BEGIN
         ('_cloud_off_inline_max_bytes anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()'), 'EXECUTE') = false),
         ('_cloud_off_inline_max_bytes authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()'), 'EXECUTE') = false),
         ('_cloud_off_inline_max_bytes service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()'), 'EXECUTE') = false),
+        ('_cloud_off_inline_max_rows public', has_function_privilege('public', pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()'), 'EXECUTE') = false),
+        ('_cloud_off_inline_max_rows anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()'), 'EXECUTE') = false),
+        ('_cloud_off_inline_max_rows authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()'), 'EXECUTE') = false),
+        ('_cloud_off_inline_max_rows service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()'), 'EXECUTE') = false),
         ('_cloud_scope_notice_current public', has_function_privilege('public', pg_catalog.to_regprocedure('public._cloud_scope_notice_current()'), 'EXECUTE') = false),
         ('_cloud_scope_notice_current anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._cloud_scope_notice_current()'), 'EXECUTE') = false),
         ('_cloud_scope_notice_current authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._cloud_scope_notice_current()'), 'EXECUTE') = false),
@@ -1558,6 +1760,6 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('GRANT1_privileges', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
-  RAISE EXCEPTION 'S3A_CONTROLS %', jsonb_build_object('mode', 'imp_late', 'build', 'dffeb1ddc4c11d0083f2b800f5fc7153', 'units', res)::text;
+  RAISE EXCEPTION 'S3A_CONTROLS %', jsonb_build_object('mode', 'imp_late', 'build', 'ef0422dcae4ab9c03aa3c448e654983f', 'units', res)::text;
 END
 $units$;

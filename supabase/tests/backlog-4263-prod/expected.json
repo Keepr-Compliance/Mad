@@ -95,7 +95,7 @@
     },
     "20261209100000": {
       "file": "supabase/migrations/20261209100000_backlog_4271_message_scope_setting.sql",
-      "file_md5": "f8bb5a5b902740c4ca493aeb5d98557b"
+      "file_md5": "0480462a9d0797a2ff0ef5a2cb63e4fe"
     }
   },
   "labels": {
@@ -24712,7 +24712,7 @@
     "20261209100000": {
       "file": "postcheck-20261209100000.sql",
       "counts": {
-        "functions": 11,
+        "functions": 12,
         "functions_absent": 0,
         "tables_or_sequences": 2,
         "pre_lane_tables": 1,
@@ -24721,8 +24721,8 @@
         "indexes": 2,
         "cron_jobs": 0,
         "ledger_rows": 1,
-        "must_hold": 235,
-        "report_only": 24
+        "must_hold": 252,
+        "report_only": 25
       },
       "pins": {
         "function _cloud_off_inline_max_bytes() exists": {
@@ -24733,7 +24733,7 @@
         "function _cloud_off_inline_max_bytes() md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "551272ccf79de3cc44059a2aaddfda72"
+          "want": "fbf73d1354c48367a0fb7dfec0440653"
         },
         "function _cloud_off_inline_max_bytes() owner": {
           "label": "MUST HOLD",
@@ -24806,6 +24806,91 @@
           "want": "false"
         },
         "function _cloud_off_inline_max_bytes() execute other roles": {
+          "label": "REPORT ONLY",
+          "kind": "grants to other roles",
+          "want": ""
+        },
+        "function _cloud_off_inline_max_rows() exists": {
+          "label": "MUST HOLD",
+          "kind": "function exists",
+          "want": "true"
+        },
+        "function _cloud_off_inline_max_rows() md5": {
+          "label": "MUST HOLD",
+          "kind": "function md5",
+          "want": "8c423f0b54490d40bf64a12a8ed0c8df"
+        },
+        "function _cloud_off_inline_max_rows() owner": {
+          "label": "MUST HOLD",
+          "kind": "function owner",
+          "want": "postgres"
+        },
+        "function _cloud_off_inline_max_rows() security_definer": {
+          "label": "MUST HOLD",
+          "kind": "function security_definer",
+          "want": "false"
+        },
+        "function _cloud_off_inline_max_rows() volatility": {
+          "label": "MUST HOLD",
+          "kind": "function volatility",
+          "want": "i"
+        },
+        "function _cloud_off_inline_max_rows() language": {
+          "label": "MUST HOLD",
+          "kind": "function language",
+          "want": "sql"
+        },
+        "function _cloud_off_inline_max_rows() config": {
+          "label": "MUST HOLD",
+          "kind": "function config",
+          "want": "search_path=\"\""
+        },
+        "function _cloud_off_inline_max_rows() returns": {
+          "label": "MUST HOLD",
+          "kind": "function returns",
+          "want": "bigint"
+        },
+        "function _cloud_off_inline_max_rows() strict": {
+          "label": "MUST HOLD",
+          "kind": "function strict",
+          "want": "false"
+        },
+        "function _cloud_off_inline_max_rows() leakproof": {
+          "label": "MUST HOLD",
+          "kind": "function leakproof",
+          "want": "false"
+        },
+        "function _cloud_off_inline_max_rows() parallel": {
+          "label": "MUST HOLD",
+          "kind": "function parallel",
+          "want": "u"
+        },
+        "function _cloud_off_inline_max_rows() execute PUBLIC": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_off_inline_max_rows() execute anon": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_off_inline_max_rows() execute authenticated": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_off_inline_max_rows() execute service_role": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_off_inline_max_rows() execute mcp_reader": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_off_inline_max_rows() execute other roles": {
           "label": "REPORT ONLY",
           "kind": "grants to other roles",
           "want": ""
@@ -25328,7 +25413,7 @@
         "function set_my_cloud_autosave(uuid,boolean,integer,uuid) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "d3205065d4bfd7f51f1be983b51c2d42"
+          "want": "a24848f4d61353f179068e315c2e6e40"
         },
         "function set_my_cloud_autosave(uuid,boolean,integer,uuid) owner": {
           "label": "MUST HOLD",
@@ -26001,6 +26086,11 @@
           "want": "true"
         },
         "data turn-off byte threshold set": {
+          "label": "MUST HOLD",
+          "kind": "data value",
+          "want": "true"
+        },
+        "data turn-off row threshold set": {
           "label": "MUST HOLD",
           "kind": "data value",
           "want": "true"
@@ -71552,7 +71642,7 @@
     "final-s3a1": {
       "file": "postcheck-final-s3a1.sql",
       "counts": {
-        "functions": 108,
+        "functions": 109,
         "functions_absent": 5,
         "tables_or_sequences": 19,
         "pre_lane_tables": 20,
@@ -71561,8 +71651,8 @@
         "indexes": 25,
         "cron_jobs": 4,
         "ledger_rows": 24,
-        "must_hold": 2343,
-        "report_only": 209
+        "must_hold": 2360,
+        "report_only": 210
       },
       "pins": {
         "function _mcp_r_list_all_deals(text,date,date,uuid) exists": {
@@ -77353,7 +77443,7 @@
         "function set_my_cloud_autosave(uuid,boolean,integer,uuid) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "d3205065d4bfd7f51f1be983b51c2d42"
+          "want": "a24848f4d61353f179068e315c2e6e40"
         },
         "function set_my_cloud_autosave(uuid,boolean,integer,uuid) owner": {
           "label": "MUST HOLD",
@@ -80073,7 +80163,7 @@
         "function _cloud_off_inline_max_bytes() md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "551272ccf79de3cc44059a2aaddfda72"
+          "want": "fbf73d1354c48367a0fb7dfec0440653"
         },
         "function _cloud_off_inline_max_bytes() owner": {
           "label": "MUST HOLD",
@@ -80146,6 +80236,91 @@
           "want": "false"
         },
         "function _cloud_off_inline_max_bytes() execute other roles": {
+          "label": "REPORT ONLY",
+          "kind": "grants to other roles",
+          "want": ""
+        },
+        "function _cloud_off_inline_max_rows() exists": {
+          "label": "MUST HOLD",
+          "kind": "function exists",
+          "want": "true"
+        },
+        "function _cloud_off_inline_max_rows() md5": {
+          "label": "MUST HOLD",
+          "kind": "function md5",
+          "want": "8c423f0b54490d40bf64a12a8ed0c8df"
+        },
+        "function _cloud_off_inline_max_rows() owner": {
+          "label": "MUST HOLD",
+          "kind": "function owner",
+          "want": "postgres"
+        },
+        "function _cloud_off_inline_max_rows() security_definer": {
+          "label": "MUST HOLD",
+          "kind": "function security_definer",
+          "want": "false"
+        },
+        "function _cloud_off_inline_max_rows() volatility": {
+          "label": "MUST HOLD",
+          "kind": "function volatility",
+          "want": "i"
+        },
+        "function _cloud_off_inline_max_rows() language": {
+          "label": "MUST HOLD",
+          "kind": "function language",
+          "want": "sql"
+        },
+        "function _cloud_off_inline_max_rows() config": {
+          "label": "MUST HOLD",
+          "kind": "function config",
+          "want": "search_path=\"\""
+        },
+        "function _cloud_off_inline_max_rows() returns": {
+          "label": "MUST HOLD",
+          "kind": "function returns",
+          "want": "bigint"
+        },
+        "function _cloud_off_inline_max_rows() strict": {
+          "label": "MUST HOLD",
+          "kind": "function strict",
+          "want": "false"
+        },
+        "function _cloud_off_inline_max_rows() leakproof": {
+          "label": "MUST HOLD",
+          "kind": "function leakproof",
+          "want": "false"
+        },
+        "function _cloud_off_inline_max_rows() parallel": {
+          "label": "MUST HOLD",
+          "kind": "function parallel",
+          "want": "u"
+        },
+        "function _cloud_off_inline_max_rows() execute PUBLIC": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_off_inline_max_rows() execute anon": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_off_inline_max_rows() execute authenticated": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_off_inline_max_rows() execute service_role": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_off_inline_max_rows() execute mcp_reader": {
+          "label": "MUST HOLD",
+          "kind": "function execute api role",
+          "want": "false"
+        },
+        "function _cloud_off_inline_max_rows() execute other roles": {
           "label": "REPORT ONLY",
           "kind": "grants to other roles",
           "want": ""
@@ -84306,6 +84481,11 @@
           "want": "(none)"
         },
         "data turn-off byte threshold set": {
+          "label": "MUST HOLD",
+          "kind": "data value",
+          "want": "true"
+        },
+        "data turn-off row threshold set": {
           "label": "MUST HOLD",
           "kind": "data value",
           "want": "true"

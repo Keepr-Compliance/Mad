@@ -285,6 +285,57 @@ CREATE FUNCTION pg_temp.loose(k text, inst text, lid text, kb int) RETURNS uuid 
           now() - interval '1 day', 'all')
   RETURNING pg_temp.put(lid, id)
 $h$;
+-- one SELECT as database role dbr while the request claims say role cr (to reach a body's own caller check past the
+-- EXECUTE grant); same shape and answer as pg_temp.call_as
+CREATE FUNCTION pg_temp.call_claim(dbr text, cr text, q text) RETURNS text LANGUAGE plpgsql AS $h$
+DECLARE j jsonb;
+BEGIN
+  BEGIN
+    PERFORM set_config('request.jwt.claims', json_build_object('role', cr)::text, true);
+    PERFORM set_config('request.jwt.claim.sub', '', true);
+    PERFORM set_config('request.jwt.claim.role', cr, true);
+    EXECUTE format('SET LOCAL ROLE %I', dbr);
+    EXECUTE q INTO j;
+    EXECUTE 'RESET ROLE';
+    PERFORM pg_temp.clear_claims();
+    RETURN coalesce(j::text, 'null');
+  EXCEPTION WHEN OTHERS THEN
+    EXECUTE 'RESET ROLE';
+    PERFORM pg_temp.clear_claims();
+    RETURN 'ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200);
+  END;
+END $h$;
+CREATE FUNCTION pg_temp.deals_of(k text) RETURNS bigint LANGUAGE sql VOLATILE AS $h$
+  SELECT count(*) FROM public.cloud_deals d WHERE d.owner_user_id = pg_temp.f(k)
+$h$;
+-- the turn-off's path for user k at the given thresholds (fx.thr_bytes / fx.thr_rows, read by the fixture threshold
+-- functions), in its own subtransaction, undone: 'batched' (owner's purge row written, every message kept), 'inline' (no
+-- purge row, no message left), 'failed' (not success), 'other'
+CREATE FUNCTION pg_temp.off_path(k text, inst text, tb bigint, tr bigint) RETURNS text LANGUAGE plpgsql AS $h$
+DECLARE o jsonb; m0 bigint := pg_temp.msgs_of(k); r text;
+BEGIN
+  BEGIN
+    PERFORM set_config('fx.thr_bytes', tb::text, true);
+    PERFORM set_config('fx.thr_rows', tr::text, true);
+    o := pg_temp.off(k, inst);
+    r := CASE WHEN o ->> 'success' IS DISTINCT FROM 'true' THEN 'failed'
+              WHEN EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f(k)) AND pg_temp.msgs_of(k) = m0 THEN 'batched'
+              WHEN NOT EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f(k)) AND pg_temp.msgs_of(k) = 0 THEN 'inline'
+              ELSE 'other' END;
+    RAISE EXCEPTION 'undo-cell';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-cell' THEN r := 'ERROR ' || SQLSTATE; END IF;
+  END;
+  RETURN r;
+END $h$;
+-- the stored body bytes and the message + message-file rows of user k, as the turn-off counts them
+CREATE FUNCTION pg_temp.off_bytes(k text) RETURNS bigint LANGUAGE sql VOLATILE AS $h$
+  SELECT coalesce(sum(pg_column_size(m.body_text)), 0) FROM public.cloud_messages m WHERE m.owner_user_id = pg_temp.f(k)
+$h$;
+CREATE FUNCTION pg_temp.off_rows(k text) RETURNS bigint LANGUAGE sql VOLATILE AS $h$
+  SELECT (SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = pg_temp.f(k))
+       + (SELECT count(*) FROM public.cloud_message_files f WHERE f.owner_user_id = pg_temp.f(k))
+$h$;
 -- service_role call of the purge
 CREATE FUNCTION pg_temp.purge(run text, dry boolean, lim int) RETURNS jsonb LANGUAGE sql AS $h$
   SELECT pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.cloud_off_purge(%L::uuid, %L::boolean, %L::integer)', pg_temp.s(run), dry, lim), 'service_role'))

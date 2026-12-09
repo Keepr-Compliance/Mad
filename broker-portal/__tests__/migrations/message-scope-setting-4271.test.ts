@@ -4,8 +4,8 @@
  * 1. The harness folder backlog-4271-s3a is registered in every list a harness folder must be in: roles.py FOLDERS,
  *    result_detail.py SHARED and DBWIDE, the call-shape declaration, the apply-wrapper CASES and the CI gate lines.
  *    Three of those lists have no test of their own that sees a missing folder.
- * 2. The turn-off byte threshold: while the generator's THRESHOLD is the placeholder, the migration carries the marker
- *    and its dry-run-only refusal, and the production post-check pins "threshold set" (which reads false until then).
+ * 2. The turn-off thresholds: the generator's THRESHOLD_BYTES and THRESHOLD_ROWS are the values in the migration's two
+ *    threshold functions, the turn-off compares against both (either one over), and the production post-check pins both.
  * 3. The migration's service_role functions name none of the 19 relations of service-role-revoke-4265.test.ts, and the
  *    level is written only through the setter's flag.
  */
@@ -96,24 +96,35 @@ describe('BACKLOG-4271 S3-A: the volume harness folder is in every list', () => 
   });
 });
 
-describe('BACKLOG-4271 S3-A: the turn-off byte threshold', () => {
-  const placeholder = /^THRESHOLD = None$/m.test(GEN);
+describe('BACKLOG-4271 S3-A: the turn-off thresholds', () => {
+  const num = (name: string): string => {
+    const m = new RegExp(`^${name} = ([1-9][0-9]*)$`, 'm').exec(GEN);
+    expect(m).not.toBeNull();
+    return (m as RegExpExecArray)[1];
+  };
+  const fnBody = (name: string): string => {
+    const start = MIG.indexOf(`CREATE OR REPLACE FUNCTION public.${name}() RETURNS bigint`);
+    expect(start).toBeGreaterThan(0);
+    const open = MIG.indexOf('AS $f$', start) + 'AS $f$'.length;
+    return MIG.slice(open, MIG.indexOf('$f$;', open)).trim();
+  };
 
-  it('the generator either keeps the placeholder or sets a positive whole number', () => {
-    expect(placeholder || /^THRESHOLD = [1-9][0-9]*$/m.test(GEN)).toBe(true);
+  it('the generator sets both as positive whole numbers and the migration functions return them', () => {
+    expect(fnBody('_cloud_off_inline_max_bytes')).toBe(`SELECT ${num('THRESHOLD_BYTES')}::bigint`);
+    expect(fnBody('_cloud_off_inline_max_rows')).toBe(`SELECT ${num('THRESHOLD_ROWS')}::bigint`);
   });
 
-  it('the placeholder marker and the dry-run-only refusal are in the migration exactly while the placeholder is', () => {
-    const marker = (MIG.match(/S3A_THRESHOLD_PLACEHOLDER/g) ?? []).length;
-    const refusal = ["bad := bad || 'threshold not set'::text;", "bad := bad || 'threshold not set (test database)'::text;",
-      "bad := bad || 'threshold not set (tracker rows)'::text;"].every((x) => MIG.split(x).length === 2);
-    expect(`${placeholder} ${marker} ${refusal}`).toBe(placeholder ? 'true 2 true' : 'false 0 false');
+  it('the turn-off takes the batched path when either term is over, and only with a live erase job', () => {
+    expect(MIG).toContain('v_batched := (v_bytes > public._cloud_off_inline_max_bytes() OR v_rows > public._cloud_off_inline_max_rows())\n'
+      + '               AND public._cloud_erase_job_live();');
   });
 
-  it('the production post-check of 20261209100000 pins the threshold as set', () => {
+  it('the production post-check of 20261209100000 pins both values', () => {
     const pc = read('supabase/tests/backlog-4263-prod/postcheck-20261209100000.sql');
-    expect(pc).toContain('turn-off byte threshold set');
-    expect(pc).toContain("strpos(p.prosrc, 'S3A_THRESHOLD_PLACEHOLDER') = 0");
+    expect(pc).toContain(`('turn-off byte threshold set', 'true')`);
+    expect(pc).toContain(`('turn-off row threshold set', 'true')`);
+    expect(pc).toContain(`strpos(p.prosrc, 'SELECT ${num('THRESHOLD_BYTES')}::bigint') > 0`);
+    expect(pc).toContain(`strpos(p.prosrc, 'SELECT ${num('THRESHOLD_ROWS')}::bigint') > 0`);
   });
 });
 

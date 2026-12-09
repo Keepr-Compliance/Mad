@@ -10,7 +10,9 @@ DO $pre4271s3arb$
 DECLARE bad text[] := '{}'; v text;
 BEGIN
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()'));
-  IF v IS DISTINCT FROM '551272ccf79de3cc44059a2aaddfda72' THEN bad := bad || ('_cloud_off_inline_max_bytes ' || coalesce(v, 'missing')); END IF;
+  IF v IS DISTINCT FROM 'fbf73d1354c48367a0fb7dfec0440653' THEN bad := bad || ('_cloud_off_inline_max_bytes ' || coalesce(v, 'missing')); END IF;
+  v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()'));
+  IF v IS DISTINCT FROM '8c423f0b54490d40bf64a12a8ed0c8df' THEN bad := bad || ('_cloud_off_inline_max_rows ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_scope_notice_current()'));
   IF v IS DISTINCT FROM 'fec954e3b0179e1aa32dd80f4805d50b' THEN bad := bad || ('_cloud_scope_notice_current ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_erase_job_live()'));
@@ -24,7 +26,7 @@ BEGIN
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'));
   IF v IS DISTINCT FROM '00f3f758ac7a8827141f117bc431775e' THEN bad := bad || ('get_my_cloud_autosave_state ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)'));
-  IF v IS DISTINCT FROM 'd3205065d4bfd7f51f1be983b51c2d42' THEN bad := bad || ('set_my_cloud_autosave ' || coalesce(v, 'missing')); END IF;
+  IF v IS DISTINCT FROM 'a24848f4d61353f179068e315c2e6e40' THEN bad := bad || ('set_my_cloud_autosave ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_off_purge(uuid,boolean,integer)'));
   IF v IS DISTINCT FROM 'a2779a66749fe4f60398d5ac1a09d311' THEN bad := bad || ('cloud_off_purge ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)'));
@@ -172,6 +174,7 @@ DROP FUNCTION public.set_my_cloud_message_scope(uuid,uuid,text,integer,integer,i
 DROP FUNCTION public._cloud_scope_ready();
 DROP FUNCTION public._cloud_erase_job_live();
 DROP FUNCTION public._cloud_scope_notice_current();
+DROP FUNCTION public._cloud_off_inline_max_rows();
 DROP FUNCTION public._cloud_off_inline_max_bytes();
 DROP TABLE public.cloud_off_purges;
 DROP TABLE public.cloud_account_notices;
@@ -195,6 +198,7 @@ BEGIN
     ('public.get_my_cloud_autosave_state() body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()')) IS NOT DISTINCT FROM 'b6218470f03cbd8e63cd26d82106e8f9'),
     ('public.set_my_cloud_autosave(uuid,boolean,integer,uuid) body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)')) IS NOT DISTINCT FROM '4af58ae42a0b2bb90deec5793599f704'),
     ('_cloud_off_inline_max_bytes gone', pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()') IS NULL),
+    ('_cloud_off_inline_max_rows gone', pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()') IS NULL),
     ('_cloud_scope_notice_current gone', pg_catalog.to_regprocedure('public._cloud_scope_notice_current()') IS NULL),
     ('_cloud_erase_job_live gone', pg_catalog.to_regprocedure('public._cloud_erase_job_live()') IS NULL),
     ('_cloud_scope_ready gone', pg_catalog.to_regprocedure('public._cloud_scope_ready()') IS NULL),

@@ -456,7 +456,14 @@ describe('BACKLOG-4263 call shape', () => {
     'harness-s3a-c6-setter_not_definer.sql': 'rolled_back',
     'harness-s3a-c6-step_written_elsewhere.sql': 'rolled_back',
     'harness-s3a-controls-active_copy.sql': 'rolled_back',
+    'harness-s3a-controls-and_not_or.sql': 'rolled_back',
     'harness-s3a-controls-batched_no_job.sql': 'rolled_back',
+    'harness-s3a-controls-bytes_ge.sql': 'rolled_back',
+    'harness-s3a-controls-bytes_without_job.sql': 'rolled_back',
+    'harness-s3a-controls-claim_no_caller_check.sql': 'rolled_back',
+    'harness-s3a-controls-claim_no_lease.sql': 'rolled_back',
+    'harness-s3a-controls-done_no_caller_check.sql': 'rolled_back',
+    'harness-s3a-controls-done_no_status_guard.sql': 'rolled_back',
     'harness-s3a-controls-expire_raise_only.sql': 'rolled_back',
     'harness-s3a-controls-fix.sql': 'rolled_back',
     'harness-s3a-controls-flag_left_on.sql': 'rolled_back',
@@ -473,8 +480,13 @@ describe('BACKLOG-4263 call shape', () => {
     'harness-s3a-controls-off_no_reset.sql': 'rolled_back',
     'harness-s3a-controls-on_no_purge_check.sql': 'rolled_back',
     'harness-s3a-controls-purge_all_owners.sql': 'rolled_back',
+    'harness-s3a-controls-purge_row_outside_unit.sql': 'rolled_back',
     'harness-s3a-controls-ready_nocoalesce.sql': 'rolled_back',
     'harness-s3a-controls-ready_noswitch.sql': 'rolled_back',
+    'harness-s3a-controls-rows_across_owners.sql': 'rolled_back',
+    'harness-s3a-controls-rows_ge.sql': 'rolled_back',
+    'harness-s3a-controls-rows_term_removed.sql': 'rolled_back',
+    'harness-s3a-controls-rows_without_job.sql': 'rolled_back',
     'harness-s3a-r0.sql': 'rolled_back',
     'harness-s3a-rollback-alone.sql': 'rolled_back',
     'harness-s3a-rollback-owed.sql': 'rolled_back',
@@ -505,7 +517,7 @@ describe('BACKLOG-4263 call shape', () => {
     const files = readdirSync(join(T, 'backlog-4271-s3a')).filter((f) => f.endsWith('.sql')).sort();
     expect(files).toEqual(Object.keys(S3A_4271).sort());
     for (const [f, kind] of Object.entries(S3A_4271)) expect(`${f} ${problems(kind, read(`backlog-4271-s3a/${f}`)).join('; ')}`).toBe(`${f} `);
-    expect(Object.values(S3A_4271).filter((k) => k === 'rolled_back').length).toBe(35);
+    expect(Object.values(S3A_4271).filter((k) => k === 'rolled_back').length).toBe(47);
     expect(Object.values(S3A_4271).filter((k) => k === 'commits').length).toBe(2);
     const ts = readdirSync(join(T, 'backlog-4271-s3a/two-session')).filter((f) => f.endsWith('.sql')).sort();
     expect(ts).toEqual(Object.keys(S3A_4271_TS).sort());

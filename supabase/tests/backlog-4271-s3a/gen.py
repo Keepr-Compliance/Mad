@@ -23,8 +23,7 @@ Writes, from lib/ddl.sql, lib/functions.sql and the migrations that last wrote t
 `python3 gen.py selftest`      the reporter on transcribed real answers, then mutations of the generated texts
 `python3 gen.py selftest --control-green-ok`   the selftest's own control: it must exit 1
 
-The byte threshold for the turn-off purge is THRESHOLD below. While it is None the migration carries the marker
-S3A_THRESHOLD_PLACEHOLDER and its pre-check refuses every database but the dry-run database.
+The turn-off's two thresholds are THRESHOLD_BYTES and THRESHOLD_ROWS below (set from PR-0's volume measurement).
 """
 import difflib
 import hashlib
@@ -46,13 +45,17 @@ md5 = lambda s: hashlib.md5(s.encode('utf-8')).hexdigest()
 rd = lambda p: open(os.path.join(REPO, p), encoding='utf-8').read()
 lit = lambda s: s.replace("'", "''")
 
-# ------------------------------------------------------------------------------------------------ the threshold
-# Bytes of stored message bodies (sum of pg_column_size(body_text)) above which a turn-off leaves the messages to the
-# erase job's purge, and the most one purge call deletes past its first row. PR-0 (BACKLOG-4271 S3-A) measures it.
-THRESHOLD = None
-PLACEHOLDER_MARK = 'S3A_THRESHOLD_PLACEHOLDER'
-THRESHOLD_SQL = (f'0::bigint  /*{PLACEHOLDER_MARK}: set by the S3-A volume measurement before merge*/' if THRESHOLD is None
-                 else f'{int(THRESHOLD)}::bigint')
+# ------------------------------------------------------------------------------------------------ the thresholds
+# A turn-off leaves the owner's messages to the erase job's purge (while the job runs live) when EITHER the owner's stored
+# message body bytes (sum of pg_column_size(body_text)) exceed THRESHOLD_BYTES OR the owner's message rows plus message
+# file rows exceed THRESHOLD_ROWS. THRESHOLD_BYTES is also the most one purge call deletes past its first row (decision 8).
+# Values from PR-0's volume measurement on the dry-run database, 2026-12-09 03:43-03:46 UTC (tracker d3990137):
+#   bytes: largest passing tier t2 (409,728,000 stored bytes, 2,941 ms in one call) halved;
+#   rows:  owner G, 100,000 message rows (one link each) in 3,081 ms; rows that fit the 3,000 ms budget, linear,
+#          100,000 * 3,000 / 3,081 = 97,371, halved = 48,685.
+THRESHOLD_BYTES = 204864000
+THRESHOLD_ROWS = 48685
+assert THRESHOLD_BYTES == 409728000 // 2 and THRESHOLD_ROWS == (100000 * 3000 // 3081) // 2
 HOSTED_SPLIT = "('53a38518' || '7695375e2e8695625a20a77a')"   # the hosted test database's marker row, written split
 NAS_MARKER = "md5(u.id::text) = 'bbde4ef0aae0710f8ce0c22454224882'"   # the dry-run database's marker row
 
@@ -102,11 +105,13 @@ for _k, _s in OLD.items():
 
 # ------------------------------------------------------------------------------------------------ new statements
 DDL = rd(f'{REL}/lib/ddl.sql')
-FUNCS = rd(f'{REL}/lib/functions.sql').replace('@@THRESHOLD@@', THRESHOLD_SQL)
+FUNCS = (rd(f'{REL}/lib/functions.sql').replace('@@THRESHOLD_BYTES@@', f'{int(THRESHOLD_BYTES)}::bigint')
+         .replace('@@THRESHOLD_ROWS@@', f'{int(THRESHOLD_ROWS)}::bigint'))
 assert '@@' not in FUNCS
 # name -> (regprocedure text, security definer, the one API role holding EXECUTE or None)
 FN = {
     '_cloud_off_inline_max_bytes': ('public._cloud_off_inline_max_bytes()', False, None),
+    '_cloud_off_inline_max_rows': ('public._cloud_off_inline_max_rows()', False, None),
     '_cloud_scope_notice_current': ('public._cloud_scope_notice_current()', False, None),
     '_cloud_erase_job_live': ('public._cloud_erase_job_live()', False, None),
     '_cloud_scope_ready': ('public._cloud_scope_ready()', False, None),
@@ -166,26 +171,11 @@ NAMERS = {
     'scope_generation': ['get_my_cloud_autosave_state', 'set_my_cloud_autosave', 'set_my_cloud_message_scope'],
     'cloud_account_notices': ['cloud_account_notice_claim', 'cloud_account_notice_done', 'set_my_cloud_message_scope'],
     '_cloud_off_inline_max_bytes': ['cloud_off_purge', 'set_my_cloud_autosave'],
+    '_cloud_off_inline_max_rows': ['set_my_cloud_autosave'],
 }
 for _w, _names in NAMERS.items():
     _got = sorted(n for n in STMT if _w in body(STMT[n]))
     assert _got == sorted(_names), ('namers differ from the bodies', _w, _got)
-PLACEHOLDER_REFUSAL = (f"""  -- {PLACEHOLDER_MARK}: the turn-off byte threshold is not set yet; this text applies on the dry-run database only.
-  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE {NAS_MARKER}) THEN
-    bad := bad || 'threshold not set'::text;
-  END IF;
-  IF EXISTS (SELECT 1 FROM auth.users u WHERE md5(u.id::text) = {HOSTED_SPLIT}) THEN
-    bad := bad || 'threshold not set (test database)'::text;
-  END IF;
-  IF pg_catalog.to_regclass('public.pm_backlog_items') IS NOT NULL THEN
-    EXECUTE 'SELECT count(*) FROM public.pm_backlog_items' INTO n;
-  END IF;
-  IF n > 100 OR coalesce((SELECT s.n_live_tup FROM pg_catalog.pg_stat_user_tables s WHERE s.relid = pg_catalog.to_regclass('public.pm_backlog_items')), 0) > 100 THEN
-    bad := bad || 'threshold not set (tracker rows)'::text;
-  END IF;
-""" if THRESHOLD is None else '')
-PLACEHOLDER_REFUSALS = ["bad := bad || 'threshold not set'::text;", "bad := bad || 'threshold not set (test database)'::text;",
-                        "bad := bad || 'threshold not set (tracker rows)'::text;"]
 
 
 def regp(n):
@@ -193,7 +183,7 @@ def regp(n):
 
 
 PRE = f"""DO $pre4271s3a$
-DECLARE r record; bad text[] := '{{}}'; v text;{' n bigint := 0;' if THRESHOLD is None else ''}
+DECLARE r record; bad text[] := '{{}}'; v text;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
 {(','+chr(10)).join(f"      ('{s}', '{OLD_MD5[s]}')" for s in OLD)}
@@ -212,7 +202,7 @@ BEGIN
      OR {' OR '.join(f"pg_catalog.to_regprocedure('{regp(n)}') IS NOT NULL" for n in NEW_FN)} THEN
     bad := bad || 'objects of {V} already present'::text;
   END IF;
-{PLACEHOLDER_REFUSAL}  IF cardinality(bad) > 0 THEN
+  IF cardinality(bad) > 0 THEN
     RAISE EXCEPTION 'BACKLOG-4271 S3-A {V}: the database is not at the state this migration needs: %', bad;
   END IF;
 END
@@ -509,6 +499,57 @@ CREATE FUNCTION pg_temp.loose(k text, inst text, lid text, kb int) RETURNS uuid 
           now() - interval '1 day', 'all')
   RETURNING pg_temp.put(lid, id)
 $h$;
+-- one SELECT as database role dbr while the request claims say role cr (to reach a body's own caller check past the
+-- EXECUTE grant); same shape and answer as pg_temp.call_as
+CREATE FUNCTION pg_temp.call_claim(dbr text, cr text, q text) RETURNS text LANGUAGE plpgsql AS $h$
+DECLARE j jsonb;
+BEGIN
+  BEGIN
+    PERFORM set_config('request.jwt.claims', json_build_object('role', cr)::text, true);
+    PERFORM set_config('request.jwt.claim.sub', '', true);
+    PERFORM set_config('request.jwt.claim.role', cr, true);
+    EXECUTE format('SET LOCAL ROLE %I', dbr);
+    EXECUTE q INTO j;
+    EXECUTE 'RESET ROLE';
+    PERFORM pg_temp.clear_claims();
+    RETURN coalesce(j::text, 'null');
+  EXCEPTION WHEN OTHERS THEN
+    EXECUTE 'RESET ROLE';
+    PERFORM pg_temp.clear_claims();
+    RETURN 'ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200);
+  END;
+END $h$;
+CREATE FUNCTION pg_temp.deals_of(k text) RETURNS bigint LANGUAGE sql VOLATILE AS $h$
+  SELECT count(*) FROM public.cloud_deals d WHERE d.owner_user_id = pg_temp.f(k)
+$h$;
+-- the turn-off's path for user k at the given thresholds (fx.thr_bytes / fx.thr_rows, read by the fixture threshold
+-- functions), in its own subtransaction, undone: 'batched' (owner's purge row written, every message kept), 'inline' (no
+-- purge row, no message left), 'failed' (not success), 'other'
+CREATE FUNCTION pg_temp.off_path(k text, inst text, tb bigint, tr bigint) RETURNS text LANGUAGE plpgsql AS $h$
+DECLARE o jsonb; m0 bigint := pg_temp.msgs_of(k); r text;
+BEGIN
+  BEGIN
+    PERFORM set_config('fx.thr_bytes', tb::text, true);
+    PERFORM set_config('fx.thr_rows', tr::text, true);
+    o := pg_temp.off(k, inst);
+    r := CASE WHEN o ->> 'success' IS DISTINCT FROM 'true' THEN 'failed'
+              WHEN EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f(k)) AND pg_temp.msgs_of(k) = m0 THEN 'batched'
+              WHEN NOT EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f(k)) AND pg_temp.msgs_of(k) = 0 THEN 'inline'
+              ELSE 'other' END;
+    RAISE EXCEPTION 'undo-cell';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-cell' THEN r := 'ERROR ' || SQLSTATE; END IF;
+  END;
+  RETURN r;
+END $h$;
+-- the stored body bytes and the message + message-file rows of user k, as the turn-off counts them
+CREATE FUNCTION pg_temp.off_bytes(k text) RETURNS bigint LANGUAGE sql VOLATILE AS $h$
+  SELECT coalesce(sum(pg_column_size(m.body_text)), 0) FROM public.cloud_messages m WHERE m.owner_user_id = pg_temp.f(k)
+$h$;
+CREATE FUNCTION pg_temp.off_rows(k text) RETURNS bigint LANGUAGE sql VOLATILE AS $h$
+  SELECT (SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = pg_temp.f(k))
+       + (SELECT count(*) FROM public.cloud_message_files f WHERE f.owner_user_id = pg_temp.f(k))
+$h$;
 -- service_role call of the purge
 CREATE FUNCTION pg_temp.purge(run text, dry boolean, lim int) RETURNS jsonb LANGUAGE sql AS $h$
   SELECT pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.cloud_off_purge(%L::uuid, %L::boolean, %L::integer)', pg_temp.s(run), dry, lim), 'service_role'))
@@ -801,19 +842,23 @@ UNITS = [
          "jsonb_build_object('fx', fx, 'a', pa1 LIKE 'ERR 42501 %', 'b', pa2 LIKE 'ERR 22023 %', 'c', pa3 LIKE 'ERR 22023 %', 'd', pa4 LIKE 'ERR 22023 %', 'e', pa5 LIKE 'ERR 42501 %', 'f_state', pf ->> 'state', 'f_rows', (pf ->> 'rows')::int)"),
     # ACID: the batched turn-off is one unit (settings, purge row, deals) and the setter is one unit (level, notice,
     # request): undone together
-    unit('ACID_units_undone_together', 'o jsonb; a jsonb; inner_ok boolean; gone boolean; rq_set boolean; rq_off boolean;',
+    unit('ACID_units_undone_together', 'a jsonb; s0 jsonb; o jsonb; s1 jsonb; m0 bigint; d0 bigint; rq boolean; fx bigint;',
          "      PERFORM pg_temp.loose('A', 'IA', 'L5', 8);\n      PERFORM pg_temp.ready();\n"
-         "      BEGIN\n        a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);\n        rq_set := pg_temp.req_live();   -- expired by the setter, row kept\n"
-         "        o := pg_temp.off('A', 'IA');\n        rq_off := pg_temp.req_live();   -- the turn-off deletes the caller's requests: NULL\n"
-         "        inner_ok := a ->> 'ok' = 'true' AND o ->> 'success' = 'true'\n"
-         "                    AND EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f('A'))\n"
-         "                    AND pg_temp.notices('A') = '[\"level_raised\"]' AND rq_set IS FALSE AND rq_off IS NULL;\n"
-         "        RAISE EXCEPTION 'undo-inner';\n"
-         "      EXCEPTION WHEN OTHERS THEN IF SQLERRM <> 'undo-inner' THEN RAISE; END IF;\n      END;\n"
-         "      gone := (pg_temp.srow('A') ->> 'enabled')::boolean AND pg_temp.srow('A') ->> 'scope' = 'deal' AND (pg_temp.srow('A') ->> 'gen')::int = 0\n"
-         "              AND NOT EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f('A'))\n"
-         "              AND pg_temp.notices('A') = '[]' AND pg_temp.req_live() AND pg_temp.msgs_of('A') = 2;\n",
-         "inner_ok AND gone", "jsonb_build_object('inner_ok', inner_ok, 'gone', gone, 'rq_set', rq_set, 'rq_off', rq_off, 'a_ok', a -> 'ok', 'o_success', o -> 'success')"),
+         "      a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);\n      PERFORM pg_temp.req_copy('RA');   -- a pending request after the setter\n"
+         "      fx := (SELECT count(*) FROM public.cloud_off_purges);\n"
+         "      s0 := pg_temp.srow('A');\n      m0 := pg_temp.msgs_of('A');\n      d0 := pg_temp.deals_of('A');\n"
+         "      -- DECLARED FIXTURE (this unit only, undone with it): a failure inside the turn-off's unit, at its delete of the\n"
+         "      -- owner's removed-install rows (after the purge row, the deals and the level reset; before the AI-app disconnect)\n"
+         "      CREATE FUNCTION public.fx4271s3a_fail() RETURNS trigger LANGUAGE plpgsql AS $t$ BEGIN RAISE EXCEPTION 'fx4271s3a injected failure'; END $t$;\n"
+         "      CREATE TRIGGER fx4271s3a_fail BEFORE DELETE ON public.cloud_removed_installs FOR EACH STATEMENT EXECUTE FUNCTION public.fx4271s3a_fail();\n"
+         "      o := pg_temp.off('A', 'IA');\n      s1 := pg_temp.srow('A');\n      rq := pg_temp.live_req('RA');\n",
+         "fx = 0 AND a ->> 'ok' = 'true' AND o ->> 'success' = 'false' AND o ->> 'error' = 'turn_off_failed'"
+         " AND NOT EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f('A'))"
+         " AND s1 = s0 AND (s1 ->> 'enabled')::boolean AND s1 ->> 'scope' = 'all' AND (s1 ->> 'gen')::int = 1"
+         " AND pg_temp.msgs_of('A') = m0 AND m0 = 2 AND pg_temp.deals_of('A') = d0 AND d0 = 1 AND rq IS TRUE"
+         " AND pg_temp.notices('A') = '[\"level_raised\"]'",
+         "jsonb_build_object('fx', fx, 'a_ok', a -> 'ok', 'o', o, 'owed', EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f('A')),"
+         " 's0', s0, 's1', s1, 'm0', m0, 'm1', pg_temp.msgs_of('A'), 'd0', d0, 'd1', pg_temp.deals_of('A'), 'rq', rq)"),
     # C-R4: account deletion removes the owner's messages, notices, owed purge and settings by their own keys
     unit('R4_account_deletion', 'a jsonb;',
          "      PERFORM pg_temp.ready();\n      a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);\n      PERFORM pg_temp.loose('A', 'IA', 'L6', 1);\n"
@@ -833,6 +878,98 @@ UNITS = [
          "fx = 0 AND nc IS NOT NULL AND jsonb_array_length(pg_temp.j(nc)) = 1 AND att = 1 AND nd = 'true'"
          " AND (SELECT n.status FROM public.cloud_account_notices n WHERE n.id = nid) = 'sent'",
          "jsonb_build_object('fx', fx, 'claimed', jsonb_array_length(pg_temp.j(nc)), 'att', att, 'done', nd = 'true', 'done_answer', left(nd, 120))"),
+    # a second done with the same attempts answers false and changes nothing (the status guard)
+    unit('NOTICE2_done_twice', 'a jsonb; fx bigint; nid uuid; att int; d1 text; d2 text; st text; le text;',
+         "      PERFORM pg_temp.ready();\n"
+         "      fx := (SELECT count(*) FROM public.cloud_account_notices n WHERE n.status = 'due');\n"
+         "      a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);\n"
+         "      IF fx = 0 THEN PERFORM pg_temp.call_as(NULL, 'SELECT public.cloud_account_notice_claim(10)', 'service_role'); END IF;\n"
+         "      SELECT n.id, n.attempts INTO nid, att FROM public.cloud_account_notices n WHERE n.user_id = pg_temp.f('A');\n"
+         "      d1 := pg_temp.call_as(NULL, format('SELECT to_jsonb(public.cloud_account_notice_done(%L::uuid, %s, %L, NULL))', nid, att, 'sent'), 'service_role');\n"
+         "      d2 := pg_temp.call_as(NULL, format('SELECT to_jsonb(public.cloud_account_notice_done(%L::uuid, %s, %L, %L))', nid, att, 'failed', 'second'), 'service_role');\n"
+         "      SELECT n.status, n.last_error INTO st, le FROM public.cloud_account_notices n WHERE n.id = nid;\n",
+         "fx = 0 AND att = 1 AND d1 = 'true' AND d2 = 'false' AND st = 'sent' AND le IS NULL",
+         "jsonb_build_object('fx', fx, 'att', att, 'd1', left(d1, 80), 'd2', left(d2, 80), 'status', st, 'last_error', le)"),
+    # a second claim inside the lease returns nothing (the lease condition)
+    unit('NOTICE3_claim_in_lease', 'a jsonb; fx bigint; cl1 text; cl2 text; att int;',
+         "      PERFORM pg_temp.ready();\n"
+         "      fx := (SELECT count(*) FROM public.cloud_account_notices n WHERE n.status = 'due');\n"
+         "      a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);\n"
+         "      IF fx = 0 THEN\n"
+         "        cl1 := pg_temp.call_as(NULL, 'SELECT public.cloud_account_notice_claim(10)', 'service_role');\n"
+         "        cl2 := pg_temp.call_as(NULL, 'SELECT public.cloud_account_notice_claim(10)', 'service_role');\n"
+         "      END IF;\n"
+         "      SELECT n.attempts INTO att FROM public.cloud_account_notices n WHERE n.user_id = pg_temp.f('A');\n",
+         "fx = 0 AND jsonb_array_length(pg_temp.j(cl1)) = 1 AND jsonb_array_length(pg_temp.j(cl2)) = 0 AND att = 1",
+         "jsonb_build_object('fx', fx, 'claimed_first', jsonb_array_length(pg_temp.j(cl1)), 'claimed_second', jsonb_array_length(pg_temp.j(cl2)), 'att', att)"),
+    # the bodies' own caller check: a database role that holds EXECUTE, with request claims of another API role, is refused
+    # 42501 'Unauthorized' by both (the EXECUTE grants alone are GRANT1's)
+    unit('NOTICE4_job_role_only', 'a jsonb; nid uuid; cl4 text; dn4 text; st text;',
+         "      PERFORM pg_temp.ready();\n"
+         "      a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);\n"
+         "      SELECT n.id INTO nid FROM public.cloud_account_notices n WHERE n.user_id = pg_temp.f('A');\n"
+         "      cl4 := pg_temp.call_claim('service_role', 'authenticated', 'SELECT public.cloud_account_notice_claim(10)');\n"
+         "      dn4 := pg_temp.call_claim('service_role', 'authenticated', format('SELECT to_jsonb(public.cloud_account_notice_done(%L::uuid, 0, %L, NULL))', nid, 'sent'));\n"
+         "      SELECT n.status INTO st FROM public.cloud_account_notices n WHERE n.id = nid;\n",
+         "nid IS NOT NULL AND cl4 LIKE 'ERR 42501 Unauthorized%' AND dn4 LIKE 'ERR 42501 Unauthorized%' AND st = 'due'",
+         "jsonb_build_object('claim_refused', cl4 LIKE 'ERR 42501 Unauthorized%', 'done_refused', dn4 LIKE 'ERR 42501 Unauthorized%', 'done_answer', left(dn4, 80), 'status', st)"),
+    # the turn-off's choice of path (row term, BACKLOG-4271 S3-A round 5): A holds the linked message and three loose ones;
+    # a live run with the scope step; each cell sets its thresholds and reads the path (pg_temp.off_path). Boundaries swept:
+    # one below, at, one above.
+    unit('TERM1_rows_boundary', 'n bigint; b bigint; p1 text; p2 text; p3 text;',
+         "      PERFORM pg_temp.loose('A', 'IA', 'T1a', 1); PERFORM pg_temp.loose('A', 'IA', 'T1b', 1); PERFORM pg_temp.loose('A', 'IA', 'T1c', 1);\n"
+         "      PERFORM pg_temp.run('RT', 'live', 'ok', interval '30 minutes', true);\n"
+         "      n := pg_temp.off_rows('A'); b := pg_temp.off_bytes('A');\n"
+         "      p1 := pg_temp.off_path('A', 'IA', b + 1000000, n - 1);\n      p2 := pg_temp.off_path('A', 'IA', b + 1000000, n);\n"
+         "      p3 := pg_temp.off_path('A', 'IA', b + 1000000, n + 1);\n",
+         "n = 4 AND p1 = 'batched' AND p2 = 'inline' AND p3 = 'inline'",
+         "jsonb_build_object('n', n, 'below', p1, 'at', p2, 'above', p3)"),
+    unit('TERM2_bytes_boundary', 'n bigint; b bigint; p1 text; p2 text; p3 text;',
+         "      PERFORM pg_temp.loose('A', 'IA', 'T2a', 1); PERFORM pg_temp.loose('A', 'IA', 'T2b', 1); PERFORM pg_temp.loose('A', 'IA', 'T2c', 1);\n"
+         "      PERFORM pg_temp.run('RT', 'live', 'ok', interval '30 minutes', true);\n"
+         "      n := pg_temp.off_rows('A'); b := pg_temp.off_bytes('A');\n"
+         "      p1 := pg_temp.off_path('A', 'IA', b - 1, n + 1000);\n      p2 := pg_temp.off_path('A', 'IA', b, n + 1000);\n"
+         "      p3 := pg_temp.off_path('A', 'IA', b + 1, n + 1000);\n",
+         "b > 0 AND p1 = 'batched' AND p2 = 'inline' AND p3 = 'inline'",
+         "jsonb_build_object('b', b, 'below', p1, 'at', p2, 'above', p3)"),
+    unit('TERM3_either_term', 'n bigint; b bigint; p1 text; p2 text; p3 text;',
+         "      PERFORM pg_temp.loose('A', 'IA', 'T3a', 1); PERFORM pg_temp.loose('A', 'IA', 'T3b', 1); PERFORM pg_temp.loose('A', 'IA', 'T3c', 1);\n"
+         "      PERFORM pg_temp.run('RT', 'live', 'ok', interval '30 minutes', true);\n"
+         "      n := pg_temp.off_rows('A'); b := pg_temp.off_bytes('A');\n"
+         "      p1 := pg_temp.off_path('A', 'IA', b, n - 1);   -- rows over, bytes at (not over)\n"
+         "      p2 := pg_temp.off_path('A', 'IA', b - 1, n);   -- bytes over, rows at\n"
+         "      p3 := pg_temp.off_path('A', 'IA', b, n);       -- both at: neither over\n",
+         "p1 = 'batched' AND p2 = 'batched' AND p3 = 'inline'",
+         "jsonb_build_object('rows_over', p1, 'bytes_over', p2, 'neither', p3)"),
+    unit('TERM4_no_live_job', 'n bigint; b bigint; p1 text; p2 text;',
+         "      PERFORM pg_temp.loose('A', 'IA', 'T4a', 1); PERFORM pg_temp.loose('A', 'IA', 'T4b', 1); PERFORM pg_temp.loose('A', 'IA', 'T4c', 1);\n"
+         "      n := pg_temp.off_rows('A'); b := pg_temp.off_bytes('A');\n"
+         "      p1 := pg_temp.off_path('A', 'IA', b + 1000000, n - 1);   -- rows over, no live erase job\n"
+         "      p2 := pg_temp.off_path('A', 'IA', b - 1, n + 1000);      -- bytes over, no live erase job\n",
+         "NOT public._cloud_erase_job_live() AND p1 = 'inline' AND p2 = 'inline'",
+         "jsonb_build_object('rows_over', p1, 'bytes_over', p2)"),
+    # a message file row counts as a row (it goes with its message); DIRECT: one file row of A's linked message
+    unit('TERM5_files_count', 'nm bigint; nf bigint; b bigint; p1 text; p2 text;',
+         "      PERFORM pg_temp.loose('A', 'IA', 'T5a', 1); PERFORM pg_temp.loose('A', 'IA', 'T5b', 1); PERFORM pg_temp.loose('A', 'IA', 'T5c', 1);\n"
+         "      PERFORM pg_temp.run('RT', 'live', 'ok', interval '30 minutes', true);\n"
+         "      INSERT INTO public.cloud_message_files (owner_user_id, cloud_message_id, local_attachment_id, filename, content_hash)\n"
+         "      SELECT m.owner_user_id, m.id, 'fx4271s3a-att', 'fixture.pdf', repeat('a', 64) FROM public.cloud_messages m\n"
+         "       WHERE m.owner_user_id = pg_temp.f('A') AND m.local_message_id = 'fx4271s3a-T5a';\n"
+         "      nm := pg_temp.msgs_of('A'); nf := pg_temp.off_rows('A'); b := pg_temp.off_bytes('A');\n"
+         "      p1 := pg_temp.off_path('A', 'IA', b + 1000000, nm);       -- messages alone at the threshold; the file puts it over\n"
+         "      p2 := pg_temp.off_path('A', 'IA', b + 1000000, nm + 1);   -- messages + file at the threshold\n",
+         "nf = nm + 1 AND p1 = 'batched' AND p2 = 'inline'",
+         "jsonb_build_object('nm', nm, 'nf', nf, 'file_over', p1, 'at', p2)"),
+    # rows are counted for the owner only: B's messages (more than A's) do not count toward A's threshold
+    unit('TERM6_owner_rows_only', 'n bigint; b bigint; p1 text;',
+         "      PERFORM pg_temp.loose('A', 'IA', 'T6a', 1); PERFORM pg_temp.loose('A', 'IA', 'T6b', 1); PERFORM pg_temp.loose('A', 'IA', 'T6c', 1);\n"
+         "      PERFORM pg_temp.loose('B', 'IB', 'T6d', 1); PERFORM pg_temp.loose('B', 'IB', 'T6e', 1); PERFORM pg_temp.loose('B', 'IB', 'T6f', 1);\n"
+         "      PERFORM pg_temp.loose('B', 'IB', 'T6g', 1); PERFORM pg_temp.loose('B', 'IB', 'T6h', 1);\n"
+         "      PERFORM pg_temp.run('RT', 'live', 'ok', interval '30 minutes', true);\n"
+         "      n := pg_temp.off_rows('A'); b := pg_temp.off_bytes('A');\n"
+         "      p1 := pg_temp.off_path('A', 'IA', b + 1000000, n);\n",
+         "n = 4 AND pg_temp.msgs_of('B') = 5 AND p1 = 'inline'",
+         "jsonb_build_object('n', n, 'b_msgs', pg_temp.msgs_of('B'), 'path', p1)"),
     # C-GRANT-1 (in the database): EXECUTE of every new or replaced function; no API privilege on the new tables; no
     # column write on the new columns (SF-1)
     unit('GRANT1_privileges', 'bad text[];',
@@ -887,23 +1024,52 @@ MUTANTS = {
                          'a notice written for a repeated call', ['NOT1_GEN_sequence']),
     'gen_not_raised': ('set_my_cloud_message_scope', 'scope_generation = x.scope_generation + 1, updated_at = now()',
                        'scope_generation = x.scope_generation, updated_at = now()', 'the setter does not raise the generation',
-                       ['NOT1_GEN_sequence', 'OFF2_reset_on_turn_off', 'SET_IMP_refused_before_write', 'ST1_state_keys']),
+                       ['ACID_units_undone_together', 'NOT1_GEN_sequence', 'OFF2_reset_on_turn_off', 'SET_IMP_refused_before_write', 'ST1_state_keys']),
     'off_gen_kept': ('set_my_cloud_autosave', "           scope_generation = x.scope_generation + 1\n", "           scope_generation = x.scope_generation\n",
                      'a turn-off keeps the generation', ['OFF2_reset_on_turn_off', 'NOT1_GEN_sequence']),
     'off_no_reset': ('set_my_cloud_autosave', "       SET message_scope = 'deal', scope_text_days = NULL, scope_email_days = NULL,\n",
                      "       SET scope_text_days = x.scope_text_days, scope_email_days = x.scope_email_days,\n",
                      'a turn-off keeps the level and windows', ['OFF2_reset_on_turn_off']),
     'off_no_delete': ('set_my_cloud_autosave', '    IF NOT v_batched THEN\n      DELETE FROM public.cloud_messages', '    IF false THEN\n      DELETE FROM public.cloud_messages',
-                      'a turn-off leaves the messages', ['R1_turn_off_deletes_in_call', 'PURGE2_no_live_job_in_call']),
+                      'a turn-off leaves the messages', ['R1_turn_off_deletes_in_call', 'PURGE2_no_live_job_in_call', 'TERM1_rows_boundary',
+                                                        'TERM2_bytes_boundary', 'TERM3_either_term', 'TERM4_no_live_job', 'TERM5_files_count',
+                                                        'TERM6_owner_rows_only']),
     'on_no_purge_check': ('set_my_cloud_autosave', "    IF FOUND THEN\n      RETURN jsonb_build_object('success', false, 'error', 'purge_pending');\n    END IF;\n", '',
                           'turning on while a purge is owed', ['PURGE1_batched_turn_off']),
     'batched_no_job': ('set_my_cloud_autosave', ' AND public._cloud_erase_job_live();', ';',
-                       'the batched path without a live erase job', ['OFF2_reset_on_turn_off', 'PURGE2_no_live_job_in_call', 'R1_turn_off_deletes_in_call']),
+                       'the batched path without a live erase job', ['OFF2_reset_on_turn_off', 'PURGE2_no_live_job_in_call', 'R1_turn_off_deletes_in_call',
+                                                                     'TERM4_no_live_job']),
+    'done_no_status_guard': ('cloud_account_notice_done', "     AND n.attempts = p_attempts\n     AND n.status = 'due';", '     AND n.attempts = p_attempts;',
+                             'done without its status guard (a second done rewrites a finished notice)', ['NOTICE2_done_twice']),
+    'claim_no_lease': ('cloud_account_notice_claim', '       AND x.attempts < 5\n       AND (x.lease_until IS NULL OR x.lease_until <= now())\n', '       AND x.attempts < 5\n',
+                       'the claim without its lease condition (a leased notice is claimed again)', ['NOTICE3_claim_in_lease']),
+    'claim_no_caller_check': ('cloud_account_notice_claim', "  IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:account_notice_claim*/\n    RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';\n  END IF;\n", '',
+                              'the claim without its own caller check', ['NOTICE4_job_role_only']),
+    'done_no_caller_check': ('cloud_account_notice_done', "  IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:account_notice_done*/\n    RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';\n  END IF;\n", '',
+                             'done without its own caller check', ['NOTICE4_job_role_only']),
+    'purge_row_outside_unit': ('set_my_cloud_autosave', [('    IF v_batched THEN\n      INSERT INTO public.cloud_off_purges (owner_user_id, bytes) VALUES (v_uid, v_bytes)\n      ON CONFLICT (owner_user_id) DO UPDATE SET bytes = excluded.bytes;                          /*SET:purge_owed*/\n    ELSE\n      DELETE FROM public.cloud_off_purges WHERE owner_user_id = v_uid;                           /*SET:purge_clear*/\n    END IF;\n', ''), ('  -- Off: one unit. Any error undoes all of it and the call is refused.\n  BEGIN\n', '  IF v_batched THEN\n    INSERT INTO public.cloud_off_purges (owner_user_id, bytes) VALUES (v_uid, v_bytes)\n    ON CONFLICT (owner_user_id) DO UPDATE SET bytes = excluded.bytes;                          /*SET:purge_owed*/\n  ELSE\n    DELETE FROM public.cloud_off_purges WHERE owner_user_id = v_uid;                           /*SET:purge_clear*/\n  END IF;\n  -- Off: one unit. Any error undoes all of it and the call is refused.\n  BEGIN\n')],
+                               None, 'the purge-row write moved above the turn-off unit (a failed turn-off leaves a purge owed)',
+                               ['ACID_units_undone_together']),
+    'rows_term_removed': ('set_my_cloud_autosave', '  v_batched := (v_bytes > public._cloud_off_inline_max_bytes() OR v_rows > public._cloud_off_inline_max_rows())\n               AND public._cloud_erase_job_live();', '  v_batched := (v_bytes > public._cloud_off_inline_max_bytes())\n               AND public._cloud_erase_job_live();',
+            'the row term removed', ['TERM1_rows_boundary', 'TERM3_either_term', 'TERM5_files_count']),
+    'bytes_ge': ('set_my_cloud_autosave', '  v_batched := (v_bytes > public._cloud_off_inline_max_bytes() OR v_rows > public._cloud_off_inline_max_rows())\n               AND public._cloud_erase_job_live();', '  v_batched := (v_bytes >= public._cloud_off_inline_max_bytes() OR v_rows > public._cloud_off_inline_max_rows())\n               AND public._cloud_erase_job_live();',
+            'the byte term as >=', ['TERM2_bytes_boundary', 'TERM3_either_term']),
+    'rows_ge': ('set_my_cloud_autosave', '  v_batched := (v_bytes > public._cloud_off_inline_max_bytes() OR v_rows > public._cloud_off_inline_max_rows())\n               AND public._cloud_erase_job_live();', '  v_batched := (v_bytes > public._cloud_off_inline_max_bytes() OR v_rows >= public._cloud_off_inline_max_rows())\n               AND public._cloud_erase_job_live();',
+            'the row term as >=', ['TERM1_rows_boundary', 'TERM3_either_term', 'TERM5_files_count', 'TERM6_owner_rows_only']),
+    'and_not_or': ('set_my_cloud_autosave', '  v_batched := (v_bytes > public._cloud_off_inline_max_bytes() OR v_rows > public._cloud_off_inline_max_rows())\n               AND public._cloud_erase_job_live();', '  v_batched := (v_bytes > public._cloud_off_inline_max_bytes() AND v_rows > public._cloud_off_inline_max_rows())\n               AND public._cloud_erase_job_live();',
+            'AND in place of OR between the terms', ['PURGE1_batched_turn_off', 'TERM1_rows_boundary', 'TERM2_bytes_boundary', 'TERM3_either_term', 'TERM5_files_count']),
+    'bytes_without_job': ('set_my_cloud_autosave', '  v_batched := (v_bytes > public._cloud_off_inline_max_bytes() OR v_rows > public._cloud_off_inline_max_rows())\n               AND public._cloud_erase_job_live();', '  v_batched := v_bytes > public._cloud_off_inline_max_bytes() OR v_rows > public._cloud_off_inline_max_rows()\n               AND public._cloud_erase_job_live();',
+            'the parentheses dropped: bytes over sends to the purge without a live job', ['OFF2_reset_on_turn_off', 'PURGE2_no_live_job_in_call', 'R1_turn_off_deletes_in_call', 'TERM4_no_live_job']),
+    'rows_without_job': ('set_my_cloud_autosave', '  v_batched := (v_bytes > public._cloud_off_inline_max_bytes() OR v_rows > public._cloud_off_inline_max_rows())\n               AND public._cloud_erase_job_live();', '  v_batched := (v_bytes > public._cloud_off_inline_max_bytes() AND public._cloud_erase_job_live())\n               OR v_rows > public._cloud_off_inline_max_rows();',
+            'rows over sends to the purge without a live job', ['TERM4_no_live_job']),
+    'rows_across_owners': ('set_my_cloud_autosave', '  v_rows := v_rows + (SELECT count(*) FROM public.cloud_message_files f WHERE f.owner_user_id = v_uid);   /*SET:rows*/\n', "  v_rows := v_rows + (SELECT count(*) FROM public.cloud_message_files f WHERE f.owner_user_id = v_uid);   /*SET:rows*/\n  v_rows := (SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id IN (SELECT u.id FROM auth.users u WHERE u.email LIKE 'fx4271s3a-%'));\n",
+            "the row count taken across owners (bounded to this stage's fixture owners, so the volume fixture is never read)", ['TERM5_files_count', 'TERM6_owner_rows_only']),
     'purge_all_owners': ('cloud_off_purge',
-                         [("        FROM public.cloud_messages m\n       WHERE m.owner_user_id = v_owner\n", "        FROM public.cloud_messages m\n"),
+                         [("        FROM public.cloud_messages m\n       WHERE m.owner_user_id = v_owner\n",
+                           "        FROM public.cloud_messages m\n       WHERE m.owner_user_id IN (SELECT u.id FROM auth.users u WHERE u.email LIKE 'fx4271s3a-%')\n"),
                           ("     WHERE m.id = c.id AND m.owner_user_id = v_owner AND (c.n = 1 OR c.run <= v_cap);",
                            "     WHERE m.id = c.id AND (c.n = 1 OR c.run <= v_cap);")],
-                         None, 'the purge batch not keyed by the owner (another owner\'s row, first in key order, is deleted)',
+                         None, 'the purge batch not keyed by the owner (keyed by every fixture owner of this stage, so the volume fixture is never read; another owner\'s row, first in key order, is deleted)',
                          ['PURGE1_batched_turn_off']),
 }
 
@@ -937,18 +1103,29 @@ $mut$;
 """)
 
 
-# The units that take the batched turn-off path need stored bytes above the threshold. So that they mean the same at
-# any production THRESHOLD, every controls stage sets its own threshold right after the migration text (a declared
-# fixture, md5-checked): 0 bytes, so any fixture message exceeds it.
-FIXTURE_THRESHOLD_STMT = STMT['_cloud_off_inline_max_bytes'].replace(THRESHOLD_SQL, '0::bigint')
-assert FIXTURE_THRESHOLD_STMT.count('0::bigint') == 1 and PLACEHOLDER_MARK not in FIXTURE_THRESHOLD_STMT
-FIXTURE_THRESHOLD_MD5 = md5(body(FIXTURE_THRESHOLD_STMT))
-FIXTURE_THRESHOLD = (f"-- FIXTURE THRESHOLD: _cloud_off_inline_max_bytes() answers 0 in this call (md5 {FIXTURE_THRESHOLD_MD5}), whatever THRESHOLD is.\n"
-                     + FIXTURE_THRESHOLD_STMT + f"""
+# The units that take the batched turn-off path need a threshold they exceed. So that they mean the same at any
+# production value, every controls stage replaces both threshold functions right after the migration text (a declared
+# fixture, md5-checked) with STABLE readers of two transaction settings: bytes default 0 (any fixture message exceeds
+# it), rows default 1,000,000,000 (no fixture reaches it), so the existing units are decided by bytes as before. A unit
+# that sweeps a boundary sets fx.thr_bytes / fx.thr_rows (pg_temp.thr) instead of replacing a function mid-transaction.
+FIXTURE_THR_DEFAULT = {'bytes': 0, 'rows': 1000000000}
+FIXTURE_THR_STMT = {
+    k: STMT[f'_cloud_off_inline_max_{k}']
+       .replace('LANGUAGE sql IMMUTABLE', 'LANGUAGE sql STABLE')
+       .replace(f'SELECT {int(THRESHOLD_BYTES if k == "bytes" else THRESHOLD_ROWS)}::bigint',
+                f"SELECT coalesce(nullif(current_setting('fx.thr_{k}', true), '')::bigint, {FIXTURE_THR_DEFAULT[k]}::bigint)")
+    for k in ('bytes', 'rows')}
+for _k, _t in FIXTURE_THR_STMT.items():
+    assert f"current_setting('fx.thr_{_k}'" in _t and 'STABLE' in _t, _k
+FIXTURE_THR_MD5 = {k: md5(body(t)) for k, t in FIXTURE_THR_STMT.items()}
+FIXTURE_THRESHOLD = (f"-- FIXTURE THRESHOLD: both threshold functions read fx.thr_bytes / fx.thr_rows in this call (defaults "
+                     f"{FIXTURE_THR_DEFAULT['bytes']} bytes, {FIXTURE_THR_DEFAULT['rows']} rows), whatever the migration's values are.\n"
+                     + FIXTURE_THR_STMT['bytes'] + '\n' + FIXTURE_THR_STMT['rows'] + f"""
 DO $thr$
 BEGIN
-  IF (SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()')) IS DISTINCT FROM '{FIXTURE_THRESHOLD_MD5}'
-     OR public._cloud_off_inline_max_bytes() <> 0 THEN
+  IF (SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()')) IS DISTINCT FROM '{FIXTURE_THR_MD5['bytes']}'
+     OR (SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()')) IS DISTINCT FROM '{FIXTURE_THR_MD5['rows']}'
+     OR public._cloud_off_inline_max_bytes() <> {FIXTURE_THR_DEFAULT['bytes']} OR public._cloud_off_inline_max_rows() <> {FIXTURE_THR_DEFAULT['rows']} THEN
     RAISE EXCEPTION 'FIXTURE THRESHOLD NOT APPLIED';
   END IF;
 END
@@ -1347,11 +1524,11 @@ def red_units(units):
     return {k for k, v in units.items() if v != 'PASS'}
 
 
-def mutant_verdict(mode, mut_units, fix_units):
+def mutant_verdict(mode, mut_units, fix_units, want=None):
     """-> (ok, catching units, line). A unit red on the fix build proves nothing about a mutant: only units GREEN on
     controls-fix count. At least one must remain, and every predicted unit must be among them."""
     catching = sorted(red_units(mut_units) - red_units(fix_units))
-    missed = sorted(set(MUTANTS[mode][4]) - set(catching))
+    missed = sorted(set(MUTANTS[mode][4] if want is None else want) - set(catching))
     ok = bool(catching) and not missed
     also = sorted(red_units(mut_units) & red_units(fix_units))
     tail = f' (also red, but red on controls-fix too, not counted: {also})' if also else ''
@@ -1397,10 +1574,14 @@ def report(raw, stage, fix_raw=None):
             return (not red), (f'OK {stage}: {len(units)} units PASS' if not red else f'NOT OK {stage}: red {red}')
         if fix_raw is None:
             return False, f'NOT OK {stage}: a mutant answer is read only with the controls-fix answer of the same generation (report <answer> {stage} <controls-fix answer>)'
-        fok, fline = report(fix_raw, 'controls-fix')
-        if not fok:
-            return False, f'NOT OK {stage}: no passing controls-fix answer of this generation ({fline[:200]})'
-        fres, _ = controls_payload(fix_raw, 'controls-fix')
+        # the controls-fix answer: readable, this generation, every unit PASS (each refusal named; no exception escapes)
+        fres, fbad = controls_payload(fix_raw, 'controls-fix')
+        if fbad:
+            return False, f'NOT OK {stage}: the controls-fix answer given is not readable as this generation ({fbad[:200]})'
+        if red_units(fres['units']):
+            return False, f'NOT OK {stage}: the controls-fix answer given does not pass (red {sorted(red_units(fres["units"]))})'
+        # mutant_verdict subtracts units red on the fix answer; after the two refusals above that set is empty here. Kept:
+        # the same function reads the real a13/a16 pair in the self-test, where the subtraction is what decides.
         ok, _c, line = mutant_verdict(res['mode'], units, fres['units'])
         return ok, f'{"OK" if ok else "NOT OK"} {stage}: {line}'
     if stage.startswith('c6-'):
@@ -1594,7 +1775,7 @@ difference.
 
 **Not run on any database yet.** Every stage below is written; the run list is in the S3-A PR-1 hand-over on the tracker.
 
-**Threshold:** {'PLACEHOLDER. `THRESHOLD = None` in gen.py; the migration carries `' + PLACEHOLDER_MARK + '` and its pre-check refuses every database but the dry-run database. The S3-A volume measurement sets it before merge.' if THRESHOLD is None else f'{THRESHOLD} bytes.'}
+**Thresholds:** {THRESHOLD_BYTES} stored body bytes or {THRESHOLD_ROWS} message and message-file rows (either one exceeded, while the erase job runs live, sends a turn-off to the purge); the purge's per-call byte cap is the byte threshold.
 
 | File | What |
 |---|---|
@@ -1712,10 +1893,11 @@ def static_problems(outs):
     if first_raise < 0 or any(0 <= rb.find(f'public.{t}') < first_raise for t in NEW_TABLES):
         bad.append('rollback: the pre-check names a new table before it refuses on the bodies (a database without the migration answers 42P01)')
     m = outs[MIG]
-    if THRESHOLD is None and (m.count(PLACEHOLDER_MARK) != 2 or NAS_MARKER not in m or any(m.count(x) != 1 for x in PLACEHOLDER_REFUSALS)):
-        bad.append('migration: placeholder without its refusals')
-    if THRESHOLD is not None and (PLACEHOLDER_MARK in m or NAS_MARKER in m):
-        bad.append('migration: threshold set but the placeholder refusal remains')
+    if NAS_MARKER in m or HOSTED_SPLIT in m:
+        bad.append('migration: a database-specific marker in the migration text')
+    for k, v in (('bytes', THRESHOLD_BYTES), ('rows', THRESHOLD_ROWS)):
+        if m.count(f'SELECT {int(v)}::bigint') != 1 or f'_cloud_off_inline_max_{k}()' not in m:
+            bad.append(f'migration: the {k} threshold is not {v}')
     if re.search(r'(?i)\bCONCURRENTLY\b|\bVACUUM\b|ALTER TYPE \S+ ADD VALUE', m):
         bad.append('migration: a statement that cannot run in a transaction')
     return bad
@@ -1751,6 +1933,12 @@ REAL_S3A = {
     'b01-controls-fix': '{"message": "Failed to run sql query: ERROR:  P0001: S3A_CONTROLS {\\"mode\\": \\"fix\\", \\"build\\": \\"dffeb1ddc4c11d0083f2b800f5fc7153\\", \\"units\\": {\\"G0_gate_flag\\": \\"PASS\\", \\"G1_switch_off\\": \\"PASS\\", \\"ST1_state_keys\\": \\"PASS\\", \\"G2_step_required\\": \\"PASS\\", \\"GRANT1_privileges\\": \\"PASS\\", \\"NOT1_GEN_sequence\\": \\"PASS\\", \\"NOTICE_claim_done\\": \\"PASS\\", \\"SET_GATES_refused\\": \\"PASS\\", \\"SET_INPUT_refused\\": \\"PASS\\", \\"G4_active_computer\\": \\"PASS\\", \\"G3_age_mode_outcome\\": \\"PASS\\", \\"R4_account_deletion\\": \\"PASS\\", \\"G5_switch_row_missing\\": \\"PASS\\", \\"REQ_expired_each_kind\\": \\"PASS\\", \\"REQ_expired_on_change\\": \\"PASS\\", \\"ST2_reader_role_state\\": \\"PASS\\", \\"OFF2_reset_on_turn_off\\": \\"PASS\\", \\"PURGE1_batched_turn_off\\": \\"PASS\\", \\"G0b_flag_off_after_setter\\": \\"PASS\\", \\"ACID_units_undone_together\\": \\"PASS\\", \\"PURGE2_no_live_job_in_call\\": \\"PASS\\", \\"PURGE3_refusals_and_dry_run\\": \\"PASS\\", \\"R1_turn_off_deletes_in_call\\": \\"PASS\\", \\"SET_IMP_refused_before_write\\": \\"PASS\\"}}\\nCONTEXT:  PL/pgSQL function inline_code_block line 493 at RAISE\\n"}\n',
     'b02-controls-expire_raise_only': '{"message": "Failed to run sql query: ERROR:  P0001: S3A_CONTROLS {\\"mode\\": \\"expire_raise_only\\", \\"build\\": \\"dffeb1ddc4c11d0083f2b800f5fc7153\\", \\"units\\": {\\"G0_gate_flag\\": \\"PASS\\", \\"G1_switch_off\\": \\"PASS\\", \\"ST1_state_keys\\": \\"PASS\\", \\"G2_step_required\\": \\"PASS\\", \\"GRANT1_privileges\\": \\"PASS\\", \\"NOT1_GEN_sequence\\": \\"PASS\\", \\"NOTICE_claim_done\\": \\"PASS\\", \\"SET_GATES_refused\\": \\"PASS\\", \\"SET_INPUT_refused\\": \\"PASS\\", \\"G4_active_computer\\": \\"PASS\\", \\"G3_age_mode_outcome\\": \\"PASS\\", \\"R4_account_deletion\\": \\"PASS\\", \\"G5_switch_row_missing\\": \\"PASS\\", \\"REQ_expired_each_kind\\": \\"FAIL: {\\\\\\"lower\\\\\\": true, \\\\\\"widen\\\\\\": true, \\\\\\"narrow\\\\\\": true, \\\\\\"repeat\\\\\\": true, \\\\\\"lower_repeat\\\\\\": true}\\", \\"REQ_expired_on_change\\": \\"PASS\\", \\"ST2_reader_role_state\\": \\"PASS\\", \\"OFF2_reset_on_turn_off\\": \\"PASS\\", \\"PURGE1_batched_turn_off\\": \\"PASS\\", \\"G0b_flag_off_after_setter\\": \\"PASS\\", \\"ACID_units_undone_together\\": \\"PASS\\", \\"PURGE2_no_live_job_in_call\\": \\"PASS\\", \\"PURGE3_refusals_and_dry_run\\": \\"PASS\\", \\"R1_turn_off_deletes_in_call\\": \\"PASS\\", \\"SET_IMP_refused_before_write\\": \\"PASS\\"}}\\nCONTEXT:  PL/pgSQL function inline_code_block line 493 at RAISE\\n"}\n',
     'b03-rollback-alone': '{"message": "Failed to run sql query: ERROR:  P0001: ROLLBACK 20261209100000 REFUSED, nothing changed: {\\"_cloud_off_inline_max_bytes missing\\",\\"_cloud_scope_notice_current missing\\",\\"_cloud_erase_job_live missing\\",\\"_cloud_scope_ready missing\\",\\"_cloud_message_scope_gate 168a10b46aa5a23fcd7e27d4d81b430a\\",\\"set_my_cloud_message_scope missing\\",\\"get_my_cloud_autosave_state b6218470f03cbd8e63cd26d82106e8f9\\",\\"set_my_cloud_autosave 4af58ae42a0b2bb90deec5793599f704\\",\\"cloud_off_purge missing\\",\\"cloud_account_notice_claim missing\\",\\"cloud_account_notice_done missing\\"}\\nCONTEXT:  PL/pgSQL function inline_code_block line 28 at RAISE\\n"}\n',
+    # round 4 sends at 1b18096e7 (scratchpad/4271/window-nas-parta2/run/<key>.out, first line each)
+    'd01-controls-fix': '{"message": "Failed to run sql query: ERROR:  P0001: S3A_CONTROLS {\\"mode\\": \\"fix\\", \\"build\\": \\"7e1b11a6ac8fb98db21195c17ec2ba51\\", \\"units\\": {\\"G0_gate_flag\\": \\"PASS\\", \\"G1_switch_off\\": \\"PASS\\", \\"ST1_state_keys\\": \\"PASS\\", \\"G2_step_required\\": \\"PASS\\", \\"GRANT1_privileges\\": \\"PASS\\", \\"NOT1_GEN_sequence\\": \\"PASS\\", \\"NOTICE_claim_done\\": \\"PASS\\", \\"SET_GATES_refused\\": \\"PASS\\", \\"SET_INPUT_refused\\": \\"PASS\\", \\"G4_active_computer\\": \\"PASS\\", \\"NOTICE2_done_twice\\": \\"PASS\\", \\"G3_age_mode_outcome\\": \\"PASS\\", \\"R4_account_deletion\\": \\"PASS\\", \\"G5_switch_row_missing\\": \\"PASS\\", \\"NOTICE4_job_role_only\\": \\"PASS\\", \\"REQ_expired_each_kind\\": \\"PASS\\", \\"REQ_expired_on_change\\": \\"PASS\\", \\"ST2_reader_role_state\\": \\"PASS\\", \\"NOTICE3_claim_in_lease\\": \\"PASS\\", \\"OFF2_reset_on_turn_off\\": \\"PASS\\", \\"PURGE1_batched_turn_off\\": \\"PASS\\", \\"G0b_flag_off_after_setter\\": \\"PASS\\", \\"ACID_units_undone_together\\": \\"PASS\\", \\"PURGE2_no_live_job_in_call\\": \\"PASS\\", \\"PURGE3_refusals_and_dry_run\\": \\"PASS\\", \\"R1_turn_off_deletes_in_call\\": \\"PASS\\", \\"SET_IMP_refused_before_write\\": \\"PASS\\"}}\\nCONTEXT:  PL/pgSQL function inline_code_block line 541 at RAISE\\n"}\n',
+    'd06-controls-purge_row_outside_unit': '{"message": "Failed to run sql query: ERROR:  P0001: S3A_CONTROLS {\\"mode\\": \\"purge_row_outside_unit\\", \\"build\\": \\"7e1b11a6ac8fb98db21195c17ec2ba51\\", \\"units\\": {\\"G0_gate_flag\\": \\"PASS\\", \\"G1_switch_off\\": \\"PASS\\", \\"ST1_state_keys\\": \\"PASS\\", \\"G2_step_required\\": \\"PASS\\", \\"GRANT1_privileges\\": \\"PASS\\", \\"NOT1_GEN_sequence\\": \\"PASS\\", \\"NOTICE_claim_done\\": \\"PASS\\", \\"SET_GATES_refused\\": \\"PASS\\", \\"SET_INPUT_refused\\": \\"PASS\\", \\"G4_active_computer\\": \\"PASS\\", \\"NOTICE2_done_twice\\": \\"PASS\\", \\"G3_age_mode_outcome\\": \\"PASS\\", \\"R4_account_deletion\\": \\"PASS\\", \\"G5_switch_row_missing\\": \\"PASS\\", \\"NOTICE4_job_role_only\\": \\"PASS\\", \\"REQ_expired_each_kind\\": \\"PASS\\", \\"REQ_expired_on_change\\": \\"PASS\\", \\"ST2_reader_role_state\\": \\"PASS\\", \\"NOTICE3_claim_in_lease\\": \\"PASS\\", \\"OFF2_reset_on_turn_off\\": \\"PASS\\", \\"PURGE1_batched_turn_off\\": \\"PASS\\", \\"G0b_flag_off_after_setter\\": \\"PASS\\", \\"ACID_units_undone_together\\": \\"FAIL: {\\\\\\"o\\\\\\": {\\\\\\"error\\\\\\": \\\\\\"turn_off_failed\\\\\\", \\\\\\"success\\\\\\": false}, \\\\\\"d0\\\\\\": 1, \\\\\\"d1\\\\\\": 1, \\\\\\"fx\\\\\\": 0, \\\\\\"m0\\\\\\": 2, \\\\\\"m1\\\\\\": 2, \\\\\\"rq\\\\\\": true, \\\\\\"s0\\\\\\": {\\\\\\"ed\\\\\\": 46, \\\\\\"td\\\\\\": 46, \\\\\\"gen\\\\\\": 1, \\\\\\"scope\\\\\\": \\\\\\"all\\\\\\", \\\\\\"raised\\\\\\": true, \\\\\\"enabled\\\\\\": true, \\\\\\"lowered\\\\\\": false, \\\\\\"accepted\\\\\\": 1}, \\\\\\"s1\\\\\\": {\\\\\\"ed\\\\\\": 46, \\\\\\"td\\\\\\": 46, \\\\\\"gen\\\\\\": 1, \\\\\\"scope\\\\\\": \\\\\\"all\\\\\\", \\\\\\"raised\\\\\\": true, \\\\\\"enabled\\\\\\": true, \\\\\\"lowered\\\\\\": false, \\\\\\"accepted\\\\\\": 1}, \\\\\\"a_ok\\\\\\": true, \\\\\\"owed\\\\\\": true}\\", \\"PURGE2_no_live_job_in_call\\": \\"PASS\\", \\"PURGE3_refusals_and_dry_run\\": \\"PASS\\", \\"R1_turn_off_deletes_in_call\\": \\"PASS\\", \\"SET_IMP_refused_before_write\\": \\"PASS\\"}}\\nCONTEXT:  PL/pgSQL function inline_code_block line 541 at RAISE\\n"}\n',
+    # round 5 sends at 46d9c7b22 (scratchpad/4271/window-nas-parta3/run/<key>.out, first line each)
+    'f01-controls-fix': '{"message": "Failed to run sql query: ERROR:  P0001: S3A_CONTROLS {\\"mode\\": \\"fix\\", \\"build\\": \\"ef0422dcae4ab9c03aa3c448e654983f\\", \\"units\\": {\\"G0_gate_flag\\": \\"PASS\\", \\"G1_switch_off\\": \\"PASS\\", \\"ST1_state_keys\\": \\"PASS\\", \\"G2_step_required\\": \\"PASS\\", \\"GRANT1_privileges\\": \\"PASS\\", \\"NOT1_GEN_sequence\\": \\"PASS\\", \\"NOTICE_claim_done\\": \\"PASS\\", \\"SET_GATES_refused\\": \\"PASS\\", \\"SET_INPUT_refused\\": \\"PASS\\", \\"TERM3_either_term\\": \\"PASS\\", \\"TERM4_no_live_job\\": \\"PASS\\", \\"TERM5_files_count\\": \\"PASS\\", \\"G4_active_computer\\": \\"PASS\\", \\"NOTICE2_done_twice\\": \\"PASS\\", \\"G3_age_mode_outcome\\": \\"PASS\\", \\"R4_account_deletion\\": \\"PASS\\", \\"TERM1_rows_boundary\\": \\"PASS\\", \\"TERM2_bytes_boundary\\": \\"PASS\\", \\"G5_switch_row_missing\\": \\"PASS\\", \\"NOTICE4_job_role_only\\": \\"PASS\\", \\"REQ_expired_each_kind\\": \\"PASS\\", \\"REQ_expired_on_change\\": \\"PASS\\", \\"ST2_reader_role_state\\": \\"PASS\\", \\"TERM6_owner_rows_only\\": \\"PASS\\", \\"NOTICE3_claim_in_lease\\": \\"PASS\\", \\"OFF2_reset_on_turn_off\\": \\"PASS\\", \\"PURGE1_batched_turn_off\\": \\"PASS\\", \\"G0b_flag_off_after_setter\\": \\"PASS\\", \\"ACID_units_undone_together\\": \\"PASS\\", \\"PURGE2_no_live_job_in_call\\": \\"PASS\\", \\"PURGE3_refusals_and_dry_run\\": \\"PASS\\", \\"R1_turn_off_deletes_in_call\\": \\"PASS\\", \\"SET_IMP_refused_before_write\\": \\"PASS\\"}}\\nCONTEXT:  PL/pgSQL function inline_code_block line 635 at RAISE\\n"}\n',
+    'f04-controls-rows_ge': '{"message": "Failed to run sql query: ERROR:  P0001: S3A_CONTROLS {\\"mode\\": \\"rows_ge\\", \\"build\\": \\"ef0422dcae4ab9c03aa3c448e654983f\\", \\"units\\": {\\"G0_gate_flag\\": \\"PASS\\", \\"G1_switch_off\\": \\"PASS\\", \\"ST1_state_keys\\": \\"PASS\\", \\"G2_step_required\\": \\"PASS\\", \\"GRANT1_privileges\\": \\"PASS\\", \\"NOT1_GEN_sequence\\": \\"PASS\\", \\"NOTICE_claim_done\\": \\"PASS\\", \\"SET_GATES_refused\\": \\"PASS\\", \\"SET_INPUT_refused\\": \\"PASS\\", \\"TERM3_either_term\\": \\"FAIL: {\\\\\\"neither\\\\\\": \\\\\\"batched\\\\\\", \\\\\\"rows_over\\\\\\": \\\\\\"batched\\\\\\", \\\\\\"bytes_over\\\\\\": \\\\\\"batched\\\\\\"}\\", \\"TERM4_no_live_job\\": \\"PASS\\", \\"TERM5_files_count\\": \\"FAIL: {\\\\\\"at\\\\\\": \\\\\\"batched\\\\\\", \\\\\\"nf\\\\\\": 5, \\\\\\"nm\\\\\\": 4, \\\\\\"file_over\\\\\\": \\\\\\"batched\\\\\\"}\\", \\"G4_active_computer\\": \\"PASS\\", \\"NOTICE2_done_twice\\": \\"PASS\\", \\"G3_age_mode_outcome\\": \\"PASS\\", \\"R4_account_deletion\\": \\"PASS\\", \\"TERM1_rows_boundary\\": \\"FAIL: {\\\\\\"n\\\\\\": 4, \\\\\\"at\\\\\\": \\\\\\"batched\\\\\\", \\\\\\"above\\\\\\": \\\\\\"inline\\\\\\", \\\\\\"below\\\\\\": \\\\\\"batched\\\\\\"}\\", \\"TERM2_bytes_boundary\\": \\"PASS\\", \\"G5_switch_row_missing\\": \\"PASS\\", \\"NOTICE4_job_role_only\\": \\"PASS\\", \\"REQ_expired_each_kind\\": \\"PASS\\", \\"REQ_expired_on_change\\": \\"PASS\\", \\"ST2_reader_role_state\\": \\"PASS\\", \\"TERM6_owner_rows_only\\": \\"FAIL: {\\\\\\"n\\\\\\": 4, \\\\\\"path\\\\\\": \\\\\\"batched\\\\\\", \\\\\\"b_msgs\\\\\\": 5}\\", \\"NOTICE3_claim_in_lease\\": \\"PASS\\", \\"OFF2_reset_on_turn_off\\": \\"PASS\\", \\"PURGE1_batched_turn_off\\": \\"PASS\\", \\"G0b_flag_off_after_setter\\": \\"PASS\\", \\"ACID_units_undone_together\\": \\"PASS\\", \\"PURGE2_no_live_job_in_call\\": \\"PASS\\", \\"PURGE3_refusals_and_dry_run\\": \\"PASS\\", \\"R1_turn_off_deletes_in_call\\": \\"PASS\\", \\"SET_IMP_refused_before_write\\": \\"PASS\\"}}\\nCONTEXT:  PL/pgSQL function inline_code_block line 635 at RAISE\\n"}\n',
     'a35-rollback-owed': '{"message": "Failed to run sql query: ERROR:  P0001: ROLLBACK 20261209100000 REFUSED, nothing changed: {\\"a purge is owed\\"}\\nCONTEXT:  PL/pgSQL function inline_code_block line 36 at RAISE\\n"}\n',
 }
 
@@ -1811,7 +1999,7 @@ def selftest(green_ok=False):
     # the real a13 answer: three units red on the unmutated build (REQ errored, NOTICE and ACID failed)
     cases.append(('REAL a13 controls-fix as sent', REAL_S3A['a13-controls-fix'], 'controls-fix', None, False))
     a13 = s3a_payload('a13-controls-fix')
-    cases.append(('REAL a13 units, this generation', fixp(a13['units']), 'controls-fix', None, False))
+    cases.append(('REAL a13 units, this generation', fixp(dict(allpass, **a13['units'])), 'controls-fix', None, False))
     for k in MUTANTS:
         caught = dict(allpass, **{u: 'FAIL: {}' for u in MUTANTS[k][4]})
         cases.append((f'mutant {k} caught', mutp(k, caught), f'controls-{k}', fix, True))
@@ -1826,13 +2014,14 @@ def selftest(green_ok=False):
     cases.append(('REAL a16 read with REAL a13', REAL_S3A['a16-controls-expire_raise_only'], 'controls-expire_raise_only', REAL_S3A['a13-controls-fix'], False))
     cases.append(('REAL a14 read with REAL a13', REAL_S3A['a14-controls-active_copy'], 'controls-active_copy', REAL_S3A['a13-controls-fix'], False))
     a16 = s3a_payload('a16-controls-expire_raise_only')
-    cases.append(('REAL a16 units, this generation, with REAL a13 units', mutp('expire_raise_only', a16['units']), 'controls-expire_raise_only', fixp(a13['units']), False))
+    cases.append(('REAL a16 units, this generation, with REAL a13 units', mutp('expire_raise_only', dict(allpass, **a16['units'])), 'controls-expire_raise_only', fixp(dict(allpass, **a13['units'])), False))
     cases.append(('mode mismatch', fix, 'controls-gate_noflag', fix, False))
     for k, mode, want_ok, want_catch in (('a16-controls-expire_raise_only', 'expire_raise_only', False, []),
                                          ('a14-controls-active_copy', 'active_copy', True, ['G4_active_computer']),
                                          ('a15-controls-batched_no_job', 'batched_no_job', True,
                                           ['OFF2_reset_on_turn_off', 'PURGE2_no_live_job_in_call', 'R1_turn_off_deletes_in_call'])):
-        got_ok, got_catch, line = mutant_verdict(mode, s3a_payload(k)['units'], a13['units'])
+        # those answers predate the TERM units: read against the prediction of their own generation (round 3)
+        got_ok, got_catch, line = mutant_verdict(mode, s3a_payload(k)['units'], a13['units'], want=[u for u in MUTANTS[mode][4] if not u.startswith('TERM')])
         if green_ok:
             got_ok, got_catch = not want_ok, None
         if (got_ok, got_catch) != (want_ok, want_catch):
@@ -1853,8 +2042,36 @@ def selftest(green_ok=False):
     cases.append(('REAL b03 rollback-alone, the new pre-check: refused by the bodies', REAL_S3A['b03-rollback-alone'], 'rollback-alone', None, True))
     cases.append(('REAL b03 read as rollback-owed: refused for the wrong reason', REAL_S3A['b03-rollback-alone'], 'rollback-owed', None, False))
     # the REAL passing controls-fix (b01, this generation) and the REAL expire_raise_only answer of the same generation
-    cases.append(('REAL b01 controls-fix', REAL_S3A['b01-controls-fix'], 'controls-fix', None, True))
-    cases.append(('REAL b02 expire_raise_only with REAL b01', REAL_S3A['b02-controls-expire_raise_only'], 'controls-expire_raise_only', REAL_S3A['b01-controls-fix'], True))
+    # b01/b02 are of the third-round generation (24 units): read whole they are refused by this generator; their units still
+    # decide the verdict function the same way
+    cases.append(('REAL b01 controls-fix, older generation', REAL_S3A['b01-controls-fix'], 'controls-fix', None, False))
+    cases.append(('REAL b02 expire_raise_only with REAL b01, older generation', REAL_S3A['b02-controls-expire_raise_only'], 'controls-expire_raise_only', REAL_S3A['b01-controls-fix'], False))
+    cases.append(('REAL b02 units with REAL b01 units, this generation', mutp('expire_raise_only', dict(allpass, **s3a_payload('b02-controls-expire_raise_only')['units'])),
+                  'controls-expire_raise_only', fixp(dict(allpass, **s3a_payload('b01-controls-fix')['units'])), True))
+    # this generation's real answers: the passing fix (d01) and the failed-turn-off mutant (d06) read against it
+    # d01/d06 are of the round-4 generation (27 units): read whole they are refused by this generator
+    cases.append(('REAL d01 controls-fix, older generation', REAL_S3A['d01-controls-fix'], 'controls-fix', None, False))
+    cases.append(('REAL d06 purge_row_outside_unit with REAL d01, older generation', REAL_S3A['d06-controls-purge_row_outside_unit'], 'controls-purge_row_outside_unit', REAL_S3A['d01-controls-fix'], False))
+    cases.append(('REAL d06 units with REAL d01 units, this generation', mutp('purge_row_outside_unit', dict(allpass, **s3a_payload('d06-controls-purge_row_outside_unit')['units'])),
+                  'controls-purge_row_outside_unit', fixp(dict(allpass, **s3a_payload('d01-controls-fix')['units'])), True))
+    cases.append(('REAL d06 with REAL b01 (older generation)', REAL_S3A['d06-controls-purge_row_outside_unit'], 'controls-purge_row_outside_unit', REAL_S3A['b01-controls-fix'], False))
+    cases.append(('REAL d06 with REAL a13 (red, older generation)', REAL_S3A['d06-controls-purge_row_outside_unit'], 'controls-purge_row_outside_unit', REAL_S3A['a13-controls-fix'], False))
+    cases.append(('REAL d06 read as another mutant', REAL_S3A['d06-controls-purge_row_outside_unit'], 'controls-claim_no_lease', REAL_S3A['d01-controls-fix'], False))
+    d01u = s3a_payload('d01-controls-fix')['units']
+    cases.append(('REAL d01 units with ACID red (a fix build whose turn-off unit leaks)', fixp(dict(d01u, ACID_units_undone_together='FAIL: {}')), 'controls-fix', None, False))
+    # this generation's real answers (round 5): the passing fix and the row term at >= read against it
+    cases.append(('REAL f01 controls-fix', REAL_S3A['f01-controls-fix'], 'controls-fix', None, True))
+    cases.append(('REAL f04 rows_ge with REAL f01', REAL_S3A['f04-controls-rows_ge'], 'controls-rows_ge', REAL_S3A['f01-controls-fix'], True))
+    cases.append(('REAL f04 read as bytes_ge', REAL_S3A['f04-controls-rows_ge'], 'controls-bytes_ge', REAL_S3A['f01-controls-fix'], False))
+    cases.append(('REAL f04 with REAL d01 (older generation)', REAL_S3A['f04-controls-rows_ge'], 'controls-rows_ge', REAL_S3A['d01-controls-fix'], False))
+    # a mutant caught correctly, but the controls-fix answer has another unit red: refused (the fix must pass), not read
+    for k in MUTANTS:
+        other = next(u for u in UNIT_NAMES if u not in MUTANTS[k][4])
+        caught = dict(allpass, **{u: 'FAIL: {}' for u in MUTANTS[k][4]})
+        cases.append((f'mutant {k} caught, controls-fix red on another unit ({other})', mutp(k, caught), f'controls-{k}',
+                      fixp(dict(allpass, **{other: 'FAIL: {}'})), False))
+    cases.append(('mutant read against an unreadable controls-fix answer', mutp('active_copy', dict(allpass, G4_active_computer='FAIL: {}')),
+                  'controls-active_copy', '[{"result": "x"}]\n', False))
     cases.append(('REAL b02 expire_raise_only without a controls-fix answer', REAL_S3A['b02-controls-expire_raise_only'], 'controls-expire_raise_only', None, False))
     cases.append(('REAL b02 expire_raise_only with REAL a13 (red, older generation)', REAL_S3A['b02-controls-expire_raise_only'], 'controls-expire_raise_only', REAL_S3A['a13-controls-fix'], False))
     cases.append(('REAL a16 expire_raise_only (older generation) with REAL b01', REAL_S3A['a16-controls-expire_raise_only'], 'controls-expire_raise_only', REAL_S3A['b01-controls-fix'], False))
@@ -1958,7 +2175,10 @@ def selftest(green_ok=False):
         if got != want:
             bad.append(f'{name}: got {got} ({line[:100]})')
     for name, raw, stage, fx, want in cases:
-        got, line = report(raw, stage, fx)
+        try:   # a reader that throws on a case is a named failure of that case, not an exit of the self-test
+            got, line = report(raw, stage, fx)
+        except Exception as exc:
+            got, line = None, f'CRASH {type(exc).__name__}: {exc}'
         if green_ok:
             got = True
         if got != want:
@@ -1967,9 +2187,8 @@ def selftest(green_ok=False):
     muts = [('guard removed', f'{REL}/harness-s3a-controls-fix.sql', '/*REFUSE:hosted*/', ''),
             ('a COMMIT added', f'{REL}/harness-s3a-c6-clean.sql', "DO $c6$ BEGIN", "COMMIT;\nDO $c6$ BEGIN"),
             ('a cancel handler', f'{REL}/harness-s3a-r0.sql', 'DECLARE v jsonb;\nBEGIN', 'DECLARE v jsonb;\nBEGIN\n  BEGIN NULL; EXCEPTION WHEN query_canceled THEN NULL; END;'),
-            ('placeholder refusal removed', MIG, NAS_MARKER, "true"),
-            ('placeholder test-database refusal removed', MIG, PLACEHOLDER_REFUSALS[1], 'NULL;'),
-            ('placeholder tracker refusal removed', MIG, PLACEHOLDER_REFUSALS[2], 'NULL;'),
+            ('the row threshold changed in the migration', MIG, f'SELECT {THRESHOLD_ROWS}::bigint', f'SELECT {THRESHOLD_ROWS + 1}::bigint'),
+            ('the byte threshold changed in the migration', MIG, f'SELECT {THRESHOLD_BYTES}::bigint', f'SELECT {THRESHOLD_BYTES - 1}::bigint'),
             ('requests expired before the settings lock (the review B3 mutation)', MIG,
              "  SELECT x.enabled, x.message_scope, x.scope_text_days, x.scope_email_days, x.active_install_id, x.scope_generation\n",
              "  UPDATE public.mcp_authorization_requests r SET expires_at = '-infinity'\n   WHERE r.claimed_by = v_uid AND r.status = 'pending' AND r.expires_at > now();\n"
@@ -1986,8 +2205,6 @@ def selftest(green_ok=False):
              "  IF EXISTS (SELECT 1 FROM public.cloud_autosave_settings"),
             ('a statement that cannot run in a transaction', MIG, 'CREATE INDEX IF NOT EXISTS cloud_account_notices_user_idx',
              'CREATE INDEX CONCURRENTLY IF NOT EXISTS cloud_account_notices_user_idx')]
-    if THRESHOLD is not None:   # no placeholder refusal exists to remove
-        muts = [m for m in muts if not m[0].startswith('placeholder')]
     for name, p, a, b in muts:
         t = dict(OUTS)
         if a not in t[p]:

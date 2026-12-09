@@ -393,15 +393,17 @@ DATA_SET = {'20261123150000': [('mcp_settings.notice_version', '2')],
             # BACKLOG-4266: the notice row the exchange must write passes the notice table's provider CHECK for every
             # provider a connection can have; 'equal' when both tables' provider CHECK definitions are the same text
             '20261123170000': [('provider CHECK of ai_app_connect_notices = mcp_connections', 'equal')],
-            # BACKLOG-4271 S3-A: the turn-off byte threshold is set: false while the body of _cloud_off_inline_max_bytes
-            # carries the placeholder marker (backlog-4271-s3a/gen.py, THRESHOLD); read from the catalogue only
-            '20261209100000': [('turn-off byte threshold set', 'true')]}
+            # BACKLOG-4271 S3-A: the turn-off thresholds hold the measured values (backlog-4271-s3a/gen.py THRESHOLD_BYTES,
+            # THRESHOLD_ROWS); read from the catalogue only (the constant in each function's body)
+            '20261209100000': [('turn-off byte threshold set', 'true'), ('turn-off row threshold set', 'true')]}
 _PROVIDER_CHECK = lambda t: (f"(SELECT string_agg(pg_catalog.pg_get_constraintdef(k.oid)::text, ' & ' ORDER BY pg_catalog.pg_get_constraintdef(k.oid)::text) "
                              f"FROM pg_catalog.pg_constraint k WHERE k.conrelid = 'public.{t}'::regclass AND k.contype = 'c' "
                              f"AND k.conkey = ARRAY[(SELECT a.attnum FROM pg_catalog.pg_attribute a WHERE a.attrelid = k.conrelid AND a.attname = 'provider')]::smallint[])")
 DATA_EXPR = {'mcp_settings.notice_version': '(SELECT s.notice_version::text FROM public.mcp_settings s WHERE s.id)',
-             'turn-off byte threshold set': ("(SELECT (strpos(p.prosrc, 'S3A_THRESHOLD_PLACEHOLDER') = 0)::text FROM pg_catalog.pg_proc p "
+             'turn-off byte threshold set': ("(SELECT (strpos(p.prosrc, 'SELECT 204864000::bigint') > 0)::text FROM pg_catalog.pg_proc p "
                                              "WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()'))"),
+             'turn-off row threshold set': ("(SELECT (strpos(p.prosrc, 'SELECT 48685::bigint') > 0)::text FROM pg_catalog.pg_proc p "
+                                            "WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()'))"),
              'provider CHECK of ai_app_connect_notices = mcp_connections':
                  f"(SELECT CASE WHEN x.a IS NOT NULL AND x.a = x.b THEN 'equal' ELSE coalesce(x.a, '(none)') || ' <> ' || coalesce(x.b, '(none)') END "
                  f"FROM (SELECT {_PROVIDER_CHECK('ai_app_connect_notices')} AS a, {_PROVIDER_CHECK('mcp_connections')} AS b) x)"}
