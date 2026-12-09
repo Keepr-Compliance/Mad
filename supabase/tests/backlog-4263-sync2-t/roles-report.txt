@@ -2,7 +2,7 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS (roles.FRAGMENTS read under their block's role) and the
 # erase harness as composed; owners from the migrations up to 20261207100000
-files 411
+files 427
 statements 490
 wrong_role 0
 migration_wrong_role 0
@@ -717,7 +717,7 @@ input 978139c74773915298bb4cacf4623abf supabase/tests/backlog-4263-sync2-t/harne
 input 8994df1f09f5807a65a0c6f9f01351bb supabase/tests/backlog-4263-sync2-t/lib/controls.sql
 input aa730c67c67fe7a2209af7b5286838c9 supabase/tests/backlog-4263-sync2-t/lib/fixtures.sql
 input a0cae17c45c61bdcf1198c84f3c4dd61 supabase/tests/backlog-4263-sync2-t/lib/helpers.sql
-input fca95a3be19bcbbd752d602da64c9a58 supabase/tests/backlog-4263-sync2-t/roles.py
+input 68af21213305b40685679126a6a18eb0 supabase/tests/backlog-4263-sync2-t/roles.py
 input d6f228d5e7e68a4ac055fbab36fd26c6 supabase/tests/backlog-4263-sync2-t/rollback-20261123140000.sql
 input 88c1e9e1d89bf25ac255b989128c2ecf supabase/tests/backlog-4263-sync2-w/apply-20261123180000.sql
 input eae4f546fd4b87a8d2a763c76cf83e10 supabase/tests/backlog-4263-sync2-w/dryrun-foreign-rows.sql
@@ -809,6 +809,22 @@ input 124e9f9010a18db6e74db6d4d99f978b supabase/tests/backlog-4271-m2/harness-m2
 input 6ce61fbf3cfc9fa7e42946ed068904ea supabase/tests/backlog-4271-m2/harness-m2-structure.sql
 input 6c8b22bc836f519c6a947a8ef2242153 supabase/tests/backlog-4271-m2/lib/unit-placeholder.sql
 input bd78d571e9e1607d3981ea7860f2e522 supabase/tests/backlog-4271-m2/rollback-20261203110000.sql
+input 459e20ec4176cba8023589fe5b342869 supabase/tests/backlog-4271-s3a-vol/presit-fp-cols.sql
+input 62105f05a6fc536e62275199264dda9e supabase/tests/backlog-4271-s3a-vol/presit-fp-pre.sql
+input 63d828f43220fbf7ea1204e57484fdb9 supabase/tests/backlog-4271-s3a-vol/presit-read.sql
+input 8b096859fc251b70d3aad130cbf55f3e supabase/tests/backlog-4271-s3a-vol/vol-grow-f-t1.sql
+input 7cf9501f6e660aa444e2ed0ca296e18d supabase/tests/backlog-4271-s3a-vol/vol-grow-f-t2.sql
+input 53ab753b80befd325beb3fb81d356984 supabase/tests/backlog-4271-s3a-vol/vol-grow-f-t3.sql
+input b66c5adbae2c0a7b9128b90934280bdf supabase/tests/backlog-4271-s3a-vol/vol-grow-g.sql
+input 936ec2dfd028e7ba1e64271d00aa10b6 supabase/tests/backlog-4271-s3a-vol/vol-m-off-f.sql
+input 7f4d6a017c0cd3a7b8cbd09d268f8c43 supabase/tests/backlog-4271-s3a-vol/vol-m-off-g.sql
+input c8a14f42cb16498e25ae55363f92cc2a supabase/tests/backlog-4271-s3a-vol/vol-m-purge.sql
+input c6d46f7eed71c5b195685f72a5ccb44a supabase/tests/backlog-4271-s3a-vol/vol-m-scan.sql
+input c6ecb944078987253a58a76442cf263f supabase/tests/backlog-4271-s3a-vol/vol-setup.sql
+input 25e45f50e1aebbbb4cb414d59edd4c1b supabase/tests/backlog-4271-s3a-vol/vol-shrink-f-th.sql
+input 3ea5cd502050f7312904859d1b4e067e supabase/tests/backlog-4271-s3a-vol/vol-shrink-f-tq.sql
+input 6f6adf085f4d8231a899beca3b84b8b1 supabase/tests/backlog-4271-s3a-vol/vol-state.sql
+input 61bf8004ee092c81f8070fc232707171 supabase/tests/backlog-4271-s3a-vol/vol-teardown.sql
 input cc7e89f624e7850803250edb3f26ccbb supabase/tests/backlog-4271-s3a/apply-20261209100000.sql
 input 58d828715482db229b2d0e20ce644070 supabase/tests/backlog-4271-s3a/harness-s3a-c6-clean.sql
 input 0e47cc1b945038a2b4a8836f624455db supabase/tests/backlog-4271-s3a/harness-s3a-c6-column_write_authenticated.sql

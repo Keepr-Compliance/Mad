@@ -337,7 +337,7 @@ def folder_shared(here):
 # in its DETAIL, which no folder reads (R3 keeps it that way).
 SHARED = ('backlog-4265', 'backlog-4263-sync2-s1', 'backlog-4263-sync2-s2', 'backlog-4263-sync2-t', 'backlog-4263-sync2-n',
           'backlog-4263-sync2-erase', 'backlog-4266', 'backlog-4263-sync2-w', 'backlog-4271-m1', 'backlog-4271-m2', 'backlog-4271-w', 'backlog-4273-req',
-          'backlog-4271-s3a')
+          'backlog-4271-s3a', 'backlog-4271-s3a-vol')
 # backlog-4271-m1 is listed with EXEMPT (below): seven of its findings are recorded, not fixed (BACKLOG-4272 K6c).
 # ---------------------------------------------------------------------------------------------------- recorded exemption
 # A recorded exemption, not a rule change: seven R4 findings in three backlog-4271-m1 stage files whose md5s are records
@@ -409,7 +409,8 @@ def apply_exempt(here, found):
 #   4271-m2 and 4271-w: the connect-notice claim (named in their texts); m2's _mcp_prune_unused_clients answers an integer
 #   count, as t's prune does; every other call answers for the fixture caller only. 4273-req: none (todo writes and
 #   reads for the fixture caller). 4271-s3a: the turn-off purge (takes the oldest owed owner, answers counts and a state
-#   word) and the account-notice claim (lists every due notice); every other call answers for the fixture caller only.
+#   word) and the account-notice claim (lists every due notice); every other call answers for the fixture caller only. 4271-s3a-vol: the turn-off purge (one
+#   call in the volume measurement; counts and a state word).
 DBWIDE = {
     'backlog-4263-sync2-erase': ['cloud_blob_erase_claim', 'cloud_blob_erase_scrub', 'cloud_blob_erase_finish',
                                  'cloud_blob_erase_note', 'cloud_blob_erase_secret',
@@ -426,6 +427,7 @@ DBWIDE = {
     'backlog-4271-w': ['ai_app_notice_claim'],
     'backlog-4273-req': [],
     'backlog-4271-s3a': ['cloud_off_purge', 'cloud_account_notice_claim', 'pg_temp.purge'],
+    'backlog-4271-s3a-vol': ['cloud_off_purge'],
 }
 # fields of those answers that hold a count, a boolean or a fixed state word, never a row value (read from the
 # functions' RETURN statements: erase claim counts/dry_run, scrub, finish, note)

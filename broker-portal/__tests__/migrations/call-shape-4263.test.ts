@@ -514,6 +514,34 @@ describe('BACKLOG-4263 call shape', () => {
     expect(Object.values(S3A_4271_TS).filter((k) => k === 'commits').length).toBe(8);
   });
 
+  // BACKLOG-4271 S3-A pre-sitting kit and PR-0 volume kit: two plain reads (fragments), the rolled-back reads and
+  // measurements, and the committing volume files (setup, grow, shrink, teardown)
+  const S3A_VOL_4271: Record<string, string> = {
+    'presit-fp-cols.sql': 'fragment',
+    'presit-fp-pre.sql': 'fragment',
+    'presit-read.sql': 'rolled_back',
+    'vol-grow-f-t1.sql': 'commits',
+    'vol-grow-f-t2.sql': 'commits',
+    'vol-grow-f-t3.sql': 'commits',
+    'vol-grow-g.sql': 'commits',
+    'vol-m-off-f.sql': 'rolled_back',
+    'vol-m-off-g.sql': 'rolled_back',
+    'vol-m-purge.sql': 'rolled_back',
+    'vol-m-scan.sql': 'rolled_back',
+    'vol-setup.sql': 'commits',
+    'vol-shrink-f-th.sql': 'commits',
+    'vol-shrink-f-tq.sql': 'commits',
+    'vol-state.sql': 'rolled_back',
+    'vol-teardown.sql': 'commits',
+  };
+  it('backlog-4271-s3a-vol: every .sql file is declared and has its class\'s shape', () => {
+    const files = readdirSync(join(T, 'backlog-4271-s3a-vol')).filter((f) => f.endsWith('.sql')).sort();
+    expect(files).toEqual(Object.keys(S3A_VOL_4271).sort());
+    for (const [f, kind] of Object.entries(S3A_VOL_4271)) expect(`${f} ${problems(kind, read(`backlog-4271-s3a-vol/${f}`)).join('; ')}`).toBe(`${f} `);
+    expect(Object.values(S3A_VOL_4271).filter((k) => k === 'rolled_back').length).toBe(6);
+    expect(Object.values(S3A_VOL_4271).filter((k) => k === 'commits').length).toBe(8);
+  });
+
   const SITES: Record<string, Sites> = JSON.parse(read('backlog-4263-sync2-t/call_sites.json'));
   const SENT: Record<string, number> = { 'backlog-4263-sync2-s1/concurrency': 14, 'backlog-4263-sync2-erase/concurrency': 12, 'backlog-4263-sync2-n/two-session': 11 };
   for (const [folder, n] of Object.entries(SENT)) {
@@ -534,13 +562,13 @@ describe('BACKLOG-4263 call shape', () => {
     expect(composed.length).toBe(11);
   });
 
-  it('the result-detail rule: R3/R4 are on for the thirteen harness folders listed (backlog-4271-m1 with its recorded exemption, BACKLOG-4272 K6c), R1/R2 for backlog-4265', () => {
+  it('the result-detail rule: R3/R4 are on for the fourteen harness folders listed (backlog-4271-m1 with its recorded exemption, BACKLOG-4272 K6c), R1/R2 for backlog-4265', () => {
     const rd = read('backlog-4263-sync2-t/result_detail.py');
     const shared = /^SHARED = \(([^)]*)\)/m.exec(rd);
     expect(shared).not.toBeNull();
     const names = [...(shared as RegExpExecArray)[1].matchAll(/'([\w-]+)'/g)].map((m) => m[1]).sort();
     expect(names).toEqual(['backlog-4263-sync2-erase', 'backlog-4263-sync2-n', 'backlog-4263-sync2-s1', 'backlog-4263-sync2-s2',
-      'backlog-4263-sync2-t', 'backlog-4263-sync2-w', 'backlog-4265', 'backlog-4266', 'backlog-4271-m1', 'backlog-4271-m2', 'backlog-4271-s3a', 'backlog-4271-w',
+      'backlog-4263-sync2-t', 'backlog-4263-sync2-w', 'backlog-4265', 'backlog-4266', 'backlog-4271-m1', 'backlog-4271-m2', 'backlog-4271-s3a', 'backlog-4271-s3a-vol', 'backlog-4271-w',
       'backlog-4273-req']);
     expect(rd).toContain("    'backlog-4265': True,");
     expect(rd).toContain('    if name in SHARED:\n        out += folder_shared(here)');
@@ -560,6 +588,7 @@ describe('BACKLOG-4263 call shape', () => {
       'backlog-4271-m1': ['cloud_blob_erase_claim', 'cloud_blob_erase_finish', 'cloud_blob_erase_scrub'],
       'backlog-4271-m2': ['ai_app_notice_claim'], 'backlog-4271-w': ['ai_app_notice_claim'], 'backlog-4273-req': [],
       'backlog-4271-s3a': ['cloud_account_notice_claim', 'cloud_off_purge', 'pg_temp.purge'],
+      'backlog-4271-s3a-vol': ['cloud_off_purge'],
     });
   });
 
