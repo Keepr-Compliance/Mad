@@ -1707,6 +1707,10 @@ def static_problems(outs):
             bad.append(f'{p}: does not end in its RAISE')
         if commits and "RAISE EXCEPTION 'S3A_" in t[-300:]:
             bad.append(f'{p}: a committing file ends in a RAISE')
+    rb = outs[f'{REL}/rollback-{V}.sql']
+    first_raise = rb.find("RAISE EXCEPTION 'ROLLBACK")
+    if first_raise < 0 or any(0 <= rb.find(f'public.{t}') < first_raise for t in NEW_TABLES):
+        bad.append('rollback: the pre-check names a new table before it refuses on the bodies (a database without the migration answers 42P01)')
     m = outs[MIG]
     if THRESHOLD is None and (m.count(PLACEHOLDER_MARK) != 2 or NAS_MARKER not in m or any(m.count(x) != 1 for x in PLACEHOLDER_REFUSALS)):
         bad.append('migration: placeholder without its refusals')
@@ -1743,6 +1747,10 @@ REAL_S3A = {
     'a16-controls-expire_raise_only': '{"message": "Failed to run sql query: ERROR:  P0001: S3A_CONTROLS {\\"mode\\": \\"expire_raise_only\\", \\"units\\": {\\"G0_gate_flag\\": \\"PASS\\", \\"G1_switch_off\\": \\"PASS\\", \\"ST1_state_keys\\": \\"PASS\\", \\"G2_step_required\\": \\"PASS\\", \\"GRANT1_privileges\\": \\"PASS\\", \\"NOT1_GEN_sequence\\": \\"PASS\\", \\"NOTICE_claim_done\\": \\"FAIL: {\\\\\\"fx\\\\\\": 0, \\\\\\"att\\\\\\": 1, \\\\\\"done\\\\\\": false, \\\\\\"claimed\\\\\\": 1}\\", \\"SET_GATES_refused\\": \\"PASS\\", \\"SET_INPUT_refused\\": \\"PASS\\", \\"G4_active_computer\\": \\"PASS\\", \\"G3_age_mode_outcome\\": \\"PASS\\", \\"R4_account_deletion\\": \\"PASS\\", \\"G5_switch_row_missing\\": \\"PASS\\", \\"REQ_expired_each_kind\\": \\"ERROR 42702 column reference \\\\\\"k\\\\\\" is ambiguous\\", \\"REQ_expired_on_change\\": \\"PASS\\", \\"ST2_reader_role_state\\": \\"PASS\\", \\"OFF2_reset_on_turn_off\\": \\"PASS\\", \\"PURGE1_batched_turn_off\\": \\"PASS\\", \\"G0b_flag_off_after_setter\\": \\"PASS\\", \\"ACID_units_undone_together\\": \\"FAIL: {\\\\\\"gone\\\\\\": true, \\\\\\"inner_ok\\\\\\": null}\\", \\"PURGE2_no_live_job_in_call\\": \\"PASS\\", \\"PURGE3_refusals_and_dry_run\\": \\"PASS\\", \\"R1_turn_off_deletes_in_call\\": \\"PASS\\", \\"SET_IMP_refused_before_write\\": \\"PASS\\"}}\\nCONTEXT:  PL/pgSQL function inline_code_block line 491 at RAISE\\n"}\n',
     'a33-rollback': '{"message": "Failed to run sql query: ERROR:  P0001: S3A_ROLLBACK {\\"bodies\\": {\\"public._cloud_message_scope_gate()\\": \\"168a10b46aa5a23fcd7e27d4d81b430a\\", \\"public.get_my_cloud_autosave_state()\\": \\"b6218470f03cbd8e63cd26d82106e8f9\\", \\"public.set_my_cloud_autosave(uuid,boolean,integer,uuid)\\": \\"4af58ae42a0b2bb90deec5793599f704\\"}, \\"ledger\\": false, \\"tables\\": 0}\\nCONTEXT:  PL/pgSQL function inline_code_block line 3 at RAISE\\n"}\n',
     'a34-rollback-alone': '{"message": "Failed to run sql query: ERROR:  42P01: relation \\"public.cloud_off_purges\\" does not exist\\nLINE 1: EXISTS (SELECT 1 FROM public.cloud_off_purges)\\n                              ^\\nQUERY:  EXISTS (SELECT 1 FROM public.cloud_off_purges)\\nCONTEXT:  PL/pgSQL function inline_code_block line 29 at IF\\n"}\n',
+    # this round's sends at 80f8cecc8 (scratchpad/4271/window-nas-parta1/run/<key>.out, first line each)
+    'b01-controls-fix': '{"message": "Failed to run sql query: ERROR:  P0001: S3A_CONTROLS {\\"mode\\": \\"fix\\", \\"build\\": \\"dffeb1ddc4c11d0083f2b800f5fc7153\\", \\"units\\": {\\"G0_gate_flag\\": \\"PASS\\", \\"G1_switch_off\\": \\"PASS\\", \\"ST1_state_keys\\": \\"PASS\\", \\"G2_step_required\\": \\"PASS\\", \\"GRANT1_privileges\\": \\"PASS\\", \\"NOT1_GEN_sequence\\": \\"PASS\\", \\"NOTICE_claim_done\\": \\"PASS\\", \\"SET_GATES_refused\\": \\"PASS\\", \\"SET_INPUT_refused\\": \\"PASS\\", \\"G4_active_computer\\": \\"PASS\\", \\"G3_age_mode_outcome\\": \\"PASS\\", \\"R4_account_deletion\\": \\"PASS\\", \\"G5_switch_row_missing\\": \\"PASS\\", \\"REQ_expired_each_kind\\": \\"PASS\\", \\"REQ_expired_on_change\\": \\"PASS\\", \\"ST2_reader_role_state\\": \\"PASS\\", \\"OFF2_reset_on_turn_off\\": \\"PASS\\", \\"PURGE1_batched_turn_off\\": \\"PASS\\", \\"G0b_flag_off_after_setter\\": \\"PASS\\", \\"ACID_units_undone_together\\": \\"PASS\\", \\"PURGE2_no_live_job_in_call\\": \\"PASS\\", \\"PURGE3_refusals_and_dry_run\\": \\"PASS\\", \\"R1_turn_off_deletes_in_call\\": \\"PASS\\", \\"SET_IMP_refused_before_write\\": \\"PASS\\"}}\\nCONTEXT:  PL/pgSQL function inline_code_block line 493 at RAISE\\n"}\n',
+    'b02-controls-expire_raise_only': '{"message": "Failed to run sql query: ERROR:  P0001: S3A_CONTROLS {\\"mode\\": \\"expire_raise_only\\", \\"build\\": \\"dffeb1ddc4c11d0083f2b800f5fc7153\\", \\"units\\": {\\"G0_gate_flag\\": \\"PASS\\", \\"G1_switch_off\\": \\"PASS\\", \\"ST1_state_keys\\": \\"PASS\\", \\"G2_step_required\\": \\"PASS\\", \\"GRANT1_privileges\\": \\"PASS\\", \\"NOT1_GEN_sequence\\": \\"PASS\\", \\"NOTICE_claim_done\\": \\"PASS\\", \\"SET_GATES_refused\\": \\"PASS\\", \\"SET_INPUT_refused\\": \\"PASS\\", \\"G4_active_computer\\": \\"PASS\\", \\"G3_age_mode_outcome\\": \\"PASS\\", \\"R4_account_deletion\\": \\"PASS\\", \\"G5_switch_row_missing\\": \\"PASS\\", \\"REQ_expired_each_kind\\": \\"FAIL: {\\\\\\"lower\\\\\\": true, \\\\\\"widen\\\\\\": true, \\\\\\"narrow\\\\\\": true, \\\\\\"repeat\\\\\\": true, \\\\\\"lower_repeat\\\\\\": true}\\", \\"REQ_expired_on_change\\": \\"PASS\\", \\"ST2_reader_role_state\\": \\"PASS\\", \\"OFF2_reset_on_turn_off\\": \\"PASS\\", \\"PURGE1_batched_turn_off\\": \\"PASS\\", \\"G0b_flag_off_after_setter\\": \\"PASS\\", \\"ACID_units_undone_together\\": \\"PASS\\", \\"PURGE2_no_live_job_in_call\\": \\"PASS\\", \\"PURGE3_refusals_and_dry_run\\": \\"PASS\\", \\"R1_turn_off_deletes_in_call\\": \\"PASS\\", \\"SET_IMP_refused_before_write\\": \\"PASS\\"}}\\nCONTEXT:  PL/pgSQL function inline_code_block line 493 at RAISE\\n"}\n',
+    'b03-rollback-alone': '{"message": "Failed to run sql query: ERROR:  P0001: ROLLBACK 20261209100000 REFUSED, nothing changed: {\\"_cloud_off_inline_max_bytes missing\\",\\"_cloud_scope_notice_current missing\\",\\"_cloud_erase_job_live missing\\",\\"_cloud_scope_ready missing\\",\\"_cloud_message_scope_gate 168a10b46aa5a23fcd7e27d4d81b430a\\",\\"set_my_cloud_message_scope missing\\",\\"get_my_cloud_autosave_state b6218470f03cbd8e63cd26d82106e8f9\\",\\"set_my_cloud_autosave 4af58ae42a0b2bb90deec5793599f704\\",\\"cloud_off_purge missing\\",\\"cloud_account_notice_claim missing\\",\\"cloud_account_notice_done missing\\"}\\nCONTEXT:  PL/pgSQL function inline_code_block line 28 at RAISE\\n"}\n',
     'a35-rollback-owed': '{"message": "Failed to run sql query: ERROR:  P0001: ROLLBACK 20261209100000 REFUSED, nothing changed: {\\"a purge is owed\\"}\\nCONTEXT:  PL/pgSQL function inline_code_block line 36 at RAISE\\n"}\n',
 }
 
@@ -1842,9 +1850,14 @@ def selftest(green_ok=False):
     cases.append(('REAL a34 rollback-alone, the old pre-check (42P01)', REAL_S3A['a34-rollback-alone'], 'rollback-alone', None, False))
     cases.append(('REAL a35 rollback-owed', REAL_S3A['a35-rollback-owed'], 'rollback-owed', None, True))
     cases.append(('REAL a35 read as rollback-alone: refused for the wrong reason', REAL_S3A['a35-rollback-owed'], 'rollback-alone', None, False))
-    cases.append(('rollback-alone refused by the bodies (derived from REAL a35; shape of the new pre-check)',
-                  envelope_s3a('a35-rollback-owed', message_of(REAL_S3A['a35-rollback-owed'])[1],
-                               f'ROLLBACK {V} REFUSED, nothing changed: {{"cloud_off_purge missing"}}'), 'rollback-alone', None, True))
+    cases.append(('REAL b03 rollback-alone, the new pre-check: refused by the bodies', REAL_S3A['b03-rollback-alone'], 'rollback-alone', None, True))
+    cases.append(('REAL b03 read as rollback-owed: refused for the wrong reason', REAL_S3A['b03-rollback-alone'], 'rollback-owed', None, False))
+    # the REAL passing controls-fix (b01, this generation) and the REAL expire_raise_only answer of the same generation
+    cases.append(('REAL b01 controls-fix', REAL_S3A['b01-controls-fix'], 'controls-fix', None, True))
+    cases.append(('REAL b02 expire_raise_only with REAL b01', REAL_S3A['b02-controls-expire_raise_only'], 'controls-expire_raise_only', REAL_S3A['b01-controls-fix'], True))
+    cases.append(('REAL b02 expire_raise_only without a controls-fix answer', REAL_S3A['b02-controls-expire_raise_only'], 'controls-expire_raise_only', None, False))
+    cases.append(('REAL b02 expire_raise_only with REAL a13 (red, older generation)', REAL_S3A['b02-controls-expire_raise_only'], 'controls-expire_raise_only', REAL_S3A['a13-controls-fix'], False))
+    cases.append(('REAL a16 expire_raise_only (older generation) with REAL b01', REAL_S3A['a16-controls-expire_raise_only'], 'controls-expire_raise_only', REAL_S3A['b01-controls-fix'], False))
     cases.append(('REAL a01 r0', REAL_S3A['a01-r0'], 'r0', None, True))
     cases.append(('a success answer', '[{"result": "S3A_C6 clean"}]\n', 'c6-clean', None, False))
     wold = message_of(REAL['wbp-s1'])[1]
@@ -1968,6 +1981,9 @@ def selftest(green_ok=False):
              "WHERE r.id = pg_temp.tx('RQ'))", "WHERE r.id = pg_temp.f('RQ'))"),
             ('the fixture threshold left out (review B2)', f'{REL}/harness-s3a-controls-fix.sql',
              "-- FIXTURE THRESHOLD:", "-- FIXTURE THRESHOLD WAS HERE:"),
+            ('rollback pre-check reads a new table before its body refusal (the a34 answer)', f'{REL}/rollback-{V}.sql',
+             "  IF cardinality(bad) > 0 THEN\n    RAISE EXCEPTION 'ROLLBACK " + V + " REFUSED, nothing changed: %', bad;\n  END IF;\n  IF EXISTS (SELECT 1 FROM public.cloud_autosave_settings",
+             "  IF EXISTS (SELECT 1 FROM public.cloud_autosave_settings"),
             ('a statement that cannot run in a transaction', MIG, 'CREATE INDEX IF NOT EXISTS cloud_account_notices_user_idx',
              'CREATE INDEX CONCURRENTLY IF NOT EXISTS cloud_account_notices_user_idx')]
     if THRESHOLD is not None:   # no placeholder refusal exists to remove
