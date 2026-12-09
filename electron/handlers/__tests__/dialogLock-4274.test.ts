@@ -18,7 +18,7 @@ jest.mock("electron", () => ({
   ipcMain: { handle: (c: string, f: (...a: unknown[]) => Promise<unknown>) => handlers.set(c, f), on: jest.fn() },
   dialog: mockDialog,
   BrowserWindow: { getFocusedWindow: () => null, fromWebContents: () => null },
-  app: { getPath: () => "/tmp" },
+  app: { getPath: () => "/mock/downloads" },
 }));
 jest.mock("../../services/logService", () => ({
   __esModule: true,
