@@ -20,7 +20,7 @@
  *
  * Same account = the user id. The incoming id is the access token's `sub`
  * (check 1) or the id `setSession` verified (checks 2 and 3; the pending
- * user's id for check 4). It must equal the stored user's `id` or `oauth_id`.
+ * user's id for check 4). It must equal the stored user's `id`.
  * E-mail addresses are not compared.
  */
 import type { User } from "../../types/models";
@@ -38,10 +38,10 @@ export type { IncomingAccount, UnlockRefusal };
 /** The parts of the stored account the decision reads. */
 export type StoredAccount = Pick<User, "id" | "oauth_id">;
 
-/** Whether `incomingId` is the stored account: equal to its `id` or its `oauth_id`. */
+/** Whether `incomingId` is the stored account: equal to its `id`. */
 export function isLockedAccount(stored: StoredAccount, incomingId: unknown): boolean {
   if (typeof incomingId !== "string" || incomingId.length === 0) return false;
-  return stored.id === incomingId || stored.oauth_id === incomingId;
+  return stored.id === incomingId;
 }
 
 /**

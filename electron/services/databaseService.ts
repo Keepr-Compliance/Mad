@@ -2667,10 +2667,6 @@ class DatabaseService implements IDatabaseService {
     return userDb.hasCompletedEmailOnboarding(userId);
   }
 
-  async migrateUserIdForUnification(oldUserId: string, newUserId: string): Promise<void> {
-    return userDb.migrateUserIdForUnification(oldUserId, newUserId);
-  }
-
   // ============================================
   // SESSION OPERATIONS (Delegate to sessionDbService)
   // ============================================

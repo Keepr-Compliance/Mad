@@ -333,21 +333,24 @@ describe("BACKLOG-4277 provisioning: the same account still finds its own local 
     expect(users().map((u) => u.id)).toEqual([N]);
   });
 
-  it("S3 legacy local id (pre-1507G) with no server e-mail: unified by oauth_id = account id", async () => {
+  it("S3 older local id with oauth_id = account id, no server e-mail: not used; the account gets its own user", async () => {
     seedLocalUser(LEGACY, "legacy-4277@example.com", N);
     const r = await provisionDeepLinkSignIn(pendingFrom(tokenUser(N, "", { email: "legacy-4277@example.com" })));
     expect(r.user.id).toBe(N);
-    expect(users().map((u) => u.id)).toEqual([N]);
-    expect(owned(N)).toEqual([1, 1, 2]);
-    expect(owned(LEGACY)).toEqual([0, 0, 0]);
+    expect(r.isNewUser).toBe(true);
+    expect(users().map((u) => u.id)).toEqual([N, LEGACY]);
+    expect(owned(N)).toEqual([0, 0, 1]);
+    expect(owned(LEGACY)).toEqual([1, 1, 1]);
   });
 
-  it("S4 legacy local id with the server e-mail set: unified by e-mail, as before", async () => {
-    seedLocalUser(LEGACY, N_EMAIL, "provider-sub-legacy");
+  it("S4 older local id with oauth_id = account id, server e-mail set: not used; the account gets its own user with the placeholder e-mail", async () => {
+    seedLocalUser(LEGACY, N_EMAIL, N);
     const r = await provisionDeepLinkSignIn(pendingFrom(tokenUser(N, N_EMAIL, {})));
     expect(r.user.id).toBe(N);
-    expect(users().map((u) => u.id)).toEqual([N]);
-    expect(owned(N)).toEqual([1, 1, 2]);
+    expect(r.user.email).toBe(placeholderLocalEmail(N));
+    expect(users().map((u) => u.id)).toEqual([N, LEGACY]);
+    expect(owned(N)).toEqual([0, 0, 1]);
+    expect(owned(LEGACY)).toEqual([1, 1, 1]);
   });
 
   it("S5 returning account with the server e-mail set: same row, not new", async () => {
