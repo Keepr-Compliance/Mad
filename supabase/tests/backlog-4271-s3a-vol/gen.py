@@ -52,9 +52,8 @@ HOSTED_SPLIT = "('53a38518' || '7695375e2e8695625a20a77a')"   # the hosted test 
 NAS_MARKER = "md5(u.id::text) = 'bbde4ef0aae0710f8ce0c22454224882'"   # the dry-run database's marker row
 
 # ================================================================================================ the budget
-# L: the statement limit a turn-off meets through the API. authenticated statement_timeout = 8s on the hosted test
-# database (role read of 2026-12-08, the lane's hosted read for MF-3) and on production (tracker, MF-3). The purge
-# runs as service_role, which has no role setting there and so keeps the connecting role's 8 s.
+# L: the statement limit (ms) a turn-off and a purge call meet through the API; its source is on the tracker (BACKLOG-4271,
+# MF-3). `ladder --limit-ms` takes another value.
 L_MS = 8000
 # The dry-run database ran about twice as fast as hosted on small stages (ruling F). Pass on the dry-run database =
 # L / 2 * 0.75 (plan addendum section 4).
@@ -834,9 +833,10 @@ def presit(step, raw):
     if chk.startswith('tags:'):
         if chk == 'tags:1207':
             kind, x = transport(raw)
-            ok = kind == 'ok' and x == TAGS_1207
-            return ok, ('PASS P10: HTTP 200, the six tags derived from the apply file (FIRST READ; P11 proves the commit)' if ok
-                        else f'STOP P10: {kind} {str(x)[:160]}')
+            if kind == 'ok':
+                return True, ('PASS P10: HTTP 200, the six tags derived from the apply file (FIRST READ; P11 proves the commit)' if x == TAGS_1207
+                              else f'RECORD P10: HTTP 200 (committed) with tags other than the derived six: {x}; classify offline, go on to P11 (never re-send)')
+            return False, f'STOP P10: {kind} {str(x)[:160]}'
         ok, line = tags_check(raw, chk[5:])
         return ok, f'{line.split(":")[0]} {step}:{line.split(":", 1)[1]}'
     if chk.startswith('state:'):
@@ -958,22 +958,35 @@ def tier_of(rows):
     return None
 
 
+LADDER = ['tq', 'th', 't1', 't2', 't3']   # ascending
+
+
 def ladder(answers, limit_ms=L_MS):
-    """answers: {(tier, stage): raw}; stage in scan, off-f, off-g, purge -> (lines, threshold or None, rc)"""
+    """answers: {(tier, stage): raw}; stage in scan, off-f, off-g, purge, grow-<n> (committed grow/shrink answers, counted)
+    -> (lines, threshold or None, rc). The THRESHOLD line (rc 0) only when the ladder is finished and nothing is open:
+    every measured tier complete and of its own row count, monotone, owner G measured within budget, and the tier above the
+    largest passing one measured and over budget (or the largest passing one is t3). Otherwise PROVISIONAL, rc 1."""
     b = budget_ms(limit_ms)
-    lines = [f'budget on the dry-run database: {b} ms (L {limit_ms} ms / 2 x 0.75)', '',
-             'tier | F rows | F stored bytes | off ms | purge ms (rows, bytes per call) | scan ms pcs / octet | verdict']
-    res = {}
-    problems = []
-    gms = None
+    lines = [f'budget on the dry-run database: {b} ms (L {limit_ms} ms / 2 x 0.75); every timing is warm-cache (cold UNMEASURED)', '',
+             'tier | F rows | F stored bytes | off ms | purge ms (rows, bytes per call) | scan ms pcs / octet | heap / toast / indexes / total bytes | commits | verdict']
+    res, problems, gms, commits = {}, [], None, {}
     for (t, stage), raw in sorted(answers.items()):
-        name = {'scan': 'vol-m-scan', 'off-f': 'vol-m-off-f', 'off-g': 'vol-m-off-g', 'purge': 'vol-m-purge'}[stage]
+        if stage.startswith('grow-'):
+            v, line, _p = report(raw, 'vol-grow-f-' + t if t in UP else 'vol-shrink-f-' + t)
+            if v == 'OK':
+                commits[t] = commits.get(t, 0) + 1
+            else:
+                problems.append(f'{t} {stage}: {line}')
+            continue
+        name = {'scan': 'vol-m-scan', 'off-f': 'vol-m-off-f', 'off-g': 'vol-m-off-g', 'purge': 'vol-m-purge'}.get(stage)
+        if name is None:
+            problems.append(f'{t} {stage}: unknown stage')
+            continue
         v, line, p = report(raw, name)
         r = res.setdefault(t, {})
         if stage == 'off-g':
             if v == 'OK':
                 gms = max(gms or 0, p['ms'])
-                r['g'] = p
             elif v == 'OVER':
                 gms = STAGE_TIMEOUT_MS
             else:
@@ -982,37 +995,36 @@ def ladder(answers, limit_ms=L_MS):
         if v == 'OVER':
             r[stage] = 'OVER'
         elif v == 'OK':
-            r[stage] = p
             rows = p['owners']['f']['rows'] if stage == 'scan' else p['rows']
             if tier_of(rows) != t:
-                problems.append(f'{t} {stage}: F has {rows} rows, not tier {t} ({TIERS.get(t)})')
+                problems.append(f'{t} {stage}: F has {rows} rows, not tier {t} ({TIERS.get(t)}): not used')
+                continue
+            r[stage] = p
         else:
             problems.append(f'{t} {stage}: {line}')
-    passing = []
-    order = DOWN[::-1] + UP
-    for t in order:
+    measured = []
+    for t in LADDER:
         r = res.get(t)
         if not r:
             continue
         off, pg, sc = r.get('off-f'), r.get('purge'), r.get('scan')
         if off is None or pg is None or sc is None:
             lines.append(f'{t} | incomplete: needs scan, off-f and purge')
+            problems.append(f'{t} incomplete')
             continue
         off_ms = STAGE_TIMEOUT_MS if off == 'OVER' else off['ms']
         pg_ms = STAGE_TIMEOUT_MS if pg == 'OVER' else pg['purge_ms']
         ok = off_ms <= b and pg_ms <= b
-        if ok:
-            passing.append(t)
-        stored = sc['owners']['f']['stored']
-        lines.append(f"{t} | {sc['owners']['f']['rows']} | {stored} | {'>=' if off == 'OVER' else ''}{off_ms} | "
+        z = sc.get('sizes', {})
+        lines.append(f"{t} | {sc['owners']['f']['rows']} | {sc['owners']['f']['stored']} | {'>=' if off == 'OVER' else ''}{off_ms} | "
                      f"{'>=' if pg == 'OVER' else ''}{pg_ms} ({'-' if pg == 'OVER' else pg['purge_rows']}, {'-' if pg == 'OVER' else pg['purge_bytes']}) | "
-                     f"{sc['owners']['f']['ms_pg_column_size']} / {sc['owners']['f']['ms_octet_length']} | {'PASS' if ok else 'OVER BUDGET'}")
-        r['_ok'], r['_stored'] = ok, stored
-    measured = [t for t in order if '_ok' in res.get(t, {})]
-    # monotone: a passing tier above a failing one is a contradiction (deleting a superset cannot be faster)
+                     f"{sc['owners']['f']['ms_pg_column_size']} / {sc['owners']['f']['ms_octet_length']} | "
+                     f"{z.get('heap')} / {z.get('toast')} / {z.get('indexes')} / {z.get('total')} | {commits.get(t, 0)} | {'PASS' if ok else 'OVER BUDGET'}")
+        r['_ok'], r['_stored'] = ok, sc['owners']['f']['stored']
+        measured.append(t)
     for i, t in enumerate(measured):
         if res[t]['_ok'] and any(not res[u]['_ok'] for u in measured[:i]):
-            problems.append(f'{t} passes while a smaller tier is over budget: not monotone, re-measure (the larger tier is not used)')
+            problems.append(f'{t} passes while a smaller tier is over budget: not monotone, re-measure')
     usable = []
     for t in measured:
         if not res[t]['_ok']:
@@ -1021,38 +1033,43 @@ def ladder(answers, limit_ms=L_MS):
     lines.append('')
     if gms is None:
         lines.append('rows: owner G not measured (send vol-m-off-g.sql)')
+        problems.append('owner G not measured')
     elif gms <= b:
         lines.append(f'rows: owner G ({G_ROWS} rows of {G_LEN} characters) turned off in {gms} ms <= {b}: no row term needed up to {G_ROWS} rows (above: UNMEASURED)')
     else:
         rows_cap = G_ROWS * b // gms // 2
         lines.append(f'rows: owner G ({G_ROWS} small rows) took {">=" if gms >= STAGE_TIMEOUT_MS else ""}{gms} ms > {b}: a ROW TERM IS NEEDED; '
                      f'recommended row cap {rows_cap} (half the rows that fit the budget, linear)')
-        problems.append('row term needed')
-    thr = None
-    nxt = None
+        problems.append('row term needed (PR-1 needs a row term before a threshold is final)')
+    thr, nxt = None, None
     if usable:
         top = usable[-1]
         thr = res[top]['_stored'] // 2
-        lines.append(f'largest passing tier {top}: {res[top]["_stored"]} stored bytes -> THRESHOLD = {thr} (half: margin for the unmeasured hosted disk ratio)')
-        if top in UP and UP.index(top) + 1 < len(UP) and UP[UP.index(top) + 1] not in res:
-            nxt = f'next: grow to {UP[UP.index(top) + 1]} (vol-grow-f-{UP[UP.index(top) + 1]}.sql) and measure'
+        above = LADDER[LADDER.index(top) + 1] if top != LADDER[-1] else None
+        if above is not None and above not in measured:
+            nxt = f'next: {"grow to" if above in UP else "measure"} {above}' + (f' (vol-grow-f-{above}.sql)' if above in UP else '') + ' and measure'
+        lines.append(f'largest passing tier {top}: {res[top]["_stored"]} stored bytes -> {thr} (half: margin for the unmeasured hosted disk ratio)')
+    elif measured:
+        lowest = measured[0]
+        below = LADDER[LADDER.index(lowest) - 1] if LADDER.index(lowest) > 0 else None
+        nxt = (f'next: shrink to {below} (vol-shrink-f-{below}.sql) and measure' if below in DOWN else 'no tier passes: no THRESHOLD (report to the lane)')
     else:
-        failed_down = [t for t in DOWN if t in res and not res[t].get('_ok', True)]
-        nxt = ('next: shrink to ' + next(t for t in DOWN if t not in res) + ' and measure') if len(failed_down) < len(DOWN) and measured else \
-              ('no tier passes: no THRESHOLD (report to the lane)' if measured else 'nothing measured')
+        nxt = 'nothing measured'
     if nxt:
         lines.append(nxt)
+        problems.append('ladder not finished')
     if problems:
         lines.append('problems: ' + '; '.join(problems))
+    final = thr is not None and not problems
     if thr is not None:
-        lines.append(f'THRESHOLD = {thr}')
-    return lines, thr, (0 if thr is not None and not [p for p in problems if 'not monotone' in p] else 1)
+        lines.append(f'THRESHOLD = {thr}' if final else f'PROVISIONAL (not for PR-1): threshold would be {thr}')
+    return lines, (thr if final else None), (0 if final else 1)
 
 
 def ladder_dir(d, limit_ms):
     ans = {}
     for f in sorted(os.listdir(d)):
-        m = re.match(r'^(tq|th|t1|t2|t3)-(scan|off-f|off-g|purge)\.out$', f)
+        m = re.match(r'^(tq|th|t1|t2|t3)-(scan|off-f|off-g|purge|grow-[0-9]+)\.out$', f)
         if m:
             ans[(m.group(1), m.group(2))] = open(os.path.join(d, f), encoding='utf-8').read()
     return ladder(ans, limit_ms)
@@ -1278,7 +1295,9 @@ def selftest(green_ok=False):
     expect('P12 real failure STOP', presit('P12', real('pc-fail'))[0], False)
     tags1207 = '[' + ', '.join(json.dumps({'line': t}) for t in TAGS_1207) + ']\nkt-sql: HTTP 200\n'
     expect('P10 derived tags PASS', presit('P10', tags1207)[0], True)
-    expect('P10 the 119 apply answer STOP', presit('P10', real('s4a-119'))[0], False)
+    expect('P10 committed with other tags: RECORD, go on', presit('P10', real('s4a-119'))[0] and presit('P10', real('s4a-119'))[1].startswith('RECORD P10'), True)
+    expect('P10 an error answer STOP', presit('P10', real('pc-fail'))[0], False)
+    expect('P10 lost answer STOP', presit('P10', tags1207.replace('kt-sql: HTTP 200\n', ''))[0], False)
     expect('fpcmp real start vs K5 end-of-run (equal) skipped PASS', fpcmp(real('c8-fp'), real('c8-fp'), 'skipped')[0], True)
     expect('fpcmp start vs 4c rehearsal STOP', fpcmp(real('c8-fp'), real('s4c-fp'), 'rehearsal')[0], False)
     expect('fpcmp col-only change rehearsal PASS', fpcmp(real('c8-fp'), real('c8-fp').replace('col_md5=94b33dd9', 'col_md5=04b33dd9'), 'rehearsal')[0], True)
@@ -1346,8 +1365,19 @@ def selftest(green_ok=False):
     expect('ladder not monotone flagged, larger tier not used', rc == 1 and thr is None, True)
     lines, thr, rc = ladder({**tier_set('t1', 800, 300), ('t1', 'off-g'): env('VOL_M_OFF', {**off, 'owner': 'g', 'rows': G_ROWS, 'ms': 6000})})
     expect('ladder G over budget -> row term needed', any('ROW TERM IS NEEDED' in x for x in lines), True)
-    lines, thr, rc = ladder({**tier_set('t1', 800, 300), **gok, ('t1', 'off-f'): env('VOL_M_OFF', {**off, 'rows': 19999, 'ms': 800})})
-    expect('ladder rows not the tier flagged', any('not tier t1' in x for x in lines), True)
+    lines, thr, rc = ladder({**a, ('t2', 'off-f'): env('VOL_M_OFF', {**off, 'rows': 20000, 'ms': 800})})
+    expect('ladder an off answer of another tier: not used, no final THRESHOLD', thr is None and rc == 1 and any('not tier t2' in x for x in lines), True)
+    _l, thr, rc = ladder({k: v for k, v in a.items() if k[1] != 'off-g'})
+    expect('ladder owner G not measured: provisional', thr is None and rc == 1, True)
+    lines, thr, rc = ladder({**tier_set('t1', 800, 300), **gok})
+    expect('ladder unfinished (t2 not measured): provisional, next grow t2', thr is None and rc == 1 and any('grow to t2' in x for x in lines), True)
+    lines, thr, rc = ladder({**tier_set('t1', 5000, 300), ('th', 'scan'): tier_set('th', 1, 1)[('th', 'scan')], ('tq', 'scan'): tier_set('tq', 1, 1)[('tq', 'scan')], **gok})
+    expect('ladder both down tiers incomplete: no crash, no THRESHOLD', thr is None and rc == 1, True)
+    lines, thr, rc = ladder({**a, ('t1', 'off-g'): env('VOL_M_OFF', {**off, 'owner': 'g', 'rows': G_ROWS, 'ms': 6000})})
+    expect('ladder G over budget: provisional only', thr is None and rc == 1, True)
+    gr = commit_env('VOL_GROW', {**g, 'target': 20000, 'rows': 20000, 'done': True, 'ms': 8000})
+    lines, thr, rc = ladder({**a, ('t1', 'grow-1'): gr, ('t1', 'grow-2'): gr})
+    expect('ladder counts the commits of a tier', any(x.startswith('t1 |') and '| 2 | PASS' in x for x in lines) and rc == 0, True)
     lines, thr, rc = ladder({**tier_set('t1', 800, 300), **gok, ('t1', 'off-f'): env('VOL_M_OFF', {**off, 'measured': False, 'why': 'x'})})
     expect('ladder a NOT_MEASURED off is no pass', thr is None, True)
     expect('ladder budget at L 8000 is 3000', budget_ms(8000) == 3000, True)
