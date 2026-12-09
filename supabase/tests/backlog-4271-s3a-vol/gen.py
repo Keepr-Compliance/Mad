@@ -2192,7 +2192,8 @@ def selftest_round3(expect, fails, env, commit_env, tier_set, gok, off):
     expect('REAL vol-state: archive on, command set, healthy: not a refusal', v1['wal_facts']['archive_mode'] == 'on' and v1['wal_facts']['archive_command_set'] is True and archiver_failing(v1['wal_facts']['archiver']) is False, True)
     expect('REAL vol-state mutated: directory unknown refuses', not state_check({**v1, 'wal_facts': {**v1['wal_facts'], 'wal_dir_bytes': None}, 'wal_refusal': 'x'}, 'start')[0], True)
     expect('REAL vol-state mutated: failing archiver refuses', bool(wal_refusal({**v1['wal_facts'], 'archiver': {'failed_count': 2, 'last_failed_time': '2026-12-09T03:00:00+00:00', 'last_archived_time': '2026-12-09T02:00:00+00:00'}})), True)
-    expect('REAL vol-state mutated: archive settings unreadable refuses', bool(wal_refusal({**v1['wal_facts'], 'archive_command_set': None})), True)
+    expect('REAL vol-state mutated: archive command unreadable refuses, as UNKNOWN (not as "nothing configured")', any('unknown' in x for x in wal_refusal({**v1['wal_facts'], 'archive_command_set': None})), True)
+    expect('REAL vol-state mutated: archive library unreadable (command set) refuses', bool(wal_refusal({**v1['wal_facts'], 'archive_library_set': None})), True)
     c1 = state_of(real('v02-census'), 'VOL_CENSUS')
     expect('REAL vol-census: 427 columns, nothing found, the fixed ids as computed here', c1 is not None and c1['columns'] == 427 and c1['refs'] == {} and
            c1['ids'] == {'users': [str(__import__('uuid').UUID(md5('fx4271vol-user-f'))), str(__import__('uuid').UUID(md5('fx4271vol-user-g')))], 'orgs': [str(__import__('uuid').UUID(md5('fx4271vol-org')))]}, True)
