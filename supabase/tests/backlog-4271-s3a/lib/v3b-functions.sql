@@ -1,12 +1,21 @@
+-- ============================================================================ new: how far past now() a message time may lie (no API role)
+CREATE OR REPLACE FUNCTION public._cloud_scope_future_skew() RETURNS interval
+LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path = '' AS $f$
+  -- a sender's clock or time zone that is wrong by up to a day; a later message time is refused by the writer and aged
+  -- out by the erase job, so no stored time escapes the window
+  SELECT interval '1 day'
+$f$;
+REVOKE ALL ON FUNCTION public._cloud_scope_future_skew() FROM PUBLIC, anon, authenticated, service_role;
+
 -- ============================================================================ new: which erase arm a level-all message falls under (no API role)
 CREATE OR REPLACE FUNCTION public._cloud_scope_arm(p_scope text, p_text_days integer, p_email_days integer, p_lowered_at timestamptz,
                                                    p_kind text, p_when timestamptz, p_written_at timestamptz) RETURNS text
 LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $f$
-  -- 'aged': at level 'all', the message time is unknown or older than its channel's window; 'lowered': the level is no
+  -- 'aged': at level 'all', the message time is unknown, later than now() plus the skew, or older than its channel's window; 'lowered': the level is no
   -- longer 'all' and the message was written before the lower; else NULL (kept)
   SELECT CASE
     WHEN p_scope = 'all'
-         AND (p_when IS NULL
+         AND (p_when IS NULL OR p_when > now() + public._cloud_scope_future_skew()                                   /*ARM:future*/
               OR p_when < now() - make_interval(days => CASE p_kind WHEN 'text' THEN p_text_days ELSE p_email_days END)) THEN 'aged'   /*ARM:aged*/
     WHEN p_scope IS DISTINCT FROM 'all' AND p_written_at < p_lowered_at THEN 'lowered'                                             /*ARM:lowered*/
   END
@@ -67,6 +76,8 @@ BEGIN
       v_when := coalesce((r ->> 'sent_at')::timestamptz, (r ->> 'received_at')::timestamptz);
       IF v_when IS NULL THEN
         v_reason := 'no_date';                                                                /*SCOPEW:no_date*/
+      ELSIF v_when > now() + public._cloud_scope_future_skew() THEN
+        v_reason := 'future_date';                                                            /*SCOPEW:future*/
       ELSIF v_when < now() - make_interval(days => CASE v_kind WHEN 'text' THEN s.scope_text_days ELSE s.scope_email_days END) THEN
         v_reason := 'outside_window';                                                         /*SCOPEW:window*/
       END IF;

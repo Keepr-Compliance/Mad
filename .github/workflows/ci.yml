@@ -1490,6 +1490,10 @@ jobs:
               gate "$T/backlog-4271-s3a/gen.py" check
               gate "$T/backlog-4271-s3a/gen.py" selftest
               negative "$T/backlog-4271-s3a/gen.py" selftest --control-green-ok
+              # BACKLOG-4271 S3-A part 2 (migration 20261209110000): check, selftest, negative control (about 3 s locally)
+              gate "$T/backlog-4271-s3a/gen3b.py" check
+              gate "$T/backlog-4271-s3a/gen3b.py" selftest
+              negative "$T/backlog-4271-s3a/gen3b.py" selftest --control-green-ok
               # BACKLOG-4271 S3-A pre-sitting kit and PR-0 volume kit: check, selftest, negative control
               gate "$T/backlog-4271-s3a-vol/gen.py" check
               gate "$T/backlog-4271-s3a-vol/gen.py" selftest

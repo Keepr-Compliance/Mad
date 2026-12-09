@@ -40,7 +40,7 @@ BEGIN
               WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_messages')
                 AND a.attname IN ('scope_content_hash', 'scope_version', 'scope_written_at') AND NOT a.attisdropped)
      OR pg_catalog.to_regclass('public.cloud_messages_scope_owner_idx') IS NOT NULL
-     OR pg_catalog.to_regprocedure('public._cloud_scope_arm(text,integer,integer,timestamp with time zone,text,timestamp with time zone,timestamp with time zone)') IS NOT NULL OR pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)') IS NOT NULL OR pg_catalog.to_regprocedure('public.cloud_scope_erase_owners(uuid,boolean)') IS NOT NULL OR pg_catalog.to_regprocedure('public.cloud_scope_erase(uuid,uuid,boolean,integer)') IS NOT NULL THEN
+     OR pg_catalog.to_regprocedure('public._cloud_scope_future_skew()') IS NOT NULL OR pg_catalog.to_regprocedure('public._cloud_scope_arm(text,integer,integer,timestamp with time zone,text,timestamp with time zone,timestamp with time zone)') IS NOT NULL OR pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)') IS NOT NULL OR pg_catalog.to_regprocedure('public.cloud_scope_erase_owners(uuid,boolean)') IS NOT NULL OR pg_catalog.to_regprocedure('public.cloud_scope_erase(uuid,uuid,boolean,integer)') IS NOT NULL THEN
     bad := bad || 'objects of 20261209110000 already present'::text;
   END IF;
   IF cardinality(bad) > 0 THEN
@@ -62,15 +62,24 @@ ALTER TABLE public.cloud_messages ADD CONSTRAINT cloud_messages_scope_all_ck
 CREATE INDEX IF NOT EXISTS cloud_messages_scope_owner_idx ON public.cloud_messages (owner_user_id, (coalesce(sent_at, received_at)))
   WHERE scope_reason = 'all' AND removed_at IS NULL;
 
+-- ============================================================================ new: how far past now() a message time may lie (no API role)
+CREATE OR REPLACE FUNCTION public._cloud_scope_future_skew() RETURNS interval
+LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path = '' AS $f$
+  -- a sender's clock or time zone that is wrong by up to a day; a later message time is refused by the writer and aged
+  -- out by the erase job, so no stored time escapes the window
+  SELECT interval '1 day'
+$f$;
+REVOKE ALL ON FUNCTION public._cloud_scope_future_skew() FROM PUBLIC, anon, authenticated, service_role;
+
 -- ============================================================================ new: which erase arm a level-all message falls under (no API role)
 CREATE OR REPLACE FUNCTION public._cloud_scope_arm(p_scope text, p_text_days integer, p_email_days integer, p_lowered_at timestamptz,
                                                    p_kind text, p_when timestamptz, p_written_at timestamptz) RETURNS text
 LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $f$
-  -- 'aged': at level 'all', the message time is unknown or older than its channel's window; 'lowered': the level is no
+  -- 'aged': at level 'all', the message time is unknown, later than now() plus the skew, or older than its channel's window; 'lowered': the level is no
   -- longer 'all' and the message was written before the lower; else NULL (kept)
   SELECT CASE
     WHEN p_scope = 'all'
-         AND (p_when IS NULL
+         AND (p_when IS NULL OR p_when > now() + public._cloud_scope_future_skew()                                   /*ARM:future*/
               OR p_when < now() - make_interval(days => CASE p_kind WHEN 'text' THEN p_text_days ELSE p_email_days END)) THEN 'aged'   /*ARM:aged*/
     WHEN p_scope IS DISTINCT FROM 'all' AND p_written_at < p_lowered_at THEN 'lowered'                                             /*ARM:lowered*/
   END
@@ -131,6 +140,8 @@ BEGIN
       v_when := coalesce((r ->> 'sent_at')::timestamptz, (r ->> 'received_at')::timestamptz);
       IF v_when IS NULL THEN
         v_reason := 'no_date';                                                                /*SCOPEW:no_date*/
+      ELSIF v_when > now() + public._cloud_scope_future_skew() THEN
+        v_reason := 'future_date';                                                            /*SCOPEW:future*/
       ELSIF v_when < now() - make_interval(days => CASE v_kind WHEN 'text' THEN s.scope_text_days ELSE s.scope_email_days END) THEN
         v_reason := 'outside_window';                                                         /*SCOPEW:window*/
       END IF;
@@ -470,13 +481,19 @@ DO $post4271s3b$
 DECLARE bad text[];
 BEGIN
   SELECT array_agg(c.k ORDER BY c.k) INTO bad FROM (VALUES
-    ('_cloud_scope_arm body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_scope_arm(text,integer,integer,timestamp with time zone,text,timestamp with time zone,timestamp with time zone)')) IS NOT DISTINCT FROM 'd812add2e4488cc700ce1edc3f0afe86'),
+    ('_cloud_scope_future_skew body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_scope_future_skew()')) IS NOT DISTINCT FROM 'de277decf1481f799849c53cb13cc936'),
+    ('_cloud_scope_future_skew definer owner config', (SELECT p.prosecdef = false AND p.proowner::regrole::text = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_scope_future_skew()')) IS TRUE),
+    ('_cloud_scope_future_skew execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public._cloud_scope_future_skew()'), 'EXECUTE') = false),
+    ('_cloud_scope_future_skew execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._cloud_scope_future_skew()'), 'EXECUTE') = false),
+    ('_cloud_scope_future_skew execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._cloud_scope_future_skew()'), 'EXECUTE') = false),
+    ('_cloud_scope_future_skew execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._cloud_scope_future_skew()'), 'EXECUTE') = false),
+    ('_cloud_scope_arm body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_scope_arm(text,integer,integer,timestamp with time zone,text,timestamp with time zone,timestamp with time zone)')) IS NOT DISTINCT FROM 'd1d74578f592d3658cf3d6e54f6b730e'),
     ('_cloud_scope_arm definer owner config', (SELECT p.prosecdef = false AND p.proowner::regrole::text = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_scope_arm(text,integer,integer,timestamp with time zone,text,timestamp with time zone,timestamp with time zone)')) IS TRUE),
     ('_cloud_scope_arm execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public._cloud_scope_arm(text,integer,integer,timestamp with time zone,text,timestamp with time zone,timestamp with time zone)'), 'EXECUTE') = false),
     ('_cloud_scope_arm execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._cloud_scope_arm(text,integer,integer,timestamp with time zone,text,timestamp with time zone,timestamp with time zone)'), 'EXECUTE') = false),
     ('_cloud_scope_arm execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._cloud_scope_arm(text,integer,integer,timestamp with time zone,text,timestamp with time zone,timestamp with time zone)'), 'EXECUTE') = false),
     ('_cloud_scope_arm execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._cloud_scope_arm(text,integer,integer,timestamp with time zone,text,timestamp with time zone,timestamp with time zone)'), 'EXECUTE') = false),
-    ('cloud_upsert_scope_messages body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)')) IS NOT DISTINCT FROM 'fc14731b7e21f90d2ac7e2a01020c1f5'),
+    ('cloud_upsert_scope_messages body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)')) IS NOT DISTINCT FROM '5214423fdab0f4325d5374d9cd5d3a5e'),
     ('cloud_upsert_scope_messages definer owner config', (SELECT p.prosecdef = true AND p.proowner::regrole::text = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)')) IS TRUE),
     ('cloud_upsert_scope_messages execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)'), 'EXECUTE') = false),
     ('cloud_upsert_scope_messages execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)'), 'EXECUTE') = false),
@@ -528,6 +545,7 @@ BEGIN
     ('bodies naming scope_written_at', (SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text), '{}') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text <> 'scope_written_at' AND p.prosrc LIKE '%scope\_written\_at%') = ARRAY['cloud_list_install_rows', 'cloud_scope_erase', 'cloud_scope_erase_owners', 'cloud_upsert_scope_messages']::text[]),
     ('bodies naming scope_content_hash', (SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text), '{}') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text <> 'scope_content_hash' AND p.prosrc LIKE '%scope\_content\_hash%') = ARRAY['cloud_list_install_rows', 'cloud_scope_erase', 'cloud_tombstone', 'cloud_upsert_scope_messages']::text[]),
     ('bodies naming _cloud_scope_arm', (SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text), '{}') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text <> '_cloud_scope_arm' AND p.prosrc LIKE '%\_cloud\_scope\_arm%') = ARRAY['cloud_scope_erase', 'cloud_scope_erase_owners']::text[]),
+    ('bodies naming _cloud_scope_future_skew', (SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text), '{}') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname::text <> '_cloud_scope_future_skew' AND p.prosrc LIKE '%\_cloud\_scope\_future\_skew%') = ARRAY['_cloud_scope_arm', 'cloud_upsert_scope_messages']::text[]),
     ('bodies writing scope_step_at', (SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text), '{}') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND strpos(p.prosrc, 'scope_step_at = ') > 0) = ARRAY['cloud_scope_erase_owners']::text[]),
     ('switch messages_all off', (SELECT w.messages_all FROM public.cloud_release_switches w WHERE w.id) IS FALSE)) c(k, ok)
    WHERE c.ok IS NOT TRUE;

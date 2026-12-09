@@ -9,10 +9,12 @@ SET LOCAL lock_timeout = '3s';
 DO $pre4271s3brb$
 DECLARE bad text[] := '{}'; v text;
 BEGIN
+  v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_scope_future_skew()'));
+  IF v IS DISTINCT FROM 'de277decf1481f799849c53cb13cc936' THEN bad := bad || ('_cloud_scope_future_skew ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_scope_arm(text,integer,integer,timestamp with time zone,text,timestamp with time zone,timestamp with time zone)'));
-  IF v IS DISTINCT FROM 'd812add2e4488cc700ce1edc3f0afe86' THEN bad := bad || ('_cloud_scope_arm ' || coalesce(v, 'missing')); END IF;
+  IF v IS DISTINCT FROM 'd1d74578f592d3658cf3d6e54f6b730e' THEN bad := bad || ('_cloud_scope_arm ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)'));
-  IF v IS DISTINCT FROM 'fc14731b7e21f90d2ac7e2a01020c1f5' THEN bad := bad || ('cloud_upsert_scope_messages ' || coalesce(v, 'missing')); END IF;
+  IF v IS DISTINCT FROM '5214423fdab0f4325d5374d9cd5d3a5e' THEN bad := bad || ('cloud_upsert_scope_messages ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'));
   IF v IS DISTINCT FROM '61c12e91055760ad1f38aea9a95887c2' THEN bad := bad || ('cloud_tombstone ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)'));
@@ -165,6 +167,7 @@ DROP FUNCTION public.cloud_scope_erase(uuid,uuid,boolean,integer);
 DROP FUNCTION public.cloud_scope_erase_owners(uuid,boolean);
 DROP FUNCTION public.cloud_upsert_scope_messages(uuid,uuid,jsonb);
 DROP FUNCTION public._cloud_scope_arm(text,integer,integer,timestamp with time zone,text,timestamp with time zone,timestamp with time zone);
+DROP FUNCTION public._cloud_scope_future_skew();
 DROP INDEX public.cloud_messages_scope_owner_idx;
 ALTER TABLE public.cloud_messages DROP CONSTRAINT cloud_messages_scope_all_ck;
 ALTER TABLE public.cloud_messages DROP CONSTRAINT cloud_messages_scope_version_ck;
@@ -181,6 +184,7 @@ BEGIN
   SELECT array_agg(c.k ORDER BY c.k) INTO bad FROM (VALUES
     ('public.cloud_tombstone(uuid,uuid,text,uuid[]) body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')) IS NOT DISTINCT FROM 'dbbeb05a945a1a0bebb638db8254f37c'),
     ('public.cloud_list_install_rows(uuid,uuid,text,uuid,integer) body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)')) IS NOT DISTINCT FROM 'a6946f271a8d9492595d36dbf4b51f11'),
+    ('_cloud_scope_future_skew gone', pg_catalog.to_regprocedure('public._cloud_scope_future_skew()') IS NULL),
     ('_cloud_scope_arm gone', pg_catalog.to_regprocedure('public._cloud_scope_arm(text,integer,integer,timestamp with time zone,text,timestamp with time zone,timestamp with time zone)') IS NULL),
     ('cloud_upsert_scope_messages gone', pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)') IS NULL),
     ('cloud_scope_erase_owners gone', pg_catalog.to_regprocedure('public.cloud_scope_erase_owners(uuid,boolean)') IS NULL),

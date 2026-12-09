@@ -387,7 +387,9 @@ DO_TAGS = {'20261118100000': ('$chk4263$',), '20261118110000': ('$precheck4263$'
            # 20261207100000 (BACKLOG-4273): pre-check (the 20261118110000 body; reads the settings), post-check
            '20261207100000': ('$pre4273r$', '$post4273r$'),
            # 20261209100000 (BACKLOG-4271 S3-A part 1): pre-check (the three replaced bodies, ledger, objects absent), post-check
-           '20261209100000': ('$pre4271s3a$', '$post4271s3a$')}
+           '20261209100000': ('$pre4271s3a$', '$post4271s3a$'),
+           # 20261209110000 (BACKLOG-4271 S3-A part 2): pre-check (the two replaced bodies, 20261209100000, objects absent), post-check
+           '20261209110000': ('$pre4271s3b$', '$post4271s3b$')}
 # data values a migration sets and its post-check pins (one row of a settings table; no personal data): version -> [(name, value)]
 DATA_SET = {'20261123150000': [('mcp_settings.notice_version', '2')],
             # BACKLOG-4266: the notice row the exchange must write passes the notice table's provider CHECK for every
@@ -1041,9 +1043,18 @@ PREDICTED_CHECKDEF.update({
     'cloud_account_notices.cloud_account_notices_last_error_check': MEASURED_CHECKDEF['ai_app_connect_notices.ai_app_connect_notices_last_error_check'],
     'cloud_off_purges.cloud_off_purges_bytes_check': 'CHECK ((bytes >= 0))',
 })
+# 20261209110000 (BACKLOG-4271 S3-A part 2): NOT measured. Written as the measured texts of the same shapes (the regex
+# as cloud_message_links_content_hash_check, the OR of an AND list as cloud_messages_removed_scrubbed_ck)
+PREDICTED_CHECKDEF.update({
+    'cloud_messages.cloud_messages_scope_content_hash_ck': "CHECK (((scope_content_hash IS NULL) OR (scope_content_hash ~ '^[0-9a-f]{64}$'::text)))",
+    'cloud_messages.cloud_messages_scope_version_ck': 'CHECK ((scope_version >= 0))',
+    'cloud_messages.cloud_messages_scope_all_ck': "CHECK (((scope_reason <> 'all'::text) OR ((scope_written_at IS NOT NULL) AND (scope_content_hash IS NOT NULL))))",
+})
 PREDICTED_PREDICATE = {
     'cloud_computer_move_notices_due_idx': MEASURED_PREDICATE['ai_app_connect_notices_due_idx'],
     'cloud_account_notices_due_idx': MEASURED_PREDICATE['ai_app_connect_notices_due_idx'],
+    # 20261209110000: NOT measured; the shape of cloud_deal_checklists_my_items_uq's predicate
+    'cloud_messages_scope_owner_idx': "((scope_reason = 'all'::text) AND (removed_at IS NULL))",
 }
 CHECKDEF_TEXT = {**MEASURED_CHECKDEF, **PREDICTED_CHECKDEF, **MEASURED_CHECKDEF_DRYRUN}
 PREDICATE_TEXT = {**MEASURED_PREDICATE, **PREDICTED_PREDICATE, **MEASURED_PREDICATE_DRYRUN}
@@ -1253,12 +1264,13 @@ FINAL_KEYS = final_keys(TEN_VERSIONS, FINAL)
 # appended, never renamed. The last final covers the highest version; every final below it is FROZEN: its bytes are
 # pinned here (and in expected.json) and the generator stops if it would write them differently.
 NAMED_FINALS = [('final-249', '20261123180000'), ('final-m1', '20261203100000'), ('final-m2', '20261203110000'),
-                ('final-4273r', '20261207100000'), ('final-s3a1', '20261209100000')]
+                ('final-4273r', '20261207100000'), ('final-s3a1', '20261209100000'), ('final-s3a2', '20261209110000')]
 FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45895b40c95b8f7524e047f',
           'final-m1': '53e349bb6303df75e7f900291de287b6', 'final-m2': 'a57eb4d59ec1b591e9e79f00b247188f',
-          'final-4273r': '56a66fc967dd610b9b32d32f069efddf'}
+          'final-4273r': '56a66fc967dd610b9b32d32f069efddf', 'final-s3a1': '4099e0084fa460f38d8e52c3dc2f5716'}
 FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final-m1.', 'final-m2': 'the named final final-m2.',
-              'final-4273r': 'the named final final-4273r.', 'final-s3a1': 'the named final final-s3a1.'}
+              'final-4273r': 'the named final final-4273r.', 'final-s3a1': 'the named final final-s3a1.',
+              'final-s3a2': 'the named final final-s3a2.'}
 assert [n for n, _ in NAMED_FINALS][0] == F249 and [l for _, l in NAMED_FINALS] == sorted({l for _, l in NAMED_FINALS})
 assert NAMED_FINALS[-1][1] == VERSIONS[-1], ('the last named final does not cover the highest version; append a final', VERSIONS[-1])
 assert set(FROZEN) == {'final'} | {n for n, l in NAMED_FINALS if l < VERSIONS[-1]}, 'every final below the highest version is frozen'
