@@ -6,7 +6,7 @@
 import { ipcMain, IpcMainInvokeEvent, shell } from "electron";
 import * as Sentry from "@sentry/electron/main";
 import type { User } from "../types/models";
-import { isSameAccount, type AccountIdentity } from "../services/accountIdentity";
+import { isSameAccount, serverSetEmail, type AccountIdentity } from "../services/accountIdentity";
 import { getSignInGeneration, isSignInAwaitingSessionWrite } from "../services/signInState";
 
 // Import services
@@ -598,8 +598,8 @@ async function readSdkIdentity(sdkUserId: string): Promise<AccountIdentity | nul
     const { data } = await supabaseService.getClient().auth.getSession();
     const u = data?.session?.user;
     if (!u || u.id !== sdkUserId) return null;
-    const metaEmail = (u.user_metadata as Record<string, unknown> | undefined)?.email;
-    return { id: u.id, email: u.email || (typeof metaEmail === "string" ? metaEmail : null) };
+    // BACKLOG-4277: the auth user's own e-mail only.
+    return { id: u.id, email: serverSetEmail(u) };
   } catch {
     return null;
   }
