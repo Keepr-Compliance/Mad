@@ -166,15 +166,14 @@ describe("BACKLOG-3340 LOGIN is written inside the provisioning transaction", ()
     ]);
   });
 
-  it("A3 the legacy-id migration runs and still exactly one LOGIN (on the migrated id)", async () => {
-    // Before the migration the row has the legacy id; after it, the Supabase id.
-    mockUsers.getUserByOAuthIdSync.mockReturnValueOnce(userRow(LEGACY_ID));
-    mockUsers.migrateUserIdForUnification.mockImplementation(async () => {
-      existingIds.add(SUPABASE_ID);
-    });
+  it("A3 a row holding (provider, Supabase id) under another id is not used: no migration, one LOGIN on the new user", async () => {
+    existingIds.add(LEGACY_ID);
+    mockUsers.getUserByOAuthIdSync.mockReturnValue(userRow(LEGACY_ID));
     await provisionDeepLinkSignIn(u);
-    expect(mockUsers.migrateUserIdForUnification).toHaveBeenCalledTimes(1);
-    expect(logins().map((c) => [c.inTx, c.entry.userId])).toEqual([[true, SUPABASE_ID]]);
+    expect(mockUsers.migrateUserIdForUnification).not.toHaveBeenCalled();
+    expect(logins().map((c) => [c.inTx, c.entry.userId, (c.entry.metadata as { isNewUser: boolean }).isNewUser])).toEqual([
+      [true, SUPABASE_ID, true],
+    ]);
   });
 
   it("A4 the audit insert throws: the throw propagates out of the body (the sign-in rolls back)", () => {
@@ -208,15 +207,17 @@ describe("BACKLOG-3340 LOGIN_FAILED after a failed provisioning", () => {
     ]);
   });
 
-  it("F2 legacy user whose migration failed: LOGIN_FAILED carries the id the local row really has", async () => {
+  it("F2 a row holding (provider, Supabase id) under another id: a failed sign-in is never recorded against it", async () => {
     existingIds.add(LEGACY_ID);
     mockUsers.getUserByOAuthIdSync.mockReturnValue(userRow(LEGACY_ID));
-    mockUsers.migrateUserIdForUnification.mockRejectedValue(new Error("UNIQUE"));
     mockCreateSessionSync.mockImplementation(() => {
       throw new Error("INJECTED");
     });
     await expect(provisionDeepLinkSignIn(u)).rejects.toThrow("INJECTED");
-    expect(failures().map((c) => c.entry.userId)).toEqual([LEGACY_ID]);
+    expect(failures().map((c) => c.entry.userId)).not.toContain(LEGACY_ID);
+    recordDeepLinkSignInFailure(u, "license_blocked");
+    expect(failures().map((c) => c.entry.userId)).not.toContain(LEGACY_ID);
+    expect(mockUsers.migrateUserIdForUnification).not.toHaveBeenCalled();
   });
 
   it("F3 a first sign-in that rolled back (no local row): no audit write at all, one Sentry report", async () => {

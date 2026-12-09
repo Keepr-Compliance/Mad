@@ -56,11 +56,10 @@ export function isPlaceholderLocalEmail(email: string | null | undefined, id: st
 }
 
 /**
- * BACKLOG-4277: the local user belongs to the account by account id only —
- * its own id, or its `oauth_id` (a local user created under an older local
- * id, TASK-1507G). `target.email` and `target.oauthId` are not read.
+ * BACKLOG-4277: the local user belongs to the account only when its
+ * `users_local.id` is the account id. `target.email` and `target.oauthId`
+ * are not read.
  */
-export function isSameAccount(local: Pick<User, "id" | "oauth_id">, target: AccountIdentity): boolean {
-  if (local.id === target.id) return true;
-  return typeof local.oauth_id === "string" && local.oauth_id.length > 0 && local.oauth_id === target.id;
+export function isSameAccount(local: Pick<User, "id">, target: AccountIdentity): boolean {
+  return local.id === target.id;
 }

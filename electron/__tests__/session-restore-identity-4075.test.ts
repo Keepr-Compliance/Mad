@@ -278,42 +278,42 @@ describe("BACKLOG-4075: session restore vs the account the SDK holds", () => {
     expect(mockClearSession).not.toHaveBeenCalled();
   });
 
-  it("C3 same person, pre-1507G local id, SDK = that person: migrates (TASK-1507G kept)", async () => {
-    const tok = provision(LEGACY, A_EMAIL, A); // BACKLOG-4277: the older local row carries the account id
+  it("C3 file has an older local id whose oauth_id is the SDK account's id: not moved, signed out (BACKLOG-4277)", async () => {
+    const tok = provision(LEGACY, A_EMAIL, A);
     seedRows(LEGACY);
     mockLoadSession.mockResolvedValue(await sessionFile(LEGACY, tok));
     coldStartRestoresTo(sdkUser(A, A_EMAIL));
     const r = await run();
-    expect(r.success).toBe(true);
-    expect(r.user?.id).toBe(A);
-    expect(usersIds()).toEqual([A]);
-    expect(ownedBy(A)).toEqual([1, 1, 1]);
-    expect(ownedBy(LEGACY)).toEqual([0, 0, 0]);
-    expect(mockClearSession).not.toHaveBeenCalled();
+    expect(r.success).toBe(false);
+    expect(usersIds()).toEqual([LEGACY]);
+    expect(ownedBy(LEGACY).slice(0, 2)).toEqual([1, 1]);
+    expect(ownedBy(A)).toEqual([0, 0, 0]);
+    expect(mockClearSession).toHaveBeenCalledTimes(1);
     expect(fellBack()).toEqual([]);
   });
 
-  it("C3b IN-PROCESS same person: SDK already holds the account, file has its pre-1507G local id: restored and unified, not refused", async () => {
-    const tok = provision(LEGACY, A_EMAIL, A); // BACKLOG-4277: the older local row carries the account id
+  it("C3b IN-PROCESS: SDK already holds the account, file has an older local id whose oauth_id is that account: refused, nothing moves (BACKLOG-4277)", async () => {
+    const tok = provision(LEGACY, A_EMAIL, A);
     seedRows(LEGACY);
     mockLoadSession.mockResolvedValue(await sessionFile(LEGACY, tok));
     sdkHolds(sdkUser(A, A_EMAIL));
     const r = await run();
-    expect(mockSetSession).toHaveBeenCalledTimes(1);
+    expect(mockSetSession).not.toHaveBeenCalled();
+    expect(r.success).toBe(false);
+    expect(usersIds()).toEqual([LEGACY]);
+    expect(ownedBy(LEGACY)).toEqual([1, 1, 1]);
+  });
+
+  it("C4 file user under the account id, SDK e-mail differs in case/space: restored, nothing moves", async () => {
+    const tok = provision(A, A_EMAIL);
+    seedRows(A);
+    mockLoadSession.mockResolvedValue(await sessionFile(A, tok));
+    coldStartRestoresTo(sdkUser(A, " " + A_EMAIL.toUpperCase()));
+    const r = await run();
     expect(r.success).toBe(true);
     expect(r.user?.id).toBe(A);
     expect(usersIds()).toEqual([A]);
     expect(ownedBy(A)).toEqual([1, 1, 1]);
-  });
-
-  it("C4 same person, older local id carrying the account id, e-mail differs in case/space: migrates", async () => {
-    const tok = provision(LEGACY, A_EMAIL, A); // BACKLOG-4277: the older local row carries the account id
-    seedRows(LEGACY);
-    mockLoadSession.mockResolvedValue(await sessionFile(LEGACY, tok));
-    coldStartRestoresTo(sdkUser(A, " " + A_EMAIL.toUpperCase()));
-    const r = await run();
-    expect(r.success).toBe(true);
-    expect(usersIds()).toEqual([A]);
   });
 
   it("C5 ordinary same-user restore (ids equal): nothing moves, nothing cleared", async () => {
@@ -341,16 +341,17 @@ describe("BACKLOG-4075: session restore vs the account the SDK holds", () => {
     expect(ownedBy(A)).toEqual([1, 1, 1]);
   });
 
-  it("C7 no SDK session, file id = Supabase id, local row found by OAuth id = that id under a legacy id: migrates to the file's id", async () => {
-    const tok = provision(LEGACY, "renamed-4075@example.test", A); // BACKLOG-4277: oauth_id = the account id
+  it("C7 no SDK session, file id = Supabase id, local row found by OAuth id = that id under an older id: not moved, signed out (BACKLOG-4277)", async () => {
+    const tok = provision(LEGACY, "renamed-4075@example.test", A);
     seedRows(LEGACY);
     const file = await sessionFile(LEGACY, tok, { supabaseTokens: undefined });
     mockLoadSession.mockResolvedValue({ ...file, user: { ...file.user, id: A, email: A_EMAIL, oauth_id: A } });
     sdkHolds(null);
     const r = await run();
-    expect(r.success).toBe(true);
-    expect(usersIds()).toEqual([A]);
-    expect(ownedBy(A).slice(0, 2)).toEqual([1, 1]);
+    expect(r.success).toBe(false);
+    expect(usersIds()).toEqual([LEGACY]);
+    expect(ownedBy(LEGACY).slice(0, 2)).toEqual([1, 1]);
+    expect(ownedBy(A)).toEqual([0, 0, 0]);
   });
 
   it("C8 SDK id cached but its in-memory session is gone (identity unknown): no row moves, signed out", async () => {
@@ -391,17 +392,17 @@ const fkViolations = () => (db.prepare("PRAGMA foreign_key_check").all() as { ta
 const tick = () => new Promise((r) => setImmediate(r));
 
 describe("BACKLOG-4075: SR review controls", () => {
-  it("SR-C10 same person, legacy id: rows in tables the old writers never listed move too (no orphans)", async () => {
-    const tok = provision(LEGACY, A_EMAIL, A); // BACKLOG-4277: the older local row carries the account id
+  it("SR-C10 older local id carrying the account id: no row in any user table moves, settings included; no orphans (BACKLOG-4277)", async () => {
+    const tok = provision(LEGACY, A_EMAIL, A);
     seedRows(LEGACY);
     seedSettings(LEGACY);
     mockLoadSession.mockResolvedValue(await sessionFile(LEGACY, tok));
     coldStartRestoresTo(sdkUser(A, A_EMAIL));
     const r = await run();
-    expect(r.success).toBe(true);
-    expect(usersIds()).toEqual([A]);
-    expect(settingsOwnedBy(A)).toEqual([1, 1]);
-    expect(settingsOwnedBy(LEGACY)).toEqual([0, 0]);
+    expect(r.success).toBe(false);
+    expect(usersIds()).toEqual([LEGACY]);
+    expect(settingsOwnedBy(LEGACY)).toEqual([1, 1]);
+    expect(settingsOwnedBy(A)).toEqual([0, 0]);
     expect(fkViolations()).toEqual([]);
   });
 
@@ -494,27 +495,19 @@ describe("BACKLOG-4075 residual: in-process pre-check when the SDK identity cann
     expect(ownedBy(A)).toEqual([1, 1, 1]);
   });
 
-  it("SRP1 legacy-unified user, SECOND in-process call, SDK session unreadable (expired+offline): same person, restored", async () => {
-    // First call: cold restore of a pre-1507G file unifies the local rows to A.
-    const tok = provision(LEGACY, A_EMAIL, A); // BACKLOG-4277: the older local row carries the account id
+  it("SRP1 cache = A with a local A row, SDK session unreadable, file = older local id carrying A: refused, nothing cleared or moved (BACKLOG-4277)", async () => {
+    provision(A, "a-own-4277@example.test", "provider-sub-a");
+    const tok = provision(LEGACY, A_EMAIL, A);
     seedRows(LEGACY);
-    const file = await sessionFile(LEGACY, tok);
-    mockLoadSession.mockResolvedValue(file);
-    coldStartRestoresTo(sdkUser(A, A_EMAIL));
-    const r1 = await run();
-    expect(r1.success).toBe(true);
-    expect(usersIds()).toEqual([A]);
-    // The file's user block keeps the legacy id; the cache now says A, but the
-    // SDK's session cannot be read. The local row for A says who that is.
-    expect((file.user as { id: string }).id).toBe(LEGACY);
+    mockLoadSession.mockResolvedValue(await sessionFile(LEGACY, tok));
     mockGetAuthUserId.mockReturnValue(A);
     mockGetSession.mockResolvedValue({ data: { session: null }, error: null });
-    mockSetSession.mockClear();
-    const r2 = await run();
-    expect(r2.success).toBe(true);
-    expect(r2.user?.id).toBe(A);
+    const r = await run();
+    expect(r.success).toBe(false);
+    expect(mockSetSession).not.toHaveBeenCalled();
     expect(mockClearSession).not.toHaveBeenCalled();
-    expect(ownedBy(A)).toEqual([1, 1, 1]);
+    expect(usersIds()).toEqual([A, LEGACY].sort());
+    expect(ownedBy(LEGACY)).toEqual([1, 1, 1]);
   });
 
   it("SRP2 cache = B WITH a local B row, SDK unreadable, file = A: still refused, nothing touched", async () => {
@@ -534,10 +527,10 @@ describe("BACKLOG-4075 residual: in-process pre-check when the SDK identity cann
 });
 
 describe("BACKLOG-3555 KEEP-2 (rebuilt on the real driver for BACKLOG-4075)", () => {
-  it("KEEP-2: a call parked during a normal open, TASK-1507G legacy local id -> the unification runs once the DB is ready", async () => {
-    const tok = provision(LEGACY, A_EMAIL, A); // BACKLOG-4277: the older local row carries the account id
-    seedRows(LEGACY);
-    mockLoadSession.mockResolvedValue(await sessionFile(LEGACY, tok));
+  it("KEEP-2: a call parked during a normal open -> the restore runs once the DB is ready", async () => {
+    const tok = provision(A, A_EMAIL);
+    seedRows(A);
+    mockLoadSession.mockResolvedValue(await sessionFile(A, tok));
     coldStartRestoresTo(sdkUser(A, A_EMAIL));
     // The DB handle is not set yet and the open is in progress: the call parks on the REAL broadcaster.
     (databaseService.isInitialized as jest.Mock).mockImplementation(() => false);

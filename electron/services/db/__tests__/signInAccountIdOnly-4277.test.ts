@@ -299,6 +299,49 @@ describe("BACKLOG-4277 sign-in: a local user under another id is used only when 
   });
 });
 
+describe("BACKLOG-4277 sign-in: a local user under another id is never used, whatever its oauth_id", () => {
+  it("RES1 row (V, P_EMAIL, microsoft, oauth_id A) with V's data; A signs in: A gets its own user, V keeps its rows", async () => {
+    seedLocalUser(V, P_EMAIL, A, "microsoft");
+    const a = await provisionDeepLinkSignIn(pendingFrom(tokenUser(A, "", { email: P_EMAIL })));
+    expect(a.user.id).toBe(A);
+    expect(a.isNewUser).toBe(true);
+    expect(sessionOwner(a.sessionToken)).toBe(A);
+    expect(owned(V)).toEqual([1, 1, 1]);
+    expect(owned(A)).toEqual([0, 0, 1]);
+    const rows = users();
+    expect(rows[0]).toEqual({ id: V, email: P_EMAIL, oauth_provider: "microsoft", oauth_id: A });
+    expect(rows[1].id).toBe(A);
+    expect(rows[1].email).toBe(placeholderLocalEmail(A));
+    expect(rows[1].oauth_provider).toBe("microsoft");
+    expect(rows[1].oauth_id.startsWith(A + ".")).toBe(true);
+    expect(audit("LOGIN")).toEqual([A]);
+  });
+
+  it("RES1f the same account's failed sign-in is not recorded against that user", () => {
+    seedLocalUser(V, P_EMAIL, A, "microsoft");
+    recordDeepLinkSignInFailure({ supabaseId: A, email: "", provider: "microsoft" }, "license_blocked");
+    expect(audit("LOGIN_FAILED")).toEqual([]);
+  });
+
+  it("HEALCOL (provider, account id) held by another user, and (provider, that user's id) held by a third: sign-in completes, neither row changes", async () => {
+    seedLocalUser(V, P_EMAIL, A, "microsoft");
+    seedLocalUser(LEGACY, N_EMAIL, V, "microsoft");
+    const before = users().filter((u) => u.id !== A);
+    const a = await provisionDeepLinkSignIn(pendingFrom(tokenUser(A, A_EMAIL, {})));
+    expect(a.user.id).toBe(A);
+    expect(users().filter((u) => u.id !== A)).toEqual(before);
+    expect(owned(V)).toEqual([1, 1, 1]);
+    expect(owned(LEGACY)).toEqual([1, 1, 1]);
+  });
+
+  it("E5 an existing user is returned with its stored e-mail, even when the server e-mail differs", async () => {
+    seedLocalUser(N, "older-address-4277@example.com");
+    const r = await provisionDeepLinkSignIn(pendingFrom(tokenUser(N, N_EMAIL, {})));
+    expect(r.isNewUser).toBe(false);
+    expect(r.user.email).toBe("older-address-4277@example.com");
+  });
+});
+
 describe("BACKLOG-4277 sign-in: the stored e-mail of a new user never collides", () => {
   it("C1 the placeholder form is held by another local user: a suffixed placeholder is stored, sign-in completes", async () => {
     seedLocalUser(V, placeholderLocalEmail(N));
@@ -337,16 +380,19 @@ describe("BACKLOG-4277 sign-in: the stored e-mail of a new user never collides",
 });
 
 describe("BACKLOG-4277 sign-in: the same account still finds its own local user", () => {
-  it("L1 local user under an older local id carrying the account id (google): unified, server e-mail set", async () => {
+  it("L1 local user under an older local id carrying the account id (google): not used; the account gets its own user, the older user is unchanged", async () => {
     seedLocalUser(LEGACY, N_EMAIL, N, "google");
     const r = await provisionDeepLinkSignIn(pendingFrom(tokenUser(N, N_EMAIL, {}, "google")));
     expect(r.user.id).toBe(N);
-    expect(r.isNewUser).toBe(false);
-    expect(users()).toEqual([{ id: N, email: N_EMAIL, oauth_provider: "google", oauth_id: N }]);
-    expect(owned(N)).toEqual([1, 1, 2]);
-    expect(owned(LEGACY)).toEqual([0, 0, 0]);
-    expect(getUserByIdSync(LEGACY)).toBeNull();
-    expect(getUserByOAuthIdSync("google", LEGACY)).toBeNull();
+    expect(r.isNewUser).toBe(true);
+    const rows = users();
+    expect(rows[1]).toEqual({ id: LEGACY, email: N_EMAIL, oauth_provider: "google", oauth_id: N });
+    expect(rows[0].id).toBe(N);
+    expect(rows[0].email).toBe(placeholderLocalEmail(N));
+    expect(rows[0].oauth_id.startsWith(N + ".")).toBe(true);
+    expect(owned(N)).toEqual([0, 0, 1]);
+    expect(owned(LEGACY)).toEqual([1, 1, 1]);
+    expect(getUserByOAuthIdSync("google", N)?.id).toBe(LEGACY);
     expect(audit("LOGIN")).toEqual([N]);
   });
 
@@ -367,12 +413,16 @@ describe("BACKLOG-4277 sign-in: the same account still finds its own local user"
     expect(owned(N)).toEqual([1, 1, 2]);
   });
 
-  it("L3 the same account again after its row was unified: same row, no further move", async () => {
+  it("L3 the same account signs in again after that: its own user is found by id, no third user, the older user unchanged", async () => {
     seedLocalUser(LEGACY, N_EMAIL, N, "google");
-    await provisionDeepLinkSignIn(pendingFrom(tokenUser(N, N_EMAIL, {}, "google")));
+    const first = await provisionDeepLinkSignIn(pendingFrom(tokenUser(N, N_EMAIL, {}, "google")));
     const r = await provisionDeepLinkSignIn(pendingFrom(tokenUser(N, N_EMAIL, {}, "google")));
     expect(r.isNewUser).toBe(false);
-    expect(users().map((u) => [u.id, u.oauth_id])).toEqual([[N, N]]);
+    expect(r.user.id).toBe(N);
+    expect(r.user.oauth_id).toBe(first.user.oauth_id);
+    expect(users().map((u) => u.id)).toEqual([N, LEGACY]);
+    expect(owned(LEGACY)).toEqual([1, 1, 1]);
+    expect(owned(N)).toEqual([0, 0, 2]);
   });
 });
 

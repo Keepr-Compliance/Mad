@@ -275,40 +275,42 @@ describe("BACKLOG-4277: session restore matches a local user to the account by a
     expect(usersIds()).toEqual([V]);
   });
 
-  it("RA4 same account, older local id carrying the account id: migrates; afterwards the row carries the account id", async () => {
+  it("RA4 file has an older local id whose oauth_id is the SDK account's id, server e-mail set: signed out, the row is not moved", async () => {
     const tok = provision(LEGACY, N_EMAIL, N);
     seedRows(LEGACY);
     mockLoadSession.mockResolvedValue(await sessionFile(LEGACY, tok));
     coldStartRestoresTo(sdkUser(N, N_EMAIL));
     const r = await run();
-    expect(r.success).toBe(true);
-    expect(r.user?.id).toBe(N);
-    expect(usersIds()).toEqual([N]);
-    expect(rowOf(N)).toEqual({ id: N, email: N_EMAIL, oauth_provider: "microsoft", oauth_id: N });
-    expect(ownedBy(N)).toEqual([1, 1, 1]);
+    expect(r.success).toBe(false);
+    expect(usersIds()).toEqual([LEGACY]);
+    expect(rowOf(LEGACY)).toEqual({ id: LEGACY, email: N_EMAIL, oauth_provider: "microsoft", oauth_id: N });
+    expect(ownedBy(LEGACY).slice(0, 2)).toEqual([1, 1]);
+    expect(ownedBy(N)).toEqual([0, 0, 0]);
+    expect(mockClearSession).toHaveBeenCalledTimes(1);
     expect(fellBack()).toEqual([]);
   });
 
-  it("RA5 the same with no server e-mail: migrates", async () => {
+  it("RA5 the same with no server e-mail: signed out, the row is not moved", async () => {
     const tok = provision(LEGACY, "legacy-4277@example.com", N);
     seedRows(LEGACY);
     mockLoadSession.mockResolvedValue(await sessionFile(LEGACY, tok));
     coldStartRestoresTo(sdkUser(N, ""));
     const r = await run();
-    expect(r.success).toBe(true);
-    expect(usersIds()).toEqual([N]);
-    expect(ownedBy(N)).toEqual([1, 1, 1]);
+    expect(r.success).toBe(false);
+    expect(usersIds()).toEqual([LEGACY]);
+    expect(ownedBy(N)).toEqual([0, 0, 0]);
   });
 
-  it("RA6 IN-PROCESS: SDK holds N, file has the older local id carrying N: restored and unified", async () => {
+  it("RA6 IN-PROCESS: SDK holds N, file has an older local id whose oauth_id is N: not restored, nothing moves", async () => {
     const tok = provision(LEGACY, N_EMAIL, N);
     seedRows(LEGACY);
     mockLoadSession.mockResolvedValue(await sessionFile(LEGACY, tok));
     sdkHolds(sdkUser(N, N_EMAIL));
     const r = await run();
-    expect(r.success).toBe(true);
-    expect(r.user?.id).toBe(N);
-    expect(usersIds()).toEqual([N]);
+    expect(r.success).toBe(false);
+    expect(mockSetSession).not.toHaveBeenCalled();
+    expect(usersIds()).toEqual([LEGACY]);
+    expect(ownedBy(LEGACY)).toEqual([1, 1, 1]);
   });
 
   it("RA7 older local id whose oauth_id is a provider subject, same server e-mail: not migrated, signed out, rows kept", async () => {
@@ -321,6 +323,21 @@ describe("BACKLOG-4277: session restore matches a local user to the account by a
     expect(usersIds()).toEqual([LEGACY]);
     expect(ownedBy(LEGACY).slice(0, 2)).toEqual([1, 1]);
     expect(ownedBy(N)).toEqual([0, 0, 0]);
+  });
+});
+
+describe("BACKLOG-4277: session restore never moves a local user to another account id", () => {
+  it("RRES file = V's row carrying oauth_id A; tokens restore to A: signed out, V keeps its rows", async () => {
+    const tok = provision(V, P_EMAIL, A);
+    seedRows(V);
+    mockLoadSession.mockResolvedValue(await sessionFile(V, tok));
+    coldStartRestoresTo(sdkUser(A, ""));
+    const r = await run();
+    expect(r.success).toBe(false);
+    expect(usersIds()).toEqual([V]);
+    expect(rowOf(V)).toEqual({ id: V, email: P_EMAIL, oauth_provider: "microsoft", oauth_id: A });
+    expect(ownedBy(V).slice(0, 2)).toEqual([1, 1]);
+    expect(ownedBy(A)).toEqual([0, 0, 0]);
   });
 });
 

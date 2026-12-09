@@ -57,7 +57,6 @@ import {
   getUserByEmailSync,
   getUserByIdSync,
   getUserByOAuthIdSync,
-  migrateUserIdForUnification,
   updateLastLoginSync,
 } from "./db/userDbService";
 import { createSessionSync } from "./db/sessionDbService";
@@ -74,15 +73,11 @@ import { placeholderLocalEmail } from "./accountIdentity";
  * BACKLOG-4277: the local user a sign-in belongs to. The one lookup every
  * function below uses.
  *
- * By account id only: the row stored under the account id (`users_local.id`),
- * else the row whose `(oauth_provider, oauth_id)` is `(provider, supabaseId)`
- * (a local user created under an older local id, TASK-1507G). E-mail is never
- * used to find a user.
+ * By `users_local.id` only. A row stored under another id is never used,
+ * whatever its e-mail or `oauth_id`.
  */
-function findLocalUserForSignInSync(
-  u: Pick<PendingDeepLinkUser, "supabaseId" | "provider">,
-): User | null {
-  return getUserByIdSync(u.supabaseId) ?? getUserByOAuthIdSync(u.provider, u.supabaseId);
+function findLocalUserForSignInSync(u: Pick<PendingDeepLinkUser, "supabaseId">): User | null {
+  return getUserByIdSync(u.supabaseId);
 }
 
 /**
@@ -99,6 +94,36 @@ function newLocalUserEmailSync(u: Pick<PendingDeepLinkUser, "supabaseId" | "emai
   return placeholderLocalEmail(`${u.supabaseId}.${randomUUID()}`);
 }
 
+/**
+ * BACKLOG-4277: `users_local.oauth_id` for a new local user
+ * (`UNIQUE(oauth_provider, oauth_id)`). The account id, or — when another
+ * local user already holds `(provider, account id)` — the account id with a
+ * `.<uuid>` suffix. The other user's row is never changed.
+ */
+function newLocalUserOAuthIdSync(u: Pick<PendingDeepLinkUser, "supabaseId" | "provider">): string {
+  return getUserByOAuthIdSync(u.provider, u.supabaseId) === null
+    ? u.supabaseId
+    : `${u.supabaseId}.${randomUUID()}`;
+}
+
+/** BACKLOG-4277: create the local user for a sign-in no local user belongs to. */
+function createSignInUserSync(u: PendingDeepLinkUser): User {
+  const email = newLocalUserEmailSync(u);
+  return createUserSync({
+    // TASK-1507G: the Supabase Auth UUID is the local user id.
+    id: u.supabaseId,
+    email,
+    display_name: u.displayName || (u.email.trim().length > 0 ? u.email : email).split("@")[0],
+    avatar_url: u.avatarUrl,
+    oauth_provider: u.provider,
+    oauth_id: newLocalUserOAuthIdSync(u),
+    subscription_tier: u.subscriptionTier || "free",
+    subscription_status: u.subscriptionStatus || "trial",
+    trial_ends_at: u.trialEndsAt,
+    is_active: true,
+  });
+}
+
 /** What a deep-link sign-in provisioned: a committed user and its session row. */
 export interface DeepLinkProvisionResult {
   user: User;
@@ -111,39 +136,24 @@ export interface DeepLinkProvisionResult {
  * user and open its session row in ONE transaction. Throws on any failure,
  * leaving neither row behind.
  *
- * The lookup is by account id only (`findLocalUserForSignInSync`). A new
- * user's e-mail is chosen so it cannot collide with another local user's
- * (`newLocalUserEmailSync`). `provider` arrives already normalized by the
+ * The lookup is by `users_local.id` only (`findLocalUserForSignInSync`). A
+ * new user's e-mail and `oauth_id` are chosen so they cannot collide with
+ * another local user's (`newLocalUserEmailSync`, `newLocalUserOAuthIdSync`). `provider` arrives already normalized by the
  * caller (`normalizeOAuthProvider`).
  *
  * Body rule (header): `*Sync` primitives and pure computation only. The
  * lookup and the insert have no `await` between them, so check-then-insert
  * is atomic on the single connection.
  *
- * Callers use `provisionDeepLinkSignIn`, which runs the legacy-id migration
- * first. This function is exported for that wrapper and for its controls.
+ * Callers use `provisionDeepLinkSignIn`. This function is exported for that
+ * wrapper and for its controls.
  */
 export function provisionDeepLinkLogin(
   u: PendingDeepLinkUser,
 ): DeepLinkProvisionResult {
   return dbTransaction(() => {
     const existing = findLocalUserForSignInSync(u);
-    const storedEmail = existing ? existing.email : newLocalUserEmailSync(u);
-    const user =
-      existing ??
-      createUserSync({
-        // TASK-1507G: the Supabase Auth UUID is the local user id.
-        id: u.supabaseId,
-        email: storedEmail,
-        display_name: u.displayName || (u.email.trim().length > 0 ? u.email : storedEmail).split("@")[0],
-        avatar_url: u.avatarUrl,
-        oauth_provider: u.provider,
-        oauth_id: u.supabaseId,
-        subscription_tier: u.subscriptionTier || "free",
-        subscription_status: u.subscriptionStatus || "trial",
-        trial_ends_at: u.trialEndsAt,
-        is_active: true,
-      });
+    const user = existing ?? createSignInUserSync(u);
     const sessionToken = createSessionSync(user.id);
     // BACKLOG-3340: the sign-in's audit entry is part of the same save as the
     // user row and the session row (the BACKLOG-3339 rule). If the entry cannot
@@ -240,21 +250,9 @@ export function recordDeepLinkSignInFailure(
  * in main.ts (database open) and the pending-user drain in systemHandlers.ts
  * (database opened later).
  *
- * Step 1 — legacy id (BACKLOG-600). A local user created before TASK-1507G has
- * an id other than the Supabase id; it is migrated to the Supabase id first.
- * Only a row found by `(provider, supabaseId)` gets here (BACKLOG-4277), and
- * `migrateUserIdForUnification` moves only a row whose `oauth_id` is the new id.
- * That migration runs OUTSIDE the provisioning transaction, deliberately: it
- * sets `PRAGMA foreign_keys = OFF` and opens its own transaction, and that
- * pragma is a no-op inside an open transaction, so moving it in makes the
- * parent-id update fail its foreign keys. A migration failure is logged and
- * the sign-in continues on the old id, as before.
- *
- * Non-atomic across the two steps, stated: a crash after the migration commits
- * and before step 2 leaves the migrated user with no session row. The next
- * sign-in finds it by its id, skips the migration and adds the session.
- *
- * Step 2 — `provisionDeepLinkLogin`, one transaction.
+ * BACKLOG-4277: no local user is moved to another id here (no
+ * `migrateUserIdForUnification`): the local user is the one stored under the
+ * account id, or a new one. `provisionDeepLinkLogin` is one transaction.
  *
  * Writing `session.json` stays with the caller, after this resolves
  * (`saveSignInSession`): a file write cannot sit inside `dbTransaction`.
@@ -262,26 +260,6 @@ export function recordDeepLinkSignInFailure(
 export async function provisionDeepLinkSignIn(
   u: PendingDeepLinkUser,
 ): Promise<DeepLinkProvisionResult> {
-  const existing = findLocalUserForSignInSync(u);
-  if (existing && existing.id !== u.supabaseId) {
-    // Logging is never awaited here: `logService` rejects when its file append
-    // fails, and that must not stop a sign-in from being provisioned.
-    void logService.info(
-      "[DeepLink] Migrating local user ID to match Supabase",
-      "LoginProvisioning",
-      { oldId: redactId(existing.id), newId: redactId(u.supabaseId) },
-    );
-    try {
-      await migrateUserIdForUnification(existing.id, u.supabaseId);
-    } catch (migrationError) {
-      // Sign-in continues on the old id; Supabase operations may fail for it.
-      void logService.error(
-        "[DeepLink] Failed to migrate local user ID",
-        "LoginProvisioning",
-        { error: migrationError instanceof Error ? migrationError.message : String(migrationError) },
-      );
-    }
-  }
   let result: DeepLinkProvisionResult;
   try {
     result = provisionDeepLinkLogin(u);
@@ -290,7 +268,8 @@ export async function provisionDeepLinkSignIn(
     recordDeepLinkSignInFailure(u, "provisioning_failed", provisionError);
     throw provisionError;
   }
-  // Not awaited, for the same reason (the rows are already committed here).
+  // Logging is never awaited: `logService` rejects when its file append fails,
+  // and that must not fail a sign-in whose rows are already committed.
   void logService.info(
     result.isNewUser
       ? "[DeepLink] Created local user and session"

@@ -615,7 +615,7 @@ export { isSameAccount };
  */
 async function withAccountEmail<T extends { id: string; email: string }>(user: T): Promise<T> {
   if (!isPlaceholderLocalEmail(user.email, user.id)) return user;
-  if (supabaseService.getAuthUserId() !== user.id) return user;
+  // readSdkIdentity returns null unless the SDK holds this account.
   const sdk = await readSdkIdentity(user.id);
   return sdk?.email ? { ...user, email: sdk.email } : user;
 }
@@ -959,51 +959,26 @@ async function handleGetCurrentUser(): Promise<CurrentUserResponse> {
     const supabaseUserId = sdkUserId || session.user.id;
 
     if (freshUser && freshUser.id !== supabaseUserId) {
-      // BACKLOG-4075: the migration below re-points every local row to
-      // supabaseUserId. Only do that for the SAME account under an older id.
-      // With an SDK user, compare against the SDK's own identity; with none,
-      // the target id came from this session file, the file freshUser was
-      // found from.
-      const target = sdkUserId
-        ? await readSdkIdentity(sdkUserId)
-        : { id: session.user.id, email: session.user.email, oauthId: session.user.oauth_id };
-      if (!target || !isSameAccount(freshUser, target)) {
-        await logService.warn(
-          "Saved session's local user is not the signed-in account; not migrating, signing out",
-          "SessionHandlers",
-          {
-            localId: freshUser.id.substring(0, 8) + "...",
-            supabaseId: supabaseUserId.substring(0, 8) + "...",
-            sdkIdentityKnown: !!target,
-          }
-        );
-        Sentry.captureMessage("Session restore: local user is a different account", {
-          level: "warning",
-          tags: { service: "session-handlers", operation: "handleGetCurrentUser.identityMismatch" },
-        });
-        await databaseService.deleteSession(session.sessionToken);
-        await sessionService.clearSession();
-        sessionSecurityService.cleanupSession(session.sessionToken);
-        return { success: false, error: "Session belongs to a different account" };
-      }
-      await logService.info(
-        "TASK-1507G: ID mismatch detected, migrating user",
+      // BACKLOG-4277: a local user belongs to an account only when its id is
+      // that account's id. A local user found under another id is never moved
+      // to the signed-in account: the saved session is signed out and every
+      // local row stays as it is.
+      await logService.warn(
+        "Saved session's local user is not the signed-in account; not migrating, signing out",
         "SessionHandlers",
         {
           localId: freshUser.id.substring(0, 8) + "...",
           supabaseId: supabaseUserId.substring(0, 8) + "...",
         }
       );
-
-      // BACKLOG-4075: the same writer the deep-link sign-in uses
-      // (loginProvisioningService provisionDeepLinkSignIn). The old
-      // copy-then-delete migration could never commit on the shipped schema:
-      // its INSERT duplicated the source row's UNIQUE email/oauth columns.
-      const already = await databaseService.getUserById(supabaseUserId);
-      if (!already) {
-        await databaseService.migrateUserIdForUnification(freshUser.id, supabaseUserId);
-      }
-      freshUser = already ?? (await databaseService.getUserById(supabaseUserId));
+      Sentry.captureMessage("Session restore: local user is a different account", {
+        level: "warning",
+        tags: { service: "session-handlers", operation: "handleGetCurrentUser.identityMismatch" },
+      });
+      await databaseService.deleteSession(session.sessionToken);
+      await sessionService.clearSession();
+      sessionSecurityService.cleanupSession(session.sessionToken);
+      return { success: false, error: "Session belongs to a different account" };
     }
 
     // TASK-1809: Always fetch cloud user with retry to reliably check terms state
