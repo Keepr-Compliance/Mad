@@ -1035,6 +1035,22 @@ BEGIN
       FROM public.cloud_messages m
      WHERE m.owner_user_id = v_uid AND m.source_install_id = p_source_install_id
        AND m.channel_kind = v_kind AND m.local_message_id = r ->> 'local_id';
+    IF cur.id IS NULL THEN                                                                    /*SCOPEW:vanished*/
+      -- deleted and committed by another transaction after this call's insert found it: insert it again and lock it
+      -- (as the deal writer does per row); a row still missing is refused with a reason the desktop retries
+      INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, thread_key, scope_reason, version)
+      VALUES (v_uid, p_source_install_id, v_kind, r ->> 'local_id', r ->> 'thread_key', 'none', 1)
+      ON CONFLICT (owner_user_id, source_install_id, channel_kind, local_message_id) DO NOTHING;
+      SELECT m.id, m.scope_reason, m.removed_at, m.scope_written_at, m.scope_version, m.scope_content_hash, m.body_truncated INTO cur
+        FROM public.cloud_messages m
+       WHERE m.owner_user_id = v_uid AND m.source_install_id = p_source_install_id
+         AND m.channel_kind = v_kind AND m.local_message_id = r ->> 'local_id'
+       FOR UPDATE;                                                                              /*SCOPEW:relock*/
+    END IF;
+    IF cur.id IS NULL THEN
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'channel_kind', v_kind, 'status', 'rejected', 'reason', 'retry');
+      CONTINUE;
+    END IF;
     -- A row counts as held only while it is live at 'all' and was written after the latest raise; any other row (new,
     -- deal-only, erased, or stale from before a lower and a new raise) is applied and restamped.
     v_ver := CASE WHEN cur.scope_reason = 'all' AND cur.removed_at IS NULL AND cur.scope_written_at >= s.scope_raised_at
@@ -1060,6 +1076,11 @@ BEGIN
                                        'content_hash', cur.scope_content_hash, 'status', v_status, 'body_truncated', cur.body_truncated);
     END IF;
   END LOOP;
+  -- no answer names a stored row without its id: such a call fails whole
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(out) e
+              WHERE e ->> 'status' <> 'rejected' AND (e ->> 'cloud_id' IS NULL OR e ->> 'version' IS NULL)) THEN   /*SCOPEW:invariant*/
+    RAISE EXCEPTION 'cloud_upsert_scope_messages: a result without its stored row' USING ERRCODE = 'XX000';
+  END IF;
   RETURN jsonb_build_object('ok', true, 'results', out);
 END $f$;
 REVOKE ALL ON FUNCTION public.cloud_upsert_scope_messages(uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;
@@ -1268,7 +1289,7 @@ GRANT EXECUTE ON FUNCTION public.cloud_scope_erase_owners(uuid, boolean) TO serv
 CREATE OR REPLACE FUNCTION public.cloud_scope_erase(p_run_id uuid, p_owner uuid, p_dry_run boolean, p_limit integer DEFAULT 1000)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
 DECLARE v_mode text; v_ended timestamptz; s record; v_cap bigint := public._cloud_off_inline_max_bytes();
-        v_lim integer := least(greatest(coalesce(p_limit, 0), 1), 5000); v_ids uuid[] := '{}'; v_aged bigint := 0;
+        v_lim integer := least(greatest(coalesce(p_limit, 1000), 1), 5000); v_ids uuid[] := '{}'; v_aged bigint := 0;
         v_lowered bigint := 0; v_fence uuid[]; v_fenced integer := 0;
 BEGIN
   IF auth.role() IS DISTINCT FROM 'service_role' THEN                                            /*CALLER:scope_erase*/
@@ -1349,7 +1370,7 @@ BEGIN
     ('_cloud_scope_arm execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._cloud_scope_arm(text,integer,integer,timestamp with time zone,text,timestamp with time zone,timestamp with time zone)'), 'EXECUTE') = false),
     ('_cloud_scope_arm execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._cloud_scope_arm(text,integer,integer,timestamp with time zone,text,timestamp with time zone,timestamp with time zone)'), 'EXECUTE') = false),
     ('_cloud_scope_arm execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._cloud_scope_arm(text,integer,integer,timestamp with time zone,text,timestamp with time zone,timestamp with time zone)'), 'EXECUTE') = false),
-    ('cloud_upsert_scope_messages body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)')) IS NOT DISTINCT FROM '5214423fdab0f4325d5374d9cd5d3a5e'),
+    ('cloud_upsert_scope_messages body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)')) IS NOT DISTINCT FROM 'eeb22d43966200e9f1ede4d5cf909f91'),
     ('cloud_upsert_scope_messages definer owner config', (SELECT p.prosecdef = true AND p.proowner::regrole::text = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)')) IS TRUE),
     ('cloud_upsert_scope_messages execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)'), 'EXECUTE') = false),
     ('cloud_upsert_scope_messages execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)'), 'EXECUTE') = false),
@@ -1373,7 +1394,7 @@ BEGIN
     ('cloud_scope_erase_owners execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_scope_erase_owners(uuid,boolean)'), 'EXECUTE') = false),
     ('cloud_scope_erase_owners execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.cloud_scope_erase_owners(uuid,boolean)'), 'EXECUTE') = false),
     ('cloud_scope_erase_owners execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.cloud_scope_erase_owners(uuid,boolean)'), 'EXECUTE') = true),
-    ('cloud_scope_erase body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_scope_erase(uuid,uuid,boolean,integer)')) IS NOT DISTINCT FROM '0a84b63109e9a6d187974fe315e9e5b8'),
+    ('cloud_scope_erase body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_scope_erase(uuid,uuid,boolean,integer)')) IS NOT DISTINCT FROM '8cd567fd12be09b86cd520afdcae2d49'),
     ('cloud_scope_erase definer owner config', (SELECT p.prosecdef = true AND p.proowner::regrole::text = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_scope_erase(uuid,uuid,boolean,integer)')) IS TRUE),
     ('cloud_scope_erase execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.cloud_scope_erase(uuid,uuid,boolean,integer)'), 'EXECUTE') = false),
     ('cloud_scope_erase execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_scope_erase(uuid,uuid,boolean,integer)'), 'EXECUTE') = false),
@@ -1411,6 +1432,24 @@ BEGIN
 END
 $post4271s3b$;
 
+-- FIXTURE THRESHOLD: both threshold functions read fx.thr_bytes / fx.thr_rows in this call (defaults 0 bytes, 1000000000 rows), whatever the migration's values are.
+CREATE OR REPLACE FUNCTION public._cloud_off_inline_max_bytes() RETURNS bigint
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $f$
+  SELECT coalesce(nullif(current_setting('fx.thr_bytes', true), '')::bigint, 0::bigint)
+$f$;
+CREATE OR REPLACE FUNCTION public._cloud_off_inline_max_rows() RETURNS bigint
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $f$
+  SELECT coalesce(nullif(current_setting('fx.thr_rows', true), '')::bigint, 1000000000::bigint)
+$f$;
+DO $thr$
+BEGIN
+  IF (SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()')) IS DISTINCT FROM '9e41421a314398a7a1f23fde1592bcf5'
+     OR (SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()')) IS DISTINCT FROM 'aceefd5e3d1648bff35a172c3d9f2b41'
+     OR public._cloud_off_inline_max_bytes() <> 0 OR public._cloud_off_inline_max_rows() <> 1000000000 THEN
+    RAISE EXCEPTION 'FIXTURE THRESHOLD NOT APPLIED';
+  END IF;
+END
+$thr$;
 CREATE FUNCTION pg_temp.fx_check(what text, ok boolean, detail jsonb) RETURNS void LANGUAGE plpgsql AS $h$
 BEGIN
   IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE % failed: %', what, left(coalesce(detail::text, '-'), 400); END IF;
@@ -1654,9 +1693,22 @@ $h$;
 CREATE FUNCTION pg_temp.redate(k text, lid text, t timestamptz) RETURNS void LANGUAGE sql AS $h$
   UPDATE public.cloud_messages SET sent_at = t, received_at = NULL WHERE owner_user_id = pg_temp.f(k) AND local_message_id = lid
 $h$;
+-- the erase's byte cap reads fx.thr_bytes through the fixture threshold (20261209100000's harness): large by default
+CREATE FUNCTION pg_temp.lim_try(lim int) RETURNS bigint LANGUAGE plpgsql AS $h$
+DECLARE a bigint;
+BEGIN
+  BEGIN
+    a := (pg_temp.er('RUNOK', 'A', false, lim) ->> 'aged')::bigint;
+    RAISE EXCEPTION 'undo-cell';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-cell' THEN a := -1; END IF;
+  END;
+  RETURN a;
+END $h$;
 DO $fx3b$
 DECLARE r jsonb;
 BEGIN
+  PERFORM set_config('fx.thr_bytes', '1000000000', true);
   r := pg_temp.turn_on('B');
   PERFORM pg_temp.fx_check('enable B', r ->> 'success' = 'true', r);
 END
@@ -2074,19 +2126,78 @@ BEGIN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('CALLER_DRY', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   BEGIN
-    DECLARE g jsonb; l jsonb;
+    DECLARE g jsonb; l jsonb; gl jsonb;
     BEGIN
       PERFORM pg_temp.go('A', 30, 30);
       PERFORM pg_temp.sw('A', 'IA', jsonb_build_array(pg_temp.sr('fx4271s3b-rd', 'email', 'S3BHIDDENBODY', interval '1 day')));
       PERFORM pg_temp.conn('K', pg_temp.f('A'), (SELECT s.notice_version FROM public.mcp_settings s WHERE s.id));
       g := pg_temp.getm('K', pg_temp.mid('A', 'fx4271s3b-rd')::text, 1);
       l := pg_temp.lst('K', pg_temp.s('dD'), NULL, NULL, 50, NULL);
-      res := res || jsonb_build_object('V3_READ', pg_temp.pass(l::text LIKE '%Linked%' AND g::text NOT LIKE '%S3BHIDDENBODY%' AND l::text NOT LIKE '%S3BHIDDENBODY%', left((jsonb_build_object('g_hidden', g::text LIKE '%S3BHIDDENBODY%', 'l_hidden', l::text LIKE '%S3BHIDDENBODY%', 'l_has_linked', l::text LIKE '%Linked%'))::text, 900)));
+      gl := pg_temp.getm('K', pg_temp.mid('A', 'mL')::text, 1);
+      res := res || jsonb_build_object('V3_READ', pg_temp.pass(l::text LIKE '%Linked%' AND gl::text LIKE '%Linked body%' AND g::text NOT LIKE '%S3BHIDDENBODY%' AND l::text NOT LIKE '%S3BHIDDENBODY%', left((jsonb_build_object('g_hidden', g::text LIKE '%S3BHIDDENBODY%', 'l_hidden', l::text LIKE '%S3BHIDDENBODY%', 'l_has_linked', l::text LIKE '%Linked%', 'get_linked', gl::text LIKE '%Linked body%'))::text, 900)));
       RAISE EXCEPTION 'undo-unit';
     END;
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('V3_READ', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
-  RAISE EXCEPTION 'S3B_CONTROLS %', jsonb_build_object('mode', 'tomb_no_owner', 'build', 'b170e906ff05200aea86e3f4888b6adb', 'units', res)::text;
+  BEGIN
+    DECLARE a jsonb; b jsonb;
+    BEGIN
+      PERFORM pg_temp.go('A', 30, 30);
+      a := pg_temp.sw('A', 'IA', jsonb_build_array(pg_temp.sr('fx4271s3b-van', 'email', 'van one', interval '1 day')));
+      CREATE FUNCTION public.fx4271s3b_vanish() RETURNS trigger LANGUAGE plpgsql AS $t$
+      BEGIN
+        IF coalesce(current_setting('fx.vanish', true), '') = 'armed' THEN
+          PERFORM set_config('fx.vanish', 'done', true);
+          DELETE FROM public.cloud_messages WHERE local_message_id = 'fx4271s3b-van';
+        END IF;
+        RETURN NULL;
+      END $t$;
+      CREATE TRIGGER fx4271s3b_vanish AFTER INSERT ON public.cloud_messages FOR EACH STATEMENT EXECUTE FUNCTION public.fx4271s3b_vanish();
+      PERFORM set_config('fx.vanish', 'armed', true);
+      b := pg_temp.sw('A', 'IA', jsonb_build_array(pg_temp.sr('fx4271s3b-van', 'email', 'van two', interval '1 day')));
+      DROP TRIGGER fx4271s3b_vanish ON public.cloud_messages;
+      res := res || jsonb_build_object('W_VANISH', pg_temp.pass(pg_temp.ws(a) = '["applied"]' AND current_setting('fx.vanish', true) = 'done' AND b ->> 'ok' = 'true' AND pg_temp.ws(b) = '["applied"]' AND (b -> 'results' -> 0 ->> 'cloud_id')::uuid = pg_temp.mid('A', 'fx4271s3b-van') AND pg_temp.mrec('A', 'fx4271s3b-van') ->> 'subject' = 'S3B van two', left((jsonb_build_object('b', b, 'fired', current_setting('fx.vanish', true), 'm', pg_temp.mrec('A', 'fx4271s3b-van')))::text, 900)));
+      RAISE EXCEPTION 'undo-unit';
+    END;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('W_VANISH', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  BEGIN
+    DECLARE r1 jsonb; r2 jsonb; r3 jsonb; b bigint;
+    BEGIN
+      PERFORM pg_temp.go('A', 30, 30);
+      PERFORM pg_temp.sw('A', 'IA', jsonb_build_array(pg_temp.sr('fx4271s3b-k1', 'email', 'kkkk', interval '1 day'), pg_temp.sr('fx4271s3b-k2', 'email', 'kkkk', interval '1 day'), pg_temp.sr('fx4271s3b-k3', 'email', 'kkkk', interval '1 day')));
+      PERFORM pg_temp.redate('A', 'fx4271s3b-k1', now() - interval '60 days');
+      PERFORM pg_temp.redate('A', 'fx4271s3b-k2', now() - interval '60 days');
+      PERFORM pg_temp.redate('A', 'fx4271s3b-k3', now() - interval '60 days');
+      r1 := pg_temp.er('RUNOK', 'A', false, 1);
+      SELECT pg_column_size(m.body_text) INTO b FROM public.cloud_messages m WHERE m.owner_user_id = pg_temp.f('A') AND m.local_message_id = 'fx4271s3b-k2';
+      PERFORM set_config('fx.thr_bytes', b::text, true);
+      r2 := pg_temp.er('RUNOK', 'A', false, 1000);
+      PERFORM set_config('fx.thr_bytes', '1000000000', true);
+      r3 := pg_temp.er('RUNOK', 'A', false, 1000);
+      res := res || jsonb_build_object('ERASE_LIMIT', pg_temp.pass((r1 ->> 'aged')::int = 1 AND (r1 ->> 'more')::boolean AND (r2 ->> 'aged')::int = 1 AND (r2 ->> 'more')::boolean AND (r3 ->> 'aged')::int = 1 AND (r3 ->> 'more')::boolean = false, left((jsonb_build_object('r1', r1, 'r2', r2, 'r3', r3, 'b', b))::text, 900)));
+      RAISE EXCEPTION 'undo-unit';
+    END;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('ERASE_LIMIT', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  BEGIN
+    DECLARE x jsonb;
+    BEGIN
+      PERFORM pg_temp.go('A', 30, 30);
+      INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, channel, sent_at,
+                                         scope_reason, scope_content_hash, scope_version, scope_written_at)
+      SELECT pg_temp.f('A'), pg_temp.f('IA'), 'email', 'fx4271s3b-sw' || g, 'email', now() - interval '60 days', 'all', repeat('c', 64), 1, now()
+        FROM generate_series(1, 1002) g;   -- DIRECT: 1002 aged copies, no body
+      x := jsonb_build_array(pg_temp.lim_try(NULL), pg_temp.lim_try(0), pg_temp.lim_try(1), pg_temp.lim_try(999), pg_temp.lim_try(1000), pg_temp.lim_try(1001));
+      res := res || jsonb_build_object('LIMIT_SWEEP', pg_temp.pass(x = '[1000, 1, 1, 999, 1000, 1001]', left((jsonb_build_object('x', x))::text, 900)));
+      RAISE EXCEPTION 'undo-unit';
+    END;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('LIMIT_SWEEP', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  RAISE EXCEPTION 'S3B_CONTROLS %', jsonb_build_object('mode', 'tomb_no_owner', 'build', '5fc30b02a838248807747d14ef3d0d3f', 'units', res)::text;
 END
 $units$;

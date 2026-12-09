@@ -839,6 +839,22 @@ BEGIN
       FROM public.cloud_messages m
      WHERE m.owner_user_id = v_uid AND m.source_install_id = p_source_install_id
        AND m.channel_kind = v_kind AND m.local_message_id = r ->> 'local_id';
+    IF cur.id IS NULL THEN                                                                    /*SCOPEW:vanished*/
+      -- deleted and committed by another transaction after this call's insert found it: insert it again and lock it
+      -- (as the deal writer does per row); a row still missing is refused with a reason the desktop retries
+      INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, thread_key, scope_reason, version)
+      VALUES (v_uid, p_source_install_id, v_kind, r ->> 'local_id', r ->> 'thread_key', 'none', 1)
+      ON CONFLICT (owner_user_id, source_install_id, channel_kind, local_message_id) DO NOTHING;
+      SELECT m.id, m.scope_reason, m.removed_at, m.scope_written_at, m.scope_version, m.scope_content_hash, m.body_truncated INTO cur
+        FROM public.cloud_messages m
+       WHERE m.owner_user_id = v_uid AND m.source_install_id = p_source_install_id
+         AND m.channel_kind = v_kind AND m.local_message_id = r ->> 'local_id'
+       FOR UPDATE;                                                                              /*SCOPEW:relock*/
+    END IF;
+    IF cur.id IS NULL THEN
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'channel_kind', v_kind, 'status', 'rejected', 'reason', 'retry');
+      CONTINUE;
+    END IF;
     -- A row counts as held only while it is live at 'all' and was written after the latest raise; any other row (new,
     -- deal-only, erased, or stale from before a lower and a new raise) is applied and restamped.
     v_ver := CASE WHEN cur.scope_reason = 'all' AND cur.removed_at IS NULL AND cur.scope_written_at >= s.scope_raised_at
@@ -864,6 +880,11 @@ BEGIN
                                        'content_hash', cur.scope_content_hash, 'status', v_status, 'body_truncated', cur.body_truncated);
     END IF;
   END LOOP;
+  -- no answer names a stored row without its id: such a call fails whole
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(out) e
+              WHERE e ->> 'status' <> 'rejected' AND (e ->> 'cloud_id' IS NULL OR e ->> 'version' IS NULL)) THEN   /*SCOPEW:invariant*/
+    RAISE EXCEPTION 'cloud_upsert_scope_messages: a result without its stored row' USING ERRCODE = 'XX000';
+  END IF;
   RETURN jsonb_build_object('ok', true, 'results', out);
 END $f$;
 REVOKE ALL ON FUNCTION public.cloud_upsert_scope_messages(uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;
@@ -1072,7 +1093,7 @@ GRANT EXECUTE ON FUNCTION public.cloud_scope_erase_owners(uuid, boolean) TO serv
 CREATE OR REPLACE FUNCTION public.cloud_scope_erase(p_run_id uuid, p_owner uuid, p_dry_run boolean, p_limit integer DEFAULT 1000)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
 DECLARE v_mode text; v_ended timestamptz; s record; v_cap bigint := public._cloud_off_inline_max_bytes();
-        v_lim integer := least(greatest(coalesce(p_limit, 0), 1), 5000); v_ids uuid[] := '{}'; v_aged bigint := 0;
+        v_lim integer := least(greatest(coalesce(p_limit, 1000), 1), 5000); v_ids uuid[] := '{}'; v_aged bigint := 0;
         v_lowered bigint := 0; v_fence uuid[]; v_fenced integer := 0;
 BEGIN
   IF auth.role() IS DISTINCT FROM 'service_role' THEN                                            /*CALLER:scope_erase*/
@@ -1153,7 +1174,7 @@ BEGIN
     ('_cloud_scope_arm execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._cloud_scope_arm(text,integer,integer,timestamp with time zone,text,timestamp with time zone,timestamp with time zone)'), 'EXECUTE') = false),
     ('_cloud_scope_arm execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._cloud_scope_arm(text,integer,integer,timestamp with time zone,text,timestamp with time zone,timestamp with time zone)'), 'EXECUTE') = false),
     ('_cloud_scope_arm execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._cloud_scope_arm(text,integer,integer,timestamp with time zone,text,timestamp with time zone,timestamp with time zone)'), 'EXECUTE') = false),
-    ('cloud_upsert_scope_messages body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)')) IS NOT DISTINCT FROM '5214423fdab0f4325d5374d9cd5d3a5e'),
+    ('cloud_upsert_scope_messages body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)')) IS NOT DISTINCT FROM 'eeb22d43966200e9f1ede4d5cf909f91'),
     ('cloud_upsert_scope_messages definer owner config', (SELECT p.prosecdef = true AND p.proowner::regrole::text = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)')) IS TRUE),
     ('cloud_upsert_scope_messages execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)'), 'EXECUTE') = false),
     ('cloud_upsert_scope_messages execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)'), 'EXECUTE') = false),
@@ -1177,7 +1198,7 @@ BEGIN
     ('cloud_scope_erase_owners execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_scope_erase_owners(uuid,boolean)'), 'EXECUTE') = false),
     ('cloud_scope_erase_owners execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.cloud_scope_erase_owners(uuid,boolean)'), 'EXECUTE') = false),
     ('cloud_scope_erase_owners execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.cloud_scope_erase_owners(uuid,boolean)'), 'EXECUTE') = true),
-    ('cloud_scope_erase body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_scope_erase(uuid,uuid,boolean,integer)')) IS NOT DISTINCT FROM '0a84b63109e9a6d187974fe315e9e5b8'),
+    ('cloud_scope_erase body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_scope_erase(uuid,uuid,boolean,integer)')) IS NOT DISTINCT FROM '8cd567fd12be09b86cd520afdcae2d49'),
     ('cloud_scope_erase definer owner config', (SELECT p.prosecdef = true AND p.proowner::regrole::text = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_scope_erase(uuid,uuid,boolean,integer)')) IS TRUE),
     ('cloud_scope_erase execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.cloud_scope_erase(uuid,uuid,boolean,integer)'), 'EXECUTE') = false),
     ('cloud_scope_erase execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_scope_erase(uuid,uuid,boolean,integer)'), 'EXECUTE') = false),

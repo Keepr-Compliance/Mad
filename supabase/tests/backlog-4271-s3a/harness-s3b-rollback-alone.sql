@@ -675,7 +675,7 @@ BEGIN
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_scope_arm(text,integer,integer,timestamp with time zone,text,timestamp with time zone,timestamp with time zone)'));
   IF v IS DISTINCT FROM 'd1d74578f592d3658cf3d6e54f6b730e' THEN bad := bad || ('_cloud_scope_arm ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)'));
-  IF v IS DISTINCT FROM '5214423fdab0f4325d5374d9cd5d3a5e' THEN bad := bad || ('cloud_upsert_scope_messages ' || coalesce(v, 'missing')); END IF;
+  IF v IS DISTINCT FROM 'eeb22d43966200e9f1ede4d5cf909f91' THEN bad := bad || ('cloud_upsert_scope_messages ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'));
   IF v IS DISTINCT FROM '61c12e91055760ad1f38aea9a95887c2' THEN bad := bad || ('cloud_tombstone ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)'));
@@ -683,7 +683,7 @@ BEGIN
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_scope_erase_owners(uuid,boolean)'));
   IF v IS DISTINCT FROM '7dc13282944606799a934ee4cd0f3a96' THEN bad := bad || ('cloud_scope_erase_owners ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_scope_erase(uuid,uuid,boolean,integer)'));
-  IF v IS DISTINCT FROM '0a84b63109e9a6d187974fe315e9e5b8' THEN bad := bad || ('cloud_scope_erase ' || coalesce(v, 'missing')); END IF;
+  IF v IS DISTINCT FROM '8cd567fd12be09b86cd520afdcae2d49' THEN bad := bad || ('cloud_scope_erase ' || coalesce(v, 'missing')); END IF;
   -- bodies first: a database without 20261209110000 (its columns absent) is refused here, before any statement names a new column
   IF cardinality(bad) > 0 THEN
     RAISE EXCEPTION 'ROLLBACK 20261209110000 REFUSED, nothing changed: %', bad;

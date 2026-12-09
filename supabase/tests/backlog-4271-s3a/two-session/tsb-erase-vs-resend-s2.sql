@@ -281,6 +281,18 @@ $h$;
 CREATE FUNCTION pg_temp.redate(k text, lid text, t timestamptz) RETURNS void LANGUAGE sql AS $h$
   UPDATE public.cloud_messages SET sent_at = t, received_at = NULL WHERE owner_user_id = pg_temp.f(k) AND local_message_id = lid
 $h$;
+-- the erase's byte cap reads fx.thr_bytes through the fixture threshold (20261209100000's harness): large by default
+CREATE FUNCTION pg_temp.lim_try(lim int) RETURNS bigint LANGUAGE plpgsql AS $h$
+DECLARE a bigint;
+BEGIN
+  BEGIN
+    a := (pg_temp.er('RUNOK', 'A', false, lim) ->> 'aged')::bigint;
+    RAISE EXCEPTION 'undo-cell';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-cell' THEN a := -1; END IF;
+  END;
+  RETURN a;
+END $h$;
 DO $ts$
 DECLARE v_uid uuid := (SELECT u.id FROM auth.users u WHERE u.email = 'fx4271s3b-race@example.test'); v_inst uuid := (SELECT d.source_install_id FROM public.cloud_deals d WHERE d.owner_user_id = (SELECT u.id FROM auth.users u WHERE u.email = 'fx4271s3b-race@example.test') ORDER BY d.id LIMIT 1); v_deal uuid := (SELECT d.id FROM public.cloud_deals d WHERE d.owner_user_id = (SELECT u.id FROM auth.users u WHERE u.email = 'fx4271s3b-race@example.test') ORDER BY d.id LIMIT 1); a jsonb; t0 timestamptz; other int; seen boolean;
 BEGIN
@@ -298,7 +310,11 @@ BEGIN
   SET LOCAL lock_timeout = '20s';
   a := pg_temp.j(pg_temp.call_as(v_uid, format('SELECT to_jsonb(public.cloud_upsert_scope_messages(%L::uuid, %L::uuid, %L::jsonb))', v_uid, v_inst, jsonb_build_array(jsonb_build_object('local_id', 'fx4271s3b-race-' || 'm2', 'channel_kind', 'email', 'content_hash', encode(sha256(convert_to('race' || 'm2' || clock_timestamp()::text, 'UTF8')), 'hex'), 'channel', 'email', 'direction', 'inbound', 'subject', 'S3B race', 'body_text', 'race body ' || clock_timestamp()::text, 'participants', NULL, 'sent_at', (now() - interval '1 day')::text))), 'authenticated'));
   RAISE EXCEPTION 'S3B_TS_S2 %', jsonb_build_object('pair', 'erase-vs-resend', 'saw_session1', seen, 'waited_ms', (extract(epoch FROM clock_timestamp() - t0) * 1000)::int,
-                                                    'answer_ok', a ->> 'ok' = 'true' OR a ->> 'success' = 'true', 'error', a ->> 'error',
-                                                    'aged', a ->> 'aged', 'statuses', pg_temp.ws(a))::text;
+      'answer_ok', a ->> 'ok' = 'true' OR a ->> 'success' = 'true', 'error', a ->> 'error', 'aged', a ->> 'aged', 'state', a ->> 'state',
+      'statuses', pg_temp.ws(a),
+      'ids_null', EXISTS (SELECT 1 FROM jsonb_array_elements(a -> 'results') e WHERE e ->> 'status' <> 'rejected' AND e ->> 'cloud_id' IS NULL),
+      'm_scope', (SELECT m.scope_reason FROM public.cloud_messages m WHERE m.owner_user_id = v_uid AND m.local_message_id = 'fx4271s3b-race-m2'),
+      'm_live_links', (SELECT count(*) FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id
+                        WHERE m.owner_user_id = v_uid AND m.local_message_id = 'fx4271s3b-race-m2' AND l.removed_at IS NULL))::text;
 END
 $ts$;

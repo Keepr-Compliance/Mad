@@ -13,13 +13,13 @@ Bodies (md5 of the text between the dollar quotes):
 
 - `_cloud_scope_future_skew`: `de277decf1481f799849c53cb13cc936`
 - `_cloud_scope_arm`: `d1d74578f592d3658cf3d6e54f6b730e`
-- `cloud_upsert_scope_messages`: `5214423fdab0f4325d5374d9cd5d3a5e`
+- `cloud_upsert_scope_messages`: `eeb22d43966200e9f1ede4d5cf909f91`
 - `cloud_tombstone`: `61c12e91055760ad1f38aea9a95887c2` (replaces `dbbeb05a945a1a0bebb638db8254f37c`)
 - `cloud_list_install_rows`: `d8378fdc14d3d5395615ec1eae61f346` (replaces `a6946f271a8d9492595d36dbf4b51f11`)
 - `cloud_scope_erase_owners`: `7dc13282944606799a934ee4cd0f3a96`
-- `cloud_scope_erase`: `0a84b63109e9a6d187974fe315e9e5b8`
+- `cloud_scope_erase`: `8cd567fd12be09b86cd520afdcae2d49`
 
-Units: `W1_level_gate`, `W2_window`, `W_NODATE`, `FUT1_future_date`, `W3_gates`, `W4_one_row`, `W5_unused_delete`, `W_OWN`, `STALE1_restamp`, `LIST1`, `TOMB1`, `TOMB_INST_OWN`, `AGE1`, `LOW2`, `OWN_E`, `ERASE_ACID`, `GATE2_real`, `OWNERS1`, `CALLER_DRY`, `V3_READ`.
+Units: `W1_level_gate`, `W2_window`, `W_NODATE`, `FUT1_future_date`, `W3_gates`, `W4_one_row`, `W5_unused_delete`, `W_OWN`, `STALE1_restamp`, `LIST1`, `TOMB1`, `TOMB_INST_OWN`, `AGE1`, `LOW2`, `OWN_E`, `ERASE_ACID`, `GATE2_real`, `OWNERS1`, `CALLER_DRY`, `V3_READ`, `W_VANISH`, `ERASE_LIMIT`, `LIMIT_SWEEP`.
 
 Mutants (the units each must turn red):
 
@@ -50,10 +50,15 @@ Mutants (the units each must turn red):
 - `owners_no_step` (cloud_scope_erase_owners): the scope round never marks the run (the level can never be raised) -> GATE2_real
 - `owners_no_caller_check` (cloud_scope_erase_owners): the grant as the only caller check -> CALLER_DRY
 - `erase_no_caller_check` (cloud_scope_erase): the grant as the only caller check -> CALLER_DRY
+- `vanish_unhandled` (cloud_upsert_scope_messages): the text before the review: a vanished row answered applied with no stored row -> W_VANISH
+- `vanish_no_relock` (cloud_upsert_scope_messages): the likely wrong fix: inserted again but never looked up and locked -> W_VANISH
+- `no_byte_cap` (cloud_scope_erase): the byte cap dropped -> ERASE_LIMIT
+- `more_false` (cloud_scope_erase): 'more' never set (the job stops after one batch) -> ERASE_LIMIT
+- `limit_null_one` (cloud_scope_erase): a NULL limit read as 1 -> LIMIT_SWEEP
 - `erase_dry_writes` (cloud_scope_erase): a dry run that erases -> CALLER_DRY
 
 C6 variants: `clean`, `grant_writer_anon`, `grant_erase_authenticated`, `arm_public`, `writer_not_definer`, `step_written_elsewhere`, `run_twice`, `no_v3a`. Rollback stages: `rollback`, `rollback-order`, `rollback-alone`, `rollback-rows`, `rollback-a-first`.
-Pairs: `scope-vs-deal`, `deal-vs-scope`, `scope-vs-off`, `off-vs-scope`, `scope-vs-lower`, `lower-vs-scope`, `erase-vs-resend`, `resend-vs-erase`.
+Pairs: `scope-vs-deal`, `deal-vs-scope`, `scope-vs-off`, `off-vs-scope`, `scope-vs-lower`, `lower-vs-scope`, `erase-vs-resend`, `resend-vs-erase`, `setter-vs-erase`, `erase-then-resend`, `arm-then-deal`.
 
 Which named production final runs last after this migration: `final-s3a2`.
 

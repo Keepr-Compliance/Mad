@@ -405,7 +405,9 @@ BEGIN
     'ledger', (SELECT jsonb_agg(m.version ORDER BY m.version) FROM supabase_migrations.schema_migrations m WHERE m.version >= '20261203100000'),
     'columns', (SELECT coalesce(jsonb_agg(a.attname::text ORDER BY a.attname::text), '[]') FROM pg_catalog.pg_attribute a
                  WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_messages') AND a.attname::text LIKE 'scope%' AND NOT a.attisdropped),
-    'fixture_users', (SELECT count(*) FROM auth.users WHERE email LIKE 'fx4271s3b%@example.test')
+    'fixture_users', (SELECT count(*) FROM auth.users WHERE email LIKE 'fx4271s3b%@example.test'),
+    'switches', (SELECT jsonb_build_object('messages_upload', w.messages_upload, 'messages_all', w.messages_all, 'one_computer', w.one_computer)
+                   FROM public.cloud_release_switches w WHERE w.id)
   ) INTO v;
   RAISE EXCEPTION 'S3B_R0 %', v::text;
 END
@@ -475,9 +477,22 @@ $h$;
 CREATE FUNCTION pg_temp.redate(k text, lid text, t timestamptz) RETURNS void LANGUAGE sql AS $h$
   UPDATE public.cloud_messages SET sent_at = t, received_at = NULL WHERE owner_user_id = pg_temp.f(k) AND local_message_id = lid
 $h$;
+-- the erase's byte cap reads fx.thr_bytes through the fixture threshold (20261209100000's harness): large by default
+CREATE FUNCTION pg_temp.lim_try(lim int) RETURNS bigint LANGUAGE plpgsql AS $h$
+DECLARE a bigint;
+BEGIN
+  BEGIN
+    a := (pg_temp.er('RUNOK', 'A', false, lim) ->> 'aged')::bigint;
+    RAISE EXCEPTION 'undo-cell';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-cell' THEN a := -1; END IF;
+  END;
+  RETURN a;
+END $h$;
 DO $fx3b$
 DECLARE r jsonb;
 BEGIN
+  PERFORM set_config('fx.thr_bytes', '1000000000', true);
   r := pg_temp.turn_on('B');
   PERFORM pg_temp.fx_check('enable B', r ->> 'success' = 'true', r);
 END
@@ -707,14 +722,62 @@ UNITS = [
          " AND (x ->> 'aged')::int = 1 AND y ->> 'scope' = 'all'",
          "jsonb_build_object('a', left(a, 40), 'b', left(b, 40), 'c_own', c_own, 'd_mode', left(d_mode, 40), 'x', x)"),
     # C-V3-READ: a deal-less copy is not readable through the AI-app readers (positive control: the deal message is)
-    unit('V3_READ', 'g jsonb; l jsonb;',
+    unit('V3_READ', 'g jsonb; l jsonb; gl jsonb;',
          "      PERFORM pg_temp.go('A', 30, 30);\n"
          f"      PERFORM pg_temp.sw('A', 'IA', {ROWS(SR('rd', 'email', 'S3BHIDDENBODY', DAY('1 day')))});\n"
          "      PERFORM pg_temp.conn('K', pg_temp.f('A'), (SELECT s.notice_version FROM public.mcp_settings s WHERE s.id));\n"
          f"      g := pg_temp.getm('K', pg_temp.mid('A', '{E}rd')::text, 1);\n"
-         "      l := pg_temp.lst('K', pg_temp.s('dD'), NULL, NULL, 50, NULL);\n",
-         "l::text LIKE '%Linked%' AND g::text NOT LIKE '%S3BHIDDENBODY%' AND l::text NOT LIKE '%S3BHIDDENBODY%'",
-         "jsonb_build_object('g_hidden', g::text LIKE '%S3BHIDDENBODY%', 'l_hidden', l::text LIKE '%S3BHIDDENBODY%', 'l_has_linked', l::text LIKE '%Linked%')"),
+         "      l := pg_temp.lst('K', pg_temp.s('dD'), NULL, NULL, 50, NULL);\n"
+         "      gl := pg_temp.getm('K', pg_temp.mid('A', 'mL')::text, 1);\n",
+         "l::text LIKE '%Linked%' AND gl::text LIKE '%Linked body%' AND g::text NOT LIKE '%S3BHIDDENBODY%' AND l::text NOT LIKE '%S3BHIDDENBODY%'",
+         "jsonb_build_object('g_hidden', g::text LIKE '%S3BHIDDENBODY%', 'l_hidden', l::text LIKE '%S3BHIDDENBODY%', 'l_has_linked', l::text LIKE '%Linked%', 'get_linked', gl::text LIKE '%Linked body%')"),
+]
+UNITS += [
+    # MF-1 (review): a row deleted and committed by another transaction between this call's insert and its lock (here: a
+    # DECLARED FIXTURE statement trigger on cloud_messages, created and undone inside the unit) is written again, never
+    # answered applied without its stored row
+    unit('W_VANISH', 'a jsonb; b jsonb;',
+         "      PERFORM pg_temp.go('A', 30, 30);\n"
+         f"      a := pg_temp.sw('A', 'IA', {ROWS(SR('van', 'email', 'van one', DAY('1 day')))});\n"
+         "      CREATE FUNCTION public.fx4271s3b_vanish() RETURNS trigger LANGUAGE plpgsql AS $t$\n"
+         "      BEGIN\n"
+         "        IF coalesce(current_setting('fx.vanish', true), '') = 'armed' THEN\n"
+         "          PERFORM set_config('fx.vanish', 'done', true);\n"
+         f"          DELETE FROM public.cloud_messages WHERE local_message_id = '{E}van';\n"
+         "        END IF;\n"
+         "        RETURN NULL;\n"
+         "      END $t$;\n"
+         "      CREATE TRIGGER fx4271s3b_vanish AFTER INSERT ON public.cloud_messages FOR EACH STATEMENT EXECUTE FUNCTION public.fx4271s3b_vanish();\n"
+         "      PERFORM set_config('fx.vanish', 'armed', true);\n"
+         f"      b := pg_temp.sw('A', 'IA', {ROWS(SR('van', 'email', 'van two', DAY('1 day')))});\n"
+         "      DROP TRIGGER fx4271s3b_vanish ON public.cloud_messages;\n",
+         f"pg_temp.ws(a) = '[\"applied\"]' AND current_setting('fx.vanish', true) = 'done' AND b {OK} AND pg_temp.ws(b) = '[\"applied\"]'"
+         f" AND (b -> 'results' -> 0 ->> 'cloud_id')::uuid = pg_temp.mid('A', '{E}van') AND pg_temp.mrec('A', '{E}van') ->> 'subject' = 'S3B van two'",
+         f"jsonb_build_object('b', b, 'fired', current_setting('fx.vanish', true), 'm', pg_temp.mrec('A', '{E}van'))"),
+    # the batch limits of one erase call (review SF-2): row limit, byte cap past the first row, and 'more'
+    unit('ERASE_LIMIT', 'r1 jsonb; r2 jsonb; r3 jsonb; b bigint;',
+         "      PERFORM pg_temp.go('A', 30, 30);\n"
+         f"      PERFORM pg_temp.sw('A', 'IA', {ROWS(SR('k1', 'email', 'kkkk', DAY('1 day')), SR('k2', 'email', 'kkkk', DAY('1 day')), SR('k3', 'email', 'kkkk', DAY('1 day')))});\n"
+         + ''.join(f"      PERFORM pg_temp.redate('A', '{E}k{i}', now() - interval '60 days');\n" for i in (1, 2, 3))
+         + "      r1 := pg_temp.er('RUNOK', 'A', false, 1);\n"
+         f"      SELECT pg_column_size(m.body_text) INTO b FROM public.cloud_messages m WHERE m.owner_user_id = pg_temp.f('A') AND m.local_message_id = '{E}k2';\n"
+         "      PERFORM set_config('fx.thr_bytes', b::text, true);\n"
+         "      r2 := pg_temp.er('RUNOK', 'A', false, 1000);\n"
+         "      PERFORM set_config('fx.thr_bytes', '1000000000', true);\n"
+         "      r3 := pg_temp.er('RUNOK', 'A', false, 1000);\n",
+         "(r1 ->> 'aged')::int = 1 AND (r1 ->> 'more')::boolean AND (r2 ->> 'aged')::int = 1 AND (r2 ->> 'more')::boolean"
+         " AND (r3 ->> 'aged')::int = 1 AND (r3 ->> 'more')::boolean = false",
+         "jsonb_build_object('r1', r1, 'r2', r2, 'r3', r3, 'b', b)"),
+    # p_limit swept at its boundaries (review SF-5): NULL means the default 1000
+    unit('LIMIT_SWEEP', 'x jsonb;',
+         "      PERFORM pg_temp.go('A', 30, 30);\n"
+         "      INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, channel, sent_at,\n"
+         "                                         scope_reason, scope_content_hash, scope_version, scope_written_at)\n"
+         f"      SELECT pg_temp.f('A'), pg_temp.f('IA'), 'email', '{E}sw' || g, 'email', now() - interval '60 days', 'all', repeat('c', 64), 1, now()\n"
+         "        FROM generate_series(1, 1002) g;   -- DIRECT: 1002 aged copies, no body\n"
+         "      x := jsonb_build_array(pg_temp.lim_try(NULL), pg_temp.lim_try(0), pg_temp.lim_try(1), pg_temp.lim_try(999), pg_temp.lim_try(1000), pg_temp.lim_try(1001));\n",
+         "x = '[1000, 1, 1, 999, 1000, 1001]'",
+         "jsonb_build_object('x', x)"),
 ]
 UNIT_NAMES = [re.search(r"res \|\| jsonb_build_object\('(\w+)'", u).group(1) for u in UNITS]
 assert len(set(UNIT_NAMES)) == len(UNIT_NAMES)
@@ -787,6 +850,20 @@ MUTANTS = {
                                'the grant as the only caller check', ['CALLER_DRY']),
     'erase_no_caller_check': ('cloud_scope_erase', [("  IF auth.role() IS DISTINCT FROM 'service_role' THEN                                            /*CALLER:scope_erase*/", '  IF false THEN')],
                               'the grant as the only caller check', ['CALLER_DRY']),
+    'vanish_unhandled': ('cloud_upsert_scope_messages', [
+        (STMT['cloud_upsert_scope_messages'][STMT['cloud_upsert_scope_messages'].index('    IF cur.id IS NULL THEN                                                                    /*SCOPEW:vanished*/'):
+                                             STMT['cloud_upsert_scope_messages'].index('    -- A row counts')], ''),
+        (STMT['cloud_upsert_scope_messages'][STMT['cloud_upsert_scope_messages'].index('  -- no answer names a stored row'):
+                                             STMT['cloud_upsert_scope_messages'].index("  RETURN jsonb_build_object('ok', true, 'results', out);")], '')],
+                         'the text before the review: a vanished row answered applied with no stored row', ['W_VANISH']),
+    'vanish_no_relock': ('cloud_upsert_scope_messages', [
+        (STMT['cloud_upsert_scope_messages'][STMT['cloud_upsert_scope_messages'].index('      SELECT m.id, m.scope_reason, m.removed_at, m.scope_written_at, m.scope_version, m.scope_content_hash, m.body_truncated INTO cur\n        FROM'):
+                                             STMT['cloud_upsert_scope_messages'].index('       FOR UPDATE;                                                                              /*SCOPEW:relock*/\n') + len('       FOR UPDATE;                                                                              /*SCOPEW:relock*/\n')], '')],
+                         'the likely wrong fix: inserted again but never looked up and locked', ['W_VANISH']),
+    'no_byte_cap': ('cloud_scope_erase', [('   WHERE w.n = 1 OR w.run <= v_cap;', '   WHERE true;')], 'the byte cap dropped', ['ERASE_LIMIT']),
+    'more_false': ('cloud_scope_erase', [("'more', EXISTS (SELECT 1 FROM public.cloud_messages m", "'more', false AND EXISTS (SELECT 1 FROM public.cloud_messages m")],
+                   "'more' never set (the job stops after one batch)", ['ERASE_LIMIT']),
+    'limit_null_one': ('cloud_scope_erase', [('coalesce(p_limit, 1000)', 'coalesce(p_limit, 0)')], 'a NULL limit read as 1', ['LIMIT_SWEEP']),
     'erase_dry_writes': ('cloud_scope_erase', [("  IF p_dry_run THEN\n    SELECT count(*) FILTER", "  IF false THEN\n    SELECT count(*) FILTER")],
                          'a dry run that erases', ['CALLER_DRY']),
 }
@@ -824,13 +901,13 @@ $mut$;
 """)
 
 
-BUILD = md5(rd(A.HELPERS) + APPLY_A + MIGRATION + A.FIXTURE + FX3B + ''.join(UNITS))
+BUILD = md5(rd(A.HELPERS) + APPLY_A + MIGRATION + A.FIXTURE_THRESHOLD + A.FIXTURE + FX3B + ''.join(UNITS))
 
 
 def controls(mode):
     mut = mutant_block(mode) if mode in MUTANTS else ''
     what = 'the apply text of 20261209100000, this migration, fixture, units' + ('' if mode == 'fix' else f', mutant {mode}')
-    return (head(f'controls-{mode}', what) + rd(A.HELPERS) + APPLY_A + '\n' + MIGRATION + '\n' + A.FIXTURE + FX3B + mut
+    return (head(f'controls-{mode}', what) + rd(A.HELPERS) + APPLY_A + '\n' + MIGRATION + '\n' + A.FIXTURE_THRESHOLD + A.FIXTURE + FX3B + mut
             + "DO $units$\nDECLARE res jsonb := '{}'::jsonb;\nBEGIN\n" + ''.join(UNITS)
             + f"  RAISE EXCEPTION 'S3B_CONTROLS %', jsonb_build_object('mode', '{mode}', 'build', '{BUILD}', 'units', res)::text;\nEND\n$units$;\n")
 
@@ -929,24 +1006,43 @@ TSB_CALL = {
     'scope_m2': ('authenticated', f"format('SELECT to_jsonb(public.cloud_upsert_scope_messages(%L::uuid, %L::uuid, %L::jsonb))', v_uid, v_inst, {_SROW % (q('m2'), q('m2'))})"),
     'deal_m1': ('authenticated', "format('SELECT to_jsonb(public.cloud_upsert_messages(%L::uuid, %L::uuid, %L::uuid, %L::jsonb))', v_uid, v_inst, v_deal, "
                 "jsonb_build_array(pg_temp.mrow('fx4271s3b-race-m1', 'email', 'Race', 'race deal body ' || clock_timestamp()::text, NULL, '2026-12-01T10:00:00Z', NULL, 'contact', false, NULL)))"),
+    'deal_m3': ('authenticated', "format('SELECT to_jsonb(public.cloud_upsert_messages(%L::uuid, %L::uuid, %L::uuid, %L::jsonb))', v_uid, v_inst, v_deal, "
+                "jsonb_build_array(pg_temp.mrow('fx4271s3b-race-m3', 'email', 'Race', 'race deal body m3', NULL, '2026-12-01T10:00:00Z', NULL, 'contact', false, NULL)))"),
     'off': ('authenticated', "format('SELECT to_jsonb(public.set_my_cloud_autosave(%L::uuid, false, NULL::integer, NULL::uuid))', v_uid)"),
     'lower': ('authenticated', "format('SELECT to_jsonb(public.set_my_cloud_message_scope(%L::uuid, NULL::uuid, %L, NULL::integer, NULL::integer, NULL::integer))', v_uid, 'deal')"),
     'erase': ('service_role', f"format('SELECT public.cloud_scope_erase(%L::uuid, %L::uuid, false, 1000)', {_RUN}, v_uid)"),
 }
-# name -> (session 1 call, session 2 call, session 2 must wait (>= 900 ms) | must not wait (< 500 ms), the race control)
+# name -> (session 1 call, session 2 call, expectation, the race control, session 1 commits, session 1's statement before its call,
+#          the local id session 2 reports on)
+# expectation: 'wait' (session 2 waits >= 900 ms, then succeeds), 'skip_aged0' (no wait, erase answers aged 0),
+# 'skip_state' (no wait, erase answers state skipped: the settings row is held FOR UPDATE by the setter,
+# 20261209100000 migration :169 /*SCOPE:lock*/, and the erase takes it FOR SHARE SKIP LOCKED, /*SCOPEE:settings_lock*/)
+_M3_AGED = "UPDATE public.cloud_messages SET sent_at = now() - interval '60 days' WHERE owner_user_id = v_uid AND local_message_id = 'fx4271s3b-race-m3';   -- DIRECT: aged"
 TSB_PAIRS = {
-    'scope-vs-deal': ('scope_m1', 'deal_m1', True, 'C-RACE-1'), 'deal-vs-scope': ('deal_m1', 'scope_m1', True, 'C-RACE-1'),
-    'scope-vs-off': ('scope_m1', 'off', True, 'C-RACE-2'), 'off-vs-scope': ('off', 'scope_m1', True, 'C-RACE-2'),
-    'scope-vs-lower': ('scope_m1', 'lower', True, 'C-RACE-3'), 'lower-vs-scope': ('lower', 'scope_m1', True, 'C-RACE-3'),
-    'erase-vs-resend': ('erase', 'scope_m2', True, 'C-RACE-4'), 'resend-vs-erase': ('scope_m2', 'erase', False, 'C-RACE-4'),
+    'scope-vs-deal': ('scope_m1', 'deal_m1', 'wait', 'C-RACE-1', False, '', 'm1'), 'deal-vs-scope': ('deal_m1', 'scope_m1', 'wait', 'C-RACE-1', False, '', 'm1'),
+    'scope-vs-off': ('scope_m1', 'off', 'wait', 'C-RACE-2', False, '', 'm1'), 'off-vs-scope': ('off', 'scope_m1', 'wait', 'C-RACE-2', False, '', 'm1'),
+    'scope-vs-lower': ('scope_m1', 'lower', 'wait', 'C-RACE-3', False, '', 'm1'), 'lower-vs-scope': ('lower', 'scope_m1', 'wait', 'C-RACE-3', False, '', 'm1'),
+    'erase-vs-resend': ('erase', 'scope_m2', 'wait', 'C-RACE-4', False, '', 'm2'), 'resend-vs-erase': ('scope_m2', 'erase', 'skip_aged0', 'C-RACE-4', False, '', 'm2'),
+    'setter-vs-erase': ('lower', 'erase', 'skip_state', 'C-RACE-6/6a', False, '', 'm2'),
+    # committing pairs (run last, in this order): session 1 COMMITS, session 2 rolls back; tsb-teardown removes what remains
+    'erase-then-resend': ('erase', 'scope_m2', 'wait', 'C-RACE-4 commit order', True, '', 'm2'),
+    'arm-then-deal': ('erase', 'deal_m3', 'wait', 'C-RACE-7', True, _M3_AGED, 'm3'),
 }
-TSB_SETUP = (head('tsb-setup', 'two-session setup (needs 20261209100000 and 20261209110000 COMMITTED): COMMITS one race owner, its rows, the switch messages_all on, one finished live run', commits=True)
+TSB_COMMIT = [n for n, v in TSB_PAIRS.items() if v[4]]
+assert list(TSB_PAIRS)[-len(TSB_COMMIT):] == TSB_COMMIT, 'committing pairs run last'
+TSB_SETUP = (head('tsb-setup', 'two-session setup (needs 20261209100000 and 20261209110000 COMMITTED): COMMITS one race owner, its rows, the switches messages_upload and messages_all on (prior values kept in the run row), one finished live run', commits=True)
              + rd(A.HELPERS) + A.FIXTURE.split('DO $fx$')[0] + f"""DO $tsbfx$
-DECLARE r jsonb; u uuid := gen_random_uuid(); o uuid := gen_random_uuid(); cur integer := public._cloud_autosave_current_notice_version();
+DECLARE r jsonb; u uuid := gen_random_uuid(); o uuid := gen_random_uuid(); cur integer := public._cloud_autosave_current_notice_version(); w record;
 BEGIN
-  IF pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)') IS NULL OR EXISTS (SELECT 1 FROM auth.users WHERE email = '{RACE_EMAIL}') THEN
-    RAISE EXCEPTION 'S3B_TS_REFUSED 20261209110000 not applied, or the race owner already exists';
+  IF pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)') IS NULL OR EXISTS (SELECT 1 FROM auth.users WHERE email = '{RACE_EMAIL}')
+     OR EXISTS (SELECT 1 FROM public.cloud_blob_erase_runs WHERE counts ? 'fx4271s3b_race') THEN
+    RAISE EXCEPTION 'S3B_TS_REFUSED 20261209110000 not applied, or the race fixture already exists';
   END IF;
+  SELECT x.messages_upload, x.messages_all INTO w FROM public.cloud_release_switches x WHERE x.id;
+  -- DIRECT: the finished live run the erase calls name; it also keeps the switches' prior values for the teardown
+  INSERT INTO public.cloud_blob_erase_runs (mode, outcome, started_at, ended_at, counts)
+  VALUES ('live', 'ok', now() - interval '10 minutes', now() - interval '9 minutes',
+          jsonb_build_object('fx4271s3b_race', 1, 'prior_upload', w.messages_upload, 'prior_all', w.messages_all));
   PERFORM pg_temp.put('A', u);
   PERFORM pg_temp.put('IA', gen_random_uuid());
   SET LOCAL session_replication_role = replica;   -- DIRECT (as the kit's BASE): user, organization, membership, plan
@@ -966,43 +1062,55 @@ BEGIN
   PERFORM set_config('keepr.scope_setter', 'on', true);   -- DIRECT through the setter's flag: level 'all', windows 30/30
   UPDATE public.cloud_autosave_settings SET message_scope = 'all', scope_text_days = 30, scope_email_days = 30, scope_raised_at = now() - interval '1 hour' WHERE user_id = u;
   PERFORM set_config('keepr.scope_setter', 'off', true);
-  UPDATE public.cloud_release_switches SET messages_upload = true, messages_all = true WHERE id;   -- DIRECT, for the sitting; teardown turns messages_all off
+  UPDATE public.cloud_release_switches SET messages_upload = true, messages_all = true WHERE id;   -- DIRECT, for the sitting; teardown restores both
   PERFORM pg_temp.deal('A', 'IA', 'dR', 'active');
   PERFORM pg_temp.msgs('A', 'IA', 'dR', jsonb_build_array(pg_temp.mrow('fx4271s3b-race-m1', 'email', 'Race', 'race deal body', NULL, '2026-12-01T10:00:00Z', NULL, 'contact', false, NULL)));
   r := pg_temp.as_user('A', 'cloud_upsert_scope_messages', '%L::uuid, %L::uuid, %L::jsonb', pg_temp.s('A'), pg_temp.s('IA'),
          jsonb_build_array(jsonb_build_object('local_id', 'fx4271s3b-race-m2', 'channel_kind', 'email', 'content_hash', repeat('b', 64), 'channel', 'email',
-                                              'subject', 'S3B race', 'body_text', 'race body', 'sent_at', (now() - interval '1 day')::text))::text);
-  PERFORM pg_temp.fx_check('scope copy m2', r ->> 'ok' = 'true', r);
+                                              'subject', 'S3B race', 'body_text', 'race body', 'sent_at', (now() - interval '1 day')::text),
+                           jsonb_build_object('local_id', 'fx4271s3b-race-m3', 'channel_kind', 'email', 'content_hash', repeat('d', 64), 'channel', 'email',
+                                              'subject', 'S3B race', 'body_text', 'race body m3', 'sent_at', (now() - interval '1 day')::text))::text);
+  PERFORM pg_temp.fx_check('scope copies m2 m3', r ->> 'ok' = 'true' AND pg_temp.ws(r) = '["applied", "applied"]', r);
   UPDATE public.cloud_messages SET sent_at = now() - interval '60 days' WHERE owner_user_id = u AND local_message_id = 'fx4271s3b-race-m2';   -- DIRECT: aged
-  INSERT INTO public.cloud_blob_erase_runs (mode, outcome, started_at, ended_at, counts)
-  VALUES ('live', 'ok', now() - interval '10 minutes', now() - interval '9 minutes', '{{"fx4271s3b_race": 1}}');
 END
 $tsbfx$;
 SELECT 'S3B_TS_SETUP done' AS result;
 """)
-TSB_TEARDOWN = (head('tsb-teardown', 'two-session teardown: COMMITS the removal of the race fixture and turns messages_all off', commits=True)
+_PRIOR = lambda k: f"(SELECT (r.counts ->> 'prior_{k}')::boolean FROM public.cloud_blob_erase_runs r WHERE r.counts ? 'fx4271s3b_race' ORDER BY r.started_at LIMIT 1)"
+TSB_TEARDOWN = (head('tsb-teardown', 'two-session teardown: COMMITS the removal of the race fixture and restores both switches to their values before tsb-setup', commits=True)
                 + f"""CREATE TEMP TABLE t_org ON COMMIT DROP AS SELECT o.id FROM public.organizations o WHERE o.slug = '{RACE_SLUG}';
+CREATE TEMP TABLE t_prior ON COMMIT DROP AS SELECT {_PRIOR('upload')} AS upload, {_PRIOR('all')} AS all_;
+UPDATE public.cloud_release_switches w SET messages_upload = coalesce(p.upload, false), messages_all = coalesce(p.all_, false) FROM t_prior p WHERE w.id;
 DELETE FROM public.organizations WHERE id IN (SELECT id FROM t_org);
 DELETE FROM auth.users WHERE email = '{RACE_EMAIL}';
 DELETE FROM public.users WHERE email = '{RACE_EMAIL}';
 DELETE FROM public.billing_change_log WHERE organization_id IN (SELECT id FROM t_org);
 DELETE FROM public.cloud_blob_erase_runs WHERE counts ? 'fx4271s3b_race';
-UPDATE public.cloud_release_switches SET messages_all = false WHERE id;
 SELECT 'S3B_TS_TEARDOWN ' || jsonb_build_object(
   'users', (SELECT count(*) FROM auth.users WHERE email = '{RACE_EMAIL}'),
   'messages', (SELECT count(*) FROM public.cloud_messages WHERE local_message_id LIKE 'fx4271s3b-race-%'),
   'runs', (SELECT count(*) FROM public.cloud_blob_erase_runs WHERE counts ? 'fx4271s3b_race'),
+  'prior_upload', (SELECT p.upload FROM t_prior p), 'prior_all', (SELECT p.all_ FROM t_prior p),
+  'messages_upload', (SELECT w.messages_upload FROM public.cloud_release_switches w WHERE w.id),
   'messages_all', (SELECT w.messages_all FROM public.cloud_release_switches w WHERE w.id))::text AS result;
 """)
 
 
 def tsb_session(name, which):
-    c1, c2, wait, _ = TSB_PAIRS[name]
+    c1, c2, expect, ctl, commits, pre, lid = TSB_PAIRS[name]
     role, call = TSB_CALL[c1 if which == 1 else c2]
     k1 = 4271300 + 2 * list(TSB_PAIRS).index(name)
     who = 'NULL' if role == 'service_role' else 'v_uid'
+    wait = expect == 'wait'
     if which == 1:
-        body_ = f"""  a := pg_temp.j(pg_temp.call_as({who}, {call}, '{role}'));
+        end = (f"""  RAISE NOTICE 'session 1 commits';
+  PERFORM set_config('fx.c1', jsonb_build_object('pair', '{name}', 'answer_ok', a ->> 'ok' = 'true' OR a ->> 'success' = 'true',
+                                                 'seen_blocked', other IS NOT NULL, 'held_ms', (extract(epoch FROM clock_timestamp() - t0) * 1000)::int,
+                                                 'aged', a ->> 'aged')::text, true);""" if commits else
+               f"""  RAISE EXCEPTION 'S3B_TS_S1 %', jsonb_build_object('pair', '{name}', 'answer_ok', a ->> 'ok' = 'true' OR a ->> 'success' = 'true',
+                                                    'seen_blocked', other IS NOT NULL, 'held_ms', (extract(epoch FROM clock_timestamp() - t0) * 1000)::int,
+                                                    'aged', a ->> 'aged', 'state', a ->> 'state')::text;""")
+        body_ = f"""{('  ' + pre + chr(10)) if pre else ''}  a := pg_temp.j(pg_temp.call_as({who}, {call}, '{role}'));
   PERFORM pg_advisory_xact_lock({k1});
   t0 := clock_timestamp();
   LOOP
@@ -1011,8 +1119,7 @@ def tsb_session(name, which):
     PERFORM pg_sleep(0.05);
   END LOOP;
   IF other IS NOT NULL THEN PERFORM pg_sleep(1.0); END IF;
-  RAISE EXCEPTION 'S3B_TS_S1 %', jsonb_build_object('pair', '{name}', 'answer_ok', a ->> 'ok' = 'true' OR a ->> 'success' = 'true',
-                                                    'seen_blocked', other IS NOT NULL, 'held_ms', (extract(epoch FROM clock_timestamp() - t0) * 1000)::int)::text;"""
+{end}"""
     else:
         body_ = f"""  t0 := clock_timestamp();
   LOOP
@@ -1025,10 +1132,15 @@ def tsb_session(name, which):
   SET LOCAL lock_timeout = '20s';
   a := pg_temp.j(pg_temp.call_as({who}, {call}, '{role}'));
   RAISE EXCEPTION 'S3B_TS_S2 %', jsonb_build_object('pair', '{name}', 'saw_session1', seen, 'waited_ms', (extract(epoch FROM clock_timestamp() - t0) * 1000)::int,
-                                                    'answer_ok', a ->> 'ok' = 'true' OR a ->> 'success' = 'true', 'error', a ->> 'error',
-                                                    'aged', a ->> 'aged', 'statuses', pg_temp.ws(a))::text;"""
-    return (head(f'tsb-{name}-s{which}', f'two-session pair {name} ({TSB_PAIRS[name][3]}), session {which} (rolled back)')
-            + rd(A.HELPERS) + FX3B.split('DO $fx3b$')[0] + f"""DO $ts$
+      'answer_ok', a ->> 'ok' = 'true' OR a ->> 'success' = 'true', 'error', a ->> 'error', 'aged', a ->> 'aged', 'state', a ->> 'state',
+      'statuses', pg_temp.ws(a),
+      'ids_null', EXISTS (SELECT 1 FROM jsonb_array_elements(a -> 'results') e WHERE e ->> 'status' <> 'rejected' AND e ->> 'cloud_id' IS NULL),
+      'm_scope', (SELECT m.scope_reason FROM public.cloud_messages m WHERE m.owner_user_id = v_uid AND m.local_message_id = 'fx4271s3b-race-{lid}'),
+      'm_live_links', (SELECT count(*) FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id
+                        WHERE m.owner_user_id = v_uid AND m.local_message_id = 'fx4271s3b-race-{lid}' AND l.removed_at IS NULL))::text;"""
+    txt = (head(f'tsb-{name}-s{which}', f'two-session pair {name} ({ctl}), session {which} '
+                + ('(COMMITS)' if commits and which == 1 else '(rolled back)'), commits=commits and which == 1)
+           + rd(A.HELPERS) + FX3B.split('DO $fx3b$')[0] + f"""DO $ts$
 DECLARE v_uid uuid := {_UID}; v_inst uuid := {_INST}; v_deal uuid := {_DEAL}; a jsonb; t0 timestamptz; other int; seen boolean;
 BEGIN
   IF v_uid IS NULL OR v_inst IS NULL OR current_setting('transaction_isolation') <> 'read committed' THEN
@@ -1038,11 +1150,27 @@ BEGIN
 END
 $ts$;
 """)
+    if commits and which == 1:
+        txt += "SELECT 'S3B_TS_C1 ' || current_setting('fx.c1') AS result;\n"
+    return txt
 
 
 def pair3b(name, s1_raw, s2_raw):
+    c1, c2, expect, ctl, commits, pre, lid = TSB_PAIRS[name]
+    if commits:
+        last = A.success_last_line(s1_raw)
+        if last is None or not last.startswith('S3B_TS_C1 {'):
+            st, text = A.message_of(s1_raw)
+            return False, (f'NO RESULT pair {name}: session 1 did not commit ({st} {str(text)[:160]})' if st else f'NOT OK pair {name}: session 1 answer unreadable')
+        try:
+            a = json.loads(last[len('S3B_TS_C1 '):])
+        except ValueError:
+            return False, f'NOT OK pair {name}: session 1 answer is not complete JSON'
+        rest = [(s2_raw, 'S3B_TS_S2 ')]
+    else:
+        rest = [(s1_raw, 'S3B_TS_S1 '), (s2_raw, 'S3B_TS_S2 ')]
     out = []
-    for raw, mk in ((s1_raw, 'S3B_TS_S1 '), (s2_raw, 'S3B_TS_S2 ')):
+    for raw, mk in rest:
         st, text = A.message_of(raw)
         if st is None:
             return False, f'NOT OK pair {name}: {mk.strip()} {text}'
@@ -1052,8 +1180,10 @@ def pair3b(name, s1_raw, s2_raw):
             out.append(json.loads(text[len(mk):]))
         except ValueError:
             return False, f'NO RESULT pair {name}: {mk.strip()} answer is not complete JSON'
-    a, b = out
-    wait = TSB_PAIRS[name][2]
+    if commits:
+        b = out[0]
+    else:
+        a, b = out
     if a.get('pair') != name or b.get('pair') != name:
         return False, f'NOT OK pair {name}: answers of another pair'
     if not a.get('answer_ok'):
@@ -1061,12 +1191,18 @@ def pair3b(name, s1_raw, s2_raw):
     if not b.get('saw_session1'):
         return False, f'NO RESULT pair {name}: session 2 never saw session 1 ({b})'
     w = b.get('waited_ms')
-    if not isinstance(w, int) or not b.get('answer_ok'):
-        return False, f'NOT OK pair {name}: session 2 failed ({b})'
-    if wait and not (a.get('seen_blocked') and w >= 900):
+    if not isinstance(w, int) or not b.get('answer_ok') or b.get('ids_null'):
+        return False, f'NOT OK pair {name}: session 2 failed or answered without a stored row ({b})'
+    if expect == 'wait' and not (a.get('seen_blocked') and w >= 900):
         return False, f'NOT OK pair {name}: session 2 did not wait on session 1 ({a}, {b})'
-    if not wait and (a.get('seen_blocked') or w >= 500 or str(b.get('aged')) != '0'):
+    if expect == 'skip_aged0' and (a.get('seen_blocked') or w >= 500 or str(b.get('aged')) != '0'):
         return False, f'NOT OK pair {name}: session 2 waited or erased a row session 1 held ({a}, {b})'
+    if expect == 'skip_state' and (a.get('seen_blocked') or w >= 500 or b.get('state') != 'skipped'):
+        return False, f'NOT OK pair {name}: the erase did not skip the held settings row ({a}, {b})'
+    if name == 'erase-then-resend' and not (str(a.get('aged')) not in ('0', 'None') and b.get('statuses') == ['applied'] and b.get('m_scope') == 'all'):
+        return False, f'NOT OK pair {name}: the copy was not erased then written again ({a}, {b})'
+    if name == 'arm-then-deal' and not (str(a.get('aged')) not in ('0', 'None') and b.get('statuses') == ['applied'] and b.get('m_live_links') == 1):
+        return False, f'NOT OK pair {name}: the message is not present with a live link ({a}, {b})'
     return True, f'OK pair {name}: waited {w} ms'
 
 
@@ -1075,7 +1211,7 @@ def pair3b(name, s1_raw, s2_raw):
 # CAP_BODY characters, CAP_AGED of them past the window. Built by one committing call (DIRECT inserts as postgres) in the
 # committing sitting, after both applies; removed by one committing call. Each has a dry-run twin (same text, ends in RAISE).
 CAP_EMAIL = 'fx4271s3b-cap@example.test'
-CAP_ROWS, CAP_AGED, CAP_BODY = 12000, 11000, 400
+CAP_ROWS, CAP_AGED, CAP_BODY, CAP_KEPT_EMPTY = 12000, 11000, 400, 20000
 CAP_SETUP_BODY = f"""DO $cap$
 DECLARE u uuid := gen_random_uuid(); i uuid := gen_random_uuid(); t0 timestamptz := clock_timestamp();
 BEGIN
@@ -1096,6 +1232,11 @@ BEGIN
   SELECT u, i, 'email', 'fx4271s3b-cap-' || lpad(g::text, 6, '0'), 'email', 'S3B cap', left(repeat(md5(g::text), {CAP_BODY // 32 + 1}), {CAP_BODY}),
          CASE WHEN g <= {CAP_AGED} THEN now() - interval '60 days' ELSE now() - interval '1 day' END, 'all', md5(g::text) || md5(g::text), 1, now() - interval '1 hour', 1
     FROM generate_series(1, {CAP_ROWS}) g;
+  -- kept copies with no body (inside the window): the owners scan and the 'more' probe read them
+  INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, channel, subject, sent_at,
+                                     scope_reason, scope_content_hash, scope_version, scope_written_at, version)
+  SELECT u, i, 'email', 'fx4271s3b-cap-k' || lpad(g::text, 6, '0'), 'email', NULL, now() - interval '1 day', 'all', md5(g::text) || md5(g::text), 1, now() - interval '1 hour', 1
+    FROM generate_series(1, {CAP_KEPT_EMPTY}) g;
   RAISE NOTICE 'S3B_CAP_SETUP rows % ms %', {CAP_ROWS}, (extract(epoch FROM clock_timestamp() - t0) * 1000)::int;
 END
 $cap$;
@@ -1115,20 +1256,27 @@ CAP_FILES = {
     'cap-erase/cap-dry-setup.sql': head('cap-dry-setup', 'the setup text, then RAISE: a rehearsal on the live state') + _dry(CAP_SETUP_BODY + CAP_STATE.replace('SELECT ', 'SELECT NULL; SELECT ', 1)),
     'cap-erase/cap-teardown.sql': head('cap-teardown', 'C-CAP-ERASE fixture removal: COMMITS', commits=True) + CAP_TEARDOWN_BODY + CAP_STATE,
     'cap-erase/cap-dry-teardown.sql': head('cap-dry-teardown', 'the teardown text, then RAISE') + _dry(CAP_TEARDOWN_BODY),
-    'cap-erase/cap-measure.sql': head('cap-measure', 'rolled back: two cloud_scope_erase calls at limit 5000, then one at 1000, one scope tombstone of 1000 ids, each timed')
-                                 + rd(A.HELPERS) + f"""DO $m$
+    'cap-erase/cap-measure.sql': head('cap-measure', 'rolled back: one owners call, cloud_scope_erase at limit 5000, 5000, 1000, then one finding nothing (the more probe), one scope tombstone of 1000 ids, each timed')
+                                 + rd(A.HELPERS) + FX3B.split('DO $fx3b$')[0] + f"""DO $m$
 DECLARE u uuid := (SELECT x.id FROM auth.users x WHERE x.email = '{CAP_EMAIL}'); run uuid; i uuid; t0 timestamptz; r jsonb; out jsonb := '{{}}'::jsonb;
-        ids uuid[]; wal0 pg_lsn;
+        ids uuid[]; wal0 pg_lsn; ook boolean;
 BEGIN
   IF u IS NULL THEN RAISE EXCEPTION 'S3B_CAP_REFUSED fixture absent'; END IF;
   INSERT INTO public.cloud_blob_erase_runs (mode, outcome, started_at, ended_at) VALUES ('live', 'ok', now() - interval '2 minutes', now() - interval '1 minute')
   RETURNING id INTO run;
-  FOR n IN 1..3 LOOP
+  PERFORM pg_temp.put('A', u);
+  PERFORM pg_temp.put('CAPRUN', run);
+  t0 := clock_timestamp();
+  ook := pg_temp.own_is(pg_temp.own('CAPRUN', false), 'ok', NULL);   -- the owners answer reduced to booleans (it lists every owner)
+  out := out || jsonb_build_object('owners', jsonb_build_object('ms', (extract(epoch FROM clock_timestamp() - t0) * 1000)::int,
+           'ok', CASE WHEN ook THEN 'true' END, 'listed', pg_temp.own_is(pg_temp.own('CAPRUN', false), 'has', 'A'),
+           'err', CASE WHEN ook IS NOT TRUE THEN 'owners call failed' END));
+  FOR n IN 1..4 LOOP
     wal0 := pg_current_wal_insert_lsn(); t0 := clock_timestamp();
     r := pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.cloud_scope_erase(%L::uuid, %L::uuid, false, %s)', run, u, CASE WHEN n < 3 THEN 5000 ELSE 1000 END), 'service_role'));
     out := out || jsonb_build_object('erase' || n, jsonb_build_object('ms', (extract(epoch FROM clock_timestamp() - t0) * 1000)::int,
-             'wal', pg_wal_lsn_diff(pg_current_wal_insert_lsn(), wal0), 'state', r ->> 'state', 'aged', r ->> 'aged', 'more', r ->> 'more', 'err', left(r::text, 60)));
-  END LOOP;
+             'wal', pg_wal_lsn_diff(pg_current_wal_insert_lsn(), wal0), 'state', r ->> 'state', 'aged', r ->> 'aged', 'more', r ->> 'more', 'err', CASE WHEN r ->> 'ok' IS NULL THEN left(r::text, 60) END));
+  END LOOP;   -- the fourth call finds nothing to erase: the worst case of the 'more' probe over the kept copies
   SELECT m.source_install_id INTO i FROM public.cloud_messages m WHERE m.owner_user_id = u LIMIT 1;
   SELECT array_agg(m.id) INTO ids FROM (SELECT m.id FROM public.cloud_messages m WHERE m.owner_user_id = u AND m.scope_reason = 'all' ORDER BY m.id LIMIT 1000) m;
   wal0 := pg_current_wal_insert_lsn(); t0 := clock_timestamp();
@@ -1188,9 +1336,53 @@ def report(raw, stage, fix_raw=None):
         if not set(want) <= set(catching):
             return False, f'NOT OK {stage}: predicted {want}, red {catching}'
         return True, f'OK {stage}: mutant caught by {catching}'
+    if stage in ('tsb-setup', 'tsb-teardown', 'cap-setup', 'cap-teardown'):
+        last = A.success_last_line(raw)
+        if last is None:
+            st, text = A.message_of(raw)
+            return False, f'NOT OK {stage}: not a committed answer ({st} {str(text)[:200]})'
+        if stage == 'tsb-setup':
+            ok = last == 'S3B_TS_SETUP done'
+            return ok, (f'OK {stage}' if ok else f'NOT OK {stage}: last row {last[:200]}')
+        mk = 'S3B_TS_TEARDOWN ' if stage == 'tsb-teardown' else 'S3B_CAP_STATE '
+        if not last.startswith(mk + '{'):
+            return False, f'NOT OK {stage}: last row {last[:200]}'
+        try:
+            d = json.loads(last[len(mk):])
+        except ValueError:
+            return False, f'NOT OK {stage}: last row is not complete JSON'
+        if stage == 'tsb-teardown':
+            ok = (d.get('users') == 0 and d.get('messages') == 0 and d.get('runs') == 0 and isinstance(d.get('prior_upload'), bool)
+                  and isinstance(d.get('prior_all'), bool) and d.get('messages_upload') == d.get('prior_upload') and d.get('messages_all') == d.get('prior_all'))
+        elif stage == 'cap-setup':
+            ok = d.get('owner') is True and d.get('rows') == CAP_ROWS + CAP_KEPT_EMPTY
+        else:
+            ok = d.get('owner') is False and d.get('rows') == 0
+        return ok, (f'OK {stage}: {d}' if ok else f'NOT OK {stage}: {d}')
     st, text = A.message_of(raw)
     if st is None:
         return False, f'NOT OK {stage}: {text}'
+    if stage in ('cap-dry-setup', 'cap-dry-teardown'):
+        ok = st == 'P0001' and text.startswith('S3B_CAP_DRY rolled back')
+        return ok, (f'OK {stage}' if ok else f'NOT OK {stage}: {st} {text[:200]}')
+    if stage == 'cap-measure':
+        if st != 'P0001' or not text.startswith('S3B_CAP_MEASURE {'):
+            return False, f'NOT OK {stage}: {st} {text[:200]}'
+        try:
+            d = json.loads(text[len('S3B_CAP_MEASURE '):])
+        except ValueError:
+            return False, f'NOT OK {stage}: answer is not complete JSON'
+        need = ['owners', 'erase1', 'erase2', 'erase3', 'erase4', 'tomb1000']
+        if sorted(d) != sorted(need) or any(d[k].get('err') is not None or not isinstance(d[k].get('ms'), int) for k in need):
+            return False, f'NOT OK {stage}: a call failed or a timing is missing: {d}'
+        ok = (d['owners'].get('ok') == 'true' and d['owners'].get('listed') is True
+              and [d[f'erase{i}'].get('aged') for i in (1, 2, 3, 4)] == ['5000', '5000', '1000', '0']
+              and all(d[f'erase{i}'].get('state') == 'erased' for i in (1, 2, 3, 4))
+              and d['erase3'].get('more') == 'false' and d['erase4'].get('more') == 'false'
+              and d['tomb1000'].get('ok') == 'true' and d['tomb1000'].get('n') == 1000)
+        over = [k for k in need if d[k]['ms'] > 3000]
+        return ok, ((f'OK {stage}: ' + ', '.join(f"{k} {d[k]['ms']} ms" for k in need) + (f'; OVER BUDGET (a result, not a stop): {over}' if over else ''))
+                    if ok else f'NOT OK {stage}: {d}')
     if stage == 'r0':
         ok = st == 'P0001' and text.startswith('S3B_R0 {')
         return ok, (f'OK r0: {text[7:300]}' if ok else f'NOT OK r0: {st} {text[:200]}')
@@ -1264,7 +1456,8 @@ for _p in TSB_PAIRS:
 for _p, _t in CAP_FILES.items():
     OUTS[f'{REL}/{_p}'] = _t
 OUTS[f'{REL}/README-v3b.md'] = readme()
-COMMITTING = ['two-session/tsb-setup.sql', 'two-session/tsb-teardown.sql', 'cap-erase/cap-setup.sql', 'cap-erase/cap-teardown.sql']
+COMMITTING = (['two-session/tsb-setup.sql', 'two-session/tsb-teardown.sql', 'cap-erase/cap-setup.sql', 'cap-erase/cap-teardown.sql']
+              + [f'two-session/tsb-{n}-s1.sql' for n in TSB_COMMIT])
 
 
 def static_problems(outs):
@@ -1336,16 +1529,61 @@ def selftest(green_ok=False):
     cases.append(('rollback', report(rb(True, ['20261209100000']), 'rollback')[0], True))
     cases.append(('rollback-order', report(rb(False, None), 'rollback-order')[0], True))
     cases.append(('rollback with the writer left', report(rb(True, ['20261209100000']).replace('false', 'true'), 'rollback')[0], False))
+    # committed answers: the dry-run sender's success shape (a JSON array of {"line": ...}, then the HTTP line), shape
+    # transcribed from PR-1's real committed answers (window-nas-partb p05, p22); the rows here are derived, not real answers
+    okenv = lambda *lines: json.dumps([{'line': 'SET'}, {'line': 'DO'}] + [{'line': x} for x in lines]) + '\nkt-sql: HTTP 200\n'
+    td = lambda **k: okenv('DELETE 1', 'S3B_TS_TEARDOWN ' + json.dumps({'users': 0, 'messages': 0, 'runs': 0, 'prior_upload': False, 'prior_all': False,
+                                                                        'messages_upload': False, 'messages_all': False, **k}))
+    cases += [('tsb-setup done', report(okenv('S3B_TS_SETUP done'), 'tsb-setup')[0], True),
+              ('tsb-setup refused', report(env('S3B_TS_REFUSED x'), 'tsb-setup')[0], False),
+              ('tsb-setup other last row', report(okenv('S3B_TS_SETUP done', 'SELECT 1'), 'tsb-setup')[0], False),
+              ('tsb-teardown clean', report(td(), 'tsb-teardown')[0], True),
+              ('tsb-teardown upload left on', report(td(messages_upload=True), 'tsb-teardown')[0], False),
+              ('tsb-teardown upload restored to prior true', report(td(prior_upload=True, messages_upload=True), 'tsb-teardown')[0], True),
+              ('tsb-teardown a message left', report(td(messages=1), 'tsb-teardown')[0], False),
+              ('tsb-teardown prior unknown', report(td(prior_upload=None), 'tsb-teardown')[0], False),
+              ('cap-setup', report(okenv('S3B_CAP_STATE ' + json.dumps({'owner': True, 'rows': CAP_ROWS + CAP_KEPT_EMPTY, 'stored_bytes': 1})), 'cap-setup')[0], True),
+              ('cap-setup short', report(okenv('S3B_CAP_STATE ' + json.dumps({'owner': True, 'rows': CAP_ROWS, 'stored_bytes': 1})), 'cap-setup')[0], False),
+              ('cap-setup refused', report(env('S3B_CAP_REFUSED x'), 'cap-setup')[0], False),
+              ('cap-teardown', report(okenv('S3B_CAP_STATE ' + json.dumps({'owner': False, 'rows': 0, 'stored_bytes': 0})), 'cap-teardown')[0], True),
+              ('cap-teardown rows left', report(okenv('S3B_CAP_STATE ' + json.dumps({'owner': False, 'rows': 3, 'stored_bytes': 0})), 'cap-teardown')[0], False),
+              ('cap-dry-setup', report(env('S3B_CAP_DRY rolled back'), 'cap-dry-setup')[0], True),
+              ('cap-dry-setup committed', report(okenv('S3B_CAP_STATE {}'), 'cap-dry-setup')[0], False),
+              ('cap-dry-teardown', report(env('S3B_CAP_DRY rolled back'), 'cap-dry-teardown')[0], True)]
+    mc = {'owners': {'ms': 40, 'ok': 'true', 'listed': True, 'err': None},
+          **{f'erase{i}': {'ms': 300, 'wal': 1, 'state': 'erased', 'aged': a, 'more': m, 'err': None}
+             for i, a, m in ((1, '5000', 'true'), (2, '5000', 'true'), (3, '1000', 'false'), (4, '0', 'false'))},
+          'tomb1000': {'ms': 200, 'wal': 1, 'ok': 'true', 'n': 1000, 'err': None}}
+    cases += [('cap-measure', report(env('S3B_CAP_MEASURE ' + json.dumps(mc)), 'cap-measure')[0], True),
+              ('cap-measure over budget is a result', report(env('S3B_CAP_MEASURE ' + json.dumps({**mc, 'erase1': {**mc['erase1'], 'ms': 4000}})), 'cap-measure')[0], True),
+              ('cap-measure a call failed', report(env('S3B_CAP_MEASURE ' + json.dumps({**mc, 'erase2': {**mc['erase2'], 'err': 'ERR 57014'}})), 'cap-measure')[0], False),
+              ('cap-measure more never false', report(env('S3B_CAP_MEASURE ' + json.dumps({**mc, 'erase3': {**mc['erase3'], 'more': 'true'}})), 'cap-measure')[0], False),
+              ('cap-measure owners missing', report(env('S3B_CAP_MEASURE ' + json.dumps({k: v for k, v in mc.items() if k != 'owners'})), 'cap-measure')[0], False),
+              ('cap-measure committed', report(okenv('x'), 'cap-measure')[0], False)]
     s1 = lambda n, ok=True, seen=True: env('S3B_TS_S1 ' + json.dumps({'pair': n, 'answer_ok': ok, 'seen_blocked': seen, 'held_ms': 1050}))
-    s2 = lambda n, w, aged=None: env('S3B_TS_S2 ' + json.dumps({'pair': n, 'saw_session1': True, 'waited_ms': w, 'answer_ok': True, 'error': None, 'aged': aged, 'statuses': []}))
-    for n, (_a, _b, wait, _c) in TSB_PAIRS.items():
-        if wait:
-            cases.append((f'pair {n} waited', pair3b(n, s1(n), s2(n, 1040))[0], True))
-            cases.append((f'pair {n} did not wait', pair3b(n, s1(n), s2(n, 20))[0], False))
-        else:
+    s2 = lambda n, w, aged=None, state=None, st=None, ids_null=False, scope=None, links=0: env('S3B_TS_S2 ' + json.dumps(
+        {'pair': n, 'saw_session1': True, 'waited_ms': w, 'answer_ok': True, 'error': None, 'aged': aged, 'state': state,
+         'statuses': st if st is not None else [], 'ids_null': ids_null, 'm_scope': scope, 'm_live_links': links}))
+    c1 = lambda n, aged='1', seen=True: okenv('S3B_TS_C1 ' + json.dumps({'pair': n, 'answer_ok': True, 'seen_blocked': seen, 'held_ms': 1050, 'aged': aged}))
+    good2 = {'erase-then-resend': dict(st=['applied'], scope='all'), 'arm-then-deal': dict(st=['applied'], links=1)}
+    for n, (_a, _b, expect, _c, commits, _p, _l) in TSB_PAIRS.items():
+        one = c1 if commits else s1
+        if expect == 'wait':
+            g = good2.get(n, {})
+            cases.append((f'pair {n} waited', pair3b(n, one(n), s2(n, 1040, **g))[0], True))
+            cases.append((f'pair {n} did not wait', pair3b(n, one(n), s2(n, 20, **g))[0], False))
+            cases.append((f'pair {n} answered without a stored row', pair3b(n, one(n), s2(n, 1040, ids_null=True, **{k: v for k, v in g.items()}))[0], False))
+        elif expect == 'skip_aged0':
             cases.append((f'pair {n} skipped', pair3b(n, s1(n, seen=False), s2(n, 5, '0'))[0], True))
             cases.append((f'pair {n} waited (no SKIP LOCKED)', pair3b(n, s1(n), s2(n, 3000, '1'))[0], False))
-        cases.append((f'pair {n} answers of another pair', pair3b(n, s1('x'), s2('x', 1040))[0], False))
+        else:
+            cases.append((f'pair {n} skipped the held settings row', pair3b(n, s1(n, seen=False), s2(n, 5, '0', 'skipped'))[0], True))
+            cases.append((f'pair {n} erased under the setter', pair3b(n, s1(n, seen=False), s2(n, 5, '1', 'erased'))[0], False))
+            cases.append((f'pair {n} waited on the settings row', pair3b(n, s1(n), s2(n, 1500, '0', 'skipped'))[0], False))
+        cases.append((f'pair {n} answers of another pair', pair3b(n, one('x'), s2('x', 1040))[0], False))
+    cases += [('erase-then-resend not re-created', pair3b('erase-then-resend', c1('erase-then-resend'), s2('erase-then-resend', 1040, st=['applied'], scope=None))[0], False),
+              ('arm-then-deal without a live link', pair3b('arm-then-deal', c1('arm-then-deal'), s2('arm-then-deal', 1040, st=['applied'], links=0))[0], False),
+              ('a committing session 1 that did not commit', pair3b('arm-then-deal', env('S3B_TS_S1 {}'), s2('arm-then-deal', 1040, st=['applied'], links=1))[0], False)]
     for name, got, want in cases:
         if bool(got) != want and not green_ok:
             bad.append(f'case {name}: got {got}')

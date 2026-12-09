@@ -77,6 +77,24 @@ describe('BACKLOG-4271 S3-A part 2: migration 20261209110000', () => {
     expect(body('_cloud_scope_future_skew')).toContain("SELECT interval '1 day'");
   });
 
+  it('the writer writes a vanished row again and never answers a stored status without the row', () => {
+    const b = body('cloud_upsert_scope_messages');
+    const vanished = b.indexOf('IF cur.id IS NULL THEN                                                                    /*SCOPEW:vanished*/');
+    const relock = b.indexOf('/*SCOPEW:relock*/');
+    const status = b.indexOf('v_status := public._cloud_row_status(');
+    expect(vanished).toBeGreaterThan(0);
+    expect(vanished < relock && relock < status).toBe(true);
+    expect(b.slice(vanished, relock)).toContain('INSERT INTO public.cloud_messages');
+    expect(b.slice(vanished, relock)).toContain('FOR UPDATE;');
+    const inv = b.indexOf('/*SCOPEW:invariant*/');
+    expect(inv).toBeGreaterThan(status);
+    expect(inv < b.lastIndexOf("RETURN jsonb_build_object('ok', true, 'results', out);")).toBe(true);
+  });
+
+  it('a NULL erase limit means the default 1000', () => {
+    expect(body('cloud_scope_erase')).toContain('least(greatest(coalesce(p_limit, 1000), 1), 5000)');
+  });
+
   it('the 20261209100000 rollback refuses while 20261209110000 is applied', () => {
     const rb = read('supabase/tests/backlog-4271-s3a/rollback-20261209100000.sql');
     expect(rb).toContain("pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)') IS NOT NULL");

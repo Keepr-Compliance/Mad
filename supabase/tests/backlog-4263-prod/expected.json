@@ -99,7 +99,7 @@
     },
     "20261209110000": {
       "file": "supabase/migrations/20261209110000_backlog_4271_message_scope_storage.sql",
-      "file_md5": "fc6bbda78aa00f7c800a4c740ee87fd2"
+      "file_md5": "7f4f86ec6735dbe5970e0ec852e81197"
     }
   },
   "labels": {
@@ -26342,7 +26342,7 @@
         "function cloud_upsert_scope_messages(uuid,uuid,jsonb) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "5214423fdab0f4325d5374d9cd5d3a5e"
+          "want": "eeb22d43966200e9f1ede4d5cf909f91"
         },
         "function cloud_upsert_scope_messages(uuid,uuid,jsonb) owner": {
           "label": "MUST HOLD",
@@ -26682,7 +26682,7 @@
         "function cloud_scope_erase(uuid,uuid,boolean,integer) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "0a84b63109e9a6d187974fe315e9e5b8"
+          "want": "8cd567fd12be09b86cd520afdcae2d49"
         },
         "function cloud_scope_erase(uuid,uuid,boolean,integer) owner": {
           "label": "MUST HOLD",
@@ -94690,7 +94690,7 @@
         "function cloud_upsert_scope_messages(uuid,uuid,jsonb) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "5214423fdab0f4325d5374d9cd5d3a5e"
+          "want": "eeb22d43966200e9f1ede4d5cf909f91"
         },
         "function cloud_upsert_scope_messages(uuid,uuid,jsonb) owner": {
           "label": "MUST HOLD",
@@ -94860,7 +94860,7 @@
         "function cloud_scope_erase(uuid,uuid,boolean,integer) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "0a84b63109e9a6d187974fe315e9e5b8"
+          "want": "8cd567fd12be09b86cd520afdcae2d49"
         },
         "function cloud_scope_erase(uuid,uuid,boolean,integer) owner": {
           "label": "MUST HOLD",

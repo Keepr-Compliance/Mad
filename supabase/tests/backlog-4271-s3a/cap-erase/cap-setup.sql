@@ -42,6 +42,11 @@ BEGIN
   SELECT u, i, 'email', 'fx4271s3b-cap-' || lpad(g::text, 6, '0'), 'email', 'S3B cap', left(repeat(md5(g::text), 13), 400),
          CASE WHEN g <= 11000 THEN now() - interval '60 days' ELSE now() - interval '1 day' END, 'all', md5(g::text) || md5(g::text), 1, now() - interval '1 hour', 1
     FROM generate_series(1, 12000) g;
+  -- kept copies with no body (inside the window): the owners scan and the 'more' probe read them
+  INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, channel, subject, sent_at,
+                                     scope_reason, scope_content_hash, scope_version, scope_written_at, version)
+  SELECT u, i, 'email', 'fx4271s3b-cap-k' || lpad(g::text, 6, '0'), 'email', NULL, now() - interval '1 day', 'all', md5(g::text) || md5(g::text), 1, now() - interval '1 hour', 1
+    FROM generate_series(1, 20000) g;
   RAISE NOTICE 'S3B_CAP_SETUP rows % ms %', 12000, (extract(epoch FROM clock_timestamp() - t0) * 1000)::int;
 END
 $cap$;

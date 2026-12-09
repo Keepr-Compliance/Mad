@@ -118,9 +118,9 @@ fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUE
     ('public.cloud_account_notice_done(uuid,integer,text,text)', '926c4e6f0307e4d8e2f9f1dfee5b489e', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'boolean', 'false', 'false', 'u'),
     ('public._cloud_scope_future_skew()', 'de277decf1481f799849c53cb13cc936', 'postgres', 'false', 'i', 'sql', 'search_path=""', 'interval', 'false', 'false', 'u'),
     ('public._cloud_scope_arm(text,integer,integer,timestamp with time zone,text,timestamp with time zone,timestamp with time zone)', 'd1d74578f592d3658cf3d6e54f6b730e', 'postgres', 'false', 's', 'sql', 'search_path=""', 'text', 'false', 'false', 'u'),
-    ('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)', '5214423fdab0f4325d5374d9cd5d3a5e', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
+    ('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)', 'eeb22d43966200e9f1ede4d5cf909f91', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.cloud_scope_erase_owners(uuid,boolean)', '7dc13282944606799a934ee4cd0f3a96', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
-    ('public.cloud_scope_erase(uuid,uuid,boolean,integer)', '0a84b63109e9a6d187974fe315e9e5b8', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u')),
+    ('public.cloud_scope_erase(uuid,uuid,boolean,integer)', '8cd567fd12be09b86cd520afdcae2d49', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u')),
 fx(sig, role, want, kind) AS (VALUES
     ('public._mcp_r_list_all_deals(text,date,date,uuid)', 'PUBLIC', 'false', 'function execute api role'),
     ('public._mcp_r_list_all_deals(text,date,date,uuid)', 'anon', 'false', 'function execute api role'),
