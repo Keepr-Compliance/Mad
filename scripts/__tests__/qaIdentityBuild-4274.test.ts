@@ -656,8 +656,17 @@ describe("BACKLOG-4274 P5c QA-identity build", () => {
       const src = tmp("qa-asar-src-");
       writeFileSync(path.join(src, "package.json"), JSON.stringify(f.packed ?? { name: "keepr-qa", version: "2.48.0", main: "dist-electron/main.js" }));
       writeFileSync(path.join(src, "main.js"), `module.exports = ${JSON.stringify(f.asarExtra ?? "x")};\n`);
-      if (f.asarRaw) writeFileSync(path.join(res, "app.asar"), f.asarRaw);
-      else await asar.createPackage(src, path.join(res, "app.asar"));
+      if (f.asarRaw) {
+        // Under Electron's node mode (the pre-push runner), fs treats *.asar as an archive; write the raw bytes as a file.
+        const proc = process as NodeJS.Process & { noAsar?: boolean };
+        const prev = proc.noAsar;
+        proc.noAsar = true;
+        try {
+          writeFileSync(path.join(res, "app.asar"), f.asarRaw);
+        } finally {
+          proc.noAsar = prev;
+        }
+      } else await asar.createPackage(src, path.join(res, "app.asar"));
       const marker = f.marker === undefined ? GOOD_MARKER : f.marker;
       if (marker !== null) writeFileSync(path.join(res, MARKER), JSON.stringify(marker) + "\n");
       if (f.appUpdate) writeFileSync(path.join(res, "app-update.yml"), "provider: github\n");
