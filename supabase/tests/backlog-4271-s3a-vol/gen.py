@@ -1669,7 +1669,13 @@ def readme():
               f'- Peak disk with every limit reached: {KEEP_BYTES} (fixture tables) + {WAL_CAP} (log cap) + about 1300000000 (one measured whole-tier delete) = {PEAK_BYTES} bytes, under {FREE_GB} GB.',
               '- Space: `vol-state` carries database and table sizes (`space`); `gen.py space <before> <peak> <after>` prints the after-minus-before figure.',
               '- `vol-census.sql` (read-only) counts every uuid column for the fixture ids: before teardown (what it touches, how long the scan takes) and after (proof).',
-              '', '## Files', '', '| File | Kind | md5 |', '|---|---|---|']
+              '', '## Volume run order', '',
+              '1. `vol-state` (`gen.py state start`), `vol-census` (the zero baseline before setup). 2. Each committing file is preceded by its dry-run twin: `vol-dry-setup`',
+              '   before `vol-setup`, `vol-dry-grow-g` before `vol-grow-g`, `vol-dry-grow-f-t1|t2|t3`, `vol-dry-shrink-f-th|tq`, `vol-dry-teardown` before `vol-teardown`.',
+              '   A twin is the real text ended by RAISE (everything rolls back) over a handful of rows; it proves the statements plan and the checks decide on the real',
+              '   layout; it does NOT prove the commit itself or the real duration. A twin that answers anything but OK is fixed and committed before it is sent again.',
+              '3. The ladder (`gen.py ladder`): a top tier the 1.3 GB cap refuses or stops is "not buildable" and the ladder is final at the last passing tier.', '',
+              '## Files', '', '| File | Kind | md5 |', '|---|---|---|']
     for n in sorted(KIND):
         lines.append(f'| `{n}.sql` | {KIND[n]} | `{md5(OUTS[f"{REL}/{n}.sql"]) if f"{REL}/{n}.sql" in OUTS else md5(rd(f"{REL}/{n}.sql"))}` |')
     return '\n'.join(lines) + '\n'
