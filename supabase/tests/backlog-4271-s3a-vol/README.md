@@ -10,6 +10,7 @@ No file here is a migration. No file here has been sent to any database.
 | P1 | read | `supabase/tests/backlog-4271-s3a-vol/presit-fp-pre.sql` | `62105f05a6fc536e62275199264dda9e` | fp-start |
 | P2 | read | `supabase/tests/backlog-4271-s3a-vol/presit-fp-cols.sql` | `459e20ec4176cba8023589fe5b342869` | cols-start |
 | P3 | COMMITS | `supabase/tests/backlog-4263-pr11/rollback-20261119100000.sql` | `dafcf8bfa4637d0cc6b3e65247853cb6` | tags:s2-119-rb |
+| P3v | read | `supabase/tests/backlog-4271-s3a-vol/presit-fp-pre.sql` | `62105f05a6fc536e62275199264dda9e` | fp-as-s2v |
 | P4 | read | `supabase/tests/backlog-4271-s3a-vol/presit-read.sql` | `63d828f43220fbf7ea1204e57484fdb9` | state:p4 |
 | P5 | COMMITS | `supabase/tests/backlog-4271-m1/apply-20261203100000.sql` | `9851b5458859cf3d1081818b8f54d6a7` | tags:s3a-m1 |
 | P6 | COMMITS | `supabase/tests/backlog-4271-m2/apply-20261203110000.sql` | `cbc2ef465d1b032f5fce894aa8ce4e8c` | tags:s3b-m2 |
@@ -42,14 +43,26 @@ Anything else stops the sitting.
 
 | Tier | F rows | F raw bytes | fixture disk (ESTIMATE, with G) |
 |---|---|---|---|
-| tq | 5000 | 51200000 | 154441131 |
-| th | 10000 | 102400000 | 211771151 |
-| t1 | 20000 | 204800000 | 326431191 |
-| t2 | 40000 | 409600000 | 555751272 |
-| t3 | 100000 | 1024000000 | 1243711515 |
+| tq | 5000 | 51200000 | 195849853 |
+| th | 10000 | 102400000 | 253858845 |
+| t1 | 20000 | 204800000 | 369876422 |
+| t2 | 40000 | 409600000 | 601911982 |
+| t3 | 100000 | 1024000000 | 1298018256 |
 
 Owner G: 100000 rows of 400 characters. Budget per measured call on the dry-run database: 3000 ms.
-Grow refuses past 1600000000 bytes of cloud_messages or 4000000000 bytes of WAL held by a slot.
+Grow and the measuring files refuse above 3221225472 bytes of log directory (= 1073741824 allowance + 2147483648 the kit may add),
+while archiving is on and failing, or while an inactive replication slot holds log files; grow also stops at 1300000000 bytes of fixture tables.
+
+## Log files and space
+
+- One log-directory cap, `WAL_CAP` = 3221225472 bytes = 1073741824 (allowance for log files already kept; the default max_wal_size) + 2147483648 (the 2 GB the kit may add).
+- `vol-state` reads archive_mode (and whether archive_command / archive_library are set, never their values), pg_stat_archiver, the log directory
+  size (`pg_ls_waldir()`), max_wal_size, wal_keep_size and the replication slots. Grow and the measuring files refuse (nothing committed) while
+  archiving is on and failing or has nothing configured, while an inactive slot holds log files, while the directory size is unknown, or above the cap.
+- The refusal and its reader (`gen.py state`) are separate texts that must agree; the first send checks them against each other.
+- Peak disk with every limit reached: 1300000000 (fixture tables) + 3221225472 (log cap) + about 1300000000 (one measured whole-tier delete) = 5821225472 bytes, under 6 GB.
+- Space: `vol-state` carries database and table sizes (`space`); `gen.py space <before> <peak> <after>` prints the after-minus-before figure.
+- `vol-census.sql` (read-only) counts every uuid column for the fixture ids: before teardown (what it touches, how long the scan takes) and after (proof).
 
 ## Files
 
@@ -58,16 +71,17 @@ Grow refuses past 1600000000 bytes of cloud_messages or 4000000000 bytes of WAL 
 | `presit-fp-cols.sql` | fragment | `459e20ec4176cba8023589fe5b342869` |
 | `presit-fp-pre.sql` | fragment | `62105f05a6fc536e62275199264dda9e` |
 | `presit-read.sql` | rolled_back | `63d828f43220fbf7ea1204e57484fdb9` |
-| `vol-grow-f-t1.sql` | commits | `8b096859fc251b70d3aad130cbf55f3e` |
-| `vol-grow-f-t2.sql` | commits | `7cf9501f6e660aa444e2ed0ca296e18d` |
-| `vol-grow-f-t3.sql` | commits | `53ab753b80befd325beb3fb81d356984` |
-| `vol-grow-g.sql` | commits | `b66c5adbae2c0a7b9128b90934280bdf` |
-| `vol-m-off-f.sql` | rolled_back | `936ec2dfd028e7ba1e64271d00aa10b6` |
-| `vol-m-off-g.sql` | rolled_back | `7f4d6a017c0cd3a7b8cbd09d268f8c43` |
-| `vol-m-purge.sql` | rolled_back | `c8a14f42cb16498e25ae55363f92cc2a` |
-| `vol-m-scan.sql` | rolled_back | `c6d46f7eed71c5b195685f72a5ccb44a` |
-| `vol-setup.sql` | commits | `c6ecb944078987253a58a76442cf263f` |
+| `vol-census.sql` | rolled_back | `305047a4918b7ad2c9ba85e04dc211d1` |
+| `vol-grow-f-t1.sql` | commits | `0c479d0d3ae56f92b70fec6163903a20` |
+| `vol-grow-f-t2.sql` | commits | `a6458cea78d4dda8b3f8ddc185805151` |
+| `vol-grow-f-t3.sql` | commits | `1c7b191edcb5c48b668af86e44f955a8` |
+| `vol-grow-g.sql` | commits | `93436693b54d3d7058eb380248cbec7e` |
+| `vol-m-off-f.sql` | rolled_back | `4cb850ba41c3346ebe89682685c85b62` |
+| `vol-m-off-g.sql` | rolled_back | `5bc8bb4178ce720b984bc0ee8998fc6e` |
+| `vol-m-purge.sql` | rolled_back | `5b0f598bd44e70c1c2da9e0e693a55c3` |
+| `vol-m-scan.sql` | rolled_back | `4234055eb7649c2ebc11bc8aff29be3c` |
+| `vol-setup.sql` | commits | `20a218c8c150782045d7606be289e2b5` |
 | `vol-shrink-f-th.sql` | commits | `25e45f50e1aebbbb4cb414d59edd4c1b` |
 | `vol-shrink-f-tq.sql` | commits | `3ea5cd502050f7312904859d1b4e067e` |
-| `vol-state.sql` | rolled_back | `6f6adf085f4d8231a899beca3b84b8b1` |
-| `vol-teardown.sql` | commits | `61bf8004ee092c81f8070fc232707171` |
+| `vol-state.sql` | rolled_back | `90b2afc022d8a266b267a8d7ce12aca1` |
+| `vol-teardown.sql` | commits | `c95a8a6163b39dfe6711c4e6c77076ca` |

@@ -60,9 +60,66 @@ $h$;
 CREATE FUNCTION pg_temp.ms(a timestamptz, b timestamptz) RETURNS bigint LANGUAGE sql IMMUTABLE AS $h$
   SELECT (extract(epoch FROM b - a) * 1000)::bigint
 $h$;
+-- log-file facts and the refusal rule (V1); a fact that cannot be read is null and the rule refuses on null
+CREATE FUNCTION pg_temp.wal_facts() RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE am text; ac text; al text; ar jsonb; wd numeric; ns bigint; ni bigint; mw bigint; wk bigint;
+BEGIN
+  am := pg_catalog.current_setting('archive_mode', true);
+  ac := pg_catalog.current_setting('archive_command', true);
+  al := pg_catalog.current_setting('archive_library', true);
+  BEGIN
+    SELECT jsonb_build_object('failed_count', a.failed_count, 'last_failed_time', a.last_failed_time, 'last_archived_time', a.last_archived_time,
+             'failing', (a.failed_count > 0 AND a.last_failed_time IS NOT NULL AND (a.last_archived_time IS NULL OR a.last_failed_time >= a.last_archived_time)))
+      INTO ar FROM pg_catalog.pg_stat_archiver a;
+  EXCEPTION WHEN OTHERS THEN ar := NULL;
+  END;
+  BEGIN
+    SELECT sum(f.size) INTO wd FROM pg_catalog.pg_ls_waldir() f;
+  EXCEPTION WHEN OTHERS THEN wd := NULL;
+  END;
+  BEGIN
+    SELECT count(*), count(*) FILTER (WHERE NOT s.active AND s.restart_lsn IS NOT NULL) INTO ns, ni FROM pg_catalog.pg_replication_slots s;
+  EXCEPTION WHEN OTHERS THEN ns := NULL; ni := NULL;
+  END;
+  BEGIN
+    mw := pg_catalog.pg_size_bytes(pg_catalog.current_setting('max_wal_size'));
+    wk := pg_catalog.pg_size_bytes(coalesce(pg_catalog.current_setting('wal_keep_size', true), '0'));
+  EXCEPTION WHEN OTHERS THEN mw := NULL; wk := NULL;
+  END;
+  RETURN jsonb_build_object('archive_mode', am, 'archive_command_set', coalesce(ac, '') <> '', 'archive_library_set', coalesce(al, '') <> '',
+    'archiver', ar, 'wal_dir_bytes', wd, 'slots_n', ns, 'slots_inactive_holding', ni, 'max_wal_size_bytes', mw, 'wal_keep_size_bytes', wk,
+    'role', current_user::text, 'is_superuser', pg_catalog.current_setting('is_superuser'),
+    'can_ls_waldir', pg_catalog.has_function_privilege('pg_catalog.pg_ls_waldir()', 'execute'));
+END $h$;
+CREATE FUNCTION pg_temp.wal_refusal(f jsonb) RETURNS text LANGUAGE plpgsql AS $h$
+DECLARE r text[] := ARRAY[]::text[];
+BEGIN
+  IF f ->> 'archive_mode' IS NULL OR f ->> 'archive_mode' NOT IN ('off', 'on', 'always') THEN
+    r := array_append(r, 'archive_mode unknown');
+  ELSIF f ->> 'archive_mode' <> 'off' THEN
+    IF NOT (f ->> 'archive_command_set')::boolean AND NOT (f ->> 'archive_library_set')::boolean THEN
+      r := array_append(r, 'archiving is on with no archive command or library (every log file is kept)');
+    ELSIF f -> 'archiver' IS NULL OR jsonb_typeof(f -> 'archiver') <> 'object' THEN
+      r := array_append(r, 'archiver state unknown');
+    ELSIF (f -> 'archiver' ->> 'failing')::boolean IS NOT FALSE THEN   /*VOL:wal_archiver*/
+      r := array_append(r, 'archiving is on and failing');
+    END IF;
+  END IF;
+  IF f ->> 'slots_inactive_holding' IS NULL THEN   /*VOL:wal_slots_unknown*/
+    r := array_append(r, 'replication slots unknown');
+  ELSIF (f ->> 'slots_inactive_holding')::bigint > 0 THEN   /*VOL:wal_slots*/
+    r := array_append(r, 'an inactive replication slot holds back log files');
+  END IF;
+  IF f ->> 'wal_dir_bytes' IS NULL THEN   /*VOL:wal_unknown*/
+    r := array_append(r, 'log directory size unknown (not readable by this role)');
+  ELSIF (f ->> 'wal_dir_bytes')::numeric > 3221225472 THEN   /*VOL:wal_cap*/
+    r := array_append(r, 'log directory ' || (f ->> 'wal_dir_bytes') || ' bytes is above the cap 3221225472');
+  END IF;
+  RETURN CASE WHEN cardinality(r) > 0 THEN array_to_string(r, '; ') END;
+END $h$;
 DO $volteardown$
-DECLARE t0 timestamptz := clock_timestamp(); w0 pg_lsn := pg_temp.wal(); v_users uuid[]; v_orgs uuid[]; v_ids uuid[];
-        v_del bigint := 0; d bigint; v_left bigint; n bigint; left_over text[] := '{}'; t record;
+DECLARE t0 timestamptz := clock_timestamp(); w0 pg_lsn := pg_temp.wal(); v_users uuid[]; v_orgs uuid[];
+        v_del bigint := 0; d bigint; v_left bigint; n bigint; v_deals bigint;
         k text; v_u uuid; v_hi bigint; v_lo bigint; v_done boolean := true;
 BEGIN
   IF NOT pg_catalog.pg_try_advisory_xact_lock(42710001) THEN RAISE EXCEPTION 'VOL_REFUSED another volume call is running'; END IF;   /*VOL:one_at_a_time*/
@@ -95,37 +152,39 @@ BEGIN
   SELECT count(*) INTO v_left FROM public.cloud_messages m WHERE m.owner_user_id = ANY (v_users);
   IF v_left > 0 THEN
     PERFORM set_config('fx.out', 'VOL_TEARDOWN ' || jsonb_build_object('phase', 1, 'deleted', v_del, 'rows_left', v_left,
-      'ms', pg_temp.ms(t0, clock_timestamp()), 'wal_bytes', pg_catalog.pg_wal_lsn_diff(pg_temp.wal(), w0), 'sizes', jsonb_build_object(
+      'ms', pg_temp.ms(t0, clock_timestamp()), 'wal_bytes', pg_catalog.pg_wal_lsn_diff(pg_temp.wal(), w0),
+      'wal_dir_bytes', pg_temp.wal_facts() -> 'wal_dir_bytes', 'sizes', jsonb_build_object(
       'heap', pg_catalog.pg_relation_size('public.cloud_messages'),
       'toast', coalesce(pg_catalog.pg_relation_size((SELECT c.reltoastrelid FROM pg_catalog.pg_class c WHERE c.oid = 'public.cloud_messages'::regclass)), 0),
       'indexes', pg_catalog.pg_indexes_size('public.cloud_messages'),
       'total', pg_catalog.pg_total_relation_size('public.cloud_messages'),
       'database', pg_catalog.pg_database_size(current_database())))::text, true);
   ELSE
-    v_ids := v_users || v_orgs;
     DELETE FROM public.organizations WHERE id = ANY (v_orgs);
+    DELETE FROM public.cloud_deals WHERE owner_user_id = ANY (v_users);
+    GET DIAGNOSTICS d = ROW_COUNT;
+    v_deals := d;
     DELETE FROM auth.users WHERE id = ANY (v_users);
     DELETE FROM public.users WHERE id = ANY (v_users);
     DELETE FROM public.billing_change_log WHERE organization_id = ANY (v_orgs);
-    FOR t IN SELECT s.nspname AS sch, c.relname AS tab, a.attname AS col, a.atttypid = 'uuid'::regtype AS is_uuid
-               FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace
-              WHERE s.nspname IN ('public', 'auth') AND c.relkind IN ('r', 'p') AND a.attnum > 0 AND NOT a.attisdropped
-                AND (a.atttypid = 'uuid'::regtype OR a.attname = 'organization_id')
-              ORDER BY s.nspname COLLATE "C", c.relname COLLATE "C", a.attname COLLATE "C" LOOP
-      IF t.is_uuid THEN
-        EXECUTE format('SELECT count(*) FROM %I.%I WHERE %I = ANY ($1)', t.sch, t.tab, t.col) INTO n USING v_ids;
-      ELSE
-        EXECUTE format('SELECT count(*) FROM %I.%I WHERE %I::text = ANY ($1::text[])', t.sch, t.tab, t.col) INTO n USING v_orgs;
-      END IF;
-      IF n > 0 THEN left_over := left_over || (t.sch || '.' || t.tab || '.' || t.col || ' ' || n); END IF;
-    END LOOP;
-    SELECT count(*) INTO n FROM auth.users WHERE email LIKE 'fx4271vol-%@example.test';
-    IF n > 0 THEN left_over := left_over || ('auth.users ' || n); END IF;
-    IF cardinality(left_over) > 0 THEN
-      RAISE EXCEPTION 'VOL_TEARDOWN_INCOMPLETE rows remain, nothing removed in phase 2: %', left_over;
+    -- indexed checks only. The scan of EVERY uuid column is vol-census.sql, a read-only file of its own (SR review S3): it was
+    -- inside this deleting transaction, where a 25 s cancel would have rolled the deletes back and every re-send repeated it.
+    SELECT (SELECT count(*) FROM auth.users u WHERE u.email LIKE 'fx4271vol-%@example.test')
+         + (SELECT count(*) FROM public.organizations o WHERE o.slug = 'fx4271vol')
+         + (SELECT count(*) FROM public.cloud_deals x WHERE x.owner_user_id = ANY (v_users))
+         + (SELECT count(*) FROM public.cloud_message_links x WHERE x.owner_user_id = ANY (v_users))
+         + (SELECT count(*) FROM public.cloud_messages x WHERE x.owner_user_id = ANY (v_users)) INTO n;
+    IF n > 0 THEN
+      RAISE EXCEPTION 'VOL_TEARDOWN_INCOMPLETE % rows remain, nothing removed in phase 2', n;
     END IF;
-    PERFORM set_config('fx.out', 'VOL_TEARDOWN ' || jsonb_build_object('phase', 2, 'deleted', v_del, 'owners_removed', cardinality(v_users),
-      'organizations_removed', cardinality(v_orgs), 'remaining', 0, 'ms', pg_temp.ms(t0, clock_timestamp()), 'sizes', jsonb_build_object(
+    PERFORM set_config('fx.out', 'VOL_TEARDOWN ' || jsonb_build_object('phase', 2, 'deleted', v_del, 'deals_removed', v_deals, 'owners_removed', cardinality(v_users),
+      'organizations_removed', cardinality(v_orgs), 'remaining', 0, 'ms', pg_temp.ms(t0, clock_timestamp()),
+      'wal_dir_bytes', pg_temp.wal_facts() -> 'wal_dir_bytes', 'space', jsonb_build_object(
+      'database', pg_catalog.pg_database_size(pg_catalog.current_database()),
+      'tables', (SELECT jsonb_object_agg(t.name, CASE WHEN pg_catalog.to_regclass('public.' || t.name) IS NULL THEN NULL ELSE jsonb_build_object(
+                   'total', pg_catalog.pg_total_relation_size(pg_catalog.to_regclass('public.' || t.name)),
+                   'indexes', pg_catalog.pg_indexes_size(pg_catalog.to_regclass('public.' || t.name))) END)
+                   FROM unnest(ARRAY['cloud_messages', 'cloud_message_links', 'cloud_deals', 'cloud_message_files', 'cloud_off_purges']) AS t(name))), 'sizes', jsonb_build_object(
       'heap', pg_catalog.pg_relation_size('public.cloud_messages'),
       'toast', coalesce(pg_catalog.pg_relation_size((SELECT c.reltoastrelid FROM pg_catalog.pg_class c WHERE c.oid = 'public.cloud_messages'::regclass)), 0),
       'indexes', pg_catalog.pg_indexes_size('public.cloud_messages'),

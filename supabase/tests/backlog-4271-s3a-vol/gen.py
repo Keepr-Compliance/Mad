@@ -17,14 +17,20 @@ VOLUME (MF-1): made-up message volume for two fixture owners, built in byte tier
   vol-grow-f-<tier>.sql         COMMITS: owner F's mixed rows, one time-boxed batch per send, up to the tier's rows
   vol-shrink-f-<tier>.sql       COMMITS: owner F's rows above a lower tier removed, time-boxed, per send
   vol-teardown.sql              COMMITS: removes everything, time-boxed per send; the last send removes the owners
-  vol-state.sql                 read (ends in RAISE): rows, stored bytes, relation sizes, WAL settings, slots, limits
+  vol-state.sql                 read (ends in RAISE): rows, links, stored bytes, relation sizes, log-file (WAL) facts and its refusal, limits
+  vol-census.sql                read (ends in RAISE): every uuid column of public and auth counted for the fixture's fixed ids (before
+                                teardown: what the fixture touches and how long the scan takes; after: the proof that nothing is left)
   vol-m-scan.sql                rolled back: the per-owner size scans (pg_column_size and octet_length), timed
   vol-m-off-f.sql / -g.sql      rolled back: PR-1's migration text in the call, then one turn-off, timed (in-call path)
   vol-m-purge.sql               rolled back: PR-1's migration text, a batched turn-off, then one cloud_off_purge, timed
 
 `python3 gen.py`                         writes the files and README.md
 `python3 gen.py check`                   regenerates in memory; fails if a written file differs or a static rule is red
-`python3 gen.py presit <step> <answer>`  reads one saved pre-sitting answer: PASS / STOP (exit 0 / 1)
+`python3 gen.py presit <step> <answer>`  reads one saved pre-sitting answer: PASS / STOP (exit 0 / 1); step P1..P15, P3v, or
+                                         lost-P3|lost-P5|lost-P6|lost-P7|lost-P10 (the presit-read answer after a LOST committing send)
+`python3 gen.py state <start|built|empty> <vol-state answer>`   reads a vol-state answer (log-file refusal, rows, links, owners)
+`python3 gen.py census <before answer> <after answer>`   the proof of empty: the fixture was found before, nothing is found after
+`python3 gen.py space <before> <peak> <after>`   database and table sizes before, at peak and after teardown (three vol-state answers)
 `python3 gen.py fpcmp <ref> <end> rehearsal|skipped`   K5's end-compare rule on two fingerprint answers
 `python3 gen.py colscmp <ref> <end>`    the position-free column compare on two fp-cols answers
 `python3 gen.py report <answer> <file>`  reads one saved volume answer (file = the .sql name without .sql)
@@ -69,8 +75,29 @@ TIERS = {'tq': 5000, 'th': 10000, 't1': 20000, 't2': 40000, 't3': 100000}   # F 
 UP = ['t1', 't2', 't3']            # built upward in this order; stop at the first over budget
 DOWN = ['th', 'tq']                # only if t1 is over budget (review correction 4): shrink, then measure
 G_ROWS, G_LEN = 100000, 400        # owner G: many small rows (the row term, SR review of PR 3708 M1)
-TABLE_CAP = 1_600_000_000          # vol-grow refuses to add rows while cloud_messages' total size exceeds this
-SLOT_CAP = 4_000_000_000           # ... or while any replication slot holds back more WAL than this
+# links (SR review S2): link cascade cost is per row. Owner G: one link per row. Owner F: a link on every third row (the
+# addendum's planned ratio). Each owner has one made-up deal, created through the real producer cloud_upsert_deal.
+EVERY_F, EVERY_G = 3, 1
+
+
+def links_of(k, rows):
+    return rows // (EVERY_G if k == 'g' else EVERY_F)
+
+# ---- the owner's figures (OWNER_SENTENCE below is the text he approves; every constant here must agree with it)
+KEEP_GB, KEEP_DAYS, LOG_GB, FREE_GB = 1.3, 7, 2, 6
+KEEP_BYTES = int(KEEP_GB * 1_000_000_000)   # the fixture tables (messages, links, deals) may total at most this; checked per chunk
+GIB = 1024 ** 3
+WAL_ADD_BYTES = LOG_GB * GIB                # the log files the kit may add ("about 2 GB")
+WAL_BASE_BYTES = 1 * GIB                    # allowance for the log files already kept before the kit starts (max_wal_size default 1 GB)
+WAL_CAP = WAL_BASE_BYTES + WAL_ADD_BYTES    # 3,221,225,472: the ONE named log-directory cap; grow and measure refuse above it
+assert WAL_CAP == 3221225472
+# peak disk if every limit is reached: fixture KEEP_BYTES + log directory WAL_CAP + one send's overshoot (a grow send adds at
+# most ~0.25 GB of log; a measured whole-tier delete writes about the tier's size again as full-page images, ESTIMATE ~1.3 GB)
+PEAK_BYTES = KEEP_BYTES + WAL_CAP + 1_300_000_000
+assert PEAK_BYTES < FREE_GB * 1_000_000_000
+# The sentence itself is kept with the hand-over, not in this public repo. These are the figures it states; the selftest checks
+# that every constant above derives from them (SENTENCE_FIGURES) so a changed constant cannot drift from the approved text.
+SENTENCE_FIGURES = {'kept': '1.3 GB', 'days': '7 days', 'log': '2 GB', 'free': '6 GB'}
 GROW_SECONDS, CHUNK_F, CHUNK_G, MAX_ADD_F, MAX_ADD_G = 10, 250, 5000, 20000, 50000
 DEL_SECONDS, DEL_CHUNK = 10, 1000
 STAGE_TIMEOUT_MS = 25000           # every file's statement bound after the guard; a cancel at it means "over budget"
@@ -95,7 +122,10 @@ def disk_estimate(f_rows, g_rows=G_ROWS):
     """ESTIMATE (not measured): bytes on disk of cloud_messages (heap + TOAST + indexes) for the fixture alone.
     heap tuple: 24 header + ~220 other columns + the body inline (<= 2 KB rows) or an 18-byte TOAST pointer;
     TOAST: 1,996-byte chunks, ~40 bytes per chunk tuple, 4 chunks a page; 4 btree indexes ~230 bytes a row; TOAST
-    index ~32 bytes a chunk; pages ~90 % full (fillfactor 100, page overhead)."""
+    index ~32 bytes a chunk; pages ~90 % full (fillfactor 100, page overhead). A link row (cloud_message_links, migration
+    20261203100000 lines 105-132): heap tuple ~220 bytes (24 header, four uuids, two short texts, the 64-character hash, a
+    bigint, three timestamps, null bitmap), four btree indexes (primary key, unique (message, deal), (deal, message), owner)
+    ~114 bytes of entries at ~70 % full; ESTIMATE ~407 bytes a link row."""
     heap = toast = idx = 0
     for s in range(1, 11):
         n = body_len(s)
@@ -107,8 +137,9 @@ def disk_estimate(f_rows, g_rows=G_ROWS):
             toast += chunks * (1996 + 40)
             idx += chunks * 32
     per10 = (heap / 0.9) + (toast / 0.99) + idx + 10 * 230 / 0.9
-    f = per10 * f_rows / 10
-    g = g_rows * ((244 + G_LEN) / 0.9 + 230 / 0.9)
+    link = 220 / 0.9 + 114 / 0.7
+    f = per10 * f_rows / 10 + links_of('f', f_rows) * link
+    g = g_rows * ((244 + G_LEN) / 0.9 + 230 / 0.9) + links_of('g', g_rows) * link
     return int(f), int(g)
 
 
@@ -202,6 +233,93 @@ SIZES = """jsonb_build_object(
       'database', pg_catalog.pg_database_size(current_database()))"""
 
 
+# V2: the figures that let the lane tell the owner how much space the database kept (before the build, at peak, after teardown)
+SPACE = """jsonb_build_object(
+      'database', pg_catalog.pg_database_size(pg_catalog.current_database()),
+      'tables', (SELECT jsonb_object_agg(t.name, CASE WHEN pg_catalog.to_regclass('public.' || t.name) IS NULL THEN NULL ELSE jsonb_build_object(
+                   'total', pg_catalog.pg_total_relation_size(pg_catalog.to_regclass('public.' || t.name)),
+                   'indexes', pg_catalog.pg_indexes_size(pg_catalog.to_regclass('public.' || t.name))) END)
+                   FROM unnest(ARRAY['cloud_messages', 'cloud_message_links', 'cloud_deals', 'cloud_message_files', 'cloud_off_purges']) AS t(name)))"""
+LINKS_OF = lambda k: f"(SELECT count(*) FROM public.cloud_message_links l WHERE l.owner_user_id = {OWNER(k)})"
+DEALS_OF = lambda k: f"(SELECT count(*) FROM public.cloud_deals d WHERE d.owner_user_id = {OWNER(k)})"
+# the fixture's users and organization have FIXED ids, so a read-only census can look for them before AND after teardown
+USER_ID = lambda k: f"md5('fx4271vol-user-{k}')::uuid"
+ORG_ID = "md5('fx4271vol-org')::uuid"
+# the fixture tables' total size, the cap's left-hand side (messages, links, deals)
+TOTAL_SQL = ("(pg_catalog.pg_total_relation_size('public.cloud_messages') + pg_catalog.pg_total_relation_size('public.cloud_message_links')"
+             " + pg_catalog.pg_total_relation_size('public.cloud_deals'))")
+
+# V1 (SR review): the log files (WAL). Facts first, then one refusal rule over the facts; unknown is never read as fine.
+# The sender runs `psql -U postgres` in the test container (nas-sql header): a role NAMED postgres, not proven to be a superuser;
+# whether it may call pg_ls_waldir() is UNPROVEN until the first send. If it may not, wal_dir_bytes is null and the rule refuses.
+WAL_HELPERS = f"""-- log-file facts and the refusal rule (V1); a fact that cannot be read is null and the rule refuses on null
+CREATE FUNCTION pg_temp.wal_facts() RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE am text; ac text; al text; ar jsonb; wd numeric; ns bigint; ni bigint; mw bigint; wk bigint;
+BEGIN
+  am := pg_catalog.current_setting('archive_mode', true);
+  ac := pg_catalog.current_setting('archive_command', true);
+  al := pg_catalog.current_setting('archive_library', true);
+  BEGIN
+    SELECT jsonb_build_object('failed_count', a.failed_count, 'last_failed_time', a.last_failed_time, 'last_archived_time', a.last_archived_time,
+             'failing', (a.failed_count > 0 AND a.last_failed_time IS NOT NULL AND (a.last_archived_time IS NULL OR a.last_failed_time >= a.last_archived_time)))
+      INTO ar FROM pg_catalog.pg_stat_archiver a;
+  EXCEPTION WHEN OTHERS THEN ar := NULL;
+  END;
+  BEGIN
+    SELECT sum(f.size) INTO wd FROM pg_catalog.pg_ls_waldir() f;
+  EXCEPTION WHEN OTHERS THEN wd := NULL;
+  END;
+  BEGIN
+    SELECT count(*), count(*) FILTER (WHERE NOT s.active AND s.restart_lsn IS NOT NULL) INTO ns, ni FROM pg_catalog.pg_replication_slots s;
+  EXCEPTION WHEN OTHERS THEN ns := NULL; ni := NULL;
+  END;
+  BEGIN
+    mw := pg_catalog.pg_size_bytes(pg_catalog.current_setting('max_wal_size'));
+    wk := pg_catalog.pg_size_bytes(coalesce(pg_catalog.current_setting('wal_keep_size', true), '0'));
+  EXCEPTION WHEN OTHERS THEN mw := NULL; wk := NULL;
+  END;
+  RETURN jsonb_build_object('archive_mode', am, 'archive_command_set', coalesce(ac, '') <> '', 'archive_library_set', coalesce(al, '') <> '',
+    'archiver', ar, 'wal_dir_bytes', wd, 'slots_n', ns, 'slots_inactive_holding', ni, 'max_wal_size_bytes', mw, 'wal_keep_size_bytes', wk,
+    'role', current_user::text, 'is_superuser', pg_catalog.current_setting('is_superuser'),
+    'can_ls_waldir', pg_catalog.has_function_privilege('pg_catalog.pg_ls_waldir()', 'execute'));
+END $h$;
+CREATE FUNCTION pg_temp.wal_refusal(f jsonb) RETURNS text LANGUAGE plpgsql AS $h$
+DECLARE r text[] := ARRAY[]::text[];
+BEGIN
+  IF f ->> 'archive_mode' IS NULL OR f ->> 'archive_mode' NOT IN ('off', 'on', 'always') THEN
+    r := array_append(r, 'archive_mode unknown');
+  ELSIF f ->> 'archive_mode' <> 'off' THEN
+    IF NOT (f ->> 'archive_command_set')::boolean AND NOT (f ->> 'archive_library_set')::boolean THEN
+      r := array_append(r, 'archiving is on with no archive command or library (every log file is kept)');
+    ELSIF f -> 'archiver' IS NULL OR jsonb_typeof(f -> 'archiver') <> 'object' THEN
+      r := array_append(r, 'archiver state unknown');
+    ELSIF (f -> 'archiver' ->> 'failing')::boolean IS NOT FALSE THEN   /*VOL:wal_archiver*/
+      r := array_append(r, 'archiving is on and failing');
+    END IF;
+  END IF;
+  IF f ->> 'slots_inactive_holding' IS NULL THEN   /*VOL:wal_slots_unknown*/
+    r := array_append(r, 'replication slots unknown');
+  ELSIF (f ->> 'slots_inactive_holding')::bigint > 0 THEN   /*VOL:wal_slots*/
+    r := array_append(r, 'an inactive replication slot holds back log files');
+  END IF;
+  IF f ->> 'wal_dir_bytes' IS NULL THEN   /*VOL:wal_unknown*/
+    r := array_append(r, 'log directory size unknown (not readable by this role)');
+  ELSIF (f ->> 'wal_dir_bytes')::numeric > {WAL_CAP} THEN   /*VOL:wal_cap*/
+    r := array_append(r, 'log directory ' || (f ->> 'wal_dir_bytes') || ' bytes is above the cap {WAL_CAP}');
+  END IF;
+  RETURN CASE WHEN cardinality(r) > 0 THEN array_to_string(r, '; ') END;
+END $h$;
+"""
+# the standalone guard of the measuring files (grow has its own inside its DO block)
+WAL_GUARD_DO = """DO $volwal$
+DECLARE w text := pg_temp.wal_refusal(pg_temp.wal_facts());
+BEGIN
+  IF w IS NOT NULL THEN RAISE EXCEPTION 'VOL_REFUSED log files: %', w; END IF;   /*VOL:wal_refuse*/
+END
+$volwal$;
+"""
+
+
 def head(name, kind, what):
     note = {'commits': 'ONE call that COMMITS (by design). A lost answer: send vol-state.sql first; never assume it did not run.',
             'rolled_back': 'ONE call that ends in RAISE: the transaction rolls back and nothing persists.'}[kind]
@@ -239,10 +357,11 @@ $presit$;
 """)
 
 # ================================================================================================ volume files
-STATE = (head('vol-state', 'rolled_back', 'volume state read: owners, rows, stored bytes, sizes, WAL settings and slots, role limits, layout')
-         + HELPERS + f"""DO $volstate$
-DECLARE v jsonb; slots jsonb; limits jsonb; owed bigint;
+STATE = (head('vol-state', 'rolled_back', 'volume state read: owners, rows, links, stored bytes, sizes, log-file facts and their refusal, role limits, layout')
+         + HELPERS + WAL_HELPERS + f"""DO $volstate$
+DECLARE v jsonb; slots jsonb; limits jsonb; owed bigint; wf jsonb;
 BEGIN
+  wf := pg_temp.wal_facts();
   BEGIN
     SELECT coalesce(jsonb_agg(jsonb_build_object('name', s.slot_name, 'active', s.active,
              'retained_bytes', pg_catalog.pg_wal_lsn_diff(pg_catalog.pg_current_wal_lsn(), s.restart_lsn)) ORDER BY s.slot_name), '[]')
@@ -257,8 +376,13 @@ BEGIN
   SELECT jsonb_build_object(
     'owners', jsonb_build_object('f', {OWNER('f')} IS NOT NULL, 'g', {OWNER('g')} IS NOT NULL),
     'rows', jsonb_build_object('f', {ROWS_OF('f')}, 'g', {ROWS_OF('g')}),
+    'links', jsonb_build_object('f', {LINKS_OF('f')}, 'g', {LINKS_OF('g')}),
+    'deals', jsonb_build_object('f', {DEALS_OF('f')}, 'g', {DEALS_OF('g')}),
     'stored', jsonb_build_object('f', {BYTES_OF('f')}, 'g', {BYTES_OF('g')}),
     'sizes', {SIZES},
+    'space', {SPACE},
+    'wal_facts', wf,
+    'wal_refusal', pg_temp.wal_refusal(wf),
     'wal', (SELECT jsonb_object_agg(g.name, g.setting || coalesce(g.unit, '')) FROM pg_catalog.pg_settings g
              WHERE g.name IN ('max_wal_size', 'min_wal_size', 'wal_keep_size', 'checkpoint_timeout', 'full_page_writes',
                               'default_toast_compression', 'shared_buffers', 'server_version_num', 'max_slot_wal_keep_size')),
@@ -277,9 +401,9 @@ $volstate$;
 
 # the user, organization, membership and plan: transcribed from backlog-4271-w/two-session/wbp-setup.sql (committed on
 # the dry-run database, K5 W2); the add-on and Keepr Cloud on through their real producers, as there.
-SETUP = (head('vol-setup', 'commits', 'volume setup: COMMITS owners F and G (made-up, @example.test), one organization, Keepr Cloud on; no messages')
+SETUP = (head('vol-setup', 'commits', 'volume setup: COMMITS owners F and G (made-up, @example.test, fixed ids), one organization, Keepr Cloud on, one made-up deal each; no messages')
          + HELPERS + f"""DO $volsetup$
-DECLARE o uuid := gen_random_uuid(); u uuid; k text; r text;
+DECLARE o uuid := {ORG_ID}; u uuid; k text; r text;
 BEGIN
   IF NOT pg_catalog.pg_try_advisory_xact_lock(42710001) THEN RAISE EXCEPTION 'VOL_REFUSED another volume call is running'; END IF;   /*VOL:one_at_a_time*/
   IF EXISTS (SELECT 1 FROM auth.users x WHERE x.email LIKE 'fx4271vol-%@example.test') OR EXISTS (SELECT 1 FROM public.organizations x WHERE x.slug = 'fx4271vol') THEN   /*VOL:rerun*/
@@ -296,7 +420,7 @@ BEGIN
   INSERT INTO public.organization_plans (organization_id, plan_id, feature_overrides)
   VALUES (o, (SELECT id FROM public.plans WHERE tier = 'team' ORDER BY sort_order, name LIMIT 1), '{{"cloud_autosave_assignable":{{"enabled":true}}}}');
   FOREACH k IN ARRAY ARRAY['f', 'g'] LOOP
-    u := gen_random_uuid();
+    u := md5('fx4271vol-user-' || k)::uuid;
     INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
     VALUES (u, 'fx4271vol-' || k || '@example.test', 'authenticated', 'authenticated', '00000000-0000-0000-0000-000000000000',
             '{{"provider":"email"}}', '{{}}', now(), now());
@@ -313,9 +437,14 @@ BEGIN
     IF pg_temp.j(r) ->> 'state' IS DISTINCT FROM 'assigned' THEN RAISE EXCEPTION 'VOL_FIXTURE add-on for %: %', k, left(r, 200); END IF;
     r := pg_temp.call_as(u, format('SELECT to_jsonb(public.set_my_cloud_autosave(%L::uuid, true, %s, NULL::uuid))', u, public._cloud_autosave_current_notice_version()), 'authenticated');
     IF pg_temp.j(r) ->> 'success' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'VOL_FIXTURE Keepr Cloud on for %: %', k, left(r, 200); END IF;
+    -- one made-up deal for this owner, through the real producer (as backlog-4271-w/two-session/wbp-setup.sql line 101 applies one); the volume's links point at it
+    r := pg_temp.call_as(u, format('SELECT to_jsonb(public.cloud_upsert_deal(%L::uuid, jsonb_build_object(''source_install_id'', %L, ''local_id'', %L, ''content_hash'', encode(sha256(convert_to(%L, ''UTF8'')), ''hex''), ''property_address'', ''Fixture volume 4271'', ''status'', ''active'')))',
+                                   u, md5('fx4271vol-install-' || k)::uuid::text, 'fx4271vol-deal-' || k, 'fx4271vol-deal-' || k), 'authenticated');
+    IF pg_temp.j(r) -> 'results' -> 0 ->> 'status' IS DISTINCT FROM 'applied' THEN RAISE EXCEPTION 'VOL_FIXTURE deal for %: %', k, left(r, 200); END IF;   /*VOL:deal*/
   END LOOP;
   PERFORM set_config('fx.out', 'VOL_SETUP ' || jsonb_build_object('owners', (SELECT count(*) FROM auth.users x WHERE x.email LIKE 'fx4271vol-%@example.test'),
     'enabled', (SELECT count(*) FROM public.cloud_autosave_settings s WHERE s.enabled AND s.user_id IN ({OWNER('f')}, {OWNER('g')})),
+    'deals', (SELECT count(*) FROM public.cloud_deals d WHERE d.owner_user_id IN ({OWNER('f')}, {OWNER('g')})),
     'rows', {ROWS_OF('f')} + {ROWS_OF('g')})::text, true);
 END
 $volsetup$;
@@ -335,12 +464,15 @@ assert 30000 + max(F_PATTERN) <= BLOCK_CHARS and max(F_PATTERN) <= 1000000
 def grow(k, target, chunk, max_add, len_sql, what):
     name = f'vol-grow-{k}' + ('' if k == 'g' else f'-{[t for t, n in TIERS.items() if n == target][0]}')
     thread = "CASE WHEN s % 2 = 0 THEN NULL ELSE 'fx4271vol-thread-' || (s % 97) END"
-    return name, (head(name, 'commits', what) + HELPERS + f"""DO $volgrow$
+    every = EVERY_G if k == 'g' else EVERY_F
+    return name, (head(name, 'commits', what) + HELPERS + WAL_HELPERS + f"""DO $volgrow$
 DECLARE v_owner uuid := {OWNER(k)}; v_inst uuid := {INST(k)}; t0 timestamptz := clock_timestamp(); w0 pg_lsn := pg_temp.wal();
-        v_n bigint; v_max bigint; v_n0 bigint; v_k bigint; v_blk text; v_sb bigint; v_rb bigint; v_slot numeric;
+        v_n bigint; v_max bigint; v_n0 bigint; v_k bigint; v_blk text; v_sb bigint; v_rb bigint; v_walwhy text; v_deal uuid; v_links bigint;
 BEGIN
   IF NOT pg_catalog.pg_try_advisory_xact_lock(42710001) THEN RAISE EXCEPTION 'VOL_REFUSED another volume call is running'; END IF;   /*VOL:one_at_a_time*/
   IF v_owner IS NULL THEN RAISE EXCEPTION 'VOL_REFUSED no fixture owner {k} (send vol-setup.sql first)'; END IF;
+  v_deal := (SELECT d.id FROM public.cloud_deals d WHERE d.owner_user_id = v_owner AND d.local_transaction_id = 'fx4271vol-deal-{k}');
+  IF v_deal IS NULL THEN RAISE EXCEPTION 'VOL_REFUSED owner {k} has no fixture deal (send vol-setup.sql first)'; END IF;   /*VOL:deal*/
   IF pg_catalog.to_regclass('public.cloud_off_purges') IS NOT NULL AND EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = v_owner) THEN
     RAISE EXCEPTION 'VOL_REFUSED owner {k} owes a purge';
   END IF;
@@ -349,28 +481,34 @@ BEGIN
   IF v_n <> v_max OR EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.owner_user_id = v_owner AND (m.source_install_id <> v_inst OR m.local_message_id NOT LIKE '{PREFIX(k)}%')) THEN
     RAISE EXCEPTION 'VOL_REFUSED owner {k} rows are not the contiguous fixture rows (% rows, highest %)', v_n, v_max;
   END IF;
-  IF v_n > {target} THEN RAISE EXCEPTION 'VOL_REFUSED owner {k} has % rows, above this file''s target {target} (send a shrink file)', v_n; END IF;
-  IF v_n < {target} AND pg_catalog.pg_total_relation_size('public.cloud_messages') > {TABLE_CAP} THEN   /*VOL:disk_cap*/
-    RAISE EXCEPTION 'VOL_REFUSED cloud_messages total size % exceeds the cap {TABLE_CAP}', pg_catalog.pg_total_relation_size('public.cloud_messages');
+  SELECT count(*) INTO v_links FROM public.cloud_message_links l WHERE l.owner_user_id = v_owner;
+  IF v_links <> v_n / {every} THEN   /*VOL:links_match*/
+    RAISE EXCEPTION 'VOL_REFUSED owner {k} links are not the fixture links (% links for % rows, one in {every})', v_links, v_n;
   END IF;
-  BEGIN
-    SELECT max(pg_catalog.pg_wal_lsn_diff(pg_catalog.pg_current_wal_lsn(), s.restart_lsn)) INTO v_slot FROM pg_catalog.pg_replication_slots s;
-  EXCEPTION WHEN OTHERS THEN v_slot := NULL;
-  END;
-  IF v_n < {target} AND coalesce(v_slot, 0) > {SLOT_CAP} THEN   /*VOL:slot_cap*/
-    RAISE EXCEPTION 'VOL_REFUSED a replication slot holds back % bytes of WAL (cap {SLOT_CAP})', v_slot;
+  IF v_n > {target} THEN RAISE EXCEPTION 'VOL_REFUSED owner {k} has % rows, above this file''s target {target} (send a shrink file)', v_n; END IF;
+  IF v_n < {target} AND {TOTAL_SQL} > {KEEP_BYTES} THEN   /*VOL:disk_cap*/
+    RAISE EXCEPTION 'VOL_REFUSED the fixture tables total % bytes, above the cap {KEEP_BYTES}', {TOTAL_SQL};
+  END IF;
+  v_walwhy := pg_temp.wal_refusal(pg_temp.wal_facts());
+  IF v_n < {target} AND v_walwhy IS NOT NULL THEN   /*VOL:wal_refuse*/
+    RAISE EXCEPTION 'VOL_REFUSED log files: %', v_walwhy;
   END IF;
   v_n0 := v_n;
-  WHILE v_n < {target} AND clock_timestamp() - t0 < interval '{GROW_SECONDS} seconds' AND v_n - v_n0 < {max_add} LOOP   /*VOL:time_box*/
+  WHILE v_n < {target} AND clock_timestamp() - t0 < interval '{GROW_SECONDS} seconds' AND v_n - v_n0 < {max_add} AND {TOTAL_SQL} <= {KEEP_BYTES} LOOP   /*VOL:time_box*/ /*VOL:keep_cap*/
     v_k := least({chunk}, {target} - v_n);
     v_blk := {BLOCK_SQL.format(k=k)};
-    INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, channel, direction, subject,
-                                       body_text, thread_key, sent_at, scope_reason)
-    SELECT v_owner, v_inst, CASE WHEN s % 2 = 0 THEN 'email' ELSE 'text' END, '{PREFIX(k)}' || lpad(s::text, 7, '0'),
-           CASE WHEN s % 2 = 0 THEN 'email' ELSE 'imessage' END, 'inbound', 'Fixture volume ' || s,
-           'fx4271vol ' || substr(v_blk, {OFFSET_SQL}, ({len_sql}) - 10), {thread},
-           now() - make_interval(days => (s % 40)::int), 'all'
-      FROM generate_series(v_n + 1, v_n + v_k) s;
+    WITH ins AS (
+      INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, channel, direction, subject,
+                                         body_text, thread_key, sent_at, scope_reason)
+      SELECT v_owner, v_inst, CASE WHEN s % 2 = 0 THEN 'email' ELSE 'text' END, '{PREFIX(k)}' || lpad(s::text, 7, '0'),
+             CASE WHEN s % 2 = 0 THEN 'email' ELSE 'imessage' END, 'inbound', 'Fixture volume ' || s,
+             'fx4271vol ' || substr(v_blk, {OFFSET_SQL}, ({len_sql}) - 10), {thread},
+             now() - make_interval(days => (s % 40)::int), 'all'
+        FROM generate_series(v_n + 1, v_n + v_k) s
+      RETURNING id, local_message_id)
+    INSERT INTO public.cloud_message_links (owner_user_id, cloud_message_id, cloud_deal_id, content_hash, linked_at)
+    SELECT v_owner, i.id, v_deal, encode(sha256(convert_to('fx4271vol-link-' || i.local_message_id, 'UTF8')), 'hex'), now()
+      FROM ins i WHERE substr(i.local_message_id, 13)::bigint % {every} = 0;   /*VOL:links*/
     v_n := v_n + v_k;
   END LOOP;
   -- the rows of this call are stored at no less than 95 % of their characters (not compressed away)
@@ -378,8 +516,10 @@ BEGIN
     FROM public.cloud_messages m WHERE m.owner_user_id = v_owner AND m.local_message_id > '{PREFIX(k)}' || lpad(v_n0::text, 7, '0');
   IF v_sb < 0.95 * v_rb THEN RAISE EXCEPTION 'VOL_FIXTURE_COMPRESSED stored % of % bytes', v_sb, v_rb; END IF;   /*VOL:incompressible*/
   PERFORM set_config('fx.out', 'VOL_GROW ' || jsonb_build_object('owner', '{k}', 'target', {target}, 'rows', v_n, 'added', v_n - v_n0,
+    'links', (SELECT count(*) FROM public.cloud_message_links l WHERE l.owner_user_id = v_owner), 'links_expected', v_n / {every},
     'added_stored', v_sb, 'added_raw', v_rb, 'stored', {BYTES_OF(k)}, 'done', v_n >= {target},
-    'ms', pg_temp.ms(t0, clock_timestamp()), 'wal_bytes', pg_catalog.pg_wal_lsn_diff(pg_temp.wal(), w0), 'slot_retained_max', v_slot,
+    'ms', pg_temp.ms(t0, clock_timestamp()), 'wal_bytes', pg_catalog.pg_wal_lsn_diff(pg_temp.wal(), w0),
+    'wal_dir_bytes', pg_temp.wal_facts() -> 'wal_dir_bytes', 'fixture_bytes', {TOTAL_SQL}, 'keep_cap', {KEEP_BYTES},
     'sizes', {SIZES})::text, true);
 END
 $volgrow$;
@@ -421,9 +561,9 @@ SELECT current_setting('fx.out') AS result;
 # teardown: rows first in time-boxed chunks; when none is left, the owners in the order of
 # backlog-4271-w/two-session/wbp-teardown.sql (committed on the dry-run database, K5 W7), with its left-over sweep.
 TEARDOWN = (head('vol-teardown', 'commits', 'volume teardown: COMMITS; rows first (time-boxed, re-send until phase 2), then the owners and the organization')
-            + HELPERS + f"""DO $volteardown$
-DECLARE t0 timestamptz := clock_timestamp(); w0 pg_lsn := pg_temp.wal(); v_users uuid[]; v_orgs uuid[]; v_ids uuid[];
-        v_del bigint := 0; d bigint; v_left bigint; n bigint; left_over text[] := '{{}}'; t record;
+            + HELPERS + WAL_HELPERS + f"""DO $volteardown$
+DECLARE t0 timestamptz := clock_timestamp(); w0 pg_lsn := pg_temp.wal(); v_users uuid[]; v_orgs uuid[];
+        v_del bigint := 0; d bigint; v_left bigint; n bigint; v_deals bigint;
         k text; v_u uuid; v_hi bigint; v_lo bigint; v_done boolean := true;
 BEGIN
   IF NOT pg_catalog.pg_try_advisory_xact_lock(42710001) THEN RAISE EXCEPTION 'VOL_REFUSED another volume call is running'; END IF;   /*VOL:one_at_a_time*/
@@ -456,36 +596,68 @@ BEGIN
   SELECT count(*) INTO v_left FROM public.cloud_messages m WHERE m.owner_user_id = ANY (v_users);
   IF v_left > 0 THEN
     PERFORM set_config('fx.out', 'VOL_TEARDOWN ' || jsonb_build_object('phase', 1, 'deleted', v_del, 'rows_left', v_left,
-      'ms', pg_temp.ms(t0, clock_timestamp()), 'wal_bytes', pg_catalog.pg_wal_lsn_diff(pg_temp.wal(), w0), 'sizes', {SIZES})::text, true);
+      'ms', pg_temp.ms(t0, clock_timestamp()), 'wal_bytes', pg_catalog.pg_wal_lsn_diff(pg_temp.wal(), w0),
+      'wal_dir_bytes', pg_temp.wal_facts() -> 'wal_dir_bytes', 'sizes', {SIZES})::text, true);
   ELSE
-    v_ids := v_users || v_orgs;
     DELETE FROM public.organizations WHERE id = ANY (v_orgs);
+    DELETE FROM public.cloud_deals WHERE owner_user_id = ANY (v_users);
+    GET DIAGNOSTICS d = ROW_COUNT;
+    v_deals := d;
     DELETE FROM auth.users WHERE id = ANY (v_users);
     DELETE FROM public.users WHERE id = ANY (v_users);
     DELETE FROM public.billing_change_log WHERE organization_id = ANY (v_orgs);
-    FOR t IN SELECT s.nspname AS sch, c.relname AS tab, a.attname AS col, a.atttypid = 'uuid'::regtype AS is_uuid
-               FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace
-              WHERE s.nspname IN ('public', 'auth') AND c.relkind IN ('r', 'p') AND a.attnum > 0 AND NOT a.attisdropped
-                AND (a.atttypid = 'uuid'::regtype OR a.attname = 'organization_id')
-              ORDER BY s.nspname COLLATE "C", c.relname COLLATE "C", a.attname COLLATE "C" LOOP
-      IF t.is_uuid THEN
-        EXECUTE format('SELECT count(*) FROM %I.%I WHERE %I = ANY ($1)', t.sch, t.tab, t.col) INTO n USING v_ids;
-      ELSE
-        EXECUTE format('SELECT count(*) FROM %I.%I WHERE %I::text = ANY ($1::text[])', t.sch, t.tab, t.col) INTO n USING v_orgs;
-      END IF;
-      IF n > 0 THEN left_over := left_over || (t.sch || '.' || t.tab || '.' || t.col || ' ' || n); END IF;
-    END LOOP;
-    SELECT count(*) INTO n FROM auth.users WHERE email LIKE 'fx4271vol-%@example.test';
-    IF n > 0 THEN left_over := left_over || ('auth.users ' || n); END IF;
-    IF cardinality(left_over) > 0 THEN
-      RAISE EXCEPTION 'VOL_TEARDOWN_INCOMPLETE rows remain, nothing removed in phase 2: %', left_over;
+    -- indexed checks only. The scan of EVERY uuid column is vol-census.sql, a read-only file of its own (SR review S3): it was
+    -- inside this deleting transaction, where a 25 s cancel would have rolled the deletes back and every re-send repeated it.
+    SELECT (SELECT count(*) FROM auth.users u WHERE u.email LIKE 'fx4271vol-%@example.test')
+         + (SELECT count(*) FROM public.organizations o WHERE o.slug = 'fx4271vol')
+         + (SELECT count(*) FROM public.cloud_deals x WHERE x.owner_user_id = ANY (v_users))
+         + (SELECT count(*) FROM public.cloud_message_links x WHERE x.owner_user_id = ANY (v_users))
+         + (SELECT count(*) FROM public.cloud_messages x WHERE x.owner_user_id = ANY (v_users)) INTO n;
+    IF n > 0 THEN
+      RAISE EXCEPTION 'VOL_TEARDOWN_INCOMPLETE % rows remain, nothing removed in phase 2', n;
     END IF;
-    PERFORM set_config('fx.out', 'VOL_TEARDOWN ' || jsonb_build_object('phase', 2, 'deleted', v_del, 'owners_removed', cardinality(v_users),
-      'organizations_removed', cardinality(v_orgs), 'remaining', 0, 'ms', pg_temp.ms(t0, clock_timestamp()), 'sizes', {SIZES})::text, true);
+    PERFORM set_config('fx.out', 'VOL_TEARDOWN ' || jsonb_build_object('phase', 2, 'deleted', v_del, 'deals_removed', v_deals, 'owners_removed', cardinality(v_users),
+      'organizations_removed', cardinality(v_orgs), 'remaining', 0, 'ms', pg_temp.ms(t0, clock_timestamp()),
+      'wal_dir_bytes', pg_temp.wal_facts() -> 'wal_dir_bytes', 'space', {SPACE}, 'sizes', {SIZES})::text, true);
   END IF;
 END
 $volteardown$;
 SELECT current_setting('fx.out') AS result;
+""")
+
+# S3 (SR review): the scan of every uuid column, as a read-only file of its own. The fixture's users and organization have FIXED
+# ids (USER_ID, ORG_ID), so the same file works before teardown (it finds the fixture: what teardown will touch, and how long the
+# scan takes) and after (it finds nothing: the proof). A census that finds nothing proves something only if the before-run found
+# the fixture: the reader (census_check) refuses an after-run without a before-run that found it.
+CENSUS = (head('vol-census', 'rolled_back', 'volume census: every uuid column of public and auth counted for the fixture ids (read-only); before teardown and after it')
+          + f"""DO $volcensus$
+DECLARE v_users uuid[] := ARRAY[{USER_ID('f')}, {USER_ID('g')}]; v_orgs uuid[] := ARRAY[{ORG_ID}]; v_ids uuid[]; t record; n bigint;
+        refs jsonb := '{{}}'; slow jsonb := '[]'; cols integer := 0; t0 timestamptz := clock_timestamp(); t1 timestamptz; ms bigint;
+BEGIN
+  v_ids := v_users || v_orgs;
+  FOR t IN SELECT s.nspname AS sch, c.relname AS tab, a.attname AS col, a.atttypid = 'uuid'::regtype AS is_uuid
+             FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace
+            WHERE s.nspname IN ('public', 'auth') AND c.relkind IN ('r', 'p') AND a.attnum > 0 AND NOT a.attisdropped
+              AND (a.atttypid = 'uuid'::regtype OR a.attname = 'organization_id')
+            ORDER BY s.nspname COLLATE "C", c.relname COLLATE "C", a.attname COLLATE "C" LOOP
+    cols := cols + 1;
+    t1 := clock_timestamp();
+    IF t.is_uuid THEN
+      EXECUTE format('SELECT count(*) FROM %I.%I WHERE %I = ANY ($1)', t.sch, t.tab, t.col) INTO n USING v_ids;
+    ELSE
+      EXECUTE format('SELECT count(*) FROM %I.%I WHERE %I::text = ANY ($1::text[])', t.sch, t.tab, t.col) INTO n USING v_orgs;
+    END IF;
+    ms := (extract(epoch FROM clock_timestamp() - t1) * 1000)::bigint;
+    IF n > 0 THEN refs := refs || jsonb_build_object(t.sch || '.' || t.tab || '.' || t.col, n); END IF;
+    IF ms >= 200 THEN slow := slow || jsonb_build_array(jsonb_build_array(t.sch || '.' || t.tab || '.' || t.col, ms)); END IF;
+  END LOOP;
+  RAISE EXCEPTION 'VOL_CENSUS %', jsonb_build_object('ids', jsonb_build_object('users', to_jsonb(v_users), 'orgs', to_jsonb(v_orgs)),
+    'columns', cols, 'refs', refs, 'slow', slow,
+    'owners_by_email', (SELECT count(*) FROM auth.users u WHERE u.email LIKE 'fx4271vol-%@example.test'),
+    'orgs_by_slug', (SELECT count(*) FROM public.organizations o WHERE o.slug = 'fx4271vol'),
+    'ms', (extract(epoch FROM clock_timestamp() - t0) * 1000)::bigint)::text;
+END
+$volcensus$;
 """)
 
 V3A_ABSENT = """DO $volv3a$
@@ -509,11 +681,11 @@ $volthr$;
 def m_off(k):
     name = f'vol-m-off-{k}'
     return name, (head(name, 'rolled_back', f'volume measure: PR-1 migration text, then one turn-off of owner {k.upper()} (in-call delete), timed; then undone')
-                  + HELPERS + V3A_ABSENT + '-- ======== PR-1 migration text (20261209100000), unchanged\n' + MIGRATION
+                  + HELPERS + WAL_HELPERS + V3A_ABSENT + WAL_GUARD_DO + '-- ======== PR-1 migration text (20261209100000), unchanged\n' + MIGRATION
                   + '\n-- ======== FIXTURE: the byte threshold at its maximum in this call, so the turn-off deletes in the call\n' + THR_MAX + THR_MAX_CHECK
                   + f"""DO $voloff$
 DECLARE v_u uuid := {OWNER(k)}; t0 timestamptz; t1 timestamptz; a text; j jsonb; w0 pg_lsn; v_wal numeric; b0 jsonb; b1 jsonb;
-        v_left bigint; v_rows bigint; v_bytes bigint; v_ok boolean; v_why text;
+        v_left bigint; v_rows bigint; v_bytes bigint; v_ok boolean; v_why text; v_links bigint; v_links_left bigint; v_deals bigint; v_deals_left bigint;
 BEGIN
   IF v_u IS NULL THEN RAISE EXCEPTION 'VOL_REFUSED no fixture owner {k}'; END IF;
   BEGIN
@@ -525,19 +697,27 @@ BEGIN
     v_wal := pg_catalog.pg_wal_lsn_diff(pg_temp.wal(), w0);
     b1 := pg_temp.blocks();
     SELECT count(*) INTO v_left FROM public.cloud_messages m WHERE m.owner_user_id = v_u;
+    SELECT count(*) INTO v_links_left FROM public.cloud_message_links l WHERE l.owner_user_id = v_u;
+    SELECT count(*) INTO v_deals_left FROM public.cloud_deals d WHERE d.owner_user_id = v_u;
     RAISE SQLSTATE 'VL001';                                                       /*VOL:undo*/
   EXCEPTION WHEN SQLSTATE 'VL001' THEN NULL;
   END;
   -- undone: the owner's rows are back; count and size them now (after the timed call, so the timing is not warmed by it)
   SELECT count(*), coalesce(sum(pg_catalog.pg_column_size(m.body_text)), 0) INTO v_rows, v_bytes FROM public.cloud_messages m WHERE m.owner_user_id = v_u;
+  SELECT count(*) INTO v_links FROM public.cloud_message_links l WHERE l.owner_user_id = v_u;
+  SELECT count(*) INTO v_deals FROM public.cloud_deals d WHERE d.owner_user_id = v_u;
   j := pg_temp.j(a);
-  v_ok := j ->> 'success' = 'true' AND (j -> 'deleted' ->> 'messages')::bigint = v_rows AND v_rows > 0 AND v_left = 0;   /*VOL:did_work*/
+  v_ok := j ->> 'success' = 'true' AND (j -> 'deleted' ->> 'messages')::bigint = v_rows AND v_rows > 0 AND v_left = 0   /*VOL:did_work*/
+          AND v_links = v_rows / {EVERY_G if k == 'g' else EVERY_F} AND v_links > 0 AND v_links_left = 0 AND v_deals > 0 AND v_deals_left = 0 AND (j -> 'deleted' ->> 'deals')::bigint = v_deals;   /*VOL:links_did_work*/
   v_why := CASE WHEN j ->> 'success' IS DISTINCT FROM 'true' THEN 'turn-off answered ' || left(a, 200)
                 WHEN v_rows = 0 THEN 'the owner has no rows'
                 WHEN (j -> 'deleted' ->> 'messages')::bigint IS DISTINCT FROM v_rows THEN 'deleted ' || coalesce(j -> 'deleted' ->> 'messages', 'null') || ' of ' || v_rows
-                WHEN v_left <> 0 THEN v_left || ' rows left after the call' END;
+                WHEN v_left <> 0 THEN v_left || ' rows left after the call'
+                WHEN v_links <> v_rows / {EVERY_G if k == 'g' else EVERY_F} OR v_links = 0 THEN 'links ' || v_links || ' for ' || v_rows || ' rows: not the fixture links'
+                WHEN v_links_left <> 0 OR v_deals_left <> 0 THEN 'links or deals left after the call: ' || v_links_left || ' / ' || v_deals_left
+                WHEN (j -> 'deleted' ->> 'deals')::bigint IS DISTINCT FROM v_deals THEN 'deals deleted ' || coalesce(j -> 'deleted' ->> 'deals', 'null') || ' of ' || v_deals END;
   RAISE EXCEPTION 'VOL_M_OFF %', jsonb_build_object('owner', '{k}', 'measured', v_ok, 'why', v_why, 'ms', pg_temp.ms(t0, t1),
-    'rows', v_rows, 'stored', v_bytes, 'wal_bytes', v_wal, 'blocks_before', b0, 'blocks_after', b1, 'sizes', {SIZES})::text;
+    'rows', v_rows, 'links', v_links, 'deals', v_deals, 'stored', v_bytes, 'wal_bytes', v_wal, 'blocks_before', b0, 'blocks_after', b1, 'sizes', {SIZES})::text;
 END
 $voloff$;
 """)
@@ -545,7 +725,7 @@ $voloff$;
 
 SCAN = (head('vol-m-scan', 'rolled_back', 'volume measure: per-owner count and size scans (pg_column_size, then octet_length), timed')
         + HELPERS + f"""DO $volscan$
-DECLARE t timestamptz; r jsonb := '{{}}'; k text; u uuid; n bigint; pcs bigint; oct bigint; m1 bigint; m2 bigint; m3 bigint;
+DECLARE t timestamptz; r jsonb := '{{}}'; k text; u uuid; n bigint; pcs bigint; oct bigint; m1 bigint; m2 bigint; m3 bigint; nl bigint;
 BEGIN
   FOREACH k IN ARRAY ARRAY['f', 'g'] LOOP
     u := (SELECT x.id FROM auth.users x WHERE x.email = 'fx4271vol-' || k || '@example.test');
@@ -557,7 +737,8 @@ BEGIN
     m2 := pg_temp.ms(t, clock_timestamp()); t := clock_timestamp();
     SELECT coalesce(sum(octet_length(m.body_text)), 0) INTO oct FROM public.cloud_messages m WHERE m.owner_user_id = u;                /*VOL:scan_octet*/
     m3 := pg_temp.ms(t, clock_timestamp());
-    r := r || jsonb_build_object(k, jsonb_build_object('rows', n, 'stored', pcs, 'raw', oct, 'ms_count', m1, 'ms_pg_column_size', m2,
+    SELECT count(*) INTO nl FROM public.cloud_message_links l WHERE l.owner_user_id = u;   /*VOL:scan_links*/
+    r := r || jsonb_build_object(k, jsonb_build_object('rows', n, 'links', nl, 'stored', pcs, 'raw', oct, 'ms_count', m1, 'ms_pg_column_size', m2,
                                                     'ms_octet_length', m3, 'stored_over_raw', CASE WHEN oct > 0 THEN round(pcs::numeric / oct, 4) END));
   END LOOP;
   RAISE EXCEPTION 'VOL_M_SCAN %', jsonb_build_object('owners', r, 'blocks', pg_temp.blocks(), 'sizes', {SIZES})::text;
@@ -566,10 +747,10 @@ $volscan$;
 """)
 
 PURGE = (head('vol-m-purge', 'rolled_back', 'volume measure: PR-1 migration text, threshold = half of F stored bytes, batched turn-off of F, one cloud_off_purge, timed')
-         + HELPERS + V3A_ABSENT + '-- ======== PR-1 migration text (20261209100000), unchanged\n' + MIGRATION + f"""
+         + HELPERS + WAL_HELPERS + V3A_ABSENT + WAL_GUARD_DO + '-- ======== PR-1 migration text (20261209100000), unchanged\n' + MIGRATION + f"""
 DO $volpurge$
 DECLARE v_u uuid := {OWNER('f')}; v_rows bigint; v_bytes bigint; v_cap bigint; v_run uuid; t0 timestamptz; t1 timestamptz; t2 timestamptz; t3 timestamptz;
-        a text; j jsonb; p text; pj jsonb; v_rows2 bigint; v_bytes2 bigint; v_owed boolean; v_ok boolean; v_why text; w0 pg_lsn; v_wal numeric;
+        a text; j jsonb; p text; pj jsonb; v_rows2 bigint; v_bytes2 bigint; v_owed boolean; v_ok boolean; v_why text; w0 pg_lsn; v_wal numeric; v_links_left bigint;
 BEGIN
   IF v_u IS NULL THEN RAISE EXCEPTION 'VOL_REFUSED no fixture owner f'; END IF;
   SELECT count(*), coalesce(sum(pg_catalog.pg_column_size(m.body_text)), 0) INTO v_rows, v_bytes FROM public.cloud_messages m WHERE m.owner_user_id = v_u;
@@ -585,6 +766,8 @@ BEGIN
   t0 := clock_timestamp();
   a := pg_temp.call_as(v_u, format('SELECT to_jsonb(public.set_my_cloud_autosave(%L::uuid, false, NULL::integer, NULL::uuid))', v_u), 'authenticated');
   t1 := clock_timestamp();
+  -- the batched turn-off deletes the owner's deals in THIS call, and the links go with them (cascade); the purge below deletes only messages
+  SELECT count(*) INTO v_links_left FROM public.cloud_message_links l WHERE l.owner_user_id = v_u;
   j := pg_temp.j(a);
   v_owed := EXISTS (SELECT 1 FROM public.cloud_off_purges o WHERE o.owner_user_id = v_u);
   -- FIXTURE: F's owed purge first in line (another owner may owe one on this database)
@@ -597,14 +780,16 @@ BEGIN
   pj := pg_temp.j(p);
   SELECT count(*), coalesce(sum(pg_catalog.pg_column_size(m.body_text)), 0) INTO v_rows2, v_bytes2 FROM public.cloud_messages m WHERE m.owner_user_id = v_u;
   v_ok := j ->> 'success' = 'true' AND v_owed AND (j -> 'deleted' ->> 'messages')::bigint = v_rows AND v_rows > 0
-          AND pj ->> 'ok' = 'true' AND pj ->> 'state' IN ('more', 'purged') AND (pj ->> 'rows')::bigint = v_rows - v_rows2 AND v_rows - v_rows2 > 0;   /*VOL:did_work*/
+          AND pj ->> 'ok' = 'true' AND pj ->> 'state' IN ('more', 'purged') AND (pj ->> 'rows')::bigint = v_rows - v_rows2 AND v_rows - v_rows2 > 0   /*VOL:did_work*/
+          AND v_links_left = 0;   /*VOL:links_did_work*/
   v_why := CASE WHEN j ->> 'success' IS DISTINCT FROM 'true' THEN 'turn-off answered ' || left(a, 200)
                 WHEN NOT v_owed THEN 'the turn-off did not take the batched path'
                 WHEN pj ->> 'ok' IS DISTINCT FROM 'true' THEN 'purge answered no ok (state ' || coalesce(pj ->> 'state', 'none') || ')'
+                WHEN v_links_left <> 0 THEN v_links_left || ' links left after the batched turn-off (the deal delete did not cascade)'
                 WHEN v_rows - v_rows2 <= 0 THEN 'the purge deleted none of F''s rows'
                 WHEN (pj ->> 'rows')::bigint IS DISTINCT FROM v_rows - v_rows2 THEN 'purge rows ' || (pj ->> 'rows') || ' but F lost ' || (v_rows - v_rows2) END;
   RAISE EXCEPTION 'VOL_M_PURGE %', jsonb_build_object('measured', v_ok, 'why', v_why, 'rows', v_rows, 'stored', v_bytes, 'cap', v_cap,
-    'off_batched_ms', pg_temp.ms(t0, t1), 'purge_ms', pg_temp.ms(t2, t3), 'purge_state', pj ->> 'state', 'purge_rows', v_rows - v_rows2,
+    'off_batched_ms', pg_temp.ms(t0, t1), 'links_left_after_turn_off', v_links_left, 'purge_ms', pg_temp.ms(t2, t3), 'purge_state', pj ->> 'state', 'purge_rows', v_rows - v_rows2,
     'purge_bytes', v_bytes - v_bytes2, 'wal_bytes', v_wal, 'sizes', {SIZES})::text;
 END
 $volpurge$;
@@ -616,11 +801,11 @@ GROW_FILES = dict([grow('g', G_ROWS, CHUNK_G, MAX_ADD_G, str(G_LEN),
                           f'volume grow: COMMITS owner F mixed rows toward tier {t} ({TIERS[t]} rows, {f_bytes(TIERS[t])} raw bytes), time-boxed; re-send until done')
                      for t in UP])
 SHRINK_FILES = dict(shrink(t) for t in DOWN)
-VOL_FILES = {'vol-state': STATE, 'vol-setup': SETUP, **GROW_FILES, **SHRINK_FILES, 'vol-teardown': TEARDOWN,
+VOL_FILES = {'vol-state': STATE, 'vol-census': CENSUS, 'vol-setup': SETUP, **GROW_FILES, **SHRINK_FILES, 'vol-teardown': TEARDOWN,
              'vol-m-scan': SCAN, 'vol-m-off-f': m_off('f')[1], 'vol-m-off-g': m_off('g')[1], 'vol-m-purge': PURGE}
 KIND = {n: ('commits' if n in ('vol-setup', 'vol-teardown') or n.startswith(('vol-grow-', 'vol-shrink-')) else 'rolled_back') for n in VOL_FILES}
 KIND.update({'presit-read': 'rolled_back', 'presit-fp-pre': 'fragment', 'presit-fp-cols': 'fragment'})
-MARKER = {'vol-state': 'VOL_STATE', 'vol-setup': 'VOL_SETUP', 'vol-teardown': 'VOL_TEARDOWN', 'vol-m-scan': 'VOL_M_SCAN',
+MARKER = {'vol-state': 'VOL_STATE', 'vol-census': 'VOL_CENSUS', 'vol-setup': 'VOL_SETUP', 'vol-teardown': 'VOL_TEARDOWN', 'vol-m-scan': 'VOL_M_SCAN',
           'vol-m-off-f': 'VOL_M_OFF', 'vol-m-off-g': 'VOL_M_OFF', 'vol-m-purge': 'VOL_M_PURGE', 'presit-read': 'PRESIT_STATE'}
 MARKER.update({n: 'VOL_GROW' for n in GROW_FILES})
 MARKER.update({n: 'VOL_SHRINK' for n in SHRINK_FILES})
@@ -631,6 +816,7 @@ PRESIT = [  # (step, commits?, file (repo-relative), pinned md5 or None for this
     ('P1', False, f'{REL}/presit-fp-pre.sql', FP_PRE_MD5, 'fp-start'),
     ('P2', False, f'{REL}/presit-fp-cols.sql', FP_COLS_MD5, 'cols-start'),
     ('P3', True, 'supabase/tests/backlog-4263-pr11/rollback-20261119100000.sql', 'dafcf8bfa4637d0cc6b3e65247853cb6', 'tags:s2-119-rb'),
+    ('P3v', False, f'{REL}/presit-fp-pre.sql', FP_PRE_MD5, 'fp-as-s2v'),
     ('P4', False, f'{REL}/presit-read.sql', None, 'state:p4'),
     ('P5', True, 'supabase/tests/backlog-4271-m1/apply-20261203100000.sql', '9851b5458859cf3d1081818b8f54d6a7', 'tags:s3a-m1'),
     ('P6', True, 'supabase/tests/backlog-4271-m2/apply-20261203110000.sql', 'cbc2ef465d1b032f5fce894aa8ce4e8c', 'tags:s3b-m2'),
@@ -684,6 +870,8 @@ REAL = {
     'c9-cols': ('[{"line": "SET"}, {"line": "SET"}, {"line": "colnp_md5=7e9154ac0b7d06fe5135254974caabeb colnp_n=1562 losing_cloud_deal_checklist_items=0 losing_submission_checklist_items=0 ts_checks=transaction_submissions_actual_rate_check:CHECK (((commission_actual_rate IS NULL) OR ((commission_actual_rate >= (0)::numeric) AND (commission_actual_rate <= (100)::numeric)))) ; transaction_submissions_adjustment_reason_check:CHECK (((commission_adjustment_reason IS NULL) OR ((char_length(btrim(commission_adjustment_reason)) >= 1) AND (char_length(btrim(commission_adjustment_reason)) <= 2000)))) ; transaction_submissions_gross_amount_check:CHECK (((commission_gross_amount IS NULL) OR (commission_gross_amount >= (0)::numeric))) ; transaction_submissions_offered_rate_check:CHECK (((commission_offered_rate IS NULL) OR ((commission_offered_rate >= (0)::numeric) AND (commission_offered_rate <= (100)::numeric)))) ; transaction_submissions_status_check:CHECK (((status)::text = ANY (ARRAY[\'uploading\'::text, \'submitted\'::text, \'under_review\'::text, \'needs_changes\'::text, \'resubmitted\'::text, \'approved\'::text, \'rejected\'::text]))) ; transaction_submissions_transaction_type_check:CHECK (((transaction_type)::text = ANY (ARRAY[(\'purchase\'::character varying)::text, (\'sale\'::character varying)::text, (\'other\'::character varying)::text]))) ts_status=none"}]\nkt-sql: HTTP 200\n', '13f68f542496bd5a232ecab466ca3d64'),
     # K5 sitting 1 step 2: rollback-20261119100000 committed (23:19:39); md5 e087f2f1706ecda8b6c7bfa9ade5e548
     's2-119-rb': ('[{"line": "DO"}, {"line": "DROP TRIGGER"}, {"line": "DROP FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "REVOKE"}, {"line": "CREATE FUNCTION"}, {"line": "REVOKE"}, {"line": "GRANT"}, {"line": "ALTER TABLE"}, {"line": "ALTER TABLE"}, {"line": "ALTER TABLE"}, {"line": "ALTER TABLE"}, {"line": "ALTER TABLE"}, {"line": "ALTER TABLE"}, {"line": "ALTER TABLE"}, {"line": "ALTER TABLE"}, {"line": "ALTER TABLE"}, {"line": "ALTER TABLE"}, {"line": "DELETE 1"}, {"line": "DO"}]\nkt-sql: HTTP 200\n', 'e087f2f1706ecda8b6c7bfa9ade5e548'),
+    # K5 sitting 1 step 2v: fp-pre read right after the rollback of 20261119100000 and before M1 (2026-12-06 23:23:23); md5 ab7afd9e64ae41c81150fb1608ab2966
+    's2v-fp': ('[{"line": "fn_md5=3e344f85306ff0c780a742ea179530e2 fn_n=560 tbl_md5=59ef5aa4510c778d02db5b0102000f1b tbl_n=138 col_md5=302f594e8cf0f4028caf3b164aa38a69 con_md5=5256380a8d6a7b8551d3e273abf62473 trg_md5=1baebfd7bedc462cacf2b7c226ee7c93 pol_md5=713b2e5f60d4cfe79a35e0a503afeb50 idx_md5=cdffd48136df921bf197501d94a48c7a ledger_n=227 ledger_max=20261123180000 ledger_md5=fb564d26115bec61fcb05282ea4b26aa view_md5=c598c84e7f92a957710c0e36f3f67411"}]\nkt-sql: HTTP 200\n', 'ab7afd9e64ae41c81150fb1608ab2966'),
     # K5 sitting 1 step 3a: apply-20261203100000 committed (23:23:28); md5 d2a956e67a8c5f5e6e8f96ab670e88da
     's3a-m1': ('[{"line": "SET"}, {"line": "DO"}, {"line": "CREATE TABLE"}, {"line": "CREATE INDEX"}, {"line": "CREATE INDEX"}, {"line": "CREATE TABLE"}, {"line": "CREATE INDEX"}, {"line": "CREATE INDEX"}, {"line": "CREATE INDEX"}, {"line": "CREATE TABLE"}, {"line": "CREATE INDEX"}, {"line": "CREATE INDEX"}, {"line": "CREATE INDEX"}, {"line": "CREATE TABLE"}, {"line": "ALTER TABLE"}, {"line": "ALTER TABLE"}, {"line": "ALTER TABLE"}, {"line": "ALTER TABLE"}, {"line": "REVOKE"}, {"line": "REVOKE"}, {"line": "REVOKE"}, {"line": "REVOKE"}, {"line": "GRANT"}, {"line": "GRANT"}, {"line": "GRANT"}, {"line": "DROP POLICY"}, {"line": "CREATE POLICY"}, {"line": "DROP POLICY"}, {"line": "CREATE POLICY"}, {"line": "DROP POLICY"}, {"line": "CREATE POLICY"}, {"line": "DO"}, {"line": "ALTER TABLE"}, {"line": "CREATE FUNCTION"}, {"line": "REVOKE"}, {"line": "CREATE TRIGGER"}, {"line": "CREATE FUNCTION"}, {"line": "REVOKE"}, {"line": "CREATE TRIGGER"}, {"line": "CREATE TRIGGER"}, {"line": "CREATE FUNCTION"}, {"line": "REVOKE"}, {"line": "CREATE FUNCTION"}, {"line": "REVOKE"}, {"line": "GRANT"}, {"line": "CREATE FUNCTION"}, {"line": "REVOKE"}, {"line": "GRANT"}, {"line": "CREATE FUNCTION"}, {"line": "REVOKE"}, {"line": "GRANT"}, {"line": "CREATE FUNCTION"}, {"line": "REVOKE"}, {"line": "GRANT"}, {"line": "CREATE FUNCTION"}, {"line": "REVOKE"}, {"line": "GRANT"}, {"line": "CREATE FUNCTION"}, {"line": "REVOKE"}, {"line": "GRANT"}, {"line": "CREATE FUNCTION"}, {"line": "REVOKE"}, {"line": "CREATE FUNCTION"}, {"line": "REVOKE"}, {"line": "CREATE FUNCTION"}, {"line": "REVOKE"}, {"line": "GRANT"}, {"line": "CREATE FUNCTION"}, {"line": "REVOKE"}, {"line": "GRANT"}, {"line": "CREATE FUNCTION"}, {"line": "REVOKE"}, {"line": "GRANT"}, {"line": "ALTER TABLE"}, {"line": "ALTER TABLE"}, {"line": "ALTER TABLE"}, {"line": "ALTER TABLE"}, {"line": "ALTER TABLE"}, {"line": "DO"}, {"line": "ALTER TABLE"}, {"line": "ALTER TABLE"}, {"line": "ALTER TABLE"}, {"line": "ALTER TABLE"}, {"line": "ALTER TABLE"}, {"line": "DO"}, {"line": "INSERT 0 1"}]\nkt-sql: HTTP 200\n', 'd2a956e67a8c5f5e6e8f96ab670e88da'),
     # K5 sitting 1 step 3b: apply-20261203110000 committed (23:23:35); md5 2ee7cef6ac61894560757154190722a3
@@ -771,7 +959,8 @@ def final_check(raw, name):
     kind, x = transport(raw)
     if kind == 'ok':
         if len(x) == 1 and x[0].partition('|')[0] == 'ok':
-            return True, f'PASSED {name}: every assertion held (not expected on the dry-run database: record it)'
+            return False, (f'RECORD AND ASK {name}: PASSED, every assertion held. On the dry-run database the four cron jobs are inactive by design, '
+                           'so a PASS is not expected: record the answer and ask the lane before going on')
         return False, f'STOP {name}: HTTP 200 without one "ok" row: {x[:2]}'
     if kind == 'lost':
         return False, f'STOP {name}: {x}'
@@ -810,7 +999,55 @@ def state_of(raw, marker='PRESIT_STATE'):
         return None
 
 
+# The state a presit-read answer must show after each committing send, and before it. (119, M1, M2, 1207, 1209a, 1209b, ledger_n,
+# ledger_max). TRACED: 227 + 20261123180000 (K5 s2v-fp), 230 + 20261203110000 (K5 s4c-fp), 228 + 20261123180000 at the start (K5
+# c8-fp), 231 + 20261207100000 (P11's rule). DERIVED (+1 row per applied version; the max is the largest applied version):
+# 228 + 20261203100000 after M1, 229 + 20261203110000 after M2.
+S_START = (True, False, False, False, False, False, 228, '20261123180000')
+S_P3 = (False, False, False, False, False, False, 227, '20261123180000')
+S_P5 = (False, True, False, False, False, False, 228, '20261203100000')
+S_P6 = (False, True, True, False, False, False, 229, '20261203110000')
+S_P7 = (True, True, True, False, False, False, 230, '20261203110000')
+S_P10 = (True, True, True, True, False, False, 231, '20261207100000')
+LOST_VERSIONS = ['20261119100000', '20261203100000', '20261203110000', '20261207100000', '20261209100000', '20261209110000']
+LOST = {   # step: (state before it, state after it, where to go on, what to do when it did not commit)
+    'P3': (S_START, S_P3, 'P3v, then P4', 'nothing committed (one transaction): STOP; the lane decides (K5 skipped path is not taken automatically)'),
+    'P5': (S_P3, S_P5, 'P6', 'M1 did not commit: re-apply 20261119100000 (apply-20261119100000.sql, 193e4071), fp-pre, fpcmp P1 x rehearsal PASS, then STOP'),
+    'P6': (S_P5, S_P6, 'P7', 'M2 did not commit, M1 did: M1 rollback (fddf64c3), apply 20261119100000 (193e4071), fp compare (rehearsal), then STOP'),
+    'P7': (S_P6, S_P7, 'P8', '119 did not re-apply, M1 + M2 did: M2 rollback (bd78d571), M1 rollback (fddf64c3), apply 20261119100000 (193e4071), fp compare, then STOP'),
+    'P10': (S_P7, S_P10, 'P11', '20261207100000 did not commit (the layout before it is valid): STOP; the lane decides; re-send only on its word, after this read'),
+}
+
+
+def lost_state(s):
+    return tuple([s.get('ledger', {}).get(v) for v in LOST_VERSIONS] + [s.get('ledger_n'), s.get('ledger_max')])
+
+
+def presit_lost(step, raw):
+    """the presit-read answer that follows a committing send whose answer never arrived (SR review S4): which state means it
+    committed (exit 0, go on), which means it did not (exit 1, with what to do), which means stop and ask (exit 1).
+    Unproven until the first send: the payload (the envelope is real, r0-envelope); the states are TRACED or DERIVED as above."""
+    send = step[len('lost-'):]
+    if send not in LOST:
+        return False, f'unknown step {step}'
+    s = state_of(raw)
+    if s is None:
+        return False, f'ASK {step}: not a PRESIT_STATE answer: read the state again with a new label (never re-send the committing file)'
+    if s.get('other_active', 1) != 0:
+        return False, (f'ASK {step}: {s.get("other_active")} other session(s) active: the lost send may still be running. '
+                       'Read again once after 30 s with a new label; still active: STOP and ask')
+    before, after, go, undo = LOST[send]
+    st = lost_state(s)
+    if st == after:
+        return True, f'COMMITTED {step}: the state is the one after {send}; go on at {go}'
+    if st == before:
+        return False, f'NOT COMMITTED {step}: the state is the one before {send}: {undo}'
+    return False, f'ASK {step}: the state is neither before nor after {send}: {st}; do not send anything; report'
+
+
 def presit(step, raw):
+    if step.startswith('lost-'):
+        return presit_lost(step, raw)
     spec = {s[0]: s for s in PRESIT}.get(step)
     if not spec:
         return False, f'unknown step {step}'
@@ -870,6 +1107,15 @@ def presit(step, raw):
         ok = set(diff) <= {'col_md5'}
         return ok, (f'PASS P9: every component but col_md5 equal to K5 sitting 1 step 4c (col_md5 {"differs, as traced" if diff else "equal"})'
                     if ok else f'STOP P9: components differ from K5 step 4c: {diff}')
+    if chk == 'fp-as-s2v':
+        d, ref = fp_parse(raw), fp_parse(real('s2v-fp'))
+        if d is None:
+            return False, 'STOP P3v: not an fp-pre answer'
+        diff = [k for k in FP_KEYS if d[k] != ref[k]]
+        ok = set(diff) <= {'col_md5'}
+        return ok, (f'PASS P3v: every component but col_md5 equal to K5 sitting 1 step 2v, the same point (after the rollback, before M1) '
+                    f'(col_md5 {"differs: the start of this run differs from K5 sitting 1 in col_md5 too; record it" if diff else "equal"})'
+                    if ok else f'STOP P3v: the database after the 20261119100000 rollback differs from K5 step 2v: {diff}')
     if chk == 'fp-baseline':
         d, ref = fp_parse(raw), fp_parse(real('s4c-fp'))
         if d is None:
@@ -948,7 +1194,159 @@ def report(raw, name):
     if name.startswith('vol-m-off') or name == 'vol-m-purge':
         if p.get('measured') is not True:
             return 'NOT_MEASURED', f'NOT_MEASURED {name}: {p.get("why")} (the timed call did not do its work: no timing counts)', p
-    return 'OK', f'OK {name}: {json.dumps({k: p[k] for k in p if k not in ("sizes", "blocks_before", "blocks_after", "blocks")})[:300]}', p
+    if name == 'vol-state':
+        ok, line = state_check(p, 'built')
+        if not ok:
+            return 'REFUSED', f'REFUSED {name}: {line}', p
+        return 'OK', f'OK {name}: {line}', p
+    return 'OK', f'OK {name}: {json.dumps({k: p[k] for k in p if k not in ("sizes", "blocks_before", "blocks_after", "blocks", "space", "wal_facts", "ids")})[:300]}', p
+
+
+# ================================================================================================ log files (V1), state, census, space
+# SHAPE ASSUMED, unproven until the first send: no saved answer of the new vol-state fields exists (pg_stat_archiver,
+# pg_ls_waldir, pg_replication_slots have never been read on the dry-run database). The envelope is real (r0-envelope).
+def parse_ts(x):
+    """a jsonb timestamptz text -> datetime (fractional digits padded to six: PostgreSQL strips trailing zeros)"""
+    import datetime
+    m = re.match(r'^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d:\d\d)(?:\.(\d{1,6}))?(Z|[+-]\d\d(?::?\d\d)?)?$', x or '')
+    if not m:
+        return None
+    off = m.group(4) or '+00:00'
+    off = '+00:00' if off == 'Z' else (off if ':' in off else (off + ':00' if len(off) == 3 else off[:3] + ':' + off[3:]))
+    return datetime.datetime.fromisoformat(f"{m.group(1)}T{m.group(2)}.{(m.group(3) or '').ljust(6, '0')}{off}")
+
+
+def archiver_failing(a):
+    """True / False / None (unknown). The most recent attempt failed: a failure that is newer than the last success (or no success)."""
+    if not isinstance(a, dict) or not isinstance(a.get('failed_count'), int):
+        return None
+    if a['failed_count'] <= 0 or a.get('last_failed_time') is None:
+        return False
+    lf = parse_ts(a['last_failed_time'])
+    if lf is None:
+        return None
+    if a.get('last_archived_time') is None:
+        return True
+    la = parse_ts(a['last_archived_time'])
+    return None if la is None else lf >= la
+
+
+def wal_refusal(f):
+    """the reasons a grow or a measurement must refuse (empty = none), from the facts vol-state reads; every unknown refuses"""
+    if not isinstance(f, dict):
+        return ['log-file facts missing']
+    r = []
+    am = f.get('archive_mode')
+    if am not in ('off', 'on', 'always'):
+        r.append('archive_mode unknown')
+    elif am != 'off':
+        if not f.get('archive_command_set') and not f.get('archive_library_set'):
+            r.append('archiving is on with no archive command or library (every log file is kept)')
+        elif not isinstance(f.get('archiver'), dict):
+            r.append('archiver state unknown')
+        elif archiver_failing(f['archiver']) is not False:
+            r.append('archiving is on and failing')
+    ih = f.get('slots_inactive_holding')
+    if not isinstance(ih, int):
+        r.append('replication slots unknown')
+    elif ih > 0:
+        r.append('an inactive replication slot holds back log files')
+    wd = f.get('wal_dir_bytes')
+    if not isinstance(wd, (int, float)):
+        r.append('log directory size unknown (not readable by this role)')
+    elif wd > WAL_CAP:
+        r.append(f'log directory {wd} bytes is above the cap {WAL_CAP}')
+    return r
+
+
+def wal_settings_stop(f):
+    """the owner's sentence: 'I check the log settings first and stop if they would keep more' (than the cap)"""
+    mw, wk = f.get('max_wal_size_bytes'), f.get('wal_keep_size_bytes')
+    if not isinstance(mw, int) or not isinstance(wk, int):
+        return 'log settings unknown (max_wal_size, wal_keep_size)'
+    if mw + wk > WAL_CAP:
+        return f'log settings would keep more than the cap: max_wal_size {mw} + wal_keep_size {wk} > {WAL_CAP}'
+    return None
+
+
+def state_check(p, mode):
+    """one vol-state payload -> (ok, line). mode: start (before setup) | built (any) | empty (after teardown)"""
+    bad = []
+    f = p.get('wal_facts')
+    why = wal_refusal(f)
+    if why:
+        bad.append('a grow would refuse: ' + '; '.join(why))
+    if isinstance(f, dict):
+        st = wal_settings_stop(f)
+        if st:
+            bad.append(st)
+        if (p.get('wal_refusal') is None) != (not why):
+            bad.append('the kit and this reader disagree about the refusal (kit: %r; reader: %r)' % (p.get('wal_refusal'), why))
+    if p.get('other_active', 1) != 0:
+        bad.append(f'other_active {p.get("other_active")}')
+    if mode in ('start', 'empty'):
+        for key in ('rows', 'links', 'deals'):
+            if p.get(key) != {'f': 0, 'g': 0}:
+                bad.append(f'{key} {p.get(key)} (want 0 and 0)')
+        if p.get('owners') != {'f': False, 'g': False}:
+            bad.append(f'owners {p.get("owners")} (want both false)')
+    if mode == 'start':
+        want = {'20261203100000': True, '20261203110000': True, '20261207100000': True, '20261209100000': False, '20261209110000': False}
+        if p.get('ledger') != want:
+            bad.append(f'ledger {p.get("ledger")} (want {want})')
+    if not bad:
+        return True, f'OK state ({mode}): log files fine (directory {f.get("wal_dir_bytes")} of cap {WAL_CAP}), archive_mode {f.get("archive_mode")}'
+    return False, f'STOP state ({mode}): ' + ' | '.join(bad)
+
+
+def census_check(before_raw, after_raw):
+    """the proof of empty (S3). Needs the BEFORE census (it found the fixture: the fixed ids work) and the AFTER (it found nothing)."""
+    pb, pa = [], []
+    for raw, out in ((before_raw, pb), (after_raw, pa)):
+        v, line, p = report(raw, 'vol-census')
+        if v != 'OK':
+            return False, f'STOP census: {line}'
+        out.append(p)
+    b, a = pb[0], pa[0]
+    bad = []
+    if b.get('refs', {}).get('auth.users.id') != 2 or b.get('refs', {}).get('public.organizations.id') != 1:
+        bad.append(f'the before census did not find the fixture (refs {b.get("refs")}): a zero after it proves nothing')
+    if not isinstance(b.get('columns'), int) or b['columns'] <= 0 or a.get('columns') != b.get('columns'):
+        bad.append(f'columns scanned {b.get("columns")} before, {a.get("columns")} after (want the same, above zero)')
+    if a.get('refs') != {} or a.get('owners_by_email') != 0 or a.get('orgs_by_slug') != 0:
+        bad.append(f'the fixture is still referenced: {a.get("refs")} owners {a.get("owners_by_email")} orgs {a.get("orgs_by_slug")}')
+    if b.get('ids') != a.get('ids'):
+        bad.append('the census looked for different ids before and after')
+    if bad:
+        return False, 'STOP census: ' + ' | '.join(bad)
+    return True, (f'PROVEN EMPTY: {a["columns"]} uuid columns scanned in {a["ms"]} ms after teardown, none references the fixture '
+                  f'(before: {b["ms"]} ms, {sum(b["refs"].values())} references in {len(b["refs"])} columns)')
+
+
+def space_report(before_raw, peak_raw, after_raw):
+    """V2: database and table sizes before the build, at peak and after teardown, and the after-minus-before difference"""
+    ps = []
+    for name, raw in (('before', before_raw), ('peak', peak_raw), ('after', after_raw)):
+        v, line, p = report(raw, 'vol-state')
+        if p is None or not isinstance(p.get('space'), dict):
+            return False, [f'STOP: {name} is not a vol-state answer with sizes: {line}']
+        ps.append(p)
+    sp = [p['space'] for p in ps]
+    lines = ['bytes          before    peak    after   after-before']
+
+    def row(label, g):
+        b, k, a = g(sp[0]), g(sp[1]), g(sp[2])
+        lines.append(f'{label} {b} {k} {a} {a - b if None not in (a, b) else None}')
+    row('database', lambda x: x['database'])
+    for t in sorted(set().union(*[x['tables'] for x in sp])):
+        row(f'{t} total', lambda x, t=t: (x['tables'].get(t) or {}).get('total'))
+        row(f'{t} indexes', lambda x, t=t: (x['tables'].get(t) or {}).get('indexes'))
+    ok = ps[0].get('rows') == {'f': 0, 'g': 0} and ps[2].get('rows') == {'f': 0, 'g': 0} and ps[2].get('owners') == {'f': False, 'g': False}
+    if not ok:
+        lines.append('NOT A CLEAN COMPARISON: before and after must both show owners false and rows 0')
+    d = sp[2]['database'] - sp[0]['database']
+    lines.append(f'the database kept {d} bytes after teardown ({"more" if d > 0 else "less or equal"} than before); at peak it held {sp[1]["database"] - sp[0]["database"]} bytes more than before')
+    return ok, lines
 
 
 def tier_of(rows):
@@ -967,8 +1365,12 @@ def ladder(answers, limit_ms=L_MS):
     every measured tier complete and of its own row count, monotone, owner G measured within budget, and the tier above the
     largest passing one measured and over budget (or the largest passing one is t3). Otherwise PROVISIONAL, rc 1."""
     b = budget_ms(limit_ms)
-    lines = [f'budget on the dry-run database: {b} ms (L {limit_ms} ms / 2 x 0.75); every timing is warm-cache (cold UNMEASURED)', '',
-             'tier | F rows | F stored bytes | off ms | purge ms (rows, bytes per call) | scan ms pcs / octet | heap / toast / indexes / total bytes | commits | verdict']
+    lines = [f'budget on the dry-run database: {b} ms (L {limit_ms} ms / 2 x 0.75); every timing is warm-cache (cold UNMEASURED)',
+             f'the {b} ms bar is a TIMING COMPARISON measured under each file\'s own {STAGE_TIMEOUT_MS // 1000}-second statement limit, NOT under the '
+             f'authenticated role\'s {limit_ms // 1000}-second limit: SET LOCAL ROLE does not apply a role\'s own settings, so a call over {limit_ms} ms '
+             'that finishes under 25 s is not a call the API would have let finish',
+             f'links are in the number: owner F has a link on every {EVERY_F}rd row, owner G one per row; the turn-off deletes the owner\'s deals and the links go with them', '',
+             'tier | F rows | F links | F stored bytes | off ms | purge ms (rows, bytes per call) | scan ms pcs / octet | heap / toast / indexes / total bytes | commits | verdict']
     res, problems, gms, commits = {}, [], None, {}
     for (t, stage), raw in sorted(answers.items()):
         if stage.startswith('grow-'):
@@ -985,7 +1387,9 @@ def ladder(answers, limit_ms=L_MS):
         v, line, p = report(raw, name)
         r = res.setdefault(t, {})
         if stage == 'off-g':
-            if v == 'OK':
+            if v == 'OK' and (p.get('rows'), p.get('links')) != (G_ROWS, links_of('g', G_ROWS)):
+                problems.append(f'{t} off-g: G has {p.get("rows")} rows and {p.get("links")} links (want {G_ROWS} and {links_of("g", G_ROWS)}): not used')
+            elif v == 'OK':
                 gms = max(gms or 0, p['ms'])
             elif v == 'OVER':
                 gms = STAGE_TIMEOUT_MS
@@ -999,6 +1403,15 @@ def ladder(answers, limit_ms=L_MS):
             if tier_of(rows) != t:
                 problems.append(f'{t} {stage}: F has {rows} rows, not tier {t} ({TIERS.get(t)}): not used')
                 continue
+            if stage == 'purge':
+                if p.get('links_left_after_turn_off') != 0:
+                    problems.append(f'{t} purge: {p.get("links_left_after_turn_off")} links left after the batched turn-off: not used')
+                    continue
+            else:
+                nl = p['owners']['f'].get('links') if stage == 'scan' else p.get('links')
+                if nl != links_of('f', rows):
+                    problems.append(f'{t} {stage}: F has {nl} links for {rows} rows (want {links_of("f", rows)}): not the planned fixture, not used')
+                    continue
             r[stage] = p
         else:
             problems.append(f'{t} {stage}: {line}')
@@ -1016,7 +1429,7 @@ def ladder(answers, limit_ms=L_MS):
         pg_ms = STAGE_TIMEOUT_MS if pg == 'OVER' else pg['purge_ms']
         ok = off_ms <= b and pg_ms <= b
         z = sc.get('sizes', {})
-        lines.append(f"{t} | {sc['owners']['f']['rows']} | {sc['owners']['f']['stored']} | {'>=' if off == 'OVER' else ''}{off_ms} | "
+        lines.append(f"{t} | {sc['owners']['f']['rows']} | {sc['owners']['f']['links']} | {sc['owners']['f']['stored']} | {'>=' if off == 'OVER' else ''}{off_ms} | "
                      f"{'>=' if pg == 'OVER' else ''}{pg_ms} ({'-' if pg == 'OVER' else pg['purge_rows']}, {'-' if pg == 'OVER' else pg['purge_bytes']}) | "
                      f"{sc['owners']['f']['ms_pg_column_size']} / {sc['owners']['f']['ms_octet_length']} | "
                      f"{z.get('heap')} / {z.get('toast')} / {z.get('indexes')} / {z.get('total')} | {commits.get(t, 0)} | {'PASS' if ok else 'OVER BUDGET'}")
@@ -1129,8 +1542,18 @@ def readme():
         f, g = est[t]
         lines.append(f'| {t} | {TIERS[t]} | {f_bytes(TIERS[t])} | {f + g} |')
     lines += ['', f'Owner G: {G_ROWS} rows of {G_LEN} characters. Budget per measured call on the dry-run database: {budget_ms(L_MS)} ms.',
-              f'Grow refuses past {TABLE_CAP} bytes of cloud_messages or {SLOT_CAP} bytes of WAL held by a slot.', '',
-              '## Files', '', '| File | Kind | md5 |', '|---|---|---|']
+              f'Grow and the measuring files refuse above {WAL_CAP} bytes of log directory (= {WAL_BASE_BYTES} allowance + {WAL_ADD_BYTES} the kit may add),',
+              f'while archiving is on and failing, or while an inactive replication slot holds log files; grow also stops at {KEEP_BYTES} bytes of fixture tables.', '',
+              '## Log files and space', '',
+              f'- One log-directory cap, `WAL_CAP` = {WAL_CAP} bytes = {WAL_BASE_BYTES} (allowance for log files already kept; the default max_wal_size) + {WAL_ADD_BYTES} (the {LOG_GB} GB the kit may add).',
+              '- `vol-state` reads archive_mode (and whether archive_command / archive_library are set, never their values), pg_stat_archiver, the log directory',
+              '  size (`pg_ls_waldir()`), max_wal_size, wal_keep_size and the replication slots. Grow and the measuring files refuse (nothing committed) while',
+              '  archiving is on and failing or has nothing configured, while an inactive slot holds log files, while the directory size is unknown, or above the cap.',
+              '- The refusal and its reader (`gen.py state`) are separate texts that must agree; the first send checks them against each other.',
+              f'- Peak disk with every limit reached: {KEEP_BYTES} (fixture tables) + {WAL_CAP} (log cap) + about 1300000000 (one measured whole-tier delete) = {PEAK_BYTES} bytes, under {FREE_GB} GB.',
+              '- Space: `vol-state` carries database and table sizes (`space`); `gen.py space <before> <peak> <after>` prints the after-minus-before figure.',
+              '- `vol-census.sql` (read-only) counts every uuid column for the fixture ids: before teardown (what it touches, how long the scan takes) and after (proof).',
+              '', '## Files', '', '| File | Kind | md5 |', '|---|---|---|']
     for n in sorted(KIND):
         lines.append(f'| `{n}.sql` | {KIND[n]} | `{md5(OUTS[f"{REL}/{n}.sql"]) if f"{REL}/{n}.sql" in OUTS else md5(rd(f"{REL}/{n}.sql"))}` |')
     return '\n'.join(lines) + '\n'
@@ -1139,6 +1562,21 @@ def readme():
 OUTS = {f'{REL}/{n}.sql': t for n, t in VOL_FILES.items()}
 OUTS[f'{REL}/presit-read.sql'] = PRESIT_READ
 OUTS[f'{REL}/README.md'] = None   # filled below
+
+
+# literal pins, typed here and NOT built from the templates' own constants, so a changed comparison in a template is caught
+WAL_FILES = ['vol-state', 'vol-grow-g', 'vol-grow-f-t1', 'vol-grow-f-t2', 'vol-grow-f-t3', 'vol-teardown', 'vol-m-off-f', 'vol-m-off-g', 'vol-m-purge']
+WAL_PINS = [
+    "ELSIF (f ->> 'wal_dir_bytes')::numeric > 3221225472 THEN   /*VOL:wal_cap*/",                       # the cap, and its direction
+    "IF f ->> 'wal_dir_bytes' IS NULL THEN   /*VOL:wal_unknown*/",                                       # unknown refuses, it is not read as 0
+    "ELSIF (f -> 'archiver' ->> 'failing')::boolean IS NOT FALSE THEN   /*VOL:wal_archiver*/",            # failing (or unknown) refuses
+    "'failing', (a.failed_count > 0 AND a.last_failed_time IS NOT NULL AND (a.last_archived_time IS NULL OR a.last_failed_time >= a.last_archived_time))",
+    "IF f ->> 'slots_inactive_holding' IS NULL THEN   /*VOL:wal_slots_unknown*/",
+    "ELSIF (f ->> 'slots_inactive_holding')::bigint > 0 THEN   /*VOL:wal_slots*/",
+    "SELECT sum(f.size) INTO wd FROM pg_catalog.pg_ls_waldir() f;",
+    "count(*) FILTER (WHERE NOT s.active AND s.restart_lsn IS NOT NULL)",
+    "r := array_append(r, 'archiving is on with no archive command or library (every log file is kept)');",
+]
 
 
 def static_problems(outs):
@@ -1166,23 +1604,53 @@ def static_problems(outs):
                 bad.append(f'{n}: not time-boxed')
             if not text.rstrip().endswith("SELECT current_setting('fx.out') AS result;"):
                 bad.append(f'{n}: does not end in its result row')
+        if n in WAL_FILES:
+            for pin in WAL_PINS:
+                if pin not in text:
+                    bad.append(f'{n}: log-file rule changed: {pin[:70]}')
         if n.startswith('vol-grow-'):
-            for tag in ('/*VOL:incompressible*/', '/*VOL:disk_cap*/', '/*VOL:slot_cap*/', 'sha256(convert_to('):
+            for tag in ('/*VOL:incompressible*/', '/*VOL:disk_cap*/', '/*VOL:keep_cap*/', '/*VOL:links*/', '/*VOL:links_match*/', '/*VOL:deal*/', 'sha256(convert_to('):
                 if tag not in text:
                     bad.append(f'{n}: missing {tag}')
             if 'IF v_sb < 0.95 * v_rb THEN' not in text:
                 bad.append(f'{n}: the 95 % stored check is not the rule')
+            tgt = G_ROWS if n == 'vol-grow-g' else TIERS[n[len('vol-grow-f-'):]]
+            if f"IF v_n < {tgt} AND v_walwhy IS NOT NULL THEN   /*VOL:wal_refuse*/\n    RAISE EXCEPTION 'VOL_REFUSED log files: %', v_walwhy;" not in text:
+                bad.append(f'{n}: the log-file refusal is not the rule')
+            if "> 1300000000 THEN   /*VOL:disk_cap*/" not in text or "<= 1300000000 LOOP   /*VOL:time_box*/ /*VOL:keep_cap*/" not in text:
+                bad.append(f'{n}: the 1.3 GB cap (before and in the loop) is not the rule')
+            if "INSERT INTO public.cloud_message_links (owner_user_id, cloud_message_id, cloud_deal_id, content_hash, linked_at)" not in text:
+                bad.append(f'{n}: the links are not written')
+            if f"v_links <> v_n / {EVERY_G if n == 'vol-grow-g' else EVERY_F} THEN   /*VOL:links_match*/" not in text:
+                bad.append(f'{n}: the links-match rule is not intact')
+            if re.search(r"slot_cap|v_slot", text):
+                bad.append(f'{n}: the old slot cap is back')
         if n in ('vol-m-off-f', 'vol-m-off-g', 'vol-m-purge'):
             if MIGRATION not in text:
                 bad.append(f'{n}: PR-1 migration text not embedded unchanged')
+            if "IF w IS NOT NULL THEN RAISE EXCEPTION 'VOL_REFUSED log files: %', w; END IF;   /*VOL:wal_refuse*/" not in text:
+                bad.append(f'{n}: the log-file refusal is not the rule')
+            if n != 'vol-m-purge' and "AND v_links > 0 AND v_links_left = 0 AND v_deals > 0 AND v_deals_left = 0 AND (j -> 'deleted' ->> 'deals')::bigint = v_deals;   /*VOL:links_did_work*/" not in text:
+                bad.append(f'{n}: the links / deals did-work rule is not intact')
+            if n == 'vol-m-purge' and "AND v_links_left = 0;   /*VOL:links_did_work*/" not in text:
+                bad.append(f'{n}: the links did-work rule is not intact')
             if '/*VOL:did_work*/' not in text or "'measured', v_ok" not in text:
                 bad.append(f'{n}: does not assert that the timed call did its work')
             if n != 'vol-m-purge' and ("(j -> 'deleted' ->> 'messages')::bigint = v_rows AND v_rows > 0 AND v_left = 0" not in text or 'RAISE SQLSTATE \'VL001\'' not in text):
                 bad.append(f'{n}: the deleted-count / rows-left / undo rule is not intact')
             if n == 'vol-m-purge' and "pj ->> 'state' IN ('more', 'purged') AND (pj ->> 'rows')::bigint = v_rows - v_rows2 AND v_rows - v_rows2 > 0" not in text:
                 bad.append(f'{n}: the purge did-work rule is not intact')
-        if n == 'vol-m-scan' and ('/*VOL:scan_pcs*/' not in text or '/*VOL:scan_octet*/' not in text):
-            bad.append(f'{n}: both scans are not there')
+        if n == 'vol-m-scan' and ('/*VOL:scan_pcs*/' not in text or '/*VOL:scan_octet*/' not in text or '/*VOL:scan_links*/' not in text):
+            bad.append(f'{n}: the scans are not all there')
+        if n == 'vol-setup' and ('/*VOL:deal*/' not in text or 'cloud_upsert_deal' not in text or "md5('fx4271vol-user-' || k)::uuid" not in text or "md5('fx4271vol-org')::uuid" not in text):
+            bad.append(f'{n}: the fixed ids or the deal are not there')
+        if n == 'vol-teardown' and ('ANY ($1)' in text or 'FROM pg_catalog.pg_attribute' in text):
+            bad.append(f'{n}: the all-columns scan is back inside the deleting transaction')
+        if n == 'vol-census':
+            if re.search(r'\b(INSERT|UPDATE|DELETE|TRUNCATE)\b', re.sub(r'--[^\n]*', '', text.split('$guard4271vol$;', 1)[1])):
+                bad.append(f'{n}: writes')
+            if "md5('fx4271vol-user-f')::uuid" not in text or "md5('fx4271vol-user-g')::uuid" not in text or "md5('fx4271vol-org')::uuid" not in text:
+                bad.append(f'{n}: does not look for the fixed ids')
         if KIND.get(n) == 'rolled_back':
             last = text.rstrip().rsplit('\nEND\n', 1)
             if len(last) != 2 or not re.search(r"RAISE EXCEPTION '" + MARKER[n] + r" %'", last[0][-1200:]):
@@ -1227,10 +1695,199 @@ def check():
 
 
 # ================================================================================================ selftest
+def selftest_new(expect, fails, env, commit_env):
+    """the cases of the fix-up round after the offline review (V1, V2, S1-S4, item 7). Answer SHAPES for the new vol-state fields,
+    the census and the lost-answer states are ASSUMED (no real answer exists): unproven until the first send. Every text mutation
+    here is applied to the generated SQL and must turn a static rule red."""
+    # ---- V2: the constants agree with the approved sentence's figures
+    expect('figures: 1.3 GB kept', f'{KEEP_GB} GB' == SENTENCE_FIGURES['kept'] and KEEP_BYTES == 1_300_000_000, True)
+    expect('figures: 7 days', f'{KEEP_DAYS} days' == SENTENCE_FIGURES['days'], True)
+    expect('figures: about 2 GB of log', f'{LOG_GB} GB' == SENTENCE_FIGURES['log'] and WAL_ADD_BYTES == 2 * 1024 ** 3, True)
+    expect('figures: at least 6 GB free, and the peak with every limit reached stays under it', f'{FREE_GB} GB' == SENTENCE_FIGURES['free'] and PEAK_BYTES < 6_000_000_000, True)
+    expect('log cap = allowance + 2 GB = 3221225472', WAL_CAP == WAL_BASE_BYTES + WAL_ADD_BYTES == 3221225472, True)
+    # ---- V1: the refusal rule on facts. Sweep: the cap boundary, every unknown, the archiver cases.
+    healthy = {'archive_mode': 'off', 'archive_command_set': False, 'archive_library_set': False, 'archiver': {'failed_count': 0, 'last_failed_time': None, 'last_archived_time': None, 'failing': False},
+               'wal_dir_bytes': 900_000_000, 'slots_n': 0, 'slots_inactive_holding': 0, 'max_wal_size_bytes': 1024 ** 3, 'wal_keep_size_bytes': 0}
+    T0, T1 = '2026-12-09T01:00:00.5+00:00', '2026-12-09T02:00:00+00:00'
+
+    def arch(fc, lf, la):
+        return {'failed_count': fc, 'last_failed_time': lf, 'last_archived_time': la, 'failing': None}
+    on = {**healthy, 'archive_mode': 'on', 'archive_command_set': True}
+    cases = [
+        ('healthy, archiving off', healthy, False),
+        ('archiving on and healthy (no failure ever)', {**on, 'archiver': arch(0, None, T1)}, False),
+        ('archiving on, failed once and recovered since', {**on, 'archiver': arch(3, T0, T1)}, False),
+        ('archiving on and failing now', {**on, 'archiver': arch(3, T1, T0)}, True),
+        ('archiving on, failing, never archived', {**on, 'archiver': arch(3, T1, None)}, True),
+        ('archiving on, failed and archived at the same instant (read as failing)', {**on, 'archiver': arch(3, T1, T1)}, True),
+        ('archiving on, archiver state unknown', {**on, 'archiver': None}, True),
+        ('archiving on, no command and no library (log files kept, failed_count stays 0)', {**on, 'archive_command_set': False, 'archiver': arch(0, None, None)}, True),
+        ('archiving always, healthy', {**on, 'archive_mode': 'always', 'archiver': arch(0, None, T1)}, False),
+        ('archive_mode unknown', {**healthy, 'archive_mode': None}, True),
+        ('an inactive slot holds log files', {**healthy, 'slots_n': 1, 'slots_inactive_holding': 1}, True),
+        ('an active slot only', {**healthy, 'slots_n': 1, 'slots_inactive_holding': 0}, False),
+        ('slots unknown', {**healthy, 'slots_n': None, 'slots_inactive_holding': None}, True),
+        ('log directory size unknown (not readable): refuse, not 0', {**healthy, 'wal_dir_bytes': None}, True),
+        ('log directory one byte under the cap', {**healthy, 'wal_dir_bytes': WAL_CAP - 1}, False),
+        ('log directory exactly at the cap', {**healthy, 'wal_dir_bytes': WAL_CAP}, False),
+        ('log directory one byte above the cap', {**healthy, 'wal_dir_bytes': WAL_CAP + 1}, True),
+        ('log directory far above the cap', {**healthy, 'wal_dir_bytes': 10 * WAL_CAP}, True),
+        ('facts missing', None, True),
+    ]
+    for name, f, refuses in cases:
+        expect(f'log rule: {name}', bool(wal_refusal(f)) == refuses, True)
+    expect('archiver_failing: unknown on a non-count', archiver_failing({'failed_count': None}) is None, True)
+    expect('timestamps: six, five and no fractional digits parse', all(parse_ts(x) for x in ('2026-12-09T01:00:00.12345+00:00', '2026-12-09 01:00:00.123456+00', '2026-12-09T01:00:00Z', '2026-12-09T01:00:00+0000')), True)
+    expect('timestamps: order kept across fractional lengths', parse_ts('2026-12-09T01:00:00.5+00:00') < parse_ts('2026-12-09T01:00:00.50001+00:00'), True)
+    expect('settings stop: default 1 GB passes', wal_settings_stop(healthy) is None, True)
+    expect('settings stop: max_wal_size 4 GB stops', wal_settings_stop({**healthy, 'max_wal_size_bytes': 4 * 1024 ** 3}) is not None, True)
+    expect('settings stop: wal_keep_size 3 GB with 1 GB stops', wal_settings_stop({**healthy, 'wal_keep_size_bytes': 3 * 1024 ** 3}) is not None, True)
+    expect('settings stop: unknown stops', wal_settings_stop({**healthy, 'max_wal_size_bytes': None}) is not None, True)
+
+    # ---- vol-state answers (shape ASSUMED)
+    st = {'owners': {'f': False, 'g': False}, 'rows': {'f': 0, 'g': 0}, 'links': {'f': 0, 'g': 0}, 'deals': {'f': 0, 'g': 0}, 'stored': {'f': 0, 'g': 0},
+          'ledger': {'20261203100000': True, '20261203110000': True, '20261207100000': True, '20261209100000': False, '20261209110000': False},
+          'wal_facts': healthy, 'wal_refusal': None, 'other_active': 0,
+          'space': {'database': 100, 'tables': {'cloud_messages': {'total': 10, 'indexes': 4}, 'cloud_message_links': {'total': 5, 'indexes': 3}, 'cloud_deals': {'total': 8, 'indexes': 2}, 'cloud_message_files': {'total': 0, 'indexes': 0}, 'cloud_off_purges': None}}}
+    expect('state start OK', state_check(st, 'start')[0], True)
+    expect('state start: rows present STOP', state_check({**st, 'rows': {'f': 5, 'g': 0}}, 'start')[0], False)
+    expect('state start: links present STOP', state_check({**st, 'links': {'f': 0, 'g': 1}}, 'start')[0], False)
+    expect('state start: owner present STOP', state_check({**st, 'owners': {'f': True, 'g': False}}, 'start')[0], False)
+    expect('state start: M1 missing STOP', state_check({**st, 'ledger': {**st['ledger'], '20261203100000': False}}, 'start')[0], False)
+    expect('state start: 20261209100000 committed STOP', state_check({**st, 'ledger': {**st['ledger'], '20261209100000': True}}, 'start')[0], False)
+    expect('state empty OK', state_check(st, 'empty')[0], True)
+    expect('state empty: a deal left STOP', state_check({**st, 'deals': {'f': 1, 'g': 0}}, 'empty')[0], False)
+    expect('state built: any rows OK', state_check({**st, 'rows': {'f': 9, 'g': 9}}, 'built')[0], True)
+    fa = {**on, 'archiver': arch(3, T1, T0)}
+    expect('state: a failing-archiver answer is NOT fine', state_check({**st, 'wal_facts': fa, 'wal_refusal': 'archiving is on and failing'}, 'built')[0], False)
+    expect('state: the kit says fine but the facts say failing: disagreement STOP', state_check({**st, 'wal_facts': fa, 'wal_refusal': None}, 'built')[0], False)
+    expect('state: the kit refuses but the facts are fine: disagreement STOP', state_check({**st, 'wal_refusal': 'x'}, 'built')[0], False)
+    expect('state: directory unknown STOP', state_check({**st, 'wal_facts': {**healthy, 'wal_dir_bytes': None}, 'wal_refusal': 'x'}, 'built')[0], False)
+    expect('state: other session active STOP', state_check({**st, 'other_active': 1}, 'built')[0], False)
+    expect('report vol-state OK', report(env('VOL_STATE', st), 'vol-state')[0] == 'OK', True)
+    expect('report vol-state with a failing archiver is REFUSED (never OK)', report(env('VOL_STATE', {**st, 'wal_facts': fa, 'wal_refusal': 'archiving is on and failing'}), 'vol-state')[0] == 'REFUSED', True)
+    expect('report grow refused for log files is REFUSED', report(env('VOL_REFUSED', {}).replace('VOL_REFUSED {}', 'VOL_REFUSED log files: log directory size unknown (not readable by this role)'), 'vol-grow-g')[0] == 'REFUSED', True)
+
+    # ---- V2: space before / peak / after
+    pk = {**st, 'rows': {'f': 100000, 'g': 100000}, 'space': {'database': 1_400_000_100, 'tables': {'cloud_messages': {'total': 1_200_000_000, 'indexes': 20_000_000}, 'cloud_message_links': {'total': 55_000_000, 'indexes': 30_000_000}, 'cloud_deals': {'total': 80, 'indexes': 40}, 'cloud_message_files': {'total': 0, 'indexes': 0}, 'cloud_off_purges': None}}}
+    af = {**st, 'space': {'database': 1_300_000_000, 'tables': {'cloud_messages': {'total': 1_200_000_000, 'indexes': 5_000_000}, 'cloud_message_links': {'total': 40_000_000, 'indexes': 5_000_000}, 'cloud_deals': {'total': 8, 'indexes': 2}, 'cloud_message_files': {'total': 0, 'indexes': 0}, 'cloud_off_purges': None}}}
+    ok, lines = space_report(env('VOL_STATE', st), env('VOL_STATE', pk), env('VOL_STATE', af))
+    expect('space: clean comparison, the difference is after minus before', ok and any('kept 1299999900 bytes' in x for x in lines), True)
+    ok, lines = space_report(env('VOL_STATE', st), env('VOL_STATE', pk), env('VOL_STATE', {**af, 'rows': {'f': 3, 'g': 0}}))
+    expect('space: rows left after teardown: not a clean comparison', not ok, True)
+    expect('space: an answer without sizes STOP', not space_report(env('VOL_STATE', st), env('VOL_STATE', pk), env('VOL_STATE', {k: v for k, v in af.items() if k != 'space'}))[0], True)
+
+    # ---- S3: the census (shape ASSUMED)
+    cb = {'ids': {'users': ['a', 'b'], 'orgs': ['c']}, 'columns': 312, 'refs': {'auth.users.id': 2, 'public.organizations.id': 1, 'public.cloud_messages.owner_user_id': 200000}, 'slow': [], 'owners_by_email': 2, 'orgs_by_slug': 1, 'ms': 4100}
+    ca = {**cb, 'refs': {}, 'owners_by_email': 0, 'orgs_by_slug': 0, 'ms': 3900}
+    expect('census: found before, nothing after: PROVEN EMPTY', census_check(env('VOL_CENSUS', cb), env('VOL_CENSUS', ca))[0], True)
+    expect('census: the before run found nothing: a zero after it proves nothing', not census_check(env('VOL_CENSUS', ca), env('VOL_CENSUS', ca))[0], True)
+    expect('census: a reference left after teardown STOP', not census_check(env('VOL_CENSUS', cb), env('VOL_CENSUS', {**ca, 'refs': {'public.billing_change_log.organization_id': 1}}))[0], True)
+    expect('census: a different number of columns scanned STOP', not census_check(env('VOL_CENSUS', cb), env('VOL_CENSUS', {**ca, 'columns': 311}))[0], True)
+    expect('census: zero columns scanned STOP', not census_check(env('VOL_CENSUS', {**cb, 'columns': 0}), env('VOL_CENSUS', {**ca, 'columns': 0}))[0], True)
+    expect('census: an owner by e-mail left STOP', not census_check(env('VOL_CENSUS', cb), env('VOL_CENSUS', {**ca, 'owners_by_email': 1}))[0], True)
+    expect('census: other ids after STOP', not census_check(env('VOL_CENSUS', cb), env('VOL_CENSUS', {**ca, 'ids': {'users': ['x', 'b'], 'orgs': ['c']}}))[0], True)
+    expect('census: cancelled at 25 s is OVER, not proof', not census_check(env('VOL_CENSUS', cb), real('cancel'))[0], True)
+
+    # ---- S1: P3v on K5's answer of the same point (step 2v)
+    expect('P3v real K5 step 2v answer PASS', presit('P3v', real('s2v-fp'))[0], True)
+    expect('P3v col_md5 differs only: PASS (recorded)', presit('P3v', real('s2v-fp').replace('col_md5=302f594e', 'col_md5=002f594e'))[0], True)
+    expect('P3v fn_md5 differs STOP', presit('P3v', real('s2v-fp').replace('fn_md5=3e344f85', 'fn_md5=0e344f85'))[0], False)
+    expect('P3v the start state (rollback did not commit) STOP', presit('P3v', real('c8-fp'))[0], False)
+    expect('P3v the state after M1+M2+119 STOP', presit('P3v', real('s4c-fp'))[0], False)
+    expect('P3v ledger_n 228 STOP', presit('P3v', real('s2v-fp').replace('ledger_n=227', 'ledger_n=228'))[0], False)
+    expect('P3v is a pre-sitting step after P3 and before P4', [x[0] for x in PRESIT][2:5] == ['P3', 'P3v', 'P4'], True)
+
+    # ---- S4: the lost-answer readers (payload ASSUMED; ledger_n/max 227 and 230 TRACED in s2v-fp / s4c-fp, 228, 229 DERIVED)
+    def pstate(st_tuple, **over):
+        led = dict(zip(LOST_VERSIONS, st_tuple[:6]))
+        return env('PRESIT_STATE', {'ledger': led, 'ledger_n': st_tuple[6], 'ledger_max': st_tuple[7], 'other_active': 0, **over})
+    expect('S_P3 matches the TRACED K5 2v answer', (227, '20261123180000') == (int(fp_parse(real('s2v-fp'))['ledger_n']), fp_parse(real('s2v-fp'))['ledger_max']), True)
+    expect('S_P7 matches the TRACED K5 4c answer', (230, '20261203110000') == (int(fp_parse(real('s4c-fp'))['ledger_n']), fp_parse(real('s4c-fp'))['ledger_max']), True)
+    expect('S_START matches the TRACED K5 run C start answer', (228, '20261123180000') == (int(fp_parse(real('c8-fp'))['ledger_n']), fp_parse(real('c8-fp'))['ledger_max']), True)
+    for send, (before, after, go, undo) in LOST.items():
+        step = 'lost-' + send
+        ok, line = presit(step, pstate(after))
+        expect(f'{step}: the state after the send means COMMITTED (exit 0)', ok and line.startswith('COMMITTED') and go in line, True)
+        ok, line = presit(step, pstate(before))
+        expect(f'{step}: the state before the send means NOT COMMITTED (exit 1, with the recovery)', (not ok) and line.startswith('NOT COMMITTED'), True)
+        ok, line = presit(step, pstate(after, other_active=1))
+        expect(f'{step}: another session active means ASK (the lost send may still run)', (not ok) and line.startswith('ASK'), True)
+        odd = list(after)
+        odd[6] += 1
+        ok, line = presit(step, pstate(tuple(odd)))
+        expect(f'{step}: ledger_n off by one means ASK', (not ok) and line.startswith('ASK'), True)
+        odd = list(after)
+        odd[7] = '20991231000000'
+        expect(f'{step}: ledger_max different means ASK', presit(step, pstate(tuple(odd)))[1].startswith('ASK'), True)
+        odd = list(after)
+        odd[2] = not odd[2]
+        expect(f'{step}: M2 flipped means ASK', presit(step, pstate(tuple(odd)))[1].startswith('ASK'), True)
+        expect(f'{step}: not a state answer means ASK', presit(step, real('pc-ok'))[1].startswith('ASK'), True)
+        expect(f'{step}: the answer lost again means ASK', presit(step, pstate(after).replace('kt-sql: HTTP 400\n', ''))[1].startswith('ASK'), True)
+    expect('lost: a state belonging to another send is ASK', presit('lost-P6', pstate(S_P10))[1].startswith('ASK'), True)
+    expect('lost: unknown step', presit('lost-P4', pstate(S_P3))[0], False)
+    expect('lost: P3 not committed says STOP, the lane decides', 'the lane decides' in presit('lost-P3', pstate(S_START))[1], True)
+    expect('lost: P5 not committed names the 119 re-apply', '193e4071' in presit('lost-P5', pstate(S_P3))[1], True)
+    # the reviewer's note: a PASSED final answer on the NAS is record and ask, never go on
+    ok_row = '[{"line": "ok|"}]\nkt-sql: HTTP 200\n'
+    for step, name in (('P8', 'final-m2'), ('P13', 'final-4273r')):
+        ok, line = presit(step, ok_row)
+        expect(f'{step}: a PASSED answer is record-and-ask (exit 1)', (not ok) and line.startswith(f'{step} RECORD AND ASK'), True)
+    expect('P8 the real expected answer still goes on', presit('P8', real('s4b-final'))[0], True)
+
+    # ---- item 7 and S2 in the ladder output
+    lines, _t, _r = ladder({})
+    expect('ladder says the bar is a timing comparison under the file\'s own 25 s limit, not the role\'s 8 s', any('TIMING COMPARISON' in x and '25-second' in x and '8-second' in x for x in lines), True)
+    expect('ladder says links are in the number', any('links are in the number' in x for x in lines), True)
+    expect('links_of: F one third, G all', (links_of('f', 100000), links_of('g', 100000), links_of('f', 20000)) == (33333, 100000, 6666), True)
+
+    # ---- text mutations of the generated SQL (each must turn a static rule red)
+    tm = {
+        'V1 grow: log-file refusal removed': ('vol-grow-f-t1', 'IF v_n < 20000 AND v_walwhy IS NOT NULL THEN', 'IF false THEN'),
+        'V1 grow: log-file refusal removed (G)': ('vol-grow-g', 'IF v_n < 100000 AND v_walwhy IS NOT NULL THEN', 'IF false THEN'),
+        'V1 cap comparison inverted': ('vol-grow-f-t2', "(f ->> 'wal_dir_bytes')::numeric > 3221225472", "(f ->> 'wal_dir_bytes')::numeric < 3221225472"),
+        'V1 cap moved': ('vol-grow-f-t3', '> 3221225472 THEN', '> 9221225472 THEN'),
+        'V1 unknown directory size read as 0 (no refusal on null)': ('vol-grow-g', "IF f ->> 'wal_dir_bytes' IS NULL THEN", "IF false THEN"),
+        'V1 failing archiver read as fine': ('vol-state', "ELSIF (f -> 'archiver' ->> 'failing')::boolean IS NOT FALSE THEN", "ELSIF false THEN"),
+        'V1 failing archiver: the fact computed as never failing': ('vol-grow-g', "'failing', (a.failed_count > 0 AND", "'failing', (false AND"),
+        'V1 inactive slot ignored': ('vol-m-purge', "ELSIF (f ->> 'slots_inactive_holding')::bigint > 0 THEN", "ELSIF false THEN"),
+        'V1 slots unknown read as fine': ('vol-m-off-g', "IF f ->> 'slots_inactive_holding' IS NULL THEN", "IF false THEN"),
+        'V1 measuring files: refusal removed': ('vol-m-off-f', 'IF w IS NOT NULL THEN RAISE', 'IF false THEN RAISE'),
+        'V1 measuring files: purge refusal removed': ('vol-m-purge', 'IF w IS NOT NULL THEN RAISE', 'IF false THEN RAISE'),
+        'V1 state: directory read removed': ('vol-state', 'SELECT sum(f.size) INTO wd FROM pg_catalog.pg_ls_waldir() f;', 'SELECT 0 INTO wd;'),
+        'V1 archiving on with nothing configured read as fine': ('vol-teardown', "r := array_append(r, 'archiving is on with no archive command or library (every log file is kept)');", "NULL;"),
+        'S2 grow: links not written': ('vol-grow-g', 'INSERT INTO public.cloud_message_links (owner_user_id, cloud_message_id, cloud_deal_id, content_hash, linked_at)', 'INSERT INTO public.cloud_message_links_x (owner_user_id, cloud_message_id, cloud_deal_id, content_hash, linked_at)'),
+        'S2 grow: links-match rule weakened': ('vol-grow-f-t1', 'IF v_links <> v_n / 3 THEN', 'IF false THEN'),
+        'S2 off: links did-work rule weakened': ('vol-m-off-f', 'AND v_links > 0 AND v_links_left = 0', 'AND true'),
+        'S2 purge: links did-work rule weakened': ('vol-m-purge', 'AND v_links_left = 0;', 'AND true;'),
+        'S2 scan: links count removed': ('vol-m-scan', '/*VOL:scan_links*/', ''),
+        'S2 setup: deal removed': ('vol-setup', '/*VOL:deal*/', ''),
+        'S2 setup: random ids back': ('vol-setup', "u := md5('fx4271vol-user-' || k)::uuid;", "u := gen_random_uuid();"),
+        'S3 teardown: the all-columns scan back in the deleting transaction': ('vol-teardown', '-- indexed checks only.', '-- x = ANY ($1) indexed checks only.'),
+        'S3 census: writes': ('vol-census', "RAISE EXCEPTION 'VOL_CENSUS %'", "DELETE FROM public.cloud_deals; RAISE EXCEPTION 'VOL_CENSUS %'"),
+        'S3 census: fixed id replaced': ('vol-census', "md5('fx4271vol-org')::uuid", "gen_random_uuid()"),
+        'V2 grow: the 1.3 GB cap in the loop removed': ('vol-grow-f-t1', ' <= 1300000000 LOOP', ' <= 13000000000 LOOP'),
+        'V2 grow: the 1.3 GB cap before the send moved': ('vol-grow-f-t1', '> 1300000000 THEN', '> 1600000000 THEN'),
+    }
+    for k, (n, old, new) in tm.items():
+        path = f'{REL}/{n}.sql'
+        src = OUTS[path]
+        if src.count(old) < 1:
+            fails.append(f'text mutation anchor absent: {k}')
+            continue
+        mutated = dict(OUTS)
+        mutated[path] = src.replace(old, new, 1)
+        expect(f'text mutation red: {k}', bool([b for b in static_problems(mutated) if b.startswith(n)]), True)
+
+
 def selftest(green_ok=False):
+    """-> (failed case names, number of cases run). A run of zero cases is a failure, not a pass."""
     fails = []
+    count = [0]
 
     def expect(name, got_ok, want_ok):
+        count[0] += 1
         if green_ok:
             want_ok = True     # the control: every case must now pass, so every expected red is reported
         if bool(got_ok) != bool(want_ok):
@@ -1344,12 +2001,13 @@ def selftest(green_ok=False):
     def tier_set(t, off_ms, purge_ms, stored=None):
         rows = TIERS[t]
         st = stored if stored is not None else f_bytes(rows) + rows * 4
-        sc = {'owners': {'f': {'rows': rows, 'stored': st, 'raw': f_bytes(rows), 'ms_count': 5, 'ms_pg_column_size': 40, 'ms_octet_length': 45},
-                         'g': {'rows': G_ROWS}}}
+        sc = {'owners': {'f': {'rows': rows, 'links': links_of('f', rows), 'stored': st, 'raw': f_bytes(rows), 'ms_count': 5, 'ms_pg_column_size': 40, 'ms_octet_length': 45},
+                         'g': {'rows': G_ROWS, 'links': G_ROWS}}}
         return {(t, 'scan'): env('VOL_M_SCAN', sc),
-                (t, 'off-f'): real('cancel') if off_ms is None else env('VOL_M_OFF', {**off, 'rows': rows, 'ms': off_ms}),
-                (t, 'purge'): env('VOL_M_PURGE', {'measured': True, 'rows': rows, 'stored': st, 'purge_ms': purge_ms, 'purge_rows': 5000, 'purge_bytes': 1})}
-    gok = {('t1', 'off-g'): env('VOL_M_OFF', {**off, 'owner': 'g', 'rows': G_ROWS, 'ms': 900})}
+                (t, 'off-f'): real('cancel') if off_ms is None else env('VOL_M_OFF', {**off, 'rows': rows, 'links': links_of('f', rows), 'ms': off_ms}),
+                (t, 'purge'): env('VOL_M_PURGE', {'measured': True, 'rows': rows, 'stored': st, 'purge_ms': purge_ms, 'purge_rows': 5000, 'purge_bytes': 1,
+                                                  'links_left_after_turn_off': 0})}
+    gok = {('t1', 'off-g'): env('VOL_M_OFF', {**off, 'owner': 'g', 'rows': G_ROWS, 'links': G_ROWS, 'ms': 900})}
     a = {**tier_set('t1', 800, 300), **tier_set('t2', 1700, 300), **tier_set('t3', 4200, 300), **gok}
     _l, thr, rc = ladder(a)
     expect('ladder pass, pass, over -> THRESHOLD = t2 stored / 2', thr == (f_bytes(40000) + 40000 * 4) // 2 and rc == 0, True)
@@ -1363,9 +2021,9 @@ def selftest(green_ok=False):
     expect('ladder purge over budget fails the tier', thr is None, True)
     lines, thr, rc = ladder({**tier_set('t1', 5000, 300), **tier_set('t2', 900, 300), **gok})
     expect('ladder not monotone flagged, larger tier not used', rc == 1 and thr is None, True)
-    lines, thr, rc = ladder({**tier_set('t1', 800, 300), ('t1', 'off-g'): env('VOL_M_OFF', {**off, 'owner': 'g', 'rows': G_ROWS, 'ms': 6000})})
+    lines, thr, rc = ladder({**tier_set('t1', 800, 300), ('t1', 'off-g'): env('VOL_M_OFF', {**off, 'owner': 'g', 'rows': G_ROWS, 'links': G_ROWS, 'ms': 6000})})
     expect('ladder G over budget -> row term needed', any('ROW TERM IS NEEDED' in x for x in lines), True)
-    lines, thr, rc = ladder({**a, ('t2', 'off-f'): env('VOL_M_OFF', {**off, 'rows': 20000, 'ms': 800})})
+    lines, thr, rc = ladder({**a, ('t2', 'off-f'): env('VOL_M_OFF', {**off, 'rows': 20000, 'links': 6666, 'ms': 800})})
     expect('ladder an off answer of another tier: not used, no final THRESHOLD', thr is None and rc == 1 and any('not tier t2' in x for x in lines), True)
     _l, thr, rc = ladder({k: v for k, v in a.items() if k[1] != 'off-g'})
     expect('ladder owner G not measured: provisional', thr is None and rc == 1, True)
@@ -1373,7 +2031,7 @@ def selftest(green_ok=False):
     expect('ladder unfinished (t2 not measured): provisional, next grow t2', thr is None and rc == 1 and any('grow to t2' in x for x in lines), True)
     lines, thr, rc = ladder({**tier_set('t1', 5000, 300), ('th', 'scan'): tier_set('th', 1, 1)[('th', 'scan')], ('tq', 'scan'): tier_set('tq', 1, 1)[('tq', 'scan')], **gok})
     expect('ladder both down tiers incomplete: no crash, no THRESHOLD', thr is None and rc == 1, True)
-    lines, thr, rc = ladder({**a, ('t1', 'off-g'): env('VOL_M_OFF', {**off, 'owner': 'g', 'rows': G_ROWS, 'ms': 6000})})
+    lines, thr, rc = ladder({**a, ('t1', 'off-g'): env('VOL_M_OFF', {**off, 'owner': 'g', 'rows': G_ROWS, 'links': G_ROWS, 'ms': 6000})})
     expect('ladder G over budget: provisional only', thr is None and rc == 1, True)
     gr = commit_env('VOL_GROW', {**g, 'target': 20000, 'rows': 20000, 'done': True, 'ms': 8000})
     lines, thr, rc = ladder({**a, ('t1', 'grow-1'): gr, ('t1', 'grow-2'): gr})
@@ -1385,7 +2043,7 @@ def selftest(green_ok=False):
     expect('tier bytes exact', [f_bytes(TIERS[t]) for t in ('tq', 'th', 't1', 't2', 't3')] == [51200000, 102400000, 204800000, 409600000, 1024000000], True)
     expect('tier rows increase', [TIERS[t] for t in DOWN[::-1] + UP] == sorted(TIERS.values()), True)
     expect('disk estimate grows with the tier', [sum(disk_estimate(TIERS[t])) for t in DOWN[::-1] + UP] == sorted(sum(disk_estimate(TIERS[t])) for t in TIERS), True)
-    expect('disk estimate of t3 below the cap', sum(disk_estimate(TIERS['t3'])) < TABLE_CAP, True)
+    expect('disk estimate of t3 (messages, links) within the 1.3 GB the owner is asked for', sum(disk_estimate(TIERS['t3'])) <= KEEP_BYTES, True)
     # 8. the fixture text does not compress (LZ ESTIMATE); a repeat(md5()) body does
     rnd = body_python('f', 0, 9, 71680)
     expect('fixture body length', len(rnd) == 71680, True)
@@ -1420,7 +2078,10 @@ def selftest(green_ok=False):
         mutated[path] = src.replace(old, new, 1)
         expect(f'text mutation red: {k}', bool([b for b in static_problems(mutated) if b.startswith(n)]), True)
     expect('generated texts: no static problem', not static_problems(OUTS), True)
-    return fails
+    selftest_new(expect, fails, env, commit_env)
+    if count[0] == 0:
+        fails.append('zero cases ran')
+    return fails, count[0]
 
 
 # ================================================================================================ main
@@ -1439,6 +2100,22 @@ def main(argv):
     if cmd == 'presit':
         ok, line = presit(argv[2], open(argv[3], encoding='utf-8').read())
         print(line)
+        return 0 if ok else 1
+    if cmd == 'state':
+        v, line, p = report(open(argv[3], encoding='utf-8').read(), 'vol-state')
+        if p is None:
+            print(line)
+            return 1
+        ok, line = state_check(p, argv[2])
+        print(line)
+        return 0 if ok else 1
+    if cmd == 'census':
+        ok, line = census_check(open(argv[2], encoding='utf-8').read(), open(argv[3], encoding='utf-8').read())
+        print(line)
+        return 0 if ok else 1
+    if cmd == 'space':
+        ok, lines = space_report(*[open(a, encoding='utf-8').read() for a in argv[2:5]])
+        print('\n'.join(lines))
         return 0 if ok else 1
     if cmd == 'fpcmp':
         ok, line = fpcmp(open(argv[2], encoding='utf-8').read(), open(argv[3], encoding='utf-8').read(), argv[4])
@@ -1461,14 +2138,17 @@ def main(argv):
         print(f'budget {budget_ms(L_MS)} ms at L {L_MS} ms')
         for t in DOWN[::-1] + UP:
             f, g = disk_estimate(TIERS[t])
-            print(f'{t}: F rows {TIERS[t]}, F raw {f_bytes(TIERS[t])} B, fixture on disk ~{f + g} B (F {f}, G {g}) ESTIMATE')
+            print(f'{t}: F rows {TIERS[t]}, F raw {f_bytes(TIERS[t])} B ({links_of("f", TIERS[t])} links), fixture on disk ~{f + g} B (F {f}, G {g}; G has {links_of("g", G_ROWS)} links) ESTIMATE')
+        f, g = disk_estimate(TIERS['t3'])
+        print(f'top tier {f + g} B against the {KEEP_BYTES} B the owner is asked for: headroom {KEEP_BYTES - f - g} B ({(KEEP_BYTES - f - g) * 100 / KEEP_BYTES:.2f} %); grow stops at {KEEP_BYTES} B')
+        print(f'log directory cap {WAL_CAP} B = allowance {WAL_BASE_BYTES} + {WAL_ADD_BYTES} the kit may add; peak with every limit reached {PEAK_BYTES} B against {FREE_GB} GB free')
         return 0
     if cmd == 'selftest':
         green = '--control-green-ok' in argv
-        fails = selftest(green)
+        fails, n = selftest(green)
         for f in fails:
             print('FAIL', f)
-        print(('selftest OK' if not fails else f'selftest: {len(fails)} failure(s)') + (' (control run: failures expected)' if green else ''))
+        print((f'selftest OK ({n} cases)' if not fails else f'selftest: {len(fails)} failure(s) of {n} cases') + (' (control run: failures expected)' if green else ''))
         return 1 if fails else 0
     print(__doc__)
     return 2

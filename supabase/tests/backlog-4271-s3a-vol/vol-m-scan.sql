@@ -61,7 +61,7 @@ CREATE FUNCTION pg_temp.ms(a timestamptz, b timestamptz) RETURNS bigint LANGUAGE
   SELECT (extract(epoch FROM b - a) * 1000)::bigint
 $h$;
 DO $volscan$
-DECLARE t timestamptz; r jsonb := '{}'; k text; u uuid; n bigint; pcs bigint; oct bigint; m1 bigint; m2 bigint; m3 bigint;
+DECLARE t timestamptz; r jsonb := '{}'; k text; u uuid; n bigint; pcs bigint; oct bigint; m1 bigint; m2 bigint; m3 bigint; nl bigint;
 BEGIN
   FOREACH k IN ARRAY ARRAY['f', 'g'] LOOP
     u := (SELECT x.id FROM auth.users x WHERE x.email = 'fx4271vol-' || k || '@example.test');
@@ -73,7 +73,8 @@ BEGIN
     m2 := pg_temp.ms(t, clock_timestamp()); t := clock_timestamp();
     SELECT coalesce(sum(octet_length(m.body_text)), 0) INTO oct FROM public.cloud_messages m WHERE m.owner_user_id = u;                /*VOL:scan_octet*/
     m3 := pg_temp.ms(t, clock_timestamp());
-    r := r || jsonb_build_object(k, jsonb_build_object('rows', n, 'stored', pcs, 'raw', oct, 'ms_count', m1, 'ms_pg_column_size', m2,
+    SELECT count(*) INTO nl FROM public.cloud_message_links l WHERE l.owner_user_id = u;   /*VOL:scan_links*/
+    r := r || jsonb_build_object(k, jsonb_build_object('rows', n, 'links', nl, 'stored', pcs, 'raw', oct, 'ms_count', m1, 'ms_pg_column_size', m2,
                                                     'ms_octet_length', m3, 'stored_over_raw', CASE WHEN oct > 0 THEN round(pcs::numeric / oct, 4) END));
   END LOOP;
   RAISE EXCEPTION 'VOL_M_SCAN %', jsonb_build_object('owners', r, 'blocks', pg_temp.blocks(), 'sizes', jsonb_build_object(

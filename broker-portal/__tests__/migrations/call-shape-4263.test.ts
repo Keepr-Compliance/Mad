@@ -520,6 +520,7 @@ describe('BACKLOG-4263 call shape', () => {
     'presit-fp-cols.sql': 'fragment',
     'presit-fp-pre.sql': 'fragment',
     'presit-read.sql': 'rolled_back',
+    'vol-census.sql': 'rolled_back',
     'vol-grow-f-t1.sql': 'commits',
     'vol-grow-f-t2.sql': 'commits',
     'vol-grow-f-t3.sql': 'commits',
@@ -538,7 +539,7 @@ describe('BACKLOG-4263 call shape', () => {
     const files = readdirSync(join(T, 'backlog-4271-s3a-vol')).filter((f) => f.endsWith('.sql')).sort();
     expect(files).toEqual(Object.keys(S3A_VOL_4271).sort());
     for (const [f, kind] of Object.entries(S3A_VOL_4271)) expect(`${f} ${problems(kind, read(`backlog-4271-s3a-vol/${f}`)).join('; ')}`).toBe(`${f} `);
-    expect(Object.values(S3A_VOL_4271).filter((k) => k === 'rolled_back').length).toBe(6);
+    expect(Object.values(S3A_VOL_4271).filter((k) => k === 'rolled_back').length).toBe(7);
     expect(Object.values(S3A_VOL_4271).filter((k) => k === 'commits').length).toBe(8);
   });
 
