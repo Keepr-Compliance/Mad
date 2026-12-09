@@ -374,7 +374,9 @@ export const APPEND_ONLY_USER_TABLES: ReadonlySet<string> = new Set(["audit_logs
  * - messages, contacts, transactions, emails, etc.
  * - sessions, oauth_tokens, email_accounts
  *
- * BACKLOG-4277: moves only a row whose `oauth_id` is already `newUserId` (the
+ * BACKLOG-4277: NOT called by sign-in or session restore (a local user is
+ * matched to an account by `users_local.id` only); kept with its direct tests.
+ * Moves only a row whose `oauth_id` is already `newUserId` (the
  * row answers to that account by `(oauth_provider, oauth_id)`); any other row
  * is refused with an error and nothing changes. `oauth_provider`/`oauth_id`
  * are not rewritten, so afterwards the row answers to `newUserId` by id and by

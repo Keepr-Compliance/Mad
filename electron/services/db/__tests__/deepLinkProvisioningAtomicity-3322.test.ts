@@ -38,10 +38,8 @@
  * ---------------------------------------------------------------------------
  *   - remove the `dbTransaction` wrapper in `provisionDeepLinkLogin`  -> D1, D2
  *     (and writeAtomicity.guard "NO NEW multi-write function")
- *   - drop the email lookup (OAuth id only)                            -> D3, D5
- *   - skip `migrateUserIdForUnification` in the wrapper                -> D5
- *   - move the migration inside the transaction                        -> D3, D5
- *   - rethrow the migration error in the wrapper's catch               -> D8
+ *   (BACKLOG-4277: the lookup is by users_local.id only and the wrapper no
+ *   longer migrates; D3, D5, D8 and D13 assert that instead.)
  *
  * BACKLOG-3340 (D9-D13, and audit counts in D1/D2/D5/D7): the LOGIN entry is
  * part of the same transaction and carries no session or resource id; a failed
