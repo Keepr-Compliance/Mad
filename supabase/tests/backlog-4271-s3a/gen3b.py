@@ -406,8 +406,8 @@ BEGIN
     'columns', (SELECT coalesce(jsonb_agg(a.attname::text ORDER BY a.attname::text), '[]') FROM pg_catalog.pg_attribute a
                  WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_messages') AND a.attname::text LIKE 'scope%' AND NOT a.attisdropped),
     'fixture_users', (SELECT count(*) FROM auth.users WHERE email LIKE 'fx4271s3b%@example.test'),
-    'switches', (SELECT jsonb_build_object('messages_upload', w.messages_upload, 'messages_all', w.messages_all, 'one_computer', w.one_computer)
-                   FROM public.cloud_release_switches w WHERE w.id)
+    -- the whole row: messages_all exists only once 20261209100000 is applied (r0 is sent before and after it)
+    'switches', (SELECT to_jsonb(w) - 'id' FROM public.cloud_release_switches w WHERE w.id)
   ) INTO v;
   RAISE EXCEPTION 'S3B_R0 %', v::text;
 END
@@ -1384,8 +1384,14 @@ def report(raw, stage, fix_raw=None):
         return ok, ((f'OK {stage}: ' + ', '.join(f"{k} {d[k]['ms']} ms" for k in need) + (f'; OVER BUDGET (a result, not a stop): {over}' if over else ''))
                     if ok else f'NOT OK {stage}: {d}')
     if stage == 'r0':
-        ok = st == 'P0001' and text.startswith('S3B_R0 {')
-        return ok, (f'OK r0: {text[7:300]}' if ok else f'NOT OK r0: {st} {text[:200]}')
+        if st != 'P0001' or not text.startswith('S3B_R0 {'):
+            return False, f'NOT OK r0: {st} {text[:200]}'
+        try:
+            d = json.loads(text[len('S3B_R0 '):])
+        except ValueError:
+            return False, 'NOT OK r0: answer is not complete JSON'
+        ok = sorted(d) == ['bodies', 'columns', 'fixture_users', 'ledger', 'switches'] and isinstance(d['switches'], dict)
+        return ok, (f'OK r0: {text[7:300]}' if ok else f'NOT OK r0: keys {sorted(d)}')
     if stage.startswith('c6-'):
         v = stage[3:]
         if v == 'clean':
@@ -1405,6 +1411,11 @@ def report(raw, stage, fix_raw=None):
         ok = st == 'P0001' and 'REFUSED, nothing changed' in text and RB_EXPECT[stage] in text
         return ok, (f'OK {stage}' if ok else f'NOT OK {stage}: {st} {text[:240]}')
     return False, f'NOT OK {stage}: unknown stage'
+
+
+# PR-1's REAL saved r0 answer from the dry-run database (window-nas-partb p24, 20261209100000 rolled back, first line
+# byte for byte; it holds no id and no address): the switch row as that database answers it before 20261209100000
+REAL_P24_R0 = '{"message": "Failed to run sql query: ERROR:  P0001: S3A_R0 {\\"bodies\\": {\\"cloud_off_purge\\": null, \\"_cloud_scope_ready\\": null, \\"_cloud_erase_job_live\\": null, \\"set_my_cloud_autosave\\": \\"4af58ae42a0b2bb90deec5793599f704\\", \\"_cloud_message_scope_gate\\": \\"168a10b46aa5a23fcd7e27d4d81b430a\\", \\"cloud_account_notice_done\\": null, \\"_cloud_off_inline_max_rows\\": null, \\"cloud_account_notice_claim\\": null, \\"set_my_cloud_message_scope\\": null, \\"_cloud_off_inline_max_bytes\\": null, \\"_cloud_scope_notice_current\\": null, \\"get_my_cloud_autosave_state\\": \\"b6218470f03cbd8e63cd26d82106e8f9\\"}, \\"ledger\\": [\\"20261203100000\\", \\"20261203110000\\", \\"20261207100000\\"], \\"tables\\": [\\"cloud_messages\\"], \\"switches\\": {\\"id\\": true, \\"one_computer\\": false, \\"messages_upload\\": false}, \\"live_runs_2h\\": 0, \\"fixture_users\\": 0}\\nCONTEXT:  PL/pgSQL function inline_code_block line 14 at RAISE\\n"}'
 
 
 # ------------------------------------------------------------------------------------------------ outputs
@@ -1518,6 +1529,14 @@ def selftest(green_ok=False):
         cases.append((f'{k} against a red fix', report(ctl(k, caught), f'controls-{k}', ctl('fix', {**allpass, UNIT_NAMES[-1]: 'FAIL'}))[0], False))
         other = [u for u in UNIT_NAMES if u not in units][0]
         cases.append((f'{k} caught by another unit only', report(ctl(k, {**allpass, other: 'FAIL: x'}), f'controls-{k}', fix)[0], False))
+    real24 = REAL_P24_R0 + '\n'
+    cases.append(('r0: the REAL saved answer of the other folder (p24) is not this stage', report(real24, 'r0')[0], False))
+    m24 = json.loads(REAL_P24_R0)['message']
+    sw24 = json.loads(m24[m24.index('S3A_R0 ') + 7:m24.index('\nCONTEXT:')])['switches']
+    der = json.dumps({'message': m24.replace(m24[m24.index('S3A_R0 '):m24.index('\nCONTEXT:')],
+                                             'S3B_R0 ' + json.dumps({'bodies': {}, 'ledger': None, 'columns': [], 'fixture_users': 0, 'switches': sw24}))}) + '\n'
+    cases.append(('r0: derived from the real p24 envelope with its real switch row (no messages_all column)', report(der, 'r0')[0], True))
+    cases.append(('r0: without the switch row', report(der.replace('\\"switches\\"', '\\"switch\\"'), 'r0')[0], False))
     cases.append(('c6 clean', report(env('S3B_C6 clean applied'), 'c6-clean')[0], True))
     for v, w in C6_EXPECT.items():
         cases.append((f'c6 {v} refused', report(env(f'POST-CHECK {V} FAILED: {{"{w}"}}'), f'c6-{v}')[0], True))

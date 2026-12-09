@@ -33,8 +33,8 @@ BEGIN
     'columns', (SELECT coalesce(jsonb_agg(a.attname::text ORDER BY a.attname::text), '[]') FROM pg_catalog.pg_attribute a
                  WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_messages') AND a.attname::text LIKE 'scope%' AND NOT a.attisdropped),
     'fixture_users', (SELECT count(*) FROM auth.users WHERE email LIKE 'fx4271s3b%@example.test'),
-    'switches', (SELECT jsonb_build_object('messages_upload', w.messages_upload, 'messages_all', w.messages_all, 'one_computer', w.one_computer)
-                   FROM public.cloud_release_switches w WHERE w.id)
+    -- the whole row: messages_all exists only once 20261209100000 is applied (r0 is sent before and after it)
+    'switches', (SELECT to_jsonb(w) - 'id' FROM public.cloud_release_switches w WHERE w.id)
   ) INTO v;
   RAISE EXCEPTION 'S3B_R0 %', v::text;
 END
