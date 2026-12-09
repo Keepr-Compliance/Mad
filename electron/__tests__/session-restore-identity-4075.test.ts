@@ -279,7 +279,7 @@ describe("BACKLOG-4075: session restore vs the account the SDK holds", () => {
   });
 
   it("C3 same person, pre-1507G local id, SDK = that person: migrates (TASK-1507G kept)", async () => {
-    const tok = provision(LEGACY, A_EMAIL, "google-sub-legacy");
+    const tok = provision(LEGACY, A_EMAIL, A); // BACKLOG-4277: the older local row carries the account id
     seedRows(LEGACY);
     mockLoadSession.mockResolvedValue(await sessionFile(LEGACY, tok));
     coldStartRestoresTo(sdkUser(A, A_EMAIL));
@@ -294,7 +294,7 @@ describe("BACKLOG-4075: session restore vs the account the SDK holds", () => {
   });
 
   it("C3b IN-PROCESS same person: SDK already holds the account, file has its pre-1507G local id: restored and unified, not refused", async () => {
-    const tok = provision(LEGACY, A_EMAIL, "google-sub-legacy");
+    const tok = provision(LEGACY, A_EMAIL, A); // BACKLOG-4277: the older local row carries the account id
     seedRows(LEGACY);
     mockLoadSession.mockResolvedValue(await sessionFile(LEGACY, tok));
     sdkHolds(sdkUser(A, A_EMAIL));
@@ -306,8 +306,8 @@ describe("BACKLOG-4075: session restore vs the account the SDK holds", () => {
     expect(ownedBy(A)).toEqual([1, 1, 1]);
   });
 
-  it("C4 same person, email differs only in case/space: migrates", async () => {
-    const tok = provision(LEGACY, A_EMAIL, "google-sub-legacy");
+  it("C4 same person, older local id carrying the account id, e-mail differs in case/space: migrates", async () => {
+    const tok = provision(LEGACY, A_EMAIL, A); // BACKLOG-4277: the older local row carries the account id
     seedRows(LEGACY);
     mockLoadSession.mockResolvedValue(await sessionFile(LEGACY, tok));
     coldStartRestoresTo(sdkUser(A, " " + A_EMAIL.toUpperCase()));
@@ -341,11 +341,11 @@ describe("BACKLOG-4075: session restore vs the account the SDK holds", () => {
     expect(ownedBy(A)).toEqual([1, 1, 1]);
   });
 
-  it("C7 no SDK session, file id = Supabase id, local row found by OAuth id under a legacy id: migrates to the file's id", async () => {
-    const tok = provision(LEGACY, "renamed-4075@example.test", "google-sub-a");
+  it("C7 no SDK session, file id = Supabase id, local row found by OAuth id = that id under a legacy id: migrates to the file's id", async () => {
+    const tok = provision(LEGACY, "renamed-4075@example.test", A); // BACKLOG-4277: oauth_id = the account id
     seedRows(LEGACY);
     const file = await sessionFile(LEGACY, tok, { supabaseTokens: undefined });
-    mockLoadSession.mockResolvedValue({ ...file, user: { ...file.user, id: A, email: A_EMAIL, oauth_id: "google-sub-a" } });
+    mockLoadSession.mockResolvedValue({ ...file, user: { ...file.user, id: A, email: A_EMAIL, oauth_id: A } });
     sdkHolds(null);
     const r = await run();
     expect(r.success).toBe(true);
@@ -392,7 +392,7 @@ const tick = () => new Promise((r) => setImmediate(r));
 
 describe("BACKLOG-4075: SR review controls", () => {
   it("SR-C10 same person, legacy id: rows in tables the old writers never listed move too (no orphans)", async () => {
-    const tok = provision(LEGACY, A_EMAIL, "google-sub-legacy");
+    const tok = provision(LEGACY, A_EMAIL, A); // BACKLOG-4277: the older local row carries the account id
     seedRows(LEGACY);
     seedSettings(LEGACY);
     mockLoadSession.mockResolvedValue(await sessionFile(LEGACY, tok));
@@ -496,7 +496,7 @@ describe("BACKLOG-4075 residual: in-process pre-check when the SDK identity cann
 
   it("SRP1 legacy-unified user, SECOND in-process call, SDK session unreadable (expired+offline): same person, restored", async () => {
     // First call: cold restore of a pre-1507G file unifies the local rows to A.
-    const tok = provision(LEGACY, A_EMAIL, "google-sub-legacy");
+    const tok = provision(LEGACY, A_EMAIL, A); // BACKLOG-4277: the older local row carries the account id
     seedRows(LEGACY);
     const file = await sessionFile(LEGACY, tok);
     mockLoadSession.mockResolvedValue(file);
@@ -535,7 +535,7 @@ describe("BACKLOG-4075 residual: in-process pre-check when the SDK identity cann
 
 describe("BACKLOG-3555 KEEP-2 (rebuilt on the real driver for BACKLOG-4075)", () => {
   it("KEEP-2: a call parked during a normal open, TASK-1507G legacy local id -> the unification runs once the DB is ready", async () => {
-    const tok = provision(LEGACY, A_EMAIL, "google-sub-legacy");
+    const tok = provision(LEGACY, A_EMAIL, A); // BACKLOG-4277: the older local row carries the account id
     seedRows(LEGACY);
     mockLoadSession.mockResolvedValue(await sessionFile(LEGACY, tok));
     coldStartRestoresTo(sdkUser(A, A_EMAIL));

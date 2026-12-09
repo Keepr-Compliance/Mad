@@ -263,8 +263,8 @@ describe("BACKLOG-4277: session restore ignores user_metadata.email", () => {
     expect(r.success).toBe(false);
   });
 
-  it("R4 same person, pre-1507G local id, server e-mail set: still migrates", async () => {
-    const tok = provision(LEGACY, N_EMAIL, "provider-sub-legacy");
+  it("R4 same person, pre-1507G local id carrying the account id, server e-mail set: still migrates", async () => {
+    const tok = provision(LEGACY, N_EMAIL, N);
     seedRows(LEGACY);
     mockLoadSession.mockResolvedValue(await sessionFile(LEGACY, tok));
     coldStartRestoresTo(sdkUser(N, N_EMAIL));

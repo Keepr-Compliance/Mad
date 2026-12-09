@@ -374,6 +374,12 @@ export const APPEND_ONLY_USER_TABLES: ReadonlySet<string> = new Set(["audit_logs
  * - messages, contacts, transactions, emails, etc.
  * - sessions, oauth_tokens, email_accounts
  *
+ * BACKLOG-4277: moves only a row whose `oauth_id` is already `newUserId` (the
+ * row answers to that account by `(oauth_provider, oauth_id)`); any other row
+ * is refused with an error and nothing changes. `oauth_provider`/`oauth_id`
+ * are not rewritten, so afterwards the row answers to `newUserId` by id and by
+ * `oauth_id`, and to `oldUserId` by neither.
+ *
  * @param oldUserId - The current local user ID
  * @param newUserId - The Supabase auth.uid() to migrate to
  */
@@ -389,7 +395,12 @@ export async function migrateUserIdForUnification(oldUserId: string, newUserId: 
     const migrate = db.transaction(() => {
       // Update the users_local table FIRST (the primary record)
       // With FK checks off, this won't cause issues
-      db.prepare("UPDATE users_local SET id = ? WHERE id = ?").run(newUserId, oldUserId);
+      const primary = db
+        .prepare("UPDATE users_local SET id = ? WHERE id = ? AND oauth_id = ?")
+        .run(newUserId, oldUserId, newUserId);
+      if (primary.changes !== 1) {
+        throw new Error("Local user does not carry the target account id; not migrated");
+      }
       void logService.info("[DB Migration] Updated users_local primary record", "userDbService");
 
       // BACKLOG-4075: derived from the schema (listUserIdColumns), not hand-listed.

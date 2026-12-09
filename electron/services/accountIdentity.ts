@@ -12,8 +12,6 @@ export interface AccountIdentity {
   oauthId?: string | null;
 }
 
-const normEmail = (e?: string | null): string => (e || "").trim().toLowerCase();
-
 /**
  * BACKLOG-4277: the auth user's own `email` field, or null when it is missing
  * or blank. `user_metadata` and `identities[].identity_data` are never read.
@@ -50,12 +48,19 @@ export function placeholderLocalEmail(supabaseId: string): string {
 }
 
 /**
- * Same person = same email (case-insensitive), or — for the session-file
- * target only — the same OAuth id (getUserByOAuthId found it).
+ * BACKLOG-4277: a placeholder `users_local.email` stored for this local user
+ * (`placeholderLocalEmail(id)`, or that form with a suffix).
  */
-export function isSameAccount(local: User, target: AccountIdentity): boolean {
-  const le = normEmail(local.email);
-  if (le && le === normEmail(target.email)) return true;
-  if (local.oauth_id && target.oauthId && local.oauth_id === target.oauthId) return true;
-  return false;
+export function isPlaceholderLocalEmail(email: string | null | undefined, id: string): boolean {
+  return typeof email === "string" && email.startsWith(id) && email.endsWith("@unknown.local");
+}
+
+/**
+ * BACKLOG-4277: the local user belongs to the account by account id only —
+ * its own id, or its `oauth_id` (a local user created under an older local
+ * id, TASK-1507G). `target.email` and `target.oauthId` are not read.
+ */
+export function isSameAccount(local: Pick<User, "id" | "oauth_id">, target: AccountIdentity): boolean {
+  if (local.id === target.id) return true;
+  return typeof local.oauth_id === "string" && local.oauth_id.length > 0 && local.oauth_id === target.id;
 }

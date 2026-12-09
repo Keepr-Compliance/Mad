@@ -6,7 +6,7 @@
 import { ipcMain, IpcMainInvokeEvent, shell } from "electron";
 import * as Sentry from "@sentry/electron/main";
 import type { User } from "../types/models";
-import { isSameAccount, serverSetEmail, type AccountIdentity } from "../services/accountIdentity";
+import { isPlaceholderLocalEmail, isSameAccount, serverSetEmail, type AccountIdentity } from "../services/accountIdentity";
 import { getSignInGeneration, isSignInAwaitingSessionWrite } from "../services/signInState";
 
 // Import services
@@ -608,6 +608,18 @@ async function readSdkIdentity(sdkUserId: string): Promise<AccountIdentity | nul
 // BACKLOG-4075: the rule lives in a leaf module so the token write-back uses it too.
 export { isSameAccount };
 
+/**
+ * BACKLOG-4277: the restored user as returned to the renderer. A local user
+ * stored with a placeholder e-mail is returned with the account's own e-mail
+ * when the SDK holds that account and has one. Nothing is written.
+ */
+async function withAccountEmail<T extends { id: string; email: string }>(user: T): Promise<T> {
+  if (!isPlaceholderLocalEmail(user.email, user.id)) return user;
+  if (supabaseService.getAuthUserId() !== user.id) return user;
+  const sdk = await readSdkIdentity(user.id);
+  return sdk?.email ? { ...user, email: sdk.email } : user;
+}
+
 /** BACKLOG-4038: the support form's prefill. Name and email only, never tokens. */
 export interface UserContactResponse {
   success: boolean;
@@ -1077,7 +1089,7 @@ async function handleGetCurrentUser(): Promise<CurrentUserResponse> {
       freshUser = await syncTermsFromCloudToLocal(freshUser, cloudUser);
     }
 
-    const user = freshUser || session.user;
+    const user = await withAccountEmail(freshUser || session.user);
 
     setSyncUserId(user.id);
     // BACKLOG-4040 S3: id only — the scope is persisted to sentry/scope_v3.json in plaintext.

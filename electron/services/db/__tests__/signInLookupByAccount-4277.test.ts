@@ -342,8 +342,8 @@ describe("BACKLOG-4277 provisioning: the same account still finds its own local 
     expect(owned(LEGACY)).toEqual([0, 0, 0]);
   });
 
-  it("S4 legacy local id with the server e-mail set: unified by e-mail, as before", async () => {
-    seedLocalUser(LEGACY, N_EMAIL, "provider-sub-legacy");
+  it("S4 legacy local id carrying the account id, server e-mail set: unified", async () => {
+    seedLocalUser(LEGACY, N_EMAIL, N);
     const r = await provisionDeepLinkSignIn(pendingFrom(tokenUser(N, N_EMAIL, {})));
     expect(r.user.id).toBe(N);
     expect(users().map((u) => u.id)).toEqual([N]);

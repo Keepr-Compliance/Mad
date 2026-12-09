@@ -232,18 +232,21 @@ describe("BACKLOG-3322 deep-link provisioning is one transaction", () => {
     });
   });
 
-  it("D3 email is looked up first: same email under another id and OAuth id gets the session, no UNIQUE throw", () => {
+  it("D3 same email under another id and OAuth id: the account gets its own user and the session, no UNIQUE throw (BACKLOG-4277)", () => {
     const real = seedDb();
     setDb(real);
     const u = deepLinkUser();
     insertUser(real, u.supabaseId, u.email, "legacy-subject");
-    const r = provisionDeepLinkLogin({ ...u, supabaseId: randomUUID() });
-    expect(r.user.id).toBe(u.supabaseId);
-    expect(r.isNewUser).toBe(false);
+    const incomingId = randomUUID();
+    const r = provisionDeepLinkLogin({ ...u, supabaseId: incomingId });
+    expect(r.user.id).toBe(incomingId);
+    expect(r.isNewUser).toBe(true);
+    expect(r.user.email).toBe(`${incomingId}@unknown.local`);
     expect({ users: count(real, "users_local"), sessions: count(real, "sessions") }).toEqual({
-      users: 1,
+      users: 2,
       sessions: 1,
     });
+    expect(real.prepare("SELECT user_id FROM sessions").all()).toEqual([{ user_id: incomingId }]);
   });
 
   it("D4 OAuth id fallback: another email, same (provider, oauth id) -> no second user", () => {
@@ -260,12 +263,12 @@ describe("BACKLOG-3322 deep-link provisioning is one transaction", () => {
     });
   });
 
-  it("D5 legacy id: a user found by email under an old id (with a child row) is migrated; every session is on the Supabase id", async () => {
+  it("D5 legacy id: a user found by (provider, Supabase id) under an old id (with a child row) is migrated; every session is on the Supabase id", async () => {
     const real = seedDb();
     setDb(real);
     const u = deepLinkUser();
     const oldId = randomUUID();
-    insertUser(real, oldId, u.email, "legacy-subject");
+    insertUser(real, oldId, u.email, u.supabaseId);
     real
       .prepare("INSERT INTO sessions (id, user_id, session_token, expires_at) VALUES (?, ?, ?, ?)")
       .run(randomUUID(), oldId, randomUUID(), "2099-01-01");
@@ -326,17 +329,16 @@ describe("BACKLOG-3322 deep-link provisioning is one transaction", () => {
     expect(carrying).toEqual([]);
   });
 
-  it("D8 the legacy-id migration fails (real driver, real UNIQUE conflict): the sign-in still completes on the OLD id, the error is logged not thrown", async () => {
+  it("D8 the legacy-id migration fails (injected): the sign-in still completes on the OLD id, the error is logged not thrown", async () => {
     const real = seedDb();
-    setDb(real);
     const u = deepLinkUser();
     const oldId = randomUUID();
-    // The legacy user, found by email under an id that is not the Supabase id.
-    insertUser(real, oldId, u.email, "legacy-subject");
-    // A different row already holds the Supabase id, so the migration's
-    // `UPDATE users_local SET id = <supabaseId>` hits the primary key and the
-    // real migrateUserIdForUnification throws (and rolls back). Not stubbed.
-    insertUser(real, u.supabaseId, `other-${randomUUID()}@example.test`, "other-subject");
+    // The legacy user, found by (provider, Supabase id) under an id that is not the Supabase id.
+    insertUser(real, oldId, u.email, u.supabaseId);
+    // BACKLOG-4277: a row already holding the Supabase id is now the one the
+    // sign-in uses (found by id), so no migration runs; the migration's
+    // primary-record update is failed by injection instead.
+    setDb(throwingAfter(real, /UPDATE users_local SET id/i));
     (logService.error as jest.Mock).mockClear();
 
     const r = await provisionDeepLinkSignIn(u);
@@ -383,10 +385,10 @@ describe("BACKLOG-3322 deep-link provisioning is one transaction", () => {
     const real = seedDb();
     const u = deepLinkUser();
     const oldId = randomUUID();
-    // The legacy user, found by email under an id that is not the Supabase id.
-    // No row holds the Supabase id, so a LOGIN_FAILED written on it has no
-    // users_local row and the foreign key refuses it.
-    insertUser(real, oldId, u.email, "legacy-subject");
+    // The legacy user, found by (provider, Supabase id) under an id that is not
+    // the Supabase id. No row holds the Supabase id, so a LOGIN_FAILED written
+    // on it has no users_local row and the foreign key refuses it.
+    insertUser(real, oldId, u.email, u.supabaseId);
     // The migration's primary-record update fails (and rolls back), then the
     // provisioning transaction's session insert fails. Injected rather than
     // D8's conflicting row: that row would give the Supabase id a users_local

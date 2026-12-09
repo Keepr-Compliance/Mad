@@ -88,9 +88,9 @@ describe("BACKLOG-4075: token write-back same-account guard", () => {
     return opts!.proceed!;
   }
 
-  it("W1 file has the pre-1507G legacy id, same email: written (BACKLOG-2332)", () => {
+  it("W1 file has the pre-1507G legacy id carrying the account id: written (BACKLOG-2332; BACKLOG-4277: by account id)", () => {
     const proceed = rotate({ id: A, email: A_EMAIL });
-    expect(proceed({ user: { id: LEGACY, email: A_EMAIL } })).toBe(true);
+    expect(proceed({ user: { id: LEGACY, email: A_EMAIL, oauth_id: A } })).toBe(true);
     expect(sentry.captureMessage).not.toHaveBeenCalled();
   });
 
@@ -127,10 +127,16 @@ describe("BACKLOG-4075: token write-back same-account guard", () => {
     expect(proceed({ user: { id: B, email: A_EMAIL } })).toBe(false);
   });
 
-  it("W5 legacy-id file, email differs only by case and a leading space: written", () => {
+  it("W5 legacy-id file carrying the account id, email differs: written", () => {
     const proceed = rotate({ id: A, email: ` ${A_EMAIL.toUpperCase()}` });
-    expect(proceed({ user: { id: LEGACY, email: A_EMAIL } })).toBe(true);
+    expect(proceed({ user: { id: LEGACY, email: A_EMAIL, oauth_id: A } })).toBe(true);
     expect(sentry.captureMessage).not.toHaveBeenCalled();
+  });
+
+  it("W7 legacy-id file with the same email and another oauth_id: not written (BACKLOG-4277: e-mail does not identify)", () => {
+    const proceed = rotate({ id: A, email: A_EMAIL });
+    expect(proceed({ user: { id: LEGACY, email: A_EMAIL, oauth_id: "provider-sub-legacy" } })).toBe(false);
+    expect(proceed({ user: { id: LEGACY, email: A_EMAIL } })).toBe(false);
   });
 
   it("W6 different ids and both emails empty: not written (empty email never matches)", () => {
