@@ -2058,7 +2058,10 @@ def selftest(green_ok=False):
         if got != want:
             bad.append(f'{name}: got {got} ({line[:100]})')
     for name, raw, stage, fx, want in cases:
-        got, line = report(raw, stage, fx)
+        try:   # a reader that throws on a case is a named failure of that case, not an exit of the self-test
+            got, line = report(raw, stage, fx)
+        except Exception as exc:
+            got, line = None, f'CRASH {type(exc).__name__}: {exc}'
         if green_ok:
             got = True
         if got != want:
