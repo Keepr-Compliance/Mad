@@ -11,7 +11,7 @@ import { User, SubscriptionTier, Subscription } from "../types/models";
 import type { AuditLogEntry } from "./auditService";
 import logService from "./logService";
 import sessionService from "./sessionService";
-import { isSameAccount } from "./accountIdentity";
+import { isSameAccount, serverSetEmail } from "./accountIdentity";
 import { writePreferencesCopy } from "./preferencesMirror";
 import { supabaseNetFetch } from "./supabaseNetFetch";
 
@@ -731,11 +731,8 @@ class SupabaseService {
         // or the same-account rule (a pre-1507G file keeps its legacy local id,
         // so a bare id compare would skip every rotation for it: BACKLOG-2332).
         const rotatedFor = session.user;
-        const rotatedEmail =
-          rotatedFor.email ||
-          (typeof (rotatedFor.user_metadata as Record<string, unknown> | undefined)?.email === "string"
-            ? ((rotatedFor.user_metadata as Record<string, unknown>).email as string)
-            : null);
+        // BACKLOG-4277: the auth user's own e-mail only.
+        const rotatedEmail = serverSetEmail(rotatedFor);
         void sessionService
           .updateSession(
             {

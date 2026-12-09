@@ -250,14 +250,15 @@ CREATE FUNCTION pg_temp.req_live() RETURNS boolean LANGUAGE sql VOLATILE AS $h$
   SELECT (SELECT r.expires_at > now() FROM public.mcp_authorization_requests r WHERE r.id = pg_temp.tx('RQ'))
 $h$;
 -- a fresh pending request claimed by A (DIRECT: a copy of RQ with a new 22-character id); its liveness by key
-CREATE FUNCTION pg_temp.req_copy(k text) RETURNS text LANGUAGE plpgsql AS $h$
-DECLARE v text := public._mcp_b64url(uuid_send(gen_random_uuid()));
+-- (plpgsql: the parameter and local are not named k or v, the columns of t_txt its ON CONFLICT names)
+CREATE FUNCTION pg_temp.req_copy(p_key text) RETURNS text LANGUAGE plpgsql AS $h$
+DECLARE v_id text := public._mcp_b64url(uuid_send(gen_random_uuid()));
 BEGIN
   INSERT INTO public.mcp_authorization_requests
-  SELECT (jsonb_populate_record(r, jsonb_build_object('id', v, 'expires_at', now() + interval '10 minutes'))).*
+  SELECT (jsonb_populate_record(r, jsonb_build_object('id', v_id, 'expires_at', now() + interval '10 minutes'))).*
     FROM public.mcp_authorization_requests r WHERE r.id = pg_temp.tx('RQ');
-  INSERT INTO pg_temp.t_txt VALUES (k, v) ON CONFLICT (k) DO UPDATE SET v = excluded.v;
-  RETURN v;
+  INSERT INTO pg_temp.t_txt VALUES (p_key, v_id) ON CONFLICT (k) DO UPDATE SET v = excluded.v;
+  RETURN v_id;
 END $h$;
 CREATE FUNCTION pg_temp.live_req(k text) RETURNS boolean LANGUAGE sql VOLATILE AS $h$
   SELECT (SELECT r.expires_at > now() FROM public.mcp_authorization_requests r WHERE r.id = pg_temp.tx(k))

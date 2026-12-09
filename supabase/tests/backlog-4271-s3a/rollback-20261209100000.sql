@@ -2,8 +2,8 @@
 -- Undoes supabase/migrations/20261209100000_backlog_4271_message_scope_setting.sql: puts back the statements of _cloud_message_scope_gate (20261203100000), get_my_cloud_autosave_state
 -- (20261123100000) and set_my_cloud_autosave (20261203100000) byte for byte with their grants, drops the new functions,
 -- tables, columns and constraint, and removes the ledger row.
--- Pre-check: every body is the one 20261209100000 wrote; no stored level other than 'deal'; no owed purge; no due notice. Else
--- nothing changes. Post-check: the three old bodies; the new objects gone; no ledger row.
+-- Pre-check: every body is the one 20261209100000 wrote (checked first, so a database without it is refused before a new table is
+-- named); no stored level other than 'deal'; no owed purge; no due notice. Else nothing changes. Post-check: the three old bodies; the new objects gone; no ledger row.
 -- One transaction. lock_timeout 3s first.
 SET LOCAL lock_timeout = '3s';
 DO $pre4271s3arb$
@@ -31,6 +31,10 @@ BEGIN
   IF v IS DISTINCT FROM '33a50469afc6e47d787b85e172db87aa' THEN bad := bad || ('cloud_account_notice_claim ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_account_notice_done(uuid,integer,text,text)'));
   IF v IS DISTINCT FROM '926c4e6f0307e4d8e2f9f1dfee5b489e' THEN bad := bad || ('cloud_account_notice_done ' || coalesce(v, 'missing')); END IF;
+  -- bodies first: a database without 20261209100000 (its tables absent) is refused here, before any statement names a new table
+  IF cardinality(bad) > 0 THEN
+    RAISE EXCEPTION 'ROLLBACK 20261209100000 REFUSED, nothing changed: %', bad;
+  END IF;
   IF EXISTS (SELECT 1 FROM public.cloud_autosave_settings s WHERE s.message_scope <> 'deal') THEN
     bad := bad || 'a level other than deal is stored'::text;
   END IF;
