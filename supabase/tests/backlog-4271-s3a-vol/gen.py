@@ -1642,7 +1642,7 @@ def static_problems(outs):
                 bad.append(f'{n}: the purge did-work rule is not intact')
         if n == 'vol-m-scan' and ('/*VOL:scan_pcs*/' not in text or '/*VOL:scan_octet*/' not in text or '/*VOL:scan_links*/' not in text):
             bad.append(f'{n}: the scans are not all there')
-        if n == 'vol-setup' and ('/*VOL:deal*/' not in text or 'cloud_upsert_deal' not in text or "md5('fx4271vol-user-' || k)::uuid" not in text or "md5('fx4271vol-org')::uuid" not in text):
+        if n == 'vol-setup' and ('/*VOL:deal*/' not in text or 'public.cloud_upsert_deal(%L::uuid' not in text or "md5('fx4271vol-user-' || k)::uuid" not in text or "md5('fx4271vol-org')::uuid" not in text):
             bad.append(f'{n}: the fixed ids or the deal are not there')
         if n == 'vol-teardown' and ('ANY ($1)' in text or 'FROM pg_catalog.pg_attribute' in text):
             bad.append(f'{n}: the all-columns scan is back inside the deleting transaction')
