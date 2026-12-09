@@ -148,6 +148,14 @@ function setup(options: {
             ? { status: "ok", session: { user: options.storedUser, sessionToken: "t" } }
             : { status: "none" },
       ),
+      // BACKLOG-4274 (L2b): the stored-lock read at database open answers what the stored file holds.
+      peekPreviousSessionForLockDecision: jest.fn().mockResolvedValue(
+        options.storedUnreadable
+          ? { status: "unreadable" }
+          : options.storedUser
+            ? { status: "ok", session: { user: options.storedUser, sessionToken: "t" } }
+            : { status: "none" },
+      ),
     },
   }));
 

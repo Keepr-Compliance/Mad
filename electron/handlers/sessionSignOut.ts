@@ -145,7 +145,8 @@ export function resetMailboxReachabilityOnLogout(): void {
     });
 }
 
-export type SignOutReason = "user" | "idle" | "expired" | "invalid";
+/** BACKLOG-4274 (L2b): "hold_ended" — the background hold of a Keepr Cloud session on a Mac ended (windowLock/backgroundHold.ts). */
+export type SignOutReason = "user" | "idle" | "expired" | "invalid" | "hold_ended";
 
 /**
  * Tokens this process has already signed out. When the renderer reacts to an

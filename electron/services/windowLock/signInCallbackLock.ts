@@ -92,18 +92,28 @@ export interface SignInCallbackLock {
   end(): void;
 }
 
-let inFlight = 0;
+/** Start time of each running sign-in callback (milliseconds, `Date.now()`). */
+const running = new Set<{ startedAt: number }>();
 
-/** How many sign-in callbacks are running now. */
-export function signInCallbacksInFlight(): number {
-  return inFlight;
+/**
+ * How many sign-in callbacks are running now. With `maxAgeMs`, only those that
+ * began no more than `maxAgeMs` ago: a callback that has run longer than that
+ * is not counted (a hung one does not hold anything up for ever).
+ */
+export function signInCallbacksInFlight(maxAgeMs?: number): number {
+  if (maxAgeMs === undefined) return running.size;
+  const now = Date.now();
+  let young = 0;
+  for (const entry of running) if (now - entry.startedAt <= maxAgeMs) young += 1;
+  return young;
 }
 
 /** Read the lock once, for one sign-in callback. Call `end()` when the callback returns. */
 export function beginSignInCallback(): SignInCallbackLock {
   const locked = isWindowLocked() === true;
   let ended = false;
-  inFlight += 1;
+  const entry = { startedAt: Date.now() };
+  running.add(entry);
   return Object.freeze({
     locked,
     refusesLegacyFormat: () => locked,
@@ -114,7 +124,7 @@ export function beginSignInCallback(): SignInCallbackLock {
     end: () => {
       if (ended) return;
       ended = true;
-      inFlight = Math.max(0, inFlight - 1);
+      running.delete(entry);
     },
   });
 }

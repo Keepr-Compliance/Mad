@@ -30,6 +30,8 @@ export type HoldLockReason = "idle" | "day";
 export type CloudOnHereReader = (userId: string) => boolean | null;
 
 let reader: CloudOnHereReader | null = null;
+/** BACKLOG-4274 (L2b): the last definite answer per user in this process (memory only). */
+const lastDefinite = new Map<string, boolean>();
 
 /** Installed once by the cloud sync engine. */
 export function installCloudOnHereReader(next: CloudOnHereReader): void {
@@ -39,6 +41,39 @@ export function installCloudOnHereReader(next: CloudOnHereReader): void {
 /** Test seam. */
 export function resetCloudOnHereReaderForTests(): void {
   reader = null;
+  lastDefinite.clear();
+}
+
+/**
+ * BACKLOG-4274 (L2b): session tokens this process itself signed in or
+ * unlocked (a successful sign-in save), whose hold flag was first written
+ * here. The first hold check does not apply the start rule to them (that rule
+ * is for a session stored by an EARLIER process). A session restored after a
+ * restart is never in this set. Memory only; a restart starts empty.
+ */
+const startDecidedTokens = new Set<string>();
+
+export function noteHoldStartDecided(token: string | null | undefined): void {
+  if (typeof token === "string" && token) startDecidedTokens.add(token);
+}
+
+export function holdStartDecided(token: string): boolean {
+  return startDecidedTokens.has(token);
+}
+
+/** Test seam. */
+export function resetHoldStartDecidedForTests(): void {
+  startDecidedTokens.clear();
+}
+
+/**
+ * BACKLOG-4274 (L2b): the last definite answer `cloudOnHereFor` gave for this
+ * user in this process, or null when it never gave one. Used only where no
+ * stored flag can be read (a sign-in whose session is not saved yet).
+ */
+export function lastKnownCloudOnHereFor(userId: string): boolean | null {
+  const known = lastDefinite.get(userId);
+  return known === undefined ? null : known;
 }
 
 /** Keepr Cloud on here for this user: true, false, or null when the read cannot answer. Never throws. */
@@ -46,7 +81,9 @@ export function cloudOnHereFor(userId: string): boolean | null {
   if (!reader) return null;
   try {
     const answer = reader(userId);
-    return answer === true ? true : answer === false ? false : null;
+    const definite = answer === true ? true : answer === false ? false : null;
+    if (definite !== null) lastDefinite.set(userId, definite);
+    return definite;
   } catch {
     return null;
   }

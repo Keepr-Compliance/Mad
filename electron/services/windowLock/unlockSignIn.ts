@@ -10,8 +10,8 @@
  * screen's sign-out and `lock:get-state`.
  *
  * The lock ends (`clearWindowLock`) only here: after a same-account sign-in
- * whose session file was saved, and after the lock screen's sign-out removed
- * the stored session.
+ * whose session file was saved, and after the lock screen's sign-out (or the
+ * end of the background hold, BACKLOG-4274 L2b) removed the stored session.
  *
  * The locked account is read with `peekSession` (no delete, no rewrite):
  * `loadSession` deletes a file past its expiry time.
@@ -27,6 +27,7 @@ import { resetDroppedPushLog } from "./mainWindowGuards";
 import { LOCKED_SIGN_IN_ERROR_CODES, type WindowLockView } from "../../types/ipc/window-api-lock";
 import { isSessionFileAwaitingWrite } from "../sessionFileState";
 import { signOutLocalSession } from "../../handlers/sessionSignOut";
+import { stopHeldWorkBeforeSignOut } from "./backgroundHold";
 
 /** Whether the lock screen names whose Keepr it is. Owner decision F-L8; default: not shown. */
 export const LOCK_SCREEN_SHOWS_ACCOUNT = false;
@@ -121,10 +122,19 @@ export async function restoreLockedSdkSession(snapshot: SdkSnapshot | null): Pro
       void logService.warn("[WindowLock] refused sign-in: no stored cloud session to restore", "WindowLock");
       return;
     }
+    // The locked account's stored session is gone (a hold end signed it out while this
+    // sign-in ran): there is no account to put the cloud session back for.
+    const gone = async (): Promise<boolean> => (await sessionService.peekSession()).status === "none";
+    if (await gone()) {
+      void logService.info("[WindowLock] refused sign-in: the locked account was signed out; cloud session not restored", "WindowLock");
+      return;
+    }
     await supabaseService.getClient().auth.setSession({
       access_token: tokens.accessToken,
       refresh_token: tokens.refreshToken,
     });
+    // It may have been signed out while the restore ran: this computer's session only.
+    if (await gone()) await supabaseService.getClient().auth.signOut({ scope: "local" });
   } catch (error) {
     void logService.warn("[WindowLock] refused sign-in: restoring the cloud session failed", "WindowLock", {
       error: error instanceof Error ? error.message : "Unknown error",
@@ -185,6 +195,9 @@ export function finishLockedSignIn(
 export async function signOutFromLockScreen(deps: UnlockDeps = defaultDeps): Promise<{ success: boolean }> {
   if (!isWindowLocked()) return { success: false };
   try {
+    // BACKLOG-4274 (L2b): background work stops and this computer's cloud session ends (local scope) before the
+    // stored session is removed.
+    await stopHeldWorkBeforeSignOut();
     const peek = await sessionService.peekSession();
     if (peek.status === "ok") {
       const { sessionToken, user } = peek.session;
@@ -213,6 +226,28 @@ export async function signOutFromLockScreen(deps: UnlockDeps = defaultDeps): Pro
     });
     return { success: false };
   }
+}
+
+/**
+ * BACKLOG-4274 (L2b): the last step of a background-hold end
+ * (`backgroundHold.ts`): the lock ends and the window reloads to the sign-in
+ * screen, only once no stored session is left. False (still locked) when the
+ * window is not locked or a stored session file is still there (readable or not).
+ */
+export async function endLockAfterHoldEnd(deps: UnlockDeps = defaultDeps): Promise<boolean> {
+  if (!isWindowLocked()) return false;
+  try {
+    const after = await sessionService.peekSession();
+    if (after.status !== "none") {
+      void logService.warn("[WindowLock] background hold ended but a stored session is left; still locked", "WindowLock");
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  void logService.info("[WindowLock] background hold ended; lock cleared to the sign-in screen", "WindowLock");
+  endLock(deps);
+  return true;
 }
 
 /**
