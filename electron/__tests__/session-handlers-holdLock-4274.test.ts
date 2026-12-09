@@ -397,12 +397,22 @@ describe("BACKLOG-4274 L2a: start order (security review finding 2)", () => {
   it("R2 the catch fallback with stored lock state: no user", async () => {
     setupReturningUserMocks(createMockSession({ backgroundHold: true, windowAuthorizedAt: now - 3600_000, lastInputAt: now - 60_000 }));
     mockDbGetSessionTimes.mockReturnValue(freshRow);
-    // The hold check passes; the session is locked on disk by the time the fallback runs.
+    // The hold check passes (this process already has activity for the session, not idle); the session is
+    // locked on disk by the time the fallback runs.
+    const security = jest.requireMock("../services/sessionSecurityService").default as Record<string, unknown>;
+    security.getLastActivity = () => now;
+    security.holdIdleExceeded = () => false;
     mockDbValidateSession.mockRejectedValue(new Error("db failed"));
     mockPeekSession.mockResolvedValue({ status: "ok", session: lockedStored() });
-    const result = (await handlers["auth:get-current-user"]()) as { success: boolean; user?: unknown };
-    expect(result.user).toBeUndefined();
-    expect(isWindowLocked()).toBe(true);
+    try {
+      const result = (await handlers["auth:get-current-user"]()) as { success: boolean; user?: unknown };
+      expect(mockDbValidateSession).toHaveBeenCalled(); // the hold check passed; the error fallback answered
+      expect(result.user).toBeUndefined();
+      expect(isWindowLocked()).toBe(true);
+    } finally {
+      delete security.getLastActivity;
+      delete security.holdIdleExceeded;
+    }
   });
 
   it("R3 fresh process, stored hold flag, no last-input time: locked before any user", async () => {
