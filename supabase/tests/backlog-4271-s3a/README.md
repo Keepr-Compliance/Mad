@@ -73,7 +73,7 @@ Mutants (`MUTANTS` in gen.py; the units each must turn red):
 - `and_not_or` (set_my_cloud_autosave, md5 `ad712e7057f716697cf29f21643b5e40`): AND in place of OR between the terms -> PURGE1_batched_turn_off, TERM1_rows_boundary, TERM2_bytes_boundary, TERM3_either_term, TERM5_files_count
 - `bytes_without_job` (set_my_cloud_autosave, md5 `35071f1f0219e3ec64828661863e7eee`): the parentheses dropped: bytes over sends to the purge without a live job -> OFF2_reset_on_turn_off, PURGE2_no_live_job_in_call, R1_turn_off_deletes_in_call, TERM4_no_live_job
 - `rows_without_job` (set_my_cloud_autosave, md5 `08ccae4dc28c51d06675730641445d41`): rows over sends to the purge without a live job -> TERM4_no_live_job
-- `rows_across_owners` (set_my_cloud_autosave, md5 `ac276da9952447b1664916e67a29013c`): the row count taken across owners (bounded to this stage's fixture owners, so the volume fixture is never read) -> TERM6_owner_rows_only
+- `rows_across_owners` (set_my_cloud_autosave, md5 `ac276da9952447b1664916e67a29013c`): the row count taken across owners (bounded to this stage's fixture owners, so the volume fixture is never read) -> TERM5_files_count, TERM6_owner_rows_only
 - `purge_all_owners` (cloud_off_purge, md5 `81953c05ce5e0b4c597d23630ce8ecca`): the purge batch not keyed by the owner (keyed by every fixture owner of this stage, so the volume fixture is never read; another owner's row, first in key order, is deleted) -> PURGE1_batched_turn_off
 
 C6 variants: `clean`, `grant_setter_anon`, `grant_purge_authenticated`, `helper_public`, `notices_rls_off`, `purges_select_authenticated`, `column_write_authenticated`, `purge_names_settings`, `setter_not_definer`, `step_written_elsewhere`, `run_twice`.
