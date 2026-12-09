@@ -140,7 +140,7 @@ describe("BACKLOG-4148 the browser sign-in stamps last_login_at", () => {
   });
 
   it("L4 a legacy-id user whose migration failed: the stamp lands on the id the row really has", async () => {
-    mockUsers.getUserByEmailSync.mockReturnValue(seed(LEGACY_ID, null));
+    mockUsers.getUserByOAuthIdSync.mockReturnValue(seed(LEGACY_ID, null)); // BACKLOG-4277: found by (provider, account id)
     mockUsers.migrateUserIdForUnification.mockRejectedValue(new Error("UNIQUE"));
     const r = await provisionDeepLinkSignIn(u);
     expect(stamps).toEqual([{ id: LEGACY_ID, inTx: true }]);
