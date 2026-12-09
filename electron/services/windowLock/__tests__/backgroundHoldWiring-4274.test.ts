@@ -46,7 +46,7 @@ it("W3 the sign-in save sets the flag after a confirmed save", () => {
   const src = read("electron/services/signInState.ts");
   const saved = src.slice(src.indexOf("    if (saved) {"), src.indexOf("      return true;", src.indexOf("    if (saved) {")));
   expect(saved.indexOf("markSignInSessionWritten();")).toBeGreaterThan(-1);
-  expect(saved.indexOf("await markBackgroundHoldIfCloudOn(attemptData.user?.id);")).toBeGreaterThan(
+  expect(saved.indexOf("await markBackgroundHoldIfCloudOn(attemptData.user?.id, undefined, { signedInHere: true });")).toBeGreaterThan(
     saved.indexOf("markSignInSessionWritten();"),
   );
 });

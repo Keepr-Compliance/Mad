@@ -17,8 +17,12 @@
  * S5 the SAME process after the save: the first hold check (get-current-user's
  *    lockIfHoldDue) keeps the window open — the newly written flag is not
  *    read as a stored lock state.
- * S6 the database-ready set site on a file saved before the flag existed: the
- *    first hold check in that process keeps the window open too.
+ * S6 the database-ready set site on a file saved before the flag existed (no
+ *    last-input time): the first hold check locks ("input unknown").
+ * S7 a restarted session stored WITHOUT the flag: the flag set at
+ *    database-ready (or on a Keepr Cloud turn-on/retry) does not let the first
+ *    hold check skip the stored state: last input 31 min old -> locked; last
+ *    sign-in 25 h old -> locked.
  */
 const mockDisk = new Map<string, string>();
 jest.mock("fs", () => ({
@@ -190,7 +194,7 @@ it("S5 same process, right after the sign-in save: the first hold check keeps th
   expect(r).toMatchObject({ locked: false, due: false });
 });
 
-it("S6 database-ready set site on an older file (no flag, no last input): the first hold check keeps the window open", async () => {
+it("S6 database-ready set site on an older file (no flag, no last input): the first hold check locks (input unknown)", async () => {
   setPlatform("darwin");
   /* eslint-disable @typescript-eslint/no-require-imports */
   const { installCloudOnHereReader } = require("../holdRules");
@@ -211,6 +215,57 @@ it("S6 database-ready set site on an older file (no flag, no last input): the fi
   installCloudOnHereReader(() => true);
   const r = await firstHoldCheckAfter(() => markBackgroundHoldForStoredUser());
   expect(r.stored?.backgroundHold).toBe(true);
+  expect(r).toMatchObject({ locked: true, due: true });
+});
+
+/** Process 1 stores a session without the flag; the app restarts; L2a decides at database open; then the set site. */
+async function restartedWithoutFlag(stored: { lastInputAt?: number; windowAuthorizedAt?: number }): Promise<{ startDecision: string; locked: boolean; due: boolean }> {
+  setPlatform("darwin");
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const first = require("../../sessionService").default;
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const now = Date.now();
+  expect(
+    await first.saveSession({
+      user: { id: USER, email: "sf1@example.com" },
+      sessionToken: "tok-s7",
+      provider: "google",
+      expiresAt: now + 24 * 3600_000,
+      createdAt: now,
+      supabaseTokens: { access_token: "a", refresh_token: "r" },
+      ...stored,
+    }),
+  ).toBe(true);
+  expect(decode()?.backgroundHold).toBeUndefined();
+  freshModules(); // restart
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const { installCloudOnHereReader } = require("../holdRules");
+  const { applyStoredWindowLockAtDatabaseOpen, lockIfHoldDue } = require("../holdTriggers");
+  const { markBackgroundHoldForStoredUser } = require("../backgroundHold");
+  const { isWindowLocked } = require("../lockState");
+  const sessionService = require("../../sessionService").default;
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  installCloudOnHereReader(() => true);
+  const startDecision = await applyStoredWindowLockAtDatabaseOpen();
+  await markBackgroundHoldForStoredUser(); // database-ready (and the turn-on / retry site)
+  const peek = await sessionService.peekSession();
+  const row = { user_id: USER, created_at: new Date(now).toISOString(), expires_at: new Date(now + 23 * 3600_000).toISOString() };
+  const due = await lockIfHoldDue(peek.session, () => row);
+  return { startDecision, locked: isWindowLocked(), due };
+}
+
+it("S7a restarted, no stored flag, last input 31 min old: locked at the first hold check", async () => {
+  const r = await restartedWithoutFlag({ lastInputAt: Date.now() - 31 * 60_000 });
+  expect(r).toMatchObject({ locked: true, due: true });
+});
+
+it("S7b restarted, no stored flag, last sign-in 25 h old: locked at the first hold check", async () => {
+  const r = await restartedWithoutFlag({ lastInputAt: Date.now() - 60_000, windowAuthorizedAt: Date.now() - 25 * 3600_000 });
+  expect(r).toMatchObject({ locked: true, due: true });
+});
+
+it("S7c restarted, no stored flag, recent input and sign-in: stays open (the other side)", async () => {
+  const r = await restartedWithoutFlag({ lastInputAt: Date.now() - 60_000, windowAuthorizedAt: Date.now() - 3600_000 });
   expect(r).toMatchObject({ locked: false, due: false });
 });
 

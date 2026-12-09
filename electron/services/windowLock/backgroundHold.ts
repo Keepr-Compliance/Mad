@@ -278,10 +278,12 @@ export function resetBackgroundHoldForTests(): void {
  * Store `backgroundHold: true` for this user when the Keepr Cloud row reads ON
  * (a direct read; database open, not quitting). Only into this user's file,
  * never over an ending hold. False when nothing was written. Never throws.
+ * `signedInHere`: only the sign-in / unlock save passes it.
  */
 export async function markBackgroundHoldIfCloudOn(
   userId: string | null | undefined,
   deps: BackgroundHoldDeps = defaultBackgroundHoldDeps(),
+  opts: { signedInHere?: boolean } = {},
 ): Promise<boolean> {
   try {
     if (deps.platform !== "darwin" || !userId) return false;
@@ -297,9 +299,10 @@ export async function markBackgroundHoldIfCloudOn(
         },
       },
     );
-    // This process decided this session's start without the flag (it was just signed in, or started before the
-    // flag existed): the first hold check must not treat the newly written flag as a stored lock state.
-    if (written) noteHoldStartDecided(token);
+    // Only a session this process just signed in or unlocked (saveSignInSession) is not a stored session for the
+    // first hold check. Every other set site (database-ready, turn-on) leaves a restored session to the stored
+    // state (last input, last sign-in, lock marker).
+    if (written && opts.signedInHere === true) noteHoldStartDecided(token);
     return written;
   } catch (error) {
     void logService.warn("[WindowLock] background hold flag not written", "WindowLock", {

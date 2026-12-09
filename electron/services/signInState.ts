@@ -195,7 +195,7 @@ export async function saveSignInSession(
       // BACKLOG-4274 (L2b): a sign-in save replaces session.json without the background-hold flag. Set it again
       // at once from the Keepr Cloud row (only when the row reads on; a Mac only; never throws), so a lock and a
       // restart right after this sign-in keep the hold.
-      await markBackgroundHoldIfCloudOn(attemptData.user?.id);
+      await markBackgroundHoldIfCloudOn(attemptData.user?.id, undefined, { signedInHere: true });
       // BACKLOG-4274 (L3p): only now, with the new session saved, ask the portal to revoke this
       // user's other desktop sessions, with the token that was just saved. Not awaited; never
       // throws; runs for every sign-in, at the lock screen or not.
