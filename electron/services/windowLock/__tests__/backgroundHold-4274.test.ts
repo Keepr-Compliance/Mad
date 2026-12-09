@@ -278,6 +278,17 @@ describe("K3-K6 restore", () => {
     expect(mockAuth.signOut).toHaveBeenCalledWith({ scope: "local" });
   });
 
+  it("K5e an earlier restore's held-by-main mark does not outlive a mismatch", async () => {
+    const { w, deps } = world();
+    expect(await checkHeldSession({ allowUnlockedRestore: false, poll: false }, deps)).toBe("restored");
+    expect(isHeldByMain(TOKEN, USER, "darwin")).toBe(true);
+    w.cloudUser = null; // the cloud session was lost; the next restore names another user
+    w.restoreAnswer = { userId: OTHER, error: null };
+    expect(await checkHeldSession({ allowUnlockedRestore: false, poll: false }, deps)).toBe("other-account");
+    expect(isHeldByMain(TOKEN, USER, "darwin")).toBe(false);
+    expect(w.cloudUser).toBeNull();
+  });
+
   it("K5d a sign-in callback that began during the restore keeps its own cloud session", async () => {
     const { w, deps } = world({ restoreAnswer: { userId: OTHER, error: null } });
     const restore = deps.setCloudSession;
