@@ -1733,6 +1733,8 @@ def selftest(green_ok=False):
              "-- FIXTURE THRESHOLD:", "-- FIXTURE THRESHOLD WAS HERE:"),
             ('a statement that cannot run in a transaction', MIG, 'CREATE INDEX IF NOT EXISTS cloud_account_notices_user_idx',
              'CREATE INDEX CONCURRENTLY IF NOT EXISTS cloud_account_notices_user_idx')]
+    if THRESHOLD is not None:   # no placeholder refusal exists to remove
+        muts = [m for m in muts if not m[0].startswith('placeholder')]
     for name, p, a, b in muts:
         t = dict(OUTS)
         if a not in t[p]:
