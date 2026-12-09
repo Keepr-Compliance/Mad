@@ -13,6 +13,10 @@
  *    check as the `shell:open-external` handler); everything else is denied.
  *    This applies whether or not the window is locked.
  *
+ * 3. BACKLOG-4274 (L2a): navigation guard. While the window is locked the
+ *    main window's document cannot navigate (`will-navigate` is prevented);
+ *    the lock's own reload is not a navigation and still runs.
+ *
  * Called from `createWindow()` in main.ts for every main window it builds.
  */
 import { isAllowedWhileLocked } from "./ipcLockPolicy";
@@ -23,6 +27,7 @@ const MAX_EXTERNAL_URL_LENGTH = 2000;
 export interface GuardedWebContents {
   send(channel: string, ...args: unknown[]): void;
   setWindowOpenHandler(handler: (details: { url: string }) => { action: "deny" } | { action: "allow" }): void;
+  on?(event: "will-navigate", listener: (event: { preventDefault(): void }) => void): unknown;
 }
 
 export interface GuardedWindow {
@@ -97,8 +102,17 @@ export function attachWindowOpenPolicy(webContents: GuardedWebContents, deps: Pi
   });
 }
 
-/** Both guards, for a main window. */
+/** While locked, the document cannot navigate. */
+export function attachLockedNavigationGuard(webContents: GuardedWebContents, deps: Pick<GuardDeps, "isLocked">): void {
+  if (typeof webContents.on !== "function") return;
+  webContents.on("will-navigate", (event) => {
+    if (deps.isLocked()) event.preventDefault();
+  });
+}
+
+/** The guards, for a main window. */
 export function attachMainWindowLockGuards(win: GuardedWindow, deps: GuardDeps): void {
   attachPushFilter(win.webContents, deps);
   attachWindowOpenPolicy(win.webContents, deps);
+  attachLockedNavigationGuard(win.webContents, deps);
 }

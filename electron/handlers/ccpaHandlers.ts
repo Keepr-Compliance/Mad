@@ -29,6 +29,8 @@ import { dbTransaction } from "../services/db/core/dbConnection";
 import { resolveAttachmentAuditUserId } from "../services/db/attachmentOpenSql";
 import { isAuditNotRecorded } from "../services/dealChangeAudit";
 import { onPrivacyGateChanged } from "../services/deviceProfile/deviceProfileService";
+import { windowLockCount } from "../services/windowLock/lockState";
+import { whileWaitingOnDialog } from "../utils/busyContext";
 
 /**
  * BACKLOG-3339: shown when the data file was saved but the export could not
@@ -108,16 +110,21 @@ export function registerCcpaHandlers(): void {
       const dateStr = new Date().toISOString().split("T")[0];
       const defaultFilename = `keepr-data-export-${dateStr}.json`;
 
-      const dialogResult = await dialog.showSaveDialog(
-        win || BrowserWindow.getFocusedWindow()!,
-        {
-          title: "Export Your Data (CCPA)",
-          defaultPath: defaultFilename,
-          filters: [{ name: "JSON Files", extensions: ["json"] }],
-        },
+      // BACKLOG-4274 (L2a): the open sheet does not hold off the window lock; a lock while it is open
+      // discards the chosen path (nothing is gathered or written).
+      const lockCountAtOpen = windowLockCount();
+      const dialogResult = await whileWaitingOnDialog(event, () =>
+        dialog.showSaveDialog(
+          win || BrowserWindow.getFocusedWindow()!,
+          {
+            title: "Export Your Data (CCPA)",
+            defaultPath: defaultFilename,
+            filters: [{ name: "JSON Files", extensions: ["json"] }],
+          },
+        ),
       );
 
-      if (dialogResult.canceled || !dialogResult.filePath) {
+      if (dialogResult.canceled || !dialogResult.filePath || windowLockCount() !== lockCountAtOpen) {
         return { success: false, error: "Export cancelled by user" };
       }
 

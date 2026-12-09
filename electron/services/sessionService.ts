@@ -40,6 +40,26 @@ interface SessionData {
   // an offline launch can use it. Read and written only by preferencesMirror.ts.
   // Cleared with the session file on sign-out / expiry.
   preferencesCopy?: PreferencesCopy;
+  // BACKLOG-4274 (L2a): the window lock. See windowLock/holdRules.ts.
+  // backgroundHold: Keepr Cloud is on here for this user (a Mac), read from
+  //   the user's own settings row; such a session is locked, not signed out.
+  // windowAuthorizedAt: the last sign-in (every full save); the 24-hour lock counts from it.
+  // lockedAt / lockReason: the window was locked (a restart comes up locked).
+  // lastInputAt: the last window input, written at most every 5 minutes.
+  backgroundHold?: boolean;
+  windowAuthorizedAt?: number;
+  lockedAt?: number;
+  lockReason?: "idle" | "day";
+  lastInputAt?: number;
+}
+
+/**
+ * BACKLOG-4274 (L2a): a hold session (flag stored, on a Mac) is not deleted at
+ * its 24-hour expiry by `loadSession`: the window is locked instead
+ * (`windowLock/holdTriggers.ts`), and work that runs while locked reads it.
+ */
+function keptPastExpiry(session: SessionData, platform: string = process.platform): boolean {
+  return platform === "darwin" && session.backgroundHold === true;
 }
 
 /**
@@ -323,7 +343,11 @@ export class SessionService {
       // clear queued ahead of it has run, whether it may still write.
       if (opts?.proceed && !opts.proceed()) return false;
       this.generation++;
-      const ok = await this._writeSession(sessionData);
+      // BACKLOG-4274 (L2a): a full save is a sign-in; the 24-hour window lock counts from it.
+      const ok = await this._writeSession({
+        ...sessionData,
+        windowAuthorizedAt: sessionData.windowAuthorizedAt ?? Date.now(),
+      });
       // BACKLOG-4076: the sign-in write ends the "previous session on disk"
       // window inside this critical section, so the next queued op (a token
       // write-back) already reads the new file. Only a write that succeeded.
@@ -408,7 +432,7 @@ export class SessionService {
       const { session, needsMigration } = result;
 
       // Check if session is expired (absolute timeout)
-      if (session.expiresAt && Date.now() > session.expiresAt) {
+      if (session.expiresAt && Date.now() > session.expiresAt && !keptPastExpiry(session)) {
         await logService.info("Session expired, clearing...", "SessionService");
         await this._clearSessionInternal();
         return null;
@@ -477,6 +501,34 @@ export class SessionService {
       // BACKLOG-4076: the file holds the previous user while a sign-in waits
       // for its session write; the caller tries again on its next tick.
       if (isSessionFileAwaitingWrite()) return { status: "unreadable" as const };
+      try {
+        const fileContent = await fs.readFile(this.getSessionFilePath(), "utf8");
+        const result = this.decryptSessionData(fileContent);
+        if (!result) return { status: "unreadable" as const };
+        return { status: "ok" as const, session: result.session };
+      } catch (error: unknown) {
+        if (error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOENT") {
+          return { status: "none" as const };
+        }
+        return { status: "unreadable" as const };
+      }
+    });
+  }
+
+  /**
+   * BACKLOG-4274 (L2a): the session stored on disk, read ONLY to decide its
+   * window-lock state, and read even while a sign-in waits for its write (the
+   * file then holds the PREVIOUS session — the one whose lock applies). Same
+   * queue and no-delete rules as `peekSession`. Every other reader uses
+   * `peekSession` / `loadSession`; the only caller is
+   * `windowLock/holdTriggers.ts` (pinned by `lockWiringL2a-4274`).
+   */
+  async peekPreviousSessionForLockDecision(): Promise<
+    | { status: "ok"; session: SessionData }
+    | { status: "none" }
+    | { status: "unreadable" }
+  > {
+    return this.runSerialized(async () => {
       try {
         const fileContent = await fs.readFile(this.getSessionFilePath(), "utf8");
         const result = this.decryptSessionData(fileContent);

@@ -111,6 +111,8 @@ const u: PendingDeepLinkUser = {
 const userRow = (id: string) => ({ id, email: u.email, oauth_provider: "google", oauth_id: SUPABASE_ID });
 
 const logins = () => auditCalls.filter((c) => c.entry.action === "LOGIN");
+// BACKLOG-4277: local users are found by id, then (provider, account id); ids in this set have a row.
+const existingIds = new Set<string>();
 const failures = () => auditCalls.filter((c) => c.entry.action === "LOGIN_FAILED");
 
 beforeEach(() => {
@@ -120,9 +122,13 @@ beforeEach(() => {
   (isInitialized as jest.Mock).mockReturnValue(true);
   mockUsers.getUserByEmailSync.mockReturnValue(null);
   mockUsers.getUserByOAuthIdSync.mockReturnValue(null);
-  mockUsers.createUserSync.mockImplementation((row: { id: string }) => userRow(row.id));
+  existingIds.clear();
+  mockUsers.createUserSync.mockImplementation((row: { id: string }) => {
+    existingIds.add(row.id);
+    return userRow(row.id);
+  });
   // BACKLOG-4148: provisionDeepLinkLogin re-reads the row after the last-login stamp.
-  mockUsers.getUserByIdSync.mockImplementation((id: string) => userRow(id));
+  mockUsers.getUserByIdSync.mockImplementation((id: string) => (existingIds.has(id) ? userRow(id) : null));
   mockUsers.migrateUserIdForUnification.mockResolvedValue(undefined);
   mockCreateSessionSync.mockReturnValue(TOKEN);
 });
@@ -153,21 +159,21 @@ describe("BACKLOG-3340 LOGIN is written inside the provisioning transaction", ()
   });
 
   it("A2 an existing user: one LOGIN for that user, isNewUser false", async () => {
-    mockUsers.getUserByEmailSync.mockReturnValue(userRow(SUPABASE_ID));
+    existingIds.add(SUPABASE_ID);
     await provisionDeepLinkSignIn(u);
     expect(logins().map((c) => [c.inTx, c.entry.userId, (c.entry.metadata as { isNewUser: boolean }).isNewUser])).toEqual([
       [true, SUPABASE_ID, false],
     ]);
   });
 
-  it("A3 the legacy-id migration runs and still exactly one LOGIN (on the migrated id)", async () => {
-    // Before the migration the row has the legacy id; after it, the Supabase id.
-    mockUsers.getUserByEmailSync
-      .mockReturnValueOnce(userRow(LEGACY_ID))
-      .mockReturnValue(userRow(SUPABASE_ID));
+  it("A3 a row holding (provider, Supabase id) under another id is not used: no migration, one LOGIN on the new user", async () => {
+    existingIds.add(LEGACY_ID);
+    mockUsers.getUserByOAuthIdSync.mockReturnValue(userRow(LEGACY_ID));
     await provisionDeepLinkSignIn(u);
-    expect(mockUsers.migrateUserIdForUnification).toHaveBeenCalledTimes(1);
-    expect(logins().map((c) => [c.inTx, c.entry.userId])).toEqual([[true, SUPABASE_ID]]);
+    expect(mockUsers.migrateUserIdForUnification).not.toHaveBeenCalled();
+    expect(logins().map((c) => [c.inTx, c.entry.userId, (c.entry.metadata as { isNewUser: boolean }).isNewUser])).toEqual([
+      [true, SUPABASE_ID, true],
+    ]);
   });
 
   it("A4 the audit insert throws: the throw propagates out of the body (the sign-in rolls back)", () => {
@@ -180,7 +186,7 @@ describe("BACKLOG-3340 LOGIN is written inside the provisioning transaction", ()
 
 describe("BACKLOG-3340 LOGIN_FAILED after a failed provisioning", () => {
   it("F1 existing user, session insert throws: one LOGIN_FAILED after the rollback for that user, no LOGIN, rethrown", async () => {
-    mockUsers.getUserByEmailSync.mockReturnValue(userRow(SUPABASE_ID));
+    existingIds.add(SUPABASE_ID);
     mockCreateSessionSync.mockImplementation(() => {
       throw new Error("INJECTED session insert");
     });
@@ -201,14 +207,17 @@ describe("BACKLOG-3340 LOGIN_FAILED after a failed provisioning", () => {
     ]);
   });
 
-  it("F2 legacy user whose migration failed: LOGIN_FAILED carries the id the local row really has", async () => {
-    mockUsers.getUserByEmailSync.mockReturnValue(userRow(LEGACY_ID));
-    mockUsers.migrateUserIdForUnification.mockRejectedValue(new Error("UNIQUE"));
+  it("F2 a row holding (provider, Supabase id) under another id: a failed sign-in is never recorded against it", async () => {
+    existingIds.add(LEGACY_ID);
+    mockUsers.getUserByOAuthIdSync.mockReturnValue(userRow(LEGACY_ID));
     mockCreateSessionSync.mockImplementation(() => {
       throw new Error("INJECTED");
     });
     await expect(provisionDeepLinkSignIn(u)).rejects.toThrow("INJECTED");
-    expect(failures().map((c) => c.entry.userId)).toEqual([LEGACY_ID]);
+    expect(failures().map((c) => c.entry.userId)).not.toContain(LEGACY_ID);
+    recordDeepLinkSignInFailure(u, "license_blocked");
+    expect(failures().map((c) => c.entry.userId)).not.toContain(LEGACY_ID);
+    expect(mockUsers.migrateUserIdForUnification).not.toHaveBeenCalled();
   });
 
   it("F3 a first sign-in that rolled back (no local row): no audit write at all, one Sentry report", async () => {
@@ -229,6 +238,7 @@ describe("BACKLOG-3340 LOGIN_FAILED after a failed provisioning", () => {
     recordDeepLinkSignInFailure(u, "license_blocked");
     expect(auditCalls).toEqual([]);
     expect(mockUsers.getUserByEmailSync).not.toHaveBeenCalled();
+    expect(mockUsers.getUserByIdSync).not.toHaveBeenCalled();
     expect(mockCaptureMessage).toHaveBeenCalledWith(
       "Sign-in failure not written to the audit log",
       expect.objectContaining({ tags: expect.objectContaining({ reason: "license_blocked", why: "database_closed" }) }),
@@ -236,7 +246,7 @@ describe("BACKLOG-3340 LOGIN_FAILED after a failed provisioning", () => {
   });
 
   it("F5 denial for a known local user (license blocked / device limit): one LOGIN_FAILED with the fixed reason", () => {
-    mockUsers.getUserByEmailSync.mockReturnValue(userRow(SUPABASE_ID));
+    existingIds.add(SUPABASE_ID);
     recordDeepLinkSignInFailure(u, "device_limit");
     expect(failures().map((c) => [c.entry.userId, (c.entry.metadata as { reason: string }).reason])).toEqual([
       [SUPABASE_ID, "device_limit"],
@@ -244,7 +254,7 @@ describe("BACKLOG-3340 LOGIN_FAILED after a failed provisioning", () => {
   });
 
   it("F6 the lookup itself throws: never throws to the caller, nothing written", () => {
-    mockUsers.getUserByEmailSync.mockImplementation(() => {
+    mockUsers.getUserByIdSync.mockImplementation(() => {
       throw new Error("disk I/O error");
     });
     expect(() => recordDeepLinkSignInFailure(u, "no_auth_session")).not.toThrow();

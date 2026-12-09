@@ -11,9 +11,25 @@
  * use it without an import cycle.
  */
 let awaitingWrite = false;
+let awaitingSince: number | null = null;
 
 export function setSessionFileAwaitingWrite(value: boolean): void {
+  if (value && !awaitingWrite) awaitingSince = Date.now();
+  if (!value) awaitingSince = null;
   awaitingWrite = value;
+}
+
+/**
+ * BACKLOG-4274 (L2a): when the current wait began (the sign-in whose session
+ * is not saved yet), or null when there is no wait or the time is unknown.
+ */
+export function sessionFileAwaitingWriteSince(): number | null {
+  return awaitingWrite ? awaitingSince : null;
+}
+
+/** Test seam: the wait stays, its start time becomes unknown. */
+export function resetSessionFileAwaitingSinceForTests(): void {
+  awaitingSince = null;
 }
 
 export function isSessionFileAwaitingWrite(): boolean {

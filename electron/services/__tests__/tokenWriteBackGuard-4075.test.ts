@@ -9,8 +9,9 @@
  * the lock against the file on disk (sessionService.updateGuard-4075 proves
  * the lock half). Here: the rule the callback applies.
  *
- * W1 is the BACKLOG-2332 trap: a pre-1507G file keeps its legacy local id, so a
- * bare id compare would skip every rotation for that user.
+ * W1 was the BACKLOG-2332 trap: a pre-1507G file keeps its legacy local id, so a
+ * bare id compare skips every rotation for that user. BACKLOG-4277: that is now
+ * the rule — such a file is signed out on restore, so its tokens are not kept.
  */
 
 let capturedAuthStateCallback: ((event: string, session: unknown) => void) | null = null;
@@ -88,10 +89,10 @@ describe("BACKLOG-4075: token write-back same-account guard", () => {
     return opts!.proceed!;
   }
 
-  it("W1 file has the pre-1507G legacy id, same email: written (BACKLOG-2332)", () => {
+  it("W1 file has an older local id carrying the account id as oauth_id: not written (BACKLOG-4277: by users_local.id only)", () => {
     const proceed = rotate({ id: A, email: A_EMAIL });
-    expect(proceed({ user: { id: LEGACY, email: A_EMAIL } })).toBe(true);
-    expect(sentry.captureMessage).not.toHaveBeenCalled();
+    expect(proceed({ user: { id: LEGACY, email: A_EMAIL, oauth_id: A } })).toBe(false);
+    expect(sentry.captureMessage).toHaveBeenCalledTimes(1);
   });
 
   it("W2 file belongs to another account: not written; WARN 8-char ids, Sentry level + tags only", () => {
@@ -127,10 +128,21 @@ describe("BACKLOG-4075: token write-back same-account guard", () => {
     expect(proceed({ user: { id: B, email: A_EMAIL } })).toBe(false);
   });
 
-  it("W5 legacy-id file, email differs only by case and a leading space: written", () => {
+  it("W5 same id, the file user's oauth_id is something else: written (the id decides)", () => {
     const proceed = rotate({ id: A, email: ` ${A_EMAIL.toUpperCase()}` });
-    expect(proceed({ user: { id: LEGACY, email: A_EMAIL } })).toBe(true);
+    expect(proceed({ user: { id: A, email: A_EMAIL, oauth_id: "provider-sub-other" } })).toBe(true);
     expect(sentry.captureMessage).not.toHaveBeenCalled();
+  });
+
+  it("WRES file user under another id carrying the account's id as oauth_id: not written", () => {
+    const proceed = rotate({ id: A, email: "" });
+    expect(proceed({ user: { id: B, email: B_EMAIL, oauth_id: A } })).toBe(false);
+  });
+
+  it("W7 legacy-id file with the same email and another oauth_id: not written (BACKLOG-4277: e-mail does not identify)", () => {
+    const proceed = rotate({ id: A, email: A_EMAIL });
+    expect(proceed({ user: { id: LEGACY, email: A_EMAIL, oauth_id: "provider-sub-legacy" } })).toBe(false);
+    expect(proceed({ user: { id: LEGACY, email: A_EMAIL } })).toBe(false);
   });
 
   it("W6 different ids and both emails empty: not written (empty email never matches)", () => {

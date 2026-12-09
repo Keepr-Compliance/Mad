@@ -20,6 +20,15 @@ export type { WindowLockView };
 
 const NOT_LOCKED: WindowLockView = { locked: false };
 
+/** A locked answer, keeping only the account name and the exact `signOutOnly: true`. */
+function lockedView(view: WindowLockView): WindowLockView {
+  const name = view.account?.name;
+  const locked: WindowLockView =
+    typeof name === "string" && name.length > 0 ? { locked: true, account: { name } } : { locked: true };
+  // BACKLOG-4274 (L3b): only the exact value true turns the sign-in off.
+  return view.signOutOnly === true ? { ...locked, signOutOnly: true } : locked;
+}
+
 /**
  * How long the start waits for `lock:get-state`. Main answers it
  * synchronously; LoadingOrchestrator bounds each of its own start calls at 2 s.
@@ -43,11 +52,7 @@ export const windowLockService = {
     try {
       const view = await bridge.getState();
       if (!view || view.locked !== true) return NOT_LOCKED;
-      const name = view.account?.name;
-      const locked: WindowLockView =
-        typeof name === "string" && name.length > 0 ? { locked: true, account: { name } } : { locked: true };
-      // BACKLOG-4274 (L3b): only the exact value true turns the sign-in off.
-      return view.signOutOnly === true ? { ...locked, signOutOnly: true } : locked;
+      return lockedView(view);
     } catch {
       return NOT_LOCKED;
     }
@@ -67,6 +72,33 @@ export const windowLockService = {
     if (timer !== undefined) clearTimeout(timer);
     if (first === "timed-out") return { view: NOT_LOCKED, timedOut: true, lateAnswer: answer };
     return { view: first, timedOut: false, lateAnswer: null };
+  },
+
+  /**
+   * BACKLOG-4274 (L2a): main's answer, or null when there is none (no bridge,
+   * a failed call, or no answer within `timeoutMs`). Unlike `getState`, a
+   * failure is not read as "not locked": the re-read after a refusal trusts
+   * only a real answer.
+   */
+  async readStateBounded(timeoutMs: number = LOCK_STATE_START_TIMEOUT_MS): Promise<WindowLockView | null> {
+    const bridge = typeof window !== "undefined" ? window.api?.lock : undefined;
+    if (!bridge || typeof bridge.getState !== "function") return null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), timeoutMs);
+    });
+    const answer = (async (): Promise<WindowLockView | null> => {
+      try {
+        const view = await bridge.getState();
+        if (!view || typeof view.locked !== "boolean") return null;
+        return view.locked === true ? lockedView(view) : NOT_LOCKED;
+      } catch {
+        return null;
+      }
+    })();
+    const first = await Promise.race([answer, timedOut]);
+    if (timer !== undefined) clearTimeout(timer);
+    return first;
   },
 
   /**
