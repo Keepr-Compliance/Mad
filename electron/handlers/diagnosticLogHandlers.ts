@@ -14,6 +14,7 @@ import { getConfiguredLogDirectory } from "../services/logScrub";
 import { getLogSink } from "../services/sealedLogSink";
 import { buildDiagnosticLogText } from "../services/diagnosticLogExport";
 import { getDataKeyService } from "../services/atRest/dataKeyService";
+import { windowLockCount } from "../services/windowLock/lockState";
 
 export const SAVE_DIAGNOSTIC_LOG_CHANNEL = "system:save-diagnostic-log";
 
@@ -53,8 +54,11 @@ export function registerDiagnosticLogHandlers(): void {
         defaultPath: path.join(app.getPath("downloads"), `keepr-diagnostic-log-${dateStr}.txt`),
         filters: [{ name: "Text Files", extensions: ["txt"] }],
       };
+      const lockCountAtOpen = windowLockCount(); // BACKLOG-4274 (L2a)
       const choice = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
       if (choice.canceled || !choice.filePath) return { success: false, canceled: true };
+      // BACKLOG-4274 (L2a): the window was locked while the dialog was open: nothing is written.
+      if (windowLockCount() !== lockCountAtOpen) return { success: false, canceled: true };
 
       const built = buildDiagnosticLogText(logDir, {
         keyFor: await keyLookup(),
