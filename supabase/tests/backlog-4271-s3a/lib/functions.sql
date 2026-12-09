@@ -1,9 +1,15 @@
 -- ============================================================================ constants and readers (no API role)
 CREATE OR REPLACE FUNCTION public._cloud_off_inline_max_bytes() RETURNS bigint
 LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path = '' AS $f$
-  SELECT @@THRESHOLD@@
+  SELECT @@THRESHOLD_BYTES@@
 $f$;
 REVOKE ALL ON FUNCTION public._cloud_off_inline_max_bytes() FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public._cloud_off_inline_max_rows() RETURNS bigint
+LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path = '' AS $f$
+  SELECT @@THRESHOLD_ROWS@@
+$f$;
+REVOKE ALL ON FUNCTION public._cloud_off_inline_max_rows() FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public._cloud_scope_notice_current() RETURNS integer
 LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path = '' AS $f$
@@ -168,7 +174,7 @@ CREATE OR REPLACE FUNCTION public.set_my_cloud_autosave(p_expected_user_id uuid,
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
 /*BODY:4263*/
 DECLARE v_uid uuid := auth.uid(); v_cur integer := public._cloud_autosave_current_notice_version();
-        v_d jsonb; v_fenced integer; v_ai integer; v_bytes bigint; v_batched boolean;
+        v_d jsonb; v_fenced integer; v_ai integer; v_bytes bigint; v_rows bigint; v_batched boolean;
 BEGIN
   IF v_uid IS NULL THEN RETURN jsonb_build_object('success', false, 'error', 'not_authorized'); END IF;
   IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('success', false, 'error', 'wrong_account'); END IF;   /*WHO:set*/
@@ -205,11 +211,15 @@ BEGIN
       RETURN jsonb_build_object('success', false, 'error', 'computer_not_active');
     END IF;
   END IF;
-  -- Messages are deleted in this call, or, above the byte threshold while the erase job runs live, by the erase job
+  -- Messages are deleted in this call, or, above the byte or row threshold while the erase job runs live, by the erase job
   -- in batches (cloud_off_purge). Either way the readers stop at once (enabled = false).
-  SELECT coalesce(sum(pg_column_size(m.body_text)), 0) INTO v_bytes
+  -- Bytes and rows the in-call delete would remove through the messages (their files go with them; links go with the
+  -- deals on either path, so they are not counted).
+  SELECT coalesce(sum(pg_column_size(m.body_text)), 0), count(*) INTO v_bytes, v_rows
     FROM public.cloud_messages m WHERE m.owner_user_id = v_uid;                                  /*SET:bytes*/
-  v_batched := v_bytes > public._cloud_off_inline_max_bytes() AND public._cloud_erase_job_live();   /*SET:batched*/
+  v_rows := v_rows + (SELECT count(*) FROM public.cloud_message_files f WHERE f.owner_user_id = v_uid);   /*SET:rows*/
+  v_batched := (v_bytes > public._cloud_off_inline_max_bytes() OR v_rows > public._cloud_off_inline_max_rows())
+               AND public._cloud_erase_job_live();                                               /*SET:batched*/
   -- Off: one unit. Any error undoes all of it and the call is refused.
   BEGIN
     UPDATE public.cloud_autosave_settings SET enabled = false, disabled_at = now(), updated_at = now() WHERE user_id = v_uid;

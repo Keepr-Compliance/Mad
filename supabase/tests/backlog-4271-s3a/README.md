@@ -6,7 +6,7 @@ difference.
 
 **Not run on any database yet.** Every stage below is written; the run list is in the S3-A PR-1 hand-over on the tracker.
 
-**Threshold:** PLACEHOLDER. `THRESHOLD = None` in gen.py; the migration carries `S3A_THRESHOLD_PLACEHOLDER` and its pre-check refuses every database but the dry-run database. The S3-A volume measurement sets it before merge.
+**Thresholds:** 204864000 stored body bytes or 48685 message and message-file rows (either one exceeded, while the erase job runs live, sends a turn-off to the purge); the purge's per-call byte cap is the byte threshold.
 
 | File | What |
 |---|---|
@@ -27,19 +27,20 @@ database's marker.
 
 Bodies (md5 of the text between the dollar quotes):
 
-- `_cloud_off_inline_max_bytes`: `551272ccf79de3cc44059a2aaddfda72`
+- `_cloud_off_inline_max_bytes`: `fbf73d1354c48367a0fb7dfec0440653`
+- `_cloud_off_inline_max_rows`: `8c423f0b54490d40bf64a12a8ed0c8df`
 - `_cloud_scope_notice_current`: `fec954e3b0179e1aa32dd80f4805d50b`
 - `_cloud_erase_job_live`: `c7eb83273ccfade60437b46686d71161`
 - `_cloud_scope_ready`: `78c5d624bcb03bbca88e37d5280a6040`
 - `_cloud_message_scope_gate`: `eea355fb5d73741b5db219db812dcc06` (replaces `168a10b46aa5a23fcd7e27d4d81b430a`)
 - `set_my_cloud_message_scope`: `b2230c99aade455e472f7de145d2a69f`
 - `get_my_cloud_autosave_state`: `00f3f758ac7a8827141f117bc431775e` (replaces `b6218470f03cbd8e63cd26d82106e8f9`)
-- `set_my_cloud_autosave`: `d3205065d4bfd7f51f1be983b51c2d42` (replaces `4af58ae42a0b2bb90deec5793599f704`)
+- `set_my_cloud_autosave`: `a24848f4d61353f179068e315c2e6e40` (replaces `4af58ae42a0b2bb90deec5793599f704`)
 - `cloud_off_purge`: `a2779a66749fe4f60398d5ac1a09d311`
 - `cloud_account_notice_claim`: `33a50469afc6e47d787b85e172db87aa`
 - `cloud_account_notice_done`: `926c4e6f0307e4d8e2f9f1dfee5b489e`
 
-Units: `G0_gate_flag`, `G0b_flag_off_after_setter`, `G1_switch_off`, `G2_step_required`, `G3_age_mode_outcome`, `G4_active_computer`, `G5_switch_row_missing`, `SET_IMP_refused_before_write`, `SET_INPUT_refused`, `SET_GATES_refused`, `NOT1_GEN_sequence`, `REQ_expired_on_change`, `REQ_expired_each_kind`, `ST1_state_keys`, `ST2_reader_role_state`, `OFF2_reset_on_turn_off`, `R1_turn_off_deletes_in_call`, `PURGE1_batched_turn_off`, `PURGE2_no_live_job_in_call`, `PURGE3_refusals_and_dry_run`, `ACID_units_undone_together`, `R4_account_deletion`, `NOTICE_claim_done`, `NOTICE2_done_twice`, `NOTICE3_claim_in_lease`, `NOTICE4_job_role_only`, `GRANT1_privileges`.
+Units: `G0_gate_flag`, `G0b_flag_off_after_setter`, `G1_switch_off`, `G2_step_required`, `G3_age_mode_outcome`, `G4_active_computer`, `G5_switch_row_missing`, `SET_IMP_refused_before_write`, `SET_INPUT_refused`, `SET_GATES_refused`, `NOT1_GEN_sequence`, `REQ_expired_on_change`, `REQ_expired_each_kind`, `ST1_state_keys`, `ST2_reader_role_state`, `OFF2_reset_on_turn_off`, `R1_turn_off_deletes_in_call`, `PURGE1_batched_turn_off`, `PURGE2_no_live_job_in_call`, `PURGE3_refusals_and_dry_run`, `ACID_units_undone_together`, `R4_account_deletion`, `NOTICE_claim_done`, `NOTICE2_done_twice`, `NOTICE3_claim_in_lease`, `NOTICE4_job_role_only`, `TERM1_rows_boundary`, `TERM2_bytes_boundary`, `TERM3_either_term`, `TERM4_no_live_job`, `TERM5_files_count`, `TERM6_owner_rows_only`, `GRANT1_privileges`.
 
 Mutants (`MUTANTS` in gen.py; the units each must turn red):
 
@@ -56,17 +57,24 @@ Mutants (`MUTANTS` in gen.py; the units each must turn red):
 - `expire_raise_only` (set_my_cloud_message_scope, md5 `3f1df78413edb896ad6a3fe66e938ec5`): only a raise expires pending requests -> REQ_expired_each_kind
 - `notice_on_repeat` (set_my_cloud_message_scope, md5 `3392538abdf1dfe59cd6228f484d28e4`): a notice written for a repeated call -> NOT1_GEN_sequence
 - `gen_not_raised` (set_my_cloud_message_scope, md5 `456d6d6b9734cafdf8ff0c8ae7f36503`): the setter does not raise the generation -> ACID_units_undone_together, NOT1_GEN_sequence, OFF2_reset_on_turn_off, SET_IMP_refused_before_write, ST1_state_keys
-- `off_gen_kept` (set_my_cloud_autosave, md5 `c7d9f2510a391a7fe94a5693a3faaeb6`): a turn-off keeps the generation -> OFF2_reset_on_turn_off, NOT1_GEN_sequence
-- `off_no_reset` (set_my_cloud_autosave, md5 `f9e199be12fc2d4d4998470f50e0b642`): a turn-off keeps the level and windows -> OFF2_reset_on_turn_off
-- `off_no_delete` (set_my_cloud_autosave, md5 `da009cc69aa30cecb2106a90dd7ec228`): a turn-off leaves the messages -> R1_turn_off_deletes_in_call, PURGE2_no_live_job_in_call
-- `on_no_purge_check` (set_my_cloud_autosave, md5 `cf317c6c5a2f23e639afcaad7e60c3ff`): turning on while a purge is owed -> PURGE1_batched_turn_off
-- `batched_no_job` (set_my_cloud_autosave, md5 `0d4c2f7fc31f94ffe3c0beb57e4fc42f`): the batched path without a live erase job -> OFF2_reset_on_turn_off, PURGE2_no_live_job_in_call, R1_turn_off_deletes_in_call
+- `off_gen_kept` (set_my_cloud_autosave, md5 `caf24dc8912518d0debde1bda99d72be`): a turn-off keeps the generation -> OFF2_reset_on_turn_off, NOT1_GEN_sequence
+- `off_no_reset` (set_my_cloud_autosave, md5 `0700bcd33175e20787202c9c4639f537`): a turn-off keeps the level and windows -> OFF2_reset_on_turn_off
+- `off_no_delete` (set_my_cloud_autosave, md5 `841642b428056275c1d8e4b3ec65f10d`): a turn-off leaves the messages -> R1_turn_off_deletes_in_call, PURGE2_no_live_job_in_call, TERM1_rows_boundary, TERM2_bytes_boundary, TERM3_either_term, TERM4_no_live_job, TERM5_files_count, TERM6_owner_rows_only
+- `on_no_purge_check` (set_my_cloud_autosave, md5 `a1e4a5d0fa4a1989674eeb611c15bff6`): turning on while a purge is owed -> PURGE1_batched_turn_off
+- `batched_no_job` (set_my_cloud_autosave, md5 `484700e6b5a33b9726f40efedbb2be22`): the batched path without a live erase job -> OFF2_reset_on_turn_off, PURGE2_no_live_job_in_call, R1_turn_off_deletes_in_call, TERM4_no_live_job
 - `done_no_status_guard` (cloud_account_notice_done, md5 `ea31226b51618a5858e30d5a2a121aa7`): done without its status guard (a second done rewrites a finished notice) -> NOTICE2_done_twice
 - `claim_no_lease` (cloud_account_notice_claim, md5 `eaf990876b2eb7d77380724bfa885279`): the claim without its lease condition (a leased notice is claimed again) -> NOTICE3_claim_in_lease
 - `claim_no_caller_check` (cloud_account_notice_claim, md5 `86b0a2b5f954108a2f161c6cb12c3a59`): the claim without its own caller check -> NOTICE4_job_role_only
 - `done_no_caller_check` (cloud_account_notice_done, md5 `8b490ed344e83812a8e69d0c3b1fdb84`): done without its own caller check -> NOTICE4_job_role_only
-- `purge_row_outside_unit` (set_my_cloud_autosave, md5 `c442468c9d004e0584b6de9fb8421d24`): the purge-row write moved above the turn-off unit (a failed turn-off leaves a purge owed) -> ACID_units_undone_together
-- `purge_all_owners` (cloud_off_purge, md5 `f792087759c259f74628c4669581a962`): the purge batch not keyed by the owner (another owner's row, first in key order, is deleted) -> PURGE1_batched_turn_off
+- `purge_row_outside_unit` (set_my_cloud_autosave, md5 `4e0e8ca260fca05a8f7ccd062b216c0c`): the purge-row write moved above the turn-off unit (a failed turn-off leaves a purge owed) -> ACID_units_undone_together
+- `rows_term_removed` (set_my_cloud_autosave, md5 `1c62d227ca5d8fa301e6ca0f1d411be3`): the row term removed -> TERM1_rows_boundary, TERM3_either_term, TERM5_files_count
+- `bytes_ge` (set_my_cloud_autosave, md5 `447ced219b7bff958e36383742fd9db1`): the byte term as >= -> TERM2_bytes_boundary, TERM3_either_term
+- `rows_ge` (set_my_cloud_autosave, md5 `1d7a6718c341636e20fdb23bdf16ec99`): the row term as >= -> TERM1_rows_boundary, TERM3_either_term, TERM5_files_count, TERM6_owner_rows_only
+- `and_not_or` (set_my_cloud_autosave, md5 `ad712e7057f716697cf29f21643b5e40`): AND in place of OR between the terms -> PURGE1_batched_turn_off, TERM1_rows_boundary, TERM2_bytes_boundary, TERM3_either_term, TERM5_files_count
+- `bytes_without_job` (set_my_cloud_autosave, md5 `35071f1f0219e3ec64828661863e7eee`): the parentheses dropped: bytes over sends to the purge without a live job -> OFF2_reset_on_turn_off, PURGE2_no_live_job_in_call, R1_turn_off_deletes_in_call, TERM4_no_live_job
+- `rows_without_job` (set_my_cloud_autosave, md5 `08ccae4dc28c51d06675730641445d41`): rows over sends to the purge without a live job -> TERM4_no_live_job
+- `rows_across_owners` (set_my_cloud_autosave, md5 `ac276da9952447b1664916e67a29013c`): the row count taken across owners (bounded to this stage's fixture owners, so the volume fixture is never read) -> TERM6_owner_rows_only
+- `purge_all_owners` (cloud_off_purge, md5 `81953c05ce5e0b4c597d23630ce8ecca`): the purge batch not keyed by the owner (keyed by every fixture owner of this stage, so the volume fixture is never read; another owner's row, first in key order, is deleted) -> PURGE1_batched_turn_off
 
 C6 variants: `clean`, `grant_setter_anon`, `grant_purge_authenticated`, `helper_public`, `notices_rls_off`, `purges_select_authenticated`, `column_write_authenticated`, `purge_names_settings`, `setter_not_definer`, `step_written_elsewhere`, `run_twice`.
 

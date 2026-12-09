@@ -50,7 +50,7 @@ SET LOCAL statement_timeout = '25s';
 SET LOCAL lock_timeout = '3s';
 
 DO $pre4271s3a$
-DECLARE r record; bad text[] := '{}'; v text; n bigint := 0;
+DECLARE r record; bad text[] := '{}'; v text;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
       ('public._cloud_message_scope_gate()', '168a10b46aa5a23fcd7e27d4d81b430a'),
@@ -68,21 +68,8 @@ BEGIN
                  WHERE a.attrelid IN (pg_catalog.to_regclass('public.cloud_autosave_settings'), pg_catalog.to_regclass('public.cloud_release_switches'),
                                       pg_catalog.to_regclass('public.cloud_blob_erase_runs'))
                    AND a.attname IN ('scope_text_days', 'scope_email_days', 'scope_raised_at', 'scope_lowered_at', 'scope_accepted_notice', 'scope_generation', 'messages_all', 'scope_step_at') AND NOT a.attisdropped)
-     OR pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()') IS NOT NULL OR pg_catalog.to_regprocedure('public._cloud_scope_notice_current()') IS NOT NULL OR pg_catalog.to_regprocedure('public._cloud_erase_job_live()') IS NOT NULL OR pg_catalog.to_regprocedure('public._cloud_scope_ready()') IS NOT NULL OR pg_catalog.to_regprocedure('public.set_my_cloud_message_scope(uuid,uuid,text,integer,integer,integer)') IS NOT NULL OR pg_catalog.to_regprocedure('public.cloud_off_purge(uuid,boolean,integer)') IS NOT NULL OR pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)') IS NOT NULL OR pg_catalog.to_regprocedure('public.cloud_account_notice_done(uuid,integer,text,text)') IS NOT NULL THEN
+     OR pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()') IS NOT NULL OR pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()') IS NOT NULL OR pg_catalog.to_regprocedure('public._cloud_scope_notice_current()') IS NOT NULL OR pg_catalog.to_regprocedure('public._cloud_erase_job_live()') IS NOT NULL OR pg_catalog.to_regprocedure('public._cloud_scope_ready()') IS NOT NULL OR pg_catalog.to_regprocedure('public.set_my_cloud_message_scope(uuid,uuid,text,integer,integer,integer)') IS NOT NULL OR pg_catalog.to_regprocedure('public.cloud_off_purge(uuid,boolean,integer)') IS NOT NULL OR pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)') IS NOT NULL OR pg_catalog.to_regprocedure('public.cloud_account_notice_done(uuid,integer,text,text)') IS NOT NULL THEN
     bad := bad || 'objects of 20261209100000 already present'::text;
-  END IF;
-  -- S3A_THRESHOLD_PLACEHOLDER: the turn-off byte threshold is not set yet; this text applies on the dry-run database only.
-  IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE md5(u.id::text) = 'bbde4ef0aae0710f8ce0c22454224882') THEN
-    bad := bad || 'threshold not set'::text;
-  END IF;
-  IF EXISTS (SELECT 1 FROM auth.users u WHERE md5(u.id::text) = ('53a38518' || '7695375e2e8695625a20a77a')) THEN
-    bad := bad || 'threshold not set (test database)'::text;
-  END IF;
-  IF pg_catalog.to_regclass('public.pm_backlog_items') IS NOT NULL THEN
-    EXECUTE 'SELECT count(*) FROM public.pm_backlog_items' INTO n;
-  END IF;
-  IF n > 100 OR coalesce((SELECT s.n_live_tup FROM pg_catalog.pg_stat_user_tables s WHERE s.relid = pg_catalog.to_regclass('public.pm_backlog_items')), 0) > 100 THEN
-    bad := bad || 'threshold not set (tracker rows)'::text;
   END IF;
   IF cardinality(bad) > 0 THEN
     RAISE EXCEPTION 'BACKLOG-4271 S3-A 20261209100000: the database is not at the state this migration needs: %', bad;
@@ -138,9 +125,15 @@ REVOKE TRUNCATE ON TABLE public.cloud_off_purges FROM anon, authenticated;
 -- ============================================================================ constants and readers (no API role)
 CREATE OR REPLACE FUNCTION public._cloud_off_inline_max_bytes() RETURNS bigint
 LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path = '' AS $f$
-  SELECT 0::bigint  /*S3A_THRESHOLD_PLACEHOLDER: set by the S3-A volume measurement before merge*/
+  SELECT 204864000::bigint
 $f$;
 REVOKE ALL ON FUNCTION public._cloud_off_inline_max_bytes() FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public._cloud_off_inline_max_rows() RETURNS bigint
+LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path = '' AS $f$
+  SELECT 48685::bigint
+$f$;
+REVOKE ALL ON FUNCTION public._cloud_off_inline_max_rows() FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public._cloud_scope_notice_current() RETURNS integer
 LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path = '' AS $f$
@@ -305,7 +298,7 @@ CREATE OR REPLACE FUNCTION public.set_my_cloud_autosave(p_expected_user_id uuid,
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
 /*BODY:4263*/
 DECLARE v_uid uuid := auth.uid(); v_cur integer := public._cloud_autosave_current_notice_version();
-        v_d jsonb; v_fenced integer; v_ai integer; v_bytes bigint; v_batched boolean;
+        v_d jsonb; v_fenced integer; v_ai integer; v_bytes bigint; v_rows bigint; v_batched boolean;
 BEGIN
   IF v_uid IS NULL THEN RETURN jsonb_build_object('success', false, 'error', 'not_authorized'); END IF;
   IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('success', false, 'error', 'wrong_account'); END IF;   /*WHO:set*/
@@ -342,11 +335,15 @@ BEGIN
       RETURN jsonb_build_object('success', false, 'error', 'computer_not_active');
     END IF;
   END IF;
-  -- Messages are deleted in this call, or, above the byte threshold while the erase job runs live, by the erase job
+  -- Messages are deleted in this call, or, above the byte or row threshold while the erase job runs live, by the erase job
   -- in batches (cloud_off_purge). Either way the readers stop at once (enabled = false).
-  SELECT coalesce(sum(pg_column_size(m.body_text)), 0) INTO v_bytes
+  -- Bytes and rows the in-call delete would remove through the messages (their files go with them; links go with the
+  -- deals on either path, so they are not counted).
+  SELECT coalesce(sum(pg_column_size(m.body_text)), 0), count(*) INTO v_bytes, v_rows
     FROM public.cloud_messages m WHERE m.owner_user_id = v_uid;                                  /*SET:bytes*/
-  v_batched := v_bytes > public._cloud_off_inline_max_bytes() AND public._cloud_erase_job_live();   /*SET:batched*/
+  v_rows := v_rows + (SELECT count(*) FROM public.cloud_message_files f WHERE f.owner_user_id = v_uid);   /*SET:rows*/
+  v_batched := (v_bytes > public._cloud_off_inline_max_bytes() OR v_rows > public._cloud_off_inline_max_rows())
+               AND public._cloud_erase_job_live();                                               /*SET:batched*/
   -- Off: one unit. Any error undoes all of it and the call is refused.
   BEGIN
     UPDATE public.cloud_autosave_settings SET enabled = false, disabled_at = now(), updated_at = now() WHERE user_id = v_uid;
@@ -518,12 +515,18 @@ DO $post4271s3a$
 DECLARE bad text[];
 BEGIN
   SELECT array_agg(c.k ORDER BY c.k) INTO bad FROM (VALUES
-    ('_cloud_off_inline_max_bytes body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()')) IS NOT DISTINCT FROM '551272ccf79de3cc44059a2aaddfda72'),
+    ('_cloud_off_inline_max_bytes body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()')) IS NOT DISTINCT FROM 'fbf73d1354c48367a0fb7dfec0440653'),
     ('_cloud_off_inline_max_bytes definer owner config', (SELECT p.prosecdef = false AND p.proowner::regrole::text = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()')) IS TRUE),
     ('_cloud_off_inline_max_bytes execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()'), 'EXECUTE') = false),
     ('_cloud_off_inline_max_bytes execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()'), 'EXECUTE') = false),
     ('_cloud_off_inline_max_bytes execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()'), 'EXECUTE') = false),
     ('_cloud_off_inline_max_bytes execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()'), 'EXECUTE') = false),
+    ('_cloud_off_inline_max_rows body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()')) IS NOT DISTINCT FROM '8c423f0b54490d40bf64a12a8ed0c8df'),
+    ('_cloud_off_inline_max_rows definer owner config', (SELECT p.prosecdef = false AND p.proowner::regrole::text = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()')) IS TRUE),
+    ('_cloud_off_inline_max_rows execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()'), 'EXECUTE') = false),
+    ('_cloud_off_inline_max_rows execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()'), 'EXECUTE') = false),
+    ('_cloud_off_inline_max_rows execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()'), 'EXECUTE') = false),
+    ('_cloud_off_inline_max_rows execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()'), 'EXECUTE') = false),
     ('_cloud_scope_notice_current body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_scope_notice_current()')) IS NOT DISTINCT FROM 'fec954e3b0179e1aa32dd80f4805d50b'),
     ('_cloud_scope_notice_current definer owner config', (SELECT p.prosecdef = false AND p.proowner::regrole::text = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_scope_notice_current()')) IS TRUE),
     ('_cloud_scope_notice_current execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public._cloud_scope_notice_current()'), 'EXECUTE') = false),
@@ -560,7 +563,7 @@ BEGIN
     ('get_my_cloud_autosave_state execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'), 'EXECUTE') = false),
     ('get_my_cloud_autosave_state execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'), 'EXECUTE') = true),
     ('get_my_cloud_autosave_state execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'), 'EXECUTE') = false),
-    ('set_my_cloud_autosave body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)')) IS NOT DISTINCT FROM 'd3205065d4bfd7f51f1be983b51c2d42'),
+    ('set_my_cloud_autosave body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)')) IS NOT DISTINCT FROM 'a24848f4d61353f179068e315c2e6e40'),
     ('set_my_cloud_autosave definer owner config', (SELECT p.prosecdef = true AND p.proowner::regrole::text = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)')) IS TRUE),
     ('set_my_cloud_autosave execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)'), 'EXECUTE') = false),
     ('set_my_cloud_autosave execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.set_my_cloud_autosave(uuid,boolean,integer,uuid)'), 'EXECUTE') = false),
@@ -635,6 +638,7 @@ BEGIN
     ('bodies naming scope_generation', (SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text), '{}') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc LIKE '%scope\_generation%') = ARRAY['get_my_cloud_autosave_state', 'set_my_cloud_autosave', 'set_my_cloud_message_scope']::text[]),
     ('bodies naming cloud_account_notices', (SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text), '{}') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc LIKE '%cloud\_account\_notices%') = ARRAY['cloud_account_notice_claim', 'cloud_account_notice_done', 'set_my_cloud_message_scope']::text[]),
     ('bodies naming _cloud_off_inline_max_bytes', (SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text), '{}') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc LIKE '%\_cloud\_off\_inline\_max\_bytes%') = ARRAY['cloud_off_purge', 'set_my_cloud_autosave']::text[]),
+    ('bodies naming _cloud_off_inline_max_rows', (SELECT coalesce(array_agg(p.proname::text ORDER BY p.proname::text), '{}') FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc LIKE '%\_cloud\_off\_inline\_max\_rows%') = ARRAY['set_my_cloud_autosave']::text[]),
     ('cloud_off_purge names none of the 19', (SELECT p.prosrc !~ '\m(cloud_deal_messages|cloud_deal_files|cloud_blobs|mcp_settings|mcp_redirect_allowlist|mcp_oauth_clients|mcp_authorization_requests|mcp_connections|mcp_authorization_codes|mcp_tokens|mcp_rate_counters|mcp_call_log|cloud_deals|cloud_deal_parties|cloud_deal_checklists|cloud_deal_checklist_items|cloud_autosave_settings|member_addons|mcp_call_log_id_seq)\M' FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_off_purge(uuid,boolean,integer)')) IS TRUE),
     ('cloud_account_notice_claim names none of the 19', (SELECT p.prosrc !~ '\m(cloud_deal_messages|cloud_deal_files|cloud_blobs|mcp_settings|mcp_redirect_allowlist|mcp_oauth_clients|mcp_authorization_requests|mcp_connections|mcp_authorization_codes|mcp_tokens|mcp_rate_counters|mcp_call_log|cloud_deals|cloud_deal_parties|cloud_deal_checklists|cloud_deal_checklist_items|cloud_autosave_settings|member_addons|mcp_call_log_id_seq)\M' FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)')) IS TRUE),
     ('cloud_account_notice_done names none of the 19', (SELECT p.prosrc !~ '\m(cloud_deal_messages|cloud_deal_files|cloud_blobs|mcp_settings|mcp_redirect_allowlist|mcp_oauth_clients|mcp_authorization_requests|mcp_connections|mcp_authorization_codes|mcp_tokens|mcp_rate_counters|mcp_call_log|cloud_deals|cloud_deal_parties|cloud_deal_checklists|cloud_deal_checklist_items|cloud_autosave_settings|member_addons|mcp_call_log_id_seq)\M' FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_account_notice_done(uuid,integer,text,text)')) IS TRUE),
