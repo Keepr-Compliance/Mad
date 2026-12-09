@@ -13,7 +13,7 @@ import type { CloudClient } from "./cloudClient";
 import { CloudSyncRunner, type PassSummary, type RunnerDeps, type RunnerLog, type TodoActivity } from "./runner";
 import { isNoticeSupported } from "./notice";
 import { TodoOutboxWatcher } from "./todoOutboxWatcher";
-import { otherComputerActive, parseState, type ServerState } from "./stateReader";
+import { otherComputerActive, parseState, type ReasonClass, type ServerState } from "./stateReader";
 import { restoreEpoch } from "../db/cloudSyncTriggers";
 import type { SessionIdentity } from "./session";
 import type { SqlDb } from "../db/cloudSyncSqlDb";
@@ -36,6 +36,12 @@ export const OTHER_INSTALL_IDLE_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** How often a pass runs while Keepr Cloud is on here. */
 export const PASS_INTERVAL_MS = 60_000;
+
+/** BACKLOG-4274 (L2b): a finished pass and the server's reason class (null when the pass read no state). */
+export interface PassFinishedEvent {
+  outcome: Exclude<PassSummary["outcome"], "queued">;
+  reasonClass: ReasonClass | null;
+}
 
 export interface CloudSyncServiceDeps {
   db: () => SqlDb;
@@ -91,6 +97,8 @@ export class CloudSyncService {
   private readonly outcomeListeners = new Set<(e: PassOutcomeEvent) => void>();
   private readonly localOffListeners = new Set<(e: CloudSyncLocalOffEvent) => void>();
   private readonly backOffResetListeners = new Set<() => void>();
+  /** BACKLOG-4274 (L2b): each finished pass with the server's reason class (the background hold reads it). */
+  private readonly passFinishedListeners = new Set<(e: PassFinishedEvent) => void>();
 
   constructor(private readonly deps: CloudSyncServiceDeps) {
     const projectRef = deps.projectRef;
@@ -170,6 +178,36 @@ export class CloudSyncService {
     return () => this.localOffListeners.delete(listener);
   }
 
+  /**
+   * BACKLOG-4274 (L2b): every pass summary other than "queued", with the reason class of the server state the
+   * pass read (null when it read none). A thrown pass is not reported here.
+   */
+  onPassFinished(listener: (e: PassFinishedEvent) => void): () => void {
+    this.passFinishedListeners.add(listener);
+    return () => this.passFinishedListeners.delete(listener);
+  }
+
+  /**
+   * BACKLOG-4274 (L2b): stop a running pass before its next call and wait for it, at most `boundMs`. The in-flight
+   * call finishes (one token refresh and one store batch at most); nothing after it is sent. Never throws.
+   */
+  async stopPassNow(boundMs: number): Promise<void> {
+    if (!this.runner) return;
+    this.runner.requestStop();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const limit = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, boundMs);
+      (timer as { unref?: () => void }).unref?.();
+    });
+    try {
+      await Promise.race([this.runner.whenIdle(), limit]);
+    } catch {
+      /* never throws */
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   /** The person acted (turn on, confirm, use this computer, reclaim, retry, forget the other project): reset back-off. */
   onBackOffReset(listener: () => void): () => void {
     this.backOffResetListeners.add(listener);
@@ -217,6 +255,16 @@ export class CloudSyncService {
         }
       }
     });
+  }
+
+  private emitPassFinished(e: PassFinishedEvent): void {
+    for (const l of [...this.passFinishedListeners]) {
+      try {
+        l(e);
+      } catch {
+        /* a listener fault is never a pass failure */
+      }
+    }
   }
 
   private emitBackOffReset(): void {
@@ -286,6 +334,7 @@ export class CloudSyncService {
     // BACKLOG-4263 P2: a dropped turn-off also leaves this computer off (other_computer after the owed marker went).
     if (summary.outcome === "not_enabled" || summary.outcome === "other_computer") this.refreshSchedule();
     if (summary.outcome !== "queued") this.emitOutcome({ kind: "summary", outcome: summary.outcome });
+    if (summary.outcome !== "queued") this.emitPassFinished({ outcome: summary.outcome, reasonClass: summary.state?.reasonClass ?? null });
     return summary;
   }
 

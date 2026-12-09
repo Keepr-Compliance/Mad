@@ -51,6 +51,10 @@ interface SessionData {
   lockedAt?: number;
   lockReason?: "idle" | "day";
   lastInputAt?: number;
+  // BACKLOG-4274 (L2b): the background hold is being ended with a full
+  // sign-out (written first; a restart finishes the sign-out). See
+  // windowLock/backgroundHold.ts.
+  holdEndedAt?: number;
 }
 
 /**

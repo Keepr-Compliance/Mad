@@ -38,6 +38,7 @@ import {
   LAST_INPUT_PERSIST_MS,
   authorizedAt,
   cloudOnHereFor,
+  lastKnownCloudOnHereFor,
   dayLockDue,
   isHoldSession,
   startLockReason,
@@ -320,15 +321,19 @@ export type StoredLockDecision = "locked" | "not-locked" | "unknown";
 
 /**
  * The production read is `peekPreviousSessionForLockDecision` (never throws: it answers "unreadable").
- * A session-service double without it (older handler test doubles) reads as the normal read, or as
- * no stored session; production code always has the method.
+ * BACKLOG-4274 (L2b): a session service without it throws, which the decision reads as "unknown";
+ * production code always has the method.
  */
 function readPreviousSession(): Promise<{ status: string; session?: HoldSessionFields }> {
   const svc = sessionService as Partial<typeof sessionService>;
-  if (typeof svc.peekPreviousSessionForLockDecision === "function") return svc.peekPreviousSessionForLockDecision();
-  if (typeof svc.peekSession === "function") return svc.peekSession();
-  return Promise.resolve({ status: "none" });
+  if (typeof svc.peekPreviousSessionForLockDecision !== "function") {
+    return Promise.reject(new Error("stored session read for the lock decision is not available"));
+  }
+  return svc.peekPreviousSessionForLockDecision();
 }
+
+/** BACKLOG-4274 (L2b): the stored-lock decision at database open waits at most this long; then "unknown". */
+export const STORED_LOCK_DECISION_TIMEOUT_MS = 2_000;
 
 /**
  * The start rule against the session STORED on disk, read past a pending
@@ -339,21 +344,40 @@ function readPreviousSession(): Promise<{ status: string; session?: HoldSessionF
  * and locks (`lockForUndecidedStoredSession`). No file: "not-locked".
  */
 export async function applyStoredWindowLockAtDatabaseOpen(
-  deps: HoldDeps & { peekPrevious: () => Promise<{ status: string; session?: HoldSessionFields }> } = {
+  deps: HoldDeps & {
+    peekPrevious: () => Promise<{ status: string; session?: HoldSessionFields }>;
+    timeoutMs?: number;
+  } = {
     ...defaultDeps(),
     peekPrevious: () => readPreviousSession(),
   },
 ): Promise<StoredLockDecision> {
   if (isWindowLocked()) return "locked";
   if (deps.platform !== "darwin") return "not-locked";
-  try {
+  const decide = async (): Promise<StoredLockDecision> => {
     const previous = await deps.peekPrevious();
     // A stored file that cannot be read cannot say it is not locked.
     if (previous.status === "unreadable") return isWindowLocked() ? "locked" : "unknown";
     const reason = await decideStart(previous, deps);
     return (reason !== null || isWindowLocked()) ? "locked" : "not-locked";
+  };
+  // BACKLOG-4274 (L2b): bounded; no answer in time is "unknown" (a lock already set stays "locked").
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), deps.timeoutMs ?? STORED_LOCK_DECISION_TIMEOUT_MS);
+    if (typeof timer === "object" && timer && "unref" in timer) timer.unref();
+  });
+  try {
+    const answer = await Promise.race([decide(), timedOut]);
+    if (answer === "timeout") {
+      void logService.warn("[WindowLock] stored lock state not decided in time at database open", "WindowLock");
+      return isWindowLocked() ? "locked" : "unknown";
+    }
+    return answer;
   } catch {
     return isWindowLocked() ? "locked" : "unknown";
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
@@ -394,7 +418,10 @@ export async function enforceHoldWhileSignInUnsaved(
   if (deps.platform !== "darwin") return null;
   const userId = deps.signedInUserId();
   if (!userId) return null;
-  if (cloudOnHereFor(userId) !== true) return null;
+  // BACKLOG-4274 (L2b): an unknown read uses the last definite answer for this user in this process;
+  // with none known, not hold (non-Cloud users are never locked by a failed read).
+  const live = cloudOnHereFor(userId);
+  if ((live ?? lastKnownCloudOnHereFor(userId)) !== true) return null;
   if (isWindowLocked()) return "locked";
   const now = deps.now();
   const since = deps.waitingSince();

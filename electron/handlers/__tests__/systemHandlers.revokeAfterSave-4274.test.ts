@@ -141,6 +141,8 @@ function setup(options: {
     default: {
       saveSession: mockSaveSession,
       getSessionExpirationMs: mockGetSessionExpirationMs,
+      // BACKLOG-4274 (L2b): the stored-lock read at database open (no stored session).
+      peekPreviousSessionForLockDecision: jest.fn().mockResolvedValue({ status: "none" }),
     },
   }));
 
