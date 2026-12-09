@@ -39,7 +39,16 @@ export interface Engine {
   todoDeals: string[][];
 }
 
-export function makeEngine(db: TestDb, opts: { user?: string; projectRef?: string | null; server?: FakeServer } = {}): Engine {
+export function makeEngine(
+  db: TestDb,
+  opts: {
+    user?: string;
+    projectRef?: string | null;
+    server?: FakeServer;
+    /** BACKLOG-4274 (L2b): the identity's "held by main" rule (absent: today's rule only). */
+    isHeldByMain?: (token: string, userId: string) => boolean;
+  } = {},
+): Engine {
   const user = opts.user ?? USER_A;
   const server = opts.server ?? new FakeServer(user);
   const session = { userId: user as string | null, token: "tok-1", lastActivity: 1 as number | null, expired: false };
@@ -49,6 +58,7 @@ export function makeEngine(db: TestDb, opts: { user?: string; projectRef?: strin
     loadSession: async () =>
       session.expired || !session.userId ? null : { user: { id: session.userId }, sessionToken: session.token },
     getLastActivity: () => session.lastActivity,
+    ...(opts.isHeldByMain ? { isHeldByMain: opts.isHeldByMain } : {}),
     onSessionChanged: (l) => {
       listeners.add(l);
       return () => listeners.delete(l);
