@@ -218,9 +218,9 @@ CREATE FUNCTION pg_temp.sorted(a jsonb) RETURNS jsonb LANGUAGE sql IMMUTABLE AS 
   SELECT coalesce(jsonb_agg(e ORDER BY e #>> '{}'), '[]') FROM jsonb_array_elements(a) e
 $h$;
 DO $ts$
-DECLARE v_uid uuid := (SELECT u.id FROM auth.users u WHERE u.email = 'fx4271s3a-race6@example.test'); a jsonb; t0 timestamptz; other int; rel text;
+DECLARE v_uid uuid := (SELECT u.id FROM auth.users u WHERE u.email = 'fx4271s3a-race5@example.test'); a jsonb; t0 timestamptz; other int; rel text; started boolean := false;
 BEGIN
-  IF v_uid IS NULL OR current_setting('transaction_isolation') <> 'read committed' OR (EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = v_uid)) IS NOT TRUE THEN
+  IF v_uid IS NULL OR current_setting('transaction_isolation') <> 'read committed' OR ((SELECT p.owner_user_id FROM public.cloud_off_purges p ORDER BY p.requested_at, p.owner_user_id LIMIT 1) = v_uid AND EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id <> v_uid)) IS NOT TRUE THEN
     RAISE EXCEPTION 'S3A_TS_REFUSED off-vs-purge: fixture owner missing, its precondition false, or not READ COMMITTED; nothing committed';
   END IF;
   a := pg_temp.j(pg_temp.call_as(v_uid, format('SELECT to_jsonb(public.set_my_cloud_autosave(%L::uuid, false, NULL::integer, NULL::uuid))', v_uid), 'authenticated'));
