@@ -39,7 +39,7 @@ Bodies (md5 of the text between the dollar quotes):
 - `cloud_account_notice_claim`: `33a50469afc6e47d787b85e172db87aa`
 - `cloud_account_notice_done`: `926c4e6f0307e4d8e2f9f1dfee5b489e`
 
-Units: `G0_gate_flag`, `G0b_flag_off_after_setter`, `G1_switch_off`, `G2_step_required`, `G3_age_mode_outcome`, `G4_active_computer`, `G5_switch_row_missing`, `SET_IMP_refused_before_write`, `SET_INPUT_refused`, `SET_GATES_refused`, `NOT1_GEN_sequence`, `REQ_expired_on_change`, `REQ_expired_each_kind`, `ST1_state_keys`, `ST2_reader_role_state`, `OFF2_reset_on_turn_off`, `R1_turn_off_deletes_in_call`, `PURGE1_batched_turn_off`, `PURGE2_no_live_job_in_call`, `PURGE3_refusals_and_dry_run`, `ACID_units_undone_together`, `R4_account_deletion`, `NOTICE_claim_done`, `GRANT1_privileges`.
+Units: `G0_gate_flag`, `G0b_flag_off_after_setter`, `G1_switch_off`, `G2_step_required`, `G3_age_mode_outcome`, `G4_active_computer`, `G5_switch_row_missing`, `SET_IMP_refused_before_write`, `SET_INPUT_refused`, `SET_GATES_refused`, `NOT1_GEN_sequence`, `REQ_expired_on_change`, `REQ_expired_each_kind`, `ST1_state_keys`, `ST2_reader_role_state`, `OFF2_reset_on_turn_off`, `R1_turn_off_deletes_in_call`, `PURGE1_batched_turn_off`, `PURGE2_no_live_job_in_call`, `PURGE3_refusals_and_dry_run`, `ACID_units_undone_together`, `R4_account_deletion`, `NOTICE_claim_done`, `NOTICE2_done_twice`, `NOTICE3_claim_in_lease`, `NOTICE4_job_role_only`, `GRANT1_privileges`.
 
 Mutants (`MUTANTS` in gen.py; the units each must turn red):
 
@@ -55,12 +55,17 @@ Mutants (`MUTANTS` in gen.py; the units each must turn red):
 - `imp_late` (set_my_cloud_message_scope, md5 `e941bb0bf401a6ab05bf76e4410dae45`): the support-session check moved below the request expiry (a write before the refusal) -> SET_IMP_refused_before_write
 - `expire_raise_only` (set_my_cloud_message_scope, md5 `3f1df78413edb896ad6a3fe66e938ec5`): only a raise expires pending requests -> REQ_expired_each_kind
 - `notice_on_repeat` (set_my_cloud_message_scope, md5 `3392538abdf1dfe59cd6228f484d28e4`): a notice written for a repeated call -> NOT1_GEN_sequence
-- `gen_not_raised` (set_my_cloud_message_scope, md5 `456d6d6b9734cafdf8ff0c8ae7f36503`): the setter does not raise the generation -> NOT1_GEN_sequence, OFF2_reset_on_turn_off, SET_IMP_refused_before_write, ST1_state_keys
+- `gen_not_raised` (set_my_cloud_message_scope, md5 `456d6d6b9734cafdf8ff0c8ae7f36503`): the setter does not raise the generation -> ACID_units_undone_together, NOT1_GEN_sequence, OFF2_reset_on_turn_off, SET_IMP_refused_before_write, ST1_state_keys
 - `off_gen_kept` (set_my_cloud_autosave, md5 `c7d9f2510a391a7fe94a5693a3faaeb6`): a turn-off keeps the generation -> OFF2_reset_on_turn_off, NOT1_GEN_sequence
 - `off_no_reset` (set_my_cloud_autosave, md5 `f9e199be12fc2d4d4998470f50e0b642`): a turn-off keeps the level and windows -> OFF2_reset_on_turn_off
 - `off_no_delete` (set_my_cloud_autosave, md5 `da009cc69aa30cecb2106a90dd7ec228`): a turn-off leaves the messages -> R1_turn_off_deletes_in_call, PURGE2_no_live_job_in_call
 - `on_no_purge_check` (set_my_cloud_autosave, md5 `cf317c6c5a2f23e639afcaad7e60c3ff`): turning on while a purge is owed -> PURGE1_batched_turn_off
 - `batched_no_job` (set_my_cloud_autosave, md5 `0d4c2f7fc31f94ffe3c0beb57e4fc42f`): the batched path without a live erase job -> OFF2_reset_on_turn_off, PURGE2_no_live_job_in_call, R1_turn_off_deletes_in_call
+- `done_no_status_guard` (cloud_account_notice_done, md5 `ea31226b51618a5858e30d5a2a121aa7`): done without its status guard (a second done rewrites a finished notice) -> NOTICE2_done_twice
+- `claim_no_lease` (cloud_account_notice_claim, md5 `eaf990876b2eb7d77380724bfa885279`): the claim without its lease condition (a leased notice is claimed again) -> NOTICE3_claim_in_lease
+- `claim_no_caller_check` (cloud_account_notice_claim, md5 `86b0a2b5f954108a2f161c6cb12c3a59`): the claim without its own caller check -> NOTICE4_job_role_only
+- `done_no_caller_check` (cloud_account_notice_done, md5 `8b490ed344e83812a8e69d0c3b1fdb84`): done without its own caller check -> NOTICE4_job_role_only
+- `purge_row_outside_unit` (set_my_cloud_autosave, md5 `c442468c9d004e0584b6de9fb8421d24`): the purge-row write moved above the turn-off unit (a failed turn-off leaves a purge owed) -> ACID_units_undone_together
 - `purge_all_owners` (cloud_off_purge, md5 `f792087759c259f74628c4669581a962`): the purge batch not keyed by the owner (another owner's row, first in key order, is deleted) -> PURGE1_batched_turn_off
 
 C6 variants: `clean`, `grant_setter_anon`, `grant_purge_authenticated`, `helper_public`, `notices_rls_off`, `purges_select_authenticated`, `column_write_authenticated`, `purge_names_settings`, `setter_not_definer`, `step_written_elsewhere`, `run_twice`.

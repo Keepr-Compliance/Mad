@@ -922,6 +922,29 @@ CREATE FUNCTION pg_temp.loose(k text, inst text, lid text, kb int) RETURNS uuid 
           now() - interval '1 day', 'all')
   RETURNING pg_temp.put(lid, id)
 $h$;
+-- one SELECT as database role dbr while the request claims say role cr (to reach a body's own caller check past the
+-- EXECUTE grant); same shape and answer as pg_temp.call_as
+CREATE FUNCTION pg_temp.call_claim(dbr text, cr text, q text) RETURNS text LANGUAGE plpgsql AS $h$
+DECLARE j jsonb;
+BEGIN
+  BEGIN
+    PERFORM set_config('request.jwt.claims', json_build_object('role', cr)::text, true);
+    PERFORM set_config('request.jwt.claim.sub', '', true);
+    PERFORM set_config('request.jwt.claim.role', cr, true);
+    EXECUTE format('SET LOCAL ROLE %I', dbr);
+    EXECUTE q INTO j;
+    EXECUTE 'RESET ROLE';
+    PERFORM pg_temp.clear_claims();
+    RETURN coalesce(j::text, 'null');
+  EXCEPTION WHEN OTHERS THEN
+    EXECUTE 'RESET ROLE';
+    PERFORM pg_temp.clear_claims();
+    RETURN 'ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200);
+  END;
+END $h$;
+CREATE FUNCTION pg_temp.deals_of(k text) RETURNS bigint LANGUAGE sql VOLATILE AS $h$
+  SELECT count(*) FROM public.cloud_deals d WHERE d.owner_user_id = pg_temp.f(k)
+$h$;
 -- service_role call of the purge
 CREATE FUNCTION pg_temp.purge(run text, dry boolean, lim int) RETURNS jsonb LANGUAGE sql AS $h$
   SELECT pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.cloud_off_purge(%L::uuid, %L::boolean, %L::integer)', pg_temp.s(run), dry, lim), 'service_role'))
@@ -1420,25 +1443,24 @@ BEGIN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('PURGE3_refusals_and_dry_run', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   BEGIN
-    DECLARE o jsonb; a jsonb; inner_ok boolean; gone boolean; rq_set boolean; rq_off boolean;
+    DECLARE a jsonb; s0 jsonb; o jsonb; s1 jsonb; m0 bigint; d0 bigint; rq boolean; fx bigint;
     BEGIN
       PERFORM pg_temp.loose('A', 'IA', 'L5', 8);
       PERFORM pg_temp.ready();
-      BEGIN
-        a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);
-        rq_set := pg_temp.req_live();   -- expired by the setter, row kept
-        o := pg_temp.off('A', 'IA');
-        rq_off := pg_temp.req_live();   -- the turn-off deletes the caller's requests: NULL
-        inner_ok := a ->> 'ok' = 'true' AND o ->> 'success' = 'true'
-                    AND EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f('A'))
-                    AND pg_temp.notices('A') = '["level_raised"]' AND rq_set IS FALSE AND rq_off IS NULL;
-        RAISE EXCEPTION 'undo-inner';
-      EXCEPTION WHEN OTHERS THEN IF SQLERRM <> 'undo-inner' THEN RAISE; END IF;
-      END;
-      gone := (pg_temp.srow('A') ->> 'enabled')::boolean AND pg_temp.srow('A') ->> 'scope' = 'deal' AND (pg_temp.srow('A') ->> 'gen')::int = 0
-              AND NOT EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f('A'))
-              AND pg_temp.notices('A') = '[]' AND pg_temp.req_live() AND pg_temp.msgs_of('A') = 2;
-      res := res || jsonb_build_object('ACID_units_undone_together', pg_temp.pass(inner_ok AND gone, left((jsonb_build_object('inner_ok', inner_ok, 'gone', gone, 'rq_set', rq_set, 'rq_off', rq_off, 'a_ok', a -> 'ok', 'o_success', o -> 'success'))::text, 900)));
+      a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);
+      PERFORM pg_temp.req_copy('RA');   -- a pending request after the setter
+      fx := (SELECT count(*) FROM public.cloud_off_purges);
+      s0 := pg_temp.srow('A');
+      m0 := pg_temp.msgs_of('A');
+      d0 := pg_temp.deals_of('A');
+      -- DECLARED FIXTURE (this unit only, undone with it): a failure inside the turn-off's unit, at its delete of the
+      -- owner's removed-install rows (after the purge row, the deals and the level reset; before the AI-app disconnect)
+      CREATE FUNCTION public.fx4271s3a_fail() RETURNS trigger LANGUAGE plpgsql AS $t$ BEGIN RAISE EXCEPTION 'fx4271s3a injected failure'; END $t$;
+      CREATE TRIGGER fx4271s3a_fail BEFORE DELETE ON public.cloud_removed_installs FOR EACH STATEMENT EXECUTE FUNCTION public.fx4271s3a_fail();
+      o := pg_temp.off('A', 'IA');
+      s1 := pg_temp.srow('A');
+      rq := pg_temp.live_req('RA');
+      res := res || jsonb_build_object('ACID_units_undone_together', pg_temp.pass(fx = 0 AND a ->> 'ok' = 'true' AND o ->> 'success' = 'false' AND o ->> 'error' = 'turn_off_failed' AND NOT EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f('A')) AND s1 = s0 AND (s1 ->> 'enabled')::boolean AND s1 ->> 'scope' = 'all' AND (s1 ->> 'gen')::int = 1 AND pg_temp.msgs_of('A') = m0 AND m0 = 2 AND pg_temp.deals_of('A') = d0 AND d0 = 1 AND rq IS TRUE AND pg_temp.notices('A') = '["level_raised"]', left((jsonb_build_object('fx', fx, 'a_ok', a -> 'ok', 'o', o, 'owed', EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f('A')), 's0', s0, 's1', s1, 'm0', m0, 'm1', pg_temp.msgs_of('A'), 'd0', d0, 'd1', pg_temp.deals_of('A'), 'rq', rq))::text, 900)));
       RAISE EXCEPTION 'undo-unit';
     END;
   EXCEPTION WHEN OTHERS THEN
@@ -1473,6 +1495,55 @@ BEGIN
     END;
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('NOTICE_claim_done', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  BEGIN
+    DECLARE a jsonb; fx bigint; nid uuid; att int; d1 text; d2 text; st text; le text;
+    BEGIN
+      PERFORM pg_temp.ready();
+      fx := (SELECT count(*) FROM public.cloud_account_notices n WHERE n.status = 'due');
+      a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);
+      IF fx = 0 THEN PERFORM pg_temp.call_as(NULL, 'SELECT public.cloud_account_notice_claim(10)', 'service_role'); END IF;
+      SELECT n.id, n.attempts INTO nid, att FROM public.cloud_account_notices n WHERE n.user_id = pg_temp.f('A');
+      d1 := pg_temp.call_as(NULL, format('SELECT to_jsonb(public.cloud_account_notice_done(%L::uuid, %s, %L, NULL))', nid, att, 'sent'), 'service_role');
+      d2 := pg_temp.call_as(NULL, format('SELECT to_jsonb(public.cloud_account_notice_done(%L::uuid, %s, %L, %L))', nid, att, 'failed', 'second'), 'service_role');
+      SELECT n.status, n.last_error INTO st, le FROM public.cloud_account_notices n WHERE n.id = nid;
+      res := res || jsonb_build_object('NOTICE2_done_twice', pg_temp.pass(fx = 0 AND att = 1 AND d1 = 'true' AND d2 = 'false' AND st = 'sent' AND le IS NULL, left((jsonb_build_object('fx', fx, 'att', att, 'd1', left(d1, 80), 'd2', left(d2, 80), 'status', st, 'last_error', le))::text, 900)));
+      RAISE EXCEPTION 'undo-unit';
+    END;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('NOTICE2_done_twice', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  BEGIN
+    DECLARE a jsonb; fx bigint; cl1 text; cl2 text; att int;
+    BEGIN
+      PERFORM pg_temp.ready();
+      fx := (SELECT count(*) FROM public.cloud_account_notices n WHERE n.status = 'due');
+      a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);
+      IF fx = 0 THEN
+        cl1 := pg_temp.call_as(NULL, 'SELECT public.cloud_account_notice_claim(10)', 'service_role');
+        cl2 := pg_temp.call_as(NULL, 'SELECT public.cloud_account_notice_claim(10)', 'service_role');
+      END IF;
+      SELECT n.attempts INTO att FROM public.cloud_account_notices n WHERE n.user_id = pg_temp.f('A');
+      res := res || jsonb_build_object('NOTICE3_claim_in_lease', pg_temp.pass(fx = 0 AND jsonb_array_length(pg_temp.j(cl1)) = 1 AND jsonb_array_length(pg_temp.j(cl2)) = 0 AND att = 1, left((jsonb_build_object('fx', fx, 'claimed_first', jsonb_array_length(pg_temp.j(cl1)), 'claimed_second', jsonb_array_length(pg_temp.j(cl2)), 'att', att))::text, 900)));
+      RAISE EXCEPTION 'undo-unit';
+    END;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('NOTICE3_claim_in_lease', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  BEGIN
+    DECLARE a jsonb; nid uuid; cl4 text; dn4 text; st text;
+    BEGIN
+      PERFORM pg_temp.ready();
+      a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);
+      SELECT n.id INTO nid FROM public.cloud_account_notices n WHERE n.user_id = pg_temp.f('A');
+      cl4 := pg_temp.call_claim('service_role', 'authenticated', 'SELECT public.cloud_account_notice_claim(10)');
+      dn4 := pg_temp.call_claim('service_role', 'authenticated', format('SELECT to_jsonb(public.cloud_account_notice_done(%L::uuid, 0, %L, NULL))', nid, 'sent'));
+      SELECT n.status INTO st FROM public.cloud_account_notices n WHERE n.id = nid;
+      res := res || jsonb_build_object('NOTICE4_job_role_only', pg_temp.pass(nid IS NOT NULL AND cl4 LIKE 'ERR 42501 Unauthorized%' AND dn4 LIKE 'ERR 42501 Unauthorized%' AND st = 'due', left((jsonb_build_object('claim_refused', cl4 LIKE 'ERR 42501 Unauthorized%', 'done_refused', dn4 LIKE 'ERR 42501 Unauthorized%', 'done_answer', left(dn4, 80), 'status', st))::text, 900)));
+      RAISE EXCEPTION 'undo-unit';
+    END;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('NOTICE4_job_role_only', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   BEGIN
     DECLARE bad text[];
@@ -1558,6 +1629,6 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('GRANT1_privileges', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
-  RAISE EXCEPTION 'S3A_CONTROLS %', jsonb_build_object('mode', 'lower_gated', 'build', 'dffeb1ddc4c11d0083f2b800f5fc7153', 'units', res)::text;
+  RAISE EXCEPTION 'S3A_CONTROLS %', jsonb_build_object('mode', 'lower_gated', 'build', '7e1b11a6ac8fb98db21195c17ec2ba51', 'units', res)::text;
 END
 $units$;

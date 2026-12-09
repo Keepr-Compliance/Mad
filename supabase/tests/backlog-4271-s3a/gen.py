@@ -509,6 +509,29 @@ CREATE FUNCTION pg_temp.loose(k text, inst text, lid text, kb int) RETURNS uuid 
           now() - interval '1 day', 'all')
   RETURNING pg_temp.put(lid, id)
 $h$;
+-- one SELECT as database role dbr while the request claims say role cr (to reach a body's own caller check past the
+-- EXECUTE grant); same shape and answer as pg_temp.call_as
+CREATE FUNCTION pg_temp.call_claim(dbr text, cr text, q text) RETURNS text LANGUAGE plpgsql AS $h$
+DECLARE j jsonb;
+BEGIN
+  BEGIN
+    PERFORM set_config('request.jwt.claims', json_build_object('role', cr)::text, true);
+    PERFORM set_config('request.jwt.claim.sub', '', true);
+    PERFORM set_config('request.jwt.claim.role', cr, true);
+    EXECUTE format('SET LOCAL ROLE %I', dbr);
+    EXECUTE q INTO j;
+    EXECUTE 'RESET ROLE';
+    PERFORM pg_temp.clear_claims();
+    RETURN coalesce(j::text, 'null');
+  EXCEPTION WHEN OTHERS THEN
+    EXECUTE 'RESET ROLE';
+    PERFORM pg_temp.clear_claims();
+    RETURN 'ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200);
+  END;
+END $h$;
+CREATE FUNCTION pg_temp.deals_of(k text) RETURNS bigint LANGUAGE sql VOLATILE AS $h$
+  SELECT count(*) FROM public.cloud_deals d WHERE d.owner_user_id = pg_temp.f(k)
+$h$;
 -- service_role call of the purge
 CREATE FUNCTION pg_temp.purge(run text, dry boolean, lim int) RETURNS jsonb LANGUAGE sql AS $h$
   SELECT pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.cloud_off_purge(%L::uuid, %L::boolean, %L::integer)', pg_temp.s(run), dry, lim), 'service_role'))
@@ -801,19 +824,23 @@ UNITS = [
          "jsonb_build_object('fx', fx, 'a', pa1 LIKE 'ERR 42501 %', 'b', pa2 LIKE 'ERR 22023 %', 'c', pa3 LIKE 'ERR 22023 %', 'd', pa4 LIKE 'ERR 22023 %', 'e', pa5 LIKE 'ERR 42501 %', 'f_state', pf ->> 'state', 'f_rows', (pf ->> 'rows')::int)"),
     # ACID: the batched turn-off is one unit (settings, purge row, deals) and the setter is one unit (level, notice,
     # request): undone together
-    unit('ACID_units_undone_together', 'o jsonb; a jsonb; inner_ok boolean; gone boolean; rq_set boolean; rq_off boolean;',
+    unit('ACID_units_undone_together', 'a jsonb; s0 jsonb; o jsonb; s1 jsonb; m0 bigint; d0 bigint; rq boolean; fx bigint;',
          "      PERFORM pg_temp.loose('A', 'IA', 'L5', 8);\n      PERFORM pg_temp.ready();\n"
-         "      BEGIN\n        a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);\n        rq_set := pg_temp.req_live();   -- expired by the setter, row kept\n"
-         "        o := pg_temp.off('A', 'IA');\n        rq_off := pg_temp.req_live();   -- the turn-off deletes the caller's requests: NULL\n"
-         "        inner_ok := a ->> 'ok' = 'true' AND o ->> 'success' = 'true'\n"
-         "                    AND EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f('A'))\n"
-         "                    AND pg_temp.notices('A') = '[\"level_raised\"]' AND rq_set IS FALSE AND rq_off IS NULL;\n"
-         "        RAISE EXCEPTION 'undo-inner';\n"
-         "      EXCEPTION WHEN OTHERS THEN IF SQLERRM <> 'undo-inner' THEN RAISE; END IF;\n      END;\n"
-         "      gone := (pg_temp.srow('A') ->> 'enabled')::boolean AND pg_temp.srow('A') ->> 'scope' = 'deal' AND (pg_temp.srow('A') ->> 'gen')::int = 0\n"
-         "              AND NOT EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f('A'))\n"
-         "              AND pg_temp.notices('A') = '[]' AND pg_temp.req_live() AND pg_temp.msgs_of('A') = 2;\n",
-         "inner_ok AND gone", "jsonb_build_object('inner_ok', inner_ok, 'gone', gone, 'rq_set', rq_set, 'rq_off', rq_off, 'a_ok', a -> 'ok', 'o_success', o -> 'success')"),
+         "      a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);\n      PERFORM pg_temp.req_copy('RA');   -- a pending request after the setter\n"
+         "      fx := (SELECT count(*) FROM public.cloud_off_purges);\n"
+         "      s0 := pg_temp.srow('A');\n      m0 := pg_temp.msgs_of('A');\n      d0 := pg_temp.deals_of('A');\n"
+         "      -- DECLARED FIXTURE (this unit only, undone with it): a failure inside the turn-off's unit, at its delete of the\n"
+         "      -- owner's removed-install rows (after the purge row, the deals and the level reset; before the AI-app disconnect)\n"
+         "      CREATE FUNCTION public.fx4271s3a_fail() RETURNS trigger LANGUAGE plpgsql AS $t$ BEGIN RAISE EXCEPTION 'fx4271s3a injected failure'; END $t$;\n"
+         "      CREATE TRIGGER fx4271s3a_fail BEFORE DELETE ON public.cloud_removed_installs FOR EACH STATEMENT EXECUTE FUNCTION public.fx4271s3a_fail();\n"
+         "      o := pg_temp.off('A', 'IA');\n      s1 := pg_temp.srow('A');\n      rq := pg_temp.live_req('RA');\n",
+         "fx = 0 AND a ->> 'ok' = 'true' AND o ->> 'success' = 'false' AND o ->> 'error' = 'turn_off_failed'"
+         " AND NOT EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f('A'))"
+         " AND s1 = s0 AND (s1 ->> 'enabled')::boolean AND s1 ->> 'scope' = 'all' AND (s1 ->> 'gen')::int = 1"
+         " AND pg_temp.msgs_of('A') = m0 AND m0 = 2 AND pg_temp.deals_of('A') = d0 AND d0 = 1 AND rq IS TRUE"
+         " AND pg_temp.notices('A') = '[\"level_raised\"]'",
+         "jsonb_build_object('fx', fx, 'a_ok', a -> 'ok', 'o', o, 'owed', EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f('A')),"
+         " 's0', s0, 's1', s1, 'm0', m0, 'm1', pg_temp.msgs_of('A'), 'd0', d0, 'd1', pg_temp.deals_of('A'), 'rq', rq)"),
     # C-R4: account deletion removes the owner's messages, notices, owed purge and settings by their own keys
     unit('R4_account_deletion', 'a jsonb;',
          "      PERFORM pg_temp.ready();\n      a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);\n      PERFORM pg_temp.loose('A', 'IA', 'L6', 1);\n"
@@ -833,6 +860,41 @@ UNITS = [
          "fx = 0 AND nc IS NOT NULL AND jsonb_array_length(pg_temp.j(nc)) = 1 AND att = 1 AND nd = 'true'"
          " AND (SELECT n.status FROM public.cloud_account_notices n WHERE n.id = nid) = 'sent'",
          "jsonb_build_object('fx', fx, 'claimed', jsonb_array_length(pg_temp.j(nc)), 'att', att, 'done', nd = 'true', 'done_answer', left(nd, 120))"),
+    # a second done with the same attempts answers false and changes nothing (the status guard)
+    unit('NOTICE2_done_twice', 'a jsonb; fx bigint; nid uuid; att int; d1 text; d2 text; st text; le text;',
+         "      PERFORM pg_temp.ready();\n"
+         "      fx := (SELECT count(*) FROM public.cloud_account_notices n WHERE n.status = 'due');\n"
+         "      a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);\n"
+         "      IF fx = 0 THEN PERFORM pg_temp.call_as(NULL, 'SELECT public.cloud_account_notice_claim(10)', 'service_role'); END IF;\n"
+         "      SELECT n.id, n.attempts INTO nid, att FROM public.cloud_account_notices n WHERE n.user_id = pg_temp.f('A');\n"
+         "      d1 := pg_temp.call_as(NULL, format('SELECT to_jsonb(public.cloud_account_notice_done(%L::uuid, %s, %L, NULL))', nid, att, 'sent'), 'service_role');\n"
+         "      d2 := pg_temp.call_as(NULL, format('SELECT to_jsonb(public.cloud_account_notice_done(%L::uuid, %s, %L, %L))', nid, att, 'failed', 'second'), 'service_role');\n"
+         "      SELECT n.status, n.last_error INTO st, le FROM public.cloud_account_notices n WHERE n.id = nid;\n",
+         "fx = 0 AND att = 1 AND d1 = 'true' AND d2 = 'false' AND st = 'sent' AND le IS NULL",
+         "jsonb_build_object('fx', fx, 'att', att, 'd1', left(d1, 80), 'd2', left(d2, 80), 'status', st, 'last_error', le)"),
+    # a second claim inside the lease returns nothing (the lease condition)
+    unit('NOTICE3_claim_in_lease', 'a jsonb; fx bigint; cl1 text; cl2 text; att int;',
+         "      PERFORM pg_temp.ready();\n"
+         "      fx := (SELECT count(*) FROM public.cloud_account_notices n WHERE n.status = 'due');\n"
+         "      a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);\n"
+         "      IF fx = 0 THEN\n"
+         "        cl1 := pg_temp.call_as(NULL, 'SELECT public.cloud_account_notice_claim(10)', 'service_role');\n"
+         "        cl2 := pg_temp.call_as(NULL, 'SELECT public.cloud_account_notice_claim(10)', 'service_role');\n"
+         "      END IF;\n"
+         "      SELECT n.attempts INTO att FROM public.cloud_account_notices n WHERE n.user_id = pg_temp.f('A');\n",
+         "fx = 0 AND jsonb_array_length(pg_temp.j(cl1)) = 1 AND jsonb_array_length(pg_temp.j(cl2)) = 0 AND att = 1",
+         "jsonb_build_object('fx', fx, 'claimed_first', jsonb_array_length(pg_temp.j(cl1)), 'claimed_second', jsonb_array_length(pg_temp.j(cl2)), 'att', att)"),
+    # the bodies' own caller check: a database role that holds EXECUTE, with request claims of another API role, is refused
+    # 42501 'Unauthorized' by both (the EXECUTE grants alone are GRANT1's)
+    unit('NOTICE4_job_role_only', 'a jsonb; nid uuid; cl4 text; dn4 text; st text;',
+         "      PERFORM pg_temp.ready();\n"
+         "      a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);\n"
+         "      SELECT n.id INTO nid FROM public.cloud_account_notices n WHERE n.user_id = pg_temp.f('A');\n"
+         "      cl4 := pg_temp.call_claim('service_role', 'authenticated', 'SELECT public.cloud_account_notice_claim(10)');\n"
+         "      dn4 := pg_temp.call_claim('service_role', 'authenticated', format('SELECT to_jsonb(public.cloud_account_notice_done(%L::uuid, 0, %L, NULL))', nid, 'sent'));\n"
+         "      SELECT n.status INTO st FROM public.cloud_account_notices n WHERE n.id = nid;\n",
+         "nid IS NOT NULL AND cl4 LIKE 'ERR 42501 Unauthorized%' AND dn4 LIKE 'ERR 42501 Unauthorized%' AND st = 'due'",
+         "jsonb_build_object('claim_refused', cl4 LIKE 'ERR 42501 Unauthorized%', 'done_refused', dn4 LIKE 'ERR 42501 Unauthorized%', 'done_answer', left(dn4, 80), 'status', st)"),
     # C-GRANT-1 (in the database): EXECUTE of every new or replaced function; no API privilege on the new tables; no
     # column write on the new columns (SF-1)
     unit('GRANT1_privileges', 'bad text[];',
@@ -887,7 +949,7 @@ MUTANTS = {
                          'a notice written for a repeated call', ['NOT1_GEN_sequence']),
     'gen_not_raised': ('set_my_cloud_message_scope', 'scope_generation = x.scope_generation + 1, updated_at = now()',
                        'scope_generation = x.scope_generation, updated_at = now()', 'the setter does not raise the generation',
-                       ['NOT1_GEN_sequence', 'OFF2_reset_on_turn_off', 'SET_IMP_refused_before_write', 'ST1_state_keys']),
+                       ['ACID_units_undone_together', 'NOT1_GEN_sequence', 'OFF2_reset_on_turn_off', 'SET_IMP_refused_before_write', 'ST1_state_keys']),
     'off_gen_kept': ('set_my_cloud_autosave', "           scope_generation = x.scope_generation + 1\n", "           scope_generation = x.scope_generation\n",
                      'a turn-off keeps the generation', ['OFF2_reset_on_turn_off', 'NOT1_GEN_sequence']),
     'off_no_reset': ('set_my_cloud_autosave', "       SET message_scope = 'deal', scope_text_days = NULL, scope_email_days = NULL,\n",
@@ -899,6 +961,17 @@ MUTANTS = {
                           'turning on while a purge is owed', ['PURGE1_batched_turn_off']),
     'batched_no_job': ('set_my_cloud_autosave', ' AND public._cloud_erase_job_live();', ';',
                        'the batched path without a live erase job', ['OFF2_reset_on_turn_off', 'PURGE2_no_live_job_in_call', 'R1_turn_off_deletes_in_call']),
+    'done_no_status_guard': ('cloud_account_notice_done', "     AND n.attempts = p_attempts\n     AND n.status = 'due';", '     AND n.attempts = p_attempts;',
+                             'done without its status guard (a second done rewrites a finished notice)', ['NOTICE2_done_twice']),
+    'claim_no_lease': ('cloud_account_notice_claim', '       AND x.attempts < 5\n       AND (x.lease_until IS NULL OR x.lease_until <= now())\n', '       AND x.attempts < 5\n',
+                       'the claim without its lease condition (a leased notice is claimed again)', ['NOTICE3_claim_in_lease']),
+    'claim_no_caller_check': ('cloud_account_notice_claim', "  IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:account_notice_claim*/\n    RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';\n  END IF;\n", '',
+                              'the claim without its own caller check', ['NOTICE4_job_role_only']),
+    'done_no_caller_check': ('cloud_account_notice_done', "  IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:account_notice_done*/\n    RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';\n  END IF;\n", '',
+                             'done without its own caller check', ['NOTICE4_job_role_only']),
+    'purge_row_outside_unit': ('set_my_cloud_autosave', [('    IF v_batched THEN\n      INSERT INTO public.cloud_off_purges (owner_user_id, bytes) VALUES (v_uid, v_bytes)\n      ON CONFLICT (owner_user_id) DO UPDATE SET bytes = excluded.bytes;                          /*SET:purge_owed*/\n    ELSE\n      DELETE FROM public.cloud_off_purges WHERE owner_user_id = v_uid;                           /*SET:purge_clear*/\n    END IF;\n', ''), ('  -- Off: one unit. Any error undoes all of it and the call is refused.\n  BEGIN\n', '  IF v_batched THEN\n    INSERT INTO public.cloud_off_purges (owner_user_id, bytes) VALUES (v_uid, v_bytes)\n    ON CONFLICT (owner_user_id) DO UPDATE SET bytes = excluded.bytes;                          /*SET:purge_owed*/\n  ELSE\n    DELETE FROM public.cloud_off_purges WHERE owner_user_id = v_uid;                           /*SET:purge_clear*/\n  END IF;\n  -- Off: one unit. Any error undoes all of it and the call is refused.\n  BEGIN\n')],
+                               None, 'the purge-row write moved above the turn-off unit (a failed turn-off leaves a purge owed)',
+                               ['ACID_units_undone_together']),
     'purge_all_owners': ('cloud_off_purge',
                          [("        FROM public.cloud_messages m\n       WHERE m.owner_user_id = v_owner\n", "        FROM public.cloud_messages m\n"),
                           ("     WHERE m.id = c.id AND m.owner_user_id = v_owner AND (c.n = 1 OR c.run <= v_cap);",
@@ -1397,10 +1470,14 @@ def report(raw, stage, fix_raw=None):
             return (not red), (f'OK {stage}: {len(units)} units PASS' if not red else f'NOT OK {stage}: red {red}')
         if fix_raw is None:
             return False, f'NOT OK {stage}: a mutant answer is read only with the controls-fix answer of the same generation (report <answer> {stage} <controls-fix answer>)'
-        fok, fline = report(fix_raw, 'controls-fix')
-        if not fok:
-            return False, f'NOT OK {stage}: no passing controls-fix answer of this generation ({fline[:200]})'
-        fres, _ = controls_payload(fix_raw, 'controls-fix')
+        # the controls-fix answer: readable, this generation, every unit PASS (each refusal named; no exception escapes)
+        fres, fbad = controls_payload(fix_raw, 'controls-fix')
+        if fbad:
+            return False, f'NOT OK {stage}: the controls-fix answer given is not readable as this generation ({fbad[:200]})'
+        if red_units(fres['units']):
+            return False, f'NOT OK {stage}: the controls-fix answer given does not pass (red {sorted(red_units(fres["units"]))})'
+        # mutant_verdict subtracts units red on the fix answer; after the two refusals above that set is empty here. Kept:
+        # the same function reads the real a13/a16 pair in the self-test, where the subtraction is what decides.
         ok, _c, line = mutant_verdict(res['mode'], units, fres['units'])
         return ok, f'{"OK" if ok else "NOT OK"} {stage}: {line}'
     if stage.startswith('c6-'):
@@ -1811,7 +1888,7 @@ def selftest(green_ok=False):
     # the real a13 answer: three units red on the unmutated build (REQ errored, NOTICE and ACID failed)
     cases.append(('REAL a13 controls-fix as sent', REAL_S3A['a13-controls-fix'], 'controls-fix', None, False))
     a13 = s3a_payload('a13-controls-fix')
-    cases.append(('REAL a13 units, this generation', fixp(a13['units']), 'controls-fix', None, False))
+    cases.append(('REAL a13 units, this generation', fixp(dict(allpass, **a13['units'])), 'controls-fix', None, False))
     for k in MUTANTS:
         caught = dict(allpass, **{u: 'FAIL: {}' for u in MUTANTS[k][4]})
         cases.append((f'mutant {k} caught', mutp(k, caught), f'controls-{k}', fix, True))
@@ -1826,7 +1903,7 @@ def selftest(green_ok=False):
     cases.append(('REAL a16 read with REAL a13', REAL_S3A['a16-controls-expire_raise_only'], 'controls-expire_raise_only', REAL_S3A['a13-controls-fix'], False))
     cases.append(('REAL a14 read with REAL a13', REAL_S3A['a14-controls-active_copy'], 'controls-active_copy', REAL_S3A['a13-controls-fix'], False))
     a16 = s3a_payload('a16-controls-expire_raise_only')
-    cases.append(('REAL a16 units, this generation, with REAL a13 units', mutp('expire_raise_only', a16['units']), 'controls-expire_raise_only', fixp(a13['units']), False))
+    cases.append(('REAL a16 units, this generation, with REAL a13 units', mutp('expire_raise_only', dict(allpass, **a16['units'])), 'controls-expire_raise_only', fixp(dict(allpass, **a13['units'])), False))
     cases.append(('mode mismatch', fix, 'controls-gate_noflag', fix, False))
     for k, mode, want_ok, want_catch in (('a16-controls-expire_raise_only', 'expire_raise_only', False, []),
                                          ('a14-controls-active_copy', 'active_copy', True, ['G4_active_computer']),
@@ -1853,8 +1930,20 @@ def selftest(green_ok=False):
     cases.append(('REAL b03 rollback-alone, the new pre-check: refused by the bodies', REAL_S3A['b03-rollback-alone'], 'rollback-alone', None, True))
     cases.append(('REAL b03 read as rollback-owed: refused for the wrong reason', REAL_S3A['b03-rollback-alone'], 'rollback-owed', None, False))
     # the REAL passing controls-fix (b01, this generation) and the REAL expire_raise_only answer of the same generation
-    cases.append(('REAL b01 controls-fix', REAL_S3A['b01-controls-fix'], 'controls-fix', None, True))
-    cases.append(('REAL b02 expire_raise_only with REAL b01', REAL_S3A['b02-controls-expire_raise_only'], 'controls-expire_raise_only', REAL_S3A['b01-controls-fix'], True))
+    # b01/b02 are of the third-round generation (24 units): read whole they are refused by this generator; their units still
+    # decide the verdict function the same way
+    cases.append(('REAL b01 controls-fix, older generation', REAL_S3A['b01-controls-fix'], 'controls-fix', None, False))
+    cases.append(('REAL b02 expire_raise_only with REAL b01, older generation', REAL_S3A['b02-controls-expire_raise_only'], 'controls-expire_raise_only', REAL_S3A['b01-controls-fix'], False))
+    cases.append(('REAL b02 units with REAL b01 units, this generation', mutp('expire_raise_only', dict(allpass, **s3a_payload('b02-controls-expire_raise_only')['units'])),
+                  'controls-expire_raise_only', fixp(dict(allpass, **s3a_payload('b01-controls-fix')['units'])), True))
+    # a mutant caught correctly, but the controls-fix answer has another unit red: refused (the fix must pass), not read
+    for k in MUTANTS:
+        other = next(u for u in UNIT_NAMES if u not in MUTANTS[k][4])
+        caught = dict(allpass, **{u: 'FAIL: {}' for u in MUTANTS[k][4]})
+        cases.append((f'mutant {k} caught, controls-fix red on another unit ({other})', mutp(k, caught), f'controls-{k}',
+                      fixp(dict(allpass, **{other: 'FAIL: {}'})), False))
+    cases.append(('mutant read against an unreadable controls-fix answer', mutp('active_copy', dict(allpass, G4_active_computer='FAIL: {}')),
+                  'controls-active_copy', '[{"result": "x"}]\n', False))
     cases.append(('REAL b02 expire_raise_only without a controls-fix answer', REAL_S3A['b02-controls-expire_raise_only'], 'controls-expire_raise_only', None, False))
     cases.append(('REAL b02 expire_raise_only with REAL a13 (red, older generation)', REAL_S3A['b02-controls-expire_raise_only'], 'controls-expire_raise_only', REAL_S3A['a13-controls-fix'], False))
     cases.append(('REAL a16 expire_raise_only (older generation) with REAL b01', REAL_S3A['a16-controls-expire_raise_only'], 'controls-expire_raise_only', REAL_S3A['b01-controls-fix'], False))
