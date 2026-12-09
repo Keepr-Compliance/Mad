@@ -143,6 +143,15 @@ describe("S4 the runtime check enforces the stored state", () => {
     expect(r).toBe("locked");
     expect(locks).toEqual(["idle"]);
   });
+  it("no stored flag (Keepr Cloud read as on), a stored last input 2 h old, no activity record: locked", async () => {
+    const { d, locks } = deps(ok(fresh));
+    const r = await enforceHold(
+      { token: "t2b", userId: "u", row, session: { ...fresh, backgroundHold: undefined, lastInputAt: NOW - 2 * HOUR }, recordActivity: false },
+      d,
+    );
+    expect(r).toBe("locked");
+    expect(locks).toEqual(["idle"]);
+  });
   it("a stored last input 2 min old: open", async () => {
     const { d, locks } = deps(ok(fresh));
     const r = await enforceHold({ token: "t3", userId: "u", row, session: fresh, recordActivity: false }, d);
