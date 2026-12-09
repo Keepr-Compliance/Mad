@@ -60,9 +60,10 @@ describe("BACKLOG-3340 handleDeepLinkCallback records its two sign-in denials", 
   it("derives email and provider once, for both signInIdentity and deepLinkUserData", () => {
     expect([
       occurrences(src, "normalizeOAuthProvider("),
-      occurrences(src, "user.email || user.user_metadata?.email"),
-      occurrences(src, "const signInIdentity = { supabaseId: user.id, email: userEmail, provider };"),
-      occurrences(src, "        email: userEmail,\n"),
+      // BACKLOG-4277: one derivation (signInEmails); identity uses identityEmail.
+      occurrences(src, "signInEmails(user)"),
+      occurrences(src, "const signInIdentity = { supabaseId: user.id, email: identityEmail, provider };"),
+      occurrences(src, "        email: identityEmail,\n"),
     ]).toEqual([1, 1, 1, 1]);
     expect(src.indexOf("const signInIdentity")).toBeLessThan(src.indexOf("validateLicense("));
   });
