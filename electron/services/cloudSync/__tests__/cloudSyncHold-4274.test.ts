@@ -212,13 +212,15 @@ describe(`Keepr Cloud and the background hold [${DRIVER}]`, () => {
     expect(stored.value).toBeNull();
   });
 
-  it("E10 every other end cause still arrives with its pass outcome while a licence reason is in the state", async () => {
-    const { deps, stored, calls } = await lockedThenLicenceEnds();
-    // The pass event for another computer / another account is independent of the reason class.
-    expect(await onHoldPassFinished({ outcome: "other_computer", reasonClass: "licence" }, deps)).toBe("ended");
-    expect(calls).toEqual(["cloudSignOutLocal", "signOutLocal", "endLock"]);
-    expect(stored.value).toBeNull();
-  });
+  it.each(["other_computer", "wrong_account", "install_removed", "other_project"])(
+    "E10 the pass outcome %s still ends the hold while a licence reason is in the state",
+    async (outcome) => {
+      const { deps, stored, calls } = await lockedThenLicenceEnds();
+      expect(await onHoldPassFinished({ outcome, reasonClass: "licence" }, deps)).toBe("ended");
+      expect(calls).toEqual(["cloudSignOutLocal", "signOutLocal", "endLock"]);
+      expect(stored.value).toBeNull();
+    },
+  );
 
   it("E3 turned off for the account elsewhere: off here, the row reads off, the locked hold ends", async () => {
     const db = freshDb();
