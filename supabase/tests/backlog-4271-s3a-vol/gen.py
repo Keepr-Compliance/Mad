@@ -71,7 +71,7 @@ def budget_ms(limit_ms):
 # 22,528 and one is 71,680 (e-mails). Mean 10,240 bytes a row, the plan's heavy user (2x10^4 rows, ~200 MB).
 F_PATTERN = [1024] * 8 + [22528, 71680]
 F_MEAN = sum(F_PATTERN) // len(F_PATTERN)
-TIERS = {'tq': 5000, 'th': 10000, 't1': 20000, 't2': 40000, 't3': 100000}   # F rows
+TIERS = {'tq': 5000, 'th': 10000, 't1': 20000, 't2': 40000, 't3': 85000}   # F rows (t3: 85,000 so the top tier is ~13 % under the 1.3 GB the owner is asked for, SR delta ruling (a))
 UP = ['t1', 't2', 't3']            # built upward in this order; stop at the first over budget
 DOWN = ['th', 'tq']                # only if t1 is over budget (review correction 4): shrink, then measure
 G_ROWS, G_LEN = 100000, 400        # owner G: many small rows (the row term, SR review of PR 3708 M1)
@@ -87,6 +87,8 @@ def links_of(k, rows):
 KEEP_GB, KEEP_DAYS, LOG_GB, FREE_GB = 1.3, 7, 2, 6
 KEEP_BYTES = int(KEEP_GB * 1_000_000_000)   # the fixture tables (messages, links, deals) may total at most this; checked per chunk
 GIB = 1024 ** 3
+DRY_ROWS = 5                                # rows a dry-run grow twin adds (a handful)
+DRY_PREFIX = 'VOL_DRY_'
 WAL_ADD_BYTES = LOG_GB * GIB                # the log files the kit may add ("about 2 GB")
 WAL_BASE_BYTES = 1 * GIB                    # allowance for the log files already kept before the kit starts (max_wal_size default 1 GB)
 WAL_CAP = WAL_BASE_BYTES + WAL_ADD_BYTES    # 3,221,225,472: the ONE named log-directory cap; grow and measure refuse above it
@@ -254,11 +256,18 @@ TOTAL_SQL = ("(pg_catalog.pg_total_relation_size('public.cloud_messages') + pg_c
 # whether it may call pg_ls_waldir() is UNPROVEN until the first send. If it may not, wal_dir_bytes is null and the rule refuses.
 WAL_HELPERS = f"""-- log-file facts and the refusal rule (V1); a fact that cannot be read is null and the rule refuses on null
 CREATE FUNCTION pg_temp.wal_facts() RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE am text; ac text; al text; ar jsonb; wd numeric; ns bigint; ni bigint; mw bigint; wk bigint;
+DECLARE am text; ac text; al text; cfg_ok boolean := false; ar jsonb; wd numeric; ns bigint; ni bigint; mw bigint; wk bigint;
 BEGIN
-  am := pg_catalog.current_setting('archive_mode', true);
-  ac := pg_catalog.current_setting('archive_command', true);
-  al := pg_catalog.current_setting('archive_library', true);
+  BEGIN
+    am := pg_catalog.current_setting('archive_mode', true);
+  EXCEPTION WHEN OTHERS THEN am := NULL;
+  END;
+  BEGIN
+    ac := pg_catalog.current_setting('archive_command', true);
+    al := pg_catalog.current_setting('archive_library', true);
+    cfg_ok := true;
+  EXCEPTION WHEN OTHERS THEN ac := NULL; al := NULL; cfg_ok := false;
+  END;
   BEGIN
     SELECT jsonb_build_object('failed_count', a.failed_count, 'last_failed_time', a.last_failed_time, 'last_archived_time', a.last_archived_time,
              'failing', (a.failed_count > 0 AND a.last_failed_time IS NOT NULL AND (a.last_archived_time IS NULL OR a.last_failed_time >= a.last_archived_time)))
@@ -278,7 +287,7 @@ BEGIN
     wk := pg_catalog.pg_size_bytes(coalesce(pg_catalog.current_setting('wal_keep_size', true), '0'));
   EXCEPTION WHEN OTHERS THEN mw := NULL; wk := NULL;
   END;
-  RETURN jsonb_build_object('archive_mode', am, 'archive_command_set', coalesce(ac, '') <> '', 'archive_library_set', coalesce(al, '') <> '',
+  RETURN jsonb_build_object('archive_mode', am, 'archive_command_set', CASE WHEN cfg_ok THEN coalesce(ac, '') <> '' END, 'archive_library_set', CASE WHEN cfg_ok THEN coalesce(al, '') <> '' END,
     'archiver', ar, 'wal_dir_bytes', wd, 'slots_n', ns, 'slots_inactive_holding', ni, 'max_wal_size_bytes', mw, 'wal_keep_size_bytes', wk,
     'role', current_user::text, 'is_superuser', pg_catalog.current_setting('is_superuser'),
     'can_ls_waldir', pg_catalog.has_function_privilege('pg_catalog.pg_ls_waldir()', 'execute'));
@@ -289,7 +298,9 @@ BEGIN
   IF f ->> 'archive_mode' IS NULL OR f ->> 'archive_mode' NOT IN ('off', 'on', 'always') THEN
     r := array_append(r, 'archive_mode unknown');
   ELSIF f ->> 'archive_mode' <> 'off' THEN
-    IF NOT (f ->> 'archive_command_set')::boolean AND NOT (f ->> 'archive_library_set')::boolean THEN
+    IF f ->> 'archive_command_set' IS NULL OR f ->> 'archive_library_set' IS NULL THEN   /*VOL:wal_cfg_unknown*/
+      r := array_append(r, 'archive command / library setting unknown (not readable by this role)');
+    ELSIF NOT (f ->> 'archive_command_set')::boolean AND NOT (f ->> 'archive_library_set')::boolean THEN
       r := array_append(r, 'archiving is on with no archive command or library (every log file is kept)');
     ELSIF f -> 'archiver' IS NULL OR jsonb_typeof(f -> 'archiver') <> 'object' THEN
       r := array_append(r, 'archiver state unknown');
@@ -467,14 +478,17 @@ def grow(k, target, chunk, max_add, len_sql, what):
     every = EVERY_G if k == 'g' else EVERY_F
     return name, (head(name, 'commits', what) + HELPERS + WAL_HELPERS + f"""DO $volgrow$
 DECLARE v_owner uuid := {OWNER(k)}; v_inst uuid := {INST(k)}; t0 timestamptz := clock_timestamp(); w0 pg_lsn := pg_temp.wal();
-        v_n bigint; v_max bigint; v_n0 bigint; v_k bigint; v_blk text; v_sb bigint; v_rb bigint; v_walwhy text; v_deal uuid; v_links bigint;
+        v_n bigint; v_max bigint; v_n0 bigint; v_k bigint; v_blk text; v_sb bigint; v_rb bigint; v_walwhy text; v_deal uuid; v_links bigint; v_owes boolean;
 BEGIN
   IF NOT pg_catalog.pg_try_advisory_xact_lock(42710001) THEN RAISE EXCEPTION 'VOL_REFUSED another volume call is running'; END IF;   /*VOL:one_at_a_time*/
   IF v_owner IS NULL THEN RAISE EXCEPTION 'VOL_REFUSED no fixture owner {k} (send vol-setup.sql first)'; END IF;
   v_deal := (SELECT d.id FROM public.cloud_deals d WHERE d.owner_user_id = v_owner AND d.local_transaction_id = 'fx4271vol-deal-{k}');
   IF v_deal IS NULL THEN RAISE EXCEPTION 'VOL_REFUSED owner {k} has no fixture deal (send vol-setup.sql first)'; END IF;   /*VOL:deal*/
-  IF pg_catalog.to_regclass('public.cloud_off_purges') IS NOT NULL AND EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = v_owner) THEN
-    RAISE EXCEPTION 'VOL_REFUSED owner {k} owes a purge';
+  -- cloud_off_purges exists only after 20261209100000, and this file runs before it: reached through EXECUTE, inside a branch
+  -- decided first (a static reference is planned with the whole IF and fails when the table is absent: first real send, 2026-12-09)
+  IF pg_catalog.to_regclass('public.cloud_off_purges') IS NOT NULL THEN   /*VOL:dyn_purges*/
+    EXECUTE 'SELECT EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = $1)' INTO v_owes USING v_owner;
+    IF v_owes THEN RAISE EXCEPTION 'VOL_REFUSED owner {k} owes a purge'; END IF;
   END IF;
   SELECT count(*), coalesce(max(substr(m.local_message_id, 13)::bigint), 0) INTO v_n, v_max
     FROM public.cloud_messages m WHERE m.owner_user_id = v_owner;
@@ -810,6 +824,64 @@ MARKER = {'vol-state': 'VOL_STATE', 'vol-census': 'VOL_CENSUS', 'vol-setup': 'VO
 MARKER.update({n: 'VOL_GROW' for n in GROW_FILES})
 MARKER.update({n: 'VOL_SHRINK' for n in SHRINK_FILES})
 
+# ================================================================================================ dry-run twins
+# Round 3: the first real send found that grow could never run (a static reference to a table that exists only after
+# 20261209100000). A committing file is now preceded by its DRY-RUN TWIN: the same text with one exact list of substitutions
+# (below; each must match exactly once or the generator raises), ended by RAISE EXCEPTION so everything it did rolls back.
+# A dry run proves the statements plan and run against the real layout and the checks decide as they should. It does NOT prove the
+# commit itself (nothing is committed), nor the real duration (the bounded work is a handful of rows, so any time is small).
+DRY = {   # real file -> (twin name, [(old, new)] bounds, what)
+    'vol-setup': ('vol-dry-setup', [], 'setup run whole'),
+    'vol-teardown': ('vol-dry-teardown', [(f'v_lo := greatest(v_hi - {DEL_CHUNK}, 0);', 'v_lo := greatest(v_hi - 5, 0);'),
+                                           (f"clock_timestamp() - t0 < interval '{DEL_SECONDS} seconds'", "clock_timestamp() - t0 < interval '2 seconds'")], 'teardown with 5-row ranges'),
+}
+for _t in DOWN:
+    DRY[f'vol-shrink-f-{_t}'] = (f'vol-dry-shrink-f-{_t}', [(f'v_lo := greatest(v_hi - {DEL_CHUNK}, {TIERS[_t]});', f'v_lo := greatest(v_hi - 5, {TIERS[_t]});'),
+                                                             (f"clock_timestamp() - t0 < interval '{DEL_SECONDS} seconds'", "clock_timestamp() - t0 < interval '2 seconds'")], 'shrink with 5-row ranges')
+for _n, _tgt, _chunk, _add in [('vol-grow-g', G_ROWS, CHUNK_G, MAX_ADD_G)] + [(f'vol-grow-f-{_t}', TIERS[_t], CHUNK_F, MAX_ADD_F) for _t in UP]:
+    DRY[_n] = (_n.replace('vol-grow-', 'vol-dry-grow-'), [(f'v_k := least({_chunk}, {_tgt} - v_n);', f'v_k := least({DRY_ROWS}, {_tgt} - v_n);'),
+                                                       (f'v_n - v_n0 < {_add} AND', f'v_n - v_n0 < {DRY_ROWS} AND')], f'grow of {DRY_ROWS} rows')
+
+
+def dry_twin(name, real_text):
+    twin_name, bounds, what = DRY[name]
+    lines = real_text.split('\n', 4)
+    assert lines[0].startswith(f'-- {name}.sql ') and lines[4].startswith('SET LOCAL lock_timeout')
+    body = lines[4]
+    for old, new in bounds:
+        assert body.count(old) == 1, (name, old)
+        body = body.replace(old, new)
+    marks = []
+
+    def _sub(m):
+        marks.append(m.group(1))
+        return f"v_dry := {m.group(2)}::text;"
+    body, n = re.subn(r"PERFORM set_config\('fx\.out', '(VOL_[A-Z]+) ' \|\| (.*?)::text, true\);", _sub, body, flags=re.S)
+    assert n >= 1, name
+    tail = "SELECT current_setting('fx.out') AS result;\n"
+    assert body.endswith(tail)
+    body = body[:-len(tail)]
+    # one unconditional final RAISE (the call-shape rule: the last statement of the DO body), fed by the branch results
+    body, n1 = re.subn(r'(DO \$vol\w+\$\nDECLARE )', r'\1v_dry text; ', body, count=1)
+    assert n1 == 1, name
+    body, n2 = re.subn(r"\nEND\n(\$vol\w+\$;\n)$", lambda m: f"\n  RAISE EXCEPTION '{DRY_PREFIX}{marks[0][4:]} %', v_dry;   /*VOL:dry_raise*/\nEND\n{m.group(1)}", body)
+    assert n2 == 1, name
+    head4 = (f"-- {twin_name}.sql (generated by {REL}/gen.py; do not hand-edit)\n"
+             f"-- DRY-RUN DATABASE ONLY. DRY-RUN TWIN of {name}.sql ({what}): the same text, ended by RAISE EXCEPTION, so the transaction rolls back and nothing persists.\n"
+             f"-- Read with: gen.py report <answer> {twin_name}\n"
+             f"-- Send it BEFORE {name}.sql. It cannot prove the commit itself or the real duration.\n")
+    return head4 + body, sorted(set(marks))
+
+
+DRY_FILES, DRY_OF = {}, {}
+for _n, (_tn, _b, _w) in DRY.items():
+    _txt, _marks = dry_twin(_n, VOL_FILES[_n])
+    DRY_FILES[_tn] = _txt
+    DRY_OF[_tn] = _n
+    VOL_FILES[_tn] = _txt
+    KIND[_tn] = 'rolled_back'
+    MARKER[_tn] = DRY_PREFIX + _marks[0][4:]
+
 # ================================================================================================ the pre-sitting
 FP_PRE_MD5, FP_COLS_MD5 = '62105f05a6fc536e62275199264dda9e', '459e20ec4176cba8023589fe5b342869'
 PRESIT = [  # (step, commits?, file (repo-relative), pinned md5 or None for this folder's generated read, check)
@@ -892,6 +964,14 @@ REAL = {
     'cancel': ('{"message": "Failed to run sql query: ERROR:  57014: canceling statement due to statement timeout\\nCONTEXT:  SQL statement \\"SELECT pg_sleep(15)\\"\\nPL/pgSQL function inline_code_block line 5 at PERFORM\\n"}\nkt-sql: HTTP 400\n', 'ac96118df90085b5950f86ba9125c994'),
     # K5 sitting 2 W2: a committing setup file (23:30:31); md5 2e2cb729fb0657b64e173dee2d3451fb
     'commit-envelope': ('[{"line": "SET"}, {"line": "SET"}, {"line": "DO"}, {"line": "SET"}, {"line": "DO"}, {"line": "WBP_SETUP item b2da9a2db14be5a4b51729343c7c9e2c hist 2 log 0"}]\nkt-sql: HTTP 200\n', '2e2cb729fb0657b64e173dee2d3451fb'),
+    # window-nas-vol first real send 1: vol-state at 51720a62e (2026-12-09 03:00:49 UTC); scratchpad/4271/window-nas-vol/run/v01-state-start.out md5 9009db15e7bb025818e4bf3eb119fc2e
+    'v01-state': ('{"message": "Failed to run sql query: ERROR:  P0001: VOL_STATE {\\"wal\\": {\\"max_wal_size\\": \\"1024MB\\", \\"min_wal_size\\": \\"80MB\\", \\"wal_keep_size\\": \\"0MB\\", \\"shared_buffers\\": \\"163848kB\\", \\"full_page_writes\\": \\"on\\", \\"checkpoint_timeout\\": \\"300s\\", \\"server_version_num\\": \\"170006\\", \\"max_slot_wal_keep_size\\": \\"4096MB\\", \\"default_toast_compression\\": \\"pglz\\"}, \\"rows\\": {\\"f\\": 0, \\"g\\": 0}, \\"deals\\": {\\"f\\": 0, \\"g\\": 0}, \\"links\\": {\\"f\\": 0, \\"g\\": 0}, \\"sizes\\": {\\"heap\\": 0, \\"toast\\": 0, \\"total\\": 139264, \\"indexes\\": 114688, \\"database\\": 140291219}, \\"slots\\": [], \\"space\\": {\\"tables\\": {\\"cloud_deals\\": {\\"total\\": 237568, \\"indexes\\": 204800}, \\"cloud_messages\\": {\\"total\\": 139264, \\"indexes\\": 114688}, \\"cloud_off_purges\\": null, \\"cloud_message_files\\": {\\"total\\": 49152, \\"indexes\\": 40960}, \\"cloud_message_links\\": {\\"total\\": 98304, \\"indexes\\": 73728}}, \\"database\\": 140291219}, \\"ledger\\": {\\"20261203100000\\": true, \\"20261203110000\\": true, \\"20261207100000\\": true, \\"20261209100000\\": false, \\"20261209110000\\": false}, \\"limits\\": {\\"anon\\": [\\"statement_timeout=3s\\"], \\"service_role\\": null, \\"authenticated\\": [\\"statement_timeout=8s\\"], \\"authenticator\\": [\\"session_preload_libraries=safeupdate\\", \\"statement_timeout=8s\\", \\"lock_timeout=8s\\"]}, \\"owners\\": {\\"f\\": false, \\"g\\": false}, \\"stored\\": {\\"f\\": 0, \\"g\\": 0}, \\"wal_facts\\": {\\"role\\": \\"postgres\\", \\"slots_n\\": 0, \\"archiver\\": {\\"failing\\": false, \\"failed_count\\": 0, \\"last_failed_time\\": null, \\"last_archived_time\\": \\"2026-12-09T02:52:17.706392+00:00\\"}, \\"archive_mode\\": \\"on\\", \\"is_superuser\\": \\"off\\", \\"can_ls_waldir\\": true, \\"wal_dir_bytes\\": 218103808, \\"max_wal_size_bytes\\": 1073741824, \\"archive_command_set\\": true, \\"archive_library_set\\": false, \\"wal_keep_size_bytes\\": 0, \\"slots_inactive_holding\\": 0}, \\"owed_purges\\": null, \\"wal_refusal\\": null, \\"one_computer\\": false, \\"other_active\\": 0}\\nCONTEXT:  PL/pgSQL function inline_code_block line 47 at RAISE\\n"}\nkt-sql: HTTP 400\n', '9009db15e7bb025818e4bf3eb119fc2e'),
+    # first real send 2: vol-census, the zero baseline before setup (03:01:44); scratchpad/4271/window-nas-vol/run/v02-census-zero.out md5 9ad3caf7f565f5712b497a46acc65366
+    'v02-census': ('{"message": "Failed to run sql query: ERROR:  P0001: VOL_CENSUS {\\"ms\\": 114, \\"ids\\": {\\"orgs\\": [\\"e0d6fcf1-eaff-38fe-b638-aec3e34c21bd\\"], \\"users\\": [\\"634d755b-efbc-7226-40f3-386527bada04\\", \\"10571983-4827-dfe9-38cb-897cde5cb7a2\\"]}, \\"refs\\": {}, \\"slow\\": [], \\"columns\\": 427, \\"orgs_by_slug\\": 0, \\"owners_by_email\\": 0}\\nCONTEXT:  PL/pgSQL function inline_code_block line 22 at RAISE\\n"}\nkt-sql: HTTP 400\n', '9ad3caf7f565f5712b497a46acc65366'),
+    # first real send 3: vol-setup COMMITTED (03:01:45); scratchpad/4271/window-nas-vol/run/v03-setup.out md5 e4de7dc10c730303b3cc51dc4bd7b7b8
+    'v03-setup': ('[{"line": "SET"}, {"line": "SET"}, {"line": "DO"}, {"line": "SET"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "CREATE FUNCTION"}, {"line": "DO"}, {"line": "VOL_SETUP {\\"rows\\": 0, \\"deals\\": 2, \\"owners\\": 2, \\"enabled\\": 2}"}]\nkt-sql: HTTP 200\n', 'e4de7dc10c730303b3cc51dc4bd7b7b8'),
+    # first real send 4: vol-grow-g, the 42P01 refusal of the first real grow (03:01:55); nothing committed; scratchpad/4271/window-nas-vol/run/v04-grow-g-1.out md5 a1eb5446cef379b0a3acb01e0f978611
+    'v04-grow-refused': ('{"message": "Failed to run sql query: ERROR:  42P01: relation \\"public.cloud_off_purges\\" does not exist\\nLINE 1: ...ff_purges\') IS NOT NULL AND EXISTS (SELECT 1 FROM public.clo...\\n                                                             ^\\nQUERY:  pg_catalog.to_regclass(\'public.cloud_off_purges\') IS NOT NULL AND EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = v_owner)\\nCONTEXT:  PL/pgSQL function inline_code_block line 9 at IF\\n"}\nkt-sql: HTTP 400\n', 'a1eb5446cef379b0a3acb01e0f978611'),
 }
 
 
@@ -1173,6 +1253,8 @@ def report(raw, name):
             p = json.loads(x[-1][len(mk) + 1:])
         except ValueError:
             return 'NOT_OK', f'NOT_OK {name}: committed, the {mk} row is not complete JSON', None
+        if name == 'vol-setup' and p != {'owners': 2, 'enabled': 2, 'deals': 2, 'rows': 0}:
+            return 'NOT_OK', f'NOT_OK {name}: committed, but not as planned (owners 2, enabled 2, deals 2, rows 0): {p}', p
         ms = p.get('ms')
         if isinstance(ms, int) and ms > TIME_BOX_MS:
             return 'OVER', f'OVER {name}: committed in {ms} ms, above the {TIME_BOX_MS} ms time budget: stop the run', p
@@ -1191,6 +1273,11 @@ def report(raw, name):
         p = json.loads(text[len(mk) + 1:])
     except ValueError:
         return 'NOT_OK', f'NOT_OK {name}: the {mk} answer is not complete JSON', None
+    if name in DRY_OF:
+        ok, why = dry_check(name, p)
+        if not ok:
+            return 'NOT_OK', f'NOT_OK {name}: the dry run answered, but not as the real file would need: {why}', p
+        return 'OK', f'OK {name}: dry run ok, rolled back ({why}); it does not prove the commit or the real duration', p
     if name.startswith('vol-m-off') or name == 'vol-m-purge':
         if p.get('measured') is not True:
             return 'NOT_MEASURED', f'NOT_MEASURED {name}: {p.get("why")} (the timed call did not do its work: no timing counts)', p
@@ -1240,7 +1327,9 @@ def wal_refusal(f):
     if am not in ('off', 'on', 'always'):
         r.append('archive_mode unknown')
     elif am != 'off':
-        if not f.get('archive_command_set') and not f.get('archive_library_set'):
+        if f.get('archive_command_set') is None or f.get('archive_library_set') is None:
+            r.append('archive command / library setting unknown (not readable by this role)')
+        elif not f.get('archive_command_set') and not f.get('archive_library_set'):
             r.append('archiving is on with no archive command or library (every log file is kept)')
         elif not isinstance(f.get('archiver'), dict):
             r.append('archiver state unknown')
@@ -1349,6 +1438,26 @@ def space_report(before_raw, peak_raw, after_raw):
     return ok, lines
 
 
+def dry_check(name, p):
+    """a dry-run twin's payload -> (ok, why). SHAPE ASSUMED (no real answer of a twin existed when this was written)."""
+    real = DRY_OF[name]
+    if real.startswith('vol-grow-'):
+        every = EVERY_G if real == 'vol-grow-g' else EVERY_F
+        rows = p.get('rows')
+        ok = (p.get('added') == DRY_ROWS and isinstance(rows, int) and p.get('links_expected') == rows // every and p.get('links') == p.get('links_expected'))
+        return ok, f'added {p.get("added")} rows, links {p.get("links")} of {p.get("links_expected")} expected'
+    if real == 'vol-setup':
+        ok = (p.get('owners'), p.get('enabled'), p.get('deals'), p.get('rows')) == (2, 2, 2, 0)
+        return ok, f'owners {p.get("owners")} enabled {p.get("enabled")} deals {p.get("deals")} rows {p.get("rows")}'
+    if real == 'vol-teardown':
+        if p.get('phase') == 2:
+            ok = (p.get('remaining'), p.get('owners_removed'), p.get('organizations_removed'), p.get('deals_removed')) == (0, 2, 1, 2)
+            return ok, f'phase 2: owners {p.get("owners_removed")} organizations {p.get("organizations_removed")} deals {p.get("deals_removed")}'
+        return p.get('phase') == 1 and isinstance(p.get('rows_left'), int), f'phase {p.get("phase")}: rows left {p.get("rows_left")}'
+    ok = 'done' in p and isinstance(p.get('above_target'), int)
+    return ok, f'done {p.get("done")} above target {p.get("above_target")}'
+
+
 def tier_of(rows):
     for t, n in TIERS.items():
         if n == rows:
@@ -1371,12 +1480,17 @@ def ladder(answers, limit_ms=L_MS):
              'that finishes under 25 s is not a call the API would have let finish',
              f'links are in the number: owner F has a link on every {EVERY_F}rd row, owner G one per row; the turn-off deletes the owner\'s deals and the links go with them', '',
              'tier | F rows | F links | F stored bytes | off ms | purge ms (rows, bytes per call) | scan ms pcs / octet | heap / toast / indexes / total bytes | commits | verdict']
-    res, problems, gms, commits = {}, [], None, {}
+    res, problems, gms, commits, unbuildable = {}, [], None, {}, set()
     for (t, stage), raw in sorted(answers.items()):
         if stage.startswith('grow-'):
             v, line, _p = report(raw, 'vol-grow-f-' + t if t in UP else 'vol-shrink-f-' + t)
             if v == 'OK':
                 commits[t] = commits.get(t, 0) + 1
+                # a grow that stopped because the fixture tables reached the cap: the tier cannot be built under the owner's figure
+                if t in UP and _p.get('done') is False and isinstance(_p.get('fixture_bytes'), int) and _p['fixture_bytes'] > _p.get('keep_cap', KEEP_BYTES):
+                    unbuildable.add(t)
+            elif v == 'REFUSED' and t in UP and f'above the cap {KEEP_BYTES}' in line:
+                unbuildable.add(t)   # refused by the 1.3 GB cap (the pre-send check): the tier cannot be built
             else:
                 problems.append(f'{t} {stage}: {line}')
             continue
@@ -1459,7 +1573,9 @@ def ladder(answers, limit_ms=L_MS):
         top = usable[-1]
         thr = res[top]['_stored'] // 2
         above = LADDER[LADDER.index(top) + 1] if top != LADDER[-1] else None
-        if above is not None and above not in measured:
+        if above is not None and above not in measured and above in unbuildable:
+            lines.append(f'{above} is not buildable: the fixture tables reach the {KEEP_BYTES} byte cap before {TIERS[above]} rows; the ladder is final at {top}')
+        elif above is not None and above not in measured:
             nxt = f'next: {"grow to" if above in UP else "measure"} {above}' + (f' (vol-grow-f-{above}.sql)' if above in UP else '') + ' and measure'
         lines.append(f'largest passing tier {top}: {res[top]["_stored"]} stored bytes -> {thr} (half: margin for the unmeasured hosted disk ratio)')
     elif measured:
@@ -1564,8 +1680,167 @@ OUTS[f'{REL}/presit-read.sql'] = PRESIT_READ
 OUTS[f'{REL}/README.md'] = None   # filled below
 
 
+
+# ================================================================================================ the "exists only after 20261209100000" class
+# A file that runs BEFORE 20261209100000 must not reference, statically, an object that migration creates: PL/pgSQL plans a whole
+# statement or IF expression when it runs it, so `to_regclass(x) IS NOT NULL AND EXISTS (SELECT .. FROM x)` fails when x is absent
+# (first real send, 2026-12-09, vol-grow-g: 42P01). The list of objects is DERIVED from the migration's own DDL, not typed.
+EARLIER = None
+
+
+def earlier_migrations():
+    global EARLIER
+    if EARLIER is None:
+        d = os.path.join(REPO, 'supabase', 'migrations')
+        EARLIER = {f: open(os.path.join(d, f), encoding='utf-8', errors='replace').read() for f in sorted(os.listdir(d))
+                   if f.endswith('.sql') and f[:14] < '20261209100000'}
+    return EARLIER
+
+
+def derive_new_objects():
+    """(tables, columns, functions) the migration creates that exist nowhere in the earlier migrations"""
+    tables = set(re.findall(r'(?im)^CREATE TABLE IF NOT EXISTS public\.(\w+)', MIGRATION))
+    cols = set(re.findall(r'(?im)^ALTER TABLE public\.\w+ ADD COLUMN IF NOT EXISTS (\w+)', MIGRATION))
+    funcs = set(re.findall(r'(?im)^CREATE OR REPLACE FUNCTION public\.(\w+)\(', MIGRATION))
+    old = '\n'.join(earlier_migrations().values())
+    funcs = {f for f in funcs if not re.search(r'FUNCTION\s+public\.' + re.escape(f) + r'\b', old)}
+    tables = {t for t in tables if not re.search(r'CREATE TABLE (IF NOT EXISTS )?public\.' + re.escape(t) + r'\b', old)}
+    cols = {c for c in cols if not re.search(r'(?m)^\s+' + re.escape(c) + r'\s+(uuid|text|integer|bigint|boolean|timestamptz)\b', old)}
+    return tables, cols, funcs
+
+
+NEW_TABLES, NEW_COLS, NEW_FUNCS = derive_new_objects()
+NEW_OBJECTS = sorted(NEW_TABLES | NEW_COLS | NEW_FUNCS)
+assert 'cloud_off_purges' in NEW_TABLES and 'scope_step_at' in NEW_COLS and 'cloud_off_purge' in NEW_FUNCS, 'derivation lost its anchors'
+
+
+def strip_sql(text):
+    """code only: comments and single-quoted literals removed (a name inside a literal is reached only at run time)"""
+    t = re.sub(r'--[^\n]*', '', text)
+    return re.sub(r"'(?:[^']|'')*'", "''", t)
+
+
+def static_new_refs(text):
+    code = strip_sql(text)
+    return sorted(n for n in NEW_OBJECTS if re.search(r'(?<![A-Za-z0-9_])' + re.escape(n) + r'(?![A-Za-z0-9_])', code))
+
+
+def table_columns(tab):
+    """the columns the earlier migrations give a table they CREATE; empty for a base-schema table they do not create"""
+    cols = set()
+    created = False
+    for f, t in earlier_migrations().items():
+        for m in re.finditer(r'(?ims)^CREATE TABLE (?:IF NOT EXISTS )?public\.' + re.escape(tab) + r'\s*\((.*?)^\);', t):
+            created = True
+            for line in m.group(1).split('\n'):
+                mm = re.match(r'\s+"?(\w+)"?\s+(?!KEY\b)\w', line)
+                if mm and mm.group(1).upper() not in ('CONSTRAINT', 'PRIMARY', 'UNIQUE', 'CHECK', 'FOREIGN', 'REFERENCES', 'EXCLUDE'):
+                    cols.add(mm.group(1))
+        for m in re.finditer(r'(?ims)ALTER TABLE (?:ONLY )?(?:IF EXISTS )?public\.' + re.escape(tab) + r'\b(.*?);', t):
+            cols |= set(re.findall(r'ADD COLUMN (?:IF NOT EXISTS )?"?(\w+)"?', m.group(1)))
+    return cols if created else set()
+
+
+def audit_file(name, text):
+    """-> dict: the static references of one generated file and whether each exists on the hosted layout WITHOUT 20261209100000"""
+    code = strip_sql(text)
+    old = '\n'.join(earlier_migrations().values())
+    rels = sorted(set(re.findall(r'\b(?:public|auth)\.(\w+)\b(?!\s*\()', code)))
+    rel_rows = []
+    for r in rels:
+        if re.search(r'\bauth\.' + r + r'\b', code) and not re.search(r'\bpublic\.' + r + r'\b', code):
+            rel_rows.append((f'auth.{r}', 'platform'))
+        elif r in NEW_TABLES:
+            rel_rows.append((f'public.{r}', 'NEW after 20261209100000'))
+        elif re.search(r'CREATE (TABLE|VIEW|MATERIALIZED VIEW)( IF NOT EXISTS)? public\.' + re.escape(r) + r'\b', old):
+            rel_rows.append((f'public.{r}', 'exists'))
+        else:
+            rel_rows.append((f'public.{r}', 'not created in any migration (base schema; proven by a real run if this file has run)'))
+    fn_rows = []
+    fnames = {m.group(2) for m in re.finditer(r'(?i)(\b\w+\s+)?\bpublic\.(\w+)\s*\(', code)
+              if not (m.group(1) and m.group(1).strip().upper() in ('INTO', 'TABLE', 'FROM', 'UPDATE', 'JOIN', 'ONLY', 'EXISTS'))}
+    for f in sorted(fnames):
+        if f in NEW_FUNCS:
+            fn_rows.append((f'public.{f}', 'NEW after 20261209100000'))
+        elif re.search(r'FUNCTION\s+public\.' + re.escape(f) + r'\b', old):
+            fn_rows.append((f'public.{f}', 'exists'))
+        else:
+            fn_rows.append((f'public.{f}', 'not created in any migration'))
+    # columns: alias.col and INSERT column lists, for tables whose columns the migrations define
+    alias = {}
+    for m in re.finditer(r'(?i)\b(?:FROM|JOIN|UPDATE|INTO)\s+(?:ONLY\s+)?public\.(\w+)\s+(?:AS\s+)?(\w+)\b', code):
+        if m.group(2).upper() not in ('WHERE', 'SET', 'VALUES', 'ON', 'USING', 'LEFT', 'RIGHT', 'INNER', 'JOIN', 'AND', 'OR', 'CROSS', 'FULL', 'ORDER', 'GROUP', 'LIMIT', 'FOR', 'SELECT', 'RETURNING', 'AS', 'IN', 'IS', 'NOT'):
+            alias.setdefault(m.group(2), set()).add(m.group(1))
+    other = {m.group(1) for m in re.finditer(r'(?i)\b(?:FROM|JOIN)\s+(?:pg_catalog|auth|information_schema|supabase_migrations)\.\w+\s+(?:AS\s+)?(\w+)\b', code)}
+    col_rows, cache = [], {}
+
+    def cols_of(t):
+        if t not in cache:
+            cache[t] = table_columns(t)
+        return cache[t]
+    refs = set()
+    for a, tabs in alias.items():
+        for m in re.finditer(r'(?<![A-Za-z0-9_.])' + re.escape(a) + r'\.(\w+)\b', code):
+            refs.add((a, m.group(1)))
+    for a, c in sorted(refs):
+        tabs = alias[a]
+        known = [t for t in tabs if cols_of(t)]
+        if a in other:
+            col_rows.append((f'{a}.{c} ({"/".join(sorted(tabs))})', 'table not parsed'))
+        elif not known:
+            col_rows.append((f'{a}.{c} ({"/".join(sorted(tabs))})', 'table not parsed'))
+        elif c in NEW_COLS and any(c not in cols_of(t) for t in known):
+            col_rows.append((f'{a}.{c} ({"/".join(sorted(known))})', 'NEW after 20261209100000'))
+        elif any(c in cols_of(t) for t in known):
+            col_rows.append((f'{a}.{c} ({"/".join(sorted(known))})', 'exists'))
+        elif len(known) < len(tabs):
+            col_rows.append((f'{a}.{c} ({"/".join(sorted(tabs))})', 'table not parsed'))
+        else:
+            col_rows.append((f'{a}.{c} ({"/".join(sorted(known))})', 'NOT FOUND in the earlier migrations'))
+    for m in re.finditer(r'(?is)INSERT INTO public\.(\w+)\s*\(([^)]*)\)', code):
+        t = m.group(1)
+        for c in [x.strip() for x in m.group(2).split(',') if x.strip()]:
+            if not cols_of(t):
+                col_rows.append((f'{t}.{c}', 'table not parsed'))
+            elif c in cols_of(t):
+                col_rows.append((f'{t}.{c}', 'exists'))
+            elif c in NEW_COLS:
+                col_rows.append((f'{t}.{c}', 'NEW after 20261209100000'))
+            else:
+                col_rows.append((f'{t}.{c}', 'NOT FOUND in the earlier migrations'))
+    return {'relations': rel_rows, 'functions': fn_rows, 'columns': sorted(set(col_rows))}
+
+
+def audit_report(outs):
+    lines, bad_total = [], 0
+    for path in sorted(outs):
+        if not path.endswith('.sql'):
+            continue
+        n = os.path.basename(path)[:-4]
+        if n.startswith('presit-fp'):
+            continue
+        applies = MIGRATION in outs[path]
+        a = audit_file(n, outs[path].replace(MIGRATION, ''))
+        flag = lambda rows, w: [r for r in rows if r[1].startswith(w)]
+        new = flag(a['relations'], 'NEW') + flag(a['functions'], 'NEW') + flag(a['columns'], 'NEW')
+        nf = flag(a['columns'], 'NOT FOUND')
+        unp = flag(a['columns'], 'table not parsed')
+        lines.append(f'{n}: relations {len(a["relations"])} (exist {len(flag(a["relations"], "exists"))}, platform {len(flag(a["relations"], "platform"))}, '
+                     f'base {len(flag(a["relations"], "not created"))}), functions {len(a["functions"])} (exist {len(flag(a["functions"], "exists"))}, base {len(flag(a["functions"], "not created"))}), '
+                     f'columns {len(a["columns"])} (exist {len(flag(a["columns"], "exists"))}, table not parsed {len(unp)}, NOT FOUND {len(nf)}), '
+                     f'NEW-after-20261209100000 static refs: {len(new)}' + (' (applies the migration in its own call: exempt)' if applies else ''))
+        for r in nf:
+            lines.append(f'    NOT FOUND: {r[0]}')
+        if not applies:
+            for r in new:
+                lines.append(f'    VIOLATION: {r[0]}  {r[1]}')
+                bad_total += 1
+    return lines, bad_total
+
+
 # literal pins, typed here and NOT built from the templates' own constants, so a changed comparison in a template is caught
 WAL_FILES = ['vol-state', 'vol-grow-g', 'vol-grow-f-t1', 'vol-grow-f-t2', 'vol-grow-f-t3', 'vol-teardown', 'vol-m-off-f', 'vol-m-off-g', 'vol-m-purge']
+WAL_FILES += [DRY[x][0] for x in WAL_FILES if x in DRY]
 WAL_PINS = [
     "ELSIF (f ->> 'wal_dir_bytes')::numeric > 3221225472 THEN   /*VOL:wal_cap*/",                       # the cap, and its direction
     "IF f ->> 'wal_dir_bytes' IS NULL THEN   /*VOL:wal_unknown*/",                                       # unknown refuses, it is not read as 0
@@ -1576,6 +1851,8 @@ WAL_PINS = [
     "SELECT sum(f.size) INTO wd FROM pg_catalog.pg_ls_waldir() f;",
     "count(*) FILTER (WHERE NOT s.active AND s.restart_lsn IS NOT NULL)",
     "r := array_append(r, 'archiving is on with no archive command or library (every log file is kept)');",
+    "IF f ->> 'archive_command_set' IS NULL OR f ->> 'archive_library_set' IS NULL THEN   /*VOL:wal_cfg_unknown*/",
+    "EXCEPTION WHEN OTHERS THEN ac := NULL; al := NULL; cfg_ok := false;",
 ]
 
 
@@ -1604,6 +1881,14 @@ def static_problems(outs):
                 bad.append(f'{n}: not time-boxed')
             if not text.rstrip().endswith("SELECT current_setting('fx.out') AS result;"):
                 bad.append(f'{n}: does not end in its result row')
+        if MIGRATION in text:
+            before = static_new_refs(text.split(MIGRATION)[0])
+            if before:
+                bad.append(f'{n}: references what 20261209100000 creates BEFORE it applies it in its own call: {before}')
+        if MIGRATION not in text:
+            refs = static_new_refs(text)
+            if refs:
+                bad.append(f'{n}: a static reference to what only 20261209100000 creates (it must be reached with EXECUTE, after to_regclass in its own statement): {refs}')
         if n in WAL_FILES:
             for pin in WAL_PINS:
                 if pin not in text:
@@ -1642,9 +1927,9 @@ def static_problems(outs):
                 bad.append(f'{n}: the purge did-work rule is not intact')
         if n == 'vol-m-scan' and ('/*VOL:scan_pcs*/' not in text or '/*VOL:scan_octet*/' not in text or '/*VOL:scan_links*/' not in text):
             bad.append(f'{n}: the scans are not all there')
-        if n == 'vol-setup' and ('/*VOL:deal*/' not in text or 'public.cloud_upsert_deal(%L::uuid' not in text or "md5('fx4271vol-user-' || k)::uuid" not in text or "md5('fx4271vol-org')::uuid" not in text):
+        if n in ('vol-setup', 'vol-dry-setup') and ('/*VOL:deal*/' not in text or 'public.cloud_upsert_deal(%L::uuid' not in text or "md5('fx4271vol-user-' || k)::uuid" not in text or "md5('fx4271vol-org')::uuid" not in text):
             bad.append(f'{n}: the fixed ids or the deal are not there')
-        if n == 'vol-teardown' and ('ANY ($1)' in text or 'FROM pg_catalog.pg_attribute' in text):
+        if n in ('vol-teardown', 'vol-dry-teardown') and ('ANY ($1)' in text or 'FROM pg_catalog.pg_attribute' in text):
             bad.append(f'{n}: the all-columns scan is back inside the deleting transaction')
         if n == 'vol-census':
             if re.search(r'\b(INSERT|UPDATE|DELETE|TRUNCATE)\b', re.sub(r'--[^\n]*', '', text.split('$guard4271vol$;', 1)[1])):
@@ -1653,8 +1938,20 @@ def static_problems(outs):
                 bad.append(f'{n}: does not look for the fixed ids')
         if KIND.get(n) == 'rolled_back':
             last = text.rstrip().rsplit('\nEND\n', 1)
-            if len(last) != 2 or not re.search(r"RAISE EXCEPTION '" + MARKER[n] + r" %'", last[0][-1200:]):
+            if len(last) != 2 or not re.search(r"RAISE EXCEPTION '" + MARKER[n] + r" %'", last[0][-(3500 if n in DRY_OF else 1200):]):
                 bad.append(f'{n}: does not end in its {MARKER[n]} RAISE')
+        if n in DRY_OF:
+            if "set_config('fx.out'" in text or 'SELECT current_setting' in text:
+                bad.append(f'{n}: a dry-run twin still writes its result row (it must end in RAISE)')
+            real = outs.get(f'{REL}/{DRY_OF[n]}.sql')
+            try:
+                same = real is None or dry_twin(DRY_OF[n], real)[0] == text
+            except AssertionError:
+                same = False
+            if not same:
+                bad.append(f'{n}: is not the real file with the listed substitutions only')
+            if n.startswith('vol-dry-grow-') and (f'v_k := least({DRY_ROWS}, ' not in text or f'v_n - v_n0 < {DRY_ROWS} AND' not in text):
+                bad.append(f'{n}: the dry-run bound (a handful of rows) is not intact')
     for k, v in (('max body', max(F_PATTERN + [G_LEN])),):
         if v > 1000000:
             bad.append(f'{k} {v} above the 1,000,000-character CHECK')
@@ -1881,6 +2178,88 @@ def selftest_new(expect, fails, env, commit_env):
         expect(f'text mutation red: {k}', bool([b for b in static_problems(mutated) if b.startswith(n)]), True)
 
 
+def selftest_round3(expect, fails, env, commit_env, tier_set, gok, off):
+    """round 3: the real first-send answers, the class rule, dry-run twins, the unbuildable top tier"""
+
+    # ================================================================ round 3 (after the first real sends)
+    # ---- REAL shapes (window-nas-vol/run, 2026-12-09, sent from 51720a62e): vol-state, vol-census, vol-setup, and the real 42P01 refusal
+    v1 = state_of(real('v01-state'), 'VOL_STATE')
+    expect('REAL vol-state: the envelope reads', v1 is not None and v1['wal_facts']['can_ls_waldir'] is True and v1['wal_facts']['is_superuser'] == 'off', True)
+    expect('REAL vol-state: state start passes (log files fine, owners false, rows 0, ledger as the hosted layout)', state_check(v1, 'start')[0], True)
+    expect('REAL vol-state: report OK', report(real('v01-state'), 'vol-state')[0] == 'OK', True)
+    expect('REAL vol-state: the kit refusal is null and the reader finds none', v1['wal_refusal'] is None and wal_refusal(v1['wal_facts']) == [], True)
+    expect('REAL vol-state: the log directory 218103808 is under the cap', v1['wal_facts']['wal_dir_bytes'] == 218103808 < WAL_CAP, True)
+    expect('REAL vol-state: archive on, command set, healthy: not a refusal', v1['wal_facts']['archive_mode'] == 'on' and v1['wal_facts']['archive_command_set'] is True and archiver_failing(v1['wal_facts']['archiver']) is False, True)
+    expect('REAL vol-state mutated: directory unknown refuses', not state_check({**v1, 'wal_facts': {**v1['wal_facts'], 'wal_dir_bytes': None}, 'wal_refusal': 'x'}, 'start')[0], True)
+    expect('REAL vol-state mutated: failing archiver refuses', bool(wal_refusal({**v1['wal_facts'], 'archiver': {'failed_count': 2, 'last_failed_time': '2026-12-09T03:00:00+00:00', 'last_archived_time': '2026-12-09T02:00:00+00:00'}})), True)
+    expect('REAL vol-state mutated: archive settings unreadable refuses', bool(wal_refusal({**v1['wal_facts'], 'archive_command_set': None})), True)
+    c1 = state_of(real('v02-census'), 'VOL_CENSUS')
+    expect('REAL vol-census: 427 columns, nothing found, the fixed ids as computed here', c1 is not None and c1['columns'] == 427 and c1['refs'] == {} and
+           c1['ids'] == {'users': [str(__import__('uuid').UUID(md5('fx4271vol-user-f'))), str(__import__('uuid').UUID(md5('fx4271vol-user-g')))], 'orgs': [str(__import__('uuid').UUID(md5('fx4271vol-org')))]}, True)
+    expect('REAL vol-census: report OK', report(real('v02-census'), 'vol-census')[0] == 'OK', True)
+    expect('REAL vol-census: a zero baseline is not a before-run that found the fixture', not census_check(real('v02-census'), real('v02-census'))[0], True)
+    expect('REAL vol-setup: committed, owners 2 enabled 2 deals 2 rows 0: OK', report(real('v03-setup'), 'vol-setup')[0] == 'OK', True)
+    expect('REAL vol-setup mutated: one deal NOT_OK', report(real('v03-setup').replace('\\"deals\\": 2', '\\"deals\\": 1'), 'vol-setup')[0] == 'NOT_OK', True)
+    v4 = report(real('v04-grow-refused'), 'vol-grow-g')
+    expect('REAL 42P01 grow answer: NOT_OK (not a VOL_REFUSED), nothing committed', v4[0] == 'NOT_OK' and '42P01' in v4[1], True)
+    # ---- the class: a static reference to what only 20261209100000 creates, derived from its DDL
+    expect('class: the derived list holds the table, a column and a function of the migration', {'cloud_off_purges', 'scope_step_at', 'cloud_off_purge', 'cloud_account_notices'} <= set(NEW_OBJECTS), True)
+    expect('class: set_my_cloud_autosave (replaced, not new) is not in the list', 'set_my_cloud_autosave' not in NEW_OBJECTS and 'get_my_cloud_autosave_state' not in NEW_OBJECTS, True)
+    old_style = "IF pg_catalog.to_regclass('public.cloud_off_purges') IS NOT NULL AND EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = v_owner) THEN"
+    expect('class: the shape of the first real failure is found', static_new_refs(old_style) == ['cloud_off_purges'], True)
+    expect('class: the same name inside a literal (EXECUTE) is not a static reference', static_new_refs("EXECUTE 'SELECT 1 FROM public.cloud_off_purges' INTO n;") == [], True)
+    expect('class: a comment is not a static reference', static_new_refs('-- cloud_off_purges exists only later\nSELECT 1;') == [], True)
+    expect('class: no file that runs before the migration references it statically',
+           all(not static_new_refs(t) for pth, t in OUTS.items() if pth.endswith('.sql') and MIGRATION not in t), True)
+    expect('audit: no violation anywhere', audit_report(OUTS)[1] == 0, True)
+    # ---- archive settings unreadable (SR delta should-fix)
+    expect('archive settings read in an error block (unknown, not a failed file)', "EXCEPTION WHEN OTHERS THEN ac := NULL; al := NULL; cfg_ok := false;" in OUTS[f'{REL}/vol-state.sql'], True)
+    # ---- t3 = 85,000 (SR delta ruling a)
+    expect('t3 is 85000 rows, 870400000 raw bytes, estimate at least 10 % under the 1.3 GB', TIERS['t3'] == 85000 and f_bytes(85000) == 870_400_000 and sum(disk_estimate(85000)) < 0.9 * KEEP_BYTES, True)
+    # ---- dry-run twins: readers (payload shape ASSUMED: no real twin answer existed)
+    for tn, real_n in DRY_OF.items():
+        expect(f'twin {tn}: is a rolled-back file with its own marker', KIND[tn] == 'rolled_back' and MARKER[tn].startswith(DRY_PREFIX), True)
+        expect(f'twin {tn}: differs from {real_n} only by the listed substitutions', dry_twin(real_n, VOL_FILES[real_n])[0] == VOL_FILES[tn], True)
+    dg = {'owner': 'g', 'target': 100000, 'rows': 5, 'added': 5, 'links': 5, 'links_expected': 5}
+    expect('dry grow G: 5 rows and 5 links OK', report(env('VOL_DRY_GROW', dg), 'vol-dry-grow-g')[0] == 'OK', True)
+    expect('dry grow G: 4 rows added NOT_OK', report(env('VOL_DRY_GROW', {**dg, 'added': 4}), 'vol-dry-grow-g')[0] == 'NOT_OK', True)
+    expect('dry grow G: a link missing NOT_OK', report(env('VOL_DRY_GROW', {**dg, 'links': 4}), 'vol-dry-grow-g')[0] == 'NOT_OK', True)
+    expect('dry grow F: 5 rows and 1 link OK', report(env('VOL_DRY_GROW', {**dg, 'owner': 'f', 'target': 20000, 'links': 1, 'links_expected': 1}), 'vol-dry-grow-f-t1')[0] == 'OK', True)
+    expect('dry grow F: links as for G NOT_OK', report(env('VOL_DRY_GROW', {**dg, 'owner': 'f', 'target': 20000}), 'vol-dry-grow-f-t1')[0] == 'NOT_OK', True)
+    expect('dry grow: the committed envelope (HTTP 200) is NOT_OK: a twin must roll back', report(commit_env('VOL_DRY_GROW', dg), 'vol-dry-grow-g')[0] == 'NOT_OK', True)
+    expect('dry grow: refused by the log rule is REFUSED', report(env('VOL_REFUSED', {}).replace('VOL_REFUSED {}', 'VOL_REFUSED log files: x'), 'vol-dry-grow-g')[0] == 'REFUSED', True)
+    expect('dry grow: the real 42P01 error is NOT_OK', report(real('v04-grow-refused'), 'vol-dry-grow-g')[0] == 'NOT_OK', True)
+    ds = {'owners': 2, 'enabled': 2, 'deals': 2, 'rows': 0}
+    expect('dry setup OK', report(env('VOL_DRY_SETUP', ds), 'vol-dry-setup')[0] == 'OK', True)
+    expect('dry setup one deal NOT_OK', report(env('VOL_DRY_SETUP', {**ds, 'deals': 1}), 'vol-dry-setup')[0] == 'NOT_OK', True)
+    dt = {'phase': 2, 'deleted': 0, 'deals_removed': 2, 'owners_removed': 2, 'organizations_removed': 1, 'remaining': 0}
+    expect('dry teardown phase 2 OK', report(env('VOL_DRY_TEARDOWN', dt), 'vol-dry-teardown')[0] == 'OK', True)
+    expect('dry teardown phase 2 with a deal missing NOT_OK', report(env('VOL_DRY_TEARDOWN', {**dt, 'deals_removed': 1}), 'vol-dry-teardown')[0] == 'NOT_OK', True)
+    expect('dry teardown phase 1 OK', report(env('VOL_DRY_TEARDOWN', {'phase': 1, 'deleted': 5, 'rows_left': 10}), 'vol-dry-teardown')[0] == 'OK', True)
+    expect('dry shrink OK', report(env('VOL_DRY_SHRINK', {'target': 10000, 'deleted': 0, 'above_target': 0, 'done': True}), 'vol-dry-shrink-f-th')[0] == 'OK', True)
+    expect('dry shrink without its answer fields NOT_OK', report(env('VOL_DRY_SHRINK', {'target': 10000}), 'vol-dry-shrink-f-th')[0] == 'NOT_OK', True)
+
+    # ---- ladder: a tier the 1.3 GB cap does not let be built (SR delta ruling b)
+    refused = env('VOL_REFUSED', {}).replace('VOL_REFUSED {}', 'VOL_REFUSED the fixture tables total 1299000000 bytes, above the cap 1300000000')
+    two = {**tier_set('t1', 800, 300), **tier_set('t2', 1700, 300), **gok}
+    st2 = (f_bytes(TIERS['t2']) + TIERS['t2'] * 4) // 2
+    lines, thr, rc = ladder({**two, ('t3', 'grow-1'): refused})
+    expect('ladder: t3 refused by the cap: FINAL at t2, THRESHOLD = t2 stored / 2', thr == st2 and rc == 0 and any('not buildable' in x for x in lines), True)
+    stopped = commit_env('VOL_GROW', {'owner': 'f', 'target': TIERS['t3'], 'rows': 60000, 'added': 20000, 'done': False, 'ms': 9000, 'fixture_bytes': KEEP_BYTES + 1000, 'keep_cap': KEEP_BYTES, 'sizes': {}})
+    lines, thr, rc = ladder({**two, ('t3', 'grow-1'): stopped})
+    expect('ladder: t3 stopped at the cap (done false, fixture over the cap): FINAL at t2', thr == st2 and rc == 0, True)
+    notcap = commit_env('VOL_GROW', {'owner': 'f', 'target': TIERS['t3'], 'rows': 60000, 'added': 20000, 'done': False, 'ms': 9000, 'fixture_bytes': KEEP_BYTES - 5, 'keep_cap': KEEP_BYTES, 'sizes': {}})
+    lines, thr, rc = ladder({**two, ('t3', 'grow-1'): notcap})
+    expect('ladder: t3 not done but under the cap is simply unfinished: provisional', thr is None and rc == 1, True)
+    logref = env('VOL_REFUSED', {}).replace('VOL_REFUSED {}', 'VOL_REFUSED log files: log directory size unknown (not readable by this role)')
+    lines, thr, rc = ladder({**two, ('t3', 'grow-1'): logref})
+    expect('ladder: t3 refused for log files is a problem, not "not buildable": no THRESHOLD', thr is None and rc == 1, True)
+    lines, thr, rc = ladder({**tier_set('t1', 800, 300), **gok, ('t3', 'grow-1'): refused})
+    expect('ladder: t3 unbuildable while t2 is not measured: not final (grow t2 next)', thr is None and rc == 1 and any('grow to t2' in x for x in lines), True)
+    lines, thr, rc = ladder({**tier_set('t1', 800, 300), **gok, ('t2', 'grow-1'): refused})
+    expect('ladder: t2 refused by the cap while t1 passed: FINAL at t1', thr == (f_bytes(TIERS['t1']) + TIERS['t1'] * 4) // 2 and rc == 0, True)
+
+
 def selftest(green_ok=False):
     """-> (failed case names, number of cases run). A run of zero cases is a failure, not a pass."""
     fails = []
@@ -2047,7 +2426,7 @@ def selftest(green_ok=False):
     lines, thr, rc = ladder({**tier_set('t1', 800, 300), ('t1', 'off-g'): env('VOL_M_OFF', {**off, 'owner': 'g', 'rows': G_ROWS, 'links': 0, 'ms': 900})})
     expect('ladder: owner G measured without its links: not used, no THRESHOLD', thr is None and any('off-g: G has' in x for x in lines), True)
     # 7. tier arithmetic and the disk estimate
-    expect('tier bytes exact', [f_bytes(TIERS[t]) for t in ('tq', 'th', 't1', 't2', 't3')] == [51200000, 102400000, 204800000, 409600000, 1024000000], True)
+    expect('tier bytes exact', [f_bytes(TIERS[t]) for t in ('tq', 'th', 't1', 't2', 't3')] == [51200000, 102400000, 204800000, 409600000, 870400000], True)
     expect('tier rows increase', [TIERS[t] for t in DOWN[::-1] + UP] == sorted(TIERS.values()), True)
     expect('disk estimate grows with the tier', [sum(disk_estimate(TIERS[t])) for t in DOWN[::-1] + UP] == sorted(sum(disk_estimate(TIERS[t])) for t in TIERS), True)
     expect('disk estimate of t3 (messages, links) within the 1.3 GB the owner is asked for', sum(disk_estimate(TIERS['t3'])) <= KEEP_BYTES, True)
@@ -2086,6 +2465,7 @@ def selftest(green_ok=False):
         expect(f'text mutation red: {k}', bool([b for b in static_problems(mutated) if b.startswith(n)]), True)
     expect('generated texts: no static problem', not static_problems(OUTS), True)
     selftest_new(expect, fails, env, commit_env)
+    selftest_round3(expect, fails, env, commit_env, tier_set, gok, off)
     if count[0] == 0:
         fails.append('zero cases ran')
     return fails, count[0]
@@ -2124,6 +2504,12 @@ def main(argv):
         ok, lines = space_report(*[open(a, encoding='utf-8').read() for a in argv[2:5]])
         print('\n'.join(lines))
         return 0 if ok else 1
+    if cmd == 'audit':
+        lines, bad = audit_report(OUTS)
+        print('\n'.join(lines))
+        print(f'new objects of 20261209100000 (derived from its DDL): {len(NEW_OBJECTS)}: {NEW_OBJECTS}')
+        print(f'violations: {bad}')
+        return 1 if bad else 0
     if cmd == 'fpcmp':
         ok, line = fpcmp(open(argv[2], encoding='utf-8').read(), open(argv[3], encoding='utf-8').read(), argv[4])
         print(line)

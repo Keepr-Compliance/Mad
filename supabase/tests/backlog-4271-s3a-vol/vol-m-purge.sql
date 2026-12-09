@@ -62,11 +62,18 @@ CREATE FUNCTION pg_temp.ms(a timestamptz, b timestamptz) RETURNS bigint LANGUAGE
 $h$;
 -- log-file facts and the refusal rule (V1); a fact that cannot be read is null and the rule refuses on null
 CREATE FUNCTION pg_temp.wal_facts() RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE am text; ac text; al text; ar jsonb; wd numeric; ns bigint; ni bigint; mw bigint; wk bigint;
+DECLARE am text; ac text; al text; cfg_ok boolean := false; ar jsonb; wd numeric; ns bigint; ni bigint; mw bigint; wk bigint;
 BEGIN
-  am := pg_catalog.current_setting('archive_mode', true);
-  ac := pg_catalog.current_setting('archive_command', true);
-  al := pg_catalog.current_setting('archive_library', true);
+  BEGIN
+    am := pg_catalog.current_setting('archive_mode', true);
+  EXCEPTION WHEN OTHERS THEN am := NULL;
+  END;
+  BEGIN
+    ac := pg_catalog.current_setting('archive_command', true);
+    al := pg_catalog.current_setting('archive_library', true);
+    cfg_ok := true;
+  EXCEPTION WHEN OTHERS THEN ac := NULL; al := NULL; cfg_ok := false;
+  END;
   BEGIN
     SELECT jsonb_build_object('failed_count', a.failed_count, 'last_failed_time', a.last_failed_time, 'last_archived_time', a.last_archived_time,
              'failing', (a.failed_count > 0 AND a.last_failed_time IS NOT NULL AND (a.last_archived_time IS NULL OR a.last_failed_time >= a.last_archived_time)))
@@ -86,7 +93,7 @@ BEGIN
     wk := pg_catalog.pg_size_bytes(coalesce(pg_catalog.current_setting('wal_keep_size', true), '0'));
   EXCEPTION WHEN OTHERS THEN mw := NULL; wk := NULL;
   END;
-  RETURN jsonb_build_object('archive_mode', am, 'archive_command_set', coalesce(ac, '') <> '', 'archive_library_set', coalesce(al, '') <> '',
+  RETURN jsonb_build_object('archive_mode', am, 'archive_command_set', CASE WHEN cfg_ok THEN coalesce(ac, '') <> '' END, 'archive_library_set', CASE WHEN cfg_ok THEN coalesce(al, '') <> '' END,
     'archiver', ar, 'wal_dir_bytes', wd, 'slots_n', ns, 'slots_inactive_holding', ni, 'max_wal_size_bytes', mw, 'wal_keep_size_bytes', wk,
     'role', current_user::text, 'is_superuser', pg_catalog.current_setting('is_superuser'),
     'can_ls_waldir', pg_catalog.has_function_privilege('pg_catalog.pg_ls_waldir()', 'execute'));
@@ -97,7 +104,9 @@ BEGIN
   IF f ->> 'archive_mode' IS NULL OR f ->> 'archive_mode' NOT IN ('off', 'on', 'always') THEN
     r := array_append(r, 'archive_mode unknown');
   ELSIF f ->> 'archive_mode' <> 'off' THEN
-    IF NOT (f ->> 'archive_command_set')::boolean AND NOT (f ->> 'archive_library_set')::boolean THEN
+    IF f ->> 'archive_command_set' IS NULL OR f ->> 'archive_library_set' IS NULL THEN   /*VOL:wal_cfg_unknown*/
+      r := array_append(r, 'archive command / library setting unknown (not readable by this role)');
+    ELSIF NOT (f ->> 'archive_command_set')::boolean AND NOT (f ->> 'archive_library_set')::boolean THEN
       r := array_append(r, 'archiving is on with no archive command or library (every log file is kept)');
     ELSIF f -> 'archiver' IS NULL OR jsonb_typeof(f -> 'archiver') <> 'object' THEN
       r := array_append(r, 'archiver state unknown');

@@ -47,7 +47,7 @@ Anything else stops the sitting.
 | th | 10000 | 102400000 | 253858845 |
 | t1 | 20000 | 204800000 | 369876422 |
 | t2 | 40000 | 409600000 | 601911982 |
-| t3 | 100000 | 1024000000 | 1298018256 |
+| t3 | 85000 | 870400000 | 1123991688 |
 
 Owner G: 100000 rows of 400 characters. Budget per measured call on the dry-run database: 3000 ms.
 Grow and the measuring files refuse above 3221225472 bytes of log directory (= 1073741824 allowance + 2147483648 the kit may add),
@@ -72,16 +72,24 @@ while archiving is on and failing, or while an inactive replication slot holds l
 | `presit-fp-pre.sql` | fragment | `62105f05a6fc536e62275199264dda9e` |
 | `presit-read.sql` | rolled_back | `63d828f43220fbf7ea1204e57484fdb9` |
 | `vol-census.sql` | rolled_back | `305047a4918b7ad2c9ba85e04dc211d1` |
-| `vol-grow-f-t1.sql` | commits | `0c479d0d3ae56f92b70fec6163903a20` |
-| `vol-grow-f-t2.sql` | commits | `a6458cea78d4dda8b3f8ddc185805151` |
-| `vol-grow-f-t3.sql` | commits | `1c7b191edcb5c48b668af86e44f955a8` |
-| `vol-grow-g.sql` | commits | `93436693b54d3d7058eb380248cbec7e` |
-| `vol-m-off-f.sql` | rolled_back | `4cb850ba41c3346ebe89682685c85b62` |
-| `vol-m-off-g.sql` | rolled_back | `5bc8bb4178ce720b984bc0ee8998fc6e` |
-| `vol-m-purge.sql` | rolled_back | `5b0f598bd44e70c1c2da9e0e693a55c3` |
+| `vol-dry-grow-f-t1.sql` | rolled_back | `358aec7961fa92978405100b42701365` |
+| `vol-dry-grow-f-t2.sql` | rolled_back | `867daa017f7e52fa547fd33d9802962f` |
+| `vol-dry-grow-f-t3.sql` | rolled_back | `6d32cb966d0b8e9e603e82d41baa6d21` |
+| `vol-dry-grow-g.sql` | rolled_back | `a2f55619284cc781e8c282794022c94c` |
+| `vol-dry-setup.sql` | rolled_back | `ed60cac71fb44ad94af1e8c0aaa80056` |
+| `vol-dry-shrink-f-th.sql` | rolled_back | `be61181626004c5c4ee51bbda5d46344` |
+| `vol-dry-shrink-f-tq.sql` | rolled_back | `723d2ff7f6911f6b8f62b2c1cdb378ba` |
+| `vol-dry-teardown.sql` | rolled_back | `10b6bf95dbd9d51ab4e25263c98fc598` |
+| `vol-grow-f-t1.sql` | commits | `01a0723becec0097efaa5966f9c41158` |
+| `vol-grow-f-t2.sql` | commits | `c5b11547c4afeffe5dcd242c0e8084f4` |
+| `vol-grow-f-t3.sql` | commits | `7653fd32f92bc73c482b4b6fe3089a26` |
+| `vol-grow-g.sql` | commits | `7a2de4122e2dc121c2a7571d80858cdf` |
+| `vol-m-off-f.sql` | rolled_back | `3a9edb9cc7c13a525ba316514d5ff693` |
+| `vol-m-off-g.sql` | rolled_back | `47572f13f0616bceac42996c04163274` |
+| `vol-m-purge.sql` | rolled_back | `4f08e54d0e18ddf91224e7899518e4ea` |
 | `vol-m-scan.sql` | rolled_back | `4234055eb7649c2ebc11bc8aff29be3c` |
 | `vol-setup.sql` | commits | `20a218c8c150782045d7606be289e2b5` |
 | `vol-shrink-f-th.sql` | commits | `25e45f50e1aebbbb4cb414d59edd4c1b` |
 | `vol-shrink-f-tq.sql` | commits | `3ea5cd502050f7312904859d1b4e067e` |
-| `vol-state.sql` | rolled_back | `90b2afc022d8a266b267a8d7ce12aca1` |
-| `vol-teardown.sql` | commits | `c95a8a6163b39dfe6711c4e6c77076ca` |
+| `vol-state.sql` | rolled_back | `c0e23d4985e206412e795b1926792c57` |
+| `vol-teardown.sql` | commits | `5619f4b623144716cce7bf7b6180ef26` |
