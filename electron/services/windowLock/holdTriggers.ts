@@ -33,6 +33,7 @@ import { isWindowLocked } from "./lockState";
 import { lockWindow } from "./lockWindow";
 import {
   HOLD_CLOCK_SKEW_MS,
+  HOLD_DAY_MS,
   HOLD_IDLE_MS,
   LAST_INPUT_PERSIST_MS,
   authorizedAt,
@@ -313,6 +314,85 @@ export function installStartLockAtDbReady(
 /** Test seam. */
 export function resetStartLockForTests(): void {
   startInstalled = false;
+}
+
+export type StoredLockDecision = "locked" | "not-locked" | "unknown";
+
+/**
+ * The production read is `peekPreviousSessionForLockDecision` (never throws: it answers "unreadable").
+ * A session-service double without it (older handler test doubles) reads as the normal read, or as
+ * no stored session; production code always has the method.
+ */
+function readPreviousSession(): Promise<{ status: string; session?: HoldSessionFields }> {
+  const svc = sessionService as Partial<typeof sessionService>;
+  if (typeof svc.peekPreviousSessionForLockDecision === "function") return svc.peekPreviousSessionForLockDecision();
+  if (typeof svc.peekSession === "function") return svc.peekSession();
+  return Promise.resolve({ status: "none" });
+}
+
+/**
+ * The start rule against the session STORED on disk, read past a pending
+ * sign-in's wait (`peekPreviousSessionForLockDecision`). Awaited by the
+ * database-open handler (`system:initialize-secure-storage`) before it opens
+ * the database and before it drains a pending sign-in. "unknown" when the read
+ * or the decision failed: the caller drops a pending sign-in then.
+ */
+export async function applyStoredWindowLockAtDatabaseOpen(
+  deps: HoldDeps & { peekPrevious: () => Promise<{ status: string; session?: HoldSessionFields }> } = {
+    ...defaultDeps(),
+    peekPrevious: () => readPreviousSession(),
+  },
+): Promise<StoredLockDecision> {
+  if (isWindowLocked()) return "locked";
+  if (deps.platform !== "darwin") return "not-locked";
+  try {
+    const reason = await decideStart(await deps.peekPrevious(), deps);
+    return reason || isWindowLocked() ? "locked" : "not-locked";
+  } catch {
+    return isWindowLocked() ? "locked" : "unknown";
+  }
+}
+
+/**
+ * The hold check while the last sign-in's session is not saved (the
+ * awaiting-write flag: every normal read of session.json answers
+ * "unreadable"). Decided without the file: the signed-in user is the one the
+ * cloud session holds; Keepr Cloud on here is read live (an unknown read is
+ * not hold); the idle clock is kept in memory for that user; "last sign-in" is
+ * when the wait began (unknown -> locked). The lock shows sign-out only
+ * (`lockedSignOutOnly`). Returns null when not hold (the caller answers as
+ * today).
+ */
+export async function enforceHoldWhileSignInUnsaved(
+  input: { recordActivity: boolean },
+  deps: HoldDeps & { signedInUserId: () => string | null; waitingSince: () => number | null } = {
+    ...defaultDeps(),
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    signedInUserId: () => require("../supabaseService").default.getAuthUserId() as string | null,
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    waitingSince: () => require("../sessionFileState").sessionFileAwaitingWriteSince() as number | null,
+  },
+): Promise<"locked" | "active" | null> {
+  if (deps.platform !== "darwin") return null;
+  const userId = deps.signedInUserId();
+  if (!userId) return null;
+  if (cloudOnHereFor(userId) !== true) return null;
+  if (isWindowLocked()) return "locked";
+  const now = deps.now();
+  const since = deps.waitingSince();
+  if (since === null || since - now > HOLD_CLOCK_SKEW_MS || now - since > HOLD_DAY_MS) {
+    await deps.lock("day");
+    return "locked";
+  }
+  const key = `unsaved-sign-in:${userId}`;
+  const clockWentBack = lastCheckAt !== null && now < lastCheckAt - HOLD_CLOCK_SKEW_MS;
+  lastCheckAt = now;
+  if (clockWentBack || sessionSecurityService.holdIdleExceeded(key)) {
+    await deps.lock("idle");
+    return "locked";
+  }
+  if (input.recordActivity) sessionSecurityService.recordActivity(key);
+  return "active";
 }
 
 export interface PowerEvents {

@@ -53,6 +53,7 @@ import {
 } from "../services/openablePaths";
 import type { User, OAuthProvider } from "../types/models";
 import { DB_WAIT_DEPENDENT_TIMEOUT_MS } from "../services/db/dbWriteRetry";
+import { applyStoredWindowLockAtDatabaseOpen } from "../services/windowLock/holdTriggers";
 
 // BACKLOG-3952: a second caller waits as long as anything else that waits on
 // database startup (was 100 polls = 10 s, shorter than the read-only retry
@@ -544,6 +545,10 @@ export function registerSystemHandlers(): void {
       isInitializing = true;
       const t0 = Date.now();
       try {
+        // BACKLOG-4274 (L2a): the stored window-lock state is applied before the
+        // database opens and before a pending sign-in is drained below.
+        const storedLock = await applyStoredWindowLockAtDatabaseOpen();
+
         // Initialize database - this triggers keychain prompt for db encryption key
         await initializeDatabase();
         logService.debug(
@@ -578,8 +583,11 @@ export function registerSystemHandlers(): void {
         const pendingUser = getAndClearPendingDeepLinkUser();
         // BACKLOG-4274 (L3) check 4: while the window is locked, a pending
         // sign-in for another account is dropped; nothing is provisioned or written.
+        // BACKLOG-4274 (L2a): a stored lock state that could not be read drops it too.
         const lockedRefusal = pendingUser
-          ? await refuseLockedSignIn(isWindowLocked(), { id: pendingUser.supabaseId })
+          ? storedLock === "unknown"
+            ? ("account_unknown" as const)
+            : await refuseLockedSignIn(isWindowLocked(), { id: pendingUser.supabaseId })
           : null;
         if (pendingUser && lockedRefusal) {
           logService.warn(

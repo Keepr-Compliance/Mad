@@ -138,4 +138,21 @@ describe("BACKLOG-4274 (L2a): session.json and the window lock", () => {
     expect(written.lockedAt).toBeUndefined();
     expect(written.backgroundHold).toBeUndefined();
   });
+
+  it("F5 while a sign-in waits for its write, only the lock-decision read sees the previous session; nothing is written or deleted", async () => {
+    const state = require("../sessionFileState");
+    mockFs.readFile.mockResolvedValue(createEncryptedFileContent({ ...expired, backgroundHold: true, lockedAt: 1 }));
+    state.setSessionFileAwaitingWrite(true);
+    try {
+      expect(await sessionService.peekSession()).toEqual({ status: "unreadable" });
+      expect(await sessionService.loadSession()).toBeNull();
+      const prev = await sessionService.peekPreviousSessionForLockDecision();
+      expect(prev.status).toBe("ok");
+      expect((prev as { session: { lockedAt?: number } }).session.lockedAt).toBe(1);
+      expect(mockFs.writeFile).not.toHaveBeenCalled();
+      expect(mockFs.unlink).not.toHaveBeenCalled();
+    } finally {
+      state.setSessionFileAwaitingWrite(false);
+    }
+  });
 });

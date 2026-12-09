@@ -124,3 +124,40 @@ describe("N1 navigation while locked", () => {
     expect(w.navigate()).toBe(false);
   });
 });
+
+describe("P6/P7 the stored lock state at database open", () => {
+  function productionFiles(dir: string): string[] {
+    const out: string[] = [];
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.name === "node_modules" || e.name === "__tests__" || e.name.startsWith(".")) continue;
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) out.push(...productionFiles(p));
+      else if (/\.(ts|tsx)$/.test(e.name) && !/\.(test|spec)\.(ts|tsx)$/.test(e.name) && !e.name.endsWith(".d.ts")) out.push(p);
+    }
+    return out;
+  }
+  it("P6 only holdTriggers.ts reads the session past a pending sign-in's wait", () => {
+    const files = [...productionFiles(ELECTRON), ...productionFiles(path.join(ELECTRON, "..", "src"))];
+    expect(files.length).toBeGreaterThan(500);
+    const users = files
+      .filter((f) => fs.readFileSync(f, "utf8").includes("peekPreviousSessionForLockDecision"))
+      .map((f) => path.relative(ELECTRON, f).split(path.sep).join("/"))
+      .sort();
+    expect(users).toEqual(["services/sessionService.ts", "services/windowLock/holdTriggers.ts"]);
+  });
+  it("P7 the database-open handler applies the stored lock state before opening and before the drain", () => {
+    const text = read("handlers/systemHandlers.ts");
+    const apply = once(text, "const storedLock = await applyStoredWindowLockAtDatabaseOpen();");
+    // The handler's own open is the first `await initializeDatabase();` after the stored-state call, inside the same try.
+    const open = text.indexOf("        await initializeDatabase();", apply);
+    expect(open).toBeGreaterThan(apply);
+    expect(text.slice(apply, open)).not.toMatch(/\n\s*(async |function |ipcMain\.handle)/);
+    expect(apply).toBeLessThan(once(text, "const pendingUser = getAndClearPendingDeepLinkUser();"));
+  });
+  it("P8 the idle check runs the unsaved-sign-in hold check when the file is waiting for its write", () => {
+    const fn = body(read("services/sessionIdleEnforcer.ts"), "export async function enforceSessionIdle(");
+    const unsaved = once(fn, "await enforceHoldWhileSignInUnsaved(");
+    expect(once(fn, "if (isSessionFileAwaitingWrite()) {")).toBeLessThan(unsaved);
+    expect(unsaved).toBeLessThan(fn.indexOf('return "unreadable";'));
+  });
+});

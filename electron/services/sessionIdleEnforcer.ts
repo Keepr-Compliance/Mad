@@ -34,7 +34,13 @@ import logService from "./logService";
 import { sendToMainWindow } from "../windowRegistry";
 import { signOutLocalSession } from "../handlers/sessionSignOut";
 import { isWindowLocked } from "./windowLock/lockState";
-import { enforceHold, installHoldWakeCheck, installStartLockAtDbReady } from "./windowLock/holdTriggers";
+import {
+  enforceHold,
+  enforceHoldWhileSignInUnsaved,
+  installHoldWakeCheck,
+  installStartLockAtDbReady,
+} from "./windowLock/holdTriggers";
+import { isSessionFileAwaitingWrite } from "./sessionFileState";
 
 export const SESSION_IDLE_EXPIRED_CHANNEL = "session:idle-expired";
 export const SESSION_IDLE_CHECK_INTERVAL_MS = 60 * 1000;
@@ -57,7 +63,14 @@ export async function enforceSessionIdle(opts: {
     if (!databaseService.isInitialized()) return "no-session";
     if (isWindowLocked()) return "locked";
     const peek = await sessionService.peekSession();
-    if (peek.status === "unreadable") return "unreadable";
+    if (peek.status === "unreadable") {
+      // BACKLOG-4274 (L2a): the last sign-in's session is not saved yet; a hold session still locks.
+      if (isSessionFileAwaitingWrite()) {
+        const unsaved = await enforceHoldWhileSignInUnsaved({ recordActivity: opts.recordActivity });
+        if (unsaved !== null) return unsaved;
+      }
+      return "unreadable";
+    }
     if (peek.status === "none" || !peek.session.sessionToken) return "signed-out";
     const token = peek.session.sessionToken;
 

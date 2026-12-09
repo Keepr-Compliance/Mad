@@ -516,6 +516,34 @@ export class SessionService {
   }
 
   /**
+   * BACKLOG-4274 (L2a): the session stored on disk, read ONLY to decide its
+   * window-lock state, and read even while a sign-in waits for its write (the
+   * file then holds the PREVIOUS session — the one whose lock applies). Same
+   * queue and no-delete rules as `peekSession`. Every other reader uses
+   * `peekSession` / `loadSession`; the only caller is
+   * `windowLock/holdTriggers.ts` (pinned by `lockWiringL2a-4274`).
+   */
+  async peekPreviousSessionForLockDecision(): Promise<
+    | { status: "ok"; session: SessionData }
+    | { status: "none" }
+    | { status: "unreadable" }
+  > {
+    return this.runSerialized(async () => {
+      try {
+        const fileContent = await fs.readFile(this.getSessionFilePath(), "utf8");
+        const result = this.decryptSessionData(fileContent);
+        if (!result) return { status: "unreadable" as const };
+        return { status: "ok" as const, session: result.session };
+      } catch (error: unknown) {
+        if (error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOENT") {
+          return { status: "none" as const };
+        }
+        return { status: "unreadable" as const };
+      }
+    });
+  }
+
+  /**
    * Clear session data
    */
   async clearSession(): Promise<boolean> {
