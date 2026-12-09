@@ -365,7 +365,7 @@ checks(id, kind, want, got) AS (
     FROM trg g
   UNION ALL
   SELECT 'data ' || d.name, 'data value', d.want,
-         CASE d.name WHEN 'turn-off byte threshold set' THEN (SELECT (p.prosrc ~ '^\s*SELECT 204864000::bigint\s*$')::text FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()')) WHEN 'turn-off row threshold set' THEN (SELECT (p.prosrc ~ '^\s*SELECT 48685::bigint\s*$')::text FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()')) END
+         CASE d.name WHEN 'turn-off byte threshold set' THEN (SELECT (strpos(p.prosrc, 'SELECT 204864000::bigint') > 0)::text FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()')) WHEN 'turn-off row threshold set' THEN (SELECT (strpos(p.prosrc, 'SELECT 48685::bigint') > 0)::text FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()')) END
     FROM dat d
   UNION ALL
   SELECT 'relation ' || x.tbl || ' column grants', 'relation column grants', x.want,

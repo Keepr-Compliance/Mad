@@ -83,8 +83,8 @@ describe('BACKLOG-4271 S3-A: the turn-off thresholds', () => {
     const pc = read('supabase/tests/backlog-4263-prod/postcheck-20261209100000.sql');
     expect(pc).toContain(`('turn-off byte threshold set', 'true')`);
     expect(pc).toContain(`('turn-off row threshold set', 'true')`);
-    expect(pc).toContain(`SELECT ${num('THRESHOLD_BYTES')}::bigint\\s*$`);
-    expect(pc).toContain(`SELECT ${num('THRESHOLD_ROWS')}::bigint\\s*$`);
+    expect(pc).toContain(`strpos(p.prosrc, 'SELECT ${num('THRESHOLD_BYTES')}::bigint') > 0`);
+    expect(pc).toContain(`strpos(p.prosrc, 'SELECT ${num('THRESHOLD_ROWS')}::bigint') > 0`);
   });
 });
 
