@@ -10,7 +10,7 @@
  *    level is written only through the setter's flag.
  */
 
-import { readFileSync } from 'fs';
+import { readFileSync, readdirSync } from 'fs';
 import { join } from 'path';
 
 const REPO = join(__dirname, '../../..');
@@ -53,6 +53,46 @@ describe('BACKLOG-4271 S3-A: the harness folder is in every list', () => {
     expect(t).toContain(`gate "$T/${FOLDER}/gen.py" check`);
     expect(t).toContain(`gate "$T/${FOLDER}/gen.py" selftest`);
     expect(t).toContain(`negative "$T/${FOLDER}/gen.py" selftest --control-green-ok`);
+  });
+});
+
+// The pre-sitting kit and PR-0's volume kit (no migration): the same lists, and no apply file anywhere.
+describe('BACKLOG-4271 S3-A: the volume harness folder is in every list', () => {
+  const VOL = 'backlog-4271-s3a-vol';
+
+  it('roles.py FOLDERS', () => {
+    const t = read('supabase/tests/backlog-4263-sync2-t/roles.py');
+    const block = /^FOLDERS = \[([^\]]*)\]/m.exec(t);
+    expect(block).not.toBeNull();
+    expect((block as RegExpExecArray)[1]).toContain(`'${VOL}'`);
+  });
+
+  it('result_detail.py SHARED and DBWIDE (with the purge)', () => {
+    const t = read('supabase/tests/backlog-4263-sync2-t/result_detail.py');
+    const shared = /^SHARED = \(([^)]*)\)/m.exec(t);
+    expect(shared).not.toBeNull();
+    expect((shared as RegExpExecArray)[1]).toContain(`'${VOL}'`);
+    const dbwide = t.slice(t.indexOf('DBWIDE = {'), t.indexOf('}', t.indexOf('DBWIDE = {')));
+    expect(dbwide).toContain(`'${VOL}': ['cloud_off_purge']`);
+  });
+
+  it('the call-shape declaration of its files', () => {
+    const t = read('broker-portal/__tests__/migrations/call-shape-4263.test.ts');
+    expect(t).toContain(`it('${VOL}: every .sql file is declared and has its class\\'s shape'`);
+    expect(t).toContain(`readdirSync(join(T, '${VOL}'))`);
+  });
+
+  it('no apply file: nothing in the folder and no apply-wrapper CASES entry', () => {
+    const files = readdirSync(join(REPO, `supabase/tests/${VOL}`));
+    expect(files.filter((f) => /^(apply|rollback)-/.test(f))).toEqual([]);
+    expect(read('broker-portal/__tests__/migrations/apply-wrappers-4263.test.ts')).not.toContain(VOL);
+  });
+
+  it('the CI harness gates: check, selftest and the negative control', () => {
+    const t = read('.github/workflows/ci.yml');
+    expect(t).toContain(`gate "$T/${VOL}/gen.py" check`);
+    expect(t).toContain(`gate "$T/${VOL}/gen.py" selftest`);
+    expect(t).toContain(`negative "$T/${VOL}/gen.py" selftest --control-green-ok`);
   });
 });
 
