@@ -12,6 +12,7 @@
  *    row reads off, and the hold ends with the full sign-out.
  * E4 a running upload stops before its next call (stopPassNow + the identity
  *    suspended): the call in flight finishes, nothing after it is sent.
+ *    E4b: the pass stop alone (without the identity suspend) also stops it.
  * E5 stopPassNow is bounded: a call that never answers does not hold it.
  */
 import { DRIVER } from "./helpers/sqlite";
@@ -180,6 +181,32 @@ describe(`Keepr Cloud and the background hold [${DRIVER}]`, () => {
     await stopped;
     const summary = await running;
     expect(summary.outcome).toBe("stopped");
+    expect(e.server.callsTo("cloud_upsert_deal")).toHaveLength(1);
+  });
+
+  it("E4b stopPassNow alone (identity not suspended) also stops the pass before its next call", async () => {
+    const db = freshDb();
+    enableUser(db);
+    insertDeal(db, dealId());
+    insertDeal(db, dealId());
+    const e = makeEngine(db);
+    let release: () => void = () => undefined;
+    let blocked = false;
+    e.server.override = (fn, args) => {
+      if (fn !== "cloud_upsert_deal" || blocked) return undefined;
+      blocked = true;
+      const answer = e.server.respond(fn, args);
+      return new Promise((resolve) => {
+        release = () => resolve({ data: answer, error: null, status: 200 });
+      }) as never;
+    };
+    const running = pass(e);
+    for (let i = 0; i < 50 && !blocked; i++) await new Promise((r) => setTimeout(r, 0));
+    expect(blocked).toBe(true);
+    const stopped = e.service.stopPassNow(5_000);
+    release();
+    await stopped;
+    expect((await running).outcome).toBe("stopped");
     expect(e.server.callsTo("cloud_upsert_deal")).toHaveLength(1);
   });
 
