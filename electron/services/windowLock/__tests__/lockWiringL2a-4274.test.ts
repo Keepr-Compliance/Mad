@@ -4,10 +4,9 @@
  * BACKLOG-4274 (L2a): where the lock is wired. main.ts has no unit harness, so
  * its part is pinned from source (as `unlockWiring-4274` does).
  *
- * P1  main.ts gains only the start rule: one import and one awaited call,
- *     immediately before the first createWindow() in whenReady. No lock
- *     decision lives in main.ts (no lock setter, no hold rule, no session field,
- *     no wake listener).
+ * P1  main.ts has no lock code at all (no setter, no hold rule, no session
+ *     field, no start rule, no wake listener); the start rule and the wake
+ *     check are installed with the idle check (sessionIdleEnforcer.ts).
  * P2  auth:get-current-user asks lockIfHoldDue BEFORE it can delete the session
  *     (validateSession, checkSessionValidity, clearSession).
  * P3  the idle check runs the hold check before today's sign-out.
@@ -34,20 +33,15 @@ function body(text: string, decl: string): string {
   return text.slice(start, text.indexOf("\n}\n", start));
 }
 
-describe("P1 main.ts carries wiring only", () => {
+describe("P1 main.ts carries no lock code", () => {
   const main = read("main.ts");
-  it("one import and one awaited call right before the first createWindow()", () => {
-    once(main, 'import { applyStartWindowLock } from "./services/windowLock/holdTriggers";');
-    const call = once(main, "await applyStartWindowLock();");
-    const create = main.indexOf("\n  createWindow();\n", call);
-    expect(create).toBeGreaterThan(call);
-    expect(main.slice(call, create)).not.toMatch(/\n\s*\S.*\n/); // nothing between but the call's own line
-    expect(main.indexOf("\n  createWindow();\n")).toBe(create); // it is the first createWindow() in whenReady
-  });
-  it("no lock decision in main.ts", () => {
+  it("no lock decision, trigger or start rule in main.ts", () => {
     for (const token of [
       "setWindowLocked",
       "lockWindow(",
+      "holdTriggers",
+      "holdRules",
+      "applyStartWindowLock",
       "enforceHold",
       "lockIfHoldDue",
       "startLockReason",
@@ -64,7 +58,11 @@ describe("P1 main.ts carries wiring only", () => {
     ]) {
       expect({ token, found: main.includes(token) }).toEqual({ token, found: false });
     }
-    expect([...main.matchAll(/applyStartWindowLock/g)]).toHaveLength(2);
+  });
+  it("the start rule and the wake check are installed with the idle check", () => {
+    const start = body(read("services/sessionIdleEnforcer.ts"), "export function startSessionIdleEnforcement(");
+    once(start, "installHoldWakeCheck(");
+    once(start, "installStartLockAtDbReady();");
   });
 });
 

@@ -278,7 +278,6 @@ import {
   restoreLockedSdkSession,
 } from "./services/windowLock/unlockSignIn";
 import { beginSignInCallback } from "./services/windowLock/signInCallbackLock";
-import { applyStartWindowLock } from "./services/windowLock/holdTriggers";
 import sessionService from "./services/sessionService";
 import submissionService from "./services/submissionService";
 import {
@@ -1960,7 +1959,6 @@ app.whenReady().then(async () => {
 
   log.debug(`[PERF] pre-createWindow: ${Date.now() - appStartTime}ms`);
   installApplicationMenu(); // BACKLOG-3830
-  await applyStartWindowLock(); // BACKLOG-4274 (L2a): a locked Keepr starts locked
   createWindow();
   log.debug(`[PERF] post-createWindow: ${Date.now() - appStartTime}ms`);
 

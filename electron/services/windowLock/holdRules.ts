@@ -9,10 +9,10 @@
  * scheduler's gate reads it: the session user's own `cloud_sync_settings` row
  * (`sessionUserRow` + `cloudOnHereRow`, backgroundSyncGate.ts). The reader is
  * installed by the cloud sync engine (`installCloudSync`), which owns the
- * project reference. No reader installed means Keepr Cloud cannot be on, so
- * not hold. A read that cannot answer (quitting, a failed read) returns null;
- * then the flag stored in session.json decides (an unknown read leaves the
- * flag as it is).
+ * project reference. No reader installed (not yet, or the engine failed to
+ * install this launch) and a read that cannot answer (quitting, database
+ * closed, a failed read) both answer null; then the flag stored in
+ * session.json decides (an unknown read leaves the flag as it is).
  *
  * The rules here are pure (no I/O); `holdTriggers.ts` applies them.
  */
@@ -43,7 +43,7 @@ export function resetCloudOnHereReaderForTests(): void {
 
 /** Keepr Cloud on here for this user: true, false, or null when the read cannot answer. Never throws. */
 export function cloudOnHereFor(userId: string): boolean | null {
-  if (!reader) return false;
+  if (!reader) return null;
   try {
     const answer = reader(userId);
     return answer === true ? true : answer === false ? false : null;

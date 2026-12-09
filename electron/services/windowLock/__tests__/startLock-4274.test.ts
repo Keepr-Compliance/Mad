@@ -12,6 +12,7 @@
  * S4  the runtime check enforces the stored state when the in-memory state
  *     was lost: a stored `lockedAt` locks; a stored last input older than
  *     30 min locks in a process with no activity record yet.
+ * S6  the start rule runs once the database is open (polled), not before.
  * S5  a hold session just signed in (no lastInputAt yet) is not locked by
  *     the runtime check, and its first hold tick stores a last-input time.
  */
@@ -21,7 +22,14 @@ jest.mock("../../logService", () => ({
 }));
 jest.mock("../lockEntry", () => ({ reportWindowLockEntry: jest.fn() }));
 
-import { applyStartWindowLock, enforceHold, resetHoldTriggersForTests, type HoldDeps } from "../holdTriggers";
+import {
+  applyStartWindowLock,
+  enforceHold,
+  installStartLockAtDbReady,
+  resetHoldTriggersForTests,
+  resetStartLockForTests,
+  type HoldDeps,
+} from "../holdTriggers";
 import { installCloudOnHereReader, resetCloudOnHereReaderForTests, type HoldSessionFields } from "../holdRules";
 import { isWindowLocked, setWindowLocked } from "../lockState";
 import sessionSecurityService from "../../sessionSecurityService";
@@ -153,4 +161,19 @@ it("S5 just signed in (no lastInputAt): open, and the first hold tick stores one
   expect(r).toBe("active");
   expect(locks).toEqual([]);
   expect(persisted).toEqual([{ backgroundHold: true, lastInputAt: NOW }]);
+});
+
+it("S6 the start rule runs once the database is open, and only once", async () => {
+  resetStartLockForTests();
+  let ready = false;
+  const apply = jest.fn(async () => null);
+  installStartLockAtDbReady(() => ready, apply, 1000);
+  installStartLockAtDbReady(() => true, apply, 1000); // installed once
+  await jest.advanceTimersByTimeAsync(5000);
+  expect(apply).not.toHaveBeenCalled();
+  ready = true;
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(apply).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(10_000);
+  expect(apply).toHaveBeenCalledTimes(1);
 });

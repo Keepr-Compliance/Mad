@@ -34,7 +34,7 @@ import logService from "./logService";
 import { sendToMainWindow } from "../windowRegistry";
 import { signOutLocalSession } from "../handlers/sessionSignOut";
 import { isWindowLocked } from "./windowLock/lockState";
-import { enforceHold, installHoldWakeCheck } from "./windowLock/holdTriggers";
+import { enforceHold, installHoldWakeCheck, installStartLockAtDbReady } from "./windowLock/holdTriggers";
 
 export const SESSION_IDLE_EXPIRED_CHANNEL = "session:idle-expired";
 export const SESSION_IDLE_CHECK_INTERVAL_MS = 60 * 1000;
@@ -117,6 +117,8 @@ export function startSessionIdleEnforcement(): void {
   installHoldWakeCheck(() => {
     void enforceSessionIdle({ recordActivity: false, holdOnly: true });
   });
+  // BACKLOG-4274 (L2a): a locked Keepr comes up locked (the start rule, once the database is open).
+  installStartLockAtDbReady();
 }
 
 export function stopSessionIdleEnforcement(): void {

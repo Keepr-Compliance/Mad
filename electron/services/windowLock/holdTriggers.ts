@@ -8,7 +8,13 @@
  *   returns null and today's logic runs unchanged.
  * - `lockIfHoldDue`: from `auth:get-current-user` before it would delete an
  *   expired or idle session, so a hold session is locked there too.
- * - `applyStartWindowLock`: awaited before the first window is created.
+ * - `applyStartWindowLock`: the start rule, run once the database is open
+ *   (`installStartLockAtDbReady`, installed with the idle check). Not before
+ *   the first window: reading session.json needs the keychain, which the
+ *   renderer asks for after its explanation screen. Until the database is
+ *   open no session data can be shown; the first session read
+ *   (`auth:get-current-user`) runs `lockIfHoldDue`, which locks a stored
+ *   lock marker or a passed deadline before it answers.
  * - `installHoldWakeCheck`: on wake from sleep and on the Mac's screen
  *   unlock, a hold check runs at once (a deadline passed while asleep locks
  *   before the window is seen).
@@ -103,6 +109,17 @@ export async function enforceHold(
     return "locked";
   }
   const now = deps.now();
+  const day = dayLockDue({
+    now,
+    rowExpiresAt: parseDbTimestamp(input.row.expires_at)?.getTime() ?? null,
+    rowCreatedAt: parseDbTimestamp(input.row.created_at)?.getTime() ?? null,
+    authorizedAt: authorizedAt(input.session),
+  });
+  if (day) {
+    await deps.lock("day");
+    return "locked";
+  }
+
   const storedInput = input.session.lastInputAt;
   if (
     sessionSecurityService.getLastActivity(input.token) === null &&
@@ -115,17 +132,6 @@ export async function enforceHold(
 
   const clockWentBack = lastCheckAt !== null && now < lastCheckAt - HOLD_CLOCK_SKEW_MS;
   lastCheckAt = now;
-
-  const day = dayLockDue({
-    now,
-    rowExpiresAt: parseDbTimestamp(input.row.expires_at)?.getTime() ?? null,
-    rowCreatedAt: parseDbTimestamp(input.row.created_at)?.getTime() ?? null,
-    authorizedAt: authorizedAt(input.session),
-  });
-  if (day) {
-    await deps.lock("day");
-    return "locked";
-  }
   if (clockWentBack || sessionSecurityService.holdIdleExceeded(input.token)) {
     await deps.lock("idle");
     return "locked";
@@ -221,6 +227,45 @@ async function decideStart(
     await deps.lock(reason);
   }
   return reason;
+}
+
+/**
+ * Run the start rule once, when the database is open (that is when the
+ * session file is first read at start; the open is renderer-driven, so it is
+ * polled, as `atRestStartup.scheduleAfterDbReady` does). Installed once; the
+ * poll timer never keeps the app alive.
+ */
+let startInstalled = false;
+export const START_LOCK_POLL_MS = 1_000;
+export function installStartLockAtDbReady(
+  isReady: () => boolean = () =>
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require("../databaseService").default.isInitialized() === true,
+  apply: () => Promise<unknown> = () => applyStartWindowLock(),
+  pollMs: number = START_LOCK_POLL_MS,
+): void {
+  if (startInstalled) return;
+  startInstalled = true;
+  const check = (): void => {
+    let ready = false;
+    try {
+      ready = isReady();
+    } catch {
+      ready = false;
+    }
+    if (ready) {
+      void apply().catch(() => undefined);
+      return;
+    }
+    const t = setTimeout(check, pollMs);
+    if (typeof t === "object" && t && "unref" in t) t.unref();
+  };
+  check();
+}
+
+/** Test seam. */
+export function resetStartLockForTests(): void {
+  startInstalled = false;
 }
 
 export interface PowerEvents {

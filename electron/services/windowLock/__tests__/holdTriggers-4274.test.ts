@@ -14,7 +14,8 @@
  * H2  C-LOCK-3   the idle lock does not delete the activity record.
  * H3  C-NONCLOUD Keepr Cloud off: 31 min -> signed out, never locked.
  * H4  Windows, Keepr Cloud on: signed out, never locked.
- * H5  no reader (Keepr Cloud engine not installed): signed out.
+ * H5  no reader (Keepr Cloud engine not installed yet / failed): the stored
+ *                flag decides — none: signed out (H5); stored: locked (H5b).
  * H6  C-DAY-1    each 24-hour arm on its own locks ("day"), with fresh input:
  *                row expires_at; row created_at; the last sign-in.
  * H7  input every minute keeps a hold session open (no lock before 24 h).
@@ -212,7 +213,16 @@ it("H4b Windows at 24 h: signed out, never locked", async () => {
   expect(isWindowLocked()).toBe(false);
 });
 
-it("H5 no reader installed: signed out", async () => {
+it("H5b no reader installed, flag stored: locked (the stored flag decides)", async () => {
+  resetCloudOnHereReaderForTests();
+  mockStored!.backgroundHold = true;
+  await heartbeat();
+  at(31 * MIN);
+  expect(await tick()).toBe("locked");
+  expect(mockSignOut).not.toHaveBeenCalled();
+});
+
+it("H5 no reader installed, no flag stored: signed out", async () => {
   resetCloudOnHereReaderForTests();
   await heartbeat();
   at(31 * MIN);
