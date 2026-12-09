@@ -624,6 +624,10 @@ describe("BACKLOG-4274 P5c QA-identity build", () => {
       asarExtra?: string;
       marker?: Record<string, unknown> | null;
       appUpdate?: boolean;
+      /** Raw Info.plist bytes instead of a built XML plist (P5a PR B). */
+      infoRaw?: Buffer;
+      /** Raw app.asar bytes instead of a real archive (P5a PR B). */
+      asarRaw?: Buffer;
     }
     const GOOD_ENV = {
       SUPABASE_URL: GOOD.QA_SUPABASE_URL,
@@ -645,14 +649,15 @@ describe("BACKLOG-4274 P5c QA-identity build", () => {
       const app = path.join(tmp("qa-bundle-"), "Keepr QA.app");
       const res = path.join(app, "Contents", "Resources");
       mkdirSync(res, { recursive: true });
-      writeFileSync(path.join(app, "Contents", "Info.plist"), plist.build(f.info ?? GOOD_INFO));
+      writeFileSync(path.join(app, "Contents", "Info.plist"), f.infoRaw ?? plist.build(f.info ?? GOOD_INFO));
       const env = f.env === undefined ? GOOD_ENV : f.env;
       if (f.envRaw !== undefined) writeFileSync(path.join(res, ".env.production"), f.envRaw);
       else if (env !== null) writeFileSync(path.join(res, ".env.production"), Object.entries(env).map(([k, v]) => `${k}=${v}`).join("\n") + "\n");
       const src = tmp("qa-asar-src-");
       writeFileSync(path.join(src, "package.json"), JSON.stringify(f.packed ?? { name: "keepr-qa", version: "2.48.0", main: "dist-electron/main.js" }));
       writeFileSync(path.join(src, "main.js"), `module.exports = ${JSON.stringify(f.asarExtra ?? "x")};\n`);
-      await asar.createPackage(src, path.join(res, "app.asar"));
+      if (f.asarRaw) writeFileSync(path.join(res, "app.asar"), f.asarRaw);
+      else await asar.createPackage(src, path.join(res, "app.asar"));
       const marker = f.marker === undefined ? GOOD_MARKER : f.marker;
       if (marker !== null) writeFileSync(path.join(res, MARKER), JSON.stringify(marker) + "\n");
       if (f.appUpdate) writeFileSync(path.join(res, "app-update.yml"), "provider: github\n");
@@ -692,7 +697,31 @@ describe("BACKLOG-4274 P5c QA-identity build", () => {
       ["marker from another run", { marker: { ...GOOD_MARKER, runId: "778" } }, {}, "not this run's QA marker"],
       ["production marker", { marker: { ...GOOD_MARKER, appId: "com.keeprcompliance.keepr", productName: "Keepr" } }, {}, "not this run's QA marker"],
       ["GITHUB_RUN_ID unset", {}, { GITHUB_RUN_ID: undefined }, "GITHUB_RUN_ID is not set"],
+      // P5a PR B: the packaged app's own reader (releaseMarker.ts) must accept the bundle.
+      [
+        "reader: a second CFBundleIdentifier in Info.plist",
+        { info: { ...GOOD_INFO, CFBundleDocumentTypes: [{ CFBundleIdentifier: "com.keeprcompliance.keepr.qa" }] } },
+        {},
+        "reader: Info.plist has 2 CFBundleIdentifier matches",
+      ],
+      [
+        "reader: a binary Info.plist",
+        { infoRaw: Buffer.concat([Buffer.from("bplist00"), Buffer.from([0xd1, 0x01, 0x02])]) },
+        {},
+        "reader: Info.plist has 0 CFBundleIdentifier matches",
+      ],
     ];
+
+    it("a corrupt app.asar fails loudly: the report keeps the error's name and message", async () => {
+      const r = bundle(await makeApp({ asarRaw: Buffer.from("not an asar archive") }));
+      expect(r.status).toBe(1);
+      expect(r.stdout).toMatch(/app\.asar package\.json cannot be read \([A-Za-z]*Error[^)]*: \S/);
+    });
+
+    it("an unreadable marker fails loudly with the error's name", async () => {
+      const r = bundle(await makeApp({ marker: null }));
+      expect(r.stdout).toMatch(/build-info\.json is missing or unreadable \(Error ENOENT: /);
+    });
 
     it.each(CASES)("goes red on: %s", async (_label, fixture, over, message) => {
       const r = bundle(await makeApp(fixture), over);

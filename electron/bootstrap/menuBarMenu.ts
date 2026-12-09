@@ -6,11 +6,11 @@
 import type { GateState } from "../types/ipc/window-api-background-sync";
 import { MENU_BAR_TEXT } from "./menuBarText";
 
-export type MenuBarAction = "check-now" | "open" | "quit" | "install-update";
+export type MenuBarAction = "check-now" | "open" | "quit" | "install-update" | "toggle-open-at-login";
 
 export type MenuBarItem =
   | { kind: "status"; label: string }
-  | { kind: "action"; label: string; action: MenuBarAction; enabled: boolean }
+  | { kind: "action"; label: string; action: MenuBarAction; enabled: boolean; checked?: boolean }
   | { kind: "separator" };
 
 export interface MenuBarInput {
@@ -22,6 +22,11 @@ export interface MenuBarInput {
   lastOutcome: string | null;
   locked: boolean;
   updateReady: boolean;
+  /**
+   * P5a PR B: whether the login item is on, as the system reports it now; null or absent = no "open at login" item
+   * (the login-item controller is not installed, e.g. off macOS).
+   */
+  openAtLogin?: boolean | null;
 }
 
 /** One status line for the gate, or null when there is none to show. */
@@ -55,6 +60,17 @@ export function buildMenuBarItems(input: MenuBarInput, formatTime: (at: number) 
   items.push({ kind: "action", label: MENU_BAR_TEXT.open, action: "open", enabled: true });
   if (!input.locked && input.updateReady) {
     items.push({ kind: "action", label: MENU_BAR_TEXT.restartToUpdate, action: "install-update", enabled: true });
+  }
+  // P5a PR B: a switch that changes this Mac's login items is not offered from a locked window.
+  if (!input.locked && typeof input.openAtLogin === "boolean") {
+    items.push({ kind: "separator" });
+    items.push({
+      kind: "action",
+      label: MENU_BAR_TEXT.openAtLogin,
+      action: "toggle-open-at-login",
+      enabled: true,
+      checked: input.openAtLogin,
+    });
   }
   items.push({ kind: "separator" });
   items.push({ kind: "action", label: MENU_BAR_TEXT.quit, action: "quit", enabled: true });

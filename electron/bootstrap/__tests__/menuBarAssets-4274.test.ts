@@ -104,8 +104,15 @@ describe("source", () => {
     expect(hits("new Tray(")).toEqual([path.join("bootstrap", "installMenuBar.ts")]);
   });
 
-  it("no production file calls the login-item API", () => {
-    expect(hits("setLoginItemSettings")).toEqual([]);
+  it("the login-item API is called from exactly one file (BACKLOG-4274 P5a PR B: its port and refusal checks)", () => {
+    expect(hits("setLoginItemSettings")).toEqual([path.join("services", "backgroundSync", "loginItem.ts")]);
+    expect(hits("getLoginItemSettings")).toEqual([path.join("services", "backgroundSync", "loginItem.ts")]);
+  });
+
+  it("main.ts installs the login-item controller once, after the Keepr Cloud engine", () => {
+    const main = fs.readFileSync(path.join(ELECTRON, "main.ts"), "utf8");
+    expect(main.split("installLoginItem();").length - 1).toBe(1);
+    expect(main.indexOf("installLoginItem();")).toBeGreaterThan(main.indexOf("    installCloudSync();"));
   });
 
   it("main.ts installs the menu bar once, after the Keepr Cloud engine", () => {

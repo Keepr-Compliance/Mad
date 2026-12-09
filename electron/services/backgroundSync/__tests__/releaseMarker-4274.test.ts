@@ -51,6 +51,10 @@ const ALLOWED = new Set<string>([
   ".github/workflows/qa-identity-build.yml",
   "scripts/ci/check-qa-identity-build.mjs",
   "scripts/__tests__/qaIdentityBuild-4274.test.ts",
+  // P5a PR B: the packaged app's reader of the marker, and its tests (fixtures with release: true).
+  "electron/services/backgroundSync/releaseMarker.ts",
+  "electron/services/backgroundSync/__tests__/releaseMarkerReader-4274.test.ts",
+  "electron/services/backgroundSync/__tests__/loginItem-4274.test.ts",
 ]);
 
 /** `release: true`, quoted or unquoted key; `prerelease: true` does not match. */
