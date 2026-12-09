@@ -53,7 +53,7 @@ import {
 } from "../services/openablePaths";
 import type { User, OAuthProvider } from "../types/models";
 import { DB_WAIT_DEPENDENT_TIMEOUT_MS } from "../services/db/dbWriteRetry";
-import { applyStoredWindowLockAtDatabaseOpen } from "../services/windowLock/holdTriggers";
+import { applyStoredWindowLockAtDatabaseOpen, lockForUndecidedStoredSession } from "../services/windowLock/holdTriggers";
 
 // BACKLOG-3952: a second caller waits as long as anything else that waits on
 // database startup (was 100 polls = 10 s, shorter than the read-only retry
@@ -590,6 +590,7 @@ export function registerSystemHandlers(): void {
             : await refuseLockedSignIn(isWindowLocked(), { id: pendingUser.supabaseId })
           : null;
         if (pendingUser && lockedRefusal) {
+          if (storedLock === "unknown") await lockForUndecidedStoredSession();
           logService.warn(
             "Pending deep link user dropped: the window is locked",
             "System",

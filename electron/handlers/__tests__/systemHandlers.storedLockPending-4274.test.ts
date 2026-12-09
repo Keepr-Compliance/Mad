@@ -301,6 +301,36 @@ describe("BACKLOG-4274 L2a: the stored lock state is applied before a pending si
     expect(h.mockPeekPrevious).toHaveBeenCalledTimes(1);
     expect(h.mockPeekPrevious.mock.invocationCallOrder[0]).toBeLessThan(h.mockProvisionDeepLinkSignIn.mock.invocationCallOrder[0]);
   });
+
+  // Security review finding 3: every answer of the read past the wait.
+  it("Q9 stored file unreadable, B pending: B dropped, nothing written, locked", async () => {
+    const h = setup({ pendingUser: PENDING_B, createdLocalUser: LOCAL_B, authSession: AUTH, storedUnreadable: true, previous: { status: "unreadable" } });
+    await h.initHandler();
+    dropped(h);
+    expect(h.isLocked()).toBe(true);
+  });
+
+  it("Q10 stored file unreadable, the same account pending: dropped too (the stored account cannot be read)", async () => {
+    const h = setup({ pendingUser: PENDING_A, createdLocalUser: LOCAL_A, authSession: { ...AUTH, userId: "supabase-a" }, storedUnreadable: true, previous: { status: "unreadable" } });
+    await h.initHandler();
+    dropped(h);
+    expect(h.isLocked()).toBe(true);
+  });
+
+  it("Q11 no stored file (never signed in, or signed out), B pending: B provisioned and written as today", async () => {
+    const h = setup({ pendingUser: PENDING_B, createdLocalUser: LOCAL_B, authSession: AUTH, previous: { status: "none" } });
+    await h.initHandler();
+    expect(h.mockProvisionDeepLinkSignIn).toHaveBeenCalledWith(PENDING_B);
+    expect(h.mockSaveSession).toHaveBeenCalledTimes(1);
+    expect(h.isLocked()).toBe(false);
+  });
+
+  it("Q12 stored file unreadable, nothing pending: no lock (today's start: the file is removed at the first read)", async () => {
+    const h = setup({ pendingUser: null, previous: { status: "unreadable" } });
+    await h.initHandler();
+    expect(h.isLocked()).toBe(false);
+    expect(h.mockProvisionDeepLinkSignIn).not.toHaveBeenCalled();
+  });
 });
 
 export {};

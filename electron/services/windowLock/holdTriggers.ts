@@ -334,8 +334,9 @@ function readPreviousSession(): Promise<{ status: string; session?: HoldSessionF
  * The start rule against the session STORED on disk, read past a pending
  * sign-in's wait (`peekPreviousSessionForLockDecision`). Awaited by the
  * database-open handler (`system:initialize-secure-storage`) before it opens
- * the database and before it drains a pending sign-in. "unknown" when the read
- * or the decision failed: the caller drops a pending sign-in then.
+ * the database and before it drains a pending sign-in. "unknown" when the file
+ * cannot be read or the decision failed: the caller drops a pending sign-in
+ * and locks (`lockForUndecidedStoredSession`). No file: "not-locked".
  */
 export async function applyStoredWindowLockAtDatabaseOpen(
   deps: HoldDeps & { peekPrevious: () => Promise<{ status: string; session?: HoldSessionFields }> } = {
@@ -346,10 +347,27 @@ export async function applyStoredWindowLockAtDatabaseOpen(
   if (isWindowLocked()) return "locked";
   if (deps.platform !== "darwin") return "not-locked";
   try {
-    const reason = await decideStart(await deps.peekPrevious(), deps);
-    return reason || isWindowLocked() ? "locked" : "not-locked";
+    const previous = await deps.peekPrevious();
+    // A stored file that cannot be read cannot say it is not locked.
+    if (previous.status === "unreadable") return isWindowLocked() ? "locked" : "unknown";
+    const reason = await decideStart(previous, deps);
+    return (reason !== null || isWindowLocked()) ? "locked" : "not-locked";
   } catch {
     return isWindowLocked() ? "locked" : "unknown";
+  }
+}
+
+/**
+ * A pending sign-in dropped because the stored lock state is unknown: the
+ * window locks. With the sign-in's wait still set, the lock screen offers
+ * sign-out only; its sign-out removes the unreadable file, and a normal
+ * sign-in follows from the sign-in screen.
+ */
+export async function lockForUndecidedStoredSession(lock: (reason: HoldLockReason) => Promise<unknown> = (r) => lockWindow(r)): Promise<void> {
+  try {
+    await lock("idle");
+  } catch {
+    // lockWindow sets the in-memory lock before any step that can fail.
   }
 }
 
