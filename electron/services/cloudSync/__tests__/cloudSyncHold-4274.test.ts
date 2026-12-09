@@ -8,6 +8,7 @@
  *    a pass uploads, exactly as unlocked. Without main's restore: zero calls.
  * E2 every finished pass reports the server's reason class: a licence reason
  *    and a new notice are told apart (both are "paused").
+ *    A licence reason alone does NOT end the hold (owner's decision): E2, E6-E9.
  * E3 turned off for the account elsewhere: the pass turns it off here, the
  *    row reads off, and the hold ends with the full sign-out.
  * E4 a running upload stops before its next call (stopPassNow + the identity
@@ -132,8 +133,84 @@ describe(`Keepr Cloud and the background hold [${DRIVER}]`, () => {
     setWindowLocked(true);
     const calls: string[] = [];
     expect(await onHoldPassFinished(seen[seen.length - 1], holdDeps(db, stored, calls))).toBeNull();
-    expect(await onHoldPassFinished(seen[seen.length - 2], holdDeps(db, stored, calls))).toBe("ended");
+    // A licence reason alone ends nothing.
+    expect(await onHoldPassFinished(seen[seen.length - 2], holdDeps(db, stored, calls))).toBeNull();
+    expect(calls).toEqual([]);
+    expect(stored.value).toEqual(heldStored());
+  });
+
+  /** Locked, restored by main, then the licence ends: the pass event the hold sees. */
+  async function lockedThenLicenceEnds() {
+    const db = freshDb();
+    enableUser(db);
+    insertDeal(db, dealId());
+    const e = makeEngine(db, { isHeldByMain: (t, u) => isHeldByMain(t, u, "darwin") });
+    e.session.lastActivity = null;
+    setWindowLocked(true);
+    const stored = { value: heldStored() as HeldSession | null };
+    const calls: string[] = [];
+    const deps = holdDeps(db, stored, calls);
+    expect(await checkHeldSession({ allowUnlockedRestore: false, poll: false }, deps)).toBe("restored");
+    const seen: PassFinishedEvent[] = [];
+    e.service.onPassFinished((x) => seen.push(x));
+    e.server.licensed = false;
+    e.service.refreshSchedule();
+    await e.service.runner!.whenIdle();
+    return { db, e, stored, calls, deps, seen };
+  }
+
+  it("E6 locked, the licence ends: the hold stays (locked, file intact, no sign-out, no end marker), nothing is uploaded", async () => {
+    const { e, stored, calls, deps, seen } = await lockedThenLicenceEnds();
+    expect(seen[seen.length - 1]).toEqual({ outcome: "paused", reasonClass: "licence" });
+    expect(await onHoldPassFinished(seen[seen.length - 1], deps)).toBeNull();
+    expect(isWindowLocked()).toBe(true);
+    expect(stored.value).toEqual(heldStored());
+    expect(stored.value?.holdEndedAt).toBeUndefined();
+    expect(calls).toEqual([]);
+    expect(isHeldByMain(TOKEN, USER_A, "darwin")).toBe(true);
+    expect(e.server.callsTo("cloud_upsert_deal")).toHaveLength(0);
+    // The minute check agrees.
+    expect(await checkHeldSession({ allowUnlockedRestore: true, poll: false }, deps)).toBe("held");
+    expect(calls).toEqual([]);
+  });
+
+  it("E7 the licence returns: the next pass uploads again, with no sign-in", async () => {
+    const { e, stored, seen } = await lockedThenLicenceEnds();
+    e.server.licensed = true;
+    await e.service.kick();
+    await e.service.runner!.whenIdle();
+    expect(seen[seen.length - 1].outcome).toBe("done");
+    expect(e.server.callsTo("cloud_upsert_deal")).toHaveLength(1);
+    expect(stored.value).toEqual(heldStored());
+    expect(isWindowLocked()).toBe(true);
+  });
+
+  it("E8 a licence reason together with Keepr Cloud turned off here: the end still happens", async () => {
+    const { db, stored, calls, deps, seen } = await lockedThenLicenceEnds();
+    expect(await onHoldPassFinished(seen[seen.length - 1], deps)).toBeNull();
+    db.prepare("UPDATE cloud_sync_settings SET enabled = 0 WHERE project_ref = ? AND user_id = ?").run(PROJECT, USER_A);
+    expect(await checkHeldSession({ allowUnlockedRestore: true, poll: true }, deps)).toBe("ended");
     expect(calls).toEqual(["cloudSignOutLocal", "signOutLocal", "endLock"]);
+    expect(stored.value).toBeNull();
+  });
+
+  it("E9 a licence reason together with a refused credential: the end still happens", async () => {
+    const { stored, calls, deps, seen } = await lockedThenLicenceEnds();
+    expect(await onHoldPassFinished(seen[seen.length - 1], deps)).toBeNull();
+    deps.cloudUserId = () => USER_A;
+    deps.getUser = async () => ({ userId: null, error: { name: "AuthApiError", status: 401, message: "refused" } });
+    deps.refresh = async () => ({ ok: false, error: { name: "AuthApiError", status: 400, message: "Invalid Refresh Token" } });
+    expect(await checkHeldSession({ allowUnlockedRestore: true, poll: true }, deps)).toBe("ended");
+    expect(calls).toEqual(["cloudSignOutLocal", "signOutLocal", "endLock"]);
+    expect(stored.value).toBeNull();
+  });
+
+  it("E10 every other end cause still arrives with its pass outcome while a licence reason is in the state", async () => {
+    const { deps, stored, calls } = await lockedThenLicenceEnds();
+    // The pass event for another computer / another account is independent of the reason class.
+    expect(await onHoldPassFinished({ outcome: "other_computer", reasonClass: "licence" }, deps)).toBe("ended");
+    expect(calls).toEqual(["cloudSignOutLocal", "signOutLocal", "endLock"]);
+    expect(stored.value).toBeNull();
   });
 
   it("E3 turned off for the account elsewhere: off here, the row reads off, the locked hold ends", async () => {

@@ -456,7 +456,7 @@ describe("K11-K14 the end", () => {
     expect(w.cloudUser).toBeNull();
   });
 
-  it.each(["cloud_off", "other_computer", "other_account", "install_removed", "other_project", "access_ended"] as const)(
+  it.each(["cloud_off", "other_computer", "other_account", "install_removed", "other_project"] as const)(
     "K12 unlocked, cause %s: the flag is cleared; nobody is signed out; the cloud session stays",
     async (cause) => {
       const { w, deps } = world({ locked: false, cloudUser: USER });
@@ -514,7 +514,7 @@ describe("K15 pass outcomes", () => {
     [{ outcome: "wrong_account", reasonClass: "entitled" }, "other_account"],
     [{ outcome: "install_removed", reasonClass: null }, "install_removed"],
     [{ outcome: "other_project", reasonClass: null }, "other_project"],
-    [{ outcome: "paused", reasonClass: "licence" }, "access_ended"],
+    [{ outcome: "paused", reasonClass: "licence" }, null],
     [{ outcome: "paused", reasonClass: "entitled" }, null],
     [{ outcome: "paused", reasonClass: "notice_outdated" }, null],
     [{ outcome: "paused", reasonClass: "unknown_reason" }, null],

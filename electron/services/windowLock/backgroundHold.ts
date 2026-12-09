@@ -24,9 +24,8 @@
  *   A cloud sign-out event (`SIGNED_OUT`) brings the next check forward.
  * - END (`endHold`) on: Keepr Cloud off for this user (here or elsewhere, by
  *   the row); another computer active; another account; this computer's online
- *   copy removed; another project; the account's access ended (a licence
- *   reason in the server state); the
- *   credential refused by the server. A transient failure (offline, a server
+ *   copy removed; another project; the credential refused by the server. A
+ *   licence reason in the server state does NOT end it (owner's decision). A transient failure (offline, a server
  *   error, a timeout) never ends it (`classifyAuthError`).
  *
  * Ending, while LOCKED (or for a refused credential, locked or not), is a full
@@ -63,7 +62,6 @@ export type HoldEndCause =
   | "other_account"
   | "install_removed"
   | "other_project"
-  | "access_ended"
   | "revoked"
   | "interrupted";
 
@@ -425,12 +423,12 @@ async function runEnd(cause: HoldEndCause, deps: BackgroundHoldDeps): Promise<Ho
 /**
  * What a finished upload pass means for the hold. Null: nothing. "row": end
  * only if the Keepr Cloud row now reads OFF for the stored user (turned off for
- * the account elsewhere: the pass turned it off here). `paused` ends the hold
- * only for a licence reason in the server state the pass read; a new notice,
- * an unknown reason, and a writer's refusal after an entitled read do not (the
- * pass answers "paused" alike for not_entitled and for not_authorized, which
- * the server returns when it sees no signed-in user — a credential matter, left
- * to the credential check; the next pass reads the licence reason itself).
+ * the account elsewhere: the pass turned it off here). `paused` ends nothing,
+ * whatever its reason class: a licence reason (the owner's decision: the hold
+ * continues and uploads resume when the licence returns), a new notice, an
+ * unknown reason, and a writer's refusal. Each other cause arrives as its own
+ * outcome (the runner picks one outcome per pass: runner.ts:596-620), or from
+ * the row / credential checks (`checkHeldSession`), never through `paused`.
  */
 export function holdEndForPass(e: { outcome: string; reasonClass: string | null }): HoldEndCause | "row" | null {
   switch (e.outcome) {
@@ -444,8 +442,8 @@ export function holdEndForPass(e: { outcome: string; reasonClass: string | null 
       return "install_removed";
     case "other_project":
       return "other_project";
-    case "paused":
-      return e.reasonClass === "licence" ? "access_ended" : null;
+    // `paused` (a licence reason, a new notice, an unknown reason, a writer's refusal) ends nothing: the server
+    // refuses every write, nothing is uploaded, and uploads resume by themselves when the state changes.
     default:
       return null;
   }
