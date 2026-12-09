@@ -23,9 +23,12 @@ import logService from "../services/logService";
 import { bringAppToFront } from "../utils/bringAppToFront";
 import { getMainWindow } from "../windowRegistry";
 import { MENU_BAR_TEXT } from "./menuBarText";
+import { onOpenAtLoginChanged, openAtLoginForMenu, toggleOpenAtLoginFromMenu } from "./installLoginItem";
 import { buildMenuBarItems, type MenuBarAction, type MenuBarItem } from "./menuBarMenu";
 
 const MODULE = "MenuBar";
+/** P5a PR B: the "open at login" checkbox's menu id. */
+const OPEN_AT_LOGIN_ID = "open-at-login";
 
 export interface MenuBarDeps {
   /** main.ts createWindow: used by "Open Keepr" only when no main window exists. */
@@ -81,6 +84,7 @@ function runAction(action: MenuBarAction, scheduler: BackgroundSyncScheduler, de
     else if (isWindowLocked()) return;
     else if (action === "check-now") scheduler.checkNow();
     else if (action === "install-update") installDownloadedUpdate();
+    else if (action === "toggle-open-at-login") toggleOpenAtLoginFromMenu();
   } catch {
     void logService.warn("[MenuBar] action failed", MODULE, { action });
   }
@@ -90,6 +94,16 @@ function toTemplate(items: MenuBarItem[], scheduler: BackgroundSyncScheduler, de
   return items.map((item): MenuItemConstructorOptions => {
     if (item.kind === "separator") return { type: "separator" };
     if (item.kind === "status") return { label: item.label, enabled: false };
+    if (item.checked !== undefined) {
+      return {
+        id: OPEN_AT_LOGIN_ID,
+        type: "checkbox",
+        label: item.label,
+        checked: item.checked,
+        enabled: item.enabled,
+        click: () => runAction(item.action, scheduler, deps),
+      };
+    }
     return { label: item.label, enabled: item.enabled, click: () => runAction(item.action, scheduler, deps) };
   });
 }
@@ -132,10 +146,18 @@ function refresh(scheduler: BackgroundSyncScheduler, deps: MenuBarDeps): void {
         lastOutcome: status.lastOutcome,
         locked: isWindowLocked(),
         updateReady: updateReady && !isSelfUpdateDisabled(),
+        openAtLogin: openAtLoginForMenu(),
       },
       formatTime,
     );
-    tray.setContextMenu(Menu.buildFromTemplate(toTemplate(items, scheduler, deps)));
+    const menu = Menu.buildFromTemplate(toTemplate(items, scheduler, deps));
+    // P5a PR B: the checkbox shows what the system says when the menu opens (System Settings may have changed it).
+    menu.on?.("menu-will-show", () => {
+      const item = menu.getMenuItemById?.(OPEN_AT_LOGIN_ID);
+      const on = item ? openAtLoginForMenu() : null;
+      if (item && on !== null) item.checked = on;
+    });
+    tray.setContextMenu(menu);
   } catch {
     void logService.warn("[MenuBar] refresh failed", MODULE);
   }
@@ -153,6 +175,7 @@ export function installMenuBar(deps: MenuBarDeps): void {
     unsubscribers.push(scheduler.onGateChanged(update));
     unsubscribers.push(scheduler.onStatusChanged(update));
     unsubscribers.push(onWindowLockChange(update));
+    unsubscribers.push(onOpenAtLoginChanged(update));
     const onDownloaded = () => {
       updateReady = true;
       update();

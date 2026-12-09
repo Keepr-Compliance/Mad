@@ -131,8 +131,8 @@ export function getAppliedAppDataPaths(): AppliedAppDataPaths | null {
   return applied;
 }
 
-/** True when Chromium's `--user-data-dir` switch was supplied to this process. */
-function hasUserDataDirSwitch(): boolean {
+/** True when Chromium's `--user-data-dir` switch was supplied to this process. Also read by the login-item guard (BACKLOG-4274). */
+export function hasUserDataDirSwitch(): boolean {
   try {
     if (app.commandLine.hasSwitch("user-data-dir")) {
       return true;

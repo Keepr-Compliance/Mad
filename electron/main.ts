@@ -319,6 +319,7 @@ import {
 } from "./handlers";
 // BACKLOG-4274 P5a: the menu-bar icon.
 import { installMenuBar } from "./bootstrap/installMenuBar";
+import { installActivateTimingLog, installLoginItem } from "./bootstrap/installLoginItem";
 
 // Configure logging for auto-updater.
 // BACKLOG-2898: capacity is explicit — the inherited 1 MB default rotated 19
@@ -2048,6 +2049,8 @@ app.whenReady().then(async () => {
   }
   // BACKLOG-4274 P5a: the menu-bar icon (macOS; shown while Keepr Cloud is on here). Never throws.
   installMenuBar({ createWindow });
+  // BACKLOG-4274 P5a PR B: "open Keepr at login" (macOS): the ask at turn-on, the menu item, removal on turn-off. Never throws.
+  installLoginItem();
 
   // Register per-transaction paywall entitlement handlers (BACKLOG-2006a)
   registerEntitlementHandlers();
@@ -2246,6 +2249,9 @@ app.on("before-quit", (event) => {
     cancelPendingContactLinking();
   } catch { /* service may never have been imported */ }
 });
+
+// BACKLOG-4274 P5a PR B (review MF-8): logs each activate's timing for the real-build measurement. Logs only.
+installActivateTimingLog(app, () => getMainWindow() !== null, appStartTime);
 
 app.on("activate", () => {
   // BACKLOG-2962: see the guard at the top of `whenReady` — `activate` fires

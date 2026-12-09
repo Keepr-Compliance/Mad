@@ -46,6 +46,18 @@ export const ENV_KEYS = [
   "BROKER_PORTAL_URL",
 ];
 const MARKER = "build-info.json";
+/**
+ * The packaged app's own rule for its bundle id (electron/services/backgroundSync/releaseMarker.ts
+ * BUNDLE_ID_PATTERN_SOURCE; a parity test keeps the two equal): the raw Info.plist text must have exactly one match.
+ */
+export const BUNDLE_ID_PATTERN_SOURCE = "<key>CFBundleIdentifier<\\/key>\\s*<string>([^<]+)<\\/string>";
+
+/** An error's name and message on one line, for a report line. Never a value read from the bundle. */
+export function errorText(e) {
+  if (!(e instanceof Error)) return "unknown error";
+  const code = typeof e.code === "string" ? ` ${e.code}` : "";
+  return `${e.name}${code}: ${String(e.message).replace(/\s+/g, " ").slice(0, 200)}`;
+}
 
 export function qaIdentity() {
   const qa = require(path.join(ROOT, "electron-builder.qa.cjs"));
@@ -214,8 +226,8 @@ export function checkBundle(app, env) {
   let info = null;
   try {
     info = readInfoPlist(app);
-  } catch {
-    errs.push("Contents/Info.plist cannot be read");
+  } catch (e) {
+    errs.push(`Contents/Info.plist cannot be read (${errorText(e)})`);
   }
   if (info) {
     if (info.CFBundleIdentifier !== id.appId) errs.push("CFBundleIdentifier is not the QA bundle id");
@@ -228,23 +240,51 @@ export function checkBundle(app, env) {
 
   // 5. Packed package.json name (decides data folder, logs and keychain item).
   const asarPath = path.join(res, "app.asar");
+  let packed = null;
+  let readError = null;
+  // No retry: the one failure seen (a Windows test run) has no named cause, so a failure is reported, with its error.
   try {
-    const packed = readPackedPackageJson(asarPath);
+    packed = readPackedPackageJson(asarPath);
+  } catch (e) {
+    readError = e;
+  }
+  if (packed !== null) {
     if (packed.name !== id.name) errs.push("packed package.json name is not the QA name");
     if ("productName" in packed) errs.push("packed package.json has a productName");
-  } catch {
-    errs.push("app.asar package.json cannot be read");
+  } else {
+    errs.push(`app.asar package.json cannot be read (${errorText(readError)})`);
   }
 
   // 6. The QA release marker written by this run.
   const markerPath = path.join(res, MARKER);
   const expected = { release: true, appId: id.appId, productName: id.productName, runId: String(env.GITHUB_RUN_ID ?? "") };
   if (!env.GITHUB_RUN_ID) errs.push("GITHUB_RUN_ID is not set");
+  let marker = null;
   try {
-    const marker = JSON.parse(fs.readFileSync(markerPath, "utf8"));
+    marker = JSON.parse(fs.readFileSync(markerPath, "utf8"));
     if (JSON.stringify(marker) !== JSON.stringify(expected)) errs.push(`Resources/${MARKER} is not this run's QA marker`);
-  } catch {
-    errs.push(`Resources/${MARKER} is missing or unreadable`);
+  } catch (e) {
+    errs.push(`Resources/${MARKER} is missing or unreadable (${errorText(e)})`);
+  }
+
+  // 7. The packaged app's own reader would accept this bundle (BACKLOG-4274 P5a PR B, review §2.1): exactly one
+  //    CFBundleIdentifier match in the raw Info.plist text equal to the marker's appId, and the marker's productName
+  //    equal to the executable name. Otherwise the QA build never registers its login item.
+  if (marker && typeof marker === "object") {
+    let plistText = null;
+    try {
+      plistText = fs.readFileSync(path.join(app, "Contents", "Info.plist"), "utf8");
+    } catch (e) {
+      errs.push(`reader: Contents/Info.plist cannot be read as text (${errorText(e)})`);
+    }
+    if (plistText !== null) {
+      const ids = [...plistText.matchAll(new RegExp(BUNDLE_ID_PATTERN_SOURCE, "g"))].map((m) => m[1]);
+      if (ids.length !== 1) errs.push(`reader: Info.plist has ${ids.length} CFBundleIdentifier matches, expected 1`);
+      else if (ids[0] !== marker.appId) errs.push("reader: the marker's appId is not the bundle's CFBundleIdentifier");
+    }
+    if (info && marker.productName !== info.CFBundleExecutable) {
+      errs.push("reader: the marker's productName is not the executable name");
+    }
   }
   return errs;
 }
