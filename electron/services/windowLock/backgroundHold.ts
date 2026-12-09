@@ -121,6 +121,8 @@ export const HOLD_SIGNED_OUT_RECHECK_MS = 5_000;
 export const HOLD_PASS_STOP_BOUND_MS = 20_000;
 export const HOLD_CLOUD_SIGN_OUT_BOUND_MS = 15_000;
 export const HOLD_END_MARKER_BOUND_MS = 2_000;
+/** A sign-in callback that has run longer than this no longer defers the hold's end or the minute check. */
+export const HOLD_SIGN_IN_CALLBACK_MAX_AGE_MS = 120_000;
 
 let control: HoldBackgroundControl | null = null;
 
@@ -162,7 +164,8 @@ export function defaultBackgroundHoldDeps(): BackgroundHoldDeps {
     clearSession: () => sessionService.clearSession(),
     cloudOnHere: (userId) => cloudOnHereFor(userId),
     isLocked: () => isWindowLocked(),
-    signInCallbacksInFlight: () => require("./signInCallbackLock").signInCallbacksInFlight() as number,
+    signInCallbacksInFlight: () =>
+      require("./signInCallbackLock").signInCallbacksInFlight(HOLD_SIGN_IN_CALLBACK_MAX_AGE_MS) as number,
     cloudUserId: () => require("../supabaseService").default.getAuthUserId() as string | null,
     setCloudSession: async (tokens) => {
       const { data, error } = await client().auth.setSession(tokens);
@@ -333,7 +336,8 @@ export type HoldEndResult = "ended" | "released" | "not-held" | "deferred";
 /**
  * End the background hold. One at a time: a second call while one runs gets
  * the first one's answer. Deferred (nothing done) while a sign-in callback is
- * running; the cause is seen again at the next check or pass.
+ * running (one that has run longer than HOLD_SIGN_IN_CALLBACK_MAX_AGE_MS no
+ * longer counts); the cause is seen again at the next check or pass.
  */
 export function endHold(cause: HoldEndCause, deps: BackgroundHoldDeps = defaultBackgroundHoldDeps()): Promise<HoldEndResult> {
   if (endInFlight) return endInFlight;
@@ -560,6 +564,10 @@ export async function checkHeldSession(
       }
       if (answer === "mismatch") {
         void logService.warn("[WindowLock] restored cloud session names another user; background not restored", "WindowLock");
+        // That other user's cloud session must not stay set in main: local scope, and
+        // only while no sign-in callback has begun since (it may have set a session of its own).
+        mainHeld = null;
+        if (deps.signInCallbacksInFlight() === 0) await deps.cloudSignOutLocal();
         return "other-account";
       }
       if (answer !== "ok") return "transient";

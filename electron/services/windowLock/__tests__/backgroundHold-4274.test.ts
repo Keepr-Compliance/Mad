@@ -260,6 +260,35 @@ describe("K3-K6 restore", () => {
     expect(w.calls.filter((c) => c.startsWith("signOutLocal"))).toEqual([]);
   });
 
+  it("K5b the other user's cloud session is signed out locally and no background identity is left for it", async () => {
+    const { w, deps } = world({ restoreAnswer: { userId: OTHER, error: null } });
+    expect(await checkHeldSession({ allowUnlockedRestore: false, poll: false }, deps)).toBe("other-account");
+    expect(w.calls).toEqual(["peek", `setCloudSession:${TOKENS.access_token}`, "cloudSignOutLocal"]);
+    expect(w.cloudUser).toBeNull();
+    expect(w.resumed).toEqual([]);
+    expect(isHeldByMain(TOKEN, OTHER, "darwin")).toBe(false);
+  });
+
+  it("K5c that sign-out is LOCAL scope (the default call), made once", async () => {
+    const { deps } = world({ restoreAnswer: { userId: OTHER, error: null } });
+    deps.cloudSignOutLocal = defaultBackgroundHoldDeps().cloudSignOutLocal;
+    mockAuth.signOut.mockClear();
+    expect(await checkHeldSession({ allowUnlockedRestore: false, poll: false }, deps)).toBe("other-account");
+    expect(mockAuth.signOut).toHaveBeenCalledTimes(1);
+    expect(mockAuth.signOut).toHaveBeenCalledWith({ scope: "local" });
+  });
+
+  it("K5d a sign-in callback that began during the restore keeps its own cloud session", async () => {
+    const { w, deps } = world({ restoreAnswer: { userId: OTHER, error: null } });
+    const restore = deps.setCloudSession;
+    deps.setCloudSession = async (t) => {
+      w.callbacks = 1;
+      return restore(t);
+    };
+    expect(await checkHeldSession({ allowUnlockedRestore: false, poll: false }, deps)).toBe("other-account");
+    expect(w.calls).not.toContain("cloudSignOutLocal");
+  });
+
   it("K5b main holds ANOTHER user's cloud session: nothing restored, nothing ended", async () => {
     const { w, deps } = world({ cloudUser: OTHER });
     expect(await checkHeldSession({ allowUnlockedRestore: true, poll: true }, deps)).toBe("other-account");
