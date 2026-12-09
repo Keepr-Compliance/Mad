@@ -441,6 +441,129 @@ describe('BACKLOG-4263 call shape', () => {
     expect(Object.values(REQ_4273).filter((k) => k === 'commits').length).toBe(2);
   });
 
+  // BACKLOG-4271 S3-A part 1 (migration 20261209100000): the folder's stage files and its two-session files
+  const S3A_4271: Record<string, string> = {
+    'apply-20261209100000.sql': 'commits',
+    'harness-s3a-c6-clean.sql': 'rolled_back',
+    'harness-s3a-c6-column_write_authenticated.sql': 'rolled_back',
+    'harness-s3a-c6-grant_purge_authenticated.sql': 'rolled_back',
+    'harness-s3a-c6-grant_setter_anon.sql': 'rolled_back',
+    'harness-s3a-c6-helper_public.sql': 'rolled_back',
+    'harness-s3a-c6-notices_rls_off.sql': 'rolled_back',
+    'harness-s3a-c6-purge_names_settings.sql': 'rolled_back',
+    'harness-s3a-c6-purges_select_authenticated.sql': 'rolled_back',
+    'harness-s3a-c6-run_twice.sql': 'rolled_back',
+    'harness-s3a-c6-setter_not_definer.sql': 'rolled_back',
+    'harness-s3a-c6-step_written_elsewhere.sql': 'rolled_back',
+    'harness-s3a-controls-active_copy.sql': 'rolled_back',
+    'harness-s3a-controls-and_not_or.sql': 'rolled_back',
+    'harness-s3a-controls-batched_no_job.sql': 'rolled_back',
+    'harness-s3a-controls-bytes_ge.sql': 'rolled_back',
+    'harness-s3a-controls-bytes_without_job.sql': 'rolled_back',
+    'harness-s3a-controls-claim_no_caller_check.sql': 'rolled_back',
+    'harness-s3a-controls-claim_no_lease.sql': 'rolled_back',
+    'harness-s3a-controls-done_no_caller_check.sql': 'rolled_back',
+    'harness-s3a-controls-done_no_status_guard.sql': 'rolled_back',
+    'harness-s3a-controls-expire_raise_only.sql': 'rolled_back',
+    'harness-s3a-controls-fix.sql': 'rolled_back',
+    'harness-s3a-controls-flag_left_on.sql': 'rolled_back',
+    'harness-s3a-controls-gate_noflag.sql': 'rolled_back',
+    'harness-s3a-controls-gen_not_raised.sql': 'rolled_back',
+    'harness-s3a-controls-imp_late.sql': 'rolled_back',
+    'harness-s3a-controls-live_24h.sql': 'rolled_back',
+    'harness-s3a-controls-live_nomode.sql': 'rolled_back',
+    'harness-s3a-controls-live_nostep.sql': 'rolled_back',
+    'harness-s3a-controls-lower_gated.sql': 'rolled_back',
+    'harness-s3a-controls-notice_on_repeat.sql': 'rolled_back',
+    'harness-s3a-controls-off_gen_kept.sql': 'rolled_back',
+    'harness-s3a-controls-off_no_delete.sql': 'rolled_back',
+    'harness-s3a-controls-off_no_reset.sql': 'rolled_back',
+    'harness-s3a-controls-on_no_purge_check.sql': 'rolled_back',
+    'harness-s3a-controls-purge_all_owners.sql': 'rolled_back',
+    'harness-s3a-controls-purge_row_outside_unit.sql': 'rolled_back',
+    'harness-s3a-controls-ready_nocoalesce.sql': 'rolled_back',
+    'harness-s3a-controls-ready_noswitch.sql': 'rolled_back',
+    'harness-s3a-controls-rows_across_owners.sql': 'rolled_back',
+    'harness-s3a-controls-rows_ge.sql': 'rolled_back',
+    'harness-s3a-controls-rows_term_removed.sql': 'rolled_back',
+    'harness-s3a-controls-rows_without_job.sql': 'rolled_back',
+    'harness-s3a-r0.sql': 'rolled_back',
+    'harness-s3a-rollback-alone.sql': 'rolled_back',
+    'harness-s3a-rollback-owed.sql': 'rolled_back',
+    'harness-s3a-rollback.sql': 'rolled_back',
+    'rollback-20261209100000.sql': 'commits',
+  };
+  const S3A_4271_TS: Record<string, string> = {
+    'ts-lower-vs-off-s1.sql': 'commits',
+    'ts-lower-vs-off-s2.sql': 'rolled_back',
+    'ts-off-first-s1.sql': 'rolled_back',
+    'ts-off-first-s2.sql': 'rolled_back',
+    'ts-off-vs-lower-s1.sql': 'commits',
+    'ts-off-vs-lower-s2.sql': 'rolled_back',
+    'ts-off-vs-purge-s1.sql': 'commits',
+    'ts-off-vs-purge-s2.sql': 'rolled_back',
+    'ts-on-vs-purge-s1.sql': 'commits',
+    'ts-on-vs-purge-s2.sql': 'rolled_back',
+    'ts-purge-vs-off-s1.sql': 'commits',
+    'ts-purge-vs-off-s2.sql': 'rolled_back',
+    'ts-purge-vs-on-s1.sql': 'commits',
+    'ts-purge-vs-on-s2.sql': 'rolled_back',
+    'ts-setter-first-s1.sql': 'rolled_back',
+    'ts-setter-first-s2.sql': 'rolled_back',
+    'ts-setup.sql': 'commits',
+    'ts-teardown.sql': 'commits',
+  };
+  it('backlog-4271-s3a: every .sql file is declared and has its class\'s shape', () => {
+    const files = readdirSync(join(T, 'backlog-4271-s3a')).filter((f) => f.endsWith('.sql')).sort();
+    expect(files).toEqual(Object.keys(S3A_4271).sort());
+    for (const [f, kind] of Object.entries(S3A_4271)) expect(`${f} ${problems(kind, read(`backlog-4271-s3a/${f}`)).join('; ')}`).toBe(`${f} `);
+    expect(Object.values(S3A_4271).filter((k) => k === 'rolled_back').length).toBe(47);
+    expect(Object.values(S3A_4271).filter((k) => k === 'commits').length).toBe(2);
+    const ts = readdirSync(join(T, 'backlog-4271-s3a/two-session')).filter((f) => f.endsWith('.sql')).sort();
+    expect(ts).toEqual(Object.keys(S3A_4271_TS).sort());
+    for (const [f, kind] of Object.entries(S3A_4271_TS)) expect(`${f} ${problems(kind, read(`backlog-4271-s3a/two-session/${f}`)).join('; ')}`).toBe(`${f} `);
+    expect(Object.values(S3A_4271_TS).filter((k) => k === 'rolled_back').length).toBe(10);
+    expect(Object.values(S3A_4271_TS).filter((k) => k === 'commits').length).toBe(8);
+  });
+
+  // BACKLOG-4271 S3-A pre-sitting kit and PR-0 volume kit: two plain reads (fragments), the rolled-back reads and
+  // measurements, and the committing volume files (setup, grow, shrink, teardown)
+  const S3A_VOL_4271: Record<string, string> = {
+    'presit-fp-cols.sql': 'fragment',
+    'presit-fp-pre.sql': 'fragment',
+    'presit-read.sql': 'rolled_back',
+    'vol-census.sql': 'rolled_back',
+    'vol-dry-grow-f-t1.sql': 'rolled_back',
+    'vol-dry-grow-f-t2.sql': 'rolled_back',
+    'vol-dry-grow-f-t3.sql': 'rolled_back',
+    'vol-dry-grow-g.sql': 'rolled_back',
+    'vol-dry-setup.sql': 'rolled_back',
+    'vol-dry-shrink-f-th.sql': 'rolled_back',
+    'vol-dry-shrink-f-tq.sql': 'rolled_back',
+    'vol-dry-teardown.sql': 'rolled_back',
+    'vol-grow-f-t1.sql': 'commits',
+    'vol-grow-f-t2.sql': 'commits',
+    'vol-grow-f-t3.sql': 'commits',
+    'vol-grow-g.sql': 'commits',
+    'vol-m-off-f.sql': 'rolled_back',
+    'vol-m-off-g.sql': 'rolled_back',
+    'vol-m-purge-g.sql': 'rolled_back',
+    'vol-m-purge.sql': 'rolled_back',
+    'vol-m-scan.sql': 'rolled_back',
+    'vol-setup.sql': 'commits',
+    'vol-shrink-f-th.sql': 'commits',
+    'vol-shrink-f-tq.sql': 'commits',
+    'vol-state.sql': 'rolled_back',
+    'vol-teardown.sql': 'commits',
+  };
+  it('backlog-4271-s3a-vol: every .sql file is declared and has its class\'s shape', () => {
+    const files = readdirSync(join(T, 'backlog-4271-s3a-vol')).filter((f) => f.endsWith('.sql')).sort();
+    expect(files).toEqual(Object.keys(S3A_VOL_4271).sort());
+    for (const [f, kind] of Object.entries(S3A_VOL_4271)) expect(`${f} ${problems(kind, read(`backlog-4271-s3a-vol/${f}`)).join('; ')}`).toBe(`${f} `);
+    expect(Object.values(S3A_VOL_4271).filter((k) => k === 'rolled_back').length).toBe(16);
+    expect(Object.values(S3A_VOL_4271).filter((k) => k === 'commits').length).toBe(8);
+  });
+
   const SITES: Record<string, Sites> = JSON.parse(read('backlog-4263-sync2-t/call_sites.json'));
   const SENT: Record<string, number> = { 'backlog-4263-sync2-s1/concurrency': 14, 'backlog-4263-sync2-erase/concurrency': 12, 'backlog-4263-sync2-n/two-session': 11 };
   for (const [folder, n] of Object.entries(SENT)) {
@@ -461,13 +584,14 @@ describe('BACKLOG-4263 call shape', () => {
     expect(composed.length).toBe(11);
   });
 
-  it('the result-detail rule: R3/R4 are on for the twelve harness folders listed (backlog-4271-m1 with its recorded exemption, BACKLOG-4272 K6c), R1/R2 for backlog-4265', () => {
+  it('the result-detail rule: R3/R4 are on for the fourteen harness folders listed (backlog-4271-m1 with its recorded exemption, BACKLOG-4272 K6c), R1/R2 for backlog-4265', () => {
     const rd = read('backlog-4263-sync2-t/result_detail.py');
     const shared = /^SHARED = \(([^)]*)\)/m.exec(rd);
     expect(shared).not.toBeNull();
     const names = [...(shared as RegExpExecArray)[1].matchAll(/'([\w-]+)'/g)].map((m) => m[1]).sort();
     expect(names).toEqual(['backlog-4263-sync2-erase', 'backlog-4263-sync2-n', 'backlog-4263-sync2-s1', 'backlog-4263-sync2-s2',
-      'backlog-4263-sync2-t', 'backlog-4263-sync2-w', 'backlog-4265', 'backlog-4266', 'backlog-4271-m1', 'backlog-4271-m2', 'backlog-4271-w', 'backlog-4273-req']);
+      'backlog-4263-sync2-t', 'backlog-4263-sync2-w', 'backlog-4265', 'backlog-4266', 'backlog-4271-m1', 'backlog-4271-m2', 'backlog-4271-s3a', 'backlog-4271-s3a-vol', 'backlog-4271-w',
+      'backlog-4273-req']);
     expect(rd).toContain("    'backlog-4265': True,");
     expect(rd).toContain('    if name in SHARED:\n        out += folder_shared(here)');
   });
@@ -485,6 +609,8 @@ describe('BACKLOG-4263 call shape', () => {
       'backlog-4263-sync2-t': [], 'backlog-4263-sync2-s2': [], 'backlog-4263-sync2-n': [], 'backlog-4263-sync2-w': [],
       'backlog-4271-m1': ['cloud_blob_erase_claim', 'cloud_blob_erase_finish', 'cloud_blob_erase_scrub'],
       'backlog-4271-m2': ['ai_app_notice_claim'], 'backlog-4271-w': ['ai_app_notice_claim'], 'backlog-4273-req': [],
+      'backlog-4271-s3a': ['cloud_account_notice_claim', 'cloud_off_purge', 'pg_temp.purge'],
+      'backlog-4271-s3a-vol': ['cloud_off_purge'],
     });
   });
 

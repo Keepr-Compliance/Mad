@@ -385,16 +385,25 @@ DO_TAGS = {'20261118100000': ('$chk4263$',), '20261118110000': ('$precheck4263$'
            # 20261203110000: pre-check (the seven bodies before or after), post-check
            '20261203110000': ('$pre4271m2$', '$post4271m2$'),
            # 20261207100000 (BACKLOG-4273): pre-check (the 20261118110000 body; reads the settings), post-check
-           '20261207100000': ('$pre4273r$', '$post4273r$')}
+           '20261207100000': ('$pre4273r$', '$post4273r$'),
+           # 20261209100000 (BACKLOG-4271 S3-A part 1): pre-check (the three replaced bodies, ledger, objects absent), post-check
+           '20261209100000': ('$pre4271s3a$', '$post4271s3a$')}
 # data values a migration sets and its post-check pins (one row of a settings table; no personal data): version -> [(name, value)]
 DATA_SET = {'20261123150000': [('mcp_settings.notice_version', '2')],
             # BACKLOG-4266: the notice row the exchange must write passes the notice table's provider CHECK for every
             # provider a connection can have; 'equal' when both tables' provider CHECK definitions are the same text
-            '20261123170000': [('provider CHECK of ai_app_connect_notices = mcp_connections', 'equal')]}
+            '20261123170000': [('provider CHECK of ai_app_connect_notices = mcp_connections', 'equal')],
+            # BACKLOG-4271 S3-A: the turn-off thresholds hold the measured values (backlog-4271-s3a/gen.py THRESHOLD_BYTES,
+            # THRESHOLD_ROWS); read from the catalogue only (the constant in each function's body)
+            '20261209100000': [('turn-off byte threshold set', 'true'), ('turn-off row threshold set', 'true')]}
 _PROVIDER_CHECK = lambda t: (f"(SELECT string_agg(pg_catalog.pg_get_constraintdef(k.oid)::text, ' & ' ORDER BY pg_catalog.pg_get_constraintdef(k.oid)::text) "
                              f"FROM pg_catalog.pg_constraint k WHERE k.conrelid = 'public.{t}'::regclass AND k.contype = 'c' "
                              f"AND k.conkey = ARRAY[(SELECT a.attnum FROM pg_catalog.pg_attribute a WHERE a.attrelid = k.conrelid AND a.attname = 'provider')]::smallint[])")
 DATA_EXPR = {'mcp_settings.notice_version': '(SELECT s.notice_version::text FROM public.mcp_settings s WHERE s.id)',
+             'turn-off byte threshold set': ("(SELECT (strpos(p.prosrc, 'SELECT 204864000::bigint') > 0)::text FROM pg_catalog.pg_proc p "
+                                             "WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()'))"),
+             'turn-off row threshold set': ("(SELECT (strpos(p.prosrc, 'SELECT 48685::bigint') > 0)::text FROM pg_catalog.pg_proc p "
+                                            "WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_rows()'))"),
              'provider CHECK of ai_app_connect_notices = mcp_connections':
                  f"(SELECT CASE WHEN x.a IS NOT NULL AND x.a = x.b THEN 'equal' ELSE coalesce(x.a, '(none)') || ' <> ' || coalesce(x.b, '(none)') END "
                  f"FROM (SELECT {_PROVIDER_CHECK('ai_app_connect_notices')} AS a, {_PROVIDER_CHECK('mcp_connections')} AS b) x)"}
@@ -1010,12 +1019,31 @@ MEASURED_POLICY_DRYRUN = {
 MUST_TEXT_CHECKS = ('cloud_autosave_settings.cloud_autosave_settings_message_scope_ck', 'cloud_messages.cloud_messages_scope_reason_check',
                     'cloud_messages.cloud_messages_removed_scrubbed_ck', 'cloud_message_links.cloud_message_links_link_state_check')
 assert all(k in MEASURED_CHECKDEF_DRYRUN for k in MUST_TEXT_CHECKS)
-# 20261203110000 (BACKLOG-4272): NOT measured; the measured text of the identical scope CHECK on cloud_autosave_settings
-# with the column changed (report only; the literal set stays MUST HOLD)
-PREDICTED_CHECKDEF['mcp_connections.mcp_connections_message_scope_max_ck'] = MEASURED_CHECKDEF_DRYRUN[
+# 20261203110000 (BACKLOG-4272): MEASURED on the dry-run database (BACKLOG-4272 K2 cycle 3, pg_get_constraintdef,
+# answer c3-opt-checkdef.out): the text below, equal to the earlier prediction (the measured scope CHECK on
+# cloud_autosave_settings with the column changed), which the assert keeps. Its label stays report only: the frozen
+# finals pin it so; the literal set stays MUST HOLD.
+MEASURED_CHECKDEF_SCOPE_MAX = "CHECK ((message_scope_max = ANY (ARRAY['deal'::text, 'people'::text, 'all'::text])))"
+assert MEASURED_CHECKDEF_SCOPE_MAX == MEASURED_CHECKDEF_DRYRUN[
     'cloud_autosave_settings.cloud_autosave_settings_message_scope_ck'].replace('(message_scope =', '(message_scope_max =')
+PREDICTED_CHECKDEF['mcp_connections.mcp_connections_message_scope_max_ck'] = MEASURED_CHECKDEF_SCOPE_MAX
+# 20261209100000 (BACKLOG-4271 S3-A part 1): NOT measured. PostgreSQL's deparsed form of each expression, written as the
+# measured texts of the same shapes above (BETWEEN as cloud_messages_local_message_id_check, the OR of an AND list as
+# cloud_messages_removed_scrubbed_ck); the notice table's CHECKs are the ai_app_connect_notices ones (report only)
+PREDICTED_CHECKDEF.update({
+    'cloud_autosave_settings.cloud_autosave_settings_scope_text_days_ck': 'CHECK (((scope_text_days >= 1) AND (scope_text_days <= 366)))',
+    'cloud_autosave_settings.cloud_autosave_settings_scope_email_days_ck': 'CHECK (((scope_email_days >= 1) AND (scope_email_days <= 366)))',
+    'cloud_autosave_settings.cloud_autosave_settings_scope_generation_ck': 'CHECK ((scope_generation >= 0))',
+    'cloud_autosave_settings.cloud_autosave_settings_scope_all_ck': "CHECK (((message_scope <> 'all'::text) OR ((scope_text_days IS NOT NULL) AND (scope_email_days IS NOT NULL) AND (scope_raised_at IS NOT NULL))))",
+    'cloud_account_notices.cloud_account_notices_kind_check': "CHECK ((kind = ANY (ARRAY['level_raised'::text, 'level_lowered'::text, 'window_widened'::text])))",
+    'cloud_account_notices.cloud_account_notices_status_check': MEASURED_CHECKDEF['ai_app_connect_notices.ai_app_connect_notices_status_check'],
+    'cloud_account_notices.cloud_account_notices_attempts_check': MEASURED_CHECKDEF['ai_app_connect_notices.ai_app_connect_notices_attempts_check'],
+    'cloud_account_notices.cloud_account_notices_last_error_check': MEASURED_CHECKDEF['ai_app_connect_notices.ai_app_connect_notices_last_error_check'],
+    'cloud_off_purges.cloud_off_purges_bytes_check': 'CHECK ((bytes >= 0))',
+})
 PREDICTED_PREDICATE = {
     'cloud_computer_move_notices_due_idx': MEASURED_PREDICATE['ai_app_connect_notices_due_idx'],
+    'cloud_account_notices_due_idx': MEASURED_PREDICATE['ai_app_connect_notices_due_idx'],
 }
 CHECKDEF_TEXT = {**MEASURED_CHECKDEF, **PREDICTED_CHECKDEF, **MEASURED_CHECKDEF_DRYRUN}
 PREDICATE_TEXT = {**MEASURED_PREDICATE, **PREDICTED_PREDICATE, **MEASURED_PREDICATE_DRYRUN}
@@ -1225,11 +1253,12 @@ FINAL_KEYS = final_keys(TEN_VERSIONS, FINAL)
 # appended, never renamed. The last final covers the highest version; every final below it is FROZEN: its bytes are
 # pinned here (and in expected.json) and the generator stops if it would write them differently.
 NAMED_FINALS = [('final-249', '20261123180000'), ('final-m1', '20261203100000'), ('final-m2', '20261203110000'),
-                ('final-4273r', '20261207100000')]
+                ('final-4273r', '20261207100000'), ('final-s3a1', '20261209100000')]
 FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45895b40c95b8f7524e047f',
-          'final-m1': '53e349bb6303df75e7f900291de287b6', 'final-m2': 'a57eb4d59ec1b591e9e79f00b247188f'}
+          'final-m1': '53e349bb6303df75e7f900291de287b6', 'final-m2': 'a57eb4d59ec1b591e9e79f00b247188f',
+          'final-4273r': '56a66fc967dd610b9b32d32f069efddf'}
 FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final-m1.', 'final-m2': 'the named final final-m2.',
-              'final-4273r': 'the named final final-4273r.'}
+              'final-4273r': 'the named final final-4273r.', 'final-s3a1': 'the named final final-s3a1.'}
 assert [n for n, _ in NAMED_FINALS][0] == F249 and [l for _, l in NAMED_FINALS] == sorted({l for _, l in NAMED_FINALS})
 assert NAMED_FINALS[-1][1] == VERSIONS[-1], ('the last named final does not cover the highest version; append a final', VERSIONS[-1])
 assert set(FROZEN) == {'final'} | {n for n, l in NAMED_FINALS if l < VERSIONS[-1]}, 'every final below the highest version is frozen'
