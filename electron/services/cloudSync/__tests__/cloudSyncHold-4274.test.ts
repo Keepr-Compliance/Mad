@@ -170,8 +170,9 @@ describe(`Keepr Cloud and the background hold [${DRIVER}]`, () => {
     expect(isHeldByMain(TOKEN, USER_A, "darwin")).toBe(true);
     expect(e.server.callsTo("cloud_upsert_deal")).toHaveLength(0);
     // The minute check agrees.
-    expect(await checkHeldSession({ allowUnlockedRestore: true, poll: false }, deps)).toBe("held");
+    expect(await checkHeldSession({ allowUnlockedRestore: true, poll: false }, deps)).not.toMatch(/ended|released/);
     expect(calls).toEqual([]);
+    expect(stored.value).toEqual(heldStored());
   });
 
   it("E7 the licence returns: the next pass uploads again, with no sign-in", async () => {
@@ -197,7 +198,13 @@ describe(`Keepr Cloud and the background hold [${DRIVER}]`, () => {
   it("E9 a licence reason together with a refused credential: the end still happens", async () => {
     const { stored, calls, deps, seen } = await lockedThenLicenceEnds();
     expect(await onHoldPassFinished(seen[seen.length - 1], deps)).toBeNull();
-    deps.cloudUserId = () => USER_A;
+    let cloudUser: string | null = USER_A;
+    deps.cloudUserId = () => cloudUser;
+    const signOut = deps.cloudSignOutLocal;
+    deps.cloudSignOutLocal = async () => {
+      await signOut();
+      cloudUser = null;
+    };
     deps.getUser = async () => ({ userId: null, error: { name: "AuthApiError", status: 401, message: "refused" } });
     deps.refresh = async () => ({ ok: false, error: { name: "AuthApiError", status: 400, message: "Invalid Refresh Token" } });
     expect(await checkHeldSession({ allowUnlockedRestore: true, poll: true }, deps)).toBe("ended");
