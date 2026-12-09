@@ -1125,6 +1125,12 @@ REAL = {
     'n-v01b-archive-kind': ('[{"line": "ARCHIVE_KIND noop len=9 archived_count=3 failed_count=0 last_wal=00000001000000040000009C"}]\nkt-sql: HTTP 200\n', '7912fb57009664766486a8d2acbbef88'),
     # REAL, window-nas-presit/run/p13-final-4273r.out md5 f1deedd3ea311667ae64ee97fac595db
     'n-p13-final-4273r': ('{"message": "Failed to run sql query: ERROR:  22P02: invalid input syntax for type integer: \\"POSTCHECK final-4273r FAILED: cron job cloud-blob-erase: want 23 * * * * | SELECT public.cloud_blob_erase_invoke() | postgres | active | this database, got 23 * * * * | SELECT public.cloud_blob_erase_invoke() | postgres | inactive | this database | cron job cloud-todo-purge: want 37 4 * * * | SELECT public._cloud_todo_purge() | postgres | active | this database, got 37 4 * * * | SELECT public._cloud_todo_purge() | postgres | inactive | this database | cron job mcp-message-reads-prune: want 41 3 * * * | SELECT public._mcp_prune_message_reads() | postgres | active | this database, got 41 3 * * * | SELECT public._mcp_prune_message_reads() | postgres | inactive | this database | cron job mcp-unused-client-prune: want 53 3 * * * | SELECT public._mcp_prune_unused_clients() | postgres | active | this database, got 53 3 * * * | SELECT public._mcp_prune_unused_clients() | postgres | inactive | this database || REPORT ONLY: table submission_checklist_items grants service_role: want , got DELETE,INSERT,MAINTAIN,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE\\"\\n"}\nkt-sql: HTTP 400\n', 'f1deedd3ea311667ae64ee97fac595db'),
+    # REAL, window-nas-vol2/run/a02-census.out md5 fe2d4cf3024ad5ad428b7be77c6a65fe (round 4, sent from 66e24e730 against the built fixture)
+    'n-a02-census': ('{"message": "Failed to run sql query: ERROR:  P0001: VOL_CENSUS {\\"ms\\": 345, \\"ids\\": {\\"orgs\\": [\\"e0d6fcf1-eaff-38fe-b638-aec3e34c21bd\\"], \\"users\\": [\\"634d755b-efbc-7226-40f3-386527bada04\\", \\"10571983-4827-dfe9-38cb-897cde5cb7a2\\"]}, \\"refs\\": {\\"auth.users.id\\": 2, \\"public.users.id\\": 2, \\"public.organizations.id\\": 1, \\"public.member_addons.user_id\\": 2, \\"public.cloud_deals.owner_user_id\\": 2, \\"public.cloud_messages.owner_user_id\\": 185000, \\"public.organization_members.user_id\\": 2, \\"public.member_addons.organization_id\\": 2, \\"public.cloud_autosave_settings.user_id\\": 2, \\"public.cloud_message_links.owner_user_id\\": 128333, \\"public.cloud_todo_feed_head.owner_user_id\\": 2, \\"public.organization_plans.organization_id\\": 1, \\"public.organization_members.organization_id\\": 2}, \\"slow\\": [], \\"columns\\": 427, \\"orgs_by_slug\\": 1, \\"owners_by_email\\": 2}\\nCONTEXT:  PL/pgSQL function inline_code_block line 22 at RAISE\\n"}\nkt-sql: HTTP 400\n', 'fe2d4cf3024ad5ad428b7be77c6a65fe'),
+    # REAL, window-nas-vol2/run/a03-dry-grow-g.out md5 02f6bf7fc2545abad1e7ad83ed26c489 (round 4, sent from 66e24e730 against the built fixture)
+    'n-a03-dry-grow-g': ('{"message": "Failed to run sql query: ERROR:  P0001: VOL_DRY_GROW {\\"ms\\": 173, \\"done\\": true, \\"rows\\": 100000, \\"added\\": 0, \\"links\\": 100000, \\"owner\\": \\"g\\", \\"sizes\\": {\\"heap\\": 157614080, \\"toast\\": 835584000, \\"total\\": 1047027712, \\"indexes\\": 44163072, \\"database\\": 1238510739}, \\"stored\\": 40400000, \\"target\\": 100000, \\"keep_cap\\": 1300000000, \\"added_raw\\": 0, \\"wal_bytes\\": 0, \\"added_stored\\": 0, \\"fixture_bytes\\": 1098350592, \\"wal_dir_bytes\\": 1056964608, \\"links_expected\\": 100000}\\nCONTEXT:  PL/pgSQL function inline_code_block line 65 at RAISE\\n"}\nkt-sql: HTTP 400\n', '02f6bf7fc2545abad1e7ad83ed26c489'),
+    # REAL, window-nas-vol2/run/a06-dry-grow-f-t3.out md5 34ceb53a920ebae0987c1bac579836a2 (round 4, sent from 66e24e730 against the built fixture)
+    'n-a06-dry-grow-f-t3': ('{"message": "Failed to run sql query: ERROR:  P0001: VOL_DRY_GROW {\\"ms\\": 350, \\"done\\": true, \\"rows\\": 85000, \\"added\\": 0, \\"links\\": 28333, \\"owner\\": \\"f\\", \\"sizes\\": {\\"heap\\": 157614080, \\"toast\\": 835584000, \\"total\\": 1047027712, \\"indexes\\": 44163072, \\"database\\": 1238510739}, \\"stored\\": 870672000, \\"target\\": 85000, \\"keep_cap\\": 1300000000, \\"added_raw\\": 0, \\"wal_bytes\\": 0, \\"added_stored\\": 0, \\"fixture_bytes\\": 1098350592, \\"wal_dir_bytes\\": 1056964608, \\"links_expected\\": 28333}\\nCONTEXT:  PL/pgSQL function inline_code_block line 65 at RAISE\\n"}\nkt-sql: HTTP 400\n', '34ceb53a920ebae0987c1bac579836a2'),
 }
 
 
@@ -1607,8 +1613,9 @@ def dry_check(name, p):
     if real.startswith('vol-grow-'):
         every = EVERY_G if real == 'vol-grow-g' else EVERY_F
         rows = p.get('rows')
-        ok = (p.get('added') == DRY_ROWS and isinstance(rows, int) and p.get('links_expected') == rows // every and p.get('links') == p.get('links_expected'))
-        return ok, f'added {p.get("added")} rows, links {p.get("links")} of {p.get("links_expected")} expected'
+        at_target = p.get('done') is True and p.get('added') == 0 and isinstance(rows, int) and isinstance(p.get('target'), int) and rows >= p['target']
+        ok = ((p.get('added') == DRY_ROWS or at_target) and isinstance(rows, int) and p.get('links_expected') == rows // every and p.get('links') == p.get('links_expected'))
+        return ok, (f'at its target ({rows} rows): nothing to add, ' if at_target else f'added {p.get("added")} rows, ') + f'links {p.get("links")} of {p.get("links_expected")} expected'
     if real == 'vol-setup':
         ok = (p.get('owners'), p.get('enabled'), p.get('deals'), p.get('rows')) == (2, 2, 2, 0)
         return ok, f'owners {p.get("owners")} enabled {p.get("enabled")} deals {p.get("deals")} rows {p.get("rows")}'
@@ -2523,6 +2530,15 @@ def selftest_round4(expect, fails, env, commit_env, tier_set, gok, off):
     expect('REAL dry teardown F and G rows (phase 1): OK', report(R('n-v10-dry-teardown-fg'), 'vol-dry-teardown')[0] == 'OK', True)
     expect('REAL dry shrink with rows above target: OK', report(R('n-v08-dry-shrink-th'), 'vol-dry-shrink-f-th')[0] == 'OK', True)
     expect('REAL dry grow with 20,000 rows present: 5 added, links as planned: OK', report(R('n-v09-dry-grow-t2'), 'vol-dry-grow-f-t2')[0] == 'OK', True)
+    # round 4 sent the twins against the BUILT fixture (window-nas-vol2): a grow twin at its target adds nothing and says so
+    expect('REAL dry grow G at its target (100000 rows): nothing to add, links 100000 of 100000: OK', report(R('n-a03-dry-grow-g'), 'vol-dry-grow-g')[0] == 'OK', True)
+    expect('REAL dry grow F t3 at its target (85000 rows): OK', report(R('n-a06-dry-grow-f-t3'), 'vol-dry-grow-f-t3')[0] == 'OK', True)
+    expect('a dry grow that added nothing BELOW its target is NOT_OK (it did no work)', report(R('n-a03-dry-grow-g').replace('\\"rows\\": 100000', '\\"rows\\": 90000').replace('\\"done\\": true', '\\"done\\": false'), 'vol-dry-grow-g')[0] == 'NOT_OK', True)
+    ca = state_of(R('n-a02-census'), 'VOL_CENSUS')
+    expect('REAL census with the fixture present: 427 columns, 13 referencing columns, 185000 message rows, 345 ms', ca is not None and ca['columns'] == 427 and len(ca['refs']) == 13 and ca['refs']['public.cloud_messages.owner_user_id'] == 185000, True)
+    after_empty = env('VOL_CENSUS', {**ca, 'refs': {}, 'owners_by_email': 0, 'orgs_by_slug': 0})
+    expect('REAL census before + an empty after: PROVEN EMPTY (the before found the fixture)', census_check(R('n-a02-census'), after_empty)[0], True)
+    expect('REAL census before + the same fixture still there after: STOP', not census_check(R('n-a02-census'), R('n-a02-census'))[0], True)
     # ---- the ladder on the REAL answers of the build and the measures (the lane's sitting of 2026-12-09)
     A = {('t1', 'scan'): R('n-t1-scan'), ('t2', 'scan'): R('n-t2-scan'), ('t3', 'scan'): R('n-t3-scan'), ('t1', 'off-f'): R('n-t1-off-f'), ('t2', 'off-f'): R('n-t2-off-f'),
          ('t3', 'off-f'): R('n-t3-off-f'), ('t1', 'off-g'): R('n-t1-off-g'), ('t1', 'purge'): R('n-t1-purge'), ('t2', 'purge'): R('n-t2-purge'), ('t3', 'purge'): R('n-t3-purge'),
