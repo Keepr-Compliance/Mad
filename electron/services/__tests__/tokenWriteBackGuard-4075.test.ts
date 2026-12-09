@@ -117,9 +117,14 @@ describe("BACKLOG-4075: token write-back same-account guard", () => {
     expect(proceed({ user: { id: A, email: A_EMAIL } })).toBe(true);
   });
 
-  it("W4 Microsoft: email only in user_metadata, legacy-id file: written", () => {
+  it("W4 email only in user_metadata, legacy-id file with that address: not written (BACKLOG-4277: user_metadata.email is not read)", () => {
     const proceed = rotate({ id: A, email: "", user_metadata: { email: A_EMAIL } });
-    expect(proceed({ user: { id: LEGACY, email: A_EMAIL } })).toBe(true);
+    expect(proceed({ user: { id: LEGACY, email: A_EMAIL } })).toBe(false);
+  });
+
+  it("W4b whitespace-only email, user_metadata.email = the file's address: not written (BACKLOG-4277)", () => {
+    const proceed = rotate({ id: A, email: "  ", user_metadata: { email: ` ${A_EMAIL.toUpperCase()}` } });
+    expect(proceed({ user: { id: B, email: A_EMAIL } })).toBe(false);
   });
 
   it("W5 legacy-id file, email differs only by case and a leading space: written", () => {

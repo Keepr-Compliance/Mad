@@ -63,10 +63,29 @@ import { createSessionSync } from "./db/sessionDbService";
 import logService from "./logService";
 import auditService from "./auditService";
 import { redactId } from "../utils/redactSensitive";
+import { placeholderLocalEmail } from "./accountIdentity";
 
 // ===========================================================================
 // DEEP-LINK SIGN-IN — BACKLOG-3322
 // ===========================================================================
+
+/**
+ * BACKLOG-4277: the local user a sign-in belongs to. The one lookup every
+ * function below uses.
+ *
+ * `u.email` is the auth user's own `email` field or "" (main.ts
+ * `signInEmails`). Set: email first, then `(provider, supabaseId)`, as before.
+ * Blank: no e-mail lookup at all; the id (`users_local.id`), then
+ * `(provider, supabaseId)`.
+ */
+function findLocalUserForSignInSync(
+  u: Pick<PendingDeepLinkUser, "supabaseId" | "email" | "provider">,
+): User | null {
+  if (u.email.trim().length > 0) {
+    return getUserByEmailSync(u.email) ?? getUserByOAuthIdSync(u.provider, u.supabaseId);
+  }
+  return getUserByIdSync(u.supabaseId) ?? getUserByOAuthIdSync(u.provider, u.supabaseId);
+}
 
 /** What a deep-link sign-in provisioned: a committed user and its session row. */
 export interface DeepLinkProvisionResult {
@@ -96,16 +115,16 @@ export function provisionDeepLinkLogin(
   u: PendingDeepLinkUser,
 ): DeepLinkProvisionResult {
   return dbTransaction(() => {
-    const existing =
-      getUserByEmailSync(u.email) ??
-      getUserByOAuthIdSync(u.provider, u.supabaseId);
+    const existing = findLocalUserForSignInSync(u);
+    // BACKLOG-4277: no identity e-mail -> the placeholder form, never another address.
+    const storedEmail = u.email.trim().length > 0 ? u.email : placeholderLocalEmail(u.supabaseId);
     const user =
       existing ??
       createUserSync({
         // TASK-1507G: the Supabase Auth UUID is the local user id.
         id: u.supabaseId,
-        email: u.email,
-        display_name: u.displayName || u.email.split("@")[0],
+        email: storedEmail,
+        display_name: u.displayName || storedEmail.split("@")[0],
         avatar_url: u.avatarUrl,
         oauth_provider: u.provider,
         oauth_id: u.supabaseId,
@@ -185,9 +204,7 @@ export function recordDeepLinkSignInFailure(
       notRecorded("database_closed");
       return;
     }
-    const local =
-      (u.email ? getUserByEmailSync(u.email) : null) ??
-      getUserByOAuthIdSync(u.provider, u.supabaseId);
+    const local = findLocalUserForSignInSync(u);
     if (!local) {
       notRecorded("no_local_user");
       return;
@@ -233,9 +250,7 @@ export function recordDeepLinkSignInFailure(
 export async function provisionDeepLinkSignIn(
   u: PendingDeepLinkUser,
 ): Promise<DeepLinkProvisionResult> {
-  const existing =
-    getUserByEmailSync(u.email) ??
-    getUserByOAuthIdSync(u.provider, u.supabaseId);
+  const existing = findLocalUserForSignInSync(u);
   if (existing && existing.id !== u.supabaseId) {
     // Logging is never awaited here: `logService` rejects when its file append
     // fails, and that must not stop a sign-in from being provisioned.
