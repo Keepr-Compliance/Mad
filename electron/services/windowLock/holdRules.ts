@@ -45,6 +45,29 @@ export function resetCloudOnHereReaderForTests(): void {
 }
 
 /**
+ * BACKLOG-4274 (L2b): session tokens whose start in THIS process was already
+ * decided without the stored hold flag: the flag was first written in this
+ * process (a sign-in or unlock save, or the database-ready set site on a file
+ * saved before the flag existed). The first hold check does not apply the
+ * start rule to them again (that rule is for a session stored by an EARLIER
+ * process). Memory only; a restart starts empty.
+ */
+const startDecidedTokens = new Set<string>();
+
+export function noteHoldStartDecided(token: string | null | undefined): void {
+  if (typeof token === "string" && token) startDecidedTokens.add(token);
+}
+
+export function holdStartDecided(token: string): boolean {
+  return startDecidedTokens.has(token);
+}
+
+/** Test seam. */
+export function resetHoldStartDecidedForTests(): void {
+  startDecidedTokens.clear();
+}
+
+/**
  * BACKLOG-4274 (L2b): the last definite answer `cloudOnHereFor` gave for this
  * user in this process, or null when it never gave one. Used only where no
  * stored flag can be read (a sign-in whose session is not saved yet).

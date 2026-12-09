@@ -475,7 +475,7 @@ describe("K15 pass outcomes", () => {
     [{ outcome: "install_removed", reasonClass: null }, "install_removed"],
     [{ outcome: "other_project", reasonClass: null }, "other_project"],
     [{ outcome: "paused", reasonClass: "licence" }, "access_ended"],
-    [{ outcome: "paused", reasonClass: "entitled" }, "access_ended"],
+    [{ outcome: "paused", reasonClass: "entitled" }, null],
     [{ outcome: "paused", reasonClass: "notice_outdated" }, null],
     [{ outcome: "paused", reasonClass: "unknown_reason" }, null],
     [{ outcome: "paused", reasonClass: null }, null],

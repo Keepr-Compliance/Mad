@@ -14,6 +14,11 @@
  * S2 lock in the first minute, marker write fails, restart -> locked ("idle").
  * S3 Keepr Cloud off: the save stores no flag; the same restart starts unlocked.
  * S4 Windows: no flag, unlocked.
+ * S5 the SAME process after the save: the first hold check (get-current-user's
+ *    lockIfHoldDue) keeps the window open — the newly written flag is not
+ *    read as a stored lock state.
+ * S6 the database-ready set site on a file saved before the flag existed: the
+ *    first hold check in that process keeps the window open too.
  */
 const mockDisk = new Map<string, string>();
 jest.mock("fs", () => ({
@@ -145,6 +150,68 @@ it("S4 Windows: no flag is stored; unlocked", async () => {
   await signInAndLockWithFailingMarker(true);
   expect(decode()?.backgroundHold).toBeUndefined();
   expect(await restartAndApplyStartRule()).toEqual({ reason: null, locked: false });
+});
+
+async function firstHoldCheckAfter(setFlag: () => Promise<unknown>): Promise<{ locked: boolean; due: boolean; stored: Record<string, unknown> | null }> {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const { lockIfHoldDue } = require("../holdTriggers");
+  const { isWindowLocked } = require("../lockState");
+  const sessionService = require("../../sessionService").default;
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  await setFlag();
+  const stored = decode();
+  const peek = await sessionService.peekSession();
+  expect(peek.status).toBe("ok");
+  const now = new Date();
+  const row = { user_id: USER, created_at: now.toISOString(), expires_at: new Date(now.getTime() + 23 * 3600_000).toISOString() };
+  const due = await lockIfHoldDue(peek.session, () => row);
+  return { locked: isWindowLocked(), due, stored };
+}
+
+it("S5 same process, right after the sign-in save: the first hold check keeps the window open", async () => {
+  setPlatform("darwin");
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const { installCloudOnHereReader } = require("../holdRules");
+  const { saveSignInSession } = require("../../signInState");
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  installCloudOnHereReader(() => true);
+  const now = Date.now();
+  const r = await firstHoldCheckAfter(() =>
+    saveSignInSession({
+      user: { id: USER, email: "sf1@example.com" },
+      sessionToken: "tok-s5",
+      provider: "google",
+      expiresAt: now + 24 * 3600_000,
+      createdAt: now,
+      supabaseTokens: { access_token: "a", refresh_token: "r" },
+    }),
+  );
+  expect(r.stored?.backgroundHold).toBe(true);
+  expect(r).toMatchObject({ locked: false, due: false });
+});
+
+it("S6 database-ready set site on an older file (no flag, no last input): the first hold check keeps the window open", async () => {
+  setPlatform("darwin");
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const { installCloudOnHereReader } = require("../holdRules");
+  const sessionService = require("../../sessionService").default;
+  const { markBackgroundHoldForStoredUser } = require("../backgroundHold");
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const now = Date.now();
+  expect(
+    await sessionService.saveSession({
+      user: { id: USER, email: "sf1@example.com" },
+      sessionToken: "tok-s6",
+      provider: "google",
+      expiresAt: now + 24 * 3600_000,
+      createdAt: now,
+    }),
+  ).toBe(true);
+  expect(decode()?.backgroundHold).toBeUndefined();
+  installCloudOnHereReader(() => true);
+  const r = await firstHoldCheckAfter(() => markBackgroundHoldForStoredUser());
+  expect(r.stored?.backgroundHold).toBe(true);
+  expect(r).toMatchObject({ locked: false, due: false });
 });
 
 export {};

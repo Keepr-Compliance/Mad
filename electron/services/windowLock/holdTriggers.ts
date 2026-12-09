@@ -39,6 +39,7 @@ import {
   authorizedAt,
   cloudOnHereFor,
   lastKnownCloudOnHereFor,
+  holdStartDecided,
   dayLockDue,
   isHoldSession,
   startLockReason,
@@ -124,7 +125,9 @@ export async function enforceHold(
 
   // The first check of this session in this process: a stored hold session is held to the start rule
   // (lock marker, last sign-in, last input known and recent), whether or not the start rule ran.
-  const freshInProcess = sessionSecurityService.getLastActivity(input.token) === null;
+  // BACKLOG-4274 (L2b): a token whose hold flag was first written in this process (sign-in or unlock save,
+  // database-ready on an older file) is not a session stored by an earlier process.
+  const freshInProcess = sessionSecurityService.getLastActivity(input.token) === null && !holdStartDecided(input.token);
   if (freshInProcess && input.session.backgroundHold === true) {
     const reason = startLockReason(input.session, now);
     if (reason) {

@@ -24,7 +24,8 @@
  *   A cloud sign-out event (`SIGNED_OUT`) brings the next check forward.
  * - END (`endHold`) on: Keepr Cloud off for this user (here or elsewhere, by
  *   the row); another computer active; another account; this computer's online
- *   copy removed; another project; the account's access ended (licence); the
+ *   copy removed; another project; the account's access ended (a licence
+ *   reason in the server state); the
  *   credential refused by the server. A transient failure (offline, a server
  *   error, a timeout) never ends it (`classifyAuthError`).
  *
@@ -39,15 +40,19 @@
  *   5. the lock cleared and the window reloaded to the sign-in screen
  *      (`endLockAfterHoldEnd`, only once no stored session is left); unlocked:
  *      the window is told it was signed out.
- * While UNLOCKED (every cause but a refused credential) the session becomes an
- * ordinary one: the flag is cleared; the person at the window stays signed in
- * and today's idle sign-out applies.
+ * While UNLOCKED (every cause but a refused credential) the person at the
+ * window stays signed in: the flag is cleared and main's restore is dropped.
+ * When Keepr Cloud is off the session is then an ordinary one (today's idle
+ * sign-out). For the other causes the Keepr Cloud row still reads on, so the
+ * minute check stores the flag again and the window locks after 30 minutes
+ * without input; the next upload pass then sees the cause again while locked
+ * and signs out (one upload interval, at most 15 minutes with back-off).
  *
  * Non-Mac, or no stored flag: nothing here runs.
  */
 import logService from "../logService";
 import sessionService from "../sessionService";
-import { cloudOnHereFor } from "./holdRules";
+import { cloudOnHereFor, noteHoldStartDecided, resetHoldStartDecidedForTests } from "./holdRules";
 import { isWindowLocked } from "./lockState";
 import type { HoldSessionFields } from "./holdRules";
 
@@ -258,6 +263,7 @@ export function resetBackgroundHoldForTests(): void {
   mainHeld = null;
   ending = false;
   endInFlight = null;
+  resetHoldStartDecidedForTests();
   control = null;
   if (tickTimer) clearInterval(tickTimer);
   tickTimer = null;
@@ -280,13 +286,21 @@ export async function markBackgroundHoldIfCloudOn(
   try {
     if (deps.platform !== "darwin" || !userId) return false;
     if (deps.cloudOnHere(userId) !== true) return false;
-    return await deps.update(
+    let token: string | undefined;
+    const written = await deps.update(
       { backgroundHold: true },
       {
-        proceed: (current) =>
-          current.user?.id === userId && current.backgroundHold !== true && typeof current.holdEndedAt !== "number",
+        proceed: (current) => {
+          const go = current.user?.id === userId && current.backgroundHold !== true && typeof current.holdEndedAt !== "number";
+          if (go) token = current.sessionToken;
+          return go;
+        },
       },
     );
+    // This process decided this session's start without the flag (it was just signed in, or started before the
+    // flag existed): the first hold check must not treat the newly written flag as a stored lock state.
+    if (written) noteHoldStartDecided(token);
+    return written;
   } catch (error) {
     void logService.warn("[WindowLock] background hold flag not written", "WindowLock", {
       error: error instanceof Error ? error.message : "Unknown error",
@@ -405,9 +419,11 @@ async function runEnd(cause: HoldEndCause, deps: BackgroundHoldDeps): Promise<Ho
  * What a finished upload pass means for the hold. Null: nothing. "row": end
  * only if the Keepr Cloud row now reads OFF for the stored user (turned off for
  * the account elsewhere: the pass turned it off here). `paused` ends the hold
- * only for a licence reason or a writer's not_entitled / not_authorized refusal
- * (the pass read an entitled state, then was refused); a new notice or an
- * unknown reason does not.
+ * only for a licence reason in the server state the pass read; a new notice,
+ * an unknown reason, and a writer's refusal after an entitled read do not (the
+ * pass answers "paused" alike for not_entitled and for not_authorized, which
+ * the server returns when it sees no signed-in user — a credential matter, left
+ * to the credential check; the next pass reads the licence reason itself).
  */
 export function holdEndForPass(e: { outcome: string; reasonClass: string | null }): HoldEndCause | "row" | null {
   switch (e.outcome) {
@@ -422,7 +438,7 @@ export function holdEndForPass(e: { outcome: string; reasonClass: string | null 
     case "other_project":
       return "other_project";
     case "paused":
-      return e.reasonClass === "licence" || e.reasonClass === "entitled" ? "access_ended" : null;
+      return e.reasonClass === "licence" ? "access_ended" : null;
     default:
       return null;
   }
