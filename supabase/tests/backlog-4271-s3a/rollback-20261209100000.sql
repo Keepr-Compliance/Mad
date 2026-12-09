@@ -28,9 +28,9 @@ BEGIN
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_off_purge(uuid,boolean,integer)'));
   IF v IS DISTINCT FROM 'a2779a66749fe4f60398d5ac1a09d311' THEN bad := bad || ('cloud_off_purge ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)'));
-  IF v IS DISTINCT FROM '6831d9f69e91d7cf2258acb1ed21a1e1' THEN bad := bad || ('cloud_account_notice_claim ' || coalesce(v, 'missing')); END IF;
+  IF v IS DISTINCT FROM '33a50469afc6e47d787b85e172db87aa' THEN bad := bad || ('cloud_account_notice_claim ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_account_notice_done(uuid,integer,text,text)'));
-  IF v IS DISTINCT FROM '2620749a67af3195be1d5ac91b92693a' THEN bad := bad || ('cloud_account_notice_done ' || coalesce(v, 'missing')); END IF;
+  IF v IS DISTINCT FROM '926c4e6f0307e4d8e2f9f1dfee5b489e' THEN bad := bad || ('cloud_account_notice_done ' || coalesce(v, 'missing')); END IF;
   IF EXISTS (SELECT 1 FROM public.cloud_autosave_settings s WHERE s.message_scope <> 'deal') THEN
     bad := bad || 'a level other than deal is stored'::text;
   END IF;

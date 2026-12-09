@@ -113,8 +113,8 @@ fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUE
     ('public._cloud_scope_ready()', '78c5d624bcb03bbca88e37d5280a6040', 'postgres', 'false', 's', 'sql', 'search_path=""', 'boolean', 'false', 'false', 'u'),
     ('public.set_my_cloud_message_scope(uuid,uuid,text,integer,integer,integer)', 'b2230c99aade455e472f7de145d2a69f', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.cloud_off_purge(uuid,boolean,integer)', 'a2779a66749fe4f60398d5ac1a09d311', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
-    ('public.cloud_account_notice_claim(integer)', '6831d9f69e91d7cf2258acb1ed21a1e1', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
-    ('public.cloud_account_notice_done(uuid,integer,text,text)', '2620749a67af3195be1d5ac91b92693a', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'boolean', 'false', 'false', 'u')),
+    ('public.cloud_account_notice_claim(integer)', '33a50469afc6e47d787b85e172db87aa', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
+    ('public.cloud_account_notice_done(uuid,integer,text,text)', '926c4e6f0307e4d8e2f9f1dfee5b489e', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'boolean', 'false', 'false', 'u')),
 fx(sig, role, want, kind) AS (VALUES
     ('public._mcp_r_list_all_deals(text,date,date,uuid)', 'PUBLIC', 'false', 'function execute api role'),
     ('public._mcp_r_list_all_deals(text,date,date,uuid)', 'anon', 'false', 'function execute api role'),

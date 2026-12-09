@@ -311,7 +311,7 @@ DECLARE
   v_rows jsonb;
 BEGIN
   IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:account_notice_claim*/
-    RAISE EXCEPTION 'Unauthorized';
+    RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';
   END IF;
   UPDATE public.cloud_account_notices n
      SET status = 'skipped', last_error = 'stale', lease_until = NULL
@@ -358,7 +358,7 @@ DECLARE
   v_n integer;
 BEGIN
   IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:account_notice_done*/
-    RAISE EXCEPTION 'Unauthorized';
+    RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';
   END IF;
   IF (p_status IN ('due', 'sent', 'queued', 'failed', 'skipped')) IS NOT TRUE THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'cloud_account_notice_done: unknown status';

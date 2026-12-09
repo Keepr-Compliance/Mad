@@ -95,7 +95,7 @@
     },
     "20261209100000": {
       "file": "supabase/migrations/20261209100000_backlog_4271_message_scope_setting.sql",
-      "file_md5": "59204aba29f7bb517d8059f205afd22c"
+      "file_md5": "f8bb5a5b902740c4ca493aeb5d98557b"
     }
   },
   "labels": {
@@ -25498,7 +25498,7 @@
         "function cloud_account_notice_claim(integer) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "6831d9f69e91d7cf2258acb1ed21a1e1"
+          "want": "33a50469afc6e47d787b85e172db87aa"
         },
         "function cloud_account_notice_claim(integer) owner": {
           "label": "MUST HOLD",
@@ -25583,7 +25583,7 @@
         "function cloud_account_notice_done(uuid,integer,text,text) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "2620749a67af3195be1d5ac91b92693a"
+          "want": "926c4e6f0307e4d8e2f9f1dfee5b489e"
         },
         "function cloud_account_notice_done(uuid,integer,text,text) owner": {
           "label": "MUST HOLD",
@@ -80583,7 +80583,7 @@
         "function cloud_account_notice_claim(integer) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "6831d9f69e91d7cf2258acb1ed21a1e1"
+          "want": "33a50469afc6e47d787b85e172db87aa"
         },
         "function cloud_account_notice_claim(integer) owner": {
           "label": "MUST HOLD",
@@ -80668,7 +80668,7 @@
         "function cloud_account_notice_done(uuid,integer,text,text) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "2620749a67af3195be1d5ac91b92693a"
+          "want": "926c4e6f0307e4d8e2f9f1dfee5b489e"
         },
         "function cloud_account_notice_done(uuid,integer,text,text) owner": {
           "label": "MUST HOLD",

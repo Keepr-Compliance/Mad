@@ -16,7 +16,9 @@
 --   are left to cloud_off_purge and turning on again answers purge_pending until they are gone).
 -- Level 'all' is chosen only through set_my_cloud_message_scope, and only while _cloud_scope_ready() is true. Nothing in
 --   this migration writes scope_step_at, so _cloud_scope_ready() stays false and every turn-off deletes in the call.
--- Lock order: the settings row, then the purge row, then requests, deals, messages (as 20261203100000).
+-- Lock order: the settings row first. The setter then expires requests, writes the row and its notice. The turn-off
+--   then takes the purge row, the feed head, deals, messages, and AI-app connections and requests last. The purge
+--   takes its purge row, then messages.
 -- Every statement runs inside the one transaction; lock_timeout 3s first.
 -- Rollback: supabase/tests/backlog-4271-s3a/rollback-20261209100000.sql
 -- ============================================================================
@@ -24,7 +26,7 @@
 SET LOCAL lock_timeout = '3s';
 
 DO $pre4271s3a$
-DECLARE r record; bad text[] := '{}'; v text;
+DECLARE r record; bad text[] := '{}'; v text; n bigint := 0;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
       ('public._cloud_message_scope_gate()', '168a10b46aa5a23fcd7e27d4d81b430a'),
@@ -48,6 +50,15 @@ BEGIN
   -- S3A_THRESHOLD_PLACEHOLDER: the turn-off byte threshold is not set yet; this text applies on the dry-run database only.
   IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE md5(u.id::text) = 'bbde4ef0aae0710f8ce0c22454224882') THEN
     bad := bad || 'threshold not set'::text;
+  END IF;
+  IF EXISTS (SELECT 1 FROM auth.users u WHERE md5(u.id::text) = ('53a38518' || '7695375e2e8695625a20a77a')) THEN
+    bad := bad || 'threshold not set (test database)'::text;
+  END IF;
+  IF pg_catalog.to_regclass('public.pm_backlog_items') IS NOT NULL THEN
+    EXECUTE 'SELECT count(*) FROM public.pm_backlog_items' INTO n;
+  END IF;
+  IF n > 100 OR coalesce((SELECT s.n_live_tup FROM pg_catalog.pg_stat_user_tables s WHERE s.relid = pg_catalog.to_regclass('public.pm_backlog_items')), 0) > 100 THEN
+    bad := bad || 'threshold not set (tracker rows)'::text;
   END IF;
   IF cardinality(bad) > 0 THEN
     RAISE EXCEPTION 'BACKLOG-4271 S3-A 20261209100000: the database is not at the state this migration needs: %', bad;
@@ -413,7 +424,7 @@ DECLARE
   v_rows jsonb;
 BEGIN
   IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:account_notice_claim*/
-    RAISE EXCEPTION 'Unauthorized';
+    RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';
   END IF;
   UPDATE public.cloud_account_notices n
      SET status = 'skipped', last_error = 'stale', lease_until = NULL
@@ -460,7 +471,7 @@ DECLARE
   v_n integer;
 BEGIN
   IF auth.role() IS DISTINCT FROM 'service_role' THEN   /*CALLER:account_notice_done*/
-    RAISE EXCEPTION 'Unauthorized';
+    RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';
   END IF;
   IF (p_status IN ('due', 'sent', 'queued', 'failed', 'skipped')) IS NOT TRUE THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'cloud_account_notice_done: unknown status';
@@ -537,13 +548,13 @@ BEGIN
     ('cloud_off_purge execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_off_purge(uuid,boolean,integer)'), 'EXECUTE') = false),
     ('cloud_off_purge execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.cloud_off_purge(uuid,boolean,integer)'), 'EXECUTE') = false),
     ('cloud_off_purge execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.cloud_off_purge(uuid,boolean,integer)'), 'EXECUTE') = true),
-    ('cloud_account_notice_claim body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)')) IS NOT DISTINCT FROM '6831d9f69e91d7cf2258acb1ed21a1e1'),
+    ('cloud_account_notice_claim body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)')) IS NOT DISTINCT FROM '33a50469afc6e47d787b85e172db87aa'),
     ('cloud_account_notice_claim definer owner config', (SELECT p.prosecdef = true AND p.proowner::regrole::text = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)')) IS TRUE),
     ('cloud_account_notice_claim execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)'), 'EXECUTE') = false),
     ('cloud_account_notice_claim execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)'), 'EXECUTE') = false),
     ('cloud_account_notice_claim execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)'), 'EXECUTE') = false),
     ('cloud_account_notice_claim execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)'), 'EXECUTE') = true),
-    ('cloud_account_notice_done body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_account_notice_done(uuid,integer,text,text)')) IS NOT DISTINCT FROM '2620749a67af3195be1d5ac91b92693a'),
+    ('cloud_account_notice_done body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_account_notice_done(uuid,integer,text,text)')) IS NOT DISTINCT FROM '926c4e6f0307e4d8e2f9f1dfee5b489e'),
     ('cloud_account_notice_done definer owner config', (SELECT p.prosecdef = true AND p.proowner::regrole::text = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_account_notice_done(uuid,integer,text,text)')) IS TRUE),
     ('cloud_account_notice_done execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.cloud_account_notice_done(uuid,integer,text,text)'), 'EXECUTE') = false),
     ('cloud_account_notice_done execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_account_notice_done(uuid,integer,text,text)'), 'EXECUTE') = false),

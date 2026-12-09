@@ -457,6 +457,7 @@ describe('BACKLOG-4263 call shape', () => {
     'harness-s3a-c6-step_written_elsewhere.sql': 'rolled_back',
     'harness-s3a-controls-active_copy.sql': 'rolled_back',
     'harness-s3a-controls-batched_no_job.sql': 'rolled_back',
+    'harness-s3a-controls-expire_raise_only.sql': 'rolled_back',
     'harness-s3a-controls-fix.sql': 'rolled_back',
     'harness-s3a-controls-flag_left_on.sql': 'rolled_back',
     'harness-s3a-controls-gate_noflag.sql': 'rolled_back',
@@ -481,8 +482,20 @@ describe('BACKLOG-4263 call shape', () => {
     'rollback-20261209100000.sql': 'commits',
   };
   const S3A_4271_TS: Record<string, string> = {
+    'ts-lower-vs-off-s1.sql': 'commits',
+    'ts-lower-vs-off-s2.sql': 'rolled_back',
     'ts-off-first-s1.sql': 'rolled_back',
     'ts-off-first-s2.sql': 'rolled_back',
+    'ts-off-vs-lower-s1.sql': 'commits',
+    'ts-off-vs-lower-s2.sql': 'rolled_back',
+    'ts-off-vs-purge-s1.sql': 'commits',
+    'ts-off-vs-purge-s2.sql': 'rolled_back',
+    'ts-on-vs-purge-s1.sql': 'commits',
+    'ts-on-vs-purge-s2.sql': 'rolled_back',
+    'ts-purge-vs-off-s1.sql': 'commits',
+    'ts-purge-vs-off-s2.sql': 'rolled_back',
+    'ts-purge-vs-on-s1.sql': 'commits',
+    'ts-purge-vs-on-s2.sql': 'rolled_back',
     'ts-setter-first-s1.sql': 'rolled_back',
     'ts-setter-first-s2.sql': 'rolled_back',
     'ts-setup.sql': 'commits',
@@ -492,13 +505,13 @@ describe('BACKLOG-4263 call shape', () => {
     const files = readdirSync(join(T, 'backlog-4271-s3a')).filter((f) => f.endsWith('.sql')).sort();
     expect(files).toEqual(Object.keys(S3A_4271).sort());
     for (const [f, kind] of Object.entries(S3A_4271)) expect(`${f} ${problems(kind, read(`backlog-4271-s3a/${f}`)).join('; ')}`).toBe(`${f} `);
-    expect(Object.values(S3A_4271).filter((k) => k === 'rolled_back').length).toBe(34);
+    expect(Object.values(S3A_4271).filter((k) => k === 'rolled_back').length).toBe(35);
     expect(Object.values(S3A_4271).filter((k) => k === 'commits').length).toBe(2);
     const ts = readdirSync(join(T, 'backlog-4271-s3a/two-session')).filter((f) => f.endsWith('.sql')).sort();
     expect(ts).toEqual(Object.keys(S3A_4271_TS).sort());
     for (const [f, kind] of Object.entries(S3A_4271_TS)) expect(`${f} ${problems(kind, read(`backlog-4271-s3a/two-session/${f}`)).join('; ')}`).toBe(`${f} `);
-    expect(Object.values(S3A_4271_TS).filter((k) => k === 'rolled_back').length).toBe(4);
-    expect(Object.values(S3A_4271_TS).filter((k) => k === 'commits').length).toBe(2);
+    expect(Object.values(S3A_4271_TS).filter((k) => k === 'rolled_back').length).toBe(10);
+    expect(Object.values(S3A_4271_TS).filter((k) => k === 'commits').length).toBe(8);
   });
 
   const SITES: Record<string, Sites> = JSON.parse(read('backlog-4263-sync2-t/call_sites.json'));

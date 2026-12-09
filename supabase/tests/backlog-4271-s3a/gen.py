@@ -16,6 +16,7 @@ Writes, from lib/ddl.sql, lib/functions.sql and the migrations that last wrote t
 `python3 gen.py report <answer> <stage>`   reads one saved answer (the dry-run sender's first line, {"message": ...})
                                and prints OK <stage> | NOT OK <stage> ... (exit 0 / 1)
 `python3 gen.py pair <order> <s1 answer> <s2 answer>`   the two-session verdict (order: off-first | setter-first)
+`python3 gen.py cpair <name> <s1 answer> <s2 answer>`   a committing pair's verdict (names: CPAIR_ORDER)
 `python3 gen.py selftest`      the reporter on transcribed real answers, then mutations of the generated texts
 `python3 gen.py selftest --control-green-ok`   the selftest's own control: it must exit 1
 
@@ -170,7 +171,18 @@ PLACEHOLDER_REFUSAL = (f"""  -- {PLACEHOLDER_MARK}: the turn-off byte threshold 
   IF NOT EXISTS (SELECT 1 FROM auth.users u WHERE {NAS_MARKER}) THEN
     bad := bad || 'threshold not set'::text;
   END IF;
+  IF EXISTS (SELECT 1 FROM auth.users u WHERE md5(u.id::text) = {HOSTED_SPLIT}) THEN
+    bad := bad || 'threshold not set (test database)'::text;
+  END IF;
+  IF pg_catalog.to_regclass('public.pm_backlog_items') IS NOT NULL THEN
+    EXECUTE 'SELECT count(*) FROM public.pm_backlog_items' INTO n;
+  END IF;
+  IF n > 100 OR coalesce((SELECT s.n_live_tup FROM pg_catalog.pg_stat_user_tables s WHERE s.relid = pg_catalog.to_regclass('public.pm_backlog_items')), 0) > 100 THEN
+    bad := bad || 'threshold not set (tracker rows)'::text;
+  END IF;
 """ if THRESHOLD is None else '')
+PLACEHOLDER_REFUSALS = ["bad := bad || 'threshold not set'::text;", "bad := bad || 'threshold not set (test database)'::text;",
+                        "bad := bad || 'threshold not set (tracker rows)'::text;"]
 
 
 def regp(n):
@@ -178,7 +190,7 @@ def regp(n):
 
 
 PRE = f"""DO $pre4271s3a$
-DECLARE r record; bad text[] := '{{}}'; v text;
+DECLARE r record; bad text[] := '{{}}'; v text;{' n bigint := 0;' if THRESHOLD is None else ''}
 BEGIN
   FOR r IN SELECT * FROM (VALUES
 {(','+chr(10)).join(f"      ('{s}', '{OLD_MD5[s]}')" for s in OLD)}
@@ -280,7 +292,9 @@ HEADER = f"""-- ================================================================
 --   are left to cloud_off_purge and turning on again answers purge_pending until they are gone).
 -- Level 'all' is chosen only through set_my_cloud_message_scope, and only while _cloud_scope_ready() is true. Nothing in
 --   this migration writes scope_step_at, so _cloud_scope_ready() stays false and every turn-off deletes in the call.
--- Lock order: the settings row, then the purge row, then requests, deals, messages (as 20261203100000).
+-- Lock order: the settings row first. The setter then expires requests, writes the row and its notice. The turn-off
+--   then takes the purge row, the feed head, deals, messages, and AI-app connections and requests last. The purge
+--   takes its purge row, then messages.
 -- Every statement runs inside the one transaction; lock_timeout 3s first.
 -- Rollback: {REL}/rollback-{V}.sql
 -- ============================================================================
@@ -450,7 +464,20 @@ CREATE FUNCTION pg_temp.notices(k text) RETURNS jsonb LANGUAGE sql VOLATILE AS $
   SELECT coalesce(jsonb_agg(n.kind ORDER BY n.kind COLLATE "C"), '[]') FROM public.cloud_account_notices n WHERE n.user_id = pg_temp.f(k)
 $h$;
 CREATE FUNCTION pg_temp.req_live() RETURNS boolean LANGUAGE sql VOLATILE AS $h$
-  SELECT (SELECT r.expires_at > now() FROM public.mcp_authorization_requests r WHERE r.id = pg_temp.f('RQ'))
+  SELECT (SELECT r.expires_at > now() FROM public.mcp_authorization_requests r WHERE r.id = pg_temp.tx('RQ'))
+$h$;
+-- a fresh pending request claimed by A (DIRECT: a copy of RQ with a new 22-character id); its liveness by key
+CREATE FUNCTION pg_temp.req_copy(k text) RETURNS text LANGUAGE plpgsql AS $h$
+DECLARE v text := public._mcp_b64url(uuid_send(gen_random_uuid()));
+BEGIN
+  INSERT INTO public.mcp_authorization_requests
+  SELECT (jsonb_populate_record(r, jsonb_build_object('id', v, 'expires_at', now() + interval '10 minutes'))).*
+    FROM public.mcp_authorization_requests r WHERE r.id = pg_temp.tx('RQ');
+  INSERT INTO pg_temp.t_txt VALUES (k, v) ON CONFLICT (k) DO UPDATE SET v = excluded.v;
+  RETURN v;
+END $h$;
+CREATE FUNCTION pg_temp.live_req(k text) RETURNS boolean LANGUAGE sql VOLATILE AS $h$
+  SELECT (SELECT r.expires_at > now() FROM public.mcp_authorization_requests r WHERE r.id = pg_temp.tx(k))
 $h$;
 CREATE FUNCTION pg_temp.msgs_of(k text) RETURNS bigint LANGUAGE sql VOLATILE AS $h$
   SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = pg_temp.f(k)
@@ -529,7 +556,7 @@ BEGIN
   PERFORM pg_temp.fx_check('begin', r ->> 'ok' = 'true', r);
   w := pg_temp.as_user('A', 'mcp_authorize_view', '%L, %L::bytea', r ->> 'request_id', '\\x' || current_setting('fx.bind'));
   PERFORM pg_temp.fx_check('view', w ->> 'ok' = 'true', w);
-  PERFORM pg_temp.put('RQ', (r ->> 'request_id')::uuid);
+  INSERT INTO pg_temp.t_txt VALUES ('RQ', r ->> 'request_id');   -- a 22-character text id (20261112170000:76)
   PERFORM pg_temp.fx_check('fixture rows',
     pg_temp.req_live() AND pg_temp.srow('A') ->> 'scope' = 'deal' AND (pg_temp.srow('A') ->> 'gen')::int = 0
     AND (pg_temp.srow('A') ->> 'enabled')::boolean AND pg_temp.msgs_of('A') = 1 AND pg_temp.notices('A') = '[]', NULL);
@@ -650,14 +677,18 @@ UNITS = [
          f" AND e {ERR('invalid_input')} AND f {ERR('invalid_input')} AND (pg_temp.srow('A') ->> 'gen')::int = 0 AND pg_temp.notices('A') = '[]'",
          "jsonb_build_object('a', a, 'b', b, 'c', c, 'd', d, 'e', e, 'f', f)"),
     # gates of a raise: not enabled (B, no settings row; lowering B answers unchanged), upload switch off, notice version
-    unit('SET_GATES_refused', 'a jsonb; b jsonb; c jsonb; d jsonb;',
+    unit('SET_GATES_refused', 'a jsonb; b jsonb; c jsonb; d jsonb; e jsonb;',
          "      PERFORM pg_temp.ready();\n"
          "      a := pg_temp.sc('B', 'IA', 'all', 46, 46, 1);\n      b := pg_temp.sc('B', 'IA', 'deal', NULL, NULL, NULL);\n"
          "      c := pg_temp.sc('A', 'IA', 'all', 46, 46, 2);\n"
-         "      UPDATE public.cloud_release_switches SET messages_upload = false WHERE id;\n      d := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);\n",
+         "      UPDATE public.cloud_release_switches SET messages_upload = false WHERE id;\n      d := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);\n"
+         "      UPDATE public.cloud_release_switches SET messages_upload = true WHERE id;\n"
+         "      -- DIRECT: A's Keepr Cloud add-on revoked (as the billing flows write it)\n"
+         "      UPDATE public.member_addons SET revoked_at = now() WHERE user_id = pg_temp.f('A') AND addon_key = 'cloud_autosave';\n"
+         "      e := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);\n",
          f"a {ERR('not_enabled')} AND b {OK} AND b ->> 'changed' = 'false' AND c {ERR('notice_outdated')} AND d {ERR('feature_off')}"
-         " AND (pg_temp.srow('A') ->> 'gen')::int = 0 AND pg_temp.notices('A') = '[]' AND pg_temp.req_live()",
-         "jsonb_build_object('a', a, 'b', b, 'c', c, 'd', d)"),
+         f" AND e {ERR('not_licensed')} AND (pg_temp.srow('A') ->> 'gen')::int = 0 AND pg_temp.notices('A') = '[]' AND pg_temp.req_live()",
+         "jsonb_build_object('a', a, 'b', b, 'c', c, 'd', d, 'e', e)"),
     # C-NOT-1 and MF-5: one notice per raise / lower / widen; none for narrow, repeat, refusal or turn-off; the
     # generation rises by one on every changed call and on turn-off, never on a repeat
     unit('NOT1_GEN_sequence', 'g jsonb := \'[]\'; a jsonb;',
@@ -679,6 +710,16 @@ UNITS = [
     unit('REQ_expired_on_change', 'a jsonb; l0 boolean;',
          "      PERFORM pg_temp.ready();\n      l0 := pg_temp.req_live();\n      a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);\n",
          f"l0 AND a {OK} AND NOT pg_temp.req_live()", "jsonb_build_object('l0', l0, 'a', a)"),
+    # decision 5 on every kind of call: widen, narrow and lower expire a fresh pending request; a repeat does not
+    unit('REQ_expired_each_kind', 'a jsonb; w boolean; nr boolean; rp boolean; lo boolean; lr boolean;',
+         "      PERFORM pg_temp.ready();\n      a := pg_temp.sc('A', 'IA', 'all', 46, 46, 1);\n"
+         "      PERFORM pg_temp.req_copy('R2');\n      a := pg_temp.sc('A', 'IA', 'all', 90, 46, 1);\n      w := pg_temp.live_req('R2');\n"
+         "      PERFORM pg_temp.req_copy('R3');\n      a := pg_temp.sc('A', 'IA', 'all', 60, 46, 1);\n      nr := pg_temp.live_req('R3');\n"
+         "      PERFORM pg_temp.req_copy('R4');\n      a := pg_temp.sc('A', 'IA', 'all', 60, 46, 1);\n      rp := pg_temp.live_req('R4');\n"
+         "      PERFORM pg_temp.req_copy('R5');\n      a := pg_temp.sc('A', 'IA', 'deal', NULL, NULL, NULL);\n      lo := pg_temp.live_req('R5');\n"
+         "      PERFORM pg_temp.req_copy('R6');\n      a := pg_temp.sc('A', 'IA', 'deal', NULL, NULL, NULL);\n      lr := pg_temp.live_req('R6');\n",
+         "w IS FALSE AND nr IS FALSE AND rp IS TRUE AND lo IS FALSE AND lr IS TRUE",
+         "jsonb_build_object('widen', w, 'narrow', nr, 'repeat', rp, 'lower', lo, 'lower_repeat', lr)"),
     # C-ST1: the state answer keeps schema_version 1 and its keys, and adds the level keys under settings
     unit('ST1_state_keys', 's0 jsonb; a jsonb; s1 jsonb;',
          "      s0 := pg_temp.st('A');\n      PERFORM pg_temp.ready();\n      a := pg_temp.sc('A', 'IA', 'all', 90, 46, 1);\n      s1 := pg_temp.st('A');\n",
@@ -829,6 +870,9 @@ MUTANTS = {
                    "   WHERE r.claimed_by = v_uid AND r.status = 'pending' AND r.expires_at > now();\n"
                    "  IF public._mcp_impersonating(v_uid) IS NOT FALSE THEN\n    RETURN jsonb_build_object('ok', false, 'error', 'impersonating');\n  END IF;\n")],
                  None, 'the support-session check moved below the request expiry (a write before the refusal)', ['SET_IMP_refused_before_write']),
+    'expire_raise_only': ('set_my_cloud_message_scope', "   WHERE r.claimed_by = v_uid AND r.status = 'pending' AND r.expires_at > now();",
+                          "   WHERE v_raise AND r.claimed_by = v_uid AND r.status = 'pending' AND r.expires_at > now();",
+                          'only a raise expires pending requests', ['REQ_expired_each_kind']),
     'notice_on_repeat': ('set_my_cloud_message_scope', "  IF NOT (v_raise OR v_lower OR v_widen OR v_narrow) THEN                                                /*SCOPE:unchanged*/\n",
                          "  IF NOT (v_raise OR v_lower OR v_widen OR v_narrow) THEN\n    INSERT INTO public.cloud_account_notices (user_id, kind) VALUES (v_uid, 'level_raised');\n",
                          'a notice written for a repeated call', ['NOT1_GEN_sequence']),
@@ -884,10 +928,29 @@ $mut$;
 """)
 
 
+# The units that take the batched turn-off path need stored bytes above the threshold. So that they mean the same at
+# any production THRESHOLD, every controls stage sets its own threshold right after the migration text (a declared
+# fixture, md5-checked): 0 bytes, so any fixture message exceeds it.
+FIXTURE_THRESHOLD_STMT = STMT['_cloud_off_inline_max_bytes'].replace(THRESHOLD_SQL, '0::bigint')
+assert FIXTURE_THRESHOLD_STMT.count('0::bigint') == 1 and PLACEHOLDER_MARK not in FIXTURE_THRESHOLD_STMT
+FIXTURE_THRESHOLD_MD5 = md5(body(FIXTURE_THRESHOLD_STMT))
+FIXTURE_THRESHOLD = (f"-- FIXTURE THRESHOLD: _cloud_off_inline_max_bytes() answers 0 in this call (md5 {FIXTURE_THRESHOLD_MD5}), whatever THRESHOLD is.\n"
+                     + FIXTURE_THRESHOLD_STMT + f"""
+DO $thr$
+BEGIN
+  IF (SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('public._cloud_off_inline_max_bytes()')) IS DISTINCT FROM '{FIXTURE_THRESHOLD_MD5}'
+     OR public._cloud_off_inline_max_bytes() <> 0 THEN
+    RAISE EXCEPTION 'FIXTURE THRESHOLD NOT APPLIED';
+  END IF;
+END
+$thr$;
+""")
+
+
 def controls(mode):
     mut = mutant_block(mode) if mode in MUTANTS else ''
     what = 'the migration text, then units' if mode == 'fix' else f'the migration text, mutant {mode}, then units'
-    return (head(f'controls-{mode}', what) + rd(HELPERS) + MIGRATION + '\n' + FIXTURE + mut
+    return (head(f'controls-{mode}', what) + rd(HELPERS) + MIGRATION + '\n' + FIXTURE_THRESHOLD + FIXTURE + mut
             + "DO $units$\nDECLARE res jsonb := '{}'::jsonb;\nBEGIN\n" + ''.join(UNITS)
             + f"  RAISE EXCEPTION 'S3A_CONTROLS %', jsonb_build_object('mode', '{mode}', 'units', res)::text;\nEND\n$units$;\n")
 
@@ -976,47 +1039,91 @@ ROLLBACK_OWED = (head('rollback-owed', 'apply, an owed purge row, then the rollb
 # call, waits on the row, and answers after session 1 rolls back. The pair proves the two calls serialise on the
 # settings row with no deadlock; the commit-order outcome is not part of this pair. Setup and teardown commit the
 # fixture owner (marker email, dry-run database only).
-TS_SETUP = (head('ts-setup', 'two-session setup: COMMITS one fixture owner with Keepr Cloud on, the release switch row as it was')
+RACE_OWNERS = ['', '1', '2', '3', '4', '5', '6']   # '' = the owner of the two rolled-back pairs; 1..6 one per committing pair
+race_email = lambda k: f'fx4271s3a-race{k}@example.test'
+RACE_CLIENT = 'kpr_c_fx4271s3a-race-client0'
+RACE_REQ = {'1': 'fx4271s3a-race-req-r01', '2': 'fx4271s3a-race-req-r02'}
+assert len(RACE_CLIENT) == 28 and all(len(v) == 22 for v in RACE_REQ.values())
+TS_SETUP = (head('ts-setup', 'two-session setup: COMMITS the race owners, their rows, one OAuth client, two pending requests and one finished live run')
             .replace('ONE call that ends in RAISE: the transaction rolls back and nothing persists.',
-                     'ONE call that COMMITS the two-session fixture owner (teardown removes it).')
-            + rd(HELPERS).replace('ON COMMIT DROP', 'ON COMMIT DROP') + FIXTURE.split('DO $fx$')[0] + """DO $tsfx$
-DECLARE r jsonb;
+                     'ONE call that COMMITS the two-session fixture (ts-teardown removes all of it).')
+            + rd(HELPERS) + FIXTURE.split('DO $fx$')[0] + """DO $tsfx$
+DECLARE r jsonb; k text; u uuid; o uuid := gen_random_uuid(); cur integer := public._cloud_autosave_current_notice_version();
 BEGIN
-  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['A', 'O', 'IA']) x;
+  IF EXISTS (SELECT 1 FROM public.cloud_off_purges) OR EXISTS (SELECT 1 FROM auth.users WHERE email LIKE 'fx4271s3a-race%') THEN
+    RAISE EXCEPTION 'S3A_TS_REFUSED an owed purge or a race owner already exists';
+  END IF;
+  -- DIRECT (as the kit's BASE): users, organization, memberships, plan
   SET LOCAL session_replication_role = replica;
-  INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
-  VALUES (pg_temp.f('A'), 'fx4271s3a-race@example.test', 'authenticated', 'authenticated', '00000000-0000-0000-0000-000000000000',
-          '{"provider":"email"}', '{}', now(), now());
-  INSERT INTO public.users (id, email, oauth_provider, oauth_id, display_name)
-  VALUES (pg_temp.f('A'), 'fx4271s3a-race@example.test', 'email', pg_temp.s('A'), 'Fixture S3A race') ON CONFLICT (id) DO NOTHING;
-  INSERT INTO public.organizations (id, name, slug) VALUES (pg_temp.f('O'), 'Fixture S3A race', 'fx4271s3a-race');
-  INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status)
-  VALUES (gen_random_uuid(), pg_temp.f('O'), pg_temp.f('A'), 'agent', 'active');
+  INSERT INTO public.organizations (id, name, slug) VALUES (o, 'Fixture S3A race', 'fx4271s3a-race');
   INSERT INTO public.organization_plans (organization_id, plan_id, feature_overrides)
-  VALUES (pg_temp.f('O'), (SELECT id FROM public.plans WHERE tier = 'team' ORDER BY sort_order, name LIMIT 1), '{"cloud_autosave_assignable":{"enabled":true}}');
+  VALUES (o, (SELECT id FROM public.plans WHERE tier = 'team' ORDER BY sort_order, name LIMIT 1), '{"cloud_autosave_assignable":{"enabled":true}}');
+  FOREACH k IN ARRAY ARRAY[""" + ', '.join(f"'{k}'" for k in RACE_OWNERS) + """] LOOP
+    u := pg_temp.put('R' || k, gen_random_uuid());
+    INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+    VALUES (u, 'fx4271s3a-race' || k || '@example.test', 'authenticated', 'authenticated', '00000000-0000-0000-0000-000000000000',
+            '{"provider":"email"}', '{}', now(), now());
+    INSERT INTO public.users (id, email, oauth_provider, oauth_id, display_name)
+    VALUES (u, 'fx4271s3a-race' || k || '@example.test', 'email', u::text, 'Fixture S3A race ' || k) ON CONFLICT (id) DO NOTHING;
+    INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status) VALUES (gen_random_uuid(), o, u, 'agent', 'active');
+  END LOOP;
   SET LOCAL session_replication_role = origin;
-  PERFORM set_config('fx.O', pg_temp.s('O'), true);
-  PERFORM set_config('fx.u', pg_temp.s('A'), true);
-  r := pg_temp.j(pg_temp.call_as(NULL, '""" + lit(ASSIGN) + """', 'service_role'));
-  PERFORM pg_temp.fx_check('assign', r ->> 'state' = 'assigned', r);
-  INSERT INTO public.cloud_autosave_settings (user_id, enabled, notice_version, accepted_at, enabled_at)
-  VALUES (pg_temp.f('A'), true, public._cloud_autosave_current_notice_version(), now(), now());
-  PERFORM pg_temp.fx_check('fixture', (SELECT enabled FROM public.cloud_autosave_settings WHERE user_id = pg_temp.f('A')), NULL);
+  PERFORM set_config('fx.O', o::text, true);
+  FOREACH k IN ARRAY ARRAY[""" + ', '.join(f"'{k}'" for k in RACE_OWNERS) + """] LOOP
+    PERFORM set_config('fx.u', pg_temp.s('R' || k), true);
+    r := pg_temp.j(pg_temp.call_as(NULL, '""" + lit(ASSIGN) + """', 'service_role'));
+    PERFORM pg_temp.fx_check('assign ' || k, r ->> 'state' = 'assigned', r);
+    -- DIRECT: the settings row; Cloud on for the owners of the rolled-back pairs and of pairs 1 and 2, off for 3..6
+    INSERT INTO public.cloud_autosave_settings (user_id, enabled, notice_version, accepted_at, enabled_at)
+    VALUES (pg_temp.f('R' || k), k IN ('', '1', '2'), cur, now(), now());
+  END LOOP;
+  -- DIRECT (through the setter's flag): owners 1 and 2 at level 'all'
+  PERFORM set_config('keepr.scope_setter', 'on', true);
+  UPDATE public.cloud_autosave_settings SET message_scope = 'all', scope_text_days = 46, scope_email_days = 46, scope_raised_at = now()
+   WHERE user_id IN (pg_temp.f('R1'), pg_temp.f('R2'));
+  PERFORM set_config('keepr.scope_setter', 'off', true);
+  -- DIRECT: one OAuth client and one pending request viewed (claimed) by each of owners 1 and 2
+  INSERT INTO public.mcp_oauth_clients (client_id, client_name, redirect_uris, ip_sha256)
+  VALUES ('""" + RACE_CLIENT + """', 'Fixture S3A race', ARRAY['""" + REDIR + """'], sha256(convert_to('fx4271s3a-race-ip', 'UTF8')));
+  INSERT INTO public.mcp_authorization_requests (id, client_id, redirect_uri, code_challenge, resource, scope, browser_binding_sha256, status, claimed_by, expires_at)
+  SELECT x.id, '""" + RACE_CLIENT + """', '""" + REDIR + """', repeat('a', 43), 'https://p4263t-fixture.example.test/api/mcp', 'mcp:read',
+         sha256(convert_to('fx4271s3a-race-bind', 'UTF8')), 'pending', pg_temp.f(x.k), now() + interval '6 hours'
+    FROM (VALUES ('""" + RACE_REQ['1'] + """', 'R1'), ('""" + RACE_REQ['2'] + """', 'R2')) x(id, k);
+  -- DIRECT: owners 3..6 owe a purge (oldest first: 3, 5, 4, 6) and keep messages with no deal
+  INSERT INTO public.cloud_off_purges (owner_user_id, requested_at, bytes)
+  SELECT pg_temp.f(x.k), now() - x.age, 1 FROM (VALUES ('R3', interval '3 hours'), ('R5', interval '2 hours'), ('R4', interval '1 hour'),
+                                                      ('R6', interval '30 minutes')) x(k, age);
+  INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, channel, subject, body_text, sent_at, scope_reason)
+  SELECT pg_temp.f(x.k), gen_random_uuid(), 'email', 'fx4271s3a-race-' || x.k || '-' || g, 'email', 'Fixture race', repeat(md5(x.k || g), 32),
+         now() - interval '1 day', 'all'
+    FROM (VALUES ('R3', 2), ('R4', 2), ('R5', 3), ('R6', 2)) x(k, n), generate_series(1, x.n) g;
+  -- DIRECT: one finished live erase run (no scope step), the run the purge calls name
+  INSERT INTO public.cloud_blob_erase_runs (mode, outcome, started_at, ended_at, counts)
+  VALUES ('live', 'ok', now() - interval '10 minutes', now() - interval '9 minutes', '{"fx4271s3a_race": 1}');
+  PERFORM pg_temp.fx_check('fixture', (SELECT count(*) FROM auth.users WHERE email LIKE 'fx4271s3a-race%') = """ + str(len(RACE_OWNERS)) + """
+    AND (SELECT count(*) FROM public.cloud_off_purges) = 4 AND (SELECT count(*) FROM public.mcp_authorization_requests WHERE client_id = '""" + RACE_CLIENT + """') = 2, NULL);
 END
 $tsfx$;
 SELECT 'S3A_TS_SETUP done' AS result;
 """)
-TS_TEARDOWN = (head('ts-teardown', 'two-session teardown: COMMITS the removal of the fixture owner')
+TS_TEARDOWN = (head('ts-teardown', 'two-session teardown: COMMITS the removal of the whole two-session fixture')
                .replace('ONE call that ends in RAISE: the transaction rolls back and nothing persists.',
-                        'ONE call that COMMITS the removal of the two-session fixture owner.')
+                        'ONE call that COMMITS the removal of the two-session fixture.')
                + """-- the order of backlog-4271-m1/races/race-teardown.sql: the organization first (its members, plans and add-ons go by
--- its cascades), then the account and its public.users row, then the organization's billing log rows
+-- its cascades), then the accounts (their settings, messages, owed purges, notices and requests by their cascades) and
+-- their public.users rows, then the organization's billing log rows; then the client and the run row
 CREATE TEMP TABLE t_org ON COMMIT DROP AS SELECT o.id FROM public.organizations o WHERE o.slug = 'fx4271s3a-race';
 DELETE FROM public.organizations WHERE id IN (SELECT id FROM t_org);
-DELETE FROM auth.users WHERE email = 'fx4271s3a-race@example.test';
-DELETE FROM public.users WHERE email = 'fx4271s3a-race@example.test';
+DELETE FROM auth.users WHERE email LIKE 'fx4271s3a-race%@example.test';
+DELETE FROM public.users WHERE email LIKE 'fx4271s3a-race%@example.test';
 DELETE FROM public.billing_change_log WHERE organization_id IN (SELECT id FROM t_org);
-SELECT 'S3A_TS_TEARDOWN ' || (SELECT count(*) FROM auth.users WHERE email = 'fx4271s3a-race@example.test')::text AS result;
+DELETE FROM public.mcp_oauth_clients WHERE client_id = '""" + RACE_CLIENT + """';
+DELETE FROM public.cloud_blob_erase_runs WHERE counts ? 'fx4271s3a_race';
+SELECT 'S3A_TS_TEARDOWN ' || jsonb_build_object(
+  'users', (SELECT count(*) FROM auth.users WHERE email LIKE 'fx4271s3a-race%@example.test'),
+  'clients', (SELECT count(*) FROM public.mcp_oauth_clients WHERE client_id = '""" + RACE_CLIENT + """'),
+  'runs', (SELECT count(*) FROM public.cloud_blob_erase_runs WHERE counts ? 'fx4271s3a_race'),
+  'purges', (SELECT count(*) FROM public.cloud_off_purges))::text AS result;
 """)
 _TS_UID = "(SELECT u.id FROM auth.users u WHERE u.email = 'fx4271s3a-race@example.test')"
 TS_CALL = {
@@ -1071,6 +1178,125 @@ TS_FILES = {'two-session/ts-setup.sql': TS_SETUP, 'two-session/ts-teardown.sql':
 for _o in ('off-first', 'setter-first'):
     for _w in (1, 2):
         TS_FILES[f'two-session/ts-{_o}-s{_w}.sql'] = ts_session(_o, _w)
+
+# ---- committing pairs: session 1 COMMITS (declared by name), session 2 is rolled back and reads the state after.
+# hold 'blocked': session 1 waits (<= 15 s) until a backend is blocked by it, records the relations of that backend's
+#   granted tuple locks (the row it waits on), holds 1 s more, then commits. Not seen: RAISE, nothing commits.
+# hold 'fixed': session 2 must NOT block (SKIP LOCKED); session 1 waits (<= 15 s) for session 2's advisory lock, holds
+#   3 s, then commits. Not seen: RAISE, nothing commits.
+RUN_SQL = "(SELECT r.id FROM public.cloud_blob_erase_runs r WHERE r.counts ? 'fx4271s3a_race' ORDER BY r.started_at DESC LIMIT 1)"
+CCALL = {
+    'setter_lower': ("format('SELECT to_jsonb(public.set_my_cloud_message_scope(%L::uuid, NULL::uuid, %L, NULL::integer, NULL::integer, NULL::integer))', v_uid, 'deal')", 'authenticated'),
+    'off': ("format('SELECT to_jsonb(public.set_my_cloud_autosave(%L::uuid, false, NULL::integer, NULL::uuid))', v_uid)", 'authenticated'),
+    'on': ("format('SELECT to_jsonb(public.set_my_cloud_autosave(%L::uuid, true, %s, NULL::uuid))', v_uid, public._cloud_autosave_current_notice_version())", 'authenticated'),
+    'purge_all': (f"format('SELECT public.cloud_off_purge(%L::uuid, false, 5000)', {RUN_SQL})", 'service_role'),
+    'purge_one': (f"format('SELECT public.cloud_off_purge(%L::uuid, false, 1)', {RUN_SQL})", 'service_role'),
+}
+# name: (owner key, session 1 call, session 2 call, hold, precondition SQL (true to go on), advisory keys)
+CPAIRS = {
+    'lower-vs-off': ('1', 'setter_lower', 'off', 'blocked', 'true', (427111, 427112)),
+    'off-vs-lower': ('2', 'off', 'setter_lower', 'blocked', 'true', (427113, 427114)),
+    'purge-vs-on': ('3', 'purge_all', 'on', 'blocked',
+                    "(SELECT p.owner_user_id FROM public.cloud_off_purges p ORDER BY p.requested_at, p.owner_user_id LIMIT 1) = v_uid", (427115, 427116)),
+    'purge-vs-off': ('5', 'purge_one', 'off', 'blocked',
+                     "(SELECT p.owner_user_id FROM public.cloud_off_purges p ORDER BY p.requested_at, p.owner_user_id LIMIT 1) = v_uid", (427117, 427118)),
+    'on-vs-purge': ('4', 'on', 'purge_all', 'fixed', 'EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = v_uid)', (427119, 427120)),
+    'off-vs-purge': ('6', 'off', 'purge_all', 'fixed', 'EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = v_uid)', (427121, 427122)),
+}
+CPAIR_ORDER = ['lower-vs-off', 'off-vs-lower', 'purge-vs-on', 'purge-vs-off', 'on-vs-purge', 'off-vs-purge']
+assert sorted(CPAIR_ORDER) == sorted(CPAIRS)
+# the owner's state after (owner-scoped reads only)
+AFTER = """jsonb_build_object(
+      'scope', (SELECT s.message_scope FROM public.cloud_autosave_settings s WHERE s.user_id = v_uid),
+      'gen', (SELECT s.scope_generation FROM public.cloud_autosave_settings s WHERE s.user_id = v_uid),
+      'enabled', (SELECT s.enabled FROM public.cloud_autosave_settings s WHERE s.user_id = v_uid),
+      'msgs', (SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = v_uid),
+      'owed', EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = v_uid),
+      'requests', (SELECT count(*) FROM public.mcp_authorization_requests r WHERE r.claimed_by = v_uid),
+      'requests_live', (SELECT count(*) FROM public.mcp_authorization_requests r WHERE r.claimed_by = v_uid AND r.expires_at > now()),
+      'notices', (SELECT coalesce(jsonb_agg(n.kind ORDER BY n.kind COLLATE "C"), '[]') FROM public.cloud_account_notices n WHERE n.user_id = v_uid))"""
+# a call's answer, as booleans, numbers and state words only
+ANS = """jsonb_build_object('ok', (a ->> 'ok') = 'true' OR (a ->> 'success') = 'true', 'changed', (a ->> 'changed') = 'true',
+      'purge_pending', (a ->> 'error') = 'purge_pending', 'state', a ->> 'state', 'rows', (a ->> 'rows')::int)"""
+
+
+def ts_commit(name, which):
+    k, c1, c2, hold, pre, (k1, k2) = CPAIRS[name]
+    call, role = CCALL[c1 if which == 1 else c2]
+    uid = f"(SELECT u.id FROM auth.users u WHERE u.email = '{race_email(k)}')"
+    if which == 1:
+        wait = (f"""  -- hold: until a backend is blocked by this one (at most 15 s)
+  t0 := clock_timestamp();
+  LOOP
+    SELECT x.pid INTO other FROM pg_catalog.pg_stat_activity x WHERE pg_backend_pid() = ANY (pg_catalog.pg_blocking_pids(x.pid)) LIMIT 1;
+    EXIT WHEN other IS NOT NULL OR clock_timestamp() - t0 > interval '15 seconds';
+    PERFORM pg_sleep(0.05);
+  END LOOP;
+  IF other IS NULL THEN RAISE EXCEPTION 'S3A_TS_C1_NOT_SEEN {name}: session 2 never blocked; nothing committed'; END IF;
+  rel := (SELECT string_agg(DISTINCT l.relation::regclass::text, ',' ORDER BY l.relation::regclass::text) FROM pg_catalog.pg_locks l
+           WHERE l.pid = other AND l.locktype = 'tuple' AND l.granted);
+  PERFORM pg_sleep(1.0);""" if hold == 'blocked' else f"""  -- hold: until session 2 holds its advisory lock (at most 15 s), then 3 s while it runs
+  t0 := clock_timestamp();
+  LOOP
+    EXIT WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_locks l WHERE l.locktype = 'advisory' AND l.objid = {k2} AND l.granted AND l.pid <> pg_backend_pid())
+           OR clock_timestamp() - t0 > interval '15 seconds';
+    PERFORM pg_sleep(0.05);
+  END LOOP;
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_locks l WHERE l.locktype = 'advisory' AND l.objid = {k2} AND l.granted AND l.pid <> pg_backend_pid()) THEN
+    RAISE EXCEPTION 'S3A_TS_C1_NOT_SEEN {name}: session 2 never started; nothing committed';
+  END IF;
+  PERFORM pg_sleep(3.0);""")
+        body_sql = f"""DO $ts$
+DECLARE v_uid uuid := {uid}; a jsonb; t0 timestamptz; other int; rel text;
+BEGIN
+  IF v_uid IS NULL OR current_setting('transaction_isolation') <> 'read committed' OR ({pre}) IS NOT TRUE THEN
+    RAISE EXCEPTION 'S3A_TS_REFUSED {name}: fixture owner missing, its precondition false, or not READ COMMITTED; nothing committed';
+  END IF;
+  a := pg_temp.j(pg_temp.call_as(v_uid, {call}, '{role}'));
+  PERFORM pg_advisory_xact_lock({k1});
+{wait}
+  PERFORM set_config('fx.c1', jsonb_build_object('pair', '{name}', 'answer', {ANS}, 'blocked_on', rel,
+                                                 'held_ms', (extract(epoch FROM clock_timestamp() - t0) * 1000)::int)::text, true);
+END
+$ts$;
+SELECT 'S3A_TS_C1 ' || current_setting('fx.c1') AS result;
+"""
+        return (head(f'ts-{name}-s1', f'committing pair {name}, session 1: {c1}, then COMMITS')
+                .replace('ONE call that ends in RAISE: the transaction rolls back and nothing persists.',
+                         'ONE call that COMMITS its call on the two-session fixture (declared committing session 1).')
+                + rd(HELPERS) + body_sql)
+    body_sql = f"""DO $ts$
+DECLARE v_uid uuid := {uid}; a jsonb; t0 timestamptz; seen boolean; before bigint;
+BEGIN
+  IF v_uid IS NULL OR current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'S3A_TS_REFUSED {name}: fixture owner missing or not READ COMMITTED';
+  END IF;
+  PERFORM pg_advisory_xact_lock({k2});
+  t0 := clock_timestamp();
+  LOOP
+    EXIT WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_locks l WHERE l.locktype = 'advisory' AND l.objid = {k1} AND l.granted AND l.pid <> pg_backend_pid())
+           OR clock_timestamp() - t0 > interval '15 seconds';
+    PERFORM pg_sleep(0.05);
+  END LOOP;
+  seen := EXISTS (SELECT 1 FROM pg_catalog.pg_locks l WHERE l.locktype = 'advisory' AND l.objid = {k1} AND l.granted AND l.pid <> pg_backend_pid());
+  before := (SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = v_uid);
+  t0 := clock_timestamp();
+  SET LOCAL lock_timeout = '20s';
+  a := pg_temp.j(pg_temp.call_as(v_uid, {call}, '{role}'));
+  RAISE EXCEPTION 'S3A_TS_S2 %', jsonb_build_object('pair', '{name}', 'saw_session1', seen,
+    'waited_ms', (extract(epoch FROM clock_timestamp() - t0) * 1000)::int, 'answer', {ANS},
+    'owner_rows_deleted', before - (SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = v_uid),
+    'after', {AFTER})::text;
+END
+$ts$;
+"""
+    return head(f'ts-{name}-s2', f'committing pair {name}, session 2: {c2} (rolled back)') + rd(HELPERS) + body_sql
+
+
+for _n in CPAIRS:
+    for _w in (1, 2):
+        TS_FILES[f'two-session/ts-{_n}-s{_w}.sql'] = ts_commit(_n, _w)
+TS_COMMITTING = ['two-session/ts-setup.sql', 'two-session/ts-teardown.sql'] + [f'two-session/ts-{n}-s1.sql' for n in CPAIRS]
 
 # ------------------------------------------------------------------------------------------------ the reporter
 MARKERS = {'r0': 'S3A_R0', 'controls': 'S3A_CONTROLS', 'c6': 'S3A_C6', 'rollback': 'S3A_ROLLBACK', 'rollback-alone': None,
@@ -1160,6 +1386,75 @@ def pair(s1_raw, s2_raw, order):
     return True, f'OK pair {order}: session 2 waited {b["waited_ms"]} ms on the settings row and answered after session 1 let go'
 
 
+def success_last_line(raw):
+    """the dry-run sender's success answer: first line a JSON array of {"line": ...}; -> the last line or None"""
+    line = raw.splitlines()[0] if raw.strip() else ''
+    try:
+        rows = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) and isinstance(r.get('line'), str) for r in rows):
+        return None
+    return rows[-1]['line']
+
+
+ST = lambda b: b['answer']
+# per committing pair: what both answers must show (a wrong order or a missing lock shows as the named difference)
+CPAIR_EXPECT = {
+    'lower-vs-off': lambda a, b: [
+        ('s1 lowered (a changed call)', ST(a)['ok'] and ST(a)['changed']),
+        ('s2 blocked on the settings row', a['blocked_on'] == 'cloud_autosave_settings'),
+        ('s2 waited >= 900 ms', b['waited_ms'] >= 900), ('s2 turned off', ST(b)['ok']),
+        ('after: deal, generation 2, the request gone, one level_lowered notice',
+         b['after'] == dict(b['after'], scope='deal', gen=2, requests=0, notices=['level_lowered']))],
+    'off-vs-lower': lambda a, b: [
+        ('s1 turned off', ST(a)['ok']), ('s2 blocked on the settings row (not on a request row)', a['blocked_on'] == 'cloud_autosave_settings'),
+        ('s2 waited >= 900 ms', b['waited_ms'] >= 900), ('s2 answered unchanged', ST(b)['ok'] and not ST(b)['changed']),
+        ('after: deal, generation 1, the request gone, no notice', b['after'] == dict(b['after'], scope='deal', gen=1, requests=0, notices=[]))],
+    'purge-vs-on': lambda a, b: [
+        ('s1 purged the owner (2 rows)', ST(a)['state'] == 'purged' and ST(a)['rows'] == 2),
+        ('s2 blocked on the purge row', a['blocked_on'] == 'cloud_off_purges'),
+        ('s2 waited >= 900 ms', b['waited_ms'] >= 900), ('s2 turned on (not purge_pending)', ST(b)['ok'] and not ST(b)['purge_pending']),
+        ('after: on, nothing owed, no message', b['after'] == dict(b['after'], enabled=True, owed=False, msgs=0))],
+    'purge-vs-off': lambda a, b: [
+        ('s1 purged one row (more left)', ST(a)['state'] == 'more' and ST(a)['rows'] == 1),
+        ('s2 blocked on the purge row (not on a message row)', a['blocked_on'] == 'cloud_off_purges'),
+        ('s2 waited >= 900 ms', b['waited_ms'] >= 900), ('s2 turned off', ST(b)['ok']),
+        ('after: nothing owed, no message', b['after'] == dict(b['after'], owed=False, msgs=0))],
+    'on-vs-purge': lambda a, b: [
+        ('s1 refused purge_pending', ST(a)['purge_pending']), ('s2 did not wait (< 500 ms)', b['waited_ms'] < 500),
+        ("s2 deleted none of the owner's rows", b['owner_rows_deleted'] == 0), ('after (in s2): still owed', b['after'].get('owed') is True)],
+    'off-vs-purge': lambda a, b: [
+        ('s1 turned off', ST(a)['ok']), ('s2 did not wait (< 500 ms)', b['waited_ms'] < 500),
+        ("s2 deleted none of the owner's rows", b['owner_rows_deleted'] == 0)],
+}
+assert sorted(CPAIR_EXPECT) == sorted(CPAIRS)
+
+
+def cpair(name, s1_raw, s2_raw):
+    """committing pair verdict -> (ok, line). Session 1 must have COMMITTED (success answer with its S3A_TS_C1 row);
+    an error answer from session 1 is NO RESULT (nothing committed; re-send after a fresh precondition)."""
+    last = success_last_line(s1_raw)
+    if last is None:
+        st, text = message_of(s1_raw)
+        return False, f'NO RESULT {name}: session 1 did not commit ({st} {str(text)[:140]})'
+    if not last.startswith('S3A_TS_C1 {'):
+        return False, f'NOT OK {name}: session 1 committed without its row ({last[:100]}): stop and report'
+    a = json.loads(last[len('S3A_TS_C1 '):])
+    st, text = message_of(s2_raw)
+    if st is None:
+        return False, f'NOT OK {name}: session 2 committed or was lost ({text[:100]}): stop and report'
+    if st != 'P0001' or not text.startswith('S3A_TS_S2 {'):
+        return False, f'NOT OK {name}: session 2 answered {st} {text[:140]}'
+    b = json.loads(text[len('S3A_TS_S2 '):])
+    if a.get('pair') != name or b.get('pair') != name:
+        return False, f'NOT OK {name}: answers of another pair'
+    if not b.get('saw_session1'):
+        return False, f'NO RESULT {name}: session 2 never saw session 1 (session 1 committed: the fixture is consumed)'
+    red = [w for w, ok in CPAIR_EXPECT[name](a, b) if not ok]
+    return (not red), (f'OK {name}' if not red else f'NOT OK {name}: {red}')
+
+
 # ------------------------------------------------------------------------------------------------ outputs
 def readme():
     return f"""# BACKLOG-4271 step 3, S3-A part 1: migration {V} (message level setting)
@@ -1220,8 +1515,52 @@ OUTS[f'{REL}/README.md'] = readme()
 
 
 # ------------------------------------------------------------------------------------------------ static rules and selftest
-def static_problems(outs):
+# Lock order (decision 2): in each body, the first occurrence of the lead text comes before the first of every follower.
+ORDER_RULES = [
+    ('set_my_cloud_message_scope', 'FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid FOR UPDATE',
+     ['UPDATE public.mcp_authorization_requests', 'UPDATE public.cloud_autosave_settings', 'INSERT INTO public.cloud_account_notices']),
+    ('set_my_cloud_autosave', 'PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR UPDATE',
+     ['public.cloud_off_purges', 'DELETE FROM public.cloud_todo_history', 'DELETE FROM public.cloud_deals', 'DELETE FROM public.cloud_messages',
+      'public._mcp_disconnect_all_for(v_uid']),
+    ('set_my_cloud_autosave', 'INSERT INTO public.cloud_off_purges',
+     ['PERFORM 1 FROM public.cloud_todo_feed_head', 'DELETE FROM public.cloud_deals', 'DELETE FROM public.cloud_messages']),
+    ('set_my_cloud_autosave', 'DELETE FROM public.cloud_off_purges',
+     ['PERFORM 1 FROM public.cloud_todo_feed_head', 'DELETE FROM public.cloud_deals', 'DELETE FROM public.cloud_messages']),
+    ('cloud_off_purge', 'FOR UPDATE SKIP LOCKED', ['DELETE FROM public.cloud_messages']),
+]
+
+
+def order_problems(mig):
     bad = []
+    for fn, lead, followers in ORDER_RULES:
+        a = mig.find(f'CREATE OR REPLACE FUNCTION public.{fn}(')
+        if a < 0:
+            bad.append(f'order: {fn} missing')
+            continue
+        o = mig.index('AS $f$', a)
+        b = mig[o:mig.index('$f$;', o + 6)]
+        i = b.find(lead)
+        for f in followers:
+            j = b.find(f)
+            if i < 0 or j < 0 or j < i:
+                bad.append(f'order: in {fn}, {lead[:40]} before {f[:40]} ({i}, {j})')
+    return bad
+
+
+assert not order_problems(MIGRATION), order_problems(MIGRATION)
+
+
+def static_problems(outs):
+    bad = order_problems(outs[MIG])
+    for p, t in outs.items():
+        # the AI-app request id is text (20261112170000:76): never compared with or cast to a uuid
+        if re.search(r"mcp_authorization_requests r WHERE r\.id = pg_temp\.f\(|'request_id'\)::uuid", t):
+            bad.append(f'{p}: a request id typed as uuid')
+        # every controls stage pins its own threshold after the migration text and before the fixture
+        if os.path.basename(p).startswith('harness-s3a-controls-'):
+            i, j, k = t.find(MIGRATION), t.find(FIXTURE_THRESHOLD), t.find(FIXTURE)
+            if not (0 <= i < j < k):
+                bad.append(f'{p}: the fixture threshold is not between the migration text and the fixture')
     for p, t in outs.items():
         if not p.endswith('.sql') or not p.startswith(REL + '/') or os.path.basename(p).startswith(('apply-', 'rollback-')):
             continue
@@ -1234,14 +1573,14 @@ def static_problems(outs):
         if re.search(r"(?i)\bWHEN\s+(query_canceled|operator_intervention)\b|SQLSTATE\s*'57(000|014)'", t):
             bad.append(f'{p}: a handler catches the cancel')
         last_do = t[t.rindex('\nDO $'):] if '\nDO $' in t else ''
-        commits = 'two-session/ts-setup' in p or 'two-session/ts-teardown' in p
+        commits = any(p.endswith(c) for c in TS_COMMITTING)
         if not commits and ("RAISE EXCEPTION 'S3A_" not in last_do or not t.rstrip().endswith('$;')):
             bad.append(f'{p}: does not end in its RAISE')
         if commits and "RAISE EXCEPTION 'S3A_" in t[-300:]:
             bad.append(f'{p}: a committing file ends in a RAISE')
     m = outs[MIG]
-    if THRESHOLD is None and (m.count(PLACEHOLDER_MARK) != 2 or NAS_MARKER not in m):
-        bad.append('migration: placeholder without its refusal')
+    if THRESHOLD is None and (m.count(PLACEHOLDER_MARK) != 2 or NAS_MARKER not in m or any(m.count(x) != 1 for x in PLACEHOLDER_REFUSALS)):
+        bad.append('migration: placeholder without its refusals')
     if THRESHOLD is not None and (PLACEHOLDER_MARK in m or NAS_MARKER in m):
         bad.append('migration: threshold set but the placeholder refusal remains')
     if re.search(r'(?i)\bCONCURRENTLY\b|\bVACUUM\b|ALTER TYPE \S+ ADD VALUE', m):
@@ -1254,6 +1593,8 @@ def static_problems(outs):
 REAL = {
     'controls-fix-v2': '{"message": "Failed to run sql query: ERROR:  P0001: CONTROLS-ANSWER {\\"meta\\": {\\"mode\\": \\"fix\\", \\"apply_op_md5\\": \\"578937ce684aca20cc9c7d6d6c4bd71c\\"}, \\"units\\": {\\"R1_ai_add_required\\": \\"PASS\\", \\"R6_pull_row_required\\": \\"PASS\\", \\"R8_locked_deal_no_row\\": \\"PASS\\", \\"R3_replay_same_request\\": \\"PASS\\", \\"R7_chatgpt_add_required\\": \\"PASS\\", \\"R2_open_required_counters\\": \\"PASS\\", \\"R4_desktop_adds_unchanged\\": \\"PASS\\", \\"ACID_A_add_history_seq_together\\": \\"PASS\\", \\"ACID_B_desktop_edit_after_ai_add\\": \\"PASS\\", \\"R5_remove_restore_keeps_required\\": \\"PASS\\", \\"R9_cloud_user_direct_not_required\\": \\"PASS\\"}}\\nCONTEXT:  PL/pgSQL function inline_code_block line 161 at RAISE\\n"}\n',
     'c6-clean': '{"message": "Failed to run sql query: ERROR:  P0001: C6-ANSWER clean: post-check passed, body 578937ce684aca20cc9c7d6d6c4bd71c\\nCONTEXT:  PL/pgSQL function inline_code_block line 1 at RAISE\\n"}\nkt-sql: HTTP 400\n',
+    # backlog-4271-w two-session setup, a committed answer (scratchpad/4271/k5/nas/w2-setup.out, first line)
+    'wbp-setup': '[{"line": "SET"}, {"line": "SET"}, {"line": "DO"}, {"line": "SET"}, {"line": "DO"}, {"line": "WBP_SETUP item b2da9a2db14be5a4b51729343c7c9e2c hist 2 log 0"}]\n',
     # backlog-4271-w two-session pair, session 1 (scratchpad/4271/k5/nas/w4-pristine-a.out, first line)
     'wbp-s1': '{"message": "Failed to run sql query: ERROR:  P0001: WBP_S1 {\\"seen\\": true, \\"s2_pid\\": 21563, \\"held_ms\\": 1998, \\"released\\": true, \\"seen_after_ms\\": 24, \\"tuple_lock_on\\": \\"public.cloud_autosave_settings\\"}\\nCONTEXT:  PL/pgSQL function inline_code_block line 51 at RAISE\\n"}\n',
     'c6-grant_added': '{"message": "Failed to run sql query: ERROR:  P0001: POST-CHECK 20261207100000 FAILED: {no_execute,proacl} (now {\\"proacl\\": [\\"postgres=X/postgres\\", \\"authenticated=X/postgres\\"], \\"proowner\\": \\"postgres\\", \\"proconfig\\": [\\"search_path=\\\\\\"\\\\\\"\\"]}, before {\\"proacl\\": [\\"postgres=X/postgres\\"], \\"proowner\\": \\"postgres\\", \\"proconfig\\": [\\"search_path=\\\\\\"\\\\\\"\\"]})\\nCONTEXT:  PL/pgSQL function inline_code_block line 16 at RAISE\\n"}\nkt-sql: HTTP 400\n',
@@ -1314,6 +1655,52 @@ def selftest(green_ok=False):
               ('pair s1 never saw s2', s1(dict(A1, seen_blocked=False)), s2(B1), False),
               ('pair s2 refused', s1(A1), s2(dict(B1, answer_ok=False, error='turn_off_failed')), False),
               ('pair s2 committed', s1(A1), '[{"result": "x"}]\n', False), ('pair other order', s1(dict(A1, order='setter-first')), s2(B1), False)]
+    # committing pairs: the real committed envelope (wbp-setup) with this folder's row; session 2 in the real error envelope
+    rows = json.loads(REAL['wbp-setup'].splitlines()[0])
+    c1 = lambda d: json.dumps(rows[:-1] + [{'line': 'S3A_TS_C1 ' + json.dumps(d)}]) + '\n'
+    ans = lambda **k: dict({'ok': True, 'changed': False, 'purge_pending': False, 'state': None, 'rows': None}, **k)
+    good = {
+        'lower-vs-off': ({'answer': ans(changed=True), 'blocked_on': 'cloud_autosave_settings'},
+                         {'waited_ms': 1010, 'answer': ans(), 'owner_rows_deleted': 0,
+                          'after': {'scope': 'deal', 'gen': 2, 'requests': 0, 'notices': ['level_lowered'], 'enabled': False}}),
+        'off-vs-lower': ({'answer': ans(), 'blocked_on': 'cloud_autosave_settings'},
+                         {'waited_ms': 1010, 'answer': ans(), 'owner_rows_deleted': 0, 'after': {'scope': 'deal', 'gen': 1, 'requests': 0, 'notices': []}}),
+        'purge-vs-on': ({'answer': ans(state='purged', rows=2), 'blocked_on': 'cloud_off_purges'},
+                        {'waited_ms': 1010, 'answer': ans(), 'owner_rows_deleted': 0, 'after': {'enabled': True, 'owed': False, 'msgs': 0}}),
+        'purge-vs-off': ({'answer': ans(state='more', rows=1), 'blocked_on': 'cloud_off_purges'},
+                         {'waited_ms': 1010, 'answer': ans(), 'owner_rows_deleted': 2, 'after': {'owed': False, 'msgs': 0}}),
+        'on-vs-purge': ({'answer': ans(ok=False, purge_pending=True), 'blocked_on': None},
+                        {'waited_ms': 30, 'answer': ans(state='none', rows=0), 'owner_rows_deleted': 0, 'after': {'owed': True}}),
+        'off-vs-purge': ({'answer': ans(), 'blocked_on': None},
+                         {'waited_ms': 30, 'answer': ans(state='none', rows=0), 'owner_rows_deleted': 0, 'after': {'owed': True}}),
+    }
+    # the difference a wrong lock order or a missing lock shows, one per pair
+    wrong = {
+        'lower-vs-off': lambda a, b: dict(b, after=dict(b['after'], requests=1)),
+        'off-vs-lower': lambda a, b: (dict(a, blocked_on='mcp_authorization_requests'), b),
+        'purge-vs-on': lambda a, b: (a, dict(b, waited_ms=20, answer=ans(ok=False, purge_pending=True))),
+        'purge-vs-off': lambda a, b: (dict(a, blocked_on='cloud_messages'), b),
+        'on-vs-purge': lambda a, b: (a, dict(b, waited_ms=3100, owner_rows_deleted=2)),
+        'off-vs-purge': lambda a, b: (a, dict(b, waited_ms=3100)),
+    }
+    ccases = []
+    for n in CPAIR_ORDER:
+        a0, b0 = good[n]
+        a0, b0 = dict(a0, pair=n, held_ms=1050), dict(b0, pair=n, saw_session1=True)
+        ccases.append((f'cpair {n} pass', n, c1(a0), s2(b0), True))
+        w = wrong[n](a0, b0)
+        wa, wb = (w if isinstance(w, tuple) else (a0, w))
+        ccases.append((f'cpair {n} wrong order or missing lock', n, c1(wa), s2(wb), False))
+        ccases.append((f'cpair {n} session 2 never saw session 1', n, c1(a0), s2(dict(b0, saw_session1=False)), False))
+        ccases.append((f'cpair {n} session 1 not committed', n, envelope('wbp-s1', wold, f'S3A_TS_C1_NOT_SEEN {n}: x'), s2(b0), False))
+        ccases.append((f'cpair {n} session 2 committed', n, c1(a0), '[{"line": "x"}]\n', False))
+        ccases.append((f'cpair {n} another pair', n, c1(dict(a0, pair='x')), s2(b0), False))
+    for name, n, r1, r2, want in ccases:
+        got, line = cpair(n, r1, r2)
+        if green_ok:
+            got = True
+        if got != want:
+            bad.append(f'{name}: got {got} ({line[:100]})')
     for name, r1, r2, want in pcases:
         got, line = pair(r1, r2, 'off-first')
         if green_ok:
@@ -1331,6 +1718,19 @@ def selftest(green_ok=False):
             ('a COMMIT added', f'{REL}/harness-s3a-c6-clean.sql', "DO $c6$ BEGIN", "COMMIT;\nDO $c6$ BEGIN"),
             ('a cancel handler', f'{REL}/harness-s3a-r0.sql', 'DECLARE v jsonb;\nBEGIN', 'DECLARE v jsonb;\nBEGIN\n  BEGIN NULL; EXCEPTION WHEN query_canceled THEN NULL; END;'),
             ('placeholder refusal removed', MIG, NAS_MARKER, "true"),
+            ('placeholder test-database refusal removed', MIG, PLACEHOLDER_REFUSALS[1], 'NULL;'),
+            ('placeholder tracker refusal removed', MIG, PLACEHOLDER_REFUSALS[2], 'NULL;'),
+            ('requests expired before the settings lock (the review B3 mutation)', MIG,
+             "  SELECT x.enabled, x.message_scope, x.scope_text_days, x.scope_email_days, x.active_install_id, x.scope_generation\n",
+             "  UPDATE public.mcp_authorization_requests r SET expires_at = '-infinity'\n   WHERE r.claimed_by = v_uid AND r.status = 'pending' AND r.expires_at > now();\n"
+             "  SELECT x.enabled, x.message_scope, x.scope_text_days, x.scope_email_days, x.active_install_id, x.scope_generation\n"),
+            ('turn-off disconnects before the settings lock', MIG,
+             "  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR UPDATE;\n",
+             "  v_ai := public._mcp_disconnect_all_for(v_uid, 'cloud_off');\n  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR UPDATE;\n"),
+            ('the request id cast to uuid again (review B1)', f'{REL}/harness-s3a-controls-fix.sql',
+             "WHERE r.id = pg_temp.tx('RQ'))", "WHERE r.id = pg_temp.f('RQ'))"),
+            ('the fixture threshold left out (review B2)', f'{REL}/harness-s3a-controls-fix.sql',
+             "-- FIXTURE THRESHOLD:", "-- FIXTURE THRESHOLD WAS HERE:"),
             ('a statement that cannot run in a transaction', MIG, 'CREATE INDEX IF NOT EXISTS cloud_account_notices_user_idx',
              'CREATE INDEX CONCURRENTLY IF NOT EXISTS cloud_account_notices_user_idx')]
     for name, p, a, b in muts:
@@ -1367,6 +1767,10 @@ if __name__ == '__main__':
         sys.exit(0 if ok else 1)
     if cmd[:1] == ['report'] and len(cmd) == 3:
         ok, line = report(open(cmd[1], encoding='utf-8').read(), cmd[2])
+        print(line)
+        sys.exit(0 if ok else 1)
+    if cmd[:1] == ['cpair'] and len(cmd) == 4:
+        ok, line = cpair(cmd[1], open(cmd[2], encoding='utf-8').read(), open(cmd[3], encoding='utf-8').read())
         print(line)
         sys.exit(0 if ok else 1)
     if cmd[:1] == ['pair'] and len(cmd) == 4:

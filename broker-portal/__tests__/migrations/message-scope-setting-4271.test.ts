@@ -65,7 +65,8 @@ describe('BACKLOG-4271 S3-A: the turn-off byte threshold', () => {
 
   it('the placeholder marker and the dry-run-only refusal are in the migration exactly while the placeholder is', () => {
     const marker = (MIG.match(/S3A_THRESHOLD_PLACEHOLDER/g) ?? []).length;
-    const refusal = MIG.includes("bad := bad || 'threshold not set'::text;");
+    const refusal = ["bad := bad || 'threshold not set'::text;", "bad := bad || 'threshold not set (test database)'::text;",
+      "bad := bad || 'threshold not set (tracker rows)'::text;"].every((x) => MIG.split(x).length === 2);
     expect(`${placeholder} ${marker} ${refusal}`).toBe(placeholder ? 'true 2 true' : 'false 0 false');
   });
 
@@ -106,6 +107,22 @@ describe('BACKLOG-4271 S3-A: service_role bodies and the level gate', () => {
     expect(on < write && write < off).toBe(true);
     expect((b.match(/UPDATE public\.cloud_autosave_settings/g) ?? []).length).toBe(1);
     expect(body('_cloud_message_scope_gate')).toContain("current_setting('keepr.scope_setter', true) = 'on'");
+  });
+
+  it('lock order: the settings row before requests, the purge row, deals, messages and the AI-app disconnect', () => {
+    const before = (fn: string, lead: string, followers: string[]): string[] => {
+      const b = body(fn);
+      const i = b.indexOf(lead);
+      return followers.filter((f) => i < 0 || b.indexOf(f) < 0 || b.indexOf(f) < i).map((f) => `${fn}: ${f}`);
+    };
+    expect([
+      ...before('set_my_cloud_message_scope', 'FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid FOR UPDATE',
+        ['UPDATE public.mcp_authorization_requests', 'UPDATE public.cloud_autosave_settings', 'INSERT INTO public.cloud_account_notices']),
+      ...before('set_my_cloud_autosave', 'PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR UPDATE',
+        ['public.cloud_off_purges', 'DELETE FROM public.cloud_deals', 'DELETE FROM public.cloud_messages', 'public._mcp_disconnect_all_for(v_uid']),
+      ...before('set_my_cloud_autosave', 'INSERT INTO public.cloud_off_purges', ['DELETE FROM public.cloud_deals', 'DELETE FROM public.cloud_messages']),
+      ...before('cloud_off_purge', 'FOR UPDATE SKIP LOCKED', ['DELETE FROM public.cloud_messages']),
+    ]).toEqual([]);
   });
 
   it('the impersonation refusal comes before every write in the setter', () => {
