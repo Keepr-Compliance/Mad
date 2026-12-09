@@ -929,10 +929,10 @@ input 8af27b4237ccb85c076a82f1b25fec3d supabase/tests/backlog-4271-s3a/harness-s
 input 4e96c9a849378b4742527928954b961c supabase/tests/backlog-4271-s3a/harness-s3b-controls-window_from_row.sql
 input b0f3555e8db5b57c8ce700be044ece65 supabase/tests/backlog-4271-s3a/harness-s3b-controls-window_one_channel.sql
 input 80f7dfc86ef9525936c6979837d3ed99 supabase/tests/backlog-4271-s3a/harness-s3b-r0.sql
-input eed098b072b2a5f61997e8b3718a4ad6 supabase/tests/backlog-4271-s3a/harness-s3b-rollback-a-first.sql
-input 515e0165c60876b5936b0614173f48ff supabase/tests/backlog-4271-s3a/harness-s3b-rollback-alone.sql
+input 1258e982b80b6d9ddb80a5ba7aa347d4 supabase/tests/backlog-4271-s3a/harness-s3b-rollback-a-first.sql
+input f8bb4381cfd22edf292f95bd4514ed94 supabase/tests/backlog-4271-s3a/harness-s3b-rollback-alone.sql
 input 95ee8b3d3b8b8530d0051cd13181f1f3 supabase/tests/backlog-4271-s3a/harness-s3b-rollback-order.sql
-input b6cf1c73b25f92dee0a529aa1dd18161 supabase/tests/backlog-4271-s3a/harness-s3b-rollback-rows.sql
+input ab3143c0903382b0b1dc9910071b89a6 supabase/tests/backlog-4271-s3a/harness-s3b-rollback-rows.sql
 input 3194671fc1b60d744f84270982c35f76 supabase/tests/backlog-4271-s3a/harness-s3b-rollback.sql
 input 6b201a926cb359548ce6419d22f60e44 supabase/tests/backlog-4271-s3a/lib/ddl.sql
 input 2a6cb2e15fa4c92f51af0f252f847f9f supabase/tests/backlog-4271-s3a/lib/functions.sql

@@ -56,3 +56,7 @@ C6 variants: `clean`, `grant_writer_anon`, `grant_erase_authenticated`, `arm_pub
 Pairs: `scope-vs-deal`, `deal-vs-scope`, `scope-vs-off`, `off-vs-scope`, `scope-vs-lower`, `lower-vs-scope`, `erase-vs-resend`, `resend-vs-erase`.
 
 Which named production final runs last after this migration: `final-s3a2`.
+
+Declaration: the stage files of `backlog-4271-m1` and `backlog-4271-m2` that pin a body this migration replaces
+(`git grep -l` of the two old md5s above: 28 and 17 files at the branch point) describe the database before 20261209110000; they
+are not sent to a database that holds it. Their bytes are unchanged (the m1 files exempted by result_detail.py keep theirs).

@@ -33,7 +33,7 @@ describe('BACKLOG-4271 S3-A: the harness folder is in every list', () => {
     expect(shared).not.toBeNull();
     expect((shared as RegExpExecArray)[1]).toContain(`'${FOLDER}'`);
     const dbwide = t.slice(t.indexOf('DBWIDE = {'), t.indexOf('}', t.indexOf('DBWIDE = {')));
-    expect(dbwide).toContain(`'${FOLDER}': ['cloud_off_purge', 'cloud_account_notice_claim', 'pg_temp.purge']`);
+    expect(dbwide).toContain(`'${FOLDER}': ['cloud_off_purge', 'cloud_account_notice_claim', 'pg_temp.purge', 'cloud_scope_erase_owners', 'pg_temp.own']`);
   });
 
   it('the call-shape declaration of its files and two-session files', () => {

@@ -1242,6 +1242,10 @@ C6 variants: {', '.join(f'`{v}`' for v in C6_VARIANTS)}. Rollback stages: {', '.
 Pairs: {', '.join(f'`{k}`' for k in TSB_PAIRS)}.
 
 Which named production final runs last after this migration: `final-s3a2`.
+
+Declaration: the stage files of `backlog-4271-m1` and `backlog-4271-m2` that pin a body this migration replaces
+(`git grep -l` of the two old md5s above: 28 and 17 files at the branch point) describe the database before {V}; they
+are not sent to a database that holds it. Their bytes are unchanged (the m1 files exempted by result_detail.py keep theirs).
 """
 
 
