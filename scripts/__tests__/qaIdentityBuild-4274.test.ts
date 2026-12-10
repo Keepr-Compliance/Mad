@@ -629,7 +629,7 @@ describe("BACKLOG-4274 P5c QA-identity build", () => {
         ["-e", "require(process.argv[1]).createPackage(process.argv[2], process.argv[3]).catch((e) => { console.error(e); process.exit(1); })", ASAR_MODULE, src, dest],
         { encoding: "utf8" },
       );
-      if (r.status !== 0) throw new Error(`asar pack failed (status ${r.status}): ${r.stderr}`);
+      if (r.status !== 0) throw new Error(`asar pack failed (status ${r.status}, signal ${r.signal}, error ${r.error}): ${r.stderr}`);
     }
 
     interface Fixture {
