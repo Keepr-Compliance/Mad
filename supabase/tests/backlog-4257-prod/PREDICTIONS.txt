@@ -2,10 +2,17 @@
 # `gen.py report <answer>` is OK only when every line below holds; anything else (including a refusal) is FAIL.
 answer      an ERROR whose message starts with 'STAGE4257_RESULT ' and carries one JSON object (no error = COMMITTED: stop)
 state       one of pre | applied | no4219 (reported; each is accepted)
-green       postcheck_green = {"row": {"postcheck": "ok", "report_only": ""}}
+green       postcheck_green = {"row": {"postcheck": "ok", "report_only": <R>}} (every MUST HOLD line holds). <R> is reported
+            verbatim and not required: predicted '' (service_role EXECUTE on both functions), but that grant was measured
+            on the hosted test database only, never on the dry-run (NAS) database.
 variant     variant_applied_md5 = f4b5beaac77f3f2ce2999cd9767f09cd; variant_restored = true
-red         postcheck_red = {"error": "invalid input syntax for type integer: \"POSTCHECK 20261117120000 FAILED: fn_md5 public._learn_pilot_signals_invalid(jsonb): want 6ef77f84f712c93d2b6433e5178f9d30, got f4b5beaac77f3f2ce2999cd9767f09cd || REPORT ONLY: none\""}
-final       final_after equals final_mid (state no4219) or final_before (states pre, applied): the migration changes
-            nothing the closing final reads. Its text is not predicted here; it is reported verbatim.
+red         postcheck_red = {"error": "invalid input syntax for type integer: "POSTCHECK 20261117120000 FAILED: fn_md5 public._learn_pilot_signals_invalid(jsonb): want 6ef77f84f712c93d2b6433e5178f9d30, got f4b5beaac77f3f2ce2999cd9767f09cd || REPORT ONLY: <R or none>""}: exactly one MUST HOLD line fails (the
+            variant's body md5) and the REPORT ONLY part is the green run's <R> ('none' when <R> is '').
+final       each closing-final answer is either {"row": {"postcheck": "ok", ...}} or an error starting
+            'invalid input syntax for type integer: "POSTCHECK final-4268 FAILED: '; and final_after equals final_mid (state no4219) or final_before (states pre, applied): the
+            migration changes nothing the closing final reads. Text reported verbatim. Expected on the dry-run database (from
+            backlog-4268/README.md, "Part B step 6", not re-measured): FAILED with the four inactive cron jobs
+            (cloud-blob-erase, cloud-todo-purge, mcp-message-reads-prune, mcp-unused-client-prune) and REPORT ONLY the
+            server-role grants on submission_checklist_items; no line naming learn_pilot.
 ledger      ledger_inserted = true in states pre and no4219, false in state applied
 md5         postcheck-20261117120000.sql 6d36eb76b6afa488668b6d229c58fea2; stage-4257-nas.sql a0e121a655085c7e0caba2ea249f17ee
