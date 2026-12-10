@@ -1640,10 +1640,10 @@ input 313be19cb58881f3fca0319888261e51 supabase/tests/backlog-4271-w/two-session
 input 8be4390f006c3f4baf01f1d2007d297e supabase/tests/backlog-4271-w/two-session/wbp-s2.sql
 input 204add9b12718f1b7314620ae5cc037d supabase/tests/backlog-4271-w/two-session/wbp-setup.sql
 input 9635f2c5ac3103c74357dc6ef5a4ecba supabase/tests/backlog-4271-w/two-session/wbp-teardown.sql
-input 80b0fb5c31ea643685b077b33bfdbfbe supabase/tests/backlog-4272-rehearsal/c0-structure.sql
+input 124237939df24569a5b4c1eaab4ebc82 supabase/tests/backlog-4272-rehearsal/c0-structure.sql
 input a97330ffc902f0d06348ddac84982c3e supabase/tests/backlog-4272-rehearsal/c1-block-b.sql
 input fa35929be7f8e9491d9312bc25d2b648 supabase/tests/backlog-4272-rehearsal/c2-block-c.sql
-input 0dd5382b089d960124fa0f0f397f0818 supabase/tests/backlog-4272-rehearsal/c3-block-d.sql
+input caade5dcc64f5093af44dc2a9edb5f0e supabase/tests/backlog-4272-rehearsal/c3-block-d.sql
 input b61843832550dd57d747ce37c2322c37 supabase/tests/backlog-4272-rehearsal/c4-block-e.sql
 input a9228b55e2fb5e63f5006c7c5473b58e supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql
 input 31a960e5843482cf2c6faa7ada54c2d7 supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql
