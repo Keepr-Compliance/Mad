@@ -999,8 +999,9 @@ C6_VARIANTS = ['clean'] + list(C6)
 # 'pc-index-owner-only' builds the scan index without its expression key and must be refused by that post-check.
 PROD_PC = 'supabase/tests/backlog-4263-prod/postcheck-20261209110000.sql'
 IDX_DDL = 'ON public.cloud_messages (owner_user_id, (coalesce(sent_at, received_at)))'
-once(MIGRATION, IDX_DDL, 'scan index DDL')
-PC = {'pc-clean': MIGRATION, 'pc-index-owner-only': MIGRATION.replace(IDX_DDL, 'ON public.cloud_messages (owner_user_id)')}
+once(APPLY, IDX_DDL, 'scan index DDL')
+# the apply text (the migration and its ledger row: the production post-check requires the ledger row)
+PC = {'pc-clean': APPLY, 'pc-index-owner-only': APPLY.replace(IDX_DDL, 'ON public.cloud_messages (owner_user_id)')}
 PC_EXPECT = {'pc-index-owner-only': 'POSTCHECK 20261209110000 FAILED: index cloud_messages_scope_owner_idx: want'}
 
 
@@ -1474,7 +1475,9 @@ def report(raw, stage, fix_raw=None):
         ok = st == 'P0001' and text.startswith('S3B_PC pc-clean passed')
         return ok, (f'OK {stage}' if ok else f'NOT OK {stage}: {st} {text[:300]}')
     if stage in PC_EXPECT:
-        ok = st == '22P02' and PC_EXPECT[stage] in text
+        # the index entry must be the ONLY must-hold failure (entries are joined by ' | ' before ' || REPORT ONLY')
+        must = text.split('FAILED: ', 1)[1].split(' || REPORT ONLY', 1)[0] if 'FAILED: ' in text else ''
+        ok = st == '22P02' and PC_EXPECT[stage] in text and ' | ' not in must and must.startswith('index cloud_messages_scope_owner_idx: want')
         return ok, (f'OK {stage}' if ok else f'NOT OK {stage}: {st} {text[:300]}')
     if stage in RB_EXPECT:
         ok = st == 'P0001' and 'REFUSED, nothing changed' in text and RB_EXPECT[stage] in text
@@ -1632,6 +1635,10 @@ def selftest(green_ok=False):
     b05 = REAL_B05 + '\nkt-sql: HTTP 400\n'
     cases.append(('pc: the REAL b05 refusal read as pc-clean', report(b05, 'pc-clean')[0], False))
     cases.append(('pc: the REAL b05 refusal read as pc-index-owner-only (the same refusal)', report(b05, 'pc-index-owner-only')[0], True))
+    b05l = REAL_B05.replace('partial=true || REPORT ONLY', 'partial=true | ledger row 20261209110000: want true, got false || REPORT ONLY') + '\nkt-sql: HTTP 400\n'
+    assert b05l != b05
+    cases.append(('pc: the REAL b05 shape plus a ledger entry read as pc-index-owner-only', report(b05l, 'pc-index-owner-only')[0], False))
+    cases.append(('pc: the REAL b05 shape plus a ledger entry read as pc-clean', report(b05l, 'pc-clean')[0], False))
     cases.append(('pc-clean passed', report(env('S3B_PC pc-clean passed'), 'pc-clean')[0], True))
     cases.append(('pc-index-owner-only not refused', report(env('S3B_PC pc-index-owner-only passed'), 'pc-index-owner-only')[0], False))
     real24 = REAL_P24_R0 + '\n'
