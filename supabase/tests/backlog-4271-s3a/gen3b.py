@@ -716,10 +716,10 @@ UNITS = [
          "      PERFORM pg_temp.run('RD', 'dry_run', 'ok', interval '30 minutes', false);\n"
          "      a := pg_temp.call_as(pg_temp.f('A'), format('SELECT public.cloud_scope_erase(%L::uuid, %L::uuid, false, 10)', pg_temp.s('RUNOK'), pg_temp.s('A')), 'authenticated');\n"
          "      b := pg_temp.call_claim('service_role', 'authenticated', format('SELECT public.cloud_scope_erase(%L::uuid, %L::uuid, false, 10)', pg_temp.s('RUNOK'), pg_temp.s('A')));\n"
-         "      c_own := pg_temp.call_claim('service_role', 'authenticated', format('SELECT public.cloud_scope_erase_owners(%L::uuid, false)', pg_temp.s('RUNOK'))) LIKE 'ERR 42501%';\n"
+         "      c_own := pg_temp.call_claim('service_role', 'authenticated', format('SELECT public.cloud_scope_erase_owners(%L::uuid, false)', pg_temp.s('RUNOK'))) LIKE 'ERR 42501 service_role only%';\n"
          "      d_mode := pg_temp.call_as(NULL, format('SELECT public.cloud_scope_erase(%L::uuid, %L::uuid, true, 10)', pg_temp.s('RUNOK'), pg_temp.s('A')), 'service_role');\n"
          "      x := pg_temp.er('RD', 'A', true, 10);\n      y := pg_temp.mrec('A', 'fx4271s3b-dr');\n",
-         "a LIKE 'ERR 42501%' AND b LIKE 'ERR 42501%' AND c_own AND d_mode LIKE 'ERR 22023%' AND x ->> 'state' = 'dry_run'"
+         "a LIKE 'ERR 42501%' AND b LIKE 'ERR 42501 service_role only%' AND c_own AND d_mode LIKE 'ERR 22023%' AND x ->> 'state' = 'dry_run'"
          " AND (x ->> 'aged')::int = 1 AND y ->> 'scope' = 'all'",
          "jsonb_build_object('a', left(a, 40), 'b', left(b, 40), 'c_own', c_own, 'd_mode', left(d_mode, 40), 'x', x)"),
     # C-V3-READ: a deal-less copy is not readable through the AI-app readers (positive control: the deal message is)
@@ -813,7 +813,7 @@ MUTANTS = {
                    "the row looked up by computer and key without the owner (the other owner's row taken first)", ['W_OWN']),
     'no_stale_rule': ('cloud_upsert_scope_messages', [(' AND cur.scope_written_at >= s.scope_raised_at\n', '\n')],
                       'status from the stored scope version alone (a re-raised copy stays hidden for good)', ['STALE1_restamp']),
-    'list_no_stale': ('cloud_list_install_rows', [("            OR m.scope_written_at < (SELECT s.scope_raised_at FROM public.cloud_autosave_settings s WHERE s.user_id = v_uid),\n", '')],
+    'list_no_stale': ('cloud_list_install_rows', [("\n                            OR m.scope_written_at < (SELECT s.scope_raised_at FROM public.cloud_autosave_settings s WHERE s.user_id = v_uid),\n", ',\n')],
                       'the list shows a stale copy as live (the desktop never re-sends it)', ['STALE1_restamp']),
     'list_no_owner': ('cloud_list_install_rows', [('             WHERE m.owner_user_id = v_uid                                                    /*OWNER:scope_list*/\n               AND m.source_install_id',
                                                    '             WHERE m.source_install_id')],
@@ -882,6 +882,46 @@ def mutant_stmt(k):
     return s
 
 
+_CONT = {'AND', 'OR', 'NOT', 'IS', 'IN', 'THEN', 'ELSE', 'WHEN', 'END', 'SELECT', 'FROM', 'WHERE', 'BY', 'ON', 'AS', 'LIMIT',
+         'ORDER', 'GROUP', 'SET', 'INTO', 'VALUES', 'RETURNING', 'USING', 'JOIN', 'LOOP', 'IF', 'BEGIN', 'DECLARE', 'CASE',
+         'FILTER', 'OVER', 'DISTINCT', 'WITH', 'FOR', 'UPDATE', 'DELETE', 'INSERT', 'PERFORM', 'RETURN', 'RAISE', 'EXCEPTION',
+         'ELSIF', 'NULL;', 'LIKE', 'BETWEEN', 'EXISTS', 'ANY', 'ALL', 'ASC', 'DESC', 'SKIP', 'LOCKED', 'STRICT', 'CONTINUE'}
+
+
+def _bare(t):
+    t = re.sub(r'--[^\n]*', lambda m: ' ' * len(m.group(0)), t)
+    t = re.sub(r'/\*.*?\*/', lambda m: ' ' * len(m.group(0)), t, flags=re.S)
+    return re.sub(r"'(?:[^']|'')*'", lambda m: "'" + 'x' * (len(m.group(0)) - 2) + "'", t)
+
+
+def mutant_shape_problems(k):
+    """what a mutant edit can break without a parser: unbalanced parentheses in the mutated statement, or two expressions
+    joined at an edit point with no operator, comma or keyword between them (the a26 shape: 'IS NULL' then 'false)').
+    It cannot see type errors, unknown names, or a wrong token away from an edit point."""
+    fn, edits, _w, _u = MUTANTS[k]
+    out, st = [], STMT[fn]
+    for a, b in edits:
+        i = st.index(a)
+        st = st[:i] + b + st[i + len(a):]
+        bare = _bare(st)
+        for j in sorted({i, i + len(b)}):
+            left = re.findall(r"[A-Za-z_0-9.]+|'[^']*'|[^\sA-Za-z_0-9.']", bare[:j])
+            right = re.findall(r"[A-Za-z_0-9.]+|'[^']*'|[^\sA-Za-z_0-9.']", bare[j:])
+            if not left or not right:
+                continue
+            l, r = left[-1], right[0]
+            lw = re.fullmatch(r"[A-Za-z_0-9.]+|'[^']*'|\)", l) and l.upper() not in _CONT
+            # a word then '(' is a call; '(' counts only after ')' or a literal
+            rw = (re.fullmatch(r"[A-Za-z_0-9.]+|'[^']*'", r) and r.upper() not in _CONT) or (r == '(' and (l == ')' or l.startswith("'")))
+            if lw and rw:
+                out.append(f'mutant {k}: {l!r} then {r!r} with no separator at an edit point')
+    bare = _bare(body(st))
+    if bare.count('(') != bare.count(')'):
+        out.append(f'mutant {k}: unbalanced parentheses')
+    return out
+
+
+assert not [p for k in MUTANTS for p in mutant_shape_problems(k)], [p for k in MUTANTS for p in mutant_shape_problems(k)]
 MUT_MD5 = {k: md5(body(mutant_stmt(k))) for k in MUTANTS}
 for _k in MUTANTS:
     assert MUT_MD5[_k] != BODY_MD5[MUTANTS[_k][0]], _k
@@ -1647,6 +1687,15 @@ def selftest(green_ok=False):
             ('an unsubstituted template token (the first real run, a11)', f'{REL}/harness-s3b-controls-fix.sql',
              "AND b ->> 'ok' = 'true' AND b ->> 'changed' = 'true'", "AND b {OK} AND b ->> 'changed' = 'true'"),
             ('an unsubstituted token in a migration', MIG, '/*SCOPEW:no_date*/', '/*SCOPEW:no_date*/ {E}')]
+    # the mutant shape rule on the a26 edit (the real failure: the line removed with its comma, 'IS NULL' then 'false)')
+    _saved = MUTANTS['list_no_stale']
+    MUTANTS['list_no_stale'] = ('cloud_list_install_rows', [("            OR m.scope_written_at < (SELECT s.scope_raised_at FROM public.cloud_autosave_settings s WHERE s.user_id = v_uid),\n", '')], '', [])
+    if not mutant_shape_problems('list_no_stale'):
+        bad.append('static mutation mutant shape (a26 list_no_stale): no rule red')
+    MUTANTS['list_no_stale'] = ('cloud_list_install_rows', [('(SELECT s.scope_raised_at FROM', '((SELECT s.scope_raised_at FROM')], '', [])
+    if not mutant_shape_problems('list_no_stale'):
+        bad.append('static mutation mutant shape (unbalanced parenthesis): no rule red')
+    MUTANTS['list_no_stale'] = _saved
     # the jsonb-assignment rule on the a12 unit text (real failure shape: RETURNING pg_temp.put(...) INTO STRICT a, a jsonb)
     a12 = [u.replace("RETURNING id INTO STRICT ru;", "RETURNING pg_temp.put('RU', id) INTO STRICT a;") for u in UNITS]
     if a12 == UNITS or not jsonb_assign_problems(a12):

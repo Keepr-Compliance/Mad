@@ -2159,11 +2159,11 @@ BEGIN
       PERFORM pg_temp.run('RD', 'dry_run', 'ok', interval '30 minutes', false);
       a := pg_temp.call_as(pg_temp.f('A'), format('SELECT public.cloud_scope_erase(%L::uuid, %L::uuid, false, 10)', pg_temp.s('RUNOK'), pg_temp.s('A')), 'authenticated');
       b := pg_temp.call_claim('service_role', 'authenticated', format('SELECT public.cloud_scope_erase(%L::uuid, %L::uuid, false, 10)', pg_temp.s('RUNOK'), pg_temp.s('A')));
-      c_own := pg_temp.call_claim('service_role', 'authenticated', format('SELECT public.cloud_scope_erase_owners(%L::uuid, false)', pg_temp.s('RUNOK'))) LIKE 'ERR 42501%';
+      c_own := pg_temp.call_claim('service_role', 'authenticated', format('SELECT public.cloud_scope_erase_owners(%L::uuid, false)', pg_temp.s('RUNOK'))) LIKE 'ERR 42501 service_role only%';
       d_mode := pg_temp.call_as(NULL, format('SELECT public.cloud_scope_erase(%L::uuid, %L::uuid, true, 10)', pg_temp.s('RUNOK'), pg_temp.s('A')), 'service_role');
       x := pg_temp.er('RD', 'A', true, 10);
       y := pg_temp.mrec('A', 'fx4271s3b-dr');
-      res := res || jsonb_build_object('CALLER_DRY', pg_temp.pass(a LIKE 'ERR 42501%' AND b LIKE 'ERR 42501%' AND c_own AND d_mode LIKE 'ERR 22023%' AND x ->> 'state' = 'dry_run' AND (x ->> 'aged')::int = 1 AND y ->> 'scope' = 'all', left((jsonb_build_object('a', left(a, 40), 'b', left(b, 40), 'c_own', c_own, 'd_mode', left(d_mode, 40), 'x', x))::text, 900)));
+      res := res || jsonb_build_object('CALLER_DRY', pg_temp.pass(a LIKE 'ERR 42501%' AND b LIKE 'ERR 42501 service_role only%' AND c_own AND d_mode LIKE 'ERR 22023%' AND x ->> 'state' = 'dry_run' AND (x ->> 'aged')::int = 1 AND y ->> 'scope' = 'all', left((jsonb_build_object('a', left(a, 40), 'b', left(b, 40), 'c_own', c_own, 'd_mode', left(d_mode, 40), 'x', x))::text, 900)));
       RAISE EXCEPTION 'undo-unit';
     END;
   EXCEPTION WHEN OTHERS THEN
@@ -2242,6 +2242,6 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('LIMIT_SWEEP', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
-  RAISE EXCEPTION 'S3B_CONTROLS %', jsonb_build_object('mode', 'w_no_owner', 'build', '8e9eee2e25e4a8c030239a18836950ec', 'units', res)::text;
+  RAISE EXCEPTION 'S3B_CONTROLS %', jsonb_build_object('mode', 'w_no_owner', 'build', '68c7350714e59b46ce58a674803bb395', 'units', res)::text;
 END
 $units$;

@@ -1735,8 +1735,8 @@ BEGIN
            count(*)::integer, (array_agg(x.id ORDER BY x.id DESC))[1]
       INTO v_rows, v_n, v_last
       FROM (SELECT m.id, m.channel_kind, m.local_message_id, m.scope_content_hash, m.scope_version,
-                   coalesce(m.removed_at IS NOT NULL OR m.scope_written_at IS NULL
-                                            false) AS removed                                                  /*LIST:scope_stale*/
+                   coalesce(m.removed_at IS NOT NULL OR m.scope_written_at IS NULL,
+                            false) AS removed                                                  /*LIST:scope_stale*/
               FROM public.cloud_messages m
              WHERE m.owner_user_id = v_uid                                                    /*OWNER:scope_list*/
                AND m.source_install_id = p_source_install_id AND m.scope_reason = 'all'
@@ -1780,7 +1780,7 @@ BEGIN
 END $f$;
 DO $mut$
 BEGIN
-  IF (SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)')) IS DISTINCT FROM '234c2e3ed8c6d9a979d0767d8f7b79b6' THEN
+  IF (SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)')) IS DISTINCT FROM '90f9d96b9f3d8fd872128e3cb579d285' THEN
     RAISE EXCEPTION 'MUTANT list_no_stale NOT APPLIED';
   END IF;
 END
@@ -2083,11 +2083,11 @@ BEGIN
       PERFORM pg_temp.run('RD', 'dry_run', 'ok', interval '30 minutes', false);
       a := pg_temp.call_as(pg_temp.f('A'), format('SELECT public.cloud_scope_erase(%L::uuid, %L::uuid, false, 10)', pg_temp.s('RUNOK'), pg_temp.s('A')), 'authenticated');
       b := pg_temp.call_claim('service_role', 'authenticated', format('SELECT public.cloud_scope_erase(%L::uuid, %L::uuid, false, 10)', pg_temp.s('RUNOK'), pg_temp.s('A')));
-      c_own := pg_temp.call_claim('service_role', 'authenticated', format('SELECT public.cloud_scope_erase_owners(%L::uuid, false)', pg_temp.s('RUNOK'))) LIKE 'ERR 42501%';
+      c_own := pg_temp.call_claim('service_role', 'authenticated', format('SELECT public.cloud_scope_erase_owners(%L::uuid, false)', pg_temp.s('RUNOK'))) LIKE 'ERR 42501 service_role only%';
       d_mode := pg_temp.call_as(NULL, format('SELECT public.cloud_scope_erase(%L::uuid, %L::uuid, true, 10)', pg_temp.s('RUNOK'), pg_temp.s('A')), 'service_role');
       x := pg_temp.er('RD', 'A', true, 10);
       y := pg_temp.mrec('A', 'fx4271s3b-dr');
-      res := res || jsonb_build_object('CALLER_DRY', pg_temp.pass(a LIKE 'ERR 42501%' AND b LIKE 'ERR 42501%' AND c_own AND d_mode LIKE 'ERR 22023%' AND x ->> 'state' = 'dry_run' AND (x ->> 'aged')::int = 1 AND y ->> 'scope' = 'all', left((jsonb_build_object('a', left(a, 40), 'b', left(b, 40), 'c_own', c_own, 'd_mode', left(d_mode, 40), 'x', x))::text, 900)));
+      res := res || jsonb_build_object('CALLER_DRY', pg_temp.pass(a LIKE 'ERR 42501%' AND b LIKE 'ERR 42501 service_role only%' AND c_own AND d_mode LIKE 'ERR 22023%' AND x ->> 'state' = 'dry_run' AND (x ->> 'aged')::int = 1 AND y ->> 'scope' = 'all', left((jsonb_build_object('a', left(a, 40), 'b', left(b, 40), 'c_own', c_own, 'd_mode', left(d_mode, 40), 'x', x))::text, 900)));
       RAISE EXCEPTION 'undo-unit';
     END;
   EXCEPTION WHEN OTHERS THEN
@@ -2166,6 +2166,6 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('LIMIT_SWEEP', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
-  RAISE EXCEPTION 'S3B_CONTROLS %', jsonb_build_object('mode', 'list_no_stale', 'build', '8e9eee2e25e4a8c030239a18836950ec', 'units', res)::text;
+  RAISE EXCEPTION 'S3B_CONTROLS %', jsonb_build_object('mode', 'list_no_stale', 'build', '68c7350714e59b46ce58a674803bb395', 'units', res)::text;
 END
 $units$;
