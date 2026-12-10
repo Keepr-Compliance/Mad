@@ -322,10 +322,18 @@ VALUES ('{V}', '{NAME}', ARRAY[]::text[]);
 
 # Rollback: bodies first (catalogue only), so a database without this migration is refused before a new column is named;
 # then any level-'all' copy (it depends on this migration's writer and erase) refuses.
+# S3-B V_4a (BACKLOG-4271 PR-B1) depends on this migration: this rollback refuses while V_4a's ledger row or its helper
+# exists. The version is a PLACEHOLDER until claimed; gen4a.py asserts V4A_DEPENDENT equals its version (re-stamp both).
+V4A_DEPENDENT = '20261210110000'
 RB_PRE = f"""DO $pre4271s3brb$
 DECLARE bad text[] := '{{}}'; v text;
 BEGIN
 {chr(10).join(f"  v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{FN[n][0]}'));{chr(10)}  IF v IS DISTINCT FROM '{BODY_MD5[n]}' THEN bad := bad || ('{n} ' || coalesce(v, 'missing')); END IF;" for n in FN)}
+  -- {V4A_DEPENDENT} (S3-B V_4a; V_4b builds on this migration and refuses V_4a's rollback while applied): refused while it is applied
+  IF pg_catalog.to_regprocedure('public._mcp_scope_account_of(uuid)') IS NOT NULL
+     OR EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '{V4A_DEPENDENT}') THEN
+    bad := bad || '{V4A_DEPENDENT} is applied: roll it back first'::text;
+  END IF;
   -- bodies first: a database without {V} (its columns absent) is refused here, before any statement names a new column
   IF cardinality(bad) > 0 THEN
     RAISE EXCEPTION 'ROLLBACK {V} REFUSED, nothing changed: %', bad;
