@@ -26,7 +26,12 @@ jest.mock('@/lib/supabase/service', () => ({
     return db.service;
   },
 }));
-jest.mock('@/lib/email/graph-client', () => ({ getGraphClient: () => ({ api: () => ({ post: (...a: unknown[]) => mockPost(...a) }) }) }));
+// The real graph-client.ts runs (its credentials check included); only the SDK under it is replaced.
+jest.mock('@azure/identity', () => ({ ClientSecretCredential: jest.fn() }));
+jest.mock('@microsoft/microsoft-graph-client', () => ({
+  Client: { initWithMiddleware: () => ({ api: () => ({ post: (...a: unknown[]) => mockPost(...a) }) }) },
+}));
+jest.mock('@microsoft/microsoft-graph-client/authProviders/azureTokenCredentials', () => ({ TokenCredentialAuthenticationProvider: jest.fn() }));
 jest.mock('@sentry/nextjs', () => {
   const call = (k: string) => (...a: unknown[]) => (mockSentry.module[k] as (...x: unknown[]) => unknown)(...a);
   return { captureMessage: call('captureMessage'), captureException: call('captureException'), addBreadcrumb: call('addBreadcrumb'), getClient: call('getClient'), flush: call('flush') };
@@ -76,8 +81,23 @@ const graphRefuses = (statusCode: number) => mockPost.mockRejectedValue(Object.a
 const sentryCalls: unknown[] = [];
 
 /** One entry per log/signal call site (driver, alert module, and send-email on the notice path). */
+const setCredentials = (on: boolean) => {
+  for (const k of ['AZURE_TENANT_ID', 'AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET']) {
+    if (on) process.env[k] = 'set-for-test';
+    else delete process.env[k];
+  }
+};
+/** PostgreSQL's check-violation message text (the message part only; PostgREST puts the row in `details`). */
+const CHECK_VIOLATION = { code: '23514', message: 'new row for relation "email_delivery_log" violates check constraint "email_delivery_log_status_check"', details: `Failing row contains (${ADDRESS_A})` };
+
 const SCENARIOS: Array<[string, () => Promise<void>]> = [
+  // first: graph-client.ts warns once per process when the credentials are missing
+  ['mail not configured (graph-client credentials missing)', async () => (setCredentials(false), due(), await connect(), setCredentials(true))],
   ['sent on the real sendEmail', async () => (due(), await connect())],
+  ['delivery-log insert refused', async () => (due(), (db.override['insert:email_delivery_log'] = () => ({ error: CHECK_VIOLATION })), await connect())],
+  ['delivery-log insert throws', async () => (due(), (db.override['insert:email_delivery_log'] = () => { throw new Error(ADDRESS_A); }), await connect())],
+  ['old database: enqueue refused', async () => ((db.override[FN.list] = () => ({ data: null, error: missingFunction(FN.list) })), due(), graphRefuses(503), (db.override['insert:email_delivery_queue'] = () => ({ error: { ...CHECK_VIOLATION, message: CHECK_VIOLATION.message.replace(/email_delivery_log/g, 'email_delivery_queue') } })), await connect())],
+  ['old database: enqueue throws', async () => ((db.override[FN.list] = () => ({ data: null, error: missingFunction(FN.list) })), due(), graphRefuses(503), (db.override['insert:email_delivery_queue'] = () => { throw new Error('fetch failed'); }), await connect())],
   ['Graph 503 -> first failure, provider stop, send-email status line', async () => (due(), graphRefuses(503), await connect())],
   ['Graph 400 on the move route', async () => (db.add('move', ID.m1, USER_A, BASE - MIN), graphRefuses(400), await move())],
   ['old database: list missing, Graph 503 -> generic queue', async () => ((db.override[FN.list] = () => ({ data: null, error: missingFunction(FN.list) })), due(), graphRefuses(503), await connect())],
@@ -139,6 +159,10 @@ const LOG_LINES = [
   '[security-notice] gave_up connect attempts',
   '[security-notice] signal_threw',
   '[Email] Graph API error sending email, status',
+  '[Email] email_delivery_log insert refused (23514)',
+  '[Email] email_delivery_log insert threw',
+  '[Email] Failed to enqueue email for retry:',
+  '[Email] enqueueEmail threw:',
 ];
 
 const SIGNAL_CODES = [
@@ -166,6 +190,7 @@ const emittedSignals = new Set<string>();
 beforeAll(async () => {
   process.env.CRON_SECRET = SECRET;
   process.env.EMAIL_SENDER_ADDRESS = 'sender@example.test';
+  setCredentials(true);
   jest.useFakeTimers({ now: BASE });
   for (const level of ['log', 'info', 'warn', 'error'] as const) {
     jest.spyOn(console, level).mockImplementation((...a: unknown[]) => void consoleCalls.push(a));
@@ -208,8 +233,15 @@ describe('C-NOPII: nothing personal in any log line or Sentry call', () => {
     for (const c of sentryCalls) expect([c, JSON.stringify(c)]).toEqual([c, expect.not.stringContaining(secret)]);
   });
 
-  it('a notice send leaves no breadcrumb and reports no exception to Sentry', () => {
-    expect(sentryCalls.filter((c) => (c as unknown[])[0] !== 'captureMessage')).toEqual([]);
+  it('a notice send leaves no breadcrumb; the only exception report is the old-database enqueue throw (queue.ts, today)', () => {
+    expect(sentryCalls.filter((c) => (c as unknown[])[0] === 'addBreadcrumb')).toEqual([]);
+    expect(sentryCalls.filter((c) => (c as unknown[])[0] === 'captureException').map((c) => (c as unknown[])[2])).toEqual([{ tags: { email_stage: 'enqueue' } }]);
+  });
+
+  it('the send-path Sentry messages were driven: credentials missing, log insert refused and threw, enqueue refused', () => {
+    const msgs = sentryCalls.filter((c) => (c as unknown[])[0] === 'captureMessage').map((c) => (c as unknown[])[1]);
+    for (const m of ['Graph API credentials missing — email delivery will fail', 'email_delivery_log insert refused', 'email_delivery_log insert threw', 'Failed to enqueue email for retry'])
+      expect(msgs).toContain(m);
   });
 });
 

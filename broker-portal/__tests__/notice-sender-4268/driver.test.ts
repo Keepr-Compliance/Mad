@@ -460,7 +460,7 @@ describe('the account configuration: data only, no caller', () => {
       for (const e of readdirSync(d, { withFileTypes: true })) {
         const p = path.join(d, e.name);
         if (e.isDirectory()) walk(p);
-        else if (/\.(ts|tsx)$/.test(e.name) && /ACCOUNT_NOTICE_CONFIG|cloud_account_notice_claim/.test(readFileSync(p, 'utf8'))) hits.push(path.relative(ROOT, p));
+        else if (/\.(ts|tsx)$/.test(e.name) && /ACCOUNT_NOTICE_CONFIG|cloud_account_notice_claim/.test(readFileSync(p, 'utf8'))) hits.push(path.relative(ROOT, p).split(path.sep).join('/'));
       }
     };
     for (const d of ['app', 'lib']) if (existsSync(path.join(ROOT, d))) walk(path.join(ROOT, d));
@@ -479,7 +479,7 @@ describe('owner items: one place each', () => {
     }
   };
   for (const d of ['app', 'lib', 'components']) if (existsSync(path.join(ROOT, d))) walk(path.join(ROOT, d));
-  const using = (needle: string) => files.filter((f) => readFileSync(f, 'utf8').includes(needle)).map((f) => path.relative(ROOT, f));
+  const using = (needle: string) => files.filter((f) => readFileSync(f, 'utf8').includes(needle)).map((f) => path.relative(ROOT, f).split(path.sep).join('/'));
 
   it('Q3 and Q2 build defaults are false and read nowhere (nothing built for them)', () => {
     expect(NOTICE_GAVEUP_SHOWN_TO_PERSON).toBe(false);

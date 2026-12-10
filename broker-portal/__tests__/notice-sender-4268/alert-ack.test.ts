@@ -118,6 +118,36 @@ describe('C-ACK-TRANSPORT: the six cases of plan rev 3 §C.9, with the real SDK'
   });
 });
 
+describe("the portal's own server Sentry options (sentry.server.config.ts beforeSend scrubber)", () => {
+  /** The options sentry.server.config.ts passes to init, captured without initialising anything. */
+  function portalOptions(): Record<string, unknown> {
+    let captured: Record<string, unknown> = {};
+    jest.isolateModules(() => {
+      jest.doMock('@sentry/nextjs', () => ({ ...jest.requireActual('@sentry/nextjs'), init: (o: Record<string, unknown>) => (captured = o) }));
+      require('../../sentry.server.config');
+      jest.dontMock('@sentry/nextjs');
+    });
+    return captured;
+  }
+
+  it('the fatal give-up event survives the portal scrubber and a 200 acknowledges it', async () => {
+    const opts = portalOptions();
+    expect(typeof opts.beforeSend).toBe('function');
+    const kept: unknown[] = [];
+    const l = load([200], {
+      dsn: DSN,
+      beforeSend: (e) => {
+        const out = (opts.beforeSend as (x: unknown, h: unknown) => unknown)(e, {});
+        kept.push(out);
+        return out;
+      },
+    });
+    expect(await l.alert.sendGiveUpAlerts([G1], 'run-1', CONFIRM_MS)).toEqual([G1]);
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).not.toBeNull();
+  });
+});
+
 describe('matching event_id', () => {
   it('two groups, 200 then 429 -> exactly the first group', async () => {
     const l = load([200, 429], { dsn: DSN });

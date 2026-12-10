@@ -239,6 +239,8 @@ export function makeFakeDb(): FakeDb {
           return Promise.resolve({ data, error: null });
         },
         insert: (row: { status: string; metadata: Record<string, unknown> }) => {
+          if (db.override[`insert:${table}`]) return Promise.resolve().then(() => db.override[`insert:${table}`](row as never));
+          if (table !== 'email_delivery_log') return Promise.resolve({ error: null });
           db.log.push({ status: row.status, metadata: row.metadata });
           return Promise.resolve({ error: null });
         },
