@@ -46,6 +46,7 @@ import * as os from "os";
 import * as path from "path";
 import * as fs from "fs";
 import logService from "./logService";
+import { removeLoginItemKeeprAdded } from "./backgroundSync/loginItem";
 
 const execFileAsync = promisify(execFile);
 
@@ -739,6 +740,10 @@ export async function runCleanup(
 
     // 1. BACKLOG-2113 pre-wipe logging seam (timeout-guarded, best-effort).
     await runBeforeWipe(beforeWipe);
+
+    // BACKLOG-4274 P5a PR B: remove the login item Keepr added, while its owner record still exists (in-process: the
+    // helper and the exit below run none of our code). Never throws.
+    removeLoginItemKeeprAdded("cleanup");
 
     // 2. Clear OS secret stores in-process (only the app can reach the keychain).
     await clearSecretsFn(platform);

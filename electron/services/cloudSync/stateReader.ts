@@ -33,6 +33,41 @@ export interface ServerState {
    * sends the key). The desktop then claims nothing and turns off with the 3-argument call.
    */
   switches: { oneComputer: boolean; messagesUpload: boolean } | null;
+  /**
+   * BACKLOG-4271 S3-D-1: the message upload level (migration 20261209100000, marker STATE:scope). A server without
+   * those keys reads exactly as today: level 'deal', no generation, not available, no purge pending.
+   */
+  scope: ScopeState;
+}
+
+export interface ScopeState {
+  /** 'deal' | 'all' | a value this build does not know (kept as sent; only 'all' uploads, only 'deal' lowers). */
+  level: string;
+  textDays: number | null;
+  emailDays: number | null;
+  /** Null when the answer has no generation (an older server): never a reconcile trigger. */
+  generation: number | null;
+  /** `messages_all` on AND the erase job live (server `_cloud_scope_ready`). */
+  available: boolean;
+  /** A turn-off's batched delete is still running: turning on is refused with purge_pending. */
+  purgePending: boolean;
+}
+
+function dayCount(v: unknown): number | null {
+  return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 366 ? v : null;
+}
+
+/** The scope keys of `settings`; every missing or malformed key reads as today's behaviour. */
+export function parseScope(settings: Record<string, unknown>): ScopeState {
+  const g = settings.scope_generation;
+  return {
+    level: typeof settings.message_scope === "string" ? settings.message_scope : "deal",
+    textDays: dayCount(settings.scope_text_days),
+    emailDays: dayCount(settings.scope_email_days),
+    generation: typeof g === "number" && Number.isInteger(g) && g >= 0 ? g : null,
+    available: settings.message_scope_available === true,
+    purgePending: settings.purge_pending === true,
+  };
 }
 
 export type StateRead = { kind: "state"; state: ServerState } | { kind: "unknown"; code: string };
@@ -74,6 +109,7 @@ export function parseState(result: CallResult): StateRead {
       currentNoticeVersion: typeof b.current_notice_version === "number" ? b.current_notice_version : null,
       activeInstallId: typeof b.active_install_id === "string" ? b.active_install_id : null,
       switches: sw ? { oneComputer: sw.one_computer === true, messagesUpload: sw.messages_upload === true } : null,
+      scope: parseScope(settings),
     },
   };
 }
