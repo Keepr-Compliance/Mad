@@ -141,7 +141,8 @@ export function parseRecordKey(key: string): { transactionId: string; channelKin
   return { transactionId: key.slice(0, a), channelKind: key.slice(a + 1, b), wireId: key.slice(b + 1) };
 }
 
-function wireIdOf(row: SelectedRow): string | null {
+/** The server key `local_id` of a selected row (shared by the deal path and the "all" level, BACKLOG-4271). */
+export function wireIdOf(row: SelectedRow): string | null {
   if (row.email_row_id && !row.message_row_id) return row.email_row_id;
   const ext = cleanText(row.external_id);
   if (ext && ext.length > 0 && codePoints(ext) <= MAX_WIRE_ID_CODE_POINTS) return ext;
@@ -149,7 +150,8 @@ function wireIdOf(row: SelectedRow): string | null {
   return id && id.length > 0 && codePoints(id) <= MAX_WIRE_ID_CODE_POINTS ? id : null;
 }
 
-function isText(row: SelectedRow): boolean {
+/** A text: a `messages` row whose channel is not 'email' (legacy e-mail rows in `messages` are e-mails). */
+export function isText(row: SelectedRow): boolean {
   return row.message_row_id !== null && row.channel !== "email";
 }
 
