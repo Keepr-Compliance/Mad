@@ -2,7 +2,7 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS (roles.FRAGMENTS read under their block's role) and the
 # erase harness as composed; owners from the migrations up to 20261207100000
-files 535
+files 610
 statements 490
 wrong_role 0
 migration_wrong_role 0
@@ -631,7 +631,9 @@ input 2d5452173f0e9f815b03d650c1b87935 supabase/tests/backlog-4263-prod/postchec
 input e72ec4bf0e4496c66a847f9f8cbf8a9b supabase/tests/backlog-4263-prod/postcheck-20261207100000.sql
 input 13785df43762fa0e94cb699a4802f275 supabase/tests/backlog-4263-prod/postcheck-20261209100000.sql
 input 97b6a228f41cc1417d282afc2a9abe2d supabase/tests/backlog-4263-prod/postcheck-20261209110000.sql
+input 2cb2f379ee881478b109cc48e4f28c09 supabase/tests/backlog-4263-prod/postcheck-20261210100000.sql
 input 009878b2f45895b40c95b8f7524e047f supabase/tests/backlog-4263-prod/postcheck-final-249.sql
+input 76755c1d42854189e3f033ce4d0ad3cf supabase/tests/backlog-4263-prod/postcheck-final-4268.sql
 input 56a66fc967dd610b9b32d32f069efddf supabase/tests/backlog-4263-prod/postcheck-final-4273r.sql
 input 53e349bb6303df75e7f900291de287b6 supabase/tests/backlog-4263-prod/postcheck-final-m1.sql
 input a57eb4d59ec1b591e9e79f00b247188f supabase/tests/backlog-4263-prod/postcheck-final-m2.sql
@@ -719,7 +721,7 @@ input 978139c74773915298bb4cacf4623abf supabase/tests/backlog-4263-sync2-t/harne
 input 8994df1f09f5807a65a0c6f9f01351bb supabase/tests/backlog-4263-sync2-t/lib/controls.sql
 input aa730c67c67fe7a2209af7b5286838c9 supabase/tests/backlog-4263-sync2-t/lib/fixtures.sql
 input a0cae17c45c61bdcf1198c84f3c4dd61 supabase/tests/backlog-4263-sync2-t/lib/helpers.sql
-input 68af21213305b40685679126a6a18eb0 supabase/tests/backlog-4263-sync2-t/roles.py
+input 27bc3bd9cbfc026c0d8eaf1911d8b12b supabase/tests/backlog-4263-sync2-t/roles.py
 input d6f228d5e7e68a4ac055fbab36fd26c6 supabase/tests/backlog-4263-sync2-t/rollback-20261123140000.sql
 input 88c1e9e1d89bf25ac255b989128c2ecf supabase/tests/backlog-4263-sync2-w/apply-20261123180000.sql
 input eae4f546fd4b87a8d2a763c76cf83e10 supabase/tests/backlog-4263-sync2-w/dryrun-foreign-rows.sql
@@ -758,6 +760,79 @@ input b1ac910dc85fbde8007506fe56ea12a9 supabase/tests/backlog-4266/lib/controls.
 input 39ffa3b3ee55b99890a0305bbcbec37d supabase/tests/backlog-4266/lib/fixtures.sql
 input 73777813597884961c9372fe5bdc4c4a supabase/tests/backlog-4266/lib/helpers.sql
 input 5f9d5fb7ed527b79a00ee62656343b6d supabase/tests/backlog-4266/rollback-20261123170000.sql
+input 7bf359c7ab205f5228d71005f9df9c0a supabase/tests/backlog-4268/apply-20261210100000.sql
+input 2b836f5f521e08607c2ed8a2c59171bc supabase/tests/backlog-4268/harness-4268-c6-ack_no_search_path.sql
+input 422abd2746d761e9136502b503b18435 supabase/tests/backlog-4268/harness-4268-c6-backoff_public.sql
+input 3b9ac45836bd6284eeacf76670c22d1b supabase/tests/backlog-4268/harness-4268-c6-clean.sql
+input b8c29754e0d184ef8251f99df9088253 supabase/tests/backlog-4268/harness-4268-c6-grant_list_authenticated.sql
+input 22c3cb160920c048880fa8183f920ec7 supabase/tests/backlog-4268/harness-4268-c6-list_not_definer.sql
+input dfdd98a3b0339f3a54c7e26b27be1edc supabase/tests/backlog-4268/harness-4268-c6-no_default.sql
+input 4210f8566190fb45bcc4d36d047825a8 supabase/tests/backlog-4268/harness-4268-c6-no_s3b.sql
+input 49839b79197be82ba4c9aa4fe09cf686 supabase/tests/backlog-4268/harness-4268-c6-run_twice.sql
+input 85ba0d46d6ce66d66e540f527ca0f943 supabase/tests/backlog-4268/harness-4268-c6-truncate_authenticated.sql
+input 9a51cb0437a2c63dd352c47357e62e60 supabase/tests/backlog-4268/harness-4268-controls-ack_cap.sql
+input 591fb0c046ebc088ea1ccb6a58d8197a supabase/tests/backlog-4268/harness-4268-controls-ack_no_caller.sql
+input b573c3ccdfce85a8381d9bda3aae444a supabase/tests/backlog-4268/harness-4268-controls-ack_scope.sql
+input 7f00b54c636b9a4b7cf06f38e71fb11a supabase/tests/backlog-4268/harness-4268-controls-cap_account.sql
+input 2b574116a3968d47e0adccc80a292261 supabase/tests/backlog-4268/harness-4268-controls-cap_connect.sql
+input 41caa153dfa690cf79458d43d2462fe8 supabase/tests/backlog-4268/harness-4268-controls-cap_move.sql
+input 6c6b5d37310c04ebec2752a789da9a41 supabase/tests/backlog-4268/harness-4268-controls-claim_no_caller.sql
+input db73390a4926e665a6b2761cc76a05e7 supabase/tests/backlog-4268/harness-4268-controls-duejit_account.sql
+input 06cc38a29d5ac59e5085282a148157ec supabase/tests/backlog-4268/harness-4268-controls-duejit_connect.sql
+input 48693dad27f9c1dfb9faad4b0095ef1a supabase/tests/backlog-4268/harness-4268-controls-duejit_move.sql
+input 3145f9b56842b97d598230be1b26204c supabase/tests/backlog-4268/harness-4268-controls-fix.sql
+input 6b0cada98441bb0d65328b88528dc1bd supabase/tests/backlog-4268/harness-4268-controls-gaveup_write.sql
+input 776b1314bb4328ad6fcb2da1f6e685f8 supabase/tests/backlog-4268/harness-4268-controls-guard_account.sql
+input 57d19d5b92753f197e9b3bffddf6ea74 supabase/tests/backlog-4268/harness-4268-controls-guard_connect.sql
+input 684ba947d1239b33af4f64c12c4dce40 supabase/tests/backlog-4268/harness-4268-controls-guard_move.sql
+input a9545c4333d7e4640b971fee96f5b8d0 supabase/tests/backlog-4268/harness-4268-controls-keep_account.sql
+input d8055504bfd30066b69b06e4a40016d3 supabase/tests/backlog-4268/harness-4268-controls-keep_connect.sql
+input f1455047c07770d80326b3dca5f89087 supabase/tests/backlog-4268/harness-4268-controls-keep_move.sql
+input 34966485a3f9c6d1600d4ee60c354505 supabase/tests/backlog-4268/harness-4268-controls-leasejit_account.sql
+input b301b4406d7be6281ef55e9415e8bce1 supabase/tests/backlog-4268/harness-4268-controls-leasejit_connect.sql
+input ce923b6c669c04bb104d37c1d1e356c2 supabase/tests/backlog-4268/harness-4268-controls-leasejit_move.sql
+input 6e8335d7edcc09b53e190dd6c77ad548 supabase/tests/backlog-4268/harness-4268-controls-list_no_caller.sql
+input 694c5507d36b8731c16ef008c5f6ffe3 supabase/tests/backlog-4268/harness-4268-controls-nocount_account.sql
+input 6a989d57bb965177f117b119e0075bb4 supabase/tests/backlog-4268/harness-4268-controls-nocount_connect.sql
+input 80b023b5c1182a5c92ef1f91c561d5e5 supabase/tests/backlog-4268/harness-4268-controls-nocount_move.sql
+input cca06d1cfc16cd2173bac8170e6325e6 supabase/tests/backlog-4268/harness-4268-controls-nonull.sql
+input 05188180f7027e47be66ec5675eba442 supabase/tests/backlog-4268/harness-4268-controls-nosched_account.sql
+input d0bdc7c76e68c44dd456ebd1bb7fd1c6 supabase/tests/backlog-4268/harness-4268-controls-nosched_connect.sql
+input c075e392142eca8b99f3dac754dbd3ad supabase/tests/backlog-4268/harness-4268-controls-nosched_move.sql
+input 826d9d4fc04c4fd04df0e61abf6270cd supabase/tests/backlog-4268/harness-4268-controls-notime_account.sql
+input 49153ee94d5d75bc030602fa0ae4221c supabase/tests/backlog-4268/harness-4268-controls-notime_connect.sql
+input cf9499bc3a5e1ef3d9e7a136da691227 supabase/tests/backlog-4268/harness-4268-controls-notime_move.sql
+input d28c5dac20ed0b83f3bd260846c9f226 supabase/tests/backlog-4268/harness-4268-controls-rearm_keeps.sql
+input c27b512da3454351c079abf4dcca9957 supabase/tests/backlog-4268/harness-4268-controls-reset_account.sql
+input 4f67320687a0f20c33d25337e56710ca supabase/tests/backlog-4268/harness-4268-controls-reset_connect.sql
+input 64e7133eb49c5e5221c17a0269d5991d supabase/tests/backlog-4268/harness-4268-controls-reset_move.sql
+input 981be751785055c90ee455c1171de5e5 supabase/tests/backlog-4268/harness-4268-controls-stale_account.sql
+input ef6d3d5a03519d8d1726bcda8058d449 supabase/tests/backlog-4268/harness-4268-controls-stale_connect.sql
+input d78fee27e28373ba8cf23581b1af6ffa supabase/tests/backlog-4268/harness-4268-controls-stale_move.sql
+input 83cc23333194106ca2646d8d5777fca6 supabase/tests/backlog-4268/harness-4268-controls-tried_null_only.sql
+input 31b6bbeb4724021519095aa261ca356c supabase/tests/backlog-4268/harness-4268-controls-tried_write.sql
+input fb46bff6d79343185b52fcd2a5a39461 supabase/tests/backlog-4268/harness-4268-dry-partb.sql
+input 95224767c52a0c04acb235fe594bafd9 supabase/tests/backlog-4268/harness-4268-legacy.sql
+input 9aa0525267f5fb78b6f77f6cacd9bb47 supabase/tests/backlog-4268/harness-4268-pc-clean.sql
+input 1ad117edab4efa38a7c66755254b8cd1 supabase/tests/backlog-4268/harness-4268-prebuild-fix.sql
+input a6a5eacf1e6e8af898364ed68ddfabd9 supabase/tests/backlog-4268/harness-4268-prebuild-guard.sql
+input 3bdd1d9406ad83a9b99a3a4d13487a95 supabase/tests/backlog-4268/harness-4268-r0.sql
+input cd6c86601ebcaa95f1be8cb803444a8d supabase/tests/backlog-4268/harness-4268-rollback-a-while-applied.sql
+input 66b4d34fcf99e1258ca7239f4dcfff03 supabase/tests/backlog-4268/harness-4268-rollback-alone.sql
+input 71ba60d475592878d3116552b1b3db4f supabase/tests/backlog-4268/harness-4268-rollback-order.sql
+input cc738c2eb5d1094239a10b9c32af2c43 supabase/tests/backlog-4268/harness-4268-rollback-unalerted.sql
+input 17062e34c7585524b749e811ec8fe6fb supabase/tests/backlog-4268/harness-4268-rollback-v4a.sql
+input 7e9d6616bb3fb24be92760b695f5af1d supabase/tests/backlog-4268/harness-4268-rollback.sql
+input 25916449e19fa7a858cbd513d35e5ea7 supabase/tests/backlog-4268/rollback-20261210100000.sql
+input 9f70db4eb52dc7be90315aa8291798dc supabase/tests/backlog-4268/two-session/ts-neither-s1.sql
+input 5e57a836615a66681202b08cec881449 supabase/tests/backlog-4268/two-session/ts-neither-s2.sql
+input 5ea5644bebdfff31d0e5f3fa7978d477 supabase/tests/backlog-4268/two-session/ts-outer-s1.sql
+input 5e9d00c67a11fa5383e7b9f1c5854363 supabase/tests/backlog-4268/two-session/ts-outer-s2.sql
+input 136e75b99c45b1167f464dbdb8f97b4c supabase/tests/backlog-4268/two-session/ts-real-s1.sql
+input 3514e0c857fb14e7953c79866c093eb5 supabase/tests/backlog-4268/two-session/ts-real-s2.sql
+input e7c05605e0ecc26932a83626554d95ae supabase/tests/backlog-4268/two-session/ts-reset.sql
+input c6c07b4326df8dda5cdea03634806280 supabase/tests/backlog-4268/two-session/ts-setup.sql
+input b5f0c7b8a4cbc190efd098f761ae1397 supabase/tests/backlog-4268/two-session/ts-teardown.sql
 input 9851b5458859cf3d1081818b8f54d6a7 supabase/tests/backlog-4271-m1/apply-20261203100000.sql
 input 4e44c970b4c3ceaf2275bc6fee197f34 supabase/tests/backlog-4271-m1/desktop-pass/dp-newids.sql
 input d25a6688f7fff4e04fe632561070e84d supabase/tests/backlog-4271-m1/desktop-pass/dp-real.sql

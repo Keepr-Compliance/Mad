@@ -615,6 +615,97 @@ describe('BACKLOG-4263 call shape', () => {
     for (const [f, kind] of Object.entries(S3A_4271_CAP)) expect(`${f} ${problems(kind, read(`backlog-4271-s3a/cap-erase/${f}`)).join('; ')}`).toBe(`${f} `);
   });
 
+  // BACKLOG-4268 PR-1 (migration 20261210100000, backlog-4268/gen.py): the stage files and the two-session files
+  const N4268: Record<string, string> = {
+    'apply-20261210100000.sql': 'commits',
+    'harness-4268-c6-ack_no_search_path.sql': 'rolled_back',
+    'harness-4268-c6-backoff_public.sql': 'rolled_back',
+    'harness-4268-c6-clean.sql': 'rolled_back',
+    'harness-4268-c6-grant_list_authenticated.sql': 'rolled_back',
+    'harness-4268-c6-list_not_definer.sql': 'rolled_back',
+    'harness-4268-c6-no_default.sql': 'rolled_back',
+    'harness-4268-c6-no_s3b.sql': 'rolled_back',
+    'harness-4268-c6-run_twice.sql': 'rolled_back',
+    'harness-4268-c6-truncate_authenticated.sql': 'rolled_back',
+    'harness-4268-controls-ack_cap.sql': 'rolled_back',
+    'harness-4268-controls-ack_no_caller.sql': 'rolled_back',
+    'harness-4268-controls-ack_scope.sql': 'rolled_back',
+    'harness-4268-controls-cap_account.sql': 'rolled_back',
+    'harness-4268-controls-cap_connect.sql': 'rolled_back',
+    'harness-4268-controls-cap_move.sql': 'rolled_back',
+    'harness-4268-controls-claim_no_caller.sql': 'rolled_back',
+    'harness-4268-controls-duejit_account.sql': 'rolled_back',
+    'harness-4268-controls-duejit_connect.sql': 'rolled_back',
+    'harness-4268-controls-duejit_move.sql': 'rolled_back',
+    'harness-4268-controls-fix.sql': 'rolled_back',
+    'harness-4268-controls-gaveup_write.sql': 'rolled_back',
+    'harness-4268-controls-guard_account.sql': 'rolled_back',
+    'harness-4268-controls-guard_connect.sql': 'rolled_back',
+    'harness-4268-controls-guard_move.sql': 'rolled_back',
+    'harness-4268-controls-keep_account.sql': 'rolled_back',
+    'harness-4268-controls-keep_connect.sql': 'rolled_back',
+    'harness-4268-controls-keep_move.sql': 'rolled_back',
+    'harness-4268-controls-leasejit_account.sql': 'rolled_back',
+    'harness-4268-controls-leasejit_connect.sql': 'rolled_back',
+    'harness-4268-controls-leasejit_move.sql': 'rolled_back',
+    'harness-4268-controls-list_no_caller.sql': 'rolled_back',
+    'harness-4268-controls-nocount_account.sql': 'rolled_back',
+    'harness-4268-controls-nocount_connect.sql': 'rolled_back',
+    'harness-4268-controls-nocount_move.sql': 'rolled_back',
+    'harness-4268-controls-nonull.sql': 'rolled_back',
+    'harness-4268-controls-nosched_account.sql': 'rolled_back',
+    'harness-4268-controls-nosched_connect.sql': 'rolled_back',
+    'harness-4268-controls-nosched_move.sql': 'rolled_back',
+    'harness-4268-controls-notime_account.sql': 'rolled_back',
+    'harness-4268-controls-notime_connect.sql': 'rolled_back',
+    'harness-4268-controls-notime_move.sql': 'rolled_back',
+    'harness-4268-controls-rearm_keeps.sql': 'rolled_back',
+    'harness-4268-controls-reset_account.sql': 'rolled_back',
+    'harness-4268-controls-reset_connect.sql': 'rolled_back',
+    'harness-4268-controls-reset_move.sql': 'rolled_back',
+    'harness-4268-controls-stale_account.sql': 'rolled_back',
+    'harness-4268-controls-stale_connect.sql': 'rolled_back',
+    'harness-4268-controls-stale_move.sql': 'rolled_back',
+    'harness-4268-controls-tried_null_only.sql': 'rolled_back',
+    'harness-4268-controls-tried_write.sql': 'rolled_back',
+    'harness-4268-dry-partb.sql': 'rolled_back',
+    'harness-4268-legacy.sql': 'rolled_back',
+    'harness-4268-pc-clean.sql': 'rolled_back',
+    'harness-4268-prebuild-fix.sql': 'rolled_back',
+    'harness-4268-prebuild-guard.sql': 'rolled_back',
+    'harness-4268-r0.sql': 'rolled_back',
+    'harness-4268-rollback-a-while-applied.sql': 'rolled_back',
+    'harness-4268-rollback-alone.sql': 'rolled_back',
+    'harness-4268-rollback-order.sql': 'rolled_back',
+    'harness-4268-rollback-unalerted.sql': 'rolled_back',
+    'harness-4268-rollback-v4a.sql': 'rolled_back',
+    'harness-4268-rollback.sql': 'rolled_back',
+    'rollback-20261210100000.sql': 'commits',
+  };
+  const N4268_TS: Record<string, string> = {
+    'ts-neither-s1.sql': 'commits',
+    'ts-neither-s2.sql': 'rolled_back',
+    'ts-outer-s1.sql': 'commits',
+    'ts-outer-s2.sql': 'rolled_back',
+    'ts-real-s1.sql': 'commits',
+    'ts-real-s2.sql': 'rolled_back',
+    'ts-reset.sql': 'commits',
+    'ts-setup.sql': 'commits',
+    'ts-teardown.sql': 'commits',
+  };
+  it('backlog-4268: every .sql file is declared and has its class\'s shape', () => {
+    const files = readdirSync(join(T, 'backlog-4268')).filter((f) => f.endsWith('.sql')).sort();
+    expect(files).toEqual(Object.keys(N4268).sort());
+    for (const [f, kind] of Object.entries(N4268)) expect(`${f} ${problems(kind, read(`backlog-4268/${f}`)).join('; ')}`).toBe(`${f} `);
+    expect(Object.values(N4268).filter((k) => k === 'rolled_back').length).toBe(62);
+    expect(Object.values(N4268).filter((k) => k === 'commits').length).toBe(2);
+    const ts = readdirSync(join(T, 'backlog-4268/two-session')).filter((f) => f.endsWith('.sql')).sort();
+    expect(ts).toEqual(Object.keys(N4268_TS).sort());
+    for (const [f, kind] of Object.entries(N4268_TS)) expect(`${f} ${problems(kind, read(`backlog-4268/two-session/${f}`)).join('; ')}`).toBe(`${f} `);
+    expect(Object.values(N4268_TS).filter((k) => k === 'rolled_back').length).toBe(3);
+    expect(Object.values(N4268_TS).filter((k) => k === 'commits').length).toBe(6);
+  });
+
   // BACKLOG-4271 S3-A pre-sitting kit and PR-0 volume kit: two plain reads (fragments), the rolled-back reads and
   // measurements, and the committing volume files (setup, grow, shrink, teardown)
   const S3A_VOL_4271: Record<string, string> = {
@@ -679,7 +770,7 @@ describe('BACKLOG-4263 call shape', () => {
     expect(shared).not.toBeNull();
     const names = [...(shared as RegExpExecArray)[1].matchAll(/'([\w-]+)'/g)].map((m) => m[1]).sort();
     expect(names).toEqual(['backlog-4263-sync2-erase', 'backlog-4263-sync2-n', 'backlog-4263-sync2-s1', 'backlog-4263-sync2-s2',
-      'backlog-4263-sync2-t', 'backlog-4263-sync2-w', 'backlog-4265', 'backlog-4266', 'backlog-4271-m1', 'backlog-4271-m2', 'backlog-4271-s3a', 'backlog-4271-s3a-vol', 'backlog-4271-w',
+      'backlog-4263-sync2-t', 'backlog-4263-sync2-w', 'backlog-4265', 'backlog-4266', 'backlog-4268', 'backlog-4271-m1', 'backlog-4271-m2', 'backlog-4271-s3a', 'backlog-4271-s3a-vol', 'backlog-4271-w',
       'backlog-4273-req']);
     expect(rd).toContain("    'backlog-4265': True,");
     expect(rd).toContain('    if name in SHARED:\n        out += folder_shared(here)');
@@ -700,6 +791,8 @@ describe('BACKLOG-4263 call shape', () => {
       'backlog-4271-m2': ['ai_app_notice_claim'], 'backlog-4271-w': ['ai_app_notice_claim'], 'backlog-4273-req': [],
       'backlog-4271-s3a': ['cloud_account_notice_claim', 'cloud_off_purge', 'cloud_scope_erase_owners', 'pg_temp.own', 'pg_temp.purge'],
       'backlog-4271-s3a-vol': ['cloud_off_purge'],
+      'backlog-4268': ['ai_app_notice_claim', 'cloud_account_notice_claim', 'cloud_computer_move_notice_claim', 'pg_temp.glist', 'pg_temp.nclaim',
+        'security_notice_gave_up_list'],
     });
   });
 

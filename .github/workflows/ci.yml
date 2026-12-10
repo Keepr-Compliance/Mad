@@ -1498,6 +1498,10 @@ jobs:
               gate "$T/backlog-4271-s3a-vol/gen.py" check
               gate "$T/backlog-4271-s3a-vol/gen.py" selftest
               negative "$T/backlog-4271-s3a-vol/gen.py" selftest --control-green-ok
+              # BACKLOG-4268 PR-1 (migration 20261210100000): check, selftest, negative control
+              gate "$T/backlog-4268/gen.py" check
+              gate "$T/backlog-4268/gen.py" selftest
+              negative "$T/backlog-4268/gen.py" selftest --control-green-ok
               ;;
             *)
               echo "::error::unknown part $PART"; fail=1

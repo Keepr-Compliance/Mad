@@ -399,7 +399,9 @@ DO_TAGS = {'20261118100000': ('$chk4263$',), '20261118110000': ('$precheck4263$'
            # 20261209100000 (BACKLOG-4271 S3-A part 1): pre-check (the three replaced bodies, ledger, objects absent), post-check
            '20261209100000': ('$pre4271s3a$', '$post4271s3a$'),
            # 20261209110000 (BACKLOG-4271 S3-A part 2): pre-check (the two replaced bodies, 20261209100000, objects absent), post-check
-           '20261209110000': ('$pre4271s3b$', '$post4271s3b$')}
+           '20261209110000': ('$pre4271s3b$', '$post4271s3b$'),
+           # 20261210100000 (BACKLOG-4268 PR-1): pre-check (the three claim and three done bodies, ledger, objects absent), post-check
+           '20261210100000': ('$pre4268$', '$post4268$')}
 # data values a migration sets and its post-check pins (one row of a settings table; no personal data): version -> [(name, value)]
 DATA_SET = {'20261123150000': [('mcp_settings.notice_version', '2')],
             # BACKLOG-4266: the notice row the exchange must write passes the notice table's provider CHECK for every
@@ -1296,13 +1298,15 @@ FINAL_KEYS = final_keys(TEN_VERSIONS, FINAL)
 # appended, never renamed. The last final covers the highest version; every final below it is FROZEN: its bytes are
 # pinned here (and in expected.json) and the generator stops if it would write them differently.
 NAMED_FINALS = [('final-249', '20261123180000'), ('final-m1', '20261203100000'), ('final-m2', '20261203110000'),
-                ('final-4273r', '20261207100000'), ('final-s3a1', '20261209100000'), ('final-s3a2', '20261209110000')]
+                ('final-4273r', '20261207100000'), ('final-s3a1', '20261209100000'), ('final-s3a2', '20261209110000'),
+                ('final-4268', '20261210100000')]
 FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45895b40c95b8f7524e047f',
           'final-m1': '53e349bb6303df75e7f900291de287b6', 'final-m2': 'a57eb4d59ec1b591e9e79f00b247188f',
-          'final-4273r': '56a66fc967dd610b9b32d32f069efddf', 'final-s3a1': '4099e0084fa460f38d8e52c3dc2f5716'}
+          'final-4273r': '56a66fc967dd610b9b32d32f069efddf', 'final-s3a1': '4099e0084fa460f38d8e52c3dc2f5716',
+          'final-s3a2': '9df1362dbb368a7626509de6663341b9'}
 FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final-m1.', 'final-m2': 'the named final final-m2.',
               'final-4273r': 'the named final final-4273r.', 'final-s3a1': 'the named final final-s3a1.',
-              'final-s3a2': 'the named final final-s3a2.'}
+              'final-s3a2': 'the named final final-s3a2.', 'final-4268': 'the named final final-4268.'}
 assert [n for n, _ in NAMED_FINALS][0] == F249 and [l for _, l in NAMED_FINALS] == sorted({l for _, l in NAMED_FINALS})
 assert NAMED_FINALS[-1][1] == VERSIONS[-1], ('the last named final does not cover the highest version; append a final', VERSIONS[-1])
 assert set(FROZEN) == {'final'} | {n for n, l in NAMED_FINALS if l < VERSIONS[-1]}, 'every final below the highest version is frozen'
