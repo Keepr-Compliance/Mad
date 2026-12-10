@@ -1706,8 +1706,7 @@ BEGIN
   END;
   -- 4266: one notice for the connection that just turned active, read later by the email job. Written in the same
   -- transaction as the tokens; exactly one row or the exchange raises MC004 and nothing of it is kept.
-  INSERT INTO public.ai_app_connect_notices (user_id, provider, replaced, can_change_todos,
-                                             message_scope_max, message_text_days, message_email_days)
+  INSERT INTO public.ai_app_connect_notices (user_id, provider, replaced, can_change_todos, message_scope_max, message_text_days, message_email_days)
   SELECT c.user_id, c.provider, v_n > 0, c.scope = 'mcp:todos',
          c.message_scope_max, c.message_text_days_max, c.message_email_days_max                  /*NOTICE:ceiling*/
     FROM public.mcp_connections c WHERE c.id = v_code.connection_id;   /*NOTICE:exchange*/
@@ -1857,7 +1856,7 @@ BEGIN
     ('mcp_authorize_approve execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.mcp_authorize_approve(text,bytea,text,bytea)'), 'EXECUTE') = true),
     ('mcp_authorize_approve execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.mcp_authorize_approve(text,bytea,text,bytea)'), 'EXECUTE') = false),
     ('mcp_authorize_approve execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.mcp_authorize_approve(text,bytea,text,bytea)'), 'EXECUTE') = true),
-    ('mcp_exchange_code body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)')) IS NOT DISTINCT FROM 'a507ce5c47615ab5913c351bf9de4509'),
+    ('mcp_exchange_code body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)')) IS NOT DISTINCT FROM 'a9ac879c1f9a3dc322b953c5a77d70ec'),
     ('mcp_exchange_code definer owner config', (SELECT p.prosecdef = true AND p.proowner::regrole::text = 'postgres' AND p.proconfig = ARRAY['search_path=""'] AND p.provolatile = 'v' FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)')) IS TRUE),
     ('mcp_exchange_code execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)'), 'EXECUTE') = false),
     ('mcp_exchange_code execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)'), 'EXECUTE') = true),

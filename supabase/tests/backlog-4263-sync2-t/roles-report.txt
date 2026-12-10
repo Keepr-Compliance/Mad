@@ -2,7 +2,7 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS (roles.FRAGMENTS read under their block's role) and the
 # erase harness as composed; owners from the migrations up to 20261207100000
-files 532
+files 595
 statements 490
 wrong_role 0
 migration_wrong_role 0
@@ -839,6 +839,7 @@ input 47d8a27b48ef8ac8778add669624f461 supabase/tests/backlog-4271-s3a-vol/vol-s
 input 5619f4b623144716cce7bf7b6180ef26 supabase/tests/backlog-4271-s3a-vol/vol-teardown.sql
 input 1c08dc950c16b87f06b5a4cc4c34cc65 supabase/tests/backlog-4271-s3a/apply-20261209100000.sql
 input 277cc9abd81df9748caed8c078ddbe8e supabase/tests/backlog-4271-s3a/apply-20261209110000.sql
+input 4cb6eb21c080e935fc1734f7b018a470 supabase/tests/backlog-4271-s3a/apply-20261210110000.sql
 input 50d8aa82b32663e76e0e51177931871c supabase/tests/backlog-4271-s3a/cap-erase/cap-dry-setup.sql
 input 07fdaf202a4bc675455c306b7d2582dd supabase/tests/backlog-4271-s3a/cap-erase/cap-dry-teardown.sql
 input 5ca67f7a4331a693947caa830db73e3f supabase/tests/backlog-4271-s3a/cap-erase/cap-measure.sql
@@ -935,16 +936,62 @@ input 4fe0eb65e30731c2b07525130a60db66 supabase/tests/backlog-4271-s3a/harness-s
 input 2432c4488420915f059576bda61bcde7 supabase/tests/backlog-4271-s3a/harness-s3b-controls-window_one_channel.sql
 input f7fd2fdb271cb07c80d1d4f16183f3e4 supabase/tests/backlog-4271-s3a/harness-s3b-r0.sql
 input 5671b17c5eef519087b8be32526aa980 supabase/tests/backlog-4271-s3a/harness-s3b-rollback-a-first.sql
-input 6822fbf1ccbee99db4254d3513e29f85 supabase/tests/backlog-4271-s3a/harness-s3b-rollback-alone.sql
-input 9f892b155e5a439ca50be7ea40c8fac8 supabase/tests/backlog-4271-s3a/harness-s3b-rollback-order.sql
-input 528dc707713f22e1579c8e4378e53791 supabase/tests/backlog-4271-s3a/harness-s3b-rollback-rows.sql
-input 71acc417598e819268421dadf02bd90b supabase/tests/backlog-4271-s3a/harness-s3b-rollback.sql
+input fd8b63833bb8f0ae0ee54b4987bd7599 supabase/tests/backlog-4271-s3a/harness-s3b-rollback-alone.sql
+input 4aae0986776dc50ad0220aea783de1b9 supabase/tests/backlog-4271-s3a/harness-s3b-rollback-order.sql
+input 69f302162f95fe2180da2009b16ea3a8 supabase/tests/backlog-4271-s3a/harness-s3b-rollback-rows.sql
+input 604aa29fba6b44069b2df4b6fc526531 supabase/tests/backlog-4271-s3a/harness-s3b-rollback.sql
+input 1fdb4c48fa0fd37ad2d2b24b6ee81994 supabase/tests/backlog-4271-s3a/harness-v4a-c6-account_authenticated.sql
+input f86f5e8c0e3f4e0342e6bb817ca1ae8e supabase/tests/backlog-4271-s3a/harness-v4a-c6-account_of_mcp_reader.sql
+input f47ec7a9dd29791c33aedd6969669a8e supabase/tests/backlog-4271-s3a/harness-v4a-c6-clean.sql
+input 9b47c25eabe4c35b6e7a75c849925530 supabase/tests/backlog-4271-s3a/harness-v4a-c6-helper_volatile.sql
+input d4b2ef893da7a11fced24b66ec132ccf supabase/tests/backlog-4271-s3a/harness-v4a-c6-least_on_level.sql
+input d9b49e35370f75b6cb84949a196ea6b5 supabase/tests/backlog-4271-s3a/harness-v4a-c6-no_v3b.sql
+input 87ee642cf775883dae2385104f4da706 supabase/tests/backlog-4271-s3a/harness-v4a-c6-run_twice.sql
+input 926f270a6ced7d4b9239794a289b23b1 supabase/tests/backlog-4271-s3a/harness-v4a-c6-second_inserter.sql
+input 9705d2bd90004a09ca37c3c8ff458593 supabase/tests/backlog-4271-s3a/harness-v4a-c6-trigger_disabled.sql
+input 82334588f9fd001fb50d2448b6e53ade supabase/tests/backlog-4271-s3a/harness-v4a-c6-view_not_definer.sql
+input 6f3234d526495b9e16a5d9f846ac4cde supabase/tests/backlog-4271-s3a/harness-v4a-controls-acclist_days_from_account.sql
+input a0bf40d14294880a71eaa5c35e3a3703 supabase/tests/backlog-4271-s3a/harness-v4a-controls-account_level_default_all.sql
+input 1e19b17e25c462550dc2f3652acd4c75 supabase/tests/backlog-4271-s3a/harness-v4a-controls-account_not_own.sql
+input c51d126e942f58e6c4b607a46c7cfa13 supabase/tests/backlog-4271-s3a/harness-v4a-controls-approve_no_checks.sql
+input 1685bdd4efaca346c7afbc8df95aa9cc supabase/tests/backlog-4271-s3a/harness-v4a-controls-approve_no_email_eq.sql
+input 13cda87eeee2b54bf4962cd04525ae36 supabase/tests/backlog-4271-s3a/harness-v4a-controls-approve_no_gen.sql
+input 72bce96183eb1d8b02804c96a782c5df supabase/tests/backlog-4271-s3a/harness-v4a-controls-approve_no_text_eq.sql
+input 4ca898af8d787cc155967fc1381450d3 supabase/tests/backlog-4271-s3a/harness-v4a-controls-approve_unstamped_ok.sql
+input 9af46685170fd4d2da8c08e769b345a3 supabase/tests/backlog-4271-s3a/harness-v4a-controls-ceiling_not_stamped.sql
+input d443e19e14d713ebea822a9ee685c38d supabase/tests/backlog-4271-s3a/harness-v4a-controls-claim_no_caller_check.sql
+input 059c7ddd501a6c58a0f35821065ab074 supabase/tests/backlog-4271-s3a/harness-v4a-controls-claim_old_keys.sql
+input 615d575411d8da2001cf57cd08c77963 supabase/tests/backlog-4271-s3a/harness-v4a-controls-days_account_email.sql
+input 2be07380fb057b51f4fcac9ae96743eb supabase/tests/backlog-4271-s3a/harness-v4a-controls-days_check_dropped.sql
+input 0bfad85087d8f733200ba0b754d6bc99 supabase/tests/backlog-4271-s3a/harness-v4a-controls-days_plain_least.sql
+input 23b3ae60482258ea15df84df5a2e9866 supabase/tests/backlog-4271-s3a/harness-v4a-controls-days_trigger_off.sql
+input d971d2b402c6cf60d432f0fe3798a35f supabase/tests/backlog-4271-s3a/harness-v4a-controls-days_trigger_widen_ok.sql
+input aa871c7f68b113e1ad88b6f8b9d14f82 supabase/tests/backlog-4271-s3a/harness-v4a-controls-fix.sql
+input baa2f467bc3130783d6135227f22d899 supabase/tests/backlog-4271-s3a/harness-v4a-controls-helper_drift_no_switch.sql
+input ff512b532019ec8196c07fc7ed9feb9b supabase/tests/backlog-4271-s3a/harness-v4a-controls-notice_no_ceiling.sql
+input 43bc9408fd7e2cf615eee29bc22913c9 supabase/tests/backlog-4271-s3a/harness-v4a-controls-rank_else1.sql
+input 80acf0d747cbf451f87f63cacb8f2cdd supabase/tests/backlog-4271-s3a/harness-v4a-controls-rank_lower.sql
+input 7b123bae7a04b1fbcdde94ba70609cee supabase/tests/backlog-4271-s3a/harness-v4a-controls-rank_text_least.sql
+input f6e9cd88b77e227b8635e9ca83c74b5f supabase/tests/backlog-4271-s3a/harness-v4a-controls-scope_account_only.sql
+input f70fa13240dd023c7d6684819d0225c3 supabase/tests/backlog-4271-s3a/harness-v4a-controls-scope_no_switch.sql
+input c9c38a399731d2dcd76fe15b542b9f1e supabase/tests/backlog-4271-s3a/harness-v4a-controls-view_days_swapped.sql
+input ac1c54d58940440ee4264df5dc5bd48d supabase/tests/backlog-4271-s3a/harness-v4a-prebuild.sql
+input 651687567e45efe6690248b26dd9ab09 supabase/tests/backlog-4271-s3a/harness-v4a-r0.sql
+input 911c6c5f6a5a088b0df1aa8aae555e45 supabase/tests/backlog-4271-s3a/harness-v4a-rollback-3b-first.sql
+input 57d60c1850ecf2d988f9e1eba66be71f supabase/tests/backlog-4271-s3a/harness-v4a-rollback-all-conn.sql
+input 33f15fa829c3c893bd8b4ccc211baffe supabase/tests/backlog-4271-s3a/harness-v4a-rollback-alone.sql
+input 3bf1c6c6329a0a7047f2b7644a62fa0b supabase/tests/backlog-4271-s3a/harness-v4a-rollback-order.sql
+input 8d49eadddd0200a42f8d775553e31dc5 supabase/tests/backlog-4271-s3a/harness-v4a-rollback-v4b-applied.sql
+input 8759651499f7d6a4da9e2109e0332f18 supabase/tests/backlog-4271-s3a/harness-v4a-rollback.sql
 input 6b201a926cb359548ce6419d22f60e44 supabase/tests/backlog-4271-s3a/lib/ddl.sql
 input 2a6cb2e15fa4c92f51af0f252f847f9f supabase/tests/backlog-4271-s3a/lib/functions.sql
 input b1259f9463f58c15b0b8c1bd4cf2b3a1 supabase/tests/backlog-4271-s3a/lib/v3b-ddl.sql
 input 494f387a4119063ed7276cff6d364e46 supabase/tests/backlog-4271-s3a/lib/v3b-functions.sql
+input c83ba0f7571c597e1ad7c44294689641 supabase/tests/backlog-4271-s3a/lib/v4a-ddl.sql
+input 3142d3b2a6275f4b62104d1786925b75 supabase/tests/backlog-4271-s3a/lib/v4a-functions.sql
 input 67f32fbe4ccb080d4744d2700539eb4a supabase/tests/backlog-4271-s3a/rollback-20261209100000.sql
-input 000824b55f8258359d448243cc3b6342 supabase/tests/backlog-4271-s3a/rollback-20261209110000.sql
+input 224db38b3b9a840c570d2f9c4619c2b9 supabase/tests/backlog-4271-s3a/rollback-20261209110000.sql
+input 918577ff4e2b5900587fdfc5496e3c8e supabase/tests/backlog-4271-s3a/rollback-20261210110000.sql
 input 636cd3ab645ae7f740ac0a7191ef7c6b supabase/tests/backlog-4271-s3a/two-session/ts-lower-vs-off-s1.sql
 input 52a7b8645f8ac66f25e7e7c733462c05 supabase/tests/backlog-4271-s3a/two-session/ts-lower-vs-off-s2.sql
 input b4effa0ab8352cf81f950615790e563b supabase/tests/backlog-4271-s3a/two-session/ts-off-first-s1.sql
@@ -987,6 +1034,22 @@ input 09d36b5d0bbd7fae9ad28707d2ac0bdf supabase/tests/backlog-4271-s3a/two-sessi
 input 926f19165412b9f43cd6488ded4e83a0 supabase/tests/backlog-4271-s3a/two-session/tsb-setter-vs-erase-s2.sql
 input 3ce2d57d43c4a173a79e529c962c2792 supabase/tests/backlog-4271-s3a/two-session/tsb-setup.sql
 input 03a21be6d46f8e440e4fe7b0d42ac289 supabase/tests/backlog-4271-s3a/two-session/tsb-teardown.sql
+input da8794e401a7d033cde31eb52db0b3d8 supabase/tests/backlog-4271-s3a/two-session/tv4a-app-vs-off-s1.sql
+input 47c0522107904ade8386000f6e3763f2 supabase/tests/backlog-4271-s3a/two-session/tv4a-app-vs-off-s2.sql
+input 9509e98224deff9ee02d08330a73070e supabase/tests/backlog-4271-s3a/two-session/tv4a-app-vs-set-s1.sql
+input c4e73be64ab1fda9e6f11d5a474ceaf9 supabase/tests/backlog-4271-s3a/two-session/tv4a-app-vs-set-s2.sql
+input a2ccca7fab865a30a92efb55690a509e supabase/tests/backlog-4271-s3a/two-session/tv4a-off-vs-app-s1.sql
+input 669952eecd850aeaa6b3775002cb095b supabase/tests/backlog-4271-s3a/two-session/tv4a-off-vs-app-s2.sql
+input 8b5401d2e0e32af99136597c65e40b62 supabase/tests/backlog-4271-s3a/two-session/tv4a-set-view-commit-s1.sql
+input bc1e0a399d263f172ba43eaae28ea5c2 supabase/tests/backlog-4271-s3a/two-session/tv4a-set-view-commit-s2.sql
+input 3424e66459076aca6579f0db802db3e2 supabase/tests/backlog-4271-s3a/two-session/tv4a-set-vs-app-s1.sql
+input 54041d1c148475bbf641a244f1ea5da1 supabase/tests/backlog-4271-s3a/two-session/tv4a-set-vs-app-s2.sql
+input a3c0720e67dcc28b8ffe436dd7605343 supabase/tests/backlog-4271-s3a/two-session/tv4a-set-vs-view-s1.sql
+input f7c9a987d81392fe19a3857dbeae005d supabase/tests/backlog-4271-s3a/two-session/tv4a-set-vs-view-s2.sql
+input d91a6c9ce384e44fda5157e9db2dd8d3 supabase/tests/backlog-4271-s3a/two-session/tv4a-setup.sql
+input adf204f68f3cd0a309269003e8a4ad6d supabase/tests/backlog-4271-s3a/two-session/tv4a-teardown.sql
+input cb6b396f9a1021c410adf8f206a0e793 supabase/tests/backlog-4271-s3a/two-session/tv4a-view-vs-set-s1.sql
+input a99f2d62ea7002631dd9e99ba2e1923d supabase/tests/backlog-4271-s3a/two-session/tv4a-view-vs-set-s2.sql
 input 1977835f02b92a5d0cf6ed856b48ef0f supabase/tests/backlog-4271-w/harness-wr-controls-1.sql
 input bab2498ef97c853609a35a84a68b2deb supabase/tests/backlog-4271-w/harness-wr-controls-2.sql
 input 9a0747f2b6fd67bd2746f044380bbe81 supabase/tests/backlog-4271-w/harness-wr-controls-3.sql

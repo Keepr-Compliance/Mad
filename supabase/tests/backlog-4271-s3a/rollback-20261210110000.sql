@@ -26,7 +26,7 @@ BEGIN
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_authorize_approve(text,bytea,text,bytea)'));
   IF v IS DISTINCT FROM 'fb231363f65249ce4d2deeaeeed083c7' THEN bad := bad || ('mcp_authorize_approve ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)'));
-  IF v IS DISTINCT FROM 'a507ce5c47615ab5913c351bf9de4509' THEN bad := bad || ('mcp_exchange_code ' || coalesce(v, 'missing')); END IF;
+  IF v IS DISTINCT FROM 'a9ac879c1f9a3dc322b953c5a77d70ec' THEN bad := bad || ('mcp_exchange_code ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.ai_app_notice_claim(integer)'));
   IF v IS DISTINCT FROM '19a3020a2baa050e371b99dfa6c09101' THEN bad := bad || ('ai_app_notice_claim ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_list_my_connection_access()'));

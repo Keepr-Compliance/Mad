@@ -38,8 +38,9 @@ const bodyOf = (stmt: string): string => {
  * handler and is followed at once by the row-count check that raises MC004. */
 function swallowProblems(b: string): string[] {
   const out: string[] = [];
-  // 20261203110000 adds can_change_todos to the column list; the 3-column form is the earlier bodies' (and the red cases')
-  const ins = b.search(/INSERT INTO public\.ai_app_connect_notices \(user_id, provider, replaced(?:, can_change_todos)?\)/);
+  // 20261203110000 adds can_change_todos to the column list; the 3-column form is the earlier bodies' (and the red cases');
+  // 20261210110000 (BACKLOG-4271 S3-B V_4a) adds the ceiling and both windows
+  const ins = b.search(/INSERT INTO public\.ai_app_connect_notices \(user_id, provider, replaced(?:, can_change_todos(?:, message_scope_max, message_text_days, message_email_days)?)?\)/);
   if (ins < 0 || b.split('INSERT INTO public.ai_app_connect_notices').length !== 2) return ['not exactly one INSERT'];
   const tokenBlockEnd = b.indexOf("RAISE EXCEPTION USING ERRCODE = 'MC001', MESSAGE = 'mcp token insert failed';\n  END;\n");
   if (tokenBlockEnd < 0 || tokenBlockEnd > ins) out.push('INSERT before the token block');
@@ -104,7 +105,8 @@ describe('BACKLOG-4263 AI-app connect notice migration file', () => {
       .sort()
       .filter((f) => /CREATE OR REPLACE FUNCTION public\.mcp_exchange_code\(/.test(read(join(MIGRATIONS, f))));
     const latestFile = definers[definers.length - 1];
-    expect(latestFile).toBe('20261203110000_backlog_4271_message_readers.sql');
+    // BACKLOG-4271 S3-B V_4a (version a placeholder until claimed: re-stamp this name with it)
+    expect(latestFile).toBe('20261210110000_backlog_4271_message_consent.sql');
     const live = bodyOf(statementOf(read(join(MIGRATIONS, latestFile)), 'mcp_exchange_code'));
     expect(swallowProblems(live)).toEqual([]);
     // the old shape: the block 20261118180000 wrote, put back into the live body -> red

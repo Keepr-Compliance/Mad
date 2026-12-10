@@ -173,8 +173,7 @@ EXCH_EDITS = [
     ('  /*BODY:4266*/\n', '  /*BODY:4271-s3b*/\n'),
     ("  INSERT INTO public.ai_app_connect_notices (user_id, provider, replaced, can_change_todos)\n"
      "  SELECT c.user_id, c.provider, v_n > 0, c.scope = 'mcp:todos' FROM public.mcp_connections c WHERE c.id = v_code.connection_id;   /*NOTICE:exchange*/\n",
-     "  INSERT INTO public.ai_app_connect_notices (user_id, provider, replaced, can_change_todos,\n"
-     "                                             message_scope_max, message_text_days, message_email_days)\n"
+     "  INSERT INTO public.ai_app_connect_notices (user_id, provider, replaced, can_change_todos, message_scope_max, message_text_days, message_email_days)\n"
      "  SELECT c.user_id, c.provider, v_n > 0, c.scope = 'mcp:todos',\n"
      "         c.message_scope_max, c.message_text_days_max, c.message_email_days_max                  /*NOTICE:ceiling*/\n"
      "    FROM public.mcp_connections c WHERE c.id = v_code.connection_id;   /*NOTICE:exchange*/\n"),
