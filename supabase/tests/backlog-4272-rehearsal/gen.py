@@ -368,7 +368,9 @@ BEGIN
     EXCEPTION WHEN query_canceled OR OTHERS THEN
       wal := 'not readable: ' || SQLERRM;
     END;
-    {put('init', f"pg_catalog.jsonb_build_object('call', {lit(call)}, 'at', pg_catalog.clock_timestamp()::text, 'user', current_user::text, "
+    {put('init', f"pg_catalog.jsonb_build_object('call', {lit(call)}, 'at', pg_catalog.clock_timestamp()::text, 'user', current_user::text, 'session_user', session_user::text, "
+               "'search_path', pg_catalog.current_setting('search_path'), "
+               "'search_path_schemas', pg_catalog.array_to_string(pg_catalog.current_schemas(false), ','), "
                "'db_bytes', pg_catalog.pg_database_size(current_database()), 'wal_lsn', pg_catalog.pg_current_wal_lsn()::text, "
                "'wal_dir_bytes', wal, 'server', pg_catalog.current_setting('server_version_num'), "
                "'lock_timeout', pg_catalog.current_setting('lock_timeout'), 'statement_timeout', pg_catalog.current_setting('statement_timeout'), "
@@ -1287,9 +1289,9 @@ def call_predictions(model, call, steps, s):
     muts, new_md5 = od_mutants(model)
     for sid, kind, info in steps:
         if kind == 'init':
-            p[sid] = ('limits and start', {'exact': {'user': 'postgres', 'lock_timeout': '3s', 'statement_timeout': '2min',
+            p[sid] = ('limits and start', {'exact': {'user': 'postgres', 'session_user': 'postgres', 'lock_timeout': '3s', 'statement_timeout': '2min',
                                                      'client_connection_check_interval': '2s', 'transaction_timeout': '0'},
-                                           'measure': ['db_bytes', 'wal_lsn', 'wal_dir_bytes', 'server']})
+                                           'measure': ['db_bytes', 'wal_lsn', 'wal_dir_bytes', 'server', 'search_path', 'search_path_schemas']})
         elif kind == 'bf0_counts':
             p[sid] = ('base fix 0: row counts before the deletes', {'measure_all': True})
         elif kind in ('ok', 'chain'):

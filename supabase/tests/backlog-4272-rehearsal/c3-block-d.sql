@@ -44,7 +44,7 @@ BEGIN
     EXCEPTION WHEN query_canceled OR OTHERS THEN
       wal := 'not readable: ' || SQLERRM;
     END;
-    INSERT INTO pg_temp.r4272_out (k, v) VALUES ('init', pg_catalog.jsonb_build_object('call', 'c3', 'at', pg_catalog.clock_timestamp()::text, 'user', current_user::text, 'db_bytes', pg_catalog.pg_database_size(current_database()), 'wal_lsn', pg_catalog.pg_current_wal_lsn()::text, 'wal_dir_bytes', wal, 'server', pg_catalog.current_setting('server_version_num'), 'lock_timeout', pg_catalog.current_setting('lock_timeout'), 'statement_timeout', pg_catalog.current_setting('statement_timeout'), 'client_connection_check_interval', pg_catalog.current_setting('client_connection_check_interval'), 'transaction_timeout', pg_catalog.current_setting('transaction_timeout', true)));
+    INSERT INTO pg_temp.r4272_out (k, v) VALUES ('init', pg_catalog.jsonb_build_object('call', 'c3', 'at', pg_catalog.clock_timestamp()::text, 'user', current_user::text, 'session_user', session_user::text, 'search_path', pg_catalog.current_setting('search_path'), 'search_path_schemas', pg_catalog.array_to_string(pg_catalog.current_schemas(false), ','), 'db_bytes', pg_catalog.pg_database_size(current_database()), 'wal_lsn', pg_catalog.pg_current_wal_lsn()::text, 'wal_dir_bytes', wal, 'server', pg_catalog.current_setting('server_version_num'), 'lock_timeout', pg_catalog.current_setting('lock_timeout'), 'statement_timeout', pg_catalog.current_setting('statement_timeout'), 'client_connection_check_interval', pg_catalog.current_setting('client_connection_check_interval'), 'transaction_timeout', pg_catalog.current_setting('transaction_timeout', true)));
   EXCEPTION WHEN query_canceled OR OTHERS THEN
     RAISE EXCEPTION 'R4272_REFUSED init: %', SQLERRM;
   END;

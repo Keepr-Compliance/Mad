@@ -83,14 +83,14 @@ Order: S1 (read-only), C0, C2, C3, C4 (or C4a then C4b), C1 after the held-files
 
 | File | md5 |
 |---|---|
-| `PREDICTIONS.txt` | `94c80cba1a84c96f58a30247b0816eff` |
-| `c0-structure.sql` | `124237939df24569a5b4c1eaab4ebc82` |
-| `c1-block-b.sql` | `a97330ffc902f0d06348ddac84982c3e` |
-| `c2-block-c.sql` | `fa35929be7f8e9491d9312bc25d2b648` |
-| `c3-block-d.sql` | `caade5dcc64f5093af44dc2a9edb5f0e` |
-| `c4-block-e.sql` | `b61843832550dd57d747ce37c2322c37` |
-| `c4a-block-e1.sql` | `a9228b55e2fb5e63f5006c7c5473b58e` |
-| `c4b-block-e2.sql` | `31a960e5843482cf2c6faa7ada54c2d7` |
+| `PREDICTIONS.txt` | `0b1462900a82370660b42ad7eadf5c60` |
+| `c0-structure.sql` | `97d66c002259e150067c0d290d0a938b` |
+| `c1-block-b.sql` | `0b70d4a2688e82520ebe5017b1e63ff0` |
+| `c2-block-c.sql` | `17f6c1e53d3915f8746f5a47c19d632e` |
+| `c3-block-d.sql` | `207c627d03a44fa0780da5057a0d1457` |
+| `c4-block-e.sql` | `058a08fdb2246f6dcfc324faae618861` |
+| `c4a-block-e1.sql` | `5ba0aa398f98674e63a10dfb8bb186d1` |
+| `c4b-block-e2.sql` | `0ef961139fa31a778fa0e3eb70f17f34` |
 | `s1/s1-a4-counts.sql` | `122946e5b15dbf08ad1a1266ee1c12b2` |
 | `s1/s1-postcheck-20261117120000.sql` | `08c77a896bf86d44d2db6ef8b8f32c36` |
 | `s1/s1-postcheck-20261118100000.sql` | `d711cc0a1b34e6ad3f8c36ffdc84b08e` |
