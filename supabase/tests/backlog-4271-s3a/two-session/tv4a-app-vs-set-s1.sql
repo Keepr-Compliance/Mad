@@ -225,7 +225,7 @@ BEGIN
   IF v_uid IS NULL OR current_setting('transaction_isolation') <> 'read committed' THEN
     RAISE EXCEPTION 'S4A_TS_REFUSED fixture owner missing or not READ COMMITTED';
   END IF;
-  a := pg_temp.j(pg_temp.call_as(v_uid, format('SELECT public.mcp_authorize_approve(%L, %L::bytea, %L, %L::bytea)', 'fx4271v4a-race-req-qa1', '\\x' || encode(sha256(convert_to('fx4271v4a-race-bind', 'UTF8')), 'hex'), 'fx4271v4a-race-nonce', '\\x' || encode(sha256(convert_to('fx4271v4a-race-code-' || clock_timestamp()::text, 'UTF8')), 'hex')), 'authenticated'));
+  a := pg_temp.j(pg_temp.call_as(v_uid, format('SELECT public.mcp_authorize_approve(%L, %L::bytea, %L, %L::bytea)', 'fx4271v4a-race-req-qa1', '\x' || encode(sha256(convert_to('fx4271v4a-race-bind', 'UTF8')), 'hex'), 'fx4271v4a-race-nonce', '\x' || encode(sha256(convert_to('fx4271v4a-race-code-' || clock_timestamp()::text, 'UTF8')), 'hex')), 'authenticated'));
   PERFORM pg_advisory_xact_lock(4271400);
   t0 := clock_timestamp();
   LOOP
