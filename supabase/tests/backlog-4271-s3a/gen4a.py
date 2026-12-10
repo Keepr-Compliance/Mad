@@ -204,7 +204,9 @@ def edited(stmt, edits, what):
 
 
 NEW_STMT = {sig: edited(OLD[sig], EDITS[sig], sig) for sig in OLD}
-REPLACED = '\n\n'.join(NEW_STMT[s] for s in OLD) + '\n'
+# CLAUDE.md rule 3 / check-migration-grants.mjs: the anon-callable exchange carries its marker directly above it
+ANON_MARK = {EXCH_SIG: '-- Intentionally callable by anon: OAuth token exchange for a registered client (portal secret checked inside)\n'}
+REPLACED = '\n\n'.join(ANON_MARK.get(s, '') + NEW_STMT[s] for s in OLD) + '\n'
 DDL = rd(f'{REL}/lib/v4a-ddl.sql')
 _fsrc = rd(f'{REL}/lib/v4a-functions.sql')
 once(_fsrc, '@@REPLACED@@\n', 'replaced marker')
@@ -236,7 +238,7 @@ for _m in re.finditer(r'^CREATE OR REPLACE FUNCTION public\.(\w+)\(', FUNCS, re.
     _b = FUNCS.index(_tag + ';', _o + len(_tag) + 3) + len(_tag) + 1
     STMT[_m.group(1)] = FUNCS[_m.start():_b]
 assert sorted(STMT) == sorted(FN), (sorted(STMT), sorted(FN))
-_tstart = DDL.index('CREATE FUNCTION public._mcp_connection_days_fixed()')
+_tstart = DDL.index('CREATE OR REPLACE FUNCTION public._mcp_connection_days_fixed()')
 STMT[TRIG_FN] = DDL[_tstart:DDL.index('$f$;', DDL.index('AS $f$', _tstart) + 6) + 4]
 BODY_MD5 = {n: md5(body_of(s)) for n, s in STMT.items()}
 for _n, (_sig, _def, _role, _vol) in FN.items():
@@ -645,7 +647,7 @@ CREATE FUNCTION pg_temp.cs(p_key text) RETURNS text LANGUAGE sql VOLATILE AS $h$
   SELECT public._mcp_conn_message_scope(pg_temp.f(p_key))
 $h$;
 CREATE FUNCTION pg_temp.cd(p_key text) RETURNS jsonb LANGUAGE sql VOLATILE AS $h$
-  SELECT jsonb_build_object('td', d.text_days, 'ed', d.email_days) FROM public._mcp_conn_message_days(pg_temp.f(p_key)) d
+  SELECT jsonb_build_object('td', d -> 'text_days', 'ed', d -> 'email_days') FROM public._mcp_conn_message_days(pg_temp.f(p_key)) d
 $h$;
 -- the caller's own account side as the readers' owner sees it (mcp_reader, request claims of user k)
 CREATE FUNCTION pg_temp.acct(k text) RETURNS jsonb LANGUAGE sql AS $h$
@@ -1612,7 +1614,7 @@ def selftest(green_ok=False):
         bad.append('control: --control-green-ok')
     # static rules must turn red on a mutated text
     lock_v = "  SET LOCAL lock_timeout = '1000ms';                                                             /*LOCK:timeout*/\n"
-    muts = [('a statement that cannot run in a transaction', MIG, 'CREATE TRIGGER mcp_connections_message_days_fixed', 'CREATE INDEX CONCURRENTLY x ON y (z);\nCREATE TRIGGER mcp_connections_message_days_fixed'),
+    muts = [('a statement that cannot run in a transaction', MIG, 'CREATE OR REPLACE TRIGGER mcp_connections_message_days_fixed', 'CREATE INDEX CONCURRENTLY x ON y (z);\nCREATE OR REPLACE TRIGGER mcp_connections_message_days_fixed'),
             ('request row before the settings row (approve)', MIG, '\n' + LOCK_BLOCK + "  UPDATE public.mcp_authorization_requests r\n     SET status = 'approved'",
              "\n  UPDATE public.mcp_authorization_requests r SET status = status WHERE false;\n" + LOCK_BLOCK + "  UPDATE public.mcp_authorization_requests r\n     SET status = 'approved'"),
             ('no bounded wait before the settings lock', MIG, lock_v, ''),
