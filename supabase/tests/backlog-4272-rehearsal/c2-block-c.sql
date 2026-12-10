@@ -2,11 +2,27 @@
 -- DRY-RUN (NAS) DATABASE ONLY. ONE call, ONE transaction, ending in RAISE: nothing it does is kept. An answer that is
 -- not an error means the transaction committed: stop and read the state; never send it again.
 -- Checks: block C: lines 8-20 applied; lines 21-30 each applied then post-checked; control D3 after line 23; postcheck-final.sql after line 30; control D4.
--- Order: limits -> guard -> capture table -> base fix 0 -> the 30-file rollback chain (newest first) -> base fixes 1-3
+-- Order: seal (a deferred check that fails any commit) -> limits -> guard -> capture table -> base fix 0 -> the 30-file rollback chain (newest first) -> base fixes 1-3
 --   -> baseline read -> the block (apply k, then post-check k at once) -> controls -> RAISE.
 -- Read with: python3 supabase/tests/backlog-4272-rehearsal/gen.py read c2 <answer>   (PREDICTIONS.txt; every embedded file and md5: MANIFEST.txt)
 -- A red can mean an inexact rollback file as well as a wrong pin; each red is traced to one or the other before any
 -- kit file changes. A green at stage k is the evidence this rehearsal exists for.
+DO $r4272_seal$
+BEGIN
+  IF pg_catalog.current_setting('session_replication_role') <> 'origin' THEN
+    RAISE EXCEPTION 'R4272_REFUSED seal: session_replication_role is %', pg_catalog.current_setting('session_replication_role');
+  END IF;
+  CREATE TEMP TABLE r4272_seal_t (n int NOT NULL);
+  CREATE FUNCTION pg_temp.r4272_seal_fn() RETURNS trigger LANGUAGE plpgsql AS $r4272_sealfn$
+BEGIN
+  RAISE EXCEPTION 'R4272_SEAL: this call never commits';
+END
+$r4272_sealfn$;
+  CREATE CONSTRAINT TRIGGER r4272_seal AFTER INSERT ON pg_temp.r4272_seal_t DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pg_temp.r4272_seal_fn();
+  ALTER TABLE pg_temp.r4272_seal_t ENABLE ALWAYS TRIGGER r4272_seal;
+  INSERT INTO pg_temp.r4272_seal_t (n) VALUES (1);
+END
+$r4272_seal$;
 SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '120s';
 SET LOCAL client_connection_check_interval = '2s';
@@ -35,16 +51,20 @@ BEGIN
 END
 $r4272_guard$;
 DO $r4272_init$
-DECLARE wal text;
+DECLARE wal text; seal jsonb;
 BEGIN
   BEGIN
+    seal := (SELECT pg_catalog.jsonb_build_object('triggers', count(*), 'deferrable', coalesce(bool_and(t.tgdeferrable), false), 'initdeferred', coalesce(bool_and(t.tginitdeferred), false), 'enabled', coalesce(pg_catalog.string_agg(t.tgenabled::text, ','), ''), 'constraint', coalesce(bool_and(t.tgconstraint <> 0), false), 'fn_in_pg_temp', coalesce(bool_and(EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid = t.tgfoid AND p.pronamespace = pg_catalog.pg_my_temp_schema() AND p.proname = 'r4272_seal_fn')), false), 'rows', (SELECT count(*) FROM pg_temp.r4272_seal_t)) FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('pg_temp.r4272_seal_t'));
+    IF seal IS DISTINCT FROM '{"constraint": true, "deferrable": true, "enabled": "A", "fn_in_pg_temp": true, "initdeferred": true, "rows": 1, "triggers": 1}'::jsonb THEN
+      RAISE EXCEPTION 'seal not armed: %', seal::text;
+    END IF;
     CREATE TEMP TABLE r4272_out (o int GENERATED ALWAYS AS IDENTITY, k text PRIMARY KEY, v jsonb NOT NULL) ON COMMIT DROP;
     BEGIN
       wal := (SELECT pg_catalog.sum(w.size)::text FROM pg_catalog.pg_ls_waldir() w);
     EXCEPTION WHEN query_canceled OR OTHERS THEN
       wal := 'not readable: ' || SQLERRM;
     END;
-    INSERT INTO pg_temp.r4272_out (k, v) VALUES ('init', pg_catalog.jsonb_build_object('call', 'c2', 'at', pg_catalog.clock_timestamp()::text, 'user', current_user::text, 'session_user', session_user::text, 'search_path', pg_catalog.current_setting('search_path'), 'search_path_schemas', pg_catalog.array_to_string(pg_catalog.current_schemas(false), ','), 'db_bytes', pg_catalog.pg_database_size(current_database()), 'wal_lsn', pg_catalog.pg_current_wal_lsn()::text, 'wal_dir_bytes', wal, 'server', pg_catalog.current_setting('server_version_num'), 'lock_timeout', pg_catalog.current_setting('lock_timeout'), 'statement_timeout', pg_catalog.current_setting('statement_timeout'), 'client_connection_check_interval', pg_catalog.current_setting('client_connection_check_interval'), 'transaction_timeout', pg_catalog.current_setting('transaction_timeout', true)));
+    INSERT INTO pg_temp.r4272_out (k, v) VALUES ('init', pg_catalog.jsonb_build_object('call', 'c2', 'at', pg_catalog.clock_timestamp()::text, 'user', current_user::text, 'session_user', session_user::text, 'search_path', pg_catalog.current_setting('search_path'), 'search_path_schemas', pg_catalog.array_to_string(pg_catalog.current_schemas(false), ','), 'db_bytes', pg_catalog.pg_database_size(current_database()), 'wal_lsn', pg_catalog.pg_current_wal_lsn()::text, 'wal_dir_bytes', wal, 'server', pg_catalog.current_setting('server_version_num'), 'lock_timeout', pg_catalog.current_setting('lock_timeout'), 'statement_timeout', pg_catalog.current_setting('statement_timeout'), 'client_connection_check_interval', pg_catalog.current_setting('client_connection_check_interval'), 'transaction_timeout', pg_catalog.current_setting('transaction_timeout', true), 'seal', 'armed', 'seal_read', seal));
   EXCEPTION WHEN query_canceled OR OTHERS THEN
     RAISE EXCEPTION 'R4272_REFUSED init: %', SQLERRM;
   END;
