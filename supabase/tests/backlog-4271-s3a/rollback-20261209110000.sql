@@ -23,6 +23,11 @@ BEGIN
   IF v IS DISTINCT FROM '7dc13282944606799a934ee4cd0f3a96' THEN bad := bad || ('cloud_scope_erase_owners ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_scope_erase(uuid,uuid,boolean,integer)'));
   IF v IS DISTINCT FROM '8cd567fd12be09b86cd520afdcae2d49' THEN bad := bad || ('cloud_scope_erase ' || coalesce(v, 'missing')); END IF;
+  -- 20261210110000 (S3-B V_4a; V_4b builds on this migration and refuses V_4a's rollback while applied): refused while it is applied
+  IF pg_catalog.to_regprocedure('public._mcp_scope_account_of(uuid)') IS NOT NULL
+     OR EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261210110000') THEN
+    bad := bad || '20261210110000 is applied: roll it back first'::text;
+  END IF;
   -- bodies first: a database without 20261209110000 (its columns absent) is refused here, before any statement names a new column
   IF cardinality(bad) > 0 THEN
     RAISE EXCEPTION 'ROLLBACK 20261209110000 REFUSED, nothing changed: %', bad;

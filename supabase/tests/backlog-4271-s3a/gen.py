@@ -1828,6 +1828,8 @@ for _p, _t in TS_FILES.items():
     OUTS[f'{REL}/{_p}'] = _t
 OUTS[f'{REL}/README.md'] = readme()
 V3B_FILE = re.compile(r'/(harness-s3b-[^/]*|apply-20261209110000|rollback-20261209110000|two-session/tsb-[^/]*|cap-erase/[^/]*)\.sql$')
+# gen4a.py's files (S3-B V_4a; its version is a placeholder until claimed)
+V4A_FILE = re.compile(r'/(harness-v4a-[^/]*|apply-20261210110000|rollback-20261210110000|two-session/tv4a-[^/]*)\.sql$')
 
 
 # ------------------------------------------------------------------------------------------------ static rules and selftest
@@ -2239,7 +2241,7 @@ if __name__ == '__main__':
         if os.path.isdir(os.path.join(HERE, 'two-session')):
             on_disk |= {os.path.join(REL, 'two-session', f) for f in os.listdir(os.path.join(HERE, 'two-session')) if f.endswith('.sql')}
         # the files of 20261209110000 are gen3b.py's (its own check)
-        extra = sorted(p for p in on_disk - set(OUTS) if not V3B_FILE.search(p))
+        extra = sorted(p for p in on_disk - set(OUTS) if not V3B_FILE.search(p) and not V4A_FILE.search(p))
         sp = static_problems(OUTS)
         ok = not diff and not extra and not sp
         print('check: OK' if ok else f'check: differ {diff} extra {extra} static {sp}')
