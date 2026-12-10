@@ -48,6 +48,16 @@ A failed step in the chain, a base fix or an apply stops the call's later steps:
 skipped silently. A failed post-check does not stop the block. Every stage of a block call is reported green, red or
 unproven; an unproven stage is proven by a later call before the rehearsal counts as done.
 
+## What the baseline read cannot see (named differences)
+
+- the role `mcp_reader`, when the server refuses its drop (then `rollback-4238.sql` runs without lines 47-56);
+- a ledger-only production row with no repository file (its functions equal the repository text; no call names them);
+- production text of earlier files that differs from the repository outside the eight fingerprints;
+- state that only the dry-run database holds: an extra role and its grants, other lanes' committed rows, invented plans
+  and admin roles, objects outside the release that differ;
+- default privileges of `postgres` in `public` (printed, not compared);
+- vault secret names and count (printed; `cloud_blob_erase_url` must be absent).
+
 ## Result format and the limit
 
 `python3 gen.py read <call> <answer>` prints `OK <label>: ...` / `NOT OK <label>: ...` per prediction and exits 0 only
@@ -62,6 +72,7 @@ kit file changes. A green at stage k is the evidence this rehearsal exists for.
 Order: S1 (read-only), C0, C2, C3, C4 (or C4a then C4b), C1 after the held-files kit names its post-checks in
 `apply-order.txt` (then regenerate: C1 wires them itself).
 
+- Sender limit 150 s per call; the calls set no transaction-level timeout of their own.
 - Any answer that is not an error (HTTP 200) on C0-C4: the transaction committed. STOP, read the state, never re-send.
 - Transport failure (HTTP 599), a hang or a kill: STOP, read the state, never re-send.
 - Any line the reader prints NOT OK: STOP and classify it (rollback file or pin) before anything changes.
@@ -72,11 +83,11 @@ Order: S1 (read-only), C0, C2, C3, C4 (or C4a then C4b), C1 after the held-files
 
 | File | md5 |
 |---|---|
-| `PREDICTIONS.txt` | `f3a04c2462ca769442c2d2eb2c329f50` |
-| `c0-structure.sql` | `80b0fb5c31ea643685b077b33bfdbfbe` |
+| `PREDICTIONS.txt` | `94c80cba1a84c96f58a30247b0816eff` |
+| `c0-structure.sql` | `124237939df24569a5b4c1eaab4ebc82` |
 | `c1-block-b.sql` | `a97330ffc902f0d06348ddac84982c3e` |
 | `c2-block-c.sql` | `fa35929be7f8e9491d9312bc25d2b648` |
-| `c3-block-d.sql` | `0dd5382b089d960124fa0f0f397f0818` |
+| `c3-block-d.sql` | `caade5dcc64f5093af44dc2a9edb5f0e` |
 | `c4-block-e.sql` | `b61843832550dd57d747ce37c2322c37` |
 | `c4a-block-e1.sql` | `a9228b55e2fb5e63f5006c7c5473b58e` |
 | `c4b-block-e2.sql` | `31a960e5843482cf2c6faa7ada54c2d7` |

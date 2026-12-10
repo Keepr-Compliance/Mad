@@ -11,7 +11,7 @@
 # file's own post-check, the object's md5 against the migration that wrote it, gen.py re-derivation -- before any kit
 # file changes. A green at stage k is the evidence this rehearsal exists for.
 
-== c0 (c0-structure.sql, md5 80b0fb5c31ea643685b077b33bfdbfbe, 623455 bytes; predicted answer about 16600 bytes)
+== c0 (c0-structure.sql, md5 124237939df24569a5b4c1eaab4ebc82, 623607 bytes; predicted answer about 16600 bytes)
    checks: the structure: chain, base fixes and the baseline read, with controls D0 (sender body) and D6 (line 9 applied) and the old-desktop fixture probe; no apply
    init         limits and start :: exact={"user": "postgres", "lock_timeout": "3s", "statement_timeout": "2min", "client_connection_check_interval": "2s", "transaction_timeout": "0"}; measure=["db_bytes", "wal_lsn", "wal_dir_bytes", "server"]
    bf0_counts   base fix 0: row counts before the deletes :: measure_all=true
@@ -51,7 +51,7 @@
    bf2_after    base fix 2: sender body after :: exact={"md5": "8cd72ab815f240b3dc5609ec960332a7"}; same_as=["bf2_before", "acl"]
    bf2          bf2 :: r="ok"
    bf3          bf3 :: r="ok"
-   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true
+   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true; named_exact={"vault_erase_url_present": false}
    d0           control D0: sender body back to the repository text :: control={"before": "8cd72ab815f240b3dc5609ec960332a7", "applied": "3a462edfc7f468ef474f046088e29f00", "after": "8cd72ab815f240b3dc5609ec960332a7"}; base_red=["F3 _sender_rule_set_invalid: want 8cd72ab815f240b3dc5609ec960332a7, got 3a462edfc7f468ef474f046088e29f00"]
    d6           control D6: line 9 applied in a sub-transaction :: control={"before": "0", "applied": "1", "after": "0"}; base_red=["R2a feature_definitions rows with key cloud_autosave, cloud_autosave_assignable or beta_updates: want 0, got 2", "R3 ledger rows naming one of the 35: want 0, got 1 (20261112180000)"]
    odprobe      old-desktop fixture probe (fixtures and the old call only) :: od={"md5_before": "18168cc44ba03fadbd0de896e59806ea", "md5_after": "18168cc44ba03fadbd0de896e59806ea", "user_before": "postgres", "user_inside": "authenticated", "user_after": "postgres", "error": null}; measure=["answer_old", "feature", "replication_role", "rows_old_counts"]; predicted_answer={"checklists": 2, "items": 3, "links": 3, "members": 5, "dropped_members": 1, "dropped_links": 0, "carry": {"status": "done", "carried": 1, "cleared": 0, "removed": 0, "unavailable": null}}
@@ -97,7 +97,7 @@
    bf2_after    base fix 2: sender body after :: exact={"md5": "8cd72ab815f240b3dc5609ec960332a7"}; same_as=["bf2_before", "acl"]
    bf2          bf2 :: r="ok"
    bf3          bf3 :: r="ok"
-   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true
+   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true; named_exact={"vault_erase_url_present": false}
    a08          a08 :: r="ok"
    s08          stage 8 (20261112170000) :: stage="unproven"
    a09          a09 :: r="ok"
@@ -161,7 +161,7 @@
    bf2_after    base fix 2: sender body after :: exact={"md5": "8cd72ab815f240b3dc5609ec960332a7"}; same_as=["bf2_before", "acl"]
    bf2          bf2 :: r="ok"
    bf3          bf3 :: r="ok"
-   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true
+   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true; named_exact={"vault_erase_url_present": false}
    pa08         pa08 :: r="ok"
    pa09         pa09 :: r="ok"
    pa10         pa10 :: r="ok"
@@ -206,7 +206,7 @@
    d4           control D4: public.cloud_tombstone(uuid,uuid,text,uuid[]) body changed, supabase/tests/backlog-4263-prod/postcheck-final.sql red on one line :: control={"before": "d687b1d11184ec4ebb519d12935b5fd1", "applied": "44e20bcf0af4d320389c4aab9c7df5d8", "after": "d687b1d11184ec4ebb519d12935b5fd1"}; pc_red=["invalid input syntax for type integer: \"POSTCHECK final FAILED: function cloud_tombstone(uuid,uuid,text,uuid[]) md5: want d687b1d11184ec4ebb519d12935b5fd1, got 44e20bcf0af4d320389c4aab9c7df5d8 || REPORT ONLY: ", "pfinal"]
    measure      size and WAL at the end of the call :: measure_all=true
 
-== c3 (c3-block-d.sql, md5 0dd5382b089d960124fa0f0f397f0818, 1616143 bytes; predicted answer about 22800 bytes)
+== c3 (c3-block-d.sql, md5 caade5dcc64f5093af44dc2a9edb5f0e, 1616295 bytes; predicted answer about 22800 bytes)
    checks: block D: lines 8-30 applied; the old-desktop stage with M1-M3; lines 31-33 each applied then post-checked; control D1; the vault step; line 34
    init         limits and start :: exact={"user": "postgres", "lock_timeout": "3s", "statement_timeout": "2min", "client_connection_check_interval": "2s", "transaction_timeout": "0"}; measure=["db_bytes", "wal_lsn", "wal_dir_bytes", "server"]
    bf0_counts   base fix 0: row counts before the deletes :: measure_all=true
@@ -246,7 +246,7 @@
    bf2_after    base fix 2: sender body after :: exact={"md5": "8cd72ab815f240b3dc5609ec960332a7"}; same_as=["bf2_before", "acl"]
    bf2          bf2 :: r="ok"
    bf3          bf3 :: r="ok"
-   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true
+   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true; named_exact={"vault_erase_url_present": false}
    pa08         pa08 :: r="ok"
    pa09         pa09 :: r="ok"
    pa10         pa10 :: r="ok"
@@ -323,7 +323,7 @@
    bf2_after    base fix 2: sender body after :: exact={"md5": "8cd72ab815f240b3dc5609ec960332a7"}; same_as=["bf2_before", "acl"]
    bf2          bf2 :: r="ok"
    bf3          bf3 :: r="ok"
-   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true
+   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true; named_exact={"vault_erase_url_present": false}
    pa08         pa08 :: r="ok"
    pa09         pa09 :: r="ok"
    pa10         pa10 :: r="ok"
@@ -429,7 +429,7 @@
    bf2_after    base fix 2: sender body after :: exact={"md5": "8cd72ab815f240b3dc5609ec960332a7"}; same_as=["bf2_before", "acl"]
    bf2          bf2 :: r="ok"
    bf3          bf3 :: r="ok"
-   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true
+   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true; named_exact={"vault_erase_url_present": false}
    pa08         pa08 :: r="ok"
    pa09         pa09 :: r="ok"
    pa10         pa10 :: r="ok"
@@ -514,7 +514,7 @@
    bf2_after    base fix 2: sender body after :: exact={"md5": "8cd72ab815f240b3dc5609ec960332a7"}; same_as=["bf2_before", "acl"]
    bf2          bf2 :: r="ok"
    bf3          bf3 :: r="ok"
-   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true
+   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true; named_exact={"vault_erase_url_present": false}
    pa08         pa08 :: r="ok"
    pa09         pa09 :: r="ok"
    pa10         pa10 :: r="ok"

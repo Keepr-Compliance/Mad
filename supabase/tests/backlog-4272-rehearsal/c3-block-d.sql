@@ -18481,7 +18481,11 @@ BEGIN
             (pg_catalog.md5('r4272-od:Sm3')::uuid, 'r4272-sms', 'sms', 'text', NULL),
             (pg_catalog.md5('r4272-od:Sm3')::uuid, 'r4272-legacy', 'email', 'text', NULL),
             (pg_catalog.md5('r4272-od:Sm3')::uuid, 'r4272-copy', 'sms', 'text', 'r4272-ext-copy');
-        allowed := public.check_feature_access(o_id, 'transaction_checklists');
+        BEGIN
+          allowed := public.check_feature_access(o_id, 'transaction_checklists');
+        EXCEPTION WHEN query_canceled OR OTHERS THEN
+          allowed := pg_catalog.jsonb_build_object('error', SQLERRM);
+        END;
           BEGIN
             PERFORM pg_catalog.set_config('request.jwt.claims', pg_catalog.json_build_object('sub', a_id, 'role', 'authenticated')::text, true);
             PERFORM pg_catalog.set_config('request.jwt.claim.sub', a_id::text, true);

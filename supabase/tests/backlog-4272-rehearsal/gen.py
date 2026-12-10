@@ -172,6 +172,10 @@ SNAP_OLD_MD5 = '18168cc44ba03fadbd0de896e59806ea'
 ERASE_URL_SECRET = 'cloud_blob_erase_url'
 VAULT_PLACEHOLDER = 'https://r4272.invalid/erase'
 HELD_DIR = 'supabase/tests/backlog-4272-held-prod'
+# The held-files kit (another pull request) adds post-checks and apply files for lines 8-20. Until this switch is turned
+# on in its own commit, the calls ignore that folder and the postcheck field of lines 8-19: lines 8-20 are applied from
+# the migration text plus the ledger row, and the post-checks of lines 8-19 are reported unproven (C1's slot).
+HELD_KIT_WIRED = False
 PC_4257 = 'supabase/tests/backlog-4257-prod/postcheck-20261117120000.sql'
 FINAL_TEN = KIT + '/postcheck-final.sql'
 FINAL_4268 = KIT + '/postcheck-final-4268.sql'
@@ -200,7 +204,7 @@ def load():
             m = re.match(r'^apply-(\d{14})\.sql$', f)
             if m:
                 rel = os.path.relpath(os.path.join(dp, f), REPO)
-                if rel.startswith(REL):
+                if rel.startswith(REL) or (not HELD_KIT_WIRED and rel.startswith(HELD_DIR)):
                     continue
                 wrappers.setdefault(m.group(1), []).append(rel)
     for r in rows:
@@ -220,7 +224,7 @@ def load():
         if r['line'] in APPLIED_ON_PRODUCTION:
             r['pcpath'] = None
             continue
-        if r['pc'] != '-':
+        if r['pc'] != '-' and (HELD_KIT_WIRED or r['line'] > 20):
             p = os.path.normpath(os.path.join(KIT, r['pc']))
             need(exists(p), 'post-check named in apply-order.txt missing', p)
             r['pcpath'] = p
@@ -229,7 +233,7 @@ def load():
         else:
             r['pcpath'] = None     # the held-files kit's slot
         if r['line'] == 20:
-            need(r['pcpath'] == PC_4257, 'line 20 post-check', r['pcpath'])
+            r['pcpath'] = PC_4257
     need(all(by_line[n]['pcpath'] for n in range(20, 47)), 'post-checks for lines 20-46')
     chain = []
     for step, lines, path, want in CHAIN:
@@ -241,7 +245,7 @@ def load():
     undone = sorted(n for c in chain for n in c['lines'])
     want_undone = [n for n in pending if n not in (20, 44, 45, 46)]
     need(undone == want_undone, 'the chain undoes exactly the 31 lines the dry-run database holds', undone)
-    return {'rows': rows, 'by_line': by_line, 'pending': pending, 'chain': chain, 'ao_md5': md5(ao_text)}
+    return {'rows': rows, 'by_line': by_line, 'pending': pending, 'chain': chain}
 
 
 def strip_lines(path, t):
@@ -937,7 +941,11 @@ BEGIN
           EXECUTE 'SET LOCAL session_replication_role = origin';
         END IF;
 {chr(10).join(fx)}
-        allowed := public.check_feature_access(o_id, 'transaction_checklists');
+        BEGIN
+          allowed := public.check_feature_access(o_id, 'transaction_checklists');
+        EXCEPTION WHEN query_canceled OR OTHERS THEN
+          allowed := pg_catalog.jsonb_build_object('error', SQLERRM);
+        END;
 {od_call('ans_old', 'old')}
         rows_old := {od_rows_sql("pg_catalog.md5('r4272-od:Sold')::uuid")};{full}
         RAISE EXCEPTION 'r4272 undo {sid}';
@@ -1291,7 +1299,8 @@ def call_predictions(model, call, steps, s):
         elif kind == 'bf2_after':
             p[sid] = ('base fix 2: sender body after', {'exact': {'md5': SENDER_PROD_MD5}, 'same_as': ('bf2_before', 'acl')})
         elif kind == 'base':
-            p[sid] = ('baseline read: F1-F8, R1-R3 equal production', {'base_red': [], 'measure_named': True})
+            p[sid] = ('baseline read: F1-F8, R1-R3 equal production', {'base_red': [], 'measure_named': True,
+                                                                        'named_exact': {'vault_erase_url_present': False}})
         elif kind == 'd0':
             p[sid] = ('control D0: sender body back to the repository text', {
                 'control': {'before': SENDER_PROD_MD5, 'applied': SENDER_REPO_MD5, 'after': SENDER_PROD_MD5},
@@ -1411,6 +1420,7 @@ def read_call(call, raw, preds=None):
             out.append((False, sid, f'{label}: MISSING from the report'))
             continue
         out += judge(sid, label, rule, v, got)
+        out += trace_lines(sid, label, v, got)
     if 'ch30_full' in got:
         out.append((True, 'ch30_full', f"MEASURE: the full rollback-4238 was refused ({json.dumps(got['ch30_full'])[:300]}); the variant ran; mcp_reader is a named difference"))
     return out
@@ -1447,6 +1457,9 @@ def judge(sid, label, rule, v, got):
         (good if rd_ == rule['base_red'] else bad)(f"red lines {json.dumps(rd_)} (predicted {json.dumps(rule['base_red'])})")
         if rule.get('measure_named'):
             out.append((True, sid, 'named differences (MEASURE): ' + json.dumps((v.get('read') or {}).get('named'))[:1500]))
+        for k, w in (rule.get('named_exact') or {}).items():
+            gv = ((v.get('read') or {}).get('named') or {}).get(k)
+            (good if gv == w else bad)(f'{k} = {gv!r} (predicted {w!r})')
     if 'read_red' in rule:
         rd_ = ((v.get('got') or {}).get('read') or {}).get('red') if 'control' in rule else (v.get('read') or {}).get('red')
         (good if rd_ == rule['read_red'] else bad)(f"red lines {json.dumps(rd_)} (predicted {json.dumps(rule['read_red'])})")
@@ -1553,6 +1566,38 @@ def read_s1(label, raw, preds=None):
 
 PRED_CACHE = {}
 S1_PRED_CACHE = {}
+MODEL_CACHE = {}
+TERM4 = ('A red here can mean an inexact rollback file as well as a wrong pin. Each red is traced to one or the other '
+         "(the chain file's own post-check, the object's md5 against the migration that wrote it, gen.py re-derivation) "
+         'before any kit file changes.')
+KIND_WORDS = {'function', 'relation', 'table', 'constraint', 'column', 'index', 'cron', 'job', 'policy', 'trigger', 'exec', 'fn',
+              'md5', 'exists', 'grants', 'comment', 'ledger', 'public', 'anon', 'authenticated', 'service_role', 'callable',
+              'other', 'roles', 'kind', 'owner', 'columns', 'definition', 'result', 'predicate', 'data'}
+
+
+def trace_red(model, line, ident, got):
+    """the four fields of a red: the object, the chain file that last named it (and that step's own result in this
+    call), the migration that last wrote it at or before the line"""
+    toks = [x for x in re.findall(r'[a-z_][a-z0-9_-]*', ident.lower()) if x not in KIND_WORDS and not x.startswith('fn_')]
+    obj = toks[0] if toks else ident
+    mig = [r for r in model['rows'] if r['line'] <= line and re.search(r'(?:^|[ .,])' + re.escape(obj) + r'(?:,|$)', r['creates'])]
+    named = [c for c in model['chain'] if re.search(r'\b' + re.escape(obj) + r'\b', c['text'])]
+    ch = max(named, key=lambda c: c['step']) if named else None
+    chres = (got.get('ch%02d' % ch['step']) or {}).get('r') if ch else None
+    return (f"red {ident} | object {obj} | chain file {ch['path'] if ch else '(none names it)'}"
+            f"{' (step ' + str(ch['step']) + ': ' + str(chres) + ')' if ch else ''} | migration "
+            f"{mig[-1]['file'] + ' (line ' + str(mig[-1]['line']) + ')' if mig else '(pre-lane, or created inside a DO block: not in the creates model)'}")
+
+
+def trace_lines(sid, label, v, got):
+    model = MODEL_CACHE.get('model')
+    m = re.match(r'^p(\d\d)$', sid)
+    if not model or not m or v.get('r') != 'error':
+        return []
+    msg = str(v.get('msg') or '')
+    must = msg.split(' || REPORT ONLY: ')[0]
+    ids = [x.strip() for x in re.findall(r'(?:FAILED: |\| )([^|]+?): want ', must)]
+    return [(False, sid, trace_red(model, int(m.group(1)), i, got)) for i in ids] + ([(False, sid, TERM4)] if ids else [])
 
 
 # ================================================================================================ static rules
@@ -1719,9 +1764,56 @@ def order_problems(name, text, steps, model):
     return p
 
 
+def derived_problems(model):
+    """values the calls predict that can be derived from the repository before any send"""
+    p = []
+    chain = {c['step']: c for c in model['chain']}
+    _, b, _ = body_of(chain[25]['text'], 'CREATE OR REPLACE FUNCTION public._sender_rule_set_invalid(', 'AS $fn$', '$fn$;')
+    if md5(b) != SENDER_REPO_MD5:
+        p.append(f'derived: rollback-4212 restores sender body {md5(b)}, not {SENDER_REPO_MD5} (base fix 2 before)')
+    _, b, _ = body_of(chain[13]['text'], 'CREATE OR REPLACE FUNCTION public.snapshot_submission_checklists(', 'AS $$', '$$;')
+    if md5(b) != SNAP_OLD_MD5:
+        p.append(f'derived: rollback-20261119100000 restores snapshot body {md5(b)}, not F4 {SNAP_OLD_MD5}')
+    _, lb, _ = learn_mutant(model)
+    if lb != FINGERPRINTS[0][2]:
+        p.append(f'derived: the D5 body {lb} is not F1')
+    _, tb, _ = tombstone_mutant(model)
+    for path in (model['by_line'][23]['pcpath'], FINAL_TEN):
+        if f"'{tb}'" not in rd(path):
+            p.append(f'derived: {path} does not pin cloud_tombstone at {tb} (D3/D4)')
+    _, nb = od_mutants(model)
+    if f"'{nb}'" not in rd(model['by_line'][SNAP_MIG_LINE]['pcpath']):
+        p.append(f'derived: the release snapshot body {nb} is not pinned by its post-check')
+    if not re.search(r"DELETE FROM vault\.secrets WHERE name IN \([^)]*'" + ERASE_URL_SECRET + "'", chain[11]['text']):
+        p.append(f'derived: chain step 11 does not remove {ERASE_URL_SECRET} (D1 and the vault step need it absent)')
+    if re.search(r'(?i)\bmcp_|cloud_autosave_settings|member_addons', strip_comments(model['by_line'][9]['text'])):
+        p.append('derived: line 9 names a line-8 or line-10 object (D6 applies it alone)')
+    return p
+
+
+TRIGGER_RE = r'(?is)CREATE\s+(?:OR\s+REPLACE\s+)?(?:CONSTRAINT\s+)?TRIGGER\s+(\w+)\s+(.{0,200}?)\bON\s+public\.'
+
+
+def bf0_trigger_lines():
+    """triggers (created at top level of a migration) on the four base-fix-0 tables and the tables their cascades reach"""
+    reach = [t for t, _, _ in BF0_TABLES] + ['mcp_authorization_codes', 'mcp_tokens']
+    out = []
+    for f in sorted(os.listdir(os.path.join(REPO, 'supabase/migrations'))):
+        if not f.endswith('.sql'):
+            continue
+        s = rd('supabase/migrations/' + f)
+        for t in reach:
+            for m in re.finditer(TRIGGER_RE + t + r'\b', s):
+                out.append((f[:14], t, m.group(1), ' '.join(m.group(2).split())))
+    return out
+
+
 def model_problems(model, s):
     """the generator's own rules over its inputs"""
-    p = []
+    p = derived_problems(model)
+    for v, t, name, when in bf0_trigger_lines():
+        if re.search(r'(?i)\bDELETE\b', when):
+            p.append(f'RC4: trigger {name} on {t} ({v}) fires on DELETE: base fix 0 would run it')
     try:
         check_sender(s)
     except Rule as e:
@@ -1819,6 +1911,37 @@ def do_body_problems(name, text):
     return p
 
 
+def base_fix_texts(model, s):
+    return {'BF0': ';\n'.join(st for _, st, _ in BF0_TABLES) + ';\n',
+            'BF1': f"DELETE FROM supabase_migrations.schema_migrations WHERE version IN ({', '.join(lit(v) for v in LEDGER_LEFT)});\n",
+            'BF2': bf2_sql(s, s['body']) + '\n',
+            'BF3': bf3_block(),
+            'vault step': vault_block()}
+
+
+P1 = re.compile(r'BEGIN;|COMMIT;|ROLLBACK;|START TRANSACTION;')
+P2 = re.compile(r'ADD VALUE|CONCURRENTLY|VACUUM')
+
+
+def scan_report(model, s):
+    """term 3: the plain scan of the 39 files applied to every set, and the top-level scan beside it"""
+    sets = [('the 39 apply-order files', {r['mig']: r['text'] for r in model['rows']}),
+            ('the 30 chain files as in the repository', {c['path']: c['text'] for c in model['chain']}),
+            ('the 30 chain files as embedded', {c['path']: c['emb'] for c in model['chain']}),
+            ('the apply files embedded', {r['wrapper']: r['wtext'] for r in model['rows'] if r.get('wrapper')}),
+            ('the base fixes', base_fix_texts(model, s)),
+            ('the post-checks embedded', {r['pcpath']: rd(r['pcpath']) for r in model['rows'] if r.get('pcpath')} | {FINAL_TEN: rd(FINAL_TEN), FINAL_4268: rd(FINAL_4268)})]
+    out = ["command: P1='BEGIN;|COMMIT;|ROLLBACK;|START TRANSACTION;' P2='ADD VALUE|CONCURRENTLY|VACUUM'; <files> | xargs command grep -lE \"$P1\" / \"$P2\"; "
+           "top level: call_shape.txn_control (comments, strings and dollar texts skipped; BEGIN, COMMIT, END, ROLLBACK, ABORT, "
+           "START TRANSACTION, SAVEPOINT, RELEASE, PREPARE TRANSACTION)"]
+    for name, d in sets:
+        p1 = sorted(k for k, v in d.items() if P1.search(v))
+        p2 = sorted(k for k, v in d.items() if P2.search(v))
+        tl = sorted(k for k, v in d.items() if cs().txn_control(v))
+        out.append(f'{name}: {len(d)} files; P1 hits {len(p1)} {p1}; P2 hits {len(p2)} {p2}; top-level transaction control {len(tl)} {tl}')
+    return out
+
+
 # ================================================================================================ outputs
 RATE_BYTES_PER_S = 627649 / 2.079     # stage-4257-nas.sql on the dry-run database (window mf-250, call m02)
 
@@ -1892,7 +2015,7 @@ def predictions_text(model, preds, s1p, files):
 
 def manifest_text(model, s, files, s1):
     L = [f'# MANIFEST.txt (generated by {REL}/gen.py; do not hand-edit)',
-         f'# apply-order.txt md5 {model["ao_md5"]} (migration md5s are taken from its rows, each checked against the file)',
+         f'# migration md5s are taken from the rows of {AO}, each checked against the file; held-files kit wired: {HELD_KIT_WIRED}',
          '# EMBEDDED INPUTS: path | original md5 | embedded md5 | bytes | used in | note', '']
     L.append('## rollback chain (30 files, newest first)')
     for c in model['chain']:
@@ -1930,6 +2053,12 @@ def manifest_text(model, s, files, s1):
     L.append(f'old-desktop | release body md5 {nb} | ' + ' | '.join(f"{m['id']} md5 {m['md5']}" for m in muts))
     for c in OD_FIXTURE_CITES:
         L.append(f'old-desktop fixture | {c}')
+    L.append('')
+    L.append('## term 3: transaction control and non-transactional statements')
+    L += scan_report(model, s)
+    L.append('')
+    L.append('## triggers on the base-fix-0 tables and the tables their cascades reach (none may fire on DELETE)')
+    L += [f'{v} | {t} | {n} | {w}' for v, t, n, w in bf0_trigger_lines()] or ['(none)']
     L.append('')
     L.append('## outputs')
     for k in sorted(files):
@@ -1989,6 +2118,16 @@ A failed step in the chain, a base fix or an apply stops the call's later steps:
 skipped silently. A failed post-check does not stop the block. Every stage of a block call is reported green, red or
 unproven; an unproven stage is proven by a later call before the rehearsal counts as done.
 
+## What the baseline read cannot see (named differences)
+
+- the role `mcp_reader`, when the server refuses its drop (then `rollback-4238.sql` runs without lines 47-56);
+- a ledger-only production row with no repository file (its functions equal the repository text; no call names them);
+- production text of earlier files that differs from the repository outside the eight fingerprints;
+- state that only the dry-run database holds: an extra role and its grants, other lanes' committed rows, invented plans
+  and admin roles, objects outside the release that differ;
+- default privileges of `postgres` in `public` (printed, not compared);
+- vault secret names and count (printed; `cloud_blob_erase_url` must be absent).
+
 ## Result format and the limit
 
 `python3 gen.py read <call> <answer>` prints `OK <label>: ...` / `NOT OK <label>: ...` per prediction and exits 0 only
@@ -2003,6 +2142,7 @@ kit file changes. A green at stage k is the evidence this rehearsal exists for.
 Order: S1 (read-only), C0, C2, C3, C4 (or C4a then C4b), C1 after the held-files kit names its post-checks in
 `apply-order.txt` (then regenerate: C1 wires them itself).
 
+- Sender limit 150 s per call; the calls set no transaction-level timeout of their own.
 - Any answer that is not an error (HTTP 200) on C0-C4: the transaction committed. STOP, read the state, never re-send.
 - Transport failure (HTTP 599), a hang or a kill: STOP, read the state, never re-send.
 - Any line the reader prints NOT OK: STOP and classify it (rollback file or pin) before anything changes.
@@ -2065,6 +2205,8 @@ def check():
     shape_ok = cs().gen_check(HERE, classes)
     for x in bad + probs:
         print(x)
+    for line in scan_report(ctx['model'], ctx['s']):
+        print('term 3 scan: ' + line)
     print(f'check: {len(files)} files, {len(bad)} differ, {len(probs)} rule problem(s), call shape {"ok" if shape_ok else "FAILED"}')
     return 1 if bad or probs or not shape_ok else 0
 
@@ -2093,7 +2235,7 @@ def synth(preds, call):
         if sid == 'bf2_before':
             v['acl'] = '{postgres=X/postgres}'
         if 'base_red' in rule and 'control' not in rule:
-            v = {'r': 'read', 'read': {'red': rule['base_red'], 'named': {}}}
+            v = {'r': 'read', 'read': {'red': rule['base_red'], 'named': dict(rule.get('named_exact') or {})}}
         if 'read_red' in rule and 'control' not in rule:
             v = {'r': 'read', 'read': {'red': rule['read_red']}}
         if 'control' in rule:
@@ -2214,6 +2356,14 @@ def selftest(green_ok=False):
     case('s1: transport failure', all_ok(read_s1(ok_label, answer({}, '599'))), False)
     case('s1: unknown label', all_ok(read_s1('nope', rows_ok)), False)
     case('s1: counts are MEASURE', all_ok(read_s1('s1-a4-counts', json.dumps([{'line': 'DO'}, {'line': '{"cloud_message_files": 0}'}]) + '\nkt-sql: HTTP 200\n')), True)
+    MODEL_CACHE['model'] = ctx['model']
+    red = edit(g, 'p23', lambda s: s.update(v={'r': 'error', 'state': '22P02', 'msg': 'invalid input syntax for type integer: "POSTCHECK 20261118120000 FAILED: '
+                                                'function cloud_tombstone(uuid,uuid,text,uuid[]) md5: want a, got b || REPORT ONLY: none"'}))
+    tl = [x[2] for x in read_call('c2', answer(red)) if x[1] == 'p23' and x[2].startswith('red ')]
+    print('   ' + (tl[0] if tl else '(no trace line)'))
+    case('a red post-check is traced: object, chain file and its result, migration',
+         len(tl) == 1 and '| object cloud_tombstone |' in tl[0] and '(step ' in tl[0] and '20261118120000_' in tl[0] and '(line 23)' in tl[0], True)
+    MODEL_CACHE.clear()
     if green_ok:
         case('CONTROL: a success-shaped answer read as OK', all_ok(read_call('c2', answer(g, '200'))), True)
     # static rules: the built files hold, and planted texts are refused
@@ -2356,11 +2506,14 @@ def main(a):
     if a[:1] == ['read'] and len(a) == 3 and a[1] in CALLS:
         files, ctx = build()
         PRED_CACHE.update(ctx['preds'])
+        MODEL_CACHE['model'] = ctx['model']
         lines = read_call(a[1], open(a[2], encoding='utf-8').read())
         for ok, lab, txt in lines:
             print(f"{'OK' if ok else 'NOT OK'} {lab}: {txt}")
         good = bool(lines) and all(x[0] for x in lines)
-        print(f'READ {a[1]}: ' + ('OK, as predicted' if good else 'NOT OK'))
+        unp = [x[1] for x in lines if 'unproven' in x[2] and x[1].startswith('s')]
+        print(f'READ {a[1]}: ' + ('OK, as predicted' if good else 'NOT OK')
+              + (f'; {len(unp)} stage(s) unproven ({", ".join(unp)}): the rehearsal is not done until a later call proves them' if unp else ''))
         return 0 if good else 1
     if a[:1] == ['read-s1'] and len(a) == 3:
         files, ctx = build()
