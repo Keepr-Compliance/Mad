@@ -2,30 +2,32 @@
  * @jest-environment node
  *
  * BACKLOG-4274 / BACKLOG-4271: release gate. Step 3 (the "all" message upload level) is a LATER release, but its SQL
- * functions are already defined by two migrations on this branch. This suite fails when shipped code or a later
- * migration names one of them, so a call (or a cron schedule) cannot ship before step 3 is released.
+ * functions are already defined by two migrations on this branch. This suite fails when shipped code, a script, a
+ * workflow or a later migration names one of them, so a call (or a cron schedule) cannot ship before step 3 is
+ * released.
  *
  *   1. The step-3 function list is DERIVED at test time from the two step-3 migrations (every
  *      `CREATE [OR REPLACE] FUNCTION public.<name>(`). Functions those migrations only REPLACE (already defined by an
  *      earlier migration, and called by step 1 today) are subtracted; that set is derived too, and must equal the
  *      explicit, commented ALREADY_DEFINED list below.
- *   2. Every non-test file under src/, electron/, broker-portal/, admin-portal/ and supabase/ (Edge Functions,
- *      config, contracts, and EVERY migration other than the two step-3 files) is searched for each new name as a
- *      whole word, case-insensitive. A hit fails unless it is
- *        - on a comment line and listed in KNOWN_COMMENT_MENTIONS (file, name, count), or
- *        - a line listed in KNOWN_NON_CALL_LINES (a constant, a grant, a catalog read; pinned by file:line), or
- *        - a `CREATE [OR REPLACE] FUNCTION public.<name>(` definition line in supabase/migrations/.
- *      So a call from app code, an Edge Function, a later migration's body, `EXECUTE`, `PERFORM`, `cron.schedule(…)`
- *      or `net.http_post(…)` naming a step-3 function goes red.
+ *   2. Every non-test file under src/, electron/, broker-portal/, admin-portal/, packages/, scripts/, .github/ and
+ *      supabase/ (Edge Functions, config, contracts, and EVERY migration other than the two step-3 files) is searched
+ *      for each new name as a whole word, case-insensitive. A line naming one fails unless
+ *        - its exact trimmed text, with its file, is listed in ALLOWED_LINES (a comment, a constant, a grant, a catalog
+ *          read). Pins are by TEXT, not line number: an edit elsewhere in the file does not matter, and a pinned line
+ *          that is changed (a call appended, the line replaced) no longer matches. The set of allowed lines seen must
+ *          equal ALLOWED_LINES exactly, so a stale pin fails too; or
+ *        - it is a `CREATE [OR REPLACE] FUNCTION public.<name>(` definition line in supabase/migrations/ that names
+ *          only the function it defines, once.
+ *      So a call from app code, an Edge Function, a script, a workflow, a later migration's body, `EXECUTE`,
+ *      `PERFORM`, `cron.schedule(…)` or `net.http_post(…)` naming a step-3 function goes red.
  *   3. `cloud_account_notice_claim` / `_done` are named only by the unused ACCOUNT_NOTICE_CONFIG in
- *      broker-portal/lib/aiApps/cloudNotices.ts: that file's identifiers are pinned to their definitions.
+ *      broker-portal/lib/aiApps/cloudNotices.ts: that file's three identifiers are pinned to their lines by text.
  *
  * Files are read as raw bytes and searched with Buffer.indexOf: a file holding a stray NUL byte (the repo once had a
  * source file that grep silently skipped as binary) is searched like any other. Nothing is skipped as binary.
  *
- * What this cannot see: a name built by string concatenation at run time; SQL calling SQL inside the step-3
- * migrations themselves; an Edge Function or cron job DEPLOYED to a database that differs from the repo; a signed-in
- * user calling a granted function directly.
+ * Not seen: a name built by string concatenation at run time; the two step-3 migrations themselves (not scanned).
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -49,34 +51,42 @@ const ALREADY_DEFINED = [
 ];
 const CALLED_BY_STEP_1 = ["get_my_cloud_autosave_state", "set_my_cloud_autosave", "cloud_tombstone", "cloud_list_install_rows"];
 
-/** Comment lines that mention a step-3 function today ("<file> <name>" -> count). */
-const KNOWN_COMMENT_MENTIONS: Record<string, number> = {
-  "broker-portal/lib/aiApps/cloudNotices.ts cloud_account_notice_claim": 1, // :97 the claim answer's shape
-  "electron/services/cloudSync/scopeContract.ts _cloud_scope_arm": 1, // :56 section heading
-  "electron/services/cloudSync/scopeContract.ts _cloud_scope_future_skew": 1, // :56 section heading
-  "electron/services/cloudSync/scopeContract.ts cloud_upsert_scope_messages": 1, // :16 section heading
-  "electron/services/cloudSync/scopeMessages.ts cloud_upsert_scope_messages": 1, // :553 doc comment
-  "electron/services/cloudSync/stateReader.ts _cloud_scope_ready": 1, // :50 doc comment
-  "supabase/migrations/20261210100000_backlog_4268_notice_retry.sql cloud_account_notice_claim": 1, // :8 header
-};
+/**
+ * Lines that name a step-3 function without calling it: [file, exact trimmed line text]. A repeated entry means the
+ * same line appears that many times. Today: four comments in the desktop cloud-sync modules, the unused account-notice
+ * configuration's two constants and its doc comment, and in 20261210100000 (which re-defines the claim) its header,
+ * its body-hash pin list, the REVOKE/GRANT lines and its post-check catalog reads.
+ */
+const ALLOWED_LINES: Array<[string, string]> = [
+  ["electron/services/cloudSync/stateReader.ts", "/** `messages_all` on AND the erase job live (server `_cloud_scope_ready`). */"], // :50
+  ["electron/services/cloudSync/scopeContract.ts", "// ---------------------------------------------------------------- per-row reasons (cloud_upsert_scope_messages :130-146, :195)"], // :16
+  ["electron/services/cloudSync/scopeContract.ts", "// ---------------------------------------------------------------- time rules (_cloud_scope_future_skew :66-72, _cloud_scope_arm :75-87)"], // :56
+  ["electron/services/cloudSync/scopeMessages.ts", "* Reads one `cloud_upsert_scope_messages` answer. Answers are keyed by (channel_kind, local_id) \u2014 a text and an"], // :553
+  ["broker-portal/lib/aiApps/cloudNotices.ts", "export const ACCOUNT_CLAIM_FN = 'cloud_account_notice_claim';"], // :92
+  ["broker-portal/lib/aiApps/cloudNotices.ts", "export const ACCOUNT_DONE_FN = 'cloud_account_notice_done';"], // :93
+  ["broker-portal/lib/aiApps/cloudNotices.ts", "* One element of cloud_account_notice_claim's answer: migration 20261210100000:233-234 (KEYS:claim, unchanged from"], // :97
+  ["supabase/migrations/20261210100000_backlog_4268_notice_retry.sql", "-- Replaced: ai_app_notice_claim, cloud_computer_move_notice_claim, cloud_account_notice_claim. Each: no age cut-off; no cap on claims; the next try is set"], // :8
+  ["supabase/migrations/20261210100000_backlog_4268_notice_retry.sql", "('public.cloud_account_notice_claim(integer)', '33a50469afc6e47d787b85e172db87aa'),"], // :27
+  ["supabase/migrations/20261210100000_backlog_4268_notice_retry.sql", "('public.cloud_account_notice_done(uuid,integer,text,text)', '926c4e6f0307e4d8e2f9f1dfee5b489e')"], // :30
+  ["supabase/migrations/20261210100000_backlog_4268_notice_retry.sql", "REVOKE ALL ON FUNCTION public.cloud_account_notice_claim(integer) FROM PUBLIC, anon, authenticated, service_role;"], // :240
+  ["supabase/migrations/20261210100000_backlog_4268_notice_retry.sql", "GRANT EXECUTE ON FUNCTION public.cloud_account_notice_claim(integer) TO service_role;"], // :241
+  ["supabase/migrations/20261210100000_backlog_4268_notice_retry.sql", "('cloud_account_notice_claim body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)')) IS NOT DISTINCT FROM '84f066c4b50182107da2be45fa052c02'),"], // :361
+  ["supabase/migrations/20261210100000_backlog_4268_notice_retry.sql", "('cloud_account_notice_claim definer owner config', (SELECT p.prosecdef = true AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.proconfig = ARRAY['search_path=\"\"'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)')) IS TRUE),"], // :362
+  ["supabase/migrations/20261210100000_backlog_4268_notice_retry.sql", "('cloud_account_notice_claim execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)'), 'EXECUTE') = false),"], // :363
+  ["supabase/migrations/20261210100000_backlog_4268_notice_retry.sql", "('cloud_account_notice_claim execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)'), 'EXECUTE') = false),"], // :364
+  ["supabase/migrations/20261210100000_backlog_4268_notice_retry.sql", "('cloud_account_notice_claim execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)'), 'EXECUTE') = false),"], // :365
+  ["supabase/migrations/20261210100000_backlog_4268_notice_retry.sql", "('cloud_account_notice_claim execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)'), 'EXECUTE') = true),"], // :366
+  ["supabase/migrations/20261210100000_backlog_4268_notice_retry.sql", "('cloud_account_notice_done unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_account_notice_done(uuid,integer,text,text)')) IS NOT DISTINCT FROM '926c4e6f0307e4d8e2f9f1dfee5b489e')) c(k, ok)"], // :402
+];
 
-/** Non-comment lines that name a step-3 function without calling it ("<file>:<line> <name>"). */
-const KNOWN_NON_CALL_LINES = [
-  // the unused account-notice configuration's two constants
-  "broker-portal/lib/aiApps/cloudNotices.ts:92 cloud_account_notice_claim",
-  "broker-portal/lib/aiApps/cloudNotices.ts:93 cloud_account_notice_done",
-  // 20261210100000 re-defines the claim: its body-hash pin list, the grants, and its post-check catalog reads
-  "supabase/migrations/20261210100000_backlog_4268_notice_retry.sql:27 cloud_account_notice_claim",
-  "supabase/migrations/20261210100000_backlog_4268_notice_retry.sql:30 cloud_account_notice_done",
-  "supabase/migrations/20261210100000_backlog_4268_notice_retry.sql:240 cloud_account_notice_claim",
-  "supabase/migrations/20261210100000_backlog_4268_notice_retry.sql:241 cloud_account_notice_claim",
-  "supabase/migrations/20261210100000_backlog_4268_notice_retry.sql:361 cloud_account_notice_claim",
-  "supabase/migrations/20261210100000_backlog_4268_notice_retry.sql:362 cloud_account_notice_claim",
-  "supabase/migrations/20261210100000_backlog_4268_notice_retry.sql:363 cloud_account_notice_claim",
-  "supabase/migrations/20261210100000_backlog_4268_notice_retry.sql:364 cloud_account_notice_claim",
-  "supabase/migrations/20261210100000_backlog_4268_notice_retry.sql:365 cloud_account_notice_claim",
-  "supabase/migrations/20261210100000_backlog_4268_notice_retry.sql:366 cloud_account_notice_claim",
-  "supabase/migrations/20261210100000_backlog_4268_notice_retry.sql:402 cloud_account_notice_done",
+/** Every line of a non-test file naming ACCOUNT_NOTICE_CONFIG, ACCOUNT_CLAIM_FN or ACCOUNT_DONE_FN: [file, text]. */
+const ACCOUNT_CONFIG_LINES: Array<[string, string]> = [
+  ["broker-portal/lib/aiApps/cloudNotices.ts", "* ACCOUNT_NOTICE_CONFIG (cloud_account_notices, migration 20261209100000) is data only: its claim, done and answer"], // :14
+  ["broker-portal/lib/aiApps/cloudNotices.ts", "export const ACCOUNT_CLAIM_FN = 'cloud_account_notice_claim';"], // :92
+  ["broker-portal/lib/aiApps/cloudNotices.ts", "export const ACCOUNT_DONE_FN = 'cloud_account_notice_done';"], // :93
+  ["broker-portal/lib/aiApps/cloudNotices.ts", "export const ACCOUNT_NOTICE_CONFIG: NoticeConfig<ClaimedAccountNotice> = {"], // :138
+  ["broker-portal/lib/aiApps/cloudNotices.ts", "claimFn: ACCOUNT_CLAIM_FN,"], // :143
+  ["broker-portal/lib/aiApps/cloudNotices.ts", "doneFn: ACCOUNT_DONE_FN,"], // :144
 ];
 
 const FUNCTION_DEF_RE = /CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+public\.([a-z_][a-z0-9_]*)\s*\(/gi;
@@ -102,7 +112,7 @@ function lowerBytes(buf: Buffer): Buffer {
   return out;
 }
 
-/** Every whole-word, case-insensitive occurrence of each name in the bytes of one file. */
+/** Every whole-word, case-insensitive occurrence of each name in the bytes of one file, with its line's trimmed text. */
 export function findNames(file: string, buf: Buffer, names: string[]): Hit[] {
   const low = lowerBytes(buf);
   const hits: Hit[] = [];
@@ -115,36 +125,47 @@ export function findNames(file: string, buf: Buffer, names: string[]): Hit[] {
       if (end === -1) end = low.length;
       let line = 1;
       for (let i = 0; i < start; i++) if (low[i] === 0x0a) line++;
-      hits.push({ file, line, name, text: buf.subarray(start, end).toString("latin1").replace(/\r$/, "") });
+      hits.push({ file, line, name, text: buf.subarray(start, end).toString("utf8").trim() });
     }
   }
   return hits;
 }
 
-const isCommentLine = (text: string) => /^\s*(\/\/|\/\*|\*|--|#)/.test(text);
-const isDefinitionLine = (h: Hit) =>
-  h.file.startsWith(`${MIGRATIONS}/`) &&
-  new RegExp(`CREATE\\s+(?:OR\\s+REPLACE\\s+)?FUNCTION\\s+public\\.${h.name}\\s*\\(`, "i").test(h.text);
+const lineKey = (file: string, text: string) => `${file} | ${text}`;
 
-/** Splits hits into the comment mentions (to compare with the pin) and the offending lines. */
-export function classify(hits: Hit[]): { comments: Record<string, number>; offending: string[] } {
-  const comments: Record<string, number> = {};
-  const offending: string[] = [];
+/** A migration line defining exactly one step-3 function, named once on the line, and nothing else. */
+function isDefinitionLine(file: string, lineHits: Hit[]): boolean {
+  if (!file.startsWith(`${MIGRATIONS}/`) || lineHits.length !== 1) return false;
+  const h = lineHits[0];
+  return new RegExp(`^CREATE\\s+(?:OR\\s+REPLACE\\s+)?FUNCTION\\s+public\\.${h.name}\\s*\\(`, "i").test(h.text);
+}
+
+/** Groups hits by line: the allowed lines seen (one key per line) and the offending ones. */
+export function classify(hits: Hit[], allowed: Array<[string, string]> = ALLOWED_LINES): { allowedSeen: string[]; offending: string[] } {
+  const allowedKeys = new Set(allowed.map(([f, t]) => lineKey(f, t)));
+  const byLine = new Map<string, Hit[]>();
   for (const h of hits) {
-    if (isCommentLine(h.text)) {
-      const k = `${h.file} ${h.name}`;
-      comments[k] = (comments[k] ?? 0) + 1;
-    } else if (!KNOWN_NON_CALL_LINES.includes(`${h.file}:${h.line} ${h.name}`) && !isDefinitionLine(h)) {
-      offending.push(`${h.file}:${h.line} names ${h.name}: ${h.text.trim().slice(0, 160)}`);
+    const k = `${h.file}:${h.line}`;
+    byLine.set(k, [...(byLine.get(k) ?? []), h]);
+  }
+  const allowedSeen: string[] = [];
+  const offending: string[] = [];
+  for (const lineHits of byLine.values()) {
+    const { file, line, text } = lineHits[0];
+    if (allowedKeys.has(lineKey(file, text))) allowedSeen.push(lineKey(file, text));
+    else if (!isDefinitionLine(file, lineHits)) {
+      const names = [...new Set(lineHits.map((h) => h.name))].join(", ");
+      offending.push(`${file}:${line} names ${names}: ${text.slice(0, 160)}`);
     }
   }
-  return { comments, offending };
+  return { allowedSeen: allowedSeen.sort(), offending: offending.sort() };
 }
 
 const isTestPath = (rel: string) =>
   /(^|\/)(__tests__|__mocks__|e2e)\//.test(rel) || /\.(test|spec)\.[a-z]+$/.test(rel) || rel.startsWith("supabase/tests/");
-const SKIP_DIRS = new Set(["node_modules", ".next", "__tests__", "__mocks__", "e2e", "coverage"]);
+const SKIP_DIRS = new Set(["node_modules", ".next", "__tests__", "__mocks__", "e2e", "coverage", "dist"]);
 const isStep3Migration = (rel: string) => STEP3_VERSIONS.some((v) => rel.startsWith(`${MIGRATIONS}/${v}_`));
+const SCAN_ROOTS = ["src", "electron", "broker-portal", "admin-portal", "packages", "scripts", ".github", "supabase"];
 
 function scannedFiles(): Array<{ file: string; buf: Buffer }> {
   const out: Array<{ file: string; buf: Buffer }> = [];
@@ -159,7 +180,7 @@ function scannedFiles(): Array<{ file: string; buf: Buffer }> {
       }
     }
   };
-  for (const d of ["src", "electron", "broker-portal", "admin-portal", "supabase"]) walk(d);
+  for (const d of SCAN_ROOTS) walk(d);
   return out;
 }
 
@@ -188,7 +209,7 @@ describe("the step-3 function list (derived from the two migrations)", () => {
     for (const n of CALLED_BY_STEP_1) expect([n, new RegExp(`\\.(call|bare)\\("${n}"`).test(client)]).toEqual([n, true]);
   });
 
-  it("14 functions are new in step 3, among them the two any signed-in user may call", () => {
+  it("14 functions are new in step 3", () => {
     expect(STEP3_NEW).toHaveLength(14);
     expect(STEP3_NEW).toEqual(expect.arrayContaining(["set_my_cloud_message_scope", "cloud_upsert_scope_messages", "cloud_scope_erase_owners"]));
   });
@@ -201,9 +222,13 @@ describe("the scanner", () => {
     expect(count("electron/")).toBeGreaterThan(700);
     expect(count("broker-portal/")).toBeGreaterThan(400);
     expect(count("admin-portal/")).toBeGreaterThan(330);
+    expect(count("packages/")).toBeGreaterThan(100);
+    expect(count("scripts/")).toBeGreaterThan(110);
+    expect(count(".github/")).toBeGreaterThan(12);
     expect(count("supabase/functions/")).toBeGreaterThan(24);
     expect(count(`${MIGRATIONS}/`)).toBeGreaterThan(250);
     expect(FILES.some((f) => isStep3Migration(f.file))).toBe(false);
+    expect(FILES.some((f) => f.file.endsWith("step3RpcNoCaller-4274.test.ts"))).toBe(false);
   });
 
   it("positive control: a planted call in a buffer holding a NUL byte is found and named file:line", () => {
@@ -221,23 +246,28 @@ describe("the scanner", () => {
   it("positive control: a planted cron schedule in a later migration is found; a definition line is not", () => {
     const sql = Buffer.from(
       "CREATE OR REPLACE FUNCTION public.cloud_scope_erase(p_run_id uuid) RETURNS jsonb\n" +
-        "SELECT cron.schedule('scope-erase', '*/5 * * * *', $$SELECT public.CLOUD_SCOPE_ERASE_OWNERS(gen_random_uuid())$$);\n"
+        "SELECT cron.schedule('scope-erase', '*/5 * * * *', $$SELECT public.CLOUD_SCOPE_ERASE_OWNERS(gen_random_uuid())$$);\n" +
+        "CREATE OR REPLACE FUNCTION public.cloud_off_purge(p uuid) RETURNS void AS $$ SELECT public.cloud_scope_erase(p) $$;\n"
     );
     const hits = findNames(`${MIGRATIONS}/20270101000000_planted.sql`, sql, STEP3_NEW);
     expect(classify(hits).offending).toEqual([
       `${MIGRATIONS}/20270101000000_planted.sql:2 names cloud_scope_erase_owners: SELECT cron.schedule('scope-erase', '*/5 * * * *', $$SELECT public.CLOUD_SCOPE_ERASE_OWNERS(gen_random_uuid())$$);`,
+      `${MIGRATIONS}/20270101000000_planted.sql:3 names cloud_off_purge, cloud_scope_erase: CREATE OR REPLACE FUNCTION public.cloud_off_purge(p uuid) RETURNS void AS $$ SELECT public.cloud_scope_erase(p) $$;`,
     ]);
     // whole word: cloud_scope_erase is a prefix of cloud_scope_erase_owners and is not reported inside it
-    expect(hits.map((h) => `${h.line} ${h.name}`).sort()).toEqual(["1 cloud_scope_erase", "2 cloud_scope_erase_owners"]);
+    expect(hits.filter((h) => h.line < 3).map((h) => `${h.line} ${h.name}`).sort()).toEqual(["1 cloud_scope_erase", "2 cloud_scope_erase_owners"]);
+  });
+
+  it("positive control: a pinned line with a call appended no longer matches its pin", () => {
+    const [file, text] = ALLOWED_LINES.find(([, t]) => t.startsWith("GRANT EXECUTE"))!;
+    const buf = Buffer.from(`${text} SELECT public.cloud_account_notice_claim(10);\n`);
+    expect(classify(findNames(file, buf, STEP3_NEW)).offending).toHaveLength(1);
+    expect(classify(findNames(file, Buffer.from(`\n\n${text}\n`), STEP3_NEW)).offending).toEqual([]);
   });
 });
 
-describe("no shipped code or later migration names a step-3 function", () => {
-  it("every comment mention is a known one", () => {
-    expect(classify(HITS).comments).toEqual(KNOWN_COMMENT_MENTIONS);
-  });
-
-  it("no call, schedule or other mention outside the known non-call lines and definitions", () => {
+describe("no shipped code, script, workflow or later migration names a step-3 function", () => {
+  it("no call, schedule or other mention outside the pinned lines and definitions", () => {
     const { offending } = classify(HITS);
     if (offending.length > 0) {
       throw new Error(
@@ -247,24 +277,14 @@ describe("no shipped code or later migration names a step-3 function", () => {
     expect(offending).toEqual([]);
   });
 
-  it("every pinned non-call line still names its function (a stale pin fails here)", () => {
-    const seen = new Set(HITS.map((h) => `${h.file}:${h.line} ${h.name}`));
-    for (const k of KNOWN_NON_CALL_LINES) expect([k, seen.has(k)]).toEqual([k, true]);
+  it("the pinned lines seen are exactly ALLOWED_LINES (a stale or duplicated pin fails here)", () => {
+    expect(classify(HITS).allowedSeen).toEqual(ALLOWED_LINES.map(([f, t]) => lineKey(f, t)).sort());
   });
 
   it("ACCOUNT_NOTICE_CONFIG and its two function-name constants have no user outside their definitions", () => {
     const ids = ["ACCOUNT_NOTICE_CONFIG", "ACCOUNT_CLAIM_FN", "ACCOUNT_DONE_FN"];
-    const uses = FILES.flatMap((f) => findNames(f.file, f.buf, ids)).map((h) => `${h.file}:${h.line} ${h.name.toUpperCase()}`);
-    // :14 the header comment; :92/:93 the constants; :138 the configuration; :143/:144 the configuration's fields
-    expect(uses.sort()).toEqual(
-      [
-        "broker-portal/lib/aiApps/cloudNotices.ts:14 ACCOUNT_NOTICE_CONFIG",
-        "broker-portal/lib/aiApps/cloudNotices.ts:92 ACCOUNT_CLAIM_FN",
-        "broker-portal/lib/aiApps/cloudNotices.ts:93 ACCOUNT_DONE_FN",
-        "broker-portal/lib/aiApps/cloudNotices.ts:138 ACCOUNT_NOTICE_CONFIG",
-        "broker-portal/lib/aiApps/cloudNotices.ts:143 ACCOUNT_CLAIM_FN",
-        "broker-portal/lib/aiApps/cloudNotices.ts:144 ACCOUNT_DONE_FN",
-      ].sort()
-    );
+    const lines = new Map<string, string>();
+    for (const h of FILES.flatMap((f) => findNames(f.file, f.buf, ids))) lines.set(`${h.file}:${h.line}`, lineKey(h.file, h.text));
+    expect([...lines.values()].sort()).toEqual(ACCOUNT_CONFIG_LINES.map(([f, t]) => lineKey(f, t)).sort());
   });
 });

@@ -3,11 +3,13 @@
  *
  * BACKLOG-4274: release gate for desktop wording the owner has not written yet.
  *
- * The desktop's user-visible placeholders are quoted string literals of the form `"[<ID> <note>]"` (for example
- * `"[P5a-T1 tooltip]"`, `"[LOCK-S1 lock screen heading]"`, `"[P3-S2 busy-email]"`). This suite:
- *   1. scans every non-test file under electron/ and src/ for such literals (the inventory);
+ * The desktop's user-visible placeholders have the form `[<ID> <note>]` (for example `"[P5a-T1 tooltip]"`,
+ * `"[LOCK-S1 lock screen heading]"`, `"[P3-S2 busy-email]"`), in a string, a template literal or JSX text. This suite:
+ *   1. scans every non-test file the desktop app ships from (electron/, src/, packages/ui, packages/design-system,
+ *      packages/shared and the root index.html) for them (the inventory);
  *   2. ALWAYS asserts the inventory equals KNOWN_PLACEHOLDERS below, so a new placeholder cannot be added unnoticed,
- *      and a placeholder replaced by approved wording must remove its entry here on purpose;
+ *      and a placeholder replaced by approved wording must remove its entry here on purpose (and the menu-bar /
+ *      lock-screen cross-check below must then be narrowed to the keys still holding a placeholder, not deleted);
  *   3. THE GATE: on a pull request into develop or main, fails while any placeholder remains, naming the ids.
  *      The base is read exactly as broker-portal/__tests__/mcp/pending-wording-4272.test.ts reads it:
  *      GITHUB_EVENT_NAME === "pull_request" and GITHUB_BASE_REF is "develop" or "main". GitHub Actions sets both in
@@ -17,8 +19,16 @@
  * The scan reads each file as bytes (latin1, one character per byte) so a stray NUL byte cannot make a file read as
  * binary and be skipped silently (the repo once had such a source file; grep skipped it).
  *
- * A placeholder literal needs a space after the id, which is what separates it from log tags such as "[DIAG-1270]",
- * "[PRE-AUTH]" or "[PRECACHE-TIMING]" (the id is followed directly by "]" there).
+ * Shape rules:
+ *   - the id starts with an uppercase letter and has at least one "-" part; the "[" follows the start of a line,
+ *     whitespace, a quote, a backtick, ">", "{" or "}";
+ *   - with text after the id (a space, then the note), any such id counts; log tags such as "[DIAG-1270] x",
+ *     "[PRE-AUTH]" or "[PRECACHE-TIMING]" have "]" right after the id and do not;
+ *   - with NO text after the id ("[P5a-Q9]"), only ids whose prefix (the part before the first "-") is a prefix of a
+ *     KNOWN_PLACEHOLDERS id count: a bare bracketed id cannot be told apart from a log tag by its shape alone.
+ *   - comments are blanked first (JS/TS: // and block comments, including {/* … *\/} in JSX; HTML: <!-- -->;
+ *     CSS: block comments), so a placeholder named in a comment does not count, while a placeholder on a code line that
+ *     merely contains "*" or "//" inside a string still does.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -68,36 +78,105 @@ export interface Placeholder {
   id: string;
 }
 
-/** A quoted (or JSX text) literal starting "[<ID> " and closed by "]" on the same line. */
-const PLACEHOLDER_RE = /["'`>]\[([A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+) [^\]\r\n]*\]/g;
+const ID = "[A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+";
+const BEFORE = "(?:^|[\"'`>\\s{}])";
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** The prefixes (before the first "-") of the known ids, derived from KNOWN_PLACEHOLDERS: the no-text form's families. */
+export const KNOWN_PREFIXES = [...new Set(KNOWN_PLACEHOLDERS.map((k) => k.split(" ")[1].split("-")[0]))].sort();
 
-export function placeholdersIn(file: string, buf: Buffer): Placeholder[] {
-  const text = buf.toString("latin1");
-  const out: Placeholder[] = [];
-  for (const m of text.matchAll(PLACEHOLDER_RE)) {
-    const line = text.slice(0, m.index).split("\n").length;
-    out.push({ file, line, id: m[1] });
+export function placeholderRe(prefixes: string[]): RegExp {
+  const withText = `\\[(${ID}) [^\\]\\r\\n]*\\]`;
+  const noText = prefixes.length > 0 ? `|\\[((?:${prefixes.map(escapeRe).join("|")})-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\\]` : "";
+  return new RegExp(`${BEFORE}(?:${withText}${noText})`, "gm");
+}
+
+const blank = (s: string) => s.replace(/[^\n]/g, " ");
+
+/**
+ * JS/TS: replaces the text of // and block comments with spaces (newlines kept, so line numbers hold). Strings and
+ * template literals are skipped over so a "//" or "/*" inside them is not taken for a comment. Not a parser: a regex
+ * literal holding "//" or a quote can mis-track a line, which can only add a false red, except a regex literal holding
+ * "/*", which would blank up to the next "*\/" (none in the scanned trees today: the inventory below would change).
+ */
+export function blankJsComments(text: string): string {
+  let out = "";
+  let i = 0;
+  let quote: string | null = null;
+  while (i < text.length) {
+    const c = text[i];
+    const n = text[i + 1];
+    if (quote) {
+      if (c === "\\") {
+        out += text.slice(i, i + 2);
+        i += 2;
+        continue;
+      }
+      if (c === quote || (c === "\n" && quote !== "`")) quote = null;
+      out += c;
+      i++;
+    } else if (c === "/" && n === "/") {
+      let end = text.indexOf("\n", i);
+      if (end === -1) end = text.length;
+      out += blank(text.slice(i, end));
+      i = end;
+    } else if (c === "/" && n === "*") {
+      let end = text.indexOf("*/", i + 2);
+      end = end === -1 ? text.length : end + 2;
+      out += blank(text.slice(i, end));
+      i = end;
+    } else {
+      if (c === '"' || c === "'" || c === "`") quote = c;
+      out += c;
+      i++;
+    }
   }
   return out;
 }
 
-const isTestPath = (rel: string) => /(^|\/)(__tests__|__mocks__)\//.test(rel) || /\.(test|spec)\.[a-z]+$/.test(rel);
+function withoutComments(file: string, text: string): string {
+  if (/\.(ts|tsx|js|jsx|mjs|cjs)$/.test(file)) return blankJsComments(text);
+  if (/\.html?$/.test(file)) return text.replace(/<!--[\s\S]*?-->/g, blank);
+  if (/\.(css|scss)$/.test(file)) return text.replace(/\/\*[\s\S]*?\*\//g, blank);
+  return text;
+}
+
+export function placeholdersIn(file: string, buf: Buffer, prefixes: string[] = KNOWN_PREFIXES): Placeholder[] {
+  const text = withoutComments(file, buf.toString("latin1"));
+  const out: Placeholder[] = [];
+  for (const m of text.matchAll(placeholderRe(prefixes))) {
+    const at = m.index + m[0].indexOf("[");
+    out.push({ file, line: text.slice(0, at).split("\n").length, id: m[1] ?? m[2] });
+  }
+  return out;
+}
+
+const isTestPath = (rel: string) =>
+  /(^|\/)(__tests__|__mocks__)\//.test(rel) || /\.(test|spec|stories)\.[a-z]+$/.test(rel);
+const SKIP_DIRS = new Set(["node_modules", "__tests__", "__mocks__", "dist", "coverage"]);
+
+/** What the desktop app ships from. packages/ui and packages/design-system are bundled into the renderer (vite.config.js
+ * aliases @keepr/ui and @keepr/design-system); src/ imports @keepr/shared type-only today, scanned so a value import is
+ * covered when it comes. */
+export const DESKTOP_ROOTS = ["electron", "src", "packages/ui", "packages/design-system", "packages/shared", "index.html"];
 
 function desktopFiles(): Array<{ file: string; buf: Buffer }> {
   const out: Array<{ file: string; buf: Buffer }> = [];
   const walk = (rel: string) => {
+    if (fs.statSync(path.join(ROOT, rel)).isFile()) {
+      out.push({ file: rel, buf: fs.readFileSync(path.join(ROOT, rel)) });
+      return;
+    }
     for (const e of fs.readdirSync(path.join(ROOT, rel), { withFileTypes: true })) {
       const child = `${rel}/${e.name}`;
       if (e.isDirectory()) {
-        if (e.name === "node_modules" || e.name === "__tests__" || e.name === "__mocks__") continue;
+        if (SKIP_DIRS.has(e.name)) continue;
         walk(child);
       } else if (e.isFile() && !isTestPath(child)) {
         out.push({ file: child, buf: fs.readFileSync(path.join(ROOT, child)) });
       }
     }
   };
-  walk("electron");
-  walk("src");
+  for (const r of DESKTOP_ROOTS) walk(r);
   return out;
 }
 
@@ -113,9 +192,18 @@ const FOUND = FILES.flatMap((f) => placeholdersIn(f.file, f.buf));
 const inventory = (found: Placeholder[]) => found.map((p) => `${p.file} ${p.id}`).sort();
 
 describe("the desktop placeholder scan", () => {
-  it("reads the desktop source tree", () => {
-    expect(FILES.filter((f) => f.file.startsWith("electron/")).length).toBeGreaterThan(700);
-    expect(FILES.filter((f) => f.file.startsWith("src/")).length).toBeGreaterThan(450);
+  it("reads every root the desktop app ships from", () => {
+    const count = (p: string) => FILES.filter((f) => f.file === p || f.file.startsWith(`${p}/`)).length;
+    expect(count("electron")).toBeGreaterThan(700);
+    expect(count("src")).toBeGreaterThan(450);
+    expect(count("packages/ui")).toBeGreaterThan(60);
+    expect(count("packages/design-system")).toBeGreaterThan(15);
+    expect(count("packages/shared")).toBeGreaterThan(5);
+    expect(count("index.html")).toBe(1);
+  });
+
+  it("the no-text families are derived from the known list", () => {
+    expect(KNOWN_PREFIXES).toEqual(["LOCK", "P3", "P5a"]);
   });
 
   it("positive control: finds a placeholder in a buffer holding a NUL byte, and ignores log tags and comments", () => {
@@ -123,7 +211,7 @@ describe("the desktop placeholder scan", () => {
       Buffer.from("const a = 1;\n"),
       Buffer.from([0]),
       Buffer.from('\nexport const X = "[ZZ-9 a planted placeholder]";\n'),
-      Buffer.from('log.warn("[DIAG-1270] x"); log.info(`[PRE-AUTH] y`);\n// see [LOCK-S5 …] later\n'),
+      Buffer.from('log.warn("[DIAG-1270] x"); log.info(`[PRE-AUTH] y`); log.info("[DIAG-9999]");\n// see [LOCK-S5 …] later\n'),
       Buffer.from("const jsx = <p>[ZZ-10 planted jsx text]</p>;\n"),
     ]);
     expect(placeholdersIn("electron/planted.ts", buf)).toEqual([
@@ -132,11 +220,41 @@ describe("the desktop placeholder scan", () => {
     ]);
   });
 
+  it.each([
+    ["JSX text on its own line", "const a = (\n  <p>\n    [P9-J2 planted on its own line]\n  </p>\n);\n", 3, "P9-J2"],
+    ["JSX text after other text", "const a = <p>Status: [P9-J3 planted after text]</p>;\n", 1, "P9-J3"],
+    ["JSX text after an apostrophe", "const a = <p>Don't [P9-J4 planted after an apostrophe]</p>;\n", 1, "P9-J4"],
+    ["a template literal with text before it", "const s = `${n} [P9-T1 planted mid template]`;\n", 1, "P9-T1"],
+    ["a template literal starting with it", "const s = `[P9-T2 planted ${n} start]`;\n", 1, "P9-T2"],
+    ["a JSX expression", "const a = <p>{n}[P9-J5 planted after an expression]</p>;\n", 1, "P9-J5"],
+    ["a line that also holds * and //", 'const n = 2 * 3; const u = "https://x"; const s = "[P9-S1 after a star]";\n', 1, "P9-S1"],
+    ["a known family with no text", 'const s = "[P5a-Q9]";\n', 1, "P5a-Q9"],
+  ])("positive control: %s is found", (_l, src, line, id) => {
+    expect(placeholdersIn("src/planted.tsx", Buffer.from(`const z = 0;\n${src}`))).toEqual([{ file: "src/planted.tsx", line: line + 1, id }]);
+  });
+
+  it.each([
+    ["a // comment line", "// see [LOCK-S5 the later notice]\n"],
+    ["a trailing // comment after code", "foo(); // see [LOCK-S5 the later notice]\n"],
+    ["a JSX comment", "const a = <p>{/* [LOCK-S5 the later notice] */}ok</p>;\n"],
+    ["a block comment", "/**\n * Not here: [LOCK-S5 …] (later)\n */\n"],
+    ["a new log tag", 'log.info("[DIAG-9999]"); log.info("[BACKLOG-2791] x");\n'],
+    ["an unknown family with no text", 'const s = "[ZZ-1]";\n'],
+    ["a lowercase tag", 'log.info(" [default-path fallback]");\n'],
+  ])("negative control: %s is not a placeholder", (_l, src) => {
+    expect(placeholdersIn("src/planted.tsx", Buffer.from(src))).toEqual([]);
+  });
+
+  it("HTML comments do not count; HTML text does", () => {
+    const html = Buffer.from("<!-- [LOCK-S5 later] -->\n<title>[P9-H1 planted title]</title>\n");
+    expect(placeholdersIn("index.html", html)).toEqual([{ file: "index.html", line: 2, id: "P9-H1" }]);
+  });
+
   it("every menu-bar and lock-screen text is a placeholder the scan sees", () => {
     const seen = new Set(inventory(FOUND));
     const check = (file: string, texts: Record<string, string>) => {
       for (const [key, text] of Object.entries(texts)) {
-        const m = /^\[([A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+) /.exec(text);
+        const m = /^\[([A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+) /.exec(text);
         expect([key, m?.[1] ?? null]).toEqual([key, expect.any(String)]);
         expect([key, seen.has(`${file} ${m?.[1]}`)]).toEqual([key, true]);
       }
