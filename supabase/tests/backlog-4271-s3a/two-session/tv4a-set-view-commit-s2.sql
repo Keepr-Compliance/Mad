@@ -227,11 +227,11 @@ BEGIN
   END IF;
   t0 := clock_timestamp();
   LOOP
-    EXIT WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_locks l WHERE l.locktype = 'advisory' AND l.objid = 4271412 AND l.granted AND l.pid <> pg_backend_pid())
+    EXIT WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_locks l WHERE l.locktype = 'advisory' AND l.objid = 4271416 AND l.granted AND l.pid <> pg_backend_pid())
            OR clock_timestamp() - t0 > interval '15 seconds';
     PERFORM pg_sleep(0.05);
   END LOOP;
-  seen := EXISTS (SELECT 1 FROM pg_catalog.pg_locks l WHERE l.locktype = 'advisory' AND l.objid = 4271412 AND l.granted AND l.pid <> pg_backend_pid());
+  seen := EXISTS (SELECT 1 FROM pg_catalog.pg_locks l WHERE l.locktype = 'advisory' AND l.objid = 4271416 AND l.granted AND l.pid <> pg_backend_pid());
   t0 := clock_timestamp();
   SET LOCAL lock_timeout = '20s';
   a := pg_temp.j(pg_temp.call_as(v_uid, format('SELECT public.mcp_authorize_view(%L, %L::bytea)', 'fx4271v4a-race-req-qv2', '\x' || encode(sha256(convert_to('fx4271v4a-race-bind', 'UTF8')), 'hex')), 'authenticated'));

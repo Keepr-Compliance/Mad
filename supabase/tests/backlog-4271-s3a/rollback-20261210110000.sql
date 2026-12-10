@@ -18,13 +18,13 @@ BEGIN
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_scope_account()'));
   IF v IS DISTINCT FROM 'fbf7c126eee987f7581cfef2466bf7f5' THEN bad := bad || ('_mcp_scope_account ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_conn_message_scope(uuid)'));
-  IF v IS DISTINCT FROM '7a8ef3955b016835e04949fe7a82f0d1' THEN bad := bad || ('_mcp_conn_message_scope ' || coalesce(v, 'missing')); END IF;
+  IF v IS DISTINCT FROM 'afe8b842341031bc8ed09041d650827f' THEN bad := bad || ('_mcp_conn_message_scope ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_conn_message_days(uuid)'));
   IF v IS DISTINCT FROM 'a46d21f13d25613d81f385b6ae1574f4' THEN bad := bad || ('_mcp_conn_message_days ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_authorize_view(text,bytea)'));
-  IF v IS DISTINCT FROM '81579ab001e6ceb88fefff397c2c2c64' THEN bad := bad || ('mcp_authorize_view ' || coalesce(v, 'missing')); END IF;
+  IF v IS DISTINCT FROM '5b84c7d1ba227dc5d470642d75a2f28c' THEN bad := bad || ('mcp_authorize_view ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_authorize_approve(text,bytea,text,bytea)'));
-  IF v IS DISTINCT FROM 'fb231363f65249ce4d2deeaeeed083c7' THEN bad := bad || ('mcp_authorize_approve ' || coalesce(v, 'missing')); END IF;
+  IF v IS DISTINCT FROM '0cf729fcc4795b7c96d9df228db60631' THEN bad := bad || ('mcp_authorize_approve ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_exchange_code(text,bytea,text,text,text,text,bytea,bytea)'));
   IF v IS DISTINCT FROM 'a9ac879c1f9a3dc322b953c5a77d70ec' THEN bad := bad || ('mcp_exchange_code ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.ai_app_notice_claim(integer)'));

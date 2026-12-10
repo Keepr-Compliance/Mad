@@ -103,7 +103,7 @@
     },
     "20261210110000": {
       "file": "supabase/migrations/20261210110000_backlog_4271_message_consent.sql",
-      "file_md5": "d9b1b5d23f9615ee43ee51c0448e84b0"
+      "file_md5": "77a713f5da9c66456c87365389efb83b"
     }
   },
   "labels": {
@@ -27236,7 +27236,7 @@
         "function _mcp_conn_message_scope(uuid) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "7a8ef3955b016835e04949fe7a82f0d1"
+          "want": "afe8b842341031bc8ed09041d650827f"
         },
         "function _mcp_conn_message_scope(uuid) owner": {
           "label": "MUST HOLD",
@@ -27406,7 +27406,7 @@
         "function mcp_authorize_view(text,bytea) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "81579ab001e6ceb88fefff397c2c2c64"
+          "want": "5b84c7d1ba227dc5d470642d75a2f28c"
         },
         "function mcp_authorize_view(text,bytea) owner": {
           "label": "MUST HOLD",
@@ -27491,7 +27491,7 @@
         "function mcp_authorize_approve(text,bytea,text,bytea) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "fb231363f65249ce4d2deeaeeed083c7"
+          "want": "0cf729fcc4795b7c96d9df228db60631"
         },
         "function mcp_authorize_approve(text,bytea,text,bytea) owner": {
           "label": "MUST HOLD",
@@ -104352,7 +104352,7 @@
         "function mcp_authorize_view(text,bytea) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "81579ab001e6ceb88fefff397c2c2c64"
+          "want": "5b84c7d1ba227dc5d470642d75a2f28c"
         },
         "function mcp_authorize_view(text,bytea) owner": {
           "label": "MUST HOLD",
@@ -104437,7 +104437,7 @@
         "function mcp_authorize_approve(text,bytea,text,bytea) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "fb231363f65249ce4d2deeaeeed083c7"
+          "want": "0cf729fcc4795b7c96d9df228db60631"
         },
         "function mcp_authorize_approve(text,bytea,text,bytea) owner": {
           "label": "MUST HOLD",
@@ -109877,7 +109877,7 @@
         "function _mcp_conn_message_scope(uuid) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "7a8ef3955b016835e04949fe7a82f0d1"
+          "want": "afe8b842341031bc8ed09041d650827f"
         },
         "function _mcp_conn_message_scope(uuid) owner": {
           "label": "MUST HOLD",

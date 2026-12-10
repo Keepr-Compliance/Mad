@@ -561,6 +561,7 @@ describe('BACKLOG-4263 call shape', () => {
     'harness-v4a-controls-approve_no_checks.sql': 'rolled_back',
     'harness-v4a-controls-approve_no_email_eq.sql': 'rolled_back',
     'harness-v4a-controls-approve_no_gen.sql': 'rolled_back',
+    'harness-v4a-controls-approve_no_level_eq.sql': 'rolled_back',
     'harness-v4a-controls-approve_no_text_eq.sql': 'rolled_back',
     'harness-v4a-controls-approve_unstamped_ok.sql': 'rolled_back',
     'harness-v4a-controls-ceiling_not_stamped.sql': 'rolled_back',
@@ -579,6 +580,7 @@ describe('BACKLOG-4263 call shape', () => {
     'harness-v4a-controls-rank_text_least.sql': 'rolled_back',
     'harness-v4a-controls-scope_account_only.sql': 'rolled_back',
     'harness-v4a-controls-scope_no_switch.sql': 'rolled_back',
+    'harness-v4a-controls-scope_unknown_null.sql': 'rolled_back',
     'harness-v4a-controls-view_days_swapped.sql': 'rolled_back',
     'harness-v4a-prebuild.sql': 'rolled_back',
     'harness-v4a-r0.sql': 'rolled_back',
@@ -639,6 +641,10 @@ describe('BACKLOG-4263 call shape', () => {
     'tv4a-app-vs-set-s2.sql': 'rolled_back',
     'tv4a-off-vs-app-s1.sql': 'rolled_back',
     'tv4a-off-vs-app-s2.sql': 'rolled_back',
+    'tv4a-req-held-vs-app-restore_removed-s1.sql': 'rolled_back',
+    'tv4a-req-held-vs-app-restore_removed-s2.sql': 'rolled_back',
+    'tv4a-req-held-vs-app-s1.sql': 'rolled_back',
+    'tv4a-req-held-vs-app-s2.sql': 'rolled_back',
     'tv4a-set-view-commit-s1.sql': 'commits',
     'tv4a-set-view-commit-s2.sql': 'rolled_back',
     'tv4a-set-vs-app-s1.sql': 'rolled_back',
@@ -662,12 +668,12 @@ describe('BACKLOG-4263 call shape', () => {
     const files = readdirSync(join(T, 'backlog-4271-s3a')).filter((f) => f.endsWith('.sql')).sort();
     expect(files).toEqual(Object.keys(S3A_4271).sort());
     for (const [f, kind] of Object.entries(S3A_4271)) expect(`${f} ${problems(kind, read(`backlog-4271-s3a/${f}`)).join('; ')}`).toBe(`${f} `);
-    expect(Object.values(S3A_4271).filter((k) => k === 'rolled_back').length).toBe(138);
+    expect(Object.values(S3A_4271).filter((k) => k === 'rolled_back').length).toBe(140);
     expect(Object.values(S3A_4271).filter((k) => k === 'commits').length).toBe(6);
     const ts = readdirSync(join(T, 'backlog-4271-s3a/two-session')).filter((f) => f.endsWith('.sql')).sort();
     expect(ts).toEqual(Object.keys(S3A_4271_TS).sort());
     for (const [f, kind] of Object.entries(S3A_4271_TS)) expect(`${f} ${problems(kind, read(`backlog-4271-s3a/two-session/${f}`)).join('; ')}`).toBe(`${f} `);
-    expect(Object.values(S3A_4271_TS).filter((k) => k === 'rolled_back').length).toBe(43);
+    expect(Object.values(S3A_4271_TS).filter((k) => k === 'rolled_back').length).toBe(47);
     expect(Object.values(S3A_4271_TS).filter((k) => k === 'commits').length).toBe(15);
     const cap = readdirSync(join(T, 'backlog-4271-s3a/cap-erase')).filter((f) => f.endsWith('.sql')).sort();
     expect(cap).toEqual(Object.keys(S3A_4271_CAP).sort());

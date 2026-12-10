@@ -36,8 +36,10 @@ GRANT EXECUTE ON FUNCTION public._mcp_scope_account() TO mcp_reader;
 -- ============================================================================ message level of a connection (postgres-owned callers only)
 -- 'none' unless the connection may read messages (active, approval page version 2 or later); else the smaller rank of
 -- the account level and the connection's ceiling: 2 'all' (only while messages_all is on, else 'deal'), 1 'deal', 0 'none'.
+-- An unknown connection id answers 'none' (fail closed at the source, so no caller has to coalesce).
 CREATE OR REPLACE FUNCTION public._mcp_conn_message_scope(p_connection_id uuid)
 RETURNS text LANGUAGE sql STABLE SET search_path = '' AS $f$
+  SELECT coalesce((                                                                                /*SCOPE:unknown*/
   SELECT CASE WHEN public._mcp_conn_reads_messages(c.id) IS NOT TRUE THEN 'none'
               ELSE CASE least(public._mcp_scope_rank(x.a ->> 'level'), public._mcp_scope_rank(c.message_scope_max))   /*RANK:min*/
                      WHEN 2 THEN CASE WHEN (x.a ->> 'messages_all')::boolean IS TRUE THEN 'all' ELSE 'deal' END        /*SWITCH:all*/
@@ -46,7 +48,7 @@ RETURNS text LANGUAGE sql STABLE SET search_path = '' AS $f$
          END
     FROM public.mcp_connections c
     CROSS JOIN LATERAL (SELECT public._mcp_scope_account_of(c.user_id) AS a) x
-   WHERE c.id = p_connection_id
+   WHERE c.id = p_connection_id), 'none')
 $f$;
 REVOKE ALL ON FUNCTION public._mcp_conn_message_scope(uuid) FROM PUBLIC, anon, authenticated, service_role;
 

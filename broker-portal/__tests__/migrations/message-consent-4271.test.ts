@@ -72,7 +72,17 @@ describe(`BACKLOG-4271 S3-B part 1: migration ${V}`, () => {
     const s = b.indexOf(SETTINGS_LOCK);
     const r = b.indexOf(REQUEST_UPDATE);
     expect([t >= 0, s > t, r > s]).toEqual([true, true, true]);
-    expect(b).toContain("EXCEPTION WHEN lock_not_available THEN\n    RETURN public._mcp_refuse('busy');");
+    // the caller's lock_timeout is saved before the 1 s limit and put back after the lock and in the handler, so the
+    // limit never reaches the request row (a raw 55P03 outside the handler otherwise)
+    const save = b.indexOf("v_lt := current_setting('lock_timeout');");
+    const restore = "PERFORM set_config('lock_timeout', v_lt, true);";
+    const h = b.indexOf('EXCEPTION WHEN lock_not_available THEN');
+    const r1 = b.indexOf(restore, s);
+    const r2 = b.indexOf(restore, h);
+    expect([save >= 0 && save < t, r1 > s && r1 < h, r2 > h && r2 < r, b.split(restore).length - 1]).toEqual([true, true, true, 2]);
+    expect(b).toContain(`EXCEPTION WHEN lock_not_available THEN\n    ${restore}`);
+    // nothing names the request table before the settings lock except the %ROWTYPE declaration
+    expect(b.slice(0, s).replace('public.mcp_authorization_requests%ROWTYPE', '')).not.toContain('mcp_authorization_requests');
   });
 
   it('approve accepts only what the page showed, and copies it to the connection', () => {

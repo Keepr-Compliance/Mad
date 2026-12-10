@@ -58,6 +58,8 @@ def release_problems():
     bad = []
     if V == V_PLACEHOLDER:
         bad.append(f'the version {V} is the unclaimed placeholder')
+    if APPLY_4268 == '' or ROLLBACK_4268 == '':
+        bad.append("BACKLOG-4268 PR-1's apply and rollback are not embedded in the stages")
     if NOTICE_CLAIM_PIN == NOTICE_CLAIM_PIN_TODAY:
         bad.append(f'ai_app_notice_claim is pinned at today\'s M2 body {NOTICE_CLAIM_PIN}, not at 4268 PR-1\'s merged body')
     return bad
@@ -119,13 +121,18 @@ for _sig, (_p, _h, _t) in SRC.items():
 
 LOCK_BLOCK = """  -- BACKLOG-4271 S3-B: the person's settings row FOR SHARE before the request row (the level setter and the turn-off
   -- take it FOR UPDATE first: settings first everywhere, so no cycle). The wait is bounded (1 s) and answers 'busy'. The
-  -- level, windows and generation are read from this statement's own row (the latest version after a wait).
+  -- level, windows and generation are read from this statement's own row (the latest version after a wait). The 1 s
+  -- limit covers this lock only: the caller's lock_timeout is put back right after it (and in the handler), so the
+  -- request row and everything after wait as they did before this migration.
+  v_lt := current_setting('lock_timeout');                                                       /*LOCK:save*/
   SET LOCAL lock_timeout = '1000ms';                                                             /*LOCK:timeout*/
   BEGIN
     SELECT x.message_scope, x.scope_text_days, x.scope_email_days, x.scope_generation
       INTO v_lvl, v_td, v_ed, v_gen
       FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid FOR SHARE;                   /*LOCK:settings*/
+    PERFORM set_config('lock_timeout', v_lt, true);                                              /*LOCK:restore*/
   EXCEPTION WHEN lock_not_available THEN
+    PERFORM set_config('lock_timeout', v_lt, true);                                              /*LOCK:restore_busy*/
     RETURN public._mcp_refuse('busy');                                                           /*LOCK:busy*/
   END;
   -- no settings row: level 'deal', generation 0
@@ -135,7 +142,7 @@ LOCK_BLOCK = """  -- BACKLOG-4271 S3-B: the person's settings row FOR SHARE befo
 """
 VIEW_EDITS = [
     ("  v_r     jsonb;\nBEGIN\n  /*BODY:4263-5*/\n",
-     "  v_r     jsonb;\n  v_lvl   text;\n  v_shown text;\n  v_td    integer;\n  v_ed    integer;\n  v_gen   bigint;\nBEGIN\n  /*BODY:4271-s3b*/\n"),
+     "  v_r     jsonb;\n  v_lvl   text;\n  v_shown text;\n  v_td    integer;\n  v_ed    integer;\n  v_gen   bigint;\n  v_lt    text;\nBEGIN\n  /*BODY:4271-s3b*/\n"),
     ("  v_nonce := public._mcp_b64url(", LOCK_BLOCK + "  v_nonce := public._mcp_b64url("),
     ("         scope = public._mcp_granted_scope(r.scope)                                              /*SCOPE:view_store*/\n",
      "         scope = public._mcp_granted_scope(r.scope),                                             /*SCOPE:view_store*/\n"
@@ -149,7 +156,7 @@ VIEW_EDITS = [
 ]
 APPROVE_EDITS = [
     ("  v_conn uuid;\nBEGIN\n  /*BODY:4263-5*/\n",
-     "  v_conn uuid;\n  v_lvl  text;\n  v_shown text;\n  v_td   integer;\n  v_ed   integer;\n  v_gen  bigint;\nBEGIN\n  /*BODY:4271-s3b*/\n"),
+     "  v_conn uuid;\n  v_lvl  text;\n  v_shown text;\n  v_td   integer;\n  v_ed   integer;\n  v_gen  bigint;\n  v_lt   text;\nBEGIN\n  /*BODY:4271-s3b*/\n"),
     ("\n  UPDATE public.mcp_authorization_requests r\n     SET status = 'approved', consent_nonce_sha256 = NULL\n",
      "\n" + LOCK_BLOCK + "  UPDATE public.mcp_authorization_requests r\n     SET status = 'approved', consent_nonce_sha256 = NULL\n"),
     ("     AND r.consent_nonce_sha256 = sha256(convert_to(p_nonce, 'UTF8'))\n  RETURNING r.* INTO v_req;",
@@ -489,6 +496,12 @@ DELETE FROM supabase_migrations.schema_migrations WHERE version = '{V}';
 
 # ------------------------------------------------------------------------------------------------ staged controls
 APPLY_A, APPLY_B = A.APPLY, B.APPLY
+# RE-STAMP (with the claim pin): BACKLOG-4268 PR-1's apply and rollback texts. After the re-pin every stage applies 4268
+# between 20261209110000 and this migration (its pre-check needs 4268's claim body), and part B rolls it back between
+# this migration and 20261209110000. Empty while the pin is today's M2 body.
+APPLY_4268 = ''
+ROLLBACK_4268 = ''
+APPLY_AB = APPLY_A + '\n' + APPLY_B + '\n' + APPLY_4268
 E = 'fx4271v4a-'
 
 
@@ -667,6 +680,11 @@ BEGIN
     ELSIF p_case = 'b' THEN PERFORM pg_temp.set_ok('A', 'all', 25, 20);                           -- text window narrowed
     ELSIF p_case = 'c' THEN PERFORM pg_temp.set_ok('A', 'all', 30, 15);                           -- e-mail window narrowed
     ELSIF p_case = 'd' THEN PERFORM pg_temp.set_ok('A', 'deal', NULL, NULL); PERFORM pg_temp.set_ok('A', 'all', 30, 20);   -- lowered, raised again
+    ELSIF p_case = 'h' THEN
+      -- DIRECT (undone with the cell): the request CHECK dropped so the stamp can say 'deal' with the account's 'all'
+      -- windows; generation and both windows equal, so the level equality is the only refuser (SF-2)
+      ALTER TABLE public.mcp_authorization_requests DROP CONSTRAINT IF EXISTS mcp_authorization_requests_message_shown_ck;
+      UPDATE public.mcp_authorization_requests SET message_scope_shown = 'deal' WHERE id = pg_temp.tx('R4');
     ELSIF p_case IN ('f', 'g') THEN
       -- DIRECT: a writer that forgets the generation (through the setter's flag): one window changed, generation kept
       PERFORM set_config('keepr.scope_setter', 'on', true);
@@ -709,11 +727,12 @@ UNITS = [
          "      PERFORM pg_temp.conn4('CP', 'A', 'people', NULL, NULL);\n      PERFORM pg_temp.go('A', 46, 46);\n      x := pg_temp.cs('CP');\n",
          "x = 'none'", "jsonb_build_object('x', x)"),
     # C-RANK-3: the account side for a person with no settings row: level NULL, rank 0
-    unit('RANK3_no_settings', 'x0 text; x text; a jsonb;',
+    unit('RANK3_no_settings', 'x0 text; x text; a jsonb; u text;',
          "      PERFORM pg_temp.conn4('CB', 'B', 'all', 30, 30);\n      PERFORM pg_temp.ready();\n      x0 := pg_temp.cs('CB');\n"
          "      DELETE FROM public.cloud_autosave_settings WHERE user_id = pg_temp.f('B');   -- DIRECT: a person with no settings row\n"
-         "      x := pg_temp.cs('CB');\n      a := public._mcp_scope_account_of(pg_temp.f('B'));\n",
-         "x0 = 'deal' AND x = 'none' AND a ->> 'level' IS NULL AND a ? 'level'", "jsonb_build_object('x0', x0, 'x', x, 'a', a)"),
+         "      x := pg_temp.cs('CB');\n      a := public._mcp_scope_account_of(pg_temp.f('B'));\n"
+         "      u := public._mcp_conn_message_scope(gen_random_uuid());   -- an unknown connection\n",
+         "x0 = 'deal' AND x = 'none' AND a ->> 'level' IS NULL AND a ? 'level' AND u = 'none'", "jsonb_build_object('x0', x0, 'x', x, 'a', a, 'unknown', u)"),
     # C-SWITCH-1 (connection half): account and ceiling 'all'; messages_all off -> 'deal'
     unit('SWITCH1_scope', 'a1 text; a2 text; s jsonb;',
          "      PERFORM pg_temp.conn4('CA', 'A', 'all', 30, 30);\n      PERFORM pg_temp.go('A', 46, 46);\n      a1 := pg_temp.cs('CA');\n"
@@ -755,10 +774,12 @@ UNITS = [
 # unchanged account approves (the case is not refused for another reason)
 _C4 = {'a': ('CEIL4a_level', 'none_deal', 'level raised'), 'b': ('CEIL4b_text', 'none', 'text window narrowed'),
        'c': ('CEIL4c_email', 'none', 'e-mail window narrowed'), 'd': ('CEIL4d_lower_raise', 'none', 'lowered then raised, same windows'),
-       'f': ('CEIL4f_text_no_gen', 'none', 'text window changed, generation kept'), 'g': ('CEIL4g_email_no_gen', 'none', 'e-mail window changed, generation kept')}
+       'f': ('CEIL4f_text_no_gen', 'none', 'text window changed, generation kept'), 'g': ('CEIL4g_email_no_gen', 'none', 'e-mail window changed, generation kept'),
+       'h': ('CEIL4h_level_only', 'none', 'stamp level deal, windows and generation equal (request CHECK dropped in the cell)')}
 for _c, (_name, _pos, _what) in _C4.items():
     UNITS.append(unit(_name, 'x text; p text;', f"      x := pg_temp.c4('{_c}', true);\n      p := pg_temp.c4('{_pos}', true);\n",
-                      "x = 'request_invalid' AND p = 'ok'", "jsonb_build_object('x', x, 'positive', p)"))
+                      "x = 'request_invalid' AND p = 'ok'" + (" AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'mcp_authorization_requests_message_shown_ck')" if _c == 'h' else ''),
+                      "jsonb_build_object('x', x, 'positive', p)"))
 UNITS += [
     # MF-3's record: without the re-arm the setter's expiry refuses every setter case whatever approve checks
     unit('CEIL4_norearm', 'x jsonb;',
@@ -880,6 +901,11 @@ MUTANTS = {
                            'one-window equality (text window not compared)', ['CEIL4f_text_no_gen']),
     'approve_no_email_eq': ('mcp_authorize_approve', [("     AND r.message_email_days_shown IS NOT DISTINCT FROM v_ed                                    /*CONSENT:email*/\n", '')],
                             'one-window equality (e-mail window not compared)', ['CEIL4g_email_no_gen']),
+    'approve_no_level_eq': ('mcp_authorize_approve', [("     AND r.message_scope_shown = v_shown                                                         /*CONSENT:level*/\n", '')],
+                            'the level not compared (only the windows and generation)', ['CEIL4h_level_only']),
+    'scope_unknown_null': ('_mcp_conn_message_scope', [("  SELECT coalesce((                                                                                /*SCOPE:unknown*/\n  SELECT CASE", '  SELECT CASE'),
+                                                       ("   WHERE c.id = p_connection_id), 'none')", '   WHERE c.id = p_connection_id')],
+                           'an unknown connection answering NULL (a caller that forgets to coalesce reads it as open)', ['RANK3_no_settings']),
     'approve_unstamped_ok': ('mcp_authorize_approve', [
         ("     AND r.message_scope_generation_shown IS NOT NULL                                            /*CONSENT:stamped*/\n", ''),
         ("     AND r.message_scope_generation_shown = v_gen ", "     AND coalesce(r.message_scope_generation_shown, v_gen) = v_gen "),
@@ -889,7 +915,7 @@ MUTANTS = {
                              'a request viewed before V_4a approved without a stamp', ['CEIL4e_unstamped']),
     'approve_no_checks': ('mcp_authorize_approve', [(_APP[_APP.index('     -- what the page showed must still be'):_APP.index('  RETURNING r.* INTO v_req;')], '')],
                           'approve trusting the page (relying on the setter expiry alone)',
-                          ['CEIL4a_level', 'CEIL4b_text', 'CEIL4c_email', 'CEIL4d_lower_raise', 'CEIL4e_unstamped', 'CEIL4f_text_no_gen', 'CEIL4g_email_no_gen']),
+                          ['CEIL4a_level', 'CEIL4b_text', 'CEIL4c_email', 'CEIL4d_lower_raise', 'CEIL4e_unstamped', 'CEIL4f_text_no_gen', 'CEIL4g_email_no_gen', 'CEIL4h_level_only']),
     'ceiling_not_stamped': ('mcp_authorize_approve', [(",\n                                     message_scope_max, message_text_days_max, message_email_days_max)", ')'),
                                                       (", 'pending',\n         v_req.message_scope_shown, v_req.message_text_days_shown, v_req.message_email_days_shown   /*CONSENT:ceiling*/\n", ", 'pending'\n")],
                             'approve not copying the stamp (every new app at the default deal)', ['CEIL3_stamp']),
@@ -943,7 +969,7 @@ $mut$;
 """)
 
 
-BASE = rd(A.HELPERS) + APPLY_A + '\n' + APPLY_B + '\n' + A.FIXTURE + FX_PRE + MIGRATION + '\n' + FX4A
+BASE = rd(A.HELPERS) + APPLY_AB + '\n' + A.FIXTURE + FX_PRE + MIGRATION + '\n' + FX4A
 BUILD = md5(BASE + ''.join(UNITS))
 
 
@@ -984,15 +1010,15 @@ C6_EXPECT = {k: v[2] for k, v in C6.items()}
 
 def c6(variant):
     if variant == 'clean':
-        text = APPLY_A + '\n' + APPLY_B + '\n' + MIGRATION
+        text = APPLY_AB + '\n' + MIGRATION
     elif variant == 'run_twice':
-        text = APPLY_A + '\n' + APPLY_B + '\n' + MIGRATION + '\n' + MIGRATION
+        text = APPLY_AB + '\n' + MIGRATION + '\n' + MIGRATION
     elif variant == 'no_v3b':
         text = APPLY_A + '\n' + MIGRATION
     else:
         a, b, _ = C6[variant]
         once(MIGRATION, a, f'c6 {variant}')
-        text = APPLY_A + '\n' + APPLY_B + '\n' + MIGRATION.replace(a, b)
+        text = APPLY_AB + '\n' + MIGRATION.replace(a, b)
     return (head(f'c6-{variant}', 'the migration text ' + ('as written: its post-check must pass' if variant == 'clean'
                                                           else f'changed ({variant}): it must be refused naming {C6_EXPECT[variant]}'))
             + text + "\nDO $c6$ BEGIN RAISE EXCEPTION 'S4A_C6 clean applied'; END $c6$;\n")
@@ -1022,15 +1048,15 @@ INSERT INTO supabase_migrations.schema_migrations (version, name, statements) VA
 """
 NOT_REFUSED = "DO $nr$ BEGIN RAISE EXCEPTION 'S4A_ROLLBACK_NOT_REFUSED the rollback above was not refused (rolled back here)'; END $nr$;\n"
 RB_STAGES = {
-    'rollback': ('apply 20261209100000, 20261209110000 and this migration, roll this one back, read', APPLY_A + '\n' + APPLY_B + '\n' + APPLY + '\n' + ROLLBACK + '\n' + RB_READ),
+    'rollback': ('apply 20261209100000, 20261209110000 and this migration, roll this one back, read', APPLY_AB + '\n' + APPLY + '\n' + ROLLBACK + '\n' + RB_READ),
     'rollback-order': ('apply all three, roll back this one, then 20261209110000, then 20261209100000, read',
-                       APPLY_A + '\n' + APPLY_B + '\n' + APPLY + '\n' + ROLLBACK + '\n' + B.ROLLBACK + '\n' + A.ROLLBACK + '\n' + RB_READ),
-    'rollback-alone': ('this rollback on a database without this migration: refused before a new column is named', APPLY_A + '\n' + APPLY_B + '\n' + ROLLBACK + '\n' + NOT_REFUSED),
+                       APPLY_AB + '\n' + APPLY + '\n' + ROLLBACK + '\n' + ROLLBACK_4268 + '\n' + B.ROLLBACK + '\n' + A.ROLLBACK + '\n' + RB_READ),
+    'rollback-alone': ('this rollback on a database without this migration: refused before a new column is named', APPLY_AB + '\n' + ROLLBACK + '\n' + NOT_REFUSED),
     'rollback-all-conn': ('apply all three, a ceiling-all connection, this rollback: refused',
-                          rd(A.HELPERS) + APPLY_A + '\n' + APPLY_B + '\n' + A.FIXTURE + APPLY + '\n' + PLANT_ALL + ROLLBACK + '\n' + NOT_REFUSED),
-    'rollback-v4b-applied': (f'apply all three, the ledger row of {V_B}, this rollback: refused', APPLY_A + '\n' + APPLY_B + '\n' + APPLY + '\n' + PLANT_V4B + ROLLBACK + '\n' + NOT_REFUSED),
+                          rd(A.HELPERS) + APPLY_AB + '\n' + A.FIXTURE + APPLY + '\n' + PLANT_ALL + ROLLBACK + '\n' + NOT_REFUSED),
+    'rollback-v4b-applied': (f'apply all three, the ledger row of {V_B}, this rollback: refused', APPLY_AB + '\n' + APPLY + '\n' + PLANT_V4B + ROLLBACK + '\n' + NOT_REFUSED),
     'rollback-3b-first': ('apply all three, then the rollback of 20261209110000: refused while this one is applied (the LOUD byte change)',
-                          APPLY_A + '\n' + APPLY_B + '\n' + APPLY + '\n' + B.ROLLBACK + '\n' + NOT_REFUSED),
+                          APPLY_AB + '\n' + APPLY + '\n' + B.ROLLBACK + '\n' + NOT_REFUSED),
 }
 RB_EXPECT = {'rollback-alone': '_mcp_scope_rank missing', 'rollback-all-conn': 'a connection with ceiling all exists',
              'rollback-v4b-applied': f'{V_B} is applied: roll it back first', 'rollback-3b-first': f'{V} is applied: roll it back first'}
@@ -1040,7 +1066,7 @@ RB_EXPECT_V = {'rollback-3b-first': B.V}
 # The reviewer's "run before the build" mutations against TODAY's code (20261209100000 + 20261209110000, no V_4a): what is
 # red before V_4a exists. NOT RUN (no database offline). Predictions in PREBUILD_PRED.
 PREBUILD = head('prebuild', "today's code (no V_4a): the C-CEIL-4 setter expiry without and with the re-arm; the C-OLD-1 / C-RANK-1 question asked of today's _mcp_conn_reads_messages") + (
-    rd(A.HELPERS) + APPLY_A + '\n' + APPLY_B + '\n' + A.FIXTURE + FX_PRE.split('DO $fxpre$')[0] + """CREATE FUNCTION pg_temp.go(k text, td int, ed int) RETURNS void LANGUAGE plpgsql AS $h$
+    rd(A.HELPERS) + APPLY_AB + '\n' + A.FIXTURE + FX_PRE.split('DO $fxpre$')[0] + """CREATE FUNCTION pg_temp.go(k text, td int, ed int) RETURNS void LANGUAGE plpgsql AS $h$
 DECLARE a jsonb;
 BEGIN
   IF pg_temp.f('RUNOK') IS NULL THEN PERFORM pg_temp.ready(); END IF;
@@ -1085,6 +1111,7 @@ $pb$;
 # predicted answer (written before any send): today's approve has no consent check, so with the re-arm the raised account
 # is approved ('ok' = C-CEIL-4 RED on today's code) and without it the setter's expiry refuses ('request_invalid' =
 # green without the re-arm, MF-3); today's connection reads messages with ceiling 'deal' and no level function exists.
+PREBUILD_GATE = ['ceil4_norearm', 'ceil4_rearm']
 PREBUILD_PRED = {'ceil4_norearm': 'request_invalid', 'ceil4_rearm': 'ok', 'old_reads_messages': True, 'old_ceiling': 'deal', 'level_function': False}
 
 # ------------------------------------------------------------------------------------------------ two-session pairs
@@ -1193,13 +1220,38 @@ TS_PAIRS = {
     'set-vs-view': ('lower', 'view', 'busy', False),
     'app-vs-off': ('approve', 'off', 'wait', False),
     'off-vs-app': ('off', 'approve', 'busy', False),
+    # CR-1: session 1 holds the REQUEST row by hand (not the settings row); approve's 1 s limit must not reach it
+    'req-held-vs-app': ('hold_qa', 'approve', 'wait', False),
+    'req-held-vs-app-restore_removed': ('hold_qa', 'approve', 'raw55P03', False),
     'set-view-commit': ('lower', 'view2', 'stamp', True),
 }
+# a pair whose session 2 first replaces a function by a mutant (in its own transaction, rolled back with it)
+PAIR_MUTANT = {'req-held-vs-app-restore_removed': ('mcp_authorize_approve',
+               [("    PERFORM set_config('lock_timeout', v_lt, true);                                              /*LOCK:restore*/\n", '')],
+               'the restore removed: the 1 s limit reaches the request row')}
+# 'raw55P03': the mutant is caught when session 2 fails with 55P03 after about 1 s (outside the busy handler)
+
+
+def pair_mutant_block(name):
+    fn, edits, what = PAIR_MUTANT[name]
+    st = STMT[fn]
+    for a, b in edits:
+        once(st, a, f'pair mutant {name}')
+        st = st.replace(a, b)
+    return (f"-- PAIR MUTANT: {what}. Replaced in this session's transaction only (rolled back with it).\n" + st + f"""
+DO $mut$
+BEGIN
+  IF (SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('{regp(fn)}')) IS DISTINCT FROM '{md5(body_of(st))}' THEN
+    RAISE EXCEPTION 'MUTANT {name} NOT APPLIED';
+  END IF;
+END
+$mut$;
+""")
 
 
 def ts_session(name, which):
     c1, c2, expect, commits = TS_PAIRS[name]
-    call = TS_CALL[c1 if which == 1 else c2]
+    call = TS_CALL.get(c1 if which == 1 else c2)
     k1 = 4271400 + 2 * list(TS_PAIRS).index(name)
     if which == 1:
         hold = '0.3' if commits else '3.0'
@@ -1207,7 +1259,9 @@ def ts_session(name, which):
                                                  'seen_blocked', other IS NOT NULL, 'gen', (SELECT s.scope_generation FROM public.cloud_autosave_settings s WHERE s.user_id = v_uid))::text, true);""" if commits else
                f"""  RAISE EXCEPTION 'S4A_TS_S1 %', jsonb_build_object('pair', '{name}', 'answer_ok', a ->> 'ok' = 'true' OR a ->> 'success' = 'true',
                                                     'seen_blocked', other IS NOT NULL, 'held_ms', (extract(epoch FROM clock_timestamp() - t0) * 1000)::int)::text;""")
-        body_ = f"""  a := pg_temp.j(pg_temp.call_as(v_uid, {call}, 'authenticated'));
+        first = (f"  PERFORM 1 FROM public.mcp_authorization_requests r WHERE r.id = '{RACE_REQ['QA']}' FOR UPDATE;   -- the request row held by hand\n"
+                 "  a := '{\"ok\": true}'::jsonb;" if c1 == 'hold_qa' else f"  a := pg_temp.j(pg_temp.call_as(v_uid, {call}, 'authenticated'));")
+        body_ = f"""{first}
   PERFORM pg_advisory_xact_lock({k1});
   t0 := clock_timestamp();
   LOOP
@@ -1234,7 +1288,7 @@ def ts_session(name, which):
       'stamp_scope', (SELECT r.message_scope_shown FROM public.mcp_authorization_requests r WHERE r.id = '{RACE_REQ['QV2']}'))::text;"""
     txt = (head(f'tv4a-{name}-s{which}', f'two-session pair {name}, session {which} ' + ('(COMMITS)' if commits and which == 1 else '(rolled back)'),
                 commits=commits and which == 1)
-           + rd(A.HELPERS) + f"""DO $ts$
+           + rd(A.HELPERS) + (pair_mutant_block(name) if which == 2 and name in PAIR_MUTANT else '') + f"""DO $ts$
 DECLARE v_uid uuid := {_RUID}; a jsonb; t0 timestamptz; other int; seen boolean;
 BEGIN
   IF v_uid IS NULL OR current_setting('transaction_isolation') <> 'read committed' THEN
@@ -1291,12 +1345,14 @@ def cpair(name, s1_raw, s2_raw):
     if not b.get('saw_session1'):
         return False, f'NO RESULT pair {name}: session 2 never saw session 1 ({b})'
     w = b.get('waited_ms')
-    if not isinstance(w, int) or b.get('error') == '40P01' or 'ERR 40P01' in str(b.get('error')):
+    if not isinstance(w, int) or b.get('error') == '40P01' or 'ERR 40P01' in str(b.get('error')) or (expect != 'raw55P03' and 'ERR 55P03' in str(b.get('error'))):
         return False, f'NOT OK pair {name}: deadlock or no timing ({b})'
     if expect == 'wait' and not (a.get('seen_blocked') and w >= 900 and b.get('answer_ok')):
         return False, f'NOT OK pair {name}: session 2 did not wait on session 1, or failed ({a}, {b})'
     if expect == 'busy' and not (a.get('seen_blocked') and 900 <= w < 2500 and b.get('error') == 'busy' and not b.get('answer_ok')):
         return False, f'NOT OK pair {name}: session 2 did not answer busy after its own 1 s wait ({a}, {b})'
+    if expect == 'raw55P03' and not (a.get('seen_blocked') and 900 <= w < 2500 and not b.get('answer_ok') and str(b.get('error')).startswith('ERR 55P03')):
+        return False, f'NOT OK pair {name}: NOT PROVEN caught (the mutant did not fail with 55P03 after about 1 s) ({a}, {b})'
     if expect == 'stamp' and not (a.get('seen_blocked') and b.get('answer_ok') and isinstance(a.get('gen'), int)
                                   and b.get('stamp_gen') == a.get('gen') and b.get('stamp_scope') == 'deal' and w >= 200):
         return False, f'NOT OK pair {name}: the view did not stamp the generation committed by session 1 ({a}, {b})'
@@ -1389,8 +1445,15 @@ def report(raw, stage, fix_raw=None):
             d = json.loads(text[len('S4A_PREBUILD '):])
         except ValueError:
             return False, 'NOT OK prebuild: answer is not complete JSON'
-        ok = d == PREBUILD_PRED
-        return ok, (f'OK prebuild (as predicted): {d}' if ok else f'NOT OK prebuild: predicted {PREBUILD_PRED}, answered {d}')
+        # CR-2: the two C-CEIL-4 rows GATE part A (they are the only proof that the re-arm lets the CEIL4 units fail);
+        # the C-OLD-1 rows are a record of today's code
+        gate = {k: d.get(k) for k in PREBUILD_GATE}
+        if gate != {k: PREBUILD_PRED[k] for k in PREBUILD_GATE}:
+            return False, f'NOT OK prebuild: STOP PART A (CEIL4 gate): predicted {[PREBUILD_PRED[k] for k in PREBUILD_GATE]}, answered {gate}'
+        rec = {k: v for k, v in d.items() if k not in PREBUILD_GATE}
+        want = {k: v for k, v in PREBUILD_PRED.items() if k not in PREBUILD_GATE}
+        return True, (f'OK prebuild: gate passed; record as predicted {rec}' if rec == want else
+                      f'OK prebuild: gate passed; RECORD differs from the prediction (not a stop): predicted {want}, answered {rec}')
     if stage.startswith('c6-'):
         v = stage[3:]
         if v == 'clean':
@@ -1462,8 +1525,32 @@ ORDER_RULES = [
 ] + [('mcp_authorize_approve', 'UPDATE public.mcp_authorization_requests r', ['DELETE FROM public.mcp_connections c', 'INSERT INTO public.mcp_connections'])]
 
 
+SAVE_LINE = "v_lt := current_setting('lock_timeout');"
+RESTORE_LINE = "PERFORM set_config('lock_timeout', v_lt, true);"
+
+
 def order_problems(mig):
     bad = []
+    for fn in ('mcp_authorize_view', 'mcp_authorize_approve'):
+        a = mig.find(f'CREATE OR REPLACE FUNCTION public.{fn}(')
+        if a < 0:
+            continue
+        o = mig.index('AS $fn$', a)
+        b = mig[o:mig.index('$fn$;', o + 7)]
+        lock = b.find('FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid FOR SHARE;')
+        handler = b.find('EXCEPTION WHEN lock_not_available THEN')
+        req = b.find('UPDATE public.mcp_authorization_requests r')
+        # CR-1: the caller's lock_timeout saved before the 1 s limit and put back after the lock and in the handler,
+        # both before the request row is touched
+        sv, lt = b.find(SAVE_LINE), b.find("SET LOCAL lock_timeout = '1000ms';")
+        r1 = b.find(RESTORE_LINE, lock)
+        r2 = b.find(RESTORE_LINE, handler)
+        if not (0 <= sv < lt < lock < r1 < handler < r2 < req) or b.count(RESTORE_LINE) != 2:
+            bad.append(f'order: in {fn}, lock_timeout not saved before the 1 s limit and restored after the settings lock and in the handler')
+        # SF-1: nothing names the request table before the settings lock except the %ROWTYPE declaration
+        before = b[:lock].replace('public.mcp_authorization_requests%ROWTYPE', '') if lock >= 0 else b
+        if 'mcp_authorization_requests' in before:
+            bad.append(f'order: in {fn}, the request table is named before the settings lock')
     for fn, lead, followers in ORDER_RULES:
         a = mig.find(f'CREATE OR REPLACE FUNCTION public.{fn}(')
         if a < 0:
@@ -1563,7 +1650,10 @@ def selftest(green_ok=False):
               ('r0: a 42703 (a column named before it exists)', report(env('column w.messages_all does not exist', '42703'), 'r0')[0], False),
               ('r0: an S3B answer', report(env('S3B_R0 {}'), 'r0')[0], False),
               ('prebuild as predicted', report(env('S4A_PREBUILD ' + json.dumps(PREBUILD_PRED)), 'prebuild')[0], True),
-              ('prebuild: today approves after the re-arm (unexpected refusal)', report(env('S4A_PREBUILD ' + json.dumps({**PREBUILD_PRED, 'ceil4_rearm': 'request_invalid'})), 'prebuild')[0], False),
+              ('prebuild: today approves after the re-arm (unexpected refusal) -> STOP', report(env('S4A_PREBUILD ' + json.dumps({**PREBUILD_PRED, 'ceil4_rearm': 'request_invalid'})), 'prebuild')[0], False),
+              ('prebuild: no re-arm approved -> STOP', report(env('S4A_PREBUILD ' + json.dumps({**PREBUILD_PRED, 'ceil4_norearm': 'ok'})), 'prebuild')[0], False),
+              ('prebuild: a gate row missing -> STOP', report(env('S4A_PREBUILD ' + json.dumps({k: v for k, v in PREBUILD_PRED.items() if k != 'ceil4_rearm'})), 'prebuild')[0], False),
+              ('prebuild: record row differs, gate passed -> not a stop', report(env('S4A_PREBUILD ' + json.dumps({**PREBUILD_PRED, 'old_reads_messages': False})), 'prebuild')[0], True),
               ('c6 clean', report(env('S4A_C6 clean applied'), 'c6-clean')[0], True)]
     for v, w in C6_EXPECT.items():
         cases.append((f'c6 {v} refused', report(env(f'POST-CHECK {V} FAILED: {{"{w}"}}'), f'c6-{v}')[0], True))
@@ -1599,7 +1689,11 @@ def selftest(green_ok=False):
         if expect == 'wait':
             cases += [(f'pair {n} waited', cpair(n, s1(n), s2(n, 3100))[0], True),
                       (f'pair {n} did not wait', cpair(n, s1(n), s2(n, 20))[0], False),
-                      (f'pair {n} deadlock', cpair(n, s1(n), s2(n, 3100, False, 'ERR 40P01'))[0], False)]
+                      (f'pair {n} deadlock', cpair(n, s1(n), s2(n, 3100, False, 'ERR 40P01'))[0], False),
+                      (f'pair {n} raw 55P03', cpair(n, s1(n), s2(n, 1010, False, 'ERR 55P03'))[0], False)]
+        elif expect == 'raw55P03':
+            cases += [(f'pair {n} caught (55P03 after 1 s)', cpair(n, s1(n), s2(n, 1010, False, 'ERR 55P03'))[0], True),
+                      (f'pair {n} not caught (waited and succeeded)', cpair(n, s1(n), s2(n, 3100, True))[0], False)]
         elif expect == 'busy':
             cases += [(f'pair {n} busy', cpair(n, s1(n), s2(n, 1010, False, 'busy'))[0], True),
                       (f'pair {n} succeeded without waiting', cpair(n, s1(n), s2(n, 5, True))[0], False),
@@ -1621,6 +1715,10 @@ def selftest(green_ok=False):
             ('request row before the settings row (approve)', MIG, '\n' + LOCK_BLOCK + "  UPDATE public.mcp_authorization_requests r\n     SET status = 'approved'",
              "\n  UPDATE public.mcp_authorization_requests r SET status = status WHERE false;\n" + LOCK_BLOCK + "  UPDATE public.mcp_authorization_requests r\n     SET status = 'approved'"),
             ('no bounded wait before the settings lock', MIG, lock_v, ''),
+            ('the restore after the settings lock removed (CR-1)', MIG,
+             "    PERFORM set_config('lock_timeout', v_lt, true);                                              /*LOCK:restore*/\n", ''),
+            ('a request row locked before the settings lock (SF-1)', MIG, '\n' + LOCK_BLOCK + "  UPDATE public.mcp_authorization_requests r\n     SET status = 'approved'",
+             "\n  PERFORM 1 FROM public.mcp_authorization_requests x WHERE x.id = p_request_id FOR UPDATE;\n" + LOCK_BLOCK + "  UPDATE public.mcp_authorization_requests r\n     SET status = 'approved'"),
             ('the rollback reads a table before it refuses', f'{REL}/rollback-{V}.sql',
              '  -- bodies first: a database without', "  PERFORM 1 FROM public.mcp_connections c WHERE c.message_text_days_max > 0;\n  -- bodies first: a database without"),
             ('a stage without its guard', f'{REL}/harness-v4a-controls-fix.sql', 'TEST DATABASE ONLY', 'TEST DB'),
@@ -1640,14 +1738,23 @@ def selftest(green_ok=False):
     if not release_problems():
         bad.append('release check: green while the version and pin are placeholders')
     g = globals()
-    saved = (g['V_PLACEHOLDER'], g['NOTICE_CLAIM_PIN_TODAY'])
+    saved = (g['V_PLACEHOLDER'], g['NOTICE_CLAIM_PIN_TODAY'], g['APPLY_4268'], g['ROLLBACK_4268'])
     g['V_PLACEHOLDER'] = 'claimed'                       # the version claimed, the pin not yet: still red
     if not release_problems():
         bad.append('release check: green with the claim pin still the placeholder')
-    g['NOTICE_CLAIM_PIN_TODAY'] = 'repinned'             # both re-stamped: green
+    g['NOTICE_CLAIM_PIN_TODAY'] = 'repinned'             # re-pinned, 4268's texts not embedded: still red
+    if not release_problems():
+        bad.append("release check: green without 4268's apply and rollback in the stages")
+    g['APPLY_4268'], g['ROLLBACK_4268'] = 'x', 'y'       # all three re-stamped: green
     if release_problems():
-        bad.append(f'release check: red after both re-stamps {release_problems()}')
-    g['V_PLACEHOLDER'], g['NOTICE_CLAIM_PIN_TODAY'] = saved
+        bad.append(f'release check: red after every re-stamp {release_problems()}')
+    g['V_PLACEHOLDER'], g['NOTICE_CLAIM_PIN_TODAY'], g['APPLY_4268'], g['ROLLBACK_4268'] = saved
+    # CLAIM_EDITS (and every anchored edit) raise when an anchor is missing, e.g. after 4268 rewrote the claim
+    try:
+        edited(OLD[CLAIM_SIG], [('an anchor 4268 removed', 'x')], 'claim')
+        bad.append('an anchored edit with a missing anchor did not raise')
+    except AssertionError:
+        pass
     print(f'selftest: OK ({len(cases)} reader cases, {len(muts)} static mutations, release check red on placeholders)' if not bad
           else f'selftest: {len(bad)} FAILED: {bad[:8]}')
     return 1 if bad else 0
