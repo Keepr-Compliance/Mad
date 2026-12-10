@@ -8,6 +8,10 @@ reads every top-level statement of the eight files and stops on a statement shap
 Send each apply file in this order, one call each; read its answer (the post-check's row). Lines 11-14 are already on
 production and have no file here.
 
+In `apply-order.txt`, "line N" is the file's line N (its 39 data rows are lines 8-46). The `postcheck:` field of lines
+8-20 names these post-checks by a path relative to `apply-order.txt` (line 20: `../backlog-4257-prod/`); lines 11-14
+keep `-`, since production already has them.
+
 ## Send shape (every apply file)
 
 The whole file as ONE call in ONE transaction: one multi-statement call, or `psql -1 -v ON_ERROR_STOP=1 -f <file>`.

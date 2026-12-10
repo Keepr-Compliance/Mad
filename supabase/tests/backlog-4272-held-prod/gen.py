@@ -1459,6 +1459,10 @@ reads every top-level statement of the eight files and stops on a statement shap
 Send each apply file in this order, one call each; read its answer (the post-check's row). Lines 11-14 are already on
 production and have no file here.
 
+In `apply-order.txt`, "line N" is the file's line N (its 39 data rows are lines 8-46). The `postcheck:` field of lines
+8-20 names these post-checks by a path relative to `apply-order.txt` (line 20: `../backlog-4257-prod/`); lines 11-14
+keep `-`, since production already has them.
+
 ## Send shape (every apply file)
 
 The whole file as ONE call in ONE transaction: one multi-statement call, or `psql -1 -v ON_ERROR_STOP=1 -f <file>`.
@@ -1613,7 +1617,8 @@ def selftest(green_ok=False):
               ('search path guard: the SQL reads current_schemas(false) with the same names', lambda: all(
                   f"'{PATH_REQUIRED}' = ANY (pg_catalog.current_schemas(false)) AND NOT '{PATH_FORBIDDEN}' = ANY (pg_catalog.current_schemas(false))" in GUARD[v]
                   for v in M.WRAPPED), True),
-              ('values read from the migration files by a second reader equal what ships', lambda: _independent_pins(), [])]
+              ('values read from the migration files by a second reader equal what ships', lambda: _independent_pins(), []),
+              ('apply-order.txt: its 39 data rows sit at file lines 8-46', lambda: _apply_order_rows_at(), list(range(8, 47)))]
     for name, fn, want in gcases:
         try:
             got = fn()
@@ -1638,6 +1643,12 @@ def _today_layout_in_text():
     got = re.findall(r"'(\d{14})'", m[0])
     want = [x for x in M.VERSIONS39 if x not in ('20261117120000', '20261209100000', '20261209110000', '20261210100000')]
     return got == want and len(got) == 35
+
+
+def _apply_order_rows_at():
+    """the file line numbers of apply-order.txt's data rows: "apply-order line N" means file line N"""
+    t = open(os.path.join(REPO, M.APPLY_ORDER), encoding='utf-8').read()
+    return [n for n, l in enumerate(t.split('\n'), 1) if re.match(r'^\d{14} \| ', l)]
 
 
 def _independent_pins():
