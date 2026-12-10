@@ -2879,21 +2879,21 @@ BEGIN
     DECLARE r jsonb := '{}'::jsonb;
     BEGIN
       r := r || jsonb_build_object('ai_app_notice_claim body', pg_temp.call_claim('service_role', 'authenticated', 'SELECT public.ai_app_notice_claim(1)') = 'ERR 42501 Unauthorized',
-                                   'ai_app_notice_claim grant', pg_temp.call_as(NULL, 'SELECT public.ai_app_notice_claim(1)', 'anon') LIKE 'ERR 42501 %');
+                                   'ai_app_notice_claim grant', pg_temp.call_as(NULL, 'SELECT public.ai_app_notice_claim(1)', 'anon') LIKE 'ERR 42501 permission denied for function %');
       r := r || jsonb_build_object('cloud_computer_move_notice_claim body', pg_temp.call_claim('service_role', 'authenticated', 'SELECT public.cloud_computer_move_notice_claim(1)') = 'ERR 42501 Unauthorized',
-                                   'cloud_computer_move_notice_claim grant', pg_temp.call_as(NULL, 'SELECT public.cloud_computer_move_notice_claim(1)', 'anon') LIKE 'ERR 42501 %');
+                                   'cloud_computer_move_notice_claim grant', pg_temp.call_as(NULL, 'SELECT public.cloud_computer_move_notice_claim(1)', 'anon') LIKE 'ERR 42501 permission denied for function %');
       r := r || jsonb_build_object('cloud_account_notice_claim body', pg_temp.call_claim('service_role', 'authenticated', 'SELECT public.cloud_account_notice_claim(1)') = 'ERR 42501 Unauthorized',
-                                   'cloud_account_notice_claim grant', pg_temp.call_as(NULL, 'SELECT public.cloud_account_notice_claim(1)', 'anon') LIKE 'ERR 42501 %');
+                                   'cloud_account_notice_claim grant', pg_temp.call_as(NULL, 'SELECT public.cloud_account_notice_claim(1)', 'anon') LIKE 'ERR 42501 permission denied for function %');
       r := r || jsonb_build_object('security_notice_gave_up_list body', pg_temp.call_claim('service_role', 'authenticated', 'SELECT public.security_notice_gave_up_list()') = 'ERR 42501 Unauthorized',
-                                   'security_notice_gave_up_list grant', pg_temp.call_as(NULL, 'SELECT public.security_notice_gave_up_list()', 'anon') LIKE 'ERR 42501 %');
+                                   'security_notice_gave_up_list grant', pg_temp.call_as(NULL, 'SELECT public.security_notice_gave_up_list()', 'anon') LIKE 'ERR 42501 permission denied for function %');
       r := r || jsonb_build_object('security_notice_gave_up_ack body', pg_temp.call_claim('service_role', 'authenticated', 'SELECT to_jsonb(public.security_notice_gave_up_ack(''{}''::uuid[]))') = 'ERR 42501 Unauthorized',
-                                   'security_notice_gave_up_ack grant', pg_temp.call_as(NULL, 'SELECT to_jsonb(public.security_notice_gave_up_ack(''{}''::uuid[]))', 'anon') LIKE 'ERR 42501 %');
+                                   'security_notice_gave_up_ack grant', pg_temp.call_as(NULL, 'SELECT to_jsonb(public.security_notice_gave_up_ack(''{}''::uuid[]))', 'anon') LIKE 'ERR 42501 permission denied for function %');
       res := res || jsonb_build_object('CALLER', pg_temp.pass((r -> 'ai_app_notice_claim body')::boolean AND (r -> 'ai_app_notice_claim grant')::boolean AND (r -> 'cloud_computer_move_notice_claim body')::boolean AND (r -> 'cloud_computer_move_notice_claim grant')::boolean AND (r -> 'cloud_account_notice_claim body')::boolean AND (r -> 'cloud_account_notice_claim grant')::boolean AND (r -> 'security_notice_gave_up_list body')::boolean AND (r -> 'security_notice_gave_up_list grant')::boolean AND (r -> 'security_notice_gave_up_ack body')::boolean AND (r -> 'security_notice_gave_up_ack grant')::boolean, left((r)::text, 900)));
       RAISE EXCEPTION 'undo-unit';
     END;
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('CALLER', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
-  RAISE EXCEPTION 'S68_CONTROLS %', jsonb_build_object('mode', 'rearm_keeps', 'build', 'e8dee337eca8ac943d2d3b8f191db80d', 'units', res)::text;
+  RAISE EXCEPTION 'S68_CONTROLS %', jsonb_build_object('mode', 'rearm_keeps', 'build', '832ee3cd837bcae306b0b55028e06142', 'units', res)::text;
 END
 $units$;

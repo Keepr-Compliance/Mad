@@ -1,4 +1,4 @@
-# BACKLOG-4268 PR-1 predictions (written by gen.py before any send). BUILD e8dee337eca8ac943d2d3b8f191db80d TODAY_BUILD 3cee8637fe9c92254733ef30b3b5a3bf
+# BACKLOG-4268 PR-1 predictions (written by gen.py before any send). BUILD 832ee3cd837bcae306b0b55028e06142 TODAY_BUILD 3cee8637fe9c92254733ef30b3b5a3bf
 controls-fix: every unit PASS (40 units)
 prebuild-fix: every unit PASS on today's functions (6 units: ['WRITER_connect', 'GUARD_connect', 'WRITER_move', 'GUARD_move', 'WRITER_account', 'GUARD_account'])
 prebuild-guard: red ['GUARD_connect', 'GUARD_move', 'GUARD_account']
@@ -40,8 +40,10 @@ controls-ack_cap: red includes ['ACKSCOPE']
 controls-list_no_caller: red includes ['CALLER']
 controls-ack_no_caller: red includes ['CALLER']
 controls-claim_no_caller: red includes ['CALLER']
+controls-list_alerted: red includes ['ACKSCOPE']
 controls-rearm_keeps: red includes ['REARM_connect', 'REARM_move', 'REARM_account']
 controls-nonull: red includes ['WRITER_connect', 'WRITER_move', 'WRITER_account']
+controls-list_grant_anon: red includes ['CALLER']
 c6-clean: S68_C6 clean applied
 c6-grant_list_authenticated: refused naming security_notice_gave_up_list execute authenticated
 c6-backoff_public: refused naming _security_notice_backoff execute public
@@ -59,7 +61,7 @@ rollback-alone: refused, text contains 'ROLLBACK 20261210100000 REFUSED, nothing
 rollback-unalerted: refused, text contains 'ROLLBACK 20261210100000 REFUSED, nothing changed: a given-up notice is stored whose alert was not acknowledged'
 rollback-v4a: refused, text contains 'ROLLBACK 20261210100000 REFUSED, nothing changed: 20261210110000 is applied: roll it back first'
 rollback-a-while-applied: refused, text contains 'cloud_account_notice_claim'
-dry-partb: every half answered; each s1 listed 1; each s2 listed 0 (solo); teardown users 0 notices 0
+dry-partb: every half answered; each s1 listed 1; each s2 listed 0 (solo); teardown users 0 captured 1 notices 0
 pair real: session 2 listed 0 and waited < 500 ms; session 1 not blocked
 pair outer: session 1 saw session 2 blocked; session 2 waited >= 900 ms and listed 0
 pair neither: session 2 waited >= 900 ms and listed 1 (the pair can fail)

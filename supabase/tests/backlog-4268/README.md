@@ -32,3 +32,36 @@ UPDATE public.cloud_account_notices SET status = 'due', first_attempt_at = NULL,
 ```
 
 A re-armed row is claimed on the next run and sent late, with the late sentence.
+
+## Rollback notes
+
+- With the real 20261210110000 (V_4a) applied, this rollback is refused by its bodies check (`ai_app_notice_claim` no longer
+  has this migration's body), before the 20261210110000 ledger check. Stage `rollback-v4a` plants only the ledger row, so it
+  proves the second path; both refuse. V_4a's own rollback must put back THIS body
+  (`ai_app_notice_claim` md5 `4fbeead18575fcfe0f9cf116f469ed85`), not the merged older one.
+- After this rollback the old claims run again: a `due` notice older than 2 days is skipped and one with 5 or more
+  claims is given up, silently. Read this count first, as the database owner, and decide before rolling back:
+
+```sql
+SELECT 'ai_app_connect_notices' AS t, count(*) FROM public.ai_app_connect_notices WHERE status = 'due' AND (connected_at < now() - interval '2 days' OR attempts >= 5) UNION ALL
+SELECT 'cloud_computer_move_notices' AS t, count(*) FROM public.cloud_computer_move_notices WHERE status = 'due' AND (moved_at < now() - interval '2 days' OR attempts >= 5) UNION ALL
+SELECT 'cloud_account_notices' AS t, count(*) FROM public.cloud_account_notices WHERE status = 'due' AND (created_at < now() - interval '2 days' OR attempts >= 5);
+```
+
+## Which stages use which migration text
+
+- The apply text (migration + its ledger row): `rollback*`, `pc-clean`, `dry-partb` (they read the ledger).
+- The bare migration text (no ledger row of this migration): `controls-*`, `legacy`, `c6-*`. None of them reads this
+  migration's ledger row. `prebuild-*` contain no text of this migration at all (they run against today).
+
+## Part B step 6: the dry-run database's known differences for `postcheck-final-4268`
+
+Written from `postcheck-final-s3a2`'s dry-run read (scratchpad/4271/window-nas-pr2b, rows c08 and d07, "AS EXPECTED"):
+the final must report exactly these and nothing else:
+
+- cron job `cloud-blob-erase`: want active, got inactive (`23 * * * *`)
+- cron job `cloud-todo-purge`: want active, got inactive (`37 4 * * *`)
+- cron job `mcp-message-reads-prune`: want active, got inactive (`41 3 * * *`)
+- cron job `mcp-unused-client-prune`: want active, got inactive (`53 3 * * *`)
+- REPORT ONLY: table `submission_checklist_items` grants of the server role: want none, got
+  `DELETE,INSERT,MAINTAIN,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE`

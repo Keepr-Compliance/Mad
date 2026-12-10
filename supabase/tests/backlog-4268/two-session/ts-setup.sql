@@ -29,10 +29,16 @@ BEGIN
     RAISE EXCEPTION 'S68_TS_REFUSED 20261210100000 not applied, or the race fixture already exists';
   END IF;
   -- the pairs' sessions list every offered row: refuse while any other given-up row would be offered (none expected)
-  SELECT count(*) INTO n FROM public.ai_app_connect_notices x
-   WHERE x.status = 'failed' AND x.alerted_at IS NULL
+  -- (review pr3719 note b) in all three copies: session 1 commits the lease of every row the list offers
+  SELECT (SELECT count(*) FROM public.ai_app_connect_notices x WHERE x.status = 'failed' AND x.alerted_at IS NULL
                        AND (x.alert_tried_at IS NULL OR x.alert_tried_at <= now() - CASE WHEN now() - x.gave_up_at < interval '24 hours'
-                                                                          THEN interval '1 hour' ELSE interval '24 hours' END);
+                                                                          THEN interval '1 hour' ELSE interval '24 hours' END))
+       + (SELECT count(*) FROM public.cloud_computer_move_notices x WHERE x.status = 'failed' AND x.alerted_at IS NULL
+                       AND (x.alert_tried_at IS NULL OR x.alert_tried_at <= now() - CASE WHEN now() - x.gave_up_at < interval '24 hours'
+                                                                          THEN interval '1 hour' ELSE interval '24 hours' END))
+       + (SELECT count(*) FROM public.cloud_account_notices x WHERE x.status = 'failed' AND x.alerted_at IS NULL
+                       AND (x.alert_tried_at IS NULL OR x.alert_tried_at <= now() - CASE WHEN now() - x.gave_up_at < interval '24 hours'
+                                                                          THEN interval '1 hour' ELSE interval '24 hours' END)) INTO n;
   IF n > 0 THEN
     RAISE EXCEPTION 'S68_TS_REFUSED % other given-up row(s) would be offered', n;
   END IF;

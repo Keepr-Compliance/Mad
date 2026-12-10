@@ -645,6 +645,8 @@ describe('BACKLOG-4263 call shape', () => {
     'harness-4268-controls-keep_account.sql': 'rolled_back',
     'harness-4268-controls-keep_connect.sql': 'rolled_back',
     'harness-4268-controls-keep_move.sql': 'rolled_back',
+    'harness-4268-controls-list_alerted.sql': 'rolled_back',
+    'harness-4268-controls-list_grant_anon.sql': 'rolled_back',
     'harness-4268-controls-leasejit_account.sql': 'rolled_back',
     'harness-4268-controls-leasejit_connect.sql': 'rolled_back',
     'harness-4268-controls-leasejit_move.sql': 'rolled_back',
@@ -697,7 +699,7 @@ describe('BACKLOG-4263 call shape', () => {
     const files = readdirSync(join(T, 'backlog-4268')).filter((f) => f.endsWith('.sql')).sort();
     expect(files).toEqual(Object.keys(N4268).sort());
     for (const [f, kind] of Object.entries(N4268)) expect(`${f} ${problems(kind, read(`backlog-4268/${f}`)).join('; ')}`).toBe(`${f} `);
-    expect(Object.values(N4268).filter((k) => k === 'rolled_back').length).toBe(62);
+    expect(Object.values(N4268).filter((k) => k === 'rolled_back').length).toBe(64);
     expect(Object.values(N4268).filter((k) => k === 'commits').length).toBe(2);
     const ts = readdirSync(join(T, 'backlog-4268/two-session')).filter((f) => f.endsWith('.sql')).sort();
     expect(ts).toEqual(Object.keys(N4268_TS).sort());

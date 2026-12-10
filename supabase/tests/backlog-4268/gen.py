@@ -818,7 +818,7 @@ COMMON_UNITS = [
     # authenticated); the grant refuses anon
     unit('CALLER', 'r jsonb := \'{}\'::jsonb;',
          ''.join(f"      r := r || jsonb_build_object('{n} body', pg_temp.call_claim('service_role', 'authenticated', {chr(39) + lit(q) + chr(39)}) = 'ERR 42501 Unauthorized',\n"
-                 f"                                   '{n} grant', pg_temp.call_as(NULL, {chr(39) + lit(q) + chr(39)}, 'anon') LIKE 'ERR 42501 %');\n"
+                 f"                                   '{n} grant', pg_temp.call_as(NULL, {chr(39) + lit(q) + chr(39)}, 'anon') LIKE 'ERR 42501 permission denied for function %');\n"
                  for n, q in CALLER_CALLS),
          ' AND '.join(f"(r -> '{n} body')::boolean AND (r -> '{n} grant')::boolean" for n, _ in CALLER_CALLS),
          "r"),
@@ -884,6 +884,15 @@ _CALLER = lambda tag: (f"  IF auth.role() IS DISTINCT FROM 'service_role' THEN  
 MUTANTS['list_no_caller'] = ('security_notice_gave_up_list', [(_CALLER('gave_up_list'), '', 1)], 'the grant as the only check', ['CALLER'])
 MUTANTS['ack_no_caller'] = ('security_notice_gave_up_ack', [(_CALLER('gave_up_ack'), '', 1)], 'the grant as the only check', ['CALLER'])
 MUTANTS['claim_no_caller'] = (KIND[KINDS[0]]['claim'], [(_CALLER('claim'), '', 1)], 'the grant as the only check', ['CALLER'])
+# H2 (review pr3719 §4): a list that drops alerted_at IS NULL from both filters re-offers acknowledged rows
+MUTANTS['list_alerted'] = ('security_notice_gave_up_list',
+                           [("x.status = 'failed' AND x.alerted_at IS NULL", "x.status = 'failed'", _NK),
+                            ("n.status = 'failed' AND n.alerted_at IS NULL", "n.status = 'failed'", _NK)],
+                           'acknowledged rows offered again', ['ACKSCOPE'])
+# H1 (review pr3719 §4): a statement-only mutant: the list granted to the public API role (anon) reaches the body's own
+# check, so the CALLER unit's grant half must fail (it requires the grant's refusal text, not any 42501)
+BLOCK_MUTANTS = {'list_grant_anon': ('GRANT EXECUTE ON FUNCTION public.security_notice_gave_up_list() TO anon;\n',
+                                     'the list granted to anon', ['CALLER'])}
 # A unit-side mutant: the re-arm statement without clearing the give-up columns (B2)
 UNIT_MUTANTS = {'rearm_keeps': ('gave_up_at = NULL,\n       alert_tried_at = NULL, ', '', 'the re-arm leaves the old give-up and lease',
                                 [f'REARM_{k}' for k in KINDS])}
@@ -935,8 +944,9 @@ for _k in MUTANTS:
     assert set(MUTANTS[_k][3]) <= set(UNIT_NAMES), _k
 for _k, (_a, _b, _w, _u) in UNIT_MUTANTS.items():
     assert all(_a in REARM[k] for k in KINDS) and set(_u) <= set(UNIT_NAMES), _k
-ALL_MUTANTS = list(MUTANTS) + list(UNIT_MUTANTS) + ['nonull']
-PRED = {**{k: MUTANTS[k][3] for k in MUTANTS}, **{k: v[3] for k, v in UNIT_MUTANTS.items()}, 'nonull': [f'WRITER_{k}' for k in KINDS]}
+ALL_MUTANTS = list(MUTANTS) + list(UNIT_MUTANTS) + ['nonull'] + list(BLOCK_MUTANTS)
+PRED = {**{k: MUTANTS[k][3] for k in MUTANTS}, **{k: v[3] for k, v in UNIT_MUTANTS.items()}, 'nonull': [f'WRITER_{k}' for k in KINDS],
+        **{k: v[2] for k, v in BLOCK_MUTANTS.items()}}
 
 
 def fn_sig(fn):
@@ -946,6 +956,8 @@ def fn_sig(fn):
 
 
 def mutant_block(k):
+    if k in BLOCK_MUTANTS:
+        return f"-- MUTANT {k}: {BLOCK_MUTANTS[k][1]}\n" + BLOCK_MUTANTS[k][0]
     if k == 'nonull':
         stmts = [NONULL_BLOCK] + [STMT[KIND[x]['claim']].replace(_DUE, f"x.next_attempt_at <= now(){_SL}   /*DUE:next*/") for x in KINDS]
         return f"-- MUTANT nonull: no default on next_attempt_at and no NULL arm in the due filter\n" + '\n'.join(stmts) + '\n'
@@ -1224,8 +1236,10 @@ BEGIN
     RAISE EXCEPTION 'S68_TS_REFUSED {V} not applied, or the race fixture already exists';
   END IF;
   -- the pairs' sessions list every offered row: refuse while any other given-up row would be offered (none expected)
-  SELECT count(*) INTO n FROM public.ai_app_connect_notices x
-   WHERE {_OFFER_X};
+  -- (review pr3719 note b) in all three copies: session 1 commits the lease of every row the list offers
+  SELECT (SELECT count(*) FROM public.ai_app_connect_notices x WHERE {_OFFER_X})
+       + (SELECT count(*) FROM public.cloud_computer_move_notices x WHERE {_OFFER_X})
+       + (SELECT count(*) FROM public.cloud_account_notices x WHERE {_OFFER_X}) INTO n;
   IF n > 0 THEN
     RAISE EXCEPTION 'S68_TS_REFUSED % other given-up row(s) would be offered', n;
   END IF;
@@ -1241,10 +1255,13 @@ $tsfx$;
 """
 TS_RESET_BODY = f"""UPDATE public.ai_app_connect_notices SET alert_tried_at = NULL, gave_up_at = NULL WHERE user_id = {_TS_UID};
 """
-TS_TEARDOWN_BODY = f"""DELETE FROM auth.users WHERE email = '{TS_EMAIL}';
+# (review pr3719 note a) the race owner's id is captured before the delete, so the notice count is not vacuous
+TS_TEARDOWN_BODY = f"""CREATE TEMP TABLE t_race ON COMMIT DROP AS SELECT u.id FROM auth.users u WHERE u.email = '{TS_EMAIL}';
+DELETE FROM auth.users WHERE email = '{TS_EMAIL}';
 """
 TS_TD_SELECT = (f"SELECT 'S68_TS_TEARDOWN ' || jsonb_build_object('users', (SELECT count(*) FROM auth.users WHERE email = '{TS_EMAIL}'),\n"
-                f"  'notices', (SELECT count(*) FROM public.ai_app_connect_notices n WHERE n.user_id IS NULL OR n.user_id = {_TS_UID}))::text AS result;\n")
+                f"  'captured', (SELECT count(*) FROM t_race),\n"
+                f"  'notices', (SELECT count(*) FROM public.ai_app_connect_notices n WHERE n.user_id IN (SELECT id FROM t_race)))::text AS result;\n")
 TS_FILES = {
     'two-session/ts-setup.sql': head('ts-setup', f'two-session setup (needs {V} COMMITTED): COMMITS one race owner and one given-up notice', commits=True)
                                 + TS_SETUP_BODY + "SELECT 'S68_TS_SETUP done' AS result;\n",
@@ -1398,7 +1415,7 @@ def report(raw, stage, fix_raw=None):
             d = json.loads(last[len('S68_TS_TEARDOWN '):]) if last.startswith('S68_TS_TEARDOWN {') else None
         except ValueError:
             d = None
-        ok = d == {'users': 0, 'notices': 0}
+        ok = d == {'users': 0, 'captured': 1, 'notices': 0}
         return ok, (f'OK {stage}' if ok else f'NOT OK {stage}: last row {last[:200]}')
     if stage == 'dry-partb':
         p, why = _payload(raw, 'S68_DRY')
@@ -1425,7 +1442,7 @@ def report(raw, stage, fix_raw=None):
                 if c.get('pair') != n_[3:-3] or c.get('listed') != 0 or not c.get('answer_ok'):
                     bad.append(f'{n_}: {c}')
         td = p.get('teardown')
-        if td != 'S68_TS_TEARDOWN {"users": 0, "notices": 0}':
+        if td != 'S68_TS_TEARDOWN {"users": 0, "captured": 1, "notices": 0}':
             bad.append(f'teardown {td}')
         return (not bad), (f'OK {stage}: {len(h)} halves' if not bad else f'NOT OK {stage}: {bad}')
     st_, text = message_of(raw)
@@ -1437,9 +1454,14 @@ def report(raw, stage, fix_raw=None):
             return False, f'NOT OK {stage}: {why}'
         b_ = p.get('bodies') or {}
         new_ = {n: BODY_MD5[n] for n in FN}
-        before = all(b_.get(KIND[k]['claim']) == OLD_CLAIM_MD5[k] for k in KINDS) and all(b_.get(n) is None for n in NEW_FN)
+        # before this migration; the account copy's functions exist only once 20261209100000 is applied (NAS baseline: absent)
+        acct = (b_.get(KIND['account']['claim']), b_.get(KIND['account']['done']))
+        acct_ok = acct in ((OLD_CLAIM_MD5['account'], OLD_DONE_MD5['account']), (None, None))
+        before = (all(b_.get(KIND[k]['claim']) == OLD_CLAIM_MD5[k] for k in ('connect', 'move')) and acct_ok
+                  and all(b_.get(n) is None for n in NEW_FN))
         after = all(b_.get(n) == m for n, m in new_.items())
-        dones = all(b_.get(KIND[k]['done']) == OLD_DONE_MD5[k] for k in ALL_KINDS)
+        dones = all(b_.get(KIND[k]['done']) == OLD_DONE_MD5[k] for k in ('connect', 'move')) and (
+            b_.get(KIND['account']['done']) in (OLD_DONE_MD5['account'], None) if before else b_.get(KIND['account']['done']) == OLD_DONE_MD5['account'])
         state = 'before' if before else 'after' if after else None
         ok = state is not None and dones and p.get('fixture_users') == 0
         return ok, (f'OK {stage}: state {state}, ledger {p.get("ledger")}, columns {len(p.get("columns") or [])}'
@@ -1581,6 +1603,30 @@ def readme():
     for k in ALL_KINDS:
         lines += ['```sql', REARM[k], '```', '']
     lines += ['A re-armed row is claimed on the next run and sent late, with the late sentence.', '']
+    lines += ['## Rollback notes', '',
+              f'- With the real {V4A} (V_4a) applied, this rollback is refused by its bodies check (`ai_app_notice_claim` no longer',
+              f'  has this migration\'s body), before the {V4A} ledger check. Stage `rollback-v4a` plants only the ledger row, so it',
+              '  proves the second path; both refuse. V_4a\'s own rollback must put back THIS body',
+              f"  (`ai_app_notice_claim` md5 `{BODY_MD5['ai_app_notice_claim']}`), not the merged older one.",
+              '- After this rollback the old claims run again: a `due` notice older than 2 days is skipped and one with 5 or more',
+              '  claims is given up, silently. Read this count first, as the database owner, and decide before rolling back:', '',
+              '```sql']
+    lines += [f"SELECT '{KIND[k]['tbl']}' AS t, count(*) FROM public.{KIND[k]['tbl']} WHERE status = 'due' AND ({KIND[k]['ev']} < now() - interval '2 days' OR attempts >= 5)"
+              + (' UNION ALL' if i < len(KINDS) - 1 else ';') for i, k in enumerate(KINDS)]
+    lines += ['```', '',
+              '## Which stages use which migration text', '',
+              '- The apply text (migration + its ledger row): `rollback*`, `pc-clean`, `dry-partb` (they read the ledger).',
+              '- The bare migration text (no ledger row of this migration): `controls-*`, `legacy`, `c6-*`. None of them reads this',
+              f'  migration\'s ledger row. `prebuild-*` contain no text of this migration at all (they run against today).', '',
+              '## Part B step 6: the dry-run database\'s known differences for `postcheck-final-4268`', '',
+              'Written from `postcheck-final-s3a2`\'s dry-run read (scratchpad/4271/window-nas-pr2b, rows c08 and d07, "AS EXPECTED"):',
+              'the final must report exactly these and nothing else:', '',
+              '- cron job `cloud-blob-erase`: want active, got inactive (`23 * * * *`)',
+              '- cron job `cloud-todo-purge`: want active, got inactive (`37 4 * * *`)',
+              '- cron job `mcp-message-reads-prune`: want active, got inactive (`41 3 * * *`)',
+              '- cron job `mcp-unused-client-prune`: want active, got inactive (`53 3 * * *`)',
+              '- REPORT ONLY: table `submission_checklist_items` grants of the server role: want none, got',
+              '  `DELETE,INSERT,MAINTAIN,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE`', '']
     return '\n'.join(lines)
 
 
@@ -1596,7 +1642,7 @@ def predictions():
     out += [f'c6-{v}: ' + ('S68_C6 clean applied' if v == 'clean' else f'refused naming {C6[v][2]}') for v in C6_VARIANTS]
     out += ['pc-clean: S68_PC pc-clean passed', f'legacy: {json.dumps(LEGACY_WANT, sort_keys=True)}']
     out += [f'{k}: {json.dumps(v)}' for k, v in RB_WANT.items()] + [f'{k}: refused, text contains {v!r}' for k, v in RB_REFUSED.items() if k in RB_STAGES]
-    out += ['dry-partb: every half answered; each s1 listed 1; each s2 listed 0 (solo); teardown users 0 notices 0',
+    out += ['dry-partb: every half answered; each s1 listed 1; each s2 listed 0 (solo); teardown users 0 captured 1 notices 0',
             'pair real: session 2 listed 0 and waited < 500 ms; session 1 not blocked',
             'pair outer: session 1 saw session 2 blocked; session 2 waited >= 900 ms and listed 0',
             'pair neither: session 2 waited >= 900 ms and listed 1 (the pair can fail)']
@@ -1631,8 +1677,9 @@ def selftest(green_ok=False):
         ('setup ok', report(succ('S68_TS_SETUP done'), 'ts-setup')[0], True),
         ('setup refused', report(env('S68_TS_REFUSED x'), 'ts-setup')[0], False),
         ('reset ok', report(succ('S68_TS_RESET 1'), 'ts-reset')[0], True),
-        ('teardown ok', report(succ('S68_TS_TEARDOWN {"users": 0, "notices": 0}'), 'ts-teardown')[0], True),
-        ('teardown left a user', report(succ('S68_TS_TEARDOWN {"users": 1, "notices": 0}'), 'ts-teardown')[0], False),
+        ('teardown ok', report(succ('S68_TS_TEARDOWN {"users": 0, "captured": 1, "notices": 0}'), 'ts-teardown')[0], True),
+        ('teardown left a user', report(succ('S68_TS_TEARDOWN {"users": 1, "captured": 1, "notices": 0}'), 'ts-teardown')[0], False),
+        ('teardown found no owner', report(succ('S68_TS_TEARDOWN {"users": 0, "captured": 0, "notices": 0}'), 'ts-teardown')[0], False),
         ('legacy ok', report(env('S68_LEGACY ' + json.dumps(LEGACY_WANT)), 'legacy')[0], True),
         ('legacy stale skip kept', report(env('S68_LEGACY ' + json.dumps({**LEGACY_WANT, 'LD': ['skipped', 3, False]})), 'legacy')[0], False),
         ('c6 clean', report(env('S68_C6 clean applied'), 'c6-clean')[0], True),
@@ -1675,7 +1722,7 @@ def selftest(green_ok=False):
         p = n_[3:-3]
         halves[n_] = ('returned ' + json.dumps({'pair': p, 'listed': 1, 'seen_blocked': False, 'held_ms': 0}) if n_.endswith('-s1')
                       else 'P0001 S68_TS_S2 ' + json.dumps({'pair': p, 'saw_session1': False, 'waited_ms': 3, 'listed': 0, 'answer_ok': True}))
-    td = 'S68_TS_TEARDOWN {"users": 0, "notices": 0}'
+    td = 'S68_TS_TEARDOWN {"users": 0, "captured": 1, "notices": 0}'
     cases += [('dry ok', report(env('S68_DRY ' + json.dumps({'halves': halves, 'teardown': td})), 'dry-partb')[0], True),
               ('dry half missing', report(env('S68_DRY ' + json.dumps({'halves': dict(list(halves.items())[1:]), 'teardown': td})), 'dry-partb')[0], False),
               ('dry teardown left', report(env('S68_DRY ' + json.dumps({'halves': halves, 'teardown': td.replace('"users": 0', '"users": 1')})), 'dry-partb')[0], False)]

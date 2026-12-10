@@ -1864,10 +1864,16 @@ BEGIN
     RAISE EXCEPTION 'S68_TS_REFUSED 20261210100000 not applied, or the race fixture already exists';
   END IF;
   -- the pairs' sessions list every offered row: refuse while any other given-up row would be offered (none expected)
-  SELECT count(*) INTO n FROM public.ai_app_connect_notices x
-   WHERE x.status = 'failed' AND x.alerted_at IS NULL
+  -- (review pr3719 note b) in all three copies: session 1 commits the lease of every row the list offers
+  SELECT (SELECT count(*) FROM public.ai_app_connect_notices x WHERE x.status = 'failed' AND x.alerted_at IS NULL
                        AND (x.alert_tried_at IS NULL OR x.alert_tried_at <= now() - CASE WHEN now() - x.gave_up_at < interval '24 hours'
-                                                                          THEN interval '1 hour' ELSE interval '24 hours' END);
+                                                                          THEN interval '1 hour' ELSE interval '24 hours' END))
+       + (SELECT count(*) FROM public.cloud_computer_move_notices x WHERE x.status = 'failed' AND x.alerted_at IS NULL
+                       AND (x.alert_tried_at IS NULL OR x.alert_tried_at <= now() - CASE WHEN now() - x.gave_up_at < interval '24 hours'
+                                                                          THEN interval '1 hour' ELSE interval '24 hours' END))
+       + (SELECT count(*) FROM public.cloud_account_notices x WHERE x.status = 'failed' AND x.alerted_at IS NULL
+                       AND (x.alert_tried_at IS NULL OR x.alert_tried_at <= now() - CASE WHEN now() - x.gave_up_at < interval '24 hours'
+                                                                          THEN interval '1 hour' ELSE interval '24 hours' END)) INTO n;
   IF n > 0 THEN
     RAISE EXCEPTION 'S68_TS_REFUSED % other given-up row(s) would be offered', n;
   END IF;
@@ -2164,9 +2170,11 @@ BEGIN
   END;
 END
 $dw$;
+CREATE TEMP TABLE t_race ON COMMIT DROP AS SELECT u.id FROM auth.users u WHERE u.email = 'fx4268-race@example.test';
 DELETE FROM auth.users WHERE email = 'fx4268-race@example.test';
 CREATE TEMP TABLE t_drytd ON COMMIT DROP AS SELECT 'S68_TS_TEARDOWN ' || jsonb_build_object('users', (SELECT count(*) FROM auth.users WHERE email = 'fx4268-race@example.test'),
-  'notices', (SELECT count(*) FROM public.ai_app_connect_notices n WHERE n.user_id IS NULL OR n.user_id = (SELECT u.id FROM auth.users u WHERE u.email = 'fx4268-race@example.test')))::text AS result;
+  'captured', (SELECT count(*) FROM t_race),
+  'notices', (SELECT count(*) FROM public.ai_app_connect_notices n WHERE n.user_id IN (SELECT id FROM t_race)))::text AS result;
 DO $dry$
 BEGIN
   RAISE EXCEPTION 'S68_DRY %', jsonb_build_object('halves', (SELECT jsonb_object_agg(k, v) FROM pg_temp.t_out),

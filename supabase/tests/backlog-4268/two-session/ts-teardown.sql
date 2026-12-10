@@ -22,6 +22,8 @@ BEGIN
 END
 $guard4268$;
 SET LOCAL statement_timeout = '25s';
+CREATE TEMP TABLE t_race ON COMMIT DROP AS SELECT u.id FROM auth.users u WHERE u.email = 'fx4268-race@example.test';
 DELETE FROM auth.users WHERE email = 'fx4268-race@example.test';
 SELECT 'S68_TS_TEARDOWN ' || jsonb_build_object('users', (SELECT count(*) FROM auth.users WHERE email = 'fx4268-race@example.test'),
-  'notices', (SELECT count(*) FROM public.ai_app_connect_notices n WHERE n.user_id IS NULL OR n.user_id = (SELECT u.id FROM auth.users u WHERE u.email = 'fx4268-race@example.test')))::text AS result;
+  'captured', (SELECT count(*) FROM t_race),
+  'notices', (SELECT count(*) FROM public.ai_app_connect_notices n WHERE n.user_id IN (SELECT id FROM t_race)))::text AS result;
