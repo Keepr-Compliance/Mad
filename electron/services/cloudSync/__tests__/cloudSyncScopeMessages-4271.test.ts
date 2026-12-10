@@ -248,6 +248,8 @@ describe(`Keepr Cloud "all" level, local half (BACKLOG-4271 S3-D-1) [${DRIVER}]`
     expect(marked).toHaveLength(1);
     const plan = planScopeStep({ state: allState({ message_scope: "deal", scope_text_days: null, scope_email_days: null }), nowMs: W.nowMs, marked, deletes: [], holds: new FutureHolds(), batchRows: 500, backoffBlocked: false });
     expect(plan.sends).toBeNull();
+    // The gate itself refused (a real answer at 'deal' also has no window days, a second, separate guard).
+    expect(plan.why).toBe("gate");
   });
 
   it("C-MARK-1: a change during the upload (re-mark between read and answer) keeps the mark; an unchanged one is cleared", () => {
@@ -426,7 +428,10 @@ describe(`Keepr Cloud "all" level, local half (BACKLOG-4271 S3-D-1) [${DRIVER}]`
     }
     expect(readScopeGeneration(db, PROJECT, USER_A)).toBeNull();
     expect(readScopeReconcileMarker(db, PROJECT, USER_A)).toBeNull();
-    expect(readReconcileMarker(db, PROJECT, USER_A)).toBeNull(); // C-RESTORE-2 (SF-1)
+    expect(readReconcileMarker(db, PROJECT, USER_A)).toBeNull(); // C-RESTORE-2 (SF-1): reads as due …
+    // … and the row itself is gone (the reset's hash/status clear alone would also make it read as due; this pins
+    // the delete line the review found uncontrolled, O2).
+    expect((db.prepare("SELECT COUNT(*) AS n FROM cloud_sync_state WHERE entity = 'switch' AND local_id = 'message_reconcile'").get() as { n: number }).n).toBe(0);
     // The next pass at 'all' marks the window again (no marker any more).
     expect(applyScopeToAll(db, PROJECT, USER_A, W, NOW)).toBe(1);
   });
