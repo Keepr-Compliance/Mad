@@ -1217,7 +1217,8 @@ def report(raw):
 # ------------------------------------------------------------------------------------------------ static rules
 def static_problems(files):
     p = []
-    embedded = [M.TEXT[v] for v in M.WRAPPED] + [POSTCHECK[v] for v in M.WRAPPED] + SENDER_RESTORE + [SCIM_RESTORE]
+    # texts written elsewhere and embedded byte for byte: the migrations, the restored statements, the 4257 post-check
+    embedded = [M.TEXT[v] for v in M.WRAPPED] + [POSTCHECK[M.NINTH], strip_stmt(POSTCHECK[M.NINTH])] + SENDER_RESTORE + [SCIM_RESTORE]
     for name, text in files.items():
         if '@@' in text:
             p.append(f'{name}: an unsubstituted @@ token')
