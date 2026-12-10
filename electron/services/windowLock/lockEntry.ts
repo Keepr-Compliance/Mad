@@ -1,6 +1,7 @@
 /**
  * BACKLOG-4274 (L3b): what the lock-trigger piece (L2a) calls right after it
- * sets the lock (`setWindowLocked(true)`). No production caller until L2a.
+ * sets the lock (`setWindowLocked(true)`). Production caller: `lockWindow()` in
+ * `lockWindow.ts` (imported at :29, called at :110).
  *
  * It reports, never blocks: the lock is always set (refusing to lock would
  * leave a signed-in window showing data). Two states are reported:
