@@ -29,6 +29,7 @@ import { tableColumns, type SqlDb } from "./cloudSyncSqlDb";
 import { clearApplyGuard, resetTodosAfterRestore, scanTodosAllEnabled } from "./cloudSyncTodoDbService";
 import { deleteDealArchiveForExistingDeals, purgeExpiredDealArchive } from "./cloudSyncDealArchive";
 import { DELETE_ALL_RECONCILE_MARKERS_SQL } from "./cloudSyncMessagesDb";
+import { clearScopeAfterRestore } from "./cloudSyncScopeSql";
 
 export interface TriggerLog {
   warn(message: string, meta?: Record<string, unknown>): void;
@@ -252,6 +253,10 @@ export function resetSyncStateAfterRestore(db: SqlDb, now: Date = new Date()): b
     db.prepare(RESET_STATE_AFTER_RESTORE_SQL).run();
     // BACKLOG-4263 P5: an older file lacks records of emails and texts saved later: their reconcile is due now.
     db.prepare(DELETE_ALL_RECONCILE_MARKERS_SQL).run();
+    // Kept on purpose: the line above already makes the marker read as due; this delete guards against a future
+    // marker shape that keeps its status, and C-RESTORE-2 pins it (BACKLOG-4271 S3-D-1 review).
+    // BACKLOG-4271 S3-D-1: the "all" level's records, marks and markers describe the older file too.
+    clearScopeAfterRestore(db, tableColumns(db, "cloud_sync_scope_state").size > 0);
     db.prepare(MARK_ALL_ELIGIBLE_ENABLED_SQL).run();
     // BACKLOG-4263 plan §3.4 / E4: the cloud's todos win; waiting ops of online todos go, a full pull is owed.
     resetTodosAfterRestore(db, now);
@@ -305,8 +310,9 @@ export function prepareCloudSyncAfterOpen(db: SqlDb, migrated: boolean, log: Tri
  * trigger rule is applied to the restored file, then its Keepr Cloud records are
  * reset (resetSyncStateAfterRestore). Never throws.
  */
-export function prepareRestoredFile(db: SqlDb, log: TriggerLog = silentLog): boolean {
+export function prepareRestoredFile(db: SqlDb, log: TriggerLog = silentLog, now: Date = new Date()): boolean {
   restoreEpochValue++;
+  restoreAtValue = now.getTime();
   applyCloudSyncTriggerRule(db, log);
   try {
     return resetSyncStateAfterRestore(db);
@@ -317,6 +323,15 @@ export function prepareRestoredFile(db: SqlDb, log: TriggerLog = silentLog): boo
 }
 
 let restoreEpochValue = 0;
+let restoreAtValue: number | null = null;
+
+/**
+ * BACKLOG-4271 S3-D-1 (review delta D-1): when the latest restore of this launch ran (epoch ms), or null. The "all"
+ * reconcile may delete online copies the restored file lacks once 24 h have passed since then and the re-send drained.
+ */
+export function restoreTimeMs(): number | null {
+  return restoreAtValue;
+}
 
 /** Increments on every restore of this database in this launch (0 = none). */
 export function restoreEpoch(): number {

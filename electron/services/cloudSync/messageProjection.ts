@@ -110,11 +110,25 @@ function channelOf(m: SelectedMessage): string | null {
   return m.row.channel === "sms" || m.row.channel === "imessage" ? m.row.channel : null;
 }
 
-export function projectMessage(m: SelectedMessage): ProjectedMessage {
+/** The content of one email or text: the fields both the deal path and the "all" level send, no link facts. */
+export interface MessageContent {
+  local_id: string;
+  channel_kind: "email" | "text";
+  channel: string | null;
+  direction: string | null;
+  subject: string | null;
+  body_text: string | null;
+  participants: { [key: string]: JsonValue };
+  thread_key: string | null;
+  sent_at: string | null;
+  received_at: string | null;
+}
+
+/** BACKLOG-4271 S3-D: the content-only half of projectMessage (same rules, same values). */
+export function projectMessageContent(m: SelectedMessage): MessageContent {
   const r = m.row;
-  const dto: { [key: string]: JsonValue } = {
+  return {
     local_id: m.wireId,
-    local_link_id: text(r.communication_id, 200),
     channel_kind: m.channelKind,
     channel: channelOf(m),
     direction: text(r.direction, 32),
@@ -124,6 +138,24 @@ export function projectMessage(m: SelectedMessage): ProjectedMessage {
     thread_key: threadKeyOf(m),
     sent_at: boundedInstant(r.sent_at),
     received_at: boundedInstant(r.received_at),
+  };
+}
+
+export function projectMessage(m: SelectedMessage): ProjectedMessage {
+  const r = m.row;
+  const c = projectMessageContent(m);
+  const dto: { [key: string]: JsonValue } = {
+    local_id: c.local_id,
+    local_link_id: text(r.communication_id, 200),
+    channel_kind: c.channel_kind,
+    channel: c.channel,
+    direction: c.direction,
+    subject: c.subject,
+    body_text: c.body_text,
+    participants: c.participants,
+    thread_key: c.thread_key,
+    sent_at: c.sent_at,
+    received_at: c.received_at,
     link_source: text(r.link_source, 32),
     link_confidence: cleanNumber(r.link_confidence),
     match_reason: text(r.match_reason, 64),
