@@ -8,6 +8,22 @@ reads every top-level statement of the eight files and stops on a statement shap
 Send each apply file in this order, one call each; read its answer (the post-check's row). Lines 11-14 are already on
 production and have no file here.
 
+## Send shape (every apply file)
+
+The whole file as ONE call in ONE transaction: one multi-statement call, or `psql -1 -v ON_ERROR_STOP=1 -f <file>`.
+Not statement by statement. Not through a route that records its own ledger row: the file writes its ledger row.
+
+What the file detects: sent statement by statement in autocommit, its `SET LOCAL lock_timeout = '3s'` has no effect where
+the guard runs, and the guard refuses with `lock_timeout <found> where this file set 3s: the file's statements are not one
+transaction`. A sender that does not stop at the first error still runs the statements after the refusal; the shape
+above is what keeps them from running.
+
+Every guard also requires `session_user` and `current_user` to be `postgres`, and `current_schemas(false)` (the search
+path's existing schemas, `"$user"` resolved) to hold `public` and not `auth`; each refusal names the value found.
+
+Inside an enclosing transaction (a call that embeds a wrapper), each wrapper's `SET LOCAL lock_timeout = '3s'` stays in
+force for the rest of that transaction.
+
 | Line | Version | Post-check asserts | MUST HOLD | REPORT ONLY | NAS controls |
 |---|---|---|---|---|---|
 | 8 | `20261112170000` | The role mcp_reader (attributes, memberships and their options), the type mcp_gate, 9 tables, 1 sequence, 7 indexes, 25 functions, the two seeded tables, schema CREATE gone. | 806 | 11 | 7 |
@@ -24,13 +40,15 @@ production and have no file here.
 
 | File | What it is |
 |---|---|
-| `apply-<v>.sql` | One call: `SET LOCAL lock_timeout = '3s'`, the pre-state guard, the migration text unchanged, its ledger row, then the post-check. The guard refuses, changing nothing, with `apply-<v> refused: already applied (ledger row <v> present); nothing was changed` when the ledger row exists, otherwise with `apply-<v> refused: pre-state differs: <ids>; nothing was changed`. It checks: every earlier line of apply-order and the four lines production already has in the ledger, and no later pending line; server version 16 or later; none of the objects the file creates present; and the bodies of the existing functions the file relies on or replaces at production's md5 (`_org_feature_allowed`, `member_status_grants_access`, `org_billing_service_off` for 20261112190000; `get_org_features` for 20261114140000; `_sender_rule_set_invalid` for 20261116100000; `_learn_pilot_report_invalid` for 20261117120000), and the scim_tokens policy at its prior USING text for 20261116120000. |
+| `apply-<v>.sql` | One call: `SET LOCAL lock_timeout = '3s'`, the pre-state guard, the migration text unchanged, its ledger row, then the post-check. The guard refuses, changing nothing, with `apply-<v> refused: already applied (ledger row <v> present); nothing was changed` when the ledger row exists, otherwise with `apply-<v> refused: pre-state differs: <ids>; nothing was changed`. It checks: every earlier line of apply-order and the four lines production already has in the ledger, and no later pending line; server version 16 or later; none of the objects the file creates present; and the bodies of the existing functions the file relies on or replaces at production's md5 (`_org_feature_allowed`, `member_status_grants_access`, `org_billing_service_off` for 20261112190000; `get_org_features` for 20261114140000; `_sender_rule_set_invalid` for 20261116100000; `_learn_pilot_report_invalid` for 20261117120000), and, for 20261116120000, the scim_tokens policy at its prior USING text and the scim_sync_log policy as production has it. |
 | `postcheck-<v>.sql` | Read-only, one SELECT, the kit's answer contract. Valid right after line `<v>` only. For each object the file creates or changes: functions (body md5, owner, security, volatility, language, config, result type and text, set-returning, argument names, types and defaults, strict, leakproof, parallel, kind, EXECUTE for PUBLIC, anon, authenticated, service_role, mcp_reader and any other role, comment); tables (kind, owner, RLS, forced RLS, triggers, policies, column list, each column's type, nullability, default and identity, constraint list, column grants, grants per role); constraints (columns, check literals, foreign key target and actions, deferrability, validity); indexes (table, unique, method, keys with direction, predicate); policies (command, roles, permissive, USING and WITH CHECK text md5); the role mcp_reader (attributes, memberships, inherit and set options); the type mcp_gate; schema CREATE; the bucket; the feature definitions and their plan rows; the seeded rows; the functions named `mcp_`/`cloud_` executable by PUBLIC, anon or authenticated; the ledger row; and the dark state (MCP off with no portal secret, every new feature key off on every plan and in no organization override, no add-on, no Keepr Cloud row). REPORT ONLY: the service_role grants on new tables, sequences and types, and on `_sender_rule_set_invalid`. |
-| `stage-<v>-nas.sql` | Dry-run (NAS) database only, at production's starting state; ends in RAISE. See its header. |
-| `stage-today-nas.sql` | Dry-run (NAS) database only, at the hosted layout; ends in RAISE. See its header. |
-| `undo-<v>.sql` | UNTESTED reversal of one line, derived from its migration text; refuses while a later line that names its objects is applied. |
+| `stage-<v>-nas.sql` | Dry-run (NAS) database only. Each needs a baseline ledger holding exactly the four production lines, which exists only inside a rehearsal call, so they are not sent as written: they are reference material. The rehearsal embeds the wrappers, the post-checks, the probes and the controls. |
+| `stage-today-nas.sql` | Dry-run (NAS) database only, at the NAS layout read 2026-12-10 (lines 20, 44, 45, 46 absent); ends in RAISE. Its answer shows that the files parse and run on that database and that each control moves its own lines; it does not show any pinned value right at its own stage. |
+| `undo-<v>.sql` | UNTESTED reversal of one line, derived from its migration text; refuses while a later line that names its objects is applied. Not sendable. |
+| `controls.json` | Data: each control by apply-order line and object, its mutation SQL, its predicted red lines and text. |
+| `measure.json` | Data: each MEASURE ON NAS text by apply-order line and object. |
 | `PREDICTIONS.txt` | Every predicted answer, including each MEASURE ON NAS text. |
-| `MANIFEST.txt` | Every file a run sends, with its md5. |
+| `MANIFEST.txt` | Every file with its md5, in three parts: sendable to production (the nine apply files and the post-checks), NAS stage files, not sendable (anything else). |
 
 ## Call classes
 

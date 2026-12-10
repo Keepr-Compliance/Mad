@@ -39,7 +39,7 @@ _ORDER = [l.split(' | ') for l in rd(APPLY_ORDER).split('\n') if re.match(r'^\d{
 ORDER = [(x[0], x[1], x[2]) for x in _ORDER]  # (version, file, md5)
 VERSIONS39 = [v for v, _, _ in ORDER]
 assert len(ORDER) == 39 and VERSIONS39[0] == '20261112170000', len(ORDER)
-APPLIED4 = ['20261112200000', '20261112210000', '20261112220000', '20261114100000']  # production's ledger (247 rows 353002eb, 4f018212)
+APPLIED4 = ['20261112200000', '20261112210000', '20261112220000', '20261114100000']  # production's ledger, read 2026-12-10
 HELD = ['20261112170000', '20261112180000', '20261112190000', '20261114110000', '20261114130000', '20261114140000',
         '20261116100000', '20261116120000']
 NINTH = '20261117120000'
@@ -593,13 +593,30 @@ SELECT_OWN = {'user_id': '(user_id = ( SELECT auth.uid() AS uid))', 'owner_user_
 SCIM_QUAL_OLD = ("(EXISTS ( SELECT 1\n   FROM organization_members token_manager\n  WHERE ((token_manager.organization_id = scim_tokens.organization_id) "
                  "AND (token_manager.user_id = ( SELECT auth.uid() AS uid)) AND ((token_manager.role)::text = 'it_admin'::text) "
                  "AND member_status_grants_access((token_manager.license_status)::text))))")
-# production's USING text before 20261116120000 (247 row b72b1b05) and the literal the migration's own pre-check carries
+# production's USING text before 20261116120000 (production's starting value, read 2026-12-10) and the literal the
+# migration's own pre-check carries
 SCIM_QUAL_OLD_MD5 = '650dd386970cc49956848392f8c5889f'
 assert md5(SCIM_QUAL_OLD) == SCIM_QUAL_OLD_MD5, 'the deparse template no longer reproduces production\'s USING text'
 assert f"md5(q) = '{SCIM_QUAL_OLD_MD5}'" in TEXT['20261116120000']
 SCIM_QUAL_NEW = SCIM_QUAL_OLD.replace("((token_manager.role)::text = 'it_admin'::text)",
                                       "((token_manager.role)::text = ANY ((ARRAY['admin'::character varying, 'it_admin'::character varying])::text[]))")
 assert SCIM_QUAL_NEW != SCIM_QUAL_OLD
+# public.scim_sync_log "Admins can view SCIM sync logs": last set by 20261014002359 (ALTER POLICY ... USING, role IN
+# ('admin', 'it_admin')); 20261116120000 leaves it as it is and its closing block requires it. The same deparse template as
+# SCIM_QUAL_NEW with that policy's alias and table; production's starting value, read 2026-12-10: one policy, SELECT,
+# {authenticated}, no WITH CHECK, USING md5 SCIM_SYNC_QUAL_MD5. Equal to the template: the IN-list deparse of
+# SCIM_QUAL_NEW is the one production prints.
+SCIM_SYNC_POLICY = 'Admins can view SCIM sync logs'
+SCIM_SYNC_SRC = ("ALTER POLICY \"Admins can view SCIM sync logs\" ON public.scim_sync_log USING (EXISTS ( SELECT 1 FROM public.organization_members log_viewer "
+                 "WHERE log_viewer.organization_id = scim_sync_log.organization_id AND log_viewer.user_id = (SELECT auth.uid()) "
+                 "AND log_viewer.role IN ('admin', 'it_admin') AND public.member_status_grants_access(log_viewer.license_status)));")
+_sync_files = [f for f in sorted(os.listdir(MIGDIR)) if f.endswith('.sql') and '"Admins can view SCIM sync logs"' in rd(f'supabase/migrations/{f}')]
+assert _sync_files[-2:] == ['20261014002359_backlog_3917_member_status_allow_list.sql', '20261116120000_backlog_3986_scim_policies_admin.sql'], _sync_files
+assert SCIM_SYNC_SRC in ws(rd('supabase/migrations/' + _sync_files[-2])), 'the scim_sync_log policy source moved'
+assert '"Admins can view SCIM sync logs"' not in ws(TEXT['20261116120000']).split('DO $post$')[0].replace('-- Not changed: public.scim_sync_log "Admins can view SCIM sync logs"', '')
+SCIM_SYNC_QUAL = SCIM_QUAL_NEW.replace('token_manager', 'log_viewer').replace('scim_tokens.organization_id', 'scim_sync_log.organization_id')
+SCIM_SYNC_QUAL_MD5 = 'f40eb86f35f608858a8e4a999a4d3272'
+assert md5(SCIM_SYNC_QUAL) == SCIM_SYNC_QUAL_MD5, 'the deparse template no longer reproduces production\'s scim_sync_log USING text'
 STORAGE_INSERT = ("((bucket_id = 'cloud-deal-files'::text) AND (split_part(name, '/'::text, 1) = (( SELECT auth.uid() AS uid))::text) "
                   "AND ( SELECT cloud_autosave_entitled() AS cloud_autosave_entitled) AND (EXISTS ( SELECT 1\n   FROM cloud_blobs b\n  "
                   "WHERE ((b.storage_path = objects.name) AND (b.owner_user_id = ( SELECT auth.uid() AS uid)) AND (b.uploaded_at IS NULL) "

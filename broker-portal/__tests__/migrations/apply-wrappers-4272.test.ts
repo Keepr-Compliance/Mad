@@ -5,6 +5,7 @@
  * the transport lock_timeout, a blank line, the pre-state guard (one DO block), a blank line, the migration file's text
  * byte for byte, a blank line, exactly the ledger INSERT for that version and name, a blank line, then the post-check
  * file byte for byte. The migration md5 equals the one apply-order.txt lists. CI has no database: this checks text only.
+ * MANIFEST.txt is in three parts; only the apply files and the post-checks are in the part sendable to production.
  */
 
 import { createHash } from 'crypto';
@@ -66,6 +67,10 @@ describe.each(CASES)('apply file $apply', ({ version, file, md5: listed, lock, n
     expect(guard.indexOf(`m.version = '${version}') THEN`)).toBeLessThan(guard.indexOf('SELECT coalesce('));
     expect(guard).toContain(`'apply-${version} refused: pre-state differs: %; nothing was changed'`);
     expect(guard).not.toMatch(/\b(INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|GRANT|REVOKE|TRUNCATE)\b/);
+    // every guard requires the session role, the search path and the call's shape, each naming what it found
+    expect(guard).toContain("session_user = 'postgres' AND current_user = 'postgres')");
+    expect(guard).toContain("'public' = ANY (pg_catalog.current_schemas(false)) AND NOT 'auth' = ANY (pg_catalog.current_schemas(false)))");
+    expect(guard).toContain("pg_catalog.current_setting('lock_timeout') = '3s')");
   });
 
   it('ends with exactly the ledger row for this version and name, then the post-check byte for byte', () => {
@@ -89,5 +94,21 @@ describe('the nine apply files', () => {
   it('are listed in MANIFEST.txt at their md5', () => {
     const manifest = read(`${DIR}/MANIFEST.txt`);
     for (const c of CASES) expect(manifest).toContain(`${c.apply} | ${md5(read(c.apply))} |`);
+  });
+
+  it('MANIFEST.txt: the part sendable to production holds exactly the nine apply files and the post-checks', () => {
+    const lines = read(`${DIR}/MANIFEST.txt`).split('\n');
+    const heads = ['## SENDABLE TO PRODUCTION', '## NAS STAGE FILES', '## NOT SENDABLE'];
+    const at = heads.map((h) => lines.findIndex((l) => l.startsWith(`${h}:`)));
+    expect(at.every((i) => i > 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    const part = (n: number): string[] =>
+      lines.slice(at[n] + 1, n + 1 < at.length ? at[n + 1] : lines.length).filter((l) => l !== '').map((l) => l.split(' | ')[0]);
+    const want = [...CASES.map((c) => c.apply), ...CASES.map((c) => c.postcheck)];
+    expect(part(0)).toEqual(want);
+    expect(part(1).every((p) => /\/stage-[^/]*-nas\.sql$/.test(p))).toBe(true);
+    expect(part(1)).toHaveLength(9);
+    for (const p of [...part(1), ...part(2)]) expect(p).not.toMatch(/\/(apply|postcheck)-\d{14}\.sql$/);
+    expect(part(2).filter((p) => /\/undo-\d{14}\.sql$/.test(p))).toHaveLength(8);
   });
 });

@@ -13,11 +13,13 @@ Files written (do not hand-edit them):
   stage-<v>-nas.sql      DRY-RUN (NAS) DATABASE ONLY, at production's starting state: earlier lines through their
                          wrappers, two wrong pre-states refused, the wrapper, the post-check GREEN, each control RED,
                          the post-check GREEN again, the read-back of every predicted deparsed text; ends in RAISE
-  stage-today-nas.sql    DRY-RUN (NAS) DATABASE ONLY, at the hosted layout (all 39 lines applied): every wrapper refused
-                         as already applied, every post-check run, and the controls whose objects no later line changes
-                         shown as exactly one more failing line each; ends in RAISE
+  stage-today-nas.sql    DRY-RUN (NAS) DATABASE ONLY, at the NAS layout of 2026-12-10 (35 of the 39 lines; 20, 44, 45 and
+                         46 absent): every wrapper refused with its predicted text, every post-check run, and the
+                         controls whose objects no later line changes shown moving their own lines; ends in RAISE
+  controls.json          data: every control's mutation and predicted red text, by apply-order line
+  measure.json           data: every MEASURE ON NAS text, by apply-order line
   PREDICTIONS.txt        every predicted answer, written before any send
-  MANIFEST.txt           every file a sitting or a run sends, with its md5
+  MANIFEST.txt           every file with its md5, split into sendable to production / NAS stage files / not sendable
   README.md              what each file checks
 The undo files (undo-<v>.sql) are written by hand and pinned here by md5; each is marked UNTESTED.
 
@@ -47,8 +49,8 @@ DRYRUN_MARKER = 'bbde4ef0aae0710f8ce0c22454224882'
 HOSTED_MARKER = '53a385187695375e2e8695625a20a77a'
 
 # ------------------------------------------------------------------------------------------------ expected pre-state
-# 247's production read (row b72b1b05 on BACKLOG-4272), each derived again from the last earlier migration text where
-# the text determines it; a difference stops the generator.
+# production's starting values, read 2026-12-10, each derived again from the last earlier migration text where the text
+# determines it; a difference stops the generator.
 E5 = {'public._org_feature_allowed(uuid,text)': 'fc1007396cdff5e197012dd542888a6a',
       'public.member_status_grants_access(text)': 'f9e7a2defaa0de6e96d4feee43527c3c',
       'public.org_billing_service_off(uuid)': '09acea5cad4bd6f7eacef272930096d4',
@@ -101,6 +103,39 @@ def no_rel(n):
 
 
 KEYS_ARR = "ARRAY['cloud_autosave', 'cloud_autosave_assignable', 'beta_updates']"
+
+# rows every wrapper's guard carries. Each id names what was found (ID_SQL prints it in place of the <...> parts).
+# The call's shape: the wrapper's first statement is SET LOCAL lock_timeout = '3s'; sent statement by statement in
+# autocommit, that SET LOCAL has no effect in the guard's transaction, so lock_timeout there is not 3s.
+TXN_ID = "lock_timeout <lock_timeout> where this file set 3s: the file's statements are not one transaction"
+TXN_OK = "pg_catalog.current_setting('lock_timeout') = '3s'"
+TXN_SQL = "'lock_timeout ' || pg_catalog.current_setting('lock_timeout') || ' where this file set 3s: the file''s statements are not one transaction'"
+ROLE_ID = 'session role <session_user>, current role <current_user>: both must be postgres'
+ROLE_OK = "session_user = 'postgres' AND current_user = 'postgres'"
+ROLE_SQL = "'session role ' || session_user || ', current role ' || current_user || ': both must be postgres'"
+# the search path as the deparse uses it: current_schemas(false), the schemas of the setting that exist, "$user" resolved
+PATH_REQUIRED, PATH_FORBIDDEN = 'public', 'auth'
+PATH_ID = f'search path <current_schemas(false)>: {PATH_REQUIRED} must be on it and {PATH_FORBIDDEN} must not'
+PATH_OK = (f"{lit(PATH_REQUIRED)} = ANY (pg_catalog.current_schemas(false)) AND NOT {lit(PATH_FORBIDDEN)} = ANY (pg_catalog.current_schemas(false))")
+PATH_SQL = (f"'search path ' || pg_catalog.array_to_string(pg_catalog.current_schemas(false), ', ') || ': {PATH_REQUIRED} must be on it and "
+            f"{PATH_FORBIDDEN} must not'")
+COMMON = [(TXN_ID, TXN_OK), (ROLE_ID, ROLE_OK), (PATH_ID, PATH_OK)]
+ID_SQL = {TXN_ID: TXN_SQL, ROLE_ID: ROLE_SQL, PATH_ID: PATH_SQL}
+
+
+def path_rule(setting, schemas, user='postgres'):
+    """(the guard's answer, current_schemas(false)) for a search_path setting on a database whose schemas are `schemas`:
+    the comma list, double quotes removed, "$user" read as the session user's schema, schemas that do not exist dropped"""
+    eff = []
+    for part in setting.split(','):
+        n = part.strip()
+        if len(n) > 1 and n[0] == '"' and n[-1] == '"':
+            n = n[1:-1].replace('""', '"')
+        if n == '$user':
+            n = user
+        if n in schemas and n not in eff:
+            eff.append(n)
+    return PATH_REQUIRED in eff and PATH_FORBIDDEN not in eff, eff
 
 
 def pre_checks(v):
@@ -155,6 +190,11 @@ def pre_checks(v):
         out += [('policy scim_tokens count', f"(SELECT count(*) FROM {pol}) = 1"),
                 ('policy scim_tokens command or roles', f"(SELECT y.polcmd = '*' AND y.polroles = ARRAY[(SELECT r.oid FROM pg_catalog.pg_roles r WHERE r.rolname = 'authenticated')] FROM {pol})"),
                 ('policy scim_tokens using', f"(SELECT pg_catalog.md5(pg_catalog.pg_get_expr(y.polqual, y.polrelid)) = {lit(M.SCIM_QUAL_OLD_MD5)} AND y.polwithcheck IS NULL FROM {pol})")]
+        # scim_sync_log: the migration's closing block requires its one policy as it is (production's starting value)
+        sl = "pg_catalog.pg_policy y WHERE y.polrelid = pg_catalog.to_regclass('public.scim_sync_log')"
+        out += [('policy scim_sync_log count', f"(SELECT count(*) FROM {sl}) = 1"),
+                ('policy scim_sync_log name, command or roles', f"(SELECT y.polname = {lit(M.SCIM_SYNC_POLICY)} AND y.polcmd = 'r' AND y.polroles = ARRAY[(SELECT r.oid FROM pg_catalog.pg_roles r WHERE r.rolname = 'authenticated')] FROM {sl})"),
+                ('policy scim_sync_log using', f"(SELECT pg_catalog.md5(pg_catalog.pg_get_expr(y.polqual, y.polrelid)) = {lit(M.SCIM_SYNC_QUAL_MD5)} AND y.polwithcheck IS NULL FROM {sl})")]
     if v == M.NINTH:
         out += [('fn public._learn_pilot_report_invalid(jsonb) body', body_is('public._learn_pilot_report_invalid(jsonb)', E5['public._learn_pilot_report_invalid(jsonb)'])),
                 ('function public._learn_pilot_signals_invalid exists', no_fn_named('_learn_pilot_signals_invalid')),
@@ -163,6 +203,7 @@ def pre_checks(v):
         for s in ('public._sender_rule_set_keys_exact(jsonb,text[])', 'public._learn_pilot_int_ok(jsonb)', 'public._learn_pilot_counts_ok(jsonb,text[])',
                   'public._learn_pilot_census_invalid(jsonb)'):
             out.append((f'fn {s} missing', f"pg_catalog.to_regprocedure({lit(s)}) IS NOT NULL"))
+    out += COMMON
     ids = [x for x, _ in out]
     assert len(ids) == len(set(ids)), ('duplicate guard ids', v)
     return out
@@ -189,6 +230,23 @@ def refuse_already(v):
 def refuse_differs(v, ids=None):
     head = f'apply-{v} refused: pre-state differs: '
     return head + '%; nothing was changed' if ids is None else head + '; '.join(C(ids)) + '; nothing was changed'
+
+
+def ledger_fails(v, led, checks=None):
+    """the ledger ids the guard of v lists on a database whose ledger (of the 39) is `led`, in the guard's order"""
+    out = []
+    for i, _ in (checks or pre_checks)(v):
+        m = re.fullmatch(r'ledger (\d{14}) (absent|present)', i)
+        if m and ((m.group(2) == 'absent') == (m.group(1) not in led)):
+            out.append(i)
+    return C(out)
+
+
+# the NAS test database's layout, read 2026-12-10: every line of apply-order.txt but these four
+TODAY_ABSENT = ['20261117120000', '20261209100000', '20261209110000', '20261210100000']  # apply-order lines 20, 44, 45, 46
+TODAY_LAYOUT = [x for x in M.VERSIONS39 if x not in TODAY_ABSENT]
+assert set(TODAY_ABSENT) <= set(M.VERSIONS39) and len(TODAY_LAYOUT) == 35
+assert [M.VERSIONS39.index(x) + 8 for x in TODAY_ABSENT] == [20, 44, 45, 46]
 
 
 # ------------------------------------------------------------------------------------------------ the files
@@ -221,7 +279,7 @@ POSTCHECK[M.NINTH] = M.rd(P4257)
 assert md5(POSTCHECK[M.NINTH]) == P4257_MD5, 'the 20261117120000 post-check moved (re-run every file that embeds it)'
 PC_PATH = {**{v: f'{REL}/postcheck-{v}.sql' for v in M.HELD}, M.NINTH: P4257}
 
-GUARD = {v: R.guard(v, pre_checks(v), refuse_already(v), refuse_differs(v)) for v in M.WRAPPED}
+GUARD = {v: R.guard(v, pre_checks(v), refuse_already(v), refuse_differs(v), ID_SQL) for v in M.WRAPPED}
 LEDGER = lambda v: f"INSERT INTO supabase_migrations.schema_migrations (version, name, statements)\nVALUES ('{v}', '{M.NAME[v]}', ARRAY[]::text[]);\n"
 TRANSPORT = "SET LOCAL lock_timeout = '3s';"
 for _v in M.WRAPPED:
@@ -231,11 +289,18 @@ for _v in M.WRAPPED:
 def wrapper(v):
     head = (f"-- apply-{v}.sql (generated by {REL}/gen.py; do not hand-edit)\n"
             f"-- Migration: supabase/migrations/{M.FILE[v]}  file md5 {M.FILE_MD5[v]}\n"
-            f"-- One call, one transaction: the transport lock_timeout, the pre-state guard, the migration text unchanged, its\n"
-            f"--   ledger row, then {PC_PATH[v]} (md5 {md5(POSTCHECK[v])}).\n"
-            f"--   Any failure rolls the whole call back; the answer of a good apply is the post-check's row.\n"
+            f"-- Contents, in order: the transport lock_timeout, the pre-state guard, the migration text unchanged, its ledger\n"
+            f"--   row, then {PC_PATH[v]} (md5 {md5(POSTCHECK[v])}).\n"
+            f"--   Inside one transaction any failure rolls all of it back; the answer of a good apply is the post-check's row.\n"
+            f"-- Send shape (required): the whole file as ONE call in ONE transaction: one multi-statement call, or\n"
+            f"--   psql -1 -v ON_ERROR_STOP=1 -f <this file>. Not statement by statement. Not through a route that records its own\n"
+            f"--   ledger row (this file writes its ledger row).\n"
+            f"-- Detected: sent statement by statement in autocommit, the SET LOCAL below has no effect where the guard runs and the\n"
+            f"--   guard refuses ('{TXN_ID[:TXN_ID.index(': ') + 1]}\n"
+            f"--   {TXN_ID[TXN_ID.index(': ') + 2:]}'); a sender that does not stop at the first error still runs the statements after it.\n"
             f"-- Guard: '{refuse_already(v)}' when the ledger row exists;\n"
-            f"--   otherwise '{refuse_differs(v, ['<id>'])}' naming every pre-state check that fails.\n\n")
+            f"--   otherwise '{refuse_differs(v, ['<id>'])}' naming every pre-state check that fails,\n"
+            f"--   among them: session_user and current_user must be postgres; current_schemas(false) must hold public and not auth.\n\n")
     return head + TRANSPORT + '\n\n' + GUARD[v] + '\n' + M.TEXT[v] + '\n' + LEDGER(v) + '\n' + POSTCHECK[v]
 
 
@@ -784,8 +849,17 @@ $end4272s$;
 STAGE = {v: stage(v) for v in M.HELD}
 
 
+def today_refusal(u):
+    """what wrapper u answers on the NAS layout: lines 8-19 already applied; line 20 the ledger rows its guard lists"""
+    return refuse_already(u) if u in TODAY_LAYOUT else refuse_differs(u, ledger_fails(u, set(TODAY_LAYOUT)))
+
+
+TODAY_REFUSAL = {u: today_refusal(u) for u in M.WRAPPED}
+
+
 def today_stage():
-    led39 = 'ARRAY[' + ', '.join(lit(x) for x in M.VERSIONS39) + ']'
+    led39 = 'ARRAY[' + ', '.join(lit(x) for x in M.VERSIONS39) + ']::text[]'
+    layout = 'ARRAY[' + ', '.join(lit(x) for x in TODAY_LAYOUT) + ']::text[]'
     texts = [(f'apply-{u}', APPLY[u]) for u in M.WRAPPED] + [(f'pc-{u}', strip_stmt(POSTCHECK[u])) for u in M.HELD]
     tx = ''.join(f"INSERT INTO s4272_txt VALUES ({lit(k)}, {dq(f't4272_{n}', t)});\n" for n, (k, t) in enumerate(texts))
     refusals = ''.join(f"""  e := NULL;
@@ -831,22 +905,26 @@ def today_stage():
   INSERT INTO s4272_out VALUES ({lit(f'control {u} {n + 1}')}, pg_catalog.jsonb_build_object('before', bef, 'after', got));
 """
     return f"""-- stage-today-nas.sql (generated by {REL}/gen.py; do not hand-edit)
--- DRY-RUN (NAS) DATABASE ONLY, at the hosted layout: the ledger holds every one of the 39 lines of apply-order.txt;
---   anything else refuses. ONE call that ends in RAISE: nothing persists. An answer that is not an error COMMITTED: stop.
+-- DRY-RUN (NAS) DATABASE ONLY, at the NAS layout read 2026-12-10: the ledger holds 35 of the 39 lines of
+--   apply-order.txt, every line but 20 ({TODAY_ABSENT[0]}) and 44, 45, 46 ({', '.join(TODAY_ABSENT[1:])}); anything else
+--   refuses and names the absent lines. A sitting that commits lines 44-46 changes that layout: regenerate first.
+--   ONE call that ends in RAISE: nothing persists. An answer that is not an error COMMITTED: stop.
 --   Read with: python3 {REL}/gen.py report <answer>
--- What it proves on that state: (1) each of the nine apply wrappers parses and its guard refuses with the exact
---   already-applied text (the whole text is parsed before the guard runs); (2) each of the eight post-checks parses and
---   runs to the kit's answer (its MUST HOLD lines are reported, not judged: these post-checks are valid at their own
---   stage only, and later lines have changed some of their objects); (3) each control whose objects no later line
---   changes turns exactly its predicted lines red, compared with the same post-check's answer before it.
+-- What its answer shows on that state, and only this: (1) each of the nine apply wrappers parses and its guard refuses
+--   with its exact predicted text, lines 8-19 as already applied and line 20 as pre-state differs (its own row absent,
+--   lines 21-43 present); the whole text is parsed before the guard runs; (2) each of the eight post-checks parses and
+--   runs to the kit's answer (its MUST HOLD lines are reported, not judged); (3) each control whose objects no later
+--   line changes moves its own lines: a line that held before turns red with exactly the predicted text, a line already
+--   red before has to change. It does not show that any pinned value is right: each post-check is valid right after its
+--   own line only, and this state is not that stage.
 {GUARD_SQL}{tx}DO $read4272t$
 DECLARE led text[];
 BEGIN
   led := ARRAY(SELECT m.version FROM supabase_migrations.schema_migrations m WHERE m.version = ANY ({led39}) ORDER BY m.version);
-  IF pg_catalog.cardinality(led) <> 39 THEN
-    RAISE EXCEPTION '{REFUSE['state']}%', pg_catalog.jsonb_build_object('ledger_rows', pg_catalog.cardinality(led))::text;
+  IF led IS DISTINCT FROM {layout} THEN
+    RAISE EXCEPTION '{REFUSE['state']}%', pg_catalog.jsonb_build_object('ledger_absent', ARRAY(SELECT x FROM unnest({led39}) x WHERE NOT (x = ANY (led)) ORDER BY x))::text;
   END IF;
-  INSERT INTO s4272_out VALUES ('state', '"hosted_layout"');
+  INSERT INTO s4272_out VALUES ('state', '"today_layout"');
 END
 $read4272t$;
 DO $refuse4272t$
@@ -1037,13 +1115,15 @@ def predictions():
             out.append(f'  {k} = {json.dumps(t)}')
         out.append('')
     out.append(f'== stage-today-nas.sql (md5 {md5(TODAY)})')
+    out.append('# predicted for a session as postgres with public on its search path and auth off it (otherwise line 20\'s text also')
+    out.append('#   lists the session-role or search-path row, and lines 8-19 are unchanged: their own row is checked first)')
     for u in M.WRAPPED:
-        out.append(f'refused {u}  {refuse_already(u)}')
+        out.append(f'refused {u}  {TODAY_REFUSAL[u]}')
     out.append('postcheck <v>     {"row": {"postcheck": "ok", ...}} or an error starting \'invalid input syntax for type integer: "POSTCHECK <v> FAILED: \' (reported, not judged)')
     for v in M.HELD:
         for n, c in enumerate(CONTROLS[v]):
             if c['survives']:
-                out.append(f'control {v} {n + 1}  {c["name"]}: after = before plus exactly these MUST HOLD lines (a line already failing before must change): {c["must"]}')
+                out.append(f'control {v} {n + 1}  {c["name"]}: after = before plus exactly these MUST HOLD lines (a line already red before must change; this moves the lines, it does not prove the pinned values): {c["must"]}')
     out.append('')
     out.append('# Controls not on today\'s NAS database (a later line changes or names their objects; they run only in the stage at their own line):')
     for v in M.HELD:
@@ -1171,10 +1251,10 @@ def report_stage(v, res):
 
 def report_today(res):
     bad, info = [], []
-    if res.get('state') != 'hosted_layout':
+    if res.get('state') != 'today_layout':
         bad.append(f"state {res.get('state')!r}")
     for u in M.WRAPPED:
-        if res.get(f'refused {u}') != refuse_already(u):
+        if res.get(f'refused {u}') != TODAY_REFUSAL[u]:
             bad.append(f"refused {u}: {res.get(f'refused {u}')!r}")
     for v in M.HELD:
         a = res.get(f'postcheck {v}')
@@ -1214,7 +1294,7 @@ def report(raw):
     res, err = result_of(raw)
     if err:
         return False, [err]
-    if res.get('state') == 'hosted_layout':
+    if res.get('state') == 'today_layout':
         bad, info = report_today(res)
         return not bad, info + [f'FAIL {b}' for b in bad]
     # which stage: the controls present name it
@@ -1259,6 +1339,13 @@ def static_problems(files):
         for m in re.finditer(r'\b(?:FROM|JOIN)\s+(public|storage)\.(\w+)', g):
             if f'{m.group(1)}.{m.group(2)}' not in ('public.feature_definitions', 'public.organization_plans', 'storage.buckets'):
                 p.append(f'apply-{v}.sql: the guard reads {m.group(1)}.{m.group(2)}, which the state it is sent in may not have')
+    for v in M.WRAPPED:
+        a = files.get(f'apply-{v}.sql')
+        if a is None:
+            continue
+        for want in GUARD_MUST_CARRY:
+            if a.count(want) != 1:
+                p.append(f'apply-{v}.sql: the guard does not carry exactly once: {want}')
     p += guard_ledger_problems()
     for v in M.HELD:
         s = files.get(f'stage-{v}-nas.sql')
@@ -1280,32 +1367,74 @@ def static_problems(files):
     return p
 
 
+# every wrapper's guard carries these rows (the session role, the search path, the call's shape), as written here
+GUARD_MUST_CARRY = [
+    "('session role ' || session_user || ', current role ' || current_user || ': both must be postgres', session_user = 'postgres' AND current_user = 'postgres')",
+    "'public' = ANY (pg_catalog.current_schemas(false)) AND NOT 'auth' = ANY (pg_catalog.current_schemas(false)))",
+    "pg_catalog.current_setting('lock_timeout') = '3s')",
+]
+
+
 def guard_ledger_problems(checks=None):
     """each wrapper's ledger checks, evaluated on the ledger the production run has when that wrapper is sent: the four
     lines production already has plus every earlier pending line of the nine"""
     out = []
     for v in M.WRAPPED:
         led = set(M.APPLIED4) | set(M.WRAPPED[:M.WRAPPED.index(v)])
-        for i, _ in (checks or pre_checks)(v):
-            m = re.fullmatch(r'ledger (\d{14}) (absent|present)', i)
-            if m and ((m.group(2) == 'absent') == (m.group(1) not in led)):
-                out.append(f'apply-{v}.sql: the guard refuses on the production run: {i}')
+        out += [f'apply-{v}.sql: the guard refuses on the production run: {i}' for i in ledger_fails(v, led, checks)]
     return out
 
 
 # ------------------------------------------------------------------------------------------------ manifest, readme
+MANIFEST_HEADS = ('## SENDABLE TO PRODUCTION', '## NAS STAGE FILES', '## NOT SENDABLE')
+
+
 def manifest(files):
-    lines = [f'# MANIFEST.txt (generated by {REL}/gen.py; do not hand-edit)', '# file | md5 | what it is']
+    lines = [f'# MANIFEST.txt (generated by {REL}/gen.py; do not hand-edit)', '# file | md5 | what it is',
+             f'{MANIFEST_HEADS[0]}: the nine apply wrappers, in apply-order, each sent as one call in one transaction; the post-checks (read-only)']
     for v in M.WRAPPED:
         lines.append(f'{REL}/apply-{v}.sql | {md5(APPLY[v])} | apply wrapper, line {M.VERSIONS39.index(v) + 8} (embeds migration md5 {M.FILE_MD5[v]})')
     for v in M.WRAPPED:
         lines.append(f'{PC_PATH[v]} | {md5(POSTCHECK[v])} | post-check right after {v}')
+    lines.append(f'{MANIFEST_HEADS[1]}: dry-run (NAS) database only; never sent to production')
     for v in M.HELD:
-        lines.append(f'{REL}/stage-{v}-nas.sql | {md5(STAGE[v])} | NAS stage (production starting state)')
-    lines.append(f'{REL}/stage-today-nas.sql | {md5(TODAY)} | NAS stage (hosted layout)')
+        lines.append(f'{REL}/stage-{v}-nas.sql | {md5(STAGE[v])} | NAS stage (production starting state; reference material, not sent as written)')
+    lines.append(f'{REL}/stage-today-nas.sql | {md5(TODAY)} | NAS stage (NAS layout of 2026-12-10)')
+    lines.append(f'{MANIFEST_HEADS[2]}: anything else in this folder; never sent to any database as it stands')
     for v in M.HELD:
         lines.append(f'{REL}/undo-{v}.sql | {md5(UNDO_TEXT[v])} | undo, UNTESTED')
+    for k in DATA_FILES:
+        lines.append(f'{REL}/{k} | {md5(files[k])} | data for another generator')
+    lines.append(f'{REL}/PREDICTIONS.txt | {md5(files["PREDICTIONS.txt"])} | predicted answers')
     return '\n'.join(lines) + '\n'
+
+
+# ------------------------------------------------------------------------------------------------ data files
+def controls_data():
+    out = []
+    for v in M.HELD:
+        for n, c in enumerate(CONTROLS[v]):
+            out.append({'line': M.VERSIONS39.index(v) + 8, 'version': v, 'control': n + 1, 'object': c['name'], 'mutation_sql': c['sql'],
+                        'postcheck': f'{REL}/postcheck-{v}.sql', 'red_must_lines': c['must'],
+                        'red_text': red_text(v, c['must'], '<R or none>'),
+                        'red_text_note': "<R or none> = the green run's report_only text, or none when it is empty",
+                        'on_today_nas': c['survives']})
+    return out
+
+
+def measure_data():
+    out = []
+    for v in M.HELD:
+        for k, t in MEASURED_PRED[v].items():
+            out.append({'line': M.VERSIONS39.index(v) + 8, 'version': v, 'object': k, 'predicted_text': t})
+    return out
+
+
+CONTROLS_DATA = controls_data()
+MEASURE_DATA = measure_data()
+assert len(CONTROLS_DATA) == 30 and len(MEASURE_DATA) == 112, (len(CONTROLS_DATA), len(MEASURE_DATA))
+DATA_FILES = {'controls.json': json.dumps(CONTROLS_DATA, indent=1, ensure_ascii=False) + '\n',
+              'measure.json': json.dumps(MEASURE_DATA, indent=1, ensure_ascii=False) + '\n'}
 
 
 CLASSES = {**{f'apply-{v}.sql': 'commits' for v in M.WRAPPED}, **{f'postcheck-{v}.sql': 'commits' for v in M.HELD},
@@ -1330,6 +1459,22 @@ reads every top-level statement of the eight files and stops on a statement shap
 Send each apply file in this order, one call each; read its answer (the post-check's row). Lines 11-14 are already on
 production and have no file here.
 
+## Send shape (every apply file)
+
+The whole file as ONE call in ONE transaction: one multi-statement call, or `psql -1 -v ON_ERROR_STOP=1 -f <file>`.
+Not statement by statement. Not through a route that records its own ledger row: the file writes its ledger row.
+
+What the file detects: sent statement by statement in autocommit, its `SET LOCAL lock_timeout = '3s'` has no effect where
+the guard runs, and the guard refuses with `lock_timeout <found> where this file set 3s: the file's statements are not one
+transaction`. A sender that does not stop at the first error still runs the statements after the refusal; the shape
+above is what keeps them from running.
+
+Every guard also requires `session_user` and `current_user` to be `postgres`, and `current_schemas(false)` (the search
+path's existing schemas, `"$user"` resolved) to hold `public` and not `auth`; each refusal names the value found.
+
+Inside an enclosing transaction (a call that embeds a wrapper), each wrapper's `SET LOCAL lock_timeout = '3s'` stays in
+force for the rest of that transaction.
+
 | Line | Version | Post-check asserts | MUST HOLD | REPORT ONLY | NAS controls |
 |---|---|---|---|---|---|
 {chr(10).join(rows)}
@@ -1339,13 +1484,15 @@ production and have no file here.
 
 | File | What it is |
 |---|---|
-| `apply-<v>.sql` | One call: `SET LOCAL lock_timeout = '3s'`, the pre-state guard, the migration text unchanged, its ledger row, then the post-check. The guard refuses, changing nothing, with `apply-<v> refused: already applied (ledger row <v> present); nothing was changed` when the ledger row exists, otherwise with `apply-<v> refused: pre-state differs: <ids>; nothing was changed`. It checks: every earlier line of apply-order and the four lines production already has in the ledger, and no later pending line; server version 16 or later; none of the objects the file creates present; and the bodies of the existing functions the file relies on or replaces at production's md5 (`_org_feature_allowed`, `member_status_grants_access`, `org_billing_service_off` for 20261112190000; `get_org_features` for 20261114140000; `_sender_rule_set_invalid` for 20261116100000; `_learn_pilot_report_invalid` for 20261117120000), and the scim_tokens policy at its prior USING text for 20261116120000. |
+| `apply-<v>.sql` | One call: `SET LOCAL lock_timeout = '3s'`, the pre-state guard, the migration text unchanged, its ledger row, then the post-check. The guard refuses, changing nothing, with `apply-<v> refused: already applied (ledger row <v> present); nothing was changed` when the ledger row exists, otherwise with `apply-<v> refused: pre-state differs: <ids>; nothing was changed`. It checks: every earlier line of apply-order and the four lines production already has in the ledger, and no later pending line; server version 16 or later; none of the objects the file creates present; and the bodies of the existing functions the file relies on or replaces at production's md5 (`_org_feature_allowed`, `member_status_grants_access`, `org_billing_service_off` for 20261112190000; `get_org_features` for 20261114140000; `_sender_rule_set_invalid` for 20261116100000; `_learn_pilot_report_invalid` for 20261117120000), and, for 20261116120000, the scim_tokens policy at its prior USING text and the scim_sync_log policy as production has it. |
 | `postcheck-<v>.sql` | Read-only, one SELECT, the kit's answer contract. Valid right after line `<v>` only. For each object the file creates or changes: functions (body md5, owner, security, volatility, language, config, result type and text, set-returning, argument names, types and defaults, strict, leakproof, parallel, kind, EXECUTE for PUBLIC, anon, authenticated, service_role, mcp_reader and any other role, comment); tables (kind, owner, RLS, forced RLS, triggers, policies, column list, each column's type, nullability, default and identity, constraint list, column grants, grants per role); constraints (columns, check literals, foreign key target and actions, deferrability, validity); indexes (table, unique, method, keys with direction, predicate); policies (command, roles, permissive, USING and WITH CHECK text md5); the role mcp_reader (attributes, memberships, inherit and set options); the type mcp_gate; schema CREATE; the bucket; the feature definitions and their plan rows; the seeded rows; the functions named `mcp_`/`cloud_` executable by PUBLIC, anon or authenticated; the ledger row; and the dark state (MCP off with no portal secret, every new feature key off on every plan and in no organization override, no add-on, no Keepr Cloud row). REPORT ONLY: the service_role grants on new tables, sequences and types, and on `_sender_rule_set_invalid`. |
-| `stage-<v>-nas.sql` | Dry-run (NAS) database only, at production's starting state; ends in RAISE. See its header. |
-| `stage-today-nas.sql` | Dry-run (NAS) database only, at the hosted layout; ends in RAISE. See its header. |
-| `undo-<v>.sql` | UNTESTED reversal of one line, derived from its migration text; refuses while a later line that names its objects is applied. |
+| `stage-<v>-nas.sql` | Dry-run (NAS) database only. Each needs a baseline ledger holding exactly the four production lines, which exists only inside a rehearsal call, so they are not sent as written: they are reference material. The rehearsal embeds the wrappers, the post-checks, the probes and the controls. |
+| `stage-today-nas.sql` | Dry-run (NAS) database only, at the NAS layout read 2026-12-10 (lines 20, 44, 45, 46 absent); ends in RAISE. Its answer shows that the files parse and run on that database and that each control moves its own lines; it does not show any pinned value right at its own stage. |
+| `undo-<v>.sql` | UNTESTED reversal of one line, derived from its migration text; refuses while a later line that names its objects is applied. Not sendable. |
+| `controls.json` | Data: each control by apply-order line and object, its mutation SQL, its predicted red lines and text. |
+| `measure.json` | Data: each MEASURE ON NAS text by apply-order line and object. |
 | `PREDICTIONS.txt` | Every predicted answer, including each MEASURE ON NAS text. |
-| `MANIFEST.txt` | Every file a run sends, with its md5. |
+| `MANIFEST.txt` | Every file with its md5, in three parts: sendable to production (the nine apply files and the post-checks), NAS stage files, not sendable (anything else). |
 
 ## Call classes
 
@@ -1357,7 +1504,7 @@ production and have no file here.
 
 FILES = {**{f'postcheck-{v}.sql': POSTCHECK[v] for v in M.HELD}, **{f'apply-{v}.sql': APPLY[v] for v in M.WRAPPED},
          **{f'stage-{v}-nas.sql': STAGE[v] for v in M.HELD}, 'stage-today-nas.sql': TODAY,
-         **{f'undo-{v}.sql': UNDO_TEXT[v] for v in M.HELD}, 'PREDICTIONS.txt': PREDICTIONS}
+         **{f'undo-{v}.sql': UNDO_TEXT[v] for v in M.HELD}, 'PREDICTIONS.txt': PREDICTIONS, **DATA_FILES}
 FILES['MANIFEST.txt'] = manifest(FILES)
 FILES['README.md'] = readme()
 
@@ -1381,7 +1528,7 @@ def good_stage(v, rep=''):
 
 
 def good_today():
-    res = {'state': 'hosted_layout', **{f'refused {u}': refuse_already(u) for u in M.WRAPPED}}
+    res = {'state': 'today_layout', **{f'refused {u}': TODAY_REFUSAL[u] for u in M.WRAPPED}}
     for v in M.HELD:
         res[f'postcheck {v}'] = {'row': {'postcheck': 'ok', 'report_only': ''}}
         for n, c in enumerate(CONTROLS[v]):
@@ -1454,7 +1601,19 @@ def selftest(green_ok=False):
               ('a guard needing a production line absent is caught', lambda: guard_ledger_problems(
                   lambda v: [('ledger 20261112200000 present', '')] if v == M.HELD[0] else [])[:1], ['apply-20261112170000.sql: the guard refuses on the production run: ledger 20261112200000 present']),
               ('the guards pass the production-run ledger', lambda: guard_ledger_problems(), []),
-              ('the files as written pass the static rules', lambda: static_problems(FILES), [])]
+              ('the files as written pass the static rules', lambda: static_problems(FILES), []),
+              ('the today stage requires the NAS layout: every line but 20, 44, 45, 46', lambda: _today_layout_in_text(), True),
+              ('the today stage predicts line 20 refusing on lines 21-43 present', lambda: TODAY_REFUSAL[M.NINTH] == (
+                  'apply-20261117120000 refused: pre-state differs: ' + '; '.join(f'ledger {x} present' for x in M.VERSIONS39[13:36])
+                  + '; nothing was changed') and (M.VERSIONS39[13], M.VERSIONS39[35]) == ('20261118100000', '20261207100000')
+               and f'refused 20261117120000  {TODAY_REFUSAL[M.NINTH]}' in PREDICTIONS, True),
+              ("search path guard: production's setting passes", lambda: path_rule('"$user", public, extensions', _SCHEMAS), (True, ['public', 'extensions'])),
+              ('search path guard: auth on the path refuses', lambda: path_rule('"$user", auth, public', _SCHEMAS)[0], False),
+              ('search path guard: public absent refuses', lambda: path_rule('extensions', _SCHEMAS)[0], False),
+              ('search path guard: the SQL reads current_schemas(false) with the same names', lambda: all(
+                  f"'{PATH_REQUIRED}' = ANY (pg_catalog.current_schemas(false)) AND NOT '{PATH_FORBIDDEN}' = ANY (pg_catalog.current_schemas(false))" in GUARD[v]
+                  for v in M.WRAPPED), True),
+              ('values read from the migration files by a second reader equal what ships', lambda: _independent_pins(), [])]
     for name, fn, want in gcases:
         try:
             got = fn()
@@ -1466,6 +1625,64 @@ def selftest(green_ok=False):
     print(f'selftest: {n} cases ({sum(1 for c in cases if c[2])} positive, {sum(1 for c in cases if not c[2])} negative answer cases; {len(gcases)} generator cases), '
           + ('OK' if not bad else f'{bad} FAILED'))
     return 1 if bad else 0
+
+
+_SCHEMAS = {'public', 'extensions', 'auth', 'storage', 'graphql', 'realtime', 'vault', 'pg_catalog', 'supabase_migrations'}
+
+
+def _today_layout_in_text():
+    """the layout the written today stage requires, read from its text, against the four absent lines typed here"""
+    m = re.findall(r'IF led IS DISTINCT FROM ARRAY\[([^\]]*)\]::text\[\] THEN', TODAY)
+    if len(m) != 1:
+        return f'{len(m)} layout guards'
+    got = re.findall(r"'(\d{14})'", m[0])
+    want = [x for x in M.VERSIONS39 if x not in ('20261117120000', '20261209100000', '20261209110000', '20261210100000')]
+    return got == want and len(got) == 35
+
+
+def _independent_pins():
+    """a reader that shares nothing with model.py (no splitter, no parser): function bodies between their dollar quotes,
+    the feature seeds, the two production pins; compared with the rows and guards that ship"""
+    import hashlib
+    bad = []
+    mig = lambda v: open(os.path.join(REPO, 'supabase', 'migrations', M.FILE[v]), encoding='utf-8').read()
+    for v, name, sig in (('20261112170000', '_mcp_secret_ok', 'public._mcp_secret_ok(text)'),
+                         ('20261112190000', 'cloud_autosave_entitled', 'public.cloud_autosave_entitled()'),
+                         ('20261114130000', 'cloud_list_install_rows', 'public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)')):
+        t = mig(v)
+        head = f'CREATE OR REPLACE FUNCTION public.{name}('
+        if t.count(head) != 1:
+            bad.append(f'{name}: defined {t.count(head)} times')
+            continue
+        q = re.compile(r'\$(\w*)\$').search(t, t.index(head))
+        body = t[q.end():t.index(q.group(0), q.end())]
+        want = hashlib.md5(body.encode('utf-8')).hexdigest()
+        got = [r[5] for r in ROWS[v] if r[0] == f'fn {sig} md5']
+        if got != [want]:
+            bad.append(f'{name} body md5: text {want}, post-check {got}')
+    keys = {'20261112180000': ('cloud_autosave', 'cloud_autosave_assignable'), '20261114140000': ('beta_updates',)}
+    for v, ks in keys.items():
+        t = mig(v)
+        if re.findall(r"SELECT p\.id, fd\.id, (\w+), '(\w+)'", t) != [('false', 'false')]:
+            bad.append(f'{v}: plan seed is not false, false')
+        for k in ks:
+            m = re.search(r"\(\s*'" + k + r"',\s*'([^']*)',\s*'((?:[^']|'')*)',\s*'(\w+)',\s*'(\w+)',\s*'(\w+)',\s*NULL,\s*(\d+),\s*(\w+)\s*\)", t)
+            if not m:
+                bad.append(f'{k}: definition not found')
+                continue
+            name, desc, cat, vt, dv, so, built = m.groups()
+            want = f"{name} | {hashlib.md5(desc.replace(chr(39) * 2, chr(39)).encode('utf-8')).hexdigest()} | {cat} | {vt} | {dv} | null | {so} | {built}"
+            got = [r[5] for r in ROWS[v] if r[0] == f'feature {k} definition']
+            if got != [want]:
+                bad.append(f'{k} definition: text {want}, post-check {got}')
+            seeded = [r for r in ROWS[v] if r[0] == f'feature {k} plans seeded false']
+            if len(seeded) != 1 or seeded[0][5] != '0' or "pf.enabled IS DISTINCT FROM false OR pf.value IS DISTINCT FROM 'false'" not in seeded[0][4]:
+                bad.append(f'{k}: the seeded-false row')
+    if "'8cd72ab815f240b3dc5609ec960332a7'" not in GUARD['20261116100000']:
+        bad.append('line 18 guard: production body 8cd72ab815f240b3dc5609ec960332a7 not required')
+    if "'f40eb86f35f608858a8e4a999a4d3272'" not in GUARD['20261116120000'] or "'650dd386970cc49956848392f8c5889f'" not in GUARD['20261116120000']:
+        bad.append('line 19 guard: a production policy md5 not required')
+    return bad
 
 
 def _unmodelled():

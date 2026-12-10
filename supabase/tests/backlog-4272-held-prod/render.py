@@ -152,11 +152,13 @@ def postcheck(v, rows, header):
     return sql
 
 
-def guard(v, checks, already, differs):
-    """the apply wrapper's first statement: refuse, changing nothing, when the pre-state differs.
-    checks: [(id, boolean SQL that is true when the pre-state holds)]"""
+def guard(v, checks, already, differs, id_sql=None):
+    """the apply wrapper's guard: refuse, changing nothing, when the pre-state differs.
+    checks: [(id, boolean SQL that is true when the pre-state holds)]; id_sql: {id: SQL text expression printed in place of
+    the fixed id (it names what was found)}"""
     tag = f'$pre4272_{v}$'
-    vals = ',\n'.join(f'      ({lit(i)}, {e})' for i, e in checks)
+    id_sql = id_sql or {}
+    vals = ',\n'.join(f'      ({id_sql.get(i) or lit(i)}, {e})' for i, e in checks)
     select_bad = (f"""  SELECT coalesce(pg_catalog.array_agg(c.id ORDER BY c.id COLLATE "C"), ARRAY[]::text[]) INTO bad FROM (VALUES
 {vals}
     ) c(id, ok)
