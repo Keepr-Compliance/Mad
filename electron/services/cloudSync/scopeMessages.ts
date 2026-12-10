@@ -640,3 +640,74 @@ export function summarizeScopeReading(r: ScopeUpsertReading, stop: ScopeStepStop
   const code = r.callFailure && /^[A-Za-z0-9_]{1,40}$/.test(r.callFailure.code) ? r.callFailure.code : r.callFailure ? "unknown" : null;
   return { sent: r.accepted.length + r.refused.length + r.unanswered.length, accepted: r.accepted.length, refused, tombstoned: 0, stop, code };
 }
+
+// ---------------------------------------------------------------- one pass's plan (what S3-D-2's step calls)
+
+/** A marked row that exists, with its live record (if any) and the generation its mark had when read. */
+export interface ScopeMarkedRow {
+  row: ScopeRow;
+  record: ScopeRecord | null;
+  markGeneration: number;
+}
+
+/** What re-sends a row (R1 §2.5): no live record, or a different hash (a forgotten hash is null: always different). */
+export function needsSend(row: ScopeRow, record: ScopeRecord | null): boolean {
+  return record === null || record.removed || record.contentHash !== row.hash;
+}
+
+export interface ScopeStepInput {
+  state: ServerState;
+  nowMs: number;
+  marked: ScopeMarkedRow[];
+  /** Cloud ids of copies to delete that may be sent now (deleted, aged, not selected, lowered, capped orphans). */
+  deletes: string[];
+  holds: FutureHolds;
+  batchRows: number;
+  backoffBlocked: boolean;
+}
+
+export interface ScopeStepPlan {
+  tombstones: ScopeTombstonePlan;
+  /** Null when no send may run this time: the gate is shut, the step is backing off, or a delete is waiting (D-2). */
+  sends: ScopeSendPlan | null;
+  why: "sent" | "gate" | "backoff" | "deletes_waiting" | "no_window";
+}
+
+/**
+ * One planning round of the scope step. Called before the tombstones (sends wait behind any delete, D-2) and again
+ * after their answers with the deletes still waiting. Tombstones are planned at every level, sends only through the
+ * gate (`message_scope === 'all'`, messages_upload, message_scope_available).
+ */
+export function planScopeStep(input: ScopeStepInput): ScopeStepPlan {
+  const tombstones = planScopeTombstones(input.deletes);
+  if (!scopeSendGate(input.state)) return { tombstones, sends: null, why: "gate" };
+  if (input.backoffBlocked) return { tombstones, sends: null, why: "backoff" };
+  if (!scopeSendsAllowed(input.deletes.length, false)) return { tombstones, sends: null, why: "deletes_waiting" };
+  const w = scopeWindowOf(input.state, input.nowMs);
+  if (!w) return { tombstones, sends: null, why: "no_window" };
+  const rows = input.marked.filter((m) => needsSend(m.row, m.record)).map((m) => m.row);
+  return { tombstones, sends: planScopeSends(rows, w, input.holds, input.batchRows), why: "sent" };
+}
+
+/**
+ * An upsert answer → the local writes and the holds (R1 §3.4): accepted rows are recorded; `final` and `until_change`
+ * refusals drop the mark only; `held` (future_date) is held in memory with its mark kept; `next_pass` keeps the mark.
+ * Unanswered rows keep their marks.
+ */
+export function scopeAnswerWrites(
+  reading: ScopeUpsertReading,
+  markGeneration: ReadonlyMap<string, number>,
+  holds: FutureHolds,
+): {
+  accepted: Array<{ row: ScopeRow; cloudId: string; markGeneration: number | null }>;
+  dropMark: Array<{ row: ScopeRow; reason: string; markGeneration: number | null }>;
+} {
+  const g = (k: string) => markGeneration.get(k) ?? null;
+  const accepted = reading.accepted.map((a) => ({ row: a.row, cloudId: a.cloudId, markGeneration: g(a.row.key) }));
+  const dropMark: Array<{ row: ScopeRow; reason: string; markGeneration: number | null }> = [];
+  for (const r of reading.refused) {
+    if (r.kind === "final" || r.kind === "until_change") dropMark.push({ row: r.row, reason: r.reason, markGeneration: g(r.row.key) });
+    else if (r.kind === "held" && r.row.msgAtMs !== null) holds.hold(r.row.key, r.row.msgAtMs);
+  }
+  return { accepted, dropMark };
+}
