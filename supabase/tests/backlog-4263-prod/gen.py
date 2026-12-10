@@ -375,6 +375,34 @@ IDX_CREATED = {}
 # prints a CoalesceExpr key without extra parentheses, keyword upper case, ', ' between arguments; the first send of
 # postcheck-20261209110000 measures it (a raw text compare, no normalisation).
 PREDICTED_INDEX_KEYS = {'cloud_messages_scope_owner_idx': 'owner_user_id,COALESCE(sent_at, received_at)'}
+# Function results (BACKLOG-4268 review). The shared 'returns' row reads format_type(prorettype): 'record' for a RETURNS
+# TABLE function, the element type for SETOF; its model says so. Functions last (re)defined at RESULT_FROM or later also
+# get a 'function result' row read with pg_get_function_result (the OUT column names and types, SETOF) in their own check
+# block, so every earlier file keeps its bytes. The generator refuses a RETURNS TABLE or SETOF function defined earlier.
+# The model text of 'function result' is a PREDICTION (PostgreSQL's format: 'TABLE(name type, ...)', 'SETOF type'):
+# NOT measured until the first send of postcheck-20261210100000.
+RESULT_FROM = '20261210100000'
+
+
+def ret_model(header, v):
+    """(returns, result) for the RETURNS clause of a function defined at version v"""
+    h = ws(header)
+    mt = re.fullmatch(r'TABLE\s*\((.*)\)', h, re.I | re.S)
+    ms = re.fullmatch(r'SETOF\s+(.+)', h, re.I)
+    if mt or ms:
+        assert v >= RESULT_FROM, ('a RETURNS TABLE or SETOF function before RESULT_FROM: its result is not read; move the boundary', v, h)
+    if mt:
+        cols = []
+        for c in commas(mt.group(1)):
+            n, t = ws(c).split(' ', 1)
+            assert re.fullmatch(r'[a-z_][a-z0-9_]*', n), ('an OUT column name pg_get_function_result would quote', n)
+            cols.append(f'{n} {ctype(t)}')
+        return 'record', 'TABLE(' + ', '.join(cols) + ')'
+    if ms:
+        return ctype(ms.group(1)), 'SETOF ' + ctype(ms.group(1))
+    return ctype(h), ctype(h)
+
+
 state = {'fn': {}, 'dropped': set(), 'tables': {}, 'cols': {}, 'cons': {}, 'conexpr': {}, 'idx': {}, 'cron': {}, 'ledger': set(), 'trg': {}, 'trg_when': {},
          'sr_revoked': set(), 'fkdelcols': {}, 'pol': {}, 'pre_revoked': {}, 'prepol': {}}
 # DO blocks the generator accepts, by dollar tag per version: none creates a function, table or policy or grants
@@ -399,7 +427,9 @@ DO_TAGS = {'20261118100000': ('$chk4263$',), '20261118110000': ('$precheck4263$'
            # 20261209100000 (BACKLOG-4271 S3-A part 1): pre-check (the three replaced bodies, ledger, objects absent), post-check
            '20261209100000': ('$pre4271s3a$', '$post4271s3a$'),
            # 20261209110000 (BACKLOG-4271 S3-A part 2): pre-check (the two replaced bodies, 20261209100000, objects absent), post-check
-           '20261209110000': ('$pre4271s3b$', '$post4271s3b$')}
+           '20261209110000': ('$pre4271s3b$', '$post4271s3b$'),
+           # 20261210100000 (BACKLOG-4268 PR-1): pre-check (the three claim and three done bodies, ledger, objects absent), post-check
+           '20261210100000': ('$pre4268$', '$post4268$')}
 # data values a migration sets and its post-check pins (one row of a settings table; no personal data): version -> [(name, value)]
 DATA_SET = {'20261123150000': [('mcp_settings.notice_version', '2')],
             # BACKLOG-4266: the notice row the exchange must write passes the notice table's provider CHECK for every
@@ -662,6 +692,20 @@ def trigger_selftest(green_ok=False):
     case('SET LOCAL lock_timeout after another statement', lambda: lock_timeout_first("SELECT 1;\nSET LOCAL lock_timeout = '3s';\n"), False)
     case('listed DO block that grants', lambda: do_tag('20261203100000', 'DO $conv4271m1$ ... $conv4271m1$', ' GRANT SELECT ON TABLE public.x TO anon; '),
          ('AssertionError', 'DO block with a catalogue effect'))
+    # BACKLOG-4268 review: the function result model and its boundary
+    case('RETURNS TABLE at the boundary', lambda: ret_model('TABLE (give_up_after interval, give_up_min_claims integer)', RESULT_FROM),
+         ('record', 'TABLE(give_up_after interval, give_up_min_claims integer)'))
+    case('RETURNS TABLE before the boundary stops the generator', lambda: ret_model('TABLE (a integer)', '20261209110000'),
+         ('AssertionError', 'a RETURNS TABLE or SETOF function before RESULT_FROM: its result is not read; move the boundary'))
+    case('SETOF before the boundary stops the generator', lambda: ret_model('SETOF uuid', '20261207100000'),
+         ('AssertionError', 'a RETURNS TABLE or SETOF function before RESULT_FROM: its result is not read; move the boundary'))
+    case('an OUT column renamed reads a different result (the check is red)',
+         lambda: ret_model('TABLE (give_up_after interval, give_up_claims integer)', RESULT_FROM)[1]
+         == ret_model('TABLE (give_up_after interval, give_up_min_claims integer)', RESULT_FROM)[1], green_ok)
+    case('a quoted OUT column name stops the generator', lambda: ret_model('TABLE ("Give" integer)', RESULT_FROM),
+         ('AssertionError', 'an OUT column name pg_get_function_result would quote'))
+    case('SETOF and a plain type', lambda: (ret_model('SETOF uuid', RESULT_FROM), ret_model('jsonb', '20261118100000')),
+         (('uuid', 'SETOF uuid'), ('jsonb', 'jsonb')))
     bad = 0
     for label, ok, got, want in cases:
         bad += not ok
@@ -714,7 +758,8 @@ for f in MIGS:
             secdef = 'SECURITY DEFINER' in attrs
             assert re.fullmatch(r"(IMMUTABLE |STABLE |VOLATILE )?(SECURITY (DEFINER|INVOKER) )?SET SEARCH_PATH = ''", attrs), (sig, attrs)
             fact = {'md5': md5(body), 'security_definer': str(secdef).lower(), 'volatility': vol, 'language': mr.group(2).lower(),
-                    'config': 'search_path=""', 'returns': ctype(mr.group(1)), 'strict': 'false', 'leakproof': 'false', 'parallel': 'u'}
+                    'config': 'search_path=""', 'returns': ret_model(mr.group(1), v)[0], 'strict': 'false', 'leakproof': 'false', 'parallel': 'u',
+                    'result': ret_model(mr.group(1), v)[1], 'last_def': v}
             old = state['fn'].get(sig)
             if old is None:
                 pre = pre_lane_function(name)
@@ -1181,6 +1226,8 @@ def facts(st, keys):
         if x:
             for a in FN_ATTRS:
                 out[f'function {sig} {a}'] = (f'function {a}', x[a])
+            if x.get('last_def', '') >= RESULT_FROM:
+                out[f'function {sig} result'] = ('function result', x['result'])
             for r in API_ROLES:
                 out[f'function {sig} execute {r}'] = ('function execute api role', str(r in x['execute']).lower())
             out[f'function {sig} execute other roles'] = ('grants to other roles', ','.join(C(set(x['execute']) - set(API_ROLES) - {x['owner']})))
@@ -1296,13 +1343,15 @@ FINAL_KEYS = final_keys(TEN_VERSIONS, FINAL)
 # appended, never renamed. The last final covers the highest version; every final below it is FROZEN: its bytes are
 # pinned here (and in expected.json) and the generator stops if it would write them differently.
 NAMED_FINALS = [('final-249', '20261123180000'), ('final-m1', '20261203100000'), ('final-m2', '20261203110000'),
-                ('final-4273r', '20261207100000'), ('final-s3a1', '20261209100000'), ('final-s3a2', '20261209110000')]
+                ('final-4273r', '20261207100000'), ('final-s3a1', '20261209100000'), ('final-s3a2', '20261209110000'),
+                ('final-4268', '20261210100000')]
 FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45895b40c95b8f7524e047f',
           'final-m1': '53e349bb6303df75e7f900291de287b6', 'final-m2': 'a57eb4d59ec1b591e9e79f00b247188f',
-          'final-4273r': '56a66fc967dd610b9b32d32f069efddf', 'final-s3a1': '4099e0084fa460f38d8e52c3dc2f5716'}
+          'final-4273r': '56a66fc967dd610b9b32d32f069efddf', 'final-s3a1': '4099e0084fa460f38d8e52c3dc2f5716',
+          'final-s3a2': '9df1362dbb368a7626509de6663341b9'}
 FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final-m1.', 'final-m2': 'the named final final-m2.',
               'final-4273r': 'the named final final-4273r.', 'final-s3a1': 'the named final final-s3a1.',
-              'final-s3a2': 'the named final final-s3a2.'}
+              'final-s3a2': 'the named final final-s3a2.', 'final-4268': 'the named final final-4268.'}
 assert [n for n, _ in NAMED_FINALS][0] == F249 and [l for _, l in NAMED_FINALS] == sorted({l for _, l in NAMED_FINALS})
 assert NAMED_FINALS[-1][1] == VERSIONS[-1], ('the last named final does not cover the highest version; append a final', VERSIONS[-1])
 assert set(FROZEN) == {'final'} | {n for n, l in NAMED_FINALS if l < VERSIONS[-1]}, 'every final below the highest version is frozen'
@@ -1449,6 +1498,7 @@ def render(k):
                  if f'constraint {c} definition' in want and c not in MUST_TEXT_CHECKS]
     idx_rows = [row(i, want['index ' + i]) for i in keys['idx'] if IDX_CREATED[i] < IDX_KEYS_FROM]
     idxk_rows = [row(i, want['index ' + i]) for i in keys['idx'] if IDX_CREATED[i] >= IDX_KEYS_FROM]
+    fres_rows = [row('public.' + sig, want[f'function {sig} result']) for sig in keys['fn'] if f'function {sig} result' in want]
     pred_rows = [row(i, want[f'index {i} predicate']) for i in keys['idx'] if f'index {i} predicate' in want]
     cron_rows = [row(j, want['cron job ' + j]) for j in keys['cron']]
     led_rows = [row(v) for v in keys['ledger']]
@@ -1536,6 +1586,8 @@ def render(k):
             ctes[-1] = ctes[-1].replace(a, b)
     if idxk_rows:
         new += IDXKEY_CHECKS.replace('@@IDXK@@', ',\n            '.join(idxk_rows))
+    if fres_rows:
+        new += FRES_CHECKS.replace('@@FRES@@', ',\n            '.join(fres_rows))
     if new:
         ctes[-1] = ctes[-1][:-1] + new + ')'
     return head + 'WITH\n' + ',\n'.join(ctes) + '\n' + FINAL_SELECT.replace('@@LABEL@@', k)
@@ -1674,7 +1726,9 @@ CHECKS = """checks(id, kind, want, got) AS (
 )"""
 NEW_KINDS = ('trigger', 'data value', 'trigger list', 'trigger when', 'check definition text, must hold',
              # 20261203100000 on: only in the files that pin one (the earlier files keep their bytes)
-             'policy', 'policy qual text', 'policy with check text', 'foreign key delete columns', 'relation column grants')
+             'policy', 'policy qual text', 'policy with check text', 'foreign key delete columns', 'relation column grants',
+             # 20261210100000 on (RESULT_FROM): only in the files that pin a function last (re)defined from then on
+             'function result')
 # the four kinds' readings, appended to the checks of a file that pins one of them
 POLICY_CHECKS = """  UNION ALL
   SELECT 'policy ' || x.tbl || '.' || x.name, 'policy', x.want,
@@ -1708,6 +1762,12 @@ FKDEL_CHECKS = """  UNION ALL
                      JOIN pg_catalog.pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.n
                     WHERE k.conrelid = pg_catalog.to_regclass('public.' || x.tbl) AND k.conname = x.name), '')
     FROM (VALUES @@FKDEL@@) x(tbl, name, want)
+"""
+# functions last (re)defined from RESULT_FROM on: the result as pg_get_function_result prints it (OUT columns, SETOF)
+FRES_CHECKS = """  UNION ALL
+  SELECT 'function ' || substr(x.sig, 8) || ' result', 'function result', x.want,
+         pg_catalog.pg_get_function_result(pg_catalog.to_regprocedure(x.sig))
+    FROM (VALUES @@FRES@@) x(sig, want)
 """
 # indexes created from IDX_KEYS_FROM on: each key as pg_get_indexdef prints it (an expression key included)
 IDXKEY_CHECKS = """  UNION ALL

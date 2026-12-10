@@ -337,7 +337,7 @@ def folder_shared(here):
 # in its DETAIL, which no folder reads (R3 keeps it that way).
 SHARED = ('backlog-4265', 'backlog-4263-sync2-s1', 'backlog-4263-sync2-s2', 'backlog-4263-sync2-t', 'backlog-4263-sync2-n',
           'backlog-4263-sync2-erase', 'backlog-4266', 'backlog-4263-sync2-w', 'backlog-4271-m1', 'backlog-4271-m2', 'backlog-4271-w', 'backlog-4273-req',
-          'backlog-4271-s3a', 'backlog-4271-s3a-vol')
+          'backlog-4271-s3a', 'backlog-4271-s3a-vol', 'backlog-4268')
 # backlog-4271-m1 is listed with EXEMPT (below): seven of its findings are recorded, not fixed (BACKLOG-4272 K6c).
 # ---------------------------------------------------------------------------------------------------- recorded exemption
 # A recorded exemption, not a rule change: seven R4 findings in three backlog-4271-m1 stage files whose md5s are records
@@ -428,6 +428,9 @@ DBWIDE = {
     'backlog-4273-req': [],
     'backlog-4271-s3a': ['cloud_off_purge', 'cloud_account_notice_claim', 'pg_temp.purge', 'cloud_scope_erase_owners', 'pg_temp.own'],
     'backlog-4271-s3a-vol': ['cloud_off_purge'],
+    # BACKLOG-4268: the three claims and the give-up list answer for every user; pg_temp.nclaim / glist call them
+    'backlog-4268': ['ai_app_notice_claim', 'cloud_computer_move_notice_claim', 'cloud_account_notice_claim',
+                     'security_notice_gave_up_list', 'pg_temp.nclaim', 'pg_temp.glist'],
 }
 # fields of those answers that hold a count, a boolean or a fixed state word, never a row value (read from the
 # functions' RETURN statements: erase claim counts/dry_run, scrub, finish, note)
@@ -438,7 +441,9 @@ SAFE_FUNCS = {'jsonb_array_length', 'json_array_length', 'jsonb_typeof', 'json_t
               'array_length', 'length', 'char_length', 'octet_length', 'md5', 'bool_or', 'bool_and', 'exists'}
 # a folder's own helpers that return only a boolean, a key list, a SQLSTATE or a number (read from their definitions)
 SAFE_EXTRA = {'backlog-4263-sync2-erase': {'has_text'}, 'backlog-4265': {'keys65', 'state65', 'short65'},
-              'backlog-4271-s3a': {'own_is'}}
+              'backlog-4271-s3a': {'own_is'},
+              # BACKLOG-4268 (backlog-4268/gen.py FX68): listed, listed_some, ckeys and lshape return boolean only
+              'backlog-4268': {'listed', 'listed_some', 'ckeys', 'lshape'}}
 # calls that run a query text: a database-wide name inside a literal counts only as an argument of one of these
 EXECUTORS = {'call_as', 'svc', 'call', 'j'}
 SRF = {'jsonb_array_elements', 'jsonb_array_elements_text', 'json_array_elements', 'json_array_elements_text',

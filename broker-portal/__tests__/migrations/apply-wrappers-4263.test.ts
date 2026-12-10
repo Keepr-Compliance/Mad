@@ -109,6 +109,12 @@ const CASES: Array<{
     version: '20261209110000',
     name: 'backlog_4271_message_scope_storage',
   },
+  {
+    migration: 'supabase/migrations/20261210100000_backlog_4268_notice_retry.sql',
+    apply: 'supabase/tests/backlog-4268/apply-20261210100000.sql',
+    version: '20261210100000',
+    name: 'backlog_4268_notice_retry',
+  },
 ];
 
 describe.each(CASES)('apply file $apply', ({ migration, apply, version, name, lockTimeout, appliedWithout, headerAsSent }) => {

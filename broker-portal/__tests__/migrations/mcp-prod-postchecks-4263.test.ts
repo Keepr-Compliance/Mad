@@ -172,6 +172,9 @@ const ALLOWED_FUNCTIONS = new Set<string>([
   // BACKLOG-4271 S3-A part 2 (postcheck-20261209110000.sql, postcheck-final-s3a2.sql): each index key as the catalogue
   // prints it, so an expression key is read (catalogue only)
   'pg_get_indexdef',
+  // BACKLOG-4268 (postcheck-20261210100000.sql, postcheck-final-4268.sql): a function's result as the catalogue prints it
+  // (OUT columns, SETOF), for functions last defined from RESULT_FROM on (catalogue only)
+  'pg_get_function_result',
 ]);
 const ALLOWED_KEYWORDS = new Set<string>(['all', 'and', 'as', 'else', 'exists', 'filter', 'from', 'in', 'lateral', 'select', 'then', 'values', 'where']);
 /**
