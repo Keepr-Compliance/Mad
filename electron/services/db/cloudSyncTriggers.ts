@@ -253,6 +253,8 @@ export function resetSyncStateAfterRestore(db: SqlDb, now: Date = new Date()): b
     db.prepare(RESET_STATE_AFTER_RESTORE_SQL).run();
     // BACKLOG-4263 P5: an older file lacks records of emails and texts saved later: their reconcile is due now.
     db.prepare(DELETE_ALL_RECONCILE_MARKERS_SQL).run();
+    // Kept on purpose: the line above already makes the marker read as due; this delete guards against a future
+    // marker shape that keeps its status, and C-RESTORE-2 pins it (BACKLOG-4271 S3-D-1 review).
     // BACKLOG-4271 S3-D-1: the "all" level's records, marks and markers describe the older file too.
     clearScopeAfterRestore(db, tableColumns(db, "cloud_sync_scope_state").size > 0);
     db.prepare(MARK_ALL_ELIGIBLE_ENABLED_SQL).run();

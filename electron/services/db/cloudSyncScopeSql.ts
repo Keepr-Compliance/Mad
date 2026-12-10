@@ -171,12 +171,14 @@ export const SCOPE_RECONCILE_ID = "scope_reconcile";
  * the reconcile runs. A file without the scope tables (older than v86) is left as it is.
  */
 export function clearScopeAfterRestore(db: SqlDb, hasScopeTables: boolean): void {
-  if (hasScopeTables) {
-    db.prepare("DELETE FROM cloud_sync_scope_dirty").run();
-    db.prepare("DELETE FROM cloud_sync_scope_state").run();
-    db.prepare("DELETE FROM cloud_sync_scope_seen").run();
-  }
-  db.prepare(
-    `DELETE FROM cloud_sync_state WHERE entity = 'switch' AND local_id IN ('${SCOPE_GENERATION_ID}', '${SCOPE_RECONCILE_ID}')`,
-  ).run();
+  db.transaction(() => {
+    if (hasScopeTables) {
+      db.prepare("DELETE FROM cloud_sync_scope_dirty").run();
+      db.prepare("DELETE FROM cloud_sync_scope_state").run();
+      db.prepare("DELETE FROM cloud_sync_scope_seen").run();
+    }
+    db.prepare(
+      `DELETE FROM cloud_sync_state WHERE entity = 'switch' AND local_id IN ('${SCOPE_GENERATION_ID}', '${SCOPE_RECONCILE_ID}')`,
+    ).run();
+  })();
 }

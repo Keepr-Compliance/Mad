@@ -30,7 +30,7 @@ import { DEVICE_1 } from "./helpers/engine";
 import { prepareEmailInsert } from "../../db/emailSyncSql";
 import { prepareInsertMessage } from "../../db/messageImportForceSql";
 import { selectDealMessages, writeReconcileMarker, readReconcileMarker } from "../../db/cloudSyncMessagesDb";
-import { resetSyncStateAfterRestore } from "../../db/cloudSyncTriggers";
+import { prepareRestoredFile, resetSyncStateAfterRestore, restoreTimeMs } from "../../db/cloudSyncTriggers";
 import { applyMoveHere, ensureInstall } from "../../db/cloudSyncDbService";
 import { SCOPE_GENERATION_ID } from "../../db/cloudSyncScopeSql";
 import { UPSERT_SWITCH_VALUE_SQL } from "../../db/cloudSyncSql";
@@ -434,6 +434,13 @@ describe(`Keepr Cloud "all" level, local half (BACKLOG-4271 S3-D-1) [${DRIVER}]`
     expect((db.prepare("SELECT COUNT(*) AS n FROM cloud_sync_state WHERE entity = 'switch' AND local_id = 'message_reconcile'").get() as { n: number }).n).toBe(0);
     // The next pass at 'all' marks the window again (no marker any more).
     expect(applyScopeToAll(db, PROJECT, USER_A, W, NOW)).toBe(1);
+  });
+
+  it("C-RESTORE-3 (review O12): a restore records its time in memory, which the restore guard reads", () => {
+    const db = setup();
+    const at = new Date("2026-12-09T13:14:15.000Z");
+    expect(prepareRestoredFile(db, undefined, at)).toBe(true);
+    expect(restoreTimeMs()).toBe(at.getTime());
   });
 
   it("the reconcile writes are compare-and-set on the generation row: a concurrent change writes nothing", () => {
