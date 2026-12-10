@@ -1315,8 +1315,8 @@ reads every top-level statement of the eight files and stops on a statement shap
 
 ## Order (supabase/tests/backlog-4263-prod/apply-order.txt, lines 8-20)
 
-Send each apply file in this order, one call each; read its answer (the post-check's row). Lines 11-13 and 15 are already
-on production and have no file here.
+Send each apply file in this order, one call each; read its answer (the post-check's row). Lines 11-14 are already on
+production and have no file here.
 
 | Line | Version | Post-check asserts | MUST HOLD | REPORT ONLY | NAS controls |
 |---|---|---|---|---|---|
