@@ -2883,13 +2883,13 @@ BEGIN
       c2 := pg_temp.call_as(pg_temp.f('A'), 'SELECT public._mcp_scope_account()', 'authenticated');
       c3 := pg_temp.call_as(pg_temp.f('A'), format('SELECT public._mcp_scope_account_of(%L::uuid)', pg_temp.s('A')), 'mcp_reader');
       c4 := pg_temp.call_as(pg_temp.f('A'), format('SELECT public._mcp_conn_message_scope(%L::uuid)', pg_temp.s('C_OLD')), 'mcp_reader');
-      c5 := pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.mcp_authorize_view(%L, %L::bytea)', pg_temp.tx('R_OLD'), '\\x00'), 'authenticated'));
+      c5 := pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.mcp_authorize_view(%L, %L::bytea)', pg_temp.tx('R_OLD'), '\x00'), 'authenticated'));
       res := res || jsonb_build_object('CALLER1', pg_temp.pass(c1 LIKE 'ERR P0001 Unauthorized%' AND c2 LIKE 'ERR 42501%' AND c3 LIKE 'ERR 42501%' AND c4 LIKE 'ERR 42501%' AND c5 ->> 'error' = 'not_signed_in', left((jsonb_build_object('c1', left(c1, 40), 'c2', left(c2, 20), 'c3', left(c3, 20), 'c4', left(c4, 20), 'c5', c5))::text, 900)));
       RAISE EXCEPTION 'undo-unit';
     END;
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('CALLER1', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
-  RAISE EXCEPTION 'S4A_CONTROLS %', jsonb_build_object('mode', 'acclist_days_from_account', 'build', '9628ab4c91fcb90cbf8059107bdcfc2b', 'units', res)::text;
+  RAISE EXCEPTION 'S4A_CONTROLS %', jsonb_build_object('mode', 'acclist_days_from_account', 'build', '43bc10bccc6935c174c25ed5eee5913b', 'units', res)::text;
 END
 $units$;

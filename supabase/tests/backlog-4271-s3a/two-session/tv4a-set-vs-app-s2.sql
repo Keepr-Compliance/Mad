@@ -234,7 +234,7 @@ BEGIN
   seen := EXISTS (SELECT 1 FROM pg_catalog.pg_locks l WHERE l.locktype = 'advisory' AND l.objid = 4271402 AND l.granted AND l.pid <> pg_backend_pid());
   t0 := clock_timestamp();
   SET LOCAL lock_timeout = '20s';
-  a := pg_temp.j(pg_temp.call_as(v_uid, format('SELECT public.mcp_authorize_approve(%L, %L::bytea, %L, %L::bytea)', 'fx4271v4a-race-req-qa1', '\\x' || encode(sha256(convert_to('fx4271v4a-race-bind', 'UTF8')), 'hex'), 'fx4271v4a-race-nonce', '\\x' || encode(sha256(convert_to('fx4271v4a-race-code-' || clock_timestamp()::text, 'UTF8')), 'hex')), 'authenticated'));
+  a := pg_temp.j(pg_temp.call_as(v_uid, format('SELECT public.mcp_authorize_approve(%L, %L::bytea, %L, %L::bytea)', 'fx4271v4a-race-req-qa1', '\x' || encode(sha256(convert_to('fx4271v4a-race-bind', 'UTF8')), 'hex'), 'fx4271v4a-race-nonce', '\x' || encode(sha256(convert_to('fx4271v4a-race-code-' || clock_timestamp()::text, 'UTF8')), 'hex')), 'authenticated'));
   RAISE EXCEPTION 'S4A_TS_S2 %', jsonb_build_object('pair', 'set-vs-app', 'saw_session1', seen, 'waited_ms', (extract(epoch FROM clock_timestamp() - t0) * 1000)::int,
       'answer_ok', a ->> 'ok' = 'true' OR a ->> 'success' = 'true', 'error', coalesce(a ->> 'error', CASE WHEN a::text LIKE '"ERR %' THEN left(a #>> '{}', 9) END),
       'stamp_gen', (SELECT r.message_scope_generation_shown FROM public.mcp_authorization_requests r WHERE r.id = 'fx4271v4a-race-req-qv2'),

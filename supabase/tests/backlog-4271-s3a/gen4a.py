@@ -828,7 +828,7 @@ UNITS += [
          "      c2 := pg_temp.call_as(pg_temp.f('A'), 'SELECT public._mcp_scope_account()', 'authenticated');\n"
          "      c3 := pg_temp.call_as(pg_temp.f('A'), format('SELECT public._mcp_scope_account_of(%L::uuid)', pg_temp.s('A')), 'mcp_reader');\n"
          "      c4 := pg_temp.call_as(pg_temp.f('A'), format('SELECT public._mcp_conn_message_scope(%L::uuid)', pg_temp.s('C_OLD')), 'mcp_reader');\n"
-         "      c5 := pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.mcp_authorize_view(%L, %L::bytea)', pg_temp.tx('R_OLD'), '\\\\x00'), 'authenticated'));\n",
+         "      c5 := pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.mcp_authorize_view(%L, %L::bytea)', pg_temp.tx('R_OLD'), '\\x00'), 'authenticated'));\n",
          "c1 LIKE 'ERR P0001 Unauthorized%' AND c2 LIKE 'ERR 42501%' AND c3 LIKE 'ERR 42501%' AND c4 LIKE 'ERR 42501%' AND c5 ->> 'error' = 'not_signed_in'",
          "jsonb_build_object('c1', left(c1, 40), 'c2', left(c2, 20), 'c3', left(c3, 20), 'c4', left(c4, 20), 'c5', c5)"),
 ]
@@ -1174,11 +1174,11 @@ SELECT 'S4A_TS_TEARDOWN ' || jsonb_build_object(
   'prior_requires_cloud', (SELECT (m ->> 'prior_requires_cloud')::boolean FROM t_prior),
   'requires_cloud', (SELECT s.connect_requires_cloud FROM public.mcp_settings s WHERE s.id))::text AS result;
 """)
-_CODE = "'\\\\x' || encode(sha256(convert_to('fx4271v4a-race-code-' || clock_timestamp()::text, 'UTF8')), 'hex')"
+_CODE = "'\\x' || encode(sha256(convert_to('fx4271v4a-race-code-' || clock_timestamp()::text, 'UTF8')), 'hex')"
 TS_CALL = {
-    'approve': f"format('SELECT public.mcp_authorize_approve(%L, %L::bytea, %L, %L::bytea)', '{RACE_REQ['QA']}', '\\\\x' || encode({RACE_BIND}, 'hex'), '{RACE_NONCE}', {_CODE})",
-    'view': f"format('SELECT public.mcp_authorize_view(%L, %L::bytea)', '{RACE_REQ['QV']}', '\\\\x' || encode({RACE_BIND}, 'hex'))",
-    'view2': f"format('SELECT public.mcp_authorize_view(%L, %L::bytea)', '{RACE_REQ['QV2']}', '\\\\x' || encode({RACE_BIND}, 'hex'))",
+    'approve': f"format('SELECT public.mcp_authorize_approve(%L, %L::bytea, %L, %L::bytea)', '{RACE_REQ['QA']}', '\\x' || encode({RACE_BIND}, 'hex'), '{RACE_NONCE}', {_CODE})",
+    'view': f"format('SELECT public.mcp_authorize_view(%L, %L::bytea)', '{RACE_REQ['QV']}', '\\x' || encode({RACE_BIND}, 'hex'))",
+    'view2': f"format('SELECT public.mcp_authorize_view(%L, %L::bytea)', '{RACE_REQ['QV2']}', '\\x' || encode({RACE_BIND}, 'hex'))",
     'lower': "format('SELECT to_jsonb(public.set_my_cloud_message_scope(%L::uuid, NULL::uuid, %L, NULL::integer, NULL::integer, NULL::integer))', v_uid, 'deal')",
     'off': "format('SELECT to_jsonb(public.set_my_cloud_autosave(%L::uuid, false, NULL::integer, NULL::uuid))', v_uid)",
 }
@@ -1515,6 +1515,9 @@ def static_problems(outs):
             bad.append(f'{rel}: transaction control')
         if re.search(r'@(?!example\.test)[a-z0-9-]+\.[a-z]', t):
             bad.append(f'{rel}: an address that is not @example.test')
+        # a bytea literal written '\\x...' (two backslashes) is the escape format, not hex: a wrong binding or code
+        if "'" + chr(92) * 2 + "x" in t:
+            bad.append(f'{rel}: a doubled backslash before x in a bytea literal')
         if re.search(r"mcp_authorization_requests r WHERE r\.id = pg_temp\.f\(|'request_id'\)::uuid", t):
             bad.append(f'{rel}: a request id typed as uuid')
         # a stage that applies this migration after the fixture must create the post-migration helpers after it
@@ -1621,7 +1624,8 @@ def selftest(green_ok=False):
             ('the rollback reads a table before it refuses', f'{REL}/rollback-{V}.sql',
              '  -- bodies first: a database without', "  PERFORM 1 FROM public.mcp_connections c WHERE c.message_text_days_max > 0;\n  -- bodies first: a database without"),
             ('a stage without its guard', f'{REL}/harness-v4a-controls-fix.sql', 'TEST DATABASE ONLY', 'TEST DB'),
-            ('a committing file not declared', f'{REL}/two-session/tv4a-setup.sql', 'ONE call that COMMITS', 'ONE call')]
+            ('a committing file not declared', f'{REL}/two-session/tv4a-setup.sql', 'ONE call that COMMITS', 'ONE call'),
+            ('a doubled backslash in a bytea literal', f'{REL}/two-session/tv4a-app-vs-set-s1.sql', "'" + chr(92) + "x' || encode", "'" + chr(92) * 2 + "x' || encode")]
     for name, p, a, b in muts:
         t = dict(OUTS)
         if a not in t[p]:
