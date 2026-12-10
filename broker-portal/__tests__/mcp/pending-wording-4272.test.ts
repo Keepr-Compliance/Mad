@@ -48,7 +48,7 @@ describe('the pending-wording registry', () => {
     expect(SOURCES.map(([f]) => f)).toContain(REGISTRY);
   });
 
-  it('holds exactly P1 (computer_not_active), P4 (the connect e-mail todos line) and K9-1..4 (the move e-mail)', () => {
+  it('holds exactly P1 (computer_not_active), P4 (the connect e-mail todos line), K9-1..4 (the move e-mail) and N-LATE (the late sentence)', () => {
     expect(ENTRIES.map(([k, e]) => [k, e.id])).toEqual([
       ['computer_not_active', 'P1'],
       ['connect_email_can_change_todos', 'P4'],
@@ -56,6 +56,7 @@ describe('the pending-wording registry', () => {
       ['move_email_moved', 'K9-2'],
       ['move_email_if_you', 'K9-3'],
       ['move_email_if_not_you', 'K9-4'],
+      ['notice_late', 'N-LATE'], // BACKLOG-4268
     ]);
     for (const [, e] of ENTRIES) expect(e.text.length).toBeGreaterThan(20);
   });
@@ -73,6 +74,7 @@ describe('the pending-wording registry', () => {
     ['move_email_moved', 'lib/email/templates/cloud-computer-moved.ts'],
     ['move_email_if_you', 'lib/email/templates/cloud-computer-moved.ts'],
     ['move_email_if_not_you', 'lib/email/templates/cloud-computer-moved.ts'],
+    ['notice_late', 'lib/email/templates/notice-late.ts'],
   ])('%s is read from the registry in exactly one place: %s', (key, place) => {
     expect(filesWith(`PENDING_WORDING.${key}`)).toEqual([place]);
   });
@@ -94,6 +96,21 @@ describe('the pending-wording registry', () => {
     );
     expect(move.text).toContain(`\n${PENDING_WORDING.move_email_if_you.text}\n`);
     expect(move.text).toContain(`\n${PENDING_WORDING.move_email_if_not_you.text}\n`);
+    // BACKLOG-4268: the late sentence is the first line of a late e-mail (right after the heading), never on time
+    const lateLine = PENDING_WORDING.notice_late.text;
+    expect(mail.text).not.toContain(lateLine);
+    expect(move.text).not.toContain(lateLine);
+    const lateMail = buildAiAppConnectedEmail({
+      provider: 'anthropic',
+      replaced: false,
+      connectedAt: '2026-11-18T14:05:56.767534+00:00',
+      portalOrigin: 'https://portal.example.test',
+      canChangeTodos: false,
+      late: true,
+    });
+    const lateMove = buildCloudComputerMovedEmail({ movedAt: '2026-11-23T09:41:07.123456+00:00', portalOrigin: 'https://portal.example.test', late: true });
+    expect(lateMail.text.startsWith(`${lateMail.subject}\n\n${lateLine}\n\n`)).toBe(true);
+    expect(lateMove.text.startsWith(`${lateMove.subject}\n\n${lateLine}\n\n`)).toBe(true);
   });
 });
 
