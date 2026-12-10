@@ -8,13 +8,15 @@
  *
  * The filters are the report's own unless the person changed them on this page
  * (the URL then carries them). Save changes, Share and Delete are offered by
- * level; Reassign when broker_report_def_get says reassign_available (an IT
+ * level (Save changes is gray and disabled until the filters or sort differ from
+ * the saved ones); Reassign when broker_report_def_get says reassign_available (an IT
  * admin, or an admin when the brokerage has no IT admin, when the owner is gone).
  */
 
 import { requireDefinitionAccess, DEFINITION_DATASET } from '@/lib/reports/definitions/server';
 import { loadSubmissionsReport } from '@/lib/reports/datasets/submissions';
 import {
+  definitionChanged,
   definitionReportPath,
   filtersToViewState,
   resolveDefinitionFilters,
@@ -38,6 +40,7 @@ export default async function SharedReportPage({ params, searchParams }: PagePro
   const filters = resolveDefinitionFilters(await searchParams, definition.definition);
   const data = await loadSubmissionsReport(caller, filters, definition.id);
   const current = filtersToViewState(filters);
+  const changed = definitionChanged(filters, definition.definition);
 
   return (
     <SubmissionsReportBody
@@ -61,6 +64,7 @@ export default async function SharedReportPage({ params, searchParams }: PagePro
             updatedAt={definition.updatedAt}
             level={definition.level}
             current={current}
+            changed={changed}
           />
           <BrokerReportShareButton defId={definition.id} name={definition.name} orgName={orgName} level={definition.level} />
           <DeleteReportButton defId={definition.id} name={definition.name} level={definition.level} />
