@@ -381,10 +381,9 @@ def compose(with_mutants=True, only=None):
 
 
 def apply_trial(path, brk):
-    """the apply file without BEGIN/COMMIT, then a RAISE that reports whether the post-check passed"""
+    """the apply file (it carries no BEGIN/COMMIT of its own), then a RAISE that reports whether the post-check passed"""
     a = open(path).read()
-    assert a.count('\nBEGIN;\n') == 1 and a.count('\nCOMMIT;\n') == 1
-    a = a.replace('\nBEGIN;\n', '\n').replace('\nCOMMIT;\n', '\n')
+    assert '\nBEGIN;\n' not in a and '\nCOMMIT;\n' not in a
     if brk:
         m = "'" + OFFLINE_MD5[READER] + "'"
         assert a.count(m) == 1
