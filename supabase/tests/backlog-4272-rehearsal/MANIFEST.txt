@@ -121,11 +121,11 @@ BF3 cron | submission-sweep | 41 * * * * | command from supabase/migrations/2026
 D3/D4 mutant | public.cloud_tombstone(uuid,uuid,text,uuid[]) from line 23 | body md5 d687b1d11184ec4ebb519d12935b5fd1 -> 44e20bcf0af4d320389c4aab9c7df5d8
 D5 mutant | public._learn_pilot_report_invalid(jsonb) from 20261112130000 | body md5 44f347d28af224b4b9675beb1b422eb2 -> 209aee666b69bb1e21a03730a0871250
 old-desktop | release body md5 0c0114b0e98d4ee3f9d473d94c79652a | m1 md5 7a1ed3b736ac3c8f01d23f31ec31345e | m2 md5 e09f59d9e82b8c0c27c9fe5ad23a41eb | m3 md5 00b298eaa959215493e35eee7d95501a
-old-desktop fixture | supabase/tests/backlog-4263-pr11/harness-11a.sql:290-300 (auth.users, public.users, organizations, organization_members, organization_plans rows; session_replication_role replica)
-old-desktop fixture | supabase/tests/backlog-4263-pr11/harness-11a.sql:331-338 (uploading submissions, one attachment with local_attachment_id)
-old-desktop fixture | supabase/tests/backlog-4263-pr11/harness-11a.sql:41-60 (calls as the agent: request.jwt.claims, SET LOCAL ROLE authenticated)
+old-desktop fixture | supabase/tests/backlog-4263-pr11/harness-11a.sql:286-299 (auth.users, public.users, organizations, organization_members, organization_plans rows; session_replication_role replica, then origin)
+old-desktop fixture | supabase/tests/backlog-4263-pr11/harness-11a.sql:332-338 (uploading submissions, one attachment with local_attachment_id)
+old-desktop fixture | supabase/tests/backlog-4263-pr11/harness-11a.sql:44-60 (calls as the agent: request.jwt.claims, SET LOCAL ROLE authenticated, RESET ROLE)
 old-desktop fixture | supabase/tests/backlog-3968/probe.sql:38-44 (submission_messages rows: email/email, sms/text, email/text, external_id)
-old-desktop fixture | supabase/migrations/20260929120000_backlog_3607_checklist_add_remove.sql:422-436 (the parent version the carry reads: same org, local transaction, submitter, version n-1)
+old-desktop fixture | supabase/migrations/20260929120000_backlog_3607_checklist_add_remove.sql:422-437 (the parent version the carry reads: same org, local transaction, submitter, version n-1)
 
 ## outputs
 PREDICTIONS.txt | f3a04c2462ca769442c2d2eb2c329f50 | 106624 bytes

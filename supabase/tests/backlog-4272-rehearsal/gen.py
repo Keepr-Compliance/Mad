@@ -763,11 +763,11 @@ OD_MUTANTS = [('m1', "THEN 1 END;", "THEN 1 ELSE 1 END;", ['new_columns']),
               ('m3', "(m.channel IS DISTINCT FROM 'email' OR COALESCE(m.message_type, 'email') <> 'email')", "m.channel <> 'email'",
                ['answer', 'members'])]
 OD_FIXTURE_CITES = [
-    'supabase/tests/backlog-4263-pr11/harness-11a.sql:290-300 (auth.users, public.users, organizations, organization_members, organization_plans rows; session_replication_role replica)',
-    'supabase/tests/backlog-4263-pr11/harness-11a.sql:331-338 (uploading submissions, one attachment with local_attachment_id)',
-    'supabase/tests/backlog-4263-pr11/harness-11a.sql:41-60 (calls as the agent: request.jwt.claims, SET LOCAL ROLE authenticated)',
+    'supabase/tests/backlog-4263-pr11/harness-11a.sql:286-299 (auth.users, public.users, organizations, organization_members, organization_plans rows; session_replication_role replica, then origin)',
+    'supabase/tests/backlog-4263-pr11/harness-11a.sql:332-338 (uploading submissions, one attachment with local_attachment_id)',
+    'supabase/tests/backlog-4263-pr11/harness-11a.sql:44-60 (calls as the agent: request.jwt.claims, SET LOCAL ROLE authenticated, RESET ROLE)',
     'supabase/tests/backlog-3968/probe.sql:38-44 (submission_messages rows: email/email, sms/text, email/text, external_id)',
-    'supabase/migrations/20260929120000_backlog_3607_checklist_add_remove.sql:422-436 (the parent version the carry reads: same org, local transaction, submitter, version n-1)',
+    'supabase/migrations/20260929120000_backlog_3607_checklist_add_remove.sql:422-437 (the parent version the carry reads: same org, local transaction, submitter, version n-1)',
 ]
 
 
