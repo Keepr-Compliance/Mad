@@ -153,3 +153,30 @@ export function clearScopeForUser(db: SqlDb, projectRef: string, userId: string)
     db.prepare("DELETE FROM cloud_sync_scope_dirty WHERE owner_user_id = ?").run(userId);
   })();
 }
+
+// ---------------------------------------------------------------- S3-D-1: two 'switch' rows of one user, and the restore clear
+//
+//   'switch' / 'scope_generation'  the last scope_generation the "all" step acted on: cloud_version = generation.
+//                                  Absent = never seen (a gap). Same no-migration rule as messages_upload.
+//   'switch' / 'scope_reconcile'   when the "all" reconcile last ran: last_status 'ok' | 'failed' | 'due_more' | 'held',
+//                                  cloud_version = failed runs in a row, updated_at = the run. Absent = due.
+
+export const SCOPE_GENERATION_ID = "scope_generation";
+export const SCOPE_RECONCILE_ID = "scope_reconcile";
+
+/**
+ * After this database was replaced by a restored copy (called inside resetSyncStateAfterRestore's transaction): the
+ * file's "all" records describe what an older file uploaded, so every user's scope records, marks and "level all"
+ * markers go, and the generation and reconcile rows go, so the next pass at "all" re-marks every row in the window and
+ * the reconcile runs. A file without the scope tables (older than v86) is left as it is.
+ */
+export function clearScopeAfterRestore(db: SqlDb, hasScopeTables: boolean): void {
+  if (hasScopeTables) {
+    db.prepare("DELETE FROM cloud_sync_scope_dirty").run();
+    db.prepare("DELETE FROM cloud_sync_scope_state").run();
+    db.prepare("DELETE FROM cloud_sync_scope_seen").run();
+  }
+  db.prepare(
+    `DELETE FROM cloud_sync_state WHERE entity = 'switch' AND local_id IN ('${SCOPE_GENERATION_ID}', '${SCOPE_RECONCILE_ID}')`,
+  ).run();
+}

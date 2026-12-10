@@ -49,6 +49,8 @@ export const KNOWN_ENVELOPE_ERRORS = [
   // BACKLOG-4263 P5 (migration 20261123130000): the content paths while cloud_release_switches.messages_upload is
   // false, /*GATE:upload:messages*/ :78-80.
   "feature_off",
+  // BACKLOG-4271 S3-D-1 (migration 20261209100000): turn-on while a batched turn-off delete runs, /*SET:purge_pending*/.
+  "purge_pending",
 ] as const;
 
 export type CallResult =
