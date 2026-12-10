@@ -37,21 +37,24 @@ const put = (rel: string, content = "x") => {
   writeFileSync(path.join(app, rel), content);
 };
 
-// Packed in a child process: createPackage resolves on the write stream's "finish",
-// and in this process the handle on app.asar stayed open on Windows, so the file
-// could not be removed (unlink succeeded, rmdir then failed ENOTEMPTY). A child's
-// handles are gone when it exits.
+// Packed in a child process that exits on its own. @electron/asar's createPackage
+// resolves on `out.end()` WITHOUT waiting for the write stream's "finish", so the
+// archive's last bytes can still be queued when it resolves; calling process.exit()
+// then drops them and the checker reads zeros. Node exits naturally only when no
+// write is pending and the file is closed, so the archive is complete on exit.
+// Packing in this process instead left a handle on app.asar open on Windows, so the
+// file could not be removed (unlink succeeded, rmdir then failed ENOTEMPTY).
 const ASAR_PKG = path.resolve(__dirname, "..", "..", "node_modules", "@electron", "asar");
 function packAsar(pkg: object) {
   const src = path.join(root, "asar-src");
   mkdirSync(src, { recursive: true });
   writeFileSync(path.join(src, "package.json"), JSON.stringify(pkg));
-  const code = `require(${JSON.stringify(ASAR_PKG)}).createPackage(process.argv[1], process.argv[2]).then(() => process.exit(0), (e) => { console.error(e); process.exit(1); });`;
+  const code = `require(${JSON.stringify(ASAR_PKG)}).createPackage(process.argv[1], process.argv[2]).catch((e) => { console.error(e); process.exit(1); });`;
   const r = spawnSync(process.execPath, ["-e", code, src, path.join(app, "resources", "app.asar")], {
     encoding: "utf8",
     env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
   });
-  if (r.status !== 0) throw new Error(`packing app.asar failed: ${r.stderr}`);
+  if (r.status !== 0) throw new Error(`packing app.asar failed (status ${r.status}, signal ${r.signal}, error ${r.error}): ${r.stderr}`);
 }
 
 const run = (channel: string) => spawnSync(process.execPath, [SCRIPT, app, channel], { encoding: "utf8" });
