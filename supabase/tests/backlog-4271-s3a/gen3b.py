@@ -1471,6 +1471,41 @@ def report(raw, stage, fix_raw=None):
         ok = (r.get('tomb') == OLD_MD5[TOMB_SIG] and r.get('list') == OLD_MD5[LIST_SIG] and r.get('writer') is False
               and r.get('v3a') is want_v3a and (r.get('ledger') or []) == (['20261209100000'] if want_v3a else []))
         return ok, (f'OK {stage}' if ok else f'NOT OK {stage}: {r}')
+    if stage == 'dry-partb':
+        if st != 'P0001' or not text.startswith('S3B_DRY {'):
+            return False, f'NOT OK {stage}: {st} {text[:300]}'
+        try:
+            d = json.loads(text[len('S3B_DRY '):])
+        except ValueError:
+            return False, f'NOT OK {stage}: answer is not complete JSON'
+        bad = []
+        halves = d.get('halves') or {}
+        for p_, (_a, _b, _e, _c, commits, _x, _l) in TSB_PAIRS.items():
+            for w in (1, 2):
+                r = halves.get(f'{p_}-s{w}')
+                if r is None:
+                    bad.append(f'{p_}-s{w} missing'); continue
+                if commits and w == 1:
+                    pre, mk = 'returned ', ''
+                else:
+                    pre, mk = 'P0001 ', f'S3B_TS_S{w} '
+                if not r.startswith(pre + mk + '{'):
+                    bad.append(f'{p_}-s{w}: {r[:160]}'); continue
+                try:
+                    j = json.loads(r[len(pre + mk):])
+                except ValueError:
+                    bad.append(f'{p_}-s{w}: not complete JSON'); continue
+                if not j.get('answer_ok') or j.get('ids_null') or j.get('pair') != p_:
+                    bad.append(f'{p_}-s{w}: {j}')
+        td = d.get('teardown') or ''
+        try:
+            t = json.loads(td[len('S3B_TS_TEARDOWN '):]) if td.startswith('S3B_TS_TEARDOWN {') else None
+        except ValueError:
+            t = None
+        if not t or not (t.get('users') == 0 and t.get('messages') == 0 and t.get('runs') == 0 and isinstance(t.get('prior_upload'), bool)
+                         and t.get('messages_upload') == t.get('prior_upload') and t.get('messages_all') == t.get('prior_all')):
+            bad.append(f'teardown: {td[:200]}')
+        return (not bad), (f'OK {stage}: 22 halves answered, teardown clean' if not bad else f'NOT OK {stage}: {bad[:4]}')
     if stage == 'pc-clean':
         ok = st == 'P0001' and text.startswith('S3B_PC pc-clean passed')
         return ok, (f'OK {stage}' if ok else f'NOT OK {stage}: {st} {text[:300]}')
@@ -1540,6 +1575,90 @@ for _p in TSB_PAIRS:
         OUTS[f'{REL}/two-session/tsb-{_p}-s{_w}.sql'] = tsb_session(_p, _w)
 for _p, _t in CAP_FILES.items():
     OUTS[f'{REL}/{_p}'] = _t
+# ------------------------------------------------------------------------------------------------ part B dry pass
+# One rolled-back stage that runs, after both apply texts, the race setup, every session half of the 11 pairs in order and
+# the teardown, each taken from the REAL file's bytes with these listed substitutions only:
+#   every file: its head (comment lines and guard) and its helper prefix (HELPERS + both fixture helper blocks) are dropped
+#     (the stage carries them once: one guard, one helper prefix);
+#   a session half: 'DO $ts$' -> a pg_temp function (so its closing RAISE is caught per half), its waits bounded to
+#     0 seconds, and a committing half's final SELECT of fx.c1 dropped (the wrapper reads fx.c1);
+#   the teardown: its final SELECT of S3B_TS_TEARDOWN is kept as a temp table the stage reads at the end.
+# Each half runs in its own subtransaction: a rolled-back half is undone, a committing half's effects stay (as they would).
+# It CANNOT show: waits, blocked_on, lock order or any overlap between the two sessions (they run one after the other,
+# session 1 undone before session 2 except for the two committing pairs), so session 2's answers are those of a call
+# without its partner (erase answers aged 1, not 0 or skipped); nor the committed outcome under real concurrency.
+PREFIX = rd(A.HELPERS) + A.FIXTURE.split('DO $fx$')[0] + FX3B.split('DO $fx3b$')[0]
+
+
+def _body_after_prefix(t):
+    once(t, PREFIX, 'helper prefix')
+    return t[t.index(PREFIX) + len(PREFIX):]
+
+
+def _sub(t, a, b, n):
+    assert t.count(a) == n, ('dry substitution', a[:50], t.count(a), n)
+    return t.replace(a, b)
+
+
+DRY_HALVES = []
+for _i, _p in enumerate(TSB_PAIRS):
+    for _w in (1, 2):
+        _real = OUTS[f'{REL}/two-session/tsb-{_p}-s{_w}.sql']
+        _b = _body_after_prefix(_real)
+        _commits = TSB_PAIRS[_p][4] and _w == 1
+        _d = _sub(_b, 'DO $ts$\n', f'CREATE FUNCTION pg_temp.dry_{_i}_{_w}() RETURNS void LANGUAGE plpgsql AS $ts$\n', 1)
+        for _iv in ("interval '15 seconds'", "interval '3 seconds'"):
+            _d = _d.replace(_iv, "interval '0 seconds'")
+        assert _d.count("interval '0 seconds'") == 1 and "interval '15 seconds'" not in _d and "interval '3 seconds'" not in _d, (_p, _w)
+        if _commits:
+            _d = _sub(_d, "SELECT 'S3B_TS_C1 ' || current_setting('fx.c1') AS result;\n", '', 1)
+        DRY_HALVES.append((_p, _w, _commits, _real, _d))
+
+
+def _undo_half(i, w, commits, d, b):
+    """the real body back from the dry text by reversing the listed substitutions: proves no other byte differs"""
+    u = d.replace(f'CREATE FUNCTION pg_temp.dry_{i}_{w}() RETURNS void LANGUAGE plpgsql AS $ts$\n', 'DO $ts$\n')
+    u = u.replace("interval '0 seconds'", "interval '15 seconds'" if "interval '15 seconds'" in b else "interval '3 seconds'")
+    if commits:
+        u += "SELECT 'S3B_TS_C1 ' || current_setting('fx.c1') AS result;\n"
+    return u
+
+
+for _n, (_p, _w, _c, _real, _d) in enumerate(DRY_HALVES):
+    _b = _body_after_prefix(_real)
+    assert _undo_half(_n // 2, _w, _c, _d, _b) == _b, ('dry half drifted from the real file', _p, _w)
+_TD_HEAD = A.GUARD
+DRY_TD_REAL = OUTS[f'{REL}/two-session/tsb-teardown.sql']
+_td = DRY_TD_REAL[DRY_TD_REAL.index(A.GUARD.replace('harness-s3a refuses', 'harness-s3b refuses').replace('$guard4271s3a$', '$guard4271s3b$')) +
+                  len(A.GUARD.replace('harness-s3a refuses', 'harness-s3b refuses').replace('$guard4271s3a$', '$guard4271s3b$')):]
+DRY_TD = _sub(_td, "SELECT 'S3B_TS_TEARDOWN ' ||", "CREATE TEMP TABLE t_drytd ON COMMIT DROP AS SELECT 'S3B_TS_TEARDOWN ' ||", 1)
+assert DRY_TD.replace("CREATE TEMP TABLE t_drytd ON COMMIT DROP AS SELECT 'S3B_TS_TEARDOWN ' ||", "SELECT 'S3B_TS_TEARDOWN ' ||") == _td
+DRY_SETUP = _body_after_prefix(OUTS[f'{REL}/two-session/tsb-setup.sql'])
+DRY = (head('dry-partb', 'part B dry pass (rolled back): both apply texts, the race setup, all 22 session halves in solo mode, the teardown; '
+            'every piece is the real file\'s text with the listed substitutions (gen3b.py "part B dry pass")')
+       + APPLY_A + '\n' + APPLY + '\n' + PREFIX + 'CREATE TEMP TABLE t_dry (n int, label text, r text) ON COMMIT DROP;\n' + DRY_SETUP
+       + ''.join(d + f"""DO $w$
+DECLARE r text;
+BEGIN
+  PERFORM set_config('fx.c1', '', true);
+  BEGIN
+    PERFORM pg_temp.dry_{n // 2}_{w}();
+    r := 'returned ' || coalesce(current_setting('fx.c1', true), '');
+  EXCEPTION WHEN OTHERS THEN r := SQLSTATE || ' ' || SQLERRM;
+  END;
+  INSERT INTO pg_temp.t_dry VALUES ({n}, '{p}-s{w}', r);
+END
+$w$;
+""" for n, (p, w, c, _r, d) in enumerate(DRY_HALVES))
+       + DRY_TD
+       + """DO $fin$
+BEGIN
+  RAISE EXCEPTION 'S3B_DRY %', jsonb_build_object('halves', (SELECT jsonb_object_agg(t.label, left(t.r, 700)) FROM pg_temp.t_dry t),
+                                                 'teardown', (SELECT x.result FROM pg_temp.t_drytd x))::text;
+END
+$fin$;
+""")
+OUTS[f'{REL}/harness-s3b-dry-partb.sql'] = DRY
 OUTS[f'{REL}/README-v3b.md'] = readme()
 COMMITTING = (['two-session/tsb-setup.sql', 'two-session/tsb-teardown.sql', 'cap-erase/cap-setup.sql', 'cap-erase/cap-teardown.sql']
               + [f'two-session/tsb-{n}-s1.sql' for n in TSB_COMMIT])
@@ -1647,6 +1766,21 @@ def selftest(green_ok=False):
     assert b05l != b05
     cases.append(('pc: the REAL b05 shape plus a ledger entry read as pc-index-owner-only', report(b05l, 'pc-index-owner-only')[0], False))
     cases.append(('pc: the REAL b05 shape plus a ledger entry read as pc-clean', report(b05l, 'pc-clean')[0], False))
+    def dry(**over):
+        h = {}
+        for p_, v in TSB_PAIRS.items():
+            for w in (1, 2):
+                j = {'pair': p_, 'answer_ok': True, 'ids_null': False}
+                h[f'{p_}-s{w}'] = ('returned ' if v[4] and w == 1 else f'P0001 S3B_TS_S{w} ') + json.dumps(j)
+        h.update(over)
+        return env('S3B_DRY ' + json.dumps({'halves': h, 'teardown': 'S3B_TS_TEARDOWN ' + json.dumps(
+            {'users': 0, 'messages': 0, 'runs': 0, 'prior_upload': False, 'prior_all': False, 'messages_upload': False, 'messages_all': False})}))
+    cases.append(('dry-partb all halves', report(dry(), 'dry-partb')[0], True))
+    cases.append(('dry-partb a half with a missing helper', report(dry(**{'scope-vs-deal-s1': 'P0001 x', 'scope-vs-deal-s2': '42883 function pg_temp.ws(jsonb) does not exist'}), 'dry-partb')[0], False))
+    cases.append(('dry-partb a committing half that raised', report(dry(**{'arm-then-deal-s1': 'XX000 boom'}), 'dry-partb')[0], False))
+    cases.append(('dry-partb a refused call', report(dry(**{'off-vs-scope-s2': 'P0001 S3B_TS_S2 ' + json.dumps({'pair': 'off-vs-scope', 'answer_ok': False})}), 'dry-partb')[0], False))
+    cases.append(('dry-partb an answer without a stored row', report(dry(**{'erase-then-resend-s2': 'P0001 S3B_TS_S2 ' + json.dumps({'pair': 'erase-then-resend', 'answer_ok': True, 'ids_null': True})}), 'dry-partb')[0], False))
+    cases.append(('dry-partb committed', report('[{"line": "SET"}]\nkt-sql: HTTP 200\n', 'dry-partb')[0], False))
     cases.append(('pc-clean passed', report(env('S3B_PC pc-clean passed'), 'pc-clean')[0], True))
     cases.append(('pc-index-owner-only not refused', report(env('S3B_PC pc-index-owner-only passed'), 'pc-index-owner-only')[0], False))
     real24 = REAL_P24_R0 + '\n'

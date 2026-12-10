@@ -2,7 +2,7 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS (roles.FRAGMENTS read under their block's role) and the
 # erase harness as composed; owners from the migrations up to 20261207100000
-files 534
+files 535
 statements 490
 wrong_role 0
 migration_wrong_role 0
@@ -933,6 +933,7 @@ input 5a519f2f261dc7a98d21dd6a95adac7c supabase/tests/backlog-4271-s3a/harness-s
 input 4a3d34fbe5e72b5ec94a58818fd68b64 supabase/tests/backlog-4271-s3a/harness-s3b-controls-w_no_owner.sql
 input f2ae2e9d2ac96401610527d7c815e739 supabase/tests/backlog-4271-s3a/harness-s3b-controls-window_from_row.sql
 input 4606b8f6c7d348feb85cb2f3169efa8b supabase/tests/backlog-4271-s3a/harness-s3b-controls-window_one_channel.sql
+input f64e3823e2c7a0e7b7178739e705f12a supabase/tests/backlog-4271-s3a/harness-s3b-dry-partb.sql
 input 8eb3f7eb392cc6adcb9bb2ec5810c36f supabase/tests/backlog-4271-s3a/harness-s3b-pc-clean.sql
 input 64ee7bed38e337a94f44ab6a9116f89c supabase/tests/backlog-4271-s3a/harness-s3b-pc-index-owner-only.sql
 input f7fd2fdb271cb07c80d1d4f16183f3e4 supabase/tests/backlog-4271-s3a/harness-s3b-r0.sql
