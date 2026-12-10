@@ -1271,7 +1271,12 @@ def read_probe(raw):
         return [(False, 'answer', 'probe result is not an object')]
     out = []
     for k, w in PROBE_WANT.items():
-        out.append((res.get(k) == w, k, f'{json.dumps(res.get(k))[:300]} (predicted {json.dumps(w)})'))
+        g = res.get(k)
+        if k == 'replica' and isinstance(g, str) and g.startswith('permission denied to set parameter'):
+            # this user cannot set replica, so no step of a call can either: recorded, not a failure
+            out.append((True, k, f'MEASURE: {g[:200]} (replica cannot be set by this user; no call step can set it either)'))
+            continue
+        out.append((g == w, k, f'{json.dumps(g)[:300]} (predicted {json.dumps(w)})'))
     return out
 
 
@@ -2590,6 +2595,9 @@ def selftest(green_ok=False):
     case('probe: the second firing found nothing', all_ok(read_probe(pw({**PROBE_WANT, 'second': 'no error'}))), False)
     case('probe: the first firing found nothing', all_ok(read_probe(pw({**PROBE_WANT, 'first': 'no error'}))), False)
     case('probe: trigger not deferred', all_ok(read_probe(pw({**PROBE_WANT, 'catalog': {**SEAL_ARMED, 'initdeferred': False}}))), False)
+    case('probe: replica refused to this user (MEASURE)', all_ok(read_probe(pw({**PROBE_WANT, 'replica': 'permission denied to set parameter "session_replication_role"'}))), True)
+    case('probe: replica firing found nothing', all_ok(read_probe(pw({**PROBE_WANT, 'replica': 'no error'}))), False)
+    case('probe: role left at replica', all_ok(read_probe(pw({**PROBE_WANT, 'role_after': 'replica'}))), False)
     case('probe: success-shaped answer', all_ok(read_probe(pw({}, '200'))), False)
     case('probe: refused', all_ok(read_probe(json.dumps({'message': f'ERROR: {REFUSED_TAG}x'}) + '\nkt-sql: HTTP 400\n')), False)
     case('c0: old-desktop probe as another user', all_ok(read_call('c0', answer(edit(g0, 'odprobe', lambda s: s['v'].update(user_after='authenticated'))))), False)
