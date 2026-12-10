@@ -5,7 +5,7 @@
  *    active. The six pairs are typed here from the coordinator's production read, independently of gen.py, so a
  *    changed schedule in the generator turns this red even though the generator's own outputs stay self-consistent.
  * 2. Every generated rolled-back call starts with the seal, exactly once, before any other statement; the seal probe
- *    starts with the identical text; no call text holds SET CONSTRAINTS.
+ *    ends with the identical text and holds no result RAISE; no call text holds SET CONSTRAINTS.
  */
 
 import { readFileSync } from 'fs';
@@ -41,6 +41,11 @@ const sealOf = (t: string): string => {
   const b = body(t);
   const end = b.indexOf('\n$r4272_seal$;\n');
   return end < 0 ? '' : b.slice(0, end + '\n$r4272_seal$;\n'.length);
+};
+const sealIn = (t: string): string => {
+  const start = t.indexOf('DO $r4272_seal$\n');
+  const end = t.indexOf('\n$r4272_seal$;\n');
+  return start < 0 || end < 0 ? '' : t.slice(start, end + '\n$r4272_seal$;\n'.length);
 };
 
 describe('BACKLOG-4272 rehearsal: scheduled-job set', () => {
@@ -78,7 +83,9 @@ describe('BACKLOG-4272 rehearsal: commit seal', () => {
     expect(seal0).toContain('DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pg_temp.r4272_seal_fn()');
     expect(seal0).toContain("RAISE EXCEPTION 'R4272_SEAL: this call never commits';");
     expect(seal0.match(/INSERT INTO pg_temp\.r4272_seal_t/g)).toHaveLength(1);
-    expect(seal0).not.toContain('EXCEPTION WHEN');
+    expect(seal0.match(/EXCEPTION WHEN/g)).toHaveLength(1);
+    expect(seal0).toContain("RAISE EXCEPTION 'R4272_REFUSED seal: %', SQLERRM;");
+    expect(seal0).not.toContain('R4272_RESULT');
   });
 
   it.each(CALLS)('%s starts with the identical seal, once, and holds no SET CONSTRAINTS', (f) => {
@@ -89,10 +96,11 @@ describe('BACKLOG-4272 rehearsal: commit seal', () => {
     expect(t).toContain("'seal', 'armed'");
   });
 
-  it('the seal probe starts with the identical seal and ends in its RAISE', () => {
+  it('the seal probe ends with the identical seal and holds no result RAISE', () => {
     const t = read('seal-probe.sql');
-    expect(sealOf(t)).toBe(seal0);
-    expect(t).toMatch(/RAISE EXCEPTION 'R4272_PROBE %'/);
-    expect(t.trimEnd().endsWith('$r4272_probe$;')).toBe(true);
+    expect(sealIn(t)).toBe(seal0);
+    expect(t.endsWith(seal0)).toBe(true);
+    expect(t).not.toContain('R4272_RESULT');
+    expect(t).not.toMatch(/SET\s+CONSTRAINTS/i);
   });
 });

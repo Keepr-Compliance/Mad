@@ -9,18 +9,22 @@
 -- kit file changes. A green at stage k is the evidence this rehearsal exists for.
 DO $r4272_seal$
 BEGIN
-  IF pg_catalog.current_setting('session_replication_role') <> 'origin' THEN
-    RAISE EXCEPTION 'R4272_REFUSED seal: session_replication_role is %', pg_catalog.current_setting('session_replication_role');
-  END IF;
-  CREATE TEMP TABLE r4272_seal_t (n int NOT NULL);
-  CREATE FUNCTION pg_temp.r4272_seal_fn() RETURNS trigger LANGUAGE plpgsql AS $r4272_sealfn$
+  BEGIN
+    IF pg_catalog.current_setting('session_replication_role') <> 'origin' THEN
+      RAISE EXCEPTION 'session_replication_role is %', pg_catalog.current_setting('session_replication_role');
+    END IF;
+    CREATE TEMP TABLE r4272_seal_t (n int NOT NULL);
+    CREATE FUNCTION pg_temp.r4272_seal_fn() RETURNS trigger LANGUAGE plpgsql AS $r4272_sealfn$
 BEGIN
   RAISE EXCEPTION 'R4272_SEAL: this call never commits';
 END
 $r4272_sealfn$;
-  CREATE CONSTRAINT TRIGGER r4272_seal AFTER INSERT ON pg_temp.r4272_seal_t DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pg_temp.r4272_seal_fn();
-  ALTER TABLE pg_temp.r4272_seal_t ENABLE ALWAYS TRIGGER r4272_seal;
-  INSERT INTO pg_temp.r4272_seal_t (n) VALUES (1);
+    CREATE CONSTRAINT TRIGGER r4272_seal AFTER INSERT ON pg_temp.r4272_seal_t DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pg_temp.r4272_seal_fn();
+    ALTER TABLE pg_temp.r4272_seal_t ENABLE ALWAYS TRIGGER r4272_seal;
+    INSERT INTO pg_temp.r4272_seal_t (n) VALUES (1);
+  EXCEPTION WHEN query_canceled OR OTHERS THEN
+    RAISE EXCEPTION 'R4272_REFUSED seal: %', SQLERRM;
+  END;
 END
 $r4272_seal$;
 SET LOCAL lock_timeout = '3s';

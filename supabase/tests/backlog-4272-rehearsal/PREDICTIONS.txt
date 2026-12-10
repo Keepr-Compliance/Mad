@@ -11,7 +11,7 @@
 # file's own post-check, the object's md5 against the migration that wrote it, gen.py re-derivation -- before any kit
 # file changes. A green at stage k is the evidence this rehearsal exists for.
 
-== c0 (c0-structure.sql, md5 21d2be6a50188bd27d30412eec940742, 625560 bytes; predicted answer about 16600 bytes)
+== c0 (c0-structure.sql, md5 e42f85db09ff4ff19652c126b668a612, 625672 bytes; predicted answer about 16600 bytes)
    checks: the structure: chain, base fixes and the baseline read, with controls D0 (sender body) and D6 (line 9 applied) and the old-desktop fixture probe; no apply
    init         limits and start :: exact={"user": "postgres", "session_user": "postgres", "lock_timeout": "3s", "statement_timeout": "2min", "client_connection_check_interval": "2s", "transaction_timeout": "0", "seal": "armed", "seal_read": {"triggers": 1, "deferrable": true, "initdeferred": true, "enabled": "A", "constraint": true, "fn_in_pg_temp": true, "rows": 1}}; measure=["db_bytes", "wal_lsn", "wal_dir_bytes", "server", "search_path", "search_path_schemas"]
    bf0_counts   base fix 0: row counts before the deletes :: measure_all=true
@@ -57,7 +57,7 @@
    odprobe      old-desktop fixture probe (fixtures and the old call only) :: od={"md5_before": "18168cc44ba03fadbd0de896e59806ea", "md5_after": "18168cc44ba03fadbd0de896e59806ea", "user_before": "postgres", "user_inside": "authenticated", "user_after": "postgres", "error": null}; measure=["answer_old", "feature", "replication_role", "rows_old_counts"]; predicted_answer={"checklists": 2, "items": 3, "links": 3, "members": 5, "dropped_members": 1, "dropped_links": 0, "carry": {"status": "done", "carried": 1, "cleared": 0, "removed": 0, "unavailable": null}}
    measure      size and WAL at the end of the call :: measure_all=true
 
-== c1 (c1-block-b.sql, md5 dd71c744a543531245574be07f8e4938, 847100 bytes; predicted answer about 20200 bytes)
+== c1 (c1-block-b.sql, md5 2e03511b707152d2365d99a1fa6f3dc1, 847212 bytes; predicted answer about 20200 bytes)
    checks: block B: lines 8-20, each applied then post-checked; control D5 before line 20
    init         limits and start :: exact={"user": "postgres", "session_user": "postgres", "lock_timeout": "3s", "statement_timeout": "2min", "client_connection_check_interval": "2s", "transaction_timeout": "0", "seal": "armed", "seal_read": {"triggers": 1, "deferrable": true, "initdeferred": true, "enabled": "A", "constraint": true, "fn_in_pg_temp": true, "rows": 1}}; measure=["db_bytes", "wal_lsn", "wal_dir_bytes", "server", "search_path", "search_path_schemas"]
    bf0_counts   base fix 0: row counts before the deletes :: measure_all=true
@@ -121,7 +121,7 @@
    s20          stage 20 (20261117120000) :: stage="green"
    measure      size and WAL at the end of the call :: measure_all=true
 
-== c2 (c2-block-c.sql, md5 7e4a121c5be9e8472989dd0b40f8cdb2, 1760012 bytes; predicted answer about 24400 bytes)
+== c2 (c2-block-c.sql, md5 ef0f71b33f534ef6500903e31a54be73, 1760124 bytes; predicted answer about 24400 bytes)
    checks: block C: lines 8-20 applied; lines 21-30 each applied then post-checked; control D3 after line 23; postcheck-final.sql after line 30; control D4
    init         limits and start :: exact={"user": "postgres", "session_user": "postgres", "lock_timeout": "3s", "statement_timeout": "2min", "client_connection_check_interval": "2s", "transaction_timeout": "0", "seal": "armed", "seal_read": {"triggers": 1, "deferrable": true, "initdeferred": true, "enabled": "A", "constraint": true, "fn_in_pg_temp": true, "rows": 1}}; measure=["db_bytes", "wal_lsn", "wal_dir_bytes", "server", "search_path", "search_path_schemas"]
    bf0_counts   base fix 0: row counts before the deletes :: measure_all=true
@@ -206,7 +206,7 @@
    d4           control D4: public.cloud_tombstone(uuid,uuid,text,uuid[]) body changed, supabase/tests/backlog-4263-prod/postcheck-final.sql red on one line :: control={"before": "d687b1d11184ec4ebb519d12935b5fd1", "applied": "44e20bcf0af4d320389c4aab9c7df5d8", "after": "d687b1d11184ec4ebb519d12935b5fd1"}; pc_red=["invalid input syntax for type integer: \"POSTCHECK final FAILED: function cloud_tombstone(uuid,uuid,text,uuid[]) md5: want d687b1d11184ec4ebb519d12935b5fd1, got 44e20bcf0af4d320389c4aab9c7df5d8 || REPORT ONLY: ", "pfinal"]
    measure      size and WAL at the end of the call :: measure_all=true
 
-== c3 (c3-block-d.sql, md5 59d075eec6aeb0b5e571defa99c4398e, 1618248 bytes; predicted answer about 22800 bytes)
+== c3 (c3-block-d.sql, md5 4f6ee93daaec7d4a0f505c0ea4c3ec36, 1618360 bytes; predicted answer about 22800 bytes)
    checks: block D: lines 8-30 applied; the old-desktop stage with M1-M3; lines 31-33 each applied then post-checked; control D1; the vault step; line 34
    init         limits and start :: exact={"user": "postgres", "session_user": "postgres", "lock_timeout": "3s", "statement_timeout": "2min", "client_connection_check_interval": "2s", "transaction_timeout": "0", "seal": "armed", "seal_read": {"triggers": 1, "deferrable": true, "initdeferred": true, "enabled": "A", "constraint": true, "fn_in_pg_temp": true, "rows": 1}}; measure=["db_bytes", "wal_lsn", "wal_dir_bytes", "server", "search_path", "search_path_schemas"]
    bf0_counts   base fix 0: row counts before the deletes :: measure_all=true
@@ -283,7 +283,7 @@
    s34          stage 34 (20261123120000) :: stage="green"
    measure      size and WAL at the end of the call :: measure_all=true
 
-== c4 (c4-block-e.sql, md5 22ba57e849ae38106b828e50ed94a1f6, 2559936 bytes; predicted answer about 28600 bytes)
+== c4 (c4-block-e.sql, md5 659a0ae3e7db27c33160686c2a0f44a2, 2560048 bytes; predicted answer about 28600 bytes)
    checks: block E: lines 8-34 applied; lines 35-40 each applied then post-checked; control D2; lines 41-46; postcheck-final-4268.sql and the 20261117120000 post-check
    init         limits and start :: exact={"user": "postgres", "session_user": "postgres", "lock_timeout": "3s", "statement_timeout": "2min", "client_connection_check_interval": "2s", "transaction_timeout": "0", "seal": "armed", "seal_read": {"triggers": 1, "deferrable": true, "initdeferred": true, "enabled": "A", "constraint": true, "fn_in_pg_temp": true, "rows": 1}}; measure=["db_bytes", "wal_lsn", "wal_dir_bytes", "server", "search_path", "search_path_schemas"]
    bf0_counts   base fix 0: row counts before the deletes :: measure_all=true
@@ -389,7 +389,7 @@
    p20again     post-check supabase/tests/backlog-4257-prod/postcheck-20261117120000.sql :: pc_ok=true
    measure      size and WAL at the end of the call :: measure_all=true
 
-== c4a (c4a-block-e1.sql, md5 b07b832ff2fde709222ce66bce1990b2, 1720276 bytes; predicted answer about 24400 bytes)
+== c4a (c4a-block-e1.sql, md5 f1fa8c64082f4d24486c5e125f769c87, 1720388 bytes; predicted answer about 24400 bytes)
    checks: block E, first half: lines 8-34 applied; lines 35-40 each applied then post-checked
    init         limits and start :: exact={"user": "postgres", "session_user": "postgres", "lock_timeout": "3s", "statement_timeout": "2min", "client_connection_check_interval": "2s", "transaction_timeout": "0", "seal": "armed", "seal_read": {"triggers": 1, "deferrable": true, "initdeferred": true, "enabled": "A", "constraint": true, "fn_in_pg_temp": true, "rows": 1}}; measure=["db_bytes", "wal_lsn", "wal_dir_bytes", "server", "search_path", "search_path_schemas"]
    bf0_counts   base fix 0: row counts before the deletes :: measure_all=true
@@ -474,7 +474,7 @@
    s40          stage 40 (20261123180000) :: stage="green"
    measure      size and WAL at the end of the call :: measure_all=true
 
-== c4b (c4b-block-e2.sql, md5 6921e55b069aade19eaa1d5e989e6ea0, 2411642 bytes; predicted answer about 26200 bytes)
+== c4b (c4b-block-e2.sql, md5 c872b73c2627034d5da76c0fb341f6aa, 2411754 bytes; predicted answer about 26200 bytes)
    checks: block E, second half: lines 8-40 applied; control D2; lines 41-46 each applied then post-checked; postcheck-final-4268.sql and the 20261117120000 post-check
    init         limits and start :: exact={"user": "postgres", "session_user": "postgres", "lock_timeout": "3s", "statement_timeout": "2min", "client_connection_check_interval": "2s", "transaction_timeout": "0", "seal": "armed", "seal_read": {"triggers": 1, "deferrable": true, "initdeferred": true, "enabled": "A", "constraint": true, "fn_in_pg_temp": true, "rows": 1}}; measure=["db_bytes", "wal_lsn", "wal_dir_bytes", "server", "search_path", "search_path_schemas"]
    bf0_counts   base fix 0: row counts before the deletes :: measure_all=true
@@ -567,6 +567,9 @@
    pfinal4268   post-check supabase/tests/backlog-4263-prod/postcheck-final-4268.sql :: pc_ok=true
    p20again     post-check supabase/tests/backlog-4257-prod/postcheck-20261117120000.sql :: pc_ok=true
    measure      size and WAL at the end of the call :: measure_all=true
+
+== seal-probe (seal-probe.sql, md5 40f3b62ec67a83c12af92ba0de575a18, 2822 bytes)
+   answer       an error (HTTP 400) whose text carries 'R4272_SEAL: this call never commits' (its commit refused by the seal); HTTP 200 = STOP, the seal does not work; any other error = NOT OK
 
 == s1 (the read-only first pass: not the rehearsal). HTTP 200 with one row is its green; a post-check FAILED error
    is a red. ids = the exact set of MUST HOLD assertions predicted to fail (from the kit model at line 43, plus the
