@@ -2,7 +2,7 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS (roles.FRAGMENTS read under their block's role) and the
 # erase harness as composed; owners from the migrations up to 20261207100000
-files 614
+files 616
 statements 490
 wrong_role 0
 migration_wrong_role 0
@@ -549,6 +549,8 @@ input 68b4e89798c704235a82f3b3486979c4 supabase/tests/backlog-4244/lib/probes.sq
 input b5520007cebd7aee3bc67bf6b7b784c9 supabase/tests/backlog-4244/rollback-4244.sql
 input 5960df586d4da372ca998ffc1c0f5626 supabase/tests/backlog-4245/harness-4245.sql
 input cc5b588a7546b749ffa4a6fdec93d739 supabase/tests/backlog-4245/rollback-4245.sql
+input 6d36eb76b6afa488668b6d229c58fea2 supabase/tests/backlog-4257-prod/postcheck-20261117120000.sql
+input a0e121a655085c7e0caba2ea249f17ee supabase/tests/backlog-4257-prod/stage-4257-nas.sql
 input 294669dd28c80b18300c7a5ce79d8fcb supabase/tests/backlog-4263-addr/apply-20261118160000.sql
 input 73d9ff831c90e92f0da8afae06492a8f supabase/tests/backlog-4263-addr/harness-addr.sql
 input 27bd051ed4f90143cea93839e27d97ba supabase/tests/backlog-4263-addr/lib/controls.sql
@@ -721,7 +723,7 @@ input 978139c74773915298bb4cacf4623abf supabase/tests/backlog-4263-sync2-t/harne
 input 8994df1f09f5807a65a0c6f9f01351bb supabase/tests/backlog-4263-sync2-t/lib/controls.sql
 input aa730c67c67fe7a2209af7b5286838c9 supabase/tests/backlog-4263-sync2-t/lib/fixtures.sql
 input a0cae17c45c61bdcf1198c84f3c4dd61 supabase/tests/backlog-4263-sync2-t/lib/helpers.sql
-input 27bc3bd9cbfc026c0d8eaf1911d8b12b supabase/tests/backlog-4263-sync2-t/roles.py
+input 7b527cae302970bd39a91599afe88984 supabase/tests/backlog-4263-sync2-t/roles.py
 input d6f228d5e7e68a4ac055fbab36fd26c6 supabase/tests/backlog-4263-sync2-t/rollback-20261123140000.sql
 input 88c1e9e1d89bf25ac255b989128c2ecf supabase/tests/backlog-4263-sync2-w/apply-20261123180000.sql
 input eae4f546fd4b87a8d2a763c76cf83e10 supabase/tests/backlog-4263-sync2-w/dryrun-foreign-rows.sql
