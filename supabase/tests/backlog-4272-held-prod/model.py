@@ -183,7 +183,7 @@ def new_state():
 
 def per_new():
     return {'fn': [], 'dropped': [], 'tables': [], 'seq': [], 'idx': [], 'pol': [], 'type': [], 'role': False,
-            'bucket': False, 'keys': [], 'comments': [], 'cons_tables': [], 'data': [], 'replaced': []}
+            'bucket': False, 'keys': [], 'comments': [], 'cons_tables': [], 'data': [], 'replaced': [], 'schema': False}
 
 
 def touch(lst, x):
@@ -473,6 +473,7 @@ def run(v, st):
             else:
                 assert obj == 'public' and priv == 'CREATE' and roles == ['mcp_reader'], s
                 (st['schema_create'].add if verb == 'GRANT' else st['schema_create'].discard)('mcp_reader')
+                per['schema'] = True
             continue
         m = re.fullmatch(r'CREATE (UNIQUE )?INDEX IF NOT EXISTS (\w+) ON public\.(\w+) \(([^)]*)\)(?: WHERE (.*))?', s)
         if m:

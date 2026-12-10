@@ -13,10 +13,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261116100000') THEN
     RAISE EXCEPTION 'undo-20261116100000 refused: the ledger row 20261116100000 is absent; nothing was changed';
   END IF;
-  SELECT coalesce(pg_catalog.array_agg(c.id ORDER BY c.id COLLATE "C"), ARRAY[]::text[]) INTO bad FROM (VALUES
-
-    ) c(id, ok)
-   WHERE c.ok IS NOT TRUE;
+  bad := ARRAY[]::text[];
   IF pg_catalog.cardinality(bad) > 0 THEN
     RAISE EXCEPTION 'undo-20261116100000 refused: %; nothing was changed', pg_catalog.array_to_string(bad, '; ');
   END IF;

@@ -6,7 +6,7 @@
 -- Returns one row (postcheck, report_only). postcheck = 'ok' when every MUST HOLD assertion holds; report_only lists the
 --   differences of the REPORT ONLY assertions ('' when none). A MUST HOLD difference fails with:
 --   invalid input syntax for type integer: "POSTCHECK 20261114110000 FAILED: <id>: want <x>, got <y> | ... || REPORT ONLY: ..."
--- Assertions: 311 MUST HOLD, 0 REPORT ONLY. 14 functions and the two widened CHECKs of mcp_call_log.
+-- Assertions: 312 MUST HOLD, 0 REPORT ONLY. 14 functions and the two widened CHECKs of mcp_call_log.
 WITH
 w(id, must, kind, a, b, want) AS (VALUES
     ('fn public._mcp_ign() exists', true, 'fn_exists', 'public._mcp_ign()', '', 'true'),
@@ -309,6 +309,7 @@ w(id, must, kind, a, b, want) AS (VALUES
     ('constraint mcp_call_log.mcp_call_log_event_check', true, 'con', 'mcp_call_log', 'mcp_call_log_event_check', 'c (event) [call,cloud_off,code_rejected,code_replay,code_replay_refused,disconnect,disconnect_all,reconnect_replaced,refresh_reuse] deferrable=false deferred=false valid=true'),
     ('constraint mcp_call_log.mcp_call_log_tool_check', true, 'con', 'mcp_call_log', 'mcp_call_log_tool_check', 'c (tool) [get_deal,get_deal_checklists,get_status,list_deals] deferrable=false deferred=false valid=true'),
     ('constraint mcp_call_log.mcp_call_log_outcome_check', true, 'con', 'mcp_call_log', 'mcp_call_log_outcome_check', 'c (outcome) [busy,disabled,error,invalid_input,not_connected,not_entitled,not_found,ok,pending,rate_limited,timeout,too_large] deferrable=false deferred=false valid=true'),
+    ('schema public create mcp_reader', true, 'schema', 'public', 'create mcp_reader', 'false'),
     ('sweep functions executable by PUBLIC', true, 'sweep', 'PUBLIC', '', ''),
     ('sweep functions executable by anon', true, 'sweep', 'anon', '', 'mcp_authorize_begin(text, text, text, text, text, text, text, text, bytea, bytea), mcp_check_access(text, bytea, text), mcp_exchange_code(text, bytea, text, text, text, text, bytea, bytea), mcp_get_deal(text, bytea, text, text), mcp_get_deal_checklists(text, bytea, text, text, boolean, text), mcp_get_status(text, bytea, text), mcp_list_deals(text, bytea, text, text, text, integer, text), mcp_refresh(text, bytea, text, text, bytea, bytea), mcp_register_client(text, text, text, text[], bytea)'),
     ('sweep functions executable by authenticated', true, 'sweep', 'authenticated', '', 'cloud_autosave_entitled(), cloud_confirm_blob(uuid, uuid), cloud_delete_deal(uuid, uuid), cloud_delete_install(uuid, uuid), cloud_list_installs(), cloud_mark_deal_synced(uuid, uuid, uuid), cloud_register_blob(uuid, text, bigint, text), cloud_tombstone(uuid, uuid, text, uuid[]), cloud_upsert_checklist_items(uuid, uuid, uuid, jsonb), cloud_upsert_checklists(uuid, uuid, uuid, jsonb), cloud_upsert_deal(uuid, jsonb), cloud_upsert_files(uuid, uuid, uuid, jsonb), cloud_upsert_messages(uuid, uuid, uuid, jsonb), cloud_upsert_parties(uuid, uuid, uuid, jsonb), get_my_cloud_autosave_state(), mcp_authorize_approve(text, bytea, text, bytea), mcp_authorize_deny(text, bytea, text), mcp_authorize_view(text, bytea), mcp_disconnect(uuid), mcp_disconnect_all_mine(), mcp_list_my_connections(), set_my_cloud_autosave(uuid, boolean, integer)')),
@@ -384,7 +385,7 @@ checks(id, must, want, got) AS (
           || ' deferrable=' || k.condeferrable::text || ' deferred=' || k.condeferred::text || ' valid=' || k.convalidated::text
       FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.' || w.a) AND k.conname = w.b)
     WHEN 'idx' THEN (SELECT t.relname::text || ' unique=' || x.indisunique::text || ' method=' || am.amname::text || ' keys=('
-          || (SELECT pg_catalog.string_agg(coalesce(a.attname::text, '(expression)') || CASE WHEN (x.indoption[u.ord - 1] & 1) = 1 THEN ' desc' ELSE '' END, ','
+          || (SELECT pg_catalog.string_agg(coalesce(a.attname::text, '(expression)') || CASE WHEN (x.indoption[(u.ord - 1)::integer] & 1) = 1 THEN ' desc' ELSE '' END, ','
                                            ORDER BY u.ord)
                 FROM unnest(x.indkey::int2[]) WITH ORDINALITY u(n, ord) LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = u.n)
           || ') pred=' || coalesce(pg_catalog.pg_get_expr(x.indpred, x.indrelid), 'none')

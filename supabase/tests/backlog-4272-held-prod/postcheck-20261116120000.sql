@@ -86,7 +86,7 @@ checks(id, must, want, got) AS (
           || ' deferrable=' || k.condeferrable::text || ' deferred=' || k.condeferred::text || ' valid=' || k.convalidated::text
       FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.' || w.a) AND k.conname = w.b)
     WHEN 'idx' THEN (SELECT t.relname::text || ' unique=' || x.indisunique::text || ' method=' || am.amname::text || ' keys=('
-          || (SELECT pg_catalog.string_agg(coalesce(a.attname::text, '(expression)') || CASE WHEN (x.indoption[u.ord - 1] & 1) = 1 THEN ' desc' ELSE '' END, ','
+          || (SELECT pg_catalog.string_agg(coalesce(a.attname::text, '(expression)') || CASE WHEN (x.indoption[(u.ord - 1)::integer] & 1) = 1 THEN ' desc' ELSE '' END, ','
                                            ORDER BY u.ord)
                 FROM unnest(x.indkey::int2[]) WITH ORDINALITY u(n, ord) LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = u.n)
           || ') pred=' || coalesce(pg_catalog.pg_get_expr(x.indpred, x.indrelid), 'none')

@@ -3,7 +3,7 @@
 # R = the green run's report_only text (predicted '' for every file; reported verbatim, not required: the REPORT ONLY
 #   rows are the service_role grants, which Supabase's default privileges set and the files do not).
 
-== stage-20261112170000-nas.sql (md5 ffa48bf8fb39a94c599ac86fd1040701); post-check md5 8976890325f74cf2bae0d9b5639704ec; apply md5 4fb3436533f12ce630320884d07fb77f
+== stage-20261112170000-nas.sql (md5 e1e6313fbecb88086d97a0a658f2a0a3); post-check md5 ab7a02a0e957ae9d1a212f78117efb74; apply md5 e9a5bd52209a91c3b2316ca6f59ee0ff
 refused_already   apply-20261112170000 refused: already applied (ledger row 20261112170000 present); nothing was changed
 refused_differs   apply-20261112170000 refused: pre-state differs: ledger 20261112180000 present; nothing was changed
 dry_apply         stage-4272 undo   (the wrapper, its in-call post-check included, applied in a sub-transaction and undone)
@@ -43,7 +43,7 @@ measured          MEASURE ON NAS: each read-back equals the predicted text below
   table mcp_call_log constraints = "mcp_call_log_event_check,mcp_call_log_outcome_check,mcp_call_log_pkey,mcp_call_log_tool_check,mcp_call_log_user_id_fkey"
   column mcp_call_log.started_at = "timestamp with time zone not null default now()"
 
-== stage-20261112180000-nas.sql (md5 ea0664fb2e45199aa6f335494eb292ea); post-check md5 a3da9a38413926e163db9dc43a4f7fa2; apply md5 cc6f858c0e969003347d4349b42c69cd
+== stage-20261112180000-nas.sql (md5 29d9aee6cf1e34abdb3178749e410e1f); post-check md5 c12c065ffed918fb898459f6fae30c88; apply md5 df3093e6e28ebb60e852e47a5184d383
 refused_already   apply-20261112180000 refused: already applied (ledger row 20261112180000 present); nothing was changed
 refused_differs   apply-20261112180000 refused: pre-state differs: ledger 20261112190000 present; nothing was changed
 dry_apply         stage-4272 undo   (the wrapper, its in-call post-check included, applied in a sub-transaction and undone)
@@ -53,9 +53,9 @@ control 1         a cloud_autosave plan row switched on: {"error": "invalid inpu
 control 2         cloud_autosave default value changed: {"error": "invalid input syntax for type integer: "POSTCHECK 20261112180000 FAILED: feature cloud_autosave definition: want Cloud auto-save | b61f42194cf2a7ed971115a52770d970 | sync | boolean | false | null | 164 | false, got Cloud auto-save | b61f42194cf2a7ed971115a52770d970 | sync | boolean | true | null | 164 | false || REPORT ONLY: <R or none>""}
 measured          MEASURE ON NAS: each read-back equals the predicted text below (a difference is a stop):
 
-== stage-20261112190000-nas.sql (md5 a14ebe6c59d846da3185e5ce501c3e2d); post-check md5 86e3d78dda2a4b50bf89866bf7de31ed; apply md5 625b1bc6d374c965ec75bd12c6df9dd9
+== stage-20261112190000-nas.sql (md5 97ece2a15c85812aaa0248cfffef0ef3); post-check md5 d42c6e08b7309397842d2ce329a3fa20; apply md5 5fbfbbd22e886555c600d4aebe2d689e
 refused_already   apply-20261112190000 refused: already applied (ledger row 20261112190000 present); nothing was changed
-refused_differs   apply-20261112190000 refused: pre-state differs: ledger 20261112200000 present; nothing was changed
+refused_differs   apply-20261112190000 refused: pre-state differs: ledger 20261114110000 present; nothing was changed
 dry_apply         stage-4272 undo   (the wrapper, its in-call post-check included, applied in a sub-transaction and undone)
 after_probes_ledger_rows false
 green             {"row": {"postcheck": "ok", "report_only": R}}; postcheck_after equals it
@@ -152,7 +152,7 @@ measured          MEASURE ON NAS: each read-back equals the predicted text below
   policy storage.objects.Cloud deal files: owner reads live blob qual text = "((bucket_id = 'cloud-deal-files'::text) AND (split_part(name, '/'::text, 1) = (( SELECT auth.uid() AS uid))::text) AND (EXISTS ( SELECT 1\n   FROM cloud_blobs b\n  WHERE ((b.storage_path = objects.name) AND (b.owner_user_id = ( SELECT auth.uid() AS uid)) AND (b.purge_requested_at IS NULL)))))"
   policy storage.objects.Cloud deal files: owner reads live blob with check text = "(none)"
 
-== stage-20261114110000-nas.sql (md5 d4a1fc602f99b3764d9d2bd37c48b209); post-check md5 581b8a5b9fbabc4c76d1d75cecf108c1; apply md5 eb126d78b2376d958b8954d63466b829
+== stage-20261114110000-nas.sql (md5 55ac50dc863dcffe4037360a22e8511d); post-check md5 e7412d805e54e5aa4481aed865924d63; apply md5 690d7edf0d08ecb48a2203e07837810f
 refused_already   apply-20261114110000 refused: already applied (ledger row 20261114110000 present); nothing was changed
 refused_differs   apply-20261114110000 refused: pre-state differs: ledger 20261114130000 present; nothing was changed
 dry_apply         stage-4272 undo   (the wrapper, its in-call post-check included, applied in a sub-transaction and undone)
@@ -165,7 +165,7 @@ control 4         mcp_call_log_tool_check narrowed: {"error": "invalid input syn
 measured          MEASURE ON NAS: each read-back equals the predicted text below (a difference is a stop):
   table mcp_call_log constraints = "mcp_call_log_event_check,mcp_call_log_outcome_check,mcp_call_log_pkey,mcp_call_log_tool_check,mcp_call_log_user_id_fkey"
 
-== stage-20261114130000-nas.sql (md5 76bd48b4776255da0a571e56966615d6); post-check md5 168cb3918209fb1dd64d0f6cf99f9975; apply md5 60c84192308961619b8e244feaf4ba37
+== stage-20261114130000-nas.sql (md5 2939f72d2d3893204a5d8d56e4cb39fc); post-check md5 f72ae7e6e4029e15a1812f402e7f9c02; apply md5 3d3c2f4f19175b236698c5b5538a0d3b
 refused_already   apply-20261114130000 refused: already applied (ledger row 20261114130000 present); nothing was changed
 refused_differs   apply-20261114130000 refused: pre-state differs: ledger 20261114140000 present; nothing was changed
 dry_apply         stage-4272 undo   (the wrapper, its in-call post-check included, applied in a sub-transaction and undone)
@@ -176,7 +176,7 @@ control 2         body of public.cloud_list_install_rows(uuid,uuid,text,uuid,int
 control 3         EXECUTE on public.cloud_list_install_rows(uuid,uuid,text,uuid,integer) revoked from authenticated: {"error": "invalid input syntax for type integer: "POSTCHECK 20261114130000 FAILED: fn public.cloud_list_install_rows(uuid,uuid,text,uuid,integer) execute authenticated: want true, got false | sweep functions executable by authenticated: want cloud_autosave_entitled(), cloud_confirm_blob(uuid, uuid), cloud_delete_deal(uuid, uuid), cloud_delete_install(uuid, uuid), cloud_list_install_rows(uuid, uuid, text, uuid, integer), cloud_list_installs(), cloud_mark_deal_synced(uuid, uuid, uuid), cloud_register_blob(uuid, text, bigint, text), cloud_tombstone(uuid, uuid, text, uuid[]), cloud_upsert_checklist_items(uuid, uuid, uuid, jsonb), cloud_upsert_checklists(uuid, uuid, uuid, jsonb), cloud_upsert_deal(uuid, jsonb), cloud_upsert_files(uuid, uuid, uuid, jsonb), cloud_upsert_messages(uuid, uuid, uuid, jsonb), cloud_upsert_parties(uuid, uuid, uuid, jsonb), get_my_cloud_autosave_state(), mcp_authorize_approve(text, bytea, text, bytea), mcp_authorize_deny(text, bytea, text), mcp_authorize_view(text, bytea), mcp_disconnect(uuid), mcp_disconnect_all_mine(), mcp_list_my_connections(), set_my_cloud_autosave(uuid, boolean, integer), got cloud_autosave_entitled(), cloud_confirm_blob(uuid, uuid), cloud_delete_deal(uuid, uuid), cloud_delete_install(uuid, uuid), cloud_list_installs(), cloud_mark_deal_synced(uuid, uuid, uuid), cloud_register_blob(uuid, text, bigint, text), cloud_tombstone(uuid, uuid, text, uuid[]), cloud_upsert_checklist_items(uuid, uuid, uuid, jsonb), cloud_upsert_checklists(uuid, uuid, uuid, jsonb), cloud_upsert_deal(uuid, jsonb), cloud_upsert_files(uuid, uuid, uuid, jsonb), cloud_upsert_messages(uuid, uuid, uuid, jsonb), cloud_upsert_parties(uuid, uuid, uuid, jsonb), get_my_cloud_autosave_state(), mcp_authorize_approve(text, bytea, text, bytea), mcp_authorize_deny(text, bytea, text), mcp_authorize_view(text, bytea), mcp_disconnect(uuid), mcp_disconnect_all_mine(), mcp_list_my_connections(), set_my_cloud_autosave(uuid, boolean, integer) || REPORT ONLY: <R or none>""}
 measured          MEASURE ON NAS: each read-back equals the predicted text below (a difference is a stop):
 
-== stage-20261114140000-nas.sql (md5 b1c315398d0bbd4ac96e62626cb53d1d); post-check md5 e5b02a38c4495aeab8414af634faf687; apply md5 75a60504e73583de9457aefd66cd16aa
+== stage-20261114140000-nas.sql (md5 52d7e532ecbd5cdf79559682ae2178d8); post-check md5 7bc805163e3114579ed6fd3adeda1f8f; apply md5 6f54e7ff9e1ac27c98dd022d09dc9611
 refused_already   apply-20261114140000 refused: already applied (ledger row 20261114140000 present); nothing was changed
 refused_differs   apply-20261114140000 refused: pre-state differs: ledger 20261116100000 present; nothing was changed
 dry_apply         stage-4272 undo   (the wrapper, its in-call post-check included, applied in a sub-transaction and undone)
@@ -186,7 +186,7 @@ control 1         a beta_updates plan row switched on: {"error": "invalid input 
 control 2         beta_updates category changed: {"error": "invalid input syntax for type integer: "POSTCHECK 20261114140000 FAILED: feature beta_updates definition: want Beta versions | b15f69bf0e4b6aa01a25cf4e5071fdcc | general | boolean | false | null | 166 | false, got Beta versions | b15f69bf0e4b6aa01a25cf4e5071fdcc | sync | boolean | false | null | 166 | false || REPORT ONLY: <R or none>""}
 measured          MEASURE ON NAS: each read-back equals the predicted text below (a difference is a stop):
 
-== stage-20261116100000-nas.sql (md5 6cb2772ad43c56fe2e8697907cdf294a); post-check md5 226798a682f3e127194a0d6fbca41bc4; apply md5 383f849bc2e856c9aa46400d9a7cbb86
+== stage-20261116100000-nas.sql (md5 8cd83f304e2ea1e328a7c0ae9ae51606); post-check md5 20705eb95f7dbc28f3a3dc56943c9bb7; apply md5 ea3f6ecf3ffec5eea5809ddd7d490121
 refused_already   apply-20261116100000 refused: already applied (ledger row 20261116100000 present); nothing was changed
 refused_differs   apply-20261116100000 refused: pre-state differs: ledger 20261116120000 present; nothing was changed
 variant           production_body | repo_body (the body md5 of _sender_rule_set_invalid the database has: 8cd72ab815f240b3dc5609ec960332a7 | 3a462edfc7f468ef474f046088e29f00)
@@ -198,7 +198,7 @@ control 2         body of public._sender_rule_set_invalid(jsonb) changed: {"erro
 control 3         comment of _sender_rule_set_invalid changed: {"error": "invalid input syntax for type integer: "POSTCHECK 20261116100000 FAILED: fn public._sender_rule_set_invalid(jsonb) comment md5: want 3afb2f707f20737c18147ba710fe7b57, got 398061563838f064bca09f17e70c1afa || REPORT ONLY: <R or none>""}
 measured          MEASURE ON NAS: each read-back equals the predicted text below (a difference is a stop):
 
-== stage-20261116120000-nas.sql (md5 c5b890a9a9f2876ac3ff9876f817f762); post-check md5 5e166fedbb58a661bd4c3827464867a3; apply md5 fd8c3309c0baca680b93ba4a964fac13
+== stage-20261116120000-nas.sql (md5 a04508f39a65c19f76d0ab09a6626693); post-check md5 c73fa92c30fe96f7ae6fbeae6ac4f99f; apply md5 966a0299fbd2ebedf359e86ebf5c9eb8
 refused_already   apply-20261116120000 refused: already applied (ledger row 20261116120000 present); nothing was changed
 refused_differs   apply-20261116120000 refused: pre-state differs: ledger 20261117120000 present; nothing was changed
 dry_apply         stage-4272 undo   (the wrapper, its in-call post-check included, applied in a sub-transaction and undone)
@@ -210,7 +210,7 @@ measured          MEASURE ON NAS: each read-back equals the predicted text below
   policy public.scim_tokens.IT admins can manage SCIM tokens qual text = "(EXISTS ( SELECT 1\n   FROM organization_members token_manager\n  WHERE ((token_manager.organization_id = scim_tokens.organization_id) AND (token_manager.user_id = ( SELECT auth.uid() AS uid)) AND ((token_manager.role)::text = ANY ((ARRAY['admin'::character varying, 'it_admin'::character varying])::text[])) AND member_status_grants_access((token_manager.license_status)::text))))"
   policy public.scim_tokens.IT admins can manage SCIM tokens with check text = "(none)"
 
-== stage-today-nas.sql (md5 582623fbc4ee0de569259f5cee402a36)
+== stage-today-nas.sql (md5 615d3a1b75da6b4e2dbe4c9fb3a686de)
 refused 20261112170000  apply-20261112170000 refused: already applied (ledger row 20261112170000 present); nothing was changed
 refused 20261112180000  apply-20261112180000 refused: already applied (ledger row 20261112180000 present); nothing was changed
 refused 20261112190000  apply-20261112190000 refused: already applied (ledger row 20261112190000 present); nothing was changed

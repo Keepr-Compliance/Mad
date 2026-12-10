@@ -83,7 +83,7 @@ READER = """  SELECT w.id, w.must, w.want, CASE w.kind
           || ' deferrable=' || k.condeferrable::text || ' deferred=' || k.condeferred::text || ' valid=' || k.convalidated::text
       FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.' || w.a) AND k.conname = w.b)
     WHEN 'idx' THEN (SELECT t.relname::text || ' unique=' || x.indisunique::text || ' method=' || am.amname::text || ' keys=('
-          || (SELECT pg_catalog.string_agg(coalesce(a.attname::text, '(expression)') || CASE WHEN (x.indoption[u.ord - 1] & 1) = 1 THEN ' desc' ELSE '' END, ','
+          || (SELECT pg_catalog.string_agg(coalesce(a.attname::text, '(expression)') || CASE WHEN (x.indoption[(u.ord - 1)::integer] & 1) = 1 THEN ' desc' ELSE '' END, ','
                                            ORDER BY u.ord)
                 FROM unnest(x.indkey::int2[]) WITH ORDINALITY u(n, ord) LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = u.n)
           || ') pred=' || coalesce(pg_catalog.pg_get_expr(x.indpred, x.indrelid), 'none')
@@ -145,7 +145,8 @@ def postcheck(v, rows, header):
     dv = ',\n'.join(f"    ({lit(i)}, {str(m).lower()}, {lit(want)}, {b})" for i, m, k, a, b, want in dat)
     reader = READER.replace(lit('{SWEEP}'), lit(SWEEP_RE))
     assert '{' not in reader.replace('{SWEEP}', ''), 'a template token left in the reader'
-    sql = (header + 'WITH\nw(id, must, kind, a, b, want) AS (VALUES\n' + wv + '),\n'
+    wsrc = ('(VALUES\n' + wv + ')') if cat else '(SELECT NULL::text, NULL::boolean, NULL::text, NULL::text, NULL::text, NULL::text WHERE false)'
+    sql = (header + 'WITH\nw(id, must, kind, a, b, want) AS ' + wsrc + ',\n'
            + 'checks(id, must, want, got) AS (\n' + reader + '\n  UNION ALL\n  SELECT d.id, d.must, d.want, d.got FROM (VALUES\n' + dv
            + ') d(id, must, want, got))\n' + FINAL.replace('{V}', v))
     return sql
@@ -156,16 +157,17 @@ def guard(v, checks, already, differs):
     checks: [(id, boolean SQL that is true when the pre-state holds)]"""
     tag = f'$pre4272_{v}$'
     vals = ',\n'.join(f'      ({lit(i)}, {e})' for i, e in checks)
+    select_bad = (f"""  SELECT coalesce(pg_catalog.array_agg(c.id ORDER BY c.id COLLATE "C"), ARRAY[]::text[]) INTO bad FROM (VALUES
+{vals}
+    ) c(id, ok)
+   WHERE c.ok IS NOT TRUE;""" if checks else '  bad := ARRAY[]::text[];')
     out = f"""DO {tag}
 DECLARE bad text[];
 BEGIN
   IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = {lit(v)}) THEN
     RAISE EXCEPTION {lit(already)};
   END IF;
-  SELECT coalesce(pg_catalog.array_agg(c.id ORDER BY c.id COLLATE "C"), ARRAY[]::text[]) INTO bad FROM (VALUES
-{vals}
-    ) c(id, ok)
-   WHERE c.ok IS NOT TRUE;
+{select_bad}
   IF pg_catalog.cardinality(bad) > 0 THEN
     RAISE EXCEPTION '{differs.replace("'", "''")}', pg_catalog.array_to_string(bad, '; ');
   END IF;

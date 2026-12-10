@@ -8,8 +8,7 @@
 --   invalid input syntax for type integer: "POSTCHECK 20261114140000 FAILED: <id>: want <x>, got <y> | ... || REPORT ONLY: ..."
 -- Assertions: 11 MUST HOLD, 0 REPORT ONLY. The beta_updates feature definition and its plan rows, every plan off.
 WITH
-w(id, must, kind, a, b, want) AS (VALUES
-),
+w(id, must, kind, a, b, want) AS (SELECT NULL::text, NULL::boolean, NULL::text, NULL::text, NULL::text, NULL::text WHERE false),
 checks(id, must, want, got) AS (
   SELECT w.id, w.must, w.want, CASE w.kind
     WHEN 'fn_exists' THEN (pg_catalog.to_regprocedure(w.a) IS NOT NULL)::text
@@ -82,7 +81,7 @@ checks(id, must, want, got) AS (
           || ' deferrable=' || k.condeferrable::text || ' deferred=' || k.condeferred::text || ' valid=' || k.convalidated::text
       FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.' || w.a) AND k.conname = w.b)
     WHEN 'idx' THEN (SELECT t.relname::text || ' unique=' || x.indisunique::text || ' method=' || am.amname::text || ' keys=('
-          || (SELECT pg_catalog.string_agg(coalesce(a.attname::text, '(expression)') || CASE WHEN (x.indoption[u.ord - 1] & 1) = 1 THEN ' desc' ELSE '' END, ','
+          || (SELECT pg_catalog.string_agg(coalesce(a.attname::text, '(expression)') || CASE WHEN (x.indoption[(u.ord - 1)::integer] & 1) = 1 THEN ' desc' ELSE '' END, ','
                                            ORDER BY u.ord)
                 FROM unnest(x.indkey::int2[]) WITH ORDINALITY u(n, ord) LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = u.n)
           || ') pred=' || coalesce(pg_catalog.pg_get_expr(x.indpred, x.indrelid), 'none')

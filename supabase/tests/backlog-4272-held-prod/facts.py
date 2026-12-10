@@ -169,6 +169,7 @@ def rows_for(v, st=None):
                      str(any(m == 'postgres' and r == 'mcp_reader' and i == 'inherit' for m, r, i, _ in st['members'])).lower()))
         rows.append(('role postgres can set mcp_reader', True, 'role', 'mcp_reader', 'postgres_sets',
                      str(any(m == 'postgres' and r == 'mcp_reader' and s == 'set' for m, r, _, s in st['members'])).lower()))
+    if per['schema']:
         rows.append(('schema public create mcp_reader', True, 'schema', 'public', 'create mcp_reader', str('mcp_reader' in st['schema_create']).lower()))
     if per['bucket']:
         b = st['bucket']

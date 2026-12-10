@@ -106,10 +106,14 @@ def pre_checks(v):
     """[(id, SQL true when the pre-state holds)] for the wrapper of v (the own ledger row is checked first, apart)"""
     i = M.VERSIONS39.index(v)
     out = []
-    for u in M.VERSIONS39[:i]:
-        out.append((f'ledger {u} absent', f"EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = {lit(u)})"))
+    # present: every earlier line and the four lines production already has (three of them sort after 170000-190000);
+    # absent: every later line that is not one of those four
+    for u in M.VERSIONS39:
+        if u != v and (u in M.APPLIED4 or M.VERSIONS39.index(u) < i):
+            out.append((f'ledger {u} absent', f"EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = {lit(u)})"))
     for u in M.VERSIONS39[i + 1:]:
-        out.append((f'ledger {u} present', f"NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = {lit(u)})"))
+        if u not in M.APPLIED4:
+            out.append((f'ledger {u} present', f"NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = {lit(u)})"))
     out.append(('server version below 160000', "pg_catalog.current_setting('server_version_num')::integer >= 160000"))
     if v in M.HELD:
         per = M.PER[v]
@@ -161,6 +165,11 @@ def pre_checks(v):
     ids = [x for x, _ in out]
     assert len(ids) == len(set(ids)), ('duplicate guard ids', v)
     return out
+
+
+def next_pending(v):
+    """the next line of apply-order.txt after v that production does not have"""
+    return next(u for u in M.VERSIONS39[M.VERSIONS39.index(v) + 1:] if u not in M.APPLIED4)
 
 
 def refuse_already(v):
@@ -584,6 +593,8 @@ assert MEASURE_READER != R.READER and MEASURE_READER.count("'qual text'") == 1
 
 def measure_sql(v):
     rows = measure_rows(v)
+    if not rows:
+        return "SELECT '{}'::jsonb::text\n"
     wv = ',\n'.join(f"    ({lit(i)}, {str(m).lower()}, {lit(k)}, {lit(a)}, {lit(b)}, {lit(w)})" for i, m, k, a, b, w in rows)
     return ('WITH w(id, must, kind, a, b, want) AS (VALUES\n' + wv + '),\nchecks AS (\n' + MEASURE_READER.replace("'{SWEEP}'", lit(F.SWEEP_RE))
             + ')\nSELECT pg_catalog.jsonb_object_agg(c.id, c.got)::text FROM checks c\n')
@@ -595,7 +606,7 @@ MEASURED_PRED = {v: {r[0]: r[5] for r in measure_rows(v)} for v in M.HELD}
 def stage(v):
     i = M.HELD.index(v)
     prev = M.HELD[:i]
-    nxt = M.VERSIONS39[M.VERSIONS39.index(v) + 1]
+    nxt = next_pending(v)
     led39 = 'ARRAY[' + ', '.join(lit(x) for x in M.VERSIONS39) + ']'
     applied4 = 'ARRAY[' + ', '.join(lit(x) for x in M.APPLIED4) + ']::text[]'
     texts = [(f'apply-{u}', APPLY[u]) for u in prev] + [(f'apply-{v}', APPLY[v]), ('pc', strip_stmt(POSTCHECK[v])), ('measure', measure_sql(v))]
@@ -905,7 +916,6 @@ def undo(v):
     for key in reversed(per['pol']):
         sch, t, name = key.split('.', 2)
         if key == 'public.scim_tokens.IT admins can manage SCIM tokens':
-            prev = [s for s in stmts_of_file('supabase/migrations/20261014002359_backlog_3917_scim_member_status.sql' if False else '', None)] if False else None
             body.append(SCIM_RESTORE)
         elif sch == 'storage':
             body.append(f'DROP POLICY IF EXISTS "{name}" ON storage.objects;')
@@ -946,12 +956,12 @@ def undo(v):
         left.append(('policy scim_tokens USING not restored', "(SELECT pg_catalog.md5(pg_catalog.pg_get_expr(y.polqual, y.polrelid)) FROM pg_catalog.pg_policy y "
                      "WHERE y.polrelid = pg_catalog.to_regclass('public.scim_tokens') AND y.polname = 'IT admins can manage SCIM tokens') = " + lit(M.SCIM_QUAL_OLD_MD5)))
     left.append((f'ledger {v} still present', f"NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = {lit(v)})"))
-    guard_sql = R.guard(f'undo{v}', refuse[1:], f'undo-{v} refused: the ledger row {v} is absent; nothing was changed',
-                        f'undo-{v} refused: %; nothing was changed').replace(
-        f"IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = 'undo{v}') THEN",
-        f"IF NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = {lit(v)}) THEN")
-    check_sql = R.guard(f'undone{v}', left, 'never', f'undo-{v} incomplete: %; the call rolls back').replace(
-        f"  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = 'undone{v}') THEN\n    RAISE EXCEPTION 'never';\n  END IF;\n", '')
+    guard_sql = replace_once(R.guard(f'undo{v}', refuse[1:], f'undo-{v} refused: the ledger row {v} is absent; nothing was changed',
+                                     f'undo-{v} refused: %; nothing was changed'),
+                             f"IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = 'undo{v}') THEN",
+                             f"IF NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = {lit(v)}) THEN")
+    check_sql = replace_once(R.guard(f'undone{v}', left, 'never', f'undo-{v} incomplete: %; the call rolls back'),
+                             f"  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = 'undone{v}') THEN\n    RAISE EXCEPTION 'never';\n  END IF;\n", '')
     head = (f"-- undo-{v}.sql (generated by {REL}/gen.py; do not hand-edit)\n"
             f"-- UNTESTED: never run on any database. Not a rollback proven for production; read it again before any use.\n"
             f"-- Reverses migration supabase/migrations/{M.FILE[v]} (file md5 {M.FILE_MD5[v]}), derived from that text:\n"
@@ -961,10 +971,6 @@ def undo(v):
             + (f'; {"; ".join(x for x, _ in refuse[1 + len(deps):])}' if len(refuse) > 1 + len(deps) else '') + ".\n"
             f"-- Ends with a check that raises (rolling everything back) when anything it removes is still there.\n\n")
     return head + "SET LOCAL lock_timeout = '3s';\n\n" + guard_sql + '\n' + '\n'.join(body) + '\n\n' + check_sql
-
-
-def stmts_of_file(path, pred):
-    return []
 
 
 UNDO_WHAT = {
@@ -1001,7 +1007,7 @@ def predictions():
            '# R = the green run\'s report_only text (predicted \'\' for every file; reported verbatim, not required: the REPORT ONLY',
            '#   rows are the service_role grants, which Supabase\'s default privileges set and the files do not).', '']
     for v in M.HELD:
-        nxt = M.VERSIONS39[M.VERSIONS39.index(v) + 1]
+        nxt = next_pending(v)
         out.append(f'== stage-{v}-nas.sql (md5 {md5(STAGE[v])}); post-check md5 {md5(POSTCHECK[v])}; apply md5 {md5(APPLY[v])}')
         out.append(f'refused_already   {refuse_already(v)}')
         out.append(f'refused_differs   {refuse_differs(v, ["ledger " + nxt + " present"])}')
@@ -1095,7 +1101,7 @@ def lines_of(v, err):
 
 def report_stage(v, res):
     bad, info = [], []
-    nxt = M.VERSIONS39[M.VERSIONS39.index(v) + 1]
+    nxt = next_pending(v)
     fp = res.get('fingerprints', {})
     for sig, want in E5.items():
         got = fp.get(sig)
@@ -1226,6 +1232,8 @@ def static_problems(files):
         rest = re.sub(r'--[^\n]*', '', rest)
         if '{' in rest or '}' in rest:
             p.append(f'{name}: a brace outside a quoted text or an embedded file')
+        if re.search(r'VALUES\s*\)', rest):
+            p.append(f'{name}: an empty VALUES list')
     for v in M.WRAPPED:
         a = files.get(f'apply-{v}.sql')
         if a is None:
@@ -1238,6 +1246,7 @@ def static_problems(files):
         for m in re.finditer(r'\b(?:FROM|JOIN)\s+(public|storage)\.(\w+)', g):
             if f'{m.group(1)}.{m.group(2)}' not in ('public.feature_definitions', 'public.organization_plans', 'storage.buckets'):
                 p.append(f'apply-{v}.sql: the guard reads {m.group(1)}.{m.group(2)}, which the state it is sent in may not have')
+    p += guard_ledger_problems()
     for v in M.HELD:
         s = files.get(f'stage-{v}-nas.sql')
         if s is None:
@@ -1256,6 +1265,19 @@ def static_problems(files):
         if u is not None and 'UNTESTED' not in (u.split('\n') + ['', ''])[1]:
             p.append(f'undo-{v}.sql: not marked UNTESTED in its header')
     return p
+
+
+def guard_ledger_problems(checks=None):
+    """each wrapper's ledger checks, evaluated on the ledger the production run has when that wrapper is sent: the four
+    lines production already has plus every earlier pending line of the nine"""
+    out = []
+    for v in M.WRAPPED:
+        led = set(M.APPLIED4) | set(M.WRAPPED[:M.WRAPPED.index(v)])
+        for i, _ in (checks or pre_checks)(v):
+            m = re.fullmatch(r'ledger (\d{14}) (absent|present)', i)
+            if m and ((m.group(2) == 'absent') == (m.group(1) not in led)):
+                out.append(f'apply-{v}.sql: the guard refuses on the production run: {i}')
+    return out
 
 
 # ------------------------------------------------------------------------------------------------ manifest, readme
@@ -1304,18 +1326,13 @@ on production and have no file here.
 
 | File | What it is |
 |---|---|
-| `apply-<v>.sql` | One call: `SET LOCAL lock_timeout = '3s'`, the pre-state guard, the migration text unchanged, its ledger row, then the post-check. The guard refuses, changing nothing, with `apply-<v> refused: already applied (ledger row <v> present); nothing was changed` when the ledger row exists, otherwise with `apply-<v> refused: pre-state differs: <ids>; nothing was changed`. It checks: every earlier line of apply-order in the ledger and no later one; server version 16 or later; none of the objects the file creates present; and the bodies of the existing functions the file relies on or replaces at production's md5 (`_org_feature_allowed`, `member_status_grants_access`, `org_billing_service_off` for 20261112190000; `get_org_features` for 20261114140000; `_sender_rule_set_invalid` for 20261116100000; `_learn_pilot_report_invalid` for 20261117120000), and the scim_tokens policy at its prior USING text for 20261116120000. |
+| `apply-<v>.sql` | One call: `SET LOCAL lock_timeout = '3s'`, the pre-state guard, the migration text unchanged, its ledger row, then the post-check. The guard refuses, changing nothing, with `apply-<v> refused: already applied (ledger row <v> present); nothing was changed` when the ledger row exists, otherwise with `apply-<v> refused: pre-state differs: <ids>; nothing was changed`. It checks: every earlier line of apply-order and the four lines production already has in the ledger, and no later pending line; server version 16 or later; none of the objects the file creates present; and the bodies of the existing functions the file relies on or replaces at production's md5 (`_org_feature_allowed`, `member_status_grants_access`, `org_billing_service_off` for 20261112190000; `get_org_features` for 20261114140000; `_sender_rule_set_invalid` for 20261116100000; `_learn_pilot_report_invalid` for 20261117120000), and the scim_tokens policy at its prior USING text for 20261116120000. |
 | `postcheck-<v>.sql` | Read-only, one SELECT, the kit's answer contract. Valid right after line `<v>` only. For each object the file creates or changes: functions (body md5, owner, security, volatility, language, config, result type and text, set-returning, argument names, types and defaults, strict, leakproof, parallel, kind, EXECUTE for PUBLIC, anon, authenticated, service_role, mcp_reader and any other role, comment); tables (kind, owner, RLS, forced RLS, triggers, policies, column list, each column's type, nullability, default and identity, constraint list, column grants, grants per role); constraints (columns, check literals, foreign key target and actions, deferrability, validity); indexes (table, unique, method, keys with direction, predicate); policies (command, roles, permissive, USING and WITH CHECK text md5); the role mcp_reader (attributes, memberships, inherit and set options); the type mcp_gate; schema CREATE; the bucket; the feature definitions and their plan rows; the seeded rows; the functions named `mcp_`/`cloud_` executable by PUBLIC, anon or authenticated; the ledger row; and the dark state (MCP off with no portal secret, every new feature key off on every plan and in no organization override, no add-on, no Keepr Cloud row). REPORT ONLY: the service_role grants on new tables, sequences and types, and on `_sender_rule_set_invalid`. |
 | `stage-<v>-nas.sql` | Dry-run (NAS) database only, at production's starting state; ends in RAISE. See its header. |
 | `stage-today-nas.sql` | Dry-run (NAS) database only, at the hosted layout; ends in RAISE. See its header. |
 | `undo-<v>.sql` | UNTESTED reversal of one line, derived from its migration text; refuses while a later line that names its objects is applied. |
 | `PREDICTIONS.txt` | Every predicted answer, including each MEASURE ON NAS text. |
 | `MANIFEST.txt` | Every file a run sends, with its md5. |
-
-What the post-checks cannot see: the full text of a CHECK expression (its columns and quoted literals are pinned, not its
-operators); the body of a policy beyond the md5 of its deparsed text, which PostgreSQL prints relative to the session's
-search_path (predicted with public on it); grants made by default privileges to roles outside PUBLIC, anon,
-authenticated, service_role and mcp_reader (pinned as none); rows written by later lines.
 
 ## Call classes
 
@@ -1339,7 +1356,7 @@ def _answer(res, shape='json'):
 
 
 def good_stage(v, rep=''):
-    nxt = M.VERSIONS39[M.VERSIONS39.index(v) + 1]
+    nxt = next_pending(v)
     g = {'row': {'postcheck': 'ok', 'report_only': rep}}
     res = {'fingerprints': {**E5, 'scim_tokens policy USING md5': M.SCIM_QUAL_OLD_MD5, 'server_version_num': '170006', 'role mcp_reader': False,
                             'bucket cloud-deal-files': False},
@@ -1418,6 +1435,10 @@ def selftest(green_ok=False):
               ('a stray brace is caught', lambda: static_problems({'x.sql': 'SELECT 1 } '})[:1] != [], True),
               ('a guard reading a new table is caught', lambda: _guard_reads_new_table(), True),
               ('a missing UNTESTED mark is caught', lambda: any('UNTESTED' in x for x in static_problems({**FILES, f'undo-{M.HELD[0]}.sql': '-- x\n-- y\n'})), True),
+              ('an empty VALUES list is caught', lambda: any('empty VALUES' in x for x in static_problems({'x.sql': 'SELECT * FROM (VALUES\n  ) v'})), True),
+              ('a guard needing a production line absent is caught', lambda: guard_ledger_problems(
+                  lambda v: [('ledger 20261112200000 present', '')] if v == M.HELD[0] else [])[:1], ['apply-20261112170000.sql: the guard refuses on the production run: ledger 20261112200000 present']),
+              ('the guards pass the production-run ledger', lambda: guard_ledger_problems(), []),
               ('the files as written pass the static rules', lambda: static_problems(FILES), [])]
     for name, fn, want in gcases:
         try:
