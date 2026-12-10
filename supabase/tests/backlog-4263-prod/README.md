@@ -25,6 +25,10 @@ Files `postcheck-20261118100000.sql` .. `postcheck-20261118140000.sql` have neve
 (on the test project they were only run after all ten migrations, where they fail as listed below). If one fails,
 first re-derive the pin from the migration (`gen.py`), then question the database.
 
+Lines 8-20 of `apply-order.txt` (the eight held files and 20261117120000) have their own apply files and post-checks
+in `../backlog-4272-held-prod/` (order, what each checks: its README.md) and `../backlog-4257-prod/`; their
+`postcheck:` field names them by path relative to `apply-order.txt`. The four lines production already has keep `-`.
+
 ## What each file is
 
 `postcheck-<version>.sql` is one read-only `SELECT` describing the database right after migration `<version>`. It

@@ -246,6 +246,13 @@ describe('BACKLOG-4263 production post-checks', () => {
     expect(md5(read(FILE('final-249')))).toBe(FINAL_249_MD5);
   });
 
+  // lines 8-20 (BACKLOG-4272): the pending held files' post-checks, by path relative to apply-order.txt; the four lines
+  // production already has (20261112200000, 20261112210000, 20261112220000, 20261114100000) keep '-'
+  const HELD_POSTCHECK: Record<string, string> = Object.fromEntries([
+    ...['20261112170000', '20261112180000', '20261112190000', '20261114110000', '20261114130000', '20261114140000', '20261116100000', '20261116120000']
+      .map((x) => [x, `../backlog-4272-held-prod/postcheck-${x}.sql`]),
+    ['20261117120000', '../backlog-4257-prod/postcheck-20261117120000.sql'],
+  ]);
   it('apply-order.txt lists every migration file from 20261112170000 in version order, transport lock_timeout unless the first statement sets it', () => {
     const lines = read(join(DIR, 'apply-order.txt')).split('\n').filter((l) => /^\d{14} \| /.test(l));
     const files = readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql') && f.slice(0, 14) >= '20261112170000').sort();
@@ -256,7 +263,9 @@ describe('BACKLOG-4263 production post-checks', () => {
       // false only when the first statement (comments aside) is a top-level SET LOCAL lock_timeout
       const none = !/^\s*SET\s+LOCAL\s+lock_timeout\s*=\s*'\d+(?:ms|s)'\s*;/i.test(text.replace(/--[^\n]*/g, ''));
       expect(`${f} ${v === f.slice(0, 14)} ${m} ${flag}`).toBe(`${f} true ${md5(text)} transport_lock_timeout: ${none}`);
-      expect(`${f} ${pc}`).toBe(`${f} postcheck: ${VERSIONS.includes(v) ? `postcheck-${v}.sql` : '-'}`);
+      expect(`${f} ${pc}`).toBe(`${f} postcheck: ${VERSIONS.includes(v) ? `postcheck-${v}.sql` : HELD_POSTCHECK[v] ?? '-'}`);
+      // a post-check named by a relative path exists
+      if (pc.startsWith('postcheck: ../')) expect(existsSync(join(DIR, pc.slice('postcheck: '.length)))).toBe(true);
     }
     expect(lines.find((l) => l.startsWith('20261119100000 '))).toContain('transport_lock_timeout: true');
   });
