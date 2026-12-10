@@ -275,7 +275,7 @@ FOLDERS = ['backlog-4236', 'backlog-4238', 'backlog-4243', 'backlog-4244', 'back
            'backlog-4263-sync2-s1', 'backlog-4263-sync2-s2', 'backlog-4263-sync2-erase', 'backlog-4263-sync2-t',
            'backlog-4263-sync2-n', 'backlog-4265', 'backlog-4266', 'backlog-4263-sync2-w', 'backlog-4263-pr11',
            'backlog-4271-m1', 'backlog-4271-m2', 'backlog-4271-w', 'backlog-4273-req', 'backlog-4271-s3a',
-           'backlog-4271-s3a-vol', 'backlog-4268', 'backlog-4257-prod']
+           'backlog-4271-s3a-vol', 'backlog-4268', 'backlog-4257-prod', 'backlog-4272-held-prod']
 
 # Fragments: .sql files of a listed folder that are never sent alone. Each is composed, byte for byte, into the texts
 # named here, inside ONE `SET ROLE <role>;` ... `RESET ROLE;` block; read alone it would run as the session user. Each

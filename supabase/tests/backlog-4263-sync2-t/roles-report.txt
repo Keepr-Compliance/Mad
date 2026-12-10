@@ -2,8 +2,8 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS (roles.FRAGMENTS read under their block's role) and the
 # erase harness as composed; owners from the migrations up to 20261207100000
-files 616
-statements 490
+files 650
+statements 506
 wrong_role 0
 migration_wrong_role 0
 ok supabase/tests/backlog-4271-m2/lib/reader-get.sql (fragment, role mcp_reader):6 _mcp_r_get_message owner mcp_reader role mcp_reader
@@ -496,6 +496,22 @@ ok supabase/tests/backlog-4271-m2/rollback-20261203110000.sql:124 _mcp_r_list_de
 ok supabase/tests/backlog-4271-m2/rollback-20261203110000.sql:128 _mcp_r_get_message owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4271-m2/rollback-20261203110000.sql:253 _mcp_r_get_message owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4271-m2/rollback-20261203110000.sql:254 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-held-prod/apply-20261112170000.sql:406 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-held-prod/apply-20261112170000.sql:428 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-held-prod/apply-20261112170000.sql:429 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-held-prod/apply-20261114110000.sql:278 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-held-prod/apply-20261114110000.sql:361 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-held-prod/apply-20261114110000.sql:362 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-held-prod/apply-20261114110000.sql:365 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-held-prod/apply-20261114110000.sql:473 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-held-prod/apply-20261114110000.sql:474 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-held-prod/apply-20261114110000.sql:477 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-held-prod/apply-20261114110000.sql:547 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-held-prod/apply-20261114110000.sql:548 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-held-prod/undo-20261112170000.sql:71 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-held-prod/undo-20261114110000.sql:40 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-held-prod/undo-20261114110000.sql:43 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-held-prod/undo-20261114110000.sql:46 _mcp_r_list_deals owner mcp_reader role mcp_reader
 input 764f834e4ba6bc32d53b7ad186d9bc5a supabase/tests/backlog-4236/concurrency/as-user.sql
 input 53073ed67d422af36d684b0d6cb36637 supabase/tests/backlog-4236/concurrency/assert.sql
 input 63e9315c09129767c26b615443110c94 supabase/tests/backlog-4236/concurrency/c1-newwrite-hold.sql
@@ -723,7 +739,7 @@ input 978139c74773915298bb4cacf4623abf supabase/tests/backlog-4263-sync2-t/harne
 input 8994df1f09f5807a65a0c6f9f01351bb supabase/tests/backlog-4263-sync2-t/lib/controls.sql
 input aa730c67c67fe7a2209af7b5286838c9 supabase/tests/backlog-4263-sync2-t/lib/fixtures.sql
 input a0cae17c45c61bdcf1198c84f3c4dd61 supabase/tests/backlog-4263-sync2-t/lib/helpers.sql
-input 7b527cae302970bd39a91599afe88984 supabase/tests/backlog-4263-sync2-t/roles.py
+input 6ed00f9eeca2e6adc23318c8cf19b1ef supabase/tests/backlog-4263-sync2-t/roles.py
 input d6f228d5e7e68a4ac055fbab36fd26c6 supabase/tests/backlog-4263-sync2-t/rollback-20261123140000.sql
 input 88c1e9e1d89bf25ac255b989128c2ecf supabase/tests/backlog-4263-sync2-w/apply-20261123180000.sql
 input eae4f546fd4b87a8d2a763c76cf83e10 supabase/tests/backlog-4263-sync2-w/dryrun-foreign-rows.sql
@@ -1093,6 +1109,40 @@ input 313be19cb58881f3fca0319888261e51 supabase/tests/backlog-4271-w/two-session
 input 8be4390f006c3f4baf01f1d2007d297e supabase/tests/backlog-4271-w/two-session/wbp-s2.sql
 input 204add9b12718f1b7314620ae5cc037d supabase/tests/backlog-4271-w/two-session/wbp-setup.sql
 input 9635f2c5ac3103c74357dc6ef5a4ecba supabase/tests/backlog-4271-w/two-session/wbp-teardown.sql
+input 4fb3436533f12ce630320884d07fb77f supabase/tests/backlog-4272-held-prod/apply-20261112170000.sql
+input cc6f858c0e969003347d4349b42c69cd supabase/tests/backlog-4272-held-prod/apply-20261112180000.sql
+input 625b1bc6d374c965ec75bd12c6df9dd9 supabase/tests/backlog-4272-held-prod/apply-20261112190000.sql
+input eb126d78b2376d958b8954d63466b829 supabase/tests/backlog-4272-held-prod/apply-20261114110000.sql
+input 60c84192308961619b8e244feaf4ba37 supabase/tests/backlog-4272-held-prod/apply-20261114130000.sql
+input 75a60504e73583de9457aefd66cd16aa supabase/tests/backlog-4272-held-prod/apply-20261114140000.sql
+input 383f849bc2e856c9aa46400d9a7cbb86 supabase/tests/backlog-4272-held-prod/apply-20261116100000.sql
+input fd8c3309c0baca680b93ba4a964fac13 supabase/tests/backlog-4272-held-prod/apply-20261116120000.sql
+input c90150db23c8f221d2f993be1e771b2b supabase/tests/backlog-4272-held-prod/apply-20261117120000.sql
+input 8976890325f74cf2bae0d9b5639704ec supabase/tests/backlog-4272-held-prod/postcheck-20261112170000.sql
+input a3da9a38413926e163db9dc43a4f7fa2 supabase/tests/backlog-4272-held-prod/postcheck-20261112180000.sql
+input 86e3d78dda2a4b50bf89866bf7de31ed supabase/tests/backlog-4272-held-prod/postcheck-20261112190000.sql
+input 581b8a5b9fbabc4c76d1d75cecf108c1 supabase/tests/backlog-4272-held-prod/postcheck-20261114110000.sql
+input 168cb3918209fb1dd64d0f6cf99f9975 supabase/tests/backlog-4272-held-prod/postcheck-20261114130000.sql
+input e5b02a38c4495aeab8414af634faf687 supabase/tests/backlog-4272-held-prod/postcheck-20261114140000.sql
+input 226798a682f3e127194a0d6fbca41bc4 supabase/tests/backlog-4272-held-prod/postcheck-20261116100000.sql
+input 5e166fedbb58a661bd4c3827464867a3 supabase/tests/backlog-4272-held-prod/postcheck-20261116120000.sql
+input ffa48bf8fb39a94c599ac86fd1040701 supabase/tests/backlog-4272-held-prod/stage-20261112170000-nas.sql
+input ea0664fb2e45199aa6f335494eb292ea supabase/tests/backlog-4272-held-prod/stage-20261112180000-nas.sql
+input a14ebe6c59d846da3185e5ce501c3e2d supabase/tests/backlog-4272-held-prod/stage-20261112190000-nas.sql
+input d4a1fc602f99b3764d9d2bd37c48b209 supabase/tests/backlog-4272-held-prod/stage-20261114110000-nas.sql
+input 76bd48b4776255da0a571e56966615d6 supabase/tests/backlog-4272-held-prod/stage-20261114130000-nas.sql
+input b1c315398d0bbd4ac96e62626cb53d1d supabase/tests/backlog-4272-held-prod/stage-20261114140000-nas.sql
+input 6cb2772ad43c56fe2e8697907cdf294a supabase/tests/backlog-4272-held-prod/stage-20261116100000-nas.sql
+input c5b890a9a9f2876ac3ff9876f817f762 supabase/tests/backlog-4272-held-prod/stage-20261116120000-nas.sql
+input 582623fbc4ee0de569259f5cee402a36 supabase/tests/backlog-4272-held-prod/stage-today-nas.sql
+input edc72b3dd3907986a0f14abd0d6b3d35 supabase/tests/backlog-4272-held-prod/undo-20261112170000.sql
+input 0d55fe8a3ef024998730f1f0cb0539a2 supabase/tests/backlog-4272-held-prod/undo-20261112180000.sql
+input b8e77d1d76224ae8b985ca588668b12d supabase/tests/backlog-4272-held-prod/undo-20261112190000.sql
+input dbdc8071e6a05005d808834e86ae3917 supabase/tests/backlog-4272-held-prod/undo-20261114110000.sql
+input f87a81e6a91665c10848ea2b8d8b60c2 supabase/tests/backlog-4272-held-prod/undo-20261114130000.sql
+input 29dc17d9fbfb2911467addeed18b01fd supabase/tests/backlog-4272-held-prod/undo-20261114140000.sql
+input 88d058b15e3f352d11e8208120f1ba5a supabase/tests/backlog-4272-held-prod/undo-20261116100000.sql
+input 53670e59ad00af8ac9877b10d30e5ecd supabase/tests/backlog-4272-held-prod/undo-20261116120000.sql
 input f184ec41075af008dd62c1ef58ea7fe7 supabase/tests/backlog-4273-req/apply-20261207100000.sql
 input e85a437ed30a17f3a11218450298d5ff supabase/tests/backlog-4273-req/harness-req-c6-clean.sql
 input 13d2af3acb89403a265d9286c0289999 supabase/tests/backlog-4273-req/harness-req-c6-grant_added.sql
