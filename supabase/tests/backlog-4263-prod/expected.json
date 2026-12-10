@@ -26807,7 +26807,7 @@
         "index cloud_messages_scope_owner_idx": {
           "label": "MUST HOLD",
           "kind": "index",
-          "want": "cloud_messages unique=false (owner_user_id,(coalesce(sent_at,received_at))) partial=true"
+          "want": "cloud_messages unique=false (owner_user_id,COALESCE(sent_at, received_at)) partial=true"
         },
         "index cloud_messages_scope_owner_idx predicate": {
           "label": "REPORT ONLY",
@@ -98270,7 +98270,7 @@
         "index cloud_messages_scope_owner_idx": {
           "label": "MUST HOLD",
           "kind": "index",
-          "want": "cloud_messages unique=false (owner_user_id,(coalesce(sent_at,received_at))) partial=true"
+          "want": "cloud_messages unique=false (owner_user_id,COALESCE(sent_at, received_at)) partial=true"
         },
         "index cloud_messages_scope_owner_idx predicate": {
           "label": "REPORT ONLY",

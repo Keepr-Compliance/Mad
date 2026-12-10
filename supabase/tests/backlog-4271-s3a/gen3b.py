@@ -994,6 +994,28 @@ def c6(variant):
 
 C6_VARIANTS = ['clean'] + list(C6)
 
+# The production kit's post-check of this migration, run on the real catalogue inside a rolled-back stage (after the
+# migration text): 'pc-clean' must pass (it measures pg_get_indexdef's text of the expression key before part B);
+# 'pc-index-owner-only' builds the scan index without its expression key and must be refused by that post-check.
+PROD_PC = 'supabase/tests/backlog-4263-prod/postcheck-20261209110000.sql'
+IDX_DDL = 'ON public.cloud_messages (owner_user_id, (coalesce(sent_at, received_at)))'
+once(MIGRATION, IDX_DDL, 'scan index DDL')
+PC = {'pc-clean': MIGRATION, 'pc-index-owner-only': MIGRATION.replace(IDX_DDL, 'ON public.cloud_messages (owner_user_id)')}
+PC_EXPECT = {'pc-index-owner-only': 'POSTCHECK 20261209110000 FAILED: index cloud_messages_scope_owner_idx: want'}
+
+
+def pc_stage(v):
+    return (head(v, 'the migration text' + (' as written' if v == 'pc-clean' else ' with the scan index on (owner_user_id) only')
+                 + ', then the production post-check of 20261209110000 (it must ' + ('pass' if v == 'pc-clean' else 'refuse it') + ')')
+            + APPLY_A + '\n' + PC[v] + '\n' + rd(PROD_PC).rstrip().rstrip(';') + ';\n'
+            + f"DO $pc$ BEGIN RAISE EXCEPTION 'S3B_PC {v} passed'; END $pc$;\n")
+
+
+# PR-2 part B's REAL answer b05 (window-nas-pr2b, 2026-12-10, first line byte for byte; no id, no address): the production
+# post-check refusing the scan index as the old reader saw it
+REAL_B05 = '{"message": "Failed to run sql query: ERROR:  22P02: invalid input syntax for type integer: \\"POSTCHECK 20261209110000 FAILED: index cloud_messages_scope_owner_idx: want cloud_messages unique=false (owner_user_id,(coalesce(sent_at,received_at))) partial=true, got cloud_messages unique=false (owner_user_id) partial=true || REPORT ONLY: none\\"\\n"}'
+
+
 # Rollback stages (all rolled back). 'order' rolls this migration back, then 20261209100000.
 RB_READ = """DO $rbr$
 BEGIN
@@ -1448,6 +1470,12 @@ def report(raw, stage, fix_raw=None):
         ok = (r.get('tomb') == OLD_MD5[TOMB_SIG] and r.get('list') == OLD_MD5[LIST_SIG] and r.get('writer') is False
               and r.get('v3a') is want_v3a and (r.get('ledger') or []) == (['20261209100000'] if want_v3a else []))
         return ok, (f'OK {stage}' if ok else f'NOT OK {stage}: {r}')
+    if stage == 'pc-clean':
+        ok = st == 'P0001' and text.startswith('S3B_PC pc-clean passed')
+        return ok, (f'OK {stage}' if ok else f'NOT OK {stage}: {st} {text[:300]}')
+    if stage in PC_EXPECT:
+        ok = st == '22P02' and PC_EXPECT[stage] in text
+        return ok, (f'OK {stage}' if ok else f'NOT OK {stage}: {st} {text[:300]}')
     if stage in RB_EXPECT:
         ok = st == 'P0001' and 'REFUSED, nothing changed' in text and RB_EXPECT[stage] in text
         return ok, (f'OK {stage}' if ok else f'NOT OK {stage}: {st} {text[:240]}')
@@ -1498,6 +1526,8 @@ for _m in ['fix'] + list(MUTANTS):
     OUTS[f'{REL}/harness-s3b-controls-{_m}.sql'] = controls(_m)
 for _v in C6_VARIANTS:
     OUTS[f'{REL}/harness-s3b-c6-{_v}.sql'] = c6(_v)
+for _v in PC:
+    OUTS[f'{REL}/harness-s3b-{_v}.sql'] = pc_stage(_v)
 for _k, (_w, _t) in RB_STAGES.items():
     OUTS[f'{REL}/harness-s3b-{_k}.sql'] = head(_k, _w) + _t
 OUTS[f'{REL}/two-session/tsb-setup.sql'] = TSB_SETUP
@@ -1599,6 +1629,11 @@ def selftest(green_ok=False):
         cases.append((f'{k} against a red fix', report(ctl(k, caught), f'controls-{k}', ctl('fix', {**allpass, UNIT_NAMES[-1]: 'FAIL'}))[0], False))
         other = [u for u in UNIT_NAMES if u not in units][0]
         cases.append((f'{k} caught by another unit only', report(ctl(k, {**allpass, other: 'FAIL: x'}), f'controls-{k}', fix)[0], False))
+    b05 = REAL_B05 + '\nkt-sql: HTTP 400\n'
+    cases.append(('pc: the REAL b05 refusal read as pc-clean', report(b05, 'pc-clean')[0], False))
+    cases.append(('pc: the REAL b05 refusal read as pc-index-owner-only (the same refusal)', report(b05, 'pc-index-owner-only')[0], True))
+    cases.append(('pc-clean passed', report(env('S3B_PC pc-clean passed'), 'pc-clean')[0], True))
+    cases.append(('pc-index-owner-only not refused', report(env('S3B_PC pc-index-owner-only passed'), 'pc-index-owner-only')[0], False))
     real24 = REAL_P24_R0 + '\n'
     cases.append(('r0: the REAL saved answer of the other folder (p24) is not this stage', report(real24, 'r0')[0], False))
     m24 = json.loads(REAL_P24_R0)['message']

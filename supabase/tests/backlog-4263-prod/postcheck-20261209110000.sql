@@ -73,8 +73,7 @@ cdef(tbl, name, want) AS (VALUES
     ('cloud_messages', 'cloud_messages_scope_content_hash_ck', 'CHECK (((scope_content_hash IS NULL) OR (scope_content_hash ~ ''^[0-9a-f]{64}$''::text)))'),
     ('cloud_messages', 'cloud_messages_scope_version_ck', 'CHECK ((scope_version >= 0))'),
     ('cloud_messages', 'cloud_messages_scope_all_ck', 'CHECK (((scope_reason <> ''all''::text) OR ((scope_written_at IS NOT NULL) AND (scope_content_hash IS NOT NULL))))')),
-idx(name, want) AS (VALUES
-    ('cloud_messages_scope_owner_idx', 'cloud_messages unique=false (owner_user_id,(coalesce(sent_at,received_at))) partial=true')),
+idx(name, want) AS (SELECT NULL::text, NULL::text WHERE false),
 ipred(name, want) AS (VALUES
     ('cloud_messages_scope_owner_idx', '((scope_reason = ''all''::text) AND (removed_at IS NULL))')),
 job(name, want) AS (SELECT NULL::text, NULL::text WHERE false),
@@ -270,6 +269,15 @@ checks(id, kind, want, got) AS (
                                       WHERE p.pronamespace = 'public'::regnamespace AND p.proname ~ '^(ai_app_|_mcp_|_cloud_)'
                                         AND (pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') OR pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE'))
                                         AND p.oid NOT IN (SELECT pg_catalog.to_regprocedure(w.sig)::oid FROM sweep_want w WHERE pg_catalog.to_regprocedure(w.sig) IS NOT NULL)), 'none')
+  UNION ALL
+  SELECT 'index ' || x.name, 'index', x.want,
+         (SELECT t.relname::text || ' unique=' || ix.indisunique::text || ' ('
+                 || (SELECT string_agg(pg_catalog.pg_get_indexdef(ix.indexrelid, u.ord::integer, true), ',' ORDER BY u.ord)
+                       FROM unnest(ix.indkey::int2[]) WITH ORDINALITY u(n, ord) WHERE u.ord <= ix.indnkeyatts)
+                 || ') partial=' || (ix.indpred IS NOT NULL)::text
+            FROM pg_catalog.pg_index ix JOIN pg_catalog.pg_class t ON t.oid = ix.indrelid
+           WHERE ix.indexrelid = pg_catalog.to_regclass('public.' || x.name) AND t.relnamespace = 'public'::regnamespace)
+    FROM (VALUES ('cloud_messages_scope_owner_idx', 'cloud_messages unique=false (owner_user_id,COALESCE(sent_at, received_at)) partial=true')) x(name, want)
 )
 SELECT CASE WHEN f.must IS NULL THEN 'ok'
             ELSE ('POSTCHECK 20261209110000 FAILED: ' || f.must || ' || REPORT ONLY: ' || coalesce(f.rep, 'none'))::integer::text END AS postcheck,

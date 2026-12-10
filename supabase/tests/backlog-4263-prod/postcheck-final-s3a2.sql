@@ -1327,8 +1327,7 @@ idx(name, want) AS (VALUES
     ('cloud_message_files_message_idx', 'cloud_message_files unique=false (cloud_message_id) partial=false'),
     ('cloud_message_files_owner_idx', 'cloud_message_files unique=false (owner_user_id) partial=false'),
     ('cloud_account_notices_due_idx', 'cloud_account_notices unique=false (created_at) partial=true'),
-    ('cloud_account_notices_user_idx', 'cloud_account_notices unique=false (user_id) partial=false'),
-    ('cloud_messages_scope_owner_idx', 'cloud_messages unique=false (owner_user_id,(coalesce(sent_at,received_at))) partial=true')),
+    ('cloud_account_notices_user_idx', 'cloud_account_notices unique=false (user_id) partial=false')),
 ipred(name, want) AS (VALUES
     ('cloud_deal_checklists_my_items_uq', '((template_id = ''keepr:my-items''::text) AND (removed_at IS NULL) AND (purged_at IS NULL))'),
     ('ai_app_connect_notices_due_idx', '(status = ''due''::text)'),
@@ -1695,6 +1694,15 @@ checks(id, kind, want, got) AS (
             ('cloud_message_conversion_4271', ''),
             ('cloud_account_notices', ''),
             ('cloud_off_purges', '')) x(tbl, want)
+  UNION ALL
+  SELECT 'index ' || x.name, 'index', x.want,
+         (SELECT t.relname::text || ' unique=' || ix.indisunique::text || ' ('
+                 || (SELECT string_agg(pg_catalog.pg_get_indexdef(ix.indexrelid, u.ord::integer, true), ',' ORDER BY u.ord)
+                       FROM unnest(ix.indkey::int2[]) WITH ORDINALITY u(n, ord) WHERE u.ord <= ix.indnkeyatts)
+                 || ') partial=' || (ix.indpred IS NOT NULL)::text
+            FROM pg_catalog.pg_index ix JOIN pg_catalog.pg_class t ON t.oid = ix.indrelid
+           WHERE ix.indexrelid = pg_catalog.to_regclass('public.' || x.name) AND t.relnamespace = 'public'::regnamespace)
+    FROM (VALUES ('cloud_messages_scope_owner_idx', 'cloud_messages unique=false (owner_user_id,COALESCE(sent_at, received_at)) partial=true')) x(name, want)
 )
 SELECT CASE WHEN f.must IS NULL THEN 'ok'
             ELSE ('POSTCHECK final-s3a2 FAILED: ' || f.must || ' || REPORT ONLY: ' || coalesce(f.rep, 'none'))::integer::text END AS postcheck,

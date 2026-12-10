@@ -365,6 +365,16 @@ def pre_lane_function(name):
     return [f for f in PRE_LANE if pat.search(open(os.path.join(MIGDIR, f), encoding='utf-8').read())]
 
 
+# Index keys. The catalogue read of every file up to 20261209100000 names each key through pg_attribute, so an
+# expression key (attnum 0) is dropped from what it reads (the first real run of 20261209110000's post-check showed it).
+# Indexes created by IDX_KEYS_FROM or later are read key by key with pg_get_indexdef(index, k, true) instead, in their own
+# check block, so every earlier file keeps its bytes. The generator refuses an expression key in an index created earlier.
+IDX_KEYS_FROM = '20261209110000'
+IDX_CREATED = {}
+# pg_get_indexdef's text of each expression key, per index (keys joined by ','). NOT measured: PostgreSQL's ruleutils
+# prints a CoalesceExpr key without extra parentheses, keyword upper case, ', ' between arguments; the first send of
+# postcheck-20261209110000 measures it (a raw text compare, no normalisation).
+PREDICTED_INDEX_KEYS = {'cloud_messages_scope_owner_idx': 'owner_user_id,COALESCE(sent_at, received_at)'}
 state = {'fn': {}, 'dropped': set(), 'tables': {}, 'cols': {}, 'cons': {}, 'conexpr': {}, 'idx': {}, 'cron': {}, 'ledger': set(), 'trg': {}, 'trg_when': {},
          'sr_revoked': set(), 'fkdelcols': {}, 'pol': {}, 'pre_revoked': {}, 'prepol': {}}
 # DO blocks the generator accepts, by dollar tag per version: none creates a function, table or policy or grants
@@ -805,6 +815,7 @@ for f in MIGS:
             uniq, name, t, icols, where = m.groups()
             icols = ','.join(re.sub(r'\s+(DESC|ASC)$', '', x.strip(), flags=re.I) for x in icols.split(','))
             state['idx'][name] = f'{t} unique={str(bool(uniq)).lower()} ({icols}) partial={str(bool(where)).lower()}'
+            IDX_CREATED[name] = v
             touch(v, 'idx', name)
             if t not in state['tables']:
                 touch(v, 'pretables', t)
@@ -1140,6 +1151,27 @@ ANON_ID, AUTH_ID = 'anon-callable mcp_ functions', 'authenticated-callable mcp_ 
 SWEEP_ID = 'ai_app_/_mcp_/_cloud_ functions executable by anon or authenticated'
 
 
+def idx_keys(desc):
+    return desc[desc.index(' (') + 2:desc.rindex(') partial=')]
+
+
+def idx_want(st, k):
+    """the index's want text; from IDX_KEYS_FROM on, the keys as pg_get_indexdef prints them"""
+    d = st['idx'][k]
+    if IDX_CREATED[k] < IDX_KEYS_FROM:
+        return d
+    keys_ = idx_keys(d).split(',') if '(' not in idx_keys(d) else None
+    if keys_ is None:
+        assert k in PREDICTED_INDEX_KEYS, ('an expression index key with no deparsed text in PREDICTED_INDEX_KEYS', k)
+        return d.replace(f' ({idx_keys(d)}) partial=', f' ({PREDICTED_INDEX_KEYS[k]}) partial=')
+    return d
+
+
+for _k, _v in IDX_CREATED.items():
+    assert _v >= IDX_KEYS_FROM or '(' not in idx_keys(state['idx'][_k]), \
+        ('an expression index key before IDX_KEYS_FROM: the old reader drops it; move the boundary', _k, _v)
+
+
 def facts(st, keys):
     """id -> (kind, wanted value), for the objects named in keys, at state st."""
     out = {}
@@ -1201,7 +1233,7 @@ def facts(st, keys):
         if k in st['fkdelcols']:
             out[f'constraint {k} delete columns'] = ('foreign key delete columns', st['fkdelcols'][k])
     for k in keys['idx']:
-        out[f'index {k}'] = ('index', st['idx'][k])
+        out[f'index {k}'] = ('index', idx_want(st, k))
         if st['idx'][k].endswith('partial=true'):
             out[f'index {k} predicate'] = ('index predicate text', PREDICATE_TEXT[k])
     for k in keys['cron']:
@@ -1415,7 +1447,8 @@ def render(k):
     con_rows = [row(c.split('.')[0], c.split('.')[1], want['constraint ' + c]) for c in keys['cons']]
     cdef_rows = [row(c.split('.')[0], c.split('.')[1], want[f'constraint {c} definition']) for c in keys['cons']
                  if f'constraint {c} definition' in want and c not in MUST_TEXT_CHECKS]
-    idx_rows = [row(i, want['index ' + i]) for i in keys['idx']]
+    idx_rows = [row(i, want['index ' + i]) for i in keys['idx'] if IDX_CREATED[i] < IDX_KEYS_FROM]
+    idxk_rows = [row(i, want['index ' + i]) for i in keys['idx'] if IDX_CREATED[i] >= IDX_KEYS_FROM]
     pred_rows = [row(i, want[f'index {i} predicate']) for i in keys['idx'] if f'index {i} predicate' in want]
     cron_rows = [row(j, want['cron job ' + j]) for j in keys['cron']]
     led_rows = [row(v) for v in keys['ledger']]
@@ -1501,6 +1534,8 @@ def render(k):
         for a, b in zip(REL_WANT_FIXED, REL_WANT_COLS):
             assert ctes[-1].count(a) == 1
             ctes[-1] = ctes[-1].replace(a, b)
+    if idxk_rows:
+        new += IDXKEY_CHECKS.replace('@@IDXK@@', ',\n            '.join(idxk_rows))
     if new:
         ctes[-1] = ctes[-1][:-1] + new + ')'
     return head + 'WITH\n' + ',\n'.join(ctes) + '\n' + FINAL_SELECT.replace('@@LABEL@@', k)
@@ -1673,6 +1708,17 @@ FKDEL_CHECKS = """  UNION ALL
                      JOIN pg_catalog.pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.n
                     WHERE k.conrelid = pg_catalog.to_regclass('public.' || x.tbl) AND k.conname = x.name), '')
     FROM (VALUES @@FKDEL@@) x(tbl, name, want)
+"""
+# indexes created from IDX_KEYS_FROM on: each key as pg_get_indexdef prints it (an expression key included)
+IDXKEY_CHECKS = """  UNION ALL
+  SELECT 'index ' || x.name, 'index', x.want,
+         (SELECT t.relname::text || ' unique=' || ix.indisunique::text || ' ('
+                 || (SELECT string_agg(pg_catalog.pg_get_indexdef(ix.indexrelid, u.ord::integer, true), ',' ORDER BY u.ord)
+                       FROM unnest(ix.indkey::int2[]) WITH ORDINALITY u(n, ord) WHERE u.ord <= ix.indnkeyatts)
+                 || ') partial=' || (ix.indpred IS NOT NULL)::text
+            FROM pg_catalog.pg_index ix JOIN pg_catalog.pg_class t ON t.oid = ix.indrelid
+           WHERE ix.indexrelid = pg_catalog.to_regclass('public.' || x.name) AND t.relnamespace = 'public'::regnamespace)
+    FROM (VALUES @@IDXK@@) x(name, want)
 """
 COLGRANT_CHECKS = """  UNION ALL
   SELECT 'relation ' || x.tbl || ' column grants', 'relation column grants', x.want,
