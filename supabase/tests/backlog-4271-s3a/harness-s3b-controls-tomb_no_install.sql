@@ -2082,7 +2082,7 @@ BEGIN
       g_mode := pg_temp.own_is(pg_temp.own('R', true), 'err', '22023');
       g_ok := pg_temp.own_is(pg_temp.own('R', false), 'ok', NULL);
       b := pg_temp.sc('A', 'IA', 'all', 30, 30, 1);
-      res := res || jsonb_build_object('GATE2_real', pg_temp.pass(a ->> 'error' = 'level_not_available' AND g_dry AND (SELECT r.scope_step_at IS NULL FROM public.cloud_blob_erase_runs r WHERE r.id = pg_temp.f('RD')) AND g_unf AND g_mode AND g_ok AND (SELECT r.scope_step_at IS NOT NULL FROM public.cloud_blob_erase_runs r WHERE r.id = pg_temp.f('R')) AND b {OK} AND b ->> 'changed' = 'true', left((jsonb_build_object('a', a, 'g_dry', g_dry, 'g_unf', g_unf, 'g_mode', g_mode, 'g_ok', g_ok, 'b', b))::text, 900)));
+      res := res || jsonb_build_object('GATE2_real', pg_temp.pass(a ->> 'error' = 'level_not_available' AND g_dry AND (SELECT r.scope_step_at IS NULL FROM public.cloud_blob_erase_runs r WHERE r.id = pg_temp.f('RD')) AND g_unf AND g_mode AND g_ok AND (SELECT r.scope_step_at IS NOT NULL FROM public.cloud_blob_erase_runs r WHERE r.id = pg_temp.f('R')) AND b ->> 'ok' = 'true' AND b ->> 'changed' = 'true', left((jsonb_build_object('a', a, 'g_dry', g_dry, 'g_unf', g_unf, 'g_mode', g_mode, 'g_ok', g_ok, 'b', b))::text, 900)));
       RAISE EXCEPTION 'undo-unit';
     END;
   EXCEPTION WHEN OTHERS THEN
@@ -2198,6 +2198,6 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('LIMIT_SWEEP', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
-  RAISE EXCEPTION 'S3B_CONTROLS %', jsonb_build_object('mode', 'tomb_no_install', 'build', '5fc30b02a838248807747d14ef3d0d3f', 'units', res)::text;
+  RAISE EXCEPTION 'S3B_CONTROLS %', jsonb_build_object('mode', 'tomb_no_install', 'build', '6219e7b701ce4519a73cab07ce329226', 'units', res)::text;
 END
 $units$;

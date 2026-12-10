@@ -695,7 +695,7 @@ UNITS = [
          "      g_ok := pg_temp.own_is(pg_temp.own('R', false), 'ok', NULL);\n      b := pg_temp.sc('A', 'IA', 'all', 30, 30, 1);\n",
          f"a {ERR('level_not_available')} AND g_dry AND (SELECT r.scope_step_at IS NULL FROM public.cloud_blob_erase_runs r WHERE r.id = pg_temp.f('RD'))"
          " AND g_unf AND g_mode AND g_ok"
-         " AND (SELECT r.scope_step_at IS NOT NULL FROM public.cloud_blob_erase_runs r WHERE r.id = pg_temp.f('R')) AND b {OK} AND b ->> 'changed' = 'true'",
+         f" AND (SELECT r.scope_step_at IS NOT NULL FROM public.cloud_blob_erase_runs r WHERE r.id = pg_temp.f('R')) AND b {OK} AND b ->> 'changed' = 'true'",
          "jsonb_build_object('a', a, 'g_dry', g_dry, 'g_unf', g_unf, 'g_mode', g_mode, 'g_ok', g_ok, 'b', b)"),
     # the owners list: an owner with a candidate is listed, one without is not (answer reduced to booleans)
     unit('OWNERS1', 'o_ok boolean; o_a boolean; o_b boolean; o_more boolean;',
@@ -1471,8 +1471,20 @@ COMMITTING = (['two-session/tsb-setup.sql', 'two-session/tsb-teardown.sql', 'cap
               + [f'two-session/tsb-{n}-s1.sql' for n in TSB_COMMIT])
 
 
+def stray_braces(t):
+    """braces outside single-quoted literals and -- comments: an unsubstituted template token ({OK}, {E}, {ERR(...)}). In this
+    kit braces are legitimate only inside single-quoted literals (JSON objects such as '{"provider":"email"}', array literals
+    such as '{}', RAISE/format texts); dollar-quoted bodies are NOT exempt, since the generated plpgsql lives in them."""
+    t = re.sub(r'--[^\n]*', '', t)
+    t = re.sub(r"'(?:[^']|'')*'", "''", t)
+    return [(t.count('\n', 0, m.start()) + 1, t[max(0, m.start() - 20):m.start() + 20]) for m in re.finditer(r'[{}]', t)]
+
+
 def static_problems(outs):
     bad = []
+    for p, t in outs.items():
+        if p.endswith('.sql') and stray_braces(t):
+            bad.append(f'{p[len(REL) + 1:] if p.startswith(REL) else p}: a brace outside a string literal (unsubstituted template?) at {stray_braces(t)[:2]}')
     mig = outs[MIG]
     for w in ('CONCURRENTLY', 'VACUUM', 'ADD VALUE', 'COMMIT;', 'statement_timeout'):
         if w in mig:
@@ -1613,7 +1625,10 @@ def selftest(green_ok=False):
             ('the rollback reads a table before it refuses', f'{REL}/rollback-{V}.sql',
              "  -- bodies first: a database without", "  IF EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.scope_reason = 'all') THEN NULL; END IF;\n  -- bodies first: a database without"),
             ('a stage without its guard', f'{REL}/harness-s3b-controls-fix.sql', 'TEST DATABASE ONLY', 'TEST DB'),
-            ('a committing file not declared', f'{REL}/cap-erase/cap-setup.sql', 'ONE call that COMMITS', 'ONE call')]
+            ('a committing file not declared', f'{REL}/cap-erase/cap-setup.sql', 'ONE call that COMMITS', 'ONE call'),
+            ('an unsubstituted template token (the first real run, a11)', f'{REL}/harness-s3b-controls-fix.sql',
+             "AND b ->> 'ok' = 'true' AND b ->> 'changed' = 'true'", "AND b {OK} AND b ->> 'changed' = 'true'"),
+            ('an unsubstituted token in a migration', MIG, '/*SCOPEW:no_date*/', '/*SCOPEW:no_date*/ {E}')]
     for name, p, a, b in muts:
         t = dict(OUTS)
         if a not in t[p]:
