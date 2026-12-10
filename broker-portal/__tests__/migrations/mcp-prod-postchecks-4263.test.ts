@@ -169,6 +169,9 @@ const ALLOWED_FUNCTIONS = new Set<string>([
   // BACKLOG-4272 (postcheck-20261203110000.sql, postcheck-final-m2.sql): the retired tables' column privileges and the
   // functions whose body names a retired table; both read the catalogue only
   'has_any_column_privilege', 'strpos',
+  // BACKLOG-4271 S3-A part 2 (postcheck-20261209110000.sql, postcheck-final-s3a2.sql): each index key as the catalogue
+  // prints it, so an expression key is read (catalogue only)
+  'pg_get_indexdef',
 ]);
 const ALLOWED_KEYWORDS = new Set<string>(['all', 'and', 'as', 'else', 'exists', 'filter', 'from', 'in', 'lateral', 'select', 'then', 'values', 'where']);
 /**

@@ -492,6 +492,60 @@ describe('BACKLOG-4263 call shape', () => {
     'harness-s3a-rollback-owed.sql': 'rolled_back',
     'harness-s3a-rollback.sql': 'rolled_back',
     'rollback-20261209100000.sql': 'commits',
+    // S3-A part 2 (migration 20261209110000, gen3b.py)
+    'apply-20261209110000.sql': 'commits',
+    'harness-s3b-c6-arm_public.sql': 'rolled_back',
+    'harness-s3b-c6-clean.sql': 'rolled_back',
+    'harness-s3b-c6-grant_erase_authenticated.sql': 'rolled_back',
+    'harness-s3b-c6-grant_writer_anon.sql': 'rolled_back',
+    'harness-s3b-c6-no_v3a.sql': 'rolled_back',
+    'harness-s3b-c6-run_twice.sql': 'rolled_back',
+    'harness-s3b-c6-step_written_elsewhere.sql': 'rolled_back',
+    'harness-s3b-c6-writer_not_definer.sql': 'rolled_back',
+    'harness-s3b-controls-arm_b_off.sql': 'rolled_back',
+    'harness-s3b-controls-arm_le.sql': 'rolled_back',
+    'harness-s3b-controls-arm_no_null.sql': 'rolled_back',
+    'harness-s3b-controls-arm_one_window.sql': 'rolled_back',
+    'harness-s3b-controls-erase_delete.sql': 'rolled_back',
+    'harness-s3b-controls-erase_dry_writes.sql': 'rolled_back',
+    'harness-s3b-controls-erase_no_caller_check.sql': 'rolled_back',
+    'harness-s3b-controls-erase_no_owner.sql': 'rolled_back',
+    'harness-s3b-controls-fix.sql': 'rolled_back',
+    'harness-s3b-dry-partb.sql': 'rolled_back',
+    'harness-s3b-pc-clean.sql': 'rolled_back',
+    'harness-s3b-pc-index-owner-only.sql': 'rolled_back',
+    'harness-s3b-controls-limit_null_one.sql': 'rolled_back',
+    'harness-s3b-controls-more_false.sql': 'rolled_back',
+    'harness-s3b-controls-no_byte_cap.sql': 'rolled_back',
+    'harness-s3b-controls-vanish_no_relock.sql': 'rolled_back',
+    'harness-s3b-controls-vanish_unhandled.sql': 'rolled_back',
+    'harness-s3b-controls-future_ge.sql': 'rolled_back',
+    'harness-s3b-controls-future_none.sql': 'rolled_back',
+    'harness-s3b-controls-future_writer_only.sql': 'rolled_back',
+    'harness-s3b-controls-list_no_owner.sql': 'rolled_back',
+    'harness-s3b-controls-list_no_stale.sql': 'rolled_back',
+    'harness-s3b-controls-no_active_gate.sql': 'rolled_back',
+    'harness-s3b-controls-no_all_switch.sql': 'rolled_back',
+    'harness-s3b-controls-no_date_check.sql': 'rolled_back',
+    'harness-s3b-controls-no_level_gate.sql': 'rolled_back',
+    'harness-s3b-controls-no_stale_rule.sql': 'rolled_back',
+    'harness-s3b-controls-owners_no_caller_check.sql': 'rolled_back',
+    'harness-s3b-controls-owners_no_step.sql': 'rolled_back',
+    'harness-s3b-controls-tomb_delete.sql': 'rolled_back',
+    'harness-s3b-controls-tomb_level_gate.sql': 'rolled_back',
+    'harness-s3b-controls-tomb_no_install.sql': 'rolled_back',
+    'harness-s3b-controls-tomb_no_owner.sql': 'rolled_back',
+    'harness-s3b-controls-version0.sql': 'rolled_back',
+    'harness-s3b-controls-w_no_owner.sql': 'rolled_back',
+    'harness-s3b-controls-window_from_row.sql': 'rolled_back',
+    'harness-s3b-controls-window_one_channel.sql': 'rolled_back',
+    'harness-s3b-r0.sql': 'rolled_back',
+    'harness-s3b-rollback-a-first.sql': 'rolled_back',
+    'harness-s3b-rollback-alone.sql': 'rolled_back',
+    'harness-s3b-rollback-order.sql': 'rolled_back',
+    'harness-s3b-rollback-rows.sql': 'rolled_back',
+    'harness-s3b-rollback.sql': 'rolled_back',
+    'rollback-20261209110000.sql': 'commits',
   };
   const S3A_4271_TS: Record<string, string> = {
     'ts-lower-vs-off-s1.sql': 'commits',
@@ -512,18 +566,53 @@ describe('BACKLOG-4263 call shape', () => {
     'ts-setter-first-s2.sql': 'rolled_back',
     'ts-setup.sql': 'commits',
     'ts-teardown.sql': 'commits',
+    'tsb-arm-then-deal-s1.sql': 'commits',
+    'tsb-arm-then-deal-s2.sql': 'rolled_back',
+    'tsb-deal-vs-scope-s1.sql': 'rolled_back',
+    'tsb-deal-vs-scope-s2.sql': 'rolled_back',
+    'tsb-erase-then-resend-s1.sql': 'commits',
+    'tsb-erase-then-resend-s2.sql': 'rolled_back',
+    'tsb-erase-vs-resend-s1.sql': 'rolled_back',
+    'tsb-erase-vs-resend-s2.sql': 'rolled_back',
+    'tsb-lower-vs-scope-s1.sql': 'rolled_back',
+    'tsb-lower-vs-scope-s2.sql': 'rolled_back',
+    'tsb-off-vs-scope-s1.sql': 'rolled_back',
+    'tsb-off-vs-scope-s2.sql': 'rolled_back',
+    'tsb-resend-vs-erase-s1.sql': 'rolled_back',
+    'tsb-resend-vs-erase-s2.sql': 'rolled_back',
+    'tsb-scope-vs-deal-s1.sql': 'rolled_back',
+    'tsb-scope-vs-deal-s2.sql': 'rolled_back',
+    'tsb-scope-vs-lower-s1.sql': 'rolled_back',
+    'tsb-scope-vs-lower-s2.sql': 'rolled_back',
+    'tsb-scope-vs-off-s1.sql': 'rolled_back',
+    'tsb-scope-vs-off-s2.sql': 'rolled_back',
+    'tsb-setter-vs-erase-s1.sql': 'rolled_back',
+    'tsb-setter-vs-erase-s2.sql': 'rolled_back',
+    'tsb-setup.sql': 'commits',
+    'tsb-teardown.sql': 'commits',
+  };
+  // S3-A part 2: the C-CAP-ERASE fixture (setup and teardown commit; their dry-run twins and the measure roll back)
+  const S3A_4271_CAP: Record<string, string> = {
+    'cap-dry-setup.sql': 'rolled_back',
+    'cap-dry-teardown.sql': 'rolled_back',
+    'cap-measure.sql': 'rolled_back',
+    'cap-setup.sql': 'commits',
+    'cap-teardown.sql': 'commits',
   };
   it('backlog-4271-s3a: every .sql file is declared and has its class\'s shape', () => {
     const files = readdirSync(join(T, 'backlog-4271-s3a')).filter((f) => f.endsWith('.sql')).sort();
     expect(files).toEqual(Object.keys(S3A_4271).sort());
     for (const [f, kind] of Object.entries(S3A_4271)) expect(`${f} ${problems(kind, read(`backlog-4271-s3a/${f}`)).join('; ')}`).toBe(`${f} `);
-    expect(Object.values(S3A_4271).filter((k) => k === 'rolled_back').length).toBe(47);
-    expect(Object.values(S3A_4271).filter((k) => k === 'commits').length).toBe(2);
+    expect(Object.values(S3A_4271).filter((k) => k === 'rolled_back').length).toBe(98);
+    expect(Object.values(S3A_4271).filter((k) => k === 'commits').length).toBe(4);
     const ts = readdirSync(join(T, 'backlog-4271-s3a/two-session')).filter((f) => f.endsWith('.sql')).sort();
     expect(ts).toEqual(Object.keys(S3A_4271_TS).sort());
     for (const [f, kind] of Object.entries(S3A_4271_TS)) expect(`${f} ${problems(kind, read(`backlog-4271-s3a/two-session/${f}`)).join('; ')}`).toBe(`${f} `);
-    expect(Object.values(S3A_4271_TS).filter((k) => k === 'rolled_back').length).toBe(10);
-    expect(Object.values(S3A_4271_TS).filter((k) => k === 'commits').length).toBe(8);
+    expect(Object.values(S3A_4271_TS).filter((k) => k === 'rolled_back').length).toBe(30);
+    expect(Object.values(S3A_4271_TS).filter((k) => k === 'commits').length).toBe(12);
+    const cap = readdirSync(join(T, 'backlog-4271-s3a/cap-erase')).filter((f) => f.endsWith('.sql')).sort();
+    expect(cap).toEqual(Object.keys(S3A_4271_CAP).sort());
+    for (const [f, kind] of Object.entries(S3A_4271_CAP)) expect(`${f} ${problems(kind, read(`backlog-4271-s3a/cap-erase/${f}`)).join('; ')}`).toBe(`${f} `);
   });
 
   // BACKLOG-4271 S3-A pre-sitting kit and PR-0 volume kit: two plain reads (fragments), the rolled-back reads and
@@ -609,7 +698,7 @@ describe('BACKLOG-4263 call shape', () => {
       'backlog-4263-sync2-t': [], 'backlog-4263-sync2-s2': [], 'backlog-4263-sync2-n': [], 'backlog-4263-sync2-w': [],
       'backlog-4271-m1': ['cloud_blob_erase_claim', 'cloud_blob_erase_finish', 'cloud_blob_erase_scrub'],
       'backlog-4271-m2': ['ai_app_notice_claim'], 'backlog-4271-w': ['ai_app_notice_claim'], 'backlog-4273-req': [],
-      'backlog-4271-s3a': ['cloud_account_notice_claim', 'cloud_off_purge', 'pg_temp.purge'],
+      'backlog-4271-s3a': ['cloud_account_notice_claim', 'cloud_off_purge', 'cloud_scope_erase_owners', 'pg_temp.own', 'pg_temp.purge'],
       'backlog-4271-s3a-vol': ['cloud_off_purge'],
     });
   });

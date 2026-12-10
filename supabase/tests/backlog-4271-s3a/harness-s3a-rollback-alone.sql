@@ -57,6 +57,11 @@ BEGIN
   IF v IS DISTINCT FROM '33a50469afc6e47d787b85e172db87aa' THEN bad := bad || ('cloud_account_notice_claim ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_account_notice_done(uuid,integer,text,text)'));
   IF v IS DISTINCT FROM '926c4e6f0307e4d8e2f9f1dfee5b489e' THEN bad := bad || ('cloud_account_notice_done ' || coalesce(v, 'missing')); END IF;
+  -- 20261209110000 builds on this migration (its writer, tombstone, list and erase functions): refused while it is applied
+  IF pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)') IS NOT NULL
+     OR EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261209110000') THEN
+    bad := bad || '20261209110000 is applied: roll it back first'::text;
+  END IF;
   -- bodies first: a database without 20261209100000 (its tables absent) is refused here, before any statement names a new table
   IF cardinality(bad) > 0 THEN
     RAISE EXCEPTION 'ROLLBACK 20261209100000 REFUSED, nothing changed: %', bad;

@@ -426,18 +426,19 @@ DBWIDE = {
     'backlog-4271-m2': ['ai_app_notice_claim'],
     'backlog-4271-w': ['ai_app_notice_claim'],
     'backlog-4273-req': [],
-    'backlog-4271-s3a': ['cloud_off_purge', 'cloud_account_notice_claim', 'pg_temp.purge'],
+    'backlog-4271-s3a': ['cloud_off_purge', 'cloud_account_notice_claim', 'pg_temp.purge', 'cloud_scope_erase_owners', 'pg_temp.own'],
     'backlog-4271-s3a-vol': ['cloud_off_purge'],
 }
 # fields of those answers that hold a count, a boolean or a fixed state word, never a row value (read from the
 # functions' RETURN statements: erase claim counts/dry_run, scrub, finish, note)
 SAFE_KEYS = {'state', 'more', 'scrubbed', 'would_scrub', 'files', 'messages', 'blob_rows_deleted', 'blob_rows_kept',
-             'noted', 'keys_added', 'dry_run', 'counts', 'listing_capped', 'rows', 'owners_left'}
+             'noted', 'keys_added', 'dry_run', 'counts', 'listing_capped', 'rows', 'owners_left', 'aged', 'lowered', 'fenced'}
 # consumers whose result cannot carry another row's value
 SAFE_FUNCS = {'jsonb_array_length', 'json_array_length', 'jsonb_typeof', 'json_typeof', 'count', 'cardinality',
               'array_length', 'length', 'char_length', 'octet_length', 'md5', 'bool_or', 'bool_and', 'exists'}
 # a folder's own helpers that return only a boolean, a key list, a SQLSTATE or a number (read from their definitions)
-SAFE_EXTRA = {'backlog-4263-sync2-erase': {'has_text'}, 'backlog-4265': {'keys65', 'state65', 'short65'}}
+SAFE_EXTRA = {'backlog-4263-sync2-erase': {'has_text'}, 'backlog-4265': {'keys65', 'state65', 'short65'},
+              'backlog-4271-s3a': {'own_is'}}
 # calls that run a query text: a database-wide name inside a literal counts only as an argument of one of these
 EXECUTORS = {'call_as', 'svc', 'call', 'j'}
 SRF = {'jsonb_array_elements', 'jsonb_array_elements_text', 'json_array_elements', 'json_array_elements_text',

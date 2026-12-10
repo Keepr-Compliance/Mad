@@ -365,6 +365,16 @@ def pre_lane_function(name):
     return [f for f in PRE_LANE if pat.search(open(os.path.join(MIGDIR, f), encoding='utf-8').read())]
 
 
+# Index keys. The catalogue read of every file up to 20261209100000 names each key through pg_attribute, so an
+# expression key (attnum 0) is dropped from what it reads (the first real run of 20261209110000's post-check showed it).
+# Indexes created by IDX_KEYS_FROM or later are read key by key with pg_get_indexdef(index, k, true) instead, in their own
+# check block, so every earlier file keeps its bytes. The generator refuses an expression key in an index created earlier.
+IDX_KEYS_FROM = '20261209110000'
+IDX_CREATED = {}
+# pg_get_indexdef's text of each expression key, per index (keys joined by ','). NOT measured: PostgreSQL's ruleutils
+# prints a CoalesceExpr key without extra parentheses, keyword upper case, ', ' between arguments; the first send of
+# postcheck-20261209110000 measures it (a raw text compare, no normalisation).
+PREDICTED_INDEX_KEYS = {'cloud_messages_scope_owner_idx': 'owner_user_id,COALESCE(sent_at, received_at)'}
 state = {'fn': {}, 'dropped': set(), 'tables': {}, 'cols': {}, 'cons': {}, 'conexpr': {}, 'idx': {}, 'cron': {}, 'ledger': set(), 'trg': {}, 'trg_when': {},
          'sr_revoked': set(), 'fkdelcols': {}, 'pol': {}, 'pre_revoked': {}, 'prepol': {}}
 # DO blocks the generator accepts, by dollar tag per version: none creates a function, table or policy or grants
@@ -387,7 +397,9 @@ DO_TAGS = {'20261118100000': ('$chk4263$',), '20261118110000': ('$precheck4263$'
            # 20261207100000 (BACKLOG-4273): pre-check (the 20261118110000 body; reads the settings), post-check
            '20261207100000': ('$pre4273r$', '$post4273r$'),
            # 20261209100000 (BACKLOG-4271 S3-A part 1): pre-check (the three replaced bodies, ledger, objects absent), post-check
-           '20261209100000': ('$pre4271s3a$', '$post4271s3a$')}
+           '20261209100000': ('$pre4271s3a$', '$post4271s3a$'),
+           # 20261209110000 (BACKLOG-4271 S3-A part 2): pre-check (the two replaced bodies, 20261209100000, objects absent), post-check
+           '20261209110000': ('$pre4271s3b$', '$post4271s3b$')}
 # data values a migration sets and its post-check pins (one row of a settings table; no personal data): version -> [(name, value)]
 DATA_SET = {'20261123150000': [('mcp_settings.notice_version', '2')],
             # BACKLOG-4266: the notice row the exchange must write passes the notice table's provider CHECK for every
@@ -803,6 +815,7 @@ for f in MIGS:
             uniq, name, t, icols, where = m.groups()
             icols = ','.join(re.sub(r'\s+(DESC|ASC)$', '', x.strip(), flags=re.I) for x in icols.split(','))
             state['idx'][name] = f'{t} unique={str(bool(uniq)).lower()} ({icols}) partial={str(bool(where)).lower()}'
+            IDX_CREATED[name] = v
             touch(v, 'idx', name)
             if t not in state['tables']:
                 touch(v, 'pretables', t)
@@ -1041,9 +1054,18 @@ PREDICTED_CHECKDEF.update({
     'cloud_account_notices.cloud_account_notices_last_error_check': MEASURED_CHECKDEF['ai_app_connect_notices.ai_app_connect_notices_last_error_check'],
     'cloud_off_purges.cloud_off_purges_bytes_check': 'CHECK ((bytes >= 0))',
 })
+# 20261209110000 (BACKLOG-4271 S3-A part 2): NOT measured. Written as the measured texts of the same shapes (the regex
+# as cloud_message_links_content_hash_check, the OR of an AND list as cloud_messages_removed_scrubbed_ck)
+PREDICTED_CHECKDEF.update({
+    'cloud_messages.cloud_messages_scope_content_hash_ck': "CHECK (((scope_content_hash IS NULL) OR (scope_content_hash ~ '^[0-9a-f]{64}$'::text)))",
+    'cloud_messages.cloud_messages_scope_version_ck': 'CHECK ((scope_version >= 0))',
+    'cloud_messages.cloud_messages_scope_all_ck': "CHECK (((scope_reason <> 'all'::text) OR ((scope_written_at IS NOT NULL) AND (scope_content_hash IS NOT NULL))))",
+})
 PREDICTED_PREDICATE = {
     'cloud_computer_move_notices_due_idx': MEASURED_PREDICATE['ai_app_connect_notices_due_idx'],
     'cloud_account_notices_due_idx': MEASURED_PREDICATE['ai_app_connect_notices_due_idx'],
+    # 20261209110000: NOT measured; the shape of cloud_deal_checklists_my_items_uq's predicate
+    'cloud_messages_scope_owner_idx': "((scope_reason = 'all'::text) AND (removed_at IS NULL))",
 }
 CHECKDEF_TEXT = {**MEASURED_CHECKDEF, **PREDICTED_CHECKDEF, **MEASURED_CHECKDEF_DRYRUN}
 PREDICATE_TEXT = {**MEASURED_PREDICATE, **PREDICTED_PREDICATE, **MEASURED_PREDICATE_DRYRUN}
@@ -1129,6 +1151,27 @@ ANON_ID, AUTH_ID = 'anon-callable mcp_ functions', 'authenticated-callable mcp_ 
 SWEEP_ID = 'ai_app_/_mcp_/_cloud_ functions executable by anon or authenticated'
 
 
+def idx_keys(desc):
+    return desc[desc.index(' (') + 2:desc.rindex(') partial=')]
+
+
+def idx_want(st, k):
+    """the index's want text; from IDX_KEYS_FROM on, the keys as pg_get_indexdef prints them"""
+    d = st['idx'][k]
+    if IDX_CREATED[k] < IDX_KEYS_FROM:
+        return d
+    keys_ = idx_keys(d).split(',') if '(' not in idx_keys(d) else None
+    if keys_ is None:
+        assert k in PREDICTED_INDEX_KEYS, ('an expression index key with no deparsed text in PREDICTED_INDEX_KEYS', k)
+        return d.replace(f' ({idx_keys(d)}) partial=', f' ({PREDICTED_INDEX_KEYS[k]}) partial=')
+    return d
+
+
+for _k, _v in IDX_CREATED.items():
+    assert _v >= IDX_KEYS_FROM or '(' not in idx_keys(state['idx'][_k]), \
+        ('an expression index key before IDX_KEYS_FROM: the old reader drops it; move the boundary', _k, _v)
+
+
 def facts(st, keys):
     """id -> (kind, wanted value), for the objects named in keys, at state st."""
     out = {}
@@ -1190,7 +1233,7 @@ def facts(st, keys):
         if k in st['fkdelcols']:
             out[f'constraint {k} delete columns'] = ('foreign key delete columns', st['fkdelcols'][k])
     for k in keys['idx']:
-        out[f'index {k}'] = ('index', st['idx'][k])
+        out[f'index {k}'] = ('index', idx_want(st, k))
         if st['idx'][k].endswith('partial=true'):
             out[f'index {k} predicate'] = ('index predicate text', PREDICATE_TEXT[k])
     for k in keys['cron']:
@@ -1253,12 +1296,13 @@ FINAL_KEYS = final_keys(TEN_VERSIONS, FINAL)
 # appended, never renamed. The last final covers the highest version; every final below it is FROZEN: its bytes are
 # pinned here (and in expected.json) and the generator stops if it would write them differently.
 NAMED_FINALS = [('final-249', '20261123180000'), ('final-m1', '20261203100000'), ('final-m2', '20261203110000'),
-                ('final-4273r', '20261207100000'), ('final-s3a1', '20261209100000')]
+                ('final-4273r', '20261207100000'), ('final-s3a1', '20261209100000'), ('final-s3a2', '20261209110000')]
 FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45895b40c95b8f7524e047f',
           'final-m1': '53e349bb6303df75e7f900291de287b6', 'final-m2': 'a57eb4d59ec1b591e9e79f00b247188f',
-          'final-4273r': '56a66fc967dd610b9b32d32f069efddf'}
+          'final-4273r': '56a66fc967dd610b9b32d32f069efddf', 'final-s3a1': '4099e0084fa460f38d8e52c3dc2f5716'}
 FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final-m1.', 'final-m2': 'the named final final-m2.',
-              'final-4273r': 'the named final final-4273r.', 'final-s3a1': 'the named final final-s3a1.'}
+              'final-4273r': 'the named final final-4273r.', 'final-s3a1': 'the named final final-s3a1.',
+              'final-s3a2': 'the named final final-s3a2.'}
 assert [n for n, _ in NAMED_FINALS][0] == F249 and [l for _, l in NAMED_FINALS] == sorted({l for _, l in NAMED_FINALS})
 assert NAMED_FINALS[-1][1] == VERSIONS[-1], ('the last named final does not cover the highest version; append a final', VERSIONS[-1])
 assert set(FROZEN) == {'final'} | {n for n, l in NAMED_FINALS if l < VERSIONS[-1]}, 'every final below the highest version is frozen'
@@ -1403,7 +1447,8 @@ def render(k):
     con_rows = [row(c.split('.')[0], c.split('.')[1], want['constraint ' + c]) for c in keys['cons']]
     cdef_rows = [row(c.split('.')[0], c.split('.')[1], want[f'constraint {c} definition']) for c in keys['cons']
                  if f'constraint {c} definition' in want and c not in MUST_TEXT_CHECKS]
-    idx_rows = [row(i, want['index ' + i]) for i in keys['idx']]
+    idx_rows = [row(i, want['index ' + i]) for i in keys['idx'] if IDX_CREATED[i] < IDX_KEYS_FROM]
+    idxk_rows = [row(i, want['index ' + i]) for i in keys['idx'] if IDX_CREATED[i] >= IDX_KEYS_FROM]
     pred_rows = [row(i, want[f'index {i} predicate']) for i in keys['idx'] if f'index {i} predicate' in want]
     cron_rows = [row(j, want['cron job ' + j]) for j in keys['cron']]
     led_rows = [row(v) for v in keys['ledger']]
@@ -1489,6 +1534,8 @@ def render(k):
         for a, b in zip(REL_WANT_FIXED, REL_WANT_COLS):
             assert ctes[-1].count(a) == 1
             ctes[-1] = ctes[-1].replace(a, b)
+    if idxk_rows:
+        new += IDXKEY_CHECKS.replace('@@IDXK@@', ',\n            '.join(idxk_rows))
     if new:
         ctes[-1] = ctes[-1][:-1] + new + ')'
     return head + 'WITH\n' + ',\n'.join(ctes) + '\n' + FINAL_SELECT.replace('@@LABEL@@', k)
@@ -1661,6 +1708,17 @@ FKDEL_CHECKS = """  UNION ALL
                      JOIN pg_catalog.pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.n
                     WHERE k.conrelid = pg_catalog.to_regclass('public.' || x.tbl) AND k.conname = x.name), '')
     FROM (VALUES @@FKDEL@@) x(tbl, name, want)
+"""
+# indexes created from IDX_KEYS_FROM on: each key as pg_get_indexdef prints it (an expression key included)
+IDXKEY_CHECKS = """  UNION ALL
+  SELECT 'index ' || x.name, 'index', x.want,
+         (SELECT t.relname::text || ' unique=' || ix.indisunique::text || ' ('
+                 || (SELECT string_agg(pg_catalog.pg_get_indexdef(ix.indexrelid, u.ord::integer, true), ',' ORDER BY u.ord)
+                       FROM unnest(ix.indkey::int2[]) WITH ORDINALITY u(n, ord) WHERE u.ord <= ix.indnkeyatts)
+                 || ') partial=' || (ix.indpred IS NOT NULL)::text
+            FROM pg_catalog.pg_index ix JOIN pg_catalog.pg_class t ON t.oid = ix.indrelid
+           WHERE ix.indexrelid = pg_catalog.to_regclass('public.' || x.name) AND t.relnamespace = 'public'::regnamespace)
+    FROM (VALUES @@IDXK@@) x(name, want)
 """
 COLGRANT_CHECKS = """  UNION ALL
   SELECT 'relation ' || x.tbl || ' column grants', 'relation column grants', x.want,

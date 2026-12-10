@@ -311,6 +311,11 @@ RB_PRE = f"""DO $pre4271s3arb$
 DECLARE bad text[] := '{{}}'; v text;
 BEGIN
 {chr(10).join(f"  v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{FN[n][0]}'));{chr(10)}  IF v IS DISTINCT FROM '{BODY_MD5[n]}' THEN bad := bad || ('{n} ' || coalesce(v, 'missing')); END IF;" for n in FN)}
+  -- 20261209110000 builds on this migration (its writer, tombstone, list and erase functions): refused while it is applied
+  IF pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)') IS NOT NULL
+     OR EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261209110000') THEN
+    bad := bad || '20261209110000 is applied: roll it back first'::text;
+  END IF;
   -- bodies first: a database without {V} (its tables absent) is refused here, before any statement names a new table
   IF cardinality(bad) > 0 THEN
     RAISE EXCEPTION 'ROLLBACK {V} REFUSED, nothing changed: %', bad;
@@ -1822,6 +1827,7 @@ for _v in C6_VARIANTS:
 for _p, _t in TS_FILES.items():
     OUTS[f'{REL}/{_p}'] = _t
 OUTS[f'{REL}/README.md'] = readme()
+V3B_FILE = re.compile(r'/(harness-s3b-[^/]*|apply-20261209110000|rollback-20261209110000|two-session/tsb-[^/]*|cap-erase/[^/]*)\.sql$')
 
 
 # ------------------------------------------------------------------------------------------------ static rules and selftest
@@ -2232,7 +2238,8 @@ if __name__ == '__main__':
         on_disk = {os.path.join(REL, f) for f in os.listdir(HERE) if f.endswith('.sql')}
         if os.path.isdir(os.path.join(HERE, 'two-session')):
             on_disk |= {os.path.join(REL, 'two-session', f) for f in os.listdir(os.path.join(HERE, 'two-session')) if f.endswith('.sql')}
-        extra = sorted(on_disk - set(OUTS))
+        # the files of 20261209110000 are gen3b.py's (its own check)
+        extra = sorted(p for p in on_disk - set(OUTS) if not V3B_FILE.search(p))
         sp = static_problems(OUTS)
         ok = not diff and not extra and not sp
         print('check: OK' if ok else f'check: differ {diff} extra {extra} static {sp}')
