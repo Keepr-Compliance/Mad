@@ -1506,6 +1506,11 @@ jobs:
               gate "$T/backlog-4257-prod/gen.py" check
               gate "$T/backlog-4257-prod/gen.py" selftest
               negative "$T/backlog-4257-prod/gen.py" selftest --control-green-ok
+              # BACKLOG-4272 rehearsal calls (the 35 pending migrations, rolled back): check, selftest, planted faults, negative control
+              gate "$T/backlog-4272-rehearsal/gen.py" check
+              gate "$T/backlog-4272-rehearsal/gen.py" selftest
+              gate "$T/backlog-4272-rehearsal/gen.py" negative
+              negative "$T/backlog-4272-rehearsal/gen.py" selftest --control-green-ok
               ;;
             *)
               echo "::error::unknown part $PART"; fail=1
