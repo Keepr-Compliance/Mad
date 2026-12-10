@@ -611,10 +611,26 @@ describe("BACKLOG-4274 P5c QA-identity build", () => {
   describe("C-QA-2: --bundle on a packaged app", () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const plist = require("plist");
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
     // Absolute path: jest maps "@electron/*" to the electron/ source folder.
-    const asar = require(path.join(REPO, "node_modules", "@electron", "asar"));
+    const ASAR_MODULE = path.join(REPO, "node_modules", "@electron", "asar");
     const RUN = "777";
+
+    /**
+     * Pack in a child process and return once it has exited. @electron/asar's createPackage
+     * resolves on `out.end()` without waiting for the write stream to finish, and the
+     * checker below runs under spawnSync, which blocks this process's event loop: a
+     * package.json chunk still queued at that moment reaches the disk only after the
+     * checker has read zeros. A child process exits only after its writes are done, as
+     * the packager's process has exited before the workflow's bundle check runs.
+     */
+    function packAsar(src: string, dest: string): void {
+      const r = spawnSync(
+        process.execPath,
+        ["-e", "require(process.argv[1]).createPackage(process.argv[2], process.argv[3]).catch((e) => { console.error(e); process.exit(1); })", ASAR_MODULE, src, dest],
+        { encoding: "utf8" },
+      );
+      if (r.status !== 0) throw new Error(`asar pack failed (status ${r.status}): ${r.stderr}`);
+    }
 
     interface Fixture {
       env?: Record<string, string> | null;
@@ -666,7 +682,7 @@ describe("BACKLOG-4274 P5c QA-identity build", () => {
         } finally {
           proc.noAsar = prev;
         }
-      } else await asar.createPackage(src, path.join(res, "app.asar"));
+      } else packAsar(src, path.join(res, "app.asar"));
       const marker = f.marker === undefined ? GOOD_MARKER : f.marker;
       if (marker !== null) writeFileSync(path.join(res, MARKER), JSON.stringify(marker) + "\n");
       if (f.appUpdate) writeFileSync(path.join(res, "app-update.yml"), "provider: github\n");
