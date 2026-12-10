@@ -54,7 +54,8 @@ E5 = {'public._org_feature_allowed(uuid,text)': 'fc1007396cdff5e197012dd542888a6
       'public.org_billing_service_off(uuid)': '09acea5cad4bd6f7eacef272930096d4',
       'public.get_org_features(uuid)': 'ab7769fae1a97e4865a3522014b115b3',
       'public._sender_rule_set_invalid(jsonb)': '8cd72ab815f240b3dc5609ec960332a7',
-      'public._learn_pilot_report_invalid(jsonb)': '44f347d28af224b4b9675beb1b422eb2'}
+      'public._learn_pilot_report_invalid(jsonb)': '44f347d28af224b4b9675beb1b422eb2',
+      'public.snapshot_submission_checklists(uuid,jsonb)': '18168cc44ba03fadbd0de896e59806ea'}
 # _sender_rule_set_invalid: the migration text (20261107235503) gives another body md5 than production's; production's
 # read is the pre-state the wrapper requires, and the repo text's md5 is the one a database built from the migrations has
 SENDER_REPO_MD5 = '3a462edfc7f468ef474f046088e29f00'
@@ -170,6 +171,15 @@ def pre_checks(v):
 def next_pending(v):
     """the next line of apply-order.txt after v that production does not have"""
     return next(u for u in M.VERSIONS39[M.VERSIONS39.index(v) + 1:] if u not in M.APPLIED4)
+
+
+def differs_ids(v, variant):
+    """what the guard of v lists in the stage's second probe (the next pending line's ledger row present); on a database
+    whose _sender_rule_set_invalid body is the repository text the 4212 guard also lists that body"""
+    ids = [f'ledger {next_pending(v)} present']
+    if v == '20261116100000' and variant == 'repo_body':
+        ids.append('fn public._sender_rule_set_invalid(jsonb) body')
+    return C(ids)
 
 
 def refuse_already(v):
@@ -609,7 +619,7 @@ def stage(v):
     nxt = next_pending(v)
     led39 = 'ARRAY[' + ', '.join(lit(x) for x in M.VERSIONS39) + ']'
     applied4 = 'ARRAY[' + ', '.join(lit(x) for x in M.APPLIED4) + ']::text[]'
-    texts = [(f'apply-{u}', APPLY[u]) for u in prev] + [(f'apply-{v}', APPLY[v]), ('pc', strip_stmt(POSTCHECK[v])), ('measure', measure_sql(v))]
+    texts = [(f'mig-{u}', TRANSPORT + '\n' + M.TEXT[u] + '\n' + LEDGER(u)) for u in prev] + [(f'apply-{v}', APPLY[v]), ('pc', strip_stmt(POSTCHECK[v])), ('measure', measure_sql(v))]
     if v == '20261116100000':
         texts.append(('guard', GUARD[v]))
     tx = ''.join(f"INSERT INTO s4272_txt VALUES ({lit(k)}, {dq(f't4272_{n}', t)});\n" for n, (k, t) in enumerate(texts))
@@ -620,9 +630,9 @@ def stage(v):
            ", 'role mcp_reader', EXISTS (SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader')"
            ", 'bucket cloud-deal-files', EXISTS (SELECT 1 FROM storage.buckets b WHERE b.id = 'cloud-deal-files')")
     pre = ''.join(f"""  BEGIN
-    EXECUTE (SELECT t FROM s4272_txt WHERE k = {lit('apply-' + u)});
+    EXECUTE (SELECT t FROM s4272_txt WHERE k = {lit('mig-' + u)});
   EXCEPTION WHEN OTHERS THEN
-    RAISE EXCEPTION '{REFUSE['prereq']}apply-{u}: %', SQLERRM;
+    RAISE EXCEPTION '{REFUSE['prereq']}{u}: %', SQLERRM;
   END;
 """ for u in prev)
     sender = v == '20261116100000'
@@ -670,13 +680,13 @@ def stage(v):
 --   production has of apply-order.txt ({', '.join(M.APPLIED4)}) and none of the other 35; anything else refuses.
 -- ONE call that ends in RAISE: the transaction rolls back and nothing persists. An answer that is not an error COMMITTED:
 --   stop and report. Read with: python3 {REL}/gen.py report <answer>   (predictions: {REL}/PREDICTIONS.txt)
--- Order: guard -> state reader (records the pre-state fingerprints) -> the earlier pending lines, each through its apply
---   wrapper ({', '.join(prev) or 'none'}) -> two wrong pre-states, each refused by apply-{v}.sql with its exact text and
+-- Order: guard -> state reader (records the pre-state fingerprints) -> the earlier pending lines, each as its migration
+--   text and ledger row ({', '.join(prev) or 'none'}) -> two wrong pre-states, each refused by apply-{v}.sql with its exact text and
 --   undone (the own ledger row present; the ledger row of {nxt} present) -> apply-{v}.sql -> the post-check GREEN ->
 --   {len(CONTROLS[v])} controls, each applied, the post-check RED, undone -> the post-check GREEN again -> the deparsed texts
 --   read back -> RAISE '{RESULT_TAG.strip()} <json>'.
--- Embeds, byte for byte: {', '.join(f'apply-{u}.sql (md5 {md5(APPLY[u])})' for u in prev + [v])};
---   postcheck-{v}.sql (md5 {md5(POSTCHECK[v])}).
+-- Embeds, byte for byte: apply-{v}.sql (md5 {md5(APPLY[v])}); postcheck-{v}.sql (md5 {md5(POSTCHECK[v])});
+--   the migration texts of {', '.join(f'{u} (md5 {M.FILE_MD5[u]})' for u in prev) or 'no earlier line'}.
 {GUARD_SQL}{tx}DO $read4272s$
 DECLARE led text[]; fp jsonb;
 BEGIN
@@ -1010,7 +1020,9 @@ def predictions():
         nxt = next_pending(v)
         out.append(f'== stage-{v}-nas.sql (md5 {md5(STAGE[v])}); post-check md5 {md5(POSTCHECK[v])}; apply md5 {md5(APPLY[v])}')
         out.append(f'refused_already   {refuse_already(v)}')
-        out.append(f'refused_differs   {refuse_differs(v, ["ledger " + nxt + " present"])}')
+        out.append(f'refused_differs   {refuse_differs(v, differs_ids(v, "production_body"))}')
+        if v == '20261116100000':
+            out.append(f'                  repo_body: {refuse_differs(v, differs_ids(v, "repo_body"))}')
         if v == '20261116100000':
             out.append(f'variant           production_body | repo_body (the body md5 of _sender_rule_set_invalid the database has: {E5["public._sender_rule_set_invalid(jsonb)"]} | {SENDER_REPO_MD5})')
             out.append(f'refused_repo_body production_body: {UNDO}; repo_body: {refuse_differs(v, ["fn public._sender_rule_set_invalid(jsonb) body"])}')
@@ -1126,7 +1138,7 @@ def report_stage(v, res):
         bad.append(f"dry_apply: {res.get('dry_apply')!r}")
     if res.get('refused_already') != refuse_already(v):
         bad.append(f"refused_already: {res.get('refused_already')!r}")
-    if res.get('refused_differs') != refuse_differs(v, [f'ledger {nxt} present']):
+    if res.get('refused_differs') != refuse_differs(v, differs_ids(v, variant)):
         bad.append(f"refused_differs: {res.get('refused_differs')!r}")
     if res.get('after_probes_ledger_rows') is not False:
         bad.append('ledger rows left after the probes')
@@ -1357,11 +1369,10 @@ def _answer(res, shape='json'):
 
 
 def good_stage(v, rep=''):
-    nxt = next_pending(v)
     g = {'row': {'postcheck': 'ok', 'report_only': rep}}
     res = {'fingerprints': {**E5, 'scim_tokens policy USING md5': M.SCIM_QUAL_OLD_MD5, 'server_version_num': '170006', 'role mcp_reader': False,
                             'bucket cloud-deal-files': False},
-           'variant': 'production_body', 'refused_already': refuse_already(v), 'refused_differs': refuse_differs(v, [f'ledger {nxt} present']),
+           'variant': 'production_body', 'refused_already': refuse_already(v), 'refused_differs': refuse_differs(v, differs_ids(v, 'production_body')),
            'after_probes_ledger_rows': False, 'postcheck_green': g, 'postcheck_after': g, 'measured': dict(MEASURED_PRED[v])}
     res['refused_repo_body' if v == '20261116100000' else 'dry_apply'] = UNDO
     for n, c in enumerate(CONTROLS[v]):
@@ -1395,8 +1406,11 @@ def selftest(green_ok=False):
             cases.append((f'{v}: a MEASURE ON NAS text differs', _answer({**g, 'measured': {**MEASURED_PRED[v], k: 'x'}}), False))
         cases.append((f'{v}: green with a report-only line, controls carry it', _answer(good_stage(v, 'table x grants service_role: want a, got b')), True))
     g = good_stage('20261116100000')
-    cases.append(('4212 repo_body variant', _answer({**g, 'variant': 'repo_body', 'fingerprints': {**g['fingerprints'], 'public._sender_rule_set_invalid(jsonb)': SENDER_REPO_MD5},
-                                                    'refused_repo_body': refuse_differs('20261116100000', ['fn public._sender_rule_set_invalid(jsonb) body'])}), True))
+    rb = {**g, 'variant': 'repo_body', 'fingerprints': {**g['fingerprints'], 'public._sender_rule_set_invalid(jsonb)': SENDER_REPO_MD5},
+          'refused_repo_body': refuse_differs('20261116100000', ['fn public._sender_rule_set_invalid(jsonb) body']),
+          'refused_differs': refuse_differs('20261116100000', differs_ids('20261116100000', 'repo_body'))}
+    cases.append(('4212 repo_body variant', _answer(rb), True))
+    cases.append(('4212 repo_body variant with the one-id differs text', _answer({**rb, 'refused_differs': refuse_differs('20261116100000', ['ledger 20261116120000 present'])}), False))
     cases.append(('4212 repo_body variant with the production refusal', _answer({**g, 'variant': 'repo_body'}), False))
     cases.append(('a fingerprint differs', _answer({**good_stage('20261112190000'), 'fingerprints': {**g['fingerprints'], 'public.get_org_features(uuid)': 'x'}}), False))
     cases.append(('plain psql text', _answer(good_stage('20261114130000'), 'plain'), True))
