@@ -1441,6 +1441,7 @@ $post4271s3b$;
 INSERT INTO supabase_migrations.schema_migrations (version, name, statements)
 VALUES ('20261209110000', 'backlog_4271_message_scope_storage', ARRAY[]::text[]);
 
+
 CREATE FUNCTION pg_temp.fx_check(what text, ok boolean, detail jsonb) RETURNS void LANGUAGE plpgsql AS $h$
 BEGIN
   IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE % failed: %', what, left(coalesce(detail::text, '-'), 400); END IF;

@@ -1441,6 +1441,7 @@ $post4271s3b$;
 INSERT INTO supabase_migrations.schema_migrations (version, name, statements)
 VALUES ('20261209110000', 'backlog_4271_message_scope_storage', ARRAY[]::text[]);
 
+
 CREATE FUNCTION pg_temp.fx_check(what text, ok boolean, detail jsonb) RETURNS void LANGUAGE plpgsql AS $h$
 BEGIN
   IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE % failed: %', what, left(coalesce(detail::text, '-'), 400); END IF;
@@ -1849,8 +1850,10 @@ GRANT EXECUTE ON FUNCTION public._mcp_scope_account() TO mcp_reader;
 -- ============================================================================ message level of a connection (postgres-owned callers only)
 -- 'none' unless the connection may read messages (active, approval page version 2 or later); else the smaller rank of
 -- the account level and the connection's ceiling: 2 'all' (only while messages_all is on, else 'deal'), 1 'deal', 0 'none'.
+-- An unknown connection id answers 'none' (fail closed at the source, so no caller has to coalesce).
 CREATE OR REPLACE FUNCTION public._mcp_conn_message_scope(p_connection_id uuid)
 RETURNS text LANGUAGE sql STABLE SET search_path = '' AS $f$
+  SELECT coalesce((                                                                                /*SCOPE:unknown*/
   SELECT CASE WHEN public._mcp_conn_reads_messages(c.id) IS NOT TRUE THEN 'none'
               ELSE CASE least(public._mcp_scope_rank(x.a ->> 'level'), public._mcp_scope_rank(c.message_scope_max))   /*RANK:min*/
                      WHEN 2 THEN CASE WHEN (x.a ->> 'messages_all')::boolean IS TRUE THEN 'all' ELSE 'deal' END        /*SWITCH:all*/
@@ -1859,7 +1862,7 @@ RETURNS text LANGUAGE sql STABLE SET search_path = '' AS $f$
          END
     FROM public.mcp_connections c
     CROSS JOIN LATERAL (SELECT public._mcp_scope_account_of(c.user_id) AS a) x
-   WHERE c.id = p_connection_id
+   WHERE c.id = p_connection_id), 'none')
 $f$;
 REVOKE ALL ON FUNCTION public._mcp_conn_message_scope(uuid) FROM PUBLIC, anon, authenticated, service_role;
 
@@ -1892,6 +1895,7 @@ DECLARE
   v_td    integer;
   v_ed    integer;
   v_gen   bigint;
+  v_lt    text;
 BEGIN
   /*BODY:4271-s3b*/
   IF v_uid IS NULL THEN
@@ -1905,13 +1909,18 @@ BEGIN
   END IF;
   -- BACKLOG-4271 S3-B: the person's settings row FOR SHARE before the request row (the level setter and the turn-off
   -- take it FOR UPDATE first: settings first everywhere, so no cycle). The wait is bounded (1 s) and answers 'busy'. The
-  -- level, windows and generation are read from this statement's own row (the latest version after a wait).
+  -- level, windows and generation are read from this statement's own row (the latest version after a wait). The 1 s
+  -- limit covers this lock only: the caller's lock_timeout is put back right after it (and in the handler), so the
+  -- request row and everything after wait as they did before this migration.
+  v_lt := current_setting('lock_timeout');                                                       /*LOCK:save*/
   SET LOCAL lock_timeout = '1000ms';                                                             /*LOCK:timeout*/
   BEGIN
     SELECT x.message_scope, x.scope_text_days, x.scope_email_days, x.scope_generation
       INTO v_lvl, v_td, v_ed, v_gen
       FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid FOR SHARE;                   /*LOCK:settings*/
+    PERFORM set_config('lock_timeout', v_lt, true);                                              /*LOCK:restore*/
   EXCEPTION WHEN lock_not_available THEN
+    PERFORM set_config('lock_timeout', v_lt, true);                                              /*LOCK:restore_busy*/
     RETURN public._mcp_refuse('busy');                                                           /*LOCK:busy*/
   END;
   -- no settings row: level 'deal', generation 0
@@ -1973,6 +1982,7 @@ DECLARE
   v_td   integer;
   v_ed   integer;
   v_gen  bigint;
+  v_lt   text;
 BEGIN
   /*BODY:4271-s3b*/
   IF v_uid IS NULL THEN
@@ -1994,13 +2004,18 @@ BEGIN
 
   -- BACKLOG-4271 S3-B: the person's settings row FOR SHARE before the request row (the level setter and the turn-off
   -- take it FOR UPDATE first: settings first everywhere, so no cycle). The wait is bounded (1 s) and answers 'busy'. The
-  -- level, windows and generation are read from this statement's own row (the latest version after a wait).
+  -- level, windows and generation are read from this statement's own row (the latest version after a wait). The 1 s
+  -- limit covers this lock only: the caller's lock_timeout is put back right after it (and in the handler), so the
+  -- request row and everything after wait as they did before this migration.
+  v_lt := current_setting('lock_timeout');                                                       /*LOCK:save*/
   SET LOCAL lock_timeout = '1000ms';                                                             /*LOCK:timeout*/
   BEGIN
     SELECT x.message_scope, x.scope_text_days, x.scope_email_days, x.scope_generation
       INTO v_lvl, v_td, v_ed, v_gen
       FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid FOR SHARE;                   /*LOCK:settings*/
+    PERFORM set_config('lock_timeout', v_lt, true);                                              /*LOCK:restore*/
   EXCEPTION WHEN lock_not_available THEN
+    PERFORM set_config('lock_timeout', v_lt, true);                                              /*LOCK:restore_busy*/
     RETURN public._mcp_refuse('busy');                                                           /*LOCK:busy*/
   END;
   -- no settings row: level 'deal', generation 0
@@ -2271,7 +2286,7 @@ BEGIN
     ('_mcp_scope_account execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._mcp_scope_account()'), 'EXECUTE') = false),
     ('_mcp_scope_account execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._mcp_scope_account()'), 'EXECUTE') = false),
     ('_mcp_scope_account execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public._mcp_scope_account()'), 'EXECUTE') = true),
-    ('_mcp_conn_message_scope body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_conn_message_scope(uuid)')) IS NOT DISTINCT FROM '7a8ef3955b016835e04949fe7a82f0d1'),
+    ('_mcp_conn_message_scope body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_conn_message_scope(uuid)')) IS NOT DISTINCT FROM 'afe8b842341031bc8ed09041d650827f'),
     ('_mcp_conn_message_scope definer owner config', (SELECT p.prosecdef = false AND p.proowner::regrole::text = 'postgres' AND p.proconfig = ARRAY['search_path=""'] AND p.provolatile = 's' FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_conn_message_scope(uuid)')) IS TRUE),
     ('_mcp_conn_message_scope execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public._mcp_conn_message_scope(uuid)'), 'EXECUTE') = false),
     ('_mcp_conn_message_scope execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._mcp_conn_message_scope(uuid)'), 'EXECUTE') = false),
@@ -2285,14 +2300,14 @@ BEGIN
     ('_mcp_conn_message_days execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._mcp_conn_message_days(uuid)'), 'EXECUTE') = false),
     ('_mcp_conn_message_days execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._mcp_conn_message_days(uuid)'), 'EXECUTE') = false),
     ('_mcp_conn_message_days execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public._mcp_conn_message_days(uuid)'), 'EXECUTE') = false),
-    ('mcp_authorize_view body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_authorize_view(text,bytea)')) IS NOT DISTINCT FROM '81579ab001e6ceb88fefff397c2c2c64'),
+    ('mcp_authorize_view body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_authorize_view(text,bytea)')) IS NOT DISTINCT FROM '5b84c7d1ba227dc5d470642d75a2f28c'),
     ('mcp_authorize_view definer owner config', (SELECT p.prosecdef = true AND p.proowner::regrole::text = 'postgres' AND p.proconfig = ARRAY['search_path=""'] AND p.provolatile = 'v' FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_authorize_view(text,bytea)')) IS TRUE),
     ('mcp_authorize_view execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.mcp_authorize_view(text,bytea)'), 'EXECUTE') = false),
     ('mcp_authorize_view execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.mcp_authorize_view(text,bytea)'), 'EXECUTE') = false),
     ('mcp_authorize_view execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.mcp_authorize_view(text,bytea)'), 'EXECUTE') = true),
     ('mcp_authorize_view execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.mcp_authorize_view(text,bytea)'), 'EXECUTE') = false),
     ('mcp_authorize_view execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.mcp_authorize_view(text,bytea)'), 'EXECUTE') = true),
-    ('mcp_authorize_approve body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_authorize_approve(text,bytea,text,bytea)')) IS NOT DISTINCT FROM 'fb231363f65249ce4d2deeaeeed083c7'),
+    ('mcp_authorize_approve body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_authorize_approve(text,bytea,text,bytea)')) IS NOT DISTINCT FROM '0cf729fcc4795b7c96d9df228db60631'),
     ('mcp_authorize_approve definer owner config', (SELECT p.prosecdef = true AND p.proowner::regrole::text = 'postgres' AND p.proconfig = ARRAY['search_path=""'] AND p.provolatile = 'v' FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_authorize_approve(text,bytea,text,bytea)')) IS TRUE),
     ('mcp_authorize_approve execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.mcp_authorize_approve(text,bytea,text,bytea)'), 'EXECUTE') = false),
     ('mcp_authorize_approve execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.mcp_authorize_approve(text,bytea,text,bytea)'), 'EXECUTE') = false),
@@ -2460,6 +2475,11 @@ BEGIN
     ELSIF p_case = 'b' THEN PERFORM pg_temp.set_ok('A', 'all', 25, 20);                           -- text window narrowed
     ELSIF p_case = 'c' THEN PERFORM pg_temp.set_ok('A', 'all', 30, 15);                           -- e-mail window narrowed
     ELSIF p_case = 'd' THEN PERFORM pg_temp.set_ok('A', 'deal', NULL, NULL); PERFORM pg_temp.set_ok('A', 'all', 30, 20);   -- lowered, raised again
+    ELSIF p_case = 'h' THEN
+      -- DIRECT (undone with the cell): the request CHECK dropped so the stamp can say 'deal' with the account's 'all'
+      -- windows; generation and both windows equal, so the level equality is the only refuser (SF-2)
+      ALTER TABLE public.mcp_authorization_requests DROP CONSTRAINT IF EXISTS mcp_authorization_requests_message_shown_ck;
+      UPDATE public.mcp_authorization_requests SET message_scope_shown = 'deal' WHERE id = pg_temp.tx('R4');
     ELSIF p_case IN ('f', 'g') THEN
       -- DIRECT: a writer that forgets the generation (through the setter's flag): one window changed, generation kept
       PERFORM set_config('keepr.scope_setter', 'on', true);
@@ -2578,7 +2598,7 @@ BEGIN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('RANK2_people', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   BEGIN
-    DECLARE x0 text; x text; a jsonb;
+    DECLARE x0 text; x text; a jsonb; u text;
     BEGIN
       PERFORM pg_temp.conn4('CB', 'B', 'all', 30, 30);
       PERFORM pg_temp.ready();
@@ -2586,7 +2606,8 @@ BEGIN
       DELETE FROM public.cloud_autosave_settings WHERE user_id = pg_temp.f('B');   -- DIRECT: a person with no settings row
       x := pg_temp.cs('CB');
       a := public._mcp_scope_account_of(pg_temp.f('B'));
-      res := res || jsonb_build_object('RANK3_no_settings', pg_temp.pass(x0 = 'deal' AND x = 'none' AND a ->> 'level' IS NULL AND a ? 'level', left((jsonb_build_object('x0', x0, 'x', x, 'a', a))::text, 900)));
+      u := public._mcp_conn_message_scope(gen_random_uuid());   -- an unknown connection
+      res := res || jsonb_build_object('RANK3_no_settings', pg_temp.pass(x0 = 'deal' AND x = 'none' AND a ->> 'level' IS NULL AND a ? 'level' AND u = 'none', left((jsonb_build_object('x0', x0, 'x', x, 'a', a, 'unknown', u))::text, 900)));
       RAISE EXCEPTION 'undo-unit';
     END;
   EXCEPTION WHEN OTHERS THEN
@@ -2735,6 +2756,17 @@ BEGIN
     END;
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('CEIL4g_email_no_gen', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  BEGIN
+    DECLARE x text; p text;
+    BEGIN
+      x := pg_temp.c4('h', true);
+      p := pg_temp.c4('none', true);
+      res := res || jsonb_build_object('CEIL4h_level_only', pg_temp.pass(x = 'request_invalid' AND p = 'ok' AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conname = 'mcp_authorization_requests_message_shown_ck'), left((jsonb_build_object('x', x, 'positive', p))::text, 900)));
+      RAISE EXCEPTION 'undo-unit';
+    END;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('CEIL4h_level_only', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   BEGIN
     DECLARE x jsonb;
@@ -2915,6 +2947,6 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('CALLER1', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
-  RAISE EXCEPTION 'S4A_CONTROLS %', jsonb_build_object('mode', 'claim_old_keys', 'build', '43bc10bccc6935c174c25ed5eee5913b', 'units', res)::text;
+  RAISE EXCEPTION 'S4A_CONTROLS %', jsonb_build_object('mode', 'claim_old_keys', 'build', '3c446ecb8176b0ee103371ad046ef726', 'units', res)::text;
 END
 $units$;

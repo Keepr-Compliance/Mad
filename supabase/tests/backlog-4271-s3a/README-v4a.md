@@ -11,10 +11,10 @@ Read every answer with `python3 gen4a.py report <answer> <stage> [<controls-fix 
 | `harness-v4a-r0` | no | catalogue first: bodies, ledger, new columns, switch row, fixture users, `list_messages` log rows, ceiling-all connections |
 | `harness-v4a-prebuild` | no | today's code: the C-CEIL-4 and C-OLD-1 questions before V_4a exists |
 | `harness-v4a-c6-*` | no | the migration's own checks, each broken once (10 stages) |
-| `harness-v4a-controls-fix` | no | 24 units |
-| `harness-v4a-controls-<mutant>` | no | 24 mutants, each read against the fix answer |
+| `harness-v4a-controls-fix` | no | 25 units |
+| `harness-v4a-controls-<mutant>` | no | 26 mutants, each read against the fix answer |
 | `harness-v4a-rollback*` | no | 6 rollback stages |
 | `two-session/tv4a-setup`, `tv4a-teardown` | YES | the race fixture |
-| `two-session/tv4a-<pair>-s1/s2` | `set-view-commit-s1` only | 7 pairs |
+| `two-session/tv4a-<pair>-s1/s2` | `set-view-commit-s1` only | 9 pairs |
 
 After a connection with ceiling 'all' exists, V_4a is rolled forward, not back (its rollback refuses).

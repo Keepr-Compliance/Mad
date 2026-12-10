@@ -225,7 +225,7 @@ BEGIN
     RAISE EXCEPTION 'S4A_TS_REFUSED fixture owner missing or not READ COMMITTED';
   END IF;
   a := pg_temp.j(pg_temp.call_as(v_uid, format('SELECT to_jsonb(public.set_my_cloud_message_scope(%L::uuid, NULL::uuid, %L, NULL::integer, NULL::integer, NULL::integer))', v_uid, 'deal'), 'authenticated'));
-  PERFORM pg_advisory_xact_lock(4271412);
+  PERFORM pg_advisory_xact_lock(4271416);
   t0 := clock_timestamp();
   LOOP
     SELECT x.pid INTO other FROM pg_catalog.pg_stat_activity x WHERE pg_backend_pid() = ANY (pg_catalog.pg_blocking_pids(x.pid)) LIMIT 1;
