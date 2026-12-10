@@ -340,6 +340,81 @@ $h$;
 CREATE FUNCTION pg_temp.purge(run text, dry boolean, lim int) RETURNS jsonb LANGUAGE sql AS $h$
   SELECT pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.cloud_off_purge(%L::uuid, %L::boolean, %L::integer)', pg_temp.s(run), dry, lim), 'service_role'))
 $h$;
+-- ---------------------------------------------------------------- 20261209110000 fixture helpers
+-- a scope row as the desktop sends it; age NULL = no message time; subject carries the body text
+CREATE FUNCTION pg_temp.sr(lid text, kind text, body text, age interval) RETURNS jsonb LANGUAGE sql STABLE AS $h$
+  SELECT jsonb_build_object('local_id', lid, 'channel_kind', kind, 'content_hash', pg_temp.h('s:' || lid || coalesce(body, '')),
+    'channel', CASE WHEN kind = 'text' THEN 'imessage' ELSE 'email' END, 'direction', 'inbound', 'subject', 'S3B ' || body,
+    'body_text', body, 'participants', '{"from": "a@example.test", "to": [], "cc": []}'::jsonb,
+    'thread_key', CASE WHEN kind = 'text' THEN 'th-' || lid END, 'sent_at', (now() - age)::text, 'received_at', NULL)
+$h$;
+CREATE FUNCTION pg_temp.sw(k text, inst text, rows jsonb) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT pg_temp.as_user(k, 'cloud_upsert_scope_messages', '%L::uuid, %L::uuid, %L::jsonb', pg_temp.s(k), pg_temp.s(inst), rows::text)
+$h$;
+-- the reasons / statuses of a writer answer, in row order
+CREATE FUNCTION pg_temp.ws(a jsonb) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $h$
+  SELECT coalesce(jsonb_agg(coalesce(e ->> 'reason', e ->> 'status') ORDER BY n), '[]') FROM jsonb_array_elements(a -> 'results') WITH ORDINALITY x(e, n)
+$h$;
+CREATE FUNCTION pg_temp.mid(k text, lid text) RETURNS uuid LANGUAGE sql VOLATILE AS $h$
+  SELECT m.id FROM public.cloud_messages m WHERE m.owner_user_id = pg_temp.f(k) AND m.local_message_id = lid ORDER BY m.source_install_id = pg_temp.f('IA') DESC LIMIT 1
+$h$;
+CREATE FUNCTION pg_temp.mrec(k text, lid text) RETURNS jsonb LANGUAGE sql VOLATILE AS $h$
+  SELECT coalesce((SELECT jsonb_build_object('scope', m.scope_reason, 'sv', m.scope_version, 'v', m.version, 'removed', m.removed_at IS NOT NULL,
+      'hash', m.scope_content_hash IS NOT NULL, 'written', m.scope_written_at IS NOT NULL, 'subject', m.subject,
+      'ia', m.source_install_id = pg_temp.f('IA'),
+      'links', (SELECT count(*) FROM public.cloud_message_links l WHERE l.cloud_message_id = m.id AND l.removed_at IS NULL))
+    FROM public.cloud_messages m WHERE m.owner_user_id = pg_temp.f(k) AND m.local_message_id = lid
+    ORDER BY m.source_install_id = pg_temp.f('IA') DESC LIMIT 1), '{"exists": false}'::jsonb)
+$h$;
+CREATE FUNCTION pg_temp.stb(k text, inst text, ids uuid[]) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT pg_temp.tomb(k, inst, 'scope_message', ids)
+$h$;
+CREATE FUNCTION pg_temp.sl(k text, inst text) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT pg_temp.as_user(k, 'cloud_list_install_rows', '%L::uuid, %L::uuid, %L, NULL::uuid, 1000', pg_temp.s(k), pg_temp.s(inst), 'scope_message')
+$h$;
+CREATE FUNCTION pg_temp.slrow(k text, inst text, lid text) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT (SELECT e FROM jsonb_array_elements(pg_temp.sl(k, inst) -> 'rows') e WHERE e ->> 'local_id' = lid)
+$h$;
+CREATE FUNCTION pg_temp.own(run text, dry boolean) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.cloud_scope_erase_owners(%L::uuid, %L::boolean)', pg_temp.s(run), dry), 'service_role'))
+$h$;
+-- the owners answer reduced to a boolean: answered ok / lists user k / says more / failed with SQLSTATE st
+CREATE FUNCTION pg_temp.own_is(x jsonb, what text, arg text) RETURNS boolean LANGUAGE sql STABLE AS $h$
+  SELECT CASE what WHEN 'ok' THEN x ->> 'ok' = 'true' WHEN 'has' THEN (x -> 'owners') ? pg_temp.s(arg) WHEN 'more' THEN (x ->> 'more')::boolean
+                   WHEN 'err' THEN x::text LIKE '%ERR ' || arg || '%' END
+$h$;
+CREATE FUNCTION pg_temp.er(run text, k text, dry boolean, lim int) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.cloud_scope_erase(%L::uuid, %L::uuid, %L::boolean, %L::integer)',
+                                                pg_temp.s(run), pg_temp.s(k), dry, lim), 'service_role'))
+$h$;
+-- user k at level 'all' (the release switch and a live run with the scope step, then the real setter)
+CREATE FUNCTION pg_temp.go(k text, td int, ed int) RETURNS void LANGUAGE plpgsql AS $h$
+DECLARE a jsonb;
+BEGIN
+  IF pg_temp.f('RUNOK') IS NULL THEN PERFORM pg_temp.ready(); END IF;
+  a := pg_temp.sc(k, 'IA', 'all', td, ed, 1);
+  PERFORM pg_temp.fx_check('raise ' || k, a ->> 'ok' = 'true', a);
+END $h$;
+-- DIRECT: the time between two calls (one transaction has one now()): user k's copies were written iv earlier
+CREATE FUNCTION pg_temp.back(k text, iv interval) RETURNS void LANGUAGE sql AS $h$
+  UPDATE public.cloud_messages SET scope_written_at = scope_written_at - iv WHERE owner_user_id = pg_temp.f(k) AND scope_written_at IS NOT NULL
+$h$;
+-- DIRECT: time passing for one message (its message time moved)
+CREATE FUNCTION pg_temp.redate(k text, lid text, t timestamptz) RETURNS void LANGUAGE sql AS $h$
+  UPDATE public.cloud_messages SET sent_at = t, received_at = NULL WHERE owner_user_id = pg_temp.f(k) AND local_message_id = lid
+$h$;
+-- the erase's byte cap reads fx.thr_bytes through the fixture threshold (20261209100000's harness): large by default
+CREATE FUNCTION pg_temp.lim_try(lim int) RETURNS bigint LANGUAGE plpgsql AS $h$
+DECLARE a bigint;
+BEGIN
+  BEGIN
+    a := (pg_temp.er('RUNOK', 'A', false, lim) ->> 'aged')::bigint;
+    RAISE EXCEPTION 'undo-cell';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-cell' THEN a := -1; END IF;
+  END;
+  RETURN a;
+END $h$;
 DO $tsbfx$
 DECLARE r jsonb; u uuid := gen_random_uuid(); o uuid := gen_random_uuid(); cur integer := public._cloud_autosave_current_notice_version(); w record;
 BEGIN

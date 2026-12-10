@@ -218,6 +218,129 @@ $h$;
 CREATE FUNCTION pg_temp.sorted(a jsonb) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $h$
   SELECT coalesce(jsonb_agg(e ORDER BY e #>> '{}'), '[]') FROM jsonb_array_elements(a) e
 $h$;
+CREATE FUNCTION pg_temp.fx_check(what text, ok boolean, detail jsonb) RETURNS void LANGUAGE plpgsql AS $h$
+BEGIN
+  IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FIXTURE % failed: %', what, left(coalesce(detail::text, '-'), 400); END IF;
+END $h$;
+-- the level setter as user k from install key inst (an unknown key passes NULL)
+CREATE FUNCTION pg_temp.sc(k text, inst text, scope text, td int, ed int, nv int) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT pg_temp.as_user(k, 'set_my_cloud_message_scope', '%L::uuid, %L::uuid, %L, %L::integer, %L::integer, %L::integer',
+                         pg_temp.s(k), pg_temp.s(inst), scope, td::text, ed::text, nv::text)
+$h$;
+CREATE FUNCTION pg_temp.st(k text) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT pg_temp.j(pg_temp.call_as(pg_temp.f(k), 'SELECT public.get_my_cloud_autosave_state()', 'authenticated'))
+$h$;
+CREATE FUNCTION pg_temp.off(k text, inst text) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT pg_temp.as_user(k, 'set_my_cloud_autosave', '%L::uuid, %L::boolean, %L::integer, %L::uuid', pg_temp.s(k), 'false', NULL, pg_temp.s(inst))
+$h$;
+CREATE FUNCTION pg_temp.turn_on(k text) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT pg_temp.as_user(k, 'set_my_cloud_autosave', '%L::uuid, %L::boolean, %L::integer, %L::uuid', pg_temp.s(k), 'true',
+                         (SELECT public._cloud_autosave_current_notice_version())::text, NULL)
+$h$;
+-- the settings row's level columns (VOLATILE: sees the writes of the statement before)
+CREATE FUNCTION pg_temp.srow(k text) RETURNS jsonb LANGUAGE sql VOLATILE AS $h$
+  SELECT jsonb_build_object('enabled', s.enabled, 'scope', s.message_scope, 'td', s.scope_text_days, 'ed', s.scope_email_days,
+                            'gen', s.scope_generation, 'raised', s.scope_raised_at IS NOT NULL, 'lowered', s.scope_lowered_at IS NOT NULL,
+                            'accepted', s.scope_accepted_notice)
+    FROM public.cloud_autosave_settings s WHERE s.user_id = pg_temp.f(k)
+$h$;
+CREATE FUNCTION pg_temp.notices(k text) RETURNS jsonb LANGUAGE sql VOLATILE AS $h$
+  SELECT coalesce(jsonb_agg(n.kind ORDER BY n.kind COLLATE "C"), '[]') FROM public.cloud_account_notices n WHERE n.user_id = pg_temp.f(k)
+$h$;
+CREATE FUNCTION pg_temp.req_live() RETURNS boolean LANGUAGE sql VOLATILE AS $h$
+  SELECT (SELECT r.expires_at > now() FROM public.mcp_authorization_requests r WHERE r.id = pg_temp.tx('RQ'))
+$h$;
+-- a fresh pending request claimed by A (DIRECT: a copy of RQ with a new 22-character id); its liveness by key
+-- (plpgsql: the parameter and local are not named k or v, the columns of t_txt its ON CONFLICT names)
+CREATE FUNCTION pg_temp.req_copy(p_key text) RETURNS text LANGUAGE plpgsql AS $h$
+DECLARE v_id text := public._mcp_b64url(uuid_send(gen_random_uuid()));
+BEGIN
+  INSERT INTO public.mcp_authorization_requests
+  SELECT (jsonb_populate_record(r, jsonb_build_object('id', v_id, 'expires_at', now() + interval '10 minutes'))).*
+    FROM public.mcp_authorization_requests r WHERE r.id = pg_temp.tx('RQ');
+  INSERT INTO pg_temp.t_txt VALUES (p_key, v_id) ON CONFLICT (k) DO UPDATE SET v = excluded.v;
+  RETURN v_id;
+END $h$;
+CREATE FUNCTION pg_temp.live_req(k text) RETURNS boolean LANGUAGE sql VOLATILE AS $h$
+  SELECT (SELECT r.expires_at > now() FROM public.mcp_authorization_requests r WHERE r.id = pg_temp.tx(k))
+$h$;
+CREATE FUNCTION pg_temp.msgs_of(k text) RETURNS bigint LANGUAGE sql VOLATILE AS $h$
+  SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = pg_temp.f(k)
+$h$;
+-- an erase run row (DIRECT, as the erase job's claim and finish write it); step: scope_step_at set
+CREATE FUNCTION pg_temp.run(k text, mode text, outcome text, ended interval, step boolean) RETURNS uuid LANGUAGE sql AS $h$
+  INSERT INTO public.cloud_blob_erase_runs (mode, outcome, started_at, ended_at, scope_step_at)
+  VALUES (mode, outcome, now() - ended - interval '1 minute', now() - ended, CASE WHEN step THEN now() - ended END)
+  RETURNING pg_temp.put(k, id)
+$h$;
+CREATE FUNCTION pg_temp.ready() RETURNS void LANGUAGE plpgsql AS $h$
+BEGIN
+  UPDATE public.cloud_release_switches SET messages_all = true WHERE id;
+  PERFORM pg_temp.run('RUNOK', 'live', 'ok', interval '30 minutes', true);
+END $h$;
+-- a message of user k with no deal link, at level 'all' (DIRECT: the deal-less writer is 20261209110000's)
+CREATE FUNCTION pg_temp.loose(k text, inst text, lid text, kb int) RETURNS uuid LANGUAGE sql AS $h$
+  INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, channel, subject, body_text,
+                                     sent_at, scope_reason)
+  VALUES (pg_temp.f(k), pg_temp.f(inst), 'email', 'fx4271s3a-' || lid, 'email', 'Fixture ' || lid, repeat(md5(lid), kb * 32),
+          now() - interval '1 day', 'all')
+  RETURNING pg_temp.put(lid, id)
+$h$;
+-- one SELECT as database role dbr while the request claims say role cr (to reach a body's own caller check past the
+-- EXECUTE grant); same shape and answer as pg_temp.call_as
+CREATE FUNCTION pg_temp.call_claim(dbr text, cr text, q text) RETURNS text LANGUAGE plpgsql AS $h$
+DECLARE j jsonb;
+BEGIN
+  BEGIN
+    PERFORM set_config('request.jwt.claims', json_build_object('role', cr)::text, true);
+    PERFORM set_config('request.jwt.claim.sub', '', true);
+    PERFORM set_config('request.jwt.claim.role', cr, true);
+    EXECUTE format('SET LOCAL ROLE %I', dbr);
+    EXECUTE q INTO j;
+    EXECUTE 'RESET ROLE';
+    PERFORM pg_temp.clear_claims();
+    RETURN coalesce(j::text, 'null');
+  EXCEPTION WHEN OTHERS THEN
+    EXECUTE 'RESET ROLE';
+    PERFORM pg_temp.clear_claims();
+    RETURN 'ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200);
+  END;
+END $h$;
+CREATE FUNCTION pg_temp.deals_of(k text) RETURNS bigint LANGUAGE sql VOLATILE AS $h$
+  SELECT count(*) FROM public.cloud_deals d WHERE d.owner_user_id = pg_temp.f(k)
+$h$;
+-- the turn-off's path for user k at the given thresholds (fx.thr_bytes / fx.thr_rows, read by the fixture threshold
+-- functions), in its own subtransaction, undone: 'batched' (owner's purge row written, every message kept), 'inline' (no
+-- purge row, no message left), 'failed' (not success), 'other'
+CREATE FUNCTION pg_temp.off_path(k text, inst text, tb bigint, tr bigint) RETURNS text LANGUAGE plpgsql AS $h$
+DECLARE o jsonb; m0 bigint := pg_temp.msgs_of(k); r text;
+BEGIN
+  BEGIN
+    PERFORM set_config('fx.thr_bytes', tb::text, true);
+    PERFORM set_config('fx.thr_rows', tr::text, true);
+    o := pg_temp.off(k, inst);
+    r := CASE WHEN o ->> 'success' IS DISTINCT FROM 'true' THEN 'failed'
+              WHEN EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f(k)) AND pg_temp.msgs_of(k) = m0 THEN 'batched'
+              WHEN NOT EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = pg_temp.f(k)) AND pg_temp.msgs_of(k) = 0 THEN 'inline'
+              ELSE 'other' END;
+    RAISE EXCEPTION 'undo-cell';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-cell' THEN r := 'ERROR ' || SQLSTATE; END IF;
+  END;
+  RETURN r;
+END $h$;
+-- the stored body bytes and the message + message-file rows of user k, as the turn-off counts them
+CREATE FUNCTION pg_temp.off_bytes(k text) RETURNS bigint LANGUAGE sql VOLATILE AS $h$
+  SELECT coalesce(sum(pg_column_size(m.body_text)), 0) FROM public.cloud_messages m WHERE m.owner_user_id = pg_temp.f(k)
+$h$;
+CREATE FUNCTION pg_temp.off_rows(k text) RETURNS bigint LANGUAGE sql VOLATILE AS $h$
+  SELECT (SELECT count(*) FROM public.cloud_messages m WHERE m.owner_user_id = pg_temp.f(k))
+       + (SELECT count(*) FROM public.cloud_message_files f WHERE f.owner_user_id = pg_temp.f(k))
+$h$;
+-- service_role call of the purge
+CREATE FUNCTION pg_temp.purge(run text, dry boolean, lim int) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.cloud_off_purge(%L::uuid, %L::boolean, %L::integer)', pg_temp.s(run), dry, lim), 'service_role'))
+$h$;
 -- ---------------------------------------------------------------- 20261209110000 fixture helpers
 -- a scope row as the desktop sends it; age NULL = no message time; subject carries the body text
 CREATE FUNCTION pg_temp.sr(lid text, kind text, body text, age interval) RETURNS jsonb LANGUAGE sql STABLE AS $h$

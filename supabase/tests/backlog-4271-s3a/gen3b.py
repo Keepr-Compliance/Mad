@@ -1095,7 +1095,7 @@ TSB_PAIRS = {
 TSB_COMMIT = [n for n, v in TSB_PAIRS.items() if v[4]]
 assert list(TSB_PAIRS)[-len(TSB_COMMIT):] == TSB_COMMIT, 'committing pairs run last'
 TSB_SETUP = (head('tsb-setup', 'two-session setup (needs 20261209100000 and 20261209110000 COMMITTED): COMMITS one race owner, its rows, the switches messages_upload and messages_all on (prior values kept in the run row), one finished live run', commits=True)
-             + rd(A.HELPERS) + A.FIXTURE.split('DO $fx$')[0] + f"""DO $tsbfx$
+             + rd(A.HELPERS) + A.FIXTURE.split('DO $fx$')[0] + FX3B.split('DO $fx3b$')[0] + f"""DO $tsbfx$
 DECLARE r jsonb; u uuid := gen_random_uuid(); o uuid := gen_random_uuid(); cur integer := public._cloud_autosave_current_notice_version(); w record;
 BEGIN
   IF pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)') IS NULL OR EXISTS (SELECT 1 FROM auth.users WHERE email = '{RACE_EMAIL}')
@@ -1204,7 +1204,7 @@ def tsb_session(name, which):
                         WHERE m.owner_user_id = v_uid AND m.local_message_id = 'fx4271s3b-race-{lid}' AND l.removed_at IS NULL))::text;"""
     txt = (head(f'tsb-{name}-s{which}', f'two-session pair {name} ({ctl}), session {which} '
                 + ('(COMMITS)' if commits and which == 1 else '(rolled back)'), commits=commits and which == 1)
-           + rd(A.HELPERS) + FX3B.split('DO $fx3b$')[0] + f"""DO $ts$
+           + rd(A.HELPERS) + A.FIXTURE.split('DO $fx$')[0] + FX3B.split('DO $fx3b$')[0] + f"""DO $ts$
 DECLARE v_uid uuid := {_UID}; v_inst uuid := {_INST}; v_deal uuid := {_DEAL}; a jsonb; t0 timestamptz; other int; seen boolean;
 BEGIN
   IF v_uid IS NULL OR v_inst IS NULL OR current_setting('transaction_isolation') <> 'read committed' THEN
@@ -1321,7 +1321,7 @@ CAP_FILES = {
     'cap-erase/cap-teardown.sql': head('cap-teardown', 'C-CAP-ERASE fixture removal: COMMITS', commits=True) + CAP_TEARDOWN_BODY + CAP_STATE,
     'cap-erase/cap-dry-teardown.sql': head('cap-dry-teardown', 'the teardown text, then RAISE') + _dry(CAP_TEARDOWN_BODY),
     'cap-erase/cap-measure.sql': head('cap-measure', 'rolled back: one owners call, cloud_scope_erase at limit 5000, 5000, 1000, then one finding nothing (the more probe), one scope tombstone of 1000 ids, each timed')
-                                 + rd(A.HELPERS) + FX3B.split('DO $fx3b$')[0] + f"""DO $m$
+                                 + rd(A.HELPERS) + A.FIXTURE.split('DO $fx$')[0] + FX3B.split('DO $fx3b$')[0] + f"""DO $m$
 DECLARE u uuid := (SELECT x.id FROM auth.users x WHERE x.email = '{CAP_EMAIL}'); run uuid; i uuid; t0 timestamptz; r jsonb; out jsonb := '{{}}'::jsonb;
         ids uuid[]; wal0 pg_lsn; ook boolean;
 BEGIN
@@ -1571,8 +1571,16 @@ def jsonb_assign_problems(units):
     return bad
 
 
+def undefined_helpers(t):
+    """pg_temp functions a file calls but does not create (the part B attempt-2 failure: tsb-setup called pg_temp.ws)"""
+    return sorted(set(re.findall(r'pg_temp\.(\w+)\(', t)) - set(re.findall(r'CREATE (?:OR REPLACE )?FUNCTION pg_temp\.(\w+)\(', t)))
+
+
 def static_problems(outs):
     bad = list(jsonb_assign_problems(UNITS))
+    for p, t in outs.items():
+        if p.endswith('.sql') and undefined_helpers(t):
+            bad.append(f'{p[len(REL) + 1:] if p.startswith(REL) else p}: pg_temp functions called but not created: {undefined_helpers(t)}')
     for p, t in outs.items():
         if p.endswith('.sql') and stray_braces(t):
             bad.append(f'{p[len(REL) + 1:] if p.startswith(REL) else p}: a brace outside a string literal (unsubstituted template?) at {stray_braces(t)[:2]}')
@@ -1726,6 +1734,8 @@ def selftest(green_ok=False):
              "  -- bodies first: a database without", "  IF EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.scope_reason = 'all') THEN NULL; END IF;\n  -- bodies first: a database without"),
             ('a stage without its guard', f'{REL}/harness-s3b-controls-fix.sql', 'TEST DATABASE ONLY', 'TEST DB'),
             ('a committing file not declared', f'{REL}/cap-erase/cap-setup.sql', 'ONE call that COMMITS', 'ONE call'),
+            ('a helper called but not created (part B attempt 2, c09)', f'{REL}/two-session/tsb-setup.sql',
+             'CREATE FUNCTION pg_temp.ws(', 'CREATE FUNCTION pg_temp.ws_gone('),
             ('an unsubstituted template token (the first real run, a11)', f'{REL}/harness-s3b-controls-fix.sql',
              "AND b ->> 'ok' = 'true' AND b ->> 'changed' = 'true'", "AND b {OK} AND b ->> 'changed' = 'true'"),
             ('an unsubstituted token in a migration', MIG, '/*SCOPEW:no_date*/', '/*SCOPEW:no_date*/ {E}')]
