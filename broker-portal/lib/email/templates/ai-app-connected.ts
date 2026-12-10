@@ -12,6 +12,7 @@
 import { buildSimpleNotice } from './simple-notice';
 import { PROVIDER_LABELS, type Provider } from '@/lib/mcp/account/messages';
 import { PENDING_WORDING } from '@/lib/wording/pendingWording';
+import { withLateLine } from './notice-late';
 import type { EmailContent } from '../types';
 
 export interface AiAppConnectedParams {
@@ -24,6 +25,8 @@ export interface AiAppConnectedParams {
   portalOrigin: string;
   /** The connection may change todos (the claim's can_change_todos; false when the database did not say). */
   canChangeTodos: boolean;
+  /** BACKLOG-4268: built more than 30 minutes after connectedAt; the late sentence goes first. */
+  late?: boolean;
 }
 
 /** Short app names for the subject and the "replaces" line; PROVIDER_LABELS has the long form. */
@@ -76,7 +79,7 @@ export function aiAppConnectedLines(params: AiAppConnectedParams): string[] {
 
 export function buildAiAppConnectedEmail(params: AiAppConnectedParams): EmailContent {
   const origin = params.portalOrigin.replace(/\/+$/, '');
-  return buildSimpleNotice(aiAppConnectedSubject(params.provider), aiAppConnectedLines(params), [
+  return buildSimpleNotice(aiAppConnectedSubject(params.provider), withLateLine(aiAppConnectedLines(params), params.late), [
     { label: 'Open AI apps', url: `${origin}${AI_APPS_PATH}` },
   ]);
 }

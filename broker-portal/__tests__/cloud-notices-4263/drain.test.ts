@@ -14,6 +14,12 @@
  *   - cloud_computer_move_notice_done (:922-944): updates only when id, attempts and status = 'due' all match; clears
  *     the lease; answers true when one row changed.
  * sendEmail's mock writes the email_delivery_log row the real sendEmail writes (status + metadata).
+ *
+ * BACKLOG-4268: this is an OLD-DATABASE suite. The fake claim models the claim BEFORE migration 20261210100000
+ * (2-day stale skip, 5-attempt cap), and the rpc mock answers PGRST202 for security_notice_gave_up_list, so the shared
+ * sender (lib/aiApps/noticeDriver.ts) runs today's behaviour. It is valid only under that label. The rules that hold
+ * on both databases (no address -> done('failed'), mail not configured -> 'due') are pinned here too. Date.now() is
+ * the fake's clock (the late sentence reads it). The new database's behaviour is __tests__/notice-sender-4268/.
  */
 
 import { readFileSync } from 'node:fs';
@@ -169,6 +175,7 @@ let logs: unknown[][];
 
 beforeEach(() => {
   now = BASE;
+  jest.spyOn(Date, 'now').mockImplementation(() => now);
   notices = [];
   deliveryLog = [];
   users = { [USER_A]: user(ADDRESS_A), [USER_B]: user(ADDRESS_B) };
@@ -243,7 +250,7 @@ describe('property 1: one email per event, done only after the provider accepted
     addNotice(MOVE_A, USER_A);
     await run();
     const order = calls.map((c) => (c[0] === 'send' ? 'send' : c[0] === 'rpc' ? String(c[1]) : String(c[0])));
-    expect(order).toEqual(['cloud_computer_move_notice_claim', 'getUserById', 'send', 'cloud_computer_move_notice_done']);
+    expect(order).toEqual(['security_notice_gave_up_list', 'cloud_computer_move_notice_claim', 'getUserById', 'send', 'cloud_computer_move_notice_done']);
     expect(doneCalls()).toEqual([{ p_id: MOVE_A, p_attempts: 1, p_status: 'sent', p_error: null }]);
   });
 
@@ -283,11 +290,11 @@ describe('property 1: one email per event, done only after the provider accepted
     expect(statusOf(MOVE_A)).toBe('queued');
   });
 
-  it('mail not configured -> skipped with a fixed code', async () => {
+  it('mail not configured -> due with a fixed code (retried, BACKLOG-4268)', async () => {
     addNotice(MOVE_A, USER_A);
     mockSend.mockImplementation(async () => ({ success: false, outcome: 'skipped' }));
     await run();
-    expect(doneCalls()).toEqual([{ p_id: MOVE_A, p_attempts: 1, p_status: 'skipped', p_error: 'email_not_configured' }]);
+    expect(doneCalls()).toEqual([{ p_id: MOVE_A, p_attempts: 1, p_status: 'due', p_error: 'email_not_configured' }]);
   });
 });
 
@@ -334,19 +341,19 @@ describe('property 3: the address comes only from the account', () => {
     expect(sends().map((s) => s.to)).toEqual([ADDRESS_B]);
   });
 
-  it('no user -> skipped with no_address, no email', async () => {
+  it('no user -> failed with no_address (given up at once, BACKLOG-4268), no email', async () => {
     addNotice(MOVE_A, '00000000-0000-4000-8000-0000426391ff'); // pii-allow-uuid: invented fixture id
     await run();
     expect(mockSend).not.toHaveBeenCalled();
-    expect(doneCalls()).toEqual([{ p_id: MOVE_A, p_attempts: 1, p_status: 'skipped', p_error: 'no_address' }]);
+    expect(doneCalls()).toEqual([{ p_id: MOVE_A, p_attempts: 1, p_status: 'failed', p_error: 'no_address' }]);
   });
 
-  it('an account without an address -> skipped with no_address, no email', async () => {
+  it('an account without an address -> failed with no_address, no email', async () => {
     users[USER_A] = user(null);
     addNotice(MOVE_A, USER_A);
     await run();
     expect(mockSend).not.toHaveBeenCalled();
-    expect(statusOf(MOVE_A)).toBe('skipped');
+    expect(statusOf(MOVE_A)).toBe('failed');
   });
 
   it('a lookup error leaves the row due', async () => {
@@ -434,18 +441,19 @@ describe('the claim contract and the job scope', () => {
     expect(statusOf(MOVE_A)).toBe('skipped');
   });
 
-  it('calls only the two move functions and reads only email_delivery_log (no todo or call-log reads)', async () => {
+  it('calls only the give-up list and the two move functions, and reads only email_delivery_log (no todo or call-log reads)', async () => {
     addNotice(MOVE_A, USER_A);
     addNotice(MOVE_B, USER_B);
     await run();
     const rpcs = new Set(calls.filter((c) => c[0] === 'rpc').map((c) => c[1]));
-    expect([...rpcs].sort()).toEqual(['cloud_computer_move_notice_claim', 'cloud_computer_move_notice_done']);
+    expect([...rpcs].sort()).toEqual(['cloud_computer_move_notice_claim', 'cloud_computer_move_notice_done', 'security_notice_gave_up_list']);
     expect([...new Set(tables)]).toEqual(['email_delivery_log']);
   });
 
   it('asks for CLAIM_LIMIT rows', async () => {
     await run();
-    expect(calls[0]).toEqual(['rpc', 'cloud_computer_move_notice_claim', { p_limit: CLAIM_LIMIT }]);
+    expect(calls[0]).toEqual(['rpc', 'security_notice_gave_up_list', undefined]);
+    expect(calls[1]).toEqual(['rpc', 'cloud_computer_move_notice_claim', { p_limit: CLAIM_LIMIT }]);
   });
 
   it('a missing claim function -> nothing sent, a fixed code logged', async () => {

@@ -3,6 +3,12 @@
  *
  * BACKLOG-4263 PR-10.8: GET /api/cron/ai-app-notices and the drain behind it.
  * The service client and sendEmail are mocked at the module boundary; nothing reaches a network.
+ *
+ * BACKLOG-4268: this is an OLD-DATABASE suite. Its rpc mock answers PGRST202 for any function it does not know,
+ * so security_notice_gave_up_list is "missing" and the shared sender (lib/aiApps/noticeDriver.ts) runs today's
+ * behaviour (generic queue, earlier 'queued' final), as on a database without migration 20261210100000. The rules
+ * that hold on both databases (no address -> done('failed'), mail not configured -> 'due') are pinned here too.
+ * The new database's behaviour is __tests__/notice-sender-4268/.
  */
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -171,7 +177,8 @@ describe('claim', () => {
   it('claims 20 with ai_app_notice_claim; an empty answer is 200 with zero counts', async () => {
     const { res, body } = await run();
     expect(res.status).toBe(200);
-    expect(db.rpcCalls).toEqual([['ai_app_notice_claim', { p_limit: 20 }]]);
+    // BACKLOG-4268: the alert step's list call first (missing here: an old database), then the claim
+    expect(db.rpcCalls).toEqual([['security_notice_gave_up_list', undefined], ['ai_app_notice_claim', { p_limit: 20 }]]);
     expect(body).toEqual({ claimed: 0, sent: 0, queued: 0, skipped: 0, failed: 0 });
   });
 
@@ -346,7 +353,8 @@ describe('one notice', () => {
     ['sent', { success: true, outcome: 'sent' }, 'sent', null, 'sent'],
     ['queued', { success: false, outcome: 'queued' }, 'queued', null, 'queued'],
     ['failed', { success: false, outcome: 'failed', error: 'Graph said: mailbox x@y full' }, 'due', 'send_failed', 'failed'],
-    ['skipped (mail not configured)', { success: false, outcome: 'skipped' }, 'skipped', 'email_not_configured', 'skipped'],
+    // BACKLOG-4268: mail not configured is retried on the database's schedule, never final
+    ['skipped (mail not configured)', { success: false, outcome: 'skipped' }, 'due', 'email_not_configured', 'failed'],
     ['no outcome, success', { success: true }, 'sent', null, 'sent'],
     ['no outcome, failure', { success: false }, 'due', 'send_failed', 'failed'],
   ])('send %s -> done(%s)', async (_l, result, status, code, count) => {
@@ -366,13 +374,13 @@ describe('one notice', () => {
     ['a blank address', user('   ')],
     ['no address field', user(undefined)],
     ['a null address', user(null)],
-  ])('%s -> skipped no_address, nothing sent', async (_l, answer) => {
+  ])('%s -> failed no_address (given up at once, BACKLOG-4268), nothing sent', async (_l, answer) => {
     claim([claimRow({ attempts: 2 })]);
     db.users[USER_A] = answer;
     const { body } = await run();
     expect(mockSend).not.toHaveBeenCalled();
     expect(db.logFilters).toHaveLength(0);
-    expect(doneCalls()).toEqual([{ p_id: NOTICE_A, p_attempts: 2, p_status: 'skipped', p_error: 'no_address' }]);
+    expect(doneCalls()).toEqual([{ p_id: NOTICE_A, p_attempts: 2, p_status: 'failed', p_error: 'no_address' }]);
     expect(body).toEqual({ claimed: 1, sent: 0, queued: 0, skipped: 1, failed: 0 });
   });
 

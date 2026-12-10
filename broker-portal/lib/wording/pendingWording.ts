@@ -27,6 +27,7 @@ export const PENDING_WORDING: {
   readonly move_email_moved: PendingText;
   readonly move_email_if_you: PendingText;
   readonly move_email_if_not_you: PendingText;
+  readonly notice_late: PendingText;
 } = {
   computer_not_active: {
     id: 'P1',
@@ -64,6 +65,14 @@ export const PENDING_WORDING: {
     id: 'K9-4',
     servedAt: 'lib/email/templates/cloud-computer-moved.ts cloudComputerMovedLines (third line)',
     text: 'If you did not, contact Keepr support now.',
+    approved: false,
+  },
+  // BACKLOG-4268: the first line of a security notice e-mail built more than 30 minutes after the event
+  // (NOTICE_LATE_AFTER_MS). Placeholder: the owner's wording is pending (plan Q5).
+  notice_late: {
+    id: 'N-LATE',
+    servedAt: 'lib/email/templates/notice-late.ts noticeLateLine (first line of a late connect or move e-mail)',
+    text: '[N-LATE …] This notice is late: it could not be sent when it happened.',
     approved: false,
   },
 };

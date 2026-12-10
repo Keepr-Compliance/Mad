@@ -13,6 +13,7 @@ import { buildSimpleNotice } from './simple-notice';
 import { formatConnectedAt } from './ai-app-connected';
 import { CONTACT_SUPPORT_BUTTON_LABEL } from './agent-plan-ended';
 import { PENDING_WORDING } from '@/lib/wording/pendingWording';
+import { withLateLine } from './notice-late';
 import type { EmailContent } from '../types';
 
 export interface CloudComputerMovedParams {
@@ -20,6 +21,8 @@ export interface CloudComputerMovedParams {
   movedAt: string;
   /** The portal's own origin, e.g. https://app.keeprcompliance.com (no trailing slash). */
   portalOrigin: string;
+  /** BACKLOG-4268: built more than 30 minutes after movedAt; the late sentence goes first. */
+  late?: boolean;
 }
 
 /** The public support ticket form (no sign-in needed), as agent-plan-ended.ts opens. */
@@ -39,7 +42,7 @@ export function cloudComputerMovedLines(params: CloudComputerMovedParams): strin
 
 export function buildCloudComputerMovedEmail(params: CloudComputerMovedParams): EmailContent {
   const origin = params.portalOrigin.replace(/\/+$/, '');
-  return buildSimpleNotice(cloudComputerMovedSubject(), cloudComputerMovedLines(params), [
+  return buildSimpleNotice(cloudComputerMovedSubject(), withLateLine(cloudComputerMovedLines(params), params.late), [
     { label: CONTACT_SUPPORT_BUTTON_LABEL, url: `${origin}${SUPPORT_FORM_PATH}` },
   ]);
 }
