@@ -52,12 +52,14 @@ REVOKE ALL ON FUNCTION public._mcp_conn_message_scope(uuid) FROM PUBLIC, anon, a
 
 -- The window per channel of a connection: the smaller of the account's and the connection's; NULL when either is NULL
 -- (least() alone would ignore the NULL and answer the other one). NULL for a connection with ceiling other than 'all'.
-CREATE OR REPLACE FUNCTION public._mcp_conn_message_days(p_connection_id uuid, OUT text_days integer, OUT email_days integer)
-RETURNS record LANGUAGE sql STABLE SET search_path = '' AS $f$
-  SELECT CASE WHEN (x.a ->> 'text_days') IS NULL OR c.message_text_days_max IS NULL THEN NULL
+-- Answers {text_days, email_days} (integers or null); NULL for an unknown connection.
+CREATE OR REPLACE FUNCTION public._mcp_conn_message_days(p_connection_id uuid)
+RETURNS jsonb LANGUAGE sql STABLE SET search_path = '' AS $f$
+  SELECT jsonb_build_object(
+           'text_days', CASE WHEN (x.a ->> 'text_days') IS NULL OR c.message_text_days_max IS NULL THEN NULL
               ELSE least((x.a ->> 'text_days')::integer, c.message_text_days_max) END,           /*DAYS:text*/
-         CASE WHEN (x.a ->> 'email_days') IS NULL OR c.message_email_days_max IS NULL THEN NULL
-              ELSE least((x.a ->> 'email_days')::integer, c.message_email_days_max) END          /*DAYS:email*/
+           'email_days', CASE WHEN (x.a ->> 'email_days') IS NULL OR c.message_email_days_max IS NULL THEN NULL
+              ELSE least((x.a ->> 'email_days')::integer, c.message_email_days_max) END)         /*DAYS:email*/
     FROM public.mcp_connections c
     CROSS JOIN LATERAL (SELECT public._mcp_scope_account_of(c.user_id) AS a) x
    WHERE c.id = p_connection_id

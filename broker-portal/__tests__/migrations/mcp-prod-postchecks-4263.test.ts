@@ -359,7 +359,8 @@ describe('BACKLOG-4263 production post-checks', () => {
     expect(c).not.toMatch(new RegExp(WRITE.source, 'i'));
     expect(c).not.toMatch(/\b(EXECUTE|PERFORM|BEGIN|COMMIT|RESET|MERGE)\b/i);
     expect(c).not.toContain('$');
-    expect(pc).not.toMatch(/count\s*\(/i);
+    // word start: a function name ending in ...account( (BACKLOG-4271 _mcp_scope_account()) is not a count(
+    expect(pc).not.toMatch(/\bcount\s*\(/i);
     expect(pc).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
     expect(pc).not.toMatch(/@[a-z0-9-]+\.[a-z]/i);
     expect(c.trim()).toMatch(/^WITH\b/);

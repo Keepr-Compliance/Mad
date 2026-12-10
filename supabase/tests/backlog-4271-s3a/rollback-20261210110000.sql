@@ -20,7 +20,7 @@ BEGIN
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_conn_message_scope(uuid)'));
   IF v IS DISTINCT FROM '7a8ef3955b016835e04949fe7a82f0d1' THEN bad := bad || ('_mcp_conn_message_scope ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_conn_message_days(uuid)'));
-  IF v IS DISTINCT FROM 'b7b66b465d597e664453fb55aef6ffab' THEN bad := bad || ('_mcp_conn_message_days ' || coalesce(v, 'missing')); END IF;
+  IF v IS DISTINCT FROM 'a46d21f13d25613d81f385b6ae1574f4' THEN bad := bad || ('_mcp_conn_message_days ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_authorize_view(text,bytea)'));
   IF v IS DISTINCT FROM '81579ab001e6ceb88fefff397c2c2c64' THEN bad := bad || ('mcp_authorize_view ' || coalesce(v, 'missing')); END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_authorize_approve(text,bytea,text,bytea)'));

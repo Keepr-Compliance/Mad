@@ -27,7 +27,7 @@ ALTER TABLE public.mcp_connections ADD CONSTRAINT mcp_connections_message_days_c
   (message_scope_max = 'all' AND message_text_days_max IS NOT NULL AND message_email_days_max IS NOT NULL)
   OR (message_scope_max <> 'all' AND message_text_days_max IS NULL AND message_email_days_max IS NULL));
 
-CREATE FUNCTION public._mcp_connection_days_fixed()
+CREATE OR REPLACE FUNCTION public._mcp_connection_days_fixed()
 RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $f$
 BEGIN
   IF (TG_OP = 'UPDATE' AND TG_WHEN = 'BEFORE' AND TG_LEVEL = 'ROW' AND TG_TABLE_SCHEMA = 'public'
@@ -42,7 +42,7 @@ BEGIN
 END
 $f$;
 REVOKE ALL ON FUNCTION public._mcp_connection_days_fixed() FROM PUBLIC, anon, authenticated, service_role;
-CREATE TRIGGER mcp_connections_message_days_fixed
+CREATE OR REPLACE TRIGGER mcp_connections_message_days_fixed
   BEFORE UPDATE ON public.mcp_connections
   FOR EACH ROW WHEN (OLD.message_text_days_max IS DISTINCT FROM NEW.message_text_days_max
                      OR OLD.message_email_days_max IS DISTINCT FROM NEW.message_email_days_max)

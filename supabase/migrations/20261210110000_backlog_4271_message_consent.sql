@@ -88,7 +88,7 @@ ALTER TABLE public.mcp_connections ADD CONSTRAINT mcp_connections_message_days_c
   (message_scope_max = 'all' AND message_text_days_max IS NOT NULL AND message_email_days_max IS NOT NULL)
   OR (message_scope_max <> 'all' AND message_text_days_max IS NULL AND message_email_days_max IS NULL));
 
-CREATE FUNCTION public._mcp_connection_days_fixed()
+CREATE OR REPLACE FUNCTION public._mcp_connection_days_fixed()
 RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $f$
 BEGIN
   IF (TG_OP = 'UPDATE' AND TG_WHEN = 'BEFORE' AND TG_LEVEL = 'ROW' AND TG_TABLE_SCHEMA = 'public'
@@ -103,7 +103,7 @@ BEGIN
 END
 $f$;
 REVOKE ALL ON FUNCTION public._mcp_connection_days_fixed() FROM PUBLIC, anon, authenticated, service_role;
-CREATE TRIGGER mcp_connections_message_days_fixed
+CREATE OR REPLACE TRIGGER mcp_connections_message_days_fixed
   BEFORE UPDATE ON public.mcp_connections
   FOR EACH ROW WHEN (OLD.message_text_days_max IS DISTINCT FROM NEW.message_text_days_max
                      OR OLD.message_email_days_max IS DISTINCT FROM NEW.message_email_days_max)
@@ -174,12 +174,14 @@ REVOKE ALL ON FUNCTION public._mcp_conn_message_scope(uuid) FROM PUBLIC, anon, a
 
 -- The window per channel of a connection: the smaller of the account's and the connection's; NULL when either is NULL
 -- (least() alone would ignore the NULL and answer the other one). NULL for a connection with ceiling other than 'all'.
-CREATE OR REPLACE FUNCTION public._mcp_conn_message_days(p_connection_id uuid, OUT text_days integer, OUT email_days integer)
-RETURNS record LANGUAGE sql STABLE SET search_path = '' AS $f$
-  SELECT CASE WHEN (x.a ->> 'text_days') IS NULL OR c.message_text_days_max IS NULL THEN NULL
+-- Answers {text_days, email_days} (integers or null); NULL for an unknown connection.
+CREATE OR REPLACE FUNCTION public._mcp_conn_message_days(p_connection_id uuid)
+RETURNS jsonb LANGUAGE sql STABLE SET search_path = '' AS $f$
+  SELECT jsonb_build_object(
+           'text_days', CASE WHEN (x.a ->> 'text_days') IS NULL OR c.message_text_days_max IS NULL THEN NULL
               ELSE least((x.a ->> 'text_days')::integer, c.message_text_days_max) END,           /*DAYS:text*/
-         CASE WHEN (x.a ->> 'email_days') IS NULL OR c.message_email_days_max IS NULL THEN NULL
-              ELSE least((x.a ->> 'email_days')::integer, c.message_email_days_max) END          /*DAYS:email*/
+           'email_days', CASE WHEN (x.a ->> 'email_days') IS NULL OR c.message_email_days_max IS NULL THEN NULL
+              ELSE least((x.a ->> 'email_days')::integer, c.message_email_days_max) END)         /*DAYS:email*/
     FROM public.mcp_connections c
     CROSS JOIN LATERAL (SELECT public._mcp_scope_account_of(c.user_id) AS a) x
    WHERE c.id = p_connection_id
@@ -360,6 +362,7 @@ $fn$;
 REVOKE ALL ON FUNCTION public.mcp_authorize_approve(text, bytea, text, bytea) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.mcp_authorize_approve(text, bytea, text, bytea) TO authenticated;
 
+-- Intentionally callable by anon: OAuth token exchange for a registered client (portal secret checked inside)
 CREATE OR REPLACE FUNCTION public.mcp_exchange_code(p_secret text, p_code_digest bytea, p_code_verifier text, p_client_id text, p_redirect_uri text,
                                                     p_resource text, p_at_digest bytea, p_rt_digest bytea)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
@@ -584,7 +587,7 @@ BEGIN
     ('_mcp_conn_message_scope execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._mcp_conn_message_scope(uuid)'), 'EXECUTE') = false),
     ('_mcp_conn_message_scope execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._mcp_conn_message_scope(uuid)'), 'EXECUTE') = false),
     ('_mcp_conn_message_scope execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public._mcp_conn_message_scope(uuid)'), 'EXECUTE') = false),
-    ('_mcp_conn_message_days body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_conn_message_days(uuid)')) IS NOT DISTINCT FROM 'b7b66b465d597e664453fb55aef6ffab'),
+    ('_mcp_conn_message_days body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_conn_message_days(uuid)')) IS NOT DISTINCT FROM 'a46d21f13d25613d81f385b6ae1574f4'),
     ('_mcp_conn_message_days definer owner config', (SELECT p.prosecdef = false AND p.proowner::regrole::text = 'postgres' AND p.proconfig = ARRAY['search_path=""'] AND p.provolatile = 's' FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_conn_message_days(uuid)')) IS TRUE),
     ('_mcp_conn_message_days execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public._mcp_conn_message_days(uuid)'), 'EXECUTE') = false),
     ('_mcp_conn_message_days execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._mcp_conn_message_days(uuid)'), 'EXECUTE') = false),
