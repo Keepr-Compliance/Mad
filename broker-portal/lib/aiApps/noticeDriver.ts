@@ -5,7 +5,7 @@
  * Reachability: broker-portal/vercel.json crons (every 5 minutes, production only) ->
  *   app/api/cron/ai-app-notices/route.ts -> drainAiAppConnectNotices (lib/aiApps/connectNotices.ts) -> here;
  *   app/api/cron/cloud-notices/route.ts -> drainCloudNotices (lib/aiApps/cloudNotices.ts) -> here.
- *   The account configuration (cloudNotices.ts ACCOUNT_NOTICE_CONFIG) has no caller and no template yet.
+ *   The account configuration (in cloudNotices.ts) has no caller and no template yet.
  *
  * One run, counted from its start:
  *   1. Alert step, FIRST: security_notice_gave_up_list hands out given-up rows (and leases them); one fatal event per
@@ -135,13 +135,13 @@ export interface NoticeConfig<R extends NoticeRow> {
   /** email_delivery_log metadata.kind. */
   logKind: string;
   claimLimit: number;
-  parse(data: unknown): R[] | null;
-  eventTime(row: R): string;
+  parse(_data: unknown): R[] | null;
+  eventTime(_row: R): string;
 }
 
 /** A copy that has a template, so it can send. */
 export interface NoticeSenderConfig<R extends NoticeRow> extends NoticeConfig<R> {
-  build(row: R, ctx: { origin: string; late: boolean }): EmailContent;
+  build(_row: R, _ctx: { origin: string; late: boolean }): EmailContent;
 }
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

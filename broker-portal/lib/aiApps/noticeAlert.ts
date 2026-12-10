@@ -32,13 +32,17 @@ export function utcDate(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
 }
 
-/** An error-level event for the operator: fingerprint (signal, kind, code, UTC date). */
+/** An error-level event for the operator: fingerprint (signal, kind, code, UTC date). Never throws. */
 export function noticeSignal(type: SignalType, kind: NoticeKind, code: string, nowMs: number): void {
-  Sentry.captureMessage(`security notice ${type}: ${kind} ${code}`, {
-    level: 'error',
-    tags: { notice_signal: type, notice_kind: kind, notice_code: code },
-    fingerprint: [`security_notice_${type}`, kind, code, utcDate(nowMs)],
-  });
+  try {
+    Sentry.captureMessage(`security notice ${type}: ${kind} ${code}`, {
+      level: 'error',
+      tags: { notice_signal: type, notice_kind: kind, notice_code: code },
+      fingerprint: [`security_notice_${type}`, kind, code, utcDate(nowMs)],
+    });
+  } catch {
+    noticeLog('error', `[security-notice] signal_threw ${kind} ${code}`);
+  }
 }
 
 export interface GiveUpGroup {
@@ -79,12 +83,17 @@ export async function sendGiveUpAlerts(
   try {
     for (const g of groups) {
       noticeLog('error', `[security-notice] gave_up ${g.kind} ${g.code}`, g.ids.length);
-      const eventId = Sentry.captureMessage(`security notice gave up: ${g.kind} ${g.code}`, {
-        level: 'fatal',
-        tags: { notice_signal: 'gave_up', notice_kind: g.kind, notice_code: g.code },
-        fingerprint: ['security_notice_gave_up', g.kind, g.code, runId],
-        extra: { count: g.ids.length },
-      });
+      let eventId: string | undefined;
+      try {
+        eventId = Sentry.captureMessage(`security notice gave up: ${g.kind} ${g.code}`, {
+          level: 'fatal',
+          tags: { notice_signal: 'gave_up', notice_kind: g.kind, notice_code: g.code },
+          fingerprint: ['security_notice_gave_up', g.kind, g.code, runId],
+          extra: { count: g.ids.length },
+        });
+      } catch {
+        noticeLog('error', `[security-notice] signal_threw ${g.kind} ${g.code}`);
+      }
       if (hasDsn && eventId) pending.set(eventId, g);
     }
     if (pending.size > 0) {
