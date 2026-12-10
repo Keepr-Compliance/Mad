@@ -1669,11 +1669,11 @@ VALUES ('20261210100000', 'backlog_4268_notice_retry', ARRAY[]::text[]);
 -- Returns one row (postcheck, report_only). postcheck = 'ok' when every MUST HOLD assertion holds; report_only lists the
 -- differences of the REPORT ONLY assertions ('' when none). A MUST HOLD difference fails with:
 --   invalid input syntax for type integer: "POSTCHECK 20261210100000 FAILED: <id>: want <x>, got <y> | ... || REPORT ONLY: ..."
--- Assertions: 131 MUST HOLD, 7 REPORT ONLY (labels: the rule CTE; README.md).
+-- Assertions: 138 MUST HOLD, 7 REPORT ONLY (labels: the rule CTE; README.md).
 WITH
 fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUES
     ('public._security_notice_backoff(integer)', '58e1777e6bb811f60172633679fc96e7', 'postgres', 'false', 'i', 'sql', 'search_path=""', 'interval', 'false', 'false', 'u'),
-    ('public._security_notice_giveup()', 'a3e4486e55c4dadf3fba2ef37c41a259', 'postgres', 'false', 'i', 'sql', 'search_path=""', 'table (give_up_after interval, give_up_min_claims integer)', 'false', 'false', 'u'),
+    ('public._security_notice_giveup()', 'a3e4486e55c4dadf3fba2ef37c41a259', 'postgres', 'false', 'i', 'sql', 'search_path=""', 'record', 'false', 'false', 'u'),
     ('public.ai_app_notice_claim(integer)', '4fbeead18575fcfe0f9cf116f469ed85', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.cloud_computer_move_notice_claim(integer)', 'e6761eca722ef24bf58a0b8e2ae0c479', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.cloud_account_notice_claim(integer)', '84f066c4b50182107da2be45fa052c02', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
@@ -1794,6 +1794,7 @@ rule(kind, must) AS (VALUES
     ('function md5', true),
     ('function owner', true),
     ('function parallel', true),
+    ('function result', true),
     ('function returns', true),
     ('function security_definer', true),
     ('function strict', true),
@@ -1938,6 +1939,16 @@ checks(id, kind, want, got) AS (
                                       WHERE p.pronamespace = 'public'::regnamespace AND p.proname ~ '^(ai_app_|_mcp_|_cloud_)'
                                         AND (pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') OR pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE'))
                                         AND p.oid NOT IN (SELECT pg_catalog.to_regprocedure(w.sig)::oid FROM sweep_want w WHERE pg_catalog.to_regprocedure(w.sig) IS NOT NULL)), 'none')
+  UNION ALL
+  SELECT 'function ' || substr(x.sig, 8) || ' result', 'function result', x.want,
+         pg_catalog.pg_get_function_result(pg_catalog.to_regprocedure(x.sig))
+    FROM (VALUES ('public._security_notice_backoff(integer)', 'interval'),
+            ('public._security_notice_giveup()', 'TABLE(give_up_after interval, give_up_min_claims integer)'),
+            ('public.ai_app_notice_claim(integer)', 'jsonb'),
+            ('public.cloud_computer_move_notice_claim(integer)', 'jsonb'),
+            ('public.cloud_account_notice_claim(integer)', 'jsonb'),
+            ('public.security_notice_gave_up_list()', 'jsonb'),
+            ('public.security_notice_gave_up_ack(uuid[])', 'integer')) x(sig, want)
 )
 SELECT CASE WHEN f.must IS NULL THEN 'ok'
             ELSE ('POSTCHECK 20261210100000 FAILED: ' || f.must || ' || REPORT ONLY: ' || coalesce(f.rep, 'none'))::integer::text END AS postcheck,

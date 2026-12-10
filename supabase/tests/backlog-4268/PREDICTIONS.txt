@@ -53,10 +53,12 @@ c6-no_default: refused naming ai_app_connect_notices columns
 c6-truncate_authenticated: refused naming ai_app_connect_notices rls and truncate
 c6-run_twice: refused naming already present
 c6-no_s3b: refused naming ledger 20261209100000 and 20261209110000
-pc-clean: S68_PC pc-clean passed
+pc-clean: S68_PC pc-clean passed (the production post-check answers ok, incl. returns = record and the result row)
+pc-giveup_cols: the production post-check refuses with EXACTLY ['function _security_notice_giveup() result: want TABLE(give_up_after interval, give_up_min_claims integer), got TABLE(give_up_after interval, give_up_claims integer)'] (REPORT ONLY: none)
+pc-giveup_type: the production post-check refuses with EXACTLY ['function _security_notice_giveup() md5: want a3e4486e55c4dadf3fba2ef37c41a259, got 532b22ca0799de1e3e4ca49280a5480b', 'function _security_notice_giveup() result: want TABLE(give_up_after interval, give_up_min_claims integer), got TABLE(give_up_after interval, give_up_min_claims bigint)'] (REPORT ONLY: none)
 legacy: {"AD": ["due", 1], "LD": ["due", 4, true], "LF_gave_up": true, "LF_listed": true, "LQ": ["queued", 1, true], "MD": ["due", 3], "claims_ok": true}
-rollback: {"claims_old": true, "list": false, "v3a": true, "v3b": true, "ledger": ["20261209100000", "20261209110000"]}
-rollback-order: {"claims_old": true, "list": false, "v3a": false, "v3b": false, "ledger": null}
+rollback: {"claims_old_cm": true, "account_claim": "33a50469afc6e47d787b85e172db87aa", "list": false, "v3a": true, "v3b": true, "ledger": ["20261209100000", "20261209110000"]}
+rollback-order: {"claims_old_cm": true, "account_claim": null, "list": false, "v3a": false, "v3b": false, "ledger": null}
 rollback-alone: refused, text contains 'ROLLBACK 20261210100000 REFUSED, nothing changed: {"_security_notice_backoff missing"'
 rollback-unalerted: refused, text contains 'ROLLBACK 20261210100000 REFUSED, nothing changed: a given-up notice is stored whose alert was not acknowledged'
 rollback-v4a: refused, text contains 'ROLLBACK 20261210100000 REFUSED, nothing changed: 20261210110000 is applied: roll it back first'

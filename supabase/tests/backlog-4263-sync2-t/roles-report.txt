@@ -2,7 +2,7 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS (roles.FRAGMENTS read under their block's role) and the
 # erase harness as composed; owners from the migrations up to 20261207100000
-files 612
+files 614
 statements 490
 wrong_role 0
 migration_wrong_role 0
@@ -631,9 +631,9 @@ input 2d5452173f0e9f815b03d650c1b87935 supabase/tests/backlog-4263-prod/postchec
 input e72ec4bf0e4496c66a847f9f8cbf8a9b supabase/tests/backlog-4263-prod/postcheck-20261207100000.sql
 input 13785df43762fa0e94cb699a4802f275 supabase/tests/backlog-4263-prod/postcheck-20261209100000.sql
 input 97b6a228f41cc1417d282afc2a9abe2d supabase/tests/backlog-4263-prod/postcheck-20261209110000.sql
-input 2cb2f379ee881478b109cc48e4f28c09 supabase/tests/backlog-4263-prod/postcheck-20261210100000.sql
+input 39d9aaeaf3c4b11d7862273b5fc474bf supabase/tests/backlog-4263-prod/postcheck-20261210100000.sql
 input 009878b2f45895b40c95b8f7524e047f supabase/tests/backlog-4263-prod/postcheck-final-249.sql
-input 76755c1d42854189e3f033ce4d0ad3cf supabase/tests/backlog-4263-prod/postcheck-final-4268.sql
+input 5d92fe7a58188dc60198d71af9fb3e16 supabase/tests/backlog-4263-prod/postcheck-final-4268.sql
 input 56a66fc967dd610b9b32d32f069efddf supabase/tests/backlog-4263-prod/postcheck-final-4273r.sql
 input 53e349bb6303df75e7f900291de287b6 supabase/tests/backlog-4263-prod/postcheck-final-m1.sql
 input a57eb4d59ec1b591e9e79f00b247188f supabase/tests/backlog-4263-prod/postcheck-final-m2.sql
@@ -815,16 +815,18 @@ input 251b3bb582bf54cd6a714cf6c215b5d1 supabase/tests/backlog-4268/harness-4268-
 input a537b605e92e9caa3398541909d68758 supabase/tests/backlog-4268/harness-4268-controls-tried_write.sql
 input ac01cd7f92dbdf5ca994970e59b1b90e supabase/tests/backlog-4268/harness-4268-dry-partb.sql
 input 95224767c52a0c04acb235fe594bafd9 supabase/tests/backlog-4268/harness-4268-legacy.sql
-input 9aa0525267f5fb78b6f77f6cacd9bb47 supabase/tests/backlog-4268/harness-4268-pc-clean.sql
+input 34f0bff48c0773225654280bfe52a68b supabase/tests/backlog-4268/harness-4268-pc-clean.sql
+input 6036318cac70f37d4a2eb8e371246b2e supabase/tests/backlog-4268/harness-4268-pc-giveup_cols.sql
+input f348918d820386200c00aa3146224b41 supabase/tests/backlog-4268/harness-4268-pc-giveup_type.sql
 input 1ad117edab4efa38a7c66755254b8cd1 supabase/tests/backlog-4268/harness-4268-prebuild-fix.sql
 input a6a5eacf1e6e8af898364ed68ddfabd9 supabase/tests/backlog-4268/harness-4268-prebuild-guard.sql
 input 3bdd1d9406ad83a9b99a3a4d13487a95 supabase/tests/backlog-4268/harness-4268-r0.sql
 input cd6c86601ebcaa95f1be8cb803444a8d supabase/tests/backlog-4268/harness-4268-rollback-a-while-applied.sql
 input 66b4d34fcf99e1258ca7239f4dcfff03 supabase/tests/backlog-4268/harness-4268-rollback-alone.sql
-input 71ba60d475592878d3116552b1b3db4f supabase/tests/backlog-4268/harness-4268-rollback-order.sql
+input 92980307ed40153bb75aa256f837ea5a supabase/tests/backlog-4268/harness-4268-rollback-order.sql
 input cc738c2eb5d1094239a10b9c32af2c43 supabase/tests/backlog-4268/harness-4268-rollback-unalerted.sql
 input 17062e34c7585524b749e811ec8fe6fb supabase/tests/backlog-4268/harness-4268-rollback-v4a.sql
-input 7e9d6616bb3fb24be92760b695f5af1d supabase/tests/backlog-4268/harness-4268-rollback.sql
+input d5f3aad1cc0c8ce3e78449b101361324 supabase/tests/backlog-4268/harness-4268-rollback.sql
 input 25916449e19fa7a858cbd513d35e5ea7 supabase/tests/backlog-4268/rollback-20261210100000.sql
 input 9f70db4eb52dc7be90315aa8291798dc supabase/tests/backlog-4268/two-session/ts-neither-s1.sql
 input 5e57a836615a66681202b08cec881449 supabase/tests/backlog-4268/two-session/ts-neither-s2.sql

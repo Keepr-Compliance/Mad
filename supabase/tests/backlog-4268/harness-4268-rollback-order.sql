@@ -2308,7 +2308,8 @@ $post4271s3arb$;
 DO $rbr$
 BEGIN
   RAISE EXCEPTION 'S68_ROLLBACK %', jsonb_build_object(
-    'claims_old', (SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('public.ai_app_notice_claim(integer)')) IS NOT DISTINCT FROM '3afa9732c3215251ec292b1cf67b70a2' AND (SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('public.cloud_computer_move_notice_claim(integer)')) IS NOT DISTINCT FROM '7e53fdbc192927ebfffc815cb37c1bc4' AND (SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)')) IS NOT DISTINCT FROM '33a50469afc6e47d787b85e172db87aa',
+    'claims_old_cm', (SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('public.ai_app_notice_claim(integer)')) IS NOT DISTINCT FROM '3afa9732c3215251ec292b1cf67b70a2' AND (SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('public.cloud_computer_move_notice_claim(integer)')) IS NOT DISTINCT FROM '7e53fdbc192927ebfffc815cb37c1bc4',
+    'account_claim', (SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)')),
     'list', pg_catalog.to_regprocedure('public.security_notice_gave_up_list()') IS NOT NULL,
     'v3a', pg_catalog.to_regprocedure('public._cloud_scope_ready()') IS NOT NULL,
     'v3b', pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)') IS NOT NULL,

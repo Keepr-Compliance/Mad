@@ -4,7 +4,7 @@
 -- Returns one row (postcheck, report_only). postcheck = 'ok' when every MUST HOLD assertion holds; report_only lists the
 -- differences of the REPORT ONLY assertions ('' when none). A MUST HOLD difference fails with:
 --   invalid input syntax for type integer: "POSTCHECK final-4268 FAILED: <id>: want <x>, got <y> | ... || REPORT ONLY: ..."
--- Assertions: 2528 MUST HOLD, 223 REPORT ONLY (labels: the rule CTE; README.md).
+-- Assertions: 2535 MUST HOLD, 223 REPORT ONLY (labels: the rule CTE; README.md).
 WITH
 fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUES
     ('public._mcp_r_list_all_deals(text,date,date,uuid)', '1013e786d5770839281fb0c27f29b6aa', 'mcp_reader', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
@@ -122,7 +122,7 @@ fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUE
     ('public.cloud_scope_erase_owners(uuid,boolean)', '7dc13282944606799a934ee4cd0f3a96', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.cloud_scope_erase(uuid,uuid,boolean,integer)', '8cd567fd12be09b86cd520afdcae2d49', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public._security_notice_backoff(integer)', '58e1777e6bb811f60172633679fc96e7', 'postgres', 'false', 'i', 'sql', 'search_path=""', 'interval', 'false', 'false', 'u'),
-    ('public._security_notice_giveup()', 'a3e4486e55c4dadf3fba2ef37c41a259', 'postgres', 'false', 'i', 'sql', 'search_path=""', 'table (give_up_after interval, give_up_min_claims integer)', 'false', 'false', 'u'),
+    ('public._security_notice_giveup()', 'a3e4486e55c4dadf3fba2ef37c41a259', 'postgres', 'false', 'i', 'sql', 'search_path=""', 'record', 'false', 'false', 'u'),
     ('public.security_notice_gave_up_list()', 'e0649ee1b6ffdef1e9bbe4d13926928f', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.security_notice_gave_up_ack(uuid[])', 'bdcb071e93c0619e08056fa769a03311', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'integer', 'false', 'false', 'u')),
 fx(sig, role, want, kind) AS (VALUES
@@ -1477,6 +1477,7 @@ rule(kind, must) AS (VALUES
     ('function md5', true),
     ('function owner', true),
     ('function parallel', true),
+    ('function result', true),
     ('function returns', true),
     ('function security_definer', true),
     ('function strict', true),
@@ -1747,6 +1748,16 @@ checks(id, kind, want, got) AS (
             FROM pg_catalog.pg_index ix JOIN pg_catalog.pg_class t ON t.oid = ix.indrelid
            WHERE ix.indexrelid = pg_catalog.to_regclass('public.' || x.name) AND t.relnamespace = 'public'::regnamespace)
     FROM (VALUES ('cloud_messages_scope_owner_idx', 'cloud_messages unique=false (owner_user_id,COALESCE(sent_at, received_at)) partial=true')) x(name, want)
+  UNION ALL
+  SELECT 'function ' || substr(x.sig, 8) || ' result', 'function result', x.want,
+         pg_catalog.pg_get_function_result(pg_catalog.to_regprocedure(x.sig))
+    FROM (VALUES ('public.ai_app_notice_claim(integer)', 'jsonb'),
+            ('public.cloud_computer_move_notice_claim(integer)', 'jsonb'),
+            ('public.cloud_account_notice_claim(integer)', 'jsonb'),
+            ('public._security_notice_backoff(integer)', 'interval'),
+            ('public._security_notice_giveup()', 'TABLE(give_up_after interval, give_up_min_claims integer)'),
+            ('public.security_notice_gave_up_list()', 'jsonb'),
+            ('public.security_notice_gave_up_ack(uuid[])', 'integer')) x(sig, want)
 )
 SELECT CASE WHEN f.must IS NULL THEN 'ok'
             ELSE ('POSTCHECK final-4268 FAILED: ' || f.must || ' || REPORT ONLY: ' || coalesce(f.rep, 'none'))::integer::text END AS postcheck,

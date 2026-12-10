@@ -114,14 +114,14 @@ Not pinned: totals of functions or cron jobs, row counts, other versions in the 
 | `postcheck-20261207100000.sql` | 20 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 8 |
 | `postcheck-20261209100000.sql` | 252 | 25 | 12 | 0 | 2 | 1 | 8 | 13 | 2 | 0 | 20 | 8 |
 | `postcheck-20261209110000.sql` | 123 | 11 | 7 | 0 | 0 | 0 | 3 | 3 | 1 | 0 | 20 | 8 |
-| `postcheck-20261210100000.sql` | 131 | 7 | 7 | 0 | 0 | 0 | 15 | 0 | 0 | 0 | 20 | 8 |
+| `postcheck-20261210100000.sql` | 138 | 7 | 7 | 0 | 0 | 0 | 15 | 0 | 0 | 0 | 20 | 8 |
 | `postcheck-final-249.sql` | 1922 | 162 | 94 | 5 | 13 | 20 | 55 | 54 | 15 | 4 | 20 | 8 |
 | `postcheck-final-m1.sql` | 2116 | 186 | 98 | 5 | 17 | 20 | 56 | 87 | 23 | 4 | 20 | 8 |
 | `postcheck-final-m2.sql` | 2163 | 189 | 100 | 5 | 17 | 20 | 59 | 88 | 23 | 4 | 20 | 8 |
 | `postcheck-final-4273r.sql` | 2164 | 189 | 100 | 5 | 17 | 20 | 59 | 88 | 23 | 4 | 20 | 8 |
 | `postcheck-final-s3a1.sql` | 2360 | 210 | 109 | 5 | 19 | 20 | 67 | 101 | 25 | 4 | 20 | 8 |
 | `postcheck-final-s3a2.sql` | 2448 | 219 | 114 | 5 | 19 | 20 | 70 | 104 | 26 | 4 | 20 | 8 |
-| `postcheck-final-4268.sql` | 2528 | 223 | 118 | 5 | 19 | 20 | 85 | 104 | 26 | 4 | 20 | 8 |
+| `postcheck-final-4268.sql` | 2535 | 223 | 118 | 5 | 19 | 20 | 85 | 104 | 26 | 4 | 20 | 8 |
 
 ## Callable `mcp_*` functions at each stage
 

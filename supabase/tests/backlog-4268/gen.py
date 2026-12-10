@@ -1119,17 +1119,43 @@ C6_VARIANTS = ['clean'] + list(C6)
 PROD_PC = f'supabase/tests/backlog-4263-prod/postcheck-{V}.sql'
 
 
-def pc_stage():
-    return (head('pc-clean', f'the apply texts of {A.V}, {VB} and {V}, then the production post-check of {V} (it must pass)')
-            + PRE_APPLIES + APPLY + '\n' + rd(PROD_PC).rstrip().rstrip(';') + ';\n'
-            + "DO $pc$ BEGIN RAISE EXCEPTION 'S68_PC pc-clean passed'; END $pc$;\n")
+# Two red variants (review pr3719 "P1 + PART A READ" §2): after the apply, _security_notice_giveup is dropped and created
+# again with the same REVOKE; the production post-check must then fail with EXACTLY the named entries.
+_GIVEUP_OLD = once(MIGRATION, GIVEUP_STMT, 'giveup statement') and GIVEUP_STMT
+_GIVEUP_HEAD = "RETURNS TABLE (give_up_after interval, give_up_min_claims integer)"
+assert GIVEUP_STMT.count(_GIVEUP_HEAD) == 1
+_GIVEUP_BODY = f"  SELECT interval '{GIVEUP_AFTER}', {GIVEUP_MIN_CLAIMS}\n"
+assert GIVEUP_STMT.count(_GIVEUP_BODY) == 1
+PC_VARIANT = {
+    'pc-giveup_cols': GIVEUP_STMT.replace(_GIVEUP_HEAD, "RETURNS TABLE (give_up_after interval, give_up_claims integer)"),
+    'pc-giveup_type': GIVEUP_STMT.replace(_GIVEUP_HEAD, "RETURNS TABLE (give_up_after interval, give_up_min_claims bigint)")
+                                 .replace(_GIVEUP_BODY, f"  SELECT interval '{GIVEUP_AFTER}', {GIVEUP_MIN_CLAIMS}::bigint\n"),
+}
+_RES_WANT = 'TABLE(give_up_after interval, give_up_min_claims integer)'
+PC_EXPECT = {   # the exact must entries of the production post-check (PREDICTIONS: pg_get_function_result's text is not measured)
+    'pc-giveup_cols': [f'function _security_notice_giveup() result: want {_RES_WANT}, got TABLE(give_up_after interval, give_up_claims integer)'],
+    'pc-giveup_type': [f"function _security_notice_giveup() md5: want {BODY_MD5['_security_notice_giveup']}, got {md5(body(PC_VARIANT['pc-giveup_type']))}",
+                       f'function _security_notice_giveup() result: want {_RES_WANT}, got TABLE(give_up_after interval, give_up_min_claims bigint)'],
+}
+assert md5(body(PC_VARIANT['pc-giveup_cols'])) == BODY_MD5['_security_notice_giveup']
+
+
+def pc_stage(v='pc-clean'):
+    if v == 'pc-clean':
+        what, mid = f'the apply texts of {A.V}, {VB} and {V}, then the production post-check of {V} (it must pass)', ''
+    else:
+        what = f'the apply texts, then _security_notice_giveup re-created ({v[3:]}), then the production post-check of {V} (it must refuse it)'
+        mid = 'DROP FUNCTION public._security_notice_giveup();\n' + PC_VARIANT[v]
+    return (head(v, what) + PRE_APPLIES + APPLY + '\n' + mid + rd(PROD_PC).rstrip().rstrip(';') + ';\n'
+            + f"DO $pc$ BEGIN RAISE EXCEPTION 'S68_PC {v} passed'; END $pc$;\n")
 
 
 # ------------------------------------------------------------------------------------------------ rollback stages
 RB_READ = f"""DO $rbr$
 BEGIN
   RAISE EXCEPTION 'S68_ROLLBACK %', jsonb_build_object(
-    'claims_old', {' AND '.join(f"(SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('{CLAIM_SIG[k]}')) IS NOT DISTINCT FROM '{OLD_CLAIM_MD5[k]}'" for k in KINDS)},
+    'claims_old_cm', {' AND '.join(f"(SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('{CLAIM_SIG[k]}')) IS NOT DISTINCT FROM '{OLD_CLAIM_MD5[k]}'" for k in ('connect', 'move'))},
+    'account_claim', (SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('{CLAIM_SIG['account']}')),
     'list', pg_catalog.to_regprocedure('public.security_notice_gave_up_list()') IS NOT NULL,
     'v3a', pg_catalog.to_regprocedure('public._cloud_scope_ready()') IS NOT NULL,
     'v3b', pg_catalog.to_regprocedure('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)') IS NOT NULL,
@@ -1168,8 +1194,8 @@ RB_REFUSED = {'rollback-alone': f'ROLLBACK {V} REFUSED, nothing changed: ' + '{"
 for _k in RB_REFUSED:
     if _k in RB_STAGES:
         RB_STAGES[_k] = (RB_STAGES[_k][0], RB_STAGES[_k][1] + '\n' + NOT_REFUSED)
-RB_WANT = {'rollback': {'claims_old': True, 'list': False, 'v3a': True, 'v3b': True, 'ledger': [A.V, VB]},
-           'rollback-order': {'claims_old': True, 'list': False, 'v3a': False, 'v3b': False, 'ledger': None}}
+RB_WANT = {'rollback': {'claims_old_cm': True, 'account_claim': OLD_CLAIM_MD5['account'], 'list': False, 'v3a': True, 'v3b': True, 'ledger': [A.V, VB]},
+           'rollback-order': {'claims_old_cm': True, 'account_claim': None, 'list': False, 'v3a': False, 'v3b': False, 'ledger': None}}
 
 # ------------------------------------------------------------------------------------------------ two-session (B1)
 # Session 1 lists (leasing the fixture's given-up row), holds its transaction, then COMMITS; session 2 lists while it
@@ -1331,7 +1357,8 @@ COMMITTING = ['two-session/ts-setup.sql', 'two-session/ts-reset.sql', 'two-sessi
 # files sent while this migration is NOT applied (lesson: they name nothing it creates, outside string literals)
 BEFORE_FILES = ['harness-4268-r0.sql', 'harness-4268-prebuild-fix.sql', 'harness-4268-prebuild-guard.sql']
 NEW_NAMES = [c for c, _, _ in NEW_COLS] + NEW_FN
-OUTS[f'{REL}/harness-4268-pc-clean.sql'] = pc_stage() if os.path.exists(os.path.join(REPO, PROD_PC)) else None
+for _v in ('pc-clean', 'pc-giveup_cols', 'pc-giveup_type'):
+    OUTS[f'{REL}/harness-4268-{_v}.sql'] = pc_stage(_v) if os.path.exists(os.path.join(REPO, PROD_PC)) else None
 
 # ------------------------------------------------------------------------------------------------ readers
 message_of, success_last_line = A.message_of, A.success_last_line
@@ -1483,6 +1510,14 @@ def report(raw, stage, fix_raw=None):
         want = C6[v][2]
         ok = st_ == 'P0001' and ('POST-CHECK' in text or 'REFUSED' in text) and want in text
         return ok, (f'OK {stage}: refused naming {want}' if ok else f'NOT OK {stage}: {st_} {text[:240]}')
+    if stage in PC_EXPECT:
+        m = re.fullmatch(rf'invalid input syntax for type integer: "POSTCHECK {V} FAILED: (.*) \|\| REPORT ONLY: (.*)"', text, re.S)
+        if st_ != '22P02' or not m:
+            return False, f'NOT OK {stage}: not a post-check refusal ({st_} {text[:240]})'
+        got = m.group(1).split(' | ')
+        ok = got == PC_EXPECT[stage] and m.group(2) == 'none'
+        return ok, (f'OK {stage}: refused with exactly {len(got)} entr' + ('y' if len(got) == 1 else 'ies') if ok
+                    else f'NOT OK {stage}: entries {got} report-only {m.group(2)}; want {PC_EXPECT[stage]}')
     if stage == 'pc-clean':
         ok = st_ == 'P0001' and text == 'S68_PC pc-clean passed'
         return ok, (f'OK {stage}' if ok else f'NOT OK {stage}: {st_} {text[:300]}')
@@ -1645,7 +1680,9 @@ def predictions():
            f'prebuild-guard: red {[f"GUARD_{k}" for k in KINDS]}']
     out += [f'controls-{k}: red includes {PRED[k]}' for k in ALL_MUTANTS]
     out += [f'c6-{v}: ' + ('S68_C6 clean applied' if v == 'clean' else f'refused naming {C6[v][2]}') for v in C6_VARIANTS]
-    out += ['pc-clean: S68_PC pc-clean passed', f'legacy: {json.dumps(LEGACY_WANT, sort_keys=True)}']
+    out += ['pc-clean: S68_PC pc-clean passed (the production post-check answers ok, incl. returns = record and the result row)']
+    out += [f'{k}: the production post-check refuses with EXACTLY {v} (REPORT ONLY: none)' for k, v in PC_EXPECT.items()]
+    out += [f'legacy: {json.dumps(LEGACY_WANT, sort_keys=True)}']
     out += [f'{k}: {json.dumps(v)}' for k, v in RB_WANT.items()] + [f'{k}: refused, text contains {v!r}' for k, v in RB_REFUSED.items() if k in RB_STAGES]
     out += ['dry-partb: every half answered; each s1 listed 1; each s2 listed 0 (solo); teardown users 0 captured 1 notices 0',
             'pair real: session 2 listed 0 and waited < 500 ms; session 1 not blocked',
@@ -1674,8 +1711,13 @@ REAL_68 = {
     'a56-rollback': '{"message": "Failed to run sql query: ERROR:  P0001: S68_ROLLBACK {\\"v3a\\": true, \\"v3b\\": true, \\"list\\": false, \\"ledger\\": [\\"20261209100000\\", \\"20261209110000\\"], \\"claims_old\\": true}\\nCONTEXT:  PL/pgSQL function inline_code_block line 3 at RAISE\\n"}',
     'a60-rollback-v4a': '{"message": "Failed to run sql query: ERROR:  P0001: ROLLBACK 20261210100000 REFUSED, nothing changed: 20261210110000 is applied: roll it back first\\nCONTEXT:  PL/pgSQL function inline_code_block line 24 at RAISE\\n"}',
     'a62-dry-partb': '{"message": "Failed to run sql query: ERROR:  P0001: S68_DRY {\\"halves\\": {\\"ts-real-s1\\": \\"returned {\\\\\\"pair\\\\\\": \\\\\\"real\\\\\\", \\\\\\"listed\\\\\\": 1, \\\\\\"held_ms\\\\\\": 2, \\\\\\"seen_blocked\\\\\\": false}\\", \\"ts-real-s2\\": \\"P0001 S68_TS_S2 {\\\\\\"pair\\\\\\": \\\\\\"real\\\\\\", \\\\\\"listed\\\\\\": 0, \\\\\\"answer_ok\\\\\\": true, \\\\\\"waited_ms\\\\\\": 1, \\\\\\"saw_session1\\\\\\": false}\\", \\"ts-outer-s1\\": \\"returned {\\\\\\"pair\\\\\\": \\\\\\"outer\\\\\\", \\\\\\"listed\\\\\\": 1, \\\\\\"held_ms\\\\\\": 1, \\\\\\"seen_blocked\\\\\\": false}\\", \\"ts-outer-s2\\": \\"P0001 S68_TS_S2 {\\\\\\"pair\\\\\\": \\\\\\"outer\\\\\\", \\\\\\"listed\\\\\\": 0, \\\\\\"answer_ok\\\\\\": true, \\\\\\"waited_ms\\\\\\": 2, \\\\\\"saw_session1\\\\\\": false}\\", \\"ts-neither-s1\\": \\"returned {\\\\\\"pair\\\\\\": \\\\\\"neither\\\\\\", \\\\\\"listed\\\\\\": 1, \\\\\\"held_ms\\\\\\": 1, \\\\\\"seen_blocked\\\\\\": false}\\", \\"ts-neither-s2\\": \\"P0001 S68_TS_S2 {\\\\\\"pair\\\\\\": \\\\\\"neither\\\\\\", \\\\\\"listed\\\\\\": 0, \\\\\\"answer_ok\\\\\\": true, \\\\\\"waited_ms\\\\\\": 2, \\\\\\"saw_session1\\\\\\": false}\\"}, \\"teardown\\": \\"S68_TS_TEARDOWN {\\\\\\"users\\\\\\": 0, \\\\\\"notices\\\\\\": 0, \\\\\\"captured\\\\\\": 1}\\"}\\nCONTEXT:  PL/pgSQL function inline_code_block line 3 at RAISE\\n"}',
+    'a55-pc-clean': '{"message": "Failed to run sql query: ERROR:  22P02: invalid input syntax for type integer: \\"POSTCHECK 20261210100000 FAILED: function _security_notice_giveup() returns: want table (give_up_after interval, give_up_min_claims integer), got record || REPORT ONLY: none\\"\\n"}',
+    'a57-rollback-order': '{"message": "Failed to run sql query: ERROR:  P0001: S68_ROLLBACK {\\"v3a\\": false, \\"v3b\\": false, \\"list\\": false, \\"ledger\\": null, \\"claims_old\\": false}\\nCONTEXT:  PL/pgSQL function inline_code_block line 3 at RAISE\\n"}',
 }
-REAL_68_READS = [('p01-r0', 'r0', None), ('p02-prebuild-fix', 'prebuild-fix', None), ('p03-prebuild-guard', 'prebuild-guard', 'p02-prebuild-fix'), ('a02-c6-clean', 'c6-clean', None), ('a04-c6-backoff_public', 'c6-backoff_public', None), ('a11-controls-fix', 'controls-fix', None), ('a13-controls-cap_connect', 'controls-cap_connect', 'a11-controls-fix'), ('a50-controls-list_alerted', 'controls-list_alerted', 'a11-controls-fix'), ('a53-controls-list_grant_anon', 'controls-list_grant_anon', 'a11-controls-fix'), ('a54-legacy', 'legacy', None), ('a56-rollback', 'rollback', None), ('a60-rollback-v4a', 'rollback-v4a', None), ('a62-dry-partb', 'dry-partb', None)]
+REAL_68_READS = [('p01-r0', 'r0', None), ('p02-prebuild-fix', 'prebuild-fix', None), ('p03-prebuild-guard', 'prebuild-guard', 'p02-prebuild-fix'), ('a02-c6-clean', 'c6-clean', None), ('a04-c6-backoff_public', 'c6-backoff_public', None), ('a11-controls-fix', 'controls-fix', None), ('a13-controls-cap_connect', 'controls-cap_connect', 'a11-controls-fix'), ('a50-controls-list_alerted', 'controls-list_alerted', 'a11-controls-fix'), ('a53-controls-list_grant_anon', 'controls-list_grant_anon', 'a11-controls-fix'), ('a54-legacy', 'legacy', None), ('a60-rollback-v4a', 'rollback-v4a', None), ('a62-dry-partb', 'dry-partb', None)]
+# answers made VOID by the kit fix and the split rollback read (review pr3719): each must now read NOT OK
+REAL_68_OLD = [('a55-pc-clean', 'pc-clean'), ('a55-pc-clean', 'pc-giveup_cols'), ('a55-pc-clean', 'pc-giveup_type'),
+               ('a56-rollback', 'rollback'), ('a57-rollback-order', 'rollback-order'), ('a57-rollback-order', 'rollback')]
 def selftest(green_ok=False):
     tmpl = A.REAL_S3A['f01-controls-fix'].splitlines()[0]
     msg = json.loads(tmpl)['message']
@@ -1777,6 +1819,19 @@ def selftest(green_ok=False):
         cases.append((f'REAL {k} as {stage}', report(raw, stage, fx)[0], True))
         other = 'legacy' if stage != 'legacy' else 'r0'
         cases.append((f'REAL {k} as {other}', report(raw, other, fx)[0], False))
+    for k, stage in REAL_68_OLD:
+        cases.append((f'REAL (void) {k} as {stage}', report(REAL_68[k] + '\n', stage)[0], False))
+    pce = lambda entries, rep='none': env(f'invalid input syntax for type integer: "POSTCHECK {V} FAILED: ' + ' | '.join(entries)
+                                          + f' || REPORT ONLY: {rep}"', '22P02')
+    for v, want in PC_EXPECT.items():
+        cases.append((f'{v} exact', report(pce(want), v)[0], True))
+        cases.append((f'{v} with one more entry', report(pce(want + ['function x() md5: want a, got b']), v)[0], False))
+        cases.append((f'{v} with a report-only line', report(pce(want, 'table t grants x: want , got y'), v)[0], False))
+        cases.append((f'{v} passed (post-check blind)', report(env(f'S68_PC {v} passed'), v)[0], False))
+    cases.append(('pc-giveup_cols read with the type entries', report(pce(PC_EXPECT['pc-giveup_type']), 'pc-giveup_cols')[0], False))
+    for k, w in RB_WANT.items():
+        cases.append((f'{k} new read', report(env('S68_ROLLBACK ' + json.dumps(w)), k)[0], True))
+    cases.append(('rollback read with the order want', report(env('S68_ROLLBACK ' + json.dumps(RB_WANT['rollback-order'])), 'rollback')[0], False))
     fails = [(n, got, want) for n, got, want in cases if got != want]
     if green_ok:
         fails.append(('control: --control-green-ok', None, None))

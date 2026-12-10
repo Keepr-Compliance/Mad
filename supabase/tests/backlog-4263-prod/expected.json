@@ -140,6 +140,7 @@
       "function md5": "MUST HOLD",
       "function owner": "MUST HOLD",
       "function parallel": "MUST HOLD",
+      "function result": "MUST HOLD",
       "function returns": "MUST HOLD",
       "function security_definer": "MUST HOLD",
       "function strict": "MUST HOLD",
@@ -26884,7 +26885,7 @@
         "indexes": 0,
         "cron_jobs": 0,
         "ledger_rows": 1,
-        "must_hold": 131,
+        "must_hold": 138,
         "report_only": 7
       },
       "pins": {
@@ -26942,6 +26943,11 @@
           "label": "MUST HOLD",
           "kind": "function parallel",
           "want": "u"
+        },
+        "function _security_notice_backoff(integer) result": {
+          "label": "MUST HOLD",
+          "kind": "function result",
+          "want": "interval"
         },
         "function _security_notice_backoff(integer) execute PUBLIC": {
           "label": "MUST HOLD",
@@ -27011,7 +27017,7 @@
         "function _security_notice_giveup() returns": {
           "label": "MUST HOLD",
           "kind": "function returns",
-          "want": "table (give_up_after interval, give_up_min_claims integer)"
+          "want": "record"
         },
         "function _security_notice_giveup() strict": {
           "label": "MUST HOLD",
@@ -27027,6 +27033,11 @@
           "label": "MUST HOLD",
           "kind": "function parallel",
           "want": "u"
+        },
+        "function _security_notice_giveup() result": {
+          "label": "MUST HOLD",
+          "kind": "function result",
+          "want": "TABLE(give_up_after interval, give_up_min_claims integer)"
         },
         "function _security_notice_giveup() execute PUBLIC": {
           "label": "MUST HOLD",
@@ -27113,6 +27124,11 @@
           "kind": "function parallel",
           "want": "u"
         },
+        "function ai_app_notice_claim(integer) result": {
+          "label": "MUST HOLD",
+          "kind": "function result",
+          "want": "jsonb"
+        },
         "function ai_app_notice_claim(integer) execute PUBLIC": {
           "label": "MUST HOLD",
           "kind": "function execute api role",
@@ -27197,6 +27213,11 @@
           "label": "MUST HOLD",
           "kind": "function parallel",
           "want": "u"
+        },
+        "function cloud_computer_move_notice_claim(integer) result": {
+          "label": "MUST HOLD",
+          "kind": "function result",
+          "want": "jsonb"
         },
         "function cloud_computer_move_notice_claim(integer) execute PUBLIC": {
           "label": "MUST HOLD",
@@ -27283,6 +27304,11 @@
           "kind": "function parallel",
           "want": "u"
         },
+        "function cloud_account_notice_claim(integer) result": {
+          "label": "MUST HOLD",
+          "kind": "function result",
+          "want": "jsonb"
+        },
         "function cloud_account_notice_claim(integer) execute PUBLIC": {
           "label": "MUST HOLD",
           "kind": "function execute api role",
@@ -27368,6 +27394,11 @@
           "kind": "function parallel",
           "want": "u"
         },
+        "function security_notice_gave_up_list() result": {
+          "label": "MUST HOLD",
+          "kind": "function result",
+          "want": "jsonb"
+        },
         "function security_notice_gave_up_list() execute PUBLIC": {
           "label": "MUST HOLD",
           "kind": "function execute api role",
@@ -27452,6 +27483,11 @@
           "label": "MUST HOLD",
           "kind": "function parallel",
           "want": "u"
+        },
+        "function security_notice_gave_up_ack(uuid[]) result": {
+          "label": "MUST HOLD",
+          "kind": "function result",
+          "want": "integer"
         },
         "function security_notice_gave_up_ack(uuid[]) execute PUBLIC": {
           "label": "MUST HOLD",
@@ -99340,7 +99376,7 @@
         "indexes": 26,
         "cron_jobs": 4,
         "ledger_rows": 26,
-        "must_hold": 2528,
+        "must_hold": 2535,
         "report_only": 223
       },
       "pins": {
@@ -104499,6 +104535,11 @@
           "kind": "function parallel",
           "want": "u"
         },
+        "function ai_app_notice_claim(integer) result": {
+          "label": "MUST HOLD",
+          "kind": "function result",
+          "want": "jsonb"
+        },
         "function ai_app_notice_claim(integer) execute PUBLIC": {
           "label": "MUST HOLD",
           "kind": "function execute api role",
@@ -105518,6 +105559,11 @@
           "label": "MUST HOLD",
           "kind": "function parallel",
           "want": "u"
+        },
+        "function cloud_computer_move_notice_claim(integer) result": {
+          "label": "MUST HOLD",
+          "kind": "function result",
+          "want": "jsonb"
         },
         "function cloud_computer_move_notice_claim(integer) execute PUBLIC": {
           "label": "MUST HOLD",
@@ -108494,6 +108540,11 @@
           "kind": "function parallel",
           "want": "u"
         },
+        "function cloud_account_notice_claim(integer) result": {
+          "label": "MUST HOLD",
+          "kind": "function result",
+          "want": "jsonb"
+        },
         "function cloud_account_notice_claim(integer) execute PUBLIC": {
           "label": "MUST HOLD",
           "kind": "function execute api role",
@@ -109089,6 +109140,11 @@
           "kind": "function parallel",
           "want": "u"
         },
+        "function _security_notice_backoff(integer) result": {
+          "label": "MUST HOLD",
+          "kind": "function result",
+          "want": "interval"
+        },
         "function _security_notice_backoff(integer) execute PUBLIC": {
           "label": "MUST HOLD",
           "kind": "function execute api role",
@@ -109157,7 +109213,7 @@
         "function _security_notice_giveup() returns": {
           "label": "MUST HOLD",
           "kind": "function returns",
-          "want": "table (give_up_after interval, give_up_min_claims integer)"
+          "want": "record"
         },
         "function _security_notice_giveup() strict": {
           "label": "MUST HOLD",
@@ -109173,6 +109229,11 @@
           "label": "MUST HOLD",
           "kind": "function parallel",
           "want": "u"
+        },
+        "function _security_notice_giveup() result": {
+          "label": "MUST HOLD",
+          "kind": "function result",
+          "want": "TABLE(give_up_after interval, give_up_min_claims integer)"
         },
         "function _security_notice_giveup() execute PUBLIC": {
           "label": "MUST HOLD",
@@ -109259,6 +109320,11 @@
           "kind": "function parallel",
           "want": "u"
         },
+        "function security_notice_gave_up_list() result": {
+          "label": "MUST HOLD",
+          "kind": "function result",
+          "want": "jsonb"
+        },
         "function security_notice_gave_up_list() execute PUBLIC": {
           "label": "MUST HOLD",
           "kind": "function execute api role",
@@ -109343,6 +109409,11 @@
           "label": "MUST HOLD",
           "kind": "function parallel",
           "want": "u"
+        },
+        "function security_notice_gave_up_ack(uuid[]) result": {
+          "label": "MUST HOLD",
+          "kind": "function result",
+          "want": "integer"
         },
         "function security_notice_gave_up_ack(uuid[]) execute PUBLIC": {
           "label": "MUST HOLD",
