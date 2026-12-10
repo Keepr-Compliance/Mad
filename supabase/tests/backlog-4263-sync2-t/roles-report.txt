@@ -2,8 +2,8 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS (roles.FRAGMENTS read under their block's role) and the
 # erase harness as composed; owners from the migrations up to 20261207100000
-files 616
-statements 490
+files 653
+statements 1037
 wrong_role 0
 migration_wrong_role 0
 ok supabase/tests/backlog-4271-m2/lib/reader-get.sql (fragment, role mcp_reader):6 _mcp_r_get_message owner mcp_reader role mcp_reader
@@ -496,6 +496,553 @@ ok supabase/tests/backlog-4271-m2/rollback-20261203110000.sql:124 _mcp_r_list_de
 ok supabase/tests/backlog-4271-m2/rollback-20261203110000.sql:128 _mcp_r_get_message owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4271-m2/rollback-20261203110000.sql:253 _mcp_r_get_message owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4271-m2/rollback-20261203110000.sql:254 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:537 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:629 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:630 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:634 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:759 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:760 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:537 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:629 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:630 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:634 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:759 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:760 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:2979 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:2980 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:5383 _mcp_r_find_people owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:5384 _mcp_r_list_todos owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:7132 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:7240 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:7241 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:7316 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:7384 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:7385 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:7497 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:7766 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:7767 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:7768 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:7885 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c0-structure.sql:7885 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:537 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:629 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:630 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:634 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:759 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:760 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:537 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:629 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:630 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:634 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:759 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:760 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:2979 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:2980 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:5383 _mcp_r_find_people owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:5384 _mcp_r_list_todos owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:7132 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:7240 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:7241 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:7316 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:7384 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:7385 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:7497 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:7766 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:7767 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:7768 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:7885 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:7885 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:8523 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:8545 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:8546 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:7132 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:7240 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:7241 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c1-block-b.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:537 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:629 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:630 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:634 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:759 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:760 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:537 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:629 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:630 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:634 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:759 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:760 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:2979 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:2980 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5383 _mcp_r_find_people owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5384 _mcp_r_list_todos owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:7132 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:7240 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:7241 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:7316 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:7384 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:7385 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:7497 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:7766 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:7767 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:7768 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:7885 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:7885 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:8523 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:8545 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:8546 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:7132 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:7240 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:7241 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:7316 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:7384 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:7385 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:7132 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:7240 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:7241 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:7316 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:7384 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:7385 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:18834 _mcp_r_find_people owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:18945 _mcp_r_find_people owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:18946 _mcp_r_find_people owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:18950 _mcp_r_list_todos owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:19031 _mcp_r_list_todos owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:19032 _mcp_r_list_todos owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c2-block-c.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:537 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:629 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:630 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:634 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:759 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:760 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:537 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:629 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:630 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:634 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:759 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:760 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:2979 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:2980 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5383 _mcp_r_find_people owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5384 _mcp_r_list_todos owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:7132 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:7240 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:7241 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:7316 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:7384 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:7385 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:7497 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:7766 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:7767 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:7768 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:7885 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:7885 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:8523 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:8545 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:8546 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:7132 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:7240 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:7241 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:7316 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:7384 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:7385 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:7132 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:7240 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:7241 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:7316 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:7384 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:7385 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:16755 _mcp_r_find_people owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:16866 _mcp_r_find_people owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:16867 _mcp_r_find_people owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:16871 _mcp_r_list_todos owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:16952 _mcp_r_list_todos owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:16953 _mcp_r_list_todos owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c3-block-d.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:537 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:629 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:630 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:634 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:759 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:760 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:537 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:629 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:630 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:634 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:759 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:760 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:2979 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:2980 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5383 _mcp_r_find_people owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5384 _mcp_r_list_todos owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:7132 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:7240 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:7241 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:7316 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:7384 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:7385 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:7497 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:7766 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:7767 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:7768 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:7885 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:7885 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:8523 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:8545 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:8546 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:7132 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:7240 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:7241 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:7316 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:7384 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:7385 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:7132 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:7240 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:7241 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:7316 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:7384 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:7385 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:16755 _mcp_r_find_people owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:16866 _mcp_r_find_people owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:16867 _mcp_r_find_people owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:16871 _mcp_r_list_todos owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:16952 _mcp_r_list_todos owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:16953 _mcp_r_list_todos owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:537 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:629 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:630 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:634 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:759 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:760 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:537 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:629 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:630 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:634 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:759 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:760 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:537 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:629 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:630 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:634 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:759 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:760 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:537 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:629 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:630 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:634 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:759 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4-block-e.sql:760 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:537 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:629 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:630 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:634 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:759 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:760 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:537 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:629 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:630 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:634 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:759 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:760 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:2979 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:2980 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5383 _mcp_r_find_people owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5384 _mcp_r_list_todos owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:7132 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:7240 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:7241 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:7316 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:7384 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:7385 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:7497 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:7766 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:7767 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:7768 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:7885 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:7885 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:8523 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:8545 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:8546 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:7132 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:7240 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:7241 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:7316 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:7384 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:7385 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:7132 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:7240 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:7241 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:7316 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:7384 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:7385 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:16755 _mcp_r_find_people owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:16866 _mcp_r_find_people owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:16867 _mcp_r_find_people owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:16871 _mcp_r_list_todos owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:16952 _mcp_r_list_todos owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:16953 _mcp_r_list_todos owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:537 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:629 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:630 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:634 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:759 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:760 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:537 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:629 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:630 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:634 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:759 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql:760 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:537 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:629 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:630 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:634 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:759 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:760 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:537 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:629 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:630 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:634 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:759 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:760 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:2979 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:2980 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5383 _mcp_r_find_people owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5384 _mcp_r_list_todos owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:7132 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:7240 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:7241 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:7316 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:7384 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:7385 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:7497 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:7766 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:7767 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:7768 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:7885 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:7885 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:8523 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:8545 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:8546 _mcp_r_entitlement owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:7132 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:7240 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:7241 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:7316 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:7384 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:7385 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:7132 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:7240 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:7241 _mcp_r_get_deal owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:7316 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:7384 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:7385 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5871 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5942 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5943 _mcp_r_deal_checklists owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:16755 _mcp_r_find_people owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:16866 _mcp_r_find_people owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:16867 _mcp_r_find_people owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:16871 _mcp_r_list_todos owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:16952 _mcp_r_list_todos owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:16953 _mcp_r_list_todos owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5210 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5294 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:5295 _mcp_r_list_deals owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:537 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:629 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:630 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:634 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:759 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:760 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:537 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:629 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:630 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:634 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:759 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:760 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:537 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:629 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:630 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:634 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:759 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:760 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:537 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:629 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:630 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:634 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:759 _mcp_r_get_message owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:760 _mcp_r_get_message owner mcp_reader role mcp_reader
 input 764f834e4ba6bc32d53b7ad186d9bc5a supabase/tests/backlog-4236/concurrency/as-user.sql
 input 53073ed67d422af36d684b0d6cb36637 supabase/tests/backlog-4236/concurrency/assert.sql
 input 63e9315c09129767c26b615443110c94 supabase/tests/backlog-4236/concurrency/c1-newwrite-hold.sql
@@ -723,7 +1270,7 @@ input 978139c74773915298bb4cacf4623abf supabase/tests/backlog-4263-sync2-t/harne
 input 8994df1f09f5807a65a0c6f9f01351bb supabase/tests/backlog-4263-sync2-t/lib/controls.sql
 input aa730c67c67fe7a2209af7b5286838c9 supabase/tests/backlog-4263-sync2-t/lib/fixtures.sql
 input a0cae17c45c61bdcf1198c84f3c4dd61 supabase/tests/backlog-4263-sync2-t/lib/helpers.sql
-input 7b527cae302970bd39a91599afe88984 supabase/tests/backlog-4263-sync2-t/roles.py
+input a69ea4571ae486853bec2005d38bad2c supabase/tests/backlog-4263-sync2-t/roles.py
 input d6f228d5e7e68a4ac055fbab36fd26c6 supabase/tests/backlog-4263-sync2-t/rollback-20261123140000.sql
 input 88c1e9e1d89bf25ac255b989128c2ecf supabase/tests/backlog-4263-sync2-w/apply-20261123180000.sql
 input eae4f546fd4b87a8d2a763c76cf83e10 supabase/tests/backlog-4263-sync2-w/dryrun-foreign-rows.sql
@@ -740,7 +1287,7 @@ input 2319637849cdcbf3a79023e91949e207 supabase/tests/backlog-4263-sync2-w/lib/c
 input 1b484f3ee9437141d66e888d73ce250f supabase/tests/backlog-4263-sync2-w/lib/controls.sql
 input 8be08eefa1a6e6ecf60382fd2db0bb7d supabase/tests/backlog-4263-sync2-w/lib/fixtures.sql
 input 41cd5221c461dbf286d96fce35eb3be0 supabase/tests/backlog-4263-sync2-w/rollback-20261123180000.sql
-input 169933a6d7885f8b9795b2be5ebd7242 supabase/tests/backlog-4263/apply-20261118100000.sql
+input 21ba0d4c3a6c2de4e47212e65248ee1c supabase/tests/backlog-4263/apply-20261118100000.sql
 input 7d25c61b5664d7529444b8f1e2b855ce supabase/tests/backlog-4263/catalog-check.sql
 input 5013f27bde0bfff98ab5fd48812f4a4c supabase/tests/backlog-4263/lib/fixtures.sql
 input 199466cbb6f4a76bd47d37a84e5244c8 supabase/tests/backlog-4263/lib/probes.sql
@@ -1093,6 +1640,43 @@ input 313be19cb58881f3fca0319888261e51 supabase/tests/backlog-4271-w/two-session
 input 8be4390f006c3f4baf01f1d2007d297e supabase/tests/backlog-4271-w/two-session/wbp-s2.sql
 input 204add9b12718f1b7314620ae5cc037d supabase/tests/backlog-4271-w/two-session/wbp-setup.sql
 input 9635f2c5ac3103c74357dc6ef5a4ecba supabase/tests/backlog-4271-w/two-session/wbp-teardown.sql
+input 80b0fb5c31ea643685b077b33bfdbfbe supabase/tests/backlog-4272-rehearsal/c0-structure.sql
+input a97330ffc902f0d06348ddac84982c3e supabase/tests/backlog-4272-rehearsal/c1-block-b.sql
+input fa35929be7f8e9491d9312bc25d2b648 supabase/tests/backlog-4272-rehearsal/c2-block-c.sql
+input 0dd5382b089d960124fa0f0f397f0818 supabase/tests/backlog-4272-rehearsal/c3-block-d.sql
+input b61843832550dd57d747ce37c2322c37 supabase/tests/backlog-4272-rehearsal/c4-block-e.sql
+input a9228b55e2fb5e63f5006c7c5473b58e supabase/tests/backlog-4272-rehearsal/c4a-block-e1.sql
+input 31a960e5843482cf2c6faa7ada54c2d7 supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql
+input 122946e5b15dbf08ad1a1266ee1c12b2 supabase/tests/backlog-4272-rehearsal/s1/s1-a4-counts.sql
+input 08c77a896bf86d44d2db6ef8b8f32c36 supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261117120000.sql
+input d711cc0a1b34e6ad3f8c36ffdc84b08e supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261118100000.sql
+input 18ebc01742895bd99c3eee42e52d5ed3 supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261118110000.sql
+input ea56d33b10dd247b025f5791c17f3d38 supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261118120000.sql
+input e86c85f575b6fd6bd9b3587e5aa27d34 supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261118130000.sql
+input fe909c7ce813e12f74fb371f03ef1e8e supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261118140000.sql
+input dad4a0c7eaf49369d168db3be1453732 supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261118150000.sql
+input 2a8de8aa218b7909a014087faf686ef7 supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261118160000.sql
+input cec5f530ec30e2c76f275029c8875686 supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261118170000.sql
+input af6a51bf19ba4364ee1666b2ffe54f49 supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261118180000.sql
+input 96dcf25c91e5a503e8e26e001fd537aa supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261118190000.sql
+input c94d68bbea28f3abe517e88e1f94365f supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261119100000.sql
+input 725dc6de2b35002bd2d280fdfce64698 supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261123100000.sql
+input b4e301ecf2fc6e49cb4ef2dff8bdd740 supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261123110000.sql
+input 1b511a545ce8372ff85e1d349f21298e supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261123120000.sql
+input b5f1ef8e1637fa65eb5e6d8918fadc6a supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261123130000.sql
+input f9f0e212846207d02cc96e34697002e0 supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261123140000.sql
+input d892e9541f2256f742f1362e9ab64dad supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261123150000.sql
+input 6957982b8e539fa6a5206bf42ed17cb8 supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261123160000.sql
+input e108820716a0622549e99b17df96e46c supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261123170000.sql
+input 95ab21ae97cf97816a4b442b39862946 supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261123180000.sql
+input b5cd65b7972eef026135aa2c7243fcee supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261203100000.sql
+input 9ea208225128ebc056d4952596fb34ed supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261203110000.sql
+input ab4ce660b1445d07fb9087ae1d929817 supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261207100000.sql
+input 3cbd27faa52c8d4e2b72f28c6f0ef0e0 supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261209100000.sql
+input d1ea15c5b9109c70aacc2f5b434c6875 supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261209110000.sql
+input 86923d6404c6f345699c716253bbb201 supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-20261210100000.sql
+input b216fcc960e4bf5e004c4dc6c2add3a0 supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-final-4268.sql
+input 2eeb58d1fbc6eb17475a23d444f69581 supabase/tests/backlog-4272-rehearsal/s1/s1-postcheck-final.sql
 input f184ec41075af008dd62c1ef58ea7fe7 supabase/tests/backlog-4273-req/apply-20261207100000.sql
 input e85a437ed30a17f3a11218450298d5ff supabase/tests/backlog-4273-req/harness-req-c6-clean.sql
 input 13d2af3acb89403a265d9286c0289999 supabase/tests/backlog-4273-req/harness-req-c6-grant_added.sql
