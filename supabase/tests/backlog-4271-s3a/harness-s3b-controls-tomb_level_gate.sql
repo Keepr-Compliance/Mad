@@ -1829,6 +1829,7 @@ BEGIN
   BEGIN
     DECLARE a jsonb; b jsonb; x1 jsonb;
     BEGIN
+      UPDATE public.cloud_release_switches SET messages_all = true WHERE id;   -- the switch on: only the level refuses
       a := pg_temp.sw('A', 'IA', jsonb_build_array(pg_temp.sr('fx4271s3b-w1', 'email', 'w1', interval '1 day')));
       x1 := pg_temp.mrec('A', 'fx4271s3b-w1');
       PERFORM pg_temp.go('A', 30, 30);
@@ -2074,12 +2075,13 @@ BEGIN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('ERASE_ACID', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   BEGIN
-    DECLARE a jsonb; g_ok boolean; g_dry boolean; b jsonb; g_unf boolean; g_mode boolean;
+    DECLARE a jsonb; g_ok boolean; g_dry boolean; b jsonb; g_unf boolean; g_mode boolean; ru uuid;
     BEGIN
       UPDATE public.cloud_release_switches SET messages_all = true WHERE id;
       PERFORM pg_temp.run('R', 'live', 'ok', interval '30 minutes', false);
       PERFORM pg_temp.run('RD', 'dry_run', 'ok', interval '30 minutes', false);
-      INSERT INTO public.cloud_blob_erase_runs (mode) VALUES ('live') RETURNING pg_temp.put('RU', id) INTO STRICT a;
+      INSERT INTO public.cloud_blob_erase_runs (mode) VALUES ('live') RETURNING id INTO STRICT ru;
+      PERFORM pg_temp.put('RU', ru);
       a := pg_temp.sc('A', 'IA', 'all', 30, 30, 1);
       g_dry := pg_temp.own_is(pg_temp.own('RD', true), 'ok', NULL);
       g_unf := pg_temp.own_is(pg_temp.own('RU', false), 'err', '22023');
@@ -2202,6 +2204,6 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('LIMIT_SWEEP', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
-  RAISE EXCEPTION 'S3B_CONTROLS %', jsonb_build_object('mode', 'tomb_level_gate', 'build', '6219e7b701ce4519a73cab07ce329226', 'units', res)::text;
+  RAISE EXCEPTION 'S3B_CONTROLS %', jsonb_build_object('mode', 'tomb_level_gate', 'build', '8e9eee2e25e4a8c030239a18836950ec', 'units', res)::text;
 END
 $units$;

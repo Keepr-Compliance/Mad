@@ -511,6 +511,7 @@ W2ROWS = ROWS(SR('e31', 'email', 'e31', DAY('31 days')) + ' || ' + q('{"window_d
 UNITS = [
     # C-W-1: at 'deal' the writer refuses and writes nothing; at 'all' the same row is applied at version 1 with a deal version >= 1
     unit('W1_level_gate', 'a jsonb; b jsonb; x1 jsonb;',
+         "      UPDATE public.cloud_release_switches SET messages_all = true WHERE id;   -- the switch on: only the level refuses\n"
          f"      a := pg_temp.sw('A', 'IA', {ROWS(SR('w1', 'email', 'w1', DAY('1 day')))});\n"
          f"      x1 := pg_temp.mrec('A', '{E}w1');\n      PERFORM pg_temp.go('A', 30, 30);\n"
          f"      b := pg_temp.sw('A', 'IA', {ROWS(SR('w1', 'email', 'w1', DAY('1 day')))});\n",
@@ -685,11 +686,11 @@ UNITS = [
          "jsonb_build_object('r', left(r, 80), 'r2', r2)"),
     # C-GATE-2 with the real writer of scope_step_at: a live finished run without the step refuses the raise; the owners
     # call writes the step on a live run only; then the raise is allowed
-    unit('GATE2_real', 'a jsonb; g_ok boolean; g_dry boolean; b jsonb; g_unf boolean; g_mode boolean;',
+    unit('GATE2_real', 'a jsonb; g_ok boolean; g_dry boolean; b jsonb; g_unf boolean; g_mode boolean; ru uuid;',
          "      UPDATE public.cloud_release_switches SET messages_all = true WHERE id;\n"
          "      PERFORM pg_temp.run('R', 'live', 'ok', interval '30 minutes', false);\n"
          "      PERFORM pg_temp.run('RD', 'dry_run', 'ok', interval '30 minutes', false);\n"
-         "      INSERT INTO public.cloud_blob_erase_runs (mode) VALUES ('live') RETURNING pg_temp.put('RU', id) INTO STRICT a;\n"
+         "      INSERT INTO public.cloud_blob_erase_runs (mode) VALUES ('live') RETURNING id INTO STRICT ru;\n      PERFORM pg_temp.put('RU', ru);\n"
          "      a := pg_temp.sc('A', 'IA', 'all', 30, 30, 1);\n      g_dry := pg_temp.own_is(pg_temp.own('RD', true), 'ok', NULL);\n"
          "      g_unf := pg_temp.own_is(pg_temp.own('RU', false), 'err', '22023');\n      g_mode := pg_temp.own_is(pg_temp.own('R', true), 'err', '22023');\n"
          "      g_ok := pg_temp.own_is(pg_temp.own('R', false), 'ok', NULL);\n      b := pg_temp.sc('A', 'IA', 'all', 30, 30, 1);\n",
@@ -1480,8 +1481,25 @@ def stray_braces(t):
     return [(t.count('\n', 0, m.start()) + 1, t[max(0, m.start() - 20):m.start() + 20]) for m in re.finditer(r'[{}]', t)]
 
 
-def static_problems(outs):
+def jsonb_assign_problems(units):
+    """in each unit: INTO [STRICT] v / v := <call_as or put> where v is declared jsonb. call_as returns text and put a uuid;
+    plpgsql coerces them into jsonb by text I/O, which fails (22P02) on anything that is not JSON (the a12 GATE2_real red)."""
     bad = []
+    for u in units:
+        name = re.search(r"res \|\| jsonb_build_object\('(\w+)'", u).group(1)
+        decl = re.search(r'DECLARE ([^\n]*)', u).group(1)
+        js = set(re.findall(r'(\w+) jsonb;', decl))
+        for v in re.findall(r'\bINTO\s+(?:STRICT\s+)?(\w+)\s*;', u):
+            if v in js:
+                bad.append(f'{name}: INTO {v} (jsonb) from a statement that does not return jsonb')
+        for v, rhs in re.findall(r'\b(\w+) := (pg_temp\.(?:call_as|call_claim|put)\()', u):
+            if v in js:
+                bad.append(f'{name}: {v} (jsonb) := {rhs}')
+    return bad
+
+
+def static_problems(outs):
+    bad = list(jsonb_assign_problems(UNITS))
     for p, t in outs.items():
         if p.endswith('.sql') and stray_braces(t):
             bad.append(f'{p[len(REL) + 1:] if p.startswith(REL) else p}: a brace outside a string literal (unsubstituted template?) at {stray_braces(t)[:2]}')
@@ -1629,6 +1647,12 @@ def selftest(green_ok=False):
             ('an unsubstituted template token (the first real run, a11)', f'{REL}/harness-s3b-controls-fix.sql',
              "AND b ->> 'ok' = 'true' AND b ->> 'changed' = 'true'", "AND b {OK} AND b ->> 'changed' = 'true'"),
             ('an unsubstituted token in a migration', MIG, '/*SCOPEW:no_date*/', '/*SCOPEW:no_date*/ {E}')]
+    # the jsonb-assignment rule on the a12 unit text (real failure shape: RETURNING pg_temp.put(...) INTO STRICT a, a jsonb)
+    a12 = [u.replace("RETURNING id INTO STRICT ru;", "RETURNING pg_temp.put('RU', id) INTO STRICT a;") for u in UNITS]
+    if a12 == UNITS or not jsonb_assign_problems(a12):
+        bad.append('static mutation jsonb assignment (a12 GATE2_real): no rule red')
+    if jsonb_assign_problems(UNITS):
+        bad.append(f'jsonb assignment rule red on the units: {jsonb_assign_problems(UNITS)}')
     for name, p, a, b in muts:
         t = dict(OUTS)
         if a not in t[p]:
