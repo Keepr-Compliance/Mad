@@ -66,6 +66,7 @@ export const CLOUD_SYNC_CHANNELS = [
   "cloud-sync:turn-off",
   "cloud-sync:forget-other-project",
   "cloud-sync:retry",
+  "cloud-sync:pull-now",
   "cloud-sync:open-ai-apps",
   "cloud-sync:delete-online-not-here",
   "cloud-sync:delete-old-installs",
