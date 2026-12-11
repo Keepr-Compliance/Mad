@@ -63,13 +63,6 @@ import { registerBackupRestoreHandlers } from "../backupRestoreHandlers";
 import { registerDiagnosticLogHandlers, SAVE_DIAGNOSTIC_LOG_CHANNEL } from "../diagnosticLogHandlers";
 import { registerCcpaHandlers } from "../ccpaHandlers";
 import { setWindowLocked } from "../../services/windowLock/lockState";
-import sessionSecurityService from "../../services/sessionSecurityService";
-
-
-import { registerBackupRestoreHandlers } from "../backupRestoreHandlers";
-import { registerDiagnosticLogHandlers, SAVE_DIAGNOSTIC_LOG_CHANNEL } from "../diagnosticLogHandlers";
-import { registerCcpaHandlers } from "../ccpaHandlers";
-import { setWindowLocked } from "../../services/windowLock/lockState";
 
 registerBackupRestoreHandlers();
 registerDiagnosticLogHandlers();
