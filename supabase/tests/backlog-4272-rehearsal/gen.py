@@ -1260,10 +1260,9 @@ def read_probe(raw):
     if code != '400' or not isinstance(obj, dict) or not isinstance(obj.get('message'), str):
         return [(False, 'answer', f'unknown answer shape (status {code})')]
     msg = obj['message']
-    if SEAL_TEXT in msg and REFUSED_TAG.strip() not in msg:
-        return [(True, 'seal', 'the commit was refused by the seal, as predicted: ' + msg[:300])]
+    # An error at the file level (HTTP 400) can only come from inside the file; a seal at commit has no file locus (exit 3, HTTP 599).
     if SEAL_TEXT in msg:
-        return [(False, 'answer', 'the seal fired while it was being ARMED (refused at arming), not at commit: ' + msg[:300])]
+        return [(False, 'answer', 'the seal fired inside the file, not at commit (an HTTP 400 error carries a file locus): ' + msg[:300])]
     return [(False, 'answer', 'an error that is not the seal: ' + msg[:600])]
 
 
@@ -2624,7 +2623,7 @@ def selftest(green_ok=False):
     # the seal probe reader and the seal outcome of a call
     pw = lambda msg: json.dumps({'message': msg}) + '\nkt-sql: HTTP 400\n'
     seal_ans = pw(f'Failed to run sql query: ERROR:  P0001: {SEAL_TEXT}\nCONTEXT:  PL/pgSQL function pg_temp_3.r4272_seal_fn() line 3 at RAISE\n')
-    case('probe: the predicted answer (R4272_SEAL)', all_ok(read_probe(seal_ans)), True)
+    case('probe: the seal text in an HTTP 400 answer is NOT a pass (the seal fired inside the file, not at commit)', all_ok(read_probe(seal_ans)), False)
     case('probe: success-shaped answer (STOP)', all_ok(read_probe(answer({}, '200'))), False)
     case('probe: success-shaped answer is labelled STOP', read_probe(answer({}, '200'))[0][1] == STOP, True)
     case('probe: another error', all_ok(read_probe(pw('Failed to run sql query: ERROR:  42601: syntax error at or near "x"'))), False)
@@ -2642,6 +2641,7 @@ def selftest(green_ok=False):
     case('probe: the seal text together with HTTP 200 is STOP', read_probe('[{"line": "' + SEAL_TEXT + '"}]\nkt-sql: HTTP 200\n')[0][1] == STOP, True)
     case('probe: the seal text with a COMMIT tag line (HTTP 599) is not OK', all_ok(read_probe(seal599(p599 + '\nCOMMIT'))), False)
     case('probe: exit 3, the seal text after a file-line prefix (a seal firing INSIDE the file)', all_ok(read_probe(seal599(p599.replace('(exit 3): ', '(exit 3): psql:<stdin>:12: ', 1)))), False)
+    case('probe: exit 3, text before the seal sentence on the same line', all_ok(read_probe(seal599(p599.replace('P0001: ', 'P0001: x ', 1)))), False)
     case('probe: exit 3, a different SQLSTATE', all_ok(read_probe(seal599(p599.replace('P0001', '42601', 1)))), False)
     case('probe: exit 3, the seal text only in a CONTEXT line', all_ok(read_probe(seal599('nas-sql: transport failure (exit 3): ERROR:  P0001: something else\nCONTEXT:  ' + SEAL_TEXT))), False)
     case('probe: exit 3, text between "(exit 3): " and ERROR', all_ok(read_probe(seal599(p599.replace('(exit 3): ', '(exit 3): extra ', 1)))), False)
