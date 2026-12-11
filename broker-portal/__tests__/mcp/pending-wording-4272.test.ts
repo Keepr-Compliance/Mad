@@ -61,6 +61,23 @@ describe('the pending-wording registry', () => {
     for (const [, e] of ENTRIES) expect(e.text.length).toBeGreaterThan(20);
   });
 
+  // The owner approved these seven texts on 2026-12-11 (BACKLOG-4272). Typed here, character for character.
+  const APPROVED: Array<[string, string]> = [
+    ['computer_not_active', "This deal was saved from a computer that is not this person's Keepr Cloud computer (or none is chosen yet), so its todos cannot be changed here. Nothing was changed."],
+    ['connect_email_can_change_todos', 'It can also add, change, remove and restore your todos.'],
+    ['move_email_subject', 'Keepr Cloud moved to another computer'],
+    ['move_email_moved', 'On {when}, Keepr Cloud on your account started saving from a different computer.'],
+    ['move_email_if_you', 'If you chose this, you do not need to do anything.'],
+    ['move_email_if_not_you', 'If you did not, contact Keepr support now.'],
+    ['notice_late', 'This notice is late: it could not be sent when it happened.'],
+  ];
+
+  it.each(APPROVED)('%s: the registry text is the owner-approved sentence, and it is approved', (key, text) => {
+    const e = (PENDING_WORDING as Record<string, PendingText>)[key];
+    expect(e.text).toBe(text);
+    expect(e.approved).toBe(true);
+  });
+
   it.each(ENTRIES)('%s: its text exists only in the registry (every apostrophe-free fragment of 15+ characters)', (_k, e) => {
     const fragments = e.text.split("'").filter((f) => f.trim().length >= 15);
     expect(fragments.length).toBeGreaterThan(0);

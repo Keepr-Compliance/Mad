@@ -25,10 +25,9 @@ import { PAGE_TITLES } from '@/lib/dashboard-page-titles';
 import { MyPhoneCard } from '@/components/account/MyPhoneCard';
 import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
-import { AI_APPS, M_A } from '@/lib/mcp/account/messages';
+import { AI_APPS, AI_APPS_PATH, M_A } from '@/lib/mcp/account/messages';
 import type { AiAppsCardView } from '@/lib/mcp/account/cardTypes';
 
-const AI_APPS_PATH = '/dashboard/account/ai-apps';
 
 export interface AccountClientProps {
   account: AccountView | null;
@@ -251,7 +250,7 @@ export default function AccountClient({ account, mcpOn = false, aiApps = null }:
               <p className="text-sm text-gray-700 mb-3">
                 Sign out of all devices, including desktop apps and other browser sessions.
               </p>
-              <SignOutAllButton />
+              <SignOutAllButton mcpOn={mcpOn} />
               {mcpOn && (
                 <p className="mt-3 text-sm text-gray-600" data-testid="sign-out-ai-apps-note">
                   {AI_APPS.allDevicesNote}{' '}

@@ -125,6 +125,9 @@ export const M_C = {
   sessionEnded: 'Your session ended. Sign in again, then go back to the app and connect again.',
 } as const;
 
+/** The AI apps page (the account page's link and the sign-out confirmation's link). */
+export const AI_APPS_PATH = '/dashboard/account/ai-apps';
+
 export const AI_APPS = {
   intro: 'AI apps you connected to your Keepr data.',
   nameLabel: 'The app calls itself: ',
