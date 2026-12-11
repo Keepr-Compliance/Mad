@@ -125,6 +125,8 @@ export const KEEPR_CLOUD_COPY = {
   // Plan §12.3 (lost computer) and P2 acceptance condition 4 (a reset or moved profile reads as a second computer).
   otherComputerHelp:
     "If that computer is lost, or this one was reset or moved, use this computer instead. To turn Keepr Cloud off, use this computer first.",
+  // BACKLOG-4274: the line above the button on a second computer; the wording is approved.
+  otherComputerTurnOn: 'To turn Keepr Cloud on here, click "Use this computer instead".',
   useThisComputer: "Use this computer instead",
   moveConfirmTitle: "Use this computer for Keepr Cloud?",
   // Coordinator condition C: says the move removes the other computer's emails, texts and files online and that its

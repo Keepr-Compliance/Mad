@@ -8,14 +8,14 @@ import { LOCKED_SIGN_IN_ERROR_CODES as MAIN_CODES } from "../../../../electron/t
 
 it("placeholders", () => {
   expect(LOCK_SCREEN_TEXT).toEqual({
-    heading: "[LOCK-S1 lock screen heading]",
-    reason: "[LOCK-S2 lock reason line]",
-    signOut: "[LOCK-S3 sign-out button label]",
-    otherAccount: "[LOCK-S4 notice after an account other than the locked one signed in]",
-    unlockFailed: "[LOCK-S7 notice after a sign-in at the lock screen did not finish]",
-    signOutFailed: "[LOCK-S8 notice after the lock screen's sign-out did not finish]",
+    heading: "Keepr is locked",
+    reason: "Sign in again to see your deals. Keepr Cloud keeps saving in the background.",
+    signOut: "Sign out",
+    otherAccount: "That is a different account. Sign in with the account this Mac is locked on, or sign out.",
+    unlockFailed: "Sign-in did not finish. Try again.",
+    signOutFailed: "Sign-out did not finish. Try again.",
     // BACKLOG-4274 (L3b)
-    signOutOnly: "[LOCK-S9 notice when the lock screen offers sign-out only because the last sign-in was not saved]",
+    signOutOnly: "Keepr could not save your last sign-in. Sign out, then sign in again.",
   });
 });
 

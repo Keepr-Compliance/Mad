@@ -145,10 +145,10 @@ describe("C-GATE-1: the icon follows the real scheduler's gate", () => {
 
     h.world.row = { enabled: 1, local_confirmed_at: "2026-11-01T00:00:00.000Z" };
     await h.reevaluate();
-    expect(tray().tooltip).toBe("[P5a-T1 tooltip]");
+    expect(tray().tooltip).toBe("Keepr");
 
     await h.onSettings(1);
-    expect(labels()[0]).toBe("[P5a-S1 checking this Mac every 1 min]");
+    expect(labels()[0]).toBe("Checking for new messages every 1 min");
 
     h.world.row = { enabled: 0, local_confirmed_at: null };
     await h.reevaluate();
@@ -171,7 +171,7 @@ describe("C-GATE-1: the icon follows the real scheduler's gate", () => {
     installMenuBar({ createWindow });
     await h.onSettings(5);
     await h.outcome("other_computer");
-    expect(labels()[0]).toBe("[P5a-S2 paused — another computer is saving]");
+    expect(labels()[0]).toBe("Paused. Another computer is saving to Keepr Cloud.");
   });
 });
 
@@ -181,12 +181,12 @@ describe("the status line follows a pass outcome that leaves the gate unchanged"
     installMenuBar({ createWindow });
     await h.onSettings(5);
     await h.outcome("thrown");
-    expect(labels()[0]).toBe("[P5a-S5 problem — open Keepr]");
+    expect(labels()[0]).toBe("There is a problem. Open Keepr.");
     const ticks = h.texts.run.mock.calls.length;
     await h.outcome("other_computer");
     expect(h.scheduler.getGate().reason).toBe("paused_refused");
     expect(h.texts.run.mock.calls.length).toBe(ticks);
-    expect(labels()[0]).toBe("[P5a-S2 paused — another computer is saving]");
+    expect(labels()[0]).toBe("Paused. Another computer is saving to Keepr Cloud.");
   });
 });
 
@@ -283,7 +283,7 @@ describe("after quit the icon is not created again", () => {
     h.texts.run.mockImplementationOnce(() => new Promise((resolve) => (release = () => resolve(emptyTexts))));
     expect(h.scheduler.checkNow()).toEqual({ started: true });
     await h.settle();
-    click("[P5a-A3 quit Keepr]");
+    click("Quit Keepr");
     expect(liveTrays()).toHaveLength(0);
     release();
     await h.settle();
@@ -296,7 +296,7 @@ describe("after quit the icon is not created again", () => {
     mockApp.on("will-quit", () => h.scheduler.stop());
     installMenuBar({ createWindow });
     await h.onSettings(15);
-    click("[P5a-A3 quit Keepr]");
+    click("Quit Keepr");
     expect(liveTrays()).toHaveLength(0);
     await h.outcome("done");
     await h.outcome("other_computer");
@@ -309,7 +309,7 @@ describe("C-TRAY-2: the actions", () => {
   it("Open Keepr shows the existing main window", async () => {
     await world();
     installMenuBar({ createWindow });
-    click("[P5a-A2 open Keepr]");
+    click("Open Keepr");
     expect(mockBringAppToFront).toHaveBeenCalledWith(mockState.mainWindow);
     expect(createWindow).not.toHaveBeenCalled();
   });
@@ -318,7 +318,7 @@ describe("C-TRAY-2: the actions", () => {
     await world();
     mockState.mainWindow = null;
     installMenuBar({ createWindow });
-    click("[P5a-A2 open Keepr]");
+    click("Open Keepr");
     expect(createWindow).toHaveBeenCalledTimes(1);
     expect(mockBringAppToFront).not.toHaveBeenCalled();
   });
@@ -329,7 +329,7 @@ describe("C-TRAY-2: the actions", () => {
     mockApp.on("will-quit", () => h.scheduler.stop());
     installMenuBar({ createWindow });
     await h.onSettings(1);
-    click("[P5a-A3 quit Keepr]");
+    click("Quit Keepr");
     expect(mockApp.quit).toHaveBeenCalledTimes(1);
     expect(mockApp.exit).not.toHaveBeenCalled();
     expect(h.scheduler.checkNow()).toEqual({ started: false, reason: "stopped" });
@@ -341,7 +341,7 @@ describe("C-TRAY-2: the actions", () => {
     installMenuBar({ createWindow });
     await h.onSettings(15);
     const before = h.texts.run.mock.calls.length;
-    click("[P5a-A1 check now]");
+    click("Check now");
     await h.settle();
     expect(h.texts.run.mock.calls.length).toBe(before + 1);
   });
@@ -349,9 +349,9 @@ describe("C-TRAY-2: the actions", () => {
   it("Restart to update appears after a download and installs through the updater's install path", async () => {
     await world();
     installMenuBar({ createWindow });
-    expect(labels()).not.toContain("[P5a-A4 restart to update]");
+    expect(labels()).not.toContain("Restart to update");
     mockUpdater.emit("update-downloaded", { version: "9.9.9" });
-    click("[P5a-A4 restart to update]");
+    click("Restart to update");
     expect(mockInstallUpdate).toHaveBeenCalledTimes(1);
   });
 });
@@ -363,16 +363,16 @@ describe("while the window is locked", () => {
     await h.onSettings(1);
     mockUpdater.emit("update-downloaded", {});
     setWindowLocked(true);
-    expect(labels()).toEqual(["[LOCK-S6 menu-bar status line while locked]", "[P5a-A2 open Keepr]", "[P5a-A3 quit Keepr]"]);
+    expect(labels()).toEqual(["Locked. Still saving in the background.", "Open Keepr", "Quit Keepr"]);
     setWindowLocked(false);
-    expect(labels()[0]).toBe("[P5a-S1 checking this Mac every 1 min]");
+    expect(labels()[0]).toBe("Checking for new messages every 1 min");
   });
 
   it("Open Keepr only shows the window and leaves the lock set", async () => {
     await world();
     installMenuBar({ createWindow });
     setWindowLocked(true);
-    click("[P5a-A2 open Keepr]");
+    click("Open Keepr");
     expect(mockBringAppToFront).toHaveBeenCalledWith(mockState.mainWindow);
     expect(createWindow).not.toHaveBeenCalled();
     expect(isWindowLocked()).toBe(true);
@@ -387,8 +387,8 @@ describe("while the window is locked", () => {
     // Locking rebuilds the menu; the stale items' click handlers are still callable.
     setWindowLocked(true);
     const before = h.texts.run.mock.calls.length;
-    stale.find((i) => i.label === "[P5a-A1 check now]")!.click!();
-    stale.find((i) => i.label === "[P5a-A4 restart to update]")!.click!();
+    stale.find((i) => i.label === "Check now")!.click!();
+    stale.find((i) => i.label === "Restart to update")!.click!();
     await h.settle();
     expect(h.texts.run.mock.calls.length).toBe(before);
     expect(mockInstallUpdate).not.toHaveBeenCalled();
@@ -400,9 +400,9 @@ describe("login items", () => {
     const h = await world();
     installMenuBar({ createWindow });
     await h.onSettings(1);
-    for (const label of ["[P5a-A1 check now]", "[P5a-A2 open Keepr]"]) click(label);
+    for (const label of ["Check now", "Open Keepr"]) click(label);
     setWindowLocked(true);
-    click("[P5a-A3 quit Keepr]");
+    click("Quit Keepr");
     expect(mockApp.setLoginItemSettings).not.toHaveBeenCalled();
     expect(mockApp.getLoginItemSettings).not.toHaveBeenCalled();
   });

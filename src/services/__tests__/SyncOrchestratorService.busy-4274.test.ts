@@ -6,9 +6,9 @@
  * boundary only, transcribed from the main-process handlers:
  * - `messages:import-macos` busy reply (messageImportHandlers.ts): the service refusal
  *   minus `alreadyInProgress`/`heldByBackground`, with `success: false`,
- *   `busyBackground: true`, `error: "[P3-S1 busy-texts]"`.
+ *   `busyBackground: true`, `error: "Keepr is checking your texts in the background. Try again in a minute."`.
  * - `emails:precache` busy reply (emailSyncHandlers.ts):
- *   `{ success: false, busyBackground: true, error: "[P3-S2 busy-email]" }`.
+ *   `{ success: false, busyBackground: true, error: "Keepr is checking your email in the background. Try again in a minute." }`.
  *
  * The leg must show the placeholder as a WARNING: not "done" (no coalesce), not a red
  * failure, and the placeholder text comes from main, not from the renderer.
@@ -82,10 +82,10 @@ const TEXTS_BUSY = {
   attachmentsSkipped: 0,
   duration: 0,
   busyBackground: true,
-  error: '[P3-S1 busy-texts]',
+  error: 'Keepr is checking your texts in the background. Try again in a minute.',
 };
 /** Transcribed from emailSyncHandlers.ts (the busy reply). */
-const EMAIL_BUSY = { success: false, busyBackground: true, error: '[P3-S2 busy-email]' };
+const EMAIL_BUSY = { success: false, busyBackground: true, error: 'Keepr is checking your email in the background. Try again in a minute.' };
 
 async function runLeg(type: 'messages' | 'emails'): Promise<SyncItem | undefined> {
   syncOrchestrator.initializeSyncFunctions();
@@ -113,7 +113,7 @@ describe('BACKLOG-4274 P3 — busy from a background check shows as a warning', 
     importResult = { ...TEXTS_BUSY };
     const item = await runLeg('messages');
     expect(item?.status).toBe('complete');
-    expect(item?.warning).toBe('[P3-S1 busy-texts]');
+    expect(item?.warning).toBe('Keepr is checking your texts in the background. Try again in a minute.');
     expect(item?.coalesced).toBeUndefined();
     expect(item?.error).toBeUndefined();
     // MF3: typed, so the Settings strip and the dashboard branch on it, never on the text.
@@ -148,7 +148,7 @@ describe('BACKLOG-4274 P3 — busy from a background check shows as a warning', 
     precacheEmails.mockResolvedValue({ ...EMAIL_BUSY });
     const item = await runLeg('emails');
     expect(item?.status).toBe('complete');
-    expect(item?.warning).toBe('[P3-S2 busy-email]');
+    expect(item?.warning).toBe('Keepr is checking your email in the background. Try again in a minute.');
     expect(item?.coalesced).toBeUndefined();
     expect(item?.busy).toBe(true);
   });

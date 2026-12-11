@@ -28,18 +28,18 @@ const labels = (items: MenuBarItem[]) => items.map((i) => (i.kind === "separator
 
 describe("status line per gate reason", () => {
   it.each<[string, Partial<MenuBarInput>, string | null]>([
-    ["running, 1 min", { gate: GATES.running, checkMinutes: 1 }, "[P5a-S1 checking this Mac every 1 min]"],
-    ["running, 15 min", { gate: GATES.running, checkMinutes: 15 }, "[P5a-S1 checking this Mac every 15 min]"],
-    ["running, last pass offline", { gate: GATES.running, lastOutcome: "offline" }, "[P5a-S3 paused — offline]"],
-    ["check off", { gate: GATES.check_off }, "[P5a-S4 check is off]"],
-    ["paused, another computer", { gate: GATES.paused_refused, lastOutcome: "other_computer" }, "[P5a-S2 paused — another computer is saving]"],
-    ["paused, licence", { gate: GATES.paused_refused, lastOutcome: "paused" }, "[P5a-S5 problem — open Keepr]"],
-    ["paused, blocked", { gate: GATES.paused_refused, lastOutcome: "blocked" }, "[P5a-S5 problem — open Keepr]"],
-    ["paused, thrown", { gate: GATES.paused_refused, lastOutcome: "thrown" }, "[P5a-S5 problem — open Keepr]"],
-    ["paused, no outcome", { gate: GATES.paused_refused, lastOutcome: null }, "[P5a-S5 problem — open Keepr]"],
+    ["running, 1 min", { gate: GATES.running, checkMinutes: 1 }, "Checking for new messages every 1 min"],
+    ["running, 15 min", { gate: GATES.running, checkMinutes: 15 }, "Checking for new messages every 15 min"],
+    ["running, last pass offline", { gate: GATES.running, lastOutcome: "offline" }, "Paused. No internet connection."],
+    ["check off", { gate: GATES.check_off }, "Checking is off"],
+    ["paused, another computer", { gate: GATES.paused_refused, lastOutcome: "other_computer" }, "Paused. Another computer is saving to Keepr Cloud."],
+    ["paused, licence", { gate: GATES.paused_refused, lastOutcome: "paused" }, "There is a problem. Open Keepr."],
+    ["paused, blocked", { gate: GATES.paused_refused, lastOutcome: "blocked" }, "There is a problem. Open Keepr."],
+    ["paused, thrown", { gate: GATES.paused_refused, lastOutcome: "thrown" }, "There is a problem. Open Keepr."],
+    ["paused, no outcome", { gate: GATES.paused_refused, lastOutcome: null }, "There is a problem. Open Keepr."],
     ["waiting for settings", { gate: GATES.waiting_for_settings, checkMinutes: null }, null],
-    ["locked, running", { locked: true }, "[LOCK-S6 menu-bar status line while locked]"],
-    ["locked, paused", { locked: true, gate: GATES.paused_refused, lastOutcome: "other_computer" }, "[LOCK-S6 menu-bar status line while locked]"],
+    ["locked, running", { locked: true }, "Locked. Still saving in the background."],
+    ["locked, paused", { locked: true, gate: GATES.paused_refused, lastOutcome: "other_computer" }, "Locked. Still saving in the background."],
   ])("%s", (_name, over, expected) => {
     expect(statusLine(input(over))).toBe(expected);
   });
@@ -48,34 +48,34 @@ describe("status line per gate reason", () => {
 describe("whole menu", () => {
   it("running, checked, update downloaded", () => {
     expect(labels(buildMenuBarItems(input({ lastCheckedAt: 42, updateReady: true }), TIME))).toEqual([
-      "([P5a-S1 checking this Mac every 1 min])",
-      "([P5a-S6 last checked T42])",
+      "(Checking for new messages every 1 min)",
+      "(Last checked T42)",
       "---",
-      "[P5a-A1 check now]",
-      "[P5a-A2 open Keepr]",
-      "[P5a-A4 restart to update]",
+      "Check now",
+      "Open Keepr",
+      "Restart to update",
       "---",
-      "[P5a-A3 quit Keepr]",
+      "Quit Keepr",
     ]);
   });
 
   it("check off: Check now is shown disabled", () => {
     expect(labels(buildMenuBarItems(input({ gate: GATES.check_off }), TIME))).toEqual([
-      "([P5a-S4 check is off])",
+      "(Checking is off)",
       "---",
-      "[P5a-A1 check now] [disabled]",
-      "[P5a-A2 open Keepr]",
+      "Check now [disabled]",
+      "Open Keepr",
       "---",
-      "[P5a-A3 quit Keepr]",
+      "Quit Keepr",
     ]);
   });
 
   it("waiting for settings: actions only", () => {
     expect(labels(buildMenuBarItems(input({ gate: GATES.waiting_for_settings, checkMinutes: null }), TIME))).toEqual([
-      "[P5a-A1 check now] [disabled]",
-      "[P5a-A2 open Keepr]",
+      "Check now [disabled]",
+      "Open Keepr",
       "---",
-      "[P5a-A3 quit Keepr]",
+      "Quit Keepr",
     ]);
   });
 
@@ -84,7 +84,7 @@ describe("whole menu", () => {
       labels(
         buildMenuBarItems(input({ locked: true, lastCheckedAt: 42, updateReady: true, lastOutcome: "other_computer" }), TIME),
       ),
-    ).toEqual(["([LOCK-S6 menu-bar status line while locked])", "---", "[P5a-A2 open Keepr]", "---", "[P5a-A3 quit Keepr]"]);
+    ).toEqual(["(Locked. Still saving in the background.)", "---", "Open Keepr", "---", "Quit Keepr"]);
   });
 
   it("every action item names one of the four actions", () => {

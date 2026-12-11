@@ -377,7 +377,7 @@ describe("R7: the Update reply says a stopped import was stopped", () => {
 
 describe("placeholder", () => {
   it("S5 is a named placeholder, not owner wording", () => {
-    expect(UPDATE_HELD_MESSAGE).toBe("[P3-S5 held-update]");
+    expect(UPDATE_HELD_MESSAGE).toBe("Keepr could not read your text settings. Check your internet connection and try again.");
   });
 });
 
@@ -418,6 +418,6 @@ describe("M7 (BACKLOG-4274 P3 PR-B): a busy Update reaches the person through `e
   });
 
   it("S3 is a named placeholder, not owner wording", () => {
-    expect(UPDATE_BUSY_MESSAGE).toBe("[P3-S3 busy-update]");
+    expect(UPDATE_BUSY_MESSAGE).toBe("A background check is still running. Try again in a minute.");
   });
 });

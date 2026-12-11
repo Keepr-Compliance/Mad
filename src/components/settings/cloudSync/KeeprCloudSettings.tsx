@@ -158,7 +158,10 @@ export function KeeprCloudSettings({
 
         {view.engineInstalled && view.status === "other_computer" && (
           <div className="flex items-center justify-between gap-4 rounded-lg border border-[#E6E4DF] bg-white px-5 py-4" data-testid="cloud-other-computer">
-            <span className="text-[13px] text-gray-700">{C.otherComputerHelp}</span>
+            <div className="flex flex-col gap-1">
+              <span className="text-[13px] text-gray-700">{C.otherComputerHelp}</span>
+              <span className="text-[13px] text-gray-700" data-testid="cloud-other-computer-turn-on">{C.otherComputerTurnOn}</span>
+            </div>
             <button type="button" className={SOLID_BUTTON} disabled={cloud.busy} onClick={() => setDialog("move")}>
               {C.useThisComputer}
             </button>

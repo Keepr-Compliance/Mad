@@ -83,7 +83,7 @@ import { installMenuBar, resetMenuBarForTests } from "../installMenuBar";
 import { installLoginItemWith, resetLoginItemForTests, type LoginItemControllerDeps } from "../installLoginItem";
 import { isWindowLocked, onWindowLockChange, setWindowLocked } from "../../services/windowLock/lockState";
 
-const LABEL = "[P5a-A5 open Keepr at login]";
+const LABEL = "Open Keepr at login";
 const live = () => mockState.trays.filter((t) => !t.destroyed);
 const menu = () => {
   const l = live();
@@ -207,9 +207,9 @@ describe("the menu-bar item", () => {
     setWindowLocked(true);
     expect(item()).toBeUndefined();
     expect(menu().template.filter((i) => i.type !== "separator").map((i) => i.label)).toEqual([
-      "[LOCK-S6 menu-bar status line while locked]",
-      "[P5a-A2 open Keepr]",
-      "[P5a-A3 quit Keepr]",
+      "Locked. Still saving in the background.",
+      "Open Keepr",
+      "Quit Keepr",
     ]);
   });
 

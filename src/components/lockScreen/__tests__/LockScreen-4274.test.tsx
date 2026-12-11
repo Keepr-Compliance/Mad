@@ -2,9 +2,9 @@
  * BACKLOG-4274 (L3): the lock screen (Login with the lockScreen presentation).
  *
  * S1  heading, notice, sign-out button; no legal footer (opening a link is refused while locked).
- * S2  LOCKED_OTHER_ACCOUNT -> [LOCK-S4 …]; LOCKED_UNLOCK_FAILED -> [LOCK-S7 …]; the waiting panel closes.
+ * S2  LOCKED_OTHER_ACCOUNT -> the different-account notice; LOCKED_UNLOCK_FAILED -> the sign-in-did-not-finish notice; the waiting panel closes.
  * S3  any other code is handled as on the sign-in screen (unchanged copy).
- * S4  sign-out calls lock:sign-out; a failure shows [LOCK-S8 …].
+ * S4  sign-out calls lock:sign-out; a failure shows the sign-out-did-not-finish notice.
  * S5  Sign in opens the browser sign-in (auth:open-in-browser), as on the sign-in screen.
  */
 import { render, screen, act, fireEvent, waitFor } from "@testing-library/react";

@@ -1,15 +1,16 @@
 /**
  * @jest-environment node
  *
- * BACKLOG-4274: release gate for desktop wording the owner has not written yet.
+ * BACKLOG-4274: release gate for desktop wording the owner has not approved yet. The owner approved the 28 placeholders
+ * on 2026-12-11 and the inventory is now empty; the gate stays, so a NEW placeholder turns it red.
  *
  * The desktop's user-visible placeholders have the form `[<ID> <note>]` (for example `"[P5a-T1 tooltip]"`,
  * `"[LOCK-S1 lock screen heading]"`, `"[P3-S2 busy-email]"`), in a string, a template literal or JSX text. This suite:
  *   1. scans every non-test file the desktop app ships from (electron/, src/, packages/ui, packages/design-system,
  *      packages/shared and the root index.html) for them (the inventory);
- *   2. ALWAYS asserts the inventory equals KNOWN_PLACEHOLDERS below, so a new placeholder cannot be added unnoticed,
- *      and a placeholder replaced by approved wording must remove its entry here on purpose (and the menu-bar /
- *      lock-screen cross-check below must then be narrowed to the keys still holding a placeholder, not deleted);
+ *   2. ALWAYS asserts the inventory equals KNOWN_PLACEHOLDERS below (empty now), so a new placeholder cannot be added
+ *      unnoticed; a deliberate new placeholder must add its entry there on purpose. The menu-bar / lock-screen
+ *      cross-check below asserts that no text of either module is a placeholder;
  *   3. THE GATE: on a pull request into develop or main, fails while any placeholder remains, naming the ids.
  *      The base is read exactly as broker-portal/__tests__/mcp/pending-wording-4272.test.ts reads it:
  *      GITHUB_EVENT_NAME === "pull_request" and GITHUB_BASE_REF is "develop" or "main". GitHub Actions sets both in
@@ -24,8 +25,8 @@
  *     whitespace, a quote, a backtick, ">", "{" or "}";
  *   - with text after the id (a space, then the note), any such id counts; log tags such as "[DIAG-1270] x",
  *     "[PRE-AUTH]" or "[PRECACHE-TIMING]" have "]" right after the id and do not;
- *   - with NO text after the id ("[P5a-Q9]"), only ids whose prefix (the part before the first "-") is a prefix of a
- *     KNOWN_PLACEHOLDERS id count: a bare bracketed id cannot be told apart from a log tag by its shape alone.
+ *   - with NO text after the id ("[P5a-Q9]"), only ids whose prefix (the part before the first "-") is in
+ *     PLACEHOLDER_FAMILIES (the families that held placeholders) count: a bare bracketed id cannot be told apart from a log tag by its shape alone.
  *   - comments are blanked first (JS/TS: // and block comments, including {/* … *\/} in JSX; HTML: <!-- -->;
  *     CSS: block comments), so a placeholder named in a comment does not count, while a placeholder on a code line that
  *     merely contains "*" or "//" inside a string still does.
@@ -37,40 +38,12 @@ import { LOCK_SCREEN_TEXT } from "../../src/components/lockScreen/lockScreenText
 
 const ROOT = path.resolve(__dirname, "../..");
 
-/** The placeholders that exist today, as "<file> <id>". Remove an entry when its approved wording replaces it. */
-const KNOWN_PLACEHOLDERS = [
-  // menu-bar icon and the open-at-login question (BACKLOG-4274 P5a, L3): 17
-  "electron/bootstrap/menuBarText.ts LOCK-S6",
-  "electron/bootstrap/menuBarText.ts P5a-A1",
-  "electron/bootstrap/menuBarText.ts P5a-A2",
-  "electron/bootstrap/menuBarText.ts P5a-A3",
-  "electron/bootstrap/menuBarText.ts P5a-A4",
-  "electron/bootstrap/menuBarText.ts P5a-A5",
-  "electron/bootstrap/menuBarText.ts P5a-Q1",
-  "electron/bootstrap/menuBarText.ts P5a-Q2",
-  "electron/bootstrap/menuBarText.ts P5a-Q3",
-  "electron/bootstrap/menuBarText.ts P5a-Q4",
-  "electron/bootstrap/menuBarText.ts P5a-S1",
-  "electron/bootstrap/menuBarText.ts P5a-S2",
-  "electron/bootstrap/menuBarText.ts P5a-S3",
-  "electron/bootstrap/menuBarText.ts P5a-S4",
-  "electron/bootstrap/menuBarText.ts P5a-S5",
-  "electron/bootstrap/menuBarText.ts P5a-S6",
-  "electron/bootstrap/menuBarText.ts P5a-T1",
-  // errors shown after a click that waited for the background check (BACKLOG-4274 P3): 4
-  "electron/handlers/emailSyncHandlers.ts P3-S2",
-  "electron/handlers/messageImportHandlers.ts P3-S1",
-  "electron/handlers/transactionCrudHandlers.ts P3-S3",
-  "electron/handlers/transactionCrudHandlers.ts P3-S5",
-  // lock screen (BACKLOG-4274 L3, L3b): 7
-  "src/components/lockScreen/lockScreenText.ts LOCK-S1",
-  "src/components/lockScreen/lockScreenText.ts LOCK-S2",
-  "src/components/lockScreen/lockScreenText.ts LOCK-S3",
-  "src/components/lockScreen/lockScreenText.ts LOCK-S4",
-  "src/components/lockScreen/lockScreenText.ts LOCK-S7",
-  "src/components/lockScreen/lockScreenText.ts LOCK-S8",
-  "src/components/lockScreen/lockScreenText.ts LOCK-S9",
-];
+/** The placeholders that exist today, as "<file> <id>". Empty: the owner approved all 28 on 2026-12-11. */
+const KNOWN_PLACEHOLDERS: string[] = [];
+
+/** The families (the part of an id before its first "-") that held placeholders. Kept after their entries went, so a bare
+ * "[P5a-Q9]" is still found: a bare bracketed id cannot be told apart from a log tag by its shape alone. */
+const PLACEHOLDER_FAMILIES = ["LOCK", "P3", "P5a"];
 
 export interface Placeholder {
   file: string;
@@ -81,8 +54,8 @@ export interface Placeholder {
 const ID = "[A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+";
 const BEFORE = "(?:^|[\"'`>\\s{}])";
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** The prefixes (before the first "-") of the known ids, derived from KNOWN_PLACEHOLDERS: the no-text form's families. */
-export const KNOWN_PREFIXES = [...new Set(KNOWN_PLACEHOLDERS.map((k) => k.split(" ")[1].split("-")[0]))].sort();
+/** The prefixes (before the first "-") of the no-text families: PLACEHOLDER_FAMILIES plus any in KNOWN_PLACEHOLDERS. */
+export const KNOWN_PREFIXES = [...new Set([...PLACEHOLDER_FAMILIES, ...KNOWN_PLACEHOLDERS.map((k) => k.split(" ")[1].split("-")[0])])].sort();
 
 export function placeholderRe(prefixes: string[]): RegExp {
   const withText = `\\[(${ID}) [^\\]\\r\\n]*\\]`;
@@ -202,7 +175,7 @@ describe("the desktop placeholder scan", () => {
     expect(count("index.html")).toBe(1);
   });
 
-  it("the no-text families are derived from the known list", () => {
+  it("the no-text families are the retired placeholder families", () => {
     expect(KNOWN_PREFIXES).toEqual(["LOCK", "P3", "P5a"]);
   });
 
@@ -250,21 +223,20 @@ describe("the desktop placeholder scan", () => {
     expect(placeholdersIn("index.html", html)).toEqual([{ file: "index.html", line: 2, id: "P9-H1" }]);
   });
 
-  it("every menu-bar and lock-screen text is a placeholder the scan sees", () => {
+  it("no menu-bar or lock-screen text is a placeholder (the scan sees none in either module)", () => {
     const seen = new Set(inventory(FOUND));
     const check = (file: string, texts: Record<string, string>) => {
       for (const [key, text] of Object.entries(texts)) {
-        const m = /^\[([A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+) /.exec(text);
-        expect([key, m?.[1] ?? null]).toEqual([key, expect.any(String)]);
-        expect([key, seen.has(`${file} ${m?.[1]}`)]).toEqual([key, true]);
+        expect([key, /^\[[A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+[ \]]/.test(text)]).toEqual([key, false]);
+        expect([key, [...seen].some((k) => k.startsWith(`${file} `))]).toEqual([key, false]);
       }
     };
     check("electron/bootstrap/menuBarText.ts", MENU_BAR_TEXT);
     check("src/components/lockScreen/lockScreenText.ts", LOCK_SCREEN_TEXT);
   });
 
-  it("the inventory is exactly the known list (28: 17 menu bar, 4 P3 errors, 7 lock screen)", () => {
-    expect(KNOWN_PLACEHOLDERS).toHaveLength(28);
+  it("the inventory is exactly the known list (none left: the 28 placeholders were replaced by approved wording)", () => {
+    expect(KNOWN_PLACEHOLDERS).toHaveLength(0);
     expect(inventory(FOUND)).toEqual([...KNOWN_PLACEHOLDERS].sort());
   });
 });
@@ -290,7 +262,7 @@ describe("the release gate (GITHUB_EVENT_NAME, GITHUB_BASE_REF)", () => {
     if (blocking.length > 0) {
       throw new Error(
         `Desktop wording not approved by the owner yet: ${blocking.length} placeholder(s) remain: ${blocking.join("; ")}. ` +
-          "Each must be replaced by the owner's approved wording (and its KNOWN_PLACEHOLDERS entry removed) before merging into develop or main."
+          "Each must be replaced by the owner's approved wording before merging into develop or main."
       );
     }
     expect(blocking).toEqual([]);
