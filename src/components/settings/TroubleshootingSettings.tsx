@@ -187,7 +187,7 @@ export function TroubleshootingSettings(): React.ReactElement {
           className="w-full text-left p-4 bg-gray-50 rounded-lg border border-gray-200 hover:bg-gray-100 transition-colors disabled:opacity-60"
         >
           <h4 className="text-sm font-medium text-gray-900">
-            {savingLog ? "Saving diagnostic log…" : "Save diagnostic log…"}
+            {savingLog ? "Saving diagnostic log…" : "Save diagnostic log"}
           </h4>
           <p className="text-xs text-gray-600 mt-1">
             Keepr&apos;s log is stored encrypted on this device. This saves a
@@ -203,7 +203,7 @@ export function TroubleshootingSettings(): React.ReactElement {
           onClick={() => openModal("reset")}
           className="w-full text-left p-4 bg-red-50 rounded-lg border border-red-200 hover:bg-red-100 transition-colors"
         >
-          <h4 className="text-sm font-medium text-red-700">Reset app data…</h4>
+          <h4 className="text-sm font-medium text-red-700">Reset app data</h4>
           <p className="text-xs text-red-600 mt-1">
             Deletes all local data on this device — your database, preferences,
             cached emails and messages, and saved logins — then restarts Keepr
@@ -218,7 +218,7 @@ export function TroubleshootingSettings(): React.ReactElement {
           onClick={() => openModal("uninstall")}
           className="w-full text-left p-4 bg-red-50 rounded-lg border border-red-200 hover:bg-red-100 transition-colors"
         >
-          <h4 className="text-sm font-medium text-red-700">Uninstall Keepr…</h4>
+          <h4 className="text-sm font-medium text-red-700">Uninstall Keepr</h4>
           <p className="text-xs text-red-600 mt-1">
             Deletes all local data and saved logins on this device AND removes
             the Keepr application itself, then quits. Your cloud account and data

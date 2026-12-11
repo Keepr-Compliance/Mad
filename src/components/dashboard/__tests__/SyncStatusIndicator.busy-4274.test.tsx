@@ -3,8 +3,8 @@
  * line. A busy leg is a check that did not stop; the import filters have nothing to do with it.
  *
  * Queue items transcribed from `SyncOrchestratorService.busy-4274.test.ts` (the real legs
- * through the real `startSync`): texts `{ status: 'complete', warning: '[P3-S1 busy-texts]',
- * busy: true }`, email `{ status: 'complete', warning: '[P3-S2 busy-email]', busy: true }`.
+ * through the real `startSync`): texts `{ status: 'complete', warning: 'Keepr is checking your texts in the background. Try again in a minute.',
+ * busy: true }`, email `{ status: 'complete', warning: 'Keepr is checking your email in the background. Try again in a minute.', busy: true }`.
  * Harness: `SyncStatusIndicator.orchestratorSurfaces-2794.test.tsx`.
  *
  * The amber line still renders (its title/wording is the owner's, not decided here).
@@ -68,8 +68,8 @@ function finishSyncWith(finished: SyncItem[], running: SyncItem[]) {
   });
 }
 
-const S1 = "[P3-S1 busy-texts]";
-const S2 = "[P3-S2 busy-email]";
+const S1 = "Keepr is checking your texts in the background. Try again in a minute.";
+const S2 = "Keepr is checking your email in the background. Try again in a minute.";
 const CAP = "645,576 messages excluded by import limit. Adjust in Settings.";
 
 beforeEach(() => {

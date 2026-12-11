@@ -101,9 +101,9 @@ it("the question: a question box with the four placeholders, yes first, Esc = no
   expect(mockShow).toHaveBeenCalledTimes(1);
   expect(mockShow).toHaveBeenCalledWith({
     type: "question",
-    message: "[P5a-Q1 ask: open Keepr when you log in to this Mac?]",
-    detail: "[P5a-Q2 why: needed for Keepr Cloud sync to work properly]",
-    buttons: ["[P5a-Q3 yes, open at login]", "[P5a-Q4 not now]"],
+    message: "Open Keepr when you log in to this Mac?",
+    detail: "Keepr Cloud saves new emails and texts only while Keepr is running.",
+    buttons: ["Open at login", "Not now"],
     defaultId: 0,
     cancelId: 1,
     noLink: true,

@@ -4,7 +4,7 @@
  *
  * The queue item is the one the orchestrator writes for that reply. Fixture transcribed from
  * `SyncOrchestratorService.busy-4274.test.ts` (the real `messages` leg through the real
- * `startSync`): `{ type: 'messages', status: 'complete', progress: 100, warning: '[P3-S1 busy-texts]',
+ * `startSync`): `{ type: 'messages', status: 'complete', progress: 100, warning: 'Keepr is checking your texts in the background. Try again in a minute.',
  * busy: true }` — no `importedCount`, no `coalesced`, no `error`.
  *
  * Template: `MacOSMessagesImportSettings.coalesced-2794.test.tsx` (the same branch, ahead of the
@@ -52,7 +52,7 @@ jest.mock("../../../services", () => ({
 }));
 
 const USER_ID = "user-p3-busy-strip";
-const S1 = "[P3-S1 busy-texts]";
+const S1 = "Keepr is checking your texts in the background. Try again in a minute.";
 
 /** The busy item, as the orchestrator writes it (see the header). */
 const BUSY_ITEM = {

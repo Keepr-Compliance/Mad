@@ -300,7 +300,7 @@ describe("messages:import-macos waits for a background check (BACKLOG-4274 P3)",
     expect(r.alreadyInProgress).toBeUndefined();
     expect(r.heldByBackground).toBeUndefined();
     expect(r.error).toBe(BUSY_TEXTS_MESSAGE);
-    expect(BUSY_TEXTS_MESSAGE).toBe("[P3-S1 busy-texts]");
+    expect(BUSY_TEXTS_MESSAGE).toBe("Keepr is checking your texts in the background. Try again in a minute.");
   });
 
   it("M1 at the handler: a click 70 s after the first timed-out click reaches the service in under 1 s", async () => {

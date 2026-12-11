@@ -122,17 +122,16 @@ import { sendToMainWindow } from "../windowRegistry";
 /**
  * BACKLOG-4274 P3: shown after "Older messages could not be imported:" when an
  * Update click could not read the person's text-source preference (no cloud, no
- * local copy, nothing cached), so nothing was imported. Placeholder S5: the
- * wording is the owner's and not decided.
+ * local copy, nothing cached), so nothing was imported. The wording is approved.
  */
-export const UPDATE_HELD_MESSAGE = "[P3-S5 held-update]";
+export const UPDATE_HELD_MESSAGE = "Keepr could not read your text settings. Check your internet connection and try again.";
 
 /**
  * BACKLOG-4274 P3 (review M7): shown after "Older messages could not be imported:" when an
  * Update click waited for a background check, the check did not stop, and the texts service
- * still refused the import. Placeholder S3: the wording is the owner's and not decided.
+ * still refused the import. The wording is approved.
  */
-export const UPDATE_BUSY_MESSAGE = "[P3-S3 busy-update]";
+export const UPDATE_BUSY_MESSAGE = "A background check is still running. Try again in a minute.";
 
 /**
  * Register transaction CRUD IPC handlers

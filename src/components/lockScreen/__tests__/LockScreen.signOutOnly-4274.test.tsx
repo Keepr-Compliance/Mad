@@ -2,7 +2,7 @@
  * BACKLOG-4274 (L3b): the lock screen when no sign-in can unlock (the last
  * sign-in's session was not saved): sign-out only.
  *
- * O1  signOutOnly: no Sign in button; the [LOCK-S9 …] notice; sign-out offered.
+ * O1  signOutOnly: no Sign in button; the sign-out-only notice; sign-out offered.
  * O2  default (and the Login sign-in screen): Sign in as before.
  * O3  through the boundary: `lock:get-state` answering `signOutOnly: true`
  *     shows sign-out only; any other value of signOutOnly keeps Sign in.

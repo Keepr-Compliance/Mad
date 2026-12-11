@@ -48,9 +48,9 @@ import type { PrecacheRunResult } from "../services/emailSyncService";
 
 /**
  * BACKLOG-4274 P3: the error when a click waited for a background email check, the check did
- * not stop within the wait, and it still holds the precache. Placeholder S2: the wording is the owner's and not decided.
+ * not stop within the wait, and it still holds the precache. The wording is approved.
  */
-export const BUSY_EMAIL_MESSAGE = "[P3-S2 busy-email]";
+export const BUSY_EMAIL_MESSAGE = "Keepr is checking your email in the background. Try again in a minute.";
 
 interface ScanOptions {
   onProgress?: (progress: unknown) => void;

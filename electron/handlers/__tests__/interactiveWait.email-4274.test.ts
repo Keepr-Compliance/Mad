@@ -186,7 +186,7 @@ describe("emails:precache waits for a background email check (BACKLOG-4274 P3)",
     const r = await click;
     expect(mockPrecacheEmails).toHaveBeenCalledTimes(1);
     expect(r).toEqual({ success: false, busyBackground: true, error: BUSY_EMAIL_MESSAGE });
-    expect(BUSY_EMAIL_MESSAGE).toBe("[P3-S2 busy-email]");
+    expect(BUSY_EMAIL_MESSAGE).toBe("Keepr is checking your email in the background. Try again in a minute.");
     expect(r.alreadyInProgress).toBeUndefined();
   });
 

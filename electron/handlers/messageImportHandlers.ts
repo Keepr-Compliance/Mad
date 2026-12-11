@@ -54,10 +54,9 @@ import type { TextsWalkSummary } from "../services/backgroundSync/ports";
 
 /**
  * BACKLOG-4274 P3: the error (and the orchestrator's warning) when a click waited for a
- * background check, the check did not stop, and the service still refused. Placeholder S1:
- * the wording is the owner's and not decided.
+ * background check, the check did not stop, and the service still refused. The wording is approved.
  */
-export const BUSY_TEXTS_MESSAGE = "[P3-S1 busy-texts]";
+export const BUSY_TEXTS_MESSAGE = "Keepr is checking your texts in the background. Try again in a minute.";
 
 /**
  * Attachment info with base64 data for IPC transfer (TASK-1012)

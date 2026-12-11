@@ -1107,8 +1107,8 @@ describe("Settings", () => {
 
       // The old disabled "Clear All Data" placeholder was replaced by the
       // dedicated Troubleshooting section (reset + uninstall).
-      expect(screen.getByText("Reset app data…")).toBeInTheDocument();
-      expect(screen.getByText("Uninstall Keepr…")).toBeInTheDocument();
+      expect(screen.getByText("Reset app data")).toBeInTheDocument();
+      expect(screen.getByText("Uninstall Keepr")).toBeInTheDocument();
     });
 
     it("should show reindex database button", async () => {
