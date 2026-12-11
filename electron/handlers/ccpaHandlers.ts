@@ -30,6 +30,7 @@ import { resolveAttachmentAuditUserId } from "../services/db/attachmentOpenSql";
 import { isAuditNotRecorded } from "../services/dealChangeAudit";
 import { onPrivacyGateChanged } from "../services/deviceProfile/deviceProfileService";
 import { windowLockCount } from "../services/windowLock/lockState";
+import { showSaveRefusedByLock } from "../services/windowLock/lockRefusalNotice";
 import { whileWaitingOnDialog } from "../utils/busyContext";
 
 /**
@@ -124,7 +125,11 @@ export function registerCcpaHandlers(): void {
         ),
       );
 
-      if (dialogResult.canceled || !dialogResult.filePath || windowLockCount() !== lockCountAtOpen) {
+      if (dialogResult.canceled || !dialogResult.filePath) {
+        return { success: false, error: "Export cancelled by user" };
+      }
+      if (windowLockCount() !== lockCountAtOpen) {
+        showSaveRefusedByLock(win); // BACKLOG-4274 (F2)
         return { success: false, error: "Export cancelled by user" };
       }
 

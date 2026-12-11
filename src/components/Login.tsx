@@ -515,12 +515,15 @@ const Login = ({
           >
             {lockScreen ? lockScreen.heading : "Sign in to Keepr"}
           </h1>
-          <p
-            className="mt-2.5 text-[11px] font-bold uppercase tracking-[0.13em]"
-            style={{ color: '#9297A6' }}
-          >
-            Desktop
-          </p>
+          {/* BACKLOG-4274 (F5): the "Desktop" eyebrow is for the sign-in screen only. */}
+          {!lockScreen && (
+            <p
+              className="mt-2.5 text-[11px] font-bold uppercase tracking-[0.13em]"
+              style={{ color: '#9297A6' }}
+            >
+              Desktop
+            </p>
+          )}
           {lockScreen?.accountName && (
             <p data-testid="lock-screen-account" className="mt-2 text-sm" style={{ color: '#6C7180' }}>
               {lockScreen.accountName}

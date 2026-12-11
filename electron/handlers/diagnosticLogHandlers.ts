@@ -15,6 +15,7 @@ import { getLogSink } from "../services/sealedLogSink";
 import { buildDiagnosticLogText } from "../services/diagnosticLogExport";
 import { getDataKeyService } from "../services/atRest/dataKeyService";
 import { windowLockCount } from "../services/windowLock/lockState";
+import { showSaveRefusedByLock } from "../services/windowLock/lockRefusalNotice";
 
 export const SAVE_DIAGNOSTIC_LOG_CHANNEL = "system:save-diagnostic-log";
 
@@ -58,7 +59,10 @@ export function registerDiagnosticLogHandlers(): void {
       const choice = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
       if (choice.canceled || !choice.filePath) return { success: false, canceled: true };
       // BACKLOG-4274 (L2a): the window was locked while the dialog was open: nothing is written.
-      if (windowLockCount() !== lockCountAtOpen) return { success: false, canceled: true };
+      if (windowLockCount() !== lockCountAtOpen) {
+        showSaveRefusedByLock(win); // BACKLOG-4274 (F2)
+        return { success: false, canceled: true };
+      }
 
       const built = buildDiagnosticLogText(logDir, {
         keyFor: await keyLookup(),
