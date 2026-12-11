@@ -35,15 +35,50 @@ class MockMenu {
   }
 }
 
+const LABEL = "Open Keepr at login";
+const tickOf = (m: MockMenu) => m.template.find((i) => i.label === LABEL)?.checked;
+
+/**
+ * The icon. `drawn` is the tick the person SEES: macOS draws the menu from the item as it is when it is shown, and a
+ * write to the item during menu-will-show did not reach the drawing on the owner's signed build (BACKLOG-4274 row
+ * 89922a85), so the drawing is taken before any menu-will-show listener runs.
+ */
 class MockTray {
   destroyed = false;
   menu: MockMenu | null = null;
+  /** A menu set on the icon in advance (setContextMenu): macOS opens it on a click with no click event. */
+  preset: MockMenu | null = null;
+  drawn: boolean | undefined = undefined;
+  listeners: Record<string, Array<() => void>> = {};
+  popUps = 0;
+  presets = 0;
   constructor(public image: unknown) {
     mockState.trays.push(this);
   }
   setToolTip() {}
+  setIgnoreDoubleClickEvents() {}
+  on(ev: string, l: () => void) {
+    (this.listeners[ev] ??= []).push(l);
+  }
   setContextMenu(m: MockMenu) {
+    this.presets++;
+    this.preset = m;
+  }
+  popUpContextMenu(m: MockMenu) {
+    this.popUps++;
+    this.show(m);
+  }
+  show(m: MockMenu) {
     this.menu = m;
+    this.drawn = tickOf(m);
+    m.show();
+  }
+  /** The person clicks the icon. */
+  open(): MockMenu {
+    this.menu = null;
+    if (this.preset) this.show(this.preset);
+    else for (const l of this.listeners["click"] ?? []) l();
+    return this.menu!;
   }
   destroy() {
     this.destroyed = true;
@@ -83,13 +118,14 @@ import { installMenuBar, resetMenuBarForTests } from "../installMenuBar";
 import { installLoginItemWith, resetLoginItemForTests, type LoginItemControllerDeps } from "../installLoginItem";
 import { isWindowLocked, onWindowLockChange, setWindowLocked } from "../../services/windowLock/lockState";
 
-const LABEL = "Open Keepr at login";
 const live = () => mockState.trays.filter((t) => !t.destroyed);
-const menu = () => {
+const icon = () => {
   const l = live();
   expect(l).toHaveLength(1);
-  return l[0].menu!;
+  return l[0];
 };
+/** Opens the menu as the person does (a click on the icon) and returns what opened. */
+const menu = () => icon().open();
 const item = () => menu().template.find((i) => i.label === LABEL);
 
 async function world(over: Parameters<typeof schedulerWorld>[0] = {}) {
@@ -195,8 +231,8 @@ describe("the menu-bar item", () => {
     installMenuBar({ createWindow: jest.fn() });
     expect(item()!.checked).toBe(false);
     c.state.on = true;
-    menu().show();
     expect(item()!.checked).toBe(true);
+    expect(icon().drawn).toBe(true);
   });
 
   it("locked: the item is not in the menu (Open and Quit only)", async () => {
@@ -224,7 +260,7 @@ describe("the menu-bar item", () => {
     expect(c.d.loginItem.set).not.toHaveBeenCalled();
   });
 
-  it("C2: a stale tick (removed in System Settings, no refresh) unticked by the person → switched OFF, then re-read", async () => {
+  it("C2: a tick drawn on, removed in System Settings, unticked by the person → switched OFF, then re-read", async () => {
     const h = await world();
     const c = controller(h);
     installMenuBar({ createWindow: jest.fn() });
@@ -238,6 +274,107 @@ describe("the menu-bar item", () => {
     expect(c.d.loginItem.set).toHaveBeenLastCalledWith(false, null);
     expect(c.state.on).toBe(false);
     expect(item()!.checked).toBe(false);
+  });
+
+  it("F1: removed in System Settings, the FIRST opening draws it unticked; added back, the next opening draws it ticked", async () => {
+    const h = await world();
+    const c = controller(h);
+    installMenuBar({ createWindow: jest.fn() });
+    electronClick(item()!); // on
+    await h.settle();
+    menu();
+    expect(icon().drawn).toBe(true);
+    c.state.on = false; // minus button in System Settings; nothing in Keepr hears it
+    menu();
+    expect(icon().drawn).toBe(false);
+    c.state.on = true; // added back in System Settings
+    menu();
+    expect(icon().drawn).toBe(true);
+  });
+
+  it("F1 (the owner's step 16): removed in System Settings, menu opened, line clicked → the setter gets the opposite of what was drawn, never the drawn value", async () => {
+    const h = await world();
+    const c = controller(h);
+    installMenuBar({ createWindow: jest.fn() });
+    electronClick(item()!); // on
+    await h.settle();
+    c.state.on = false;
+    const shown = item()!;
+    const seen = icon().drawn;
+    (c.d.loginItem.set as jest.Mock).mockClear();
+    electronClick(shown);
+    await h.settle();
+    expect(c.d.loginItem.set).toHaveBeenCalledTimes(1);
+    expect((c.d.loginItem.set as jest.Mock).mock.calls[0][0]).toBe(!seen);
+    expect(seen).toBe(false); // and what was drawn is the truth
+  });
+
+  it("F1: the line is drawn ticked, the item is removed in System Settings while the menu is open (70 s), click → set(false), never set(true)", async () => {
+    const h = await world();
+    const c = controller(h);
+    installMenuBar({ createWindow: jest.fn() });
+    electronClick(item()!); // on
+    await h.settle();
+    const shown = item()!;
+    expect(icon().drawn).toBe(true);
+    c.state.on = false; // removed while the menu is up
+    jest.advanceTimersByTime(70_000); // the menu stays open; a refresh of any kind may run meanwhile
+    await h.settle();
+    (c.d.loginItem.set as jest.Mock).mockClear();
+    electronClick(shown);
+    await h.settle();
+    expect(c.d.loginItem.set).toHaveBeenCalledTimes(1);
+    expect(c.d.loginItem.set).toHaveBeenCalledWith(false, null);
+    expect(c.d.loginItem.set).not.toHaveBeenCalledWith(true, expect.anything());
+    expect(c.state.on).toBe(false);
+    menu(); // after the click the next opening shows the real state
+    expect(icon().drawn).toBe(false);
+  });
+
+  it("F1: the drawn item's model is rewritten after drawing (as a refresh would) → the click still acts on the drawn tick", async () => {
+    const h = await world();
+    const c = controller(h);
+    installMenuBar({ createWindow: jest.fn() });
+    electronClick(item()!); // on
+    await h.settle();
+    const shown = item()!;
+    expect(icon().drawn).toBe(true);
+    c.state.on = false;
+    shown.checked = false; // a model refresh that does not reach the drawing
+    (c.d.loginItem.set as jest.Mock).mockClear();
+    electronClick(shown); // Electron toggles the model (false → true) before the click
+    await h.settle();
+    expect(c.d.loginItem.set).toHaveBeenCalledTimes(1);
+    expect(c.d.loginItem.set).toHaveBeenCalledWith(false, null);
+    expect(c.state.on).toBe(false);
+  });
+
+  it("F1 mirror: drawn unticked, added back in System Settings meanwhile (model refreshed) → click → set(true)", async () => {
+    const h = await world();
+    const c = controller(h);
+    installMenuBar({ createWindow: jest.fn() });
+    const shown = item()!;
+    expect(icon().drawn).toBe(false);
+    c.state.on = true;
+    shown.checked = true;
+    electronClick(shown);
+    await h.settle();
+    expect(c.d.loginItem.set).toHaveBeenCalledTimes(1);
+    expect(c.d.loginItem.set).toHaveBeenCalledWith(true, h.world.session!.userId);
+    menu();
+    expect(icon().drawn).toBe(true);
+  });
+
+  it("F1: status changes while the menu is open replace nothing: no menu is set in advance, one menu per opening", async () => {
+    const h = await world();
+    controller(h);
+    installMenuBar({ createWindow: jest.fn() });
+    const t = icon();
+    t.open();
+    await h.outcome("done");
+    await h.onSettings(5);
+    expect(t.presets).toBe(0);
+    expect(t.popUps).toBe(1);
   });
 
   it("a click with no item passed (not how Electron calls it) does nothing", async () => {

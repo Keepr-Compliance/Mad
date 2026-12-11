@@ -3,7 +3,7 @@
  *
  * Installed once from `whenReady`, after the Keepr Cloud engine. The icon is
  * shown while Keepr Cloud is on here for the signed-in user (gate S-ON) and
- * removed otherwise. Its menu is built by `menuBarMenu.ts` from status only.
+ * removed otherwise. Its menu is built by `menuBarMenu.ts` from status only, each time the icon is clicked.
  * "Open Keepr" shows the existing main window (or creates it, as the Dock
  * icon does); "Quit Keepr" is `app.quit()`, the same quit as Cmd-Q.
  *
@@ -84,7 +84,7 @@ function runAction(action: MenuBarAction, scheduler: BackgroundSyncScheduler, de
     else if (isWindowLocked()) return;
     else if (action === "check-now") scheduler.checkNow();
     else if (action === "install-update") installDownloadedUpdate();
-    // The checkbox's new checked value is the person's choice; it is applied, then the tick is re-read.
+    // `checked` is the person's choice (the opposite of the drawn tick); the next opening reads the tick again.
     else if (action === "toggle-open-at-login") toggleOpenAtLoginFromMenu(checked);
   } catch {
     void logService.warn("[MenuBar] action failed", MODULE, { action });
@@ -102,9 +102,10 @@ function toTemplate(items: MenuBarItem[], scheduler: BackgroundSyncScheduler, de
         label: item.label,
         checked: item.checked,
         enabled: item.enabled,
-        // Electron passes the clicked item, already toggled: its `checked` is the person's choice.
+        // The click acts on the tick this menu was drawn with (built when it opened): the person's choice is its
+        // opposite. Never Electron's toggled model value, which a later write could have changed underneath.
         click: (menuItem) => {
-          if (menuItem && typeof menuItem.checked === "boolean") runAction(item.action, scheduler, deps, menuItem.checked);
+          if (menuItem) runAction(item.action, scheduler, deps, !item.checked);
         },
       };
     }
@@ -120,6 +121,43 @@ function destroyTray(): void {
     /* already gone */
   }
   tray = null;
+}
+
+/**
+ * Builds the menu from the state at this moment, including macOS's own answer for the login item, or null when the
+ * icon should not exist.
+ */
+function buildMenu(scheduler: BackgroundSyncScheduler, deps: MenuBarDeps): Menu | null {
+  const status = scheduler.getStatus();
+  if (!status.gate.sOn) return null;
+  const items = buildMenuBarItems(
+    {
+      gate: status.gate,
+      checkMinutes: status.settings ? status.settings.checkMinutes : null,
+      lastCheckedAt: status.lastCheckedAt,
+      lastOutcome: status.lastOutcome,
+      locked: isWindowLocked(),
+      updateReady: updateReady && !isSelfUpdateDisabled(),
+      openAtLogin: openAtLoginForMenu(),
+    },
+    formatTime,
+  );
+  return Menu.buildFromTemplate(toTemplate(items, scheduler, deps));
+}
+
+/**
+ * The icon was clicked: build the menu now and show it. The menu is never set on the icon in advance, so what opens
+ * is always read at the moment of opening (a change made in System Settings shows on the first opening), and nothing
+ * replaces a menu while it is open.
+ */
+function openMenu(scheduler: BackgroundSyncScheduler, deps: MenuBarDeps): void {
+  if (quitting || !tray) return;
+  try {
+    const menu = buildMenu(scheduler, deps);
+    if (menu) tray.popUpContextMenu(menu);
+  } catch {
+    void logService.warn("[MenuBar] menu open failed", MODULE);
+  }
 }
 
 function refresh(scheduler: BackgroundSyncScheduler, deps: MenuBarDeps): void {
@@ -141,27 +179,12 @@ function refresh(scheduler: BackgroundSyncScheduler, deps: MenuBarDeps): void {
       }
       tray = new Tray(image);
       tray.setToolTip(MENU_BAR_TEXT.tooltip);
+      // Every click is a click: a quick second click must open the menu too, not arrive as a double-click.
+      tray.setIgnoreDoubleClickEvents(true);
+      const open = () => openMenu(scheduler, deps);
+      tray.on("click", open);
+      tray.on("right-click", open);
     }
-    const items = buildMenuBarItems(
-      {
-        gate: status.gate,
-        checkMinutes: status.settings ? status.settings.checkMinutes : null,
-        lastCheckedAt: status.lastCheckedAt,
-        lastOutcome: status.lastOutcome,
-        locked: isWindowLocked(),
-        updateReady: updateReady && !isSelfUpdateDisabled(),
-        openAtLogin: openAtLoginForMenu(),
-      },
-      formatTime,
-    );
-    const menu = Menu.buildFromTemplate(toTemplate(items, scheduler, deps));
-    // P5a PR B: the checkbox shows what the system says when the menu opens (System Settings may have changed it).
-    menu.on?.("menu-will-show", () => {
-      const item = menu.getMenuItemById?.(OPEN_AT_LOGIN_ID);
-      const on = item ? openAtLoginForMenu() : null;
-      if (item && on !== null) item.checked = on;
-    });
-    tray.setContextMenu(menu);
   } catch {
     void logService.warn("[MenuBar] refresh failed", MODULE);
   }

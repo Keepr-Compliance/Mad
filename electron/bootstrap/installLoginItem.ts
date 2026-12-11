@@ -90,7 +90,7 @@ function emitChanged(): void {
   }
 }
 
-/** The menu bar re-reads its "open at login" item when this fires (after a switch or an answered question). */
+/** Fires after a switch or an answered question (the menu bar reads the item again at its next opening). */
 export function onOpenAtLoginChanged(listener: () => void): () => void {
   changeListeners.add(listener);
   return () => changeListeners.delete(listener);
@@ -112,9 +112,9 @@ export function openAtLoginForMenu(): boolean | null {
 }
 
 /**
- * The menu item's click. `checked` is the item's NEW checked value: what the person saw and chose. It is applied as
- * is (never inverted from a fresh read, which a stale tick would turn into the opposite of their choice); the menu
- * then re-renders from macOS's read-back. Refused while the window is locked.
+ * The menu item's click. `checked` is the person's choice: the opposite of the tick the menu was drawn with. It is
+ * applied as is (never inverted from a fresh read, which a stale tick would turn into the opposite of their choice);
+ * the next opening of the menu shows macOS's read-back. Refused while the window is locked.
  */
 export function toggleOpenAtLoginFromMenu(checked: boolean): void {
   const d = deps;
