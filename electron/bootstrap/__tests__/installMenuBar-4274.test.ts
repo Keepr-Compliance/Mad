@@ -19,15 +19,25 @@ const mockState = {
 class MockTray {
   destroyed = false;
   tooltip: string | null = null;
-  template: Array<{ label?: string; enabled?: boolean; type?: string; click?: () => void }> = [];
+  listeners: Record<string, Array<() => void>> = {};
+  popped: { template: MockTray["template"] } | null = null;
   constructor(public image: unknown) {
     mockState.trays.push(this);
   }
   setToolTip(t: string) {
     this.tooltip = t;
   }
-  setContextMenu(m: { template: MockTray["template"] }) {
-    this.template = m.template;
+  on(ev: string, l: () => void) {
+    (this.listeners[ev] ??= []).push(l);
+  }
+  popUpContextMenu(m: { template: MockTray["template"] }) {
+    this.popped = m;
+  }
+  /** The menu the person sees: the icon is clicked and the menu it pops up is read (the menu is built at opening). */
+  get template(): Array<{ label?: string; enabled?: boolean; type?: string; click?: () => void }> {
+    this.popped = null;
+    for (const l of this.listeners["click"] ?? []) l();
+    return this.popped ? (this.popped as { template: MockTray["template"] }).template : [];
   }
   destroy() {
     this.destroyed = true;

@@ -112,9 +112,9 @@ export function openAtLoginForMenu(): boolean | null {
 }
 
 /**
- * The menu item's click. `checked` is the item's NEW checked value: what the person saw and chose. It is applied as
- * is (never inverted from a fresh read, which a stale tick would turn into the opposite of their choice); the menu
- * then re-renders from macOS's read-back. Refused while the window is locked.
+ * The menu item's click. `checked` is the person's choice: the opposite of the tick the menu was drawn with. It is
+ * applied as is (never inverted from a fresh read, which a stale tick would turn into the opposite of their choice);
+ * the next opening of the menu shows macOS's read-back. Refused while the window is locked.
  */
 export function toggleOpenAtLoginFromMenu(checked: boolean): void {
   const d = deps;
