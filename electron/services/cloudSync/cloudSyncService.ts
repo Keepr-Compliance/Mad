@@ -341,9 +341,9 @@ export class CloudSyncService {
   requestPull(): PullRequestResult {
     if (!this.runner || this.timer === null) return { accepted: false, reason: "off" };
     if (this.runner.isRunning()) return { accepted: false, reason: "running" };
-    let backedOff = this.failedPasses > 0;
+    let backedOff: boolean;
     try {
-      backedOff = backedOff || this.backOffActive();
+      backedOff = this.backOffActive();
     } catch {
       backedOff = true;
     }

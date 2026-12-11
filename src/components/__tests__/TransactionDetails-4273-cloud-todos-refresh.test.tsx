@@ -267,4 +267,16 @@ describe("BACKLOG-4273: a pulled todo reaches the open deal", () => {
     await openChecklistTab();
     expect(pullNow).toHaveBeenCalledTimes(1);
   });
+
+  it("T12: leaving the deal and coming back asks again (each open is one ask; main applies the 15 s limit)", async () => {
+    const pullNow = (window.api as unknown as { cloudSync: Mocks }).cloudSync.pullNow;
+    await openDeal();
+    expect(pullNow).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getAllByTestId("transaction-details-close")[0]);
+    await waitFor(() => expect(screen.queryByTestId("transaction-details-modal")).not.toBeInTheDocument());
+    fireEvent.click(screen.getAllByText(ADDR_A)[0]);
+    await screen.findByTestId("transaction-details-modal");
+    await settle();
+    expect(pullNow).toHaveBeenCalledTimes(2);
+  });
 });
