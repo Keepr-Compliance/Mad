@@ -1234,6 +1234,9 @@ def probe_text():
             + guard_block() + LIMITS + seal_block())
 
 
+PROBE_599_PREFIX = 'nas-sql: transport failure (exit 3): psql: ERROR:  P0001: ' + SEAL_TEXT
+
+
 def read_probe(raw):
     code, obj, probs = envelope(raw)
     if probs:
@@ -1241,7 +1244,11 @@ def read_probe(raw):
     if code == '200':
         return [(False, STOP, 'HTTP 200: the probe COMMITTED, so the seal does not work. STOP: send no call')]
     if code == '599':
-        return [(False, STOP, 'HTTP 599: transport failure. STOP: read the state')]
+        m599 = obj.get('message') if isinstance(obj, dict) else None
+        # a working seal can arrive as exit 3 with psql's own error (no file locus), which the sender reports as a transport failure
+        if isinstance(m599, str) and m599.startswith(PROBE_599_PREFIX) and REFUSED_TAG.strip() not in m599:
+            return [(True, 'seal', 'the commit was refused by the seal, as predicted (exit 3 shape): ' + m599[:300])]
+        return [(False, STOP, 'HTTP 599: transport failure. STOP: send no call; report')]
     if code != '400' or not isinstance(obj, dict) or not isinstance(obj.get('message'), str):
         return [(False, 'answer', f'unknown answer shape (status {code})')]
     msg = obj['message']
@@ -2614,6 +2621,15 @@ def selftest(green_ok=False):
     case('probe: success-shaped answer is labelled STOP', read_probe(answer({}, '200'))[0][1] == STOP, True)
     case('probe: another error', all_ok(read_probe(pw('Failed to run sql query: ERROR:  42601: syntax error at or near "x"'))), False)
     case('probe: refused by the guard', all_ok(read_probe(pw(f'Failed to run sql query: ERROR:  P0001: {REFUSED_TAG}{GUARD_REFUSALS[2]}'))), False)
+    seal599 = lambda msg: json.dumps({'message': msg}) + '\nkt-sql: HTTP 599\n'
+    p599 = 'nas-sql: transport failure (exit 3): psql: ERROR:  P0001: ' + SEAL_TEXT + '\nCONTEXT:  PL/pgSQL function pg_temp_3.r4272_seal_fn() line 3 at RAISE\nLOCATION:  exec_stmt_raise, pl_exec.c:3911'
+    case('probe: the seal at commit, exit-3 shape (HTTP 599)', all_ok(read_probe(seal599(p599))), True)
+    case('probe: exit 2 with the seal text', all_ok(read_probe(seal599(p599.replace('(exit 3)', '(exit 2)')))), False)
+    case('probe: exit 3 without psql: ERROR', all_ok(read_probe(seal599(p599.replace('psql: ERROR:  ', '', 1)))), False)
+    case('probe: exit 3 with the seal text and R4272_REFUSED', all_ok(read_probe(seal599(p599 + '\n' + REFUSED_TAG + 'seal: x'))), False)
+    case('probe: the old transport shape (HTTP 599)', all_ok(read_probe(seal599('nas-sql: transport failure (exit 255): ssh: connect to host: Connection refused'))), False)
+    case('probe: empty answer', all_ok(read_probe('')), False)
+    case('probe: HTTP 200 is still STOP', read_probe(answer({}, '200'))[0][1] == STOP, True)
     case('probe: refused at arming', all_ok(read_probe(pw(f'Failed to run sql query: ERROR:  P0001: {REFUSED_TAG}seal: permission denied'))), False)
     case('probe: seal fired at arming (R4272_REFUSED seal: R4272_SEAL)', all_ok(read_probe(pw(f'Failed to run sql query: ERROR:  P0001: {REFUSED_TAG}seal: {SEAL_TEXT}'))), False)
     case('probe: transport failure', all_ok(read_probe(answer({}, '599'))), False)
