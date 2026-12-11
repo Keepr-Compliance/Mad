@@ -1245,8 +1245,10 @@ def read_probe(raw):
     if code != '400' or not isinstance(obj, dict) or not isinstance(obj.get('message'), str):
         return [(False, 'answer', f'unknown answer shape (status {code})')]
     msg = obj['message']
-    if SEAL_TEXT in msg:
+    if SEAL_TEXT in msg and REFUSED_TAG.strip() not in msg:
         return [(True, 'seal', 'the commit was refused by the seal, as predicted: ' + msg[:300])]
+    if SEAL_TEXT in msg:
+        return [(False, 'answer', 'the seal fired while it was being ARMED (refused at arming), not at commit: ' + msg[:300])]
     return [(False, 'answer', 'an error that is not the seal: ' + msg[:600])]
 
 
@@ -2613,6 +2615,7 @@ def selftest(green_ok=False):
     case('probe: another error', all_ok(read_probe(pw('Failed to run sql query: ERROR:  42601: syntax error at or near "x"'))), False)
     case('probe: refused by the guard', all_ok(read_probe(pw(f'Failed to run sql query: ERROR:  P0001: {REFUSED_TAG}{GUARD_REFUSALS[2]}'))), False)
     case('probe: refused at arming', all_ok(read_probe(pw(f'Failed to run sql query: ERROR:  P0001: {REFUSED_TAG}seal: permission denied'))), False)
+    case('probe: seal fired at arming (R4272_REFUSED seal: R4272_SEAL)', all_ok(read_probe(pw(f'Failed to run sql query: ERROR:  P0001: {REFUSED_TAG}seal: {SEAL_TEXT}'))), False)
     case('probe: transport failure', all_ok(read_probe(answer({}, '599'))), False)
     case('c0: an answer carrying R4272_SEAL is STOP', read_call('c0', seal_ans)[0][1] == STOP and not all_ok(read_call('c0', seal_ans)), True)
     case('c0: old-desktop probe as another user', all_ok(read_call('c0', answer(edit(g0, 'odprobe', lambda s: s['v'].update(user_after='authenticated'))))), False)
