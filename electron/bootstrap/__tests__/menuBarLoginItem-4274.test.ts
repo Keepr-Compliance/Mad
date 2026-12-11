@@ -56,6 +56,7 @@ class MockTray {
     mockState.trays.push(this);
   }
   setToolTip() {}
+  setIgnoreDoubleClickEvents() {}
   on(ev: string, l: () => void) {
     (this.listeners[ev] ??= []).push(l);
   }
@@ -259,7 +260,7 @@ describe("the menu-bar item", () => {
     expect(c.d.loginItem.set).not.toHaveBeenCalled();
   });
 
-  it("C2: a stale tick (removed in System Settings, no refresh) unticked by the person → switched OFF, then re-read", async () => {
+  it("C2: a tick drawn on, removed in System Settings, unticked by the person → switched OFF, then re-read", async () => {
     const h = await world();
     const c = controller(h);
     installMenuBar({ createWindow: jest.fn() });

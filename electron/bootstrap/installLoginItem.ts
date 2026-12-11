@@ -90,7 +90,7 @@ function emitChanged(): void {
   }
 }
 
-/** The menu bar re-reads its "open at login" item when this fires (after a switch or an answered question). */
+/** Fires after a switch or an answered question (the menu bar reads the item again at its next opening). */
 export function onOpenAtLoginChanged(listener: () => void): () => void {
   changeListeners.add(listener);
   return () => changeListeners.delete(listener);

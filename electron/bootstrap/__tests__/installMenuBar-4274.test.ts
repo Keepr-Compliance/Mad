@@ -27,6 +27,7 @@ class MockTray {
   setToolTip(t: string) {
     this.tooltip = t;
   }
+  setIgnoreDoubleClickEvents() {}
   on(ev: string, l: () => void) {
     (this.listeners[ev] ??= []).push(l);
   }

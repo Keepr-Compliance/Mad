@@ -84,7 +84,7 @@ function runAction(action: MenuBarAction, scheduler: BackgroundSyncScheduler, de
     else if (isWindowLocked()) return;
     else if (action === "check-now") scheduler.checkNow();
     else if (action === "install-update") installDownloadedUpdate();
-    // The checkbox's new checked value is the person's choice; it is applied, then the tick is re-read.
+    // `checked` is the person's choice (the opposite of the drawn tick); the next opening reads the tick again.
     else if (action === "toggle-open-at-login") toggleOpenAtLoginFromMenu(checked);
   } catch {
     void logService.warn("[MenuBar] action failed", MODULE, { action });
@@ -179,6 +179,8 @@ function refresh(scheduler: BackgroundSyncScheduler, deps: MenuBarDeps): void {
       }
       tray = new Tray(image);
       tray.setToolTip(MENU_BAR_TEXT.tooltip);
+      // Every click is a click: a quick second click must open the menu too, not arrive as a double-click.
+      tray.setIgnoreDoubleClickEvents(true);
       const open = () => openMenu(scheduler, deps);
       tray.on("click", open);
       tray.on("right-click", open);
