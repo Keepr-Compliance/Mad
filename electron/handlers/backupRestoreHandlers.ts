@@ -18,6 +18,7 @@ import {
 } from "../services/sqliteBackupService";
 import { wrapHandler } from "../utils/wrapHandler";
 import { windowLockCount } from "../services/windowLock/lockState";
+import { showSaveRefusedByLock } from "../services/windowLock/lockRefusalNotice";
 
 /**
  * Register backup/restore IPC handlers
@@ -51,6 +52,7 @@ export function registerBackupRestoreHandlers(): void {
     }
     // BACKLOG-4274 (L2a): the window was locked while the dialog was open: nothing is written.
     if (windowLockCount() !== lockCountAtOpen) {
+      showSaveRefusedByLock(focusedWindow); // BACKLOG-4274 (F2)
       return { success: false, cancelled: true };
     }
 

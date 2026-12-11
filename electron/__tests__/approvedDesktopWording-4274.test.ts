@@ -11,6 +11,7 @@ import path from "node:path";
 import { MENU_BAR_TEXT } from "../bootstrap/menuBarText";
 import { LOCK_SCREEN_TEXT } from "../../src/components/lockScreen/lockScreenText";
 import { KEEPR_CLOUD_COPY } from "../../src/components/settings/cloudSync/keeprCloudCopy";
+import { LOCK_REFUSED_SAVE_TEXT } from "../services/windowLock/lockRefusalText";
 
 const ROOT = path.resolve(__dirname, "../..");
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
@@ -65,6 +66,10 @@ describe("approved desktop wording (BACKLOG-4274)", () => {
     const src = read("src/components/settings/TroubleshootingSettings.tsx");
     const headers = [...src.matchAll(/<h4 className="[^"]*">\s*([\s\S]*?)\s*<\/h4>/g)].map((m) => m[1]);
     expect(headers).toEqual(['{savingLog ? "Saving diagnostic log…" : "Save diagnostic log"}', "Reset app data", "Uninstall Keepr"]);
+  });
+
+  it("a save refused because the window locked while the save box was open (F2)", () => {
+    expect(LOCK_REFUSED_SAVE_TEXT).toBe("Not saved. Keepr locked while the save box was open.");
   });
 
   it("Keepr Cloud card on a second computer: the added line", () => {

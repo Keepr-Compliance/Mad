@@ -9,6 +9,7 @@
  */
 import { render, screen, act, fireEvent, waitFor } from "@testing-library/react";
 import { LockScreen } from "../LockScreen";
+import Login from "../../Login";
 import { LOCK_SCREEN_TEXT } from "../lockScreenText";
 
 type Handler<T> = (d: T) => void;
@@ -82,4 +83,13 @@ it("S5 Sign in opens the browser sign-in with no argument", async () => {
   fireEvent.click(screen.getByText("Sign in"));
   await waitFor(() => expect(openAuthInBrowser).toHaveBeenCalledTimes(1));
   expect(openAuthInBrowser).toHaveBeenCalledWith();
+});
+
+// BACKLOG-4274 (F5): the "Desktop" eyebrow belongs to the sign-in screen only.
+it("S6 the lock screen has no \"Desktop\" eyebrow; the sign-in screen still has it", () => {
+  const { unmount } = render(<LockScreen />);
+  expect(screen.queryByText("Desktop")).toBeNull();
+  unmount();
+  render(<Login onLoginSuccess={() => undefined} />);
+  expect(screen.getByText("Desktop")).toBeInTheDocument();
 });
