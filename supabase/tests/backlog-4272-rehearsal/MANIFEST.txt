@@ -142,14 +142,14 @@ the post-checks embedded: 29 files; P1 hits 0 []; P2 hits 0 []; top-level transa
 20261203110000 | mcp_connections | mcp_connections_scope_max_fixed | BEFORE UPDATE
 
 ## outputs
-PREDICTIONS.txt | 0b1462900a82370660b42ad7eadf5c60 | 107422 bytes
-c0-structure.sql | 97d66c002259e150067c0d290d0a938b | 623792 bytes | projected wall 2 s at the stage-4257 rate (UNTRACED; upper bound x5)
-c1-block-b.sql | 0b70d4a2688e82520ebe5017b1e63ff0 | 845332 bytes | projected wall 3 s at the stage-4257 rate (UNTRACED; upper bound x5)
-c2-block-c.sql | 17f6c1e53d3915f8746f5a47c19d632e | 1758244 bytes | projected wall 6 s at the stage-4257 rate (UNTRACED; upper bound x5)
-c3-block-d.sql | 207c627d03a44fa0780da5057a0d1457 | 1616480 bytes | projected wall 5 s at the stage-4257 rate (UNTRACED; upper bound x5)
-c4-block-e.sql | 058a08fdb2246f6dcfc324faae618861 | 2558168 bytes | projected wall 8 s at the stage-4257 rate (UNTRACED; upper bound x5)
-c4a-block-e1.sql | 5ba0aa398f98674e63a10dfb8bb186d1 | 1718508 bytes | projected wall 6 s at the stage-4257 rate (UNTRACED; upper bound x5)
-c4b-block-e2.sql | 0ef961139fa31a778fa0e3eb70f17f34 | 2409874 bytes | projected wall 8 s at the stage-4257 rate (UNTRACED; upper bound x5)
+PREDICTIONS.txt | 0a05ad8994af499cc38ad4b47dcb2286 | 111029 bytes
+c0-structure.sql | e42f85db09ff4ff19652c126b668a612 | 625672 bytes | projected wall 2 s at the stage-4257 rate (UNTRACED; upper bound x5)
+c1-block-b.sql | 2e03511b707152d2365d99a1fa6f3dc1 | 847212 bytes | projected wall 3 s at the stage-4257 rate (UNTRACED; upper bound x5)
+c2-block-c.sql | ef0f71b33f534ef6500903e31a54be73 | 1760124 bytes | projected wall 6 s at the stage-4257 rate (UNTRACED; upper bound x5)
+c3-block-d.sql | 4f6ee93daaec7d4a0f505c0ea4c3ec36 | 1618360 bytes | projected wall 5 s at the stage-4257 rate (UNTRACED; upper bound x5)
+c4-block-e.sql | 659a0ae3e7db27c33160686c2a0f44a2 | 2560048 bytes | projected wall 8 s at the stage-4257 rate (UNTRACED; upper bound x5)
+c4a-block-e1.sql | f1fa8c64082f4d24486c5e125f769c87 | 1720388 bytes | projected wall 6 s at the stage-4257 rate (UNTRACED; upper bound x5)
+c4b-block-e2.sql | c872b73c2627034d5da76c0fb341f6aa | 2411754 bytes | projected wall 8 s at the stage-4257 rate (UNTRACED; upper bound x5)
 s1/s1-a4-counts.sql | 122946e5b15dbf08ad1a1266ee1c12b2 | 2266 bytes
 s1/s1-postcheck-20261117120000.sql | 08c77a896bf86d44d2db6ef8b8f32c36 | 12748 bytes
 s1/s1-postcheck-20261118100000.sql | d711cc0a1b34e6ad3f8c36ffdc84b08e | 20721 bytes
@@ -180,6 +180,7 @@ s1/s1-postcheck-20261209110000.sql | d1ea15c5b9109c70aacc2f5b434c6875 | 26954 by
 s1/s1-postcheck-20261210100000.sql | 86923d6404c6f345699c716253bbb201 | 26243 bytes
 s1/s1-postcheck-final-4268.sql | b216fcc960e4bf5e004c4dc6c2add3a0 | 187579 bytes
 s1/s1-postcheck-final.sql | 2eeb58d1fbc6eb17475a23d444f69581 | 91162 bytes
+seal-probe.sql | 40f3b62ec67a83c12af92ba0de575a18 | 2822 bytes | projected wall 0 s at the stage-4257 rate (UNTRACED; upper bound x5)
 s1 source | s1/s1-postcheck-20261117120000.sql | supabase/tests/backlog-4257-prod/postcheck-20261117120000.sql | 6d36eb76b6afa488668b6d229c58fea2
 s1 source | s1/s1-postcheck-20261118100000.sql | supabase/tests/backlog-4263-prod/postcheck-20261118100000.sql | 4e9a26fbd6b9cf5ae2ea24ebd53fa288
 s1 source | s1/s1-postcheck-20261118110000.sql | supabase/tests/backlog-4263-prod/postcheck-20261118110000.sql | 964a5a37ac2368780bba8e4b97cd1779

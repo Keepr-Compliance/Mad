@@ -11,9 +11,9 @@
 # file's own post-check, the object's md5 against the migration that wrote it, gen.py re-derivation -- before any kit
 # file changes. A green at stage k is the evidence this rehearsal exists for.
 
-== c0 (c0-structure.sql, md5 97d66c002259e150067c0d290d0a938b, 623792 bytes; predicted answer about 16600 bytes)
+== c0 (c0-structure.sql, md5 e42f85db09ff4ff19652c126b668a612, 625672 bytes; predicted answer about 16600 bytes)
    checks: the structure: chain, base fixes and the baseline read, with controls D0 (sender body) and D6 (line 9 applied) and the old-desktop fixture probe; no apply
-   init         limits and start :: exact={"user": "postgres", "session_user": "postgres", "lock_timeout": "3s", "statement_timeout": "2min", "client_connection_check_interval": "2s", "transaction_timeout": "0"}; measure=["db_bytes", "wal_lsn", "wal_dir_bytes", "server", "search_path", "search_path_schemas"]
+   init         limits and start :: exact={"user": "postgres", "session_user": "postgres", "lock_timeout": "3s", "statement_timeout": "2min", "client_connection_check_interval": "2s", "transaction_timeout": "0", "seal": "armed", "seal_read": {"triggers": 1, "deferrable": true, "initdeferred": true, "enabled": "A", "constraint": true, "fn_in_pg_temp": true, "rows": 1}}; measure=["db_bytes", "wal_lsn", "wal_dir_bytes", "server", "search_path", "search_path_schemas"]
    bf0_counts   base fix 0: row counts before the deletes :: measure_all=true
    bf0          bf0 :: r="ok"
    ch01         chain 01: supabase/tests/backlog-4273-req/rollback-20261207100000.sql :: r="ok"
@@ -51,15 +51,15 @@
    bf2_after    base fix 2: sender body after :: exact={"md5": "8cd72ab815f240b3dc5609ec960332a7"}; same_as=["bf2_before", "acl"]
    bf2          bf2 :: r="ok"
    bf3          bf3 :: r="ok"
-   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true; named_exact={"vault_erase_url_present": false}
+   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true; named_exact={"vault_erase_url_present": false}; named_set={"cron": ["billing-drain-live | * * * * * | active", "cleanup-expired-token-claims | */5 * * * * | active", "purge-audit-log-pii | 23 * * * * | active", "purge-expired-support-attachments | 17 * * * * | active", "purge-learn-pilot-reports | 17 4 * * * | active", "submission-sweep | 41 * * * * | active"]}
    d0           control D0: sender body back to the repository text :: control={"before": "8cd72ab815f240b3dc5609ec960332a7", "applied": "3a462edfc7f468ef474f046088e29f00", "after": "8cd72ab815f240b3dc5609ec960332a7"}; base_red=["F3 _sender_rule_set_invalid: want 8cd72ab815f240b3dc5609ec960332a7, got 3a462edfc7f468ef474f046088e29f00"]
    d6           control D6: line 9 applied in a sub-transaction :: control={"before": "0", "applied": "1", "after": "0"}; base_red=["R2a feature_definitions rows with key cloud_autosave, cloud_autosave_assignable or beta_updates: want 0, got 2", "R3 ledger rows naming one of the 35: want 0, got 1 (20261112180000)"]
    odprobe      old-desktop fixture probe (fixtures and the old call only) :: od={"md5_before": "18168cc44ba03fadbd0de896e59806ea", "md5_after": "18168cc44ba03fadbd0de896e59806ea", "user_before": "postgres", "user_inside": "authenticated", "user_after": "postgres", "error": null}; measure=["answer_old", "feature", "replication_role", "rows_old_counts"]; predicted_answer={"checklists": 2, "items": 3, "links": 3, "members": 5, "dropped_members": 1, "dropped_links": 0, "carry": {"status": "done", "carried": 1, "cleared": 0, "removed": 0, "unavailable": null}}
    measure      size and WAL at the end of the call :: measure_all=true
 
-== c1 (c1-block-b.sql, md5 0b70d4a2688e82520ebe5017b1e63ff0, 845332 bytes; predicted answer about 20200 bytes)
+== c1 (c1-block-b.sql, md5 2e03511b707152d2365d99a1fa6f3dc1, 847212 bytes; predicted answer about 20200 bytes)
    checks: block B: lines 8-20, each applied then post-checked; control D5 before line 20
-   init         limits and start :: exact={"user": "postgres", "session_user": "postgres", "lock_timeout": "3s", "statement_timeout": "2min", "client_connection_check_interval": "2s", "transaction_timeout": "0"}; measure=["db_bytes", "wal_lsn", "wal_dir_bytes", "server", "search_path", "search_path_schemas"]
+   init         limits and start :: exact={"user": "postgres", "session_user": "postgres", "lock_timeout": "3s", "statement_timeout": "2min", "client_connection_check_interval": "2s", "transaction_timeout": "0", "seal": "armed", "seal_read": {"triggers": 1, "deferrable": true, "initdeferred": true, "enabled": "A", "constraint": true, "fn_in_pg_temp": true, "rows": 1}}; measure=["db_bytes", "wal_lsn", "wal_dir_bytes", "server", "search_path", "search_path_schemas"]
    bf0_counts   base fix 0: row counts before the deletes :: measure_all=true
    bf0          bf0 :: r="ok"
    ch01         chain 01: supabase/tests/backlog-4273-req/rollback-20261207100000.sql :: r="ok"
@@ -97,7 +97,7 @@
    bf2_after    base fix 2: sender body after :: exact={"md5": "8cd72ab815f240b3dc5609ec960332a7"}; same_as=["bf2_before", "acl"]
    bf2          bf2 :: r="ok"
    bf3          bf3 :: r="ok"
-   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true; named_exact={"vault_erase_url_present": false}
+   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true; named_exact={"vault_erase_url_present": false}; named_set={"cron": ["billing-drain-live | * * * * * | active", "cleanup-expired-token-claims | */5 * * * * | active", "purge-audit-log-pii | 23 * * * * | active", "purge-expired-support-attachments | 17 * * * * | active", "purge-learn-pilot-reports | 17 4 * * * | active", "submission-sweep | 41 * * * * | active"]}
    a08          a08 :: r="ok"
    s08          stage 8 (20261112170000) :: stage="unproven"
    a09          a09 :: r="ok"
@@ -121,9 +121,9 @@
    s20          stage 20 (20261117120000) :: stage="green"
    measure      size and WAL at the end of the call :: measure_all=true
 
-== c2 (c2-block-c.sql, md5 17f6c1e53d3915f8746f5a47c19d632e, 1758244 bytes; predicted answer about 24400 bytes)
+== c2 (c2-block-c.sql, md5 ef0f71b33f534ef6500903e31a54be73, 1760124 bytes; predicted answer about 24400 bytes)
    checks: block C: lines 8-20 applied; lines 21-30 each applied then post-checked; control D3 after line 23; postcheck-final.sql after line 30; control D4
-   init         limits and start :: exact={"user": "postgres", "session_user": "postgres", "lock_timeout": "3s", "statement_timeout": "2min", "client_connection_check_interval": "2s", "transaction_timeout": "0"}; measure=["db_bytes", "wal_lsn", "wal_dir_bytes", "server", "search_path", "search_path_schemas"]
+   init         limits and start :: exact={"user": "postgres", "session_user": "postgres", "lock_timeout": "3s", "statement_timeout": "2min", "client_connection_check_interval": "2s", "transaction_timeout": "0", "seal": "armed", "seal_read": {"triggers": 1, "deferrable": true, "initdeferred": true, "enabled": "A", "constraint": true, "fn_in_pg_temp": true, "rows": 1}}; measure=["db_bytes", "wal_lsn", "wal_dir_bytes", "server", "search_path", "search_path_schemas"]
    bf0_counts   base fix 0: row counts before the deletes :: measure_all=true
    bf0          bf0 :: r="ok"
    ch01         chain 01: supabase/tests/backlog-4273-req/rollback-20261207100000.sql :: r="ok"
@@ -161,7 +161,7 @@
    bf2_after    base fix 2: sender body after :: exact={"md5": "8cd72ab815f240b3dc5609ec960332a7"}; same_as=["bf2_before", "acl"]
    bf2          bf2 :: r="ok"
    bf3          bf3 :: r="ok"
-   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true; named_exact={"vault_erase_url_present": false}
+   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true; named_exact={"vault_erase_url_present": false}; named_set={"cron": ["billing-drain-live | * * * * * | active", "cleanup-expired-token-claims | */5 * * * * | active", "purge-audit-log-pii | 23 * * * * | active", "purge-expired-support-attachments | 17 * * * * | active", "purge-learn-pilot-reports | 17 4 * * * | active", "submission-sweep | 41 * * * * | active"]}
    pa08         pa08 :: r="ok"
    pa09         pa09 :: r="ok"
    pa10         pa10 :: r="ok"
@@ -206,9 +206,9 @@
    d4           control D4: public.cloud_tombstone(uuid,uuid,text,uuid[]) body changed, supabase/tests/backlog-4263-prod/postcheck-final.sql red on one line :: control={"before": "d687b1d11184ec4ebb519d12935b5fd1", "applied": "44e20bcf0af4d320389c4aab9c7df5d8", "after": "d687b1d11184ec4ebb519d12935b5fd1"}; pc_red=["invalid input syntax for type integer: \"POSTCHECK final FAILED: function cloud_tombstone(uuid,uuid,text,uuid[]) md5: want d687b1d11184ec4ebb519d12935b5fd1, got 44e20bcf0af4d320389c4aab9c7df5d8 || REPORT ONLY: ", "pfinal"]
    measure      size and WAL at the end of the call :: measure_all=true
 
-== c3 (c3-block-d.sql, md5 207c627d03a44fa0780da5057a0d1457, 1616480 bytes; predicted answer about 22800 bytes)
+== c3 (c3-block-d.sql, md5 4f6ee93daaec7d4a0f505c0ea4c3ec36, 1618360 bytes; predicted answer about 22800 bytes)
    checks: block D: lines 8-30 applied; the old-desktop stage with M1-M3; lines 31-33 each applied then post-checked; control D1; the vault step; line 34
-   init         limits and start :: exact={"user": "postgres", "session_user": "postgres", "lock_timeout": "3s", "statement_timeout": "2min", "client_connection_check_interval": "2s", "transaction_timeout": "0"}; measure=["db_bytes", "wal_lsn", "wal_dir_bytes", "server", "search_path", "search_path_schemas"]
+   init         limits and start :: exact={"user": "postgres", "session_user": "postgres", "lock_timeout": "3s", "statement_timeout": "2min", "client_connection_check_interval": "2s", "transaction_timeout": "0", "seal": "armed", "seal_read": {"triggers": 1, "deferrable": true, "initdeferred": true, "enabled": "A", "constraint": true, "fn_in_pg_temp": true, "rows": 1}}; measure=["db_bytes", "wal_lsn", "wal_dir_bytes", "server", "search_path", "search_path_schemas"]
    bf0_counts   base fix 0: row counts before the deletes :: measure_all=true
    bf0          bf0 :: r="ok"
    ch01         chain 01: supabase/tests/backlog-4273-req/rollback-20261207100000.sql :: r="ok"
@@ -246,7 +246,7 @@
    bf2_after    base fix 2: sender body after :: exact={"md5": "8cd72ab815f240b3dc5609ec960332a7"}; same_as=["bf2_before", "acl"]
    bf2          bf2 :: r="ok"
    bf3          bf3 :: r="ok"
-   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true; named_exact={"vault_erase_url_present": false}
+   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true; named_exact={"vault_erase_url_present": false}; named_set={"cron": ["billing-drain-live | * * * * * | active", "cleanup-expired-token-claims | */5 * * * * | active", "purge-audit-log-pii | 23 * * * * | active", "purge-expired-support-attachments | 17 * * * * | active", "purge-learn-pilot-reports | 17 4 * * * | active", "submission-sweep | 41 * * * * | active"]}
    pa08         pa08 :: r="ok"
    pa09         pa09 :: r="ok"
    pa10         pa10 :: r="ok"
@@ -283,9 +283,9 @@
    s34          stage 34 (20261123120000) :: stage="green"
    measure      size and WAL at the end of the call :: measure_all=true
 
-== c4 (c4-block-e.sql, md5 058a08fdb2246f6dcfc324faae618861, 2558168 bytes; predicted answer about 28600 bytes)
+== c4 (c4-block-e.sql, md5 659a0ae3e7db27c33160686c2a0f44a2, 2560048 bytes; predicted answer about 28600 bytes)
    checks: block E: lines 8-34 applied; lines 35-40 each applied then post-checked; control D2; lines 41-46; postcheck-final-4268.sql and the 20261117120000 post-check
-   init         limits and start :: exact={"user": "postgres", "session_user": "postgres", "lock_timeout": "3s", "statement_timeout": "2min", "client_connection_check_interval": "2s", "transaction_timeout": "0"}; measure=["db_bytes", "wal_lsn", "wal_dir_bytes", "server", "search_path", "search_path_schemas"]
+   init         limits and start :: exact={"user": "postgres", "session_user": "postgres", "lock_timeout": "3s", "statement_timeout": "2min", "client_connection_check_interval": "2s", "transaction_timeout": "0", "seal": "armed", "seal_read": {"triggers": 1, "deferrable": true, "initdeferred": true, "enabled": "A", "constraint": true, "fn_in_pg_temp": true, "rows": 1}}; measure=["db_bytes", "wal_lsn", "wal_dir_bytes", "server", "search_path", "search_path_schemas"]
    bf0_counts   base fix 0: row counts before the deletes :: measure_all=true
    bf0          bf0 :: r="ok"
    ch01         chain 01: supabase/tests/backlog-4273-req/rollback-20261207100000.sql :: r="ok"
@@ -323,7 +323,7 @@
    bf2_after    base fix 2: sender body after :: exact={"md5": "8cd72ab815f240b3dc5609ec960332a7"}; same_as=["bf2_before", "acl"]
    bf2          bf2 :: r="ok"
    bf3          bf3 :: r="ok"
-   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true; named_exact={"vault_erase_url_present": false}
+   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true; named_exact={"vault_erase_url_present": false}; named_set={"cron": ["billing-drain-live | * * * * * | active", "cleanup-expired-token-claims | */5 * * * * | active", "purge-audit-log-pii | 23 * * * * | active", "purge-expired-support-attachments | 17 * * * * | active", "purge-learn-pilot-reports | 17 4 * * * | active", "submission-sweep | 41 * * * * | active"]}
    pa08         pa08 :: r="ok"
    pa09         pa09 :: r="ok"
    pa10         pa10 :: r="ok"
@@ -389,9 +389,9 @@
    p20again     post-check supabase/tests/backlog-4257-prod/postcheck-20261117120000.sql :: pc_ok=true
    measure      size and WAL at the end of the call :: measure_all=true
 
-== c4a (c4a-block-e1.sql, md5 5ba0aa398f98674e63a10dfb8bb186d1, 1718508 bytes; predicted answer about 24400 bytes)
+== c4a (c4a-block-e1.sql, md5 f1fa8c64082f4d24486c5e125f769c87, 1720388 bytes; predicted answer about 24400 bytes)
    checks: block E, first half: lines 8-34 applied; lines 35-40 each applied then post-checked
-   init         limits and start :: exact={"user": "postgres", "session_user": "postgres", "lock_timeout": "3s", "statement_timeout": "2min", "client_connection_check_interval": "2s", "transaction_timeout": "0"}; measure=["db_bytes", "wal_lsn", "wal_dir_bytes", "server", "search_path", "search_path_schemas"]
+   init         limits and start :: exact={"user": "postgres", "session_user": "postgres", "lock_timeout": "3s", "statement_timeout": "2min", "client_connection_check_interval": "2s", "transaction_timeout": "0", "seal": "armed", "seal_read": {"triggers": 1, "deferrable": true, "initdeferred": true, "enabled": "A", "constraint": true, "fn_in_pg_temp": true, "rows": 1}}; measure=["db_bytes", "wal_lsn", "wal_dir_bytes", "server", "search_path", "search_path_schemas"]
    bf0_counts   base fix 0: row counts before the deletes :: measure_all=true
    bf0          bf0 :: r="ok"
    ch01         chain 01: supabase/tests/backlog-4273-req/rollback-20261207100000.sql :: r="ok"
@@ -429,7 +429,7 @@
    bf2_after    base fix 2: sender body after :: exact={"md5": "8cd72ab815f240b3dc5609ec960332a7"}; same_as=["bf2_before", "acl"]
    bf2          bf2 :: r="ok"
    bf3          bf3 :: r="ok"
-   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true; named_exact={"vault_erase_url_present": false}
+   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true; named_exact={"vault_erase_url_present": false}; named_set={"cron": ["billing-drain-live | * * * * * | active", "cleanup-expired-token-claims | */5 * * * * | active", "purge-audit-log-pii | 23 * * * * | active", "purge-expired-support-attachments | 17 * * * * | active", "purge-learn-pilot-reports | 17 4 * * * | active", "submission-sweep | 41 * * * * | active"]}
    pa08         pa08 :: r="ok"
    pa09         pa09 :: r="ok"
    pa10         pa10 :: r="ok"
@@ -474,9 +474,9 @@
    s40          stage 40 (20261123180000) :: stage="green"
    measure      size and WAL at the end of the call :: measure_all=true
 
-== c4b (c4b-block-e2.sql, md5 0ef961139fa31a778fa0e3eb70f17f34, 2409874 bytes; predicted answer about 26200 bytes)
+== c4b (c4b-block-e2.sql, md5 c872b73c2627034d5da76c0fb341f6aa, 2411754 bytes; predicted answer about 26200 bytes)
    checks: block E, second half: lines 8-40 applied; control D2; lines 41-46 each applied then post-checked; postcheck-final-4268.sql and the 20261117120000 post-check
-   init         limits and start :: exact={"user": "postgres", "session_user": "postgres", "lock_timeout": "3s", "statement_timeout": "2min", "client_connection_check_interval": "2s", "transaction_timeout": "0"}; measure=["db_bytes", "wal_lsn", "wal_dir_bytes", "server", "search_path", "search_path_schemas"]
+   init         limits and start :: exact={"user": "postgres", "session_user": "postgres", "lock_timeout": "3s", "statement_timeout": "2min", "client_connection_check_interval": "2s", "transaction_timeout": "0", "seal": "armed", "seal_read": {"triggers": 1, "deferrable": true, "initdeferred": true, "enabled": "A", "constraint": true, "fn_in_pg_temp": true, "rows": 1}}; measure=["db_bytes", "wal_lsn", "wal_dir_bytes", "server", "search_path", "search_path_schemas"]
    bf0_counts   base fix 0: row counts before the deletes :: measure_all=true
    bf0          bf0 :: r="ok"
    ch01         chain 01: supabase/tests/backlog-4273-req/rollback-20261207100000.sql :: r="ok"
@@ -514,7 +514,7 @@
    bf2_after    base fix 2: sender body after :: exact={"md5": "8cd72ab815f240b3dc5609ec960332a7"}; same_as=["bf2_before", "acl"]
    bf2          bf2 :: r="ok"
    bf3          bf3 :: r="ok"
-   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true; named_exact={"vault_erase_url_present": false}
+   base         baseline read: F1-F8, R1-R3 equal production :: base_red=[]; measure_named=true; named_exact={"vault_erase_url_present": false}; named_set={"cron": ["billing-drain-live | * * * * * | active", "cleanup-expired-token-claims | */5 * * * * | active", "purge-audit-log-pii | 23 * * * * | active", "purge-expired-support-attachments | 17 * * * * | active", "purge-learn-pilot-reports | 17 4 * * * | active", "submission-sweep | 41 * * * * | active"]}
    pa08         pa08 :: r="ok"
    pa09         pa09 :: r="ok"
    pa10         pa10 :: r="ok"
@@ -567,6 +567,9 @@
    pfinal4268   post-check supabase/tests/backlog-4263-prod/postcheck-final-4268.sql :: pc_ok=true
    p20again     post-check supabase/tests/backlog-4257-prod/postcheck-20261117120000.sql :: pc_ok=true
    measure      size and WAL at the end of the call :: measure_all=true
+
+== seal-probe (seal-probe.sql, md5 40f3b62ec67a83c12af92ba0de575a18, 2822 bytes)
+   answer       an error (HTTP 400) whose text carries 'R4272_SEAL: this call never commits' (its commit refused by the seal); HTTP 200 = STOP, the seal does not work; any other error = NOT OK
 
 == s1 (the read-only first pass: not the rehearsal). HTTP 200 with one row is its green; a post-check FAILED error
    is a red. ids = the exact set of MUST HOLD assertions predicted to fail (from the kit model at line 43, plus the

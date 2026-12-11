@@ -8,6 +8,9 @@ baseline read -> the block: apply k, then post-check k at once, for each line of
 sub-transaction that is rolled back -> RAISE 'R4272_RESULT <json>'. Every step runs in its own top-level DO block with
 its own handler (query_canceled and OTHERS), so a failed step is recorded and the report still comes back.
 
+The first statement of every call is the commit seal: a deferred constraint trigger on a temporary table that fails
+any commit; init reads it back and refuses unless it is armed. seal-probe.sql arms the same seal with no final RAISE.
+
 Files written (do not hand-edit them):
   c0-structure.sql    chain, base fixes, baseline read, controls D0 and D6, the old-desktop fixture probe; no apply
   c1-block-b.sql      lines 8-20 each applied then post-checked (post-checks of 8-19: from the held-files kit when
@@ -16,6 +19,7 @@ Files written (do not hand-edit them):
   c3-block-d.sql      lines 8-30 applied; the old-desktop stage (M1-M3); lines 31-33; D1; vault step; line 34
   c4-block-e.sql      lines 8-34 applied; lines 35-40; D2; lines 41-46; postcheck-final-4268.sql; the 4257 post-check
   c4a-block-e1.sql, c4b-block-e2.sql   C4 split in two (sent instead of C4 only when the projection rule says so)
+  seal-probe.sql      the guard, the limits and the calls' seal, no final RAISE: its commit must fail with R4272_SEAL
   s1/s1-*.sql         the read-only first pass: each post-check as it is, behind the dry-run guard, read only
   MANIFEST.txt        every embedded input: path, original md5, embedded md5, stripped lines; every output's md5 and size
   PREDICTIONS.txt     per call and stage: green / red with the exact text / MEASURE with the predicted text
@@ -31,6 +35,7 @@ Usage:
   python3 gen.py read <call> <answer>     read a call's answer (c0 c1 c2 c3 c4 c4a c4b); prints OK / NOT OK lines;
                                           exit 0 only when every line is OK
   python3 gen.py read-s1 <label> <answer> read one first-pass answer (label = the file name without .sql)
+  python3 gen.py read-probe <answer>      read the answer of seal-probe.sql (the seal measured on the server)
 """
 import hashlib
 import json
@@ -161,6 +166,8 @@ CRON6 = [('billing-drain-live', '* * * * *', None, None),
          ('submission-sweep', '41 * * * *', 'supabase/migrations/20261004232511_backlog_3726_submission_sweep_schedule.sql',
           'SELECT public.submission_sweep_invoke()')]
 STANDIN_COMMAND = 'SELECT 1'
+# the baseline read's named.cron must be exactly these six, all active, nothing else (SF1); derived from CRON6 only
+CRON_WANT = sorted(f'{n} | {s} | active' for n, s, _, _ in CRON6)
 
 SENDER_MIG = 'supabase/migrations/20261107235503_backlog_4175_sender_rule_sets.sql'
 SENDER_HEAD = 'CREATE OR REPLACE FUNCTION public._sender_rule_set_invalid(p JSONB)'
@@ -351,6 +358,50 @@ GUARD_REFUSALS = ['r4272 refuses to run: TEST DATABASE ONLY (production tracker 
                   'r4272 refuses to run: DRY-RUN DATABASE ONLY (dry-run database marker absent)',
                   'r4272 refuses to run: user ']
 
+# The commit seal: the FIRST statement of every rolled-back call (and the last of seal-probe.sql). One top-level DO block
+# whose failure refuses the call (R4272_REFUSED), that creates a temp table, a pg_temp trigger function that raises, a DEFERRABLE INITIALLY DEFERRED
+# constraint trigger on that table (enabled ALWAYS), and inserts one row. The queued deferred event fires at any COMMIT
+# and raises, so the transaction can only end in an error; the call's own final RAISE ends it before any COMMIT.
+SEAL_TAG = 'r4272_seal'
+SEAL_TABLE = 'r4272_seal_t'
+SEAL_FN = 'r4272_seal_fn'
+SEAL_TEXT = 'R4272_SEAL: this call never commits'
+
+
+def seal_block():
+    return f"""DO ${SEAL_TAG}$
+BEGIN
+  BEGIN
+    IF pg_catalog.current_setting('session_replication_role') <> 'origin' THEN
+      RAISE EXCEPTION 'session_replication_role is %', pg_catalog.current_setting('session_replication_role');
+    END IF;
+    CREATE TEMP TABLE {SEAL_TABLE} (n int NOT NULL);
+    CREATE FUNCTION pg_temp.{SEAL_FN}() RETURNS trigger LANGUAGE plpgsql AS $r4272_sealfn$
+BEGIN
+  RAISE EXCEPTION '{SEAL_TEXT}';
+END
+$r4272_sealfn$;
+    CREATE CONSTRAINT TRIGGER {SEAL_TAG} AFTER INSERT ON pg_temp.{SEAL_TABLE} DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pg_temp.{SEAL_FN}();
+    ALTER TABLE pg_temp.{SEAL_TABLE} ENABLE ALWAYS TRIGGER {SEAL_TAG};
+    INSERT INTO pg_temp.{SEAL_TABLE} (n) VALUES (1);
+  EXCEPTION WHEN query_canceled OR OTHERS THEN
+    RAISE EXCEPTION '{REFUSED_TAG}seal: %', SQLERRM;
+  END;
+END
+${SEAL_TAG}$;
+"""
+
+
+# what init reads back about the seal (catalogue only; a queued event is not visible from SQL)
+SEAL_READ = (f"(SELECT pg_catalog.jsonb_build_object('triggers', count(*), "
+             f"'deferrable', coalesce(bool_and(t.tgdeferrable), false), 'initdeferred', coalesce(bool_and(t.tginitdeferred), false), "
+             f"'enabled', coalesce(pg_catalog.string_agg(t.tgenabled::text, ','), ''), 'constraint', coalesce(bool_and(t.tgconstraint <> 0), false), "
+             f"'fn_in_pg_temp', coalesce(bool_and(EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid = t.tgfoid AND p.pronamespace = pg_catalog.pg_my_temp_schema() "
+             f"AND p.proname = {lit(SEAL_FN)})), false), "
+             f"'rows', (SELECT count(*) FROM pg_temp.{SEAL_TABLE})) "
+             f"FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('pg_temp.{SEAL_TABLE}'))")
+SEAL_ARMED = {'triggers': 1, 'deferrable': True, 'initdeferred': True, 'enabled': 'A', 'constraint': True, 'fn_in_pg_temp': True, 'rows': 1}
+
 LIMITS = """SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '120s';
 SET LOCAL client_connection_check_interval = '2s';
@@ -359,9 +410,13 @@ SET LOCAL client_connection_check_interval = '2s';
 
 def init_block(call):
     return f"""DO $r4272_init$
-DECLARE wal text;
+DECLARE wal text; seal jsonb;
 BEGIN
   BEGIN
+    seal := {SEAL_READ};
+    IF seal IS DISTINCT FROM {lit(json.dumps(SEAL_ARMED, sort_keys=True))}::jsonb THEN
+      RAISE EXCEPTION 'seal not armed: %', seal::text;
+    END IF;
     CREATE TEMP TABLE r4272_out (o int GENERATED ALWAYS AS IDENTITY, k text PRIMARY KEY, v jsonb NOT NULL) ON COMMIT DROP;
     BEGIN
       wal := (SELECT pg_catalog.sum(w.size)::text FROM pg_catalog.pg_ls_waldir() w);
@@ -375,7 +430,7 @@ BEGIN
                "'wal_dir_bytes', wal, 'server', pg_catalog.current_setting('server_version_num'), "
                "'lock_timeout', pg_catalog.current_setting('lock_timeout'), 'statement_timeout', pg_catalog.current_setting('statement_timeout'), "
                "'client_connection_check_interval', pg_catalog.current_setting('client_connection_check_interval'), "
-               "'transaction_timeout', pg_catalog.current_setting('transaction_timeout', true))")};
+               "'transaction_timeout', pg_catalog.current_setting('transaction_timeout', true), 'seal', 'armed', 'seal_read', seal)")};
   EXCEPTION WHEN query_canceled OR OTHERS THEN
     RAISE EXCEPTION '{REFUSED_TAG}init: %', SQLERRM;
   END;
@@ -1081,7 +1136,7 @@ def d5_block(model):
 
 def build_call(model, call, s):
     """(text, steps) where steps = [(sid, kind, info)] in order"""
-    parts = [header(model, call), LIMITS, guard_block(), init_block(call)]
+    parts = [header(model, call), seal_block(), LIMITS, guard_block(), init_block(call)]
     steps = [('init', 'init', {})]
     parts.append(bf0_block())
     steps += [('bf0_counts', 'bf0_counts', {}), ('bf0', 'ok', {})]
@@ -1154,12 +1209,45 @@ def header(model, call):
              "-- DRY-RUN (NAS) DATABASE ONLY. ONE call, ONE transaction, ending in RAISE: nothing it does is kept. An answer that is",
              "-- not an error means the transaction committed: stop and read the state; never send it again.",
              f"-- Checks: {CALL_WHAT[call]}.",
-             "-- Order: limits -> guard -> capture table -> base fix 0 -> the 30-file rollback chain (newest first) -> base fixes 1-3",
+             "-- Order: seal (a deferred check that fails any commit) -> limits -> guard -> capture table -> base fix 0 -> the 30-file rollback chain (newest first) -> base fixes 1-3",
              "--   -> baseline read" + (" -> controls -> RAISE." if call == 'c0' else " -> the block (apply k, then post-check k at once) -> controls -> RAISE."),
              f"-- Read with: python3 {REL}/gen.py read {call} <answer>   (PREDICTIONS.txt; every embedded file and md5: MANIFEST.txt)",
              "-- A red can mean an inexact rollback file as well as a wrong pin; each red is traced to one or the other before any",
              "-- kit file changes. A green at stage k is the evidence this rehearsal exists for."]
     return '\n'.join(lines) + '\n'
+
+
+# ================================================================================================ the seal probe
+PROBE_FILE = 'seal-probe.sql'
+SEAL_OUTCOME = ('R4272_SEAL: a COMMIT was attempted and refused by the seal; nothing committed. STOP: never re-send, '
+                'read the state')
+
+
+def probe_text():
+    """seal-probe.sql: the guard, the limits and the seal exactly as every call arms it; no final RAISE and no other
+    statement. Its commit must be refused by the seal."""
+    return ('-- seal-probe.sql (generated by ' + REL + '/gen.py; do not hand-edit)\n'
+            '-- DRY-RUN (NAS) DATABASE ONLY. Arms the commit seal exactly as every rehearsal call does and ends there, with no\n'
+            '-- final RAISE: its commit must fail with R4272_SEAL. Only temporary objects are created.\n'
+            '-- Predicted: an error answer carrying R4272_SEAL. A success answer: STOP, the seal does not work.\n'
+            '-- Read with: python3 ' + REL + '/gen.py read-probe <answer>\n'
+            + guard_block() + LIMITS + seal_block())
+
+
+def read_probe(raw):
+    code, obj, probs = envelope(raw)
+    if probs:
+        return [(False, 'answer', x) for x in probs]
+    if code == '200':
+        return [(False, STOP, 'HTTP 200: the probe COMMITTED, so the seal does not work. STOP: send no call')]
+    if code == '599':
+        return [(False, STOP, 'HTTP 599: transport failure. STOP: read the state')]
+    if code != '400' or not isinstance(obj, dict) or not isinstance(obj.get('message'), str):
+        return [(False, 'answer', f'unknown answer shape (status {code})')]
+    msg = obj['message']
+    if SEAL_TEXT in msg:
+        return [(True, 'seal', 'the commit was refused by the seal, as predicted: ' + msg[:300])]
+    return [(False, 'answer', 'an error that is not the seal: ' + msg[:600])]
 
 
 # ================================================================================================ the first pass (S1)
@@ -1290,7 +1378,8 @@ def call_predictions(model, call, steps, s):
     for sid, kind, info in steps:
         if kind == 'init':
             p[sid] = ('limits and start', {'exact': {'user': 'postgres', 'session_user': 'postgres', 'lock_timeout': '3s', 'statement_timeout': '2min',
-                                                     'client_connection_check_interval': '2s', 'transaction_timeout': '0'},
+                                                     'client_connection_check_interval': '2s', 'transaction_timeout': '0',
+                                                     'seal': 'armed', 'seal_read': SEAL_ARMED},
                                            'measure': ['db_bytes', 'wal_lsn', 'wal_dir_bytes', 'server', 'search_path', 'search_path_schemas']})
         elif kind == 'bf0_counts':
             p[sid] = ('base fix 0: row counts before the deletes', {'measure_all': True})
@@ -1302,7 +1391,8 @@ def call_predictions(model, call, steps, s):
             p[sid] = ('base fix 2: sender body after', {'exact': {'md5': SENDER_PROD_MD5}, 'same_as': ('bf2_before', 'acl')})
         elif kind == 'base':
             p[sid] = ('baseline read: F1-F8, R1-R3 equal production', {'base_red': [], 'measure_named': True,
-                                                                        'named_exact': {'vault_erase_url_present': False}})
+                                                                        'named_exact': {'vault_erase_url_present': False},
+                                                                        'named_set': {'cron': CRON_WANT}})
         elif kind == 'd0':
             p[sid] = ('control D0: sender body back to the repository text', {
                 'control': {'before': SENDER_PROD_MD5, 'applied': SENDER_REPO_MD5, 'after': SENDER_PROD_MD5},
@@ -1393,6 +1483,8 @@ def read_call(call, raw, preds=None):
     if code != '400' or not isinstance(obj, dict) or not isinstance(obj.get('message'), str):
         return [(False, 'answer', f'unknown answer shape (status {code})')]
     msg = obj['message']
+    if SEAL_TEXT.split(':')[0] + ':' in msg:
+        return [(False, STOP, SEAL_OUTCOME + ' | ' + msg[:300])]
     if REFUSED_TAG in msg:
         return [(False, 'refused', msg[msg.index(REFUSED_TAG):][:400])]
     i = msg.find(RESULT_TAG)
@@ -1462,6 +1554,16 @@ def judge(sid, label, rule, v, got):
         for k, w in (rule.get('named_exact') or {}).items():
             gv = ((v.get('read') or {}).get('named') or {}).get(k)
             (good if gv == w else bad)(f'{k} = {gv!r} (predicted {w!r})')
+        for k, w in (rule.get('named_set') or {}).items():
+            gv = ((v.get('read') or {}).get('named') or {}).get(k)
+            if not isinstance(gv, list) or not all(isinstance(x, str) for x in gv):
+                bad(f'{k}: not a list of strings: {json.dumps(gv)[:400]}')
+                continue
+            miss, extra = sorted(set(w) - set(gv)), sorted(set(gv) - set(w))
+            dup = len(gv) != len(set(gv))
+            (bad if miss or extra or dup else good)(
+                f'{k}: exactly the {len(w)} predicted, all active' if not (miss or extra or dup)
+                else f'{k}: RED baseline: missing {json.dumps(miss)}, extra {json.dumps(extra)}' + (', duplicates' if dup else ''))
     if 'read_red' in rule:
         rd_ = ((v.get('got') or {}).get('read') or {}).get('red') if 'control' in rule else (v.get('read') or {}).get('red')
         (good if rd_ == rule['read_red'] else bad)(f"red lines {json.dumps(rd_)} (predicted {json.dumps(rule['read_red'])})")
@@ -1685,9 +1787,137 @@ def fragment_problems(name, t):
     return p
 
 
+# the seal rule's own patterns (typed here, not taken from seal_block(), so a changed generator cannot move both sides)
+SEAL_MUST = [r"^DO \$r4272_seal\$\s",
+             r"\bCREATE TEMP TABLE r4272_seal_t \(n int NOT NULL\);",
+             r"\bCREATE FUNCTION pg_temp\.r4272_seal_fn\(\) RETURNS trigger LANGUAGE plpgsql AS \$r4272_sealfn\$\s*BEGIN\s+RAISE EXCEPTION 'R4272_SEAL: this call never commits';\s+END\s+\$r4272_sealfn\$;",
+             r"\bCREATE CONSTRAINT TRIGGER r4272_seal AFTER INSERT ON pg_temp\.r4272_seal_t DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pg_temp\.r4272_seal_fn\(\);",
+             r"\bALTER TABLE pg_temp\.r4272_seal_t ENABLE ALWAYS TRIGGER r4272_seal;",
+             r"\bINSERT INTO pg_temp\.r4272_seal_t \(n\) VALUES \(1\);\s*EXCEPTION WHEN query_canceled OR OTHERS THEN\s*RAISE EXCEPTION 'R4272_REFUSED seal: %', SQLERRM;\s*END;\s*END\s*\$r4272_seal\$$"]
+SET_CONSTRAINTS = re.compile(r'(?i)\bSET\s+CONSTRAINTS?\b')
+DEFERRABLE_RE = re.compile(r'(?i)\bDEFERRABLE\b')
+DISCARD_STMT = re.compile(r'(?i)\bDISCARD\s+(ALL|TEMP|TEMPORARY|PLANS|SEQUENCES)\b')
+SEAL_NAME = re.compile(r'r4272_seal')
+
+
+def seal_problems(name, text):
+    """the seal is the first statement, exactly once, armed by one insert after its deferred constraint trigger; nothing
+    else in the text names it (init's read excepted), fires it early (SET CONSTRAINTS) or drops temp objects (DISCARD)"""
+    p = []
+    st = cs().statements(text)
+    if not st:
+        return [f'{name}: no statements']
+    s0 = st[0]
+    if not s0.startswith('DO $r4272_seal$'):
+        p.append(f"{name}: the first statement is not the seal: {' '.join(s0.split())[:60]}")
+    else:
+        for pat in SEAL_MUST:
+            if not re.search(pat, s0):
+                p.append(f'{name}: seal: missing {pat[:70]}')
+        if s0.count('INSERT INTO') != 1:
+            p.append(f"{name}: seal: {s0.count('INSERT INTO')} inserts (want 1)")
+        if s0.count('EXCEPTION WHEN') != 1:
+            p.append(f"{name}: seal: {s0.count('EXCEPTION WHEN')} handlers (want the one refusing handler)")
+        if RESULT_TAG.strip() in s0:
+            p.append(f'{name}: seal: the seal text holds the result marker')
+        if not (s0.index('CREATE CONSTRAINT TRIGGER') < s0.index('INSERT INTO') if 'CREATE CONSTRAINT TRIGGER' in s0 and 'INSERT INTO' in s0 else False):
+            p.append(f'{name}: seal: the insert does not follow the constraint trigger')
+    init = next((s for s in st if s.startswith('DO $r4272_init$')), None)
+    if init is None:
+        p.append(f'{name}: no init step (the seal read-back)')
+    else:
+        a = init.find("FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('pg_temp.r4272_seal_t')")
+        b = init.find('IF seal IS DISTINCT FROM ')
+        c = init.find("RAISE EXCEPTION 'seal not armed: %'")
+        d = init.find('CREATE TEMP TABLE r4272_out')
+        if not (0 <= a < b < c < d):
+            p.append(f'{name}: init does not read the seal back from pg_trigger and refuse before the capture table')
+        if "'seal', 'armed'" not in init:
+            p.append(f"{name}: init does not record seal: armed")
+    seals = [i for i, s in enumerate(st) if s.startswith('DO $r4272_seal$')]
+    if len(seals) != 1:
+        p.append(f'{name}: {len(seals)} seal statements (want exactly 1)')
+    for i, s in enumerate(st[1:], 1):
+        if SEAL_NAME.search(s) and not s.startswith('DO $r4272_init$'):
+            p.append(f"{name}: statement {i} names the seal: {' '.join(s.split())[:60]}")
+    code = strip_comments(text)
+    for m in SET_CONSTRAINTS.finditer(code):
+        p.append(f'{name}: {m.group(0)!r} in a call')
+    if blocks_before_bf0(st) is False:
+        p.append(f'{name}: the seal is not armed before base fix 0')
+    for m in DISCARD_STMT.finditer(code):
+        p.append(f'{name}: {m.group(0)!r} in a call')
+    return p
+
+
+def blocks_before_bf0(st):
+    """True when the seal statement comes before the bf0 step; None when the text has no bf0"""
+    seal = next((i for i, s in enumerate(st) if s.startswith('DO $r4272_seal$')), None)
+    bf0 = next((i for i, s in enumerate(st) if s.startswith('DO $r4272_bf0$')), None)
+    if bf0 is None:
+        return None
+    return seal is not None and seal < bf0
+
+
+def probe_problems(text, call_seal):
+    """seal-probe.sql: exactly guard, the three limits, the seal byte-identical to the calls'; no result RAISE, nothing
+    else (so no write outside temp objects)"""
+    p = [f'{PROBE_FILE}: {x}' for x in cs().commits(text)]
+    st = cs().statements(text)
+    kinds = ['guard' if s.startswith('DO $r4272_guard$') else 'limit' if re.match(
+        r"(?is)^SET\s+LOCAL\s+(lock_timeout|statement_timeout|client_connection_check_interval)\s*=\s*'[^']*'$", s)
+        else 'seal' if s.startswith('DO $r4272_seal$') else 'other' for s in st]
+    if kinds != ['guard', 'limit', 'limit', 'limit', 'seal']:
+        p.append(f'{PROBE_FILE}: statements are {kinds} (want guard, three limits, the seal, nothing else)')
+    if 'seal' in kinds and st[kinds.index('seal')] != call_seal:
+        p.append(f'{PROBE_FILE}: its seal is not byte-identical to the calls\'')
+    if RESULT_TAG.strip() in text or re.search(r"(?i)RAISE\s+EXCEPTION\s+'R4272_(RESULT|PROBE)", text):
+        p.append(f'{PROBE_FILE}: holds a result RAISE')
+    for m in SET_CONSTRAINTS.finditer(strip_comments(text)):
+        p.append(f'{PROBE_FILE}: {m.group(0)!r}')
+    if text.count(NAS_MARKER) != 1 or HOSTED_MARKER in text:
+        p.append(f'{PROBE_FILE}: marker rule')
+    return p
+
+
+def seal_scan(sources):
+    """[(set name, files, SET CONSTRAINTS hits, DEFERRABLE hits, r4272_seal hits, DISCARD hits)] over every embedded source"""
+    out = []
+    for setname, d in sources:
+        hits = lambda rx: sorted(k for k, v in d.items() if rx.search(strip_comments(v)))
+        out.append((setname, len(d), hits(SET_CONSTRAINTS), hits(re.compile(r'(?i)\bDEFERRABLE\b')), hits(SEAL_NAME), hits(DISCARD_STMT)))
+    return out
+
+
+def seal_sources(model, s):
+    return [('the 30 chain files as embedded', {c['path']: c['emb'] for c in model['chain']}),
+            ('the 39 apply-order migrations', {r['mig']: r['text'] for r in model['rows']}),
+            ('the apply files (wrappers) embedded', {r['wrapper']: r['wtext'] for r in model['rows'] if r.get('wrapper')}),
+            ('the base fixes', base_fix_texts(model, s)),
+            ('the post-checks embedded', {r['pcpath']: rd(r['pcpath']) for r in model['rows'] if r.get('pcpath')} | {FINAL_TEN: rd(FINAL_TEN), FINAL_4268: rd(FINAL_4268), PC_4257: rd(PC_4257)})]
+
+
+def seal_scan_problems(scan):
+    p = []
+    for setname, n, sc, df, sn, dc in scan:
+        p += [f'seal scan: SET CONSTRAINTS in {setname}: {f}' for f in sc]
+        p += [f'seal scan: a name of the seal in {setname}: {f}' for f in sn]
+        p += [f'seal scan: DISCARD in {setname}: {f}' for f in dc]
+    return p
+
+
+def seal_scan_lines(scan):
+    out = ["command: per file, comments stripped (strip_comments), re.search of SET CONSTRAINTS? | DEFERRABLE | r4272_seal | "
+           "DISCARD (ALL|TEMP|TEMPORARY|PLANS|SEQUENCES); rules: SET CONSTRAINTS 0, r4272_seal 0, DISCARD 0; DEFERRABLE reported"]
+    for setname, n, sc, df, sn, dc in scan:
+        out.append(f'{setname}: {n} files; SET CONSTRAINTS {len(sc)} {sc}; DEFERRABLE {len(df)} {df}; r4272_seal {len(sn)} {sn}; DISCARD {len(dc)} {dc}')
+    return out
+
+
 def call_problems(name, text, steps=None, model=None):
     """static rules over one assembled call text"""
     p = [f'{name}: {x}' for x in cs().rolled_back(text)]
+    p += seal_problems(name, text)
     st = cs().statements(text)
     for i, s in enumerate(st):
         head = ' '.join(s.split())[:60]
@@ -1813,6 +2043,7 @@ def bf0_trigger_lines():
 def model_problems(model, s):
     """the generator's own rules over its inputs"""
     p = derived_problems(model)
+    p += seal_scan_problems(seal_scan(seal_sources(model, s)))
     for v, t, name, when in bf0_trigger_lines():
         if re.search(r'(?i)\bDELETE\b', when):
             p.append(f'RC4: trigger {name} on {t} ({v}) fires on DELETE: base fix 0 would run it')
@@ -1959,6 +2190,7 @@ def build(model=None, kit=None):
         files[CALL_FILE[c]] = text
         steps_of[c] = steps
         preds[c] = call_predictions(model, c, steps, s)
+    files[PROBE_FILE] = probe_text()
     s1 = s1_files(model)
     for k, (t, _) in s1.items():
         files[f's1/{k}.sql'] = t
@@ -2002,6 +2234,10 @@ def predictions_text(model, preds, s1p, files):
         for sid, (label, rule) in preds[c].items():
             L.append(f'   {sid:<12} {label} :: {rule_text(rule)}')
         L.append('')
+    L.append(f'== seal-probe ({PROBE_FILE}, md5 {md5(files[PROBE_FILE])}, {len(files[PROBE_FILE].encode())} bytes)')
+    L.append(f'   answer       an error (HTTP 400) whose text carries {SEAL_TEXT!r} (its commit refused by the seal); '
+             'HTTP 200 = STOP, the seal does not work; any other error = NOT OK')
+    L.append('')
     L.append('== s1 (the read-only first pass: not the rehearsal). HTTP 200 with one row is its green; a post-check FAILED error')
     L.append('   is a red. ids = the exact set of MUST HOLD assertions predicted to fail (from the kit model at line 43, plus the')
     L.append('   inactive lane cron jobs); subset = ids that must appear when the model cannot give the whole set; lines = predicted')
@@ -2076,6 +2312,7 @@ def manifest_text(model, s, files, s1):
 
 def readme_text(model, files, s1):
     rows = '\n'.join(f'| `{CALL_FILE[c]}` | rolled_back | {CALL_WHAT[c]} |' for c in CALLS)
+    rows += f'\n| `{PROBE_FILE}` | commits | the commit seal on the server: guard, limits and the seal exactly as every call arms it, no final RAISE; its commit must be refused by the seal |'
     return f"""# backlog-4272-rehearsal
 
 Generated by `gen.py` (do not hand-edit). Staged, rolled-back rehearsal calls of the 35 pending server migrations
@@ -2092,12 +2329,22 @@ is in the kit. Not the rehearsal: it proves the pins that no later applied line 
 
 ## Each call, in order
 
+0. The commit seal, the first statement: one block that creates a temporary table, a temporary trigger function that
+   raises `{SEAL_TEXT}`, a `DEFERRABLE INITIALLY DEFERRED` constraint trigger on that table (enabled `ALWAYS`), and
+   inserts one row. The deferred check runs at any commit and fails it, so the transaction can only end in an error;
+   the call's own final RAISE ends it first. The seal makes the outcome independent of whether the whole call text
+   arrives: any part of a call that runs is rolled back. A failure to arm refuses the call (`{REFUSED_TAG.strip()} seal`);
+   `init` reads the seal back from `pg_trigger` (`seal: armed`) and refuses otherwise. An answer carrying `R4272_SEAL`
+   is its own outcome: a commit was attempted and refused, nothing committed; stop, never re-send, read the state.
+   `seal-probe.sql` (`gen.py read-probe <answer>`) measures the seal on the server once, before the first call:
+   predicted an error answer carrying `{SEAL_TEXT}`; a success answer means the seal does not work (stop).
 1. Statement-level limits only: `lock_timeout` 3s, `statement_timeout` 120s (per top-level statement, so per step),
    `client_connection_check_interval` 2s. No `transaction_timeout` (it ends the session, and such a call returns
    nothing).
 2. Guard: refuses (`{REFUSED_TAG.strip()}`) unless the dry-run database marker is present, the hosted marker absent, no
    tracker rows, user and database `postgres`.
-3. Capture table `r4272_out` (temporary, dropped at the end of the transaction).
+3. Capture table `r4272_out` (temporary, dropped at the end of the transaction); `init` records the limits, the start
+   state and the seal read.
 4. Base fix 0: counts, then deletes rows in four lane tables only (`mcp_message_reads`, `cloud_message_files`,
    `mcp_connections` with `notice_version >= 2`, `cloud_blob_erase_runs`); rule sets carrying the 4212 key are
    counted, never deleted.
@@ -2108,8 +2355,9 @@ is in the kit. Not the rehearsal: it proves the pins that no later applied line 
    (the 4175 body minus its five full-line comments, md5 `{SENDER_PROD_MD5}`); the six production cron jobs (names and
    schedules; commands from the repository where a migration creates the job, else a stand-in, MANIFEST.txt).
 7. Baseline read: F1-F7 (function body md5s), F8 (the `scim_tokens` policy), R1 (no `cloud_*`, `mcp_*`, `ai_app_*`
-   relation in `public`), R2 (the three feature keys absent), R3 (none of the 35 in the ledger); every remaining
-   difference is printed as a named value. A call counts only when F1-F8 and R1-R3 read the same as production.
+   relation in `public`), R2 (the three feature keys absent), R3 (none of the 35 in the ledger); the scheduled jobs
+   must be exactly production's six, all active, nothing else (`named.cron`); every remaining difference is printed
+   as a named value. A call counts only when F1-F8 and R1-R3 read the same as production.
 8. The block: apply k (its apply file, or the migration text plus its ledger row), then post-check k as the next step,
    nothing between them.
 9. Controls, each in a sub-transaction that is rolled back by raising, the mutated object's md5 printed before, applied
@@ -2141,7 +2389,7 @@ kit file changes. A green at stage k is the evidence this rehearsal exists for.
 
 ## Order and stop rules
 
-Order: S1 (read-only), C0, C2, C3, C4 (or C4a then C4b), C1 after the held-files kit names its post-checks in
+Order: `seal-probe.sql`, S1 (read-only), C0, C2, C3, C4 (or C4a then C4b), C1 after the held-files kit names its post-checks in
 `apply-order.txt` (then regenerate: C1 wires them itself).
 
 - Sender limit 150 s per call; the calls set no transaction-level timeout of their own.
@@ -2172,6 +2420,11 @@ def all_problems(files, ctx):
         t = files[CALL_FILE[c]]
         p += call_problems(c, t, ctx['steps'][c], ctx['model'])
         p += do_body_problems(c, t)
+    c0_first = cs().statements(files[CALL_FILE['c0']])[0]
+    for c in CALLS:
+        if cs().statements(files[CALL_FILE[c]])[0] != c0_first:
+            p.append(f'{c}: its seal differs from c0\'s')
+    p += probe_problems(files[PROBE_FILE], c0_first)
     for k, t in files.items():
         if k.startswith('s1/'):
             p += [f'{k}: {x}' for x in cs().commits(t)]
@@ -2203,12 +2456,21 @@ def check():
                 on_disk.add(os.path.relpath(os.path.join(dp, f), HERE))
     bad += [f'not generated: {REL}/{x}' for x in sorted(on_disk - set(files))]
     probs = all_problems(files, ctx)
-    classes = {CALL_FILE[c]: 'rolled_back' for c in CALLS}
+    classes = {**{CALL_FILE[c]: 'rolled_back' for c in CALLS}, PROBE_FILE: 'commits'}
     shape_ok = cs().gen_check(HERE, classes)
     for x in bad + probs:
         print(x)
     for line in scan_report(ctx['model'], ctx['s']):
         print('term 3 scan: ' + line)
+    for line in seal_scan_lines(seal_scan(seal_sources(ctx['model'], ctx['s']))):
+        print('seal scan: ' + line)
+    for c in CALLS + ['probe']:
+        t = files[PROBE_FILE] if c == 'probe' else files[CALL_FILE[c]]
+        code = strip_comments(t)
+        ndef = len(DEFERRABLE_RE.findall(code))
+        print(f"seal count {c}: seal statements {sum(1 for x in cs().statements(t) if x.startswith('DO $r4272_seal$'))}, "
+              f"SET CONSTRAINTS {len(SET_CONSTRAINTS.findall(code))}, DEFERRABLE {ndef}, "
+              f"session_replication_role {code.count('session_replication_role')}")
     print(f'check: {len(files)} files, {len(bad)} differ, {len(probs)} rule problem(s), call shape {"ok" if shape_ok else "FAILED"}')
     return 1 if bad or probs or not shape_ok else 0
 
@@ -2237,7 +2499,7 @@ def synth(preds, call):
         if sid == 'bf2_before':
             v['acl'] = '{postgres=X/postgres}'
         if 'base_red' in rule and 'control' not in rule:
-            v = {'r': 'read', 'read': {'red': rule['base_red'], 'named': dict(rule.get('named_exact') or {})}}
+            v = {'r': 'read', 'read': {'red': rule['base_red'], 'named': {**dict(rule.get('named_exact') or {}), **{k: list(w) for k, w in (rule.get('named_set') or {}).items()}}}}
         if 'read_red' in rule and 'control' not in rule:
             v = {'r': 'read', 'read': {'red': rule['read_red']}}
         if 'control' in rule:
@@ -2327,6 +2589,32 @@ def selftest(green_ok=False):
                      ('D0 control error', lambda s: s['v'].update(control_error='permission denied'))]:
         case(f'c0: {name}', all_ok(read_call('c0', answer(edit(g0, 'd0', fn)))), False)
     case('c0: D6 red only on R3', all_ok(read_call('c0', answer(edit(g0, 'd6', lambda s: s['v']['got']['read'].update(red=s['v']['got']['read']['red'][1:]))))), False)
+    case('c0: init without seal: armed', all_ok(read_call('c0', answer(edit(g0, 'init', lambda s: s['v'].pop('seal'))))), False)
+    case('c0: init seal read shows one row fewer', all_ok(read_call('c0', answer(edit(g0, 'init', lambda s: s['v'].update(seal_read={**SEAL_ARMED, 'rows': 0}))))), False)
+    # the scheduled-job set (SF1), typed here independently of CRON6
+    six = ['billing-drain-live | * * * * * | active', 'cleanup-expired-token-claims | */5 * * * * | active',
+           'purge-audit-log-pii | 23 * * * * | active', 'purge-expired-support-attachments | 17 * * * * | active',
+           'purge-learn-pilot-reports | 17 4 * * * | active', 'submission-sweep | 41 * * * * | active']
+    setcron = lambda jobs: (lambda s: s['v']['read']['named'].update(cron=jobs))
+    case('c0: cron = the six production jobs (typed in the test)', all_ok(read_call('c0', answer(edit(g0, 'base', setcron(six))))), True)
+    case('c0: cron = the six in another order', all_ok(read_call('c0', answer(edit(g0, 'base', setcron(list(reversed(six))))))), True)
+    case('c0: cron with a seventh job', all_ok(read_call('c0', answer(edit(g0, 'base', setcron(six + ['billing-drain-test-qa | * * * * * | active']))))), False)
+    case('c0: cron with a wrong schedule', all_ok(read_call('c0', answer(edit(g0, 'base', setcron([x.replace('41 * * * *', '42 * * * *') for x in six]))))), False)
+    case('c0: cron with an inactive job', all_ok(read_call('c0', answer(edit(g0, 'base', setcron([six[0].replace('active', 'inactive')] + six[1:]))))), False)
+    case('c0: cron with one job missing', all_ok(read_call('c0', answer(edit(g0, 'base', setcron(six[1:]))))), False)
+    case('c0: cron with a job twice', all_ok(read_call('c0', answer(edit(g0, 'base', setcron(six + six[:1]))))), False)
+    case('c0: cron not read', all_ok(read_call('c0', answer(edit(g0, 'base', lambda s: s['v']['read']['named'].pop('cron'))))), False)
+    # the seal probe reader and the seal outcome of a call
+    pw = lambda msg: json.dumps({'message': msg}) + '\nkt-sql: HTTP 400\n'
+    seal_ans = pw(f'Failed to run sql query: ERROR:  P0001: {SEAL_TEXT}\nCONTEXT:  PL/pgSQL function pg_temp_3.r4272_seal_fn() line 3 at RAISE\n')
+    case('probe: the predicted answer (R4272_SEAL)', all_ok(read_probe(seal_ans)), True)
+    case('probe: success-shaped answer (STOP)', all_ok(read_probe(answer({}, '200'))), False)
+    case('probe: success-shaped answer is labelled STOP', read_probe(answer({}, '200'))[0][1] == STOP, True)
+    case('probe: another error', all_ok(read_probe(pw('Failed to run sql query: ERROR:  42601: syntax error at or near "x"'))), False)
+    case('probe: refused by the guard', all_ok(read_probe(pw(f'Failed to run sql query: ERROR:  P0001: {REFUSED_TAG}{GUARD_REFUSALS[2]}'))), False)
+    case('probe: refused at arming', all_ok(read_probe(pw(f'Failed to run sql query: ERROR:  P0001: {REFUSED_TAG}seal: permission denied'))), False)
+    case('probe: transport failure', all_ok(read_probe(answer({}, '599'))), False)
+    case('c0: an answer carrying R4272_SEAL is STOP', read_call('c0', seal_ans)[0][1] == STOP and not all_ok(read_call('c0', seal_ans)), True)
     case('c0: old-desktop probe as another user', all_ok(read_call('c0', answer(edit(g0, 'odprobe', lambda s: s['v'].update(user_after='authenticated'))))), False)
     g3 = synth(preds, 'c3')
     case('c3: mutant m2 did not turn red', all_ok(read_call('c3', answer(edit(g3, 'od', lambda s: s['v']['mutants']['m2'].update(diff=[]))))), False)
@@ -2387,6 +2675,18 @@ def selftest(green_ok=False):
               ('dblink inside an embedded text', t2.replace('$r4272x_ch05$', '$r4272x_ch05$SELECT dblink(1);\n', 1)),
               ('a session-ending setting', t2.replace('$r4272x_ch05$', "$r4272x_ch05$SET LOCAL idle_session_timeout = '1s';\n", 1)),
               ('an unsubstituted token', t2.replace('-- DRY-RUN', '-- {put( DRY-RUN', 1))]
+    seal_stmt = re.search(r'(?s)DO \$r4272_seal\$.*?\$r4272_seal\$;\n', t2).group(0)
+    plants += [('a call without the seal', t2.replace(seal_stmt, '', 1)),
+               ('a call with two seals', t2.replace(seal_stmt, seal_stmt + seal_stmt, 1)),
+               ('a statement before the seal', t2.replace(seal_stmt, "SET LOCAL lock_timeout = '3s';\n" + seal_stmt, 1)),
+               ('a seal without its insert', t2.replace('  INSERT INTO pg_temp.r4272_seal_t (n) VALUES (1);\n', '', 1)),
+               ('a seal without INITIALLY DEFERRED', t2.replace('DEFERRABLE INITIALLY DEFERRED FOR EACH ROW', 'DEFERRABLE FOR EACH ROW', 1)),
+               ('a seal whose handler swallows the error', t2.replace("    RAISE EXCEPTION 'R4272_REFUSED seal: %', SQLERRM;\n", '    NULL;\n', 1)),
+               ('a seal whose text holds the result marker', t2.replace("RAISE EXCEPTION 'R4272_SEAL: this call never commits';", "RAISE EXCEPTION 'R4272_SEAL: this call never commits R4272_RESULT';", 1)),
+               ('init without the seal refusal', re.sub(r"(?s)    IF seal IS DISTINCT FROM .*?    END IF;\n", '', t2, count=1)),
+               ('the seal after base fix 0', t2.replace(seal_stmt, '', 1).replace('DO $r4272_ch01$', seal_stmt + 'DO $r4272_ch01$', 1)),
+               ('SET CONSTRAINTS in a call', t2.replace('$r4272x_ch05$', '$r4272x_ch05$SET CONSTRAINTS ALL IMMEDIATE;\n', 1)),
+               ('the seal table altered later', t2.replace('DO $r4272_end$', "DO $r4272_zz$ BEGIN BEGIN ALTER TABLE pg_temp.r4272_seal_t DISABLE TRIGGER ALL; EXCEPTION WHEN query_canceled OR OTHERS THEN NULL; END; END $r4272_zz$;\nDO $r4272_end$", 1))]
     for name, txt in plants:
         pr = call_problems('c2', txt) + do_body_problems('c2', txt)
         case(f'static rule refuses {name}', not pr, False)
@@ -2471,6 +2771,21 @@ def negative():
     t2 = files[CALL_FILE['c2']]
     nb = t2.replace(re.search(r'(?s)DO \$r4272_base\$.*?\$r4272_base\$;\n', t2).group(0), '', 1)
     expect('the baseline read removed from a call', lambda: call_problems('c2', nb, ctx['steps']['c2'], model))
+    seal_stmt = re.search(r'(?s)DO \$r4272_seal\$.*?\$r4272_seal\$;\n', t2).group(0)
+    expect('the seal removed from a call', lambda: call_problems('c2', t2.replace(seal_stmt, '', 1)))
+    expect('a statement moved before the seal', lambda: call_problems('c2', t2.replace(seal_stmt, "SET LOCAL lock_timeout = '3s';\n" + seal_stmt, 1)))
+    srcs = seal_sources(model, sender_transform())
+    planted = [(n, ({**d, next(iter(d)): d[next(iter(d))] + '\nSET CONSTRAINTS ALL IMMEDIATE;\n'} if n.startswith('the 30 chain') else d)) for n, d in srcs]
+    expect('an embedded chain file containing SET CONSTRAINTS', lambda: seal_scan_problems(seal_scan(planted)))
+    planted2 = [(n, ({**d, next(iter(d)): d[next(iter(d))] + '\nSET CONSTRAINTS ALL IMMEDIATE;\n'} if n.startswith('the post-checks') else d)) for n, d in srcs]
+    expect('an embedded post-check containing SET CONSTRAINTS', lambda: seal_scan_problems(seal_scan(planted2)))
+    expect('init without the seal refusal', lambda: call_problems('c2', re.sub(r"(?s)    IF seal IS DISTINCT FROM .*?    END IF;\n", '', t2, count=1)))
+    pt = files[PROBE_FILE]
+    c0s = cs().statements(files[CALL_FILE['c0']])[0]
+    expect('the probe without its seal', lambda: probe_problems(pt.replace(seal_stmt, '', 1), c0s))
+    expect('the probe with a final RAISE', lambda: probe_problems(pt + "DO $r4272_end$\nBEGIN\n  RAISE EXCEPTION 'R4272_RESULT x';\nEND\n$r4272_end$;\n", c0s))
+    expect('the probe with a write to a non-temp object', lambda: probe_problems(pt + 'DELETE FROM public.cloud_message_files;\n', c0s))
+    expect('the probe with a different seal text than the calls', lambda: probe_problems(pt.replace("'R4272_SEAL: this call never commits'", "'R4272_SEAL: this probe never commits'", 1), c0s))
     expect('a COMMIT; added to base fix 1', lambda: do_body_problems('c2', t2.replace(
         '      DELETE FROM supabase_migrations.schema_migrations WHERE version IN', '      COMMIT;\n      DELETE FROM supabase_migrations.schema_migrations WHERE version IN', 1)))
     expect('a COMMIT; added to base fix 2 (embedded)', lambda: call_problems('c2', t2.replace('$r4272x_bf2$', '$r4272x_bf2$COMMIT;\n', 1)))
@@ -2516,6 +2831,13 @@ def main(a):
         unp = [x[1] for x in lines if 'unproven' in x[2] and x[1].startswith('s')]
         print(f'READ {a[1]}: ' + ('OK, as predicted' if good else 'NOT OK')
               + (f'; {len(unp)} stage(s) unproven ({", ".join(unp)}): the rehearsal is not done until a later call proves them' if unp else ''))
+        return 0 if good else 1
+    if a[:1] == ['read-probe'] and len(a) == 2:
+        lines = read_probe(open(a[1], encoding='utf-8').read())
+        for ok, lab, txt in lines:
+            print(f"{'OK' if ok else 'NOT OK'} {lab}: {txt}")
+        good = bool(lines) and all(x[0] for x in lines)
+        print('READ seal-probe: ' + ('OK, as predicted' if good else 'NOT OK'))
         return 0 if good else 1
     if a[:1] == ['read-s1'] and len(a) == 3:
         files, ctx = build()
