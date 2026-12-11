@@ -102,6 +102,11 @@ export interface CloudSyncDeleteForGoodResult extends CloudSyncResult {
 
 import type { CloudSyncRemovedOnlineDeal, CloudTodoResult } from "./window-api-cloud-todos";
 
+/** BACKLOG-4273: accepted, or skipped with the reason (off, a pass running, backed off, a pass started < 15 s ago). */
+export type CloudSyncPullNowResult =
+  | { accepted: true }
+  | { accepted: false; reason: "off" | "running" | "backoff" | "recent" };
+
 export interface WindowApiCloudSync {
   getView: () => Promise<CloudSyncView>;
   turnOn: (args: { noticeVersion: number }) => Promise<CloudSyncResult>;
@@ -109,6 +114,8 @@ export interface WindowApiCloudSync {
   turnOff: () => Promise<CloudSyncResult>;
   forgetOtherProject: () => Promise<CloudSyncResult>;
   retry: () => Promise<CloudSyncResult>;
+  /** BACKLOG-4273: a deal was opened; ask main for one cloud pass now (main decides; the answer is for logging). */
+  pullNow: () => Promise<CloudSyncPullNowResult>;
   openAiApps: () => Promise<CloudSyncResult>;
   deleteOnlineNotHere: () => Promise<CloudSyncResult>;
   deleteOldInstalls: () => Promise<CloudSyncResult>;

@@ -276,6 +276,11 @@ export class BackgroundSyncScheduler implements InteractiveWalkPort {
     void this.evaluate();
   }
 
+  /** BACKLOG-4273: the upload is backed off after a refused or thrown pass (read-only; resets nothing). */
+  uploadBackedOff(): boolean {
+    return this.refusals > 0 || this.pausedByOutcome;
+  }
+
   /** powerMonitor resume. The upload kick comes first and never depends on the check's gate (C-WAKE-1). */
   wake(): Promise<GateState> {
     void this.deps.upload.kick();

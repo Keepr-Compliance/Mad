@@ -7,6 +7,7 @@
  */
 import type {
   CloudSyncDeleteForGoodResult,
+  CloudSyncPullNowResult,
   CloudSyncRemovedDeal,
   CloudSyncRestoreResult,
   CloudSyncResult,
@@ -43,6 +44,17 @@ export const cloudSyncService = {
   turnOff: () => call(() => window.api.cloudSync.turnOff()),
   forgetOtherProject: () => call(() => window.api.cloudSync.forgetOtherProject()),
   retry: () => call(() => window.api.cloudSync.retry()),
+  /**
+   * BACKLOG-4273: a deal was opened; ask main for one cloud pass now. Main decides whether it runs (off, running,
+   * backed off, or a pass < 15 s ago skip it). Never throws; nothing on screen waits for it.
+   */
+  async pullNow(): Promise<CloudSyncPullNowResult> {
+    try {
+      return await window.api.cloudSync.pullNow();
+    } catch {
+      return { accepted: false, reason: "off" };
+    }
+  },
   openAiApps: () => call(() => window.api.cloudSync.openAiApps()),
   deleteOnlineNotHere: () => call(() => window.api.cloudSync.deleteOnlineNotHere()),
   deleteOldInstalls: () => call(() => window.api.cloudSync.deleteOldInstalls()),

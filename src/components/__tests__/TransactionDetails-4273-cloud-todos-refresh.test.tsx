@@ -167,6 +167,8 @@ describe("BACKLOG-4273: a pulled todo reaches the open deal", () => {
         return () => void todoListeners.delete(cb);
       }),
     };
+    // BACKLOG-4273 F3: main's answer to a requested pull (cloudSyncService.requestPull).
+    (window.api as unknown as { cloudSync: Mocks }).cloudSync = { pullNow: jest.fn(async () => ({ accepted: true })) };
   });
 
   const openDeal = async (address = ADDR_A) => {
@@ -247,5 +249,34 @@ describe("BACKLOG-4273: a pulled todo reaches the open deal", () => {
     await settle();
     expect(api().checklists.get.mock.calls.length).toBe(gets);
     expect(modal().queryAllByText(AI_TITLE)).toHaveLength(0);
+  });
+
+  // BACKLOG-4273 F3: opening a deal asks main for one Keepr Cloud pass now. The screen does not wait for it: it
+  // renders the local database, and the pass's own signals (T2) bring the change in.
+  it("T11: opening a deal asks for one pass (no arguments), and the deal renders without waiting for it", async () => {
+    const pullNow = (window.api as unknown as { cloudSync: Mocks }).cloudSync.pullNow;
+    pullNow.mockImplementation(() => new Promise(() => undefined));
+    await openDeal();
+    expect(pullNow).toHaveBeenCalledTimes(1);
+    expect(pullNow.mock.calls[0]).toEqual([]);
+    expect(within(screen.getByTestId("overview-checklist")).getByText("0 of 2 required done")).toBeInTheDocument();
+    pullLands();
+    await mainPass([TXN_A]);
+    await settle();
+    expect(within(screen.getByTestId("overview-checklist")).getByText("0 of 3 required done")).toBeInTheDocument();
+    await openChecklistTab();
+    expect(pullNow).toHaveBeenCalledTimes(1);
+  });
+
+  it("T12: leaving the deal and coming back asks again (each open is one ask; main applies the 15 s limit)", async () => {
+    const pullNow = (window.api as unknown as { cloudSync: Mocks }).cloudSync.pullNow;
+    await openDeal();
+    expect(pullNow).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getAllByTestId("transaction-details-close")[0]);
+    await waitFor(() => expect(screen.queryByTestId("transaction-details-modal")).not.toBeInTheDocument());
+    fireEvent.click(screen.getAllByText(ADDR_A)[0]);
+    await screen.findByTestId("transaction-details-modal");
+    await settle();
+    expect(pullNow).toHaveBeenCalledTimes(2);
   });
 });

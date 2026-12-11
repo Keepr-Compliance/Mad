@@ -217,6 +217,8 @@ const freshMessagePass = (uploadOn: boolean): MessagePassState => ({ uploadOn, f
 export class CloudSyncRunner {
   private running: Promise<PassSummary> | null = null;
   private queued = false;
+  /** BACKLOG-4273: set at the start of every pass iteration (scheduled, watcher, wake, requested, queued re-run). */
+  private lastPassStartMs: number | null = null;
   private stopRequested = false;
   lastSummary: PassSummary | null = null;
   /** Server writes this pass that the server accepted (upsert saved, delete, mark synced). */
@@ -256,6 +258,11 @@ export class CloudSyncRunner {
 
   isRunning(): boolean {
     return this.running !== null;
+  }
+
+  /** BACKLOG-4273: when the last pass iteration started (ms since epoch), of any kind; null before the first. */
+  lastPassStartedAtMs(): number | null {
+    return this.lastPassStartMs;
   }
 
   /** Stops the running pass at its next check (before its next call). */
@@ -520,6 +527,7 @@ export class CloudSyncRunner {
           this.queued = false;
           this.stopRequested = false;
           this.sentThisPass = 0;
+          this.lastPassStartMs = this.now().getTime();
           summary = await this.passOnce();
           if (ACTIVITY_DROPPED.has(summary.outcome)) activity.dropped = true;
         } while (this.queued && summary.outcome === "done");
