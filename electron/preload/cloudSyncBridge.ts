@@ -13,6 +13,7 @@ export const cloudSyncBridge: WindowApiCloudSync = {
   turnOff: () => ipcRenderer.invoke("cloud-sync:turn-off"),
   forgetOtherProject: () => ipcRenderer.invoke("cloud-sync:forget-other-project"),
   retry: () => ipcRenderer.invoke("cloud-sync:retry"),
+  pullNow: () => ipcRenderer.invoke("cloud-sync:pull-now"),
   openAiApps: () => ipcRenderer.invoke("cloud-sync:open-ai-apps"),
   deleteOnlineNotHere: () => ipcRenderer.invoke("cloud-sync:delete-online-not-here"),
   deleteOldInstalls: () => ipcRenderer.invoke("cloud-sync:delete-old-installs"),

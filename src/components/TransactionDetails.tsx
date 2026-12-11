@@ -14,6 +14,7 @@ import { logAfterNextPaint, logOpenPath, nowMs } from "../utils/openPathTiming";
 import { getRendererStallPhase, setRendererStallPhase } from "../utils/rendererStallLogger";
 import { registerOpenTransaction } from "../utils/openTransactionRegistry";
 import { transactionOpenService } from "../services/transactionOpenService";
+import { cloudSyncService } from "../services/cloudSyncService";
 import { ResponsiveModal, MODAL_PANEL } from "./common/ResponsiveModal";
 import type { Transaction } from "@/types";
 import { transactionService } from '../services';
@@ -163,6 +164,18 @@ function TransactionDetails({
     recordedOpenIdRef.current = transaction.id;
     void transactionOpenService.recordOpen(transaction.id);
   }, [transaction.id, isPendingReview]);
+
+  // BACKLOG-4273: opening a deal asks main for one Keepr Cloud pass now, so a change an AI app made meanwhile
+  // arrives without waiting for the minute. Nothing waits for it: the screen reads the local database as before
+  // and re-reads on the pass's existing signals (cloud-todos:changed, transaction-checklists-changed). Once per
+  // opened id (the ref holds it); main skips it when Keepr Cloud is off, a pass is running, the upload is backed
+  // off, or any pass started under 15 s ago.
+  const pullRequestedIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (pullRequestedIdRef.current === transaction.id) return;
+    pullRequestedIdRef.current = transaction.id;
+    void cloudSyncService.pullNow();
+  }, [transaction.id]);
 
   // BACKLOG-3884: open-path timing in main.log — mount -> first paint, and
   // mount -> the Overview contacts painted. A renderer stall in between is

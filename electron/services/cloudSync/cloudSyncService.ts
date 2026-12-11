@@ -82,6 +82,14 @@ export interface CloudSyncServiceDeps {
 /** BACKLOG-4263 PR-6 (plan §7): turn-off waits at most this long for a last pull; it never blocks the turn-off. */
 export const TURN_OFF_PULL_MS = 10_000;
 
+/** BACKLOG-4273: a requested pull is skipped when any pass started less than this long ago (app-wide). */
+export const PULL_REQUEST_MIN_GAP_MS = 15_000;
+
+/** BACKLOG-4273: the answer to a requested pull (for logging only; the renderer acts on nothing in it). */
+export type PullRequestResult =
+  | { accepted: true }
+  | { accepted: false; reason: "off" | "running" | "backoff" | "recent" };
+
 export class CloudSyncService {
   readonly runner: CloudSyncRunner | null;
   private timer: unknown = null;
@@ -101,6 +109,8 @@ export class CloudSyncService {
   private readonly turnedOnHereListeners = new Set<(e: { userId: string }) => void>();
   /** BACKLOG-4274 (L2b): each finished pass with the server's reason class (the background hold reads it). */
   private readonly passFinishedListeners = new Set<(e: PassFinishedEvent) => void>();
+  /** BACKLOG-4273: the background scheduler's back-off, read-only (no scheduler installed: no back-off). */
+  private backOffActive: () => boolean = () => false;
 
   constructor(private readonly deps: CloudSyncServiceDeps) {
     const projectRef = deps.projectRef;
@@ -313,6 +323,35 @@ export class CloudSyncService {
     }
     if (this.timer !== null && this.signedOutAtEpoch !== this.deps.identity.epoch) this.todoWatcher?.start();
     else this.todoWatcher?.stop();
+  }
+
+  /** BACKLOG-4273: the background scheduler's back-off reader (read-only; the request never changes it). */
+  setBackOffReader(reader: () => boolean): void {
+    this.backOffActive = reader;
+  }
+
+  /**
+   * BACKLOG-4273: a deal was opened; ask for ONE pass now through the same single-flight entry as the timer
+   * (kick() -> runner.runPass()). Skipped, never queued: when Keepr Cloud is not on here (no timer), when a pass
+   * (or a pass-locked action) is running, while the upload is backed off, or when any pass started less than
+   * PULL_REQUEST_MIN_GAP_MS ago. It never resets the back-off, never touches the timer, and every gate inside the
+   * pass (signed out, held by the window lock, offline, blocked, switches, another computer) applies as it does
+   * to the timer's pass.
+   */
+  requestPull(): PullRequestResult {
+    if (!this.runner || this.timer === null) return { accepted: false, reason: "off" };
+    if (this.runner.isRunning()) return { accepted: false, reason: "running" };
+    let backedOff = this.failedPasses > 0;
+    try {
+      backedOff = backedOff || this.backOffActive();
+    } catch {
+      backedOff = true;
+    }
+    if (backedOff) return { accepted: false, reason: "backoff" };
+    const last = this.runner.lastPassStartedAtMs();
+    if (last !== null && this.now().getTime() - last < PULL_REQUEST_MIN_GAP_MS) return { accepted: false, reason: "recent" };
+    void this.kick();
+    return { accepted: true };
   }
 
   /** Runs a pass when Keepr Cloud is on here; otherwise nothing. */

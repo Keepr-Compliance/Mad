@@ -145,6 +145,8 @@ export function registerCloudSyncHandlers(service: CloudSyncService): void {
   ipcMain.handle("cloud-sync:turn-off", () => service.turnOff());
   ipcMain.handle("cloud-sync:forget-other-project", () => service.forgetOtherProject());
   ipcMain.handle("cloud-sync:retry", () => service.retry());
+  // BACKLOG-4273: a deal was opened. No arguments: the pass is the scheduled pass, never scoped or forced.
+  ipcMain.handle("cloud-sync:pull-now", () => service.requestPull());
   ipcMain.handle("cloud-sync:open-ai-apps", () => service.openAiApps());
   ipcMain.handle("cloud-sync:delete-online-not-here", () => service.deleteOnlineNotHere());
   ipcMain.handle("cloud-sync:delete-old-installs", () => service.deleteOldInstalls());
@@ -248,6 +250,8 @@ function createBackgroundSync(service: CloudSyncService, identity: SessionIdenti
     service.onPassOutcome((e) => scheduler.onPassOutcome(e));
     service.onCloudSyncLocalOff((e) => scheduler.onCloudSyncLocalOff(e));
     service.onBackOffReset(() => scheduler.onBackOffReset());
+    // BACKLOG-4273: a requested pull is skipped while the upload is backed off.
+    service.setBackOffReader(() => scheduler.uploadBackedOff());
     setBackgroundSyncSettingsSink((h) => void scheduler.handOffSettings(h));
     importLock = lock;
     // BACKLOG-4274 P3: the interactive callers' wait reads the lock from here.
