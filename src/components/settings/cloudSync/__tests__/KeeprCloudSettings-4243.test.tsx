@@ -75,21 +75,20 @@ describe("KeeprCloudSettings", () => {
   it("notice v1 is the approved wording, sentence for sentence (BACKLOG-4245; BACKLOG-4263 Q4 (b) for the AI-app sentences)", () => {
     expect(NOTICE_TEXTS[1]).toBe(
       "Keepr Cloud keeps a copy of your deals online: details, prices, commission, checklists (including private ones), todos, and the people on each deal with their names, companies, email addresses, phone numbers and notes. " +
-        "Your emails, texts, files and contact list are not uploaded. " +
         "AI apps you connect, like Claude or ChatGPT, can read this copy and change your todos. That includes other people's contact details. What they read is sent to that app's company. " +
         "Turning Keepr Cloud off deletes the online copy and disconnects every AI app.",
     );
   });
 
-  it("notice v1 says the contact list is not uploaded and never that it is (BACKLOG-4245)", async () => {
-    expect(NOTICE_TEXTS[1]).toContain("contact list are not uploaded");
+  it("notice v1 does not contain the removed \"not uploaded\" sentence and never says the contact list is uploaded (BACKLOG-4245, BACKLOG-4274)", async () => {
+    expect(NOTICE_TEXTS[1]).not.toContain("not uploaded");
     expect(NOTICE_TEXTS[1]).toContain("including private ones");
     expect(NOTICE_TEXTS[1]).not.toMatch(/upload[a-z]* your [^.]*contact list/i);
     expect(NOTICE_TEXTS[1]).not.toContain("your contact list (");
     render(<KeeprCloudSettings cloud={fakeCloud(VIEW)} />);
     fireEvent.click(screen.getByRole("switch"));
     const shown = await screen.findByText(NOTICE_TEXTS[1]);
-    expect(shown.textContent).toContain("Your emails, texts, files and contact list are not uploaded.");
+    expect(shown.textContent).not.toContain("not uploaded");
   });
 
   it("on: the switch asks to turn off; confirming calls turnOff", async () => {
