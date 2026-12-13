@@ -8,10 +8,9 @@
  */
 export const NOTICE_TEXTS: Readonly<Record<number, string>> = Object.freeze({
   1:
-    "Keepr Cloud keeps a copy of your deals online: details, prices, commission, checklists (including private ones), todos, and the people on each deal with their names, companies, email addresses, phone numbers and notes. " +
-    // BACKLOG-4263 PR-6: founder Q4 (b), 2026-11-17, character for character. v1 kept as the number (no one accepted v1 in production).
-    // The "not uploaded" sentence was removed by the owner's decision of 2026-12-13 (BACKLOG-4274 finding F9).
-    "AI apps you connect, like Claude or ChatGPT, can read this copy and change your todos. That includes other people's contact details. What they read is sent to that app's company. " +
+    // The notice text is the owner's wording of 2026-12-13 (BACKLOG-4274 finding F9). v1 kept as the number (no one accepted v1 in production).
+    "Keepr Cloud keeps a copy of your data online (clients, transaction details and communication). " +
+    "AI apps you connect, like Claude or ChatGPT, can read this copy and change your todos. What they read is sent to that app's company. " +
     "Turning Keepr Cloud off deletes the online copy and disconnects every AI app.",
 });
 

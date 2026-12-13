@@ -74,15 +74,15 @@ describe("KeeprCloudSettings", () => {
 
   it("notice v1 is the approved wording, sentence for sentence (BACKLOG-4245; BACKLOG-4263 Q4 (b) for the AI-app sentences)", () => {
     expect(NOTICE_TEXTS[1]).toBe(
-      "Keepr Cloud keeps a copy of your deals online: details, prices, commission, checklists (including private ones), todos, and the people on each deal with their names, companies, email addresses, phone numbers and notes. " +
-        "AI apps you connect, like Claude or ChatGPT, can read this copy and change your todos. That includes other people's contact details. What they read is sent to that app's company. " +
+      "Keepr Cloud keeps a copy of your data online (clients, transaction details and communication). " +
+        "AI apps you connect, like Claude or ChatGPT, can read this copy and change your todos. What they read is sent to that app's company. " +
         "Turning Keepr Cloud off deletes the online copy and disconnects every AI app.",
     );
   });
 
-  it("notice v1 does not contain the removed \"not uploaded\" sentence and never says the contact list is uploaded (BACKLOG-4245, BACKLOG-4274)", async () => {
+  it("notice v1 does not mention \"not uploaded\" or the contact list (BACKLOG-4245, BACKLOG-4274)", async () => {
     expect(NOTICE_TEXTS[1]).not.toContain("not uploaded");
-    expect(NOTICE_TEXTS[1]).toContain("including private ones");
+    expect(NOTICE_TEXTS[1]).not.toContain("contact list");
     expect(NOTICE_TEXTS[1]).not.toMatch(/upload[a-z]* your [^.]*contact list/i);
     expect(NOTICE_TEXTS[1]).not.toContain("your contact list (");
     render(<KeeprCloudSettings cloud={fakeCloud(VIEW)} />);
