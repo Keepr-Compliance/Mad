@@ -74,7 +74,7 @@ describe("KeeprCloudSettings", () => {
 
   it("notice v1 is the approved wording, sentence for sentence (BACKLOG-4245; BACKLOG-4263 Q4 (b) for the AI-app sentences)", () => {
     expect(NOTICE_TEXTS[1]).toBe(
-      "Keepr Cloud keeps a copy of your data online (clients, transaction details and communication). " +
+      "Keepr Cloud keeps a copy of your data online (contacts, transaction details and communication). " +
         "AI apps you connect, like Claude or ChatGPT, can read this copy and change your todos. What they read is sent to that app's company. " +
         "Turning Keepr Cloud off deletes the online copy and disconnects every AI app.",
     );
