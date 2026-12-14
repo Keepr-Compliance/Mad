@@ -181,13 +181,17 @@ export async function resolveOrgIdOrRefusal(): Promise<OrgLookupOutcome> {
  *
  * Typed `Record<StrictFeatureKey, true>`, so it cannot drift from the union in
  * `electron/types/featureGate.ts` or from the renderer's copy in
- * `src/hooks/useFeatureGate.ts` without failing `npm run type-check`.
+ * `src/hooks/featureAccess.ts` without failing `npm run type-check`.
  */
 const STRICT_FEATURE_KEYS: Record<StrictFeatureKey, true> = {
   email_contact_inference: true,
   desktop_hide_from_export: true,
   transaction_checklists: true,
   autodetect_eval: true,
+  cloud_autosave: true,
+  cloud_autosave_assignable: true,
+  // BACKLOG-4245: eligibility for beta versions, read in the main process only.
+  beta_updates: true,
 };
 
 /**

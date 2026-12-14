@@ -209,3 +209,59 @@ export function recordSyncFailure(
     error: message.slice(0, 200),
   });
 }
+
+// ============================================
+// BACKLOG-4274 P4 — THE PERSISTED COVERAGE MARK (`last_reconciled_at`)
+//
+// The receipt time up to which a mailbox's incremental round last COMPLETED:
+// not cancelled, not truncated at the provider's cap, every row committed. The
+// next incremental run starts from it (minus the overlap) instead of from the
+// newest stored row, which any writer — a provider search, a deal sync — can
+// move without having fetched the mail in between.
+//
+// INSERT OR UPDATE. An account with no row gets one holding only the mark,
+// so the mark survives a restart for every connected account. Such a row has
+// no bounds, no failure, no error and no cursor; `EMAIL_SYNC_FLOOR_SQL`
+// (auditCoverageSql.ts) leaves exactly that shape out, so audit coverage
+// (`auditCoverageService.ts` getEmailFloor) is what it would be with no row,
+// and the deal path's planner already reads a row without bounds as no row
+// (`transactionSyncTrigger.ts` planFetchWindows).
+//
+// ONLY FORWARD. The comparison is on `julianday`, so a value in another text
+// format cannot read as newer or older than it is. Written in its own statement
+// AFTER the round's store transaction committed: a crash between the two
+// leaves an older mark, which re-reads already-stored rows (deduplicated).
+// ============================================
+
+export const ADVANCE_RECONCILED_MARK_SQL = sql`INSERT INTO email_sync_state (user_id, account_id, provider, last_reconciled_at)
+VALUES (?, ?, ?, ?)
+ON CONFLICT(user_id, account_id) DO UPDATE
+   SET last_reconciled_at = excluded.last_reconciled_at, updated_at = CURRENT_TIMESTAMP
+ WHERE email_sync_state.last_reconciled_at IS NULL
+    OR julianday(email_sync_state.last_reconciled_at) < julianday(excluded.last_reconciled_at)`;
+
+export const SELECT_RECONCILED_MARK_SQL = sql`SELECT last_reconciled_at FROM email_sync_state WHERE user_id = ? AND account_id = ?`;
+
+/** The persisted coverage mark for one mailbox account, or null. */
+export function getReconciledMark(userId: string, accountId: string): string | null {
+  const row = dbGet<{ last_reconciled_at: string | null }>(SELECT_RECONCILED_MARK_SQL, [
+    userId,
+    accountId,
+  ]);
+  return row?.last_reconciled_at ?? null;
+}
+
+/**
+ * Move the persisted mark forward to `markIso`, creating a mark-only row when
+ * the account has none. Returns true when a row was written; false when the
+ * stored mark is already at or past `markIso`.
+ */
+export function advanceReconciledMark(
+  userId: string,
+  accountId: string,
+  provider: MailboxProvider,
+  markIso: string,
+): boolean {
+  const result = dbRun(ADVANCE_RECONCILED_MARK_SQL, [userId, accountId, provider, markIso]);
+  return (result?.changes ?? 0) > 0;
+}

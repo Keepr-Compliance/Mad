@@ -25,6 +25,7 @@ import {
 // rather than left unused.
 import {
   resolveImportPlanForUser,
+  resolveImportPlanFromFilters,
   loadStoredImportFilters,
 } from "../services/importPlanInputs";
 import type { StoredImportFilters } from "../services/importPlan";
@@ -47,6 +48,15 @@ import type { MessageAttachmentMeta, TextAttachmentDataResult } from "../types/i
 import { sendToMainWindow } from "../windowRegistry";
 import { handleBusy } from "../utils/busyIpc";
 import { recordMacImportRun } from "../services/macImportMarker";
+import { cancelInteractiveWaiters, waitForBackground } from "../services/backgroundSync/interactiveWait";
+import { installedInteractiveWalkPort, interactiveWalkGateRunsFor } from "../services/backgroundSync/interactiveWalkPort";
+import type { TextsWalkSummary } from "../services/backgroundSync/ports";
+
+/**
+ * BACKLOG-4274 P3: the error (and the orchestrator's warning) when a click waited for a
+ * background check, the check did not stop, and the service still refused. The wording is approved.
+ */
+export const BUSY_TEXTS_MESSAGE = "Keepr is checking your texts in the background. Try again in a minute.";
 
 /**
  * Attachment info with base64 data for IPC transfer (TASK-1012)
@@ -157,7 +167,9 @@ export function registerMessageImportHandlers(): void {
     async (
       _event: IpcMainInvokeEvent,
       userId: string,
-      forceReimport = false
+      forceReimport = false,
+      // BACKLOG-4274 PR-C (M8): "auto" only from the dashboard's automatic sync. Anything else is a click.
+      origin?: unknown
     ): Promise<MacOSImportResult> => {
       // BACKLOG-551: Verify user exists in database (ID may have been migrated)
       //
@@ -191,6 +203,50 @@ export function registerMessageImportHandlers(): void {
         };
       }
 
+      // BACKLOG-4274 PR-C (M8): the automatic launch sync reuses the background check's walk when it
+      // COMPLETED for this user within max(checkMinutes, 5) min and timing is not Off. Before the wait:
+      // a reuse never waits for, and never aborts, a running check. Otherwise today's path below.
+      if (origin === "auto" && forceReimport !== true) {
+        let reused: TextsWalkSummary | null = null;
+        try {
+          reused = installedInteractiveWalkPort()?.reusableWalk(validUserId, "texts") ?? null;
+        } catch (reuseError) {
+          // A throwing port read means "nothing to reuse": the import below runs as before.
+          logService.debug("[BACKLOG-4274] reading the background check's walk threw; importing as before", "MessageImportHandlers", {
+            code: reuseError instanceof Error ? reuseError.name : "unknown",
+          });
+          reused = null;
+        }
+        if (reused) {
+          logService.info("macOS Messages launch sync: the background check's completed walk is reused", "MessageImportHandlers");
+          return { success: true, ...reused };
+        }
+      }
+
+      // BACKLOG-4274 P3: wait for a running background check instead of being refused by it.
+      // After the user check, so a click for an unknown user aborts nothing. The plan is built AFTER
+      // the wait (PR-B review SF1), so preferences changed during the wait reach this import.
+      const wait = await waitForBackground("texts", validUserId);
+      if (wait.result === "cancelled") {
+        logService.info("macOS Messages import cancelled while waiting for a background check", "MessageImportHandlers");
+        // Nothing ran. `rolledBack` only for a Force re-import: the panel words that case
+        // "Re-import cancelled. Nothing changed"; a plain Import reads as "Import cancelled."
+        return {
+          success: false,
+          messagesImported: 0,
+          messagesSkipped: 0,
+          attachmentsImported: 0,
+          attachmentsUpdated: 0,
+          attachmentsSkipped: 0,
+          duration: 0,
+          error: "Import cancelled",
+          cancelled: true,
+          ...(forceReimport ? { rolledBack: true } : {}),
+        };
+      }
+      // M4: on "timeout" the importer is called WITHOUT a lease; the service resets a hung run.
+      const lease = wait.result === "ok" ? wait.lease : null;
+
       // BACKLOG-2772: ONE resolver decides what this run fetches.
       //
       // Everything that used to happen here — loading the preference object,
@@ -204,37 +260,66 @@ export function registerMessageImportHandlers(): void {
       // D2': the button chooses the processing MODE and nothing else. Both modes
       // cover the same window — "force re-import will always cover the whole
       // window... it's more about the processing of msgs" (founder, 2026-08-20).
-      const plan = await resolveImportPlanForUser({
-        userId: validUserId,
-        mode: forceReimport ? "reprocess" : "delta",
-      });
-      logService.info(
-        `Starting macOS Messages import for user`,
-        "MessageImportHandlers",
-        {
-          userId: validUserId,
-          mode: plan.mode,
-          fetchStartISO: plan.fetchStartISO,
-          effectiveCap: plan.effectiveCap,
-          protectedSpans: plan.protectedSpans.length,
-          fetchAttachments: plan.fetchAttachments,
-          overrides: plan.overrides.map((o) => o.kind),
+      // SF1: a throw while planning must not keep the lease (it would hold off background checks).
+      let plan: Awaited<ReturnType<typeof resolveImportPlanForUser>>;
+      // BACKLOG-4274 PR-C (M9): this walk may count as the background check's walk only with a lease,
+      // as a delta walk, under the gate for this user, with filters from a SUCCESSFUL read (a failed
+      // read falls back to the defaults, a narrower window than the check's). Then the seed is read.
+      let readSeed = false;
+      try {
+        const adoptable =
+          wait.result === "ok" && !forceReimport && interactiveWalkGateRunsFor(validUserId);
+        if (adoptable) {
+          // ONE read, as `resolveImportPlanForUser` makes; only its failure is told apart from the no-filters case.
+          let storedFilters: StoredImportFilters | null = null;
+          try {
+            storedFilters = await loadStoredImportFilters(validUserId, { failOnError: true });
+            readSeed = true;
+          } catch (readError) {
+            logService.warn(
+              "Failed to load import filter preferences; falling back to the stored defaults",
+              "MessageImportHandlers",
+              { error: readError instanceof Error ? readError.message : String(readError) }
+            );
+          }
+          plan = resolveImportPlanFromFilters({ userId: validUserId, mode: "delta", storedFilters });
+        } else {
+          plan = await resolveImportPlanForUser({
+            userId: validUserId,
+            mode: forceReimport ? "reprocess" : "delta",
+          });
         }
-      );
+        logService.info(
+          `Starting macOS Messages import for user`,
+          "MessageImportHandlers",
+          {
+            userId: validUserId,
+            mode: plan.mode,
+            fetchStartISO: plan.fetchStartISO,
+            effectiveCap: plan.effectiveCap,
+            protectedSpans: plan.protectedSpans.length,
+            fetchAttachments: plan.fetchAttachments,
+            overrides: plan.overrides.map((o) => o.kind),
+          }
+        );
 
-      Sentry.addBreadcrumb({
-        category: 'sync',
-        message: 'macOS Messages import started',
-        level: 'info',
-        data: {
-          syncType: 'messages',
-          platform: 'macos',
-          operation: 'messages-import',
-          mode: plan.mode,
-          effectiveCap: plan.effectiveCap,
-          protectedSpanCount: plan.protectedSpans.length,
-        },
-      });
+        Sentry.addBreadcrumb({
+          category: 'sync',
+          message: 'macOS Messages import started',
+          level: 'info',
+          data: {
+            syncType: 'messages',
+            platform: 'macos',
+            operation: 'messages-import',
+            mode: plan.mode,
+            effectiveCap: plan.effectiveCap,
+            protectedSpanCount: plan.protectedSpans.length,
+          },
+        });
+      } catch (planError) {
+        lease?.release();
+        throw planError;
+      }
 
       // TASK-1710: Track import start time for elapsed time calculation
       importStartTime = Date.now();
@@ -248,16 +333,52 @@ export function registerMessageImportHandlers(): void {
         });
       };
 
+      const walkStartedAt = importStartTime ?? Date.now();
       try {
-        const result = await macOSMessagesImportService.importMessages(
-          validUserId,
-          onProgress,
-          plan
-        );
+        let result: MacOSImportResult;
+        try {
+          result = readSeed
+            ? await macOSMessagesImportService.importMessages(validUserId, onProgress, plan, { readSeed: true })
+            : await macOSMessagesImportService.importMessages(validUserId, onProgress, plan);
+          // BACKLOG-4274 PR-C (M9): BEFORE the lease is released, so no check can start a second walk in
+          // between. Only a completed, uncancelled delta walk with its seed.
+          if (readSeed && result.success && !result.cancelled && plan.mode === "delta" && result.seedMaxRowId !== undefined) {
+            try {
+              installedInteractiveWalkPort()?.noteInteractiveWalk(validUserId, "texts", walkStartedAt, {
+                seed: result.seedMaxRowId,
+                stored: result.messagesImported,
+              });
+            } catch (adoptError) {
+              logService.warn("Could not count the import as the background check's walk", "MessageImportHandlers", {
+                code: adoptError instanceof Error ? adoptError.name : "unknown",
+              });
+            }
+          }
+        } finally {
+          // Released when the import returns, before recency and the fire-and-forget link.
+          lease?.release();
+        }
+
+        // BACKLOG-4274 P3 (M4): the wait timed out and the background check still holds the
+        // service. Typed busy, never `alreadyInProgress` (the orchestrator would show "done").
+        if (wait.result === "timeout" && !result.success && result.alreadyInProgress && result.heldByBackground) {
+          logService.warn(
+            "macOS Messages import refused: a background check did not stop in time",
+            "MessageImportHandlers"
+          );
+          const { alreadyInProgress: _coalesce, heldByBackground: _owner, ...rest } = result;
+          void _coalesce;
+          void _owner;
+          return { ...rest, success: false, busyBackground: true, error: BUSY_TEXTS_MESSAGE };
+        }
 
         if (result.success) {
           // BACKLOG-3892 W1: when this completed run started = Mac's "last synced".
-          recordMacImportRun(validUserId, importStartTime ?? Date.now());
+          // BACKLOG-4274 R7: only a run that reached its end. A stopped run keeps
+          // its rows (recency and linking below still run for them).
+          if (!result.cancelled) {
+            recordMacImportRun(validUserId, importStartTime ?? Date.now());
+          }
           Sentry.addBreadcrumb({
             category: 'sync',
             message: 'macOS Messages import completed',
@@ -638,7 +759,11 @@ export function registerMessageImportHandlers(): void {
    */
   ipcMain.on(MESSAGES_IMPORT_CANCEL_CHANNEL, () => {
     logService.info("Import cancel requested via IPC", "MessageImportHandlers");
-    macOSMessagesImportService.requestCancellation();
+    // BACKLOG-4274 P3 (M11): a click waiting for a background check is the run the person is
+    // cancelling. Flip it first; when one was flipped, do not arm a cancel for the next run
+    // (a re-click within 10 s would be cancelled at once). A run already in flight still stops.
+    const flipped = cancelInteractiveWaiters("texts");
+    macOSMessagesImportService.requestCancellation(flipped > 0 ? { armIfIdle: false } : undefined);
   });
 
   /**

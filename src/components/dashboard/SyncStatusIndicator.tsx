@@ -185,7 +185,11 @@ export function SyncStatusIndicator({
   const hasError = queue.some(item => item.status === 'error');
 
   // Check if any sync item has a warning (e.g., message cap exceeded)
-  const syncWarning = queue.find(item => item.warning)?.warning;
+  const syncWarningItem = queue.find(item => item.warning);
+  const syncWarning = syncWarningItem?.warning;
+  // BACKLOG-4274 P3 (MF3): a busy leg (a background check that did not stop) has
+  // nothing to do with the import limits, so it gets no "Adjust Limits" button.
+  const syncWarningIsBusy = syncWarningItem?.busy === true;
 
   // Track transition from syncing to not syncing
   // NOTE: isTourActive is included in deps to gate auto-dismiss during the onboarding tour.
@@ -610,12 +614,14 @@ export function SyncStatusIndicator({
               </svg>
               <p className="text-xs text-amber-700">{syncWarning}</p>
             </div>
-            <button
-              onClick={() => onOpenSettings?.('settings-import-filters')}
-              className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap ml-3"
-            >
-              Adjust Limits
-            </button>
+            {!syncWarningIsBusy && (
+              <button
+                onClick={() => onOpenSettings?.('settings-import-filters')}
+                className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white text-xs font-medium rounded-lg transition-colors whitespace-nowrap ml-3"
+              >
+                Adjust Limits
+              </button>
+            )}
           </div>
         )}
       </div>

@@ -1,6 +1,6 @@
 {
   "name": "keepr",
-  "version": "2.48.0",
+  "version": "2.50.0",
   "description": "Keepr - every text and email from a real estate transaction in one audit-ready package",
   "main": "electron/main.js",
   "engines": {
@@ -311,6 +311,10 @@
         "filter": [
           "**/*"
         ]
+      },
+      {
+        "from": "build-info.json",
+        "to": "build-info.json"
       }
     ]
   },

@@ -5,6 +5,7 @@ import App from "./App";
 import { AuthProvider, NetworkProvider, PlatformProvider, useAuth, LicenseProvider, useLicense } from "./contexts";
 import { StrictFeatureProvider } from "./contexts/StrictFeatureContext";
 import ErrorBoundary from "./components/ErrorBoundary";
+import { WindowLockBoundary } from "./components/lockScreen/WindowLockBoundary";
 import {
   FeatureFlaggedProvider,
   LoadingOrchestrator,
@@ -94,15 +95,18 @@ ReactDOM.createRoot(rootElement).render(
     <ErrorBoundary>
       <PlatformProvider>
         <NetworkProvider>
-          <AuthProvider>
-            <LicenseProviderWithAuth>
-              <FeatureFlaggedProvider>
-                <LoadingOrchestrator>
-                  <App />
-                </LoadingOrchestrator>
-              </FeatureFlaggedProvider>
-            </LicenseProviderWithAuth>
-          </AuthProvider>
+          {/* BACKLOG-4274 (L3): a locked window shows the lock screen and mounts nothing below. */}
+          <WindowLockBoundary>
+            <AuthProvider>
+              <LicenseProviderWithAuth>
+                <FeatureFlaggedProvider>
+                  <LoadingOrchestrator>
+                    <App />
+                  </LoadingOrchestrator>
+                </FeatureFlaggedProvider>
+              </LicenseProviderWithAuth>
+            </AuthProvider>
+          </WindowLockBoundary>
         </NetworkProvider>
       </PlatformProvider>
     </ErrorBoundary>

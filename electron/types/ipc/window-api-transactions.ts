@@ -959,12 +959,22 @@ export interface WindowApiTransactions {
    * Parity with the macOS messages Force Re-import: it cascade-deletes every
    * email↔transaction link, so the caller must confirm that with the user first.
    */
-  precacheEmails: (userId: string, force?: boolean) => Promise<{
+  precacheEmails: (
+    userId: string,
+    force?: boolean,
+    /** BACKLOG-4274 PR-C (M8): only the dashboard's automatic sync passes "auto". */
+    origin?: "auto",
+  ) => Promise<{
     success: boolean;
     emailsFetched?: number;
     emailsStored?: number;
     error?: string;
     rateLimited?: boolean;
+    /**
+     * BACKLOG-4274 P3: a background email check would not stop within the wait, so
+     * nothing was fetched. `error` carries the placeholder the person sees (S2).
+     */
+    busyBackground?: boolean;
     /**
      * BACKLOG-2127: set when a provider's OAuth token is expired/revoked.
      * The renderer sync flow throws on `tokenExpired` so the emails item

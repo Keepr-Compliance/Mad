@@ -299,6 +299,9 @@ export function useAutoRefresh({
       emailConnected: boolean,
       isAborted?: () => boolean,
       retryFailedRead = false,
+      // BACKLOG-4274 PR-C (M8): "auto" only from the dashboard effect below. `triggerRefresh` (a
+      // person's "Sync now") passes nothing, so a click always runs its own import.
+      origin?: 'auto',
     ): Promise<void> => {
       // Build list of sync types based on platform and permissions
       // Order: Contacts (fast) → Emails (if AI addon) → Messages (slow)
@@ -366,7 +369,11 @@ export function useAutoRefresh({
 
       // Request sync from orchestrator (runs sequentially)
       if (typesToSync.length > 0) {
-        requestSync(typesToSync, uid);
+        if (origin === 'auto') {
+          requestSync(typesToSync, uid, { origin: 'auto' });
+        } else {
+          requestSync(typesToSync, uid);
+        }
       }
     },
     [isMacOS, hasPermissions, hasAIAddon, importSource, hasLoadedPreference, preferenceReadFailed, readPreferences, requestSync]
@@ -506,7 +513,7 @@ export function useAutoRefresh({
         },
       });
 
-      void runAutoRefresh(userId, hasEmailConnected, () => aborted);
+      void runAutoRefresh(userId, hasEmailConnected, () => aborted, false, 'auto');
     }, AUTO_REFRESH_DELAY_MS);
 
     return () => {

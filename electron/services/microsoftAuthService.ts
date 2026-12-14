@@ -4,6 +4,7 @@ import axios, { AxiosError } from "axios";
 import http from "http";
 import {
   isTransientRefreshFailure,
+  MAILBOX_TOKEN_REFRESH_TIMEOUT_MS,
   refreshFailureCause,
   type RefreshAccessTokenResult,
 } from "./oauthRefreshFailure";
@@ -473,7 +474,11 @@ class MicrosoftAuthService {
         grant_type: "refresh_token",
       });
 
+      // BACKLOG-4274 R1: bounded, and deliberately given NO abort signal. A
+      // refresh that is answered is always kept (a new refresh token among it);
+      // callers honour their own abort right after this returns or throws.
       const response = await axios.post(this.tokenUrl, params.toString(), {
+        timeout: MAILBOX_TOKEN_REFRESH_TIMEOUT_MS,
         headers: {
           "Content-Type": "application/x-www-form-urlencoded",
         },

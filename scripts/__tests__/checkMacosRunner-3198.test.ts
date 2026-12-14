@@ -32,9 +32,9 @@ beforeAll(() => {
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("BACKLOG-3198 check-macos-runner --workflows", () => {
-  it("passes on the repo's release.yml and ci.yml (4 macOS jobs)", () => {
+  it("passes on the repo's release.yml and ci.yml (6 macOS jobs)", () => {
     const r = run(["--workflows"]);
-    expect(r.stdout).toMatch(/OK — 4 macOS runs-on use macos-26/);
+    expect(r.stdout).toMatch(/OK — 6 macOS runs-on use macos-26/);
     expect(r.status).toBe(0);
   });
 
@@ -68,16 +68,18 @@ describe("BACKLOG-3198 check-macos-runner --workflows", () => {
 });
 
 describe("BACKLOG-3198 check-macos-runner --host", () => {
-  it("records exactly the two known images", () => {
+  it("records exactly the three known images", () => {
     expect(CONFIG.images).toEqual([
       { productVersion: "26.6.2", buildVersion: "25G83" },
       { productVersion: "26.7.2", buildVersion: "25G332" },
+      { productVersion: "26.7.3", buildVersion: "25G342" },
     ]);
   });
 
   it.each([
     ["26.6.2", "25G83"],
     ["26.7.2", "25G332"],
+    ["26.7.3", "25G342"],
   ])("passes on recorded pair %s / %s", (product, build) => {
     const r = host(product, build);
     expect(r.stdout).toMatch(/OK — macOS/);
@@ -92,7 +94,7 @@ describe("BACKLOG-3198 check-macos-runner --host", () => {
   it("FAILS on an unrecorded image and lists every recorded pair", () => {
     const r = host("26.8.0", "25H1");
     expect(r.status).toBe(1);
-    expect(r.stderr).toMatch(/26\.6\.2 \(25G83\) and 26\.7\.2 \(25G332\)/);
+    expect(r.stderr).toMatch(/26\.6\.2 \(25G83\) and 26\.7\.2 \(25G332\) and 26\.7\.3 \(25G342\)/);
   });
 
   it("FAILS on the image the incident moved FROM (26.5.2 / 25F84)", () => {

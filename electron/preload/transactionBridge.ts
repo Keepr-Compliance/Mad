@@ -573,8 +573,11 @@ export const transactionBridge = {
    *   must never be passed without an explicit user confirmation.
    * @returns Results with counts of fetched and stored emails
    */
-  precacheEmails: (userId: string, force = false) =>
-    ipcRenderer.invoke("emails:precache", userId, force),
+  precacheEmails: (userId: string, force = false, origin?: "auto") =>
+    // BACKLOG-4274 PR-C (M8): `origin` is sent only for the automatic launch sync.
+    origin === "auto"
+      ? ipcRenderer.invoke("emails:precache", userId, force, "auto")
+      : ipcRenderer.invoke("emails:precache", userId, force),
 
   /**
    * BACKLOG-2856: stop an in-flight pre-cache / re-cache at its next loop

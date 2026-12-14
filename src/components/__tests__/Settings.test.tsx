@@ -13,6 +13,7 @@ import { PlatformProvider } from "../../contexts/PlatformContext";
 import { NotificationProvider } from "../../contexts/NotificationContext";
 import { IPhoneSyncProvider } from "../../contexts/IPhoneSyncContext";
 import { rcsImportService } from "../../services/rcsImportService";
+import { StrictFeatureProvider, useKeeprCloudSessionGate } from "../../contexts/StrictFeatureContext";
 
 // Polyfill Element.scrollTo for jsdom (SettingsTabBar uses it)
 if (typeof Element.prototype.scrollTo !== "function") {
@@ -35,6 +36,8 @@ jest.mock("@/contexts/LicenseContext", () => ({
 
 // TASK-2159: Mock the useFeatureGate hook (Settings + FeatureGate now use this)
 const mockIsAllowed = jest.fn().mockReturnValue(true); // Default: all features allowed
+// BACKLOG-4174: a plan read with the AI add-on blocked, for the tab list.
+const PLAN_NO_AI = { ai_detection: { allowed: false, value: "", source: "plan" as const } };
 jest.mock("@/hooks/useFeatureGate", () => ({
   useFeatureGate: () => ({
     isAllowed: mockIsAllowed,
@@ -96,12 +99,37 @@ function allowLearn(state: "allowed" | "blocked" | "unknown" | "pending" = "allo
   };
 }
 
+/** BACKLOG-4243: main reports the Keepr Cloud section visible (off, engine installed). */
+function allowCloud(): void {
+  (window.api as unknown as { cloudSync: unknown }).cloudSync = {
+    getView: jest.fn().mockResolvedValue({
+      engineInstalled: true,
+      status: "off",
+      pausedReason: null,
+      noticeVersion: 1,
+      pendingDeals: 0,
+      notSavedDeals: 0,
+      onlineNotHereDeals: 0,
+      otherInstalls: null,
+      lastSavedAt: null,
+      aiAppsAvailable: true,
+    }),
+  };
+}
+
 describe("Settings", () => {
   const mockUserId = "user-123";
   const mockOnClose = jest.fn();
 
   beforeEach(() => {
     jest.clearAllMocks();
+    // BACKLOG-4243: Keepr Cloud hidden unless a test calls allowCloud().
+    delete (window.api as unknown as { cloudSync?: unknown }).cloudSync;
+
+    // BACKLOG-4174: the tab list reads the plan through the bridge
+    // (`feature-gate:get-all`), not through `useFeatureGate`. Default: no map
+    // entries, so ai_detection reads allowed (fail-open).
+    jest.mocked(window.api.featureGate.getAll).mockResolvedValue({});
 
     // Default mocks
     jest.mocked(window.api.system.checkAllConnections).mockResolvedValue({
@@ -1079,8 +1107,8 @@ describe("Settings", () => {
 
       // The old disabled "Clear All Data" placeholder was replaced by the
       // dedicated Troubleshooting section (reset + uninstall).
-      expect(screen.getByText("Reset app data…")).toBeInTheDocument();
-      expect(screen.getByText("Uninstall Keepr…")).toBeInTheDocument();
+      expect(screen.getByText("Reset app data")).toBeInTheDocument();
+      expect(screen.getByText("Uninstall Keepr")).toBeInTheDocument();
     });
 
     it("should show reindex database button", async () => {
@@ -1813,6 +1841,33 @@ describe("Settings", () => {
       // BACKLOG-3964: the "Done" footer is gone; Back closes the page and stays enabled offline.
       expect(screen.getByTestId("settings-close")).not.toBeDisabled();
     });
+
+    // BACKLOG-4263: the shell's offline bar is the only one; the Settings page has no notice of its own.
+    it("BACKLOG-4263: offline, the Settings page shows no offline notice of its own", async () => {
+      await renderSettings({ userId: mockUserId, onClose: mockOnClose });
+      await waitFor(() => expect(screen.getByRole("button", { name: /check for updates/i })).toBeDisabled());
+      const page = screen.getByTestId("settings-page");
+      expect(within(page).queryAllByText("You're offline")).toHaveLength(0);
+      expect(within(page).queryAllByText(/Some features may be limited/)).toHaveLength(0);
+    });
+
+    it("BACKLOG-4263: online, the Settings page shows no offline or back-online notice", async () => {
+      mockUseNetwork.mockReturnValue({
+        isOnline: true,
+        isChecking: false,
+        lastOnlineAt: new Date(),
+        lastOfflineAt: null,
+        connectionError: null,
+        checkConnection: jest.fn().mockResolvedValue(true),
+        clearError: jest.fn(),
+        setConnectionError: jest.fn(),
+      });
+      await renderSettings({ userId: mockUserId, onClose: mockOnClose });
+      await waitFor(() => expect(screen.getByRole("button", { name: /check for updates/i })).not.toBeDisabled());
+      const page = screen.getByTestId("settings-page");
+      expect(within(page).queryAllByText("You're offline")).toHaveLength(0);
+      expect(within(page).queryAllByText("You're back online!")).toHaveLength(0);
+    });
   });
 
   /**
@@ -2034,6 +2089,7 @@ describe("Settings", () => {
 
     it("tabs: Account first and selected on open; AI only with the add-on", async () => {
       mockIsAllowed.mockReturnValue(false);
+      jest.mocked(window.api.featureGate.getAll).mockResolvedValue(PLAN_NO_AI);
       await renderSettings({ userId: mockUserId, onClose: mockOnClose });
       expect(tabLabels()).toEqual([
         "Account", "General", "Email", "Messages", "Contacts", "Security",
@@ -2056,6 +2112,7 @@ describe("Settings", () => {
       async (label, id) => {
         mockIsAllowed.mockReturnValue(true); // AI included: all entries
         allowLearn(); // BACKLOG-4120: "Help Keepr learn" included too
+        allowCloud(); // BACKLOG-4243: "Keepr Cloud" included too
         await renderSettings({ userId: mockUserId, onClose: mockOnClose });
         await userEvent.click(screen.getByRole("tab", { name: label }));
         expect(scrolledIds()).toEqual([id]);
@@ -2360,6 +2417,7 @@ describe("Settings", () => {
 
     it("visible with AI blocked and autodetect_eval allowed: tab after Contacts, section rendered", async () => {
       mockIsAllowed.mockImplementation(noAI);
+      jest.mocked(window.api.featureGate.getAll).mockResolvedValue(PLAN_NO_AI);
       allowLearn("allowed");
       await renderSettings({ userId: mockUserId, onClose: mockOnClose });
       const tab = await screen.findByRole("tab", { name: "Help Keepr learn" });
@@ -2379,5 +2437,148 @@ describe("Settings", () => {
       expect(screen.queryByRole("tab", { name: "Help Keepr learn" })).toBeNull();
       expect(document.getElementById("settings-learn")).toBeNull();
     });
+  });
+});
+
+/**
+ * BACKLOG-4263 fix 6 (C5): under the session provider the tab strip reads Keepr
+ * Cloud visibility from the session store, so the Keepr Cloud tab is on the
+ * strip's first frame; the section's own full view feeds the store.
+ */
+describe("Settings tab strip reads Keepr Cloud visibility from the session store (BACKLOG-4263)", () => {
+  // Transcribed from CloudSyncService.getView's base (status "hidden"); "off" = shown, not turned on.
+  const HIDDEN_VIEW = {
+    engineInstalled: true, status: "hidden", pausedReason: null, noticeVersion: null, pendingDeals: 0,
+    notSavedDeals: 0, lastSavedAt: null, onlineNotHereDeals: 0, otherInstalls: null, aiAppsAvailable: true,
+  };
+  const OFF_VIEW = { ...HIDDEN_VIEW, status: "off", noticeVersion: 1 };
+  const getView = jest.fn();
+  let stripFrames: string[][] = [];
+  const stripInDom = () =>
+    Array.from(document.querySelectorAll('[data-testid="settings-tabs"] [role="tab"]')).map((t) => t.textContent ?? "");
+
+  function OpenGate() {
+    useKeeprCloudSessionGate(true);
+    return null;
+  }
+  function Root({ settings, initialSection }: { settings: boolean; initialSection?: string }) {
+    return (
+      <React.Profiler
+        id="settings"
+        onRender={() => {
+          const tabs = stripInDom();
+          if (tabs.length) stripFrames.push(tabs);
+        }}
+      >
+        <StrictFeatureProvider userId="user-123" organizationId={null}>
+          <OpenGate />
+          <NotificationProvider>
+            <PlatformProvider>
+              {settings && (
+                <Settings account={ACCOUNT} userId="user-123" initialSection={initialSection} onClose={jest.fn()} onStartLearn={jest.fn()} onSeeLearnScore={jest.fn()} />
+              )}
+            </PlatformProvider>
+          </NotificationProvider>
+        </StrictFeatureProvider>
+      </React.Profiler>
+    );
+  }
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    stripFrames = [];
+    getView.mockReset();
+    (window.api as unknown as { cloudSync: unknown }).cloudSync = { getView };
+    jest.mocked(window.api.featureGate.getAll).mockResolvedValue({});
+    jest.mocked(window.api.featureGate.strictState).mockResolvedValue("blocked");
+    jest.mocked(window.api.preferences.get).mockResolvedValue({ success: true, preferences: {} });
+  });
+  afterEach(() => {
+    delete (window.api as unknown as { cloudSync?: unknown }).cloudSync;
+  });
+
+  it("C5: session says visible and Settings' own view never answers: Keepr Cloud is in the strip on its first frame and stays", async () => {
+    getView.mockResolvedValueOnce(OFF_VIEW).mockImplementation(() => new Promise(() => undefined));
+    const { rerender } = render(<Root settings={false} />);
+    await act(async () => {});
+    expect(getView).toHaveBeenCalledTimes(1);
+    rerender(<Root settings />);
+    await waitFor(() => expect(screen.queryByText("Loading settings...")).not.toBeInTheDocument());
+    expect(stripFrames.length).toBeGreaterThan(0);
+    expect(stripFrames[0]).toContain("Keepr Cloud");
+    expect(stripFrames.every((f) => JSON.stringify(f) === JSON.stringify(stripFrames[0]))).toBe(true);
+    // Settings did not re-ask the store; its one read is its own section view.
+    expect(getView).toHaveBeenCalledTimes(2);
+  });
+
+  describe("the Keepr Cloud section while Settings' own view loads", () => {
+    const realScroll = Element.prototype.scrollIntoView;
+    let scrolled: jest.Mock;
+    beforeEach(() => {
+      scrolled = jest.fn();
+      Element.prototype.scrollIntoView = scrolled;
+    });
+    afterEach(() => {
+      Element.prototype.scrollIntoView = realScroll;
+    });
+    const renderAt = (rerender: (ui: React.ReactElement) => void) => rerender(<Root settings initialSection="settings-cloud" />);
+    const held: Array<(v: unknown) => void> = [];
+    const releaseView = (v: unknown) => held.splice(0).forEach((r) => r(v));
+
+    it("deep link with the view held: the section heading and anchor are there and scrolled to; the view then fills it", async () => {
+      getView.mockResolvedValueOnce(OFF_VIEW).mockImplementation(() => new Promise((r) => held.push(r)));
+      const { rerender } = render(<Root settings={false} />);
+      await act(async () => {});
+      renderAt(rerender);
+      expect(getView).toHaveBeenCalledTimes(2); // the session read, then Settings' own (held)
+      await waitFor(() => expect(screen.queryByText("Loading settings...")).not.toBeInTheDocument());
+      const anchor = document.getElementById("settings-cloud");
+      expect(anchor).not.toBeNull();
+      expect(screen.getByTestId("cloud-loading")).toBeInTheDocument();
+      await waitFor(() => expect(scrolled.mock.contexts.map((el: Element) => el.id)).toContain("settings-cloud"));
+      await act(async () => releaseView(OFF_VIEW));
+      expect(screen.queryByTestId("cloud-loading")).toBeNull();
+      expect(screen.getByRole("switch", { name: "Keepr Cloud" })).toBeInTheDocument();
+    });
+
+    it.each([
+      ["resolves null", () => Promise.resolve(null)],
+      ["rejects (the service turns it into null)", () => Promise.reject(new Error("unreachable"))],
+    ])("Settings' own view read %s: the loading line goes and the section shows nothing", async (_n, failedRead) => {
+      getView.mockResolvedValueOnce(OFF_VIEW).mockImplementationOnce(failedRead).mockImplementation(() => new Promise(() => undefined));
+      const { rerender } = render(<Root settings={false} />);
+      await act(async () => {});
+      renderAt(rerender);
+      await waitFor(() => expect(screen.queryByText("Loading settings...")).not.toBeInTheDocument());
+      await act(async () => {});
+      expect(getView).toHaveBeenCalledTimes(2); // the session read, then Settings' own (failed)
+      expect(screen.queryByTestId("cloud-loading")).toBeNull();
+      expect(document.getElementById("settings-cloud")).toBeNull();
+    });
+
+    it("the view arrives as hidden: the placeholder and the tab both go", async () => {
+      getView.mockResolvedValueOnce(OFF_VIEW).mockImplementation(() => new Promise((r) => held.push(r)));
+      const { rerender } = render(<Root settings={false} />);
+      await act(async () => {});
+      renderAt(rerender);
+      expect(getView).toHaveBeenCalledTimes(2); // the session read, then Settings' own (held)
+      await waitFor(() => expect(screen.queryByText("Loading settings...")).not.toBeInTheDocument());
+      expect(screen.getByTestId("cloud-loading")).toBeInTheDocument();
+      expect(stripInDom()).toContain("Keepr Cloud");
+      await act(async () => releaseView(HIDDEN_VIEW));
+      expect(document.getElementById("settings-cloud")).toBeNull();
+      expect(stripInDom()).not.toContain("Keepr Cloud");
+    });
+  });
+
+  it("C5b: Settings' own view says hidden: the store follows it and the tab leaves the strip", async () => {
+    getView.mockResolvedValueOnce(OFF_VIEW).mockResolvedValue(HIDDEN_VIEW);
+    const { rerender } = render(<Root settings={false} />);
+    await act(async () => {});
+    rerender(<Root settings />);
+    await waitFor(() => expect(screen.queryByText("Loading settings...")).not.toBeInTheDocument());
+    await waitFor(() => expect(stripInDom()).not.toContain("Keepr Cloud"));
+    expect(stripInDom()).toContain("About");
+    expect(getView).toHaveBeenCalledTimes(2);
   });
 });

@@ -13,8 +13,8 @@
 import * as Sentry from '@sentry/nextjs';
 import { getGraphClient } from './graph-client';
 import { createServiceClient } from '@/lib/supabase/service';
-import type { SendEmailParams, SendEmailResult, EmailType, EmailLogStatus } from './types';
-import { IN_REQUEST_BACKOFF_MS, isTransientError, sleep } from './retry';
+import type { SendEmailParams, SendEmailResult, SendEmailOptions, EmailType, EmailLogStatus } from './types';
+import { IN_REQUEST_BACKOFF_MS, getErrorStatus, isTransientError, sleep } from './retry';
 import { enqueueEmail } from './queue';
 
 // ---------------------------------------------------------------------------
@@ -91,7 +91,7 @@ function cleanDisplayName(name: string | null | undefined): string {
  *
  * Exposed for the retry cron, which drives its own retry/backoff loop.
  */
-export async function sendViaGraph(params: SendEmailParams): Promise<void> {
+export async function sendViaGraph(params: SendEmailParams, timeoutMs?: number): Promise<void> {
   const client = getGraphClient();
   if (!client) {
     throw new EmailNotConfiguredError(
@@ -134,7 +134,24 @@ export async function sendViaGraph(params: SendEmailParams): Promise<void> {
     message.replyTo = [{ emailAddress: { address: params.replyTo } }];
   }
 
-  await client.api(`/users/${senderAddress}/sendMail`).post({ message });
+  const post = client.api(`/users/${senderAddress}/sendMail`).post({ message });
+  if (timeoutMs === undefined) {
+    await post;
+    return;
+  }
+  // BACKLOG-4268: the Graph client has no timeout of its own. A send still running at the limit is counted as a
+  // transient failure (no HTTP status); it may still be delivered later (a duplicate, never a loss).
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      post,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Graph send timed out')), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -156,7 +173,9 @@ export async function sendViaGraph(params: SendEmailParams): Promise<void> {
  *
  * On success Graph returns 202 Accepted with no body, so `messageId` is N/A.
  */
-export async function sendEmail(params: SendEmailParams): Promise<SendEmailResult> {
+export async function sendEmail(params: SendEmailParams, options: SendEmailOptions = {}): Promise<SendEmailResult> {
+  const durableQueue = options.durableQueue ?? true;
+  const reportToSentry = options.reportToSentry ?? true;
   const emailType: EmailType = params.emailType || 'other';
   const recipientEmail = Array.isArray(params.to) ? params.to[0] : params.to;
   const logMeta = {
@@ -164,20 +183,23 @@ export async function sendEmail(params: SendEmailParams): Promise<SendEmailResul
     ...(params.logMetadata || {}),
   };
 
-  // Sentry breadcrumb for every attempt
-  Sentry.addBreadcrumb({
-    category: 'email',
-    message: `Sending ${emailType} email to ${recipientEmail}`,
-    level: 'info',
-    data: { emailType, subject: params.subject },
-  });
+  // Sentry breadcrumb for every attempt (not when the caller keeps this send out of Sentry: the breadcrumb names
+  // the recipient and rides on the caller's later events).
+  if (reportToSentry) {
+    Sentry.addBreadcrumb({
+      category: 'email',
+      message: `Sending ${emailType} email to ${recipientEmail}`,
+      level: 'info',
+      data: { emailType, subject: params.subject },
+    });
+  }
 
-  const maxAttempts = IN_REQUEST_BACKOFF_MS.length + 1;
+  const maxAttempts = Math.max(0, Math.floor(options.inRequestRetries ?? IN_REQUEST_BACKOFF_MS.length)) + 1;
   let lastError: unknown;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
-      await sendViaGraph(params);
+      await sendViaGraph(params, options.timeoutMs);
 
       await logEmailDelivery({
         emailType,
@@ -207,7 +229,7 @@ export async function sendEmail(params: SendEmailParams): Promise<SendEmailResul
 
       // Transient -> back off and retry in-request, unless this was the last try.
       if (attempt < maxAttempts - 1) {
-        await sleep(IN_REQUEST_BACKOFF_MS[attempt]);
+        await sleep(IN_REQUEST_BACKOFF_MS[Math.min(attempt, IN_REQUEST_BACKOFF_MS.length - 1)]);
       }
     }
   }
@@ -215,15 +237,21 @@ export async function sendEmail(params: SendEmailParams): Promise<SendEmailResul
   // Reached here => failure. Resolve the message + transient-ness.
   const errorMessage =
     lastError instanceof Error ? lastError.message : 'Unknown email error';
-  console.error('[Email] Graph API error sending email:', errorMessage);
+  const errorStatus = getErrorStatus(lastError);
 
-  Sentry.captureException(lastError, {
-    tags: { email_type: emailType },
-    extra: { recipientEmail, subject: params.subject },
-  });
+  if (reportToSentry) {
+    console.error('[Email] Graph API error sending email:', errorMessage);
+    Sentry.captureException(lastError, {
+      tags: { email_type: emailType },
+      extra: { recipientEmail, subject: params.subject },
+    });
+  } else {
+    // The provider's message can quote the recipient: the status only.
+    console.error('[Email] Graph API error sending email, status', errorStatus ?? 'none');
+  }
 
   // Transient failure that survived in-request retries -> enqueue for the cron.
-  if (isTransientError(lastError)) {
+  if (durableQueue && isTransientError(lastError)) {
     const enqueued = await enqueueEmail({
       emailType,
       recipientEmail,
@@ -243,7 +271,7 @@ export async function sendEmail(params: SendEmailParams): Promise<SendEmailResul
         errorMessage,
         metadata: logMeta,
       });
-      return { success: false, error: errorMessage, outcome: 'queued' };
+      return { success: false, error: errorMessage, outcome: 'queued', errorStatus };
     }
     // enqueue itself failed -> fall through and record as failed.
   }
@@ -256,5 +284,5 @@ export async function sendEmail(params: SendEmailParams): Promise<SendEmailResul
     metadata: logMeta,
   });
 
-  return { success: false, error: errorMessage, outcome: 'failed' };
+  return { success: false, error: errorMessage, outcome: 'failed', errorStatus };
 }

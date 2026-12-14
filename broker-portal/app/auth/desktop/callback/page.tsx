@@ -21,7 +21,7 @@ import { desktopJitJoin, type DesktopJitResult } from '@/lib/actions/desktopJitJ
 import { domainManagedMessage } from '@/lib/auth/jitJoin';
 import { Spinner } from '@keepr/design-system';
 import { CheckCircle2, Info, Loader2, XCircle } from 'lucide-react';
-import { arrivedFromDesktop } from '@/lib/desktop-handoff';
+import { arrivedForUnlock, arrivedFromDesktop } from '@/lib/desktop-handoff';
 import { signOutLocal } from '@/lib/auth/signOutLocal';
 
 type Status = 'loading' | 'redirecting' | 'success' | 'error' | 'domain_managed';
@@ -54,6 +54,10 @@ function DesktopCallbackContent() {
         return;
       }
     }
+
+    // BACKLOG-4274 (L3p): read synchronously here, once, so the decision below
+    // never depends on a state update.
+    const forUnlock = arrivedForUnlock();
 
     try {
       // Dynamic import to avoid SSR issues
@@ -150,6 +154,10 @@ function DesktopCallbackContent() {
       // The claim now carries the MINTED session's auth tokens; the original OAuth
       // provider_token/provider_refresh_token are passed through UNCHANGED (they drive Graph/Gmail
       // and are independent of the Supabase auth session).
+      //
+      // BACKLOG-4274 (L3p): for an unlock the new session is tracked but the user's other desktop
+      // sessions are NOT revoked here. The desktop asks for that after it has saved the new session
+      // (POST /api/desktop/revoke-other-sessions). Every other sign-in is unchanged.
       const [claimSettled] = await Promise.allSettled([
         createTokenClaim(
           user.id,
@@ -161,13 +169,25 @@ function DesktopCallbackContent() {
           },
           provider
         ),
-        enforceSingleDesktopSession(minted.access_token),
+        forUnlock
+          ? enforceSingleDesktopSession(minted.access_token, { trackOnly: true })
+          : enforceSingleDesktopSession(minted.access_token),
       ]);
 
       const claimResult: { success: boolean; claimId?: string; error?: string } =
         claimSettled.status === 'fulfilled'
           ? claimSettled.value
           : { success: false, error: 'Token claim action failed' };
+
+      if ((!claimResult.success || !claimResult.claimId) && forUnlock) {
+        // BACKLOG-4274 (L3p): an unlock never falls back to tokens in the URL.
+        console.error('[DesktopCallback] Token claim failed during unlock; no fallback. Error:', claimResult.error);
+        setStatus('error');
+        setErrorMessage(
+          'We could not finish signing you in to the desktop app. Please try signing in again.'
+        );
+        return;
+      }
 
       if (!claimResult.success || !claimResult.claimId) {
         // Claim creation failed — fall back to direct token passing

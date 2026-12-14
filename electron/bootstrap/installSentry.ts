@@ -117,6 +117,7 @@ import {
   diagnosticsBeforeSendLog,
 } from "../services/diagnostics/diagnosticsLogTransport";
 import { configureDiagnostics } from "../services/diagnostics/perf";
+import { isWindowLockRefusalEvent } from "../services/windowLock/ipcLockGate";
 
 // Load environment files based on whether app is packaged or in development
 if (app.isPackaged) {
@@ -221,6 +222,9 @@ Sentry.init({
   },
   beforeSend(event) {
     if (!isCrashReportingEnabled()) return null;
+    // BACKLOG-4274: a window-lock refusal (main's, or a renderer's rejected
+    // call) is expected behaviour, not an error.
+    if (isWindowLockRefusalEvent(event)) return null;
     let scrubbed = event;
     try {
       scrubbed = scrubUpdaterEventPII(event);

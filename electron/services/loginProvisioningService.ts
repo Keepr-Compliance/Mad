@@ -47,6 +47,7 @@
  *     (`saveSignInSession`, the caller's job).
  */
 
+import { randomUUID } from "crypto";
 import type { User } from "../types";
 import type { PendingDeepLinkUser } from "./signInState";
 import * as Sentry from "@sentry/electron/main";
@@ -56,17 +57,72 @@ import {
   getUserByEmailSync,
   getUserByIdSync,
   getUserByOAuthIdSync,
-  migrateUserIdForUnification,
   updateLastLoginSync,
 } from "./db/userDbService";
 import { createSessionSync } from "./db/sessionDbService";
 import logService from "./logService";
 import auditService from "./auditService";
 import { redactId } from "../utils/redactSensitive";
+import { placeholderLocalEmail } from "./accountIdentity";
 
 // ===========================================================================
 // DEEP-LINK SIGN-IN — BACKLOG-3322
 // ===========================================================================
+
+/**
+ * BACKLOG-4277: the local user a sign-in belongs to. The one lookup every
+ * function below uses.
+ *
+ * By `users_local.id` only. A row stored under another id is never used,
+ * whatever its e-mail or `oauth_id`.
+ */
+function findLocalUserForSignInSync(u: Pick<PendingDeepLinkUser, "supabaseId">): User | null {
+  return getUserByIdSync(u.supabaseId);
+}
+
+/**
+ * BACKLOG-4277: `users_local.email` for a new local user (the column is NOT
+ * NULL UNIQUE). The identity e-mail when no local user holds it; otherwise the
+ * placeholder form; if a local user holds that too, the placeholder form with
+ * a random suffix. Exact comparison, as the column's UNIQUE constraint.
+ */
+function newLocalUserEmailSync(u: Pick<PendingDeepLinkUser, "supabaseId" | "email">): string {
+  const identity = u.email.trim().length > 0 ? u.email : null;
+  for (const candidate of [identity, placeholderLocalEmail(u.supabaseId)]) {
+    if (candidate !== null && getUserByEmailSync(candidate) === null) return candidate;
+  }
+  return placeholderLocalEmail(`${u.supabaseId}.${randomUUID()}`);
+}
+
+/**
+ * BACKLOG-4277: `users_local.oauth_id` for a new local user
+ * (`UNIQUE(oauth_provider, oauth_id)`). The account id, or — when another
+ * local user already holds `(provider, account id)` — the account id with a
+ * `.<uuid>` suffix. The other user's row is never changed.
+ */
+function newLocalUserOAuthIdSync(u: Pick<PendingDeepLinkUser, "supabaseId" | "provider">): string {
+  return getUserByOAuthIdSync(u.provider, u.supabaseId) === null
+    ? u.supabaseId
+    : `${u.supabaseId}.${randomUUID()}`;
+}
+
+/** BACKLOG-4277: create the local user for a sign-in no local user belongs to. */
+function createSignInUserSync(u: PendingDeepLinkUser): User {
+  const email = newLocalUserEmailSync(u);
+  return createUserSync({
+    // TASK-1507G: the Supabase Auth UUID is the local user id.
+    id: u.supabaseId,
+    email,
+    display_name: u.displayName || (u.email.trim().length > 0 ? u.email : email).split("@")[0],
+    avatar_url: u.avatarUrl,
+    oauth_provider: u.provider,
+    oauth_id: newLocalUserOAuthIdSync(u),
+    subscription_tier: u.subscriptionTier || "free",
+    subscription_status: u.subscriptionStatus || "trial",
+    trial_ends_at: u.trialEndsAt,
+    is_active: true,
+  });
+}
 
 /** What a deep-link sign-in provisioned: a committed user and its session row. */
 export interface DeepLinkProvisionResult {
@@ -80,40 +136,24 @@ export interface DeepLinkProvisionResult {
  * user and open its session row in ONE transaction. Throws on any failure,
  * leaving neither row behind.
  *
- * The lookup order is email FIRST (`users_local.email` is NOT NULL UNIQUE, so
- * a row under another id with the same email must be found, not collided
- * with), then `(provider, supabaseId)` as the OAuth id. `provider` arrives
- * already normalized by the caller (`normalizeOAuthProvider`).
+ * The lookup is by `users_local.id` only (`findLocalUserForSignInSync`). A
+ * new user's e-mail and `oauth_id` are chosen so they cannot collide with
+ * another local user's (`newLocalUserEmailSync`, `newLocalUserOAuthIdSync`). `provider` arrives already normalized by the
+ * caller (`normalizeOAuthProvider`).
  *
  * Body rule (header): `*Sync` primitives and pure computation only. The
  * lookup and the insert have no `await` between them, so check-then-insert
  * is atomic on the single connection.
  *
- * Callers use `provisionDeepLinkSignIn`, which runs the legacy-id migration
- * first. This function is exported for that wrapper and for its controls.
+ * Callers use `provisionDeepLinkSignIn`. This function is exported for that
+ * wrapper and for its controls.
  */
 export function provisionDeepLinkLogin(
   u: PendingDeepLinkUser,
 ): DeepLinkProvisionResult {
   return dbTransaction(() => {
-    const existing =
-      getUserByEmailSync(u.email) ??
-      getUserByOAuthIdSync(u.provider, u.supabaseId);
-    const user =
-      existing ??
-      createUserSync({
-        // TASK-1507G: the Supabase Auth UUID is the local user id.
-        id: u.supabaseId,
-        email: u.email,
-        display_name: u.displayName || u.email.split("@")[0],
-        avatar_url: u.avatarUrl,
-        oauth_provider: u.provider,
-        oauth_id: u.supabaseId,
-        subscription_tier: u.subscriptionTier || "free",
-        subscription_status: u.subscriptionStatus || "trial",
-        trial_ends_at: u.trialEndsAt,
-        is_active: true,
-      });
+    const existing = findLocalUserForSignInSync(u);
+    const user = existing ?? createSignInUserSync(u);
     const sessionToken = createSessionSync(user.id);
     // BACKLOG-3340: the sign-in's audit entry is part of the same save as the
     // user row and the session row (the BACKLOG-3339 rule). If the entry cannot
@@ -155,8 +195,8 @@ export type DeepLinkSignInFailureReason =
  * write, after any rollback (`auditService.recordFailure`, the 3339 rule).
  * Never throws.
  *
- * Who the row belongs to: the LOCAL user found now, by email then
- * (provider, Supabase id) — the same lookup `provisionDeepLinkLogin` makes, so
+ * Who the row belongs to: the LOCAL user found now, by account id
+ * (`findLocalUserForSignInSync`) — the same lookup `provisionDeepLinkLogin` makes, so
  * a legacy-id user whose migration failed is recorded under the id it actually
  * has. `audit_logs.user_id` references `users_local(id)` with foreign keys on,
  * so when no local row exists (a first sign-in that rolled back) or the
@@ -185,9 +225,7 @@ export function recordDeepLinkSignInFailure(
       notRecorded("database_closed");
       return;
     }
-    const local =
-      (u.email ? getUserByEmailSync(u.email) : null) ??
-      getUserByOAuthIdSync(u.provider, u.supabaseId);
+    const local = findLocalUserForSignInSync(u);
     if (!local) {
       notRecorded("no_local_user");
       return;
@@ -212,20 +250,9 @@ export function recordDeepLinkSignInFailure(
  * in main.ts (database open) and the pending-user drain in systemHandlers.ts
  * (database opened later).
  *
- * Step 1 — legacy id (BACKLOG-600). A local user created before TASK-1507G has
- * an id other than the Supabase id; it is migrated to the Supabase id first.
- * That migration runs OUTSIDE the provisioning transaction, deliberately: it
- * sets `PRAGMA foreign_keys = OFF` and opens its own transaction, and that
- * pragma is a no-op inside an open transaction, so moving it in makes the
- * parent-id update fail its foreign keys. A migration failure is logged and
- * the sign-in continues on the old id, as before.
- *
- * Non-atomic across the two steps, stated: a crash after the migration commits
- * and before step 2 leaves the migrated user with no session row. The next
- * sign-in finds it by email with the matching id, skips the migration and adds
- * the session.
- *
- * Step 2 — `provisionDeepLinkLogin`, one transaction.
+ * BACKLOG-4277: no local user is moved to another id here (no
+ * `migrateUserIdForUnification`): the local user is the one stored under the
+ * account id, or a new one. `provisionDeepLinkLogin` is one transaction.
  *
  * Writing `session.json` stays with the caller, after this resolves
  * (`saveSignInSession`): a file write cannot sit inside `dbTransaction`.
@@ -233,28 +260,6 @@ export function recordDeepLinkSignInFailure(
 export async function provisionDeepLinkSignIn(
   u: PendingDeepLinkUser,
 ): Promise<DeepLinkProvisionResult> {
-  const existing =
-    getUserByEmailSync(u.email) ??
-    getUserByOAuthIdSync(u.provider, u.supabaseId);
-  if (existing && existing.id !== u.supabaseId) {
-    // Logging is never awaited here: `logService` rejects when its file append
-    // fails, and that must not stop a sign-in from being provisioned.
-    void logService.info(
-      "[DeepLink] Migrating local user ID to match Supabase",
-      "LoginProvisioning",
-      { oldId: redactId(existing.id), newId: redactId(u.supabaseId) },
-    );
-    try {
-      await migrateUserIdForUnification(existing.id, u.supabaseId);
-    } catch (migrationError) {
-      // Sign-in continues on the old id; Supabase operations may fail for it.
-      void logService.error(
-        "[DeepLink] Failed to migrate local user ID",
-        "LoginProvisioning",
-        { error: migrationError instanceof Error ? migrationError.message : String(migrationError) },
-      );
-    }
-  }
   let result: DeepLinkProvisionResult;
   try {
     result = provisionDeepLinkLogin(u);
@@ -263,7 +268,8 @@ export async function provisionDeepLinkSignIn(
     recordDeepLinkSignInFailure(u, "provisioning_failed", provisionError);
     throw provisionError;
   }
-  // Not awaited, for the same reason (the rows are already committed here).
+  // Logging is never awaited: `logService` rejects when its file append fails,
+  // and that must not fail a sign-in whose rows are already committed.
   void logService.info(
     result.isNewUser
       ? "[DeepLink] Created local user and session"

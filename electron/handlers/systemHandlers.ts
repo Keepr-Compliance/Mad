@@ -36,6 +36,8 @@ import { getDbPath, getEncryptionKey } from "../services/db/core/dbConnection";
 import log from "electron-log";
 import * as Sentry from "@sentry/electron/main";
 import logService from "../services/logService";
+import { refuseLockedSignIn } from "../services/windowLock/signInCallbackLock";
+import { isWindowLocked } from "../services/windowLock/lockState";
 import failureLogService from "../services/failureLogService";
 import { wrapHandler } from "../utils/wrapHandler";
 import {
@@ -51,6 +53,7 @@ import {
 } from "../services/openablePaths";
 import type { User, OAuthProvider } from "../types/models";
 import { DB_WAIT_DEPENDENT_TIMEOUT_MS } from "../services/db/dbWriteRetry";
+import { applyStoredWindowLockAtDatabaseOpen, lockForUndecidedStoredSession } from "../services/windowLock/holdTriggers";
 
 // BACKLOG-3952: a second caller waits as long as anything else that waits on
 // database startup (was 100 polls = 10 s, shorter than the read-only retry
@@ -542,6 +545,10 @@ export function registerSystemHandlers(): void {
       isInitializing = true;
       const t0 = Date.now();
       try {
+        // BACKLOG-4274 (L2a): the stored window-lock state is applied before the
+        // database opens and before a pending sign-in is drained below.
+        const storedLock = await applyStoredWindowLockAtDatabaseOpen();
+
         // Initialize database - this triggers keychain prompt for db encryption key
         await initializeDatabase();
         logService.debug(
@@ -574,7 +581,22 @@ export function registerSystemHandlers(): void {
         // TASK-1507D: Create pending deep link user if exists
         // This handles the case where deep link auth completed before DB was ready
         const pendingUser = getAndClearPendingDeepLinkUser();
-        if (pendingUser) {
+        // BACKLOG-4274 (L3) check 4: while the window is locked, a pending
+        // sign-in for another account is dropped; nothing is provisioned or written.
+        // BACKLOG-4274 (L2a): a stored lock state that could not be read drops it too.
+        const lockedRefusal = pendingUser
+          ? storedLock === "unknown"
+            ? ("account_unknown" as const)
+            : await refuseLockedSignIn(isWindowLocked(), { id: pendingUser.supabaseId })
+          : null;
+        if (pendingUser && lockedRefusal) {
+          if (storedLock === "unknown") await lockForUndecidedStoredSession();
+          logService.warn(
+            "Pending deep link user dropped: the window is locked",
+            "System",
+            { refusal: lockedRefusal },
+          );
+        } else if (pendingUser) {
           logService.info(
             "Processing pending deep link user",
             "System",

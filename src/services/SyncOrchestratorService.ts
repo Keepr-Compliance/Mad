@@ -166,6 +166,13 @@ export interface SyncItem {
    */
   coalesced?: boolean;
   /**
+   * BACKLOG-4274 P3 (PR-B review MF3): the click waited for a background check
+   * that did not stop, and nothing was imported or fetched. The item is
+   * `'complete'` with the placeholder in `warning` and no `importedCount`;
+   * surfaces must not report it as a success.
+   */
+  busy?: boolean;
+  /**
    * BACKLOG-2775: the cancelled run was a force re-import that rolled back.
    * `importedCount` is 0 and the store is byte-identical to before the run.
    */
@@ -236,6 +243,13 @@ export interface SyncRequest {
   options?: {
     forceReimport?: boolean;
     overrideCap?: boolean;
+    /**
+     * BACKLOG-4274 PR-C (M8): set ONLY by the dashboard's automatic sync (useAutoRefresh effect). The emails
+     * and messages legs then pass it to main, which may reuse the background check's walk that completed
+     * moments ago instead of fetching the same texts and email again. A person's "Sync now", the Settings
+     * buttons and every other request never carry it.
+     */
+    origin?: 'auto';
   };
 }
 
@@ -265,6 +279,8 @@ export interface SyncResult {
    * {@link SyncItem.coalesced}.
    */
   coalesced?: boolean;
+  /** BACKLOG-4274 P3: refused because a background check did not stop. See {@link SyncItem.busy}. */
+  busy?: boolean;
 }
 
 /**
@@ -634,7 +650,7 @@ class SyncOrchestratorServiceClass {
     });
 
     // Register emails sync (all platforms - API-based)
-    this.registerSyncFunction('emails', async (userId, onProgress, _options, signal) => {
+    this.registerSyncFunction('emails', async (userId, onProgress, options, signal) => {
       logger.info('[SyncOrchestrator] Starting emails sync');
       // BACKLOG-3421: this leg reports NO percentage until the pre-cache
       // producer emits a real one.
@@ -738,9 +754,15 @@ class SyncOrchestratorServiceClass {
             });
           })
         : undefined;
+      // BACKLOG-4274 P3: set when a background email check would not stop in time.
+      let busyWarning: string | undefined;
       try {
         logger.info('[SyncOrchestrator] Starting email pre-cache');
-        const { providerError, rateLimited } = await window.api.transactions.precacheEmails(userId);
+        // BACKLOG-4274 PR-C (M8): the origin travels only for the automatic launch sync.
+        const { providerError, rateLimited, busyBackground, error } =
+          options?.origin === 'auto'
+            ? await window.api.transactions.precacheEmails(userId, false, 'auto')
+            : await window.api.transactions.precacheEmails(userId);
         if (providerError?.tokenExpired) {
           const providerLabel = providerError.provider === 'microsoft' ? 'Outlook' : 'Gmail';
           throw new EmailReconnectError(
@@ -755,6 +777,11 @@ class SyncOrchestratorServiceClass {
         // flag, never on the error text.
         if (rateLimited) {
           logger.info('[SyncOrchestrator] Email pre-cache refused by the rate limiter — nothing was fetched');
+        } else if (busyBackground) {
+          // BACKLOG-4274 P3: nothing was fetched. A warning on the item (placeholder S2,
+          // carried in `error` from main), never a completed run and never a coalesce.
+          logger.info('[SyncOrchestrator] Email pre-cache refused: a background check did not stop in time');
+          busyWarning = error;
         } else {
           logger.info('[SyncOrchestrator] Email pre-cache complete');
         }
@@ -776,6 +803,7 @@ class SyncOrchestratorServiceClass {
       // clear the indeterminate flag and paint a determinate "100%" on a leg
       // that is still 'running' and has fetched nothing.
       logger.info('[SyncOrchestrator] Emails sync complete');
+      return busyWarning ? { warning: busyWarning, busy: true } : undefined;
     });
 
     // Register messages sync (macOS only - local iMessage database)
@@ -846,10 +874,11 @@ class SyncOrchestratorServiceClass {
           // to be re-typed HERE to be visible — which is how `rolledBack` would
           // have gone missing. The canonical type now matches the bridge, so the
           // call needs no cast and new fields arrive on their own.
-          const result = await window.api.messages.importMacOSMessages(
-            userId,
-            options?.forceReimport
-          );
+          // BACKLOG-4274 PR-C (M8): the origin travels only for the automatic launch sync.
+          const result =
+            options?.origin === 'auto'
+              ? await window.api.messages.importMacOSMessages(userId, options?.forceReimport, 'auto')
+              : await window.api.messages.importMacOSMessages(userId, options?.forceReimport);
           // BACKLOG-2748: the cancel check comes BEFORE the success check on
           // purpose. A cancel during the query phase returns success:false with
           // error:"Import cancelled", and the throw below would turn the user's
@@ -872,6 +901,15 @@ class SyncOrchestratorServiceClass {
               importedCount: result.messagesImported,
               rolledBack: result.rolledBack,
             };
+          }
+          // BACKLOG-4274 P3: the click waited for a background check that did not
+          // stop, and the service still refused. Nothing was imported: a warning
+          // (placeholder S1, carried in `error` from main), never "done", never a
+          // coalesce, never a red failure. Checked before the coalesce and the throw.
+          if (result.busyBackground) {
+            logger.info('[SyncOrchestrator] Messages import refused: a background check did not stop in time');
+            onProgress(100);
+            return { warning: result.error, busy: true };
           }
           // BACKLOG-2794: a COLLISION is not a failure, and like the cancel
           // above it has to be caught before the throw below.
@@ -1630,6 +1668,10 @@ class SyncOrchestratorServiceClass {
           // that did not happen — see `SyncItem.coalesced`.
           const coalesced =
             rawResult && typeof rawResult === 'object' ? rawResult.coalesced : undefined;
+          // BACKLOG-4274 P3 (MF3): refused by a background check that did not stop.
+          // Passed explicitly (undefined included) so it never outlives its run.
+          const busy =
+            rawResult && typeof rawResult === 'object' ? rawResult.busy : undefined;
 
           Sentry.addBreadcrumb({
             category: 'sync',
@@ -1644,7 +1686,7 @@ class SyncOrchestratorServiceClass {
           // Mark complete (clear phase), attach warning + imported count if returned
           // BACKLOG-2776: `cancelRequested` is cleared here — the request has been
           // served, and leaving it set would freeze the NEXT run's progress at 0.
-          this.updateQueueItem(type, { status: 'complete', progress: 100, phase: undefined, warning: warning || undefined, importedCount, cancelled, rolledBack, coalesced, cancelRequested: undefined });
+          this.updateQueueItem(type, { status: 'complete', progress: 100, phase: undefined, warning: warning || undefined, importedCount, cancelled, rolledBack, coalesced, busy, cancelRequested: undefined });
         } catch (error) {
           // Check if it was cancelled
           if (this.abortController?.signal.aborted) {

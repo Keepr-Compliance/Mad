@@ -21,7 +21,15 @@
  * Pure: no Supabase, no React.
  */
 
-import { BULK_KEYS, SIGNALS, SURFACES, MEASURE_ONLY_SIGNALS, type SenderRuleSet, type ThresholdKey } from './types';
+import {
+  BULK_KEYS,
+  SIGNALS,
+  SURFACES,
+  MEASURE_ONLY_SIGNALS,
+  isOptionalThreshold,
+  type SenderRuleSet,
+  type ThresholdKey,
+} from './types';
 
 const MAX_SAFE = Number.MAX_SAFE_INTEGER; // 9007199254740991, as the SQL
 
@@ -114,6 +122,7 @@ export const THRESHOLD_RANGES = {
   minCensusLinkedEmails: { min: 0, max: MAX_SAFE },
   reportSendIntervalHours: { min: 1, max: MAX_SAFE },
   reportMaxRows: { min: 1, max: 500 },
+  userSuppressMinAnswers: { min: 0, max: 20 },
 } as const;
 
 /**
@@ -163,10 +172,19 @@ export function invalidReason(p: unknown): string | null {
 
   // thresholds
   const t = p.thresholds;
-  if (!keysExact(t, ['minCensusLinkedEmails', 'reportSendIntervalHours', 'reportMaxRows'])) return 'thresholds: keys';
+  // BACKLOG-4212: userSuppressMinAnswers is optional (as the SQL, migration 20261116100000)
+  if (
+    !keysExact(t, ['minCensusLinkedEmails', 'reportSendIntervalHours', 'reportMaxRows']) &&
+    !keysExact(t, ['minCensusLinkedEmails', 'reportSendIntervalHours', 'reportMaxRows', 'userSuppressMinAnswers'])
+  ) {
+    return 'thresholds: keys';
+  }
   if (!intOk(t.minCensusLinkedEmails, 0, MAX_SAFE)) return 'thresholds.minCensusLinkedEmails: not an integer >= 0';
   if (!intOk(t.reportSendIntervalHours, 1, MAX_SAFE)) return 'thresholds.reportSendIntervalHours: not a positive integer';
   if (!intOk(t.reportMaxRows, 1, 500)) return 'thresholds.reportMaxRows: not an integer 1-500';
+  if ('userSuppressMinAnswers' in t && !intOk(t.userSuppressMinAnswers, 0, 20)) {
+    return 'thresholds.userSuppressMinAnswers: not an integer 0-20';
+  }
 
   // modes: 7 signals x 3 surfaces; gmailUpdates is measure-only
   const modes = p.modes;
@@ -214,6 +232,13 @@ export function setThreshold(
   key: ThresholdKey,
   input: string,
 ): { ok: true; content: SenderRuleSet } | { ok: false; reason: string } {
+  // An optional threshold left empty is not set: the key is removed (never stored as undefined,
+  // which validate reads as present and refuses).
+  if (isOptionalThreshold(key) && input.trim() === '') {
+    const { [key]: _removed, ...rest } = content.thresholds;
+    void _removed;
+    return { ok: true, content: { ...content, thresholds: rest as SenderRuleSet['thresholds'] } };
+  }
   const r = parseThresholdInput(key, input);
   if (!r.ok) return r;
   return { ok: true, content: { ...content, thresholds: { ...content.thresholds, [key]: r.value } } };

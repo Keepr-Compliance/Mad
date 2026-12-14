@@ -14,6 +14,7 @@ import { rm } from "fs/promises";
 import logService from "./logService";
 import { getErrorLoggingService } from "./errorLoggingService";
 import sessionService from "./sessionService";
+import { removeLoginItemKeeprAdded } from "./backgroundSync/loginItem";
 
 /**
  * Result of a reset operation
@@ -70,6 +71,9 @@ class ResetService {
 
       // Step 2: Clear session data
       await this.clearSession();
+
+      // BACKLOG-4274 P5a PR B: remove the login item Keepr added, while its owner record still exists. Never throws.
+      removeLoginItemKeeprAdded("reset");
 
       // Step 3: Clear the entire userData directory
       // This removes: database, encryption keys, session file, logs, etc.
