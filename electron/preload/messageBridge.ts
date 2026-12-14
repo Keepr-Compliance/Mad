@@ -85,8 +85,11 @@ export const messageBridge = {
    * @param forceReimport - If true, delete existing messages and re-import all
    * @returns Import result with counts
    */
-  importMacOSMessages: (userId: string, forceReimport = false): Promise<MacOSImportResult> =>
-    ipcRenderer.invoke("messages:import-macos", userId, forceReimport),
+  importMacOSMessages: (userId: string, forceReimport = false, origin?: "auto"): Promise<MacOSImportResult> =>
+    // BACKLOG-4274 PR-C (M8): `origin` is sent only for the automatic launch sync.
+    origin === "auto"
+      ? ipcRenderer.invoke("messages:import-macos", userId, forceReimport, "auto")
+      : ipcRenderer.invoke("messages:import-macos", userId, forceReimport),
 
   /**
    * Get the count and size estimate for the messages an import would cover.

@@ -263,3 +263,54 @@ describe("a promise-returning callback (BACKLOG-3220)", () => {
     expect(values()).toEqual([]);
   });
 });
+
+/**
+ * ===========================================================================
+ * ARGUMENTS (BACKLOG-4274 MF5)
+ * ===========================================================================
+ * better-sqlite3's callable passes its arguments to the callback, and the macOS
+ * import relies on it: `db.transaction((msgs) => { for (const m of msgs) ... })(batch)`.
+ * The helper's callable used to take none, so `msgs` was `undefined`: a loop
+ * over it threw "not iterable" before any insert, and a suite asserting "0 rows
+ * after a throw" was green whether or not the batch was atomic.
+ */
+describe("the callable forwards its arguments (BACKLOG-4274)", () => {
+  it("the callback receives every argument, in order, and its value is returned", () => {
+    const seen: unknown[][] = [];
+    const out = db.transaction((rows: string[], tag: string) => {
+      seen.push([rows, tag]);
+      for (const r of rows) db.prepare("INSERT INTO t (v) VALUES (?)").run(`${tag}-${r}`);
+      return rows.length;
+    })(["a", "b", "c"], "x");
+
+    expect(seen).toEqual([[["a", "b", "c"], "x"]]);
+    expect(out).toBe(3);
+    expect(values()).toEqual(["x-a", "x-b", "x-c"]);
+  });
+
+  it("a throw on the second row rolls back the first: 0 rows, and the error is the callback's own", () => {
+    db.exec("CREATE TRIGGER boom_on_b BEFORE INSERT ON t WHEN NEW.v = 'b' BEGIN SELECT RAISE(ABORT, 'boom on b'); END");
+    let caught: unknown;
+    try {
+      db.transaction((rows: string[]) => {
+        for (const r of rows) db.prepare("INSERT INTO t (v) VALUES (?)").run(r);
+      })(["a", "b", "c"]);
+    } catch (e) {
+      caught = e;
+    }
+    // Matched on the message, never `instanceof`: under jest node:sqlite's errors
+    // come from another realm (BACKLOG-4274 SR delta, point 4).
+    expect(String((caught as { message?: unknown })?.message)).toContain("boom on b");
+    expect(values()).toEqual([]);
+  });
+
+  it("nested: an inner callable forwards its arguments too", () => {
+    db.transaction((outer: string) => {
+      db.prepare("INSERT INTO t (v) VALUES (?)").run(outer);
+      db.transaction((inner: string) => {
+        db.prepare("INSERT INTO t (v) VALUES (?)").run(inner);
+      })("in");
+    })("out");
+    expect(values()).toEqual(["in", "out"]);
+  });
+});

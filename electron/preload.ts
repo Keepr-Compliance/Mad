@@ -60,6 +60,8 @@ import {
   featureGateBridge,
   checklistBridge,
   learnModeBridge,
+  cloudSyncBridge,
+  cloudTodosBridge,
   rcsImportBridge,
   entitlementBridge,
   paymentBridge,
@@ -68,6 +70,7 @@ import {
   supportBridge,
   logBridge,
   atRestBridge,
+  lockBridge,
 } from "./preload/index";
 
 // Expose protected methods that allow the renderer process to use
@@ -163,6 +166,12 @@ contextBridge.exposeInMainWorld("api", {
   // Learn mode, "Help Keepr learn" (BACKLOG-4120)
   learn: learnModeBridge,
 
+  // Keepr Cloud (BACKLOG-4243)
+  cloudSync: cloudSyncBridge,
+
+  // Keepr Cloud todo screens (BACKLOG-4263 PR-6)
+  cloudTodos: cloudTodosBridge,
+
   // RCS import from the Chrome extension (BACKLOG-3619)
   rcsImport: rcsImportBridge,
 
@@ -183,4 +192,7 @@ contextBridge.exposeInMainWorld("api", {
 
   // Background encryption of files saved before 2.40 (BACKLOG-3816)
   atRest: atRestBridge,
+
+  // Window lock: state and the lock screen's sign-out (BACKLOG-4274 L3)
+  lock: lockBridge,
 });

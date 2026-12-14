@@ -173,7 +173,9 @@ jest.mock("../services/llm/llmConfigService", () => ({
 jest.mock("../services/featureGateService", () => ({
   __esModule: true,
   default: {
-    checkFeature: jest.fn().mockResolvedValue({ allowed: true, value: "", source: "plan" }),
+    getAllFeaturesOrNull: jest.fn().mockResolvedValue({
+      ai_detection: { allowed: true, value: "", source: "plan" },
+    }),
   },
 }));
 
@@ -477,7 +479,7 @@ describe("Transaction Handlers", () => {
       const result = await handler(mockEvent, TEST_TXN_ID);
 
       expect(result.success).toBe(true);
-      expect(mockDatabaseService.deleteTransactionSync).toHaveBeenCalledWith(TEST_TXN_ID);
+      expect(mockDatabaseService.deleteTransactionSync).toHaveBeenCalledWith(TEST_TXN_ID, { archiveForRestore: true });
       expect(mockAuditService.recordInTransaction).toHaveBeenCalledWith(
         expect.objectContaining({
           action: "TRANSACTION_DELETE",

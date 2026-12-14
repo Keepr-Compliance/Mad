@@ -204,7 +204,12 @@ export interface WindowApiMessages {
    * @param forceReimport - delete existing macOS messages and re-import all.
    *   Atomic: the clear and the re-import share one transaction.
    */
-  importMacOSMessages: (userId: string, forceReimport?: boolean) => Promise<{
+  importMacOSMessages: (
+    userId: string,
+    forceReimport?: boolean,
+    /** BACKLOG-4274 PR-C (M8): only the dashboard's automatic sync passes "auto". */
+    origin?: "auto",
+  ) => Promise<{
     success: boolean;
     messagesImported: number;
     messagesSkipped: number;
@@ -228,6 +233,11 @@ export interface WindowApiMessages {
      * turning the refusal into a red error row.
      */
     alreadyInProgress?: boolean;
+    /**
+     * BACKLOG-4274 P3: refused because a background check would not stop within the
+     * wait. Not a coalesce and not a failure: the leg shows `error` as a warning.
+     */
+    busyBackground?: boolean;
     /** BACKLOG-2743: pre-flight free-space check refused the attachment copy */
     attachmentsRefusedForSpace?: AttachmentsRefusedForSpace;
     /**

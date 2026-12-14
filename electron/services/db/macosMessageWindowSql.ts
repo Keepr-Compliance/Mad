@@ -35,6 +35,12 @@
  * construction. Cited, deliberately not absorbed.
  */
 
+import {
+  MACOS_CHAT_ACCOUNT_LOGINS_SQL,
+  MACOS_CHAT_MEMBER_HANDLES_SQL,
+  MACOS_MESSAGE_ATTACHMENTS_SQL,
+} from "./appleChatDbSql";
+
 /** The window a run imports, as DATA. Formerly `MessageWindowSql`, which was text. */
 export interface MessageWindow {
   /** Apple-epoch nanoseconds; `null` means no date filter at all. */
@@ -282,4 +288,67 @@ export async function selectAttachmentSizes<T>(
         `,
     [...date.params, ...cap.params],
   );
+}
+
+// ---------------------------------------------------------------------------
+// BACKLOG-4274 P2: the texts fast path's chat.db reads
+// ---------------------------------------------------------------------------
+//
+// The fast path reads one page above its mark, so it loads the chat member and
+// account maps for the chats in that page only, and the attachments of that
+// page's ROWID range only. Each scoped read is the full walk's own SQL text
+// (appleChatDbSql.ts) with one restricting term appended, so the projections
+// cannot drift apart.
+
+/** Placeholders bound per IN (…) list; chat.db is read through `sqlite3`, whose limit is far higher. */
+export const FAST_PATH_IN_CHUNK = 400;
+
+function chunks<T>(values: readonly T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < values.length; i += size) out.push(values.slice(i, i + size));
+  return out;
+}
+
+const placeholders = (n: number): string => Array.from({ length: n }, () => "?").join(", ");
+
+/** `MAX(ROWID)` of chat.db's `message` table (every row, guid or not); null when empty. */
+export async function selectMaxMessageRowId(all: ChatDbAll): Promise<number | null> {
+  const rows = await all<{ max_rowid: number | null }>(`SELECT MAX(ROWID) as max_rowid FROM message`);
+  const v = rows[0]?.max_rowid;
+  return typeof v === "number" ? v : null;
+}
+
+/** `MACOS_CHAT_MEMBER_HANDLES_SQL` for the given chats only. No chats → no query, no rows. */
+export async function selectChatMemberHandlesForChats<T>(all: ChatDbAll, chatIds: readonly number[]): Promise<T[]> {
+  const ids = Array.from(new Set(chatIds));
+  const out: T[] = [];
+  for (const part of chunks(ids, FAST_PATH_IN_CHUNK)) {
+    out.push(
+      ...(await all<T>(`${MACOS_CHAT_MEMBER_HANDLES_SQL} WHERE chat_handle_join.chat_id IN (${placeholders(part.length)})`, part)),
+    );
+  }
+  return out;
+}
+
+/** `MACOS_CHAT_ACCOUNT_LOGINS_SQL` for the given chats only. No chats → no query, no rows. */
+export async function selectChatAccountLoginsForChats<T>(all: ChatDbAll, chatIds: readonly number[]): Promise<T[]> {
+  const ids = Array.from(new Set(chatIds));
+  const out: T[] = [];
+  for (const part of chunks(ids, FAST_PATH_IN_CHUNK)) {
+    out.push(...(await all<T>(`${MACOS_CHAT_ACCOUNT_LOGINS_SQL} AND ROWID IN (${placeholders(part.length)})`, part)));
+  }
+  return out;
+}
+
+/**
+ * `MACOS_MESSAGE_ATTACHMENTS_SQL` for messages with `afterRowId < ROWID <= upToRowId`.
+ * Same projection and the same two `IS NOT NULL` terms as the full walk's read.
+ */
+export async function selectMessageAttachmentsInRowIdRange<T>(
+  all: ChatDbAll,
+  afterRowId: number,
+  upToRowId: number,
+): Promise<T[]> {
+  if (upToRowId <= afterRowId) return [];
+  return all<T>(`${MACOS_MESSAGE_ATTACHMENTS_SQL} AND message.ROWID > ? AND message.ROWID <= ?`, [afterRowId, upToRowId]);
 }

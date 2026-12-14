@@ -44,6 +44,7 @@ import {
   getIgnoredCommunicationIdsForTransaction,
 } from "./db/communicationDbService";
 import { computeTransactionDateRange } from "../utils/emailDateRange";
+import { MATCHING_DIGIT_FLOOR } from "../utils/phoneNormalization";
 import { readOneToOneThreadIndexOn } from "./db/threadIdentityIndexDb";
 import {
   readMaxMessageRowidOn,
@@ -208,6 +209,62 @@ interface TransactionInfo {
 // ============================================
 
 /**
+ * BACKLOG-4274: the linker's own match keys, exported so the scoped link
+ * (`backgroundSync/scopedLink.ts`) selects contacts by exactly the test this
+ * linker applies. One copy: `getContactInfo`, `findCandidateEmailsWithMatch` and
+ * `findMessagesByContactPhones` call these.
+ */
+
+/** A contact email as the linker matches it against `email_participants.email_address`. */
+export function contactEmailKey(email: string): string {
+  return email.toLowerCase().trim();
+}
+
+/**
+ * A contact's stored `contact_phones.phone_e164` values as the linker reads them:
+ * `normalizePhone` (E.164; an `@` value is kept lowercased), unparseable values
+ * dropped. Order and duplicates are kept: one `LIKE` arm per value.
+ */
+export function contactPhonesE164(phoneE164Values: readonly string[]): string[] {
+  return phoneE164Values
+    .map((p) => normalizePhone(p))
+    .filter((p): p is string => p !== null);
+}
+
+/**
+ * The substring a text's `participants_flat` must contain for this phone to match
+ * (`participants_flat LIKE '%key%'`): the digits, last 10 of them.
+ * `participants_flat` may store a number with or without its country code
+ * ("12065550142" vs "2065550142"), so the last 10 digits find both.
+ *
+ * BACKLOG-4274 (MF1): `null` = this value may not be used to match texts.
+ *   - A value containing `@` (an email address saved in a phone field) gives no
+ *     key. Its digits, if any, are not a phone number.
+ *   - Fewer than MATCHING_DIGIT_FLOOR (7) digits gives no key, the floor the
+ *     repo already applies to match candidates (`phoneNormalization.ts`) and to
+ *     this same `participants_flat LIKE` join (`wizardMessageScansDb.ts`). Below
+ *     it a key is a fragment ("" matched every text; "2" nearly every text).
+ * A 7-digit key passes and keeps its substring match (a known looseness: it
+ * matches that local number in any area code).
+ */
+export function phoneLikeKey(phoneE164: string): string | null {
+  if (phoneE164.includes("@")) return null;
+  const digits = phoneE164.replace(/\D/g, "");
+  if (digits.length < MATCHING_DIGIT_FLOOR) return null;
+  return digits.length > 10 ? digits.slice(-10) : digits;
+}
+
+/** The `LIKE` keys for a contact's stored phones: one per usable value, in order. */
+export function contactPhoneLikeKeys(phoneE164Values: readonly string[]): string[] {
+  return phoneLikeKeys(contactPhonesE164(phoneE164Values));
+}
+
+/** `phoneLikeKey` over E.164 values, dropping the values that give no key. */
+function phoneLikeKeys(phonesE164: readonly string[]): string[] {
+  return phonesE164.map((p) => phoneLikeKey(p)).filter((k): k is string => k !== null);
+}
+
+/**
  * Get a contact's email addresses and phone numbers
  */
 async function getContactInfo(contactId: string): Promise<ContactInfo | null> {
@@ -220,13 +277,11 @@ async function getContactInfo(contactId: string): Promise<ContactInfo | null> {
 
   // Get all email addresses for this contact
   const emailRows = dbAll<{ email: string }>(AUTOLINK_CONTACT_EMAILS_SQL, [contactId]);
-  const emails = emailRows.map((r) => r.email.toLowerCase().trim());
+  const emails = emailRows.map((r) => contactEmailKey(r.email));
 
   // Get all phone numbers for this contact
   const phoneRows = dbAll<{ phone_e164: string }>(AUTOLINK_CONTACT_PHONES_SQL, [contactId]);
-  const phoneNumbers = phoneRows
-    .map((r) => normalizePhone(r.phone_e164))
-    .filter((p): p is string => p !== null);
+  const phoneNumbers = contactPhonesE164(phoneRows.map((r) => r.phone_e164));
 
   // BACKLOG-1340: Sentry breadcrumb for contact email resolution diagnostics
   hostErrorReporter.addBreadcrumb({
@@ -345,7 +400,7 @@ async function findCandidateEmailsWithMatch(
   // Filter out user's own email from contact emails
   // The user's email should never be treated as a contact
   const contactEmails = emails.filter((email) => {
-    const normalizedEmail = email.toLowerCase().trim();
+    const normalizedEmail = contactEmailKey(email);
     return normalizedEmail !== userEmail;
   });
 
@@ -369,7 +424,7 @@ async function findCandidateEmailsWithMatch(
   //     in normalized lowercase form — exact match, indexed, BCC-aware.
   //   - Normalization to lowercase happens at INSERT time, so the WHERE
   //     clause is `ep.email_address IN (?, ?, ...)` against the index.
-  const emailParams = contactEmails.map((e) => e.toLowerCase().trim());
+  const emailParams = contactEmails.map((e) => contactEmailKey(e));
 
   // BACKLOG-2311: Address filtering moved OUT of SQL and into JS.
   //
@@ -547,7 +602,10 @@ async function findMessagesByContactPhones(
   transactionId: string,
   dateRange: { start: Date; end: Date }
 ): Promise<MessageWithThread[]> {
-  if (phoneNumbers.length === 0) {
+  // BACKLOG-4274 (MF1): only values that give a key build an arm. No key, no read:
+  // zero arms would build `AND ()` (the worker refuses phoneCount < 1).
+  const keys = phoneLikeKeys(phoneNumbers);
+  if (keys.length === 0) {
     return [];
   }
 
@@ -556,14 +614,9 @@ async function findMessagesByContactPhones(
   // BACKLOG-1560: Extra param for ignored_communications SQL-level suppression
   const params: (string | number)[] = [userId, transactionId, transactionId, transactionId];
 
-  // Add phone patterns — use last 10 digits for suffix matching.
-  // participants_flat may store phones with or without country code
-  // (e.g. "12065550142" vs "2065550142"), so matching on the last 10
-  // digits ensures both formats are found.
-  for (const phone of phoneNumbers) {
-    const digits = phone.replace(/\D/g, "");
-    const matchDigits = digits.length > 10 ? digits.slice(-10) : digits;
-    params.push(`%${matchDigits}%`);
+  // Add phone patterns — the last 10 digits, suffix matching (phoneLikeKey).
+  for (const key of keys) {
+    params.push(`%${key}%`);
   }
 
   // Add date range
@@ -578,7 +631,7 @@ async function findMessagesByContactPhones(
   // This is the primary defense — prevents suppressed threads from even being returned.
   // The JS-level filter in autoLinkForContact is the backup layer.
 
-  return readCandidateMessageThreads(userId, phoneNumbers.length, params);
+  return readCandidateMessageThreads(userId, keys.length, params);
 }
 
 /** Thread links per event-loop turn in autoLinkCommunicationsForContact (BACKLOG-3868). */
@@ -1406,6 +1459,118 @@ export interface AutoLinkNewMessagesResult {
   totalErrors: number;
   /** Duration in milliseconds */
   durationMs: number;
+  /**
+   * BACKLOG-4274 (MF4): the caller's signal stopped the run between pairs.
+   * Always set by `autoLinkNewMessagesForUser`; optional so existing typed mocks compile.
+   */
+  aborted?: boolean;
+  /** BACKLOG-4274: pairs never started because the signal stopped the run. */
+  pairsNotReached?: number;
+  /**
+   * BACKLOG-4274: pairs whose own run threw. `autoLinkCommunicationsForContact`
+   * catches its throw and sets `aborted` without counting it in `errors`, so
+   * `totalErrors` alone cannot see it.
+   */
+  pairsAborted?: number;
+  /** BACKLOG-4274: the run itself threw (the pair read); the counts are zero/partial. */
+  failed?: boolean;
+}
+
+/** A live contact/deal pair, as LIVE_TRANSACTION_CONTACT_PAIRS_SQL returns it. */
+export interface ContactDealPair {
+  contact_id: string;
+  transaction_id: string;
+}
+
+/** What a run over a list of contact/deal pairs did (BACKLOG-4274). */
+export interface PairRunResult {
+  pairsProcessed: number;
+  pairsNotReached: number;
+  pairsAborted: number;
+  aborted: boolean;
+  emailsLinked: number;
+  messagesLinked: number;
+  alreadyLinked: number;
+  errors: number;
+}
+
+/**
+ * BACKLOG-4274: every (contact, transaction) pair on the user's LIVE deals, in the
+ * full linker's order (`ORDER BY tc.transaction_id`). Removed parties excluded.
+ */
+export function readLiveContactDealPairs(userId: string): ContactDealPair[] {
+  return dbAll<ContactDealPair>(LIVE_TRANSACTION_CONTACT_PAIRS_SQL, withLiveTransactionParam([userId]));
+}
+
+/**
+ * BACKLOG-4274: a contact's match keys, derived exactly as this linker derives
+ * them (`getContactInfo`, then the candidate reads): email keys for
+ * `email_participants.email_address IN (...)`, phone keys for
+ * `participants_flat LIKE '%key%'`. The user's own address is NOT removed here
+ * (the per-pair run removes it); a selection by these keys is a superset.
+ */
+export function readContactMatchKeys(contactId: string): { emailKeys: string[]; phoneKeys: string[] } {
+  const emailRows = dbAll<{ email: string }>(AUTOLINK_CONTACT_EMAILS_SQL, [contactId]);
+  const phoneRows = dbAll<{ phone_e164: string }>(AUTOLINK_CONTACT_PHONES_SQL, [contactId]);
+  return {
+    emailKeys: emailRows.map((r) => contactEmailKey(r.email)),
+    phoneKeys: contactPhoneLikeKeys(phoneRows.map((r) => r.phone_e164)),
+  };
+}
+
+/**
+ * BACKLOG-4274: run `autoLinkCommunicationsForContact` for each pair, in order,
+ * one at a time. The one loop behind the full and the scoped link.
+ *
+ * MF4: `signal` is checked BETWEEN pairs, never inside one. A pair is one call,
+ * and each thread link inside it is its own transaction, so a stop leaves every
+ * started pair complete and the rest untouched; they are reported as
+ * `pairsNotReached` for the caller to owe a full link.
+ */
+export async function linkContactDealPairs(
+  pairs: readonly ContactDealPair[],
+  options: { caller: string; signal?: AbortSignal },
+): Promise<PairRunResult> {
+  const run: PairRunResult = {
+    pairsProcessed: 0,
+    pairsNotReached: 0,
+    pairsAborted: 0,
+    aborted: false,
+    emailsLinked: 0,
+    messagesLinked: 0,
+    alreadyLinked: 0,
+    errors: 0,
+  };
+  for (let i = 0; i < pairs.length; i++) {
+    if (options.signal?.aborted) {
+      run.aborted = true;
+      run.pairsNotReached = pairs.length - i;
+      break;
+    }
+    const pair = pairs[i];
+    try {
+      const linkResult = await autoLinkCommunicationsForContact({
+        caller: options.caller,
+        contactId: pair.contact_id,
+        transactionId: pair.transaction_id,
+      });
+
+      run.pairsProcessed++;
+      run.emailsLinked += linkResult.emailsLinked;
+      run.messagesLinked += linkResult.messagesLinked;
+      run.alreadyLinked += linkResult.alreadyLinked;
+      run.errors += linkResult.errors;
+      if (linkResult.aborted) run.pairsAborted++;
+    } catch (error) {
+      run.errors++;
+      await logService.warn(
+        `Auto-link failed for contact ${pair.contact_id} -> transaction ${pair.transaction_id}`,
+        "AutoLinkService",
+        { error: error instanceof Error ? error.message : "Unknown" }
+      );
+    }
+  }
+  return run;
 }
 
 /**
@@ -1432,7 +1597,8 @@ const AUTO_LINK_DEBOUNCE_MS = 2000; // 2 seconds
  * @returns Result with counts of linked communications
  */
 export async function autoLinkNewMessagesForUser(
-  userId: string
+  userId: string,
+  options: { signal?: AbortSignal } = {},
 ): Promise<AutoLinkNewMessagesResult> {
   // BACKLOG-3837: every sync / import end comes through here — warm the audit coverage
   // floors on a dedicated worker (fire-and-forget, off main). Never blocks the link.
@@ -1452,6 +1618,10 @@ export async function autoLinkNewMessagesForUser(
     totalAlreadyLinked: 0,
     totalErrors: 0,
     durationMs: 0,
+    aborted: false,
+    pairsNotReached: 0,
+    pairsAborted: 0,
+    failed: false,
   };
 
   try {
@@ -1469,10 +1639,7 @@ export async function autoLinkNewMessagesForUser(
     // on every sync — the same failure `ignored_communications` prevents for
     // individually unlinked emails.
 
-    const pairs = dbAll<{ contact_id: string; transaction_id: string }>(
-      LIVE_TRANSACTION_CONTACT_PAIRS_SQL,
-      withLiveTransactionParam([userId]),
-    );
+    const pairs = readLiveContactDealPairs(userId);
 
     if (pairs.length === 0) {
       await logService.debug(
@@ -1490,29 +1657,17 @@ export async function autoLinkNewMessagesForUser(
       { userId, pairCount: pairs.length }
     );
 
-    // Process each contact-transaction pair
-    for (const pair of pairs) {
-      try {
-        const linkResult = await autoLinkCommunicationsForContact({
-          caller: "postImport",
-          contactId: pair.contact_id,
-          transactionId: pair.transaction_id,
-        });
-
-        result.pairsProcessed++;
-        result.totalEmailsLinked += linkResult.emailsLinked;
-        result.totalMessagesLinked += linkResult.messagesLinked;
-        result.totalAlreadyLinked += linkResult.alreadyLinked;
-        result.totalErrors += linkResult.errors;
-      } catch (error) {
-        result.totalErrors++;
-        await logService.warn(
-          `Auto-link failed for contact ${pair.contact_id} -> transaction ${pair.transaction_id}`,
-          "AutoLinkService",
-          { error: error instanceof Error ? error.message : "Unknown" }
-        );
-      }
-    }
+    // Process each contact-transaction pair (BACKLOG-4274: one shared loop; the
+    // signal, when given, is checked between pairs).
+    const run = await linkContactDealPairs(pairs, { caller: "postImport", signal: options.signal });
+    result.pairsProcessed = run.pairsProcessed;
+    result.totalEmailsLinked = run.emailsLinked;
+    result.totalMessagesLinked = run.messagesLinked;
+    result.totalAlreadyLinked = run.alreadyLinked;
+    result.totalErrors = run.errors;
+    result.aborted = run.aborted;
+    result.pairsNotReached = run.pairsNotReached;
+    result.pairsAborted = run.pairsAborted;
 
     result.durationMs = Date.now() - startTime;
 
@@ -1560,6 +1715,7 @@ export async function autoLinkNewMessagesForUser(
       `Auto-link after sync failed: ${errorMessage}`,
       "AutoLinkService"
     );
+    result.failed = true;
     result.durationMs = Date.now() - startTime;
     return result;
   }

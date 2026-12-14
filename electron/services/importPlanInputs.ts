@@ -198,6 +198,40 @@ export async function resolveImportPlanForUser(
       ? stored
       : { ...(stored ?? {}), ...override };
 
+  return resolveImportPlanFromFilters(
+    {
+      userId: context.userId,
+      mode: context.mode,
+      storedFilters,
+      requestedStartISO: context.requestedStartISO ?? null,
+    },
+    now
+  );
+}
+
+/** A caller that already holds the stored filters (BACKLOG-4274 P2). */
+export interface ImportPlanFromFiltersContext {
+  userId: string;
+  mode: ImportMode;
+  /** The stored `messageImport.filters`, raw; null = none stored (the resolver's defaults). */
+  storedFilters: StoredImportFilters | null;
+  requestedStartISO?: string | null;
+}
+
+/**
+ * The second half of `resolveImportPlanForUser`: derive the audit spans NOW and
+ * resolve the plan from the filters the caller passes. Reads the local database
+ * only — no network.
+ *
+ * BACKLOG-4274 P2: the background texts check calls this every minute with the
+ * filters it cached from the last preferences read or write, instead of reading
+ * the preferences over the network each time. The spans are derived on every
+ * call, so a deal created a minute ago widens the very next check.
+ */
+export function resolveImportPlanFromFilters(
+  context: ImportPlanFromFiltersContext,
+  now: Date = new Date()
+): ImportPlan {
   // A failure to read deals is non-fatal, and it degrades in the SAFE
   // direction: no spans means no protection and no widening, so the run
   // honours the user's own selection exactly. It must never widen on a guess.
@@ -214,7 +248,7 @@ export async function resolveImportPlanForUser(
 
   const request: ImportPlanRequest = {
     mode: context.mode,
-    storedFilters,
+    storedFilters: context.storedFilters,
     auditSpans,
     requestedStartISO: context.requestedStartISO ?? null,
   };

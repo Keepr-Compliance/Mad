@@ -120,6 +120,16 @@ jest.mock("../services/auditCoverageService", () => {
   };
 });
 
+// BACKLOG-4274 P3: the trigger reads preferences only on macOS. Pinned so the
+// Windows shards run the same path; the read itself is the real one, fed by the
+// supabaseService stub above.
+jest.mock("../services/messagesTriggerSource", () => ({
+  ...jest.requireActual<typeof import("../services/messagesTriggerSource")>(
+    "../services/messagesTriggerSource",
+  ),
+  isMacPlatform: () => true,
+}));
+
 import { setDb } from "../services/db/core/dbConnection";
 import { registerMessageImportHandlers } from "../handlers/messageImportHandlers";
 import {

@@ -28,7 +28,7 @@ export interface FeatureAccess {
  *
  * **This union is the single list.** Both runtime records — the main-process
  * one in `electron/handlers/featureGateHandlers.ts` and the renderer one in
- * `src/hooks/useFeatureGate.ts` — are declared `Record<StrictFeatureKey, true>`,
+ * `src/hooks/featureAccess.ts` — are declared `Record<StrictFeatureKey, true>`,
  * so adding a member here fails `npm run type-check` until both records name
  * it, and an entry in either record that is not a member fails too. That is the
  * parity guard: a compile error, not a test that has to remember.
@@ -52,7 +52,14 @@ export type StrictFeatureKey =
   | "transaction_checklists"
   // BACKLOG-4120: makes the Learn mode ("Help Keepr learn") switch available.
   // Separate from AI detection: Learn mode never reads ai_detection.
-  | "autodetect_eval";
+  | "autodetect_eval"
+  // BACKLOG-4243: Keepr Cloud. Read only to decide whether Settings may ask the
+  // server for the per-user state; the per-user answer is the server's.
+  | "cloud_autosave"
+  | "cloud_autosave_assignable"
+  // BACKLOG-4245: eligibility for beta versions (Settings > General "Get beta
+  // versions"). Read in the main process at apply time.
+  | "beta_updates";
 
 /**
  * What a strict read concluded.

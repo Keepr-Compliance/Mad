@@ -1,0 +1,525 @@
+{
+ "deals": [
+  {
+   "local_id": "zid:0006:000000000001",
+   "p_deal": {
+    "organization_id": null,
+    "property_address": "12 Main St, Springfield",
+    "property_street": null,
+    "property_city": "Springfield",
+    "property_state": null,
+    "property_zip": null,
+    "transaction_type": null,
+    "status": "active",
+    "started_at": null,
+    "closed_at": null,
+    "detection_status": "confirmed",
+    "detection_source": "manual",
+    "detection_confidence": null,
+    "detection_method": null,
+    "reviewed_at": null,
+    "local_created_at": "2026-10-01T08:00:00.000Z",
+    "lock_reason": null,
+    "texts_outside_window_count": null,
+    "details": {
+     "v": 1,
+     "listing_price": null,
+     "sale_price": null,
+     "earnest_money_amount": null,
+     "commission_offered_rate": null,
+     "commission_actual_rate": null,
+     "commission_gross_amount": null,
+     "mutual_acceptance_date": null,
+     "inspection_deadline": null,
+     "financing_deadline": null,
+     "closing_deadline": null,
+     "representation_start_date": null,
+     "stage": null,
+     "submission_status": "not_submitted",
+     "export_status": "not_exported"
+    },
+    "local_id": "zid:0006:000000000001",
+    "source_install_id": "<install>",
+    "content_hash": "acb2dbba69c00241d2fe1a04112ef4e0556b58e4282dfc451e670497561202c8",
+    "source_updated_at": "2026-10-01T08:00:00.000Z"
+   }
+  },
+  {
+   "local_id": "zid:0006:000000000002",
+   "p_deal": {
+    "organization_id": null,
+    "property_address": "12 Main St, Springfield",
+    "property_street": null,
+    "property_city": "Springfield",
+    "property_state": null,
+    "property_zip": null,
+    "transaction_type": null,
+    "status": "active",
+    "started_at": null,
+    "closed_at": null,
+    "detection_status": "confirmed",
+    "detection_source": "manual",
+    "detection_confidence": null,
+    "detection_method": null,
+    "reviewed_at": null,
+    "local_created_at": "2026-10-01T08:00:00.000Z",
+    "lock_reason": null,
+    "texts_outside_window_count": null,
+    "details": {
+     "v": 1,
+     "listing_price": null,
+     "sale_price": null,
+     "earnest_money_amount": null,
+     "commission_offered_rate": null,
+     "commission_actual_rate": null,
+     "commission_gross_amount": null,
+     "mutual_acceptance_date": null,
+     "inspection_deadline": null,
+     "financing_deadline": null,
+     "closing_deadline": null,
+     "representation_start_date": null,
+     "stage": null,
+     "submission_status": "not_submitted",
+     "export_status": "not_exported"
+    },
+    "local_id": "zid:0006:000000000002",
+    "source_install_id": "<install>",
+    "content_hash": "acb2dbba69c00241d2fe1a04112ef4e0556b58e4282dfc451e670497561202c8",
+    "source_updated_at": "2026-10-01T08:00:00.000Z"
+   }
+  }
+ ],
+ "phases": {
+  "p1": [
+   {
+    "fn": "cloud_upsert_messages",
+    "deal": "zid:0006:000000000001",
+    "p_rows": [
+     {
+      "local_id": "guid-zid:0003:000000000002",
+      "local_link_id": "zid:0002:000000000005",
+      "channel_kind": "text",
+      "channel": "imessage",
+      "direction": "inbound",
+      "subject": null,
+      "body_text": "Keys at noon",
+      "participants": {
+       "from": "+15555550101",
+       "to": [
+        "me"
+       ],
+       "cc": []
+      },
+      "thread_key": "macos-chat-k4",
+      "sent_at": "2026-10-02T10:05:00.000Z",
+      "received_at": null,
+      "link_source": "manual",
+      "link_confidence": 1,
+      "match_reason": null,
+      "linked_at": "2026-10-01T08:00:00.000Z",
+      "link_origin": "link",
+      "hidden_from_export": false,
+      "source_updated_at": null,
+      "content_hash": "07420940717419bbda045f186f9524d9ce7567c49c447ef30bcf70b7a8651900"
+     },
+     {
+      "local_id": "guid-zid:0003:000000000001",
+      "local_link_id": "zid:0002:000000000005",
+      "channel_kind": "text",
+      "channel": "imessage",
+      "direction": "inbound",
+      "subject": null,
+      "body_text": "See you at the closing",
+      "participants": {
+       "from": "+15555550101",
+       "to": [
+        "me"
+       ],
+       "cc": []
+      },
+      "thread_key": "macos-chat-k4",
+      "sent_at": "2026-10-02T10:00:00.000Z",
+      "received_at": null,
+      "link_source": "manual",
+      "link_confidence": 1,
+      "match_reason": null,
+      "linked_at": "2026-10-01T08:00:00.000Z",
+      "link_origin": "link",
+      "hidden_from_export": false,
+      "source_updated_at": null,
+      "content_hash": "a6c061d3df6177f87ef2e63dd4aee0618e41c3d9306fe5821fa86e6138c6bf57"
+     },
+     {
+      "local_id": "zid:0001:000000000002",
+      "local_link_id": "zid:0002:000000000003",
+      "channel_kind": "email",
+      "channel": "email",
+      "direction": "inbound",
+      "subject": "Inspection",
+      "body_text": "Report attached.",
+      "participants": {
+       "from": "agent@example.test",
+       "to": [
+        "buyer@example.test",
+        "seller@example.test"
+       ],
+       "cc": []
+      },
+      "thread_key": "gth-zid:0001:000000000002",
+      "sent_at": "2026-10-01T09:00:00.000Z",
+      "received_at": "2026-10-01T09:00:05.000Z",
+      "link_source": "auto",
+      "link_confidence": 0.9,
+      "match_reason": null,
+      "linked_at": "2026-10-01T08:00:00.000Z",
+      "link_origin": "link",
+      "hidden_from_export": false,
+      "source_updated_at": null,
+      "content_hash": "bdcea3fcbc55c17cfed8b8dd02b569c1e39f4cb12f8d84f3c609f55f36dd99d5"
+     },
+     {
+      "local_id": "zid:0001:000000000001",
+      "local_link_id": "zid:0002:000000000001",
+      "channel_kind": "email",
+      "channel": "email",
+      "direction": "inbound",
+      "subject": "Offer",
+      "body_text": "Offer attached.",
+      "participants": {
+       "from": "agent@example.test",
+       "to": [
+        "buyer@example.test",
+        "seller@example.test"
+       ],
+       "cc": []
+      },
+      "thread_key": "gth-zid:0001:000000000001",
+      "sent_at": "2026-10-01T09:00:00.000Z",
+      "received_at": "2026-10-01T09:00:05.000Z",
+      "link_source": "auto",
+      "link_confidence": 0.9,
+      "match_reason": null,
+      "linked_at": "2026-10-01T08:00:00.000Z",
+      "link_origin": "link",
+      "hidden_from_export": false,
+      "source_updated_at": null,
+      "content_hash": "dc447a09cd8acacb57e625c7cae537a31615097dc8c6b90b206c953fa40dab6c"
+     }
+    ]
+   },
+   {
+    "fn": "cloud_upsert_messages",
+    "deal": "zid:0006:000000000002",
+    "p_rows": [
+     {
+      "local_id": "guid-zid:0003:000000000002",
+      "local_link_id": "zid:0002:000000000006",
+      "channel_kind": "text",
+      "channel": "imessage",
+      "direction": "inbound",
+      "subject": null,
+      "body_text": "Keys at noon",
+      "participants": {
+       "from": "+15555550101",
+       "to": [
+        "me"
+       ],
+       "cc": []
+      },
+      "thread_key": "macos-chat-k4",
+      "sent_at": "2026-10-02T10:05:00.000Z",
+      "received_at": null,
+      "link_source": "manual",
+      "link_confidence": 1,
+      "match_reason": null,
+      "linked_at": "2026-10-01T08:00:00.000Z",
+      "link_origin": "link",
+      "hidden_from_export": false,
+      "source_updated_at": null,
+      "content_hash": "9d1f5119f99d7cd5795d34879521323d8afc943f4e5ce906f01f0d984869d714"
+     },
+     {
+      "local_id": "guid-zid:0003:000000000001",
+      "local_link_id": "zid:0002:000000000006",
+      "channel_kind": "text",
+      "channel": "imessage",
+      "direction": "inbound",
+      "subject": null,
+      "body_text": "See you at the closing",
+      "participants": {
+       "from": "+15555550101",
+       "to": [
+        "me"
+       ],
+       "cc": []
+      },
+      "thread_key": "macos-chat-k4",
+      "sent_at": "2026-10-02T10:00:00.000Z",
+      "received_at": null,
+      "link_source": "manual",
+      "link_confidence": 1,
+      "match_reason": null,
+      "linked_at": "2026-10-01T08:00:00.000Z",
+      "link_origin": "link",
+      "hidden_from_export": false,
+      "source_updated_at": null,
+      "content_hash": "05883880f11e0177e7e43fd15a99f1127fe013f2345ae118a25607a6b493feda"
+     },
+     {
+      "local_id": "zid:0001:000000000003",
+      "local_link_id": "zid:0002:000000000004",
+      "channel_kind": "email",
+      "channel": "email",
+      "direction": "inbound",
+      "subject": "Appraisal",
+      "body_text": "Appraisal booked.",
+      "participants": {
+       "from": "agent@example.test",
+       "to": [
+        "buyer@example.test",
+        "seller@example.test"
+       ],
+       "cc": []
+      },
+      "thread_key": "gth-zid:0001:000000000003",
+      "sent_at": "2026-10-01T09:00:00.000Z",
+      "received_at": "2026-10-01T09:00:05.000Z",
+      "link_source": "auto",
+      "link_confidence": 0.9,
+      "match_reason": null,
+      "linked_at": "2026-10-01T08:00:00.000Z",
+      "link_origin": "link",
+      "hidden_from_export": false,
+      "source_updated_at": null,
+      "content_hash": "eae4270899da243df7afb16732481ad3f60d634d825dbc1274ae1ec1c8ab76d2"
+     },
+     {
+      "local_id": "zid:0001:000000000001",
+      "local_link_id": "zid:0002:000000000002",
+      "channel_kind": "email",
+      "channel": "email",
+      "direction": "inbound",
+      "subject": "Offer",
+      "body_text": "Offer attached.",
+      "participants": {
+       "from": "agent@example.test",
+       "to": [
+        "buyer@example.test",
+        "seller@example.test"
+       ],
+       "cc": []
+      },
+      "thread_key": "gth-zid:0001:000000000001",
+      "sent_at": "2026-10-01T09:00:00.000Z",
+      "received_at": "2026-10-01T09:00:05.000Z",
+      "link_source": "auto",
+      "link_confidence": 0.9,
+      "match_reason": null,
+      "linked_at": "2026-10-01T08:00:00.000Z",
+      "link_origin": "link",
+      "hidden_from_export": false,
+      "source_updated_at": null,
+      "content_hash": "3f95c6fdf43e0213901ce3c3bfe7249767b62e353b0b01a8bc18ef74038e26e4"
+     }
+    ]
+   },
+   {
+    "fn": "cloud_list_install_rows",
+    "p_kind": "message",
+    "p_after": null,
+    "p_limit": 1000
+   }
+  ],
+  "p1b": [
+   {
+    "fn": "cloud_tombstone",
+    "p_kind": "message",
+    "refs": [
+     [
+      "zid:0006:000000000002",
+      "email",
+      "zid:0001:000000000003"
+     ]
+    ]
+   }
+  ],
+  "p2a": [
+   {
+    "fn": "cloud_list_install_rows",
+    "p_kind": "message",
+    "p_after": null,
+    "p_limit": 1000
+   }
+  ],
+  "p2b": [
+   {
+    "fn": "cloud_tombstone",
+    "p_kind": "message",
+    "refs": [
+     [
+      "zid:0006:000000000001",
+      "email",
+      "zid:0001:000000000002"
+     ]
+    ]
+   },
+   {
+    "fn": "cloud_upsert_messages",
+    "deal": "zid:0006:000000000001",
+    "p_rows": [
+     {
+      "local_id": "guid-zid:0003:000000000003",
+      "local_link_id": "zid:0002:000000000005",
+      "channel_kind": "text",
+      "channel": "imessage",
+      "direction": "inbound",
+      "subject": null,
+      "body_text": "Signed",
+      "participants": {
+       "from": "+15555550101",
+       "to": [
+        "me"
+       ],
+       "cc": []
+      },
+      "thread_key": "macos-chat-k4",
+      "sent_at": "2026-10-02T10:10:00.000Z",
+      "received_at": null,
+      "link_source": "manual",
+      "link_confidence": 1,
+      "match_reason": null,
+      "linked_at": "2026-10-01T08:00:00.000Z",
+      "link_origin": "link",
+      "hidden_from_export": false,
+      "source_updated_at": null,
+      "content_hash": "8cf24b7fa4bde873bc677e691f7ce30651ccabcf59066fdc0bedba6cbad73b35"
+     },
+     {
+      "local_id": "guid-zid:0003:000000000001",
+      "local_link_id": "zid:0002:000000000005",
+      "channel_kind": "text",
+      "channel": "imessage",
+      "direction": "inbound",
+      "subject": null,
+      "body_text": "See you at the closing",
+      "participants": {
+       "from": "+15555550101",
+       "to": [
+        "me"
+       ],
+       "cc": []
+      },
+      "thread_key": "macos-chat-k4",
+      "sent_at": "2026-10-02T10:00:00.000Z",
+      "received_at": null,
+      "link_source": "manual",
+      "link_confidence": 1,
+      "match_reason": null,
+      "linked_at": "2026-10-01T08:00:00.000Z",
+      "link_origin": "link",
+      "hidden_from_export": true,
+      "source_updated_at": null,
+      "content_hash": "52da08599ab78c5b5b12a97538b747918696caf2711e1b93aeb0c127c78f4103"
+     },
+     {
+      "local_id": "zid:0001:000000000001",
+      "local_link_id": "zid:0002:000000000001",
+      "channel_kind": "email",
+      "channel": "email",
+      "direction": "inbound",
+      "subject": "Offer",
+      "body_text": "Offer attached, revised.",
+      "participants": {
+       "from": "agent@example.test",
+       "to": [
+        "buyer@example.test",
+        "seller@example.test"
+       ],
+       "cc": []
+      },
+      "thread_key": "gth-zid:0001:000000000001",
+      "sent_at": "2026-10-01T09:00:00.000Z",
+      "received_at": "2026-10-01T09:00:05.000Z",
+      "link_source": "auto",
+      "link_confidence": 0.9,
+      "match_reason": null,
+      "linked_at": "2026-10-01T08:00:00.000Z",
+      "link_origin": "link",
+      "hidden_from_export": false,
+      "source_updated_at": null,
+      "content_hash": "e4e17f6e2a8befb1e802cfff4ed89e6c5dd954c7cad8e6035f257e11e01bcb87"
+     }
+    ]
+   },
+   {
+    "fn": "cloud_upsert_messages",
+    "deal": "zid:0006:000000000002",
+    "p_rows": [
+     {
+      "local_id": "guid-zid:0003:000000000003",
+      "local_link_id": "zid:0002:000000000006",
+      "channel_kind": "text",
+      "channel": "imessage",
+      "direction": "inbound",
+      "subject": null,
+      "body_text": "Signed",
+      "participants": {
+       "from": "+15555550101",
+       "to": [
+        "me"
+       ],
+       "cc": []
+      },
+      "thread_key": "macos-chat-k4",
+      "sent_at": "2026-10-02T10:10:00.000Z",
+      "received_at": null,
+      "link_source": "manual",
+      "link_confidence": 1,
+      "match_reason": null,
+      "linked_at": "2026-10-01T08:00:00.000Z",
+      "link_origin": "link",
+      "hidden_from_export": false,
+      "source_updated_at": null,
+      "content_hash": "6d1fe6013d3e66f2aacb54f1baedd1b512cb68b7161015a435e0788a9f3f379c"
+     },
+     {
+      "local_id": "zid:0001:000000000001",
+      "local_link_id": "zid:0002:000000000002",
+      "channel_kind": "email",
+      "channel": "email",
+      "direction": "inbound",
+      "subject": "Offer",
+      "body_text": "Offer attached, revised.",
+      "participants": {
+       "from": "agent@example.test",
+       "to": [
+        "buyer@example.test",
+        "seller@example.test"
+       ],
+       "cc": []
+      },
+      "thread_key": "gth-zid:0001:000000000001",
+      "sent_at": "2026-10-01T09:00:00.000Z",
+      "received_at": "2026-10-01T09:00:05.000Z",
+      "link_source": "auto",
+      "link_confidence": 0.9,
+      "match_reason": null,
+      "linked_at": "2026-10-01T08:00:00.000Z",
+      "link_origin": "link",
+      "hidden_from_export": false,
+      "source_updated_at": null,
+      "content_hash": "b6e33f46f72991be589eae1c891eaa7919d0cb10dcfb284563bcd21cbd913df1"
+     }
+    ]
+   }
+  ],
+  "p2c": [
+   {
+    "fn": "cloud_list_install_rows",
+    "p_kind": "message",
+    "p_after": null,
+    "p_limit": 1000
+   }
+  ]
+ }
+}

@@ -1974,6 +1974,20 @@ CREATE TABLE IF NOT EXISTS transaction_checklist_items (
   note                   TEXT,
   sort_order             INTEGER NOT NULL DEFAULT 0,
   created_at             DATETIME DEFAULT CURRENT_TIMESTAMP,
+  -- BACKLOG-4263 (migration v81 adds it to existing databases): the todo's due
+  -- date, YYYY-MM-DD between 2000 and 2100. No index/trigger/view may name it
+  -- here (see v75).
+  due_date               TEXT CHECK (due_date IS NULL OR (date(due_date) IS due_date AND due_date BETWEEN '2000-01-01' AND '2100-12-31')),
+  -- BACKLOG-4263 PR-11c (migration v85 adds them to existing databases, in this order): who last wrote the done
+  -- and note parts. Read only through checklistItemAuthor.ts's validity rule. No index/trigger/view names them.
+  done_by_kind           TEXT CHECK (done_by_kind IS NULL OR done_by_kind IN ('agent', 'ai_app')),
+  done_by_app            TEXT CHECK (done_by_app IS NULL OR done_by_app IN ('anthropic', 'openai')),
+  done_by_at             TEXT,
+  done_by_stamp          TEXT,
+  note_by_kind           TEXT CHECK (note_by_kind IS NULL OR note_by_kind IN ('agent', 'ai_app')),
+  note_by_app            TEXT CHECK (note_by_app IS NULL OR note_by_app IN ('anthropic', 'openai')),
+  note_by_at             TEXT,
+  note_by_digest         TEXT,
   CHECK ((is_checked = 0) = (checked_at IS NULL)),
   FOREIGN KEY (checklist_id) REFERENCES transaction_checklists(id) ON DELETE CASCADE
 );
@@ -2120,13 +2134,257 @@ CREATE TABLE IF NOT EXISTS learn_bulk_answers (
   created_at   TEXT NOT NULL,
   updated_at   TEXT NOT NULL,
   deleted_at   TEXT,
+  -- BACKLOG-4212 (v80): the answered message's From address, normalised, taken
+  -- when the answer is saved; NULL when the message was not cached. No index
+  -- here: schema.sql runs on every open, and an index naming this column would
+  -- abort it on a pre-v80 database.
+  sender_key   TEXT,
   FOREIGN KEY (user_id) REFERENCES users_local(id) ON DELETE CASCADE
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_learn_bulk_answers_user_msg_live
   ON learn_bulk_answers(user_id, source, external_id) WHERE deleted_at IS NULL;
+
+-- BACKLOG-4212: "Stop hiding" for a sender this user marked as a newsletter.
+-- One live row per (user, sender); never touches the answers. Local only.
+CREATE TABLE IF NOT EXISTS learn_sender_overrides (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL,
+  sender_key TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  FOREIGN KEY (user_id) REFERENCES users_local(id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_learn_sender_overrides_user_sender_live
+  ON learn_sender_overrides(user_id, sender_key) WHERE deleted_at IS NULL;
 -- ===========================================================================
 -- BACKLOG-4120 END
 -- ===========================================================================
+
+-- ===========================================================================
+-- BACKLOG-4243: Keepr Cloud local sync state. Tables only: the dirty-mark
+-- triggers are created in code after the migration chain (cloudSync/triggers.ts),
+-- never here. Mirror: CLOUD_SYNC_TABLES_DDL in electron/services/db/cloudSyncSql.ts.
+-- ===========================================================================
+CREATE TABLE IF NOT EXISTS cloud_sync_install (
+  project_ref  TEXT PRIMARY KEY,
+  install_id   TEXT NOT NULL,
+  machine_hash TEXT,
+  created_at   TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cloud_sync_settings (
+  project_ref        TEXT NOT NULL,
+  user_id            TEXT NOT NULL,
+  enabled            INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+  local_confirmed_at TEXT,
+  notice_version     INTEGER,
+  accepted_at        TEXT,
+  last_state_json    TEXT,
+  last_state_at      TEXT,
+  turn_off_owed_at   TEXT,
+  install_removed_at TEXT,
+  PRIMARY KEY (project_ref, user_id)
+);
+CREATE TABLE IF NOT EXISTS cloud_sync_state (
+  project_ref     TEXT NOT NULL,
+  owner_user_id   TEXT NOT NULL,
+  entity          TEXT NOT NULL,
+  local_id        TEXT NOT NULL,
+  transaction_id  TEXT NOT NULL,
+  cloud_id        TEXT,
+  cloud_deal_id   TEXT,
+  content_hash    TEXT,
+  hash_version    INTEGER,
+  cloud_version   INTEGER,
+  removed         INTEGER NOT NULL DEFAULT 0,
+  last_status     TEXT,
+  last_error_code TEXT,
+  updated_at      TEXT NOT NULL,
+  PRIMARY KEY (project_ref, owner_user_id, entity, local_id)
+);
+CREATE TABLE IF NOT EXISTS cloud_sync_dirty (
+  transaction_id  TEXT PRIMARY KEY,
+  generation      INTEGER NOT NULL,
+  marked_at       TEXT NOT NULL,
+  attempts        INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at TEXT,
+  last_error_code TEXT
+);
+CREATE TABLE IF NOT EXISTS cloud_sync_runs (
+  id            INTEGER PRIMARY KEY,
+  project_ref   TEXT NOT NULL,
+  started_at    TEXT NOT NULL,
+  finished_at   TEXT,
+  outcome       TEXT,
+  deals_done    INTEGER NOT NULL DEFAULT 0,
+  deals_failed  INTEGER NOT NULL DEFAULT 0,
+  rows_rejected INTEGER NOT NULL DEFAULT 0,
+  error_code    TEXT
+);
+-- BACKLOG-4263: two-way todos, local side. cloud_sync_settings.install_removed_at
+-- above is added to existing databases by migration v81. The todo outbox, the
+-- per-computer edit counter (edit_seq, clock epoch), the shadow of the cloud's
+-- values, the pull cursor, parked rows, notices, the removed-todo trash and the
+-- apply guard. Tables only: the capture triggers are created in code
+-- (cloudSyncTodoSql.ts) by the same rule as the dirty-mark triggers.
+CREATE TABLE IF NOT EXISTS cloud_sync_todo_outbox (
+  project_ref    TEXT NOT NULL,
+  owner_user_id  TEXT NOT NULL,
+  entity         TEXT NOT NULL,
+  local_id       TEXT NOT NULL,
+  part           TEXT NOT NULL,
+  transaction_id TEXT,
+  value_json     TEXT,
+  base_rev       INTEGER,
+  edit_seq       INTEGER,
+  edited_at      TEXT NOT NULL,
+  clock_epoch    INTEGER,
+  op_id          TEXT NOT NULL,
+  generation     INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (project_ref, owner_user_id, entity, local_id, part)
+);
+CREATE TABLE IF NOT EXISTS cloud_sync_todo_counter (
+  project_ref   TEXT NOT NULL,
+  install_id    TEXT NOT NULL,
+  edit_seq      INTEGER NOT NULL DEFAULT 0,
+  max_wall_seen TEXT,
+  clock_epoch   INTEGER NOT NULL DEFAULT 0,
+  rewound_at    TEXT,
+  PRIMARY KEY (project_ref, install_id)
+);
+CREATE TABLE IF NOT EXISTS cloud_sync_todo_state (
+  project_ref    TEXT NOT NULL,
+  owner_user_id  TEXT NOT NULL,
+  entity         TEXT NOT NULL,
+  local_id       TEXT NOT NULL,
+  transaction_id TEXT,
+  cloud_id       TEXT,
+  cloud_deal_id  TEXT,
+  done_rev       INTEGER,
+  done_json      TEXT,
+  title_rev      INTEGER,
+  title_json     TEXT,
+  note_rev       INTEGER,
+  note_json      TEXT,
+  due_rev        INTEGER,
+  due_json       TEXT,
+  order_rev      INTEGER,
+  order_json     TEXT,
+  removed_rev    INTEGER,
+  removed_json   TEXT,
+  updated_at     TEXT NOT NULL,
+  changed_json   TEXT,
+  PRIMARY KEY (project_ref, owner_user_id, entity, local_id)
+);
+-- BACKLOG-4263 PR-4b (migration v82 adds the last two columns to existing databases): horizon is the
+-- pull horizon stored with last_seq; full_pull_kind 'restore' marks a full pull owed after a backup restore.
+CREATE TABLE IF NOT EXISTS cloud_sync_todo_cursor (
+  project_ref    TEXT NOT NULL,
+  owner_user_id  TEXT NOT NULL,
+  last_seq       INTEGER NOT NULL DEFAULT 0,
+  full_pull_owed INTEGER NOT NULL DEFAULT 1,
+  updated_at     TEXT,
+  horizon        INTEGER,
+  full_pull_kind TEXT,
+  PRIMARY KEY (project_ref, owner_user_id)
+);
+CREATE TABLE IF NOT EXISTS cloud_sync_todo_parked (
+  project_ref   TEXT NOT NULL,
+  owner_user_id TEXT NOT NULL,
+  entity        TEXT NOT NULL,
+  cloud_id      TEXT NOT NULL,
+  change_seq    INTEGER,
+  row_json      TEXT,
+  error_code    TEXT,
+  attempts      INTEGER NOT NULL DEFAULT 0,
+  parked_at     TEXT NOT NULL,
+  PRIMARY KEY (project_ref, owner_user_id, entity, cloud_id)
+);
+CREATE TABLE IF NOT EXISTS cloud_sync_todo_notices (
+  id             INTEGER PRIMARY KEY,
+  project_ref    TEXT NOT NULL,
+  owner_user_id  TEXT NOT NULL,
+  entity         TEXT NOT NULL,
+  local_id       TEXT NOT NULL,
+  part           TEXT,
+  kind           TEXT NOT NULL,
+  transaction_id TEXT,
+  other_json     TEXT,
+  actor_kind     TEXT,
+  actor_label    TEXT,
+  change_seq     INTEGER,
+  created_at     TEXT NOT NULL,
+  dismissed_at   TEXT
+);
+-- BACKLOG-4263 PR-6 (migration v84 adds both to existing databases): the notices index (each pulled conflict
+-- event looks its change_seq up) and changed_json on the shadow (the latest AI-app change of a todo, written
+-- only by the puller from the server feed's part `by` / `at`; the marker's app name is resolved in main).
+CREATE INDEX IF NOT EXISTS idx_cloud_sync_todo_notices_seq
+  ON cloud_sync_todo_notices (project_ref, owner_user_id, kind, change_seq);
+CREATE TABLE IF NOT EXISTS cloud_sync_todo_trash (
+  project_ref    TEXT NOT NULL,
+  owner_user_id  TEXT NOT NULL,
+  entity         TEXT NOT NULL,
+  local_id       TEXT NOT NULL,
+  transaction_id TEXT,
+  checklist_id   TEXT,
+  removed_with   TEXT,
+  removed_at     TEXT NOT NULL,
+  payload_json   TEXT,
+  PRIMARY KEY (project_ref, owner_user_id, entity, local_id)
+);
+CREATE TABLE IF NOT EXISTS cloud_sync_applying (
+  id         INTEGER PRIMARY KEY CHECK (id = 1),
+  started_at TEXT NOT NULL
+);
+-- BACKLOG-4263 PR-4c (migration v83 creates it on existing databases): a Keepr Cloud user's deleted deal, kept
+-- 30 days for a restore on this computer. Read and written only by electron/services/db/cloudSyncDealArchive.ts
+-- (mirror: DEAL_ARCHIVE_DDL there).
+CREATE TABLE IF NOT EXISTS cloud_sync_deal_archive (
+  transaction_id TEXT PRIMARY KEY,
+  owner_user_id  TEXT NOT NULL REFERENCES users_local(id) ON DELETE CASCADE,
+  archived_at    TEXT NOT NULL,
+  payload_json   TEXT NOT NULL,
+  schema_version INTEGER NOT NULL,
+  purge_owed_at  TEXT
+);
+-- BACKLOG-4271 S3-C (migration v86 creates them on existing databases): the "all" upload level, local side.
+-- Marks, records and the per-owner "level all" marker; the triggers are created in code (cloudSyncScopeSql.ts),
+-- never here. Mirror: CLOUD_SYNC_SCOPE_DDL in electron/services/db/cloudSyncScopeSql.ts.
+CREATE TABLE IF NOT EXISTS cloud_sync_scope_dirty (
+  owner_user_id TEXT NOT NULL,
+  source_table  TEXT NOT NULL CHECK (source_table IN ('messages', 'emails')),
+  local_row_id  TEXT NOT NULL,
+  generation    INTEGER NOT NULL,
+  marked_at     TEXT NOT NULL,
+  PRIMARY KEY (owner_user_id, source_table, local_row_id)
+);
+CREATE TABLE IF NOT EXISTS cloud_sync_scope_state (
+  project_ref     TEXT NOT NULL,
+  owner_user_id   TEXT NOT NULL,
+  channel_kind    TEXT NOT NULL CHECK (channel_kind IN ('text', 'email')),
+  wire_id         TEXT NOT NULL,
+  local_row_id    TEXT NOT NULL,
+  cloud_id        TEXT,
+  content_hash    TEXT,
+  hash_version    INTEGER,
+  msg_at          TEXT NOT NULL,
+  removed         INTEGER NOT NULL DEFAULT 0 CHECK (removed IN (0, 1)),
+  last_status     TEXT,
+  last_error_code TEXT,
+  updated_at      TEXT NOT NULL,
+  PRIMARY KEY (project_ref, owner_user_id, channel_kind, wire_id)
+);
+CREATE INDEX IF NOT EXISTS idx_cloud_sync_scope_state_age
+  ON cloud_sync_scope_state (project_ref, owner_user_id, removed, msg_at);
+CREATE TABLE IF NOT EXISTS cloud_sync_scope_seen (
+  project_ref   TEXT NOT NULL,
+  owner_user_id TEXT NOT NULL,
+  seen_at       TEXT NOT NULL,
+  PRIMARY KEY (project_ref, owner_user_id)
+);
+-- BACKLOG-4271 S3-C END
+-- BACKLOG-4243 END
 
 -- Initialize schema version if not exists.
 -- Version 70: the post-reset baseline (BACKLOG-2993). This file IS the

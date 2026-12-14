@@ -856,6 +856,234 @@ const ALLOWED_EVOLUTION: AllowedEvolution[] = [
     why: "BACKLOG-4120: produced by the id PRIMARY KEY; not declared separately.",
     ref: "BACKLOG-4120",
   },
+  {
+    key: "TABLE:cloud_sync_install",
+    what: "New table: the install id per Keepr Cloud project and the hash of the machine it is bound to.",
+    why: "BACKLOG-4243: Keepr Cloud local sync state. Declared in schema.sql with no version bump; the dirty-mark triggers are created in code after the chain, never here.",
+    ref: "BACKLOG-4243",
+  },
+  {
+    key: "TABLE:cloud_sync_settings",
+    what: "New table: Keepr Cloud on/off and confirmation per project and user on this computer.",
+    why: "BACKLOG-4243: Keepr Cloud local sync state. Declared in schema.sql with no version bump; the dirty-mark triggers are created in code after the chain, never here.",
+    ref: "BACKLOG-4243",
+  },
+  {
+    key: "TABLE:cloud_sync_state",
+    what: "New table: what this database uploaded: per project, owner and row, the cloud id and content hash.",
+    why: "BACKLOG-4243: Keepr Cloud local sync state. Declared in schema.sql with no version bump; the dirty-mark triggers are created in code after the chain, never here.",
+    ref: "BACKLOG-4243",
+  },
+  {
+    key: "TABLE:cloud_sync_dirty",
+    what: "New table: deals waiting to be uploaded, with a generation per mark and back-off columns.",
+    why: "BACKLOG-4243: Keepr Cloud local sync state. Declared in schema.sql with no version bump; the dirty-mark triggers are created in code after the chain, never here.",
+    ref: "BACKLOG-4243",
+  },
+  {
+    key: "TABLE:cloud_sync_runs",
+    what: "New table: counters of the last upload passes (no content).",
+    why: "BACKLOG-4243: Keepr Cloud local sync state. Declared in schema.sql with no version bump; the dirty-mark triggers are created in code after the chain, never here.",
+    ref: "BACKLOG-4243",
+  },
+  {
+    key: "INDEX:sqlite_autoindex_cloud_sync_install_1",
+    what: "SQLite's automatic index for cloud_sync_install' primary key.",
+    why: "BACKLOG-4243: produced by the PRIMARY KEY; not declared separately.",
+    ref: "BACKLOG-4243",
+  },
+  {
+    key: "INDEX:sqlite_autoindex_cloud_sync_settings_1",
+    what: "SQLite's automatic index for cloud_sync_settings' primary key.",
+    why: "BACKLOG-4243: produced by the PRIMARY KEY; not declared separately.",
+    ref: "BACKLOG-4243",
+  },
+  {
+    key: "INDEX:sqlite_autoindex_cloud_sync_state_1",
+    what: "SQLite's automatic index for cloud_sync_state' primary key.",
+    why: "BACKLOG-4243: produced by the PRIMARY KEY; not declared separately.",
+    ref: "BACKLOG-4243",
+  },
+  {
+    key: "INDEX:sqlite_autoindex_cloud_sync_dirty_1",
+    what: "SQLite's automatic index for cloud_sync_dirty' primary key.",
+    why: "BACKLOG-4243: produced by the PRIMARY KEY; not declared separately.",
+    ref: "BACKLOG-4243",
+  },
+  // BACKLOG-4212: learn_bulk_answers.sender_key produces no key here (the whole
+  // table is already new against the frozen transcript); migration v80 adds it
+  // to existing databases and databaseService.migration-v80.test.ts guards it.
+  {
+    key: "TABLE:learn_sender_overrides",
+    what: "New table: \"Stop hiding\" rows for senders the user marked as newsletters in Learn.",
+    why:
+      "BACKLOG-4212: the per-user suppress list is derived from Learn answers; this table records the user's " +
+      "undo without touching the answers. Soft removal via deleted_at; local only. Fully IF NOT EXISTS, and " +
+      "migration v80 creates it too.",
+    ref: "BACKLOG-4212",
+  },
+  {
+    key: "INDEX:idx_learn_sender_overrides_user_sender_live",
+    what: "Partial unique index on learn_sender_overrides(user_id, sender_key) WHERE deleted_at IS NULL.",
+    why: "BACKLOG-4212: one live override per sender; a soft-removed row does not block a new one.",
+    ref: "BACKLOG-4212",
+  },
+  {
+    key: "INDEX:sqlite_autoindex_learn_sender_overrides_1",
+    what: "SQLite's automatic index for learn_sender_overrides' primary key.",
+    why: "BACKLOG-4212: produced by the id PRIMARY KEY; not declared separately.",
+    ref: "BACKLOG-4212",
+  },
+  // BACKLOG-4263 PR-3: two-way todos, local side. transaction_checklist_items.due_date and
+  // cloud_sync_settings.install_removed_at produce no key (both tables are already new against
+  // the frozen transcript); migration v81 adds them and databaseService.migration-v81.test.ts guards it.
+  {
+    key: "TABLE:cloud_sync_todo_outbox",
+    what: "New table: each checklist/item part change waiting to be sent (value, base rev, edit_seq, wall time, clock epoch, op id, generation).",
+    why: "BACKLOG-4263: Keepr Cloud two-way todos. Declared in schema.sql (IF NOT EXISTS) and created by migration v81 too; the capture triggers are created in code after the chain, never here.",
+    ref: "BACKLOG-4263",
+  },
+  {
+    key: "INDEX:sqlite_autoindex_cloud_sync_todo_outbox_1",
+    what: "SQLite's automatic index for cloud_sync_todo_outbox' primary key.",
+    why: "BACKLOG-4263: produced by the PRIMARY KEY; not declared separately.",
+    ref: "BACKLOG-4263",
+  },
+  {
+    key: "TABLE:cloud_sync_todo_counter",
+    what: "New table: this computer's todo edit counter (edit_seq) and wall-clock epoch.",
+    why: "BACKLOG-4263: Keepr Cloud two-way todos. Declared in schema.sql (IF NOT EXISTS) and created by migration v81 too; the capture triggers are created in code after the chain, never here.",
+    ref: "BACKLOG-4263",
+  },
+  {
+    key: "INDEX:sqlite_autoindex_cloud_sync_todo_counter_1",
+    what: "SQLite's automatic index for cloud_sync_todo_counter' primary key.",
+    why: "BACKLOG-4263: produced by the PRIMARY KEY; not declared separately.",
+    ref: "BACKLOG-4263",
+  },
+  {
+    key: "TABLE:cloud_sync_todo_state",
+    what: "New table: the last values and revs the cloud confirmed per todo part (the shadow).",
+    why: "BACKLOG-4263: Keepr Cloud two-way todos. Declared in schema.sql (IF NOT EXISTS) and created by migration v81 too; the capture triggers are created in code after the chain, never here.",
+    ref: "BACKLOG-4263",
+  },
+  {
+    key: "INDEX:sqlite_autoindex_cloud_sync_todo_state_1",
+    what: "SQLite's automatic index for cloud_sync_todo_state' primary key.",
+    why: "BACKLOG-4263: produced by the PRIMARY KEY; not declared separately.",
+    ref: "BACKLOG-4263",
+  },
+  {
+    key: "TABLE:cloud_sync_todo_cursor",
+    what: "New table: the per-user todo feed cursor and whether a full pull is owed.",
+    why: "BACKLOG-4263: Keepr Cloud two-way todos. Declared in schema.sql (IF NOT EXISTS) and created by migration v81 too; the capture triggers are created in code after the chain, never here.",
+    ref: "BACKLOG-4263",
+  },
+  {
+    key: "INDEX:sqlite_autoindex_cloud_sync_todo_cursor_1",
+    what: "SQLite's automatic index for cloud_sync_todo_cursor' primary key.",
+    why: "BACKLOG-4263: produced by the PRIMARY KEY; not declared separately.",
+    ref: "BACKLOG-4263",
+  },
+  {
+    key: "TABLE:cloud_sync_todo_parked",
+    what: "New table: pulled todo rows that failed to apply, retried later.",
+    why: "BACKLOG-4263: Keepr Cloud two-way todos. Declared in schema.sql (IF NOT EXISTS) and created by migration v81 too; the capture triggers are created in code after the chain, never here.",
+    ref: "BACKLOG-4263",
+  },
+  {
+    key: "INDEX:sqlite_autoindex_cloud_sync_todo_parked_1",
+    what: "SQLite's automatic index for cloud_sync_todo_parked' primary key.",
+    why: "BACKLOG-4263: produced by the PRIMARY KEY; not declared separately.",
+    ref: "BACKLOG-4263",
+  },
+  {
+    key: "TABLE:cloud_sync_todo_notices",
+    what: "New table: conflict and changed-elsewhere notices for the UI.",
+    why: "BACKLOG-4263: Keepr Cloud two-way todos. Declared in schema.sql (IF NOT EXISTS) and created by migration v81 too; the capture triggers are created in code after the chain, never here.",
+    ref: "BACKLOG-4263",
+  },
+  {
+    key: "TABLE:cloud_sync_todo_trash",
+    what: "New table: removed todos and checklists with their links and members, kept for restore.",
+    why: "BACKLOG-4263: Keepr Cloud two-way todos. Declared in schema.sql (IF NOT EXISTS) and created by migration v81 too; the capture triggers are created in code after the chain, never here.",
+    ref: "BACKLOG-4263",
+  },
+  {
+    key: "INDEX:sqlite_autoindex_cloud_sync_todo_trash_1",
+    what: "SQLite's automatic index for cloud_sync_todo_trash' primary key.",
+    why: "BACKLOG-4263: produced by the PRIMARY KEY; not declared separately.",
+    ref: "BACKLOG-4263",
+  },
+  {
+    key: "TABLE:cloud_sync_applying",
+    what: "New table: the apply guard row that stops pulled changes being captured as new ops.",
+    why: "BACKLOG-4263: Keepr Cloud two-way todos. Declared in schema.sql (IF NOT EXISTS) and created by migration v81 too; the capture triggers are created in code after the chain, never here.",
+    ref: "BACKLOG-4263",
+  },
+  // BACKLOG-4263 PR-6: migration v84.
+  {
+    key: "INDEX:idx_cloud_sync_todo_notices_seq",
+    what: "New index on cloud_sync_todo_notices (project_ref, owner_user_id, kind, change_seq).",
+    why: "BACKLOG-4263 PR-6: each pulled conflict event looks its change_seq up. Declared in schema.sql (IF NOT EXISTS) and created by migration v84 too.",
+    ref: "BACKLOG-4263",
+  },
+  // BACKLOG-4263 PR-4c: a Keepr Cloud user's deleted deal, kept 30 days for a restore on this computer.
+  {
+    key: "TABLE:cloud_sync_deal_archive",
+    what: "New table: a deleted deal's rows (the deal and the 15 tables its delete removes), kept 30 days for a restore on this computer.",
+    why: "BACKLOG-4263 PR-4c (plan §14): Keepr Cloud users only. Declared in schema.sql (IF NOT EXISTS) and created by migration v83 too; read and written only by cloudSyncDealArchive.ts.",
+    ref: "BACKLOG-4263",
+  },
+  {
+    key: "INDEX:sqlite_autoindex_cloud_sync_deal_archive_1",
+    what: "SQLite's automatic index for cloud_sync_deal_archive' primary key.",
+    why: "BACKLOG-4263: produced by the PRIMARY KEY; not declared separately.",
+    ref: "BACKLOG-4263",
+  },
+  // BACKLOG-4271 S3-C: migration v86 (the "all" upload level's local tables).
+  {
+    key: "TABLE:cloud_sync_scope_dirty",
+    what: "New table: one mark per (owner, source table, local row) of a text or email that changed, written by the scope triggers.",
+    why: "BACKLOG-4271 S3-C: the \"all\" upload level, local side. Declared in schema.sql (IF NOT EXISTS) and created by migration v86 too; its triggers are created in code after the chain, never here.",
+    ref: "BACKLOG-4271",
+  },
+  {
+    key: "TABLE:cloud_sync_scope_state",
+    what: "New table: what the cloud last confirmed for an owner's text or email at the \"all\" upload level.",
+    why: "BACKLOG-4271 S3-C: the \"all\" upload level, local side. Declared in schema.sql (IF NOT EXISTS) and created by migration v86 too; its triggers are created in code after the chain, never here.",
+    ref: "BACKLOG-4271",
+  },
+  {
+    key: "TABLE:cloud_sync_scope_seen",
+    what: "New table: the per-owner \"level all\" marker; without it the scope triggers mark nothing.",
+    why: "BACKLOG-4271 S3-C: the \"all\" upload level, local side. Declared in schema.sql (IF NOT EXISTS) and created by migration v86 too; its triggers are created in code after the chain, never here.",
+    ref: "BACKLOG-4271",
+  },
+  {
+    key: "INDEX:idx_cloud_sync_scope_state_age",
+    what: "New index on cloud_sync_scope_state (project_ref, owner_user_id, removed, msg_at).",
+    why: "BACKLOG-4271 S3-C: the ageing sweep of records that left the window. Declared in schema.sql (IF NOT EXISTS) and created by migration v86 too.",
+    ref: "BACKLOG-4271",
+  },
+  {
+    key: "INDEX:sqlite_autoindex_cloud_sync_scope_dirty_1",
+    what: "SQLite's automatic index for cloud_sync_scope_dirty' primary key.",
+    why: "BACKLOG-4271: produced by the PRIMARY KEY; not declared separately.",
+    ref: "BACKLOG-4271",
+  },
+  {
+    key: "INDEX:sqlite_autoindex_cloud_sync_scope_state_1",
+    what: "SQLite's automatic index for cloud_sync_scope_state' primary key.",
+    why: "BACKLOG-4271: produced by the PRIMARY KEY; not declared separately.",
+    ref: "BACKLOG-4271",
+  },
+  {
+    key: "INDEX:sqlite_autoindex_cloud_sync_scope_seen_1",
+    what: "SQLite's automatic index for cloud_sync_scope_seen' primary key.",
+    why: "BACKLOG-4271: produced by the PRIMARY KEY; not declared separately.",
+    ref: "BACKLOG-4271",
+  },
 ];
 
 const ALLOWED_KEYS = new Set(ALLOWED_EVOLUTION.map((d) => d.key));
@@ -1076,6 +1304,29 @@ describe("schema baseline parity — schema.sql vs frozen chain-v69 transcript (
         "UPGRADED(v70 + migrations)",
       );
       expect(divergences.map((d: Divergence) => `[${d.key}] ${d.detail}`)).toEqual([]);
+    });
+
+    // BACKLOG-4263 PR-11c: the fingerprint above is keyed by column name, so it cannot see column ORDER. v85 appends
+    // eight columns to transaction_checklist_items; schema.sql must declare them at the end, in the same order.
+    it("transaction_checklist_items has the same columns IN THE SAME ORDER on a fresh install and an upgraded database", () => {
+      const fresh = buildFresh();
+      applyMigrations(fresh, 70);
+      const upgraded = replayFrozen();
+      execSchemaSqlAsRunMigrationsDoes(upgraded);
+      applyMigrations(upgraded, 70);
+      const order = (db: DatabaseType) =>
+        (db.prepare("PRAGMA table_info(transaction_checklist_items)").all() as Array<{ name: string }>).map((c) => c.name);
+      expect(order(upgraded)).toEqual(order(fresh));
+      expect(order(fresh).slice(-8)).toEqual([
+        "done_by_kind",
+        "done_by_app",
+        "done_by_at",
+        "done_by_stamp",
+        "note_by_kind",
+        "note_by_app",
+        "note_by_at",
+        "note_by_digest",
+      ]);
     });
 
     it("both paths carry the migration-only objects that schema.sql cannot deliver", () => {

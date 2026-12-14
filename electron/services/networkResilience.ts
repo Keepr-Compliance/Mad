@@ -14,6 +14,7 @@
 
 import logService from "./logService";
 import { isNetworkError } from "../utils/networkErrors";
+import { waitUnlessAborted } from "../utils/apiRateLimit";
 
 /**
  * Result of a partial sync operation.
@@ -98,13 +99,18 @@ export function calculateNetworkBackoff(
  * @param operation - The async operation to execute
  * @param config - Retry configuration
  * @param context - Logging context string (e.g., "Gmail sync")
+ * @param signal - Ends a wait between attempts as soon as it aborts; the last
+ *   error is then thrown and no further attempt is made. Absent, every wait
+ *   runs its full length.
  * @returns The result of the operation
- * @throws The last error if all retries are exhausted or a non-network error
+ * @throws The last error if all retries are exhausted, a non-network error, or
+ *   the signal aborted during a wait
  */
 export async function retryOnNetwork<T>(
   operation: () => Promise<T>,
   config: NetworkRetryConfig = DEFAULT_NETWORK_RETRY_CONFIG,
-  context: string = "EmailSync"
+  context: string = "EmailSync",
+  signal?: AbortSignal
 ): Promise<T> {
   let lastError: Error | undefined;
 
@@ -141,7 +147,8 @@ export async function retryOnNetwork<T>(
         { error: lastError.message }
       );
 
-      await new Promise((resolve) => setTimeout(resolve, delay));
+      await waitUnlessAborted(delay, signal);
+      if (signal?.aborted) throw lastError;
     }
   }
 

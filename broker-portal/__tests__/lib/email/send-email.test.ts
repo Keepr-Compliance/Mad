@@ -228,6 +228,7 @@ describe('sendEmail', () => {
       success: false,
       error: '403 Forbidden',
       outcome: 'failed',
+      errorStatus: 403, // BACKLOG-4268: the failure's HTTP status
     });
     expect(mockPost).toHaveBeenCalledTimes(1); // permanent -> no retry
     expect(consoleSpy).toHaveBeenCalledWith(
@@ -255,6 +256,7 @@ describe('sendEmail', () => {
       success: false,
       error: 'Unknown email error',
       outcome: 'failed',
+      errorStatus: 400, // BACKLOG-4268: the failure's HTTP status
     });
 
     consoleSpy.mockRestore();

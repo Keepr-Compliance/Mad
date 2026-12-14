@@ -15,7 +15,9 @@ import { Wordmark } from '@keepr/ui';
 import { Loader2, XCircle } from 'lucide-react';
 import {
   FROM_DESKTOP_PARAM,
+  PURPOSE_PARAM,
   markArrivedFromDesktop,
+  notePurpose,
 } from '@/lib/desktop-handoff';
 import { signOutLocal } from '@/lib/auth/signOutLocal';
 
@@ -38,8 +40,12 @@ function DesktopLoginForm() {
   // sessionStorage here and read on the callback page. Write-only: re-entering
   // this page without the parameter (the stale-session bounce, or "Try Again"
   // on the error state) must not erase it.
+  //
+  // BACKLOG-4274 (L3p): the unlock marker is set or cleared here too (see
+  // notePurpose for the rules).
   useEffect(() => {
     markArrivedFromDesktop(searchParams.get(FROM_DESKTOP_PARAM));
+    notePurpose(searchParams.get(FROM_DESKTOP_PARAM), searchParams.get(PURPOSE_PARAM));
   }, [searchParams]);
 
   // Parse error details from URL hash (Supabase puts detailed errors there)
