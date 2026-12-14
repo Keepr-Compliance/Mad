@@ -105,7 +105,8 @@ describe("transaction-control scanner", () => {
   });
   test("mutants of a real wrapper are refused", () => {
     const mutants: string[] = [];
-    for (const kw of TX_WORDS) {
+    // Spelled out from review S4, not taken from TX_WORDS, so a word dropped from the scanner still has its mutants.
+    for (const kw of ["BEGIN", "START", "COMMIT", "END", "ABORT", "ROLLBACK", "SAVEPOINT", "RELEASE", "PREPARE"]) {
       const mixed = kw[0] + kw.slice(1).toLowerCase();
       for (const k of [kw, kw.toLowerCase(), mixed]) mutants.push(`${W}\n${k} x;`);
       mutants.push(`${W}\n-- note\n${kw.toLowerCase()};`, `${W}\nSELECT 1; ${mixed};`, `${kw};\n${W}`);
