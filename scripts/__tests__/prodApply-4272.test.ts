@@ -79,13 +79,14 @@ const LIST: Entry[] = LIST_TEXT.split("\n").filter((l) => l && !l.startsWith("#"
 function deriveList(): Array<[string, string]> {
   const order = blob("supabase/tests/backlog-4263-prod/apply-order.txt").toString("utf8").split("\n");
   const tree = execFileSync("git", ["ls-tree", "-r", "--name-only", "HEAD", "supabase/tests"], { cwd: ROOT, encoding: "utf8" }).split("\n");
-  const out: Array<[string, string]> = [["read", "supabase/tests/backlog-4272-release/probe-session.sql"]];
+  const out: Array<[string, string]> = [["read", "supabase/tests/backlog-4272-release/probe-session.sql"], ["read", "supabase/tests/backlog-4272-release/opening-read.sql"]];
   for (let ln = 8; ln <= 46; ln++) {
     if (ln >= 11 && ln <= 14) continue;
     const f = order[ln - 1].split("|").map((s) => s.trim());
     const wrappers = tree.filter((p) => p.endsWith(`/apply-${f[0]}.sql`));
     expect(wrappers).toHaveLength(1);
     const pc = f[4].replace(/^postcheck: /, "");
+    if (f[0] === "20261210100000") out.push(["read", "supabase/tests/backlog-4272-release/preread-20261210100000.sql"]);
     out.push(["apply", wrappers[0]], ["read", pc.startsWith("../") ? `supabase/tests/${pc.slice(3)}` : `supabase/tests/backlog-4263-prod/${pc}`]);
     if (f[0] === "20261118190000") out.push(["read", "supabase/tests/backlog-4263-prod/postcheck-final.sql"]);
     if (f[0] === "20261210100000") {
@@ -96,7 +97,7 @@ function deriveList(): Array<[string, string]> {
 }
 
 describe("transaction-control scanner", () => {
-  const W = blob(LIST[1].path).toString("utf8");
+  const W = blob(LIST[2].path).toString("utf8");
   test("every listed file and both prefixes pass", () => {
     expect(LIST.length).toBeGreaterThan(70);
     for (const e of LIST) expect([e.path, txControl(blob(e.path).toString("utf8"))]).toEqual([e.path, null]);
@@ -123,7 +124,7 @@ describe("transaction-control scanner", () => {
 });
 
 describe("RELEASE-LIST.txt", () => {
-  test("is the re-derived order: probe, 35 applies each with its post-check, finals at their positions", () => {
+  test("is the re-derived order: probe, opening read, 35 applies each with its post-check, the notice read and finals at their positions", () => {
     expect(LIST.map((e) => [e.kind, e.path])).toEqual(deriveList());
     expect(LIST.map((e) => e.seq)).toEqual(LIST.map((_, i) => i + 1));
     expect(LIST.filter((e) => e.kind === "apply")).toHaveLength(35);
@@ -147,7 +148,9 @@ type Call = { host: string; path: string; token: string; query: string; intentSe
 const homes: string[] = [];
 afterAll(() => homes.forEach((d) => rmSync(d, { recursive: true, force: true })));
 
-function sitting(entries: Entry[] = LIST.slice(0, 4)) {
+// probe (read), one apply, its post-check, the next apply: the opening read and the notice read are exercised by the list tests.
+const BASE = [LIST[0], LIST[2], LIST[3], LIST[4]];
+function sitting(entries: Entry[] = BASE) {
   const tmp = mkdtempSync(path.join(os.tmpdir(), "keepr-4272-"));
   homes.push(tmp);
   const repo = path.join(tmp, "repo");
@@ -214,7 +217,7 @@ describe("keepr-prod-apply.js", () => {
     expect(await s.go("arm", "f".repeat(32), COMMIT, "abcdef12")).toBe(1);
     expect(await s.go("arm", s.listMd5, COMMIT, "abcdef12", "13")).toBe(1);
     expect(await s.arm()).toBe(0);
-    expect(statSync(s.armFile).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(s.armFile).mode & 0o777).toBe(0o600); // Windows reports no POSIX modes
     s.head = "d".repeat(40);
     expect(await s.go("next")).toBe(1);
     s.head = COMMIT; s.porcelain = "?? x\n";
@@ -240,8 +243,8 @@ describe("keepr-prod-apply.js", () => {
     expect(await s.go("next")).toBe(0);
     const [read, apply] = s.calls;
     expect([read.host, read.path, apply.path, read.token]).toEqual(["api.supabase.com", tool.QUERY_PATH, tool.QUERY_PATH, SENTINEL]);
-    expect(read.query).toBe(tool.READ_PREFIX + blob(LIST[0].path).toString("utf8"));
-    expect(Buffer.from(apply.query, "utf8").equals(Buffer.concat([Buffer.from("SET LOCAL lock_timeout = '3s';\n"), blob(LIST[1].path)]))).toBe(true);
+    expect(read.query).toBe(tool.READ_PREFIX + blob(BASE[0].path).toString("utf8"));
+    expect(Buffer.from(apply.query, "utf8").equals(Buffer.concat([Buffer.from("SET LOCAL lock_timeout = '3s';\n"), blob(BASE[1].path)]))).toBe(true);
     expect(md5(Buffer.from(apply.query, "utf8"))).toBe(lastSentMd5(s.out));
     expect(s.calls.map((c) => c.intentSeen)).toEqual([true, true]);
     expect(readdirSync(s.logDir).sort()).toEqual(["001.1.answer", "001.1.intent", "001.1.result", "002.1.answer", "002.1.intent", "002.1.result"]);
@@ -251,16 +254,16 @@ describe("keepr-prod-apply.js", () => {
     const s = sitting();
     await s.arm();
     s.replies.push(OK);
-    s.readToken = () => { writeFileSync(path.join(s.repo, LIST[0].path), "SELECT 2;\n"); return SENTINEL; };
+    s.readToken = () => { writeFileSync(path.join(s.repo, BASE[0].path), "SELECT 2;\n"); return SENTINEL; };
     expect(await s.go("next")).toBe(0);
     expect(md5(Buffer.from(s.calls[0].query, "utf8"))).toBe(lastSentMd5(s.out));
-    expect(s.calls[0].query).toBe(tool.READ_PREFIX + blob(LIST[0].path).toString("utf8"));
+    expect(s.calls[0].query).toBe(tool.READ_PREFIX + blob(BASE[0].path).toString("utf8"));
   });
 
   test("a file whose bytes differ from the list is refused, nothing sent (K1, req 2)", async () => {
     const s = sitting();
     await s.arm();
-    const f = path.join(s.repo, LIST[0].path);
+    const f = path.join(s.repo, BASE[0].path);
     const b = readFileSync(f);
     b[b.length - 2] = b[b.length - 2] === 0x41 ? 0x42 : 0x41;
     writeFileSync(f, b);
@@ -288,7 +291,7 @@ describe("keepr-prod-apply.js", () => {
     expect(await s.go("next")).toBe(1);
     await s.arm();
     expect(await s.go("next")).toBe(0);
-    expect(s.calls.map((c) => c.query.slice(0, 30))).toEqual([0, 1, 1].map((i) => ((LIST[i].kind === "apply" ? tool.APPLY_PREFIX : tool.READ_PREFIX) + blob(LIST[i].path).toString("utf8")).slice(0, 30)));
+    expect(s.calls.map((c) => c.query.slice(0, 30))).toEqual([0, 1, 1].map((i) => ((BASE[i].kind === "apply" ? tool.APPLY_PREFIX : tool.READ_PREFIX) + blob(BASE[i].path).toString("utf8")).slice(0, 30)));
     expect(readdirSync(s.logDir).filter((f) => f.endsWith(".intent"))).toEqual(["001.1.intent", "002.1.intent", "002.2.intent"]);
   });
 
@@ -359,7 +362,7 @@ describe("keepr-prod-apply.js", () => {
   });
 
   test("the list completing deletes the arm", async () => {
-    const s = sitting(LIST.slice(0, 2));
+    const s = sitting(BASE.slice(0, 2));
     await s.arm();
     s.replies.push(OK, OK);
     await s.go("next");
@@ -383,6 +386,92 @@ describe("keepr-prod-apply.js", () => {
     expect(files.length).toBeGreaterThan(8);
     for (const f of files) expect([f, readFileSync(f, "utf8").includes(SENTINEL)]).toEqual([f, false]);
     expect(s.out.join("\n")).not.toContain(SENTINEL);
+  });
+
+  test("a run stopped after the intent and before the result: next refuses, sends nothing, deletes the arm (S5b)", async () => {
+    const s = sitting();
+    await s.arm();
+    s.replies.push(OK, Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }));
+    await s.go("next");
+    expect(await s.go("next")).toBe(3);
+    // The files a killed run leaves: the intent of attempt 1 of entry 2, no answer, no result.
+    rmSync(path.join(s.logDir, "002.1.answer"));
+    rmSync(path.join(s.logDir, "002.1.result"));
+    expect(readdirSync(s.logDir).filter((f) => f.startsWith("002"))).toEqual(["002.1.intent"]);
+    await s.arm();
+    expect(existsSync(s.armFile)).toBe(true);
+    expect(await s.go("next")).toBe(1);
+    expect(s.out.pop()).toMatch(/entry 002 has no known result/);
+    expect(s.calls).toHaveLength(2);
+    expect(existsSync(s.armFile)).toBe(false);
+    expect(readdirSync(s.logDir).filter((f) => f.startsWith("002"))).toEqual(["002.1.intent"]);
+  });
+
+  test("resolve refuses a state read that is not later than the attempt (M2)", async () => {
+    const s = sitting();
+    await s.arm();
+    s.replies.push(OK, OK, Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }));
+    await s.go("next");
+    await s.go("state");
+    await s.go("next");
+    const early = readdirSync(s.logDir).find((f) => /^state-\d+\.answer$/.test(f)) as string;
+    const attempt = JSON.parse(readFileSync(path.join(s.logDir, "002.1.result"), "utf8"));
+    expect(JSON.parse(readFileSync(path.join(s.logDir, early.replace(".answer", ".result")), "utf8")).time).toBeLessThan(attempt.time);
+    expect(await s.go("resolve", "2", "not-applied", "--read", path.join(s.logDir, early))).toBe(1);
+    expect(s.out.pop()).toMatch(/ok and logged after the attempt/);
+    // Boundary: a state read at the very time of the attempt is still refused, one millisecond later is accepted.
+    const stateResult = path.join(s.logDir, early.replace(".answer", ".result"));
+    const rec = JSON.parse(readFileSync(stateResult, "utf8"));
+    writeFileSync(stateResult, JSON.stringify({ ...rec, time: attempt.time }));
+    expect(await s.go("resolve", "2", "not-applied", "--read", path.join(s.logDir, early))).toBe(1);
+    writeFileSync(stateResult, JSON.stringify({ ...rec, time: attempt.time + 1 }));
+    expect(await s.go("resolve", "2", "not-applied", "--read", path.join(s.logDir, early))).toBe(0);
+    expect(readdirSync(s.logDir).filter((f) => f.endsWith(".resolved"))).toEqual(["002.1.resolved"]);
+  });
+
+  test("resolve refuses the verdict applied for a read entry", async () => {
+    const s = sitting();
+    await s.arm();
+    s.replies.push(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }), OK);
+    expect(await s.go("next")).toBe(3);
+    await s.arm();
+    await s.go("state");
+    const stateAnswer = path.join(s.logDir, readdirSync(s.logDir).find((f) => /^state-\d+\.answer$/.test(f)) as string);
+    expect(await s.go("resolve", "1", "applied", "--read", stateAnswer)).toBe(1);
+    expect(s.out.pop()).toMatch(/a read changes nothing/);
+    expect(readdirSync(s.logDir).filter((f) => f.endsWith(".resolved"))).toEqual([]);
+    expect(await s.go("resolve", "1", "not-applied", "--read", stateAnswer)).toBe(0);
+  });
+
+  test("a second run while the lock is held refuses at the lock and sends nothing (M4)", async () => {
+    const s = sitting();
+    await s.arm();
+    let release: (r: Reply) => void = () => undefined;
+    s.replies.push(() => new Promise<Reply>((r) => { release = r; }));
+    const first = s.go("next");
+    while (s.calls.length === 0) await new Promise((r) => setImmediate(r));
+    expect(existsSync(path.join(s.logDir, "lock"))).toBe(true);
+    expect(await s.go("next")).toBe(1);
+    expect(s.out.pop()).toMatch(/another run holds the lock/);
+    expect(await s.go("state")).toBe(1);
+    expect(s.out.pop()).toMatch(/another run holds the lock/);
+    expect(s.calls).toHaveLength(1);
+    expect(existsSync(path.join(s.logDir, "lock"))).toBe(true);
+    release(OK);
+    expect(await first).toBe(0);
+    expect(existsSync(path.join(s.logDir, "lock"))).toBe(false);
+  });
+
+  test("the intent file is created exclusively: an existing one stops the run before any send (M5)", async () => {
+    const s = sitting();
+    await s.arm();
+    // Another process creates the same tag between the check and the write.
+    s.readToken = () => { writeFileSync(path.join(s.logDir, "001.1.intent"), "{}"); return SENTINEL; };
+    expect(await s.go("next")).toBe(1);
+    expect(s.out.pop()).toMatch(/EEXIST/);
+    expect(s.calls).toHaveLength(0);
+    expect(readFileSync(path.join(s.logDir, "001.1.intent"), "utf8")).toBe("{}");
+    expect(existsSync(path.join(s.logDir, "lock"))).toBe(false);
   });
 
   test("the real transport is seen by the net-guard (S8.4)", async () => {

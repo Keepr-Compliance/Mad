@@ -121,38 +121,39 @@ async function run(opts) {
     // list and md5
     const list = readList(repo);
     if (list.md5 !== arm.list_md5) refuse('refused: list md5 differs from the arm');
-    const attemptsOf = readAttempts(dir);
-    const done = (e) => attemptsOf(e.seq).some((a) => a.intent && a.intent.path === e.path && a.intent.file_md5 === e.md5
-      && ((a.result && a.result.cls === 'ok') || (a.resolved && a.resolved.verdict === 'applied')));
-    let entry;
-    let tag;
-    if (cmd === 'state') {
-      entry = list.entries[0];
-      if (!entry || entry.kind !== 'read' || !entry.path.endsWith('/probe-session.sql')) refuse('refused: entry 1 is not the session probe');
-      tag = `state-${now()}`;
-    } else {
-      entry = list.entries.find((e) => !done(e));
-      if (!entry) { fs.rmSync(armFile, { force: true }); refuse('refused: every entry has an ok result (arm deleted)'); }
-      const last = attemptsOf(entry.seq).pop();
-      if (last && !last.resolved) {
-        if (!last.result || last.result.cls === 'unknown') refuse(`refused: entry ${pad(entry.seq)} has no known result; state read and resolve first`);
-        if (last.result.cls !== 'ok' && last.result.time >= arm.created) refuse(`refused: entry ${pad(entry.seq)} was refused under this arm; resolve or a new arm first`);
-      }
-      tag = `${pad(entry.seq)}.${last ? last.n + 1 : 1}`;
-    }
-    const buf = fs.readFileSync(path.join(repo, entry.path));
-    const fileMd5 = md5(buf);
-    if (fileMd5 !== entry.md5 || buf.length !== entry.bytes) refuse(`refused: ${entry.path} md5 ${fileMd5} is not the listed ${entry.md5}`);
-    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buf);
-    const prefix = entry.kind === 'apply' ? APPLY_PREFIX : READ_PREFIX;
-    const query = prefix + text;
-    const sentBuf = Buffer.from(query, 'utf8');
-    if (!sentBuf.equals(Buffer.concat([Buffer.from(prefix, 'utf8'), buf]))) refuse(`refused: ${entry.path} does not re-encode to its bytes`);
-    const sentMd5 = md5(sentBuf);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const lockFile = path.join(dir, 'lock');
     try { fs.closeSync(fs.openSync(lockFile, 'wx', 0o600)); } catch (e) { refuse('refused: another run holds the lock (a stale lock is removed by hand)'); }
     try {
+      const attemptsOf = readAttempts(dir);
+      const done = (e) => attemptsOf(e.seq).some((a) => a.intent && a.intent.path === e.path && a.intent.file_md5 === e.md5
+        && ((a.result && a.result.cls === 'ok') || (a.resolved && a.resolved.verdict === 'applied')));
+      let entry;
+      let tag;
+      if (cmd === 'state') {
+        entry = list.entries[0];
+        if (!entry || entry.kind !== 'read' || !entry.path.endsWith('/probe-session.sql')) refuse('refused: entry 1 is not the session probe');
+        tag = `state-${now()}`;
+      } else {
+        entry = list.entries.find((e) => !done(e));
+        if (!entry) { fs.rmSync(armFile, { force: true }); refuse('refused: every entry has an ok result (arm deleted)'); }
+        const last = attemptsOf(entry.seq).pop();
+        if (last && !last.resolved) {
+          if (!last.result) fs.rmSync(armFile, { force: true });
+          if (!last.result || last.result.cls === 'unknown') refuse(`refused: entry ${pad(entry.seq)} has no known result; state read and resolve first`);
+          if (last.result.cls !== 'ok' && last.result.time >= arm.created) refuse(`refused: entry ${pad(entry.seq)} was refused under this arm; resolve or a new arm first`);
+        }
+        tag = `${pad(entry.seq)}.${last ? last.n + 1 : 1}`;
+      }
+      const buf = fs.readFileSync(path.join(repo, entry.path));
+      const fileMd5 = md5(buf);
+      if (fileMd5 !== entry.md5 || buf.length !== entry.bytes) refuse(`refused: ${entry.path} md5 ${fileMd5} is not the listed ${entry.md5}`);
+      const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buf);
+      const prefix = entry.kind === 'apply' ? APPLY_PREFIX : READ_PREFIX;
+      const query = prefix + text;
+      const sentBuf = Buffer.from(query, 'utf8');
+      if (!sentBuf.equals(Buffer.concat([Buffer.from(prefix, 'utf8'), buf]))) refuse(`refused: ${entry.path} does not re-encode to its bytes`);
+      const sentMd5 = md5(sentBuf);
       const token = await readToken();
       print(`PRODUCTION ${PROD_REF} ${tag} ${entry.kind} ${entry.path} file-md5 ${fileMd5} sent-md5 ${sentMd5}`);
       const started = now();
@@ -194,6 +195,7 @@ function resolve(args, dir, list, now, print) {
   if (!last || last.resolved || (last.result && last.result.cls === 'ok')) refuse(`refused: entry ${pad(seq)} has nothing to resolve`);
   const lockRefusal = last.result && last.result.cls === 'refused' && RESEND_SQLSTATES.includes(last.result.sqlstate);
   if (!lockRefusal && !verdict) refuse('refused: say applied or not-applied');
+  if (list.entries[seq - 1].kind === 'read' && verdict === 'applied') refuse('refused: a read changes nothing; say not-applied');
   if (lockRefusal && verdict === 'applied') refuse('refused: a refused call was rolled back; it cannot be applied');
   if (last.result && last.result.cls === 'refused' && !lockRefusal) refuse('refused: a refusal needs the owner and a new arm, not resolve');
   const hit = /^(state-\d+)\.answer$/.exec(path.basename(readArg));
