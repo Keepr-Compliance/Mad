@@ -6,7 +6,7 @@
 import { ipcMain, IpcMainInvokeEvent, shell } from "electron";
 import * as Sentry from "@sentry/electron/main";
 import type { User } from "../types/models";
-import { isSameAccount, type AccountIdentity } from "../services/accountIdentity";
+import { isPlaceholderLocalEmail, isSameAccount, serverSetEmail, type AccountIdentity } from "../services/accountIdentity";
 import { getSignInGeneration, isSignInAwaitingSessionWrite } from "../services/signInState";
 
 // Import services
@@ -19,6 +19,7 @@ import sessionSecurityService from "../services/sessionSecurityService";
 import { enforceSessionIdle } from "../services/sessionIdleEnforcer";
 import auditService from "../services/auditService";
 import logService from "../services/logService";
+import { isWindowLocked } from "../services/windowLock/lockState";
 import { setSyncUserId } from "./syncHandlers";
 import failureLogService from "../services/failureLogService";
 import { getDeviceId, registerDevice } from "../services/deviceService";
@@ -59,6 +60,7 @@ import {
   signOutLocalSession,
   wasSignedOutHere,
 } from "./sessionSignOut";
+import { lockIfHoldDue, lockIfStoredHoldLocks } from "../services/windowLock/holdTriggers";
 
 /**
  * BACKLOG-3833: renderer input heartbeat. The renderer already sends at most
@@ -597,8 +599,8 @@ async function readSdkIdentity(sdkUserId: string): Promise<AccountIdentity | nul
     const { data } = await supabaseService.getClient().auth.getSession();
     const u = data?.session?.user;
     if (!u || u.id !== sdkUserId) return null;
-    const metaEmail = (u.user_metadata as Record<string, unknown> | undefined)?.email;
-    return { id: u.id, email: u.email || (typeof metaEmail === "string" ? metaEmail : null) };
+    // BACKLOG-4277: the auth user's own e-mail only.
+    return { id: u.id, email: serverSetEmail(u) };
   } catch {
     return null;
   }
@@ -606,6 +608,18 @@ async function readSdkIdentity(sdkUserId: string): Promise<AccountIdentity | nul
 
 // BACKLOG-4075: the rule lives in a leaf module so the token write-back uses it too.
 export { isSameAccount };
+
+/**
+ * BACKLOG-4277: the restored user as returned to the renderer. A local user
+ * stored with a placeholder e-mail is returned with the account's own e-mail
+ * when the SDK holds that account and has one. Nothing is written.
+ */
+async function withAccountEmail<T extends { id: string; email: string }>(user: T): Promise<T> {
+  if (!isPlaceholderLocalEmail(user.email, user.id)) return user;
+  // readSdkIdentity returns null unless the SDK holds this account.
+  const sdk = await readSdkIdentity(user.id);
+  return sdk?.email ? { ...user, email: sdk.email } : user;
+}
 
 /** BACKLOG-4038: the support form's prefill. Name and email only, never tokens. */
 export interface UserContactResponse {
@@ -723,6 +737,8 @@ async function handleGetCurrentUser(): Promise<CurrentUserResponse> {
         const client = supabaseService.getClient();
         const { data: { session: supaSession } } = await client.auth.getSession();
         if (supaSession?.user) {
+          // BACKLOG-4274 (L2a): a stored hold session the start rule locks gets no user here.
+          if (await lockIfStoredHoldLocks()) return { success: false, error: "Window locked" };
           return buildSupabaseFallbackUserResponse(supaSession.user);
         }
         return {
@@ -756,6 +772,12 @@ async function handleGetCurrentUser(): Promise<CurrentUserResponse> {
 
     if (!session) {
       return { success: false, error: "No active session" };
+    }
+
+    // BACKLOG-4274 (L2a): a hold session past its idle or 24-hour limit is
+    // locked here, not deleted below.
+    if (await lockIfHoldDue(session, (token) => databaseService.getSessionTimes(token))) {
+      return { success: false, error: "Window locked" };
     }
 
     const dbSession = await databaseService.validateSession(session.sessionToken);
@@ -946,51 +968,26 @@ async function handleGetCurrentUser(): Promise<CurrentUserResponse> {
     const supabaseUserId = sdkUserId || session.user.id;
 
     if (freshUser && freshUser.id !== supabaseUserId) {
-      // BACKLOG-4075: the migration below re-points every local row to
-      // supabaseUserId. Only do that for the SAME account under an older id.
-      // With an SDK user, compare against the SDK's own identity; with none,
-      // the target id came from this session file, the file freshUser was
-      // found from.
-      const target = sdkUserId
-        ? await readSdkIdentity(sdkUserId)
-        : { id: session.user.id, email: session.user.email, oauthId: session.user.oauth_id };
-      if (!target || !isSameAccount(freshUser, target)) {
-        await logService.warn(
-          "Saved session's local user is not the signed-in account; not migrating, signing out",
-          "SessionHandlers",
-          {
-            localId: freshUser.id.substring(0, 8) + "...",
-            supabaseId: supabaseUserId.substring(0, 8) + "...",
-            sdkIdentityKnown: !!target,
-          }
-        );
-        Sentry.captureMessage("Session restore: local user is a different account", {
-          level: "warning",
-          tags: { service: "session-handlers", operation: "handleGetCurrentUser.identityMismatch" },
-        });
-        await databaseService.deleteSession(session.sessionToken);
-        await sessionService.clearSession();
-        sessionSecurityService.cleanupSession(session.sessionToken);
-        return { success: false, error: "Session belongs to a different account" };
-      }
-      await logService.info(
-        "TASK-1507G: ID mismatch detected, migrating user",
+      // BACKLOG-4277: a local user belongs to an account only when its id is
+      // that account's id. A local user found under another id is never moved
+      // to the signed-in account: the saved session is signed out and every
+      // local row stays as it is.
+      await logService.warn(
+        "Saved session's local user is not the signed-in account; not migrating, signing out",
         "SessionHandlers",
         {
           localId: freshUser.id.substring(0, 8) + "...",
           supabaseId: supabaseUserId.substring(0, 8) + "...",
         }
       );
-
-      // BACKLOG-4075: the same writer the deep-link sign-in uses
-      // (loginProvisioningService provisionDeepLinkSignIn). The old
-      // copy-then-delete migration could never commit on the shipped schema:
-      // its INSERT duplicated the source row's UNIQUE email/oauth columns.
-      const already = await databaseService.getUserById(supabaseUserId);
-      if (!already) {
-        await databaseService.migrateUserIdForUnification(freshUser.id, supabaseUserId);
-      }
-      freshUser = already ?? (await databaseService.getUserById(supabaseUserId));
+      Sentry.captureMessage("Session restore: local user is a different account", {
+        level: "warning",
+        tags: { service: "session-handlers", operation: "handleGetCurrentUser.identityMismatch" },
+      });
+      await databaseService.deleteSession(session.sessionToken);
+      await sessionService.clearSession();
+      sessionSecurityService.cleanupSession(session.sessionToken);
+      return { success: false, error: "Session belongs to a different account" };
     }
 
     // TASK-1809: Always fetch cloud user with retry to reliably check terms state
@@ -1076,7 +1073,7 @@ async function handleGetCurrentUser(): Promise<CurrentUserResponse> {
       freshUser = await syncTermsFromCloudToLocal(freshUser, cloudUser);
     }
 
-    const user = freshUser || session.user;
+    const user = await withAccountEmail(freshUser || session.user);
 
     setSyncUserId(user.id);
     // BACKLOG-4040 S3: id only — the scope is persisted to sentry/scope_v3.json in plaintext.
@@ -1140,6 +1137,8 @@ async function handleGetCurrentUser(): Promise<CurrentUserResponse> {
       const client = supabaseService.getClient();
       const { data: { session: supaSession } } = await client.auth.getSession();
       if (supaSession?.user) {
+        // BACKLOG-4274 (L2a): a stored hold session the start rule locks gets no user here.
+        if (await lockIfStoredHoldLocks()) return { success: false, error: "Window locked" };
         return buildSupabaseFallbackUserResponse(supaSession.user);
       }
     } catch {
@@ -1337,7 +1336,9 @@ async function handleOpenAuthInBrowser(): Promise<{ success: boolean; error?: st
     // Use broker portal for provider selection page
     // Production: app.keeprcompliance.com, Dev: localhost:3001 (via .env.development)
     const brokerPortalUrl = process.env.BROKER_PORTAL_URL || 'https://app.keeprcompliance.com';
-    const authUrl = `${brokerPortalUrl}/auth/desktop?from=desktop`;
+    // BACKLOG-4274 (L3): a sign-in started at the lock screen says so; decided
+    // in main from the lock state, never from the renderer.
+    const authUrl = `${brokerPortalUrl}/auth/desktop?from=desktop${isWindowLocked() ? "&purpose=unlock" : ""}`;
 
     await logService.info("Opening auth URL in browser", "AuthHandlers", {
       url: authUrl,

@@ -1,5 +1,6 @@
 /**
- * Shared report page, index, Save as shared report, Delete — BACKLOG-3513 PR-3b.
+ * Shared report page, Save as report, Delete — BACKLOG-3513 PR-3b.
+ * The index moved to reports-index.test.tsx in PR-3g.
  *
  * The REAL page (app/dashboard/reports/d/[id]/page.tsx), the REAL server reads
  * (lib/reports/definitions/server.ts) and the REAL loader run. Mocked: the gate's
@@ -22,7 +23,6 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import '@testing-library/jest-dom';
 import React from 'react';
 import type { ReportCaller } from '@/lib/reports/report-gate';
-import { SUBMISSIONS_REPORT } from '@/lib/reports/registry';
 
 // pii-allow-uuid: invented fixture ids below (whole block)
 const ORG = '00000000-0000-4000-8000-0000003513c0'; // pii-allow-uuid: invented fixture id
@@ -34,13 +34,11 @@ type Rpc = (name: string, args: Record<string, unknown>) => Promise<{ data: unkn
 const mockRpc = jest.fn<ReturnType<Rpc>, Parameters<Rpc>>();
 const mockClientRpc = jest.fn<ReturnType<Rpc>, Parameters<Rpc>>(async () => ({ data: [], error: null }));
 const mockCaller = jest.fn();
-const mockMine = jest.fn();
 const mockPush = jest.fn();
 const mockRefresh = jest.fn();
 
 jest.mock('@/lib/reports/report-gate', () => ({
   getReportsCaller: (...a: unknown[]) => mockCaller(...a),
-  requireMyReports: (...a: unknown[]) => mockMine(...a),
 }));
 jest.mock('@/lib/supabase/client', () => ({ createClient: () => ({ rpc: mockClientRpc }) }));
 jest.mock('next/link', () => ({
@@ -61,9 +59,8 @@ jest.mock('next/navigation', () => ({
 }));
 
 import SharedReportPage from '@/app/dashboard/reports/d/[id]/page';
-import ReportsPage from '@/app/dashboard/reports/page';
-import { SaveAsSharedReport } from '@/components/reports/SaveAsSharedReport';
-import { DeleteReportButton } from '@/components/reports/ReportDefinitionActions';
+import { SaveAsReport } from '@/components/reports/SaveAsReport';
+import { DeleteReportButton, UpdateReportButton } from '@/components/reports/ReportDefinitionActions';
 import { canReassign } from '@/components/reports/ReassignReport';
 import { resolveDefinitionFilters } from '@/lib/reports/datasets/submissions-filters';
 
@@ -122,21 +119,24 @@ function given(w: World) {
     }
     // The page never reads share_list (owner state comes from def_get.reassign_available).
     if (name === 'broker_report_scope') return { data: { level: w.level, row_scope: 'all', service_off: false, effective_scope: 'all' }, error: null };
-    if (name === 'broker_report_submissions_rows') return { data: [], error: null };
+    if (name === 'broker_report_submissions_rows_multi') return { data: [], error: null };
     return { data: null, error: { message: `unexpected rpc ${name}` } };
   });
 }
 
-async function renderPage(kind: 'full' | 'agent', w: World, search: Record<string, string> = {}, role?: string) {
+async function pageElement(kind: 'full' | 'agent', w: World, search: Record<string, string> = {}, role?: string) {
   given(w);
   mockCaller.mockResolvedValue(caller(kind, role));
-  const el = await SharedReportPage({ params: Promise.resolve({ id: DEF }), searchParams: Promise.resolve(search) });
-  return render(el);
+  return SharedReportPage({ params: Promise.resolve({ id: DEF }), searchParams: Promise.resolve(search) });
+}
+
+async function renderPage(kind: 'full' | 'agent', w: World, search: Record<string, string> = {}, role?: string) {
+  return render(await pageElement(kind, w, search, role));
 }
 
 const q = {
   share: () => screen.queryByRole('button', { name: 'Share Q4 deals' }),
-  update: () => screen.queryByRole('button', { name: 'Save filters' }),
+  update: () => screen.queryByRole('button', { name: 'Save changes' }),
   del: () => screen.queryByRole('button', { name: 'Delete' }),
   reassign: () => screen.queryByRole('button', { name: 'Reassign' }),
   takeOver: () => screen.queryByRole('button', { name: /take over/i }),
@@ -144,12 +144,16 @@ const q = {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  // clearAllMocks keeps queued once-replies: drop them so one test's reply cannot reach the next.
+  mockClientRpc.mockReset();
+  mockClientRpc.mockImplementation(async () => ({ data: [], error: null }));
+  mockRefresh.mockReset();
   jest.spyOn(console, 'error').mockImplementation(() => {});
 });
 
 describe('who gets which action', () => {
-  it('an agent viewer: no Share, no Save filters, no Delete', async () => {
-    await renderPage('agent', { level: 'viewer' });
+  it('an agent viewer: no Share, no Save changes, no Delete', async () => {
+    await renderPage('agent', { level: 'viewer' }, { status: 'rejected' });
     expect(screen.getByRole('heading', { name: 'Q4 deals' })).toBeInTheDocument();
     expect(q.share()).toBeNull();
     expect(q.update()).toBeNull();
@@ -162,10 +166,11 @@ describe('who gets which action', () => {
     expect(q.del()).toBeNull();
   });
 
-  it('an agent editor: Share and Save filters, no Delete (V5, Q5)', async () => {
-    await renderPage('agent', { level: 'editor' });
+  // BACKLOG-4254: Save changes is always there for an owner or editor; these pages carry a change (status=rejected vs the saved 'approved') so it is enabled.
+  it('an agent editor: Share and Save changes, no Delete (V5, Q5)', async () => {
+    await renderPage('agent', { level: 'editor' }, { status: 'rejected' });
     expect(q.share()).toBeInTheDocument();
-    expect(q.update()).toBeInTheDocument();
+    expect(q.update()).toBeEnabled();
     expect(q.del()).toBeNull();
   });
 
@@ -175,11 +180,370 @@ describe('who gets which action', () => {
     expect(q.del()).toBeNull();
   });
 
-  it('the owner (an agent): Share, Save filters and Delete', async () => {
-    await renderPage('agent', { level: 'owner' });
+  it('the owner (an agent): Share, Save changes and Delete', async () => {
+    await renderPage('agent', { level: 'owner' }, { status: 'rejected' });
     expect(q.share()).toBeInTheDocument();
-    expect(q.update()).toBeInTheDocument();
+    expect(q.update()).toBeEnabled();
     expect(q.del()).toBeInTheDocument();
+  });
+});
+
+// BACKLOG-4254: "Save changes" is enabled (green) only when the page's filters or sort differ from the saved
+// definition, and gray and disabled otherwise. The default definition is the 2.48 shape {filters: {status: 'approved'}, sort: null}.
+describe('Save changes is enabled only after a change', () => {
+  it('(a) unchanged (no filters in the URL): Save changes disabled', async () => {
+    await renderPage('full', { level: 'owner' });
+    expect(q.del()).toBeInTheDocument();
+    expect(q.update()).toBeDisabled();
+  });
+
+  it('(b) a changed status: Save changes', async () => {
+    await renderPage('full', { level: 'owner' }, { status: 'rejected' });
+    expect(q.update()).toBeEnabled();
+  });
+
+  it('(b) no status filter at all (status=all) is a change too', async () => {
+    await renderPage('full', { level: 'editor' }, { status: 'all' });
+    expect(q.update()).toBeEnabled();
+  });
+
+  it('(c) changed, then changed back: Save changes is disabled again', async () => {
+    const first = await renderPage('full', { level: 'owner' }, { status: 'rejected' });
+    expect(q.update()).toBeEnabled();
+    first.unmount();
+    await renderPage('full', { level: 'owner' }, { status: 'approved' });
+    expect(q.del()).toBeInTheDocument();
+    expect(q.update()).toBeDisabled();
+  });
+
+  it('(d) a 2.48 one-string status with the same status in the URL: Save changes disabled', async () => {
+    await renderPage('full', { level: 'owner' }, { status: 'approved' });
+    expect(q.update()).toBeDisabled();
+  });
+
+  it('(d) list order, a one-item list, and an explicit default sort compare equal', async () => {
+    const agentA = '00000000-0000-4000-8000-0000003513c5'; // pii-allow-uuid: invented fixture id
+    const agentB = '00000000-0000-4000-8000-0000003513c6'; // pii-allow-uuid: invented fixture id
+    await renderPage(
+      'full',
+      { level: 'owner', definition: { filters: { status: ['rejected', 'approved'], agent: [agentB, agentA] }, sort: { key: 'newest', direction: 'desc' } } },
+      { status: 'approved,rejected', agent: `${agentA},${agentB}` }
+    );
+    expect(q.update()).toBeDisabled();
+  });
+
+  it('(d) right after a save: the saved definition equals the URL', async () => {
+    await renderPage('full', { level: 'editor', definition: { filters: { status: 'rejected' }, sort: { key: 'oldest', direction: 'asc' } } }, {
+      status: 'rejected',
+      sort: 'oldest',
+      page: '3',
+    });
+    expect(q.update()).toBeDisabled();
+  });
+
+  it('(e) a viewer who changed the filters: no Save changes', async () => {
+    await renderPage('full', { level: 'viewer' }, { status: 'rejected', sort: 'oldest' });
+    expect(screen.getByRole('heading', { name: 'Q4 deals' })).toBeInTheDocument();
+    expect(q.update()).toBeNull();
+  });
+
+  it('(f) a sort-only change: Save changes', async () => {
+    await renderPage('full', { level: 'owner' }, { status: 'approved', sort: 'oldest' });
+    expect(q.update()).toBeEnabled();
+  });
+
+  const AGENT = '00000000-0000-4000-8000-0000003513c5'; // pii-allow-uuid: invented fixture id
+  // Every filter set, as filtersToViewState stores it, and the URL the controls build for it.
+  const FULL_DEF = {
+    filters: { status: 'approved', agent: AGENT, from: '2026-01-01', to: '2026-03-31' },
+    sort: { key: 'oldest', direction: 'asc' },
+  };
+  const FULL_URL = { status: 'approved', agent: AGENT, from: '2026-01-01', to: '2026-03-31', sort: 'oldest' };
+
+  it('every filter and the sort untouched, opened with and without them in the URL: Save changes disabled', async () => {
+    const first = await renderPage('full', { level: 'owner', definition: FULL_DEF }, FULL_URL);
+    expect(q.del()).toBeInTheDocument();
+    expect(q.update()).toBeDisabled();
+    first.unmount();
+    await renderPage('full', { level: 'owner', definition: FULL_DEF });
+    expect(q.del()).toBeInTheDocument();
+    expect(q.update()).toBeDisabled();
+  });
+
+  it.each([
+    ['status added', { status: 'approved,rejected' }],
+    ['agent cleared', { agent: '' }],
+    ['from moved', { from: '2026-01-02' }],
+    ['from cleared', { from: '' }],
+    ['to moved', { to: '2026-03-30' }],
+    ['to cleared', { to: '' }],
+    ['sort changed', { sort: 'price_asc' }],
+    ['sort back to the default', { sort: '' }],
+  ])('only one thing changed (%s): Save changes', async (_what, patch) => {
+    await renderPage('full', { level: 'editor', definition: FULL_DEF }, { ...FULL_URL, ...patch });
+    expect(q.update()).toBeEnabled();
+  });
+
+  it('a report saved with no filters and status=all in the URL: Save changes disabled', async () => {
+    const first = await renderPage('full', { level: 'owner', definition: { filters: {}, sort: null } }, { status: 'all' });
+    expect(q.del()).toBeInTheDocument();
+    expect(q.update()).toBeDisabled();
+    first.unmount();
+    await renderPage('full', { level: 'owner', definition: {} }, { status: 'all' });
+    expect(q.del()).toBeInTheDocument();
+    expect(q.update()).toBeDisabled();
+  });
+
+  it('save, then the refresh with the same URL: Save changes is disabled', async () => {
+    mockClientRpc.mockResolvedValueOnce({ data: { updated_at: '2026-11-12T11:00:00+00:00' }, error: null });
+    const search = { status: 'rejected', sort: 'oldest' };
+    const view = await renderPage('full', { level: 'editor' }, search);
+    fireEvent.click(q.update()!);
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
+    const saved = mockClientRpc.mock.calls.find(([n]) => n === 'broker_report_def_update')![1].p_definition;
+    view.rerender(await pageElement('full', { level: 'editor', definition: saved }, search));
+    expect(q.del()).toBeNull();
+    expect(q.share()).toBeInTheDocument();
+    expect(q.update()).toBeDisabled();
+  });
+
+  it('a refused save keeps the button and the message, also after a refresh; reverting drops the message for good', async () => {
+    // broker_report_def_update on a stale p_expected_updated_at: RAISE 'Report changed', 40001.
+    mockClientRpc.mockResolvedValueOnce({ data: null, error: { code: '40001', message: 'Report changed', details: null, hint: null } });
+    const theirs = { filters: { status: 'needs_changes' }, sort: null };
+    const view = await renderPage('full', { level: 'editor' }, { status: 'rejected' });
+    fireEvent.click(q.update()!);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Report changed');
+    expect(q.update()).toBeEnabled();
+    expect(mockRefresh).not.toHaveBeenCalled();
+
+    view.rerender(await pageElement('full', { level: 'editor', definition: theirs }, { status: 'rejected' }));
+    expect(q.update()).toBeEnabled();
+    expect(screen.getByRole('alert')).toHaveTextContent('Report changed');
+
+    view.rerender(await pageElement('full', { level: 'editor', definition: theirs }, { status: 'needs_changes' }));
+    expect(q.update()).toBeDisabled();
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    view.rerender(await pageElement('full', { level: 'editor', definition: theirs }, { status: 'approved' }));
+    expect(q.update()).toBeEnabled();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('saving still sends the read updated_at (the database refuses a stale one)', async () => {
+    mockClientRpc.mockResolvedValueOnce({ data: { updated_at: '2026-11-12T11:00:00+00:00' }, error: null });
+    await renderPage('full', { level: 'owner' }, { status: 'rejected' });
+    fireEvent.click(q.update()!);
+    await waitFor(() =>
+      expect(mockClientRpc).toHaveBeenCalledWith('broker_report_def_update', {
+        p_def: DEF,
+        p_name: 'Q4 deals',
+        p_description: null,
+        p_definition: { filters: { status: 'rejected' }, sort: null },
+        p_row_scope: 'all',
+        p_expected_updated_at: '2026-11-12T10:00:00.123456+00:00',
+      })
+    );
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
+  });
+});
+
+// BACKLOG-4254 follow-up: how Save changes looks in each state.
+//
+// router.refresh() runs inside a transition, and in Next the transition stays pending until the new
+// page has rendered. A jest mock of refresh returns at once, which would end it at once, so the
+// held refresh below does what Next does: the refresh call starts an update that suspends (so the
+// transition stays pending and the old page stays on screen) until release() lets it finish.
+function Slow({ gate }: { gate: { released: boolean; promise: Promise<void> } }) {
+  if (!gate.released) throw gate.promise;
+  return null;
+}
+function Held({ children, hold }: { children: React.ReactNode; hold: (start: (slow: React.ReactNode) => void) => void }) {
+  const [slow, setSlow] = React.useState<React.ReactNode>(null);
+  hold(setSlow);
+  return (
+    <React.Suspense fallback={null}>
+      {children}
+      {slow}
+    </React.Suspense>
+  );
+}
+
+async function renderHeld(w: World, search: Record<string, string>) {
+  const gate = { released: false, promise: Promise.resolve() };
+  let resolve: () => void = () => {};
+  gate.promise = new Promise<void>((r) => (resolve = r));
+  let start: (slow: React.ReactNode) => void = () => {};
+  const wrap = (el: React.ReactElement) => (
+    <Held hold={(f) => (start = f)}>{el}</Held>
+  );
+  mockRefresh.mockImplementationOnce(() => React.startTransition(() => start(<Slow gate={gate} />)));
+  const view = render(wrap(await pageElement('full', w, search)));
+  return {
+    view,
+    /** The refresh lands: the new props arrive and the held transition completes. */
+    async land(nextW: World, nextSearch: Record<string, string>) {
+      gate.released = true;
+      const el = await pageElement('full', nextW, nextSearch);
+      resolve();
+      view.rerender(wrap(el));
+    },
+    async rerender(nextW: World, nextSearch: Record<string, string>) {
+      view.rerender(wrap(await pageElement('full', nextW, nextSearch)));
+    },
+  };
+}
+
+describe('Save changes states', () => {
+  const GRAY = ['!bg-gray-200', '!text-gray-500', '!border-gray-200', '!opacity-100'];
+  const GREEN = 'bg-success-600';
+  const rpcOk = () => mockClientRpc.mockResolvedValueOnce({ data: { updated_at: '2026-11-12T11:00:00+00:00' }, error: null });
+  const sentDefinition = () => mockClientRpc.mock.calls.find(([n]) => n === 'broker_report_def_update')![1].p_definition;
+  const expectGray = () => {
+    expect(q.update()).toBeDisabled();
+    for (const c of GRAY) expect(q.update()).toHaveClass(c);
+    expect(q.update()).not.toHaveClass(GREEN);
+  };
+  const expectGreen = () => {
+    expect(q.update()).toBeEnabled();
+    expect(q.update()).toHaveClass(GREEN);
+    for (const c of GRAY) expect(q.update()).not.toHaveClass(c);
+  };
+
+  it.each(['owner', 'editor'] as const)('%s, nothing changed: rendered, disabled and gray', async (level) => {
+    await renderPage('full', { level });
+    expectGray();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('changed: enabled and green, not gray', async () => {
+    await renderPage('full', { level: 'editor' }, { status: 'rejected' });
+    expectGreen();
+  });
+
+  it('a viewer: never, changed or not', async () => {
+    const first = await renderPage('full', { level: 'viewer' }, { status: 'rejected' });
+    expect(q.update()).toBeNull();
+    first.unmount();
+    await renderPage('full', { level: 'viewer' });
+    expect(q.update()).toBeNull();
+  });
+
+  it.each([[null], ['viewer' as const]])('the button itself, level %s: never, changed or not', (level) => {
+    for (const changed of [true, false]) {
+      const { unmount } = render(
+        <UpdateReportButton defId={DEF} name="Q4 deals" description={null} rowScope="all" updatedAt="x" level={level} current={{ filters: {}, sort: null } as never} changed={changed} api={{} as never} />
+      );
+      expect(q.update()).toBeNull();
+      unmount();
+    }
+  });
+
+  it('first load: no "Saved"', async () => {
+    await renderPage('full', { level: 'owner' }, { status: 'rejected' });
+    expect(screen.queryByText('Saved')).toBeNull();
+  });
+
+  it('after a save: gray and disabled from the save until the new props arrive, a second click sends nothing', async () => {
+    rpcOk();
+    const search = { status: 'rejected' };
+    const held = await renderHeld({ level: 'editor' }, search);
+    expectGreen();
+    fireEvent.click(q.update()!);
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
+    // The save resolved, the refresh has not landed: the same stale props, the button still gray.
+    await waitFor(() => expectGray());
+    fireEvent.click(q.update()!);
+    expect(mockClientRpc.mock.calls.filter(([n]) => n === 'broker_report_def_update')).toHaveLength(1);
+    expectGray();
+    // The new props arrive.
+    await held.land({ level: 'editor', definition: sentDefinition() }, search);
+    expect(await screen.findByRole('status')).toHaveTextContent('Saved');
+    expectGray();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('"Saved" has role=status and is green text', async () => {
+    rpcOk();
+    const search = { status: 'rejected' };
+    const held = await renderHeld({ level: 'owner' }, search);
+    fireEvent.click(q.update()!);
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
+    await held.land({ level: 'owner', definition: sentDefinition() }, search);
+    const saved = await screen.findByRole('status');
+    expect(saved).toHaveClass('text-sm', 'text-green-600');
+  });
+
+  it('"Saved" comes before the button, so the button does not move when it appears; the refusal stays after it', async () => {
+    mockClientRpc.mockResolvedValueOnce({ data: null, error: { code: '40001', message: 'Report changed', details: null, hint: null } });
+    rpcOk();
+    const search = { status: 'rejected' };
+    const held = await renderHeld({ level: 'owner' }, search);
+    fireEvent.click(q.update()!);
+    const alert = await screen.findByRole('alert');
+    expect(q.update()!.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(q.update()!);
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
+    await held.land({ level: 'owner', definition: sentDefinition() }, search);
+    const saved = await screen.findByRole('status');
+    expect(saved.compareDocumentPosition(q.update()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('both states are h-9, the height of Share and Delete', async () => {
+    const first = await renderPage('full', { level: 'owner' });
+    expect(q.update()).toHaveClass('h-9');
+    first.unmount();
+    await renderPage('full', { level: 'owner' }, { status: 'rejected' });
+    expect(q.update()).toHaveClass('h-9');
+  });
+
+  it('"Saved" stays until the next change, and does not come back when it is changed back', async () => {
+    rpcOk();
+    const search = { status: 'rejected' };
+    const held = await renderHeld({ level: 'owner' }, search);
+    fireEvent.click(q.update()!);
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
+    const def = sentDefinition();
+    await held.land({ level: 'owner', definition: def }, search);
+    expect(await screen.findByRole('status')).toHaveTextContent('Saved');
+    // Same props again (a re-render, nothing changed): still there.
+    await held.rerender({ level: 'owner', definition: def }, search);
+    expect(screen.getByRole('status')).toHaveTextContent('Saved');
+    // The next change to the filters: gone, button green.
+    await held.rerender({ level: 'owner', definition: def }, { status: 'approved' });
+    expect(screen.queryByRole('status')).toBeNull();
+    expectGreen();
+    // Changed back: gray again and "Saved" does not return.
+    await held.rerender({ level: 'owner', definition: def }, search);
+    expectGray();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('a refresh that ends without new props does not leave the button stuck: enabled again, no "Saved"', async () => {
+    rpcOk();
+    // No hold: the mocked refresh returns at once and the page keeps its old props.
+    await renderPage('full', { level: 'owner' }, { status: 'rejected' });
+    fireEvent.click(q.update()!);
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
+    await waitFor(() => expectGreen());
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('a refused save: the message shows, never together with "Saved"; a later successful save shows "Saved" only', async () => {
+    mockClientRpc.mockResolvedValueOnce({ data: null, error: { code: '40001', message: 'Report changed', details: null, hint: null } });
+    rpcOk();
+    const search = { status: 'rejected' };
+    const held = await renderHeld({ level: 'owner' }, search);
+    fireEvent.click(q.update()!);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Report changed');
+    expect(screen.queryByRole('status')).toBeNull();
+    expectGreen();
+    fireEvent.click(q.update()!);
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
+    expect(screen.queryByRole('alert')).toBeNull();
+    await held.land({ level: 'owner', definition: sentDefinition() }, search);
+    expect(await screen.findByRole('status')).toHaveTextContent('Saved');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });
 
@@ -229,25 +593,36 @@ describe('rows and filters', () => {
     expect(mockClientRpc.mock.calls.map(([n]) => n)).not.toContain('broker_report_list_views');
   });
 
+  // The default definition is the 2.48 shape: {filters: {status: 'approved'}} (one string).
+  // Mutation (run): the reader takes lists only -> red.
   it('U6 every request reads the definition, then rows with p_def = this report and its saved filters', async () => {
     await renderPage('full', { level: 'viewer' });
     const names = mockRpc.mock.calls.map(([n]) => n);
     expect(names[0]).toBe('broker_report_def_get');
-    const rows = mockRpc.mock.calls.filter(([n]) => n === 'broker_report_submissions_rows').map(([, a]) => a);
+    const rows = mockRpc.mock.calls.filter(([n]) => n === 'broker_report_submissions_rows_multi').map(([, a]) => a);
     expect(rows.length).toBeGreaterThan(0);
-    for (const a of rows) expect(a).toMatchObject({ p_org: ORG, p_def: DEF, p_status: 'approved' });
+    for (const a of rows) expect(a).toMatchObject({ p_org: ORG, p_def: DEF, p_statuses: ['approved'] });
     expect(mockRpc.mock.calls.find(([n]) => n === 'broker_report_scope')![1]).toEqual({ p_org: ORG, p_def: DEF });
   });
 
   it('filters the person changed on the page (status in the URL) win over the saved ones', async () => {
     await renderPage('full', { level: 'viewer' }, { status: 'all' });
-    const rows = mockRpc.mock.calls.filter(([n]) => n === 'broker_report_submissions_rows').map(([, a]) => a);
-    for (const a of rows) expect(a.p_status).toBeNull();
+    const rows = mockRpc.mock.calls.filter(([n]) => n === 'broker_report_submissions_rows_multi').map(([, a]) => a);
+    expect(rows.length).toBeGreaterThan(0);
+    for (const a of rows) expect(a.p_statuses).toBeNull();
+  });
+
+  it('a definition saved with lists sends the lists', async () => {
+    const agentA = '00000000-0000-4000-8000-0000003513c5'; // pii-allow-uuid: invented fixture id
+    await renderPage('full', { level: 'viewer', definition: { filters: { status: ['approved', 'rejected'], agent: agentA }, sort: null } });
+    const rows = mockRpc.mock.calls.filter(([n]) => n === 'broker_report_submissions_rows_multi').map(([, a]) => a);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows[0]).toMatchObject({ p_statuses: ['approved', 'rejected'], p_agents: [agentA] });
   });
 
   it('a page link alone keeps the saved filters', () => {
     expect(resolveDefinitionFilters({ page: '2' }, { filters: { status: 'approved' }, sort: { key: 'oldest' } })).toMatchObject({
-      status: 'approved',
+      statuses: ['approved'],
       sort: 'oldest',
       page: 2,
     });
@@ -274,78 +649,13 @@ describe('refusals are notFound', () => {
   });
 });
 
-const ORPHAN_A = '00000000-0000-4000-8000-0000003513d1'; // pii-allow-uuid: invented fixture id
-const ORPHAN_B = '00000000-0000-4000-8000-0000003513d2'; // pii-allow-uuid: invented fixture id
-
-function givenIndex(lists: { defList?: unknown; orphans?: unknown; orphansError?: boolean }) {
-  mockRpc.mockImplementation(async (name) => {
-    if (name === 'broker_report_def_list') return { data: lists.defList ?? [], error: null };
-    if (name === 'broker_report_orphans') {
-      return lists.orphansError ? { data: null, error: { message: 'Report not found' } } : { data: lists.orphans ?? [], error: null };
-    }
-    return { data: null, error: { message: 'unexpected' } };
-  });
-}
-async function renderIndex(kind: 'full' | 'agent') {
-  mockMine.mockResolvedValue({ caller: caller(kind), reports: [{ report: SUBMISSIONS_REPORT, scope: kind === 'full' ? 'all' : 'own' }] });
-  return render(await ReportsPage());
-}
-
-describe('index: Shared reports', () => {
-  it('lists the shared reports from broker_report_def_list, linking to their pages', async () => {
-    givenIndex({ defList: [{ id: DEF, name: 'Q4 deals', dataset_key: 'submissions', level: 'viewer', owner_name: 'Avery Quinn', updated_at: 'x' }] });
-    await renderIndex('agent');
-    const list = screen.getByTestId('shared-reports-index');
-    expect(within(list).getByRole('link', { name: /Q4 deals/ })).toHaveAttribute('href', `/dashboard/reports/d/${encodeURIComponent(DEF)}`);
-    expect(list).toHaveTextContent('Can view · Owner: Avery Quinn');
-    expect(mockRpc).toHaveBeenCalledWith('broker_report_def_list', { p_org: ORG });
-  });
-
-  it('a failed list keeps the built-in reports and shows no section', async () => {
-    mockMine.mockResolvedValue({ caller: caller('full'), reports: [{ report: SUBMISSIONS_REPORT, scope: 'all' }] });
-    mockRpc.mockResolvedValue({ data: null, error: { message: 'Could not find the function', code: 'PGRST202' } });
-    render(await ReportsPage());
-    expect(within(screen.getByTestId('reports-index')).getByText('Submissions')).toBeInTheDocument();
-    expect(screen.queryByTestId('shared-reports-index')).toBeNull();
-    expect(screen.queryByTestId('needs-owner-index')).toBeNull();
-  });
-});
-
-describe('index: no "Needs an owner" group (founder ruling A), no Take over', () => {
-  const orphanNotShared = { id: ORPHAN_A, name: 'Old pipeline', dataset_key: 'submissions', owner_name: 'Dana Pike', owner_state: 'deactivated', level: null };
-  const orphanShared = { id: ORPHAN_B, name: 'Closings', dataset_key: 'submissions', owner_name: null, owner_state: 'gone', level: 'viewer' };
-
-  it('an orphan the caller cannot open is not listed, and nothing offers Take over', async () => {
-    givenIndex({ orphans: [orphanNotShared] });
-    await renderIndex('full');
-    expect(screen.queryByText('Old pipeline')).toBeNull();
-    expect(screen.queryByTestId('needs-owner-index')).toBeNull();
-    expect(screen.queryByRole('button', { name: /take over/i })).toBeNull();
-  });
-
-  it('an orphan the caller can already open is listed once, under Shared reports, marked', async () => {
-    givenIndex({
-      defList: [{ id: ORPHAN_B, name: 'Closings', dataset_key: 'submissions', level: 'viewer', owner_name: null, updated_at: 'x' }],
-      orphans: [orphanShared],
-    });
-    await renderIndex('full');
-    expect(screen.getAllByText('Closings')).toHaveLength(1);
-    const list = screen.getByTestId('shared-reports-index');
-    expect(list).toHaveTextContent("Can view · Owner's account removed");
-  });
-
-  it('a refused orphans read keeps the rest', async () => {
-    givenIndex({ orphansError: true });
-    await renderIndex('full');
-    expect(within(screen.getByTestId('reports-index')).getByText('Submissions')).toBeInTheDocument();
-  });
-});
-
-describe('Save as shared report and Delete', () => {
+describe('Save as report and Delete', () => {
   it('saves the current filters as a new report and opens it (agents too)', async () => {
     mockClientRpc.mockResolvedValueOnce({ data: DEF, error: null });
-    render(<SaveAsSharedReport orgId={ORG} current={{ filters: { status: 'approved' }, sort: null }} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Save as shared report' }));
+    render(<SaveAsReport orgId={ORG} current={{ filters: { status: 'approved' }, sort: null }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save as report' }));
+    // PR-3g C10: the dialog says the new report is private, and def_create gets no general-access argument.
+    expect(await screen.findByRole('dialog', { name: 'Save as report' })).toHaveTextContent('Only you can see it until you share it.');
     fireEvent.change(await screen.findByLabelText('Name'), { target: { value: '  Q4 deals ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith(`/dashboard/reports/d/${encodeURIComponent(DEF)}`));
@@ -357,6 +667,8 @@ describe('Save as shared report and Delete', () => {
       p_definition: { filters: { status: 'approved' }, sort: null },
       p_row_scope: 'all',
     });
+    const createArgs = mockClientRpc.mock.calls.find(([n]) => n === 'broker_report_def_create')![1];
+    expect(Object.keys(createArgs).filter((k) => /general|access/i.test(k))).toEqual([]);
   });
 
   it('Delete asks first, then calls broker_report_def_delete and goes to the index', async () => {

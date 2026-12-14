@@ -17,6 +17,8 @@ import {
   generateBackupFilename,
 } from "../services/sqliteBackupService";
 import { wrapHandler } from "../utils/wrapHandler";
+import { windowLockCount } from "../services/windowLock/lockState";
+import { showSaveRefusedByLock } from "../services/windowLock/lockRefusalNotice";
 
 /**
  * Register backup/restore IPC handlers
@@ -30,6 +32,7 @@ export function registerBackupRestoreHandlers(): void {
     const focusedWindow = BrowserWindow.getFocusedWindow();
 
     const defaultFilename = generateBackupFilename();
+    const lockCountAtOpen = windowLockCount(); // BACKLOG-4274 (L2a)
 
     const { filePath, canceled } = await dialog.showSaveDialog(
       focusedWindow || ({} as BrowserWindow),
@@ -47,6 +50,11 @@ export function registerBackupRestoreHandlers(): void {
     if (canceled || !filePath) {
       return { success: false, cancelled: true };
     }
+    // BACKLOG-4274 (L2a): the window was locked while the dialog was open: nothing is written.
+    if (windowLockCount() !== lockCountAtOpen) {
+      showSaveRefusedByLock(focusedWindow); // BACKLOG-4274 (F2)
+      return { success: false, cancelled: true };
+    }
 
     const result = await backupDatabase(filePath);
     return result;
@@ -58,6 +66,8 @@ export function registerBackupRestoreHandlers(): void {
    */
   ipcMain.handle("db:restore", wrapHandler(async () => {
     const focusedWindow = BrowserWindow.getFocusedWindow();
+
+    const lockCountAtOpen = windowLockCount(); // BACKLOG-4274 (L2a)
 
     // Step 1: Show open dialog to select backup file
     const { filePaths, canceled } = await dialog.showOpenDialog(
@@ -72,7 +82,7 @@ export function registerBackupRestoreHandlers(): void {
       }
     );
 
-    if (canceled || filePaths.length === 0) {
+    if (canceled || filePaths.length === 0 || windowLockCount() !== lockCountAtOpen) {
       return { success: false, cancelled: true };
     }
 
@@ -96,7 +106,7 @@ export function registerBackupRestoreHandlers(): void {
     );
 
     // response 0 = Cancel, response 1 = Restore
-    if (response !== 1) {
+    if (response !== 1 || windowLockCount() !== lockCountAtOpen) {
       return { success: false, cancelled: true };
     }
 

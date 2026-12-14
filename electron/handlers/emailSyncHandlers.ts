@@ -42,6 +42,15 @@ import {
 
 import { sendToMainWindow } from "../windowRegistry";
 import { handleBusy } from "../utils/busyIpc";
+import { cancelInteractiveWaiters, waitForBackground } from "../services/backgroundSync/interactiveWait";
+import { installedInteractiveWalkPort } from "../services/backgroundSync/interactiveWalkPort";
+import type { PrecacheRunResult } from "../services/emailSyncService";
+
+/**
+ * BACKLOG-4274 P3: the error when a click waited for a background email check, the check did
+ * not stop within the wait, and it still holds the precache. The wording is approved.
+ */
+export const BUSY_EMAIL_MESSAGE = "Keepr is checking your email in the background. Try again in a minute.";
 
 interface ScanOptions {
   onProgress?: (progress: unknown) => void;
@@ -85,8 +94,12 @@ export async function isAutoDetectAllowed(userId: string): Promise<boolean> {
       return false;
     }
 
-    const access = await featureGateService.checkFeature(orgId, "ai_detection");
-    return access.allowed === true;
+    // BACKLOG-3350: read the plan through the fail-closed reader. checkFeature
+    // answers "allowed" when the plan cannot be fetched and nothing is cached;
+    // getAllFeaturesOrNull answers null there, which denies the scan. A key
+    // missing from a real answer also denies.
+    const features = await featureGateService.getAllFeaturesOrNull(orgId);
+    return features?.["ai_detection"]?.allowed === true;
   } catch (error) {
     logService.warn(
       "[BACKLOG-2313] Auto-detect gate check failed — denying scan (fail-closed)",
@@ -108,6 +121,26 @@ export { computeEmailFetchSinceDate } from "../utils/emailDateRange";
 /**
  * Register email sync IPC handlers (scan + sync-and-fetch)
  */
+/** BACKLOG-4274 PR-C (M8): the scheduler's reusable full email walk, or null. */
+function reusableEmailWalk(userId: string): { fetched: number; stored: number } | null {
+  const summary = installedInteractiveWalkPort()?.reusableWalk(userId, "email") ?? null;
+  return summary && summary.reusable ? summary : null;
+}
+
+/**
+ * BACKLOG-4274 PR-C (M9, email choice "gap round owed → the walk stays due"). The person's precache runs 2 gap
+ * rounds (`DEFAULT_MAX_GAP_ROUNDS`), the full check 3 (`FULL_GAP_ROUNDS`). The run counts as the check's full walk
+ * only when no gap round is owed: every mailbox fetched, complete, with no error and NO gap left open. Then the
+ * check's third round would have had nothing to walk. When a gap is left open (or anything else is unsure) the
+ * check's full walk stays due and walks it, after the 5-minute floor. Never touches the service's carry or mark.
+ * `alreadyInProgress` = another holder's flag refused this call: not this call's run, never adopted.
+ */
+export function emailRunAdoptable(r: PrecacheRunResult): boolean {
+  if (r.alreadyInProgress || r.cancelled || r.error || r.runFailed || r.providerError) return false;
+  if (!Array.isArray(r.mailboxes)) return false;
+  return r.mailboxes.every((m) => m.attempted && m.complete && m.errorClass === null && m.carry.gap === null);
+}
+
 export function registerEmailSyncHandlers(): void {
   // Cancel ongoing scan
   ipcMain.handle(
@@ -461,6 +494,8 @@ export function registerEmailSyncHandlers(): void {
       event: IpcMainInvokeEvent,
       userId: string,
       force?: unknown,
+      // BACKLOG-4274 PR-C (M8): "auto" only from the dashboard's automatic sync. Anything else is a click.
+      origin?: unknown,
     ): Promise<TransactionResponse> => {
       // BACKLOG-2856: coerced to a STRICT boolean, never passed through as
       // whatever crossed the IPC boundary. This flag is the difference between
@@ -473,6 +508,27 @@ export function registerEmailSyncHandlers(): void {
       const validatedUserId = validateUserId(userId);
       if (!validatedUserId) {
         throw new ValidationError("User ID validation failed", "userId");
+      }
+
+      // BACKLOG-4274 PR-C (M8): the automatic launch sync reuses the background check's full email walk when it
+      // COMPLETED for this user within max(checkMinutes, 5) min, timing not Off, with no mailbox skipped, failed
+      // or in a token pause (emailCheck decides "reusable"). Before the rate limit and the wait: a reuse fetches
+      // nothing and never waits for, or aborts, a running check. Otherwise today's path below.
+      if (origin === "auto" && !forceRecache) {
+        let reused: ReturnType<typeof reusableEmailWalk> = null;
+        try {
+          reused = reusableEmailWalk(validatedUserId);
+        } catch (reuseError) {
+          // A throwing port read means "nothing to reuse": the fetch below runs as before.
+          logService.debug("[BACKLOG-4274] reading the background check's walk threw; fetching as before", "Transactions", {
+            code: reuseError instanceof Error ? reuseError.name : "unknown",
+          });
+          reused = null;
+        }
+        if (reused) {
+          logService.info("Email launch sync: the background check's completed walk is reused", "Transactions");
+          return { success: true, emailsFetched: reused.fetched, emailsStored: reused.stored };
+        }
       }
 
       // Rate limit check - 30 second cooldown per user
@@ -503,9 +559,54 @@ export function registerEmailSyncHandlers(): void {
         sendToMainWindow(EMAIL_PRECACHE_PROGRESS_CHANNEL, progress);
       };
 
-      const result = await emailSyncService.precacheEmails(validatedUserId, onProgress, {
-        force: forceRecache,
-      });
+      // BACKLOG-4274 P3: wait for a running background email check instead of being refused by
+      // it. After validation and the rate limit, so a refused click aborts nothing.
+      const wait = await waitForBackground("email", validatedUserId);
+      if (wait.result === "cancelled") {
+        logService.info("Email pre-cache cancelled while waiting for a background check", "Transactions");
+        return {
+          success: false,
+          cancelled: true,
+          error: "Re-cache cancelled. Your emails were left unchanged.",
+          emailsFetched: 0,
+          emailsStored: 0,
+        };
+      }
+      // MF1: on "timeout" the precache is called WITHOUT a lease. The held run may be a texts
+      // stage with the email service idle; the service's own run flag refuses a second email run.
+      const lease = wait.result === "ok" ? wait.lease : null;
+
+      let result: Awaited<ReturnType<typeof emailSyncService.precacheEmails>>;
+      const precacheStartedAt = Date.now();
+      try {
+        result = await emailSyncService.precacheEmails(validatedUserId, onProgress, {
+          force: forceRecache,
+        });
+        // BACKLOG-4274 PR-C (M9): BEFORE the lease is released. Only with a lease of this click's own wait
+        // (`wait.result`), never read from the lock: after a timeout the click runs without one and a check may
+        // run beside it (PR-B MF1). Only this call's own run (owner interactive: not refused by another
+        // holder's flag), a non-force run, completed with nothing owed (see `emailRunAdoptable`).
+        if (wait.result === "ok" && !forceRecache && emailRunAdoptable(result)) {
+          try {
+            installedInteractiveWalkPort()?.noteInteractiveWalk(validatedUserId, "email", precacheStartedAt, {
+              stored: result.stored,
+            });
+          } catch (adoptError) {
+            logService.warn("Could not count the pre-cache as the background check's walk", "Transactions", {
+              code: adoptError instanceof Error ? adoptError.name : "unknown",
+            });
+          }
+        }
+      } finally {
+        lease?.release();
+      }
+
+      // MF1: busy only when the wait timed out AND a background email check still holds the
+      // precache. A refusal by the person's own earlier run keeps today's reply (the error branch).
+      if (wait.result === "timeout" && result.alreadyInProgress && result.heldByBackground) {
+        logService.warn("Email pre-cache refused: a background check did not stop in time", "Transactions");
+        return { success: false, busyBackground: true, error: BUSY_EMAIL_MESSAGE };
+      }
 
       // BACKLOG-2856: a cancelled run is neither a success nor an error.
       //
@@ -593,14 +694,18 @@ export function registerEmailSyncHandlers(): void {
     wrapHandler(async (
       _event: IpcMainInvokeEvent,
     ): Promise<TransactionResponse> => {
+      // BACKLOG-4274 P3: a click waiting for a background email check is the run the person is
+      // cancelling; flip it first. The service cancel still runs (it stops a run in flight).
+      const flipped = cancelInteractiveWaiters("email");
       const cancelling = emailSyncService.requestPrecacheCancellation();
       logService.info("Email pre-cache cancellation requested via IPC", "Transactions", {
         cancelling,
+        waitersCancelled: flipped,
       });
       // `success` reports whether a run was actually asked to stop. False is not
       // an error — it means the run had already finished, which from the user's
       // point of view is the same outcome they wanted.
-      return { success: cancelling };
+      return { success: cancelling || flipped > 0 };
     }, { module: "Transactions" }),
   );
 }

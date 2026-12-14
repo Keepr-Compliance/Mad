@@ -292,6 +292,26 @@ describe("installSentry: the init call transcribed from main.ts (BACKLOG-2962)",
     expect(loaded.logError).not.toHaveBeenCalled();
   });
 
+  // BACKLOG-4274 MF-16: a window-lock refusal is not reported. Renderer events
+  // pass main's beforeSend too, so both shapes are dropped here.
+  it.each([
+    ["main", { exception: { values: [{ type: "WindowLockedError", value: "KEEPR_LOCKED: the Keepr window is locked" }] } }],
+    [
+      "renderer",
+      {
+        exception: {
+          values: [{ type: "Error", value: "Error invoking remote method 'contacts:get-all': WindowLockedError: KEEPR_LOCKED: the Keepr window is locked" }],
+        },
+      },
+    ],
+  ])("beforeSend drops a window-lock refusal (%s) before any scrub", (_origin, event) => {
+    const loaded = load({ isPackaged: false });
+    const { beforeSend } = initOptions(loaded);
+
+    expect(beforeSend(event)).toBeNull();
+    expect(loaded.scrub).not.toHaveBeenCalled();
+  });
+
   // BACKLOG-4050 A1: rewritten. Before, an updater-scrub throw returned the
   // event raw (`toBe(event)`). Now it continues to the final scrub: not
   // dropped (BACKLOG-1903 kept), and not sent unscrubbed.

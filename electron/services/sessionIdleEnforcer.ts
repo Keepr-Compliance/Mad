@@ -19,6 +19,13 @@
  * through `sessionService.peekSession` (queued behind session writes, never
  * deletes) and the DB row through `getSessionTimes` (no UPDATE). An unreadable
  * file or any error never signs anyone out; the next tick tries again.
+ *
+ * BACKLOG-4274 (L2a): a hold session (Keepr Cloud on, on a Mac) is LOCKED
+ * instead of signed out (`windowLock/holdTriggers.ts` `enforceHold`, run
+ * before today's logic). Every other session takes today's path, unchanged.
+ * While the window is locked nothing here runs (a heartbeat cannot reach main
+ * then: the IPC gate refuses it). On wake from sleep a hold-only check runs at
+ * once (`holdOnly`).
  */
 import databaseService from "./databaseService";
 import sessionService from "./sessionService";
@@ -26,6 +33,14 @@ import sessionSecurityService from "./sessionSecurityService";
 import logService from "./logService";
 import { sendToMainWindow } from "../windowRegistry";
 import { signOutLocalSession } from "../handlers/sessionSignOut";
+import { isWindowLocked } from "./windowLock/lockState";
+import {
+  enforceHold,
+  enforceHoldWhileSignInUnsaved,
+  installHoldWakeCheck,
+  installStartLockAtDbReady,
+} from "./windowLock/holdTriggers";
+import { isSessionFileAwaitingWrite } from "./sessionFileState";
 
 export const SESSION_IDLE_EXPIRED_CHANNEL = "session:idle-expired";
 export const SESSION_IDLE_CHECK_INTERVAL_MS = 60 * 1000;
@@ -36,20 +51,41 @@ export type IdleEnforceResult =
   | "active"
   | "expired"
   | "unreadable"
+  | "locked"
   | "error";
 
 export async function enforceSessionIdle(opts: {
   recordActivity: boolean;
+  /** BACKLOG-4274 (L2a): only the hold check (the wake check); a non-hold session is left to the minute check. */
+  holdOnly?: boolean;
 }): Promise<IdleEnforceResult> {
   try {
     if (!databaseService.isInitialized()) return "no-session";
+    if (isWindowLocked()) return "locked";
     const peek = await sessionService.peekSession();
-    if (peek.status === "unreadable") return "unreadable";
+    if (peek.status === "unreadable") {
+      // BACKLOG-4274 (L2a): the last sign-in's session is not saved yet; a hold session still locks.
+      if (isSessionFileAwaitingWrite()) {
+        const unsaved = await enforceHoldWhileSignInUnsaved({ recordActivity: opts.recordActivity });
+        if (unsaved !== null) return unsaved;
+      }
+      return "unreadable";
+    }
     if (peek.status === "none" || !peek.session.sessionToken) return "signed-out";
     const token = peek.session.sessionToken;
 
     const row = databaseService.getSessionTimes(token);
     if (!row) return "no-session";
+
+    const hold = await enforceHold({
+      token,
+      userId: row.user_id,
+      row,
+      session: peek.session,
+      recordActivity: opts.recordActivity,
+    });
+    if (hold !== null) return hold;
+    if (opts.holdOnly) return "active";
 
     const pastExpiry = new Date(row.expires_at).getTime() < Date.now();
     const check = pastExpiry
@@ -91,6 +127,11 @@ export function startSessionIdleEnforcement(): void {
   if (typeof timer === "object" && timer && "unref" in timer) {
     timer.unref();
   }
+  installHoldWakeCheck(() => {
+    void enforceSessionIdle({ recordActivity: false, holdOnly: true });
+  });
+  // BACKLOG-4274 (L2a): a locked Keepr comes up locked (the start rule, once the database is open).
+  installStartLockAtDbReady();
 }
 
 export function stopSessionIdleEnforcement(): void {

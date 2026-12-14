@@ -50,6 +50,9 @@ Thumbs.db
 # Note: .env.production is NOT ignored - it only contains public/publishable values
 # and needs to be included in the packaged app
 
+# Release marker (BACKLOG-4274): written only by release.yml, never committed.
+build-info.json
+
 # Project management (using Linear)
 linear-import.csv
 ROADMAP.md

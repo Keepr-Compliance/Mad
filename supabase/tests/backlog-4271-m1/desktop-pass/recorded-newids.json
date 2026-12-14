@@ -1,0 +1,439 @@
+{
+ "calls": [
+  {
+   "answer": {
+    "ok": true,
+    "results": [
+     {
+      "body_truncated": false,
+      "cloud_id": "zid:0d40:000000000001",
+      "content_hash": "07420940717419bbda045f186f9524d9ce7567c49c447ef30bcf70b7a8651900",
+      "local_id": "guid-zid:0003:000000000002",
+      "status": "applied",
+      "version": 1
+     },
+     {
+      "body_truncated": false,
+      "cloud_id": "zid:0d40:000000000002",
+      "content_hash": "a6c061d3df6177f87ef2e63dd4aee0618e41c3d9306fe5821fa86e6138c6bf57",
+      "local_id": "guid-zid:0003:000000000001",
+      "status": "applied",
+      "version": 1
+     },
+     {
+      "body_truncated": false,
+      "cloud_id": "zid:0d40:000000000003",
+      "content_hash": "bdcea3fcbc55c17cfed8b8dd02b569c1e39f4cb12f8d84f3c609f55f36dd99d5",
+      "local_id": "zid:0001:000000000002",
+      "status": "applied",
+      "version": 1
+     },
+     {
+      "body_truncated": false,
+      "cloud_id": "zid:0d40:000000000004",
+      "content_hash": "dc447a09cd8acacb57e625c7cae537a31615097dc8c6b90b206c953fa40dab6c",
+      "local_id": "zid:0001:000000000001",
+      "status": "applied",
+      "version": 1
+     }
+    ]
+   },
+   "deal": "zid:0006:000000000001",
+   "fn": "cloud_upsert_messages",
+   "phase": "p1"
+  },
+  {
+   "answer": {
+    "ok": true,
+    "results": [
+     {
+      "body_truncated": false,
+      "cloud_id": "zid:0d40:000000000005",
+      "content_hash": "9d1f5119f99d7cd5795d34879521323d8afc943f4e5ce906f01f0d984869d714",
+      "local_id": "guid-zid:0003:000000000002",
+      "status": "applied",
+      "version": 1
+     },
+     {
+      "body_truncated": false,
+      "cloud_id": "zid:0d40:000000000006",
+      "content_hash": "05883880f11e0177e7e43fd15a99f1127fe013f2345ae118a25607a6b493feda",
+      "local_id": "guid-zid:0003:000000000001",
+      "status": "applied",
+      "version": 1
+     },
+     {
+      "body_truncated": false,
+      "cloud_id": "zid:0d40:000000000007",
+      "content_hash": "eae4270899da243df7afb16732481ad3f60d634d825dbc1274ae1ec1c8ab76d2",
+      "local_id": "zid:0001:000000000003",
+      "status": "applied",
+      "version": 1
+     },
+     {
+      "body_truncated": false,
+      "cloud_id": "zid:0d40:000000000008",
+      "content_hash": "3f95c6fdf43e0213901ce3c3bfe7249767b62e353b0b01a8bc18ef74038e26e4",
+      "local_id": "zid:0001:000000000001",
+      "status": "applied",
+      "version": 1
+     }
+    ]
+   },
+   "deal": "zid:0006:000000000002",
+   "fn": "cloud_upsert_messages",
+   "phase": "p1"
+  },
+  {
+   "answer": {
+    "next_after": null,
+    "ok": true,
+    "rows": [
+     {
+      "channel_kind": "email",
+      "cloud_deal_id": "zid:0d40:000000000009",
+      "cloud_id": "zid:0d40:000000000007",
+      "content_hash": "eae4270899da243df7afb16732481ad3f60d634d825dbc1274ae1ec1c8ab76d2",
+      "local_id": "zid:0001:000000000003",
+      "removed": false
+     },
+     {
+      "channel_kind": "email",
+      "cloud_deal_id": "zid:0d40:000000000010",
+      "cloud_id": "zid:0d40:000000000004",
+      "content_hash": "dc447a09cd8acacb57e625c7cae537a31615097dc8c6b90b206c953fa40dab6c",
+      "local_id": "zid:0001:000000000001",
+      "removed": false
+     },
+     {
+      "channel_kind": "text",
+      "cloud_deal_id": "zid:0d40:000000000009",
+      "cloud_id": "zid:0d40:000000000006",
+      "content_hash": "05883880f11e0177e7e43fd15a99f1127fe013f2345ae118a25607a6b493feda",
+      "local_id": "guid-zid:0003:000000000001",
+      "removed": false
+     },
+     {
+      "channel_kind": "text",
+      "cloud_deal_id": "zid:0d40:000000000010",
+      "cloud_id": "zid:0d40:000000000002",
+      "content_hash": "a6c061d3df6177f87ef2e63dd4aee0618e41c3d9306fe5821fa86e6138c6bf57",
+      "local_id": "guid-zid:0003:000000000001",
+      "removed": false
+     },
+     {
+      "channel_kind": "email",
+      "cloud_deal_id": "zid:0d40:000000000010",
+      "cloud_id": "zid:0d40:000000000003",
+      "content_hash": "bdcea3fcbc55c17cfed8b8dd02b569c1e39f4cb12f8d84f3c609f55f36dd99d5",
+      "local_id": "zid:0001:000000000002",
+      "removed": false
+     },
+     {
+      "channel_kind": "email",
+      "cloud_deal_id": "zid:0d40:000000000009",
+      "cloud_id": "zid:0d40:000000000008",
+      "content_hash": "3f95c6fdf43e0213901ce3c3bfe7249767b62e353b0b01a8bc18ef74038e26e4",
+      "local_id": "zid:0001:000000000001",
+      "removed": false
+     },
+     {
+      "channel_kind": "text",
+      "cloud_deal_id": "zid:0d40:000000000010",
+      "cloud_id": "zid:0d40:000000000001",
+      "content_hash": "07420940717419bbda045f186f9524d9ce7567c49c447ef30bcf70b7a8651900",
+      "local_id": "guid-zid:0003:000000000002",
+      "removed": false
+     },
+     {
+      "channel_kind": "text",
+      "cloud_deal_id": "zid:0d40:000000000009",
+      "cloud_id": "zid:0d40:000000000005",
+      "content_hash": "9d1f5119f99d7cd5795d34879521323d8afc943f4e5ce906f01f0d984869d714",
+      "local_id": "guid-zid:0003:000000000002",
+      "removed": false
+     }
+    ]
+   },
+   "fn": "cloud_list_install_rows",
+   "phase": "p1"
+  },
+  {
+   "answer": {
+    "ok": true,
+    "results": [
+     {
+      "cloud_id": "zid:0d40:000000000007",
+      "status": "removed",
+      "version": 2
+     }
+    ]
+   },
+   "fn": "cloud_tombstone",
+   "phase": "p1b",
+   "sent_ids": [
+    "zid:0d40:000000000007"
+   ]
+  },
+  {
+   "answer": {
+    "next_after": null,
+    "ok": true,
+    "rows": [
+     {
+      "channel_kind": "text",
+      "cloud_deal_id": "zid:0d40:000000000010",
+      "cloud_id": "zid:0d40:000000000011",
+      "content_hash": "07420940717419bbda045f186f9524d9ce7567c49c447ef30bcf70b7a8651900",
+      "local_id": "guid-zid:0003:000000000002",
+      "removed": false
+     },
+     {
+      "channel_kind": "email",
+      "cloud_deal_id": "zid:0d40:000000000010",
+      "cloud_id": "zid:0d40:000000000012",
+      "content_hash": "dc447a09cd8acacb57e625c7cae537a31615097dc8c6b90b206c953fa40dab6c",
+      "local_id": "zid:0001:000000000001",
+      "removed": false
+     },
+     {
+      "channel_kind": "email",
+      "cloud_deal_id": "zid:0d40:000000000010",
+      "cloud_id": "zid:0d40:000000000013",
+      "content_hash": "bdcea3fcbc55c17cfed8b8dd02b569c1e39f4cb12f8d84f3c609f55f36dd99d5",
+      "local_id": "zid:0001:000000000002",
+      "removed": false
+     },
+     {
+      "channel_kind": "text",
+      "cloud_deal_id": "zid:0d40:000000000009",
+      "cloud_id": "zid:0d40:000000000014",
+      "content_hash": "9d1f5119f99d7cd5795d34879521323d8afc943f4e5ce906f01f0d984869d714",
+      "local_id": "guid-zid:0003:000000000002",
+      "removed": false
+     },
+     {
+      "channel_kind": "email",
+      "cloud_deal_id": "zid:0d40:000000000009",
+      "cloud_id": "zid:0d40:000000000015",
+      "content_hash": "3f95c6fdf43e0213901ce3c3bfe7249767b62e353b0b01a8bc18ef74038e26e4",
+      "local_id": "zid:0001:000000000001",
+      "removed": false
+     },
+     {
+      "channel_kind": "text",
+      "cloud_deal_id": "zid:0d40:000000000010",
+      "cloud_id": "zid:0d40:000000000016",
+      "content_hash": "a6c061d3df6177f87ef2e63dd4aee0618e41c3d9306fe5821fa86e6138c6bf57",
+      "local_id": "guid-zid:0003:000000000001",
+      "removed": false
+     },
+     {
+      "channel_kind": "text",
+      "cloud_deal_id": "zid:0d40:000000000009",
+      "cloud_id": "zid:0d40:000000000017",
+      "content_hash": "05883880f11e0177e7e43fd15a99f1127fe013f2345ae118a25607a6b493feda",
+      "local_id": "guid-zid:0003:000000000001",
+      "removed": false
+     },
+     {
+      "channel_kind": "email",
+      "cloud_deal_id": "zid:0d40:000000000009",
+      "cloud_id": "zid:0d40:000000000018",
+      "content_hash": "eae4270899da243df7afb16732481ad3f60d634d825dbc1274ae1ec1c8ab76d2",
+      "local_id": "zid:0001:000000000003",
+      "removed": true
+     }
+    ]
+   },
+   "fn": "cloud_list_install_rows",
+   "phase": "p2a"
+  },
+  {
+   "answer": {
+    "ok": true,
+    "results": [
+     {
+      "cloud_id": "zid:0d40:000000000003",
+      "status": "not_found"
+     }
+    ]
+   },
+   "fn": "cloud_tombstone",
+   "phase": "p2b",
+   "sent_ids": [
+    "zid:0d40:000000000003"
+   ]
+  },
+  {
+   "answer": {
+    "ok": true,
+    "results": [
+     {
+      "body_truncated": false,
+      "cloud_id": "zid:0d40:000000000019",
+      "content_hash": "8cf24b7fa4bde873bc677e691f7ce30651ccabcf59066fdc0bedba6cbad73b35",
+      "local_id": "guid-zid:0003:000000000003",
+      "status": "applied",
+      "version": 1
+     },
+     {
+      "body_truncated": false,
+      "cloud_id": "zid:0d40:000000000016",
+      "content_hash": "52da08599ab78c5b5b12a97538b747918696caf2711e1b93aeb0c127c78f4103",
+      "local_id": "guid-zid:0003:000000000001",
+      "status": "applied",
+      "version": 2
+     },
+     {
+      "body_truncated": false,
+      "cloud_id": "zid:0d40:000000000012",
+      "content_hash": "e4e17f6e2a8befb1e802cfff4ed89e6c5dd954c7cad8e6035f257e11e01bcb87",
+      "local_id": "zid:0001:000000000001",
+      "status": "applied",
+      "version": 2
+     }
+    ]
+   },
+   "deal": "zid:0006:000000000001",
+   "fn": "cloud_upsert_messages",
+   "phase": "p2b"
+  },
+  {
+   "answer": {
+    "ok": true,
+    "results": [
+     {
+      "body_truncated": false,
+      "cloud_id": "zid:0d40:000000000020",
+      "content_hash": "6d1fe6013d3e66f2aacb54f1baedd1b512cb68b7161015a435e0788a9f3f379c",
+      "local_id": "guid-zid:0003:000000000003",
+      "status": "applied",
+      "version": 1
+     },
+     {
+      "body_truncated": false,
+      "cloud_id": "zid:0d40:000000000015",
+      "content_hash": "b6e33f46f72991be589eae1c891eaa7919d0cb10dcfb284563bcd21cbd913df1",
+      "local_id": "zid:0001:000000000001",
+      "status": "applied",
+      "version": 2
+     }
+    ]
+   },
+   "deal": "zid:0006:000000000002",
+   "fn": "cloud_upsert_messages",
+   "phase": "p2b"
+  },
+  {
+   "answer": {
+    "next_after": null,
+    "ok": true,
+    "rows": [
+     {
+      "channel_kind": "text",
+      "cloud_deal_id": "zid:0d40:000000000009",
+      "cloud_id": "zid:0d40:000000000020",
+      "content_hash": "6d1fe6013d3e66f2aacb54f1baedd1b512cb68b7161015a435e0788a9f3f379c",
+      "local_id": "guid-zid:0003:000000000003",
+      "removed": false
+     },
+     {
+      "channel_kind": "text",
+      "cloud_deal_id": "zid:0d40:000000000010",
+      "cloud_id": "zid:0d40:000000000011",
+      "content_hash": "07420940717419bbda045f186f9524d9ce7567c49c447ef30bcf70b7a8651900",
+      "local_id": "guid-zid:0003:000000000002",
+      "removed": false
+     },
+     {
+      "channel_kind": "email",
+      "cloud_deal_id": "zid:0d40:000000000010",
+      "cloud_id": "zid:0d40:000000000012",
+      "content_hash": "e4e17f6e2a8befb1e802cfff4ed89e6c5dd954c7cad8e6035f257e11e01bcb87",
+      "local_id": "zid:0001:000000000001",
+      "removed": false
+     },
+     {
+      "channel_kind": "email",
+      "cloud_deal_id": "zid:0d40:000000000010",
+      "cloud_id": "zid:0d40:000000000013",
+      "content_hash": "bdcea3fcbc55c17cfed8b8dd02b569c1e39f4cb12f8d84f3c609f55f36dd99d5",
+      "local_id": "zid:0001:000000000002",
+      "removed": false
+     },
+     {
+      "channel_kind": "text",
+      "cloud_deal_id": "zid:0d40:000000000009",
+      "cloud_id": "zid:0d40:000000000014",
+      "content_hash": "9d1f5119f99d7cd5795d34879521323d8afc943f4e5ce906f01f0d984869d714",
+      "local_id": "guid-zid:0003:000000000002",
+      "removed": false
+     },
+     {
+      "channel_kind": "email",
+      "cloud_deal_id": "zid:0d40:000000000009",
+      "cloud_id": "zid:0d40:000000000015",
+      "content_hash": "b6e33f46f72991be589eae1c891eaa7919d0cb10dcfb284563bcd21cbd913df1",
+      "local_id": "zid:0001:000000000001",
+      "removed": false
+     },
+     {
+      "channel_kind": "text",
+      "cloud_deal_id": "zid:0d40:000000000010",
+      "cloud_id": "zid:0d40:000000000016",
+      "content_hash": "52da08599ab78c5b5b12a97538b747918696caf2711e1b93aeb0c127c78f4103",
+      "local_id": "guid-zid:0003:000000000001",
+      "removed": false
+     },
+     {
+      "channel_kind": "text",
+      "cloud_deal_id": "zid:0d40:000000000009",
+      "cloud_id": "zid:0d40:000000000017",
+      "content_hash": "05883880f11e0177e7e43fd15a99f1127fe013f2345ae118a25607a6b493feda",
+      "local_id": "guid-zid:0003:000000000001",
+      "removed": false
+     },
+     {
+      "channel_kind": "text",
+      "cloud_deal_id": "zid:0d40:000000000010",
+      "cloud_id": "zid:0d40:000000000019",
+      "content_hash": "8cf24b7fa4bde873bc677e691f7ce30651ccabcf59066fdc0bedba6cbad73b35",
+      "local_id": "guid-zid:0003:000000000003",
+      "removed": false
+     },
+     {
+      "channel_kind": "email",
+      "cloud_deal_id": "zid:0d40:000000000009",
+      "cloud_id": "zid:0d40:000000000018",
+      "content_hash": "eae4270899da243df7afb16732481ad3f60d634d825dbc1274ae1ec1c8ab76d2",
+      "local_id": "zid:0001:000000000003",
+      "removed": true
+     }
+    ]
+   },
+   "fn": "cloud_list_install_rows",
+   "phase": "p2c"
+  }
+ ],
+ "deals": {
+  "zid:0006:000000000001": "zid:0d40:000000000010",
+  "zid:0006:000000000002": "zid:0d40:000000000009"
+ },
+ "migration_copy": "m1_mig_cc3m2",
+ "migration_md5": "f20e56aac3166466e9f9bfbfcb5f53ca",
+ "mode": "newids",
+ "source": {
+  "raw_md5": "701e39f0967be0dd427cd5bc0d038e22",
+  "script_md5": "44e0423e80eedbaf4583edef457e974a",
+  "stage": "desktop-pass/dp-newids.sql",
+  "stage_md5": "4e44c970b4c3ceaf2275bc6fee197f34"
+ },
+ "units": {
+  "U1_list_after_conversion_keeps_ids_and_hashes": "FAIL: after zid:0d40:000000000011:zid:0d40:000000000010:text:guid-zid:0003:000000000002:07420940717419bbda045f186f9524d9ce7567c49c447ef30bcf70b7a8651900:false|zid:0d40:000000000012:zid:0d40:000000000010:email:zid:0001:000000000001:dc447a09cd8acacb57e625c7cae537a31615097dc8c6b90b206c953fa40dab6c:false|<cut id> expected zid:0d40:000000000007:zid:0d40:000000000009:email:zid:0001:000000000003:eae4270899da243df7afb16732481ad3f60d634d825dbc1274ae1ec1c8ab76d2:true|zid:0d40:000000000004:zid:0d40:000000000010:email:zid:0001:000000000001:dc447a09cd8acacb57e625c7cae537a31615097dc8c6b90b206c953fa40dab6c:false|<cut id>",
+  "U2_resend_keeps_link_ids_new_rows_get_new_ids": "FAIL: statuses applied,applied,applied,applied,applied ids [{\"k\": \"email|zid:0006:000000000001|zid:0001:000000000001\", \"now\": \"zid:0d40:000000000012\", \"before\": \"zid:0d40:000000000004\"}, {\"k\": \"email|zid:0006:000000000002|zid:0001:000000000001\", \"now\": \"zid:0d40:000000000015\", \"before\": \"zid:0d40:000000000008\"}, {\"k\": \"text|zid:0006:000000000001|guid-zid:0003:000000000001\", \"now\": \"zid:0d40:000000000016\", \"before\": \"zid:0d40:000000000002\"}, {\"k\": \"text|00000000-0000-0000-000",
+  "U3_tombstone_of_converted_link_removes_it": "FAIL: {\"ok\": true, \"results\": [{\"status\": \"not_found\", \"cloud_id\": \"zid:0d40:000000000003\"}]}",
+  "U4_next_listing_complete_no_duplicates": "PASS",
+  "U5_one_message_per_owner_links_separate": "FAIL: links 10 messages 6 ids answered 13"
+ }
+}

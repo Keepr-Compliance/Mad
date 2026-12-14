@@ -3,6 +3,8 @@ import * as Sentry from "@sentry/electron/main";
 import logService from "./logService";
 import sessionService from "./sessionService";
 import supabaseService from "./supabaseService";
+import { revokeOtherDesktopSessionsAfterSave } from "./desktopSessionRevoke";
+import { markBackgroundHoldIfCloudOn } from "./windowLock/backgroundHold";
 import {
   getSessionClearRequests,
   isSessionFileAwaitingWrite,
@@ -121,6 +123,15 @@ export function markSignInSessionWritten(): void {
 
 type SignInSessionData = Parameters<typeof sessionService.saveSession>[0];
 
+export interface SaveSignInSessionOptions {
+  /**
+   * BACKLOG-4274 (L3): leave session.json readable when the write fails.
+   * Only for a sign-in by the SAME account the file already holds (the lock
+   * screen). Default false: today's fail-closed behaviour.
+   */
+  keepPreviousFileOnFailure?: boolean;
+}
+
 function waitUnref(ms: number): Promise<void> {
   return new Promise((resolve) => {
     const t = setTimeout(resolve, ms);
@@ -157,7 +168,16 @@ async function writeSignInSessionOnce(
  * failure fails closed (reads refused) on both branches; if every attempt
  * fails the flag stays set until relaunch (BACKLOG-4076 ruling G).
  */
-export async function saveSignInSession(data: SignInSessionData): Promise<boolean> {
+export async function saveSignInSession(
+  data: SignInSessionData,
+  opts: SaveSignInSessionOptions = {},
+): Promise<boolean> {
+  // BACKLOG-4274 (L3): a same-account sign-in at the lock screen. The file on
+  // disk belongs to the same account, so a failed write must not make it
+  // unreadable: the window stays locked and work that reads it goes on.
+  const openWindowOnFailure = opts.keepPreviousFileOnFailure
+    ? () => undefined
+    : openSignInWriteWindow;
   const generationAtStart = generation;
   const clearsAtStart = getSessionClearRequests();
   const stillCurrent = () =>
@@ -166,18 +186,26 @@ export async function saveSignInSession(data: SignInSessionData): Promise<boolea
   for (let attempt = 0; ; attempt++) {
     const saved = await writeSignInSessionOnce(attemptData, stillCurrent, attempt === 0).catch(
       (error: unknown) => {
-        openSignInWriteWindow();
+        openWindowOnFailure();
         throw error;
       },
     );
     if (saved) {
       markSignInSessionWritten();
+      // BACKLOG-4274 (L2b): a sign-in save replaces session.json without the background-hold flag. Set it again
+      // at once from the Keepr Cloud row (only when the row reads on; a Mac only; never throws), so a lock and a
+      // restart right after this sign-in keep the hold.
+      await markBackgroundHoldIfCloudOn(attemptData.user?.id, undefined, { signedInHere: true });
+      // BACKLOG-4274 (L3p): only now, with the new session saved, ask the portal to revoke this
+      // user's other desktop sessions, with the token that was just saved. Not awaited; never
+      // throws; runs for every sign-in, at the lock screen or not.
+      void revokeOtherDesktopSessionsAfterSave(attemptData.supabaseTokens?.access_token ?? "");
       if (attempt > 0) {
         void logService.info("Sign-in session written on retry", "SignInState", { attempt });
       }
       return true;
     }
-    if (attempt === 0) openSignInWriteWindow();
+    if (attempt === 0) openWindowOnFailure();
     if (!stillCurrent()) return false;
     if (attempt >= SIGN_IN_WRITE_RETRY_DELAYS_MS.length) {
       reportSignInWriteGaveUp(attempt + 1);

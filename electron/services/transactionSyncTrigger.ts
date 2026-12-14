@@ -36,14 +36,11 @@ import logService from "./logService";
 import { computeTransactionDateRange } from "../utils/emailDateRange";
 import { getEmailsByContactId } from "./db/contactDbService";
 import {
-  resolveMailboxAccountId,
-  getSyncState,
   updateCachedBounds,
   recordSyncSuccess,
   recordSyncFailure,
-  type MailboxProvider,
-  type EmailSyncStateRow,
 } from "./db/emailSyncStateService";
+import { connectedAccountPlans, planFetchWindows, type AccountPlan } from "./emailCoveragePlan";
 
 export type SyncTriggerReason = "create" | "open" | "export" | "date-change" | "scan";
 
@@ -83,15 +80,6 @@ export function isAutoSyncInFlight(transactionId: string): boolean {
 /** Reasons that must reflect the very latest state and so bypass the throttle. */
 const BYPASS_THROTTLE: ReadonlySet<SyncTriggerReason> = new Set(["export", "date-change"]);
 
-/**
- * Overlap added to each delta fetch window to absorb sent/received date skew
- * (design R2). This is NOT the deal's window: until BACKLOG-3910 it borrowed the
- * 30-day post-closing buffer's constant, which that item removed. The overlap
- * keeps its 30 days; the app-layer dedup collapses it.
- */
-const DELTA_SKEW_PAD_DAYS = 30;
-const BUFFER_MS = DELTA_SKEW_PAD_DAYS * 24 * 60 * 60 * 1000;
-
 export interface EnsureSyncResult {
   ran: boolean;
   reason: SyncTriggerReason;
@@ -100,61 +88,9 @@ export interface EnsureSyncResult {
   error?: string;
 }
 
-interface AccountPlan {
-  provider: MailboxProvider;
-  accountId: string;
-  state: EmailSyncStateRow | undefined;
-}
-
-/**
- * Plan the minimal set of fetch windows across all connected accounts.
- *
- * - If ANY account has never synced (no durable bounds) → one full-window sweep
- *   [reqStart, reqEnd]. This is the fresh-install 69/69 path.
- * - Otherwise plan up to two deltas across the LEAST-covered account:
- *     forward-fill (minNewest .. reqEnd]  when new mail may exist past the cache;
- *     backfill     [reqStart .. maxOldest) when the window predates the cache.
- *   Delta bounds are padded by DELTA_SKEW_PAD_DAYS to absorb sent/received date
- *   skew (design R2); the app-layer dedup collapses the overlap.
- * - Empty result ⇒ the whole-mailbox cache already covers this window.
- */
-export function planFetchWindows(
-  accounts: AccountPlan[],
-  reqStart: Date,
-  reqEnd: Date,
-): Array<{ after: Date; before: Date }> {
-  const boundedTimes = accounts
-    .map((a) => {
-      const newest = a.state?.newest_cached_at;
-      const oldest = a.state?.oldest_cached_at;
-      return newest && oldest
-        ? { newest: new Date(newest).getTime(), oldest: new Date(oldest).getTime() }
-        : null;
-    })
-    .filter((x): x is { newest: number; oldest: number } => x !== null);
-
-  // At least one account has no durable coverage yet → sweep the full window once.
-  if (boundedTimes.length < accounts.length) {
-    return [{ after: reqStart, before: reqEnd }];
-  }
-
-  const minNewest = Math.min(...boundedTimes.map((b) => b.newest));
-  const maxOldest = Math.max(...boundedTimes.map((b) => b.oldest));
-
-  const windows: Array<{ after: Date; before: Date }> = [];
-
-  // Forward-fill: audit window extends past what's cached (new mail / moved end).
-  if (reqEnd.getTime() > minNewest) {
-    windows.push({ after: new Date(minNewest - BUFFER_MS), before: reqEnd });
-  }
-  // Backfill-older: audit window predates the oldest cached email (once-only —
-  // extend-only bounds make the next call skip this).
-  if (reqStart.getTime() < maxOldest) {
-    windows.push({ after: reqStart, before: new Date(maxOldest + BUFFER_MS) });
-  }
-
-  return windows;
-}
+// The coverage rule lives in `emailCoveragePlan.ts`, shared with the contact
+// assignment path; re-exported here for this module's existing importers.
+export { planFetchWindows };
 
 /**
  * Ensure a transaction's emails are fetched for its full audit window, firing an
@@ -234,12 +170,7 @@ export async function ensureTransactionEmailsSynced(params: {
     }
 
     // 5. Connected mailbox accounts + durable coverage bounds.
-    accounts = (["microsoft", "google"] as MailboxProvider[])
-      .map((provider) => {
-        const accountId = resolveMailboxAccountId(userId, provider);
-        return accountId ? { provider, accountId, state: getSyncState(userId, accountId) } : null;
-      })
-      .filter((a): a is AccountPlan => a !== null);
+    accounts = connectedAccountPlans(userId);
 
     if (accounts.length === 0) return { ran: false, reason, skipped: "no_provider" };
 

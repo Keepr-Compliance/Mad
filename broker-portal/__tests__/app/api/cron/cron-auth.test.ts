@@ -55,6 +55,8 @@ import { GET as emailRetry } from '../../../../app/api/cron/email-retry/route';
 import { GET as paymentReconcile } from '../../../../app/api/cron/payment-reconcile/route';
 import { GET as domainRecheck } from '../../../../app/api/cron/domain-recheck/route';
 import { GET as domainCaptureSwitch } from '../../../../app/api/cron/domain-capture-switch/route';
+import { GET as aiAppNotices } from '../../../../app/api/cron/ai-app-notices/route';
+import { GET as cloudNotices } from '../../../../app/api/cron/cloud-notices/route';
 import { isAuthorizedCronRequest } from '../../../../lib/auth/cronAuth';
 
 const ORIGINAL = process.env.CRON_SECRET;
@@ -79,14 +81,18 @@ afterAll(() => {
   else process.env.CRON_SECRET = ORIGINAL;
 });
 
-const routes: Array<[string, (r: Request) => Promise<Response>, () => jest.Mock]> = [
-  ['email-retry', emailRetry, () => mockDrain],
-  ['payment-reconcile', paymentReconcile, () => mockLimit],
-  ['domain-recheck', domainRecheck, () => mockRpc],
-  ['domain-capture-switch', domainCaptureSwitch, () => mockRpc],
+const routes: Array<[string, (r: Request) => Promise<Response>, () => jest.Mock, number]> = [
+  ['email-retry', emailRetry, () => mockDrain, 1],
+  ['payment-reconcile', paymentReconcile, () => mockLimit, 1],
+  ['domain-recheck', domainRecheck, () => mockRpc, 1],
+  ['domain-capture-switch', domainCaptureSwitch, () => mockRpc, 1],
+  // BACKLOG-4263 PR-10.8: the ai_app_notice_claim rpc; BACKLOG-4268: after the security_notice_gave_up_list rpc.
+  ['ai-app-notices', aiAppNotices, () => mockRpc, 2],
+  // BACKLOG-4263 K9: the cloud_computer_move_notice_claim rpc; BACKLOG-4268: after the security_notice_gave_up_list rpc.
+  ['cloud-notices', cloudNotices, () => mockRpc, 2],
 ];
 
-describe.each(routes)('GET /api/cron/%s authorization', (_name, GET, work) => {
+describe.each(routes)('GET /api/cron/%s authorization', (_name, GET, work, calls) => {
   describe('secret not configured', () => {
     beforeEach(() => {
       delete process.env.CRON_SECRET;
@@ -133,7 +139,7 @@ describe.each(routes)('GET /api/cron/%s authorization', (_name, GET, work) => {
     it('accepts the configured secret and runs the job', async () => {
       const res = await GET(req('Bearer cron-secret-value'));
       expect(res.status).toBe(200);
-      expect(work()).toHaveBeenCalledTimes(1);
+      expect(work()).toHaveBeenCalledTimes(calls);
     });
   });
 });

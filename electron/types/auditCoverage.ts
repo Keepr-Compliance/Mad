@@ -192,5 +192,11 @@ export interface EnsureMessagesCoverageResult {
    */
   messagesFloorISO: string | null;
   skipped?: string;
+  /**
+   * BACKLOG-4274 R7: the import was stopped before it reached its end. It kept
+   * the rows it stored, but it did not scan back to the audit start, so the
+   * export gate must not treat `importRan` as "the window was scanned".
+   */
+  cancelled?: true;
   error?: string;
 }

@@ -83,7 +83,47 @@ import {
 import {
   V79_ADD_PILOT_COLUMNS_SQL,
   V79_LEARN_SETTINGS_TABLE_INFO_SQL,
+  V80_ADD_SENDER_KEY_SQL,
+  V80_BACKFILL_ROWS_SQL,
+  V80_BULK_ANSWERS_TABLE_INFO_SQL,
+  V80_CACHED_SENDER_SQL,
+  V80_SENDER_OVERRIDES_DDL,
+  V80_SET_SENDER_KEY_SQL,
 } from "./db/learnModeSql";
+import { fromAddress } from "../utils/senderFilter/senderFilter";
+// BACKLOG-4263 PR-3: migration v81 (todo due date, install_removed_at, todo tables).
+import {
+  V81_ADD_DUE_DATE_SQL,
+  V81_ADD_INSTALL_REMOVED_AT_SQL,
+  V81_ITEMS_TABLE_INFO_SQL,
+  V81_SETTINGS_TABLE_INFO_SQL,
+  V81_TODO_TABLES_DDL,
+} from "./db/migrationV81Sql";
+// BACKLOG-4263 PR-4b: migration v82 (the todo pull cursor's horizon and full-pull kind).
+import { V82_ADD_FULL_PULL_KIND_SQL, V82_ADD_HORIZON_SQL, V82_CURSOR_TABLE_INFO_SQL } from "./db/migrationV82Sql";
+// BACKLOG-4263 PR-4c: migration v83 (the 30-day deal archive for a restore on this computer).
+import { V83_DEAL_ARCHIVE_DDL } from "./db/migrationV83Sql";
+// BACKLOG-4263 PR-6: migration v84 (the notices index and the shadow's changed_json).
+import {
+  V84_ADD_CHANGED_JSON_SQL,
+  V84_NOTICES_INDEX_SQL,
+  V84_NOTICES_TABLE_INFO_SQL,
+  V84_STATE_TABLE_INFO_SQL,
+} from "./db/migrationV84Sql";
+// BACKLOG-4263 PR-11c: migration v85 (who last wrote an item's done and note parts).
+import {
+  V85_ADD_DONE_BY_APP_SQL,
+  V85_ADD_DONE_BY_AT_SQL,
+  V85_ADD_DONE_BY_KIND_SQL,
+  V85_ADD_DONE_BY_STAMP_SQL,
+  V85_ADD_NOTE_BY_APP_SQL,
+  V85_ADD_NOTE_BY_AT_SQL,
+  V85_ADD_NOTE_BY_DIGEST_SQL,
+  V85_ADD_NOTE_BY_KIND_SQL,
+  V85_ITEMS_TABLE_INFO_SQL,
+} from "./db/migrationV85Sql";
+// BACKLOG-4271 S3-C: migration v86 (the "all" upload level: three local tables).
+import { V86_SCOPE_TABLES_DDL } from "./db/migrationV86Sql";
 import {
   V76_BROKEN_TEXT_IDS_SQL,
   V76_CLEAR_DANGLING_SQL,
@@ -194,6 +234,12 @@ import * as submissionDb from "./db/submissionDbService";
 import * as syncDb from "./db/syncDbService";
 import * as rcsChatPeopleDb from "./db/rcsChatPeopleDbService";
 import * as maintenanceDb from "./db/maintenanceDbService";
+import {
+  applyCloudSyncTriggerRule,
+  dropCloudSyncTriggers,
+  prepareCloudSyncAfterOpen,
+  prepareRestoredFile,
+} from "./db/cloudSyncTriggers";
 
 // Re-export types for backward compatibility
 export type { ContactAssignmentOperation } from "./db/transactionContactDbService";
@@ -443,6 +489,9 @@ class DatabaseService implements IDatabaseService {
           });
 
           const restoreResult = await this._attemptAutoRestore(migrationError, openedDb);
+          // BACKLOG-4243: the restored file ends with the Keepr Cloud triggers
+          // in place (each only where its tables and columns exist).
+          if (restoreResult.handle) prepareRestoredFile(restoreResult.handle, this._cloudSyncLog());
 
           // Report to Sentry with migration failure tags
           hostErrorReporter.captureException(migrationError, {
@@ -1760,6 +1809,25 @@ class DatabaseService implements IDatabaseService {
   // MIGRATIONS (Version-based runner)
   // ============================================
 
+  /** BACKLOG-4243: schema_version, or null when the table or row is absent. */
+  private _readSchemaVersionOrNull(db: DatabaseType): number | null {
+    try {
+      const row = db.prepare(SCHEMA_VERSION_SQL).get() as { version: number } | undefined;
+      return row?.version ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** BACKLOG-4243: the Keepr Cloud trigger steps log one WARN with a code only. */
+  private _cloudSyncLog(): { warn: (message: string, meta?: Record<string, unknown>) => void } {
+    return {
+      warn: (message, meta) => {
+        void logService.warn(message, "DatabaseService", meta);
+      },
+    };
+  }
+
   async runMigrations(db?: DatabaseType): Promise<void> {
     // BACKLOG-2836: initialize() passes its unpublished handle.
     const currentDb = db ?? this._ensureDb();
@@ -1893,10 +1961,20 @@ class DatabaseService implements IDatabaseService {
       }
     }
 
+    // BACKLOG-4243: when a versioned migration will run, the Keepr Cloud
+    // dirty-mark triggers are dropped before schema.sql and the chain (a no-op
+    // when none exist); after them (also when a migration throws) the trigger
+    // rule is applied: exact triggers while Keepr Cloud is on in this profile,
+    // none otherwise, and no DDL when that already holds. Neither step throws.
+    // A migration that ran while the triggers were absent marks every eligible
+    // deal of every enabled user.
+    const versionBefore = this._readSchemaVersionOrNull(currentDb);
+    if (willRunMigration) dropCloudSyncTriggers(currentDb, this._cloudSyncLog());
     try {
       currentDb.exec(schemaSql);
       await this._runVersionedMigrations(false, currentDb);
     } catch (error) {
+      applyCloudSyncTriggerRule(currentDb, this._cloudSyncLog());
       await logService.error("Failed to run migrations", "DatabaseService", {
         error: error instanceof Error ? error.message : String(error),
       });
@@ -1914,6 +1992,10 @@ class DatabaseService implements IDatabaseService {
       await hostErrorReporter.flush(2000);
       throw error;
     }
+    applyCloudSyncTriggerRule(currentDb, this._cloudSyncLog());
+    // BACKLOG-4263 N5: the todo apply guard is cleared (it is never at rest); after a migration, every
+    // eligible deal is marked (and the gated todo scan runs). One transaction.
+    prepareCloudSyncAfterOpen(currentDb, this._readSchemaVersionOrNull(currentDb) !== versionBefore, this._cloudSyncLog());
 
     // BACKLOG-3023: schema.sql's CREATE TRIGGER IF NOT EXISTS cannot replace a
     // same-named weakened audit trigger, so compare its definition here, every
@@ -2249,6 +2331,132 @@ class DatabaseService implements IDatabaseService {
         }
       },
     },
+    {
+      version: 80,
+      description:
+        "BACKLOG-4212 Learn newsletter answers: the bulk answer row gains sender_key " +
+        "(backfilled from the cached message), and the sender overrides table",
+      // Guarded like v79: a FRESH install already has the column and the table from
+      // schema.sql (schema_version seeds at BASELINE 70, then this migration still
+      // runs), so the ALTER is skipped there. The backfill reads only live answered
+      // rows still missing a key: one indexed lookup each (idx_emails_external_id),
+      // normalised with the sender filter's own fromAddress(). A message no longer
+      // cached stays NULL and never counts. Re-runnable: a filled row stops qualifying.
+      // Logs counts only, never an address.
+      migrate: (d) => {
+        const hasCol = (
+          d.prepare(V80_BULK_ANSWERS_TABLE_INFO_SQL).all() as Array<{ name: string }>
+        ).some((c) => c.name === "sender_key");
+        if (!hasCol) {
+          d.exec(V80_ADD_SENDER_KEY_SQL);
+        }
+        d.exec(V80_SENDER_OVERRIDES_DDL);
+        const rows = d.prepare(V80_BACKFILL_ROWS_SQL).all() as Array<{
+          id: string;
+          user_id: string;
+          source: string;
+          external_id: string;
+        }>;
+        const readSender = d.prepare(V80_CACHED_SENDER_SQL);
+        const setKey = d.prepare(V80_SET_SENDER_KEY_SQL);
+        let filled = 0;
+        for (const r of rows) {
+          const cached = readSender.get(r.external_id, r.user_id, r.source) as { sender: string | null } | undefined;
+          const key = fromAddress(cached?.sender ?? null);
+          if (key !== null) filled += setKey.run(key, r.id).changes;
+        }
+        hostLogger.info(`[v80] sender_key backfilled on ${filled} of ${rows.length} answered row(s)`);
+      },
+    },
+    {
+      version: 81,
+      description:
+        "BACKLOG-4263 two-way todos (local): transaction_checklist_items gains due_date, " +
+        "cloud_sync_settings gains install_removed_at; the todo outbox, counter, shadow, cursor, " +
+        "parked, notices, trash and apply-guard tables",
+      // Guarded like v79/v80: a FRESH install already has both columns from schema.sql
+      // (schema_version seeds at BASELINE 70, then this migration still runs), so the
+      // ALTERs are skipped there and the migration is re-runnable. Both columns are NULL
+      // on every existing row; no existing row is written. The capture triggers are not
+      // created here: they follow the Keepr Cloud trigger rule after the chain.
+      migrate: (d) => {
+        const items = d.prepare(V81_ITEMS_TABLE_INFO_SQL).all() as Array<{ name: string }>;
+        if (!items.some((c) => c.name === "due_date")) d.exec(V81_ADD_DUE_DATE_SQL);
+        const settings = d.prepare(V81_SETTINGS_TABLE_INFO_SQL).all() as Array<{ name: string }>;
+        if (settings.length > 0 && !settings.some((c) => c.name === "install_removed_at")) d.exec(V81_ADD_INSTALL_REMOVED_AT_SQL);
+        d.exec(V81_TODO_TABLES_DDL);
+      },
+    },
+    {
+      version: 82,
+      description:
+        "BACKLOG-4263 two-way todos (local pull): cloud_sync_todo_cursor gains horizon and full_pull_kind",
+      // Guarded like v81: schema.sql (run before the chain on every open) already creates the cursor
+      // table with both columns on a fresh install and on any profile that had no cursor table, so
+      // the ALTERs run only on a v81 profile whose table predates them. Both columns are NULL on every
+      // existing row; no row is written. Re-runnable.
+      migrate: (d) => {
+        const cols = d.prepare(V82_CURSOR_TABLE_INFO_SQL).all() as Array<{ name: string }>;
+        if (cols.length === 0) return;
+        if (!cols.some((c) => c.name === "horizon")) d.exec(V82_ADD_HORIZON_SQL);
+        if (!cols.some((c) => c.name === "full_pull_kind")) d.exec(V82_ADD_FULL_PULL_KIND_SQL);
+      },
+    },
+    {
+      version: 83,
+      description:
+        "BACKLOG-4263 deal restore on this computer: the 30-day archive of a Keepr Cloud user's deleted deals",
+      // CREATE TABLE IF NOT EXISTS: a fresh install already has the table from schema.sql (run before the chain).
+      // Empty; no existing row is written; no trigger, index or view names it. Re-runnable.
+      migrate: (d) => {
+        d.exec(V83_DEAL_ARCHIVE_DDL);
+      },
+    },
+    {
+      version: 84,
+      description:
+        "BACKLOG-4263 todo screens: an index on cloud_sync_todo_notices and cloud_sync_todo_state.changed_json",
+      // Guarded like v82: schema.sql (run before the chain on every open) already has both on a fresh install
+      // and on any profile whose todo tables it creates; the ALTER runs only on a v81-v83 profile. NULL on every
+      // existing row; no row is written. Re-runnable.
+      migrate: (d) => {
+        const state = d.prepare(V84_STATE_TABLE_INFO_SQL).all() as Array<{ name: string }>;
+        if (state.length > 0 && !state.some((c) => c.name === "changed_json")) d.exec(V84_ADD_CHANGED_JSON_SQL);
+        const notices = d.prepare(V84_NOTICES_TABLE_INFO_SQL).all() as Array<{ name: string }>;
+        if (notices.length > 0) d.exec(V84_NOTICES_INDEX_SQL);
+      },
+    },
+    {
+      version: 85,
+      description:
+        "BACKLOG-4263 item authors: transaction_checklist_items gains done_by_* and note_by_* (who last wrote the done and note parts)",
+      // Guarded like v81: a FRESH install already has all eight from schema.sql (run before the chain), so each
+      // ALTER is skipped there. NULL on every existing row; no row is written. Re-runnable. Older builds neither read
+      // nor write them; a value they write leaves the author mismatched, which reads as not recorded.
+      migrate: (d) => {
+        const items = d.prepare(V85_ITEMS_TABLE_INFO_SQL).all() as Array<{ name: string }>;
+        const has = (name: string) => items.some((c) => c.name === name);
+        if (!has("done_by_kind")) d.exec(V85_ADD_DONE_BY_KIND_SQL);
+        if (!has("done_by_app")) d.exec(V85_ADD_DONE_BY_APP_SQL);
+        if (!has("done_by_at")) d.exec(V85_ADD_DONE_BY_AT_SQL);
+        if (!has("done_by_stamp")) d.exec(V85_ADD_DONE_BY_STAMP_SQL);
+        if (!has("note_by_kind")) d.exec(V85_ADD_NOTE_BY_KIND_SQL);
+        if (!has("note_by_app")) d.exec(V85_ADD_NOTE_BY_APP_SQL);
+        if (!has("note_by_at")) d.exec(V85_ADD_NOTE_BY_AT_SQL);
+        if (!has("note_by_digest")) d.exec(V85_ADD_NOTE_BY_DIGEST_SQL);
+      },
+    },
+    {
+      version: 86,
+      description:
+        "BACKLOG-4271 the \"all\" upload level: cloud_sync_scope_dirty, cloud_sync_scope_state (and its index), cloud_sync_scope_seen",
+      // CREATE ... IF NOT EXISTS: a fresh install already has them from schema.sql (run before the chain). Empty; no
+      // existing table is rebuilt or altered and no row is written. Their triggers follow the Keepr Cloud trigger
+      // lifecycle after the chain (cloudSyncTriggers.ts). Re-runnable.
+      migrate: (d) => {
+        d.exec(V86_SCOPE_TABLES_DDL);
+      },
+    },
   ];
 
   static validateNoDuplicateVersions(migrations: MigrationEntry[]): void {
@@ -2457,10 +2665,6 @@ class DatabaseService implements IDatabaseService {
 
   async hasCompletedEmailOnboarding(userId: string): Promise<boolean> {
     return userDb.hasCompletedEmailOnboarding(userId);
-  }
-
-  async migrateUserIdForUnification(oldUserId: string, newUserId: string): Promise<void> {
-    return userDb.migrateUserIdForUnification(oldUserId, newUserId);
   }
 
   // ============================================
@@ -2815,8 +3019,8 @@ class DatabaseService implements IDatabaseService {
    * BACKLOG-3339: the synchronous delete, for a caller that writes the delete
    * and its audit entry in one `dbTransaction`.
    */
-  deleteTransactionSync(transactionId: string): void {
-    transactionDb.deleteTransactionSync(transactionId);
+  deleteTransactionSync(transactionId: string, options: { archiveForRestore?: boolean } = {}): void {
+    transactionDb.deleteTransactionSync(transactionId, options);
   }
 
   async findExistingTransactionsByAddresses(

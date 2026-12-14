@@ -76,6 +76,26 @@ export interface SendEmailResult {
    *   'failed'  — permanent failure (not retryable, not queued).
    */
   outcome?: 'sent' | 'queued' | 'skipped' | 'failed';
+  /**
+   * BACKLOG-4268: the HTTP status of the last failed attempt (429, 503, ...), or null when the failure carried
+   * none (network, timeout). Absent on success and when the service is not configured.
+   */
+  errorStatus?: number | null;
+}
+
+/**
+ * BACKLOG-4268: per-call send options. Every default is today's behaviour, so callers that pass nothing are
+ * unchanged.
+ */
+export interface SendEmailOptions {
+  /** Persist a transient failure to email_delivery_queue for the daily retry job. Default true. */
+  durableQueue?: boolean;
+  /** Report the failure (and a breadcrumb naming the recipient) to Sentry. Default true. */
+  reportToSentry?: boolean;
+  /** Extra in-request tries after a transient failure. Default IN_REQUEST_BACKOFF_MS.length (2). */
+  inRequestRetries?: number;
+  /** Give up on one Graph call after this many milliseconds (counted as a transient failure). Default none. */
+  timeoutMs?: number;
 }
 
 // ---------------------------------------------------------------------------

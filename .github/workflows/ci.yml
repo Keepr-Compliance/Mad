@@ -28,6 +28,7 @@ jobs:
       android-changed: ${{ steps.android.outputs.android-changed }}
       broker-portal-changed: ${{ steps.portals.outputs.broker-portal-changed }}
       admin-portal-changed: ${{ steps.portals.outputs.admin-portal-changed }}
+      harness-tests-changed: ${{ steps.harness.outputs.harness-tests-changed }}
     steps:
       - name: Checkout code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -170,6 +171,28 @@ jobs:
           echo "broker-portal-changed=$BROKER_CHANGED" >> $GITHUB_OUTPUT
           echo "admin-portal-changed=$ADMIN_CHANGED" >> $GITHUB_OUTPUT
           echo "Result: broker-portal-changed=$BROKER_CHANGED admin-portal-changed=$ADMIN_CHANGED"
+
+      # BACKLOG-4263: the harness python gates below run only when a test folder,
+      # the migration pins or this workflow changed. Same list as the filters above.
+      - name: Check for harness test changes
+        id: harness
+        run: |
+          CHANGED=$(cat "$RUNNER_TEMP/changed-files.txt")
+
+          HARNESS_CHANGED="false"
+          while IFS= read -r file; do
+            if [ -n "$file" ]; then
+              case "$file" in
+                supabase/tests/*|supabase/migrations/*|broker-portal/__tests__/migrations/*|.github/workflows/ci.yml)
+                  HARNESS_CHANGED="true"
+                  break
+                  ;;
+              esac
+            fi
+          done <<< "$CHANGED"
+
+          echo "harness-tests-changed=$HARNESS_CHANGED" >> $GITHUB_OUTPUT
+          echo "Result: harness-tests-changed=$HARNESS_CHANGED"
 
       - name: Determine OS matrix
         id: os
@@ -402,7 +425,7 @@ jobs:
       - name: Check shard result
         if: success() || failure()
         shell: bash
-        run: node scripts/ci/jest-shard-guard.mjs shard --json "$RUNNER_TEMP/jest-shard.json" --shard ${{ matrix.shard }}/4 --out "$RUNNER_TEMP/jest-summary/macos-latest-shard-${{ matrix.shard }}.json"
+        run: node scripts/ci/jest-shard-guard.mjs shard --json "$RUNNER_TEMP/jest-shard.json" --shard ${{ matrix.shard }}/4 --out "$RUNNER_TEMP/jest-summary/macos-latest-shard-${{ matrix.shard }}.json"; grep -o 'C-5d cascade deletes mark the deal[^"]*' "$RUNNER_TEMP/jest-shard.json" || true
 
       - name: Upload shard summary
         if: success() || failure()
@@ -978,6 +1001,11 @@ jobs:
       - name: Assert macOS runners use the pinned label
         run: node scripts/ci/check-macos-runner.mjs --workflows
 
+      # BACKLOG-4245: the stable, beta and rehearsal publish paths in release.yml
+      # stay as reviewed.
+      - name: Assert the release feed publish paths
+        run: node scripts/ci/check-release-feed-flags.mjs
+
   # BACKLOG-3814. The iPhone tools in resources/win/libimobiledevice are the signed
   # copies from the 2.40.0 installer, shipped byte-for-byte every release. This job
   # needs no secrets: it checks the folder against
@@ -1340,6 +1368,177 @@ jobs:
     steps:
       - name: Skip (no admin-portal changes)
         run: echo "Skipping admin-portal type check - no admin-portal/ changes detected"
+
+  # BACKLOG-4263: the offline python gates of the database test harnesses
+  # (supabase/tests/backlog-4263-*, backlog-4266): call shape, call sites, each
+  # folder's generator check, selftest and negative control, and the erase
+  # harness check. Python standard library only, the runner's own python3, no
+  # secret, no network after checkout, no database call. Not a required check
+  # and in no aggregator's needs: a skipped run blocks nothing, so it has no
+  # skip mirror. The shell-driven concurrency offline checks
+  # (*/concurrency/offline_check.py, two-session/offline_check.py) are NOT run
+  # here: they drive run.sh with signals and sleeps and have shown a timing
+  # flake under load; they stay local.
+  # Pushes to int-portal/** are excluded by this workflow's triggers, so on those
+  # branches this job runs on pull requests only.
+  # Split into parallel parts (BACKLOG-4272); limits about 2.5x each part's local run: kit selftest 885 s, kit control
+  # 886 s, backlog-4271-m1 2239 s, the rest 46 s (10 min floor; 81 s with BACKLOG-4271 S3-A part 1); BACKLOG-4273 K5: backlog-4271-w (check, selftest, the
+  # two-session pair's check and selftest) 845 s (selftest 823 s), its negative control 819 s. The final job below keeps the
+  # status name. backlog-4271-w's `check --pr` is in part w since its dry-run window and RUN C were recorded.
+  harness-python-gates-part:
+    name: Harness Python Gates part ${{ matrix.part }}
+    needs: check-changes
+    if: needs.check-changes.outputs.harness-tests-changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.timeout }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: kit-selftest
+            timeout: 40
+          - part: kit-control
+            timeout: 40
+          - part: m1
+            timeout: 95
+          - part: m2
+            timeout: 60
+          - part: rest
+            timeout: 10
+          - part: w
+            timeout: 35
+          - part: w-control
+            timeout: 35
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Run the harness python gates (${{ matrix.part }})
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          # the shell runs with -e: every exit code is taken through `if`, so a red gate is recorded, not fatal
+          set -uo pipefail
+          T=supabase/tests
+          python3 --version
+          fail=0
+          gate() {
+            echo "::group::$*"
+            if python3 -I "$@"; then rc=0; else rc=$?; fi
+            echo "::endgroup::"
+            if [ "$rc" -ne 0 ]; then echo "::error::exit $rc: $*"; fail=1; fi
+          }
+          # a negative control must exit exactly 1; exit 0 means the selftest cannot fail
+          negative() {
+            if python3 -I "$@" > /dev/null 2>&1; then rc=0; else rc=$?; fi
+            if [ "$rc" -eq 1 ]; then echo "negative control exits 1, as it must: $*"
+            else echo "::error::negative control exited $rc, not 1: $*"; fail=1; fi
+          }
+          case "$PART" in
+            kit-selftest)
+              gate "$T/backlog-4271-common/stagekit.py" selftest
+              ;;
+            kit-control)
+              negative "$T/backlog-4271-common/stagekit.py" selftest --control-green-ok
+              ;;
+            m1)
+              for d in backlog-4271-m1; do
+                gate "$T/$d/gen.py" check
+                gate "$T/$d/gen.py" selftest
+                negative "$T/$d/gen.py" selftest --control-green-ok
+              done
+              ;;
+            m2)
+              for d in backlog-4271-m2; do
+                gate "$T/$d/gen.py" check
+                gate "$T/$d/gen.py" check --pr
+                gate "$T/$d/gen.py" selftest
+                negative "$T/$d/gen.py" selftest --control-green-ok
+              done
+              ;;
+            w)
+              gate "$T/backlog-4271-w/gen.py" check
+              gate "$T/backlog-4271-w/gen.py" check --pr
+              gate "$T/backlog-4271-w/gen.py" selftest
+              gate "$T/backlog-4271-w/two-session/wbp.py" check
+              gate "$T/backlog-4271-w/two-session/wbp.py" selftest
+              ;;
+            w-control)
+              negative "$T/backlog-4271-w/gen.py" selftest --control-green-ok
+              ;;
+            rest)
+              gate "$T/backlog-4263-sync2-t/call_shape.py" selftest
+              gate "$T/backlog-4263-sync2-t/call_shape.py" sites
+              gate "$T/backlog-4263-sync2-t/result_detail.py" selftest
+              negative "$T/backlog-4263-sync2-t/result_detail.py" selftest --control-green-ok
+              gate "$T/backlog-4263-sync2-t/result_detail.py" all
+              for d in backlog-4263-sync2-s1 backlog-4263-sync2-s2 backlog-4263-sync2-t backlog-4263-sync2-n backlog-4265 backlog-4266 backlog-4263-sync2-w backlog-4263-pr11 backlog-4263-prod; do
+                gate "$T/$d/gen.py" check
+                gate "$T/$d/gen.py" selftest
+                negative "$T/$d/gen.py" selftest --control-green-ok
+              done
+              gate "$T/backlog-4263-sync2-erase/harness.py" check
+              gate "$T/backlog-4263-sync2-erase/harness.py" selftest
+              negative "$T/backlog-4263-sync2-erase/harness.py" selftest --control-green-ok
+              # BACKLOG-4273-req has a generator check only (no selftest, no negative control)
+              gate "$T/backlog-4273-req/gen.py" check
+              # BACKLOG-4271 S3-A part 1 (migration 20261209100000): check, selftest, negative control (about 2 s locally)
+              gate "$T/backlog-4271-s3a/gen.py" check
+              gate "$T/backlog-4271-s3a/gen.py" selftest
+              negative "$T/backlog-4271-s3a/gen.py" selftest --control-green-ok
+              # BACKLOG-4271 S3-A part 2 (migration 20261209110000): check, selftest, negative control (about 3 s locally)
+              gate "$T/backlog-4271-s3a/gen3b.py" check
+              gate "$T/backlog-4271-s3a/gen3b.py" selftest
+              negative "$T/backlog-4271-s3a/gen3b.py" selftest --control-green-ok
+              # BACKLOG-4271 S3-A pre-sitting kit and PR-0 volume kit: check, selftest, negative control
+              gate "$T/backlog-4271-s3a-vol/gen.py" check
+              gate "$T/backlog-4271-s3a-vol/gen.py" selftest
+              negative "$T/backlog-4271-s3a-vol/gen.py" selftest --control-green-ok
+              # BACKLOG-4268 PR-1 (migration 20261210100000): check, selftest, negative control
+              gate "$T/backlog-4268/gen.py" check
+              gate "$T/backlog-4268/gen.py" selftest
+              negative "$T/backlog-4268/gen.py" selftest --control-green-ok
+              # BACKLOG-4257 (migration 20261117120000): its post-check and NAS stage; check, selftest, negative control
+              gate "$T/backlog-4257-prod/gen.py" check
+              gate "$T/backlog-4257-prod/gen.py" selftest
+              negative "$T/backlog-4257-prod/gen.py" selftest --control-green-ok
+              # BACKLOG-4272 (apply-order lines 8-20): post-checks, apply wrappers, NAS stages; check, selftest, negative control
+              gate "$T/backlog-4272-held-prod/gen.py" check
+              gate "$T/backlog-4272-held-prod/gen.py" selftest
+              negative "$T/backlog-4272-held-prod/gen.py" selftest --control-green-ok
+              # BACKLOG-4272 rehearsal calls (the 35 pending migrations, rolled back): check, selftest, planted faults, negative control
+              gate "$T/backlog-4272-rehearsal/gen.py" check
+              gate "$T/backlog-4272-rehearsal/gen.py" selftest
+              gate "$T/backlog-4272-rehearsal/gen.py" negative
+              negative "$T/backlog-4272-rehearsal/gen.py" selftest --control-green-ok
+              ;;
+            *)
+              echo "::error::unknown part $PART"; fail=1
+              ;;
+          esac
+          exit $fail
+
+  # The one status named "Harness Python Gates": green only when every part above succeeded; skipped, as before the split,
+  # when no harness test changed
+  harness-python-gates:
+    name: Harness Python Gates
+    needs: [check-changes, harness-python-gates-part]
+    if: always() && needs.check-changes.outputs.harness-tests-changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Every part succeeded
+        env:
+          PARTS: ${{ needs.harness-python-gates-part.result }}
+        run: |
+          echo "parts: $PARTS"
+          if [ "$PARTS" != "success" ]; then echo "::error::harness python gates parts: $PARTS"; exit 1; fi
 
   # BACKLOG-2221: gate the Expo/React Native companion (android-companion/). It has
   # its own package-lock + jest/eslint/tsc but no root CI job covered it, so SMS

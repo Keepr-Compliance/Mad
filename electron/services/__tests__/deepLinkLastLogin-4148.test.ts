@@ -139,13 +139,13 @@ describe("BACKLOG-4148 the browser sign-in stamps last_login_at", () => {
     expect(r.user.last_login_at).toBe(STAMP);
   });
 
-  it("L4 a legacy-id user whose migration failed: the stamp lands on the id the row really has", async () => {
-    mockUsers.getUserByEmailSync.mockReturnValue(seed(LEGACY_ID, null));
-    mockUsers.migrateUserIdForUnification.mockRejectedValue(new Error("UNIQUE"));
+  it("L4 a row holding (provider, account id) under another id: the stamp lands on the account's own new row, not that row", async () => {
+    mockUsers.getUserByOAuthIdSync.mockReturnValue(seed(LEGACY_ID, null)); // BACKLOG-4277: never used for the sign-in
     const r = await provisionDeepLinkSignIn(u);
-    expect(stamps).toEqual([{ id: LEGACY_ID, inTx: true }]);
-    expect(r.user.id).toBe(LEGACY_ID);
+    expect(stamps).toEqual([{ id: SUPABASE_ID, inTx: true }]);
+    expect(r.user.id).toBe(SUPABASE_ID);
     expect(r.user.last_login_at).toBe(STAMP);
+    expect(rows.get(LEGACY_ID)?.last_login_at ?? null).toBeNull();
   });
 
   it("L5 the stamp throws: the throw propagates out of the body (the sign-in rolls back)", () => {

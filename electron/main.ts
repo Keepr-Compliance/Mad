@@ -9,6 +9,10 @@ import "./bootstrap/installAppDataPaths";
 // MUST stay directly after the import above (it writes to the log path that
 // one sets) and before installSentry. Pinned by nodeCaDenylist-4052.test.ts.
 import "./bootstrap/installNodeCaDenylist";
+// BACKLOG-4274: the window-lock gate on ipcMain. Before installSentry (whose
+// init registers ipcMain listeners) and before the reply-size patch and every
+// handler module. Pinned by ipcLockWiring-4274.test.ts.
+import { guardMainWindow, reportIpcLockGateCoverage } from "./bootstrap/installIpcLockGate";
 // BACKLOG-2962: Sentry BEFORE the composition root, so a capability missing at
 // launch reaches Sentry before the app exits. It must stay AFTER the import
 // above (its offline queue path is read from `userData` at init) and BEFORE the
@@ -176,6 +180,15 @@ import {
   recoveryMayDownload,
   runStartupUpdateCheck,
 } from "./services/updateDownloadPolicy";
+// BACKLOG-4245: the beta-updates preference drives autoUpdater.allowPrerelease.
+import {
+  applyBetaUpdatesOff,
+  installBetaUpdatesSessionReset,
+} from "./services/updateChannelPolicy";
+import {
+  registerBetaUpdatesHandlers,
+  runAfterBetaEligibility,
+} from "./handlers/betaUpdatesHandlers";
 // Import constants
 import {
   WINDOW_CONFIG,
@@ -229,6 +242,8 @@ import { registerLicenseHandlers } from "./handlers/licenseHandlers";
 import { registerFeatureGateHandlers } from "./handlers/featureGateHandlers";
 // BACKLOG-4120: Learn mode ("Help Keepr learn"). Separate from AI detection.
 import { registerLearnModeHandlers } from "./handlers/learnModeHandlers";
+import { installCloudSync } from "./handlers/cloudSyncHandlers";
+import { registerLearnSuppressHandlers } from "./handlers/learnSuppressHandlers";
 import { openQuestionAttachment } from "./services/learnAttachmentDownload";
 import { registerEntitlementHandlers } from "./handlers/entitlementHandlers";
 import { startSenderRuleSetRefresher } from "./services/senderRuleSetRefresher";
@@ -255,6 +270,14 @@ import { initializationBroadcaster } from "./services/initializationBroadcaster"
 import { atRestStartup } from "./services/atRest/startup";
 import { getBackupAtRest } from "./services/atRest/backupAtRest";
 import { registerAtRestHandlers } from "./handlers/atRestHandlers";
+import { registerWindowLockHandlers } from "./handlers/windowLockHandlers";
+import {
+  accountFromAccessToken,
+  finishLockedSignIn,
+  lockedSignInError,
+  restoreLockedSdkSession,
+} from "./services/windowLock/unlockSignIn";
+import { beginSignInCallback } from "./services/windowLock/signInCallbackLock";
 import sessionService from "./services/sessionService";
 import submissionService from "./services/submissionService";
 import {
@@ -275,6 +298,7 @@ import {
 } from "./services/signInState";
 
 export { getAndClearPendingDeepLinkUser } from "./services/signInState";
+import { signInEmails } from "./services/accountIdentity";
 
 import { applyLogFileConfig } from "./config/logFileConfig";
 
@@ -293,6 +317,9 @@ import {
   registerDiagnosticLogHandlers,
   registerFailureLogHandlers,
 } from "./handlers";
+// BACKLOG-4274 P5a: the menu-bar icon.
+import { installMenuBar } from "./bootstrap/installMenuBar";
+import { installActivateTimingLog, installLoginItem } from "./bootstrap/installLoginItem";
 
 // Configure logging for auto-updater.
 // BACKLOG-2898: capacity is explicit — the inherited 1 MB default rotated 19
@@ -487,6 +514,8 @@ async function claimTokensFromEdgeFunction(claimId: string): Promise<{
  * @param url - The deep link URL to process
  */
 async function handleDeepLinkCallback(url: string): Promise<void> {
+  // BACKLOG-4274 (L3b): the lock is read once, here; every lock decision below uses this value.
+  const signInLock = beginSignInCallback();
   try {
     const parsed = new URL(url);
 
@@ -566,6 +595,12 @@ async function handleDeepLinkCallback(url: string): Promise<void> {
         accessToken = claimed.access_token;
         refreshToken = claimed.refresh_token;
       } else {
+        // BACKLOG-4274 (L3): while the window is locked only the claim-code format is accepted.
+        if (signInLock.refusesLegacyFormat()) {
+          log.warn("[DeepLink] Callback in the legacy format refused while the window is locked");
+          sendToRenderer("auth:deep-link-error", lockedSignInError("legacy_format"));
+          return;
+        }
         // Legacy flow: tokens embedded directly in URL (deprecated)
         // TASK-1508A: Parse tokens from both query params AND URL fragment
         // Supabase OAuth returns tokens in fragment (#access_token=...) not query params (?access_token=...)
@@ -621,6 +656,15 @@ async function handleDeepLinkCallback(url: string): Promise<void> {
 
       // TASK-1507: Step 1 - Verify tokens and establish session using setSession()
       // Per SR Engineer review: Use setSession() instead of getUser() for proper session establishment
+      // BACKLOG-4274 (L3) check 1: while locked, only the locked account may sign in.
+      const lockedRefusal = await signInLock.refuse(accountFromAccessToken(accessToken));
+      if (lockedRefusal) {
+        log.warn("[DeepLink] Sign-in refused while the window is locked:", lockedRefusal);
+        sendToRenderer("auth:deep-link-error", lockedSignInError(lockedRefusal));
+        return;
+      }
+      const lockedSdkSnapshot = await signInLock.snapshotSdkSession();
+
       log.info("[DeepLink] Setting session with tokens...");
       // BACKLOG-3555: before main's identity changes (see signInState.ts).
       noteSignIn();
@@ -654,12 +698,13 @@ async function handleDeepLinkCallback(url: string): Promise<void> {
       log.info("[DeepLink] Session established for user:", redactId(user.id));
       // BACKLOG-3956: one helper normalizes here AND for the renderer payload below.
       const provider = (normalizeOAuthProvider(user.app_metadata?.provider) || "google") as OAuthProvider;
-      // Extract email - Azure/Microsoft may have empty user.email but email in user_metadata
-      const userEmail = user.email || user.user_metadata?.email || "";
+      // BACKLOG-4277: identityEmail (user.email only) finds or creates the local
+      // user; displayEmail (falls back to user_metadata.email) goes to the renderer.
+      const { identityEmail, displayEmail: userEmail } = signInEmails(user);
       // BACKLOG-3340: who a sign-in denied below is recorded against. Built from
       // the same two consts as deepLinkUserData, so the failure lookup finds the
       // row provisioning writes.
-      const signInIdentity = { supabaseId: user.id, email: userEmail, provider };
+      const signInIdentity = { supabaseId: user.id, email: identityEmail, provider };
 
       // TASK-1507: Step 2 - Validate license
       log.info("[DeepLink] Validating license for user:", redactId(user.id));
@@ -741,7 +786,7 @@ async function handleDeepLinkCallback(url: string): Promise<void> {
 
       const deepLinkUserData: PendingDeepLinkUser = {
         supabaseId: user.id,
-        email: userEmail,
+        email: identityEmail,
         displayName: user.user_metadata?.full_name,
         avatarUrl: user.user_metadata?.avatar_url,
         provider,
@@ -753,8 +798,17 @@ async function handleDeepLinkCallback(url: string): Promise<void> {
       // The renderer needs the LOCAL SQLite user ID (not Supabase UUID) for FK constraints
       let localUserId = user.id; // Default to Supabase UUID as fallback
       let localUser: User | null = null; // Hoisted for session save logic
+      let lockedSignInSaved = false; // BACKLOG-4274 (L3)
 
       if (databaseService.isInitialized()) {
+        // BACKLOG-4274 (L3) check 2: the verified account, before anything is written.
+        const refusedBeforeSave = await signInLock.refuse({ id: user.id });
+        if (refusedBeforeSave) {
+          log.warn("[DeepLink] Sign-in refused before save while the window is locked:", refusedBeforeSave);
+          await restoreLockedSdkSession(lockedSdkSnapshot);
+          sendToRenderer("auth:deep-link-error", lockedSignInError(refusedBeforeSave));
+          return;
+        }
         // Database is ready - provision the user row and session row now, in
         // one transaction (BACKLOG-3322; the same call the deferred-DB drain makes).
         log.info("[DeepLink] Database initialized, creating local user");
@@ -803,7 +857,8 @@ async function handleDeepLinkCallback(url: string): Promise<void> {
                 access_token: accessToken,
                 refresh_token: refreshToken,
               },
-            });
+            }, { keepPreviousFileOnFailure: signInLock.keepPreviousFileOnFailure() }); // BACKLOG-4274 (L3): see signInState.ts
+            lockedSignInSaved = saved;
             if (saved) {
               log.info("[DeepLink] Session saved successfully with Supabase tokens");
             } else {
@@ -819,6 +874,14 @@ async function handleDeepLinkCallback(url: string): Promise<void> {
           log.warn("[DeepLink] Local user not provisioned, using Supabase ID");
         }
       } else {
+        // BACKLOG-4274 (L3) check 3: while locked, nothing is deferred to the database open.
+        const refusedBeforeDefer = await signInLock.refuse({ id: user.id }, { databaseOpen: false });
+        if (refusedBeforeDefer) {
+          log.warn("[DeepLink] Sign-in refused (database closed) while the window is locked:", refusedBeforeDefer);
+          await restoreLockedSdkSession(lockedSdkSnapshot);
+          sendToRenderer("auth:deep-link-error", lockedSignInError(refusedBeforeDefer));
+          return;
+        }
         // Database not ready yet - store for later
         // User will be created after DB initialization in system-handlers.ts
         log.info("[DeepLink] Database not initialized, storing pending user");
@@ -826,6 +889,13 @@ async function handleDeepLinkCallback(url: string): Promise<void> {
         log.info("[DeepLink] Stored pending user for later creation:", redactId(deepLinkUserData.supabaseId));
         // Note: localUserId remains as Supabase UUID since we can't query local DB yet
         // The renderer will need to handle this case (existing flow before TASK-1507F)
+      }
+
+      // BACKLOG-4274 (L3): a sign-in at the lock screen ends here. Only a saved
+      // session ends the lock (main reloads the window, which then restores it).
+      if (signInLock.locked) {
+        finishLockedSignIn(lockedSignInSaved, sendToRenderer);
+        return;
       }
 
       // BACKLOG-546: Check if user needs to accept terms
@@ -925,6 +995,8 @@ async function handleDeepLinkCallback(url: string): Promise<void> {
       error: "Authentication failed",
       code: "UNKNOWN_ERROR",
     });
+  } finally {
+    signInLock.end();
   }
 }
 
@@ -1267,6 +1339,7 @@ function createWindow(): void {
   // goes to the destroyed first window and is dropped in silence. THE SOLE
   // WRITER: `windowRecreation-3454.test.ts` fails if this call leaves.
   setMainWindow(mainWindow);
+  guardMainWindow(mainWindow); // BACKLOG-4274: push filter + window-open handler
 
   // BACKLOG-3456: crash / unresponsive recovery for THIS window. Here, not in
   // whenReady, so a window macOS `activate` rebuilds after the last one closed
@@ -1680,6 +1753,14 @@ app.whenReady().then(async () => {
 
   // Configure auto-updater after app is ready
   autoUpdater.logger = log;
+  // BACKLOG-4245: prereleases off and downgrades off before any update check
+  // (startup, periodic or manual) can run. The stored beta-updates preference
+  // is applied later by the startup read and by preferences:get / :update.
+  applyBetaUpdatesOff(autoUpdater);
+  // BACKLOG-4245: sign-out or a different user's session turns prereleases off.
+  installBetaUpdatesSessionReset(autoUpdater);
+  // BACKLOG-4245: beta eligibility reads and the Settings switch state.
+  registerBetaUpdatesHandlers(autoUpdater);
 
   // Auto-updater event handlers (TASK-2330: comprehensive Sentry monitoring)
   autoUpdater.on("checking-for-update", () => {
@@ -1924,6 +2005,7 @@ app.whenReady().then(async () => {
   // never throws; a taken port leaves it "unavailable" and the app runs on.
   registerRcsImportHandlers();
   registerAtRestHandlers();
+  registerWindowLockHandlers(); // BACKLOG-4274 (L3)
   void startRcsExtensionBridge();
   registerAttachmentHandlers();
   registerContactHandlers();
@@ -1953,7 +2035,22 @@ app.whenReady().then(async () => {
   // handlers keep no static edge to it; its startup and sign-in check starts here.
   const learnPilotReport = createLearnPilotReportService();
   registerLearnModeHandlers({ openQuestionAttachment, pilotReport: learnPilotReport });
+  // BACKLOG-4212 PR3: "Senders you marked as newsletters" (own file: R5).
+  registerLearnSuppressHandlers();
   startLearnPilotReportService(learnPilotReport);
+  // BACKLOG-4243: Keepr Cloud channels and engine root. Makes no network call
+  // and starts no timer unless Keepr Cloud is on for a user of this computer.
+  // installCloudSync never throws (it logs and returns null); guarded here too
+  // so nothing in it can stop the registrations below.
+  try {
+    installCloudSync();
+  } catch {
+    log.warn("[CloudSync] install threw");
+  }
+  // BACKLOG-4274 P5a: the menu-bar icon (macOS; shown while Keepr Cloud is on here). Never throws.
+  installMenuBar({ createWindow });
+  // BACKLOG-4274 P5a PR B: "open Keepr at login" (macOS): the ask at turn-on, the menu item, removal on turn-off. Never throws.
+  installLoginItem();
 
   // Register per-transaction paywall entitlement handlers (BACKLOG-2006a)
   registerEntitlementHandlers();
@@ -2055,6 +2152,7 @@ app.whenReady().then(async () => {
     );
     log.info("[AutoUpdater][DEV] Registered app:__simulate-update-error IPC (dev only)");
   }
+  reportIpcLockGateCoverage(); // BACKLOG-4274: every listener registered so far went through the gate
 
   // ==========================================
   // PERIODIC UPDATE CHECKS (TASK-1970)
@@ -2063,7 +2161,9 @@ app.whenReady().then(async () => {
   if (app.isPackaged) {
     const updateInterval = setInterval(() => {
       // BACKLOG-3927: no feed contact in the Store build.
-      checkForUpdatesUnlessStore(autoUpdater, "periodic")
+      // BACKLOG-4245: a stored-on beta user's eligibility is re-read first
+      // (bounded); everyone else checks at once.
+      runAfterBetaEligibility(() => checkForUpdatesUnlessStore(autoUpdater, "periodic"))
         ?.then((result) => {
           // BACKLOG-1903/1905 (B2, organic path): also handle the auto-download
           // promise rejection so a failed periodic download can't leak a raw
@@ -2149,6 +2249,9 @@ app.on("before-quit", (event) => {
     cancelPendingContactLinking();
   } catch { /* service may never have been imported */ }
 });
+
+// BACKLOG-4274 P5a PR B (review MF-8): logs each activate's timing for the real-build measurement. Logs only.
+installActivateTimingLog(app, () => getMainWindow() !== null, appStartTime);
 
 app.on("activate", () => {
   // BACKLOG-2962: see the guard at the top of `whenReady` — `activate` fires

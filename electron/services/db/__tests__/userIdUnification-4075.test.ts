@@ -63,6 +63,8 @@ const OTHER = "40750000-0000-4000-8000-0000000000b1"; // pii-allow-uuid: invente
 
 /** The 8 tables that store the owner's local id in `user_id` with no FK (decided in listUserIdColumns). */
 const USER_ID_WITHOUT_FK = [
+  // BACKLOG-4243: Keepr Cloud on/off per user on this computer (rows only for session users).
+  "cloud_sync_settings",
   "contact_link_proposals",
   "contact_link_verdicts",
   "contact_source_links",
@@ -123,7 +125,8 @@ describe("BACKLOG-4075: migrateUserIdForUnification on the migrated schema", () 
       email: EMAIL,
       display_name: "agent",
       oauth_provider: "google",
-      oauth_id: "google-sub-legacy",
+      // BACKLOG-4277: the row carries the account id (a pre-1507G deep-link row); only such a row is moved.
+      oauth_id: SUPA,
       subscription_tier: "free",
       subscription_status: "trial",
       is_active: true,
@@ -152,13 +155,15 @@ describe("BACKLOG-4075: migrateUserIdForUnification on the migrated schema", () 
     expect(db.pragma("foreign_keys", { simple: true })).toBe(1);
   });
 
-  it("U2 the derived list is every FK to users_local plus exactly the 8 user_id tables without one", () => {
+  it("U2 the derived list is every FK to users_local plus exactly the 9 user_id tables without one", () => {
     const fkTables = (db.prepare(
       "SELECT DISTINCT m.name AS t FROM sqlite_master m, pragma_foreign_key_list(m.name) f WHERE m.type = 'table' AND f.\"table\" = 'users_local' ORDER BY 1",
     ).all() as Array<{ t: string }>).map((r) => r.t);
     expect(fkTables.length).toBeGreaterThan(30);
     const derived = listUserIdColumns(db);
-    expect(derived.every((d) => d.column === "user_id")).toBe(true);
+    // BACKLOG-4263 PR-4c: the deal archive's owner column is the one FK to users_local not named user_id; it moves
+    // with the user like every other (a restore maps the ids inside its payload to the current owner).
+    expect(derived.filter((d) => d.column !== "user_id")).toEqual([{ table: "cloud_sync_deal_archive", column: "owner_user_id" }]);
     expect(derived.map((d) => d.table).sort()).toEqual([...fkTables, ...USER_ID_WITHOUT_FK].sort());
   });
 
@@ -248,7 +253,7 @@ describe("BACKLOG-4075: migrateUserIdForUnification on the migrated schema", () 
   it("U3 a failure on the first statement (users_local primary key) changes nothing and leaves foreign keys ON; does not prove rollback", async () => {
     seedLegacy();
     // A second local row already holding the target id: the users_local UPDATE collides on the primary key.
-    createUserSync({ id: SUPA, email: "other-4075@example.test", oauth_provider: "google", oauth_id: SUPA, is_active: true } as never);
+    createUserSync({ id: SUPA, email: "other-4075@example.test", oauth_provider: "microsoft", oauth_id: SUPA, is_active: true } as never);
     expect((db.prepare("SELECT id FROM users_local ORDER BY id").all() as Array<{ id: string }>).map((r) => r.id)).toEqual([SUPA, LEGACY]);
     // Not `.rejects.toThrow`: the native driver's SqliteError can come from another
     // test file's realm in the same worker, so `instanceof Error` (which toThrow
