@@ -1,0 +1,404 @@
+/**
+ * @jest-environment node
+ */
+
+/**
+ * BACKLOG-4272: scripts/prod-sql/keepr-prod-apply.js and supabase/tests/backlog-4272-release/RELEASE-LIST.txt.
+ * The tool is required in-process and every case passes a stub transport, a stub keychain reader, a stub git and an
+ * os.tmpdir() root. Listed file bytes are read from git blobs at HEAD, so the md5s hold on a CRLF checkout too.
+ * Transport answer shapes are transcribed from the hosted-test probes P1-P4 (BACKLOG-4272, 2026-12-14).
+ */
+import { execFileSync, spawnSync } from "child_process";
+import { createHash } from "crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "fs";
+import os from "os";
+import path from "path";
+
+const ROOT = path.join(__dirname, "../..");
+const TOOL = path.join(ROOT, "scripts/prod-sql/keepr-prod-apply.js");
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const tool = require("../prod-sql/keepr-prod-apply.js");
+
+const md5 = (b: Buffer | string) => createHash("md5").update(b).digest("hex");
+const blob = (p: string): Buffer => execFileSync("git", ["show", `HEAD:${p}`], { cwd: ROOT, maxBuffer: 1 << 26 });
+
+// ---- the transaction-control scanner (review S4): first word of each top-level statement ----
+const TX_WORDS = ["BEGIN", "START", "COMMIT", "END", "ABORT", "ROLLBACK", "SAVEPOINT", "RELEASE", "PREPARE"];
+function txControl(sql: string): string | null {
+  let cur = "";
+  const check = (): string | null => {
+    const w = /^\s*([A-Za-z_]+)/.exec(cur);
+    cur = "";
+    return w && TX_WORDS.includes(w[1].toUpperCase()) ? `top-level ${w[1]}` : null;
+  };
+  let i = 0;
+  while (i < sql.length) {
+    const c = sql[i];
+    if (sql.startsWith("--", i)) { const nl = sql.indexOf("\n", i); i = nl < 0 ? sql.length : nl; cur += " "; continue; }
+    if (sql.startsWith("/*", i)) {
+      let depth = 0;
+      do {
+        if (i >= sql.length) return "unterminated comment";
+        if (sql.startsWith("/*", i)) { depth++; i += 2; } else if (sql.startsWith("*/", i)) { depth--; i += 2; } else i++;
+      } while (depth > 0);
+      cur += " "; continue;
+    }
+    if (c === "'" || c === '"') {
+      const esc = c === "'" && /(^|[^A-Za-z0-9_$])[Ee]$/.test(cur);
+      for (i++; ; i++) {
+        if (i >= sql.length) return "unterminated quote";
+        if (esc && sql[i] === "\\") { i++; continue; }
+        if (sql[i] === c) { if (sql[i + 1] === c) { i++; continue; } i++; break; }
+      }
+      cur += ` ${c}${c}`; continue;
+    }
+    if (c === "$" && !/[A-Za-z0-9_$]/.test(sql[i - 1] || "")) {
+      const m = /\$([A-Za-z_][A-Za-z0-9_]*)?\$/y;
+      m.lastIndex = i;
+      const hit = m.exec(sql);
+      if (hit) {
+        const end = sql.indexOf(hit[0], i + hit[0].length);
+        if (end < 0) return "unterminated dollar quote";
+        i = end + hit[0].length; cur += " $$"; continue;
+      }
+    }
+    if (c === ";") { const r = check(); if (r) return r; i++; continue; }
+    cur += c; i++;
+  }
+  return check();
+}
+
+// ---- the list ----
+type Entry = { seq: number; kind: string; path: string; md5: string; bytes: number };
+const LIST_TEXT = readFileSync(path.join(ROOT, tool.LIST_REL), "utf8").replace(/\r\n/g, "\n");
+const LIST: Entry[] = LIST_TEXT.split("\n").filter((l) => l && !l.startsWith("#")).map((l) => {
+  const [seq, kind, p, m, bytes] = l.split("|");
+  return { seq: Number(seq), kind, path: p, md5: m, bytes: Number(bytes) };
+});
+
+function deriveList(): Array<[string, string]> {
+  const order = blob("supabase/tests/backlog-4263-prod/apply-order.txt").toString("utf8").split("\n");
+  const tree = execFileSync("git", ["ls-tree", "-r", "--name-only", "HEAD", "supabase/tests"], { cwd: ROOT, encoding: "utf8" }).split("\n");
+  const out: Array<[string, string]> = [["read", "supabase/tests/backlog-4272-release/probe-session.sql"]];
+  for (let ln = 8; ln <= 46; ln++) {
+    if (ln >= 11 && ln <= 14) continue;
+    const f = order[ln - 1].split("|").map((s) => s.trim());
+    const wrappers = tree.filter((p) => p.endsWith(`/apply-${f[0]}.sql`));
+    expect(wrappers).toHaveLength(1);
+    const pc = f[4].replace(/^postcheck: /, "");
+    out.push(["apply", wrappers[0]], ["read", pc.startsWith("../") ? `supabase/tests/${pc.slice(3)}` : `supabase/tests/backlog-4263-prod/${pc}`]);
+    if (f[0] === "20261118190000") out.push(["read", "supabase/tests/backlog-4263-prod/postcheck-final.sql"]);
+    if (f[0] === "20261210100000") {
+      out.push(["read", "supabase/tests/backlog-4263-prod/postcheck-final-4268.sql"], ["read", "supabase/tests/backlog-4257-prod/postcheck-20261117120000.sql"]);
+    }
+  }
+  return out;
+}
+
+describe("transaction-control scanner", () => {
+  const W = blob(LIST[1].path).toString("utf8");
+  test("every listed file and both prefixes pass", () => {
+    expect(LIST.length).toBeGreaterThan(70);
+    for (const e of LIST) expect([e.path, txControl(blob(e.path).toString("utf8"))]).toEqual([e.path, null]);
+    expect(txControl(tool.APPLY_PREFIX)).toBeNull();
+    expect(txControl(tool.READ_PREFIX)).toBeNull();
+  });
+  test("mutants of a real wrapper are refused", () => {
+    const mutants: string[] = [];
+    for (const kw of TX_WORDS) {
+      const mixed = kw[0] + kw.slice(1).toLowerCase();
+      for (const k of [kw, kw.toLowerCase(), mixed]) mutants.push(`${W}\n${k} x;`);
+      mutants.push(`${W}\n-- note\n${kw.toLowerCase()};`, `${W}\nSELECT 1; ${mixed};`, `${kw};\n${W}`);
+    }
+    mutants.push(`${W}\nSELECT '$$';\nROLLBACK;`, `${W}\n-- $$\nSAVEPOINT s;`, `${W}\n/* /* */ */ COMMIT;`,
+      `${W}\nSELECT $x$ abc;`, `${W}\nSELECT 'abc;`, `${W}\n/* abc`);
+    for (const m of mutants) expect([m.slice(-40), txControl(m)]).not.toEqual([m.slice(-40), null]);
+  });
+  test("keywords inside quotes, bodies and comments pass", () => {
+    for (const d of ["SELECT $$ COMMIT; END; $$;", "SELECT $tag$ BEGIN; ROLLBACK; $tag$;", "SELECT $a$ $b$ END; $b$ COMMIT; $a$;",
+      "SELECT 'COMMIT; END;';", "SELECT E'it\\'s; END;';", 'SELECT "END" FROM t;', "-- COMMIT;\nSELECT 1;", "/* END; */ SELECT 1;",
+      "SELECT CASE WHEN true THEN 1 ELSE 0 END;", "SELECT a$b$ FROM t;"]) expect([d, txControl(d)]).toEqual([d, null]);
+  });
+});
+
+describe("RELEASE-LIST.txt", () => {
+  test("is the re-derived order: probe, 35 applies each with its post-check, finals at their positions", () => {
+    expect(LIST.map((e) => [e.kind, e.path])).toEqual(deriveList());
+    expect(LIST.map((e) => e.seq)).toEqual(LIST.map((_, i) => i + 1));
+    expect(LIST.filter((e) => e.kind === "apply")).toHaveLength(35);
+  });
+  test("every md5 and size is the git blob's", () => {
+    for (const e of LIST) { const b = blob(e.path); expect([e.path, md5(b), b.length]).toEqual([e.path, e.md5, e.bytes]); }
+  });
+});
+
+// ---- the tool against stubs ----
+const COMMIT = "c".repeat(40);
+const SENTINEL = "sbp_SENTINEL_4272_never_logged";
+const ans = (s: string) => Buffer.from(s, "utf8");
+const OK = { status: 200, body: ans('[{"probe":"ok"}]') };
+const pgError = (code: string, text: string) => ({ status: 400, body: ans(JSON.stringify({ message: `Failed to run sql query: ERROR:  ${code}: ${text}\n` })) });
+const ERR_22012 = pgError("22012", "division by zero");
+const ERR_55P03 = pgError("55P03", "canceling statement due to lock timeout");
+type Reply = { status: number; body: Buffer } | Error;
+type Call = { host: string; path: string; token: string; query: string; intentSeen: boolean; timeoutMs: number };
+
+const homes: string[] = [];
+afterAll(() => homes.forEach((d) => rmSync(d, { recursive: true, force: true })));
+
+function sitting(entries: Entry[] = LIST.slice(0, 4)) {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "keepr-4272-"));
+  homes.push(tmp);
+  const repo = path.join(tmp, "repo");
+  const root = path.join(tmp, "home");
+  for (const e of entries) { mkdirSync(path.dirname(path.join(repo, e.path)), { recursive: true }); writeFileSync(path.join(repo, e.path), blob(e.path)); }
+  const list = `# test list\n${entries.map((e, i) => `${String(i + 1).padStart(3, "0")}|${e.kind}|${e.path}|${e.md5}|${e.bytes}`).join("\n")}\n`;
+  mkdirSync(path.dirname(path.join(repo, tool.LIST_REL)), { recursive: true });
+  writeFileSync(path.join(repo, tool.LIST_REL), list);
+  const s = { repo, root, listMd5: md5(list), out: [] as string[], calls: [] as Call[], replies: [] as Array<Reply | (() => Promise<Reply>)>, t: 0,
+    head: COMMIT, porcelain: "", readToken: (() => SENTINEL) as () => string,
+    logDir: path.join(root, tool.LOG_REL), armFile: path.join(root, tool.ARM_REL) };
+  const post = async (r: { host: string; path: string; token: string; body: string; timeoutMs: number }) => {
+    const query = JSON.parse(r.body).query as string;
+    const intentSeen = existsSync(s.logDir) && readdirSync(s.logDir).some((f) => f.endsWith(".intent")
+      && JSON.parse(readFileSync(path.join(s.logDir, f), "utf8")).sent_md5 === md5(Buffer.from(query, "utf8")));
+    s.calls.push({ host: r.host, path: r.path, token: r.token, query, intentSeen, timeoutMs: r.timeoutMs });
+    const next = s.replies.shift();
+    if (!next) throw new Error("no reply queued");
+    const got = typeof next === "function" ? await next() : next;
+    if (got instanceof Error) throw got;
+    return got;
+  };
+  const go = (...argv: string[]) => tool.run({ argv, env: {}, post, readToken: () => s.readToken(), root, repo, now: () => 1.8e12 + ++s.t * 1000,
+    git: (a: string[], cwd: string) => (a[0] === "status" ? s.porcelain : a[1] === "HEAD" ? `${s.head}\n` : `${cwd}\n`), print: (x: string) => s.out.push(x) });
+  return Object.assign(s, { go, arm: () => go("arm", s.listMd5, COMMIT, "abcdef12") });
+}
+const lastSentMd5 = (out: string[]) => /sent-md5 ([0-9a-f]{32})/.exec(out.filter((l) => l.includes("sent-md5")).pop() || "")?.[1];
+
+describe("keepr-prod-apply.js", () => {
+  beforeAll(() => { expect(existsSync(path.join(os.homedir(), tool.ARM_REL))).toBe(false); }); // S8.2
+
+  test("run() without a transport, or any other wired input, throws (S8.3)", async () => {
+    const s = sitting();
+    const base = { argv: ["next"], env: {}, post: async () => OK, readToken: () => SENTINEL, root: s.root, repo: s.repo, now: () => 1, git: () => "" };
+    for (const k of Object.keys(base)) {
+      const o: Record<string, unknown> = { ...base };
+      delete o[k];
+      await expect(tool.run(o)).rejects.toThrow(`${k} is required`);
+    }
+  });
+
+  test("static: one project ref, fixed host and path, no env names read, clean test file (S8.5, req 1)", () => {
+    const src = readFileSync(TOOL, "utf8");
+    expect(tool.PROD_REF).toMatch(/^[a-z]{20}$/);
+    expect(src.split(tool.PROD_REF)).toHaveLength(2);
+    expect(tool.QUERY_PATH).toBe(`/v1/projects/${tool.PROD_REF}/database/query`);
+    expect(src.match(/process\.env/g)).toHaveLength(1);
+    expect(src).not.toMatch(/process\.env\s*[.[]/);
+    const me = readFileSync(__filename, "utf8");
+    for (const bad of [tool.PROD_REF, "/Us" + "ers/", "keepr-prod-apply/" + "arm", "Application " + "Support"]) expect(me).not.toContain(bad);
+    expect(me.split("spawnSync" + "(")).toHaveLength(2);
+  });
+
+  test("no arm: refused before the keychain or the transport (K6, req 9)", async () => {
+    const s = sitting();
+    s.readToken = () => { throw new Error("keychain read"); };
+    expect(await s.go("next")).toBe(1);
+    expect(s.out).toEqual(["refused: no arm"]);
+    expect(s.calls).toHaveLength(0);
+  });
+
+  test("arm: bad arguments, an expired arm and a moved checkout are refused", async () => {
+    const s = sitting();
+    expect(await s.go("arm", "f".repeat(32), COMMIT, "abcdef12")).toBe(1);
+    expect(await s.go("arm", s.listMd5, COMMIT, "abcdef12", "13")).toBe(1);
+    expect(await s.arm()).toBe(0);
+    expect(statSync(s.armFile).mode & 0o777).toBe(0o600);
+    s.head = "d".repeat(40);
+    expect(await s.go("next")).toBe(1);
+    s.head = COMMIT; s.porcelain = "?? x\n";
+    expect(await s.go("next")).toBe(1);
+    s.porcelain = ""; s.t += 9 * 3600;
+    expect(await s.go("next")).toBe(1);
+    expect(existsSync(s.armFile)).toBe(false);
+    expect(s.calls).toHaveLength(0);
+  });
+
+  test("an environment refusal comes first", async () => {
+    const s = sitting();
+    await s.arm();
+    const code = await tool.run({ argv: ["next"], env: { CI: "1" }, post: async () => OK, readToken: () => SENTINEL, root: s.root, repo: s.repo, now: () => 1, git: () => "", print: (x: string) => s.out.push(x) });
+    expect([code, s.out.pop()]).toEqual([1, "refused: environment variable CI is set"]);
+  });
+
+  test("sends each entry whole with its prefix, intent first, one call each (K3, K13, req 1-4, 10)", async () => {
+    const s = sitting();
+    await s.arm();
+    s.replies.push(OK, OK);
+    expect(await s.go("next")).toBe(0);
+    expect(await s.go("next")).toBe(0);
+    const [read, apply] = s.calls;
+    expect([read.host, read.path, apply.path, read.token]).toEqual(["api.supabase.com", tool.QUERY_PATH, tool.QUERY_PATH, SENTINEL]);
+    expect(read.query).toBe(tool.READ_PREFIX + blob(LIST[0].path).toString("utf8"));
+    expect(Buffer.from(apply.query, "utf8").equals(Buffer.concat([Buffer.from("SET LOCAL lock_timeout = '3s';\n"), blob(LIST[1].path)]))).toBe(true);
+    expect(md5(Buffer.from(apply.query, "utf8"))).toBe(lastSentMd5(s.out));
+    expect(s.calls.map((c) => c.intentSeen)).toEqual([true, true]);
+    expect(readdirSync(s.logDir).sort()).toEqual(["001.1.answer", "001.1.intent", "001.1.result", "002.1.answer", "002.1.intent", "002.1.result"]);
+  });
+
+  test("the bytes hashed are the bytes sent, even if the file changes before the send (K2)", async () => {
+    const s = sitting();
+    await s.arm();
+    s.replies.push(OK);
+    s.readToken = () => { writeFileSync(path.join(s.repo, LIST[0].path), "SELECT 2;\n"); return SENTINEL; };
+    expect(await s.go("next")).toBe(0);
+    expect(md5(Buffer.from(s.calls[0].query, "utf8"))).toBe(lastSentMd5(s.out));
+    expect(s.calls[0].query).toBe(tool.READ_PREFIX + blob(LIST[0].path).toString("utf8"));
+  });
+
+  test("a file whose bytes differ from the list is refused, nothing sent (K1, req 2)", async () => {
+    const s = sitting();
+    await s.arm();
+    const f = path.join(s.repo, LIST[0].path);
+    const b = readFileSync(f);
+    b[b.length - 2] = b[b.length - 2] === 0x41 ? 0x42 : 0x41;
+    writeFileSync(f, b);
+    expect(await s.go("next")).toBe(1);
+    expect(s.calls).toHaveLength(0);
+    expect(existsSync(s.logDir) ? readdirSync(s.logDir) : []).toEqual([]);
+  });
+
+  test("a 5 MB answer is logged byte for byte before run() returns (K4, req 6)", async () => {
+    const s = sitting();
+    await s.arm();
+    const big = Buffer.alloc(5 * 1024 * 1024 + 7, "x");
+    s.replies.push({ status: 200, body: big });
+    expect(await s.go("next")).toBe(0);
+    expect(readFileSync(path.join(s.logDir, "001.1.answer")).equals(big)).toBe(true);
+  });
+
+  test("a refusal deletes the arm; a new arm re-sends the same entry, never the next (K5, K7)", async () => {
+    const s = sitting();
+    await s.arm();
+    s.replies.push(OK, ERR_22012, OK);
+    await s.go("next");
+    expect(await s.go("next")).toBe(2);
+    expect(existsSync(s.armFile)).toBe(false);
+    expect(await s.go("next")).toBe(1);
+    await s.arm();
+    expect(await s.go("next")).toBe(0);
+    expect(s.calls.map((c) => c.query.slice(0, 30))).toEqual([0, 1, 1].map((i) => ((LIST[i].kind === "apply" ? tool.APPLY_PREFIX : tool.READ_PREFIX) + blob(LIST[i].path).toString("utf8")).slice(0, 30)));
+    expect(readdirSync(s.logDir).filter((f) => f.endsWith(".intent"))).toEqual(["001.1.intent", "002.1.intent", "002.2.intent"]);
+  });
+
+  test("an unknown blocks the entry until a later state read is cited (K5, K14, req 7)", async () => {
+    const s = sitting();
+    await s.arm();
+    s.replies.push(OK, { status: 400, body: ans('{"message":"bad request"}') });
+    await s.go("next");
+    expect(await s.go("next")).toBe(3);
+    expect(existsSync(s.armFile)).toBe(false);
+    await s.arm();
+    expect(await s.go("next")).toBe(1);
+    expect(s.out.pop()).toMatch(/no known result/);
+    s.replies.push(OK);
+    expect(await s.go("state")).toBe(0);
+    const stateAnswer = readdirSync(s.logDir).find((f) => /^state-\d+\.answer$/.test(f)) as string;
+    expect(await s.go("resolve", "2", "applied", "--read", path.join(s.logDir, "001.1.answer"))).toBe(1);
+    expect(await s.go("resolve", "2", "not-applied", "--read", path.join(s.logDir, stateAnswer))).toBe(0);
+    s.replies.push(OK);
+    expect(await s.go("next")).toBe(0);
+    expect(s.calls).toHaveLength(4);
+    expect(s.calls[3].query.startsWith(tool.APPLY_PREFIX)).toBe(true);
+  });
+
+  test("answers are classified: 2xx ok, 400 with a Postgres error refused, everything else unknown (K14)", () => {
+    expect(tool.classify(200, OK.body)).toEqual({ cls: "ok" });
+    expect(tool.classify(400, ERR_22012.body)).toEqual({ cls: "refused", sqlstate: "22012" });
+    expect(tool.classify(400, pgError("25006", "cannot execute lo_create() in a read-only transaction").body)).toEqual({ cls: "refused", sqlstate: "25006" });
+    for (const [st, b] of [[400, '{"message":"bad request"}'], [400, "not json"], [401, ERR_22012.body.toString()], [413, ""], [502, ""]] as Array<[number, string]>) {
+      expect(tool.classify(st, ans(b))).toEqual({ cls: "unknown" });
+    }
+  });
+
+  test("a received 55P03 keeps the arm for exactly one re-send after a state read", async () => {
+    const s = sitting();
+    await s.arm();
+    s.replies.push(OK, ERR_55P03);
+    await s.go("next");
+    expect(await s.go("next")).toBe(2);
+    expect(existsSync(s.armFile)).toBe(true);
+    expect(await s.go("next")).toBe(1);
+    s.replies.push(OK);
+    await s.go("state");
+    const stateAnswer = readdirSync(s.logDir).find((f) => /^state-\d+\.answer$/.test(f)) as string;
+    expect(await s.go("resolve", "2", "--read", path.join(s.logDir, stateAnswer))).toBe(0);
+    s.replies.push(ERR_55P03);
+    expect(await s.go("next")).toBe(2);
+    expect(existsSync(s.armFile)).toBe(false);
+  });
+
+  test("the client waits past 160 s and gives up at 170 s as unknown (K9, req 8)", async () => {
+    jest.useFakeTimers();
+    try {
+      const s = sitting();
+      await s.arm();
+      s.replies.push(() => new Promise((r) => setTimeout(() => r(OK), 160000)));
+      const p = s.go("next");
+      await jest.advanceTimersByTimeAsync(160000);
+      expect(await p).toBe(0);
+      s.replies.push(() => new Promise(() => undefined));
+      const q = s.go("next");
+      await jest.advanceTimersByTimeAsync(169000);
+      expect(s.calls).toHaveLength(2);
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(await q).toBe(3);
+      expect(s.calls[1].timeoutMs).toBeGreaterThanOrEqual(150000);
+    } finally { jest.useRealTimers(); }
+  });
+
+  test("the list completing deletes the arm", async () => {
+    const s = sitting(LIST.slice(0, 2));
+    await s.arm();
+    s.replies.push(OK, OK);
+    await s.go("next");
+    expect(existsSync(s.armFile)).toBe(true);
+    await s.go("next");
+    expect(existsSync(s.armFile)).toBe(false);
+  });
+
+  test("the token is never written to a log or printed (K12)", async () => {
+    const s = sitting();
+    await s.arm();
+    s.replies.push(OK, ERR_22012);
+    await s.go("next");
+    await s.go("next");
+    await s.arm();
+    s.replies.push(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }));
+    await s.go("next");
+    const files: string[] = [];
+    const walk = (d: string) => readdirSync(d).forEach((f) => (statSync(path.join(d, f)).isDirectory() ? walk(path.join(d, f)) : files.push(path.join(d, f))));
+    walk(s.root);
+    expect(files.length).toBeGreaterThan(8);
+    for (const f of files) expect([f, readFileSync(f, "utf8").includes(SENTINEL)]).toEqual([f, false]);
+    expect(s.out.join("\n")).not.toContain(SENTINEL);
+  });
+
+  test("the real transport is seen by the net-guard (S8.4)", async () => {
+    let err: { code?: string } | null = null;
+    try { await tool.httpsPost({ host: "192.0.2.1", path: "/x", token: "fake", body: "{}", timeoutMs: 1000 }); } catch (e) { err = e as { code?: string }; }
+    expect(err && err.code).toBe("KEEPR_NET_GUARD_BLOCKED");
+    const consumed = (global as unknown as { __KEEPR_NET_CONSUME__: () => Array<{ host: string }> | null }).__KEEPR_NET_CONSUME__() || [];
+    expect(consumed.map((a) => a.host)).toEqual(["192.0.2.1"]);
+  });
+
+  test("spawned under jest or CI the tool refuses and prints nothing else (S8.1, K8)", () => {
+    const ciEnv: Record<string, string | undefined> = { ...process.env, CI: "1" };
+    for (const k of tool.REFUSE_ENV) if (k !== "CI") delete ciEnv[k];
+    const cases: Array<[Record<string, string | undefined>, string]> = [[{ ...process.env, JEST_WORKER_ID: "1" }, "JEST_WORKER_ID"], [ciEnv, "CI"]];
+    for (const [env, name] of cases) {
+      const r = spawnSync(process.execPath, [TOOL, "next"], { env: env as NodeJS.ProcessEnv, encoding: "utf8" });
+      expect([r.status, r.stdout, r.stderr]).toEqual([1, `refused: environment variable ${name} is set\n`, ""]);
+    }
+  });
+});
