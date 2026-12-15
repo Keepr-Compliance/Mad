@@ -104,6 +104,11 @@ export function makeEngine(
     },
     openAiApps: async () => true,
     aiAppsAvailable: () => true,
+    aiAppsFetch: async () => {
+      throw new Error("engine tests make no metadata call");
+    },
+    portalOrigin: () => null,
+    openExternal: async () => undefined,
     setInterval: (fn, ms) => {
       if (ms === WATCH_INTERVAL_MS) {
         watchTimers.push({ fn, ms, cleared: false });

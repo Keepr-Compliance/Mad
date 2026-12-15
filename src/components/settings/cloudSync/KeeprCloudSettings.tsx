@@ -1,6 +1,6 @@
 /**
- * Settings › Keepr Cloud — BACKLOG-4243 PR-1 (plan §9) and the AI apps row
- * (BACKLOG-4242).
+ * Settings › Keepr Cloud — BACKLOG-4243 PR-1 (plan §9) and the AI apps block
+ * (BACKLOG-4242, BACKLOG-4285).
  *
  * State comes from useKeeprCloudSettings (held by Settings, which also gates
  * the tab). Renders nothing while main reports the section hidden. The switch renders
@@ -13,6 +13,7 @@ import type { UseKeeprCloudSettings } from "./useKeeprCloudSettings";
 import { KEEPR_CLOUD_COPY as C, NOTICE_TEXTS } from "./keeprCloudCopy";
 import { useKeeprCloudRemoved } from "./useKeeprCloudRemoved";
 import { KeeprCloudRemovedDeals } from "./KeeprCloudRemovedDeals";
+import { KeeprAiApps } from "./KeeprAiApps";
 import type { CloudSyncView } from "../../../../electron/types/ipc/window-api-cloud-sync";
 
 function minutesAgo(iso: string | null): string | null {
@@ -273,20 +274,8 @@ export function KeeprCloudSettings({
           </p>
         )}
 
-        <div className="flex items-center justify-between gap-4 rounded-lg border border-[#E6E4DF] bg-white px-5 py-4" data-testid="cloud-ai-apps">
-          <span className="flex flex-col gap-0.5">
-            <span className="text-sm font-semibold text-gray-900">{C.aiAppsTitle}</span>
-            <span className="text-[13px] text-gray-500">{C.aiAppsDescription}</span>
-          </span>
-          <button
-            type="button"
-            className={SOLID_BUTTON}
-            disabled={!view.aiAppsAvailable}
-            onClick={() => void cloud.openAiApps()}
-          >
-            {C.manageAiApps}
-          </button>
-        </div>
+        {/* BACKLOG-4285: connect Claude or ChatGPT here; the portal page stays one menu item away. */}
+        <KeeprAiApps view={view} onManage={() => void cloud.openAiApps()} />
       </div>
 
       <SettingsConfirm

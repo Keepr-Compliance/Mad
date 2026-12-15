@@ -102,6 +102,21 @@ export interface CloudSyncDeleteForGoodResult extends CloudSyncResult {
 
 import type { CloudSyncRemovedOnlineDeal, CloudTodoResult } from "./window-api-cloud-todos";
 
+/** BACKLOG-4285: an AI app the desktop can connect. The renderer sends only this name, never an id or a URL. */
+export type AiAppId = "claude" | "chatgpt";
+
+/** BACKLOG-4285: the answer to `cloud-sync:ai-apps-status`. */
+export interface AiAppsStatus {
+  success: boolean;
+  error?: "signed_out";
+  /** The AI connection: switched on (metadata 200), off (404), or could not be checked. */
+  service: "on" | "off" | "unreachable";
+  /** The address to paste into the app; null unless service is "on". */
+  address: string | null;
+  /** Which apps this user has connected; null when unknown (never read as "not connected"). */
+  connected: Record<AiAppId, boolean> | null;
+}
+
 /** BACKLOG-4273: accepted, or skipped with the reason (off, a pass running, backed off, a pass started < 15 s ago). */
 export type CloudSyncPullNowResult =
   | { accepted: true }
@@ -117,6 +132,15 @@ export interface WindowApiCloudSync {
   /** BACKLOG-4273: a deal was opened; ask main for one cloud pass now (main decides; the answer is for logging). */
   pullNow: () => Promise<CloudSyncPullNowResult>;
   openAiApps: () => Promise<CloudSyncResult>;
+  /**
+   * BACKLOG-4285: the AI apps block. `refreshAddress` false reuses the address main read last (polling); true reads
+   * it again (Settings opened, an app opened).
+   */
+  aiAppsStatus: (args: { refreshAddress: boolean }) => Promise<AiAppsStatus>;
+  /** BACKLOG-4285: disconnect every connection of one app (error "impersonating" during a support session). */
+  aiAppsDisconnect: (args: { app: AiAppId }) => Promise<CloudSyncResult>;
+  /** BACKLOG-4285: open the app's own page where a connector is added. */
+  aiAppsOpen: (args: { app: AiAppId }) => Promise<CloudSyncResult>;
   deleteOnlineNotHere: () => Promise<CloudSyncResult>;
   deleteOldInstalls: () => Promise<CloudSyncResult>;
   /** BACKLOG-4263 PR-4b: "Save this computer's deals again" after its online copy was removed elsewhere. */
