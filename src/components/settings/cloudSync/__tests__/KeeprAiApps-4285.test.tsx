@@ -4,8 +4,9 @@
  * electron/services/cloudSync/aiApps.ts). Fake timers drive the poller.
  */
 import React from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { KeeprAiApps } from "../KeeprAiApps";
+import { useAiApps } from "../useAiApps";
 import { KEEPR_CLOUD_COPY as C } from "../keeprCloudCopy";
 import type { AiAppsStatus, CloudSyncStatus, CloudSyncView } from "../../../../../electron/types/ipc/window-api-cloud-sync";
 
@@ -373,9 +374,48 @@ describe("KeeprAiApps", () => {
     await settle();
     expect(svc.aiAppsDisconnect).toHaveBeenCalledTimes(1);
     expect(confirm).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: C.menuAria("Claude") }));
+    expect(screen.getByRole("menuitem", { name: C.disconnectAria("Claude") })).toBeDisabled();
     await act(async () => {
       finish({ success: true });
     });
     await settle();
+  });
+
+  it("R17 (hook): a second disconnect while one is pending sends nothing", async () => {
+    svc.aiAppsStatus.mockResolvedValue(CLAUDE);
+    svc.aiAppsDisconnect.mockImplementation(() => new Promise(() => undefined));
+    const { result } = renderHook(() => useAiApps(true));
+    await settle();
+    act(() => {
+      void result.current.disconnect("claude");
+    });
+    act(() => {
+      void result.current.disconnect("claude");
+    });
+    await settle();
+    expect(svc.aiAppsDisconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("closing the panel of the only waiting app stops polling", async () => {
+    await mount();
+    await openClaude();
+    await advance(5_000);
+    const at = calls();
+    fireEvent.click(connectBtn("Claude"));
+    await advance(30_000);
+    expect(calls()).toBe(at);
+  });
+
+  it("a focus while waiting reads when the last call is 5 s old or more", async () => {
+    await mount();
+    await advance(10_000);
+    expect(calls()).toBe(1);
+    await openClaude();
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await settle();
+    expect(calls()).toBe(2);
   });
 });
