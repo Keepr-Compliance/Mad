@@ -22,7 +22,10 @@ import * as todoStore from "../db/cloudSyncTodoDbService";
 import * as archive from "../db/cloudSyncDealArchive";
 import * as screens from "../db/cloudSyncTodoScreensDb";
 import type { CloudSyncLocalOffEvent, PassOutcomeEvent } from "../backgroundSync/ports";
+import { aiAppsStatus, disconnectAiApp, openAiApp, probeService, type AiAppsFetch, type ServiceProbe } from "./aiApps";
 import type {
+  AiAppId,
+  AiAppsStatus,
   CloudSyncDeleteForGoodResult,
   CloudSyncPausedReason,
   CloudSyncRemovedDeal,
@@ -58,6 +61,12 @@ export interface CloudSyncServiceDeps {
   /** Opens the portal AI apps page; false when no allowed address. */
   openAiApps: () => Promise<boolean>;
   aiAppsAvailable: () => boolean;
+  /** BACKLOG-4285: GET of the portal's public metadata route (Electron net.fetch). */
+  aiAppsFetch: AiAppsFetch;
+  /** BACKLOG-4285: the allowed portal origin (portalOrigin()), or null. */
+  portalOrigin: () => string | null;
+  /** BACKLOG-4285: opens one of the constant AI app URLs in the browser. */
+  openExternal: (url: string) => Promise<void>;
   setInterval: (fn: () => void, ms: number) => unknown;
   clearInterval: (handle: unknown) => void;
   now?: () => Date;
@@ -912,5 +921,42 @@ export class CloudSyncService {
   async openAiApps(): Promise<CloudSyncResult> {
     const ok = await this.deps.openAiApps();
     return ok ? { success: true } : { success: false, error: "portal_unavailable" };
+  }
+
+  // ------------------------------------------------------------ AI apps (BACKLOG-4285)
+
+  /** The last metadata read, per user; polls reuse it (one read per Settings open and per "Open <app>"). */
+  private aiProbe: { userId: string; probe: ServiceProbe } | null = null;
+
+  private aiAppsDeps() {
+    return {
+      client: this.deps.client,
+      fetch: this.deps.aiAppsFetch,
+      portalOrigin: this.deps.portalOrigin,
+      openExternal: this.deps.openExternal,
+      log: this.deps.log,
+    };
+  }
+
+  async aiAppsStatus(refreshAddress: boolean): Promise<AiAppsStatus> {
+    const userId = await this.actingUser();
+    if (!userId) return { success: false, error: "signed_out", service: "unreachable", address: null, connected: null };
+    const deps = this.aiAppsDeps();
+    const held = this.aiProbe && this.aiProbe.userId === userId && this.aiProbe.probe.service !== "unreachable" ? this.aiProbe.probe : null;
+    const probe = !refreshAddress && held ? held : await probeService(deps);
+    this.aiProbe = { userId, probe };
+    return aiAppsStatus(deps, probe);
+  }
+
+  async aiAppsDisconnect(app: AiAppId): Promise<CloudSyncResult> {
+    const userId = await this.actingUser();
+    if (!userId) return { success: false, error: "signed_out" };
+    return disconnectAiApp(this.aiAppsDeps(), app);
+  }
+
+  async aiAppsOpen(app: AiAppId): Promise<CloudSyncResult> {
+    const userId = await this.actingUser();
+    if (!userId) return { success: false, error: "signed_out" };
+    return openAiApp(this.aiAppsDeps(), app);
   }
 }

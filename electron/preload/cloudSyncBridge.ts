@@ -4,7 +4,7 @@
  */
 import { ipcRenderer } from "electron";
 
-import type { WindowApiCloudSync } from "../types/ipc/window-api-cloud-sync";
+import type { AiAppId, WindowApiCloudSync } from "../types/ipc/window-api-cloud-sync";
 
 export const cloudSyncBridge: WindowApiCloudSync = {
   getView: () => ipcRenderer.invoke("cloud-sync:get-view"),
@@ -15,6 +15,9 @@ export const cloudSyncBridge: WindowApiCloudSync = {
   retry: () => ipcRenderer.invoke("cloud-sync:retry"),
   pullNow: () => ipcRenderer.invoke("cloud-sync:pull-now"),
   openAiApps: () => ipcRenderer.invoke("cloud-sync:open-ai-apps"),
+  aiAppsStatus: (args: { refreshAddress: boolean }) => ipcRenderer.invoke("cloud-sync:ai-apps-status", args),
+  aiAppsDisconnect: (args: { app: AiAppId }) => ipcRenderer.invoke("cloud-sync:ai-apps-disconnect", args),
+  aiAppsOpen: (args: { app: AiAppId }) => ipcRenderer.invoke("cloud-sync:ai-apps-open", args),
   deleteOnlineNotHere: () => ipcRenderer.invoke("cloud-sync:delete-online-not-here"),
   deleteOldInstalls: () => ipcRenderer.invoke("cloud-sync:delete-old-installs"),
   reclaimInstall: () => ipcRenderer.invoke("cloud-sync:reclaim-install"),

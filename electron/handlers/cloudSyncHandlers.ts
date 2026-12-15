@@ -16,6 +16,7 @@ import path from "path";
 import * as Sentry from "@sentry/electron/main";
 import { CloudClient, type RpcTransport } from "../services/cloudSync/cloudClient";
 import { CloudSyncService } from "../services/cloudSync/cloudSyncService";
+import { isAiAppId } from "../services/cloudSync/aiApps";
 import { CloudTodoScreens } from "../services/cloudSync/todoScreens";
 import { sendToMainWindow } from "../windowRegistry";
 import { notifyChecklistsChanged } from "../services/submissionChecklistPull";
@@ -32,7 +33,7 @@ import { onSessionChanged } from "../services/authEvents";
 import { getDeviceId } from "../services/deviceService";
 import logService from "../services/logService";
 import { recordDealRestoreAuditSync } from "../services/cloudSync/restoreAudit";
-import { portalUrl } from "../utils/portalUrl";
+import { portalOrigin, portalUrl } from "../utils/portalUrl";
 import { isStrictFeatureAllowed } from "./featureGateHandlers";
 import { BackgroundSyncScheduler } from "../services/backgroundSync/backgroundSyncScheduler";
 import { cloudOnHereRow, sessionUserRow } from "../services/backgroundSync/backgroundSyncGate";
@@ -68,6 +69,10 @@ export const CLOUD_SYNC_CHANNELS = [
   "cloud-sync:retry",
   "cloud-sync:pull-now",
   "cloud-sync:open-ai-apps",
+  // BACKLOG-4285: the AI apps block (Settings › Keepr Cloud).
+  "cloud-sync:ai-apps-status",
+  "cloud-sync:ai-apps-disconnect",
+  "cloud-sync:ai-apps-open",
   "cloud-sync:delete-online-not-here",
   "cloud-sync:delete-old-installs",
   "cloud-sync:reclaim-install",
@@ -149,6 +154,19 @@ export function registerCloudSyncHandlers(service: CloudSyncService): void {
   // BACKLOG-4273: a deal was opened. No arguments: the pass is the scheduled pass, never scoped or forced.
   ipcMain.handle("cloud-sync:pull-now", () => service.requestPull());
   ipcMain.handle("cloud-sync:open-ai-apps", () => service.openAiApps());
+  // BACKLOG-4285: the renderer sends an app name ("claude" | "chatgpt") or a boolean, never an id or a URL.
+  ipcMain.handle("cloud-sync:ai-apps-status", (_event, args: unknown) => {
+    const r = (args as { refreshAddress?: unknown } | null)?.refreshAddress;
+    return service.aiAppsStatus(r !== false);
+  });
+  ipcMain.handle("cloud-sync:ai-apps-disconnect", (_event, args: unknown) => {
+    const app = (args as { app?: unknown } | null)?.app;
+    return isAiAppId(app) ? service.aiAppsDisconnect(app) : { success: false, error: "invalid_input" };
+  });
+  ipcMain.handle("cloud-sync:ai-apps-open", (_event, args: unknown) => {
+    const app = (args as { app?: unknown } | null)?.app;
+    return isAiAppId(app) ? service.aiAppsOpen(app) : { success: false, error: "invalid_input" };
+  });
   ipcMain.handle("cloud-sync:delete-online-not-here", () => service.deleteOnlineNotHere());
   ipcMain.handle("cloud-sync:delete-old-installs", () => service.deleteOldInstalls());
   ipcMain.handle("cloud-sync:reclaim-install", () => service.reclaimInstall());
@@ -390,6 +408,10 @@ function installCloudSyncUnguarded(): CloudSyncService {
       }
     },
     aiAppsAvailable: () => portalUrl("aiApps") !== null,
+    // BACKLOG-4285: net.fetch is read at call time (never at install, where a test's electron mock lacks it).
+    aiAppsFetch: (url, init) => net.fetch(url, init),
+    portalOrigin: () => portalOrigin(),
+    openExternal: (url) => shell.openExternal(url),
     setInterval: (fn, ms) => setInterval(fn, ms),
     clearInterval: (handle) => clearInterval(handle as NodeJS.Timeout),
     log,

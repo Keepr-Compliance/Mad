@@ -14,6 +14,10 @@ import type { CloudSyncView } from "../../../../../electron/types/ipc/window-api
 jest.mock("@/services/cloudSyncService", () => ({
   __esModule: true,
   default: {
+    // BACKLOG-4285: the AI apps block inside the section (plain functions: survive mock resets).
+    aiAppsStatus: async () => ({ success: true, service: "on", address: "https://app.keeprcompliance.com/api/mcp", connected: { claude: false, chatgpt: false } }),
+    aiAppsDisconnect: async () => ({ success: true }),
+    aiAppsOpen: async () => ({ success: true }),
     listRemovedDeals: jest.fn(),
     listRemovedOnline: jest.fn(),
     getView: jest.fn(),
