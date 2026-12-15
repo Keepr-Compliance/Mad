@@ -188,7 +188,7 @@ describe("KeeprAiApps", () => {
     await settle();
     expect(calls()).toBeGreaterThanOrEqual(1);
     expect(connectBtn("Claude").hasAttribute("disabled")).toBe(false);
-    expect(screen.queryByText(C.aiChecking)).toBeNull();
+    expect(screen.queryByText(C.checking)).toBeNull();
   });
 
   it("R6: unmount stops polling", async () => {

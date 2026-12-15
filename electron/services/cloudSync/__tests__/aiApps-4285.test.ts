@@ -22,6 +22,7 @@ import {
   aiAppsStatus,
   disconnectAiApp,
   METADATA_BODY_CAP,
+  METADATA_TIMEOUT_MS,
   openAiApp,
   probeService,
   validateResource,
@@ -118,6 +119,33 @@ describe("M2: 404 is off; any other failure is unreachable", () => {
     const h = harness({ origin: null });
     expect((await probeService(h.deps)).service).toBe("off");
     expect(h.fetchCalls).toHaveLength(0);
+  });
+});
+
+describe("M2b: a metadata fetch that never answers is unreachable after the timeout", () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("settles only when its abort signal fires; after 10 s the probe is unreachable", async () => {
+    jest.useFakeTimers();
+    const h = harness();
+    const deps: AiAppsDeps = {
+      ...h.deps,
+      fetch: (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        }),
+    };
+    let result: unknown;
+    const p = probeService(deps).then((r) => {
+      result = r;
+    });
+    await jest.advanceTimersByTimeAsync(METADATA_TIMEOUT_MS - 1);
+    expect(result).toBeUndefined();
+    await jest.advanceTimersByTimeAsync(1);
+    await p;
+    expect(result).toEqual({ service: "unreachable", address: null });
   });
 });
 
