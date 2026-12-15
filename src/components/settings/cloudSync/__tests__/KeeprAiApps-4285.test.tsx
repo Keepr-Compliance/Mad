@@ -124,6 +124,28 @@ describe("KeeprAiApps", () => {
     expect(calls()).toBe(4);
   });
 
+  it("R3b: after Connected then Disconnect, the row shows Connect with its panel closed", async () => {
+    await mount();
+    await openClaude();
+    svc.aiAppsStatus.mockResolvedValue(CLAUDE);
+    await advance(5_000);
+    expect(screen.getByTestId("ai-app-claude-status")).toHaveTextContent(C.connected);
+    fireEvent.click(screen.getByRole("button", { name: C.menuAria("Claude") }));
+    fireEvent.click(screen.getByRole("menuitem", { name: C.disconnectAria("Claude") }));
+    svc.aiAppsStatus.mockResolvedValue(NONE);
+    fireEvent.click(screen.getByRole("button", { name: C.disconnectButton }));
+    await settle();
+    expect(connectBtn("Claude")).toBeEnabled();
+    expect(screen.queryByTestId("ai-app-claude-panel")).toBeNull();
+  });
+
+  it("SF-1 (renderer): the first call and the first call after Open read the address; other polls reuse it", async () => {
+    await mount();
+    await openClaude();
+    await advance(10_000);
+    expect(svc.aiAppsStatus.mock.calls.map((c) => c[0])).toEqual([true, true, false]);
+  });
+
   it("R4: no polling without waiting (panel closed, or open without Open) over 120 s", async () => {
     await mount();
     await advance(120_000);

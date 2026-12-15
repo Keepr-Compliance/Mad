@@ -140,6 +140,12 @@ export function useAiApps(enabled: boolean): UseAiApps {
         for (const app of prev) if (connected[app]) next = without(next, app);
         return next;
       });
+      // A connected app's panel closes (a later Disconnect shows the Connect button, not the old panel).
+      setPanels((prev) => {
+        let next = prev;
+        for (const app of prev) if (connected[app]) next = without(next, app);
+        return next;
+      });
     }
     if (rereadAfter.current) {
       rereadAfter.current = false;
