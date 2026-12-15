@@ -167,6 +167,30 @@ describe("KeeprAiApps", () => {
     expect(calls()).toBe(at);
   });
 
+  it("R5b: the 10 minutes count from the LAST press of Open", async () => {
+    await mount();
+    await openClaude();
+    await advance(480_000);
+    fireEvent.click(screen.getByRole("button", { name: C.openApp("Claude") }));
+    await settle();
+    await advance(300_000);
+    expect(waitingLine("Claude")).not.toBeNull();
+    await advance(300_000);
+    expect(waitingLine("Claude")).toBeNull();
+  });
+
+  it("R6b: under StrictMode (as production renders) the status answer is applied", async () => {
+    render(
+      <React.StrictMode>
+        <KeeprAiApps view={VIEW} onManage={jest.fn()} />
+      </React.StrictMode>,
+    );
+    await settle();
+    expect(calls()).toBeGreaterThanOrEqual(1);
+    expect(connectBtn("Claude").hasAttribute("disabled")).toBe(false);
+    expect(screen.queryByText(C.aiChecking)).toBeNull();
+  });
+
   it("R6: unmount stops polling", async () => {
     const { unmount } = await mount();
     await openClaude();
