@@ -25,6 +25,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REL = 'supabase/tests/backlog-4263-prod'
 LIVE = os.path.join(HERE, 'apply-order.txt')
 FROZEN = os.path.join(HERE, 'apply-order-2.50.txt')
+# FROZEN_MD5 must never move: a different md5 means the shipped 2.50 runbook changed. The kits' own 39-row pins
+# (backlog-4272-held-prod, backlog-4272-rehearsal) are the second layer; neither is to be loosened.
 FROZEN_MD5 = 'c665b9331237ad1b9d768d7dfce1d658'
 FROZEN_ROWS = 39
 FROZEN_LINES = (8, 46)
@@ -71,8 +73,8 @@ def problems(live, frozen, frozen_md5=FROZEN_MD5):
 
 
 def check():
-    live = open(LIVE, encoding='utf-8').read()
-    frozen = open(FROZEN, encoding='utf-8').read()
+    live = open(LIVE, encoding='utf-8', newline='').read()
+    frozen = open(FROZEN, encoding='utf-8', newline='').read()
     bad, n = problems(live, frozen)
     print('\n'.join(bad) if bad else
           f'check: OK; apply-order-2.50.txt md5 {FROZEN_MD5}, {FROZEN_ROWS} rows at lines {FROZEN_LINES[0]}-{FROZEN_LINES[1]}; '
@@ -81,7 +83,7 @@ def check():
 
 
 def selftest(green_ok=False):
-    frozen = open(FROZEN, encoding='utf-8').read()
+    frozen = open(FROZEN, encoding='utf-8', newline='').read()
     fl = frozen.split('\n')
     row = lambda v: f'{v} | {v}_x.sql | {"0" * 32} | transport_lock_timeout: true | postcheck: - | creates: (none at top level)'
     first_row, last_row = fl[FROZEN_LINES[0] - 1], fl[FROZEN_LINES[1] - 1]
@@ -99,7 +101,7 @@ def selftest(green_ok=False):
     mid = '\n'.join(fl[:20] + [row('20261117120001')] + fl[20:])
     cases = [
         # (name, live, frozen, frozen pin or None for the real one, expect OK)
-        ('the files as they are', open(LIVE, encoding='utf-8').read(), frozen, None, True),
+        ('the files as they are', open(LIVE, encoding='utf-8', newline='').read(), frozen, None, True),
         ('live equal to frozen', frozen, frozen, None, True),
         ('one later row appended', frozen + row(later) + '\n', frozen, None, True),
         ('three later rows appended, rising', frozen + ''.join(row(str(int(later) + i)) + '\n' for i in range(3)), frozen, None, True),
@@ -119,6 +121,9 @@ def selftest(green_ok=False):
          '\n'.join(fl[:FROZEN_LINES[1] - 1] + fl[FROZEN_LINES[1]:]), '\n'.join(fl[:FROZEN_LINES[1] - 1] + fl[FROZEN_LINES[1]:]),
          md5('\n'.join(fl[:FROZEN_LINES[1] - 1] + fl[FROZEN_LINES[1]:])), False),
         ('live file missing its last newline', frozen + row(later), frozen, None, False),
+        # the files are read with newline='' (bytes as on disk): a CRLF copy is a different file
+        ('live file with CRLF line ends', frozen.replace('\n', '\r\n'), frozen, None, False),
+        ('both files with CRLF line ends (pin unchanged)', frozen.replace('\n', '\r\n'), frozen.replace('\n', '\r\n'), None, False),
     ]
     if green_ok:
         cases[6] = cases[6][:4] + (True,)

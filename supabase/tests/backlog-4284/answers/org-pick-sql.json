@@ -1,0 +1,21 @@
+{
+  "about": "public._mcp_pick_org_from on every case of org-pick-corpus.json, from a rolled-back hosted-test call (harness-4284-controls.sql).",
+  "cases": {
+    "a NULL created_at sorts after every date": "a2",
+    "a personal organization joined earlier loses to a brokerage": "a1",
+    "a suspended brokerage membership is not picked; the active personal one is": "b1",
+    "all personal: the earliest": "b2",
+    "no membership rows: no organization": null,
+    "one brokerage": "a1",
+    "only memberships that are not active: no organization": null,
+    "same created_at, member ids differ only in a hex letter: uuid order, not number order": "a2",
+    "time zones: the instant decides, not the text": "a1",
+    "two NULL created_at: the lower member id wins": "a2",
+    "two brokerages, same created_at, the lower member id listed first: still the lower member id": "a3",
+    "two brokerages, same created_at: the lower member id wins": "a2",
+    "two brokerages: the earlier membership wins, whatever the order rows are stored in": "a2",
+    "unassigned, expired and 'Active' (other case) are not active": "b1"
+  },
+  "migration_md5": "1fa6cae9f6aac211f1f64fe14a83695b",
+  "pick_from_md5": "8ffdc0279d06ca0ea1deb88ad7a67ec6"
+}

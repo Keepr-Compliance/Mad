@@ -997,7 +997,7 @@
   },
   "measured_policy_source": {
     "file": "supabase/tests/backlog-4263-prod/gen.py",
-    "md5": "e53fd45555c40d1cdde0fabba8df5ada",
+    "md5": "da0e20e28458128b9de2080c84d08455",
     "policies": {
       "cloud_message_files.cloud_message_files_select_own": {
         "cmd": "r",

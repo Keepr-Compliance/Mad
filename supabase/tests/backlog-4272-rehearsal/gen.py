@@ -194,7 +194,7 @@ def load():
     """every input, checked; returns the model dict"""
     ao_text = rd(AO)
     rows = parse_apply_order(ao_text)
-    need(len(rows) == 39 and rows[0]['line'] == 8 and rows[-1]['line'] == 46, 'apply-order.txt: 39 rows at lines 8-46', len(rows))
+    need(len(rows) == 39 and rows[0]['line'] == 8 and rows[-1]['line'] == 46, 'apply-order-2.50.txt (the frozen 2.50 copy): 39 rows at lines 8-46', len(rows))
     by_line = {r['line']: r for r in rows}
     for r in rows:
         mig = 'supabase/migrations/' + r['file']
