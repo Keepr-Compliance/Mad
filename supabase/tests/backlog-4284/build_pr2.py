@@ -103,6 +103,10 @@ OP_CAP = "    IF v_nitems > public._cloud_attach_max_items() THEN               
 OP_LOCK = "    IF public._cloud_todo_deal_locked(p_owner, d.id) THEN                                       /*ATTACH:locked*/"
 OP_VIS = "    IF NOT EXISTS (SELECT 1 FROM public._mcp_templates_visible(p_owner) v WHERE v.template_id = v_tpl) THEN   /*ATTACH:visible*/"
 CALL = '_mcp_todo_call'
+PRE_EXISTS_FILTER = ("             AND x.removed_at IS NULL AND x.purged_at IS NULL\n"
+                     "           ORDER BY x.created_at, x.id LIMIT 1;                                                    /*PRE:exists*/")
+OP_EXISTS_FILTER = ("     WHERE x.cloud_deal_id = d.id AND x.template_id = v_tpl::text AND x.removed_at IS NULL AND x.purged_at IS NULL\n"
+                    "     ORDER BY x.created_at, x.id LIMIT 1;                                                      /*ATTACH:exists*/")
 OP = '_cloud_todo_apply_op'
 PR1 = b1.MUTATIONS
 
@@ -189,6 +193,14 @@ MUTATIONS = {
                     'a template with no items left to the core (N = 0)', ['C_empty_template']),
     'W_out_bytes': ([('_mcp_checklist_out', "THEN jsonb_build_object('items_omitted', true)   /*OUT:bytes*/", "AND false THEN NULL")],
                     'the answer frame keeps 200 long items (frame size)', ['C_frame_multibyte_omitted']),
+    'W_out_no_removed': ([('_mcp_checklist_out', "           'removed', c.removed_at IS NOT NULL OR d.removed_at IS NOT NULL)                         /*OUT:removed*/",
+                           "           'removed', false)")],
+                         'the answer never says removed (S1)', ['C2c_replay_after_remove', 'C2c_replay_after_deal_removed']),
+    'W_pre_exists_any': ([(CALL, PRE_EXISTS_FILTER, PRE_EXISTS_FILTER.replace('AND x.removed_at IS NULL AND x.purged_at IS NULL', 'AND x.purged_at IS NULL'))],
+                         'the pre-check counts a removed checklist as exists (S1)', ['C2d_reattach_after_remove']),
+    'W_op_exists_any': ([(CALL, PRE_EXISTS_FILTER, PRE_EXISTS_FILTER.replace('AND x.removed_at IS NULL AND x.purged_at IS NULL', 'AND x.purged_at IS NULL')),
+                         (OP, OP_EXISTS_FILTER, OP_EXISTS_FILTER.replace('AND x.removed_at IS NULL AND x.purged_at IS NULL', 'AND x.purged_at IS NULL'))],
+                        'the op counts a removed checklist as exists (pre-check filter also off) (S1)', ['C2d_reattach_after_remove']),
     'W_exists_status_off': ([(CALL, EXISTS_GROUP, EXISTS_GROUP_OLD)],
                             'exists from the core (the race) answered as an error (C11b race)', ['C11b_race_exists']),
 }
@@ -201,7 +213,7 @@ CALLS_WIDE_2026_12_16 = {
     'mut-f': ['W_hpar_no_label', 'W_ai_only_off', 'W_empty_off', 'W_out_bytes', 'W_exists_status_off'],
 }
 # the narrow split (2026-12-16, after the wide sitting at 1a900a37b): at most 3 units per call, in the wide order
-_ORDER = [m for ms in CALLS_WIDE_2026_12_16.values() for m in ms]
+_ORDER = [m for ms in CALLS_WIDE_2026_12_16.values() for m in ms] + ['W_out_no_removed', 'W_pre_exists_any', 'W_op_exists_any']
 CALLS = {f'mut-{chr(ord("a") + i)}': _ORDER[3 * i:3 * i + 3] for i in range((len(_ORDER) + 2) // 3)}
 EXPECT = {k: v[2] for k, v in MUTATIONS.items()}
 
@@ -326,7 +338,7 @@ FIXTURES_HEAVY = r"""-- the large templates (only in calls whose checks use them
 -- as an editor's direct INSERT can
 DO $fxh$
 BEGIN
-  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['T_200', 'T_201', 'T_bown_big', 'T_mb', 'T_150a', 'T_150b', 'T_50', 'T_100']) x;
+  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['T_200', 'T_201', 'T_bown_big', 'T_mb', 'T_150a', 'T_150b', 'T_50', 'T_50b', 'T_100']) x;
   SET LOCAL session_replication_role = replica;
   INSERT INTO public.checklist_templates (id, organization_id, name, sort_order, owner_user_id) VALUES
     (pg_temp.f('T_200'), pg_temp.f('O'), 'KT4284 two hundred', 10, NULL),
@@ -336,10 +348,11 @@ BEGIN
     (pg_temp.f('T_150a'), pg_temp.f('O'), 'KT4284 150 a', 16, NULL),
     (pg_temp.f('T_150b'), pg_temp.f('O'), 'KT4284 150 b', 17, NULL),
     (pg_temp.f('T_50'), pg_temp.f('O'), 'KT4284 fifty', 18, NULL),
-    (pg_temp.f('T_100'), pg_temp.f('O'), 'KT4284 one hundred', 19, NULL);
+    (pg_temp.f('T_100'), pg_temp.f('O'), 'KT4284 one hundred', 19, NULL),
+    (pg_temp.f('T_50b'), pg_temp.f('O'), 'KT4284 fifty b', 20, NULL);
   INSERT INTO public.checklist_template_items (template_id, title, is_required, sort_order)
   SELECT pg_temp.f(v.k), 'Step ' || g, g % 3 = 0, g FROM (VALUES ('T_200', 200), ('T_201', 201), ('T_bown_big', 201), ('T_150a', 150),
-    ('T_150b', 150), ('T_50', 50), ('T_100', 100)) v(k, n), generate_series(1, v.n) g;
+    ('T_150b', 150), ('T_50', 50), ('T_50b', 50), ('T_100', 100)) v(k, n), generate_series(1, v.n) g;
   INSERT INTO public.checklist_template_items (template_id, title, is_required, sort_order)
   SELECT pg_temp.f('T_mb'), repeat(chr(128512), 300), false, g FROM generate_series(1, 200) g;
   SET LOCAL session_replication_role = origin;
@@ -412,6 +425,37 @@ CHECK_BODIES = [
       b := pg_temp.att('KA3', 'dD', 'T_brok', NULL);
       s2 := pg_temp.snap('A');
 {P('C2b_exists_no_write', "b ->> 'ok' = 'true' AND b -> 'result' ->> 'status' = 'exists' AND b -> 'result' -> 'checklist' ->> 'checklist_id' = a -> 'result' -> 'checklist' ->> 'checklist_id' AND pg_temp.zero(s1, s2) AND pg_temp.last_log('KA3') = pg_temp.lg('attach_template', 'ok', 0)", "jsonb_build_object('b', b, 'd', pg_temp.dd(s1, s2), 'log', pg_temp.last_log('KA3'))")}"""),
+    # C2c: a replay after the checklist (or its deal) is removed returns the kept answer, marked removed; nothing written.
+    # The desktop removes a checklist with a push 'remove' of entity checklist (cloud_todo_push); a deal with
+    # cloud_delete_deal (the desktop's deal removal, 20261203100000:701-730, a soft removal).
+    chk(A, f"""      a := pg_temp.att('KA3', 'dD', 'T_brok', 'req-c2c');
+      x := (a -> 'result' -> 'checklist' ->> 'checklist_id')::uuid;
+      c := pg_temp.push('A', 'IA', jsonb_build_array(jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'remove', 'entity', 'checklist', 'id', x, 'deal_id', pg_temp.s('dD'))));
+      s1 := pg_temp.snap('A');
+      b := pg_temp.att('KA3', 'dD', 'T_brok', 'req-c2c');
+      s2 := pg_temp.snap('A');
+{P('C2c_replay_after_remove', "a -> 'result' ->> 'status' = 'added' AND a -> 'result' -> 'checklist' ->> 'removed' = 'false' AND c -> 'results' -> 0 ->> 'status' = 'removed' AND b ->> 'ok' = 'true' AND b -> 'result' ->> 'status' = 'added' AND b -> 'result' -> 'checklist' ->> 'checklist_id' = x::text AND b -> 'result' -> 'checklist' ->> 'removed' = 'true' AND pg_temp.zero(s1, s2)", "jsonb_build_object('a', a, 'c', c, 'b', b, 'd', pg_temp.dd(s1, s2))")}
+      a := pg_temp.att('KA3', 'dD', 'T_own', 'req-c2c-deal');
+      c := pg_temp.as_user('A', format('SELECT public.cloud_delete_deal(%L::uuid, %L::uuid)', pg_temp.s('A'), pg_temp.s('dD')));
+      s1 := pg_temp.snap('A');
+      b := pg_temp.att('KA3', 'dD', 'T_own', 'req-c2c-deal');
+      s2 := pg_temp.snap('A');
+{P('C2c_replay_after_deal_removed', "a -> 'result' ->> 'status' = 'added' AND c ->> 'ok' = 'true' AND b ->> 'ok' = 'true' AND b -> 'result' ->> 'status' = 'added' AND b -> 'result' -> 'checklist' ->> 'checklist_id' = a -> 'result' -> 'checklist' ->> 'checklist_id' AND b -> 'result' -> 'checklist' ->> 'removed' = 'true' AND pg_temp.zero(s1, s2)", "jsonb_build_object('a', a, 'c', c, 'b', b, 'd', pg_temp.dd(s1, s2))")}"""),
+    # C2d: after the removal, a new request_id (and, separately, a call with none) adds a second, live checklist with
+    # every item; the removed one is untouched
+    chk(A + " r1 jsonb; b2 jsonb;", f"""      a := pg_temp.att('KA3', 'dD', 'T_brok', 'req-c2d-1');
+      x := (a -> 'result' -> 'checklist' ->> 'checklist_id')::uuid;
+      c := pg_temp.push('A', 'IA', jsonb_build_array(jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'remove', 'entity', 'checklist', 'id', x, 'deal_id', pg_temp.s('dD'))));
+      BEGIN
+        b := pg_temp.att('KA3', 'dD', 'T_brok', 'req-c2d-2');
+        y := (b -> 'result' -> 'checklist' ->> 'checklist_id')::uuid;
+        r1 := jsonb_build_object('b', b, 'live', (SELECT count(*) FROM public.cloud_deal_checklists z WHERE z.cloud_deal_id = pg_temp.f('dD') AND z.template_id = pg_temp.s('T_brok') AND z.removed_at IS NULL),
+                'items', (SELECT count(*) FROM public.cloud_deal_checklist_items z WHERE z.cloud_checklist_id = y), 'new_id', y IS DISTINCT FROM x);
+        RAISE EXCEPTION 'undo-inner';
+      EXCEPTION WHEN OTHERS THEN IF SQLERRM <> 'undo-inner' THEN RAISE; END IF;
+      END;
+      b2 := pg_temp.att('KA3', 'dD', 'T_brok', NULL);
+{P('C2d_reattach_after_remove', "c -> 'results' -> 0 ->> 'status' = 'removed' AND r1 -> 'b' -> 'result' ->> 'status' = 'added' AND (r1 ->> 'new_id')::boolean AND (r1 ->> 'live')::int = 1 AND (r1 ->> 'items')::int = 3 AND b2 -> 'result' ->> 'status' = 'added' AND b2 -> 'result' -> 'checklist' ->> 'checklist_id' <> x::text AND b2 -> 'result' -> 'checklist' ->> 'removed' = 'false' AND (SELECT z.removed_at IS NOT NULL FROM public.cloud_deal_checklists z WHERE z.id = x) AND (SELECT count(*) FROM public.cloud_deal_checklist_items z WHERE z.cloud_checklist_id = x) = 3", "jsonb_build_object('c', c, 'r1', r1, 'b2', b2)")}"""),
     NOTFOUND('C3b_other_members_template', 'KA3', 'dD', 'T_bown', 'A'),
     chk(A, f"""      s0 := pg_temp.snap('A');
       a := pg_temp.core('A', 'ai_app', 'KA3', pg_temp.op_attach('dD', 'T_bown'));
@@ -494,7 +538,9 @@ CHECK_BODIES = [
       s0 := pg_temp.snap('A');
       a := pg_temp.att('KA3', 'dD', 'T_brok', NULL);
       s1 := pg_temp.snap('A');
-{P('C10_history_fault_all_or_nothing', "a ->> 'error' = 'error' AND (pg_temp.dd(s0, s1) - 'tw' - 'at') = (pg_temp.dz(0, 0, 0, 0, 0, 0) - 'tw' - 'at') AND s0 -> 'head' IS NOT DISTINCT FROM s1 -> 'head' AND pg_temp.cl_count('dD', 'T_brok') = 0 AND pg_temp.last_log('KA3') ->> 'outcome' = 'error'", "jsonb_build_object('a', a, 'd', pg_temp.dd(s0, s1), 'log', pg_temp.last_log('KA3'))")}"""),
+{P('C10_history_fault_all_or_nothing', "a ->> 'error' = 'error' AND (pg_temp.dd(s0, s1) - 'tw' - 'at') = (pg_temp.dz(0, 0, 0, 0, 0, 0) - 'tw' - 'at') AND s0 -> 'head' IS NOT DISTINCT FROM s1 -> 'head' AND pg_temp.cl_count('dD', 'T_brok') = 0 AND pg_temp.last_log('KA3') ->> 'outcome' = 'error'", "jsonb_build_object('a', a, 'd', pg_temp.dd(s0, s1), 'log', pg_temp.last_log('KA3'))")}
+      -- known limit, row 18c5676e S2: the counters are taken before the write block, so a failed write keeps them (N and 1)
+{P('C10_counters_known_limit', "a ->> 'error' = 'error' AND (pg_temp.dd(s0, s1) ->> 'tw')::int = 3 AND (pg_temp.dd(s0, s1) ->> 'at')::int = 1", "pg_temp.dd(s0, s1)")}"""),
     # C11: the day counter takes N
     chk(A, f"""      s0 := pg_temp.snap('A');
       a := pg_temp.att('KA3', 'dD', 'T_200', NULL);
@@ -700,27 +746,29 @@ END
 $prefill$;
 CREATE TEMP TABLE t_time (k text PRIMARY KEY, v jsonb) ON COMMIT DROP;
 """
-TIME_STEP = r"""-- the measured attach, as postgres (no role limit), the whole tool path under EXPLAIN (ANALYZE, BUFFERS)
-DO $step$
+TIME_STEP = r"""-- the measured attach @RUN@, as postgres (no role limit), the whole tool path under EXPLAIN (ANALYZE, BUFFERS)
+DO $step@RUN@$
 DECLARE plan jsonb; t0 timestamptz := clock_timestamp(); after jsonb;
 BEGIN
-  INSERT INTO pg_temp.t_stamp VALUES ('tx_start_to_step_ms', to_jsonb(round(extract(epoch FROM clock_timestamp() - now()) * 1000)));
+  INSERT INTO pg_temp.t_stamp VALUES ('@RUN@_tx_start_to_step_ms', to_jsonb(round(extract(epoch FROM clock_timestamp() - now()) * 1000))),
+    ('@RUN@_session_age_ms', to_jsonb(round(extract(epoch FROM clock_timestamp() - (SELECT a.backend_start FROM pg_catalog.pg_stat_activity a WHERE a.pid = pg_backend_pid())) * 1000)));
   EXECUTE format('EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT public.mcp_attach_template(%L, %L::bytea, %L, %L, %L, NULL)',
                  pg_temp.secret(), pg_temp.dg('KA3'), pg_temp.res(), pg_temp.s('dD'), pg_temp.s('@TPL@')) INTO plan;
   after := jsonb_build_object('items_after', (SELECT count(*) FROM public.cloud_deal_checklist_items t WHERE t.cloud_deal_id = pg_temp.f('dD')),
                               'log', pg_temp.last_log('KA3'));
-  INSERT INTO pg_temp.t_time VALUES ('run', jsonb_build_object('wall_ms', round(extract(epoch FROM clock_timestamp() - t0) * 1000),
+  INSERT INTO pg_temp.t_time VALUES ('@RUN@', jsonb_build_object('template', '@TPL@', 'wall_ms', round(extract(epoch FROM clock_timestamp() - t0) * 1000),
     'execution_ms', plan -> 0 -> 'Execution Time', 'planning_ms', plan -> 0 -> 'Planning Time',
     'shared_hit', plan -> 0 -> 'Plan' -> 'Shared Hit Blocks', 'shared_read', plan -> 0 -> 'Plan' -> 'Shared Read Blocks',
     'temp_read', plan -> 0 -> 'Plan' -> 'Temp Read Blocks', 'after', after));
 END
-$step$;
+$step@RUN@$;
 """
 TIME_END = r"""DO $tend$
 BEGIN
   RAISE EXCEPTION 'TIME-ANSWER %', jsonb_build_object('kind', '@KIND@', 'size', @SIZE@, 'migration_md5', '@MIG1@', 'write_side_md5', '@MIG2@',
     'session_started', (SELECT backend_start FROM pg_catalog.pg_stat_activity WHERE pid = pg_backend_pid()), 'at', clock_timestamp(),
     'run', (SELECT v FROM pg_temp.t_time WHERE k = 'run'),
+    'run2', (SELECT v FROM pg_temp.t_time WHERE k = 'run2'),
     'stamps', (SELECT jsonb_object_agg(k, v) FROM pg_temp.t_stamp))::text;
 END
 $tend$;
@@ -728,7 +776,8 @@ $tend$;
 CAP_ANON = r"""CREATE FUNCTION pg_temp.cap_anon() RETURNS void LANGUAGE plpgsql AS $h$
 DECLARE r jsonb; t0 timestamptz := clock_timestamp();
 BEGIN
-  INSERT INTO pg_temp.t_stamp VALUES ('tx_start_to_step_ms', to_jsonb(round(extract(epoch FROM clock_timestamp() - now()) * 1000)));
+  INSERT INTO pg_temp.t_stamp VALUES ('tx_start_to_step_ms', to_jsonb(round(extract(epoch FROM clock_timestamp() - now()) * 1000))),
+    ('session_age_ms', to_jsonb(round(extract(epoch FROM clock_timestamp() - (SELECT a.backend_start FROM pg_catalog.pg_stat_activity a WHERE a.pid = pg_backend_pid())) * 1000)));
   -- pg_temp.att -> pg_temp.tool -> pg_temp.call_as(NULL, ..., 'anon'): SET LOCAL ROLE anon (build.py HELPERS)
   r := pg_temp.att('KA3', 'dD', 'T_200', NULL);
   INSERT INTO pg_temp.t_time VALUES ('run', jsonb_build_object('wall_ms', round(extract(epoch FROM clock_timestamp() - t0) * 1000),
@@ -739,7 +788,8 @@ END $h$;
 LIST_COLD = r"""CREATE FUNCTION pg_temp.list_cold() RETURNS void LANGUAGE plpgsql AS $h$
 DECLARE r jsonb; t0 timestamptz := clock_timestamp();
 BEGIN
-  INSERT INTO pg_temp.t_stamp VALUES ('tx_start_to_step_ms', to_jsonb(round(extract(epoch FROM clock_timestamp() - now()) * 1000)));
+  INSERT INTO pg_temp.t_stamp VALUES ('tx_start_to_step_ms', to_jsonb(round(extract(epoch FROM clock_timestamp() - now()) * 1000))),
+    ('session_age_ms', to_jsonb(round(extract(epoch FROM clock_timestamp() - (SELECT a.backend_start FROM pg_catalog.pg_stat_activity a WHERE a.pid = pg_backend_pid())) * 1000)));
   r := pg_temp.lst('KA3', true, NULL);
   INSERT INTO pg_temp.t_time VALUES ('run', jsonb_build_object('wall_ms', round(extract(epoch FROM clock_timestamp() - t0) * 1000),
     'ok', r ->> 'ok', 'error', r ->> 'error', 'returned', r -> 'result' -> 'page' -> 'returned', 'bytes', octet_length(r::text),
@@ -749,12 +799,16 @@ END $h$;
 """
 LIMIT = '-- limit: the fixtures and the pre-fill run in this same session and transaction before the measured step, so the number is not the first\n-- call of a new session against committed rows; that is measured later, on committed rows.\n'
 TIME_SIZES = {50: 'T_50', 100: 'T_100', 200: 'T_200'}
+# the second measured attach (steady cost): a 50-item template other than the first
+TIME_SECOND = {50: 'T_50b', 100: 'T_50', 200: 'T_50'}
 
 
 def time_call(size):
     return (HEAD + f"-- timing: a {size}-item attach on a deal of 300 items, as postgres under EXPLAIN (ANALYZE, BUFFERS); send in a new session after"
-            f" at least 15 minutes idle, three times (plan section 6)\n" + LIMIT
-            + body_common() + TIME_FX + TIME_STEP.replace('@TPL@', TIME_SIZES[size])
+            f" at least 15 minutes idle, three times (plan section 6); then a second measured attach of a 50-item template ({TIME_SECOND[size]})\n"
+            f"-- in the same session (run2), to separate first-execution cost from steady cost\n" + LIMIT
+            + body_common() + TIME_FX + TIME_STEP.replace('@TPL@', TIME_SIZES[size]).replace('@RUN@', 'run')
+            + TIME_STEP.replace('@TPL@', TIME_SECOND[size]).replace('@RUN@', 'run2')
             + TIME_END.replace('@KIND@', 'explain').replace('@SIZE@', str(size)).replace('@MIG1@', b1.MIG_MD5).replace('@MIG2@', MIG2_MD5))
 
 

@@ -225,6 +225,25 @@ def cap_anon_verdict(ans):
     return 'GREEN', f'{ms} ms < {ANON_LIMIT_MS} ms', within
 
 
+def explain_verdict(ans):
+    """('GREEN' | 'RED', reasons): an explain timing answer counts only when both measured attaches really wrote: run (the
+    file's size N) leaves 300 + N items on the deal and logs ok with rows N + 1; run2 (a 50-item template) leaves 300 + N + 50
+    and logs ok with rows 51"""
+    if ans is None:
+        return 'RED', ['no TIME-ANSWER (did the call commit?)']
+    size = ans.get('size')
+    bad = []
+    for key, items, rows in (('run', 300 + (size or 0), (size or 0) + 1), ('run2', 300 + (size or 0) + 50, 51)):
+        run = ans.get(key) or {}
+        after = run.get('after') or {}
+        log = after.get('log') or {}
+        if after.get('items_after') != items:
+            bad.append(f"{key}: items_after {after.get('items_after')}, expected {items}")
+        if log.get('outcome') != 'ok' or log.get('rows') != rows:
+            bad.append(f"{key}: call log {log}, expected outcome ok with rows {rows}")
+    return ('RED' if bad else 'GREEN'), bad
+
+
 def extract_shipped(text):
     """(kind, object): kind 'SHIPPED' or 'SHIPPED-MUT'; (None, None) when the file holds neither"""
     try:
@@ -326,6 +345,18 @@ def selftest(green_ok=False):
                  ('cap: status exists', cap_text(100, status='exists'), ('RED', True)), ('cap: ok false', cap_text(100, ok='false'), ('RED', True)),
                  ('cap: statement cancelled', '{"message": "ERROR: 57014: canceling statement due to statement timeout"}', ('RED', None)),
                  ('cap: no answer', '[{"x":1}]', ('RED', None))]
+    def ex(size, items1, rows1, items2, rows2, outcome='ok'):
+        run = lambda i, r: {'after': {'items_after': i, 'log': {'tool': 'attach_template', 'outcome': outcome, 'rows': r}}}
+        return 'ERROR: P0001: TIME-ANSWER ' + json.dumps({'kind': 'explain', 'size': size, 'run': run(items1, rows1), 'run2': run(items2, rows2)})
+    ex_cases = [('explain: both attaches wrote', ex(200, 500, 201, 550, 51), 'GREEN'),
+                ('explain: the first attach was refused (nothing written)', ex(200, 300, 0, 350, 51, outcome='rate_limited'), 'RED'),
+                ('explain: the second attach wrote nothing', ex(50, 350, 51, 350, 0), 'RED'),
+                ('explain: no answer', '[{"x":1}]', 'RED')]
+    for name, text, want in ex_cases:
+        got, why = explain_verdict(extract_time(text))
+        ok = got == want
+        print(f"{'ok ' if ok else 'BAD'} {name}: {got} {why}")
+        cases_cost_wrong.append(0 if ok else 1)
     for name, text, want in cap_cases:
         got, why, within = cap_anon_verdict(extract_time(text))
         ok = (got, within) == want
@@ -426,8 +457,15 @@ if __name__ == '__main__':
                 bad += got != 'GREEN' or not md5_ok
                 print(f"{os.path.basename(f)}: cap_anon {got} ({why}); within 1500 ms: {within}; stamps {(ans or {}).get('stamps')}"
                       f"{'' if md5_ok else '; migration md5 differs from the committed files'}")
+            elif kind == 'explain':
+                got, why = explain_verdict(ans)
+                bad += got != 'GREEN' or not md5_ok
+                r1, r2 = (ans or {}).get('run') or {}, (ans or {}).get('run2') or {}
+                print(f"{os.path.basename(f)}: explain size {(ans or {}).get('size')}: {got} {why or ''}; run wall {r1.get('wall_ms')} ms exec {r1.get('execution_ms')} ms;"
+                      f" run2 wall {r2.get('wall_ms')} ms exec {r2.get('execution_ms')} ms; stamps {(ans or {}).get('stamps')}"
+                      f"{'' if md5_ok else '; migration md5 differs from the committed files'}")
             else:
-                print(f"{os.path.basename(f)}: {kind} size {(ans or {}).get('size')}: run {(ans or {}).get('run')}; stamps {(ans or {}).get('stamps')} (recorded, not judged)")
+                print(f"{os.path.basename(f)}: {kind}: run {(ans or {}).get('run')}; stamps {(ans or {}).get('stamps')} (recorded, not judged)")
                 bad += ans is None or not md5_ok
         sys.exit(1 if bad else 0)
     if a[:1] == ['pick'] and a[1:]:
