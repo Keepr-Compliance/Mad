@@ -118,7 +118,7 @@ describe('BACKLOG-4288 migration 20261216100000', () => {
   it('has a post-check that raises and expects exactly the values set', () => {
     const post = MIG.filter((s) => /^DO \$post4288\$/.test(s));
     expect(post).toHaveLength(1);
-    expect(post[0]).toMatch(/RAISE EXCEPTION/);
+    expect(post[0]).toMatch(/IF bad IS NOT NULL THEN RAISE EXCEPTION/);
     expect(post[0]).toMatch(/c\.reloptions @> expected AND c\.reloptions <@ expected/);
     const arr = /expected text\[\] := ARRAY\[([^\]]*)\]/.exec(post[0]);
     expect(arr).not.toBeNull();
@@ -156,7 +156,9 @@ describe('BACKLOG-4288 rollback-20261216100000', () => {
     expect(RB[0]).toBe("SET LOCAL lock_timeout = '3s'");
     const post = RB.filter((s) => /^DO \$post4288rb\$/.test(s));
     expect(post).toHaveLength(1);
-    expect(post[0]).toMatch(/RAISE EXCEPTION/);
+    // the reloptions check and the ledger check each raise
+    expect(post[0]).toMatch(/IF bad IS NOT NULL THEN RAISE EXCEPTION/);
+    expect(post[0]).toMatch(/schema_migrations WHERE version = '20261216100000'\) THEN RAISE EXCEPTION/);
     for (const k of Object.keys(EXPECTED)) expect(post[0]).toContain(`'${k}'`);
   });
 });
