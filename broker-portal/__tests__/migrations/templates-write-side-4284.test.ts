@@ -197,6 +197,30 @@ describe('BACKLOG-4284 PR-2: migration 20261217110000', () => {
     expect(op).toContain("left(p_actor ->> 'ref', 200), left(p_actor ->> 'label', 200), NULL, v_eff,");
   });
 
+  it('no table alias in the new SQL is also a plpgsql variable or parameter of that function (an ambiguous reference fails only at run time)', () => {
+    const parts: [string, string, string][] = [
+      ['_cloud_todo_apply_op', "IF k = 'attach_template' THEN", "IF k = 'create_item' THEN"],
+      ['_cloud_todo_apply_op', "IF op ->> 'template_id' <> 'keepr:my-items' THEN", "IF op ->> 'template_id' = 'keepr:my-items' THEN"],
+      ['_mcp_todo_call', '/*REPLAY:attach_first*/', '/*PRE:answer*/'],
+    ];
+    for (const [n, from, to] of parts) {
+      const b = body(n);
+      const decl = b.slice(0, b.indexOf('\nBEGIN\n')).replace(/--[^\n]*/g, '');
+      const vars = new Set([...decl.matchAll(/(?:DECLARE|;|\n)\s*([a-z_][a-z0-9_]*)\s+(?:public\.|jsonb|text|uuid|integer|bigint|boolean|timestamptz)/g)].map((m) => m[1]));
+      const sig = SQL.match(new RegExp(`FUNCTION public\\.${n}\\(([^)]*)\\)`));
+      for (const p of (sig ? sig[1] : '').split(',')) vars.add(p.trim().split(/\s+/)[0]);
+      if (n === '_cloud_todo_apply_op') {
+        for (const v of ['d', 'c', 't', 'r', 'op']) expect(vars.has(v)).toBe(true);
+      } else {
+        expect(vars.has('a')).toBe(true);
+      }
+      const part = b.slice(at(b, from), at(b, to));
+      const aliases = [...part.matchAll(/\b(?:FROM|JOIN)\s+public\.\w+(?:\([^)]*\))?\s+(?:AS\s+)?([a-z_][a-z0-9_]*)/gi)].map((m) => m[1]);
+      expect(aliases.length).toBeGreaterThan(0);
+      expect(aliases.filter((x) => vars.has(x))).toEqual([]);
+    }
+  });
+
   it('the visibility rule is the one function of 20261217100000: no copy in the tool or the op', () => {
     for (const n of ['_mcp_todo_call', '_cloud_todo_apply_op']) {
       expect(body(n)).toContain('public._mcp_templates_visible(');
