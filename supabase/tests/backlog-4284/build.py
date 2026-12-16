@@ -9,7 +9,12 @@ stops this script when it matches anything other than exactly once.
 
 Usage (from the repo root):
   python3 -I supabase/tests/backlog-4284/build.py write    writes the call files
-  python3 -I supabase/tests/backlog-4284/build.py check    exits 1 when a written file differs from what write makes
+  python3 -I supabase/tests/backlog-4284/build.py check    exits 1 when a written file differs from what write makes, or
+                                                           when a PR-2 call has an UPDATE / DELETE that is not keyed
+  python3 -I supabase/tests/backlog-4284/build.py selftest [--control-green-ok]   the keyed-statement check on planted
+                                                           texts (with --control-green-ok one case expects the wrong
+                                                           verdict, so it must exit 1)
+PR-2's calls (harness-4284w-*.sql, footprint-pr2.txt) are built by build_pr2.py.
 """
 import hashlib
 import json
@@ -831,7 +836,16 @@ def files():
         out[f'harness-4284-{k}.sql'] = call(k, muts, extra=True)
     for k, muts in IO_CALLS.items():
         out[f'harness-4284-{k}.sql'] = call(k, muts, io=True)
+    # BACKLOG-4284 PR-2 (migration 20261217110000): its calls and footprint-pr2.txt, built by build_pr2.py
+    out.update(pr2().files())
     return out
+
+
+def pr2():
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import build_pr2
+    return build_pr2
 
 
 if __name__ == '__main__':
@@ -841,9 +855,15 @@ if __name__ == '__main__':
             open(os.path.join(HERE, n), 'w', encoding='utf-8', newline='').write(t)
             print('written', n, len(t))
     elif mode == ['check']:
-        bad = [n for n, t in files().items() if not os.path.exists(os.path.join(HERE, n)) or open(os.path.join(HERE, n), encoding='utf-8', newline='').read() != t]
+        fs = files()
+        bad = [n for n, t in fs.items() if not os.path.exists(os.path.join(HERE, n)) or open(os.path.join(HERE, n), encoding='utf-8', newline='').read() != t]
+        # PR-2 calls: every UPDATE / DELETE the harness writes is keyed (the settings row, or rows of the call)
+        unkeyed = [f'{n}: {p}' for n, t in fs.items() if n.startswith('harness-4284w-') for p in pr2().keyed(t)]
         print('check: ' + ('OK' if not bad else 'differs: ' + ', '.join(bad)))
-        sys.exit(1 if bad else 0)
+        print('keyed: ' + ('OK' if not unkeyed else 'UNKEYED: ' + '; '.join(unkeyed)))
+        sys.exit(1 if bad or unkeyed else 0)
+    elif mode == ['selftest']:
+        sys.exit(pr2().selftest('--control-green-ok' in sys.argv))
     else:
         print(__doc__)
         sys.exit(2)

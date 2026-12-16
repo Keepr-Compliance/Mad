@@ -7,7 +7,8 @@ that JSON in a saved answer file and checks:
 A file with no CONTROLS-ANSWER (for example an HTTP 200: the call COMMITTED) is a failure.
 
 Usage (from the repo root):
-  python3 -I supabase/tests/backlog-4284/answers.py check <answer file>...
+  python3 -I supabase/tests/backlog-4284/answers.py check <answer file>...   (PR-1 and PR-2 answers; PR-2's units are W_*,
+      their expectations come from build_pr2.py, and their answers also carry the write-side migration md5)
   python3 -I supabase/tests/backlog-4284/answers.py selftest      judges planted answers; exits 1 if it misjudges one
   python3 -I supabase/tests/backlog-4284/answers.py selftest --control-green-ok   one case expects the wrong verdict: must exit 1
   python3 -I supabase/tests/backlog-4284/answers.py pick <answer file>   writes answers/org-pick-sql.json from a clean answer
@@ -56,6 +57,12 @@ EXPECT = {
     'M_cursor_ge': ['SW_walk_reaches_all'],
     'M_next_from_returned': ['SW_walk_reaches_all'],
 }
+# BACKLOG-4284 PR-2 (harness-4284w-*.sql): its units and the checks each must turn red, from build_pr2.py
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+from build_pr2 import EXPECT as _EXPECT_W  # noqa: E402
+assert not set(_EXPECT_W) & set(EXPECT), 'a PR-2 unit name collides with a PR-1 one'
+EXPECT.update(_EXPECT_W)
 
 
 def short(u):
@@ -90,6 +97,11 @@ def migration_md5():
     return hashlib.md5(t.encode('utf-8')).hexdigest()
 
 
+def write_side_md5():
+    t = open(os.path.join(REPO, 'supabase/migrations/20261217110000_backlog_4284_templates_write_side.sql'), encoding='utf-8', newline='').read()
+    return hashlib.md5(t.encode('utf-8')).hexdigest()
+
+
 def judge(ans, want_md5=None):
     """lines of the verdict and the number of problems"""
     out, bad = [], 0
@@ -103,6 +115,9 @@ def judge(ans, want_md5=None):
     meta = ans.get('meta', {})
     if want_md5 is not None and meta.get('migration_md5') != want_md5:
         out.append(f"migration md5 {meta.get('migration_md5')} is not the committed file's {want_md5}: the answer is of another text")
+        bad += 1
+    if want_md5 is not None and 'write_side_md5' in meta and meta.get('write_side_md5') != write_side_md5():
+        out.append(f"write-side migration md5 {meta.get('write_side_md5')} is not the committed file's {write_side_md5()}: the answer is of another text")
         bad += 1
     out.append(f"clean: {len(clean)} checks, red: {red or 'none'}; pick_ok={meta.get('pick_ok')} pick_cases={meta.get('pick_cases')}")
     bad += bool(red) + (meta.get('pick_ok') is not True)

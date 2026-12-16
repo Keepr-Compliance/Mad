@@ -15,6 +15,8 @@ Usage (from the repo root):
   python3 -I supabase/tests/backlog-4284/gen.py write    writes the migration and the rollback
   python3 -I supabase/tests/backlog-4284/gen.py check    exits 1 when a written file differs from what write makes
   python3 -I supabase/tests/backlog-4284/gen.py md5      prints the body md5s (old and new)
+  python3 -I supabase/tests/backlog-4284/gen.py selftest [--control-green-ok]   planted bases and patches must stop it
+                                                         (with --control-green-ok one case expects the wrong verdict: exit 1)
 """
 import hashlib
 import os
@@ -42,10 +44,11 @@ BASES = {
 ORDER = ['_cloud_todo_apply', '_cloud_todo_apply_op', '_mcp_todo_call']
 
 
-def base_statement(name):
-    """(the whole CREATE statement through its body's closing delimiter and ';', the REVOKE line after it, the body)"""
+def base_statement(name, src=None):
+    """(the whole CREATE statement through its body's closing delimiter and ';', the REVOKE line after it, the body);
+    src: the file text to read instead of the file (selftest)"""
     path, delim, want, _ = BASES[name]
-    s = rd(path)
+    s = rd(path) if src is None else src
     starts = [m.start() for m in re.finditer(r'CREATE OR REPLACE FUNCTION public\.' + re.escape(name) + r'\(', s)]
     assert len(starts) == 1, ('CREATE of', name, 'not exactly once in', path, len(starts))
     a = s.index('AS ' + delim, starts[0]) + len('AS ' + delim)
@@ -331,10 +334,10 @@ CALL_PATCHES = [(CALL_VARS_OLD, CALL_VARS_NEW, 'call variables'), (GATE_OLD, GAT
 PATCHES = {'_cloud_todo_apply': APPLY_PATCHES, '_cloud_todo_apply_op': OP_PATCHES, '_mcp_todo_call': CALL_PATCHES}
 
 
-def patched(name):
-    stmt, revoke, body = base_statement(name)
+def patched(name, src=None, patches=None):
+    stmt, revoke, body = base_statement(name, src)
     new = stmt
-    for old, nw, what in PATCHES[name]:
+    for old, nw, what in (PATCHES[name] if patches is None else patches):
         new = patch(new, old, nw, name + ': ' + what)
     delim = BASES[name][1]
     a = new.index('AS ' + delim) + len('AS ' + delim)
@@ -641,6 +644,33 @@ def files():
     return {OUT_MIG: migration(), OUT_RB: rollback()}
 
 
+def selftest(green_ok=False):
+    """planted inputs: the generator must stop on a base body that is not the named one, and on a patch that matches
+    zero times or twice; it must not stop on the files as they are"""
+    src = rd(BASES['_cloud_todo_apply'][0])
+    old0 = APPLY_PATCHES[0][0]
+    TWICE = "RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'"
+    cases = [('the files as they are', lambda: [patched(n) for n in ORDER], False),
+             ('a base body with one character changed', lambda: patched('_cloud_todo_apply', src.replace("'invalid actor'", "'invalid actoR'", 1)), True),
+             ('a patch whose text is absent', lambda: patched('_cloud_todo_apply', None, [(old0 + 'x', 'y', 'absent')]), True),
+             ('a patch whose text matches twice', lambda: patched('_cloud_todo_apply', None, [(TWICE, 'y', 'twice')]), True)]
+    assert base_statement('_cloud_todo_apply')[0].count(TWICE) == 2, 'the planted twice-text is not twice in the base'
+    if green_ok:  # the negative control: one case expects the wrong verdict, so the selftest must fail
+        cases[1] = cases[1][:2] + (False,)
+    wrong = 0
+    for name, fn, want_stop in cases:
+        try:
+            fn()
+            stopped, why = False, 'ran'
+        except AssertionError as e:
+            stopped, why = True, str(e.args[0][:2] if e.args and isinstance(e.args[0], tuple) else e)[:100]
+        ok = stopped == want_stop
+        wrong += not ok
+        print(f"{'ok ' if ok else 'BAD'} {name}: {'stopped ' + why if stopped else 'ran'}")
+    print('selftest: ' + ('OK' if not wrong else f'{wrong} misjudged'))
+    return 1 if wrong else 0
+
+
 if __name__ == '__main__':
     mode = sys.argv[1:2]
     if mode == ['write']:
@@ -651,6 +681,8 @@ if __name__ == '__main__':
         bad = [p for p, t in files().items() if not os.path.exists(os.path.join(REPO, p)) or rd(p) != t]
         print('check: ' + ('OK' if not bad else 'differs: ' + ', '.join(bad)))
         sys.exit(1 if bad else 0)
+    elif mode == ['selftest']:
+        sys.exit(selftest('--control-green-ok' in sys.argv))
     elif mode == ['md5']:
         for n in ORDER:
             print(n, 'old', BASES[n][2], 'new', md5(patched(n)[4]))
