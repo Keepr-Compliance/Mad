@@ -658,21 +658,32 @@ def cap_call():
             + FIXTURES + CHECKS + IO + CAP + "SET LOCAL statement_timeout = '3s';\n" + STEP * 8 + CAP_END.replace('@MIGMD5@', MIG_MD5))
 
 
-def rollback_later_call():
-    """the migration, a later version in the ledger, then the rollback file: its pre-check must refuse"""
-    return (HEAD + f"-- rollback refused: a later version is in the ledger (migration md5 {MIG_MD5})\n"
+GUARD = ("  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20261217100000') THEN\n"
+         "    bad := bad || ('later version in the ledger: ' || (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '20261217100000'));\n"
+         "  END IF;\n")
+
+
+def rollback_later_call(mutated=False):
+    """the migration, a later version in the ledger, then the rollback file: its pre-check must refuse. mutated: the
+    rollback's later-version guard removed (its control: the rollback then runs, and the call says so)"""
+    rb = ROLLBACK
+    if mutated:
+        assert rb.count(GUARD) == 1, 'MUTATION MATCHED not once'
+        rb = rb.replace(GUARD, '')
+    return (HEAD + f"-- rollback {'with its later-version guard REMOVED (control)' if mutated else 'refused'}: a later version is in the ledger (migration md5 {MIG_MD5})\n"
             + "-- ---------------------------------------------------------------- migration 20261217100000 (as committed)\n"
             + MIGRATION + "-- ---------------------------------------------------------------- end of the migration text\n"
             + "INSERT INTO supabase_migrations.schema_migrations (version, name) VALUES ('20261217110000', 'fx4284_planted_later_version');\n"
             + "-- ---------------------------------------------------------------- rollback-20261217100000.sql (as committed)\n"
-            + ROLLBACK + "-- ---------------------------------------------------------------- end of the rollback text\n"
+            + rb + "-- ---------------------------------------------------------------- end of the rollback text\n"
             + "DO $rb$\nBEGIN\n  RAISE EXCEPTION 'ROLLBACK-NOT-REFUSED: the rollback ran with a later version in the ledger';\nEND\n$rb$;\n")
 
 
 def files():
     out = {'harness-4284-controls.sql': call('controls', []),
            'harness-4284-rollback-narrow.sql': rollback_call(False), 'harness-4284-rollback-wide.sql': rollback_call(True),
-           'harness-4284-cap.sql': cap_call(), 'harness-4284-rollback-later.sql': rollback_later_call()}
+           'harness-4284-cap.sql': cap_call(), 'harness-4284-rollback-later.sql': rollback_later_call(),
+           'harness-4284-rollback-later-mut.sql': rollback_later_call(mutated=True)}
     for k, muts in CALLS.items():
         out[f'harness-4284-{k}.sql'] = call(k, muts)
     for k, muts in EXTRA_CALLS.items():
