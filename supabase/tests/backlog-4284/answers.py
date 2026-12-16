@@ -43,6 +43,9 @@ EXPECT = {
     'M_no_byte_bound': ['IO_byte_bound_splits'],
     'M_name_not_cleaned': ['X2_name_cleaned_stored_unchanged'],
     'M_access_any_kind': ['X3_refresh_token_refused'],
+    'M_no_count_omit': ['SW_201_omitted'],
+    'M_cursor_ge': ['SW_walk_reaches_all'],
+    'M_next_from_returned': ['SW_walk_reaches_all'],
 }
 
 

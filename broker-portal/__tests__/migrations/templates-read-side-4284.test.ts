@@ -124,7 +124,10 @@ describe('BACKLOG-4284 PR-1: migration 20261217100000', () => {
   it('pages with items: item cap, the per-template byte fallback (octet_length), items_omitted in the about text', () => {
     const r = body('_mcp_r_list_templates');
     expect(r).toContain('AND (p_include_items IS NOT TRUE OR n.rk = 1 OR n.cum_n <= 200)),');
-    expect(r).toContain("p_include_items IS TRUE AND octet_length((b.j0 || jsonb_build_object('items', it.items))::text) > 60000 AS omit");
+    expect(r).toContain('p_include_items IS TRUE AND (k.n > 200');
+    expect(r).toContain("OR octet_length((b.j0 || jsonb_build_object('items', it.items))::text) > 60000) AS omit");
+    // the items of a template of more than 200 items are never read into the aggregate
+    expect(r).toContain('WHERE p_include_items IS TRUE AND k.n <= 200 AND i.template_id = k.id) it),');
     expect(r).toContain("WHEN r.omit THEN r.j0 || jsonb_build_object('items_omitted', true)");
     expect(r).toContain('WHERE s.cum <= 80000 OR s.rk = 1 /*BOUND:bytes*/');
     expect(r).toContain("items_omitted true (present only then)");

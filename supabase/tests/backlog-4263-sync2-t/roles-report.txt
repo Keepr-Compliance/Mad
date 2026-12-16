@@ -2,8 +2,8 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS (roles.FRAGMENTS read under their block's role) and the
 # erase harness as composed; owners from the migrations up to 20261217100000
-files 704
-statements 1101
+files 708
+statements 1118
 wrong_role 0
 migration_wrong_role 0
 ok supabase/tests/backlog-4271-m2/lib/reader-get.sql (fragment, role mcp_reader):6 _mcp_r_get_message owner mcp_reader role mcp_reader
@@ -1059,53 +1059,70 @@ ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:654 _mcp_r_list_deal_m
 ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:658 _mcp_r_get_message owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:783 _mcp_r_get_message owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4272-rehearsal/c4b-block-e2.sql:784 _mcp_r_get_message owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-cap.sql:278 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-cap.sql:352 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-cap.sql:353 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-controls.sql:278 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-controls.sql:352 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-controls.sql:353 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-1.sql:278 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-1.sql:352 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-1.sql:353 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-2.sql:278 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-2.sql:352 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-2.sql:353 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-2.sql:278 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-3.sql:278 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-3.sql:352 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-3.sql:353 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-4.sql:278 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-4.sql:352 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-4.sql:353 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-4.sql:278 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-5.sql:278 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-5.sql:352 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-5.sql:353 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-5.sql:278 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-5.sql:278 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-5.sql:278 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-5.sql:278 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-6.sql:278 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-6.sql:352 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-6.sql:353 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-mut-6.sql:278 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-rollback-later-mut.sql:176 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-rollback-later-mut.sql:250 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-rollback-later-mut.sql:251 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-rollback-later-mut.sql:450 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-rollback-later.sql:176 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-rollback-later.sql:250 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-rollback-later.sql:251 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-rollback-later.sql:453 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-rollback-narrow.sql:176 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-rollback-narrow.sql:250 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-rollback-narrow.sql:251 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-rollback-narrow.sql:452 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-rollback-wide.sql:176 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-rollback-wide.sql:250 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-rollback-wide.sql:251 _mcp_r_list_templates owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4284/harness-4284-rollback-wide.sql:453 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-cap.sql:279 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-cap.sql:354 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-cap.sql:355 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-controls.sql:279 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-controls.sql:354 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-controls.sql:355 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-cost-new.sql:279 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-cost-new.sql:354 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-cost-new.sql:355 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-cost-old.sql:279 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-cost-old.sql:354 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-cost-old.sql:355 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-cost-old.sql:279 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-cost-wrong.sql:279 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-cost-wrong.sql:354 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-cost-wrong.sql:355 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-cost-wrong.sql:279 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-1.sql:279 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-1.sql:354 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-1.sql:355 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-2.sql:279 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-2.sql:354 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-2.sql:355 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-2.sql:279 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-3.sql:279 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-3.sql:354 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-3.sql:355 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-4.sql:279 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-4.sql:354 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-4.sql:355 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-4.sql:279 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-5.sql:279 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-5.sql:354 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-5.sql:355 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-5.sql:279 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-5.sql:279 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-5.sql:279 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-5.sql:279 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-6.sql:279 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-6.sql:354 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-6.sql:355 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-6.sql:279 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-7.sql:279 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-7.sql:354 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-7.sql:355 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-7.sql:279 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-7.sql:279 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-mut-7.sql:279 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-rollback-later-mut.sql:177 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-rollback-later-mut.sql:252 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-rollback-later-mut.sql:253 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-rollback-later-mut.sql:452 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-rollback-later.sql:177 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-rollback-later.sql:252 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-rollback-later.sql:253 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-rollback-later.sql:455 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-rollback-narrow.sql:177 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-rollback-narrow.sql:252 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-rollback-narrow.sql:253 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-rollback-narrow.sql:454 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-rollback-wide.sql:177 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-rollback-wide.sql:252 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-rollback-wide.sql:253 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284-rollback-wide.sql:455 _mcp_r_list_templates owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4284/rollback-20261217100000.sql:41 _mcp_r_list_templates owner mcp_reader role mcp_reader
 input 764f834e4ba6bc32d53b7ad186d9bc5a supabase/tests/backlog-4236/concurrency/as-user.sql
 input 53073ed67d422af36d684b0d6cb36637 supabase/tests/backlog-4236/concurrency/assert.sql
@@ -1245,11 +1262,11 @@ input e72ec4bf0e4496c66a847f9f8cbf8a9b supabase/tests/backlog-4263-prod/postchec
 input 13785df43762fa0e94cb699a4802f275 supabase/tests/backlog-4263-prod/postcheck-20261209100000.sql
 input 97b6a228f41cc1417d282afc2a9abe2d supabase/tests/backlog-4263-prod/postcheck-20261209110000.sql
 input 39d9aaeaf3c4b11d7862273b5fc474bf supabase/tests/backlog-4263-prod/postcheck-20261210100000.sql
-input 0d177ff5c1cc64bfe288bbfe71a29764 supabase/tests/backlog-4263-prod/postcheck-20261217100000.sql
+input 29cdf53cce8ea74fce7b4b83c0b71c5d supabase/tests/backlog-4263-prod/postcheck-20261217100000.sql
 input 009878b2f45895b40c95b8f7524e047f supabase/tests/backlog-4263-prod/postcheck-final-249.sql
 input 5d92fe7a58188dc60198d71af9fb3e16 supabase/tests/backlog-4263-prod/postcheck-final-4268.sql
 input 56a66fc967dd610b9b32d32f069efddf supabase/tests/backlog-4263-prod/postcheck-final-4273r.sql
-input 096da5574a7796edfc9b3f06086e6640 supabase/tests/backlog-4263-prod/postcheck-final-4284r.sql
+input b4f1acf6b2e1a19532f44844a4c986cf supabase/tests/backlog-4263-prod/postcheck-final-4284r.sql
 input 53e349bb6303df75e7f900291de287b6 supabase/tests/backlog-4263-prod/postcheck-final-m1.sql
 input a57eb4d59ec1b591e9e79f00b247188f supabase/tests/backlog-4263-prod/postcheck-final-m2.sql
 input 4099e0084fa460f38d8e52c3dc2f5716 supabase/tests/backlog-4263-prod/postcheck-final-s3a1.sql
@@ -1795,17 +1812,21 @@ input a8d67bb62e61a8ea1e66df9e83140f71 supabase/tests/backlog-4273-req/harness-r
 input 4fd88ea22029ef29579e034551481b21 supabase/tests/backlog-4273-req/harness-req-rollback-alone.sql
 input e53a8613a36350ac2b2d0cbc43208545 supabase/tests/backlog-4273-req/harness-req-rollback.sql
 input 9ccc05877a8531960b7e9752146dad82 supabase/tests/backlog-4273-req/rollback-20261207100000.sql
-input 2c7c16189aefa6342dd0daac97777565 supabase/tests/backlog-4284/harness-4284-cap.sql
-input 4a502bc83f3e41c8d453eb0668bd3ca0 supabase/tests/backlog-4284/harness-4284-controls.sql
-input 275ef750e3329ce994267e2eae041187 supabase/tests/backlog-4284/harness-4284-mut-1.sql
-input 46337af4af52d4b23c684c4e4d2f7199 supabase/tests/backlog-4284/harness-4284-mut-2.sql
-input bcb0309ab31d62930c0d7e133f110c57 supabase/tests/backlog-4284/harness-4284-mut-3.sql
-input e62fe76892f3dcc057e3a7fb37d69c4f supabase/tests/backlog-4284/harness-4284-mut-4.sql
-input c60060afa5d4dfcd1d1aa5fe5b14a453 supabase/tests/backlog-4284/harness-4284-mut-5.sql
-input 25e67e625e4f21357a2efb8c94adca9b supabase/tests/backlog-4284/harness-4284-mut-6.sql
-input 26bc9a6bfbf30fef4eaffd0f4b08be32 supabase/tests/backlog-4284/harness-4284-rollback-later-mut.sql
-input 1ea6e4e8c1af1f79ac74970474fd66bb supabase/tests/backlog-4284/harness-4284-rollback-later.sql
-input 0768cc9f5bf939178107e63603f070ab supabase/tests/backlog-4284/harness-4284-rollback-narrow.sql
-input e0feffd3743b5662a9ba509aed6f25e9 supabase/tests/backlog-4284/harness-4284-rollback-wide.sql
-input b21739520ffd1ed2002823cbb9de573d supabase/tests/backlog-4284/harness-4284-state.sql
-input 7ee74ca43c0baa163647ff7ddc1e527a supabase/tests/backlog-4284/rollback-20261217100000.sql
+input f608edaf38e87c9f4d036591870395e7 supabase/tests/backlog-4284/harness-4284-cap.sql
+input 6c339469064eeefd30d080c303481135 supabase/tests/backlog-4284/harness-4284-controls.sql
+input aedca0a88bec32121177dc5299fa4aba supabase/tests/backlog-4284/harness-4284-cost-new.sql
+input 125657f15f24e6decce0507d5fcfc7fe supabase/tests/backlog-4284/harness-4284-cost-old.sql
+input 73aefe8892aa0dec98899eaf1222ce73 supabase/tests/backlog-4284/harness-4284-cost-wrong.sql
+input 9df58295038d74fcf1e8c6397e61c5f7 supabase/tests/backlog-4284/harness-4284-mut-1.sql
+input 6e17326e6949aecfaa142470bdef4ea0 supabase/tests/backlog-4284/harness-4284-mut-2.sql
+input 90dc9aff00b5cea1c3acbb4da09b9fdd supabase/tests/backlog-4284/harness-4284-mut-3.sql
+input c8ed086511bb1bcaa7e486e82280aab6 supabase/tests/backlog-4284/harness-4284-mut-4.sql
+input 321e25a32441152499264247d08ebc97 supabase/tests/backlog-4284/harness-4284-mut-5.sql
+input ff13bbb69ebd2980ceafeac07b0a0756 supabase/tests/backlog-4284/harness-4284-mut-6.sql
+input 049627130f8820e14063ba8a74c82579 supabase/tests/backlog-4284/harness-4284-mut-7.sql
+input b2580fc70344a601bf2cf91b2d6d453f supabase/tests/backlog-4284/harness-4284-rollback-later-mut.sql
+input 56cbc50b848c5836809d4b698c95444d supabase/tests/backlog-4284/harness-4284-rollback-later.sql
+input 545ada7fcfcf75c2bd84b1eb17590fe6 supabase/tests/backlog-4284/harness-4284-rollback-narrow.sql
+input fbc34d8903adf3f5c3b36f657d57f135 supabase/tests/backlog-4284/harness-4284-rollback-wide.sql
+input f4ad51cab9b1fd4aa84ce91cfd563b4c supabase/tests/backlog-4284/harness-4284-state.sql
+input 0c9b1b393b3e96895502beff48d43f55 supabase/tests/backlog-4284/rollback-20261217100000.sql

@@ -26,4 +26,9 @@ SELECT jsonb_build_object(
       'owner_user_id', has_column_privilege('mcp_reader', 'public.checklist_templates', 'owner_user_id', 'SELECT')),
   'mcp_reader_create_on_public', has_schema_privilege('mcp_reader', 'public', 'CREATE'),
   'idle_in_transaction', (SELECT count(*) FROM pg_catalog.pg_stat_activity a WHERE a.state LIKE 'idle in transaction%'),
+  -- on-disk size of the two template tables (catalogue and statistics only; rolled-back rows leave dead space)
+  'table_sizes', (SELECT jsonb_object_agg(c.relname, jsonb_build_object('total_bytes', pg_catalog.pg_total_relation_size(c.oid), 'relpages', c.relpages,
+      'reltuples', c.reltuples, 'n_dead_tup', st.n_dead_tup))
+      FROM pg_catalog.pg_class c LEFT JOIN pg_catalog.pg_stat_user_tables st ON st.relid = c.oid
+     WHERE c.oid IN ('public.checklist_templates'::regclass, 'public.checklist_template_items'::regclass)),
   'call_log_seq_last', (SELECT last_value FROM public.mcp_call_log_id_seq)) AS state;

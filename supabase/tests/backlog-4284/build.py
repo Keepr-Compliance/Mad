@@ -36,9 +36,22 @@ def statement(fn):
 
 
 def mutate(fn, old, new):
+    """old/new: one text, or lists of texts replaced pairwise; each old must match exactly once"""
     s = statement(fn)
-    assert s.count(old) == 1, ('MUTATION MATCHED', s.count(old), 'times, not once', fn, old)
-    return s.replace(old, new)
+    for o, n in (zip(old, new) if isinstance(old, list) else [(old, new)]):
+        assert s.count(o) == 1, ('MUTATION MATCHED', s.count(o), 'times, not once', fn, o)
+        s = s.replace(o, n)
+    return s
+
+
+NEW_OMIT = "             p_include_items IS TRUE AND (k.n > 200                                                     /*BOUND:template_items*/\n               OR octet_length((b.j0 || jsonb_build_object('items', it.items))::text) > 60000) AS omit   /*BOUND:template_bytes*/"
+OLD_OMIT = "             p_include_items IS TRUE AND octet_length((b.j0 || jsonb_build_object('items', it.items))::text) > 60000 AS omit   /*BOUND:template_bytes*/"
+NEW_BUILD = "           WHERE p_include_items IS TRUE AND k.n <= 200 AND i.template_id = k.id) it),               /*ITEMS:build_only_counted*/"
+OLD_BUILD = "           WHERE p_include_items IS TRUE AND i.template_id = k.id) it),"
+NEW_ABOUT = "this template has too many items, or items too long, to list here, so items is left out;"
+OLD_ABOUT = "this template''s items are too long to list here, so items is left out;"
+# the reader of 0c6bfafb1 (before the count bound): its body md5, asserted on the text the old-text cost call sends
+OLD_READER_MD5 = 'd8a6ee5393bdb9a5b05161edf1a2ca2f'
 
 
 # name -> (function, old text, new text, what it stands for)
@@ -86,9 +99,9 @@ MUTATIONS = {
                             "           'is_personal', false)), '[]'::jsonb))\n", 'the personal flag not read from the organization'),
     'M_no_entitlement': ('_mcp_r_list_templates', "  IF v_uid IS NULL OR public.cloud_autosave_entitled() IS NOT TRUE THEN                           /*ENT:list_templates*/",
                          "  IF v_uid IS NULL THEN", 'the entitlement check dropped from the reader'),
-    'M_no_fallback': ('_mcp_r_list_templates', "::text) > 60000 AS omit", "::text) > 600000000 AS omit",
+    'M_no_fallback': ('_mcp_r_list_templates', "::text) > 60000) AS omit", "::text) > 600000000) AS omit",
                       'no per-template fallback: a template over the bound keeps its items (MF-1 i)'),
-    'M_length': ('_mcp_r_list_templates', "p_include_items IS TRUE AND octet_length((b.j0", "p_include_items IS TRUE AND length((b.j0",
+    'M_length': ('_mcp_r_list_templates', "OR octet_length((b.j0", "OR length((b.j0",
                  'the per-template bound counted in characters, not bytes (MF-1 ii)'),
     'M_no_item_cap': ('_mcp_r_list_templates', "         AND (p_include_items IS NOT TRUE OR n.rk = 1 OR n.cum_n <= 200)),                         /*BOUND:items*/\n",
                       "         ),\n", 'no item cap on a page with items (MF-1 iii)'),
@@ -97,6 +110,13 @@ MUTATIONS = {
     'M_name_not_cleaned': ('_mcp_r_list_templates', "               'name', public._mcp_clean(k.name, 200),", "               'name', k.name,",
                            'the template name not passed through the cleaner (X2)'),
     'M_access_any_kind': ('mcp_template_access', "     AND t.kind = 'access'\n", '', 'template access without the token-kind check (X3)'),
+    'M_no_count_omit': ('_mcp_r_list_templates', NEW_OMIT, OLD_OMIT, 'a template of more than 200 items not omitted (count term dropped)'),
+    'M_cursor_ge': ('_mcp_r_list_templates', "(x.sort_order, x.id) > (p_after_key, p_after_id))", "(x.sort_order, x.id) >= (p_after_key, p_after_id))",
+                    'the cursor includes the last template of the previous page (X4)'),
+    'M_next_from_returned': ('_mcp_r_list_templates', "CASE WHEN (SELECT count(*) FROM t) > (SELECT count(*) FROM pg)",
+                             "CASE WHEN (SELECT count(*) FROM q) > (SELECT count(*) FROM pg)", 'next_cursor from the built rows, not all candidates'),
+    'M_cost_wrong': ('_mcp_r_list_templates', NEW_BUILD, OLD_BUILD, 'omitted by count, but the items still built (wrong build)'),
+    'M_cost_old': ('_mcp_r_list_templates', [NEW_OMIT, NEW_BUILD, NEW_ABOUT], [OLD_OMIT, OLD_BUILD, OLD_ABOUT], 'the 0c6bfafb1 reader'),
     'M_reader_rls_only': ('_mcp_r_list_templates', "       WHERE x.id IN (SELECT v.template_id FROM public._mcp_templates_visible(v_uid) v)            /*TPL:visible*/\n",
                           "       WHERE true\n", 'the reader without the visibility function (RLS only)'),
 }
@@ -108,7 +128,8 @@ CALLS = {
 }
 # calls with the extra fixtures (a personal organization; a person without Keepr Cloud) and the extra checks
 EXTRA_CALLS = {'mut-4': ['M_personal_not_read', 'M_no_entitlement']}
-IO_CALLS = {'mut-5': ['M_no_fallback', 'M_length', 'M_no_item_cap', 'M_no_byte_bound']}
+IO_CALLS = {'mut-5': ['M_no_fallback', 'M_length', 'M_no_item_cap', 'M_no_byte_bound'],
+            'mut-7': ['M_no_count_omit', 'M_cursor_ge', 'M_next_from_returned']}
 
 HEAD = """-- (generated by supabase/tests/backlog-4284/build.py; do not hand-edit). One call. Ends in RAISE: the transaction rolls back, nothing persists.
 -- A call that answers HTTP 200 COMMITTED: stop and report.
@@ -501,6 +522,33 @@ BEGIN
   PERFORM pg_temp.fx_check('emoji description: under 60000 characters, over 60000 bytes in twelve',
     (SELECT sum(char_length(description)) < 60000 AND sum(octet_length(description)) > 60000 FROM public.checklist_template_items WHERE template_id = pg_temp.f('X_emoji')), NULL);
   PERFORM pg_temp.conn('KX3', 'X', 'mcp:todos', 3);
+  -- user Y in organization OY: first-row templates of 199, 200 and 201 short items (written directly, not through the
+  -- save function), then two small ones
+  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['Y', 'OY', 'Y199', 'Y200', 'Y201', 'Y_s1', 'Y_s2']) x;
+  SET LOCAL session_replication_role = replica;
+  INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+  VALUES (pg_temp.f('Y'), 'fx4284-' || left(pg_temp.s('RUN'), 8) || '-y@example.test', 'authenticated', 'authenticated',
+          '00000000-0000-0000-0000-000000000000', '{"provider":"email"}', '{}', now(), now());
+  INSERT INTO public.users (id, email, oauth_provider, oauth_id, display_name)
+  VALUES (pg_temp.f('Y'), 'fx4284-' || left(pg_temp.s('RUN'), 8) || '-y@example.test', 'email', pg_temp.s('Y'), 'Fixture 4284 Y') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.organizations (id, name, slug) VALUES (pg_temp.f('OY'), 'Fixture 4284 OY', 'fx4284-oy-' || left(pg_temp.s('RUN'), 12));
+  INSERT INTO public.organization_plans (organization_id, plan_id, feature_overrides)
+  VALUES (pg_temp.f('OY'), (SELECT id FROM public.plans WHERE tier = 'team' ORDER BY sort_order, name LIMIT 1),
+          '{"cloud_autosave_assignable":{"enabled":true},"transaction_checklists":{"enabled":true}}');
+  INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status, created_at)
+  VALUES (gen_random_uuid(), pg_temp.f('OY'), pg_temp.f('Y'), 'agent', 'active', now() - interval '5 days');
+  INSERT INTO public.checklist_templates (id, organization_id, name, sort_order)
+  SELECT pg_temp.f(k), pg_temp.f('OY'), 'KT4284 ' || k, o FROM (VALUES ('Y199', 1), ('Y200', 2), ('Y201', 3), ('Y_s1', 4), ('Y_s2', 4)) v(k, o);
+  INSERT INTO public.checklist_template_items (template_id, title, is_required, sort_order)
+  SELECT pg_temp.f(v.k), 'Step ' || g, g % 3 = 0, g FROM (VALUES ('Y199', 199), ('Y200', 200), ('Y201', 201), ('Y_s1', 1), ('Y_s2', 1)) v(k, n), generate_series(1, v.n) g;
+  SET LOCAL session_replication_role = origin;
+  PERFORM set_config('fx.O', pg_temp.s('OY'), true);
+  PERFORM set_config('fx.u', pg_temp.s('Y'), true);
+  r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.assign_member_addon(current_setting(''fx.O'')::uuid, current_setting(''fx.u'')::uuid, ''cloud_autosave'', true, NULL::timestamptz)', 'service_role'));
+  PERFORM pg_temp.fx_check('assign Y:OY', r ->> 'state' = 'assigned', r::text);
+  r := pg_temp.as_user('Y', format('SELECT public.set_my_cloud_autosave(%L::uuid, true, %s, NULL::uuid)', pg_temp.s('Y'), (SELECT public._cloud_autosave_current_notice_version())));
+  PERFORM pg_temp.fx_check('enable Y', r ->> 'success' = 'true', r::text);
+  PERFORM pg_temp.conn('KY3', 'Y', 'mcp:todos', 3);
 END
 $fxio$;
 -- every page of list_checklist_templates with items for connection k: [{ok, error, ids, bytes, items_sum, returned, ms, rows}]
@@ -550,6 +598,18 @@ BEGIN
     AND pg_temp.page_of(w, 'X_150b') IS NOT NULL
     AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(w) p WHERE (p ->> 'returned')::int > 1 AND (p ->> 'items_sum')::int > 200),
     (SELECT jsonb_agg(jsonb_build_object('n', p -> 'returned', 'items', p -> 'items_sum')) FROM jsonb_array_elements(w) p)::text));
+  -- the 199 / 200 / 201 sweep: each template first on its page
+  w := pg_temp.walk_items('KY3');
+  ids := (SELECT coalesce(jsonb_agg(e ORDER BY e #>> '{}'), '[]') FROM jsonb_array_elements(w) p, jsonb_array_elements(p -> 'ids') e);
+  v := pg_temp.visible('Y', 'Y');
+  res := res || jsonb_build_object('SW_199_200_items', pg_temp.pass((pg_temp.row_of(w, 'Y199') ->> 'items')::int = 199 AND (pg_temp.row_of(w, 'Y200') ->> 'items')::int = 200
+    AND pg_temp.row_of(w, 'Y199') -> 'omitted' = 'null'::jsonb AND pg_temp.row_of(w, 'Y200') -> 'omitted' = 'null'::jsonb,
+    coalesce(pg_temp.row_of(w, 'Y199')::text, '-') || coalesce(pg_temp.row_of(w, 'Y200')::text, '-')));
+  res := res || jsonb_build_object('SW_201_omitted', pg_temp.pass(pg_temp.row_of(w, 'Y201') = jsonb_build_object('id', pg_temp.s('Y201'), 'omitted', true,
+    'has_items', false, 'items', NULL, 'total', 201, 'required', 67), coalesce(pg_temp.row_of(w, 'Y201')::text, '-')));
+  res := res || jsonb_build_object('SW_walk_reaches_all', pg_temp.pass(
+    NOT EXISTS (SELECT 1 FROM jsonb_array_elements(w) p WHERE p ->> 'ok' IS DISTINCT FROM 'true') AND ids = v AND jsonb_array_length(v) = 5,
+    (SELECT jsonb_agg(jsonb_build_object('ok', p -> 'ok', 'error', p -> 'error', 'n', jsonb_array_length(p -> 'ids'))) FROM jsonb_array_elements(w) p)::text));
   RETURN res;
 END $h$;
 """
@@ -565,7 +625,9 @@ def units(muts, chk='checks'):
         text = mutate(fn, old, new)
         tag = '$mut' + re.sub(r'[^a-z0-9]', '', name.lower()) + '$'
         assert tag not in text
-        line = (new.strip().splitlines()[0] if new.strip() else 'removed: ' + old.strip().splitlines()[0]).strip()[:160]
+        n0 = new[0] if isinstance(new, list) else new
+        o0 = old[0] if isinstance(old, list) else old
+        line = (n0.strip().splitlines()[0] if n0.strip() else 'removed: ' + o0.strip().splitlines()[0]).strip()[:160]
         if OWNER.get(fn) == 'mcp_reader':
             ddl = ["    GRANT CREATE ON SCHEMA public TO mcp_reader;", "    SET LOCAL ROLE mcp_reader;",
                    f"    EXECUTE {tag}{text}{tag};", "    RESET ROLE;", "    REVOKE CREATE ON SCHEMA public FROM mcp_reader;"]
@@ -593,6 +655,82 @@ def call(kind, muts, extra=False, io=False):
 
 
 ROLLBACK = rd('supabase/tests/backlog-4284/rollback-20261217100000.sql')
+
+
+# cost: one include_items page whose first template has 2000 items at the longest text, through the anon tool with
+# statement_timeout 3s in force for that statement; variant = the reader as committed, or a mutation of it
+COST = r"""DO $fxz$
+DECLARE r jsonb;
+BEGIN
+  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['Z', 'OZ', 'Z_big', 'Z_s1']) x;
+  SET LOCAL session_replication_role = replica;
+  INSERT INTO auth.users (id, email, aud, role, instance_id, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+  VALUES (pg_temp.f('Z'), 'fx4284-' || left(pg_temp.s('RUN'), 8) || '-z@example.test', 'authenticated', 'authenticated',
+          '00000000-0000-0000-0000-000000000000', '{"provider":"email"}', '{}', now(), now());
+  INSERT INTO public.users (id, email, oauth_provider, oauth_id, display_name)
+  VALUES (pg_temp.f('Z'), 'fx4284-' || left(pg_temp.s('RUN'), 8) || '-z@example.test', 'email', pg_temp.s('Z'), 'Fixture 4284 Z') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.organizations (id, name, slug) VALUES (pg_temp.f('OZ'), 'Fixture 4284 OZ', 'fx4284-oz-' || left(pg_temp.s('RUN'), 12));
+  INSERT INTO public.organization_plans (organization_id, plan_id, feature_overrides)
+  VALUES (pg_temp.f('OZ'), (SELECT id FROM public.plans WHERE tier = 'team' ORDER BY sort_order, name LIMIT 1),
+          '{"cloud_autosave_assignable":{"enabled":true},"transaction_checklists":{"enabled":true}}');
+  INSERT INTO public.organization_members (id, organization_id, user_id, role, license_status, created_at)
+  VALUES (gen_random_uuid(), pg_temp.f('OZ'), pg_temp.f('Z'), 'agent', 'active', now() - interval '5 days');
+  INSERT INTO public.checklist_templates (id, organization_id, name, sort_order) VALUES
+    (pg_temp.f('Z_big'), pg_temp.f('OZ'), 'KT4284 Z_big', 1), (pg_temp.f('Z_s1'), pg_temp.f('OZ'), 'KT4284 Z_s1', 2);
+  INSERT INTO public.checklist_template_items (template_id, title, description, is_required, sort_order)
+  SELECT pg_temp.f('Z_big'), repeat('t', 299) || (g % 10), repeat('d', 2000), g % 2 = 0, g FROM generate_series(1, 2000) g;
+  INSERT INTO public.checklist_template_items (template_id, title, sort_order) VALUES (pg_temp.f('Z_s1'), 'Step', 0);
+  SET LOCAL session_replication_role = origin;
+  PERFORM set_config('fx.O', pg_temp.s('OZ'), true);
+  PERFORM set_config('fx.u', pg_temp.s('Z'), true);
+  r := pg_temp.j(pg_temp.call_as(NULL, 'SELECT public.assign_member_addon(current_setting(''fx.O'')::uuid, current_setting(''fx.u'')::uuid, ''cloud_autosave'', true, NULL::timestamptz)', 'service_role'));
+  PERFORM pg_temp.fx_check('assign Z:OZ', r ->> 'state' = 'assigned', r::text);
+  r := pg_temp.as_user('Z', format('SELECT public.set_my_cloud_autosave(%L::uuid, true, %s, NULL::uuid)', pg_temp.s('Z'), (SELECT public._cloud_autosave_current_notice_version())));
+  PERFORM pg_temp.fx_check('enable Z', r ->> 'success' = 'true', r::text);
+  PERFORM pg_temp.conn('KZ3', 'Z', 'mcp:todos', 3);
+  PERFORM pg_temp.fx_check('2000 items', (SELECT count(*) FROM public.checklist_template_items WHERE template_id = pg_temp.f('Z_big')) = 2000, NULL);
+END
+$fxz$;
+CREATE TEMP TABLE t_cost (k text PRIMARY KEY, v jsonb) ON COMMIT DROP;
+CREATE FUNCTION pg_temp.cost_step() RETURNS void LANGUAGE plpgsql AS $h$
+DECLARE r jsonb; t0 timestamptz := clock_timestamp();
+BEGIN
+  r := pg_temp.lst('KZ3', true, NULL);
+  INSERT INTO pg_temp.t_cost VALUES ('page', jsonb_build_object('ms', round(extract(epoch FROM clock_timestamp() - t0) * 1000), 'ok', r ->> 'ok', 'error', r ->> 'error',
+    'bytes', octet_length(r::text), 'first', (SELECT jsonb_build_object('omitted', e -> 'items_omitted', 'has_items', e ? 'items', 'total', e -> 'items_total')
+      FROM jsonb_array_elements(coalesce(r -> 'result' -> 'templates', '[]')) e WHERE e ->> 'template_id' = pg_temp.s('Z_big')),
+    'next', r -> 'result' -> 'page' ->> 'next_cursor' IS NOT NULL));
+END $h$;
+"""
+COST_END = r"""SET LOCAL statement_timeout = '90s';
+DO $cost$
+DECLARE a jsonb;
+BEGIN
+  a := jsonb_build_object('variant', '@VARIANT@', 'migration_md5', '@MIGMD5@', 'statement_timeout_during_page', '3s',
+    'reader_md5_run', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = 'public._mcp_r_list_templates(boolean,integer,uuid)'::regprocedure),
+    'page', (SELECT v FROM pg_temp.t_cost WHERE k = 'page'),
+    'log', pg_temp.last_log('KZ3'));
+  RAISE EXCEPTION 'COST-ANSWER %', a::text;
+END
+$cost$;
+"""
+
+
+def cost_call(mut):
+    ddl = ''
+    if mut:
+        fn, old, new, _ = MUTATIONS[mut]
+        text = mutate(fn, old, new)
+        if mut == 'M_cost_old':
+            body = re.search(r'\$fn\$(.*?)\$fn\$', text, re.S).group(1)
+            assert hashlib.md5(body.encode('utf-8')).hexdigest() == OLD_READER_MD5, 'the restored reader is not the 0c6bfafb1 body'
+        ddl = ("-- ---------------------------------------------------------------- mutation " + mut + " (" + MUTATIONS[mut][3] + ")\n"
+               "GRANT CREATE ON SCHEMA public TO mcp_reader;\nSET ROLE mcp_reader;\n" + text + "\nRESET ROLE;\nREVOKE CREATE ON SCHEMA public FROM mcp_reader;\n")
+    return (HEAD + f"-- cost ({mut or 'the reader as committed'}): one include_items page, a first template of 2000 items at the longest text, statement_timeout 3s (migration md5 {MIG_MD5})\n"
+            + HELPERS + "-- ---------------------------------------------------------------- migration 20261217100000 (as committed)\n"
+            + MIGRATION + "-- ---------------------------------------------------------------- end of the migration text\n"
+            + ddl + FIXTURES + COST + "SET LOCAL statement_timeout = '3s';\nSELECT pg_temp.cost_step();\n"
+            + COST_END.replace('@MIGMD5@', MIG_MD5).replace('@VARIANT@', mut or 'committed'))
 
 
 def rollback_call(with_rows):
@@ -684,7 +822,9 @@ def files():
     out = {'harness-4284-controls.sql': call('controls', []),
            'harness-4284-rollback-narrow.sql': rollback_call(False), 'harness-4284-rollback-wide.sql': rollback_call(True),
            'harness-4284-cap.sql': cap_call(), 'harness-4284-rollback-later.sql': rollback_later_call(),
-           'harness-4284-rollback-later-mut.sql': rollback_later_call(mutated=True)}
+           'harness-4284-rollback-later-mut.sql': rollback_later_call(mutated=True),
+           'harness-4284-cost-old.sql': cost_call('M_cost_old'), 'harness-4284-cost-new.sql': cost_call(None),
+           'harness-4284-cost-wrong.sql': cost_call('M_cost_wrong')}
     for k, muts in CALLS.items():
         out[f'harness-4284-{k}.sql'] = call(k, muts)
     for k, muts in EXTRA_CALLS.items():
