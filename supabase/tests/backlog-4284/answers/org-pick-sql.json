@@ -16,5 +16,6 @@
     "two brokerages: the earlier membership wins, whatever the order rows are stored in": "a2",
     "unassigned, expired and 'Active' (other case) are not active": "b1"
   },
+  "migration_md5": "f65f37daf4d4eb2c4279a2a6b8a94687",
   "pick_from_md5": "8ffdc0279d06ca0ea1deb88ad7a67ec6"
 }
