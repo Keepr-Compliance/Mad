@@ -623,15 +623,20 @@ def capture_call():
 
 
 # ---------------------------------------------------------------------------------------------- timing (plan section 6)
-TIME_FX = r"""-- the deal pre-filled to 300 items by the desktop (two pushes: a 150-item list each), as a deal the person works in
+TIME_STAMPS = r"""-- clock stamps: wall ms of each pre-fill push, and ms from the transaction's first statement to the measured step
+CREATE TEMP TABLE t_stamp (k text PRIMARY KEY, v jsonb) ON COMMIT DROP;
+"""
+TIME_FX = TIME_STAMPS + r"""-- the deal pre-filled to 300 items by the desktop (two pushes: a 150-item list each), as a deal the person works in
 DO $prefill$
-DECLARE r jsonb; k text;
+DECLARE r jsonb; k text; t0 timestamptz;
 BEGIN
   FOREACH k IN ARRAY ARRAY['P1', 'P2'] LOOP
+    t0 := clock_timestamp();
     r := pg_temp.push('A', 'IA', jsonb_build_array(jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'create_checklist', 'deal_id', pg_temp.s('dD'),
            'local_id', 'fx4284w-' || k, 'template_id', 'fx4284w-desk-' || k, 'template_name', 'Desk ' || k))
          || (SELECT jsonb_agg(jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'create_item', 'deal_id', pg_temp.s('dD'), 'checklist_local_id', 'fx4284w-' || k,
                'local_id', 'fx4284w-' || k || '-' || g, 'title', 'Desk step ' || g, 'is_required', false, 'sort_order', g)) FROM generate_series(1, 150) g));
+    INSERT INTO pg_temp.t_stamp VALUES ('push_' || lower(k) || '_wall_ms', to_jsonb(round(extract(epoch FROM clock_timestamp() - t0) * 1000)));
     PERFORM pg_temp.fx_check('prefill ' || k, r ->> 'ok' = 'true' AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r -> 'results') e WHERE e ->> 'status' <> 'added'), left(r::text, 300));
   END LOOP;
   PERFORM pg_temp.fx_check('300 items on the deal', (SELECT count(*) FROM public.cloud_deal_checklist_items t WHERE t.cloud_deal_id = pg_temp.f('dD')) = 300, NULL);
@@ -645,6 +650,7 @@ TIME_STEP = r"""-- the measured attach, as postgres (no role limit), the whole t
 DO $step$
 DECLARE plan jsonb; t0 timestamptz := clock_timestamp(); after jsonb;
 BEGIN
+  INSERT INTO pg_temp.t_stamp VALUES ('tx_start_to_step_ms', to_jsonb(round(extract(epoch FROM clock_timestamp() - now()) * 1000)));
   EXECUTE format('EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT public.mcp_attach_template(%L, %L::bytea, %L, %L, %L, NULL)',
                  pg_temp.secret(), pg_temp.dg('KA3'), pg_temp.res(), pg_temp.s('dD'), pg_temp.s('@TPL@')) INTO plan;
   after := jsonb_build_object('items_after', (SELECT count(*) FROM public.cloud_deal_checklist_items t WHERE t.cloud_deal_id = pg_temp.f('dD')),
@@ -660,13 +666,16 @@ TIME_END = r"""DO $tend$
 BEGIN
   RAISE EXCEPTION 'TIME-ANSWER %', jsonb_build_object('kind', '@KIND@', 'size', @SIZE@, 'migration_md5', '@MIG1@', 'write_side_md5', '@MIG2@',
     'session_started', (SELECT backend_start FROM pg_catalog.pg_stat_activity WHERE pid = pg_backend_pid()), 'at', clock_timestamp(),
-    'run', (SELECT v FROM pg_temp.t_time WHERE k = 'run'))::text;
+    'run', (SELECT v FROM pg_temp.t_time WHERE k = 'run'),
+    'stamps', (SELECT jsonb_object_agg(k, v) FROM pg_temp.t_stamp))::text;
 END
 $tend$;
 """
 CAP_ANON = r"""CREATE FUNCTION pg_temp.cap_anon() RETURNS void LANGUAGE plpgsql AS $h$
 DECLARE r jsonb; t0 timestamptz := clock_timestamp();
 BEGIN
+  INSERT INTO pg_temp.t_stamp VALUES ('tx_start_to_step_ms', to_jsonb(round(extract(epoch FROM clock_timestamp() - now()) * 1000)));
+  -- pg_temp.att -> pg_temp.tool -> pg_temp.call_as(NULL, ..., 'anon'): SET LOCAL ROLE anon (build.py HELPERS)
   r := pg_temp.att('KA3', 'dD', 'T_200', NULL);
   INSERT INTO pg_temp.t_time VALUES ('run', jsonb_build_object('wall_ms', round(extract(epoch FROM clock_timestamp() - t0) * 1000),
     'ok', r ->> 'ok', 'error', r ->> 'error', 'status', r -> 'result' ->> 'status', 'items_total', r -> 'result' -> 'checklist' -> 'items_total',
@@ -676,6 +685,7 @@ END $h$;
 LIST_COLD = r"""CREATE FUNCTION pg_temp.list_cold() RETURNS void LANGUAGE plpgsql AS $h$
 DECLARE r jsonb; t0 timestamptz := clock_timestamp();
 BEGIN
+  INSERT INTO pg_temp.t_stamp VALUES ('tx_start_to_step_ms', to_jsonb(round(extract(epoch FROM clock_timestamp() - now()) * 1000)));
   r := pg_temp.lst('KA3', true, NULL);
   INSERT INTO pg_temp.t_time VALUES ('run', jsonb_build_object('wall_ms', round(extract(epoch FROM clock_timestamp() - t0) * 1000),
     'ok', r ->> 'ok', 'error', r ->> 'error', 'returned', r -> 'result' -> 'page' -> 'returned', 'bytes', octet_length(r::text),
@@ -683,25 +693,26 @@ BEGIN
     'log', pg_temp.last_log('KA3')));
 END $h$;
 """
+LIMIT = '-- limit: the fixtures and the pre-fill run in this same session and transaction before the measured step, so the number is not the first\n-- call of a new session against committed rows; that is measured later, on committed rows.\n'
 TIME_SIZES = {50: 'T_50', 100: 'T_100', 200: 'T_200'}
 
 
 def time_call(size):
     return (HEAD + f"-- timing: a {size}-item attach on a deal of 300 items, as postgres under EXPLAIN (ANALYZE, BUFFERS); send in a new session after"
-            f" at least 15 minutes idle, three times (plan section 6)\n"
+            f" at least 15 minutes idle, three times (plan section 6)\n" + LIMIT
             + body_common() + TIME_FX + TIME_STEP.replace('@TPL@', TIME_SIZES[size])
             + TIME_END.replace('@KIND@', 'explain').replace('@SIZE@', str(size)).replace('@MIG1@', b1.MIG_MD5).replace('@MIG2@', MIG2_MD5))
 
 
 def cap_anon_call():
-    return (HEAD + "-- timing: the cap (200 items) through the anon tool with anon's 3 s statement_timeout for that statement; send once, cold\n"
+    return (HEAD + "-- timing: the cap (200 items) through the anon tool with anon's 3 s statement_timeout for that statement; send once, cold\n" + LIMIT
             + body_common() + TIME_FX + CAP_ANON + "SET LOCAL statement_timeout = '3s';\nSELECT pg_temp.cap_anon();\nSET LOCAL statement_timeout = '90s';\n"
             + TIME_END.replace('@KIND@', 'cap_anon').replace('@SIZE@', '200').replace('@MIG1@', b1.MIG_MD5).replace('@MIG2@', MIG2_MD5))
 
 
 def list_cold_call():
-    return (HEAD + "-- timing: one list_checklist_templates call with items through the anon tool, the first tool call of the session, 3 s limit; send once, cold\n"
-            + body_common() + "CREATE TEMP TABLE t_time (k text PRIMARY KEY, v jsonb) ON COMMIT DROP;\n" + LIST_COLD
+    return (HEAD + "-- timing: one list_checklist_templates call with items through the anon tool, the first tool call of the session, 3 s limit; send once, cold\n" + LIMIT
+            + body_common() + TIME_STAMPS + "CREATE TEMP TABLE t_time (k text PRIMARY KEY, v jsonb) ON COMMIT DROP;\n" + LIST_COLD
             + "SET LOCAL statement_timeout = '3s';\nSELECT pg_temp.list_cold();\nSET LOCAL statement_timeout = '90s';\n"
             + TIME_END.replace('@KIND@', 'list_cold').replace('@SIZE@', '0').replace('@MIG1@', b1.MIG_MD5).replace('@MIG2@', MIG2_MD5))
 
@@ -744,6 +755,310 @@ def rollback_later_call(mutated=False):
             + "DO $rb$\nBEGIN\n  RAISE EXCEPTION 'ROLLBACK-NOT-REFUSED: the rollback ran with a later version in the ledger';\nEND\n$rb$;\n")
 
 
+# ---------------------------------------------------------------------------------------------- shipped tools: old bodies vs new bodies
+SHIPPED_HEAD = """-- shipped tools under the old and the new bodies: the same script S (AI-app tools through the anon wrappers, desktop push and
+-- pull as the user, read tools) runs once under the base bodies of _cloud_todo_apply, _cloud_todo_apply_op and _mcp_todo_call
+-- (block OLD) and once after migration 20261217110000 (block NEW), each in a subtransaction that undoes itself; the answer
+-- compares the two transcripts step by step. A third block runs S with one input changed (the first todo's title) and must
+-- differ: a transcript that drops everything cannot pass.
+-- Normalization of each transcript (done once over the whole transcript, in order): every uuid (alone or inside a text) is
+-- replaced by U<n> in order of first appearance; every timestamp text by "set"; numbers and texts under keys naming a
+-- sequence, a cursor or a numeric id (seq, forgotten, cursor, after, head, next, id) by S<n>/C<n>/N<n> in order of first
+-- appearance; 64-hex texts (content hashes) by H<n>; everything else verbatim (statuses, parts, conflict flags, error
+-- codes, item texts, counts). Each step carries the answer, the user's row-count delta (pg_temp.snap/dd), the call-log
+-- rows written since the step before (tool, outcome, rows) and the user's two day counters.
+-- Every request_id, op_id and local id S sends is made before the blocks, so both runs send the same inputs; ids the
+-- server makes (an added todo's id) are read from the run's own answers.
+"""
+
+SHIPPED_FX = r"""DO $fxs$
+BEGIN
+  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['IB', 'DX', 'OP1', 'OP2', 'OP3', 'OP4', 'OP5', 'OP6', 'OP7', 'OP8', 'OP9', 'OP10',
+    'OP11', 'OP12', 'OP13']) x;
+END
+$fxs$;
+CREATE TEMP TABLE t_tok (kind text, v text, n int, PRIMARY KEY (kind, v)) ON COMMIT DROP;
+CREATE TEMP TABLE t_ss (k text PRIMARY KEY, v jsonb) ON COMMIT DROP;
+CREATE TEMP TABLE t_shipped (k text PRIMARY KEY, v jsonb) ON COMMIT DROP;
+CREATE FUNCTION pg_temp.tok(p_kind text, p_v text) RETURNS text LANGUAGE plpgsql AS $h$
+DECLARE v_n int;
+BEGIN
+  SELECT t.n INTO v_n FROM pg_temp.t_tok t WHERE t.kind = p_kind AND t.v = p_v;
+  IF v_n IS NULL THEN
+    SELECT count(*) + 1 INTO v_n FROM pg_temp.t_tok t WHERE t.kind = p_kind;
+    INSERT INTO pg_temp.t_tok (kind, v, n) VALUES (p_kind, p_v, v_n);
+  END IF;
+  RETURN p_kind || v_n;
+END $h$;
+-- the normalization walk (see the header); k is the key the value sits under
+CREATE FUNCTION pg_temp.nz(j jsonb, k text) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE t text := jsonb_typeof(j); r jsonb; e record; s text; m text;
+BEGIN
+  IF j IS NULL THEN RETURN NULL; END IF;
+  IF t = 'object' THEN
+    r := '{}';
+    FOR e IN SELECT x.key, x.value FROM jsonb_each(j) x ORDER BY x.key LOOP
+      r := r || jsonb_build_object(e.key, pg_temp.nz(e.value, e.key));
+    END LOOP;
+    RETURN r;
+  ELSIF t = 'array' THEN
+    r := '[]';
+    FOR e IN SELECT x.value FROM jsonb_array_elements(j) WITH ORDINALITY x(value, o) ORDER BY x.o LOOP
+      r := r || jsonb_build_array(pg_temp.nz(e.value, k));
+    END LOOP;
+    RETURN r;
+  ELSIF t = 'number' THEN
+    IF k ~ '(seq|forgotten|head|after|next)' THEN RETURN to_jsonb(pg_temp.tok('S', j::text)); END IF;
+    IF k ~ '(^id$|_id$)' THEN RETURN to_jsonb(pg_temp.tok('N', j::text)); END IF;
+    RETURN j;
+  ELSIF t = 'string' THEN
+    s := j #>> '{}';
+    IF s ~ '^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}' THEN RETURN to_jsonb('set'::text); END IF;
+    IF k ~ 'cursor' THEN RETURN to_jsonb(pg_temp.tok('C', s)); END IF;
+    IF s ~ '^[0-9a-f]{64}$' THEN RETURN to_jsonb(pg_temp.tok('H', s)); END IF;
+    IF k ~ '(seq|forgotten|head|after|next)' AND s ~ '^-?\d+$' THEN RETURN to_jsonb(pg_temp.tok('S', s)); END IF;
+    FOR m IN SELECT (regexp_matches(s, '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', 'g'))[1] LOOP
+      s := replace(s, m, pg_temp.tok('U', lower(m)));
+    END LOOP;
+    RETURN to_jsonb(s);
+  END IF;
+  RETURN j;
+END $h$;
+-- one step of the transcript: the answer, the user's row-count delta since the step before, the call-log rows written since
+-- then, and the user's two day counters
+CREATE FUNCTION pg_temp.step(name text, ans jsonb) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE prev jsonb := (SELECT v FROM pg_temp.t_ss WHERE k = 'snap'); lid bigint := (SELECT (v #>> '{}')::bigint FROM pg_temp.t_ss WHERE k = 'log');
+        cur jsonb := pg_temp.snap('A'); out jsonb;
+BEGIN
+  out := jsonb_build_array(jsonb_build_object('step', name, 'answer', ans, 'delta', pg_temp.dd(prev, cur),
+    'log', (SELECT coalesce(jsonb_agg(jsonb_build_object('tool', l.tool, 'outcome', l.outcome, 'rows', l.rows_returned) ORDER BY l.id), '[]'::jsonb)
+              FROM public.mcp_call_log l WHERE l.user_id = pg_temp.f('A') AND l.id > lid),
+    'counters', jsonb_build_object('todo_write_user', cur -> 'tw', 'attach_tpl_user', cur -> 'at')));
+  UPDATE pg_temp.t_ss SET v = cur WHERE k = 'snap';
+  UPDATE pg_temp.t_ss SET v = to_jsonb((SELECT coalesce(max(l.id), 0) FROM public.mcp_call_log l WHERE l.user_id = pg_temp.f('A'))) WHERE k = 'log';
+  RETURN out;
+END $h$;
+-- the user's 500-a-day bucket of the current window set to n (a row of this call's fixture user)
+CREATE FUNCTION pg_temp.setctr(n int) RETURNS void LANGUAGE sql AS $h$
+  INSERT INTO public.mcp_rate_counters AS rc (bucket, window_start, count)
+  VALUES ('todo_write_user:' || pg_temp.s('A'), public._mcp_window(interval '1 day'), n)
+  ON CONFLICT (bucket, window_start) DO UPDATE SET count = excluded.count
+$h$;
+CREATE FUNCTION pg_temp.addt(k text, deal text, title text, note text, due text, req text) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT pg_temp.tool('mcp_add_todo', k, format('%L, %L, %L, %L, %L', coalesce(pg_temp.s(deal), deal), title, note, due, req))
+$h$;
+CREATE FUNCTION pg_temp.updt(k text, item text, changes text, req text) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT pg_temp.tool('mcp_update_todo', k, format('%L, %L::jsonb, %L', item, changes, req))
+$h$;
+CREATE FUNCTION pg_temp.remt(k text, item text, req text) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT pg_temp.tool('mcp_remove_todo', k, format('%L, %L', item, req))
+$h$;
+CREATE FUNCTION pg_temp.rstt(k text, item text, req text) RETURNS jsonb LANGUAGE sql AS $h$
+  SELECT pg_temp.tool('mcp_restore_todo', k, format('%L, %L', item, req))
+$h$;
+CREATE FUNCTION pg_temp.dop(op text, kind text, extra jsonb) RETURNS jsonb LANGUAGE sql STABLE AS $h$
+  SELECT jsonb_build_object('op_id', pg_temp.s(op), 'kind', kind, 'deal_id', pg_temp.s('dD')) || extra
+$h$;
+-- script S; planted: the first todo's title changed (the always-on control)
+CREATE FUNCTION pg_temp.run_s(planted boolean) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE tx jsonb := '[]'; a jsonb; i1 text; i2 text; i3 text; o1 jsonb; o2 jsonb; o3 jsonb; o4 jsonb;
+        t1 text := CASE WHEN planted THEN 'Shipped todX' ELSE 'Shipped todo' END;
+BEGIN
+  DELETE FROM pg_temp.t_ss;
+  INSERT INTO pg_temp.t_ss VALUES ('snap', pg_temp.snap('A')),
+    ('log', to_jsonb((SELECT coalesce(max(l.id), 0) FROM public.mcp_call_log l WHERE l.user_id = pg_temp.f('A'))));
+  -- AI-app write tools (anon wrappers, connection KA3: write, approval-page version 3)
+  a := pg_temp.addt('KA3', 'dD', t1, 'first note', '2027-01-15', 'req-ship-add');
+  tx := tx || pg_temp.step('add_with_request_id', a);
+  i1 := a -> 'result' -> 'item' ->> 'item_id';
+  tx := tx || pg_temp.step('add_replay', pg_temp.addt('KA3', 'dD', t1, 'first note', '2027-01-15', 'req-ship-add'));
+  a := pg_temp.addt('KA3', 'dD', 'Second todo', NULL, NULL, NULL);
+  tx := tx || pg_temp.step('add_without_request_id', a);
+  i2 := a -> 'result' -> 'item' ->> 'item_id';
+  tx := tx || pg_temp.step('update_two_parts', pg_temp.updt('KA3', i1, '{"done": true, "note": "second note"}', 'req-ship-upd'));
+  tx := tx || pg_temp.step('update_no_change', pg_temp.updt('KA3', i1, '{"done": true}', NULL));
+  tx := tx || pg_temp.step('remove', pg_temp.remt('KA3', i1, NULL));
+  tx := tx || pg_temp.step('remove_again', pg_temp.remt('KA3', i1, NULL));
+  tx := tx || pg_temp.step('restore', pg_temp.rstt('KA3', i1, NULL));
+  tx := tx || pg_temp.step('restore_again', pg_temp.rstt('KA3', i1, NULL));
+  -- refusals
+  tx := tx || pg_temp.step('add_locked_deal', pg_temp.addt('KA3', 'dL', 'On a locked deal', NULL, NULL, NULL));
+  tx := tx || pg_temp.step('add_removed_deal', pg_temp.addt('KA3', 'dR', 'On a removed deal', NULL, NULL, NULL));
+  tx := tx || pg_temp.step('add_unknown_deal', pg_temp.addt('KA3', 'DX', 'On no deal', NULL, NULL, NULL));
+  tx := tx || pg_temp.step('add_read_connection', pg_temp.addt('KR3', 'dD', 'From a read connection', NULL, NULL, NULL));
+  BEGIN
+    UPDATE public.mcp_write_settings SET writes_enabled = false WHERE id;
+    a := pg_temp.addt('KA3', 'dD', 'Switch off', NULL, NULL, NULL);
+    RAISE EXCEPTION 'undo-step';
+  EXCEPTION WHEN OTHERS THEN IF SQLERRM <> 'undo-step' THEN a := jsonb_build_object('ERR', SQLSTATE || ' ' || SQLERRM); END IF;
+  END;
+  tx := tx || pg_temp.step('add_write_switch_off', a);
+  tx := tx || pg_temp.step('add_refresh_token', pg_temp.addt('KA3R', 'dD', 'With a refresh token', NULL, NULL, NULL));
+  -- the 500-a-day counter
+  PERFORM pg_temp.setctr(500);
+  tx := tx || pg_temp.step('day_at_500_add', pg_temp.addt('KA3', 'dD', 'Over the day', NULL, NULL, NULL));
+  PERFORM pg_temp.setctr(499);
+  tx := tx || pg_temp.step('day_at_499_update_three', pg_temp.updt('KA3', i2, '{"title": "Third title", "note": "third note", "due_date": "2027-02-01"}', NULL));
+  PERFORM pg_temp.setctr(498);
+  tx := tx || pg_temp.step('day_at_498_update_two', pg_temp.updt('KA3', i2, '{"note": "fourth note", "due_date": "2027-02-02"}', NULL));
+  PERFORM pg_temp.setctr(0);
+  -- a write connection approved on approval-page version 2
+  a := pg_temp.addt('KA2', 'dD', 'Version 2 todo', NULL, NULL, NULL);
+  tx := tx || pg_temp.step('v2_add', a);
+  i3 := a -> 'result' -> 'item' ->> 'item_id';
+  tx := tx || pg_temp.step('v2_update', pg_temp.updt('KA2', i3, '{"done": true}', NULL));
+  -- the desktop (cloud_todo_push from install IA, the deal's)
+  o1 := jsonb_build_array(
+    pg_temp.dop('OP1', 'create_checklist', '{"local_id": "sh-LM", "template_id": "keepr:my-items", "template_name": "My items"}'),
+    pg_temp.dop('OP2', 'create_checklist', '{"local_id": "sh-LT1", "template_id": "fx4284w-desk-tpl", "template_name": "Desk list"}'),
+    pg_temp.dop('OP3', 'create_checklist', '{"local_id": "sh-LT2", "template_id": "fx4284w-desk-tpl", "template_name": "Desk list"}'),
+    pg_temp.dop('OP4', 'create_item', '{"checklist_local_id": "sh-LT1", "local_id": "sh-i1", "title": "Desk one", "is_required": true, "sort_order": 0}'),
+    pg_temp.dop('OP5', 'create_item', '{"checklist_local_id": "sh-LT1", "local_id": "sh-i2", "title": "Desk two", "is_required": false, "sort_order": 1}'),
+    pg_temp.dop('OP6', 'create_item', '{"checklist_local_id": "sh-LT1", "local_id": "sh-i3", "title": "Desk three", "description": "D3", "expected_document_type": "offer", "sort_order": 2}'));
+  tx := tx || pg_temp.step('push_create', pg_temp.push('A', 'IA', o1));
+  o2 := jsonb_build_array(
+    pg_temp.dop('OP7', 'set', '{"entity": "item", "local_id": "sh-i1", "part": "done", "value": true, "base_rev": 1}'),
+    pg_temp.dop('OP8', 'set', '{"entity": "item", "local_id": "sh-i1", "part": "title", "value": "Desk one renamed", "base_rev": 1}'),
+    pg_temp.dop('OP9', 'set', '{"entity": "item", "local_id": "sh-i1", "part": "note", "value": "Desk note", "base_rev": 1}'),
+    pg_temp.dop('OP10', 'set', '{"entity": "item", "local_id": "sh-i1", "part": "due", "value": "2027-03-01", "base_rev": 1}'));
+  tx := tx || pg_temp.step('push_set', pg_temp.push('A', 'IA', o2));
+  o3 := jsonb_build_array(pg_temp.dop('OP11', 'remove', '{"entity": "item", "local_id": "sh-i2"}'));
+  tx := tx || pg_temp.step('push_remove', pg_temp.push('A', 'IA', o3));
+  o4 := jsonb_build_array(pg_temp.dop('OP12', 'restore', '{"entity": "item", "local_id": "sh-i2"}'));
+  tx := tx || pg_temp.step('push_restore', pg_temp.push('A', 'IA', o4));
+  tx := tx || pg_temp.step('push_replay', pg_temp.push('A', 'IA', o1 || o2 || o3 || o4));
+  BEGIN
+    UPDATE public.cloud_release_switches SET one_computer = true WHERE id;
+    PERFORM pg_temp.as_user('A', format('SELECT public.cloud_claim_install(%L::uuid, %L::uuid, true)', pg_temp.s('A'), pg_temp.s('IA')));
+    a := pg_temp.push('A', 'IB', jsonb_build_array(pg_temp.dop('OP13', 'create_item', '{"checklist_local_id": "sh-LT1", "local_id": "sh-iB", "title": "From another computer"}')));
+    RAISE EXCEPTION 'undo-step';
+  EXCEPTION WHEN OTHERS THEN IF SQLERRM <> 'undo-step' THEN a := jsonb_build_object('ERR', SQLSTATE || ' ' || SQLERRM); END IF;
+  END;
+  tx := tx || pg_temp.step('push_inactive_install', a);
+  -- reads: the desktop pull from 0, and two AI-app read tools on the same deal
+  tx := tx || pg_temp.step('pull_from_0', pg_temp.pull('A', 'IA', 0));
+  tx := tx || pg_temp.step('get_deal_checklists', pg_temp.tool('mcp_get_deal_checklists', 'KA3', format('%L, %L::boolean, %L', pg_temp.s('dD'), false, NULL)));
+  tx := tx || pg_temp.step('list_todos', pg_temp.tool('mcp_list_todos', 'KA3', format('%L, %L, %L, %L, %L::boolean, %L::boolean, %L', NULL, NULL, NULL, NULL, NULL, NULL, NULL)));
+  DELETE FROM pg_temp.t_tok;
+  RETURN pg_temp.nz(tx, '');
+END $h$;
+-- the steps of b that differ from a (by position and name)
+CREATE FUNCTION pg_temp.diff_steps(a jsonb, b jsonb) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $h$
+  SELECT coalesce(jsonb_agg(coalesce(x.v ->> 'step', y.v ->> 'step') ORDER BY coalesce(x.o, y.o)), '[]'::jsonb)
+    FROM jsonb_array_elements(a) WITH ORDINALITY x(v, o) FULL JOIN jsonb_array_elements(b) WITH ORDINALITY y(v, o) ON x.o = y.o
+   WHERE x.v IS DISTINCT FROM y.v
+$h$;
+CREATE FUNCTION pg_temp.bodies() RETURNS jsonb LANGUAGE sql STABLE AS $h$
+  SELECT jsonb_object_agg(p.proname, md5(p.prosrc)) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+   WHERE n.nspname = 'public' AND p.proname IN ('_cloud_todo_apply', '_cloud_todo_apply_op', '_mcp_todo_call')
+$h$;
+-- block OLD: script S under the base bodies, undone; the transcript kept
+DO $old$
+DECLARE j jsonb; b jsonb;
+BEGIN
+  BEGIN
+    b := pg_temp.bodies();
+    j := pg_temp.run_s(false);
+    RAISE EXCEPTION 'undo-check';
+  EXCEPTION WHEN OTHERS THEN IF SQLERRM <> 'undo-check' THEN j := jsonb_build_object('ERR', SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  INSERT INTO pg_temp.t_shipped VALUES ('old', j), ('bodies_old', b);
+END
+$old$;
+"""
+
+SHIPPED_END = r"""-- block NEW: script S after 20261217110000, undone; then the planted control
+DO $new$
+DECLARE j jsonb; jp jsonb; b jsonb; o jsonb := (SELECT v FROM pg_temp.t_shipped WHERE k = 'old'); d jsonb; dp jsonb;
+BEGIN
+  BEGIN
+    b := pg_temp.bodies();
+    j := pg_temp.run_s(false);
+    RAISE EXCEPTION 'undo-check';
+  EXCEPTION WHEN OTHERS THEN IF SQLERRM <> 'undo-check' THEN j := jsonb_build_object('ERR', SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  BEGIN
+    jp := pg_temp.run_s(true);
+    RAISE EXCEPTION 'undo-check';
+  EXCEPTION WHEN OTHERS THEN IF SQLERRM <> 'undo-check' THEN jp := jsonb_build_object('ERR', SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  d := CASE WHEN jsonb_typeof(o) = 'array' AND jsonb_typeof(j) = 'array' THEN pg_temp.diff_steps(o, j) END;
+  dp := CASE WHEN jsonb_typeof(j) = 'array' AND jsonb_typeof(jp) = 'array' THEN pg_temp.diff_steps(j, jp) END;
+  RAISE EXCEPTION 'SHIPPED-ANSWER %', jsonb_build_object('migration_md5', '@MIG1@', 'write_side_md5', '@MIG2@',
+    'bodies_old', (SELECT v FROM pg_temp.t_shipped WHERE k = 'bodies_old'), 'bodies_new', b,
+    'steps', CASE WHEN jsonb_typeof(o) = 'array' THEN jsonb_array_length(o) END,
+    'steps_differ', d, 'all_equal', d = '[]'::jsonb AND jsonb_typeof(o) = 'array' AND jsonb_array_length(o) > 0,
+    'planted_steps_differ', dp, 'planted_detected', dp IS NOT NULL AND dp <> '[]'::jsonb,
+    'old', o, 'new', j)::text;
+END
+$new$;
+"""
+
+SHIPPED_MUT_END = r"""-- each unit: one mutated NEW body, script S, the steps that differ from the OLD transcript; undone
+DO $smut$
+DECLARE o jsonb := (SELECT v FROM pg_temp.t_shipped WHERE k = 'old'); j jsonb; res jsonb := '{}';
+BEGIN
+  BEGIN
+    j := pg_temp.run_s(false);
+    res := res || jsonb_build_object('clean', jsonb_build_object('steps_differ', pg_temp.diff_steps(o, j), 'bodies', pg_temp.bodies()));
+    RAISE EXCEPTION 'undo-unit';
+  EXCEPTION WHEN OTHERS THEN IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('clean', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+@UNITS@
+  RAISE EXCEPTION 'SHIPPED-MUT-ANSWER %', jsonb_build_object('migration_md5', '@MIG1@', 'write_side_md5', '@MIG2@',
+    'bodies_old', (SELECT v FROM pg_temp.t_shipped WHERE k = 'bodies_old'), 'steps', jsonb_array_length(o), 'units', res)::text;
+END
+$smut$;
+"""
+
+# name -> (edits on the NEW bodies, what it stands for, the steps that must differ from OLD)
+SHIPPED_MUTATIONS = {
+    'S_count_two': ([(CALL, "              WHEN p_tool = 'attach_template' THEN v_ntpl ELSE 1 END;   /*WRITE:day_parts*/",
+                      "              WHEN p_tool = 'attach_template' THEN v_ntpl ELSE 2 END;")],
+                    'every other tool counts 2 toward the 500 a day', ['add_with_request_id']),
+    'S_wrote_zero': ([(CALL, "                                  ELSE 1 END;                                                    /*WRITE:attach_count*/",
+                       "                                  ELSE 0 END;")],
+                     'the call log records 0 written for every other tool', ['add_with_request_id']),
+    'S_map_any_creator': ([(OP, "         AND x.created_by_kind = 'ai_app'                                                      /*TPLMAP:ai_made*/\n", "")],
+                          "the desktop's second list of a template maps onto its first", ['push_create']),
+    'S_kind_list': ([('_cloud_todo_apply', "NOT IN ('create_checklist', 'create_item', 'set', 'remove', 'restore', 'attach_template')",
+                      "NOT IN ('create_checklist', 'create_item', 'set', 'remove', 'attach_template')")],
+                    "the op-kind allow-list without 'restore'", ['restore', 'push_restore']),
+}
+SHIPPED_BASES = {n: g2.BASES[n][2] for n in g2.ORDER}
+SHIPPED_NEW = {n: hashlib.md5(g2.patched(n)[4].encode('utf-8')).hexdigest() for n in g2.ORDER}
+
+
+def shipped_units():
+    out = []
+    for name, (edits, _, _) in SHIPPED_MUTATIONS.items():
+        stmts = mutate(edits)
+        new0, old0 = edits[0][2], edits[0][1]
+        line = (new0.strip().splitlines()[0] if new0.strip() else 'removed: ' + old0.strip().splitlines()[0]).strip()[:160]
+        tag = '$mut' + re.sub(r'[^a-z0-9]', '', name.lower()) + '$'
+        out.append("  BEGIN")
+        for fn, text in stmts.items():
+            assert tag not in text
+            out.append(f"    EXECUTE {tag}{text}{tag};")
+        out += [f"    RAISE NOTICE 'MUTATION APPLIED {name}: %', {lit(line)};",
+                "    j := pg_temp.run_s(false);",
+                f"    res := res || jsonb_build_object({lit(name)}, jsonb_build_object('applied', {lit(line)}, 'steps_differ', pg_temp.diff_steps(o, j), 'bodies', pg_temp.bodies()));",
+                "    RAISE EXCEPTION 'undo-unit';",
+                "  EXCEPTION WHEN OTHERS THEN",
+                f"    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object({lit(name)}, 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;",
+                "  END;"]
+    return '\n'.join(out)
+
+
+def shipped_call(mut=False):
+    """migration 20261217100000, fixtures, block OLD, migration 20261217110000, block NEW (or the mutation units)"""
+    end = (SHIPPED_MUT_END.replace('@UNITS@', shipped_units()) if mut else SHIPPED_END)
+    return (HEAD + SHIPPED_HEAD + (f"-- mutation units (on the NEW bodies): {', '.join(SHIPPED_MUTATIONS)}\n" if mut else '')
+            + b1.HELPERS + HELPERS2 + MIG_BEGIN1 + b1.MIGRATION + MIG_END1 + b1.FIXTURES + FIXTURES2 + SHIPPED_FX
+            + MIG_BEGIN2 + MIGRATION2 + MIG_END2
+            + end.replace('@MIG1@', b1.MIG_MD5).replace('@MIG2@', MIG2_MD5))
+
+
 def files():
     out = {f'harness-4284w-{k}.sql': call(k, muts) for k, muts in CALLS.items()}
     out['harness-4284w-controls.sql'] = call('controls', [])
@@ -755,6 +1070,8 @@ def files():
     out['harness-4284w-rollback.sql'] = rollback_call()
     out['harness-4284w-rollback-later.sql'] = rollback_later_call()
     out['harness-4284w-rollback-later-mut.sql'] = rollback_later_call(mutated=True)
+    out['harness-4284w-shipped.sql'] = shipped_call()
+    out['harness-4284w-shipped-mut.sql'] = shipped_call(mut=True)
     out[FOOTPRINT] = footprint_text({k: v for k, v in out.items()})
     return out
 

@@ -4,6 +4,8 @@ SET LOCAL statement_timeout = '90s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
 -- timing: one list_checklist_templates call with items through the anon tool, the first tool call of the session, 3 s limit; send once, cold
+-- limit: the fixtures and the pre-fill run in this same session and transaction before the measured step, so the number is not the first
+-- call of a new session against committed rows; that is measured later, on committed rows.
 -- harness helpers (temporary objects; dropped with the transaction)
 CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;
 CREATE FUNCTION pg_temp.f(k text) RETURNS uuid LANGUAGE sql STABLE AS $h$ SELECT v FROM pg_temp.t_fx WHERE t_fx.k = f.k $h$;
@@ -1817,10 +1819,13 @@ BEGIN
   END IF;
   RETURN NEW;
 END $t$;
+-- clock stamps: wall ms of each pre-fill push, and ms from the transaction's first statement to the measured step
+CREATE TEMP TABLE t_stamp (k text PRIMARY KEY, v jsonb) ON COMMIT DROP;
 CREATE TEMP TABLE t_time (k text PRIMARY KEY, v jsonb) ON COMMIT DROP;
 CREATE FUNCTION pg_temp.list_cold() RETURNS void LANGUAGE plpgsql AS $h$
 DECLARE r jsonb; t0 timestamptz := clock_timestamp();
 BEGIN
+  INSERT INTO pg_temp.t_stamp VALUES ('tx_start_to_step_ms', to_jsonb(round(extract(epoch FROM clock_timestamp() - now()) * 1000)));
   r := pg_temp.lst('KA3', true, NULL);
   INSERT INTO pg_temp.t_time VALUES ('run', jsonb_build_object('wall_ms', round(extract(epoch FROM clock_timestamp() - t0) * 1000),
     'ok', r ->> 'ok', 'error', r ->> 'error', 'returned', r -> 'result' -> 'page' -> 'returned', 'bytes', octet_length(r::text),
@@ -1834,6 +1839,7 @@ DO $tend$
 BEGIN
   RAISE EXCEPTION 'TIME-ANSWER %', jsonb_build_object('kind', 'list_cold', 'size', 0, 'migration_md5', '1fa6cae9f6aac211f1f64fe14a83695b', 'write_side_md5', 'ea99ce9d89327d03758f516cd697c2b6',
     'session_started', (SELECT backend_start FROM pg_catalog.pg_stat_activity WHERE pid = pg_backend_pid()), 'at', clock_timestamp(),
-    'run', (SELECT v FROM pg_temp.t_time WHERE k = 'run'))::text;
+    'run', (SELECT v FROM pg_temp.t_time WHERE k = 'run'),
+    'stamps', (SELECT jsonb_object_agg(k, v) FROM pg_temp.t_stamp))::text;
 END
 $tend$;

@@ -125,6 +125,28 @@
   CREATE TRIGGER: -
   SCHEMA GRANT: GRANT CREATE ON SCHEMA public TO mcp_reader, REVOKE CREATE ON SCHEMA public FROM mcp_reader
 
+## harness-4284w-shipped-mut.sql
+  UPDATE: public.cloud_deals, public.cloud_release_switches, public.mcp_settings, public.mcp_write_settings
+  DELETE FROM: public.mcp_rate_counters
+  INSERT INTO: auth.users, public.checklist_template_items, public.checklist_templates, public.cloud_deal_checklists, public.mcp_connections, public.mcp_rate_counters, public.mcp_tokens, public.organization_members, public.organization_plans, public.organizations, public.users
+  ALTER TABLE: public.mcp_call_log
+  CREATE OR REPLACE FUNCTION: public._cloud_attach_max_items, public._cloud_todo_apply, public._cloud_todo_apply_op, public._mcp_attach_frame, public._mcp_checklist_out, public._mcp_conn_templates, public._mcp_pick_org, public._mcp_pick_org_from, public._mcp_r_list_templates, public._mcp_templates_min_notice, public._mcp_templates_org, public._mcp_templates_visible, public._mcp_todo_call, public.mcp_attach_template, public.mcp_list_checklist_templates, public.mcp_template_access
+  DROP FUNCTION: -
+  DELETE FROM (embedded rollback text): -
+  CREATE TRIGGER: -
+  SCHEMA GRANT: GRANT CREATE ON SCHEMA public TO mcp_reader, REVOKE CREATE ON SCHEMA public FROM mcp_reader
+
+## harness-4284w-shipped.sql
+  UPDATE: public.cloud_deals, public.cloud_release_switches, public.mcp_settings, public.mcp_write_settings
+  DELETE FROM: public.mcp_rate_counters
+  INSERT INTO: auth.users, public.checklist_template_items, public.checklist_templates, public.cloud_deal_checklists, public.mcp_connections, public.mcp_rate_counters, public.mcp_tokens, public.organization_members, public.organization_plans, public.organizations, public.users
+  ALTER TABLE: public.mcp_call_log
+  CREATE OR REPLACE FUNCTION: public._cloud_attach_max_items, public._cloud_todo_apply, public._cloud_todo_apply_op, public._mcp_attach_frame, public._mcp_checklist_out, public._mcp_conn_templates, public._mcp_pick_org, public._mcp_pick_org_from, public._mcp_r_list_templates, public._mcp_templates_min_notice, public._mcp_templates_org, public._mcp_templates_visible, public._mcp_todo_call, public.mcp_attach_template, public.mcp_list_checklist_templates, public.mcp_template_access
+  DROP FUNCTION: -
+  DELETE FROM (embedded rollback text): -
+  CREATE TRIGGER: -
+  SCHEMA GRANT: GRANT CREATE ON SCHEMA public TO mcp_reader, REVOKE CREATE ON SCHEMA public FROM mcp_reader
+
 ## harness-4284w-time-100.sql
   UPDATE: public.cloud_deals, public.cloud_release_switches, public.mcp_settings, public.mcp_write_settings
   DELETE FROM: public.mcp_rate_counters

@@ -4,6 +4,8 @@ SET LOCAL statement_timeout = '90s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
 -- timing: a 50-item attach on a deal of 300 items, as postgres under EXPLAIN (ANALYZE, BUFFERS); send in a new session after at least 15 minutes idle, three times (plan section 6)
+-- limit: the fixtures and the pre-fill run in this same session and transaction before the measured step, so the number is not the first
+-- call of a new session against committed rows; that is measured later, on committed rows.
 -- harness helpers (temporary objects; dropped with the transaction)
 CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;
 CREATE FUNCTION pg_temp.f(k text) RETURNS uuid LANGUAGE sql STABLE AS $h$ SELECT v FROM pg_temp.t_fx WHERE t_fx.k = f.k $h$;
@@ -1817,15 +1819,19 @@ BEGIN
   END IF;
   RETURN NEW;
 END $t$;
+-- clock stamps: wall ms of each pre-fill push, and ms from the transaction's first statement to the measured step
+CREATE TEMP TABLE t_stamp (k text PRIMARY KEY, v jsonb) ON COMMIT DROP;
 -- the deal pre-filled to 300 items by the desktop (two pushes: a 150-item list each), as a deal the person works in
 DO $prefill$
-DECLARE r jsonb; k text;
+DECLARE r jsonb; k text; t0 timestamptz;
 BEGIN
   FOREACH k IN ARRAY ARRAY['P1', 'P2'] LOOP
+    t0 := clock_timestamp();
     r := pg_temp.push('A', 'IA', jsonb_build_array(jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'create_checklist', 'deal_id', pg_temp.s('dD'),
            'local_id', 'fx4284w-' || k, 'template_id', 'fx4284w-desk-' || k, 'template_name', 'Desk ' || k))
          || (SELECT jsonb_agg(jsonb_build_object('op_id', gen_random_uuid(), 'kind', 'create_item', 'deal_id', pg_temp.s('dD'), 'checklist_local_id', 'fx4284w-' || k,
                'local_id', 'fx4284w-' || k || '-' || g, 'title', 'Desk step ' || g, 'is_required', false, 'sort_order', g)) FROM generate_series(1, 150) g));
+    INSERT INTO pg_temp.t_stamp VALUES ('push_' || lower(k) || '_wall_ms', to_jsonb(round(extract(epoch FROM clock_timestamp() - t0) * 1000)));
     PERFORM pg_temp.fx_check('prefill ' || k, r ->> 'ok' = 'true' AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r -> 'results') e WHERE e ->> 'status' <> 'added'), left(r::text, 300));
   END LOOP;
   PERFORM pg_temp.fx_check('300 items on the deal', (SELECT count(*) FROM public.cloud_deal_checklist_items t WHERE t.cloud_deal_id = pg_temp.f('dD')) = 300, NULL);
@@ -1838,6 +1844,7 @@ CREATE TEMP TABLE t_time (k text PRIMARY KEY, v jsonb) ON COMMIT DROP;
 DO $step$
 DECLARE plan jsonb; t0 timestamptz := clock_timestamp(); after jsonb;
 BEGIN
+  INSERT INTO pg_temp.t_stamp VALUES ('tx_start_to_step_ms', to_jsonb(round(extract(epoch FROM clock_timestamp() - now()) * 1000)));
   EXECUTE format('EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT public.mcp_attach_template(%L, %L::bytea, %L, %L, %L, NULL)',
                  pg_temp.secret(), pg_temp.dg('KA3'), pg_temp.res(), pg_temp.s('dD'), pg_temp.s('T_50')) INTO plan;
   after := jsonb_build_object('items_after', (SELECT count(*) FROM public.cloud_deal_checklist_items t WHERE t.cloud_deal_id = pg_temp.f('dD')),
@@ -1852,6 +1859,7 @@ DO $tend$
 BEGIN
   RAISE EXCEPTION 'TIME-ANSWER %', jsonb_build_object('kind', 'explain', 'size', 50, 'migration_md5', '1fa6cae9f6aac211f1f64fe14a83695b', 'write_side_md5', 'ea99ce9d89327d03758f516cd697c2b6',
     'session_started', (SELECT backend_start FROM pg_catalog.pg_stat_activity WHERE pid = pg_backend_pid()), 'at', clock_timestamp(),
-    'run', (SELECT v FROM pg_temp.t_time WHERE k = 'run'))::text;
+    'run', (SELECT v FROM pg_temp.t_time WHERE k = 'run'),
+    'stamps', (SELECT jsonb_object_agg(k, v) FROM pg_temp.t_stamp))::text;
 END
 $tend$;

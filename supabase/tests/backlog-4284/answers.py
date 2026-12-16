@@ -11,6 +11,9 @@ Usage (from the repo root):
       their expectations come from build_pr2.py, and their answers also carry the write-side migration md5)
   python3 -I supabase/tests/backlog-4284/answers.py selftest      judges planted answers; exits 1 if it misjudges one
   python3 -I supabase/tests/backlog-4284/answers.py selftest --control-green-ok   one case expects the wrong verdict: must exit 1
+  python3 -I supabase/tests/backlog-4284/answers.py time <answer file>...   PR-2 timing answers: time-cap-anon judged GREEN
+      only for ok = true AND status = added AND wall_ms < 3000, with "within 1500 ms" reported beside it; the explain and
+      list-cold answers are printed with their clock stamps (recorded, not judged)
   python3 -I supabase/tests/backlog-4284/answers.py pick <answer file>   writes answers/org-pick-sql.json from a clean answer
   python3 -I supabase/tests/backlog-4284/answers.py cost <answer file>... judges cost answers (harness-4284-cost-*.sql):
       GREEN only for a normal frame (ok, not timeout) measured at or under COST_BOUND_MS. The time is the one the call
@@ -175,6 +178,46 @@ def cost_verdict(ans):
     return 'GREEN', f'{ms} ms <= {COST_BOUND_MS} ms'
 
 
+# PR-2 timing (harness-4284w-time-*.sql): anon's statement_timeout, and the 2x headroom reported beside it
+ANON_LIMIT_MS = 3000
+
+
+def extract_time(text):
+    """the TIME-ANSWER object, or a dict naming a cancelled statement, or None"""
+    try:
+        outer = json.loads(text.strip().splitlines()[0])
+        if isinstance(outer, dict) and isinstance(outer.get('message'), str):
+            text = outer['message']
+    except (ValueError, IndexError):
+        pass
+    if 'canceling statement due to statement timeout' in text:
+        return {'kind': 'cap_anon', 'run': {'ok': None, 'error': 'statement_timeout'}}
+    m = re.search(r'TIME-ANSWER (\{.*\})', text, re.S)
+    if not m:
+        return None
+    obj, _ = json.JSONDecoder().raw_decode(m.group(1))
+    return obj
+
+
+def cap_anon_verdict(ans):
+    """('GREEN' | 'RED', reason, within the 1500 ms headroom or None): GREEN only for ok = true AND status = added AND
+    wall_ms < 3000 (anon's limit); the headroom is reported beside it, not judged"""
+    if ans is None:
+        return 'RED', 'no TIME-ANSWER (did the call commit?)', None
+    run = ans.get('run') or {}
+    ms = run.get('wall_ms')
+    within = ms <= COST_BOUND_MS if isinstance(ms, (int, float)) else None
+    if run.get('ok') != 'true':
+        return 'RED', f"not ok: error={run.get('error')}", within
+    if run.get('status') != 'added':
+        return 'RED', f"status {run.get('status')}, not added", within
+    if not isinstance(ms, (int, float)):
+        return 'RED', 'no measured time', within
+    if ms >= ANON_LIMIT_MS:
+        return 'RED', f'{ms} ms >= {ANON_LIMIT_MS} ms', within
+    return 'GREEN', f'{ms} ms < {ANON_LIMIT_MS} ms', within
+
+
 def selftest(green_ok=False):
     good = {'meta': {'pick_ok': True, 'pick_cases': 14},
             'units': {'clean': {'a': 'PASS', 'C4b_feature_off_empty': 'PASS'},
@@ -196,6 +239,18 @@ def selftest(green_ok=False):
                   ('cost: answer timeout', cost_text(2999, ok='false', error='timeout'), 'RED'),
                   ('cost: statement cancelled', '{"message": "ERROR: 57014: canceling statement due to statement timeout"}', 'RED'),
                   ('cost: no answer', '[{"x":1}]', 'RED')]
+    def cap_text(ms, ok='true', status='added'):
+        return 'ERROR: P0001: TIME-ANSWER ' + json.dumps({'kind': 'cap_anon', 'run': {'wall_ms': ms, 'ok': ok, 'status': status}})
+    cap_cases = [('cap: 2999 ms, added', cap_text(2999), ('GREEN', False)), ('cap: 3000 ms', cap_text(3000), ('RED', False)),
+                 ('cap: 1500 ms, added (within the headroom)', cap_text(1500), ('GREEN', True)),
+                 ('cap: status exists', cap_text(100, status='exists'), ('RED', True)), ('cap: ok false', cap_text(100, ok='false'), ('RED', True)),
+                 ('cap: statement cancelled', '{"message": "ERROR: 57014: canceling statement due to statement timeout"}', ('RED', None)),
+                 ('cap: no answer', '[{"x":1}]', ('RED', None))]
+    for name, text, want in cap_cases:
+        got, why, within = cap_anon_verdict(extract_time(text))
+        ok = (got, within) == want
+        print(f"{'ok ' if ok else 'BAD'} {name}: {got}, within 1500: {within} ({why})")
+        cases_cost_wrong.append(0 if ok else 1)
     for name, text, want in cost_cases:
         got, why = cost_verdict(extract_cost(text))
         ok = got == want
@@ -238,6 +293,21 @@ if __name__ == '__main__':
             bad += not ok
             print(f"{os.path.basename(f)}: variant {variant}, reader md5 run {(ans or {}).get('reader_md5_run')}: {got} ({why}); "
                   f"expected {want}{'' if md5_ok else '; migration md5 differs from the committed file'} -> {'as expected' if ok else 'NOT AS EXPECTED'}")
+        sys.exit(1 if bad else 0)
+    if a[:1] == ['time'] and a[1:]:
+        bad = 0
+        for f in a[1:]:
+            ans = extract_time(open(f, encoding='utf-8').read())
+            kind = (ans or {}).get('kind')
+            md5_ok = ans is not None and ans.get('migration_md5') in (None, migration_md5()) and ans.get('write_side_md5') in (None, write_side_md5())
+            if kind == 'cap_anon':
+                got, why, within = cap_anon_verdict(ans)
+                bad += got != 'GREEN' or not md5_ok
+                print(f"{os.path.basename(f)}: cap_anon {got} ({why}); within 1500 ms: {within}; stamps {(ans or {}).get('stamps')}"
+                      f"{'' if md5_ok else '; migration md5 differs from the committed files'}")
+            else:
+                print(f"{os.path.basename(f)}: {kind} size {(ans or {}).get('size')}: run {(ans or {}).get('run')}; stamps {(ans or {}).get('stamps')} (recorded, not judged)")
+                bad += ans is None or not md5_ok
         sys.exit(1 if bad else 0)
     if a[:1] == ['pick'] and a[1:]:
         ans = extract(open(a[1], encoding='utf-8').read())
