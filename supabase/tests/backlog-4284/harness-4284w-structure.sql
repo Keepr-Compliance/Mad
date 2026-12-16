@@ -3,6 +3,9 @@
 SET LOCAL statement_timeout = '90s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
+-- CHANGED after the 2026-12-16 20:38 UTC run: parts c_checklist_out and c_attach_frame now insert in one statement and call
+-- the function in the next (in that run they shared one statement, so the STABLE function could not see the rows: a
+-- harness artifact). Not re-run unless the coordinator asks.
 -- structure stage (the lane's harness rule: fixtures, structure, full): one clean attach through each layer, with the
 -- error's full diagnostics when one is raised. Never cited as the controls passing. Each part runs in its own subtransaction
 -- that undoes itself, so every part starts from the same fixtures. The final RAISE is unconditional and has no handler.
@@ -1764,29 +1767,14 @@ $fx$;
 DO $fxw$
 DECLARE r jsonb;
 BEGIN
-  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['IA', 'IF', 'IS', 'T_200', 'T_201', 'T_0', 'T_bown_big', 'T_long', 'T_mb',
-    'T_150a', 'T_150b', 'T_50', 'T_100']) x;
+  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['IA', 'IF', 'IS', 'T_0', 'T_long']) x;
   SET LOCAL session_replication_role = replica;
   INSERT INTO public.checklist_templates (id, organization_id, name, sort_order, owner_user_id) VALUES
-    (pg_temp.f('T_200'), pg_temp.f('O'), 'KT4284 two hundred', 10, NULL),
-    (pg_temp.f('T_201'), pg_temp.f('O'), 'KT4284 over the cap', 11, NULL),
     (pg_temp.f('T_0'), pg_temp.f('O'), 'KT4284 empty', 12, NULL),
-    (pg_temp.f('T_bown_big'), pg_temp.f('O'), 'KT4284 other member, over the cap', 13, pg_temp.f('B')),
-    (pg_temp.f('T_long'), pg_temp.f('O'), 'KT4284 longest text', 14, NULL),
-    (pg_temp.f('T_mb'), pg_temp.f('O'), 'KT4284 multibyte', 15, NULL),
-    (pg_temp.f('T_150a'), pg_temp.f('O'), 'KT4284 150 a', 16, NULL),
-    (pg_temp.f('T_150b'), pg_temp.f('O'), 'KT4284 150 b', 17, NULL),
-    (pg_temp.f('T_50'), pg_temp.f('O'), 'KT4284 fifty', 18, NULL),
-    (pg_temp.f('T_100'), pg_temp.f('O'), 'KT4284 one hundred', 19, NULL);
-  -- item counts outside the save function's 1..200 are written directly, as an editor's direct INSERT can
-  INSERT INTO public.checklist_template_items (template_id, title, is_required, sort_order)
-  SELECT pg_temp.f(v.k), 'Step ' || g, g % 3 = 0, g FROM (VALUES ('T_200', 200), ('T_201', 201), ('T_bown_big', 201), ('T_150a', 150),
-    ('T_150b', 150), ('T_50', 50), ('T_100', 100)) v(k, n), generate_series(1, v.n) g;
+    (pg_temp.f('T_long'), pg_temp.f('O'), 'KT4284 longest text', 14, NULL);
   -- the longest text the table allows, with characters _mcp_strip removes (a control character, a zero-width space)
   INSERT INTO public.checklist_template_items (template_id, title, description, is_required, expected_document_type, sort_order) VALUES
     (pg_temp.f('T_long'), 'L' || chr(7) || chr(8203) || repeat('x', 297), repeat('d', 1998) || chr(7) || chr(8203), true, 'closing', 0);
-  INSERT INTO public.checklist_template_items (template_id, title, is_required, sort_order)
-  SELECT pg_temp.f('T_mb'), repeat(chr(128512), 300), false, g FROM generate_series(1, 200) g;
   SET LOCAL session_replication_role = origin;
   PERFORM pg_temp.fx_check('T_long boundary', (SELECT char_length(title) = 300 AND char_length(description) = 2000 FROM public.checklist_template_items WHERE template_id = pg_temp.f('T_long')), NULL);
   -- one_computer off while the fixtures are made (a check turns it on)
@@ -1819,6 +1807,30 @@ BEGIN
   END IF;
   RETURN NEW;
 END $t$;
+-- the large templates (only in calls whose checks use them): 200, 201 (also another member's own), 150 x 2, 50, 100 short
+-- items, and 200 items of 300 four-byte characters; item counts outside the save function's 1..200 are written directly,
+-- as an editor's direct INSERT can
+DO $fxh$
+BEGIN
+  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['T_200', 'T_201', 'T_bown_big', 'T_mb', 'T_150a', 'T_150b', 'T_50', 'T_100']) x;
+  SET LOCAL session_replication_role = replica;
+  INSERT INTO public.checklist_templates (id, organization_id, name, sort_order, owner_user_id) VALUES
+    (pg_temp.f('T_200'), pg_temp.f('O'), 'KT4284 two hundred', 10, NULL),
+    (pg_temp.f('T_201'), pg_temp.f('O'), 'KT4284 over the cap', 11, NULL),
+    (pg_temp.f('T_bown_big'), pg_temp.f('O'), 'KT4284 other member, over the cap', 13, pg_temp.f('B')),
+    (pg_temp.f('T_mb'), pg_temp.f('O'), 'KT4284 multibyte', 15, NULL),
+    (pg_temp.f('T_150a'), pg_temp.f('O'), 'KT4284 150 a', 16, NULL),
+    (pg_temp.f('T_150b'), pg_temp.f('O'), 'KT4284 150 b', 17, NULL),
+    (pg_temp.f('T_50'), pg_temp.f('O'), 'KT4284 fifty', 18, NULL),
+    (pg_temp.f('T_100'), pg_temp.f('O'), 'KT4284 one hundred', 19, NULL);
+  INSERT INTO public.checklist_template_items (template_id, title, is_required, sort_order)
+  SELECT pg_temp.f(v.k), 'Step ' || g, g % 3 = 0, g FROM (VALUES ('T_200', 200), ('T_201', 201), ('T_bown_big', 201), ('T_150a', 150),
+    ('T_150b', 150), ('T_50', 50), ('T_100', 100)) v(k, n), generate_series(1, v.n) g;
+  INSERT INTO public.checklist_template_items (template_id, title, is_required, sort_order)
+  SELECT pg_temp.f('T_mb'), repeat(chr(128512), 300), false, g FROM generate_series(1, 200) g;
+  SET LOCAL session_replication_role = origin;
+END
+$fxh$;
 CREATE FUNCTION pg_temp.diag_part(name text, q text) RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE r jsonb; s0 jsonb := pg_temp.snap('A'); s1 jsonb; st text; msg text; det text; hnt text; ctx text; col text; con text; tab text; out jsonb;
 BEGIN
@@ -1846,25 +1858,32 @@ BEGIN
   PERFORM pg_temp.claims(NULL);
   RETURN r;
 END $h$;
+-- (c) a checklist (and, when with_item, one item) inserted directly; then, in a later statement, the function asked for
+CREATE FUNCTION pg_temp.make_direct(with_item boolean, what text) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE x uuid := current_setting('fx.sx')::uuid; i uuid := current_setting('fx.si')::uuid; n int := 0;
+BEGIN
+  INSERT INTO public.cloud_deal_checklists (id, owner_user_id, cloud_deal_id, local_checklist_id, template_id, template_name, content_hash, origin, created_by_kind, created_by_ref)
+  VALUES (x, pg_temp.f('A'), pg_temp.f('dD'), x::text, pg_temp.s('T_brok'), 'Direct', pg_temp.h(x::text), 'ai_app', 'ai_app', 'structure');
+  IF with_item THEN
+    INSERT INTO public.cloud_deal_checklist_items (id, owner_user_id, cloud_deal_id, cloud_checklist_id, local_item_id, title, is_required, sort_order, content_hash, origin, created_by_kind)
+    VALUES (i, pg_temp.f('A'), pg_temp.f('dD'), x, i::text, 'Direct item', true, 0, pg_temp.h(i::text), 'ai_app', 'ai_app');
+    n := 1;
+  END IF;
+  RETURN jsonb_build_object('made_items', n, what, CASE WHEN what = 'out' THEN public._mcp_checklist_out(pg_temp.f('A'), x)
+                                                        ELSE public._mcp_attach_frame('added', pg_temp.f('A'), x) END);
+END $h$;
 DO $structure$
 DECLARE out jsonb := '{}'; x uuid := gen_random_uuid(); i uuid := gen_random_uuid();
 BEGIN
   out := out || pg_temp.diag_part('a_core_attach', 'SELECT pg_temp.core_raw(pg_temp.op_attach(''dD'', ''T_brok''))');
   out := out || pg_temp.diag_part('b_tool_attach_anon', 'SELECT pg_temp.att(''KA3'', ''dD'', ''T_brok'', NULL) || jsonb_build_object(''log'', pg_temp.last_log(''KA3''))');
   out := out || pg_temp.diag_part('b_tool_attach_200_anon', 'SELECT jsonb_build_object(''status'', a -> ''result'' ->> ''status'', ''error'', a ->> ''error'', ''log'', pg_temp.last_log(''KA3'')) FROM (SELECT pg_temp.att(''KA3'', ''dD'', ''T_200'', NULL) AS a) q');
-  -- (c) the answer functions on a checklist made directly (one item), each alone
+  -- (c) the answer functions on a checklist made directly (one item), each alone: the rows are inserted by one statement
+  -- and the function is called by the next (a STABLE SQL function reads with the snapshot of the statement calling it)
   PERFORM set_config('fx.sx', x::text, true);
   PERFORM set_config('fx.si', i::text, true);
-  out := out || pg_temp.diag_part('c_checklist_out', $q$
-    WITH c AS (INSERT INTO public.cloud_deal_checklists (id, owner_user_id, cloud_deal_id, local_checklist_id, template_id, template_name, content_hash, origin, created_by_kind, created_by_ref)
-               VALUES (current_setting('fx.sx')::uuid, pg_temp.f('A'), pg_temp.f('dD'), current_setting('fx.sx'), pg_temp.s('T_brok'), 'Direct', pg_temp.h(current_setting('fx.sx')), 'ai_app', 'ai_app', 'structure') RETURNING id),
-         t AS (INSERT INTO public.cloud_deal_checklist_items (id, owner_user_id, cloud_deal_id, cloud_checklist_id, local_item_id, title, is_required, sort_order, content_hash, origin, created_by_kind)
-               SELECT current_setting('fx.si')::uuid, pg_temp.f('A'), pg_temp.f('dD'), c.id, current_setting('fx.si'), 'Direct item', true, 0, pg_temp.h(current_setting('fx.si')), 'ai_app', 'ai_app' FROM c RETURNING id)
-    SELECT jsonb_build_object('made', (SELECT count(*) FROM t), 'out', public._mcp_checklist_out(pg_temp.f('A'), current_setting('fx.sx')::uuid))$q$);
-  out := out || pg_temp.diag_part('c_attach_frame', $q$
-    WITH c AS (INSERT INTO public.cloud_deal_checklists (id, owner_user_id, cloud_deal_id, local_checklist_id, template_id, template_name, content_hash, origin, created_by_kind, created_by_ref)
-               VALUES (current_setting('fx.sx')::uuid, pg_temp.f('A'), pg_temp.f('dD'), current_setting('fx.sx'), pg_temp.s('T_brok'), 'Direct', pg_temp.h(current_setting('fx.sx')), 'ai_app', 'ai_app', 'structure') RETURNING id)
-    SELECT jsonb_build_object('made', (SELECT count(*) FROM c), 'frame', public._mcp_attach_frame('added', pg_temp.f('A'), current_setting('fx.sx')::uuid))$q$);
+  out := out || pg_temp.diag_part('c_checklist_out', 'SELECT pg_temp.make_direct(true, ''out'')');
+  out := out || pg_temp.diag_part('c_attach_frame', 'SELECT pg_temp.make_direct(false, ''frame'')');
   out := out || jsonb_build_object('snap_end', pg_temp.snap('A'));
   RAISE EXCEPTION 'STRUCTURE-ANSWER %', jsonb_build_object('migration_md5', '1fa6cae9f6aac211f1f64fe14a83695b', 'write_side_md5', '443a75b6df4ce95077a23242a0e303f0',
     'bodies_run', (SELECT jsonb_object_agg(p.proname, md5(p.prosrc)) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace

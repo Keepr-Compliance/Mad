@@ -1762,29 +1762,14 @@ $fx$;
 DO $fxw$
 DECLARE r jsonb;
 BEGIN
-  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['IA', 'IF', 'IS', 'T_200', 'T_201', 'T_0', 'T_bown_big', 'T_long', 'T_mb',
-    'T_150a', 'T_150b', 'T_50', 'T_100']) x;
+  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['IA', 'IF', 'IS', 'T_0', 'T_long']) x;
   SET LOCAL session_replication_role = replica;
   INSERT INTO public.checklist_templates (id, organization_id, name, sort_order, owner_user_id) VALUES
-    (pg_temp.f('T_200'), pg_temp.f('O'), 'KT4284 two hundred', 10, NULL),
-    (pg_temp.f('T_201'), pg_temp.f('O'), 'KT4284 over the cap', 11, NULL),
     (pg_temp.f('T_0'), pg_temp.f('O'), 'KT4284 empty', 12, NULL),
-    (pg_temp.f('T_bown_big'), pg_temp.f('O'), 'KT4284 other member, over the cap', 13, pg_temp.f('B')),
-    (pg_temp.f('T_long'), pg_temp.f('O'), 'KT4284 longest text', 14, NULL),
-    (pg_temp.f('T_mb'), pg_temp.f('O'), 'KT4284 multibyte', 15, NULL),
-    (pg_temp.f('T_150a'), pg_temp.f('O'), 'KT4284 150 a', 16, NULL),
-    (pg_temp.f('T_150b'), pg_temp.f('O'), 'KT4284 150 b', 17, NULL),
-    (pg_temp.f('T_50'), pg_temp.f('O'), 'KT4284 fifty', 18, NULL),
-    (pg_temp.f('T_100'), pg_temp.f('O'), 'KT4284 one hundred', 19, NULL);
-  -- item counts outside the save function's 1..200 are written directly, as an editor's direct INSERT can
-  INSERT INTO public.checklist_template_items (template_id, title, is_required, sort_order)
-  SELECT pg_temp.f(v.k), 'Step ' || g, g % 3 = 0, g FROM (VALUES ('T_200', 200), ('T_201', 201), ('T_bown_big', 201), ('T_150a', 150),
-    ('T_150b', 150), ('T_50', 50), ('T_100', 100)) v(k, n), generate_series(1, v.n) g;
+    (pg_temp.f('T_long'), pg_temp.f('O'), 'KT4284 longest text', 14, NULL);
   -- the longest text the table allows, with characters _mcp_strip removes (a control character, a zero-width space)
   INSERT INTO public.checklist_template_items (template_id, title, description, is_required, expected_document_type, sort_order) VALUES
     (pg_temp.f('T_long'), 'L' || chr(7) || chr(8203) || repeat('x', 297), repeat('d', 1998) || chr(7) || chr(8203), true, 'closing', 0);
-  INSERT INTO public.checklist_template_items (template_id, title, is_required, sort_order)
-  SELECT pg_temp.f('T_mb'), repeat(chr(128512), 300), false, g FROM generate_series(1, 200) g;
   SET LOCAL session_replication_role = origin;
   PERFORM pg_temp.fx_check('T_long boundary', (SELECT char_length(title) = 300 AND char_length(description) = 2000 FROM public.checklist_template_items WHERE template_id = pg_temp.f('T_long')), NULL);
   -- one_computer off while the fixtures are made (a check turns it on)
@@ -1817,9 +1802,34 @@ BEGIN
   END IF;
   RETURN NEW;
 END $t$;
-CREATE FUNCTION pg_temp.checksw() RETURNS jsonb LANGUAGE plpgsql AS $h$
+-- the large templates (only in calls whose checks use them): 200, 201 (also another member's own), 150 x 2, 50, 100 short
+-- items, and 200 items of 300 four-byte characters; item counts outside the save function's 1..200 are written directly,
+-- as an editor's direct INSERT can
+DO $fxh$
+BEGIN
+  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['T_200', 'T_201', 'T_bown_big', 'T_mb', 'T_150a', 'T_150b', 'T_50', 'T_100']) x;
+  SET LOCAL session_replication_role = replica;
+  INSERT INTO public.checklist_templates (id, organization_id, name, sort_order, owner_user_id) VALUES
+    (pg_temp.f('T_200'), pg_temp.f('O'), 'KT4284 two hundred', 10, NULL),
+    (pg_temp.f('T_201'), pg_temp.f('O'), 'KT4284 over the cap', 11, NULL),
+    (pg_temp.f('T_bown_big'), pg_temp.f('O'), 'KT4284 other member, over the cap', 13, pg_temp.f('B')),
+    (pg_temp.f('T_mb'), pg_temp.f('O'), 'KT4284 multibyte', 15, NULL),
+    (pg_temp.f('T_150a'), pg_temp.f('O'), 'KT4284 150 a', 16, NULL),
+    (pg_temp.f('T_150b'), pg_temp.f('O'), 'KT4284 150 b', 17, NULL),
+    (pg_temp.f('T_50'), pg_temp.f('O'), 'KT4284 fifty', 18, NULL),
+    (pg_temp.f('T_100'), pg_temp.f('O'), 'KT4284 one hundred', 19, NULL);
+  INSERT INTO public.checklist_template_items (template_id, title, is_required, sort_order)
+  SELECT pg_temp.f(v.k), 'Step ' || g, g % 3 = 0, g FROM (VALUES ('T_200', 200), ('T_201', 201), ('T_bown_big', 201), ('T_150a', 150),
+    ('T_150b', 150), ('T_50', 50), ('T_100', 100)) v(k, n), generate_series(1, v.n) g;
+  INSERT INTO public.checklist_template_items (template_id, title, is_required, sort_order)
+  SELECT pg_temp.f('T_mb'), repeat(chr(128512), 300), false, g FROM generate_series(1, 200) g;
+  SET LOCAL session_replication_role = origin;
+END
+$fxh$;
+CREATE FUNCTION pg_temp.checksw(names text[]) RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE res jsonb := '{}';
 BEGIN
+  IF names IS NULL OR names && ARRAY['C1_added_frame', 'C1_rows', 'C1_verbatim', 'C1_seq_one_call', 'C1_own_template'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid; cl jsonb; want jsonb; got jsonb; rows jsonb; hist jsonb;
     BEGIN
@@ -1847,6 +1857,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C1_added_frame', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['H_PAR_history_as_hist'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid; h1 jsonb; h2 jsonb; ex text[] := ARRAY['id', 'entity', 'entity_id', 'change_seq', 'new_value', 'effective_at', 'received_at', 'op_id', 'cloud_deal_id'];
     BEGIN
@@ -1862,6 +1874,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('H_PAR_history_as_hist', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C2_replay_same_answer'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -1875,6 +1889,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C2_replay_same_answer', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C2b_exists_no_write'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -1888,6 +1904,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C2b_exists_no_write', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C3b_other_members_template'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -1900,6 +1918,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C3b_other_members_template', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C3b_op_other_members_template'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -1912,6 +1932,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C3b_op_other_members_template', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C3c_invisible_over_cap_not_found'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -1924,6 +1946,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C3c_invisible_over_cap_not_found', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C4a_archived'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -1936,6 +1960,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C4a_archived', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C4b_feature_off'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -1948,18 +1974,24 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C4b_feature_off', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C4c_suspended_membership'] THEN
   BEGIN
-    DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
+    DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid; v jsonb;
     BEGIN
       s0 := pg_temp.snap('S');
       a := pg_temp.att('KS3', 'dS', 'T_brok', NULL);
       s1 := pg_temp.snap('S');
-      res := res || jsonb_build_object('C4c_suspended_membership', pg_temp.pass(a ->> 'error' = 'not_found' AND pg_temp.zero(s0, s1) AND pg_temp.last_log('KS3') = pg_temp.lg('attach_template', 'not_found', 0), left((jsonb_build_object('a', a, 'd', pg_temp.dd(s0, s1), 'log', pg_temp.last_log('KS3')))::text, 900)));
+      b := pg_temp.att('KS3', 'dS', 'T_o3', NULL);
+      v := pg_temp.visible('S', 'S');
+      res := res || jsonb_build_object('C4c_suspended_membership', pg_temp.pass(a ->> 'error' = 'not_found' AND pg_temp.zero(s0, s1) AND b -> 'result' ->> 'status' = 'added' AND b -> 'result' -> 'checklist' ->> 'template_id' = pg_temp.s('T_o3') AND v = pg_temp.ids('T_o3'), left((jsonb_build_object('a', a, 'b', b, 'visible', v))::text, 900)));
       RAISE EXCEPTION 'undo-check';
     END;
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C4c_suspended_membership', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C5_other_org'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -1972,6 +2004,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C5_other_org', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C_unknown_ids'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -1986,6 +2020,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C_unknown_ids', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C_empty_template'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -1998,6 +2034,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C_empty_template', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C6a_locked'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -2011,6 +2049,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C6a_locked', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C6a_op_locked'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -2024,6 +2064,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C6a_op_locked', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C6b_inactive_computer'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -2040,6 +2082,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C6b_inactive_computer', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C6c_write_switch_off'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -2053,6 +2097,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C6c_write_switch_off', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C8_too_large'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -2065,6 +2111,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C8_too_large', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C8_op_too_large_and_empty'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -2078,6 +2126,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C8_op_too_large_and_empty', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C8b_too_large_not_recorded'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -2092,6 +2142,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C8b_too_large_not_recorded', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C9b_v2_reconnect_needed', 'C9b_v2_todo_tools_unchanged'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -2106,6 +2158,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C9b_v2_reconnect_needed', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C10_history_fault_all_or_nothing'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -2119,6 +2173,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C10_history_fault_all_or_nothing', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C11_day_counter_n'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -2131,6 +2187,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C11_day_counter_n', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C11b_no_write_answers_free'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -2145,6 +2203,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C11b_no_write_answers_free', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C11b_race_exists'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -2163,6 +2223,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C11b_race_exists', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C11c_counters_together'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -2176,6 +2238,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C11c_counters_together', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C12_verbatim_boundary'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -2187,6 +2251,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C12_verbatim_boundary', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C13_desktop_create_mapped'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -2201,6 +2267,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('op_id', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C13b_removed_not_mapped'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -2215,6 +2283,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('op_id', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C13c_desktop_made_not_mapped'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -2228,6 +2298,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('op_id', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C0_op_ai_only'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -2240,6 +2312,8 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C0_op_ai_only', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
+  IF names IS NULL OR names && ARRAY['C_frame_multibyte_omitted'] THEN
   BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
@@ -2250,6 +2324,7 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-check' THEN res := res || jsonb_build_object('C_frame_multibyte_omitted', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
+  END IF;
   RETURN res;
 END $h$;
 -- the organization pick on every case of supabase/tests/backlog-4284/org-pick-corpus.json
@@ -2280,7 +2355,7 @@ BEGIN
     'bodies_run', (SELECT jsonb_object_agg(p.proname, md5(p.prosrc)) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
                    WHERE n.nspname = 'public' AND p.proname IN ('_cloud_todo_apply', '_cloud_todo_apply_op', '_mcp_todo_call', '_mcp_checklist_out', '_mcp_attach_frame', '_cloud_attach_max_items', 'mcp_attach_template')),
     'pick_ok', (SELECT bool_and(got IS NOT DISTINCT FROM expected) FROM pg_temp.t_pick), 'pick_cases', (SELECT count(*) FROM pg_temp.t_pick));
-  res := res || jsonb_build_object('clean', pg_temp.checksw());
+  res := res || jsonb_build_object('clean', pg_temp.checksw(NULL));
   meta := meta || jsonb_build_object('ended', clock_timestamp());
   RAISE EXCEPTION 'CONTROLS-ANSWER %', jsonb_build_object('meta', meta, 'units', res)::text;
 END

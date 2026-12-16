@@ -684,29 +684,14 @@ $fx$;
 DO $fxw$
 DECLARE r jsonb;
 BEGIN
-  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['IA', 'IF', 'IS', 'T_200', 'T_201', 'T_0', 'T_bown_big', 'T_long', 'T_mb',
-    'T_150a', 'T_150b', 'T_50', 'T_100']) x;
+  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['IA', 'IF', 'IS', 'T_0', 'T_long']) x;
   SET LOCAL session_replication_role = replica;
   INSERT INTO public.checklist_templates (id, organization_id, name, sort_order, owner_user_id) VALUES
-    (pg_temp.f('T_200'), pg_temp.f('O'), 'KT4284 two hundred', 10, NULL),
-    (pg_temp.f('T_201'), pg_temp.f('O'), 'KT4284 over the cap', 11, NULL),
     (pg_temp.f('T_0'), pg_temp.f('O'), 'KT4284 empty', 12, NULL),
-    (pg_temp.f('T_bown_big'), pg_temp.f('O'), 'KT4284 other member, over the cap', 13, pg_temp.f('B')),
-    (pg_temp.f('T_long'), pg_temp.f('O'), 'KT4284 longest text', 14, NULL),
-    (pg_temp.f('T_mb'), pg_temp.f('O'), 'KT4284 multibyte', 15, NULL),
-    (pg_temp.f('T_150a'), pg_temp.f('O'), 'KT4284 150 a', 16, NULL),
-    (pg_temp.f('T_150b'), pg_temp.f('O'), 'KT4284 150 b', 17, NULL),
-    (pg_temp.f('T_50'), pg_temp.f('O'), 'KT4284 fifty', 18, NULL),
-    (pg_temp.f('T_100'), pg_temp.f('O'), 'KT4284 one hundred', 19, NULL);
-  -- item counts outside the save function's 1..200 are written directly, as an editor's direct INSERT can
-  INSERT INTO public.checklist_template_items (template_id, title, is_required, sort_order)
-  SELECT pg_temp.f(v.k), 'Step ' || g, g % 3 = 0, g FROM (VALUES ('T_200', 200), ('T_201', 201), ('T_bown_big', 201), ('T_150a', 150),
-    ('T_150b', 150), ('T_50', 50), ('T_100', 100)) v(k, n), generate_series(1, v.n) g;
+    (pg_temp.f('T_long'), pg_temp.f('O'), 'KT4284 longest text', 14, NULL);
   -- the longest text the table allows, with characters _mcp_strip removes (a control character, a zero-width space)
   INSERT INTO public.checklist_template_items (template_id, title, description, is_required, expected_document_type, sort_order) VALUES
     (pg_temp.f('T_long'), 'L' || chr(7) || chr(8203) || repeat('x', 297), repeat('d', 1998) || chr(7) || chr(8203), true, 'closing', 0);
-  INSERT INTO public.checklist_template_items (template_id, title, is_required, sort_order)
-  SELECT pg_temp.f('T_mb'), repeat(chr(128512), 300), false, g FROM generate_series(1, 200) g;
   SET LOCAL session_replication_role = origin;
   PERFORM pg_temp.fx_check('T_long boundary', (SELECT char_length(title) = 300 AND char_length(description) = 2000 FROM public.checklist_template_items WHERE template_id = pg_temp.f('T_long')), NULL);
   -- one_computer off while the fixtures are made (a check turns it on)

@@ -859,8 +859,11 @@ if __name__ == '__main__':
         bad = [n for n, t in fs.items() if not os.path.exists(os.path.join(HERE, n)) or open(os.path.join(HERE, n), encoding='utf-8', newline='').read() != t]
         # PR-2 calls: every UPDATE / DELETE the harness writes is keyed (the settings row, or rows of the call)
         unkeyed = [f'{n}: {p}' for n, t in fs.items() if n.startswith('harness-4284w-') for p in pr2().keyed(t)]
+        # PR-2 calls: the pre-send rules (last statement an unconditional outer RAISE EXCEPTION; SET LOCAL
+        # session_replication_role only; no COMMIT)
+        unkeyed += [f'{n}: {p}' for n, t in fs.items() if n.startswith('harness-4284w-') for p in pr2().presend(t)]
         print('check: ' + ('OK' if not bad else 'differs: ' + ', '.join(bad)))
-        print('keyed: ' + ('OK' if not unkeyed else 'UNKEYED: ' + '; '.join(unkeyed)))
+        print('keyed and pre-send rules: ' + ('OK' if not unkeyed else 'PROBLEMS: ' + '; '.join(unkeyed)))
         sys.exit(1 if bad or unkeyed else 0)
     elif mode == ['selftest']:
         sys.exit(pr2().selftest('--control-green-ok' in sys.argv))

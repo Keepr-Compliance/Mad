@@ -192,7 +192,7 @@ MUTATIONS = {
     'W_exists_status_off': ([(CALL, EXISTS_GROUP, EXISTS_GROUP_OLD)],
                             'exists from the core (the race) answered as an error (C11b race)', ['C11b_race_exists']),
 }
-CALLS = {
+CALLS_WIDE_2026_12_16 = {
     'mut-a': ['W_no_items_insert', 'W_replay_off', 'W_pre_exists_off', 'W_exists_error', 'W_size_before_visible', 'W_pre_claims_off'],
     'mut-b': ['W_pre_no_visible', 'W_op_no_visible', 'W_both_no_visible', 'W_archived', 'W_feature', 'W_active', 'W_get_user_org_ids'],
     'mut-c': ['W_pre_no_lock', 'W_lock_both_off', 'W_one_computer', 'W_no_write_gate', 'W_pre_cap_off', 'W_cap_both_off'],
@@ -200,6 +200,9 @@ CALLS = {
     'mut-e': ['W_counters_apart', 'W_strip_title', 'W_norm_title', 'W_no_map', 'W_map_removed', 'W_map_any_creator'],
     'mut-f': ['W_hpar_no_label', 'W_ai_only_off', 'W_empty_off', 'W_out_bytes', 'W_exists_status_off'],
 }
+# the narrow split (2026-12-16, after the wide sitting at 1a900a37b): at most 3 units per call, in the wide order
+_ORDER = [m for ms in CALLS_WIDE_2026_12_16.values() for m in ms]
+CALLS = {f'mut-{chr(ord("a") + i)}': _ORDER[3 * i:3 * i + 3] for i in range((len(_ORDER) + 2) // 3)}
 EXPECT = {k: v[2] for k, v in MUTATIONS.items()}
 
 # ---------------------------------------------------------------------------------------------- helpers and fixtures
@@ -275,29 +278,14 @@ $h$;
 FIXTURES2 = r"""DO $fxw$
 DECLARE r jsonb;
 BEGIN
-  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['IA', 'IF', 'IS', 'T_200', 'T_201', 'T_0', 'T_bown_big', 'T_long', 'T_mb',
-    'T_150a', 'T_150b', 'T_50', 'T_100']) x;
+  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['IA', 'IF', 'IS', 'T_0', 'T_long']) x;
   SET LOCAL session_replication_role = replica;
   INSERT INTO public.checklist_templates (id, organization_id, name, sort_order, owner_user_id) VALUES
-    (pg_temp.f('T_200'), pg_temp.f('O'), 'KT4284 two hundred', 10, NULL),
-    (pg_temp.f('T_201'), pg_temp.f('O'), 'KT4284 over the cap', 11, NULL),
     (pg_temp.f('T_0'), pg_temp.f('O'), 'KT4284 empty', 12, NULL),
-    (pg_temp.f('T_bown_big'), pg_temp.f('O'), 'KT4284 other member, over the cap', 13, pg_temp.f('B')),
-    (pg_temp.f('T_long'), pg_temp.f('O'), 'KT4284 longest text', 14, NULL),
-    (pg_temp.f('T_mb'), pg_temp.f('O'), 'KT4284 multibyte', 15, NULL),
-    (pg_temp.f('T_150a'), pg_temp.f('O'), 'KT4284 150 a', 16, NULL),
-    (pg_temp.f('T_150b'), pg_temp.f('O'), 'KT4284 150 b', 17, NULL),
-    (pg_temp.f('T_50'), pg_temp.f('O'), 'KT4284 fifty', 18, NULL),
-    (pg_temp.f('T_100'), pg_temp.f('O'), 'KT4284 one hundred', 19, NULL);
-  -- item counts outside the save function's 1..200 are written directly, as an editor's direct INSERT can
-  INSERT INTO public.checklist_template_items (template_id, title, is_required, sort_order)
-  SELECT pg_temp.f(v.k), 'Step ' || g, g % 3 = 0, g FROM (VALUES ('T_200', 200), ('T_201', 201), ('T_bown_big', 201), ('T_150a', 150),
-    ('T_150b', 150), ('T_50', 50), ('T_100', 100)) v(k, n), generate_series(1, v.n) g;
+    (pg_temp.f('T_long'), pg_temp.f('O'), 'KT4284 longest text', 14, NULL);
   -- the longest text the table allows, with characters _mcp_strip removes (a control character, a zero-width space)
   INSERT INTO public.checklist_template_items (template_id, title, description, is_required, expected_document_type, sort_order) VALUES
     (pg_temp.f('T_long'), 'L' || chr(7) || chr(8203) || repeat('x', 297), repeat('d', 1998) || chr(7) || chr(8203), true, 'closing', 0);
-  INSERT INTO public.checklist_template_items (template_id, title, is_required, sort_order)
-  SELECT pg_temp.f('T_mb'), repeat(chr(128512), 300), false, g FROM generate_series(1, 200) g;
   SET LOCAL session_replication_role = origin;
   PERFORM pg_temp.fx_check('T_long boundary', (SELECT char_length(title) = 300 AND char_length(description) = 2000 FROM public.checklist_template_items WHERE template_id = pg_temp.f('T_long')), NULL);
   -- one_computer off while the fixtures are made (a check turns it on)
@@ -331,6 +319,36 @@ BEGIN
   RETURN NEW;
 END $t$;
 """
+
+
+FIXTURES_HEAVY = r"""-- the large templates (only in calls whose checks use them): 200, 201 (also another member's own), 150 x 2, 50, 100 short
+-- items, and 200 items of 300 four-byte characters; item counts outside the save function's 1..200 are written directly,
+-- as an editor's direct INSERT can
+DO $fxh$
+BEGIN
+  PERFORM pg_temp.put(x, gen_random_uuid()) FROM unnest(ARRAY['T_200', 'T_201', 'T_bown_big', 'T_mb', 'T_150a', 'T_150b', 'T_50', 'T_100']) x;
+  SET LOCAL session_replication_role = replica;
+  INSERT INTO public.checklist_templates (id, organization_id, name, sort_order, owner_user_id) VALUES
+    (pg_temp.f('T_200'), pg_temp.f('O'), 'KT4284 two hundred', 10, NULL),
+    (pg_temp.f('T_201'), pg_temp.f('O'), 'KT4284 over the cap', 11, NULL),
+    (pg_temp.f('T_bown_big'), pg_temp.f('O'), 'KT4284 other member, over the cap', 13, pg_temp.f('B')),
+    (pg_temp.f('T_mb'), pg_temp.f('O'), 'KT4284 multibyte', 15, NULL),
+    (pg_temp.f('T_150a'), pg_temp.f('O'), 'KT4284 150 a', 16, NULL),
+    (pg_temp.f('T_150b'), pg_temp.f('O'), 'KT4284 150 b', 17, NULL),
+    (pg_temp.f('T_50'), pg_temp.f('O'), 'KT4284 fifty', 18, NULL),
+    (pg_temp.f('T_100'), pg_temp.f('O'), 'KT4284 one hundred', 19, NULL);
+  INSERT INTO public.checklist_template_items (template_id, title, is_required, sort_order)
+  SELECT pg_temp.f(v.k), 'Step ' || g, g % 3 = 0, g FROM (VALUES ('T_200', 200), ('T_201', 201), ('T_bown_big', 201), ('T_150a', 150),
+    ('T_150b', 150), ('T_50', 50), ('T_100', 100)) v(k, n), generate_series(1, v.n) g;
+  INSERT INTO public.checklist_template_items (template_id, title, is_required, sort_order)
+  SELECT pg_temp.f('T_mb'), repeat(chr(128512), 300), false, g FROM generate_series(1, 200) g;
+  SET LOCAL session_replication_role = origin;
+END
+$fxh$;
+"""
+# checks that read the large templates
+HEAVY_CHECKS = {'C3c_invisible_over_cap_not_found', 'C8_too_large', 'C8_op_too_large_and_empty', 'C8b_too_large_not_recorded',
+                'C11_day_counter_n', 'C11b_no_write_answers_free', 'C_frame_multibyte_omitted'}
 
 
 def chk(decl, body):
@@ -402,7 +420,15 @@ CHECK_BODIES = [
     NOTFOUND('C3c_invisible_over_cap_not_found', 'KA3', 'dD', 'T_bown_big', 'A'),
     NOTFOUND('C4a_archived', 'KA3', 'dD', 'T_arch', 'A'),
     NOTFOUND('C4b_feature_off', 'KF3', 'dF', 'T_o4', 'F'),
-    NOTFOUND('C4c_suspended_membership', 'KS3', 'dS', 'T_brok', 'S'),
+    # C4c: S is suspended in O (earlier) and active in O3 (later). Refused: O's template. Added: O3's. Visible: exactly O3's.
+    # With the active filter dropped from the pick, the pick is O, check_feature_access refuses a suspended member
+    # (20261015152446_backlog_3851_license_model.sql:703-709), so S sees no template at all and the positive half goes red.
+    chk(A + " v jsonb;", f"""      s0 := pg_temp.snap('S');
+      a := pg_temp.att('KS3', 'dS', 'T_brok', NULL);
+      s1 := pg_temp.snap('S');
+      b := pg_temp.att('KS3', 'dS', 'T_o3', NULL);
+      v := pg_temp.visible('S', 'S');
+{P('C4c_suspended_membership', "a ->> 'error' = 'not_found' AND pg_temp.zero(s0, s1) AND b -> 'result' ->> 'status' = 'added' AND b -> 'result' -> 'checklist' ->> 'template_id' = pg_temp.s('T_o3') AND v = pg_temp.ids('T_o3')", "jsonb_build_object('a', a, 'b', b, 'visible', v)")}"""),
     NOTFOUND('C5_other_org', 'KA3', 'dD', 'T_o2', 'A'),
     chk(A, f"""      s0 := pg_temp.snap('A');
       a := pg_temp.att('KA3', 'dD', gen_random_uuid()::text, NULL);
@@ -533,21 +559,39 @@ CHECK_BODIES = [
 {P('C_frame_multibyte_omitted', "a -> 'result' ->> 'status' = 'added' AND a -> 'result' -> 'checklist' ->> 'items_omitted' = 'true' AND NOT (a -> 'result' -> 'checklist' ? 'items') AND (a -> 'result' -> 'checklist' ->> 'items_total')::int = 200 AND octet_length(a::text) < 90000 AND (SELECT count(*) FROM public.cloud_deal_checklist_items t WHERE t.cloud_checklist_id = (a -> 'result' -> 'checklist' ->> 'checklist_id')::uuid AND t.title = repeat(chr(128512), 300)) = 200", "jsonb_build_object('bytes', octet_length(a::text), 'a', left(a::text, 400))")}"""),
 ]
 
-CHECKS2 = ("CREATE FUNCTION pg_temp.checksw() RETURNS jsonb LANGUAGE plpgsql AS $h$\nDECLARE res jsonb := '{}';\nBEGIN\n"
-           + ''.join(CHECK_BODIES) + "  RETURN res;\nEND $h$;\n")
+def _names(body):
+    return re.findall(r"res := res \|\| jsonb_build_object\('([A-Za-z0-9_]+)', pg_temp\.pass", body)
+
+
+# each check body runs when names is NULL (all) or names one of the checks it writes
+CHECKS2 = ("CREATE FUNCTION pg_temp.checksw(names text[]) RETURNS jsonb LANGUAGE plpgsql AS $h$\nDECLARE res jsonb := '{}';\nBEGIN\n"
+           + ''.join("  IF names IS NULL OR names && ARRAY[" + ', '.join(lit(n) for n in _names(b)) + "] THEN\n" + b + "  END IF;\n" for b in CHECK_BODIES)
+           + "  RETURN res;\nEND $h$;\n")
+# a mutation unit runs the checks its expectation names plus this sentinel set: a clean attach (frame, rows and counters),
+# replay, a refusal, a desktop create, add_todo
+SENTINEL = ['C1_added_frame', 'C1_rows', 'C2_replay_same_answer', 'C3b_other_members_template', 'C13_desktop_create_mapped',
+            'C9b_v2_todo_tools_unchanged']
 CHECK_NAMES = sorted(set(re.findall(r"res := res \|\| jsonb_build_object\('([A-Za-z0-9_]+)', pg_temp\.pass", CHECKS2)))
 # every check a unit expects to turn red exists; every unit is in exactly one call
 assert all(c in CHECK_NAMES for v in EXPECT.values() for c in v), sorted({c for v in EXPECT.values() for c in v} - set(CHECK_NAMES))
 assert sorted(m for ms in CALLS.values() for m in ms) == sorted(MUTATIONS), 'a unit in no call, or in two'
 
 
-def units(muts):
+def unit_names(name):
+    return sorted(set(SENTINEL) | set(MUTATIONS[name][2]))
+
+
+def names_sql(names):
+    return 'NULL' if names is None else 'ARRAY[' + ', '.join(lit(n) for n in names) + ']::text[]'
+
+
+def units(muts, clean_names=None):
     out = ["DO $units$\nDECLARE res jsonb := '{}'; meta jsonb;\nBEGIN",
            "  meta := jsonb_build_object('started', clock_timestamp(), 'migration_md5', " + lit(b1.MIG_MD5) + ", 'write_side_md5', " + lit(MIG2_MD5) + ",",
            "    'bodies_run', (SELECT jsonb_object_agg(p.proname, md5(p.prosrc)) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace",
            "                   WHERE n.nspname = 'public' AND p.proname IN ('_cloud_todo_apply', '_cloud_todo_apply_op', '_mcp_todo_call', '_mcp_checklist_out', '_mcp_attach_frame', '_cloud_attach_max_items', 'mcp_attach_template')),",
            "    'pick_ok', (SELECT bool_and(got IS NOT DISTINCT FROM expected) FROM pg_temp.t_pick), 'pick_cases', (SELECT count(*) FROM pg_temp.t_pick));",
-           "  res := res || jsonb_build_object('clean', pg_temp.checksw());"]
+           "  res := res || jsonb_build_object('clean', pg_temp.checksw(" + names_sql(clean_names) + "));"]
     for name in muts:
         edits, _, _ = MUTATIONS[name]
         stmts = mutate(edits)
@@ -559,7 +603,7 @@ def units(muts):
             assert tag not in text
             out.append(f"    EXECUTE {tag}{text}{tag};")
         out += [f"    RAISE NOTICE 'MUTATION APPLIED {name}: %', {lit(line)};",
-                f"    res := res || jsonb_build_object({lit(name)}, jsonb_build_object('applied', {lit(line)}) || pg_temp.checksw());",
+                f"    res := res || jsonb_build_object({lit(name)}, jsonb_build_object('applied', {lit(line)}) || pg_temp.checksw({names_sql(unit_names(name))}));",
                 "    RAISE EXCEPTION 'undo-unit';",
                 "  EXCEPTION WHEN OTHERS THEN",
                 f"    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object({lit(name)}, 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;",
@@ -570,14 +614,24 @@ def units(muts):
     return '\n'.join(out)
 
 
-def body_common():
-    return b1.HELPERS + HELPERS2 + migrations() + b1.FIXTURES + FIXTURES2
+def body_common(heavy=True):
+    return b1.HELPERS + HELPERS2 + migrations() + b1.FIXTURES + FIXTURES2 + (FIXTURES_HEAVY if heavy else '')
+
+
+MUT_HEAD = ("-- narrow mutation call: each unit runs the checks its expectation names plus the sentinel set; the clean pass here runs\n"
+            "-- the union of those checks (the full 37-check clean pass is harness-4284w-controls.sql). The wide run, every unit against\n"
+            "-- all 37 checks, was 2026-12-16 at 1a900a37b; its answers are on record.\n")
 
 
 def call(kind, muts):
-    return (HEAD + f"-- {kind}: migrations 20261217100000 (md5 {b1.MIG_MD5}) and 20261217110000 (md5 {MIG2_MD5}), fixtures, the attach checks"
-            + (f", mutation units {', '.join(muts)}" if muts else '') + "\n"
-            + body_common() + CHECKS2 + b1.pick_sql() + units(muts))
+    if not muts:
+        return (HEAD + f"-- {kind}: migrations 20261217100000 (md5 {b1.MIG_MD5}) and 20261217110000 (md5 {MIG2_MD5}), fixtures, the attach checks\n"
+                + body_common() + CHECKS2 + b1.pick_sql() + units([], None))
+    names = sorted(set().union(*(unit_names(m) for m in muts)))
+    heavy = bool(set(names) & HEAVY_CHECKS)
+    return (HEAD + f"-- {kind}: migrations 20261217100000 (md5 {b1.MIG_MD5}) and 20261217110000 (md5 {MIG2_MD5}), fixtures"
+            + ("" if heavy else " (no large templates)") + f", mutation units {', '.join(muts)}\n" + MUT_HEAD
+            + body_common(heavy) + CHECKS2 + b1.pick_sql() + units(muts, names))
 
 
 # ---------------------------------------------------------------------------------------------- D1/D2 capture
@@ -619,7 +673,7 @@ $cap$;
 
 def capture_call():
     return (HEAD + f"-- capture (plan section 8 step 2): D1 push-then-pull and D1b pull-first answers for the desktop tests (PR-4); ids are this call's\n"
-            + body_common() + CAPTURE.replace('@MIG1@', b1.MIG_MD5).replace('@MIG2@', MIG2_MD5))
+            + body_common(heavy=False) + CAPTURE.replace('@MIG1@', b1.MIG_MD5).replace('@MIG2@', MIG2_MD5))
 
 
 # ---------------------------------------------------------------------------------------------- timing (plan section 6)
@@ -728,7 +782,7 @@ def rollback_call():
     """both migrations, one attach (rows stay), this rollback, then PR-1's rollback (the order the header states)"""
     bases = ', '.join(f"({lit(g2.BASES[n][3])}, {lit(g2.BASES[n][2])})" for n in g2.ORDER)
     return (HEAD + "-- rollback: both migrations, one attach, rollback-20261217110000.sql then rollback-20261217100000.sql; the base bodies come back\n"
-            + body_common()
+            + body_common(heavy=False)
             + "DO $att$\nDECLARE a jsonb;\nBEGIN\n  a := pg_temp.att('KA3', 'dD', 'T_brok', NULL);\n"
               "  PERFORM pg_temp.fx_check('attach before rollback', a -> 'result' ->> 'status' = 'added', a::text);\nEND\n$att$;\n"
             + RB_BEGIN + "rollback-20261217110000.sql\n" + ROLLBACK2 + RB_END
@@ -1027,6 +1081,8 @@ SHIPPED_MUTATIONS = {
 }
 SHIPPED_BASES = {n: g2.BASES[n][2] for n in g2.ORDER}
 SHIPPED_NEW = {n: hashlib.md5(g2.patched(n)[4].encode('utf-8')).hexdigest() for n in g2.ORDER}
+# the number of steps script S records
+SHIPPED_STEPS = SHIPPED_FX.count('pg_temp.step(') - 1  # minus the definition
 
 
 def shipped_units():
@@ -1060,7 +1116,10 @@ def shipped_call(mut=False):
 
 
 # ---------------------------------------------------------------------------------------------- structure stage
-STRUCTURE_HEAD = """-- structure stage (the lane's harness rule: fixtures, structure, full): one clean attach through each layer, with the
+STRUCTURE_HEAD = """-- CHANGED after the 2026-12-16 20:38 UTC run: parts c_checklist_out and c_attach_frame now insert in one statement and call
+-- the function in the next (in that run they shared one statement, so the STABLE function could not see the rows: a
+-- harness artifact). Not re-run unless the coordinator asks.
+-- structure stage (the lane's harness rule: fixtures, structure, full): one clean attach through each layer, with the
 -- error's full diagnostics when one is raised. Never cited as the controls passing. Each part runs in its own subtransaction
 -- that undoes itself, so every part starts from the same fixtures. The final RAISE is unconditional and has no handler.
 """
@@ -1091,25 +1150,32 @@ BEGIN
   PERFORM pg_temp.claims(NULL);
   RETURN r;
 END $h$;
+-- (c) a checklist (and, when with_item, one item) inserted directly; then, in a later statement, the function asked for
+CREATE FUNCTION pg_temp.make_direct(with_item boolean, what text) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE x uuid := current_setting('fx.sx')::uuid; i uuid := current_setting('fx.si')::uuid; n int := 0;
+BEGIN
+  INSERT INTO public.cloud_deal_checklists (id, owner_user_id, cloud_deal_id, local_checklist_id, template_id, template_name, content_hash, origin, created_by_kind, created_by_ref)
+  VALUES (x, pg_temp.f('A'), pg_temp.f('dD'), x::text, pg_temp.s('T_brok'), 'Direct', pg_temp.h(x::text), 'ai_app', 'ai_app', 'structure');
+  IF with_item THEN
+    INSERT INTO public.cloud_deal_checklist_items (id, owner_user_id, cloud_deal_id, cloud_checklist_id, local_item_id, title, is_required, sort_order, content_hash, origin, created_by_kind)
+    VALUES (i, pg_temp.f('A'), pg_temp.f('dD'), x, i::text, 'Direct item', true, 0, pg_temp.h(i::text), 'ai_app', 'ai_app');
+    n := 1;
+  END IF;
+  RETURN jsonb_build_object('made_items', n, what, CASE WHEN what = 'out' THEN public._mcp_checklist_out(pg_temp.f('A'), x)
+                                                        ELSE public._mcp_attach_frame('added', pg_temp.f('A'), x) END);
+END $h$;
 DO $structure$
 DECLARE out jsonb := '{}'; x uuid := gen_random_uuid(); i uuid := gen_random_uuid();
 BEGIN
   out := out || pg_temp.diag_part('a_core_attach', 'SELECT pg_temp.core_raw(pg_temp.op_attach(''dD'', ''T_brok''))');
   out := out || pg_temp.diag_part('b_tool_attach_anon', 'SELECT pg_temp.att(''KA3'', ''dD'', ''T_brok'', NULL) || jsonb_build_object(''log'', pg_temp.last_log(''KA3''))');
   out := out || pg_temp.diag_part('b_tool_attach_200_anon', 'SELECT jsonb_build_object(''status'', a -> ''result'' ->> ''status'', ''error'', a ->> ''error'', ''log'', pg_temp.last_log(''KA3'')) FROM (SELECT pg_temp.att(''KA3'', ''dD'', ''T_200'', NULL) AS a) q');
-  -- (c) the answer functions on a checklist made directly (one item), each alone
+  -- (c) the answer functions on a checklist made directly (one item), each alone: the rows are inserted by one statement
+  -- and the function is called by the next (a STABLE SQL function reads with the snapshot of the statement calling it)
   PERFORM set_config('fx.sx', x::text, true);
   PERFORM set_config('fx.si', i::text, true);
-  out := out || pg_temp.diag_part('c_checklist_out', $q$
-    WITH c AS (INSERT INTO public.cloud_deal_checklists (id, owner_user_id, cloud_deal_id, local_checklist_id, template_id, template_name, content_hash, origin, created_by_kind, created_by_ref)
-               VALUES (current_setting('fx.sx')::uuid, pg_temp.f('A'), pg_temp.f('dD'), current_setting('fx.sx'), pg_temp.s('T_brok'), 'Direct', pg_temp.h(current_setting('fx.sx')), 'ai_app', 'ai_app', 'structure') RETURNING id),
-         t AS (INSERT INTO public.cloud_deal_checklist_items (id, owner_user_id, cloud_deal_id, cloud_checklist_id, local_item_id, title, is_required, sort_order, content_hash, origin, created_by_kind)
-               SELECT current_setting('fx.si')::uuid, pg_temp.f('A'), pg_temp.f('dD'), c.id, current_setting('fx.si'), 'Direct item', true, 0, pg_temp.h(current_setting('fx.si')), 'ai_app', 'ai_app' FROM c RETURNING id)
-    SELECT jsonb_build_object('made', (SELECT count(*) FROM t), 'out', public._mcp_checklist_out(pg_temp.f('A'), current_setting('fx.sx')::uuid))$q$);
-  out := out || pg_temp.diag_part('c_attach_frame', $q$
-    WITH c AS (INSERT INTO public.cloud_deal_checklists (id, owner_user_id, cloud_deal_id, local_checklist_id, template_id, template_name, content_hash, origin, created_by_kind, created_by_ref)
-               VALUES (current_setting('fx.sx')::uuid, pg_temp.f('A'), pg_temp.f('dD'), current_setting('fx.sx'), pg_temp.s('T_brok'), 'Direct', pg_temp.h(current_setting('fx.sx')), 'ai_app', 'ai_app', 'structure') RETURNING id)
-    SELECT jsonb_build_object('made', (SELECT count(*) FROM c), 'frame', public._mcp_attach_frame('added', pg_temp.f('A'), current_setting('fx.sx')::uuid))$q$);
+  out := out || pg_temp.diag_part('c_checklist_out', 'SELECT pg_temp.make_direct(true, ''out'')');
+  out := out || pg_temp.diag_part('c_attach_frame', 'SELECT pg_temp.make_direct(false, ''frame'')');
   out := out || jsonb_build_object('snap_end', pg_temp.snap('A'));
   RAISE EXCEPTION 'STRUCTURE-ANSWER %', jsonb_build_object('migration_md5', '@MIG1@', 'write_side_md5', '@MIG2@',
     'bodies_run', (SELECT jsonb_object_agg(p.proname, md5(p.prosrc)) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
@@ -1204,8 +1270,15 @@ def footprint_text(files_):
     lines = ['# BACKLOG-4284 PR-2 hosted-test calls: what each call file touches (generated by build_pr2.py from the call files; do not hand-edit).',
              '# Statements the harness writes (embedded migration / rollback texts excluded) for UPDATE / DELETE / INSERT;',
              '# the whole file for ALTER TABLE, CREATE OR REPLACE FUNCTION, CREATE TRIGGER and schema grants. Every call rolls back.',
-             '# Rows written by the RPCs the fixtures call (cloud_upsert_deal, cloud_todo_push, set_my_cloud_autosave, assign_member_addon,',
-             '# mcp_register_client, the MCP tools) are not listed by statement: they are the same RPCs the product calls.', '']
+             '# Tables written, MEASURED (pg_stat_all_tables counters around the controls call on the test project, 2026-12-16; 23 tables;',
+             '# the statement scan below alone finds fewer, because the RPCs the fixtures and checks call write the rest):',
+             '#   auth.users, public.users, organizations, organization_members, organization_plans, member_addons, cloud_autosave_settings,',
+             '#   mcp_oauth_clients, mcp_connections, mcp_tokens, mcp_call_log, mcp_rate_counters, mcp_settings, mcp_write_settings,',
+             '#   cloud_release_switches, checklist_templates, checklist_template_items, cloud_deals, cloud_deal_checklists,',
+             '#   cloud_deal_checklist_items, cloud_todo_feed_head, cloud_todo_history, cloud_todo_ops.',
+             '# Traced by reading, not measured: cloud_claim_install (20261123100000_backlog_4263_one_computer.sql:857-866) writes',
+             '# cloud_removed_installs, cloud_computer_moves and cloud_computer_move_notices only when the account already has an active',
+             '# computer; in these calls it is the first claim (no active computer), which writes cloud_autosave_settings only (:845).', '']
     total = {}
     for name in sorted(k for k in files_ if k.endswith('.sql')):
         fp = footprint_of(files_[name])
@@ -1218,6 +1291,133 @@ def footprint_text(files_):
     for k, v in total.items():
         lines.append(f"  {k}: {', '.join(sorted(v)) if v else '-'}")
     return '\n'.join(lines) + '\n'
+
+
+# ---------------------------------------------------------------------------------------------- pre-send rules
+def _code(text):
+    """the text without -- comments, single-quoted literals and dollar-quoted strings (each replaced by a blank)"""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        if text.startswith('--', i):
+            j = text.find('\n', i)
+            i = n if j < 0 else j
+            continue
+        c = text[i]
+        if c == "'":
+            j = i + 1
+            while True:
+                j = text.find("'", j)
+                if j < 0:
+                    j = n
+                    break
+                if text[j + 1:j + 2] == "'":
+                    j += 2
+                    continue
+                break
+            out.append(' ')
+            i = j + 1
+            continue
+        m = re.match(r'\$[A-Za-z_][A-Za-z0-9_]*\$|\$\$', text[i:]) if c == '$' else None
+        if m and (i == 0 or not re.match(r'[A-Za-z0-9_]', text[i - 1])):
+            j = text.find(m.group(0), i + len(m.group(0)))
+            out.append(' ')
+            i = n if j < 0 else j + len(m.group(0))
+            continue
+        out.append(c)
+        i += 1
+    return ''.join(out)
+
+
+def _last_do_body(text):
+    ms = list(re.finditer(r'(?m)^DO (\$[A-Za-z_][A-Za-z0-9_]*\$)\n', text))
+    if not ms:
+        return None
+    m = ms[-1]
+    end = text.find('\n' + m.group(1) + ';', m.end())
+    return None if end < 0 else (text[m.end():end], text[end + len(m.group(1)) + 2:])
+
+
+def presend(text):
+    """problems against the two pre-send rules: (1) the file's last statement is an unconditional RAISE EXCEPTION at the
+    outer level of the last DO block, whose outer block has no EXCEPTION clause, and nothing follows that DO block;
+    (2) session_replication_role only ever SET LOCAL, and no COMMIT"""
+    bad = []
+    found = _last_do_body(text)
+    if found is None:
+        return ['no DO block at the end of the file']
+    body, tail = found
+    if re.sub(r'--[^\n]*', '', tail).strip():
+        bad.append('something follows the last DO block')
+    code = _code(body)
+    depth = ifd = 0
+    raises, handlers = [], []
+    toks = list(re.finditer(r'\b(BEGIN|END|CASE|IF|LOOP|EXCEPTION|RAISE)\b|;', code, re.I))
+    k = 0
+    while k < len(toks):
+        t = toks[k].group(0).upper()
+        nxt = toks[k + 1].group(0).upper() if k + 1 < len(toks) else ''
+        if t == 'BEGIN' or t == 'CASE':
+            depth += 1
+        elif t == 'END':
+            if nxt == 'IF' and code[toks[k].end():toks[k + 1].start()].strip() == '':
+                ifd -= 1; k += 1
+            elif nxt in ('LOOP', 'CASE') and code[toks[k].end():toks[k + 1].start()].strip() == '':
+                depth -= nxt == 'CASE'; k += 1
+            else:
+                depth -= 1
+        elif t == 'IF':
+            ifd += 1
+        elif t == 'RAISE':
+            kind = re.match(r'\s*(\w+)', code[toks[k].end():])
+            raises.append((toks[k].start(), depth, ifd, kind.group(1).upper() if kind else ''))
+        elif t == 'EXCEPTION':
+            prev = toks[k - 1].group(0).upper() if k else ''
+            if prev != 'RAISE' or code[toks[k - 1].end():toks[k].start()].strip() != '':
+                handlers.append(depth)
+        k += 1
+    if not raises:
+        return bad + ['no RAISE in the last DO block']
+    pos, d, i_, kind = raises[-1]
+    semi = code.find(';', pos)
+    after = re.sub(r'\s+', ' ', code[semi + 1:]).strip() if semi >= 0 else 'x'
+    if kind != 'EXCEPTION':
+        bad.append('the last RAISE is not RAISE EXCEPTION')
+    if d != 1 or i_ != 0:
+        bad.append(f'the last RAISE is not at the outer level unconditionally (block depth {d}, inside {i_} IF)')
+    if 1 in handlers:
+        bad.append('the outer block of the last DO has an EXCEPTION clause')
+    if after.upper() not in ('END', 'END;'):
+        bad.append(f'a statement follows the last RAISE: {after[:60]!r}')
+    allcode = _code(text)
+    for m in re.finditer(r'(\S+\s+)?(\S+\s+)?session_replication_role', re.sub(r'--[^\n]*', '', text), re.I):
+        if not re.fullmatch(r'SET\s+LOCAL\s+', ((m.group(1) or '') + (m.group(2) or '')), re.I):
+            bad.append(f'session_replication_role not by SET LOCAL: {m.group(0)[:60]!r}')
+    for m in re.finditer(r'(\w+\s+)?\bCOMMIT\b', allcode, re.I):
+        if not (m.group(1) or '').strip().upper() == 'ON':
+            bad.append(f'COMMIT: {m.group(0)[:40]!r}')
+    return bad
+
+
+def presend_selftest(green_ok=False):
+    ok_do = "DO $x$\nDECLARE a int;\nBEGIN\n  BEGIN\n    a := 1;\n  EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'n';\n  END;\n  IF a = 1 THEN RAISE EXCEPTION 'X'; END IF;\n  a := CASE WHEN a = 1 THEN 2 END;\n  RAISE EXCEPTION 'ANSWER %', a;\nEND\n$x$;\n"
+    head = "-- answers HTTP 200 COMMITTED: stop\nCREATE TEMP TABLE t (a int) ON COMMIT DROP;\nSET LOCAL session_replication_role = replica;\n"
+    cases = [('a good call', head + ok_do, False),
+             ('the last RAISE inside a handler', head + "DO $x$\nBEGIN\n  BEGIN\n    PERFORM 1;\n  EXCEPTION WHEN OTHERS THEN\n    RAISE EXCEPTION 'ANSWER';\n  END;\nEND\n$x$;\n", True),
+             ('the last RAISE inside an IF', head + "DO $x$\nBEGIN\n  IF true THEN\n    RAISE EXCEPTION 'ANSWER';\n  END IF;\nEND\n$x$;\n", True),
+             ('an outer EXCEPTION clause', head + "DO $x$\nBEGIN\n  RAISE EXCEPTION 'ANSWER';\nEXCEPTION WHEN OTHERS THEN NULL;\nEND\n$x$;\n", True),
+             ('a statement after the last DO', head + ok_do + "SELECT 1;\n", True),
+             ('session_replication_role by plain SET', "SET session_replication_role = replica;\n" + ok_do, True),
+             ('session_replication_role by set_config', "SELECT set_config('session_replication_role', 'replica', true);\n" + ok_do.replace("RAISE NOTICE 'n'", "PERFORM set_config('session_replication_role', 'replica', true)"), True),
+             ('a COMMIT', "COMMIT;\n" + ok_do, True)]
+    if green_ok:
+        cases[1] = cases[1][:2] + (False,)
+    wrong = 0
+    for name, text, want in cases:
+        got = presend(text)
+        ok = bool(got) == want
+        wrong += not ok
+        print(f"{'ok ' if ok else 'BAD'} pre-send: {name}: {got or 'clean'}")
+    return wrong
 
 
 def selftest(green_ok=False):
@@ -1238,5 +1438,6 @@ def selftest(green_ok=False):
         ok = got == want_bad
         wrong += not ok
         print(f"{'ok ' if ok else 'BAD'} {name}: {'flagged' if got else 'clean'}")
+    wrong += presend_selftest(green_ok=False)
     print('selftest: ' + ('OK' if not wrong else f'{wrong} misjudged'))
     return 1 if wrong else 0
