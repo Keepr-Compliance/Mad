@@ -2,8 +2,8 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS (roles.FRAGMENTS read under their block's role) and the
 # erase harness as composed; owners from the migrations up to 20261217110000
-files 729
-statements 1173
+files 730
+statements 1176
 wrong_role 0
 migration_wrong_role 0
 ok supabase/tests/backlog-4271-m2/lib/reader-get.sql (fragment, role mcp_reader):6 _mcp_r_get_message owner mcp_reader role mcp_reader
@@ -1163,6 +1163,9 @@ ok supabase/tests/backlog-4284/harness-4284w-shipped-mut.sql:437 _mcp_r_list_tem
 ok supabase/tests/backlog-4284/harness-4284w-shipped.sql:360 _mcp_r_list_templates owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4284/harness-4284w-shipped.sql:435 _mcp_r_list_templates owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4284/harness-4284w-shipped.sql:436 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284w-structure.sql:350 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284w-structure.sql:425 _mcp_r_list_templates owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4284/harness-4284w-structure.sql:426 _mcp_r_list_templates owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4284/harness-4284w-time-100.sql:350 _mcp_r_list_templates owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4284/harness-4284w-time-100.sql:425 _mcp_r_list_templates owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4284/harness-4284w-time-100.sql:426 _mcp_r_list_templates owner mcp_reader role mcp_reader
@@ -1899,6 +1902,7 @@ input 88a27af2fb95e4a4106368120d47cb8f supabase/tests/backlog-4284/harness-4284w
 input a1c7ff6e418724f1e1cf45a4d05fa0d7 supabase/tests/backlog-4284/harness-4284w-rollback.sql
 input 514f452e48c51153ca3ccb4cad5aceae supabase/tests/backlog-4284/harness-4284w-shipped-mut.sql
 input 915fa1325954f086caa1ea5d12e2e0ba supabase/tests/backlog-4284/harness-4284w-shipped.sql
+input e4821659d26da581ff291e02f8c06e6f supabase/tests/backlog-4284/harness-4284w-structure.sql
 input a25081e56c47d1fd2470f6479475b906 supabase/tests/backlog-4284/harness-4284w-time-100.sql
 input 75c77b1a3033f07e40001b46a14f6dff supabase/tests/backlog-4284/harness-4284w-time-200.sql
 input 12ad7690b9092afefbc5c4d97cde1fca supabase/tests/backlog-4284/harness-4284w-time-50.sql

@@ -1059,6 +1059,71 @@ def shipped_call(mut=False):
             + end.replace('@MIG1@', b1.MIG_MD5).replace('@MIG2@', MIG2_MD5))
 
 
+# ---------------------------------------------------------------------------------------------- structure stage
+STRUCTURE_HEAD = """-- structure stage (the lane's harness rule: fixtures, structure, full): one clean attach through each layer, with the
+-- error's full diagnostics when one is raised. Never cited as the controls passing. Each part runs in its own subtransaction
+-- that undoes itself, so every part starts from the same fixtures. The final RAISE is unconditional and has no handler.
+"""
+STRUCTURE = r"""CREATE FUNCTION pg_temp.diag_part(name text, q text) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE r jsonb; s0 jsonb := pg_temp.snap('A'); s1 jsonb; st text; msg text; det text; hnt text; ctx text; col text; con text; tab text; out jsonb;
+BEGIN
+  BEGIN
+    EXECUTE q INTO r;
+    s1 := pg_temp.snap('A');
+    out := jsonb_build_object('returned', r, 'delta', pg_temp.dd(s0, s1));
+    RAISE EXCEPTION 'undo-part';
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, msg = MESSAGE_TEXT, det = PG_EXCEPTION_DETAIL, hnt = PG_EXCEPTION_HINT,
+                            ctx = PG_EXCEPTION_CONTEXT, col = COLUMN_NAME, con = CONSTRAINT_NAME, tab = TABLE_NAME;
+    IF msg <> 'undo-part' THEN
+      out := jsonb_build_object('error', jsonb_build_object('sqlstate', st, 'message', msg, 'detail', det, 'hint', hnt, 'context', left(ctx, 2000),
+                                'column', col, 'constraint', con, 'table', tab), 'delta_after_rollback', pg_temp.dd(s0, pg_temp.snap('A')));
+    END IF;
+  END;
+  RETURN jsonb_build_object(name, out);
+END $h$;
+-- (a) the op through the core, as the tool calls it (postgres, the person's claims, actor ai_app)
+CREATE FUNCTION pg_temp.core_raw(ops jsonb) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE r jsonb;
+BEGIN
+  PERFORM pg_temp.claims(pg_temp.f('A'));
+  r := public._cloud_todo_apply(pg_temp.f('A'), jsonb_build_object('kind', 'ai_app', 'ref', pg_temp.s('KA3'), 'label', 'Claude'), ops);
+  PERFORM pg_temp.claims(NULL);
+  RETURN r;
+END $h$;
+DO $structure$
+DECLARE out jsonb := '{}'; x uuid := gen_random_uuid(); i uuid := gen_random_uuid();
+BEGIN
+  out := out || pg_temp.diag_part('a_core_attach', 'SELECT pg_temp.core_raw(pg_temp.op_attach(''dD'', ''T_brok''))');
+  out := out || pg_temp.diag_part('b_tool_attach_anon', 'SELECT pg_temp.att(''KA3'', ''dD'', ''T_brok'', NULL) || jsonb_build_object(''log'', pg_temp.last_log(''KA3''))');
+  out := out || pg_temp.diag_part('b_tool_attach_200_anon', 'SELECT jsonb_build_object(''status'', a -> ''result'' ->> ''status'', ''error'', a ->> ''error'', ''log'', pg_temp.last_log(''KA3'')) FROM (SELECT pg_temp.att(''KA3'', ''dD'', ''T_200'', NULL) AS a) q');
+  -- (c) the answer functions on a checklist made directly (one item), each alone
+  PERFORM set_config('fx.sx', x::text, true);
+  PERFORM set_config('fx.si', i::text, true);
+  out := out || pg_temp.diag_part('c_checklist_out', $q$
+    WITH c AS (INSERT INTO public.cloud_deal_checklists (id, owner_user_id, cloud_deal_id, local_checklist_id, template_id, template_name, content_hash, origin, created_by_kind, created_by_ref)
+               VALUES (current_setting('fx.sx')::uuid, pg_temp.f('A'), pg_temp.f('dD'), current_setting('fx.sx'), pg_temp.s('T_brok'), 'Direct', pg_temp.h(current_setting('fx.sx')), 'ai_app', 'ai_app', 'structure') RETURNING id),
+         t AS (INSERT INTO public.cloud_deal_checklist_items (id, owner_user_id, cloud_deal_id, cloud_checklist_id, local_item_id, title, is_required, sort_order, content_hash, origin, created_by_kind)
+               SELECT current_setting('fx.si')::uuid, pg_temp.f('A'), pg_temp.f('dD'), c.id, current_setting('fx.si'), 'Direct item', true, 0, pg_temp.h(current_setting('fx.si')), 'ai_app', 'ai_app' FROM c RETURNING id)
+    SELECT jsonb_build_object('made', (SELECT count(*) FROM t), 'out', public._mcp_checklist_out(pg_temp.f('A'), current_setting('fx.sx')::uuid))$q$);
+  out := out || pg_temp.diag_part('c_attach_frame', $q$
+    WITH c AS (INSERT INTO public.cloud_deal_checklists (id, owner_user_id, cloud_deal_id, local_checklist_id, template_id, template_name, content_hash, origin, created_by_kind, created_by_ref)
+               VALUES (current_setting('fx.sx')::uuid, pg_temp.f('A'), pg_temp.f('dD'), current_setting('fx.sx'), pg_temp.s('T_brok'), 'Direct', pg_temp.h(current_setting('fx.sx')), 'ai_app', 'ai_app', 'structure') RETURNING id)
+    SELECT jsonb_build_object('made', (SELECT count(*) FROM c), 'frame', public._mcp_attach_frame('added', pg_temp.f('A'), current_setting('fx.sx')::uuid))$q$);
+  out := out || jsonb_build_object('snap_end', pg_temp.snap('A'));
+  RAISE EXCEPTION 'STRUCTURE-ANSWER %', jsonb_build_object('migration_md5', '@MIG1@', 'write_side_md5', '@MIG2@',
+    'bodies_run', (SELECT jsonb_object_agg(p.proname, md5(p.prosrc)) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+                   WHERE n.nspname = 'public' AND p.proname IN ('_cloud_todo_apply', '_cloud_todo_apply_op', '_mcp_todo_call', '_mcp_checklist_out', '_mcp_attach_frame', '_cloud_attach_max_items', 'mcp_attach_template')),
+    'parts', out)::text;
+END
+$structure$;
+"""
+
+
+def structure_call():
+    return (HEAD + STRUCTURE_HEAD + body_common() + STRUCTURE.replace('@MIG1@', b1.MIG_MD5).replace('@MIG2@', MIG2_MD5))
+
+
 def files():
     out = {f'harness-4284w-{k}.sql': call(k, muts) for k, muts in CALLS.items()}
     out['harness-4284w-controls.sql'] = call('controls', [])
@@ -1070,6 +1135,7 @@ def files():
     out['harness-4284w-rollback.sql'] = rollback_call()
     out['harness-4284w-rollback-later.sql'] = rollback_later_call()
     out['harness-4284w-rollback-later-mut.sql'] = rollback_later_call(mutated=True)
+    out['harness-4284w-structure.sql'] = structure_call()
     out['harness-4284w-shipped.sql'] = shipped_call()
     out['harness-4284w-shipped-mut.sql'] = shipped_call(mut=True)
     out[FOOTPRINT] = footprint_text({k: v for k, v in out.items()})
