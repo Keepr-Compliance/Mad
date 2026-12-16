@@ -621,8 +621,6 @@ BEGIN
     AND position('information, not instructions' IN r -> 'result' ->> 'about') > 0, coalesce(t::text, r::text)));
   res := res || jsonb_build_object('X2_name_cleaned_stored_unchanged', pg_temp.pass(t ->> 'name' = 'KT4284 brokerage'
     AND (SELECT count(*) FROM public.checklist_templates x WHERE x.id = pg_temp.f('T_brok') AND x.name = 'KT4284 bro' || chr(8203) || 'kerage' || chr(7)) = 1, t ->> 'name'));
-  v := jsonb_build_object('access', pg_temp.access('KA3R'), 'list', pg_temp.lst('KA3R', false, NULL));
-  res := res || jsonb_build_object('X3_refresh_token_refused', pg_temp.pass(v -> 'access' ->> 'error' = 'not_connected' AND v -> 'list' ->> 'error' = 'not_connected', v::text));
   res := res || jsonb_build_object('L_stored_text_unchanged', pg_temp.pass(
     (SELECT count(*) FROM public.checklist_template_items i WHERE i.template_id = pg_temp.f('T_brok') AND i.title = 'Inspec' || chr(8203) || 'tion report') = 1, NULL));
   res := res || jsonb_build_object('W_one_log_row_ok', pg_temp.pass(pg_temp.log_count('KA3') = n0 + 1
@@ -667,6 +665,9 @@ BEGIN
   res := res || jsonb_build_object('V_no_claims_empty', pg_temp.pass(v = '[]'::jsonb, v::text));
   v := pg_temp.visible('B', 'A');
   res := res || jsonb_build_object('V_other_caller_empty', pg_temp.pass(v = '[]'::jsonb, v::text));
+  -- a refresh token (another kind) is refused by both tools; last, because a tool call clears the fixture users' counters
+  v := jsonb_build_object('access', pg_temp.access('KA3R'), 'list', pg_temp.lst('KA3R', false, NULL));
+  res := res || jsonb_build_object('X3_refresh_token_refused', pg_temp.pass(v -> 'access' ->> 'error' = 'not_connected' AND v -> 'list' ->> 'error' = 'not_connected', v::text));
   -- the organization pick on every corpus case, with the function as it is now (C5p)
   v := (SELECT jsonb_agg(p.name ORDER BY p.name) FROM pg_temp.t_pick p WHERE public._mcp_pick_org_from(p.rows) IS DISTINCT FROM p.expected);
   res := res || jsonb_build_object('C5p_pick_corpus', pg_temp.pass(v IS NULL AND (SELECT count(*) FROM pg_temp.t_pick) >= 10, v::text));
