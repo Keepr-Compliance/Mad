@@ -1515,6 +1515,10 @@ jobs:
               gate "$T/backlog-4272-rehearsal/gen.py" selftest
               gate "$T/backlog-4272-rehearsal/gen.py" negative
               negative "$T/backlog-4272-rehearsal/gen.py" selftest --control-green-ok
+              # BACKLOG-4284: apply-order.txt starts with the frozen 2.50 rows (apply-order-2.50.txt); later rows only after them
+              gate "$T/backlog-4263-prod/apply_order_frozen.py" check
+              gate "$T/backlog-4263-prod/apply_order_frozen.py" selftest
+              negative "$T/backlog-4263-prod/apply_order_frozen.py" selftest --control-green-ok
               ;;
             *)
               echo "::error::unknown part $PART"; fail=1

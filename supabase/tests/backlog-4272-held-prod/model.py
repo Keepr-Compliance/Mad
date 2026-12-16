@@ -34,7 +34,9 @@ split, paren, commas = _LIB['split'], _LIB['paren'], _LIB['commas']
 ws = lambda s: re.sub(r'\s+', ' ', s).strip()
 
 # ------------------------------------------------------------------------------------------------ the lines
-APPLY_ORDER = f'{KIT}/apply-order.txt'
+# the shipped 2.50 runbook's rows, frozen (BACKLOG-4284): apply-order.txt itself grows after them, and
+# backlog-4263-prod/apply_order_frozen.py checks that it starts with this file
+APPLY_ORDER = f'{KIT}/apply-order-2.50.txt'
 _ORDER = [l.split(' | ') for l in rd(APPLY_ORDER).split('\n') if re.match(r'^\d{14} \| ', l)]
 ORDER = [(x[0], x[1], x[2]) for x in _ORDER]  # (version, file, md5)
 VERSIONS39 = [v for v, _, _ in ORDER]
