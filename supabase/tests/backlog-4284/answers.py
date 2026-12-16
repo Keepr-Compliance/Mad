@@ -11,6 +11,10 @@ Usage (from the repo root):
   python3 -I supabase/tests/backlog-4284/answers.py selftest      judges planted answers; exits 1 if it misjudges one
   python3 -I supabase/tests/backlog-4284/answers.py selftest --control-green-ok   one case expects the wrong verdict: must exit 1
   python3 -I supabase/tests/backlog-4284/answers.py pick <answer file>   writes answers/org-pick-sql.json from a clean answer
+  python3 -I supabase/tests/backlog-4284/answers.py cost <answer file>... judges cost answers (harness-4284-cost-*.sql):
+      GREEN only for a normal frame (ok, not timeout) measured at or under COST_BOUND_MS. The time is the one the call
+      takes around the anon tool call in pg_temp.cost_step (t0 at entry, ms after pg_temp.lst returns), the same
+      measurement for every variant. Expected: cost-new GREEN; cost-old and cost-wrong RED (they are its controls).
 """
 import hashlib
 import json
@@ -20,6 +24,11 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
+
+# the cost bound: 2x headroom under anon's 3 s statement_timeout (PLAN-S1 section 6). Never moved to fit a result.
+COST_BOUND_MS = 1500
+# variant -> the verdict its answer must get
+COST_EXPECT = {'committed': 'GREEN', 'M_cost_old': 'RED', 'M_cost_wrong': 'RED'}
 
 # mutation -> the checks that must go red
 EXPECT = {
@@ -119,6 +128,38 @@ def judge(ans, want_md5=None):
     return out, bad
 
 
+def extract_cost(text):
+    """the COST-ANSWER object, or a dict naming a cancelled statement, or None"""
+    try:
+        outer = json.loads(text.strip().splitlines()[0])
+        if isinstance(outer, dict) and isinstance(outer.get('message'), str):
+            text = outer['message']
+    except (ValueError, IndexError):
+        pass
+    if 'canceling statement due to statement timeout' in text:
+        return {'page': {'ok': None, 'error': 'statement_timeout'}}
+    m = re.search(r'COST-ANSWER (\{.*\})', text, re.S)
+    if not m:
+        return None
+    obj, _ = json.JSONDecoder().raw_decode(m.group(1))
+    return obj
+
+
+def cost_verdict(ans):
+    """('GREEN' | 'RED', reason)"""
+    if ans is None:
+        return 'RED', 'no COST-ANSWER (did the call commit?)'
+    page = ans.get('page') or {}
+    if page.get('ok') != 'true':
+        return 'RED', f"not a normal frame: error={page.get('error')}"
+    ms = page.get('ms')
+    if not isinstance(ms, (int, float)):
+        return 'RED', 'no measured time'
+    if ms > COST_BOUND_MS:
+        return 'RED', f'{ms} ms > {COST_BOUND_MS} ms'
+    return 'GREEN', f'{ms} ms <= {COST_BOUND_MS} ms'
+
+
 def selftest(green_ok=False):
     good = {'meta': {'pick_ok': True, 'pick_cases': 14},
             'units': {'clean': {'a': 'PASS', 'C4b_feature_off_empty': 'PASS'},
@@ -130,12 +171,25 @@ def selftest(green_ok=False):
     cleanred = json.loads(json.dumps(good))
     cleanred['units']['clean']['a'] = 'FAIL: z'
     wrapped = 'ERROR: P0001: CONTROLS-ANSWER ' + json.dumps(good)
+    cases_cost_wrong = []
     cases = [('a planted control that goes red', wrapped, 0), ('the control stays green', 'CONTROLS-ANSWER ' + json.dumps(green), 1),
              ('the mutation not recorded as applied', 'CONTROLS-ANSWER ' + json.dumps(unapplied), 1),
              ('a red clean check', 'CONTROLS-ANSWER ' + json.dumps(cleanred), 1), ('an HTTP 200 answer (committed)', '[{"x":1}]', 1)]
+    def cost_text(ms, ok='true', error=None):
+        return 'CONTROLS ' + 'COST-ANSWER ' + json.dumps({'variant': 'committed', 'page': {'ms': ms, 'ok': ok, 'error': error}})
+    cost_cases = [('cost: 1500 ms, a normal frame', cost_text(1500), 'GREEN'), ('cost: 1501 ms', cost_text(1501), 'RED'),
+                  ('cost: answer timeout', cost_text(2999, ok='false', error='timeout'), 'RED'),
+                  ('cost: statement cancelled', '{"message": "ERROR: 57014: canceling statement due to statement timeout"}', 'RED'),
+                  ('cost: no answer', '[{"x":1}]', 'RED')]
+    for name, text, want in cost_cases:
+        got, why = cost_verdict(extract_cost(text))
+        ok = got == want
+        wrong_cost = 0 if ok else 1
+        print(f"{'ok ' if ok else 'BAD'} {name}: {got} ({why})")
+        cases_cost_wrong.append(wrong_cost)
     if green_ok:  # the negative control: one case expects the wrong verdict, so the selftest must fail
         cases[1] = cases[1][:2] + (0,)
-    wrong = 0
+    wrong = sum(cases_cost_wrong)
     for name, text, want_bad in cases:
         _, b = judge(extract(text))
         ok = (b > 0) == (want_bad > 0)
@@ -157,6 +211,19 @@ if __name__ == '__main__':
             print('\n'.join('  ' + l for l in lines))
             total += b
         sys.exit(1 if total else 0)
+    if a[:1] == ['cost'] and a[1:]:
+        bad = 0
+        for f in a[1:]:
+            ans = extract_cost(open(f, encoding='utf-8').read())
+            got, why = cost_verdict(ans)
+            variant = (ans or {}).get('variant', '?')
+            want = COST_EXPECT.get(variant)
+            md5_ok = ans is not None and ans.get('migration_md5') in (None, migration_md5())
+            ok = want == got and md5_ok
+            bad += not ok
+            print(f"{os.path.basename(f)}: variant {variant}, reader md5 run {(ans or {}).get('reader_md5_run')}: {got} ({why}); "
+                  f"expected {want}{'' if md5_ok else '; migration md5 differs from the committed file'} -> {'as expected' if ok else 'NOT AS EXPECTED'}")
+        sys.exit(1 if bad else 0)
     if a[:1] == ['pick'] and a[1:]:
         ans = extract(open(a[1], encoding='utf-8').read())
         assert ans['meta'].get('migration_md5') == migration_md5(), 'the answer is not of the committed migration text'
