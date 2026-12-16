@@ -17,7 +17,7 @@ DECLARE bad text[] := '{}'; v text;
 BEGIN
   FOR v IN SELECT x.fn FROM (VALUES
       ('public._cloud_todo_apply(uuid,jsonb,jsonb)', 'd3c73a0efa379e77de2ca3f546544197'),
-      ('public._cloud_todo_apply_op(uuid,jsonb,text,uuid,jsonb,timestamp with time zone)', '428db226c7f6f1fd6bea983fa3270725'),
+      ('public._cloud_todo_apply_op(uuid,jsonb,text,uuid,jsonb,timestamp with time zone)', 'be677deb5d0e682f7bc248d4f5b56b75'),
       ('public._mcp_todo_call(text,bytea,text,text,jsonb)', 'fa142e8334fae865d0150f55a4d9448c'),
       ('public._cloud_attach_max_items()', 'af1a76fd90317b05d86f3b2e62e8138f'),
       ('public._mcp_checklist_out(uuid,uuid)', 'b8dc5de211c4fec95c6a2cdecc931dca'),

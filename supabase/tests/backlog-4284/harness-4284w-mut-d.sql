@@ -3,7 +3,7 @@
 SET LOCAL statement_timeout = '90s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
--- mut-d: migrations 20261217100000 (md5 1fa6cae9f6aac211f1f64fe14a83695b) and 20261217110000 (md5 ea99ce9d89327d03758f516cd697c2b6), fixtures, the attach checks, mutation units W_too_large_recorded, W_min_notice_1, W_no_tplgate, W_hist_swallow, W_count_one, W_bump_first
+-- mut-d: migrations 20261217100000 (md5 1fa6cae9f6aac211f1f64fe14a83695b) and 20261217110000 (md5 443a75b6df4ce95077a23242a0e303f0), fixtures, the attach checks, mutation units W_too_large_recorded, W_min_notice_1, W_no_tplgate, W_hist_swallow, W_count_one, W_bump_first
 -- harness helpers (temporary objects; dropped with the transaction)
 CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;
 CREATE FUNCTION pg_temp.f(k text) RETURNS uuid LANGUAGE sql STABLE AS $h$ SELECT v FROM pg_temp.t_fx WHERE t_fx.k = f.k $h$;
@@ -996,9 +996,9 @@ BEGIN
       FROM (SELECT 'checklist'::text AS entity, c.id AS entity_id, 1::bigint AS n,
                    jsonb_build_object('template_id', c.template_id, 'template_name', c.template_name) AS nv
             UNION ALL
-            SELECT 'item'::text, t.id, 2 + t.sort_order::bigint, public._cloud_todo_item_json(t) -> 'parts'
-              FROM public.cloud_deal_checklist_items t
-             WHERE t.cloud_checklist_id = c.id AND t.owner_user_id = p_owner) h
+            SELECT 'item'::text, y.id, 2 + y.sort_order::bigint, public._cloud_todo_item_json(y) -> 'parts'
+              FROM public.cloud_deal_checklist_items y
+             WHERE y.cloud_checklist_id = c.id AND y.owner_user_id = p_owner) h
      ORDER BY h.n;                                                                               /*ATTACH:insert_history*/
     RETURN jsonb_build_object('op_id', v_opid, 'status', 'added', 'entity', 'checklist', 'cloud_id', c.id, 'local_id', c.local_checklist_id,
              'cloud_deal_id', d.id, 'items_total', v_nitems, 'parts', public._cloud_todo_checklist_json(c) -> 'parts', 'conflict', false);
@@ -1646,7 +1646,7 @@ BEGIN
     ('pre_read', pre IS NOT NULL AND (SELECT count(*) FROM jsonb_object_keys(pre)) = 3),
     ('replaced bodies, settings, owners, grants', (SELECT count(*) FROM (VALUES
       ('public._cloud_todo_apply(uuid,jsonb,jsonb)', 'd3c73a0efa379e77de2ca3f546544197'),
-      ('public._cloud_todo_apply_op(uuid,jsonb,text,uuid,jsonb,timestamp with time zone)', '428db226c7f6f1fd6bea983fa3270725'),
+      ('public._cloud_todo_apply_op(uuid,jsonb,text,uuid,jsonb,timestamp with time zone)', 'be677deb5d0e682f7bc248d4f5b56b75'),
       ('public._mcp_todo_call(text,bytea,text,text,jsonb)', 'fa142e8334fae865d0150f55a4d9448c')) w(fn, body)
        JOIN pg_catalog.pg_proc p ON p.oid = pg_catalog.to_regprocedure(w.fn)
       WHERE md5(p.prosrc) = w.body AND p.prosecdef IS FALSE
@@ -2276,7 +2276,7 @@ CREATE TEMP TABLE t_pick ON COMMIT DROP AS SELECT y.name, y.rows, public._mcp_pi
 DO $units$
 DECLARE res jsonb := '{}'; meta jsonb;
 BEGIN
-  meta := jsonb_build_object('started', clock_timestamp(), 'migration_md5', '1fa6cae9f6aac211f1f64fe14a83695b', 'write_side_md5', 'ea99ce9d89327d03758f516cd697c2b6',
+  meta := jsonb_build_object('started', clock_timestamp(), 'migration_md5', '1fa6cae9f6aac211f1f64fe14a83695b', 'write_side_md5', '443a75b6df4ce95077a23242a0e303f0',
     'bodies_run', (SELECT jsonb_object_agg(p.proname, md5(p.prosrc)) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
                    WHERE n.nspname = 'public' AND p.proname IN ('_cloud_todo_apply', '_cloud_todo_apply_op', '_mcp_todo_call', '_mcp_checklist_out', '_mcp_attach_frame', '_cloud_attach_max_items', 'mcp_attach_template')),
     'pick_ok', (SELECT bool_and(got IS NOT DISTINCT FROM expected) FROM pg_temp.t_pick), 'pick_cases', (SELECT count(*) FROM pg_temp.t_pick));
@@ -3204,9 +3204,9 @@ BEGIN
       FROM (SELECT 'checklist'::text AS entity, c.id AS entity_id, 1::bigint AS n,
                    jsonb_build_object('template_id', c.template_id, 'template_name', c.template_name) AS nv
             UNION ALL
-            SELECT 'item'::text, t.id, 2 + t.sort_order::bigint, public._cloud_todo_item_json(t) -> 'parts'
-              FROM public.cloud_deal_checklist_items t
-             WHERE t.cloud_checklist_id = c.id AND t.owner_user_id = p_owner) h
+            SELECT 'item'::text, y.id, 2 + y.sort_order::bigint, public._cloud_todo_item_json(y) -> 'parts'
+              FROM public.cloud_deal_checklist_items y
+             WHERE y.cloud_checklist_id = c.id AND y.owner_user_id = p_owner) h
      ORDER BY h.n;
     EXCEPTION WHEN OTHERS THEN NULL;
     END;

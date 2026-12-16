@@ -21,7 +21,7 @@ fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUE
     ('public._cloud_todo_deal_locked(uuid,uuid)', '3fa102177ec1ec56ae5915bc7d58e675', 'postgres', 'false', 's', 'sql', 'search_path=""', 'boolean', 'false', 'false', 'u'),
     ('public._cloud_todo_soft_remove_deal(uuid,uuid,text,jsonb)', '5a7a08ef1a6f0868a64f712640f098d5', 'postgres', 'false', 'v', 'plpgsql', 'search_path=""', 'boolean', 'false', 'false', 'u'),
     ('public._cloud_todo_unremove_deal(uuid,uuid,jsonb)', 'c49f4dd9cb3e63e60586f9c12c1c6cfe', 'postgres', 'false', 'v', 'plpgsql', 'search_path=""', 'integer', 'false', 'false', 'u'),
-    ('public._cloud_todo_apply_op(uuid,jsonb,text,uuid,jsonb,timestamp with time zone)', '428db226c7f6f1fd6bea983fa3270725', 'postgres', 'false', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
+    ('public._cloud_todo_apply_op(uuid,jsonb,text,uuid,jsonb,timestamp with time zone)', 'be677deb5d0e682f7bc248d4f5b56b75', 'postgres', 'false', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public._cloud_todo_apply(uuid,jsonb,jsonb)', 'd3c73a0efa379e77de2ca3f546544197', 'postgres', 'false', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.cloud_todo_push(uuid,uuid,text,jsonb)', '300de7ee13eeffb029773b1c41a900b7', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.cloud_todo_pull(uuid,uuid,bigint,integer,bigint)', 'e6145730d8039d222d49ab26500144fe', 'postgres', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),

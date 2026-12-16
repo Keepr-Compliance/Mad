@@ -111,7 +111,7 @@
     },
     "20261217110000": {
       "file": "supabase/migrations/20261217110000_backlog_4284_templates_write_side.sql",
-      "file_md5": "ea99ce9d89327d03758f516cd697c2b6"
+      "file_md5": "443a75b6df4ce95077a23242a0e303f0"
     }
   },
   "labels": {
@@ -28965,7 +28965,7 @@
         "function _cloud_todo_apply_op(uuid,jsonb,text,uuid,jsonb,timestamp with time zone) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "428db226c7f6f1fd6bea983fa3270725"
+          "want": "be677deb5d0e682f7bc248d4f5b56b75"
         },
         "function _cloud_todo_apply_op(uuid,jsonb,text,uuid,jsonb,timestamp with time zone) owner": {
           "label": "MUST HOLD",
@@ -130642,7 +130642,7 @@
         "function _cloud_todo_apply_op(uuid,jsonb,text,uuid,jsonb,timestamp with time zone) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "428db226c7f6f1fd6bea983fa3270725"
+          "want": "be677deb5d0e682f7bc248d4f5b56b75"
         },
         "function _cloud_todo_apply_op(uuid,jsonb,text,uuid,jsonb,timestamp with time zone) owner": {
           "label": "MUST HOLD",

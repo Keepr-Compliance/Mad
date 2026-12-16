@@ -998,9 +998,9 @@ BEGIN
       FROM (SELECT 'checklist'::text AS entity, c.id AS entity_id, 1::bigint AS n,
                    jsonb_build_object('template_id', c.template_id, 'template_name', c.template_name) AS nv
             UNION ALL
-            SELECT 'item'::text, t.id, 2 + t.sort_order::bigint, public._cloud_todo_item_json(t) -> 'parts'
-              FROM public.cloud_deal_checklist_items t
-             WHERE t.cloud_checklist_id = c.id AND t.owner_user_id = p_owner) h
+            SELECT 'item'::text, y.id, 2 + y.sort_order::bigint, public._cloud_todo_item_json(y) -> 'parts'
+              FROM public.cloud_deal_checklist_items y
+             WHERE y.cloud_checklist_id = c.id AND y.owner_user_id = p_owner) h
      ORDER BY h.n;                                                                               /*ATTACH:insert_history*/
     RETURN jsonb_build_object('op_id', v_opid, 'status', 'added', 'entity', 'checklist', 'cloud_id', c.id, 'local_id', c.local_checklist_id,
              'cloud_deal_id', d.id, 'items_total', v_nitems, 'parts', public._cloud_todo_checklist_json(c) -> 'parts', 'conflict', false);
@@ -1648,7 +1648,7 @@ BEGIN
     ('pre_read', pre IS NOT NULL AND (SELECT count(*) FROM jsonb_object_keys(pre)) = 3),
     ('replaced bodies, settings, owners, grants', (SELECT count(*) FROM (VALUES
       ('public._cloud_todo_apply(uuid,jsonb,jsonb)', 'd3c73a0efa379e77de2ca3f546544197'),
-      ('public._cloud_todo_apply_op(uuid,jsonb,text,uuid,jsonb,timestamp with time zone)', '428db226c7f6f1fd6bea983fa3270725'),
+      ('public._cloud_todo_apply_op(uuid,jsonb,text,uuid,jsonb,timestamp with time zone)', 'be677deb5d0e682f7bc248d4f5b56b75'),
       ('public._mcp_todo_call(text,bytea,text,text,jsonb)', 'fa142e8334fae865d0150f55a4d9448c')) w(fn, body)
        JOIN pg_catalog.pg_proc p ON p.oid = pg_catalog.to_regprocedure(w.fn)
       WHERE md5(p.prosrc) = w.body AND p.prosecdef IS FALSE
@@ -1855,7 +1855,7 @@ SELECT pg_temp.cap_anon();
 SET LOCAL statement_timeout = '90s';
 DO $tend$
 BEGIN
-  RAISE EXCEPTION 'TIME-ANSWER %', jsonb_build_object('kind', 'cap_anon', 'size', 200, 'migration_md5', '1fa6cae9f6aac211f1f64fe14a83695b', 'write_side_md5', 'ea99ce9d89327d03758f516cd697c2b6',
+  RAISE EXCEPTION 'TIME-ANSWER %', jsonb_build_object('kind', 'cap_anon', 'size', 200, 'migration_md5', '1fa6cae9f6aac211f1f64fe14a83695b', 'write_side_md5', '443a75b6df4ce95077a23242a0e303f0',
     'session_started', (SELECT backend_start FROM pg_catalog.pg_stat_activity WHERE pid = pg_backend_pid()), 'at', clock_timestamp(),
     'run', (SELECT v FROM pg_temp.t_time WHERE k = 'run'),
     'stamps', (SELECT jsonb_object_agg(k, v) FROM pg_temp.t_stamp))::text;
