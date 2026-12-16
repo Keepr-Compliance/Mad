@@ -6,6 +6,8 @@
  * logs a reply.
  */
 import type {
+  AiAppId,
+  AiAppsStatus,
   CloudSyncDeleteForGoodResult,
   CloudSyncPullNowResult,
   CloudSyncRemovedDeal,
@@ -56,6 +58,16 @@ export const cloudSyncService = {
     }
   },
   openAiApps: () => call(() => window.api.cloudSync.openAiApps()),
+  /** BACKLOG-4285: the AI apps block. Unknown (never "not connected") when main cannot be reached. */
+  async aiAppsStatus(refreshAddress: boolean): Promise<AiAppsStatus> {
+    try {
+      return await window.api.cloudSync.aiAppsStatus({ refreshAddress });
+    } catch {
+      return { success: false, service: "unreachable", address: null, connected: null };
+    }
+  },
+  aiAppsDisconnect: (app: AiAppId) => call(() => window.api.cloudSync.aiAppsDisconnect({ app })),
+  aiAppsOpen: (app: AiAppId) => call(() => window.api.cloudSync.aiAppsOpen({ app })),
   deleteOnlineNotHere: () => call(() => window.api.cloudSync.deleteOnlineNotHere()),
   deleteOldInstalls: () => call(() => window.api.cloudSync.deleteOldInstalls()),
   /** BACKLOG-4263 PR-6: "Save this computer's deals again". */

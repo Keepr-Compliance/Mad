@@ -148,11 +148,14 @@ describe("KeeprCloudSettings", () => {
     await waitFor(() => expect(cloud.deleteOldInstalls).toHaveBeenCalled());
   });
 
-  it("AI apps row opens through the service", () => {
-    const cloud = fakeCloud(VIEW);
-    render(<KeeprCloudSettings cloud={cloud} />);
-    fireEvent.click(screen.getByRole("button", { name: C.manageAiApps }));
-    expect(cloud.openAiApps).toHaveBeenCalled();
+  // BACKLOG-4285: the "Manage AI apps" row became the AI apps block (KeeprAiApps-4285.test.tsx covers it, including
+  // "Manage on the Keepr website" through cloud.openAiApps). Here: the block renders inside the section.
+  it("AI apps block renders inside the Keepr Cloud section", async () => {
+    const { container } = render(<KeeprCloudSettings cloud={fakeCloud(VIEW)} />);
+    const block = container.querySelector("#settings-cloud #settings-ai-apps");
+    expect(block).not.toBeNull();
+    expect(screen.getByRole("heading", { name: C.aiAppsTitle })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId("ai-app-claude-checking")).toBeNull());
   });
 
   it("the tab shows only when main reports the section visible", () => {
