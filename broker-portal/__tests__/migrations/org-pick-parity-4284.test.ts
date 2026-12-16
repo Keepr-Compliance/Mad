@@ -16,7 +16,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 
 const REPO = join(__dirname, '../../..');
-const read = (p: string): string => readFileSync(join(REPO, p), 'utf8');
+const read = (p: string): string => readFileSync(join(REPO, p), 'utf8').replace(/\r\n?/g, '\n');
 const CORPUS = JSON.parse(read('supabase/tests/backlog-4284/org-pick-corpus.json')) as {
   cases: { name: string; expected: string | null }[];
 };
@@ -24,7 +24,7 @@ const ANSWER = JSON.parse(read('supabase/tests/backlog-4284/answers/org-pick-sql
   pick_from_md5: string;
   cases: Record<string, string | null>;
 };
-const MIG = readFileSync(join(REPO, 'supabase/migrations/20261217100000_backlog_4284_templates_read_side.sql'), 'utf8');
+const MIG = read('supabase/migrations/20261217100000_backlog_4284_templates_read_side.sql');
 
 describe('BACKLOG-4284: the database organization pick against the parity corpus', () => {
   it('the saved run is of the function body now in the migration', () => {

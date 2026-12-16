@@ -16,7 +16,7 @@ const REPO = join(__dirname, '../../..');
 const V = '20261217100000';
 const FILE = `supabase/migrations/${V}_backlog_4284_templates_read_side.sql`;
 const ROLLBACK = `supabase/tests/backlog-4284/rollback-${V}.sql`;
-const read = (p: string): string => readFileSync(join(REPO, p), 'utf8');
+const read = (p: string): string => readFileSync(join(REPO, p), 'utf8').replace(/\r\n?/g, '\n');
 const SQL = read(FILE);
 const md5 = (s: string): string => createHash('md5').update(s, 'utf8').digest('hex');
 

@@ -34,6 +34,8 @@ EXPECT = {
     'M_gates_swapped': ['C9_read_only_v2'],
     'M_min_notice_1': ['C9c_v2_write_reconnect_needed', 'C9c_access'],
     'M_access_no_version': ['C9c_access'],
+    'M_personal_not_read': ['P_personal_org_not_picked'],
+    'M_no_entitlement': ['E_not_entitled'],
 }
 
 
