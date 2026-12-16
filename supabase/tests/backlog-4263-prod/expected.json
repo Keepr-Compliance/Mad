@@ -107,7 +107,7 @@
     },
     "20261217100000": {
       "file": "supabase/migrations/20261217100000_backlog_4284_templates_read_side.sql",
-      "file_md5": "ba6d404735340aef3800f0fde0cda326"
+      "file_md5": "f65f37daf4d4eb2c4279a2a6b8a94687"
     }
   },
   "labels": {
@@ -28218,7 +28218,7 @@
         "function _mcp_r_list_templates(boolean,integer,uuid) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "b1284cf1297c1cc2ab53a68001e5d5e4"
+          "want": "d8a6ee5393bdb9a5b05161edf1a2ca2f"
         },
         "function _mcp_r_list_templates(boolean,integer,uuid) owner": {
           "label": "MUST HOLD",
@@ -124727,7 +124727,7 @@
         "function _mcp_r_list_templates(boolean,integer,uuid) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "b1284cf1297c1cc2ab53a68001e5d5e4"
+          "want": "d8a6ee5393bdb9a5b05161edf1a2ca2f"
         },
         "function _mcp_r_list_templates(boolean,integer,uuid) owner": {
           "label": "MUST HOLD",

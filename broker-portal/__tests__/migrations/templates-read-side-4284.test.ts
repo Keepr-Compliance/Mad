@@ -121,6 +121,21 @@ describe('BACKLOG-4284 PR-1: migration 20261217100000', () => {
     expect(SQL).not.toContain('get_user_org_ids');
   });
 
+  it('pages with items: item cap, the per-template byte fallback (octet_length), items_omitted in the about text', () => {
+    const r = body('_mcp_r_list_templates');
+    expect(r).toContain('AND (p_include_items IS NOT TRUE OR n.rk = 1 OR n.cum_n <= 200)),');
+    expect(r).toContain("p_include_items IS TRUE AND octet_length((b.j0 || jsonb_build_object('items', it.items))::text) > 60000 AS omit");
+    expect(r).toContain("WHEN r.omit THEN r.j0 || jsonb_build_object('items_omitted', true)");
+    expect(r).toContain('WHERE s.cum <= 80000 OR s.rk = 1 /*BOUND:bytes*/');
+    expect(r).toContain("items_omitted true (present only then)");
+    expect(r).not.toMatch(/[^_]length\(\(b\.j0/);
+  });
+
+  it('no later migration redefines _mcp_pick_org_from (the parity answer is of this body)', () => {
+    const later = readdirSync(join(REPO, 'supabase/migrations')).filter((f) => f.endsWith('.sql') && f.slice(0, 14) > V);
+    expect(later.filter((f) => /FUNCTION\s+public\._mcp_pick_org_from\s*\(/.test(read(`supabase/migrations/${f}`)))).toEqual([]);
+  });
+
   it('the pick: active (exact text), brokerage first, created_at NULLs last, then member id', () => {
     const b = body('_mcp_pick_org_from');
     expect(b).toContain("x.e ->> 'license_status' = 'active'");

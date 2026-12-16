@@ -1,7 +1,9 @@
 -- rollback-20261217100000.sql (BACKLOG-4284 PR-1)
 -- Undoes supabase/migrations/20261217100000_backlog_4284_templates_read_side.sql: drops the nine functions it created,
 -- puts back the 20261123140000 tool list of mcp_call_log_tool_check, and removes the ledger row.
--- Pre-check (else nothing changes): each of the nine functions has the body 20261217100000 wrote.
+-- Pre-check (else nothing changes): each of the nine functions has the body 20261217100000 wrote, and no later
+-- version (20261217110000 or any version above 20261217100000) is in the ledger: a later migration may call these
+-- functions, and DROP FUNCTION does not see calls inside plpgsql bodies.
 -- The tool list: put back only when no call-log row names list_checklist_templates or attach_template; otherwise the
 -- wider list stays (a row would fail the narrower CHECK, and call-log rows are kept) and a NOTICE says so.
 -- Post-check: the nine functions gone; the tool CHECK is one of the two lists; no ledger row.
@@ -18,12 +20,15 @@ BEGIN
       ('public._mcp_conn_templates(uuid)', '29178f1fff27e123f90908c4cd8c16ef'),
       ('public._mcp_templates_org(uuid)', 'e7b47a56e66dfc593b69a71b28350d46'),
       ('public._mcp_templates_visible(uuid)', 'cf40476b34ae9b29902479365355a0de'),
-      ('public._mcp_r_list_templates(boolean,integer,uuid)', 'b1284cf1297c1cc2ab53a68001e5d5e4'),
+      ('public._mcp_r_list_templates(boolean,integer,uuid)', 'd8a6ee5393bdb9a5b05161edf1a2ca2f'),
       ('public.mcp_template_access(text,bytea,text)', 'fec54d9b74720dcb876dace728440a48'),
       ('public.mcp_list_checklist_templates(text,bytea,text,boolean,text)', '9326d19c29987b8f9ee85a53604611c3')) x(fn, want)
     WHERE (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(x.fn)) IS DISTINCT FROM x.want LOOP
     bad := bad || (v || ' not at the 20261217100000 body');
   END LOOP;
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20261217100000') THEN
+    bad := bad || ('later version in the ledger: ' || (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '20261217100000'));
+  END IF;
   IF cardinality(bad) > 0 THEN
     RAISE EXCEPTION 'ROLLBACK 20261217100000 REFUSED, nothing changed: %', bad;
   END IF;

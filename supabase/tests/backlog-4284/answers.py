@@ -9,6 +9,7 @@ A file with no CONTROLS-ANSWER (for example an HTTP 200: the call COMMITTED) is 
 Usage (from the repo root):
   python3 -I supabase/tests/backlog-4284/answers.py check <answer file>...
   python3 -I supabase/tests/backlog-4284/answers.py selftest      judges planted answers; exits 1 if it misjudges one
+  python3 -I supabase/tests/backlog-4284/answers.py selftest --control-green-ok   one case expects the wrong verdict: must exit 1
   python3 -I supabase/tests/backlog-4284/answers.py pick <answer file>   writes answers/org-pick-sql.json from a clean answer
 """
 import hashlib
@@ -36,6 +37,12 @@ EXPECT = {
     'M_access_no_version': ['C9c_access'],
     'M_personal_not_read': ['P_personal_org_not_picked'],
     'M_no_entitlement': ['E_not_entitled'],
+    'M_no_fallback': ['IO_walk_reaches_all', 'IO_big_omitted'],
+    'M_length': ['IO_walk_reaches_all', 'IO_multibyte_omitted'],
+    'M_no_item_cap': ['IO_page_item_cap'],
+    'M_no_byte_bound': ['IO_byte_bound_splits'],
+    'M_name_not_cleaned': ['X2_name_cleaned_stored_unchanged'],
+    'M_access_any_kind': ['X3_refresh_token_refused'],
 }
 
 
@@ -66,7 +73,12 @@ def extract(text):
     return None
 
 
-def judge(ans):
+def migration_md5():
+    t = open(os.path.join(REPO, 'supabase/migrations/20261217100000_backlog_4284_templates_read_side.sql'), encoding='utf-8', newline='').read()
+    return hashlib.md5(t.encode('utf-8')).hexdigest()
+
+
+def judge(ans, want_md5=None):
     """lines of the verdict and the number of problems"""
     out, bad = [], 0
     if ans is None:
@@ -77,6 +89,9 @@ def judge(ans):
         return ['no clean unit'], 1
     red = sorted(k for k, v in clean.items() if v != 'PASS')
     meta = ans.get('meta', {})
+    if want_md5 is not None and meta.get('migration_md5') != want_md5:
+        out.append(f"migration md5 {meta.get('migration_md5')} is not the committed file's {want_md5}: the answer is of another text")
+        bad += 1
     out.append(f"clean: {len(clean)} checks, red: {red or 'none'}; pick_ok={meta.get('pick_ok')} pick_cases={meta.get('pick_cases')}")
     bad += bool(red) + (meta.get('pick_ok') is not True)
     for name, res in units.items():
@@ -101,7 +116,7 @@ def judge(ans):
     return out, bad
 
 
-def selftest():
+def selftest(green_ok=False):
     good = {'meta': {'pick_ok': True, 'pick_cases': 14},
             'units': {'clean': {'a': 'PASS', 'C4b_feature_off_empty': 'PASS'},
                       'M_feature': {'applied': 'removed: x', 'a': 'PASS', 'C4b_feature_off_empty': 'FAIL: y'}}}
@@ -115,6 +130,8 @@ def selftest():
     cases = [('a planted control that goes red', wrapped, 0), ('the control stays green', 'CONTROLS-ANSWER ' + json.dumps(green), 1),
              ('the mutation not recorded as applied', 'CONTROLS-ANSWER ' + json.dumps(unapplied), 1),
              ('a red clean check', 'CONTROLS-ANSWER ' + json.dumps(cleanred), 1), ('an HTTP 200 answer (committed)', '[{"x":1}]', 1)]
+    if green_ok:  # the negative control: one case expects the wrong verdict, so the selftest must fail
+        cases[1] = cases[1][:2] + (0,)
     wrong = 0
     for name, text, want_bad in cases:
         _, b = judge(extract(text))
@@ -128,21 +145,21 @@ def selftest():
 if __name__ == '__main__':
     a = sys.argv[1:]
     if a[:1] == ['selftest']:
-        sys.exit(selftest())
+        sys.exit(selftest('--control-green-ok' in a))
     if a[:1] == ['check'] and a[1:]:
         total = 0
         for f in a[1:]:
-            lines, b = judge(extract(open(f, encoding='utf-8').read()))
+            lines, b = judge(extract(open(f, encoding='utf-8').read()), migration_md5())
             print(f'== {os.path.basename(f)}: ' + ('OK' if not b else f'{b} problem(s)'))
             print('\n'.join('  ' + l for l in lines))
             total += b
         sys.exit(1 if total else 0)
     if a[:1] == ['pick'] and a[1:]:
         ans = extract(open(a[1], encoding='utf-8').read())
-        mig = open(os.path.join(REPO, 'supabase/migrations/20261217100000_backlog_4284_templates_read_side.sql'), encoding='utf-8', newline='').read()
-        body = re.search(r'FUNCTION public\._mcp_pick_org_from\(.*?\$fn\$(.*?)\$fn\$', mig, re.S).group(1)
+        assert ans['meta'].get('migration_md5') == migration_md5(), 'the answer is not of the committed migration text'
         out = {'about': 'public._mcp_pick_org_from on every case of org-pick-corpus.json, from a rolled-back hosted-test call (harness-4284-controls.sql).',
-               'pick_from_md5': hashlib.md5(body.encode('utf-8')).hexdigest(),
+               # md5(prosrc) of the function as the database ran it, and the md5 of the migration text the call applied
+               'pick_from_md5': ans['meta']['pick_from_md5_run'], 'migration_md5': ans['meta']['migration_md5'],
                # ids written short, as in the corpus: the last group of the uuid without its leading zeros
                'cases': {k: (None if v is None else short(v)) for k, v in ans['meta']['pick'].items()}}
         os.makedirs(os.path.join(HERE, 'answers'), exist_ok=True)
