@@ -862,6 +862,8 @@ if __name__ == '__main__':
         # PR-2 calls: the pre-send rules (last statement an unconditional outer RAISE EXCEPTION; SET LOCAL
         # session_replication_role only; no COMMIT)
         unkeyed += [f'{n}: {p}' for n, t in fs.items() if n.startswith('harness-4284w-') for p in pr2().presend(t)]
+        # the shipped calls: their final RAISE prints only variables (the answer is built in a guarded block before it)
+        unkeyed += [f'{n}: {p}' for n, t in fs.items() if n.startswith('harness-4284w-shipped') for p in pr2().final_raise_plain(t)]
         print('check: ' + ('OK' if not bad else 'differs: ' + ', '.join(bad)))
         print('keyed and pre-send rules: ' + ('OK' if not unkeyed else 'PROBLEMS: ' + '; '.join(unkeyed)))
         sys.exit(1 if bad or unkeyed else 0)

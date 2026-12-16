@@ -791,11 +791,18 @@ BEGIN
   UPDATE pg_temp.t_ss SET v = to_jsonb((SELECT coalesce(max(l.id), 0) FROM public.mcp_call_log l WHERE l.user_id = pg_temp.f('A'))) WHERE k = 'log';
   RETURN out;
 END $h$;
--- the user's 500-a-day bucket of the current window set to n (a row of this call's fixture user)
-CREATE FUNCTION pg_temp.setctr(n int) RETURNS void LANGUAGE sql AS $h$
+-- the user's 500-a-day bucket put at n (n > 0: the table's CHECK (count > 0), 20261112170000:148), in the window
+-- _mcp_bump_n uses for interval '1 day' (public._mcp_window(p_window), 20261118130000:181), so the bump finds this row
+CREATE FUNCTION pg_temp.setctr(n int) RETURNS void LANGUAGE plpgsql AS $h$
+BEGIN
+  IF n IS NULL OR n < 1 THEN RAISE EXCEPTION 'setctr: n must be > 0 (to clear, use pg_temp.clrctr)'; END IF;
   INSERT INTO public.mcp_rate_counters AS rc (bucket, window_start, count)
   VALUES ('todo_write_user:' || pg_temp.s('A'), public._mcp_window(interval '1 day'), n)
-  ON CONFLICT (bucket, window_start) DO UPDATE SET count = excluded.count
+  ON CONFLICT (bucket, window_start) DO UPDATE SET count = excluded.count;
+END $h$;
+-- the user's 500-a-day bucket cleared: its rows deleted (only the fixture user's bucket)
+CREATE FUNCTION pg_temp.clrctr() RETURNS void LANGUAGE sql AS $h$
+  DELETE FROM public.mcp_rate_counters WHERE bucket = 'todo_write_user:' || pg_temp.s('A')
 $h$;
 CREATE FUNCTION pg_temp.addt(k text, deal text, title text, note text, due text, req text) RETURNS jsonb LANGUAGE sql AS $h$
   SELECT pg_temp.tool('mcp_add_todo', k, format('%L, %L, %L, %L, %L', coalesce(pg_temp.s(deal), deal), title, note, due, req))
@@ -812,86 +819,250 @@ $h$;
 CREATE FUNCTION pg_temp.dop(op text, kind text, extra jsonb) RETURNS jsonb LANGUAGE sql STABLE AS $h$
   SELECT jsonb_build_object('op_id', pg_temp.s(op), 'kind', kind, 'deal_id', pg_temp.s('dD')) || extra
 $h$;
--- script S; planted: the first todo's title changed (the always-on control)
+-- script S; planted: the first todo's title changed (the always-on control). Each step runs in its own subtransaction:
+-- a step that raises is recorded as {step, ERR: {sqlstate, message, context}} and the script goes on with the next.
 CREATE FUNCTION pg_temp.run_s(planted boolean) RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE tx jsonb := '[]'; a jsonb; i1 text; i2 text; i3 text; o1 jsonb; o2 jsonb; o3 jsonb; o4 jsonb;
+DECLARE tx jsonb := '[]'; a jsonb; i1 text; i2 text; i3 text; o1 jsonb; o2 jsonb; o3 jsonb; o4 jsonb; e_st text; e_msg text; e_ctx text;
         t1 text := CASE WHEN planted THEN 'Shipped todX' ELSE 'Shipped todo' END;
 BEGIN
   DELETE FROM pg_temp.t_ss;
   INSERT INTO pg_temp.t_ss VALUES ('snap', pg_temp.snap('A')),
     ('log', to_jsonb((SELECT coalesce(max(l.id), 0) FROM public.mcp_call_log l WHERE l.user_id = pg_temp.f('A'))));
-  -- AI-app write tools (anon wrappers, connection KA3: write, approval-page version 3)
-  a := pg_temp.addt('KA3', 'dD', t1, 'first note', '2027-01-15', 'req-ship-add');
-  tx := tx || pg_temp.step('add_with_request_id', a);
-  i1 := a -> 'result' -> 'item' ->> 'item_id';
-  tx := tx || pg_temp.step('add_replay', pg_temp.addt('KA3', 'dD', t1, 'first note', '2027-01-15', 'req-ship-add'));
-  a := pg_temp.addt('KA3', 'dD', 'Second todo', NULL, NULL, NULL);
-  tx := tx || pg_temp.step('add_without_request_id', a);
-  i2 := a -> 'result' -> 'item' ->> 'item_id';
-  tx := tx || pg_temp.step('update_two_parts', pg_temp.updt('KA3', i1, '{"done": true, "note": "second note"}', 'req-ship-upd'));
-  tx := tx || pg_temp.step('update_no_change', pg_temp.updt('KA3', i1, '{"done": true}', NULL));
-  tx := tx || pg_temp.step('remove', pg_temp.remt('KA3', i1, NULL));
-  tx := tx || pg_temp.step('remove_again', pg_temp.remt('KA3', i1, NULL));
-  tx := tx || pg_temp.step('restore', pg_temp.rstt('KA3', i1, NULL));
-  tx := tx || pg_temp.step('restore_again', pg_temp.rstt('KA3', i1, NULL));
-  -- refusals
-  tx := tx || pg_temp.step('add_locked_deal', pg_temp.addt('KA3', 'dL', 'On a locked deal', NULL, NULL, NULL));
-  tx := tx || pg_temp.step('add_removed_deal', pg_temp.addt('KA3', 'dR', 'On a removed deal', NULL, NULL, NULL));
-  tx := tx || pg_temp.step('add_unknown_deal', pg_temp.addt('KA3', 'DX', 'On no deal', NULL, NULL, NULL));
-  tx := tx || pg_temp.step('add_read_connection', pg_temp.addt('KR3', 'dD', 'From a read connection', NULL, NULL, NULL));
-  BEGIN
-    UPDATE public.mcp_write_settings SET writes_enabled = false WHERE id;
-    a := pg_temp.addt('KA3', 'dD', 'Switch off', NULL, NULL, NULL);
-    RAISE EXCEPTION 'undo-step';
-  EXCEPTION WHEN OTHERS THEN IF SQLERRM <> 'undo-step' THEN a := jsonb_build_object('ERR', SQLSTATE || ' ' || SQLERRM); END IF;
+  BEGIN   -- step add_with_request_id
+    a := pg_temp.addt('KA3', 'dD', t1, 'first note', '2027-01-15', 'req-ship-add');
+    tx := tx || pg_temp.step('add_with_request_id', a);
+    i1 := a -> 'result' -> 'item' ->> 'item_id';
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'add_with_request_id', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
   END;
-  tx := tx || pg_temp.step('add_write_switch_off', a);
-  tx := tx || pg_temp.step('add_refresh_token', pg_temp.addt('KA3R', 'dD', 'With a refresh token', NULL, NULL, NULL));
-  -- the 500-a-day counter
-  PERFORM pg_temp.setctr(500);
-  tx := tx || pg_temp.step('day_at_500_add', pg_temp.addt('KA3', 'dD', 'Over the day', NULL, NULL, NULL));
-  PERFORM pg_temp.setctr(499);
-  tx := tx || pg_temp.step('day_at_499_update_three', pg_temp.updt('KA3', i2, '{"title": "Third title", "note": "third note", "due_date": "2027-02-01"}', NULL));
-  PERFORM pg_temp.setctr(498);
-  tx := tx || pg_temp.step('day_at_498_update_two', pg_temp.updt('KA3', i2, '{"note": "fourth note", "due_date": "2027-02-02"}', NULL));
-  PERFORM pg_temp.setctr(0);
-  -- a write connection approved on approval-page version 2
-  a := pg_temp.addt('KA2', 'dD', 'Version 2 todo', NULL, NULL, NULL);
-  tx := tx || pg_temp.step('v2_add', a);
-  i3 := a -> 'result' -> 'item' ->> 'item_id';
-  tx := tx || pg_temp.step('v2_update', pg_temp.updt('KA2', i3, '{"done": true}', NULL));
-  -- the desktop (cloud_todo_push from install IA, the deal's)
-  o1 := jsonb_build_array(
-    pg_temp.dop('OP1', 'create_checklist', '{"local_id": "sh-LM", "template_id": "keepr:my-items", "template_name": "My items"}'),
-    pg_temp.dop('OP2', 'create_checklist', '{"local_id": "sh-LT1", "template_id": "fx4284w-desk-tpl", "template_name": "Desk list"}'),
-    pg_temp.dop('OP3', 'create_checklist', '{"local_id": "sh-LT2", "template_id": "fx4284w-desk-tpl", "template_name": "Desk list"}'),
-    pg_temp.dop('OP4', 'create_item', '{"checklist_local_id": "sh-LT1", "local_id": "sh-i1", "title": "Desk one", "is_required": true, "sort_order": 0}'),
-    pg_temp.dop('OP5', 'create_item', '{"checklist_local_id": "sh-LT1", "local_id": "sh-i2", "title": "Desk two", "is_required": false, "sort_order": 1}'),
-    pg_temp.dop('OP6', 'create_item', '{"checklist_local_id": "sh-LT1", "local_id": "sh-i3", "title": "Desk three", "description": "D3", "expected_document_type": "offer", "sort_order": 2}'));
-  tx := tx || pg_temp.step('push_create', pg_temp.push('A', 'IA', o1));
-  o2 := jsonb_build_array(
-    pg_temp.dop('OP7', 'set', '{"entity": "item", "local_id": "sh-i1", "part": "done", "value": true, "base_rev": 1}'),
-    pg_temp.dop('OP8', 'set', '{"entity": "item", "local_id": "sh-i1", "part": "title", "value": "Desk one renamed", "base_rev": 1}'),
-    pg_temp.dop('OP9', 'set', '{"entity": "item", "local_id": "sh-i1", "part": "note", "value": "Desk note", "base_rev": 1}'),
-    pg_temp.dop('OP10', 'set', '{"entity": "item", "local_id": "sh-i1", "part": "due", "value": "2027-03-01", "base_rev": 1}'));
-  tx := tx || pg_temp.step('push_set', pg_temp.push('A', 'IA', o2));
-  o3 := jsonb_build_array(pg_temp.dop('OP11', 'remove', '{"entity": "item", "local_id": "sh-i2"}'));
-  tx := tx || pg_temp.step('push_remove', pg_temp.push('A', 'IA', o3));
-  o4 := jsonb_build_array(pg_temp.dop('OP12', 'restore', '{"entity": "item", "local_id": "sh-i2"}'));
-  tx := tx || pg_temp.step('push_restore', pg_temp.push('A', 'IA', o4));
-  tx := tx || pg_temp.step('push_replay', pg_temp.push('A', 'IA', o1 || o2 || o3 || o4));
-  BEGIN
-    UPDATE public.cloud_release_switches SET one_computer = true WHERE id;
-    PERFORM pg_temp.as_user('A', format('SELECT public.cloud_claim_install(%L::uuid, %L::uuid, true)', pg_temp.s('A'), pg_temp.s('IA')));
-    a := pg_temp.push('A', 'IB', jsonb_build_array(pg_temp.dop('OP13', 'create_item', '{"checklist_local_id": "sh-LT1", "local_id": "sh-iB", "title": "From another computer"}')));
-    RAISE EXCEPTION 'undo-step';
-  EXCEPTION WHEN OTHERS THEN IF SQLERRM <> 'undo-step' THEN a := jsonb_build_object('ERR', SQLSTATE || ' ' || SQLERRM); END IF;
+  BEGIN   -- step add_replay
+    a := pg_temp.addt('KA3', 'dD', t1, 'first note', '2027-01-15', 'req-ship-add');
+    tx := tx || pg_temp.step('add_replay', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'add_replay', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
   END;
-  tx := tx || pg_temp.step('push_inactive_install', a);
-  -- reads: the desktop pull from 0, and two AI-app read tools on the same deal
-  tx := tx || pg_temp.step('pull_from_0', pg_temp.pull('A', 'IA', 0));
-  tx := tx || pg_temp.step('get_deal_checklists', pg_temp.tool('mcp_get_deal_checklists', 'KA3', format('%L, %L::boolean, %L', pg_temp.s('dD'), false, NULL)));
-  tx := tx || pg_temp.step('list_todos', pg_temp.tool('mcp_list_todos', 'KA3', format('%L, %L, %L, %L, %L::boolean, %L::boolean, %L', NULL, NULL, NULL, NULL, NULL, NULL, NULL)));
+  BEGIN   -- step add_without_request_id
+    a := pg_temp.addt('KA3', 'dD', 'Second todo', NULL, NULL, NULL);
+    tx := tx || pg_temp.step('add_without_request_id', a);
+    i2 := a -> 'result' -> 'item' ->> 'item_id';
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'add_without_request_id', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step update_two_parts
+    a := pg_temp.updt('KA3', i1, '{"done": true, "note": "second note"}', 'req-ship-upd');
+    tx := tx || pg_temp.step('update_two_parts', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'update_two_parts', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step update_no_change
+    a := pg_temp.updt('KA3', i1, '{"done": true}', NULL);
+    tx := tx || pg_temp.step('update_no_change', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'update_no_change', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step remove
+    a := pg_temp.remt('KA3', i1, NULL);
+    tx := tx || pg_temp.step('remove', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'remove', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step remove_again
+    a := pg_temp.remt('KA3', i1, NULL);
+    tx := tx || pg_temp.step('remove_again', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'remove_again', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step restore
+    a := pg_temp.rstt('KA3', i1, NULL);
+    tx := tx || pg_temp.step('restore', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'restore', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step restore_again
+    a := pg_temp.rstt('KA3', i1, NULL);
+    tx := tx || pg_temp.step('restore_again', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'restore_again', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step add_locked_deal
+    a := pg_temp.addt('KA3', 'dL', 'On a locked deal', NULL, NULL, NULL);
+    tx := tx || pg_temp.step('add_locked_deal', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'add_locked_deal', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step add_removed_deal
+    a := pg_temp.addt('KA3', 'dR', 'On a removed deal', NULL, NULL, NULL);
+    tx := tx || pg_temp.step('add_removed_deal', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'add_removed_deal', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step add_unknown_deal
+    a := pg_temp.addt('KA3', 'DX', 'On no deal', NULL, NULL, NULL);
+    tx := tx || pg_temp.step('add_unknown_deal', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'add_unknown_deal', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step add_read_connection
+    a := pg_temp.addt('KR3', 'dD', 'From a read connection', NULL, NULL, NULL);
+    tx := tx || pg_temp.step('add_read_connection', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'add_read_connection', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step add_write_switch_off
+    BEGIN
+      UPDATE public.mcp_write_settings SET writes_enabled = false WHERE id;
+      a := pg_temp.addt('KA3', 'dD', 'Switch off', NULL, NULL, NULL);
+      RAISE EXCEPTION 'undo-step';
+    EXCEPTION WHEN OTHERS THEN IF SQLERRM <> 'undo-step' THEN RAISE; END IF;
+    END;
+    tx := tx || pg_temp.step('add_write_switch_off', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'add_write_switch_off', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step add_refresh_token
+    a := pg_temp.addt('KA3R', 'dD', 'With a refresh token', NULL, NULL, NULL);
+    tx := tx || pg_temp.step('add_refresh_token', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'add_refresh_token', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step day_at_500_add
+    PERFORM pg_temp.setctr(500);
+    a := pg_temp.addt('KA3', 'dD', 'Over the day', NULL, NULL, NULL);
+    tx := tx || pg_temp.step('day_at_500_add', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'day_at_500_add', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step day_at_499_update_three
+    PERFORM pg_temp.setctr(499);
+    a := pg_temp.updt('KA3', i2, '{"title": "Third title", "note": "third note", "due_date": "2027-02-01"}', NULL);
+    tx := tx || pg_temp.step('day_at_499_update_three', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'day_at_499_update_three', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step day_at_498_update_two
+    PERFORM pg_temp.setctr(498);
+    a := pg_temp.updt('KA3', i2, '{"note": "fourth note", "due_date": "2027-02-02"}', NULL);
+    tx := tx || pg_temp.step('day_at_498_update_two', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'day_at_498_update_two', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step v2_add
+    PERFORM pg_temp.clrctr();
+    a := pg_temp.addt('KA2', 'dD', 'Version 2 todo', NULL, NULL, NULL);
+    tx := tx || pg_temp.step('v2_add', a);
+    i3 := a -> 'result' -> 'item' ->> 'item_id';
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'v2_add', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step v2_update
+    a := pg_temp.updt('KA2', i3, '{"done": true}', NULL);
+    tx := tx || pg_temp.step('v2_update', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'v2_update', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step push_create
+    o1 := jsonb_build_array(
+      pg_temp.dop('OP1', 'create_checklist', '{"local_id": "sh-LM", "template_id": "keepr:my-items", "template_name": "My items"}'),
+      pg_temp.dop('OP2', 'create_checklist', '{"local_id": "sh-LT1", "template_id": "fx4284w-desk-tpl", "template_name": "Desk list"}'),
+      pg_temp.dop('OP3', 'create_checklist', '{"local_id": "sh-LT2", "template_id": "fx4284w-desk-tpl", "template_name": "Desk list"}'),
+      pg_temp.dop('OP4', 'create_item', '{"checklist_local_id": "sh-LT1", "local_id": "sh-i1", "title": "Desk one", "is_required": true, "sort_order": 0}'),
+      pg_temp.dop('OP5', 'create_item', '{"checklist_local_id": "sh-LT1", "local_id": "sh-i2", "title": "Desk two", "is_required": false, "sort_order": 1}'),
+      pg_temp.dop('OP6', 'create_item', '{"checklist_local_id": "sh-LT1", "local_id": "sh-i3", "title": "Desk three", "description": "D3", "expected_document_type": "offer", "sort_order": 2}'));
+    a := pg_temp.push('A', 'IA', o1);
+    tx := tx || pg_temp.step('push_create', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'push_create', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step push_set
+    o2 := jsonb_build_array(
+      pg_temp.dop('OP7', 'set', '{"entity": "item", "local_id": "sh-i1", "part": "done", "value": true, "base_rev": 1}'),
+      pg_temp.dop('OP8', 'set', '{"entity": "item", "local_id": "sh-i1", "part": "title", "value": "Desk one renamed", "base_rev": 1}'),
+      pg_temp.dop('OP9', 'set', '{"entity": "item", "local_id": "sh-i1", "part": "note", "value": "Desk note", "base_rev": 1}'),
+      pg_temp.dop('OP10', 'set', '{"entity": "item", "local_id": "sh-i1", "part": "due", "value": "2027-03-01", "base_rev": 1}'));
+    a := pg_temp.push('A', 'IA', o2);
+    tx := tx || pg_temp.step('push_set', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'push_set', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step push_remove
+    o3 := jsonb_build_array(pg_temp.dop('OP11', 'remove', '{"entity": "item", "local_id": "sh-i2"}'));
+    a := pg_temp.push('A', 'IA', o3);
+    tx := tx || pg_temp.step('push_remove', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'push_remove', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step push_restore
+    o4 := jsonb_build_array(pg_temp.dop('OP12', 'restore', '{"entity": "item", "local_id": "sh-i2"}'));
+    a := pg_temp.push('A', 'IA', o4);
+    tx := tx || pg_temp.step('push_restore', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'push_restore', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step push_replay
+    a := pg_temp.push('A', 'IA', coalesce(o1, '[]') || coalesce(o2, '[]') || coalesce(o3, '[]') || coalesce(o4, '[]'));
+    tx := tx || pg_temp.step('push_replay', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'push_replay', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step push_inactive_install
+    BEGIN
+      UPDATE public.cloud_release_switches SET one_computer = true WHERE id;
+      PERFORM pg_temp.as_user('A', format('SELECT public.cloud_claim_install(%L::uuid, %L::uuid, true)', pg_temp.s('A'), pg_temp.s('IA')));
+      a := pg_temp.push('A', 'IB', jsonb_build_array(pg_temp.dop('OP13', 'create_item', '{"checklist_local_id": "sh-LT1", "local_id": "sh-iB", "title": "From another computer"}')));
+      RAISE EXCEPTION 'undo-step';
+    EXCEPTION WHEN OTHERS THEN IF SQLERRM <> 'undo-step' THEN RAISE; END IF;
+    END;
+    tx := tx || pg_temp.step('push_inactive_install', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'push_inactive_install', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step pull_from_0
+    a := pg_temp.pull('A', 'IA', 0);
+    tx := tx || pg_temp.step('pull_from_0', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'pull_from_0', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step get_deal_checklists
+    a := pg_temp.tool('mcp_get_deal_checklists', 'KA3', format('%L, %L::boolean, %L', pg_temp.s('dD'), false, NULL));
+    tx := tx || pg_temp.step('get_deal_checklists', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'get_deal_checklists', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
+  BEGIN   -- step list_todos
+    a := pg_temp.tool('mcp_list_todos', 'KA3', format('%L, %L, %L, %L, %L::boolean, %L::boolean, %L', NULL, NULL, NULL, NULL, NULL, NULL, NULL));
+    tx := tx || pg_temp.step('list_todos', a);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_st = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    tx := tx || jsonb_build_array(jsonb_build_object('step', 'list_todos', 'ERR', jsonb_build_object('sqlstate', e_st, 'message', e_msg, 'context', left(e_ctx, 600))));
+  END;
   DELETE FROM pg_temp.t_tok;
   RETURN pg_temp.nz(tx, '');
 END $h$;
@@ -2011,7 +2182,7 @@ $post4284w$;
 -- ---------------------------------------------------------------- end of the migration text 20261217110000
 -- each unit: one mutated NEW body, script S, the steps that differ from the OLD transcript; undone
 DO $smut$
-DECLARE o jsonb := (SELECT v FROM pg_temp.t_shipped WHERE k = 'old'); j jsonb; res jsonb := '{}';
+DECLARE o jsonb := (SELECT v FROM pg_temp.t_shipped WHERE k = 'old'); j jsonb; res jsonb := '{}'; ans text;
 BEGIN
   BEGIN
     j := pg_temp.run_s(false);
@@ -3300,7 +3471,14 @@ END $f$;$mutskindlist$;
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('S_kind_list', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
-  RAISE EXCEPTION 'SHIPPED-MUT-ANSWER %', jsonb_build_object('migration_md5', '1fa6cae9f6aac211f1f64fe14a83695b', 'write_side_md5', '443a75b6df4ce95077a23242a0e303f0',
-    'bodies_old', (SELECT v FROM pg_temp.t_shipped WHERE k = 'bodies_old'), 'steps', jsonb_array_length(o), 'units', res)::text;
+  -- the answer is built in a guarded block; the final RAISE only prints a text variable, so it cannot fail
+  BEGIN
+    ans := jsonb_build_object('migration_md5', '1fa6cae9f6aac211f1f64fe14a83695b', 'write_side_md5', '443a75b6df4ce95077a23242a0e303f0',
+      'bodies_old', (SELECT v FROM pg_temp.t_shipped WHERE k = 'bodies_old'),
+      'steps', CASE WHEN jsonb_typeof(o) = 'array' THEN jsonb_array_length(o) END, 'old', o, 'units', res)::text;
+  EXCEPTION WHEN OTHERS THEN
+    ans := jsonb_build_object('summary_error', SQLSTATE || ' ' || SQLERRM, 'old', o, 'units', res)::text;
+  END;
+  RAISE EXCEPTION 'SHIPPED-MUT-ANSWER %', ans;
 END
 $smut$;

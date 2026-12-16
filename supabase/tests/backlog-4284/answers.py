@@ -246,6 +246,16 @@ def shipped_judge(kind, ans):
     if ans is None:
         return ['no SHIPPED answer (did the call commit?)'], 1
     out, bad = [], 0
+    if 'summary_error' in ans:
+        out.append(f"the answer could not be built: {ans.get('summary_error')}"); bad += 1
+    # a step that raised: RED, named
+    for side in ('old', 'new'):
+        tx = ans.get(side)
+        if side in ans and not isinstance(tx, list):
+            out.append(f'{side}: no transcript: {str(tx)[:200]}'); bad += 1
+        for e in (tx if isinstance(tx, list) else []):
+            if isinstance(e, dict) and 'ERR' in e:
+                out.append(f"{side}: step {e.get('step')} raised: {e.get('ERR')}"); bad += 1
     if ans.get('bodies_old') != SHIPPED_BASES:
         out.append(f"bodies_old {ans.get('bodies_old')} are not the base bodies"); bad += 1
     if kind == 'SHIPPED':
@@ -338,7 +348,10 @@ def selftest(green_ok=False):
                      ('shipped: transcript empty (steps 0)', sh(steps=0), 1),
                      ('shipped-mut: every unit differs at its step', shm(), 0),
                      ('shipped-mut: a unit equal at its step', shm(first, []), 1),
-                     ('shipped: no answer', '[{"x":1}]', 1)]
+                     ('shipped: no answer', '[{"x":1}]', 1),
+                     ('shipped: a step raised in both blocks (equal, still red)', sh(old=[{'step': 'v2_add', 'ERR': {'sqlstate': '23514'}}], new=[{'step': 'v2_add', 'ERR': {'sqlstate': '23514'}}]), 1),
+                     ('shipped: transcripts without a raised step', sh(old=[{'step': 'v2_add', 'answer': {}}], new=[{'step': 'v2_add', 'answer': {}}]), 0),
+                     ('shipped: the answer could not be built', sh(summary_error='22023 x'), 1)]
     for name, text, want_bad in shipped_cases:
         k, a = extract_shipped(text)
         _, b = shipped_judge(k or 'SHIPPED', a)
