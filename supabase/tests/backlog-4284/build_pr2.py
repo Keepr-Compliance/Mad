@@ -823,6 +823,13 @@ SHIPPED_HEAD = """-- shipped tools under the old and the new bodies: the same sc
 -- rows written since the step before (tool, outcome, rows) and the user's two day counters.
 -- Every request_id, op_id and local id S sends is made before the blocks, so both runs send the same inputs; ids the
 -- server makes (an added todo's id) are read from the run's own answers.
+-- Order is compared as returned. The two read tools break ties on a server-made id (get_deal_checklists: checklist
+-- sort_order NULLS LAST, then id, 20261118130000:908/:944, items sort_order NULLS LAST, then id, :911; list_todos: due
+-- date, then id, 20261118150000:210), which differs between the two runs; so S gives every row those readers sort a
+-- distinct key (the desk lists sort_order 1 and 2, the one My items list NULL; every open todo a distinct due date or
+-- none other undated). No list is canonicalized: for get_deal_checklists (checklists and their items) and list_todos the
+-- tie is removed by inputs. Always-on order control: the first two returned checklists (different sort keys) swapped in
+-- a copy of the NEW transcript must be reported as a difference at get_deal_checklists only (answer: order_swap).
 """
 
 SHIPPED_FX = r"""DO $fxs$
@@ -949,11 +956,11 @@ $old$;
 # and the script goes on with the next step (the steps already recorded stay)
 _O1 = """jsonb_build_array(
       pg_temp.dop('OP1', 'create_checklist', '{"local_id": "sh-LM", "template_id": "keepr:my-items", "template_name": "My items"}'),
-      pg_temp.dop('OP2', 'create_checklist', '{"local_id": "sh-LT1", "template_id": "fx4284w-desk-tpl", "template_name": "Desk list"}'),
-      pg_temp.dop('OP3', 'create_checklist', '{"local_id": "sh-LT2", "template_id": "fx4284w-desk-tpl", "template_name": "Desk list"}'),
+      pg_temp.dop('OP2', 'create_checklist', '{"local_id": "sh-LT1", "template_id": "fx4284w-desk-tpl", "template_name": "Desk list", "sort_order": 1}'),
+      pg_temp.dop('OP3', 'create_checklist', '{"local_id": "sh-LT2", "template_id": "fx4284w-desk-tpl", "template_name": "Desk list", "sort_order": 2}'),
       pg_temp.dop('OP4', 'create_item', '{"checklist_local_id": "sh-LT1", "local_id": "sh-i1", "title": "Desk one", "is_required": true, "sort_order": 0}'),
-      pg_temp.dop('OP5', 'create_item', '{"checklist_local_id": "sh-LT1", "local_id": "sh-i2", "title": "Desk two", "is_required": false, "sort_order": 1}'),
-      pg_temp.dop('OP6', 'create_item', '{"checklist_local_id": "sh-LT1", "local_id": "sh-i3", "title": "Desk three", "description": "D3", "expected_document_type": "offer", "sort_order": 2}'))"""
+      pg_temp.dop('OP5', 'create_item', '{"checklist_local_id": "sh-LT1", "local_id": "sh-i2", "title": "Desk two", "is_required": false, "sort_order": 1, "due_date": "2027-04-02"}'),
+      pg_temp.dop('OP6', 'create_item', '{"checklist_local_id": "sh-LT1", "local_id": "sh-i3", "title": "Desk three", "description": "D3", "expected_document_type": "offer", "sort_order": 2, "due_date": "2027-04-03"}'))"""
 _O2 = """jsonb_build_array(
       pg_temp.dop('OP7', 'set', '{"entity": "item", "local_id": "sh-i1", "part": "done", "value": true, "base_rev": 1}'),
       pg_temp.dop('OP8', 'set', '{"entity": "item", "local_id": "sh-i1", "part": "title", "value": "Desk one renamed", "base_rev": 1}'),
@@ -980,7 +987,7 @@ S_STEPS = [
     ('day_at_500_add', "    PERFORM pg_temp.setctr(500);\n", "pg_temp.addt('KA3', 'dD', 'Over the day', NULL, NULL, NULL)", ''),
     ('day_at_499_update_three', "    PERFORM pg_temp.setctr(499);\n", """pg_temp.updt('KA3', i2, '{"title": "Third title", "note": "third note", "due_date": "2027-02-01"}', NULL)""", ''),
     ('day_at_498_update_two', "    PERFORM pg_temp.setctr(498);\n", """pg_temp.updt('KA3', i2, '{"note": "fourth note", "due_date": "2027-02-02"}', NULL)""", ''),
-    ('v2_add', "    PERFORM pg_temp.clrctr();\n", "pg_temp.addt('KA2', 'dD', 'Version 2 todo', NULL, NULL, NULL)", "i3 := a -> 'result' -> 'item' ->> 'item_id';"),
+    ('v2_add', "    PERFORM pg_temp.clrctr();\n", "pg_temp.addt('KA2', 'dD', 'Version 2 todo', NULL, '2027-04-01', NULL)", "i3 := a -> 'result' -> 'item' ->> 'item_id';"),
     ('v2_update', '', """pg_temp.updt('KA2', i3, '{"done": true}', NULL)""", ''),
     ('push_create', "    o1 := " + _O1 + ";\n", "pg_temp.push('A', 'IA', o1)", ''),
     ('push_set', "    o2 := " + _O2 + ";\n", "pg_temp.push('A', 'IA', o2)", ''),
@@ -1030,6 +1037,7 @@ SHIPPED_FX = SHIPPED_FX.replace('@RUN_S@', run_s_sql())
 SHIPPED_END = r"""-- block NEW: script S after 20261217110000, undone; then the planted control
 DO $new$
 DECLARE j jsonb; jp jsonb; b jsonb; o jsonb := (SELECT v FROM pg_temp.t_shipped WHERE k = 'old'); d jsonb; dp jsonb; ans text;
+        ix int; cl jsonb; js jsonb; swap jsonb;
 BEGIN
   BEGIN
     b := pg_temp.bodies();
@@ -1046,7 +1054,18 @@ BEGIN
   BEGIN
     d := CASE WHEN jsonb_typeof(o) = 'array' AND jsonb_typeof(j) = 'array' THEN pg_temp.diff_steps(o, j) END;
     dp := CASE WHEN jsonb_typeof(j) = 'array' AND jsonb_typeof(jp) = 'array' THEN pg_temp.diff_steps(j, jp) END;
-    ans := jsonb_build_object('migration_md5', '@MIG1@', 'write_side_md5', '@MIG2@',
+    -- order control (always on): the first two checklists get_deal_checklists returned (sort_order 1 and 2: different
+    -- keys) swapped in a copy of the NEW transcript must be reported as a difference at that step and nowhere else
+    BEGIN
+      ix := (SELECT x.o - 1 FROM jsonb_array_elements(j) WITH ORDINALITY x(v, o) WHERE x.v ->> 'step' = 'get_deal_checklists');
+      cl := j -> ix -> 'answer' -> 'result' -> 'checklists';
+      js := jsonb_set(j, ARRAY[ix::text, 'answer', 'result', 'checklists'],
+              jsonb_build_array(cl -> 1, cl -> 0) || coalesce((SELECT jsonb_agg(x.v ORDER BY x.o) FROM jsonb_array_elements(cl) WITH ORDINALITY x(v, o) WHERE x.o > 2), '[]'::jsonb));
+      swap := jsonb_build_object('rows', jsonb_array_length(cl), 'rows_differ', cl -> 0 IS DISTINCT FROM cl -> 1, 'steps_differ', pg_temp.diff_steps(j, js));
+    EXCEPTION WHEN OTHERS THEN swap := jsonb_build_object('error', SQLSTATE || ' ' || SQLERRM);
+    END;
+    ans := jsonb_build_object('order_swap', swap,
+      'order_swap_detected', coalesce((swap ->> 'rows_differ')::boolean AND swap -> 'steps_differ' = '["get_deal_checklists"]'::jsonb, false),'migration_md5', '@MIG1@', 'write_side_md5', '@MIG2@',
       'bodies_old', (SELECT v FROM pg_temp.t_shipped WHERE k = 'bodies_old'), 'bodies_new', b,
       'steps', CASE WHEN jsonb_typeof(o) = 'array' THEN jsonb_array_length(o) END,
       'steps_differ', d, 'all_equal', coalesce(d = '[]'::jsonb AND jsonb_typeof(o) = 'array' AND jsonb_array_length(o) > 0, false),

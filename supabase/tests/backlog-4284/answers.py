@@ -265,6 +265,8 @@ def shipped_judge(kind, ans):
             out.append(f"steps {ans.get('steps')}, expected {SHIPPED_STEPS}"); bad += 1
         if ans.get('steps_differ') != [] or ans.get('all_equal') is not True:
             out.append(f"steps that differ between the old and the new bodies: {ans.get('steps_differ')}"); bad += 1
+        if ans.get('order_swap_detected') is not True:
+            out.append(f"the order control was not reported: {ans.get('order_swap')}"); bad += 1
         if ans.get('planted_detected') is not True or 'add_with_request_id' not in (ans.get('planted_steps_differ') or []):
             out.append(f"the planted difference was not reported: {ans.get('planted_steps_differ')}"); bad += 1
         out.append(f"steps {ans.get('steps')}, differ {ans.get('steps_differ')}, planted differs at {ans.get('planted_steps_differ')}")
@@ -329,7 +331,7 @@ def selftest(green_ok=False):
         ok = (got, within) == want
         print(f"{'ok ' if ok else 'BAD'} {name}: {got}, within 1500: {within} ({why})")
         cases_cost_wrong.append(0 if ok else 1)
-    good_s = {'bodies_old': SHIPPED_BASES, 'bodies_new': SHIPPED_NEW, 'steps': SHIPPED_STEPS, 'steps_differ': [], 'all_equal': True,
+    good_s = {'bodies_old': SHIPPED_BASES, 'bodies_new': SHIPPED_NEW, 'steps': SHIPPED_STEPS, 'steps_differ': [], 'all_equal': True, 'order_swap_detected': True,
               'planted_detected': True, 'planted_steps_differ': ['add_with_request_id', 'add_replay']}
     def sh(**kw):
         d = dict(good_s); d.update(kw)
@@ -351,7 +353,8 @@ def selftest(green_ok=False):
                      ('shipped: no answer', '[{"x":1}]', 1),
                      ('shipped: a step raised in both blocks (equal, still red)', sh(old=[{'step': 'v2_add', 'ERR': {'sqlstate': '23514'}}], new=[{'step': 'v2_add', 'ERR': {'sqlstate': '23514'}}]), 1),
                      ('shipped: transcripts without a raised step', sh(old=[{'step': 'v2_add', 'answer': {}}], new=[{'step': 'v2_add', 'answer': {}}]), 0),
-                     ('shipped: the answer could not be built', sh(summary_error='22023 x'), 1)]
+                     ('shipped: the answer could not be built', sh(summary_error='22023 x'), 1),
+                     ('shipped: two rows with different sort keys swapped, not reported', sh(order_swap_detected=False), 1)]
     for name, text, want_bad in shipped_cases:
         k, a = extract_shipped(text)
         _, b = shipped_judge(k or 'SHIPPED', a)
