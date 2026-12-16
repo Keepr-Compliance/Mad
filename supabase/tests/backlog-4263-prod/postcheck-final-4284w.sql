@@ -135,8 +135,8 @@ fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUE
     ('public.mcp_template_access(text,bytea,text)', 'fec54d9b74720dcb876dace728440a48', 'postgres', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.mcp_list_checklist_templates(text,bytea,text,boolean,text)', '9326d19c29987b8f9ee85a53604611c3', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public._cloud_attach_max_items()', 'af1a76fd90317b05d86f3b2e62e8138f', 'postgres', 'false', 's', 'sql', 'search_path=""', 'integer', 'false', 'false', 'u'),
-    ('public._mcp_checklist_out(uuid,uuid)', 'b8dc5de211c4fec95c6a2cdecc931dca', 'postgres', 'false', 's', 'sql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
-    ('public._mcp_attach_frame(text,uuid,uuid)', 'cc7f003670c11869687f9afc8f809a04', 'postgres', 'false', 's', 'sql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
+    ('public._mcp_checklist_out(uuid,uuid)', '65d19347ad59cfe05cee153b77142525', 'postgres', 'false', 's', 'sql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
+    ('public._mcp_attach_frame(text,uuid,uuid)', 'b2d40027cb69a88fde9134d77fbf4a29', 'postgres', 'false', 's', 'sql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.mcp_attach_template(text,bytea,text,text,text,text)', 'f5f77aed7e7de4bb0e173459ece8d208', 'postgres', 'true', 'v', 'sql', 'search_path=""', 'jsonb', 'false', 'false', 'u')),
 fx(sig, role, want, kind) AS (VALUES
     ('public._mcp_r_list_all_deals(text,date,date,uuid)', 'PUBLIC', 'false', 'function execute api role'),

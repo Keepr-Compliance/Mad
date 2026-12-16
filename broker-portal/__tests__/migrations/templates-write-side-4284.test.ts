@@ -242,12 +242,16 @@ describe('BACKLOG-4284 PR-2: migration 20261217110000', () => {
     expect(at(b, '/*MYITEMS:alias_create*/')).toBeLessThan(at(b, '/*TPLMAP:map*/'));
   });
 
-  it('the answer frame leaves items out past 60000 bytes and lists at most 200', () => {
+  it('the answer frame leaves items out past 60000 bytes, lists at most 200, and says when the checklist is removed', () => {
     const o = body('_mcp_checklist_out');
     expect(o).toContain("CASE WHEN octet_length(it.items::text) > 60000 THEN jsonb_build_object('items_omitted', true)");
     expect(o).toContain('LIMIT 200');
     expect(o).toContain("public._mcp_clean(s.title, 300)");
     expect(o).toContain('/*OWN:checklist_out*/');
+    // removed is always present: true when the checklist or its deal is removed (a replayed answer can name one)
+    expect(o).toContain("'removed', c.removed_at IS NOT NULL OR d.removed_at IS NOT NULL)");
+    expect(o).toContain('JOIN public.cloud_deals d ON d.id = c.cloud_deal_id AND d.owner_user_id = p_owner');
+    expect(body('_mcp_attach_frame')).toContain('removed true: the checklist or its deal has been removed');
   });
 
   it('one top-level lock_timeout of 3s first, in the migration and the rollback; rollback order and folder', () => {

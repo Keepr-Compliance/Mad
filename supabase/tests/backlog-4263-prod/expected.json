@@ -111,7 +111,7 @@
     },
     "20261217110000": {
       "file": "supabase/migrations/20261217110000_backlog_4284_templates_write_side.sql",
-      "file_md5": "443a75b6df4ce95077a23242a0e303f0"
+      "file_md5": "96e2b0d3fd2e31b0911d85c67ebbeafb"
     }
   },
   "labels": {
@@ -28695,7 +28695,7 @@
         "function _mcp_checklist_out(uuid,uuid) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "b8dc5de211c4fec95c6a2cdecc931dca"
+          "want": "65d19347ad59cfe05cee153b77142525"
         },
         "function _mcp_checklist_out(uuid,uuid) owner": {
           "label": "MUST HOLD",
@@ -28785,7 +28785,7 @@
         "function _mcp_attach_frame(text,uuid,uuid) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "cc7f003670c11869687f9afc8f809a04"
+          "want": "b2d40027cb69a88fde9134d77fbf4a29"
         },
         "function _mcp_attach_frame(text,uuid,uuid) owner": {
           "label": "MUST HOLD",
@@ -140432,7 +140432,7 @@
         "function _mcp_checklist_out(uuid,uuid) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "b8dc5de211c4fec95c6a2cdecc931dca"
+          "want": "65d19347ad59cfe05cee153b77142525"
         },
         "function _mcp_checklist_out(uuid,uuid) owner": {
           "label": "MUST HOLD",
@@ -140522,7 +140522,7 @@
         "function _mcp_attach_frame(text,uuid,uuid) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "cc7f003670c11869687f9afc8f809a04"
+          "want": "b2d40027cb69a88fde9134d77fbf4a29"
         },
         "function _mcp_attach_frame(text,uuid,uuid) owner": {
           "label": "MUST HOLD",

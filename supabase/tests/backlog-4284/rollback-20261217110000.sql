@@ -20,8 +20,8 @@ BEGIN
       ('public._cloud_todo_apply_op(uuid,jsonb,text,uuid,jsonb,timestamp with time zone)', 'be677deb5d0e682f7bc248d4f5b56b75'),
       ('public._mcp_todo_call(text,bytea,text,text,jsonb)', 'fa142e8334fae865d0150f55a4d9448c'),
       ('public._cloud_attach_max_items()', 'af1a76fd90317b05d86f3b2e62e8138f'),
-      ('public._mcp_checklist_out(uuid,uuid)', 'b8dc5de211c4fec95c6a2cdecc931dca'),
-      ('public._mcp_attach_frame(text,uuid,uuid)', 'cc7f003670c11869687f9afc8f809a04'),
+      ('public._mcp_checklist_out(uuid,uuid)', '65d19347ad59cfe05cee153b77142525'),
+      ('public._mcp_attach_frame(text,uuid,uuid)', 'b2d40027cb69a88fde9134d77fbf4a29'),
       ('public.mcp_attach_template(text,bytea,text,text,text,text)', 'f5f77aed7e7de4bb0e173459ece8d208')) x(fn, want)
     WHERE (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(x.fn)) IS DISTINCT FROM x.want LOOP
     bad := bad || (v || ' not at the 20261217110000 body');
