@@ -1,0 +1,278 @@
+{
+  "about": "BACKLOG-4284: the organization pick, one corpus for both sides. TS side: electron/services/__tests__/orgPickParity-4284.test.ts drives the desktop's getActiveOrganizationMembershipOutcome. SQL side: supabase/tests/backlog-4284/harness-4284-pick.sql runs public._mcp_pick_org_from on every case; its saved answer is answers/org-pick-sql.json, compared by broker-portal/__tests__/migrations/org-pick-parity-4284.test.ts. Each row: a membership row (member_id) of the one fixture user in organization organization_id. Ids are invented. Ids are written short ('a1'); both sides expand one to the uuid whose first four groups are zeros and whose last group is the id left-padded with zeros to 12 characters.",
+  "user_id": "1",
+  "cases": [
+    {
+      "name": "one brokerage",
+      "rows": [
+        {
+          "organization_id": "a1",
+          "member_id": "1a1",
+          "created_at": "2026-01-01T00:00:00+00:00",
+          "license_status": "active",
+          "is_personal": false
+        }
+      ],
+      "expected": "a1"
+    },
+    {
+      "name": "two brokerages: the earlier membership wins, whatever the order rows are stored in",
+      "rows": [
+        {
+          "organization_id": "a1",
+          "member_id": "1a1",
+          "created_at": "2026-01-02T00:00:00+00:00",
+          "license_status": "active",
+          "is_personal": false
+        },
+        {
+          "organization_id": "a2",
+          "member_id": "1a2",
+          "created_at": "2026-01-01T00:00:00+00:00",
+          "license_status": "active",
+          "is_personal": false
+        }
+      ],
+      "expected": "a2"
+    },
+    {
+      "name": "two brokerages, same created_at: the lower member id wins",
+      "rows": [
+        {
+          "organization_id": "a1",
+          "member_id": "1a9",
+          "created_at": "2026-01-01T00:00:00+00:00",
+          "license_status": "active",
+          "is_personal": false
+        },
+        {
+          "organization_id": "a2",
+          "member_id": "1a3",
+          "created_at": "2026-01-01T00:00:00+00:00",
+          "license_status": "active",
+          "is_personal": false
+        }
+      ],
+      "expected": "a2"
+    },
+    {
+      "name": "two brokerages, same created_at, the lower member id listed first: still the lower member id",
+      "rows": [
+        {
+          "organization_id": "a3",
+          "member_id": "1a2",
+          "created_at": "2026-01-01T00:00:00+00:00",
+          "license_status": "active",
+          "is_personal": false
+        },
+        {
+          "organization_id": "a4",
+          "member_id": "1a8",
+          "created_at": "2026-01-01T00:00:00+00:00",
+          "license_status": "active",
+          "is_personal": false
+        }
+      ],
+      "expected": "a3"
+    },
+    {
+      "name": "same created_at, member ids differ only in a hex letter: uuid order, not number order",
+      "rows": [
+        {
+          "organization_id": "a1",
+          "member_id": "1b0",
+          "created_at": "2026-01-01T00:00:00+00:00",
+          "license_status": "active",
+          "is_personal": false
+        },
+        {
+          "organization_id": "a2",
+          "member_id": "19f",
+          "created_at": "2026-01-01T00:00:00+00:00",
+          "license_status": "active",
+          "is_personal": false
+        }
+      ],
+      "expected": "a2"
+    },
+    {
+      "name": "a NULL created_at sorts after every date",
+      "rows": [
+        {
+          "organization_id": "a1",
+          "member_id": "1a1",
+          "created_at": null,
+          "license_status": "active",
+          "is_personal": false
+        },
+        {
+          "organization_id": "a2",
+          "member_id": "1a2",
+          "created_at": "2026-01-05T00:00:00+00:00",
+          "license_status": "active",
+          "is_personal": false
+        }
+      ],
+      "expected": "a2"
+    },
+    {
+      "name": "two NULL created_at: the lower member id wins",
+      "rows": [
+        {
+          "organization_id": "a1",
+          "member_id": "1a5",
+          "created_at": null,
+          "license_status": "active",
+          "is_personal": false
+        },
+        {
+          "organization_id": "a2",
+          "member_id": "1a4",
+          "created_at": null,
+          "license_status": "active",
+          "is_personal": false
+        }
+      ],
+      "expected": "a2"
+    },
+    {
+      "name": "a personal organization joined earlier loses to a brokerage",
+      "rows": [
+        {
+          "organization_id": "b1",
+          "member_id": "1b1",
+          "created_at": "2026-01-01T00:00:00+00:00",
+          "license_status": "active",
+          "is_personal": true
+        },
+        {
+          "organization_id": "a1",
+          "member_id": "1a1",
+          "created_at": "2026-03-01T00:00:00+00:00",
+          "license_status": "active",
+          "is_personal": false
+        }
+      ],
+      "expected": "a1"
+    },
+    {
+      "name": "all personal: the earliest",
+      "rows": [
+        {
+          "organization_id": "b1",
+          "member_id": "1b1",
+          "created_at": "2026-02-01T00:00:00+00:00",
+          "license_status": "active",
+          "is_personal": true
+        },
+        {
+          "organization_id": "b2",
+          "member_id": "1b2",
+          "created_at": "2026-01-01T00:00:00+00:00",
+          "license_status": "active",
+          "is_personal": true
+        }
+      ],
+      "expected": "b2"
+    },
+    {
+      "name": "a suspended brokerage membership is not picked; the active personal one is",
+      "rows": [
+        {
+          "organization_id": "a1",
+          "member_id": "1a1",
+          "created_at": "2026-01-01T00:00:00+00:00",
+          "license_status": "suspended",
+          "is_personal": false
+        },
+        {
+          "organization_id": "b1",
+          "member_id": "1b1",
+          "created_at": "2026-02-01T00:00:00+00:00",
+          "license_status": "active",
+          "is_personal": true
+        }
+      ],
+      "expected": "b1"
+    },
+    {
+      "name": "unassigned, expired and 'Active' (other case) are not active",
+      "rows": [
+        {
+          "organization_id": "a1",
+          "member_id": "1a1",
+          "created_at": "2026-01-01T00:00:00+00:00",
+          "license_status": "unassigned",
+          "is_personal": false
+        },
+        {
+          "organization_id": "a2",
+          "member_id": "1a2",
+          "created_at": "2026-01-02T00:00:00+00:00",
+          "license_status": "expired",
+          "is_personal": false
+        },
+        {
+          "organization_id": "a3",
+          "member_id": "1a3",
+          "created_at": "2026-01-03T00:00:00+00:00",
+          "license_status": "Active",
+          "is_personal": false
+        },
+        {
+          "organization_id": "b1",
+          "member_id": "1b1",
+          "created_at": "2026-02-01T00:00:00+00:00",
+          "license_status": "active",
+          "is_personal": true
+        }
+      ],
+      "expected": "b1"
+    },
+    {
+      "name": "only memberships that are not active: no organization",
+      "rows": [
+        {
+          "organization_id": "a1",
+          "member_id": "1a1",
+          "created_at": "2026-01-01T00:00:00+00:00",
+          "license_status": "suspended",
+          "is_personal": false
+        },
+        {
+          "organization_id": "a2",
+          "member_id": "1a2",
+          "created_at": "2026-01-02T00:00:00+00:00",
+          "license_status": "unassigned",
+          "is_personal": false
+        }
+      ],
+      "expected": null
+    },
+    {
+      "name": "no membership rows: no organization",
+      "rows": [],
+      "expected": null
+    },
+    {
+      "name": "time zones: the instant decides, not the text",
+      "rows": [
+        {
+          "organization_id": "a1",
+          "member_id": "1a1",
+          "created_at": "2026-01-01T10:00:00+05:00",
+          "license_status": "active",
+          "is_personal": false
+        },
+        {
+          "organization_id": "a2",
+          "member_id": "1a2",
+          "created_at": "2026-01-01T06:00:00+00:00",
+          "license_status": "active",
+          "is_personal": false
+        }
+      ],
+      "expected": "a1"
+    }
+  ]
+}
