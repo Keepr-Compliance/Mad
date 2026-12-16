@@ -2028,10 +2028,13 @@ BEGIN
     DECLARE a jsonb; b jsonb; c jsonb; s0 jsonb; s1 jsonb; s2 jsonb; x uuid; y uuid;
     BEGIN
       UPDATE public.cloud_release_switches SET one_computer = true WHERE id;
+      -- another computer IZ becomes the account's active one (the product's claim), so IA, the deal's, is not
+      PERFORM pg_temp.put('IZ', gen_random_uuid());
+      c := pg_temp.as_user('A', format('SELECT public.cloud_claim_install(%L::uuid, %L::uuid, true)', pg_temp.s('A'), pg_temp.s('IZ')));
       s0 := pg_temp.snap('A');
       a := pg_temp.att('KA3', 'dD', 'T_brok', NULL);
       s1 := pg_temp.snap('A');
-      res := res || jsonb_build_object('C6b_inactive_computer', pg_temp.pass(a ->> 'error' = 'computer_not_active' AND pg_temp.zero(s0, s1) AND pg_temp.last_log('KA3') = pg_temp.lg('attach_template', 'refused', 0), left((jsonb_build_object('a', a, 'd', pg_temp.dd(s0, s1)))::text, 900)));
+      res := res || jsonb_build_object('C6b_inactive_computer', pg_temp.pass(a ->> 'error' = 'computer_not_active' AND public._cloud_install_inactive(pg_temp.f('A'), pg_temp.f('IA')) AND pg_temp.zero(s0, s1) AND pg_temp.last_log('KA3') = pg_temp.lg('attach_template', 'refused', 0), left((jsonb_build_object('a', a, 'claim', c, 'd', pg_temp.dd(s0, s1)))::text, 900)));
       RAISE EXCEPTION 'undo-check';
     END;
   EXCEPTION WHEN OTHERS THEN

@@ -427,10 +427,13 @@ CHECK_BODIES = [
 {P('C6a_op_locked', "a -> 'results' -> 0 ->> 'status' = 'locked' AND b -> 'results' -> 0 ->> 'status' = 'refused_removed' AND pg_temp.dd(s0, s1) ->> 'cl' = '0' AND pg_temp.dd(s0, s1) ->> 'it' = '0'", "jsonb_build_object('a', a, 'b', b)")}"""),
     # C6b: one_computer on, the account's active computer is not the deal's
     chk(A, f"""      UPDATE public.cloud_release_switches SET one_computer = true WHERE id;
+      -- another computer IZ becomes the account's active one (the product's claim), so IA, the deal's, is not
+      PERFORM pg_temp.put('IZ', gen_random_uuid());
+      c := pg_temp.as_user('A', format('SELECT public.cloud_claim_install(%L::uuid, %L::uuid, true)', pg_temp.s('A'), pg_temp.s('IZ')));
       s0 := pg_temp.snap('A');
       a := pg_temp.att('KA3', 'dD', 'T_brok', NULL);
       s1 := pg_temp.snap('A');
-{P('C6b_inactive_computer', "a ->> 'error' = 'computer_not_active' AND pg_temp.zero(s0, s1) AND pg_temp.last_log('KA3') = pg_temp.lg('attach_template', 'refused', 0)", "jsonb_build_object('a', a, 'd', pg_temp.dd(s0, s1))")}"""),
+{P('C6b_inactive_computer', "a ->> 'error' = 'computer_not_active' AND public._cloud_install_inactive(pg_temp.f('A'), pg_temp.f('IA')) AND pg_temp.zero(s0, s1) AND pg_temp.last_log('KA3') = pg_temp.lg('attach_template', 'refused', 0)", "jsonb_build_object('a', a, 'claim', c, 'd', pg_temp.dd(s0, s1))")}"""),
     chk(A, f"""      UPDATE public.mcp_write_settings SET writes_enabled = false WHERE id;
       s0 := pg_temp.snap('A');
       a := pg_temp.att('KA3', 'dD', 'T_brok', NULL);
