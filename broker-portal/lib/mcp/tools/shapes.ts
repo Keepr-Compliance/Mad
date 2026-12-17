@@ -455,7 +455,13 @@ const TEMPLATE: Shape = {
     obj({ ...TEMPLATE_PROPS, items_omitted: omitted() }),
   ],
 };
-export const LIST_TEMPLATES_SHAPE = frame('keepr.checklist_templates', {
+/**
+ * The template frames are checked at exactly v1; their declared outputSchema says only "v is an integer >= 1" (as the
+ * message frames, review ruling K3-a), so an app holding a cached tool list survives a later frame that only adds keys.
+ */
+const templateFrame = (kind: string, props: Record<string, Shape>): Shape =>
+  obj({ kind: oneOf([kind]), v: { t: 'integer', values: [1], declare: { minimum: 1 } }, about: str(), ...props });
+export const LIST_TEMPLATES_SHAPE = templateFrame('keepr.checklist_templates', {
   organization: { t: 'object', props: { name: str(true) }, nullable: true },
   templates: arr(TEMPLATE),
   page: obj({ returned: int(), next_cursor: { t: 'string', pattern: TEMPLATE_CURSOR, nullable: true } }),
@@ -479,7 +485,7 @@ export const ATTACH_CHECKLIST_PROPS = {
   items_required: int(),
   removed: bool(),
 };
-export const ATTACH_SHAPE = frame('keepr.checklist_attach', {
+export const ATTACH_SHAPE = templateFrame('keepr.checklist_attach', {
   status: oneOf(ATTACH_STATUSES),
   checklist: {
     t: 'variants',

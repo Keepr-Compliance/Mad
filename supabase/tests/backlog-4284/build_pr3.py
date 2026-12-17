@@ -120,7 +120,7 @@ BEGIN
   UPDATE public.mcp_write_settings SET writes_enabled = false WHERE id;
   RETURN jsonb_build_object('access', pg_temp.access('KA3'), 'list', pg_temp.lst('KA3', false, NULL), 'attach', pg_temp.att('KA3', 'dD', 'T_brok', NULL));
 END $h$;
--- a todo connection of B, a member of O without Keepr Cloud
+-- a todo connection of B, a member of O without Keepr Cloud (B has no deal: the attach of A's deal answers not_found)
 CREATE FUNCTION pg_temp.cp_unentitled() RETURNS jsonb LANGUAGE plpgsql AS $h$
 BEGIN
   PERFORM pg_temp.conn('KB3', 'B', 'mcp:todos', 3);
@@ -157,6 +157,52 @@ PARTS = [
     ('write_switch_off', "SELECT pg_temp.cp_write_off()"),
     ('unentitled_member', "SELECT pg_temp.cp_unentitled()"),
 ]
+
+# Not captured here: attach not_entitled. The attach of an unentitled person reaches the core's entitlement check only on
+# that person's own deal; making one needs Keepr Cloud on (cloud_upsert_deal), and turning it off afterwards
+# (set_my_cloud_autosave false) deletes the person's deals and disconnects every AI app (20261209100000:325-358), which
+# writes tables outside the PR-2 calls' list. The list tool's not_entitled is captured (unentitled_member).
+# what each part must answer for the fixture file to be written (a refusal where a frame was expected is not a fixture)
+def _st(a):
+    return (a or {}).get('result', {}).get('status')
+def _err(a):
+    return (a or {}).get('error')
+def _cl(a):
+    return ((a or {}).get('result') or {}).get('checklist') or {}
+def _pg(a):
+    return ((a or {}).get('result') or {}).get('page') or {}
+EXPECT = {
+    'access_todos_v3': lambda a: a == {'ok': True, 'templates': True},
+    'access_todos_v2': lambda a: a == {'ok': True, 'templates': False},
+    'access_read_v3': lambda a: a == {'ok': True, 'templates': False},
+    'access_unknown_token': lambda a: a == {'ok': False, 'error': 'not_connected'},
+    'list_no_items': lambda a: a.get('ok') is True and _pg(a).get('next_cursor') is None and all('items' not in t and 'items_omitted' not in t for t in a['result']['templates']),
+    'list_items_pages': lambda a: (_pg(a['p1']).get('next_cursor') and _pg(a['p2']).get('next_cursor') and _pg(a['p3']).get('next_cursor') is None
+                                   and [t.get('items_omitted') for t in a['p2']['result']['templates']] == [True]
+                                   and any(t.get('items_omitted') for t in a['p3']['result']['templates'])
+                                   and any(t.get('items') == [] for t in a['p3']['result']['templates'])),
+    'list_feature_off': lambda a: a.get('ok') is True and a['result']['organization'] is None and a['result']['templates'] == [],
+    'list_read_scope': lambda a: _err(a) == 'read_only',
+    'list_todos_v2': lambda a: _err(a) == 'reconnect_needed',
+    'list_bad_cursor': lambda a: _err(a) == 'invalid_input',
+    'attach_added': lambda a: _st(a) == 'added' and _cl(a).get('removed') is False,
+    'attach_exists': lambda a: _st(a['second']) == 'exists' and _cl(a['second']).get('checklist_id') == _cl(a['first']).get('checklist_id'),
+    'attach_replay_removed': lambda a: _st(a['replay']) == 'added' and _cl(a['replay']).get('removed') is True,
+    'attach_locked': lambda a: _st(a) == 'locked' and a['result']['checklist'] is None,
+    'attach_is_removed': lambda a: _st(a) == 'is_removed' and a['result']['checklist'] is None,
+    'attach_items_omitted': lambda a: _st(a) == 'added' and _cl(a).get('items_omitted') is True and 'items' not in _cl(a),
+    'attach_not_found': lambda a: _err(a) == 'not_found',
+    'attach_too_large': lambda a: _err(a) == 'too_large',
+    'attach_todos_v2': lambda a: _err(a) == 'reconnect_needed',
+    'attach_bad_id': lambda a: _err(a) == 'invalid_input',
+    'attach_empty_template': lambda a: _err(a) == 'invalid_input',
+    'attach_read_scope': lambda a: _err(a) == 'read_only',
+    'attach_inactive_computer': lambda a: _err(a['attach']) == 'computer_not_active',
+    'attach_rate_limited': lambda a: _err(a) == 'rate_limited',
+    'write_switch_off': lambda a: a['access'] == {'ok': True, 'templates': False} and _err(a['list']) == 'read_only' and _err(a['attach']) == 'read_only',
+    'unentitled_member': lambda a: _err(a['list']) == 'not_entitled' and _err(a['attach']) == 'not_found',
+}
+assert set(EXPECT) == {k for k, _ in PARTS}
 
 
 def lit(s):
@@ -217,6 +263,18 @@ def fixtures(path):
     bad = {k: v['error'] for k, v in ans['parts'].items() if 'error' in v}
     if bad:
         raise SystemExit(f'parts with errors, no fixture written: {bad}')
+    if set(ans['parts']) != set(EXPECT):
+        raise SystemExit(f'parts differ from this file: {sorted(set(ans["parts"]) ^ set(EXPECT))}')
+    unexpected = []
+    for k, ok in EXPECT.items():
+        try:
+            good = bool(ok(ans['parts'][k]['answer']))
+        except Exception as e:  # noqa: BLE001  (a missing key is a wrong answer)
+            good = False
+        if not good:
+            unexpected.append(k)
+    if unexpected:
+        raise SystemExit(f'parts that did not answer as expected, no fixture written: {unexpected}')
     text = json.dumps({'source': os.path.basename(path), 'migration_md5': ans['migration_md5'], 'write_side_md5': ans['write_side_md5'],
                        'answers': {k: v['answer'] for k, v in ans['parts'].items()}}, indent=1, sort_keys=True, ensure_ascii=False)
     _write(text, FIXTURE_OUT)

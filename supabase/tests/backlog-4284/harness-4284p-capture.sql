@@ -1884,7 +1884,7 @@ BEGIN
   UPDATE public.mcp_write_settings SET writes_enabled = false WHERE id;
   RETURN jsonb_build_object('access', pg_temp.access('KA3'), 'list', pg_temp.lst('KA3', false, NULL), 'attach', pg_temp.att('KA3', 'dD', 'T_brok', NULL));
 END $h$;
--- a todo connection of B, a member of O without Keepr Cloud
+-- a todo connection of B, a member of O without Keepr Cloud (B has no deal: the attach of A's deal answers not_found)
 CREATE FUNCTION pg_temp.cp_unentitled() RETURNS jsonb LANGUAGE plpgsql AS $h$
 BEGIN
   PERFORM pg_temp.conn('KB3', 'B', 'mcp:todos', 3);

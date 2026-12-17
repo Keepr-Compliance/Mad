@@ -153,14 +153,21 @@ describe('tools/list and instructions', () => {
     expect(await listNames()).toEqual([...READ_NAMES, ...WRITE_NAMES]);
   });
 
-  it('the template tools follow template access alone: listed with templates true even when the write answer is off', async () => {
-    // the database answers templates true only when the connection can write (mcp_template_access ACCESS:write); the portal
-    // lists on that one answer, as P1 requires
+  it('both answers must be true: templates true beside a write answer that is off or failed lists no template tool', async () => {
+    // the database answers templates true only for a connection that can write (mcp_template_access ACCESS:write); a failed
+    // write call must not leave attach_template listed beside read-only instructions
     writeAnswer = clone(TODO.FX_write_access_off);
-    expect(await listNames()).toEqual([...READ_NAMES, ...TEMPLATE_NAMES]);
+    expect(await listNames()).toEqual(READ_NAMES);
+    expect(await instructions()).toBe(instructionsFor(false, false));
+    writeAnswer = null;
+    expect(await listNames()).toEqual(READ_NAMES);
     templateAnswer = clone(ACCESS_OFF);
     writeAnswer = clone(TODO.FX_write_access_on);
     expect(await listNames()).toEqual([...READ_NAMES, ...WRITE_NAMES]);
+  });
+
+  it('the declared outputSchema of both frames says v is an integer >= 1, not an enum', () => {
+    for (const t of TEMPLATE_TOOLS) expect((t.outputSchema as any).properties.v).toEqual({ type: 'integer', minimum: 1 });
   });
 
   // P2: the third access call fails or answers anything unexpected -> no template tool, every other tool as before

@@ -49,18 +49,20 @@ export function canReadMessagesOf(ctx: McpRequestContext): boolean {
 /**
  * BACKLOG-4284: the route asks the database once per request whether this token's connection may use the checklist
  * template tools (mcp_template_access: it can change todos AND was approved on the approval-page version they need) and
- * passes it as authInfo.extra.canUseTemplates. Only exactly true lists the two tools and adds their instructions paragraph;
- * any other answer, a failed call included, lists neither.
+ * passes it as authInfo.extra.canUseTemplates. Only exactly true, with the write answer exactly true as well, lists the
+ * two tools and adds their instructions paragraph; any other answer, a failed call included, lists neither.
  */
 export function canUseTemplatesOf(ctx: McpRequestContext): boolean {
-  return ctx.authInfo?.extra?.canUseTemplates === true;
+  // the database answers true only for a connection that can write; requiring the write answer here too keeps a
+  // connection whose write answer failed on one set of tools, instructions and prompts (read-only, no template tools)
+  return ctx.authInfo?.extra?.canUseTemplates === true && canWriteOf(ctx);
 }
 export function toolsFor(canWrite: boolean, canReadMessages = false, canUseTemplates = false) {
   return [
     ...TOOLS,
     ...(canReadMessages ? MESSAGE_TOOLS : []),
     ...(canWrite ? WRITE_TOOLS : []),
-    ...(canUseTemplates ? TEMPLATE_TOOLS : []),
+    ...(canWrite && canUseTemplates ? TEMPLATE_TOOLS : []),
   ];
 }
 

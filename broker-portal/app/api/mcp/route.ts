@@ -121,14 +121,10 @@ export async function POST(req: Request): Promise<Response> {
     // Only exactly {ok:true, templates:true} is true; a failure, a refusal, an older database or any other answer lists
     // neither template tool and changes nothing else.
     const args = { secret: cfg.secret, atDigest, resource: cfg.resource };
-    const [wa, ma, ta] = await Promise.all([
-      writeAccess(cfg, args),
-      messageAccess(cfg, args),
-      templateAccess(cfg, args).catch(() => null),
-    ]);
+    const [wa, ma, ta] = await Promise.all([writeAccess(cfg, args), messageAccess(cfg, args), templateAccess(cfg, args)]);
     const canWrite = wa.kind === 'ok' && wa.write === true;
     const canReadMessages = ma.kind === 'ok' && ma.messages === true;
-    const canUseTemplates = ta !== null && ta.kind === 'ok' && ta.templates === true;
+    const canUseTemplates = ta.kind === 'ok' && ta.templates === true;
     const authInfo = { token: '', clientId: '', scopes: ['mcp:read'], extra: { atDigest, canWrite, canReadMessages, canUseTemplates } };
     // The SDK answers with a streamed body while the tools still run, so the in-flight slot ends with that body,
     // not when fetch returns.
