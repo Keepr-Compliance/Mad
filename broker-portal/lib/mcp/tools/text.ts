@@ -136,13 +136,14 @@ export const TEMPLATE_ARG_TEXT = {
 
 /** Error texts of the two checklist template tools where the shared ones speak of deals or todos only. Fixed; never database text. */
 export const TEMPLATE_TOOL_MESSAGES = {
-  list_invalid_input: "That request was not valid. Check the cursor in the tool's description.",
-  list_too_large: 'That answer is too large. Call it again without include_items.',
-  attach_invalid_input: 'That request was not valid. Check the deal_id and the template_id.',
-  attach_not_found: 'No saved deal or checklist template with that id.',
-  attach_too_large: 'That checklist template has more items than can be added here. Nothing was added.',
-  read_only: 'This connection can only read from Keepr. It cannot add checklists.',
-  busy: 'Keepr is saving other changes to this deal right now. Try again in a few seconds.',
+  // BACKLOG-4284: PENDING wording, not approved by the owner (lib/wording/pendingWording.ts, T-2..T-8)
+  list_invalid_input: PENDING_WORDING.template_list_invalid_input.text,
+  list_too_large: PENDING_WORDING.template_list_too_large.text,
+  attach_invalid_input: PENDING_WORDING.template_attach_invalid_input.text,
+  attach_not_found: PENDING_WORDING.template_attach_not_found.text,
+  attach_too_large: PENDING_WORDING.template_attach_too_large.text,
+  read_only: PENDING_WORDING.template_read_only.text,
+  busy: PENDING_WORDING.template_busy.text,
 } as const;
 
 export const MESSAGE_ARG_TEXT = {
@@ -221,8 +222,9 @@ export const TOOL_MESSAGES = {
   // BACKLOG-4272: PENDING wording, not approved by the founder (lib/wording/pendingWording.ts, P1)
   computer_not_active: PENDING_WORDING.computer_not_active.text,
   todo_not_found: 'No saved todo or deal with that id.',
-  // BACKLOG-4284: the connection was approved before the template tools existed
-  reconnect_needed: 'To use checklist templates, reconnect Keepr in your AI app.',
+  // BACKLOG-4284: PENDING wording, not approved by the owner (lib/wording/pendingWording.ts, T-1). Served only for a
+  // connection approved on an approval-page version before the one the template tools need.
+  reconnect_needed: PENDING_WORDING.reconnect_needed.text,
   unknown_tool: 'Unknown tool.',
   // find_people only (BACKLOG-4263 PR-8): the database's per-day cap on people searches
   day_limit: 'This Keepr account has searched for people too many times today. Try again after midnight UTC.',

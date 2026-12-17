@@ -203,6 +203,7 @@ EXPECT = {
     'unentitled_member': lambda a: _err(a['list']) == 'not_entitled' and _err(a['attach']) == 'not_found',
 }
 assert set(EXPECT) == {k for k, _ in PARTS}
+DROP = [('attach_replay_removed', 'remove_push'), ('attach_inactive_computer', 'claim')]
 
 
 def lit(s):
@@ -275,8 +276,15 @@ def fixtures(path):
             unexpected.append(k)
     if unexpected:
         raise SystemExit(f'parts that did not answer as expected, no fixture written: {unexpected}')
+    answers = {k: v['answer'] for k, v in ans['parts'].items()}
+    # not parsed by the portal and not written to the fixture: the desktop push answer (it carries this call's clock
+    # stamps) and the install claim answer; each part keeps the answers of the tools the portal calls
+    for part, key in DROP:
+        del answers[part][key]
     text = json.dumps({'source': os.path.basename(path), 'migration_md5': ans['migration_md5'], 'write_side_md5': ans['write_side_md5'],
-                       'answers': {k: v['answer'] for k, v in ans['parts'].items()}}, indent=1, sort_keys=True, ensure_ascii=False)
+                       'left_out': [f'{p}.{k}' for p, k in DROP], 'answers': answers}, indent=1, sort_keys=True, ensure_ascii=False)
+    if re.search(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}', text):
+        raise SystemExit('a timestamp is left in the fixture text')
     _write(text, FIXTURE_OUT)
 
 

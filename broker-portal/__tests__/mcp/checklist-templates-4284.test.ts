@@ -5,18 +5,14 @@
  * an SDK client and a mocked database.
  *
  * Where each database answer comes from (the repo rule: transcribe fixtures, never invent them):
- * - attach `added` with 3 items: fixtures/checklist-attach-4284-capture7.json, written by
- *   supabase/tests/backlog-4284/build_pr3.py fixtures-pr2 from PR-2's saved capture answer (answer-capture-7.txt, a
- *   rolled-back run of harness-4284w-capture.sql on the test project at migration md5s 1fa6cae9… and 96e2b0d3…, the
- *   merged ones), ids replaced by <id:n>.
+ * - fixtures/checklist-templates-4284.json: the answers of the capture call harness-4284p-capture.sql (md5 84470e56…),
+ *   sent once on the test project 2026-12-17 06:17:05 UTC and rolled back (answer-p-capture-1.txt), written by
+ *   supabase/tests/backlog-4284/build_pr3.py fixtures: every part answered as its EXPECT entry, ids replaced by <id:n>,
+ *   the desktop push answer and the install claim answer left out (not parsed here). Every value is one the call made.
+ * - fixtures/checklist-attach-4284-capture7.json: PR-2's capture answer (answer-capture-7.txt), attach added with 3 items.
  * - write access answers and the todo tool answers: fixtures/todo-tools-4263.json (BACKLOG-4263 PR-5, real).
- * - template access {ok:true, templates:true} and {ok:true, templates:false}: TRANSCRIBED from PR-1's control C9c_access,
- *   which compares the wrapper's whole answer with exactly these values (jsonb equality) and passed at the merged migration
- *   md5 1fa6cae9… (PR-1 answers, CONTROLS-ANSWER of harness-4284-controls.sql, 2026-12-16 17:46 UTC).
- * - refusals: TRANSCRIBED from the producer. _mcp_refuse (20261112170000:198-201) builds exactly {ok:false, error:<code>}; the
- *   code per case is the one a passing PR-1 / PR-2 control asserted (named at each case).
- * Every other answer shape (the list frames, attach exists / locked / is_removed / removed true / items_omitted, the
- * verbatim refusals) waits on the capture call harness-4284p-capture.sql: those tests are it.todo below, with no stand-in.
+ * - two answers that are not in a capture, each named where it is used: list too_large (verbatim from PR-1's cap call,
+ *   big_with_items) and attach error (TRANSCRIBED: _mcp_refuse 20261112170000:198-201, code asserted by PR-2's C10).
  */
 
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
@@ -57,10 +53,16 @@ const TODO = JSON.parse(
   )
 ) as Record<string, any>;
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+const CAP = JSON.parse(
+  readFileSync(path.join(__dirname, 'fixtures/checklist-templates-4284.json'), 'utf8').replace(/<id:(\d+)>/g, (_m, n) =>
+    ['00000000', '0000', '4284', '8004', String(n).padStart(12, '0')].join('-')
+  )
+) as { migration_md5: string; write_side_md5: string; answers: Record<string, any> };
+const A = CAP.answers;
 
-/** C9c_access (PR-1 controls, passed at migration md5 1fa6cae9…): the whole answer, by jsonb equality. */
-const ACCESS_ON = { ok: true, templates: true };
-const ACCESS_OFF = { ok: true, templates: false };
+/** mcp_template_access, verbatim: a todo connection approved on version 3, and one on version 2. */
+const ACCESS_ON = A.access_todos_v3;
+const ACCESS_OFF = A.access_todos_v2;
 
 const BASE = 'https://portal.test';
 const ENV = { ...process.env };
@@ -148,7 +150,12 @@ describe('tools/list and instructions', () => {
     expect(calls('mcp_template_access')[0][1]).toEqual({ p_secret: PORTAL_SECRET, p_at_digest: KNOWN_DIGEST, p_resource: RESOURCE });
   });
 
-  it('templates:false (C9c_access: an approval on version 2, or a read grant): the todo tools only', async () => {
+  it('a member without Keepr Cloud (unentitled_member): template access true, so both tools are listed, as the todo tools are', async () => {
+    templateAnswer = clone(A.unentitled_member.access);
+    expect(await listNames()).toEqual([...READ_NAMES, ...WRITE_NAMES, ...TEMPLATE_NAMES]);
+  });
+
+  it('templates:false (access_todos_v2: an approval on version 2): the todo tools only', async () => {
     templateAnswer = clone(ACCESS_OFF);
     expect(await listNames()).toEqual([...READ_NAMES, ...WRITE_NAMES]);
   });
@@ -175,7 +182,9 @@ describe('tools/list and instructions', () => {
     ['an older database without the function (PGRST202)', () => ({ message: 'Could not find the function', code: 'PGRST202' })],
     ['a database error', () => new Error('canceling statement due to statement timeout')],
     ['the client throws', () => 'THROW'],
-    ['not_connected', () => refusal('not_connected')],
+    ['not_connected (verbatim: a token of no connection)', () => clone(A.access_unknown_token)],
+    ['templates false, the write switch off (verbatim)', () => clone(A.write_switch_off.access)],
+    ['templates false, a read grant (verbatim)', () => clone(A.access_read_v3)],
     ['an extra key', () => ({ ok: true, templates: true, scope: 'mcp:todos' })],
     ['templates as a string', () => ({ ok: true, templates: 'true' })],
     ['ok false without a known error', () => ({ ok: false, templates: true })],
@@ -247,6 +256,10 @@ describe('attach_template', () => {
     });
   });
 
+  it('the capture is at the merged migrations', () => {
+    expect([CAP.migration_md5, CAP.write_side_md5]).toEqual(['1fa6cae9f6aac211f1f64fe14a83695b', '96e2b0d3fd2e31b0911d85c67ebbeafb']);
+  });
+
   it('both saved added answers pass the frame check exactly; removed is false on a fresh attach', () => {
     for (const k of ['d1_attach', 'd1b_attach']) {
       const v = ATT.answers[k];
@@ -280,19 +293,21 @@ describe('attach_template', () => {
     expect(r.content[0].text).toBe(TOOL_MESSAGES.unavailable);
   });
 
-  // refusals: {ok:false, error:<code>} (_mcp_refuse); the code as a passing PR-2 control (harness-4284w-controls.sql,
-  // answer-controls-7.txt, 41/41 at the merged md5) asserted it
+  // refusals, verbatim from the capture (part name in each case); `error` alone is transcribed (no capture reaches it)
   it.each([
-    ['not_found (C3b_other_members_template, C5_other_org)', 'not_found', TEMPLATE_TOOL_MESSAGES.attach_not_found],
-    ['too_large (C8_too_large)', 'too_large', TEMPLATE_TOOL_MESSAGES.attach_too_large],
-    ['reconnect_needed (C9b_v2_reconnect_needed)', 'reconnect_needed', TOOL_MESSAGES.reconnect_needed],
-    ['computer_not_active (C6b_inactive_computer)', 'computer_not_active', TOOL_MESSAGES.computer_not_active],
-    ['read_only (C6c_write_switch_off)', 'read_only', TEMPLATE_TOOL_MESSAGES.read_only],
-    ['rate_limited (C11c_counters_together)', 'rate_limited', TOOL_MESSAGES.rate_limited],
-    ['invalid_input (C_unknown_ids, C_empty_template)', 'invalid_input', TEMPLATE_TOOL_MESSAGES.attach_invalid_input],
-    ['error (C10_history_fault_all_or_nothing)', 'error', TOOL_MESSAGES.unavailable],
-  ])('%s is a tool error with its fixed text', async (_l, code, text) => {
-    toolAnswer = refusal(code);
+    ['not_found (attach_not_found: another member\'s template)', () => A.attach_not_found, TEMPLATE_TOOL_MESSAGES.attach_not_found],
+    ['not_found (unentitled_member.attach: not the person\'s deal)', () => A.unentitled_member.attach, TEMPLATE_TOOL_MESSAGES.attach_not_found],
+    ['too_large (attach_too_large: 201 items)', () => A.attach_too_large, TEMPLATE_TOOL_MESSAGES.attach_too_large],
+    ['reconnect_needed (attach_todos_v2)', () => A.attach_todos_v2, TOOL_MESSAGES.reconnect_needed],
+    ['computer_not_active (attach_inactive_computer)', () => A.attach_inactive_computer.attach, TOOL_MESSAGES.computer_not_active],
+    ['read_only (attach_read_scope)', () => A.attach_read_scope, TEMPLATE_TOOL_MESSAGES.read_only],
+    ['read_only (write_switch_off.attach)', () => A.write_switch_off.attach, TEMPLATE_TOOL_MESSAGES.read_only],
+    ['rate_limited (attach_rate_limited)', () => A.attach_rate_limited, TOOL_MESSAGES.rate_limited],
+    ['invalid_input (attach_bad_id)', () => A.attach_bad_id, TEMPLATE_TOOL_MESSAGES.attach_invalid_input],
+    ['invalid_input (attach_empty_template)', () => A.attach_empty_template, TEMPLATE_TOOL_MESSAGES.attach_invalid_input],
+    ['error (TRANSCRIBED, C10_history_fault_all_or_nothing)', () => refusal('error'), TOOL_MESSAGES.unavailable],
+  ])('%s is a tool error with its fixed text', async (_l, answer, text) => {
+    toolAnswer = clone(answer());
     const r = await call('attach_template', { deal_id: DEAL, template_id: TEMPLATE });
     expect(r.isError).toBe(true);
     expect(r.content[0].text).toBe(text);
@@ -310,22 +325,63 @@ describe('attach_template', () => {
     expect(calls('mcp_attach_template')).toHaveLength(0);
   });
 
-  it.todo('CAPTURE attach_exists: status exists with the existing checklist, shown as returned');
-  it.todo('CAPTURE attach_replay_removed: the replayed added answer with removed true, shown as returned');
-  it.todo('CAPTURE attach_locked and attach_is_removed: checklist null, shown as returned');
-  it.todo('CAPTURE attach_items_omitted: items_omitted true and no items, items_total 60, shown as returned');
-  it.todo('CAPTURE the verbatim refusals of attach (not_found, too_large, reconnect_needed, invalid_input, read_only, computer_not_active, rate_limited, unentitled member)');
+  // every attach frame the capture produced, shown as the database returned it
+  it.each([
+    ['added (attach_added)', () => A.attach_added],
+    ['added, first call (attach_exists.first)', () => A.attach_exists.first],
+    ['exists (attach_exists.second)', () => A.attach_exists.second],
+    ['added replayed after the desktop removed the checklist: removed true (attach_replay_removed.replay)', () => A.attach_replay_removed.replay],
+    ['locked: checklist null (attach_locked)', () => A.attach_locked],
+    ['is_removed: checklist null (attach_is_removed)', () => A.attach_is_removed],
+    ['items_omitted: 60 items over 60,000 bytes (attach_items_omitted)', () => A.attach_items_omitted],
+  ])('%s', async (_l, answer) => {
+    const v = clone(answer());
+    expect(checkDataToolEnvelope(v, ATTACH_SHAPE)).toEqual({ kind: 'ok', result: v.result });
+    toolAnswer = v;
+    const r = await call('attach_template', { deal_id: DEAL, template_id: TEMPLATE });
+    expect(r.isError).toBeFalsy();
+    expect(r.structuredContent).toEqual(v.result);
+  });
+
+  // boundaries of the attach frame, each on a captured answer
+  it('exists names the checklist the first call added; nothing about it changed', () => {
+    expect(A.attach_exists.second.result.status).toBe('exists');
+    expect(A.attach_exists.second.result.checklist).toEqual(A.attach_exists.first.result.checklist);
+  });
+  it('removed: false on a fresh attach, true on the replay after removal, same checklist id', () => {
+    expect(A.attach_replay_removed.first.result.checklist.removed).toBe(false);
+    expect(A.attach_replay_removed.replay.result.checklist.removed).toBe(true);
+    expect(A.attach_replay_removed.replay.result.checklist.checklist_id).toBe(A.attach_replay_removed.first.result.checklist.checklist_id);
+  });
+  it.each([['attach_locked'], ['attach_is_removed']])('%s: checklist is null; any object without items or items_omitted there is refused', (k) => {
+    expect(A[k].result.checklist).toBeNull();
+    const v = clone(A[k]);
+    v.result.checklist = {};
+    expect(checkDataToolEnvelope(v, ATTACH_SHAPE).kind).toBe('transport');
+  });
+  it('items_omitted: true, no items key, items_total still counts all 60', () => {
+    const c = A.attach_items_omitted.result.checklist;
+    expect(c.items_omitted).toBe(true);
+    expect(c).not.toHaveProperty('items');
+    expect(c.items_total).toBe(60);
+    const v = clone(A.attach_items_omitted);
+    v.result.checklist.items_omitted = false;
+    expect(checkDataToolEnvelope(v, ATTACH_SHAPE).kind).toBe('transport');
+  });
 });
 
 // ---------------------------------------------------------------- list_checklist_templates
 describe('list_checklist_templates', () => {
+  // refusals, verbatim from the capture; too_large verbatim from PR-1's cap call (answers/cap.txt, big_with_items)
   it.each([
-    ['read_only (C9_read_only_v3, a read grant)', 'read_only', TEMPLATE_TOOL_MESSAGES.read_only],
-    ['reconnect_needed (C9c_v2_write_reconnect_needed)', 'reconnect_needed', TOOL_MESSAGES.reconnect_needed],
-    ['invalid_input (ARG_bad_cursor)', 'invalid_input', TEMPLATE_TOOL_MESSAGES.list_invalid_input],
-    ['too_large (PR-1 cap call, big_with_items)', 'too_large', TEMPLATE_TOOL_MESSAGES.list_too_large],
-  ])('%s is a tool error with its fixed text', async (_l, code, text) => {
-    toolAnswer = refusal(code);
+    ['read_only (list_read_scope)', () => A.list_read_scope, TEMPLATE_TOOL_MESSAGES.read_only],
+    ['read_only (write_switch_off.list)', () => A.write_switch_off.list, TEMPLATE_TOOL_MESSAGES.read_only],
+    ['reconnect_needed (list_todos_v2)', () => A.list_todos_v2, TOOL_MESSAGES.reconnect_needed],
+    ['invalid_input (list_bad_cursor)', () => A.list_bad_cursor, TEMPLATE_TOOL_MESSAGES.list_invalid_input],
+    ['not_entitled (unentitled_member.list)', () => A.unentitled_member.list, TOOL_MESSAGES.not_entitled],
+    ['too_large (PR-1 cap call, big_with_items)', () => ({ ok: false, error: 'too_large' }), TEMPLATE_TOOL_MESSAGES.list_too_large],
+  ])('%s is a tool error with its fixed text', async (_l, answer, text) => {
+    toolAnswer = clone(answer());
     const r = await call('list_checklist_templates', { include_items: true });
     expect(r.isError).toBe(true);
     expect(r.content[0].text).toBe(text);
@@ -353,12 +409,83 @@ describe('list_checklist_templates', () => {
     expect(checkShape(ATT.answers.d1_attach.result, LIST_TEMPLATES_SHAPE)).toBe(false);
   });
 
-  it.todo('CAPTURE list_no_items: templates without items or items_omitted, next_cursor null, shown as returned');
-  it.todo('CAPTURE list_items_pages p1: items, next_cursor set; the cursor is sent back as returned');
-  it.todo('CAPTURE list_items_pages p2: a 201-item template with items_omitted true and items_total 201, next_cursor set');
-  it.todo('CAPTURE list_items_pages p3: items [] for an empty template, items_omitted for a template over 60,000 bytes, next_cursor null');
-  it.todo('CAPTURE list_feature_off: organization null, templates []');
-  it.todo('CAPTURE parser rules on the real list frames: items_omitted false, items beside items_omitted, an unknown scope, a cursor of another shape');
+  const P = () => A.list_items_pages;
+  // every list frame the capture produced, shown as the database returned it
+  it.each([
+    ['no items: 6 templates, next_cursor null (list_no_items)', () => A.list_no_items, false],
+    ['with items, page 1 (list_items_pages.p1)', () => P().p1, true],
+    ['with items, page 2 (list_items_pages.p2)', () => P().p2, true],
+    ['with items, page 3 (list_items_pages.p3)', () => P().p3, true],
+    ['an organization without checklist templates: organization null, no templates (list_feature_off)', () => A.list_feature_off, false],
+  ])('%s', async (_l, answer, items) => {
+    const v = clone(answer());
+    expect(checkDataToolEnvelope(v, LIST_TEMPLATES_SHAPE)).toEqual({ kind: 'ok', result: v.result });
+    toolAnswer = v;
+    const r = await call('list_checklist_templates', { include_items: items });
+    expect(r.isError).toBeFalsy();
+    expect(r.structuredContent).toEqual(v.result);
+  });
+
+  it('pages: each next_cursor is sent back as it came, and the last page ends with next_cursor null', async () => {
+    for (const [page, next] of [[P().p1, P().p2], [P().p2, P().p3]] as const) {
+      mockRpc.mockClear();
+      toolAnswer = clone(next);
+      const cursor = page.result.page.next_cursor as string;
+      const r = await call('list_checklist_templates', { include_items: true, cursor });
+      expect(r.isError).toBeFalsy();
+      expect(calls('mcp_list_checklist_templates')[0][1]).toMatchObject({ p_include_items: true, p_cursor: cursor });
+    }
+    expect(P().p3.result.page.next_cursor).toBeNull();
+    expect(A.list_no_items.result.page.next_cursor).toBeNull();
+  });
+
+  // boundaries of the list frame, each on a captured answer
+  it('without include_items no template has items or items_omitted', () => {
+    expect(A.list_no_items.result.templates).toHaveLength(6);
+    for (const t of A.list_no_items.result.templates) {
+      expect(t).not.toHaveProperty('items');
+      expect(t).not.toHaveProperty('items_omitted');
+    }
+  });
+  it('items_total above 200 comes with items_omitted true and no items (p2: 201)', () => {
+    const [t] = P().p2.result.templates;
+    expect([t.items_total, t.items_omitted, 'items' in t]).toEqual([201, true, false]);
+  });
+  it('p3: a template with no items has items [] (not omitted); one with exactly one item; one omitted by bytes (60 items)', () => {
+    const ts = P().p3.result.templates;
+    expect(ts.map((t: any) => [t.items_total, t.items === undefined ? 'none' : t.items.length, t.items_omitted ?? false])).toEqual([
+      [0, 0, false],
+      [1, 1, false],
+      [60, 'none', true],
+    ]);
+  });
+  it.each([
+    ['items_omitted false', (v: any) => { delete v.result.templates[0].items; v.result.templates[0].items_omitted = false; }],
+    ['items beside items_omitted', (v: any) => (v.result.templates[0].items_omitted = true)],
+    ['an unknown scope', (v: any) => (v.result.templates[0].scope = 'team')],
+    ['a cursor of another shape (template id only)', (v: any) => (v.result.page.next_cursor = v.result.templates[1].template_id)],
+    ['a cursor with an empty id', (v: any) => (v.result.page.next_cursor = '2|')],
+    ['a cursor with an 11-digit sort key', (v: any) => (v.result.page.next_cursor = '12345678901|' + v.result.templates[1].template_id)],
+    ['organization missing', (v: any) => delete v.result.organization],
+    ['next_cursor missing', (v: any) => delete v.result.page.next_cursor],
+    ['returned as a string', (v: any) => (v.result.page.returned = '2')],
+    ['an extra key on a template', (v: any) => (v.result.templates[0].owner = 'x')],
+    ['an item without required', (v: any) => delete v.result.templates[0].items[0].required],
+    ['an attach kind', (v: any) => (v.result.kind = 'keepr.checklist_attach')],
+  ])('refused on page 1: %s', async (_l, change) => {
+    const v = clone(P().p1);
+    change(v);
+    expect(checkDataToolEnvelope(v, LIST_TEMPLATES_SHAPE).kind).toBe('transport');
+    toolAnswer = v;
+    const r = await call('list_checklist_templates', { include_items: true });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toBe(TOOL_MESSAGES.unavailable);
+  });
+  it('a negative sort key in the cursor is accepted (the database cursor allows -?[0-9]{1,10})', () => {
+    const v = clone(P().p1);
+    v.result.page.next_cursor = '-7|' + v.result.templates[1].template_id;
+    expect(checkDataToolEnvelope(v, LIST_TEMPLATES_SHAPE).kind).toBe('ok');
+  });
 });
 
 // ---------------------------------------------------------------- the refusal code reconnect_needed everywhere refusals are enumerated
