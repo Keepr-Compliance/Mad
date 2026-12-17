@@ -1490,6 +1490,13 @@ jobs:
               gate "$T/backlog-4284/build.py" check
               gate "$T/backlog-4284/answers.py" selftest
               negative "$T/backlog-4284/answers.py" selftest --control-green-ok
+              # BACKLOG-4284 PR-2: the migration and rollback match gen.py (bases md5-asserted, patches exact-once); the
+              # keyed-statement check of the PR-2 calls (build.py check runs it) judges planted texts
+              gate "$T/backlog-4284/gen.py" check
+              gate "$T/backlog-4284/gen.py" selftest
+              negative "$T/backlog-4284/gen.py" selftest --control-green-ok
+              gate "$T/backlog-4284/build.py" selftest
+              negative "$T/backlog-4284/build.py" selftest --control-green-ok
               # BACKLOG-4271 S3-A part 1 (migration 20261209100000): check, selftest, negative control (about 2 s locally)
               gate "$T/backlog-4271-s3a/gen.py" check
               gate "$T/backlog-4271-s3a/gen.py" selftest
