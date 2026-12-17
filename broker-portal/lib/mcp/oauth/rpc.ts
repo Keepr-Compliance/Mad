@@ -8,6 +8,7 @@
 
 import { createClient } from '@supabase/supabase-js';
 import {
+  ATTACH_SHAPE,
   CHECKLISTS_SHAPE,
   CHECKLISTS_SHAPE_V2,
   checkShape,
@@ -17,6 +18,7 @@ import {
   LIST_DEAL_MESSAGES_SHAPES,
   LIST_ALL_DEALS_SHAPE,
   LIST_DEALS_SHAPE,
+  LIST_TEMPLATES_SHAPE,
   LIST_TODOS_SHAPE,
   TODO_CHANGE_SHAPE,
   type Shape,
@@ -387,6 +389,9 @@ export const DATA_TOOL_ERRORS = [
   // BACKLOG-4272 M2 (migration 20261203110000) _mcp_todo_call: a todo change to a deal saved from a computer that is
   // not the person's active Keepr Cloud computer. Nothing is written.
   'computer_not_active',
+  // BACKLOG-4284 (migrations 20261217100000, 20261217110000): list_checklist_templates and attach_template on a connection
+  // approved on an approval-page version before the one the template tools need. Logged refused; nothing is written.
+  'reconnect_needed',
 ] as const;
 export type DataToolError = (typeof DATA_TOOL_ERRORS)[number];
 
@@ -710,4 +715,67 @@ export async function getMessageFor(cfg: ClientConfig, a: GetMessageArgs): Promi
   });
   if ('kind' in res) return res;
   return checkDataToolEnvelope(res.data, GET_MESSAGE_SHAPES);
+}
+
+// ---------------------------------------------------------------------------
+// Checklist templates (BACKLOG-4284), supabase/migrations/20261217100000_backlog_4284_templates_read_side.sql and
+// 20261217110000_backlog_4284_templates_write_side.sql
+// mcp_template_access(p_secret text, p_at_digest bytea, p_resource text)
+//   -> {ok:true, templates:boolean} | {ok:false, error:'not_connected'}
+// mcp_list_checklist_templates(p_secret, p_at_digest, p_resource, p_include_items boolean, p_cursor text)
+//   -> {ok:true, result:<keepr.checklist_templates v1>} | {ok:false, error:<DATA_TOOL_ERRORS>}
+// mcp_attach_template(p_secret, p_at_digest, p_resource, p_deal_id text, p_template_id text, p_request_id text)
+//   -> {ok:true, result:<keepr.checklist_attach v1>} | {ok:false, error:<DATA_TOOL_ERRORS>}
+// ---------------------------------------------------------------------------
+
+type TemplateAccessResult = { kind: 'ok'; templates: boolean } | { kind: 'not_connected' } | Transport;
+
+/** Only exactly {ok:true, templates:<boolean>} is a success; anything else (an older database included) is not. */
+export function checkTemplateAccessEnvelope(v: unknown): TemplateAccessResult {
+  if (!isObject(v)) return transport(null);
+  if (v.ok === true && hasExactKeys(v, ['ok', 'templates']) && typeof v.templates === 'boolean') return { kind: 'ok', templates: v.templates };
+  if (hasExactKeys(v, ['ok', 'error']) && refusal(v, ['not_connected'] as const)) return { kind: 'not_connected' };
+  return transport(null);
+}
+
+export async function templateAccess(cfg: ClientConfig, a: AccessArgs): Promise<TemplateAccessResult> {
+  const res = await call(cfg, 'mcp_template_access', { p_secret: a.secret, p_at_digest: a.atDigest, p_resource: a.resource });
+  if ('kind' in res) return res;
+  return checkTemplateAccessEnvelope(res.data);
+}
+
+export interface ListChecklistTemplatesArgs extends AccessArgs {
+  includeItems: boolean | null;
+  cursor: string | null;
+}
+
+export async function listChecklistTemplatesFor(cfg: ClientConfig, a: ListChecklistTemplatesArgs): Promise<DataToolResult> {
+  const res = await call(cfg, 'mcp_list_checklist_templates', {
+    p_secret: a.secret,
+    p_at_digest: a.atDigest,
+    p_resource: a.resource,
+    p_include_items: a.includeItems,
+    p_cursor: a.cursor,
+  });
+  if ('kind' in res) return res;
+  return checkDataToolEnvelope(res.data, LIST_TEMPLATES_SHAPE);
+}
+
+export interface AttachTemplateArgs extends AccessArgs {
+  dealId: string;
+  templateId: string;
+  requestId: string | null;
+}
+
+export async function attachTemplateFor(cfg: ClientConfig, a: AttachTemplateArgs): Promise<DataToolResult> {
+  const res = await call(cfg, 'mcp_attach_template', {
+    p_secret: a.secret,
+    p_at_digest: a.atDigest,
+    p_resource: a.resource,
+    p_deal_id: a.dealId,
+    p_template_id: a.templateId,
+    p_request_id: a.requestId,
+  });
+  if ('kind' in res) return res;
+  return checkDataToolEnvelope(res.data, ATTACH_SHAPE);
 }

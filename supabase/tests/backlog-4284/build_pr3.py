@@ -13,6 +13,8 @@ the last statement raises a plain text variable.
 
 The portal fixture file broker-portal/__tests__/mcp/fixtures/checklist-templates-4284.json is written from the saved
 answer by:  python3 -I supabase/tests/backlog-4284/build_pr3.py fixtures <saved answer file>
+broker-portal/__tests__/mcp/fixtures/checklist-attach-4284-capture7.json is written from PR-2's saved capture answer by:
+            python3 -I supabase/tests/backlog-4284/build_pr3.py fixtures-pr2 <answer-capture-7.txt>
 """
 import json
 import os
@@ -22,6 +24,9 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
 FIXTURE_OUT = 'broker-portal/__tests__/mcp/fixtures/checklist-templates-4284.json'
+# the attach answers already saved from PR-2's capture call (harness-4284w-capture.sql, answer-capture-7.txt, migration md5s
+# as merged): d1.attach and d1b.attach, both status added with 3 items
+FIXTURE_PR2_OUT = 'broker-portal/__tests__/mcp/fixtures/checklist-attach-4284-capture7.json'
 TAG = 'PORTAL-CAPTURE-ANSWER'
 
 HEAD_NOTE = """-- portal capture (BACKLOG-4284 PR-3): the answers of mcp_template_access, mcp_list_checklist_templates and
@@ -174,6 +179,31 @@ def capture_call(head, body_common, mig1_md5, mig2_md5):
 UUID_RE = r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 
 
+def _write(text, out):
+    ids = []
+    for u in re.findall(UUID_RE, text):
+        if u not in ids:
+            ids.append(u)
+    for n, u in enumerate(ids, 1):
+        text = text.replace(u, f'<id:{n}>')
+    open(os.path.join(REPO, out), 'w', encoding='utf-8').write(text + '\n')
+    print('wrote', out, len(ids), 'ids')
+
+
+def fixtures_pr2(path):
+    s = open(path, encoding='utf-8').read()
+    msg = json.JSONDecoder().raw_decode(s)[0]['message']
+    i = msg.index('CAPTURE-ANSWER ') + len('CAPTURE-ANSWER ')
+    ans = json.loads(msg[i:msg.index('\nCONTEXT', i)])
+    want = {'migration_md5': '1fa6cae9f6aac211f1f64fe14a83695b', 'write_side_md5': '96e2b0d3fd2e31b0911d85c67ebbeafb'}
+    if {k: ans.get(k) for k in want} != want:
+        raise SystemExit(f'not an answer at the merged migrations: {[ans.get(k) for k in want]}')
+    text = json.dumps({'source': os.path.basename(path), **want,
+                       'answers': {'d1_attach': ans['capture']['d1']['attach'], 'd1b_attach': ans['capture']['d1b']['attach']}},
+                      indent=1, sort_keys=True, ensure_ascii=False)
+    _write(text, FIXTURE_PR2_OUT)
+
+
 def read_answer(path):
     s = open(path, encoding='utf-8').read()
     j = json.JSONDecoder().raw_decode(s)[0]
@@ -189,19 +219,14 @@ def fixtures(path):
         raise SystemExit(f'parts with errors, no fixture written: {bad}')
     text = json.dumps({'source': os.path.basename(path), 'migration_md5': ans['migration_md5'], 'write_side_md5': ans['write_side_md5'],
                        'answers': {k: v['answer'] for k, v in ans['parts'].items()}}, indent=1, sort_keys=True, ensure_ascii=False)
-    ids = []
-    for u in re.findall(UUID_RE, text):
-        if u not in ids:
-            ids.append(u)
-    for n, u in enumerate(ids, 1):
-        text = text.replace(u, f'<id:{n}>')
-    open(os.path.join(REPO, FIXTURE_OUT), 'w', encoding='utf-8').write(text + '\n')
-    print('wrote', FIXTURE_OUT, len(ans['parts']), 'answers', len(ids), 'ids')
+    _write(text, FIXTURE_OUT)
 
 
 if __name__ == '__main__':
     if sys.argv[1:2] == ['fixtures'] and len(sys.argv) == 3:
         fixtures(sys.argv[2])
+    elif sys.argv[1:2] == ['fixtures-pr2'] and len(sys.argv) == 3:
+        fixtures_pr2(sys.argv[2])
     else:
         print(__doc__)
         sys.exit(2)

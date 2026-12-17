@@ -32,7 +32,7 @@ import {
 import { oauthConfig } from '@/lib/mcp/oauth/config';
 import { digest } from '@/lib/mcp/oauth/crypto';
 import { dbCode, errorNameTag, logOutcome, type Outcome } from '@/lib/mcp/oauth/log';
-import { checkAccess, messageAccess, writeAccess } from '@/lib/mcp/oauth/rpc';
+import { checkAccess, messageAccess, templateAccess, writeAccess } from '@/lib/mcp/oauth/rpc';
 import { isCredential } from '@/lib/mcp/oauth/validate';
 import { isOriginAllowed } from '@/lib/mcp/origin';
 import { admitKnownMcpRequest, admitMcpRequest, MCP_BATCH_LIMIT, type Refusal } from '@/lib/mcp/rateLimit';
@@ -117,11 +117,19 @@ export async function POST(req: Request): Promise<Response> {
   try {
     // BACKLOG-4263 P10: whether it may read the emails and texts of its deals (mcp_message_access), asked on every
     // request beside writeAccess. Only exactly {ok:true, messages:true} is true; anything else lists no message tools.
+    // BACKLOG-4284: whether it may use the checklist template tools (mcp_template_access), the third call beside them.
+    // Only exactly {ok:true, templates:true} is true; a failure, a refusal, an older database or any other answer lists
+    // neither template tool and changes nothing else.
     const args = { secret: cfg.secret, atDigest, resource: cfg.resource };
-    const [wa, ma] = await Promise.all([writeAccess(cfg, args), messageAccess(cfg, args)]);
+    const [wa, ma, ta] = await Promise.all([
+      writeAccess(cfg, args),
+      messageAccess(cfg, args),
+      templateAccess(cfg, args).catch(() => null),
+    ]);
     const canWrite = wa.kind === 'ok' && wa.write === true;
     const canReadMessages = ma.kind === 'ok' && ma.messages === true;
-    const authInfo = { token: '', clientId: '', scopes: ['mcp:read'], extra: { atDigest, canWrite, canReadMessages } };
+    const canUseTemplates = ta !== null && ta.kind === 'ok' && ta.templates === true;
+    const authInfo = { token: '', clientId: '', scopes: ['mcp:read'], extra: { atDigest, canWrite, canReadMessages, canUseTemplates } };
     // The SDK answers with a streamed body while the tools still run, so the in-flight slot ends with that body,
     // not when fetch returns.
     const res =
