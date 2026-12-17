@@ -1924,7 +1924,7 @@ input 94a24754fcbe1d6ca0de3a7d81974c8a supabase/tests/backlog-4284/harness-4284w
 input ba3566875de4cad06e94ef8922df56cd supabase/tests/backlog-4284/harness-4284w-mut-j.sql
 input a3bbcd8d14e5c6cc2234bf79f51471dc supabase/tests/backlog-4284/harness-4284w-mut-k.sql
 input 9b7119d981b744f580d9cceadd0a7c9b supabase/tests/backlog-4284/harness-4284w-mut-l.sql
-input 573e5471205a6995f5695a2e660c40b8 supabase/tests/backlog-4284/harness-4284w-mut-m.sql
+input 6b1ea5aefce9d17a2e6bed10a5dd2ea4 supabase/tests/backlog-4284/harness-4284w-mut-m.sql
 input 074cb2e564d1cbcb438963bbc1de126b supabase/tests/backlog-4284/harness-4284w-rollback-later-mut.sql
 input 7dc3f0d93cba5f932972de3651f8571f supabase/tests/backlog-4284/harness-4284w-rollback-later.sql
 input f38f24a890be01b0c80169c7fba2c924 supabase/tests/backlog-4284/harness-4284w-rollback.sql

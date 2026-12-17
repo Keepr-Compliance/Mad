@@ -198,9 +198,8 @@ MUTATIONS = {
                          'the answer never says removed (S1)', ['C2c_replay_after_remove', 'C2c_replay_after_deal_removed']),
     'W_pre_exists_any': ([(CALL, PRE_EXISTS_FILTER, PRE_EXISTS_FILTER.replace('AND x.removed_at IS NULL AND x.purged_at IS NULL', 'AND x.purged_at IS NULL'))],
                          'the pre-check counts a removed checklist as exists (S1)', ['C2d_reattach_after_remove']),
-    'W_op_exists_any': ([(CALL, PRE_EXISTS_FILTER, PRE_EXISTS_FILTER.replace('AND x.removed_at IS NULL AND x.purged_at IS NULL', 'AND x.purged_at IS NULL')),
-                         (OP, OP_EXISTS_FILTER, OP_EXISTS_FILTER.replace('AND x.removed_at IS NULL AND x.purged_at IS NULL', 'AND x.purged_at IS NULL'))],
-                        'the op counts a removed checklist as exists (pre-check filter also off) (S1)', ['C2d_reattach_after_remove']),
+    'W_op_exists_any': ([(OP, OP_EXISTS_FILTER, OP_EXISTS_FILTER.replace('AND x.removed_at IS NULL AND x.purged_at IS NULL', 'AND x.purged_at IS NULL'))],
+                        'the op alone counts a removed checklist as exists (the pre-check passes, the core answers exists) (S1)', ['C2d_reattach_after_remove']),
     'W_exists_status_off': ([(CALL, EXISTS_GROUP, EXISTS_GROUP_OLD)],
                             'exists from the core (the race) answered as an error (C11b race)', ['C11b_race_exists']),
 }
