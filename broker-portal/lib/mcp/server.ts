@@ -22,7 +22,8 @@ import { getDeal, GET_DEAL_TOOL, listAllDeals, LIST_ALL_DEALS_TOOL, listDeals, L
 import { getMessage, listDealMessages, MESSAGE_TOOLS } from './tools/messages';
 import { findPeople, FIND_PEOPLE_TOOL } from './tools/people';
 import { getStatus, STATUS_TOOL, STATUS_TOOL_NAME } from './tools/status';
-import { instructionsFor, MESSAGE_TOOL_TEXT, TOOL_MESSAGES } from './tools/text';
+import { attachTemplate, listChecklistTemplates, TEMPLATE_TOOLS } from './tools/templates';
+import { instructionsFor, MESSAGE_TOOL_TEXT, TEMPLATE_TOOL_TEXT, TOOL_MESSAGES } from './tools/text';
 import { listTodos, LIST_TODOS_TOOL } from './tools/todoList';
 import { addTodo, removeTodo, restoreTodo, updateTodo, WRITE_TOOLS } from './tools/todos';
 
@@ -45,8 +46,24 @@ export function canWriteOf(ctx: McpRequestContext): boolean {
 export function canReadMessagesOf(ctx: McpRequestContext): boolean {
   return ctx.authInfo?.extra?.canReadMessages === true;
 }
-export function toolsFor(canWrite: boolean, canReadMessages = false) {
-  return [...TOOLS, ...(canReadMessages ? MESSAGE_TOOLS : []), ...(canWrite ? WRITE_TOOLS : [])];
+/**
+ * BACKLOG-4284: the route asks the database once per request whether this token's connection may use the checklist
+ * template tools (mcp_template_access: it can change todos AND was approved on the approval-page version they need) and
+ * passes it as authInfo.extra.canUseTemplates. Only exactly true, with the write answer exactly true as well, lists the
+ * two tools and adds their instructions paragraph; any other answer, a failed call included, lists neither.
+ */
+export function canUseTemplatesOf(ctx: McpRequestContext): boolean {
+  // the database answers true only for a connection that can write; requiring the write answer here too keeps a
+  // connection whose write answer failed on one set of tools, instructions and prompts (read-only, no template tools)
+  return ctx.authInfo?.extra?.canUseTemplates === true && canWriteOf(ctx);
+}
+export function toolsFor(canWrite: boolean, canReadMessages = false, canUseTemplates = false) {
+  return [
+    ...TOOLS,
+    ...(canReadMessages ? MESSAGE_TOOLS : []),
+    ...(canWrite ? WRITE_TOOLS : []),
+    ...(canWrite && canUseTemplates ? TEMPLATE_TOOLS : []),
+  ];
 }
 
 export const MCP_SERVER_NAME = 'keepr';
@@ -68,10 +85,10 @@ export function createMcpServer(ctx: McpRequestContext): Server {
   // asks for the low-level one so tool registration stays explicit.
   const server = new Server(
     { name: MCP_SERVER_NAME, version: MCP_SERVER_VERSION },
-    { capabilities: { tools: {}, prompts: {} }, instructions: instructionsFor(canWriteOf(ctx), canReadMessagesOf(ctx)) }
+    { capabilities: { tools: {}, prompts: {} }, instructions: instructionsFor(canWriteOf(ctx), canReadMessagesOf(ctx), canUseTemplatesOf(ctx)) }
   );
 
-  server.setRequestHandler('tools/list', async () => ({ tools: toolsFor(canWriteOf(ctx), canReadMessagesOf(ctx)) }));
+  server.setRequestHandler('tools/list', async () => ({ tools: toolsFor(canWriteOf(ctx), canReadMessagesOf(ctx), canUseTemplatesOf(ctx)) }));
 
   // Prompts are text only: no tool and no database call (lib/mcp/prompts.ts).
   server.setRequestHandler('prompts/list', async () => ({ prompts: PROMPTS }));
@@ -94,6 +111,9 @@ export function createMcpServer(ctx: McpRequestContext): Server {
     ['add_todo', (args) => addTodo(atDigest(), args)],
     ['remove_todo', (args) => removeTodo(atDigest(), args)],
     ['restore_todo', (args) => restoreTodo(atDigest(), args)],
+    // checklist template tools: the database refuses them (read_only, reconnect_needed) unless this connection may use them
+    [TEMPLATE_TOOL_TEXT.list_checklist_templates.name, (args) => listChecklistTemplates(atDigest(), args)],
+    [TEMPLATE_TOOL_TEXT.attach_template.name, (args) => attachTemplate(atDigest(), args)],
   ]);
 
   server.setRequestHandler('tools/call', async (request) => {
