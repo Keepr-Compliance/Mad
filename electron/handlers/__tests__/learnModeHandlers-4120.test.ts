@@ -176,6 +176,16 @@ jest.mock("../../services/transactionService", () => {
   loaded.push("transactionService");
   return { __esModule: true, default: {} };
 });
+// The learn window (baselineRunner, bulkSample) ends at "now". The fixtures below are dated October 2026, so the
+// window is pinned to the day this suite was last verified; against the real clock they fall out of a 12-month
+// window from October 2027 on (BACKLOG-4243).
+jest.mock("../../utils/preferenceHelper", () => {
+  const actual = jest.requireActual("../../utils/preferenceHelper");
+  return {
+    ...actual,
+    computeEmailCacheSinceDate: (months: number) => actual.computeEmailCacheSinceDate(months, Date.parse("2026-12-17T00:00:00.000Z")),
+  };
+});
 
 process.env.SUPABASE_URL = "https://test.supabase.co";
 process.env.SUPABASE_ANON_KEY = "test-anon-key";

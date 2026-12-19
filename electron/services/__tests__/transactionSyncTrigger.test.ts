@@ -175,7 +175,9 @@ describe("ensureTransactionEmailsSynced", () => {
       id: "tx-1",
       user_id: "user-1",
       started_at: "2026-01-01T00:00:00.000Z",
-      closed_at: "2027-12-31T00:00:00.000Z", // far future → ongoing window (past-window gate won't fire)
+      // far future → ongoing window (past-window gate won't fire). The gate reads the real clock, so a near date
+      // would turn these tests red once it passes (BACKLOG-4243).
+      closed_at: "2099-12-31T00:00:00.000Z",
       contact_assignments: [{ contact_id: "c1" }],
     });
     mockGetEmailsByContactId.mockReturnValue(["agent@example.com"]);
@@ -237,7 +239,7 @@ describe("ensureTransactionEmailsSynced", () => {
    */
   it("COVERED window: no fetch, and auto-link runs with the ambiguous half queued", async () => {
     mockGetSyncState.mockReturnValue({
-      newest_cached_at: "2028-06-01T00:00:00.000Z", // covers reqEnd = end of Dec 31 2027 (closed_at; no buffer, BACKLOG-3910)
+      newest_cached_at: "2100-06-01T00:00:00.000Z", // covers reqEnd = end of Dec 31 2099 (closed_at; no buffer, BACKLOG-3910)
       oldest_cached_at: "2025-01-01T00:00:00.000Z",
     });
     const result = await ensureTransactionEmailsSynced({ transactionId: "tx-1", reason: "open" });
@@ -278,14 +280,14 @@ describe("ensureTransactionEmailsSynced", () => {
     ["approved", "sealed"],
   ])("C-R3d: a %s deal is skipped (%s) for every reason: no fetch, no auto-link", async (status, lockReason) => {
     mockGetSyncState.mockReturnValue({
-      newest_cached_at: "2028-06-01T00:00:00.000Z",
+      newest_cached_at: "2100-06-01T00:00:00.000Z",
       oldest_cached_at: "2025-01-01T00:00:00.000Z",
     });
     mockGetTxn.mockResolvedValue({
       id: "tx-1",
       user_id: "user-1",
       started_at: "2026-01-01T00:00:00.000Z",
-      closed_at: "2027-12-31T00:00:00.000Z",
+      closed_at: "2099-12-31T00:00:00.000Z",
       submission_status: status,
       contact_assignments: [{ contact_id: "c1" }],
     });
@@ -299,14 +301,14 @@ describe("ensureTransactionEmailsSynced", () => {
 
   it("C-R3d REVERSE: a needs_changes deal is swept as usual (covered path runs auto-link)", async () => {
     mockGetSyncState.mockReturnValue({
-      newest_cached_at: "2028-06-01T00:00:00.000Z",
+      newest_cached_at: "2100-06-01T00:00:00.000Z",
       oldest_cached_at: "2025-01-01T00:00:00.000Z",
     });
     mockGetTxn.mockResolvedValue({
       id: "tx-1",
       user_id: "user-1",
       started_at: "2026-01-01T00:00:00.000Z",
-      closed_at: "2027-12-31T00:00:00.000Z",
+      closed_at: "2099-12-31T00:00:00.000Z",
       submission_status: "needs_changes",
       contact_assignments: [{ contact_id: "c1" }],
     });
@@ -336,7 +338,7 @@ describe("triggerTransactionSyncInBackground (BACKLOG-1832)", () => {
       id: "tx-1",
       user_id: "user-1",
       started_at: "2026-01-01T00:00:00.000Z",
-      closed_at: "2027-12-31T00:00:00.000Z", // far future → ongoing (past-window gate won't fire)
+      closed_at: "2099-12-31T00:00:00.000Z", // far future → ongoing (past-window gate won't fire)
       contact_assignments: [{ contact_id: "c1" }],
     });
     mockGetEmailsByContactId.mockReturnValue(["agent@example.com"]);
@@ -490,7 +492,7 @@ describe("BACKLOG-1862: open-trigger past-window policy", () => {
 
   it("ongoing-window open + empty sync-state (migrated/v46) → syncs (not misread as fresh)", async () => {
     // closed_at far in future → reqEnd in future → ongoing → gate does not fire
-    mockGetTxn.mockResolvedValueOnce({ ...pastWindowTxn, closed_at: "2027-12-31T00:00:00.000Z" });
+    mockGetTxn.mockResolvedValueOnce({ ...pastWindowTxn, closed_at: "2099-12-31T00:00:00.000Z" });
     const r = await ensureTransactionEmailsSynced({ transactionId: "tx-1", reason: "open" });
     expect(r.ran).toBe(true);
     expect(r.windowsFetched).toBe(1); // empty state → full sweep
