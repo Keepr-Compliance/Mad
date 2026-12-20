@@ -569,6 +569,12 @@ def header(G, fname, what, locks):
 LOCKS_FIX = ('ROW EXCLUSIVE and row locks on the fixture rows it inserts (auth.users, users, organizations, organization_members, '
              'organization_plans, member_addons, cloud_autosave_settings, cloud_deals); the cloud_release_switches row (UPDATE): '
              'another writer of it, and every upload on this database, waits until the call ends.')
+# the timing call (and only it) states who waits on the switches row: the deal writer reads the row with a plain SELECT
+# (20261220110000:118), so an upload does not wait; the locking reader is the FOR SHARE in public.cloud_blob_erase_scrub
+_UPLOADS_WAIT = 'another writer of it, and every upload on this database, waits until the call ends.'
+assert LOCKS_FIX.count(_UPLOADS_WAIT) == 1
+LOCKS_FIX_T = LOCKS_FIX.replace(_UPLOADS_WAIT, 'another writer of it waits until the call ends, and so does public.cloud_blob_erase_scrub (it reads the row FOR SHARE); '
+                                'an upload does not wait on it (the deal writer reads it with a plain SELECT, @V1@:118).')
 LOCKS_APPLY = (LOCKS_FIX + ' After the migration copy runs: SHARE ROW EXCLUSIVE on cloud_messages and ACCESS EXCLUSIVE on '
                'cloud_message_links (every read and write of either table on this database waits until the call ends, at most 25 s).')
 
@@ -828,9 +834,9 @@ $timing4271sw$;
 -- (this transaction's update counter on cloud_message_links), rows_locked split into the synthetic links and the hosted
 -- test database's own NULL links, wal_bytes (the whole database's), database size at start and end, and the figures
 -- x{TIMING_FACTOR} labelled "{TIMING_LABEL}". Everything is undone by the final RAISE {RESULT}.
--- Bounds: statement_timeout 3 s for the guard, {TIMING_CAP} after the refusal check (SET LOCAL). A statement timeout is not
+-- Bounds: statement_timeout 3 s for the guard, 25 s for the refusal check, {TIMING_CAP} after it (all SET LOCAL). A statement timeout is not
 -- caught: it answers no JSON, which means no figure.
--- Locks until the call ends: {LOCKS_FIX} The synthetic inserts and the backfill: ROW EXCLUSIVE on cloud_messages and
+-- Locks until the call ends: {LOCKS_FIX_T.replace('@V1@', G.V1)} The synthetic inserts and the backfill: ROW EXCLUSIVE on cloud_messages and
 -- cloud_message_links, and a row lock on every link whose sort_at is NULL, the hosted test database's own included: an
 -- upload touching one of those links waits until the call ends (at most {TIMING_CAP}). No lock stronger than ROW EXCLUSIVE
 -- on any shared table; no schema change.
@@ -1089,8 +1095,8 @@ Every rolled-back call answers with one error: `{RESULT} {{json}}` (or a guard r
 | 11a | `two-session/dw4-s1-c.sql` and `two-session/dw4-s2-c.sql`, started together (s1 first) | s1 commits, s2 rolled back | THE RACE CONTROL. s1: `RACE_BLOCKED_SEEN {{"pair": "c", ...}}` (required); s2: `DW4_S2 {{"verdict": "CAUGHT", "overlap": true, "error": "23505 ...", "mutation": "MUTATION APPLIED check_then_insert {md5(muts['check_then_insert'][2])}"}}`. |
 | 12 | `two-session/dw4-teardown.sql` | commits | last row `DW4_TEARDOWN {{...}}`; no `DW4_TEARDOWN_REMAINDER`. |
 | 13 | `two-session/dw4-pre.sql` again | rolled back | `fixture_rows` all 0. |
-| 6a | `harness-sw-backfill-timing.sql` (AFTER step 7: variant (ii) between 13 and 14, before the rollback; variant (i) any time after 7; its own before-note, below) | rolled back; SENT ONCE; up to {TIMING_CAP} | `T1_backfill_timing` `{{measured: true, synthetic_messages: {TIMING_MSGS}, synthetic_links: {TIMING_LINKS}, rows_locked_synthetic: {TIMING_LINKS}, rows_locked_keepr_test_own, rows_locked, rows_filled = rows_locked, backfill_ms, wal_bytes, null_after: 0, production_estimate: {{label: "{TIMING_LABEL}", factor: {TIMING_FACTOR}, backfill_ms, rows_locked, wal_bytes}}}}`, plus `db_bytes_start`, `db_bytes_end`. The production backfill card carries `production_estimate` with its label, `rows_locked_keepr_test_own` beside it (the measured figures include those links), the no-upload check and the NULL/mismatch read-back SELECT. A refusal (`REFUSED, nothing written`: {G.V1} not in the ledger, column, trigger or writer absent, or {G.V2} present), `measured: false`, a `unit_error`, or a statement-timeout error with no JSON: no figure; do not cite it, do not re-send without a fix. Takes row locks only (no table-level lock stronger than ROW EXCLUSIVE; the static check in `gen.py` enforces it). |
-| 14 | `rollback-{G.V1}.sql` (variant ii; right after 13; its own before-note) | commits | no error. Undoes step 7: the deal writer back at `{G.WRITER_MD5}`, trigger, function and column dropped, ledger rows {G.V1} / {G.V2} removed. |
+| 6a | `harness-sw-backfill-timing.sql` (AFTER step 7: variant (ii) between 13 and 14, before the rollback; variant (i) after 7 and before {G.V2} is applied; its own before-note, below) | rolled back; SENT ONCE; up to {TIMING_CAP} | `T1_backfill_timing` `{{measured: true, synthetic_messages: {TIMING_MSGS}, synthetic_links: {TIMING_LINKS}, rows_locked_synthetic: {TIMING_LINKS}, rows_locked_keepr_test_own, rows_locked, rows_filled = rows_locked, backfill_ms, wal_bytes, null_after: 0, production_estimate: {{label: "{TIMING_LABEL}", factor: {TIMING_FACTOR}, backfill_ms, rows_locked, wal_bytes}}}}`, plus `db_bytes_start`, `db_bytes_end`. The production backfill card carries `production_estimate` with its label, `rows_locked_keepr_test_own` beside it (the measured figures include those links), the no-upload check and the NULL/mismatch read-back SELECT. A refusal (`REFUSED, nothing written`: {G.V1} not in the ledger, column, trigger or writer absent, or {G.V2} present), `measured: false`, a `unit_error`, or a statement-timeout error with no JSON: no figure; do not cite it, do not re-send without a fix. Takes row locks only (no table-level lock stronger than ROW EXCLUSIVE; the static check in `gen.py` enforces it). |
+| 14 | `rollback-{G.V1}.sql` (variant ii; right after 6a, or after 13 if 6a is skipped; its own before-note) | commits | no error. Undoes step 7: the deal writer back at `{G.WRITER_MD5}`, trigger, function and column dropped, ledger rows {G.V1} / {G.V2} removed. |
 | 15 | `readback-after-rollback-{G.V1}.sql` (variant ii) | rolled back (read only) | one row `READBACK_4271SW {{"pass": true, "writer_md5": "{G.WRITER_MD5}", "trigger_absent": true, "function_absent": true, "column_absent": true, "ledger_rows": []}}`. |
 
 **Step 7 leaves the hosted test database's ledger at {G.V1}.** Its ledger stops at 20261210100000 today, below the

@@ -633,20 +633,107 @@ def harness_files():
 
 TIMING_FILE = f'{REL}/harness-sw-backfill-timing.sql'
 TIMING_END = "  RAISE EXCEPTION 'M4271SW_RESULT %', r::text;\nEND\n$timing4271sw$;\n"
-# statements that take a table-level lock stronger than ROW EXCLUSIVE on a shared table, or that change the schema.
-# CREATE TEMP TABLE and CREATE FUNCTION pg_temp.* are allowed: they lock only this session's own temporary objects.
-TIMING_FORBIDDEN = [r'\bALTER\s+TABLE\b', r'\bLOCK\s+(TABLE\b|public\.)', r'\bCREATE\s+(UNLOGGED\s+)?TABLE\b',
-                    r'\bCREATE\s+(OR\s+REPLACE\s+)?(CONSTRAINT\s+)?TRIGGER\b', r'\bCREATE\s+(UNIQUE\s+)?INDEX\b',
-                    r'\bCREATE\s+(OR\s+REPLACE\s+)?FUNCTION\s+public\.', r'\bDROP\s+(TABLE|TRIGGER|FUNCTION|INDEX|COLUMN)\b',
-                    r'\bTRUNCATE\b', r'\$mig4271sw\$']
+# ALLOW-LIST of the statement kinds the timing call needs; anything else (CREATE POLICY, CLUSTER, REINDEX, REFRESH, ALTER ..,
+# COMMENT ON, LOCK, TRUNCATE, an unqualified CREATE FUNCTION, ...) is refused, listed or not. Allowed: SET LOCAL; SELECT / WITH;
+# DO blocks; CREATE TEMP TABLE .. ON COMMIT DROP; CREATE FUNCTION pg_temp.*; INSERT / UPDATE / DELETE on the named tables only;
+# the plpgsql statements inside DO / function bodies (PERFORM, EXECUTE, RAISE, RETURN, GET DIAGNOSTICS, IF / FOR / LOOP, END, :=);
+# RESET ROLE. A table-level lock stronger than ROW EXCLUSIVE on a shared table, or a schema change, needs a verb that is not here.
+TIMING_INSERT = {'auth.users', 'public.users', 'public.organizations', 'public.organization_members', 'public.organization_plans',
+                 'public.cloud_messages', 'public.cloud_message_links', 'pg_temp.sw_fx'}
+TIMING_UPDATE = {'public.cloud_autosave_settings', 'public.cloud_release_switches', 'public.cloud_message_links', 'pg_temp.sw_fx'}
+TIMING_DELETE = set()
+_WS = r'\s+'
+
+
+def _timing_stmt_ok(st, decl=False):
+    """None if the statement is allowed, else why not. st: one ;-separated segment, comments and literals masked"""
+    st = st.strip()
+    for _ in range(40):  # strip plpgsql lead-ins; the statement follows
+        m = re.match(r'(?is)(DO|DECLARE|BEGIN|ELSE|EXCEPTION|LOOP|THEN)\b\s*(.*)$', st)
+        if m:
+            decl = m.group(1).upper() == 'DECLARE' or (decl and m.group(1).upper() != 'BEGIN')
+            st = m.group(2).strip()
+            continue
+        m = re.match(r'(?is)WHEN\s+\w+(\s+OR\s+\w+)*\s+THEN\b\s*(.*)$', st)
+        if m:
+            st = m.group(2).strip()
+            continue
+        m = re.match(r'(?is)(IF|ELSIF)\b(.*)$', st)
+        if m:
+            rest, pos = m.group(2), 0
+            for t in re.finditer(r'\bTHEN\b', rest):
+                pre = rest[:t.start()]
+                if len(re.findall(r'(?i)\bCASE\b', pre)) <= len(re.findall(r'(?i)\bEND\b', pre)):
+                    pos = t.end()
+                    break
+            if not pos:
+                return 'IF without THEN'
+            st = rest[pos:].strip()
+            continue
+        m = re.match(r'(?is)(FOR|FOREACH)\b.*?\bLOOP\b\s*(.*)$', st)
+        if m:
+            st = m.group(2).strip()
+            continue
+        break
+    if decl:  # a declaration: name type [:= expr]
+        return None if re.match(r'(?is)[a-z_]\w*\s+\S', st) else 'not a declaration: ' + st[:60]
+    if st == '' or re.match(r'(?is)END(\s+(IF|LOOP|CASE))?$', st) or re.match(r'(?is)NULL$', st):
+        return None
+    if re.match(r'(?is)RESET\s+ROLE$', st):
+        return None
+    if re.match(r'(?is)SET\s+LOCAL\s+\w+', st):
+        return None
+    if re.match(r'(?is)(SELECT|WITH|PERFORM|RAISE|RETURN|GET\s+(STACKED\s+)?DIAGNOSTICS)\b', st):
+        return None
+    if re.match(r'(?is)[a-z_]\w*(\.\w+|\[[^\]]*\])*\s*:=', st):
+        return None
+    m = re.match(r'(?is)INSERT\s+INTO\s+([\w.]+)', st)
+    if m:
+        return None if m.group(1).lower() in TIMING_INSERT else 'INSERT into ' + m.group(1)
+    m = re.match(r'(?is)UPDATE\s+([\w.]+)', st)
+    if m:
+        return None if m.group(1).lower() in TIMING_UPDATE else 'UPDATE of ' + m.group(1)
+    m = re.match(r'(?is)DELETE\s+FROM\s+([\w.]+)', st)
+    if m:
+        return None if m.group(1).lower() in TIMING_DELETE else 'DELETE from ' + m.group(1)
+    if re.match(r'(?is)CREATE\s+(GLOBAL\s+|LOCAL\s+)?TEMP(ORARY)?\s+TABLE\b.*\bON\s+COMMIT\s+DROP\b', st):
+        return None
+    m = re.match(r'(?is)CREATE\s+(OR\s+REPLACE\s+)?FUNCTION\s+pg_temp\.\w+\s*\(.*?\)\s.*?\bAS\b\s*(.*)$', st)
+    if m:  # the body of a language sql function is a statement too; a plpgsql body starts with DECLARE / BEGIN
+        return _timing_stmt_ok(m.group(2))
+    m = re.match(r'(?is)EXECUTE\s+(.*)$', st)
+    if m:
+        arg = m.group(1).strip()
+        if re.match(r"(?is)[a-z_]\w*\s+INTO\b", arg):
+            return None  # EXECUTE <variable> INTO: the text it runs is a literal checked where it is passed
+        lit = re.match(r"(?is)(?:format\(\s*)?'S(\d+)'", arg)
+        return _timing_stmt_ok(_TIMING_LITS[int(lit.group(1))][1:-1].replace("''", "'")) if lit else _timing_stmt_ok(arg)
+    return 'statement kind not on the allow-list: ' + st[:60]
+
+
+_TIMING_LITS = []
 
 
 def timing_static(text):
-    """the timing call (send-list step 6a) takes row locks only, sets nothing beyond its transaction, and ends with the
-    unconditional outer RAISE that carries its answer and rolls everything back"""
-    for pat in TIMING_FORBIDDEN:
-        m = re.search(pat, text, re.I)
-        assert m is None, ('TIMING STATIC: forbidden statement in the timing call', pat, text[max(0, m.start() - 40):m.end() + 40])
+    """the timing call (send-list step 6a) runs only statement kinds on the allow-list (so it takes row locks only and changes
+    no schema), sets nothing beyond its transaction, and ends with the unconditional outer RAISE that carries its answer
+    and rolls everything back"""
+    assert '$mig4271sw$' not in text, 'TIMING STATIC: a migration copy in the timing call'
+    t = re.sub(r'/\*.*?\*/', ' ', text, flags=re.S)
+    t = re.sub(r'--[^\n]*', '', t)
+    del _TIMING_LITS[:]
+
+    def mask(m):
+        _TIMING_LITS.append(m.group(0))
+        return "'S%d'" % (len(_TIMING_LITS) - 1)
+    t = re.sub(r"'(?:[^']|'')*'", mask, t)
+    t = re.sub(r'\$[A-Za-z0-9_]*\$', ' ', t)  # dollar-quote tags: bodies are read as statements
+    decl = False
+    for seg in t.split(';'):
+        why = _timing_stmt_ok(seg, decl)
+        assert why is None, ('TIMING STATIC: statement not allowed in the timing call', why, ' '.join(seg.split())[:100])
+        s0 = seg.strip()
+        decl = bool(re.match(r'(?is)(DO\s+|CREATE\s+(OR\s+REPLACE\s+)?FUNCTION\s+pg_temp\..*?\bAS\s+)?DECLARE\b', s0)) or (decl and not re.match(r'(?is)BEGIN\b', s0))
     for m in re.finditer(r'^[ \t]*SET\s+(?!LOCAL\b)\S+', text, re.I | re.M):
         assert False, ('TIMING STATIC: a SET that outlives the transaction (SET LOCAL only)', m.group(0))
     m = re.search(r"set_config\([^;]*?,\s*false\s*\)", text, re.I)
@@ -697,6 +784,13 @@ def selftest(green_ok=False):
               ('the timing call with a table lock', lambda: timing_static(tt.replace(blk, 'LOCK TABLE public.cloud_message_links IN SHARE MODE;\n' + blk, 1)), True),
               ('the timing call with a trigger created', lambda: timing_static(tt.replace(blk, 'CREATE TRIGGER t AFTER UPDATE ON public.cloud_messages FOR EACH ROW EXECUTE FUNCTION f();\n' + blk, 1)), True),
               ('the timing call with a session SET', lambda: timing_static(tt.replace(blk, "SET statement_timeout = '0';\n" + blk, 1)), True),
+              ('the timing call with a CREATE POLICY', lambda: timing_static(tt.replace(blk, 'CREATE POLICY p ON public.cloud_messages USING (true);\n' + blk, 1)), True),
+              ('the timing call with a REFRESH MATERIALIZED VIEW', lambda: timing_static(tt.replace(blk, 'REFRESH MATERIALIZED VIEW public.mv;\n' + blk, 1)), True),
+              ('the timing call with a CLUSTER', lambda: timing_static(tt.replace(blk, 'CLUSTER cloud_message_links;\n' + blk, 1)), True),
+              ('the timing call with a REINDEX', lambda: timing_static(tt.replace(blk, 'REINDEX TABLE public.cloud_message_links;\n' + blk, 1)), True),
+              ('the timing call with an ALTER INDEX', lambda: timing_static(tt.replace(blk, 'ALTER INDEX public.i RENAME TO j;\n' + blk, 1)), True),
+              ('the timing call with an unqualified CREATE FUNCTION', lambda: timing_static(tt.replace(blk, 'CREATE FUNCTION f() RETURNS int LANGUAGE sql AS $f$ SELECT 1 $f$;\n' + blk, 1)), True),
+              ('the timing call with a COMMENT ON', lambda: timing_static(tt.replace(blk, "COMMENT ON TABLE public.cloud_messages IS 'x';\n" + blk, 1)), True),
               ('the timing call without its outer RAISE', lambda: timing_static(tt.replace(TIMING_END, "END\n$timing4271sw$;\n")), True),
               ('the timing call with its outer RAISE made conditional', lambda: timing_static(
                   tt.replace(TIMING_END, "  IF r ? 'never' THEN\n" + TIMING_END.replace('\nEND\n', '\n  END IF;\nEND\n'))), True),

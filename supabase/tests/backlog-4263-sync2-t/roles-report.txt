@@ -1864,7 +1864,7 @@ input 344d61f4885669c484e7d8bb02bf0e26 supabase/tests/backlog-4271-s3a/two-sessi
 input fdafeadbe198b677b7319472061e5e6f supabase/tests/backlog-4271-s3a/two-session/tv4a-teardown.sql
 input a866deb7ca8b92c193fca03b34beb400 supabase/tests/backlog-4271-s3a/two-session/tv4a-view-vs-set-s1.sql
 input 1f61ef4c5b808db98c5e278704bcc196 supabase/tests/backlog-4271-s3a/two-session/tv4a-view-vs-set-s2.sql
-input a5b68a26a16ec252049fd4d4c0437a6e supabase/tests/backlog-4271-sw/harness-sw-backfill-timing.sql
+input c2e001f7f16d3739c811163eb88261b8 supabase/tests/backlog-4271-sw/harness-sw-backfill-timing.sql
 input ed429cba8f9524c659aba9f607bd44b3 supabase/tests/backlog-4271-sw/harness-sw-controls.sql
 input 419594ed822752fadf124087529d8d24 supabase/tests/backlog-4271-sw/harness-sw-fixtures.sql
 input 258be02a5a6b53b1a6b4b8d16bc22c48 supabase/tests/backlog-4271-sw/harness-sw-mut-1.sql
