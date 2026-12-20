@@ -101,6 +101,9 @@ describe('migration 20261217120000 (approval page version 3)', () => {
     for (const f of later) {
       const t = read(`${MIGDIR}/${f}`);
       for (const [name] of PINNED) expect([f, new RegExp(`FUNCTION public\\.${name}\\(`).test(t)]).toEqual([f, false]);
+      // BACKLOG-4276 PR-3: the one later bump, 3 -> 4 (the team wording; claims 007dc7dc, 3b820590), refusing unless 3 —
+      // its guard is checked in team-readers-4276.test.ts; every other later migration still must not set the version
+      if (f === '20261220170000_backlog_4276_team_wording.sql') continue;
       expect([f, /notice_version\s*=/.test(t)]).toEqual([f, false]);
     }
   });

@@ -444,7 +444,10 @@ DO_TAGS = {'20261118100000': ('$chk4263$',), '20261118110000': ('$precheck4263$'
            '20261220150000': ('$pre4276t1$', '$scope4276t1$', '$post4276t1$'),
            # 20261220160000 (BACKLOG-4276 T2): pre-check (_mcp_enter at the T1 body, eleven dependencies, objects absent, the
            # tool CHECK, no organization_id column), the tool CHECK's drop, post-check
-           '20261220160000': ('$pre4276t2$', '$chk4276t2$', '$post4276t2$')}
+           '20261220160000': ('$pre4276t2$', '$chk4276t2$', '$post4276t2$'),
+           # 20261220170000 (BACKLOG-4276 PR-3): pre-check (exchange and claim at 20261220100000's bodies, three dependencies,
+           # the notice-version trigger, no team column, version 3), the bump (version 3 only), post-check
+           '20261220170000': ('$pre4276t3$', '$bump4276t3$', '$post4276t3$')}
 # data values a migration sets and its post-check pins (one row of a settings table; no personal data): version -> [(name, value)]
 DATA_SET = {'20261123150000': [('mcp_settings.notice_version', '2')],
             # BACKLOG-4266: the notice row the exchange must write passes the notice table's provider CHECK for every
@@ -455,6 +458,8 @@ DATA_SET = {'20261123150000': [('mcp_settings.notice_version', '2')],
             '20261209100000': [('turn-off byte threshold set', 'true'), ('turn-off row threshold set', 'true')],
             # BACKLOG-4284 PR-5: approval page version 3 (the template tools' consent gate)
             '20261217120000': [('mcp_settings.notice_version', '3')],
+            # BACKLOG-4276 PR-3: approval page version 4, the team wording (claims 007dc7dc, 3b820590)
+            '20261220170000': [('mcp_settings.notice_version', '4')],
             # BACKLOG-4276 T1: the plan key ai_team_tools exists, default 'false', with no plan row (off everywhere)
             '20261220150000': [('feature ai_team_tools default and plan rows', 'false/false')]}
 _PROVIDER_CHECK = lambda t: (f"(SELECT string_agg(pg_catalog.pg_get_constraintdef(k.oid)::text, ' & ' ORDER BY pg_catalog.pg_get_constraintdef(k.oid)::text) "
@@ -1390,20 +1395,20 @@ NAMED_FINALS = [('final-249', '20261123180000'), ('final-m1', '20261203100000'),
                 ('final-4273r', '20261207100000'), ('final-s3a1', '20261209100000'), ('final-s3a2', '20261209110000'),
                 ('final-4268', '20261210100000'), ('final-4284r', '20261217100000'), ('final-4284w', '20261217110000'),
                 ('final-4284c', '20261217120000'), ('final-s3b1', '20261220100000'), ('final-4276t1', '20261220150000'),
-                ('final-4276t2', '20261220160000')]
+                ('final-4276t2', '20261220160000'), ('final-4276t3', '20261220170000')]
 FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45895b40c95b8f7524e047f',
           'final-m1': '53e349bb6303df75e7f900291de287b6', 'final-m2': 'a57eb4d59ec1b591e9e79f00b247188f',
           'final-4273r': '56a66fc967dd610b9b32d32f069efddf', 'final-s3a1': '4099e0084fa460f38d8e52c3dc2f5716',
           'final-s3a2': '9df1362dbb368a7626509de6663341b9', 'final-4268': '5d92fe7a58188dc60198d71af9fb3e16',
           'final-4284r': 'b4f1acf6b2e1a19532f44844a4c986cf', 'final-4284w': 'cef2c597ef44a9e156dc0c998cc7cc33',
           'final-4284c': 'f742cf9b8ee98987a678150ddd578c84', 'final-s3b1': 'db83110b34a76c712c5bbd27fe5e6c3b',
-          'final-4276t1': '768fe92fd5554fb9d7f46bfc80b576ac'}
+          'final-4276t1': '768fe92fd5554fb9d7f46bfc80b576ac', 'final-4276t2': '38e99572e4b7d6ea422dd0fca439fe6e'}
 FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final-m1.', 'final-m2': 'the named final final-m2.',
               'final-4273r': 'the named final final-4273r.', 'final-s3a1': 'the named final final-s3a1.',
               'final-s3a2': 'the named final final-s3a2.', 'final-4268': 'the named final final-4268.', 'final-s3b1': 'the named final final-s3b1.',
               'final-4284r': 'the named final final-4284r.', 'final-4284w': 'the named final final-4284w.',
               'final-4284c': 'the named final final-4284c.', 'final-4276t1': 'the named final final-4276t1.',
-              'final-4276t2': 'the named final final-4276t2.'}
+              'final-4276t2': 'the named final final-4276t2.', 'final-4276t3': 'the named final final-4276t3.'}
 assert [n for n, _ in NAMED_FINALS][0] == F249 and [l for _, l in NAMED_FINALS] == sorted({l for _, l in NAMED_FINALS})
 assert NAMED_FINALS[-1][1] == VERSIONS[-1], ('the last named final does not cover the highest version; append a final', VERSIONS[-1])
 assert set(FROZEN) == {'final'} | {n for n, l in NAMED_FINALS if l < VERSIONS[-1]}, 'every final below the highest version is frozen'
