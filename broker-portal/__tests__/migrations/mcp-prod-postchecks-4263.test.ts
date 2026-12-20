@@ -300,13 +300,15 @@ describe('BACKLOG-4263 production post-checks', () => {
     const defined = bodies(MIG.get(v)!);
     const pins = pinned(pc);
     // a schedule-only migration defines no function; its post-check pins the cron job instead. A migration that only
-    // revokes table privileges (BACKLOG-4265) pins the grants of the relations it names. A rows-only migration (named in
-    // ROWS_ONLY) has nothing but its own DO block after lock_timeout; its post-check pins its ledger row.
+    // revokes table privileges (BACKLOG-4265) pins the grants of the relations it names. A migration that only sets a
+    // setting (BACKLOG-4284 PR-5: mcp_settings.notice_version 2 -> 3) pins the value it sets. A rows-only migration (named
+    // in ROWS_ONLY) has nothing but its own DO block after lock_timeout; its post-check pins its ledger row.
     if (v in ROWS_ONLY) {
       expect(defined.size).toBe(0);
       expect(rowsOnlyStatements(MIG.get(v)!)).toEqual(["SET LOCAL lock_timeout = '3s'", 'DO']);
       expect(pc).toContain(`SELECT 'ledger row ' || l.version, 'ledger row', 'true',`);
-    } else if (defined.size === 0) expect(cte(pc, 'job(name, want)').length + cte(pc, 'rx(name, src, role, want, kind)').length).toBeGreaterThan(0);
+    } else if (defined.size === 0)
+      expect(cte(pc, 'job(name, want)').length + cte(pc, 'rx(name, src, role, want, kind)').length + cte(pc, 'dat(name, want)').length).toBeGreaterThan(0);
     else expect(defined.size).toBeGreaterThan(0);
     expect([...pins.keys()].sort()).toEqual([...defined.keys()].sort());
     for (const [name, body] of defined) expect(`${name} ${pins.get(name)}`).toBe(`${name} ${md5(body)}`);
@@ -404,7 +406,8 @@ describe('BACKLOG-4263 production post-checks', () => {
     expect(c).not.toMatch(new RegExp(WRITE.source, 'i'));
     expect(c).not.toMatch(/\b(EXECUTE|PERFORM|BEGIN|COMMIT|RESET|MERGE)\b/i);
     expect(c).not.toContain('$');
-    expect(pc).not.toMatch(/count\s*\(/i);
+    // word start: a function name ending in ...account( (BACKLOG-4271 _mcp_scope_account()) is not a count(
+    expect(pc).not.toMatch(/\bcount\s*\(/i);
     expect(pc).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
     expect(pc).not.toMatch(/@[a-z0-9-]+\.[a-z]/i);
     expect(c.trim()).toMatch(/^WITH\b/);
@@ -423,7 +426,7 @@ describe('BACKLOG-4263 production post-checks', () => {
     const isReport = (kind: string): boolean => report.includes(kind);
     const fx = cte(pc, 'fx(sig, role, want, kind)');
     const rx = cte(pc, 'rx(name, src, role, want, kind)');
-    if (!(k in ROWS_ONLY)) expect(fx.length + rx.length + cte(pc, 'job(name, want)').length).toBeGreaterThan(0);
+    if (!(k in ROWS_ONLY)) expect(fx.length + rx.length + cte(pc, 'job(name, want)').length + cte(pc, 'dat(name, want)').length).toBeGreaterThan(0);
     for (const [sig, role, , kind] of fx) {
       if (API.includes(role)) expect(`${sig} ${role} ${isReport(kind)}`).toBe(`${sig} ${role} false`);
     }

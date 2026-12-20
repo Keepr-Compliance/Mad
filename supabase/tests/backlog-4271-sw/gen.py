@@ -313,8 +313,8 @@ def migration():
 --   cloud_messages, per row, only when the message's coalesce(sent_at, received_at, created_at) changed. It sets that
 --   message's links' sort_at in every deal, skipping links already at the new value, and changes nothing else on them
 --   (no version, no updated_at). It serves the two writers that change a message's times: the deal writer (above) and
---   the scope writer cloud_upsert_scope_messages (not changed here; its body is pinned by the pre-check).
--- Not changed: cloud_upsert_scope_messages (no shipped caller; it keeps its skeleton insert and update).
+--   the scope writer of 20261209110000 (not changed here; its body is pinned by the pre-check).
+-- Not changed: the scope writer (no shipped caller; it keeps its skeleton insert and update).
 -- Lock order: cloud_messages (CREATE TRIGGER: SHARE ROW EXCLUSIVE), then cloud_message_links (ADD COLUMN: ACCESS
 --   EXCLUSIVE, metadata only), then the writer's pg_proc row; the same order the writers lock rows in (messages, then
 --   links). Held until commit. lock_timeout 3s first: a running upload makes this migration fail whole, not wait.
@@ -588,6 +588,15 @@ def mutant_statements():
     b = patch(new_body, "  ON CONFLICT (owner_user_id, source_install_id, channel_kind, local_message_id) DO NOTHING;     /*MSG:keyorder_insert*/\n",
               "  ;                                                                                               /*MUT:plain_insert*/\n", 'mut dw4')
     out['plain_insert'] = ('writer', _swap_body(new_stmt, new_body, b), b)
+    # DW-4 (two sessions, the race control): check-then-insert in place of the conflict arm. One session alone never
+    # inserts a key that exists (its NOT EXISTS sees it); only a second session's uncommitted insert of the same key is
+    # invisible to the check, and the unique index then raises 23505 once that session commits.
+    b = patch(new_body, "   ORDER BY k.kind, k.local_id\n"
+                        "  ON CONFLICT (owner_user_id, source_install_id, channel_kind, local_message_id) DO NOTHING;     /*MSG:keyorder_insert*/\n",
+              "   WHERE NOT EXISTS (SELECT 1 FROM public.cloud_messages x WHERE x.owner_user_id = v_uid AND x.source_install_id = p_source_install_id\n"
+              "                       AND x.channel_kind = k.kind AND x.local_message_id = k.local_id)            /*MUT:check_then_insert*/\n"
+              "   ORDER BY k.kind, k.local_id;\n", 'mut dw4 race')
+    out['check_then_insert'] = ('writer', _swap_body(new_stmt, new_body, b), b)
     # L-C3: no trigger
     out['no_trigger'] = ('drop', f'DROP TRIGGER {TRG} ON public.cloud_messages;\n', None)
     # L-C6: the trigger rewrites every link of the message, the one the writer has just written included

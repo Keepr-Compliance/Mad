@@ -21,8 +21,8 @@
 --   cloud_messages, per row, only when the message's coalesce(sent_at, received_at, created_at) changed. It sets that
 --   message's links' sort_at in every deal, skipping links already at the new value, and changes nothing else on them
 --   (no version, no updated_at). It serves the two writers that change a message's times: the deal writer (above) and
---   the scope writer cloud_upsert_scope_messages (not changed here; its body is pinned by the pre-check).
--- Not changed: cloud_upsert_scope_messages (no shipped caller; it keeps its skeleton insert and update).
+--   the scope writer of 20261209110000 (not changed here; its body is pinned by the pre-check).
+-- Not changed: the scope writer (no shipped caller; it keeps its skeleton insert and update).
 -- Lock order: cloud_messages (CREATE TRIGGER: SHARE ROW EXCLUSIVE), then cloud_message_links (ADD COLUMN: ACCESS
 --   EXCLUSIVE, metadata only), then the writer's pg_proc row; the same order the writers lock rows in (messages, then
 --   links). Held until commit. lock_timeout 3s first: a running upload makes this migration fail whole, not wait.

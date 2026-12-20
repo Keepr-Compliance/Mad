@@ -1,5 +1,7 @@
 /**
- * Texts served from one registry (BACKLOG-4272). All seven were approved by the owner on 2026-12-11.
+ * Texts served from one registry (BACKLOG-4272). The first seven were approved by the owner on 2026-12-11; the
+ * BACKLOG-4284 PR-5 approval-page sentence (CONSENT-3) on 2026-12-20. The eight BACKLOG-4284 entries (T-1..T-8) are
+ * not approved yet.
  *
  * Each entry is the text, shown where `servedAt` says, read from here and nowhere else
  * (the served place imports the entry; the literal exists only in this file).
@@ -28,6 +30,17 @@ export const PENDING_WORDING: {
   readonly move_email_if_you: PendingText;
   readonly move_email_if_not_you: PendingText;
   readonly notice_late: PendingText;
+  // BACKLOG-4284: the error texts of the checklist template tools, NOT approved yet
+  readonly reconnect_needed: PendingText;
+  readonly template_list_invalid_input: PendingText;
+  readonly template_list_too_large: PendingText;
+  readonly template_attach_invalid_input: PendingText;
+  readonly template_attach_not_found: PendingText;
+  readonly template_attach_too_large: PendingText;
+  readonly template_read_only: PendingText;
+  readonly template_busy: PendingText;
+  // BACKLOG-4284 PR-5: the approval page's template sentence, approved by the owner on 2026-12-20
+  readonly consent_v3_templates: PendingText;
 } = {
   computer_not_active: {
     id: 'P1',
@@ -73,6 +86,63 @@ export const PENDING_WORDING: {
     id: 'N-LATE',
     servedAt: 'lib/email/templates/notice-late.ts noticeLateLine (first line of a late connect or move e-mail)',
     text: 'This notice is late: it could not be sent when it happened.',
+    approved: true,
+  },
+  // BACKLOG-4284 PR-3: served by list_checklist_templates and attach_template. Pending the owner's approval.
+  reconnect_needed: {
+    id: 'T-1',
+    servedAt: 'lib/mcp/tools/text.ts TOOL_MESSAGES.reconnect_needed (list_checklist_templates and attach_template refused for a connection approved on an older approval-page version)',
+    text: 'This connection was approved before checklist templates were added. To use them, reconnect Keepr in your AI app.',
+    approved: false,
+  },
+  template_list_invalid_input: {
+    id: 'T-2',
+    servedAt: 'lib/mcp/tools/text.ts TEMPLATE_TOOL_MESSAGES.list_invalid_input (list_checklist_templates: arguments refused)',
+    text: 'That request was not valid. Check the cursor and include_items in the tool description.',
+    approved: false,
+  },
+  template_list_too_large: {
+    id: 'T-3',
+    servedAt: 'lib/mcp/tools/text.ts TEMPLATE_TOOL_MESSAGES.list_too_large (list_checklist_templates: answer too large)',
+    text: 'That answer is too large. Call it again without include_items.',
+    approved: false,
+  },
+  template_attach_invalid_input: {
+    id: 'T-4',
+    servedAt: 'lib/mcp/tools/text.ts TEMPLATE_TOOL_MESSAGES.attach_invalid_input (attach_template: arguments refused, or a template with no items)',
+    text: 'That request was not valid. Check the deal_id and the template_id.',
+    approved: false,
+  },
+  template_attach_not_found: {
+    id: 'T-5',
+    servedAt: 'lib/mcp/tools/text.ts TEMPLATE_TOOL_MESSAGES.attach_not_found (attach_template: deal or template unknown or not usable)',
+    text: 'No saved deal or checklist template with that id.',
+    approved: false,
+  },
+  template_attach_too_large: {
+    id: 'T-6',
+    servedAt: 'lib/mcp/tools/text.ts TEMPLATE_TOOL_MESSAGES.attach_too_large (attach_template: more items than can be added)',
+    text: 'That checklist template has more items than can be added here. Nothing was added.',
+    approved: false,
+  },
+  template_read_only: {
+    id: 'T-7',
+    servedAt: 'lib/mcp/tools/text.ts TEMPLATE_TOOL_MESSAGES.read_only (both template tools on a connection that cannot change todos)',
+    text: 'This connection can only read from Keepr. It cannot add checklists.',
+    approved: false,
+  },
+  template_busy: {
+    id: 'T-8',
+    servedAt: 'lib/mcp/tools/text.ts TEMPLATE_TOOL_MESSAGES.busy (attach_template: the deal is busy)',
+    text: 'Keepr is saving other changes to this deal right now. Try again in a few seconds.',
+    approved: false,
+  },
+  // BACKLOG-4284 PR-5: added to the approval page's write wording (version 3), right after the todo sentence. Approved by
+  // the owner on 2026-12-20.
+  consent_v3_templates: {
+    id: 'CONSENT-3',
+    servedAt: 'lib/mcp/account/messages.ts CONSENT_V3.write.scope (approval page version 3, write grant, after the todo sentence)',
+    text: 'It can see the checklist templates you can use and add one to a deal as a new checklist.',
     approved: true,
   },
 };

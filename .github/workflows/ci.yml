@@ -1497,6 +1497,9 @@ jobs:
               negative "$T/backlog-4284/gen.py" selftest --control-green-ok
               gate "$T/backlog-4284/build.py" selftest
               negative "$T/backlog-4284/build.py" selftest --control-green-ok
+              # BACKLOG-4284 PR-5: the C9b answer judge on planted answers (build.py check above covers the call file)
+              gate "$T/backlog-4284/build_pr5.py" selftest
+              negative "$T/backlog-4284/build_pr5.py" selftest --control-green-ok
               # BACKLOG-4271 S3-A part 1 (migration 20261209100000): check, selftest, negative control (about 2 s locally)
               gate "$T/backlog-4271-s3a/gen.py" check
               gate "$T/backlog-4271-s3a/gen.py" selftest
@@ -1505,6 +1508,10 @@ jobs:
               gate "$T/backlog-4271-s3a/gen3b.py" check
               gate "$T/backlog-4271-s3a/gen3b.py" selftest
               negative "$T/backlog-4271-s3a/gen3b.py" selftest --control-green-ok
+              # BACKLOG-4271 S3-B part 1 (migration 20261220100000): check --release, selftest, negative control (about 2 s locally)
+              gate "$T/backlog-4271-s3a/gen4a.py" check --release
+              gate "$T/backlog-4271-s3a/gen4a.py" selftest
+              negative "$T/backlog-4271-s3a/gen4a.py" selftest --control-green-ok
               # BACKLOG-4271 S3-A pre-sitting kit and PR-0 volume kit: check, selftest, negative control
               gate "$T/backlog-4271-s3a-vol/gen.py" check
               gate "$T/backlog-4271-s3a-vol/gen.py" selftest

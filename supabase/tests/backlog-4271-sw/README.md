@@ -7,7 +7,7 @@ order below, one at a time, each at most once per before-note.
 - `python3 -I gen.py check`: every generated file is current. `python3 -I gen.py selftest` (and `--control-green-ok`,
   which must exit 1): planted bases and patches stop the generator; the build and every mutant differ.
 - `python3 -I gen.py md5`: body md5s. Writer: base `59c5fa90b6ddf25d566e210503b4faac`, new `9112f6b4865360cc19fd6c2f988839fc`; trigger function
-  `134185cc27efc0159be3fd32e0e39a1c`. Migration file md5 `bc3d1f734643818948635923805af904`.
+  `134185cc27efc0159be3fd32e0e39a1c`. Migration file md5 `86234537d428a1dc5c36b7e14e994f3f`.
 
 ## Send list (hosted test database, `kt-sql`), with the expected answer
 
@@ -22,13 +22,29 @@ Every rolled-back call answers with one error: `M4271SW_RESULT {json}` (or a gua
 | 4 | `harness-sw-mut-1.sql` | rolled back | `sentinel_build.pass_all: true`; `DW1_vs_skeleton_back` CAUGHT; `DW2_vs_upsert_bypass` CAUGHT. |
 | 5 | `harness-sw-mut-2.sql` | rolled back | `sentinel_build.pass_all: true`; `DW3_vs_raw_rows` CAUGHT; `LC3_vs_no_trigger` CAUGHT. |
 | 6 | `harness-sw-mut-3.sql` | rolled back | `sentinel_build.pass_all: true`; `LC6_vs_every_link` CAUGHT; `LVER_vs_bump_version` CAUGHT. |
-| 7 | apply `supabase/migrations/20261220110000_backlog_4271_upload_single_write.sql` on the hosted test database (committed; the lane's apply step, its own before-note) | commits | the post-check raises nothing. Needed before 8-13. |
+| 6a | `harness-sw-backfill-timing.sql` | rolled back; SENT ONCE; up to 120s | `T1_backfill_timing` `{measured: true, synthetic_links: 120000, synthetic_messages: 35000, null_before, rows_locked, backfill_ms, wal_bytes, null_after: 0}`. The production backfill card carries `backfill_ms`, `rows_locked` and `wal_bytes` from this answer. `measured: false` or a `unit_error`: no figure; do not cite it, do not re-send without a fix. Needs the old writer (send before 7, or after 15). Holds SHARE ROW EXCLUSIVE on cloud_messages and ACCESS EXCLUSIVE on cloud_message_links for the whole call: every upload on the hosted test database waits up to 120s. |
+| 7 | apply `supabase/migrations/20261220110000_backlog_4271_upload_single_write.sql` on the hosted test database (committed; the lane's apply step, its own before-note) | commits | the post-check raises nothing. Needed before 8-13. Variant (ii) only (below); in variant (i) the four earlier versions are applied first. |
 | 8 | `two-session/dw4-pre.sql` | rolled back | `DW4_PRE` `writer_is_new: true`, `trigger: true`, switches `messages_upload: true`, `fixture_rows` all 0, `other_client_backends: 0`. |
 | 9 | `two-session/dw4-setup.sql` | commits | last row `DW4_SETUP {"deals": 2, ...}`. |
 | 10 | `two-session/dw4-s1-p.sql` and `two-session/dw4-s2-p.sql`, started together (s1 first) | s1 commits, s2 rolled back | s1: `RACE_BLOCKED_SEEN {"pair": "p", ...}`; s2: `DW4_S2 {"verdict": "PASS", "status": "applied", "messages": 1, "links_on_d2": 1, "error": null}`. |
-| 11 | `two-session/dw4-s1-m.sql` and `two-session/dw4-s2-m.sql`, started together (s1 first) | s1 commits, s2 rolled back | s1: `RACE_BLOCKED_SEEN {"pair": "m", ...}`; s2: `DW4_S2 {"verdict": "CAUGHT", "error": "23505 ...", "mutation": "MUTATION APPLIED plain_insert eecd108b964bcf0eda234816a8c64e23"}`. |
+| 11 | `two-session/dw4-s1-m.sql` and `two-session/dw4-s2-m.sql`, started together (s1 first) | s1 commits, s2 rolled back | s1: `RACE_BLOCKED_SEEN {"pair": "m", ...}`; s2: `DW4_S2 {"verdict": "CAUGHT", "error": "23505 ...", "mutation": "MUTATION APPLIED plain_insert eecd108b964bcf0eda234816a8c64e23"}`. Shows only that the harness can see a 23505 in session 2: NOT the race control. |
+| 11a | `two-session/dw4-s1-c.sql` and `two-session/dw4-s2-c.sql`, started together (s1 first) | s1 commits, s2 rolled back | THE RACE CONTROL. s1: `RACE_BLOCKED_SEEN {"pair": "c", ...}` (required); s2: `DW4_S2 {"verdict": "CAUGHT", "overlap": true, "error": "23505 ...", "mutation": "MUTATION APPLIED check_then_insert f143e608e5437eb9cbda6d4cfdb40315"}`. |
 | 12 | `two-session/dw4-teardown.sql` | commits | last row `DW4_TEARDOWN {...}`; no `DW4_TEARDOWN_REMAINDER`. |
 | 13 | `two-session/dw4-pre.sql` again | rolled back | `fixture_rows` all 0. |
+| 14 | `rollback-20261220110000.sql` (variant ii; right after 13; its own before-note) | commits | no error. Undoes step 7: the deal writer back at `59c5fa90b6ddf25d566e210503b4faac`, trigger, function and column dropped, ledger rows 20261220110000 / 20261220120000 removed. |
+| 15 | `readback-after-rollback-20261220110000.sql` (variant ii) | rolled back (read only) | one row `READBACK_4271SW {"pass": true, "writer_md5": "59c5fa90b6ddf25d566e210503b4faac", "trigger_absent": true, "function_absent": true, "column_absent": true, "ledger_rows": []}`. |
+
+**Step 7 leaves the hosted test database's ledger at 20261220110000.** Its ledger stops at 20261210100000 today, below the
+unapplied 20261217100000, 20261217110000, 20261217120000 and 20261220100000. A row at 20261220110000 above them makes the
+BACKLOG-4284 rollbacks (`rollback-20261217*.sql`) refuse there. The lane chooses one variant before step 7:
+
+- **Variant (i), ledger kept in order:** apply 20261217100000, 20261217110000, 20261217120000 and 20261220100000 on the
+  hosted test database first (each the owning lane's apply step and before-note), then 7-13. 14-15 optional: without
+  them 20261220110000 stays applied, and every upload on the hosted test database runs the new writer from step 7 on.
+- **Variant (ii), undone after the sitting:** 7-13, then 14 and 15 at once. The window in which every upload on the
+  hosted test database runs the new writer (and the trigger fires on every message time change) is step 7 to step 14.
+  `rollback-20261220110000.sql` refuses if any version above 20261220120000 is in the ledger, so no other lane applies a later version
+  inside that window.
 
 Session 1 that never sees session 2 blocked raises `RACE_BLOCK_NOT_SEEN` and commits nothing: NO RESULT, re-run that pair
 only. A session 2 with `overlap: false` is NO RESULT.
@@ -40,7 +56,7 @@ only. A session 2 with `overlap: false` is NO RESULT.
 | DW-1 | a fresh upload of 50 new messages: inserts 50 / updates 0 on messages and on links (this transaction's counters) | `skeleton_back`: the 20261203100000 body | the double write itself |
 | DW-2 | the old writer and the new writer give identical answers and identical stored rows (every column but ids and sort_at) over eight cases: a key twice, two deals, unchanged re-sync, stale base, link removed and restored, tombstone, review-queue row, text without a thread key | `upsert_bypass`: the link written by `ON CONFLICT DO UPDATE`, never through `_cloud_row_status` | a single upsert that skips the applied / unchanged / conflict decision (stale base and unchanged rows answer `applied`) |
 | DW-3 | refused rows and accepted rows in one call: refused answers as before, no message row for a refused key, inserts 2 / updates 0 | `raw_rows`: the key-order insert reads every row, refused ones included | refusal moved after the insert (an invalid time fails the whole call; a review-queue row leaves a message) |
-| DW-4 | two sessions write the same new message to two deals: no 23505, no deadlock, one message, one link each | `plain_insert`: the key-order insert without its conflict arm | an insert that assumes no other upload holds the key |
+| DW-4 | two sessions write the same new message to two deals: no 23505, no deadlock, one message, one link each | `check_then_insert` (the race control, pair c): `WHERE NOT EXISTS` in place of the conflict arm; `plain_insert` (pair m): the conflict arm removed, which only shows the harness can see a 23505 in session 2 | an insert that checks for the key first and so misses another upload's uncommitted insert |
 | L-C3 | every link's sort_at equals its message's coalesce(sent_at, received_at, created_at) after writes through the real deal writer and the real scope writer; five pinned links moved | `no_trigger`: the trigger dropped | a writer that sets the key only on the link it writes; other deals' links keep the old key |
 | L-C6 | write counts per step: new on D1, same on D2, content change, time change (time change: 10 writer link updates + 10 trigger updates, no more) | `every_link`: the trigger without its `sort_at IS DISTINCT FROM` filter | a trigger that rewrites the link the writer has just written (an extra non-HOT write per link once the index exists) |
 | L-VER | a time change through the deal writer and through the scope writer leaves every column of the other deal's links but sort_at unchanged (version, updated_at, hash, state) | `bump_version`: the trigger bumps version and updated_at | a trigger that makes a derived key look like a desktop change (a version bump answers `conflict` to the next stale base) |
@@ -54,6 +70,7 @@ Mutant bodies (md5 read back from `pg_proc` before the control runs):
 | `upsert_bypass` | writer | `74c075e7814eed7b404f8c41efebccdb` |
 | `raw_rows` | writer | `e66ddd1369b5273ffdc54ab8245a6283` |
 | `plain_insert` | writer | `eecd108b964bcf0eda234816a8c64e23` |
+| `check_then_insert` | writer | `f143e608e5437eb9cbda6d4cfdb40315` |
 | `no_trigger` | drop | `trigger absent` |
 | `every_link` | trigger | `d6a9162c3f762f477894722620d91b20` |
 | `bump_version` | trigger | `58f1b6e35246093f228f57f17985d4b8` |
@@ -65,26 +82,41 @@ Known limits, stated before any run:
 - **The trigger's WHEN clause is not covered by L-C6.** Removing it makes the trigger run on every content update, but the
   `sort_at IS DISTINCT FROM` filter then updates nothing, so no counter moves. The WHEN clause saves a function call, not a
   write.
-- **DW-4's mutant is not the plan's.** The plan named "drop the message FOR UPDATE". Read against the code, that mutant
-  should stay green: the deal row lock (`FOR NO KEY UPDATE`) already serialises two uploads to one deal, and two uploads
-  to different deals never write the same link; the message insert has its own conflict arm. Not run. `plain_insert` is
-  the wrong build that two sessions can show.
+- **DW-4's mutant is not the plan's.** The plan named "drop the message FOR UPDATE". That mutant is vacuous: the
+  key-order lock (`MSG:keyorder_lock`) already holds every accepted message of the call, in key order, before the per-row
+  loop, so the per-row `FOR UPDATE` only re-takes a lock already held. Not run. `check_then_insert` is the race control:
+  one session alone never inserts an existing key (its check sees it), so only the overlap of pair c turns it red.
+  `plain_insert` raises 23505 on any existing key with no overlap at all (DW-2 kills it single-session); pair m only
+  shows the harness can see a 23505 in session 2. `check_then_insert` is run in pair c only, not single-session.
+- **No control covers a key-order lock regression** (a deadlock on two existing messages sent in opposite row order to
+  two deals). The lock statement is today's except the accepted-only filter. Recorded, not required.
+- **The backfill fails closed under a concurrent upload; it does not absorb one.** An upload that fills a NULL key
+  between its count and its UPDATE makes `updated <> NULL before` and it raises; an upload touching two or more old
+  links can deadlock with it (the backfill locks links in table order with no message lock), and either side may be the
+  victim. Both roll back whole. Nothing but the operator enforces "no upload running". The migration's own header
+  sentence "or is seen whole by it" overstates this.
+- **The timing run (6a) times synthetic rows.** Messages and links are inserted directly with triggers off; the WAL
+  figure is the whole database's during the backfill.
 - **None of these files has been run.** Their mutations are specified, not yet proven to turn red.
 
 ## Files
 
 | File | md5 |
 |---|---|
-| `harness-sw-controls.sql` | `d5c03e44a6d17613c2610ae81a0ac0a0` |
+| `harness-sw-backfill-timing.sql` | `faedff6650009e9c3ff8569b00a7967b` |
+| `harness-sw-controls.sql` | `e0468ec935df9ad9dc76b8d93e29844a` |
 | `harness-sw-fixtures.sql` | `419594ed822752fadf124087529d8d24` |
-| `harness-sw-mut-1.sql` | `2e40002cb684610fdb16b32e32cd9a4e` |
-| `harness-sw-mut-2.sql` | `3d4e17f765e50874aff9040a4b02f24e` |
-| `harness-sw-mut-3.sql` | `7cad300dc3fc63557494ff8ada9f3353` |
-| `harness-sw-structure.sql` | `d64878fe202841a0cfb6ab6b4c7ad8f9` |
+| `harness-sw-mut-1.sql` | `258be02a5a6b53b1a6b4b8d16bc22c48` |
+| `harness-sw-mut-2.sql` | `6bb81af52680ae7de6f0fb1aaca6bde3` |
+| `harness-sw-mut-3.sql` | `9ce0e9f76113d25463bc4b38e030db56` |
+| `harness-sw-structure.sql` | `1cd9f3a664eeb29eca39af8d058a57a2` |
+| `readback-after-rollback-20261220110000.sql` | `8fea7150b44dbd91df048607c2d279c7` |
 | `two-session/dw4-pre.sql` | `e08f3103f07a935d63829969f03970db` |
+| `two-session/dw4-s1-c.sql` | `ea5b8e7714e3c3d53c6c101765a5695f` |
 | `two-session/dw4-s1-m.sql` | `8174d8646c1198f1d7d8eb5ecbbd01c3` |
 | `two-session/dw4-s1-p.sql` | `a7945f9be48aee5234960c0b8b78534b` |
-| `two-session/dw4-s2-m.sql` | `2fee5ead1c28f772f6aa39fc9407f11b` |
-| `two-session/dw4-s2-p.sql` | `28289173c6030de77615bf7596c8c242` |
+| `two-session/dw4-s2-c.sql` | `8a86d1d4a1c58c87d94ccc056f2c6013` |
+| `two-session/dw4-s2-m.sql` | `247b3ba6bcf6eee5c0cf6c8056ba77f0` |
+| `two-session/dw4-s2-p.sql` | `d4528ee61c996287c20a1259a2d13d32` |
 | `two-session/dw4-setup.sql` | `c64ca7171fff4dd3cf9b7522db52a3c8` |
 | `two-session/dw4-teardown.sql` | `9a6077aeb87573d79d3dae43799e7ca5` |

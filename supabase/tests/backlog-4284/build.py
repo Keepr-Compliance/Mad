@@ -838,6 +838,8 @@ def files():
         out[f'harness-4284-{k}.sql'] = call(k, muts, io=True)
     # BACKLOG-4284 PR-2 (migration 20261217110000): its calls and footprint-pr2.txt, built by build_pr2.py
     out.update(pr2().files())
+    # BACKLOG-4284 PR-5 (migration 20261217120000): the C9b call, built by build_pr5.py
+    out.update(pr5().files())
     return out
 
 
@@ -846,6 +848,13 @@ def pr2():
         sys.path.insert(0, HERE)
     import build_pr2
     return build_pr2
+
+
+def pr5():
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import build_pr5
+    return build_pr5
 
 
 if __name__ == '__main__':
@@ -858,12 +867,14 @@ if __name__ == '__main__':
         fs = files()
         bad = [n for n, t in fs.items() if not os.path.exists(os.path.join(HERE, n)) or open(os.path.join(HERE, n), encoding='utf-8', newline='').read() != t]
         # PR-2 calls: every UPDATE / DELETE the harness writes is keyed (the settings row, or rows of the call)
-        unkeyed = [f'{n}: {p}' for n, t in fs.items() if n.startswith('harness-4284w-') for p in pr2().keyed(t)]
+        unkeyed = [f'{n}: {p}' for n, t in fs.items() if n.startswith(('harness-4284w-', 'harness-4284p-')) for p in pr2().keyed(t)]
         # PR-2 calls: the pre-send rules (last statement an unconditional outer RAISE EXCEPTION; SET LOCAL
         # session_replication_role only; no COMMIT)
-        unkeyed += [f'{n}: {p}' for n, t in fs.items() if n.startswith('harness-4284w-') for p in pr2().presend(t)]
-        # the shipped calls: their final RAISE prints only variables (the answer is built in a guarded block before it)
-        unkeyed += [f'{n}: {p}' for n, t in fs.items() if n.startswith('harness-4284w-shipped') for p in pr2().final_raise_plain(t)]
+        unkeyed += [f'{n}: {p}' for n, t in fs.items() if n.startswith(('harness-4284w-', 'harness-4284p-')) for p in pr2().presend(t)]
+        # the shipped calls and the PR-3 capture call: their final RAISE prints only variables (the answer is built in a guarded block before it)
+        unkeyed += [f'{n}: {p}' for n, t in fs.items() if n.startswith(('harness-4284w-shipped', 'harness-4284p-')) for p in pr2().final_raise_plain(t)]
+        # PR-5 call: the same two rules (its embedded migration and rollback statement arrays excluded from keyed)
+        unkeyed += [f'{n}: {p}' for n, t in fs.items() if n.startswith('harness-4284c-') for p in pr5().keyed(t) + pr2().presend(t)]
         print('check: ' + ('OK' if not bad else 'differs: ' + ', '.join(bad)))
         print('keyed and pre-send rules: ' + ('OK' if not unkeyed else 'PROBLEMS: ' + '; '.join(unkeyed)))
         sys.exit(1 if bad or unkeyed else 0)

@@ -451,7 +451,7 @@ BEGIN
     r := r || jsonb_build_object('S0_old_writer_eight_cases', coalesce(v_out, '{}'::jsonb) || jsonb_build_object('ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)));
   END IF;
   -- ---------------------------------------------------------------- the migration under test, applied in this call (a copy of
-  -- supabase/migrations/20261220110000_backlog_4271_upload_single_write.sql, md5 bc3d1f734643818948635923805af904); kept for the units below, undone by the final RAISE
+  -- supabase/migrations/20261220110000_backlog_4271_upload_single_write.sql, md5 86234537d428a1dc5c36b7e14e994f3f); kept for the units below, undone by the final RAISE
   IF NOT na THEN
     BEGIN
       EXECUTE $mig4271sw$-- ============================================================================
@@ -477,8 +477,8 @@ BEGIN
 --   cloud_messages, per row, only when the message's coalesce(sent_at, received_at, created_at) changed. It sets that
 --   message's links' sort_at in every deal, skipping links already at the new value, and changes nothing else on them
 --   (no version, no updated_at). It serves the two writers that change a message's times: the deal writer (above) and
---   the scope writer cloud_upsert_scope_messages (not changed here; its body is pinned by the pre-check).
--- Not changed: cloud_upsert_scope_messages (no shipped caller; it keeps its skeleton insert and update).
+--   the scope writer of 20261209110000 (not changed here; its body is pinned by the pre-check).
+-- Not changed: the scope writer (no shipped caller; it keeps its skeleton insert and update).
 -- Lock order: cloud_messages (CREATE TRIGGER: SHARE ROW EXCLUSIVE), then cloud_message_links (ADD COLUMN: ACCESS
 --   EXCLUSIVE, metadata only), then the writer's pg_proc row; the same order the writers lock rows in (messages, then
 --   links). Held until commit. lock_timeout 3s first: a running upload makes this migration fail whole, not wait.

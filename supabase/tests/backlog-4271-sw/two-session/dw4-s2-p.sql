@@ -54,6 +54,6 @@ BEGIN
   -- PASS: applied, one message row, one link on D2, no error
   RAISE EXCEPTION 'DW4_S2 %', jsonb_build_object('pair', 'p', 'verdict', CASE WHEN NOT v_overlap THEN 'NO RESULT' WHEN v_err IS NULL AND v_st = 'applied' AND v_msgs = 1 AND v_links = 1 AND v_waited_ms >= 50 THEN 'PASS' ELSE 'FAIL' END, 'overlap', v_overlap, 'error', v_err,
     'status', v_st, 'messages', v_msgs, 'links_on_d2', v_links, 'waited_ms', v_waited_ms,
-    'mutation', CASE WHEN v_mut IS NOT NULL THEN 'MUTATION APPLIED plain_insert ' || v_mut END)::text;
+    'mutation', CASE WHEN v_mut IS NOT NULL THEN 'MUTATION APPLIED - ' || v_mut END)::text;
 END
 $dw4s2$;
