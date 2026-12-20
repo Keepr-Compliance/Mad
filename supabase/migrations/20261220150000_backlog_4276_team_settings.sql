@@ -33,8 +33,8 @@
 -- Not here: the team read tools (T2, 20261220160000); the approval-page wording for team tools and the notice version (PR-3,
 --   owner wording); the switch page (PR-4). mcp_settings.notice_version is not changed.
 -- Locks: lock_timeout 3s; ACCESS EXCLUSIVE on mcp_authorization_requests and mcp_connections for the CHECK swap.
--- Rollback: supabase/tests/backlog-4276/rollback-20261220150000.sql (refuses while a request or connection holds 'mcp:team', while either table has a
---   row, or while 20261220160000 is applied). Rollback of 20261220100000 refuses while this migration is applied (its pre-check
+-- Rollback: supabase/tests/backlog-4276/rollback-20261220150000.sql (refuses while a connection holds 'mcp:team', while either table has a row, or
+--   while 20261220160000 is applied; deletes every 'mcp:team' authorization request). Rollback of 20261220100000 refuses while this migration is applied (its pre-check
 --   pins the approve and view bodies this file replaces).
 -- ============================================================================
 
@@ -469,6 +469,7 @@ RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS
 DECLARE
   v_uid uuid := auth.uid();
   v_old boolean;
+  v_created boolean;
 BEGIN
   IF v_uid IS NULL THEN
     RETURN jsonb_build_object('ok', false, 'error', 'not_signed_in');                             /*SET:signed_in*/
@@ -489,11 +490,19 @@ BEGIN
                     AND o.personal_owner_user_id IS NULL) THEN                                   /*SET:brokerage*/
     RETURN jsonb_build_object('ok', false, 'error', 'not_allowed');
   END IF;
-  SELECT s.team_tools_enabled INTO v_old FROM public.org_ai_settings s WHERE s.organization_id = p_org FOR UPDATE;
+  -- create the row, or wait for a concurrent call that is creating it; enabled_before is NULL only for the call that
+  -- created the row. Otherwise read the row under a row lock (it exists now, so a concurrent call waits here and then
+  -- reads this call's value), then change it.
   INSERT INTO public.org_ai_settings (organization_id, team_tools_enabled, updated_by, updated_at)
   VALUES (p_org, p_enabled, v_uid, now())
-  ON CONFLICT (organization_id) DO UPDATE
-    SET team_tools_enabled = excluded.team_tools_enabled, updated_by = excluded.updated_by, updated_at = excluded.updated_at;
+  ON CONFLICT (organization_id) DO NOTHING                                                       /*SET:create*/
+  RETURNING true INTO v_created;
+  IF v_created IS NULL THEN
+    SELECT s.team_tools_enabled INTO v_old FROM public.org_ai_settings s WHERE s.organization_id = p_org FOR UPDATE;   /*SET:lock*/
+    UPDATE public.org_ai_settings s
+       SET team_tools_enabled = p_enabled, updated_by = v_uid, updated_at = now()
+     WHERE s.organization_id = p_org;
+  END IF;
   INSERT INTO public.org_ai_settings_audit (organization_id, changed_by, enabled_before, enabled_after)
   VALUES (p_org, v_uid, v_old, p_enabled);                                                       /*SET:audit*/
   RETURN jsonb_build_object('ok', true, 'team_tools_enabled', p_enabled);
@@ -543,7 +552,7 @@ BEGIN
     ('_mcp_team_connect_ok execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._mcp_team_connect_ok()'), 'EXECUTE') = false),
     ('_mcp_team_connect_ok execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._mcp_team_connect_ok()'), 'EXECUTE') = false),
     ('_mcp_team_connect_ok execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._mcp_team_connect_ok()'), 'EXECUTE') = false),
-    ('set_org_ai_team_tools body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.set_org_ai_team_tools(uuid,boolean)')) IS NOT DISTINCT FROM '4763bbd8e350efedccad214cd9d30a9d'),
+    ('set_org_ai_team_tools body', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.set_org_ai_team_tools(uuid,boolean)')) IS NOT DISTINCT FROM 'cd24338598397e6ec644ccb315ca30a3'),
     ('set_org_ai_team_tools owner definer config', (SELECT p.prosecdef = true AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.proconfig = ARRAY['search_path=""'] FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.set_org_ai_team_tools(uuid,boolean)')) IS TRUE),
     ('set_org_ai_team_tools execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.set_org_ai_team_tools(uuid,boolean)'), 'EXECUTE') = false),
     ('set_org_ai_team_tools execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.set_org_ai_team_tools(uuid,boolean)'), 'EXECUTE') = false),

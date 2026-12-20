@@ -92,6 +92,55 @@ describe('BACKLOG-4276 T1 migration 20261220150000', () => {
     expect(stmt('_mcp_enter')).toContain("AND (c.scope IN ('mcp:read', 'mcp:todos') OR p_tool = 'get_status');");
   });
 
+  // TEXT checks (they read the generated SQL and execute nothing): the shape of _mcp_team_connect_ok. One EXISTS over
+  // one membership row m, joined to its own organization and its own switch row; every predicate ANDed at the top level
+  // (no OR, no NOT), exactly these six. An OR-precedence leak or a changed switch test is red here.
+  it('_mcp_team_connect_ok: one EXISTS, every predicate ANDed and bound to the same organization (text check)', () => {
+    const full = stmt('_mcp_team_connect_ok');
+    const body = full
+      .slice(full.indexOf('$fn$') + 4)
+      .replace(/\/\*[\s\S]*?\*\//g, ' ')
+      .replace(/--[^\n]*/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const m = body.match(
+      /^SELECT EXISTS \( SELECT 1 FROM public\.organization_members m JOIN public\.organizations o ON o\.id = m\.organization_id JOIN public\.org_ai_settings s ON s\.organization_id = m\.organization_id WHERE (.*)\)$/,
+    );
+    expect(m).not.toBeNull();
+    const where = (m as RegExpMatchArray)[1].trim();
+    expect(where).not.toMatch(/\b(OR|NOT)\b/i);
+    expect(where.split(/\s+AND\s+/).map((c) => c.trim()).sort()).toEqual(
+      [
+        'm.user_id = auth.uid()',
+        "m.role IN ('broker', 'admin', 'it_admin')",
+        "m.license_status = 'active'",
+        'o.personal_owner_user_id IS NULL',
+        's.team_tools_enabled',
+        "coalesce(public._org_feature_allowed(m.organization_id, 'ai_team_tools'), false)",
+      ].sort(),
+    );
+  });
+
+  it('the setter creates the row with DO NOTHING, then reads it FOR UPDATE, then audits (text check)', () => {
+    const s = stmt('set_org_ai_team_tools');
+    const marks = ['ON CONFLICT (organization_id) DO NOTHING', 'FOR UPDATE', 'INSERT INTO public.org_ai_settings_audit'];
+    for (const x of marks) expect(s.split(x)).toHaveLength(2);
+    const pos = marks.map((x) => s.indexOf(x));
+    expect(pos[0]).toBeLessThan(pos[1]);
+    expect(pos[1]).toBeLessThan(pos[2]);
+    expect(s).not.toContain('DO UPDATE');
+  });
+
+  it("the rollback refuses on a 'mcp:team' connection only and deletes every 'mcp:team' request first (text check)", () => {
+    const rb = read(`supabase/tests/backlog-4276/rollback-${V}.sql`);
+    const pre = rb.slice(rb.indexOf('DO $pre4276t1rb$'), rb.indexOf('$pre4276t1rb$;'));
+    expect(pre).not.toContain('mcp_authorization_requests');
+    expect(pre).toContain("IF EXISTS (SELECT 1 FROM public.mcp_connections c WHERE c.scope = 'mcp:team') THEN");
+    const purge = rb.indexOf("DELETE FROM public.mcp_authorization_requests q WHERE q.scope = 'mcp:team';");
+    expect(purge).toBeGreaterThan(rb.indexOf('$pre4276t1rb$;'));
+    expect(purge).toBeLessThan(rb.indexOf('ALTER TABLE public.mcp_authorization_requests ADD CONSTRAINT'));
+  });
+
   it('the plan key is data only and off by default; T1 leaves mcp_settings and notice_version alone', () => {
     expect(MIG).toMatch(/VALUES \('ai_team_tools', 'AI team tools', '[^\n]*', 'access', 'boolean', 'false', 'team', 137, false\)\nON CONFLICT \(key\) DO NOTHING;/);
     expect(MIG).not.toMatch(/INSERT INTO public\.plan_features/);

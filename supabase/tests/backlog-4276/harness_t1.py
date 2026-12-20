@@ -17,7 +17,9 @@ migration (as committed, or the unit's variant: one named mutation), sets the br
        personal organization, suspended member: refused; approve checks again (switch turned off between view and approve)
   gate  a team connection: get_status answers, list_deals answers not_connected; a read connection's list_deals works
   structure  the scope CHECK rejects an unknown scope; no API role executes _mcp_team_connect_ok or touches the tables
-  rerun / rollback  a second run refuses; the rollback refuses while 'mcp:team' rows exist and runs once they are gone
+  rerun / rollback  a second run refuses; the rollback refuses while a 'mcp:team' connection exists (with or without
+       the switches); with the connections gone it runs although 'mcp:team' requests remain (one expired, one live),
+       deletes them and keeps the 'mcp:read' requests
 
 The call is valid only on a database at 20261220100000 (and 20261217120000) with 20261220150000 not applied: the
 migration's pre-check refuses otherwise and every unit then reports T_applied red (fail closed).
@@ -348,16 +350,25 @@ CHECK_BODY = (
     + "  -- a second run refuses\n"
     + "  t := pg_temp.run(%(MIG)s);\n"
     + P('T_rerun_refuses', "t LIKE 'ERR P0001 MIGRATION 20261220150000 REFUSED%%'", "t")
-    + "  -- the rollback: refused while mcp:team rows exist; runs once they and the switches are gone\n"
+    + "  -- the rollback: refused while a 'mcp:team' connection exists; 'mcp:team' requests (live or expired) never block it\n"
     + "  t := pg_temp.run(%(RB)s);\n"
     + P('T_rollback_refuses_with_team', "t LIKE 'ERR P0001 ROLLBACK 20261220150000 REFUSED%%holds mcp:team%%'", "t")
-    + "  DELETE FROM public.mcp_connections WHERE user_id IN (SELECT v FROM pg_temp.t_fx);\n"
-    + "  DELETE FROM public.mcp_authorization_requests WHERE id IN (SELECT v FROM pg_temp.t_tx WHERE k LIKE 'rid:%%');\n"
     + "  DELETE FROM public.org_ai_settings_audit WHERE organization_id IN (SELECT v FROM pg_temp.t_fx);\n"
     + "  DELETE FROM public.org_ai_settings WHERE organization_id IN (SELECT v FROM pg_temp.t_fx);\n"
     + "  UPDATE public.organization_plans SET feature_overrides = feature_overrides - 'ai_team_tools' WHERE organization_id IN (SELECT v FROM pg_temp.t_fx);\n"
+    + "  -- only the connections left: still refused\n"
     + "  t := pg_temp.run(%(RB)s);\n"
-    + P('T_rollback_runs', "t = 'ok' AND pg_temp.run(ARRAY['SELECT 1 FROM public.org_ai_settings']) LIKE 'ERR 42P01%%'", "t")
+    + P('T_rollback_refuses_connection_only', "t LIKE 'ERR P0001 ROLLBACK 20261220150000 REFUSED%%a connection holds mcp:team%%'", "t")
+    + "  DELETE FROM public.mcp_connections WHERE user_id IN (SELECT v FROM pg_temp.t_fx);\n"
+    + "  -- requests left: one 'mcp:team' request expired, one live (pending), and this call's 'mcp:read' requests\n"
+    + "  UPDATE public.mcp_authorization_requests SET expires_at = now() - interval '1 minute' WHERE id = pg_temp.tx('rid:K_NS');\n"
+    + "  b := (SELECT jsonb_build_object('expired', count(*) FILTER (WHERE q.expires_at < now()), 'live', count(*) FILTER (WHERE q.expires_at > now()))\n"
+      "          FROM public.mcp_authorization_requests q WHERE q.scope = 'mcp:team' AND q.id IN (SELECT v FROM pg_temp.t_tx WHERE k LIKE 'rid:%%'));\n"
+    + "  t := pg_temp.run(%(RB)s);\n"
+    + P('T_rollback_runs', "t = 'ok' AND (b ->> 'expired')::int > 0 AND (b ->> 'live')::int > 0 AND pg_temp.run(ARRAY['SELECT 1 FROM public.org_ai_settings']) LIKE 'ERR 42P01%%'",
+        "jsonb_build_object('t', t, 'team_requests_before', b)")
+    + P('T_rollback_keeps_other_requests', "t = 'ok' AND EXISTS (SELECT 1 FROM public.mcp_authorization_requests q WHERE q.id = pg_temp.tx('rid:K_BCR') AND q.scope = 'mcp:read')",
+        "t")
     + "  RETURN res;\n"
 )
 
@@ -458,13 +469,28 @@ def mutations(g):
                               ['T_personal_org_refused']),
         'M_teamok_inactive': ({'_mcp_team_connect_ok': T('M_teamok_inactive', "AND m.license_status = 'active' ", "AND true ")},
                               ['T_suspended_refused']),
-        'M_rb_no_team_refusal': ('rollback', ['T_rollback_refuses_with_team']),
+        'M_rb_no_team_refusal': ('rollback', ['T_rollback_refuses_with_team', 'T_rollback_refuses_connection_only']),
+        # the old rule: a 'mcp:team' request blocks the rollback
+        'M_rb_requests_block': ('rollback', ['T_rollback_runs', 'T_rollback_keeps_other_requests']),
+        # the requests are not deleted: the scope CHECK put back rejects them
+        'M_rb_no_purge': ('rollback', ['T_rollback_runs', 'T_rollback_keeps_other_requests']),
+        # the purge deletes every request, not only 'mcp:team' ones
+        'M_rb_purge_all': ('rollback', ['T_rollback_keeps_other_requests']),
+    }
+    RB_EDITS = {
+        'M_rb_no_team_refusal': ("    bad := bad || 'a connection holds mcp:team: roll forward'::text;                              /*RB:team_rows*/\n",
+                                 "    NULL;                  /*RB:team_rows*/\n"),
+        'M_rb_requests_block': ("  IF EXISTS (SELECT 1 FROM public.mcp_connections c WHERE c.scope = 'mcp:team') THEN\n",
+                                "  IF EXISTS (SELECT 1 FROM public.mcp_connections c WHERE c.scope = 'mcp:team')\n"
+                                "     OR EXISTS (SELECT 1 FROM public.mcp_authorization_requests q WHERE q.scope = 'mcp:team') THEN\n"),
+        'M_rb_no_purge': ("DELETE FROM public.mcp_authorization_requests q WHERE q.scope = 'mcp:team';                       /*RB:purge_requests*/\n", ""),
+        'M_rb_purge_all': ("DELETE FROM public.mcp_authorization_requests q WHERE q.scope = 'mcp:team';                       /*RB:purge_requests*/\n",
+                           "DELETE FROM public.mcp_authorization_requests q WHERE true;                       /*RB:purge_requests*/\n"),
     }
     res = {}
     for name, (variant, red) in out.items():
         if variant == 'rollback':
-            rb = E(g.ROLLBACK, "    bad := bad || 'a connection or request holds mcp:team: roll forward'::text;                  /*RB:team_rows*/\n",
-                   "    NULL;                  /*RB:team_rows*/\n", name)
+            rb = E(g.ROLLBACK, *RB_EDITS[name], name)
             res[name] = ('', rb, red)
         else:
             # the committed migration runs first (its post-check holds), then the mutated statement replaces the one it

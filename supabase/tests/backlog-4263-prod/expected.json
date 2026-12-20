@@ -123,7 +123,7 @@
     },
     "20261220150000": {
       "file": "supabase/migrations/20261220150000_backlog_4276_team_settings.sql",
-      "file_md5": "d8d3e643e31e68b0c3a2577221cf9415"
+      "file_md5": "25e24af07660a6593460c6eb957e54b4"
     }
   },
   "labels": {
@@ -31231,7 +31231,7 @@
         "function set_org_ai_team_tools(uuid,boolean) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "4763bbd8e350efedccad214cd9d30a9d"
+          "want": "cd24338598397e6ec644ccb315ca30a3"
         },
         "function set_org_ai_team_tools(uuid,boolean) owner": {
           "label": "MUST HOLD",
@@ -189557,7 +189557,7 @@
         "function set_org_ai_team_tools(uuid,boolean) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "4763bbd8e350efedccad214cd9d30a9d"
+          "want": "cd24338598397e6ec644ccb315ca30a3"
         },
         "function set_org_ai_team_tools(uuid,boolean) owner": {
           "label": "MUST HOLD",

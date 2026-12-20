@@ -146,7 +146,7 @@ fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUE
     ('public._mcp_conn_message_days(uuid)', 'a46d21f13d25613d81f385b6ae1574f4', 'postgres', 'false', 's', 'sql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public._mcp_team_connect_ok()', '5f0bd8d37d7256149bc9bf1df7bcf912', 'postgres', 'false', 's', 'sql', 'search_path=""', 'boolean', 'false', 'false', 'u'),
     ('public._mcp_enter(bytea,text,text)', '4ed2ea507f25a2513ff4ce9fc6f8a654', 'postgres', 'false', 'v', 'plpgsql', 'search_path=""', 'public.mcp_gate', 'false', 'false', 'u'),
-    ('public.set_org_ai_team_tools(uuid,boolean)', '4763bbd8e350efedccad214cd9d30a9d', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u')),
+    ('public.set_org_ai_team_tools(uuid,boolean)', 'cd24338598397e6ec644ccb315ca30a3', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u')),
 fx(sig, role, want, kind) AS (VALUES
     ('public._mcp_r_list_all_deals(text,date,date,uuid)', 'PUBLIC', 'false', 'function execute api role'),
     ('public._mcp_r_list_all_deals(text,date,date,uuid)', 'anon', 'false', 'function execute api role'),
