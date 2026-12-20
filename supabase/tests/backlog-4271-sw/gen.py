@@ -688,7 +688,19 @@ $pre4271x3$;
 """
 
 
-def x3_postcheck(new_body):
+# post-check row labels (the harness keys mutant verdicts on the failure texts these produce)
+POST_NOTNULL = 'sort_at NOT NULL'
+POST_RECOUNT = 'every link at its message key, counted under the lock'
+
+
+def x3_recount_row():
+    return (f"""    ({q(POST_RECOUNT)}, (SELECT count(*) FROM public.cloud_message_links l
+      JOIN public.cloud_messages m ON m.id = l.cloud_message_id
+      WHERE l.sort_at IS NULL OR l.sort_at <> {KEY_SQL}) = 0),
+""")
+
+
+def x3_postcheck(new_body, recount=True):
     return f"""DO $post4271x3$
 DECLARE pre jsonb := nullif(current_setting('keepr.m{V3}_pre', true), '')::jsonb; bad text[];
         sp text := current_setting('search_path'); idxdef text;
@@ -704,12 +716,9 @@ BEGIN
         AND NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')
         AND NOT has_function_privilege('service_role', p.oid, 'EXECUTE') AND NOT has_function_privilege('public', p.oid, 'EXECUTE')) = 1),
     ('reader passes _mcp_reader_ok', public._mcp_reader_ok({q(READER_SIG)}::regprocedure)),
-    ('sort_at NOT NULL', (SELECT count(*) FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_message_links')
+    ({q(POST_NOTNULL)}, (SELECT count(*) FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_message_links')
       AND a.attname = 'sort_at' AND NOT a.attisdropped AND a.attnotnull) = 1),
-    ('every link at its message key, counted under the lock', (SELECT count(*) FROM public.cloud_message_links l
-      JOIN public.cloud_messages m ON m.id = l.cloud_message_id
-      WHERE l.sort_at IS NULL OR l.sort_at <> {KEY_SQL}) = 0),
-    ('index definition', idxdef = {q(IDX_DEF)}),
+{x3_recount_row() if recount else ''}    ('index definition', idxdef = {q(IDX_DEF)}),
     ('index columns, directions, predicate, valid, ready', (SELECT count(*) FROM pg_catalog.pg_index x
       WHERE x.indexrelid = pg_catalog.to_regclass('public.{IDX}') AND x.indrelid = pg_catalog.to_regclass('public.cloud_message_links')
         AND x.indisvalid AND x.indisready AND NOT x.indisunique
@@ -728,7 +737,7 @@ $post4271x3$;
 """
 
 
-def x3_migration(pre=None, notnull=NOTNULL_STMT, idx=IDX_STMT, reader_stmt=None):
+def x3_migration(pre=None, notnull=NOTNULL_STMT, idx=IDX_STMT, reader_stmt=None, recount=True):
     """the V3 migration (the arguments replace one part: mutants of the harness only)"""
     stmt, tail, body, new_stmt, new_body = reader()
     assert md5(writer()[4]) == WRITER_NEW_MD5, ('the deal writer 20261220110000 wrote is not', WRITER_NEW_MD5)
@@ -768,7 +777,7 @@ SET LOCAL lock_timeout = '3s';
 -- ============================================================================ {READER} (replaced, as its owner)
 {as_reader_owner((new_stmt if reader_stmt is None else reader_stmt) + tail)}
 -- ============================================================================ post-check
-{x3_postcheck(new_body)}"""
+{x3_postcheck(new_body, recount)}"""
 
 
 def x3_rollback():
@@ -860,13 +869,19 @@ def x3_mutants():
     pre = x3_precheck()
     null_frag = pre[pre.index('  SELECT count(*) INTO n FROM public.cloud_message_links l WHERE l.sort_at IS NULL;'):pre.index("links with sort_at NULL');\n  END IF;\n") + len("links with sort_at NULL');\n  END IF;\n")]
     mis_frag = pre[pre.index('  SELECT count(*) INTO n FROM public.cloud_message_links l JOIN'):pre.index("from their message''s key');\n  END IF;\n") + len("from their message''s key');\n  END IF;\n")]
-    out['migration_no_not_null'] = ('migration', x3_migration(notnull=''), NOTNULL_STMT)
-    out['migration_no_null_clause'] = ('migration', x3_migration(pre=x3_precheck(null_clause=False)), null_frag)
-    out['migration_no_mismatch_clause'] = ('migration', x3_migration(pre=x3_precheck(mismatch_clause=False)), mis_frag)
+    rc_frag = x3_recount_row()
+    out['migration_no_not_null'] = ('migration', x3_migration(notnull=''), (NOTNULL_STMT,))
+    out['migration_no_null_clause'] = ('migration', x3_migration(pre=x3_precheck(null_clause=False)), (null_frag,))
+    out['migration_no_mismatch_clause'] = ('migration', x3_migration(pre=x3_precheck(mismatch_clause=False)), (mis_frag,))
+    # both key guards gone (the pre-check clause and the post-check recount): the pair is load-bearing if this applies
+    out['migration_no_key_guards'] = ('migration', x3_migration(pre=x3_precheck(mismatch_clause=False), recount=False), (mis_frag, rc_frag))
     build = x3_migration()
-    for k in ('migration_no_not_null', 'migration_no_null_clause', 'migration_no_mismatch_clause'):
-        frag = out[k][2]
-        assert build.count(frag) == 1 and out[k][1].count(frag) == 0 and out[k][1] == build.replace(frag, '', 1), ('migration mutant is not the build less one fragment', k)
+    for k in ('migration_no_not_null', 'migration_no_null_clause', 'migration_no_mismatch_clause', 'migration_no_key_guards'):
+        want = build
+        for frag in out[k][2]:
+            assert build.count(frag) == 1 and out[k][1].count(frag) == 0, ('migration mutant fragment not once in the build or still in the mutant', k)
+            want = want.replace(frag, '', 1)
+        assert out[k][1] == want, ('migration mutant is not the build less its fragments', k)
     for k, (kind, st, _) in out.items():
         if kind == 'index':
             assert st != IDX_STMT and st.count('ASC') == 1, k
@@ -1301,6 +1316,21 @@ def files():
     return out
 
 
+def _ns():
+    import types
+    return types.SimpleNamespace(**globals())
+
+
+def _verdicts_ok(hx, specs=None):
+    """every text verdict's sample answers give the expected outcome; and the SQL of each is rendered from the same data"""
+    G = _ns()
+    bad = [f'{u} / {what}: {got}, want {want}' for u, what, got, want in hx.verdict_selftest(G, specs) if got != want]
+    assert not bad, ('VERDICT: ' + '; '.join(bad[:4]),)
+    mut3 = rd(f'{REL}/harness-x3-mut-3.sql')
+    for u, spec in hx.text_verdicts(G).items():
+        assert mut3.count(hx.verdict_sql(G, *spec)) == 1, ('VERDICT: the SQL of', u, 'is not once in mut-3')
+
+
 def selftest(green_ok=False):
     """planted inputs: the generator must stop on a base body that is not the named one, and on a patch that matches
     zero times or twice; the build and every mutant must differ; it must not stop on the files as they are"""
@@ -1418,6 +1448,9 @@ def selftest(green_ok=False):
               ('X3: a reader patch whose text is absent', lambda: reader(None, [(P_RK[0] + 'x', 'y', 'absent')]), True),
               ('X3: a reader patch whose text matches twice', lambda: reader(None, [("jsonb_build_object(", 'y', 'twice')]), True),
               ('X3: the row query of the build binds every plpgsql name', lambda: hx.row_query(nb), False),
+              ('X3: every text verdict reads CAUGHT, MISSED and NO RESULT on its sample answers', lambda: _verdicts_ok(hx), False),
+              ('X3: a text verdict that matches any answer', lambda: _verdicts_ok(hx, {k: (f, 'prefix', '') for k, (f, _, _) in hx.text_verdicts(_ns()).items()}), True),
+              ('X3: a text verdict keyed on a LIKE-style partial text', lambda: _verdicts_ok(hx, {**hx.text_verdicts(_ns()), 'DBPOST_vs_migration_no_not_null': ('v_res', 'prefix', 'P0001 POST-CHECK')}), True),
               ('X3: a row query naming an unbound plpgsql variable', lambda: hx.row_query(nb.replace(
                   'AND v_hidden IS NOT TRUE /*HIDE:lm_rows*/', 'AND v_st IS NOT NULL AND v_hidden IS NOT TRUE /*HIDE:lm_rows*/', 1)), True)]
     if green_ok:  # the negative control: one case expects the wrong verdict, so the selftest must fail
@@ -1461,7 +1494,7 @@ if __name__ == '__main__':
         print(TRG_FN, md5(TRG_BODY))
         print(READER, 'old', md5(reader()[2]), 'new', md5(reader()[4]))
         for k, (kind, st, w) in x3_mutants().items():
-            print('x3 mutant', k, kind, w or '-')
+            print('x3 mutant', k, kind, md5(st) if kind == 'migration' else w)
         for k, (kind, st, bd) in mutant_statements().items():
             print('mutant', k, kind, md5(bd) if bd is not None else '-')
     else:

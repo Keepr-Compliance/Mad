@@ -436,7 +436,9 @@ FX_OLD = """      v_old := pg_temp.x3_parity_set();
 
 
 def unit(name, body):
-    """one unit in its own subtransaction, undone by RAISE 'undo-unit'; the body sets v_out"""
+    """one unit in its own subtransaction, undone by RAISE 'undo-unit'; the body sets v_out. A mutant unit (name with
+    _vs_) that raises out of its body prints verdict NO RESULT."""
+    VERDICT = " || jsonb_build_object('verdict', 'NO RESULT')" if '_vs_' in name else ''
     return f"""  -- ---------------------------------------------------------------- unit {name}
   v_out := NULL; t_u := clock_timestamp();
   IF na THEN
@@ -450,12 +452,12 @@ def unit(name, body):
     EXCEPTION WHEN raise_exception THEN
       IF SQLERRM <> 'undo-unit' THEN
         GET STACKED DIAGNOSTICS e_state = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
-        v_out := jsonb_build_object('pass', false, 'unit_error', e_state || ' ' || e_msg, 'context', left(e_ctx, 400));
+        v_out := jsonb_build_object('pass', false, 'unit_error', e_state || ' ' || e_msg, 'context', left(e_ctx, 400)){VERDICT};
       END IF;
     WHEN OTHERS THEN
       GET STACKED DIAGNOSTICS e_state = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT, e_tab = TABLE_NAME, e_col = COLUMN_NAME, e_con = CONSTRAINT_NAME;
       v_out := jsonb_build_object('pass', false, 'unit_error', e_state || ' ' || e_msg, 'context', left(e_ctx, 400),
-                                  'table', e_tab, 'column', e_col, 'constraint', e_con);
+                                  'table', e_tab, 'column', e_col, 'constraint', e_con){VERDICT};
     END;
     r := r || jsonb_build_object('{name}', coalesce(v_out, '{{}}'::jsonb) || jsonb_build_object('ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)));
   END IF;
@@ -502,7 +504,7 @@ def mutant_body(G, name, check_body, caught, missed, expect='CAUGHT'):
         install = f"      v_text := $x3mut${text}$x3mut$;\n"
         assert md5(text) != md5(G.x3_migration())
         applied = (f"md5(v_text) = '{md5(text)}' AND md5(v_text) <> '{md5(G.x3_migration())}' "
-                   f"AND strpos(v_text, {G.q(frag.strip())}) = 0")
+                   + ''.join(f"AND strpos(v_text, {G.q(f.strip())}) = 0 " for f in frag).rstrip())
         shown = "md5(v_text)"
     return f"""{install}      v_mut := {shown};
       IF NOT coalesce({applied}, false) THEN
@@ -522,11 +524,66 @@ C_LC4 = "jsonb_typeof(v_out -> 'first_diff') = 'object'"
 C_IDX = "(v_out ->> 'shape') = 'cloud_deal_id:0,sort_at:3,cloud_message_id:0'"
 C_LC1 = ("(NOT EXISTS (SELECT 1 FROM jsonb_each(v_out -> 'cases') c WHERE c.value ? 'error') "
          "AND EXISTS (SELECT 1 FROM jsonb_each(v_out -> 'cases') c WHERE (c.value ->> 'sort_node')::boolean "
-         "OR NOT (c.value ->> 'uses_index')::boolean OR (c.value ->> 'blocks')::bigint >= __BOUND__))")
+         "OR NOT (c.value ->> 'uses_index')::boolean))")
 C_LC2 = ("(NOT (v_out -> 'modes' -> 'custom' -> 'page1' ? 'error') AND NOT (v_out -> 'modes' -> 'custom' -> 'deep' ? 'error') "
          "AND (v_out -> 'modes' -> 'custom' -> 'deep' ->> 'rows')::bigint > 0 "
          "AND coalesce(v_out -> 'modes' -> 'custom' -> 'deep' ->> 'index_cond', '') NOT LIKE '%cloud_message_id%')")
 PASS = "(v_out ->> 'pass') = 'true'"
+
+
+def post_fail(G, labels):
+    """the exact start of the post-check's failure answer for this failure list (x3_try: SQLSTATE, space, message; the
+    message is RAISE 'POST-CHECK <v> FAILED: % (index %)' with the failing labels as a sorted text array)"""
+    return f'P0001 POST-CHECK {G.V3} FAILED: {{' + ','.join(f'"{x}"' for x in sorted(labels)) + '} (index '
+
+
+def text_verdicts(G):
+    """unit -> (field, op, value): the answer that means CAUGHT for the migration mutants. op 'prefix' compares the answer's
+    first len(value) characters (no LIKE wildcards: '_' in sort_at would match any character), op 'eq' the whole answer"""
+    return {
+        'DBPOST_vs_migration_no_not_null': ('v_res', 'prefix', post_fail(G, [G.POST_NOTNULL])),
+        'PRE_NULL_vs_migration_no_null_clause': ('answer', 'prefix', '23502 '),
+        'PRE_MISMATCH_vs_migration_no_mismatch_clause': ('answer', 'prefix', post_fail(G, [G.POST_RECOUNT])),
+        'PRE_MISMATCH_vs_migration_no_key_guards': ('answer', 'eq', 'ok'),
+    }
+
+
+def verdict_sql(G, field, op, value):
+    f = 'v_res' if field == 'v_res' else "(v_out ->> 'answer')"
+    return f"left({f}, {len(value)}) = {G.q(value)}" if op == 'prefix' else f"{f} = {G.q(value)}"
+
+
+def verdict_py(spec, answer, passed, unit_error=False):
+    """the same CASE as mutant_body's verdict, for a text verdict: unit error -> NO RESULT; the caught answer -> CAUGHT;
+    pass -> MISSED; anything else -> NO RESULT"""
+    field, op, value = spec
+    if unit_error:
+        return 'NO RESULT'
+    if answer is not None and (answer[:len(value)] == value if op == 'prefix' else answer == value):
+        return 'CAUGHT'
+    return 'MISSED' if passed else 'NO RESULT'
+
+
+def verdict_selftest(G, specs=None):
+    """each text verdict's three outcomes from sample answers built from the same strings: (unit, sample, want)"""
+    specs = text_verdicts(G) if specs is None else specs
+    expected = {'DBPOST_vs_migration_no_not_null': post_fail(G, [G.POST_NOTNULL]) + 'CREATE INDEX x ON y)',
+                'PRE_NULL_vs_migration_no_null_clause': '23502 null value in column "sort_at" of relation "cloud_message_links" violates not-null constraint',
+                'PRE_MISMATCH_vs_migration_no_mismatch_clause': post_fail(G, [G.POST_RECOUNT]) + 'CREATE INDEX x ON y)',
+                'PRE_MISMATCH_vs_migration_no_key_guards': 'ok'}
+    # the answer of the control when it passes on the build (the mutant missed)
+    build = {'DBPOST_vs_migration_no_not_null': 'ok'}
+    refused = f'P0001 MIGRATION {G.V3} REFUSED, nothing changed: {{"1 links with sort_at NULL"}}'
+    others = ['55P03 canceling statement due to lock timeout', '42601 syntax error at or near "x"', refused,
+              post_fail(G, [G.POST_NOTNULL, G.POST_RECOUNT]) + 'x)', post_fail(G, ['index definition']) + 'x)', '']
+    out = []
+    for u, spec in specs.items():
+        out.append((u, 'expected answer', verdict_py(spec, expected[u], False), 'CAUGHT'))
+        out.append((u, 'control passed', verdict_py(spec, build.get(u, refused), True), 'MISSED'))
+        out.append((u, 'unit error', verdict_py(spec, expected[u], False, unit_error=True), 'NO RESULT'))
+        for o in others + [expected[x] for x in specs if x != u and expected[x] != expected[u]]:
+            out.append((u, 'other answer ' + o[:40], verdict_py(spec, o, False), 'NO RESULT'))
+    return out
 PASS_CUSTOM = "(v_out ->> 'pass_custom') = 'true'"
 
 
@@ -659,10 +716,13 @@ def harness_files(G):
            unit('LC1_vs_reader_message_order', mutant_body(G, 'reader_message_order', "        v_out := pg_temp.x3_lc1(v_q);", C_LC1.replace('__BOUND__', str(BLOCK_BOUND)), PASS)),
            unit('LC1_vs_index_id_asc', mutant_body(G, 'index_id_asc', "        v_out := pg_temp.x3_lc1(v_q);", C_LC1.replace('__BOUND__', str(BLOCK_BOUND)), PASS)),
            unit('LC2_vs_reader_message_cursor', mutant_body(G, 'reader_message_cursor', "        v_out := pg_temp.x3_lc2(v_q);", C_LC2, PASS_CUSTOM))])
+    tv = text_verdicts(G)
     write('harness-x3-mut-3.sql', 'mutants',
           'Stage (d3) MUTATIONS, the migration (no copy applied first): DB-post against migration_no_not_null (its own '
-          'post-check must raise); the NULL pre-check control against migration_no_null_clause; the mismatch pre-check '
-          'control against migration_no_mismatch_clause. The mutant text is read back before it runs (its md5 is the mutant\'s, '
+          'post-check must raise on sort_at NOT NULL alone); the NULL pre-check control against migration_no_null_clause '
+          '(SET NOT NULL raises 23502); the key control against migration_no_mismatch_clause (the post-check recount '
+          'refuses it: the pre-check clause is backed by the recount) and against migration_no_key_guards (both removed: '
+          'the copy applies with an off-key link). The mutant text is read back before it runs (its md5 is the mutant\'s, '
           'not the build\'s, and the removed part is absent); each verdict is keyed on its expected answer (the post-check\'s '
           'NOT NULL failure; 23502; the migration applying), any other answer reads NO RESULT.',
           LOCKS_APPLY, [FX_TIES],
@@ -672,17 +732,20 @@ def harness_files(G):
            unit('DBPOST_vs_migration_no_not_null', mutant_body(G, 'migration_no_not_null',
                 "        v_res := pg_temp.x3_try(v_text);\n"
                 "        v_out := jsonb_build_object('answer', v_res, 'pass', v_res = 'ok' AND (pg_temp.x3_dbpost() ->> 'pass')::boolean);",
-                f"v_res LIKE 'P0001 POST-CHECK {G.V3} FAILED:%sort_at NOT NULL%'", PASS)),
+                verdict_sql(G, *tv['DBPOST_vs_migration_no_not_null']), PASS)),
            unit('PRE_NULL_vs_migration_no_null_clause', mutant_body(G, 'migration_no_null_clause',
-                "        v_out := pg_temp.x3_pre(v_text, 'null');", "(v_out ->> 'answer') LIKE '23502 %'", PASS)),
+                "        v_out := pg_temp.x3_pre(v_text, 'null');", verdict_sql(G, *tv['PRE_NULL_vs_migration_no_null_clause']), PASS)),
            unit('PRE_MISMATCH_vs_migration_no_mismatch_clause', mutant_body(G, 'migration_no_mismatch_clause',
-                "        v_out := pg_temp.x3_pre(v_text, 'mismatch');", "(v_out ->> 'answer') = 'ok'", PASS))])
+                "        v_out := pg_temp.x3_pre(v_text, 'mismatch');", verdict_sql(G, *tv['PRE_MISMATCH_vs_migration_no_mismatch_clause']), PASS)),
+           unit('PRE_MISMATCH_vs_migration_no_key_guards', mutant_body(G, 'migration_no_key_guards',
+                "        v_out := pg_temp.x3_pre(v_text, 'mismatch');", verdict_sql(G, *tv['PRE_MISMATCH_vs_migration_no_key_guards']), PASS))])
     write('harness-x3-reader-repeat.sql', 'measure',
           f'Stage (e) MEASUREMENT for the sitting, no pass/fail: the REAL reader called {REPEAT} times in this one session on '
           f'the large deal\'s page after row {DEEP_ROW}, then once on page 1. A plpgsql function caches its plan per session; '
           'after five calls Postgres may switch to a generic plan, which is the case the OR cursor is open on. Per call: '
           'milliseconds, rows, and this transaction\'s block counters (fetched, of which hit) on the links table, the new '
-          'index and the messages table. Run it in a FRESH session (the first call of the session must be call 1).',
+          'index and the messages table. The reader is created inside the call by the migration copy, so its plan cache '
+          'starts empty.',
           LOCKS_VOL, [FX_VOLUME],
           [apply_block(G, mig), unit('REPEAT', REPEAT_BODY)])
     out[f'{G.REL}/README-x3.md'] = readme(G, out)
@@ -735,8 +798,8 @@ Needs {G.V1} and {G.V2} committed, {G.V3} not, and every link at its message's k
 | 5 | `harness-x3-precheck.sql` | `PRE_NULL`, `PRE_MISMATCH`, `PRE_CLEAN_APPLIES`: `pass` true |
 | 6 | `harness-x3-mut-1.sql` | sentinel `pass_all` true; `LC4_vs_reader_id_asc`, `LC4_vs_reader_cursor_le`, `LC4_vs_reader_link_id`, `IDX_vs_index_id_asc`: CAUGHT; `LC4_vs_index_id_asc`: MISSED (expected) |
 | 7 | `harness-x3-mut-2.sql` | sentinel `pass_all` true; `LC1_vs_reader_message_order`, `LC1_vs_index_id_asc`, `LC2_vs_reader_message_cursor`: CAUGHT |
-| 8 | `harness-x3-mut-3.sql` | sentinel `pass_all` true; `DBPOST_vs_migration_no_not_null` (answer: the post-check's `sort_at NOT NULL` failure), `PRE_NULL_vs_migration_no_null_clause` (answer starts `23502`), `PRE_MISMATCH_vs_migration_no_mismatch_clause` (answer `ok`): CAUGHT |
-| 9 | `harness-x3-reader-repeat.sql` | MEASUREMENT, in a fresh session. Record for each of the {REPEAT} deep calls and the page-1 call: `ms`, `rows` (20), `links_fetched`/`index_fetched`/`messages_fetched` and the `_hit` counts. A jump in fetched blocks from call 6 on (against calls 1-5) is the function switching to a generic plan with the cursor as a Filter; flat counts mean it kept the index cursor. Record `plan_cache_mode` too. |
+| 8 | `harness-x3-mut-3.sql` | sentinel `pass_all` true; `DBPOST_vs_migration_no_not_null` (answer: the post-check's `sort_at NOT NULL` failure), `PRE_NULL_vs_migration_no_null_clause` (answer starts `23502`), `PRE_MISMATCH_vs_migration_no_mismatch_clause` (answer: the post-check's recount failure alone), `PRE_MISMATCH_vs_migration_no_key_guards` (answer `ok`): CAUGHT |
+| 9 | `harness-x3-reader-repeat.sql` | MEASUREMENT (the reader is created inside the call, so its plan cache starts empty). Record for each of the {REPEAT} deep calls and the page-1 call: `ms`, `rows` (20), `links_fetched`/`index_fetched`/`messages_fetched` and the `_hit` counts. A jump in fetched blocks from call 6 on (against calls 1-5) is the function switching to a generic plan with the cursor as a Filter; flat counts mean it kept the index cursor. Record `plan_cache_mode` too. |
 
 Every mutant verdict is keyed on the answer its control gives when the mutant is caught. A pass reads MISSED; anything
 else (a unit error, a lock timeout, a syntax error, a refusal of another kind) reads NO RESULT, never CAUGHT. The
@@ -749,11 +812,11 @@ the md5 of the text about to run, which must be the mutant's and not the build's
 |---|---|---|
 | L-C4 | the new reader's pages equal the 20261203110000 reader's pages (walked before the copy ran), page by page, on four listings of the tie deal at {TIE_LIMIT} rows a page; not vacuous: every live link listed, at least one page boundary inside a tie | `reader_id_asc`, `reader_cursor_le`, `reader_link_id` (cursor and order on the link's own id) (mut-1). `index_id_asc` is NOT caught here: Postgres keeps the ORDER BY whatever the index |
 | IDX | `pg_get_indexdef` exactly, and per-column directions `{G.IDX_SHAPE}` | `index_id_asc` (mut-1) |
-| L-C1 | deals DB (10,500 links), DS (20), DO (the 500 oldest), DP (500 spread), page 1 and DB page 2, custom and generic plans: the plan reads `{G.IDX}`, has no Sort or Incremental Sort node, fewer than {BLOCK_BOUND} blocks; channel NULL | `reader_message_order`, `index_id_asc` (mut-2) |
+| L-C1 | deals DB (10,500 links), DS (20), DO (the 500 oldest), DP (500 spread), page 1 and DB page 2, custom and generic plans: the plan reads `{G.IDX}`, has no Sort or Incremental Sort node, fewer than {BLOCK_BOUND} blocks; channel NULL | `reader_message_order`, `index_id_asc` (mut-2): CAUGHT only on the plan shape (a Sort or Incremental Sort node, or the index not read), never on blocks alone (a cold cache can push a correct plan over the bound) |
 | L-C2 | the page after row {DEEP_ROW}: the cursor is in the index's Index Cond, not its Filter, and blocks within {int(round((DEEP_SLACK - 1) * 100))}% of page 1; custom and generic reported apart | `reader_message_cursor` (mut-2) |
-| DB-post | sort_at NOT NULL; a link insert with sort_at NULL, on a message linked nowhere, is refused (23502). Its own red control: the same probe before the copy runs must insert | `migration_no_not_null` (mut-3): the migration's own post-check raises on `sort_at NOT NULL` |
+| DB-post | sort_at NOT NULL (mutant `migration_no_not_null`: the post-check's failure list must be exactly `{{"sort_at NOT NULL"}}`); a link insert with sort_at NULL, on a message linked nowhere, is refused (23502). Its own red control: the same probe before the copy runs must insert | `migration_no_not_null` (mut-3): the migration's own post-check raises on `sort_at NOT NULL` |
 | Pre-check (NULL) | one link's sort_at NULL: the copy raises `MIGRATION {G.V3} REFUSED, nothing changed` naming it, and the reader, the NOT NULL, the index and the ledger are as before | `migration_no_null_clause` (mut-3): SET NOT NULL's own 23502 instead of the REFUSED text |
-| Pre-check (key) | one link's sort_at one hour off its message's key: the same refusal | `migration_no_mismatch_clause` (mut-3): the copy applies |
+| Pre-check (key) | one link's sort_at one hour off its message's key: the same refusal | `migration_no_mismatch_clause` (mut-3): the post-check recount still refuses it (answer: the recount failure alone), so the pre-check clause is not load-bearing on its own, it is backed by the recount; `migration_no_key_guards` (mut-3, both the clause and the recount removed): the copy applies (`ok`), so the pair is load-bearing. NULL side: with the pre-check NULL clause removed, SET NOT NULL raises 23502 before the post-check runs, so `migration_no_null_clause` keeps answer `23502` |
 | L-C3 | PR-B's key parity through the real deal writer and scope writer, re-run with X3 applied | (PR-B's `no_trigger`) |
 
 Fixtures: the parity and key controls go through the REAL deal writer and the REAL scope writer. The L-C1/L-C2 volume

@@ -1144,12 +1144,12 @@ $x3mut$;
     EXCEPTION WHEN raise_exception THEN
       IF SQLERRM <> 'undo-unit' THEN
         GET STACKED DIAGNOSTICS e_state = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
-        v_out := jsonb_build_object('pass', false, 'unit_error', e_state || ' ' || e_msg, 'context', left(e_ctx, 400));
+        v_out := jsonb_build_object('pass', false, 'unit_error', e_state || ' ' || e_msg, 'context', left(e_ctx, 400)) || jsonb_build_object('verdict', 'NO RESULT');
       END IF;
     WHEN OTHERS THEN
       GET STACKED DIAGNOSTICS e_state = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT, e_tab = TABLE_NAME, e_col = COLUMN_NAME, e_con = CONSTRAINT_NAME;
       v_out := jsonb_build_object('pass', false, 'unit_error', e_state || ' ' || e_msg, 'context', left(e_ctx, 400),
-                                  'table', e_tab, 'column', e_col, 'constraint', e_con);
+                                  'table', e_tab, 'column', e_col, 'constraint', e_con) || jsonb_build_object('verdict', 'NO RESULT');
     END;
     r := r || jsonb_build_object('LC4_vs_reader_id_asc', coalesce(v_out, '{}'::jsonb) || jsonb_build_object('ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)));
   END IF;
@@ -1298,12 +1298,12 @@ $x3mut$;
     EXCEPTION WHEN raise_exception THEN
       IF SQLERRM <> 'undo-unit' THEN
         GET STACKED DIAGNOSTICS e_state = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
-        v_out := jsonb_build_object('pass', false, 'unit_error', e_state || ' ' || e_msg, 'context', left(e_ctx, 400));
+        v_out := jsonb_build_object('pass', false, 'unit_error', e_state || ' ' || e_msg, 'context', left(e_ctx, 400)) || jsonb_build_object('verdict', 'NO RESULT');
       END IF;
     WHEN OTHERS THEN
       GET STACKED DIAGNOSTICS e_state = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT, e_tab = TABLE_NAME, e_col = COLUMN_NAME, e_con = CONSTRAINT_NAME;
       v_out := jsonb_build_object('pass', false, 'unit_error', e_state || ' ' || e_msg, 'context', left(e_ctx, 400),
-                                  'table', e_tab, 'column', e_col, 'constraint', e_con);
+                                  'table', e_tab, 'column', e_col, 'constraint', e_con) || jsonb_build_object('verdict', 'NO RESULT');
     END;
     r := r || jsonb_build_object('LC4_vs_reader_cursor_le', coalesce(v_out, '{}'::jsonb) || jsonb_build_object('ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)));
   END IF;
@@ -1452,12 +1452,12 @@ $x3mut$;
     EXCEPTION WHEN raise_exception THEN
       IF SQLERRM <> 'undo-unit' THEN
         GET STACKED DIAGNOSTICS e_state = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
-        v_out := jsonb_build_object('pass', false, 'unit_error', e_state || ' ' || e_msg, 'context', left(e_ctx, 400));
+        v_out := jsonb_build_object('pass', false, 'unit_error', e_state || ' ' || e_msg, 'context', left(e_ctx, 400)) || jsonb_build_object('verdict', 'NO RESULT');
       END IF;
     WHEN OTHERS THEN
       GET STACKED DIAGNOSTICS e_state = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT, e_tab = TABLE_NAME, e_col = COLUMN_NAME, e_con = CONSTRAINT_NAME;
       v_out := jsonb_build_object('pass', false, 'unit_error', e_state || ' ' || e_msg, 'context', left(e_ctx, 400),
-                                  'table', e_tab, 'column', e_col, 'constraint', e_con);
+                                  'table', e_tab, 'column', e_col, 'constraint', e_con) || jsonb_build_object('verdict', 'NO RESULT');
     END;
     r := r || jsonb_build_object('LC4_vs_reader_link_id', coalesce(v_out, '{}'::jsonb) || jsonb_build_object('ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)));
   END IF;
@@ -1487,12 +1487,12 @@ $x3mut$;
     EXCEPTION WHEN raise_exception THEN
       IF SQLERRM <> 'undo-unit' THEN
         GET STACKED DIAGNOSTICS e_state = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
-        v_out := jsonb_build_object('pass', false, 'unit_error', e_state || ' ' || e_msg, 'context', left(e_ctx, 400));
+        v_out := jsonb_build_object('pass', false, 'unit_error', e_state || ' ' || e_msg, 'context', left(e_ctx, 400)) || jsonb_build_object('verdict', 'NO RESULT');
       END IF;
     WHEN OTHERS THEN
       GET STACKED DIAGNOSTICS e_state = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT, e_tab = TABLE_NAME, e_col = COLUMN_NAME, e_con = CONSTRAINT_NAME;
       v_out := jsonb_build_object('pass', false, 'unit_error', e_state || ' ' || e_msg, 'context', left(e_ctx, 400),
-                                  'table', e_tab, 'column', e_col, 'constraint', e_con);
+                                  'table', e_tab, 'column', e_col, 'constraint', e_con) || jsonb_build_object('verdict', 'NO RESULT');
     END;
     r := r || jsonb_build_object('LC4_vs_index_id_asc', coalesce(v_out, '{}'::jsonb) || jsonb_build_object('ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)));
   END IF;
@@ -1522,12 +1522,12 @@ $x3mut$;
     EXCEPTION WHEN raise_exception THEN
       IF SQLERRM <> 'undo-unit' THEN
         GET STACKED DIAGNOSTICS e_state = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
-        v_out := jsonb_build_object('pass', false, 'unit_error', e_state || ' ' || e_msg, 'context', left(e_ctx, 400));
+        v_out := jsonb_build_object('pass', false, 'unit_error', e_state || ' ' || e_msg, 'context', left(e_ctx, 400)) || jsonb_build_object('verdict', 'NO RESULT');
       END IF;
     WHEN OTHERS THEN
       GET STACKED DIAGNOSTICS e_state = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT, e_tab = TABLE_NAME, e_col = COLUMN_NAME, e_con = CONSTRAINT_NAME;
       v_out := jsonb_build_object('pass', false, 'unit_error', e_state || ' ' || e_msg, 'context', left(e_ctx, 400),
-                                  'table', e_tab, 'column', e_col, 'constraint', e_con);
+                                  'table', e_tab, 'column', e_col, 'constraint', e_con) || jsonb_build_object('verdict', 'NO RESULT');
     END;
     r := r || jsonb_build_object('IDX_vs_index_id_asc', coalesce(v_out, '{}'::jsonb) || jsonb_build_object('ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)));
   END IF;

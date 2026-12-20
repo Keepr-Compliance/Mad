@@ -1893,11 +1893,11 @@ input 8716d16975c004ac2441c566a585b56f supabase/tests/backlog-4271-sw/harness-sw
 input 2e9cfe354c387e26dd28c57725c83f39 supabase/tests/backlog-4271-sw/harness-x3-controls-1.sql
 input 620eee77aec725e0b8e554106a0e5ef1 supabase/tests/backlog-4271-sw/harness-x3-controls-2.sql
 input 67e6b60155bd17dc72f7832672f82113 supabase/tests/backlog-4271-sw/harness-x3-fixtures.sql
-input 00ec6114aa13a71349815ddf27a1a5d1 supabase/tests/backlog-4271-sw/harness-x3-mut-1.sql
-input 6590db3aabb040a5dbe24a45cd819ad1 supabase/tests/backlog-4271-sw/harness-x3-mut-2.sql
-input 53091f1b28eeb04e539c361489d226c0 supabase/tests/backlog-4271-sw/harness-x3-mut-3.sql
+input 1af697a992a2d6de86db8a6a2e2ee3c7 supabase/tests/backlog-4271-sw/harness-x3-mut-1.sql
+input 58c31c2b9e0a56b547c50d64a13a0ed7 supabase/tests/backlog-4271-sw/harness-x3-mut-2.sql
+input 711b3245dadd1d6d4137987e627d715f supabase/tests/backlog-4271-sw/harness-x3-mut-3.sql
 input 542a7c07c5fbf0f1f5b1203a7e1b2806 supabase/tests/backlog-4271-sw/harness-x3-precheck.sql
-input 0debbfa36e94d887b1494ba895ecf94c supabase/tests/backlog-4271-sw/harness-x3-reader-repeat.sql
+input 2ca582969d9778afb0292a2d46fc34a9 supabase/tests/backlog-4271-sw/harness-x3-reader-repeat.sql
 input 2d5c12d9012bf9f04420b932a9d85eb3 supabase/tests/backlog-4271-sw/harness-x3-structure.sql
 input 8fea7150b44dbd91df048607c2d279c7 supabase/tests/backlog-4271-sw/readback-after-rollback-20261220110000.sql
 input 94089b1692478c58645d2035376fbc9f supabase/tests/backlog-4271-sw/rollback-20261220110000.sql

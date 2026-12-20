@@ -2215,6 +2215,10 @@ Lines 8-20 of `apply-order.txt` (the eight held files and 20261117120000) have t
 in `../backlog-4272-held-prod/` (order, what each checks: its README.md) and `../backlog-4257-prod/`; their
 `postcheck:` field names them by path relative to `apply-order.txt`. The four lines production already has keep `-`.
 
+20261220130000 (BACKLOG-4271 X3): apply it as ONE transaction with no upload running (it holds ACCESS EXCLUSIVE on
+cloud_message_links until commit). After it has committed and its post-check is `ok`, run on its own, outside that
+transaction: `ANALYZE public.cloud_message_links;`
+
 ## What each file is
 
 `postcheck-<version>.sql` is one read-only `SELECT` describing the database right after migration `<version>`. It
