@@ -30,7 +30,12 @@ resolves elsewhere is not distinguished. Names built at run time (format(), EXEC
 plpgsql or dynamic reference is correct by construction here and wrong only at run time. A migration applied by
 reading its file at run time, or by text that differs from the committed file beyond whitespace and comments in every
 creating statement, is not detected as applied in-call. A DO block that creates a name inside an inner block that it
-then rolls back is still counted as creating it. Types, overloads and signatures are not resolved.
+then rolls back is still counted as creating it. Types, overloads and signatures are not resolved. Only the migrations
+the file applies in-call are watched: a name from a LATER migration that the call never applies is not seen, and the
+code a DO block runs before the apply (a fixtures block) is not checked (plpgsql). A file with no detected in-call
+migration is trivially green; `all` prints how many files have one, and the selftest asserts that each 4276 call is
+detected as applying its own migration (a later migration that replaces the only function a migration adds turns its
+detection off: see the CREATE OR REPLACE exclusion in migrations()).
 
 `python3 helper_names.py all`                          every .sql under supabase/tests; exit 1 on a finding not in ALLOW
 `python3 helper_names.py files <path>...`              the same rule on the given files (any path)
@@ -51,10 +56,11 @@ from call_shape import statements  # noqa: E402  (the top-level split, quote, do
 
 # Frozen files with a finding the rule cannot avoid, each with its reason. Keep this small; a new entry needs one.
 ALLOW = {
-    # These calls run where 20261118180000 is already committed (their header says so) and carry its text as DATA, to
-    # compare bodies, never to apply it. The rule cannot tell stored-to-compare from stored-to-apply, so it reads them
-    # as applying it. Their sql helpers name ai_app_connect_notices, which exists before the call. Frozen kit files.
-    'supabase/tests/backlog-4266/harness-4266.sql': 'carries 20261118180000 as comparison text; runs where it is committed',
+    # These calls run where 20261123140000 is applied (header line 3), so 20261118180000 is committed before them. They
+    # carry its text and EXECUTE it once, in c_reruns, as a re-run its own pre-check must refuse. The rule cannot tell a
+    # refused re-run from an apply, so it reads the call as applying it. Their sql helpers name ai_app_connect_notices,
+    # which therefore exists before the call. Frozen kit files.
+    'supabase/tests/backlog-4266/harness-4266.sql': 'carries 20261118180000 only for a refused re-run; runs where it is committed',
     'supabase/tests/backlog-4266/harness-4266-fixtures.sql': 'as harness-4266.sql (same helpers, same precondition)',
     'supabase/tests/backlog-4266/harness-4266-structure.sql': 'as harness-4266.sql (same helpers, same precondition)',
 }
@@ -322,7 +328,7 @@ def all_files():
 def scan(paths, stale_check=False):
     """the rule on each path, printed; the number of findings not in ALLOW (with stale_check, an ALLOW entry that is
     missing or has no finding counts as one too)"""
-    bad = allowed = 0
+    bad = allowed = detected = 0
     hit_allowed = set()
     for p in paths:
         rel = os.path.relpath(os.path.abspath(p), REPO)
@@ -330,7 +336,8 @@ def scan(paths, stale_check=False):
             text = open(p, encoding='utf-8').read()
         except UnicodeDecodeError:
             text = open(p, encoding='utf-8', errors='replace').read()
-        got, _ = findings(text)
+        got, apps = findings(text)
+        detected += 1 if apps else 0
         for i, fn, names in got:
             if rel in ALLOW:
                 allowed += 1
@@ -344,7 +351,7 @@ def scan(paths, stale_check=False):
         for rel in sorted(set(ALLOW) - hit_allowed):
             bad += 1
             print(f'HELPER NAMES stale ALLOW entry (no finding, or no such file): {rel}')
-    print(f'helper names: {len(paths)} file(s) scanned, {bad} finding(s), {allowed} allowed')
+    print(f'helper names: {len(paths)} file(s) scanned, {detected} with a migration applied in-call, {bad} finding(s), {allowed} allowed')
     return bad
 
 
@@ -457,12 +464,19 @@ def selftest(green_ok=False):
         ok = got == want
         fails += 0 if ok else 1
         print(('ok   ' if ok else 'FAIL ') + 'case %s: want %s got %s' % (name, 'red' if want else 'green', 'red' if got else 'green'))
+    # each 4276 call is detected as applying its own migration (and only that one)
+    for f, v in (('harness-4276t1-controls-1.sql', '20261220150000'), ('harness-4276t2-controls-1.sql', '20261220160000'),
+                 ('harness-4276t3-controls-1.sql', '20261220170000'), ('harness-4276t4-controls-1.sql', '20261220180000')):
+        got = [a[0] for a in applied_in_call(open(os.path.join(TESTS, 'backlog-4276', f), encoding='utf-8').read())]
+        ok = got == [v] and not green_ok
+        fails += 0 if ok else 1
+        print(('ok   ' if ok else 'FAIL ') + f'{f} is detected as applying {v} (got {got})')
     # the migration list parses: the 4276 T1 migration's added audit table is watched
     w = {n for v, _, ws, _, _ in migrations() if v == '20261220150000' for n in ws}
     ok = 'org_ai_settings_audit' in w and 'org_ai_settings' in w
     fails += 0 if ok else 1
     print(('ok   ' if ok else 'FAIL ') + 'the migration list watches what 20261220150000 adds')
-    print('helper-names selftest: OK (%d cases)' % (len(cs) + 1) if fails == 0 else f'helper-names selftest: {fails} FAILED')
+    print('helper-names selftest: OK (%d cases)' % (len(cs) + 5) if fails == 0 else f'helper-names selftest: {fails} FAILED')
     return 1 if fails else 0
 
 
