@@ -30,11 +30,18 @@ export type Shape =
    */
   | { t: 'integer'; nullable?: boolean; values?: readonly number[]; declare?: { minimum: number } }
   | { t: 'number'; nullable?: boolean }
-  | { t: 'boolean'; nullable?: boolean }
+  /** values: the only values accepted (BACKLOG-4284: items_omitted is present only as true) */
+  | { t: 'boolean'; nullable?: boolean; values?: readonly boolean[] }
   | { t: 'object'; props: Readonly<Record<string, Shape>>; nullable?: boolean }
   | { t: 'array'; items: Shape }
   /** a fixed-length array: exactly these positions, each with its own shape (BACKLOG-4263 rows) */
-  | { t: 'tuple'; items: readonly Shape[] };
+  | { t: 'tuple'; items: readonly Shape[] }
+  /**
+   * one of several object shapes (BACKLOG-4284: a template or checklist with `items`, with `items_omitted`, or with
+   * neither). checkShape accepts a value that matches any one of them exactly; toJsonSchema declares one object with every
+   * key of every variant, requiring only the keys all variants have.
+   */
+  | { t: 'variants'; of: readonly Shape[]; nullable?: boolean };
 
 const str = (nullable = false): Shape => ({ t: 'string', nullable });
 const int = (nullable = false): Shape => ({ t: 'integer', nullable });
@@ -420,6 +427,73 @@ export function getMessageOutputSchema(): Record<string, unknown> {
   return schema;
 }
 
+/**
+ * Checklist templates (BACKLOG-4284). Both frames are v1 and new; each is checked exactly.
+ *
+ * keepr.checklist_templates (list_checklist_templates; reader _mcp_r_list_templates, supabase/migrations/
+ * 20261217100000_backlog_4284_templates_read_side.sql): organization {name} or null; templates in template order, each
+ * with `items` (include_items true, the template's items within the page's item bound), `items_omitted: true` (include_items
+ * true, more than 200 items or over 60,000 bytes with them; items_total still counts them all) or neither (include_items
+ * false); page {returned, next_cursor} where next_cursor is '<sort order>|<template id>'.
+ */
+const omitted = (): Shape => ({ t: 'boolean', values: [true] });
+export const TEMPLATE_CURSOR = /^-?[0-9]{1,10}\|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const TEMPLATE_ITEM_PROPS = { title: str(true), description: str(true), required: bool(), expected_document_type: str(true) };
+export const TEMPLATE_PROPS = {
+  template_id: id(),
+  name: str(true),
+  description: str(true),
+  scope: oneOf(['brokerage', 'mine']),
+  items_total: int(),
+  items_required: int(),
+};
+const TEMPLATE: Shape = {
+  t: 'variants',
+  of: [
+    obj(TEMPLATE_PROPS),
+    obj({ ...TEMPLATE_PROPS, items: arr(obj(TEMPLATE_ITEM_PROPS)) }),
+    obj({ ...TEMPLATE_PROPS, items_omitted: omitted() }),
+  ],
+};
+/**
+ * The template frames are checked at exactly v1; their declared outputSchema says only "v is an integer >= 1" (as the
+ * message frames, review ruling K3-a), so an app holding a cached tool list survives a later frame that only adds keys.
+ */
+const templateFrame = (kind: string, props: Record<string, Shape>): Shape =>
+  obj({ kind: oneOf([kind]), v: { t: 'integer', values: [1], declare: { minimum: 1 } }, about: str(), ...props });
+export const LIST_TEMPLATES_SHAPE = templateFrame('keepr.checklist_templates', {
+  organization: { t: 'object', props: { name: str(true) }, nullable: true },
+  templates: arr(TEMPLATE),
+  page: obj({ returned: int(), next_cursor: { t: 'string', pattern: TEMPLATE_CURSOR, nullable: true } }),
+});
+
+/**
+ * keepr.checklist_attach (attach_template; _mcp_attach_frame and _mcp_checklist_out, supabase/migrations/
+ * 20261217110000_backlog_4284_templates_write_side.sql). status added | exists | locked | is_removed. checklist is null for
+ * locked and is_removed, and also when the checklist was purged (a replayed added). removed is always present: true when
+ * the checklist or its deal was removed since (a replayed answer). `items` (at most 200) or `items_omitted: true` (items over
+ * 60,000 bytes), never both.
+ */
+export const ATTACH_STATUSES = ['added', 'exists', 'locked', 'is_removed'] as const;
+export const ATTACH_ITEM_PROPS = { item_id: id(), title: str(true), required: bool(true) };
+export const ATTACH_CHECKLIST_PROPS = {
+  checklist_id: id(),
+  deal_id: id(),
+  name: str(true),
+  template_id: id(),
+  items_total: int(),
+  items_required: int(),
+  removed: bool(),
+};
+export const ATTACH_SHAPE = templateFrame('keepr.checklist_attach', {
+  status: oneOf(ATTACH_STATUSES),
+  checklist: {
+    t: 'variants',
+    nullable: true,
+    of: [obj({ ...ATTACH_CHECKLIST_PROPS, items: arr(obj(ATTACH_ITEM_PROPS)) }), obj({ ...ATTACH_CHECKLIST_PROPS, items_omitted: omitted() })],
+  },
+});
+
 export const STATUS_SHAPE = obj({
   connected: bool(),
   provider: oneOf(['anthropic', 'openai']),
@@ -463,7 +537,10 @@ export function checkShape(v: unknown, s: Shape): boolean {
       return typeof v === 'number' && Number.isFinite(v);
     case 'boolean':
       if (v === null) return s.nullable === true;
-      return typeof v === 'boolean';
+      return typeof v === 'boolean' && (!s.values || s.values.includes(v));
+    case 'variants':
+      if (v === null) return s.nullable === true;
+      return s.of.some((sh) => checkShape(v, sh));
   }
 }
 
@@ -480,6 +557,15 @@ export function toJsonSchema(s: Shape): JsonSchema {
       };
     case 'array':
       return { type: 'array', items: toJsonSchema(s.items) };
+    case 'variants': {
+      const objs = s.of.filter((sh): sh is Extract<Shape, { t: 'object' }> => sh.t === 'object');
+      if (objs.length !== s.of.length) throw new Error('variants: objects only');
+      const props: Record<string, Shape> = Object.assign({}, ...objs.map((o) => o.props));
+      const required = Object.keys(props).filter((k) => objs.every((o) => Object.prototype.hasOwnProperty.call(o.props, k)));
+      const out = toJsonSchema({ t: 'object', props, nullable: s.nullable });
+      out.required = required;
+      return out;
+    }
     case 'tuple': {
       // Declared loosely (any position may hold any of the types used); checkShape checks each position.
       const types = new Set<string>();

@@ -34,6 +34,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import build as b1  # noqa: E402  (PR-1's helpers and fixtures, unchanged)
 import gen as g2  # noqa: E402
+import build_pr3 as b3  # noqa: E402
 
 REPO = b1.REPO
 MIG2 = g2.OUT_MIG
@@ -1295,6 +1296,8 @@ def files():
     out['harness-4284w-structure.sql'] = structure_call()
     out['harness-4284w-shipped.sql'] = shipped_call()
     out['harness-4284w-shipped-mut.sql'] = shipped_call(mut=True)
+    # BACKLOG-4284 PR-3 (portal): the capture call of the three wrappers' answers (build_pr3.py)
+    out['harness-4284p-capture.sql'] = b3.capture_call(HEAD, body_common(heavy=False), b1.MIG_MD5, MIG2_MD5)
     out[FOOTPRINT] = footprint_text({k: v for k, v in out.items()})
     return out
 
