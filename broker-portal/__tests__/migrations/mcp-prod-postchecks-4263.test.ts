@@ -275,8 +275,10 @@ describe('BACKLOG-4263 production post-checks', () => {
     const defined = bodies(MIG.get(v)!);
     const pins = pinned(pc);
     // a schedule-only migration defines no function; its post-check pins the cron job instead. A migration that only
-    // revokes table privileges (BACKLOG-4265) pins the grants of the relations it names.
-    if (defined.size === 0) expect(cte(pc, 'job(name, want)').length + cte(pc, 'rx(name, src, role, want, kind)').length).toBeGreaterThan(0);
+    // revokes table privileges (BACKLOG-4265) pins the grants of the relations it names. A migration that only sets a
+    // setting (BACKLOG-4284 PR-5: mcp_settings.notice_version 2 -> 3) pins the value it sets.
+    if (defined.size === 0)
+      expect(cte(pc, 'job(name, want)').length + cte(pc, 'rx(name, src, role, want, kind)').length + cte(pc, 'dat(name, want)').length).toBeGreaterThan(0);
     else expect(defined.size).toBeGreaterThan(0);
     expect([...pins.keys()].sort()).toEqual([...defined.keys()].sort());
     for (const [name, body] of defined) expect(`${name} ${pins.get(name)}`).toBe(`${name} ${md5(body)}`);
@@ -393,7 +395,7 @@ describe('BACKLOG-4263 production post-checks', () => {
     const isReport = (kind: string): boolean => report.includes(kind);
     const fx = cte(pc, 'fx(sig, role, want, kind)');
     const rx = cte(pc, 'rx(name, src, role, want, kind)');
-    expect(fx.length + rx.length + cte(pc, 'job(name, want)').length).toBeGreaterThan(0);
+    expect(fx.length + rx.length + cte(pc, 'job(name, want)').length + cte(pc, 'dat(name, want)').length).toBeGreaterThan(0);
     for (const [sig, role, , kind] of fx) {
       if (API.includes(role)) expect(`${sig} ${role} ${isReport(kind)}`).toBe(`${sig} ${role} false`);
     }
