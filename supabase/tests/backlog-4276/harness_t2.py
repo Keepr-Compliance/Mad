@@ -248,7 +248,8 @@ def check_body(g):
         "  -- C1\n"
         f"  a := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OX') || {LIST7});\n"
         + P('C1_explicit_other_org_refused', ERR('a', 'not_entitled'), "a")
-        + "  b := pg_temp.tt('mcp_team_get_submission', 'K_BK', pg_temp.q('OT') || ', ' || pg_temp.q('S5'));\n"
+        + "  -- MB reviews both OT and OX (RLS lets MB read S5): only the brokerage binding keeps S5 out of an OT call\n"
+          "  b := pg_temp.tt('mcp_team_get_submission', 'K_MB', pg_temp.q('OT') || ', ' || pg_temp.q('S5'));\n"
         + P('C1_other_org_submission_not_found', ERR('b', 'not_found'), "b")
         + f"  a := pg_temp.tt('mcp_team_list_submissions', 'K_MB', 'NULL::uuid' || {LIST7});\n"
         + P('C1_choose_brokerage', ERR('a', 'choose_brokerage') + " AND jsonb_array_length(a -> 'brokerages') = 2", "a")
@@ -286,17 +287,17 @@ def check_body(g):
             " AND al NOT LIKE '%MSG-CONTENT-MARKER%' AND al NOT LIKE '%MSG-SUBJECT-MARKER%' AND al NOT LIKE '%ATT-MARKER%'",
             "left(gt::text, 600)")
         + "  -- C5: the role on every call (demoted, suspended): refused, not logged against the brokerage, not counted\n"
-        + "  UPDATE public.organization_members SET role = 'agent' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');\n"
+        + "  SET LOCAL session_replication_role = replica;\n  UPDATE public.organization_members SET role = 'agent' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');\n"
         + f"  a := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OT') || {LIST7});\n"
           "  b := pg_temp.lastlog('K_BK');\n"
           "  t := pg_temp.org_counted('OT')::text;\n"
-          "  UPDATE public.organization_members SET role = 'broker' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');\n"
+          "  UPDATE public.organization_members SET role = 'broker' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');\n  SET LOCAL session_replication_role = origin;\n"
           f"  c := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OT') || {LIST7});\n"
         + P('C5_role_rechecked', f"{ERR('a', 'not_entitled')} AND b ->> 'outcome' = 'not_entitled' AND b ->> 'org_null' = 'true' AND t = 'false' AND c ->> 'ok' = 'true'",
             "jsonb_build_object('a', a, 'log', b, 'counted', t, 'restored', left(c::text, 120))")
-        + "  UPDATE public.organization_members SET license_status = 'suspended' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');\n"
+        + "  SET LOCAL session_replication_role = replica;\n  UPDATE public.organization_members SET license_status = 'suspended' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');\n"
         + f"  a := pg_temp.tt('mcp_team_report', 'K_BK', pg_temp.q('OT') || ', NULL, NULL');\n"
-          "  UPDATE public.organization_members SET license_status = 'active' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');\n"
+          "  UPDATE public.organization_members SET license_status = 'active' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');\n  SET LOCAL session_replication_role = origin;\n"
         + P('C5_suspended_refused', ERR('a', 'not_entitled'), "a")
         + "  -- C6: the brokerage switch, the plan key\n"
         + "  UPDATE public.org_ai_settings SET team_tools_enabled = false WHERE organization_id = pg_temp.f('OT');\n"
@@ -355,8 +356,9 @@ def check_body(g):
         + "  a := pg_temp.rows_multi('BK', 'OT', NULL);\n"
         + P('C13_parity_list', "(SELECT jsonb_agg(x -> 'submission_id') FROM jsonb_array_elements(l1 #> '{result,submissions}') x) = a -> 'ids' AND l1 #> '{result,total}' = a -> 'total'",
             "jsonb_build_object('rows_multi', a -> 'total', 'tool', l1 #> '{result,total}')")
-        + "  b := (SELECT jsonb_object_agg(st, (pg_temp.rows_multi('BK', 'OT', st) ->> 'total')::int) FROM unnest(ARRAY['submitted', 'resubmitted', 'under_review', 'needs_changes', 'approved', 'rejected']) st\n"
-          "         WHERE (pg_temp.rows_multi('BK', 'OT', st) ->> 'total')::int > 0);\n"
+        + "  -- rows_multi reads 'submitted' as submitted + resubmitted; its filter for the one status is 'new'\n"
+          "  b := (SELECT jsonb_object_agg(st, n) FROM (SELECT st, (pg_temp.rows_multi('BK', 'OT', CASE st WHEN 'submitted' THEN 'new' ELSE st END) ->> 'total')::int AS n\n"
+          "         FROM unnest(ARRAY['submitted', 'resubmitted', 'under_review', 'needs_changes', 'approved', 'rejected']) st) x WHERE n > 0);\n"
         + P('C13_parity_report', "rp #> '{result,by_status}' = b AND rp #> '{result,total}' = a -> 'total'",
             "jsonb_build_object('report', rp #> '{result,by_status}', 'rows_multi', b, 'total', a -> 'total')")
         + "  -- a second run refuses\n"
@@ -402,7 +404,8 @@ arr = H1.arr
 def mutations(g):
     """name -> (extra statements on top of the committed migration, or a rollback text; checks that must go red)"""
     E = g.edit
-    RD = lambda fn, old, new, name: {fn: 'SET ROLE mcp_reader;\n' + E(g.READERS[fn], old, new, name) + 'RESET ROLE;\n'}
+    # a reader is replaced as its owner, with CREATE on public for the replace only (the committed migration revoked it)
+    RD = lambda fn, old, new, name: {fn: READER_WRAP[0] + E(g.READERS[fn], old, new, name) + READER_WRAP[1]}
     S = lambda fn, old, new, name: {fn: E(g.NEW_STMT[fn], old, new, name)}
     ls = g.TOOL_DEFS['list_team_submissions'][0]
     out = {
@@ -416,6 +419,12 @@ def mutations(g):
                                 ['C3_uploading_hidden', 'C13_parity_report']),
         'M_older_versions': (S('_mcp_team_visible', "WHERE c.parent_submission_id = s.id AND", "WHERE false AND c.parent_submission_id = s.id AND", 'M_older_versions'),
                              ['C3_latest_version_only', 'C13_parity_report']),
+        'M_get_unbound': ({'_mcp_r_team_submission': READER_WRAP[0] + E(E(g.READERS['_mcp_r_team_submission'],
+                              "NOT EXISTS (SELECT 1 FROM public._mcp_team_visible(p_org) v WHERE v.submission_id = v_id)",
+                              "NOT EXISTS (SELECT 1 FROM public.transaction_submissions x WHERE x.id = v_id)", 'M_get_unbound a'),
+                              "   WHERE s.id = v_id AND s.id IN (SELECT v.submission_id FROM public._mcp_team_visible(p_org) v);",
+                              "   WHERE s.id = v_id;", 'M_get_unbound b') + READER_WRAP[1]},
+                          ['C1_other_org_submission_not_found', 'C3_uploading_hidden', 'C3_latest_version_only']),
         'M_agent_ticks': (RD('_mcp_r_team_submission', "'broker_checked', i.reviewer_checked,", "'broker_checked', i.is_checked,", 'M_agent_ticks'),
                           ['C4_broker_ticks_only']),
         'M_missing_agent_ticks': (RD('_mcp_r_team_missing', "AND i.is_required AND NOT i.reviewer_checked) x", "AND i.is_required AND NOT i.is_checked) x", 'M_missing_agent_ticks'),
@@ -474,6 +483,7 @@ def mutations(g):
     return res
 
 
+READER_WRAP = ('GRANT CREATE ON SCHEMA public TO mcp_reader;\nSET ROLE mcp_reader;\n', 'RESET ROLE;\nREVOKE CREATE ON SCHEMA public FROM mcp_reader;\n')
 MIG_REF = "(SELECT v FROM pg_temp.t_sql WHERE k = 'mig')"
 
 
@@ -555,6 +565,9 @@ def static_problems(files_, g):
             bad.append(f'{p}: the stored migration is not the committed one')
         if t.count('applied := pg_temp.run(' + MIG_REF) != t.count('CREATE FUNCTION pg_temp.u_'):
             bad.append(f'{p}: a unit does not apply the committed migration first')
+    for u, (extra, _, _) in muts.items():
+        if 'FUNCTION public._mcp_r_team_' in extra and not (extra.startswith(READER_WRAP[0]) and extra.endswith(READER_WRAP[1])):
+            bad.append(f'{u}: a reader mutation is not replaced as mcp_reader with CREATE on public for the replace only')
     for u, (_, _, red) in muts.items():
         for c in red:
             if c not in names:
@@ -659,7 +672,7 @@ def selftest(g):
             fns = re.findall(r'CREATE OR REPLACE FUNCTION public\.(\w+)\(', extra)
             base = ''.join(g.ENTER_NEW if f == '_mcp_enter' else g.NEW_STMT[f] for f in fns).split('\n')
         diff = [l for l in (rb if rb != g.ROLLBACK else extra).split('\n')
-                if l.strip() and l not in base and l not in ('SET ROLE mcp_reader;', 'RESET ROLE;')]
+                if l.strip() and l not in base and l + '\n' not in READER_WRAP[0] + READER_WRAP[1]]
         if not diff:
             wrong += 1
             print(f'BAD {u}: no line differs from the committed text')

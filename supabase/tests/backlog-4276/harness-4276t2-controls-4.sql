@@ -4,7 +4,7 @@ SET LOCAL statement_timeout = '120s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
 -- T2 controls call 4 of 4: fixtures, then per unit migration 20261220160000 (md5 43375028fd6852bd16d2621e1bd14700) as committed and
--- the unit's one named mutation on top, and its rollback. Units: clean, M_no_byte_bound, M_no_log_org, M_report_own_set, M_rb_no_refusal, M_rb_drop_log_always.
+-- the unit's one named mutation on top, and its rollback. Units: clean, M_no_org_bump, M_no_byte_bound, M_no_log_org, M_report_own_set, M_rb_no_refusal, M_rb_drop_log_always.
 -- Needs: 20261220150000 applied (committed), 20261220160000 not applied.
 -- harness helpers (temporary objects; dropped with the transaction)
 CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;
@@ -1591,7 +1591,8 @@ BEGIN
   -- C1
   a := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OX') || ', NULL, NULL, NULL, NULL, NULL, NULL');
   res := res || jsonb_build_object('C1_explicit_other_org_refused', pg_temp.pass(a ->> 'error' = 'not_entitled', left((a)::text, 900)));
-  b := pg_temp.tt('mcp_team_get_submission', 'K_BK', pg_temp.q('OT') || ', ' || pg_temp.q('S5'));
+  -- MB reviews both OT and OX (RLS lets MB read S5): only the brokerage binding keeps S5 out of an OT call
+  b := pg_temp.tt('mcp_team_get_submission', 'K_MB', pg_temp.q('OT') || ', ' || pg_temp.q('S5'));
   res := res || jsonb_build_object('C1_other_org_submission_not_found', pg_temp.pass(b ->> 'error' = 'not_found', left((b)::text, 900)));
   a := pg_temp.tt('mcp_team_list_submissions', 'K_MB', 'NULL::uuid' || ', NULL, NULL, NULL, NULL, NULL, NULL');
   res := res || jsonb_build_object('C1_choose_brokerage', pg_temp.pass(a ->> 'error' = 'choose_brokerage' AND jsonb_array_length(a -> 'brokerages') = 2, left((a)::text, 900)));
@@ -1613,16 +1614,20 @@ BEGIN
   res := res || jsonb_build_object('C4_broker_ticks_only', pg_temp.pass(jsonb_array_length(gt #> '{result,checklists}') = 1 AND gt #>> '{result,checklists,0,name}' = 'Fx Purchase' AND gt #> '{result,checklists,0,items}' @> '[{"title": "Fx item agent-ticked", "broker_checked": false}, {"title": "Fx item broker-ticked", "broker_checked": true}]'::jsonb AND gt #>> '{result,checklists,0,summary}' = '1 of 2 required items checked by the brokerage' AND al NOT LIKE '%is_checked%' AND al NOT LIKE '%Fx removed item%' AND d ->> 'missing_required' = '1' AND d -> 'items' = '["Fx item agent-ticked"]'::jsonb, left((jsonb_build_object('checklists', gt #> '{result,checklists}', 'missing', d))::text, 900)));
   res := res || jsonb_build_object('C4_counts_not_content', pg_temp.pass(gt #>> '{result,message_count}' = '1' AND gt #>> '{result,attachment_count}' = '1' AND gt #>> '{result,notes,0,author}' = 'Fixture 4276 BK (broker)' AND gt #>> '{result,notes,0,text}' = 'NOTE-BK fixture review note' AND al NOT LIKE '%MSG-CONTENT-MARKER%' AND al NOT LIKE '%MSG-SUBJECT-MARKER%' AND al NOT LIKE '%ATT-MARKER%', left((left(gt::text, 600))::text, 900)));
   -- C5: the role on every call (demoted, suspended): refused, not logged against the brokerage, not counted
+  SET LOCAL session_replication_role = replica;
   UPDATE public.organization_members SET role = 'agent' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
   a := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OT') || ', NULL, NULL, NULL, NULL, NULL, NULL');
   b := pg_temp.lastlog('K_BK');
   t := pg_temp.org_counted('OT')::text;
   UPDATE public.organization_members SET role = 'broker' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
+  SET LOCAL session_replication_role = origin;
   c := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OT') || ', NULL, NULL, NULL, NULL, NULL, NULL');
   res := res || jsonb_build_object('C5_role_rechecked', pg_temp.pass(a ->> 'error' = 'not_entitled' AND b ->> 'outcome' = 'not_entitled' AND b ->> 'org_null' = 'true' AND t = 'false' AND c ->> 'ok' = 'true', left((jsonb_build_object('a', a, 'log', b, 'counted', t, 'restored', left(c::text, 120)))::text, 900)));
+  SET LOCAL session_replication_role = replica;
   UPDATE public.organization_members SET license_status = 'suspended' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
   a := pg_temp.tt('mcp_team_report', 'K_BK', pg_temp.q('OT') || ', NULL, NULL');
   UPDATE public.organization_members SET license_status = 'active' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
+  SET LOCAL session_replication_role = origin;
   res := res || jsonb_build_object('C5_suspended_refused', pg_temp.pass(a ->> 'error' = 'not_entitled', left((a)::text, 900)));
   -- C6: the brokerage switch, the plan key
   UPDATE public.org_ai_settings SET team_tools_enabled = false WHERE organization_id = pg_temp.f('OT');
@@ -1675,11 +1680,242 @@ BEGIN
   -- C13: parity with the Reports row function, as the same broker
   a := pg_temp.rows_multi('BK', 'OT', NULL);
   res := res || jsonb_build_object('C13_parity_list', pg_temp.pass((SELECT jsonb_agg(x -> 'submission_id') FROM jsonb_array_elements(l1 #> '{result,submissions}') x) = a -> 'ids' AND l1 #> '{result,total}' = a -> 'total', left((jsonb_build_object('rows_multi', a -> 'total', 'tool', l1 #> '{result,total}'))::text, 900)));
-  b := (SELECT jsonb_object_agg(st, (pg_temp.rows_multi('BK', 'OT', st) ->> 'total')::int) FROM unnest(ARRAY['submitted', 'resubmitted', 'under_review', 'needs_changes', 'approved', 'rejected']) st
-         WHERE (pg_temp.rows_multi('BK', 'OT', st) ->> 'total')::int > 0);
+  -- rows_multi reads 'submitted' as submitted + resubmitted; its filter for the one status is 'new'
+  b := (SELECT jsonb_object_agg(st, n) FROM (SELECT st, (pg_temp.rows_multi('BK', 'OT', CASE st WHEN 'submitted' THEN 'new' ELSE st END) ->> 'total')::int AS n
+         FROM unnest(ARRAY['submitted', 'resubmitted', 'under_review', 'needs_changes', 'approved', 'rejected']) st) x WHERE n > 0);
   res := res || jsonb_build_object('C13_parity_report', pg_temp.pass(rp #> '{result,by_status}' = b AND rp #> '{result,total}' = a -> 'total', left((jsonb_build_object('report', rp #> '{result,by_status}', 'rows_multi', b, 'total', a -> 'total'))::text, 900)));
   -- a second run refuses
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
+  res := res || jsonb_build_object('T_rerun_refuses', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20261220160000 REFUSED%', left((t)::text, 900)));
+  -- the rollback while call-log rows name team tools: the wider list and the column stay (undone right after)
+  BEGIN
+    t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
+    b := jsonb_build_object('t', t,
+      'enter', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_enter(bytea,text,text)')),
+      'gone', pg_catalog.to_regprocedure('public.mcp_team_access(text,bytea,text)') IS NULL AND pg_catalog.to_regprocedure('public._mcp_team_org(uuid,uuid)') IS NULL,
+      'col', EXISTS (SELECT 1 FROM pg_catalog.pg_attribute x WHERE x.attrelid = 'public.mcp_call_log'::regclass AND x.attname = 'organization_id' AND NOT x.attisdropped),
+      'wide', (SELECT pg_catalog.pg_get_constraintdef(k.oid) FROM pg_catalog.pg_constraint k WHERE k.conrelid = 'public.mcp_call_log'::regclass AND k.conname = 'mcp_call_log_tool_check') LIKE '%list_team_submissions%');
+    RAISE EXCEPTION 'undo-rb';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-rb' THEN b := jsonb_build_object('err', SQLERRM); END IF;
+  END;
+  res := res || jsonb_build_object('T_rollback_keeps_log', pg_temp.pass(b ->> 't' = 'ok' AND b ->> 'enter' = '4ed2ea507f25a2513ff4ce9fc6f8a654' AND b ->> 'gone' = 'true' AND b ->> 'col' = 'true' AND b ->> 'wide' = 'true', left((b)::text, 900)));
+  -- a changed body: the rollback refuses; then the committed body back
+  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'changed'));
+  c := to_jsonb(pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb')));
+  t := t || '/' || pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'access'));
+  res := res || jsonb_build_object('T_rollback_refuses_changed', pg_temp.pass(t = 'ok/ok' AND c #>> '{}' LIKE 'ERR P0001 ROLLBACK 20261220160000 REFUSED%mcp_team_access%', left((jsonb_build_object('t', t, 'rb', c))::text, 900)));
+  -- no call-log row names a team tool any more: the narrower list back, the column dropped
+  DELETE FROM public.mcp_call_log WHERE connection_id IN (SELECT v FROM pg_temp.t_fx);
+  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
+  b := jsonb_build_object('t', t,
+      'enter', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_enter(bytea,text,text)')),
+      'col', EXISTS (SELECT 1 FROM pg_catalog.pg_attribute x WHERE x.attrelid = 'public.mcp_call_log'::regclass AND x.attname = 'organization_id' AND NOT x.attisdropped),
+      'chk', (SELECT pg_catalog.pg_get_constraintdef(k.oid) FROM pg_catalog.pg_constraint k WHERE k.conrelid = 'public.mcp_call_log'::regclass AND k.conname = 'mcp_call_log_tool_check'));
+  res := res || jsonb_build_object('T_rollback_full', pg_temp.pass(b ->> 't' = 'ok' AND b ->> 'enter' = '4ed2ea507f25a2513ff4ce9fc6f8a654' AND b ->> 'col' = 'false' AND b ->> 'chk' = 'CHECK (((tool IS NULL) OR (tool = ANY (ARRAY[''get_status''::text, ''list_deals''::text, ''get_deal''::text, ''get_deal_checklists''::text, ''list_all_deals''::text, ''update_todo''::text, ''add_todo''::text, ''remove_todo''::text, ''restore_todo''::text, ''find_people''::text, ''list_todos''::text, ''list_deal_messages''::text, ''get_message''::text, ''list_checklist_templates''::text, ''attach_template''::text]))))', left((b)::text, 900)));
+  RETURN res;
+END $h$;
+CREATE FUNCTION pg_temp.u_m_no_org_bump() RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; d jsonb; l1 jsonb; l2 jsonb; gt jsonb; mi jsonb; rp jsonb; br jsonb; df jsonb;
+  lg jsonb; al text; s0 text; applied text; t text;
+BEGIN
+  -- the migration (as committed, then this unit's mutation)
+  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public._mcp_team_gate(g public.mcp_gate, p_org uuid, p_t0 timestamptz)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
+DECLARE
+  v_o   jsonb;
+  v_org uuid;
+  v_b   text;
+BEGIN
+  -- the brokerage rule (membership, role, switch, plan, Reports access) on EVERY call, read as the person: the claims
+  -- and read-only are set inside a block that is always undone
+  BEGIN
+    PERFORM set_config('transaction_read_only', 'on', true);
+    PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', g.user_id, 'role', 'authenticated')::text, true);
+    PERFORM set_config('request.jwt.claim.sub', g.user_id::text, true);
+    PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+    v_o := public._mcp_team_org(g.user_id, p_org);                                               /*GATE:org_rule*/
+    RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'mcp read block done';
+  EXCEPTION
+    WHEN SQLSTATE 'MC000' THEN NULL;
+    WHEN OTHERS THEN v_o := NULL;
+  END;
+  IF v_o IS NULL THEN
+    PERFORM public._mcp_finish(g.call_id, 'error', 0, p_t0);
+    RETURN public._mcp_refuse('error');
+  END IF;
+  v_org := (v_o ->> 'organization_id')::uuid;
+  IF v_org IS NULL THEN
+    IF p_org IS NULL AND jsonb_array_length(v_o -> 'brokerages') > 1 THEN                         /*GATE:choose*/
+      PERFORM public._mcp_finish(g.call_id, 'invalid_input', 0, p_t0);
+      RETURN public._mcp_refuse('choose_brokerage') || jsonb_build_object('brokerages', v_o -> 'brokerages');
+    END IF;
+    PERFORM public._mcp_finish(g.call_id, 'not_entitled', 0, p_t0);
+    RETURN public._mcp_refuse('not_entitled');
+  END IF;
+  -- only a brokerage that qualified is logged and counted
+  UPDATE public.mcp_call_log SET organization_id = v_org WHERE id = g.call_id;                    /*GATE:log_org*/
+  v_b := 'ok';               /*GATE:org_bump*/
+  IF v_b IS DISTINCT FROM 'ok' THEN
+    PERFORM public._mcp_finish(g.call_id, coalesce(v_b, 'busy'), 0, p_t0);
+    RETURN public._mcp_refuse(coalesce(v_b, 'busy'));
+  END IF;
+  RETURN jsonb_build_object('ok', true, 'organization_id', v_org);
+END
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_team_gate(public.mcp_gate, uuid, timestamptz) FROM PUBLIC, anon, authenticated, service_role;$m$]::text[]);
+  res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
+  IF applied <> 'ok' THEN RETURN res; END IF;
+  s0 := pg_temp.snap();
+  -- BK (broker of OT only): every tool, explicit and default brokerage
+  l1 := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OT') || ', NULL, NULL, NULL, NULL, NULL, NULL');
+  lg := pg_temp.lastlog('K_BK');
+  l2 := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OT') || ', NULL, NULL, NULL, NULL, NULL, ''50''');
+  gt := pg_temp.tt('mcp_team_get_submission', 'K_BK', pg_temp.q('OT') || ', ' || pg_temp.q('S1B'));
+  mi := pg_temp.tt('mcp_team_list_missing_items', 'K_BK', pg_temp.q('OT') || ', NULL, NULL');
+  rp := pg_temp.tt('mcp_team_report', 'K_BK', pg_temp.q('OT') || ', NULL, NULL');
+  br := pg_temp.tt('mcp_team_list_brokerages', 'K_BK', '');
+  df := pg_temp.tt('mcp_team_list_submissions', 'K_BK', 'NULL::uuid' || ', NULL, NULL, NULL, NULL, NULL, NULL');
+  al := l1::text || l2::text || gt::text || mi::text || rp::text || br::text || df::text;
+  -- C1
+  a := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OX') || ', NULL, NULL, NULL, NULL, NULL, NULL');
+  res := res || jsonb_build_object('C1_explicit_other_org_refused', pg_temp.pass(a ->> 'error' = 'not_entitled', left((a)::text, 900)));
+  -- MB reviews both OT and OX (RLS lets MB read S5): only the brokerage binding keeps S5 out of an OT call
+  b := pg_temp.tt('mcp_team_get_submission', 'K_MB', pg_temp.q('OT') || ', ' || pg_temp.q('S5'));
+  res := res || jsonb_build_object('C1_other_org_submission_not_found', pg_temp.pass(b ->> 'error' = 'not_found', left((b)::text, 900)));
+  a := pg_temp.tt('mcp_team_list_submissions', 'K_MB', 'NULL::uuid' || ', NULL, NULL, NULL, NULL, NULL, NULL');
+  res := res || jsonb_build_object('C1_choose_brokerage', pg_temp.pass(a ->> 'error' = 'choose_brokerage' AND jsonb_array_length(a -> 'brokerages') = 2, left((a)::text, 900)));
+  b := pg_temp.tt('mcp_team_list_submissions', 'K_MB', pg_temp.q('OX') || ', NULL, NULL, NULL, NULL, NULL, NULL');
+  c := pg_temp.tt('mcp_team_list_submissions', 'K_MB', pg_temp.q('OT') || ', NULL, NULL, NULL, NULL, NULL, NULL');
+  res := res || jsonb_build_object('C1_member_of_both_reads_each_when_named', pg_temp.pass(b #>> '{result,total}' = '1' AND b::text LIKE '%OX-MARKER%' AND b::text NOT LIKE '%Fx 1 Visible%' AND c #>> '{result,total}' = '56' AND c::text NOT LIKE '%OX-MARKER%', left((jsonb_build_object('ox', left(b::text, 300), 'ot', left(c::text, 300)))::text, 900)));
+  res := res || jsonb_build_object('C1_default_single_org', pg_temp.pass(df ->> 'ok' = 'true' AND df #>> '{result,organization_id}' = pg_temp.s('OT') AND br #>> '{result,brokerages,0,organization_id}' = pg_temp.s('OT') AND jsonb_array_length(br #> '{result,brokerages}') = 1, left((jsonb_build_object('df', left(df::text, 200), 'br', br))::text, 900)));
+  res := res || jsonb_build_object('C1_no_other_org_rows', pg_temp.pass(al NOT LIKE '%OX-MARKER%', left((left(al, 200))::text, 900)));
+  -- C2
+  res := res || jsonb_build_object('C2_cloud_never_shown', pg_temp.pass(al NOT LIKE '%CLOUD-MARKER%' AND c::text NOT LIKE '%CLOUD-MARKER%' AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE '\_mcp\_r\_team\_%' AND p.prosrc ~* 'cloud_'), left((jsonb_build_object('in_answer', al LIKE '%CLOUD-MARKER%', 'catalog', NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE '\_mcp\_r\_team\_%' AND p.prosrc ~* 'cloud_')))::text, 900)));
+  -- C3
+  a := pg_temp.tt('mcp_team_get_submission', 'K_BK', pg_temp.q('OT') || ', ' || pg_temp.q('S3'));
+  b := pg_temp.tt('mcp_team_get_submission', 'K_BK', pg_temp.q('OT') || ', ' || pg_temp.q('S4'));
+  res := res || jsonb_build_object('C3_uploading_hidden', pg_temp.pass(al NOT LIKE '%UPLOADING-MARKER%' AND a ->> 'error' = 'not_found' AND b ->> 'ok' = 'true' AND (rp #>> '{result,by_status,uploading}') IS NULL, left((jsonb_build_object('s3', a, 's4', left(b::text, 200), 'by_status', rp #> '{result,by_status}'))::text, 900)));
+  a := pg_temp.tt('mcp_team_get_submission', 'K_BK', pg_temp.q('OT') || ', ' || pg_temp.q('S1'));
+  res := res || jsonb_build_object('C3_latest_version_only', pg_temp.pass(al NOT LIKE '%OLDVERSION-MARKER%' AND a ->> 'error' = 'not_found' AND l1 #>> '{result,total}' = '56' AND rp #>> '{result,total}' = '56', left((jsonb_build_object('s1', a, 'list_total', l1 #> '{result,total}', 'report_total', rp #> '{result,total}'))::text, 900)));
+  -- C4
+  d := (SELECT x FROM jsonb_array_elements(mi #> '{result,submissions}') x WHERE x ->> 'submission_id' = pg_temp.s('S1B'));
+  res := res || jsonb_build_object('C4_broker_ticks_only', pg_temp.pass(jsonb_array_length(gt #> '{result,checklists}') = 1 AND gt #>> '{result,checklists,0,name}' = 'Fx Purchase' AND gt #> '{result,checklists,0,items}' @> '[{"title": "Fx item agent-ticked", "broker_checked": false}, {"title": "Fx item broker-ticked", "broker_checked": true}]'::jsonb AND gt #>> '{result,checklists,0,summary}' = '1 of 2 required items checked by the brokerage' AND al NOT LIKE '%is_checked%' AND al NOT LIKE '%Fx removed item%' AND d ->> 'missing_required' = '1' AND d -> 'items' = '["Fx item agent-ticked"]'::jsonb, left((jsonb_build_object('checklists', gt #> '{result,checklists}', 'missing', d))::text, 900)));
+  res := res || jsonb_build_object('C4_counts_not_content', pg_temp.pass(gt #>> '{result,message_count}' = '1' AND gt #>> '{result,attachment_count}' = '1' AND gt #>> '{result,notes,0,author}' = 'Fixture 4276 BK (broker)' AND gt #>> '{result,notes,0,text}' = 'NOTE-BK fixture review note' AND al NOT LIKE '%MSG-CONTENT-MARKER%' AND al NOT LIKE '%MSG-SUBJECT-MARKER%' AND al NOT LIKE '%ATT-MARKER%', left((left(gt::text, 600))::text, 900)));
+  -- C5: the role on every call (demoted, suspended): refused, not logged against the brokerage, not counted
+  SET LOCAL session_replication_role = replica;
+  UPDATE public.organization_members SET role = 'agent' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
+  a := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OT') || ', NULL, NULL, NULL, NULL, NULL, NULL');
+  b := pg_temp.lastlog('K_BK');
+  t := pg_temp.org_counted('OT')::text;
+  UPDATE public.organization_members SET role = 'broker' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
+  SET LOCAL session_replication_role = origin;
+  c := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OT') || ', NULL, NULL, NULL, NULL, NULL, NULL');
+  res := res || jsonb_build_object('C5_role_rechecked', pg_temp.pass(a ->> 'error' = 'not_entitled' AND b ->> 'outcome' = 'not_entitled' AND b ->> 'org_null' = 'true' AND t = 'false' AND c ->> 'ok' = 'true', left((jsonb_build_object('a', a, 'log', b, 'counted', t, 'restored', left(c::text, 120)))::text, 900)));
+  SET LOCAL session_replication_role = replica;
+  UPDATE public.organization_members SET license_status = 'suspended' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
+  a := pg_temp.tt('mcp_team_report', 'K_BK', pg_temp.q('OT') || ', NULL, NULL');
+  UPDATE public.organization_members SET license_status = 'active' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
+  SET LOCAL session_replication_role = origin;
+  res := res || jsonb_build_object('C5_suspended_refused', pg_temp.pass(a ->> 'error' = 'not_entitled', left((a)::text, 900)));
+  -- C6: the brokerage switch, the plan key
+  UPDATE public.org_ai_settings SET team_tools_enabled = false WHERE organization_id = pg_temp.f('OT');
+  a := pg_temp.tt('mcp_team_get_submission', 'K_BK', pg_temp.q('OT') || ', ' || pg_temp.q('S1B'));
+  UPDATE public.org_ai_settings SET team_tools_enabled = true WHERE organization_id = pg_temp.f('OT');
+  res := res || jsonb_build_object('C6_switch_off_refused', pg_temp.pass(a ->> 'error' = 'not_entitled', left((a)::text, 900)));
+  UPDATE public.organization_plans SET feature_overrides = feature_overrides || '{"ai_team_tools": {"enabled": false}}'::jsonb WHERE organization_id = pg_temp.f('OT');
+  a := pg_temp.tt('mcp_team_list_missing_items', 'K_BK', pg_temp.q('OT') || ', NULL, NULL');
+  UPDATE public.organization_plans SET feature_overrides = feature_overrides || '{"ai_team_tools": {"enabled": true}}'::jsonb WHERE organization_id = pg_temp.f('OT');
+  res := res || jsonb_build_object('C6_plan_off_refused', pg_temp.pass(a ->> 'error' = 'not_entitled', left((a)::text, 900)));
+  -- C7
+  a := pg_temp.tt('mcp_team_list_submissions', 'K_IT', pg_temp.q('OT') || ', NULL, NULL, NULL, NULL, NULL, NULL');
+  b := pg_temp.lastlog('K_IT');
+  res := res || jsonb_build_object('C7_old_approval_reconnect', pg_temp.pass(a ->> 'error' = 'reconnect_needed' AND b ->> 'outcome' = 'refused', left((jsonb_build_object('a', a, 'log', b))::text, 900)));
+  a := pg_temp.tt('mcp_team_list_submissions', 'K_BC', pg_temp.q('OT') || ', NULL, NULL, NULL, NULL, NULL, NULL');
+  res := res || jsonb_build_object('C7_personal_connection_refused', pg_temp.pass(a ->> 'error' = 'not_connected', left((a)::text, 900)));
+  a := pg_temp.tt('mcp_list_deals', 'K_BK', 'NULL, NULL, 10, NULL');
+  res := res || jsonb_build_object('C7_team_connection_personal_refused', pg_temp.pass(a ->> 'error' = 'not_connected', left((a)::text, 900)));
+  a := pg_temp.tt('mcp_team_access', 'K_BK', '');
+  b := pg_temp.tt('mcp_team_access', 'K_IT', '');
+  c := pg_temp.tt('mcp_team_access', 'K_BC', '');
+  res := res || jsonb_build_object('C7_team_access', pg_temp.pass(a = '{"ok": true, "team": true}'::jsonb AND b = '{"ok": true, "team": false}'::jsonb AND c = '{"ok": true, "team": false}'::jsonb, left((jsonb_build_object('bk', a, 'it', b, 'bc', c))::text, 900)));
+  -- C9: no API role reaches the internals or the readers; authenticated cannot call a tool; a wrong secret
+  a := jsonb_build_object(
+    'org', pg_temp.call_as(NULL, 'SELECT public._mcp_team_org(NULL::uuid, NULL::uuid)', 'anon'),
+    'org_auth', pg_temp.call_as(pg_temp.f('BK'), format('SELECT public._mcp_team_org(%L::uuid, %L::uuid)', pg_temp.s('BK'), pg_temp.s('OT')), 'authenticated'),
+    'reader', pg_temp.call_as(NULL, 'SELECT public._mcp_r_team_submissions(NULL::uuid, ''{}''::jsonb)', 'anon'),
+    'reader_auth', pg_temp.call_as(pg_temp.f('BK'), format('SELECT public._mcp_r_team_report(%L::uuid, ''{}''::jsonb)', pg_temp.s('OT')), 'authenticated'),
+    'visible', pg_temp.call_as(NULL, 'SELECT to_jsonb(count(*)) FROM public._mcp_team_visible(NULL::uuid)', 'anon'),
+    'gate', pg_temp.call_as(NULL, 'SELECT public._mcp_team_gate(NULL, NULL::uuid, NULL::timestamptz)', 'anon'),
+    'run', pg_temp.call_as(pg_temp.f('BK'), 'SELECT public._mcp_team_run(NULL, NULL::uuid, NULL::text, NULL::jsonb, NULL::timestamptz)', 'authenticated'),
+    'tool_auth', pg_temp.call_as(pg_temp.f('BK'), format('SELECT public.mcp_team_list_submissions(%L, NULL::bytea, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)', pg_temp.secret()), 'authenticated'));
+  PERFORM pg_temp.clear();
+  b := pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.mcp_team_list_submissions(%L, %L::bytea, %L, %s, NULL, NULL, NULL, NULL, NULL, NULL)', 'wrong-secret',
+         pg_temp.hx(pg_temp.dg('K_BK')), pg_temp.res(), pg_temp.q('OT')), 'anon'));
+  res := res || jsonb_build_object('C9_direct_calls_refused', pg_temp.pass(NOT EXISTS (SELECT 1 FROM jsonb_each_text(a) e WHERE e.value NOT LIKE 'ERR 42501%') AND b ->> 'error' = 'not_connected', left((jsonb_build_object('calls', a, 'wrong_secret', b))::text, 900)));
+  -- C10
+  res := res || jsonb_build_object('C10_read_only', pg_temp.pass(pg_temp.snap() = s0 AND current_setting('transaction_read_only') = 'off' AND (SELECT bool_and(p.provolatile = 's' AND public._mcp_reader_ok(p.oid::regprocedure)) AND count(*) = 5 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE '\_mcp\_r\_team\_%') AND l1 ->> 'ok' = 'true' AND rp ->> 'ok' = 'true' AND gt ->> 'ok' = 'true' AND mi ->> 'ok' = 'true', left((jsonb_build_object('same', pg_temp.snap() = s0, 'ro', current_setting('transaction_read_only'), 'catalog', (SELECT bool_and(p.provolatile = 's' AND public._mcp_reader_ok(p.oid::regprocedure)) AND count(*) = 5 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE '\_mcp\_r\_team\_%'), 'l1', left(l1::text, 100), 'rp', left(rp::text, 100)))::text, 900)));
+  -- C11
+  res := res || jsonb_build_object('C11_page_50', pg_temp.pass(l1 #>> '{result,page,returned}' = '50' AND l1 #>> '{result,page,next_cursor}' = '50' AND l2 #>> '{result,page,returned}' = '6' AND l2 #> '{result,page,next_cursor}' = 'null'::jsonb, left((jsonb_build_object('p1', l1 #> '{result,page}', 'p2', l2 #> '{result,page}'))::text, 900)));
+  PERFORM pg_temp.clear();
+  INSERT INTO public.mcp_rate_counters (bucket, window_start, count)
+  SELECT 'call_org_team:' || pg_temp.s('OT'), w, 60 FROM unnest(ARRAY[public._mcp_window(interval '1 minute'), public._mcp_window(interval '1 minute') + interval '1 minute']) w;
+  a := pg_temp.tt_raw('mcp_team_list_submissions', 'K_BK', pg_temp.q('OT') || ', NULL, NULL, NULL, NULL, NULL, NULL');
+  b := pg_temp.lastlog('K_BK');
+  res := res || jsonb_build_object('C11_org_rate_limit', pg_temp.pass(a ->> 'error' = 'rate_limited' AND b ->> 'outcome' = 'rate_limited' AND b ->> 'org_ot' = 'true', left((jsonb_build_object('a', a, 'log', b))::text, 900)));
+  a := pg_temp.tt('mcp_team_get_submission', 'K_BK', pg_temp.q('OT') || ', ' || pg_temp.q('SBIG'));
+  res := res || jsonb_build_object('C11_size_bound', pg_temp.pass(a ->> 'ok' = 'true' AND octet_length(a::text) <= 90000 AND a #>> '{result,checklists,0,items_omitted}' = 'true' AND a #>> '{result,checklists,0,items_total}' = '250' AND jsonb_array_length(a #> '{result,notes}') = 30 AND a #>> '{result,notes_total}' = '30', left((jsonb_build_object('bytes', octet_length(a::text), 'head', left(a::text, 300)))::text, 900)));
+  res := res || jsonb_build_object('C11_log_org_rows', pg_temp.pass(lg ->> 'tool' = 'list_team_submissions' AND lg ->> 'outcome' = 'ok' AND lg ->> 'org_ot' = 'true' AND lg ->> 'rows_returned' = '50', left((lg)::text, 900)));
+  -- C13: parity with the Reports row function, as the same broker
+  a := pg_temp.rows_multi('BK', 'OT', NULL);
+  res := res || jsonb_build_object('C13_parity_list', pg_temp.pass((SELECT jsonb_agg(x -> 'submission_id') FROM jsonb_array_elements(l1 #> '{result,submissions}') x) = a -> 'ids' AND l1 #> '{result,total}' = a -> 'total', left((jsonb_build_object('rows_multi', a -> 'total', 'tool', l1 #> '{result,total}'))::text, 900)));
+  -- rows_multi reads 'submitted' as submitted + resubmitted; its filter for the one status is 'new'
+  b := (SELECT jsonb_object_agg(st, n) FROM (SELECT st, (pg_temp.rows_multi('BK', 'OT', CASE st WHEN 'submitted' THEN 'new' ELSE st END) ->> 'total')::int AS n
+         FROM unnest(ARRAY['submitted', 'resubmitted', 'under_review', 'needs_changes', 'approved', 'rejected']) st) x WHERE n > 0);
+  res := res || jsonb_build_object('C13_parity_report', pg_temp.pass(rp #> '{result,by_status}' = b AND rp #> '{result,total}' = a -> 'total', left((jsonb_build_object('report', rp #> '{result,by_status}', 'rows_multi', b, 'total', a -> 'total'))::text, 900)));
+  -- a second run refuses
+  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public._mcp_team_gate(g public.mcp_gate, p_org uuid, p_t0 timestamptz)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
+DECLARE
+  v_o   jsonb;
+  v_org uuid;
+  v_b   text;
+BEGIN
+  -- the brokerage rule (membership, role, switch, plan, Reports access) on EVERY call, read as the person: the claims
+  -- and read-only are set inside a block that is always undone
+  BEGIN
+    PERFORM set_config('transaction_read_only', 'on', true);
+    PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', g.user_id, 'role', 'authenticated')::text, true);
+    PERFORM set_config('request.jwt.claim.sub', g.user_id::text, true);
+    PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+    v_o := public._mcp_team_org(g.user_id, p_org);                                               /*GATE:org_rule*/
+    RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'mcp read block done';
+  EXCEPTION
+    WHEN SQLSTATE 'MC000' THEN NULL;
+    WHEN OTHERS THEN v_o := NULL;
+  END;
+  IF v_o IS NULL THEN
+    PERFORM public._mcp_finish(g.call_id, 'error', 0, p_t0);
+    RETURN public._mcp_refuse('error');
+  END IF;
+  v_org := (v_o ->> 'organization_id')::uuid;
+  IF v_org IS NULL THEN
+    IF p_org IS NULL AND jsonb_array_length(v_o -> 'brokerages') > 1 THEN                         /*GATE:choose*/
+      PERFORM public._mcp_finish(g.call_id, 'invalid_input', 0, p_t0);
+      RETURN public._mcp_refuse('choose_brokerage') || jsonb_build_object('brokerages', v_o -> 'brokerages');
+    END IF;
+    PERFORM public._mcp_finish(g.call_id, 'not_entitled', 0, p_t0);
+    RETURN public._mcp_refuse('not_entitled');
+  END IF;
+  -- only a brokerage that qualified is logged and counted
+  UPDATE public.mcp_call_log SET organization_id = v_org WHERE id = g.call_id;                    /*GATE:log_org*/
+  v_b := 'ok';               /*GATE:org_bump*/
+  IF v_b IS DISTINCT FROM 'ok' THEN
+    PERFORM public._mcp_finish(g.call_id, coalesce(v_b, 'busy'), 0, p_t0);
+    RETURN public._mcp_refuse(coalesce(v_b, 'busy'));
+  END IF;
+  RETURN jsonb_build_object('ok', true, 'organization_id', v_org);
+END
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_team_gate(public.mcp_gate, uuid, timestamptz) FROM PUBLIC, anon, authenticated, service_role;$m$]::text[]);
   res := res || jsonb_build_object('T_rerun_refuses', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20261220160000 REFUSED%', left((t)::text, 900)));
   -- the rollback while call-log rows name team tools: the wider list and the column stay (undone right after)
   BEGIN
@@ -1714,7 +1950,7 @@ DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; d jsonb; l1 jsonb; l2 json
   lg jsonb; al text; s0 text; applied text; t text;
 BEGIN
   -- the migration (as committed, then this unit's mutation)
-  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$SET ROLE mcp_reader;$m$, $m$CREATE OR REPLACE FUNCTION public._mcp_r_team_submission(p_org uuid, p_args jsonb)
+  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$GRANT CREATE ON SCHEMA public TO mcp_reader;$m$, $m$SET ROLE mcp_reader;$m$, $m$CREATE OR REPLACE FUNCTION public._mcp_r_team_submission(p_org uuid, p_args jsonb)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $fn$
 DECLARE
   v_id    uuid := (p_args ->> 'submission_id')::uuid;
@@ -1802,7 +2038,7 @@ BEGIN
   END LOOP;
   RETURN v_out;
 END
-$fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_r_team_submission(uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public._mcp_r_team_submission(uuid, jsonb) TO postgres;$m$, $m$RESET ROLE;$m$]::text[]);
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_r_team_submission(uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public._mcp_r_team_submission(uuid, jsonb) TO postgres;$m$, $m$RESET ROLE;$m$, $m$REVOKE CREATE ON SCHEMA public FROM mcp_reader;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
   s0 := pg_temp.snap();
@@ -1819,7 +2055,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_r_team_submission(uuid, jsonb) F
   -- C1
   a := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OX') || ', NULL, NULL, NULL, NULL, NULL, NULL');
   res := res || jsonb_build_object('C1_explicit_other_org_refused', pg_temp.pass(a ->> 'error' = 'not_entitled', left((a)::text, 900)));
-  b := pg_temp.tt('mcp_team_get_submission', 'K_BK', pg_temp.q('OT') || ', ' || pg_temp.q('S5'));
+  -- MB reviews both OT and OX (RLS lets MB read S5): only the brokerage binding keeps S5 out of an OT call
+  b := pg_temp.tt('mcp_team_get_submission', 'K_MB', pg_temp.q('OT') || ', ' || pg_temp.q('S5'));
   res := res || jsonb_build_object('C1_other_org_submission_not_found', pg_temp.pass(b ->> 'error' = 'not_found', left((b)::text, 900)));
   a := pg_temp.tt('mcp_team_list_submissions', 'K_MB', 'NULL::uuid' || ', NULL, NULL, NULL, NULL, NULL, NULL');
   res := res || jsonb_build_object('C1_choose_brokerage', pg_temp.pass(a ->> 'error' = 'choose_brokerage' AND jsonb_array_length(a -> 'brokerages') = 2, left((a)::text, 900)));
@@ -1841,16 +2078,20 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_r_team_submission(uuid, jsonb) F
   res := res || jsonb_build_object('C4_broker_ticks_only', pg_temp.pass(jsonb_array_length(gt #> '{result,checklists}') = 1 AND gt #>> '{result,checklists,0,name}' = 'Fx Purchase' AND gt #> '{result,checklists,0,items}' @> '[{"title": "Fx item agent-ticked", "broker_checked": false}, {"title": "Fx item broker-ticked", "broker_checked": true}]'::jsonb AND gt #>> '{result,checklists,0,summary}' = '1 of 2 required items checked by the brokerage' AND al NOT LIKE '%is_checked%' AND al NOT LIKE '%Fx removed item%' AND d ->> 'missing_required' = '1' AND d -> 'items' = '["Fx item agent-ticked"]'::jsonb, left((jsonb_build_object('checklists', gt #> '{result,checklists}', 'missing', d))::text, 900)));
   res := res || jsonb_build_object('C4_counts_not_content', pg_temp.pass(gt #>> '{result,message_count}' = '1' AND gt #>> '{result,attachment_count}' = '1' AND gt #>> '{result,notes,0,author}' = 'Fixture 4276 BK (broker)' AND gt #>> '{result,notes,0,text}' = 'NOTE-BK fixture review note' AND al NOT LIKE '%MSG-CONTENT-MARKER%' AND al NOT LIKE '%MSG-SUBJECT-MARKER%' AND al NOT LIKE '%ATT-MARKER%', left((left(gt::text, 600))::text, 900)));
   -- C5: the role on every call (demoted, suspended): refused, not logged against the brokerage, not counted
+  SET LOCAL session_replication_role = replica;
   UPDATE public.organization_members SET role = 'agent' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
   a := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OT') || ', NULL, NULL, NULL, NULL, NULL, NULL');
   b := pg_temp.lastlog('K_BK');
   t := pg_temp.org_counted('OT')::text;
   UPDATE public.organization_members SET role = 'broker' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
+  SET LOCAL session_replication_role = origin;
   c := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OT') || ', NULL, NULL, NULL, NULL, NULL, NULL');
   res := res || jsonb_build_object('C5_role_rechecked', pg_temp.pass(a ->> 'error' = 'not_entitled' AND b ->> 'outcome' = 'not_entitled' AND b ->> 'org_null' = 'true' AND t = 'false' AND c ->> 'ok' = 'true', left((jsonb_build_object('a', a, 'log', b, 'counted', t, 'restored', left(c::text, 120)))::text, 900)));
+  SET LOCAL session_replication_role = replica;
   UPDATE public.organization_members SET license_status = 'suspended' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
   a := pg_temp.tt('mcp_team_report', 'K_BK', pg_temp.q('OT') || ', NULL, NULL');
   UPDATE public.organization_members SET license_status = 'active' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
+  SET LOCAL session_replication_role = origin;
   res := res || jsonb_build_object('C5_suspended_refused', pg_temp.pass(a ->> 'error' = 'not_entitled', left((a)::text, 900)));
   -- C6: the brokerage switch, the plan key
   UPDATE public.org_ai_settings SET team_tools_enabled = false WHERE organization_id = pg_temp.f('OT');
@@ -1903,11 +2144,12 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_r_team_submission(uuid, jsonb) F
   -- C13: parity with the Reports row function, as the same broker
   a := pg_temp.rows_multi('BK', 'OT', NULL);
   res := res || jsonb_build_object('C13_parity_list', pg_temp.pass((SELECT jsonb_agg(x -> 'submission_id') FROM jsonb_array_elements(l1 #> '{result,submissions}') x) = a -> 'ids' AND l1 #> '{result,total}' = a -> 'total', left((jsonb_build_object('rows_multi', a -> 'total', 'tool', l1 #> '{result,total}'))::text, 900)));
-  b := (SELECT jsonb_object_agg(st, (pg_temp.rows_multi('BK', 'OT', st) ->> 'total')::int) FROM unnest(ARRAY['submitted', 'resubmitted', 'under_review', 'needs_changes', 'approved', 'rejected']) st
-         WHERE (pg_temp.rows_multi('BK', 'OT', st) ->> 'total')::int > 0);
+  -- rows_multi reads 'submitted' as submitted + resubmitted; its filter for the one status is 'new'
+  b := (SELECT jsonb_object_agg(st, n) FROM (SELECT st, (pg_temp.rows_multi('BK', 'OT', CASE st WHEN 'submitted' THEN 'new' ELSE st END) ->> 'total')::int AS n
+         FROM unnest(ARRAY['submitted', 'resubmitted', 'under_review', 'needs_changes', 'approved', 'rejected']) st) x WHERE n > 0);
   res := res || jsonb_build_object('C13_parity_report', pg_temp.pass(rp #> '{result,by_status}' = b AND rp #> '{result,total}' = a -> 'total', left((jsonb_build_object('report', rp #> '{result,by_status}', 'rows_multi', b, 'total', a -> 'total'))::text, 900)));
   -- a second run refuses
-  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$SET ROLE mcp_reader;$m$, $m$CREATE OR REPLACE FUNCTION public._mcp_r_team_submission(p_org uuid, p_args jsonb)
+  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$GRANT CREATE ON SCHEMA public TO mcp_reader;$m$, $m$SET ROLE mcp_reader;$m$, $m$CREATE OR REPLACE FUNCTION public._mcp_r_team_submission(p_org uuid, p_args jsonb)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $fn$
 DECLARE
   v_id    uuid := (p_args ->> 'submission_id')::uuid;
@@ -1995,7 +2237,7 @@ BEGIN
   END LOOP;
   RETURN v_out;
 END
-$fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_r_team_submission(uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public._mcp_r_team_submission(uuid, jsonb) TO postgres;$m$, $m$RESET ROLE;$m$]::text[]);
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_r_team_submission(uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public._mcp_r_team_submission(uuid, jsonb) TO postgres;$m$, $m$RESET ROLE;$m$, $m$REVOKE CREATE ON SCHEMA public FROM mcp_reader;$m$]::text[]);
   res := res || jsonb_build_object('T_rerun_refuses', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20261220160000 REFUSED%', left((t)::text, 900)));
   -- the rollback while call-log rows name team tools: the wider list and the column stay (undone right after)
   BEGIN
@@ -2089,7 +2331,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_team_gate(public.mcp_gate, uuid,
   -- C1
   a := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OX') || ', NULL, NULL, NULL, NULL, NULL, NULL');
   res := res || jsonb_build_object('C1_explicit_other_org_refused', pg_temp.pass(a ->> 'error' = 'not_entitled', left((a)::text, 900)));
-  b := pg_temp.tt('mcp_team_get_submission', 'K_BK', pg_temp.q('OT') || ', ' || pg_temp.q('S5'));
+  -- MB reviews both OT and OX (RLS lets MB read S5): only the brokerage binding keeps S5 out of an OT call
+  b := pg_temp.tt('mcp_team_get_submission', 'K_MB', pg_temp.q('OT') || ', ' || pg_temp.q('S5'));
   res := res || jsonb_build_object('C1_other_org_submission_not_found', pg_temp.pass(b ->> 'error' = 'not_found', left((b)::text, 900)));
   a := pg_temp.tt('mcp_team_list_submissions', 'K_MB', 'NULL::uuid' || ', NULL, NULL, NULL, NULL, NULL, NULL');
   res := res || jsonb_build_object('C1_choose_brokerage', pg_temp.pass(a ->> 'error' = 'choose_brokerage' AND jsonb_array_length(a -> 'brokerages') = 2, left((a)::text, 900)));
@@ -2111,16 +2354,20 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_team_gate(public.mcp_gate, uuid,
   res := res || jsonb_build_object('C4_broker_ticks_only', pg_temp.pass(jsonb_array_length(gt #> '{result,checklists}') = 1 AND gt #>> '{result,checklists,0,name}' = 'Fx Purchase' AND gt #> '{result,checklists,0,items}' @> '[{"title": "Fx item agent-ticked", "broker_checked": false}, {"title": "Fx item broker-ticked", "broker_checked": true}]'::jsonb AND gt #>> '{result,checklists,0,summary}' = '1 of 2 required items checked by the brokerage' AND al NOT LIKE '%is_checked%' AND al NOT LIKE '%Fx removed item%' AND d ->> 'missing_required' = '1' AND d -> 'items' = '["Fx item agent-ticked"]'::jsonb, left((jsonb_build_object('checklists', gt #> '{result,checklists}', 'missing', d))::text, 900)));
   res := res || jsonb_build_object('C4_counts_not_content', pg_temp.pass(gt #>> '{result,message_count}' = '1' AND gt #>> '{result,attachment_count}' = '1' AND gt #>> '{result,notes,0,author}' = 'Fixture 4276 BK (broker)' AND gt #>> '{result,notes,0,text}' = 'NOTE-BK fixture review note' AND al NOT LIKE '%MSG-CONTENT-MARKER%' AND al NOT LIKE '%MSG-SUBJECT-MARKER%' AND al NOT LIKE '%ATT-MARKER%', left((left(gt::text, 600))::text, 900)));
   -- C5: the role on every call (demoted, suspended): refused, not logged against the brokerage, not counted
+  SET LOCAL session_replication_role = replica;
   UPDATE public.organization_members SET role = 'agent' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
   a := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OT') || ', NULL, NULL, NULL, NULL, NULL, NULL');
   b := pg_temp.lastlog('K_BK');
   t := pg_temp.org_counted('OT')::text;
   UPDATE public.organization_members SET role = 'broker' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
+  SET LOCAL session_replication_role = origin;
   c := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OT') || ', NULL, NULL, NULL, NULL, NULL, NULL');
   res := res || jsonb_build_object('C5_role_rechecked', pg_temp.pass(a ->> 'error' = 'not_entitled' AND b ->> 'outcome' = 'not_entitled' AND b ->> 'org_null' = 'true' AND t = 'false' AND c ->> 'ok' = 'true', left((jsonb_build_object('a', a, 'log', b, 'counted', t, 'restored', left(c::text, 120)))::text, 900)));
+  SET LOCAL session_replication_role = replica;
   UPDATE public.organization_members SET license_status = 'suspended' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
   a := pg_temp.tt('mcp_team_report', 'K_BK', pg_temp.q('OT') || ', NULL, NULL');
   UPDATE public.organization_members SET license_status = 'active' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
+  SET LOCAL session_replication_role = origin;
   res := res || jsonb_build_object('C5_suspended_refused', pg_temp.pass(a ->> 'error' = 'not_entitled', left((a)::text, 900)));
   -- C6: the brokerage switch, the plan key
   UPDATE public.org_ai_settings SET team_tools_enabled = false WHERE organization_id = pg_temp.f('OT');
@@ -2173,8 +2420,9 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_team_gate(public.mcp_gate, uuid,
   -- C13: parity with the Reports row function, as the same broker
   a := pg_temp.rows_multi('BK', 'OT', NULL);
   res := res || jsonb_build_object('C13_parity_list', pg_temp.pass((SELECT jsonb_agg(x -> 'submission_id') FROM jsonb_array_elements(l1 #> '{result,submissions}') x) = a -> 'ids' AND l1 #> '{result,total}' = a -> 'total', left((jsonb_build_object('rows_multi', a -> 'total', 'tool', l1 #> '{result,total}'))::text, 900)));
-  b := (SELECT jsonb_object_agg(st, (pg_temp.rows_multi('BK', 'OT', st) ->> 'total')::int) FROM unnest(ARRAY['submitted', 'resubmitted', 'under_review', 'needs_changes', 'approved', 'rejected']) st
-         WHERE (pg_temp.rows_multi('BK', 'OT', st) ->> 'total')::int > 0);
+  -- rows_multi reads 'submitted' as submitted + resubmitted; its filter for the one status is 'new'
+  b := (SELECT jsonb_object_agg(st, n) FROM (SELECT st, (pg_temp.rows_multi('BK', 'OT', CASE st WHEN 'submitted' THEN 'new' ELSE st END) ->> 'total')::int AS n
+         FROM unnest(ARRAY['submitted', 'resubmitted', 'under_review', 'needs_changes', 'approved', 'rejected']) st) x WHERE n > 0);
   res := res || jsonb_build_object('C13_parity_report', pg_temp.pass(rp #> '{result,by_status}' = b AND rp #> '{result,total}' = a -> 'total', left((jsonb_build_object('report', rp #> '{result,by_status}', 'rows_multi', b, 'total', a -> 'total'))::text, 900)));
   -- a second run refuses
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public._mcp_team_gate(g public.mcp_gate, p_org uuid, p_t0 timestamptz)
@@ -2254,7 +2502,7 @@ DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; d jsonb; l1 jsonb; l2 json
   lg jsonb; al text; s0 text; applied text; t text;
 BEGIN
   -- the migration (as committed, then this unit's mutation)
-  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$SET ROLE mcp_reader;$m$, $m$CREATE OR REPLACE FUNCTION public._mcp_r_team_report(p_org uuid, p_args jsonb)
+  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$GRANT CREATE ON SCHEMA public TO mcp_reader;$m$, $m$SET ROLE mcp_reader;$m$, $m$CREATE OR REPLACE FUNCTION public._mcp_r_team_report(p_org uuid, p_args jsonb)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $fn$
 DECLARE
   v_from timestamptz := (p_args ->> 'from')::timestamptz;
@@ -2297,7 +2545,7 @@ BEGIN
           'total', ar.total, 'approved', ar.approved, 'rejected', ar.rejected, 'needs_changes', ar.needs_changes,
           'awaiting_review', ar.awaiting_review) ORDER BY ar.rk) FROM ar WHERE ar.rk <= 50), '[]'::jsonb)));   /*BOUND:rows*/
 END
-$fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_r_team_report(uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public._mcp_r_team_report(uuid, jsonb) TO postgres;$m$, $m$RESET ROLE;$m$]::text[]);
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_r_team_report(uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public._mcp_r_team_report(uuid, jsonb) TO postgres;$m$, $m$RESET ROLE;$m$, $m$REVOKE CREATE ON SCHEMA public FROM mcp_reader;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
   s0 := pg_temp.snap();
@@ -2314,7 +2562,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_r_team_report(uuid, jsonb) FROM 
   -- C1
   a := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OX') || ', NULL, NULL, NULL, NULL, NULL, NULL');
   res := res || jsonb_build_object('C1_explicit_other_org_refused', pg_temp.pass(a ->> 'error' = 'not_entitled', left((a)::text, 900)));
-  b := pg_temp.tt('mcp_team_get_submission', 'K_BK', pg_temp.q('OT') || ', ' || pg_temp.q('S5'));
+  -- MB reviews both OT and OX (RLS lets MB read S5): only the brokerage binding keeps S5 out of an OT call
+  b := pg_temp.tt('mcp_team_get_submission', 'K_MB', pg_temp.q('OT') || ', ' || pg_temp.q('S5'));
   res := res || jsonb_build_object('C1_other_org_submission_not_found', pg_temp.pass(b ->> 'error' = 'not_found', left((b)::text, 900)));
   a := pg_temp.tt('mcp_team_list_submissions', 'K_MB', 'NULL::uuid' || ', NULL, NULL, NULL, NULL, NULL, NULL');
   res := res || jsonb_build_object('C1_choose_brokerage', pg_temp.pass(a ->> 'error' = 'choose_brokerage' AND jsonb_array_length(a -> 'brokerages') = 2, left((a)::text, 900)));
@@ -2336,16 +2585,20 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_r_team_report(uuid, jsonb) FROM 
   res := res || jsonb_build_object('C4_broker_ticks_only', pg_temp.pass(jsonb_array_length(gt #> '{result,checklists}') = 1 AND gt #>> '{result,checklists,0,name}' = 'Fx Purchase' AND gt #> '{result,checklists,0,items}' @> '[{"title": "Fx item agent-ticked", "broker_checked": false}, {"title": "Fx item broker-ticked", "broker_checked": true}]'::jsonb AND gt #>> '{result,checklists,0,summary}' = '1 of 2 required items checked by the brokerage' AND al NOT LIKE '%is_checked%' AND al NOT LIKE '%Fx removed item%' AND d ->> 'missing_required' = '1' AND d -> 'items' = '["Fx item agent-ticked"]'::jsonb, left((jsonb_build_object('checklists', gt #> '{result,checklists}', 'missing', d))::text, 900)));
   res := res || jsonb_build_object('C4_counts_not_content', pg_temp.pass(gt #>> '{result,message_count}' = '1' AND gt #>> '{result,attachment_count}' = '1' AND gt #>> '{result,notes,0,author}' = 'Fixture 4276 BK (broker)' AND gt #>> '{result,notes,0,text}' = 'NOTE-BK fixture review note' AND al NOT LIKE '%MSG-CONTENT-MARKER%' AND al NOT LIKE '%MSG-SUBJECT-MARKER%' AND al NOT LIKE '%ATT-MARKER%', left((left(gt::text, 600))::text, 900)));
   -- C5: the role on every call (demoted, suspended): refused, not logged against the brokerage, not counted
+  SET LOCAL session_replication_role = replica;
   UPDATE public.organization_members SET role = 'agent' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
   a := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OT') || ', NULL, NULL, NULL, NULL, NULL, NULL');
   b := pg_temp.lastlog('K_BK');
   t := pg_temp.org_counted('OT')::text;
   UPDATE public.organization_members SET role = 'broker' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
+  SET LOCAL session_replication_role = origin;
   c := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OT') || ', NULL, NULL, NULL, NULL, NULL, NULL');
   res := res || jsonb_build_object('C5_role_rechecked', pg_temp.pass(a ->> 'error' = 'not_entitled' AND b ->> 'outcome' = 'not_entitled' AND b ->> 'org_null' = 'true' AND t = 'false' AND c ->> 'ok' = 'true', left((jsonb_build_object('a', a, 'log', b, 'counted', t, 'restored', left(c::text, 120)))::text, 900)));
+  SET LOCAL session_replication_role = replica;
   UPDATE public.organization_members SET license_status = 'suspended' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
   a := pg_temp.tt('mcp_team_report', 'K_BK', pg_temp.q('OT') || ', NULL, NULL');
   UPDATE public.organization_members SET license_status = 'active' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
+  SET LOCAL session_replication_role = origin;
   res := res || jsonb_build_object('C5_suspended_refused', pg_temp.pass(a ->> 'error' = 'not_entitled', left((a)::text, 900)));
   -- C6: the brokerage switch, the plan key
   UPDATE public.org_ai_settings SET team_tools_enabled = false WHERE organization_id = pg_temp.f('OT');
@@ -2398,11 +2651,12 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_r_team_report(uuid, jsonb) FROM 
   -- C13: parity with the Reports row function, as the same broker
   a := pg_temp.rows_multi('BK', 'OT', NULL);
   res := res || jsonb_build_object('C13_parity_list', pg_temp.pass((SELECT jsonb_agg(x -> 'submission_id') FROM jsonb_array_elements(l1 #> '{result,submissions}') x) = a -> 'ids' AND l1 #> '{result,total}' = a -> 'total', left((jsonb_build_object('rows_multi', a -> 'total', 'tool', l1 #> '{result,total}'))::text, 900)));
-  b := (SELECT jsonb_object_agg(st, (pg_temp.rows_multi('BK', 'OT', st) ->> 'total')::int) FROM unnest(ARRAY['submitted', 'resubmitted', 'under_review', 'needs_changes', 'approved', 'rejected']) st
-         WHERE (pg_temp.rows_multi('BK', 'OT', st) ->> 'total')::int > 0);
+  -- rows_multi reads 'submitted' as submitted + resubmitted; its filter for the one status is 'new'
+  b := (SELECT jsonb_object_agg(st, n) FROM (SELECT st, (pg_temp.rows_multi('BK', 'OT', CASE st WHEN 'submitted' THEN 'new' ELSE st END) ->> 'total')::int AS n
+         FROM unnest(ARRAY['submitted', 'resubmitted', 'under_review', 'needs_changes', 'approved', 'rejected']) st) x WHERE n > 0);
   res := res || jsonb_build_object('C13_parity_report', pg_temp.pass(rp #> '{result,by_status}' = b AND rp #> '{result,total}' = a -> 'total', left((jsonb_build_object('report', rp #> '{result,by_status}', 'rows_multi', b, 'total', a -> 'total'))::text, 900)));
   -- a second run refuses
-  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$SET ROLE mcp_reader;$m$, $m$CREATE OR REPLACE FUNCTION public._mcp_r_team_report(p_org uuid, p_args jsonb)
+  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$GRANT CREATE ON SCHEMA public TO mcp_reader;$m$, $m$SET ROLE mcp_reader;$m$, $m$CREATE OR REPLACE FUNCTION public._mcp_r_team_report(p_org uuid, p_args jsonb)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $fn$
 DECLARE
   v_from timestamptz := (p_args ->> 'from')::timestamptz;
@@ -2445,7 +2699,7 @@ BEGIN
           'total', ar.total, 'approved', ar.approved, 'rejected', ar.rejected, 'needs_changes', ar.needs_changes,
           'awaiting_review', ar.awaiting_review) ORDER BY ar.rk) FROM ar WHERE ar.rk <= 50), '[]'::jsonb)));   /*BOUND:rows*/
 END
-$fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_r_team_report(uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public._mcp_r_team_report(uuid, jsonb) TO postgres;$m$, $m$RESET ROLE;$m$]::text[]);
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_r_team_report(uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public._mcp_r_team_report(uuid, jsonb) TO postgres;$m$, $m$RESET ROLE;$m$, $m$REVOKE CREATE ON SCHEMA public FROM mcp_reader;$m$]::text[]);
   res := res || jsonb_build_object('T_rerun_refuses', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20261220160000 REFUSED%', left((t)::text, 900)));
   -- the rollback while call-log rows name team tools: the wider list and the column stay (undone right after)
   BEGIN
@@ -2497,7 +2751,8 @@ BEGIN
   -- C1
   a := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OX') || ', NULL, NULL, NULL, NULL, NULL, NULL');
   res := res || jsonb_build_object('C1_explicit_other_org_refused', pg_temp.pass(a ->> 'error' = 'not_entitled', left((a)::text, 900)));
-  b := pg_temp.tt('mcp_team_get_submission', 'K_BK', pg_temp.q('OT') || ', ' || pg_temp.q('S5'));
+  -- MB reviews both OT and OX (RLS lets MB read S5): only the brokerage binding keeps S5 out of an OT call
+  b := pg_temp.tt('mcp_team_get_submission', 'K_MB', pg_temp.q('OT') || ', ' || pg_temp.q('S5'));
   res := res || jsonb_build_object('C1_other_org_submission_not_found', pg_temp.pass(b ->> 'error' = 'not_found', left((b)::text, 900)));
   a := pg_temp.tt('mcp_team_list_submissions', 'K_MB', 'NULL::uuid' || ', NULL, NULL, NULL, NULL, NULL, NULL');
   res := res || jsonb_build_object('C1_choose_brokerage', pg_temp.pass(a ->> 'error' = 'choose_brokerage' AND jsonb_array_length(a -> 'brokerages') = 2, left((a)::text, 900)));
@@ -2519,16 +2774,20 @@ BEGIN
   res := res || jsonb_build_object('C4_broker_ticks_only', pg_temp.pass(jsonb_array_length(gt #> '{result,checklists}') = 1 AND gt #>> '{result,checklists,0,name}' = 'Fx Purchase' AND gt #> '{result,checklists,0,items}' @> '[{"title": "Fx item agent-ticked", "broker_checked": false}, {"title": "Fx item broker-ticked", "broker_checked": true}]'::jsonb AND gt #>> '{result,checklists,0,summary}' = '1 of 2 required items checked by the brokerage' AND al NOT LIKE '%is_checked%' AND al NOT LIKE '%Fx removed item%' AND d ->> 'missing_required' = '1' AND d -> 'items' = '["Fx item agent-ticked"]'::jsonb, left((jsonb_build_object('checklists', gt #> '{result,checklists}', 'missing', d))::text, 900)));
   res := res || jsonb_build_object('C4_counts_not_content', pg_temp.pass(gt #>> '{result,message_count}' = '1' AND gt #>> '{result,attachment_count}' = '1' AND gt #>> '{result,notes,0,author}' = 'Fixture 4276 BK (broker)' AND gt #>> '{result,notes,0,text}' = 'NOTE-BK fixture review note' AND al NOT LIKE '%MSG-CONTENT-MARKER%' AND al NOT LIKE '%MSG-SUBJECT-MARKER%' AND al NOT LIKE '%ATT-MARKER%', left((left(gt::text, 600))::text, 900)));
   -- C5: the role on every call (demoted, suspended): refused, not logged against the brokerage, not counted
+  SET LOCAL session_replication_role = replica;
   UPDATE public.organization_members SET role = 'agent' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
   a := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OT') || ', NULL, NULL, NULL, NULL, NULL, NULL');
   b := pg_temp.lastlog('K_BK');
   t := pg_temp.org_counted('OT')::text;
   UPDATE public.organization_members SET role = 'broker' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
+  SET LOCAL session_replication_role = origin;
   c := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OT') || ', NULL, NULL, NULL, NULL, NULL, NULL');
   res := res || jsonb_build_object('C5_role_rechecked', pg_temp.pass(a ->> 'error' = 'not_entitled' AND b ->> 'outcome' = 'not_entitled' AND b ->> 'org_null' = 'true' AND t = 'false' AND c ->> 'ok' = 'true', left((jsonb_build_object('a', a, 'log', b, 'counted', t, 'restored', left(c::text, 120)))::text, 900)));
+  SET LOCAL session_replication_role = replica;
   UPDATE public.organization_members SET license_status = 'suspended' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
   a := pg_temp.tt('mcp_team_report', 'K_BK', pg_temp.q('OT') || ', NULL, NULL');
   UPDATE public.organization_members SET license_status = 'active' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
+  SET LOCAL session_replication_role = origin;
   res := res || jsonb_build_object('C5_suspended_refused', pg_temp.pass(a ->> 'error' = 'not_entitled', left((a)::text, 900)));
   -- C6: the brokerage switch, the plan key
   UPDATE public.org_ai_settings SET team_tools_enabled = false WHERE organization_id = pg_temp.f('OT');
@@ -2581,8 +2840,9 @@ BEGIN
   -- C13: parity with the Reports row function, as the same broker
   a := pg_temp.rows_multi('BK', 'OT', NULL);
   res := res || jsonb_build_object('C13_parity_list', pg_temp.pass((SELECT jsonb_agg(x -> 'submission_id') FROM jsonb_array_elements(l1 #> '{result,submissions}') x) = a -> 'ids' AND l1 #> '{result,total}' = a -> 'total', left((jsonb_build_object('rows_multi', a -> 'total', 'tool', l1 #> '{result,total}'))::text, 900)));
-  b := (SELECT jsonb_object_agg(st, (pg_temp.rows_multi('BK', 'OT', st) ->> 'total')::int) FROM unnest(ARRAY['submitted', 'resubmitted', 'under_review', 'needs_changes', 'approved', 'rejected']) st
-         WHERE (pg_temp.rows_multi('BK', 'OT', st) ->> 'total')::int > 0);
+  -- rows_multi reads 'submitted' as submitted + resubmitted; its filter for the one status is 'new'
+  b := (SELECT jsonb_object_agg(st, n) FROM (SELECT st, (pg_temp.rows_multi('BK', 'OT', CASE st WHEN 'submitted' THEN 'new' ELSE st END) ->> 'total')::int AS n
+         FROM unnest(ARRAY['submitted', 'resubmitted', 'under_review', 'needs_changes', 'approved', 'rejected']) st) x WHERE n > 0);
   res := res || jsonb_build_object('C13_parity_report', pg_temp.pass(rp #> '{result,by_status}' = b AND rp #> '{result,total}' = a -> 'total', left((jsonb_build_object('report', rp #> '{result,by_status}', 'rows_multi', b, 'total', a -> 'total'))::text, 900)));
   -- a second run refuses
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
@@ -2637,7 +2897,8 @@ BEGIN
   -- C1
   a := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OX') || ', NULL, NULL, NULL, NULL, NULL, NULL');
   res := res || jsonb_build_object('C1_explicit_other_org_refused', pg_temp.pass(a ->> 'error' = 'not_entitled', left((a)::text, 900)));
-  b := pg_temp.tt('mcp_team_get_submission', 'K_BK', pg_temp.q('OT') || ', ' || pg_temp.q('S5'));
+  -- MB reviews both OT and OX (RLS lets MB read S5): only the brokerage binding keeps S5 out of an OT call
+  b := pg_temp.tt('mcp_team_get_submission', 'K_MB', pg_temp.q('OT') || ', ' || pg_temp.q('S5'));
   res := res || jsonb_build_object('C1_other_org_submission_not_found', pg_temp.pass(b ->> 'error' = 'not_found', left((b)::text, 900)));
   a := pg_temp.tt('mcp_team_list_submissions', 'K_MB', 'NULL::uuid' || ', NULL, NULL, NULL, NULL, NULL, NULL');
   res := res || jsonb_build_object('C1_choose_brokerage', pg_temp.pass(a ->> 'error' = 'choose_brokerage' AND jsonb_array_length(a -> 'brokerages') = 2, left((a)::text, 900)));
@@ -2659,16 +2920,20 @@ BEGIN
   res := res || jsonb_build_object('C4_broker_ticks_only', pg_temp.pass(jsonb_array_length(gt #> '{result,checklists}') = 1 AND gt #>> '{result,checklists,0,name}' = 'Fx Purchase' AND gt #> '{result,checklists,0,items}' @> '[{"title": "Fx item agent-ticked", "broker_checked": false}, {"title": "Fx item broker-ticked", "broker_checked": true}]'::jsonb AND gt #>> '{result,checklists,0,summary}' = '1 of 2 required items checked by the brokerage' AND al NOT LIKE '%is_checked%' AND al NOT LIKE '%Fx removed item%' AND d ->> 'missing_required' = '1' AND d -> 'items' = '["Fx item agent-ticked"]'::jsonb, left((jsonb_build_object('checklists', gt #> '{result,checklists}', 'missing', d))::text, 900)));
   res := res || jsonb_build_object('C4_counts_not_content', pg_temp.pass(gt #>> '{result,message_count}' = '1' AND gt #>> '{result,attachment_count}' = '1' AND gt #>> '{result,notes,0,author}' = 'Fixture 4276 BK (broker)' AND gt #>> '{result,notes,0,text}' = 'NOTE-BK fixture review note' AND al NOT LIKE '%MSG-CONTENT-MARKER%' AND al NOT LIKE '%MSG-SUBJECT-MARKER%' AND al NOT LIKE '%ATT-MARKER%', left((left(gt::text, 600))::text, 900)));
   -- C5: the role on every call (demoted, suspended): refused, not logged against the brokerage, not counted
+  SET LOCAL session_replication_role = replica;
   UPDATE public.organization_members SET role = 'agent' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
   a := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OT') || ', NULL, NULL, NULL, NULL, NULL, NULL');
   b := pg_temp.lastlog('K_BK');
   t := pg_temp.org_counted('OT')::text;
   UPDATE public.organization_members SET role = 'broker' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
+  SET LOCAL session_replication_role = origin;
   c := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OT') || ', NULL, NULL, NULL, NULL, NULL, NULL');
   res := res || jsonb_build_object('C5_role_rechecked', pg_temp.pass(a ->> 'error' = 'not_entitled' AND b ->> 'outcome' = 'not_entitled' AND b ->> 'org_null' = 'true' AND t = 'false' AND c ->> 'ok' = 'true', left((jsonb_build_object('a', a, 'log', b, 'counted', t, 'restored', left(c::text, 120)))::text, 900)));
+  SET LOCAL session_replication_role = replica;
   UPDATE public.organization_members SET license_status = 'suspended' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
   a := pg_temp.tt('mcp_team_report', 'K_BK', pg_temp.q('OT') || ', NULL, NULL');
   UPDATE public.organization_members SET license_status = 'active' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');
+  SET LOCAL session_replication_role = origin;
   res := res || jsonb_build_object('C5_suspended_refused', pg_temp.pass(a ->> 'error' = 'not_entitled', left((a)::text, 900)));
   -- C6: the brokerage switch, the plan key
   UPDATE public.org_ai_settings SET team_tools_enabled = false WHERE organization_id = pg_temp.f('OT');
@@ -2721,8 +2986,9 @@ BEGIN
   -- C13: parity with the Reports row function, as the same broker
   a := pg_temp.rows_multi('BK', 'OT', NULL);
   res := res || jsonb_build_object('C13_parity_list', pg_temp.pass((SELECT jsonb_agg(x -> 'submission_id') FROM jsonb_array_elements(l1 #> '{result,submissions}') x) = a -> 'ids' AND l1 #> '{result,total}' = a -> 'total', left((jsonb_build_object('rows_multi', a -> 'total', 'tool', l1 #> '{result,total}'))::text, 900)));
-  b := (SELECT jsonb_object_agg(st, (pg_temp.rows_multi('BK', 'OT', st) ->> 'total')::int) FROM unnest(ARRAY['submitted', 'resubmitted', 'under_review', 'needs_changes', 'approved', 'rejected']) st
-         WHERE (pg_temp.rows_multi('BK', 'OT', st) ->> 'total')::int > 0);
+  -- rows_multi reads 'submitted' as submitted + resubmitted; its filter for the one status is 'new'
+  b := (SELECT jsonb_object_agg(st, n) FROM (SELECT st, (pg_temp.rows_multi('BK', 'OT', CASE st WHEN 'submitted' THEN 'new' ELSE st END) ->> 'total')::int AS n
+         FROM unnest(ARRAY['submitted', 'resubmitted', 'under_review', 'needs_changes', 'approved', 'rejected']) st) x WHERE n > 0);
   res := res || jsonb_build_object('C13_parity_report', pg_temp.pass(rp #> '{result,by_status}' = b AND rp #> '{result,total}' = a -> 'total', left((jsonb_build_object('report', rp #> '{result,by_status}', 'rows_multi', b, 'total', a -> 'total'))::text, 900)));
   -- a second run refuses
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
@@ -2764,6 +3030,13 @@ BEGIN
     RAISE EXCEPTION 'undo-unit';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('clean', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+  END;
+  BEGIN
+    RAISE NOTICE 'MUTATION APPLIED M_no_org_bump';
+    res := res || jsonb_build_object('M_no_org_bump', pg_temp.u_m_no_org_bump());
+    RAISE EXCEPTION 'undo-unit';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('M_no_org_bump', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   BEGIN
     RAISE NOTICE 'MUTATION APPLIED M_no_byte_bound';

@@ -2003,10 +2003,10 @@ input c39bd73f00db0f633ac2ba8d1c618f7e supabase/tests/backlog-4276/harness-4276t
 input ba2e6d2deb398fad35bdf1ad6018df0a supabase/tests/backlog-4276/harness-4276t1-controls-3.sql
 input 015f8a1dbb39d14372066c2ca1895ce1 supabase/tests/backlog-4276/harness-4276t1-controls-4.sql
 input 768547457f4d29cf94dd762243d080fb supabase/tests/backlog-4276/harness-4276t1-controls-5.sql
-input df22457ffbade4e7a62e92fbf3395569 supabase/tests/backlog-4276/harness-4276t2-controls-1.sql
-input 1d4b615610abbfd74f6e1b429dbde4fa supabase/tests/backlog-4276/harness-4276t2-controls-2.sql
-input 32da168880c375c988b95561de2984f0 supabase/tests/backlog-4276/harness-4276t2-controls-3.sql
-input c0efa671c9ffe38e0343ef1312b2223e supabase/tests/backlog-4276/harness-4276t2-controls-4.sql
+input 3099b4c35d6b9a0befb1be024afac627 supabase/tests/backlog-4276/harness-4276t2-controls-1.sql
+input 1cb923fd751275727058c0843c7a365d supabase/tests/backlog-4276/harness-4276t2-controls-2.sql
+input ba981b676b818eabdf9cc371cf5fcae2 supabase/tests/backlog-4276/harness-4276t2-controls-3.sql
+input 9c34bcd04fed88c3972994f38650bb0d supabase/tests/backlog-4276/harness-4276t2-controls-4.sql
 input 3b5ebfcfdc2425ee9738fe83ec6cb92b supabase/tests/backlog-4276/rollback-20261220150000.sql
 input 97811f047d214ddb2bb2357c1671280a supabase/tests/backlog-4276/rollback-20261220160000.sql
 input f608edaf38e87c9f4d036591870395e7 supabase/tests/backlog-4284/harness-4284-cap.sql

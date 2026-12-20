@@ -115,6 +115,8 @@ describe('migration 20261217120000 (approval page version 3)', () => {
     expect(hits).toEqual([
       '20261123140000_backlog_4263_mcp_message_tools.sql: AND c.notice_version >= 2)   /*PERM:version*/',
       '20261217100000_backlog_4284_templates_read_side.sql: AND c.notice_version >= public._mcp_templates_min_notice())   /*TPLGATE:version*/',
+      // BACKLOG-4276 T2: the team tools' own gate (_mcp_team_min_notice, 4: above today's page)
+      '20261220160000_backlog_4276_team_readers.sql: AND c.notice_version >= public._mcp_team_min_notice())                         /*TEAMCONN:version*/',
     ]);
   });
 });
