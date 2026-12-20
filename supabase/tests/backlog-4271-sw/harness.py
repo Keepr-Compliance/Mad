@@ -927,12 +927,17 @@ $dw4setup$;
 SELECT 'DW4_SETUP ' || current_setting('keepr.dw4', true) AS dw4_setup;
 """
     out['two-session/dw4-setup.sql'] = setup
-    for v, key, mut in (('p', 'dw4_race_p', None), ('m', 'dw4_race_m', 'plain_insert'), ('c', 'dw4_race_c', 'check_then_insert')):
-        s1 = f"""{hdr(f'dw4-s1-{v}.sql', 'COMMITS (one message and its link on D1; removed by dw4-teardown.sql)',
-                  f'Session 1 of pair {v}: writes message {key} through the installed writer, then takes advisory lock (4271, 1) and holds its transaction open until session 2 (holder of (4271, 2)) is seen blocked by it, at most 15 s; not seen: RAISE (nothing committed). Seen: the last row reports it and the call commits.')}{guard(G, f'dw4-s1-{v}.sql')}DO $dw4s1$
+    def s1_text(v, key, write=True):
+        what = (f'Session 1 of pair {v}: writes message {key} through the installed writer, then takes advisory lock (4271, 1) and holds its transaction open until session 2 (holder of (4271, 2)) is seen blocked by it, at most 15 s; not seen: RAISE (nothing committed). Seen: it holds a further 300 ms, the last row reports it and the call commits.'
+                if write else
+                f'Session 1 of mutant pair pn, run with session 2 dw4-s2-p.sql (THE NOT-BLOCKED CONTROL for pair p): dw4-s1-p.sql without its message write (MUT:no_s1_write). It takes advisory lock (4271, 1) holding no uncommitted message, so session 2 overlaps but is never blocked; it never sees session 2 blocked and raises RACE_BLOCK_NOT_SEEN pn after 15 s (nothing committed).')
+        write_stmt = (f"""{dw4_claims('v_a')}    v_r := to_jsonb(public.cloud_upsert_messages(v_a, v_i, v_d1, {row(key)}));
+{DW4_RESET}  IF v_r -> 'results' -> 0 ->> 'status' IS DISTINCT FROM 'applied' THEN RAISE EXCEPTION 'RACE_S1_WRITE_FAILED %', left(v_r::text, 300); END IF;
+""" if write else "  -- MUT:no_s1_write: the message write of dw4-s1-p.sql removed; nothing of this session can block session 2\n")
+        return f"""{hdr(f'dw4-s1-{v}.sql', 'COMMITS (one message and its link on D1; removed by dw4-teardown.sql)' if write else 'commits nothing (always raises)', what)}{guard(G, f'dw4-s1-{v}.sql')}DO $dw4s1$
 DECLARE
 {ids}
-  v_d1 uuid; v_r jsonb; v_t0 timestamptz; v_s2 int; v_seen boolean := false;
+  v_d1 uuid; v_r jsonb; v_t0 timestamptz; v_s2 int; v_seen boolean := false; v_t1 timestamptz;
 BEGIN
   IF current_setting('transaction_isolation') <> 'read committed'
      OR (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{G.WRITER_SIG}')) IS DISTINCT FROM '{new_md5}'
@@ -940,9 +945,7 @@ BEGIN
     RAISE EXCEPTION 'RACE_REFUSED: isolation, writer or pre-state';
   END IF;
   SELECT d.id INTO v_d1 FROM public.cloud_deals d WHERE d.owner_user_id = v_a AND d.local_transaction_id = '{TAG}-dw4-D1';
-{dw4_claims('v_a')}    v_r := to_jsonb(public.cloud_upsert_messages(v_a, v_i, v_d1, {row(key)}));
-{DW4_RESET}  IF v_r -> 'results' -> 0 ->> 'status' IS DISTINCT FROM 'applied' THEN RAISE EXCEPTION 'RACE_S1_WRITE_FAILED %', left(v_r::text, 300); END IF;
-  PERFORM pg_advisory_xact_lock(4271, 1);
+{write_stmt}  PERFORM pg_advisory_xact_lock(4271, 1);
   v_t0 := clock_timestamp();
   WHILE clock_timestamp() - v_t0 < interval '15 seconds' LOOP
     SELECT l.pid INTO v_s2 FROM pg_catalog.pg_locks l
@@ -951,13 +954,20 @@ BEGIN
     PERFORM pg_sleep(0.05);
   END LOOP;
   IF NOT v_seen THEN RAISE EXCEPTION 'RACE_BLOCK_NOT_SEEN {v} (nothing committed)'; END IF;
-  PERFORM set_config('keepr.dw4', jsonb_build_object('pair', '{v}', 'session2', v_s2, 'waited_ms', round(extract(epoch FROM clock_timestamp() - v_t0) * 1000),
+  -- Session 2 is blocked by this transaction now. Hold it there a fixed 300 ms before committing, so its wait is never just
+  -- this loop's poll-to-commit time. Support only: no verdict reads a duration. 300 ms is far under session 2's lock_timeout
+  -- (3 s, guard) and under statement_timeout (25 s); this session's total is at most 15 s + 300 ms.
+  v_t1 := clock_timestamp();
+  PERFORM pg_sleep(0.3);
+  PERFORM set_config('keepr.dw4', jsonb_build_object('pair', '{v}', 'session2', v_s2, 'waited_ms', round(extract(epoch FROM v_t1 - v_t0) * 1000),
+                                                      'held_ms', round(extract(epoch FROM clock_timestamp() - v_t1) * 1000),
                                                       'answer', v_r -> 'results' -> 0 ->> 'status')::text, true);
 END
 $dw4s1$;
 SELECT 'RACE_BLOCKED_SEEN ' || current_setting('keepr.dw4', true) AS dw4_s1;
 """
-        out[f'two-session/dw4-s1-{v}.sql'] = s1
+    for v, key, mut in (('p', 'dw4_race_p', None), ('m', 'dw4_race_m', 'plain_insert'), ('c', 'dw4_race_c', 'check_then_insert')):
+        out[f'two-session/dw4-s1-{v}.sql'] = s1_text(v, key)
         if mut:
             kind, stmt, bd = G.mutant_statements()[mut]
             install = (f"  EXECUTE $mut4271sw${stmt}$mut4271sw$;\n"
@@ -977,17 +987,25 @@ SELECT 'RACE_BLOCKED_SEEN ' || current_setting('keepr.dw4', true) AS dw4_s1;
                         f'never trips it; only the overlap does. CAUGHT: 23505.')
         else:
             install = ''
-            want = "  -- PASS: applied, one message row, one link on D2, no error\n"
-            verdict = ("CASE WHEN NOT v_overlap THEN 'NO RESULT' WHEN v_err IS NULL AND v_st = 'applied' AND v_msgs = 1 AND v_links = 1 "
-                       "AND v_waited_ms >= 50 THEN 'PASS' ELSE 'FAIL' END")
-            what = 'Session 2 of pair p, run with session 1 dw4-s1-p.sql: writes the same message to D2 through the installed writer while session 1 holds its uncommitted insert.'
+            want = ("  -- PASS: session 2 was blocked by session 1, then answered applied, one message row, one link on D2, no error.\n"
+                    "  -- Blocked: session 1's link on D1 is visible (links_on_d1 = 1). Session 1 commits only after it has seen this\n"
+                    "  -- session in pg_blocking_pids with itself as the blocker (else it raises and commits nothing), and the message\n"
+                    "  -- was absent when this call started (pre-state check above). No term reads a duration.\n")
+            verdict = ("CASE WHEN NOT v_overlap THEN 'NO RESULT' WHEN v_links_d1 IS DISTINCT FROM 1 THEN 'NOT BLOCKED' "
+                       "WHEN v_err IS NULL AND v_st = 'applied' AND v_msgs = 1 AND v_links = 1 THEN 'PASS' ELSE 'FAIL' END")
+            what = ('Session 2 of pair p, run with session 1 dw4-s1-p.sql: writes the same message to D2 through the installed writer while '
+                    'session 1 holds its uncommitted insert. Also run with dw4-s1-pn.sql (the not-blocked control): NOT BLOCKED.')
         s2 = f"""{hdr(f'dw4-s2-{v}.sql', 'rolled back', what)}{guard(G, f'dw4-s2-{v}.sql')}DO $dw4s2$
 DECLARE
 {ids}
   v_d2 uuid; v_r jsonb; v_t0 timestamptz; v_overlap boolean := false; v_err text; v_st text; v_msgs bigint; v_links bigint;
-  v_waited_ms numeric; v_mut text;
+  v_waited_ms numeric; v_mut text; v_links_d1 bigint;
 BEGIN
 {install}  SELECT d.id INTO v_d2 FROM public.cloud_deals d WHERE d.owner_user_id = v_a AND d.local_transaction_id = '{TAG}-dw4-D2';
+  -- pre-state: no committed message {key} (a row left by an earlier run would answer without any wait)
+  IF EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.owner_user_id = v_a AND m.local_message_id = '{key}') THEN
+    RAISE EXCEPTION 'DW4_S2 %', jsonb_build_object('pair', '{v}', 'verdict', 'NO RESULT', 'why', 'pre-state: message {key} exists')::text;
+  END IF;
   PERFORM pg_advisory_xact_lock(4271, 2);
   v_t0 := clock_timestamp();
   WHILE clock_timestamp() - v_t0 < interval '15 seconds' LOOP
@@ -1007,15 +1025,21 @@ BEGIN
   SELECT count(*) INTO v_msgs FROM public.cloud_messages m WHERE m.owner_user_id = v_a AND m.local_message_id = '{key}';
   SELECT count(*) INTO v_links FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id
    WHERE m.owner_user_id = v_a AND m.local_message_id = '{key}' AND l.cloud_deal_id = v_d2;
+  SELECT count(*) INTO v_links_d1 FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id
+    JOIN public.cloud_deals d ON d.id = l.cloud_deal_id
+   WHERE m.owner_user_id = v_a AND m.local_message_id = '{key}' AND d.owner_user_id = v_a AND d.local_transaction_id = '{TAG}-dw4-D1';
 {want}  RAISE EXCEPTION 'DW4_S2 %', jsonb_build_object('pair', '{v}', 'verdict', {verdict}, 'overlap', v_overlap, 'error', v_err,
-    'status', v_st, 'messages', v_msgs, 'links_on_d2', v_links, 'waited_ms', v_waited_ms,
+    'status', v_st, 'messages', v_msgs, 'links_on_d1', v_links_d1, 'links_on_d2', v_links, 'waited_ms', v_waited_ms,
     'mutation', CASE WHEN v_mut IS NOT NULL THEN 'MUTATION APPLIED {mut or "-"} ' || v_mut END)::text;
 END
 $dw4s2$;
 """
         out[f'two-session/dw4-s2-{v}.sql'] = s2
+    s1pn = s1_text('pn', 'dw4_race_p', write=False)
+    assert s1pn.count('MUT:no_s1_write') == 2 and 'public.cloud_upsert_messages(v_a' not in s1pn, 'dw4 pn mutant not applied'
+    out['two-session/dw4-s1-pn.sql'] = s1pn
     td_hdr = hdr('dw4-teardown.sql', 'COMMITS (removes every tagged row)',
-                 "Deletes the tagged owner's links, messages, deals, settings and the tagged organization rows, then the user; then scans every uuid column of every table in public and auth for the three tagged ids. A remainder raises and nothing is removed.")
+                 "Deletes the tagged owner's links, messages, deals, settings and the tagged organization rows, then the tagged organization's billing_change_log rows (written by org_member_change_log when the member row is deleted; the log has no key to the organization), then the user; then scans every uuid column of every table in public and auth for the three tagged ids. A remainder raises and nothing is removed.")
     teardown = f"""{td_hdr}{guard(G, 'dw4-teardown.sql')}DO $dw4td$
 DECLARE
 {ids}
@@ -1028,6 +1052,9 @@ BEGIN
   DELETE FROM public.organization_plans p WHERE p.organization_id = v_o;    GET DIAGNOSTICS n = ROW_COUNT; v_del := v_del || jsonb_build_object('plans', n);
   DELETE FROM public.organization_members m WHERE m.organization_id = v_o;  GET DIAGNOSTICS n = ROW_COUNT; v_del := v_del || jsonb_build_object('members', n);
   DELETE FROM public.organizations o WHERE o.id = v_o;                      GET DIAGNOSTICS n = ROW_COUNT; v_del := v_del || jsonb_build_object('organizations', n);
+  -- the member DELETE above fires org_member_change_log (20261021060000:157-159), which writes a member_removed row while
+  -- the organization still exists; billing_change_log has no key to the organization (20261018230000:215-222)
+  DELETE FROM public.billing_change_log c WHERE c.organization_id = v_o;    GET DIAGNOSTICS n = ROW_COUNT; v_del := v_del || jsonb_build_object('billing_log', n);
   DELETE FROM public.users u WHERE u.id = v_a;                              GET DIAGNOSTICS n = ROW_COUNT; v_del := v_del || jsonb_build_object('users', n);
   DELETE FROM auth.users u WHERE u.id = v_a;                                GET DIAGNOSTICS n = ROW_COUNT; v_del := v_del || jsonb_build_object('auth_users', n);
   FOR t IN SELECT n2.nspname, c.relname, a.attname FROM pg_catalog.pg_attribute a
@@ -1088,7 +1115,8 @@ Every rolled-back call answers with one error: `{RESULT} {{json}}` (or a guard r
 | 7 | apply `{G.OUT_MIG}` on the hosted test database (committed; the lane's apply step, its own before-note) | commits | the post-check raises nothing. Needed before 8-13 and 6a. Variant (ii) only (below); in variant (i) the four earlier versions are applied first. |
 | 8 | `two-session/dw4-pre.sql` | rolled back | `DW4_PRE` `writer_is_new: true`, `trigger: true`, switches `messages_upload: true`, `fixture_rows` all 0, `other_client_backends: 0`. |
 | 9 | `two-session/dw4-setup.sql` | commits | last row `DW4_SETUP {{"deals": 2, ...}}`. |
-| 10 | `two-session/dw4-s1-p.sql` and `two-session/dw4-s2-p.sql`, started together (s1 first) | s1 commits, s2 rolled back | s1: `RACE_BLOCKED_SEEN {{"pair": "p", ...}}`; s2: `DW4_S2 {{"verdict": "PASS", "status": "applied", "messages": 1, "links_on_d2": 1, "error": null}}`. |
+| 10a | `two-session/dw4-s1-pn.sql` and `two-session/dw4-s2-p.sql`, started together (s1 first) | nothing committed (s1 raises, s2 rolled back) | THE NOT-BLOCKED CONTROL for pair p (before 10). s1: `RACE_BLOCK_NOT_SEEN pn (nothing committed)` after about 15 s; s2: `DW4_S2 {{"pair": "p", "error": null, "status": "applied", "overlap": true, "verdict": "NOT BLOCKED", "messages": 1, "mutation": null, "waited_ms": <n>, "links_on_d1": 0, "links_on_d2": 1}}`. PASS here: the verdict is vacuous, STOP. |
+| 10 | `two-session/dw4-s1-p.sql` and `two-session/dw4-s2-p.sql`, started together (s1 first) | s1 commits, s2 rolled back | s1: `RACE_BLOCKED_SEEN {{"pair": "p", "held_ms": <about 300>, ...}}`; s2: `DW4_S2 {{"verdict": "PASS", "overlap": true, "status": "applied", "messages": 1, "links_on_d1": 1, "links_on_d2": 1, "error": null}}`. |
 | 11 | `two-session/dw4-s1-m.sql` and `two-session/dw4-s2-m.sql`, started together (s1 first) | s1 commits, s2 rolled back | s1: `RACE_BLOCKED_SEEN {{"pair": "m", ...}}`; s2: `DW4_S2 {{"verdict": "CAUGHT", "error": "23505 ...", "mutation": "MUTATION APPLIED plain_insert {md5(muts['plain_insert'][2])}"}}`. Shows only that the harness can see a 23505 in session 2: NOT the race control. |
 | 11a | `two-session/dw4-s1-c.sql` and `two-session/dw4-s2-c.sql`, started together (s1 first) | s1 commits, s2 rolled back | THE RACE CONTROL. s1: `RACE_BLOCKED_SEEN {{"pair": "c", ...}}` (required); s2: `DW4_S2 {{"verdict": "CAUGHT", "overlap": true, "error": "23505 ...", "mutation": "MUTATION APPLIED check_then_insert {md5(muts['check_then_insert'][2])}"}}`. |
 | 12 | `two-session/dw4-teardown.sql` | commits | last row `DW4_TEARDOWN {{...}}`; no `DW4_TEARDOWN_REMAINDER`. |
@@ -1110,7 +1138,8 @@ BACKLOG-4284 rollbacks (`rollback-20261217*.sql`) refuse there. The lane chooses
   inside that window.
 
 Session 1 that never sees session 2 blocked raises `RACE_BLOCK_NOT_SEEN` and commits nothing: NO RESULT, re-run that pair
-only. A session 2 with `overlap: false` is NO RESULT.
+only. A session 2 with `overlap: false` is NO RESULT. Every pair needs its message absent at the start (session 1 refuses,
+session 2 answers `NO RESULT` `pre-state`): after any committed pair, re-run a pair only after 12, 13, 8 and 9.
 
 **Step 6a before-note (to 247), every item named:**
 
