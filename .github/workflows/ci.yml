@@ -1500,6 +1500,8 @@ jobs:
               # BACKLOG-4284 PR-5: the C9b answer judge on planted answers (build.py check above covers the call file)
               gate "$T/backlog-4284/build_pr5.py" selftest
               negative "$T/backlog-4284/build_pr5.py" selftest --control-green-ok
+              gate "$T/backlog-4276/gen_t1.py" check
+              gate "$T/backlog-4276/gen_t1.py" selftest
               # BACKLOG-4271 S3-A part 1 (migration 20261209100000): check, selftest, negative control (about 2 s locally)
               gate "$T/backlog-4271-s3a/gen.py" check
               gate "$T/backlog-4271-s3a/gen.py" selftest

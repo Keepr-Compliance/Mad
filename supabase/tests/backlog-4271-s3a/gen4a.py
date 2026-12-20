@@ -117,7 +117,7 @@ assert 'public.mcp_exchange_code(text, bytea, text, text, text, text, bytea, byt
 for _sig, (_p, _h, _t) in SRC.items():
     _n = _h.split('public.')[1].rstrip('(')
     _later = [f for f in sorted(os.listdir(os.path.join(REPO, 'supabase/migrations')))
-              if f > os.path.basename(_p) and f != os.path.basename(MIG) and f'FUNCTION public.{_n}(' in rd('supabase/migrations/' + f)]
+              if f > os.path.basename(_p) and f[:14] < V and f != os.path.basename(MIG) and f'FUNCTION public.{_n}(' in rd('supabase/migrations/' + f)]
     # CN-4: every migration this one applies after (4284's 20261217100000 and 20261217110000 included) leaves the five alone
     assert _later == [], ('a later migration replaces', _n, _later)
 
