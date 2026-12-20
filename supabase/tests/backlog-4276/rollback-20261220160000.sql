@@ -5,7 +5,10 @@
 -- Pre-check: every body is the one 20261220160000 wrote; no later version in the ledger. Else nothing changes.
 -- One transaction. lock_timeout 3s first; the call log is locked before the pre-check.
 --
--- RE-APPLYING 20261220160000 AFTER A ROLLBACK THAT KEPT THE CALL-LOG ROWS (the NOTICE above was raised):
+-- RE-APPLYING 20261220160000 AFTER A ROLLBACK. Which rollback ran (a NOTICE may not reach the sender, so read it):
+--   SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.mcp_call_log'::regclass
+--                   AND a.attname = 'organization_id' AND NOT a.attisdropped);
+-- false: the rollback was full; apply apply-20261220160000.sql as usual. true: the call-log rows were kept, and
 -- the migration's pre-check refuses ('mcp_call_log_tool_check is not the 20261217100000 list', 'mcp_call_log.organization_id
 -- already present') and changes nothing. This rollback cannot be run again to finish the job: its pre-check refuses
 -- once the functions are gone. The earlier tool list cannot come back while any row names a team tool, so:

@@ -265,11 +265,11 @@ const settingsVersionWrites = (file: string, text: string): Bump[] => {
     .filter((l) => !l.trim().startsWith('--'))
     .join('\n');
   const out: Bump[] = [];
-  for (const m of code.matchAll(/UPDATE\s+public\.mcp_settings\b[^;]*?\bSET\b([^;]*?)(?:\bWHERE\b[^;]*)?;/gi))
+  for (const m of code.matchAll(/UPDATE\s+(?:ONLY\s+)?(?:public\.)?mcp_settings\b[^;]*?\bSET\b([^;]*?)(?:\bWHERE\b[^;]*)?;/gi))
     for (const a of m[1].matchAll(/\bnotice_version\s*=\s*([^,;]+?)\s*(?:,|$)/gi)) out.push({ file, value: a[1].trim() });
-  for (const m of code.matchAll(/INSERT\s+INTO\s+public\.mcp_settings\s*\(([^)]*)\)/gi))
+  for (const m of code.matchAll(/INSERT\s+INTO\s+(?:public\.)?mcp_settings\s*\(([^)]*)\)/gi))
     if (/\bnotice_version\b/i.test(m[1])) out.push({ file, value: '(insert)' });
-  for (const m of code.matchAll(/ALTER\s+TABLE\s+(?:ONLY\s+)?public\.mcp_settings\b[^;]*?\bnotice_version\b[^;]*?\bSET\s+DEFAULT\s+([^;\s,]+)/gi))
+  for (const m of code.matchAll(/ALTER\s+TABLE\s+(?:ONLY\s+)?(?:public\.)?mcp_settings\b[^;]*?\bnotice_version\b[^;]*?\bSET\s+DEFAULT\s+([^;\s,]+)/gi))
     out.push({ file, value: m[1] });
   return out;
 };
@@ -313,6 +313,7 @@ describe('approval-page version 4 is the team wording (claim 007dc7dc)', () => {
     expect(versionProblems(later, bump('5'))).toHaveLength(1);
     expect(versionProblems(later, bump('notice_version + 1'))).toHaveLength(1);
     expect(versionProblems(later, 'UPDATE public.mcp_settings SET notice_version=4 WHERE id;')).toHaveLength(1);
+    expect(versionProblems(later, 'UPDATE mcp_settings SET notice_version = 4 WHERE id;')).toHaveLength(1); // unqualified
     expect(versionProblems(later, 'ALTER TABLE public.mcp_settings ALTER COLUMN notice_version SET DEFAULT 4;')).toHaveLength(1);
     expect(versionProblems(later, 'INSERT INTO public.mcp_settings (id, notice_version) VALUES (true, 4);')).toHaveLength(1);
     expect(versionProblems(team, bump('4'))).toHaveLength(1); // no refuse-unless-3 guard

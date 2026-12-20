@@ -2042,7 +2042,7 @@ END $h$;
 DO $units5$
 DECLARE res jsonb := '{}'; meta jsonb;
 BEGIN
-  meta := jsonb_build_object('started', clock_timestamp(), 'migration_md5', '841345752acf5e6449aee09c5314fc1b', 'rollback_md5', 'a75b4afd7b3f8db8a7241399000edced');
+  meta := jsonb_build_object('started', clock_timestamp(), 'migration_md5', '841345752acf5e6449aee09c5314fc1b', 'rollback_md5', '6004f3fa2c4d8602b6cbef4a4a9c4e21');
   BEGIN
     res := res || jsonb_build_object('clean', pg_temp.u_clean());
     RAISE EXCEPTION 'undo-unit';

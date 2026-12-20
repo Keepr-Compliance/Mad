@@ -952,7 +952,10 @@ def _drop(sig):
 
 # re-applying after a rollback that kept the call-log rows: written out from the same constants as RB_LOG's else branch
 REAPPLY = ("--\n"
-           f"-- RE-APPLYING {V} AFTER A ROLLBACK THAT KEPT THE CALL-LOG ROWS (the NOTICE above was raised):\n"
+           f"-- RE-APPLYING {V} AFTER A ROLLBACK. Which rollback ran (a NOTICE may not reach the sender, so read it):\n"
+           "--   SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.mcp_call_log'::regclass\n"
+           "--                   AND a.attname = 'organization_id' AND NOT a.attisdropped);\n"
+           f"-- false: the rollback was full; apply apply-{V}.sql as usual. true: the call-log rows were kept, and\n"
            f"-- the migration's pre-check refuses ('mcp_call_log_tool_check is not the {TOOLS_SRC[:14]} list', 'mcp_call_log.organization_id\n"
            "-- already present') and changes nothing. This rollback cannot be run again to finish the job: its pre-check refuses\n"
            "-- once the functions are gone. The earlier tool list cannot come back while any row names a team tool, so:\n"
