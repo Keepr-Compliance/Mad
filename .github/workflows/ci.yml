@@ -1530,6 +1530,11 @@ jobs:
               gate "$T/backlog-4263-prod/apply_order_frozen.py" check
               gate "$T/backlog-4263-prod/apply_order_frozen.py" selftest
               negative "$T/backlog-4263-prod/apply_order_frozen.py" selftest --control-green-ok
+              # BACKLOG-4271 PR-B (migrations 20261220110000, 20261220120000): the migrations, rollback and hosted-test
+              # calls match gen.py (base md5-asserted, patches exact-once, mutants distinct); check, selftest, negative control
+              gate "$T/backlog-4271-sw/gen.py" check
+              gate "$T/backlog-4271-sw/gen.py" selftest
+              negative "$T/backlog-4271-sw/gen.py" selftest --control-green-ok
               ;;
             *)
               echo "::error::unknown part $PART"; fail=1
