@@ -32,19 +32,40 @@ export interface ClaimedNotice {
   connected_at: string;
   attempts: number;
   can_change_todos?: boolean;
+  /** From migration 20261220100000 (BACKLOG-4271, KEYS:claim): the connection's message ceiling. Absent before it. */
+  message_scope_max?: 'deal' | 'people' | 'all';
+  message_text_days?: number | null;
+  message_email_days?: number | null;
 }
 
-/** The exact key sets accepted, sorted: before 20261203110000, and from it on (one more key). */
+/**
+ * The exact key sets accepted, sorted: before 20261203110000, from it on (one more key), and from 20261220100000 on
+ * (three more keys; domains from that migration's column checks: level 'deal', 'people' or 'all'; each window null
+ * or 1..366).
+ */
 const CLAIM_KEYS = ['attempts', 'connected_at', 'id', 'provider', 'replaced', 'user_id'];
 const CLAIM_KEYS_TODOS = ['attempts', 'can_change_todos', 'connected_at', 'id', 'provider', 'replaced', 'user_id'];
+const CLAIM_KEYS_CONSENT = [...CLAIM_KEYS_TODOS, 'message_email_days', 'message_scope_max', 'message_text_days'].sort();
 const sameKeys = (keys: string[], expected: string[]) => keys.length === expected.length && keys.every((k, i) => k === expected[i]);
+const isDaysOrNull = (v: unknown) => v === null || (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 366);
 
 function isClaimedNotice(v: unknown): v is ClaimedNotice {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
   const r = v as Record<string, unknown>;
   const keys = Object.keys(r).sort();
-  if (!sameKeys(keys, CLAIM_KEYS) && !sameKeys(keys, CLAIM_KEYS_TODOS)) return false;
+  const consent = sameKeys(keys, CLAIM_KEYS_CONSENT);
+  if (!sameKeys(keys, CLAIM_KEYS) && !sameKeys(keys, CLAIM_KEYS_TODOS) && !consent) return false;
   if ('can_change_todos' in r && typeof r.can_change_todos !== 'boolean') return false;
+  if (
+    consent &&
+    !(
+      (r.message_scope_max === 'deal' || r.message_scope_max === 'people' || r.message_scope_max === 'all') &&
+      isDaysOrNull(r.message_text_days) &&
+      isDaysOrNull(r.message_email_days)
+    )
+  ) {
+    return false;
+  }
   return (
     typeof r.id === 'string' &&
     UUID_RE.test(r.id) &&
