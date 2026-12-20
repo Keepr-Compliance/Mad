@@ -851,7 +851,7 @@ UNITS += [
          "      c3 := pg_temp.call_as(pg_temp.f('A'), format('SELECT public._mcp_scope_account_of(%L::uuid)', pg_temp.s('A')), 'mcp_reader');\n"
          "      c4 := pg_temp.call_as(pg_temp.f('A'), format('SELECT public._mcp_conn_message_scope(%L::uuid)', pg_temp.s('C_OLD')), 'mcp_reader');\n"
          "      c5 := pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.mcp_authorize_view(%L, %L::bytea)', pg_temp.tx('R_OLD'), '\\x00'), 'authenticated'));\n",
-         "c1 LIKE 'ERR P0001 Unauthorized%' AND c2 LIKE 'ERR 42501%' AND c3 LIKE 'ERR 42501%' AND c4 LIKE 'ERR 42501%' AND c5 ->> 'error' = 'not_signed_in'",
+         "c1 LIKE 'ERR 42501 Unauthorized%' AND c2 LIKE 'ERR 42501%' AND c3 LIKE 'ERR 42501%' AND c4 LIKE 'ERR 42501%' AND c5 ->> 'error' = 'not_signed_in'",
          "jsonb_build_object('c1', left(c1, 40), 'c2', left(c2, 20), 'c3', left(c3, 20), 'c4', left(c4, 20), 'c5', c5)"),
 ]
 UNIT_NAMES = [re.search(r"res \|\| jsonb_build_object\('(\w+)'", u).group(1) for u in UNITS]
