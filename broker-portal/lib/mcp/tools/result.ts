@@ -38,6 +38,7 @@ export function fromDatabase(res: DataToolResult): CallToolResult {
       case 'too_large':
       case 'read_only':
       case 'computer_not_active':
+      case 'reconnect_needed':
         return toolError(TOOL_MESSAGES[res.error]);
       default:
         return toolError(TOOL_MESSAGES.unavailable);
