@@ -18,7 +18,8 @@ Usage (from the repo root):
   python3 -I supabase/tests/backlog-4271-sw/gen.py selftest [--control-green-ok]
           planted bases and patches must stop it; every mutant must differ from the build and from each other; the
           timing call's static check (row locks only, SET LOCAL only, the outer RAISE last) and the sql-helper rule
-          (no LANGUAGE sql body names what 20261220100000..20261220130000 add) must stop planted faults (with --control-green-ok one case expects the wrong verdict: exit 1)
+          (no LANGUAGE sql body names what 20261220100000..20261220130000 add) and the untyped-literal rule (no polymorphic call
+          or JSON comparison on an uncast literal) must stop planted faults (with --control-green-ok one case expects the wrong verdict: exit 1)
 """
 import hashlib
 import os
@@ -720,6 +721,32 @@ def sql_helper_static(text, names=None, label='a generated call'):
     assert not bad, f'SQL HELPERS: {label}: a LANGUAGE sql body names what {ADDED_FROM}..{ADDED_TO} add (write it in plpgsql): ' + '; '.join(bad)
 
 
+# UNTYPED LITERALS: a string literal with no cast has type unknown. Passed to an anyelement-family function it stops the
+# whole statement at plan time (42804 "could not determine polymorphic type because input has type unknown"; array_agg:
+# 42725), measured on keepr-test 2026-12-20 for each name below; a sitting lost L-C6 and L-VER to jsonb_agg('applied').
+# Rule A: such a call with a bare literal argument. Rule B: a JSON-shaped literal ('[..' or '{..') compared with = <> !=
+# or IS [NOT] DISTINCT FROM and no cast (Postgres resolves that one, but the cast is written so a reader sees the type).
+# A text check on the generated text, comments removed; it does not parse SQL. A literal in a variable is not seen.
+_POLY = r'(?:jsonb_agg|json_agg|array_agg|to_jsonb|to_json|jsonb_object_agg|json_object_agg)'
+_LIT = r"'(?:[^']|'')*'"
+_NOCAST = r"(?!\s*::)"
+_UNTYPED = [('a polymorphic call with an untyped literal', re.compile(r'(?is)\b' + _POLY + r'\s*\(\s*(?:DISTINCT\s+)?' + _LIT + _NOCAST)),
+            ('a JSON-shaped untyped literal compared', re.compile(r"(?is)(?:(?<![:<>!=])=|<>|!=|\bIS\s+(?:NOT\s+)?DISTINCT\s+FROM)\s*'[\[{](?:[^']|'')*'" + _NOCAST)),
+            ('a JSON-shaped untyped literal compared', re.compile(r"(?is)'[\[{](?:[^']|'')*'\s*(?:=(?![>])|<>|!=|\bIS\s+(?:NOT\s+)?DISTINCT\s+FROM)"))]
+
+
+def untyped_static(text, label='a generated call'):
+    """the rule above, on one generated text: stops on a polymorphic call or a JSON comparison with an untyped literal"""
+    t = re.sub(r'/\*.*?\*/', ' ', text, flags=re.S)
+    t = re.sub(r'(?m)--[^\n]*', '', t)
+    bad = []
+    for what, rx in _UNTYPED:
+        for m in rx.finditer(t):
+            line = t.count('\n', 0, m.start()) + 1
+            bad.append(f'{what} at line {line}: {m.group(0)[:60]!r}')
+    assert not bad, f'UNTYPED LITERALS: {label}: cast the literal (e.g. ::text, ::jsonb): ' + '; '.join(bad)
+
+
 TIMING_FILE = f'{REL}/harness-sw-backfill-timing.sql'
 TIMING_END = "  RAISE EXCEPTION 'M4271SW_RESULT %', r::text;\nEND\n$timing4271sw$;\n"
 # ALLOW-LIST of the statement kinds the timing call needs, checked statement by statement on the text. A statement whose first
@@ -938,6 +965,8 @@ def files():
     for p, t in out.items():
         if p.startswith(REL + '/') and p.endswith('.sql') and p != OUT_RB:
             sql_helper_static(t, names, p)
+        if p.startswith(REL + '/') and p.endswith('.sql'):
+            untyped_static(t, p)
     return out
 
 
@@ -1031,6 +1060,19 @@ def selftest(green_ok=False):
               ('a sql helper naming a table a migration in the range creates', lambda: sql_helper_static(plant(
                   'CREATE FUNCTION pg_temp.x() RETURNS bigint LANGUAGE sql AS $x$ SELECT count(*) FROM public.zz_added_4271 z $x$;\n'),
                   added_names() | {n for k, n in _created("-- it's planted\nCREATE TABLE IF NOT EXISTS public.zz_added_4271 (id int);\n") if k == 'table'}), True)]
+    ct = harness_files()[f'{REL}/harness-sw-controls.sql']
+    assert ct.count("jsonb_agg('applied'::text)") == 2, 'the cast jsonb_agg text is not twice in the controls call'
+    u = lambda extra: (lambda: untyped_static(ct + extra))
+    cases += [('the controls call as generated (untyped-literal rule)', u(''), False),
+              ('the controls call with the jsonb_agg cast dropped', lambda: untyped_static(ct.replace("jsonb_agg('applied'::text)", "jsonb_agg('applied')", 1)), True),
+              ('a planted to_jsonb of an untyped literal', u("SELECT to_jsonb('x');\n"), True),
+              ('a planted array_agg of an untyped literal', u("SELECT array_agg('x') FROM generate_series(1, 2);\n"), True),
+              ('a planted jsonb compared with an untyped JSON array', u('SELECT v = \'["a"]\' FROM t;\n'), True),
+              ('a planted untyped JSON object compared on the left', u('SELECT \'{"a": 1}\' = v FROM t;\n'), True),
+              ('a planted IS DISTINCT FROM an untyped JSON array', u("SELECT v IS DISTINCT FROM '[]' FROM t;\n"), True),
+              ('a text comparison with a plain literal', u("SELECT x ->> 'ok' = 'true' FROM t;\n"), False),
+              ('an assignment of an untyped JSON literal', u("DO $d$ DECLARE v jsonb; BEGIN v := '[]'; END $d$;\n"), False),
+              ('an untyped polymorphic call only in a comment', u("-- jsonb_agg('x')\nSELECT 1;\n"), False)]
     assert fn_statement(WRITER_FILE, 'cloud_upsert_messages', WRITER_MD5)[2].count(TWICE) == 2, 'the planted twice-text is not twice in the base'
     if green_ok:  # the negative control: one case expects the wrong verdict, so the selftest must fail
         cases[2] = cases[2][:2] + (False,)
