@@ -582,7 +582,7 @@ describe('BACKLOG-4263 call shape', () => {
     'harness-s3b-rollback-rows.sql': 'rolled_back',
     'harness-s3b-rollback.sql': 'rolled_back',
     'rollback-20261209110000.sql': 'commits',
-    // S3-B part 1 (migration 20261220100000, a placeholder version until claimed; gen4a.py)
+    // S3-B part 1 (migration 20261220100000, claimed; gen4a.py)
     'apply-20261220100000.sql': 'commits',
     'harness-v4a-c6-account_authenticated.sql': 'rolled_back',
     'harness-v4a-c6-account_of_mcp_reader.sql': 'rolled_back',

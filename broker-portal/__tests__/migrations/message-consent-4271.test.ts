@@ -131,6 +131,27 @@ describe(`BACKLOG-4271 S3-B part 1: migration ${V}`, () => {
     expect(MIG.slice(0, MIG.indexOf("RAISE EXCEPTION 'BACKLOG-4271 S3-B"))).toContain(`('public.ai_app_notice_claim(integer)', '${POST_4268}')`);
   });
 
+  // The two consent edits, copied from gen4a.py CLAIM_EDITS (RETURNING +3 columns; KEYS:claim +3 keys).
+  const CLAIM_EDITS: Array<[string, string]> = [
+    ['    RETURNING n.id, n.user_id, n.provider, n.replaced, n.connected_at, n.attempts, n.can_change_todos)',
+      '    RETURNING n.id, n.user_id, n.provider, n.replaced, n.connected_at, n.attempts, n.can_change_todos,\n' +
+      '              n.message_scope_max, n.message_text_days, n.message_email_days)'],
+    ["                                               'can_change_todos', u.can_change_todos) ORDER BY u.connected_at, u.id), '[]'::jsonb)   /*KEYS:claim*/",
+      "                                               'can_change_todos', u.can_change_todos,\n" +
+      "                                               'message_scope_max', u.message_scope_max, 'message_text_days', u.message_text_days,\n" +
+      "                                               'message_email_days', u.message_email_days) ORDER BY u.connected_at, u.id), '[]'::jsonb)   /*KEYS:claim*/"],
+  ];
+
+  it("CN-1b: the claim is 4268's body with exactly the two consent edits, in the migration and the apply file", () => {
+    let expected = claimIn(M4268);
+    for (const [a, b] of CLAIM_EDITS) {
+      expect(expected.split(a).length - 1).toBe(1);
+      expected = expected.replace(a, b);
+    }
+    expect(claimIn(MIG)).toBe(expected);
+    expect(claimIn(read(`supabase/tests/backlog-4271-s3a/apply-${V}.sql`))).toBe(expected);
+  });
+
   it("CN-2: the rollback puts 4268's claim back byte for byte and its post-check pins it", () => {
     const rb = read(`supabase/tests/backlog-4271-s3a/rollback-${V}.sql`);
     expect(claimIn(rb)).toBe(claimIn(M4268));

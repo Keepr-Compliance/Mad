@@ -105,7 +105,7 @@ describe('BACKLOG-4263 AI-app connect notice migration file', () => {
       .sort()
       .filter((f) => /CREATE OR REPLACE FUNCTION public\.mcp_exchange_code\(/.test(read(join(MIGRATIONS, f))));
     const latestFile = definers[definers.length - 1];
-    // BACKLOG-4271 S3-B V_4a (version a placeholder until claimed: re-stamp this name with it)
+    // BACKLOG-4271 S3-B V_4a (version 20261220100000, claimed)
     expect(latestFile).toBe('20261220100000_backlog_4271_message_consent.sql');
     const live = bodyOf(statementOf(read(join(MIGRATIONS, latestFile)), 'mcp_exchange_code'));
     expect(swallowProblems(live)).toEqual([]);

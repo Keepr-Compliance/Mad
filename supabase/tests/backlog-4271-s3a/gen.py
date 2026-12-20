@@ -1828,7 +1828,7 @@ for _p, _t in TS_FILES.items():
     OUTS[f'{REL}/{_p}'] = _t
 OUTS[f'{REL}/README.md'] = readme()
 V3B_FILE = re.compile(r'/(harness-s3b-[^/]*|apply-20261209110000|rollback-20261209110000|two-session/tsb-[^/]*|cap-erase/[^/]*)\.sql$')
-# gen4a.py's files (S3-B V_4a; its version is a placeholder until claimed)
+# gen4a.py's files (S3-B V_4a; version 20261220100000, claimed)
 V4A_FILE = re.compile(r'/(harness-v4a-[^/]*|apply-20261220100000|rollback-20261220100000|two-session/tv4a-[^/]*)\.sql$')
 
 
