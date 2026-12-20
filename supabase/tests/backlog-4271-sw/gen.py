@@ -1027,7 +1027,10 @@ def selftest(green_ok=False):
                   'CREATE OR REPLACE FUNCTION pg_temp.x() RETURNS timestamptz AS $$ SELECT max(sort_at) FROM public.cloud_message_links $$ LANGUAGE sql;\n')), True),
               ('a sql helper naming sort_at only in a string and a comment', lambda: sql_helper_static(plant(
                   "CREATE FUNCTION pg_temp.x() RETURNS text LANGUAGE sql AS $x$ SELECT 'sort_at' -- sort_at\n $x$;\n")), False),
-              ('the rule with sort_at missing from the added-name list', lambda: sql_helper_static(fx, added_names() - {'sort_at'}), True)]
+              ('the rule with sort_at missing from the added-name list', lambda: sql_helper_static(fx, added_names() - {'sort_at'}), True),
+              ('a sql helper naming a table a migration in the range creates', lambda: sql_helper_static(plant(
+                  'CREATE FUNCTION pg_temp.x() RETURNS bigint LANGUAGE sql AS $x$ SELECT count(*) FROM public.zz_added_4271 z $x$;\n'),
+                  added_names() | {n for k, n in _created("-- it's planted\nCREATE TABLE IF NOT EXISTS public.zz_added_4271 (id int);\n") if k == 'table'}), True)]
     assert fn_statement(WRITER_FILE, 'cloud_upsert_messages', WRITER_MD5)[2].count(TWICE) == 2, 'the planted twice-text is not twice in the base'
     if green_ok:  # the negative control: one case expects the wrong verdict, so the selftest must fail
         cases[2] = cases[2][:2] + (False,)
