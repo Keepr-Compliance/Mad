@@ -663,7 +663,9 @@ def rollback_problems(rb):
 # Every function that takes an access token (p_at_digest), at its latest definition: a function that returns personal
 # data must enter through _mcp_enter (directly or through _mcp_todo_call), where a team connection is answered
 # not_connected. The others return no personal data (a yes/no, or the token exchange itself) and are named here.
-TOKEN_NO_DATA = {'mcp_check_access', 'mcp_exchange_code', 'mcp_message_access', 'mcp_template_access', 'mcp_write_access'}
+# mcp_team_access (T2, 20261220160000): {ok, team} only, the same shape as mcp_template_access
+TOKEN_NO_DATA = {'mcp_check_access', 'mcp_exchange_code', 'mcp_message_access', 'mcp_template_access', 'mcp_write_access',
+                 'mcp_team_access'}
 TOKEN_ENTRY = {'_mcp_enter', '_mcp_todo_call'}
 
 
