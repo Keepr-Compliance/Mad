@@ -4,8 +4,10 @@
 -- Pre-check: every body is the one 20261220150000 wrote; 20261220160000 not applied; no connection (any status) holds 'mcp:team'; no
 -- switch or audit row; no plan row or override names ai_team_tools. Else nothing changes (roll forward).
 -- Then every 'mcp:team' authorization request is deleted (a request grants nothing; anyone can make one).
--- One transaction. lock_timeout 3s first.
+-- One transaction. lock_timeout 3s first; then both scope tables are locked (SHARE ROW EXCLUSIVE) before the
+-- pre-check, so no begin or approve can write a 'mcp:team' row between the pre-check and the CHECK swap.
 SET LOCAL lock_timeout = '3s';
+LOCK TABLE public.mcp_authorization_requests, public.mcp_connections IN SHARE ROW EXCLUSIVE MODE;   /*RB:lock*/
 DO $pre4276t1rb$
 DECLARE bad text[] := '{}'; v text; r record;
 BEGIN

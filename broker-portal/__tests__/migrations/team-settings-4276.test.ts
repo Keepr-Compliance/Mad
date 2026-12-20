@@ -84,6 +84,10 @@ describe('BACKLOG-4276 T1 migration 20261220150000', () => {
     expect(stmt('mcp_authorize_view')).toMatch(
       /= 'mcp:team'\s+\/\*TEAM:view_read\*\/\n\s+AND public\._mcp_team_connect_ok\(\) IS NOT TRUE THEN\s+\/\*TEAM:view_check\*\/\n\s+RETURN public\._mcp_refuse\('not_entitled'\);/,
     );
+    // S2b: the whole line, so the scope is read by the request id the view was given (a wrong key never refuses)
+    expect(stmt('mcp_authorize_view').split('\n')).toContain(
+      "  IF (SELECT r.scope FROM public.mcp_authorization_requests r WHERE r.id = p_request_id) = 'mcp:team'   /*TEAM:view_read*/",
+    );
     expect(stmt('_mcp_granted_scope')).toContain("WHEN p_requested = 'mcp:team' THEN 'mcp:team'");
     expect(stmt('mcp_authorize_begin')).toContain("p_scope NOT IN ('mcp:read', 'mcp:todos', 'mcp:team')");
   });
@@ -133,6 +137,11 @@ describe('BACKLOG-4276 T1 migration 20261220150000', () => {
 
   it("the rollback refuses on a 'mcp:team' connection only and deletes every 'mcp:team' request first (text check)", () => {
     const rb = read(`supabase/tests/backlog-4276/rollback-${V}.sql`);
+    // S1b: both scope tables locked after lock_timeout and before the pre-check
+    const lock = 'LOCK TABLE public.mcp_authorization_requests, public.mcp_connections IN SHARE ROW EXCLUSIVE MODE;';
+    expect(rb.split(lock)).toHaveLength(2);
+    expect(rb.indexOf("SET LOCAL lock_timeout = '3s';")).toBeLessThan(rb.indexOf(lock));
+    expect(rb.indexOf(lock)).toBeLessThan(rb.indexOf('DO $pre4276t1rb$'));
     const pre = rb.slice(rb.indexOf('DO $pre4276t1rb$'), rb.indexOf('$pre4276t1rb$;'));
     expect(pre).not.toContain('mcp_authorization_requests');
     expect(pre).toContain("IF EXISTS (SELECT 1 FROM public.mcp_connections c WHERE c.scope = 'mcp:team') THEN");
