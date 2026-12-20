@@ -153,7 +153,8 @@ def ret_model(h):
         for c in commas(mt.group(1)):
             n, t = ws(c).split(' ', 1)
             cols.append(f'{n} {shown_type(ctype(t))}')
-        return 'record', 'TABLE(' + ', '.join(cols) + ')', 'true'
+        # BACKLOG-4284: one OUT column -> prorettype is that column's type; two or more -> record
+        return (cols[0].split(' ', 1)[1] if len(cols) == 1 else 'record'), 'TABLE(' + ', '.join(cols) + ')', 'true'
     assert not re.match(r'SETOF\b', h, re.I), ('SETOF not modelled', h)
     t = shown_type(ctype(h))
     return t, t, 'false'

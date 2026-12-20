@@ -130,7 +130,7 @@ fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUE
     ('public._mcp_templates_min_notice()', '60f91f4ae99b4d0fd5f6aab4fd3eba67', 'postgres', 'false', 's', 'sql', 'search_path=""', 'integer', 'false', 'false', 'u'),
     ('public._mcp_conn_templates(uuid)', '29178f1fff27e123f90908c4cd8c16ef', 'postgres', 'false', 's', 'sql', 'search_path=""', 'boolean', 'false', 'false', 'u'),
     ('public._mcp_templates_org(uuid)', 'e7b47a56e66dfc593b69a71b28350d46', 'postgres', 'true', 's', 'sql', 'search_path=""', 'uuid', 'false', 'false', 'u'),
-    ('public._mcp_templates_visible(uuid)', 'cf40476b34ae9b29902479365355a0de', 'postgres', 'true', 's', 'sql', 'search_path=""', 'record', 'false', 'false', 'u'),
+    ('public._mcp_templates_visible(uuid)', 'cf40476b34ae9b29902479365355a0de', 'postgres', 'true', 's', 'sql', 'search_path=""', 'uuid', 'false', 'false', 'u'),
     ('public._mcp_r_list_templates(boolean,integer,uuid)', '6a581fb0a17d809f55f93bb448e9afce', 'mcp_reader', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.mcp_template_access(text,bytea,text)', 'fec54d9b74720dcb876dace728440a48', 'postgres', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.mcp_list_checklist_templates(text,bytea,text,boolean,text)', '9326d19c29987b8f9ee85a53604611c3', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),

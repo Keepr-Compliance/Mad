@@ -28353,7 +28353,7 @@
         "function _mcp_templates_visible(uuid) returns": {
           "label": "MUST HOLD",
           "kind": "function returns",
-          "want": "record"
+          "want": "uuid"
         },
         "function _mcp_templates_visible(uuid) strict": {
           "label": "MUST HOLD",
@@ -127107,7 +127107,7 @@
         "function _mcp_templates_visible(uuid) returns": {
           "label": "MUST HOLD",
           "kind": "function returns",
-          "want": "record"
+          "want": "uuid"
         },
         "function _mcp_templates_visible(uuid) strict": {
           "label": "MUST HOLD",
@@ -141745,7 +141745,7 @@
         "function _mcp_templates_visible(uuid) returns": {
           "label": "MUST HOLD",
           "kind": "function returns",
-          "want": "record"
+          "want": "uuid"
         },
         "function _mcp_templates_visible(uuid) strict": {
           "label": "MUST HOLD",
@@ -156748,7 +156748,7 @@
         "function _mcp_templates_visible(uuid) returns": {
           "label": "MUST HOLD",
           "kind": "function returns",
-          "want": "record"
+          "want": "uuid"
         },
         "function _mcp_templates_visible(uuid) strict": {
           "label": "MUST HOLD",
@@ -171776,7 +171776,7 @@
         "function _mcp_templates_visible(uuid) returns": {
           "label": "MUST HOLD",
           "kind": "function returns",
-          "want": "record"
+          "want": "uuid"
         },
         "function _mcp_templates_visible(uuid) strict": {
           "label": "MUST HOLD",
@@ -187529,7 +187529,7 @@
         "function _mcp_templates_visible(uuid) returns": {
           "label": "MUST HOLD",
           "kind": "function returns",
-          "want": "record"
+          "want": "uuid"
         },
         "function _mcp_templates_visible(uuid) strict": {
           "label": "MUST HOLD",
@@ -197502,7 +197502,7 @@
         "20261210100000",
         "20261217100000"
       ],
-      "frozen_md5": "b4f1acf6b2e1a19532f44844a4c986cf"
+      "frozen_md5": "50ff3f8bb80d3f58691f5a6e9931310f"
     },
     {
       "name": "final-4284w",
@@ -197537,7 +197537,7 @@
         "20261217100000",
         "20261217110000"
       ],
-      "frozen_md5": "cef2c597ef44a9e156dc0c998cc7cc33"
+      "frozen_md5": "c3a31ac91dcfbf3058a15c5816c3f1c0"
     },
     {
       "name": "final-4284c",
@@ -197573,7 +197573,7 @@
         "20261217110000",
         "20261217120000"
       ],
-      "frozen_md5": "f742cf9b8ee98987a678150ddd578c84"
+      "frozen_md5": "8fcb3adee2d2a785b05a5fc7beee9e21"
     },
     {
       "name": "final-s3b1",
@@ -197610,7 +197610,7 @@
         "20261217120000",
         "20261220100000"
       ],
-      "frozen_md5": "db83110b34a76c712c5bbd27fe5e6c3b"
+      "frozen_md5": "83285a744430bb50a48410c899978a96"
     },
     {
       "name": "final-4271sw",
@@ -197661,10 +197661,10 @@
     "final-s3a1": "4099e0084fa460f38d8e52c3dc2f5716",
     "final-s3a2": "9df1362dbb368a7626509de6663341b9",
     "final-4268": "5d92fe7a58188dc60198d71af9fb3e16",
-    "final-4284r": "b4f1acf6b2e1a19532f44844a4c986cf",
-    "final-4284w": "cef2c597ef44a9e156dc0c998cc7cc33",
-    "final-4284c": "f742cf9b8ee98987a678150ddd578c84",
-    "final-s3b1": "db83110b34a76c712c5bbd27fe5e6c3b"
+    "final-4284r": "50ff3f8bb80d3f58691f5a6e9931310f",
+    "final-4284w": "c3a31ac91dcfbf3058a15c5816c3f1c0",
+    "final-4284c": "8fcb3adee2d2a785b05a5fc7beee9e21",
+    "final-s3b1": "83285a744430bb50a48410c899978a96"
   },
   "report_only_expected_on_keepr_test": {
     "final": [

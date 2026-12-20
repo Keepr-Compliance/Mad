@@ -11,7 +11,7 @@ Hosted TEST database only. One sender. Each step is one call, one transaction.
 | `apply-20261217120000.sql` | migration `20261217120000_backlog_4284_templates_consent_gate.sql` (778bb09103dce03bc4727a2952dcc30e), then one ledger INSERT | 6d00c466aa9d167857502c93471cdff3 |
 | `rollback-20261217110000.sql`, `rollback-20261217100000.sql` | the rollback files (gen.py, build.py) | |
 | `harness-4284-g2-cold.sql` | gate G2: one rolled-back call | generated; `build_sitting.py check` |
-| `../backlog-4263-prod/postcheck-20261217100000.sql`, `-20261217110000.sql`, `-20261217120000.sql` | read-only post-checks, one SELECT each | 29cdf53cce8ea74fce7b4b83c0b71c5d, 9c931910c4e26636dd5252f87b9b7da3, af75b3944ddd3927f000e456d69032dd |
+| `../backlog-4263-prod/postcheck-20261217100000.sql`, `-20261217110000.sql`, `-20261217120000.sql` | read-only post-checks, one SELECT each | 8ac559c96a5ad6fdf5111bd1673d0404, 9c931910c4e26636dd5252f87b9b7da3, af75b3944ddd3927f000e456d69032dd |
 
 `build_sitting.py write` generates the apply files and the G2 call. `build_sitting.py check` runs in CI. It fails when:
 
