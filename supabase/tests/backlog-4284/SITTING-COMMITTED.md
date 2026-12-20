@@ -123,6 +123,12 @@ Expected answers and the lost-answer rule are as in steps 2 and 3.
   3. **Run 1:** the first attach of the session, as postgres through `public.mcp_attach_template`.
   4. **Run 2:** the second template through the anon wrapper path under anon's 3 s limit. The portal secret is placed in `portal_secret_prev_sha256` for the call only.
 - **Locks:** row locks on the settings rows it updates (`mcp_settings`, `mcp_write_settings`, `cloud_release_switches`) and on its own fixture rows, for the length of the call.
+- **Tables its own statements write** (pinned in `build_sitting.py` `G2_FOOTPRINT`; check goes red on drift):
+  - UPDATE `cloud_release_switches`, `mcp_settings`, `mcp_write_settings`;
+  - DELETE FROM `mcp_rate_counters`;
+  - INSERT INTO `auth.users`, `users`, `organizations`, `organization_plans`, `organization_members`, `checklist_templates`, `checklist_template_items`, `mcp_connections`, `mcp_tokens`.
+  - The product functions it calls (`mcp_register_client`, `assign_member_addon`, `set_my_cloud_autosave`, `cloud_upsert_deal`, `mcp_attach_template`) write further tables. Those tables are NOT enumerated here (UNTRACED).
+  - Table counters count rolled-back writes, so all of these show in the step 7 counter difference.
 - **Expected:** a `G2-ANSWER` error body.
 - **Judge:** `python3 -I supabase/tests/backlog-4284/build_sitting.py judge <answer file>`.
   - **PASS:** run 2 answered `added`, wrote its 200 items, under 3000 ms.
@@ -159,4 +165,7 @@ Expected answers and the lost-answer rule are as in steps 2 and 3.
   - tool CHECK wide;
   - notice 3;
   - the call-log sequence advanced;
-  - tables changed only inside the footprint (`supabase_migrations.schema_migrations`, `mcp_settings`, `mcp_authorization_requests`, catalog).
+  - table counters changed only inside the footprint:
+    - committed: `supabase_migrations.schema_migrations`, `mcp_settings`, `mcp_authorization_requests` (trigger) and the catalog;
+    - rolled back but counted: the step 5 G2 tables, plus the tables the product functions it calls write.
+    - Compare those functions' tables with the counter difference of the earlier rolled-back sitting calls, which ran the same functions.

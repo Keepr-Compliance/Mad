@@ -8,8 +8,9 @@
 -- Pass (judge): run 2 answers added, writes its 200 items, under 3000 ms.
 -- LIMITATION: the fixture rows are written by this call, so they sit in cache; the number measures session start and
 -- relation / plan first touch, not disk reads. The deal holds 0 items at run 1 and 200 at run 2. Run 2 is the second
--- attach of the session. The fixture calls (cloud_upsert_deal, mcp_register_client, the add-on and Keepr Cloud
--- settings) run before run 1 in the same session; nothing on the attach tool path runs before run 1.
+-- attach of the session. No attach, template or todo tool call runs before run 1. The fixture calls
+-- (mcp_register_client, assign_member_addon, set_my_cloud_autosave, cloud_upsert_deal) run before it in the same
+-- session; whether they share helper functions with the attach path is UNTRACED.
 SET LOCAL statement_timeout = '30s';
 SET LOCAL lock_timeout = '3s';
 SET LOCAL idle_in_transaction_session_timeout = '60s';
@@ -222,7 +223,7 @@ CREATE FUNCTION pg_temp.cl_count(deal text, tpl text) RETURNS bigint LANGUAGE sq
 $h$;
 -- fixtures (statements as in build.py FIXTURES and build_pr2.py FIXTURES2 / FIXTURES_HEAVY): one user A in one
 -- brokerage O (team plan, checklists on), Keepr Cloud on, one write connection KA3 approved on version 3, one deal dD,
--- two 200-item templates T_a and T_b. No check that calls an attach-path function runs here.
+-- two 200-item templates T_a and T_b. No attach, template or todo tool is called here.
 DO $g2fx$
 DECLARE r jsonb;
 BEGIN
@@ -275,9 +276,9 @@ $g2fx$;
 -- run 1: the FIRST attach of the session, T_a (200 items), as postgres (no role limit), through the tool function
 DO $g2run1$
 DECLARE r jsonb; t0 timestamptz; a_sec text := pg_temp.secret(); a_dg bytea := pg_temp.dg('KA3'); a_res text := pg_temp.res();
-  a_deal text := pg_temp.s('dD'); a_tpl text := pg_temp.s('T_a'); n0 bigint;
+  a_deal text := pg_temp.s('dD'); a_tpl text := pg_temp.s('T_a');
 BEGIN
-  n0 := (SELECT count(*) FROM public.cloud_deal_checklist_items t WHERE t.cloud_deal_id = pg_temp.f('dD'));
+  -- no read of the checklist tables before the timed call: the deal was made by this call, so it holds 0 items
   INSERT INTO pg_temp.t_stamp VALUES ('run1_tx_start_to_step_ms', to_jsonb(round(extract(epoch FROM clock_timestamp() - now()) * 1000))),
     ('run1_session_age_ms', to_jsonb(round(extract(epoch FROM clock_timestamp() - (SELECT a.backend_start FROM pg_catalog.pg_stat_activity a WHERE a.pid = pg_backend_pid())) * 1000)));
   t0 := clock_timestamp();
@@ -285,7 +286,7 @@ BEGIN
   INSERT INTO pg_temp.t_time VALUES ('run1', jsonb_build_object('path', 'postgres: public.mcp_attach_template, first attach of the session',
     'wall_ms', round(extract(epoch FROM clock_timestamp() - t0) * 1000),
     'ok', r ->> 'ok', 'error', r ->> 'error', 'status', r -> 'result' ->> 'status', 'items_total', r -> 'result' -> 'checklist' -> 'items_total',
-    'items_before', n0, 'items_after', (SELECT count(*) FROM public.cloud_deal_checklist_items t WHERE t.cloud_deal_id = pg_temp.f('dD')),
+    'items_before', 0, 'items_after', (SELECT count(*) FROM public.cloud_deal_checklist_items t WHERE t.cloud_deal_id = pg_temp.f('dD')),
     'bytes', octet_length(r::text), 'log', pg_temp.last_log('KA3')));
 END
 $g2run1$;
