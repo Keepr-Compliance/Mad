@@ -784,6 +784,63 @@ def timing_static(text):
     return True
 
 
+# --- the committed apply files: each = its migration file byte for byte, then exactly one ledger INSERT (the BACKLOG-4284
+# apply-file shape: no header lines, so the first len(migration) bytes have the migration file's md5). Whole-file md5s pinned.
+APPLY = {V1: (OUT_MIG, 'e3c49255b4c6d76ee55896498c2abfe5'), V2: (OUT_BF, 'c53a7405ab3ceafc65ff9ce088752d85')}
+rdb = lambda p: open(p, 'rb').read()
+
+
+def apply_name(version):
+    base = os.path.basename(APPLY[version][0])
+    return base[len(version) + 1:-len('.sql')]
+
+
+def ledger_insert(version, name):
+    return (f"\nINSERT INTO supabase_migrations.schema_migrations (version, name, statements)\n"
+            f"VALUES ('{version}', '{name}', ARRAY[]::text[]);\n").encode('utf-8')
+
+
+def apply_bytes(version, mig_dir=None):
+    path = os.path.join(mig_dir, os.path.basename(APPLY[version][0])) if mig_dir else os.path.join(REPO, APPLY[version][0])
+    return rdb(path) + ledger_insert(version, apply_name(version))
+
+
+def apply_problems(version, mig, apply_):
+    """problems of one apply file against its migration bytes (empty list = fine)"""
+    bad = []
+    n = len(mig)
+    bmd5 = lambda b: hashlib.md5(b).hexdigest()
+    if bmd5(apply_[:n]) != bmd5(mig):
+        bad.append(f'apply-{version}.sql: the first {n} bytes have md5 {bmd5(apply_[:n])}, the migration file {bmd5(mig)}')
+    m = re.fullmatch(rb"\nINSERT INTO supabase_migrations\.schema_migrations \(version, name, statements\)\n"
+                     rb"VALUES \('(\d{14})', '([a-z0-9_]+)', ARRAY\[\]::text\[\]\);\n", apply_[n:])
+    if not m:
+        bad.append(f'apply-{version}.sql: the bytes after the migration are not one ledger INSERT: {apply_[n:][:120]!r}')
+    else:
+        if m.group(1).decode() != version:
+            bad.append(f'apply-{version}.sql: the ledger INSERT writes version {m.group(1).decode()}, not {version}')
+        if m.group(2).decode() != apply_name(version):
+            bad.append(f'apply-{version}.sql: the ledger INSERT writes name {m.group(2).decode()}, not {apply_name(version)}')
+    if bmd5(apply_) != APPLY[version][1]:
+        bad.append(f'apply-{version}.sql: md5 {bmd5(apply_)} is not the pinned {APPLY[version][1]}')
+    return bad
+
+
+def apply_check(mig_dir=None, apply_dir=None):
+    bad = []
+    for v in APPLY:
+        mig = rdb(os.path.join(mig_dir, os.path.basename(APPLY[v][0])) if mig_dir else os.path.join(REPO, APPLY[v][0]))
+        p = os.path.join(apply_dir or HERE, f'apply-{v}.sql')
+        if not os.path.exists(p):
+            bad.append(f'apply-{v}.sql: missing')
+            continue
+        a = rdb(p)
+        bad += apply_problems(v, mig, a)
+        if a != mig + ledger_insert(v, apply_name(v)):
+            bad.append(f'apply-{v}.sql: differs from what write makes')
+    return bad
+
+
 def files():
     out = {OUT_MIG: migration(), OUT_BF: backfill(), OUT_RB: rollback(), OUT_RB2: rollback_backfill()}
     out.update(harness_files())
@@ -810,6 +867,19 @@ def selftest(green_ok=False):
                                                                                    "'batch_too_largE'); END IF;   /*CAP:rows:messages*/", 1)), True),
              ('a patch whose text is absent', lambda: writer(None, [(P_VARS[0] + 'x', 'y', 'absent')]), True),
              ('a patch whose text matches twice', lambda: writer(None, [(TWICE, 'y', 'twice')]), True)]
+    mg = rdb(os.path.join(REPO, OUT_MIG))
+    ap = apply_bytes(V1)
+
+    def stop_on(probs):
+        assert not probs, probs
+    flip = mg[:1000] + (b'X' if mg[1000:1001] != b'X' else b'Y') + mg[1001:]
+    cases += [('the apply file as written', lambda: stop_on(apply_problems(V1, mg, ap)), False),
+              ('an apply file whose migration byte changed', lambda: stop_on(apply_problems(V1, mg, flip + ap[len(mg):])), True),
+              ('an apply file with the wrong ledger version', lambda: stop_on(apply_problems(
+                  V1, mg, ap.replace(f"VALUES ('{V1}'".encode(), f"VALUES ('{V2}'".encode()))), True),
+              ('an apply file with the wrong ledger name', lambda: stop_on(apply_problems(
+                  V1, mg, ap.replace(apply_name(V1).encode() + b"', ARRAY", b"other', ARRAY"))), True),
+              ('an apply file with a second statement after the ledger INSERT', lambda: stop_on(apply_problems(V1, mg, ap + b'SELECT 1;\n')), True)]
     tt = harness_files()[TIMING_FILE]
     blk = 'DO $timing4271sw$\n'
     cases += [('the timing call as generated', lambda: timing_static(tt), False),
@@ -869,10 +939,16 @@ if __name__ == '__main__':
             os.makedirs(os.path.dirname(os.path.join(REPO, p)), exist_ok=True)
             open(os.path.join(REPO, p), 'w', encoding='utf-8', newline='').write(t)
             print('written', p, len(t))
+        for v in APPLY:  # after the migration files above are written
+            open(os.path.join(HERE, f'apply-{v}.sql'), 'wb').write(apply_bytes(v))
+            print('written', f'{REL}/apply-{v}.sql')
     elif mode == ['check']:
+        argv = sys.argv[2:]
+        arg = lambda k: argv[argv.index(k) + 1] if k in argv else None
         bad = [p for p, t in files().items() if not os.path.exists(os.path.join(REPO, p)) or rd(p) != t]
-        print('check: ' + ('OK' if not bad else 'differs: ' + ', '.join(bad)))
-        sys.exit(1 if bad else 0)
+        probs = apply_check(arg('--mig-dir'), arg('--apply-dir'))
+        print('check: ' + ('OK' if not bad and not probs else 'differs: ' + ', '.join(bad) + '\n' + '\n'.join(probs)))
+        sys.exit(1 if bad or probs else 0)
     elif mode == ['selftest']:
         sys.exit(selftest('--control-green-ok' in sys.argv))
     elif mode == ['md5']:

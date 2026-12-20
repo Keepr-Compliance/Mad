@@ -1094,11 +1094,11 @@ Every rolled-back call answers with one error: `{RESULT} {{json}}` (or a guard r
 | 14 | `rollback-{G.V1}.sql` (variant ii; right after 6a, or after 13 if 6a is skipped; its own before-note) | commits | no error. Undoes step 7: the deal writer back at `{G.WRITER_MD5}`, trigger, function and column dropped, ledger rows {G.V1} / {G.V2} removed. |
 | 15 | `readback-after-rollback-{G.V1}.sql` (variant ii) | rolled back (read only) | one row `READBACK_4271SW {{"pass": true, "writer_md5": "{G.WRITER_MD5}", "trigger_absent": true, "function_absent": true, "column_absent": true, "ledger_rows": []}}`. |
 
-**Step 7 leaves the hosted test database's ledger at {G.V1}.** Its ledger stops at 20261210100000 today, below the
-unapplied 20261217100000, 20261217110000, 20261217120000 and 20261220100000. A row at {G.V1} above them makes the
+**Step 7 leaves the hosted test database's ledger at {G.V1}.** Its ledger stops at 20261217120000 today, below the
+unapplied 20261220100000. A row at {G.V1} above it makes the
 BACKLOG-4284 rollbacks (`rollback-20261217*.sql`) refuse there. The lane chooses one variant before step 7:
 
-- **Variant (i), ledger kept in order:** apply 20261217100000, 20261217110000, 20261217120000 and 20261220100000 on the
+- **Variant (i), ledger kept in order:** apply 20261220100000 on the
   hosted test database first (each the owning lane's apply step and before-note), then 7-13. 14-15 optional: without
   them {G.V1} stays applied, and every upload on the hosted test database runs the new writer from step 7 on.
 - **Variant (ii), undone after the sitting:** 7-13, then 14 and 15 at once. The window in which every upload on the
