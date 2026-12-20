@@ -181,7 +181,8 @@ describe('BACKLOG-4284 PR-1: migration 20261217100000', () => {
     expect(mine[0]).toEqual([...before[0], 'list_checklist_templates', 'attach_template']);
     const later = readdirSync(join(REPO, 'supabase/migrations')).filter((f) => f.endsWith('.sql') && f.slice(0, 14) > '20261123140000');
     const redefine = later.filter((f) => read(`supabase/migrations/${f}`).includes('ADD CONSTRAINT mcp_call_log_tool_check'));
-    expect(redefine).toEqual([`${V}_backlog_4284_templates_read_side.sql`]);
+    // BACKLOG-4276 T2 (20261220160000) redefines it as this list plus the five team tool names
+    expect(redefine).toEqual([`${V}_backlog_4284_templates_read_side.sql`, '20261220160000_backlog_4276_team_readers.sql']);
     // 'refused' and 'read_only' are already allowed call-log outcomes (the latest outcome CHECK)
     const outcome = read('supabase/migrations/20261118130000_backlog_4263_mcp_todo_write_tools.sql');
     expect(outcome).toMatch(/mcp_call_log_outcome_check[\s\S]*'read_only', 'refused'/);

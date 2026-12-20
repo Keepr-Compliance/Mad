@@ -635,7 +635,7 @@ BEGIN
   END IF;
 END
 $post4276t1$;$m$]::text[]),
-('rb', ARRAY[$r$SET LOCAL lock_timeout = '3s';$r$, $r$DO $pre4276t1rb$
+('rb', ARRAY[$r$SET LOCAL lock_timeout = '3s';$r$, $r$LOCK TABLE public.mcp_authorization_requests, public.mcp_connections IN SHARE ROW EXCLUSIVE MODE;   /*RB:lock*/$r$, $r$DO $pre4276t1rb$
 DECLARE bad text[] := '{}'; v text; r record;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
@@ -2360,7 +2360,7 @@ END $h$;
 DO $units1$
 DECLARE res jsonb := '{}'; meta jsonb;
 BEGIN
-  meta := jsonb_build_object('started', clock_timestamp(), 'migration_md5', '25e24af07660a6593460c6eb957e54b4', 'rollback_md5', '27ee972a02d066f68d3ff13e01c2119c');
+  meta := jsonb_build_object('started', clock_timestamp(), 'migration_md5', '25e24af07660a6593460c6eb957e54b4', 'rollback_md5', '3b5ebfcfdc2425ee9738fe83ec6cb92b');
   BEGIN
     res := res || jsonb_build_object('clean', pg_temp.u_clean());
     RAISE EXCEPTION 'undo-unit';
