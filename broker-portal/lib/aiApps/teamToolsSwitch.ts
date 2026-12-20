@@ -49,7 +49,10 @@ export function parseGetterAnswer(v: unknown): RawState | null {
   const at = r.updated_at;
   if (!(by === null || (typeof by === 'string' && UUID_RE.test(by)))) return null;
   if (!(at === null || (typeof at === 'string' && !Number.isNaN(Date.parse(at))))) return null;
-  if ((by === null) !== (at === null)) return null;
+  // updated_at is NOT NULL on every row (20261220150000); updated_by is NULL on a row nobody signed in wrote, or after
+  // the person who changed it last was deleted (ON DELETE SET NULL). So: when without who is a state; who without when
+  // is not (no row produces it).
+  if (by !== null && at === null) return null;
   return { enabled: r.team_tools_enabled, planAllows: r.plan_allows, updatedBy: by, updatedAt: at };
 }
 

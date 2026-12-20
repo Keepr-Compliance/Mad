@@ -134,6 +134,8 @@ describe('the getter answer', () => {
       updatedBy: null,
       updatedAt: null,
     });
+    // the person who changed it last was deleted (updated_by ON DELETE SET NULL): still a state, without a name
+    expect(parseGetterAnswer({ ...ANSWER, updated_by: null })).toEqual({ enabled: true, planAllows: true, updatedBy: null, updatedAt: ANSWER.updated_at });
   });
   it.each([
     ['a refusal', { ok: false, error: 'not_allowed' }],
