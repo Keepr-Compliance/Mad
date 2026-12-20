@@ -25,7 +25,8 @@ Every rolled-back call answers with one error: `M4271SW_RESULT {json}` (or a gua
 | 7 | apply `supabase/migrations/20261220110000_backlog_4271_upload_single_write.sql` on the hosted test database (committed; the lane's apply step, its own before-note) | commits | the post-check raises nothing. Needed before 8-13 and 6a. Variant (ii) only (below); in variant (i) the four earlier versions are applied first. |
 | 8 | `two-session/dw4-pre.sql` | rolled back | `DW4_PRE` `writer_is_new: true`, `trigger: true`, switches `messages_upload: true`, `fixture_rows` all 0, `other_client_backends: 0`. |
 | 9 | `two-session/dw4-setup.sql` | commits | last row `DW4_SETUP {"deals": 2, ...}`. |
-| 10 | `two-session/dw4-s1-p.sql` and `two-session/dw4-s2-p.sql`, started together (s1 first) | s1 commits, s2 rolled back | s1: `RACE_BLOCKED_SEEN {"pair": "p", ...}`; s2: `DW4_S2 {"verdict": "PASS", "status": "applied", "messages": 1, "links_on_d2": 1, "error": null}`. |
+| 10a | `two-session/dw4-s1-pn.sql` and `two-session/dw4-s2-p.sql`, started together (s1 first) | nothing committed (s1 raises, s2 rolled back) | THE NOT-BLOCKED CONTROL for pair p (before 10). s1: `RACE_BLOCK_NOT_SEEN pn (nothing committed)` after about 15 s; s2: `DW4_S2 {"pair": "p", "error": null, "status": "applied", "overlap": true, "verdict": "NOT BLOCKED", "messages": 1, "mutation": null, "waited_ms": <n>, "links_on_d1": 0, "links_on_d2": 1}`. PASS here: the verdict is vacuous, STOP. |
+| 10 | `two-session/dw4-s1-p.sql` and `two-session/dw4-s2-p.sql`, started together (s1 first) | s1 commits, s2 rolled back | s1: `RACE_BLOCKED_SEEN {"pair": "p", "held_ms": <about 300>, ...}`; s2: `DW4_S2 {"verdict": "PASS", "overlap": true, "status": "applied", "messages": 1, "links_on_d1": 1, "links_on_d2": 1, "error": null}`. |
 | 11 | `two-session/dw4-s1-m.sql` and `two-session/dw4-s2-m.sql`, started together (s1 first) | s1 commits, s2 rolled back | s1: `RACE_BLOCKED_SEEN {"pair": "m", ...}`; s2: `DW4_S2 {"verdict": "CAUGHT", "error": "23505 ...", "mutation": "MUTATION APPLIED plain_insert eecd108b964bcf0eda234816a8c64e23"}`. Shows only that the harness can see a 23505 in session 2: NOT the race control. |
 | 11a | `two-session/dw4-s1-c.sql` and `two-session/dw4-s2-c.sql`, started together (s1 first) | s1 commits, s2 rolled back | THE RACE CONTROL. s1: `RACE_BLOCKED_SEEN {"pair": "c", ...}` (required); s2: `DW4_S2 {"verdict": "CAUGHT", "overlap": true, "error": "23505 ...", "mutation": "MUTATION APPLIED check_then_insert f143e608e5437eb9cbda6d4cfdb40315"}`. |
 | 12 | `two-session/dw4-teardown.sql` | commits | last row `DW4_TEARDOWN {...}`; no `DW4_TEARDOWN_REMAINDER`. |
@@ -47,7 +48,8 @@ BACKLOG-4284 rollbacks (`rollback-20261217*.sql`) refuse there. The lane chooses
   inside that window.
 
 Session 1 that never sees session 2 blocked raises `RACE_BLOCK_NOT_SEEN` and commits nothing: NO RESULT, re-run that pair
-only. A session 2 with `overlap: false` is NO RESULT.
+only. A session 2 with `overlap: false` is NO RESULT. Every pair needs its message absent at the start (session 1 refuses,
+session 2 answers `NO RESULT` `pre-state`): after any committed pair, re-run a pair only after 12, 13, 8 and 9.
 
 **Step 6a before-note (to 247), every item named:**
 
@@ -131,11 +133,12 @@ Known limits, stated before any run:
 | `harness-sw-structure.sql` | `8716d16975c004ac2441c566a585b56f` |
 | `readback-after-rollback-20261220110000.sql` | `8fea7150b44dbd91df048607c2d279c7` |
 | `two-session/dw4-pre.sql` | `e08f3103f07a935d63829969f03970db` |
-| `two-session/dw4-s1-c.sql` | `ea5b8e7714e3c3d53c6c101765a5695f` |
-| `two-session/dw4-s1-m.sql` | `8174d8646c1198f1d7d8eb5ecbbd01c3` |
-| `two-session/dw4-s1-p.sql` | `a7945f9be48aee5234960c0b8b78534b` |
-| `two-session/dw4-s2-c.sql` | `8a86d1d4a1c58c87d94ccc056f2c6013` |
-| `two-session/dw4-s2-m.sql` | `247b3ba6bcf6eee5c0cf6c8056ba77f0` |
-| `two-session/dw4-s2-p.sql` | `d4528ee61c996287c20a1259a2d13d32` |
+| `two-session/dw4-s1-c.sql` | `97bd1d5292be99dbbc97e11d876b7e34` |
+| `two-session/dw4-s1-m.sql` | `3255623fdee1815b7463faedf78da901` |
+| `two-session/dw4-s1-p.sql` | `1ec3b700463f8ffa2b47a6fae96370bb` |
+| `two-session/dw4-s1-pn.sql` | `e35f2d3777e0146b1a046b04992b9d15` |
+| `two-session/dw4-s2-c.sql` | `320dacaf08bf2abd12ca321be24d5054` |
+| `two-session/dw4-s2-m.sql` | `728b77371f976c12103e619613976111` |
+| `two-session/dw4-s2-p.sql` | `910c0463963903223610fd92057b22e1` |
 | `two-session/dw4-setup.sql` | `c64ca7171fff4dd3cf9b7522db52a3c8` |
-| `two-session/dw4-teardown.sql` | `9a6077aeb87573d79d3dae43799e7ca5` |
+| `two-session/dw4-teardown.sql` | `765947a29b500905655442421e8ff375` |

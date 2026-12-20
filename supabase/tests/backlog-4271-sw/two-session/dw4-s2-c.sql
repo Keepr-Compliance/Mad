@@ -22,7 +22,7 @@ DO $dw4s2$
 DECLARE
   v_a uuid := md5('p4271sw-dw4:A')::uuid; v_o uuid := md5('p4271sw-dw4:O')::uuid; v_i uuid := md5('p4271sw-dw4:IA')::uuid;
   v_d2 uuid; v_r jsonb; v_t0 timestamptz; v_overlap boolean := false; v_err text; v_st text; v_msgs bigint; v_links bigint;
-  v_waited_ms numeric; v_mut text;
+  v_waited_ms numeric; v_mut text; v_links_d1 bigint;
 BEGIN
   EXECUTE $mut4271sw$CREATE OR REPLACE FUNCTION public.cloud_upsert_messages(p_expected_user_id uuid, p_source_install_id uuid, p_cloud_deal_id uuid, p_rows jsonb) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
@@ -199,6 +199,10 @@ $mut4271sw$;
   v_mut := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)'));
   IF v_mut IS DISTINCT FROM 'f143e608e5437eb9cbda6d4cfdb40315' THEN RAISE EXCEPTION 'DW4_S2 %', jsonb_build_object('verdict', 'NO RESULT', 'why', 'mutation not applied', 'read_back', v_mut)::text; END IF;
   SELECT d.id INTO v_d2 FROM public.cloud_deals d WHERE d.owner_user_id = v_a AND d.local_transaction_id = 'p4271sw-dw4-D2';
+  -- pre-state: no committed message dw4_race_c (a row left by an earlier run would answer without any wait)
+  IF EXISTS (SELECT 1 FROM public.cloud_messages m WHERE m.owner_user_id = v_a AND m.local_message_id = 'dw4_race_c') THEN
+    RAISE EXCEPTION 'DW4_S2 %', jsonb_build_object('pair', 'c', 'verdict', 'NO RESULT', 'why', 'pre-state: message dw4_race_c exists')::text;
+  END IF;
   PERFORM pg_advisory_xact_lock(4271, 2);
   v_t0 := clock_timestamp();
   WHILE clock_timestamp() - v_t0 < interval '15 seconds' LOOP
@@ -225,9 +229,12 @@ $mut4271sw$;
   SELECT count(*) INTO v_msgs FROM public.cloud_messages m WHERE m.owner_user_id = v_a AND m.local_message_id = 'dw4_race_c';
   SELECT count(*) INTO v_links FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id
    WHERE m.owner_user_id = v_a AND m.local_message_id = 'dw4_race_c' AND l.cloud_deal_id = v_d2;
+  SELECT count(*) INTO v_links_d1 FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id
+    JOIN public.cloud_deals d ON d.id = l.cloud_deal_id
+   WHERE m.owner_user_id = v_a AND m.local_message_id = 'dw4_race_c' AND d.owner_user_id = v_a AND d.local_transaction_id = 'p4271sw-dw4-D1';
   -- CAUGHT: the write fails with 23505 once session 1 commits its message
   RAISE EXCEPTION 'DW4_S2 %', jsonb_build_object('pair', 'c', 'verdict', CASE WHEN v_err LIKE '23505%' AND v_overlap THEN 'CAUGHT' WHEN v_overlap THEN 'MISSED' ELSE 'NO RESULT' END, 'overlap', v_overlap, 'error', v_err,
-    'status', v_st, 'messages', v_msgs, 'links_on_d2', v_links, 'waited_ms', v_waited_ms,
+    'status', v_st, 'messages', v_msgs, 'links_on_d1', v_links_d1, 'links_on_d2', v_links, 'waited_ms', v_waited_ms,
     'mutation', CASE WHEN v_mut IS NOT NULL THEN 'MUTATION APPLIED check_then_insert ' || v_mut END)::text;
 END
 $dw4s2$;

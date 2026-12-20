@@ -2,7 +2,7 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS (roles.FRAGMENTS read under their block's role) and the
 # erase harness as composed; owners from the migrations up to 20261220120000
-files 841
+files 842
 statements 1206
 wrong_role 0
 migration_wrong_role 0
@@ -1880,14 +1880,15 @@ input 8fea7150b44dbd91df048607c2d279c7 supabase/tests/backlog-4271-sw/readback-a
 input 94089b1692478c58645d2035376fbc9f supabase/tests/backlog-4271-sw/rollback-20261220110000.sql
 input cf0c5cfb782bf5757605ed6081016f79 supabase/tests/backlog-4271-sw/rollback-20261220120000.sql
 input e08f3103f07a935d63829969f03970db supabase/tests/backlog-4271-sw/two-session/dw4-pre.sql
-input ea5b8e7714e3c3d53c6c101765a5695f supabase/tests/backlog-4271-sw/two-session/dw4-s1-c.sql
-input 8174d8646c1198f1d7d8eb5ecbbd01c3 supabase/tests/backlog-4271-sw/two-session/dw4-s1-m.sql
-input a7945f9be48aee5234960c0b8b78534b supabase/tests/backlog-4271-sw/two-session/dw4-s1-p.sql
-input 8a86d1d4a1c58c87d94ccc056f2c6013 supabase/tests/backlog-4271-sw/two-session/dw4-s2-c.sql
-input 247b3ba6bcf6eee5c0cf6c8056ba77f0 supabase/tests/backlog-4271-sw/two-session/dw4-s2-m.sql
-input d4528ee61c996287c20a1259a2d13d32 supabase/tests/backlog-4271-sw/two-session/dw4-s2-p.sql
+input 97bd1d5292be99dbbc97e11d876b7e34 supabase/tests/backlog-4271-sw/two-session/dw4-s1-c.sql
+input 3255623fdee1815b7463faedf78da901 supabase/tests/backlog-4271-sw/two-session/dw4-s1-m.sql
+input 1ec3b700463f8ffa2b47a6fae96370bb supabase/tests/backlog-4271-sw/two-session/dw4-s1-p.sql
+input e35f2d3777e0146b1a046b04992b9d15 supabase/tests/backlog-4271-sw/two-session/dw4-s1-pn.sql
+input 320dacaf08bf2abd12ca321be24d5054 supabase/tests/backlog-4271-sw/two-session/dw4-s2-c.sql
+input 728b77371f976c12103e619613976111 supabase/tests/backlog-4271-sw/two-session/dw4-s2-m.sql
+input 910c0463963903223610fd92057b22e1 supabase/tests/backlog-4271-sw/two-session/dw4-s2-p.sql
 input c64ca7171fff4dd3cf9b7522db52a3c8 supabase/tests/backlog-4271-sw/two-session/dw4-setup.sql
-input 9a6077aeb87573d79d3dae43799e7ca5 supabase/tests/backlog-4271-sw/two-session/dw4-teardown.sql
+input 765947a29b500905655442421e8ff375 supabase/tests/backlog-4271-sw/two-session/dw4-teardown.sql
 input 1977835f02b92a5d0cf6ed856b48ef0f supabase/tests/backlog-4271-w/harness-wr-controls-1.sql
 input bab2498ef97c853609a35a84a68b2deb supabase/tests/backlog-4271-w/harness-wr-controls-2.sql
 input 9a0747f2b6fd67bd2746f044380bbe81 supabase/tests/backlog-4271-w/harness-wr-controls-3.sql
