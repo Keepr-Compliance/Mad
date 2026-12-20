@@ -21,7 +21,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
 MIGDIR = os.path.join(REPO, 'supabase', 'migrations')
-LAST = '20261220120000'
+LAST = '20261220130000'
 SESSION = 'postgres'
 
 

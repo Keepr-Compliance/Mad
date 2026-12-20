@@ -1,0 +1,704 @@
+"""BACKLOG-4271 X3 (20261220130000): the rolled-back hosted-test calls of the sort key index and list reader migration.
+Loaded by gen.py, which passes its own names as G; the fixture and helpers of harness.py are reused. Every text here is
+generated; nothing is sent from this script.
+
+Each call: the guard, the shared helpers, the X3 helpers, then one DO block. The DO block checks the database is at the
+state X3 is built for (20261220110000 and 20261220120000 committed, X3 not), builds the fixture through the real
+producers, adds the tie fixture (real deal writer and real scope writer) and/or the volume fixture (DIRECT INSERTS,
+labelled), captures the 20261203110000 reader's pages where a parity control needs them, applies the X3 migration copy
+(where named), then runs its units. The final RAISE undoes everything.
+"""
+import hashlib
+import re
+
+md5 = lambda s: hashlib.md5(s.encode('utf-8')).hexdigest()
+
+RESULT = 'M4271X3_RESULT'
+TIE_LIMIT = 4          # page size of the parity walks: page boundaries fall inside the fixture's ties
+VOL_MSGS = 10500       # the volume fixture: messages in the large deal (ties of three: sent_at = base + (g / 3) minutes)
+BLOCK_BOUND = 200      # L-C1
+DEEP_ROW = 10000       # L-C2: the page after this row
+DEEP_SLACK = 1.10      # L-C2: the deep page's blocks within 10% of page 1
+
+# the reader's row query, as the X3 reader body holds it, with its plpgsql names bound to $n (a prepared statement:
+# EXPLAIN does not descend into a plpgsql function)
+PARAMS = [('p_deal_id', 'uuid'), ('p_channel', 'text'), ('p_linked_only', 'boolean'), ('p_limit', 'integer'),
+          ('p_after_key', 'timestamptz'), ('p_after_id', 'uuid'), ('v_uid', 'uuid'), ('v_hidden', 'boolean'),
+          ('v_hide', 'boolean'), ('v_active', 'uuid')]
+
+
+def row_query(body):
+    """the reader's CTE m (the row query that reads the index), its plpgsql names replaced by $1..$10"""
+    a = body.index('    WITH m AS (\n') + len('    WITH m AS (\n')
+    end_mark = '\n       LIMIT p_limit + 1),'
+    b = body.index(end_mark, a)
+    assert body.count('    WITH m AS (\n') == 1 and body.count(end_mark) == 1, 'ROW QUERY: CTE m not exactly once'
+    q = body[a:b] + '\n       LIMIT p_limit + 1'
+    for i, (name, _) in enumerate(PARAMS, 1):
+        q = re.sub(r'\b' + name + r'\b', f'${i}', q)
+    left = re.findall(r'\b(?:p|v)_[a-z_]+\b', re.sub(r'/\*.*?\*/', '', q))
+    assert not left, ('ROW QUERY: plpgsql names left unbound', left)
+    return q
+
+
+X3LIB = r"""-- ---------------------------------------------------------------- X3 helpers
+-- one page of the installed list reader as A (claims set for the call, cleared after); p_cursor: the previous page's
+-- next_cursor or NULL. Called as the session user (EXECUTE is granted to postgres); SECURITY DEFINER runs it as its
+-- owner mcp_reader with row level security on.
+CREATE FUNCTION pg_temp.x3_page(p_deal uuid, p_channel text, p_linked boolean, p_limit integer, p_cursor text) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE v jsonb;
+BEGIN
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', pg_temp.f('A'), 'role', 'authenticated')::text, true);
+  PERFORM set_config('request.jwt.claim.sub', pg_temp.f('A')::text, true);
+  PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+  v := public._mcp_r_list_deal_messages(p_deal, p_channel, p_linked, p_limit,
+         CASE WHEN p_cursor IS NOT NULL THEN split_part(p_cursor, '|', 1)::timestamptz END,
+         CASE WHEN p_cursor IS NOT NULL THEN split_part(p_cursor, '|', 2)::uuid END);
+  PERFORM pg_temp.clear_claims();
+  RETURN v;
+END $h$;
+-- every page of one listing, in order (at most 60 pages)
+CREATE FUNCTION pg_temp.x3_walk(p_deal uuid, p_channel text, p_linked boolean, p_limit integer) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE v_pages jsonb := '[]'; v_p jsonb; v_cur text; i int := 0;
+BEGIN
+  LOOP
+    i := i + 1;
+    v_p := pg_temp.x3_page(p_deal, p_channel, p_linked, p_limit, v_cur);
+    v_pages := v_pages || jsonb_build_array(v_p);
+    v_cur := v_p -> 'page' ->> 'next_cursor';
+    EXIT WHEN v_cur IS NULL OR i >= 60;
+  END LOOP;
+  RETURN v_pages;
+END $h$;
+-- the parity set: the tie deal D1 listed four ways, TIE_LIMIT rows a page
+CREATE FUNCTION pg_temp.x3_parity_set() RETURNS jsonb LANGUAGE plpgsql AS $h$
+BEGIN
+  RETURN jsonb_build_object(
+    'all', pg_temp.x3_walk(pg_temp.f('D1'), NULL, false, __LIMIT__),
+    'email', pg_temp.x3_walk(pg_temp.f('D1'), 'email', false, __LIMIT__),
+    'text', pg_temp.x3_walk(pg_temp.f('D1'), 'text', false, __LIMIT__),
+    'linked_only', pg_temp.x3_walk(pg_temp.f('D1'), NULL, true, __LIMIT__));
+END $h$;
+-- rows of a walk, in order (message ids), and its page count
+CREATE FUNCTION pg_temp.x3_ids(p_walk jsonb) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $h$
+  SELECT coalesce(jsonb_agg(m.value -> 'message_id' ORDER BY p.n, m.n), '[]'::jsonb)
+    FROM jsonb_array_elements(p_walk) WITH ORDINALITY p(value, n)
+    CROSS JOIN LATERAL jsonb_array_elements(coalesce(p.value -> 'messages', '[]'::jsonb)) WITH ORDINALITY m(value, n)
+$h$;
+-- L-C4 tie fixture, through the REAL deal writer (D1, D2) and the REAL scope writer. D1's live links, newest first:
+--   4 texts with no time (key = created_at, one transaction: a 4-way tie), 5 emails at v_ts (3 written at v_ts by the
+--   deal writer, 2 moved to v_ts by the scope writer: the trigger sets their links), 7 emails at T1 (3 of them
+--   needs_review), 5 emails received at T2 (sent_at NULL), 4 emails at distinct times; one more email tombstoned on D1.
+--   Every message also linked on D2 (so the scope writer's change crosses deals).
+CREATE FUNCTION pg_temp.x3_ties() RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE v_rows jsonb := '[]'; v jsonb := '[]'; v_ts timestamptz := date_trunc('second', now()) - interval '2 days'; g int; v_d text;
+BEGIN
+  FOR g IN 1..4 LOOP v_rows := v_rows || jsonb_build_array(pg_temp.sw_row('x3_tx' || g, 'text', 'a', NULL, NULL)); END LOOP;
+  FOR g IN 1..3 LOOP v_rows := v_rows || jsonb_build_array(pg_temp.sw_row('x3_ts' || g, 'email', 'a', v_ts::text, NULL)); END LOOP;
+  FOR g IN 4..5 LOOP v_rows := v_rows || jsonb_build_array(pg_temp.sw_row('x3_ts' || g, 'email', 'a', '2026-02-20T10:00:00Z', NULL)); END LOOP;
+  FOR g IN 1..7 LOOP
+    v_rows := v_rows || jsonb_build_array(pg_temp.sw_row('x3_t1_' || g, 'email', 'a', '2026-03-01T10:00:00Z', NULL)
+                         || CASE WHEN g % 2 = 0 THEN '{"match_reason": "address_missing"}'::jsonb ELSE '{}'::jsonb END);
+  END LOOP;
+  FOR g IN 1..5 LOOP v_rows := v_rows || jsonb_build_array(pg_temp.sw_row('x3_t2_' || g, 'email', 'a', NULL, '2026-02-15T09:00:00Z')); END LOOP;
+  FOR g IN 1..4 LOOP v_rows := v_rows || jsonb_build_array(pg_temp.sw_row('x3_d' || g, 'email', 'a', format('2026-01-%s T08:00:00Z', lpad(g::text, 2, '0')), NULL)); END LOOP;
+  v_rows := v_rows || jsonb_build_array(pg_temp.sw_row('x3_gone', 'email', 'a', '2026-03-01T10:00:00Z', NULL));
+  FOREACH v_d IN ARRAY ARRAY['D1', 'D2'] LOOP
+    v := v || jsonb_build_array(pg_temp.sw_up(v_d, v_rows));
+  END LOOP;
+  v := v || jsonb_build_array(pg_temp.sw_scope(jsonb_build_array(pg_temp.sw_srow('x3_ts4', 's', v_ts), pg_temp.sw_srow('x3_ts5', 's', v_ts))));
+  v := v || jsonb_build_array(pg_temp.sw_tomb('email:x3_gone@D1'));
+  RETURN jsonb_build_object('statuses', pg_temp.sw_flat(v), 'keys', pg_temp.sw_keys('x3_'), 'boundaries', pg_temp.x3_tie_boundaries());
+END $h$;
+-- how many page boundaries of the 'all' walk (TIE_LIMIT a page) fall inside a tie: row n*TIE_LIMIT and the next row share
+-- their key (read from the links; plpgsql: it names sort_at)
+CREATE FUNCTION pg_temp.x3_tie_boundaries() RETURNS bigint LANGUAGE plpgsql AS $h$
+BEGIN
+  RETURN (SELECT count(*) FROM (
+            SELECT l.sort_at AS k, row_number() OVER (ORDER BY l.sort_at DESC, l.cloud_message_id DESC) AS rn,
+                   lead(l.sort_at) OVER (ORDER BY l.sort_at DESC, l.cloud_message_id DESC) AS k_next
+              FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id
+             WHERE l.cloud_deal_id = pg_temp.f('D1') AND l.removed_at IS NULL AND m.removed_at IS NULL
+               AND l.link_state IN ('linked', 'needs_review')) t
+           WHERE t.rn % __LIMIT__ = 0 AND t.k = t.k_next);
+END $h$;
+-- the volume fixture: DIRECT INSERTS (labelled; not through the writer: its 500-row cap and the stage budget make 11,520
+-- links through it too slow for one call). Messages are inserted as the deal writer stores them (version 1, full
+-- content); each link carries sort_at = its message's coalesce(sent_at, received_at, created_at), the value the writer
+-- and the trigger keep. Deals through the real cloud_upsert_deal: DB (all __VOL__ messages), DS (20), DO (the 500
+-- oldest), DP (500 spread over the whole range).
+CREATE FUNCTION pg_temp.x3_volume() RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE v_k text; v_r jsonb; n_m bigint; n_l bigint; n bigint;
+BEGIN
+  FOREACH v_k IN ARRAY ARRAY['DB', 'DS', 'DO', 'DP'] LOOP
+    v_r := pg_temp.j(pg_temp.call_as(pg_temp.f('A'), format('SELECT to_jsonb(public.cloud_upsert_deal(%L::uuid, %L::jsonb))', pg_temp.f('A'),
+             jsonb_build_object('source_install_id', pg_temp.f('IA'), 'local_id', 'x3vol-' || v_k, 'content_hash', pg_temp.h('d:' || v_k),
+                                'property_address', 'Fixture ' || v_k || ' Street', 'status', 'active')), 'authenticated'));
+    IF v_r -> 'results' -> 0 ->> 'status' IS DISTINCT FROM 'applied' THEN RAISE EXCEPTION 'VOLUME deal % failed: %', v_k, left(v_r::text, 300); END IF;
+    PERFORM pg_temp.put(v_k, (v_r -> 'results' -> 0 ->> 'cloud_id')::uuid);
+  END LOOP;
+  INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, channel, direction, subject,
+                                     body_text, participants, thread_key, sent_at, received_at, version)
+  SELECT pg_temp.f('A'), pg_temp.f('IA'), 'email', 'x3v_' || g, 'email', 'inbound', 'Volume ' || g, repeat('x', 300),
+         jsonb_build_object('from', 'sender@example.test', 'to', jsonb_build_array('me@example.test')), 'thr-x3v-' || (g / 7),
+         timestamptz '2026-01-01' + (g / 3) * interval '1 minute', NULL, 1
+    FROM generate_series(1, __VOL__) g;
+  GET DIAGNOSTICS n_m = ROW_COUNT;
+  INSERT INTO public.cloud_message_links (owner_user_id, cloud_message_id, cloud_deal_id, local_link_id, link_origin, link_state,
+                                          hidden_from_export, content_hash, version, sort_at)
+  SELECT pg_temp.f('A'), m.id, d.deal, 'cm-' || m.local_message_id || '-' || d.k, 'link', 'linked', false,
+         encode(sha256(convert_to(m.local_message_id || d.k, 'UTF8')), 'hex'), 1, coalesce(m.sent_at, m.received_at, m.created_at)
+    FROM public.cloud_messages m
+    CROSS JOIN LATERAL (SELECT 'DB' AS k, pg_temp.f('DB') AS deal
+                        UNION ALL SELECT 'DS', pg_temp.f('DS') WHERE substr(m.local_message_id, 5)::int BETWEEN 5000 AND 5019
+                        UNION ALL SELECT 'DO', pg_temp.f('DO') WHERE substr(m.local_message_id, 5)::int <= 500
+                        UNION ALL SELECT 'DP', pg_temp.f('DP') WHERE substr(m.local_message_id, 5)::int % 21 = 0) d
+   WHERE m.owner_user_id = pg_temp.f('A') AND m.local_message_id LIKE 'x3v\_%';
+  GET DIAGNOSTICS n_l = ROW_COUNT;
+  EXECUTE 'ANALYZE public.cloud_messages';
+  EXECUTE 'ANALYZE public.cloud_message_links';
+  SELECT count(*) INTO n FROM public.cloud_message_links l WHERE l.owner_user_id = pg_temp.f('A') AND l.sort_at IS NULL;
+  RETURN jsonb_build_object('messages', n_m, 'links', n_l, 'null_keys', n);
+END $h$;
+-- the row after which the deep page starts: (sort_at, cloud_message_id) of row p_row of deal p_deal, in the reader's order
+CREATE FUNCTION pg_temp.x3_cursor_at(p_deal uuid, p_row int) RETURNS text LANGUAGE plpgsql AS $h$
+BEGIN
+  RETURN (SELECT public._mcp_ts(l.sort_at) || '|' || l.cloud_message_id::text FROM public.cloud_message_links l
+           WHERE l.cloud_deal_id = p_deal AND l.removed_at IS NULL
+           ORDER BY l.sort_at DESC, l.cloud_message_id DESC OFFSET p_row - 1 LIMIT 1);
+END $h$;
+-- EXPLAIN (ANALYZE, BUFFERS) of one row query as a prepared statement, as mcp_reader with A's claims (row level security
+-- on), under a custom or a generic plan. The prepared statement is session state, not undone by a rollback: it is
+-- deallocated on every path. Answer: blocks (shared hit + read of the whole plan), the index the plan reads, whether a
+-- Sort or Incremental Sort node is present, the Index Cond and Filter of the index node, the rows returned.
+CREATE FUNCTION pg_temp.x3_explain(p_q text, p_deal uuid, p_channel text, p_linked boolean, p_limit integer, p_cursor text, p_generic boolean)
+RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE j jsonb; v_node jsonb; v_types jsonb;
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_prepared_statements s WHERE s.name = 'x3q') THEN EXECUTE 'DEALLOCATE x3q'; END IF;
+  BEGIN
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', pg_temp.f('A'), 'role', 'authenticated')::text, true);
+    PERFORM set_config('request.jwt.claim.sub', pg_temp.f('A')::text, true);
+    PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+    PERFORM set_config('plan_cache_mode', CASE WHEN p_generic THEN 'force_generic_plan' ELSE 'force_custom_plan' END, true);
+    EXECUTE 'SET LOCAL ROLE mcp_reader';
+    EXECUTE 'PREPARE x3q(__TYPES__) AS ' || p_q;
+    EXECUTE format('EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) EXECUTE x3q(%L, %L, %L, %L, %L, %L, %L, false, false, NULL)',
+                   p_deal, p_channel, p_linked, p_limit,
+                   CASE WHEN p_cursor IS NOT NULL THEN split_part(p_cursor, '|', 1) END,
+                   CASE WHEN p_cursor IS NOT NULL THEN split_part(p_cursor, '|', 2) END, pg_temp.f('A')) INTO j;
+    EXECUTE 'RESET ROLE';
+    EXECUTE 'DEALLOCATE x3q';
+    PERFORM set_config('plan_cache_mode', 'auto', true);
+    PERFORM pg_temp.clear_claims();
+  EXCEPTION WHEN OTHERS THEN
+    EXECUTE 'RESET ROLE';
+    IF EXISTS (SELECT 1 FROM pg_catalog.pg_prepared_statements s WHERE s.name = 'x3q') THEN EXECUTE 'DEALLOCATE x3q'; END IF;
+    PERFORM set_config('plan_cache_mode', 'auto', true);
+    PERFORM pg_temp.clear_claims();
+    RETURN jsonb_build_object('error', SQLSTATE || ' ' || left(SQLERRM, 200));
+  END;
+  SELECT x INTO v_node FROM jsonb_path_query(j, 'lax $.**') x
+   WHERE jsonb_typeof(x) = 'object' AND x ->> 'Index Name' = '__IDX__' LIMIT 1;
+  SELECT coalesce(jsonb_agg(DISTINCT x #>> '{}'), '[]'::jsonb) INTO v_types FROM jsonb_path_query(j, 'lax $.**."Node Type"') x;
+  RETURN jsonb_build_object(
+    'blocks', (j -> 0 -> 'Plan' ->> 'Shared Hit Blocks')::bigint + (j -> 0 -> 'Plan' ->> 'Shared Read Blocks')::bigint,
+    'rows', (j -> 0 -> 'Plan' ->> 'Actual Rows')::bigint,
+    'uses_index', v_node IS NOT NULL,
+    'sort_node', v_types ? 'Sort' OR v_types ? 'Incremental Sort',
+    'node_types', v_types,
+    'index_cond', v_node ->> 'Index Cond',
+    'index_filter', v_node ->> 'Filter',
+    'generic', p_generic);
+END $h$;
+-- one L-C1 case: the plan reads the index, has no Sort node, and reads fewer than BLOCK_BOUND blocks
+CREATE FUNCTION pg_temp.x3_lc1_case(p_q text, p_deal text, p_generic boolean, p_cursor text DEFAULT NULL) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE e jsonb;
+BEGIN
+  e := pg_temp.x3_explain(p_q, pg_temp.f(p_deal), NULL, false, 20, p_cursor, p_generic);
+  RETURN e || jsonb_build_object('pass', coalesce(NOT (e ? 'error') AND (e ->> 'uses_index')::boolean AND NOT (e ->> 'sort_node')::boolean
+                                                  AND (e ->> 'blocks')::bigint < __BOUND__ AND (e ->> 'rows')::bigint > 0, false));
+END $h$;
+-- L-C1: four deal shapes, page 1, custom and generic; the large deal's page 2 too
+CREATE FUNCTION pg_temp.x3_lc1(p_q text) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE v jsonb := '{}'; d text; g boolean; c2 text;
+BEGIN
+  FOREACH d IN ARRAY ARRAY['DB', 'DS', 'DO', 'DP'] LOOP
+    FOREACH g IN ARRAY ARRAY[false, true] LOOP
+      v := v || jsonb_build_object(d || CASE WHEN g THEN '_generic' ELSE '_custom' END, pg_temp.x3_lc1_case(p_q, d, g));
+    END LOOP;
+  END LOOP;
+  c2 := pg_temp.x3_cursor_at(pg_temp.f('DB'), 20);
+  v := v || jsonb_build_object('DB_page2_custom', pg_temp.x3_lc1_case(p_q, 'DB', false, c2), 'DB_page2_generic', pg_temp.x3_lc1_case(p_q, 'DB', true, c2));
+  RETURN jsonb_build_object('pass', NOT EXISTS (SELECT 1 FROM jsonb_each(v) x WHERE x.value ->> 'pass' IS DISTINCT FROM 'true'), 'cases', v);
+END $h$;
+-- L-C2: the cursor is an Index Cond (not a Filter), and the page after row DEEP_ROW reads within DEEP_SLACK of page 1;
+-- custom and generic reported apart
+CREATE FUNCTION pg_temp.x3_lc2(p_q text) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE v jsonb := '{}'; g boolean; p1 jsonb; pd jsonb; c text; ok boolean;
+BEGIN
+  c := pg_temp.x3_cursor_at(pg_temp.f('DB'), __DEEP__);
+  FOREACH g IN ARRAY ARRAY[false, true] LOOP
+    p1 := pg_temp.x3_explain(p_q, pg_temp.f('DB'), NULL, false, 20, NULL, g);
+    pd := pg_temp.x3_explain(p_q, pg_temp.f('DB'), NULL, false, 20, c, g);
+    ok := coalesce(NOT (p1 ? 'error') AND NOT (pd ? 'error') AND (pd ->> 'uses_index')::boolean AND (pd ->> 'rows')::bigint > 0
+                   AND pd ->> 'index_cond' LIKE '%sort_at%' AND pd ->> 'index_cond' LIKE '%cloud_message_id%'
+                   AND coalesce(pd ->> 'index_filter', '') NOT LIKE '%sort_at%' AND coalesce(pd ->> 'index_filter', '') NOT LIKE '%cloud_message_id%'
+                   AND (pd ->> 'blocks')::numeric <= ceil((p1 ->> 'blocks')::numeric * __SLACK__), false);
+    v := v || jsonb_build_object(CASE WHEN g THEN 'generic' ELSE 'custom' END,
+                                 jsonb_build_object('pass', ok, 'page1', p1, 'deep', pd));
+  END LOOP;
+  RETURN jsonb_build_object('pass', coalesce((v -> 'custom' ->> 'pass')::boolean AND (v -> 'generic' ->> 'pass')::boolean, false),
+                            'pass_custom', v -> 'custom' -> 'pass', 'pass_generic', v -> 'generic' -> 'pass', 'cursor_row', __DEEP__, 'modes', v);
+END $h$;
+-- L-C4: the installed reader's walks equal the captured 20261203110000 walks, page by page, on every listing; not
+-- vacuous: the 'all' walk returns every live listed link of D1 and at least one page boundary falls inside a tie
+CREATE FUNCTION pg_temp.x3_lc4(p_old jsonb) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE v_new jsonb; v_live bigint; v_first jsonb;
+BEGIN
+  v_new := pg_temp.x3_parity_set();
+  SELECT count(*) INTO v_live FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id
+   WHERE l.cloud_deal_id = pg_temp.f('D1') AND l.removed_at IS NULL AND m.removed_at IS NULL AND l.link_state IN ('linked', 'needs_review');
+  SELECT jsonb_build_object('listing', k.key, 'page', p.n, 'old', left((p_old -> k.key -> (p.n::int - 1))::text, 300), 'new', left(p.value::text, 300))
+    INTO v_first FROM jsonb_each(v_new) k CROSS JOIN LATERAL jsonb_array_elements(k.value) WITH ORDINALITY p(value, n)
+   WHERE p.value IS DISTINCT FROM p_old -> k.key -> (p.n::int - 1) ORDER BY k.key, p.n LIMIT 1;
+  RETURN jsonb_build_object(
+    'pass', coalesce(p_old IS NOT NULL AND v_new = p_old AND jsonb_array_length(pg_temp.x3_ids(v_new -> 'all')) = v_live AND v_live >= 25
+                     AND pg_temp.x3_tie_boundaries() >= 1
+                     AND (SELECT count(*) FROM jsonb_each(v_new) k WHERE jsonb_array_length(pg_temp.x3_ids(k.value)) = 0) = 0, false),
+    'rows_all', jsonb_array_length(pg_temp.x3_ids(v_new -> 'all')), 'live_links', v_live, 'tie_boundaries', pg_temp.x3_tie_boundaries(),
+    'pages', (SELECT jsonb_object_agg(k.key, jsonb_array_length(k.value)) FROM jsonb_each(v_new) k),
+    'rows', (SELECT jsonb_object_agg(k.key, jsonb_array_length(pg_temp.x3_ids(k.value))) FROM jsonb_each(v_new) k),
+    'first_diff', v_first);
+END $h$;
+-- the index's definition and shape as built (search_path '' so every name is qualified)
+CREATE FUNCTION pg_temp.x3_idx() RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE sp text := current_setting('search_path'); d text; s text;
+BEGIN
+  PERFORM set_config('search_path', '', true);
+  d := pg_catalog.pg_get_indexdef(pg_catalog.to_regclass('public.__IDX__'));
+  PERFORM set_config('search_path', sp, true);
+  SELECT string_agg(a.attname || ':' || o.opt, ',' ORDER BY u.ord) INTO s
+    FROM pg_catalog.pg_index x
+    CROSS JOIN LATERAL unnest(x.indkey::int2[]) WITH ORDINALITY u(n, ord)
+    JOIN LATERAL unnest(x.indoption::int2[]) WITH ORDINALITY o(opt, ord2) ON o.ord2 = u.ord
+    JOIN pg_catalog.pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = u.n
+   WHERE x.indexrelid = pg_catalog.to_regclass('public.__IDX__');
+  RETURN jsonb_build_object('pass', coalesce(d = __IDXDEF__ AND s = '__SHAPE__', false), 'indexdef', d, 'shape', s);
+END $h$;
+-- DB-post: sort_at is NOT NULL and a link insert with sort_at NULL is refused (23502)
+CREATE FUNCTION pg_temp.x3_dbpost() RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE v_err text := 'none'; v_nn boolean;
+BEGIN
+  SELECT a.attnotnull INTO v_nn FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.cloud_message_links'::regclass AND a.attname = 'sort_at';
+  BEGIN
+    INSERT INTO public.cloud_message_links (owner_user_id, cloud_message_id, cloud_deal_id, content_hash, version, sort_at)
+    SELECT pg_temp.f('A'), m.id, pg_temp.f('D2'), repeat('a', 64), 1, NULL
+      FROM public.cloud_messages m WHERE m.owner_user_id = pg_temp.f('A') AND m.local_message_id = 'x3_gone';   /* a direct insert: no writer emits NULL */
+    v_err := 'inserted';
+  EXCEPTION WHEN OTHERS THEN
+    v_err := SQLSTATE;
+  END;
+  RETURN jsonb_build_object('pass', coalesce(v_nn AND v_err = '23502', false), 'not_null', v_nn, 'null_insert', v_err);
+END $h$;
+-- the state a refused X3 apply must leave untouched
+CREATE FUNCTION pg_temp.x3_state() RETURNS jsonb LANGUAGE plpgsql AS $h$
+BEGIN
+  RETURN jsonb_build_object(
+    'reader_md5', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('__RSIG__')),
+    'not_null', (SELECT a.attnotnull FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.cloud_message_links'::regclass AND a.attname = 'sort_at'),
+    'index', pg_catalog.to_regclass('public.__IDX__') IS NOT NULL,
+    'ledger_v3', EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '__V3__'));
+END $h$;
+-- one apply of a migration text in its own subtransaction: 'ok' or the error (SQLSTATE and message)
+CREATE FUNCTION pg_temp.x3_try(p_sql text) RETURNS text LANGUAGE plpgsql AS $h$
+BEGIN
+  BEGIN
+    EXECUTE p_sql;
+    RETURN 'ok';
+  EXCEPTION WHEN OTHERS THEN
+    RETURN SQLSTATE || ' ' || left(SQLERRM, 300);
+  END;
+END $h$;
+-- the pre-check controls: one link made NULL, or one link's key made different from its message's (both DIRECT
+-- UPDATEs, labelled: no writer emits either state); the build must refuse with its REFUSED text and leave the state as
+-- it was
+CREATE FUNCTION pg_temp.x3_pre(p_mig text, p_case text) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE v_s0 jsonb; v_s1 jsonb; v_res text; v_want text;
+BEGIN
+  IF p_case = 'null' THEN
+    UPDATE public.cloud_message_links l SET sort_at = NULL WHERE l.id = pg_temp.f('L:email:x3_d1@D1');
+    v_want := '%sort_at NULL%';
+  ELSE
+    UPDATE public.cloud_message_links l SET sort_at = l.sort_at + interval '1 hour' WHERE l.id = pg_temp.f('L:email:x3_d1@D1');
+    v_want := '%differs from their message%';
+  END IF;
+  v_s0 := pg_temp.x3_state();
+  v_res := pg_temp.x3_try(p_mig);
+  v_s1 := pg_temp.x3_state();
+  RETURN jsonb_build_object('pass', coalesce(v_res LIKE 'P0001 MIGRATION __V3__ REFUSED, nothing changed:%' AND v_res LIKE v_want AND v_s0 = v_s1
+                                             AND v_s0 = '{"index": false, "not_null": false, "ledger_v3": false, "reader_md5": "__RMD5__"}'::jsonb, false),
+                            'answer', v_res, 'state_before', v_s0, 'state_after', v_s1);
+END $h$;
+"""
+
+
+def x3lib(G):
+    return (X3LIB.replace('__LIMIT__', str(TIE_LIMIT)).replace('__VOL__', str(VOL_MSGS)).replace('__BOUND__', str(BLOCK_BOUND))
+            .replace('__DEEP__', str(DEEP_ROW)).replace('__SLACK__', str(DEEP_SLACK)).replace('__IDX__', G.IDX)
+            .replace('__IDXDEF__', G.q(G.IDX_DEF)).replace('__SHAPE__', G.IDX_SHAPE).replace('__RSIG__', G.READER_SIG)
+            .replace('__V3__', G.V3).replace('__RMD5__', G.READER_MD5).replace('__TYPES__', ', '.join(t for _, t in PARAMS)))
+
+
+HEAD = """DO $stage4271x3$
+DECLARE
+  r jsonb := jsonb_build_object('mode', '__MODE__');
+  t_start timestamptz := clock_timestamp();
+  t_u timestamptz;
+  na boolean := false;
+  cut boolean := false;
+  v_out jsonb;
+  v_old jsonb;
+  v_mut text;
+  v_q text := __QUERY__;
+  v_res text;
+  e_state text; e_msg text; e_ctx text; e_tab text; e_col text; e_con text;
+BEGIN
+  r := r || jsonb_build_object('db', jsonb_build_object(
+    'writer_md5', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('__WSIG__')),
+    'reader_md5', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('__RSIG__')),
+    'ledger', (SELECT coalesce(jsonb_agg(m.version ORDER BY m.version), '[]') FROM supabase_migrations.schema_migrations m
+                WHERE m.version IN ('__V1__', '__V2__', '__V3__')),
+    'ledger_max', (SELECT max(m.version) FROM supabase_migrations.schema_migrations m),
+    'links_total', (SELECT count(*) FROM public.cloud_message_links),
+    'links_null_or_off_key', (SELECT count(*) FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id
+                               WHERE l.sort_at IS DISTINCT FROM coalesce(m.sent_at, m.received_at, m.created_at)),
+    'sort_at_nullable', EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.cloud_message_links'::regclass
+                                 AND a.attname = 'sort_at' AND NOT a.attisdropped AND NOT a.attnotnull),
+    'index_present', pg_catalog.to_regclass('public.__IDX__') IS NOT NULL,
+    'switches_before', (SELECT to_jsonb(w) - 'id' FROM public.cloud_release_switches w WHERE w.id)));
+  IF (r -> 'db' ->> 'writer_md5') IS DISTINCT FROM '__WNMD5__' OR (r -> 'db' ->> 'reader_md5') IS DISTINCT FROM '__RMD5__'
+     OR (r -> 'db' -> 'ledger') IS DISTINCT FROM '["__V1__", "__V2__"]'::jsonb OR NOT (r -> 'db' ->> 'sort_at_nullable')::boolean
+     OR (r -> 'db' ->> 'index_present')::boolean OR (r -> 'db' ->> 'links_null_or_off_key')::bigint <> 0 THEN
+    na := true;
+    r := r || jsonb_build_object('not_applicable', 'the database is not at the state X3 is built for (__V1__ and __V2__ committed, X3 not, every link at its message key)');
+  END IF;
+  IF NOT na THEN
+    BEGIN
+      r := r || jsonb_build_object('fixture', pg_temp.sw_fixture());
+__FIXTURES__
+    EXCEPTION WHEN OTHERS THEN
+      GET STACKED DIAGNOSTICS e_state = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT, e_tab = TABLE_NAME, e_col = COLUMN_NAME, e_con = CONSTRAINT_NAME;
+      na := true;
+      r := r || jsonb_build_object('fixture_error', jsonb_build_object('error', e_state || ' ' || e_msg, 'context', left(e_ctx, 400),
+                                                                       'table', e_tab, 'column', e_col, 'constraint', e_con));
+    END;
+  END IF;
+"""
+
+TAIL = """  r := r || jsonb_build_object('cut', cut, 'ms_total', round(extract(epoch FROM clock_timestamp() - t_start) * 1000));
+  RAISE EXCEPTION '__RESULT__ %', r::text;
+END
+$stage4271x3$;
+"""
+
+FX_TIES = """      r := r || jsonb_build_object('ties', pg_temp.x3_ties());
+      IF (r -> 'ties' -> 'keys') IS DISTINCT FROM '{"links": 52, "null": 0, "mismatch": 0}'::jsonb THEN
+        RAISE EXCEPTION 'TIE FIXTURE not as built: %', r -> 'ties';
+      END IF;"""
+FX_VOLUME = """      r := r || jsonb_build_object('volume', pg_temp.x3_volume());"""
+FX_OLD = """      v_old := pg_temp.x3_parity_set();
+      r := r || jsonb_build_object('old_reader', jsonb_build_object('rows_all', jsonb_array_length(pg_temp.x3_ids(v_old -> 'all')),
+                                                                    'first_page', left((v_old -> 'all' -> 0)::text, 300)));"""
+
+
+def unit(name, body):
+    """one unit in its own subtransaction, undone by RAISE 'undo-unit'; the body sets v_out"""
+    return f"""  -- ---------------------------------------------------------------- unit {name}
+  v_out := NULL; t_u := clock_timestamp();
+  IF na THEN
+    r := r || jsonb_build_object('{name}', jsonb_build_object('res', 'not_run', 'why', 'not applicable'));
+  ELSIF clock_timestamp() - t_start > interval '22 seconds' THEN
+    cut := true; r := r || jsonb_build_object('{name}', jsonb_build_object('res', 'not_run', 'why', 'cut at 22 s'));
+  ELSE
+    BEGIN
+{body}
+      RAISE EXCEPTION 'undo-unit';
+    EXCEPTION WHEN raise_exception THEN
+      IF SQLERRM <> 'undo-unit' THEN
+        GET STACKED DIAGNOSTICS e_state = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+        v_out := jsonb_build_object('pass', false, 'unit_error', e_state || ' ' || e_msg, 'context', left(e_ctx, 400));
+      END IF;
+    WHEN OTHERS THEN
+      GET STACKED DIAGNOSTICS e_state = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT, e_tab = TABLE_NAME, e_col = COLUMN_NAME, e_con = CONSTRAINT_NAME;
+      v_out := jsonb_build_object('pass', false, 'unit_error', e_state || ' ' || e_msg, 'context', left(e_ctx, 400),
+                                  'table', e_tab, 'column', e_col, 'constraint', e_con);
+    END;
+    r := r || jsonb_build_object('{name}', coalesce(v_out, '{{}}'::jsonb) || jsonb_build_object('ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)));
+  END IF;
+"""
+
+
+def apply_block(G, mig):
+    assert '$x3mig$' not in mig
+    return f"""  -- ---------------------------------------------------------------- the X3 migration under test, applied in this call (a copy of
+  -- {G.OUT_X3}, md5 {md5(mig)}); kept for the units below, undone by the final RAISE
+  IF NOT na THEN
+    BEGIN
+      EXECUTE $x3mig${mig}$x3mig$;
+      r := r || jsonb_build_object('apply', 'ok', 'reader_md5_after', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{G.READER_SIG}')),
+                                   'index', pg_temp.x3_idx());
+    EXCEPTION WHEN OTHERS THEN
+      GET STACKED DIAGNOSTICS e_state = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT, e_tab = TABLE_NAME, e_col = COLUMN_NAME, e_con = CONSTRAINT_NAME;
+      na := true;
+      r := r || jsonb_build_object('apply', jsonb_build_object('error', e_state || ' ' || e_msg, 'context', left(e_ctx, 400),
+                                                               'table', e_tab, 'column', e_col, 'constraint', e_con));
+    END;
+  END IF;
+"""
+
+
+def mutant_body(G, name, check_body, expect='CAUGHT'):
+    """install one X3 mutant inside the unit, prove it applied (read back), run the check, read the verdict"""
+    kind, text, want = G.x3_mutants()[name]
+    assert '$x3mut$' not in text
+    if kind == 'reader':
+        install = f"      EXECUTE $x3mut${G.as_reader_owner(text)}$x3mut$;\n"
+        probe = f"(SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{G.READER_SIG}'))"
+        bd = text[text.index('AS $fn$') + len('AS $fn$'):text.index('$fn$', text.index('AS $fn$') + len('AS $fn$'))]
+        want = md5(bd)
+        q = f"      v_q := {G.q(row_query(bd))};\n"
+    elif kind == 'index':
+        install = f"      EXECUTE $x3mut$DROP INDEX public.{G.IDX};\n{text}$x3mut$;\n"
+        probe = "(pg_temp.x3_idx() ->> 'shape')"
+        q = ''
+    else:  # migration: the probe is the md5 of the text run (the run itself is the control)
+        install = ''
+        probe = f"'{md5(text)}'"
+        want = md5(text)
+        q = f"      v_res := pg_temp.x3_try($x3mut${text}$x3mut$);\n" if name == 'migration_no_not_null' else ''
+    return f"""{install}{q}      v_mut := {probe};
+      IF v_mut IS DISTINCT FROM '{want}' THEN
+        v_out := jsonb_build_object('verdict', 'NO RESULT', 'why', 'mutation not applied', 'read_back', v_mut);
+      ELSE
+{check_body}
+        v_out := v_out || jsonb_build_object('mutation', 'MUTATION APPLIED {name} ' || v_mut, 'expected', '{expect}',
+                                             'verdict', CASE WHEN v_out ? 'unit_error' THEN 'NO RESULT'
+                                                             WHEN v_out ->> 'pass' = 'false' THEN 'CAUGHT' ELSE 'MISSED' END);
+      END IF;"""
+
+
+def harness_files(G):
+    stmt, tail, body, new_stmt, new_body = G.reader()
+    mig = G.x3_migration()
+    rb = G.x3_rollback()
+    rb110 = G.rollback()
+    q_new = row_query(new_body)
+    lib = G.harness_mod().LIB + G.harness_mod().FIXTURE + G.harness_mod().CHECKS + x3lib(G)
+    guard = G.harness_mod().guard(G, 'X3')
+    out = {}
+    muts = G.x3_mutants()
+
+    def head(mode, fixtures):
+        return (HEAD.replace('__MODE__', mode).replace('__QUERY__', G.q(q_new)).replace('__WSIG__', G.WRITER_SIG)
+                .replace('__RSIG__', G.READER_SIG).replace('__V1__', G.V1).replace('__V2__', G.V2).replace('__V3__', G.V3)
+                .replace('__IDX__', G.IDX).replace('__WNMD5__', G.WRITER_NEW_MD5).replace('__RMD5__', G.READER_MD5)
+                .replace('__FIXTURES__', '\n'.join(fixtures)))
+
+    def write(fname, mode, what, locks, fixtures, parts):
+        text = (f"""-- {fname} (generated by {G.REL}/gen.py; do not hand-edit)
+-- TEST DATABASE ONLY. This file ends in a RAISE and must never be run on production: the guard refuses a database with
+-- production tracker rows or without the hosted test database's marker row.
+-- BACKLOG-4271 X3 ({G.V3}). {what}
+-- ONE call; everything it writes (the migration copy, fixture rows, the switch row, function bodies) is undone by the
+-- final RAISE {RESULT}. Needs {G.V1} and {G.V2} committed and {G.V3} not (else every unit reads not_run). Bounds:
+-- statement_timeout 3 s for the guard, 25 s for the stage; no unit starts after 22 s. A prepared statement x3q is
+-- deallocated on every path (session state is not undone by a rollback).
+-- Locks until the call ends: {locks}
+""" + guard + lib + head(mode, fixtures) + ''.join(parts) + TAIL.replace('__RESULT__', RESULT))
+        out[f'{G.REL}/{fname}'] = text
+
+    LOCKS_FIX = G.harness_mod().LOCKS_FIX
+    LOCKS_APPLY = (LOCKS_FIX + ' After the migration copy runs: ACCESS EXCLUSIVE on cloud_message_links (every read and write '
+                   'of message links on this database waits until the call ends, at most 25 s).')
+    LOCKS_VOL = LOCKS_APPLY + f' The volume fixture inserts {VOL_MSGS} messages and about 11,500 links (row locks, rolled back).'
+
+    # (a) fixtures: the real producers, the tie fixture, the volume fixture, the old reader's walks; no migration copy
+    write('harness-x3-fixtures.sql', 'fixtures',
+          'Stage (a) FIXTURES: the fixture through the real producers, the tie fixture (real deal writer and scope writer), '
+          'the volume fixture (DIRECT INSERTS, labelled), and the 20261203110000 reader walked over the tie deal. No '
+          'migration copy.', LOCKS_FIX + f' The volume fixture inserts {VOL_MSGS} messages and about 11,500 links.',
+          [FX_TIES, FX_VOLUME, FX_OLD], [])
+
+    # (b) structure: each helper once, the migration copy applied, the reader once, one explain, the index read back,
+    # the rollback copy once, the 20261220110000 rollback refusing while X3 is in the ledger
+    s_rb = f"""      v_res := pg_temp.x3_try($x3rb${rb}$x3rb$);
+      v_out := jsonb_build_object('rollback', v_res, 'state_after', pg_temp.x3_state(),
+                                  'reader_ok', public._mcp_reader_ok('{G.READER_SIG}'::regprocedure),
+                                  'pass', coalesce(v_res = 'ok' AND pg_temp.x3_state() = '{{"index": false, "not_null": false, "ledger_v3": false, "reader_md5": "{G.READER_MD5}"}}'::jsonb, false));"""
+    s_rb110 = f"""      INSERT INTO supabase_migrations.schema_migrations (version, name, statements) VALUES ('{G.V3}', 'x3_structure_probe', ARRAY[]::text[]);
+      v_res := pg_temp.x3_try($x3rb110${rb110}$x3rb110$);
+      v_out := jsonb_build_object('rollback_{G.V1}', v_res, 'pass', coalesce(v_res LIKE 'P0001 ROLLBACK {G.V1} REFUSED, nothing changed:%later version in the ledger: {G.V3}%', false));"""
+    assert '$x3rb$' not in rb and '$x3rb110$' not in rb110
+    write('harness-x3-structure.sql', 'structure',
+          'Stage (b) STRUCTURE: every helper, the old reader walked, the migration copy applied, the new reader walked once, '
+          'one explain of each mode, the index definition read back, DB-post once, the rollback copy once, and the '
+          f'{G.V1} rollback copy refusing while {G.V3} is in the ledger. Never cited as the controls passing.', LOCKS_VOL,
+          [FX_TIES, FX_VOLUME, FX_OLD],
+          [apply_block(G, mig),
+           unit('S1_new_reader_walk', "      v_out := jsonb_build_object('rows_all', jsonb_array_length(pg_temp.x3_ids(pg_temp.x3_walk(pg_temp.f('D1'), NULL, false, 4))), 'page1', left(pg_temp.x3_page(pg_temp.f('D1'), NULL, false, 4, NULL)::text, 400));"),
+           unit('S2_explain_custom_and_generic', "      v_out := jsonb_build_object('custom', pg_temp.x3_explain(v_q, pg_temp.f('DB'), NULL, false, 20, NULL, false), 'generic', pg_temp.x3_explain(v_q, pg_temp.f('DB'), NULL, false, 20, NULL, true), 'prepared_left', (SELECT count(*) FROM pg_catalog.pg_prepared_statements));"),
+           unit('S3_index_read_back', "      v_out := pg_temp.x3_idx();"),
+           unit('S4_dbpost', "      v_out := pg_temp.x3_dbpost();"),
+           unit('S5_rollback', s_rb),
+           unit(f'S6_rollback_{G.V1}_refuses', s_rb110)])
+
+    # (c) controls on the build
+    write('harness-x3-controls-1.sql', 'controls',
+          'Stage (c1) CONTROLS on the build: L-C4 (row parity with tied keys, four listings, page by page, against the '
+          '20261203110000 reader walked before the copy ran), the index definition, DB-post, L-C3 (key parity through the '
+          'real deal writer and scope writer, with X3 applied).', LOCKS_APPLY, [FX_TIES, FX_OLD],
+          [apply_block(G, mig), unit('LC4', "      v_out := pg_temp.x3_lc4(v_old);"), unit('IDX', "      v_out := pg_temp.x3_idx();"),
+           unit('DBPOST', "      v_out := pg_temp.x3_dbpost();"), unit('LC3', "      v_out := pg_temp.sw_lc3();")])
+    write('harness-x3-controls-2.sql', 'controls',
+          f'Stage (c2) CONTROLS on the build, volume fixture: L-C1 (four deal shapes and page 2: the index read, no Sort '
+          f'node, fewer than {BLOCK_BOUND} blocks, custom and generic plans) and L-C2 (the page after row {DEEP_ROW}: the '
+          f'cursor an Index Cond and blocks within {int(round((DEEP_SLACK - 1) * 100))}% of page 1; custom and generic '
+          'reported apart). Plans are read from EXPLAIN (ANALYZE, BUFFERS) of the reader\'s row query as a prepared '
+          'statement, as mcp_reader with row level security on.', LOCKS_VOL, [FX_VOLUME],
+          [apply_block(G, mig), unit('LC1', "      v_out := pg_temp.x3_lc1(v_q);"), unit('LC2', "      v_out := pg_temp.x3_lc2(v_q);")])
+    # the pre-check controls: the migration copy is the subject, so no copy is applied first
+    mig_q = '$x3pre$' + mig + '$x3pre$'
+    assert '$x3pre$' not in mig
+    write('harness-x3-precheck.sql', 'controls',
+          'Stage (c3) CONTROLS on the build, no copy applied first: the pre-check refuses with its REFUSED text and changes '
+          'nothing when one link\'s sort_at is NULL, and when one link\'s sort_at differs from its message\'s key (both '
+          'states set by a DIRECT UPDATE, labelled: no writer emits them); the copy applies on the clean fixture.',
+          LOCKS_APPLY, [FX_TIES],
+          [unit('PRE_NULL', f"      v_out := pg_temp.x3_pre({mig_q}, 'null');"),
+           unit('PRE_MISMATCH', f"      v_out := pg_temp.x3_pre({mig_q}, 'mismatch');"),
+           unit('PRE_CLEAN_APPLIES', f"      v_res := pg_temp.x3_try({mig_q});\n      v_out := jsonb_build_object('pass', v_res = 'ok', 'answer', v_res, 'dbpost', pg_temp.x3_dbpost());")])
+
+    # (d) mutation calls: a sentinel of the file's controls on the build first, then each mutant
+    lc4 = "        v_out := pg_temp.x3_lc4(v_old);"
+    write('harness-x3-mut-1.sql', 'mutants',
+          'Stage (d1) MUTATIONS, parity: L-C4 against reader_id_asc (ORDER BY cloud_message_id ASC) and reader_cursor_le '
+          '(cursor <=); L-C4 and the index definition against index_id_asc (L-C4 is EXPECTED to miss it: Postgres keeps '
+          'the ORDER BY whatever the index; the index definition must catch it). Each mutant unit prints MUTATION APPLIED '
+          'with the md5 or index shape read back.', LOCKS_APPLY, [FX_TIES, FX_OLD],
+          [apply_block(G, mig),
+           unit('sentinel_build', "      v_out := jsonb_build_object('LC4', pg_temp.x3_lc4(v_old), 'IDX', pg_temp.x3_idx());\n"
+                                  "      v_out := v_out || jsonb_build_object('pass_all', (v_out -> 'LC4' ->> 'pass')::boolean AND (v_out -> 'IDX' ->> 'pass')::boolean);"),
+           unit('LC4_vs_reader_id_asc', mutant_body(G, 'reader_id_asc', lc4)),
+           unit('LC4_vs_reader_cursor_le', mutant_body(G, 'reader_cursor_le', lc4)),
+           unit('LC4_vs_index_id_asc', mutant_body(G, 'index_id_asc', lc4, 'MISSED')),
+           unit('IDX_vs_index_id_asc', mutant_body(G, 'index_id_asc', "        v_out := pg_temp.x3_idx();"))])
+    write('harness-x3-mut-2.sql', 'mutants',
+          'Stage (d2) MUTATIONS, plans (volume fixture): L-C1 against reader_message_order (ORDER BY the message key) and '
+          'index_id_asc (Sort node); L-C2 against reader_message_cursor (cursor on the message columns). The reader '
+          'mutants\' row query is read from the mutant body.', LOCKS_VOL, [FX_VOLUME],
+          [apply_block(G, mig),
+           unit('sentinel_build', "      v_out := jsonb_build_object('LC1', pg_temp.x3_lc1(v_q), 'LC2', pg_temp.x3_lc2(v_q));\n"
+                                  "      v_out := v_out || jsonb_build_object('pass_all', (v_out -> 'LC1' ->> 'pass')::boolean AND (v_out -> 'LC2' ->> 'pass_custom')::boolean);"),
+           unit('LC1_vs_reader_message_order', mutant_body(G, 'reader_message_order', "        v_out := pg_temp.x3_lc1(v_q);")),
+           unit('LC1_vs_index_id_asc', mutant_body(G, 'index_id_asc', "        v_out := pg_temp.x3_lc1(v_q);")),
+           unit('LC2_vs_reader_message_cursor', mutant_body(G, 'reader_message_cursor', "        v_out := pg_temp.x3_lc2(v_q);"))])
+    pre_null = lambda m: f"        v_out := pg_temp.x3_pre($x3mut${muts[m][1]}$x3mut$, 'null');"
+    pre_mis = lambda m: f"        v_out := pg_temp.x3_pre($x3mut${muts[m][1]}$x3mut$, 'mismatch');"
+    write('harness-x3-mut-3.sql', 'mutants',
+          'Stage (d3) MUTATIONS, the migration (no copy applied first): DB-post against migration_no_not_null (its own '
+          'post-check must raise); the NULL pre-check control against migration_no_null_clause; the mismatch pre-check '
+          'control against migration_no_mismatch_clause. MUTATION APPLIED carries the md5 of the migration text run.',
+          LOCKS_APPLY, [FX_TIES],
+          [unit('sentinel_build', f"      v_res := pg_temp.x3_try({mig_q});\n"
+                                  "      v_out := jsonb_build_object('apply', v_res, 'DBPOST', pg_temp.x3_dbpost());\n"
+                                  "      v_out := v_out || jsonb_build_object('pass_all', v_res = 'ok' AND (v_out -> 'DBPOST' ->> 'pass')::boolean);"),
+           unit('DBPOST_vs_migration_no_not_null', mutant_body(G, 'migration_no_not_null',
+                "        v_out := CASE WHEN v_res = 'ok' THEN pg_temp.x3_dbpost() ELSE jsonb_build_object('pass', false, 'apply', v_res) END;")),
+           unit('PRE_NULL_vs_migration_no_null_clause', mutant_body(G, 'migration_no_null_clause', pre_null('migration_no_null_clause'))),
+           unit('PRE_MISMATCH_vs_migration_no_mismatch_clause', mutant_body(G, 'migration_no_mismatch_clause', pre_mis('migration_no_mismatch_clause')))])
+    out[f'{G.REL}/README-x3.md'] = readme(G, out)
+    return out
+
+
+def readme(G, out):
+    """README-x3.md: what X3's files are, the send order, the controls with their mutations, the md5s"""
+    stmt, tail, body, new_stmt, new_body = G.reader()
+    files = {k.split(G.REL + '/', 1)[1]: md5(v) for k, v in sorted(out.items())}
+    muts = G.x3_mutants()
+    mrow = '\n'.join(f"| `{k}` | {kind} | `{w if kind == 'index' else (md5(t[t.index('AS $fn$') + 7:t.index('$fn$', t.index('AS $fn$') + 7)]) if kind == 'reader' else md5(t))}` |"
+                     for k, (kind, t, w) in muts.items())
+    frows = '\n'.join(f'| `{f}` | `{m}` |' for f, m in files.items())
+    return f"""# BACKLOG-4271 X3: link sort key NOT NULL, per-deal index, list reader paging from it (migration {G.V3})
+
+**Generated by `gen.py`; do not hand-edit** this file, the migration, its rollback or any `harness-x3-*.sql`. Nothing in
+this list has been sent to any database.
+
+- `python3 -I gen.py check` / `selftest` / `md5` cover X3 as well as PR-B.
+- Reader: base `{G.READER_MD5}` (the statement 20261203110000 wrote, read from that file and md5-asserted; m2's
+  generator and 20261203110000 are not changed), new `{md5(new_body)}`. Migration file md5 `{md5(G.x3_migration())}`.
+- The reader is created as its owner mcp_reader (GRANT CREATE ON SCHEMA / SET ROLE / RESET ROLE / REVOKE), as
+  20261203110000 did; `_mcp_reader_ok` (owner mcp_reader, STABLE, SECURITY DEFINER) is in the post-check.
+
+## Send list (hosted test database, `kt-sql`), each one rolled-back call
+
+Needs {G.V1} and {G.V2} committed, {G.V3} not, and every link at its message's key; otherwise every unit answers
+`not_run` with `not_applicable` in the head.
+
+| Step | File | Expected answer |
+|---|---|---|
+| 1 | `harness-x3-fixtures.sql` | `ties.keys` = 52 links, 0 null, 0 mismatch; `volume` 10,500 messages, 11,520 links, 0 null keys; `old_reader.rows_all` = 25 |
+| 2 | `harness-x3-structure.sql` | `apply` ok; `index.pass` true (else read `index.indexdef`: IDX_DEF is predicted text); S1-S6 without `unit_error`; S5 and S6 `pass` true |
+| 3 | `harness-x3-controls-1.sql` | `LC4`, `IDX`, `DBPOST`, `LC3`: `pass` true |
+| 4 | `harness-x3-controls-2.sql` | `LC1.pass` true; `LC2.pass_custom` true; `LC2.pass_generic`: OPEN (see below) |
+| 5 | `harness-x3-precheck.sql` | `PRE_NULL`, `PRE_MISMATCH`, `PRE_CLEAN_APPLIES`: `pass` true |
+| 6 | `harness-x3-mut-1.sql` | sentinel `pass_all` true; `LC4_vs_reader_id_asc`, `LC4_vs_reader_cursor_le`, `IDX_vs_index_id_asc`: CAUGHT; `LC4_vs_index_id_asc`: MISSED (expected) |
+| 7 | `harness-x3-mut-2.sql` | sentinel `pass_all` true; `LC1_vs_reader_message_order`, `LC1_vs_index_id_asc`, `LC2_vs_reader_message_cursor`: CAUGHT |
+| 8 | `harness-x3-mut-3.sql` | sentinel `pass_all` true; `DBPOST_vs_migration_no_not_null`, `PRE_NULL_vs_migration_no_null_clause`, `PRE_MISMATCH_vs_migration_no_mismatch_clause`: CAUGHT |
+
+## Controls
+
+| Control | Asserts | Mutation (file) |
+|---|---|---|
+| L-C4 | the new reader's pages equal the 20261203110000 reader's pages (walked before the copy ran), page by page, on four listings of the tie deal at {TIE_LIMIT} rows a page; not vacuous: every live link listed, at least one page boundary inside a tie | `reader_id_asc`, `reader_cursor_le` (mut-1). `index_id_asc` is NOT caught here: Postgres keeps the ORDER BY whatever the index |
+| IDX | `pg_get_indexdef` exactly, and per-column directions `{G.IDX_SHAPE}` | `index_id_asc` (mut-1) |
+| L-C1 | deals DB (10,500 links), DS (20), DO (the 500 oldest), DP (500 spread), page 1 and DB page 2, custom and generic plans: the plan reads `{G.IDX}`, has no Sort or Incremental Sort node, fewer than {BLOCK_BOUND} blocks; channel NULL | `reader_message_order`, `index_id_asc` (mut-2) |
+| L-C2 | the page after row {DEEP_ROW}: the cursor is in the index's Index Cond, not its Filter, and blocks within {int(round((DEEP_SLACK - 1) * 100))}% of page 1; custom and generic reported apart | `reader_message_cursor` (mut-2) |
+| DB-post | sort_at NOT NULL; a link insert with sort_at NULL is refused (23502) | `migration_no_not_null` (mut-3): its own post-check raises |
+| Pre-check (NULL) | one link's sort_at NULL: the copy raises `MIGRATION {G.V3} REFUSED, nothing changed` naming it, and the reader, the NOT NULL, the index and the ledger are as before | `migration_no_null_clause` (mut-3): SET NOT NULL's own 23502 instead of the REFUSED text |
+| Pre-check (key) | one link's sort_at one hour off its message's key: the same refusal | `migration_no_mismatch_clause` (mut-3): the copy applies |
+| L-C3 | PR-B's key parity through the real deal writer and scope writer, re-run with X3 applied | (PR-B's `no_trigger`) |
+
+Fixtures: the parity and key controls go through the REAL deal writer and the REAL scope writer. The L-C1/L-C2 volume
+is DIRECT INSERTS (labelled in `x3_volume`): messages as the deal writer stores them, each link's sort_at the value the
+writer and the trigger keep. The pre-check states (one NULL key, one key off its message) are DIRECT UPDATES: no writer
+emits either.
+
+Plans are read from `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` of the reader's row query (CTE `m`, its plpgsql names
+bound to `$1..$10`) as a prepared statement, as mcp_reader with A's claims (row level security on), under
+`force_custom_plan` and `force_generic_plan`. The reader function itself is walked for L-C4.
+
+## Open point (decided at the sitting)
+
+The cursor keeps today's form `p_after_id IS NULL OR (l.sort_at, l.cloud_message_id) < (p_after_key, p_after_id)`. Under
+a generic plan an OR with a parameter-only branch is expected to become a Filter, not an Index Cond, so `LC2.pass_generic`
+is expected false. NOT measured. If it is red at the sitting, the cursor form is decided then.
+
+## Not proven on a database
+
+Name resolution of every body, the types, the predicted `pg_get_indexdef` text and predicate text, every plan and block
+count, row level security letting the row comparison be an Index Cond, the fixture owner being entitled to the reader,
+and every mutation's verdict. Offline checks (generator check, selftest, jest) prove the texts only.
+
+## Mutants
+
+| Mutant | Kind | md5 or index shape |
+|---|---|---|
+{mrow}
+
+## Files
+
+| File | md5 |
+|---|---|
+{frows}
+"""
