@@ -19,6 +19,8 @@ import { auditName, resolveAuditNames } from '@/lib/checklists/audit';
 
 export const GET_FN = 'get_org_ai_team_tools';
 export const SET_FN = 'set_org_ai_team_tools';
+/** writeAiTeamTools error: the setter succeeded but the read-back failed. */
+export const SAVED_UNCONFIRMED = 'saved_unconfirmed';
 
 /** What the card shows. changedBy is a display name (or "a former member"); null when nobody changed it yet. */
 export interface AiTeamToolsState {
@@ -83,5 +85,6 @@ export async function writeAiTeamTools(
     return { ok: false, error: typeof answer?.error === 'string' ? answer.error : 'failed' };
   }
   const state = await readAiTeamToolsState(supabase, organizationId);
-  return state ? { ok: true, state } : { ok: false, error: 'failed' };
+  // the setter answered ok, so the change is saved: say so, never 'failed'
+  return state ? { ok: true, state } : { ok: false, error: SAVED_UNCONFIRMED };
 }
