@@ -9,20 +9,20 @@
  * read (lib/actions/aiTeamTools.ts reads the switch back after writing it). A refused or failed change leaves the
  * previous state and says so.
  *
- * The plan: when it does not include ai_team_tools, the switch cannot be turned on (an admin can still turn it off).
+ * The plan: when it does not include ai_team_tools, the card renders nothing (BACKLOG-4276 follow-up).
  */
 
 import { useState } from 'react';
 import { Card, CardContent, CardHeader } from '@keepr/design-system';
 import { useImpersonation } from '@/components/providers/ImpersonationProvider';
 import { setAiTeamToolsEnabled } from '@/lib/actions/aiTeamTools';
-import type { AiTeamToolsState } from '@/lib/aiApps/teamToolsSwitch';
+import { SAVED_UNCONFIRMED, type AiTeamToolsState } from '@/lib/aiApps/teamToolsSwitch';
 import { PENDING_WORDING } from '@/lib/wording/pendingWording';
 
 const TITLE = PENDING_WORDING.ai_team_switch_title.text;
 const LINE = PENDING_WORDING.ai_team_switch_line.text;
 const LAST_CHANGE = PENDING_WORDING.ai_team_switch_last_change.text;
-const PLAN_OFF = PENDING_WORDING.ai_team_switch_plan_off.text;
+const UNCONFIRMED = PENDING_WORDING.ai_team_switch_unconfirmed.text;
 const FAILED = PENDING_WORDING.ai_team_switch_failed.text;
 
 /** Date only, in UTC, so the server render and the browser render match. */
@@ -34,22 +34,23 @@ export function AiTeamToolsCard({ initial }: { initial: AiTeamToolsState }) {
   const { isImpersonating } = useImpersonation();
   const [state, setState] = useState<AiTeamToolsState>(initial);
   const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<null | 'failed' | 'unconfirmed'>(null);
 
   if (isImpersonating) return null;
+  // The plan does not allow the feature: no card at all (no admin sees unapproved text or a dead switch).
+  if (!state.planAllows) return null;
 
-  const locked = !state.planAllows && !state.enabled;
-  const disabled = saving || locked;
+  const disabled = saving;
 
   async function toggle() {
     setSaving(true);
-    setFailed(false);
+    setFailed(null);
     try {
       const res = await setAiTeamToolsEnabled(!state.enabled);
       if (res.ok) setState(res.state);
-      else setFailed(true);
+      else setFailed(res.error === SAVED_UNCONFIRMED ? 'unconfirmed' : 'failed');
     } catch {
-      setFailed(true);
+      setFailed('failed');
     } finally {
       setSaving(false);
     }
@@ -69,14 +70,9 @@ export function AiTeamToolsCard({ initial }: { initial: AiTeamToolsState }) {
                 {LAST_CHANGE.replace('{who}', state.changedBy).replace('{when}', formatDay(state.changedAt))}
               </p>
             )}
-            {!state.planAllows && (
-              <p className="text-sm text-gray-500" data-testid="ai-team-tools-plan-off">
-                {PLAN_OFF}
-              </p>
-            )}
             {failed && (
               <p className="text-sm text-red-600" role="alert">
-                {FAILED}
+                {failed === 'unconfirmed' ? UNCONFIRMED : FAILED}
               </p>
             )}
           </div>

@@ -3,7 +3,7 @@
  * BACKLOG-4284 PR-5 approval-page sentence (CONSENT-3) on 2026-12-20. The eight BACKLOG-4284 entries (T-1..T-8) are
  * not approved yet. The BACKLOG-4276 PR-3 entries (TEAM-*: the team tools' texts, the approval page's team wording
  * (version 4) and the team connect e-mail line) are drafts, not approved yet. So are the BACKLOG-4276 PR-4 entries
- * (TEAM-S*: the brokerage switch card; TEAM-N1: the agents' notice, not served yet).
+ * (TEAM-S*: the brokerage switch card (TEAM-S4 is registered but not served); TEAM-N1: the agents' notice, not served yet).
  *
  * Each entry is the text, shown where `servedAt` says, read from here and nowhere else
  * (the served place imports the entry; the literal exists only in this file).
@@ -79,6 +79,7 @@ export const PENDING_WORDING: {
   readonly ai_team_switch_line: PendingText;
   readonly ai_team_switch_last_change: PendingText;
   readonly ai_team_switch_plan_off: PendingText;
+  readonly ai_team_switch_unconfirmed: PendingText;
   readonly ai_team_switch_failed: PendingText;
   readonly ai_team_agent_notice: PendingText;
 } = {
@@ -386,7 +387,7 @@ export const PENDING_WORDING: {
   },
   ai_team_switch_plan_off: {
     id: 'TEAM-S4',
-    servedAt: 'components/settings/AiTeamToolsCard.tsx (the plan does not allow ai_team_tools; the switch cannot be turned on)',
+    servedAt: 'NOT SERVED: the card renders nothing while the plan does not allow ai_team_tools, so no admin sees this text',
     text: 'Your plan does not include AI team tools.',
     approved: false,
   },
@@ -394,6 +395,12 @@ export const PENDING_WORDING: {
     id: 'TEAM-S5',
     servedAt: 'components/settings/AiTeamToolsCard.tsx (the change was refused or failed; the switch shows what the database holds)',
     text: 'The change was not saved. Try again.',
+    approved: false,
+  },
+  ai_team_switch_unconfirmed: {
+    id: 'TEAM-S6',
+    servedAt: 'components/settings/AiTeamToolsCard.tsx (the change was saved but the new state could not be read back)',
+    text: 'Saved, but the new state could not be confirmed. Reload to check.',
     approved: false,
   },
   ai_team_agent_notice: {

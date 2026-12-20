@@ -102,6 +102,7 @@ describe('the pending-wording registry', () => {
       ['ai_team_switch_last_change', 'TEAM-S3'], // BACKLOG-4276 PR-4
       ['ai_team_switch_plan_off', 'TEAM-S4'], // BACKLOG-4276 PR-4
       ['ai_team_switch_failed', 'TEAM-S5'], // BACKLOG-4276 PR-4
+      ['ai_team_switch_unconfirmed', 'TEAM-S6'], // BACKLOG-4276 follow-up
       ['ai_team_agent_notice', 'TEAM-N1'], // BACKLOG-4276 PR-4 (not served yet)
     ]);
     for (const [, e] of ENTRIES) expect(e.text.length).toBeGreaterThan(20);
@@ -183,7 +184,7 @@ describe('the pending-wording registry', () => {
     ['ai_team_switch_title', 'components/settings/AiTeamToolsCard.tsx'],
     ['ai_team_switch_line', 'components/settings/AiTeamToolsCard.tsx'],
     ['ai_team_switch_last_change', 'components/settings/AiTeamToolsCard.tsx'],
-    ['ai_team_switch_plan_off', 'components/settings/AiTeamToolsCard.tsx'],
+    ['ai_team_switch_unconfirmed', 'components/settings/AiTeamToolsCard.tsx'],
     ['ai_team_switch_failed', 'components/settings/AiTeamToolsCard.tsx'],
   ])('%s is read from the registry in exactly one place: %s', (key, place) => {
     expect(filesWith(`PENDING_WORDING.${key}`)).toEqual([place]);
@@ -207,9 +208,15 @@ describe('the pending-wording registry', () => {
       'ai_team_switch_last_change',
       'ai_team_switch_plan_off',
       'ai_team_switch_failed',
+      'ai_team_switch_unconfirmed',
       'ai_team_agent_notice',
     ]);
     for (const k of keys) expect((PENDING_WORDING as Record<string, PendingText>)[k].approved).toBe(false);
+  });
+
+  it('TEAM-S4 (plan off) is registered but not served: the card renders nothing while the plan does not allow the feature', () => {
+    expect(filesWith('PENDING_WORDING.ai_team_switch_plan_off')).toEqual([]);
+    expect(PENDING_WORDING.ai_team_switch_plan_off.servedAt.startsWith('NOT SERVED')).toBe(true);
   });
 
   it('TEAM-N1 (the agents\' notice) is not served anywhere yet: no notice queue or sender exists for it (a later PR)', () => {

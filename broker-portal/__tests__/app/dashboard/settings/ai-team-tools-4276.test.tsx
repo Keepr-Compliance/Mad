@@ -34,7 +34,7 @@ jest.mock('@/lib/actions/aiTeamTools', () => ({
 
 import OrgSettingsClient from '@/app/dashboard/settings/OrgSettingsClient';
 import { AiTeamToolsCard } from '@/components/settings/AiTeamToolsCard';
-import { parseGetterAnswer, readAiTeamToolsState, writeAiTeamTools, type AiTeamToolsState } from '@/lib/aiApps/teamToolsSwitch';
+import { parseGetterAnswer, readAiTeamToolsState, writeAiTeamTools, SAVED_UNCONFIRMED, type AiTeamToolsState } from '@/lib/aiApps/teamToolsSwitch';
 import { PENDING_WORDING } from '@/lib/wording/pendingWording';
 import type { OrgSettingsFeatureView } from '@/lib/org-settings-access';
 
@@ -60,7 +60,6 @@ describe('the card', () => {
     expect(sw).toBeEnabled();
     expect(screen.getByText(PENDING_WORDING.ai_team_switch_line.text)).toBeInTheDocument();
     expect(screen.getByTestId('ai-team-tools-last-change')).toHaveTextContent('Last changed by Casey Can on Dec 20, 2026.');
-    expect(screen.queryByTestId('ai-team-tools-plan-off')).toBeNull();
   });
 
   it('no state from the page (not an admin, refused, failed): no card', async () => {
@@ -80,16 +79,18 @@ describe('the card', () => {
     expect(mockSet).not.toHaveBeenCalled();
   });
 
-  it('the plan does not include it and it is off: the switch is disabled and says why', async () => {
-    render(<AiTeamToolsCard initial={{ ...OFF, planAllows: false }} />);
-    expect(screen.getByRole('switch', { name: TITLE })).toBeDisabled();
-    expect(screen.getByTestId('ai-team-tools-plan-off')).toHaveTextContent(PENDING_WORDING.ai_team_switch_plan_off.text);
+  it('the plan does not include it: no card at all, whether the switch is off or on', async () => {
+    const { container, rerender } = render(<AiTeamToolsCard initial={{ ...OFF, planAllows: false }} />);
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByRole('switch')).toBeNull();
+    rerender(<AiTeamToolsCard initial={{ ...ON, planAllows: false }} />);
+    expect(container).toBeEmptyDOMElement();
   });
 
-  it('the plan does not include it but it is on: an admin can still turn it off', async () => {
-    render(<AiTeamToolsCard initial={{ ...ON, planAllows: false }} />);
+  it('the plan allows it: the card and its switch are there', async () => {
+    render(<AiTeamToolsCard initial={OFF} />);
+    expect(screen.getByText(TITLE)).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: TITLE })).toBeEnabled();
-    expect(screen.getByTestId('ai-team-tools-plan-off')).toBeInTheDocument();
   });
 
   it('no optimistic flip: while the action runs the switch keeps the old value and is disabled; then it shows the answer', async () => {
@@ -114,6 +115,16 @@ describe('the card', () => {
     const sw = screen.getByRole('switch', { name: TITLE });
     await userEvent.click(sw);
     expect(await screen.findByRole('alert')).toHaveTextContent(PENDING_WORDING.ai_team_switch_failed.text);
+    expect(sw).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('saved but the new state could not be read back: says so (not "not saved") and keeps the previous state', async () => {
+    mockSet.mockResolvedValue({ ok: false, error: SAVED_UNCONFIRMED });
+    render(<AiTeamToolsCard initial={ON} />);
+    const sw = screen.getByRole('switch', { name: TITLE });
+    await userEvent.click(sw);
+    expect(await screen.findByRole('alert')).toHaveTextContent(PENDING_WORDING.ai_team_switch_unconfirmed.text);
+    expect(screen.getByRole('alert')).not.toHaveTextContent(PENDING_WORDING.ai_team_switch_failed.text);
     expect(sw).toHaveAttribute('aria-checked', 'true');
   });
 });
@@ -179,5 +190,14 @@ describe('the getter answer', () => {
     ]);
     // what the database read back, not what was asked for
     expect(res).toEqual({ ok: true, state: { enabled: false, planAllows: true, changedBy: 'a former member', changedAt: ANSWER.updated_at } });
+    // the setter succeeded but the read-back fails (error, then a refusal): saved but unconfirmed, not "failed"
+    rpc.mockReset();
+    rpc.mockResolvedValueOnce({ data: { ok: true, team_tools_enabled: true }, error: null });
+    rpc.mockResolvedValueOnce({ data: null, error: { message: 'boom' } });
+    expect(await writeAiTeamTools(client, 'org-1', true)).toEqual({ ok: false, error: SAVED_UNCONFIRMED });
+    rpc.mockReset();
+    rpc.mockResolvedValueOnce({ data: { ok: true, team_tools_enabled: true }, error: null });
+    rpc.mockResolvedValueOnce({ data: { ok: false, error: 'not_allowed' }, error: null });
+    expect(await writeAiTeamTools(client, 'org-1', true)).toEqual({ ok: false, error: SAVED_UNCONFIRMED });
   });
 });
