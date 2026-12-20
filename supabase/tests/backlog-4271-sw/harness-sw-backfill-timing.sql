@@ -11,7 +11,7 @@
 -- x4 labelled "measured at 30k on keepr-test, linear extrapolation". Everything is undone by the final RAISE M4271SW_RESULT.
 -- Bounds: statement_timeout 3 s for the guard, 25 s for the refusal check, 30s after it (all SET LOCAL). A statement timeout is not
 -- caught: it answers no JSON, which means no figure.
--- Locks until the call ends: ROW EXCLUSIVE and row locks on the fixture rows it inserts (auth.users, users, organizations, organization_members, organization_plans, member_addons, cloud_autosave_settings, cloud_deals); the cloud_release_switches row (UPDATE): another writer of it waits until the call ends, and so does public.cloud_blob_erase_scrub (it reads the row FOR SHARE); an upload does not wait on it (the deal writer reads it with a plain SELECT, 20261220110000:118). The synthetic inserts and the backfill: ROW EXCLUSIVE on cloud_messages and
+-- Locks until the call ends: ROW EXCLUSIVE and row locks on the fixture rows it inserts (auth.users, users, organizations, organization_members, organization_plans, member_addons, cloud_autosave_settings, cloud_deals); the cloud_release_switches row (UPDATE): another writer of it and public.cloud_blob_erase_scrub (it reads the row FOR SHARE) wait until the call ends; an upload does not (the deal writer reads the row with a plain SELECT, 20261220110000:118). The synthetic inserts and the backfill: ROW EXCLUSIVE on cloud_messages and
 -- cloud_message_links, and a row lock on every link whose sort_at is NULL, the hosted test database's own included: an
 -- upload touching one of those links waits until the call ends (at most 30s). No lock stronger than ROW EXCLUSIVE
 -- on any shared table; no schema change.

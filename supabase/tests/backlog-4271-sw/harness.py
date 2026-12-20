@@ -568,13 +568,8 @@ def header(G, fname, what, locks):
 
 LOCKS_FIX = ('ROW EXCLUSIVE and row locks on the fixture rows it inserts (auth.users, users, organizations, organization_members, '
              'organization_plans, member_addons, cloud_autosave_settings, cloud_deals); the cloud_release_switches row (UPDATE): '
-             'another writer of it, and every upload on this database, waits until the call ends.')
-# the timing call (and only it) states who waits on the switches row: the deal writer reads the row with a plain SELECT
-# (20261220110000:118), so an upload does not wait; the locking reader is the FOR SHARE in public.cloud_blob_erase_scrub
-_UPLOADS_WAIT = 'another writer of it, and every upload on this database, waits until the call ends.'
-assert LOCKS_FIX.count(_UPLOADS_WAIT) == 1
-LOCKS_FIX_T = LOCKS_FIX.replace(_UPLOADS_WAIT, 'another writer of it waits until the call ends, and so does public.cloud_blob_erase_scrub (it reads the row FOR SHARE); '
-                                'an upload does not wait on it (the deal writer reads it with a plain SELECT, @V1@:118).')
+             'another writer of it and public.cloud_blob_erase_scrub (it reads the row FOR SHARE) wait until the call ends; an upload does not '
+             '(the deal writer reads the row with a plain SELECT, 20261220110000:118).')
 LOCKS_APPLY = (LOCKS_FIX + ' After the migration copy runs: SHARE ROW EXCLUSIVE on cloud_messages and ACCESS EXCLUSIVE on '
                'cloud_message_links (every read and write of either table on this database waits until the call ends, at most 25 s).')
 
@@ -836,7 +831,7 @@ $timing4271sw$;
 -- x{TIMING_FACTOR} labelled "{TIMING_LABEL}". Everything is undone by the final RAISE {RESULT}.
 -- Bounds: statement_timeout 3 s for the guard, 25 s for the refusal check, {TIMING_CAP} after it (all SET LOCAL). A statement timeout is not
 -- caught: it answers no JSON, which means no figure.
--- Locks until the call ends: {LOCKS_FIX_T.replace('@V1@', G.V1)} The synthetic inserts and the backfill: ROW EXCLUSIVE on cloud_messages and
+-- Locks until the call ends: {LOCKS_FIX} The synthetic inserts and the backfill: ROW EXCLUSIVE on cloud_messages and
 -- cloud_message_links, and a row lock on every link whose sort_at is NULL, the hosted test database's own included: an
 -- upload touching one of those links waits until the call ends (at most {TIMING_CAP}). No lock stronger than ROW EXCLUSIVE
 -- on any shared table; no schema change.
