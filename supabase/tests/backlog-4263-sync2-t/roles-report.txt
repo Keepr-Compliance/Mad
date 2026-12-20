@@ -2,7 +2,7 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS (roles.FRAGMENTS read under their block's role) and the
 # erase harness as composed; owners from the migrations up to 20261220120000
-files 839
+files 841
 statements 1206
 wrong_role 0
 migration_wrong_role 0
@@ -1867,6 +1867,8 @@ input 344d61f4885669c484e7d8bb02bf0e26 supabase/tests/backlog-4271-s3a/two-sessi
 input fdafeadbe198b677b7319472061e5e6f supabase/tests/backlog-4271-s3a/two-session/tv4a-teardown.sql
 input a866deb7ca8b92c193fca03b34beb400 supabase/tests/backlog-4271-s3a/two-session/tv4a-view-vs-set-s1.sql
 input 1f61ef4c5b808db98c5e278704bcc196 supabase/tests/backlog-4271-s3a/two-session/tv4a-view-vs-set-s2.sql
+input e3c49255b4c6d76ee55896498c2abfe5 supabase/tests/backlog-4271-sw/apply-20261220110000.sql
+input c53a7405ab3ceafc65ff9ce088752d85 supabase/tests/backlog-4271-sw/apply-20261220120000.sql
 input 94aefc9f7a37c4e1b4cb5f12012df8a4 supabase/tests/backlog-4271-sw/harness-sw-backfill-timing.sql
 input 9f3b91321aa22baea79400ea67a51464 supabase/tests/backlog-4271-sw/harness-sw-controls.sql
 input d01fe72dd0a505692e559a3119bfdb40 supabase/tests/backlog-4271-sw/harness-sw-fixtures.sql
