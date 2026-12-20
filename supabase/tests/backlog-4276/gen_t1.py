@@ -550,7 +550,34 @@ def static_problems(files):
     for fn in SIG:  # the rollback puts back the exact source statement
         if OLD[fn] not in files[f'{REL}/rollback-{V}.sql']:
             bad.append(f'rollback: {fn} not byte for byte')
+    bad += token_function_problems(files)
     bad += H.static_problems(files, sys.modules[__name__])
+    return bad
+
+
+# Every function that takes an access token (p_at_digest), at its latest definition: a function that returns personal
+# data must enter through _mcp_enter (directly or through _mcp_todo_call), where a team connection is answered
+# not_connected. The others return no personal data (a yes/no, or the token exchange itself) and are named here.
+TOKEN_NO_DATA = {'mcp_check_access', 'mcp_exchange_code', 'mcp_message_access', 'mcp_template_access', 'mcp_write_access'}
+TOKEN_ENTRY = {'_mcp_enter', '_mcp_todo_call'}
+
+
+def token_function_problems(files):
+    latest = {}
+    for f in sorted(x for x in os.listdir(os.path.join(REPO, 'supabase/migrations')) if x.endswith('.sql')):
+        t = files.get(f'supabase/migrations/{f}') or rd(f'supabase/migrations/{f}')
+        for m in re.finditer(r'CREATE OR REPLACE FUNCTION public\.(\w+)\(([^)]*)\)', t):
+            if 'p_at_digest' in m.group(2):
+                j = t.find('\n$fn$;', m.start())
+                latest[m.group(1)] = t[m.start():j]
+    bad = []
+    for n, body in sorted(latest.items()):
+        if n in TOKEN_ENTRY or n in TOKEN_NO_DATA:
+            continue
+        if '_mcp_enter(' not in body and '_mcp_todo_call(' not in body:
+            bad.append(f'{n} takes an access token but does not enter through _mcp_enter: a team connection could read through it')
+    if not latest or 'mcp_list_deals' not in latest:
+        bad.append('token function scan found nothing (positive control)')
     return bad
 
 

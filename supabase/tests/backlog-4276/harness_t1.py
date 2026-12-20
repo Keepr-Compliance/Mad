@@ -257,7 +257,7 @@ def P(name, cond, detail):
 
 def refused_chain(k, u, sc, name):
     return (f"  ch := pg_temp.chain('{k}', '{u}', '{sc}');\n"
-            + P(name, f"ch ->> 'view' = 'not_entitled' AND ch ->> 'approve_ok' IS NULL AND pg_temp.conns('{u}') = '[]'::jsonb",
+            + P(name, f"ch ->> 'view' = 'not_entitled' AND ch ->> 'approve_ok' IS DISTINCT FROM 'true' AND pg_temp.conns('{u}') = '[]'::jsonb",
                 f"jsonb_build_object('chain', ch, 'conns', pg_temp.conns('{u}'))"))
 
 
@@ -297,6 +297,8 @@ CHECK_BODY = (
     + P('T_team_get_status_ok', "a ->> 'ok' = 'true'", "a")
     + "  a := pg_temp.tool('mcp_list_deals', 'K_BK', 'NULL, NULL, 10, NULL');\n"
     + P('T_team_personal_refused', "a ->> 'error' = 'not_connected'", "a")
+    + "  a := pg_temp.tool('mcp_add_todo', 'K_BK', 'NULL, ''Team connection todo'', NULL, NULL, NULL');\n"
+    + P('T_team_write_refused', "a ->> 'error' IN ('not_connected', 'read_only')", "a")
     + "  ch := pg_temp.chain('K_BKR', 'BK', 'mcp:read');\n"
     + P('T_broker_no_cloud_read_refused', "ch ->> 'approve' = 'not_entitled' AND pg_temp.conns('BK') = '[\"mcp:team/active\"]'::jsonb", "jsonb_build_object('chain', ch, 'conns', pg_temp.conns('BK'))")
     + "  ch := pg_temp.chain('K_IT', 'IT', 'mcp:team');\n"
@@ -463,18 +465,34 @@ def mutations(g):
         if variant == 'rollback':
             rb = E(g.ROLLBACK, "    bad := bad || 'a connection or request holds mcp:team: roll forward'::text;                  /*RB:team_rows*/\n",
                    "    NULL;                  /*RB:team_rows*/\n", name)
-            res[name] = (g.MIGRATION, rb, red)
+            res[name] = ('', rb, red)
         else:
-            res[name] = (g.migration(new=variant), g.ROLLBACK, red)
+            # the committed migration runs first (its post-check holds), then the mutated statement replaces the one it
+            # wrote, as build.py / build_pr5.py do
+            for fn, s in variant.items():
+                assert s != (g.NEW.get(fn) or g.NEW_STMT.get(fn)), (name, 'the mutated statement equals the committed one')
+            res[name] = (''.join(variant.values()), g.ROLLBACK, red)
     return res
 
 
-def unit_fn(fname, mig, rb):
-    m = arr(statements(mig), '$m$')
-    r = arr(statements(rb), '$r$')
+MIG_REF = "(SELECT v FROM pg_temp.t_sql WHERE k = 'mig')"
+
+
+def unit_fn(fname, rbkey, extra=''):
+    """one unit: the committed migration (t_sql 'mig', stored once per call), then the mutated statement(s) if any; its
+    rollback is t_sql rbkey"""
+    m = MIG_REF + (' || ' + arr(statements(extra), '$m$') if extra else '')
+    r = f"(SELECT v FROM pg_temp.t_sql WHERE k = '{rbkey}')"
     return (f"CREATE FUNCTION pg_temp.{fname}() RETURNS jsonb LANGUAGE plpgsql AS $h$\n"
             "DECLARE res jsonb := '{}'; a jsonb; b jsonb; c jsonb; d jsonb; ch jsonb; applied text; t text; n0 bigint;\n"
             "BEGIN\n" + CHECK_BODY % {'MIG': m, 'RB': r} + "END $h$;\n")
+
+
+def sql_store(g, rbs):
+    """the committed migration and the rollback texts, as statement arrays, stored once per call"""
+    rows = [f"('mig', {arr(statements(g.MIGRATION), '$m$')})"] + [f"('{k}', {arr(statements(v), '$r$')})" for k, v in rbs.items()]
+    return ("CREATE TEMP TABLE t_sql (k text PRIMARY KEY, v text[]) ON COMMIT DROP;\n"
+            "INSERT INTO pg_temp.t_sql (k, v) VALUES\n" + ',\n'.join(rows) + ";\n")
 
 
 def units_block(g, names, tag):
@@ -501,14 +519,17 @@ def calls(g):
     out = {}
     for n, grp in enumerate(groups, 1):
         units = ['clean'] + grp
-        fns = unit_fn('u_clean', g.MIGRATION, g.ROLLBACK)
+        rbs = {'rb': g.ROLLBACK}
+        fns = unit_fn('u_clean', 'rb')
         for u in grp:
-            mig, rb, _ = muts[u]
-            fns += unit_fn('u_' + u.lower(), mig, rb)
+            extra, rb, _ = muts[u]
+            key = 'rb' if rb == g.ROLLBACK else 'rb:' + u
+            rbs[key] = rb
+            fns += unit_fn('u_' + u.lower(), key, extra)
         out[f'{g.REL}/harness-4276t1-controls-{n}.sql'] = (
             HEAD + f"-- T1 controls call {n} of {len(groups)}: fixtures, then per unit migration {g.V} (md5 {g.MIG_MD5}) as committed or\n"
             f"-- with one named mutation, and its rollback. Units: {', '.join(units)}.\n"
-            + HELPERS + FIXTURES + fns + units_block(g, units, str(n)))
+            + HELPERS + sql_store(g, rbs) + FIXTURES + fns + units_block(g, units, str(n)))
     return out
 
 
@@ -540,6 +561,12 @@ def static_problems(files_, g):
             bad.append(f'{p}: COMMIT in the harness')
         if not own.rstrip().endswith('$;') or "RAISE EXCEPTION 'CONTROLS-ANSWER" not in own:
             bad.append(f'{p}: does not end in the answer RAISE')
+    committed = f"('mig', {arr(statements(g.MIGRATION), '$m$')})"
+    for p, t in hs.items():
+        if t.count(committed) != 1:
+            bad.append(f'{p}: the stored migration is not the committed one')
+        if t.count('applied := pg_temp.run(' + MIG_REF) != t.count('CREATE FUNCTION pg_temp.u_'):
+            bad.append(f'{p}: a unit does not apply the committed migration first')
     for u, (_, _, red) in muts.items():
         for c in red:
             if c not in names:
@@ -555,7 +582,8 @@ def footprint(g):
     ins = sorted({m.group(1) for m in re.finditer(r'\bINSERT\s+INTO\s+' + TABLE, own)})
     upd = sorted({m.group(1) for m in re.finditer(r'(?<!DO )\bUPDATE\s+' + TABLE, own)})
     dele = sorted({m.group(1) for m in re.finditer(r'\bDELETE\s+FROM\s+' + TABLE, own)})
-    fns = sorted(set(re.findall(r'public\.(mcp_[a-z_]+|set_org_ai_team_tools|assign_member_addon|set_my_cloud_autosave|_mcp_team_connect_ok)\(', own)))
+    fns = sorted(set(re.findall(r'public\.(mcp_[a-z_]+|set_org_ai_team_tools|assign_member_addon|set_my_cloud_autosave|_mcp_team_connect_ok)\(', own))
+                 | set(re.findall(r"pg_temp\.tool\('(mcp_[a-z_]+)'", own)))
     mig = sorted(set(re.findall(r'CREATE (?:TABLE|OR REPLACE FUNCTION) (public\.[a-z_0-9]+)', g.MIGRATION)))
     return '\n'.join([
         f'calls: {len(files(g))} ({", ".join(sorted(p.rsplit("/", 1)[1] for p in files(g)))}); each ends in RAISE (rolled back)',
@@ -626,13 +654,14 @@ def selftest(g):
         wrong += 0 if ok else 1
         print(('ok  ' if ok else 'BAD ') + what + (' (problems found)' if got else ' (clean)'))
     # every mutation applied: its migration or rollback differs from the committed text
-    for u, (mig, rb, red) in muts.items():
-        changed = (mig != g.MIGRATION) + (rb != g.ROLLBACK)
+    for u, (extra, rb, red) in muts.items():
+        changed = (extra != '') + (rb != g.ROLLBACK)
         if changed != 1 or not red:
             wrong += 1
             print(f'BAD {u}: {changed} parts changed')
         else:
-            diff = [l for l in (mig if mig != g.MIGRATION else rb).split('\n') if l not in (g.MIGRATION if mig != g.MIGRATION else g.ROLLBACK).split('\n')]
+            base = g.ROLLBACK if rb != g.ROLLBACK else g.MIGRATION
+            diff = [l for l in (rb if rb != g.ROLLBACK else extra).split('\n') if l.strip() and l not in base.split('\n')]
             print(f'MUTATION APPLIED {u}: {(diff[0].strip() if diff else "(lines removed)")[:110]}')
     print(f'checks per unit: {len(names)}; mutation units: {len(muts)}')
     print('selftest: ' + ('OK' if not wrong else f'{wrong} misjudged'))
