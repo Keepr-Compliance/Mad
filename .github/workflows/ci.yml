@@ -1500,6 +1500,11 @@ jobs:
               # BACKLOG-4284 PR-5: the C9b answer judge on planted answers (build.py check above covers the call file)
               gate "$T/backlog-4284/build_pr5.py" selftest
               negative "$T/backlog-4284/build_pr5.py" selftest --control-green-ok
+              # BACKLOG-4284 committed sitting kit: the three apply files (migration bytes + one ledger INSERT, pinned md5s)
+              # and the G2 call match build_sitting.py; pre-send and keyed rules on the G2 call; the G2 judge on planted answers
+              gate "$T/backlog-4284/build_sitting.py" check
+              gate "$T/backlog-4284/build_sitting.py" selftest
+              negative "$T/backlog-4284/build_sitting.py" selftest --control-green-ok
               # BACKLOG-4271 S3-A part 1 (migration 20261209100000): check, selftest, negative control (about 2 s locally)
               gate "$T/backlog-4271-s3a/gen.py" check
               gate "$T/backlog-4271-s3a/gen.py" selftest
