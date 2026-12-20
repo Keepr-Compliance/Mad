@@ -326,8 +326,7 @@ BEGIN
   -- k1's time changes through D2: D1's link must follow
   v := v || jsonb_build_array(pg_temp.sw_up('D2', jsonb_build_array(pg_temp.sw_row('c3_k1', 'email', 'b', '2026-04-11T10:00:00Z', NULL))));
   -- k4's time changes through the scope writer: both links must follow
-  v := v || jsonb_build_array(jsonb_build_object('ok', pg_temp.sw_scope(jsonb_build_array(pg_temp.sw_srow('c3_k4', 's', v_ts))) -> 'ok',
-                                                 'results', pg_temp.sw_scope('[]'::jsonb) -> 'results'));
+  v := v || jsonb_build_array(pg_temp.sw_scope(jsonb_build_array(pg_temp.sw_srow('c3_k4', 's', v_ts))));
   -- k2's link on D1 removed, then restored with a new received time: D2's link must follow
   v := v || jsonb_build_array(pg_temp.sw_tomb('email:c3_k2@D1'));
   v := v || jsonb_build_array(pg_temp.sw_up('D1', jsonb_build_array(pg_temp.sw_row('c3_k2', 'email', 'c', NULL, '2026-04-12T10:00:00Z'))));
@@ -366,7 +365,7 @@ BEGIN
                                                      "b_same_on_D2": {"m_ins": 0, "m_upd": 0, "l_ins": 10, "l_upd": 0},
                                                      "c_content_on_D1": {"m_ins": 0, "m_upd": 10, "l_ins": 0, "l_upd": 10},
                                                      "d_time_on_D2": {"m_ins": 0, "m_upd": 10, "l_ins": 0, "l_upd": 20}}'::jsonb
-                                             AND v_st = (SELECT jsonb_agg('applied') FROM generate_series(1, 40)), false),
+                                             AND v_st = (SELECT jsonb_agg('applied'::text) FROM generate_series(1, 40)), false),
                             'delta', v_d, 'statuses_not_applied', (SELECT count(*) FROM jsonb_array_elements_text(v_st) s WHERE s.value <> 'applied'));
 END $h$;
 -- L-VER: a time change made through D2 (deal writer) and through the scope writer moves the keys of D1's links and
@@ -388,7 +387,7 @@ BEGIN
   RETURN jsonb_build_object('pass', coalesce(v_s0 IS NOT NULL AND jsonb_array_length(v_s0) = 3 AND v_s0 = v_s1
                                              AND v_sc ->> 'ok' = 'true' AND v_sc -> 'results' -> 0 ->> 'status' = 'applied'
                                              AND NOT EXISTS (SELECT 1 FROM jsonb_each(v_moved) p WHERE p.value IS DISTINCT FROM 'true'::jsonb)
-                                             AND v_st = (SELECT jsonb_agg('applied') FROM generate_series(1, 8)), false),
+                                             AND v_st = (SELECT jsonb_agg('applied'::text) FROM generate_series(1, 8)), false),
                             'unchanged_columns', v_s0 = v_s1, 'moved', v_moved, 'scope', left(v_sc::text, 200),
                             'before_versions', (SELECT jsonb_agg(e.value -> 'version') FROM jsonb_array_elements(v_s0) e),
                             'after_versions', (SELECT jsonb_agg(e.value -> 'version') FROM jsonb_array_elements(v_s1) e));
