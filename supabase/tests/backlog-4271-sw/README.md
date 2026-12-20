@@ -7,7 +7,7 @@ order below, one at a time, each at most once per before-note.
 - `python3 -I gen.py check`: every generated file is current. `python3 -I gen.py selftest` (and `--control-green-ok`,
   which must exit 1): planted bases and patches stop the generator; the build and every mutant differ.
 - `python3 -I gen.py md5`: body md5s. Writer: base `59c5fa90b6ddf25d566e210503b4faac`, new `9112f6b4865360cc19fd6c2f988839fc`; trigger function
-  `134185cc27efc0159be3fd32e0e39a1c`. Migration file md5 `86234537d428a1dc5c36b7e14e994f3f`.
+  `134185cc27efc0159be3fd32e0e39a1c`. Migration file md5s: 20261220110000 `86234537d428a1dc5c36b7e14e994f3f`, 20261220120000 `43275f40be99ac441fd35d4c263dda1d`.
 
 ## Send list (hosted test database, `kt-sql`), with the expected answer
 
@@ -22,8 +22,7 @@ Every rolled-back call answers with one error: `M4271SW_RESULT {json}` (or a gua
 | 4 | `harness-sw-mut-1.sql` | rolled back | `sentinel_build.pass_all: true`; `DW1_vs_skeleton_back` CAUGHT; `DW2_vs_upsert_bypass` CAUGHT. |
 | 5 | `harness-sw-mut-2.sql` | rolled back | `sentinel_build.pass_all: true`; `DW3_vs_raw_rows` CAUGHT; `LC3_vs_no_trigger` CAUGHT. |
 | 6 | `harness-sw-mut-3.sql` | rolled back | `sentinel_build.pass_all: true`; `LC6_vs_every_link` CAUGHT; `LVER_vs_bump_version` CAUGHT. |
-| 6a | `harness-sw-backfill-timing.sql` | rolled back; SENT ONCE; up to 120s | `T1_backfill_timing` `{measured: true, synthetic_links: 120000, synthetic_messages: 35000, null_before, rows_locked, backfill_ms, wal_bytes, null_after: 0}`. The production backfill card carries `backfill_ms`, `rows_locked` and `wal_bytes` from this answer. `measured: false` or a `unit_error`: no figure; do not cite it, do not re-send without a fix. Needs the old writer (send before 7, or after 15). Holds SHARE ROW EXCLUSIVE on cloud_messages and ACCESS EXCLUSIVE on cloud_message_links for the whole call: every upload on the hosted test database waits up to 120s. |
-| 7 | apply `supabase/migrations/20261220110000_backlog_4271_upload_single_write.sql` on the hosted test database (committed; the lane's apply step, its own before-note) | commits | the post-check raises nothing. Needed before 8-13. Variant (ii) only (below); in variant (i) the four earlier versions are applied first. |
+| 7 | apply `supabase/migrations/20261220110000_backlog_4271_upload_single_write.sql` on the hosted test database (committed; the lane's apply step, its own before-note) | commits | the post-check raises nothing. Needed before 8-13 and 6a. Variant (ii) only (below); in variant (i) the four earlier versions are applied first. |
 | 8 | `two-session/dw4-pre.sql` | rolled back | `DW4_PRE` `writer_is_new: true`, `trigger: true`, switches `messages_upload: true`, `fixture_rows` all 0, `other_client_backends: 0`. |
 | 9 | `two-session/dw4-setup.sql` | commits | last row `DW4_SETUP {"deals": 2, ...}`. |
 | 10 | `two-session/dw4-s1-p.sql` and `two-session/dw4-s2-p.sql`, started together (s1 first) | s1 commits, s2 rolled back | s1: `RACE_BLOCKED_SEEN {"pair": "p", ...}`; s2: `DW4_S2 {"verdict": "PASS", "status": "applied", "messages": 1, "links_on_d2": 1, "error": null}`. |
@@ -31,6 +30,7 @@ Every rolled-back call answers with one error: `M4271SW_RESULT {json}` (or a gua
 | 11a | `two-session/dw4-s1-c.sql` and `two-session/dw4-s2-c.sql`, started together (s1 first) | s1 commits, s2 rolled back | THE RACE CONTROL. s1: `RACE_BLOCKED_SEEN {"pair": "c", ...}` (required); s2: `DW4_S2 {"verdict": "CAUGHT", "overlap": true, "error": "23505 ...", "mutation": "MUTATION APPLIED check_then_insert f143e608e5437eb9cbda6d4cfdb40315"}`. |
 | 12 | `two-session/dw4-teardown.sql` | commits | last row `DW4_TEARDOWN {...}`; no `DW4_TEARDOWN_REMAINDER`. |
 | 13 | `two-session/dw4-pre.sql` again | rolled back | `fixture_rows` all 0. |
+| 6a | `harness-sw-backfill-timing.sql` (AFTER step 7: variant (ii) between 13 and 14, before the rollback; variant (i) any time after 7; its own before-note, below) | rolled back; SENT ONCE; up to 30s | `T1_backfill_timing` `{measured: true, synthetic_messages: 8750, synthetic_links: 30000, rows_locked_synthetic: 30000, rows_locked_keepr_test_own, rows_locked, rows_filled = rows_locked, backfill_ms, wal_bytes, null_after: 0, production_estimate: {label: "measured at 30k on keepr-test, linear extrapolation", factor: 4, backfill_ms, rows_locked, wal_bytes}}`, plus `db_bytes_start`, `db_bytes_end`. The production backfill card carries `production_estimate` with its label, `rows_locked_keepr_test_own` beside it (the measured figures include those links), the no-upload check and the NULL/mismatch read-back SELECT. A refusal (`REFUSED, nothing written`: 20261220110000 not in the ledger, column, trigger or writer absent, or 20261220120000 present), `measured: false`, a `unit_error`, or a statement-timeout error with no JSON: no figure; do not cite it, do not re-send without a fix. Takes row locks only (no table-level lock stronger than ROW EXCLUSIVE; the static check in `gen.py` enforces it). |
 | 14 | `rollback-20261220110000.sql` (variant ii; right after 13; its own before-note) | commits | no error. Undoes step 7: the deal writer back at `59c5fa90b6ddf25d566e210503b4faac`, trigger, function and column dropped, ledger rows 20261220110000 / 20261220120000 removed. |
 | 15 | `readback-after-rollback-20261220110000.sql` (variant ii) | rolled back (read only) | one row `READBACK_4271SW {"pass": true, "writer_md5": "59c5fa90b6ddf25d566e210503b4faac", "trigger_absent": true, "function_absent": true, "column_absent": true, "ledger_rows": []}`. |
 
@@ -48,6 +48,23 @@ BACKLOG-4284 rollbacks (`rollback-20261217*.sql`) refuse there. The lane chooses
 
 Session 1 that never sees session 2 blocked raises `RACE_BLOCK_NOT_SEEN` and commits nothing: NO RESULT, re-run that pair
 only. A session 2 with `overlap: false` is NO RESULT.
+
+**Step 6a before-note (to 247), every item named:**
+
+- Tables touched, all rolled back: auth.users, users, organizations, organization_members, organization_plans,
+  member_addons, cloud_autosave_settings, cloud_deals (fixture rows), the cloud_release_switches row (UPDATE, a row lock
+  held for the whole call), cloud_messages (8750 synthetic rows), cloud_message_links (30000 synthetic rows,
+  then the backfill's UPDATE of every NULL link, the hosted test database's own pre-20261220110000 links included).
+- Row locks on the hosted test database's own NULL links (every link written before step 7): an upload touching one waits
+  until the call ends. Send at a time with no founder hand test.
+- Expected time: unmeasured; the synthetic inserts and the backfill are expected to take well under 30s; the call is
+  bounded at 30s (statement_timeout, SET LOCAL).
+- Database size read before and after, in separate read-only calls: `SELECT pg_database_size(current_database());`.
+- `pg_stat_statements` reset after the call (`SELECT pg_stat_statements_reset();`).
+- Unknowns, stated: the Management API query endpoint's server-side time limit is UNTRACED (`kt-sql`'s own client cap is
+  `curl -m 300`); whether `SET LOCAL session_replication_role` runs under the `kt-sql` role on the hosted test database
+  is UNTRACED, though step 1's fixture uses it too, so step 1's answer settles it. A failure there answers
+  `measured: false`, not a partial figure.
 
 ## Controls
 
@@ -93,23 +110,25 @@ Known limits, stated before any run:
 - **The backfill fails closed under a concurrent upload; it does not absorb one.** An upload that fills a NULL key
   between its count and its UPDATE makes `updated <> NULL before` and it raises; an upload touching two or more old
   links can deadlock with it (the backfill locks links in table order with no message lock), and either side may be the
-  victim. Both roll back whole. Nothing but the operator enforces "no upload running". The migration's own header
-  sentence "or is seen whole by it" overstates this.
-- **The timing run (6a) times synthetic rows.** Messages and links are inserted directly with triggers off; the WAL
-  figure is the whole database's during the backfill.
+  victim. Both roll back whole. Nothing but the operator enforces "no upload running". The migration's header says
+  this.
+- **The timing run (6a) times synthetic rows at a quarter of production size.** Messages and links are inserted directly
+  with triggers off; the WAL figure is the whole database's during the backfill; `backfill_ms` and `wal_bytes` also cover
+  the hosted test database's own NULL links (`rows_locked_keepr_test_own`). The x4 figures are a linear
+  extrapolation, not a measurement at production size.
 - **None of these files has been run.** Their mutations are specified, not yet proven to turn red.
 
 ## Files
 
 | File | md5 |
 |---|---|
-| `harness-sw-backfill-timing.sql` | `faedff6650009e9c3ff8569b00a7967b` |
-| `harness-sw-controls.sql` | `e0468ec935df9ad9dc76b8d93e29844a` |
+| `harness-sw-backfill-timing.sql` | `a5b68a26a16ec252049fd4d4c0437a6e` |
+| `harness-sw-controls.sql` | `ed429cba8f9524c659aba9f607bd44b3` |
 | `harness-sw-fixtures.sql` | `419594ed822752fadf124087529d8d24` |
 | `harness-sw-mut-1.sql` | `258be02a5a6b53b1a6b4b8d16bc22c48` |
 | `harness-sw-mut-2.sql` | `6bb81af52680ae7de6f0fb1aaca6bde3` |
 | `harness-sw-mut-3.sql` | `9ce0e9f76113d25463bc4b38e030db56` |
-| `harness-sw-structure.sql` | `1cd9f3a664eeb29eca39af8d058a57a2` |
+| `harness-sw-structure.sql` | `fb6b1a116c318bc0e61a49ac8fbb57c6` |
 | `readback-after-rollback-20261220110000.sql` | `8fea7150b44dbd91df048607c2d279c7` |
 | `two-session/dw4-pre.sql` | `e08f3103f07a935d63829969f03970db` |
 | `two-session/dw4-s1-c.sql` | `ea5b8e7714e3c3d53c6c101765a5695f` |

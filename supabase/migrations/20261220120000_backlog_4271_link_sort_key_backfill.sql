@@ -13,8 +13,9 @@
 --   rows (lock_timeout 3s first, so this file fails whole rather than queue behind a running upload). Run it when no
 --   upload is active.
 -- Concurrency: the writer of 20261220110000 sets the key on every link it inserts or updates, and the trigger keeps every link of
---   a message whose time changes; an upload committed during this UPDATE either set the key itself (the row is no longer
---   NULL when this UPDATE re-reads it) or is seen whole by it.
+--   a message whose time changes; a concurrent upload makes it fail closed: an upload that fills a NULL key between the
+--   count and the UPDATE makes the counts disagree and it raises; one touching two or more old links can deadlock with
+--   it. Either way it rolls back whole. Run it only while no upload runs.
 -- Rollback: supabase/tests/backlog-4271-sw/rollback-20261220110000.sql (nothing in this file needs undoing but its ledger row).
 -- ============================================================================
 

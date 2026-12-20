@@ -16,7 +16,8 @@ Usage (from the repo root):
   python3 -I supabase/tests/backlog-4271-sw/gen.py check     exits 1 when a written file differs from what write makes
   python3 -I supabase/tests/backlog-4271-sw/gen.py md5       prints the body md5s (old, new, trigger function, mutants)
   python3 -I supabase/tests/backlog-4271-sw/gen.py selftest [--control-green-ok]
-          planted bases and patches must stop it; every mutant must differ from the build and from each other
+          planted bases and patches must stop it; every mutant must differ from the build and from each other; the
+          timing call's static check (row locks only, SET LOCAL only, the outer RAISE last) must stop planted faults
           (with --control-green-ok one case expects the wrong verdict: exit 1)
 """
 import hashlib
@@ -423,8 +424,9 @@ def backfill():
 --   rows (lock_timeout 3s first, so this file fails whole rather than queue behind a running upload). Run it when no
 --   upload is active.
 -- Concurrency: the writer of {V1} sets the key on every link it inserts or updates, and the trigger keeps every link of
---   a message whose time changes; an upload committed during this UPDATE either set the key itself (the row is no longer
---   NULL when this UPDATE re-reads it) or is seen whole by it.
+--   a message whose time changes; a concurrent upload makes it fail closed: an upload that fills a NULL key between the
+--   count and the UPDATE makes the counts disagree and it raises; one touching two or more old links can deadlock with
+--   it. Either way it rolls back whole. Run it only while no upload runs.
 -- Rollback: {REL}/rollback-{V1}.sql (nothing in this file needs undoing but its ledger row).
 -- ============================================================================
 
@@ -629,9 +631,43 @@ def harness_files():
     return mod.harness_files(types.SimpleNamespace(**globals()))
 
 
+TIMING_FILE = f'{REL}/harness-sw-backfill-timing.sql'
+TIMING_END = "  RAISE EXCEPTION 'M4271SW_RESULT %', r::text;\nEND\n$timing4271sw$;\n"
+# statements that take a table-level lock stronger than ROW EXCLUSIVE on a shared table, or that change the schema.
+# CREATE TEMP TABLE and CREATE FUNCTION pg_temp.* are allowed: they lock only this session's own temporary objects.
+TIMING_FORBIDDEN = [r'\bALTER\s+TABLE\b', r'\bLOCK\s+(TABLE\b|public\.)', r'\bCREATE\s+(UNLOGGED\s+)?TABLE\b',
+                    r'\bCREATE\s+(OR\s+REPLACE\s+)?(CONSTRAINT\s+)?TRIGGER\b', r'\bCREATE\s+(UNIQUE\s+)?INDEX\b',
+                    r'\bCREATE\s+(OR\s+REPLACE\s+)?FUNCTION\s+public\.', r'\bDROP\s+(TABLE|TRIGGER|FUNCTION|INDEX|COLUMN)\b',
+                    r'\bTRUNCATE\b', r'\$mig4271sw\$']
+
+
+def timing_static(text):
+    """the timing call (send-list step 6a) takes row locks only, sets nothing beyond its transaction, and ends with the
+    unconditional outer RAISE that carries its answer and rolls everything back"""
+    for pat in TIMING_FORBIDDEN:
+        m = re.search(pat, text, re.I)
+        assert m is None, ('TIMING STATIC: forbidden statement in the timing call', pat, text[max(0, m.start() - 40):m.end() + 40])
+    for m in re.finditer(r'^[ \t]*SET\s+(?!LOCAL\b)\S+', text, re.I | re.M):
+        assert False, ('TIMING STATIC: a SET that outlives the transaction (SET LOCAL only)', m.group(0))
+    m = re.search(r"set_config\([^;]*?,\s*false\s*\)", text, re.I)
+    assert m is None, ('TIMING STATIC: a session-level set_config', m and m.group(0))
+    assert text.count('$timing4271sw$') == 2 and text.count('DO $timing4271sw$\n') == 1, 'TIMING STATIC: not exactly one timing DO block'
+    assert text.endswith(TIMING_END), ('TIMING STATIC: the call does not end with the outer RAISE', text[-200:])
+    # between the end of the measured inner block ('  END;' at the block's top level) and the outer RAISE: top-level
+    # statements only, none opening a branch, a loop or a block
+    lines = text[:-len(TIMING_END)].rstrip('\n').split('\n')
+    assert '  END;' in lines, 'TIMING STATIC: no top-level end of the measured block before the outer RAISE'
+    tail = lines[len(lines) - lines[::-1].index('  END;'):]
+    bad = [ln for ln in tail if re.match(r'\s*(IF|ELSIF|ELSE|CASE|WHEN|LOOP|FOR|WHILE|BEGIN|EXCEPTION|RETURN)\b', ln, re.I)]
+    assert not bad and tail and tail[0].startswith('  ') and not tail[0].startswith('   ') and tail[-1].rstrip().endswith(';'), \
+        ('TIMING STATIC: the outer RAISE is not unconditional at the top level of the block', bad or tail[:1])
+    return True
+
+
 def files():
     out = {OUT_MIG: migration(), OUT_BF: backfill(), OUT_RB: rollback(), OUT_RB2: rollback_backfill()}
     out.update(harness_files())
+    timing_static(out[TIMING_FILE])
     return out
 
 
@@ -654,6 +690,18 @@ def selftest(green_ok=False):
                                                                                    "'batch_too_largE'); END IF;   /*CAP:rows:messages*/", 1)), True),
              ('a patch whose text is absent', lambda: writer(None, [(P_VARS[0] + 'x', 'y', 'absent')]), True),
              ('a patch whose text matches twice', lambda: writer(None, [(TWICE, 'y', 'twice')]), True)]
+    tt = harness_files()[TIMING_FILE]
+    blk = 'DO $timing4271sw$\n'
+    cases += [('the timing call as generated', lambda: timing_static(tt), False),
+              ('the timing call with a column added', lambda: timing_static(tt.replace(blk, 'ALTER TABLE public.cloud_message_links ADD COLUMN x int;\n' + blk, 1)), True),
+              ('the timing call with a table lock', lambda: timing_static(tt.replace(blk, 'LOCK TABLE public.cloud_message_links IN SHARE MODE;\n' + blk, 1)), True),
+              ('the timing call with a trigger created', lambda: timing_static(tt.replace(blk, 'CREATE TRIGGER t AFTER UPDATE ON public.cloud_messages FOR EACH ROW EXECUTE FUNCTION f();\n' + blk, 1)), True),
+              ('the timing call with a session SET', lambda: timing_static(tt.replace(blk, "SET statement_timeout = '0';\n" + blk, 1)), True),
+              ('the timing call without its outer RAISE', lambda: timing_static(tt.replace(TIMING_END, "END\n$timing4271sw$;\n")), True),
+              ('the timing call with its outer RAISE made conditional', lambda: timing_static(
+                  tt.replace(TIMING_END, "  IF r ? 'never' THEN\n" + TIMING_END.replace('\nEND\n', '\n  END IF;\nEND\n'))), True),
+              ('the timing call with an early return before its outer RAISE', lambda: timing_static(
+                  tt.replace(TIMING_END, "  IF r ? 'skip' THEN RETURN; END IF;\n" + TIMING_END)), True)]
     assert fn_statement(WRITER_FILE, 'cloud_upsert_messages', WRITER_MD5)[2].count(TWICE) == 2, 'the planted twice-text is not twice in the base'
     if green_ok:  # the negative control: one case expects the wrong verdict, so the selftest must fail
         cases[2] = cases[2][:2] + (False,)
