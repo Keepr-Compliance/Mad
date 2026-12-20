@@ -127,7 +127,7 @@
     },
     "20261220160000": {
       "file": "supabase/migrations/20261220160000_backlog_4276_team_readers.sql",
-      "file_md5": "43375028fd6852bd16d2621e1bd14700"
+      "file_md5": "841345752acf5e6449aee09c5314fc1b"
     }
   },
   "labels": {

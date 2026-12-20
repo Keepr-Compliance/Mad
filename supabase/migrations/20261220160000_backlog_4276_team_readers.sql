@@ -612,6 +612,7 @@ $fn$;
 REVOKE ALL ON FUNCTION public._mcp_team_run(public.mcp_gate, uuid, text, jsonb, timestamptz) FROM PUBLIC, anon, authenticated, service_role;
 
 -- ============================================================================ anon: team access and the five tools
+-- Intentionally callable by anon: the broker portal server asks whether a connection is a team connection for its tool list (portal secret and token checked inside)
 CREATE OR REPLACE FUNCTION public.mcp_team_access(p_secret text, p_at_digest bytea, p_resource text)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $fn$
 DECLARE

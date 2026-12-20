@@ -164,6 +164,17 @@ BEGIN
   VALUES (pg_temp.f('S1B'), 'email', 'inbound', 'MSG-SUBJECT-MARKER', 'MSG-CONTENT-MARKER fixture body', now());
   INSERT INTO public.submission_attachments (submission_id, filename, mime_type, storage_path)
   VALUES (pg_temp.f('S1B'), 'ATT-MARKER.pdf', 'application/pdf', 'fx4276t2/ATT-MARKER.pdf');
+  -- notes and counts bound to the submission read: S2 (same brokerage) and S5 (OX) have their own note, message and
+  -- attachment; their notes are dated just before NOTE-BK, so they would be among the 30 newest if notes were not bound
+  INSERT INTO public.submission_comments (submission_id, user_id, content, is_internal, created_at)
+  VALUES (pg_temp.f('S2'), pg_temp.f('BK'), 'NOTE-S2-MARKER other submission note', true, now() - interval '10 seconds'),
+         (pg_temp.f('S5'), pg_temp.f('BX'), 'OX-NOTE-MARKER other brokerage note', true, now() - interval '20 seconds');
+  INSERT INTO public.submission_messages (submission_id, channel, direction, subject, body_text, sent_at)
+  VALUES (pg_temp.f('S2'), 'email', 'inbound', 'Fx S2 subject', 'Fx S2 body', now()),
+         (pg_temp.f('S5'), 'email', 'inbound', 'Fx S5 subject', 'Fx S5 body', now());
+  INSERT INTO public.submission_attachments (submission_id, filename, mime_type, storage_path)
+  VALUES (pg_temp.f('S2'), 'fx-s2.pdf', 'application/pdf', 'fx4276t2/fx-s2.pdf'),
+         (pg_temp.f('S5'), 'fx-s5.pdf', 'application/pdf', 'fx4276t2/fx-s5.pdf');
   -- C2: the agent's own, unsubmitted deal in Keepr Cloud, tagged with the brokerage
   INSERT INTO public.cloud_deals (id, owner_user_id, source_install_id, local_transaction_id, organization_id, property_address, content_hash)
   VALUES (pg_temp.f('CD'), pg_temp.f('AG'), gen_random_uuid(), 'fx-cloud-1', pg_temp.f('OT'), 'CLOUD-MARKER 9 Fixture Lane', md5('fx4276t2a') || md5('fx4276t2b'));
@@ -206,6 +217,15 @@ BEGIN
   PERFORM pg_temp.fx_check('OT rows', (r ->> 'total')::int = {{VISIBLE_OT}}, r::text);
   r := pg_temp.rows_multi('MB', 'OX', NULL);
   PERFORM pg_temp.fx_check('OX rows for MB', (r ->> 'total')::int = 1, r::text);
+  -- the other submissions' rows are readable by the person (RLS), so an unbound reader would show them
+  r := pg_temp.as_user('BK', format('SELECT jsonb_build_object(''n'', (SELECT count(*) FROM public.submission_comments k WHERE k.submission_id = %1$L::uuid), '
+                                    '''m'', (SELECT count(*) FROM public.submission_messages x WHERE x.submission_id = %1$L::uuid), '
+                                    '''a'', (SELECT count(*) FROM public.submission_attachments x WHERE x.submission_id = %1$L::uuid))', pg_temp.s('S2')));
+  PERFORM pg_temp.fx_check('BK reads the S2 note, message and attachment', r = '{"a": 1, "m": 1, "n": 1}'::jsonb, r::text);
+  r := pg_temp.as_user('MB', format('SELECT jsonb_build_object(''n'', (SELECT count(*) FROM public.submission_comments k WHERE k.submission_id = %1$L::uuid), '
+                                    '''m'', (SELECT count(*) FROM public.submission_messages x WHERE x.submission_id = %1$L::uuid), '
+                                    '''a'', (SELECT count(*) FROM public.submission_attachments x WHERE x.submission_id = %1$L::uuid))', pg_temp.s('S5')));
+  PERFORM pg_temp.fx_check('MB reads the S5 note, message and attachment', r = '{"a": 1, "m": 1, "n": 1}'::jsonb, r::text);
 END
 $fx$;
 """
@@ -286,6 +306,18 @@ def check_body(g):
             " AND gt #>> '{result,notes,0,author}' = 'Fixture 4276 BK (broker)' AND gt #>> '{result,notes,0,text}' = 'NOTE-BK fixture review note'"
             " AND al NOT LIKE '%MSG-CONTENT-MARKER%' AND al NOT LIKE '%MSG-SUBJECT-MARKER%' AND al NOT LIKE '%ATT-MARKER%'",
             "left(gt::text, 600)")
+        + "  -- notes and counts are those of the submission read (S2 in OT and S5 in OX have their own); MB is in both brokerages\n"
+          "  b := pg_temp.tt('mcp_team_get_submission', 'K_MB', pg_temp.q('OT') || ', ' || pg_temp.q('S1B'));\n"
+        + P('C4_notes_bound',
+            "jsonb_array_length(gt #> '{result,notes}') = 1 AND gt #>> '{result,notes_total}' = '1' AND gt::text NOT LIKE '%NOTE-S2-MARKER%'"
+            " AND b ->> 'ok' = 'true' AND jsonb_array_length(b #> '{result,notes}') = 1 AND b #>> '{result,notes_total}' = '1'"
+            " AND b::text NOT LIKE '%OX-NOTE-MARKER%' AND b::text NOT LIKE '%NOTE-S2-MARKER%'",
+            "jsonb_build_object('bk', gt #> '{result,notes}', 'mb', left((b #> '{result,notes}')::text, 300))")
+        + P('C4_counts_bound',
+            "gt #>> '{result,message_count}' = '1' AND gt #>> '{result,attachment_count}' = '1'"
+            " AND b #>> '{result,message_count}' = '1' AND b #>> '{result,attachment_count}' = '1'",
+            "jsonb_build_object('bk', jsonb_build_array(gt #> '{result,message_count}', gt #> '{result,attachment_count}'), "
+            "'mb', jsonb_build_array(b #> '{result,message_count}', b #> '{result,attachment_count}'))")
         + "  -- C5: the role on every call (demoted, suspended): refused, not logged against the brokerage, not counted\n"
         + "  SET LOCAL session_replication_role = replica;\n  UPDATE public.organization_members SET role = 'agent' WHERE user_id = pg_temp.f('BK') AND organization_id = pg_temp.f('OT');\n"
         + f"  a := pg_temp.tt('mcp_team_list_submissions', 'K_BK', pg_temp.q('OT') || {LIST7});\n"
@@ -463,6 +495,12 @@ def mutations(g):
         'M_report_own_set': (RD('_mcp_r_team_report', "       WHERE t.id IN (SELECT v.submission_id FROM public._mcp_team_visible(p_org) v)               /*VIS:set*/",
                                 "       WHERE t.organization_id = p_org               /*VIS:set*/", 'M_report_own_set'),
                              ['C13_parity_report']),
+        # notes and counts not bound to the submission read
+        'M_notes_unbound': (RD('_mcp_r_team_submission', "                WHERE k.submission_id = s.id\n", "                WHERE k.submission_id IS NOT NULL\n", 'M_notes_unbound'),
+                            ['C4_notes_bound']),
+        'M_counts_unbound': (RD('_mcp_r_team_submission', "FROM public.submission_messages m WHERE m.submission_id = s.id)",
+                                "FROM public.submission_messages m WHERE m.submission_id IS NOT NULL)", 'M_counts_unbound'),
+                             ['C4_counts_bound', 'C4_counts_not_content']),
         'M_rb_no_refusal': ('rollback', ['T_rollback_refuses_changed']),
         'M_rb_drop_log_always': ('rollback', ['T_rollback_keeps_log']),
     }
@@ -734,4 +772,13 @@ def static_mutations(g):
         'role conjunct OR-leak': ("       AND m.role IN ('broker', 'admin', 'it_admin')                                               /*TEAMORG:role*/\n",
                                   "       AND m.role IN ('broker', 'admin', 'it_admin') OR m.role = 'agent'                           /*TEAMORG:role*/\n"),
         'reader column that does not exist': ("'broker_checked_at', i.reviewer_checked_at)", "'broker_checked_at', i.reviewer_ticked_at)"),
+        # SR review 5098632f: MA, MB, MC, MD
+        'MA gate falls back to the asked brokerage': ("  v_org := (v_o ->> 'organization_id')::uuid;\n  IF v_org IS NULL THEN\n",
+                                                      "  v_org := coalesce((v_o ->> 'organization_id')::uuid, p_org);\n  IF v_org IS NULL THEN\n"),
+        'MB notes not bound to the submission': ("                WHERE k.submission_id = s.id\n                ORDER BY k.created_at DESC, k.id\n",
+                                                 "                WHERE k.submission_id IS NOT NULL\n                ORDER BY k.created_at DESC, k.id\n"),
+        'MC message count not bound': ("FROM public.submission_messages m WHERE m.submission_id = s.id),",
+                                       "FROM public.submission_messages m WHERE m.submission_id IS NOT NULL),"),
+        'MD team version gate lowered by one': ("AND c.notice_version >= public._mcp_team_min_notice())     ",
+                                                "AND c.notice_version >= public._mcp_team_min_notice() - 1)     "),
     }

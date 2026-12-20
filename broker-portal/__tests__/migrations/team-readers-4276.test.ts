@@ -14,6 +14,9 @@
  *    checked; read on every call (the gate), before the call is logged against the brokerage or counted.
  * 6. Every tool: secret, its own name at _mcp_enter, the approval-page version, arguments, the gate, the reader.
  * 7. _mcp_enter: a team tool needs 'mcp:team'; the call-log tool list is the earlier list plus the five.
+ * 8. Notes, message and attachment counts are filtered by the submission read (four whole lines pinned).
+ * 9. Approval-page version 4 is reserved for the team wording (pm_comments 007dc7dc on BACKLOG-4276): no migration but a
+ *    later BACKLOG-4276 one that refuses unless the page is 3 may set mcp_settings.notice_version to 4 or more.
  */
 import { readdirSync, readFileSync, existsSync, statSync } from 'fs';
 import { join } from 'path';
@@ -37,6 +40,13 @@ const flat = (s: string): string =>
     .replace(/--[^\n]*/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+// the line directly above `CREATE OR REPLACE FUNCTION public.<fn>(`
+const lineBefore = (fn: string): string => {
+  const lines = MIG.split('\n');
+  const i = lines.findIndex((l) => l.startsWith(`CREATE OR REPLACE FUNCTION public.${fn}(`));
+  expect(i).toBeGreaterThan(0);
+  return lines[i - 1];
+};
 const grantsTo = (fn: string): string[] =>
   [...MIG.matchAll(new RegExp(`GRANT EXECUTE ON FUNCTION public\\.${fn}\\([^)]*\\) TO ([\\w, ]+);`, 'g'))].map((m) => m[1]);
 
@@ -63,9 +73,17 @@ describe('BACKLOG-4276 T2 migration 20261220160000', () => {
     for (const [tool, fn] of TOOLS) {
       expect(grantsTo(fn)).toEqual(['anon']);
       expect(MIG).toContain(`-- Intentionally callable by anon: MCP tool call ${tool} from the broker portal server`);
+      expect(lineBefore(fn)).toMatch(/^-- Intentionally callable by anon: \S/);
       expect(stmt(fn).split('\n')[1]).toBe("RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$");
     }
     expect(grantsTo('mcp_team_access')).toEqual(['anon']);
+    // the Migration Grants Check needs the marker on every function granted to anon, mcp_team_access included
+    expect(lineBefore('mcp_team_access')).toBe(
+      '-- Intentionally callable by anon: the broker portal server asks whether a connection is a team connection for its tool list (portal secret and token checked inside)',
+    );
+    const anonGranted = [...MIG.matchAll(/GRANT EXECUTE ON FUNCTION public\.(\w+)\([^)]*\) TO anon;/g)].map((m) => m[1]).sort();
+    expect(anonGranted).toEqual(['mcp_team_access', ...TOOLS.map(([, fn]) => fn)].sort());
+    for (const fn of anonGranted) expect(lineBefore(fn)).toMatch(/^-- Intentionally callable by anon: \S/);
     for (const r of READERS) expect(grantsTo(r)).toEqual(['postgres']);
     expect(grantsTo('_mcp_team_org')).toEqual(['mcp_reader']);
     expect(grantsTo('_mcp_team_visible')).toEqual(['mcp_reader']);
@@ -165,6 +183,22 @@ describe('BACKLOG-4276 T2 migration 20261220160000', () => {
     expect(pos[1]).toBeGreaterThan(pos[0]);
     expect(pos[2]).toBeGreaterThan(pos[1]);
     expect(g).toContain("PERFORM set_config('transaction_read_only', 'on', true);");
+    // the brokerage it goes on with is the one the rule returned, never the one asked for
+    expect(g.split('\n').filter((l) => l === "  v_org := (v_o ->> 'organization_id')::uuid;")).toHaveLength(1);
+    expect(g.split('v_org :=')).toHaveLength(2);
+  });
+
+  it('notes, message count and attachment count are those of the submission read', () => {
+    const s = stmt('_mcp_r_team_submission');
+    const lines = s.split('\n');
+    for (const l of [
+      "           'message_count', (SELECT count(*) FROM public.submission_messages m WHERE m.submission_id = s.id),       /*COUNT:messages*/",
+      "           'attachment_count', (SELECT count(*) FROM public.submission_attachments a WHERE a.submission_id = s.id), /*COUNT:attachments*/",
+      "           'notes_total', (SELECT count(*) FROM public.submission_comments k WHERE k.submission_id = s.id),",
+      '                WHERE k.submission_id = s.id',
+    ])
+      expect([l.trim(), lines.filter((x) => x === l).length]).toEqual([l.trim(), 1]);
+    expect(s.split('.submission_id = s.id')).toHaveLength(5);
   });
 
   it.each(TOOLS)('tool %s (%s): secret, its own name at _mcp_enter, version, arguments, the gate, the reader', (tool, fn) => {
@@ -191,6 +225,12 @@ describe('BACKLOG-4276 T2 migration 20261220160000', () => {
     );
     expect(e).toContain("ELSE (c.scope IN ('mcp:read', 'mcp:todos') OR p_tool = 'get_status') END;");
     expect(stmt('_mcp_team_min_notice').split('\n')[2]).toBe('  SELECT 4');
+    // the comparison itself, whole line: a lowered gate (e.g. min_notice() - 1) is red here, not only in the 4284 tripwire
+    const conn = stmt('_mcp_conn_team').split('\n');
+    expect(
+      conn.filter((l) => l === '                    AND c.notice_version >= public._mcp_team_min_notice())                         /*TEAMCONN:version*/'),
+    ).toHaveLength(1);
+    expect(MIG.split('c.notice_version >=')).toHaveLength(2);
     expect(MIG).not.toMatch(/UPDATE\s+public\.mcp_settings/);
   });
 
@@ -210,5 +250,76 @@ describe('BACKLOG-4276 T2 migration 20261220160000', () => {
     const after = [...MIG.slice(i, MIG.indexOf(';', i)).matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
     expect(after).toEqual([...before, ...TOOLS.map(([t]) => t)]);
     expect(MIG).toContain('ALTER TABLE public.mcp_call_log ADD COLUMN organization_id uuid NULL;');
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ approval-page version 4
+// Claims on record (pm_comments 007dc7dc on BACKLOG-4276): 4 = BACKLOG-4276 PR-3 team wording; 5 = BACKLOG-4275
+// attachments; each bump refuses unless the page is the version before it. Team tools open at 4 (_mcp_team_min_notice),
+// so a bump to 4 or more that is not the team-wording migration would open them without the team wording. The version-5
+// migration has to be added below by name when it exists, and its page has to keep the team paragraph.
+type Bump = { file: string; value: string };
+const settingsVersionWrites = (file: string, text: string): Bump[] => {
+  const code = text
+    .split('\n')
+    .filter((l) => !l.trim().startsWith('--'))
+    .join('\n');
+  const out: Bump[] = [];
+  for (const m of code.matchAll(/UPDATE\s+public\.mcp_settings\b[^;]*?\bSET\b([^;]*?)(?:\bWHERE\b[^;]*)?;/gi))
+    for (const a of m[1].matchAll(/\bnotice_version\s*=\s*([^,;]+?)\s*(?:,|$)/gi)) out.push({ file, value: a[1].trim() });
+  for (const m of code.matchAll(/INSERT\s+INTO\s+public\.mcp_settings\s*\(([^)]*)\)/gi))
+    if (/\bnotice_version\b/i.test(m[1])) out.push({ file, value: '(insert)' });
+  for (const m of code.matchAll(/ALTER\s+TABLE\s+(?:ONLY\s+)?public\.mcp_settings\b[^;]*?\bnotice_version\b[^;]*?\bSET\s+DEFAULT\s+([^;\s,]+)/gi))
+    out.push({ file, value: m[1] });
+  return out;
+};
+const versionProblems = (file: string, text: string): string[] =>
+  settingsVersionWrites(file, text)
+    .filter((b) => !(/^\d+$/.test(b.value) && Number(b.value) < 4))
+    .filter(
+      (b) =>
+        !(
+          file.slice(0, 14) > V &&
+          file.includes('_backlog_4276_') &&
+          b.value === '4' &&
+          /notice_version[^;]{0,160}?IS DISTINCT FROM 3\b/.test(text)
+        ),
+    )
+    .map((b) => `${b.file}: sets mcp_settings.notice_version to ${b.value}`);
+
+describe('approval-page version 4 is the team wording (claim 007dc7dc)', () => {
+  const files = readdirSync(join(REPO, 'supabase/migrations'))
+    .filter((f) => f.endsWith('.sql'))
+    .sort();
+
+  it('finds the bumps that exist (2 and 3), so an empty result means something', () => {
+    const all = files.flatMap((f) => settingsVersionWrites(f, read(`supabase/migrations/${f}`)));
+    expect(all).toEqual([
+      { file: '20261123150000_backlog_4263_ai_approval_notice_2.sql', value: '2' },
+      { file: '20261217120000_backlog_4284_templates_consent_gate.sql', value: '3' },
+    ]);
+  });
+
+  it('no migration sets mcp_settings.notice_version to 4 or more, except a later BACKLOG-4276 one that refuses unless 3', () => {
+    expect(files.flatMap((f) => versionProblems(f, read(`supabase/migrations/${f}`)))).toEqual([]);
+  });
+
+  it('the rule fires on planted text', () => {
+    const later = '20261230100000_backlog_4275_attachments.sql';
+    const team = '20261230100000_backlog_4276_team_wording.sql';
+    const guard = 'IF (SELECT s.notice_version FROM public.mcp_settings s WHERE s.id) IS DISTINCT FROM 3 THEN RAISE EXCEPTION; END IF;\n';
+    const bump = (v: string): string => `UPDATE public.mcp_settings s SET notice_version = ${v}, updated_at = now() WHERE s.id;\n`;
+    expect(versionProblems(later, guard + bump('4'))).toHaveLength(1);
+    expect(versionProblems(later, bump('5'))).toHaveLength(1);
+    expect(versionProblems(later, bump('notice_version + 1'))).toHaveLength(1);
+    expect(versionProblems(later, 'UPDATE public.mcp_settings SET notice_version=4 WHERE id;')).toHaveLength(1);
+    expect(versionProblems(later, 'ALTER TABLE public.mcp_settings ALTER COLUMN notice_version SET DEFAULT 4;')).toHaveLength(1);
+    expect(versionProblems(later, 'INSERT INTO public.mcp_settings (id, notice_version) VALUES (true, 4);')).toHaveLength(1);
+    expect(versionProblems(team, bump('4'))).toHaveLength(1); // no refuse-unless-3 guard
+    expect(versionProblems(team, guard + bump('5'))).toHaveLength(1);
+    expect(versionProblems('20261201100000_backlog_4276_old.sql', guard + bump('4'))).toHaveLength(1); // not later than T2
+    expect(versionProblems(team, guard + bump('4'))).toEqual([]);
+    expect(versionProblems(later, bump('3'))).toEqual([]);
+    expect(versionProblems(later, '-- UPDATE public.mcp_settings s SET notice_version = 4 WHERE s.id;')).toEqual([]);
   });
 });

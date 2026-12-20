@@ -4,6 +4,29 @@
 -- a brokerage (then both stay and a NOTICE says so: log rows are kept), deletes the ledger row.
 -- Pre-check: every body is the one 20261220160000 wrote; no later version in the ledger. Else nothing changes.
 -- One transaction. lock_timeout 3s first; the call log is locked before the pre-check.
+--
+-- RE-APPLYING 20261220160000 AFTER A ROLLBACK THAT KEPT THE CALL-LOG ROWS (the NOTICE above was raised):
+-- the migration's pre-check refuses ('mcp_call_log_tool_check is not the 20261217100000 list', 'mcp_call_log.organization_id
+-- already present') and changes nothing. This rollback cannot be run again to finish the job: its pre-check refuses
+-- once the functions are gone. The earlier tool list cannot come back while any row names a team tool, so:
+--   1. Count them:  SELECT count(*) FROM public.mcp_call_log l
+--                    WHERE l.tool IN ('list_team_brokerages', 'list_team_submissions', 'get_team_submission', 'list_missing_items', 'team_report') OR l.organization_id IS NOT NULL;
+--   2. Those rows are the record of team calls. Deleting them needs the owner's go; copy them out first if they are
+--      to be kept. Without that go, do not re-apply; the wider list and the column stay as they are.
+--   3. With the go, in ONE transaction (lock_timeout first, then the lock, then the DELETE, then the table back):
+--        SET LOCAL lock_timeout = '3s';
+--        LOCK TABLE public.mcp_call_log IN ACCESS EXCLUSIVE MODE;
+--        DELETE FROM public.mcp_call_log l WHERE l.tool IN ('list_team_brokerages', 'list_team_submissions', 'get_team_submission', 'list_missing_items', 'team_report') OR l.organization_id IS NOT NULL;
+--        ALTER TABLE public.mcp_call_log DROP CONSTRAINT mcp_call_log_tool_check;
+--        ALTER TABLE public.mcp_call_log ADD CONSTRAINT mcp_call_log_tool_check
+--        CHECK (tool IS NULL OR tool IN ('get_status', 'list_deals', 'get_deal', 'get_deal_checklists', 'list_all_deals',
+--                                        'update_todo', 'add_todo', 'remove_todo', 'restore_todo', 'find_people',
+--                                        'list_todos', 'list_deal_messages', 'get_message', 'list_checklist_templates',
+--                                        'attach_template'));
+--        ALTER TABLE public.mcp_call_log DROP COLUMN organization_id;
+--      then COMMIT.
+--   4. Apply apply-20261220160000.sql as usual: its pre-check now passes.
+--
 SET LOCAL lock_timeout = '3s';
 LOCK TABLE public.mcp_call_log IN ACCESS EXCLUSIVE MODE;   /*RB:lock*/
 DO $pre4276t2rb$
