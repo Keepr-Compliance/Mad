@@ -73,6 +73,19 @@ def blank(sql):
     return _BLANK.sub(lambda m: ' ' * len(m.group(0)), sql)
 
 
+def _depth0(s):
+    """s with every parenthesised part removed (the text at the outer level)"""
+    out, d = [], 0
+    for c in s:
+        if c == '(':
+            d += 1
+        elif c == ')':
+            d -= 1
+        elif d == 0:
+            out.append(c)
+    return ''.join(out)
+
+
 def enclosing_call(t, pos):
     """Name of the function whose argument list directly contains pos (no other parenthesis between), else None."""
     depth = 0
@@ -84,6 +97,9 @@ def enclosing_call(t, pos):
             depth += 1
         elif c == '(':
             if depth == 0:
+                # an aggregate's ORDER BY (string_agg(x, ',' ORDER BY col)) holds sort keys, not arguments
+                if re.search(r'(?i)\bORDER\s+BY\b', _depth0(t[i + 1:pos])):
+                    return None
                 m = re.search(r'([A-Za-z_][A-Za-z0-9_.]*)\s*$', t[max(0, i - 200):i])
                 return m.group(1).split('.')[-1].lower() if m else None
             depth -= 1
@@ -185,13 +201,9 @@ SCOPE_FROM = '20261220130000'   # migrations from this version on (earlier ones 
 STRICT_PREFIXES = ('supabase/tests/backlog-4271-sw/harness-x3-', 'supabase/tests/backlog-4271-sw/rollback-20261220130000',
                    'supabase/tests/backlog-4271-sw/apply-20261220130000')
 # path (relative to the repo) -> reason. A "char" finding in a listed file is reported, not failed. Every entry is a file
-# that was already sent; it is never edited here.
-_4265_ORDER = ('already sent (BACKLOG-4265); a false positive: d.defaclobjtype is in the ORDER BY of string_agg(...), not '
-               'an argument, so it is never concatenated')
-ALLOW = {'supabase/tests/backlog-4265/harness-4265-fixtures.sql': _4265_ORDER,
-         'supabase/tests/backlog-4265/harness-4265-structure.sql': _4265_ORDER,
-         'supabase/tests/backlog-4265/harness-4265.sql': _4265_ORDER,
-         'supabase/tests/backlog-4265/lib/helpers.sql': _4265_ORDER}
+# that was already sent; it is never edited here. Empty: the four backlog-4265 lines first found (d.defaclobjtype in the
+# ORDER BY of string_agg) were a false positive of the rule and the rule now reads an aggregate's ORDER BY as sort keys.
+ALLOW = {}
 
 
 def scope_files():
@@ -243,6 +255,9 @@ def selftest(green_ok=False):
              ('a "char" column compared with a literal', "SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgenabled = 'O';\n", False),
              ('a "char" column in jsonb_build_object', "SELECT jsonb_build_object('v', p.provolatile) FROM pg_catalog.pg_proc p;\n", False),
              ('a concatenation only in a comment', "-- x || p.provolatile\nSELECT 1;\n", False),
+             ('a "char" column in an aggregate ORDER BY (the backlog-4265 line)',
+              "SELECT string_agg(d.defaclrole::regrole::text, '|' ORDER BY d.defaclnamespace, d.defaclobjtype) FROM pg_catalog.pg_default_acl d;\n", False),
+             ('a "char" column as a string_agg argument', "SELECT string_agg(d.defaclobjtype, '|') FROM pg_catalog.pg_default_acl d;\n", True),
              ('a concatenation only in a string literal', "SELECT 'x || p.provolatile';\n", False)]
     if green_ok:
         cases[0] = cases[0][:2] + (False,)
