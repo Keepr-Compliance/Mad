@@ -58,11 +58,14 @@ BEGIN
   RETURN pg_temp.tt_raw(fn, k, extra);
 END $h$;
 CREATE FUNCTION pg_temp.q(k text) RETURNS text LANGUAGE sql STABLE AS $h$ SELECT format('%L::uuid', pg_temp.s(k)) $h$;
--- the latest call-log row of connection k
-CREATE FUNCTION pg_temp.lastlog(k text) RETURNS jsonb LANGUAGE sql VOLATILE AS $h$
-  SELECT to_jsonb(x) FROM (SELECT l.tool, l.outcome, l.organization_id = pg_temp.f('OT') AS org_ot, l.organization_id IS NULL AS org_null,
-                                  l.rows_returned FROM public.mcp_call_log l WHERE l.connection_id = pg_temp.f(k) ORDER BY l.id DESC LIMIT 1) x
-$h$;
+-- the latest call-log row of connection k (plpgsql, not sql: mcp_call_log.organization_id is added by the migration later in the call)
+CREATE FUNCTION pg_temp.lastlog(k text) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE v jsonb;
+BEGIN
+  SELECT to_jsonb(x) INTO v FROM (SELECT l.tool, l.outcome, l.organization_id = pg_temp.f('OT') AS org_ot, l.organization_id IS NULL AS org_null,
+                                         l.rows_returned FROM public.mcp_call_log l WHERE l.connection_id = pg_temp.f(k) ORDER BY l.id DESC LIMIT 1) x;
+  RETURN v;
+END $h$;
 CREATE FUNCTION pg_temp.org_counted(o text) RETURNS boolean LANGUAGE sql VOLATILE AS $h$
   SELECT EXISTS (SELECT 1 FROM public.mcp_rate_counters c WHERE c.bucket = 'call_org_team:' || pg_temp.s(o))
 $h$;

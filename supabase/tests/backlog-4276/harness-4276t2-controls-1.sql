@@ -127,12 +127,19 @@ END $h$;
 CREATE FUNCTION pg_temp.setsw(u text, o text, on_ boolean) RETURNS jsonb LANGUAGE sql AS $h$
   SELECT pg_temp.as_user(u, format('SELECT public.set_org_ai_team_tools(%L::uuid, %L::boolean)', pg_temp.s(o), on_))
 $h$;
-CREATE FUNCTION pg_temp.audit_n(o text) RETURNS bigint LANGUAGE sql VOLATILE AS $h$
-  SELECT count(*) FROM public.org_ai_settings_audit a WHERE a.organization_id = pg_temp.f(o)
-$h$;
-CREATE FUNCTION pg_temp.sw(o text) RETURNS boolean LANGUAGE sql VOLATILE AS $h$
-  SELECT s.team_tools_enabled FROM public.org_ai_settings s WHERE s.organization_id = pg_temp.f(o)
-$h$;
+-- plpgsql, not sql: these name tables the migration creates later in the call (a sql body is resolved at CREATE)
+CREATE FUNCTION pg_temp.audit_n(o text) RETURNS bigint LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE n bigint;
+BEGIN
+  SELECT count(*) INTO n FROM public.org_ai_settings_audit a WHERE a.organization_id = pg_temp.f(o);
+  RETURN n;
+END $h$;
+CREATE FUNCTION pg_temp.sw(o text) RETURNS boolean LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE v boolean;
+BEGIN
+  SELECT s.team_tools_enabled INTO v FROM public.org_ai_settings s WHERE s.organization_id = pg_temp.f(o);
+  RETURN v;
+END $h$;
 -- a list of top-level statements, run in order; its answer is 'ok' or the error
 CREATE FUNCTION pg_temp.run(stmts text[]) RETURNS text LANGUAGE plpgsql AS $h$
 DECLARE s text;
@@ -166,11 +173,14 @@ BEGIN
   RETURN pg_temp.tt_raw(fn, k, extra);
 END $h$;
 CREATE FUNCTION pg_temp.q(k text) RETURNS text LANGUAGE sql STABLE AS $h$ SELECT format('%L::uuid', pg_temp.s(k)) $h$;
--- the latest call-log row of connection k
-CREATE FUNCTION pg_temp.lastlog(k text) RETURNS jsonb LANGUAGE sql VOLATILE AS $h$
-  SELECT to_jsonb(x) FROM (SELECT l.tool, l.outcome, l.organization_id = pg_temp.f('OT') AS org_ot, l.organization_id IS NULL AS org_null,
-                                  l.rows_returned FROM public.mcp_call_log l WHERE l.connection_id = pg_temp.f(k) ORDER BY l.id DESC LIMIT 1) x
-$h$;
+-- the latest call-log row of connection k (plpgsql, not sql: mcp_call_log.organization_id is added by the migration later in the call)
+CREATE FUNCTION pg_temp.lastlog(k text) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE v jsonb;
+BEGIN
+  SELECT to_jsonb(x) INTO v FROM (SELECT l.tool, l.outcome, l.organization_id = pg_temp.f('OT') AS org_ot, l.organization_id IS NULL AS org_null,
+                                         l.rows_returned FROM public.mcp_call_log l WHERE l.connection_id = pg_temp.f(k) ORDER BY l.id DESC LIMIT 1) x;
+  RETURN v;
+END $h$;
 CREATE FUNCTION pg_temp.org_counted(o text) RETURNS boolean LANGUAGE sql VOLATILE AS $h$
   SELECT EXISTS (SELECT 1 FROM public.mcp_rate_counters c WHERE c.bucket = 'call_org_team:' || pg_temp.s(o))
 $h$;

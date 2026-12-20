@@ -157,12 +157,19 @@ END $h$;
 CREATE FUNCTION pg_temp.setsw(u text, o text, on_ boolean) RETURNS jsonb LANGUAGE sql AS $h$
   SELECT pg_temp.as_user(u, format('SELECT public.set_org_ai_team_tools(%L::uuid, %L::boolean)', pg_temp.s(o), on_))
 $h$;
-CREATE FUNCTION pg_temp.audit_n(o text) RETURNS bigint LANGUAGE sql VOLATILE AS $h$
-  SELECT count(*) FROM public.org_ai_settings_audit a WHERE a.organization_id = pg_temp.f(o)
-$h$;
-CREATE FUNCTION pg_temp.sw(o text) RETURNS boolean LANGUAGE sql VOLATILE AS $h$
-  SELECT s.team_tools_enabled FROM public.org_ai_settings s WHERE s.organization_id = pg_temp.f(o)
-$h$;
+-- plpgsql, not sql: these name tables the migration creates later in the call (a sql body is resolved at CREATE)
+CREATE FUNCTION pg_temp.audit_n(o text) RETURNS bigint LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE n bigint;
+BEGIN
+  SELECT count(*) INTO n FROM public.org_ai_settings_audit a WHERE a.organization_id = pg_temp.f(o);
+  RETURN n;
+END $h$;
+CREATE FUNCTION pg_temp.sw(o text) RETURNS boolean LANGUAGE plpgsql VOLATILE AS $h$
+DECLARE v boolean;
+BEGIN
+  SELECT s.team_tools_enabled INTO v FROM public.org_ai_settings s WHERE s.organization_id = pg_temp.f(o);
+  RETURN v;
+END $h$;
 -- a list of top-level statements, run in order; its answer is 'ok' or the error
 CREATE FUNCTION pg_temp.run(stmts text[]) RETURNS text LANGUAGE plpgsql AS $h$
 DECLARE s text;
