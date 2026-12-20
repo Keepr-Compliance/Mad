@@ -87,7 +87,21 @@ describe('BACKLOG-4271 X3: migration 20261220130000', () => {
     expect(MIG).toContain('AND x.indisvalid AND x.indisready');
   });
 
-  it('NOT NULL, then the index on live links, then the reader; lock_timeout first and ANALYZE last', () => {
+  it('the post-check compares the reader metadata with the pre-check read, and recounts keys under the lock', () => {
+    const post = MIG.slice(MIG.indexOf('DO $post4271x3$'), MIG.indexOf('$post4271x3$;'));
+    const meta =
+      "jsonb_build_object('proconfig', to_jsonb(p.proconfig), 'proowner', p.proowner::regrole::text,\n" +
+      "           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile, 'prosecdef', p.prosecdef)";
+    // the same expression is read into the pre-check's setting and compared, whole, in the post-check
+    once(MIG.slice(MIG.indexOf('DO $pre4271x3$'), MIG.indexOf('$pre4271x3$;')), `SELECT ${meta}\n    INTO meta FROM`);
+    once(post, `AND ${meta} = pre\n`);
+    expect(post).toContain("DECLARE pre jsonb := nullif(current_setting('keepr.m20261220130000_pre', true), '')::jsonb;");
+    expect(post).toContain("('pre_read', pre IS NOT NULL),");
+    expect(post).toContain('WHERE l.sort_at IS NULL OR l.sort_at <> coalesce(m.sent_at, m.received_at, m.created_at)) = 0),');
+    expect(post).toContain("RAISE EXCEPTION 'POST-CHECK 20261220130000 FAILED: % (index %)', bad, idxdef;");
+  });
+
+  it('NOT NULL, then the index on live links, then the reader; lock_timeout first; no ANALYZE in the transaction', () => {
     expect(firstStatement(MIG)).toBe("SET LOCAL lock_timeout = '3s';");
     const nn = MIG.indexOf('ALTER TABLE public.cloud_message_links ALTER COLUMN sort_at SET NOT NULL;\n');
     const ix = MIG.indexOf(
@@ -97,7 +111,9 @@ describe('BACKLOG-4271 X3: migration 20261220130000', () => {
     expect(nn).toBeGreaterThan(0);
     expect(ix).toBeGreaterThan(nn);
     expect(rd).toBeGreaterThan(ix);
-    expect(MIG.trimEnd().endsWith('ANALYZE public.cloud_message_links;')).toBe(true);
+    expect(MIG.trimEnd().endsWith('$post4271x3$;')).toBe(true);
+    // ANALYZE is named only in the header comment, as the statement to run after commit
+    expect(MIG.split('\n').filter((l) => /ANALYZE/.test(l) && !l.startsWith('--'))).toEqual([]);
     expect(MIG).not.toMatch(/CONCURRENTLY/);
   });
 
@@ -118,9 +134,12 @@ describe('BACKLOG-4271 X3: migration 20261220130000', () => {
     expect(pre).toContain("WHERE m.version = '20261220130000') THEN");
     expect(pre).toContain(`IS DISTINCT FROM '${WRITER_110000_MD5}:true' THEN`);
     expect(pre).toContain("t.tgname = 'cloud_messages_sort_at_upd' AND t.tgenabled = 'O'");
-    expect(pre).toContain('FROM public.cloud_message_links l WHERE l.sort_at IS NULL;');
-    // the key check excludes NULL (<>), so the NULL check and the key check each carry their own refusal
-    expect(pre).toContain('WHERE l.sort_at <> coalesce(m.sent_at, m.received_at, m.created_at);');
+    // each count is followed by its own refusal; the key check excludes NULL (<>), so each carries its own
+    once(pre, "  SELECT count(*) INTO n FROM public.cloud_message_links l WHERE l.sort_at IS NULL;\n  IF n <> 0 THEN\n" +
+              "    bad := bad || (n || ' links with sort_at NULL');\n  END IF;\n");
+    once(pre, "   WHERE l.sort_at <> coalesce(m.sent_at, m.received_at, m.created_at);\n  IF n <> 0 THEN\n" +
+              "    bad := bad || (n || ' links whose sort_at differs from their message''s key');\n  END IF;\n");
+    once(pre, "  IF cardinality(bad) > 0 THEN\n    RAISE EXCEPTION 'MIGRATION 20261220130000 REFUSED, nothing changed: %', bad;\n  END IF;\n");
     expect(pre).toContain(`IS DISTINCT FROM '${BASE_MD5}:true:s:mcp_reader' THEN`);
     expect(pre).toContain(`pg_catalog.to_regclass('public.${IDX}') IS NOT NULL THEN`);
     expect(pre).toContain("RAISE EXCEPTION 'MIGRATION 20261220130000 REFUSED, nothing changed: %', bad;");

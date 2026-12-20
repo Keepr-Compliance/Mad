@@ -1010,7 +1010,7 @@ for f in MIGS:
     state['ledger'].add(v)
     per[v]['state'] = json.loads(json.dumps(state, default=lambda o: C(o) if isinstance(o, set) else o))
 
-assert set(stmt_kinds) <= {'DO', 'SET', 'INSERT', 'SELECT', 'COMMENT', 'LOCK', 'ANALYZE'}, stmt_kinds
+assert set(stmt_kinds) <= {'DO', 'SET', 'INSERT', 'SELECT', 'COMMENT', 'LOCK'}, stmt_kinds
 for t, x in state['tables'].items():
     assert not any('ALL' in p for p in x['privs'].values()), ('a created table keeps default grants; the check would rest on default privileges', t, x['privs'])
 

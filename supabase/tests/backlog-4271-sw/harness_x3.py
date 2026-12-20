@@ -14,6 +14,7 @@ import re
 md5 = lambda s: hashlib.md5(s.encode('utf-8')).hexdigest()
 
 RESULT = 'M4271X3_RESULT'
+TIE_STATUSES = ['applied'] * 52 + ['applied', 'applied', 'tomb:removed']   # D1 and D2 (26 rows each), the scope writer's 2 rows, the tombstone
 TIE_LIMIT = 4          # page size of the parity walks: page boundaries fall inside the fixture's ties
 VOL_MSGS = 10500       # the volume fixture: messages in the large deal (ties of three: sent_at = base + (g / 3) minutes)
 BLOCK_BOUND = 200      # L-C1
@@ -286,20 +287,39 @@ BEGIN
    WHERE x.indexrelid = pg_catalog.to_regclass('public.__IDX__');
   RETURN jsonb_build_object('pass', coalesce(d = __IDXDEF__ AND s = '__SHAPE__', false), 'indexdef', d, 'shape', s);
 END $h$;
--- DB-post: sort_at is NOT NULL and a link insert with sort_at NULL is refused (23502)
+-- DB-post: sort_at is NOT NULL and a link insert with sort_at NULL is refused (23502). The probe link is on a message
+-- inserted here and linked nowhere (DIRECT INSERTS, labelled: no writer emits a NULL key), so no unique or foreign key
+-- refusal is possible: on a nullable column the insert succeeds ('inserted'), on NOT NULL it answers 23502.
 CREATE FUNCTION pg_temp.x3_dbpost() RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE v_err text := 'none'; v_nn boolean;
+DECLARE v_err text := 'none'; v_nn boolean; v_msg uuid;
 BEGIN
   SELECT a.attnotnull INTO v_nn FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.cloud_message_links'::regclass AND a.attname = 'sort_at';
+  INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, channel, direction, subject, body_text, version)
+  VALUES (pg_temp.f('A'), pg_temp.f('IA'), 'email', 'x3_probe_' || md5(clock_timestamp()::text), 'email', 'inbound', 'Probe', 'Probe', 1)
+  RETURNING id INTO v_msg;
   BEGIN
     INSERT INTO public.cloud_message_links (owner_user_id, cloud_message_id, cloud_deal_id, content_hash, version, sort_at)
-    SELECT pg_temp.f('A'), m.id, pg_temp.f('D2'), repeat('a', 64), 1, NULL
-      FROM public.cloud_messages m WHERE m.owner_user_id = pg_temp.f('A') AND m.local_message_id = 'x3_gone';   /* a direct insert: no writer emits NULL */
+    VALUES (pg_temp.f('A'), v_msg, pg_temp.f('D1'), repeat('a', 64), 1, NULL);
     v_err := 'inserted';
   EXCEPTION WHEN OTHERS THEN
     v_err := SQLSTATE;
   END;
   RETURN jsonb_build_object('pass', coalesce(v_nn AND v_err = '23502', false), 'not_null', v_nn, 'null_insert', v_err);
+END $h$;
+-- one call of the REAL reader on the large deal, with this transaction's block counters around it (fetched includes hit)
+CREATE FUNCTION pg_temp.x3_counted(p_cursor text, p_n int) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE t0 timestamptz; v jsonb; b0 bigint[]; b1 bigint[]; rels oid[] := ARRAY['public.cloud_message_links'::regclass, pg_catalog.to_regclass('public.__IDX__'), 'public.cloud_messages'::regclass];
+BEGIN
+  SELECT array_agg(pg_catalog.pg_stat_get_xact_blocks_fetched(o) ORDER BY n) || array_agg(pg_catalog.pg_stat_get_xact_blocks_hit(o) ORDER BY n)
+    INTO b0 FROM unnest(rels) WITH ORDINALITY u(o, n);
+  t0 := clock_timestamp();
+  v := pg_temp.x3_page(pg_temp.f('DB'), NULL, false, 20, p_cursor);
+  SELECT array_agg(pg_catalog.pg_stat_get_xact_blocks_fetched(o) ORDER BY n) || array_agg(pg_catalog.pg_stat_get_xact_blocks_hit(o) ORDER BY n)
+    INTO b1 FROM unnest(rels) WITH ORDINALITY u(o, n);
+  RETURN jsonb_build_object('call', p_n, 'page', CASE WHEN p_cursor IS NULL THEN 'first' ELSE 'deep' END,
+    'ms', round(extract(epoch FROM clock_timestamp() - t0) * 1000, 2), 'rows', jsonb_array_length(coalesce(v -> 'messages', '[]'::jsonb)),
+    'links_fetched', b1[1] - b0[1], 'index_fetched', b1[2] - b0[2], 'messages_fetched', b1[3] - b0[3],
+    'links_hit', b1[4] - b0[4], 'index_hit', b1[5] - b0[5], 'messages_hit', b1[6] - b0[6]);
 END $h$;
 -- the state a refused X3 apply must leave untouched
 CREATE FUNCTION pg_temp.x3_state() RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -362,6 +382,8 @@ DECLARE
   v_mut text;
   v_q text := __QUERY__;
   v_res text;
+  v_text text;
+  i int;
   e_state text; e_msg text; e_ctx text; e_tab text; e_col text; e_con text;
 BEGIN
   r := r || jsonb_build_object('db', jsonb_build_object(
@@ -403,7 +425,8 @@ $stage4271x3$;
 """
 
 FX_TIES = """      r := r || jsonb_build_object('ties', pg_temp.x3_ties());
-      IF (r -> 'ties' -> 'keys') IS DISTINCT FROM '{"links": 52, "null": 0, "mismatch": 0}'::jsonb THEN
+      IF (r -> 'ties' -> 'keys') IS DISTINCT FROM '{"links": 52, "null": 0, "mismatch": 0}'::jsonb
+         OR (r -> 'ties' -> 'statuses') IS DISTINCT FROM '__TIE_STATUSES__'::jsonb THEN
         RAISE EXCEPTION 'TIE FIXTURE not as built: %', r -> 'ties';
       END IF;"""
 FX_VOLUME = """      r := r || jsonb_build_object('volume', pg_temp.x3_volume());"""
@@ -458,34 +481,61 @@ def apply_block(G, mig):
 """
 
 
-def mutant_body(G, name, check_body, expect='CAUGHT'):
-    """install one X3 mutant inside the unit, prove it applied (read back), run the check, read the verdict"""
-    kind, text, want = G.x3_mutants()[name]
+def mutant_body(G, name, check_body, caught, missed, expect='CAUGHT'):
+    """install one X3 mutant inside the unit, prove it applied, run the check, read the verdict.
+    caught / missed: SQL conditions on v_out (and v_res) that name the EXPECTED answer of each outcome; any other answer
+    (a unit error, a lock timeout, a syntax error, a refusal of another kind) reads NO RESULT, never CAUGHT."""
+    kind, text, frag = G.x3_mutants()[name]
     assert '$x3mut$' not in text
     if kind == 'reader':
         install = f"      EXECUTE $x3mut${G.as_reader_owner(text)}$x3mut$;\n"
-        probe = f"(SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{G.READER_SIG}'))"
         bd = text[text.index('AS $fn$') + len('AS $fn$'):text.index('$fn$', text.index('AS $fn$') + len('AS $fn$'))]
-        want = md5(bd)
-        q = f"      v_q := {G.q(row_query(bd))};\n"
+        applied = (f"(SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{G.READER_SIG}'))"
+                   f" = '{md5(bd)}'")
+        shown = f"(SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{G.READER_SIG}'))"
+        install += f"      v_q := {G.q(row_query(bd))};\n"
     elif kind == 'index':
         install = f"      EXECUTE $x3mut$DROP INDEX public.{G.IDX};\n{text}$x3mut$;\n"
-        probe = "(pg_temp.x3_idx() ->> 'shape')"
-        q = ''
-    else:  # migration: the probe is the md5 of the text run (the run itself is the control)
-        install = ''
-        probe = f"'{md5(text)}'"
-        want = md5(text)
-        q = f"      v_res := pg_temp.x3_try($x3mut${text}$x3mut$);\n" if name == 'migration_no_not_null' else ''
-    return f"""{install}{q}      v_mut := {probe};
-      IF v_mut IS DISTINCT FROM '{want}' THEN
+        applied = f"(pg_temp.x3_idx() ->> 'shape') = '{frag}'"
+        shown = "(pg_temp.x3_idx() ->> 'shape')"
+    else:  # migration: the text run is read back: its md5 is the mutant's, not the build's, and the removed part is absent
+        install = f"      v_text := $x3mut${text}$x3mut$;\n"
+        assert md5(text) != md5(G.x3_migration())
+        applied = (f"md5(v_text) = '{md5(text)}' AND md5(v_text) <> '{md5(G.x3_migration())}' "
+                   f"AND strpos(v_text, {G.q(frag.strip())}) = 0")
+        shown = "md5(v_text)"
+    return f"""{install}      v_mut := {shown};
+      IF NOT coalesce({applied}, false) THEN
         v_out := jsonb_build_object('verdict', 'NO RESULT', 'why', 'mutation not applied', 'read_back', v_mut);
       ELSE
 {check_body}
         v_out := v_out || jsonb_build_object('mutation', 'MUTATION APPLIED {name} ' || v_mut, 'expected', '{expect}',
                                              'verdict', CASE WHEN v_out ? 'unit_error' THEN 'NO RESULT'
-                                                             WHEN v_out ->> 'pass' = 'false' THEN 'CAUGHT' ELSE 'MISSED' END);
+                                                             WHEN coalesce({caught}, false) THEN 'CAUGHT'
+                                                             WHEN coalesce({missed}, false) THEN 'MISSED'
+                                                             ELSE 'NO RESULT' END);
       END IF;"""
+
+
+# the expected answer of each control when its mutant is caught (anything else that is not a pass is NO RESULT)
+C_LC4 = "jsonb_typeof(v_out -> 'first_diff') = 'object'"
+C_IDX = "(v_out ->> 'shape') = 'cloud_deal_id:0,sort_at:3,cloud_message_id:0'"
+C_LC1 = ("(NOT EXISTS (SELECT 1 FROM jsonb_each(v_out -> 'cases') c WHERE c.value ? 'error') "
+         "AND EXISTS (SELECT 1 FROM jsonb_each(v_out -> 'cases') c WHERE (c.value ->> 'sort_node')::boolean "
+         "OR NOT (c.value ->> 'uses_index')::boolean OR (c.value ->> 'blocks')::bigint >= __BOUND__))")
+C_LC2 = ("(NOT (v_out -> 'modes' -> 'custom' -> 'page1' ? 'error') AND NOT (v_out -> 'modes' -> 'custom' -> 'deep' ? 'error') "
+         "AND (v_out -> 'modes' -> 'custom' -> 'deep' ->> 'rows')::bigint > 0 "
+         "AND coalesce(v_out -> 'modes' -> 'custom' -> 'deep' ->> 'index_cond', '') NOT LIKE '%cloud_message_id%')")
+PASS = "(v_out ->> 'pass') = 'true'"
+PASS_CUSTOM = "(v_out ->> 'pass_custom') = 'true'"
+
+
+REPEAT = 8
+REPEAT_BODY = """      v_out := jsonb_build_object('calls', '[]'::jsonb, 'plan_cache_mode', current_setting('plan_cache_mode'));
+      v_res := pg_temp.x3_cursor_at(pg_temp.f('DB'), __DEEP__);
+      FOR i IN 1..__REPEAT__ + 1 LOOP
+        v_out := jsonb_set(v_out, '{calls}', (v_out -> 'calls') || jsonb_build_array(pg_temp.x3_counted(CASE WHEN i <= __REPEAT__ THEN v_res END, i)));
+      END LOOP;""".replace('__DEEP__', str(DEEP_ROW)).replace('__REPEAT__', str(REPEAT))
 
 
 def harness_files(G):
@@ -503,7 +553,8 @@ def harness_files(G):
         return (HEAD.replace('__MODE__', mode).replace('__QUERY__', G.q(q_new)).replace('__WSIG__', G.WRITER_SIG)
                 .replace('__RSIG__', G.READER_SIG).replace('__V1__', G.V1).replace('__V2__', G.V2).replace('__V3__', G.V3)
                 .replace('__IDX__', G.IDX).replace('__WNMD5__', G.WRITER_NEW_MD5).replace('__RMD5__', G.READER_MD5)
-                .replace('__FIXTURES__', '\n'.join(fixtures)))
+                .replace('__FIXTURES__', '\n'.join(fixtures))
+                .replace('__TIE_STATUSES__', '[' + ', '.join(f'"{s}"' for s in TIE_STATUSES) + ']'))
 
     def write(fname, mode, what, locks, fixtures, parts):
         text = (f"""-- {fname} (generated by {G.REL}/gen.py; do not hand-edit)
@@ -556,9 +607,13 @@ def harness_files(G):
     # (c) controls on the build
     write('harness-x3-controls-1.sql', 'controls',
           'Stage (c1) CONTROLS on the build: L-C4 (row parity with tied keys, four listings, page by page, against the '
-          '20261203110000 reader walked before the copy ran), the index definition, DB-post, L-C3 (key parity through the '
+          '20261203110000 reader walked before the copy ran), the index definition, DB-post (and its probe on the nullable '
+          'column before the copy runs: it must insert), L-C3 (key parity through the '
           'real deal writer and scope writer, with X3 applied).', LOCKS_APPLY, [FX_TIES, FX_OLD],
-          [apply_block(G, mig), unit('LC4', "      v_out := pg_temp.x3_lc4(v_old);"), unit('IDX', "      v_out := pg_temp.x3_idx();"),
+          [unit('DBPOST_before_apply', "      v_out := pg_temp.x3_dbpost();\n"
+                                       "      v_out := v_out || jsonb_build_object('pass', (v_out ->> 'null_insert') = 'inserted' AND (v_out ->> 'not_null') = 'false', "
+                                       "'role', 'the DB-post probe on the nullable column: must insert');"),
+           apply_block(G, mig), unit('LC4', "      v_out := pg_temp.x3_lc4(v_old);"), unit('IDX', "      v_out := pg_temp.x3_idx();"),
            unit('DBPOST', "      v_out := pg_temp.x3_dbpost();"), unit('LC3', "      v_out := pg_temp.sw_lc3();")])
     write('harness-x3-controls-2.sql', 'controls',
           f'Stage (c2) CONTROLS on the build, volume fixture: L-C1 (four deal shapes and page 2: the index read, no Sort '
@@ -582,17 +637,18 @@ def harness_files(G):
     # (d) mutation calls: a sentinel of the file's controls on the build first, then each mutant
     lc4 = "        v_out := pg_temp.x3_lc4(v_old);"
     write('harness-x3-mut-1.sql', 'mutants',
-          'Stage (d1) MUTATIONS, parity: L-C4 against reader_id_asc (ORDER BY cloud_message_id ASC) and reader_cursor_le '
-          '(cursor <=); L-C4 and the index definition against index_id_asc (L-C4 is EXPECTED to miss it: Postgres keeps '
+          'Stage (d1) MUTATIONS, parity: L-C4 against reader_id_asc (ORDER BY cloud_message_id ASC), reader_cursor_le '
+          '(cursor <=) and reader_link_id (cursor and order on the link\'s own id); L-C4 and the index definition against index_id_asc (L-C4 is EXPECTED to miss it: Postgres keeps '
           'the ORDER BY whatever the index; the index definition must catch it). Each mutant unit prints MUTATION APPLIED '
           'with the md5 or index shape read back.', LOCKS_APPLY, [FX_TIES, FX_OLD],
           [apply_block(G, mig),
            unit('sentinel_build', "      v_out := jsonb_build_object('LC4', pg_temp.x3_lc4(v_old), 'IDX', pg_temp.x3_idx());\n"
                                   "      v_out := v_out || jsonb_build_object('pass_all', (v_out -> 'LC4' ->> 'pass')::boolean AND (v_out -> 'IDX' ->> 'pass')::boolean);"),
-           unit('LC4_vs_reader_id_asc', mutant_body(G, 'reader_id_asc', lc4)),
-           unit('LC4_vs_reader_cursor_le', mutant_body(G, 'reader_cursor_le', lc4)),
-           unit('LC4_vs_index_id_asc', mutant_body(G, 'index_id_asc', lc4, 'MISSED')),
-           unit('IDX_vs_index_id_asc', mutant_body(G, 'index_id_asc', "        v_out := pg_temp.x3_idx();"))])
+           unit('LC4_vs_reader_id_asc', mutant_body(G, 'reader_id_asc', lc4, C_LC4, PASS)),
+           unit('LC4_vs_reader_cursor_le', mutant_body(G, 'reader_cursor_le', lc4, C_LC4, PASS)),
+           unit('LC4_vs_reader_link_id', mutant_body(G, 'reader_link_id', lc4, C_LC4, PASS)),
+           unit('LC4_vs_index_id_asc', mutant_body(G, 'index_id_asc', lc4, C_LC4, PASS, 'MISSED')),
+           unit('IDX_vs_index_id_asc', mutant_body(G, 'index_id_asc', "        v_out := pg_temp.x3_idx();", C_IDX, PASS))])
     write('harness-x3-mut-2.sql', 'mutants',
           'Stage (d2) MUTATIONS, plans (volume fixture): L-C1 against reader_message_order (ORDER BY the message key) and '
           'index_id_asc (Sort node); L-C2 against reader_message_cursor (cursor on the message columns). The reader '
@@ -600,23 +656,35 @@ def harness_files(G):
           [apply_block(G, mig),
            unit('sentinel_build', "      v_out := jsonb_build_object('LC1', pg_temp.x3_lc1(v_q), 'LC2', pg_temp.x3_lc2(v_q));\n"
                                   "      v_out := v_out || jsonb_build_object('pass_all', (v_out -> 'LC1' ->> 'pass')::boolean AND (v_out -> 'LC2' ->> 'pass_custom')::boolean);"),
-           unit('LC1_vs_reader_message_order', mutant_body(G, 'reader_message_order', "        v_out := pg_temp.x3_lc1(v_q);")),
-           unit('LC1_vs_index_id_asc', mutant_body(G, 'index_id_asc', "        v_out := pg_temp.x3_lc1(v_q);")),
-           unit('LC2_vs_reader_message_cursor', mutant_body(G, 'reader_message_cursor', "        v_out := pg_temp.x3_lc2(v_q);"))])
-    pre_null = lambda m: f"        v_out := pg_temp.x3_pre($x3mut${muts[m][1]}$x3mut$, 'null');"
-    pre_mis = lambda m: f"        v_out := pg_temp.x3_pre($x3mut${muts[m][1]}$x3mut$, 'mismatch');"
+           unit('LC1_vs_reader_message_order', mutant_body(G, 'reader_message_order', "        v_out := pg_temp.x3_lc1(v_q);", C_LC1.replace('__BOUND__', str(BLOCK_BOUND)), PASS)),
+           unit('LC1_vs_index_id_asc', mutant_body(G, 'index_id_asc', "        v_out := pg_temp.x3_lc1(v_q);", C_LC1.replace('__BOUND__', str(BLOCK_BOUND)), PASS)),
+           unit('LC2_vs_reader_message_cursor', mutant_body(G, 'reader_message_cursor', "        v_out := pg_temp.x3_lc2(v_q);", C_LC2, PASS_CUSTOM))])
     write('harness-x3-mut-3.sql', 'mutants',
           'Stage (d3) MUTATIONS, the migration (no copy applied first): DB-post against migration_no_not_null (its own '
           'post-check must raise); the NULL pre-check control against migration_no_null_clause; the mismatch pre-check '
-          'control against migration_no_mismatch_clause. MUTATION APPLIED carries the md5 of the migration text run.',
+          'control against migration_no_mismatch_clause. The mutant text is read back before it runs (its md5 is the mutant\'s, '
+          'not the build\'s, and the removed part is absent); each verdict is keyed on its expected answer (the post-check\'s '
+          'NOT NULL failure; 23502; the migration applying), any other answer reads NO RESULT.',
           LOCKS_APPLY, [FX_TIES],
           [unit('sentinel_build', f"      v_res := pg_temp.x3_try({mig_q});\n"
                                   "      v_out := jsonb_build_object('apply', v_res, 'DBPOST', pg_temp.x3_dbpost());\n"
                                   "      v_out := v_out || jsonb_build_object('pass_all', v_res = 'ok' AND (v_out -> 'DBPOST' ->> 'pass')::boolean);"),
            unit('DBPOST_vs_migration_no_not_null', mutant_body(G, 'migration_no_not_null',
-                "        v_out := CASE WHEN v_res = 'ok' THEN pg_temp.x3_dbpost() ELSE jsonb_build_object('pass', false, 'apply', v_res) END;")),
-           unit('PRE_NULL_vs_migration_no_null_clause', mutant_body(G, 'migration_no_null_clause', pre_null('migration_no_null_clause'))),
-           unit('PRE_MISMATCH_vs_migration_no_mismatch_clause', mutant_body(G, 'migration_no_mismatch_clause', pre_mis('migration_no_mismatch_clause')))])
+                "        v_res := pg_temp.x3_try(v_text);\n"
+                "        v_out := jsonb_build_object('answer', v_res, 'pass', v_res = 'ok' AND (pg_temp.x3_dbpost() ->> 'pass')::boolean);",
+                f"v_res LIKE 'P0001 POST-CHECK {G.V3} FAILED:%sort_at NOT NULL%'", PASS)),
+           unit('PRE_NULL_vs_migration_no_null_clause', mutant_body(G, 'migration_no_null_clause',
+                "        v_out := pg_temp.x3_pre(v_text, 'null');", "(v_out ->> 'answer') LIKE '23502 %'", PASS)),
+           unit('PRE_MISMATCH_vs_migration_no_mismatch_clause', mutant_body(G, 'migration_no_mismatch_clause',
+                "        v_out := pg_temp.x3_pre(v_text, 'mismatch');", "(v_out ->> 'answer') = 'ok'", PASS))])
+    write('harness-x3-reader-repeat.sql', 'measure',
+          f'Stage (e) MEASUREMENT for the sitting, no pass/fail: the REAL reader called {REPEAT} times in this one session on '
+          f'the large deal\'s page after row {DEEP_ROW}, then once on page 1. A plpgsql function caches its plan per session; '
+          'after five calls Postgres may switch to a generic plan, which is the case the OR cursor is open on. Per call: '
+          'milliseconds, rows, and this transaction\'s block counters (fetched, of which hit) on the links table, the new '
+          'index and the messages table. Run it in a FRESH session (the first call of the session must be call 1).',
+          LOCKS_VOL, [FX_VOLUME],
+          [apply_block(G, mig), unit('REPEAT', REPEAT_BODY)])
     out[f'{G.REL}/README-x3.md'] = readme(G, out)
     return out
 
@@ -638,7 +706,20 @@ this list has been sent to any database.
 - Reader: base `{G.READER_MD5}` (the statement 20261203110000 wrote, read from that file and md5-asserted; m2's
   generator and 20261203110000 are not changed), new `{md5(new_body)}`. Migration file md5 `{md5(G.x3_migration())}`.
 - The reader is created as its owner mcp_reader (GRANT CREATE ON SCHEMA / SET ROLE / RESET ROLE / REVOKE), as
-  20261203110000 did; `_mcp_reader_ok` (owner mcp_reader, STABLE, SECURITY DEFINER) is in the post-check.
+  20261203110000 did; `_mcp_reader_ok` (owner mcp_reader, STABLE, SECURITY DEFINER) is in the post-check. The post-check
+  also counts NULL keys and keys off their message again, under the ACCESS EXCLUSIVE lock.
+- ANALYZE is NOT in the migration (it would lengthen the ACCESS EXCLUSIVE window). After the migration (or the apply file)
+  has committed, run on its own: `ANALYZE public.cloud_message_links;`
+
+## Database state each call needs
+
+Every call needs 20261220100000, {G.V1} and {G.V2} applied and kept (the test database's state), {G.V3} absent, and every
+link at its message's key; the head reads that and answers `not_applicable` otherwise. No call applies 100000, 110000 or
+120000. {G.V3} is applied in-call (as a copy, undone by the final RAISE) by structure, controls-1, controls-2, mut-1,
+mut-2 and reader-repeat (in the head, before their units), and inside single units by precheck and mut-3. Fixtures does
+not apply it. The only LANGUAGE sql helper X3 adds is `x3_ids` (it names no table); every X3 helper that names
+`sort_at` or the index is plpgsql, and no top-level statement names the index (gen.py's sql-helper rule checks the
+LANGUAGE sql bodies of every call against the names 20261220100000..20261220130000 create).
 
 ## Send list (hosted test database, `kt-sql`), each one rolled-back call
 
@@ -647,24 +728,30 @@ Needs {G.V1} and {G.V2} committed, {G.V3} not, and every link at its message's k
 
 | Step | File | Expected answer |
 |---|---|---|
-| 1 | `harness-x3-fixtures.sql` | `ties.keys` = 52 links, 0 null, 0 mismatch; `volume` 10,500 messages, 11,520 links, 0 null keys; `old_reader.rows_all` = 25 |
+| 1 | `harness-x3-fixtures.sql` | `ties.keys` = 52 links, 0 null, 0 mismatch, `ties.statuses` = 54 `applied` and `tomb:removed` (else the head raises and every unit reads not_run); `volume` 10,500 messages, 11,520 links, 0 null keys; `old_reader.rows_all` = 25 |
 | 2 | `harness-x3-structure.sql` | `apply` ok; `index.pass` true (else read `index.indexdef`: IDX_DEF is predicted text); S1-S6 without `unit_error`; S5 and S6 `pass` true |
-| 3 | `harness-x3-controls-1.sql` | `LC4`, `IDX`, `DBPOST`, `LC3`: `pass` true |
+| 3 | `harness-x3-controls-1.sql` | `DBPOST_before_apply` (the probe inserts on the nullable column), `LC4`, `IDX`, `DBPOST`, `LC3`: `pass` true |
 | 4 | `harness-x3-controls-2.sql` | `LC1.pass` true; `LC2.pass_custom` true; `LC2.pass_generic`: OPEN (see below) |
 | 5 | `harness-x3-precheck.sql` | `PRE_NULL`, `PRE_MISMATCH`, `PRE_CLEAN_APPLIES`: `pass` true |
-| 6 | `harness-x3-mut-1.sql` | sentinel `pass_all` true; `LC4_vs_reader_id_asc`, `LC4_vs_reader_cursor_le`, `IDX_vs_index_id_asc`: CAUGHT; `LC4_vs_index_id_asc`: MISSED (expected) |
+| 6 | `harness-x3-mut-1.sql` | sentinel `pass_all` true; `LC4_vs_reader_id_asc`, `LC4_vs_reader_cursor_le`, `LC4_vs_reader_link_id`, `IDX_vs_index_id_asc`: CAUGHT; `LC4_vs_index_id_asc`: MISSED (expected) |
 | 7 | `harness-x3-mut-2.sql` | sentinel `pass_all` true; `LC1_vs_reader_message_order`, `LC1_vs_index_id_asc`, `LC2_vs_reader_message_cursor`: CAUGHT |
-| 8 | `harness-x3-mut-3.sql` | sentinel `pass_all` true; `DBPOST_vs_migration_no_not_null`, `PRE_NULL_vs_migration_no_null_clause`, `PRE_MISMATCH_vs_migration_no_mismatch_clause`: CAUGHT |
+| 8 | `harness-x3-mut-3.sql` | sentinel `pass_all` true; `DBPOST_vs_migration_no_not_null` (answer: the post-check's `sort_at NOT NULL` failure), `PRE_NULL_vs_migration_no_null_clause` (answer starts `23502`), `PRE_MISMATCH_vs_migration_no_mismatch_clause` (answer `ok`): CAUGHT |
+| 9 | `harness-x3-reader-repeat.sql` | MEASUREMENT, in a fresh session. Record for each of the {REPEAT} deep calls and the page-1 call: `ms`, `rows` (20), `links_fetched`/`index_fetched`/`messages_fetched` and the `_hit` counts. A jump in fetched blocks from call 6 on (against calls 1-5) is the function switching to a generic plan with the cursor as a Filter; flat counts mean it kept the index cursor. Record `plan_cache_mode` too. |
+
+Every mutant verdict is keyed on the answer its control gives when the mutant is caught. A pass reads MISSED; anything
+else (a unit error, a lock timeout, a syntax error, a refusal of another kind) reads NO RESULT, never CAUGHT. The
+applied-proof is a read-back: the reader's md5 from pg_proc, the index's per-column directions, or (migration mutants)
+the md5 of the text about to run, which must be the mutant's and not the build's, with the removed part absent.
 
 ## Controls
 
 | Control | Asserts | Mutation (file) |
 |---|---|---|
-| L-C4 | the new reader's pages equal the 20261203110000 reader's pages (walked before the copy ran), page by page, on four listings of the tie deal at {TIE_LIMIT} rows a page; not vacuous: every live link listed, at least one page boundary inside a tie | `reader_id_asc`, `reader_cursor_le` (mut-1). `index_id_asc` is NOT caught here: Postgres keeps the ORDER BY whatever the index |
+| L-C4 | the new reader's pages equal the 20261203110000 reader's pages (walked before the copy ran), page by page, on four listings of the tie deal at {TIE_LIMIT} rows a page; not vacuous: every live link listed, at least one page boundary inside a tie | `reader_id_asc`, `reader_cursor_le`, `reader_link_id` (cursor and order on the link's own id) (mut-1). `index_id_asc` is NOT caught here: Postgres keeps the ORDER BY whatever the index |
 | IDX | `pg_get_indexdef` exactly, and per-column directions `{G.IDX_SHAPE}` | `index_id_asc` (mut-1) |
 | L-C1 | deals DB (10,500 links), DS (20), DO (the 500 oldest), DP (500 spread), page 1 and DB page 2, custom and generic plans: the plan reads `{G.IDX}`, has no Sort or Incremental Sort node, fewer than {BLOCK_BOUND} blocks; channel NULL | `reader_message_order`, `index_id_asc` (mut-2) |
 | L-C2 | the page after row {DEEP_ROW}: the cursor is in the index's Index Cond, not its Filter, and blocks within {int(round((DEEP_SLACK - 1) * 100))}% of page 1; custom and generic reported apart | `reader_message_cursor` (mut-2) |
-| DB-post | sort_at NOT NULL; a link insert with sort_at NULL is refused (23502) | `migration_no_not_null` (mut-3): its own post-check raises |
+| DB-post | sort_at NOT NULL; a link insert with sort_at NULL, on a message linked nowhere, is refused (23502). Its own red control: the same probe before the copy runs must insert | `migration_no_not_null` (mut-3): the migration's own post-check raises on `sort_at NOT NULL` |
 | Pre-check (NULL) | one link's sort_at NULL: the copy raises `MIGRATION {G.V3} REFUSED, nothing changed` naming it, and the reader, the NOT NULL, the index and the ledger are as before | `migration_no_null_clause` (mut-3): SET NOT NULL's own 23502 instead of the REFUSED text |
 | Pre-check (key) | one link's sort_at one hour off its message's key: the same refusal | `migration_no_mismatch_clause` (mut-3): the copy applies |
 | L-C3 | PR-B's key parity through the real deal writer and scope writer, re-run with X3 applied | (PR-B's `no_trigger`) |

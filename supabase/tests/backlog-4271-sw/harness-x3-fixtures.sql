@@ -592,20 +592,39 @@ BEGIN
    WHERE x.indexrelid = pg_catalog.to_regclass('public.cloud_message_links_deal_sort_idx');
   RETURN jsonb_build_object('pass', coalesce(d = 'CREATE INDEX cloud_message_links_deal_sort_idx ON public.cloud_message_links USING btree (cloud_deal_id, sort_at DESC, cloud_message_id DESC) WHERE (removed_at IS NULL)' AND s = 'cloud_deal_id:0,sort_at:3,cloud_message_id:3', false), 'indexdef', d, 'shape', s);
 END $h$;
--- DB-post: sort_at is NOT NULL and a link insert with sort_at NULL is refused (23502)
+-- DB-post: sort_at is NOT NULL and a link insert with sort_at NULL is refused (23502). The probe link is on a message
+-- inserted here and linked nowhere (DIRECT INSERTS, labelled: no writer emits a NULL key), so no unique or foreign key
+-- refusal is possible: on a nullable column the insert succeeds ('inserted'), on NOT NULL it answers 23502.
 CREATE FUNCTION pg_temp.x3_dbpost() RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE v_err text := 'none'; v_nn boolean;
+DECLARE v_err text := 'none'; v_nn boolean; v_msg uuid;
 BEGIN
   SELECT a.attnotnull INTO v_nn FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.cloud_message_links'::regclass AND a.attname = 'sort_at';
+  INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, channel, direction, subject, body_text, version)
+  VALUES (pg_temp.f('A'), pg_temp.f('IA'), 'email', 'x3_probe_' || md5(clock_timestamp()::text), 'email', 'inbound', 'Probe', 'Probe', 1)
+  RETURNING id INTO v_msg;
   BEGIN
     INSERT INTO public.cloud_message_links (owner_user_id, cloud_message_id, cloud_deal_id, content_hash, version, sort_at)
-    SELECT pg_temp.f('A'), m.id, pg_temp.f('D2'), repeat('a', 64), 1, NULL
-      FROM public.cloud_messages m WHERE m.owner_user_id = pg_temp.f('A') AND m.local_message_id = 'x3_gone';   /* a direct insert: no writer emits NULL */
+    VALUES (pg_temp.f('A'), v_msg, pg_temp.f('D1'), repeat('a', 64), 1, NULL);
     v_err := 'inserted';
   EXCEPTION WHEN OTHERS THEN
     v_err := SQLSTATE;
   END;
   RETURN jsonb_build_object('pass', coalesce(v_nn AND v_err = '23502', false), 'not_null', v_nn, 'null_insert', v_err);
+END $h$;
+-- one call of the REAL reader on the large deal, with this transaction's block counters around it (fetched includes hit)
+CREATE FUNCTION pg_temp.x3_counted(p_cursor text, p_n int) RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE t0 timestamptz; v jsonb; b0 bigint[]; b1 bigint[]; rels oid[] := ARRAY['public.cloud_message_links'::regclass, pg_catalog.to_regclass('public.cloud_message_links_deal_sort_idx'), 'public.cloud_messages'::regclass];
+BEGIN
+  SELECT array_agg(pg_catalog.pg_stat_get_xact_blocks_fetched(o) ORDER BY n) || array_agg(pg_catalog.pg_stat_get_xact_blocks_hit(o) ORDER BY n)
+    INTO b0 FROM unnest(rels) WITH ORDINALITY u(o, n);
+  t0 := clock_timestamp();
+  v := pg_temp.x3_page(pg_temp.f('DB'), NULL, false, 20, p_cursor);
+  SELECT array_agg(pg_catalog.pg_stat_get_xact_blocks_fetched(o) ORDER BY n) || array_agg(pg_catalog.pg_stat_get_xact_blocks_hit(o) ORDER BY n)
+    INTO b1 FROM unnest(rels) WITH ORDINALITY u(o, n);
+  RETURN jsonb_build_object('call', p_n, 'page', CASE WHEN p_cursor IS NULL THEN 'first' ELSE 'deep' END,
+    'ms', round(extract(epoch FROM clock_timestamp() - t0) * 1000, 2), 'rows', jsonb_array_length(coalesce(v -> 'messages', '[]'::jsonb)),
+    'links_fetched', b1[1] - b0[1], 'index_fetched', b1[2] - b0[2], 'messages_fetched', b1[3] - b0[3],
+    'links_hit', b1[4] - b0[4], 'index_hit', b1[5] - b0[5], 'messages_hit', b1[6] - b0[6]);
 END $h$;
 -- the state a refused X3 apply must leave untouched
 CREATE FUNCTION pg_temp.x3_state() RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -674,6 +693,8 @@ DECLARE
        ORDER BY l.sort_at DESC, l.cloud_message_id DESC /*ORDER:lm*/
        LIMIT $4 + 1';
   v_res text;
+  v_text text;
+  i int;
   e_state text; e_msg text; e_ctx text; e_tab text; e_col text; e_con text;
 BEGIN
   r := r || jsonb_build_object('db', jsonb_build_object(
@@ -699,7 +720,8 @@ BEGIN
     BEGIN
       r := r || jsonb_build_object('fixture', pg_temp.sw_fixture());
       r := r || jsonb_build_object('ties', pg_temp.x3_ties());
-      IF (r -> 'ties' -> 'keys') IS DISTINCT FROM '{"links": 52, "null": 0, "mismatch": 0}'::jsonb THEN
+      IF (r -> 'ties' -> 'keys') IS DISTINCT FROM '{"links": 52, "null": 0, "mismatch": 0}'::jsonb
+         OR (r -> 'ties' -> 'statuses') IS DISTINCT FROM '["applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "applied", "tomb:removed"]'::jsonb THEN
         RAISE EXCEPTION 'TIE FIXTURE not as built: %', r -> 'ties';
       END IF;
       r := r || jsonb_build_object('volume', pg_temp.x3_volume());

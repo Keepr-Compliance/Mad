@@ -19,7 +19,9 @@
 --   key; the reader at affe14f625104362c901139075341e9c, owner mcp_reader, STABLE, SECURITY DEFINER; the index absent.
 -- Post-check: the reader's new body with the same settings, owner and grants (no EXECUTE for PUBLIC, anon,
 --   authenticated, service_role) and _mcp_reader_ok true; sort_at NOT NULL; the index definition exactly, its column
---   directions, predicate, valid and ready. Then ANALYZE of the links.
+--   directions, predicate, valid and ready; every link at its message key, counted again under the lock.
+-- After commit, as its own statement (not in this transaction: it would lengthen the ACCESS EXCLUSIVE window):
+--   ANALYZE public.cloud_message_links;
 -- Rollback: supabase/tests/backlog-4271-sw/rollback-20261220130000.sql (the reader back at affe14f625104362c901139075341e9c, the index dropped, NOT NULL dropped; the column
 --   and the trigger stay: rollback-20261220110000.sql removes them).
 -- ============================================================================
@@ -205,6 +207,9 @@ BEGIN
     ('reader passes _mcp_reader_ok', public._mcp_reader_ok('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)'::regprocedure)),
     ('sort_at NOT NULL', (SELECT count(*) FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_message_links')
       AND a.attname = 'sort_at' AND NOT a.attisdropped AND a.attnotnull) = 1),
+    ('every link at its message key, counted under the lock', (SELECT count(*) FROM public.cloud_message_links l
+      JOIN public.cloud_messages m ON m.id = l.cloud_message_id
+      WHERE l.sort_at IS NULL OR l.sort_at <> coalesce(m.sent_at, m.received_at, m.created_at)) = 0),
     ('index definition', idxdef = 'CREATE INDEX cloud_message_links_deal_sort_idx ON public.cloud_message_links USING btree (cloud_deal_id, sort_at DESC, cloud_message_id DESC) WHERE (removed_at IS NULL)'),
     ('index columns, directions, predicate, valid, ready', (SELECT count(*) FROM pg_catalog.pg_index x
       WHERE x.indexrelid = pg_catalog.to_regclass('public.cloud_message_links_deal_sort_idx') AND x.indrelid = pg_catalog.to_regclass('public.cloud_message_links')
@@ -221,8 +226,6 @@ BEGIN
   END IF;
 END
 $post4271x3$;
-
-ANALYZE public.cloud_message_links;
 
 INSERT INTO supabase_migrations.schema_migrations (version, name, statements)
 VALUES ('20261220130000', 'backlog_4271_link_sort_key_index_reader', ARRAY[]::text[]);

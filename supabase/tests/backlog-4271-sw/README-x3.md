@@ -5,9 +5,22 @@ this list has been sent to any database.
 
 - `python3 -I gen.py check` / `selftest` / `md5` cover X3 as well as PR-B.
 - Reader: base `affe14f625104362c901139075341e9c` (the statement 20261203110000 wrote, read from that file and md5-asserted; m2's
-  generator and 20261203110000 are not changed), new `2256a4f31b7a4dc604c298158bea93a4`. Migration file md5 `387d577702a234ac36709707af256b2a`.
+  generator and 20261203110000 are not changed), new `2256a4f31b7a4dc604c298158bea93a4`. Migration file md5 `d5cefefd91b858887bd9ad648a215a44`.
 - The reader is created as its owner mcp_reader (GRANT CREATE ON SCHEMA / SET ROLE / RESET ROLE / REVOKE), as
-  20261203110000 did; `_mcp_reader_ok` (owner mcp_reader, STABLE, SECURITY DEFINER) is in the post-check.
+  20261203110000 did; `_mcp_reader_ok` (owner mcp_reader, STABLE, SECURITY DEFINER) is in the post-check. The post-check
+  also counts NULL keys and keys off their message again, under the ACCESS EXCLUSIVE lock.
+- ANALYZE is NOT in the migration (it would lengthen the ACCESS EXCLUSIVE window). After the migration (or the apply file)
+  has committed, run on its own: `ANALYZE public.cloud_message_links;`
+
+## Database state each call needs
+
+Every call needs 20261220100000, 20261220110000 and 20261220120000 applied and kept (the test database's state), 20261220130000 absent, and every
+link at its message's key; the head reads that and answers `not_applicable` otherwise. No call applies 100000, 110000 or
+120000. 20261220130000 is applied in-call (as a copy, undone by the final RAISE) by structure, controls-1, controls-2, mut-1,
+mut-2 and reader-repeat (in the head, before their units), and inside single units by precheck and mut-3. Fixtures does
+not apply it. The only LANGUAGE sql helper X3 adds is `x3_ids` (it names no table); every X3 helper that names
+`sort_at` or the index is plpgsql, and no top-level statement names the index (gen.py's sql-helper rule checks the
+LANGUAGE sql bodies of every call against the names 20261220100000..20261220130000 create).
 
 ## Send list (hosted test database, `kt-sql`), each one rolled-back call
 
@@ -16,24 +29,30 @@ Needs 20261220110000 and 20261220120000 committed, 20261220130000 not, and every
 
 | Step | File | Expected answer |
 |---|---|---|
-| 1 | `harness-x3-fixtures.sql` | `ties.keys` = 52 links, 0 null, 0 mismatch; `volume` 10,500 messages, 11,520 links, 0 null keys; `old_reader.rows_all` = 25 |
+| 1 | `harness-x3-fixtures.sql` | `ties.keys` = 52 links, 0 null, 0 mismatch, `ties.statuses` = 54 `applied` and `tomb:removed` (else the head raises and every unit reads not_run); `volume` 10,500 messages, 11,520 links, 0 null keys; `old_reader.rows_all` = 25 |
 | 2 | `harness-x3-structure.sql` | `apply` ok; `index.pass` true (else read `index.indexdef`: IDX_DEF is predicted text); S1-S6 without `unit_error`; S5 and S6 `pass` true |
-| 3 | `harness-x3-controls-1.sql` | `LC4`, `IDX`, `DBPOST`, `LC3`: `pass` true |
+| 3 | `harness-x3-controls-1.sql` | `DBPOST_before_apply` (the probe inserts on the nullable column), `LC4`, `IDX`, `DBPOST`, `LC3`: `pass` true |
 | 4 | `harness-x3-controls-2.sql` | `LC1.pass` true; `LC2.pass_custom` true; `LC2.pass_generic`: OPEN (see below) |
 | 5 | `harness-x3-precheck.sql` | `PRE_NULL`, `PRE_MISMATCH`, `PRE_CLEAN_APPLIES`: `pass` true |
-| 6 | `harness-x3-mut-1.sql` | sentinel `pass_all` true; `LC4_vs_reader_id_asc`, `LC4_vs_reader_cursor_le`, `IDX_vs_index_id_asc`: CAUGHT; `LC4_vs_index_id_asc`: MISSED (expected) |
+| 6 | `harness-x3-mut-1.sql` | sentinel `pass_all` true; `LC4_vs_reader_id_asc`, `LC4_vs_reader_cursor_le`, `LC4_vs_reader_link_id`, `IDX_vs_index_id_asc`: CAUGHT; `LC4_vs_index_id_asc`: MISSED (expected) |
 | 7 | `harness-x3-mut-2.sql` | sentinel `pass_all` true; `LC1_vs_reader_message_order`, `LC1_vs_index_id_asc`, `LC2_vs_reader_message_cursor`: CAUGHT |
-| 8 | `harness-x3-mut-3.sql` | sentinel `pass_all` true; `DBPOST_vs_migration_no_not_null`, `PRE_NULL_vs_migration_no_null_clause`, `PRE_MISMATCH_vs_migration_no_mismatch_clause`: CAUGHT |
+| 8 | `harness-x3-mut-3.sql` | sentinel `pass_all` true; `DBPOST_vs_migration_no_not_null` (answer: the post-check's `sort_at NOT NULL` failure), `PRE_NULL_vs_migration_no_null_clause` (answer starts `23502`), `PRE_MISMATCH_vs_migration_no_mismatch_clause` (answer `ok`): CAUGHT |
+| 9 | `harness-x3-reader-repeat.sql` | MEASUREMENT, in a fresh session. Record for each of the 8 deep calls and the page-1 call: `ms`, `rows` (20), `links_fetched`/`index_fetched`/`messages_fetched` and the `_hit` counts. A jump in fetched blocks from call 6 on (against calls 1-5) is the function switching to a generic plan with the cursor as a Filter; flat counts mean it kept the index cursor. Record `plan_cache_mode` too. |
+
+Every mutant verdict is keyed on the answer its control gives when the mutant is caught. A pass reads MISSED; anything
+else (a unit error, a lock timeout, a syntax error, a refusal of another kind) reads NO RESULT, never CAUGHT. The
+applied-proof is a read-back: the reader's md5 from pg_proc, the index's per-column directions, or (migration mutants)
+the md5 of the text about to run, which must be the mutant's and not the build's, with the removed part absent.
 
 ## Controls
 
 | Control | Asserts | Mutation (file) |
 |---|---|---|
-| L-C4 | the new reader's pages equal the 20261203110000 reader's pages (walked before the copy ran), page by page, on four listings of the tie deal at 4 rows a page; not vacuous: every live link listed, at least one page boundary inside a tie | `reader_id_asc`, `reader_cursor_le` (mut-1). `index_id_asc` is NOT caught here: Postgres keeps the ORDER BY whatever the index |
+| L-C4 | the new reader's pages equal the 20261203110000 reader's pages (walked before the copy ran), page by page, on four listings of the tie deal at 4 rows a page; not vacuous: every live link listed, at least one page boundary inside a tie | `reader_id_asc`, `reader_cursor_le`, `reader_link_id` (cursor and order on the link's own id) (mut-1). `index_id_asc` is NOT caught here: Postgres keeps the ORDER BY whatever the index |
 | IDX | `pg_get_indexdef` exactly, and per-column directions `cloud_deal_id:0,sort_at:3,cloud_message_id:3` | `index_id_asc` (mut-1) |
 | L-C1 | deals DB (10,500 links), DS (20), DO (the 500 oldest), DP (500 spread), page 1 and DB page 2, custom and generic plans: the plan reads `cloud_message_links_deal_sort_idx`, has no Sort or Incremental Sort node, fewer than 200 blocks; channel NULL | `reader_message_order`, `index_id_asc` (mut-2) |
 | L-C2 | the page after row 10000: the cursor is in the index's Index Cond, not its Filter, and blocks within 10% of page 1; custom and generic reported apart | `reader_message_cursor` (mut-2) |
-| DB-post | sort_at NOT NULL; a link insert with sort_at NULL is refused (23502) | `migration_no_not_null` (mut-3): its own post-check raises |
+| DB-post | sort_at NOT NULL; a link insert with sort_at NULL, on a message linked nowhere, is refused (23502). Its own red control: the same probe before the copy runs must insert | `migration_no_not_null` (mut-3): the migration's own post-check raises on `sort_at NOT NULL` |
 | Pre-check (NULL) | one link's sort_at NULL: the copy raises `MIGRATION 20261220130000 REFUSED, nothing changed` naming it, and the reader, the NOT NULL, the index and the ledger are as before | `migration_no_null_clause` (mut-3): SET NOT NULL's own 23502 instead of the REFUSED text |
 | Pre-check (key) | one link's sort_at one hour off its message's key: the same refusal | `migration_no_mismatch_clause` (mut-3): the copy applies |
 | L-C3 | PR-B's key parity through the real deal writer and scope writer, re-run with X3 applied | (PR-B's `no_trigger`) |
@@ -65,22 +84,24 @@ and every mutation's verdict. Offline checks (generator check, selftest, jest) p
 |---|---|---|
 | `reader_id_asc` | reader | `af5d010eda59955ee509e4a3688cee1f` |
 | `reader_cursor_le` | reader | `295a2f32ff8bbab4d5ad2aba68844574` |
+| `reader_link_id` | reader | `2ef7720b6a549c0e317e1023c878a7b6` |
 | `reader_message_order` | reader | `5f410e0ee76d6c271cab8d7bd222966f` |
 | `reader_message_cursor` | reader | `1222db262bbdbe2d5c232cef41f49a3f` |
 | `index_id_asc` | index | `cloud_deal_id:0,sort_at:3,cloud_message_id:0` |
-| `migration_no_not_null` | migration | `3ff20eda6515b650b576cb12da0ea33b` |
-| `migration_no_null_clause` | migration | `9fc5744a6db7cd421ec84959a4e02d51` |
-| `migration_no_mismatch_clause` | migration | `3d0db7aff7787bca090cdb9f7ebcd640` |
+| `migration_no_not_null` | migration | `9a7d1ad55d32864ffcf310b0f9a99f5c` |
+| `migration_no_null_clause` | migration | `0a043501b9f963e8ce45cbc19ad2225c` |
+| `migration_no_mismatch_clause` | migration | `c9e01c6735e396fcc62c63f2242da98f` |
 
 ## Files
 
 | File | md5 |
 |---|---|
-| `harness-x3-controls-1.sql` | `48b35885fbdc8887f7f0f0360ec9a674` |
-| `harness-x3-controls-2.sql` | `edab4b0f511859e0de3e550728d66095` |
-| `harness-x3-fixtures.sql` | `a629c7bda1dca3c72e5ab52b88babaf4` |
-| `harness-x3-mut-1.sql` | `2feb568d94d7292409fdef218858957f` |
-| `harness-x3-mut-2.sql` | `92e990a4d9fefd5685e98acad6ca068e` |
-| `harness-x3-mut-3.sql` | `6e3bcd34fd6fb917ec22a6685a6a62a0` |
-| `harness-x3-precheck.sql` | `d875427a8a4ec2233fd18ce2648c4a7e` |
-| `harness-x3-structure.sql` | `f612fc4ce4e9d9452fbd8e7ee16a35e9` |
+| `harness-x3-controls-1.sql` | `2e9cfe354c387e26dd28c57725c83f39` |
+| `harness-x3-controls-2.sql` | `620eee77aec725e0b8e554106a0e5ef1` |
+| `harness-x3-fixtures.sql` | `67e6b60155bd17dc72f7832672f82113` |
+| `harness-x3-mut-1.sql` | `00ec6114aa13a71349815ddf27a1a5d1` |
+| `harness-x3-mut-2.sql` | `6590db3aabb040a5dbe24a45cd819ad1` |
+| `harness-x3-mut-3.sql` | `53091f1b28eeb04e539c361489d226c0` |
+| `harness-x3-precheck.sql` | `542a7c07c5fbf0f1f5b1203a7e1b2806` |
+| `harness-x3-reader-repeat.sql` | `0debbfa36e94d887b1494ba895ecf94c` |
+| `harness-x3-structure.sql` | `2d5c12d9012bf9f04420b932a9d85eb3` |

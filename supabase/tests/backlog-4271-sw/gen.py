@@ -706,6 +706,9 @@ BEGIN
     ('reader passes _mcp_reader_ok', public._mcp_reader_ok({q(READER_SIG)}::regprocedure)),
     ('sort_at NOT NULL', (SELECT count(*) FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_message_links')
       AND a.attname = 'sort_at' AND NOT a.attisdropped AND a.attnotnull) = 1),
+    ('every link at its message key, counted under the lock', (SELECT count(*) FROM public.cloud_message_links l
+      JOIN public.cloud_messages m ON m.id = l.cloud_message_id
+      WHERE l.sort_at IS NULL OR l.sort_at <> {KEY_SQL}) = 0),
     ('index definition', idxdef = {q(IDX_DEF)}),
     ('index columns, directions, predicate, valid, ready', (SELECT count(*) FROM pg_catalog.pg_index x
       WHERE x.indexrelid = pg_catalog.to_regclass('public.{IDX}') AND x.indrelid = pg_catalog.to_regclass('public.cloud_message_links')
@@ -750,7 +753,9 @@ def x3_migration(pre=None, notnull=NOTNULL_STMT, idx=IDX_STMT, reader_stmt=None)
 --   key; the reader at {READER_MD5}, owner mcp_reader, STABLE, SECURITY DEFINER; the index absent.
 -- Post-check: the reader's new body with the same settings, owner and grants (no EXECUTE for PUBLIC, anon,
 --   authenticated, service_role) and _mcp_reader_ok true; sort_at NOT NULL; the index definition exactly, its column
---   directions, predicate, valid and ready. Then ANALYZE of the links.
+--   directions, predicate, valid and ready; every link at its message key, counted again under the lock.
+-- After commit, as its own statement (not in this transaction: it would lengthen the ACCESS EXCLUSIVE window):
+--   ANALYZE public.cloud_message_links;
 -- Rollback: {REL}/rollback-{V3}.sql (the reader back at {READER_MD5}, the index dropped, NOT NULL dropped; the column
 --   and the trigger stay: rollback-{V1}.sql removes them).
 -- ============================================================================
@@ -763,9 +768,7 @@ SET LOCAL lock_timeout = '3s';
 -- ============================================================================ {READER} (replaced, as its owner)
 {as_reader_owner((new_stmt if reader_stmt is None else reader_stmt) + tail)}
 -- ============================================================================ post-check
-{x3_postcheck(new_body)}
-ANALYZE public.cloud_message_links;
-"""
+{x3_postcheck(new_body)}"""
 
 
 def x3_rollback():
@@ -845,14 +848,25 @@ def x3_mutants():
     out['reader_id_asc'] = ('reader', _swap_body(new_stmt, new_body, b), md5(b))
     b = patch(new_body, P_RCUR[1], P_RCUR[1].replace(') < (p_after_key', ') <= (p_after_key').replace('/*KEY:after*/', '/*MUT:le*/'), 'mut cursor le')
     out['reader_cursor_le'] = ('reader', _swap_body(new_stmt, new_body, b), md5(b))
+    b = patch(new_body, P_RCUR[1], P_RCUR[1].replace('(l.sort_at, l.cloud_message_id) <', '(l.sort_at, l.id) <').replace('/*KEY:after*/', '/*MUT:link_id*/'), 'mut link id a')
+    b = patch(b, P_RORD[1], '       ORDER BY l.sort_at DESC, l.id DESC /*MUT:link_id*/\n', 'mut link id b')
+    out['reader_link_id'] = ('reader', _swap_body(new_stmt, new_body, b), md5(b))
     b = patch(new_body, P_RORD[1], P_RORD[0].replace('/*ORDER:lm*/', '/*MUT:msg_order*/'), 'mut order message key')
     out['reader_message_order'] = ('reader', _swap_body(new_stmt, new_body, b), md5(b))
     b = patch(new_body, P_RCUR[1], P_RCUR[0].replace('/*KEY:after*/', '/*MUT:msg_cursor*/'), 'mut cursor message columns')
     out['reader_message_cursor'] = ('reader', _swap_body(new_stmt, new_body, b), md5(b))
     out['index_id_asc'] = ('index', IDX_STMT.replace('cloud_message_id DESC)', 'cloud_message_id ASC)'), 'cloud_deal_id:0,sort_at:3,cloud_message_id:0')
-    out['migration_no_not_null'] = ('migration', x3_migration(notnull=''), None)
-    out['migration_no_null_clause'] = ('migration', x3_migration(pre=x3_precheck(null_clause=False)), None)
-    out['migration_no_mismatch_clause'] = ('migration', x3_migration(pre=x3_precheck(mismatch_clause=False)), None)
+    # migration mutants: the third field is the text the mutant removes (present once in the build, absent in the mutant)
+    pre = x3_precheck()
+    null_frag = pre[pre.index('  SELECT count(*) INTO n FROM public.cloud_message_links l WHERE l.sort_at IS NULL;'):pre.index("links with sort_at NULL');\n  END IF;\n") + len("links with sort_at NULL');\n  END IF;\n")]
+    mis_frag = pre[pre.index('  SELECT count(*) INTO n FROM public.cloud_message_links l JOIN'):pre.index("from their message''s key');\n  END IF;\n") + len("from their message''s key');\n  END IF;\n")]
+    out['migration_no_not_null'] = ('migration', x3_migration(notnull=''), NOTNULL_STMT)
+    out['migration_no_null_clause'] = ('migration', x3_migration(pre=x3_precheck(null_clause=False)), null_frag)
+    out['migration_no_mismatch_clause'] = ('migration', x3_migration(pre=x3_precheck(mismatch_clause=False)), mis_frag)
+    build = x3_migration()
+    for k in ('migration_no_not_null', 'migration_no_null_clause', 'migration_no_mismatch_clause'):
+        frag = out[k][2]
+        assert build.count(frag) == 1 and out[k][1].count(frag) == 0 and out[k][1] == build.replace(frag, '', 1), ('migration mutant is not the build less one fragment', k)
     for k, (kind, st, _) in out.items():
         if kind == 'index':
             assert st != IDX_STMT and st.count('ASC') == 1, k
@@ -1218,7 +1232,7 @@ def timing_static(text):
 # --- the committed apply files: each = its migration file byte for byte, then exactly one ledger INSERT (the BACKLOG-4284
 # apply-file shape: no header lines, so the first len(migration) bytes have the migration file's md5). Whole-file md5s pinned.
 APPLY = {V1: (OUT_MIG, 'e3c49255b4c6d76ee55896498c2abfe5'), V2: (OUT_BF, 'c53a7405ab3ceafc65ff9ce088752d85'),
-         V3: (OUT_X3, 'bd71b309be375a012b2de377c81e8b95')}
+         V3: (OUT_X3, 'eefdbf13ad1e618d2abfb5bd838c1ca1')}
 rdb = lambda p: open(p, 'rb').read()
 
 
