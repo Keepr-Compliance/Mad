@@ -16,6 +16,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { PENDING_WORDING, type PendingText } from '@/lib/wording/pendingWording';
 import { TOOL_MESSAGES } from '@/lib/mcp/tools/text';
+import { CONSENT_V2, CONSENT_V3 } from '@/lib/mcp/account/messages';
 import { buildAiAppConnectedEmail } from '@/lib/email/templates/ai-app-connected';
 import { buildCloudComputerMovedEmail } from '@/lib/email/templates/cloud-computer-moved';
 
@@ -48,7 +49,7 @@ describe('the pending-wording registry', () => {
     expect(SOURCES.map(([f]) => f)).toContain(REGISTRY);
   });
 
-  it('holds exactly P1 (computer_not_active), P4 (the connect e-mail todos line), K9-1..4 (the move e-mail) and N-LATE (the late sentence)', () => {
+  it('holds exactly P1 (computer_not_active), P4 (the connect e-mail todos line), K9-1..4 (the move e-mail), N-LATE (the late sentence) and CONSENT-3 (the approval page template sentence, BACKLOG-4284)', () => {
     expect(ENTRIES.map(([k, e]) => [k, e.id])).toEqual([
       ['computer_not_active', 'P1'],
       ['connect_email_can_change_todos', 'P4'],
@@ -57,6 +58,7 @@ describe('the pending-wording registry', () => {
       ['move_email_if_you', 'K9-3'],
       ['move_email_if_not_you', 'K9-4'],
       ['notice_late', 'N-LATE'], // BACKLOG-4268
+      ['consent_v3_templates', 'CONSENT-3'], // BACKLOG-4284 PR-5
     ]);
     for (const [, e] of ENTRIES) expect(e.text.length).toBeGreaterThan(20);
   });
@@ -92,11 +94,19 @@ describe('the pending-wording registry', () => {
     ['move_email_if_you', 'lib/email/templates/cloud-computer-moved.ts'],
     ['move_email_if_not_you', 'lib/email/templates/cloud-computer-moved.ts'],
     ['notice_late', 'lib/email/templates/notice-late.ts'],
+    ['consent_v3_templates', 'lib/mcp/account/messages.ts'],
   ])('%s is read from the registry in exactly one place: %s', (key, place) => {
     expect(filesWith(`PENDING_WORDING.${key}`)).toEqual([place]);
   });
 
+  it('the BACKLOG-4284 PR-5 entry is not approved yet', () => {
+    expect(PENDING_WORDING.consent_v3_templates.approved).toBe(false);
+  });
+
   it('the served texts are the registry texts', () => {
+    // BACKLOG-4284 PR-5: the approval page (version 3, write grant) serves the sentence right after the todo sentence
+    expect(CONSENT_V3.write.scope).toContain(`due dates. ${PENDING_WORDING.consent_v3_templates.text} It cannot`);
+    expect(CONSENT_V2.write.scope).not.toContain(PENDING_WORDING.consent_v3_templates.text);
     expect(TOOL_MESSAGES.computer_not_active).toBe(PENDING_WORDING.computer_not_active.text);
     const mail = buildAiAppConnectedEmail({
       provider: 'anthropic',

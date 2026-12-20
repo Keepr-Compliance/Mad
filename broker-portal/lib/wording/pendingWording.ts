@@ -1,5 +1,6 @@
 /**
- * Texts served from one registry (BACKLOG-4272). All seven were approved by the owner on 2026-12-11.
+ * Texts served from one registry (BACKLOG-4272). The first seven were approved by the owner on 2026-12-11; the
+ * BACKLOG-4284 PR-5 approval-page sentence (CONSENT-3) is not approved yet.
  *
  * Each entry is the text, shown where `servedAt` says, read from here and nowhere else
  * (the served place imports the entry; the literal exists only in this file).
@@ -28,6 +29,8 @@ export const PENDING_WORDING: {
   readonly move_email_if_you: PendingText;
   readonly move_email_if_not_you: PendingText;
   readonly notice_late: PendingText;
+  // BACKLOG-4284 PR-5: the approval page's template sentence, NOT approved yet
+  readonly consent_v3_templates: PendingText;
 } = {
   computer_not_active: {
     id: 'P1',
@@ -74,5 +77,13 @@ export const PENDING_WORDING: {
     servedAt: 'lib/email/templates/notice-late.ts noticeLateLine (first line of a late connect or move e-mail)',
     text: 'This notice is late: it could not be sent when it happened.',
     approved: true,
+  },
+  // BACKLOG-4284 PR-5: added to the approval page's write wording (version 3), right after the todo sentence. Pending the
+  // owner's approval (questions board).
+  consent_v3_templates: {
+    id: 'CONSENT-3',
+    servedAt: 'lib/mcp/account/messages.ts CONSENT_V3.write.scope (approval page version 3, write grant, after the todo sentence)',
+    text: 'It can see the checklist templates you can use and add one to a deal as a new checklist.',
+    approved: false,
   },
 };
