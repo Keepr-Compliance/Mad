@@ -1,6 +1,7 @@
 /**
- * Texts served from one registry (BACKLOG-4272). The first seven were approved by the owner on 2026-12-11; the eight
- * BACKLOG-4284 entries (T-1..T-8) are not approved yet.
+ * Texts served from one registry (BACKLOG-4272). The first seven were approved by the owner on 2026-12-11; the
+ * BACKLOG-4284 PR-5 approval-page sentence (CONSENT-3) on 2026-12-20. The eight BACKLOG-4284 entries (T-1..T-8) are
+ * not approved yet.
  *
  * Each entry is the text, shown where `servedAt` says, read from here and nowhere else
  * (the served place imports the entry; the literal exists only in this file).
@@ -38,6 +39,8 @@ export const PENDING_WORDING: {
   readonly template_attach_too_large: PendingText;
   readonly template_read_only: PendingText;
   readonly template_busy: PendingText;
+  // BACKLOG-4284 PR-5: the approval page's template sentence, approved by the owner on 2026-12-20
+  readonly consent_v3_templates: PendingText;
 } = {
   computer_not_active: {
     id: 'P1',
@@ -133,5 +136,13 @@ export const PENDING_WORDING: {
     servedAt: 'lib/mcp/tools/text.ts TEMPLATE_TOOL_MESSAGES.busy (attach_template: the deal is busy)',
     text: 'Keepr is saving other changes to this deal right now. Try again in a few seconds.',
     approved: false,
+  },
+  // BACKLOG-4284 PR-5: added to the approval page's write wording (version 3), right after the todo sentence. Approved by
+  // the owner on 2026-12-20.
+  consent_v3_templates: {
+    id: 'CONSENT-3',
+    servedAt: 'lib/mcp/account/messages.ts CONSENT_V3.write.scope (approval page version 3, write grant, after the todo sentence)',
+    text: 'It can see the checklist templates you can use and add one to a deal as a new checklist.',
+    approved: true,
   },
 };

@@ -4,7 +4,7 @@
 -- Returns one row (postcheck, report_only). postcheck = 'ok' when every MUST HOLD assertion holds; report_only lists the
 -- differences of the REPORT ONLY assertions ('' when none). A MUST HOLD difference fails with:
 --   invalid input syntax for type integer: "POSTCHECK final-s3b1 FAILED: <id>: want <x>, got <y> | ... || REPORT ONLY: ..."
--- Assertions: 2891 MUST HOLD, 254 REPORT ONLY (labels: the rule CTE; README.md).
+-- Assertions: 2892 MUST HOLD, 254 REPORT ONLY (labels: the rule CTE; README.md).
 WITH
 fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUES
     ('public._mcp_r_list_all_deals(text,date,date,uuid)', '1013e786d5770839281fb0c27f29b6aa', 'mcp_reader', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
@@ -1579,6 +1579,7 @@ led(version) AS (VALUES
     ('20261210100000'),
     ('20261217100000'),
     ('20261217110000'),
+    ('20261217120000'),
     ('20261220100000')),
 anon_want(sig) AS (VALUES
     ('public.mcp_add_todo(text,bytea,text,text,text,text,text,text)'),
@@ -1625,7 +1626,7 @@ trg(name, tbl, want) AS (VALUES
     ('mcp_connections_scope_max_fixed', 'mcp_connections', 'mcp_connections before update row _mcp_connection_scope_max_fixed() enabled'),
     ('mcp_connections_message_days_fixed', 'mcp_connections', 'mcp_connections before update row _mcp_connection_days_fixed() enabled')),
 dat(name, want) AS (VALUES
-    ('mcp_settings.notice_version', '2'),
+    ('mcp_settings.notice_version', '3'),
     ('provider CHECK of ai_app_connect_notices = mcp_connections', 'equal'),
     ('policies on cloud_deals', 'cloud_deals_select_own'),
     ('column privileges of anon, authenticated, service_role on cloud_deal_messages, cloud_deal_files', '(none)'),
