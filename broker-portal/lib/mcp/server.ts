@@ -22,8 +22,16 @@ import { getDeal, GET_DEAL_TOOL, listAllDeals, LIST_ALL_DEALS_TOOL, listDeals, L
 import { getMessage, listDealMessages, MESSAGE_TOOLS } from './tools/messages';
 import { findPeople, FIND_PEOPLE_TOOL } from './tools/people';
 import { getStatus, STATUS_TOOL, STATUS_TOOL_NAME } from './tools/status';
+import {
+  getTeamSubmission,
+  listMissingItems,
+  listTeamBrokerages,
+  listTeamSubmissions,
+  TEAM_TOOLS,
+  teamReport,
+} from './tools/team';
 import { attachTemplate, listChecklistTemplates, TEMPLATE_TOOLS } from './tools/templates';
-import { instructionsFor, MESSAGE_TOOL_TEXT, TEMPLATE_TOOL_TEXT, TOOL_MESSAGES } from './tools/text';
+import { instructionsFor, MESSAGE_TOOL_TEXT, TEAM_INSTRUCTIONS, TEAM_TOOL_TEXT as TEAM_TEXT, TEMPLATE_TOOL_TEXT, TOOL_MESSAGES } from './tools/text';
 import { listTodos, LIST_TODOS_TOOL } from './tools/todoList';
 import { addTodo, removeTodo, restoreTodo, updateTodo, WRITE_TOOLS } from './tools/todos';
 
@@ -57,7 +65,33 @@ export function canUseTemplatesOf(ctx: McpRequestContext): boolean {
   // connection whose write answer failed on one set of tools, instructions and prompts (read-only, no template tools)
   return ctx.authInfo?.extra?.canUseTemplates === true && canWriteOf(ctx);
 }
-export function toolsFor(canWrite: boolean, canReadMessages = false, canUseTemplates = false) {
+/**
+ * BACKLOG-4276 PR-3: the route asks the database once per request whether this token's connection was granted
+ * 'mcp:team' (mcp_team_access, :616-645 of 20261220160000) and passes it as authInfo.extra.team. Only exactly true makes
+ * it a team connection: tools/list shows get_status and the five team tools and nothing else, tools/call runs only
+ * those, the instructions are the team text and no prompt is listed. Anything else (false, a failed call, an older
+ * database) is a personal connection, which never lists or runs a team tool here; the database refuses a personal
+ * tool for a team connection anyway (_mcp_enter, 20261220150000).
+ */
+export function isTeamOf(ctx: McpRequestContext): boolean {
+  return ctx.authInfo?.extra?.team === true;
+}
+/**
+ * BACKLOG-4276 PR-3 (review note N5): the scopes passed to the SDK, from what the database answered for this connection
+ * rather than a fixed ['mcp:read']: 'mcp:team' for a team connection; otherwise 'mcp:read', plus 'mcp:todos' when the
+ * connection can change todos now (mcp_write_access: granted 'mcp:todos' AND the write switch on). The database answers
+ * booleans only, so a todos grant while the write switch is off shows as 'mcp:read'. The tools do not read this list.
+ */
+export function scopesFor(team: boolean, canWrite: boolean): string[] {
+  if (team) return ['mcp:team'];
+  return canWrite ? ['mcp:read', 'mcp:todos'] : ['mcp:read'];
+}
+
+/** The tools a team connection lists, in tools/list order. */
+export const TEAM_TOOL_LIST = [STATUS_TOOL, ...TEAM_TOOLS];
+
+export function toolsFor(canWrite: boolean, canReadMessages = false, canUseTemplates = false, team = false) {
+  if (team) return TEAM_TOOL_LIST;
   return [
     ...TOOLS,
     ...(canReadMessages ? MESSAGE_TOOLS : []),
@@ -85,17 +119,34 @@ export function createMcpServer(ctx: McpRequestContext): Server {
   // asks for the low-level one so tool registration stays explicit.
   const server = new Server(
     { name: MCP_SERVER_NAME, version: MCP_SERVER_VERSION },
-    { capabilities: { tools: {}, prompts: {} }, instructions: instructionsFor(canWriteOf(ctx), canReadMessagesOf(ctx), canUseTemplatesOf(ctx)) }
+    {
+      capabilities: { tools: {}, prompts: {} },
+      instructions: isTeamOf(ctx) ? TEAM_INSTRUCTIONS : instructionsFor(canWriteOf(ctx), canReadMessagesOf(ctx), canUseTemplatesOf(ctx)),
+    }
   );
 
-  server.setRequestHandler('tools/list', async () => ({ tools: toolsFor(canWriteOf(ctx), canReadMessagesOf(ctx), canUseTemplatesOf(ctx)) }));
+  server.setRequestHandler('tools/list', async () => ({
+    tools: toolsFor(canWriteOf(ctx), canReadMessagesOf(ctx), canUseTemplatesOf(ctx), isTeamOf(ctx)),
+  }));
 
-  // Prompts are text only: no tool and no database call (lib/mcp/prompts.ts).
-  server.setRequestHandler('prompts/list', async () => ({ prompts: PROMPTS }));
-  server.setRequestHandler('prompts/get', async (request) => getPrompt(request.params.name, request.params.arguments, canWriteOf(ctx)));
+  // Prompts are text only: no tool and no database call (lib/mcp/prompts.ts). Every prompt is about the person's own
+  // deals, so a team connection lists none and gets none (the unknown-prompt answer).
+  server.setRequestHandler('prompts/list', async () => ({ prompts: isTeamOf(ctx) ? [] : PROMPTS }));
+  server.setRequestHandler('prompts/get', async (request) =>
+    getPrompt(isTeamOf(ctx) ? '' : request.params.name, request.params.arguments, canWriteOf(ctx)),
+  );
 
   const atDigest = () => ctx.authInfo?.extra?.atDigest;
-  const calls = new Map<string, (_args: unknown) => Promise<CallToolResult>>([
+  // a team connection runs get_status and the team tools only; a personal connection never runs a team tool
+  const teamCalls = new Map<string, (_args: unknown) => Promise<CallToolResult>>([
+    [STATUS_TOOL_NAME, () => getStatus(atDigest(), protocolVersionFor(ctx), MCP_SERVER_VERSION)],
+    [TEAM_TEXT.list_team_brokerages.name, (args) => listTeamBrokerages(atDigest(), args)],
+    [TEAM_TEXT.list_team_submissions.name, (args) => listTeamSubmissions(atDigest(), args)],
+    [TEAM_TEXT.get_team_submission.name, (args) => getTeamSubmission(atDigest(), args)],
+    [TEAM_TEXT.list_missing_items.name, (args) => listMissingItems(atDigest(), args)],
+    [TEAM_TEXT.team_report.name, (args) => teamReport(atDigest(), args)],
+  ]);
+  const personalCalls = new Map<string, (_args: unknown) => Promise<CallToolResult>>([
     [STATUS_TOOL_NAME, () => getStatus(atDigest(), protocolVersionFor(ctx), MCP_SERVER_VERSION)],
     [LIST_DEALS_TOOL.name, (args) => listDeals(atDigest(), args)],
     [GET_DEAL_TOOL.name, (args) => getDeal(atDigest(), args)],
@@ -116,6 +167,7 @@ export function createMcpServer(ctx: McpRequestContext): Server {
     [TEMPLATE_TOOL_TEXT.attach_template.name, (args) => attachTemplate(atDigest(), args)],
   ]);
 
+  const calls = isTeamOf(ctx) ? teamCalls : personalCalls;
   server.setRequestHandler('tools/call', async (request) => {
     const run = calls.get(request.params.name);
     if (!run) {

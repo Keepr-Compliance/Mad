@@ -117,7 +117,23 @@ export const CONSENT_V3 = {
   },
 } as const;
 
-/** What the approval page shows; every version has these, version 2 adds readLog. */
+/**
+ * BACKLOG-4276 PR-3: approval page version 4. Everything version 3 shows for a personal connection, unchanged, plus the
+ * wording for a team connection ('mcp:team': deals submitted to the brokerage, never anyone's personal data). A team
+ * request is approved only on a version that has `team`; on any other the page shows M_C.noticeVersion. The team
+ * wording is a draft (lib/wording/pendingWording.ts, CONSENT-4-LEAD, CONSENT-4, CONSENT-4-AGREE), not approved yet.
+ */
+const fill = (text: string, provider: string) => text.split('{provider}').join(provider);
+export const CONSENT_V4 = {
+  ...CONSENT_V3,
+  team: {
+    lead: (provider: string) => fill(PENDING_WORDING.consent_v4_team_lead.text, provider),
+    scope: PENDING_WORDING.consent_v4_team_scope.text,
+    agreement: (provider: string) => fill(PENDING_WORDING.consent_v4_team_agreement.text, provider),
+  },
+} as const;
+
+/** What the approval page shows; every version has these, version 2 adds readLog, version 4 adds team. */
 export interface ConsentText {
   lead: (_provider: string) => string;
   nameLabel: string;
@@ -132,10 +148,12 @@ export interface ConsentText {
   signedInAs: (_email: string) => string;
   startedAgo: (_seconds: number) => string;
   write: { lead: (_provider: string) => string; scope: string; changes: string };
+  /** BACKLOG-4276: the wording for a team connection; a version without it cannot approve one. */
+  team?: { lead: (_provider: string) => string; scope: string; agreement: (_provider: string) => string };
 }
 
 /** The approval page text per version the database answers. A version not listed here cannot be approved on this page. */
-export const NOTICE_TEXT: Readonly<Record<number, ConsentText>> = { 1: CONSENT, 2: CONSENT_V2, 3: CONSENT_V3 };
+export const NOTICE_TEXT: Readonly<Record<number, ConsentText>> = { 1: CONSENT, 2: CONSENT_V2, 3: CONSENT_V3, 4: CONSENT_V4 };
 
 /** Consent page and consent action messages. */
 export const M_C = {

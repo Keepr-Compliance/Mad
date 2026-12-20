@@ -25,6 +25,11 @@ export interface AiAppConnectedParams {
   portalOrigin: string;
   /** The connection may change todos (the claim's can_change_todos; false when the database did not say). */
   canChangeTodos: boolean;
+  /**
+   * BACKLOG-4276 PR-3: the connection was granted 'mcp:team' (the claim's team; false when the database did not say).
+   * The first line is then the team line (PENDING wording, TEAM-E1) and the todos line is never added.
+   */
+  team?: boolean;
   /** BACKLOG-4268: built more than 30 minutes after connectedAt; the late sentence goes first. */
   late?: boolean;
 }
@@ -66,9 +71,18 @@ export function aiAppConnectedSubject(provider: Provider): string {
 }
 
 export function aiAppConnectedLines(params: AiAppConnectedParams): string[] {
-  const { provider, replaced, connectedAt, canChangeTodos } = params;
-  const lines = [`On ${formatConnectedAt(connectedAt)}, you allowed ${PROVIDER_LABELS[provider]} to read your Keepr data.`];
-  if (canChangeTodos === true) lines.push(PENDING_WORDING.connect_email_can_change_todos.text);
+  const { provider, replaced, connectedAt, canChangeTodos, team } = params;
+  const lines =
+    team === true
+      ? [
+          PENDING_WORDING.connect_email_team.text
+            .split('{when}')
+            .join(formatConnectedAt(connectedAt))
+            .split('{provider}')
+            .join(PROVIDER_LABELS[provider]),
+        ]
+      : [`On ${formatConnectedAt(connectedAt)}, you allowed ${PROVIDER_LABELS[provider]} to read your Keepr data.`];
+  if (canChangeTodos === true && team !== true) lines.push(PENDING_WORDING.connect_email_can_change_todos.text);
   if (replaced === true) lines.push(`This replaces your earlier ${PROVIDER_SHORT_NAMES[provider]} connection.`);
   lines.push('If this was you, you do not need to do anything.');
   lines.push(

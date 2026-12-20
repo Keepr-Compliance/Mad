@@ -108,6 +108,11 @@ interface ConsentView {
   replacesExisting: boolean;
   /** BACKLOG-4263 PR-5: approving grants 'mcp:todos' (read, and change todos); the page shows that wording. */
   canChangeTodos: boolean;
+  /**
+   * BACKLOG-4276 PR-3: approving grants 'mcp:team' (deals submitted to the brokerage, no personal data); the page shows
+   * the team wording, and only on an approval-page version that has it (NOTICE_TEXT[v].team).
+   */
+  team: boolean;
   /** Seconds since the request was started, as the database computed it; absent when the answer has no age. */
   ageSeconds?: number;
 }
@@ -154,7 +159,7 @@ function checkView(v: unknown, requestId: string): ViewResult {
       isClientName(v.client_name) &&
       isProvider(v.provider) &&
       isHost(v.redirect_host) &&
-      (v.scope === 'mcp:read' || v.scope === 'mcp:todos') &&
+      (v.scope === 'mcp:read' || v.scope === 'mcp:todos' || v.scope === 'mcp:team') &&
       typeof v.notice_version === 'number' &&
       Number.isInteger(v.notice_version) &&
       isNonce(v.nonce) &&
@@ -169,6 +174,7 @@ function checkView(v: unknown, requestId: string): ViewResult {
         nonce: v.nonce,
         replacesExisting: v.replaces_existing,
         canChangeTodos: v.scope === 'mcp:todos',
+        team: v.scope === 'mcp:team',
       };
       if (hasAge) view.ageSeconds = v[VIEW_AGE_KEY] as number;
       return view;

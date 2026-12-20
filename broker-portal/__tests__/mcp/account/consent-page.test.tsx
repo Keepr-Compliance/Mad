@@ -38,7 +38,7 @@ jest.mock('next/navigation', () => ({
 }));
 
 import * as PageModule from '@/app/dashboard/account/ai-apps/connect/[requestId]/page';
-import { CONSENT, CONSENT_V2, CONSENT_V3, M_C, NOTICE_TEXT } from '@/lib/mcp/account/messages';
+import { CONSENT, CONSENT_V2, CONSENT_V3, CONSENT_V4, M_C, NOTICE_TEXT, PROVIDER_LABELS } from '@/lib/mcp/account/messages';
 import { PENDING_WORDING } from '@/lib/wording/pendingWording';
 import { bindingDigest } from '@/lib/mcp/oauth/crypto';
 import { BIND_COOKIE, BINDING, EMAIL, NONCE, REQUEST_ID, clearMcpEnv, refused, setMcpEnv, viewOk } from './fixtures';
@@ -268,8 +268,8 @@ describe('view refusals and malformed answers', () => {
     await expect(Page({ params: Promise.resolve({ requestId: REQUEST_ID }) })).rejects.toMatchObject({ to: '/login' });
   });
 
-  // 3 has a text since BACKLOG-4284 PR-5; 4 is the next version without one
-  it.each([0, 4, 99])('notice_version %p (no text for that version) → update message, no buttons', async (n) => {
+  // 3 has a text since BACKLOG-4284 PR-5, 4 since BACKLOG-4276 PR-3; 5 is the next version without one
+  it.each([0, 5, 99])('notice_version %p (no text for that version) → update message, no buttons', async (n) => {
     mockRpc.mockResolvedValue({ data: viewOk({ notice_version: n }), error: null });
     await renderPage();
     expect(screen.getAllByTestId('replay-off')).toHaveLength(1);
@@ -537,7 +537,7 @@ describe('BACKLOG-4263 P11: approval page version 2', () => {
   });
 
   it('the version map holds versions 1 and 2 as before; version 1 is the text approved before (CONSENT, unchanged)', () => {
-    expect(Object.keys(NOTICE_TEXT)).toEqual(['1', '2', '3']);
+    expect(Object.keys(NOTICE_TEXT)).toEqual(['1', '2', '3', '4']);
     expect(NOTICE_TEXT[1]).toBe(CONSENT);
     expect(NOTICE_TEXT[2]).toBe(CONSENT_V2);
     for (const k of ['lead', 'nameLabel', 'nameHost', 'replaces', 'onlyIf', 'disconnect', 'whatDisconnects', 'signedInAs', 'startedAgo'] as const) {
@@ -600,8 +600,8 @@ describe('BACKLOG-4284 PR-5: approval page version 3 (checklist templates)', () 
     expect(container.textContent).not.toContain(TEMPLATES);
   });
 
-  it('version 4 is not on this page: "needs an update", no buttons', async () => {
-    mockRpc.mockResolvedValue({ data: v3({ notice_version: 4, scope: 'mcp:todos' }), error: null });
+  it('version 5 is not on this page: "needs an update", no buttons', async () => {
+    mockRpc.mockResolvedValue({ data: v3({ notice_version: 5, scope: 'mcp:todos' }), error: null });
     await renderPage();
     expect(screen.getByRole('alert')).toHaveTextContent(M_C.noticeVersion);
     expect(buttons()).toHaveLength(0);
@@ -617,5 +617,61 @@ describe('BACKLOG-4284 PR-5: approval page version 3 (checklist templates)', () 
     expect(CONSENT_V3.write.scope.replace(`${TEMPLATES} `, '')).toBe(CONSENT_V2.write.scope);
     expect(CONSENT_V3.write.scope.split(TODO)).toHaveLength(2);
     expect(CONSENT_V3.write.scope.split(TODO)[1].startsWith(`${TEMPLATES} It cannot`)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------- BACKLOG-4276 PR-3
+// Version 4 (migration 20261220170000 bumps mcp_settings.notice_version 3 -> 4): the team wording. No database has
+// answered a view at version 4 or for 'mcp:team' yet: the answer is the transcribed version-2 answer with notice_version
+// and scope changed, the two keys the view takes from the setting and the request (s.notice_version; 'scope',
+// v_req.scope, 20261220150000:284). The T3 harness (supabase/tests/backlog-4276/harness-4276t3-controls-1.sql) runs the
+// real chain at version 4.
+describe('BACKLOG-4276 PR-3: approval page version 4 (team wording)', () => {
+  const FX = require('../fixtures/ai-approval-notice-2-4263.json') as { view_v2: Record<string, unknown> };
+  const v = (over: Record<string, unknown> = {}) => ({ ...FX.view_v2, nonce: NONCE, request_id: REQUEST_ID, ...over });
+  const team = CONSENT_V4.team;
+
+  it('a team request on version 4 shows the team wording only: no personal scope, no todos lines, no read log', async () => {
+    mockRpc.mockResolvedValue({ data: v({ notice_version: 4, scope: 'mcp:team' }), error: null });
+    const { container } = await renderPage();
+    const text = container.textContent ?? '';
+    const provider = PROVIDER_LABELS[FX.view_v2.provider as 'anthropic' | 'openai'];
+    expect(text).toContain(team.lead(provider));
+    expect(screen.getByTestId('consent-team-scope')).toHaveTextContent(team.scope);
+    expect(text).toContain(team.agreement(provider));
+    for (const personal of [CONSENT_V3.scope, CONSENT_V3.write.scope, CONSENT_V3.write.changes, CONSENT_V3.agreement(provider), CONSENT_V3.lead(provider)]) {
+      expect(text).not.toContain(personal);
+    }
+    expect(screen.queryByTestId('consent-read-log')).toBeNull();
+    expect(screen.getByRole('button', { name: CONSENT.allow })).toBeInTheDocument();
+  });
+
+  it.each([1, 2, 3])('a team request on version %p (no team wording) cannot be approved: "needs an update", no buttons', async (n) => {
+    mockRpc.mockResolvedValue({ data: v({ notice_version: n, scope: 'mcp:team' }), error: null });
+    await renderPage();
+    expect(screen.getByRole('alert')).toHaveTextContent(M_C.noticeVersion);
+    expect(buttons()).toEqual([]);
+  });
+
+  it.each(['mcp:read', 'mcp:todos'])('a personal request (%s) on version 4 shows the version-3 wording unchanged and no team text', async (scope) => {
+    mockRpc.mockResolvedValue({ data: v({ notice_version: 4, scope }), error: null });
+    const { container } = await renderPage();
+    const text = container.textContent ?? '';
+    expect(text).toContain(scope === 'mcp:todos' ? CONSENT_V3.write.scope : CONSENT_V3.scope);
+    expect(text).not.toContain(team.scope);
+    expect(screen.queryByTestId('consent-team-scope')).toBeNull();
+  });
+
+  it('version 4 is version 3 plus the team block; the team texts are the registry drafts, not approved', () => {
+    expect(NOTICE_TEXT[4]).toBe(CONSENT_V4);
+    for (const k of Object.keys(CONSENT_V3) as Array<keyof typeof CONSENT_V3>) expect(CONSENT_V4[k]).toBe(CONSENT_V3[k]);
+    expect(Object.keys(CONSENT_V4).sort()).toEqual([...Object.keys(CONSENT_V3), 'team'].sort());
+    expect(NOTICE_TEXT[1].team).toBeUndefined();
+    expect(NOTICE_TEXT[2].team).toBeUndefined();
+    expect(NOTICE_TEXT[3].team).toBeUndefined();
+    expect(team.scope).toBe(PENDING_WORDING.consent_v4_team_scope.text);
+    expect(team.lead('X')).toBe(PENDING_WORDING.consent_v4_team_lead.text.replace('{provider}', 'X'));
+    expect(team.agreement('X')).not.toContain('{provider}');
+    for (const k of ['consent_v4_team_lead', 'consent_v4_team_scope', 'consent_v4_team_agreement'] as const) expect(PENDING_WORDING[k].approved).toBe(false);
   });
 });

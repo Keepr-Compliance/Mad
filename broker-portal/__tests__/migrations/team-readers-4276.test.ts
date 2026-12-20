@@ -259,11 +259,73 @@ describe('BACKLOG-4276 T2 migration 20261220160000', () => {
 // so a bump to 4 or more that is not the team-wording migration would open them without the team wording. The version-5
 // migration has to be added below by name when it exists, and its page has to keep the team paragraph.
 type Bump = { file: string; value: string };
+// BACKLOG-4276 PR-3 (SR delta 52569254 S3): every rule below reads the code with comments removed, line and block, also
+// inside DO and function bodies (a guard written only in a comment is no guard).
+// SR 96220d83 S1: a scanner in one pass, so a comment marker inside a literal or inside another comment hides nothing.
+// '...' strings ('' escapes; E'...' also backslash escapes) and "..." identifiers are kept as they are. A $tag$...$tag$
+// body closes at the first $tag$, as Postgres reads it, and its inside is scanned the same way (DO and function bodies
+// are code). -- comments run to the end of the line; /* */ comments nest and become one space. Anything unterminated
+// string, identifier or block comment throws, since it would hide the rest of the file; an unclosed body is code.
+const stripComments = (text: string): string => {
+  const out: string[] = [];
+  let i = 0;
+  let from = 0;
+  const n = text.length;
+  const keepTo = (j: number) => {
+    out.push(text.slice(from, j));
+    from = j;
+  };
+  while (i < n) {
+    const c = text[i];
+    const d = text[i + 1];
+    if (c === '-' && d === '-') {
+      keepTo(i);
+      const e = text.indexOf('\n', i);
+      i = from = e < 0 ? n : e;
+    } else if (c === '/' && d === '*') {
+      keepTo(i);
+      let depth = 0;
+      let j = i;
+      do {
+        if (j >= n) throw new Error(`unterminated block comment at ${i}`);
+        if (text[j] === '/' && text[j + 1] === '*') (depth++, (j += 2));
+        else if (text[j] === '*' && text[j + 1] === '/') (depth--, (j += 2));
+        else j++;
+      } while (depth > 0);
+      out.push(' ');
+      i = from = j;
+    } else if (c === "'" || c === '"') {
+      const backslash = c === "'" && /[Ee]/.test(text[i - 1] ?? '') && !/[A-Za-z0-9_$]/.test(text[i - 2] ?? '');
+      let j = i + 1;
+      for (;;) {
+        if (j >= n) throw new Error(`unterminated ${c === '"' ? 'quoted identifier' : 'string'} at ${i}`);
+        if (backslash && text[j] === '\\') j += 2;
+        else if (text[j] === c && text[j + 1] === c) j += 2;
+        else if (text[j] === c) break;
+        else j++;
+      }
+      i = j + 1;
+    } else if (c === '$' && !/[A-Za-z0-9_$]/.test(text[i - 1] ?? '')) {
+      const m = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(text.slice(i, i + 64));
+      if (!m) {
+        i++;
+        continue;
+      }
+      // an unclosed body (a fragment) is scanned as code to the end: that hides nothing
+      const found = text.indexOf(m[0], i + m[0].length);
+      const close = found < 0 ? n : found;
+      keepTo(i + m[0].length);
+      out.push(stripComments(text.slice(from, close)));
+      i = from = close;
+      keepTo(Math.min(n, close + m[0].length));
+      i = from;
+    } else i++;
+  }
+  keepTo(n);
+  return out.join('');
+};
 const settingsVersionWrites = (file: string, text: string): Bump[] => {
-  const code = text
-    .split('\n')
-    .filter((l) => !l.trim().startsWith('--'))
-    .join('\n');
+  const code = stripComments(text);
   const out: Bump[] = [];
   for (const m of code.matchAll(/UPDATE\s+(?:ONLY\s+)?(?:public\.)?mcp_settings\b[^;]*?\bSET\b([^;]*?)(?:\bWHERE\b[^;]*)?;/gi))
     for (const a of m[1].matchAll(/\bnotice_version\s*=\s*([^,;]+?)\s*(?:,|$)/gi)) out.push({ file, value: a[1].trim() });
@@ -273,18 +335,43 @@ const settingsVersionWrites = (file: string, text: string): Bump[] => {
     out.push({ file, value: m[1] });
   return out;
 };
+// The one migration later than T2 allowed to name mcp_settings and notice_version together: the team-wording bump
+// (BACKLOG-4276 PR-3, version 20261220170000, claim 3b820590). The version-5 migration (BACKLOG-4275) is added here by
+// name when it exists, with its own guard rule (refuse unless 4) and a page that keeps the team paragraph.
+const TEAM_WORDING = '20261220170000_backlog_4276_team_wording.sql';
+const LATER_ALLOWED = [TEAM_WORDING];
+const TEAM_BUMP = 'UPDATE public.mcp_settings s SET notice_version = 4, updated_at = now() WHERE s.id';
+/** The allow-listed bump's guard, read on the comment-stripped code: the setting is read FOR UPDATE into v, a refusal
+ * unless v is 3 comes before the one write, and every statement that writes and names notice_version is that write. */
+const guardProblems = (file: string, text: string): string[] => {
+  const code = stripComments(text);
+  const bad: string[] = [];
+  const writes = code
+    .split(';')
+    .map((s) => s.replace(/\s+/g, ' ').trim())
+    .filter((s) => /\bnotice_version\b/i.test(s))
+    // a write keyword in the code itself: string literals (a privilege list) and row locks (FOR UPDATE) do not count
+    .filter((s) => /\b(UPDATE|INSERT|ALTER|MERGE|COPY|DELETE)\b/i.test(s.replace(/'(?:[^']|'')*'/g, "''").replace(/\bFOR\s+UPDATE\b/gi, '')));
+  if (writes.length !== 1 || writes[0] !== TEAM_BUMP) bad.push(`${file}: the only write of notice_version must be "${TEAM_BUMP}" (found ${JSON.stringify(writes)})`);
+  const read = code.search(/SELECT\s+s\.notice_version\s+INTO\s+v\s+FROM\s+public\.mcp_settings\s+s\s+WHERE\s+s\.id\s+FOR\s+UPDATE\s*;/);
+  const guard = code.search(/IF\s+v\s+IS\s+DISTINCT\s+FROM\s+3\s+THEN\s+RAISE\s+EXCEPTION\b/);
+  const write = code.indexOf(TEAM_BUMP);
+  if (read < 0 || guard < 0 || write < 0 || !(read < guard && guard < write)) bad.push(`${file}: no refusal unless 3 (read FOR UPDATE, then IF v IS DISTINCT FROM 3 THEN RAISE) before the write`);
+  return bad;
+};
+/** Any migration later than T2 whose code names both mcp_settings and notice_version: allowed only by file name, and then
+ * only with the guard. */
+const laterProblems = (file: string, text: string): string[] => {
+  if (!(file.slice(0, 14) > V)) return [];
+  const code = stripComments(text);
+  if (!(/\bmcp_settings\b/i.test(code) && /\bnotice_version\b/i.test(code))) return [];
+  if (!LATER_ALLOWED.includes(file)) return [`${file}: names mcp_settings and notice_version and is not allow-listed by file name`];
+  return guardProblems(file, text);
+};
 const versionProblems = (file: string, text: string): string[] =>
   settingsVersionWrites(file, text)
     .filter((b) => !(/^\d+$/.test(b.value) && Number(b.value) < 4))
-    .filter(
-      (b) =>
-        !(
-          file.slice(0, 14) > V &&
-          file.includes('_backlog_4276_') &&
-          b.value === '4' &&
-          /notice_version[^;]{0,160}?IS DISTINCT FROM 3\b/.test(text)
-        ),
-    )
+    .filter((b) => !(LATER_ALLOWED.includes(file) && b.value === '4' && guardProblems(file, text).length === 0))
     .map((b) => `${b.file}: sets mcp_settings.notice_version to ${b.value}`);
 
 describe('approval-page version 4 is the team wording (claim 007dc7dc)', () => {
@@ -292,22 +379,87 @@ describe('approval-page version 4 is the team wording (claim 007dc7dc)', () => {
     .filter((f) => f.endsWith('.sql'))
     .sort();
 
-  it('finds the bumps that exist (2 and 3), so an empty result means something', () => {
+  it('finds the bumps that exist (2, 3 and the team wording 4), so an empty result means something', () => {
     const all = files.flatMap((f) => settingsVersionWrites(f, read(`supabase/migrations/${f}`)));
     expect(all).toEqual([
       { file: '20261123150000_backlog_4263_ai_approval_notice_2.sql', value: '2' },
       { file: '20261217120000_backlog_4284_templates_consent_gate.sql', value: '3' },
+      { file: TEAM_WORDING, value: '4' },
     ]);
   });
 
-  it('no migration sets mcp_settings.notice_version to 4 or more, except a later BACKLOG-4276 one that refuses unless 3', () => {
+  it('no migration sets mcp_settings.notice_version to 4 or more, except the allow-listed team-wording one with its guard', () => {
     expect(files.flatMap((f) => versionProblems(f, read(`supabase/migrations/${f}`)))).toEqual([]);
+  });
+
+  it('no migration later than T2 names mcp_settings and notice_version unless allow-listed by file name, with its guard', () => {
+    expect(files.filter((f) => f.slice(0, 14) > V && LATER_ALLOWED.includes(f))).toEqual([TEAM_WORDING]);
+    expect(files.flatMap((f) => laterProblems(f, read(`supabase/migrations/${f}`)))).toEqual([]);
+    expect(guardProblems(TEAM_WORDING, read(`supabase/migrations/${TEAM_WORDING}`))).toEqual([]);
+  });
+
+  it('the later-migration rule fires on the shapes the plain sweep misses (probes P3, P4, P5)', () => {
+    const later = '20261230100000_backlog_4275_attachments.sql';
+    const guard = 'DO $b$ DECLARE v smallint; BEGIN\n  SELECT s.notice_version INTO v FROM public.mcp_settings s WHERE s.id FOR UPDATE;\n  IF v IS DISTINCT FROM 3 THEN\n    RAISE EXCEPTION \'no\';\n  END IF;\n';
+    const end = 'END $b$;\n';
+    const ok = guard + `  ${TEAM_BUMP};\n` + end;
+    // P3: a row-constructor SET; P4: INSERT ... ON CONFLICT DO UPDATE SET; both invisible to the plain sweep
+    const p3 = 'UPDATE public.mcp_settings SET (notice_version, updated_at) = (4, now()) WHERE id;';
+    const p4 = 'INSERT INTO public.mcp_settings (id) VALUES (true) ON CONFLICT (id) DO UPDATE SET notice_version = 4;';
+    expect(versionProblems(later, p3)).toEqual([]);
+    expect(versionProblems(later, p4)).toEqual([]);
+    expect(laterProblems(later, p3)).toHaveLength(1);
+    expect(laterProblems(later, p4)).toHaveLength(1);
+    // in the allow-listed file too: an extra write next to the real bump
+    expect(laterProblems(TEAM_WORDING, ok + p3)).toHaveLength(1);
+    expect(laterProblems(TEAM_WORDING, ok + p4)).toHaveLength(1);
+    // P5: the guard only in a comment (a line comment, a trailing comment, a block comment)
+    const bumpOnly = `DO $b$ BEGIN\n  ${TEAM_BUMP};\nEND $b$;\n`;
+    expect(laterProblems(TEAM_WORDING, '-- IF v IS DISTINCT FROM 3 THEN RAISE EXCEPTION\n' + bumpOnly)).not.toEqual([]);
+    expect(laterProblems(TEAM_WORDING, 'SELECT 1; -- SELECT s.notice_version INTO v FROM public.mcp_settings s WHERE s.id FOR UPDATE; IF v IS DISTINCT FROM 3 THEN RAISE EXCEPTION\n' + bumpOnly)).not.toEqual([]);
+    expect(laterProblems(TEAM_WORDING, '/* SELECT s.notice_version INTO v FROM public.mcp_settings s WHERE s.id FOR UPDATE; IF v IS DISTINCT FROM 3 THEN RAISE EXCEPTION */\n' + bumpOnly)).not.toEqual([]);
+    expect(versionProblems(TEAM_WORDING, '-- IF v IS DISTINCT FROM 3 THEN RAISE EXCEPTION\n' + bumpOnly)).toHaveLength(1);
+    // the guard after the write, or refusing unless 2
+    expect(laterProblems(TEAM_WORDING, `DO $b$ DECLARE v smallint; BEGIN\n  ${TEAM_BUMP};\n` + guard.split('BEGIN\n')[1] + end)).not.toEqual([]);
+    expect(laterProblems(TEAM_WORDING, ok.replace('FROM 3', 'FROM 2'))).not.toEqual([]);
+    // a comment naming both is not code; a later file reading neither is fine; the real shape passes
+    expect(laterProblems(later, '-- mcp_settings.notice_version is read elsewhere\nSELECT 1;')).toEqual([]);
+    expect(laterProblems(TEAM_WORDING, ok)).toEqual([]);
+    // a file at or before T2 is the plain sweep's
+    expect(laterProblems('20261220160000_backlog_4276_team_readers.sql', p3)).toEqual([]);
+  });
+
+  it('comments are found by a scanner, not a regex: a comment marker inside a string or another comment hides nothing (probes P6, P7)', () => {
+    const later = '20261230100000_backlog_4275_attachments.sql';
+    const bump9 = 'UPDATE public.mcp_settings s SET notice_version = 9 WHERE s.id;';
+    // P6: a "/*" inside a line comment, a "*/" in a later line comment; the UPDATE between them is code
+    const p6 = `-- a note mentioning /* here\n${bump9}\n-- end */\n`;
+    // P7: a "--" inside a string literal; the rest of the line is code
+    const p7 = `SELECT '--'; ${bump9}\n`;
+    // P8: a "--" inside a dollar-quoted string; P9: inside a quoted identifier
+    const p8 = `SELECT $x$--$x$; ${bump9}\n`;
+    const p9 = `SELECT 1 AS "--"; ${bump9}\n`;
+    for (const p of [p6, p7, p8, p9]) {
+      expect(versionProblems(later, p)).toEqual([`${later}: sets mcp_settings.notice_version to 9`]);
+      expect(laterProblems(later, p)).toHaveLength(1);
+    }
+    // the guard written only in a comment INSIDE the DO body, in the allow-listed file
+    const inBody = `DO $b$ DECLARE v smallint; BEGIN\n  -- SELECT s.notice_version INTO v FROM public.mcp_settings s WHERE s.id FOR UPDATE;\n  /* IF v IS DISTINCT FROM 3 THEN RAISE EXCEPTION 'no'; END IF; */\n  ${TEAM_BUMP};\nEND $b$;\n`;
+    expect(laterProblems(TEAM_WORDING, inBody)).not.toEqual([]);
+    // nested block comments close at the outer */; text after it is code
+    expect(stripComments(`/* a /* b */ still comment */ ${bump9}`)).toBe(`  ${bump9}`);
+    // literals are kept as they are, '' and E'\\'' escapes included; only comments go
+    expect(stripComments("SELECT 'it''s -- not a comment', E'\\' -- x', \"a\"\"--\" -- gone\nx")).toBe("SELECT 'it''s -- not a comment', E'\\' -- x', \"a\"\"--\" \nx");
+    // an unterminated literal or comment hides the rest of the file, so it is refused
+    for (const t of ["SELECT 'abc", '/* abc', '/* a /* b */', 'SELECT "abc']) expect(() => stripComments(t)).toThrow(/unterminated/);
+    // an unclosed $tag$ body (a fragment) is read as code to the end, its comments removed
+    expect(stripComments(`DO $q$ BEGIN -- note\n  ${bump9}`)).toBe(`DO $q$ BEGIN \n  ${bump9}`);
   });
 
   it('the rule fires on planted text', () => {
     const later = '20261230100000_backlog_4275_attachments.sql';
-    const team = '20261230100000_backlog_4276_team_wording.sql';
-    const guard = 'IF (SELECT s.notice_version FROM public.mcp_settings s WHERE s.id) IS DISTINCT FROM 3 THEN RAISE EXCEPTION; END IF;\n';
+    const team = TEAM_WORDING;
+    const guard = 'DO $b$ DECLARE v smallint; BEGIN\n  SELECT s.notice_version INTO v FROM public.mcp_settings s WHERE s.id FOR UPDATE;\n  IF v IS DISTINCT FROM 3 THEN\n    RAISE EXCEPTION \'no\';\n  END IF;\n';
     const bump = (v: string): string => `UPDATE public.mcp_settings s SET notice_version = ${v}, updated_at = now() WHERE s.id;\n`;
     expect(versionProblems(later, guard + bump('4'))).toHaveLength(1);
     expect(versionProblems(later, bump('5'))).toHaveLength(1);
@@ -318,7 +470,7 @@ describe('approval-page version 4 is the team wording (claim 007dc7dc)', () => {
     expect(versionProblems(later, 'INSERT INTO public.mcp_settings (id, notice_version) VALUES (true, 4);')).toHaveLength(1);
     expect(versionProblems(team, bump('4'))).toHaveLength(1); // no refuse-unless-3 guard
     expect(versionProblems(team, guard + bump('5'))).toHaveLength(1);
-    expect(versionProblems('20261201100000_backlog_4276_old.sql', guard + bump('4'))).toHaveLength(1); // not later than T2
+    expect(versionProblems('20261201100000_backlog_4276_old.sql', guard + bump('4'))).toHaveLength(1); // not allow-listed
     expect(versionProblems(team, guard + bump('4'))).toEqual([]);
     expect(versionProblems(later, bump('3'))).toEqual([]);
     expect(versionProblems(later, '-- UPDATE public.mcp_settings s SET notice_version = 4 WHERE s.id;')).toEqual([]);

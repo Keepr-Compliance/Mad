@@ -226,8 +226,8 @@ describe('prompts/list', () => {
     expect(prompts).toEqual(PROMPT_LIST);
     await client.close();
     // the per-request access answers (BACKLOG-4263 PR-5 adds mcp_write_access, P10 mcp_message_access, BACKLOG-4284
-    // mcp_template_access); no tool, no data function
-    expect(rpcNames().every((n) => ['mcp_check_access', 'mcp_write_access', 'mcp_message_access', 'mcp_template_access'].includes(n))).toBe(true);
+    // mcp_template_access, BACKLOG-4276 PR-3 mcp_team_access); no tool, no data function
+    expect(rpcNames().every((n) => ['mcp_check_access', 'mcp_write_access', 'mcp_message_access', 'mcp_template_access', 'mcp_team_access'].includes(n))).toBe(true);
   });
 });
 
@@ -256,7 +256,7 @@ describe('prompts/get', () => {
     await client.getPrompt({ name: 'brief_me_on_a_deal', arguments: { address: 'Main St' } });
     await client.close();
     expect(rpcNames().length).toBeGreaterThan(0);
-    expect(new Set(rpcNames())).toEqual(new Set(['mcp_check_access', 'mcp_write_access', 'mcp_message_access', 'mcp_template_access']));
+    expect(new Set(rpcNames())).toEqual(new Set(['mcp_check_access', 'mcp_write_access', 'mcp_message_access', 'mcp_template_access', 'mcp_team_access']));
   });
 
   it.each(ERAS)('%s: an unknown prompt is -32602 with the fixed text', async (_l, mode) => {
@@ -401,7 +401,7 @@ describe('prompts requests are refused exactly like tools requests', () => {
     expect(build).toHaveBeenCalledTimes(1);
     expect(res.status).toBe(200);
     expect((await rpcBody(res)).result).toBeDefined();
-    expect(rpcNames()).toEqual(['mcp_check_access', 'mcp_write_access', 'mcp_message_access', 'mcp_template_access']);
+    expect(rpcNames()).toEqual(['mcp_check_access', 'mcp_write_access', 'mcp_message_access', 'mcp_template_access', 'mcp_team_access']);
   });
 });
 

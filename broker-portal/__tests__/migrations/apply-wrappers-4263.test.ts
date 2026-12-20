@@ -136,6 +136,13 @@ const CASES: Array<{
     version: '20261220160000',
     name: 'backlog_4276_team_readers',
   },
+  {
+    // BACKLOG-4276 PR-3 (T3): version 20261220170000, claimed (247, pm_comments 3b820590)
+    migration: 'supabase/migrations/20261220170000_backlog_4276_team_wording.sql',
+    apply: 'supabase/tests/backlog-4276/apply-20261220170000.sql',
+    version: '20261220170000',
+    name: 'backlog_4276_team_wording',
+  },
 ];
 
 describe.each(CASES)('apply file $apply', ({ migration, apply, version, name, lockTimeout, appliedWithout, headerAsSent }) => {

@@ -49,7 +49,7 @@ describe('the pending-wording registry', () => {
     expect(SOURCES.map(([f]) => f)).toContain(REGISTRY);
   });
 
-  it('holds exactly P1 (computer_not_active), P4 (the connect e-mail todos line), K9-1..4 (the move e-mail), N-LATE (the late sentence), T-1..T-8 (the template tools, BACKLOG-4284) and CONSENT-3 (the approval page template sentence, BACKLOG-4284 PR-5)', () => {
+  it('holds exactly P1 (computer_not_active), P4 (the connect e-mail todos line), K9-1..4 (the move e-mail), N-LATE (the late sentence), T-1..T-8 (the template tools, BACKLOG-4284), CONSENT-3 (the approval page template sentence, BACKLOG-4284 PR-5) and the BACKLOG-4276 PR-3 drafts (TEAM-*, CONSENT-4*)', () => {
     expect(ENTRIES.map(([k, e]) => [k, e.id])).toEqual([
       ['computer_not_active', 'P1'],
       ['connect_email_can_change_todos', 'P4'],
@@ -67,6 +67,36 @@ describe('the pending-wording registry', () => {
       ['template_read_only', 'T-7'], // BACKLOG-4284
       ['template_busy', 'T-8'], // BACKLOG-4284
       ['consent_v3_templates', 'CONSENT-3'], // BACKLOG-4284 PR-5
+      ['team_title_brokerages', 'TEAM-T1'], // BACKLOG-4276 PR-3
+      ['team_title_submissions', 'TEAM-T2'], // BACKLOG-4276 PR-3
+      ['team_title_submission', 'TEAM-T3'], // BACKLOG-4276 PR-3
+      ['team_title_missing', 'TEAM-T4'], // BACKLOG-4276 PR-3
+      ['team_title_report', 'TEAM-T5'], // BACKLOG-4276 PR-3
+      ['team_desc_brokerages', 'TEAM-D1'], // BACKLOG-4276 PR-3
+      ['team_desc_submissions', 'TEAM-D2'], // BACKLOG-4276 PR-3
+      ['team_desc_submission', 'TEAM-D3'], // BACKLOG-4276 PR-3
+      ['team_desc_missing', 'TEAM-D4'], // BACKLOG-4276 PR-3
+      ['team_desc_report', 'TEAM-D5'], // BACKLOG-4276 PR-3
+      ['team_arg_organization_id', 'TEAM-A1'], // BACKLOG-4276 PR-3
+      ['team_arg_statuses', 'TEAM-A2'], // BACKLOG-4276 PR-3
+      ['team_arg_missing_statuses', 'TEAM-A3'], // BACKLOG-4276 PR-3
+      ['team_arg_agent_ids', 'TEAM-A4'], // BACKLOG-4276 PR-3
+      ['team_arg_from', 'TEAM-A5'], // BACKLOG-4276 PR-3
+      ['team_arg_to', 'TEAM-A6'], // BACKLOG-4276 PR-3
+      ['team_arg_sort', 'TEAM-A7'], // BACKLOG-4276 PR-3
+      ['team_arg_cursor', 'TEAM-A8'], // BACKLOG-4276 PR-3
+      ['team_arg_submission_id', 'TEAM-A9'], // BACKLOG-4276 PR-3
+      ['team_msg_not_entitled', 'TEAM-M1'], // BACKLOG-4276 PR-3
+      ['team_msg_not_found', 'TEAM-M2'], // BACKLOG-4276 PR-3
+      ['team_msg_invalid_input', 'TEAM-M3'], // BACKLOG-4276 PR-3
+      ['team_msg_too_large', 'TEAM-M4'], // BACKLOG-4276 PR-3
+      ['team_msg_reconnect_needed', 'TEAM-M5'], // BACKLOG-4276 PR-3
+      ['team_msg_choose_brokerage', 'TEAM-M6'], // BACKLOG-4276 PR-3
+      ['team_instructions', 'TEAM-I'], // BACKLOG-4276 PR-3
+      ['consent_v4_team_lead', 'CONSENT-4-LEAD'], // BACKLOG-4276 PR-3
+      ['consent_v4_team_scope', 'CONSENT-4'], // BACKLOG-4276 PR-3
+      ['consent_v4_team_agreement', 'CONSENT-4-AGREE'], // BACKLOG-4276 PR-3
+      ['connect_email_team', 'TEAM-E1'], // BACKLOG-4276 PR-3
     ]);
     for (const [, e] of ENTRIES) expect(e.text.length).toBeGreaterThan(20);
   });
@@ -114,12 +144,48 @@ describe('the pending-wording registry', () => {
     ['template_read_only', 'lib/mcp/tools/text.ts'],
     ['template_busy', 'lib/mcp/tools/text.ts'],
     ['consent_v3_templates', 'lib/mcp/account/messages.ts'],
+    ['team_title_brokerages', 'lib/mcp/tools/text.ts'],
+    ['team_title_submissions', 'lib/mcp/tools/text.ts'],
+    ['team_title_submission', 'lib/mcp/tools/text.ts'],
+    ['team_title_missing', 'lib/mcp/tools/text.ts'],
+    ['team_title_report', 'lib/mcp/tools/text.ts'],
+    ['team_desc_brokerages', 'lib/mcp/tools/text.ts'],
+    ['team_desc_submissions', 'lib/mcp/tools/text.ts'],
+    ['team_desc_submission', 'lib/mcp/tools/text.ts'],
+    ['team_desc_missing', 'lib/mcp/tools/text.ts'],
+    ['team_desc_report', 'lib/mcp/tools/text.ts'],
+    ['team_arg_organization_id', 'lib/mcp/tools/text.ts'],
+    ['team_arg_statuses', 'lib/mcp/tools/text.ts'],
+    ['team_arg_missing_statuses', 'lib/mcp/tools/text.ts'],
+    ['team_arg_agent_ids', 'lib/mcp/tools/text.ts'],
+    ['team_arg_from', 'lib/mcp/tools/text.ts'],
+    ['team_arg_to', 'lib/mcp/tools/text.ts'],
+    ['team_arg_sort', 'lib/mcp/tools/text.ts'],
+    ['team_arg_cursor', 'lib/mcp/tools/text.ts'],
+    ['team_arg_submission_id', 'lib/mcp/tools/text.ts'],
+    ['team_msg_not_entitled', 'lib/mcp/tools/text.ts'],
+    ['team_msg_not_found', 'lib/mcp/tools/text.ts'],
+    ['team_msg_invalid_input', 'lib/mcp/tools/text.ts'],
+    ['team_msg_too_large', 'lib/mcp/tools/text.ts'],
+    ['team_msg_reconnect_needed', 'lib/mcp/tools/text.ts'],
+    ['team_msg_choose_brokerage', 'lib/mcp/tools/text.ts'],
+    ['team_instructions', 'lib/mcp/tools/text.ts'],
+    ['consent_v4_team_lead', 'lib/mcp/account/messages.ts'],
+    ['consent_v4_team_scope', 'lib/mcp/account/messages.ts'],
+    ['consent_v4_team_agreement', 'lib/mcp/account/messages.ts'],
+    ['connect_email_team', 'lib/email/templates/ai-app-connected.ts'],
   ])('%s is read from the registry in exactly one place: %s', (key, place) => {
     expect(filesWith(`PENDING_WORDING.${key}`)).toEqual([place]);
   });
 
   it('the BACKLOG-4284 tool texts (T-1..T-8) are not approved yet', () => {
     for (const k of ["reconnect_needed", "template_list_invalid_input", "template_list_too_large", "template_attach_invalid_input", "template_attach_not_found", "template_attach_too_large", "template_read_only", "template_busy"]) expect((PENDING_WORDING as Record<string, PendingText>)[k].approved).toBe(false);
+  });
+
+  it('the BACKLOG-4276 PR-3 drafts (team tools, approval page version 4, team connect e-mail line) are not approved yet', () => {
+    const keys = Object.keys(PENDING_WORDING).filter((k) => k.startsWith('team_') || k.startsWith('consent_v4_') || k === 'connect_email_team');
+    expect(keys).toHaveLength(30);
+    for (const k of keys) expect((PENDING_WORDING as Record<string, PendingText>)[k].approved).toBe(false);
   });
 
   it('the served texts are the registry texts', () => {
