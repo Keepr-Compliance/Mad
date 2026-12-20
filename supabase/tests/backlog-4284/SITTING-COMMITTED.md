@@ -20,7 +20,7 @@ Hosted TEST database only. One sender. Each step is one call, one transaction.
 - its md5 is not the pinned one;
 - the G2 call breaks the pre-send rules.
 
-`build_sitting.py judge <answer>` judges the G2 answer.
+`build_sitting.py judge <answer>` judges the G2 answer (step 5). `build_sitting.py footprint` prints the G2 subset counts.
 
 ## Standing rules
 
@@ -50,8 +50,11 @@ Hosted TEST database only. One sender. Each step is one call, one transaction.
   - base body md5s 015f9e647e988e6c81791d9ee4e6750f / 578937ce684aca20cc9c7d6d6c4bd71c / 24dc57e7e421bf61eb49e5a51a14436a;
   - tool CHECK md5 e307df747929b9f4199d0f440f42d7d5;
   - no call-log row naming `list_checklist_templates` or `attach_template`;
-  - no connection on notice version 3 or later.
-- **Gate:** zero template-tool call-log rows. Otherwise the 100000 rollback keeps the wide tool CHECK and the G3 re-apply refuses: stop.
+  - no connection on notice version 3 or later;
+  - highest ledger version 20261210100000 (`four.sql` ledger_max): no version above 20261217100000.
+- **Gates (stop if either fails):**
+  - zero template-tool call-log rows. Otherwise the 100000 rollback keeps the wide tool CHECK and the G3 re-apply refuses.
+  - no ledger version above 20261217100000. Both rollbacks refuse on any later version (`rollback-20261217110000.sql` above 20261217110000, `rollback-20261217100000.sql` above 20261217100000, lines 29-31 of each), so G3 could not finish.
 
 ### 2. Apply 20261217100000, then its post-check
 - **Commits:** yes.
@@ -76,6 +79,10 @@ Hosted TEST database only. One sender. Each step is one call, one transaction.
 
 ### 4. G3: the rollback files on committed state, then re-apply both
 Send nothing else between step 3 and step 4. No template-tool call may run before G3 is met.
+
+**Gates, read with `four.sql` before 4a and again before 4b (stop if either fails; send nothing):**
+- **Ledger:** before 4a, no version above 20261217100000 other than this sitting's 20261217110000; before 4b, no version above 20261217100000 at all. 4a refuses on any version above 20261217110000 and 4b on any version above 20261217100000.
+- **Template-tool call-log rows: recount; any row = stop.** A committed row naming `list_checklist_templates` or `attach_template` makes 4b keep the wide tool CHECK (it raises a NOTICE, not an error, and the NOTICE is dropped on success). 4c's 20261217100000 pre-check then refuses, and the kit has no repair for it.
 
 **4a. `rollback-20261217110000.sql`**
 - **Commits:** yes. The three base bodies come back, the four functions are dropped, and ledger row 110000 is deleted.
@@ -111,7 +118,13 @@ Expected answers and the lost-answer rule are as in steps 2 and 3.
 **G3 is met** when 4a and 4b each read back as above and both re-applies post-check `ok`.
 
 ### 5. G2: `harness-4284-g2-cold.sql`
-- **When:** a new session after at least 15 minutes with no call to this database. Send once.
+- **When, and the order (the 15-minute idle rule wins over a just-in-time pre-send read):**
+  1. After the 4c post-checks, send the pre-send read for G2: `four.sql` and the table counters (`stat.sql`).
+  2. Then at least 15 minutes with no send from this sender to this database.
+  3. Then G2, once. It is the first send after the idle.
+  4. Then the state read and the counters, straight after the answer.
+  - The pre-send read's idle-in-transaction and waiting-lock values are therefore up to 15 minutes old. For G2 only, that replaces the "read before a send" stop rule. It is safe because G2 rolls back and runs under lock_timeout 3 s: a lock held by another session makes G2 answer an error. It does not write.
+  - The idle covers this sender only. Other lanes' calls to the shared test database are not excluded. The backend check in the judge (below) is what shows run 1 ran on a new backend.
 - **Commits:** no.
   - One transaction ending in an unconditional outer `RAISE EXCEPTION 'G2-ANSWER …'`. The transaction rolls back.
   - An HTTP 200 answer means it COMMITTED: stop and report.
@@ -127,17 +140,32 @@ Expected answers and the lost-answer rule are as in steps 2 and 3.
   - UPDATE `cloud_release_switches`, `mcp_settings`, `mcp_write_settings`;
   - DELETE FROM `mcp_rate_counters`;
   - INSERT INTO `auth.users`, `users`, `organizations`, `organization_plans`, `organization_members`, `checklist_templates`, `checklist_template_items`, `mcp_connections`, `mcp_tokens`.
-  - The product functions it calls (`mcp_register_client`, `assign_member_addon`, `set_my_cloud_autosave`, `cloud_upsert_deal`, `mcp_attach_template`) write further tables. Those tables are NOT enumerated here (UNTRACED).
+  - The product functions it calls (`mcp_register_client`, `assign_member_addon`, `set_my_cloud_autosave`, `cloud_upsert_deal`, `mcp_attach_template`) write further tables.
+  - **Measured subset:** the G2 file is a subset of `harness-4284w-time-cap-anon.sql`. That rolled-back call was sent on 2026-12-17 at 05:22 UTC, under the standing class of 247 row b0c521c6.
+    - Own-statement tables: 13 of that file's 15, 0 outside.
+    - Public functions named: 23 of that file's 48, 0 outside.
+    - Command: `build_sitting.py footprint`. `check` goes red if either set leaves the subset.
+    - So the tables the product functions write are the ones that call's counter difference already showed. A function name in the file bounds what the call can reach; it does not prove the function ran.
   - Table counters count rolled-back writes, so all of these show in the step 7 counter difference.
 - **Expected:** a `G2-ANSWER` error body.
-- **Judge:** `python3 -I supabase/tests/backlog-4284/build_sitting.py judge <answer file>`.
-  - **PASS:** run 2 answered `added`, wrote its 200 items, under 3000 ms.
-  - Run 1's ms is printed against 1.5 s, the PLAN-S1 §6 cap rule. A FAIL, or a `timeout` / `busy`, re-opens the cap of 200 (decision 109 S2).
+- **Judge:** `python3 -I supabase/tests/backlog-4284/build_sitting.py judge <answer file>`. One verdict, in this order of precedence. This rule governs; the pass line in the G2 file's header comment predates it.
+  - **FAIL** (exit 1), if any of these holds:
+    - refused, or no answer;
+    - run 1 or run 2 is not an `added` attach of 200 written items;
+    - **run 1 (cold, as postgres) ≥ 3000 ms;**
+    - run 2 (anon, at the cap) ≥ 3000 ms.
+  - **CAP RE-OPENS** (exit 3): 1500 < run 1 < 3000 ms. Decision 110 (e05aefef) and PLAN-S1 §6: the cap needs a cold time ≤ 1.5 s.
+  - **SESSION NOT FRESH** (exit 4): the backend's age when the transaction started is above 5000 ms, or absent from the answer. Run 1 is then not shown to be the first touch of a new backend.
+    - That age is `run1_session_age_ms` − `run1_tx_start_to_step_ms` (backend_start from `pg_stat_activity`).
+    - The five 2026-12-17 timing answers read 548–710 ms: every kt-sql send got a backend started for it.
+    - The answer has no field for the time since the last call to the database, so the judge cannot check the 15-minute idle. The idle is the sender's rule.
+  - **PASS** (exit 0): otherwise.
+  - A FAIL or CAP RE-OPENS, or a `timeout` / `busy`, re-opens the cap of 200 (decision 109 S2).
 - **Limitation (stated in the answer):** the fixture rows are written by the call, so they are in cache.
   - The number measures session start and relation / plan first touch, not disk reads.
   - The deal holds 0 items at run 1 and 200 at run 2.
   - Run 2 is the second attach of the session.
-- **Lost answer:** read the state. The ledger and bodies are unchanged by design. Do not re-send without a new 15-minute idle and the lane's go.
+- **Lost answer:** read the state. The ledger and bodies are unchanged by design. Do not re-send without the lane's go and a new 15-minute idle after that read.
 
 ### 6. Apply 20261217120000, then its post-check
 - **Before:**

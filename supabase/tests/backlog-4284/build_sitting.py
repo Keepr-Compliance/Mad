@@ -21,7 +21,15 @@ Usage (from the repo root):
       EXCEPTION, no COMMIT, session_replication_role only by SET LOCAL), the keyed-statement rule, or prints more than a
       variable in its final RAISE. --mig-dir / --apply-dir read copies (for mutation controls).
   python3 -I supabase/tests/backlog-4284/build_sitting.py judge <answer file>
-      exits 1 unless the G2 answer passes: the anon attach at the cap answered added, wrote its 200 items, under 3000 ms.
+      prints one verdict (this rule governs; the pass line in the G2 file's header comment predates it):
+        FAIL (exit 1)              refused / no answer; run 1 or run 2 not an added attach of 200 written items;
+                                   run 1 (cold, postgres) >= 3000 ms; run 2 (anon, at the cap) >= 3000 ms.
+        CAP RE-OPENS (exit 3)      1500 < run 1 < 3000 ms (decision 110; PLAN-S1 section 6: cap needs cold time <= 1.5 s).
+        SESSION NOT FRESH (exit 4) backend age at transaction start (run1_session_age_ms - run1_tx_start_to_step_ms) above
+                                   5000 ms or absent: run 1 is not shown to be the first touch of a new backend.
+        PASS (exit 0)              otherwise.
+  python3 -I supabase/tests/backlog-4284/build_sitting.py footprint
+      the G2 call's own-statement tables and named public functions against harness-4284w-time-cap-anon.sql (also in check).
   python3 -I supabase/tests/backlog-4284/build_sitting.py selftest [--control-green-ok]
       the check and the judge on planted inputs (with --control-green-ok one case expects the wrong verdict: exit 1).
 """
@@ -293,10 +301,39 @@ G2_FOOTPRINT = {
 }
 
 
+# the rolled-back call already sent on the hosted test project (2026-12-17 05:22 UTC, under the standing class of 247 row
+# b0c521c6): the G2 call's own-statement tables and the public functions it names must be a subset of this file's
+CAP_ANON_FILE = 'harness-4284w-time-cap-anon.sql'
+
+
+def footprint_subset(text, ref_text=None):
+    """own-statement tables (build_pr2.footprint_of UPDATE / DELETE FROM / INSERT INTO) and public function names
+    (`public.<name>(`, minus INSERT INTO targets, which match the same pattern) of text against the cap-anon file.
+    A name in the text is not proof the function ran; it bounds what the call can reach."""
+    import build_pr2 as b2
+    if ref_text is None:
+        ref_text = open(os.path.join(HERE, CAP_ANON_FILE), encoding='utf-8', newline='').read()
+
+    def sets(t):
+        fp = b2.footprint_of(t)
+        tabs = {x for k in ('UPDATE', 'DELETE FROM', 'INSERT INTO') for x in fp[k]}
+        fns = {'public.' + n for n in re.findall(r'\bpublic\.([A-Za-z_][A-Za-z_0-9]*)\s*\(', t)} - set(fp['INSERT INTO'])
+        return tabs, fns
+    tg, fg = sets(text)
+    tr, fr = sets(ref_text)
+    return {'g2_tables': len(tg), 'ref_tables': len(tr), 'tables_outside': sorted(tg - tr),
+            'g2_fns': len(fg), 'ref_fns': len(fr), 'fns_outside': sorted(fg - fr)}
+
+
 def g2_problems(text):
     import build_pr2 as b2
     fp = {k: v for k, v in b2.footprint_of(text).items() if v}
-    return ([f'{G2_FILE}: footprint {fp} is not G2_FOOTPRINT (update SITTING-COMMITTED.md step 5 and 7 with it)'] if fp != G2_FOOTPRINT else []) + ([f'{G2_FILE}: {p}' for p in b2.presend(text)] + [f'{G2_FILE}: {p}' for p in b2.keyed(text)]
+    sub = footprint_subset(text)
+    out = [f'{G2_FILE}: footprint {fp} is not G2_FOOTPRINT (update SITTING-COMMITTED.md step 5 and 7 with it)'] if fp != G2_FOOTPRINT else []
+    if sub['tables_outside'] or sub['fns_outside']:
+        out.append(f"{G2_FILE}: not a subset of {CAP_ANON_FILE}: tables {sub['tables_outside']}, functions {sub['fns_outside']} "
+                   f"(update SITTING-COMMITTED.md step 5)")
+    return out + ([f'{G2_FILE}: {p}' for p in b2.presend(text)] + [f'{G2_FILE}: {p}' for p in b2.keyed(text)]
             + [f'{G2_FILE}: {p}' for p in b2.final_raise_plain(text)])
 
 
@@ -342,14 +379,27 @@ def answer_json(answer):
     return None
 
 
+RUN1_FAIL_MS = 3000      # run 1 at or above this: FAIL (the anon first call would hit anon's 3 s statement_timeout)
+RUN1_CAP_MS = 1500       # run 1 above this (and under 3000): CAP RE-OPENS (decision 110, PLAN-S1 section 6: cold time <= 1.5 s)
+RUN2_FAIL_MS = 3000      # run 2 (anon, at the cap) at or above this: FAIL
+FRESH_MAX_MS = 5000      # backend age at transaction start above this: the backend predates the call (SESSION NOT FRESH)
+VERDICT_EXIT = {'PASS': 0, 'FAIL': 1, 'CAP RE-OPENS': 3, 'SESSION NOT FRESH': 4}
+
+
 def judge(answer):
-    """(problems, notes). Pass rule: run 2 (anon, at the cap) answered added, wrote its 200 items, wall_ms < 3000."""
+    """(verdict, problems, notes). In order of precedence:
+    FAIL               refused, no answer, wrong kind / md5s / cap; run 1 or run 2 not an added attach of 200 written items;
+                       run 1 wall_ms >= 3000; run 2 wall_ms >= 3000.
+    CAP RE-OPENS       1500 < run 1 wall_ms < 3000 (decision 110 e05aefef; PLAN-S1 section 6: the cap needs cold time <= 1.5 s).
+    SESSION NOT FRESH  the backend's age when the transaction started (stamps run1_session_age_ms - run1_tx_start_to_step_ms)
+                       is above 5000 ms or not in the answer: run 1 was not the first touch of a new backend.
+    PASS               otherwise."""
     if 'G2-REFUSED' in answer:
-        return [f"refused: {answer[answer.find('G2-REFUSED'):][:300]}"], []
+        return 'FAIL', [f"refused: {answer[answer.find('G2-REFUSED'):][:300]}"], []
     a = answer_json(answer)
     if not isinstance(a, dict):
-        return [f'no G2-ANSWER in the answer: {answer[:200]!r}'], []
-    bad, notes = [], []
+        return 'FAIL', [f'no G2-ANSWER in the answer: {answer[:200]!r}'], []
+    bad, notes, cap_reopens = [], [], []
     if a.get('kind') != 'g2_cold':
         bad.append(f"kind {a.get('kind')!r} is not g2_cold")
     if 'answer_build_failed' in a:
@@ -374,14 +424,28 @@ def judge(answer):
         if not isinstance(ms, (int, float)) or isinstance(ms, bool):
             bad.append(f'{k}: wall_ms {ms!r} is not a number')
             continue
-        if must_pass and ms >= 3000:
-            bad.append(f'{k}: wall_ms {ms} is not under 3000 (anon statement_timeout)')
-        notes.append(f"{k} ({r.get('path')}): {ms} ms; {'within' if ms <= 1500 else 'OVER'} 1.5 s (PLAN-S1 section 6 cap rule), "
+        if must_pass and ms >= RUN2_FAIL_MS:
+            bad.append(f'{k}: wall_ms {ms} is not under {RUN2_FAIL_MS} (anon statement_timeout)')
+        if not must_pass and ms >= RUN1_FAIL_MS:
+            bad.append(f'{k}: wall_ms {ms} is not under {RUN1_FAIL_MS}: the cold first attach would hit the anon 3 s limit')
+        elif not must_pass and ms > RUN1_CAP_MS:
+            cap_reopens.append(f'{k}: wall_ms {ms} is over {RUN1_CAP_MS} (PLAN-S1 section 6 cap rule; decision 110)')
+        notes.append(f"{k} ({r.get('path')}): {ms} ms; {'within' if ms <= RUN1_CAP_MS else 'OVER'} 1.5 s (PLAN-S1 section 6 cap rule), "
                      f"{'under' if ms < 3000 else 'NOT under'} 3 s")
     st = a.get('stamps') or {}
-    notes.append(f"session_started {a.get('session_started')}, run1 session age {st.get('run1_session_age_ms')} ms, "
-                 f"run1 tx start to step {st.get('run1_tx_start_to_step_ms')} ms")
-    return bad, notes
+    age, step = st.get('run1_session_age_ms'), st.get('run1_tx_start_to_step_ms')
+    num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)
+    pre = age - step if num(age) and num(step) else None
+    notes.append(f"session_started {a.get('session_started')}, run1 session age {age} ms, run1 tx start to step {step} ms, "
+                 f"backend age at transaction start {pre} ms (fresh at or under {FRESH_MAX_MS})")
+    if bad:
+        return 'FAIL', bad, notes
+    if cap_reopens:
+        return 'CAP RE-OPENS', cap_reopens, notes
+    if pre is None or pre > FRESH_MAX_MS or pre < 0:
+        return 'SESSION NOT FRESH', [f'backend age at transaction start {pre!r} ms is not in 0..{FRESH_MAX_MS}: '
+                                     f'run 1 is not shown to be the first touch of a new backend'], notes
+    return 'PASS', [], notes
 
 
 # ---------------------------------------------------------------------------------------------- selftest
@@ -391,13 +455,19 @@ REAL_RUN = {"ok": "true", "log": {"rows": 201, "tool": "attach_template", "outco
             "status": "added", "wall_ms": 832, "items_total": 200}
 
 
-def planted_answer(run2_ms=832, run2_status='added', run2_written=200, cap=200, kind='g2_cold'):
+# the same answer's stamps: session_age_ms 5453, tx_start_to_step_ms 4743 (backend age at transaction start 710 ms). The four
+# other 2026-12-17 timing answers read 548, 555, 629 and 598 ms: every kt-sql send got a backend started for it.
+REAL_STAMPS = {'run1_session_age_ms': 5453, 'run1_tx_start_to_step_ms': 4743}
+
+
+def planted_answer(run2_ms=832, run2_status='added', run2_written=200, cap=200, kind='g2_cold',
+                   run1_ms=275, run1_status='added', run1_written=200, stamps=REAL_STAMPS):
     m1 = md5(read_bytes(os.path.join(MIGDIR, MIGRATIONS['20261217100000'])))
     m2 = md5(read_bytes(os.path.join(MIGDIR, MIGRATIONS['20261217110000'])))
-    r1 = dict(REAL_RUN, wall_ms=275, items_before=0, items_after=200, path='postgres')
+    r1 = dict(REAL_RUN, wall_ms=run1_ms, status=run1_status, items_before=0, items_after=run1_written, path='postgres')
     r2 = dict(REAL_RUN, wall_ms=run2_ms, status=run2_status, items_before=200, items_after=200 + run2_written, path='anon')
     a = {'kind': kind, 'migration_md5': m1, 'write_side_md5': m2, 'cap': cap, 'run1': r1, 'run2': r2,
-         'stamps': {'run1_session_age_ms': 5453}, 'session_started': '2026-12-17T05:22:09.355969+00:00'}
+         'stamps': dict(stamps), 'session_started': '2026-12-17T05:22:09.355969+00:00'}
     msg = 'Failed to run sql query: ERROR:  P0001: G2-ANSWER ' + json.dumps(a) + '\nCONTEXT:  PL/pgSQL function inline_code_block line 12 at RAISE\n'
     return json.dumps({'message': msg}) + '\nkt-sql: HTTP 400\n'
 
@@ -428,31 +498,55 @@ def selftest(green_ok=False):
                ('a statement after the final RAISE', t + 'SELECT 1;\n', True),
                ('an unkeyed UPDATE', t.replace("SET one_computer = false WHERE id;", "SET one_computer = false;", 1), True),
                ('a table outside the footprint', t.replace("SET one_computer = false WHERE id;", "SET one_computer = false WHERE id;\n"
-                                                            "  UPDATE public.cloud_deals SET removed_at = NULL WHERE id = pg_temp.f('dD');", 1), True)]
+                                                            "  UPDATE public.cloud_deals SET removed_at = NULL WHERE id = pg_temp.f('dD');", 1), True),
+               ('a public function outside the cap-anon file', t.replace("SET one_computer = false WHERE id;", "SET one_computer = false WHERE id;\n"
+                                                                          "  PERFORM public.cloud_blob_erase_scrub();", 1), True)]
     for name, text, want in g2cases:
         got = g2_problems(text)
         ok = bool(got) == want
         wrong += not ok
         print(f"{'ok ' if ok else 'BAD'} g2 static: {name}: {got or 'clean'}")
-    jcases = [('a fast added answer (832 ms)', planted_answer(), False),
-              ('2999 ms', planted_answer(run2_ms=2999), False),
-              ('3000 ms', planted_answer(run2_ms=3000), True),
-              ('a fabricated slow answer (3100 ms)', planted_answer(run2_ms=3100), True),
-              ('status exists', planted_answer(run2_status='exists'), True),
-              ('status timeout', planted_answer(run2_status='timeout'), True),
-              ('status busy', planted_answer(run2_status='busy'), True),
-              ('added but nothing written', planted_answer(run2_written=0), True),
-              ('cap not 200', planted_answer(cap=150), True),
-              ('a refusal', 'ERROR: P0001: G2-REFUSED ledger row 20261217100000 missing', True),
-              ('a statement timeout', '{"message":"Failed to run sql query: ERROR:  57014: canceling statement due to statement timeout"}', True),
-              ('a fixture failure', '{"message":"Failed to run sql query: ERROR:  P0001: FIXTURE register client failed: x"}', True)]
+    P, F, C, S = 'PASS', 'FAIL', 'CAP RE-OPENS', 'SESSION NOT FRESH'
+    jcases = [('a fast added answer (832 ms)', planted_answer(), P),
+              ('2999 ms', planted_answer(run2_ms=2999), P),
+              ('3000 ms', planted_answer(run2_ms=3000), F),
+              ('a fabricated slow answer (3100 ms)', planted_answer(run2_ms=3100), F),
+              ('status exists', planted_answer(run2_status='exists'), F),
+              ('status timeout', planted_answer(run2_status='timeout'), F),
+              ('status busy', planted_answer(run2_status='busy'), F),
+              ('added but nothing written', planted_answer(run2_written=0), F),
+              ('cap not 200', planted_answer(cap=150), F),
+              ('a refusal', 'ERROR: P0001: G2-REFUSED ledger row 20261217100000 missing', F),
+              ('a statement timeout', '{"message":"Failed to run sql query: ERROR:  57014: canceling statement due to statement timeout"}', F),
+              ('a fixture failure', '{"message":"Failed to run sql query: ERROR:  P0001: FIXTURE register client failed: x"}', F),
+              # run 1 (the cold first attach as postgres): <= 1500 pass, 1500 < ms < 3000 cap re-opens, >= 3000 fail
+              ('run 1 900 ms', planted_answer(run1_ms=900), P),
+              ('run 1 1500 ms', planted_answer(run1_ms=1500), P),
+              ('run 1 1501 ms', planted_answer(run1_ms=1501), C),
+              ('run 1 1600 ms', planted_answer(run1_ms=1600), C),
+              ('run 1 2900 ms', planted_answer(run1_ms=2900), C),
+              ('run 1 2999 ms', planted_answer(run1_ms=2999), C),
+              ('run 1 3000 ms', planted_answer(run1_ms=3000), F),
+              ('run 1 9000 ms', planted_answer(run1_ms=9000), F),
+              ('run 1 2000 ms and run 2 3100 ms (FAIL outranks)', planted_answer(run1_ms=2000, run2_ms=3100), F),
+              ('run 1 1600 ms on a stale backend (CAP RE-OPENS outranks)',
+               planted_answer(run1_ms=1600, stamps={'run1_session_age_ms': 905000, 'run1_tx_start_to_step_ms': 4743}), C),
+              ('run 1 status timeout', planted_answer(run1_status='timeout'), F),
+              ('run 1 status busy', planted_answer(run1_status='busy'), F),
+              ('run 1 status exists', planted_answer(run1_status='exists'), F),
+              ('run 1 added but nothing written', planted_answer(run1_written=0), F),
+              # session freshness: backend age at transaction start = run1_session_age_ms - run1_tx_start_to_step_ms
+              ('backend 5000 ms old at transaction start', planted_answer(stamps={'run1_session_age_ms': 9743, 'run1_tx_start_to_step_ms': 4743}), P),
+              ('backend 5001 ms old at transaction start', planted_answer(stamps={'run1_session_age_ms': 9744, 'run1_tx_start_to_step_ms': 4743}), S),
+              ('backend 15 min old (a reused pooled backend)', planted_answer(stamps={'run1_session_age_ms': 904743, 'run1_tx_start_to_step_ms': 4743}), S),
+              ('no session stamps', planted_answer(stamps={}), S)]
     if green_ok:
-        jcases[3] = jcases[3][:2] + (False,)
+        jcases[3] = jcases[3][:2] + (P,)
     for name, text, want in jcases:
-        got, _ = judge(text)
-        ok = bool(got) == want
+        got, why, _ = judge(text)
+        ok = got == want
         wrong += not ok
-        print(f"{'ok ' if ok else 'BAD'} judge: {name}: {got or 'pass'}")
+        print(f"{'ok ' if ok else 'BAD'} judge: {name}: {got} (want {want}) {why or ''}")
     print('selftest: ' + ('OK' if not wrong else f'{wrong} WRONG'))
     return 1 if wrong else 0
 
@@ -474,11 +568,16 @@ if __name__ == '__main__':
         sys.exit(1 if bad else 0)
     elif mode == ['judge'] and len(sys.argv) >= 3:
         text = open(sys.argv[2], encoding='utf-8').read()
-        bad, notes = judge(text)
+        verdict, bad, notes = judge(text)
         for n in notes:
             print('note:', n)
-        print('judge: ' + ('PASS' if not bad else 'FAIL:\n  ' + '\n  '.join(bad)))
-        sys.exit(1 if bad else 0)
+        print('judge: ' + verdict + ('' if not bad else ':\n  ' + '\n  '.join(bad)))
+        sys.exit(VERDICT_EXIT[verdict])
+    elif mode == ['footprint']:
+        n = footprint_subset(open(os.path.join(HERE, G2_FILE), encoding='utf-8', newline='').read())
+        print(f"{G2_FILE} against {CAP_ANON_FILE}: own-statement tables {n['g2_tables']} of {n['ref_tables']}, outside {n['tables_outside']}; "
+              f"public functions named {n['g2_fns']} of {n['ref_fns']}, outside {n['fns_outside']}")
+        sys.exit(1 if n['tables_outside'] or n['fns_outside'] else 0)
     elif mode == ['selftest']:
         sys.exit(selftest('--control-green-ok' in sys.argv))
     else:
