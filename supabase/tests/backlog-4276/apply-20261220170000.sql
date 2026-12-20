@@ -2,6 +2,8 @@
 -- Migration: supabase/migrations/20261220170000_backlog_4276_team_wording.sql  file md5 308c3ca4385feba0044553a15e3e880b
 -- One transaction: the migration text unchanged, then its ledger row. Send this file as one call.
 -- Re-run: the pre-check refuses (the ledger row is present, the version is no longer 3).
+-- PRE-APPLY CHECK (A1): APPLY ONLY AFTER the PR-3 portal (approval page v4, claim parser with team) is live in production.
+-- PRE-APPLY CHECK (A1) verified by reading that the production portal deployment's commit contains the PR-3 merge commit.
 
 -- ============================================================================
 -- Migration 20261220170000: AI-app approval page version 4, the team wording (BACKLOG-4276 PR-3)

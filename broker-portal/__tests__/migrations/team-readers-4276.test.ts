@@ -261,7 +261,69 @@ describe('BACKLOG-4276 T2 migration 20261220160000', () => {
 type Bump = { file: string; value: string };
 // BACKLOG-4276 PR-3 (SR delta 52569254 S3): every rule below reads the code with comments removed, line and block, also
 // inside DO and function bodies (a guard written only in a comment is no guard).
-const stripComments = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--[^\n]*/g, '');
+// SR 96220d83 S1: a scanner in one pass, so a comment marker inside a literal or inside another comment hides nothing.
+// '...' strings ('' escapes; E'...' also backslash escapes) and "..." identifiers are kept as they are. A $tag$...$tag$
+// body closes at the first $tag$, as Postgres reads it, and its inside is scanned the same way (DO and function bodies
+// are code). -- comments run to the end of the line; /* */ comments nest and become one space. Anything unterminated
+// string, identifier or block comment throws, since it would hide the rest of the file; an unclosed body is code.
+const stripComments = (text: string): string => {
+  const out: string[] = [];
+  let i = 0;
+  let from = 0;
+  const n = text.length;
+  const keepTo = (j: number) => {
+    out.push(text.slice(from, j));
+    from = j;
+  };
+  while (i < n) {
+    const c = text[i];
+    const d = text[i + 1];
+    if (c === '-' && d === '-') {
+      keepTo(i);
+      const e = text.indexOf('\n', i);
+      i = from = e < 0 ? n : e;
+    } else if (c === '/' && d === '*') {
+      keepTo(i);
+      let depth = 0;
+      let j = i;
+      do {
+        if (j >= n) throw new Error(`unterminated block comment at ${i}`);
+        if (text[j] === '/' && text[j + 1] === '*') (depth++, (j += 2));
+        else if (text[j] === '*' && text[j + 1] === '/') (depth--, (j += 2));
+        else j++;
+      } while (depth > 0);
+      out.push(' ');
+      i = from = j;
+    } else if (c === "'" || c === '"') {
+      const backslash = c === "'" && /[Ee]/.test(text[i - 1] ?? '') && !/[A-Za-z0-9_$]/.test(text[i - 2] ?? '');
+      let j = i + 1;
+      for (;;) {
+        if (j >= n) throw new Error(`unterminated ${c === '"' ? 'quoted identifier' : 'string'} at ${i}`);
+        if (backslash && text[j] === '\\') j += 2;
+        else if (text[j] === c && text[j + 1] === c) j += 2;
+        else if (text[j] === c) break;
+        else j++;
+      }
+      i = j + 1;
+    } else if (c === '$' && !/[A-Za-z0-9_$]/.test(text[i - 1] ?? '')) {
+      const m = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(text.slice(i, i + 64));
+      if (!m) {
+        i++;
+        continue;
+      }
+      // an unclosed body (a fragment) is scanned as code to the end: that hides nothing
+      const found = text.indexOf(m[0], i + m[0].length);
+      const close = found < 0 ? n : found;
+      keepTo(i + m[0].length);
+      out.push(stripComments(text.slice(from, close)));
+      i = from = close;
+      keepTo(Math.min(n, close + m[0].length));
+      i = from;
+    } else i++;
+  }
+  keepTo(n);
+  return out.join('');
+};
 const settingsVersionWrites = (file: string, text: string): Bump[] => {
   const code = stripComments(text);
   const out: Bump[] = [];
@@ -365,6 +427,33 @@ describe('approval-page version 4 is the team wording (claim 007dc7dc)', () => {
     expect(laterProblems(TEAM_WORDING, ok)).toEqual([]);
     // a file at or before T2 is the plain sweep's
     expect(laterProblems('20261220160000_backlog_4276_team_readers.sql', p3)).toEqual([]);
+  });
+
+  it('comments are found by a scanner, not a regex: a comment marker inside a string or another comment hides nothing (probes P6, P7)', () => {
+    const later = '20261230100000_backlog_4275_attachments.sql';
+    const bump9 = 'UPDATE public.mcp_settings s SET notice_version = 9 WHERE s.id;';
+    // P6: a "/*" inside a line comment, a "*/" in a later line comment; the UPDATE between them is code
+    const p6 = `-- a note mentioning /* here\n${bump9}\n-- end */\n`;
+    // P7: a "--" inside a string literal; the rest of the line is code
+    const p7 = `SELECT '--'; ${bump9}\n`;
+    // P8: a "--" inside a dollar-quoted string; P9: inside a quoted identifier
+    const p8 = `SELECT $x$--$x$; ${bump9}\n`;
+    const p9 = `SELECT 1 AS "--"; ${bump9}\n`;
+    for (const p of [p6, p7, p8, p9]) {
+      expect(versionProblems(later, p)).toEqual([`${later}: sets mcp_settings.notice_version to 9`]);
+      expect(laterProblems(later, p)).toHaveLength(1);
+    }
+    // the guard written only in a comment INSIDE the DO body, in the allow-listed file
+    const inBody = `DO $b$ DECLARE v smallint; BEGIN\n  -- SELECT s.notice_version INTO v FROM public.mcp_settings s WHERE s.id FOR UPDATE;\n  /* IF v IS DISTINCT FROM 3 THEN RAISE EXCEPTION 'no'; END IF; */\n  ${TEAM_BUMP};\nEND $b$;\n`;
+    expect(laterProblems(TEAM_WORDING, inBody)).not.toEqual([]);
+    // nested block comments close at the outer */; text after it is code
+    expect(stripComments(`/* a /* b */ still comment */ ${bump9}`)).toBe(`  ${bump9}`);
+    // literals are kept as they are, '' and E'\\'' escapes included; only comments go
+    expect(stripComments("SELECT 'it''s -- not a comment', E'\\' -- x', \"a\"\"--\" -- gone\nx")).toBe("SELECT 'it''s -- not a comment', E'\\' -- x', \"a\"\"--\" \nx");
+    // an unterminated literal or comment hides the rest of the file, so it is refused
+    for (const t of ["SELECT 'abc", '/* abc', '/* a /* b */', 'SELECT "abc']) expect(() => stripComments(t)).toThrow(/unterminated/);
+    // an unclosed $tag$ body (a fragment) is read as code to the end, its comments removed
+    expect(stripComments(`DO $q$ BEGIN -- note\n  ${bump9}`)).toBe(`DO $q$ BEGIN \n  ${bump9}`);
   });
 
   it('the rule fires on planted text', () => {

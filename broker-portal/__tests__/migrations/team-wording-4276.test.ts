@@ -9,7 +9,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const REPO = join(__dirname, '..', '..', '..');
-const read = (p: string) => readFileSync(join(REPO, p), 'utf8');
+/** a Windows checkout has CRLF line ends; every rule below reads LF (SR 96220d83 M1) */
+const normalise = (text: string): string => text.replace(/\r\n?/g, '\n');
+const read = (p: string) => normalise(readFileSync(join(REPO, p), 'utf8'));
 const V = '20261220170000';
 const MIG = read(`supabase/migrations/${V}_backlog_4276_team_wording.sql`);
 const RB = read(`supabase/tests/backlog-4276/rollback-${V}.sql`);
@@ -35,6 +37,23 @@ describe('BACKLOG-4276 T3 migration 20261220170000', () => {
     expect(ci).toContain('gate "$T/backlog-4276/gen_t3.py" check');
     expect(ci).toContain('gate "$T/backlog-4276/gen_t3.py" selftest');
     expect(read('broker-portal/__tests__/migrations/apply-wrappers-4263.test.ts')).toContain(`supabase/tests/backlog-4276/apply-${V}.sql`);
+  });
+
+  it('reads a CRLF copy of the migrations the same as the LF one (a Windows checkout)', () => {
+    const crlf = (t: string) => t.replace(/\n/g, '\r\n');
+    expect(crlf(OLD)).not.toEqual(OLD);
+    for (const fn of ['mcp_exchange_code', 'ai_app_notice_claim']) {
+      expect(stmt(normalise(crlf(OLD)), fn)).toEqual(stmt(OLD, fn));
+      expect(stmt(normalise(crlf(MIG)), fn)).toEqual(stmt(MIG, fn));
+    }
+  });
+
+  it('the apply file states the pre-apply check (apply condition A1): the PR-3 portal is live in production first', () => {
+    const APPLY = read(`supabase/tests/backlog-4276/apply-${V}.sql`);
+    const head = APPLY.slice(0, APPLY.indexOf(MIG));
+    expect(head).toContain('-- PRE-APPLY CHECK (A1): APPLY ONLY AFTER the PR-3 portal (approval page v4, claim parser with team) is live in production.\n');
+    expect(head).toContain("-- PRE-APPLY CHECK (A1) verified by reading that the production portal deployment's commit contains the PR-3 merge commit.\n");
+    expect(read('supabase/tests/backlog-4276/README.md')).toContain('APPLY ONLY AFTER the PR-3 portal (approval page v4, claim parser with team) is live in production');
   });
 
   it('the bump: read FOR UPDATE, refuse unless 3, then the one write to 4; the pre-check also refuses unless 3', () => {
