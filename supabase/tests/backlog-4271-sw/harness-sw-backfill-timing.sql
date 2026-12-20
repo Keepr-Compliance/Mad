@@ -200,17 +200,21 @@ BEGIN
   RETURN v_out;
 END $h$;
 -- A's links whose sort key is NULL or differs from its message's key (prefix: local message id prefix)
-CREATE FUNCTION pg_temp.sw_keys(p_prefix text) RETURNS jsonb LANGUAGE sql VOLATILE AS $h$
-  SELECT jsonb_build_object(
+-- plpgsql, not sql: these two name cloud_message_links.sort_at, which exists only after the migration copy runs (or
+-- 20261220110000 commits); a sql body is resolved against the catalog at CREATE, a plpgsql body only when it runs
+CREATE FUNCTION pg_temp.sw_keys(p_prefix text) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+BEGIN
+  RETURN (SELECT jsonb_build_object(
     'links', count(*),
     'null', count(*) FILTER (WHERE l.sort_at IS NULL),
     'mismatch', count(*) FILTER (WHERE l.sort_at IS DISTINCT FROM coalesce(m.sent_at, m.received_at, m.created_at)))
     FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id
-   WHERE l.owner_user_id = pg_temp.f('A') AND m.local_message_id LIKE p_prefix || '%'
-$h$;
-CREATE FUNCTION pg_temp.sw_sortat(p_lbl text) RETURNS timestamptz LANGUAGE sql VOLATILE AS $h$
-  SELECT l.sort_at FROM public.cloud_message_links l WHERE l.id = pg_temp.f('L:' || p_lbl)
-$h$;
+   WHERE l.owner_user_id = pg_temp.f('A') AND m.local_message_id LIKE p_prefix || '%');
+END $h$;
+CREATE FUNCTION pg_temp.sw_sortat(p_lbl text) RETURNS timestamptz LANGUAGE plpgsql VOLATILE AS $h$
+BEGIN
+  RETURN (SELECT l.sort_at FROM public.cloud_message_links l WHERE l.id = pg_temp.f('L:' || p_lbl));
+END $h$;
 -- Owner A (invented), licensed through one invented organization on the team plan, Keepr Cloud on, two deals D1 and
 -- D2 on computer IA. Real producers: assign_member_addon, set_my_cloud_autosave, cloud_upsert_deal. Set directly, for
 -- this call only (rolled back), each named: cloud_release_switches (one row): messages_upload on, messages_all on,
