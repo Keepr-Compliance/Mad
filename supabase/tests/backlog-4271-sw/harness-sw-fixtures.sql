@@ -4,7 +4,7 @@
 -- BACKLOG-4271 PR-B (20261220110000 / 20261220120000). Stage (a) FIXTURES: the fixture alone through the real producers, then the database facts this folder was built for (both writers' md5s, ledger rows, links total, the switch row before the call).
 -- ONE call; everything it writes (the migration copy, fixture rows, the switch row, function bodies) is undone by the
 -- final RAISE M4271SW_RESULT. Bounds: statement_timeout 3 s for the guard, 25 s for the stage; no unit starts after 22 s.
--- Locks until the call ends: ROW EXCLUSIVE and row locks on the fixture rows it inserts (auth.users, users, organizations, organization_members, organization_plans, member_addons, cloud_autosave_settings, cloud_deals); the cloud_release_switches row (UPDATE): another writer of it, and every upload on this database, waits until the call ends.
+-- Locks until the call ends: ROW EXCLUSIVE and row locks on the fixture rows it inserts (auth.users, users, organizations, organization_members, organization_plans, member_addons, cloud_autosave_settings, cloud_deals); the cloud_release_switches row (UPDATE): another writer of it and public.cloud_blob_erase_scrub (it reads the row FOR SHARE) wait until the call ends; an upload does not (the deal writer reads the row with a plain SELECT, 20261220110000:118).
 SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '3s';
 DO $guard4271sw$

@@ -30,8 +30,8 @@ Every rolled-back call answers with one error: `M4271SW_RESULT {json}` (or a gua
 | 11a | `two-session/dw4-s1-c.sql` and `two-session/dw4-s2-c.sql`, started together (s1 first) | s1 commits, s2 rolled back | THE RACE CONTROL. s1: `RACE_BLOCKED_SEEN {"pair": "c", ...}` (required); s2: `DW4_S2 {"verdict": "CAUGHT", "overlap": true, "error": "23505 ...", "mutation": "MUTATION APPLIED check_then_insert f143e608e5437eb9cbda6d4cfdb40315"}`. |
 | 12 | `two-session/dw4-teardown.sql` | commits | last row `DW4_TEARDOWN {...}`; no `DW4_TEARDOWN_REMAINDER`. |
 | 13 | `two-session/dw4-pre.sql` again | rolled back | `fixture_rows` all 0. |
-| 6a | `harness-sw-backfill-timing.sql` (AFTER step 7: variant (ii) between 13 and 14, before the rollback; variant (i) any time after 7; its own before-note, below) | rolled back; SENT ONCE; up to 30s | `T1_backfill_timing` `{measured: true, synthetic_messages: 8750, synthetic_links: 30000, rows_locked_synthetic: 30000, rows_locked_keepr_test_own, rows_locked, rows_filled = rows_locked, backfill_ms, wal_bytes, null_after: 0, production_estimate: {label: "measured at 30k on keepr-test, linear extrapolation", factor: 4, backfill_ms, rows_locked, wal_bytes}}`, plus `db_bytes_start`, `db_bytes_end`. The production backfill card carries `production_estimate` with its label, `rows_locked_keepr_test_own` beside it (the measured figures include those links), the no-upload check and the NULL/mismatch read-back SELECT. A refusal (`REFUSED, nothing written`: 20261220110000 not in the ledger, column, trigger or writer absent, or 20261220120000 present), `measured: false`, a `unit_error`, or a statement-timeout error with no JSON: no figure; do not cite it, do not re-send without a fix. Takes row locks only (no table-level lock stronger than ROW EXCLUSIVE; the static check in `gen.py` enforces it). |
-| 14 | `rollback-20261220110000.sql` (variant ii; right after 13; its own before-note) | commits | no error. Undoes step 7: the deal writer back at `59c5fa90b6ddf25d566e210503b4faac`, trigger, function and column dropped, ledger rows 20261220110000 / 20261220120000 removed. |
+| 6a | `harness-sw-backfill-timing.sql` (AFTER step 7: variant (ii) between 13 and 14, before the rollback; variant (i) after 7 and before 20261220120000 is applied; its own before-note, below) | rolled back; SENT ONCE; up to 30s | `T1_backfill_timing` `{measured: true, synthetic_messages: 8750, synthetic_links: 30000, rows_locked_synthetic: 30000, rows_locked_keepr_test_own, rows_locked, rows_filled = rows_locked, backfill_ms, wal_bytes, null_after: 0, production_estimate: {label: "measured at 30k on keepr-test, linear extrapolation", factor: 4, backfill_ms, rows_locked, wal_bytes}}`, plus `db_bytes_start`, `db_bytes_end`. The production backfill card carries `production_estimate` with its label, `rows_locked_keepr_test_own` beside it (the measured figures include those links), the no-upload check and the NULL/mismatch read-back SELECT. A refusal (`REFUSED, nothing written`: 20261220110000 not in the ledger, column, trigger or writer absent, or 20261220120000 present), `measured: false`, a `unit_error`, or a statement-timeout error with no JSON: no figure; do not cite it, do not re-send without a fix. Takes row locks only (no table-level lock stronger than ROW EXCLUSIVE; the static check in `gen.py` enforces it). |
+| 14 | `rollback-20261220110000.sql` (variant ii; right after 6a, or after 13 if 6a is skipped; its own before-note) | commits | no error. Undoes step 7: the deal writer back at `59c5fa90b6ddf25d566e210503b4faac`, trigger, function and column dropped, ledger rows 20261220110000 / 20261220120000 removed. |
 | 15 | `readback-after-rollback-20261220110000.sql` (variant ii) | rolled back (read only) | one row `READBACK_4271SW {"pass": true, "writer_md5": "59c5fa90b6ddf25d566e210503b4faac", "trigger_absent": true, "function_absent": true, "column_absent": true, "ledger_rows": []}`. |
 
 **Step 7 leaves the hosted test database's ledger at 20261220110000.** Its ledger stops at 20261210100000 today, below the
@@ -122,13 +122,13 @@ Known limits, stated before any run:
 
 | File | md5 |
 |---|---|
-| `harness-sw-backfill-timing.sql` | `a5b68a26a16ec252049fd4d4c0437a6e` |
-| `harness-sw-controls.sql` | `ed429cba8f9524c659aba9f607bd44b3` |
-| `harness-sw-fixtures.sql` | `419594ed822752fadf124087529d8d24` |
-| `harness-sw-mut-1.sql` | `258be02a5a6b53b1a6b4b8d16bc22c48` |
-| `harness-sw-mut-2.sql` | `6bb81af52680ae7de6f0fb1aaca6bde3` |
-| `harness-sw-mut-3.sql` | `9ce0e9f76113d25463bc4b38e030db56` |
-| `harness-sw-structure.sql` | `fb6b1a116c318bc0e61a49ac8fbb57c6` |
+| `harness-sw-backfill-timing.sql` | `94aefc9f7a37c4e1b4cb5f12012df8a4` |
+| `harness-sw-controls.sql` | `9f3b91321aa22baea79400ea67a51464` |
+| `harness-sw-fixtures.sql` | `d01fe72dd0a505692e559a3119bfdb40` |
+| `harness-sw-mut-1.sql` | `992444b3ed03dab75cf6fa81fabf2452` |
+| `harness-sw-mut-2.sql` | `a4e8b83075d730f2cae5dce9c706ccdd` |
+| `harness-sw-mut-3.sql` | `072a8fc8f030e314c955be7b50223ce9` |
+| `harness-sw-structure.sql` | `779fad7e94e63675bccf1f211f1e522e` |
 | `readback-after-rollback-20261220110000.sql` | `8fea7150b44dbd91df048607c2d279c7` |
 | `two-session/dw4-pre.sql` | `e08f3103f07a935d63829969f03970db` |
 | `two-session/dw4-s1-c.sql` | `ea5b8e7714e3c3d53c6c101765a5695f` |
