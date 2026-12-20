@@ -584,7 +584,7 @@ BEGIN
   PERFORM set_config('search_path', '', true);
   d := pg_catalog.pg_get_indexdef(pg_catalog.to_regclass('public.cloud_message_links_deal_sort_idx'));
   PERFORM set_config('search_path', sp, true);
-  SELECT string_agg(a.attname || ':' || o.opt, ',' ORDER BY u.ord) INTO s
+  SELECT string_agg(a.attname::text || ':' || o.opt::text, ',' ORDER BY u.ord) INTO s
     FROM pg_catalog.pg_index x
     CROSS JOIN LATERAL unnest(x.indkey::int2[]) WITH ORDINALITY u(n, ord)
     JOIN LATERAL unnest(x.indoption::int2[]) WITH ORDINALITY o(opt, ord2) ON o.ord2 = u.ord
@@ -799,7 +799,7 @@ BEGIN
   IF n <> 0 THEN
     bad := bad || (n || ' links whose sort_at differs from their message''s key');
   END IF;
-  IF (SELECT md5(p.prosrc) || ':' || p.prosecdef::text || ':' || p.provolatile || ':' || pg_catalog.pg_get_userbyid(p.proowner)
+  IF (SELECT md5(p.prosrc) || ':' || p.prosecdef::text || ':' || p.provolatile::text || ':' || pg_catalog.pg_get_userbyid(p.proowner)::text
         FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)'))
      IS DISTINCT FROM 'affe14f625104362c901139075341e9c:true:s:mcp_reader' THEN
     bad := bad || 'the list reader is not at the 20261203110000 body, owner mcp_reader, STABLE, SECURITY DEFINER'::text;
@@ -811,7 +811,7 @@ BEGIN
     RAISE EXCEPTION 'MIGRATION 20261220130000 REFUSED, nothing changed: %', bad;
   END IF;
   SELECT jsonb_build_object('proconfig', to_jsonb(p.proconfig), 'proowner', p.proowner::regrole::text,
-           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile, 'prosecdef', p.prosecdef)
+           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile::text, 'prosecdef', p.prosecdef)
     INTO meta FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)');
   PERFORM set_config('keepr.m20261220130000_pre', meta::text, true);
 END
@@ -942,7 +942,7 @@ BEGIN
     ('reader body, settings, owner, grants', (SELECT count(*) FROM pg_catalog.pg_proc p
       WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)') AND md5(p.prosrc) = '2256a4f31b7a4dc604c298158bea93a4'
         AND jsonb_build_object('proconfig', to_jsonb(p.proconfig), 'proowner', p.proowner::regrole::text,
-           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile, 'prosecdef', p.prosecdef) = pre
+           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile::text, 'prosecdef', p.prosecdef) = pre
         AND NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')
         AND NOT has_function_privilege('service_role', p.oid, 'EXECUTE') AND NOT has_function_privilege('public', p.oid, 'EXECUTE')) = 1),
     ('reader passes _mcp_reader_ok', public._mcp_reader_ok('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)'::regprocedure)),
@@ -956,7 +956,7 @@ BEGIN
       WHERE x.indexrelid = pg_catalog.to_regclass('public.cloud_message_links_deal_sort_idx') AND x.indrelid = pg_catalog.to_regclass('public.cloud_message_links')
         AND x.indisvalid AND x.indisready AND NOT x.indisunique
         AND pg_catalog.pg_get_expr(x.indpred, x.indrelid) = '(removed_at IS NULL)'
-        AND (SELECT string_agg(a.attname || ':' || o.opt, ',' ORDER BY u.ord)
+        AND (SELECT string_agg(a.attname::text || ':' || o.opt::text, ',' ORDER BY u.ord)
                FROM unnest(x.indkey::int2[]) WITH ORDINALITY u(n, ord)
                JOIN unnest(x.indoption::int2[]) WITH ORDINALITY o(opt, ord2) ON o.ord2 = u.ord
                JOIN pg_catalog.pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = u.n) = 'cloud_deal_id:0,sort_at:3,cloud_message_id:3') = 1)
@@ -1051,7 +1051,7 @@ BEGIN
   IF n <> 0 THEN
     bad := bad || (n || ' links whose sort_at differs from their message''s key');
   END IF;
-  IF (SELECT md5(p.prosrc) || ':' || p.prosecdef::text || ':' || p.provolatile || ':' || pg_catalog.pg_get_userbyid(p.proowner)
+  IF (SELECT md5(p.prosrc) || ':' || p.prosecdef::text || ':' || p.provolatile::text || ':' || pg_catalog.pg_get_userbyid(p.proowner)::text
         FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)'))
      IS DISTINCT FROM 'affe14f625104362c901139075341e9c:true:s:mcp_reader' THEN
     bad := bad || 'the list reader is not at the 20261203110000 body, owner mcp_reader, STABLE, SECURITY DEFINER'::text;
@@ -1063,7 +1063,7 @@ BEGIN
     RAISE EXCEPTION 'MIGRATION 20261220130000 REFUSED, nothing changed: %', bad;
   END IF;
   SELECT jsonb_build_object('proconfig', to_jsonb(p.proconfig), 'proowner', p.proowner::regrole::text,
-           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile, 'prosecdef', p.prosecdef)
+           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile::text, 'prosecdef', p.prosecdef)
     INTO meta FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)');
   PERFORM set_config('keepr.m20261220130000_pre', meta::text, true);
 END
@@ -1193,7 +1193,7 @@ BEGIN
     ('reader body, settings, owner, grants', (SELECT count(*) FROM pg_catalog.pg_proc p
       WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)') AND md5(p.prosrc) = '2256a4f31b7a4dc604c298158bea93a4'
         AND jsonb_build_object('proconfig', to_jsonb(p.proconfig), 'proowner', p.proowner::regrole::text,
-           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile, 'prosecdef', p.prosecdef) = pre
+           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile::text, 'prosecdef', p.prosecdef) = pre
         AND NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')
         AND NOT has_function_privilege('service_role', p.oid, 'EXECUTE') AND NOT has_function_privilege('public', p.oid, 'EXECUTE')) = 1),
     ('reader passes _mcp_reader_ok', public._mcp_reader_ok('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)'::regprocedure)),
@@ -1207,7 +1207,7 @@ BEGIN
       WHERE x.indexrelid = pg_catalog.to_regclass('public.cloud_message_links_deal_sort_idx') AND x.indrelid = pg_catalog.to_regclass('public.cloud_message_links')
         AND x.indisvalid AND x.indisready AND NOT x.indisunique
         AND pg_catalog.pg_get_expr(x.indpred, x.indrelid) = '(removed_at IS NULL)'
-        AND (SELECT string_agg(a.attname || ':' || o.opt, ',' ORDER BY u.ord)
+        AND (SELECT string_agg(a.attname::text || ':' || o.opt::text, ',' ORDER BY u.ord)
                FROM unnest(x.indkey::int2[]) WITH ORDINALITY u(n, ord)
                JOIN unnest(x.indoption::int2[]) WITH ORDINALITY o(opt, ord2) ON o.ord2 = u.ord
                JOIN pg_catalog.pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = u.n) = 'cloud_deal_id:0,sort_at:3,cloud_message_id:3') = 1)
@@ -1220,7 +1220,7 @@ END
 $post4271x3$;
 $x3mut$;
       v_mut := md5(v_text);
-      IF NOT coalesce(md5(v_text) = '9a7d1ad55d32864ffcf310b0f9a99f5c' AND md5(v_text) <> 'd5cefefd91b858887bd9ad648a215a44' AND strpos(v_text, 'ALTER TABLE public.cloud_message_links ALTER COLUMN sort_at SET NOT NULL;') = 0, false) THEN
+      IF NOT coalesce(md5(v_text) = 'c15bc5508e3ab92c65a76a1e6905bd17' AND md5(v_text) <> '00093db704d2857ef880667537bca0fc' AND strpos(v_text, 'ALTER TABLE public.cloud_message_links ALTER COLUMN sort_at SET NOT NULL;') = 0, false) THEN
         v_out := jsonb_build_object('verdict', 'NO RESULT', 'why', 'mutation not applied', 'read_back', v_mut);
       ELSE
         v_res := pg_temp.x3_try(v_text);
@@ -1308,7 +1308,7 @@ BEGIN
   IF n <> 0 THEN
     bad := bad || (n || ' links whose sort_at differs from their message''s key');
   END IF;
-  IF (SELECT md5(p.prosrc) || ':' || p.prosecdef::text || ':' || p.provolatile || ':' || pg_catalog.pg_get_userbyid(p.proowner)
+  IF (SELECT md5(p.prosrc) || ':' || p.prosecdef::text || ':' || p.provolatile::text || ':' || pg_catalog.pg_get_userbyid(p.proowner)::text
         FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)'))
      IS DISTINCT FROM 'affe14f625104362c901139075341e9c:true:s:mcp_reader' THEN
     bad := bad || 'the list reader is not at the 20261203110000 body, owner mcp_reader, STABLE, SECURITY DEFINER'::text;
@@ -1320,7 +1320,7 @@ BEGIN
     RAISE EXCEPTION 'MIGRATION 20261220130000 REFUSED, nothing changed: %', bad;
   END IF;
   SELECT jsonb_build_object('proconfig', to_jsonb(p.proconfig), 'proowner', p.proowner::regrole::text,
-           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile, 'prosecdef', p.prosecdef)
+           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile::text, 'prosecdef', p.prosecdef)
     INTO meta FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)');
   PERFORM set_config('keepr.m20261220130000_pre', meta::text, true);
 END
@@ -1451,7 +1451,7 @@ BEGIN
     ('reader body, settings, owner, grants', (SELECT count(*) FROM pg_catalog.pg_proc p
       WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)') AND md5(p.prosrc) = '2256a4f31b7a4dc604c298158bea93a4'
         AND jsonb_build_object('proconfig', to_jsonb(p.proconfig), 'proowner', p.proowner::regrole::text,
-           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile, 'prosecdef', p.prosecdef) = pre
+           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile::text, 'prosecdef', p.prosecdef) = pre
         AND NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')
         AND NOT has_function_privilege('service_role', p.oid, 'EXECUTE') AND NOT has_function_privilege('public', p.oid, 'EXECUTE')) = 1),
     ('reader passes _mcp_reader_ok', public._mcp_reader_ok('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)'::regprocedure)),
@@ -1465,7 +1465,7 @@ BEGIN
       WHERE x.indexrelid = pg_catalog.to_regclass('public.cloud_message_links_deal_sort_idx') AND x.indrelid = pg_catalog.to_regclass('public.cloud_message_links')
         AND x.indisvalid AND x.indisready AND NOT x.indisunique
         AND pg_catalog.pg_get_expr(x.indpred, x.indrelid) = '(removed_at IS NULL)'
-        AND (SELECT string_agg(a.attname || ':' || o.opt, ',' ORDER BY u.ord)
+        AND (SELECT string_agg(a.attname::text || ':' || o.opt::text, ',' ORDER BY u.ord)
                FROM unnest(x.indkey::int2[]) WITH ORDINALITY u(n, ord)
                JOIN unnest(x.indoption::int2[]) WITH ORDINALITY o(opt, ord2) ON o.ord2 = u.ord
                JOIN pg_catalog.pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = u.n) = 'cloud_deal_id:0,sort_at:3,cloud_message_id:3') = 1)
@@ -1478,7 +1478,7 @@ END
 $post4271x3$;
 $x3mut$;
       v_mut := md5(v_text);
-      IF NOT coalesce(md5(v_text) = '0a043501b9f963e8ce45cbc19ad2225c' AND md5(v_text) <> 'd5cefefd91b858887bd9ad648a215a44' AND strpos(v_text, 'SELECT count(*) INTO n FROM public.cloud_message_links l WHERE l.sort_at IS NULL;
+      IF NOT coalesce(md5(v_text) = '3a914840bfa0948646527455b4fdb6d6' AND md5(v_text) <> '00093db704d2857ef880667537bca0fc' AND strpos(v_text, 'SELECT count(*) INTO n FROM public.cloud_message_links l WHERE l.sort_at IS NULL;
   IF n <> 0 THEN
     bad := bad || (n || '' links with sort_at NULL'');
   END IF;') = 0, false) THEN
@@ -1567,7 +1567,7 @@ BEGIN
   IF n <> 0 THEN
     bad := bad || (n || ' links with sort_at NULL');
   END IF;
-  IF (SELECT md5(p.prosrc) || ':' || p.prosecdef::text || ':' || p.provolatile || ':' || pg_catalog.pg_get_userbyid(p.proowner)
+  IF (SELECT md5(p.prosrc) || ':' || p.prosecdef::text || ':' || p.provolatile::text || ':' || pg_catalog.pg_get_userbyid(p.proowner)::text
         FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)'))
      IS DISTINCT FROM 'affe14f625104362c901139075341e9c:true:s:mcp_reader' THEN
     bad := bad || 'the list reader is not at the 20261203110000 body, owner mcp_reader, STABLE, SECURITY DEFINER'::text;
@@ -1579,7 +1579,7 @@ BEGIN
     RAISE EXCEPTION 'MIGRATION 20261220130000 REFUSED, nothing changed: %', bad;
   END IF;
   SELECT jsonb_build_object('proconfig', to_jsonb(p.proconfig), 'proowner', p.proowner::regrole::text,
-           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile, 'prosecdef', p.prosecdef)
+           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile::text, 'prosecdef', p.prosecdef)
     INTO meta FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)');
   PERFORM set_config('keepr.m20261220130000_pre', meta::text, true);
 END
@@ -1710,7 +1710,7 @@ BEGIN
     ('reader body, settings, owner, grants', (SELECT count(*) FROM pg_catalog.pg_proc p
       WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)') AND md5(p.prosrc) = '2256a4f31b7a4dc604c298158bea93a4'
         AND jsonb_build_object('proconfig', to_jsonb(p.proconfig), 'proowner', p.proowner::regrole::text,
-           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile, 'prosecdef', p.prosecdef) = pre
+           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile::text, 'prosecdef', p.prosecdef) = pre
         AND NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')
         AND NOT has_function_privilege('service_role', p.oid, 'EXECUTE') AND NOT has_function_privilege('public', p.oid, 'EXECUTE')) = 1),
     ('reader passes _mcp_reader_ok', public._mcp_reader_ok('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)'::regprocedure)),
@@ -1724,7 +1724,7 @@ BEGIN
       WHERE x.indexrelid = pg_catalog.to_regclass('public.cloud_message_links_deal_sort_idx') AND x.indrelid = pg_catalog.to_regclass('public.cloud_message_links')
         AND x.indisvalid AND x.indisready AND NOT x.indisunique
         AND pg_catalog.pg_get_expr(x.indpred, x.indrelid) = '(removed_at IS NULL)'
-        AND (SELECT string_agg(a.attname || ':' || o.opt, ',' ORDER BY u.ord)
+        AND (SELECT string_agg(a.attname::text || ':' || o.opt::text, ',' ORDER BY u.ord)
                FROM unnest(x.indkey::int2[]) WITH ORDINALITY u(n, ord)
                JOIN unnest(x.indoption::int2[]) WITH ORDINALITY o(opt, ord2) ON o.ord2 = u.ord
                JOIN pg_catalog.pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = u.n) = 'cloud_deal_id:0,sort_at:3,cloud_message_id:3') = 1)
@@ -1737,7 +1737,7 @@ END
 $post4271x3$;
 $x3mut$;
       v_mut := md5(v_text);
-      IF NOT coalesce(md5(v_text) = 'c9e01c6735e396fcc62c63f2242da98f' AND md5(v_text) <> 'd5cefefd91b858887bd9ad648a215a44' AND strpos(v_text, 'SELECT count(*) INTO n FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id
+      IF NOT coalesce(md5(v_text) = 'ebde6927623ffa57681c88b47f551f7b' AND md5(v_text) <> '00093db704d2857ef880667537bca0fc' AND strpos(v_text, 'SELECT count(*) INTO n FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id
    WHERE l.sort_at <> coalesce(m.sent_at, m.received_at, m.created_at);
   IF n <> 0 THEN
     bad := bad || (n || '' links whose sort_at differs from their message''''s key'');
@@ -1827,7 +1827,7 @@ BEGIN
   IF n <> 0 THEN
     bad := bad || (n || ' links with sort_at NULL');
   END IF;
-  IF (SELECT md5(p.prosrc) || ':' || p.prosecdef::text || ':' || p.provolatile || ':' || pg_catalog.pg_get_userbyid(p.proowner)
+  IF (SELECT md5(p.prosrc) || ':' || p.prosecdef::text || ':' || p.provolatile::text || ':' || pg_catalog.pg_get_userbyid(p.proowner)::text
         FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)'))
      IS DISTINCT FROM 'affe14f625104362c901139075341e9c:true:s:mcp_reader' THEN
     bad := bad || 'the list reader is not at the 20261203110000 body, owner mcp_reader, STABLE, SECURITY DEFINER'::text;
@@ -1839,7 +1839,7 @@ BEGIN
     RAISE EXCEPTION 'MIGRATION 20261220130000 REFUSED, nothing changed: %', bad;
   END IF;
   SELECT jsonb_build_object('proconfig', to_jsonb(p.proconfig), 'proowner', p.proowner::regrole::text,
-           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile, 'prosecdef', p.prosecdef)
+           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile::text, 'prosecdef', p.prosecdef)
     INTO meta FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)');
   PERFORM set_config('keepr.m20261220130000_pre', meta::text, true);
 END
@@ -1970,7 +1970,7 @@ BEGIN
     ('reader body, settings, owner, grants', (SELECT count(*) FROM pg_catalog.pg_proc p
       WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)') AND md5(p.prosrc) = '2256a4f31b7a4dc604c298158bea93a4'
         AND jsonb_build_object('proconfig', to_jsonb(p.proconfig), 'proowner', p.proowner::regrole::text,
-           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile, 'prosecdef', p.prosecdef) = pre
+           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile::text, 'prosecdef', p.prosecdef) = pre
         AND NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')
         AND NOT has_function_privilege('service_role', p.oid, 'EXECUTE') AND NOT has_function_privilege('public', p.oid, 'EXECUTE')) = 1),
     ('reader passes _mcp_reader_ok', public._mcp_reader_ok('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)'::regprocedure)),
@@ -1981,7 +1981,7 @@ BEGIN
       WHERE x.indexrelid = pg_catalog.to_regclass('public.cloud_message_links_deal_sort_idx') AND x.indrelid = pg_catalog.to_regclass('public.cloud_message_links')
         AND x.indisvalid AND x.indisready AND NOT x.indisunique
         AND pg_catalog.pg_get_expr(x.indpred, x.indrelid) = '(removed_at IS NULL)'
-        AND (SELECT string_agg(a.attname || ':' || o.opt, ',' ORDER BY u.ord)
+        AND (SELECT string_agg(a.attname::text || ':' || o.opt::text, ',' ORDER BY u.ord)
                FROM unnest(x.indkey::int2[]) WITH ORDINALITY u(n, ord)
                JOIN unnest(x.indoption::int2[]) WITH ORDINALITY o(opt, ord2) ON o.ord2 = u.ord
                JOIN pg_catalog.pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = u.n) = 'cloud_deal_id:0,sort_at:3,cloud_message_id:3') = 1)
@@ -1994,7 +1994,7 @@ END
 $post4271x3$;
 $x3mut$;
       v_mut := md5(v_text);
-      IF NOT coalesce(md5(v_text) = 'c3a5f01b6900b1fd47d16a738b613155' AND md5(v_text) <> 'd5cefefd91b858887bd9ad648a215a44' AND strpos(v_text, 'SELECT count(*) INTO n FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id
+      IF NOT coalesce(md5(v_text) = '1f2ba68d5675a9dabf899a61e7c3dba5' AND md5(v_text) <> '00093db704d2857ef880667537bca0fc' AND strpos(v_text, 'SELECT count(*) INTO n FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id
    WHERE l.sort_at <> coalesce(m.sent_at, m.received_at, m.created_at);
   IF n <> 0 THEN
     bad := bad || (n || '' links whose sort_at differs from their message''''s key'');

@@ -632,7 +632,7 @@ def as_reader_owner(text):
 
 
 READER_META = """jsonb_build_object('proconfig', to_jsonb(p.proconfig), 'proowner', p.proowner::regrole::text,
-           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile, 'prosecdef', p.prosecdef)"""
+           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile::text, 'prosecdef', p.prosecdef)"""
 
 
 def x3_precheck(null_clause=True, mismatch_clause=True):
@@ -669,7 +669,7 @@ BEGIN
        AND a.attname = 'sort_at' AND NOT a.attisdropped AND NOT a.attnotnull) <> 1 THEN
     bad := bad || 'cloud_message_links.sort_at absent or already NOT NULL'::text;
   END IF;
-{nul}{mis}  IF (SELECT md5(p.prosrc) || ':' || p.prosecdef::text || ':' || p.provolatile || ':' || pg_catalog.pg_get_userbyid(p.proowner)
+{nul}{mis}  IF (SELECT md5(p.prosrc) || ':' || p.prosecdef::text || ':' || p.provolatile::text || ':' || pg_catalog.pg_get_userbyid(p.proowner)::text
         FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure({q(READER_SIG)}))
      IS DISTINCT FROM '{READER_MD5}:true:s:mcp_reader' THEN
     bad := bad || 'the list reader is not at the 20261203110000 body, owner mcp_reader, STABLE, SECURITY DEFINER'::text;
@@ -723,7 +723,7 @@ BEGIN
       WHERE x.indexrelid = pg_catalog.to_regclass('public.{IDX}') AND x.indrelid = pg_catalog.to_regclass('public.cloud_message_links')
         AND x.indisvalid AND x.indisready AND NOT x.indisunique
         AND pg_catalog.pg_get_expr(x.indpred, x.indrelid) = '(removed_at IS NULL)'
-        AND (SELECT string_agg(a.attname || ':' || o.opt, ',' ORDER BY u.ord)
+        AND (SELECT string_agg(a.attname::text || ':' || o.opt::text, ',' ORDER BY u.ord)
                FROM unnest(x.indkey::int2[]) WITH ORDINALITY u(n, ord)
                JOIN unnest(x.indoption::int2[]) WITH ORDINALITY o(opt, ord2) ON o.ord2 = u.ord
                JOIN pg_catalog.pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = u.n) = {q(IDX_SHAPE)}) = 1)
@@ -822,7 +822,7 @@ DELETE FROM supabase_migrations.schema_migrations WHERE version = '{V3}';
 DO $post4271x3rb$
 DECLARE bad text[] := '{{}}';
 BEGIN
-  IF (SELECT md5(p.prosrc) || ':' || pg_catalog.pg_get_userbyid(p.proowner) || ':' || has_function_privilege('anon', p.oid, 'EXECUTE')::text
+  IF (SELECT md5(p.prosrc) || ':' || pg_catalog.pg_get_userbyid(p.proowner)::text || ':' || has_function_privilege('anon', p.oid, 'EXECUTE')::text
              || ':' || has_function_privilege('authenticated', p.oid, 'EXECUTE')::text || ':' || has_function_privilege('service_role', p.oid, 'EXECUTE')::text
              || ':' || has_function_privilege('public', p.oid, 'EXECUTE')::text
         FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure({q(READER_SIG)}))
@@ -1091,6 +1091,32 @@ def untyped_static(text, label='a generated call'):
     assert not bad, f'UNTYPED LITERALS: {label}: cast the literal (e.g. ::text, ::jsonb): ' + '; '.join(bad)
 
 
+# "CHAR" CATALOG COLUMNS: the one-byte type "char" is not in the string category, so `text || "char"` has two candidate
+# operators (textcat via the implicit cast, and text || anynonarray) and Postgres raises 42725 "operator is not unique".
+# Measured on keepr-test 2026-12-20: X3's pre-check `... || p.provolatile || ...` stopped the whole apply. The rule: a
+# `||` with a catalog "char" column as an operand, without ::text, fails. A text check on the generated text (comments
+# removed); it does not parse SQL, and a "char" value reaching || through a variable or a subquery is not seen.
+CHAR_COLS = ('provolatile', 'prokind', 'proparallel', 'relkind', 'relpersistence', 'relreplident', 'contype', 'confupdtype',
+             'confdeltype', 'confmatchtype', 'typtype', 'typcategory', 'typalign', 'typstorage', 'typdelim', 'attidentity',
+             'attgenerated', 'attstorage', 'attalign', 'attcompression', 'tgenabled', 'polcmd', 'deptype', 'amtype',
+             'castcontext', 'castmethod', 'aggkind', 'oprkind', 'defaclobjtype', 'evtenabled', 'ev_type', 'ev_enabled',
+             'collprovider', 'datlocprovider', 'stxkind', 'partstrat', 'relam_kind', 'srsubstate', 'subtwophasestate',
+             'protransform_kind', 'opcmethod_kind', 'subtype_kind')
+_CHARCOL = r'(?:\b\w+\.)?\b(?:' + '|'.join(CHAR_COLS) + r')\b'
+_CHAR_CONCAT = [re.compile(r'\|\|\s*' + _CHARCOL + r'(?!\s*::)'), re.compile(_CHARCOL + r'(?!\s*::)\s*\|\|')]
+
+
+def char_concat_static(text, label='a generated text'):
+    """the rule above: stops on `||` next to a catalog "char" column without ::text"""
+    t = re.sub(r'/\*.*?\*/', ' ', text, flags=re.S)
+    t = re.sub(r'(?m)--[^\n]*', '', t)
+    bad = []
+    for rx in _CHAR_CONCAT:
+        for m in rx.finditer(t):
+            bad.append(f"line {t.count(chr(10), 0, m.start()) + 1}: {m.group(0)[:50]!r}")
+    assert not bad, f'CHAR CONCAT: {label}: cast the "char" column (::text) before ||: ' + '; '.join(bad)
+
+
 TIMING_FILE = f'{REL}/harness-sw-backfill-timing.sql'
 TIMING_END = "  RAISE EXCEPTION 'M4271SW_RESULT %', r::text;\nEND\n$timing4271sw$;\n"
 # ALLOW-LIST of the statement kinds the timing call needs, checked statement by statement on the text. A statement whose first
@@ -1247,7 +1273,7 @@ def timing_static(text):
 # --- the committed apply files: each = its migration file byte for byte, then exactly one ledger INSERT (the BACKLOG-4284
 # apply-file shape: no header lines, so the first len(migration) bytes have the migration file's md5). Whole-file md5s pinned.
 APPLY = {V1: (OUT_MIG, 'e3c49255b4c6d76ee55896498c2abfe5'), V2: (OUT_BF, 'c53a7405ab3ceafc65ff9ce088752d85'),
-         V3: (OUT_X3, 'eefdbf13ad1e618d2abfb5bd838c1ca1')}
+         V3: (OUT_X3, 'e965f2baf855e1af9aca64d0edb613d8')}
 rdb = lambda p: open(p, 'rb').read()
 
 
@@ -1313,6 +1339,8 @@ def files():
             sql_helper_static(t, names, p)
         if p.startswith(REL + '/') and p.endswith('.sql'):
             untyped_static(t, p)
+        if p.endswith('.sql'):
+            char_concat_static(t, p)
     return out
 
 
@@ -1451,6 +1479,13 @@ def selftest(green_ok=False):
               ('X3: every text verdict reads CAUGHT, MISSED and NO RESULT on its sample answers', lambda: _verdicts_ok(hx), False),
               ('X3: a text verdict that matches any answer', lambda: _verdicts_ok(hx, {k: (f, 'prefix', '') for k, (f, _, _) in hx.text_verdicts(_ns()).items()}), True),
               ('X3: a text verdict keyed on a LIKE-style partial text', lambda: _verdicts_ok(hx, {**hx.text_verdicts(_ns()), 'DBPOST_vs_migration_no_not_null': ('v_res', 'prefix', 'P0001 POST-CHECK')}), True),
+              ('X3: every generated text passes the "char" concat rule', lambda: [char_concat_static(x, k) for k, x in files().items() if k.endswith('.sql')], False),
+              ('X3: the line that stopped the 2026-12-20 sitting (provolatile concatenated)', lambda: char_concat_static(
+                  "  IF (SELECT md5(p.prosrc) || ':' || p.prosecdef::text || ':' || p.provolatile || ':' || pg_catalog.pg_get_userbyid(p.proowner)\n"), True),
+              ('X3: a "char" column first, then ||', lambda: char_concat_static("SELECT t.tgenabled || 'x' FROM pg_catalog.pg_trigger t;\n"), True),
+              ('X3: a "char" column cast before ||', lambda: char_concat_static("SELECT p.provolatile::text || ':' || c.relkind :: text FROM t;\n"), False),
+              ('X3: a "char" column compared with a literal, not concatenated', lambda: char_concat_static("SELECT 1 WHERE t.tgenabled = 'O';\n"), False),
+              ('X3: a "char" column concatenated only in a comment', lambda: char_concat_static("-- x || p.provolatile\nSELECT 1;\n"), False),
               ('X3: a row query naming an unbound plpgsql variable', lambda: hx.row_query(nb.replace(
                   'AND v_hidden IS NOT TRUE /*HIDE:lm_rows*/', 'AND v_st IS NOT NULL AND v_hidden IS NOT TRUE /*HIDE:lm_rows*/', 1)), True)]
     if green_ok:  # the negative control: one case expects the wrong verdict, so the selftest must fail

@@ -5,7 +5,7 @@ this list has been sent to any database.
 
 - `python3 -I gen.py check` / `selftest` / `md5` cover X3 as well as PR-B.
 - Reader: base `affe14f625104362c901139075341e9c` (the statement 20261203110000 wrote, read from that file and md5-asserted; m2's
-  generator and 20261203110000 are not changed), new `2256a4f31b7a4dc604c298158bea93a4`. Migration file md5 `d5cefefd91b858887bd9ad648a215a44`.
+  generator and 20261203110000 are not changed), new `2256a4f31b7a4dc604c298158bea93a4`. Migration file md5 `00093db704d2857ef880667537bca0fc`.
 - The reader is created as its owner mcp_reader (GRANT CREATE ON SCHEMA / SET ROLE / RESET ROLE / REVOKE), as
   20261203110000 did; `_mcp_reader_ok` (owner mcp_reader, STABLE, SECURITY DEFINER) is in the post-check. The post-check
   also counts NULL keys and keys off their message again, under the ACCESS EXCLUSIVE lock.
@@ -88,21 +88,21 @@ and every mutation's verdict. Offline checks (generator check, selftest, jest) p
 | `reader_message_order` | reader | `5f410e0ee76d6c271cab8d7bd222966f` |
 | `reader_message_cursor` | reader | `1222db262bbdbe2d5c232cef41f49a3f` |
 | `index_id_asc` | index | `cloud_deal_id:0,sort_at:3,cloud_message_id:0` |
-| `migration_no_not_null` | migration | `9a7d1ad55d32864ffcf310b0f9a99f5c` |
-| `migration_no_null_clause` | migration | `0a043501b9f963e8ce45cbc19ad2225c` |
-| `migration_no_mismatch_clause` | migration | `c9e01c6735e396fcc62c63f2242da98f` |
-| `migration_no_key_guards` | migration | `c3a5f01b6900b1fd47d16a738b613155` |
+| `migration_no_not_null` | migration | `c15bc5508e3ab92c65a76a1e6905bd17` |
+| `migration_no_null_clause` | migration | `3a914840bfa0948646527455b4fdb6d6` |
+| `migration_no_mismatch_clause` | migration | `ebde6927623ffa57681c88b47f551f7b` |
+| `migration_no_key_guards` | migration | `1f2ba68d5675a9dabf899a61e7c3dba5` |
 
 ## Files
 
 | File | md5 |
 |---|---|
-| `harness-x3-controls-1.sql` | `2e9cfe354c387e26dd28c57725c83f39` |
-| `harness-x3-controls-2.sql` | `620eee77aec725e0b8e554106a0e5ef1` |
-| `harness-x3-fixtures.sql` | `67e6b60155bd17dc72f7832672f82113` |
-| `harness-x3-mut-1.sql` | `1af697a992a2d6de86db8a6a2e2ee3c7` |
-| `harness-x3-mut-2.sql` | `58c31c2b9e0a56b547c50d64a13a0ed7` |
-| `harness-x3-mut-3.sql` | `711b3245dadd1d6d4137987e627d715f` |
-| `harness-x3-precheck.sql` | `542a7c07c5fbf0f1f5b1203a7e1b2806` |
-| `harness-x3-reader-repeat.sql` | `2ca582969d9778afb0292a2d46fc34a9` |
-| `harness-x3-structure.sql` | `2d5c12d9012bf9f04420b932a9d85eb3` |
+| `harness-x3-controls-1.sql` | `5c7c744ef5e98265c428c4b936e697e6` |
+| `harness-x3-controls-2.sql` | `b872ea388442bac3926d1556056e6764` |
+| `harness-x3-fixtures.sql` | `bc4f8908880c9c3420d446c7ccd11f1d` |
+| `harness-x3-mut-1.sql` | `a5fda4b666a9b9df2205fa56b432ead5` |
+| `harness-x3-mut-2.sql` | `93a92667e5e822525c61c6f7680004cf` |
+| `harness-x3-mut-3.sql` | `b66ece09596a70a97719dff53ca3afeb` |
+| `harness-x3-precheck.sql` | `e32ab4f8af0b8c3d58c685eb1ba263cd` |
+| `harness-x3-reader-repeat.sql` | `4fee5b0c8f79a1f734f57f56d23a8dfd` |
+| `harness-x3-structure.sql` | `edce95f418adfeddcf6e17baee667565` |

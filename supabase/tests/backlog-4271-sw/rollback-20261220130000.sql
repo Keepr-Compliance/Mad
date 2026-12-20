@@ -144,7 +144,7 @@ DELETE FROM supabase_migrations.schema_migrations WHERE version = '2026122013000
 DO $post4271x3rb$
 DECLARE bad text[] := '{}';
 BEGIN
-  IF (SELECT md5(p.prosrc) || ':' || pg_catalog.pg_get_userbyid(p.proowner) || ':' || has_function_privilege('anon', p.oid, 'EXECUTE')::text
+  IF (SELECT md5(p.prosrc) || ':' || pg_catalog.pg_get_userbyid(p.proowner)::text || ':' || has_function_privilege('anon', p.oid, 'EXECUTE')::text
              || ':' || has_function_privilege('authenticated', p.oid, 'EXECUTE')::text || ':' || has_function_privilege('service_role', p.oid, 'EXECUTE')::text
              || ':' || has_function_privilege('public', p.oid, 'EXECUTE')::text
         FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)'))

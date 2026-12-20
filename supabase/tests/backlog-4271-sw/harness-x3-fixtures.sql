@@ -584,7 +584,7 @@ BEGIN
   PERFORM set_config('search_path', '', true);
   d := pg_catalog.pg_get_indexdef(pg_catalog.to_regclass('public.cloud_message_links_deal_sort_idx'));
   PERFORM set_config('search_path', sp, true);
-  SELECT string_agg(a.attname || ':' || o.opt, ',' ORDER BY u.ord) INTO s
+  SELECT string_agg(a.attname::text || ':' || o.opt::text, ',' ORDER BY u.ord) INTO s
     FROM pg_catalog.pg_index x
     CROSS JOIN LATERAL unnest(x.indkey::int2[]) WITH ORDINALITY u(n, ord)
     JOIN LATERAL unnest(x.indoption::int2[]) WITH ORDINALITY o(opt, ord2) ON o.ord2 = u.ord

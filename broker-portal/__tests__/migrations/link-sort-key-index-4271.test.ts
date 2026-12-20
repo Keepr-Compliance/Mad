@@ -91,7 +91,7 @@ describe('BACKLOG-4271 X3: migration 20261220130000', () => {
     const post = MIG.slice(MIG.indexOf('DO $post4271x3$'), MIG.indexOf('$post4271x3$;'));
     const meta =
       "jsonb_build_object('proconfig', to_jsonb(p.proconfig), 'proowner', p.proowner::regrole::text,\n" +
-      "           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile, 'prosecdef', p.prosecdef)";
+      "           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile::text, 'prosecdef', p.prosecdef)";
     // the same expression is read into the pre-check's setting and compared, whole, in the post-check
     once(MIG.slice(MIG.indexOf('DO $pre4271x3$'), MIG.indexOf('$pre4271x3$;')), `SELECT ${meta}\n    INTO meta FROM`);
     once(post, `AND ${meta} = pre\n`);
