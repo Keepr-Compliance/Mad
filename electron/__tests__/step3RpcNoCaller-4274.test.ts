@@ -77,6 +77,9 @@ const ALLOWED_LINES: Array<[string, string]> = [
   ["supabase/migrations/20261210100000_backlog_4268_notice_retry.sql", "('cloud_account_notice_claim execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)'), 'EXECUTE') = false),"], // :365
   ["supabase/migrations/20261210100000_backlog_4268_notice_retry.sql", "('cloud_account_notice_claim execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.cloud_account_notice_claim(integer)'), 'EXECUTE') = true),"], // :366
   ["supabase/migrations/20261210100000_backlog_4268_notice_retry.sql", "('cloud_account_notice_done unchanged', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_account_notice_done(uuid,integer,text,text)')) IS NOT DISTINCT FROM '926c4e6f0307e4d8e2f9f1dfee5b489e')) c(k, ok)"], // :402
+  // 4271 consent migration: precondition catalog reads (does 20261209110000's object exist), not calls.
+  ["supabase/migrations/20261220100000_backlog_4271_message_consent.sql", "OR pg_catalog.to_regprocedure('public._cloud_scope_arm(text,integer,integer,timestamp with time zone,text,timestamp with time zone,timestamp with time zone)') IS NULL"], // :40
+  ["supabase/migrations/20261220100000_backlog_4271_message_consent.sql", "OR pg_catalog.to_regprocedure('public._cloud_scope_ready()') IS NULL THEN"], // :41
 ];
 
 /** Every line of a non-test file naming ACCOUNT_NOTICE_CONFIG, ACCOUNT_CLAIM_FN or ACCOUNT_DONE_FN: [file, text]. */
