@@ -71,7 +71,8 @@ describe('the pending-wording registry', () => {
     for (const [, e] of ENTRIES) expect(e.text.length).toBeGreaterThan(20);
   });
 
-  // The owner approved these seven texts on 2026-12-11 (BACKLOG-4272). Typed here, character for character.
+  // The owner approved the first seven texts on 2026-12-11 (BACKLOG-4272) and CONSENT-3 on 2026-12-20 (BACKLOG-4284).
+  // Typed here, character for character.
   const APPROVED: Array<[string, string]> = [
     ['computer_not_active', "This deal was saved from a computer that is not this person's Keepr Cloud computer (or none is chosen yet), so its todos cannot be changed here. Nothing was changed."],
     ['connect_email_can_change_todos', 'It can also add, change, remove and restore your todos.'],
@@ -80,6 +81,8 @@ describe('the pending-wording registry', () => {
     ['move_email_if_you', 'If you chose this, you do not need to do anything.'],
     ['move_email_if_not_you', 'If you did not, contact Keepr support now.'],
     ['notice_late', 'This notice is late: it could not be sent when it happened.'],
+    // BACKLOG-4284 PR-5: approved by the owner on 2026-12-20
+    ['consent_v3_templates', 'It can see the checklist templates you can use and add one to a deal as a new checklist.'],
   ];
 
   it.each(APPROVED)('%s: the registry text is the owner-approved sentence, and it is approved', (key, text) => {
@@ -115,8 +118,8 @@ describe('the pending-wording registry', () => {
     expect(filesWith(`PENDING_WORDING.${key}`)).toEqual([place]);
   });
 
-  it('the BACKLOG-4284 entries are not approved yet', () => {
-    for (const k of ["reconnect_needed", "template_list_invalid_input", "template_list_too_large", "template_attach_invalid_input", "template_attach_not_found", "template_attach_too_large", "template_read_only", "template_busy", "consent_v3_templates"]) expect((PENDING_WORDING as Record<string, PendingText>)[k].approved).toBe(false);
+  it('the BACKLOG-4284 tool texts (T-1..T-8) are not approved yet', () => {
+    for (const k of ["reconnect_needed", "template_list_invalid_input", "template_list_too_large", "template_attach_invalid_input", "template_attach_not_found", "template_attach_too_large", "template_read_only", "template_busy"]) expect((PENDING_WORDING as Record<string, PendingText>)[k].approved).toBe(false);
   });
 
   it('the served texts are the registry texts', () => {

@@ -102,7 +102,7 @@ function insertAfterOnce(text: string, after: string, add: string): string {
  * BACKLOG-4284 PR-5: approval page version 3. A connection approved on version 3 or later may list the checklist
  * templates the person can use and add one to a deal (list_checklist_templates, attach_template; the database gate is
  * _mcp_templates_min_notice() = 3). Version 2's text with one sentence added to the write wording, right after the
- * todo sentence; the sentence is PENDING wording (lib/wording/pendingWording.ts). The read-only wording is version 2's:
+ * todo sentence; the sentence is registry wording (lib/wording/pendingWording.ts, CONSENT-3, approved 2026-12-20). The read-only wording is version 2's:
  * a read-only connection gets no template tool.
  */
 export const CONSENT_V3 = {

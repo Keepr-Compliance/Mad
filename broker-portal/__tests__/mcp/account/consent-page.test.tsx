@@ -559,9 +559,9 @@ describe('BACKLOG-4284 PR-5: approval page version 3 (checklist templates)', () 
   const TODO = 'It can tick, add, edit and remove your todos and set their notes and due dates. ';
   const TEMPLATES = 'It can see the checklist templates you can use and add one to a deal as a new checklist.';
 
-  it('the template sentence is the pending registry entry, typed here character for character, not approved yet', () => {
+  it('the template sentence is the registry entry, typed here character for character, approved by the owner on 2026-12-20', () => {
     expect(PENDING_WORDING.consent_v3_templates.text).toBe(TEMPLATES);
-    expect(PENDING_WORDING.consent_v3_templates.approved).toBe(false);
+    expect(PENDING_WORDING.consent_v3_templates.approved).toBe(true);
   });
 
   it('version 3 with a write grant shows the version-2 write wording with the template sentence right after the todo sentence', async () => {
