@@ -17,8 +17,8 @@ Usage (from the repo root):
   python3 -I supabase/tests/backlog-4271-sw/gen.py md5       prints the body md5s (old, new, trigger function, mutants)
   python3 -I supabase/tests/backlog-4271-sw/gen.py selftest [--control-green-ok]
           planted bases and patches must stop it; every mutant must differ from the build and from each other; the
-          timing call's static check (row locks only, SET LOCAL only, the outer RAISE last) must stop planted faults
-          (with --control-green-ok one case expects the wrong verdict: exit 1)
+          timing call's static check (row locks only, SET LOCAL only, the outer RAISE last) and the sql-helper rule
+          (no LANGUAGE sql body names what 20261220100000..20261220130000 add) must stop planted faults (with --control-green-ok one case expects the wrong verdict: exit 1)
 """
 import hashlib
 import os
@@ -631,6 +631,95 @@ def harness_files():
     return mod.harness_files(types.SimpleNamespace(**globals()))
 
 
+# NAME-RESOLUTION RULE for LANGUAGE sql helpers. A LANGUAGE sql body is parsed and its names resolved against the catalog
+# when the function is CREATEd (check_function_bodies is on); a plpgsql body is only syntax-checked then and resolved when it
+# runs. The rolled-back calls create their helpers before the migration copy runs, and the hosted test database does not
+# have these migrations, so a sql helper that names anything these migrations add stops the whole call at CREATE (S5,
+# 2026-12-20: 42703 column l.sort_at does not exist). The rule: no LANGUAGE sql body in a generated call names a column,
+# table, view, type or function that a migration from ADDED_FROM to ADDED_TO adds; such a helper is written in plpgsql.
+# The names are read from the migration files themselves. A function counts as added only when no earlier migration
+# creates it (CREATE OR REPLACE of an existing function resolves). Names are matched as bare identifiers on the body with
+# its comments and string literals removed: a column name shared with another table is refused too (fail-safe). An
+# offline parse check does not show that names resolve; this rule is a text check, not a database.
+ADDED_FROM, ADDED_TO = '20261220100000', '20261220130000'
+_IDENT = r'(?:"[^"]+"|[A-Za-z_][\w$]*)'
+_QNAME = _IDENT + r'(?:\s*\.\s*' + _IDENT + r')?'
+
+
+def _last_ident(q):
+    return re.split(r'\s*\.\s*', q.strip())[-1].strip('"').lower()
+
+
+_LEX = re.compile(r"(?s)(--[^\n]*)|(/\*.*?\*/)|((?:[EeBbXxUu]&?)?'(?:[^']|'')*')|(\"(?:[^\"]|\"\")*\")")
+
+
+def _strip_sql(t):
+    """comments to a space, string literals to '' (one left-to-right pass, so a quote inside a comment or a -- inside a
+    string is read correctly); quoted identifiers and dollar-quote delimiters are kept, dollar-quoted bodies are scanned"""
+    return _LEX.sub(lambda m: m.group(4) if m.group(4) else (" '' " if m.group(3) else ' '), t)
+
+
+def _created(text):
+    """(kind, name) of every object a migration text creates; comments and string literals removed first"""
+    t = _strip_sql(text)
+    out = set()
+    for m in re.finditer(r'(?is)\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?' + _QNAME + r'\s+(.*?);', t):
+        for c in re.finditer(r'(?is)\bADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(' + _IDENT + r')', m.group(1)):
+            if c.group(1).lower() not in ('constraint', 'primary', 'unique', 'check', 'foreign', 'exclude'):
+                out.add(('column', c.group(1).strip('"').lower()))
+    for m in re.finditer(r'(?is)\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:GLOBAL|LOCAL)\s+)?(?:TEMP(?:ORARY)?\s+|UNLOGGED\s+)?'
+                         r'(TABLE|VIEW|MATERIALIZED\s+VIEW|TYPE|SEQUENCE|FUNCTION|PROCEDURE)\s+(?:IF\s+NOT\s+EXISTS\s+)?(' + _QNAME + ')', t):
+        out.add((re.sub(r'\s+', ' ', m.group(1).lower()), _last_ident(m.group(2))))
+    return out
+
+
+def added_names(mig_dir=None):
+    """the names the migrations ADDED_FROM..ADDED_TO add, read from the files (functions an earlier migration creates excluded)"""
+    d = mig_dir or os.path.join(REPO, 'supabase', 'migrations')
+    later, earlier = set(), set()
+    for f in sorted(os.listdir(d)):
+        v = f.split('_', 1)[0]
+        if not f.endswith('.sql') or not v.isdigit():
+            continue
+        if ADDED_FROM <= v <= ADDED_TO:
+            later |= _created(open(os.path.join(d, f), encoding='utf-8').read())
+        elif v < ADDED_FROM:
+            earlier |= {k for k in _created(open(os.path.join(d, f), encoding='utf-8').read()) if k[0] in ('function', 'procedure')}
+    return {n for k, n in later if (k, n) not in earlier}
+
+
+def sql_helpers(text):
+    """(name, language, body) of every CREATE FUNCTION in a generated call (dollar-quoted bodies; LANGUAGE before or after)"""
+    out = []
+    for m in re.finditer(r'(?is)\bCREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(' + _QNAME + r')\s*\(', text):
+        head_end = re.compile(r'(?is)\bAS\s+(\$\w*\$)').search(text, m.end())
+        assert head_end, f'SQL HELPERS: no dollar-quoted body after CREATE FUNCTION {m.group(1)}'
+        tag = head_end.group(1)
+        close = text.find(tag, head_end.end())
+        assert close >= 0, f'SQL HELPERS: unclosed body of {m.group(1)}'
+        tail_end = text.find(';', close + len(tag))
+        around = text[m.end():head_end.start()] + ' ' + text[close + len(tag):tail_end]
+        lang = re.search(r"(?is)\bLANGUAGE\s+'?(\w+)'?", around)
+        assert lang, f'SQL HELPERS: no LANGUAGE for {m.group(1)}'
+        out.append((m.group(1), lang.group(1).lower(), text[head_end.end():close]))
+    return out
+
+
+def sql_helper_static(text, names=None, label='a generated call'):
+    """the rule above, on one generated text: stops when a LANGUAGE sql body names an added name"""
+    names = added_names() if names is None else names
+    assert 'sort_at' in names and TRG_FN.lower() in names, f'SQL HELPERS: the added-name list misses sort_at or {TRG_FN} (parse failed?)'
+    bad = []
+    for fn, lang, body in sql_helpers(text):
+        if lang != 'sql':
+            continue
+        idents = {i.strip('"').lower() for i in re.findall(_IDENT, _strip_sql(body))}
+        hit = sorted(idents & names)
+        if hit:
+            bad.append(f'{fn} names {", ".join(hit)}')
+    assert not bad, f'SQL HELPERS: {label}: a LANGUAGE sql body names what {ADDED_FROM}..{ADDED_TO} add (write it in plpgsql): ' + '; '.join(bad)
+
+
 TIMING_FILE = f'{REL}/harness-sw-backfill-timing.sql'
 TIMING_END = "  RAISE EXCEPTION 'M4271SW_RESULT %', r::text;\nEND\n$timing4271sw$;\n"
 # ALLOW-LIST of the statement kinds the timing call needs, checked statement by statement on the text. A statement whose first
@@ -845,6 +934,10 @@ def files():
     out = {OUT_MIG: migration(), OUT_BF: backfill(), OUT_RB: rollback(), OUT_RB2: rollback_backfill()}
     out.update(harness_files())
     timing_static(out[TIMING_FILE])
+    names = added_names()
+    for p, t in out.items():
+        if p.startswith(REL + '/') and p.endswith('.sql') and p != OUT_RB:
+            sql_helper_static(t, names, p)
     return out
 
 
@@ -915,6 +1008,29 @@ def selftest(green_ok=False):
                   tt.replace(TIMING_END, "  IF r ? 'never' THEN\n" + TIMING_END.replace('\nEND\n', '\n  END IF;\nEND\n'))), True),
               ('the timing call with an early return before its outer RAISE', lambda: timing_static(
                   tt.replace(TIMING_END, "  IF r ? 'skip' THEN RETURN; END IF;\n" + TIMING_END)), True)]
+    fx = harness_files()[f'{REL}/harness-sw-fixtures.sql']
+    SORTAT_PL = ("CREATE FUNCTION pg_temp.sw_sortat(p_lbl text) RETURNS timestamptz LANGUAGE plpgsql VOLATILE AS $h$\nBEGIN\n"
+                 "  RETURN (SELECT l.sort_at FROM public.cloud_message_links l WHERE l.id = pg_temp.f('L:' || p_lbl));\nEND $h$;\n")
+    SORTAT_SQL = ("CREATE FUNCTION pg_temp.sw_sortat(p_lbl text) RETURNS timestamptz LANGUAGE sql VOLATILE AS $h$\n"
+                  "  SELECT l.sort_at FROM public.cloud_message_links l WHERE l.id = pg_temp.f('L:' || p_lbl)\n$h$;\n")
+    assert fx.count(SORTAT_PL) == 1, 'the planted sw_sortat text is not once in the fixtures call'
+
+    def plant(extra):
+        return fx.replace(SORTAT_PL, SORTAT_PL + extra, 1)
+    cases += [('the fixtures call as generated (sql-helper rule)', lambda: sql_helper_static(fx), False),
+              ('the fixtures call with sw_sortat back in LANGUAGE sql', lambda: sql_helper_static(fx.replace(SORTAT_PL, SORTAT_SQL, 1)), True),
+              ('a sql helper naming a column 20261220100000 adds', lambda: sql_helper_static(plant(
+                  'CREATE FUNCTION pg_temp.x() RETURNS int LANGUAGE sql AS $x$ SELECT count(*)::int FROM public.mcp_connections c WHERE c.message_text_days_max IS NULL $x$;\n')), True),
+              ('a sql helper calling a function 20261220100000 adds', lambda: sql_helper_static(plant(
+                  "CREATE FUNCTION pg_temp.x() RETURNS int LANGUAGE sql AS $x$ SELECT public._mcp_scope_rank('deal') $x$;\n")), True),
+              ('a sql helper with LANGUAGE after its body naming sort_at', lambda: sql_helper_static(plant(
+                  'CREATE OR REPLACE FUNCTION pg_temp.x() RETURNS timestamptz AS $$ SELECT max(sort_at) FROM public.cloud_message_links $$ LANGUAGE sql;\n')), True),
+              ('a sql helper naming sort_at only in a string and a comment', lambda: sql_helper_static(plant(
+                  "CREATE FUNCTION pg_temp.x() RETURNS text LANGUAGE sql AS $x$ SELECT 'sort_at' -- sort_at\n $x$;\n")), False),
+              ('the rule with sort_at missing from the added-name list', lambda: sql_helper_static(fx, added_names() - {'sort_at'}), True),
+              ('a sql helper naming a table a migration in the range creates', lambda: sql_helper_static(plant(
+                  'CREATE FUNCTION pg_temp.x() RETURNS bigint LANGUAGE sql AS $x$ SELECT count(*) FROM public.zz_added_4271 z $x$;\n'),
+                  added_names() | {n for k, n in _created("-- it's planted\nCREATE TABLE IF NOT EXISTS public.zz_added_4271 (id int);\n") if k == 'table'}), True)]
     assert fn_statement(WRITER_FILE, 'cloud_upsert_messages', WRITER_MD5)[2].count(TWICE) == 2, 'the planted twice-text is not twice in the base'
     if green_ok:  # the negative control: one case expects the wrong verdict, so the selftest must fail
         cases[2] = cases[2][:2] + (False,)

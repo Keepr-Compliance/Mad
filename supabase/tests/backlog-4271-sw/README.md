@@ -122,13 +122,13 @@ Known limits, stated before any run:
 
 | File | md5 |
 |---|---|
-| `harness-sw-backfill-timing.sql` | `94aefc9f7a37c4e1b4cb5f12012df8a4` |
-| `harness-sw-controls.sql` | `9f3b91321aa22baea79400ea67a51464` |
-| `harness-sw-fixtures.sql` | `d01fe72dd0a505692e559a3119bfdb40` |
-| `harness-sw-mut-1.sql` | `992444b3ed03dab75cf6fa81fabf2452` |
-| `harness-sw-mut-2.sql` | `a4e8b83075d730f2cae5dce9c706ccdd` |
-| `harness-sw-mut-3.sql` | `072a8fc8f030e314c955be7b50223ce9` |
-| `harness-sw-structure.sql` | `779fad7e94e63675bccf1f211f1e522e` |
+| `harness-sw-backfill-timing.sql` | `f54ea87be3332b2783d8a2c76f085363` |
+| `harness-sw-controls.sql` | `8ccd3866cc8bd6c22f14e1e8366ccd50` |
+| `harness-sw-fixtures.sql` | `f0678021c0dd906c47b4073c15816c79` |
+| `harness-sw-mut-1.sql` | `ec62b7df6fe9fd46fafc122128627ab0` |
+| `harness-sw-mut-2.sql` | `e44ca13414375e35657bec335bd0b5fa` |
+| `harness-sw-mut-3.sql` | `e0af8387cc7da5b4f1abbd681e7c44e4` |
+| `harness-sw-structure.sql` | `aaee0a5ee05ae8d8411ec1a595aadecf` |
 | `readback-after-rollback-20261220110000.sql` | `8fea7150b44dbd91df048607c2d279c7` |
 | `two-session/dw4-pre.sql` | `e08f3103f07a935d63829969f03970db` |
 | `two-session/dw4-s1-c.sql` | `ea5b8e7714e3c3d53c6c101765a5695f` |
