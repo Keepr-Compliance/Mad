@@ -1,0 +1,695 @@
+"""BACKLOG-4271 PR-B: generates migration 20261220110000 (the message upload writes each message and link once; the
+links' sort key column and its upkeep trigger), migration 20261220120000 (the sort key backfill), their rollback, and
+the rolled-back hosted-test calls of this folder (written, not sent by this script).
+
+The deal writer's body is read from the migration file that last wrote it and must have the md5 named below, else this
+script stops. Each patch is an exact-text edit that stops this script when its old text matches anything other than
+exactly once. Never hand-edit a generated file; change this script and run `write`.
+
+  cloud_upsert_messages   20261203100000  59c5fa90b6ddf25d566e210503b4faac   (the deal writer; replaced)
+  cloud_upsert_scope_messages 20261209110000  eeb22d43966200e9f1ede4d5cf909f91   (the scope writer; NOT replaced, pinned:
+                                                                             its UPDATE of the message times is the
+                                                                             other row the trigger serves)
+
+Usage (from the repo root):
+  python3 -I supabase/tests/backlog-4271-sw/gen.py write     writes every generated file
+  python3 -I supabase/tests/backlog-4271-sw/gen.py check     exits 1 when a written file differs from what write makes
+  python3 -I supabase/tests/backlog-4271-sw/gen.py md5       prints the body md5s (old, new, trigger function, mutants)
+  python3 -I supabase/tests/backlog-4271-sw/gen.py selftest [--control-green-ok]
+          planted bases and patches must stop it; every mutant must differ from the build and from each other
+          (with --control-green-ok one case expects the wrong verdict: exit 1)
+"""
+import hashlib
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
+REL = 'supabase/tests/backlog-4271-sw'
+V1 = '20261220110000'
+V2 = '20261220120000'
+OUT_MIG = f'supabase/migrations/{V1}_backlog_4271_upload_single_write.sql'
+OUT_BF = f'supabase/migrations/{V2}_backlog_4271_link_sort_key_backfill.sql'
+OUT_RB = f'{REL}/rollback-{V1}.sql'
+OUT_RB2 = f'{REL}/rollback-{V2}.sql'
+rd = lambda p: open(os.path.join(REPO, p), encoding='utf-8', newline='').read()
+md5 = lambda s: hashlib.md5(s.encode('utf-8')).hexdigest()
+
+WRITER_FILE = 'supabase/migrations/20261203100000_backlog_4271_message_layout.sql'
+WRITER_MD5 = '59c5fa90b6ddf25d566e210503b4faac'
+WRITER_SIG = 'public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)'
+SCOPE_FILE = 'supabase/migrations/20261209110000_backlog_4271_message_scope_storage.sql'
+SCOPE_MD5 = 'eeb22d43966200e9f1ede4d5cf909f91'
+SCOPE_SIG = 'public.cloud_upsert_scope_messages(uuid,uuid,jsonb)'
+TRG_FN = '_cloud_message_sort_at_upd'
+TRG_SIG = f'public.{TRG_FN}()'
+TRG = 'cloud_messages_sort_at_upd'
+# guard of the hosted test database (the same marker every 4271 harness requires)
+TEST_MARKER = '53a385187695375e2e8695625a20a77a'
+
+
+def fn_statement(path, name, want, src=None):
+    """(the whole CREATE statement through 'END $f$;\\n', the REVOKE and GRANT lines after it, the body); src: text to read
+    instead of the file (selftest)"""
+    s = rd(path) if src is None else src
+    starts = [m.start() for m in re.finditer(r'CREATE OR REPLACE FUNCTION public\.' + re.escape(name) + r'\(', s)]
+    assert len(starts) == 1, ('CREATE of', name, 'not exactly once in', path, len(starts))
+    a = s.index('AS $f$', starts[0]) + len('AS $f$')
+    b = s.index('$f$', a)
+    body = s[a:b]
+    assert md5(body) == want, ('BASE MD5 MISMATCH: STOP', name, md5(body), want)
+    end = s.index(';\n', b) + 2
+    tail_end = end
+    for _ in range(2):
+        nl = s.index('\n', tail_end) + 1
+        tail_end = nl
+    tail = s[end:tail_end]
+    assert tail.startswith('REVOKE ALL ON FUNCTION public.' + name + '('), ('no REVOKE after', name, tail[:80])
+    assert 'GRANT EXECUTE ON FUNCTION public.' + name + '(' in tail and tail.rstrip().endswith('TO authenticated;'), ('no GRANT after', name)
+    return s[starts[0]:end], tail, body
+
+
+def patch(text, old, new, what):
+    n = text.count(old)
+    assert n == 1, ('PATCH MATCHED', n, 'times, not once:', what)
+    return text.replace(old, new)
+
+
+# ============================================================================================ the deal writer's patches
+P_VARS = ("        v_msg uuid; v_mtrunc boolean;\n",
+          "        v_msg uuid; v_mtrunc boolean; v_rej text[] := '{}'; v_field text[] := '{}'; v_created timestamptz;\n"
+          "        v_key timestamptz; v_new boolean;                                                         /*SW:vars*/\n",
+          'variables')
+
+P_KEYORDER = ("""  -- the call's messages in key order (owner, install, kind, local_message_id): the missing rows are inserted in that
+  -- order, then every message of the call is locked in that order; the deal is locked first, above
+  INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, thread_key, scope_reason, version)
+  SELECT v_uid, p_source_install_id, k.kind, k.local_id, k.thread_key, 'none', 0                 /*SCOPE:none*/
+    FROM (SELECT DISTINCT ON (e ->> 'channel_kind', e ->> 'local_id')
+                 e ->> 'channel_kind' AS kind, e ->> 'local_id' AS local_id, e ->> 'thread_key' AS thread_key
+            FROM jsonb_array_elements(p_rows) e
+           WHERE coalesce(e ->> 'link_origin', 'link') <> 'review_queue'
+             AND (e ->> 'channel_kind' = 'email' OR e ->> 'thread_key' IS NOT NULL)
+           ORDER BY e ->> 'channel_kind', e ->> 'local_id') k
+   ORDER BY k.kind, k.local_id
+  ON CONFLICT (owner_user_id, source_install_id, channel_kind, local_message_id) DO NOTHING;     /*MSG:keyorder_insert*/
+  PERFORM 1 FROM public.cloud_messages m
+   WHERE m.owner_user_id = v_uid AND m.source_install_id = p_source_install_id
+     AND (m.channel_kind, m.local_message_id) IN (SELECT e ->> 'channel_kind', e ->> 'local_id' FROM jsonb_array_elements(p_rows) e)
+   ORDER BY m.channel_kind, m.local_message_id
+   FOR UPDATE;                                                                                    /*MSG:keyorder_lock*/
+""", """  -- per row, before any write: a refusal reason, or '' (accepted). Same reasons and order as before: an invalid value,
+  -- then a review-queue row, then a text without a thread key. A refused row writes nothing.
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    v_kind := r ->> 'channel_kind';
+    v_bad := public._cloud_bad_field(r, ARRAY['sent_at', 'received_at', 'linked_at', 'source_updated_at'],
+                                     ARRAY['link_confidence'], ARRAY[]::text[], ARRAY[]::text[]);
+    IF v_bad IS NULL AND r ->> 'channel' IS NOT NULL AND (r ->> 'channel') NOT IN ('email', 'sms', 'imessage') THEN v_bad := 'channel'; END IF;
+    IF v_bad IS NULL AND coalesce(r ->> 'link_origin', 'link') NOT IN ('link', 'review_queue') THEN v_bad := 'link_origin'; END IF;
+    v_rej := v_rej || CASE WHEN v_bad IS NOT NULL THEN 'invalid_value'                                  /*MSG:values*/
+                           WHEN coalesce(r ->> 'link_origin', 'link') = 'review_queue' THEN 'review_queue_not_accepted'   /*MSG:noqueue*/
+                           WHEN v_kind = 'text' AND r ->> 'thread_key' IS NULL THEN 'thread_key_required'
+                           ELSE '' END;
+    v_field := v_field || coalesce(v_bad, '');
+  END LOOP;
+  -- the accepted messages in key order (owner, install, kind, local_message_id): the missing ones are inserted in that
+  -- order with their full content at version 1, from the first accepted row of each key in the call; then every
+  -- accepted message of the call is locked in that order. The deal is locked first, above.
+  INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, channel, direction, subject,
+                                     body_text, body_truncated, participants, thread_key, sent_at, received_at, scope_reason, version)
+  SELECT v_uid, p_source_install_id, k.kind, k.local_id, k.channel, k.direction, k.subject,
+         left(k.body, 1000000), coalesce(char_length(k.body) > 1000000, false), k.participants, k.thread_key,
+         k.sent_at, k.received_at, 'none', 1                                                     /*SCOPE:none*/
+    FROM (SELECT DISTINCT ON (e.value ->> 'channel_kind', e.value ->> 'local_id')
+                 e.value ->> 'channel_kind' AS kind, e.value ->> 'local_id' AS local_id, e.value ->> 'channel' AS channel,
+                 e.value ->> 'direction' AS direction, e.value ->> 'subject' AS subject, e.value ->> 'body_text' AS body,
+                 CASE WHEN jsonb_typeof(e.value -> 'participants') = 'null' THEN NULL ELSE e.value -> 'participants' END AS participants,
+                 e.value ->> 'thread_key' AS thread_key,
+                 (e.value ->> 'sent_at')::timestamptz AS sent_at, (e.value ->> 'received_at')::timestamptz AS received_at
+            FROM jsonb_array_elements(p_rows) WITH ORDINALITY e(value, n)
+           WHERE v_rej[e.n] = ''                                                                  /*MSG:accepted_only*/
+           ORDER BY e.value ->> 'channel_kind', e.value ->> 'local_id', e.n) k
+   ORDER BY k.kind, k.local_id
+  ON CONFLICT (owner_user_id, source_install_id, channel_kind, local_message_id) DO NOTHING;     /*MSG:keyorder_insert*/
+  PERFORM 1 FROM public.cloud_messages m
+   WHERE m.owner_user_id = v_uid AND m.source_install_id = p_source_install_id
+     AND (m.channel_kind, m.local_message_id) IN (SELECT e.value ->> 'channel_kind', e.value ->> 'local_id'
+                                                    FROM jsonb_array_elements(p_rows) WITH ORDINALITY e(value, n) WHERE v_rej[e.n] = '')
+   ORDER BY m.channel_kind, m.local_message_id
+   FOR UPDATE;                                                                                    /*MSG:keyorder_lock*/
+""", 'refusals first, then the key-order insert with full content')
+
+P_REFUSE = ("""  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    v_kind := r ->> 'channel_kind';
+    v_bad := public._cloud_bad_field(r, ARRAY['sent_at', 'received_at', 'linked_at', 'source_updated_at'],
+                                     ARRAY['link_confidence'], ARRAY[]::text[], ARRAY[]::text[]);
+    IF v_bad IS NULL AND r ->> 'channel' IS NOT NULL AND (r ->> 'channel') NOT IN ('email', 'sms', 'imessage') THEN v_bad := 'channel'; END IF;
+    IF v_bad IS NULL AND coalesce(r ->> 'link_origin', 'link') NOT IN ('link', 'review_queue') THEN v_bad := 'link_origin'; END IF;
+    IF v_bad IS NOT NULL THEN                                                                /*MSG:values*/
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'invalid_value', 'field', v_bad);
+      CONTINUE;
+    END IF;
+    IF coalesce(r ->> 'link_origin', 'link') = 'review_queue' THEN                            /*MSG:noqueue*/
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'review_queue_not_accepted');
+      CONTINUE;
+    END IF;
+    IF v_kind = 'text' AND r ->> 'thread_key' IS NULL THEN
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'thread_key_required');
+      CONTINUE;
+    END IF;
+""", """  i := 0;
+  FOR r IN SELECT value FROM jsonb_array_elements(p_rows) LOOP
+    i := i + 1;
+    v_kind := r ->> 'channel_kind';
+    IF v_rej[i] = 'invalid_value' THEN                                                       /*MSG:values_answer*/
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'invalid_value', 'field', v_field[i]);
+      CONTINUE;
+    END IF;
+    IF v_rej[i] <> '' THEN                                                                   /*MSG:refused_answer*/
+      out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', v_rej[i]);
+      CONTINUE;
+    END IF;
+""", 'answers of refused rows from the first pass')
+
+P_MSGROW = ("""    INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, thread_key, version)
+    VALUES (v_uid, p_source_install_id, v_kind, r ->> 'local_id', r ->> 'thread_key', 0)
+    ON CONFLICT (owner_user_id, source_install_id, channel_kind, local_message_id) DO NOTHING;
+    SELECT m.id INTO v_msg FROM public.cloud_messages m
+     WHERE m.owner_user_id = v_uid AND m.source_install_id = p_source_install_id
+       AND m.channel_kind = v_kind AND m.local_message_id = r ->> 'local_id' FOR UPDATE;      /*MSG:message*/
+    INSERT INTO public.cloud_message_links (owner_user_id, cloud_message_id, cloud_deal_id, content_hash, version)
+    VALUES (v_uid, v_msg, v_deal, r ->> 'content_hash', 0)
+    ON CONFLICT (cloud_message_id, cloud_deal_id) DO NOTHING;
+    SELECT * INTO cur FROM public.cloud_message_links
+     WHERE cloud_message_id = v_msg AND cloud_deal_id = v_deal FOR UPDATE;                      /*MSG:link*/
+    v_status := public._cloud_row_status(cur.version, cur.removed_at, cur.content_hash, r ->> 'content_hash', (r ->> 'base_version')::bigint);
+    IF v_status = 'applied' THEN
+""", """    -- a message deleted and committed by another transaction after the key-order insert found it is inserted again here,
+    -- with its full content (so the content update below does not write it a second time)
+    INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, channel, direction, subject,
+                                       body_text, body_truncated, participants, thread_key, sent_at, received_at, scope_reason, version)
+    VALUES (v_uid, p_source_install_id, v_kind, r ->> 'local_id', r ->> 'channel', r ->> 'direction', r ->> 'subject', v_body, v_trunc,
+            CASE WHEN jsonb_typeof(r -> 'participants') = 'null' THEN NULL ELSE r -> 'participants' END, r ->> 'thread_key',
+            (r ->> 'sent_at')::timestamptz, (r ->> 'received_at')::timestamptz, 'none', 1)       /*MSG:vanished*/
+    ON CONFLICT (owner_user_id, source_install_id, channel_kind, local_message_id) DO NOTHING;
+    SELECT m.id, m.created_at INTO v_msg, v_created FROM public.cloud_messages m
+     WHERE m.owner_user_id = v_uid AND m.source_install_id = p_source_install_id
+       AND m.channel_kind = v_kind AND m.local_message_id = r ->> 'local_id' FOR UPDATE;      /*MSG:message*/
+    -- the link's sort key: the message's time as it stands after this row (the row's times on every applied path; an
+    -- unchanged or conflicting row writes no link)
+    v_key := coalesce((r ->> 'sent_at')::timestamptz, (r ->> 'received_at')::timestamptz, v_created);   /*SORT:key*/
+    v_new := false;
+    SELECT * INTO cur FROM public.cloud_message_links
+     WHERE cloud_message_id = v_msg AND cloud_deal_id = v_deal FOR UPDATE;                      /*MSG:link*/
+    IF cur.id IS NULL THEN                                                                     /*MSG:newlink*/
+      -- a new link: one INSERT with every field at version 1. The message lock above serialises the link inserts of a
+      -- message, so the conflict arm is a guard only: it falls back to the existing link and the decision below.
+      INSERT INTO public.cloud_message_links (owner_user_id, cloud_message_id, cloud_deal_id, local_link_id, link_source,
+             link_confidence, match_reason, linked_at, link_origin, link_state, hidden_from_export, source_updated_at,
+             content_hash, version, sort_at)
+      VALUES (v_uid, v_msg, v_deal, r ->> 'local_link_id', r ->> 'link_source', (r ->> 'link_confidence')::double precision,
+              r ->> 'match_reason', (r ->> 'linked_at')::timestamptz, coalesce(r ->> 'link_origin', 'link'), v_state,
+              (r ->> 'hidden_from_export')::boolean, (r ->> 'source_updated_at')::timestamptz, r ->> 'content_hash', 1, v_key)
+      ON CONFLICT (cloud_message_id, cloud_deal_id) DO NOTHING
+      RETURNING * INTO cur;                                                                    /*MSG:newlink_insert*/
+      v_new := cur.id IS NOT NULL;
+      IF NOT v_new THEN
+        SELECT * INTO cur FROM public.cloud_message_links
+         WHERE cloud_message_id = v_msg AND cloud_deal_id = v_deal FOR UPDATE;                  /*MSG:link_again*/
+      END IF;
+    END IF;
+    v_status := CASE WHEN v_new THEN 'applied'
+                     ELSE public._cloud_row_status(cur.version, cur.removed_at, cur.content_hash, r ->> 'content_hash', (r ->> 'base_version')::bigint) END;
+    IF v_status = 'applied' AND NOT v_new THEN
+""", 'per-row message insert with content; link inserted once at version 1')
+
+P_LINKUPD = ("""        content_hash = r ->> 'content_hash', version = cur.version + 1, updated_at = now(), removed_at = NULL
+       WHERE id = cur.id RETURNING * INTO cur;
+""", """        content_hash = r ->> 'content_hash', version = cur.version + 1, updated_at = now(), removed_at = NULL,
+        sort_at = v_key                                                                          /*SORT:link_update*/
+       WHERE id = cur.id RETURNING * INTO cur;
+    END IF;
+    IF v_status = 'applied' THEN
+""", 'link update carries the sort key; the message content update runs for every applied row')
+
+P_CONTENT = ("""         AND (m.removed_at IS NOT NULL OR m.version = 0
+""", """         AND (m.removed_at IS NOT NULL
+""", 'the content update no longer forced by version 0')
+
+P_UNUSED = ("""  DELETE FROM public.cloud_messages m
+   WHERE m.owner_user_id = v_uid AND m.source_install_id = p_source_install_id AND m.version = 0
+     AND (m.channel_kind, m.local_message_id) IN (SELECT e ->> 'channel_kind', e ->> 'local_id' FROM jsonb_array_elements(p_rows) e)
+     AND NOT EXISTS (SELECT 1 FROM public.cloud_message_links l WHERE l.cloud_message_id = m.id);       /*MSG:unused*/
+""", '', 'no version-0 message is written, so the unused-row delete goes')
+
+WRITER_PATCHES = [P_VARS, P_KEYORDER, P_REFUSE, P_MSGROW, P_LINKUPD, P_CONTENT, P_UNUSED]
+
+
+def writer(src=None, patches=None):
+    """(base statement, REVOKE+GRANT tail, base body, new statement, new body)"""
+    stmt, tail, body = fn_statement(WRITER_FILE, 'cloud_upsert_messages', WRITER_MD5, src)
+    new_body = body
+    for old, new, what in (WRITER_PATCHES if patches is None else patches):
+        new_body = patch(new_body, old, new, what)
+    new_body = patch(new_body, '/*BODY:4263*/\n', '/*BODY:4271-sw*/\n', 'body tag')
+    a = stmt.index('AS $f$') + len('AS $f$')
+    b = stmt.index('$f$', a)
+    return stmt, tail, body, stmt[:a] + new_body + stmt[b:], new_body
+
+
+def scope_body():
+    return fn_statement(SCOPE_FILE, 'cloud_upsert_scope_messages', SCOPE_MD5)[2]
+
+
+# ============================================================================================ the trigger
+TRG_BODY = """
+BEGIN
+  -- the message's time changed: each of its links, in every deal, takes the new key. A link already at the new key (the
+  -- one the deal writer has just written) is left as it is. The key is derived from the message, not a change of the
+  -- link: version, updated_at and every other column stay as they are.
+  UPDATE public.cloud_message_links l
+     SET sort_at = coalesce(NEW.sent_at, NEW.received_at, NEW.created_at)                       /*SORT:propagate*/
+   WHERE l.cloud_message_id = NEW.id
+     AND l.sort_at IS DISTINCT FROM coalesce(NEW.sent_at, NEW.received_at, NEW.created_at);     /*SORT:only_changed*/
+  RETURN NULL;
+END """
+TRG_FN_STMT = (f"CREATE OR REPLACE FUNCTION public.{TRG_FN}() RETURNS trigger\n"
+               f"LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $f${TRG_BODY}$f$;\n"
+               f"REVOKE ALL ON FUNCTION public.{TRG_FN}() FROM PUBLIC, anon, authenticated, service_role;\n")
+TRG_WHEN = 'coalesce(OLD.sent_at, OLD.received_at, OLD.created_at) IS DISTINCT FROM coalesce(NEW.sent_at, NEW.received_at, NEW.created_at)'
+TRG_STMT = (f"CREATE TRIGGER {TRG} AFTER UPDATE OF sent_at, received_at ON public.cloud_messages FOR EACH ROW\n"
+            f"  WHEN ({TRG_WHEN})\n"
+            f"  EXECUTE FUNCTION public.{TRG_FN}();\n")
+COLUMN_STMT = "ALTER TABLE public.cloud_message_links ADD COLUMN sort_at timestamptz NULL;\n"
+
+
+def q(s):
+    return "'" + s.replace("'", "''") + "'"
+
+
+def migration():
+    stmt, tail, body, new_stmt, new_body = writer()
+    return f"""-- ============================================================================
+-- Migration {V1}: message upload writes each message and link once; link sort key (BACKLOG-4271 PR-B)
+-- Generated by {REL}/gen.py; do not hand-edit.
+--
+-- Replaced: cloud_upsert_messages(uuid, uuid, uuid, jsonb) (same signature, language, volatility, security,
+--   search_path, owner and grants; body patched from 20261203100000):
+--   - refusals (invalid value, review-queue row, text without a thread key) are decided for every row before any write;
+--     a refused row writes nothing; the answers are unchanged;
+--   - a new message is inserted once, with its full content, at version 1 (before: a version-0 row, then an UPDATE);
+--   - a new link is inserted once, with every field, at version 1 (before: a version-0 row, then an UPDATE);
+--   - an existing link is decided as before (_cloud_row_status), and updated only when applied;
+--   - the message content UPDATE runs only when the content differs or the message was removed (before: also forced
+--     for every version-0 message);
+--   - every link the writer inserts or updates carries sort_at, the message's time after this row:
+--     coalesce(sent_at, received_at, created_at);
+--   - the delete of unused version-0 messages is gone (no version-0 message is written).
+-- New column: cloud_message_links.sort_at timestamptz NULL (no default: metadata only). Rows written before this
+--   migration keep NULL until {V2} fills them.
+-- New function {TRG_FN}() (SECURITY INVOKER, search_path ''; EXECUTE revoked from PUBLIC, anon, authenticated and
+--   service_role, granted to nobody) and trigger {TRG}: AFTER UPDATE OF sent_at, received_at ON
+--   cloud_messages, per row, only when the message's coalesce(sent_at, received_at, created_at) changed. It sets that
+--   message's links' sort_at in every deal, skipping links already at the new value, and changes nothing else on them
+--   (no version, no updated_at). It serves the two writers that change a message's times: the deal writer (above) and
+--   the scope writer of 20261209110000 (not changed here; its body is pinned by the pre-check).
+-- Not changed: the scope writer (no shipped caller; it keeps its skeleton insert and update).
+-- Lock order: cloud_messages (CREATE TRIGGER: SHARE ROW EXCLUSIVE), then cloud_message_links (ADD COLUMN: ACCESS
+--   EXCLUSIVE, metadata only), then the writer's pg_proc row; the same order the writers lock rows in (messages, then
+--   links). Held until commit. lock_timeout 3s first: a running upload makes this migration fail whole, not wait.
+-- Pre-check: {V1} not in the ledger; the deal writer and the scope writer at the bodies named below, SECURITY DEFINER;
+--   _cloud_row_status and _cloud_bad_field present; sort_at, the trigger and its function absent.
+-- Post-check: the writer's new body, with proconfig, owner and grants as before (EXECUTE: authenticated only); the
+--   trigger function's body, owner postgres, SECURITY INVOKER, search_path '', no EXECUTE for PUBLIC, anon,
+--   authenticated or service_role; the trigger enabled, on cloud_messages, AFTER UPDATE OF sent_at, received_at, per
+--   row, with its WHEN, calling that function; sort_at timestamptz, nullable, no default.
+-- Rollback: {REL}/rollback-{V1}.sql (undoes {V2} and this file).
+-- ============================================================================
+
+SET LOCAL lock_timeout = '3s';
+
+DO $pre4271sw$
+DECLARE bad text[] := '{{}}'; v text; meta jsonb;
+BEGIN
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '{V1}') THEN
+    bad := bad || 'ledger {V1} already present'::text;
+  END IF;
+  FOR v IN SELECT x.fn FROM (VALUES
+      ({q(WRITER_SIG)}, {q(WRITER_MD5)}),
+      ({q(SCOPE_SIG)}, {q(SCOPE_MD5)})) x(fn, want)
+    WHERE (SELECT md5(p.prosrc) || ':' || p.prosecdef::text FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(x.fn))
+          IS DISTINCT FROM x.want || ':true' LOOP
+    bad := bad || (v || ' is not at the expected body, or is not SECURITY DEFINER');
+  END LOOP;
+  FOR v IN SELECT x.k FROM (VALUES ('public._cloud_row_status(bigint,timestamp with time zone,text,text,bigint)'),
+                                   ('public._cloud_bad_field(jsonb,text[],text[],text[],text[])')) x(k)
+    WHERE pg_catalog.to_regprocedure(x.k) IS NULL LOOP
+    bad := bad || (v || ' missing');
+  END LOOP;
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_message_links')
+              AND a.attname = 'sort_at' AND NOT a.attisdropped) THEN
+    bad := bad || 'cloud_message_links.sort_at already present'::text;
+  END IF;
+  IF pg_catalog.to_regprocedure({q(TRG_SIG)}) IS NOT NULL
+     OR EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = {q(TRG)}) THEN
+    bad := bad || 'the sort key trigger or its function already present'::text;
+  END IF;
+  IF cardinality(bad) > 0 THEN
+    RAISE EXCEPTION 'MIGRATION {V1} REFUSED, nothing changed: %', bad;
+  END IF;
+  SELECT jsonb_build_object('proconfig', to_jsonb(p.proconfig), 'proowner', p.proowner::regrole::text,
+           'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile)
+    INTO meta FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure({q(WRITER_SIG)});
+  PERFORM set_config('keepr.m{V1}_pre', meta::text, true);
+END
+$pre4271sw$;
+
+-- ============================================================================ the sort key's upkeep after a message's time changes
+{TRG_FN_STMT}{TRG_STMT}
+-- ============================================================================ the sort key column
+{COLUMN_STMT}
+-- ============================================================================ cloud_upsert_messages (replaced)
+{new_stmt}{tail}
+-- ============================================================================ post-check
+DO $post4271sw$
+DECLARE pre jsonb := nullif(current_setting('keepr.m{V1}_pre', true), '')::jsonb; bad text[];
+BEGIN
+  SELECT array_agg(c.k ORDER BY c.k) INTO bad FROM (VALUES
+    ('pre_read', pre IS NOT NULL),
+    ('writer body, settings, owner, grants', (SELECT count(*) FROM pg_catalog.pg_proc p
+      WHERE p.oid = pg_catalog.to_regprocedure({q(WRITER_SIG)}) AND md5(p.prosrc) = {q(md5(new_body))} AND p.prosecdef
+        AND jsonb_build_object('proconfig', to_jsonb(p.proconfig), 'proowner', p.proowner::regrole::text,
+              'proacl', to_jsonb(p.proacl::text[]), 'provolatile', p.provolatile) = pre
+        AND has_function_privilege('authenticated', p.oid, 'EXECUTE') AND NOT has_function_privilege('anon', p.oid, 'EXECUTE')
+        AND NOT has_function_privilege('service_role', p.oid, 'EXECUTE') AND NOT has_function_privilege('public', p.oid, 'EXECUTE')) = 1),
+    ('trigger function body, owner, mode, grants', (SELECT count(*) FROM pg_catalog.pg_proc p
+      WHERE p.oid = pg_catalog.to_regprocedure({q(TRG_SIG)}) AND md5(p.prosrc) = {q(md5(TRG_BODY))} AND NOT p.prosecdef
+        AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.proconfig = ARRAY['search_path=""']
+        AND NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')
+        AND NOT has_function_privilege('service_role', p.oid, 'EXECUTE') AND NOT has_function_privilege('public', p.oid, 'EXECUTE')) = 1),
+    ('trigger: table, timing, events, columns, WHEN, function, enabled', (SELECT count(*) FROM pg_catalog.pg_trigger t
+      WHERE t.tgname = {q(TRG)} AND t.tgrelid = pg_catalog.to_regclass('public.cloud_messages') AND NOT t.tgisinternal
+        AND t.tgenabled = 'O' AND t.tgtype = 17 AND t.tgqual IS NOT NULL
+        AND t.tgfoid = pg_catalog.to_regprocedure({q(TRG_SIG)})
+        AND (SELECT array_agg(a.attname::text ORDER BY a.attname) FROM pg_catalog.pg_attribute a
+              WHERE a.attrelid = t.tgrelid AND a.attnum = ANY (t.tgattr)) = ARRAY['received_at', 'sent_at']) = 1),
+    ('sort_at column', (SELECT count(*) FROM pg_catalog.pg_attribute a
+      WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_message_links') AND a.attname = 'sort_at' AND NOT a.attisdropped
+        AND pg_catalog.format_type(a.atttypid, a.atttypmod) = 'timestamp with time zone' AND NOT a.attnotnull AND NOT a.atthasdef) = 1)
+  ) c(k, ok)
+   WHERE c.ok IS NOT TRUE;
+  IF bad IS NOT NULL THEN
+    RAISE EXCEPTION 'POST-CHECK {V1} FAILED: % (pre %)', bad, pre;
+  END IF;
+END
+$post4271sw$;
+"""
+
+
+def backfill():
+    return f"""-- ============================================================================
+-- Migration {V2}: fill cloud_message_links.sort_at on rows written before {V1} (BACKLOG-4271 PR-B)
+-- Generated by {REL}/gen.py; do not hand-edit.
+--
+-- One UPDATE of the links whose sort_at is NULL, to their message's coalesce(sent_at, received_at, created_at). Rows that
+--   already have a key are not touched, so a second run changes nothing. No other column changes (no version, no
+--   updated_at).
+-- Pre-check: {V1} is applied (the column, the trigger and the writer that sets the key on every new or updated link);
+--   {V2} not in the ledger. Counts the NULL rows first.
+-- Post-check: no link with sort_at NULL; no link whose sort_at differs from its message's key. The counts are in the
+--   NOTICE (dropped by some senders on success: read them back with the card's SELECT afterwards).
+-- Locks: row locks on the links it updates, until commit; reads are not blocked. Uploads started meanwhile wait on those
+--   rows (lock_timeout 3s first, so this file fails whole rather than queue behind a running upload). Run it when no
+--   upload is active.
+-- Concurrency: the writer of {V1} sets the key on every link it inserts or updates, and the trigger keeps every link of
+--   a message whose time changes; an upload committed during this UPDATE either set the key itself (the row is no longer
+--   NULL when this UPDATE re-reads it) or is seen whole by it.
+-- Rollback: {REL}/rollback-{V1}.sql (nothing in this file needs undoing but its ledger row).
+-- ============================================================================
+
+SET LOCAL lock_timeout = '3s';
+
+DO $backfill4271sk$
+DECLARE n_null_before bigint; n_rows bigint; n_updated bigint; n_null_after bigint; n_mismatch bigint; bad text[] := '{{}}';
+BEGIN
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '{V2}') THEN
+    bad := bad || 'ledger {V2} already present'::text;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_message_links')
+                  AND a.attname = 'sort_at' AND NOT a.attisdropped)
+     OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = {q(TRG)} AND t.tgenabled = 'O'
+                     AND t.tgrelid = pg_catalog.to_regclass('public.cloud_messages'))
+     OR (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure({q(WRITER_SIG)}))
+        IS DISTINCT FROM {q(md5(writer()[4]))} THEN
+    bad := bad || '{V1} is not applied (column, trigger or writer body)'::text;
+  END IF;
+  IF cardinality(bad) > 0 THEN
+    RAISE EXCEPTION 'MIGRATION {V2} REFUSED, nothing changed: %', bad;
+  END IF;
+  SELECT count(*), count(*) FILTER (WHERE l.sort_at IS NULL) INTO n_rows, n_null_before FROM public.cloud_message_links l;
+  UPDATE public.cloud_message_links l SET sort_at = coalesce(m.sent_at, m.received_at, m.created_at)
+    FROM public.cloud_messages m
+   WHERE m.id = l.cloud_message_id AND l.sort_at IS NULL;                                       /*BACKFILL:null_only*/
+  GET DIAGNOSTICS n_updated = ROW_COUNT;
+  SELECT count(*) FILTER (WHERE l.sort_at IS NULL),
+         count(*) FILTER (WHERE l.sort_at IS DISTINCT FROM coalesce(m.sent_at, m.received_at, m.created_at))
+    INTO n_null_after, n_mismatch
+    FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id;
+  RAISE NOTICE 'BACKFILL {V2}: links %, NULL before %, updated %, NULL after %, mismatched %',
+    n_rows, n_null_before, n_updated, n_null_after, n_mismatch;
+  IF n_null_after <> 0 OR n_mismatch <> 0 OR n_updated <> n_null_before THEN
+    RAISE EXCEPTION 'POST-CHECK {V2} FAILED: links %, NULL before %, updated %, NULL after %, mismatched %',
+      n_rows, n_null_before, n_updated, n_null_after, n_mismatch;
+  END IF;
+END
+$backfill4271sk$;
+"""
+
+
+def rollback():
+    stmt, tail, body, new_stmt, new_body = writer()
+    return f"""-- rollback-{V1}.sql (BACKLOG-4271 PR-B). Generated by {REL}/gen.py; do not hand-edit.
+-- Undoes {OUT_BF.split('/')[-1]} and {OUT_MIG.split('/')[-1]}: puts back the body of
+-- cloud_upsert_messages that 20261203100000 wrote (with its REVOKE and GRANT), drops the trigger {TRG}, its
+-- function and the column cloud_message_links.sort_at (a value derived from the messages: no source data is lost), and
+-- removes the ledger rows {V2} and {V1}.
+-- Messages and links written by the new writer stay as they are: they are the same rows the old writer would have left
+-- (no version-0 row exists, so the restored writer's unused-row delete finds nothing).
+-- Pre-check (else nothing changes): the writer and the trigger function have the bodies {V1} wrote; no version above
+--   {V2} is in the ledger (a later migration may use the column; run its rollback first).
+-- Post-check: the writer back at {WRITER_MD5}, SECURITY DEFINER, EXECUTE for authenticated only; the trigger,
+--   its function and the column absent; no ledger row {V1} or {V2}.
+-- Locks: cloud_messages (DROP TRIGGER), then cloud_message_links (DROP COLUMN: ACCESS EXCLUSIVE), then the writer's
+--   pg_proc row, until commit. One transaction. lock_timeout 3s first.
+SET LOCAL lock_timeout = '3s';
+
+DO $pre4271swrb$
+DECLARE bad text[] := '{{}}'; v text;
+BEGIN
+  FOR v IN SELECT x.fn FROM (VALUES
+      ({q(WRITER_SIG)}, {q(md5(new_body))}),
+      ({q(TRG_SIG)}, {q(md5(TRG_BODY))})) x(fn, want)
+    WHERE (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(x.fn)) IS DISTINCT FROM x.want LOOP
+    bad := bad || (v || ' not at the {V1} body');
+  END LOOP;
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '{V2}') THEN
+    bad := bad || ('later version in the ledger: ' || (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '{V2}'));
+  END IF;
+  IF cardinality(bad) > 0 THEN
+    RAISE EXCEPTION 'ROLLBACK {V1} REFUSED, nothing changed: %', bad;
+  END IF;
+END
+$pre4271swrb$;
+
+DROP TRIGGER {TRG} ON public.cloud_messages;
+DROP FUNCTION public.{TRG_FN}();
+ALTER TABLE public.cloud_message_links DROP COLUMN sort_at;
+
+-- cloud_upsert_messages: the body 20261203100000 wrote
+{stmt}{tail}
+DELETE FROM supabase_migrations.schema_migrations WHERE version IN ('{V1}', '{V2}');
+
+DO $post4271swrb$
+DECLARE bad text[] := '{{}}';
+BEGIN
+  IF (SELECT md5(p.prosrc) || ':' || p.prosecdef::text || ':' || has_function_privilege('authenticated', p.oid, 'EXECUTE')::text
+             || ':' || has_function_privilege('anon', p.oid, 'EXECUTE')::text || ':' || has_function_privilege('service_role', p.oid, 'EXECUTE')::text
+             || ':' || has_function_privilege('public', p.oid, 'EXECUTE')::text
+        FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure({q(WRITER_SIG)}))
+     IS DISTINCT FROM '{WRITER_MD5}:true:true:false:false:false' THEN
+    bad := bad || 'writer not back at its 20261203100000 body and grants'::text;
+  END IF;
+  IF pg_catalog.to_regprocedure({q(TRG_SIG)}) IS NOT NULL OR EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = {q(TRG)}) THEN
+    bad := bad || 'trigger or its function still present'::text;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_message_links')
+              AND a.attname = 'sort_at' AND NOT a.attisdropped) THEN
+    bad := bad || 'sort_at still present'::text;
+  END IF;
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version IN ('{V1}', '{V2}')) THEN
+    bad := bad || 'ledger row still present'::text;
+  END IF;
+  IF cardinality(bad) > 0 THEN
+    RAISE EXCEPTION 'ROLLBACK {V1} POST-CHECK FAILED: %', bad;
+  END IF;
+END
+$post4271swrb$;
+"""
+
+
+def rollback_backfill():
+    return f"""-- rollback-{V2}.sql (BACKLOG-4271 PR-B). Generated by {REL}/gen.py; do not hand-edit.
+-- Undoes {OUT_BF.split('/')[-1]}: removes its ledger row. The keys it filled stay: they are derived from the messages
+-- and the writer of {V1} keeps them; rollback-{V1}.sql drops the column with them. Run this before rollback-{V1}.sql
+-- (which also removes this ledger row, so running only that one is enough).
+-- Pre-check (else nothing changes): no version above {V2} in the ledger. One transaction. lock_timeout 3s first.
+SET LOCAL lock_timeout = '3s';
+
+DO $pre4271skrb$
+BEGIN
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '{V2}') THEN
+    RAISE EXCEPTION 'ROLLBACK {V2} REFUSED, nothing changed: later version in the ledger: %',
+      (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '{V2}');
+  END IF;
+END
+$pre4271skrb$;
+
+DELETE FROM supabase_migrations.schema_migrations WHERE version = '{V2}';
+"""
+
+
+# ============================================================================================ mutants (hosted test only)
+# Each is the statement a mutation call installs inside its own rolled-back unit; the call prints MUTATION APPLIED with
+# the md5 it reads back from pg_proc (or the trigger's absence) before the control runs.
+def _new():
+    return writer()
+
+
+def mutant_statements():
+    stmt, tail, body, new_stmt, new_body = _new()
+    out = {}
+    # DW-1: the skeleton back (the 20261203100000 body)
+    out['skeleton_back'] = ('writer', stmt, body)
+    # DW-2: the likely wrong fix: the link written by ON CONFLICT DO UPDATE, bypassing _cloud_row_status
+    b = patch(new_body, "     WHERE cloud_message_id = v_msg AND cloud_deal_id = v_deal FOR UPDATE;                      /*MSG:link*/\n",
+              "     WHERE cloud_message_id = v_msg AND cloud_deal_id = v_deal AND false FOR UPDATE;            /*MUT:never_found*/\n", 'mut dw2 a')
+    b = patch(b, "      ON CONFLICT (cloud_message_id, cloud_deal_id) DO NOTHING\n      RETURNING * INTO cur;",
+              "      ON CONFLICT (cloud_message_id, cloud_deal_id) DO UPDATE SET content_hash = EXCLUDED.content_hash,\n"
+              "        local_link_id = EXCLUDED.local_link_id, link_state = EXCLUDED.link_state, removed_at = NULL, updated_at = now(),\n"
+              "        version = cloud_message_links.version + 1, sort_at = EXCLUDED.sort_at   /*MUT:upsert*/\n"
+              "      RETURNING * INTO cur;", 'mut dw2 b')
+    out['upsert_bypass'] = ('writer', _swap_body(new_stmt, new_body, b), b)
+    # DW-3: the key-order insert reads every row of the call, refused ones included
+    b = patch(new_body, "           WHERE v_rej[e.n] = ''                                                                  /*MSG:accepted_only*/\n",
+              "                                                                                                  /*MUT:raw_rows*/\n", 'mut dw3')
+    out['raw_rows'] = ('writer', _swap_body(new_stmt, new_body, b), b)
+    # DW-4 (two sessions): the key-order insert without its conflict arm
+    b = patch(new_body, "  ON CONFLICT (owner_user_id, source_install_id, channel_kind, local_message_id) DO NOTHING;     /*MSG:keyorder_insert*/\n",
+              "  ;                                                                                               /*MUT:plain_insert*/\n", 'mut dw4')
+    out['plain_insert'] = ('writer', _swap_body(new_stmt, new_body, b), b)
+    # DW-4 (two sessions, the race control): check-then-insert in place of the conflict arm. One session alone never
+    # inserts a key that exists (its NOT EXISTS sees it); only a second session's uncommitted insert of the same key is
+    # invisible to the check, and the unique index then raises 23505 once that session commits.
+    b = patch(new_body, "   ORDER BY k.kind, k.local_id\n"
+                        "  ON CONFLICT (owner_user_id, source_install_id, channel_kind, local_message_id) DO NOTHING;     /*MSG:keyorder_insert*/\n",
+              "   WHERE NOT EXISTS (SELECT 1 FROM public.cloud_messages x WHERE x.owner_user_id = v_uid AND x.source_install_id = p_source_install_id\n"
+              "                       AND x.channel_kind = k.kind AND x.local_message_id = k.local_id)            /*MUT:check_then_insert*/\n"
+              "   ORDER BY k.kind, k.local_id;\n", 'mut dw4 race')
+    out['check_then_insert'] = ('writer', _swap_body(new_stmt, new_body, b), b)
+    # L-C3: no trigger
+    out['no_trigger'] = ('drop', f'DROP TRIGGER {TRG} ON public.cloud_messages;\n', None)
+    # L-C6: the trigger rewrites every link of the message, the one the writer has just written included
+    tb = patch(TRG_BODY, "   WHERE l.cloud_message_id = NEW.id\n     AND l.sort_at IS DISTINCT FROM coalesce(NEW.sent_at, NEW.received_at, NEW.created_at);     /*SORT:only_changed*/\n",
+               "   WHERE l.cloud_message_id = NEW.id;                                                         /*MUT:every_link*/\n", 'mut lc6')
+    out['every_link'] = ('trigger', TRG_FN_STMT.replace(TRG_BODY, tb), tb)
+    # L-VER: the trigger bumps the link's version and updated_at as a writer would
+    tb = patch(TRG_BODY, "     SET sort_at = coalesce(NEW.sent_at, NEW.received_at, NEW.created_at)                       /*SORT:propagate*/\n",
+               "     SET sort_at = coalesce(NEW.sent_at, NEW.received_at, NEW.created_at), version = l.version + 1, updated_at = now()   /*MUT:bump*/\n",
+               'mut lver')
+    out['bump_version'] = ('trigger', TRG_FN_STMT.replace(TRG_BODY, tb), tb)
+    for k, (kind, st, bd) in out.items():
+        if bd is not None:
+            assert st.count(bd) == 1, ('mutant body not in its statement', k)
+    return out
+
+
+def _swap_body(new_stmt, new_body, b):
+    assert new_stmt.count(new_body) == 1
+    return new_stmt.replace(new_body, b)
+
+
+def harness_files():
+    """the hosted-test calls and README of this folder (harness.py, loaded by path: python3 -I keeps this folder off sys.path)"""
+    import importlib.util
+    import types
+    spec = importlib.util.spec_from_file_location('backlog_4271_sw_harness', os.path.join(HERE, 'harness.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.harness_files(types.SimpleNamespace(**globals()))
+
+
+def files():
+    out = {OUT_MIG: migration(), OUT_BF: backfill(), OUT_RB: rollback(), OUT_RB2: rollback_backfill()}
+    out.update(harness_files())
+    return out
+
+
+def selftest(green_ok=False):
+    """planted inputs: the generator must stop on a base body that is not the named one, and on a patch that matches
+    zero times or twice; the build and every mutant must differ; it must not stop on the files as they are"""
+    src = rd(WRITER_FILE)
+    TWICE = "RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'"
+
+    def distinct():
+        m = mutant_statements()
+        assert m['skeleton_back'][2] == writer()[2], 'skeleton_back is not the base body'
+        bodies = [writer()[4]] + [bd for kind, _, bd in m.values() if kind == 'writer']
+        tb = [TRG_BODY] + [bd for kind, _, bd in mutant_statements().values() if kind == 'trigger']
+        assert len(set(bodies)) == len(bodies) and len(set(tb)) == len(tb), 'a mutant equals the build or another mutant'
+
+    cases = [('the files as they are', lambda: (writer(), mutant_statements(), files()), False),
+             ('the build and every mutant are distinct', distinct, False),
+             ('a base body with one character changed', lambda: writer(src.replace("'batch_too_large'); END IF;   /*CAP:rows:messages*/",
+                                                                                   "'batch_too_largE'); END IF;   /*CAP:rows:messages*/", 1)), True),
+             ('a patch whose text is absent', lambda: writer(None, [(P_VARS[0] + 'x', 'y', 'absent')]), True),
+             ('a patch whose text matches twice', lambda: writer(None, [(TWICE, 'y', 'twice')]), True)]
+    assert fn_statement(WRITER_FILE, 'cloud_upsert_messages', WRITER_MD5)[2].count(TWICE) == 2, 'the planted twice-text is not twice in the base'
+    if green_ok:  # the negative control: one case expects the wrong verdict, so the selftest must fail
+        cases[2] = cases[2][:2] + (False,)
+    wrong = 0
+    for name, fn, want_stop in cases:
+        try:
+            fn()
+            stopped, why = False, 'ran'
+        except AssertionError as e:
+            stopped, why = True, str(e.args[0][:2] if e.args and isinstance(e.args[0], tuple) else e)[:100]
+        ok = stopped == want_stop
+        wrong += not ok
+        print(f"{'ok ' if ok else 'BAD'} {name}: {'stopped ' + why if stopped else 'ran'}")
+    print('selftest: ' + ('OK' if not wrong else f'{wrong} misjudged'))
+    return 1 if wrong else 0
+
+
+if __name__ == '__main__':
+    mode = sys.argv[1:2]
+    if mode == ['write']:
+        for p, t in files().items():
+            os.makedirs(os.path.dirname(os.path.join(REPO, p)), exist_ok=True)
+            open(os.path.join(REPO, p), 'w', encoding='utf-8', newline='').write(t)
+            print('written', p, len(t))
+    elif mode == ['check']:
+        bad = [p for p, t in files().items() if not os.path.exists(os.path.join(REPO, p)) or rd(p) != t]
+        print('check: ' + ('OK' if not bad else 'differs: ' + ', '.join(bad)))
+        sys.exit(1 if bad else 0)
+    elif mode == ['selftest']:
+        sys.exit(selftest('--control-green-ok' in sys.argv))
+    elif mode == ['md5']:
+        _, _, body, _, new_body = writer()
+        print('cloud_upsert_messages old', body and md5(body), 'new', md5(new_body))
+        print(TRG_FN, md5(TRG_BODY))
+        for k, (kind, st, bd) in mutant_statements().items():
+            print('mutant', k, kind, md5(bd) if bd is not None else '-')
+    else:
+        print(__doc__)
+        sys.exit(2)

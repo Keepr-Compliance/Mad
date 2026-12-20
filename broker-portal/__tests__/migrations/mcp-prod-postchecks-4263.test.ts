@@ -223,6 +223,31 @@ const WRITE =
 const MIG = new Map(LANE.map((f) => [f.slice(0, 14), read(join(MIGRATIONS, f))]));
 const FILE = (k: string): string => join(DIR, `postcheck-${k}.sql`);
 
+// Migrations that write rows only (no object, grant or schedule): version -> what it does. Each holds exactly
+// `SET LOCAL lock_timeout` and one DO block (rowsOnlyStatements), and its post-check pins the ledger row.
+const ROWS_ONLY: Record<string, string> = {
+  '20261220120000': 'BACKLOG-4271 PR-B: fills cloud_message_links.sort_at on rows written before 20261220110000',
+};
+/** the top-level statements of a migration, comments removed, each cut to its first word ('DO') or kept whole (SET) */
+function rowsOnlyStatements(sql: string): string[] {
+  const noComments = sql.replace(/--[^\n]*/g, '');
+  const out: string[] = [];
+  let rest = noComments.trim();
+  while (rest.length > 0) {
+    const doTag = /^DO\s+(\$\w*\$)/.exec(rest);
+    if (doTag) {
+      const end = rest.indexOf(doTag[1], doTag[0].length);
+      out.push('DO');
+      rest = rest.slice(rest.indexOf(';', end + doTag[1].length) + 1).trim();
+    } else {
+      const semi = rest.indexOf(';');
+      out.push(rest.slice(0, semi).trim());
+      rest = rest.slice(semi + 1).trim();
+    }
+  }
+  return out;
+}
+
 describe('BACKLOG-4263 production post-checks', () => {
   it('has one post-check per hosted-MCP migration, and no other', () => {
     expect(VERSIONS.length).toBeGreaterThanOrEqual(10);
@@ -276,8 +301,13 @@ describe('BACKLOG-4263 production post-checks', () => {
     const pins = pinned(pc);
     // a schedule-only migration defines no function; its post-check pins the cron job instead. A migration that only
     // revokes table privileges (BACKLOG-4265) pins the grants of the relations it names. A migration that only sets a
-    // setting (BACKLOG-4284 PR-5: mcp_settings.notice_version 2 -> 3) pins the value it sets.
-    if (defined.size === 0)
+    // setting (BACKLOG-4284 PR-5: mcp_settings.notice_version 2 -> 3) pins the value it sets. A rows-only migration (named
+    // in ROWS_ONLY) has nothing but its own DO block after lock_timeout; its post-check pins its ledger row.
+    if (v in ROWS_ONLY) {
+      expect(defined.size).toBe(0);
+      expect(rowsOnlyStatements(MIG.get(v)!)).toEqual(["SET LOCAL lock_timeout = '3s'", 'DO']);
+      expect(pc).toContain(`SELECT 'ledger row ' || l.version, 'ledger row', 'true',`);
+    } else if (defined.size === 0)
       expect(cte(pc, 'job(name, want)').length + cte(pc, 'rx(name, src, role, want, kind)').length + cte(pc, 'dat(name, want)').length).toBeGreaterThan(0);
     else expect(defined.size).toBeGreaterThan(0);
     expect([...pins.keys()].sort()).toEqual([...defined.keys()].sort());
@@ -396,7 +426,7 @@ describe('BACKLOG-4263 production post-checks', () => {
     const isReport = (kind: string): boolean => report.includes(kind);
     const fx = cte(pc, 'fx(sig, role, want, kind)');
     const rx = cte(pc, 'rx(name, src, role, want, kind)');
-    expect(fx.length + rx.length + cte(pc, 'job(name, want)').length + cte(pc, 'dat(name, want)').length).toBeGreaterThan(0);
+    if (!(k in ROWS_ONLY)) expect(fx.length + rx.length + cte(pc, 'job(name, want)').length + cte(pc, 'dat(name, want)').length).toBeGreaterThan(0);
     for (const [sig, role, , kind] of fx) {
       if (API.includes(role)) expect(`${sig} ${role} ${isReport(kind)}`).toBe(`${sig} ${role} false`);
     }
