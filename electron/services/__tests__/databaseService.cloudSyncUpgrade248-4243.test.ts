@@ -1203,9 +1203,11 @@ CREATE TABLE IF NOT EXISTS cloud_sync_todo_cursor (
     expect(columns(db, DEAL_ARCHIVE_TABLE)).toEqual(["transaction_id", "owner_user_id", "archived_at", "payload_json", "schema_version", "purge_owed_at"]);
     expect(count(db, DEAL_ARCHIVE_TABLE)).toBe(0);
     expect(changedTables(db, before)).toEqual(["cloud_sync_dirty", "schema_version"]);
-    // this build archives a deleted deal of the Keepr Cloud user (as its delete handlers do)
+    // this build archives a deleted deal of the Keepr Cloud user (as its delete handlers do). Archived at the real
+    // clock, the one every open's 30-day purge reads (prepareCloudSyncAfterOpen defaults `now` to new Date()): a
+    // fixed date here expires 30 days after it and the re-open below then deletes the row (BACKLOG-4243).
     db.transaction(() => {
-      expect(archiveDealBeforeDelete(db as never, D3, true, new Date("2026-11-17T10:00:00.000Z"))).toBe(true);
+      expect(archiveDealBeforeDelete(db as never, D3, true, new Date())).toBe(true);
       db.prepare("DELETE FROM transactions WHERE id = ?").run(D3);
     })();
     const archived = db.prepare(`SELECT * FROM ${DEAL_ARCHIVE_TABLE}`).all();
