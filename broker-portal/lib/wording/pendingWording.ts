@@ -2,7 +2,8 @@
  * Texts served from one registry (BACKLOG-4272). The first seven were approved by the owner on 2026-12-11; the
  * BACKLOG-4284 PR-5 approval-page sentence (CONSENT-3) on 2026-12-20. The eight BACKLOG-4284 entries (T-1..T-8) are
  * not approved yet. The BACKLOG-4276 PR-3 entries (TEAM-*: the team tools' texts, the approval page's team wording
- * (version 4) and the team connect e-mail line) are drafts, not approved yet.
+ * (version 4) and the team connect e-mail line) are drafts, not approved yet. So are the BACKLOG-4276 PR-4 entries
+ * (TEAM-S*: the brokerage switch card; TEAM-N1: the agents' notice, not served yet).
  *
  * Each entry is the text, shown where `servedAt` says, read from here and nowhere else
  * (the served place imports the entry; the literal exists only in this file).
@@ -73,6 +74,13 @@ export const PENDING_WORDING: {
   readonly consent_v4_team_scope: PendingText;
   readonly consent_v4_team_agreement: PendingText;
   readonly connect_email_team: PendingText;
+  // BACKLOG-4276 PR-4: the brokerage switch card (organization settings) and the agents' notice. Drafts, NOT approved
+  readonly ai_team_switch_title: PendingText;
+  readonly ai_team_switch_line: PendingText;
+  readonly ai_team_switch_last_change: PendingText;
+  readonly ai_team_switch_plan_off: PendingText;
+  readonly ai_team_switch_failed: PendingText;
+  readonly ai_team_agent_notice: PendingText;
 } = {
   computer_not_active: {
     id: 'P1',
@@ -356,6 +364,42 @@ export const PENDING_WORDING: {
     id: 'TEAM-E1',
     servedAt: 'lib/email/templates/ai-app-connected.ts aiAppConnectedLines (first line, a team connection; {when} and {provider} as in the personal line)',
     text: 'On {when}, you allowed {provider} to read your brokerage\'s submitted deals in Keepr with team tools.',
+    approved: false,
+  },
+  ai_team_switch_title: {
+    id: 'TEAM-S1',
+    servedAt: 'components/settings/AiTeamToolsCard.tsx (the card title and the switch label; organization settings, admins only)',
+    text: 'AI team tools for your brokerage',
+    approved: false,
+  },
+  ai_team_switch_line: {
+    id: 'TEAM-S2',
+    servedAt: 'components/settings/AiTeamToolsCard.tsx (the line under the title)',
+    text: 'When on, your admins, IT admins and brokers can connect an AI app that reads the deals your agents submitted for review.',
+    approved: false,
+  },
+  ai_team_switch_last_change: {
+    id: 'TEAM-S3',
+    servedAt: 'components/settings/AiTeamToolsCard.tsx (who changed the switch last and when; {who} a name, {when} a date)',
+    text: 'Last changed by {who} on {when}.',
+    approved: false,
+  },
+  ai_team_switch_plan_off: {
+    id: 'TEAM-S4',
+    servedAt: 'components/settings/AiTeamToolsCard.tsx (the plan does not allow ai_team_tools; the switch cannot be turned on)',
+    text: 'Your plan does not include AI team tools.',
+    approved: false,
+  },
+  ai_team_switch_failed: {
+    id: 'TEAM-S5',
+    servedAt: 'components/settings/AiTeamToolsCard.tsx (the change was refused or failed; the switch shows what the database holds)',
+    text: 'The change was not saved. Try again.',
+    approved: false,
+  },
+  ai_team_agent_notice: {
+    id: 'TEAM-N1',
+    servedAt: 'NOT SERVED YET: the one-time notice to a brokerage\'s agents when the switch is turned on. No notice queue or sender exists for it; a later PR adds them',
+    text: 'Your brokerage turned on AI team tools. Its admins and brokers can now use an AI app to read the deals you submit for review.',
     approved: false,
   },
 };

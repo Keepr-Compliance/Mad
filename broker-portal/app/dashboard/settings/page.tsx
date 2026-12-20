@@ -32,6 +32,7 @@ import {
 import { PAGE_TITLES } from '@/lib/dashboard-page-titles';
 import { createClient } from '@/lib/supabase/server';
 import { loadVerifiedDomains } from '@/lib/domain/claimView';
+import { readAiTeamToolsState, type AiTeamToolsState, type SwitchClient } from '@/lib/aiApps/teamToolsSwitch';
 import { PeopleCard } from '@/components/settings/PeopleCard';
 import OrgSettingsClient from './OrgSettingsClient';
 
@@ -77,11 +78,23 @@ export default async function SettingsPage() {
     verifiedDomains = [];
   }
 
+  // BACKLOG-4276 PR-4: the brokerage switch for AI team tools. Admins only: the getter and the setter refuse every other
+  // role (IT admin included). Any failure or refusal is no card; it must never take Settings down with it.
+  let aiTeamTools: AiTeamToolsState | null = null;
+  if (access.role === 'admin') {
+    try {
+      aiTeamTools = await readAiTeamToolsState((await createClient()) as unknown as SwitchClient, access.organizationId);
+    } catch {
+      aiTeamTools = null;
+    }
+  }
+
   return (
     <OrgSettingsClient
       features={features}
       peopleOrganizationId={access.organizationId}
       verifiedDomains={verifiedDomains}
+      aiTeamTools={aiTeamTools}
     />
   );
 }

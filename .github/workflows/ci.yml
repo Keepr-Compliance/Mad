@@ -1506,6 +1506,8 @@ jobs:
               gate "$T/backlog-4276/gen_t2.py" selftest
               gate "$T/backlog-4276/gen_t3.py" check
               gate "$T/backlog-4276/gen_t3.py" selftest
+              gate "$T/backlog-4276/gen_t4.py" check
+              gate "$T/backlog-4276/gen_t4.py" selftest
               # BACKLOG-4271 S3-A part 1 (migration 20261209100000): check, selftest, negative control (about 2 s locally)
               gate "$T/backlog-4271-s3a/gen.py" check
               gate "$T/backlog-4271-s3a/gen.py" selftest

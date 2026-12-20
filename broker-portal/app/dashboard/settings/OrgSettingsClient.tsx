@@ -42,6 +42,8 @@ import {
 import { AlertBanner, Button } from '@keepr/ui';
 import { PAGE_TITLES } from '@/lib/dashboard-page-titles';
 import { PeopleCard } from '@/components/settings/PeopleCard';
+import { AiTeamToolsCard } from '@/components/settings/AiTeamToolsCard';
+import type { AiTeamToolsState } from '@/lib/aiApps/teamToolsSwitch';
 
 interface ConsentInfo {
   organizationId: string;
@@ -75,9 +77,11 @@ export interface OrgSettingsClientProps {
   peopleOrganizationId?: string;
   /** BACKLOG-3962: this organization's verified domains, resolved server-side. */
   verifiedDomains?: string[];
+  /** BACKLOG-4276 PR-4: the brokerage switch for AI team tools, read server-side for an admin. Absent: no card. */
+  aiTeamTools?: AiTeamToolsState | null;
 }
 
-export default function OrgSettingsClient({ features, peopleOrganizationId, verifiedDomains = [] }: OrgSettingsClientProps) {
+export default function OrgSettingsClient({ features, peopleOrganizationId, verifiedDomains = [], aiTeamTools = null }: OrgSettingsClientProps) {
   const { isImpersonating } = useImpersonation();
   const [consent, setConsent] = useState<ConsentInfo | null>(null);
   const [loading, setLoading] = useState(true);
@@ -434,6 +438,10 @@ export default function OrgSettingsClient({ features, peopleOrganizationId, veri
           </div>
         </Link>
       )}
+
+      {/* AI team tools — BACKLOG-4276 PR-4. Admins only (the page reads it for role 'admin'); never during a support
+          session (the switch's functions refuse one, and the action blocks writes). */}
+      {aiTeamTools && !isImpersonating && <AiTeamToolsCard initial={aiTeamTools} />}
 
       {/* People — BACKLOG-4007. Admin and IT admin here; a broker gets a People-only page. */}
       {peopleOrganizationId && <PeopleCard organizationId={peopleOrganizationId} linkUsers />}
