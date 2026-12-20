@@ -7,7 +7,8 @@
  * which cites the answer part each fixture came from); the fake server only fills in the op ids the desktop sends
  * and the online deal id.
  *
- *   D1   offline local checklist L + AI attach A -> push: create_checklist answered `mapped` onto A -> pull ->
+ *   D1   offline local checklist L + AI attach A -> push: create_checklist answered `mapped` onto A, with an empty
+ *        pull in that pass (L bound to A, nothing left to send, L at order 0 before any pulled row) -> pull ->
  *        one local checklist, 2N items, nothing parked, N "Added by Claude" markers; N3: L takes A's order, which
  *        the server holds as NULL and the desktop writes as 0
  *   D1b  the same with the pull first (the AI's page arrives before the desktop's push)
@@ -69,6 +70,20 @@ function pushAnswer(transcribed: JsonValue, ops: Array<Record<string, JsonValue>
       return op.kind === "create_checklist" ? serverAnswer(a, op) : a;
     }),
   };
+}
+
+/**
+ * A pull page with nothing past the desktop's cursor. The envelope is the transcribed one (capture.d1.pull, the
+ * same seven keys: ok, head, rows, horizon, next_after, resync_required, install_max_edit_seq) with its rows taken
+ * out. head and next_after are the cursor the desktop sent: cloud_todo_pull returns rows in (after, head] and
+ * next_after = greatest(head, after) on a short page (helpers/fakeServer.ts header, cloud_todo_pull :1018-1075,
+ * checked against the real function by supabase/tests/backlog-4263-pr4b). An observed empty page of the real
+ * function: supabase/tests/backlog-4263-pr4c/harness-4c.results.json Q2k_pull_after_purge (rows [], head = next_after).
+ */
+function emptyPage(args: Record<string, JsonValue>): JsonValue {
+  const page = fx.D1_PULL as Record<string, JsonValue>;
+  const after = typeof args.p_after_seq === "number" ? args.p_after_seq : 0;
+  return { ...page, rows: [], head: after, next_after: after, horizon: typeof args.p_horizon === "number" ? args.p_horizon : page.horizon };
 }
 
 function profile(): { db: TestDb; deal: string } {
@@ -174,13 +189,36 @@ describe(`Keepr Cloud: a template attached by an AI app, on 2.51 desktop code [$
     const { db, deal, e, ids, pushed } = await synced();
     attachOffline(db, deal);
     expect(outbox(db).length).toBeGreaterThan(0);
+    // Pass 1: the push gets the transcribed `mapped` answer; the pull gets an EMPTY page, so whatever binds L to A
+    // here is the push answer alone (PR-4 review row 2076d0f9, S1: the pull's W27 path would bind it anyway).
+    let emptyPages = 0;
+    e.server.override = (fn, args) => {
+      if (fn === "cloud_todo_push") return { data: pushAnswer(fill(fx.D1_PUSH, ids), args.p_ops as Array<Record<string, JsonValue>>), error: null, status: 200 };
+      if (fn === "cloud_todo_pull") {
+        emptyPages++;
+        return { data: emptyPage(args), error: null, status: 200 };
+      }
+      return undefined;
+    };
+    await pass(e);
+    expectSameOps(e, ids, pushed);
+    expect(emptyPages).toBeGreaterThan(0);
+    // before any pulled row: the `mapped` answer alone made L the local copy of A, sent nothing more, and gave L
+    // A's order (NULL online, 0 locally — N3)
+    expect(shadow(db, fx.L)).toMatchObject({ cloud_id: fx.D1_A });
+    expect(outbox(db)).toEqual([]);
+    expect(listsOf(db, deal).map((l) => [l.id, l.sort_order])).toEqual([[fx.L, 0]]);
+    expect(itemsOf(db, fx.L)).toHaveLength(N);
+
+    // Pass 2: the transcribed pull
     e.server.override = (fn, args) => {
       if (fn === "cloud_todo_push") return { data: pushAnswer(fill(fx.D1_PUSH, ids), args.p_ops as Array<Record<string, JsonValue>>), error: null, status: 200 };
       if (fn === "cloud_todo_pull") return { data: fill(fx.D1_PULL, ids), error: null, status: 200 };
       return undefined;
     };
+    const beforePull = pushOps(e).length;
     await pass(e);
-    expectSameOps(e, ids, pushed);
+    expect(pushOps(e)).toHaveLength(beforePull);
     await expectOneListTwoN(db, e, deal, fx.D1_A, [fx.D1_A_I1, fx.D1_A_I2, fx.D1_A_I3]);
 
     // a second pass with the server answering normally sends nothing back and changes nothing
