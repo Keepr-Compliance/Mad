@@ -30,7 +30,7 @@ Needs 20261220110000 and 20261220120000 committed, 20261220130000 not, and every
 | Step | File | Expected answer |
 |---|---|---|
 | 1 | `harness-x3-fixtures.sql` | `ties.keys` = 52 links, 0 null, 0 mismatch, `ties.statuses` = 54 `applied` and `tomb:removed` (else the head raises and every unit reads not_run); `volume` 10,500 messages, 11,520 links, 0 null keys; `old_reader.rows_all` = 25 |
-| 2 | `harness-x3-structure.sql` | `apply` ok; `index.pass` true (else read `index.indexdef`: IDX_DEF is predicted text); S1-S6 without `unit_error`; S5 and S6 `pass` true |
+| 2 | `harness-x3-structure.sql` | `head_ok` true; `apply` ok; `index.pass` true (measured 2026-12-20: the indexdef is exactly IDX_DEF); S1-S6 each `pass` true, S2 with both plans present (custom and generic, no `error`, blocks read, no prepared statement left) |
 | 3 | `harness-x3-controls-1.sql` | `DBPOST_before_apply` (the probe inserts on the nullable column), `LC4`, `IDX`, `DBPOST`, `LC3`: `pass` true |
 | 4 | `harness-x3-controls-2.sql` | `LC1.pass` true; `LC2.pass_custom` true; `LC2.pass_generic`: OPEN (see below) |
 | 5 | `harness-x3-precheck.sql` | `PRE_NULL`, `PRE_MISMATCH`, `PRE_CLEAN_APPLIES`: `pass` true |
@@ -97,12 +97,12 @@ and every mutation's verdict. Offline checks (generator check, selftest, jest) p
 
 | File | md5 |
 |---|---|
-| `harness-x3-controls-1.sql` | `5c7c744ef5e98265c428c4b936e697e6` |
-| `harness-x3-controls-2.sql` | `b872ea388442bac3926d1556056e6764` |
-| `harness-x3-fixtures.sql` | `bc4f8908880c9c3420d446c7ccd11f1d` |
-| `harness-x3-mut-1.sql` | `a5fda4b666a9b9df2205fa56b432ead5` |
-| `harness-x3-mut-2.sql` | `93a92667e5e822525c61c6f7680004cf` |
-| `harness-x3-mut-3.sql` | `b66ece09596a70a97719dff53ca3afeb` |
-| `harness-x3-precheck.sql` | `e32ab4f8af0b8c3d58c685eb1ba263cd` |
-| `harness-x3-reader-repeat.sql` | `4fee5b0c8f79a1f734f57f56d23a8dfd` |
-| `harness-x3-structure.sql` | `edce95f418adfeddcf6e17baee667565` |
+| `harness-x3-controls-1.sql` | `41396e78b66f92a6d3526d2cd973d634` |
+| `harness-x3-controls-2.sql` | `23863520aa171305de0aa97dd38efd07` |
+| `harness-x3-fixtures.sql` | `54189bcbf3ba9ff84b4d99935b0558d8` |
+| `harness-x3-mut-1.sql` | `04b4487a4cc8985ad12d4e108cefdfaa` |
+| `harness-x3-mut-2.sql` | `ebad0379497cba9a72d543908311ce32` |
+| `harness-x3-mut-3.sql` | `7511e20714b1e298e5a29845d794185f` |
+| `harness-x3-precheck.sql` | `bf68129453c7ebe1fce4130c0c337e06` |
+| `harness-x3-reader-repeat.sql` | `ac816fddd075768a312c812084bedb60` |
+| `harness-x3-structure.sql` | `3764f9110a801ee414371b6fb37b452c` |

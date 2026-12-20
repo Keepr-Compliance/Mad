@@ -1341,6 +1341,8 @@ def files():
             untyped_static(t, p)
         if p.endswith('.sql'):
             char_concat_static(t, p)
+        if p.startswith(f'{REL}/harness-x3-'):
+            _mod('harness_x3.py').role_static(t, p)
     return out
 
 
@@ -1486,6 +1488,14 @@ def selftest(green_ok=False):
               ('X3: a "char" column cast before ||', lambda: char_concat_static("SELECT p.provolatile::text || ':' || c.relkind :: text FROM t;\n"), False),
               ('X3: a "char" column compared with a literal, not concatenated', lambda: char_concat_static("SELECT 1 WHERE t.tgenabled = 'O';\n"), False),
               ('X3: a "char" column concatenated only in a comment', lambda: char_concat_static("-- x || p.provolatile\nSELECT 1;\n"), False),
+              ('X3: no harness temp object under a switched role, in every X3 call', lambda: [hx.role_static(x, k) for k, x in files().items() if '/harness-x3-' in k], False),
+              ('X3: the explain line that stopped the second sitting (pg_temp.f under mcp_reader)', lambda: hx.role_static(
+                  "    EXECUTE 'SET LOCAL ROLE mcp_reader';\n    EXECUTE format('EXPLAIN %L', pg_temp.f('A')) INTO j;\n    EXECUTE 'RESET ROLE';\n"), True),
+              ('X3: a temp table read under a switched role', lambda: hx.role_static("SET LOCAL ROLE mcp_reader;\nSELECT v FROM sw_fx;\nRESET ROLE;\n"), True),
+              ('X3: a call_as query that names a pg_temp helper', lambda: hx.role_static(
+                  "x := pg_temp.call_as(v_a, format('SELECT pg_temp.f(%L)', 'A'), 'authenticated');\n"), True),
+              ('X3: a temp helper read before the switch, its value used after', lambda: hx.role_static(
+                  "v := pg_temp.f('A');\n    EXECUTE 'SET LOCAL ROLE mcp_reader';\n    EXECUTE format('EXPLAIN %L', v) INTO j;\n    EXECUTE 'RESET ROLE';\n"), False),
               ('X3: a row query naming an unbound plpgsql variable', lambda: hx.row_query(nb.replace(
                   'AND v_hidden IS NOT TRUE /*HIDE:lm_rows*/', 'AND v_st IS NOT NULL AND v_hidden IS NOT TRUE /*HIDE:lm_rows*/', 1)), True)]
     if green_ok:  # the negative control: one case expects the wrong verdict, so the selftest must fail

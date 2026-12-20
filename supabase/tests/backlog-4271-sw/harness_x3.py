@@ -174,20 +174,24 @@ END $h$;
 -- Sort or Incremental Sort node is present, the Index Cond and Filter of the index node, the rows returned.
 CREATE FUNCTION pg_temp.x3_explain(p_q text, p_deal uuid, p_channel text, p_linked boolean, p_limit integer, p_cursor text, p_generic boolean)
 RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE j jsonb; v_node jsonb; v_types jsonb;
+DECLARE j jsonb; v_node jsonb; v_types jsonb; v_a uuid := pg_temp.f('A'); v_explain text;
 BEGIN
+  -- every harness value (temp table sw_fx, pg_temp helpers) is read HERE, as the session user, before the role switch:
+  -- mcp_reader may not read the harness's temp objects. Under the switched role only the PREPARE of the reader's row
+  -- query (public tables), the EXPLAIN text built below and RESET ROLE run.
+  v_explain := format('EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) EXECUTE x3q(%L, %L, %L, %L, %L, %L, %L, false, false, NULL)',
+                      p_deal, p_channel, p_linked, p_limit,
+                      CASE WHEN p_cursor IS NOT NULL THEN split_part(p_cursor, '|', 1) END,
+                      CASE WHEN p_cursor IS NOT NULL THEN split_part(p_cursor, '|', 2) END, v_a);
   IF EXISTS (SELECT 1 FROM pg_catalog.pg_prepared_statements s WHERE s.name = 'x3q') THEN EXECUTE 'DEALLOCATE x3q'; END IF;
   BEGIN
-    PERFORM set_config('request.jwt.claims', json_build_object('sub', pg_temp.f('A'), 'role', 'authenticated')::text, true);
-    PERFORM set_config('request.jwt.claim.sub', pg_temp.f('A')::text, true);
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a, 'role', 'authenticated')::text, true);
+    PERFORM set_config('request.jwt.claim.sub', v_a::text, true);
     PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
     PERFORM set_config('plan_cache_mode', CASE WHEN p_generic THEN 'force_generic_plan' ELSE 'force_custom_plan' END, true);
     EXECUTE 'SET LOCAL ROLE mcp_reader';
     EXECUTE 'PREPARE x3q(__TYPES__) AS ' || p_q;
-    EXECUTE format('EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) EXECUTE x3q(%L, %L, %L, %L, %L, %L, %L, false, false, NULL)',
-                   p_deal, p_channel, p_linked, p_limit,
-                   CASE WHEN p_cursor IS NOT NULL THEN split_part(p_cursor, '|', 1) END,
-                   CASE WHEN p_cursor IS NOT NULL THEN split_part(p_cursor, '|', 2) END, pg_temp.f('A')) INTO j;
+    EXECUTE v_explain INTO j;
     EXECUTE 'RESET ROLE';
     EXECUTE 'DEALLOCATE x3q';
     PERFORM set_config('plan_cache_mode', 'auto', true);
@@ -418,7 +422,8 @@ __FIXTURES__
   END IF;
 """
 
-TAIL = """  r := r || jsonb_build_object('cut', cut, 'ms_total', round(extract(epoch FROM clock_timestamp() - t_start) * 1000));
+TAIL = """  r := r || jsonb_build_object('head_ok', NOT na);
+  r := r || jsonb_build_object('cut', cut, 'ms_total', round(extract(epoch FROM clock_timestamp() - t_start) * 1000));
   RAISE EXCEPTION '__RESULT__ %', r::text;
 END
 $stage4271x3$;
@@ -592,7 +597,9 @@ REPEAT_BODY = """      v_out := jsonb_build_object('calls', '[]'::jsonb, 'plan_c
       v_res := pg_temp.x3_cursor_at(pg_temp.f('DB'), __DEEP__);
       FOR i IN 1..__REPEAT__ + 1 LOOP
         v_out := jsonb_set(v_out, '{calls}', (v_out -> 'calls') || jsonb_build_array(pg_temp.x3_counted(CASE WHEN i <= __REPEAT__ THEN v_res END, i)));
-      END LOOP;""".replace('__DEEP__', str(DEEP_ROW)).replace('__REPEAT__', str(REPEAT))
+      END LOOP;
+      -- a measurement, but not a silent one: every call must have returned its page
+      v_out := v_out || jsonb_build_object('pass', NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_out -> 'calls') c WHERE (c.value ->> 'rows')::int <> 20));""".replace('__DEEP__', str(DEEP_ROW)).replace('__REPEAT__', str(REPEAT))
 
 
 def harness_files(G):
@@ -654,8 +661,11 @@ def harness_files(G):
           f'{G.V1} rollback copy refusing while {G.V3} is in the ledger. Never cited as the controls passing.', LOCKS_VOL,
           [FX_TIES, FX_VOLUME, FX_OLD],
           [apply_block(G, mig),
-           unit('S1_new_reader_walk', "      v_out := jsonb_build_object('rows_all', jsonb_array_length(pg_temp.x3_ids(pg_temp.x3_walk(pg_temp.f('D1'), NULL, false, 4))), 'page1', left(pg_temp.x3_page(pg_temp.f('D1'), NULL, false, 4, NULL)::text, 400));"),
-           unit('S2_explain_custom_and_generic', "      v_out := jsonb_build_object('custom', pg_temp.x3_explain(v_q, pg_temp.f('DB'), NULL, false, 20, NULL, false), 'generic', pg_temp.x3_explain(v_q, pg_temp.f('DB'), NULL, false, 20, NULL, true), 'prepared_left', (SELECT count(*) FROM pg_catalog.pg_prepared_statements));"),
+           unit('S1_new_reader_walk', "      v_out := jsonb_build_object('rows_all', jsonb_array_length(pg_temp.x3_ids(pg_temp.x3_walk(pg_temp.f('D1'), NULL, false, 4))), 'page1', left(pg_temp.x3_page(pg_temp.f('D1'), NULL, false, 4, NULL)::text, 400));\n"
+                                     "      v_out := v_out || jsonb_build_object('pass', (v_out ->> 'rows_all')::int = 25);"),
+           unit('S2_explain_custom_and_generic', "      v_out := jsonb_build_object('custom', pg_temp.x3_explain(v_q, pg_temp.f('DB'), NULL, false, 20, NULL, false), 'generic', pg_temp.x3_explain(v_q, pg_temp.f('DB'), NULL, false, 20, NULL, true), 'prepared_left', (SELECT count(*) FROM pg_catalog.pg_prepared_statements));\n"
+                                                "      v_out := v_out || jsonb_build_object('pass', coalesce(NOT (v_out -> 'custom' ? 'error') AND NOT (v_out -> 'generic' ? 'error') "
+                                                "AND (v_out -> 'custom' ->> 'blocks') IS NOT NULL AND (v_out -> 'generic' ->> 'blocks') IS NOT NULL AND (v_out ->> 'prepared_left')::int = 0, false));"),
            unit('S3_index_read_back', "      v_out := pg_temp.x3_idx();"),
            unit('S4_dbpost', "      v_out := pg_temp.x3_dbpost();"),
            unit('S5_rollback', s_rb),
@@ -752,6 +762,36 @@ def harness_files(G):
     return out
 
 
+_ROLE_ON = re.compile(r"(?i)(?:EXECUTE\s+'SET\s+LOCAL\s+ROLE\s+(\w+)'|EXECUTE\s+format\('SET\s+LOCAL\s+ROLE\s+%I',\s*(\w+)\)|^\s*SET\s+(?:LOCAL\s+)?ROLE\s+(\w+)\s*;)", re.M)
+_ROLE_OFF = re.compile(r"(?i)RESET\s+ROLE")
+_CALL_AS = re.compile(r"pg_temp\.call_as\((?:[^,()]|\([^()]*\))+,\s*(?:format\(\s*)?'((?:[^']|'')*)'")
+
+
+def role_regions(text):
+    """every stretch of text that runs under a switched role, in text order: from a role switch (SET [LOCAL] ROLE r,
+    EXECUTE 'SET LOCAL ROLE r', EXECUTE format('SET LOCAL ROLE %I', v)) to the next RESET ROLE; each with the harness temp
+    objects it names (pg_temp.<name>, sw_fx). And every query literal passed to pg_temp.call_as (run under its role by an
+    EXECUTE of a variable) with the temp objects it names. A text check: what a variable carries in is not seen, except
+    call_as's query, whose literal is read at each call site; a SECURITY DEFINER body (the reader, owner mcp_reader) is
+    not a region: it names only public objects (checked by its own pins)."""
+    out = []
+    for m in _ROLE_ON.finditer(text):
+        role = m.group(1) or m.group(2) or m.group(3)
+        e = _ROLE_OFF.search(text, m.end())
+        body = text[m.end():e.start() if e else len(text)]
+        line = text.count('\n', 0, m.start()) + 1
+        out.append((line, role, sorted(set(re.findall(r'pg_temp\.\w+|\bsw_fx\b', body))), body.count(';')))
+    for m in _CALL_AS.finditer(text):
+        line = text.count('\n', 0, m.start()) + 1
+        out.append((line, 'call_as query', sorted(set(re.findall(r'pg_temp\.\w+|\bsw_fx\b', m.group(1)))), 1))
+    return out
+
+
+def role_static(text, label='a call'):
+    bad = [f'line {ln} ({role}): {", ".join(objs)}' for ln, role, objs, _ in role_regions(text) if objs]
+    assert not bad, f'ROLE: {label}: harness temp objects named under a switched role: ' + '; '.join(bad)
+
+
 def readme(G, out):
     """README-x3.md: what X3's files are, the send order, the controls with their mutations, the md5s"""
     stmt, tail, body, new_stmt, new_body = G.reader()
@@ -792,7 +832,7 @@ Needs {G.V1} and {G.V2} committed, {G.V3} not, and every link at its message's k
 | Step | File | Expected answer |
 |---|---|---|
 | 1 | `harness-x3-fixtures.sql` | `ties.keys` = 52 links, 0 null, 0 mismatch, `ties.statuses` = 54 `applied` and `tomb:removed` (else the head raises and every unit reads not_run); `volume` 10,500 messages, 11,520 links, 0 null keys; `old_reader.rows_all` = 25 |
-| 2 | `harness-x3-structure.sql` | `apply` ok; `index.pass` true (else read `index.indexdef`: IDX_DEF is predicted text); S1-S6 without `unit_error`; S5 and S6 `pass` true |
+| 2 | `harness-x3-structure.sql` | `head_ok` true; `apply` ok; `index.pass` true (measured 2026-12-20: the indexdef is exactly IDX_DEF); S1-S6 each `pass` true, S2 with both plans present (custom and generic, no `error`, blocks read, no prepared statement left) |
 | 3 | `harness-x3-controls-1.sql` | `DBPOST_before_apply` (the probe inserts on the nullable column), `LC4`, `IDX`, `DBPOST`, `LC3`: `pass` true |
 | 4 | `harness-x3-controls-2.sql` | `LC1.pass` true; `LC2.pass_custom` true; `LC2.pass_generic`: OPEN (see below) |
 | 5 | `harness-x3-precheck.sql` | `PRE_NULL`, `PRE_MISMATCH`, `PRE_CLEAN_APPLIES`: `pass` true |

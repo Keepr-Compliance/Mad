@@ -479,20 +479,24 @@ END $h$;
 -- Sort or Incremental Sort node is present, the Index Cond and Filter of the index node, the rows returned.
 CREATE FUNCTION pg_temp.x3_explain(p_q text, p_deal uuid, p_channel text, p_linked boolean, p_limit integer, p_cursor text, p_generic boolean)
 RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE j jsonb; v_node jsonb; v_types jsonb;
+DECLARE j jsonb; v_node jsonb; v_types jsonb; v_a uuid := pg_temp.f('A'); v_explain text;
 BEGIN
+  -- every harness value (temp table sw_fx, pg_temp helpers) is read HERE, as the session user, before the role switch:
+  -- mcp_reader may not read the harness's temp objects. Under the switched role only the PREPARE of the reader's row
+  -- query (public tables), the EXPLAIN text built below and RESET ROLE run.
+  v_explain := format('EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) EXECUTE x3q(%L, %L, %L, %L, %L, %L, %L, false, false, NULL)',
+                      p_deal, p_channel, p_linked, p_limit,
+                      CASE WHEN p_cursor IS NOT NULL THEN split_part(p_cursor, '|', 1) END,
+                      CASE WHEN p_cursor IS NOT NULL THEN split_part(p_cursor, '|', 2) END, v_a);
   IF EXISTS (SELECT 1 FROM pg_catalog.pg_prepared_statements s WHERE s.name = 'x3q') THEN EXECUTE 'DEALLOCATE x3q'; END IF;
   BEGIN
-    PERFORM set_config('request.jwt.claims', json_build_object('sub', pg_temp.f('A'), 'role', 'authenticated')::text, true);
-    PERFORM set_config('request.jwt.claim.sub', pg_temp.f('A')::text, true);
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', v_a, 'role', 'authenticated')::text, true);
+    PERFORM set_config('request.jwt.claim.sub', v_a::text, true);
     PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
     PERFORM set_config('plan_cache_mode', CASE WHEN p_generic THEN 'force_generic_plan' ELSE 'force_custom_plan' END, true);
     EXECUTE 'SET LOCAL ROLE mcp_reader';
     EXECUTE 'PREPARE x3q(uuid, text, boolean, integer, timestamptz, uuid, uuid, boolean, boolean, uuid) AS ' || p_q;
-    EXECUTE format('EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) EXECUTE x3q(%L, %L, %L, %L, %L, %L, %L, false, false, NULL)',
-                   p_deal, p_channel, p_linked, p_limit,
-                   CASE WHEN p_cursor IS NOT NULL THEN split_part(p_cursor, '|', 1) END,
-                   CASE WHEN p_cursor IS NOT NULL THEN split_part(p_cursor, '|', 2) END, pg_temp.f('A')) INTO j;
+    EXECUTE v_explain INTO j;
     EXECUTE 'RESET ROLE';
     EXECUTE 'DEALLOCATE x3q';
     PERFORM set_config('plan_cache_mode', 'auto', true);
@@ -986,6 +990,7 @@ $x3mig$;
   ELSE
     BEGIN
       v_out := jsonb_build_object('rows_all', jsonb_array_length(pg_temp.x3_ids(pg_temp.x3_walk(pg_temp.f('D1'), NULL, false, 4))), 'page1', left(pg_temp.x3_page(pg_temp.f('D1'), NULL, false, 4, NULL)::text, 400));
+      v_out := v_out || jsonb_build_object('pass', (v_out ->> 'rows_all')::int = 25);
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN raise_exception THEN
       IF SQLERRM <> 'undo-unit' THEN
@@ -1008,6 +1013,7 @@ $x3mig$;
   ELSE
     BEGIN
       v_out := jsonb_build_object('custom', pg_temp.x3_explain(v_q, pg_temp.f('DB'), NULL, false, 20, NULL, false), 'generic', pg_temp.x3_explain(v_q, pg_temp.f('DB'), NULL, false, 20, NULL, true), 'prepared_left', (SELECT count(*) FROM pg_catalog.pg_prepared_statements));
+      v_out := v_out || jsonb_build_object('pass', coalesce(NOT (v_out -> 'custom' ? 'error') AND NOT (v_out -> 'generic' ? 'error') AND (v_out -> 'custom' ->> 'blocks') IS NOT NULL AND (v_out -> 'generic' ->> 'blocks') IS NOT NULL AND (v_out ->> 'prepared_left')::int = 0, false));
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN raise_exception THEN
       IF SQLERRM <> 'undo-unit' THEN
@@ -1481,6 +1487,7 @@ $x3rb110$);
     END;
     r := r || jsonb_build_object('S6_rollback_20261220110000_refuses', coalesce(v_out, '{}'::jsonb) || jsonb_build_object('ms', round(extract(epoch FROM clock_timestamp() - t_u) * 1000)));
   END IF;
+  r := r || jsonb_build_object('head_ok', NOT na);
   r := r || jsonb_build_object('cut', cut, 'ms_total', round(extract(epoch FROM clock_timestamp() - t_start) * 1000));
   RAISE EXCEPTION 'M4271X3_RESULT %', r::text;
 END
