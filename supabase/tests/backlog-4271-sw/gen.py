@@ -633,11 +633,14 @@ def harness_files():
 
 TIMING_FILE = f'{REL}/harness-sw-backfill-timing.sql'
 TIMING_END = "  RAISE EXCEPTION 'M4271SW_RESULT %', r::text;\nEND\n$timing4271sw$;\n"
-# ALLOW-LIST of the statement kinds the timing call needs; anything else (CREATE POLICY, CLUSTER, REINDEX, REFRESH, ALTER ..,
-# COMMENT ON, LOCK, TRUNCATE, an unqualified CREATE FUNCTION, ...) is refused, listed or not. Allowed: SET LOCAL; SELECT / WITH;
-# DO blocks; CREATE TEMP TABLE .. ON COMMIT DROP; CREATE FUNCTION pg_temp.*; INSERT / UPDATE / DELETE on the named tables only;
-# the plpgsql statements inside DO / function bodies (PERFORM, EXECUTE, RAISE, RETURN, GET DIAGNOSTICS, IF / FOR / LOOP, END, :=);
-# RESET ROLE. A table-level lock stronger than ROW EXCLUSIVE on a shared table, or a schema change, needs a verb that is not here.
+# ALLOW-LIST of the statement kinds the timing call needs, checked statement by statement on the text. A statement whose first
+# words are not on the list (CREATE POLICY, CLUSTER, REINDEX, REFRESH, ALTER .., COMMENT ON, LOCK, TRUNCATE, an unqualified
+# CREATE FUNCTION, ...) is refused. Allowed: SET LOCAL; SELECT / WITH (refused when it holds a data-modifying CTE, or, outside the
+# DO block, an INTO); DO blocks; CREATE TEMP TABLE .. ON COMMIT DROP; CREATE FUNCTION pg_temp.*; INSERT / UPDATE / DELETE on the
+# named tables only; the plpgsql statements inside DO / function bodies (PERFORM, EXECUTE, RAISE, RETURN, GET DIAGNOSTICS,
+# IF / FOR / LOOP, END, :=); RESET ROLE. Also refused: a CURSOR, a DECLARE outside the DO block, a pg_temp.call_as call whose
+# query is not a literal starting with SELECT. NOT checked: the SQL a variable carries into EXECUTE <variable>; what a function
+# called from a SELECT does inside; any statement the text hides from a regex. Statement text is read as written, not parsed.
 TIMING_INSERT = {'auth.users', 'public.users', 'public.organizations', 'public.organization_members', 'public.organization_plans',
                  'public.cloud_messages', 'public.cloud_message_links', 'pg_temp.sw_fx'}
 TIMING_UPDATE = {'public.cloud_autosave_settings', 'public.cloud_release_switches', 'public.cloud_message_links', 'pg_temp.sw_fx'}
@@ -645,7 +648,7 @@ TIMING_DELETE = set()
 _WS = r'\s+'
 
 
-def _timing_stmt_ok(st, decl=False):
+def _timing_stmt_ok(st, decl=False, in_do=False):
     """None if the statement is allowed, else why not. st: one ;-separated segment, comments and literals masked"""
     st = st.strip()
     for _ in range(40):  # strip plpgsql lead-ins; the statement follows
@@ -677,13 +680,17 @@ def _timing_stmt_ok(st, decl=False):
         break
     if decl:  # a declaration: name type [:= expr]
         return None if re.match(r'(?is)[a-z_]\w*\s+\S', st) else 'not a declaration: ' + st[:60]
-    if st == '' or re.match(r'(?is)END(\s+(IF|LOOP|CASE))?$', st) or re.match(r'(?is)NULL$', st):
+    if st == '' or st.upper() == 'ENDDO' or re.match(r'(?is)END(\s+(IF|LOOP|CASE))?$', st) or re.match(r'(?is)NULL$', st):
         return None
     if re.match(r'(?is)RESET\s+ROLE$', st):
         return None
     if re.match(r'(?is)SET\s+LOCAL\s+\w+', st):
         return None
     if re.match(r'(?is)(SELECT|WITH|PERFORM|RAISE|RETURN|GET\s+(STACKED\s+)?DIAGNOSTICS)\b', st):
+        if re.search(r'(?is)\(\s*(INSERT|UPDATE|DELETE|MERGE)\b', st):
+            return 'a data-modifying CTE: ' + st[:60]
+        if not in_do and re.match(r'(?is)(SELECT|WITH)\b', st) and re.search(r'(?is)\bINTO\b', st):
+            return 'a top-level SELECT ... INTO (creates a table): ' + st[:60]
         return None
     if re.match(r'(?is)[a-z_]\w*(\.\w+|\[[^\]]*\])*\s*:=', st):
         return None
@@ -700,14 +707,14 @@ def _timing_stmt_ok(st, decl=False):
         return None
     m = re.match(r'(?is)CREATE\s+(OR\s+REPLACE\s+)?FUNCTION\s+pg_temp\.\w+\s*\(.*?\)\s.*?\bAS\b\s*(.*)$', st)
     if m:  # the body of a language sql function is a statement too; a plpgsql body starts with DECLARE / BEGIN
-        return _timing_stmt_ok(m.group(2))
+        return _timing_stmt_ok(m.group(2), False, in_do)
     m = re.match(r'(?is)EXECUTE\s+(.*)$', st)
     if m:
         arg = m.group(1).strip()
         if re.match(r"(?is)[a-z_]\w*\s+INTO\b", arg):
             return None  # EXECUTE <variable> INTO: the text it runs is a literal checked where it is passed
         lit = re.match(r"(?is)(?:format\(\s*)?'S(\d+)'", arg)
-        return _timing_stmt_ok(_TIMING_LITS[int(lit.group(1))][1:-1].replace("''", "'")) if lit else _timing_stmt_ok(arg)
+        return _timing_stmt_ok(_TIMING_LITS[int(lit.group(1))][1:-1].replace("''", "'")) if lit else _timing_stmt_ok(arg, False, in_do)
     return 'statement kind not on the allow-list: ' + st[:60]
 
 
@@ -715,8 +722,8 @@ _TIMING_LITS = []
 
 
 def timing_static(text):
-    """the timing call (send-list step 6a) runs only statement kinds on the allow-list (so it takes row locks only and changes
-    no schema), sets nothing beyond its transaction, and ends with the unconditional outer RAISE that carries its answer
+    """the timing call (send-list step 6a) runs only statement kinds on the allow-list (a text check: it refuses the kinds that take
+    a stronger table lock or change a schema; it does not parse SQL or follow called functions), sets nothing beyond its transaction, and ends with the unconditional outer RAISE that carries its answer
     and rolls everything back"""
     assert '$mig4271sw$' not in text, 'TIMING STATIC: a migration copy in the timing call'
     t = re.sub(r'/\*.*?\*/', ' ', text, flags=re.S)
@@ -727,10 +734,36 @@ def timing_static(text):
         _TIMING_LITS.append(m.group(0))
         return "'S%d'" % (len(_TIMING_LITS) - 1)
     t = re.sub(r"'(?:[^']|'')*'", mask, t)
+    pos, parts = 0, []  # the closing tag of each outermost DO block becomes ENDDO: a DO block's inside is the only place a SELECT .. INTO is a variable
+    while True:
+        m = re.compile(r'(?is)\bDO\s+(\$[A-Za-z0-9_]*\$)').search(t, pos)
+        if not m:
+            break
+        e = t.find(m.group(1), m.end())
+        assert e > 0, 'TIMING STATIC: a DO block that does not close'
+        parts.append(t[pos:m.start()] + 'DO ' + t[m.end():e] + ' ; ENDDO ')
+        pos = e + len(m.group(1))
+    t = ''.join(parts) + t[pos:]
     t = re.sub(r'\$[A-Za-z0-9_]*\$', ' ', t)  # dollar-quote tags: bodies are read as statements
-    decl = False
+    for m in re.finditer(r'(?is)(?<!FUNCTION\s)pg_temp\.call_as\s*\(', t):
+        a = re.compile(r"(?is)pg_temp\.call_as\s*\((?:[^,()]|\([^()]*\))+,\s*(?:format\(\s*)?'S(\d+)'").match(t, m.start())
+        why = None if a else 'a call_as whose query is not a literal'
+        if a:
+            lit = _TIMING_LITS[int(a.group(1))][1:-1].replace("''", "'")
+            why = None if re.match(r'(?is)\s*SELECT\b', lit) else 'a call_as query that does not start with SELECT'
+            why = why or _timing_stmt_ok(lit)
+        assert why is None, ('TIMING STATIC: call_as argument not allowed', why, t[m.start():m.start() + 80])
+    decl, in_do = False, False
     for seg in t.split(';'):
-        why = _timing_stmt_ok(seg, decl)
+        s0 = seg.strip()
+        in_do = in_do or bool(re.match(r'(?is)DO\b', s0))
+        why = _timing_stmt_ok(seg, decl, in_do)
+        if s0.upper() == 'ENDDO':
+            in_do = False
+        if why is None and re.search(r'(?i)\bCURSOR\b', seg):
+            why = 'a CURSOR: ' + s0[:60]
+        if why is None and not in_do and re.match(r'(?is)DECLARE\b', s0):
+            why = 'a DECLARE outside the DO block: ' + s0[:60]
         assert why is None, ('TIMING STATIC: statement not allowed in the timing call', why, ' '.join(seg.split())[:100])
         s0 = seg.strip()
         decl = bool(re.match(r'(?is)(DO\s+|CREATE\s+(OR\s+REPLACE\s+)?FUNCTION\s+pg_temp\..*?\bAS\s+)?DECLARE\b', s0)) or (decl and not re.match(r'(?is)BEGIN\b', s0))
@@ -791,6 +824,22 @@ def selftest(green_ok=False):
               ('the timing call with an ALTER INDEX', lambda: timing_static(tt.replace(blk, 'ALTER INDEX public.i RENAME TO j;\n' + blk, 1)), True),
               ('the timing call with an unqualified CREATE FUNCTION', lambda: timing_static(tt.replace(blk, 'CREATE FUNCTION f() RETURNS int LANGUAGE sql AS $f$ SELECT 1 $f$;\n' + blk, 1)), True),
               ('the timing call with a COMMENT ON', lambda: timing_static(tt.replace(blk, "COMMENT ON TABLE public.cloud_messages IS 'x';\n" + blk, 1)), True),
+              ('the timing call with an INSERT into a table not on the list', lambda: timing_static(tt.replace(blk, "INSERT INTO public.pm_backlog_items (id) VALUES (1);\n" + blk, 1)), True),
+              ('the timing call with an UPDATE of a table not on the list', lambda: timing_static(tt.replace(blk, "UPDATE public.pm_backlog_items SET id = id;\n" + blk, 1)), True),
+              ('the timing call with a DELETE from a table', lambda: timing_static(tt.replace(blk, "DELETE FROM public.cloud_messages;\n" + blk, 1)), True),
+              ('the timing call with a DELETE inside a WITH', lambda: timing_static(tt.replace(blk, "WITH d AS (DELETE FROM public.cloud_messages RETURNING 1) SELECT 1;\n" + blk, 1)), True),
+              ('the timing call with an INSERT inside a WITH', lambda: timing_static(tt.replace(blk, "WITH d AS (INSERT INTO public.cloud_messages (id) VALUES (1) RETURNING 1) SELECT 1;\n" + blk, 1)), True),
+              ('the timing call with an UPDATE inside a WITH', lambda: timing_static(tt.replace(blk, "WITH d AS (UPDATE public.cloud_messages SET id = id RETURNING 1) SELECT 1;\n" + blk, 1)), True),
+              ('the timing call with a top-level SELECT ... INTO', lambda: timing_static(tt.replace(blk, "SELECT 1 AS x INTO public.t4271;\n" + blk, 1)), True),
+              ('the timing call with a top-level DECLARE cursor', lambda: timing_static(tt.replace(blk, "DECLARE c CURSOR FOR SELECT 1;\nCLUSTER cloud_message_links;\n" + blk, 1)), True),
+              ('the timing call with a statement passed to call_as', lambda: timing_static(tt.replace(
+                  "pg_temp.call_as(NULL, format('SELECT to_jsonb(public.assign_member_addon", "pg_temp.call_as(NULL, format('CLUSTER public.cloud_message_links; SELECT to_jsonb(public.assign_member_addon", 1)), True),
+              ('the timing call with an UPDATE of a listed table passed to call_as', lambda: timing_static(tt.replace(
+                  "pg_temp.call_as(NULL, format('SELECT to_jsonb(public.assign_member_addon", "pg_temp.call_as(NULL, format('UPDATE public.cloud_release_switches SET enabled = true; SELECT to_jsonb(public.assign_member_addon", 1)), True),
+              ('the timing call with a cursor declared inside the DO block', lambda: timing_static(tt.replace(
+                  'DO $timing4271sw$\nDECLARE\n', 'DO $timing4271sw$\nDECLARE\n  c CURSOR FOR SELECT 1;\n', 1)), True),
+              ('the timing call with a non-literal passed to call_as', lambda: timing_static(tt.replace(
+                  "pg_temp.call_as(NULL, format('SELECT to_jsonb(public.assign_member_addon", "pg_temp.call_as(NULL, v_q || format('SELECT to_jsonb(public.assign_member_addon", 1)), True),
               ('the timing call without its outer RAISE', lambda: timing_static(tt.replace(TIMING_END, "END\n$timing4271sw$;\n")), True),
               ('the timing call with its outer RAISE made conditional', lambda: timing_static(
                   tt.replace(TIMING_END, "  IF r ? 'never' THEN\n" + TIMING_END.replace('\nEND\n', '\n  END IF;\nEND\n'))), True),
