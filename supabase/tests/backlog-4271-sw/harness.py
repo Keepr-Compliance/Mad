@@ -573,10 +573,13 @@ LOCKS_APPLY = (LOCKS_FIX + ' After the migration copy runs: SHARE ROW EXCLUSIVE 
                'cloud_message_links (every read and write of either table on this database waits until the call ends, at most 25 s).')
 
 
-TIMING_MSGS = 35000
-TIMING_MSGS4 = 15000
-TIMING_LINKS = 3 * TIMING_MSGS + TIMING_MSGS4   # 120,000: the production shape (118,216 links over 34,600 messages, 2173bb6b)
-TIMING_CAP = '120s'
+TIMING_MSGS = 8750
+TIMING_MSGS4 = 3750
+TIMING_LINKS = 3 * TIMING_MSGS + TIMING_MSGS4   # 30,000: a quarter of the production shape (118,216 links over 34,600
+                                                # messages, 2173bb6b), same links-per-message ratio and NULL mix
+TIMING_FACTOR = 4
+TIMING_LABEL = 'measured at 30k on keepr-test, linear extrapolation'
+TIMING_CAP = '30s'
 
 
 def harness_files(G):
@@ -677,74 +680,11 @@ def harness_files(G):
               'prints MUTATION APPLIED with the md5 read back from pg_proc (or the trigger\'s absence), runs the control and '
               'reads CAUGHT (control red), MISSED (control green) or NO RESULT.', LOCKS_APPLY, parts)
 
-    # (e) the backfill at production shape, timed (sent once; own cap, no 22 s cut)
-    timing = f"""  -- ---------------------------------------------------------------- T1: the backfill copy at production shape, timed. Not a
-  -- unit: no 22 s cut. Bounded by this file's statement_timeout ({TIMING_CAP}).
-  IF NOT na THEN
-    DECLARE
-      v_k text; v_rr jsonb; v_d uuid[] := '{{}}'; t_b timestamptz; w0 pg_lsn; n_m bigint; n_l bigint; n_null bigint;
-      n_after bigint; n_mis bigint; n_db_links bigint;
-    BEGIN
-      v_d := ARRAY[pg_temp.f('D1'), pg_temp.f('D2')];
-      FOREACH v_k IN ARRAY ARRAY['D3', 'D4'] LOOP
-        v_rr := pg_temp.j(pg_temp.call_as(pg_temp.f('A'), format('SELECT to_jsonb(public.cloud_upsert_deal(%L::uuid, %L::jsonb))', pg_temp.f('A'),
-                 jsonb_build_object('source_install_id', pg_temp.f('IA'), 'local_id', '{TAG}-' || v_k, 'content_hash', pg_temp.h('d:' || v_k),
-                                    'property_address', 'Fixture ' || v_k || ' Street', 'status', 'active')), 'authenticated'));
-        IF v_rr -> 'results' -> 0 ->> 'status' IS DISTINCT FROM 'applied' THEN RAISE EXCEPTION 'TIMING deal % failed: %', v_k, left(v_rr::text, 300); END IF;
-        v_d := v_d || (v_rr -> 'results' -> 0 ->> 'cloud_id')::uuid;
-      END LOOP;
-      -- synthetic rows, set directly (triggers and the scope gate off for these inserts only): {TIMING_MSGS} messages, every
-      -- one linked to D1, D2, D3, the first {TIMING_MSGS4} also to D4 ({TIMING_LINKS} links), every link sort_at NULL as a
-      -- row written before {G.V1} would be
-      SET LOCAL session_replication_role = replica;
-      INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, channel, direction, subject,
-                                         body_text, thread_key, sent_at, received_at, version)
-      SELECT pg_temp.f('A'), pg_temp.f('IA'), 'email', 'tm_' || g, 'email', 'inbound', 'Timing ' || g, repeat('x', 400), 'thr-tm-' || (g / 7),
-             CASE WHEN g % 5 <> 0 THEN timestamptz '2026-01-01' + g * interval '1 minute' END,
-             CASE WHEN g % 5 = 0 AND g % 10 <> 0 THEN timestamptz '2026-01-01' + g * interval '1 minute' END, 1
-        FROM generate_series(1, {TIMING_MSGS}) g;
-      GET DIAGNOSTICS n_m = ROW_COUNT;
-      INSERT INTO public.cloud_message_links (owner_user_id, cloud_message_id, cloud_deal_id, local_link_id, link_origin, link_state,
-                                              hidden_from_export, content_hash, version, sort_at)
-      SELECT pg_temp.f('A'), m.id, d.deal, 'cm-' || m.local_message_id || '-' || d.n, 'link', 'linked', false,
-             encode(sha256(convert_to(m.local_message_id || d.n, 'UTF8')), 'hex'), 1, NULL
-        FROM public.cloud_messages m
-        CROSS JOIN LATERAL unnest(v_d) WITH ORDINALITY d(deal, n)
-       WHERE m.owner_user_id = pg_temp.f('A') AND m.local_message_id LIKE 'tm\\_%'
-         AND (d.n <= 3 OR substr(m.local_message_id, 4)::int <= {TIMING_MSGS4});
-      GET DIAGNOSTICS n_l = ROW_COUNT;
-      SET LOCAL session_replication_role = origin;
-      SELECT count(*), count(*) FILTER (WHERE l.sort_at IS NULL) INTO n_db_links, n_null FROM public.cloud_message_links l;
-      w0 := pg_catalog.pg_current_wal_insert_lsn();
-      t_b := clock_timestamp();
-      EXECUTE $bf4271sw${bf}$bf4271sw$;
-      r := r || jsonb_build_object('T1_backfill_timing', jsonb_build_object(
-        'synthetic_messages', n_m, 'synthetic_links', n_l, 'links_total', n_db_links, 'null_before', n_null,
-        'backfill_ms', round(extract(epoch FROM clock_timestamp() - t_b) * 1000),
-        'wal_bytes', pg_catalog.pg_wal_lsn_diff(pg_catalog.pg_current_wal_insert_lsn(), w0),
-        'rows_locked', n_null,
-        'null_after', (SELECT count(*) FROM public.cloud_message_links l WHERE l.sort_at IS NULL),
-        'measured', n_l = {TIMING_LINKS} AND n_null >= {TIMING_LINKS}));
-    EXCEPTION WHEN OTHERS THEN
-      GET STACKED DIAGNOSTICS e_state = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT, e_tab = TABLE_NAME, e_col = COLUMN_NAME, e_con = CONSTRAINT_NAME;
-      r := r || jsonb_build_object('T1_backfill_timing', jsonb_build_object('measured', false, 'unit_error', e_state || ' ' || e_msg,
-               'context', left(e_ctx, 400), 'table', e_tab, 'column', e_col, 'constraint', e_con,
-               'ms_at_error', round(extract(epoch FROM clock_timestamp() - t_start) * 1000)));
-    END;
-  END IF;
-"""
+    # (e) the backfill copy timed at TIMING_LINKS links (send-list step 6a): sent once, AFTER step 7 has committed V1. No
+    # migration copy: the call inserts and updates rows only (row locks, ROW EXCLUSIVE); the backfill copy runs against
+    # the committed column, trigger and writer.
     fname = 'harness-sw-backfill-timing.sql'
-    out[f'{G.REL}/{fname}'] = (header(G, fname,
-        f'Stage (e) BACKFILL TIMING at production shape (the production card\'s measurement; SENT ONCE): the migration copy '
-        f'applied, {TIMING_LINKS} synthetic links over {TIMING_MSGS} synthetic messages and four deals of one fixture owner, all '
-        f'with sort_at NULL, then the backfill copy once: its duration, the rows it locks (= NULL before), the WAL bytes written '
-        f'meanwhile (the whole database\'s WAL, so other sessions add to it) and NULL after. Answer `measured: false` means no '
-        f'figure: do not cite it.',
-        LOCKS_APPLY.replace('at most 25 s', f'at most {TIMING_CAP}')
-        + f' This call holds them for its whole length (up to {TIMING_CAP}): keepr-test uploads wait that long. Bound: '
-        f'statement_timeout {TIMING_CAP} for the stage (it replaces the 25 s above; the 22 s unit cut does not apply).')
-        + guard(G, fname) + f"SET LOCAL statement_timeout = '{TIMING_CAP}';\n" + LIB + FIXTURE
-        + stage(G, 'backfill_timing', [apply_block(G, mig), timing]))
+    out[f'{G.REL}/{fname}'] = timing_file(G, fname, bf)
 
     # (f) read-back after the rollback (variant ii of the send list): read only
     rb_fname = f'readback-after-rollback-{G.V1}.sql'
@@ -766,6 +706,136 @@ def harness_files(G):
     out.update(dw4_files(G))
     out[f'{G.REL}/README.md'] = readme(G, out)
     return out
+
+
+def timing_file(G, fname, bf):
+    """send-list step 6a: the backfill copy timed on the hosted test database after step 7 (V1 committed)"""
+    new_md5 = md5(G.writer()[4])
+    refuse = f"""DO $pre4271swt$
+DECLARE bad text[] := '{{}}';
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '{G.V1}') THEN
+    bad := bad || 'ledger {G.V1} absent: send this after step 7 has committed it'::text;
+  END IF;
+  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '{G.V2}') THEN
+    bad := bad || 'ledger {G.V2} already present: the backfill has run'::text;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = pg_catalog.to_regclass('public.cloud_message_links')
+                  AND a.attname = 'sort_at' AND NOT a.attisdropped) THEN
+    bad := bad || 'cloud_message_links.sort_at absent'::text;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = '{G.TRG}' AND t.tgenabled = 'O'
+                  AND t.tgrelid = pg_catalog.to_regclass('public.cloud_messages')) THEN
+    bad := bad || 'trigger {G.TRG} absent or not enabled'::text;
+  END IF;
+  IF (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{G.WRITER_SIG}'))
+     IS DISTINCT FROM '{new_md5}' THEN
+    bad := bad || 'the deal writer is not at the {G.V1} body'::text;
+  END IF;
+  IF cardinality(bad) > 0 THEN
+    RAISE EXCEPTION '{fname} REFUSED, nothing written: %', bad;
+  END IF;
+END
+$pre4271swt$;
+SET LOCAL statement_timeout = '{TIMING_CAP}';
+"""
+    timing = f"""DO $timing4271sw$
+DECLARE
+  r jsonb := jsonb_build_object('mode', 'backfill_timing');
+  t_start timestamptz := clock_timestamp();
+  v_k text; v_rr jsonb; v_d uuid[] := '{{}}'; t_b timestamptz; w0 pg_lsn; u0 bigint; ms numeric; wal numeric;
+  n_m bigint; n_l bigint; n_db_links bigint; n_null bigint; n_null_syn bigint; n_null_own bigint; n_filled bigint; n_after bigint;
+  e_state text; e_msg text; e_ctx text; e_tab text; e_col text; e_con text;
+BEGIN
+  r := r || jsonb_build_object('db_bytes_start', pg_catalog.pg_database_size(current_database()),
+    'ledger', (SELECT coalesce(jsonb_agg(m.version ORDER BY m.version), '[]') FROM supabase_migrations.schema_migrations m
+                WHERE m.version IN ('{G.V1}', '{G.V2}')));
+  BEGIN
+    r := r || jsonb_build_object('fixture', pg_temp.sw_fixture());
+    v_d := ARRAY[pg_temp.f('D1'), pg_temp.f('D2')];
+    FOREACH v_k IN ARRAY ARRAY['D3', 'D4'] LOOP
+      v_rr := pg_temp.j(pg_temp.call_as(pg_temp.f('A'), format('SELECT to_jsonb(public.cloud_upsert_deal(%L::uuid, %L::jsonb))', pg_temp.f('A'),
+               jsonb_build_object('source_install_id', pg_temp.f('IA'), 'local_id', '{TAG}-' || v_k, 'content_hash', pg_temp.h('d:' || v_k),
+                                  'property_address', 'Fixture ' || v_k || ' Street', 'status', 'active')), 'authenticated'));
+      IF v_rr -> 'results' -> 0 ->> 'status' IS DISTINCT FROM 'applied' THEN RAISE EXCEPTION 'TIMING deal % failed: %', v_k, left(v_rr::text, 300); END IF;
+      v_d := v_d || (v_rr -> 'results' -> 0 ->> 'cloud_id')::uuid;
+    END LOOP;
+    -- synthetic rows of the fixture owner A, set directly (triggers and the scope gate off for these inserts only):
+    -- {TIMING_MSGS} messages, every one linked to D1, D2, D3, the first {TIMING_MSGS4} also to D4 ({TIMING_LINKS} links), every
+    -- link sort_at NULL as a link written before {G.V1} would be
+    SET LOCAL session_replication_role = replica;
+    INSERT INTO public.cloud_messages (owner_user_id, source_install_id, channel_kind, local_message_id, channel, direction, subject,
+                                       body_text, thread_key, sent_at, received_at, version)
+    SELECT pg_temp.f('A'), pg_temp.f('IA'), 'email', 'tm_' || g, 'email', 'inbound', 'Timing ' || g, repeat('x', 400), 'thr-tm-' || (g / 7),
+           CASE WHEN g % 5 <> 0 THEN timestamptz '2026-01-01' + g * interval '1 minute' END,
+           CASE WHEN g % 5 = 0 AND g % 10 <> 0 THEN timestamptz '2026-01-01' + g * interval '1 minute' END, 1
+      FROM generate_series(1, {TIMING_MSGS}) g;
+    GET DIAGNOSTICS n_m = ROW_COUNT;
+    INSERT INTO public.cloud_message_links (owner_user_id, cloud_message_id, cloud_deal_id, local_link_id, link_origin, link_state,
+                                            hidden_from_export, content_hash, version, sort_at)
+    SELECT pg_temp.f('A'), m.id, d.deal, 'cm-' || m.local_message_id || '-' || d.n, 'link', 'linked', false,
+           encode(sha256(convert_to(m.local_message_id || d.n, 'UTF8')), 'hex'), 1, NULL
+      FROM public.cloud_messages m
+      CROSS JOIN LATERAL unnest(v_d) WITH ORDINALITY d(deal, n)
+     WHERE m.owner_user_id = pg_temp.f('A') AND m.local_message_id LIKE 'tm\\_%'
+       AND (d.n <= 3 OR substr(m.local_message_id, 4)::int <= {TIMING_MSGS4});
+    GET DIAGNOSTICS n_l = ROW_COUNT;
+    SET LOCAL session_replication_role = origin;
+    -- the NULL links the backfill will lock and fill: the synthetic ones, and the hosted test database's own (every owner
+    -- but A), counted apart
+    SELECT count(*), count(*) FILTER (WHERE l.sort_at IS NULL),
+           count(*) FILTER (WHERE l.sort_at IS NULL AND l.owner_user_id = pg_temp.f('A') AND m.local_message_id LIKE 'tm\\_%'),
+           count(*) FILTER (WHERE l.sort_at IS NULL AND l.owner_user_id IS DISTINCT FROM pg_temp.f('A'))
+      INTO n_db_links, n_null, n_null_syn, n_null_own
+      FROM public.cloud_message_links l JOIN public.cloud_messages m ON m.id = l.cloud_message_id;
+    u0 := pg_catalog.pg_stat_get_xact_tuples_updated('public.cloud_message_links'::regclass);
+    w0 := pg_catalog.pg_current_wal_insert_lsn();
+    t_b := clock_timestamp();
+    EXECUTE $bf4271sw${bf}$bf4271sw$;
+    ms := round(extract(epoch FROM clock_timestamp() - t_b) * 1000);
+    wal := pg_catalog.pg_wal_lsn_diff(pg_catalog.pg_current_wal_insert_lsn(), w0);
+    n_filled := pg_catalog.pg_stat_get_xact_tuples_updated('public.cloud_message_links'::regclass) - u0;
+    SELECT count(*) INTO n_after FROM public.cloud_message_links l WHERE l.sort_at IS NULL;
+    r := r || jsonb_build_object('T1_backfill_timing', jsonb_build_object(
+      'measured', n_m = {TIMING_MSGS} AND n_l = {TIMING_LINKS} AND n_null_syn = {TIMING_LINKS} AND n_null = n_null_syn + n_null_own
+                  AND n_filled = n_null AND n_after = 0,
+      'backfill_ms', ms, 'rows_filled', n_filled, 'rows_locked', n_null,
+      'rows_locked_synthetic', n_null_syn, 'rows_locked_keepr_test_own', n_null_own,
+      'synthetic_messages', n_m, 'synthetic_links', n_l, 'links_total', n_db_links, 'null_after', n_after, 'wal_bytes', wal,
+      'production_estimate', jsonb_build_object('label', '{TIMING_LABEL}', 'factor', {TIMING_FACTOR},
+        'backfill_ms', ms * {TIMING_FACTOR}, 'rows_locked', n_null * {TIMING_FACTOR}, 'wal_bytes', wal * {TIMING_FACTOR},
+        'includes', 'the measured figures include rows_locked_keepr_test_own links of the hosted test database')));
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_state = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT, e_tab = TABLE_NAME, e_col = COLUMN_NAME, e_con = CONSTRAINT_NAME;
+    r := r || jsonb_build_object('T1_backfill_timing', jsonb_build_object('measured', false, 'unit_error', e_state || ' ' || e_msg,
+             'context', left(e_ctx, 400), 'table', e_tab, 'column', e_col, 'constraint', e_con,
+             'ms_at_error', round(extract(epoch FROM clock_timestamp() - t_start) * 1000)));
+  END;
+  r := r || jsonb_build_object('db_bytes_end', pg_catalog.pg_database_size(current_database()),
+                               'ms_total', round(extract(epoch FROM clock_timestamp() - t_start) * 1000));
+  RAISE EXCEPTION '{RESULT} %', r::text;
+END
+$timing4271sw$;
+"""
+    head = f"""-- {fname} (generated by {G.REL}/gen.py; do not hand-edit)
+-- TEST DATABASE ONLY. This file ends in a RAISE and must never be run on production: the guard refuses a database with
+-- production tracker rows or without the hosted test database's marker row.
+-- BACKLOG-4271 PR-B ({G.V1} / {G.V2}). Send-list step 6a: the backfill copy of {G.V2} timed at {TIMING_LINKS} links. SENT
+-- ONCE, AFTER step 7 has committed {G.V1}: it refuses (RAISE, nothing written) unless {G.V1} is in the ledger, the
+-- sort_at column, the trigger and the {G.V1} deal writer are present, and {G.V2} is not in the ledger.
+-- ONE call: the fixture (owner A, four deals), {TIMING_MSGS} synthetic messages and {TIMING_LINKS} synthetic links of A (tag
+-- {TAG}, sort_at NULL as a link written before {G.V1}), then the backfill copy once. Answer: backfill_ms, rows_filled
+-- (this transaction's update counter on cloud_message_links), rows_locked split into the synthetic links and the hosted
+-- test database's own NULL links, wal_bytes (the whole database's), database size at start and end, and the figures
+-- x{TIMING_FACTOR} labelled "{TIMING_LABEL}". Everything is undone by the final RAISE {RESULT}.
+-- Bounds: statement_timeout 3 s for the guard, {TIMING_CAP} after the refusal check (SET LOCAL). A statement timeout is not
+-- caught: it answers no JSON, which means no figure.
+-- Locks until the call ends: {LOCKS_FIX} The synthetic inserts and the backfill: ROW EXCLUSIVE on cloud_messages and
+-- cloud_message_links, and a row lock on every link whose sort_at is NULL, the hosted test database's own included: an
+-- upload touching one of those links waits until the call ends (at most {TIMING_CAP}). No lock stronger than ROW EXCLUSIVE
+-- on any shared table; no schema change.
+"""
+    return head + guard(G, fname) + refuse + LIB + FIXTURE + timing
 
 
 # --------------------------------------------------------------------------------------------- DW-4: two sessions
@@ -996,7 +1066,7 @@ order below, one at a time, each at most once per before-note.
 - `python3 -I gen.py check`: every generated file is current. `python3 -I gen.py selftest` (and `--control-green-ok`,
   which must exit 1): planted bases and patches stop the generator; the build and every mutant differ.
 - `python3 -I gen.py md5`: body md5s. Writer: base `{G.WRITER_MD5}`, new `{md5(new_body)}`; trigger function
-  `{md5(G.TRG_BODY)}`. Migration file md5 `{mig_md5}`.
+  `{md5(G.TRG_BODY)}`. Migration file md5s: {G.V1} `{mig_md5}`, {G.V2} `{md5(G.backfill())}`.
 
 ## Send list (hosted test database, `kt-sql`), with the expected answer
 
@@ -1011,8 +1081,7 @@ Every rolled-back call answers with one error: `{RESULT} {{json}}` (or a guard r
 | 4 | `harness-sw-mut-1.sql` | rolled back | `sentinel_build.pass_all: true`; `DW1_vs_skeleton_back` CAUGHT; `DW2_vs_upsert_bypass` CAUGHT. |
 | 5 | `harness-sw-mut-2.sql` | rolled back | `sentinel_build.pass_all: true`; `DW3_vs_raw_rows` CAUGHT; `LC3_vs_no_trigger` CAUGHT. |
 | 6 | `harness-sw-mut-3.sql` | rolled back | `sentinel_build.pass_all: true`; `LC6_vs_every_link` CAUGHT; `LVER_vs_bump_version` CAUGHT. |
-| 6a | `harness-sw-backfill-timing.sql` | rolled back; SENT ONCE; up to {TIMING_CAP} | `T1_backfill_timing` `{{measured: true, synthetic_links: {TIMING_LINKS}, synthetic_messages: {TIMING_MSGS}, null_before, rows_locked, backfill_ms, wal_bytes, null_after: 0}}`. The production backfill card carries `backfill_ms`, `rows_locked` and `wal_bytes` from this answer. `measured: false` or a `unit_error`: no figure; do not cite it, do not re-send without a fix. Needs the old writer (send before 7, or after 15). Holds SHARE ROW EXCLUSIVE on cloud_messages and ACCESS EXCLUSIVE on cloud_message_links for the whole call: every upload on the hosted test database waits up to {TIMING_CAP}. |
-| 7 | apply `{G.OUT_MIG}` on the hosted test database (committed; the lane's apply step, its own before-note) | commits | the post-check raises nothing. Needed before 8-13. Variant (ii) only (below); in variant (i) the four earlier versions are applied first. |
+| 7 | apply `{G.OUT_MIG}` on the hosted test database (committed; the lane's apply step, its own before-note) | commits | the post-check raises nothing. Needed before 8-13 and 6a. Variant (ii) only (below); in variant (i) the four earlier versions are applied first. |
 | 8 | `two-session/dw4-pre.sql` | rolled back | `DW4_PRE` `writer_is_new: true`, `trigger: true`, switches `messages_upload: true`, `fixture_rows` all 0, `other_client_backends: 0`. |
 | 9 | `two-session/dw4-setup.sql` | commits | last row `DW4_SETUP {{"deals": 2, ...}}`. |
 | 10 | `two-session/dw4-s1-p.sql` and `two-session/dw4-s2-p.sql`, started together (s1 first) | s1 commits, s2 rolled back | s1: `RACE_BLOCKED_SEEN {{"pair": "p", ...}}`; s2: `DW4_S2 {{"verdict": "PASS", "status": "applied", "messages": 1, "links_on_d2": 1, "error": null}}`. |
@@ -1020,6 +1089,7 @@ Every rolled-back call answers with one error: `{RESULT} {{json}}` (or a guard r
 | 11a | `two-session/dw4-s1-c.sql` and `two-session/dw4-s2-c.sql`, started together (s1 first) | s1 commits, s2 rolled back | THE RACE CONTROL. s1: `RACE_BLOCKED_SEEN {{"pair": "c", ...}}` (required); s2: `DW4_S2 {{"verdict": "CAUGHT", "overlap": true, "error": "23505 ...", "mutation": "MUTATION APPLIED check_then_insert {md5(muts['check_then_insert'][2])}"}}`. |
 | 12 | `two-session/dw4-teardown.sql` | commits | last row `DW4_TEARDOWN {{...}}`; no `DW4_TEARDOWN_REMAINDER`. |
 | 13 | `two-session/dw4-pre.sql` again | rolled back | `fixture_rows` all 0. |
+| 6a | `harness-sw-backfill-timing.sql` (AFTER step 7: variant (ii) between 13 and 14, before the rollback; variant (i) any time after 7; its own before-note, below) | rolled back; SENT ONCE; up to {TIMING_CAP} | `T1_backfill_timing` `{{measured: true, synthetic_messages: {TIMING_MSGS}, synthetic_links: {TIMING_LINKS}, rows_locked_synthetic: {TIMING_LINKS}, rows_locked_keepr_test_own, rows_locked, rows_filled = rows_locked, backfill_ms, wal_bytes, null_after: 0, production_estimate: {{label: "{TIMING_LABEL}", factor: {TIMING_FACTOR}, backfill_ms, rows_locked, wal_bytes}}}}`, plus `db_bytes_start`, `db_bytes_end`. The production backfill card carries `production_estimate` with its label, `rows_locked_keepr_test_own` beside it (the measured figures include those links), the no-upload check and the NULL/mismatch read-back SELECT. A refusal (`REFUSED, nothing written`: {G.V1} not in the ledger, column, trigger or writer absent, or {G.V2} present), `measured: false`, a `unit_error`, or a statement-timeout error with no JSON: no figure; do not cite it, do not re-send without a fix. Takes row locks only (no table-level lock stronger than ROW EXCLUSIVE; the static check in `gen.py` enforces it). |
 | 14 | `rollback-{G.V1}.sql` (variant ii; right after 13; its own before-note) | commits | no error. Undoes step 7: the deal writer back at `{G.WRITER_MD5}`, trigger, function and column dropped, ledger rows {G.V1} / {G.V2} removed. |
 | 15 | `readback-after-rollback-{G.V1}.sql` (variant ii) | rolled back (read only) | one row `READBACK_4271SW {{"pass": true, "writer_md5": "{G.WRITER_MD5}", "trigger_absent": true, "function_absent": true, "column_absent": true, "ledger_rows": []}}`. |
 
@@ -1037,6 +1107,23 @@ BACKLOG-4284 rollbacks (`rollback-20261217*.sql`) refuse there. The lane chooses
 
 Session 1 that never sees session 2 blocked raises `RACE_BLOCK_NOT_SEEN` and commits nothing: NO RESULT, re-run that pair
 only. A session 2 with `overlap: false` is NO RESULT.
+
+**Step 6a before-note (to 247), every item named:**
+
+- Tables touched, all rolled back: auth.users, users, organizations, organization_members, organization_plans,
+  member_addons, cloud_autosave_settings, cloud_deals (fixture rows), the cloud_release_switches row (UPDATE, a row lock
+  held for the whole call), cloud_messages ({TIMING_MSGS} synthetic rows), cloud_message_links ({TIMING_LINKS} synthetic rows,
+  then the backfill's UPDATE of every NULL link, the hosted test database's own pre-{G.V1} links included).
+- Row locks on the hosted test database's own NULL links (every link written before step 7): an upload touching one waits
+  until the call ends. Send at a time with no founder hand test.
+- Expected time: unmeasured; the synthetic inserts and the backfill are expected to take well under {TIMING_CAP}; the call is
+  bounded at {TIMING_CAP} (statement_timeout, SET LOCAL).
+- Database size read before and after, in separate read-only calls: `SELECT pg_database_size(current_database());`.
+- `pg_stat_statements` reset after the call (`SELECT pg_stat_statements_reset();`).
+- Unknowns, stated: the Management API query endpoint's server-side time limit is UNTRACED (`kt-sql`'s own client cap is
+  `curl -m 300`); whether `SET LOCAL session_replication_role` runs under the `kt-sql` role on the hosted test database
+  is UNTRACED, though step 1's fixture uses it too, so step 1's answer settles it. A failure there answers
+  `measured: false`, not a partial figure.
 
 ## Controls
 
@@ -1075,10 +1162,12 @@ Known limits, stated before any run:
 - **The backfill fails closed under a concurrent upload; it does not absorb one.** An upload that fills a NULL key
   between its count and its UPDATE makes `updated <> NULL before` and it raises; an upload touching two or more old
   links can deadlock with it (the backfill locks links in table order with no message lock), and either side may be the
-  victim. Both roll back whole. Nothing but the operator enforces "no upload running". The migration's own header
-  sentence "or is seen whole by it" overstates this.
-- **The timing run (6a) times synthetic rows.** Messages and links are inserted directly with triggers off; the WAL
-  figure is the whole database's during the backfill.
+  victim. Both roll back whole. Nothing but the operator enforces "no upload running". The migration's header says
+  this.
+- **The timing run (6a) times synthetic rows at a quarter of production size.** Messages and links are inserted directly
+  with triggers off; the WAL figure is the whole database's during the backfill; `backfill_ms` and `wal_bytes` also cover
+  the hosted test database's own NULL links (`rows_locked_keepr_test_own`). The x{TIMING_FACTOR} figures are a linear
+  extrapolation, not a measurement at production size.
 - **None of these files has been run.** Their mutations are specified, not yet proven to turn red.
 
 ## Files
