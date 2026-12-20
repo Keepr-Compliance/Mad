@@ -306,6 +306,9 @@ describe('attach_template', () => {
     ['invalid_input (attach_bad_id)', () => A.attach_bad_id, TEMPLATE_TOOL_MESSAGES.attach_invalid_input],
     ['invalid_input (attach_empty_template)', () => A.attach_empty_template, TEMPLATE_TOOL_MESSAGES.attach_invalid_input],
     ['error (TRANSCRIBED, C10_history_fault_all_or_nothing)', () => refusal('error'), TOOL_MESSAGES.unavailable],
+    // busy has its own pending text (T-8); timeout has no attach-specific text, so it takes the shared unavailable text
+    ['busy (TRANSCRIBED, _mcp_refuse code; attach has its own text)', () => refusal('busy'), TEMPLATE_TOOL_MESSAGES.busy],
+    ['timeout (TRANSCRIBED, _mcp_refuse code; no attach text, shared unavailable)', () => refusal('timeout'), TOOL_MESSAGES.unavailable],
   ])('%s is a tool error with its fixed text', async (_l, answer, text) => {
     toolAnswer = clone(answer());
     const r = await call('attach_template', { deal_id: DEAL, template_id: TEMPLATE });
