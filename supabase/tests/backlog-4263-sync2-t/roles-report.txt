@@ -2,7 +2,7 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS (roles.FRAGMENTS read under their block's role) and the
 # erase harness as composed; owners from the migrations up to 20261220130000
-files 853
+files 854
 statements 1216
 wrong_role 0
 migration_wrong_role 0
@@ -1773,33 +1773,33 @@ input c76ba02f3161a750b1fc20446a3cabf0 supabase/tests/backlog-4271-s3a/harness-v
 input 10e3fb6e821d3bb6eba7ebc28bf3217b supabase/tests/backlog-4271-s3a/harness-v4a-c6-second_inserter.sql
 input 34943d09748cc2d24b88054bcf6219d1 supabase/tests/backlog-4271-s3a/harness-v4a-c6-trigger_disabled.sql
 input ec2b52b01b709b5e89b4256b4c7a7a32 supabase/tests/backlog-4271-s3a/harness-v4a-c6-view_not_definer.sql
-input 6055c9dda2c7239f3cf9e94e4d6b4a47 supabase/tests/backlog-4271-s3a/harness-v4a-controls-acclist_days_from_account.sql
-input d3d1949e1b796cc23ab6a47674117df3 supabase/tests/backlog-4271-s3a/harness-v4a-controls-account_level_default_all.sql
-input f29a70b176b2dbdbf2435e808f071c2e supabase/tests/backlog-4271-s3a/harness-v4a-controls-account_not_own.sql
-input 4d8af981538a537384a82c2bec7bd38b supabase/tests/backlog-4271-s3a/harness-v4a-controls-approve_no_checks.sql
-input aa259bac0b30fa187103472b04f1e064 supabase/tests/backlog-4271-s3a/harness-v4a-controls-approve_no_email_eq.sql
-input 51c406c60822639423968d409e67f0a7 supabase/tests/backlog-4271-s3a/harness-v4a-controls-approve_no_gen.sql
-input c9ddf841c173e99be83f8b54ecaff115 supabase/tests/backlog-4271-s3a/harness-v4a-controls-approve_no_level_eq.sql
-input 2d76516271cc0b4f85164ffcb66772cc supabase/tests/backlog-4271-s3a/harness-v4a-controls-approve_no_text_eq.sql
-input e7c6247162ddcd66cdc86bf750395466 supabase/tests/backlog-4271-s3a/harness-v4a-controls-approve_unstamped_ok.sql
-input b11da64d05c1825885d867c01c7a15b0 supabase/tests/backlog-4271-s3a/harness-v4a-controls-ceiling_not_stamped.sql
-input 7fc5a8d3858fba7f96fa849860f081d7 supabase/tests/backlog-4271-s3a/harness-v4a-controls-claim_no_caller_check.sql
-input 61a31ab4c34e324ca424ffdd4e085afe supabase/tests/backlog-4271-s3a/harness-v4a-controls-claim_old_keys.sql
-input 2e22e5affcf1169cacdac4045ae40092 supabase/tests/backlog-4271-s3a/harness-v4a-controls-days_account_email.sql
-input 9ad03c74c791aabab9c65cdb32b57f94 supabase/tests/backlog-4271-s3a/harness-v4a-controls-days_check_dropped.sql
-input df528389ed3148ca4ee970674b81ea90 supabase/tests/backlog-4271-s3a/harness-v4a-controls-days_plain_least.sql
-input 2c1213d8056cfa45b8d830ca110f663c supabase/tests/backlog-4271-s3a/harness-v4a-controls-days_trigger_off.sql
-input e198325f0dd28f155c02c26406c22733 supabase/tests/backlog-4271-s3a/harness-v4a-controls-days_trigger_widen_ok.sql
-input ee958d38d09faa54b37398bd5b105f04 supabase/tests/backlog-4271-s3a/harness-v4a-controls-fix.sql
-input 2ba0058176bf32981cb3eb301eb3b034 supabase/tests/backlog-4271-s3a/harness-v4a-controls-helper_drift_no_switch.sql
-input 81c3476b2f41fd8912e1aa9b0520483e supabase/tests/backlog-4271-s3a/harness-v4a-controls-notice_no_ceiling.sql
-input 10cde775f24c58caedd36defa072a759 supabase/tests/backlog-4271-s3a/harness-v4a-controls-rank_else1.sql
-input 6f52548f24248d12acc18f93ce534bc1 supabase/tests/backlog-4271-s3a/harness-v4a-controls-rank_lower.sql
-input e7fdece0948eef0879cec2557e4d0312 supabase/tests/backlog-4271-s3a/harness-v4a-controls-rank_text_least.sql
-input 03a76c06a4239c9ce4b0ca2eea2cac3f supabase/tests/backlog-4271-s3a/harness-v4a-controls-scope_account_only.sql
-input f8f858b13388c7e0580a6d73028314a5 supabase/tests/backlog-4271-s3a/harness-v4a-controls-scope_no_switch.sql
-input 7d02aae25113bc2db9459b3fa8761bcd supabase/tests/backlog-4271-s3a/harness-v4a-controls-scope_unknown_null.sql
-input fe01d1d8cc64723a31f24535dc756d1d supabase/tests/backlog-4271-s3a/harness-v4a-controls-view_days_swapped.sql
+input 67a799afb70dab35a9871b25d66656a6 supabase/tests/backlog-4271-s3a/harness-v4a-controls-acclist_days_from_account.sql
+input f7cd00533c19b642e580d3afe1e2bec2 supabase/tests/backlog-4271-s3a/harness-v4a-controls-account_level_default_all.sql
+input 5b21413b873d43062a2984a2d71ade7e supabase/tests/backlog-4271-s3a/harness-v4a-controls-account_not_own.sql
+input 3ccf25ab651c013a9ed038f61aa51e9b supabase/tests/backlog-4271-s3a/harness-v4a-controls-approve_no_checks.sql
+input 91a3ff2e4fd6398b4671c603664f2e35 supabase/tests/backlog-4271-s3a/harness-v4a-controls-approve_no_email_eq.sql
+input 81f89107d3975e39b08c760e9a67d3bc supabase/tests/backlog-4271-s3a/harness-v4a-controls-approve_no_gen.sql
+input fc15bae758fa4ee47f0305b92acd2b8e supabase/tests/backlog-4271-s3a/harness-v4a-controls-approve_no_level_eq.sql
+input dbe1dec6aff67689b59a08122bb16c49 supabase/tests/backlog-4271-s3a/harness-v4a-controls-approve_no_text_eq.sql
+input 0cc276a225c7ea184e03a76fec428264 supabase/tests/backlog-4271-s3a/harness-v4a-controls-approve_unstamped_ok.sql
+input 363c27b936ef9c48e5f57f3013c363b1 supabase/tests/backlog-4271-s3a/harness-v4a-controls-ceiling_not_stamped.sql
+input bccd0c9a334dfc59b6be09b40de309a2 supabase/tests/backlog-4271-s3a/harness-v4a-controls-claim_no_caller_check.sql
+input f590726cb197f27afcbf99b71f6224fb supabase/tests/backlog-4271-s3a/harness-v4a-controls-claim_old_keys.sql
+input 9b5483ed958952ace7ab2d405b8bbd95 supabase/tests/backlog-4271-s3a/harness-v4a-controls-days_account_email.sql
+input 7dea9198807a3b6506859b861c6d48f0 supabase/tests/backlog-4271-s3a/harness-v4a-controls-days_check_dropped.sql
+input b754f749cf8b718509d89c3eccd0284b supabase/tests/backlog-4271-s3a/harness-v4a-controls-days_plain_least.sql
+input f9d5357f1ad98d1db289d3b692a5e9df supabase/tests/backlog-4271-s3a/harness-v4a-controls-days_trigger_off.sql
+input a42f24cdafaee6f13137e159a61e4c02 supabase/tests/backlog-4271-s3a/harness-v4a-controls-days_trigger_widen_ok.sql
+input afde52db52b07c75de1be35e413ea08b supabase/tests/backlog-4271-s3a/harness-v4a-controls-fix.sql
+input 055bb141cf1f1cc33812a243ffd2ac90 supabase/tests/backlog-4271-s3a/harness-v4a-controls-helper_drift_no_switch.sql
+input 0f054865d80dfc7c3e283da008bea880 supabase/tests/backlog-4271-s3a/harness-v4a-controls-notice_no_ceiling.sql
+input 94e24756d144bec7fe250a604c64533e supabase/tests/backlog-4271-s3a/harness-v4a-controls-rank_else1.sql
+input 2b4b21da793a4b9805e234c065d24c5c supabase/tests/backlog-4271-s3a/harness-v4a-controls-rank_lower.sql
+input cf44a3cc030310dd875a2e6f64557234 supabase/tests/backlog-4271-s3a/harness-v4a-controls-rank_text_least.sql
+input dbc2b8ff2bfd54f024898e8df8611a05 supabase/tests/backlog-4271-s3a/harness-v4a-controls-scope_account_only.sql
+input 9e256dbe0c038d43d634fac49ffbde78 supabase/tests/backlog-4271-s3a/harness-v4a-controls-scope_no_switch.sql
+input d9de5ac6fa240e9f72c4b5bcc8cb4f1c supabase/tests/backlog-4271-s3a/harness-v4a-controls-scope_unknown_null.sql
+input d6efc36096ac362e9eb662f78aeb5345 supabase/tests/backlog-4271-s3a/harness-v4a-controls-view_days_swapped.sql
 input 9a77f5615f70c6e3634d815892979a26 supabase/tests/backlog-4271-s3a/harness-v4a-prebuild.sql
 input 88a761c9fc6888b89b1309d832b308ce supabase/tests/backlog-4271-s3a/harness-v4a-r0.sql
 input 298c2d4f51cf6212f6c3a0638884c657 supabase/tests/backlog-4271-s3a/harness-v4a-rollback-3b-first.sql
@@ -1902,14 +1902,15 @@ input 94089b1692478c58645d2035376fbc9f supabase/tests/backlog-4271-sw/rollback-2
 input cf0c5cfb782bf5757605ed6081016f79 supabase/tests/backlog-4271-sw/rollback-20261220120000.sql
 input c3614d52e117e4c2ff91c75fe7b38011 supabase/tests/backlog-4271-sw/rollback-20261220130000.sql
 input e08f3103f07a935d63829969f03970db supabase/tests/backlog-4271-sw/two-session/dw4-pre.sql
-input ea5b8e7714e3c3d53c6c101765a5695f supabase/tests/backlog-4271-sw/two-session/dw4-s1-c.sql
-input 8174d8646c1198f1d7d8eb5ecbbd01c3 supabase/tests/backlog-4271-sw/two-session/dw4-s1-m.sql
-input a7945f9be48aee5234960c0b8b78534b supabase/tests/backlog-4271-sw/two-session/dw4-s1-p.sql
-input 8a86d1d4a1c58c87d94ccc056f2c6013 supabase/tests/backlog-4271-sw/two-session/dw4-s2-c.sql
-input 247b3ba6bcf6eee5c0cf6c8056ba77f0 supabase/tests/backlog-4271-sw/two-session/dw4-s2-m.sql
-input d4528ee61c996287c20a1259a2d13d32 supabase/tests/backlog-4271-sw/two-session/dw4-s2-p.sql
+input 97bd1d5292be99dbbc97e11d876b7e34 supabase/tests/backlog-4271-sw/two-session/dw4-s1-c.sql
+input 3255623fdee1815b7463faedf78da901 supabase/tests/backlog-4271-sw/two-session/dw4-s1-m.sql
+input 1ec3b700463f8ffa2b47a6fae96370bb supabase/tests/backlog-4271-sw/two-session/dw4-s1-p.sql
+input e35f2d3777e0146b1a046b04992b9d15 supabase/tests/backlog-4271-sw/two-session/dw4-s1-pn.sql
+input 320dacaf08bf2abd12ca321be24d5054 supabase/tests/backlog-4271-sw/two-session/dw4-s2-c.sql
+input 728b77371f976c12103e619613976111 supabase/tests/backlog-4271-sw/two-session/dw4-s2-m.sql
+input 910c0463963903223610fd92057b22e1 supabase/tests/backlog-4271-sw/two-session/dw4-s2-p.sql
 input c64ca7171fff4dd3cf9b7522db52a3c8 supabase/tests/backlog-4271-sw/two-session/dw4-setup.sql
-input 9a6077aeb87573d79d3dae43799e7ca5 supabase/tests/backlog-4271-sw/two-session/dw4-teardown.sql
+input 765947a29b500905655442421e8ff375 supabase/tests/backlog-4271-sw/two-session/dw4-teardown.sql
 input 1977835f02b92a5d0cf6ed856b48ef0f supabase/tests/backlog-4271-w/harness-wr-controls-1.sql
 input bab2498ef97c853609a35a84a68b2deb supabase/tests/backlog-4271-w/harness-wr-controls-2.sql
 input 9a0747f2b6fd67bd2746f044380bbe81 supabase/tests/backlog-4271-w/harness-wr-controls-3.sql
