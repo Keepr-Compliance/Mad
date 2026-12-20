@@ -202,6 +202,43 @@ export const ARG_TEXT = {
 } as const;
 
 /** Descriptions of result properties (in the declared output schemas). */
+/**
+ * The team tools (BACKLOG-4276): listed only for a connection granted 'mcp:team' (mcp_team_access answers team true).
+ * Every text here is a draft waiting for the owner's approval (lib/wording/pendingWording.ts, TEAM-*).
+ */
+export const TEAM_TOOL_TEXT = {
+  list_team_brokerages: { name: 'list_team_brokerages', title: PENDING_WORDING.team_title_brokerages.text, description: PENDING_WORDING.team_desc_brokerages.text },
+  list_team_submissions: { name: 'list_team_submissions', title: PENDING_WORDING.team_title_submissions.text, description: PENDING_WORDING.team_desc_submissions.text },
+  get_team_submission: { name: 'get_team_submission', title: PENDING_WORDING.team_title_submission.text, description: PENDING_WORDING.team_desc_submission.text },
+  list_missing_items: { name: 'list_missing_items', title: PENDING_WORDING.team_title_missing.text, description: PENDING_WORDING.team_desc_missing.text },
+  team_report: { name: 'team_report', title: PENDING_WORDING.team_title_report.text, description: PENDING_WORDING.team_desc_report.text },
+} as const;
+
+export const TEAM_ARG_TEXT = {
+  organization_id: PENDING_WORDING.team_arg_organization_id.text,
+  statuses: PENDING_WORDING.team_arg_statuses.text,
+  missing_statuses: PENDING_WORDING.team_arg_missing_statuses.text,
+  agent_ids: PENDING_WORDING.team_arg_agent_ids.text,
+  from: PENDING_WORDING.team_arg_from.text,
+  to: PENDING_WORDING.team_arg_to.text,
+  sort: PENDING_WORDING.team_arg_sort.text,
+  cursor: PENDING_WORDING.team_arg_cursor.text,
+  submission_id: PENDING_WORDING.team_arg_submission_id.text,
+} as const;
+
+/** Error texts of the team tools where the shared ones speak of Keepr Cloud, deals or templates. Fixed; never database text. */
+export const TEAM_TOOL_MESSAGES = {
+  not_entitled: PENDING_WORDING.team_msg_not_entitled.text,
+  not_found: PENDING_WORDING.team_msg_not_found.text,
+  invalid_input: PENDING_WORDING.team_msg_invalid_input.text,
+  too_large: PENDING_WORDING.team_msg_too_large.text,
+  reconnect_needed: PENDING_WORDING.team_msg_reconnect_needed.text,
+  choose_brokerage: PENDING_WORDING.team_msg_choose_brokerage.text,
+} as const;
+
+/** The instructions of a team connection: replaces every personal paragraph (it lists no personal tool). */
+export const TEAM_INSTRUCTIONS = PENDING_WORDING.team_instructions.text;
+
 export const RESULT_TEXT = {
   checklists: 'At most 30 checklists, in their order on the deal.',
   items_total: 'Every live item on the deal, in all its checklists, including checklists beyond the first 30.',

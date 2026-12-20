@@ -149,14 +149,16 @@ describe('mcp_authorize_view answer keys (BACKLOG-4271)', () => {
 // ---------------------------------------------------------------------------
 
 const CLAIM_NEW = { ...claimRow7(), message_scope_max: 'all', message_text_days: 90, message_email_days: 30 };
+/** BACKLOG-4276 PR-3 (migration 20261220170000, KEYS:claim): one more key, team (the connection was granted 'mcp:team'). */
+const CLAIM_TEAM = { ...CLAIM_NEW, team: true };
 
 describe('ai_app_notice_claim answer keys (BACKLOG-4271)', () => {
   const { file, body } = newestDefinition('ai_app_notice_claim');
   const keys = objectKeys(body, /jsonb_build_object\(\s*'id'/);
 
-  it('positive: the newest definition is 20261220100000 and its element keys are the new 10', () => {
-    expect(file >= '20261220100000').toBe(true);
-    expect([...keys].sort()).toEqual(sortObj(CLAIM_NEW));
+  it('positive: the newest definition is 20261220170000 (BACKLOG-4276 PR-3) and its element keys are the 10 plus team', () => {
+    expect(file >= '20261220170000').toBe(true);
+    expect([...keys].sort()).toEqual(sortObj(CLAIM_TEAM));
   });
 
   it.each([
@@ -166,6 +168,8 @@ describe('ai_app_notice_claim answer keys (BACKLOG-4271)', () => {
     ['new: 10 keys (people, no windows)', [{ ...CLAIM_NEW, message_scope_max: 'people', message_text_days: null, message_email_days: null }]],
     ['new: 10 keys (deal, no windows)', [{ ...CLAIM_NEW, message_scope_max: 'deal', message_text_days: null, message_email_days: null }]],
     ['old and new in one answer', [claimRow7(), CLAIM_NEW]],
+    ['with team (true)', [CLAIM_TEAM]],
+    ['with team (false)', [{ ...CLAIM_TEAM, team: false }]],
     ['empty', []],
   ])('accepted: %s', (_n, answer) => {
     expect(parseClaimAnswer(answer)).toEqual(answer);
@@ -181,6 +185,10 @@ describe('ai_app_notice_claim answer keys (BACKLOG-4271)', () => {
     ['text window 0', [{ ...CLAIM_NEW, message_text_days: 0 }]],
     ['email window 367', [{ ...CLAIM_NEW, message_email_days: 367 }]],
     ['text window a string', [{ ...CLAIM_NEW, message_text_days: '90' }]],
+    ['team not a boolean', [{ ...CLAIM_TEAM, team: 'true' }]],
+    ['team null', [{ ...CLAIM_TEAM, team: null }]],
+    ['team plus an unknown key', [{ ...CLAIM_TEAM, extra: 1 }]],
+    ['team without the three consent keys', [{ ...claimRow7(), team: true }]],
   ])('refused (null): %s', (_n, answer) => {
     expect(parseClaimAnswer(answer)).toBeNull();
   });

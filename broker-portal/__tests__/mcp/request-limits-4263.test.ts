@@ -107,8 +107,9 @@ beforeEach(() => {
     const answer = dbAnswer(fn, args);
     if (deferAccess && fn === 'mcp_check_access') await new Promise<void>((resolve) => deferredAccess.push(resolve));
     if (deferWrite && fn === 'mcp_write_access') await new Promise<void>((resolve) => deferredWrite.push(resolve));
-    // the per-request access answers are not deferred (BACKLOG-4284 adds mcp_template_access); tools and data are
-    if (deferTools && !['mcp_check_access', 'mcp_write_access', 'mcp_message_access', 'mcp_template_access'].includes(fn)) {
+    // the per-request access answers are not deferred (BACKLOG-4284 adds mcp_template_access, BACKLOG-4276 PR-3
+    // mcp_team_access); tools and data are
+    if (deferTools && !['mcp_check_access', 'mcp_write_access', 'mcp_message_access', 'mcp_template_access', 'mcp_team_access'].includes(fn)) {
       await new Promise<void>((resolve) => deferred.push(resolve));
     }
     return answer;

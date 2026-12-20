@@ -32,7 +32,7 @@ import {
 import { oauthConfig } from '@/lib/mcp/oauth/config';
 import { digest } from '@/lib/mcp/oauth/crypto';
 import { dbCode, errorNameTag, logOutcome, type Outcome } from '@/lib/mcp/oauth/log';
-import { checkAccess, messageAccess, templateAccess, writeAccess } from '@/lib/mcp/oauth/rpc';
+import { checkAccess, messageAccess, teamAccess, templateAccess, writeAccess } from '@/lib/mcp/oauth/rpc';
 import { isCredential } from '@/lib/mcp/oauth/validate';
 import { isOriginAllowed } from '@/lib/mcp/origin';
 import { admitKnownMcpRequest, admitMcpRequest, MCP_BATCH_LIMIT, type Refusal } from '@/lib/mcp/rateLimit';
@@ -44,7 +44,7 @@ import {
   mcpRateLimited,
   readMcpBody,
 } from '@/lib/mcp/requestLimits';
-import { getMcpHandler } from '@/lib/mcp/server';
+import { getMcpHandler, scopesFor } from '@/lib/mcp/server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -120,12 +120,22 @@ export async function POST(req: Request): Promise<Response> {
     // BACKLOG-4284: whether it may use the checklist template tools (mcp_template_access), the third call beside them.
     // Only exactly {ok:true, templates:true} is true; a failure, a refusal, an older database or any other answer lists
     // neither template tool and changes nothing else.
+    // BACKLOG-4276 PR-3: whether the connection was granted 'mcp:team' (mcp_team_access), the fourth call beside them.
+    // Only exactly {ok:true, team:true} makes it a team connection (team tools only, lib/mcp/server.ts isTeamOf); a
+    // failure, a refusal or an older database is personal, and the database refuses every personal tool for a team
+    // connection. A team connection is never treated as able to write, read messages or use templates here.
     const args = { secret: cfg.secret, atDigest, resource: cfg.resource };
-    const [wa, ma, ta] = await Promise.all([writeAccess(cfg, args), messageAccess(cfg, args), templateAccess(cfg, args)]);
-    const canWrite = wa.kind === 'ok' && wa.write === true;
-    const canReadMessages = ma.kind === 'ok' && ma.messages === true;
-    const canUseTemplates = ta.kind === 'ok' && ta.templates === true;
-    const authInfo = { token: '', clientId: '', scopes: ['mcp:read'], extra: { atDigest, canWrite, canReadMessages, canUseTemplates } };
+    const [wa, ma, ta, tm] = await Promise.all([
+      writeAccess(cfg, args),
+      messageAccess(cfg, args),
+      templateAccess(cfg, args),
+      teamAccess(cfg, args),
+    ]);
+    const team = tm.kind === 'ok' && tm.team === true;
+    const canWrite = !team && wa.kind === 'ok' && wa.write === true;
+    const canReadMessages = !team && ma.kind === 'ok' && ma.messages === true;
+    const canUseTemplates = !team && ta.kind === 'ok' && ta.templates === true;
+    const authInfo = { token: '', clientId: '', scopes: scopesFor(team, canWrite), extra: { atDigest, canWrite, canReadMessages, canUseTemplates, team } };
     // The SDK answers with a streamed body while the tools still run, so the in-flight slot ends with that body,
     // not when fetch returns.
     const res =
