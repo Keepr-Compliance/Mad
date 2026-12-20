@@ -430,13 +430,13 @@ DO_TAGS = {'20261118100000': ('$chk4263$',), '20261118110000': ('$precheck4263$'
            '20261209110000': ('$pre4271s3b$', '$post4271s3b$'),
            # 20261210100000 (BACKLOG-4268 PR-1): pre-check (the three claim and three done bodies, ledger, objects absent), post-check
            '20261210100000': ('$pre4268$', '$post4268$'),
-           # 20261210110000 (BACKLOG-4271 S3-B part 1, V_4a): pre-check (the five
-           # replaced bodies, 20261209110000, objects absent, no ceiling-all connection), post-check
-           '20261210110000': ('$pre4271v4a$', '$post4271v4a$'),
            # 20261217100000 (BACKLOG-4284 PR-1): pre-check (ledger, objects absent, the tool CHECK), the tool CHECK's drop, post-check
            '20261217100000': ('$pre4284$', '$chk4284$', '$post4284$'),
            # 20261217110000 (BACKLOG-4284 PR-2): pre-check (the three replaced bodies, the template functions, objects absent), post-check
-           '20261217110000': ('$pre4284w$', '$post4284w$')}
+           '20261217110000': ('$pre4284w$', '$post4284w$'),
+           # 20261220100000 (BACKLOG-4271 S3-B part 1, V_4a): pre-check (the five replaced bodies, 20261209110000, objects
+           # absent, no ceiling-all connection), post-check
+           '20261220100000': ('$pre4271v4a$', '$post4271v4a$')}
 # data values a migration sets and its post-check pins (one row of a settings table; no personal data): version -> [(name, value)]
 DATA_SET = {'20261123150000': [('mcp_settings.notice_version', '2')],
             # BACKLOG-4266: the notice row the exchange must write passes the notice table's provider CHECK for every
@@ -1113,7 +1113,7 @@ PREDICTED_CHECKDEF.update({
     'cloud_messages.cloud_messages_scope_version_ck': 'CHECK ((scope_version >= 0))',
     'cloud_messages.cloud_messages_scope_all_ck': "CHECK (((scope_reason <> 'all'::text) OR ((scope_written_at IS NOT NULL) AND (scope_content_hash IS NOT NULL))))",
 })
-# 20261210110000 (BACKLOG-4271 S3-B part 1, V_4a; version a PLACEHOLDER): NOT measured. The deparsed forms of the same
+# 20261220100000 (BACKLOG-4271 S3-B part 1, V_4a): NOT measured. The deparsed forms of the same
 # shapes measured above (IN as mcp_connections_message_scope_max_ck, BETWEEN as cloud_autosave_settings_scope_text_days_ck,
 # an OR of AND lists as cloud_autosave_settings_scope_all_ck); report only
 _V4A_OR3 = ("CHECK ((((message_scope_shown IS NULL) AND (message_text_days_shown IS NULL) AND (message_email_days_shown IS NULL) "
@@ -1374,12 +1374,13 @@ FINAL_KEYS = final_keys(TEN_VERSIONS, FINAL)
 # pinned here (and in expected.json) and the generator stops if it would write them differently.
 NAMED_FINALS = [('final-249', '20261123180000'), ('final-m1', '20261203100000'), ('final-m2', '20261203110000'),
                 ('final-4273r', '20261207100000'), ('final-s3a1', '20261209100000'), ('final-s3a2', '20261209110000'),
-                ('final-4268', '20261210100000'), ('final-s3b1', '20261210110000'), ('final-4284r', '20261217100000'), ('final-4284w', '20261217110000')]
+                ('final-4268', '20261210100000'), ('final-4284r', '20261217100000'), ('final-4284w', '20261217110000'),
+                ('final-s3b1', '20261220100000')]
 FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45895b40c95b8f7524e047f',
           'final-m1': '53e349bb6303df75e7f900291de287b6', 'final-m2': 'a57eb4d59ec1b591e9e79f00b247188f',
           'final-4273r': '56a66fc967dd610b9b32d32f069efddf', 'final-s3a1': '4099e0084fa460f38d8e52c3dc2f5716',
           'final-s3a2': '9df1362dbb368a7626509de6663341b9', 'final-4268': '5d92fe7a58188dc60198d71af9fb3e16',
-          'final-4284r': 'b4f1acf6b2e1a19532f44844a4c986cf'}
+          'final-4284r': 'b4f1acf6b2e1a19532f44844a4c986cf', 'final-4284w': 'cef2c597ef44a9e156dc0c998cc7cc33'}
 FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final-m1.', 'final-m2': 'the named final final-m2.',
               'final-4273r': 'the named final final-4273r.', 'final-s3a1': 'the named final final-s3a1.',
               'final-s3a2': 'the named final final-s3a2.', 'final-4268': 'the named final final-4268.', 'final-s3b1': 'the named final final-s3b1.',

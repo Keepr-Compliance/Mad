@@ -117,9 +117,9 @@ const CASES: Array<{
   },
   {
     // BACKLOG-4271 S3-B part 1 (V_4a): the version is a PLACEHOLDER until claimed (re-stamp with it)
-    migration: 'supabase/migrations/20261210110000_backlog_4271_message_consent.sql',
-    apply: 'supabase/tests/backlog-4271-s3a/apply-20261210110000.sql',
-    version: '20261210110000',
+    migration: 'supabase/migrations/20261220100000_backlog_4271_message_consent.sql',
+    apply: 'supabase/tests/backlog-4271-s3a/apply-20261220100000.sql',
+    version: '20261220100000',
     name: 'backlog_4271_message_consent',
   },
 ];

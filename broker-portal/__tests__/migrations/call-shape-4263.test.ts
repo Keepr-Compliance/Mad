@@ -582,8 +582,8 @@ describe('BACKLOG-4263 call shape', () => {
     'harness-s3b-rollback-rows.sql': 'rolled_back',
     'harness-s3b-rollback.sql': 'rolled_back',
     'rollback-20261209110000.sql': 'commits',
-    // S3-B part 1 (migration 20261210110000, a placeholder version until claimed; gen4a.py)
-    'apply-20261210110000.sql': 'commits',
+    // S3-B part 1 (migration 20261220100000, a placeholder version until claimed; gen4a.py)
+    'apply-20261220100000.sql': 'commits',
     'harness-v4a-c6-account_authenticated.sql': 'rolled_back',
     'harness-v4a-c6-account_of_mcp_reader.sql': 'rolled_back',
     'harness-v4a-c6-clean.sql': 'rolled_back',
@@ -629,7 +629,7 @@ describe('BACKLOG-4263 call shape', () => {
     'harness-v4a-rollback-order.sql': 'rolled_back',
     'harness-v4a-rollback-v4b-applied.sql': 'rolled_back',
     'harness-v4a-rollback.sql': 'rolled_back',
-    'rollback-20261210110000.sql': 'commits',
+    'rollback-20261220100000.sql': 'commits',
   };
   const S3A_4271_TS: Record<string, string> = {
     'ts-lower-vs-off-s1.sql': 'commits',

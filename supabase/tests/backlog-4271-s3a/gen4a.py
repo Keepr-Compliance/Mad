@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """BACKLOG-4271 step 3, S3-B PR-B1: migration V_4a "message consent" and its staged controls.
 
-VERSION 20261210110000 IS A PLACEHOLDER (not claimed). It is re-stamped when the version is claimed (see RESTAMP below).
+VERSION 20261220100000 (claimed; it replaces the retired placeholder 20261210110000). ai_app_notice_claim is taken from
+BACKLOG-4268's 20261210100000 (see RESTAMP below).
 
 Writes, from lib/v4a-ddl.sql, lib/v4a-functions.sql and the five statements it replaces:
 
@@ -9,7 +10,7 @@ Writes, from lib/v4a-ddl.sql, lib/v4a-functions.sql and the five statements it r
   apply-<V>.sql                 the migration text unchanged, then its ledger row (one call)
   rollback-<V>.sql              the five replaced statements back byte for byte; new objects dropped
   harness-v4a-*.sql             the staged controls (each ends in RAISE: nothing persists). Each runs the apply texts of
-                                20261209100000 and 20261209110000 first
+                                20261209100000, 20261209110000 and 20261210100000 (BACKLOG-4268) first
   two-session/tv4a-*.sql        the two-session pairs (dry-run database only; setup and teardown COMMIT)
   README-v4a.md
 
@@ -38,18 +39,18 @@ md5, rd, lit, once = A.md5, A.rd, A.lit, A.once
 REL, REPO, HERE = A.REL, A.REPO, A.HERE
 
 # ------------------------------------------------------------------------------------------------ placeholders (RESTAMP)
-# The version is NOT CLAIMED. Claim it through 247 after PR 3714 and BACKLOG-4268 PR-1 merge; then change V (and V_B if
-# V_4b's proposal moves), regenerate, and re-pin NOTICE_CLAIM_PIN. gen3b.py's V4A_DEPENDENT must equal V.
-V = '20261210110000'
+# The version is claimed (20261220100000; the placeholder 20261210110000 is retired: no file carries it). It applies after
+# BACKLOG-4284's 20261217100000 and 20261217110000. gen3b.py's V4A_DEPENDENT must equal V.
+V = '20261220100000'
 V_PLACEHOLDER = '20261210110000'
 V_B = '20261210120000'           # V_4b's proposed version: V_4a's rollback refuses while it is applied (also by object)
 NAME = 'backlog_4271_message_consent'
 MIG = f'supabase/migrations/{V}_{NAME}.sql'
-# ai_app_notice_claim: the body V_4a replaces. Today's live body is M2's (20261203110000, pinned in
-# backlog-4263-prod/postcheck-20261203110000.sql). RE-PIN AT 4268 PR-1'S MERGED BODY (its 20261210100000 replaces the
-# claim): set NOTICE_CLAIM_SRC to that migration, NOTICE_CLAIM_PIN to its md5(prosrc), adjust CLAIM_EDITS' anchors.
-NOTICE_CLAIM_SRC = 'supabase/migrations/20261203110000_backlog_4271_message_readers.sql'
-NOTICE_CLAIM_PIN = '3afa9732c3215251ec292b1cf67b70a2'
+# ai_app_notice_claim: the body V_4a replaces is BACKLOG-4268's (20261210100000 replaced M2's 3afa9732 with the retry
+# policy). NOTICE_CLAIM_PIN is that body's md5(prosrc), the value 4268's own post-check pins; CLAIM_EDITS are applied to
+# that body (an anchor miss raises), so 4268's retry policy is carried through, never dropped.
+NOTICE_CLAIM_SRC = 'supabase/migrations/20261210100000_backlog_4268_notice_retry.sql'
+NOTICE_CLAIM_PIN = '4fbeead18575fcfe0f9cf116f469ed85'
 NOTICE_CLAIM_PIN_TODAY = '3afa9732c3215251ec292b1cf67b70a2'   # the placeholder: --release fails while the pin equals it
 assert B.V4A_DEPENDENT == V, ('gen3b.py refuses the rollback of 20261209110000 while another version is applied', B.V4A_DEPENDENT, V)
 
@@ -117,6 +118,7 @@ for _sig, (_p, _h, _t) in SRC.items():
     _n = _h.split('public.')[1].rstrip('(')
     _later = [f for f in sorted(os.listdir(os.path.join(REPO, 'supabase/migrations')))
               if f > os.path.basename(_p) and f != os.path.basename(MIG) and f'FUNCTION public.{_n}(' in rd('supabase/migrations/' + f)]
+    # CN-4: every migration this one applies after (4284's 20261217100000 and 20261217110000 included) leaves the five alone
     assert _later == [], ('a later migration replaces', _n, _later)
 
 LOCK_BLOCK = """  -- BACKLOG-4271 S3-B: the person's settings row FOR SHARE before the request row (the level setter and the turn-off
@@ -496,11 +498,10 @@ DELETE FROM supabase_migrations.schema_migrations WHERE version = '{V}';
 
 # ------------------------------------------------------------------------------------------------ staged controls
 APPLY_A, APPLY_B = A.APPLY, B.APPLY
-# RE-STAMP (with the claim pin): BACKLOG-4268 PR-1's apply and rollback texts. After the re-pin every stage applies 4268
-# between 20261209110000 and this migration (its pre-check needs 4268's claim body), and part B rolls it back between
-# this migration and 20261209110000. Empty while the pin is today's M2 body.
-APPLY_4268 = ''
-ROLLBACK_4268 = ''
+# BACKLOG-4268 PR-1's apply and rollback texts: every stage applies 4268 between 20261209110000 and this migration (its
+# pre-check needs 4268's claim body), and the rollback stages roll it back between this migration and 20261209110000.
+APPLY_4268 = rd('supabase/tests/backlog-4268/apply-20261210100000.sql')
+ROLLBACK_4268 = rd('supabase/tests/backlog-4268/rollback-20261210100000.sql')
 APPLY_AB = APPLY_A + '\n' + APPLY_B + '\n' + APPLY_4268
 E = 'fx4271v4a-'
 
@@ -510,7 +511,7 @@ def head(stage, what, commits=False):
             + ("-- DRY-RUN DATABASE ONLY. ONE call that COMMITS (see the line below).\n" if commits else
                "-- DRY-RUN DATABASE ONLY. ONE call that ends in RAISE: the transaction rolls back and nothing persists.\n"
                "-- An answer that is not an error COMMITTED: stop and report.\n")
-            + f"-- VERSION {V} IS A PLACEHOLDER (not claimed).\n-- Read with: gen4a.py report <answer> {stage}\n-- {what}\n"
+            + f"-- Read with: gen4a.py report <answer> {stage}\n-- {what}\n"
             + A.GUARD.replace('harness-s3a refuses', 'harness-v4a refuses').replace('$guard4271s3a$', '$guard4271v4a$'))
 
 
@@ -975,7 +976,7 @@ BUILD = md5(BASE + ''.join(UNITS))
 
 def controls(mode):
     mut = mutant_block(mode) if mode in MUTANTS else ''
-    what = ('the apply texts of 20261209100000 and 20261209110000, the fixture (old approval path), this migration, its '
+    what = ('the apply texts of 20261209100000, 20261209110000 and 20261210100000, the fixture (old approval path), this migration, its '
             'fixture, units' + ('' if mode == 'fix' else f', mutant {mode}'))
     return (head(f'controls-{mode}', what) + BASE + mut
             + "DO $units$\nDECLARE res jsonb := '{}'::jsonb;\nBEGIN\n" + ''.join(UNITS)
@@ -1048,14 +1049,14 @@ INSERT INTO supabase_migrations.schema_migrations (version, name, statements) VA
 """
 NOT_REFUSED = "DO $nr$ BEGIN RAISE EXCEPTION 'S4A_ROLLBACK_NOT_REFUSED the rollback above was not refused (rolled back here)'; END $nr$;\n"
 RB_STAGES = {
-    'rollback': ('apply 20261209100000, 20261209110000 and this migration, roll this one back, read', APPLY_AB + '\n' + APPLY + '\n' + ROLLBACK + '\n' + RB_READ),
-    'rollback-order': ('apply all three, roll back this one, then 20261209110000, then 20261209100000, read',
+    'rollback': ('apply 20261209100000, 20261209110000, 20261210100000 and this migration, roll this one back, read', APPLY_AB + '\n' + APPLY + '\n' + ROLLBACK + '\n' + RB_READ),
+    'rollback-order': ('apply all four, roll back this one, then 20261210100000, then 20261209110000, then 20261209100000, read',
                        APPLY_AB + '\n' + APPLY + '\n' + ROLLBACK + '\n' + ROLLBACK_4268 + '\n' + B.ROLLBACK + '\n' + A.ROLLBACK + '\n' + RB_READ),
     'rollback-alone': ('this rollback on a database without this migration: refused before a new column is named', APPLY_AB + '\n' + ROLLBACK + '\n' + NOT_REFUSED),
-    'rollback-all-conn': ('apply all three, a ceiling-all connection, this rollback: refused',
+    'rollback-all-conn': ('apply all four, a ceiling-all connection, this rollback: refused',
                           rd(A.HELPERS) + APPLY_AB + '\n' + A.FIXTURE + APPLY + '\n' + PLANT_ALL + ROLLBACK + '\n' + NOT_REFUSED),
-    'rollback-v4b-applied': (f'apply all three, the ledger row of {V_B}, this rollback: refused', APPLY_AB + '\n' + APPLY + '\n' + PLANT_V4B + ROLLBACK + '\n' + NOT_REFUSED),
-    'rollback-3b-first': ('apply all three, then the rollback of 20261209110000: refused while this one is applied (the LOUD byte change)',
+    'rollback-v4b-applied': (f'apply all four, the ledger row of {V_B}, this rollback: refused', APPLY_AB + '\n' + APPLY + '\n' + PLANT_V4B + ROLLBACK + '\n' + NOT_REFUSED),
+    'rollback-3b-first': ('apply all four, then the rollback of 20261209110000: refused while this one is applied (the LOUD byte change)',
                           APPLY_AB + '\n' + APPLY + '\n' + B.ROLLBACK + '\n' + NOT_REFUSED),
 }
 RB_EXPECT = {'rollback-alone': '_mcp_scope_rank missing', 'rollback-all-conn': 'a connection with ceiling all exists',
@@ -1115,7 +1116,7 @@ PREBUILD_GATE = ['ceil4_norearm', 'ceil4_rearm']
 PREBUILD_PRED = {'ceil4_norearm': 'request_invalid', 'ceil4_rearm': 'ok', 'old_reads_messages': True, 'old_ceiling': 'deal', 'level_function': False}
 
 # ------------------------------------------------------------------------------------------------ two-session pairs
-# A committed fixture (tv4a-setup, run in the committing sitting with all three migrations applied): one race owner R
+# A committed fixture (tv4a-setup, run in the committing sitting with all four migrations applied): one race owner R
 # with Keepr Cloud on at level 'all' 46/46, one OAuth client, request QA viewed and stamped (known nonce), requests QV,
 # QV2 pending and unclaimed. mcp_settings.enabled / connect_requires_cloud on for the sitting (prior values kept on the
 # race user, restored by tv4a-teardown). Each rolled-back pair: session 1 calls and holds its transaction until it sees a
@@ -1130,7 +1131,7 @@ assert len(RACE_CLIENT) == 28 and all(len(v) == 22 for v in RACE_REQ.values()) a
 RACE_NONCE = 'fx4271v4a-race-nonce'
 RACE_BIND = "sha256(convert_to('fx4271v4a-race-bind', 'UTF8'))"
 _RUID = f"(SELECT u.id FROM auth.users u WHERE u.email = '{RACE_EMAIL}')"
-TS_SETUP = (head('tv4a-setup', 'two-session setup (needs 20261209100000, 20261209110000 and this migration COMMITTED): COMMITS the race owner, its '
+TS_SETUP = (head('tv4a-setup', 'two-session setup (needs 20261209100000, 20261209110000, 20261210100000 and this migration COMMITTED): COMMITS the race owner, its '
                  'settings at level all, one OAuth client, three requests; mcp_settings enabled and connect_requires_cloud off for the sitting '
                  '(prior values kept on the race user)', commits=True)
             + rd(A.HELPERS) + A.FIXTURE.split('DO $fx$')[0] + f"""DO $tsfx$
@@ -1465,8 +1466,13 @@ def report(raw, stage, fix_raw=None):
         if st != 'P0001' or not text.startswith('S4A_ROLLBACK {'):
             return False, f'NOT OK {stage}: {st} {text[:240]}'
         r = json.loads(text[len('S4A_ROLLBACK '):])
-        ledger = ['20261209100000', '20261209110000'] if stage == 'rollback' else None
-        ok = (all(r.get(n) == OLD_MD5[FN[n][0]] for n in FN if FN[n][0] in OLD) and r.get('new') == 0 and r.get('columns') is False
+        # 'rollback' undoes this migration only (4268 stays applied); 'rollback-order' then undoes 4268, 20261209110000 and
+        # 20261209100000, so the claim is back at the body 4268 replaced
+        ledger = ['20261209100000', '20261209110000', '20261210100000'] if stage == 'rollback' else None
+        want = {n: OLD_MD5[FN[n][0]] for n in FN if FN[n][0] in OLD}
+        if stage == 'rollback-order':
+            want['ai_app_notice_claim'] = CLAIM_BEFORE_4268
+        ok = (all(r.get(n) == w for n, w in want.items()) and r.get('new') == 0 and r.get('columns') is False
               and r.get('v3b') is (stage == 'rollback') and r.get('ledger') == ledger)
         return ok, (f'OK {stage}' if ok else f'NOT OK {stage}: {r}')
     if stage in RB_EXPECT:
@@ -1480,8 +1486,10 @@ def report(raw, stage, fix_raw=None):
 def readme():
     return f"""# V_4a "message consent" — harness (generated by gen4a.py; do not hand-edit)
 
-**VERSION {V} IS A PLACEHOLDER — NOT CLAIMED.** `gen4a.py check --release` fails until it is claimed and
-`ai_app_notice_claim` is re-pinned at BACKLOG-4268 PR-1's merged body.
+Version {V} (claimed; the placeholder {V_PLACEHOLDER} is retired). It replaces `ai_app_notice_claim` as BACKLOG-4268's
+20261210100000 left it (body md5 {NOTICE_CLAIM_PIN}), keeping 4268's retry policy; its rollback puts that body back.
+Every stage applies 20261209100000, 20261209110000, 20261210100000 (4268) and this migration in that order; the rollback
+stages undo them in reverse. `gen4a.py check --release` is green.
 
 Read every answer with `python3 gen4a.py report <answer> <stage> [<controls-fix answer>]` and every pair with
 `python3 gen4a.py cpair <name> <s1 answer> <s2 answer>`.
@@ -1566,9 +1574,52 @@ def order_problems(mig):
     return bad
 
 
+# CN-1 / CN-2: 4268's claim body (its retry policy) as its own post-check pins it
+_4268 = rd(NOTICE_CLAIM_SRC)
+# the claim body 4268 replaced (its pre-check pin): what 'rollback-order' reads after 4268's rollback
+CLAIM_BEFORE_4268 = re.search(r"\('public\.ai_app_notice_claim\(integer\)', '([0-9a-f]{32})'\)", _4268[:_4268.index('$pre4268$;')]).group(1)
+CLAIM_4268_POST_MD5 = re.search(r"\('ai_app_notice_claim body', .*? IS NOT DISTINCT FROM '([0-9a-f]{32})'\)", _4268).group(1)
+CLAIM_EDIT_ANCHORS = [a for a, _b in CLAIM_EDITS]
+# every line of 4268's claim body that no CLAIM_EDITS anchor rewrites (the retry policy among them)
+CLAIM_KEEP_LINES = [ln for ln in body_of(OLD[CLAIM_SIG]).split('\n') if ln.strip() and not any(ln in a for a in CLAIM_EDIT_ANCHORS)]
+assert sum('next_attempt_at' in ln for ln in CLAIM_KEEP_LINES) == 2, 'positive control: 4268 retry lines found in the source'
+
+
+def stmt_in(text, sig_head):
+    a = text.index(sig_head)
+    o = text.index('AS $fn$', a)
+    return text[a:text.index('$fn$;', o + 7) + 5]
+
+
 def static_problems(outs):
     bad = order_problems(outs[MIG])
     mig = outs[MIG]
+    _ch = 'CREATE OR REPLACE FUNCTION public.ai_app_notice_claim('
+    # CN-1: the migration's claim body keeps every line of 4268's body that the CLAIM_EDITS do not rewrite
+    _mc = body_of(stmt_in(mig, _ch))
+    _lost = [ln.strip()[:60] for ln in CLAIM_KEEP_LINES if ln not in _mc]
+    if _lost:
+        bad.append(f"CN-1: the migration's ai_app_notice_claim drops 4268's lines {_lost[:3]}")
+    # CN-1: the pre-check pins the claim at 4268's post-check value
+    if CLAIM_4268_POST_MD5 not in mig[:mig.index("RAISE EXCEPTION 'BACKLOG-4271 S3-B")]:
+        bad.append(f'CN-1: the pre-check does not pin ai_app_notice_claim at {CLAIM_4268_POST_MD5}')
+    # CN-2: the rollback puts back 4268's claim body (md5 as 4268's post-check pins it) and its post-check pins that
+    _rb = outs[f'{REL}/rollback-{V}.sql']
+    if md5(body_of(stmt_in(_rb, _ch))) != CLAIM_4268_POST_MD5:
+        bad.append(f'CN-2: the rollback restores an ai_app_notice_claim body that is not {CLAIM_4268_POST_MD5}')
+    if f"to_regprocedure('{CLAIM_SIG}')) IS NOT DISTINCT FROM '{CLAIM_4268_POST_MD5}'" not in _rb:
+        bad.append(f'CN-2: the rollback post-check does not pin ai_app_notice_claim at {CLAIM_4268_POST_MD5}')
+    # CN-3: no generated file carries the retired version in its name
+    for p in outs:
+        if V_PLACEHOLDER in os.path.basename(p):
+            bad.append(f'CN-3: {p} carries the retired version {V_PLACEHOLDER}')
+    # CN-4: the migration never writes the approval-page version (4284's template gate reads it: a v2 connection stays
+    # refused); approve copies mcp_settings.notice_version exactly as before
+    if re.search(r'(?i)\bnotice_version\s*=[^=]', re.sub(r'--[^\n]*', '', mig)):
+        bad.append('CN-4: the migration assigns notice_version')
+    _ap = stmt_in(mig, 'CREATE OR REPLACE FUNCTION public.mcp_authorize_approve(')
+    if _ap.count('s.notice_version') != OLD[APPROVE_SIG].count('s.notice_version') or 's.notice_version' not in _ap:
+        bad.append('CN-4: approve no longer copies mcp_settings.notice_version unchanged')
     for w in ('CONCURRENTLY', 'VACUUM', 'ADD VALUE', 'COMMIT;', 'statement_timeout'):
         if w in mig:
             bad.append(f'migration contains {w}')
@@ -1664,11 +1715,13 @@ def selftest(green_ok=False):
         cases.append((f'{k} 42703', report(env('column c.message_text_days_max does not exist', '42703'), k)[0], False))
         cases.append((f'{k} not refused', report(env('S4A_ROLLBACK_NOT_REFUSED the rollback above was not refused (rolled back here)'), k)[0], False))
     rbo = {n: OLD_MD5[FN[n][0]] for n in FN if FN[n][0] in OLD}
-    rbe = lambda **k: env('S4A_ROLLBACK ' + json.dumps({**rbo, 'new': 0, 'columns': False, 'v3b': True, 'ledger': ['20261209100000', '20261209110000'], **k}))
+    rbe = lambda **k: env('S4A_ROLLBACK ' + json.dumps({**rbo, 'new': 0, 'columns': False, 'v3b': True, 'ledger': ['20261209100000', '20261209110000', '20261210100000'], **k}))
     cases += [('rollback', report(rbe(), 'rollback')[0], True),
               ('rollback with a new function left', report(rbe(new=1), 'rollback')[0], False),
               ('rollback with the new body left', report(rbe(mcp_authorize_view=BODY_MD5['mcp_authorize_view']), 'rollback')[0], False),
-              ('rollback-order', report(rbe(v3b=False, ledger=None), 'rollback-order')[0], True),
+              ('rollback with 4268 rolled back too', report(rbe(ledger=['20261209100000', '20261209110000']), 'rollback')[0], False),
+              ('rollback-order', report(rbe(v3b=False, ledger=None, ai_app_notice_claim=CLAIM_BEFORE_4268), 'rollback-order')[0], True),
+              ("rollback-order with 4268's claim left", report(rbe(v3b=False, ledger=None), 'rollback-order')[0], False),
               ('rollback-order with 20261209110000 left', report(rbe(ledger=['20261209100000', '20261209110000']), 'rollback-order')[0], False)]
     okenv = lambda *lines: json.dumps([{'line': 'SET'}, {'line': 'DO'}] + [{'line': x} for x in lines]) + '\nkt-sql: HTTP 200\n'
     td = lambda **k: okenv('DELETE 1', 'S4A_TS_TEARDOWN ' + json.dumps({'users': 0, 'clients': 0, 'requests': 0, 'prior_enabled': False, 'enabled': False,
@@ -1724,8 +1777,23 @@ def selftest(green_ok=False):
             ('a stage without its guard', f'{REL}/harness-v4a-controls-fix.sql', 'TEST DATABASE ONLY', 'TEST DB'),
             ('a committing file not declared', f'{REL}/two-session/tv4a-setup.sql', 'ONE call that COMMITS', 'ONE call'),
             ('a doubled backslash in a bytea literal', f'{REL}/two-session/tv4a-app-vs-set-s1.sql', "'" + chr(92) + "x' || encode", "'" + chr(92) * 2 + "x' || encode")]
+    # CN-1..CN-4: the likely wrong re-stamps. The pin-only bump: the claim body edited from M2's (pre-4268) text
+    _m2 = stmt_fn(rd('supabase/migrations/20261203110000_backlog_4271_message_readers.sql'), 'CREATE OR REPLACE FUNCTION public.ai_app_notice_claim(', [])
+    _m2_new = edited(_m2, CLAIM_EDITS, 'M2 claim')
+    _new_claim = stmt_in(OUTS[MIG], 'CREATE OR REPLACE FUNCTION public.ai_app_notice_claim(')
+    _old_claim_rb = stmt_in(OUTS[f'{REL}/rollback-{V}.sql'], 'CREATE OR REPLACE FUNCTION public.ai_app_notice_claim(')
+    muts += [('CN-1 pin-only bump: the claim body from M2, retry policy dropped', MIG, _new_claim, _m2_new),
+             ("CN-2 the old rollback: M2's claim body put back", f'{REL}/rollback-{V}.sql', _old_claim_rb, _m2),
+             ('CN-3 a generated file named with the retired version', f'{REL}/apply-{V}.sql', 'x', 'x'),
+             ('CN-4 the migration writes notice_version', MIG, "         public._mcp_granted_scope(v_req.scope) /*SCOPE:approve*/, s.notice_version, 'pending',\n",
+              "         public._mcp_granted_scope(v_req.scope) /*SCOPE:approve*/, 3, 'pending',\n")]
     for name, p, a, b in muts:
         t = dict(OUTS)
+        if name.startswith('CN-3'):
+            t[p.replace(V, V_PLACEHOLDER)] = t.pop(p)
+            if not static_problems(t):
+                bad.append(f'static mutation {name}: no rule red')
+            continue
         if a not in t[p]:
             bad.append(f'static mutation {name}: anchor absent')
             continue
@@ -1734,28 +1802,24 @@ def selftest(green_ok=False):
             bad.append(f'static mutation {name}: no rule red')
     if static_problems(OUTS):
         bad.append(f'static rules red on the generated texts: {static_problems(OUTS)}')
-    # --release: red now (placeholders), green with both constants patched
-    if not release_problems():
-        bad.append('release check: green while the version and pin are placeholders')
-    g = globals()
-    saved = (g['V_PLACEHOLDER'], g['NOTICE_CLAIM_PIN_TODAY'], g['APPLY_4268'], g['ROLLBACK_4268'])
-    g['V_PLACEHOLDER'] = 'claimed'                       # the version claimed, the pin not yet: still red
-    if not release_problems():
-        bad.append('release check: green with the claim pin still the placeholder')
-    g['NOTICE_CLAIM_PIN_TODAY'] = 'repinned'             # re-pinned, 4268's texts not embedded: still red
-    if not release_problems():
-        bad.append("release check: green without 4268's apply and rollback in the stages")
-    g['APPLY_4268'], g['ROLLBACK_4268'] = 'x', 'y'       # all three re-stamped: green
+    # --release: green now (re-stamped); red when any one re-stamp is undone
     if release_problems():
-        bad.append(f'release check: red after every re-stamp {release_problems()}')
-    g['V_PLACEHOLDER'], g['NOTICE_CLAIM_PIN_TODAY'], g['APPLY_4268'], g['ROLLBACK_4268'] = saved
+        bad.append(f'release check: red on the re-stamped texts {release_problems()}')
+    g = globals()
+    for what, k, val in (('the old version', 'V', V_PLACEHOLDER), ("the claim pinned at M2's body", 'NOTICE_CLAIM_PIN', NOTICE_CLAIM_PIN_TODAY),
+                         ("4268's apply not embedded", 'APPLY_4268', ''), ("4268's rollback not embedded", 'ROLLBACK_4268', '')):
+        saved = g[k]
+        g[k] = val
+        if not release_problems():
+            bad.append(f'release check: green with {what}')
+        g[k] = saved
     # CLAIM_EDITS (and every anchored edit) raise when an anchor is missing, e.g. after 4268 rewrote the claim
     try:
         edited(OLD[CLAIM_SIG], [('an anchor 4268 removed', 'x')], 'claim')
         bad.append('an anchored edit with a missing anchor did not raise')
     except AssertionError:
         pass
-    print(f'selftest: OK ({len(cases)} reader cases, {len(muts)} static mutations, release check red on placeholders)' if not bad
+    print(f'selftest: OK ({len(cases)} reader cases, {len(muts)} static mutations, release check green and red on each undone re-stamp)' if not bad
           else f'selftest: {len(bad)} FAILED: {bad[:8]}')
     return 1 if bad else 0
 

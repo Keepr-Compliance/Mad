@@ -1,6 +1,6 @@
 /**
- * BACKLOG-4271 step 3, S3-B part 1 — migration 20261210110000 (message consent, "V_4a"). The version is a PLACEHOLDER
- * until it is claimed; re-stamp the file names here with it. CI has no database: file text only.
+ * BACKLOG-4271 step 3, S3-B part 1 — migration 20261220100000 (message consent, "V_4a"; it replaces the retired
+ * placeholder 20261210110000). CI has no database: file text only.
  *
  * 1. The generator is registered in every list (apply-wrappers CASES, ci.yml gates).
  * 2. Every new or replaced function: REVOKE from PUBLIC, anon, authenticated, service_role, then EXECUTE to one role at
@@ -10,14 +10,17 @@
  * 4. Approve accepts only a stamped request whose generation, level and both windows equal the locked settings row, and
  *    copies the stamp to the connection.
  * 5. Exactly one body in the migration inserts into mcp_connections; no least()/greatest() on a level text.
- * 6. The 20261209110000 rollback refuses while 20261210110000 is applied.
+ * 6. The 20261209110000 rollback refuses while 20261220100000 is applied.
+ * 7. CN-1/CN-2: ai_app_notice_claim is replaced from BACKLOG-4268's body (20261210100000), keeping its retry policy, and
+ *    the rollback puts that body back; CN-4: the migration never writes notice_version, and it applies after 4284's.
  */
-import { readFileSync } from 'fs';
+import { readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
 
 const REPO = join(__dirname, '..', '..', '..');
 const read = (p: string): string => readFileSync(join(REPO, p), 'utf8').replace(/\r\n?/g, '\n');
-const V = '20261210110000';
+const V = '20261220100000';
+const V_RETIRED = '20261210110000';
 const MIG = read(`supabase/migrations/${V}_backlog_4271_message_consent.sql`);
 const stmt = (name: string): string => {
   const start = MIG.indexOf(`CREATE OR REPLACE FUNCTION public.${name}(`);
@@ -107,5 +110,41 @@ describe(`BACKLOG-4271 S3-B part 1: migration ${V}`, () => {
     expect(refusal).toBeGreaterThan(0);
     expect(refusal).toBeLessThan(rb.indexOf("RAISE EXCEPTION 'ROLLBACK 20261209110000"));
     expect(rb).toContain("pg_catalog.to_regprocedure('public._mcp_scope_account_of(uuid)') IS NOT NULL");
+  });
+
+  const M4268 = read('supabase/migrations/20261210100000_backlog_4268_notice_retry.sql');
+  const claimIn = (t: string): string => {
+    const a = t.indexOf('CREATE OR REPLACE FUNCTION public.ai_app_notice_claim(');
+    expect(a).toBeGreaterThanOrEqual(0);
+    return t.slice(a, t.indexOf('$fn$;', t.indexOf('AS $fn$', a) + 7) + 5);
+  };
+  const POST_4268 = /\('ai_app_notice_claim body', .*? IS NOT DISTINCT FROM '([0-9a-f]{32})'\)/.exec(M4268)![1];
+
+  it("CN-1: the claim keeps 4268's retry policy and the pre-check pins 4268's body", () => {
+    const mine = claimIn(MIG);
+    for (const line of claimIn(M4268).split('\n').filter((l) => /next_attempt_at|first_attempt_at|_security_notice_giveup|GIVEUP:|KEEP:/.test(l))) {
+      expect(mine).toContain(line);
+    }
+    expect(mine.split('next_attempt_at').length).toBe(claimIn(M4268).split('next_attempt_at').length);
+    expect(mine.split('next_attempt_at').length - 1).toBeGreaterThan(0);
+    expect(POST_4268).toBe('4fbeead18575fcfe0f9cf116f469ed85');
+    expect(MIG.slice(0, MIG.indexOf("RAISE EXCEPTION 'BACKLOG-4271 S3-B"))).toContain(`('public.ai_app_notice_claim(integer)', '${POST_4268}')`);
+  });
+
+  it("CN-2: the rollback puts 4268's claim back byte for byte and its post-check pins it", () => {
+    const rb = read(`supabase/tests/backlog-4271-s3a/rollback-${V}.sql`);
+    expect(claimIn(rb)).toBe(claimIn(M4268));
+    expect(rb).toContain(`to_regprocedure('public.ai_app_notice_claim(integer)')) IS NOT DISTINCT FROM '${POST_4268}'`);
+  });
+
+  it('CN-3/CN-4: applies after every other migration in the tree that it follows, never writes notice_version; the retired version is gone', () => {
+    const files = readdirSync(join(REPO, 'supabase/migrations')).sort();
+    expect(files.filter((f) => f.startsWith(V_RETIRED))).toEqual([]);
+    expect(files.filter((f) => f.startsWith('20261217')).every((f) => f < `${V}_`)).toBe(true);
+    expect(MIG.replace(/--[^\n]*/g, '')).not.toMatch(/\bnotice_version\s*=[^=]/i);
+    expect(body('mcp_authorize_approve')).toContain("/*SCOPE:approve*/, s.notice_version, 'pending',");
+    // 4284's template gate reads notice_version: this migration leaves it and _mcp_conn_templates alone
+    expect(MIG).not.toContain('_mcp_conn_templates');
+    expect(MIG).not.toContain('_mcp_templates_min_notice');
   });
 });

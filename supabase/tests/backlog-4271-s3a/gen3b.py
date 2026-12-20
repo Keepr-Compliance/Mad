@@ -323,8 +323,8 @@ VALUES ('{V}', '{NAME}', ARRAY[]::text[]);
 # Rollback: bodies first (catalogue only), so a database without this migration is refused before a new column is named;
 # then any level-'all' copy (it depends on this migration's writer and erase) refuses.
 # S3-B V_4a (BACKLOG-4271 PR-B1) depends on this migration: this rollback refuses while V_4a's ledger row or its helper
-# exists. The version is a PLACEHOLDER until claimed; gen4a.py asserts V4A_DEPENDENT equals its version (re-stamp both).
-V4A_DEPENDENT = '20261210110000'
+# exists. gen4a.py asserts V4A_DEPENDENT equals its version (20261220100000).
+V4A_DEPENDENT = '20261220100000'
 RB_PRE = f"""DO $pre4271s3brb$
 DECLARE bad text[] := '{{}}'; v text;
 BEGIN
