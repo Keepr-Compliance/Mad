@@ -316,6 +316,18 @@ def drop_not_null(st, t, col):
     st['cols'][f'{t}.{col}'] = cols[hit[0]].split(' ', 1)[1]
 
 
+def set_not_null(st, t, col):
+    """ALTER COLUMN <col> SET NOT NULL on a table the lane created: the column (in the table's column list and as a
+    column pin) gains ' not null'. A column that is already NOT NULL, or a table the lane did not create, stops the generator."""
+    assert t in st['tables'], ('SET NOT NULL on a table the lane did not create', t)
+    cols = st['tables'][t]['columns'].split(', ')
+    hit = [i for i, c in enumerate(cols) if c.split(' ')[0] == col]
+    assert len(hit) == 1 and not cols[hit[0]].endswith(' not null'), ('SET NOT NULL on a column that is already NOT NULL', t, col)
+    cols[hit[0]] = cols[hit[0]] + ' not null'
+    st['tables'][t]['columns'] = ', '.join(cols)
+    st['cols'][f'{t}.{col}'] = cols[hit[0]].split(' ', 1)[1]
+
+
 def do_tag(v, s, body):
     """A DO block is accepted only by its dollar tag on DO_TAGS[v], and its body creates no function, table or policy
     and grants nothing."""
@@ -445,7 +457,9 @@ DO_TAGS = {'20261118100000': ('$chk4263$',), '20261118110000': ('$precheck4263$'
            # 20261220110000 (BACKLOG-4271 PR-B): pre-check (the two writer bodies, ledger, objects absent), post-check
            '20261220110000': ('$pre4271sw$', '$post4271sw$'),
            # 20261220120000 (BACKLOG-4271 PR-B): the sort key backfill (rows only; its own pre- and post-check inside)
-           '20261220120000': ('$backfill4271sk$',)}
+           '20261220120000': ('$backfill4271sk$',),
+           # 20261220130000 (BACKLOG-4271 X3): pre-check (ledger, writer, trigger, keys, reader, index absent), post-check
+           '20261220130000': ('$pre4271x3$', '$post4271x3$')}
 # data values a migration sets and its post-check pins (one row of a settings table; no personal data): version -> [(name, value)]
 DATA_SET = {'20261123150000': [('mcp_settings.notice_version', '2')],
             # BACKLOG-4266: the notice row the exchange must write passes the notice table's provider CHECK for every
@@ -697,6 +711,16 @@ def trigger_selftest(green_ok=False):
     case('DROP NOT NULL on a nullable column', lambda: dnn(cols='a uuid not null, b uuid'),
          ('AssertionError', 'DROP NOT NULL on a column that is not NOT NULL'))
     case('DROP NOT NULL on a table the lane did not create', lambda: dnn(tbl='y'), ('AssertionError', 'DROP NOT NULL on a table the lane did not create'))
+    # BACKLOG-4271 X3 (20261220130000): SET NOT NULL on a column the lane added
+    def snn(col='b', tbl='x', cols='a uuid not null, b timestamptz'):
+        st = {'tables': {'x': {'columns': cols}}, 'cols': {}}
+        set_not_null(st, tbl, col)
+        return st['tables']['x']['columns'], st['cols']
+    case('ALTER COLUMN SET NOT NULL', snn, ('a uuid not null, b timestamptz not null', {'x.b': 'timestamptz not null'}))
+    case('SET NOT NULL on a column already NOT NULL', lambda: snn(cols='a uuid not null, b timestamptz not null'),
+         ('AssertionError', 'SET NOT NULL on a column that is already NOT NULL'))
+    case('SET NOT NULL on a table the lane did not create', lambda: snn(tbl='y'), ('AssertionError', 'SET NOT NULL on a table the lane did not create'))
+    case('DO block of 20261220130000 on the list', lambda: do_tag('20261220130000', 'DO $pre4271x3$ BEGIN END $pre4271x3$', ' BEGIN END '), '$pre4271x3$')
     case('REVOKE SELECT on a pre-lane table from authenticated', lambda: pre_grant_after('SELECT', pre_revoke({}, 't', 'REVOKE', 'SELECT', ['authenticated'])['t']['authenticated']), '')
     case('REVOKE of one of two privileges', lambda: pre_grant_after('INSERT,SELECT', {'SELECT'}), 'INSERT')
     case('GRANT on a pre-lane table', lambda: pre_revoke({}, 't', 'GRANT', 'SELECT', ['authenticated']),
@@ -916,6 +940,11 @@ for f in MIGS:
             mn = re.fullmatch(r'ALTER COLUMN (\w+) DROP NOT NULL', rest, re.I)
             if mn:
                 drop_not_null(state, t, mn.group(1))
+                touch(v, 'cols', f'{t}.{mn.group(1)}')
+                continue
+            mn = re.fullmatch(r'ALTER COLUMN (\w+) SET NOT NULL', rest, re.I)
+            if mn:
+                set_not_null(state, t, mn.group(1))
                 touch(v, 'cols', f'{t}.{mn.group(1)}')
                 continue
             if re.match(r'ADD COLUMN', rest, re.I):
@@ -1159,6 +1188,8 @@ PREDICTED_PREDICATE = {
     'cloud_account_notices_due_idx': MEASURED_PREDICATE['ai_app_connect_notices_due_idx'],
     # 20261209110000: NOT measured; the shape of cloud_deal_checklists_my_items_uq's predicate
     'cloud_messages_scope_owner_idx': "((scope_reason = 'all'::text) AND (removed_at IS NULL))",
+    # 20261220130000: NOT measured; the deparse shape of a single IS NULL test
+    'cloud_message_links_deal_sort_idx': '(removed_at IS NULL)',
 }
 CHECKDEF_TEXT = {**MEASURED_CHECKDEF, **PREDICTED_CHECKDEF, **MEASURED_CHECKDEF_DRYRUN}
 PREDICATE_TEXT = {**MEASURED_PREDICATE, **PREDICTED_PREDICATE, **MEASURED_PREDICATE_DRYRUN}
@@ -1393,18 +1424,20 @@ FINAL_KEYS = final_keys(TEN_VERSIONS, FINAL)
 NAMED_FINALS = [('final-249', '20261123180000'), ('final-m1', '20261203100000'), ('final-m2', '20261203110000'),
                 ('final-4273r', '20261207100000'), ('final-s3a1', '20261209100000'), ('final-s3a2', '20261209110000'),
                 ('final-4268', '20261210100000'), ('final-4284r', '20261217100000'), ('final-4284w', '20261217110000'),
-                ('final-4284c', '20261217120000'), ('final-s3b1', '20261220100000'), ('final-4271sw', '20261220120000')]
+                ('final-4284c', '20261217120000'), ('final-s3b1', '20261220100000'), ('final-4271sw', '20261220120000'), ('final-x3', '20261220130000')]
 FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45895b40c95b8f7524e047f',
           'final-m1': '53e349bb6303df75e7f900291de287b6', 'final-m2': 'a57eb4d59ec1b591e9e79f00b247188f',
           'final-4273r': '56a66fc967dd610b9b32d32f069efddf', 'final-s3a1': '4099e0084fa460f38d8e52c3dc2f5716',
           'final-s3a2': '9df1362dbb368a7626509de6663341b9', 'final-4268': '5d92fe7a58188dc60198d71af9fb3e16',
           'final-4284r': '50ff3f8bb80d3f58691f5a6e9931310f', 'final-4284w': 'c3a31ac91dcfbf3058a15c5816c3f1c0',
-          'final-4284c': '8fcb3adee2d2a785b05a5fc7beee9e21', 'final-s3b1': '83285a744430bb50a48410c899978a96'}
+          'final-4284c': '8fcb3adee2d2a785b05a5fc7beee9e21', 'final-s3b1': '83285a744430bb50a48410c899978a96',
+          'final-4271sw': 'a9f1301c4323db4afd2be9a7b96c4c0a'}
 FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final-m1.', 'final-m2': 'the named final final-m2.',
               'final-4273r': 'the named final final-4273r.', 'final-s3a1': 'the named final final-s3a1.',
               'final-s3a2': 'the named final final-s3a2.', 'final-4268': 'the named final final-4268.', 'final-s3b1': 'the named final final-s3b1.',
               'final-4284r': 'the named final final-4284r.', 'final-4284w': 'the named final final-4284w.',
-              'final-4284c': 'the named final final-4284c.', 'final-4271sw': 'the named final final-4271sw.'}
+              'final-4284c': 'the named final final-4284c.', 'final-4271sw': 'the named final final-4271sw.',
+              'final-x3': 'the named final final-x3.'}
 assert [n for n, _ in NAMED_FINALS][0] == F249 and [l for _, l in NAMED_FINALS] == sorted({l for _, l in NAMED_FINALS})
 assert NAMED_FINALS[-1][1] == VERSIONS[-1], ('the last named final does not cover the highest version; append a final', VERSIONS[-1])
 assert set(FROZEN) == {'final'} | {n for n, l in NAMED_FINALS if l < VERSIONS[-1]}, 'every final below the highest version is frozen'
@@ -2181,6 +2214,10 @@ first re-derive the pin from the migration (`gen.py`), then question the databas
 Lines 8-20 of `apply-order.txt` (the eight held files and 20261117120000) have their own apply files and post-checks
 in `../backlog-4272-held-prod/` (order, what each checks: its README.md) and `../backlog-4257-prod/`; their
 `postcheck:` field names them by path relative to `apply-order.txt`. The four lines production already has keep `-`.
+
+20261220130000 (BACKLOG-4271 X3): apply it as ONE transaction with no upload running (it holds ACCESS EXCLUSIVE on
+cloud_message_links until commit). After it has committed and its post-check is `ok`, run on its own, outside that
+transaction: `ANALYZE public.cloud_message_links;`
 
 ## What each file is
 
