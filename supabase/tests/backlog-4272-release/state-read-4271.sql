@@ -7,7 +7,8 @@
 -- Reports the session and its timeouts, the ledger, the approval-page version and settings row time, connections by
 -- version and status, live pending approval requests, the 4271 functions, columns, triggers and index, the bodies of
 -- the 7 functions the 4271 migrations replace and of the notice-change trigger function, message-link counts (rows
--- without a sort key, rows whose key differs from the message's), the last writes to both message tables, analyze
+-- without a sort key; rows WITH a sort key that differs from the message's key, so a missing key is counted only once,
+-- in the first), the last writes to both message tables, analyze
 -- times of cloud_message_links, client sessions by user and state, idle-in-transaction sessions, waiting locks, the
 -- database size and the WAL position. Writes nothing.
 SELECT jsonb_build_object(
@@ -80,7 +81,8 @@ SELECT jsonb_build_object(
               'sort_key_off_message_key', CASE WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a
                                                   WHERE a.attrelid = 'public.cloud_message_links'::regclass AND a.attname = 'sort_at'
                                                     AND a.attnum > 0 AND NOT a.attisdropped)
-                                    THEN count(*) FILTER (WHERE (pg_catalog.to_jsonb(l) ->> 'sort_at')::timestamptz
+                                    THEN count(*) FILTER (WHERE (pg_catalog.to_jsonb(l) ->> 'sort_at') IS NOT NULL
+                                                            AND (pg_catalog.to_jsonb(l) ->> 'sort_at')::timestamptz
                                                                 IS DISTINCT FROM coalesce(m.sent_at, m.received_at, m.created_at)) END)
               FROM public.cloud_message_links l LEFT JOIN public.cloud_messages m ON m.id = l.cloud_message_id),
   'messages', (SELECT jsonb_build_object('rows', count(*), 'last_write', max(m.updated_at)) FROM public.cloud_messages m),
