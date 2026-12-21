@@ -16,7 +16,11 @@
  *        - its exact trimmed text, with its file, is listed in ALLOWED_LINES (a comment, a constant, a grant, a catalog
  *          read). Pins are by TEXT, not line number: an edit elsewhere in the file does not matter, and a pinned line
  *          that is changed (a call appended, the line replaced) no longer matches. The set of allowed lines seen must
- *          equal ALLOWED_LINES exactly, so a stale pin fails too; or
+ *          equal ALLOWED_LINES exactly, so a stale pin fails too. A pinned line that CALLS a step-3 function
+ *          (`public.<name>(` or `<name>(` outside a quoted catalog literal and outside `FUNCTION public.<name>(`)
+ *          passes only when every step-3 name on that line is in READ_ONLY_PREDICATES: pure read predicates (STABLE or
+ *          IMMUTABLE SQL, no write, no call out except to another predicate) that a later migration may call to gate
+ *          its own work, because calling one ships no step-3 work. Their definitions are read and checked below; or
  *        - it is a `CREATE [OR REPLACE] FUNCTION public.<name>(` definition line in supabase/migrations/ that names
  *          only the function it defines, once.
  *      So a call from app code, an Edge Function, a script, a workflow, a later migration's body, `EXECUTE`,
@@ -82,7 +86,23 @@ const ALLOWED_LINES: Array<[string, string]> = [
   ["supabase/migrations/20261220100000_backlog_4271_message_consent.sql", "OR pg_catalog.to_regprocedure('public._cloud_scope_arm(text,integer,integer,timestamp with time zone,text,timestamp with time zone,timestamp with time zone)') IS NULL"], // :40
   ["supabase/migrations/20261220100000_backlog_4271_message_consent.sql", "OR pg_catalog.to_regprocedure('public._cloud_scope_ready()') IS NULL THEN"], // :41
   ["supabase/migrations/20261220110000_backlog_4271_upload_single_write.sql", "('public.cloud_upsert_scope_messages(uuid,uuid,jsonb)', 'eeb22d43966200e9f1ede4d5cf909f91')) x(fn, want)"], // :48
+  // BACKLOG-4275 PR-2a: CALLS of read-only predicates only (READ_ONLY_PREDICATES). The attachments write gate reads the
+  // erase job's live indicator; the re-created get_my_cloud_autosave_state keeps today's two calls (20261209100000 body).
+  ["supabase/migrations/20261221110000_backlog_4275_file_writes.sql", "IF public._cloud_erase_job_live() IS NOT TRUE THEN                                                 /*FGATE:erase_live*/"], // :119
+  ["supabase/migrations/20261221110000_backlog_4275_file_writes.sql", "'message_scope_available', public._cloud_scope_ready(),"], // :509
+  ["supabase/migrations/20261221110000_backlog_4275_file_writes.sql", "'scope_notice_version', public._cloud_scope_notice_current(),"], // :510
 ];
+
+/**
+ * Step-3 functions a later migration may CALL from a pinned line (see the header): pure read predicates, defined once
+ * (20261209100000), each a single SQL expression with no write.
+ *   _cloud_erase_job_live        STABLE: EXISTS over cloud_blob_erase_runs (a recent live run)
+ *   _cloud_scope_ready           STABLE: the messages_all switch AND _cloud_erase_job_live()
+ *   _cloud_scope_notice_current  IMMUTABLE: SELECT 1
+ * BACKLOG-4275 PR-2a's write gate reads the first (fail closed: no attachment bytes where removed bytes are not erased)
+ * and its copy of get_my_cloud_autosave_state keeps today's calls of the other two.
+ */
+export const READ_ONLY_PREDICATES = ["_cloud_erase_job_live", "_cloud_scope_notice_current", "_cloud_scope_ready"];
 
 /** Every line of a non-test file naming ACCOUNT_NOTICE_CONFIG, ACCOUNT_CLAIM_FN or ACCOUNT_DONE_FN: [file, text]. */
 const ACCOUNT_CONFIG_LINES: Array<[string, string]> = [
@@ -138,6 +158,18 @@ export function findNames(file: string, buf: Buffer, names: string[]): Hit[] {
 
 const lineKey = (file: string, text: string) => `${file} | ${text}`;
 
+/** The names a line CALLS: `<name>(` or `public.<name>(`, not inside a quoted catalog literal ('public.<name>(…)') and
+ * not the function named by `FUNCTION public.<name>(` (a definition, GRANT or REVOKE). */
+export function calledNames(text: string, names: string[]): string[] {
+  return names.filter((n) => {
+    for (const m of text.matchAll(new RegExp(`(^|[^\\w'".])(public\\.)?${n}\\s*\\(`, "gi"))) {
+      if (/FUNCTION\s+$/i.test(text.slice(0, (m.index ?? 0) + m[1].length))) continue;
+      return true;
+    }
+    return false;
+  });
+}
+
 /** A migration line defining exactly one step-3 function, named once on the line, and nothing else. */
 function isDefinitionLine(file: string, lineHits: Hit[]): boolean {
   if (!file.startsWith(`${MIGRATIONS}/`) || lineHits.length !== 1) return false;
@@ -157,7 +189,11 @@ export function classify(hits: Hit[], allowed: Array<[string, string]> = ALLOWED
   const offending: string[] = [];
   for (const lineHits of byLine.values()) {
     const { file, line, text } = lineHits[0];
-    if (allowedKeys.has(lineKey(file, text))) allowedSeen.push(lineKey(file, text));
+    const names = [...new Set(lineHits.map((h) => h.name))];
+    const calls = calledNames(text, names);
+    if (allowedKeys.has(lineKey(file, text)) && calls.length > 0 && names.some((n) => !READ_ONLY_PREDICATES.includes(n))) {
+      offending.push(`${file}:${line} pinned, but calls ${calls.join(", ")} and names ${names.join(", ")}: only read-only predicates may be called: ${text.slice(0, 160)}`);
+    } else if (allowedKeys.has(lineKey(file, text))) allowedSeen.push(lineKey(file, text));
     else if (!isDefinitionLine(file, lineHits)) {
       const names = [...new Set(lineHits.map((h) => h.name))].join(", ");
       offending.push(`${file}:${line} names ${names}: ${text.slice(0, 160)}`);
@@ -268,6 +304,37 @@ describe("the scanner", () => {
     const buf = Buffer.from(`${text} SELECT public.cloud_account_notice_claim(10);\n`);
     expect(classify(findNames(file, buf, STEP3_NEW)).offending).toHaveLength(1);
     expect(classify(findNames(file, Buffer.from(`\n\n${text}\n`), STEP3_NEW)).offending).toEqual([]);
+  });
+});
+
+describe("READ_ONLY_PREDICATES (step-3 functions a pinned line may call)", () => {
+  it("are step-3 functions, each defined once, in a step-3 migration, as one STABLE or IMMUTABLE SQL expression with no write", () => {
+    for (const n of READ_ONLY_PREDICATES) {
+      expect([n, STEP3_NEW.includes(n)]).toEqual([n, true]);
+      const defs = migrationFiles.flatMap((f) => [...read(f).matchAll(new RegExp(`CREATE OR REPLACE FUNCTION public\\.${n}\\(\\)[^$]*\\$f\\$([\\s\\S]*?)\\$f\\$`, "g"))].map((m) => ({ f, head: m[0].slice(0, m[0].indexOf("$f$")), body: m[1] })));
+      expect([n, defs.length, defs[0]?.f]).toEqual([n, 1, step3Files[0]]);
+      expect([n, /LANGUAGE sql (STABLE|IMMUTABLE) SECURITY INVOKER/.test(defs[0].head)]).toEqual([n, true]);
+      const code = defs[0].body.replace(/--[^\n]*/g, "");
+      expect([n, /\b(INSERT|UPDATE|DELETE|TRUNCATE|PERFORM|EXECUTE|COPY|NOTIFY|nextval|set_config)\b/i.test(code)]).toEqual([n, false]);
+      const callsOut = [...code.matchAll(/public\.([a-z_][a-z0-9_]*)\s*\(/gi)].map((m) => m[1].toLowerCase());
+      expect([n, callsOut.filter((c) => !READ_ONLY_PREDICATES.includes(c))]).toEqual([n, []]);
+    }
+  });
+
+  it("positive control: a pinned line calling a step-3 function that is not a predicate goes red; a predicate call passes only when pinned", () => {
+    const file = `${MIGRATIONS}/20270101000000_planted.sql`;
+    const bad = "IF public.cloud_scope_erase_owners(gen_random_uuid()) IS NOT NULL THEN";
+    const mixed = "IF public._cloud_erase_job_live() AND public.cloud_scope_erase_owners(NULL) IS NULL THEN";
+    const ok = "IF public._cloud_erase_job_live() IS NOT TRUE THEN";
+    const pins: Array<[string, string]> = [[file, bad], [file, mixed], [file, ok]];
+    const run = (t: string, allowed: Array<[string, string]>) => classify(findNames(file, Buffer.from(`${t}\n`), STEP3_NEW), allowed);
+    expect(run(bad, pins).offending).toHaveLength(1);
+    expect(run(mixed, pins).offending).toHaveLength(1);
+    expect(run(ok, pins)).toEqual({ allowedSeen: [lineKey(file, ok)], offending: [] });
+    expect(run(ok, []).offending).toHaveLength(1);
+    // a catalog read or a GRANT naming a non-predicate is not a call
+    expect(calledNames("REVOKE ALL ON FUNCTION public.cloud_scope_erase_owners(uuid) FROM PUBLIC;", STEP3_NEW)).toEqual([]);
+    expect(calledNames("OR pg_catalog.to_regprocedure('public._cloud_scope_ready()') IS NULL THEN", STEP3_NEW)).toEqual([]);
   });
 });
 
