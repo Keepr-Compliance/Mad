@@ -120,3 +120,125 @@ call; no live erase claim or scrub; no switch or setting changed; each stored qu
 - **The live scrub** and the one-computer move paths.
 - **Rows of 200,000-character text at scale**: removed by the SR; f3 measures three values in a temporary table only.
 - **Production**: every figure is from the hosted test database.
+
+---
+
+# BACKLOG-4275 PR-1: migration 20261221100000, the files gate (WRITTEN, NOT SENT)
+
+`gen_f1.py` (with `harness_f1.py`) writes the migration, its apply and rollback files and four staged rolled-back
+control calls. Nothing here has run on PostgreSQL.
+
+```
+python3 -I gen_f1.py                 # write the files
+python3 -I gen_f1.py check           # files equal what the generator writes; static rules; no stray harness-4275f1-*.sql
+python3 -I gen_f1.py bodies          # every body md5
+python3 -I gen_f1.py footprint       # tables the calls write
+python3 -I gen_f1.py judge ANSWERS [s0]
+python3 -I gen_f1.py selftest [--control-green-ok]
+```
+
+## The migration
+
+- **The gate.** `_mcp_r_list_deal_messages` and `_mcp_r_get_message` take a last argument `p_files boolean` (no
+  default). The file rows of both are selected only `AND p_files IS TRUE`, so `files` is `[]` and `files_more` is `0`
+  exactly as for a message without files. Both readers are dropped and created again as their owner `mcp_reader`
+  (`GRANT CREATE ON SCHEMA` / `SET ROLE` / `RESET ROLE` / `REVOKE`), with today's language, volatility, security,
+  search_path and the same `REVOKE ALL ... FROM PUBLIC, anon, authenticated, service_role` / `GRANT EXECUTE ... TO
+  postgres` lines, in one transaction.
+- **The tools** `mcp_list_deal_messages` and `mcp_get_message` (same signature, owner, settings and grants) pass
+  `public._mcp_files_open(g.connection_id)` as the argument of the reader call itself, so the connection, the setting,
+  the switch and the file rows are read in one statement (one snapshot). Their `_mcp_reader_ok` literals name the new
+  signatures.
+- `_mcp_files_min_notice()` = 5; `_mcp_conn_files(connection)`: active and `notice_version >= 5`; `_mcp_files_open`:
+  that AND the person's `cloud_autosave_settings.files_enabled` AND `cloud_release_switches.files_upload` (a missing row
+  reads as off). The highest approval page today is 4: the gate is closed for every connection.
+- Columns: `cloud_autosave_settings.files_enabled boolean NOT NULL DEFAULT true`, `files_changed_at timestamptz`;
+  `cloud_release_switches.files_upload boolean NOT NULL DEFAULT false`; `cloud_message_files.text_content` (CHECK at
+  most 200,000 characters), `text_state` (`none`, `extracted`, `empty`, `not_extracted`; default `none`); CHECK
+  `removed_at IS NULL OR text_content IS NULL`; BEFORE UPDATE trigger `cloud_message_files_text_clear` (clears the text
+  when the row is removed).
+- Plan key `cloud_file_quota_mb` (integer, default `5120`, min_tier NULL, category sync, is_built false) and a row with
+  `5120` on every plan. `_cloud_file_quota_mb(user)`: the value of the organization the person's Keepr Cloud licence
+  comes from: an effective override (`_override_effective`) else the plan row else the default; `enabled` is not read
+  (a limit, not a switch); a value that is not 1 to 9 digits, no licence, or any error gives the default. Its only
+  raise is the caller check (42501 unless the person, the service role, or a session without request claims).
+- The migration never names `mcp_settings` (the `team-readers-4276.test.ts` tripwire allows that only by file name).
+- No API role may execute any new function. No writer, no tool, no approval-page change.
+
+## Send order and expected time (hosted test database, `20261220190000` applied, `20261221100000` not)
+
+| Call | File | Units | Expected |
+|---|---|---|---|
+| s0 | `harness-4275f1-s0-structure.sql` | clean, M_grant_authenticated | 6 to 14 s |
+| c1 | `harness-4275f1-controls-1.sql` | clean + 7 gate mutants | 12 to 26 s |
+| c2 | `harness-4275f1-controls-2.sql` | clean + 6 (security, CHECK, trigger, resolver, rollback) | 11 to 24 s |
+| c3 | `harness-4275f1-controls-3.sql` | clean, M_cost_per_row | 6 to 14 s |
+
+s0 first; stop unless `judge ANSWERS s0` prints `s0: structure OK`. Then c1, c2, c3. Each call: 45 s statement
+timeout, lock_timeout 3 s, one main block, a unit starts only before 38 s. Estimates are reasoned from PR-0's timings
+(get reader about 20 ms, list about 60 ms on 5 messages; row c573f9b2), not measured.
+
+## Tables written (every write rolled back by the final RAISE)
+
+By the call's own text: `auth.users`, `users`, `organizations`, `organization_members`, `organization_plans` (fixture
+rows; the two fixture brokerages' overrides inside a unit), `cloud_deals`, `cloud_messages`, `cloud_message_links`,
+`cloud_message_files`, `cloud_blobs` (fixture rows, triggers off), `mcp_settings` (the one row: portal secret for this
+call, as the 4276 T2 harness), `mcp_connections` (K's `notice_version`, triggers off), `mcp_rate_counters` (this call's
+buckets), `cloud_autosave_settings` (U's `files_enabled`), `cloud_release_switches` (the one switch row, `files_upload`,
+inside a unit only), `plan_features` (the quota key's row on the fixture plan, written by the unit's own migration).
+
+Through product functions (the consent fixture of the 4276 T2 harness plus the tools): `member_addons`,
+`cloud_autosave_settings`, `cloud_todo_feed_head` (assign / turn on / claim), `mcp_oauth_clients`,
+`mcp_authorization_requests`, `mcp_authorization_codes`, `mcp_connections`, `mcp_tokens`, `ai_app_connect_notices`,
+`mcp_call_log`, `mcp_rate_counters` (register, consent chain, each tool call), `mcp_message_reads` (each answer
+returned), `feature_definitions` / `plan_features` (the migration and rollback under test). The judge reads
+`pg_stat_xact_user_tables` at the end of every call and fails on any other table: s0 is the measurement of this list.
+
+Locks: each unit holds ACCESS EXCLUSIVE on `cloud_autosave_settings`, `cloud_release_switches` and
+`cloud_message_files` (ADD COLUMN) and a row lock on the one switch row until the unit is undone (about 1 to 2 s);
+the fixture holds the `mcp_settings` row for the whole call. Keepr Cloud calls on the test database wait meanwhile.
+
+## Checks (16 per unit) and mutants
+
+`T_applied`, `T_live` (the mutation is in place), `C_acl_exact`, `C_invoker_or_definer`, `C_owner`, `C_config` (the four
+functions against the base read before any unit; the five new functions: no API role), `C_gate_closed_v4` (page 4,
+setting and switch on: no file through either tool, every other key equal to today's answer), `C_quota_resolver`,
+`C_cost` (buffer hits of both readers at N = 300 and 2N = 600 files, gate closed and open: hits(2N) < 3 x hits(N)),
+`C_gate_inputs` (page 5: files only with setting AND switch on, all four combinations), `C_no_files_shape`,
+`C_text_check` (triggers off: the CHECK refuses both writes; on: the trigger clears the text), `C_rerun_refused`,
+`C_rb_runs`, `C_rb_restored` (the four functions back with the base facts, every new object gone, no ledger row),
+`C_rb_same` (today's list answer again).
+
+| Mutant | Must red |
+|---|---|
+| M_grant_authenticated | C_acl_exact |
+| M_version_2 (`>= 2`) | C_gate_closed_v4, C_gate_inputs |
+| M_no_owner_setting | C_gate_inputs |
+| M_no_switch | C_gate_inputs |
+| M_list_ungated / M_get_ungated (one reader gated) | C_gate_closed_v4, C_gate_inputs |
+| M_tool_true (the get tool passes true) | C_gate_closed_v4, C_gate_inputs |
+| M_more_leaks (files hidden, files_more counted) | C_gate_closed_v4, C_no_files_shape |
+| M_secdef (get reader INVOKER) | C_invoker_or_definer |
+| M_check_omitted | C_text_check |
+| M_trigger_omitted | C_text_check |
+| M_resolver_raises | C_quota_resolver |
+| M_resolver_no_override | C_quota_resolver |
+| M_rb_one_char | C_rb_restored |
+| M_cost_per_row (per-row count of the message's files) | C_cost |
+
+M_cost_per_row's ratio is predicted at about 3.3 to 3.6 (heap pages per subplan), close to the threshold of 3: if it
+stays green, the cost check is not a proven control (UNPROVEN until c3 runs).
+
+## Rollback order
+
+`rollback-20261221100000.sql` first (it refuses while a later version is in the ledger, while any file row holds text
+or a text state, a person changed the setting, `files_upload` is on, or an override or edited plan row names the quota
+key), then `rollback-20261220190000.sql` (refuses while 20261221100000 is in the ledger). The older rollbacks that
+restore the readers or the tools (m2 110000, sw 130000, sync2-t 140000, sync2-w 180000, m1 100000) pin those bodies by
+md5 at their old signatures and refuse while this migration is applied.
+
+## Left for later PRs
+
+PR-2 writes (file rows, register gate and quota enforcement, storage helper, tombstone branch, turning attachments off,
+the deal-delete gap of c573f9b2); PR-3 the read tool for one attachment; PR-4 portal tool and admin quota text; PR-5 and
+PR-6 the Mac uploader and setting; PR-7 approval page 5 (page text first, then the bump; `LATER_ALLOWED`).
