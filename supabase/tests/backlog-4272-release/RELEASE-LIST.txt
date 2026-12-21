@@ -89,10 +89,10 @@
 082|read|supabase/tests/backlog-4263-prod/postcheck-20261217110000.sql|9c931910c4e26636dd5252f87b9b7da3|24052
 083|read|supabase/tests/backlog-4263-prod/postcheck-final-4284w.sql|c3a31ac91dcfbf3058a15c5816c3f1c0|197248
 084|read|supabase/tests/backlog-4272-release/state-read-4284.sql|635e977f20474b0922ea433b60d1b396|4548
-# Entries 085-105 (BACKLOG-4284 20261217120000, then BACKLOG-4271 20261220100000-20261220130000 and an ANALYZE). Two sittings: stop after 095. See README.md in this folder.
-# md5 and bytes are of the git blob at commit d4403dad3ba7f9ecef7fd499835260370040f31d. Made by this one command (bash, repo root, at that commit):
-# f=supabase/tests/backlog-4263-prod/apply-order.txt; s=supabase/tests/backlog-4272-release/state-read-4271.sql; d=supabase/tests/backlog-4263-prod; { echo read $s; echo read $d/postcheck-final-4284w.sql; sed -n '49,53p' $f | while IFS='|' read -r v _ _ _ pc _; do v=${v// /}; pc=${pc#*postcheck: }; pc=${pc// /}; if [ $v = 20261220120000 ]; then echo read $s; echo read $s; fi; echo apply $(git ls-tree -r --name-only HEAD supabase/tests | grep -E "/apply-$v\.sql$"); echo read $d/$pc; case $v in 20261217120000) echo read $d/postcheck-final-4284c.sql;; 20261220100000) echo read $d/postcheck-final-s3b1.sql;; 20261220120000) echo read $s; echo read $d/postcheck-final-4271sw.sql;; 20261220130000) echo apply supabase/tests/backlog-4272-release/analyze-after-20261220130000.sql; echo read $d/postcheck-final-x3.sql;; esac; done; echo read $s; } | awk '{printf "%03d|%s|%s\n", NR+84, $1, $2}' | while IFS='|' read -r n k p; do echo "$n|$k|$p|$(git show HEAD:$p | md5 -q)|$(git show HEAD:$p | wc -c | tr -d ' ')"; done
-085|read|supabase/tests/backlog-4272-release/state-read-4271.sql|dcfbca6c7ca51966392a876517dda03d|9282
+# Entries 085-095 (BACKLOG-4284 20261217120000, then BACKLOG-4271 20261220100000 and 20261220110000): sitting A. Sitting B (096+) is a later list. See README.md in this folder.
+# md5 and bytes are of the git blob at commit 402789f99688455ea1f8b781e25c9f54f52cfb22. Made by this one command (bash, repo root, at that commit):
+# f=supabase/tests/backlog-4263-prod/apply-order.txt; s=supabase/tests/backlog-4272-release/state-read-4271.sql; d=supabase/tests/backlog-4263-prod; { echo read $s; echo read $d/postcheck-final-4284w.sql; sed -n '49,51p' $f | while IFS='|' read -r v _ _ _ pc _; do v=${v// /}; pc=${pc#*postcheck: }; pc=${pc// /}; echo apply $(git ls-tree -r --name-only HEAD supabase/tests | grep -E "/apply-$v\.sql$"); echo read $d/$pc; case $v in 20261217120000) echo read $d/postcheck-final-4284c.sql;; 20261220100000) echo read $d/postcheck-final-s3b1.sql;; esac; done; echo read $s; } | awk '{printf "%03d|%s|%s\n", NR+84, $1, $2}' | while IFS='|' read -r n k p; do echo "$n|$k|$p|$(git show HEAD:$p | md5 -q)|$(git show HEAD:$p | wc -c | tr -d ' ')"; done
+085|read|supabase/tests/backlog-4272-release/state-read-4271.sql|39d8ff1e2a829233028a8b3e3443cfe7|9468
 086|read|supabase/tests/backlog-4263-prod/postcheck-final-4284w.sql|c3a31ac91dcfbf3058a15c5816c3f1c0|197248
 087|apply|supabase/tests/backlog-4284/apply-20261217120000.sql|6d00c466aa9d167857502c93471cdff3|6484
 088|read|supabase/tests/backlog-4263-prod/postcheck-20261217120000.sql|af75b3944ddd3927f000e456d69032dd|18990
@@ -102,14 +102,4 @@
 092|read|supabase/tests/backlog-4263-prod/postcheck-final-s3b1.sql|83285a744430bb50a48410c899978a96|207327
 093|apply|supabase/tests/backlog-4271-sw/apply-20261220110000.sql|e3c49255b4c6d76ee55896498c2abfe5|24859
 094|read|supabase/tests/backlog-4263-prod/postcheck-20261220110000.sql|e13aee42b651067416d5ed92a662ca84|22345
-095|read|supabase/tests/backlog-4272-release/state-read-4271.sql|dcfbca6c7ca51966392a876517dda03d|9282
-096|read|supabase/tests/backlog-4272-release/state-read-4271.sql|dcfbca6c7ca51966392a876517dda03d|9282
-097|apply|supabase/tests/backlog-4271-sw/apply-20261220120000.sql|c53a7405ab3ceafc65ff9ce088752d85|4411
-098|read|supabase/tests/backlog-4263-prod/postcheck-20261220120000.sql|9f4066aad8a5c9457abe0b3fdccdca77|17790
-099|read|supabase/tests/backlog-4272-release/state-read-4271.sql|dcfbca6c7ca51966392a876517dda03d|9282
-100|read|supabase/tests/backlog-4263-prod/postcheck-final-4271sw.sql|a9f1301c4323db4afd2be9a7b96c4c0a|208666
-101|apply|supabase/tests/backlog-4271-sw/apply-20261220130000.sql|e965f2baf855e1af9aca64d0edb613d8|17140
-102|read|supabase/tests/backlog-4263-prod/postcheck-20261220130000.sql|592835550258c589bb25d5e663999d66|19912
-103|apply|supabase/tests/backlog-4272-release/analyze-after-20261220130000.sql|1c4f6a8e7155ac8b85cef54b0b2042b9|900
-104|read|supabase/tests/backlog-4263-prod/postcheck-final-x3.sql|74372cee98ffef51777f0f5c7f2ff64a|209016
-105|read|supabase/tests/backlog-4272-release/state-read-4271.sql|dcfbca6c7ca51966392a876517dda03d|9282
+095|read|supabase/tests/backlog-4272-release/state-read-4271.sql|39d8ff1e2a829233028a8b3e3443cfe7|9468

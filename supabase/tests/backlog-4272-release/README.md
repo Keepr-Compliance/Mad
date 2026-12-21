@@ -4,7 +4,7 @@
 `next`: the first entry with no `ok` result. Kinds are `apply` and `read` only. Every entry is sent when its turn comes, so a
 file that must not be sent is not listed.
 
-Entries 001-076 are the BACKLOG-4272 release. This file covers entries 077-084 and 085-105.
+Entries 001-076 are the BACKLOG-4272 release. This file covers entries 077-084 and 085-095.
 
 ## Entries 077-084: migrations 20261217100000 and 20261217110000
 
@@ -41,87 +41,90 @@ Order, newest first:
 - `harness-4284-g2-cold.sql` is never listed. `scripts/__tests__/prodApply-4272.test.ts` fails if it is.
 - Migration 20261217120000 was held out of 077-084. It is listed from entry 087 (below).
 
-## Entries 085-105: migration 20261217120000, then 20261220100000-20261220130000 and an ANALYZE
+## Entries 085-095: sitting A (migration 20261217120000, then 20261220100000 and 20261220110000)
 
 Order (coordinator ruling): the portal release is live in production, then BACKLOG-4284 20261217120000, then BACKLOG-4271
-20261220100000, 110000, 120000 and 130000. The entries must not be armed before that portal is live.
+20261220100000, 110000, 120000 and 130000. This list ends at 095, so after an ok 095 the sender deletes the arm by itself.
+Sitting B (20261220120000, 20261220130000 and an ANALYZE) is a later list change, merged only after sitting A's results
+have been read.
 
-| entry | kind | file | sitting |
-|---|---|---|---|
-| 085 | read | `state-read-4271.sql`: state read before the first apply | A |
-| 086 | read | `../backlog-4263-prod/postcheck-final-4284w.sql`: starting-state final (as 083) | A |
-| 087 | apply | `../backlog-4284/apply-20261217120000.sql` (approval page version 2 -> 3) | A |
-| 088 | read | `../backlog-4263-prod/postcheck-20261217120000.sql`: post-check of 087 | A |
-| 089 | read | `../backlog-4263-prod/postcheck-final-4284c.sql`: final, state through 20261217120000 | A |
-| 090 | apply | `../backlog-4271-s3a/apply-20261220100000.sql` (message consent) | A |
-| 091 | read | `../backlog-4263-prod/postcheck-20261220100000.sql`: post-check of 090 | A |
-| 092 | read | `../backlog-4263-prod/postcheck-final-s3b1.sql`: final, state through 20261220100000 | A |
-| 093 | apply | `../backlog-4271-sw/apply-20261220110000.sql` (upload single write) | A |
-| 094 | read | `../backlog-4263-prod/postcheck-20261220110000.sql`: post-check of 093 | A |
-| 095 | read | `state-read-4271.sql`: state read closing sitting A | A |
-| 096 | read | `state-read-4271.sql`: state read opening sitting B, with the quiet check | B |
-| 097 | apply | `../backlog-4271-sw/apply-20261220120000.sql` (link sort key backfill) | B |
-| 098 | read | `../backlog-4263-prod/postcheck-20261220120000.sql`: post-check of 097 | B |
-| 099 | read | `state-read-4271.sql`: read-back of the backfill (links without a key, keys off the message key) | B |
-| 100 | read | `../backlog-4263-prod/postcheck-final-4271sw.sql`: final, state through 20261220120000 | B |
-| 101 | apply | `../backlog-4271-sw/apply-20261220130000.sql` (index and reader) | B |
-| 102 | read | `../backlog-4263-prod/postcheck-20261220130000.sql`: post-check of 101 | B |
-| 103 | apply | `analyze-after-20261220130000.sql`: `ANALYZE public.cloud_message_links;` | B |
-| 104 | read | `../backlog-4263-prod/postcheck-final-x3.sql`: final, state through 20261220130000 | B |
-| 105 | read | `state-read-4271.sql`: state read after the last apply | B |
+| entry | kind | file |
+|---|---|---|
+| 085 | read | `state-read-4271.sql`: state read before the first apply |
+| 086 | read | `../backlog-4263-prod/postcheck-final-4284w.sql`: starting-state final (as 083) |
+| 087 | apply | `../backlog-4284/apply-20261217120000.sql` (approval page version 2 -> 3) |
+| 088 | read | `../backlog-4263-prod/postcheck-20261217120000.sql`: post-check of 087 |
+| 089 | read | `../backlog-4263-prod/postcheck-final-4284c.sql`: final, state through 20261217120000 |
+| 090 | apply | `../backlog-4271-s3a/apply-20261220100000.sql` (message consent) |
+| 091 | read | `../backlog-4263-prod/postcheck-20261220100000.sql`: post-check of 090 |
+| 092 | read | `../backlog-4263-prod/postcheck-final-s3b1.sql`: final, state through 20261220100000 |
+| 093 | apply | `../backlog-4271-sw/apply-20261220110000.sql` (upload single write) |
+| 094 | read | `../backlog-4263-prod/postcheck-20261220110000.sql`: post-check of 093 |
+| 095 | read | `state-read-4271.sql`: state read after the last apply of sitting A |
 
-### Preconditions
+### Preconditions for sitting A
 
-- **087 (20261217120000)** is not sent until a portal that renders approval page 3 is live in production. Before that,
-  every new AI-app connection stops at the approval page.
-- **090 (20261220100000)** is not sent until a portal that accepts the widened answers of the approval view, the
-  connect-notice claim and the connection access list is live in production.
-- Both come in the same portal release. The coordinator reads the production deployment before the arm.
+- **A1.** The production portal deployment contains approval page 3 (`NOTICE_TEXT[3]`) and the widened parsers for the
+  approval view, the connection access list and the connect-notice claim. The coordinator reads the deployed commit.
+  087 must not be sent before approval page 3 is live: every new AI-app connection would stop at the approval page.
+  090 must not be sent before the widened parsers are live.
+- **A2.** Armed from the merged SHA, with the list md5 that the merged SHA actually has.
+- **A3.** 085 shows the production state the finals were generated against (the expected values are in the tracker),
+  in particular the ledger ending at 20261217110000. Any difference: stop.
+- **A4.** The list ends at 095 (this list). Confirm after 095 that `next` answers `refused: no arm`.
+- **A5.** 090 and 093 are sent inside the window the coordinator names (outside the scheduled jobs that touch these
+  tables).
 
-### Sittings
+### The state read
 
-- **Sitting A: 085-095.** After an ok 095 the operator stops and deletes the arm file. The sender does not stop by itself
-  at 095; with a live arm, `next` would send 096.
-- **Sitting B: 096-105**, on a new arm, at a quiet moment: no upload running and outside the scheduled jobs that touch
-  the message tables (the coordinator names the window). 097 updates every message link without a sort key; 101 holds
-  ACCESS EXCLUSIVE on `cloud_message_links` for its whole transaction.
-- Read 096 before 097: if it shows a recent write to either message table or an active client session that may be an
-  upload, do not send 097; delete the arm and wait. 096 is not sent again once it is ok, so the re-check before a later
-  arm is the coordinator's own read, outside the sender. An upload that races 097 makes it fail whole (its counts
-  disagree or its row lock times out); nothing is applied.
+`state-read-4271.sql` reports values and pins none; it is the same file at 085 and 095 (and later at 096, 099 and 105).
+It reads the 4271 columns through `pg_attribute` and the link sort key through `to_jsonb(row)`, so it cannot raise
+where they do not exist yet.
 
-### The state read and the ANALYZE file
+Link sort-key fields, by position:
 
-- `state-read-4271.sql` reports values and pins none; it is the same file at 085, 095, 096, 099 and 105. It reads the
-  4271 columns through `pg_attribute` and the link sort key through `to_jsonb(row)`, so it cannot raise where they do
-  not exist yet. At 105 it also reports `last_analyze` of `cloud_message_links`, which shows that 103 ran.
-- `analyze-after-20261220130000.sql` is kind `apply`: it writes planner statistics, it is the statement the
-  20261220130000 header names for after commit, and `resolve` treats a read as changing nothing. It writes no ledger row
-  and changes no definition; it takes SHARE UPDATE EXCLUSIVE, so the sender's 3 s `lock_timeout` bounds its wait. It is
-  the only apply in the list that is not a migration wrapper; the test fails on any other.
+| position | `sort_key_null` | `sort_key_off_message_key` |
+|---|---|---|
+| 085 (no `sort_at` column) | null | null |
+| 095, 096 (column added by 093, not yet filled) | the links written before 093 | 0 |
+| 099, 105 (after 20261220120000) | 0 | 0 |
+
+`sort_key_off_message_key` counts only links that HAVE a key and whose key differs from their message's key; a link
+without a key is counted once, in `sort_key_null`.
 
 ### Stop rules
 
-- **A red POST-CHECK (088, 091, 094, 098, 102): stop.** No rollback until the coordinator has read the answer.
-- **A red FINAL (086, 089, 092, 100, 104): hold and read.** No rollback; report it. The sender cannot pass a red read,
-  so every later entry is unreachable until a list change. A red 086 ends the sitting with nothing applied. 089, 092 and
-  100 have never run on any database.
-- **A lost answer on an apply** (unknown, timeout): never re-send. Re-arm only on the coordinator's go, run `state`,
-  decide from the ledger, then `resolve`. 103 is the exception: it writes no ledger row and is repeatable, so a re-send
-  is harmless; the coordinator decides (`resolve 103 not-applied`, then `next`).
+- **A red POST-CHECK (088, 091, 094): stop.** No rollback until the coordinator has read the answer.
+- **A red FINAL (086, 089, 092): hold and read.** No rollback; report it. The sender cannot pass a red read, so every
+  later entry is unreachable until a list change. A red 086 ends the sitting with nothing applied. 089 and 092 have
+  never run on any database.
 - A non-empty `report_only` comes back as `ok`. The operator reads every answer before the next `next`.
 - No rollback entries in this list. A rollback replaces the entries from the red one onward, in its own list PR, with
-  its own review and arm. Order: `../backlog-4271-sw/rollback-20261220130000.sql`, then
-  `../backlog-4271-sw/rollback-20261220110000.sql` (also removes 20261220120000), then
-  `../backlog-4271-s3a/rollback-20261220100000.sql`, then `../backlog-4284/rollback-20261217120000.sql`. Each
-  4284 rollback refuses while a later version is in the ledger, so they run newest first. From 090 on,
+  its own review and arm. Order: `../backlog-4271-sw/rollback-20261220110000.sql`, then
+  `../backlog-4271-s3a/rollback-20261220100000.sql`, then `../backlog-4284/rollback-20261217120000.sql`. Each 4284
+  rollback refuses while a later version is in the ledger, so they run newest first. From 090 on,
   `rollback-20261217120000.sql` refuses, and with it the whole 4284 chain. It also refuses once a connection holds
   approval page version 3.
 - No rollback-and-re-apply rehearsal on production.
 
-### Never listed (085-105)
+### Lost answer on an apply (result unknown, client timeout)
+
+1. Do not run `next`; the arm is already deleted. Never re-send before step 3.
+2. Wait until no database backend is still running the entry: read `pg_stat_activity` (read-only, outside the sender)
+   until no backend's query text contains the entry's marker: 087 `pre4284c`, 090 `pre4271v4a`, 093 `pre4271sw`. The
+   transaction may still be running or committing after the client has given up.
+3. Only then read the ledger for that version, and report to the coordinator.
+4. On the coordinator's go: new arm, `state`, then `resolve <seq> applied` if the ledger row is present or
+   `resolve <seq> not-applied` if it is absent (the whole body rolled back), with `--read` on that state answer; then
+   `next`.
+
+Every migration apply here refuses a second send once it has committed, with nothing changed: 087 and 093 on their own
+ledger row, 090 on its objects and its replaced bodies. A re-send after a missed commit is therefore fail-closed.
+
+### Never listed (085-095)
 
 - The harness, timing, probe and two-session files (`harness-*`, `two-session/*`), the rollbacks and
   `readback-after-rollback-*`. The test fails on any of them.
-- BACKLOG-4276 (20261220150000-20261220190000) and BACKLOG-4275 (20261221100000, 20261221110000) come after 105 in a
-  later list. The test fails if an entry names one of those versions.
+- 20261220120000 and 20261220130000 belong to sitting B; the test fails on any version above 20261220110000.
+- BACKLOG-4276 (20261220150000-20261220190000) and BACKLOG-4275 (20261221100000, 20261221110000) come after sitting B.
+  The test fails if an entry names one of those versions.
