@@ -83,7 +83,8 @@ Send one call at a time from the repo root, appending each answer to `answers.tx
 What the calls write, all rolled back: the T2 fixture rows (auth.users, users, organizations, organization_plans,
 organization_members, transaction_submissions, submission_checklists, submission_checklist_items, submission_comments,
 submission_messages, submission_attachments, cloud_deals); more transaction_submissions rows in the two fixture
-brokerages. No product function that writes is called (no consent chain, no tool call). The only DDL is `CREATE OR
+brokerages, written with triggers off: the main block sets `session_replication_role` with `SET LOCAL` around each insert, as
+the fixture does (never `set_config()`, which the hosted database refuses for postgres). No product function that writes is called (no consent chain, no tool call). The only DDL is `CREATE OR
 REPLACE FUNCTION public._mcp_team_visible(uuid)` with candidate F1 or F2, each inside a block that is always undone; it
 holds a lock on that function until the block ends.
 
