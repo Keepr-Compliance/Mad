@@ -356,7 +356,10 @@ post-checks expect EXECUTE = owner OR granted OR a member (with inherit) of a gr
 from the migrations by a static rule). The property that matters is checked directly:
 
 - **The read path reaches no write** (`C_read_path`, and a row in the migration's own post-check, and a static rule over
-  the latest body of every `mcp_` / `_mcp_` function in the migrations): no function owned by `mcp_reader` and no
+  the latest body of every `mcp_` / `_mcp_` function in the migrations; the static rule is also TRANSITIVE over the latest
+  body of every public function: no `mcp_` / `_mcp_` function reaches `cloud_register_blob`, `cloud_tombstone`,
+  `cloud_upsert_files` or `cloud_confirm_blob` through any chain of calls, planted red; the catalog row and
+  `C_read_path` are direct-name only, and a dynamic `EXECUTE` would evade all three): no function owned by `mcp_reader` and no
   `mcp_` / `_mcp_` function names `cloud_register_blob`, `cloud_tombstone`, `cloud_upsert_files`, `cloud_confirm_blob`,
   `_cloud_files_gate` or `_cloud_files_quota`. `get_my_cloud_autosave_state` is not on that list: it is a read (STABLE)
   that every reader calls today (e.g. `20261221100000:230`, `:345`). Mutant `M_reader_names_write`.
@@ -385,6 +388,24 @@ The generator and selftest judge text and planted answers; these rest on catalog
 7. `cloud_blob_erase_runs` accepts the fixture's live row (no CHECK on mode/outcome in the migrations).
 8. jsonb text of the answers (`{"ok": false, "error": ...}`): key order is jsonb's (shorter keys first).
 9. `GET STACKED DIAGNOSTICS CONSTRAINT_NAME` names the violated CHECK (`C_meta_check`).
+10. `auth.uid()` is NULL with empty request claims (`C_no_caller`).
+11. The `\m...\M` word boundaries of the catalog read-path regex (`C_read_path`, the post-check row).
+12. CHECK constraints are still enforced under `session_replication_role = replica` (`C_meta_check`).
+13. A unit's subtransaction abort releases the switch-row lock and restores the SET LOCAL role and replica setting
+    (every unit).
+14. The quota statement sees the other register's committed blob after the settings lock (READ COMMITTED, a new
+    snapshot per statement): only the race pair exercises it.
+15. Supabase default privileges add nothing after the migration's own REVOKE (the post-check EXECUTE rows).
+16. One statement reads one snapshot, taken before the functions it calls write: a statement that calls a product
+    function and also reads a table inline reads the state BEFORE the call. This is what failed `C_cloud_off` on the
+    second s0 (rows 6998cc55): `f2_off` built the answer and the two counts in one `jsonb_build_object`, so the counts
+    were the pre-off ones (10 file rows = 7 fixture + w-1, w-2, gate-open; 9 unfenced blobs = 7 fixture + the gate and
+    `pending` registrations). The counts now run in a later statement, and a static rule (`snapshot_problems`, planted
+    red) refuses any harness statement that calls `as_user`, `call_as`, `f2_reg` or `f2_put` and reads a public table
+    inline.
+
+Exercised by s0 (clean + one mutant, parts A and B): 1 to 13, 15 and 16; not by s0: the mutated-CHECK deparse
+(`meta_cols` under the c6/c7 mutants) and 14 (race pair only).
 
 ## Deferred to PR-2b (20261221115000), no code here
 

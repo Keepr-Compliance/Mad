@@ -333,8 +333,8 @@ BEGIN
       ok := ok AND (pg_temp.f2_reg('cap:' || i, 1) ->> 'state') IS NOT DISTINCT FROM 'new';
     END LOOP;
     r := r || jsonb_build_object('cap_p0', p0, 'cap_filled', ok,
-                                 'cap_pending', (SELECT count(*) FROM public.cloud_blobs bb WHERE bb.owner_user_id = pg_temp.f('U') AND bb.uploaded_at IS NULL AND bb.purge_requested_at IS NULL),
-                                 'cap_41', coalesce(pg_temp.f2_reg('cap:41', 1) ->> 'error', 'accepted'),
+                                 'cap_pending', (SELECT count(*) FROM public.cloud_blobs bb WHERE bb.owner_user_id = pg_temp.f('U') AND bb.uploaded_at IS NULL AND bb.purge_requested_at IS NULL));
+    r := r || jsonb_build_object('cap_41', coalesce(pg_temp.f2_reg('cap:41', 1) ->> 'error', 'accepted'),
                                  'cap_same', coalesce(pg_temp.f2_reg('cap:1', 1) ->> 'state', 'refused'));
     RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'f2 quota 4 done';
   EXCEPTION WHEN SQLSTATE 'MC000' THEN NULL;
@@ -400,7 +400,7 @@ END $h$;
 -- removal clears the metadata (triggers on): a remover's UPDATE on a row with text and on one without; removing MA's
 -- link (the orphan rule); undone
 CREATE FUNCTION pg_temp.f2_meta_on() RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE r jsonb := '{}'; f1 uuid; f2 uuid;
+DECLARE r jsonb := '{}'; f1 uuid; f2 uuid; lk uuid;
 BEGIN
   BEGIN
     SELECT x.id INTO f1 FROM public.cloud_message_files x WHERE x.cloud_message_id = pg_temp.f('MB') ORDER BY x.local_attachment_id LIMIT 1;
@@ -417,8 +417,9 @@ BEGIN
     r := r || jsonb_build_object('mb', (pg_temp.fl_counts(pg_temp.f('U'), ARRAY[pg_temp.f('MB')]) -> 'files')
                                        || jsonb_build_object('text_left', (SELECT count(x.text_content) FROM public.cloud_message_files x
                                                                            WHERE x.cloud_message_id = pg_temp.f('MB'))));
+    lk := (SELECT l.id FROM public.cloud_message_links l WHERE l.cloud_message_id = pg_temp.f('MA'));
     r := r || jsonb_build_object('tomb_message', pg_temp.as_user('U', format('SELECT public.cloud_tombstone(%L::uuid, %L::uuid, %L, ARRAY[%L::uuid])',
-            pg_temp.s('U'), pg_temp.s('IA'), 'message', (SELECT l.id FROM public.cloud_message_links l WHERE l.cloud_message_id = pg_temp.f('MA'))::text)) ->> 'ok');
+            pg_temp.s('U'), pg_temp.s('IA'), 'message', lk)) ->> 'ok');
     r := r || jsonb_build_object('ma', pg_temp.fl_counts(pg_temp.f('U'), ARRAY[pg_temp.f('MA')]) -> 'files');
     RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'f2 meta on done';
   EXCEPTION
@@ -444,8 +445,8 @@ BEGIN
                             'other_row', (SELECT jsonb_build_object('removed', x.removed_at IS NOT NULL, 'name_kept', x.filename IS NOT NULL, 'blob_kept', x.blob_id IS NOT NULL)
                                           FROM public.cloud_message_files x WHERE x.id = pg_temp.f('FU2')),
                             'other_blob', pg_temp.fl_blobs(ARRAY[b2]));
-    r := r || jsonb_build_object('second', pg_temp.f2_st(pg_temp.as_user('U', q)),
-                            'row', (SELECT jsonb_build_object('removed', x.removed_at IS NOT NULL, 'name', x.filename, 'mime', x.mime_type, 'size', x.size_bytes,
+    r := r || jsonb_build_object('second', pg_temp.f2_st(pg_temp.as_user('U', q)));
+    r := r || jsonb_build_object('row', (SELECT jsonb_build_object('removed', x.removed_at IS NOT NULL, 'name', x.filename, 'mime', x.mime_type, 'size', x.size_bytes,
                                                               'blob', x.blob_id) FROM public.cloud_message_files x WHERE x.id = pg_temp.f('TF')),
                             'blob', pg_temp.fl_blobs(ARRAY[b]));
     RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'f2 tomb done';
@@ -482,9 +483,10 @@ DECLARE r jsonb := '{}';
 BEGIN
   BEGIN
     r := jsonb_build_object('answer', pg_temp.as_user('U', format('SELECT public.set_my_cloud_autosave(%L::uuid, false, NULL::integer, %L::uuid)',
-                                                                  pg_temp.s('U'), pg_temp.s('IA'))) ->> 'success',
-                            'files', (SELECT count(*) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('U')),
-                            'unfenced', (SELECT count(*) FROM public.cloud_blobs x WHERE x.owner_user_id = pg_temp.f('U') AND x.purge_requested_at IS NULL));
+                                                                  pg_temp.s('U'), pg_temp.s('IA'))) ->> 'success');
+    -- read in a later statement: a statement's own subqueries do not see what the functions it calls wrote
+    r := r || jsonb_build_object('files', (SELECT count(*) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('U')),
+                                 'unfenced', (SELECT count(*) FROM public.cloud_blobs x WHERE x.owner_user_id = pg_temp.f('U') AND x.purge_requested_at IS NULL));
     RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'f2 off done';
   EXCEPTION
     WHEN SQLSTATE 'MC000' THEN NULL;
@@ -1130,6 +1132,23 @@ def static_one(text, call, g):
             or '    AND public._cloud_erase_job_live() IS NOT TRUE\n' not in fx):
         bad.append(f'{call}: the fixture does not refuse unless {g.PREV} is applied, {g.V} absent, the bodies pinned and no live erase run')
     bad += PF.role_problems(text, call)
+    bad += snapshot_problems(o, call)
+    return bad
+
+
+CALL_RE = re.compile(r'pg_temp\.(as_user|call_as|f2_reg|f2_put)\(')
+INLINE_READ_RE = re.compile(r'\(\s*SELECT\b[^;]*?\bFROM\s+public\.', re.S)
+
+
+def snapshot_problems(helpers_text, call):
+    """one statement reads one snapshot, taken before the functions it calls write: a statement that calls a product
+    function and also reads a public table inline reads the state BEFORE that call (s0 of 2026-12-21, C_cloud_off)"""
+    bad = []
+    for fm in re.finditer(r'CREATE FUNCTION pg_temp\.(\w+)\(.*?\$h\$(.*?)\$h\$;', helpers_text, re.S):
+        for st in fm.group(2).split(';'):
+            if CALL_RE.search(st) and INLINE_READ_RE.search(st):
+                bad.append(f'{call}: pg_temp.{fm.group(1)} calls a product function and reads a public table in the same statement '
+                           f'(the read sees the state before the call): {" ".join(st.split())[:140]!r}')
     return bad
 
 
@@ -1351,6 +1370,17 @@ def static_plants(g):
              "-- ============================================================================ post-check\n")),
         ('the post-check without the catalog read-path row', 'read-path rule from the catalog',
          sub(mk, "    ('no mcp_reader-owned or mcp_ function names a write function', ", "    ('no mcp_reader-owned or mcp_ function names a write fn', ")),
+        ('harness: a call and an inline read in one statement', 'same statement',
+         sub(hk, "    r := jsonb_build_object('answer', pg_temp.as_user('U', format('SELECT public.set_my_cloud_autosave(%L::uuid, false, NULL::integer, %L::uuid)',\n"
+                 "                                                                  pg_temp.s('U'), pg_temp.s('IA'))) ->> 'success');\n",
+             "    r := jsonb_build_object('answer', pg_temp.as_user('U', format('SELECT public.set_my_cloud_autosave(%L::uuid, false, NULL::integer, %L::uuid)',\n"
+             "                                                                  pg_temp.s('U'), pg_temp.s('IA'))) ->> 'success',\n"
+             "                            'files', (SELECT count(*) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('U')));\n")),
+        ('migration: a reader reaches a write function through a helper', 'reaches',
+         sub(mk, "-- ============================================================================ post-check\n",
+             "CREATE OR REPLACE FUNCTION public._mcp_fx_probe() RETURNS void LANGUAGE sql AS $fn$ SELECT public._cloud_fx_helper() $fn$;\n"
+             "CREATE OR REPLACE FUNCTION public._cloud_fx_helper() RETURNS void LANGUAGE sql AS $fn$ SELECT public.cloud_tombstone(NULL, NULL, NULL, NULL) $fn$;\n"
+             "-- ============================================================================ post-check\n")),
         ('race: B writes a table', 'writes a table', sub(rk, "  t0 := clock_timestamp();\n", "  t0 := clock_timestamp();\n  UPDATE public.cloud_blobs SET size_bytes = 1 WHERE false;\n")),
         ('race: B sleeps', 'pg_sleep', sub(rk, "  t0 := clock_timestamp();\n", "  t0 := clock_timestamp();\n  PERFORM pg_sleep(1);\n")),
     ]

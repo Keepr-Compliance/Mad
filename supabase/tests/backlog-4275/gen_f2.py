@@ -488,6 +488,8 @@ def parsed_members():
 # the AI-app read path must not reach a write: no function owned by mcp_reader and no mcp_ / _mcp_ function names one of
 # these in its body. get_my_cloud_autosave_state is not on the list: it is a read (STABLE) every reader already calls.
 WRITE_FNS = ('cloud_register_blob', 'cloud_tombstone', 'cloud_upsert_files', 'cloud_confirm_blob', '_cloud_files_gate', '_cloud_files_quota')
+# the transitive local rule targets the writes only (_cloud_files_quota is a read every reader reaches through the state)
+WRITE_TARGETS = ('cloud_register_blob', 'cloud_tombstone', 'cloud_upsert_files', 'cloud_confirm_blob')
 READ_PATH_SQL = ("NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace"
                  " AND (p.proowner = (SELECT r.oid FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') OR p.proname ~ '^_?mcp_')"
                  " AND p.prosrc ~ '\\m(" + '|'.join(WRITE_FNS) + ")\\M')")
@@ -795,6 +797,27 @@ def static_problems(files):
         hit = [w for w in WRITE_FNS if re.search(r'\b' + w + r'\b', body)]
         if hit:
             bad.append(f'read path: {n} names {", ".join(hit)} (no mcp_ / _mcp_ function may name a write function)')
+    # transitive (SR 589da945 S1): over the latest body of every public function (the migrations up to V, then this one),
+    # no mcp_ / _mcp_ function reaches one of the four write functions through any chain of calls
+    bodies = {}
+    for f in sorted(os.listdir(os.path.join(REPO, 'supabase', 'migrations'))):
+        if f.endswith('.sql') and f[:14] < V:
+            t = rd('supabase/migrations/' + f)
+            for m in re.finditer(r'^CREATE OR REPLACE FUNCTION public\.(\w+)\(', t, re.M):
+                bodies[m.group(1)] = prosrc(t[m.start():])
+    for m in re.finditer(r'^CREATE OR REPLACE FUNCTION public\.(\w+)\(', mig, re.M):
+        bodies[m.group(1)] = prosrc(mig[m.start():])
+    edges = {n: {c for c in re.findall(r'\b([a-z_][a-z0-9_]*)\s*\(', b.lower()) if c in bodies and c != n} for n, b in bodies.items()}
+    for n in sorted(x for x in bodies if re.match(r'_?mcp_', x)):
+        seen, todo = {n}, [n]
+        while todo:
+            for c in edges[todo.pop()]:
+                if c not in seen:
+                    seen.add(c)
+                    todo.append(c)
+        hit = sorted(seen & set(WRITE_TARGETS))
+        if hit:
+            bad.append(f'read path: {n} reaches {", ".join(hit)} through a chain of calls')
     if f"('no mcp_reader-owned or mcp_ function names a write function', {READ_PATH_SQL})" not in mig:
         bad.append('migration: the post-check does not read the read-path rule from the catalog')
     bad += H.static_problems(files, sys.modules[__name__])

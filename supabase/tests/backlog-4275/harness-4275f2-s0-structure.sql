@@ -392,8 +392,8 @@ BEGIN
       ok := ok AND (pg_temp.f2_reg('cap:' || i, 1) ->> 'state') IS NOT DISTINCT FROM 'new';
     END LOOP;
     r := r || jsonb_build_object('cap_p0', p0, 'cap_filled', ok,
-                                 'cap_pending', (SELECT count(*) FROM public.cloud_blobs bb WHERE bb.owner_user_id = pg_temp.f('U') AND bb.uploaded_at IS NULL AND bb.purge_requested_at IS NULL),
-                                 'cap_41', coalesce(pg_temp.f2_reg('cap:41', 1) ->> 'error', 'accepted'),
+                                 'cap_pending', (SELECT count(*) FROM public.cloud_blobs bb WHERE bb.owner_user_id = pg_temp.f('U') AND bb.uploaded_at IS NULL AND bb.purge_requested_at IS NULL));
+    r := r || jsonb_build_object('cap_41', coalesce(pg_temp.f2_reg('cap:41', 1) ->> 'error', 'accepted'),
                                  'cap_same', coalesce(pg_temp.f2_reg('cap:1', 1) ->> 'state', 'refused'));
     RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'f2 quota 4 done';
   EXCEPTION WHEN SQLSTATE 'MC000' THEN NULL;
@@ -459,7 +459,7 @@ END $h$;
 -- removal clears the metadata (triggers on): a remover's UPDATE on a row with text and on one without; removing MA's
 -- link (the orphan rule); undone
 CREATE FUNCTION pg_temp.f2_meta_on() RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE r jsonb := '{}'; f1 uuid; f2 uuid;
+DECLARE r jsonb := '{}'; f1 uuid; f2 uuid; lk uuid;
 BEGIN
   BEGIN
     SELECT x.id INTO f1 FROM public.cloud_message_files x WHERE x.cloud_message_id = pg_temp.f('MB') ORDER BY x.local_attachment_id LIMIT 1;
@@ -476,8 +476,9 @@ BEGIN
     r := r || jsonb_build_object('mb', (pg_temp.fl_counts(pg_temp.f('U'), ARRAY[pg_temp.f('MB')]) -> 'files')
                                        || jsonb_build_object('text_left', (SELECT count(x.text_content) FROM public.cloud_message_files x
                                                                            WHERE x.cloud_message_id = pg_temp.f('MB'))));
+    lk := (SELECT l.id FROM public.cloud_message_links l WHERE l.cloud_message_id = pg_temp.f('MA'));
     r := r || jsonb_build_object('tomb_message', pg_temp.as_user('U', format('SELECT public.cloud_tombstone(%L::uuid, %L::uuid, %L, ARRAY[%L::uuid])',
-            pg_temp.s('U'), pg_temp.s('IA'), 'message', (SELECT l.id FROM public.cloud_message_links l WHERE l.cloud_message_id = pg_temp.f('MA'))::text)) ->> 'ok');
+            pg_temp.s('U'), pg_temp.s('IA'), 'message', lk)) ->> 'ok');
     r := r || jsonb_build_object('ma', pg_temp.fl_counts(pg_temp.f('U'), ARRAY[pg_temp.f('MA')]) -> 'files');
     RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'f2 meta on done';
   EXCEPTION
@@ -503,8 +504,8 @@ BEGIN
                             'other_row', (SELECT jsonb_build_object('removed', x.removed_at IS NOT NULL, 'name_kept', x.filename IS NOT NULL, 'blob_kept', x.blob_id IS NOT NULL)
                                           FROM public.cloud_message_files x WHERE x.id = pg_temp.f('FU2')),
                             'other_blob', pg_temp.fl_blobs(ARRAY[b2]));
-    r := r || jsonb_build_object('second', pg_temp.f2_st(pg_temp.as_user('U', q)),
-                            'row', (SELECT jsonb_build_object('removed', x.removed_at IS NOT NULL, 'name', x.filename, 'mime', x.mime_type, 'size', x.size_bytes,
+    r := r || jsonb_build_object('second', pg_temp.f2_st(pg_temp.as_user('U', q)));
+    r := r || jsonb_build_object('row', (SELECT jsonb_build_object('removed', x.removed_at IS NOT NULL, 'name', x.filename, 'mime', x.mime_type, 'size', x.size_bytes,
                                                               'blob', x.blob_id) FROM public.cloud_message_files x WHERE x.id = pg_temp.f('TF')),
                             'blob', pg_temp.fl_blobs(ARRAY[b]));
     RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'f2 tomb done';
@@ -541,9 +542,10 @@ DECLARE r jsonb := '{}';
 BEGIN
   BEGIN
     r := jsonb_build_object('answer', pg_temp.as_user('U', format('SELECT public.set_my_cloud_autosave(%L::uuid, false, NULL::integer, %L::uuid)',
-                                                                  pg_temp.s('U'), pg_temp.s('IA'))) ->> 'success',
-                            'files', (SELECT count(*) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('U')),
-                            'unfenced', (SELECT count(*) FROM public.cloud_blobs x WHERE x.owner_user_id = pg_temp.f('U') AND x.purge_requested_at IS NULL));
+                                                                  pg_temp.s('U'), pg_temp.s('IA'))) ->> 'success');
+    -- read in a later statement: a statement's own subqueries do not see what the functions it calls wrote
+    r := r || jsonb_build_object('files', (SELECT count(*) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('U')),
+                                 'unfenced', (SELECT count(*) FROM public.cloud_blobs x WHERE x.owner_user_id = pg_temp.f('U') AND x.purge_requested_at IS NULL));
     RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'f2 off done';
   EXCEPTION
     WHEN SQLSTATE 'MC000' THEN NULL;
