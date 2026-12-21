@@ -1498,6 +1498,17 @@ def selftest(green_ok=False):
                   "v := pg_temp.f('A');\n    EXECUTE 'SET LOCAL ROLE mcp_reader';\n    EXECUTE format('EXPLAIN %L', v) INTO j;\n    EXECUTE 'RESET ROLE';\n"), False),
               ('X3: a row query naming an unbound plpgsql variable', lambda: hx.row_query(nb.replace(
                   'AND v_hidden IS NOT TRUE /*HIDE:lm_rows*/', 'AND v_st IS NOT NULL AND v_hidden IS NOT TRUE /*HIDE:lm_rows*/', 1)), True)]
+    # DW-4 teardown scope rule: every DELETE names the fixture's own id variable in its WHERE
+    hm = harness_mod()
+    td = files()[f'{REL}/two-session/dw4-teardown.sql']
+    LOGDEL = 'DELETE FROM public.billing_change_log c WHERE c.organization_id = v_o;'
+    assert td.count(LOGDEL) == 1, 'the planted billing_change_log DELETE is not once in the teardown'
+    tdr = lambda x: (lambda: (lambda p: (_ for _ in ()).throw(AssertionError(p)) if p else None)(hm.teardown_delete_problems(x)))
+    cases += [('DW-4: the teardown as generated (every DELETE scoped)', tdr(td), False),
+              ('DW-4: the teardown with an unscoped DELETE (WHERE true, the SR mutation)', tdr(td.replace(LOGDEL, 'DELETE FROM public.billing_change_log c WHERE true;')), True),
+              ('DW-4: the teardown with a DELETE widened by OR', tdr(td.replace(LOGDEL, 'DELETE FROM public.billing_change_log c WHERE c.organization_id = v_o OR true;')), True),
+              ('DW-4: the teardown with a DELETE and no WHERE', tdr(td.replace(LOGDEL, 'DELETE FROM public.billing_change_log c;')), True),
+              ('DW-4: the teardown with v_o only in a trailing comment', tdr(td.replace(LOGDEL, 'DELETE FROM public.billing_change_log c WHERE true; -- c.organization_id = v_o')), True)]
     if green_ok:  # the negative control: one case expects the wrong verdict, so the selftest must fail
         cases[2] = cases[2][:2] + (False,)
     wrong = 0

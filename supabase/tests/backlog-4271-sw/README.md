@@ -25,8 +25,8 @@ Every rolled-back call answers with one error: `M4271SW_RESULT {json}` (or a gua
 | 7 | apply `supabase/migrations/20261220110000_backlog_4271_upload_single_write.sql` on the hosted test database (committed; the lane's apply step, its own before-note) | commits | the post-check raises nothing. Needed before 8-13 and 6a. Variant (ii) only (below); in variant (i) the four earlier versions are applied first. |
 | 8 | `two-session/dw4-pre.sql` | rolled back | `DW4_PRE` `writer_is_new: true`, `trigger: true`, switches `messages_upload: true`, `fixture_rows` all 0, `other_client_backends: 0`. |
 | 9 | `two-session/dw4-setup.sql` | commits | last row `DW4_SETUP {"deals": 2, ...}`. |
-| 10a | `two-session/dw4-s1-pn.sql` and `two-session/dw4-s2-p.sql`, started together (s1 first) | nothing committed (s1 raises, s2 rolled back) | THE NOT-BLOCKED CONTROL for pair p (before 10). s1: `RACE_BLOCK_NOT_SEEN pn (nothing committed)` after about 15 s; s2: `DW4_S2 {"pair": "p", "error": null, "status": "applied", "overlap": true, "verdict": "NOT BLOCKED", "messages": 1, "mutation": null, "waited_ms": <n>, "links_on_d1": 0, "links_on_d2": 1}`. PASS here: the verdict is vacuous, STOP. |
-| 10 | `two-session/dw4-s1-p.sql` and `two-session/dw4-s2-p.sql`, started together (s1 first) | s1 commits, s2 rolled back | s1: `RACE_BLOCKED_SEEN {"pair": "p", "held_ms": <about 300>, ...}`; s2: `DW4_S2 {"verdict": "PASS", "overlap": true, "status": "applied", "messages": 1, "links_on_d1": 1, "links_on_d2": 1, "error": null}`. |
+| 10a | `two-session/dw4-s1-pn.sql` and `two-session/dw4-s2-p.sql`, started together (s1 first) | nothing committed (s1 raises, s2 rolled back) | THE NOT-BLOCKED CONTROL for pair p (before 10). s1: `RACE_BLOCK_NOT_SEEN pn (nothing committed)` after about 15 s; s2: `DW4_S2 {"pair": "p", "error": null, "status": "applied", "overlap": true, "verdict": "NOT BLOCKED", "messages": 1, "mutation": null, "waited_ms": <n>, "links_on_d1": 0, "links_on_d2": 1}`. PASS here: the verdict is vacuous, STOP. Send step 10 only after both answers of step 10a are in (s1-pn holds its lock about 15 s; a step 10 sent early can read NOT BLOCKED or NO RESULT, never a false PASS). |
+| 10 | `two-session/dw4-s1-p.sql` and `two-session/dw4-s2-p.sql`, started together (s1 first), sent only after both answers of step 10a are in | s1 commits, s2 rolled back | s1: `RACE_BLOCKED_SEEN {"pair": "p", "held_ms": <about 300>, ...}`; s2: `DW4_S2 {"verdict": "PASS", "overlap": true, "status": "applied", "messages": 1, "links_on_d1": 1, "links_on_d2": 1, "error": null}`. A `NOT BLOCKED` verdict WITH an error starting `55P03` means session 2 WAS blocked but session 1 did not commit within session 2's lock_timeout (3 s): NO RESULT for pair p, not a writer defect; re-run the pair. |
 | 11 | `two-session/dw4-s1-m.sql` and `two-session/dw4-s2-m.sql`, started together (s1 first) | s1 commits, s2 rolled back | s1: `RACE_BLOCKED_SEEN {"pair": "m", ...}`; s2: `DW4_S2 {"verdict": "CAUGHT", "error": "23505 ...", "mutation": "MUTATION APPLIED plain_insert eecd108b964bcf0eda234816a8c64e23"}`. Shows only that the harness can see a 23505 in session 2: NOT the race control. |
 | 11a | `two-session/dw4-s1-c.sql` and `two-session/dw4-s2-c.sql`, started together (s1 first) | s1 commits, s2 rolled back | THE RACE CONTROL. s1: `RACE_BLOCKED_SEEN {"pair": "c", ...}` (required); s2: `DW4_S2 {"verdict": "CAUGHT", "overlap": true, "error": "23505 ...", "mutation": "MUTATION APPLIED check_then_insert f143e608e5437eb9cbda6d4cfdb40315"}`. |
 | 12 | `two-session/dw4-teardown.sql` | commits | last row `DW4_TEARDOWN {...}`; no `DW4_TEARDOWN_REMAINDER`. |
@@ -101,9 +101,14 @@ Known limits, stated before any run:
 - **The trigger's WHEN clause is not covered by L-C6.** Removing it makes the trigger run on every content update, but the
   `sort_at IS DISTINCT FROM` filter then updates nothing, so no counter moves. The WHEN clause saves a function call, not a
   write.
-- **DW-4's mutant is not the plan's.** The plan named "drop the message FOR UPDATE". That mutant is vacuous: the
-  key-order lock (`MSG:keyorder_lock`) already holds every accepted message of the call, in key order, before the per-row
-  loop, so the per-row `FOR UPDATE` only re-takes a lock already held. Not run. `check_then_insert` is the race control:
+- **What DW-4 shows, and what it does not.** It shows that a concurrent duplicate upload of the same new message to
+  another deal ends clean: blocked behind the first session, no error, one message, a link on each deal (pair p). It
+  shows that the harness catches a check-then-insert race (pair c). It does NOT show that the row lock is needed: a
+  writer without `FOR UPDATE` (both `MSG:keyorder_lock` and `MSG:message` removed) still blocks at the key-order
+  `INSERT ... ON CONFLICT DO NOTHING`, which waits on the first session's uncommitted row with the same unique key, so
+  pair p passes without either lock. No DW-4 pair covers either lock.
+- **DW-4's mutant is not the plan's.** The plan named "drop the message FOR UPDATE". That mutant is vacuous for the
+  reason above (the unique-key conflict wait blocks session 2 with or without it). Not run. `check_then_insert` is the race control:
   one session alone never inserts an existing key (its check sees it), so only the overlap of pair c turns it red.
   `plain_insert` raises 23505 on any existing key with no overlap at all (DW-2 kills it single-session); pair m only
   shows the harness can see a 23505 in session 2. `check_then_insert` is run in pair c only, not single-session.
@@ -118,7 +123,8 @@ Known limits, stated before any run:
   with triggers off; the WAL figure is the whole database's during the backfill; `backfill_ms` and `wal_bytes` also cover
   the hosted test database's own NULL links (`rows_locked_keepr_test_own`). The x4 figures are a linear
   extrapolation, not a measurement at production size.
-- **None of these files has been run.** Their mutations are specified, not yet proven to turn red.
+- **DW-4 has run** on the hosted test database (2026-12-20): pn NOT BLOCKED, p PASS, m CAUGHT, c CAUGHT. A result
+  holds for the file md5s it was sent with; a file whose md5 below differs from the one sent has not been run.
 
 ## Files
 
