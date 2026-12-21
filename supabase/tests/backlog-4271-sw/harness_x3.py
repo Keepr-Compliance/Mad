@@ -882,8 +882,10 @@ bound to `$1..$10`) as a prepared statement, as mcp_reader with A's claims (row 
 ## Open point (decided at the sitting)
 
 The cursor keeps today's form `p_after_id IS NULL OR (l.sort_at, l.cloud_message_id) < (p_after_key, p_after_id)`. Under
-a generic plan an OR with a parameter-only branch is expected to become a Filter, not an Index Cond, so `LC2.pass_generic`
-is expected false. NOT measured. If it is red at the sitting, the cursor form is decided then.
+a generic plan an OR with a parameter-only branch becomes a Filter, not an Index Cond, so `LC2.pass_generic` is false.
+Measured on the hosted test database (controls-2, sitting of 2026-12-21 UTC, before `generic_result` existed): the
+forced generic plan's cursor is a Filter; under the server's own plan choice the reader kept the index cursor
+(reader-repeat). The cursor form was kept.
 
 ## Not proven on a database
 

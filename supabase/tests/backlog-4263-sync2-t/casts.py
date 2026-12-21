@@ -32,7 +32,8 @@ What it still cannot see: a column renamed without AS (`p.provolatile v`) or thr
 (`WITH x(v) AS (...)`, `AS x(v)`); an alias used in a different statement (a value SELECTed INTO a variable, then used:
 any value carried in a variable); a "char" value that is not a bare column (an expression yielding "char", e.g. a CASE
 whose results are all "char", then used with ||); the common-type shapes for boolean / oid / aclitem[] columns (they
-fail the same way next to text, but only "char" is judged there); a UNION branch whose select list it cannot split (a
+fail the same way next to text, but only "char" is judged there); the other places that need one common type and
+are not judged: VALUES rows, IN lists, and array or row comparisons; a UNION branch whose select list it cannot split (a
 `SELECT *`); SQL assembled at run time from literals (literals are blanked); and any catalog column not listed. The
 column lists come from the PostgreSQL catalog documentation, not from a database. A listed name used for a user table
 column (e.g. a table with its own `relname`) is reported too (fail-safe). Known false positive, kept fail-safe: a
@@ -143,7 +144,7 @@ def findings(sql):
 
 
 _WS = ' \t\r\n'
-_COL_RE = re.compile(r'(?<![A-Za-z0-9_$.])(?:[A-Za-z_][A-Za-z0-9_]*\.)?(' + '|'.join(COLS) + r')(?![A-Za-z0-9_$])')
+_COL_RE = re.compile(r'(?<![A-Za-z0-9_$])(?:[A-Za-z_][A-Za-z0-9_]*\.)?(' + '|'.join(COLS) + r')(?![A-Za-z0-9_$])')
 _ALIAS_DEF = re.compile(r'\s+AS\s+([A-Za-z_][A-Za-z0-9_$]*)(?![A-Za-z0-9_$(])', re.I)
 _COMMON_FNS = ('coalesce', 'greatest', 'least', 'nullif')
 _KW = re.compile(r'(?i)(?<![A-Za-z0-9_$.])(CASE|WHEN|THEN|ELSE|END)(?![A-Za-z0-9_$])')
@@ -389,7 +390,7 @@ def _hits(sql):
         alias = {}
         for _ in range(4):   # an alias of an alias, a few levels deep
             rx_def = re.compile(
-                r'(?<![A-Za-z0-9_$.])(?:[A-Za-z_][A-Za-z0-9_]*\.)?(' + '|'.join(re.escape(x) for x in list(COLS) + list(alias))
+                r'(?<![A-Za-z0-9_$])(?:[A-Za-z_][A-Za-z0-9_]*\.)?(' + '|'.join(re.escape(x) for x in list(COLS) + list(alias))
                 + r')(?![A-Za-z0-9_$])(?i:\s+AS\s+)([A-Za-z_][A-Za-z0-9_$]*)(?![A-Za-z0-9_$(])')
             new = False
             for m in rx_def.finditer(t, a, b):
@@ -403,7 +404,7 @@ def _hits(sql):
         if not alias:
             continue
         char_names = char_base | {n for n, (_, ty, _) in alias.items() if ty == '"char"'}
-        rx = re.compile(r'(?<![A-Za-z0-9_$.])(?:[A-Za-z_][A-Za-z0-9_]*\.)?(' + '|'.join(re.escape(x) for x in alias) + r')(?![A-Za-z0-9_$(])')
+        rx = re.compile(r'(?<![A-Za-z0-9_$])(?:[A-Za-z_][A-Za-z0-9_]*\.)?(' + '|'.join(re.escape(x) for x in alias) + r')(?![A-Za-z0-9_$(])')
         for m in rx.finditer(t, a, b):
             nm = m.group(1)
             origin, ty, defpos = alias[nm]
@@ -520,6 +521,9 @@ def selftest(green_ok=False):
               "SELECT string_agg(d.defaclrole::regrole::text, '|' ORDER BY d.defaclnamespace, d.defaclobjtype) FROM pg_catalog.pg_default_acl d;\n", False),
              ('a "char" column as a string_agg argument', "SELECT string_agg(d.defaclobjtype, '|') FROM pg_catalog.pg_default_acl d;\n", True),
              ('a concatenation only in a string literal', "SELECT 'x || p.provolatile';\n", False),
+             ('a "char" column fully qualified, then ||', "SELECT pg_catalog.pg_class.relkind || 'x' FROM pg_catalog.pg_class;\n", True),
+             ('a "char" column of a quoted alias, then ||', 'SELECT "c".relkind || \'x\' FROM pg_catalog.pg_class "c";\n', True),
+             ('a "char" field of a composite, then ||', "SELECT (c).relkind || 'x' FROM t;\n", True),
              # common-type shapes (42804 / 42725 on the test database, 2026-12-20): red on the bad form, green with ::text
              ('(a) a "char" column in ARRAY[] next to text', "SELECT ARRAY['x'::text, p.provolatile] FROM pg_catalog.pg_proc p;\n", True),
              ('(a) the same with ::text', "SELECT ARRAY['x'::text, p.provolatile::text] FROM pg_catalog.pg_proc p;\n", False),
@@ -528,6 +532,8 @@ def selftest(green_ok=False):
              ('(b) the same with ::text', "SELECT coalesce(p.provolatile::text, 'x'::text) FROM pg_catalog.pg_proc p;\n", False),
              ('(b) coalesce of a "char" column and an untyped literal', "SELECT coalesce(p.provolatile, 'v') FROM pg_catalog.pg_proc p;\n", False),
              ('(b) greatest of a "char" column and text', "SELECT greatest(p.provolatile, v_t) FROM pg_catalog.pg_proc p;\n", True),
+             ('(b) greatest with ::text', "SELECT greatest(p.provolatile::text, v_t) FROM pg_catalog.pg_proc p;\n", False),
+             ('(b) least of a "char" column and text', "SELECT least(p.provolatile, 'x'::text) FROM pg_catalog.pg_proc p;\n", True),
              ('(b) least with ::text', "SELECT least(p.provolatile::text, v_t) FROM pg_catalog.pg_proc p;\n", False),
              ('(b) nullif of a "char" column and text', "SELECT nullif(c.relkind, 'r'::text) FROM pg_catalog.pg_class c;\n", True),
              ('(b) nullif with ::text', "SELECT nullif(c.relkind::text, 'r'::text) FROM pg_catalog.pg_class c;\n", False),
