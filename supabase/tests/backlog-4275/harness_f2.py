@@ -225,6 +225,12 @@ BEGIN
                                   ELSE coalesce(op.feature_overrides, '{}'::jsonb) || jsonb_build_object('cloud_file_quota_mb', jsonb_build_object('value', v)) END
    WHERE op.organization_id = pg_temp.f('O');
 END $h$;
+-- an answer without its storage_path and blob_id when it is an object; any other answer (a raised error comes back from
+-- call_as as a text, a scalar) unchanged, so a mutant that makes register raise reds the checks instead of the unit
+CREATE FUNCTION pg_temp.f2_keys(a jsonb) RETURNS jsonb LANGUAGE plpgsql IMMUTABLE AS $h$
+BEGIN
+  RETURN CASE WHEN jsonb_typeof(a) = 'object' THEN a - 'storage_path' - 'blob_id' ELSE a END;
+END $h$;
 -- the gate through register and the writer: open, then each input closed alone
 CREATE FUNCTION pg_temp.f2_gate() RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE r jsonb := '{}'; c record;
@@ -234,7 +240,7 @@ BEGIN
     PERFORM pg_temp.f2_inputs(c.own, c.sw, c.live);
     UPDATE public.cloud_release_switches SET messages_upload = c.msgs WHERE id;
     r := r || jsonb_build_object(c.k, jsonb_build_object(
-           'register', pg_temp.f2_reg('gate:' || c.k, 1000) - 'storage_path' - 'blob_id',
+           'register', pg_temp.f2_keys(pg_temp.f2_reg('gate:' || c.k, 1000)),
            'write', pg_temp.f2_st(pg_temp.f2_put('D1', jsonb_build_array(pg_temp.f2_row('MC', 'gate-' || c.k, NULL, NULL))))));
   END LOOP;
   UPDATE public.cloud_release_switches SET messages_upload = true WHERE id;
@@ -1136,6 +1142,7 @@ def static_one(text, call, g):
     return bad
 
 
+MINUS_ON_ANSWER_RE = re.compile(r"pg_temp\.(as_user|call_as|f2_reg|f2_put)\((?:[^()]|\([^()]*\))*\)\s*#?-(?![>-])\s*'")
 CALL_RE = re.compile(r'pg_temp\.(as_user|call_as|f2_reg|f2_put)\(')
 INLINE_READ_RE = re.compile(r'\(\s*SELECT\b[^;]*?\bFROM\s+public\.', re.S)
 
@@ -1146,6 +1153,9 @@ def snapshot_problems(helpers_text, call):
     bad = []
     for fm in re.finditer(r'CREATE FUNCTION pg_temp\.(\w+)\(.*?\$h\$(.*?)\$h\$;', helpers_text, re.S):
         for st in fm.group(2).split(';'):
+            if MINUS_ON_ANSWER_RE.search(st):
+                bad.append(f'{call}: pg_temp.{fm.group(1)} applies a jsonb minus to a product answer, which is a text when the call raised '
+                           f'(22023 cannot delete from scalar ends the unit): {" ".join(st.split())[:140]!r}')
             if CALL_RE.search(st) and INLINE_READ_RE.search(st):
                 bad.append(f'{call}: pg_temp.{fm.group(1)} calls a product function and reads a public table in the same statement '
                            f'(the read sees the state before the call): {" ".join(st.split())[:140]!r}')
@@ -1376,6 +1386,8 @@ def static_plants(g):
              "    r := jsonb_build_object('answer', pg_temp.as_user('U', format('SELECT public.set_my_cloud_autosave(%L::uuid, false, NULL::integer, %L::uuid)',\n"
              "                                                                  pg_temp.s('U'), pg_temp.s('IA'))) ->> 'success',\n"
              "                            'files', (SELECT count(*) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('U')));\n")),
+        ('harness: a jsonb minus on a register answer', 'jsonb minus',
+         sub(hk, "'register', pg_temp.f2_keys(pg_temp.f2_reg('gate:' || c.k, 1000)),", "'register', pg_temp.f2_reg('gate:' || c.k, 1000) - 'storage_path' - 'blob_id',")),
         ('migration: a reader reaches a write function through a helper', 'reaches',
          sub(mk, "-- ============================================================================ post-check\n",
              "CREATE OR REPLACE FUNCTION public._mcp_fx_probe() RETURNS void LANGUAGE sql AS $fn$ SELECT public._cloud_fx_helper() $fn$;\n"

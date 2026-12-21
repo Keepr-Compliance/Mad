@@ -284,6 +284,12 @@ BEGIN
                                   ELSE coalesce(op.feature_overrides, '{}'::jsonb) || jsonb_build_object('cloud_file_quota_mb', jsonb_build_object('value', v)) END
    WHERE op.organization_id = pg_temp.f('O');
 END $h$;
+-- an answer without its storage_path and blob_id when it is an object; any other answer (a raised error comes back from
+-- call_as as a text, a scalar) unchanged, so a mutant that makes register raise reds the checks instead of the unit
+CREATE FUNCTION pg_temp.f2_keys(a jsonb) RETURNS jsonb LANGUAGE plpgsql IMMUTABLE AS $h$
+BEGIN
+  RETURN CASE WHEN jsonb_typeof(a) = 'object' THEN a - 'storage_path' - 'blob_id' ELSE a END;
+END $h$;
 -- the gate through register and the writer: open, then each input closed alone
 CREATE FUNCTION pg_temp.f2_gate() RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE r jsonb := '{}'; c record;
@@ -293,7 +299,7 @@ BEGIN
     PERFORM pg_temp.f2_inputs(c.own, c.sw, c.live);
     UPDATE public.cloud_release_switches SET messages_upload = c.msgs WHERE id;
     r := r || jsonb_build_object(c.k, jsonb_build_object(
-           'register', pg_temp.f2_reg('gate:' || c.k, 1000) - 'storage_path' - 'blob_id',
+           'register', pg_temp.f2_keys(pg_temp.f2_reg('gate:' || c.k, 1000)),
            'write', pg_temp.f2_st(pg_temp.f2_put('D1', jsonb_build_array(pg_temp.f2_row('MC', 'gate-' || c.k, NULL, NULL))))));
   END LOOP;
   UPDATE public.cloud_release_switches SET messages_upload = true WHERE id;
