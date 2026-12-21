@@ -1154,6 +1154,11 @@ def main(argv):
         stale = [p for p in sorted(os.listdir(HERE)) if p.endswith('.sql') and f'{REL}/{p}' not in PATHS.values()]
         bad += [f'{REL}/{p}: a file probe_idx.py does not write' for p in stale]
         bad += all_static(texts)
+        # the static rules on the files as they are on disk (what would be sent), not only on what this writes
+        for c in CALLS:
+            fp = os.path.join(REPO, PATHS[c])
+            if os.path.exists(fp):
+                bad += [f'{PATHS[c]} on disk: {x}' for x in static_problems(open(fp, encoding='utf-8').read(), c)]
         print('\n'.join(bad) if bad else 'index probe calls match (' + ', '.join(f'{c} {md5(t)}' for c, t in texts.items()) + '); static rules OK')
         return 1 if bad else 0
     if cmd in ('judge', 'summary') and len(argv) >= 3:
