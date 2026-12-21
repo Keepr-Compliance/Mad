@@ -4,7 +4,7 @@
 `next`: the first entry with no `ok` result. Kinds are `apply` and `read` only. Every entry is sent when its turn comes, so a
 file that must not be sent is not listed.
 
-Entries 001-076 are the BACKLOG-4272 release. This file covers entries 077-084 and 085-095.
+Entries 001-076 are the BACKLOG-4272 release. This file covers entries 077-084, 085-095 and 096-105.
 
 ## Entries 077-084: migrations 20261217100000 and 20261217110000
 
@@ -44,9 +44,9 @@ Order, newest first:
 ## Entries 085-095: sitting A (migration 20261217120000, then 20261220100000 and 20261220110000)
 
 Order (coordinator ruling): the portal release is live in production, then BACKLOG-4284 20261217120000, then BACKLOG-4271
-20261220100000, 110000, 120000 and 130000. This list ends at 095, so after an ok 095 the sender deletes the arm by itself.
-Sitting B (20261220120000, 20261220130000 and an ANALYZE) is a later list change, merged only after sitting A's results
-have been read.
+20261220100000, 110000, 120000 and 130000. Sitting A was armed from a list that ended at 095, so after an ok 095 the sender deleted the arm by itself.
+Sitting B (096-105) was appended only after sitting A's results had been read; `next` starts at 096, the first entry
+without an ok result.
 
 | entry | kind | file |
 |---|---|---|
@@ -125,6 +125,84 @@ ledger row, 090 on its objects and its replaced bodies. A re-send after a missed
 
 - The harness, timing, probe and two-session files (`harness-*`, `two-session/*`), the rollbacks and
   `readback-after-rollback-*`. The test fails on any of them.
-- 20261220120000 and 20261220130000 belong to sitting B; the test fails on any version above 20261220110000.
+- 20261220120000 and 20261220130000 belong to sitting B (below).
 - BACKLOG-4276 (20261220150000-20261220190000) and BACKLOG-4275 (20261221100000, 20261221110000) come after sitting B.
   The test fails if an entry names one of those versions.
+
+## Entries 096-105: sitting B (migrations 20261220120000 and 20261220130000, then an ANALYZE)
+
+On a new arm, at a quiet moment inside the window the coordinator names.
+
+| entry | kind | file |
+|---|---|---|
+| 096 | read | `state-read-4271.sql`: state read opening sitting B |
+| 097 | apply | `../backlog-4271-sw/apply-20261220120000.sql` (link sort key backfill) |
+| 098 | read | `../backlog-4263-prod/postcheck-20261220120000.sql`: post-check of 097 |
+| 099 | read | `state-read-4271.sql`: read-back of the backfill |
+| 100 | read | `../backlog-4263-prod/postcheck-final-4271sw.sql`: final, state through 20261220120000 |
+| 101 | apply | `../backlog-4271-sw/apply-20261220130000.sql` (NOT NULL, index and reader) |
+| 102 | read | `../backlog-4263-prod/postcheck-20261220130000.sql`: post-check of 101 |
+| 103 | apply | `analyze-after-20261220130000.sql`: `ANALYZE public.cloud_message_links;` |
+| 104 | read | `../backlog-4263-prod/postcheck-final-x3.sql`: final, state through 20261220130000 |
+| 105 | read | `state-read-4271.sql`: state read after the last apply |
+
+097 updates every message link without a sort key, as one statement. 101 holds ACCESS EXCLUSIVE on
+`cloud_message_links` for its whole transaction; every upload and AI-app message read waits for it.
+
+### Preconditions for sitting B
+
+- **B1.** The coordinator's timing runs on the test database are done and read: 20261220130000 at production size, and
+  the 20261220120000 backfill at production size sent through the same query endpoint the sender uses, each well under
+  the sender's client timeout and with its HTTP answer received.
+- **B2.** Sitting A finished with an ok 095 and its values as expected.
+- **B3.** The fresh quiet read (below) passes immediately before 097 and again immediately before 101, and 096 shows
+  enough free database size for the backfill (the threshold is in the tracker).
+- A draft rollback list for 20261220130000 exists before the arm: it replaces the entries from 102 with a state read,
+  `../backlog-4271-sw/rollback-20261220130000.sql` and a state read.
+
+### The quiet gate before 097 and before 101
+
+096 is a record of the sitting's start, not the gate: once it is ok it is never sent again. The gate is
+`quiet-read-4271.sql`, a read-only query sent outside the sender immediately before the `next` that sends 097, and
+again immediately before the `next` that sends 101. Every time, fresh.
+
+Quiet means all of:
+- the last write to `cloud_message_links` and to `cloud_messages` is more than 10 minutes old;
+- no active API session (`api_active` = 0);
+- no session idle in a transaction (`idle_tx` = 0);
+- no waiting lock (`waiting` = 0).
+
+Not quiet: do not send. Wait and read again, or delete the arm. An upload that races 097 anyway makes it fail whole
+(its counts disagree, or a row lock times out); nothing is applied.
+
+### The ANALYZE file
+
+`analyze-after-20261220130000.sql` is kind `apply`: it writes planner statistics, it is the statement the
+20261220130000 header names for after commit, and `resolve` treats a read as changing nothing. It writes no ledger row
+and changes no definition; it takes SHARE UPDATE EXCLUSIVE, so the sender's 3 s `lock_timeout` bounds its wait. It is
+the only apply in the list that is not a migration wrapper; the test fails on any other. 105 reports `last_analyze`.
+
+### Stop rules (sitting B)
+
+- **A red POST-CHECK (098, 102): stop.** No rollback until the coordinator has read the answer. For 102, the draft
+  rollback list for 20261220130000 is the path, on the coordinator's read.
+- **A red FINAL (100, 104): hold and read.** No rollback; report it. 100 has never run on any database.
+- 097 failing whole because an upload raced it (a post-check failure inside 097, a count mismatch, a row-lock timeout,
+  a deadlock): nothing applied; stop; the coordinator decides a later arm.
+- Rollback order for sitting B (each in its own list PR): `../backlog-4271-sw/rollback-20261220130000.sql`, then
+  `../backlog-4271-sw/rollback-20261220110000.sql` (also removes 20261220120000), then the sitting A order above.
+
+### Lost answer on an apply in sitting B
+
+The rule of sitting A applies, with these markers for step 2: 097 `backfill4271sk`, 101 `pre4271x3`, 103
+`ANALYZE public.cloud_message_links`. 097 and 101 refuse a second send once committed, on their own ledger row.
+
+**103 is the exception**: it writes no ledger row and is repeatable. After step 2, `resolve 103 applied` if
+`last_analyze` of `cloud_message_links` is later than 103's intent time, otherwise `resolve 103 not-applied` and
+`next` (a re-send is harmless).
+
+### Never listed (096-105)
+
+- `quiet-read-4271.sql`: the gate is sent outside the sender. The test fails if it is listed.
+- The harness, timing, probe and two-session files, the rollbacks and `readback-after-rollback-*`.
+- BACKLOG-4276 and BACKLOG-4275 versions come after 105, in a later list.
