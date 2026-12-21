@@ -647,7 +647,7 @@ INSERT INTO pg_temp.t_probe (k, v) VALUES ('t_fx1', extract(epoch FROM clock_tim
 DO $probe$
 DECLARE
   ans jsonb := '{}'; meta jsonb := jsonb_build_object('call', 'v1'); main_err text; fin text; started numeric; fx0 numeric; fx1 numeric;
-  ot text; ox text; bk uuid; bx uuid; lv jsonb; st jsonb := '[]'; r jsonb; n integer; pred numeric := 0; lvl integer; f integer;
+  ot text; ox text; bk uuid; bx uuid; ag uuid; ts timestamptz; lv jsonb; st jsonb := '[]'; r jsonb; n integer; pred numeric := 0; lvl integer; f integer;
   a jsonb; b jsonb; c jsonb; d jsonb; e jsonb;
 BEGIN
   -- the measurement code runs in a block whose error is recorded (main_err); a timeout is not caught
@@ -655,12 +655,13 @@ BEGIN
     SELECT v INTO started FROM pg_temp.t_probe WHERE k = 't_start';
     SELECT v INTO fx0 FROM pg_temp.t_probe WHERE k = 't_fx0';
     SELECT v INTO fx1 FROM pg_temp.t_probe WHERE k = 't_fx1';
-    ot := pg_temp.s('OT'); ox := pg_temp.s('OX'); bk := pg_temp.f('BK'); bx := pg_temp.f('BX');
+    ot := pg_temp.s('OT'); ox := pg_temp.s('OX'); bk := pg_temp.f('BK'); bx := pg_temp.f('BX'); ag := pg_temp.f('AG');
     meta := meta || jsonb_build_object('probe', '4276-visible', 'visible_md5', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_team_visible(uuid)')),
       'rows_multi_md5', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.broker_report_submissions_rows_multi(uuid,uuid,text[],uuid[],timestamptz,timestamptz,text,integer,integer)')),
       'can_review_md5', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.can_review_submission(uuid)')),
       'setup_ms', round((fx0 - started) * 1000, 2), 'fixture_ms', round((fx1 - fx0) * 1000, 2), 'n_base', pg_temp.v_count('OT'));
     -- v1: M1 plans of the body and the rows_multi core (full tree); M2 the policy function over 1,000 calls
+    ts := clock_timestamp();
     n := pg_temp.v_count('OT');
     lv := jsonb_build_object('label', 'N', 'n', n, 'n_other', pg_temp.v_count('OX'),
         'old_x', pg_temp.v_ro(pg_temp.v_q('old_vis', ot, bk), bk, 'mcp_reader', 'explain', 25),
@@ -670,7 +671,7 @@ BEGIN
         'm2_time', pg_temp.v_ro(pg_temp.v_q('m2_1000', ot, bk), bk, 'mcp_reader', 'time', 0),
         'm2_x_postgres', pg_temp.v_ro(pg_temp.v_q('m2_1000', ot, bk), bk, NULL, 'explain', 3),
         'm2_time_postgres', pg_temp.v_ro(pg_temp.v_q('m2_1000', ot, bk), bk, NULL, 'time', 0));
-    st := st || jsonb_build_array(lv);
+    st := st || jsonb_build_array(lv || jsonb_build_object('stage_ms', pg_temp.p_ms(ts, clock_timestamp())));
     ans := ans || jsonb_build_object('stages', st);
   EXCEPTION WHEN OTHERS THEN
     main_err := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300);

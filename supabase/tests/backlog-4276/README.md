@@ -61,10 +61,17 @@ statement_timeout 45 s, lock_timeout 3 s. Errors in the measurement code are rec
 
 | Order | File | What it runs | Expected |
 |---|---|---|---|
-| 1 | `probe-4276vis-v0-structure.sql` | structure: every mechanism once on the fixture plus 3 rows per brokerage | 4 to 8 s |
-| 2 | `probe-4276vis-v1-plans.sql` | M1: EXPLAIN (ANALYZE, BUFFERS) of the `_mcp_team_visible` body and the rows_multi core as mcp_reader with the broker's claims, full tree (and the body as postgres); M2: `can_review_submission` over 1,000 calls as mcp_reader and as postgres | 4 to 8 s |
-| 3 | `probe-4276vis-v2-scaling.sql` | M3: body and rows_multi core at N, 2N, 2N with 500 rows in another brokerage, 4N; a stage is skipped when its predicted cost would pass 38 s | 15 to 28 s |
-| 4 | `probe-4276vis-v3-candidates.sql` | M4: original body against F1 (MATERIALIZED CTE, anti-join on it) as a body and as the replaced function, and F2 (SECURITY DEFINER with the review check inside), at N, 2N, 4N; the rows_multi F1 as a plain query; the other brokerage's broker (empty) at N | 12 to 25 s |
+| 1 | `probe-4276vis-v0-structure.sql` | structure: every mechanism once on the fixture plus 3 rows per brokerage, including the stage guard and one read as postgres | 5 to 8 s (worst about 10) |
+| 2 | `probe-4276vis-v1-plans.sql` | M1: EXPLAIN (ANALYZE, BUFFERS) of the `_mcp_team_visible` body and the rows_multi core as mcp_reader with the broker's claims, full tree (and the body as postgres); M2: `can_review_submission` over 1,000 calls as mcp_reader and as postgres | 4 to 6 s (worst about 8) |
+| 3 | `probe-4276vis-v2-scaling.sql` | M3: body and rows_multi core at N, 2N, 2N with 100 rows in another brokerage, 4N | 18 to 25 s (worst about 38) |
+| 4 | `probe-4276vis-v3-candidates.sql` | M4: original body against F1 (MATERIALIZED CTE, anti-join on it) as a body and as the replaced function, and F2 (SECURITY DEFINER with the review check inside), at N, 2N, 4N; the rows_multi F1 as a plain query; the other brokerage's broker (empty) and agent AG (who cannot review but submitted rows: original against F1 must match; F2's count is reported, not judged) at N | 20 to 25 s (worst about 38) |
+
+Stage guard (v2, v3): each stage records its own wall time; the next size is predicted at 4x the whole previous stage
+(a doubling under the quadratic hypothesis), and the 2N+other stage at the previous stage x ((n + 100) / n) squared. A
+stage runs only if the call is predicted to stay under 38 s; after a skipped stage every later one is skipped, and the
+sizes already measured stay in the answer. The other brokerage gets 100 rows (not 500) so that even the worst case, all
+of them reaching the policy on both sides, stays inside the timeout; a leak would still move the body's hits by about
+90 %, far past the judge's 5 % band.
 
 Send one call at a time from the repo root, appending each answer to `answers.txt`:
 1. `python3 -I supabase/tests/backlog-4276/probe_vis.py check`.

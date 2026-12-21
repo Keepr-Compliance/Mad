@@ -46,7 +46,7 @@ EXPECTED_S = {'v0': '4 to 8', 'v1': '4 to 8', 'v2': '15 to 28', 'v3': '12 to 25'
 MARK = 'VIS-ANSWER'
 TIMEOUT = '45s'
 LIMIT_S = 38          # a stage runs only if the call is predicted to stay under this
-OTHER_ROWS = 500
+OTHER_ROWS = 100  # 2N (114) -> +100 rows elsewhere: a leak through the policy would still move the hits by ~90 %, far past the 5 % band
 VIS_PIN = g.POST_PINS['_mcp_team_visible']
 RM_SIG = [k for k in g.DEP_PINS if 'broker_report_submissions_rows_multi' in k][0]
 RM_PIN = g.DEP_PINS[RM_SIG]
@@ -118,6 +118,7 @@ F1_BODY = """  WITH ok AS MATERIALIZED (
   SELECT ok.id
     FROM ok
    WHERE NOT EXISTS (SELECT 1 FROM ok c WHERE c.parent_submission_id = ok.id)"""
+assert g.md5('\n' + VIS_BODY + '\n') == VIS_PIN, 'the M1 body is not the body T2 pins'
 F1_VIS = re.sub(r'\bp_org\b', '{{ORG}}', F1_BODY)
 VIS_FN = g.VISIBLE[:g.VISIBLE.index('\n$fn$;') + len('\n$fn$;')]
 F1_FN = _once(VIS_FN, VIS_BODY, F1_BODY, 'F1 body')
@@ -304,14 +305,14 @@ END $h$;
 
 DECLARE_MAIN = """DECLARE
   ans jsonb := '{}'; meta jsonb := jsonb_build_object('call', '%(call)s'); main_err text; fin text; started numeric; fx0 numeric; fx1 numeric;
-  ot text; ox text; bk uuid; bx uuid; lv jsonb; st jsonb := '[]'; r jsonb; n integer; pred numeric := 0; lvl integer; f integer;
+  ot text; ox text; bk uuid; bx uuid; ag uuid; ts timestamptz; lv jsonb; st jsonb := '[]'; r jsonb; n integer; pred numeric := 0; lvl integer; f integer;
   a jsonb; b jsonb; c jsonb; d jsonb; e jsonb;
 """
 
 PRELUDE = """  SELECT v INTO started FROM pg_temp.t_probe WHERE k = 't_start';
   SELECT v INTO fx0 FROM pg_temp.t_probe WHERE k = 't_fx0';
   SELECT v INTO fx1 FROM pg_temp.t_probe WHERE k = 't_fx1';
-  ot := pg_temp.s('OT'); ox := pg_temp.s('OX'); bk := pg_temp.f('BK'); bx := pg_temp.f('BX');
+  ot := pg_temp.s('OT'); ox := pg_temp.s('OX'); bk := pg_temp.f('BK'); bx := pg_temp.f('BX'); ag := pg_temp.f('AG');
   meta := meta || jsonb_build_object('probe', '4276-visible', 'visible_md5', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_team_visible(uuid)')),
     'rows_multi_md5', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('%(rm_sig)s')),
     'can_review_md5', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.can_review_submission(uuid)')),
@@ -322,9 +323,10 @@ PRELUDE = """  SELECT v INTO started FROM pg_temp.t_probe WHERE k = 't_start';
 def level(label, keys):
     """one measurement stage: n, then each key's result, appended to st"""
     parts = ',\n      '.join(f"'{k}', {expr}" for k, expr in keys)
-    return (f"  n := pg_temp.v_count('OT');\n"
+    return ("  ts := clock_timestamp();\n"
+            f"  n := pg_temp.v_count('OT');\n"
             f"  lv := jsonb_build_object('label', '{label}', 'n', n, 'n_other', pg_temp.v_count('OX'),\n      {parts});\n"
-            "  st := st || jsonb_build_array(lv);\n")
+            "  st := st || jsonb_build_array(lv || jsonb_build_object('stage_ms', pg_temp.p_ms(ts, clock_timestamp())));\n")
 
 
 X = lambda k, cap=3, uid='bk', rl="'mcp_reader'": f"pg_temp.v_ro(pg_temp.v_q('{k}', ot, bk), {uid}, {rl}, 'explain', {cap})"
@@ -335,6 +337,8 @@ CANDIDATES = [('old_set', SET('old_vis')), ('f1_set', SET('f1_vis')), ('f1_x', X
               ('f1_fn_x', FNX('f1')), ('f2_fn_set', FNSET('f2')), ('f2_fn_x', FNX('f2')),
               ('rm_old_set', SET('old_rm')), ('rm_f1_set', SET('f1_rm')), ('rm_f1_x', X('f1_rm'))]
 OTHER = [('bx_old_set', SET('old_vis', 'bx')), ('bx_f1_fn_set', FNSET('f1', 'bx')), ('bx_f2_fn_set', FNSET('f2', 'bx'))]
+# AG: an agent in OT who cannot review but submitted rows; F1 must equal the original, F2's count is a fact (stricter)
+AGENT = [('ag_old_set', SET('old_vis', 'ag')), ('ag_f1_set', SET('f1_vis', 'ag')), ('ag_f1_fn_set', FNSET('f1', 'ag')), ('ag_f2_fn_set', FNSET('f2', 'ag'))]
 
 
 def staged(label, keys, grow_to, pred_expr):
@@ -349,8 +353,10 @@ def staged(label, keys, grow_to, pred_expr):
             "  END IF;\n")
 
 
-LAST = "coalesce((st -> -1 -> 'old_x' ->> 'exec_ms')::numeric, 0) + coalesce((st -> -1 -> 'rm_x' ->> 'exec_ms')::numeric, 0)"
-LAST_SET = "coalesce((st -> -1 -> 'old_set' ->> 'wall_ms')::numeric, 0) + coalesce((st -> -1 -> 'rm_old_set' ->> 'wall_ms')::numeric, 0)"
+# the whole previous stage's wall time; after a skipped stage every later stage is skipped too (predicted 1e9 ms)
+LAST = "CASE WHEN (st -> -1) ? 'skipped' THEN 1e9 ELSE coalesce((st -> -1 ->> 'stage_ms')::numeric, 0) END"
+DOUBLING = f"4 * ({LAST})"
+OTHER_SCALE = f"({LAST}) * power((n + {OTHER_ROWS})::numeric / greatest(n, 1), 2)"
 
 
 def body(call):
@@ -359,6 +365,8 @@ def body(call):
                 "  ans := ans || jsonb_build_object('added', pg_temp.v_add('OT', 'AG2', 3) + pg_temp.v_add('OX', 'AX', 3));\n"
                 + level('v0', [('old_x', X('old_vis', 20)), ('rm_x', X('old_rm', 3)), ('m2_x', X('m2_10')),
                                ('m2_time', "pg_temp.v_ro(pg_temp.v_q('m2_10', ot, bk), bk, 'mcp_reader', 'time', 0)")] + CANDIDATES + OTHER)
+                + "  -- the stage guard as v2 / v3 use it, on one read as postgres\n"
+                + staged('v0-guard', [('old_x_postgres', X('old_vis', 3, rl='NULL'))], 0, DOUBLING)
                 + "  ans := ans || jsonb_build_object('fits', pg_temp.v_fits(started, 0, 1000), 'stages', st);\n")
     if call == 'v1':
         return ("  -- v1: M1 plans of the body and the rows_multi core (full tree); M2 the policy function over 1,000 calls\n"
@@ -371,16 +379,18 @@ def body(call):
         keys = [('old_x', X('old_vis')), ('rm_x', X('old_rm'))]
         return ("  -- v2: M3 growth; each stage only if its predicted cost (4x the last for a doubling) fits\n"
                 + staged('N', keys, 0, '0')
-                + staged('2N', keys, 2, f'4 * ({LAST})')
-                + f"  -- {OTHER_ROWS} rows in the other brokerage (OX), then the same 2N measurement\n"
-                + f"  IF pg_temp.v_fits(started, {LAST}, {LIMIT_S}) THEN\n    PERFORM pg_temp.v_add('OX', 'AX', {OTHER_ROWS});\n  END IF;\n"
-                + staged('2N+other', keys, 0, LAST)
-                + staged('4N', keys, 4, f'4 * ({LAST})')
+                + staged('2N', keys, 2, DOUBLING)
+                + f"  -- {OTHER_ROWS} rows in the other brokerage (OX), then the same 2N measurement, predicted as if every\n"
+                + f"  -- added row reached the policy on both sides ((n + {OTHER_ROWS}) / n squared)\n"
+                + f"  IF pg_temp.v_fits(started, {OTHER_SCALE}, {LIMIT_S}) THEN\n    PERFORM pg_temp.v_add('OX', 'AX', {OTHER_ROWS});\n  END IF;\n"
+                + staged('2N+other', keys, 0, OTHER_SCALE)
+                + staged('4N', keys, 4, DOUBLING)
                 + "  ans := ans || jsonb_build_object('stages', st);\n")
     return ("  -- v3: M4 candidates F1 / F2 against the original body at N, 2N, 4N; the other brokerage's broker at N\n"
-            + staged('N', CANDIDATES + OTHER, 0, '0')
-            + staged('2N', CANDIDATES, 2, f'4 * ({LAST_SET})')
-            + staged('4N', CANDIDATES, 4, f'4 * ({LAST_SET})')
+            + "  -- each later stage predicted as 4x the whole previous stage (every query it ran); a skipped size keeps the earlier ones\n"
+            + staged('N', CANDIDATES + OTHER + AGENT, 0, '0')
+            + staged('2N', CANDIDATES, 2, DOUBLING)
+            + staged('4N', CANDIDATES, 4, DOUBLING)
             + "  ans := ans || jsonb_build_object('stages', st);\n")
 
 
@@ -461,6 +471,8 @@ def static_problems(text, call):
 
 def all_static(texts):
     bad = []
+    if g.md5('\n' + VIS_BODY + '\n') != VIS_PIN:
+        bad.append('the M1 body copied into the probe is not the body T2 pins (c6edad5b)')
     for c, t in texts.items():
         bad += static_problems(t, c)
     return bad
@@ -554,6 +566,11 @@ def f1_rows(st):
             cmp_ += 1
             if not same(s.get('rm_old_set'), s.get('rm_f1_set')):
                 bad.append(f"{s.get('label')}: rm_f1_set")
+        for k in ('ag_f1_set', 'ag_f1_fn_set'):
+            if k in s:
+                cmp_ += 1
+                if not same(s.get('ag_old_set'), s.get(k)):
+                    bad.append(f"{s.get('label')}: {k} (agent AG)")
         for k in ('bx_old_set', 'bx_f1_fn_set', 'bx_f2_fn_set'):
             if k in s:
                 cmp_ += 1
@@ -581,6 +598,11 @@ def verdicts(ans):
         lines.append(f"other brokerage +{OTHER_ROWS} rows: body hits {ha:.0f} -> {hb:.0f} ({'no change' if abs(hb - ha) <= 0.05 * ha else 'CHANGED'})")
     cmp_, bad = f1_rows(stages(ans.get('v3') or {}) + stages(ans.get('v0') or {}))
     lines.append(f"F1 same rows: {'yes' if cmp_ and not bad else 'no'} ({cmp_} comparisons" + (f"; differ: {', '.join(bad[:6])}" if bad else '') + ')')
+    for s in stages(ans.get('v3') or {}):
+        if 'ag_old_set' in s:
+            cnt = lambda k: (s.get(k) or {}).get('n')
+            lines.append(f"agent AG (cannot review, submitted rows) at {s.get('label')}: original {cnt('ag_old_set')}, F1 body {cnt('ag_f1_set')}, "
+                         f"F1 function {cnt('ag_f1_fn_set')}, F2 function {cnt('ag_f2_fn_set')} rows (F2 differing is a fact: stricter than RLS)")
     return lines
 
 
@@ -600,7 +622,7 @@ def breakdown(ans):
                 continue
             n = s.get('n')
             ox = s.get('old_x') or {}
-            line = f"  {s.get('label')}: n {n} (other {s.get('n_other')})"
+            line = f"  {s.get('label')}: n {n} (other {s.get('n_other')}), stage {s.get('stage_ms')} ms"
             if ox:
                 h = fnum(ox.get('hits'))
                 line += f"; body {ox.get('exec_ms')} ms / {ox.get('hits')} hits"
@@ -651,7 +673,7 @@ def problems(c, a):
     if m.get('n_base') != N_BASE:
         bad.append(f"{c}: N base {m.get('n_base')}, expected {N_BASE}")
     st = stages(a)
-    want = {'v0': ['v0'], 'v1': ['N'], 'v2': ['N', '2N', '2N+other', '4N'], 'v3': ['N', '2N', '4N']}[c]
+    want = {'v0': ['v0', 'v0-guard'], 'v1': ['N'], 'v2': ['N', '2N', '2N+other', '4N'], 'v3': ['N', '2N', '4N']}[c]
     labels = [s.get('label') for s in st]
     if labels != want:
         bad.append(f'{c}: stages {labels}, expected {want}')
@@ -660,6 +682,9 @@ def problems(c, a):
             continue
         bad += step_problems(c, s)
     measured = [s for s in st if not s.get('skipped')]
+    bad += [f"{c} {s.get('label')}: no stage_ms (the guard predicts from it)" for s in measured if fnum(s.get('stage_ms')) is None]
+    if c == 'v3' and measured and measured[0].get('label') == 'N':
+        bad += [f'v3 N: {k} missing' for k, _ in AGENT if k not in measured[0]]
     if c == 'v2' and len([s for s in measured if s.get('label') != '2N+other']) < 2:
         bad.append('v2: fewer than two sizes measured (no exponent)')
     if c in ('v1', 'v3') and not measured:
@@ -678,6 +703,9 @@ def problems(c, a):
             bad.append('v0: v_fits did not answer')
         if s.get('n') != N_BASE + 3:
             bad.append(f"v0: n {s.get('n')} after adding 3, expected {N_BASE + 3}")
+        gs = [x for x in st if x.get('label') == 'v0-guard']
+        if not gs or gs[0].get('skipped') or not (gs[0].get('old_x_postgres') or {}).get('ok'):
+            bad.append('v0: the stage guard and the read as postgres (v0-guard) did not run')
     if c == 'v1':
         s = measured[0] if measured else {}
         if not ((s.get('old_x') or {}).get('plan') or {}).get('plans'):
@@ -716,24 +744,28 @@ def planted(quadratic=True):
         d = {'label': lbl, 'n': n, 'n_other': 1, 'old_set': sset(n - 2), 'f1_set': sset(n - 2), 'f1_x': fx, 'f1_fn_set': sset(n - 2),
              'f1_fn_x': fx, 'f2_fn_set': sset(n - 2), 'f2_fn_x': fx, 'rm_old_set': sset(50, 'b' * 32), 'rm_f1_set': sset(50, 'b' * 32), 'rm_f1_x': fx}
         if other:
-            d.update({'bx_old_set': sset(0, 'c' * 32), 'bx_f1_fn_set': sset(0, 'c' * 32), 'bx_f2_fn_set': sset(0, 'c' * 32)})
+            d.update({'bx_old_set': sset(0, 'c' * 32), 'bx_f1_fn_set': sset(0, 'c' * 32), 'bx_f2_fn_set': sset(0, 'c' * 32),
+                      'ag_old_set': sset(4, 'e' * 32), 'ag_f1_set': sset(4, 'e' * 32), 'ag_f1_fn_set': sset(4, 'e' * 32), 'ag_f2_fn_set': sset(0, 'f' * 32)})
+        d['stage_ms'] = 1000
         return d
     meta = lambda c: {'call': c, 'visible_md5': VIS_PIN, 'rows_multi_md5': RM_PIN, 'can_review_md5': CR_PIN, 'n_base': N_BASE, 'total_s': 9,
                       'fixture_ms': 900}
     N = N_BASE
     v0s = cand('v0', N + 3, True)
     v0s.update({'old_x': x(N + 3), 'rm_x': x(N + 3), 'm2_x': {'ok': True, 'exec_ms': 1.2, 'hits': 40}, 'm2_time': {'ok': True, 'wall_ms': 1.3, 'n': 10}})
-    return {'v0': {'meta': meta('v0'), 'main_err': None, 'added': 6, 'fits': True, 'stages': [v0s]},
-            'v1': {'meta': meta('v1'), 'main_err': None, 'stages': [{'label': 'N', 'n': N, 'n_other': 1, 'old_x': x(N), 'rm_x': x(N),
+    st_ms = lambda d: dict(d, stage_ms=500)
+    return {'v0': {'meta': meta('v0'), 'main_err': None, 'added': 6, 'fits': True,
+                   'stages': [v0s, {'label': 'v0-guard', 'n': N + 3, 'n_other': 4, 'old_x_postgres': x(N + 3, 0.004), 'stage_ms': 5}]},
+            'v1': {'meta': meta('v1'), 'main_err': None, 'stages': [{'stage_ms': 900, 'label': 'N', 'n': N, 'n_other': 1, 'old_x': x(N), 'rm_x': x(N),
                                                                       'old_x_postgres': x(N, 0.004), 'm2_x': {'ok': True, 'exec_ms': 116, 'hits': 4000},
                                                                       'm2_time': {'ok': True, 'wall_ms': 117, 'n': 1000},
                                                                       'm2_x_postgres': {'ok': True, 'exec_ms': 100, 'hits': 4000},
                                                                       'm2_time_postgres': {'ok': True, 'wall_ms': 101, 'n': 1000}}]},
             'v2': {'meta': meta('v2'), 'main_err': None, 'stages': [
-                {'label': 'N', 'n': N, 'n_other': 1, 'old_x': x(N), 'rm_x': x(N)},
-                {'label': '2N', 'n': 2 * N, 'n_other': 1, 'old_x': x(2 * N), 'rm_x': x(2 * N)},
-                {'label': '2N+other', 'n': 2 * N, 'n_other': 501, 'old_x': x(2 * N), 'rm_x': x(2 * N)},
-                {'label': '4N', 'n': 4 * N, 'n_other': 501, 'old_x': x(4 * N), 'rm_x': x(4 * N)}]},
+                st_ms({'label': 'N', 'n': N, 'n_other': 1, 'old_x': x(N), 'rm_x': x(N)}),
+                st_ms({'label': '2N', 'n': 2 * N, 'n_other': 1, 'old_x': x(2 * N), 'rm_x': x(2 * N)}),
+                st_ms({'label': '2N+other', 'n': 2 * N, 'n_other': 101, 'old_x': x(2 * N), 'rm_x': x(2 * N)}),
+                st_ms({'label': '4N', 'n': 4 * N, 'n_other': 101, 'old_x': x(4 * N), 'rm_x': x(4 * N)})]},
             'v3': {'meta': meta('v3'), 'main_err': None, 'stages': [cand('N', N, True), cand('2N', 2 * N), cand('4N', 4 * N)]}}
 
 
@@ -762,6 +794,11 @@ def selftest(green_ok=False):
         ('failing v0: the plan tree', mut(good, ['v0', 'stages', 0, 'old_x', 'plan', 'plans'], KeyError), ('v0',), True, ['v0', 'stages', 0, 'old_x', 'plan', 'plans'], 'v0: STRUCTURE FAILED'),
         ('only v0 sent, judged as v0', {'v0': good['v0']}, ('v0',), False, None, 'v0: structure OK'),
         ('a missing call (v3)', mut(good, ['v3'], KeyError), None, True, ['v3'], None),
+        ('v3 4N skipped by the guard: N and 2N kept and judged', mut(good, ['v3', 'stages', 2], {'label': '4N', 'skipped': True, 'predicted_ms': 52000}), None, False, ['v3', 'stages', 2], '  2N: n 114'),
+        ('agent AG: F1 differs from the original', mut(good, ['v3', 'stages', 0, 'ag_f1_fn_set', 'n'], 7), None, True, ['v3', 'stages', 0, 'ag_f1_fn_set', 'n'], 'F1 same rows: no'),
+        ('agent AG: F2 differing is printed, not a problem', good, None, False, None, 'F2 function 0 rows'),
+        ('a stage without stage_ms (v2)', mut(good, ['v2', 'stages', 1, 'stage_ms'], KeyError), None, True, ['v2', 'stages', 1, 'stage_ms'], None),
+        ('failing v0: the guard stage skipped', mut(good, ['v0', 'stages', 1], {'label': 'v0-guard', 'skipped': True, 'predicted_ms': 1}), ('v0',), True, ['v0', 'stages', 1], 'v0: STRUCTURE FAILED'),
     ]
     if green_ok:
         cases[2] = (cases[2][0] + ' (expected green: negative control)',) + cases[2][1:3] + (False,) + cases[2][4:]

@@ -647,7 +647,7 @@ INSERT INTO pg_temp.t_probe (k, v) VALUES ('t_fx1', extract(epoch FROM clock_tim
 DO $probe$
 DECLARE
   ans jsonb := '{}'; meta jsonb := jsonb_build_object('call', 'v2'); main_err text; fin text; started numeric; fx0 numeric; fx1 numeric;
-  ot text; ox text; bk uuid; bx uuid; lv jsonb; st jsonb := '[]'; r jsonb; n integer; pred numeric := 0; lvl integer; f integer;
+  ot text; ox text; bk uuid; bx uuid; ag uuid; ts timestamptz; lv jsonb; st jsonb := '[]'; r jsonb; n integer; pred numeric := 0; lvl integer; f integer;
   a jsonb; b jsonb; c jsonb; d jsonb; e jsonb;
 BEGIN
   -- the measurement code runs in a block whose error is recorded (main_err); a timeout is not caught
@@ -655,7 +655,7 @@ BEGIN
     SELECT v INTO started FROM pg_temp.t_probe WHERE k = 't_start';
     SELECT v INTO fx0 FROM pg_temp.t_probe WHERE k = 't_fx0';
     SELECT v INTO fx1 FROM pg_temp.t_probe WHERE k = 't_fx1';
-    ot := pg_temp.s('OT'); ox := pg_temp.s('OX'); bk := pg_temp.f('BK'); bx := pg_temp.f('BX');
+    ot := pg_temp.s('OT'); ox := pg_temp.s('OX'); bk := pg_temp.f('BK'); bx := pg_temp.f('BX'); ag := pg_temp.f('AG');
     meta := meta || jsonb_build_object('probe', '4276-visible', 'visible_md5', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_team_visible(uuid)')),
       'rows_multi_md5', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.broker_report_submissions_rows_multi(uuid,uuid,text[],uuid[],timestamptz,timestamptz,text,integer,integer)')),
       'can_review_md5', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.can_review_submission(uuid)')),
@@ -664,52 +664,57 @@ BEGIN
     -- stage N
     pred := 0;
     IF pg_temp.v_fits(started, pred, 38) THEN
+      ts := clock_timestamp();
       n := pg_temp.v_count('OT');
       lv := jsonb_build_object('label', 'N', 'n', n, 'n_other', pg_temp.v_count('OX'),
           'old_x', pg_temp.v_ro(pg_temp.v_q('old_vis', ot, bk), bk, 'mcp_reader', 'explain', 3),
           'rm_x', pg_temp.v_ro(pg_temp.v_q('old_rm', ot, bk), bk, 'mcp_reader', 'explain', 3));
-      st := st || jsonb_build_array(lv);
+      st := st || jsonb_build_array(lv || jsonb_build_object('stage_ms', pg_temp.p_ms(ts, clock_timestamp())));
     ELSE
       st := st || jsonb_build_array(jsonb_build_object('label', 'N', 'skipped', true, 'predicted_ms', pred));
     END IF;
     -- stage 2N
-    pred := 4 * (coalesce((st -> -1 -> 'old_x' ->> 'exec_ms')::numeric, 0) + coalesce((st -> -1 -> 'rm_x' ->> 'exec_ms')::numeric, 0));
+    pred := 4 * (CASE WHEN (st -> -1) ? 'skipped' THEN 1e9 ELSE coalesce((st -> -1 ->> 'stage_ms')::numeric, 0) END);
     IF pg_temp.v_fits(started, pred, 38) THEN
       f := 2 * 57 - pg_temp.v_count('OT');
       IF f > 0 THEN PERFORM pg_temp.v_add('OT', 'AG2', f); END IF;
+      ts := clock_timestamp();
       n := pg_temp.v_count('OT');
       lv := jsonb_build_object('label', '2N', 'n', n, 'n_other', pg_temp.v_count('OX'),
           'old_x', pg_temp.v_ro(pg_temp.v_q('old_vis', ot, bk), bk, 'mcp_reader', 'explain', 3),
           'rm_x', pg_temp.v_ro(pg_temp.v_q('old_rm', ot, bk), bk, 'mcp_reader', 'explain', 3));
-      st := st || jsonb_build_array(lv);
+      st := st || jsonb_build_array(lv || jsonb_build_object('stage_ms', pg_temp.p_ms(ts, clock_timestamp())));
     ELSE
       st := st || jsonb_build_array(jsonb_build_object('label', '2N', 'skipped', true, 'predicted_ms', pred));
     END IF;
-    -- 500 rows in the other brokerage (OX), then the same 2N measurement
-    IF pg_temp.v_fits(started, coalesce((st -> -1 -> 'old_x' ->> 'exec_ms')::numeric, 0) + coalesce((st -> -1 -> 'rm_x' ->> 'exec_ms')::numeric, 0), 38) THEN
-      PERFORM pg_temp.v_add('OX', 'AX', 500);
+    -- 100 rows in the other brokerage (OX), then the same 2N measurement, predicted as if every
+    -- added row reached the policy on both sides ((n + 100) / n squared)
+    IF pg_temp.v_fits(started, (CASE WHEN (st -> -1) ? 'skipped' THEN 1e9 ELSE coalesce((st -> -1 ->> 'stage_ms')::numeric, 0) END) * power((n + 100)::numeric / greatest(n, 1), 2), 38) THEN
+      PERFORM pg_temp.v_add('OX', 'AX', 100);
     END IF;
     -- stage 2N+other
-    pred := coalesce((st -> -1 -> 'old_x' ->> 'exec_ms')::numeric, 0) + coalesce((st -> -1 -> 'rm_x' ->> 'exec_ms')::numeric, 0);
+    pred := (CASE WHEN (st -> -1) ? 'skipped' THEN 1e9 ELSE coalesce((st -> -1 ->> 'stage_ms')::numeric, 0) END) * power((n + 100)::numeric / greatest(n, 1), 2);
     IF pg_temp.v_fits(started, pred, 38) THEN
+      ts := clock_timestamp();
       n := pg_temp.v_count('OT');
       lv := jsonb_build_object('label', '2N+other', 'n', n, 'n_other', pg_temp.v_count('OX'),
           'old_x', pg_temp.v_ro(pg_temp.v_q('old_vis', ot, bk), bk, 'mcp_reader', 'explain', 3),
           'rm_x', pg_temp.v_ro(pg_temp.v_q('old_rm', ot, bk), bk, 'mcp_reader', 'explain', 3));
-      st := st || jsonb_build_array(lv);
+      st := st || jsonb_build_array(lv || jsonb_build_object('stage_ms', pg_temp.p_ms(ts, clock_timestamp())));
     ELSE
       st := st || jsonb_build_array(jsonb_build_object('label', '2N+other', 'skipped', true, 'predicted_ms', pred));
     END IF;
     -- stage 4N
-    pred := 4 * (coalesce((st -> -1 -> 'old_x' ->> 'exec_ms')::numeric, 0) + coalesce((st -> -1 -> 'rm_x' ->> 'exec_ms')::numeric, 0));
+    pred := 4 * (CASE WHEN (st -> -1) ? 'skipped' THEN 1e9 ELSE coalesce((st -> -1 ->> 'stage_ms')::numeric, 0) END);
     IF pg_temp.v_fits(started, pred, 38) THEN
       f := 4 * 57 - pg_temp.v_count('OT');
       IF f > 0 THEN PERFORM pg_temp.v_add('OT', 'AG2', f); END IF;
+      ts := clock_timestamp();
       n := pg_temp.v_count('OT');
       lv := jsonb_build_object('label', '4N', 'n', n, 'n_other', pg_temp.v_count('OX'),
           'old_x', pg_temp.v_ro(pg_temp.v_q('old_vis', ot, bk), bk, 'mcp_reader', 'explain', 3),
           'rm_x', pg_temp.v_ro(pg_temp.v_q('old_rm', ot, bk), bk, 'mcp_reader', 'explain', 3));
-      st := st || jsonb_build_array(lv);
+      st := st || jsonb_build_array(lv || jsonb_build_object('stage_ms', pg_temp.p_ms(ts, clock_timestamp())));
     ELSE
       st := st || jsonb_build_array(jsonb_build_object('label', '4N', 'skipped', true, 'predicted_ms', pred));
     END IF;
