@@ -38,6 +38,11 @@ MIG_REL = 'supabase/migrations/20261220130000_backlog_4271_link_sort_key_index_r
 MIG_MD5 = '00093db704d2857ef880667537bca0fc'     # at int-portal/checklist-templates-ai 6c58e2566
 READER_NEW_MD5 = '2256a4f31b7a4dc604c298158bea93a4'  # the reader body 130000 installs (its post-check pin)
 READER_SIG = 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)'
+# 20261221100000 (BACKLOG-4275, kept on the hosted test database) drops the 6-argument reader and creates this one; then
+# 130000's CREATE OR REPLACE creates the 6-argument reader anew, and its post-check fails on the reader items only
+READER7_SIG = 'public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)'
+POST_READER_ITEMS = {'pre_read', 'reader body, settings, owner, grants', 'reader passes _mcp_reader_ok'}
+MIN_PREV = 5000            # the guard extrapolates only from a window of at least this many links
 TEST_MARKER = '53a385187695375e2e8695625a20a77a'    # backlog-4271-sw/gen.py TEST_MARKER (the guard's marker row)
 
 md5 = lambda s: hashlib.md5(s.encode('utf-8')).hexdigest()
@@ -256,6 +261,7 @@ def manifest(call):
     m['cw2'] = ('copy', COPY_TEXT['index'])
     m['cw3'] = ('copy', COPY_TEXT['recount'])
     m['can'] = ('probe', f'ANALYZE {COPY_L}')
+    m['cam'] = ('probe', f'ANALYZE {COPY_M}')
     m['crq'] = ('reader_copy', READER_Q_COPY)
     return m
 
@@ -346,6 +352,11 @@ def real_run(call):
     timed = []
     for i, (c, k) in enumerate(zip(CHUNKS, KINDS), 1):
         ex = f"'{ROLE_STMT[k]}'" if k in ROLE_KINDS else lit(call, f'm{i}')
+        if k == 'postcheck':
+            timed.append(f"      x_t := clock_timestamp();\n      BEGIN\n        EXECUTE {ex};\n      EXCEPTION WHEN raise_exception THEN\n"
+                         f"        x_rr := x_rr || jsonb_build_object('postcheck_raised', left(SQLERRM, 900));\n      END;\n"
+                         f"      x_ts := x_ts || jsonb_build_array(jsonb_build_object('i', {i}, 'kind', '{k}', 'line', {CHUNK_LINES[i - 1]}, 'ms', {ms('x_t')}));\n")
+            continue
         timed.append(f"      x_t := clock_timestamp();\n      EXECUTE {ex};\n"
                      f"      x_ts := x_ts || jsonb_build_array(jsonb_build_object('i', {i}, 'kind', '{k}', 'line', {CHUNK_LINES[i - 1]}, 'ms', {ms('x_t')}));\n")
     return f"""    -- ---------------------------------------------------------------- the real table: 20261220130000 lines {LOCK_LINE}-{MIG.count(chr(10))}
@@ -401,6 +412,7 @@ def real_run(call):
       'index_valid', (SELECT x.indisvalid FROM pg_catalog.pg_index x WHERE x.indexrelid = pg_catalog.to_regclass('public.{REAL_IDX}')),
       'sort_at_not_null', (SELECT a.attnotnull FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.cloud_message_links'::regclass AND a.attname = 'sort_at' AND NOT a.attisdropped),
       'reader_md5', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{READER_SIG}')),
+      'reader7_md5', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{READER7_SIG}')),
       'pre_setting', nullif(current_setting('keepr.m20261220130000_pre', true), '')));
     x_ans := x_ans || jsonb_build_object('real', x_rr);
 """
@@ -472,8 +484,10 @@ def stage_sql(call, label, target, repeat):
         'links_heap_bytes', pg_catalog.pg_relation_size('{COPY_L}'), 'msgs_heap_bytes', pg_catalog.pg_relation_size('{COPY_M}'),
         'index_bytes', pg_catalog.pg_relation_size(pg_catalog.to_regclass('public.{COPY_IDX}')),
         'index_def', pg_catalog.pg_get_indexdef(pg_catalog.to_regclass('public.{COPY_IDX}')), 'db_bytes', pg_catalog.pg_database_size(current_database()));
-      x_prev_n := x_nl;
-      x_prev_ms := x_win;
+      IF x_nl >= {MIN_PREV} THEN
+        x_prev_n := x_nl;
+        x_prev_ms := x_win;
+      END IF;
       -- outside the measured window: the recount's plan, the copy's shape, ANALYZE, the reader's page 1
       EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) ' || x_q INTO x_pt;
       x_plan := x_pt::jsonb;
@@ -485,6 +499,7 @@ def stage_sql(call, label, target, repeat):
         'sort_at_distinct', (SELECT count(DISTINCT l.sort_at) FROM {COPY_L} l));
       x_t := clock_timestamp();
       EXECUTE {lit(call, 'can')};
+      EXECUTE {lit(call, 'cam')};
       x_s := x_s || jsonb_build_object('analyze_ms', {ms('x_t')});
       SELECT l.cloud_deal_id INTO x_deal FROM {COPY_L} l WHERE l.owner_user_id = {SYN_OWNER} AND l.removed_at IS NULL
        GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1;
@@ -534,6 +549,7 @@ BEGIN
         'lock_timeout', current_setting('lock_timeout')),
       'ledger', (SELECT coalesce(jsonb_agg(m.version ORDER BY m.version), '[]'::jsonb) FROM supabase_migrations.schema_migrations m WHERE m.version >= '20261220100000'),
       'reader_md5', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{READER_SIG}')),
+      'reader7_md5', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('{READER7_SIG}')),
       'index_def', pg_catalog.pg_get_indexdef(pg_catalog.to_regclass('public.{REAL_IDX}')),
       'sort_at_not_null', (SELECT a.attnotnull FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.cloud_message_links'::regclass AND a.attname = 'sort_at' AND NOT a.attisdropped),
       'copies_absent', pg_catalog.to_regclass('{COPY_L}') IS NULL AND pg_catalog.to_regclass('{COPY_M}') IS NULL,
@@ -542,7 +558,7 @@ BEGIN
         'links_heap_bytes', pg_catalog.pg_relation_size('public.cloud_message_links'), 'messages_heap_bytes', pg_catalog.pg_relation_size('public.cloud_messages'),
         'links_dead', (SELECT s.n_dead_tup FROM pg_catalog.pg_stat_user_tables s WHERE s.relid = 'public.cloud_message_links'::regclass)),
       'db_bytes_start', pg_catalog.pg_database_size(current_database()));
-    IF (x_meta -> 'ledger') ? '20261220130000' IS NOT TRUE OR x_meta ->> 'reader_md5' IS DISTINCT FROM '{READER_NEW_MD5}'
+    IF (x_meta -> 'ledger') ? '20261220130000' IS NOT TRUE
        OR x_meta ->> 'index_def' IS NULL OR (x_meta ->> 'sort_at_not_null')::boolean IS NOT TRUE OR (x_meta ->> 'copies_absent')::boolean IS NOT TRUE THEN
       RAISE EXCEPTION 'REFUSED: the database is not at the state after 20261220130000, or an idxprobe4271 table exists';
     END IF;
@@ -584,7 +600,7 @@ $probe$;
 """
 
 
-STAGE_TAGS = {'cu1', 'cu2', 'cw1', 'cw2', 'cw3', 'can', 'crq'}   # once per stage
+STAGE_TAGS = {'cu1', 'cu2', 'cw1', 'cw2', 'cw3', 'can', 'cam', 'crq'}   # once per stage
 ANSWER_END = f"  RAISE EXCEPTION '{MARK} %', x_fin;\nEND\n$probe$;"
 
 
@@ -660,7 +676,7 @@ def static_problems(text, call):
         if ''.join(x for _, x in sorted(ev)) != TAIL:
             bad.append(f'{call}: the migration statements in file order are not 20261220130000 from line {LOCK_LINE} to its end')
         blk = mb[mb.find('    BEGIN\n      EXECUTE $ru1$'):]
-        if f"      RAISE EXCEPTION '{UNDO}';\n    EXCEPTION WHEN OTHERS THEN" not in blk[:blk.find('    END;\n') + 10] \
+        if f"      RAISE EXCEPTION '{UNDO}';\n    EXCEPTION WHEN OTHERS THEN" not in blk[:blk.find('\n    END;\n') + 11] \
                 or blk.find('EXECUTE $m10$') > blk.find(f"RAISE EXCEPTION '{UNDO}'"):
             bad.append(f'{call}: the real run is not inside a block undone by its forced raise')
     o = own(text)
@@ -753,6 +769,15 @@ def measured(a):
 
 def comps(s):
     return {k: fnum(s.get(k + '_ms')) or 0.0 for k in ('notnull', 'index', 'recount')}
+
+
+def post_failed(msg):
+    """(set of failed post-check items, index definition) from 'POST-CHECK 20261220130000 FAILED: {a,"b c"} (index <def>)'"""
+    import csv
+    mm = re.search(r'FAILED: \{(.*)\} \(index (.*)\)\s*$', msg or '', re.S)
+    if not mm:
+        return None, None
+    return set(next(csv.reader([mm.group(1)], quotechar='"'))), mm.group(2)
 
 
 def real_const(r):
@@ -881,8 +906,9 @@ def problems(c, a):
         bad.append(f"{c}: main block: {str(a['main_err'])[:200]}")
     if '20261220130000' not in (m.get('ledger') or []):
         bad.append(f'{c}: 20261220130000 not in the ledger')
-    if m.get('reader_md5') != READER_NEW_MD5:
-        bad.append(f"{c}: reader md5 {m.get('reader_md5')} is not the 130000 body {READER_NEW_MD5}")
+    if m.get('reader_md5') not in (READER_NEW_MD5, None) or (m.get('reader_md5') is None and not m.get('reader7_md5')):
+        bad.append(f"{c}: the 6-argument reader is {m.get('reader_md5')} (7-argument {m.get('reader7_md5')}): neither the 130000 body "
+                   f"{READER_NEW_MD5} nor dropped by 20261221100000")
     if not m.get('settings'):
         bad.append(f'{c}: no settings')
     if a.get('writes') is None:
@@ -901,13 +927,18 @@ def problems(c, a):
                 bad.append(f'{c}: real run statements {kinds}, expected the ten of 130000 from line {LOCK_LINE}')
             if idx_norm(r.get('index_def')) != WANT_REAL_IDX:
                 bad.append(f"{c}: real run index {r.get('index_def')}")
-            if r.get('reader_md5') != READER_NEW_MD5 or r.get('pre_meta_set') is not True:
+            if r.get('reader_md5') != READER_NEW_MD5 or (m.get('reader_md5') == READER_NEW_MD5 and r.get('pre_meta_set') is not True):
                 bad.append(f'{c}: real run: the reader or the pre-check settings were not as 130000 leaves them')
+            pr = r.get('postcheck_raised')
+            if pr is not None:
+                failed, idx = post_failed(pr)
+                if m.get('reader_md5') is not None or failed is None or not failed <= POST_READER_ITEMS or idx_norm(idx) != WANT_REAL_IDX:
+                    bad.append(f'{c}: real run: the post-check failed beyond the reader items 20261221100000 explains: {pr[:200]}')
             if r.get('recount') != 0:
                 bad.append(f"{c}: real run recount {r.get('recount')}, expected 0")
             rs = r.get('restored') or {}
             if idx_norm(rs.get('index_def')) != WANT_REAL_IDX or rs.get('index_valid') is not True or rs.get('sort_at_not_null') is not True \
-                    or rs.get('reader_md5') != READER_NEW_MD5 or rs.get('pre_setting') is not None:
+                    or rs.get('reader_md5') != m.get('reader_md5') or rs.get('reader7_md5') != m.get('reader7_md5') or rs.get('pre_setting') is not None:
                 bad.append(f'{c}: real run: the state after the undo is not the state before it: {json.dumps(rs)[:160]}')
     sts = a.get('stages') or []
     labels = [s.get('label') for s in sts]
@@ -922,6 +953,8 @@ def problems(c, a):
         for k in ('notnull_ms', 'index_ms', 'recount_ms', 'links', 'links_heap_bytes', 'msgs_heap_bytes', 'wal_bytes'):
             if fnum(s.get(k)) is None:
                 bad.append(f"{c} {s.get('label')}: no {k}")
+        if (fnum(s.get('links')) or 0) >= 20000 and COPY_IDX not in json.dumps((s.get('reader') or {}).get('indexes')):
+            bad.append(f"{c} {s.get('label')}: the reader's page 1 did not use the new index: {(s.get('reader') or {}).get('indexes')}")
         if s.get('pairs_unique') is not True:
             bad.append(f"{c} {s.get('label')}: two links of one message to one deal")
     if not a.get('main_err') and not measured(a):
@@ -935,13 +968,14 @@ def problems(c, a):
             bad.append(f's0: measured stages {sorted(ms_)}, expected real and real+2000')
         elif ms_['real+2000'].get('synthetic_links') != 2000 or ms_['real+2000'].get('links') != cl.get('links', -1) + 2000:
             bad.append('s0: the grow step did not add exactly 2,000 links')
-        elif COPY_IDX not in json.dumps((ms_['real+2000'].get('reader') or {}).get('indexes')):
-            bad.append(f"s0: the reader's page 1 on the copy did not use the new index: {(ms_['real+2000'].get('reader') or {}).get('indexes')}")
         w = (a.get('writes') or {}).get(COPY_L) or {}
         if not (fnum(w.get('ins')) or 0) > 0:
             bad.append('s0: the write list does not show the copy inserts (the write counter cannot be trusted)')
-    if c == 'm2' and not any(abs((fnum(s.get('links')) or 0) - PROD_LINKS) <= 0.02 * PROD_LINKS for s in measured(a)) and not a.get('main_err'):
-        pass  # a size or time stop is reported by breakdown and the estimate extrapolates; not a problem
+    big = {fnum(s.get('links')) for s in measured(a) if (fnum(s.get('links')) or 0) >= 10000}
+    if c == 'm1' and not a.get('main_err') and len(big) < 2:
+        bad.append(f'm1: {len(big)} distinct sizes of 10,000 links or more measured, at least 2 needed (the growth stopped: see GROWTH STOPPED)')
+    if c == 'm2' and not a.get('main_err') and not big:
+        bad.append('m2: no size of 10,000 links or more measured')
     return bad
 
 
@@ -980,15 +1014,18 @@ def planted():
     meta = lambda c: {'call': c, 'probe': '4271-idx', 'server_version_num': 170004, 'total_s': 5.0,
                       'settings': {'maintenance_work_mem': '64MB', 'max_parallel_maintenance_workers': '2', 'wal_level': 'logical'},
                       'ledger': ['20261220100000', '20261220110000', '20261220120000', '20261220130000', '20261221110000'],
-                      'reader_md5': READER_NEW_MD5, 'index_def': WANT_REAL_IDX.replace('ON ', 'ON public.'), 'sort_at_not_null': True, 'copies_absent': True,
+                      'reader_md5': None, 'reader7_md5': 'e' * 32, 'index_def': WANT_REAL_IDX.replace('ON ', 'ON public.'), 'sort_at_not_null': True, 'copies_absent': True,
                       'real': {'links': 0, 'links_live': 0, 'messages': 0, 'deals': 0, 'links_heap_bytes': 0, 'messages_heap_bytes': 0, 'links_dead': 0},
                       'db_bytes_start': 162 * 1048576}
     real = {'links': 0, 'undo_ms': 3.0, 'pre_meta_set': True,
             'statements': [{'i': i, 'kind': k, 'line': CHUNK_LINES[i - 1], 'ms': 1.0 if k != 'postcheck' else 40.0} for i, k in enumerate(KINDS, 1)],
-            'window_ms': 49.0, 'wal_bytes': 9000, 'blocks_fetched': 3, 'blocks_hit': 3,
+            'window_ms': 49.0, 'wal_bytes': 9000, 'pre_meta_set': False, 'blocks_fetched': 3, 'blocks_hit': 3,
             'index_def': WANT_REAL_IDX.replace('ON ', 'ON public.'), 'index_bytes': 8192, 'reader_md5': READER_NEW_MD5, 'recount_ms': 0.5, 'recount': 0,
             'recount_plan': {'nodes': ['Aggregate', 'Hash Join']}, 'ae_held_ms': 80.0,
-            'restored': {'index_def': WANT_REAL_IDX.replace('ON ', 'ON public.'), 'index_valid': True, 'sort_at_not_null': True, 'reader_md5': READER_NEW_MD5, 'pre_setting': None}}
+            'postcheck_raised': 'POST-CHECK 20261220130000 FAILED: {pre_read,"reader body, settings, owner, grants"} (index '
+                                + WANT_REAL_IDX.replace('ON ', 'ON public.') + ')',
+            'restored': {'index_def': WANT_REAL_IDX.replace('ON ', 'ON public.'), 'index_valid': True, 'sort_at_not_null': True, 'reader_md5': None,
+                         'reader7_md5': 'e' * 32, 'pre_setting': None}}
     writes = {COPY_L: {'ins': 2000, 'upd': 0, 'del': 0}, COPY_M: {'ins': 770, 'upd': 0, 'del': 0}}
     s0 = {'meta': meta('s0'), 'main_err': None, 'real': real, 'copy_load': {'links': 0, 'real_rows_skipped_for_size': False, 'ms': 5, 'not_null_copied': True},
           'stages': [stage('real', 0, 0, {'notnull': 0.5, 'index': 1.0, 'recount': 0.3}), stage('real+2000', 2000, 2000)], 'writes': writes, 'db_bytes_end': 163 * 1048576}
@@ -999,6 +1036,40 @@ def planted():
           'stages': [stage('153k', PROD_LINKS, PROD_LINKS), stage('153k-repeat', PROD_LINKS, PROD_LINKS)],
           'writes': writes, 'db_bytes_end': 233 * 1048576}
     return {'s0': s0, 'm1': m1, 'm2': m2}
+
+
+def guard_walk(call, real, grow_us=30.0, win_us=15.0, true_bpl=420.0, idx_bpl=58.0, db0=162 * 1048576, min_prev=None):
+    """the call's time and size guards replayed in Python (a mirror of stage_sql, kept beside it): what each stage would
+    reach, at nominal rates, on a database holding `real` links. Returns [(label, links, skipped)]."""
+    min_prev = MIN_PREV if min_prev is None else min_prev
+    nl, prev_n, prev_ms, bpl, upl = real, None, None, float(BPL0), float(UPL0)
+    elapsed = 2000.0 if REAL_RUN[call] else 300.0
+    db = db0 + real * true_bpl
+    out = []
+    pred_win = lambda n: prev_ms * (n / max(prev_n, 1)) ** EXPONENT_GUARD if prev_ms is not None else n * WIN_US / 1000.0 + 300
+    for label, target, repeat in STAGES[call]:
+        tgt = {'0': 0, 'x_copied + 2000': real + 2000}.get(target, None)
+        tgt = int(target) if tgt is None else tgt
+        while not repeat and nl < tgt:
+            k = min(CHUNK, tgt - nl)
+            if db + k * bpl + (nl + k) * IDX_BPR > CAP_BYTES - MARGIN_BYTES:
+                break
+            if elapsed + k * upl / 1000.0 + pred_win(nl + k) + RESERVE_MS > LIMIT_MS:
+                break
+            elapsed += k * grow_us / 1000.0
+            db += k * true_bpl
+            nl += k
+            upl, bpl = grow_us, true_bpl
+        if elapsed + pred_win(nl) + RESERVE_MS > LIMIT_MS or db + nl * IDX_BPR > CAP_BYTES - MARGIN_BYTES:
+            out.append((label, nl, True))
+            continue
+        win = nl * win_us / 1000.0 + 5
+        elapsed += win + nl * 0.005 + 200
+        db += nl * idx_bpl
+        if nl >= min_prev:
+            prev_n, prev_ms = nl, win
+        out.append((label, nl, False))
+    return out
 
 
 def mutate(ans, path, value):
@@ -1039,14 +1110,25 @@ def selftest(green_ok=False):
         ('the real run left the index out (s0 restored)', mut(good, ['s0', 'real', 'restored', 'index_valid'], None), ('s0',), True,
          ['s0', 'real', 'restored', 'index_valid'], 'STRUCTURE FAILED'),
         ('the real run ran nine statements (s0)', mut(good, ['s0', 'real', 'statements', 9], KeyError), ('s0',), True, ['s0', 'real', 'statements', 9], 'STRUCTURE FAILED'),
-        ('the reader is not at the 130000 body (m1)', mut(good, ['m1', 'meta', 'reader_md5'], 'affe14f625104362c901139075341e9c'), None, True, ['m1', 'meta', 'reader_md5'], None),
+        ('the 6-argument reader at an older body (m1)', mut(good, ['m1', 'meta', 'reader_md5'], 'affe14f625104362c901139075341e9c'), None, True, ['m1', 'meta', 'reader_md5'], None),
+        ('the post-check failed on the index too (s0)', mut(good, ['s0', 'real', 'postcheck_raised'], 'POST-CHECK 20261220130000 FAILED: {pre_read,"index definition"} (index '
+         + WANT_REAL_IDX + ')'), ('s0',), True, ['s0', 'real', 'postcheck_raised'], 'STRUCTURE FAILED'),
+        ('the restore left a 6-argument reader behind (s0)', mut(good, ['s0', 'real', 'restored', 'reader_md5'], READER_NEW_MD5), ('s0',), True,
+         ['s0', 'real', 'restored', 'reader_md5'], 'STRUCTURE FAILED'),
+        ('the state right after 130000 (6-argument reader live, post-check clean)', mut(mut(mut(mut(mut(mut(good, ['s0', 'meta', 'reader_md5'], READER_NEW_MD5),
+         ['s0', 'real', 'postcheck_raised'], KeyError), ['s0', 'real', 'restored', 'reader_md5'], READER_NEW_MD5), ['s0', 'real', 'pre_meta_set'], True),
+         ['s0', 'meta', 'reader7_md5'], None), ['s0', 'real', 'restored', 'reader7_md5'], None), ('s0',), False, ['s0', 'meta', 'reader_md5'], 's0: structure OK'),
+        ('m1 grew to one size only (the guard stopped it)', mut(mut(good, ['m1', 'stages', 2], {'label': '40k', 'skipped': True, 'why': 'time', 'links': 20000}),
+         ['m1', 'stages', 3], {'label': '80k', 'skipped': True, 'why': 'time', 'links': 20000}), None, True, ['m1', 'stages', 2], None),
         ('130000 not in the ledger (s0)', mut(good, ['s0', 'meta', 'ledger'], ['20261220120000']), ('s0',), True, ['s0', 'meta', 'ledger'], 'STRUCTURE FAILED'),
         ('a copy recount of 3 (m2 153k-repeat)', mut(good, ['m2', 'stages', 1, 'recount'], 3), None, True, ['m2', 'stages', 1, 'recount'], None),
         ('a copy index of another shape (m1 40k)', mut(good, ['m1', 'stages', 2, 'index_def'], 'CREATE INDEX idxprobe4271_deal_sort_idx ON public.idxprobe4271_links USING btree (cloud_deal_id, sort_at, cloud_message_id) WHERE (removed_at IS NULL)'),
          None, True, ['m1', 'stages', 2, 'index_def'], None),
         ('duplicate message-deal pairs (m2 153k)', mut(good, ['m2', 'stages', 0, 'pairs_unique'], False), None, True, ['m2', 'stages', 0, 'pairs_unique'], None),
-        ('s0 reader page 1 not on the new index', mut(good, ['s0', 'stages', 1, 'reader', 'indexes'], ['idxprobe4271_msgs_pkey']), ('s0',), True,
-         ['s0', 'stages', 1, 'reader', 'indexes'], 'STRUCTURE FAILED'),
+        ('s0 reader page 1 not on the new index at 2,000 links: reported, not a problem', mut(good, ['s0', 'stages', 1, 'reader', 'indexes'], ['idxprobe4271_msgs_pkey']),
+         ('s0',), False, ['s0', 'stages', 1, 'reader', 'indexes'], 's0: structure OK'),
+        ('m1 80k reader page 1 not on the new index', mut(good, ['m1', 'stages', 3, 'reader', 'indexes'], ['idxprobe4271_msgs_pkey']), None, True,
+         ['m1', 'stages', 3, 'reader', 'indexes'], None),
         ('s0 grow added 1,999', mut(good, ['s0', 'stages', 1, 'synthetic_links'], 1999), ('s0',), True, ['s0', 'stages', 1, 'synthetic_links'], 'STRUCTURE FAILED'),
         ('m2 stopped by the size guard at 140,000: extrapolated, not a problem', m2_short, None, False, ['m2', 'stages', 1], 'EXTRAPOLATED from 140,000 links'),
         ('a stage without notnull_ms (m1 20k)', mut(good, ['m1', 'stages', 1, 'notnull_ms'], KeyError), None, True, ['m1', 'stages', 1, 'notnull_ms'], None),
@@ -1077,6 +1159,18 @@ def selftest(green_ok=False):
         _, probs = judge(text)
         wrong += 0 if probs else 1
         print(('ok  ' if probs else 'BAD ') + what)
+    # the guards replayed: every stage reaches its size on a database with 0 and with 30,000 real links; the control replays
+    # the guard that extrapolated from an empty window (min_prev 0) and must stop growth
+    for real in (0, 30000):
+        for c in CALLS:
+            w = guard_walk(c, real)
+            short = [(l, n) for (l, n, sk), (_, tg, _) in zip(w, STAGES[c]) if sk or n < {'0': real, 'x_copied + 2000': real + 2000}.get(tg, max(int(tg) if tg.isdigit() else 0, real))]
+            print(('ok  ' if not short else 'BAD ') + f'guard walk {c} real={real}: ' + ', '.join(f'{l} {n}{" SKIPPED" if sk else ""}' for l, n, sk in w))
+            wrong += 1 if short else 0
+    w = guard_walk('m1', 0, min_prev=0)
+    stopped = all(n == 0 for _, n, _ in w)
+    print(('ok  ' if stopped else 'BAD ') + 'guard walk control (extrapolating from an empty window) stops growth: ' + ', '.join(f'{l} {n}' for l, n, _ in w))
+    wrong += 0 if stopped else 1
     # the estimate on the good answers: measured at 153k, both repeats, constant from the real runs
     est = estimate(good)
     print('estimate on planted answers: ' + est[0])

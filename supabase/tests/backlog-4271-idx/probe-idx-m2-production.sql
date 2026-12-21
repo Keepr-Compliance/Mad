@@ -40,6 +40,7 @@ BEGIN
         'lock_timeout', current_setting('lock_timeout')),
       'ledger', (SELECT coalesce(jsonb_agg(m.version ORDER BY m.version), '[]'::jsonb) FROM supabase_migrations.schema_migrations m WHERE m.version >= '20261220100000'),
       'reader_md5', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)')),
+      'reader7_md5', (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)')),
       'index_def', pg_catalog.pg_get_indexdef(pg_catalog.to_regclass('public.cloud_message_links_deal_sort_idx')),
       'sort_at_not_null', (SELECT a.attnotnull FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.cloud_message_links'::regclass AND a.attname = 'sort_at' AND NOT a.attisdropped),
       'copies_absent', pg_catalog.to_regclass('public.idxprobe4271_links') IS NULL AND pg_catalog.to_regclass('public.idxprobe4271_msgs') IS NULL,
@@ -48,7 +49,7 @@ BEGIN
         'links_heap_bytes', pg_catalog.pg_relation_size('public.cloud_message_links'), 'messages_heap_bytes', pg_catalog.pg_relation_size('public.cloud_messages'),
         'links_dead', (SELECT s.n_dead_tup FROM pg_catalog.pg_stat_user_tables s WHERE s.relid = 'public.cloud_message_links'::regclass)),
       'db_bytes_start', pg_catalog.pg_database_size(current_database()));
-    IF (x_meta -> 'ledger') ? '20261220130000' IS NOT TRUE OR x_meta ->> 'reader_md5' IS DISTINCT FROM '2256a4f31b7a4dc604c298158bea93a4'
+    IF (x_meta -> 'ledger') ? '20261220130000' IS NOT TRUE
        OR x_meta ->> 'index_def' IS NULL OR (x_meta ->> 'sort_at_not_null')::boolean IS NOT TRUE OR (x_meta ->> 'copies_absent')::boolean IS NOT TRUE THEN
       RAISE EXCEPTION 'REFUSED: the database is not at the state after 20261220130000, or an idxprobe4271 table exists';
     END IF;
@@ -174,8 +175,10 @@ $cw2$;
         'links_heap_bytes', pg_catalog.pg_relation_size('public.idxprobe4271_links'), 'msgs_heap_bytes', pg_catalog.pg_relation_size('public.idxprobe4271_msgs'),
         'index_bytes', pg_catalog.pg_relation_size(pg_catalog.to_regclass('public.idxprobe4271_deal_sort_idx')),
         'index_def', pg_catalog.pg_get_indexdef(pg_catalog.to_regclass('public.idxprobe4271_deal_sort_idx')), 'db_bytes', pg_catalog.pg_database_size(current_database()));
-      x_prev_n := x_nl;
-      x_prev_ms := x_win;
+      IF x_nl >= 5000 THEN
+        x_prev_n := x_nl;
+        x_prev_ms := x_win;
+      END IF;
       -- outside the measured window: the recount's plan, the copy's shape, ANALYZE, the reader's page 1
       EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) ' || x_q INTO x_pt;
       x_plan := x_pt::jsonb;
@@ -190,6 +193,7 @@ $cw2$;
         'sort_at_distinct', (SELECT count(DISTINCT l.sort_at) FROM public.idxprobe4271_links l));
       x_t := clock_timestamp();
       EXECUTE $can$ANALYZE public.idxprobe4271_links$can$;
+      EXECUTE $cam$ANALYZE public.idxprobe4271_msgs$cam$;
       x_s := x_s || jsonb_build_object('analyze_ms', round((extract(epoch FROM (clock_timestamp() - x_t)) * 1000)::numeric, 1));
       SELECT l.cloud_deal_id INTO x_deal FROM public.idxprobe4271_links l WHERE l.owner_user_id = md5('fx4271idx:owner')::uuid AND l.removed_at IS NULL
        GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1;
@@ -261,8 +265,10 @@ $cw2$;
         'links_heap_bytes', pg_catalog.pg_relation_size('public.idxprobe4271_links'), 'msgs_heap_bytes', pg_catalog.pg_relation_size('public.idxprobe4271_msgs'),
         'index_bytes', pg_catalog.pg_relation_size(pg_catalog.to_regclass('public.idxprobe4271_deal_sort_idx')),
         'index_def', pg_catalog.pg_get_indexdef(pg_catalog.to_regclass('public.idxprobe4271_deal_sort_idx')), 'db_bytes', pg_catalog.pg_database_size(current_database()));
-      x_prev_n := x_nl;
-      x_prev_ms := x_win;
+      IF x_nl >= 5000 THEN
+        x_prev_n := x_nl;
+        x_prev_ms := x_win;
+      END IF;
       -- outside the measured window: the recount's plan, the copy's shape, ANALYZE, the reader's page 1
       EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) ' || x_q INTO x_pt;
       x_plan := x_pt::jsonb;
@@ -277,6 +283,7 @@ $cw2$;
         'sort_at_distinct', (SELECT count(DISTINCT l.sort_at) FROM public.idxprobe4271_links l));
       x_t := clock_timestamp();
       EXECUTE $can$ANALYZE public.idxprobe4271_links$can$;
+      EXECUTE $cam$ANALYZE public.idxprobe4271_msgs$cam$;
       x_s := x_s || jsonb_build_object('analyze_ms', round((extract(epoch FROM (clock_timestamp() - x_t)) * 1000)::numeric, 1));
       SELECT l.cloud_deal_id INTO x_deal FROM public.idxprobe4271_links l WHERE l.owner_user_id = md5('fx4271idx:owner')::uuid AND l.removed_at IS NULL
        GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1;

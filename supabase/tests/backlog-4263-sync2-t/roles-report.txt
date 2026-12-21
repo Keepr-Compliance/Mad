@@ -435,12 +435,12 @@ ok supabase/tests/backlog-4263/apply-20261118100000.sql:131 _mcp_r_list_all_deal
 ok supabase/tests/backlog-4263/apply-20261118100000.sql:132 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4263/rollback-4263.sql:25 _mcp_r_list_all_deals owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4265/harness-4265.sql:2764 _mcp_r_get_message owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4271-idx/probe-idx-m1-small.sql:98 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4271-idx/probe-idx-m1-small.sql:199 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4271-idx/probe-idx-m1-small.sql:203 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4271-idx/probe-idx-s0-structure.sql:98 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4271-idx/probe-idx-s0-structure.sql:199 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
-ok supabase/tests/backlog-4271-idx/probe-idx-s0-structure.sql:203 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4271-idx/probe-idx-m1-small.sql:99 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4271-idx/probe-idx-m1-small.sql:200 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4271-idx/probe-idx-m1-small.sql:204 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4271-idx/probe-idx-s0-structure.sql:99 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4271-idx/probe-idx-s0-structure.sql:200 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
+ok supabase/tests/backlog-4271-idx/probe-idx-s0-structure.sql:204 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4271-m2/apply-20261203110000.sql:102 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4271-m2/apply-20261203110000.sql:200 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
 ok supabase/tests/backlog-4271-m2/apply-20261203110000.sql:201 _mcp_r_list_deal_messages owner mcp_reader role mcp_reader
@@ -1585,9 +1585,9 @@ input 3514e0c857fb14e7953c79866c093eb5 supabase/tests/backlog-4268/two-session/t
 input e7c05605e0ecc26932a83626554d95ae supabase/tests/backlog-4268/two-session/ts-reset.sql
 input 408ece850261633663a418ffbf908a7b supabase/tests/backlog-4268/two-session/ts-setup.sql
 input f79fa8ac58638fc5df454edf3b04e9b4 supabase/tests/backlog-4268/two-session/ts-teardown.sql
-input 63ca0a11d0591d9b1b26c03c098f7499 supabase/tests/backlog-4271-idx/probe-idx-m1-small.sql
-input 2b0179c1921525d3b0b8aa1f0e249bf8 supabase/tests/backlog-4271-idx/probe-idx-m2-production.sql
-input e2d40e340fe1abe97f1b4197acf03121 supabase/tests/backlog-4271-idx/probe-idx-s0-structure.sql
+input a71cc7e900458309553ac06333a5f99a supabase/tests/backlog-4271-idx/probe-idx-m1-small.sql
+input 03f239724498d2a25a33069b00c88527 supabase/tests/backlog-4271-idx/probe-idx-m2-production.sql
+input cedc02f5837b7ea8f12ce2cb7ba6e891 supabase/tests/backlog-4271-idx/probe-idx-s0-structure.sql
 input 9851b5458859cf3d1081818b8f54d6a7 supabase/tests/backlog-4271-m1/apply-20261203100000.sql
 input 4e44c970b4c3ceaf2275bc6fee197f34 supabase/tests/backlog-4271-m1/desktop-pass/dp-newids.sql
 input d25a6688f7fff4e04fe632561070e84d supabase/tests/backlog-4271-m1/desktop-pass/dp-real.sql

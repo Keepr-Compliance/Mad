@@ -43,6 +43,15 @@ unconditional `RAISE EXCEPTION 'IDX-ANSWER <json>'`, so everything rolls back.
   `;` and the blank line before it, which the static rule adds back). Then a forced raise of that block restores the
   index, the NOT NULL and the reader, and releases the lock. This gives the size-independent part (lines 84-189 and the
   post-check minus its recount) and proves the extraction.
+- **The test database is one migration past 130000.** `20261221100000` (BACKLOG-4275, committed and kept there)
+  drops the 6-argument reader and creates a 7-argument one. So on the test database 130000's `CREATE OR REPLACE`
+  creates the 6-argument reader anew (rolled back), the pre-check's settings lines find no reader, and the post-check
+  raises on its reader items. The call catches that raise (only `raise_exception`), keeps the post-check's full time,
+  and records the message. The judge accepts it only if the failed items are within `pre_read`, `reader body,
+  settings, owner, grants` and `reader passes _mcp_reader_ok`, and the index definition the message carries is 130000's.
+  On a database where the 6-argument reader is still at the 130000 body, the post-check must not raise at all.
+  The calls refuse unless 130000 is in the ledger, its index exists and `sort_at` is NOT NULL; the restore is judged
+  against the state read at the start of the call (both readers included).
 - **Copies** (all calls). `public.idxprobe4271_links` / `public.idxprobe4271_msgs` are created in the transaction
   (`LIKE ... INCLUDING DEFAULTS`), loaded with the real rows, then grown with synthetic rows in ascending stages. At
   each stage the copy is put in the before-130000 state and the three size-dependent statements run, timed: line 80
@@ -78,6 +87,14 @@ production's table is and does.
 | m1 | `probe-idx-m1-small.sql` | real rows; 20,000; 40,000; 80,000 | yes | 4 to 12 s |
 | m2 | `probe-idx-m2-production.sql` | 153,386; 153,386 again (the window only) | no | 6 to 18 s |
 
+**The SQL has never run anywhere**: no database was used to build this kit. s0 is its first execution, and
+every expected time above is an estimate.
+
+The task brief puts about 30,000 links on the test database; the production card (row a89b2feb, section 1) says the
+committed 120000 and 130000 there ran on 0 links, and the 30,000 figure matches the rolled-back backfill timing call
+(`backlog-4271-sw/harness.py` `TIMING_LINKS`). The calls read the count; stage sizes are totals either way (with 30,000
+real links, m1's `20k` stage measures at 30,000).
+
 Send **s0, then m1, then m2**, one at a time. After each, save the whole answer and run `judge`. Stop unless
 `judge <answers> s0` prints `s0: structure OK`. Expected times are estimates, not measured.
 
@@ -89,6 +106,9 @@ Every call sets `statement_timeout 45s`, `lock_timeout 3s`, `idle_in_transaction
   (microseconds per link measured on the previous grow step; the next window as the last window times
   `(N_next / N_last)^1.25`) and stops growing or skips the window if the call would pass 38 s. A stop or skip is in
   the answer (`stop: time` / `skipped: time`) and the judge extrapolates from the sizes reached.
+- The time guard extrapolates only from a window of at least 5,000 links (an empty or tiny window measures only fixed
+  costs; extrapolating from it would stop all growth). `selftest` replays both guards in Python for 0 and 30,000 real
+  links, and a control replays the old rule, which must stop growth.
 - **Size**: before each grow step the call reads `pg_database_size` and predicts the step's growth from the bytes per
   link measured on the previous step, plus the index the window will build; it stops at 246 MiB (250 MiB less 4 MiB).
   The real rows are copied only if the database plus both real tables' heap and TOAST stays under 246 MiB.
@@ -181,3 +201,10 @@ LOCK ESTIMATE at 153,386 links (hot cache): X.XX s, range A-B s; measured at 153
 - **The copy is not the table**: it has no other indexes (none of the three statements uses them) and is freshly
   packed. With almost no real links on the test database there is no calibration.
 - **The pre-check's duration** (before the lock, ACCESS SHARE): not timed.
+- **The copies' rows are this transaction's own uncommitted rows**: the visibility check takes a slightly different
+  path than for committed rows on production.
+- A parallel index build's temporary sort files are outside `pg_database_size` (the size guard does not see them).
+- On the test database, the reader block (lines 84-189) creates the 6-argument reader instead of replacing it;
+  the time is milliseconds either way.
+- The reader's page 1 is a sanity check: at 2,000 links a sequential scan is a fair plan, so the judge requires the
+  new index only from 20,000 links. Both copies are ANALYZEd first (outside the timed window).
