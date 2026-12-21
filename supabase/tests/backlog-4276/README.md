@@ -1,6 +1,6 @@
 # BACKLOG-4276 kit: team settings, team readers, team wording, team switch read
 
-Generated files in this folder are written by `gen_t1.py`, `gen_t2.py`, `gen_t3.py` and `gen_t4.py`; do not hand-edit them. This
+Generated files in this folder are written by `gen_t1.py`, `gen_t2.py`, `gen_t3.py`, `gen_t4.py` and `probe_t2.py`; do not hand-edit them. This
 README is hand-written.
 
 | Migration | Generator | Apply file | Rollback |
@@ -11,6 +11,49 @@ README is hand-written.
 | 20261220180000 (team switch read: `get_org_ai_team_tools`) | `gen_t4.py` | `apply-20261220180000.sql` | `rollback-20261220180000.sql` |
 
 Checks: `python3 -I gen_t<n>.py check` and `python3 -I gen_t<n>.py selftest` (both run in CI).
+
+## T2 timing probe (`probe_t2.py` writes three staged calls)
+
+The T2 controls units took about 10 s each on the hosted test database (T1's under 0.5 s). The probe measures where a
+unit's time goes; it does not re-judge the controls. Each call file is many top-level statements (settings,
+temp tables, helper functions, the fixtures) sent as one call, which runs as one implicit transaction, with its own
+fixtures, statement_timeout 45 s, lock_timeout 3 s, and exactly one main block that ends in an unconditional `RAISE EXCEPTION 'PROBE-ANSWER <json>'`: nothing
+persists. An error in the probe's own code is recorded in the answer (`main_err`); a timeout is not caught (no answer).
+
+| Order | File | What it runs | Expected |
+|---|---|---|---|
+| 1 | `probe-4276t2-s0-structure.sql` | structure: every mechanism call a uses, once (per-statement apply; 6 targets with one warm call: a helper, a tool, rows_multi, a reader, team_org, a reader as mcp_reader; EXPLAIN of all 8 extracted queries in call a's ranking order, one plan kept; a stamped small function; both rollbacks; the answer) | 4 to 10 s |
+| 2 | `probe-4276t2-a-iso.sql` | 22 targets cold + warm (up to 20 warm calls within 300 ms each), EXPLAIN of the three slowest, both rollbacks; deadlines 28 / 32 / 35 s | 15 to 25 s |
+| 3 | `probe-4276t2-b-unit.sql` | the stamped clean unit, cold, with its undo; the unstamped unit (warm) only if the call is still under 12 s | 12 to 25 s |
+
+Send (hosted test database only; needs 20261220150000 applied and 20261220160000 not applied; never production), from
+the repo root, one call at a time:
+
+1. `python3 -I supabase/tests/backlog-4276/probe_t2.py check` (files match the generator; static rules green).
+2. `~/.claude/bin/kt-sql supabase/tests/backlog-4276/probe-4276t2-s0-structure.sql >> answers.txt`, then
+   `python3 -I supabase/tests/backlog-4276/probe_t2.py judge answers.txt s0`. **Stop unless it prints `s0: structure OK`.**
+3. The same for `probe-4276t2-a-iso.sql`, then `probe-4276t2-b-unit.sql`, appending to `answers.txt`.
+4. `python3 -I supabase/tests/backlog-4276/probe_t2.py judge answers.txt`: the breakdown of all three (apply, checks,
+   tool calls by tool, rows_multi, rollback; each target cold and warm; reader time against tool time; trimmed plans),
+   then the problems. Exit 0 only when every step of every call ran as expected. `summary` prints the breakdown alone.
+
+Each call is expected to answer with an error (HTTP 400) carrying `PROBE-ANSWER`. An HTTP 200 answer means something
+committed: stop and report.
+
+What the calls write (`python3 -I probe_t2.py footprint`), all rolled back:
+- the T2 controls fixtures (users, brokerages, members, plans, submissions and their checklists, notes, messages,
+  attachments, one cloud_deals row, org_ai_settings, mcp_settings);
+- through product functions: mcp_oauth_clients, mcp_authorization_requests, mcp_authorization_codes, mcp_connections,
+  mcp_tokens, member_addons, cloud_autosave_settings (ai_app_connect_notices only under 20261220170000, which is not
+  applied there);
+- per tool call: mcp_call_log, mcp_rate_counters, mcp_connections.last_used_at.
+- Every call applies the migration, which takes an ACCESS EXCLUSIVE lock on `public.mcp_call_log` until its undo.
+  For call a that is the length of the call; MCP calls from other sessions on that database wait for it.
+
+### Follow-up: split the T2 harness into smaller call files before any re-send
+
+The T2 controls calls ran 33 to 80 s against the 45 s rule for one call. Before any re-send, split the T2 harness into
+smaller call files (fewer units per call, `CALL_SIZE` in `harness_t2.py`), sized from the probe's per-unit figure.
 
 ## Apply conditions
 
