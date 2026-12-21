@@ -104,7 +104,10 @@ describe('migration 20261217120000 (approval page version 3)', () => {
       // BACKLOG-4276 PR-3: the one later bump, 3 -> 4 (the team wording; claims 007dc7dc, 3b820590), refusing unless 3 —
       // its guard is checked in team-readers-4276.test.ts; every other later migration still must not set the version
       if (f === '20261220170000_backlog_4276_team_wording.sql') continue;
-      expect([f, /notice_version\s*=/.test(t)]).toEqual([f, false]);
+      // BACKLOG-4275 PR-2a re-creates get_my_cloud_autosave_state, whose body compares the Keepr Cloud settings row's own
+      // notice version (`s.notice_version = v_cur`): a comparison of another table, not a write of the approval version
+      const u = f === '20261221110000_backlog_4275_file_writes.sql' ? t.split('s.notice_version = v_cur').join('') : t;
+      expect([f, /notice_version\s*=/.test(u)]).toEqual([f, false]);
     }
   });
 
