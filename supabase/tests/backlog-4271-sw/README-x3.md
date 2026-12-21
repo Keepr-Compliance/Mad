@@ -32,12 +32,12 @@ Needs 20261220110000 and 20261220120000 committed, 20261220130000 not, and every
 | 1 | `harness-x3-fixtures.sql` | `ties.keys` = 52 links, 0 null, 0 mismatch, `ties.statuses` = 54 `applied` and `tomb:removed` (else the head raises and every unit reads not_run); `volume` 10,500 messages, 11,520 links, 0 null keys; `old_reader.rows_all` = 25 |
 | 2 | `harness-x3-structure.sql` | `head_ok` true; `apply` ok; `index.pass` true (measured 2026-12-20: the indexdef is exactly IDX_DEF); S1-S6 each `pass` true, S2 with both plans present (custom and generic, no `error`, blocks read, no prepared statement left) |
 | 3 | `harness-x3-controls-1.sql` | `DBPOST_before_apply` (the probe inserts on the nullable column), `LC4`, `IDX`, `DBPOST`, `LC3`: `pass` true |
-| 4 | `harness-x3-controls-2.sql` | `LC1.pass` true; `LC2.pass_custom` true; `LC2.pass_generic`: OPEN (see below) |
+| 4 | `harness-x3-controls-2.sql` | `LC1.pass` true; `LC2.pass_custom` true (`custom_result` `index_cond`); `LC2.pass_generic`: OPEN (see below), read with `generic_result`: `index_cond` (pass_generic true), `filter` (the cursor is a Filter: pass_generic false, measured), `other` (pass_generic false for another reason: read `modes.generic.deep`), `error` (`generic_error` holds the text): NO RESULT, never read as `filter`. The same for `custom_result` / `custom_error` |
 | 5 | `harness-x3-precheck.sql` | `PRE_NULL`, `PRE_MISMATCH`, `PRE_CLEAN_APPLIES`: `pass` true |
 | 6 | `harness-x3-mut-1.sql` | sentinel `pass_all` true; `LC4_vs_reader_id_asc`, `LC4_vs_reader_cursor_le`, `LC4_vs_reader_link_id`, `IDX_vs_index_id_asc`: CAUGHT; `LC4_vs_index_id_asc`: MISSED (expected) |
 | 7 | `harness-x3-mut-2.sql` | sentinel `pass_all` true; `LC1_vs_reader_message_order`, `LC1_vs_index_id_asc`, `LC2_vs_reader_message_cursor`: CAUGHT |
 | 8 | `harness-x3-mut-3.sql` | sentinel `pass_all` true; `DBPOST_vs_migration_no_not_null` (answer: the post-check's `sort_at NOT NULL` failure), `PRE_NULL_vs_migration_no_null_clause` (answer starts `23502`), `PRE_MISMATCH_vs_migration_no_mismatch_clause` (answer: the post-check's recount failure alone), `PRE_MISMATCH_vs_migration_no_key_guards` (answer `ok`): CAUGHT |
-| 9 | `harness-x3-reader-repeat.sql` | MEASUREMENT (the reader is created inside the call, so its plan cache starts empty). Record for each of the 8 deep calls and the page-1 call: `ms`, `rows` (20), `links_fetched`/`index_fetched`/`messages_fetched` and the `_hit` counts. A jump in fetched blocks from call 6 on (against calls 1-5) is the function switching to a generic plan with the cursor as a Filter; flat counts mean it kept the index cursor. Record `plan_cache_mode` too. |
+| 9 | `harness-x3-reader-repeat.sql` | `pass` true (every call 20 rows). MEASUREMENT (the reader is created inside the call, so its plan cache starts empty). Record for each of the 8 deep calls and the page-1 call: `ms`, `rows` (20), `links_fetched`/`index_fetched`/`messages_fetched` and the `_hit` counts. A jump in fetched blocks from call 6 on (against calls 1-5) is the function switching to a generic plan with the cursor as a Filter; flat counts mean it kept the index cursor. Record `plan_cache_mode` too. |
 
 Every mutant verdict is keyed on the answer its control gives when the mutant is caught. A pass reads MISSED; anything
 else (a unit error, a lock timeout, a syntax error, a refusal of another kind) reads NO RESULT, never CAUGHT. The
@@ -69,8 +69,10 @@ bound to `$1..$10`) as a prepared statement, as mcp_reader with A's claims (row 
 ## Open point (decided at the sitting)
 
 The cursor keeps today's form `p_after_id IS NULL OR (l.sort_at, l.cloud_message_id) < (p_after_key, p_after_id)`. Under
-a generic plan an OR with a parameter-only branch is expected to become a Filter, not an Index Cond, so `LC2.pass_generic`
-is expected false. NOT measured. If it is red at the sitting, the cursor form is decided then.
+a generic plan an OR with a parameter-only branch becomes a Filter, not an Index Cond, so `LC2.pass_generic` is false.
+Measured on the hosted test database (controls-2, sitting of 2026-12-21 UTC, before `generic_result` existed): the
+forced generic plan's cursor is a Filter; under the server's own plan choice the reader kept the index cursor
+(reader-repeat). The cursor form was kept.
 
 ## Not proven on a database
 
@@ -97,12 +99,12 @@ and every mutation's verdict. Offline checks (generator check, selftest, jest) p
 
 | File | md5 |
 |---|---|
-| `harness-x3-controls-1.sql` | `41396e78b66f92a6d3526d2cd973d634` |
-| `harness-x3-controls-2.sql` | `23863520aa171305de0aa97dd38efd07` |
-| `harness-x3-fixtures.sql` | `54189bcbf3ba9ff84b4d99935b0558d8` |
-| `harness-x3-mut-1.sql` | `04b4487a4cc8985ad12d4e108cefdfaa` |
-| `harness-x3-mut-2.sql` | `ebad0379497cba9a72d543908311ce32` |
-| `harness-x3-mut-3.sql` | `7511e20714b1e298e5a29845d794185f` |
-| `harness-x3-precheck.sql` | `bf68129453c7ebe1fce4130c0c337e06` |
-| `harness-x3-reader-repeat.sql` | `ac816fddd075768a312c812084bedb60` |
-| `harness-x3-structure.sql` | `3764f9110a801ee414371b6fb37b452c` |
+| `harness-x3-controls-1.sql` | `ce542a5428e253f01c904d04eff410e3` |
+| `harness-x3-controls-2.sql` | `50aa7fa03e714332752d46b7d4dc7da7` |
+| `harness-x3-fixtures.sql` | `b616063996ffa1b8e7334c8eef9e3a9c` |
+| `harness-x3-mut-1.sql` | `d12c9569caa708999d19d7ebcdd263af` |
+| `harness-x3-mut-2.sql` | `2695a3417727db1ec2c78ab74f48fb14` |
+| `harness-x3-mut-3.sql` | `07744f9a026e96cb098ea2bfb809e820` |
+| `harness-x3-precheck.sql` | `e3dbc2e37912bd30845b3c6239ddedb6` |
+| `harness-x3-reader-repeat.sql` | `37f884ebeb9f03a48e48df2bdcf4a692` |
+| `harness-x3-structure.sql` | `ed81a900222a0889f2b4591c39aeead6` |

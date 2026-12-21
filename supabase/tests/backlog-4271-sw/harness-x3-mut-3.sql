@@ -543,9 +543,12 @@ BEGIN
   RETURN jsonb_build_object('pass', NOT EXISTS (SELECT 1 FROM jsonb_each(v) x WHERE x.value ->> 'pass' IS DISTINCT FROM 'true'), 'cases', v);
 END $h$;
 -- L-C2: the cursor is an Index Cond (not a Filter), and the page after row DEEP_ROW reads within DEEP_SLACK of page 1;
--- custom and generic reported apart
+-- custom and generic reported apart. <mode>_result says where the deep page's cursor was: 'error' (either plan read
+-- raised: NO RESULT, the error text in <mode>_error), else 'index_cond' (pass true), 'filter' (the cursor in the index
+-- node's Filter: the measured generic-plan shape), or 'other' (pass false for another reason: no index read, no rows,
+-- the cursor in neither, or over the block bound)
 CREATE FUNCTION pg_temp.x3_lc2(p_q text) RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE v jsonb := '{}'; g boolean; p1 jsonb; pd jsonb; c text; ok boolean;
+DECLARE v jsonb := '{}'; g boolean; p1 jsonb; pd jsonb; c text; ok boolean; r jsonb := '{}'; m text;
 BEGIN
   c := pg_temp.x3_cursor_at(pg_temp.f('DB'), 10000);
   FOREACH g IN ARRAY ARRAY[false, true] LOOP
@@ -557,9 +560,17 @@ BEGIN
                    AND (pd ->> 'blocks')::numeric <= ceil((p1 ->> 'blocks')::numeric * 1.1), false);
     v := v || jsonb_build_object(CASE WHEN g THEN 'generic' ELSE 'custom' END,
                                  jsonb_build_object('pass', ok, 'page1', p1, 'deep', pd));
+    m := CASE WHEN g THEN 'generic' ELSE 'custom' END;
+    -- the error arm first: an errored plan has no index_cond and must never read as 'filter'
+    r := r || jsonb_build_object(m || '_result',
+                                 CASE WHEN p1 ? 'error' OR pd ? 'error' THEN 'error'
+                                      WHEN ok THEN 'index_cond'
+                                      WHEN coalesce(pd ->> 'index_filter', '') LIKE '%sort_at%' AND coalesce(pd ->> 'index_filter', '') LIKE '%cloud_message_id%' THEN 'filter'
+                                      ELSE 'other' END,
+                                 m || '_error', coalesce(pd ->> 'error', p1 ->> 'error'));
   END LOOP;
   RETURN jsonb_build_object('pass', coalesce((v -> 'custom' ->> 'pass')::boolean AND (v -> 'generic' ->> 'pass')::boolean, false),
-                            'pass_custom', v -> 'custom' -> 'pass', 'pass_generic', v -> 'generic' -> 'pass', 'cursor_row', 10000, 'modes', v);
+                            'pass_custom', v -> 'custom' -> 'pass', 'pass_generic', v -> 'generic' -> 'pass', 'cursor_row', 10000, 'modes', v) || r;
 END $h$;
 -- L-C4: the installed reader's walks equal the captured 20261203110000 walks, page by page, on every listing; not
 -- vacuous: the 'all' walk returns every live listed link of D1 and at least one page boundary falls inside a tie
