@@ -453,8 +453,44 @@ fp = G1.fp
 ROLES = G1.ROLES
 
 
+# Role membership that has_function_privilege follows (a member with INHERIT holds what its granted role holds).
+# mcp_reader is NOLOGIN and a member of authenticated with inherit: 20261112170000_backlog_4238_mcp_oauth_server.sql:33
+# (GRANT authenticated TO mcp_reader). The only other role-to-role grant in the migrations is
+# 20261112170000:34 GRANT mcp_reader TO postgres WITH INHERIT FALSE (no privilege inherited; postgres is not a checked
+# role). static_problems re-derives this from the migration texts.
+MEMBERS = {'authenticated': ('mcp_reader',)}
+
+
+def effective(allowed):
+    """the checked roles that can EXECUTE: the granted ones and their members with inherit"""
+    out = set(allowed)
+    for r in allowed:
+        out |= set(MEMBERS.get(r, ()))
+    return out
+
+
 def exec_rows(sig, allowed):
-    return G1.exec_rows(sig, allowed)
+    return G1.exec_rows(sig, effective(allowed))
+
+
+def parsed_members():
+    """role -> members with inherit, from every GRANT <role> TO <role> statement in the migrations up to V"""
+    out = {}
+    for f in sorted(os.listdir(os.path.join(REPO, 'supabase', 'migrations'))):
+        if not f.endswith('.sql') or f[:14] > V:
+            continue
+        for m in re.finditer(r'^GRANT (\w+) TO (\w+)([^;]*);', rd('supabase/migrations/' + f), re.M):
+            if 'INHERIT FALSE' not in m.group(3).upper():
+                out.setdefault(m.group(1), set()).add(m.group(2))
+    return {k: tuple(sorted(v)) for k, v in out.items()}
+
+
+# the AI-app read path must not reach a write: no function owned by mcp_reader and no mcp_ / _mcp_ function names one of
+# these in its body. get_my_cloud_autosave_state is not on the list: it is a read (STABLE) every reader already calls.
+WRITE_FNS = ('cloud_register_blob', 'cloud_tombstone', 'cloud_upsert_files', 'cloud_confirm_blob', '_cloud_files_gate', '_cloud_files_quota')
+READ_PATH_SQL = ("NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace"
+                 " AND (p.proowner = (SELECT r.oid FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') OR p.proname ~ '^_?mcp_')"
+                 " AND p.prosrc ~ '\\m(" + '|'.join(WRITE_FNS) + ")\\M')")
 
 
 TRIG_DEF = ("(SELECT pg_catalog.pg_get_triggerdef(t.oid) FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('public.cloud_message_files')"
@@ -515,6 +551,7 @@ def post_rows():
                     f" AND f -> 'config' = to_jsonb(ARRAY['search_path=\"\"']) FROM (SELECT {fp(sig)} AS f) x) IS TRUE)")
         rows += exec_rows(sig, set())
     rows.append(f"    ('trigger {TRIGGER} widened', ({TRIG_WIDE}) IS TRUE)")
+    rows.append(f"    ('no mcp_reader-owned or mcp_ function names a write function', {READ_PATH_SQL})")
     rows.append(f"    ('constraint {META_CK} validated', EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.cloud_message_files')"
                 f" AND k.conname = '{META_CK}' AND k.contype = 'c' AND k.convalidated))")
     rows.append("    ('constraint cloud_message_files_removed_text_ck kept', EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.cloud_message_files')"
@@ -732,6 +769,34 @@ def static_problems(files):
     for k in NEW_PIN:
         if f"'{NEW_PIN[k]}'" not in rb.split('CREATE OR REPLACE FUNCTION')[0]:
             bad.append(f'rollback: the pre-check does not require the new {k} body')
+    # EXECUTE rows follow role membership: every function granted to a role must expect that role's members (with
+    # inherit) able to EXECUTE it, in the migration and the rollback post-checks. Membership read from the migrations.
+    pm = parsed_members()
+    if pm != MEMBERS:
+        bad.append(f'membership constant {MEMBERS} differs from the migrations {pm}')
+    for what, text in (('migration', mig), ('rollback', rb)):
+        for m in re.finditer(r'^GRANT EXECUTE ON FUNCTION (public\.\w+)\(([^)]*)\) TO (\w+);', text, re.M):
+            sig = m.group(1) + '(' + ','.join(x.strip().replace('timestamptz', 'timestamp with time zone') for x in m.group(2).split(',') if x.strip()) + ')'
+            for member in pm.get(m.group(3), ()):
+                row = f"('{sig} execute {member}', has_function_privilege('{member}', pg_catalog.to_regprocedure({lit(sig)}), 'EXECUTE') = true)"
+                if text.count(row) != 1:
+                    bad.append(f'{what}: {sig} is granted to {m.group(3)}, so its member {member} must be expected able to EXECUTE it (membership row)')
+    # the read path reaches no write: the latest body of every mcp_ / _mcp_ function, in the migrations up to V and this one
+    last = {}
+    for f in sorted(os.listdir(os.path.join(REPO, 'supabase', 'migrations'))):
+        if f.endswith('.sql') and f[:14] < V:
+            t = rd('supabase/migrations/' + f)
+            for m in re.finditer(r'^CREATE OR REPLACE FUNCTION public\.(_?mcp_\w+)\(', t, re.M):
+                last[m.group(1)] = t[m.start():]
+    for m in re.finditer(r'^CREATE OR REPLACE FUNCTION public\.(_?mcp_\w+)\(', mig, re.M):
+        last[m.group(1)] = mig[m.start():]
+    for n, t in sorted(last.items()):
+        body = prosrc(t)
+        hit = [w for w in WRITE_FNS if re.search(r'\b' + w + r'\b', body)]
+        if hit:
+            bad.append(f'read path: {n} names {", ".join(hit)} (no mcp_ / _mcp_ function may name a write function)')
+    if f"('no mcp_reader-owned or mcp_ function names a write function', {READ_PATH_SQL})" not in mig:
+        bad.append('migration: the post-check does not read the read-path rule from the catalog')
     bad += H.static_problems(files, sys.modules[__name__])
     return bad
 

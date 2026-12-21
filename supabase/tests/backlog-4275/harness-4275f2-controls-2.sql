@@ -2,7 +2,7 @@
 -- A call that answers HTTP 200 COMMITTED: stop and report.
 -- F2 controls, call c2 (send order s0, c1, c2, c3, c4; stop unless s0 is OK). Expected 8 to 20 s.
 -- Needs: 20261221100000 APPLIED, 20261221110000 NOT applied, the five functions at their pinned bodies. Test database only.
--- Units: clean, M_writer_ungated, M_writer_resend_applied, M_writer_pending_blob, M_writer_fenced_blob, M_writer_foreign_blob. Migration 20261221110000 md5 35bfbd8badea932430a9d7410ca10c59.
+-- Units: clean, M_writer_ungated, M_writer_resend_applied, M_writer_pending_blob, M_writer_fenced_blob, M_writer_foreign_blob. Migration 20261221110000 md5 13ddd1f415b67a842933665d6a8d09e3.
 -- Answer: ERROR P0001 F2-ANSWER <json>; read it with: python3 -I supabase/tests/backlog-4275/gen_f2.py judge <saved answers> [s0]
 SET LOCAL statement_timeout = '45s';
 SET LOCAL lock_timeout = '3s';
@@ -206,7 +206,7 @@ DECLARE r jsonb;
 BEGIN
   SELECT jsonb_object_agg(x.sig, (SELECT coalesce(md5(p.prosrc), '-') || ':' || coalesce(p.prosecdef::text, '-') FROM pg_catalog.pg_proc p
                                    WHERE p.oid = pg_catalog.to_regprocedure(x.sig)))
-    INTO r FROM unnest(ARRAY['public.cloud_register_blob(uuid,uuid,text,bigint,text)', 'public.cloud_upsert_files(uuid,uuid,uuid,jsonb)', 'public.cloud_tombstone(uuid,uuid,text,uuid[])', 'public.get_my_cloud_autosave_state()', 'public._cloud_message_file_text_clear()', 'public._cloud_files_gate(uuid,uuid)', 'public._cloud_files_quota(uuid,text,bigint)', 'public._cloud_todo_purge_deal(uuid,uuid)']) x(sig);
+    INTO r FROM unnest(ARRAY['public.cloud_register_blob(uuid,uuid,text,bigint,text)', 'public.cloud_upsert_files(uuid,uuid,uuid,jsonb)', 'public.cloud_tombstone(uuid,uuid,text,uuid[])', 'public.get_my_cloud_autosave_state()', 'public._cloud_message_file_text_clear()', 'public._cloud_files_gate(uuid,uuid)', 'public._cloud_files_quota(uuid,text,bigint)', 'public._cloud_todo_purge_deal(uuid,uuid)', 'public.mcp_get_message(text,bytea,text,text,integer)']) x(sig);
   RETURN coalesce(r, '{}'::jsonb) || jsonb_build_object(
     'trigger_wide', coalesce(pg_temp.f2_trig() LIKE '%mime_type IS NOT NULL%', false),
     'meta_check', EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.cloud_message_files')
@@ -550,6 +550,43 @@ BEGIN
     WHEN OTHERS THEN r := r || jsonb_build_object('err', 'ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200));
   END;
   RETURN r;
+END $h$;
+-- the AI-app read path reaches no write: functions owned by mcp_reader, or named mcp_ / _mcp_, whose body names a write
+-- function (catalog read over prosrc)
+CREATE FUNCTION pg_temp.f2_read_path() RETURNS jsonb LANGUAGE plpgsql AS $h$
+BEGIN
+  RETURN coalesce((SELECT jsonb_agg(p.proname::text ORDER BY p.proname) FROM pg_catalog.pg_proc p
+                    WHERE p.pronamespace = 'public'::regnamespace
+                      AND (p.proowner = (SELECT r.oid FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') OR p.proname ~ '^_?mcp_')
+                      AND p.prosrc ~ '\m(cloud_register_blob|cloud_tombstone|cloud_upsert_files|cloud_confirm_blob|_cloud_files_gate|_cloud_files_quota)\M'), '[]'::jsonb);
+END $h$;
+-- the four functions called with no signed-in person: as postgres with no request claims, and as mcp_reader (the
+-- readers' owner) with no person in the claims; each answer, and U's rows before and after
+CREATE FUNCTION pg_temp.f2_noauth() RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE r jsonb := '{}'; q record; a text; h0 jsonb; c0 bigint;
+BEGIN
+  h0 := pg_temp.f2_held();
+  c0 := (SELECT count(*) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('U'));
+  FOR q IN SELECT * FROM (VALUES
+      ('register', format('SELECT public.cloud_register_blob(%L::uuid, %L::uuid, %L, 1000::bigint, %L)', pg_temp.s('U'), pg_temp.s('IA'), pg_temp.f2_sha('noauth'), 'application/pdf')),
+      ('writer', format('SELECT public.cloud_upsert_files(%L::uuid, %L::uuid, %L::uuid, %L::jsonb)', pg_temp.s('U'), pg_temp.s('IA'), pg_temp.s('D1'),
+                        jsonb_build_array(pg_temp.f2_row('MC', 'noauth-1', NULL, NULL))::text)),
+      ('tombstone', format('SELECT public.cloud_tombstone(%L::uuid, %L::uuid, %L, ARRAY[%L::uuid])', pg_temp.s('U'), pg_temp.s('IA'), 'file',
+                           (SELECT x.id FROM public.cloud_message_files x WHERE x.cloud_message_id = pg_temp.f('MB') ORDER BY x.local_attachment_id LIMIT 1))),
+      ('state', 'SELECT public.get_my_cloud_autosave_state()')) x(k, sql) LOOP
+    PERFORM pg_temp.claims(NULL);
+    BEGIN
+      EXECUTE q.sql INTO a;
+      a := coalesce(a, 'null');
+    EXCEPTION WHEN OTHERS THEN
+      a := 'ERR ' || SQLSTATE;
+    END;
+    r := r || jsonb_build_object(q.k || '_postgres', a);
+    a := pg_temp.call_as(NULL, q.sql, 'mcp_reader');
+    r := r || jsonb_build_object(q.k || '_mcp_reader', CASE WHEN a LIKE 'ERR %' THEN left(a, 9) ELSE a END);
+  END LOOP;
+  RETURN r || jsonb_build_object('held_same', pg_temp.f2_held() = h0,
+                                 'rows_same', (SELECT count(*) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('U')) = c0);
 END $h$;
 -- is version v in the ledger
 CREATE FUNCTION pg_temp.f2_ledger(v text) RETURNS boolean LANGUAGE plpgsql VOLATILE AS $h$
@@ -1008,25 +1045,25 @@ BEGIN
     ('public.cloud_register_blob(uuid,uuid,text,bigint,text) execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'), 'EXECUTE') = false),
     ('public.cloud_register_blob(uuid,uuid,text,bigint,text) execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'), 'EXECUTE') = true),
     ('public.cloud_register_blob(uuid,uuid,text,bigint,text) execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'), 'EXECUTE') = false),
-    ('public.cloud_register_blob(uuid,uuid,text,bigint,text) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'), 'EXECUTE') = false),
+    ('public.cloud_register_blob(uuid,uuid,text,bigint,text) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'), 'EXECUTE') = true),
     ('writer body, owner, mode, config, ACL as before', (SELECT f ->> 'md5' = '90b176ce7123cb712a3b1f43fab5b8b7' AND (f - 'md5') = (pre -> 'writer') - 'md5' FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)')) AS f) x) IS TRUE),
     ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb) execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'), 'EXECUTE') = false),
     ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb) execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'), 'EXECUTE') = false),
     ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb) execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'), 'EXECUTE') = true),
     ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb) execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'), 'EXECUTE') = false),
-    ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'), 'EXECUTE') = false),
+    ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'), 'EXECUTE') = true),
     ('tombstone body, owner, mode, config, ACL as before', (SELECT f ->> 'md5' = '89767edb97bcdcd13839dc9adaef663a' AND (f - 'md5') = (pre -> 'tombstone') - 'md5' FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')) AS f) x) IS TRUE),
     ('public.cloud_tombstone(uuid,uuid,text,uuid[]) execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'), 'EXECUTE') = false),
     ('public.cloud_tombstone(uuid,uuid,text,uuid[]) execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'), 'EXECUTE') = false),
     ('public.cloud_tombstone(uuid,uuid,text,uuid[]) execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'), 'EXECUTE') = true),
     ('public.cloud_tombstone(uuid,uuid,text,uuid[]) execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'), 'EXECUTE') = false),
-    ('public.cloud_tombstone(uuid,uuid,text,uuid[]) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'), 'EXECUTE') = false),
+    ('public.cloud_tombstone(uuid,uuid,text,uuid[]) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'), 'EXECUTE') = true),
     ('state body, owner, mode, config, ACL as before', (SELECT f ->> 'md5' = 'fec7a2793ba83a3291c23cd7d8e315b0' AND (f - 'md5') = (pre -> 'state') - 'md5' FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()')) AS f) x) IS TRUE),
     ('public.get_my_cloud_autosave_state() execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'), 'EXECUTE') = false),
     ('public.get_my_cloud_autosave_state() execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'), 'EXECUTE') = false),
     ('public.get_my_cloud_autosave_state() execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'), 'EXECUTE') = true),
     ('public.get_my_cloud_autosave_state() execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'), 'EXECUTE') = false),
-    ('public.get_my_cloud_autosave_state() execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'), 'EXECUTE') = false),
+    ('public.get_my_cloud_autosave_state() execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'), 'EXECUTE') = true),
     ('text_clear body, owner, mode, config, ACL as before', (SELECT f ->> 'md5' = '4896fc5562862357a7a3151212f6692d' AND (f - 'md5') = (pre -> 'text_clear') - 'md5' FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_message_file_text_clear()')) AS f) x) IS TRUE),
     ('public._cloud_message_file_text_clear() execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public._cloud_message_file_text_clear()'), 'EXECUTE') = false),
     ('public._cloud_message_file_text_clear() execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._cloud_message_file_text_clear()'), 'EXECUTE') = false),
@@ -1046,6 +1083,7 @@ BEGIN
     ('public._cloud_files_quota(uuid,text,bigint) execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)'), 'EXECUTE') = false),
     ('public._cloud_files_quota(uuid,text,bigint) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)'), 'EXECUTE') = false),
     ('trigger cloud_message_files_text_clear widened', ((SELECT pg_catalog.pg_get_triggerdef(t.oid) FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('public.cloud_message_files') AND t.tgname = 'cloud_message_files_text_clear' AND t.tgenabled = 'O' AND t.tgfoid = pg_catalog.to_regprocedure('public._cloud_message_file_text_clear()')) LIKE '%BEFORE UPDATE ON %cloud_message_files FOR EACH ROW WHEN%(new.removed_at IS NOT NULL)%' AND (SELECT pg_catalog.pg_get_triggerdef(t.oid) FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('public.cloud_message_files') AND t.tgname = 'cloud_message_files_text_clear' AND t.tgenabled = 'O' AND t.tgfoid = pg_catalog.to_regprocedure('public._cloud_message_file_text_clear()')) LIKE '%(new.text_content IS NOT NULL)%' AND (SELECT pg_catalog.pg_get_triggerdef(t.oid) FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('public.cloud_message_files') AND t.tgname = 'cloud_message_files_text_clear' AND t.tgenabled = 'O' AND t.tgfoid = pg_catalog.to_regprocedure('public._cloud_message_file_text_clear()')) LIKE '%(new.filename IS NOT NULL)%' AND (SELECT pg_catalog.pg_get_triggerdef(t.oid) FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('public.cloud_message_files') AND t.tgname = 'cloud_message_files_text_clear' AND t.tgenabled = 'O' AND t.tgfoid = pg_catalog.to_regprocedure('public._cloud_message_file_text_clear()')) LIKE '%(new.mime_type IS NOT NULL)%' AND (SELECT pg_catalog.pg_get_triggerdef(t.oid) FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('public.cloud_message_files') AND t.tgname = 'cloud_message_files_text_clear' AND t.tgenabled = 'O' AND t.tgfoid = pg_catalog.to_regprocedure('public._cloud_message_file_text_clear()')) LIKE '%(new.size_bytes IS NOT NULL)%') IS TRUE),
+    ('no mcp_reader-owned or mcp_ function names a write function', NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND (p.proowner = (SELECT r.oid FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') OR p.proname ~ '^_?mcp_') AND p.prosrc ~ '\m(cloud_register_blob|cloud_tombstone|cloud_upsert_files|cloud_confirm_blob|_cloud_files_gate|_cloud_files_quota)\M')),
     ('constraint cloud_message_files_removed_meta_ck validated', EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.cloud_message_files') AND k.conname = 'cloud_message_files_removed_meta_ck' AND k.contype = 'c' AND k.convalidated)),
     ('constraint cloud_message_files_removed_text_ck kept', EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.cloud_message_files') AND k.conname = 'cloud_message_files_removed_text_ck' AND k.convalidated))
   ) c(k, ok)
@@ -1690,25 +1728,25 @@ BEGIN
     ('public.cloud_register_blob(uuid,uuid,text,bigint,text) execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'), 'EXECUTE') = false),
     ('public.cloud_register_blob(uuid,uuid,text,bigint,text) execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'), 'EXECUTE') = true),
     ('public.cloud_register_blob(uuid,uuid,text,bigint,text) execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'), 'EXECUTE') = false),
-    ('public.cloud_register_blob(uuid,uuid,text,bigint,text) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'), 'EXECUTE') = false),
+    ('public.cloud_register_blob(uuid,uuid,text,bigint,text) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'), 'EXECUTE') = true),
     ('writer back at its body with the owner, mode, config and ACL it had', (SELECT f ->> 'md5' = 'c582353b0008f98ec084830cd762a3b2' AND (f - 'md5') = (pre -> 'writer') - 'md5' FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)')) AS f) x) IS TRUE),
     ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb) execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'), 'EXECUTE') = false),
     ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb) execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'), 'EXECUTE') = false),
     ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb) execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'), 'EXECUTE') = true),
     ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb) execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'), 'EXECUTE') = false),
-    ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'), 'EXECUTE') = false),
+    ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'), 'EXECUTE') = true),
     ('tombstone back at its body with the owner, mode, config and ACL it had', (SELECT f ->> 'md5' = '61c12e91055760ad1f38aea9a95887c2' AND (f - 'md5') = (pre -> 'tombstone') - 'md5' FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')) AS f) x) IS TRUE),
     ('public.cloud_tombstone(uuid,uuid,text,uuid[]) execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'), 'EXECUTE') = false),
     ('public.cloud_tombstone(uuid,uuid,text,uuid[]) execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'), 'EXECUTE') = false),
     ('public.cloud_tombstone(uuid,uuid,text,uuid[]) execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'), 'EXECUTE') = true),
     ('public.cloud_tombstone(uuid,uuid,text,uuid[]) execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'), 'EXECUTE') = false),
-    ('public.cloud_tombstone(uuid,uuid,text,uuid[]) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'), 'EXECUTE') = false),
+    ('public.cloud_tombstone(uuid,uuid,text,uuid[]) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'), 'EXECUTE') = true),
     ('state back at its body with the owner, mode, config and ACL it had', (SELECT f ->> 'md5' = '00f3f758ac7a8827141f117bc431775e' AND (f - 'md5') = (pre -> 'state') - 'md5' FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()')) AS f) x) IS TRUE),
     ('public.get_my_cloud_autosave_state() execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'), 'EXECUTE') = false),
     ('public.get_my_cloud_autosave_state() execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'), 'EXECUTE') = false),
     ('public.get_my_cloud_autosave_state() execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'), 'EXECUTE') = true),
     ('public.get_my_cloud_autosave_state() execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'), 'EXECUTE') = false),
-    ('public.get_my_cloud_autosave_state() execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'), 'EXECUTE') = false),
+    ('public.get_my_cloud_autosave_state() execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'), 'EXECUTE') = true),
     ('text_clear back at its body with the owner, mode, config and ACL it had', (SELECT f ->> 'md5' = 'be7c8d3d5a05312980182168de898e8c' AND (f - 'md5') = (pre -> 'text_clear') - 'md5' FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_message_file_text_clear()')) AS f) x) IS TRUE),
     ('public._cloud_message_file_text_clear() execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public._cloud_message_file_text_clear()'), 'EXECUTE') = false),
     ('public._cloud_message_file_text_clear() execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._cloud_message_file_text_clear()'), 'EXECUTE') = false),
@@ -1804,7 +1842,7 @@ BEGIN
   applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
-  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f2_live() = '{"auth_gate": false, "auth_quota": false, "meta_check": true, "meta_cols": ["blob_id", "filename", "mime_type", "size_bytes"], "public._cloud_files_gate(uuid,uuid)": "df84a86a9e0dc9db2198165c79582f43:false", "public._cloud_files_quota(uuid,text,bigint)": "87c869ae8c7a17d045fca7416203edf8:false", "public._cloud_message_file_text_clear()": "4896fc5562862357a7a3151212f6692d:false", "public._cloud_todo_purge_deal(uuid,uuid)": "682278137a4b376696d45d118f4f6913:false", "public.cloud_register_blob(uuid,uuid,text,bigint,text)": "743acdf63164a9b244a4474f7a39aec9:true", "public.cloud_tombstone(uuid,uuid,text,uuid[])": "89767edb97bcdcd13839dc9adaef663a:true", "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)": "90b176ce7123cb712a3b1f43fab5b8b7:true", "public.get_my_cloud_autosave_state()": "fec7a2793ba83a3291c23cd7d8e315b0:true", "trigger_wide": true}'::jsonb, left((pg_temp.f2_live())::text, 900)));
+  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f2_live() = '{"auth_gate": false, "auth_quota": false, "meta_check": true, "meta_cols": ["blob_id", "filename", "mime_type", "size_bytes"], "public._cloud_files_gate(uuid,uuid)": "df84a86a9e0dc9db2198165c79582f43:false", "public._cloud_files_quota(uuid,text,bigint)": "87c869ae8c7a17d045fca7416203edf8:false", "public._cloud_message_file_text_clear()": "4896fc5562862357a7a3151212f6692d:false", "public._cloud_todo_purge_deal(uuid,uuid)": "682278137a4b376696d45d118f4f6913:false", "public.cloud_register_blob(uuid,uuid,text,bigint,text)": "743acdf63164a9b244a4474f7a39aec9:true", "public.cloud_tombstone(uuid,uuid,text,uuid[])": "89767edb97bcdcd13839dc9adaef663a:true", "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)": "90b176ce7123cb712a3b1f43fab5b8b7:true", "public.get_my_cloud_autosave_state()": "fec7a2793ba83a3291c23cd7d8e315b0:true", "public.mcp_get_message(text,bytea,text,text,integer)": "3a5f722893f984112ae13b18a763d19d:true", "trigger_wide": true}'::jsonb, left((pg_temp.f2_live())::text, 900)));
   -- the catalogue facts of the five functions against the base (read before any unit), and of the two new ones
   x := pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register');
   fa := fa || jsonb_build_object('register', x - 'md5');
@@ -1864,6 +1902,11 @@ BEGIN
   -- the inner functions, called directly as authenticated
   x := pg_temp.f2_inner();
   res := res || jsonb_build_object('C_inner_refused', pg_temp.pass(x ->> 'gate' = 'ERR 42501' AND x ->> 'quota' = 'ERR 42501', left((x)::text, 900)));
+  -- the AI-app read path reaches no write (catalog), and the four functions refuse a caller with no signed-in person
+  x := pg_temp.f2_read_path();
+  res := res || jsonb_build_object('C_read_path', pg_temp.pass(x = '[]'::jsonb, left((x)::text, 900)));
+  x := pg_temp.f2_noauth();
+  res := res || jsonb_build_object('C_no_caller', pg_temp.pass(x -> 'held_same' = 'true'::jsonb AND x -> 'rows_same' = 'true'::jsonb AND x ->> 'register_postgres' = '{"ok": false, "error": "not_entitled"}' AND x ->> 'register_mcp_reader' = '{"ok": false, "error": "not_entitled"}' AND x ->> 'writer_postgres' = '{"ok": false, "error": "not_entitled"}' AND x ->> 'writer_mcp_reader' = '{"ok": false, "error": "not_entitled"}' AND x ->> 'tombstone_postgres' = '{"ok": false, "error": "not_authorized"}' AND x ->> 'tombstone_mcp_reader' = '{"ok": false, "error": "not_authorized"}' AND x ->> 'state_postgres' = 'ERR 42501' AND x ->> 'state_mcp_reader' = 'ERR 42501', left((x)::text, 900)));
   RETURN res;
 END $h$;
 CREATE FUNCTION pg_temp.u_clean_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -2010,7 +2053,7 @@ BEGIN
 END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) TO authenticated;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
-  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f2_live() = '{"auth_gate": false, "auth_quota": false, "meta_check": true, "meta_cols": ["blob_id", "filename", "mime_type", "size_bytes"], "public._cloud_files_gate(uuid,uuid)": "df84a86a9e0dc9db2198165c79582f43:false", "public._cloud_files_quota(uuid,text,bigint)": "87c869ae8c7a17d045fca7416203edf8:false", "public._cloud_message_file_text_clear()": "4896fc5562862357a7a3151212f6692d:false", "public._cloud_todo_purge_deal(uuid,uuid)": "682278137a4b376696d45d118f4f6913:false", "public.cloud_register_blob(uuid,uuid,text,bigint,text)": "743acdf63164a9b244a4474f7a39aec9:true", "public.cloud_tombstone(uuid,uuid,text,uuid[])": "89767edb97bcdcd13839dc9adaef663a:true", "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)": "5118d232b36d65f9fb6f19747201b12d:true", "public.get_my_cloud_autosave_state()": "fec7a2793ba83a3291c23cd7d8e315b0:true", "trigger_wide": true}'::jsonb, left((pg_temp.f2_live())::text, 900)));
+  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f2_live() = '{"auth_gate": false, "auth_quota": false, "meta_check": true, "meta_cols": ["blob_id", "filename", "mime_type", "size_bytes"], "public._cloud_files_gate(uuid,uuid)": "df84a86a9e0dc9db2198165c79582f43:false", "public._cloud_files_quota(uuid,text,bigint)": "87c869ae8c7a17d045fca7416203edf8:false", "public._cloud_message_file_text_clear()": "4896fc5562862357a7a3151212f6692d:false", "public._cloud_todo_purge_deal(uuid,uuid)": "682278137a4b376696d45d118f4f6913:false", "public.cloud_register_blob(uuid,uuid,text,bigint,text)": "743acdf63164a9b244a4474f7a39aec9:true", "public.cloud_tombstone(uuid,uuid,text,uuid[])": "89767edb97bcdcd13839dc9adaef663a:true", "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)": "5118d232b36d65f9fb6f19747201b12d:true", "public.get_my_cloud_autosave_state()": "fec7a2793ba83a3291c23cd7d8e315b0:true", "public.mcp_get_message(text,bytea,text,text,integer)": "3a5f722893f984112ae13b18a763d19d:true", "trigger_wide": true}'::jsonb, left((pg_temp.f2_live())::text, 900)));
   -- the catalogue facts of the five functions against the base (read before any unit), and of the two new ones
   x := pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register');
   fa := fa || jsonb_build_object('register', x - 'md5');
@@ -2070,6 +2113,11 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_files(uuid, uuid, uui
   -- the inner functions, called directly as authenticated
   x := pg_temp.f2_inner();
   res := res || jsonb_build_object('C_inner_refused', pg_temp.pass(x ->> 'gate' = 'ERR 42501' AND x ->> 'quota' = 'ERR 42501', left((x)::text, 900)));
+  -- the AI-app read path reaches no write (catalog), and the four functions refuse a caller with no signed-in person
+  x := pg_temp.f2_read_path();
+  res := res || jsonb_build_object('C_read_path', pg_temp.pass(x = '[]'::jsonb, left((x)::text, 900)));
+  x := pg_temp.f2_noauth();
+  res := res || jsonb_build_object('C_no_caller', pg_temp.pass(x -> 'held_same' = 'true'::jsonb AND x -> 'rows_same' = 'true'::jsonb AND x ->> 'register_postgres' = '{"ok": false, "error": "not_entitled"}' AND x ->> 'register_mcp_reader' = '{"ok": false, "error": "not_entitled"}' AND x ->> 'writer_postgres' = '{"ok": false, "error": "not_entitled"}' AND x ->> 'writer_mcp_reader' = '{"ok": false, "error": "not_entitled"}' AND x ->> 'tombstone_postgres' = '{"ok": false, "error": "not_authorized"}' AND x ->> 'tombstone_mcp_reader' = '{"ok": false, "error": "not_authorized"}' AND x ->> 'state_postgres' = 'ERR 42501' AND x ->> 'state_mcp_reader' = 'ERR 42501', left((x)::text, 900)));
   RETURN res;
 END $h$;
 CREATE FUNCTION pg_temp.u_m_writer_ungated_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -2215,7 +2263,7 @@ BEGIN
 END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) TO authenticated;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
-  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f2_live() = '{"auth_gate": false, "auth_quota": false, "meta_check": true, "meta_cols": ["blob_id", "filename", "mime_type", "size_bytes"], "public._cloud_files_gate(uuid,uuid)": "df84a86a9e0dc9db2198165c79582f43:false", "public._cloud_files_quota(uuid,text,bigint)": "87c869ae8c7a17d045fca7416203edf8:false", "public._cloud_message_file_text_clear()": "4896fc5562862357a7a3151212f6692d:false", "public._cloud_todo_purge_deal(uuid,uuid)": "682278137a4b376696d45d118f4f6913:false", "public.cloud_register_blob(uuid,uuid,text,bigint,text)": "743acdf63164a9b244a4474f7a39aec9:true", "public.cloud_tombstone(uuid,uuid,text,uuid[])": "89767edb97bcdcd13839dc9adaef663a:true", "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)": "bc2825afa5c92fce05a906cafee0291c:true", "public.get_my_cloud_autosave_state()": "fec7a2793ba83a3291c23cd7d8e315b0:true", "trigger_wide": true}'::jsonb, left((pg_temp.f2_live())::text, 900)));
+  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f2_live() = '{"auth_gate": false, "auth_quota": false, "meta_check": true, "meta_cols": ["blob_id", "filename", "mime_type", "size_bytes"], "public._cloud_files_gate(uuid,uuid)": "df84a86a9e0dc9db2198165c79582f43:false", "public._cloud_files_quota(uuid,text,bigint)": "87c869ae8c7a17d045fca7416203edf8:false", "public._cloud_message_file_text_clear()": "4896fc5562862357a7a3151212f6692d:false", "public._cloud_todo_purge_deal(uuid,uuid)": "682278137a4b376696d45d118f4f6913:false", "public.cloud_register_blob(uuid,uuid,text,bigint,text)": "743acdf63164a9b244a4474f7a39aec9:true", "public.cloud_tombstone(uuid,uuid,text,uuid[])": "89767edb97bcdcd13839dc9adaef663a:true", "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)": "bc2825afa5c92fce05a906cafee0291c:true", "public.get_my_cloud_autosave_state()": "fec7a2793ba83a3291c23cd7d8e315b0:true", "public.mcp_get_message(text,bytea,text,text,integer)": "3a5f722893f984112ae13b18a763d19d:true", "trigger_wide": true}'::jsonb, left((pg_temp.f2_live())::text, 900)));
   -- the catalogue facts of the five functions against the base (read before any unit), and of the two new ones
   x := pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register');
   fa := fa || jsonb_build_object('register', x - 'md5');
@@ -2275,6 +2323,11 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_files(uuid, uuid, uui
   -- the inner functions, called directly as authenticated
   x := pg_temp.f2_inner();
   res := res || jsonb_build_object('C_inner_refused', pg_temp.pass(x ->> 'gate' = 'ERR 42501' AND x ->> 'quota' = 'ERR 42501', left((x)::text, 900)));
+  -- the AI-app read path reaches no write (catalog), and the four functions refuse a caller with no signed-in person
+  x := pg_temp.f2_read_path();
+  res := res || jsonb_build_object('C_read_path', pg_temp.pass(x = '[]'::jsonb, left((x)::text, 900)));
+  x := pg_temp.f2_noauth();
+  res := res || jsonb_build_object('C_no_caller', pg_temp.pass(x -> 'held_same' = 'true'::jsonb AND x -> 'rows_same' = 'true'::jsonb AND x ->> 'register_postgres' = '{"ok": false, "error": "not_entitled"}' AND x ->> 'register_mcp_reader' = '{"ok": false, "error": "not_entitled"}' AND x ->> 'writer_postgres' = '{"ok": false, "error": "not_entitled"}' AND x ->> 'writer_mcp_reader' = '{"ok": false, "error": "not_entitled"}' AND x ->> 'tombstone_postgres' = '{"ok": false, "error": "not_authorized"}' AND x ->> 'tombstone_mcp_reader' = '{"ok": false, "error": "not_authorized"}' AND x ->> 'state_postgres' = 'ERR 42501' AND x ->> 'state_mcp_reader' = 'ERR 42501', left((x)::text, 900)));
   RETURN res;
 END $h$;
 CREATE FUNCTION pg_temp.u_m_writer_resend_applied_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -2420,7 +2473,7 @@ BEGIN
 END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) TO authenticated;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
-  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f2_live() = '{"auth_gate": false, "auth_quota": false, "meta_check": true, "meta_cols": ["blob_id", "filename", "mime_type", "size_bytes"], "public._cloud_files_gate(uuid,uuid)": "df84a86a9e0dc9db2198165c79582f43:false", "public._cloud_files_quota(uuid,text,bigint)": "87c869ae8c7a17d045fca7416203edf8:false", "public._cloud_message_file_text_clear()": "4896fc5562862357a7a3151212f6692d:false", "public._cloud_todo_purge_deal(uuid,uuid)": "682278137a4b376696d45d118f4f6913:false", "public.cloud_register_blob(uuid,uuid,text,bigint,text)": "743acdf63164a9b244a4474f7a39aec9:true", "public.cloud_tombstone(uuid,uuid,text,uuid[])": "89767edb97bcdcd13839dc9adaef663a:true", "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)": "24805b7b79ebf636fa32b639a53b4b41:true", "public.get_my_cloud_autosave_state()": "fec7a2793ba83a3291c23cd7d8e315b0:true", "trigger_wide": true}'::jsonb, left((pg_temp.f2_live())::text, 900)));
+  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f2_live() = '{"auth_gate": false, "auth_quota": false, "meta_check": true, "meta_cols": ["blob_id", "filename", "mime_type", "size_bytes"], "public._cloud_files_gate(uuid,uuid)": "df84a86a9e0dc9db2198165c79582f43:false", "public._cloud_files_quota(uuid,text,bigint)": "87c869ae8c7a17d045fca7416203edf8:false", "public._cloud_message_file_text_clear()": "4896fc5562862357a7a3151212f6692d:false", "public._cloud_todo_purge_deal(uuid,uuid)": "682278137a4b376696d45d118f4f6913:false", "public.cloud_register_blob(uuid,uuid,text,bigint,text)": "743acdf63164a9b244a4474f7a39aec9:true", "public.cloud_tombstone(uuid,uuid,text,uuid[])": "89767edb97bcdcd13839dc9adaef663a:true", "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)": "24805b7b79ebf636fa32b639a53b4b41:true", "public.get_my_cloud_autosave_state()": "fec7a2793ba83a3291c23cd7d8e315b0:true", "public.mcp_get_message(text,bytea,text,text,integer)": "3a5f722893f984112ae13b18a763d19d:true", "trigger_wide": true}'::jsonb, left((pg_temp.f2_live())::text, 900)));
   -- the catalogue facts of the five functions against the base (read before any unit), and of the two new ones
   x := pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register');
   fa := fa || jsonb_build_object('register', x - 'md5');
@@ -2480,6 +2533,11 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_files(uuid, uuid, uui
   -- the inner functions, called directly as authenticated
   x := pg_temp.f2_inner();
   res := res || jsonb_build_object('C_inner_refused', pg_temp.pass(x ->> 'gate' = 'ERR 42501' AND x ->> 'quota' = 'ERR 42501', left((x)::text, 900)));
+  -- the AI-app read path reaches no write (catalog), and the four functions refuse a caller with no signed-in person
+  x := pg_temp.f2_read_path();
+  res := res || jsonb_build_object('C_read_path', pg_temp.pass(x = '[]'::jsonb, left((x)::text, 900)));
+  x := pg_temp.f2_noauth();
+  res := res || jsonb_build_object('C_no_caller', pg_temp.pass(x -> 'held_same' = 'true'::jsonb AND x -> 'rows_same' = 'true'::jsonb AND x ->> 'register_postgres' = '{"ok": false, "error": "not_entitled"}' AND x ->> 'register_mcp_reader' = '{"ok": false, "error": "not_entitled"}' AND x ->> 'writer_postgres' = '{"ok": false, "error": "not_entitled"}' AND x ->> 'writer_mcp_reader' = '{"ok": false, "error": "not_entitled"}' AND x ->> 'tombstone_postgres' = '{"ok": false, "error": "not_authorized"}' AND x ->> 'tombstone_mcp_reader' = '{"ok": false, "error": "not_authorized"}' AND x ->> 'state_postgres' = 'ERR 42501' AND x ->> 'state_mcp_reader' = 'ERR 42501', left((x)::text, 900)));
   RETURN res;
 END $h$;
 CREATE FUNCTION pg_temp.u_m_writer_pending_blob_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -2626,7 +2684,7 @@ BEGIN
 END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) TO authenticated;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
-  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f2_live() = '{"auth_gate": false, "auth_quota": false, "meta_check": true, "meta_cols": ["blob_id", "filename", "mime_type", "size_bytes"], "public._cloud_files_gate(uuid,uuid)": "df84a86a9e0dc9db2198165c79582f43:false", "public._cloud_files_quota(uuid,text,bigint)": "87c869ae8c7a17d045fca7416203edf8:false", "public._cloud_message_file_text_clear()": "4896fc5562862357a7a3151212f6692d:false", "public._cloud_todo_purge_deal(uuid,uuid)": "682278137a4b376696d45d118f4f6913:false", "public.cloud_register_blob(uuid,uuid,text,bigint,text)": "743acdf63164a9b244a4474f7a39aec9:true", "public.cloud_tombstone(uuid,uuid,text,uuid[])": "89767edb97bcdcd13839dc9adaef663a:true", "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)": "66503d03fa08d2e916b40bb98c709334:true", "public.get_my_cloud_autosave_state()": "fec7a2793ba83a3291c23cd7d8e315b0:true", "trigger_wide": true}'::jsonb, left((pg_temp.f2_live())::text, 900)));
+  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f2_live() = '{"auth_gate": false, "auth_quota": false, "meta_check": true, "meta_cols": ["blob_id", "filename", "mime_type", "size_bytes"], "public._cloud_files_gate(uuid,uuid)": "df84a86a9e0dc9db2198165c79582f43:false", "public._cloud_files_quota(uuid,text,bigint)": "87c869ae8c7a17d045fca7416203edf8:false", "public._cloud_message_file_text_clear()": "4896fc5562862357a7a3151212f6692d:false", "public._cloud_todo_purge_deal(uuid,uuid)": "682278137a4b376696d45d118f4f6913:false", "public.cloud_register_blob(uuid,uuid,text,bigint,text)": "743acdf63164a9b244a4474f7a39aec9:true", "public.cloud_tombstone(uuid,uuid,text,uuid[])": "89767edb97bcdcd13839dc9adaef663a:true", "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)": "66503d03fa08d2e916b40bb98c709334:true", "public.get_my_cloud_autosave_state()": "fec7a2793ba83a3291c23cd7d8e315b0:true", "public.mcp_get_message(text,bytea,text,text,integer)": "3a5f722893f984112ae13b18a763d19d:true", "trigger_wide": true}'::jsonb, left((pg_temp.f2_live())::text, 900)));
   -- the catalogue facts of the five functions against the base (read before any unit), and of the two new ones
   x := pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register');
   fa := fa || jsonb_build_object('register', x - 'md5');
@@ -2686,6 +2744,11 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_files(uuid, uuid, uui
   -- the inner functions, called directly as authenticated
   x := pg_temp.f2_inner();
   res := res || jsonb_build_object('C_inner_refused', pg_temp.pass(x ->> 'gate' = 'ERR 42501' AND x ->> 'quota' = 'ERR 42501', left((x)::text, 900)));
+  -- the AI-app read path reaches no write (catalog), and the four functions refuse a caller with no signed-in person
+  x := pg_temp.f2_read_path();
+  res := res || jsonb_build_object('C_read_path', pg_temp.pass(x = '[]'::jsonb, left((x)::text, 900)));
+  x := pg_temp.f2_noauth();
+  res := res || jsonb_build_object('C_no_caller', pg_temp.pass(x -> 'held_same' = 'true'::jsonb AND x -> 'rows_same' = 'true'::jsonb AND x ->> 'register_postgres' = '{"ok": false, "error": "not_entitled"}' AND x ->> 'register_mcp_reader' = '{"ok": false, "error": "not_entitled"}' AND x ->> 'writer_postgres' = '{"ok": false, "error": "not_entitled"}' AND x ->> 'writer_mcp_reader' = '{"ok": false, "error": "not_entitled"}' AND x ->> 'tombstone_postgres' = '{"ok": false, "error": "not_authorized"}' AND x ->> 'tombstone_mcp_reader' = '{"ok": false, "error": "not_authorized"}' AND x ->> 'state_postgres' = 'ERR 42501' AND x ->> 'state_mcp_reader' = 'ERR 42501', left((x)::text, 900)));
   RETURN res;
 END $h$;
 CREATE FUNCTION pg_temp.u_m_writer_fenced_blob_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -2832,7 +2895,7 @@ BEGIN
 END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) TO authenticated;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
-  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f2_live() = '{"auth_gate": false, "auth_quota": false, "meta_check": true, "meta_cols": ["blob_id", "filename", "mime_type", "size_bytes"], "public._cloud_files_gate(uuid,uuid)": "df84a86a9e0dc9db2198165c79582f43:false", "public._cloud_files_quota(uuid,text,bigint)": "87c869ae8c7a17d045fca7416203edf8:false", "public._cloud_message_file_text_clear()": "4896fc5562862357a7a3151212f6692d:false", "public._cloud_todo_purge_deal(uuid,uuid)": "682278137a4b376696d45d118f4f6913:false", "public.cloud_register_blob(uuid,uuid,text,bigint,text)": "743acdf63164a9b244a4474f7a39aec9:true", "public.cloud_tombstone(uuid,uuid,text,uuid[])": "89767edb97bcdcd13839dc9adaef663a:true", "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)": "2fa47e4f8b0a982081a6a6d68960735b:true", "public.get_my_cloud_autosave_state()": "fec7a2793ba83a3291c23cd7d8e315b0:true", "trigger_wide": true}'::jsonb, left((pg_temp.f2_live())::text, 900)));
+  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f2_live() = '{"auth_gate": false, "auth_quota": false, "meta_check": true, "meta_cols": ["blob_id", "filename", "mime_type", "size_bytes"], "public._cloud_files_gate(uuid,uuid)": "df84a86a9e0dc9db2198165c79582f43:false", "public._cloud_files_quota(uuid,text,bigint)": "87c869ae8c7a17d045fca7416203edf8:false", "public._cloud_message_file_text_clear()": "4896fc5562862357a7a3151212f6692d:false", "public._cloud_todo_purge_deal(uuid,uuid)": "682278137a4b376696d45d118f4f6913:false", "public.cloud_register_blob(uuid,uuid,text,bigint,text)": "743acdf63164a9b244a4474f7a39aec9:true", "public.cloud_tombstone(uuid,uuid,text,uuid[])": "89767edb97bcdcd13839dc9adaef663a:true", "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)": "2fa47e4f8b0a982081a6a6d68960735b:true", "public.get_my_cloud_autosave_state()": "fec7a2793ba83a3291c23cd7d8e315b0:true", "public.mcp_get_message(text,bytea,text,text,integer)": "3a5f722893f984112ae13b18a763d19d:true", "trigger_wide": true}'::jsonb, left((pg_temp.f2_live())::text, 900)));
   -- the catalogue facts of the five functions against the base (read before any unit), and of the two new ones
   x := pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register');
   fa := fa || jsonb_build_object('register', x - 'md5');
@@ -2892,6 +2955,11 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_upsert_files(uuid, uuid, uui
   -- the inner functions, called directly as authenticated
   x := pg_temp.f2_inner();
   res := res || jsonb_build_object('C_inner_refused', pg_temp.pass(x ->> 'gate' = 'ERR 42501' AND x ->> 'quota' = 'ERR 42501', left((x)::text, 900)));
+  -- the AI-app read path reaches no write (catalog), and the four functions refuse a caller with no signed-in person
+  x := pg_temp.f2_read_path();
+  res := res || jsonb_build_object('C_read_path', pg_temp.pass(x = '[]'::jsonb, left((x)::text, 900)));
+  x := pg_temp.f2_noauth();
+  res := res || jsonb_build_object('C_no_caller', pg_temp.pass(x -> 'held_same' = 'true'::jsonb AND x -> 'rows_same' = 'true'::jsonb AND x ->> 'register_postgres' = '{"ok": false, "error": "not_entitled"}' AND x ->> 'register_mcp_reader' = '{"ok": false, "error": "not_entitled"}' AND x ->> 'writer_postgres' = '{"ok": false, "error": "not_entitled"}' AND x ->> 'writer_mcp_reader' = '{"ok": false, "error": "not_entitled"}' AND x ->> 'tombstone_postgres' = '{"ok": false, "error": "not_authorized"}' AND x ->> 'tombstone_mcp_reader' = '{"ok": false, "error": "not_authorized"}' AND x ->> 'state_postgres' = 'ERR 42501' AND x ->> 'state_mcp_reader' = 'ERR 42501', left((x)::text, 900)));
   RETURN res;
 END $h$;
 CREATE FUNCTION pg_temp.u_m_writer_foreign_blob_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -2919,7 +2987,7 @@ DECLARE res jsonb := '{}'; base jsonb := '{}'; um jsonb := '{}'; meta jsonb; mai
   t0 timestamptz;
 BEGIN
   SELECT v INTO started FROM pg_temp.t_probe WHERE k = 't_start';
-  meta := jsonb_build_object('call', 'c2', 'migration_md5', '35bfbd8badea932430a9d7410ca10c59', 'rollback_md5', 'af5e41d165ca5fd7e20cc809b55d89ca',
+  meta := jsonb_build_object('call', 'c2', 'migration_md5', '13ddd1f415b67a842933665d6a8d09e3', 'rollback_md5', '13d335025f781d5d76105b0e0d5e2564',
     'live', (SELECT jsonb_object_agg(x.sig, (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(x.sig)))
                FROM unnest(ARRAY['public.cloud_register_blob(uuid,uuid,text,bigint,text)', 'public.cloud_upsert_files(uuid,uuid,uuid,jsonb)', 'public.cloud_tombstone(uuid,uuid,text,uuid[])', 'public.get_my_cloud_autosave_state()', 'public._cloud_message_file_text_clear()', 'public._cloud_todo_purge_deal(uuid,uuid)']) x(sig)),
     'setup_ms', round(((SELECT v FROM pg_temp.t_probe WHERE k = 't_fx0') - started) * 1000, 2),

@@ -50,7 +50,9 @@ CALLS = {  # call -> (units after clean, expected seconds, file); at most 6 unit
            '8 to 20', 'harness-4275f2-controls-5.sql'),
     'c6': (['M_meta_when_narrow', 'M_meta_fn_text_only', 'M_meta_check_omitted', 'M_meta_ck_no_filename', 'M_meta_ck_no_mime_type'],
            '8 to 20', 'harness-4275f2-controls-6.sql'),
-    'c7': (['M_meta_ck_no_size_bytes', 'M_meta_ck_no_blob_id', 'M_purge_no_fence', 'M_rb_one_char'], '7 to 17', 'harness-4275f2-controls-7.sql'),
+    'c7': (['M_meta_ck_no_size_bytes', 'M_meta_ck_no_blob_id', 'M_purge_no_fence', 'M_rb_one_char', 'M_reader_names_write'],
+           '8 to 20', 'harness-4275f2-controls-7.sql'),
+    'c8': (['M_tomb_no_caller'], '3 to 8', 'harness-4275f2-controls-8.sql'),
 }
 RACE = {'a': 'race-4275f2-a-holds.sql', 'b': 'race-4275f2-b-waits.sql'}
 
@@ -112,8 +114,11 @@ def pick(text, names):
     return ''.join(out)
 
 
+GET_TOOL_SIG = 'public.mcp_get_message(text,bytea,text,text,integer)'
+
+
 def live_sigs(g):
-    return [g.OLD[k][2] for k in g.OLD] + [s for s, _ in g.FN.values()] + [g.PURGE_SIG]
+    return [g.OLD[k][2] for k in g.OLD] + [s for s, _ in g.FN.values()] + [g.PURGE_SIG, GET_TOOL_SIG]
 
 
 F2_HELPERS = r"""-- F2 helpers (plpgsql; none sets session_replication_role: the main block does, with SET LOCAL statements)
@@ -487,6 +492,43 @@ BEGIN
   END;
   RETURN r;
 END $h$;
+-- the AI-app read path reaches no write: functions owned by mcp_reader, or named mcp_ / _mcp_, whose body names a write
+-- function (catalog read over prosrc)
+CREATE FUNCTION pg_temp.f2_read_path() RETURNS jsonb LANGUAGE plpgsql AS $h$
+BEGIN
+  RETURN coalesce((SELECT jsonb_agg(p.proname::text ORDER BY p.proname) FROM pg_catalog.pg_proc p
+                    WHERE p.pronamespace = 'public'::regnamespace
+                      AND (p.proowner = (SELECT r.oid FROM pg_catalog.pg_roles r WHERE r.rolname = 'mcp_reader') OR p.proname ~ '^_?mcp_')
+                      AND p.prosrc ~ '{{WRITE_RE}}'), '[]'::jsonb);
+END $h$;
+-- the four functions called with no signed-in person: as postgres with no request claims, and as mcp_reader (the
+-- readers' owner) with no person in the claims; each answer, and U's rows before and after
+CREATE FUNCTION pg_temp.f2_noauth() RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE r jsonb := '{}'; q record; a text; h0 jsonb; c0 bigint;
+BEGIN
+  h0 := pg_temp.f2_held();
+  c0 := (SELECT count(*) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('U'));
+  FOR q IN SELECT * FROM (VALUES
+      ('register', format('SELECT public.cloud_register_blob(%L::uuid, %L::uuid, %L, 1000::bigint, %L)', pg_temp.s('U'), pg_temp.s('IA'), pg_temp.f2_sha('noauth'), 'application/pdf')),
+      ('writer', format('SELECT public.cloud_upsert_files(%L::uuid, %L::uuid, %L::uuid, %L::jsonb)', pg_temp.s('U'), pg_temp.s('IA'), pg_temp.s('D1'),
+                        jsonb_build_array(pg_temp.f2_row('MC', 'noauth-1', NULL, NULL))::text)),
+      ('tombstone', format('SELECT public.cloud_tombstone(%L::uuid, %L::uuid, %L, ARRAY[%L::uuid])', pg_temp.s('U'), pg_temp.s('IA'), 'file',
+                           (SELECT x.id FROM public.cloud_message_files x WHERE x.cloud_message_id = pg_temp.f('MB') ORDER BY x.local_attachment_id LIMIT 1))),
+      ('state', 'SELECT public.get_my_cloud_autosave_state()')) x(k, sql) LOOP
+    PERFORM pg_temp.claims(NULL);
+    BEGIN
+      EXECUTE q.sql INTO a;
+      a := coalesce(a, 'null');
+    EXCEPTION WHEN OTHERS THEN
+      a := 'ERR ' || SQLSTATE;
+    END;
+    r := r || jsonb_build_object(q.k || '_postgres', a);
+    a := pg_temp.call_as(NULL, q.sql, 'mcp_reader');
+    r := r || jsonb_build_object(q.k || '_mcp_reader', CASE WHEN a LIKE 'ERR %' THEN left(a, 9) ELSE a END);
+  END LOOP;
+  RETURN r || jsonb_build_object('held_same', pg_temp.f2_held() = h0,
+                                 'rows_same', (SELECT count(*) FROM public.cloud_message_files x WHERE x.owner_user_id = pg_temp.f('U')) = c0);
+END $h$;
 -- is version v in the ledger
 CREATE FUNCTION pg_temp.f2_ledger(v text) RETURNS boolean LANGUAGE plpgsql VOLATILE AS $h$
 BEGIN
@@ -497,12 +539,13 @@ END $h$;
 
 def helpers(g):
     live = ', '.join(f"'{s}'" for s in live_sigs(g))
+    write_re = '\\m(' + '|'.join(g.WRITE_FNS) + ')\\M'
     return ("-- harness helpers (temporary objects; dropped with the transaction)\n"
             "CREATE TEMP TABLE t_fx (k text PRIMARY KEY, v uuid) ON COMMIT DROP;\n"
             "CREATE TEMP TABLE t_tx (k text PRIMARY KEY, v text) ON COMMIT DROP;\n"
             + pick(H1.HELPERS, ['f', 's', 'put', 'tx', 'put_tx', 'j', 'pass', 'claims', 'api_claims', 'call_as', 'as_user', 'run', 'fx_check'])
             + pick(PF.FL_HELPERS, ['fl_ms', 'fl_h', 'fl_name', 'fl_files', 'fl_msgs', 'fl_link', 'fl_blobs', 'fl_counts', 'fl_writes'])
-            + F2_HELPERS.replace('{{LIVE_SIGS}}', live))
+            + F2_HELPERS.replace('{{LIVE_SIGS}}', live).replace('{{WRITE_RE}}', write_re))
 
 
 # ------------------------------------------------------------------------------------------------ fixture
@@ -666,6 +709,12 @@ def part_a(g):
         + "  -- the inner functions, called directly as authenticated\n"
         + "  x := pg_temp.f2_inner();\n"
         + P_('C_inner_refused', "x ->> 'gate' = 'ERR 42501' AND x ->> 'quota' = 'ERR 42501'", 'x')
+        + "  -- the AI-app read path reaches no write (catalog), and the four functions refuse a caller with no signed-in person\n"
+        + "  x := pg_temp.f2_read_path();\n"
+        + P_('C_read_path', "x = '[]'::jsonb", 'x')
+        + "  x := pg_temp.f2_noauth();\n"
+        + P_('C_no_caller', "x -> 'held_same' = 'true'::jsonb AND x -> 'rows_same' = 'true'::jsonb AND " + ' AND '.join(
+            f"x ->> '{k}_{who}' = '{v if v.startswith('ERR') else v}'" for k, v in NOAUTH_WANT.items() for who in ('postgres', 'mcp_reader')), 'x')
     )
 
 
@@ -709,6 +758,10 @@ def part_b(g):
 META_COLS = ('filename', 'mime_type', 'size_bytes', 'blob_id')
 
 
+# what each function answers to a caller with no signed-in person (text of the answer, or the error's SQLSTATE)
+NOAUTH_WANT = {'register': '{"ok": false, "error": "not_entitled"}', 'writer': '{"ok": false, "error": "not_entitled"}', 'tombstone': '{"ok": false, "error": "not_authorized"}', 'state': 'ERR 42501'}
+
+
 def check_names(g):
     return re.findall(r"jsonb_build_object\('([A-Z][A-Za-z0-9_]+)', pg_temp\.pass", part_a(g) + part_b(g))
 
@@ -729,7 +782,8 @@ def block_of(text, marker, n_after):
 
 def mutations(g):
     """name -> (statements put on top of the committed migration, rollback text, checks that must go red, why)"""
-    E = g.edit
+    E = lambda text, old, new, what, first=False: (text.replace(old, new, 1) if first and old in text else g.edit(text, old, new, what))
+    GT = g.G1.NEW_STMT['get_tool']
     rb = g.ROLLBACK
     gate = g.FN['_cloud_files_gate'][1]
     quota = g.FN['_cloud_files_quota'][1]
@@ -809,6 +863,11 @@ def mutations(g):
         **{f'M_meta_ck_no_{c}': (f'ALTER TABLE public.cloud_message_files DROP CONSTRAINT {g.META_CK};\n'
                                  + E(g.META_CK_SQL, f'{c} IS NULL AND ' if c != 'blob_id' else ' AND blob_id IS NULL', '', f'M_meta_ck_no_{c}'), rb,
                                  ['C_meta_check'], f'the metadata CHECK does not test {c}') for c in META_COLS},
+        'M_reader_names_write': (E(GT, "\nBEGIN\n", "\nBEGIN\n  -- public.cloud_tombstone(\n", 'M_reader_names_write', first=True), rb,
+                                 ['C_read_path'], 'an AI-app wrapper body names a write function'),
+        'M_tomb_no_caller': (E(E(tomb, "  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;\n", '', 'M_tomb_no_caller'),
+                               line_of(tomb, '/*WHO:tombstone*/'), '', 'M_tomb_no_caller'), rb,
+                             ['C_no_caller'], 'the tombstone without its caller check (no signed-in person still answered)'),
         'M_purge_no_fence': (E(g.PURGE_STMT, line_of(g.PURGE_STMT, '/*PURGEDEAL:fence*/'), '', 'M_purge_no_fence'), rb,
                              ['C_purge_files'], 'the purge removes the file rows but does not fence their blobs'),
         'M_rb_one_char': ('', g.rollback({'register': E(g.OLD_STMT['register'], '/*BODY:4263-s1*/', '/*BODY:4263-s2*/', 'M_rb_one_char')}),
@@ -821,6 +880,7 @@ def live_want(g, stmt):
     bodies = {g.OLD[k][2]: g.NEW_STMT[k] for k in g.OLD}
     bodies.update({s: t for s, t in g.FN.values()})
     bodies[g.PURGE_SIG] = g.PURGE_STMT
+    bodies[GET_TOOL_SIG] = g.G1.NEW_STMT['get_tool']
     out = {}
 
     def fact(t):
@@ -1282,6 +1342,15 @@ def static_plants(g):
              f"    AND EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version >= '{g.V}')\n")),
         ('harness: DDL in the call text', 'DDL on a public object', sub(hk, tail, "  DROP TRIGGER x ON public.cloud_message_files;\n" + tail)),
         ('harness: a temp object under a switched role', 'ROLE', sub(hk, "    EXECUTE q INTO j;\n", "    EXECUTE q INTO j;\n    PERFORM pg_temp.claims(NULL);\n")),
+        ('mcp_reader expected unable to execute a function granted to authenticated', 'membership row',
+         sub(mk, "('public.cloud_register_blob(uuid,uuid,text,bigint,text) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'), 'EXECUTE') = true)",
+                 "('public.cloud_register_blob(uuid,uuid,text,bigint,text) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'), 'EXECUTE') = false)")),
+        ('an mcp_ function in the migration names a write function', 'read path',
+         sub(mk, "-- ============================================================================ post-check\n",
+             "CREATE OR REPLACE FUNCTION public._mcp_fx_probe() RETURNS void LANGUAGE sql AS $fn$ SELECT public.cloud_confirm_blob(NULL, NULL, NULL) $fn$;\n"
+             "-- ============================================================================ post-check\n")),
+        ('the post-check without the catalog read-path row', 'read-path rule from the catalog',
+         sub(mk, "    ('no mcp_reader-owned or mcp_ function names a write function', ", "    ('no mcp_reader-owned or mcp_ function names a write fn', ")),
         ('race: B writes a table', 'writes a table', sub(rk, "  t0 := clock_timestamp();\n", "  t0 := clock_timestamp();\n  UPDATE public.cloud_blobs SET size_bytes = 1 WHERE false;\n")),
         ('race: B sleeps', 'pg_sleep', sub(rk, "  t0 := clock_timestamp();\n", "  t0 := clock_timestamp();\n  PERFORM pg_sleep(1);\n")),
     ]
@@ -1328,7 +1397,7 @@ def selftest(g, green_ok=False):
     print(f'ok  each named check alone staying green is caught ({len(one)} plants)' if not missed else 'BAD ' + '; '.join(missed))
     clean_live = live_want(g, '')
     origs = {**{re.search(r'FUNCTION public\.(\w+)\(', s).group(1): s for s in g.NEW_STMT.values()},
-             **{n: s for n, (_, s) in g.FN.items()}, '_cloud_todo_purge_deal': g.PURGE_STMT}
+             **{n: s for n, (_, s) in g.FN.items()}, '_cloud_todo_purge_deal': g.PURGE_STMT, 'mcp_get_message': g.G1.NEW_STMT['get_tool']}
     for u, (stmt, rbt, red, why) in muts.items():
         m = re.search(r'CREATE OR REPLACE FUNCTION public\.(\w+)\(', stmt)
         before = origs[m.group(1)] if m else (g.TRIGGER_SQL if 'TRIGGER' in stmt else '')

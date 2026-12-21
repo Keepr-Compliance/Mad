@@ -345,6 +345,47 @@ python3 -I gen_f2.py selftest [--control-green-ok]
   (restorable); messages, links, file rows and blobs stay; the purge (`_cloud_todo_purge_deal`, daily job or "delete
   for good") deletes the deal, the orphan rule removes the files and the blobs are fenced. `C_purge_files` proves it.
 
+## Design fact: mcp_reader is a member of authenticated
+
+`mcp_reader` (NOLOGIN; the owner of the AI-app readers) is a member of `authenticated` with inherit
+(`20261112170000_backlog_4238_mcp_oauth_server.sql:33`, `GRANT authenticated TO mcp_reader`; read on the test database and
+on production by 247, row 88919b8d). `has_function_privilege` follows membership, so `mcp_reader` can EXECUTE every
+function granted to `authenticated`, here and on production today. Not changed by this PR. The only other role-to-role
+grant, `GRANT mcp_reader TO postgres WITH INHERIT FALSE, SET TRUE` (:34), gives postgres no inherited privilege. The
+post-checks expect EXECUTE = owner OR granted OR a member (with inherit) of a granted role (`gen_f2.MEMBERS`, re-derived
+from the migrations by a static rule). The property that matters is checked directly:
+
+- **The read path reaches no write** (`C_read_path`, and a row in the migration's own post-check, and a static rule over
+  the latest body of every `mcp_` / `_mcp_` function in the migrations): no function owned by `mcp_reader` and no
+  `mcp_` / `_mcp_` function names `cloud_register_blob`, `cloud_tombstone`, `cloud_upsert_files`, `cloud_confirm_blob`,
+  `_cloud_files_gate` or `_cloud_files_quota`. `get_my_cloud_autosave_state` is not on that list: it is a read (STABLE)
+  that every reader calls today (e.g. `20261221100000:230`, `:345`). Mutant `M_reader_names_write`.
+- **No signed-in person, no write** (`C_no_caller`): register, the writer, the tombstone and the state answer are
+  called as postgres with no request claims and as `mcp_reader` with no person in the claims (postgres may `SET ROLE
+  mcp_reader`: `20261112170000:34`). Expected: register and writer `{"ok": false, "error": "not_entitled"}`, tombstone
+  `{"ok": false, "error": "not_authorized"}`, state `ERR 42501` (not signed in); U's blobs and file rows unchanged.
+  The checks inside, in the migration: register :196-197, writer :240-241, tombstone :356-357, state :486. Mutant
+  `M_tomb_no_caller`.
+
+## Expectations only PostgreSQL can falsify (read before the next send)
+
+The generator and selftest judge text and planted answers; these rest on catalog behaviour and were not run:
+1. EXECUTE by membership (fixed above): only `mcp_reader` in `authenticated`; no other membership in the migrations.
+2. `pg_get_triggerdef` text: the pre/post-checks match the trigger's WHEN by pattern (`%(new.<col> IS NOT NULL)%`), not
+   by its exact deparsed text; `T_live` reads `mime_type IS NOT NULL` in it.
+3. `pg_get_constraintdef` text: `T_live`'s `meta_cols` reads `<col> IS NULL` in it; the 4263-prod `cdef` row is report
+   only.
+4. Owner, SECURITY DEFINER flag, volatility, `search_path` config and ACL of the five replaced functions: compared to the
+   pre-check's own read (no literal ACL), so default privileges cannot falsify them; the two new functions' EXECUTE rows
+   assume `REVOKE ALL ... FROM PUBLIC, anon, authenticated, service_role` leaves postgres (owner) only.
+5. Row security: the harness reads and writes as postgres (not superuser; BYPASSRLS on the test database per PR-0 f0);
+   the readers' policies are not exercised here.
+6. `SET ROLE mcp_reader` from postgres (`C_no_caller`): assumed from `SET TRUE` at :34; if refused, the call answers
+   `ERR 42501` for every row and `C_no_caller` reds on the register row (it would show, not pass).
+7. `cloud_blob_erase_runs` accepts the fixture's live row (no CHECK on mode/outcome in the migrations).
+8. jsonb text of the answers (`{"ok": false, "error": ...}`): key order is jsonb's (shorter keys first).
+9. `GET STACKED DIAGNOSTICS CONSTRAINT_NAME` names the violated CHECK (`C_meta_check`).
+
 ## Deferred to PR-2b (20261221115000), no code here
 
 - `set_my_cloud_files`, the attachments-off scrub, replacing `set_my_cloud_autosave` and `cloud_off_purge`. Until then
@@ -373,12 +414,13 @@ founder decision on the step-3 track, put to him before switch-on, not part of t
 | c4 | `harness-4275f2-controls-4.sql` | clean + 5 quota mutants | 8 to 20 s |
 | c5 | `harness-4275f2-controls-5.sql` | clean + 5 quota-edge, pending-cap and tombstone mutants | 8 to 20 s |
 | c6 | `harness-4275f2-controls-6.sql` | clean + 5 removal-metadata mutants | 8 to 20 s |
-| c7 | `harness-4275f2-controls-7.sql` | clean + 4 (CHECK columns, purge, rollback) | 7 to 17 s |
+| c7 | `harness-4275f2-controls-7.sql` | clean + 5 (CHECK columns, purge, rollback, read path) | 8 to 20 s |
+| c8 | `harness-4275f2-controls-8.sql` | clean + 1 (no-caller) | 3 to 8 s |
 
 Estimates are reasoned from PR-1's measured units (425 to 775 ms each, row 594e3650) and the SR's 1 to 2.5 s per unit
 for this kit (row 6c35da40), not measured. Order: the pre-send read below, then s0; stop unless `judge ANSWERS s0`
-prints `s0: structure OK`. Then c1 to c7 in order. Send outside minutes 20 to 26 (the erase job). **Split rule, every
-call:** if s0's slowest unit time x the units in the call (6 for c1 to c6, 5 for c7) is above 30 s, split that call
+prints `s0: structure OK`. Then c1 to c8 in order. Send outside minutes 20 to 26 (the erase job). **Split rule, every
+call:** if s0's slowest unit time x the units in the call (6 for c1 to c7, 2 for c8) is above 30 s, split that call
 before sending it (a split file is a new file: md5 to 247 first).
 
 **Pre-send read (before s0, and on the production card).** The pre-check refuses the migration while any removed file
@@ -426,7 +468,7 @@ Locks: per unit ACCESS EXCLUSIVE on `cloud_message_files` (the CHECK) and SHARE 
 unit is undone (about 1 s); the switch row and the settings row of the fixture person. Survivors of the rollback:
 `cloud_todo_seq` and the `mcp_call_log` identity advance (gaps only).
 
-## Checks (28 per unit) and mutants
+## Checks (30 per unit) and mutants
 
 `T_applied`, `T_live`, `C_acl_exact`, `C_owner_mode`, `C_gate_register` and `C_gate_write` (open, then the setting, the
 files switch, the erase indicator and the messages switch each closed alone), `C_idempotent` (one batch sent twice:
@@ -446,7 +488,7 @@ remover's UPDATE with and without text, and the orphan rule: no name, type, size
 input closed; ids: U's file, a real file row of U2 on the same computer id, an unknown id: removed, not_found,
 not_found, then unchanged; U's blob fenced; U2's row and blob untouched; the deal's `last_synced_at` moved),
 `C_purge_files` (delete: 3 files live, 3 blobs live; purge: 0 rows, 3 fenced), `C_cloud_off` (0 rows, 0 unfenced),
-`C_rerun_refused`, `C_rb_runs`, `C_rb_restored`.
+`C_read_path`, `C_no_caller` (see "Design fact" above), `C_rerun_refused`, `C_rb_runs`, `C_rb_restored`.
 
 | Mutant | Must red |
 |---|---|
@@ -473,6 +515,8 @@ not_found, then unchanged; U's blob fenced; U2's row and blob untouched; the dea
 | M_meta_check_omitted, M_meta_ck_no_filename, M_meta_ck_no_mime_type, M_meta_ck_no_size_bytes, M_meta_ck_no_blob_id | C_meta_check |
 | M_purge_no_fence | C_purge_files |
 | M_rb_one_char | C_rb_restored |
+| M_reader_names_write | C_read_path |
+| M_tomb_no_caller | C_no_caller |
 
 Static only (a single session cannot show it): register locks the settings row `FOR NO KEY UPDATE` before the gate,
 quota and insert, with no `FOR SHARE` (planted red); the quota in bigint (planted red); the quota rule writes nothing
