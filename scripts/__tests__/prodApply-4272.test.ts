@@ -94,7 +94,7 @@ function deriveList(): Array<[string, string]> {
     }
   }
   // Entries 077-084 (BACKLOG-4284): state read, starting-state final, apply-order lines 47-48 each with its post-check,
-  // the final, the state read again. Line 49 (20261217120000) is held and not derived.
+  // the final, the state read again.
   const state = "supabase/tests/backlog-4272-release/state-read-4284.sql";
   out.push(["read", state], ["read", "supabase/tests/backlog-4263-prod/postcheck-final-4268.sql"]);
   for (const ln of [47, 48]) {
@@ -104,12 +104,41 @@ function deriveList(): Array<[string, string]> {
     out.push(["apply", wrappers[0]], ["read", `supabase/tests/backlog-4263-prod/${f[4].replace(/^postcheck: /, "")}`]);
   }
   out.push(["read", "supabase/tests/backlog-4263-prod/postcheck-final-4284w.sql"], ["read", state]);
+  // Entries 085-105 (BACKLOG-4284 20261217120000, then BACKLOG-4271): state read, starting-state final, apply-order
+  // lines 49-53 each with its post-check; final-4284c after 20261217120000, final-s3b1 after 20261220100000, the
+  // sitting boundary (state read twice) before 20261220120000, a state read and final-4271sw after it, the ANALYZE file
+  // and final-x3 after 20261220130000, the state read again.
+  const state71 = "supabase/tests/backlog-4272-release/state-read-4271.sql";
+  const d = "supabase/tests/backlog-4263-prod";
+  out.push(["read", state71], ["read", `${d}/postcheck-final-4284w.sql`]);
+  for (let ln = 49; ln <= 53; ln++) {
+    const f = order[ln - 1].split("|").map((s) => s.trim());
+    const wrappers = tree.filter((p) => p.endsWith(`/apply-${f[0]}.sql`));
+    expect(wrappers).toHaveLength(1);
+    if (f[0] === "20261220120000") out.push(["read", state71], ["read", state71]);
+    out.push(["apply", wrappers[0]], ["read", `${d}/${f[4].replace(/^postcheck: /, "")}`]);
+    if (f[0] === "20261217120000") out.push(["read", `${d}/postcheck-final-4284c.sql`]);
+    if (f[0] === "20261220100000") out.push(["read", `${d}/postcheck-final-s3b1.sql`]);
+    if (f[0] === "20261220120000") out.push(["read", state71], ["read", `${d}/postcheck-final-4271sw.sql`]);
+    if (f[0] === "20261220130000") out.push(["apply", ANALYZE_FILE], ["read", `${d}/postcheck-final-x3.sql`]);
+  }
+  out.push(["read", state71]);
   return out;
 }
 
-// Migrations held out of the list (BACKLOG-4284: 20261217120000 until its portal is live), and files never listed.
-const HELD_VERSIONS = ["20261217120000"];
-const NEVER_LISTED = [/harness-4284-g2-cold\.sql$/, /\/rollback-[^/]*\.sql$/, /postcheck-final-4284c\.sql$/];
+// The one apply entry that is not a migration wrapper: it writes no ledger row and its only statement is an ANALYZE.
+const ANALYZE_FILE = "supabase/tests/backlog-4272-release/analyze-after-20261220130000.sql";
+// Migrations held out of the list: none on this branch now (20261217120000 is listed from 085). The mechanism stays:
+// a version named here must have files in the tree, and no entry may name it by path or carry one of its files' bytes.
+const HELD_VERSIONS: string[] = [];
+// Versions not yet listable (247 order: after 20261220130000 come BACKLOG-4276, then BACKLOG-4275). Their files are on
+// other int branches, so the rule is by path everywhere, and by bytes wherever the files exist in the tree.
+const NOT_YET_VERSIONS = ["20261220150000", "20261220160000", "20261220170000", "20261220180000", "20261220190000",
+  "20261221100000", "20261221110000"];
+const LAST_LISTED_VERSION = "20261220130000";
+const NEVER_LISTED = [/harness-4284-g2-cold\.sql$/, /\/rollback-[^/]*\.sql$/, /\/readback-after-rollback-[^/]*\.sql$/,
+  /\/harness[-_][^/]*$/, /\/two-session\//, /\/backlog-427[56]([-/])/];
+const wrapperVersion = (p: string) => /\/apply-(\d{14})\.sql$/.exec(p)?.[1];
 
 describe("transaction-control scanner", () => {
   const W = blob(LIST[2].path).toString("utf8");
@@ -139,10 +168,10 @@ describe("transaction-control scanner", () => {
 });
 
 describe("RELEASE-LIST.txt", () => {
-  test("is the re-derived order: probe, opening read, 35 applies each with its post-check, the notice read and finals at their positions, then the 4284 entries", () => {
+  test("is the re-derived order: probe, opening read, 35 applies each with its post-check, the notice read and finals at their positions, the 4284 entries, then the 4284 120000 and 4271 entries with the ANALYZE", () => {
     expect(LIST.map((e) => [e.kind, e.path])).toEqual(deriveList());
     expect(LIST.map((e) => e.seq)).toEqual(LIST.map((_, i) => i + 1));
-    expect(LIST.filter((e) => e.kind === "apply")).toHaveLength(37);
+    expect(LIST.filter((e) => e.kind === "apply")).toHaveLength(43);
   });
   test("no entry sends a held migration, a rollback or a never-listed file, by path or by bytes", () => {
     const tree = execFileSync("git", ["ls-tree", "-r", "--name-only", "HEAD", "supabase"], { cwd: ROOT, encoding: "utf8" }).split("\n");
@@ -153,6 +182,49 @@ describe("RELEASE-LIST.txt", () => {
       for (const e of LIST) expect([e.path, e.path.includes(v) || heldMd5.has(e.md5)]).toEqual([e.path, false]);
     }
     for (const e of LIST) expect([e.path, NEVER_LISTED.some((r) => r.test(e.path))]).toEqual([e.path, false]);
+  });
+  test("no entry names a version that is not yet listable (BACKLOG-4276, BACKLOG-4275), by path or by bytes", () => {
+    const tree = execFileSync("git", ["ls-tree", "-r", "--name-only", "HEAD", "supabase"], { cwd: ROOT, encoding: "utf8" }).split("\n");
+    for (const v of NOT_YET_VERSIONS) {
+      expect(v > LAST_LISTED_VERSION).toBe(true);
+      const files = new Set(tree.filter((p) => p.includes(v)).map((p) => md5(blob(p))));
+      for (const e of LIST) expect([e.path, v, e.path.includes(v) || files.has(e.md5)]).toEqual([e.path, v, false]);
+    }
+  });
+  test("every apply is a migration wrapper of an apply-order version up to the last listable one, or the ANALYZE file", () => {
+    const order = new Set(blob("supabase/tests/backlog-4263-prod/apply-order.txt").toString("utf8").split("\n")
+      .filter((l) => /^\d{14} \|/.test(l)).map((l) => l.slice(0, 14)));
+    for (const e of LIST.filter((x) => x.kind === "apply")) {
+      const v = wrapperVersion(e.path);
+      if (v) { expect([e.path, order.has(v), v <= LAST_LISTED_VERSION]).toEqual([e.path, true, true]); continue; }
+      expect(e.path).toBe(ANALYZE_FILE);
+      const sql = blob(e.path).toString("utf8").split("\n").filter((l) => !l.startsWith("--") && l.trim()).join("\n");
+      expect(sql).toBe("ANALYZE public.cloud_message_links;");
+    }
+    expect(LIST.filter((x) => x.kind === "apply" && !wrapperVersion(x.path)).map((x) => x.seq)).toEqual([103]);
+  });
+  test("migration applies run in version order, so 20261217120000 precedes every 4271 version from 20261220100000", () => {
+    const versions = LIST.map((e) => (e.kind === "apply" ? wrapperVersion(e.path) : undefined)).filter((v): v is string => !!v);
+    expect(versions).toEqual([...versions].sort());
+    expect(new Set(versions).size).toBe(versions.length);
+    const at = (v: string) => versions.indexOf(v);
+    for (const v of ["20261220100000", "20261220110000", "20261220120000", "20261220130000"]) {
+      expect([v, at("20261217120000") >= 0 && at("20261217120000") < at(v)]).toEqual([v, true]);
+    }
+  });
+  test("each final from entry 085 sits after every apply whose ledger row it requires and before any later version", () => {
+    const finals = LIST.filter((e) => e.seq >= 85 && /\/postcheck-final[^/]*\.sql$/.test(e.path));
+    expect(finals.map((e) => e.seq)).toEqual([86, 89, 92, 100, 104]);
+    for (const f of finals) {
+      const text = blob(f.path).toString("utf8");
+      const through = /^-- State after every lane migration through (\d{14}) /m.exec(text)?.[1];
+      const required = [...text.matchAll(/^\s*\('(\d{14})'\)/gm)].map((m) => m[1]);
+      const before = LIST.slice(0, f.seq - 1).map((e) => (e.kind === "apply" ? wrapperVersion(e.path) : undefined))
+        .filter((v): v is string => !!v);
+      expect(required.length).toBeGreaterThan(0);
+      expect([f.seq, required.filter((v) => !before.includes(v))]).toEqual([f.seq, []]);
+      expect([f.seq, before[before.length - 1]]).toEqual([f.seq, through]);
+    }
   });
   test("every md5 and size is the git blob's", () => {
     for (const e of LIST) { const b = blob(e.path); expect([e.path, md5(b), b.length]).toEqual([e.path, e.md5, e.bytes]); }
