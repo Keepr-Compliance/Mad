@@ -105,7 +105,8 @@ describe('the pending-wording registry', () => {
       ['ai_team_switch_unconfirmed', 'TEAM-S6'], // BACKLOG-4276 follow-up
       ['ai_team_agent_notice', 'TEAM-N1'], // BACKLOG-4276 PR-4 (not served yet)
     ]);
-    for (const [, e] of ENTRIES) expect(e.text.length).toBeGreaterThan(20);
+    // The brokerage switch card title is a short heading by design (owner wording, 2026-12-21), so it has a lower floor.
+    for (const [k, e] of ENTRIES) expect(e.text.length).toBeGreaterThan(k === 'ai_team_switch_title' ? 10 : 20);
   });
 
   // The owner approved the first seven texts on 2026-12-11 (BACKLOG-4272) and CONSENT-3 on 2026-12-20 (BACKLOG-4284).
