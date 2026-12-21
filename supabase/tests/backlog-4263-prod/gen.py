@@ -399,8 +399,13 @@ RESULT_FROM = '20261210100000'
 # whose path does not), while the model spells it as the migration does (schema-qualified, search_path=''). Files whose
 # last version is QUALIFIED_FROM or later read both rows with a reader that does not depend on search_path: a type outside
 # pg_catalog as quote_ident(schema).quote_ident(name) ('[]' for its array), a pg_catalog type as format_type prints it
-# (pg_catalog is always searched first, so format_type never qualifies one), and the result rebuilt from pg_proc the way
-# pg_get_function_result prints it ('TABLE(name type, ...)', 'SETOF type', 'type'). Earlier files keep their bytes
+# (pg_catalog is searched first unless a path names it later, and a pg_catalog type that no earlier schema shadows is
+# printed without its schema), and the result rebuilt from pg_proc the way pg_get_function_result prints it
+# ('TABLE(name type, ...)', 'SETOF type', 'type'). Every catalogue table and function the readers name is written
+# pg_catalog-qualified EXCEPT unnest and string_agg in FRES_READER_NEW, which resolve through that implicit
+# pg_catalog-first search; a path that lists pg_catalog explicitly after a schema holding a same-named function would
+# shadow them. Left as is: qualifying them would change the generated post-check bytes. The selftest checks the
+# qualification of pg_type, pg_namespace, pg_proc, format_type and quote_ident only. Earlier files keep their bytes
 # (they ran with the old reader: no lane function before 20261220150000 returns a type outside pg_catalog).
 QUALIFIED_FROM = '20261220150000'
 _QTYPE = ("(SELECT CASE WHEN qe.typnamespace = 'pg_catalog'::regnamespace THEN pg_catalog.format_type(qt.oid, NULL)"
@@ -831,6 +836,14 @@ def trigger_selftest(green_ok=False):
              qualify_readers('x ' + RET_READER_OLD + ' y\n' + FRES_READER_OLD)), (True, True, False, False))
     case('the type reader names only its own aliases (qt, qe, qn) and the oid it is given',
          lambda: sorted(set(re.findall(r'\b([a-z]+)\.(?:oid|typ[a-z]*|nspname)\b', qtype_sql('z.zz')))), ['qe', 'qn', 'qt'])
+    # BACKLOG-4276 SR review fe0cc468 (S2): these read the reader's text, not a database. They fail when the array
+    # handling is removed from the reader; whether the reader is right on every real type is measured on keepr-test.
+    case('the type reader resolves an array type through its element type (text[] / public.x[])',
+         lambda: "qe.oid = CASE WHEN qt.typcategory = 'A' AND qt.typelem <> 0 THEN qt.typelem ELSE qt.oid END" in _QTYPE, True)
+    case('the type reader appends [] for an array of a type outside pg_catalog',
+         lambda: "|| CASE WHEN qe.oid <> qt.oid THEN '[]' ELSE '' END" in _QTYPE, True)
+    case('an array of a pg_catalog type goes through format_type on the array type itself (text[], bigint[])',
+         lambda: "THEN pg_catalog.format_type(qt.oid, NULL)" in _QTYPE, True)
     case('qualify_readers needs the returns reader', lambda: qualify_readers('no reader here'),
          ('AssertionError', 'the returns reader is not in the checks exactly once'))
     case('the qualified reader has no unqualified catalog name or text concatenation of a name column',

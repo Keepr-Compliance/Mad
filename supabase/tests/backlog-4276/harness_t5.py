@@ -628,6 +628,14 @@ def selftest(g, green_ok=False):
         ok = got == expect_bad
         wrong += 0 if ok else 1
         print(('ok  ' if ok else 'BAD ') + what + (' (problems found)' if got else ' (clean)'))
+    # every named check of every mutant, one at a time: the answer where ONLY that check stays green
+    # must be called bad (SR 4276 PR 3788 S1: a judge that read only the first named check passed the selftest)
+    call_of = {u: c for c, (us, _, _) in CALLS.items() for u in us}
+    one = [(u, k) for u, m in muts.items() for k in m[2]]
+    missed = [f'{u}: only {k} stays green' for u, k in one
+              if not J(wrap(mutate(good, [call_of[u], 'units', u, k], 'PASS')))]
+    wrong += len(missed)
+    print(f'ok  each named check alone staying green is caught ({len(one)} plants)' if not missed else 'BAD ' + '; '.join(missed))
     base_lines = g.NEW_STMT.split('\n')
     rb_lines = g.ROLLBACK.split('\n')
     for u, (stmt, rbt, red, why) in muts.items():
