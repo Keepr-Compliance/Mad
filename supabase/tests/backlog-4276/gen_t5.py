@@ -7,8 +7,9 @@ Writes (python3 -I gen_t5.py):
   supabase/tests/backlog-4276/rollback-20261220190000.sql                   restores 20261220160000's statement byte for byte,
                                                                             deletes the ledger row
   supabase/tests/backlog-4276/harness-4276t5-s0-structure.sql               staged rolled-back calls (WRITTEN, NOT SENT):
-  supabase/tests/backlog-4276/harness-4276t5-controls-1.sql                 s0 first (every mechanism once), then c1 and c2
-  supabase/tests/backlog-4276/harness-4276t5-controls-2.sql
+  supabase/tests/backlog-4276/harness-4276t5-controls-1.sql                 s0 first (every mechanism once), then c1,
+  supabase/tests/backlog-4276/harness-4276t5-controls-2.sql                 c2 and c3
+  supabase/tests/backlog-4276/harness-4276t5-controls-3.sql
 
 What the migration does:
   - public._mcp_team_visible(uuid): the body only. The brokerage's non-uploading submissions are read once into a
