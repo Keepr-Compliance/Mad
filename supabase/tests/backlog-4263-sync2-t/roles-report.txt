@@ -2071,10 +2071,10 @@ input 05d7f18df927ea989f3578005edf033a supabase/tests/backlog-4276/harness-4276t
 input 9faad4420612d59938d98597d661d8cc supabase/tests/backlog-4276/probe-4276t2-a-iso.sql
 input 52d8d655366a852eb9cda96b36f553b5 supabase/tests/backlog-4276/probe-4276t2-b-unit.sql
 input 45fb8aa65211021f3fc0a4ef11d9703a supabase/tests/backlog-4276/probe-4276t2-s0-structure.sql
-input be61209204557de5d3f430effe5abd3f supabase/tests/backlog-4276/probe-4276vis-v0-structure.sql
-input 04d37ce869fc64c9587609925cb93778 supabase/tests/backlog-4276/probe-4276vis-v1-plans.sql
-input 05242d31b9af171054930b0645b1e40f supabase/tests/backlog-4276/probe-4276vis-v2-scaling.sql
-input acda7044e73645dbbeffe73d6789b8c2 supabase/tests/backlog-4276/probe-4276vis-v3-candidates.sql
+input 7c2e816e87e8d86c27f7b24567bd55f4 supabase/tests/backlog-4276/probe-4276vis-v0-structure.sql
+input d837699400a46a6d97b37c451d18e8ec supabase/tests/backlog-4276/probe-4276vis-v1-plans.sql
+input 612e4893a2c9d9530fc341a4994fbd04 supabase/tests/backlog-4276/probe-4276vis-v2-scaling.sql
+input 138eedd26667d989d9fd90800b907b42 supabase/tests/backlog-4276/probe-4276vis-v3-candidates.sql
 input 3b5ebfcfdc2425ee9738fe83ec6cb92b supabase/tests/backlog-4276/rollback-20261220150000.sql
 input 6004f3fa2c4d8602b6cbef4a4a9c4e21 supabase/tests/backlog-4276/rollback-20261220160000.sql
 input 8cde1e344598e9bf7f1a8539bcb06886 supabase/tests/backlog-4276/rollback-20261220170000.sql

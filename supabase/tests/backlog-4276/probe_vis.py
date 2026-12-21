@@ -268,18 +268,18 @@ BEGIN
   END IF;
   RETURN r || jsonb_build_object('candidate', k, 'ddl_ms', ddl_ms);
 END $h$;
--- n more non-uploading submissions in brokerage o by user u (triggers off while written, as the fixture writes them)
+-- n more non-uploading submissions in brokerage o by user u. Triggers are off while they are written, as the fixture
+-- writes them: the CALLER (the main block, as postgres) sets session_replication_role with a SET LOCAL statement around
+-- each call. Never set_config() here: on the hosted database postgres may set that parameter only by the SET statement.
 CREATE FUNCTION pg_temp.v_add(o text, u text, n integer) RETURNS integer LANGUAGE plpgsql AS $h$
 DECLARE c integer;
 BEGIN
-  PERFORM set_config('session_replication_role', 'replica', true);
   INSERT INTO public.transaction_submissions (id, organization_id, submitted_by, local_transaction_id, property_address, property_city,
          property_state, transaction_type, listing_price, status, version, created_at)
   SELECT gen_random_uuid(), pg_temp.f(o), pg_temp.f(u), 'fx-vis-' || left(gen_random_uuid()::text, 8) || '-' || x, 'Fx vis ' || x || ' Lane',
          'Fixture City', 'CA', 'purchase', 100000 + x, 'submitted', 1, now() - make_interval(mins => x)
     FROM generate_series(1, n) x;
   GET DIAGNOSTICS c = ROW_COUNT;
-  PERFORM set_config('session_replication_role', 'origin', true);
   RETURN c;
 END $h$;
 -- the brokerage's non-uploading rows (as postgres)
@@ -320,6 +320,18 @@ PRELUDE = """  SELECT v INTO started FROM pg_temp.t_probe WHERE k = 't_start';
 """
 
 
+REPLICA = "SET LOCAL session_replication_role = replica;"
+ORIGIN = "SET LOCAL session_replication_role = origin;"
+
+
+def add_rows(target, calls):
+    """rows added with triggers off: SET LOCAL around the inserts, in the main block (as postgres, where the fixture's own
+    SET LOCAL works); target: a variable to assign the count to, or None (PERFORM)"""
+    expr = ' + '.join(f"pg_temp.v_add('{o}', '{u}', {n})" for o, u, n in calls)
+    mid = f"{target} := {expr};" if target else f"PERFORM {expr};"
+    return f"{REPLICA}\n{mid}\n{ORIGIN}"
+
+
 def level(label, keys):
     """one measurement stage: n, then each key's result, appended to st"""
     parts = ',\n      '.join(f"'{k}', {expr}" for k, expr in keys)
@@ -343,7 +355,8 @@ AGENT = [('ag_old_set', SET('old_vis', 'ag')), ('ag_f1_set', SET('f1_vis', 'ag')
 
 def staged(label, keys, grow_to, pred_expr):
     """grow OT to grow_to x the base (or not), then the stage if it is predicted to fit; else a skipped record"""
-    grow = (f"  f := {grow_to} * {N_BASE} - pg_temp.v_count('OT');\n  IF f > 0 THEN PERFORM pg_temp.v_add('OT', 'AG2', f); END IF;\n"
+    grow = (f"  f := {grow_to} * {N_BASE} - pg_temp.v_count('OT');\n  IF f > 0 THEN\n"
+            + ''.join('    ' + l + '\n' for l in add_rows(None, [('OT', 'AG2', 'f')]).split('\n')) + "  END IF;\n"
             if grow_to else '')
     return (f"  -- stage {label}\n  pred := {pred_expr};\n"
             f"  IF pg_temp.v_fits(started, pred, {LIMIT_S}) THEN\n"
@@ -362,7 +375,8 @@ OTHER_SCALE = f"({LAST}) * power((n + {OTHER_ROWS})::numeric / greatest(n, 1), 2
 def body(call):
     if call == 'v0':
         return ("  -- v0: every mechanism once, on the fixture plus 3 rows per brokerage\n"
-                "  ans := ans || jsonb_build_object('added', pg_temp.v_add('OT', 'AG2', 3) + pg_temp.v_add('OX', 'AX', 3));\n"
+                + ''.join('  ' + l + '\n' for l in add_rows('f', [('OT', 'AG2', 3), ('OX', 'AX', 3)]).split('\n'))
+                + "  ans := ans || jsonb_build_object('added', f);\n"
                 + level('v0', [('old_x', X('old_vis', 20)), ('rm_x', X('old_rm', 3)), ('m2_x', X('m2_10')),
                                ('m2_time', "pg_temp.v_ro(pg_temp.v_q('m2_10', ot, bk), bk, 'mcp_reader', 'time', 0)")] + CANDIDATES + OTHER)
                 + "  -- the stage guard as v2 / v3 use it, on one read as postgres\n"
@@ -382,7 +396,8 @@ def body(call):
                 + staged('2N', keys, 2, DOUBLING)
                 + f"  -- {OTHER_ROWS} rows in the other brokerage (OX), then the same 2N measurement, predicted as if every\n"
                 + f"  -- added row reached the policy on both sides ((n + {OTHER_ROWS}) / n squared)\n"
-                + f"  IF pg_temp.v_fits(started, {OTHER_SCALE}, {LIMIT_S}) THEN\n    PERFORM pg_temp.v_add('OX', 'AX', {OTHER_ROWS});\n  END IF;\n"
+                + f"  IF pg_temp.v_fits(started, {OTHER_SCALE}, {LIMIT_S}) THEN\n"
+                + ''.join('    ' + l + '\n' for l in add_rows(None, [('OX', 'AX', OTHER_ROWS)]).split('\n')) + "  END IF;\n"
                 + staged('2N+other', keys, 0, OTHER_SCALE)
                 + staged('4N', keys, 4, DOUBLING)
                 + "  ans := ans || jsonb_build_object('stages', st);\n")
@@ -464,6 +479,11 @@ def static_problems(text, call):
     if 'NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = \'20261220160000\')' in o \
             or f"IS NOT DISTINCT FROM '{VIS_PIN}'" not in o:
         bad.append(f'{call}: the precondition is not "160000 applied with the T2 bodies"')
+    if re.search(r"set_config\(\s*'session_replication_role'", o, re.I):
+        bad.append(f'{call}: session_replication_role set by set_config() (only a SET LOCAL statement in a DO block may set it)')
+    for fm in re.finditer(r'CREATE FUNCTION pg_temp\.(\w+)\(.*?\$h\$(.*?)\$h\$;', o, re.S):
+        if 'session_replication_role' in fm.group(2):
+            bad.append(f'{call}: pg_temp.{fm.group(1)} sets session_replication_role inside a function (only the DO blocks may)')
     if 'p_stmts(' in mb or "k = 'mig'" in o:
         bad.append(f'{call}: applies a migration')
     return bad
@@ -794,6 +814,9 @@ def selftest(green_ok=False):
         ('failing v0: the plan tree', mut(good, ['v0', 'stages', 0, 'old_x', 'plan', 'plans'], KeyError), ('v0',), True, ['v0', 'stages', 0, 'old_x', 'plan', 'plans'], 'v0: STRUCTURE FAILED'),
         ('only v0 sent, judged as v0', {'v0': good['v0']}, ('v0',), False, None, 'v0: structure OK'),
         ('a missing call (v3)', mut(good, ['v3'], KeyError), None, True, ['v3'], None),
+        ('failing v0: the sent answer (stages empty, main_err 42501 on session_replication_role)',
+         mut(mut(good, ['v0', 'stages'], []), ['v0', 'main_err'], 'ERROR 42501 permission denied to set parameter "session_replication_role"'),
+         ('v0',), True, ['v0', 'main_err'], 'v0: STRUCTURE FAILED: v0: main block'),
         ('v3 4N skipped by the guard: N and 2N kept and judged', mut(good, ['v3', 'stages', 2], {'label': '4N', 'skipped': True, 'predicted_ms': 52000}), None, False, ['v3', 'stages', 2], '  2N: n 114'),
         ('agent AG: F1 differs from the original', mut(good, ['v3', 'stages', 0, 'ag_f1_fn_set', 'n'], 7), None, True, ['v3', 'stages', 0, 'ag_f1_fn_set', 'n'], 'F1 same rows: no'),
         ('agent AG: F2 differing is printed, not a problem', good, None, False, None, 'F2 function 0 rows'),
@@ -842,6 +865,8 @@ def selftest(green_ok=False):
         'the precondition inverted (160000 not applied)': ("    EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261220160000')\n",
                                                            "    NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261220160000')\n"),
         'a COMMIT': (tail, "  COMMIT;\n" + tail),
+        'set_config of session_replication_role (the v0 failure)': ("  GET DIAGNOSTICS c = ROW_COUNT;\n", "  GET DIAGNOSTICS c = ROW_COUNT;\n  PERFORM set_config('session_replication_role', 'origin', true);\n"),
+        'SET LOCAL session_replication_role inside a function': ("  GET DIAGNOSTICS c = ROW_COUNT;\n", "  GET DIAGNOSTICS c = ROW_COUNT;\n  SET LOCAL session_replication_role = origin;\n"),
         'the answer RAISE made a NOTICE': (tail, tail.replace('RAISE EXCEPTION', 'RAISE NOTICE')),
         'statement_timeout 90s': (f"SET LOCAL statement_timeout = '{TIMEOUT}';", "SET LOCAL statement_timeout = '90s';"),
     }

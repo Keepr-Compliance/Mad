@@ -419,18 +419,18 @@ BEGIN
   END IF;
   RETURN r || jsonb_build_object('candidate', k, 'ddl_ms', ddl_ms);
 END $h$;
--- n more non-uploading submissions in brokerage o by user u (triggers off while written, as the fixture writes them)
+-- n more non-uploading submissions in brokerage o by user u. Triggers are off while they are written, as the fixture
+-- writes them: the CALLER (the main block, as postgres) sets session_replication_role with a SET LOCAL statement around
+-- each call. Never set_config() here: on the hosted database postgres may set that parameter only by the SET statement.
 CREATE FUNCTION pg_temp.v_add(o text, u text, n integer) RETURNS integer LANGUAGE plpgsql AS $h$
 DECLARE c integer;
 BEGIN
-  PERFORM set_config('session_replication_role', 'replica', true);
   INSERT INTO public.transaction_submissions (id, organization_id, submitted_by, local_transaction_id, property_address, property_city,
          property_state, transaction_type, listing_price, status, version, created_at)
   SELECT gen_random_uuid(), pg_temp.f(o), pg_temp.f(u), 'fx-vis-' || left(gen_random_uuid()::text, 8) || '-' || x, 'Fx vis ' || x || ' Lane',
          'Fixture City', 'CA', 'purchase', 100000 + x, 'submitted', 1, now() - make_interval(mins => x)
     FROM generate_series(1, n) x;
   GET DIAGNOSTICS c = ROW_COUNT;
-  PERFORM set_config('session_replication_role', 'origin', true);
   RETURN c;
 END $h$;
 -- the brokerage's non-uploading rows (as postgres)
@@ -693,7 +693,11 @@ BEGIN
     pred := 4 * (CASE WHEN (st -> -1) ? 'skipped' THEN 1e9 ELSE coalesce((st -> -1 ->> 'stage_ms')::numeric, 0) END);
     IF pg_temp.v_fits(started, pred, 38) THEN
       f := 2 * 57 - pg_temp.v_count('OT');
-      IF f > 0 THEN PERFORM pg_temp.v_add('OT', 'AG2', f); END IF;
+      IF f > 0 THEN
+        SET LOCAL session_replication_role = replica;
+        PERFORM pg_temp.v_add('OT', 'AG2', f);
+        SET LOCAL session_replication_role = origin;
+      END IF;
       ts := clock_timestamp();
       n := pg_temp.v_count('OT');
       lv := jsonb_build_object('label', '2N', 'n', n, 'n_other', pg_temp.v_count('OX'),
@@ -715,7 +719,11 @@ BEGIN
     pred := 4 * (CASE WHEN (st -> -1) ? 'skipped' THEN 1e9 ELSE coalesce((st -> -1 ->> 'stage_ms')::numeric, 0) END);
     IF pg_temp.v_fits(started, pred, 38) THEN
       f := 4 * 57 - pg_temp.v_count('OT');
-      IF f > 0 THEN PERFORM pg_temp.v_add('OT', 'AG2', f); END IF;
+      IF f > 0 THEN
+        SET LOCAL session_replication_role = replica;
+        PERFORM pg_temp.v_add('OT', 'AG2', f);
+        SET LOCAL session_replication_role = origin;
+      END IF;
       ts := clock_timestamp();
       n := pg_temp.v_count('OT');
       lv := jsonb_build_object('label', '4N', 'n', n, 'n_other', pg_temp.v_count('OX'),
