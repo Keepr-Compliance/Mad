@@ -15,15 +15,16 @@ Checks: `python3 -I gen_t<n>.py check` and `python3 -I gen_t<n>.py selftest` (bo
 ## T2 timing probe (`probe_t2.py` writes three staged calls)
 
 The T2 controls units took about 10 s each on the hosted test database (T1's under 0.5 s). The probe measures where a
-unit's time goes; it does not re-judge the controls. Each call is one transaction with its own fixtures, statement_timeout
-45 s, lock_timeout 3 s, and a main block that ends in an unconditional `RAISE EXCEPTION 'PROBE-ANSWER <json>'`: nothing
+unit's time goes; it does not re-judge the controls. Each call file is many top-level statements (settings,
+temp tables, helper functions, the fixtures) sent as one call, which runs as one implicit transaction, with its own
+fixtures, statement_timeout 45 s, lock_timeout 3 s, and exactly one main block that ends in an unconditional `RAISE EXCEPTION 'PROBE-ANSWER <json>'`: nothing
 persists. An error in the probe's own code is recorded in the answer (`main_err`); a timeout is not caught (no answer).
 
 | Order | File | What it runs | Expected |
 |---|---|---|---|
-| 1 | `probe-4276t2-s0-structure.sql` | structure: every mechanism once (per-statement apply, 3 targets with one warm call, EXPLAIN of all 8 extracted queries, a stamped small function, both rollbacks, the answer) | 3 to 8 s |
+| 1 | `probe-4276t2-s0-structure.sql` | structure: every mechanism call a uses, once (per-statement apply; 6 targets with one warm call: a helper, a tool, rows_multi, a reader, team_org, a reader as mcp_reader; EXPLAIN of all 8 extracted queries in call a's ranking order, one plan kept; a stamped small function; both rollbacks; the answer) | 4 to 10 s |
 | 2 | `probe-4276t2-a-iso.sql` | 22 targets cold + warm (up to 20 warm calls within 300 ms each), EXPLAIN of the three slowest, both rollbacks; deadlines 28 / 32 / 35 s | 15 to 25 s |
-| 3 | `probe-4276t2-b-unit.sql` | the stamped clean unit, cold, with its undo; the unstamped unit (warm) only if the call is still under 16 s | 12 to 25 s |
+| 3 | `probe-4276t2-b-unit.sql` | the stamped clean unit, cold, with its undo; the unstamped unit (warm) only if the call is still under 12 s | 12 to 25 s |
 
 Send (hosted test database only; needs 20261220150000 applied and 20261220160000 not applied; never production), from
 the repo root, one call at a time:
