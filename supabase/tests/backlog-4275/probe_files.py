@@ -1293,7 +1293,8 @@ def main(argv):
         texts = probe_texts()
         bad = [f'{PATHS[c]} differs from what probe_files.py writes' for c, t in texts.items()
                if not (os.path.exists(os.path.join(REPO, PATHS[c])) and open(os.path.join(REPO, PATHS[c]), encoding='utf-8').read() == t)]
-        stale = [p for p in sorted(os.listdir(os.path.join(REPO, REL))) if p.endswith('.sql') and f'{REL}/{p}' not in PATHS.values()]
+        # its own call files only (probe-4275-*.sql): the folder also holds the PR-1 kit of gen_f1.py, which checks its own
+        stale = [p for p in sorted(os.listdir(os.path.join(REPO, REL))) if p.startswith('probe-4275-') and p.endswith('.sql') and f'{REL}/{p}' not in PATHS.values()]
         bad += [f'{REL}/{p}: a file probe_files.py does not write' for p in stale]
         bad += all_static(texts)
         print('\n'.join(bad) if bad else 'files calls match (' + ', '.join(f'{c} {md5(t)}' for c, t in texts.items()) + '); static rules OK')

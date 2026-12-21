@@ -522,7 +522,10 @@ DO_TAGS = {'20261118100000': ('$chk4263$',), '20261118110000': ('$precheck4263$'
            '20261220180000': ('$pre4276t4$', '$post4276t4$'),
            # 20261220190000 (BACKLOG-4276 T5): pre-check (20261220180000 in the ledger, _mcp_team_visible at 20261220160000's
            # body, owner, mode, config, result type and ACL), post-check
-           '20261220190000': ('$pre4276t5$', '$post4276t5$')}
+           '20261220190000': ('$pre4276t5$', '$post4276t5$'),
+           # 20261221100000 (BACKLOG-4275 PR-1, files gate): pre-check (20261220190000 in the ledger, the four message
+           # functions at their pinned bodies, no object of the migration present), post-check
+           '20261221100000': ('$pre4275f1$', '$post4275f1$')}
 # data values a migration sets and its post-check pins (one row of a settings table; no personal data): version -> [(name, value)]
 DATA_SET = {'20261123150000': [('mcp_settings.notice_version', '2')],
             # BACKLOG-4266: the notice row the exchange must write passes the notice table's provider CHECK for every
@@ -1277,6 +1280,14 @@ PREDICTED_CHECKDEF.update({
     'ai_app_connect_notices.ai_app_connect_notices_message_email_days_ck': 'CHECK (((message_email_days >= 1) AND (message_email_days <= 366)))',
     'ai_app_connect_notices.ai_app_connect_notices_message_days_ck': _V4A_DAYS('message_text_days', 'message_email_days', None),
 })
+# 20261221100000 (BACKLOG-4275 PR-1): NOT measured. The deparsed forms of the same shapes measured above (char_length as
+# cloud_messages_body_text_check, IN as cloud_message_files_not_saved_reason_check, an OR of IS NULL tests as
+# cloud_message_files_live_name_ck); report only
+PREDICTED_CHECKDEF.update({
+    'cloud_message_files.cloud_message_files_text_content_ck': 'CHECK ((char_length(text_content) <= 200000))',
+    'cloud_message_files.cloud_message_files_text_state_ck': "CHECK ((text_state = ANY (ARRAY['none'::text, 'extracted'::text, 'empty'::text, 'not_extracted'::text])))",
+    'cloud_message_files.cloud_message_files_removed_text_ck': 'CHECK (((removed_at IS NULL) OR (text_content IS NULL)))',
+})
 PREDICTED_PREDICATE = {
     'cloud_computer_move_notices_due_idx': MEASURED_PREDICATE['ai_app_connect_notices_due_idx'],
     'cloud_account_notices_due_idx': MEASURED_PREDICATE['ai_app_connect_notices_due_idx'],
@@ -1520,7 +1531,7 @@ NAMED_FINALS = [('final-249', '20261123180000'), ('final-m1', '20261203100000'),
                 ('final-4268', '20261210100000'), ('final-4284r', '20261217100000'), ('final-4284w', '20261217110000'),
                 ('final-4284c', '20261217120000'), ('final-s3b1', '20261220100000'), ('final-4271sw', '20261220120000'), ('final-x3', '20261220130000'),
                 ('final-4276t1', '20261220150000'), ('final-4276t2', '20261220160000'), ('final-4276t3', '20261220170000'), ('final-4276t4', '20261220180000'),
-                ('final-4276t5', '20261220190000')]
+                ('final-4276t5', '20261220190000'), ('final-4275f1', '20261221100000')]
 FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45895b40c95b8f7524e047f',
           'final-m1': '53e349bb6303df75e7f900291de287b6', 'final-m2': 'a57eb4d59ec1b591e9e79f00b247188f',
           'final-4273r': '56a66fc967dd610b9b32d32f069efddf', 'final-s3a1': '4099e0084fa460f38d8e52c3dc2f5716',
@@ -1529,7 +1540,7 @@ FROZEN = {'final': '0018705570b43fbb83bd4f3006379436', 'final-249': '009878b2f45
           'final-4284c': '8fcb3adee2d2a785b05a5fc7beee9e21', 'final-s3b1': '83285a744430bb50a48410c899978a96',
           'final-4271sw': 'a9f1301c4323db4afd2be9a7b96c4c0a', 'final-x3': '74372cee98ffef51777f0f5c7f2ff64a',
           'final-4276t1': 'a6afccbbe18fbb5c92355c0e40f3c091', 'final-4276t2': '7152fe365578ec1761e32402c23ba796', 'final-4276t3': 'cdb8dc1c4a59f4247ada808611b9d97b',
-          'final-4276t4': '02944728f7c6769cdbeca7a64269b60f'}
+          'final-4276t4': '02944728f7c6769cdbeca7a64269b60f', 'final-4276t5': 'c9f541d685db2081ae81e29be1526e92'}
 FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final-m1.', 'final-m2': 'the named final final-m2.',
               'final-4273r': 'the named final final-4273r.', 'final-s3a1': 'the named final final-s3a1.',
               'final-s3a2': 'the named final final-s3a2.', 'final-4268': 'the named final final-4268.', 'final-s3b1': 'the named final final-s3b1.',
@@ -1538,7 +1549,7 @@ FINAL_TEXT = {'final-249': 'the 2.49 final.', 'final-m1': 'the named final final
               'final-x3': 'the named final final-x3.',
               'final-4276t1': 'the named final final-4276t1.', 'final-4276t2': 'the named final final-4276t2.',
               'final-4276t3': 'the named final final-4276t3.', 'final-4276t4': 'the named final final-4276t4.',
-              'final-4276t5': 'the named final final-4276t5.'}
+              'final-4276t5': 'the named final final-4276t5.', 'final-4275f1': 'the named final final-4275f1.'}
 assert [n for n, _ in NAMED_FINALS][0] == F249 and [l for _, l in NAMED_FINALS] == sorted({l for _, l in NAMED_FINALS})
 assert NAMED_FINALS[-1][1] == VERSIONS[-1], ('the last named final does not cover the highest version; append a final', VERSIONS[-1])
 assert set(FROZEN) == {'final'} | {n for n, l in NAMED_FINALS if l < VERSIONS[-1]}, 'every final below the highest version is frozen'
@@ -2046,7 +2057,7 @@ for _k in RUN_ORDER:
         assert _old[0] and not _old[2], ('a file before QUALIFIED_FROM lost the old returns reader', _k)
         _dotted = [i for i, (kind, w) in WANT[_k].items() if kind in ('function returns', 'function result') and '.' in w]
         assert not _dotted, ('a file before QUALIFIED_FROM pins a schema-qualified result; move the boundary', _k, _dotted)
-assert len(QUALIFIED_FILES) == 10, QUALIFIED_FILES
+assert len(QUALIFIED_FILES) == 12, QUALIFIED_FILES
 
 
 # ------------------------------------------------------------------------------------------------ test-project verification files

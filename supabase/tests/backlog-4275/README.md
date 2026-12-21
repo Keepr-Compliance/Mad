@@ -120,3 +120,175 @@ call; no live erase claim or scrub; no switch or setting changed; each stored qu
 - **The live scrub** and the one-computer move paths.
 - **Rows of 200,000-character text at scale**: removed by the SR; f3 measures three values in a temporary table only.
 - **Production**: every figure is from the hosted test database.
+
+---
+
+# BACKLOG-4275 PR-1: migration 20261221100000, the files gate (WRITTEN, NOT SENT)
+
+`gen_f1.py` (with `harness_f1.py`) writes the migration, its apply and rollback files and four staged rolled-back
+control calls. Nothing here has run on PostgreSQL.
+
+```
+python3 -I gen_f1.py                 # write the files
+python3 -I gen_f1.py check           # files equal what the generator writes; static rules; no stray harness-4275f1-*.sql
+python3 -I gen_f1.py bodies          # every body md5
+python3 -I gen_f1.py footprint       # tables the calls write
+python3 -I gen_f1.py judge ANSWERS [s0]
+python3 -I gen_f1.py selftest [--control-green-ok]
+```
+
+## The migration
+
+- **The gate.** `_mcp_r_list_deal_messages` and `_mcp_r_get_message` take a last argument `p_files boolean` (no
+  default). The file rows of both are selected only `AND p_files IS TRUE`, so `files` is `[]` and `files_more` is `0`
+  exactly as for a message without files. Both readers are dropped and created again as their owner `mcp_reader`
+  (`GRANT CREATE ON SCHEMA` / `SET ROLE` / `RESET ROLE` / `REVOKE`), with today's language, volatility, security,
+  search_path and the same `REVOKE ALL ... FROM PUBLIC, anon, authenticated, service_role` / `GRANT EXECUTE ... TO
+  postgres` lines, in one transaction.
+- **The tools** `mcp_list_deal_messages` and `mcp_get_message` (same signature, owner, settings and grants) pass
+  `public._mcp_files_open(g.connection_id)` as the argument of the reader call itself, so the connection, the setting,
+  the switch and the file rows are read in one statement (one snapshot). Their `_mcp_reader_ok` literals name the new
+  signatures.
+- `_mcp_files_min_notice()` = 5; `_mcp_conn_files(connection)`: active and `notice_version >= 5`; `_mcp_files_open`:
+  that AND the person's `cloud_autosave_settings.files_enabled` AND `cloud_release_switches.files_upload` (a missing row
+  reads as off). The highest approval page today is 4: the gate is closed for every connection.
+- Columns: `cloud_autosave_settings.files_enabled boolean NOT NULL DEFAULT true`, `files_changed_at timestamptz`;
+  `cloud_release_switches.files_upload boolean NOT NULL DEFAULT false`; `cloud_message_files.text_content` (CHECK at
+  most 200,000 characters), `text_state` (`none`, `extracted`, `empty`, `not_extracted`; default `none`); CHECK
+  `removed_at IS NULL OR text_content IS NULL`; BEFORE UPDATE trigger `cloud_message_files_text_clear` (clears the text
+  when the row is removed).
+- Plan key `cloud_file_quota_mb` (integer, default `5120`, min_tier NULL, category sync, is_built false) and a row with
+  `5120` on every plan. `_cloud_file_quota_mb(user)`: the value of the organization the person's Keepr Cloud licence
+  comes from: an effective override (`_override_effective`) else the plan row else the default; `enabled` is not read
+  (a limit, not a switch); a value that is not 1 to 9 digits, no licence, or any error gives the default. Its only
+  raise is the caller check (42501 unless the person, the service role, or a session without request claims).
+- The migration never names `mcp_settings` (the `team-readers-4276.test.ts` tripwire allows that only by file name).
+- No API role may execute any new function. No writer, no tool, no approval-page change.
+
+## Send order and expected time (hosted test database, `20261220190000` applied, `20261221100000` not)
+
+| Call | File | Units | Expected |
+|---|---|---|---|
+| s0 | `harness-4275f1-s0-structure.sql` | clean, M_grant_authenticated | 6 to 14 s |
+| c1 | `harness-4275f1-controls-1.sql` | clean + 7 gate mutants | 12 to 26 s |
+| c2 | `harness-4275f1-controls-2.sql` | clean + 6 (security, CHECK, trigger, resolver, rollback) | 11 to 24 s |
+| c3 | `harness-4275f1-controls-3.sql` | clean, M_cost_per_row, M_switch_default_true | 8 to 18 s |
+
+**Send rule.** Send outside minutes 20 to 26 of the hour (the erase job at :23 reads `cloud_message_files`). After s0
+answers, read its `unit_ms`: if one unit's time x 8 is above 30 s, split c1 into two calls before sending it (c1 is
+clean + 7 units; its top estimate is 26 s, a unit starts only before 38 s). Expect a `lock_timeout` miss if a desktop
+holds a row lock on the settings table while a unit's ADD COLUMN waits.
+
+s0 first; stop unless `judge ANSWERS s0` prints `s0: structure OK`. Then c1, c2, c3. Each call: 45 s statement
+timeout, lock_timeout 3 s, one main block, a unit starts only before 38 s. Estimates are reasoned from PR-0's timings
+(get reader about 20 ms, list about 60 ms on 5 messages; row c573f9b2), not measured.
+
+## Tables written (every write rolled back by the final RAISE)
+
+By the call's own text: `auth.users`, `users`, `organizations`, `organization_members`, `organization_plans` (fixture
+rows; the two fixture brokerages' overrides inside a unit), `cloud_deals`, `cloud_messages`, `cloud_message_links`,
+`cloud_message_files`, `cloud_blobs` (fixture rows, triggers off), `mcp_settings` (the one row: portal secret for this
+call, as the 4276 T2 harness), `mcp_connections` (K's `notice_version`, triggers off), `mcp_rate_counters` (this call's
+buckets), `cloud_autosave_settings` (U's `files_enabled`), `cloud_release_switches` (the one switch row, `files_upload`,
+inside a unit only), `plan_features` (the quota key's row on the fixture plan, written by the unit's own migration).
+
+Through product functions (the consent fixture of the 4276 T2 harness plus the tools): `member_addons`,
+`cloud_autosave_settings`, `cloud_todo_feed_head` (assign / turn on / claim), `mcp_oauth_clients`,
+`mcp_authorization_requests`, `mcp_authorization_codes`, `mcp_connections`, `mcp_tokens`, `ai_app_connect_notices`,
+`mcp_call_log`, `mcp_rate_counters` (register, consent chain, each tool call), `mcp_message_reads` (each answer
+returned), `feature_definitions` / `plan_features` (the migration and rollback under test). The judge reads
+`pg_stat_xact_user_tables` at the end of every call and fails on any other table: s0 is the measurement of this list.
+
+Locks: each unit holds ACCESS EXCLUSIVE on `cloud_autosave_settings`, `cloud_release_switches` and
+`cloud_message_files` (ADD COLUMN) and a row lock on the one switch row until the unit is undone (about 1 to 2 s);
+the fixture holds the `mcp_settings` row for the whole call. Keepr Cloud calls on the test database wait meanwhile.
+
+## Checks (17 per unit) and mutants
+
+`T_applied`, `T_live` (the mutation is in place), `C_acl_exact`, `C_invoker_or_definer`, `C_owner`, `C_config` (the four
+functions against the base read before any unit; the five new functions: no API role), `C_defaults` (right after the
+apply and before the first input is written: `files_upload` default `false` and every switch row false, `files_enabled`
+default `true`, every settings row true and the fixture person's true, `files_changed_at` null; the expected values are
+literals in `harness_f1.py`, separate from `gen_f1.py`'s `COLUMNS`, and `gen_f1.py` has a static rule on the DDL
+literal), `C_gate_closed_v4` (page 4,
+setting and switch on: no file through either tool, every other key equal to today's answer), `C_quota_resolver`,
+`C_cost` (buffer hits of both readers on a message of N = 150 files and one of 4N = 600, gate closed and open; the file
+part of the cost is (open - closed) at each size, so the reader's fixed cost cancels; it must be positive and grow
+less than 7 x from N to 4N),
+`C_gate_inputs` (page 5: files only with setting AND switch on, all four combinations), `C_no_files_shape`,
+`C_text_check` (triggers off: the CHECK refuses both writes; on: the trigger clears the text), `C_rerun_refused`,
+`C_rb_runs`, `C_rb_restored` (the four functions back with the base facts, every new object gone, no ledger row),
+`C_rb_same` (today's list answer again).
+
+| Mutant | Must red |
+|---|---|
+| M_grant_authenticated | C_acl_exact |
+| M_version_2 (`>= 2`) | C_gate_closed_v4, C_gate_inputs |
+| M_no_owner_setting | C_gate_inputs |
+| M_no_switch | C_gate_inputs |
+| M_list_ungated / M_get_ungated (one reader gated) | C_gate_closed_v4, C_gate_inputs |
+| M_tool_true (the get tool passes true) | C_gate_closed_v4, C_gate_inputs |
+| M_more_leaks (files hidden, files_more counted) | C_gate_closed_v4, C_no_files_shape |
+| M_secdef (get reader INVOKER) | C_invoker_or_definer |
+| M_check_omitted | C_text_check |
+| M_trigger_omitted | C_text_check |
+| M_resolver_raises | C_quota_resolver |
+| M_resolver_no_override | C_quota_resolver |
+| M_rb_one_char | C_rb_restored |
+| M_cost_per_row (per-row count of the message's files) | C_cost |
+| M_switch_default_true (column default true and the row set) | C_defaults |
+
+**C_cost threshold: provisional, to be confirmed from the first measured clean and mutant numbers in the s0 and c3
+answers (`@cost` of the clean unit and of M_cost_per_row).** Arithmetic behind the 7 (all UNMEASURED estimates): the
+file part D(size) = hits(open) - hits(closed). Clean reader: PR-0 fitted an exponent of 0.95 for the get reader, so
+D(4N) / D(N) is about 4^0.95 = 3.7 (linear: 4). M_cost_per_row counts the message's file rows once per file row; each
+count touches a number of heap pages that itself grows with the message's rows (about 14 extra hits per row at 300
+rows and about 26 at 600, review estimate), so over a 4x step the per-row cost grows about 3.5x and D grows about
+4 x 3.5 = 14 (review estimate: 13 or more). The threshold 7 is the geometric mean of 3.7 and 13 (sqrt(3.7 x 13) = 6.9);
+each side is about 1.9x away (needed: at least 1.4x). A sequential-scan mutant is not quadratic here (the table size
+is fixed; ratio about 2), so the mutant keeps the index-correlated per-row count. Rule for confirming: threshold =
+geometric mean of the measured clean and mutant ratios, and both at least 1.4x away from it; change `COST_RATIO` in
+`harness_f1.py`, regenerate, re-pin. Until c3 has run with a mutant ratio above it and a clean ratio below it, C_cost
+is not a proven control. The judge's `@cost` line prints the hits per size for every unit.
+
+## Decisions recorded for later PRs
+
+- The quota resolver `_cloud_file_quota_mb` follows `_org_feature_allowed`'s precedence (effective override, else plan
+  row, else key default) with two differences, both harmless today: it skips `_override_above_tier` (equivalent while
+  the key's `min_tier` is NULL, because that function returns false when `min_tier` is NULL; if a `min_tier` is ever
+  set on the key the two diverge), and a malformed effective override reads as the key default, not the plan value.
+  On any error it returns 5120 (equal to every seeded plan value today): if a plan ever gets a LOWER quota, an error
+  returns more than the plan allows. PR-2 decides whether an error maps to 0 on the register path.
+
+## Production card (check before apply)
+
+1. The ledger has every version up to `20261220190000` and nothing at or after `20261221100000` (the pre-check
+   refuses otherwise).
+2. The four functions are at their pinned md5s on production.
+3. `SELECT count(*) FROM cloud_message_files` and `FROM cloud_blobs` are 0.
+4. `max(mcp_connections.notice_version)` and `mcp_settings.notice_version` are at most 4.
+5. `relforcerowsecurity` is false on `mcp_connections`, `cloud_autosave_settings` and `cloud_release_switches` (the
+   gate reads them as postgres inside the definer tool).
+6. After the apply: `files_upload` false, every settings row `files_enabled` true, one `cloud_file_quota_mb` row per
+   plan, the two old reader signatures gone.
+
+Differences from the test database: connections at approval pages 2 to 4 lose the contents of the file keys (files
+`[]`, files_more 0; empty today anyway); existing settings rows become `files_enabled` true (opt-out once page 5 and
+the switch are live); version numbers are shared across lanes, so page 5 must be reserved for attachments in the
+tracker (a page 5 that is not the attachments page would open the gate once the switch is on); DROP + CREATE of the
+readers can fail one in-flight tool call at the commit instant, so apply at a quiet time; the new plan key appears
+wherever the admin or portal lists the feature definitions (`is_built` false): confirm it renders as intended.
+
+## Rollback order
+
+`rollback-20261221100000.sql` first (it refuses while a later version is in the ledger, while any file row holds text
+or a text state, a person changed the setting, `files_upload` is on, or an override or edited plan row names the quota
+key), then `rollback-20261220190000.sql` (refuses while 20261221100000 is in the ledger). The older rollbacks that
+restore the readers or the tools (m2 110000, sw 130000, sync2-t 140000, sync2-w 180000, m1 100000) pin those bodies by
+md5 at their old signatures and refuse while this migration is applied.
+
+## Left for later PRs
+
+PR-2 writes (file rows, register gate and quota enforcement, storage helper, tombstone branch, turning attachments off,
+the deal-delete gap of c573f9b2); PR-3 the read tool for one attachment; PR-4 portal tool and admin quota text; PR-5 and
+PR-6 the Mac uploader and setting; PR-7 approval page 5 (page text first, then the bump; `LATER_ALLOWED`).

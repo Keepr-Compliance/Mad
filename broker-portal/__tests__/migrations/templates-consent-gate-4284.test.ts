@@ -120,6 +120,8 @@ describe('migration 20261217120000 (approval page version 3)', () => {
       '20261217100000_backlog_4284_templates_read_side.sql: AND c.notice_version >= public._mcp_templates_min_notice())   /*TPLGATE:version*/',
       // BACKLOG-4276 T2: the team tools' own gate (_mcp_team_min_notice, 4: above today's page)
       '20261220160000_backlog_4276_team_readers.sql: AND c.notice_version >= public._mcp_team_min_notice())                         /*TEAMCONN:version*/',
+      // BACKLOG-4275 PR-1: the files gate (_mcp_files_min_notice, 5: above today's page)
+      '20261221100000_backlog_4275_files_gate.sql: AND c.notice_version >= public._mcp_files_min_notice())   /*FILESGATE:version*/',
     ]);
   });
 });
