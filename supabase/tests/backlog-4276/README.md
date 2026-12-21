@@ -1,6 +1,6 @@
 # BACKLOG-4276 kit: team settings, team readers, team wording, team switch read
 
-Generated files in this folder are written by `gen_t1.py`, `gen_t2.py`, `gen_t3.py`, `gen_t4.py` and `probe_t2.py`; do not hand-edit them. This
+Generated files in this folder are written by `gen_t1.py` to `gen_t5.py`, `probe_t2.py` and `probe_vis.py`; do not hand-edit them. This
 README is hand-written.
 
 | Migration | Generator | Apply file | Rollback |
@@ -9,6 +9,7 @@ README is hand-written.
 | 20261220160000 (team readers) | `gen_t2.py` | `apply-20261220160000.sql` | `rollback-20261220160000.sql` |
 | 20261220170000 (team wording, approval page version 4) | `gen_t3.py` | `apply-20261220170000.sql` | `rollback-20261220170000.sql` |
 | 20261220180000 (team switch read: `get_org_ai_team_tools`) | `gen_t4.py` | `apply-20261220180000.sql` | `rollback-20261220180000.sql` |
+| 20261220190000 (team visible, read once: `_mcp_team_visible` body) | `gen_t5.py` | `apply-20261220190000.sql` | `rollback-20261220190000.sql` |
 
 Checks: `python3 -I gen_t<n>.py check` and `python3 -I gen_t<n>.py selftest` (both run in CI).
 
@@ -109,5 +110,66 @@ smaller call files (fewer units per call, `CALL_SIZE` in `harness_t2.py`), sized
 - Applied after 20261220170000 (its pre-check refuses otherwise). Deploy order: the migration first, then the PR-4
   portal; a portal without the getter in the database shows no switch card (it fails closed to hidden).
 - Rollback order: `rollback-20261220180000.sql` runs before `rollback-20261220170000.sql`.
+
+### 20261220190000 (T5: `_mcp_team_visible` read once)
+
+- Changes the body of `public._mcp_team_visible(uuid)` only: the brokerage's non-uploading submissions are read once
+  into a MATERIALIZED CTE and the latest-version test is an anti-join on it. The body is probe_vis.py's F1 text, byte for
+  byte; the header (RETURNS, LANGUAGE sql, STABLE, SECURITY INVOKER, search_path '') and the REVOKE / GRANT lines are
+  20261220160000's. Body md5 before `c6edad5b1152ebeb4204300ffb26ebcb`, after `d0e2e1b659b4f320512a047309d020c6`.
+- Applied after 20261220180000 (its pre-check refuses otherwise, and unless the function is at 20261220160000's body,
+  owner, mode, config, result type and ACL).
+- Rollback order: `rollback-20261220190000.sql` runs before `rollback-20261220180000.sql` (that rollback, and the
+  170000 and 160000 rollbacks, refuse while a later version is in the ledger). It restores 20261220160000's statement byte
+  for byte and refuses unless the body is the F1 body.
+- Still on the per-row path after this migration: `mcp_team_list_submissions`. Its reader `_mcp_r_team_submissions`
+  calls `broker_report_submissions_rows_multi` (the portal Reports function, another lane's production code), which has
+  the same latest-version shape and is not changed here. Recorded on BACKLOG-3513. The checklist-table policies stay per
+  row as well.
+- After 20261220190000 is applied, `probe_vis.py`'s calls refuse (their fixture requires the 20261220160000 body), and
+  the post-checks that pin that body report a difference on `_mcp_team_visible` md5: `postcheck-20261220160000.sql`,
+  `postcheck-final-4276t2.sql`, `postcheck-final-4276t3.sql`, `postcheck-final-4276t4.sql` (all in
+  `../backlog-4263-prod/`). They are the per-version checks of earlier states; `postcheck-20261220190000.sql` and
+  `postcheck-final-4276t5.sql` are the checks for this state.
+
+#### T5 controls (`gen_t5.py` writes four staged calls; WRITTEN, NOT SENT)
+
+For the hosted test database with 20261220180000 applied and kept and 20261220190000 NOT applied; never production. Each
+call file is many top-level statements sent as one call (one implicit transaction): statement_timeout 45 s, lock_timeout
+3 s, idle_in_transaction_session_timeout 60 s; exactly one main block, ending in an unconditional
+`RAISE EXCEPTION 'CONTROLS-ANSWER <json>'`: nothing persists. The fixture refuses (no answer) unless 20261220180000 is in
+the ledger, 20261220190000 is not, and `_mcp_team_visible` and `can_review_submission` have the bodies T2 pins.
+
+| Order | File | Units (each undone) | Expected |
+|---|---|---|---|
+| 1 | `harness-4276t5-s0-structure.sql` | structure: every mechanism once (the OX growth with SET LOCAL, the base reads, the old body's cost, the migration, every check, a statement on top, the rollback): clean, M_grant_authenticated | 6 to 12 s |
+| 2 | `harness-4276t5-controls-1.sql` | clean, M_status_dropped, M_status_outer_only, M_antijoin_inverted, M_antijoin_wrong_col, M_secdef, M_rb_one_char | 9 to 16 s |
+| 3 | `harness-4276t5-controls-2.sql` | clean, M_not_materialized, M_inner_table (both read per row: about 5 s each) | 14 to 24 s |
+| 4 | `harness-4276t5-controls-3.sql` | clean, M_org_dropped (reads the whole table under row security: plus about 0.1 ms per transaction_submissions row of the database, 7 reads) | 7 to 12 s |
+
+Each call: the main block grows OX to 114 non-uploading rows (2N), then reads the old body's id sets once (BK, MB on OT;
+MB on OX; BX on OT, empty; AG on OT, 4 rows), then runs its units. Per unit: the committed migration (plus the unit's
+statement on top), the catalog facts, the five sets against the base and the S1/S1B, S4/S4U, S3 version chains by name,
+the cost check (the function's buffer hits as mcp_reader: hits(N) < 1,000 and hits(2N) < 3 x hits(N); measured old
+13,177 at N, F1 246 / 475), a second run refusing, the rollback and its restored body. s0 also measures the old body's
+hits at N and 2N: the cost check must fail on them. A unit is skipped (and judged a failure) after 38 s of call time.
+
+Send one call at a time from the repo root, appending each answer to `answers.txt`:
+1. `python3 -I supabase/tests/backlog-4276/gen_t5.py check`.
+2. Send s0; `python3 -I supabase/tests/backlog-4276/gen_t5.py judge answers.txt s0`. **Stop unless it prints `s0: structure OK`.**
+3. Send c1, c2, c3; then `python3 -I supabase/tests/backlog-4276/gen_t5.py judge answers.txt` (exit 0 only when every
+   clean unit is all PASS and every mutation unit is red on its named checks).
+
+Each call is expected to answer with an error (HTTP 400) carrying `CONTROLS-ANSWER`. An HTTP 200 answer means something
+committed: stop and report.
+
+What the calls write, all rolled back (`python3 -I gen_t5.py footprint`): the T2 fixture rows as probe_vis.py cuts them
+(auth.users, users, organizations, organization_plans, organization_members, transaction_submissions,
+submission_checklists, submission_checklist_items, submission_comments, submission_messages, submission_attachments,
+cloud_deals); 113 more transaction_submissions rows in OX, inserted with triggers off by `SET LOCAL
+session_replication_role` statements in the main block only (never `set_config()`, never inside a function). DDL, per
+unit and undone with it: `CREATE OR REPLACE FUNCTION public._mcp_team_visible(uuid)`, its REVOKE / GRANT, the rollback's
+restore and its ledger DELETE (0 rows: the harness applies the migration without its ledger row). Each holds a lock on
+that function until the unit ends.
 
 Reasons and the review that set this condition: the BACKLOG-4276 tracker comments.
