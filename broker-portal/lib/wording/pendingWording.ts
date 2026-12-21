@@ -370,7 +370,7 @@ export const PENDING_WORDING: {
   ai_team_switch_title: {
     id: 'TEAM-S1',
     servedAt: 'components/settings/AiTeamToolsCard.tsx (the card title and the switch label; organization settings, admins only)',
-    text: 'AI team tools for your brokerage',
+    text: 'AI Tools connected',
     approved: false,
   },
   ai_team_switch_line: {
