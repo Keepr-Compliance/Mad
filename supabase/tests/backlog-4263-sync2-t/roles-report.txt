@@ -2,7 +2,7 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS (roles.FRAGMENTS read under their block's role) and the
 # erase harness as composed; owners from the migrations up to 20261220180000
-files 886
+files 890
 statements 1237
 wrong_role 0
 migration_wrong_role 0
@@ -2071,6 +2071,10 @@ input 05d7f18df927ea989f3578005edf033a supabase/tests/backlog-4276/harness-4276t
 input 9faad4420612d59938d98597d661d8cc supabase/tests/backlog-4276/probe-4276t2-a-iso.sql
 input 52d8d655366a852eb9cda96b36f553b5 supabase/tests/backlog-4276/probe-4276t2-b-unit.sql
 input 45fb8aa65211021f3fc0a4ef11d9703a supabase/tests/backlog-4276/probe-4276t2-s0-structure.sql
+input 69f365c7bebb77f2c8db887b5cc09efc supabase/tests/backlog-4276/probe-4276vis-v0-structure.sql
+input f9151c97f71bbeb8a03ee8cd972326d9 supabase/tests/backlog-4276/probe-4276vis-v1-plans.sql
+input ff28617ec96f95f33374ffac7f7cada4 supabase/tests/backlog-4276/probe-4276vis-v2-scaling.sql
+input 34a9a73bf5a9bf63ba5fa7168b2bfa81 supabase/tests/backlog-4276/probe-4276vis-v3-candidates.sql
 input 3b5ebfcfdc2425ee9738fe83ec6cb92b supabase/tests/backlog-4276/rollback-20261220150000.sql
 input 6004f3fa2c4d8602b6cbef4a4a9c4e21 supabase/tests/backlog-4276/rollback-20261220160000.sql
 input 8cde1e344598e9bf7f1a8539bcb06886 supabase/tests/backlog-4276/rollback-20261220170000.sql

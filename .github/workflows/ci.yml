@@ -1519,6 +1519,10 @@ jobs:
               gate "$T/backlog-4276/probe_t2.py" check
               gate "$T/backlog-4276/probe_t2.py" selftest
               negative "$T/backlog-4276/probe_t2.py" selftest --control-green-ok
+              # BACKLOG-4276 _mcp_team_visible measurement: the call files match probe_vis.py; its judge on planted answers
+              gate "$T/backlog-4276/probe_vis.py" check
+              gate "$T/backlog-4276/probe_vis.py" selftest
+              negative "$T/backlog-4276/probe_vis.py" selftest --control-green-ok
               gate "$T/backlog-4276/gen_t3.py" check
               gate "$T/backlog-4276/gen_t3.py" selftest
               gate "$T/backlog-4276/gen_t4.py" check

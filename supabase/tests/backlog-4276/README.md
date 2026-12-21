@@ -50,6 +50,36 @@ What the calls write (`python3 -I probe_t2.py footprint`), all rolled back:
 - Every call applies the migration, which takes an ACCESS EXCLUSIVE lock on `public.mcp_call_log` until its undo.
   For call a that is the length of the call; MCP calls from other sessions on that database wait for it.
 
+## Visible-path measurement (`probe_vis.py` writes four staged calls)
+
+Measures why `_mcp_team_visible` (and the `broker_report_submissions_rows_multi` core, same shape) is slow as mcp_reader.
+For the hosted test database with T1, T2 and T3 APPLIED AND KEPT: no call applies a migration. Each call refuses (the
+fixture stops, no answer) unless 20261220160000 is in the ledger and `_mcp_team_visible`, `rows_multi` and
+`can_review_submission` have the bodies T2 pins. Each call file is many top-level statements sent as one call (one
+implicit transaction) with exactly one main block that ends in an unconditional `RAISE EXCEPTION 'VIS-ANSWER <json>'`;
+statement_timeout 45 s, lock_timeout 3 s. Errors in the measurement code are recorded in the answer (`main_err`).
+
+| Order | File | What it runs | Expected |
+|---|---|---|---|
+| 1 | `probe-4276vis-v0-structure.sql` | structure: every mechanism once on the fixture plus 3 rows per brokerage | 4 to 8 s |
+| 2 | `probe-4276vis-v1-plans.sql` | M1: EXPLAIN (ANALYZE, BUFFERS) of the `_mcp_team_visible` body and the rows_multi core as mcp_reader with the broker's claims, full tree (and the body as postgres); M2: `can_review_submission` over 1,000 calls as mcp_reader and as postgres | 4 to 8 s |
+| 3 | `probe-4276vis-v2-scaling.sql` | M3: body and rows_multi core at N, 2N, 2N with 500 rows in another brokerage, 4N; a stage is skipped when its predicted cost would pass 38 s | 15 to 28 s |
+| 4 | `probe-4276vis-v3-candidates.sql` | M4: original body against F1 (MATERIALIZED CTE, anti-join on it) as a body and as the replaced function, and F2 (SECURITY DEFINER with the review check inside), at N, 2N, 4N; the rows_multi F1 as a plain query; the other brokerage's broker (empty) at N | 12 to 25 s |
+
+Send one call at a time from the repo root, appending each answer to `answers.txt`:
+1. `python3 -I supabase/tests/backlog-4276/probe_vis.py check`.
+2. Send v0; `python3 -I supabase/tests/backlog-4276/probe_vis.py judge answers.txt v0`. **Stop unless it prints `v0: structure OK`.**
+3. Send v1, v2, v3; then `python3 -I supabase/tests/backlog-4276/probe_vis.py judge answers.txt`. It prints the implied policy-call
+   count (body buffer hits / hits per `can_review_submission` call), the fitted exponent, old against F1 time and hits at
+   each N, "quadratic confirmed / not confirmed" and "F1 same rows: yes / no", then the problems (exit 1 on any).
+
+What the calls write, all rolled back: the T2 fixture rows (auth.users, users, organizations, organization_plans,
+organization_members, transaction_submissions, submission_checklists, submission_checklist_items, submission_comments,
+submission_messages, submission_attachments, cloud_deals); more transaction_submissions rows in the two fixture
+brokerages. No product function that writes is called (no consent chain, no tool call). The only DDL is `CREATE OR
+REPLACE FUNCTION public._mcp_team_visible(uuid)` with candidate F1 or F2, each inside a block that is always undone; it
+holds a lock on that function until the block ends.
+
 ### Follow-up: split the T2 harness into smaller call files before any re-send
 
 The T2 controls calls ran 33 to 80 s against the 45 s rule for one call. Before any re-send, split the T2 harness into
