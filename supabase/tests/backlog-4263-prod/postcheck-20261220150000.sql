@@ -192,7 +192,7 @@ checks(id, kind, want, got) AS (
       ('volatility', e.vol, p.provolatile::text),
       ('language', e.lang, (SELECT l.lanname::text FROM pg_catalog.pg_language l WHERE l.oid = p.prolang)),
       ('config', e.config, array_to_string(p.proconfig, ',')),
-      ('returns', e.ret, pg_catalog.format_type(p.prorettype, NULL)),
+      ('returns', e.ret, (SELECT CASE WHEN qe.typnamespace = 'pg_catalog'::regnamespace THEN pg_catalog.format_type(qt.oid, NULL) ELSE pg_catalog.quote_ident(qn.nspname::text) || '.' || pg_catalog.quote_ident(qe.typname::text) || CASE WHEN qe.oid <> qt.oid THEN '[]' ELSE '' END END FROM pg_catalog.pg_type qt JOIN pg_catalog.pg_type qe ON qe.oid = CASE WHEN qt.typcategory = 'A' AND qt.typelem <> 0 THEN qt.typelem ELSE qt.oid END JOIN pg_catalog.pg_namespace qn ON qn.oid = qe.typnamespace WHERE qt.oid = p.prorettype)),
       ('strict', e.strict, p.proisstrict::text),
       ('leakproof', e.leak, p.proleakproof::text),
       ('parallel', e.par, p.proparallel::text)) x(attr, want, got)
@@ -338,7 +338,12 @@ checks(id, kind, want, got) AS (
     FROM (VALUES ('org_ai_settings_audit_org_idx', 'org_ai_settings_audit unique=false (organization_id,changed_at) partial=false')) x(name, want)
   UNION ALL
   SELECT 'function ' || substr(x.sig, 8) || ' result', 'function result', x.want,
-         pg_catalog.pg_get_function_result(pg_catalog.to_regprocedure(x.sig))
+         (SELECT CASE WHEN q.proargmodes @> '{t}'::"char"[]
+                   THEN 'TABLE(' || (SELECT string_agg(pg_catalog.quote_ident(u.nm) || ' ' || (SELECT CASE WHEN qe.typnamespace = 'pg_catalog'::regnamespace THEN pg_catalog.format_type(qt.oid, NULL) ELSE pg_catalog.quote_ident(qn.nspname::text) || '.' || pg_catalog.quote_ident(qe.typname::text) || CASE WHEN qe.oid <> qt.oid THEN '[]' ELSE '' END END FROM pg_catalog.pg_type qt JOIN pg_catalog.pg_type qe ON qe.oid = CASE WHEN qt.typcategory = 'A' AND qt.typelem <> 0 THEN qt.typelem ELSE qt.oid END JOIN pg_catalog.pg_namespace qn ON qn.oid = qe.typnamespace WHERE qt.oid = u.ty), ', ' ORDER BY u.ord)
+                                       FROM unnest(q.proargnames, q.proallargtypes, q.proargmodes) WITH ORDINALITY u(nm, ty, md, ord)
+                                      WHERE u.md = 't') || ')'
+                   ELSE CASE WHEN q.proretset THEN 'SETOF ' ELSE '' END || (SELECT CASE WHEN qe.typnamespace = 'pg_catalog'::regnamespace THEN pg_catalog.format_type(qt.oid, NULL) ELSE pg_catalog.quote_ident(qn.nspname::text) || '.' || pg_catalog.quote_ident(qe.typname::text) || CASE WHEN qe.oid <> qt.oid THEN '[]' ELSE '' END END FROM pg_catalog.pg_type qt JOIN pg_catalog.pg_type qe ON qe.oid = CASE WHEN qt.typcategory = 'A' AND qt.typelem <> 0 THEN qt.typelem ELSE qt.oid END JOIN pg_catalog.pg_namespace qn ON qn.oid = qe.typnamespace WHERE qt.oid = q.prorettype) END
+            FROM pg_catalog.pg_proc q WHERE q.oid = pg_catalog.to_regprocedure(x.sig))
     FROM (VALUES ('public._mcp_team_connect_ok()', 'boolean'),
             ('public._mcp_granted_scope(text)', 'text'),
             ('public.mcp_authorize_begin(text,text,text,text,text,text,text,text,bytea,bytea)', 'jsonb'),
