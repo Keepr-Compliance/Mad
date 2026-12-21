@@ -793,6 +793,11 @@ def wrap_all(answers, sep='\nkt-sql: HTTP 400\n'):
     return sep.join('ERROR: P0001: ' + MARK + ' ' + json.dumps(a) for a in answers.values())
 
 
+# plants that more than one rule would catch: the rule each must fire
+PLANT_RULE = {'set_config of session_replication_role (the v0 failure)': 'set by set_config()',
+              'SET LOCAL session_replication_role inside a function': 'inside a function'}
+
+
 def selftest(green_ok=False):
     good = planted()
     mut = P.mutate
@@ -876,8 +881,10 @@ def selftest(green_ok=False):
             wrong += 1
             continue
         probs = static_problems(base.replace(old, new), 'v2')
-        print(('STATIC RED ' if probs else 'BAD STATIC GREEN ') + f'{name}: ' + (probs[0][:100] if probs else 'no rule fired'))
-        wrong += 0 if probs else 1
+        want = PLANT_RULE.get(name)
+        hit = [p_ for p_ in probs if want in p_] if want else probs
+        print(('STATIC RED ' if hit else 'BAD STATIC GREEN ') + f'{name}: ' + (hit[0][:100] if hit else 'its rule did not fire'))
+        wrong += 0 if hit else 1
     print(f'calls: {", ".join(CALLS)}; stored queries {len(QUERIES)}; candidates {len(DDL)}')
     print('selftest: ' + ('OK' if not wrong else f'{wrong} misjudged'))
     return 1 if wrong else 0
