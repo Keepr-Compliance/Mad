@@ -358,7 +358,8 @@ BEGIN
     ELSE
       EXECUTE 'SELECT count(*) FROM (' || q || ') x' INTO n;
     END IF;
-    ms := pg_temp.fl_ms(t0, clock_timestamp());
+    ms := round((extract(epoch FROM (clock_timestamp() - t0)) * 1000)::numeric, 2);
+    EXECUTE 'RESET ROLE';  -- nothing of the harness (pg_temp) is named while the role is switched
     RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'files read block done';
   EXCEPTION
     WHEN SQLSTATE 'MC000' THEN NULL;

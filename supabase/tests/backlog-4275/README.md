@@ -70,9 +70,22 @@ and fails on any table outside both lists; f0 proves the counter sees an undone 
 | `public.cloud_blob_erase_runs` | the dry claim (f0, f2) and the dry scrub (f2): one run row each, this call's own |
 | `public.cloud_todo_feed_head`, `public.cloud_todo_history` | `cloud_delete_deal`, turning off (f2) |
 | `public.cloud_todo_ops`, `public.cloud_removed_installs`, `public.cloud_off_purges` | turning off (f2) |
+| `public.mcp_connections`, `public.mcp_authorization_requests` | turning off (f2) through `_mcp_disconnect_all_for` (`20261112170000:412`): a DELETE keyed to the fixture user, 0 rows expected |
+| `public.mcp_call_log` | turning off (f2) through `_mcp_disconnect_all_for`: one INSERT, always |
 
-No connection, token or consent table is written: the readers are called as the wrapper calls them (as postgres with
-the user's claims, read-only; the reader runs as its owner `mcp_reader`), so no connection is needed. `mcp_settings`
+Not on either list, and not reached by these calls: `cloud_computer_moves` and `cloud_computer_move_notices`
+(`cloud_claim_install` writes them only when it replaces an active computer; the fixture's first claim does not),
+`cloud_deal_parties` (tombstone kind `party`, not called), `cloud_blob_erase_leases` and the live claim's deletes (live
+branch, not called). The judge fails the call if any of them is written.
+
+No connection is created and no token or consent row is written: the readers are called as the wrapper calls them (as
+postgres with the user's claims, read-only; the reader runs as its owner `mcp_reader`). The only connection-table
+statements are the turn-off's DELETEs on `mcp_connections` and `mcp_authorization_requests` (fixture user, 0 rows
+expected) and its INSERT into `mcp_call_log` (table above).
+
+Two effects survive the rollback (sequences are not transactional): the global `cloud_todo_seq` advances
+(`_cloud_todo_take_seq`, `20261118110000:216`, reached by `cloud_delete_deal` and the turn-off in f2), and the
+`mcp_call_log` identity advances (the turn-off's INSERT). Both leave gaps only; no reader depends on gap-free values. `mcp_settings`
 and `cloud_release_switches` are read, never written (static rule).
 
 ## How to judge
@@ -88,7 +101,8 @@ scenario, and (f0) any failed mechanism. A finding is not a problem: the trap no
 No COMMIT, SAVEPOINT, TRUNCATE, COPY, dblink, `http_*`, `net.`, NOTIFY, LISTEN, `pg_sleep`, `lo_import`; no
 `set_config` of `session_replication_role`; no helper that names it; writes only to the listed tables; every
 UPDATE/DELETE keyed by `pg_temp.`; one main block, no RETURN in it, ending in the unconditional answer RAISE; the three
-timeouts first; no DDL except temporary tables and `pg_temp` functions (no GRANT, REVOKE, ALTER, DROP); no storage API
+timeouts first; no harness temp object (`pg_temp.*`) named while the role is switched (`role_static` of
+`backlog-4271-sw/harness_x3.py`); no DDL except temporary tables and `pg_temp` functions (no GRANT, REVOKE, ALTER, DROP); no storage API
 call; no live erase claim or scrub; no switch or setting changed; each stored query one read-only SELECT.
 
 ## What PR-0 deliberately does not measure

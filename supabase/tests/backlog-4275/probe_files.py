@@ -175,6 +175,15 @@ class _G:
 
 
 _G.TEST_MARKER = TEST_MARKER
+_X3 = _load(os.path.join(_SW, 'harness_x3.py'), 'sw4271_harness_x3')   # role_static: no harness temp object under a switched role
+
+
+def role_problems(text, call):
+    try:
+        _X3.role_static(text, call)
+        return []
+    except AssertionError as e:
+        return [f'{call}: {e}']
 _GUARD_ALL = _SWH.guard(_G, 'the 4275 probe')
 GUARD = _GUARD_ALL[_GUARD_ALL.index('DO $guard4271sw$'):_GUARD_ALL.index('$guard4271sw$;\n') + len('$guard4271sw$;\n')]
 
@@ -342,7 +351,8 @@ BEGIN
     ELSE
       EXECUTE 'SELECT count(*) FROM (' || q || ') x' INTO n;
     END IF;
-    ms := pg_temp.fl_ms(t0, clock_timestamp());
+    ms := round((extract(epoch FROM (clock_timestamp() - t0)) * 1000)::numeric, 2);
+    EXECUTE 'RESET ROLE';  -- nothing of the harness (pg_temp) is named while the role is switched
     RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'files read block done';
   EXCEPTION
     WHEN SQLSTATE 'MC000' THEN NULL;
@@ -771,7 +781,10 @@ PRODUCT_WRITES = {'public.member_addons': 'assign_member_addon (fixture)',
                   'public.cloud_todo_history': 'cloud_delete_deal (_cloud_todo_hist), set_my_cloud_autosave off (f2)',
                   'public.cloud_todo_ops': 'set_my_cloud_autosave off (f2)',
                   'public.cloud_removed_installs': 'set_my_cloud_autosave off (f2)',
-                  'public.cloud_off_purges': 'set_my_cloud_autosave off (f2)'}
+                  'public.cloud_off_purges': 'set_my_cloud_autosave off (f2)',
+                  'public.mcp_call_log': 'set_my_cloud_autosave off -> _mcp_disconnect_all_for (f2): one INSERT',
+                  'public.mcp_connections': 'set_my_cloud_autosave off -> _mcp_disconnect_all_for (f2): DELETE keyed to the fixture user, 0 rows expected',
+                  'public.mcp_authorization_requests': 'set_my_cloud_autosave off -> _mcp_disconnect_all_for (f2): DELETE keyed to the fixture user, 0 rows expected'}
 DB_WRITES = OWN_WRITES | set(PRODUCT_WRITES)
 TABLE = r'((?:auth|public|storage|cron|supabase_migrations)\.[a-z_0-9]+)'
 FORBIDDEN = P.FORBIDDEN + [r'\bNOTIFY\b', r'\bLISTEN\b', r'\bSAVEPOINT\b', r'\bROLLBACK\s+TO\b']
@@ -824,6 +837,7 @@ def static_problems(text, call):
         bad.append(f'{call}: a live erase claim or scrub (it writes rows of other users)')
     if re.search(r'\bcloud_release_switches\b[^;]*\bSET\b|\bmcp_settings\b[^;]*\bSET\b', o, re.I):
         bad.append(f'{call}: a switch or setting changed')
+    bad += role_problems(text, call)
     for k, q in QUERIES.items():
         if text.count(P.dq(q)) != 1 or not STORED_OK.match(q) or re.search(r'\b(INSERT|UPDATE|DELETE|FOR\s+UPDATE|FOR\s+SHARE)\b', q, re.I):
             bad.append(f'{call}: stored query {k} is not one read-only SELECT')
@@ -1143,6 +1157,7 @@ def wrap_all(answers, sep='\nkt-sql: HTTP 400\n'):
 
 
 PLANT_RULE = {'set_config of session_replication_role': 'set by set_config()',
+              'a harness temp object under a switched role': 'harness temp objects named under a switched role',
               'SET LOCAL session_replication_role inside a helper': 'inside a function'}
 
 
@@ -1155,6 +1170,10 @@ def selftest(green_ok=False):
          ['f1', 'meta', 'md5', '_mcp_r_list_deal_messages'], None),
         ('messages_upload off (f0)', mut(good, ['f0', 'meta', 'switches', 'messages_upload'], False), ('f0',), True,
          ['f0', 'meta', 'switches', 'messages_upload'], 'f0: STRUCTURE FAILED'),
+        ('f2 turn-off writes mcp_call_log (listed): clean', mut(good, ['f2', 'writes', 'public.mcp_call_log'], {'ins': 1, 'upd': 0, 'del': 0}), None, False,
+         ['f2', 'writes', 'public.mcp_call_log'], None),
+        ('a write to a table still outside the lists (f2 mcp_tokens)', mut(good, ['f2', 'writes', 'public.mcp_tokens'], {'ins': 1, 'upd': 0, 'del': 0}), None, True,
+         ['f2', 'writes', 'public.mcp_tokens'], None),
         ('a write outside the list (f2)', mut(good, ['f2', 'writes', 'public.mcp_settings'], {'ins': 0, 'upd': 1, 'del': 0}), None, True,
          ['f2', 'writes', 'public.mcp_settings'], None),
         ('the write counter control read 0 (f0)', mut(good, ['f0', 'writes_control'], 0), ('f0',), True, ['f0', 'writes_control'], 'f0: STRUCTURE FAILED'),
@@ -1233,6 +1252,7 @@ def selftest(green_ok=False):
         'a live erase claim': (CLAIM_DRY, CLAIM_DRY.replace('cloud_blob_erase_claim(true', 'cloud_blob_erase_claim(false')),
         'a RETURN in the main block': (tail, "  RETURN;\n" + tail),
         'the answer RAISE made a NOTICE': (tail, tail.replace('RAISE EXCEPTION', 'RAISE NOTICE')),
+        'a harness temp object under a switched role': ("    EXECUTE 'RESET ROLE';  -- nothing of the harness", "    PERFORM pg_temp.fl_ms(t0, t0);\n    EXECUTE 'RESET ROLE';  -- nothing of the harness"),
         'statement_timeout 90s': (f"SET LOCAL statement_timeout = '{TIMEOUT}';", "SET LOCAL statement_timeout = '90s';"),
         'a stored query that writes': (P.dq(QUERIES['claim_e']), P.dq(QUERIES['claim_e'] + ' FOR UPDATE OF b SKIP LOCKED')),
     }
