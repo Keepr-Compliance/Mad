@@ -1,27 +1,33 @@
 #!/usr/bin/env python3
-"""BACKLOG-4276 T2: one rolled-back timing probe for migration 20261220160000 (team readers). WRITTEN, NOT SENT.
+"""BACKLOG-4276 T2: rolled-back timing probe for migration 20261220160000 (team readers), as three staged calls.
+WRITTEN, NOT SENT.
 
-The T2 controls calls ran green but each unit took about 10 s. This probe measures where a unit's time goes; it judges
-nothing about the readers' answers beyond "the call answered ok". It is one call, one transaction, ending in
-RAISE EXCEPTION 'PROBE-ANSWER <json>', so nothing it does persists.
+The T2 controls calls ran green but each unit took about 10 s. The probe measures where a unit's time goes; it judges
+nothing about the readers' answers beyond "the call answered as expected". Each call is one transaction of its own:
+its own fixtures (the harness's, imported from harness_t2, not retyped), statement_timeout 45 s, and a main DO block
+that ends in an unconditional RAISE EXCEPTION 'PROBE-ANSWER <json>', so nothing persists. A runtime error in the
+probe's own code is caught and recorded in the answer (main_err); a timeout is not caught (the call aborts, no answer).
 
-Inside, after the harness's own helpers, statement store and fixtures (imported from harness_t2, not retyped):
-  E1  the clean unit exactly as the controls calls run it (pg_temp.u_clean, same text), timed as a whole, then the undo
-  E2  an instrumented copy of the same unit: one clock stamp before every statement (the unit's text is unchanged
-      otherwise; check asserts that stripping the stamps gives back the harness text byte for byte)
-  iso in one block that undoes itself: the migration applied statement by statement (timed); cold and warm calls of the
-      five team readers, _mcp_team_org, _mcp_team_visible (as mcp_reader and as postgres), the public mcp_team_* tools
-      through the harness's own entry path (pg_temp.tt), the Reports row function and the harness helpers; EXPLAIN
-      (ANALYZE, BUFFERS, FORMAT JSON) of the core queries of the three slowest targets, trimmed; the rollback while
-      call-log rows name team tools (undone), then the call-log rows of this call deleted and the full rollback
+Send order: s0, then a, then b. Stop if s0 is not OK.
+  s0  probe-4276t2-s0-structure.sql  every mechanism once with minimal work: the migration applied statement by
+      statement, 3 targets (tool path, reader path, reader under SET ROLE mcp_reader) with one warm call each and the
+      expected-value check, EXPLAIN of all 8 extracted core queries (plans not kept), a small stamped function built by
+      the same instrumentation as the unit, both rollbacks, the answer assembly. The stamped clean unit is created
+      (compiled) but not run. Expected 3 to 8 s.
+  a   probe-4276t2-a-iso.sql  the migration applied statement by statement; 22 targets cold + warm (up to 20 warm calls
+      within 300 ms each); EXPLAIN of the three slowest core queries; the rollback with the call-log rows kept (undone),
+      then the full rollback. Deadlines 28 / 32 / 35 s from the call's start. Expected 15 to 25 s.
+  b   probe-4276t2-b-unit.sql  the clean unit with a stamp before every statement, run cold, its undo timed; then the
+      unstamped clean unit (warm) only if the call is still under 16 s. Expected 12 to 25 s.
 
-  python3 -I probe_t2.py                 write supabase/tests/backlog-4276/probe-4276t2-timing.sql
-  python3 -I probe_t2.py check           the file equals what this writes; the probe's static rules
-  python3 -I probe_t2.py footprint       what the probe writes, by statement
-  python3 -I probe_t2.py judge <answer>  the breakdown in plain lines, then the problems; exit 1 on any problem
-  python3 -I probe_t2.py summary <answer> the breakdown only (exit 0 when an answer was read)
-  python3 -I probe_t2.py selftest [--control-green-ok]   planted answers and planted static texts (the flag inverts one
-                                                         case: the run must then exit 1)
+  python3 -I probe_t2.py                 write the three call files
+  python3 -I probe_t2.py check           the files equal what this writes; the static rules
+  python3 -I probe_t2.py footprint       what the calls write
+  python3 -I probe_t2.py judge <answers> [s0|a|b ...]   the breakdown, then the problems (default: all three calls
+                                                         expected; answers may be concatenated in one file); exit 1 on any
+  python3 -I probe_t2.py summary <answers>              the breakdown only
+  python3 -I probe_t2.py selftest [--control-green-ok]  planted answers and planted texts (the flag inverts one case: the
+                                                         run must then exit 1)
 """
 import json
 import os
@@ -34,23 +40,31 @@ import gen_t2 as g  # noqa: E402
 import harness_t2 as H  # noqa: E402
 
 REL = g.REL
-PROBE = f'{REL}/probe-4276t2-timing.sql'
+CALLS = ['s0', 'a', 'b']
+PATHS = {'s0': f'{REL}/probe-4276t2-s0-structure.sql', 'a': f'{REL}/probe-4276t2-a-iso.sql', 'b': f'{REL}/probe-4276t2-b-unit.sql'}
+EXPECTED_S = {'s0': '3 to 8', 'a': '15 to 25', 'b': '12 to 25'}
 MARK = 'PROBE-ANSWER'
+TIMEOUT = '45s'
 WARM_N = 20
-TARGET_BUDGET_MS = 800
-DEADLINE_TARGETS_S = 48
-DEADLINE_EXPLAIN_S = 53
-DEADLINE_ROLLBACK_S = 56
+TARGET_BUDGET_MS = 300
+DEADLINE_TARGETS_S = 28
+DEADLINE_EXPLAIN_S = 32
+DEADLINE_ROLLBACK_S = 35
+E1_START_MAX_S = 16
+S0_TARGETS = ['tool_list_submissions', 'r_team_submissions', 'team_visible_as_reader']
 
-HEAD = (f"-- (generated by {REL}/probe_t2.py; do not hand-edit). One call. Ends in RAISE: the transaction rolls back, nothing persists.\n"
-        "-- A call that answers HTTP 200 COMMITTED: stop and report.\n"
-        f"-- T2 timing probe for migration {g.V} (md5 {g.MIG_MD5}). Needs: 20261220150000 applied, {g.V} not applied.\n"
-        "-- Answer: ERROR P0001 PROBE-ANSWER <json>; read it with: python3 -I probe_t2.py judge <saved answer>\n"
-        "SET LOCAL statement_timeout = '90s';\n"
-        "SET LOCAL lock_timeout = '3s';\n"
-        "SET LOCAL idle_in_transaction_session_timeout = '60s';\n"
-        "CREATE TEMP TABLE t_probe (k text PRIMARY KEY, v numeric) ON COMMIT DROP;\n"
-        "INSERT INTO pg_temp.t_probe (k, v) VALUES ('t_start', extract(epoch FROM clock_timestamp()));\n")
+
+def head(call):
+    return (f"-- (generated by {REL}/probe_t2.py; do not hand-edit). One call. Ends in RAISE: the transaction rolls back, nothing persists.\n"
+            "-- A call that answers HTTP 200 COMMITTED: stop and report.\n"
+            f"-- T2 timing probe, call {call} (send order s0, a, b; stop if s0 is not OK), migration {g.V} (md5 {g.MIG_MD5}).\n"
+            f"-- Needs: 20261220150000 applied, {g.V} not applied. Expected {EXPECTED_S[call]} s.\n"
+            "-- Answer: ERROR P0001 PROBE-ANSWER <json>; read it with: python3 -I probe_t2.py judge <saved answers>\n"
+            f"SET LOCAL statement_timeout = '{TIMEOUT}';\n"
+            "SET LOCAL lock_timeout = '3s';\n"
+            "SET LOCAL idle_in_transaction_session_timeout = '60s';\n"
+            "CREATE TEMP TABLE t_probe (k text PRIMARY KEY, v numeric) ON COMMIT DROP;\n"
+            "INSERT INTO pg_temp.t_probe (k, v) VALUES ('t_start', extract(epoch FROM clock_timestamp()));\n")
 
 
 def sane(s, n=48):
@@ -58,10 +72,12 @@ def sane(s, n=48):
     return re.sub(r'[^A-Za-z0-9_ :/,()-]', '', s.strip().replace('public.', '').replace('.', ' '))[:n]
 
 
-# ------------------------------------------------------------------------------------------------ E2: the stamps
+# ------------------------------------------------------------------------------------------------ the stamps
 UNIT = H.unit_fn(g, 'u_clean', 'rb')
 STMT_START = re.compile(r'^( {2}| {4})(?=\S)')
 NOT_STMT = re.compile(r'^\s*(EXCEPTION|END|ELSE|ELSIF|WHEN)\b')
+RETURN_STAMPED = ("RETURN res || jsonb_build_object('@stamps', tm || jsonb_build_array(jsonb_build_array(-1, 'end', 'end', "
+                  "extract(epoch FROM clock_timestamp()))));")
 
 
 def kind_of(line):
@@ -86,14 +102,14 @@ def kind_of(line):
     return 'stmt:' + sane(line, 32)
 
 
-def instrument(unit):
-    """the clean unit with a stamp before every statement; returns (text, stamp list [(i, section, kind)])"""
+def instrument(unit, src, dst):
+    """unit (CREATE FUNCTION pg_temp.<src>()) with a stamp before every statement, renamed <dst>; (text, stamps)"""
     lines = unit.split('\n')
-    assert lines[0] == 'CREATE FUNCTION pg_temp.u_clean() RETURNS jsonb LANGUAGE plpgsql AS $h$', lines[0]
+    assert lines[0] == f'CREATE FUNCTION pg_temp.{src}() RETURNS jsonb LANGUAGE plpgsql AS $h$', lines[0]
     begin = lines.index('BEGIN')
     end = len(lines) - 1 - lines[::-1].index('END $h$;')
     out = lines[:begin] + ["  tm jsonb := '[]';", 'BEGIN']
-    out[0] = out[0].replace('pg_temp.u_clean()', 'pg_temp.u_clean_timed()')
+    out[0] = out[0].replace(f'pg_temp.{src}()', f'pg_temp.{dst}()')
     stamps, section, prev = [], 'start', 'BEGIN'
     for line in lines[begin + 1:end]:
         if line.startswith('  -- '):
@@ -111,20 +127,29 @@ def instrument(unit):
     return '\n'.join(out), stamps
 
 
-RETURN_STAMPED = ("RETURN res || jsonb_build_object('@stamps', tm || jsonb_build_array(jsonb_build_array(-1, 'end', 'end', "
-                  "extract(epoch FROM clock_timestamp()))));")
-UNIT_TIMED, STAMPS = instrument(UNIT)
-
-
-def uninstrument(text):
+def uninstrument(text, src, dst):
     t = re.sub(r"\n {2,4}tm := tm \|\| jsonb_build_array\(jsonb_build_array\(\d+, '[^']*', '[^']*', extract\(epoch FROM clock_timestamp\(\)\)\)\);", '', text)
     return (t.replace("\n  tm jsonb := '[]';", '').replace(RETURN_STAMPED, 'RETURN res;')
-            .replace('pg_temp.u_clean_timed()', 'pg_temp.u_clean()'))
+            .replace(f'pg_temp.{dst}()', f'pg_temp.{src}()'))
+
+
+UNIT_TIMED, STAMPS = instrument(UNIT, 'u_clean', 'u_clean_timed')
+# s0: a small function through the same instrumentation (harness helpers only; nothing the migration adds)
+MINI = ("CREATE FUNCTION pg_temp.u_mini() RETURNS jsonb LANGUAGE plpgsql AS $h$\n"
+        "DECLARE res jsonb := '{}'; s0 text;\n"
+        "BEGIN\n"
+        "  -- mini: the stamp mechanism\n"
+        "  PERFORM pg_temp.clear();\n"
+        "  s0 := pg_temp.snap();\n"
+        "  res := res || jsonb_build_object('snap_len', length(s0));\n"
+        "  RETURN res;\n"
+        "END $h$;\n")
+MINI_TIMED, MINI_STAMPS = instrument(MINI, 'u_mini', 'u_mini_timed')
 
 
 def stamp_problems(unit, timed, stamps):
     bad = []
-    if uninstrument(timed) != unit:
+    if uninstrument(timed, 'u_clean', 'u_clean_timed') != unit:
         bad.append('the instrumented unit, stamps removed, is not the harness clean unit byte for byte')
     kinds = [k for _, _, k in stamps]
     want = {'run': 7, 'tt': H.check_body(g).count('pg_temp.tt('), 'tt_raw': 1, 'rows_multi': 2}
@@ -134,6 +159,8 @@ def stamp_problems(unit, timed, stamps):
         bad.append(f'stamped statements {got}, expected {want} (a run/tt/rows_multi statement has no stamp of its own)')
     if timed.count(RETURN_STAMPED) != 2:
         bad.append(f'{timed.count(RETURN_STAMPED)} stamped RETURNs, expected 2')
+    if uninstrument(MINI_TIMED, 'u_mini', 'u_mini_timed') != MINI or len(MINI_STAMPS) != 4:
+        bad.append('the s0 stamped function is not the mini function plus 4 stamps')
     return bad
 
 
@@ -351,8 +378,9 @@ BEGIN
   END IF;
   RETURN o;
 END $h$;
--- EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) of q as role rl with BK's claims, read-only, in a block that is always undone
-CREATE FUNCTION pg_temp.p_explain(q text, uid uuid, rl text) RETURNS jsonb LANGUAGE plpgsql AS $h$
+-- EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) of q as role rl with BK's claims, read-only, in a block that is always undone;
+-- keep false: the top node only (s0, the structure call)
+CREATE FUNCTION pg_temp.p_explain(q text, uid uuid, rl text, keep boolean) RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE j text; p jsonb; err text; t0 timestamptz := clock_timestamp(); ms numeric; o jsonb;
 BEGIN
   BEGIN
@@ -372,7 +400,7 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'err', coalesce(err, 'no plan'), 'wall_ms', ms);
   END IF;
   p := j::jsonb -> 0;
-  o := pg_temp.p_trim(p -> 'Plan', 0, 12);
+  o := pg_temp.p_trim(p -> 'Plan', 0, CASE WHEN keep THEN 12 ELSE 0 END);
   IF octet_length(o::text) > 12000 THEN
     o := pg_temp.p_trim(p -> 'Plan', 0, 5);
   END IF;
@@ -381,83 +409,62 @@ BEGIN
   END IF;
   RETURN jsonb_build_object('ok', true, 'wall_ms', ms, 'planning_ms', p -> 'Planning Time', 'execution_ms', p -> 'Execution Time', 'plan', o);
 END $h$;
+-- the placeholders of a stored target / EXPLAIN text, as literals resolved before any role switch
+CREATE FUNCTION pg_temp.p_subst(q text, ot text, s1b text, sbig text, bk uuid) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $h$
+BEGIN
+  RETURN replace(replace(replace(replace(replace(q, '{{ORG}}', quote_literal(ot) || '::uuid'), '{{S1B}}', quote_literal(s1b) || '::uuid'),
+                 '{{SBIG}}', quote_literal(sbig) || '::uuid'), '{{BK}}', quote_literal(bk::text) || '::uuid'), '{{ORG_TXT}}', quote_literal(ot));
+END $h$;
 """
 
 
-def main_block():
-    return f"""DO $probe$
-DECLARE
-  ans jsonb; meta jsonb; started numeric; fx0 numeric; fx1 numeric; ta timestamptz; tb timestamptz; tc timestamptz;
-  r jsonb; err text; ot text; bk uuid; s1b text; sbig text; mig text[]; rb text[]; tg record; q text; okx text;
-  iso jsonb := '{{}}'; tgs jsonb := '{{}}'; xs jsonb := '{{}}'; rbk jsonb; td timestamptz;
-BEGIN
-  SELECT v INTO started FROM pg_temp.t_probe WHERE k = 't_start';
+
+DECLARE_MAIN = """DECLARE
+  ans jsonb := '{}'; meta jsonb := jsonb_build_object('call', '%(call)s'); main_err text; fin text; started numeric; fx0 numeric; fx1 numeric;
+  ta timestamptz; tb timestamptz; tc timestamptz; td timestamptz; r jsonb; err text; ot text; bk uuid; s1b text; sbig text;
+  mig text[]; rb text[]; tg record; q text; iso jsonb := '{}'; tgs jsonb := '{}'; xs jsonb := '{}'; rbk jsonb;
+"""
+
+PRELUDE = """  SELECT v INTO started FROM pg_temp.t_probe WHERE k = 't_start';
   SELECT v INTO fx0 FROM pg_temp.t_probe WHERE k = 't_fx0';
   SELECT v INTO fx1 FROM pg_temp.t_probe WHERE k = 't_fx1';
-  meta := jsonb_build_object('probe', '4276t2-timing', 'migration_md5', '{g.MIG_MD5}', 'rollback_md5', '{g.md5(g.ROLLBACK)}',
-    'unit_md5', '{g.md5(UNIT)}', 'warm_n', {WARM_N}, 'target_budget_ms', {TARGET_BUDGET_MS},
+  meta := meta || jsonb_build_object('probe', '4276t2-timing', 'migration_md5', '%(mig_md5)s', 'rollback_md5', '%(rb_md5)s',
+    'unit_md5', '%(unit_md5)s', 'warm_n', %(warm_n)s, 'target_budget_ms', %(budget)s,
     'setup_ms', round((fx0 - started) * 1000, 2), 'fixture_ms', round((fx1 - fx0) * 1000, 2),
     'block_start_s', round(pg_temp.p_now() - started, 3));
-  -- E1: the clean unit as the controls calls run it, then its undo
-  r := NULL; err := NULL; tb := NULL;
-  ta := clock_timestamp();
-  BEGIN
-    r := pg_temp.u_clean();
-    tb := clock_timestamp();
-    RAISE EXCEPTION 'undo-unit';
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM <> 'undo-unit' THEN err := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
-  END;
-  tc := clock_timestamp();
-  ans := jsonb_build_object('clean_plain', jsonb_build_object('ms_total', pg_temp.p_ms(ta, tc), 'ms_fn', pg_temp.p_ms(ta, tb),
-    'ms_undo', pg_temp.p_ms(tb, tc), 'err', err, 'checks', r));
-  -- E2: the same unit with a stamp before every statement
-  r := NULL; err := NULL; tb := NULL;
-  ta := clock_timestamp();
-  BEGIN
-    r := pg_temp.u_clean_timed();
-    tb := clock_timestamp();
-    RAISE EXCEPTION 'undo-unit';
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM <> 'undo-unit' THEN err := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
-  END;
-  tc := clock_timestamp();
-  ans := ans || jsonb_build_object('clean_timed', jsonb_build_object('ms_total', pg_temp.p_ms(ta, tc), 'ms_fn', pg_temp.p_ms(ta, tb),
-    'ms_undo', pg_temp.p_ms(tb, tc), 'start_epoch', extract(epoch FROM ta), 'err', err, 'checks', r - '@stamps', 'stamps', r -> '@stamps'));
-  -- iso: values resolved before any role switch
+  -- values resolved before any role switch
   ot := pg_temp.s('OT'); bk := pg_temp.f('BK'); s1b := pg_temp.s('S1B'); sbig := pg_temp.s('SBIG');
   SELECT v INTO mig FROM pg_temp.t_sql WHERE k = 'mig';
   SELECT v INTO rb FROM pg_temp.t_sql WHERE k = 'rb';
+"""
+
+
+def iso_block(target_where, n, budget, explain_select, keep_plan, d_t, d_x, d_r):
+    return f"""  -- iso: in one block that undoes itself
   tb := NULL;
   ta := clock_timestamp();
   BEGIN
     r := pg_temp.p_stmts(mig);
     iso := jsonb_build_object('apply', r);
     IF r ->> 'ok' = 'true' THEN
-      FOR tg IN SELECT * FROM pg_temp.t_probe_t ORDER BY ord LOOP
-        IF pg_temp.p_now() - started > {DEADLINE_TARGETS_S} THEN
+      FOR tg IN SELECT * FROM pg_temp.t_probe_t WHERE {target_where} ORDER BY ord LOOP
+        IF pg_temp.p_now() - started > {d_t} THEN
           tgs := tgs || jsonb_build_object(tg.k, jsonb_build_object('kind', tg.kind, 'skipped', true, 'ok', false));
           CONTINUE;
         END IF;
-        q := replace(replace(replace(replace(tg.q, '{{{{ORG}}}}', quote_literal(ot) || '::uuid'), '{{{{S1B}}}}', quote_literal(s1b) || '::uuid'),
-                     '{{{{SBIG}}}}', quote_literal(sbig) || '::uuid'), '{{{{BK}}}}', quote_literal(bk::text) || '::uuid');
-        okx := replace(tg.okx, '{{{{ORG_TXT}}}}', quote_literal(ot));
-        tgs := tgs || jsonb_build_object(tg.k, pg_temp.p_time(q, okx, bk, tg.ro, tg.rl, {WARM_N}, {TARGET_BUDGET_MS})
+        tgs := tgs || jsonb_build_object(tg.k, pg_temp.p_time(pg_temp.p_subst(tg.q, ot, s1b, sbig, bk), pg_temp.p_subst(tg.okx, ot, s1b, sbig, bk),
+                                                               bk, tg.ro, tg.rl, {n}, {budget})
                                                || jsonb_build_object('kind', tg.kind, 'ro', tg.ro, 'role', tg.rl));
       END LOOP;
-      -- EXPLAIN of the three slowest targets that have a core query
-      FOR tg IN SELECT x.k, x.target, x.q FROM pg_temp.t_probe_x x
-                 ORDER BY coalesce((tgs #>> ARRAY[x.target, 'warm_mean_ms'])::numeric, (tgs #>> ARRAY[x.target, 'cold_ms'])::numeric, -1) DESC, x.k
-                 LIMIT 3 LOOP
-        IF pg_temp.p_now() - started > {DEADLINE_EXPLAIN_S} THEN
+      FOR tg IN {explain_select} LOOP
+        IF pg_temp.p_now() - started > {d_x} THEN
           xs := xs || jsonb_build_object(tg.k, jsonb_build_object('target', tg.target, 'skipped', true, 'ok', false));
           CONTINUE;
         END IF;
-        q := replace(replace(replace(replace(tg.q, '{{{{ORG}}}}', quote_literal(ot) || '::uuid'), '{{{{S1B}}}}', quote_literal(s1b) || '::uuid'),
-                     '{{{{SBIG}}}}', quote_literal(sbig) || '::uuid'), '{{{{BK}}}}', quote_literal(bk::text) || '::uuid');
-        xs := xs || jsonb_build_object(tg.k, pg_temp.p_explain(q, bk, 'mcp_reader') || jsonb_build_object('target', tg.target));
+        xs := xs || jsonb_build_object(tg.k, pg_temp.p_explain(pg_temp.p_subst(tg.q, ot, s1b, sbig, bk), bk, 'mcp_reader', {keep_plan})
+                                             || jsonb_build_object('target', tg.target));
       END LOOP;
-      IF pg_temp.p_now() - started > {DEADLINE_ROLLBACK_S} THEN
+      IF pg_temp.p_now() - started > {d_r} THEN
         iso := iso || jsonb_build_object('rb_keep', jsonb_build_object('skipped', true, 'ok', false), 'rb_full', jsonb_build_object('skipped', true, 'ok', false));
       ELSE
         -- the rollback while call-log rows of this call name team tools (the kept-log branch), then undone
@@ -483,21 +490,83 @@ BEGIN
     IF SQLERRM <> 'undo-iso' THEN iso := iso || jsonb_build_object('err', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
   END;
   tc := clock_timestamp();
-  ans := ans || jsonb_build_object('iso', iso || jsonb_build_object('targets', tgs, 'explain', xs, 'ms_block', pg_temp.p_ms(ta, tb),
-                                                                     'ms_undo', pg_temp.p_ms(tb, tc)));
-  ans := jsonb_build_object('meta', meta || jsonb_build_object('total_s', round(pg_temp.p_now() - started, 3))) || ans;
-  RAISE EXCEPTION '{MARK} %', ans::text;
-END
-$probe$;
 """
 
 
-def probe_text():
-    return (HEAD + H.HELPERS + PROBE_HELPERS + H.sql_store(g, {'rb': g.ROLLBACK}) + tables_sql()
-            + "INSERT INTO pg_temp.t_probe (k, v) VALUES ('t_fx0', extract(epoch FROM clock_timestamp()));\n"
-            + H.FIXTURES
-            + "INSERT INTO pg_temp.t_probe (k, v) VALUES ('t_fx1', extract(epoch FROM clock_timestamp()));\n"
-            + UNIT + UNIT_TIMED + main_block())
+def unit_run(fn, key):
+    return f"""  r := NULL; err := NULL; tb := NULL;
+  ta := clock_timestamp();
+  BEGIN
+    r := pg_temp.{fn}();
+    tb := clock_timestamp();
+    RAISE EXCEPTION 'undo-unit';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM <> 'undo-unit' THEN err := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300); END IF;
+  END;
+  tc := clock_timestamp();
+  ans := ans || jsonb_build_object('{key}', jsonb_build_object('ms_total', pg_temp.p_ms(ta, tc), 'ms_fn', pg_temp.p_ms(ta, tb),
+    'ms_undo', pg_temp.p_ms(tb, tc), 'start_s', round(extract(epoch FROM ta) - started, 3), 'err', err, 'checks', r - '@stamps', 'stamps', r -> '@stamps'));
+"""
+
+
+ISO_TAIL = """  ans := ans || jsonb_build_object('iso', iso || jsonb_build_object('targets', tgs, 'explain', xs, 'ms_block', pg_temp.p_ms(ta, tb),
+                                                                     'ms_undo', pg_temp.p_ms(tb, tc)));
+"""
+
+EXPLAIN_ALL = "SELECT x.k, x.target, x.q FROM pg_temp.t_probe_x x ORDER BY x.k"
+EXPLAIN_TOP3 = ("SELECT x.k, x.target, x.q FROM pg_temp.t_probe_x x\n"
+                "                 ORDER BY coalesce((tgs #>> ARRAY[x.target, 'warm_mean_ms'])::numeric, (tgs #>> ARRAY[x.target, 'cold_ms'])::numeric, -1) DESC, x.k\n"
+                "                 LIMIT 3")
+
+
+def body(call):
+    if call == 's0':
+        keys = ', '.join(f"'{k}'" for k in S0_TARGETS)
+        return ("  -- s0: the stamp mechanism on a small function; the stamped clean unit exists (compiled at CREATE)\n"
+                "  ans := ans || jsonb_build_object('timed_unit_created', to_regprocedure('pg_temp.u_clean_timed()') IS NOT NULL);\n"
+                + unit_run('u_mini_timed', 'mini')
+                + iso_block(f'k = ANY (ARRAY[{keys}])', 1, 1000, EXPLAIN_ALL, 'false', DEADLINE_TARGETS_S, DEADLINE_EXPLAIN_S, DEADLINE_ROLLBACK_S)
+                + ISO_TAIL)
+    if call == 'a':
+        return (iso_block('true', WARM_N, TARGET_BUDGET_MS, EXPLAIN_TOP3, 'true', DEADLINE_TARGETS_S, DEADLINE_EXPLAIN_S, DEADLINE_ROLLBACK_S)
+                + ISO_TAIL)
+    return ("  -- E2: the clean unit with a stamp before every statement, cold\n" + unit_run('u_clean_timed', 'clean_timed')
+            + f"  -- E1: the clean unit as the controls run it (warm), only while the call is under {E1_START_MAX_S} s\n"
+            + f"  IF pg_temp.p_now() - started < {E1_START_MAX_S} THEN\n"
+            + '\n'.join('  ' + l if l else l for l in unit_run('u_clean', 'clean_plain').rstrip('\n').split('\n')) + '\n'
+            + "  ELSE\n    ans := ans || jsonb_build_object('clean_plain', jsonb_build_object('skipped', true));\n  END IF;\n")
+
+
+def main_block(call):
+    sub = {'call': call, 'mig_md5': g.MIG_MD5, 'rb_md5': g.md5(g.ROLLBACK), 'unit_md5': g.md5(UNIT),
+           'warm_n': WARM_N if call == 'a' else 1, 'budget': TARGET_BUDGET_MS if call == 'a' else 1000}
+    return ("DO $probe$\n" + DECLARE_MAIN % sub + "BEGIN\n"
+            "  -- the probe's own code runs in a block whose error is recorded (main_err); a timeout is not caught\n"
+            "  BEGIN\n"
+            + '\n'.join('  ' + l if l else l for l in (PRELUDE % sub + body(call)).rstrip('\n').split('\n')) + '\n'
+            + "  EXCEPTION WHEN OTHERS THEN\n"
+            "    main_err := 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300);\n"
+            "  END;\n"
+            "  BEGIN\n"
+            "    fin := (jsonb_build_object('meta', coalesce(meta, '{}'::jsonb) || jsonb_build_object('total_s', round(extract(epoch FROM clock_timestamp()) - started, 3)),\n"
+            "                               'main_err', main_err) || coalesce(ans, '{}'::jsonb))::text;\n"
+            "  EXCEPTION WHEN OTHERS THEN\n"
+            f"    fin := jsonb_build_object('meta', jsonb_build_object('call', '{call}'), 'main_err', 'answer assembly: ' || SQLERRM)::text;\n"
+            "  END;\n"
+            f"  RAISE EXCEPTION '{MARK} %', fin;\n"
+            "END\n$probe$;\n")
+
+
+def probe_text(call):
+    fx = ("INSERT INTO pg_temp.t_probe (k, v) VALUES ('t_fx0', extract(epoch FROM clock_timestamp()));\n"
+          + H.FIXTURES
+          + "INSERT INTO pg_temp.t_probe (k, v) VALUES ('t_fx1', extract(epoch FROM clock_timestamp()));\n")
+    fns = {'s0': UNIT_TIMED + MINI + MINI_TIMED, 'a': '', 'b': UNIT + UNIT_TIMED}[call]
+    return head(call) + H.HELPERS + PROBE_HELPERS + H.sql_store(g, {'rb': g.ROLLBACK}) + tables_sql() + fx + fns + main_block(call)
+
+
+def probe_texts():
+    return {c: probe_text(c) for c in CALLS}
 
 
 # ------------------------------------------------------------------------------------------------ static rules
@@ -507,77 +576,102 @@ ALLOWED_WRITES = {'auth.users', 'public.users', 'public.organizations', 'public.
                   'public.org_ai_settings', 'public.transaction_submissions', 'public.submission_messages', 'public.submission_attachments',
                   'public.submission_comments', 'public.submission_checklists', 'public.submission_checklist_items',
                   'supabase_migrations.schema_migrations'}
+ANSWER_END = f"  RAISE EXCEPTION '{MARK} %', fin;\nEND\n$probe$;"
 
 
 def own(text):
-    """the probe's own text: the stored migration / rollback arrays and the stored target / EXPLAIN strings removed"""
+    """the call's own text: the stored migration / rollback arrays and the stored target / EXPLAIN strings removed"""
     return re.sub(r'(\$q\$).*?\1', "''", H.harness_own(text), flags=re.S)
 
 
-def static_problems(text):
+def static_problems(text, call):
     bad = []
     o = own(text)
     for p in FORBIDDEN:
         if re.search(p, o, re.I):
-            bad.append(f'forbidden in the probe: {p}')
+            bad.append(f'{call}: forbidden: {p}')
     if 'COMMIT' in re.sub(r'ON COMMIT DROP|COMMITTED', '', o):
-        bad.append('COMMIT in the probe')
-    if not o.rstrip().endswith('$probe$;') or f"RAISE EXCEPTION '{MARK} %'" not in o:
-        bad.append('the probe does not end in the answer RAISE')
-    first = '\n'.join(o.split('\n')[:8])
-    if "SET LOCAL statement_timeout = '90s';" not in first or "SET LOCAL lock_timeout = '3s';" not in first:
-        bad.append('statement_timeout 90s / lock_timeout 3s not set first')
+        bad.append(f'{call}: COMMIT')
+    if not o.rstrip().endswith(ANSWER_END):
+        bad.append(f'{call}: the main block does not end in the unconditional answer RAISE')
+    mb = o[o.rfind('DO $probe$'):]
+    if re.search(r'^\s*RETURN\b', mb, re.M) or o.count('DO $probe$') != 1:
+        bad.append(f'{call}: the main block has a RETURN, or there is not exactly one main block (a path ending without the answer)')
+    first = '\n'.join(o.split('\n')[:10])
+    if f"SET LOCAL statement_timeout = '{TIMEOUT}';" not in first or "SET LOCAL lock_timeout = '3s';" not in first:
+        bad.append(f'{call}: statement_timeout {TIMEOUT} / lock_timeout 3s not set first')
     for m in re.finditer(r'\b(UPDATE|DELETE FROM)\s+' + H.TABLE + r'([^;]*);', o):
         w = re.search(r'\bWHERE\b(.*)$', m.group(3), re.S)
         cond = w.group(1) if w else ''
         if not (re.fullmatch(r'\s*id\s*', cond) or 'pg_temp.' in cond):
-            bad.append(f'not keyed to the settings row or to rows of this call: {m.group(0)[:120]!r}')
+            bad.append(f'{call}: not keyed to the settings row or to rows of this call: {m.group(0)[:120]!r}')
     for m in re.finditer(r'\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+' + H.TABLE, o):
         if m.group(1) not in ALLOWED_WRITES:
-            bad.append(f'writes {m.group(1)}, outside the T2 controls footprint')
+            bad.append(f'{call}: writes {m.group(1)}, outside the T2 controls footprint')
     if text.count(f"('mig', {H.arr(H.statements(g.MIGRATION), '$m$')})") != 1:
-        bad.append('the stored migration is not the committed one')
-    if text.count(UNIT) != 1:
-        bad.append('the clean unit is not the harness text')
-    bad += stamp_problems(UNIT, UNIT_TIMED, STAMPS)
+        bad.append(f'{call}: the stored migration is not the committed one')
+    want_unit = {'s0': 0, 'a': 0, 'b': 1}[call]
+    if text.count(UNIT) != want_unit or text.count(UNIT_TIMED) != (0 if call == 'a' else 1):
+        bad.append(f'{call}: the clean unit / stamped unit is not the expected text')
     return bad
 
 
+def all_static(texts):
+    bad = []
+    for c, t in texts.items():
+        bad += static_problems(t, c)
+    return bad + stamp_problems(UNIT, UNIT_TIMED, STAMPS)
+
+
 def footprint():
-    o = own(probe_text())
-    ins = sorted({m.group(1) for m in re.finditer(r'\bINSERT\s+INTO\s+' + H.TABLE, o)})
-    upd = sorted({m.group(1) for m in re.finditer(r'(?<!DO )\bUPDATE\s+' + H.TABLE, o)})
-    dele = sorted({m.group(1) for m in re.finditer(r'\bDELETE\s+FROM\s+' + H.TABLE, o)})
-    return '\n'.join([
-        f'one call: {PROBE}; ends in RAISE {MARK} (rolled back); statement_timeout 90 s, lock_timeout 3 s',
-        'probe writes directly (INSERT): ' + ', '.join(ins) + '; temp: t_probe, t_probe_t, t_probe_x, t_sql, t_fx, t_tx',
-        'probe writes directly (UPDATE): ' + ', '.join(upd),
-        'probe writes directly (DELETE): ' + ', '.join(dele),
-        'through product functions (fixtures, as the T2 controls): mcp_register_client, assign_member_addon, set_my_cloud_autosave, '
-        'the consent chain (mcp_authorize_begin/view/approve, mcp_exchange_code); per tool call _mcp_enter (mcp_call_log INSERT, '
-        'mcp_connections last_used_at, mcp_rate_counters) and _mcp_team_gate (mcp_call_log organization_id, mcp_rate_counters)',
-        f'the migration under test: applied once per E1/E2 unit (as the harness) and once in iso, each undone; rollback in iso '
-        f'twice (kept-log branch undone, full); supabase_migrations.schema_migrations DELETE of version {g.V} (0 rows)',
-    ])
+    out = []
+    for c, t in probe_texts().items():
+        o = own(t)
+        ins = sorted({m.group(1) for m in re.finditer(r'\bINSERT\s+INTO\s+' + H.TABLE, o)})
+        upd = sorted({m.group(1) for m in re.finditer(r'(?<!DO )\bUPDATE\s+' + H.TABLE, o)})
+        dele = sorted({m.group(1) for m in re.finditer(r'\bDELETE\s+FROM\s+' + H.TABLE, o)})
+        out.append(f'{c}: {PATHS[c]}; INSERT {", ".join(ins)}; UPDATE {", ".join(upd)}; DELETE {", ".join(dele)}')
+    out.append('through product functions (fixtures, as the T2 controls): mcp_oauth_clients (mcp_register_client), '
+               'mcp_authorization_requests and mcp_authorization_codes (authorize begin/view/approve), mcp_connections and '
+               'mcp_tokens (mcp_exchange_code), member_addons (assign_member_addon), cloud_autosave_settings '
+               '(set_my_cloud_autosave); ai_app_connect_notices only under 20261220170000 (not applied there)')
+    out.append('per tool call: mcp_call_log (INSERT, organization_id), mcp_connections.last_used_at, mcp_rate_counters')
+    out.append('every call applies the migration and takes ACCESS EXCLUSIVE on public.mcp_call_log until its undo: s0 and a '
+               'for the length of their iso block (most of call a); b inside each unit')
+    return '\n'.join(out)
 
 
 # ------------------------------------------------------------------------------------------------ judge / summary
-def extract(text):
-    """the answer object from the saved text: the unwrapped error text, or the sender's JSON with a message field"""
+def unwrap(text):
     try:
         w = json.loads(text)
         if isinstance(w, dict) and isinstance(w.get('message'), str):
-            text = w['message']
+            return w['message']
     except ValueError:
         pass
-    i = text.find(MARK + ' {')
-    if i < 0:
-        return None, f'no {MARK} in the answer'
-    try:
-        a, _ = json.JSONDecoder().raw_decode(text[i + len(MARK) + 1:])
-    except ValueError as e:
-        return None, f'unreadable answer: {e}'
-    return (a, None) if isinstance(a, dict) else (None, 'the answer is not an object')
+    return text
+
+
+def extract_all(text):
+    """every PROBE-ANSWER object in the text (answers may be concatenated; sender JSON lines are unwrapped); call -> answer"""
+    out, errs = {}, []
+    parts = [text] + [unwrap(l) for l in text.split('\n') if l.strip().startswith('{')]
+    seen = set()
+    for t in parts:
+        i = t.find(MARK + ' {')
+        while i >= 0:
+            try:
+                a, _ = json.JSONDecoder().raw_decode(t[i + len(MARK) + 1:])
+                key = json.dumps(a, sort_keys=True)
+                if isinstance(a, dict) and key not in seen:
+                    seen.add(key)
+                    out[(a.get('meta') or {}).get('call', '?')] = a
+            except ValueError as e:
+                errs.append(f'unreadable answer: {e}')
+            i = t.find(MARK + ' {', i + 1)
+    if not out and not errs:
+        errs.append(f'no {MARK} in the answers')
+    return out, errs
 
 
 def f2(x):
@@ -586,79 +680,7 @@ def f2(x):
 
 def stamp_rows(ct):
     st = ct.get('stamps') or []
-    rows = []
-    for a, b in zip(st, st[1:]):
-        rows.append((a[1], a[2], (float(b[3]) - float(a[3])) * 1000))
-    return rows
-
-
-def breakdown(a):
-    """plain lines: where a unit's time goes"""
-    out = []
-    m = a.get('meta', {})
-    out.append(f"call: total {m.get('total_s')} s; setup {f2(m.get('setup_ms'))} ms; fixtures {f2(m.get('fixture_ms'))} ms")
-    cp = a.get('clean_plain', {})
-    out.append(f"E1 clean unit as the harness runs it: {f2(cp.get('ms_total'))} ms (function {f2(cp.get('ms_fn'))}, undo {f2(cp.get('ms_undo'))})")
-    ct = a.get('clean_timed', {})
-    out.append(f"E2 clean unit with stamps: {f2(ct.get('ms_total'))} ms (function {f2(ct.get('ms_fn'))}, undo {f2(ct.get('ms_undo'))})")
-    rows = stamp_rows(ct)
-    if rows:
-        by = {}
-        for sec, kind, ms in rows:
-            k = kind.split(':')[0] if kind.startswith(('P:', 'stmt:')) else kind
-            n, t = by.get(k, (0, 0.0))
-            by[k] = (n + 1, t + ms)
-        apply_ms = by.get('run:mig', (0, 0))[1]
-        rb_ms = by.get('run:rb', (0, 0))[1] + by.get('raise_undo_rb', (0, 0))[1]
-        other_ddl = by.get('run:changed', (0, 0))[1] + by.get('run:access', (0, 0))[1]
-        tools = {k: v for k, v in by.items() if k.startswith(('tt:', 'tt_raw:'))}
-        tool_ms = sum(t for _, t in tools.values())
-        checks_ms = sum(t for k, (_, t) in by.items()) - apply_ms - rb_ms - other_ddl
-        out.append(f"E2 split: {apply_ms / 1000:.2f} s apply (2 runs: apply + refused re-run), {checks_ms / 1000:.2f} s checks "
-                   f"(of which {tool_ms / 1000:.2f} s in {sum(n for n, _ in tools.values())} tool calls, "
-                   f"{by.get('rows_multi', (0, 0))[1] / 1000:.2f} s rows_multi), {rb_ms / 1000:.2f} s rollback (3 runs + undo), "
-                   f"{other_ddl / 1000:.2f} s changed/access bodies")
-        out.append(f"E2 stamps sum {sum(r[2] for r in rows):.1f} ms vs function {f2(ct.get('ms_fn'))} ms")
-        for k, (n, t) in sorted(by.items(), key=lambda x: -x[1][1])[:12]:
-            out.append(f"  {k:44} {n:3}x {t:9.1f} ms")
-        secs = {}
-        for sec, _, ms in rows:
-            secs[sec] = secs.get(sec, 0.0) + ms
-        out.append('E2 by section: ' + '; '.join(f'{s} {t:.0f} ms' for s, t in sorted(secs.items(), key=lambda x: -x[1])[:8]))
-    iso = a.get('iso', {})
-    ap = iso.get('apply', {})
-    out.append(f"iso apply: {f2(ap.get('ms'))} ms, {ap.get('n')}/{ap.get('of')} statements, ok {ap.get('ok')}")
-    for i, ms, s in ap.get('top', [])[:4]:
-        out.append(f"  stmt {i}: {f2(ms)} ms  {s[:70]}")
-    tg = iso.get('targets', {})
-    if tg:
-        out.append(f"iso targets ({'name':28} cold_ms  warm_mean_ms  n  ok/calls):")
-        for k, v in tg.items():
-            if v.get('skipped'):
-                out.append(f"  {k:36} skipped (deadline)")
-                continue
-            out.append(f"  {k:36} {f2(v.get('cold_ms')):>7} {f2(v.get('warm_mean_ms')):>10} {v.get('warm_n')!s:>3}  "
-                       f"{v.get('ok_n')}/{v.get('calls')}" + (f"  {v.get('err')}" if v.get('err') else ''))
-        pairs = [('tool_list_submissions', 'r_team_submissions'), ('tool_get_submission_s1b', 'r_team_submission_s1b'),
-                 ('tool_get_submission_sbig', 'r_team_submission_sbig'), ('tool_list_missing', 'r_team_missing'),
-                 ('tool_report', 'r_team_report'), ('tool_list_brokerages', 'r_team_brokerages')]
-        for t, r in pairs:
-            tw, rw = (tg.get(t) or {}).get('warm_mean_ms'), (tg.get(r) or {}).get('warm_mean_ms')
-            if tw is not None and rw is not None:
-                out.append(f"  {t}: {float(tw):.1f} ms warm = reader {float(rw):.1f} ms + entry/gate/log {float(tw) - float(rw):.1f} ms")
-    for k, v in (iso.get('explain') or {}).items():
-        if not v.get('ok'):
-            out.append(f"explain {k}: not run ({v.get('err') or 'skipped'})")
-            continue
-        out.append(f"explain {k} ({v.get('target')}): execution {f2(v.get('execution_ms'))} ms, planning {f2(v.get('planning_ms'))} ms")
-        for n in top_nodes(v.get('plan'))[:4]:
-            out.append(f"  {n}")
-    for k in ('rb_keep', 'rb_full'):
-        v = iso.get(k) or {}
-        out.append(f"iso {k}: {f2(v.get('ms'))} ms, ok {v.get('ok')}" + (f", undo {f2(v.get('undo_ms'))} ms" if 'undo_ms' in v else '')
-                   + (f", column kept {v.get('col_kept')}" if 'col_kept' in v else ''))
-    out.append(f"iso block {f2(iso.get('ms_block'))} ms, undo {f2(iso.get('ms_undo'))} ms")
-    return out
+    return [(a[1], a[2], (float(b[3]) - float(a[3])) * 1000) for a, b in zip(st, st[1:])]
 
 
 def top_nodes(plan):
@@ -676,93 +698,220 @@ def top_nodes(plan):
             + (f" filter {p.get('filter')[:60]}" if p.get('filter') else '') for t, _, p in nodes]
 
 
-def problems(a):
-    bad = []
-    m = a.get('meta', {})
-    if m.get('migration_md5') != g.MIG_MD5:
-        bad.append(f"migration md5 {m.get('migration_md5')} is not {g.MIG_MD5}")
-    if m.get('unit_md5') != g.md5(UNIT):
-        bad.append('the clean unit in the answer is not this generator\'s')
-    names = H.check_names(g)
-    for e in ('clean_plain', 'clean_timed'):
-        u = a.get(e) or {}
-        if u.get('err'):
-            bad.append(f"{e}: {u['err'][:200]}")
-        ch = u.get('checks')
-        if not isinstance(ch, dict):
-            bad.append(f'{e}: no checks')
+def unit_lines(ct, label):
+    out = [f"{label}: {f2(ct.get('ms_total'))} ms (function {f2(ct.get('ms_fn'))}, undo {f2(ct.get('ms_undo'))})"]
+    rows = stamp_rows(ct)
+    if not rows:
+        return out
+    by = {}
+    for sec, kind, ms in rows:
+        k = kind.split(':')[0] if kind.startswith(('P:', 'stmt:')) else kind
+        n, t = by.get(k, (0, 0.0))
+        by[k] = (n + 1, t + ms)
+    apply_ms = by.get('run:mig', (0, 0))[1]
+    rb_ms = by.get('run:rb', (0, 0))[1] + by.get('raise_undo_rb', (0, 0))[1]
+    other_ddl = by.get('run:changed', (0, 0))[1] + by.get('run:access', (0, 0))[1]
+    tools = {k: v for k, v in by.items() if k.startswith(('tt:', 'tt_raw:'))}
+    tool_ms = sum(t for _, t in tools.values())
+    checks_ms = sum(t for _, t in by.values()) - apply_ms - rb_ms - other_ddl
+    out.append(f"  split: {apply_ms / 1000:.2f} s apply (2 runs: apply + refused re-run), {checks_ms / 1000:.2f} s checks "
+               f"(of which {tool_ms / 1000:.2f} s in {sum(n for n, _ in tools.values())} tool calls, "
+               f"{by.get('rows_multi', (0, 0))[1] / 1000:.2f} s rows_multi), {rb_ms / 1000:.2f} s rollback (3 runs + undo), "
+               f"{other_ddl / 1000:.2f} s changed/access bodies, {f2(ct.get('ms_undo'))} ms undo of the unit")
+    out.append(f"  stamps sum {sum(r[2] for r in rows):.1f} ms vs function {f2(ct.get('ms_fn'))} ms")
+    for k, (n, t) in sorted(by.items(), key=lambda x: -x[1][1])[:12]:
+        out.append(f"    {k:44} {n:3}x {t:9.1f} ms")
+    secs = {}
+    for sec, _, ms in rows:
+        secs[sec] = secs.get(sec, 0.0) + ms
+    out.append('  by section: ' + '; '.join(f'{s} {t:.0f} ms' for s, t in sorted(secs.items(), key=lambda x: -x[1])[:8]))
+    return out
+
+
+def iso_lines(iso):
+    out = []
+    ap = iso.get('apply', {})
+    out.append(f"  apply: {f2(ap.get('ms'))} ms, {ap.get('n')}/{ap.get('of')} statements, ok {ap.get('ok')}")
+    for i, ms, s in ap.get('top', [])[:4]:
+        out.append(f"    stmt {i}: {f2(ms)} ms  {s[:70]}")
+    tg = iso.get('targets', {})
+    if tg:
+        out.append(f"  targets ({'name':28} cold_ms  warm_mean_ms  n  ok/calls):")
+        for k, v in tg.items():
+            if v.get('skipped'):
+                out.append(f"    {k:36} skipped (deadline)")
+                continue
+            out.append(f"    {k:36} {f2(v.get('cold_ms')):>7} {f2(v.get('warm_mean_ms')):>10} {v.get('warm_n')!s:>3}  "
+                       f"{v.get('ok_n')}/{v.get('calls')}" + (f"  {v.get('err')}" if v.get('err') else ''))
+        for t, r in [('tool_list_submissions', 'r_team_submissions'), ('tool_get_submission_s1b', 'r_team_submission_s1b'),
+                     ('tool_get_submission_sbig', 'r_team_submission_sbig'), ('tool_list_missing', 'r_team_missing'),
+                     ('tool_report', 'r_team_report'), ('tool_list_brokerages', 'r_team_brokerages')]:
+            tw, rw = (tg.get(t) or {}).get('warm_mean_ms'), (tg.get(r) or {}).get('warm_mean_ms')
+            if tw is not None and rw is not None:
+                out.append(f"    {t}: {float(tw):.1f} ms warm = reader {float(rw):.1f} ms + entry/gate/log {float(tw) - float(rw):.1f} ms")
+    for k, v in (iso.get('explain') or {}).items():
+        if not v.get('ok'):
+            out.append(f"  explain {k}: not run ({v.get('err') or 'skipped'})")
             continue
-        bad += [f'{e}: {c} {str(ch.get(c))[:120]}' for c in names if ch.get(c) != 'PASS']
-    ct = a.get('clean_timed') or {}
-    st = ct.get('stamps') or []
-    if len(st) != len(STAMPS) + 1:
-        bad.append(f'clean_timed: {len(st)} stamps, expected {len(STAMPS) + 1}')
-    elif ct.get('ms_fn') is not None:
-        s = sum(r[2] for r in stamp_rows(ct))
-        if abs(s - float(ct['ms_fn'])) > max(50.0, 0.05 * float(ct['ms_fn'])):
-            bad.append(f"clean_timed: stamps sum {s:.0f} ms, function {ct['ms_fn']} ms (do not reconcile)")
-    iso = a.get('iso') or {}
+        out.append(f"  explain {k} ({v.get('target')}): execution {f2(v.get('execution_ms'))} ms, planning {f2(v.get('planning_ms'))} ms")
+        for n in top_nodes(v.get('plan'))[:4]:
+            out.append(f"    {n}")
+    for k in ('rb_keep', 'rb_full'):
+        v = iso.get(k) or {}
+        out.append(f"  {k}: {f2(v.get('ms'))} ms, ok {v.get('ok')}" + (f", undo {f2(v.get('undo_ms'))} ms" if 'undo_ms' in v else '')
+                   + (f", column kept {v.get('col_kept')}" if 'col_kept' in v else ''))
+    out.append(f"  iso block {f2(iso.get('ms_block'))} ms, undo {f2(iso.get('ms_undo'))} ms")
+    return out
+
+
+def breakdown(call, a):
+    m = a.get('meta', {})
+    out = [f"== call {call}: total {m.get('total_s')} s; setup {f2(m.get('setup_ms'))} ms; fixtures {f2(m.get('fixture_ms'))} ms"
+           + (f"; MAIN ERROR {a['main_err']}" if a.get('main_err') else '')]
+    if call == 's0':
+        out += unit_lines(a.get('mini') or {}, 'stamped mini function')
+        out.append(f"  stamped clean unit created: {a.get('timed_unit_created')}")
+    if call in ('s0', 'a'):
+        out += iso_lines(a.get('iso') or {})
+    if call == 'b':
+        out += unit_lines(a.get('clean_timed') or {}, 'E2 stamped clean unit, cold')
+        cp = a.get('clean_plain') or {}
+        out.append('E1 clean unit as the harness runs it (warm): ' + ('skipped (time)' if cp.get('skipped') else
+                   f"{f2(cp.get('ms_total'))} ms (function {f2(cp.get('ms_fn'))}, undo {f2(cp.get('ms_undo'))})"))
+    return out
+
+
+def iso_problems(call, iso, targets, n_explain):
+    bad = []
     if iso.get('err'):
-        bad.append(f"iso: {iso['err'][:200]}")
-    if (iso.get('apply') or {}).get('ok') is not True:
-        bad.append(f"iso apply: {(iso.get('apply') or {}).get('err') or 'not ok'}")
+        bad.append(f"{call}: iso block: {iso['err'][:200]}")
+    ap = iso.get('apply') or {}
+    if ap.get('ok') is not True:
+        bad.append(f"{call}: per-statement apply (p_stmts): {ap.get('err') or 'not run'}")
     tg = iso.get('targets') or {}
-    for k, *_ in TARGETS:
+    for k in targets:
         v = tg.get(k)
         if not isinstance(v, dict):
-            bad.append(f'target {k}: missing')
+            bad.append(f'{call}: target {k} (p_time): missing')
         elif v.get('skipped'):
-            bad.append(f'target {k}: skipped (deadline)')
+            bad.append(f'{call}: target {k}: skipped (deadline)')
         elif v.get('ok') is not True:
-            bad.append(f"target {k}: ok {v.get('ok_n')}/{v.get('calls')} {v.get('err') or ''} {str(v.get('sample'))[:100]}")
+            bad.append(f"{call}: target {k} (p_time / expected value): ok {v.get('ok_n')}/{v.get('calls')} {v.get('err') or ''} {str(v.get('sample'))[:100]}")
     xs = iso.get('explain') or {}
-    if len(xs) != 3:
-        bad.append(f'explain: {len(xs)} plans, expected 3')
-    bad += [f"explain {k}: {v.get('err') or 'skipped'}" for k, v in xs.items() if v.get('ok') is not True]
+    if len(xs) != n_explain:
+        bad.append(f'{call}: explain (p_explain): {len(xs)} plans, expected {n_explain}')
+    bad += [f"{call}: explain {k} (p_explain / p_trim / extracted query): {v.get('err') or 'skipped'}" for k, v in xs.items()
+            if v.get('ok') is not True or not isinstance(v.get('plan'), dict) or not v['plan'].get('node')]
     for k in ('rb_keep', 'rb_full'):
         v = iso.get(k) or {}
         if v.get('ok') is not True:
-            bad.append(f"iso {k}: {v.get('err') or ('skipped' if v.get('skipped') else 'not ok')}")
+            bad.append(f"{call}: rollback {k} (p_stmts): {v.get('err') or ('skipped' if v.get('skipped') else 'not ok')}")
     if (iso.get('rb_keep') or {}).get('col_kept') is not True:
-        bad.append('iso rb_keep: the kept-log branch did not run (column not kept)')
+        bad.append(f'{call}: rollback rb_keep: the kept-log branch did not run (column not kept)')
     return bad
 
 
-def judge(text):
-    a, err = extract(text)
-    if a is None:
-        return [], [err]
-    return breakdown(a), problems(a)
+def unit_problems(call, key, u, stamps_n, checks):
+    bad = []
+    if u.get('err'):
+        bad.append(f"{call}: {key}: {u['err'][:200]}")
+    ch = u.get('checks')
+    if checks is not None:
+        if not isinstance(ch, dict):
+            bad.append(f'{call}: {key}: no checks')
+        else:
+            bad += [f'{call}: {key}: {c} {str(ch.get(c))[:120]}' for c in checks if ch.get(c) != 'PASS']
+    if stamps_n is not None:
+        st = u.get('stamps') or []
+        if len(st) != stamps_n:
+            bad.append(f'{call}: {key} (stamps): {len(st)} stamps, expected {stamps_n}')
+        elif u.get('ms_fn') is not None:
+            s = sum(r[2] for r in stamp_rows(u))
+            if abs(s - float(u['ms_fn'])) > max(50.0, 0.05 * float(u['ms_fn'])):
+                bad.append(f"{call}: {key} (stamps): sum {s:.0f} ms, function {u['ms_fn']} ms (do not reconcile)")
+    return bad
+
+
+def problems(call, a):
+    bad = []
+    m = a.get('meta', {})
+    if a.get('main_err'):
+        bad.append(f"{call}: main block (probe code): {a['main_err'][:200]}")
+    if m.get('migration_md5') != g.MIG_MD5:
+        bad.append(f"{call}: migration md5 {m.get('migration_md5')} is not {g.MIG_MD5}")
+    if m.get('unit_md5') != g.md5(UNIT):
+        bad.append(f"{call}: the clean unit in the answer is not this generator's")
+    names = H.check_names(g)
+    if call == 's0':
+        if a.get('timed_unit_created') is not True:
+            bad.append('s0: the stamped clean unit was not created')
+        bad += unit_problems('s0', 'mini', a.get('mini') or {}, len(MINI_STAMPS) + 1, None)
+        if ((a.get('mini') or {}).get('checks') or {}).get('snap_len') != 32:
+            bad.append('s0: mini: the stamped function did not return its value')
+        bad += iso_problems('s0', a.get('iso') or {}, S0_TARGETS, len(EXPLAINS))
+    elif call == 'a':
+        bad += iso_problems('a', a.get('iso') or {}, [k for k, *_ in TARGETS], 3)
+    elif call == 'b':
+        bad += unit_problems('b', 'clean_timed', a.get('clean_timed') or {}, len(STAMPS) + 1, names)
+        cp = a.get('clean_plain') or {}
+        if not cp.get('skipped'):
+            bad += unit_problems('b', 'clean_plain', cp, None, names)
+    return bad
+
+
+def judge(text, want=tuple(CALLS)):
+    answers, errs = extract_all(text)
+    lines, bad = [], list(errs) if not answers else []
+    for c in want:
+        a = answers.get(c)
+        if a is None:
+            bad.append(f'call {c}: no answer')
+            continue
+        lines += breakdown(c, a)
+        p = problems(c, a)
+        bad += p
+        if c == 's0':
+            lines.append('s0: structure OK' if not p else 's0: STRUCTURE FAILED: ' + p[0])
+    return lines, bad
 
 
 # ------------------------------------------------------------------------------------------------ selftest
 def planted():
     names = H.check_names(g)
-    stamps, t = [], 1000.0
-    for i, sec, kind in STAMPS:
-        stamps.append([i, sec, kind, t])
-        t += 0.05
-    stamps.append([-1, 'end', 'end', t])
-    ms_fn = round((t - 1000.0) * 1000, 2)
-    tg = {k: {'cold_ms': 30, 'warm_n': 20, 'warm_mean_ms': 10, 'calls': 21, 'ok_n': 21, 'ok': True, 'err': None, 'kind': kind}
-          for k, kind, *_ in TARGETS}
-    xs = {k: {'ok': True, 'target': t_, 'execution_ms': 5, 'planning_ms': 1, 'plan': {'node': 'Aggregate', 'ms': 5, 'loops': 1,
-                                                                                       'plans': [{'node': 'Seq Scan', 'rel': 'transaction_submissions', 'ms': 4, 'loops': 1}]}}
-          for k, t_, _ in EXPLAINS[:3]}
-    return {'meta': {'migration_md5': g.MIG_MD5, 'unit_md5': g.md5(UNIT), 'total_s': 30, 'setup_ms': 50, 'fixture_ms': 900},
-            'clean_plain': {'ms_total': 10000, 'ms_fn': 9900, 'ms_undo': 100, 'err': None, 'checks': {c: 'PASS' for c in names}},
-            'clean_timed': {'ms_total': ms_fn + 100, 'ms_fn': ms_fn, 'ms_undo': 100, 'err': None, 'checks': {c: 'PASS' for c in names}, 'stamps': stamps},
-            'iso': {'apply': {'ok': True, 'n': 59, 'of': 59, 'ms': 300, 'top': [[3, 120, 'ALTER TABLE public.mcp_call_log']]},
-                    'targets': tg, 'explain': xs, 'rb_keep': {'ok': True, 'ms': 200, 'col_kept': True, 'undo_ms': 5},
-                    'rb_full': {'ok': True, 'ms': 210}, 'ms_block': 20000, 'ms_undo': 30}}
+
+    def stamped(stamps, checks):
+        st, t = [], 1000.0
+        for i, sec, kind in stamps:
+            st.append([i, sec, kind, t])
+            t += 0.05
+        st.append([-1, 'end', 'end', t])
+        return {'ms_total': (t - 1000.0) * 1000 + 100, 'ms_fn': round((t - 1000.0) * 1000, 2), 'ms_undo': 100, 'err': None,
+                'checks': checks, 'stamps': st}
+
+    def iso(targets, explains):
+        return {'apply': {'ok': True, 'n': 59, 'of': 59, 'ms': 300, 'top': [[3, 120, 'ALTER TABLE mcp_call_log']]},
+                'targets': {k: {'cold_ms': 30, 'warm_n': 20, 'warm_mean_ms': 10, 'calls': 21, 'ok_n': 21, 'ok': True, 'err': None}
+                            for k in targets},
+                'explain': {k: {'ok': True, 'target': t, 'execution_ms': 5, 'planning_ms': 1,
+                                'plan': {'node': 'Aggregate', 'ms': 5, 'loops': 1, 'plans': [{'node': 'Seq Scan', 'rel': 'transaction_submissions', 'ms': 4, 'loops': 1}]}}
+                            for k, t, _ in explains},
+                'rb_keep': {'ok': True, 'ms': 200, 'col_kept': True, 'undo_ms': 5}, 'rb_full': {'ok': True, 'ms': 210},
+                'ms_block': 9000, 'ms_undo': 30}
+
+    meta = lambda c: {'call': c, 'migration_md5': g.MIG_MD5, 'unit_md5': g.md5(UNIT), 'total_s': 10, 'setup_ms': 50, 'fixture_ms': 900}
+    return {'s0': {'meta': meta('s0'), 'main_err': None, 'timed_unit_created': True,
+                   'mini': stamped(MINI_STAMPS, {'snap_len': 32}), 'iso': iso(S0_TARGETS, EXPLAINS)},
+            'a': {'meta': meta('a'), 'main_err': None, 'iso': iso([k for k, *_ in TARGETS], EXPLAINS[:3])},
+            'b': {'meta': meta('b'), 'main_err': None, 'clean_timed': stamped(STAMPS, {c: 'PASS' for c in names}),
+                  'clean_plain': {'ms_total': 9000, 'ms_fn': 8900, 'ms_undo': 100, 'err': None, 'checks': {c: 'PASS' for c in names}}}}
 
 
-def wrap(a):
-    return 'ERROR: P0001: ' + MARK + ' ' + json.dumps(a)
+def wrap_all(answers, sep='\nkt-sql: HTTP 400\n'):
+    return sep.join('ERROR: P0001: ' + MARK + ' ' + json.dumps(a) for a in answers.values())
 
 
-def mutate(a, path, value):
-    b = json.loads(json.dumps(a))
+def mutate(answers, path, value):
+    b = json.loads(json.dumps(answers))
     cur = b
     for p in path[:-1]:
         cur = cur[p]
@@ -775,90 +924,102 @@ def mutate(a, path, value):
 
 def selftest(green_ok=False):
     good = planted()
-    first_check = H.check_names(g)[0]
-    first_target = TARGETS[0][0]
+    c0 = H.check_names(g)[0]
+    t0 = TARGETS[0][0]
     cases = [
-        ('a good answer', good, False, None),
-        ('another migration md5', mutate(good, ['meta', 'migration_md5'], '0' * 32), True, ['meta', 'migration_md5']),
-        ('a clean check red (E1)', mutate(good, ['clean_plain', 'checks', first_check], 'FAIL: x'), True, ['clean_plain', 'checks', first_check]),
-        ('a clean check missing (E2)', mutate(good, ['clean_timed', 'checks', first_check], KeyError), True, ['clean_timed', 'checks', first_check]),
-        ('E1 errored', mutate(good, ['clean_plain', 'err'], 'ERROR 42883 x'), True, ['clean_plain', 'err']),
-        ('stamps do not reconcile', mutate(good, ['clean_timed', 'ms_fn'], 99999), True, ['clean_timed', 'ms_fn']),
-        ('a stamp missing', mutate(good, ['clean_timed', 'stamps'], good['clean_timed']['stamps'][1:]), True, ['clean_timed', 'stamps']),
-        ('iso apply failed', mutate(good, ['iso', 'apply', 'ok'], False), True, ['iso', 'apply', 'ok']),
-        ('a target refused once', mutate(good, ['iso', 'targets', first_target, 'ok'], False), True, ['iso', 'targets', first_target, 'ok']),
-        ('a target skipped', mutate(good, ['iso', 'targets', first_target], {'skipped': True, 'ok': False}), True, ['iso', 'targets', first_target]),
-        ('a target missing', mutate(good, ['iso', 'targets', TARGETS[-1][0]], KeyError), True, ['iso', 'targets', TARGETS[-1][0]]),
-        ('an explain errored', mutate(good, ['iso', 'explain', EXPLAINS[0][0]], {'ok': False, 'err': 'ERR 42P01 x'}), True, ['iso', 'explain', EXPLAINS[0][0]]),
-        ('the kept-log rollback branch not taken', mutate(good, ['iso', 'rb_keep', 'col_kept'], False), True, ['iso', 'rb_keep', 'col_kept']),
-        ('the full rollback errored', mutate(good, ['iso', 'rb_full'], {'ok': False, 'err': 'ERR 55P03 lock'}), True, ['iso', 'rb_full']),
-        ('an iso error', mutate(good, ['iso', 'err'], 'ERROR 57014 cancel'), True, ['iso', 'err']),
+        ('three good answers, concatenated', good, None, False, None),
+        ('another migration md5 (a)', mutate(good, ['a', 'meta', 'migration_md5'], '0' * 32), None, True, ['a', 'meta', 'migration_md5']),
+        ('a clean check red (b, E2)', mutate(good, ['b', 'clean_timed', 'checks', c0], 'FAIL: x'), None, True, ['b', 'clean_timed', 'checks', c0]),
+        ('a clean check missing (b, E1)', mutate(good, ['b', 'clean_plain', 'checks', c0], KeyError), None, True, ['b', 'clean_plain', 'checks', c0]),
+        ('E1 skipped for time (b): a note, not a problem', mutate(good, ['b', 'clean_plain'], {'skipped': True}), None, False, ['b', 'clean_plain']),
+        ('stamps do not reconcile (b)', mutate(good, ['b', 'clean_timed', 'ms_fn'], 99999), None, True, ['b', 'clean_timed', 'ms_fn']),
+        ('a stamp missing (b)', mutate(good, ['b', 'clean_timed', 'stamps'], good['b']['clean_timed']['stamps'][1:]), None, True, ['b', 'clean_timed', 'stamps']),
+        ('a main-block error (a)', mutate(good, ['a', 'main_err'], 'ERROR 42703 column x does not exist'), None, True, ['a', 'main_err']),
+        ('a target refused (a)', mutate(good, ['a', 'iso', 'targets', t0, 'ok'], False), None, True, ['a', 'iso', 'targets', t0, 'ok']),
+        ('a target skipped (a)', mutate(good, ['a', 'iso', 'targets', t0], {'skipped': True, 'ok': False}), None, True, ['a', 'iso', 'targets', t0]),
+        ('a target missing (a)', mutate(good, ['a', 'iso', 'targets', TARGETS[-1][0]], KeyError), None, True, ['a', 'iso', 'targets', TARGETS[-1][0]]),
+        ('the kept-log rollback branch not taken (a)', mutate(good, ['a', 'iso', 'rb_keep', 'col_kept'], False), None, True, ['a', 'iso', 'rb_keep', 'col_kept']),
+        ('the full rollback errored (a)', mutate(good, ['a', 'iso', 'rb_full'], {'ok': False, 'err': 'ERR 55P03 lock'}), None, True, ['a', 'iso', 'rb_full']),
+        ('failing s0: apply', mutate(good, ['s0', 'iso', 'apply', 'ok'], False), None, True, ['s0', 'iso', 'apply', 'ok']),
+        ('failing s0: an extracted EXPLAIN query', mutate(good, ['s0', 'iso', 'explain', EXPLAINS[3][0]], {'ok': False, 'err': 'ERR 42883 x'}), None, True, ['s0', 'iso', 'explain', EXPLAINS[3][0]]),
+        ('failing s0: the reader-role target', mutate(good, ['s0', 'iso', 'targets', S0_TARGETS[2]], {'cold_ms': None, 'calls': 0, 'ok_n': 0, 'ok': False, 'err': 'ERR 42501 permission denied'}), None, True, ['s0', 'iso', 'targets', S0_TARGETS[2]]),
+        ('failing s0: the stamps', mutate(good, ['s0', 'mini', 'stamps'], []), None, True, ['s0', 'mini', 'stamps']),
+        ('failing s0: the stamped unit not created', mutate(good, ['s0', 'timed_unit_created'], False), None, True, ['s0', 'timed_unit_created']),
+        ('a missing call (b) when all three are expected', mutate(good, ['b'], KeyError), None, True, ['b']),
+        ('only s0 sent, judged as s0', mutate(mutate(good, ['a'], KeyError), ['b'], KeyError), ('s0',), False, ['a']),
     ]
     if green_ok:  # the negative control: one red case expected green; the selftest must then fail
-        cases[2] = (cases[2][0] + ' (expected green: negative control)', cases[2][1], False, cases[2][3])
+        cases[2] = (cases[2][0] + ' (expected green: negative control)', cases[2][1], None, False, cases[2][4])
     wrong = 0
-    for what, ans, expect_bad, path in cases:
+    for what, ans, want, expect_bad, path in cases:
         if path is not None:
             g_, m_ = good, ans
             for p in path[:-1]:
-                g_, m_ = g_[p], m_[p]
+                g_, m_ = g_[p], m_.get(p, {}) if isinstance(m_, dict) else {}
             before, after = g_.get(path[-1], '<absent>'), m_.get(path[-1], '<absent>')
             if before == after:
                 print(f'BAD {what}: the planted mutation did not apply')
                 wrong += 1
                 continue
             print(f'MUTATION APPLIED {what}: {path[-1]} {str(before)[:40]} -> {str(after)[:40]}')
-        lines, probs = judge(wrap(ans))
+        lines, probs = judge(wrap_all(ans), want or tuple(CALLS))
         ok = bool(probs) == expect_bad
+        if what.startswith('failing s0') and not any(l.startswith('s0: STRUCTURE FAILED') for l in lines):
+            ok = False
         wrong += 0 if ok else 1
         print(('ok  ' if ok else 'BAD ') + what + (f' (problems: {probs[0][:90]})' if probs else ' (clean)'))
-    # no answer, an HTTP 200 answer
+    # sender JSON wrapping, no answer, an HTTP 200 answer
+    sender = '\n'.join(json.dumps({'message': 'ERROR: P0001: ' + MARK + ' ' + json.dumps(a) + '\nCONTEXT: PL/pgSQL'}) for a in good.values())
+    _, probs = judge(sender)
+    wrong += 1 if probs else 0
+    print(('ok  ' if not probs else 'BAD ') + 'three answers in the sender JSON, one per line' + (f': {probs[0]}' if probs else ''))
     for what, text in [('no answer', 'kt-sql: HTTP 200'), ('an HTTP 200 answer (committed)', '[{"x":1}]')]:
         _, probs = judge(text)
         wrong += 0 if probs else 1
         print(('ok  ' if probs else 'BAD ') + what)
-    # the summary of the good answer names apply, checks, tool calls, rollback, every target
-    lines, _ = judge(wrap(good))
+    lines, _ = judge(wrap_all(good))
     text = '\n'.join(lines)
-    need = ['s apply', 's checks', 'tool calls', 's rollback'] + [k for k, *_ in TARGETS]
+    need = ['s0: structure OK', 's apply', 's checks', 'tool calls', 's rollback'] + [k for k, *_ in TARGETS]
     miss = [n for n in need if n not in text]
     wrong += 1 if miss else 0
-    print(('ok  ' if not miss else 'BAD ') + 'the summary names apply, checks, tool calls, rollback and every target' + (f': missing {miss}' if miss else ''))
+    print(('ok  ' if not miss else 'BAD ') + 'the summary says structure OK and names apply, checks, tool calls, rollback, every target' + (f': missing {miss}' if miss else ''))
     # static rules: each planted text turns them red
-    base = probe_text()
-    b0 = static_problems(base)
+    texts = probe_texts()
+    b0 = all_static(texts)
     if b0:
-        print('BAD static rules red on the generated probe: ' + '; '.join(b0[:3]))
+        print('BAD static rules red on the generated calls: ' + '; '.join(b0[:3]))
         wrong += 1
+    base = texts['a']
     planted_static = {
-        'a TRUNCATE': ('  ans := ans || jsonb_build_object(\'iso\'', '  TRUNCATE public.mcp_call_log;\n  ans := ans || jsonb_build_object(\'iso\''),
-        'a pg_sleep': ('  tc := clock_timestamp();\n  ans := ans || jsonb_build_object(\'iso\'', '  PERFORM pg_sleep(1);\n  tc := clock_timestamp();\n  ans := ans || jsonb_build_object(\'iso\''),
-        'an unkeyed DELETE': ('        DELETE FROM public.mcp_call_log WHERE connection_id IN (SELECT v FROM pg_temp.t_fx);\n        iso := iso',
-                              '        DELETE FROM public.mcp_call_log WHERE true;\n        iso := iso'),
-        'a write outside the footprint': ('        iso := iso || jsonb_build_object(\'rb_full\'', '        DELETE FROM public.mcp_tokens WHERE id IN (SELECT v FROM pg_temp.t_fx);\n        iso := iso || jsonb_build_object(\'rb_full\''),
-        'a COMMIT': ("RAISE EXCEPTION 'PROBE-ANSWER %', ans::text;", "COMMIT;\n  RAISE EXCEPTION 'PROBE-ANSWER %', ans::text;"),
-        'no answer RAISE': ("RAISE EXCEPTION 'PROBE-ANSWER %', ans::text;", "RAISE NOTICE 'PROBE-ANSWER %', ans::text;"),
-        'statement_timeout 120s': ("SET LOCAL statement_timeout = '90s';", "SET LOCAL statement_timeout = '120s';"),
+        'a TRUNCATE': ("      tb := clock_timestamp();\n      RAISE EXCEPTION 'undo-iso';", "      TRUNCATE public.mcp_call_log;\n    tb := clock_timestamp();\n    RAISE EXCEPTION 'undo-iso';"),
+        'a pg_sleep': ("      tb := clock_timestamp();\n      RAISE EXCEPTION 'undo-iso';", "      PERFORM pg_sleep(1);\n    tb := clock_timestamp();\n    RAISE EXCEPTION 'undo-iso';"),
+        'an unkeyed DELETE': ('          DELETE FROM public.mcp_call_log WHERE connection_id IN (SELECT v FROM pg_temp.t_fx);\n',
+                              '          DELETE FROM public.mcp_call_log WHERE true;\n'),
+        'a write outside the footprint': ("      tb := clock_timestamp();\n      RAISE EXCEPTION 'undo-iso';", "      DELETE FROM public.mcp_tokens WHERE id IN (SELECT v FROM pg_temp.t_fx);\n    tb := clock_timestamp();\n    RAISE EXCEPTION 'undo-iso';"),
+        'a COMMIT': (f"  RAISE EXCEPTION '{MARK} %', fin;", f"  COMMIT;\n  RAISE EXCEPTION '{MARK} %', fin;"),
+        'the answer RAISE made a NOTICE': (f"  RAISE EXCEPTION '{MARK} %', fin;", f"  RAISE NOTICE '{MARK} %', fin;"),
+        'a RETURN in the main block': ("      tb := clock_timestamp();\n      RAISE EXCEPTION 'undo-iso';", "      RETURN;\n    tb := clock_timestamp();\n    RAISE EXCEPTION 'undo-iso';"),
+        'statement_timeout 90s': (f"SET LOCAL statement_timeout = '{TIMEOUT}';", "SET LOCAL statement_timeout = '90s';"),
     }
     for name, (old, new) in planted_static.items():
         if base.count(old) != 1:
             print(f'BAD static {name}: the planted text matches {base.count(old)} times')
             wrong += 1
             continue
-        probs = static_problems(base.replace(old, new))
+        probs = static_problems(base.replace(old, new), 'a')
         print(('STATIC RED ' if probs else 'BAD STATIC GREEN ') + f'{name}: ' + (probs[0][:100] if probs else 'no rule fired'))
         wrong += 0 if probs else 1
-    # the stamp rule: a run statement without its stamp
     t2 = UNIT_TIMED
     m = re.search(r"\n {2,4}tm := tm \|\| jsonb_build_array\(jsonb_build_array\(\d+, '[^']*', 'run:mig', [^\n]*", t2)
-    drop = [(i, s, k) for i, s, k in STAMPS if k != 'run:mig' or i != STAMPS[[k for _, _, k in STAMPS].index('run:mig')][0]]
+    first_mig = [i for i, _, k in STAMPS if k == 'run:mig'][0]
+    drop = [(i, s, k) for i, s, k in STAMPS if i != first_mig]
     probs = stamp_problems(UNIT, t2.replace(m.group(0), '', 1), drop) if m else ['no run:mig stamp found']
     print(('STATIC RED ' if probs else 'BAD STATIC GREEN ') + 'a run statement without its stamp: ' + (probs[0][:100] if probs else 'no rule fired'))
     wrong += 0 if probs else 1
     probs = stamp_problems(UNIT, t2.replace("'{}'; a jsonb;", "'{}'; a jsonb; x0 int;", 1), STAMPS)
     print(('STATIC RED ' if probs else 'BAD STATIC GREEN ') + 'the unit text changed besides the stamps: ' + (probs[0][:100] if probs else 'no rule fired'))
     wrong += 0 if probs else 1
-    print(f'stamps per unit: {len(STAMPS)}; targets: {len(TARGETS)}; explain candidates: {len(EXPLAINS)}')
+    print(f'stamps per unit: {len(STAMPS)}; targets: {len(TARGETS)}; explain candidates: {len(EXPLAINS)}; calls: {", ".join(CALLS)}')
     print('selftest: ' + ('OK' if not wrong else f'{wrong} misjudged'))
     return 1 if wrong else 0
 
@@ -866,29 +1027,39 @@ def selftest(green_ok=False):
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else 'write'
     if cmd == 'write':
-        t = probe_text()
-        with open(os.path.join(g.REPO, PROBE), 'w', encoding='utf-8') as f:
-            f.write(t)
-        print(f'wrote {PROBE} ({g.md5(t)}, {len(t)} bytes)')
-        bad = static_problems(t)
+        texts = probe_texts()
+        for c, t in texts.items():
+            with open(os.path.join(g.REPO, PATHS[c]), 'w', encoding='utf-8') as f:
+                f.write(t)
+            print(f'wrote {PATHS[c]} ({g.md5(t)}, {len(t.encode())} bytes)')
+        bad = all_static(texts)
         print('\n'.join(bad) if bad else 'static rules: OK')
         return 1 if bad else 0
     if cmd == 'check':
-        t = probe_text()
-        fp = os.path.join(g.REPO, PROBE)
-        bad = [] if os.path.exists(fp) and open(fp, encoding='utf-8').read() == t else [f'{PROBE} differs from what probe_t2.py writes']
-        bad += static_problems(t)
-        print('\n'.join(bad) if bad else f'{PROBE} matches ({g.md5(t)}); static rules OK')
+        texts = probe_texts()
+        bad = []
+        for c, t in texts.items():
+            fp = os.path.join(g.REPO, PATHS[c])
+            if not (os.path.exists(fp) and open(fp, encoding='utf-8').read() == t):
+                bad.append(f'{PATHS[c]} differs from what probe_t2.py writes')
+        stale = [p for p in sorted(os.listdir(os.path.join(g.REPO, REL))) if p.startswith('probe-4276t2') and f'{REL}/{p}' not in PATHS.values()]
+        bad += [f'{REL}/{p}: a probe file probe_t2.py no longer writes' for p in stale]
+        bad += all_static(texts)
+        print('\n'.join(bad) if bad else 'probe calls match (' + ', '.join(f'{c} {g.md5(t)}' for c, t in texts.items()) + '); static rules OK')
         return 1 if bad else 0
     if cmd == 'footprint':
         print(footprint())
         return 0
-    if cmd in ('judge', 'summary') and len(argv) == 3:
-        lines, probs = judge(open(argv[2], encoding='utf-8').read())
+    if cmd in ('judge', 'summary') and len(argv) >= 3:
+        want = tuple(argv[3:]) or tuple(CALLS)
+        if any(w not in CALLS for w in want):
+            print(__doc__)
+            return 2
+        lines, probs = judge(open(argv[2], encoding='utf-8').read(), want)
         print('\n'.join(lines))
         if cmd == 'summary':
             return 0 if lines else 1
-        print('\n'.join(['PROBLEMS:'] + ['  ' + p for p in probs]) if probs else 'T2 probe: complete (every step ok, clean unit all PASS)')
+        print('\n'.join(['PROBLEMS:'] + ['  ' + p for p in probs]) if probs else f"T2 probe: {', '.join(want)} complete (every step ok)")
         return 1 if probs else 0
     if cmd == 'selftest':
         return selftest('--control-green-ok' in argv)
