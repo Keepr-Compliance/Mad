@@ -4,7 +4,7 @@
 -- Returns one row (postcheck, report_only). postcheck = 'ok' when every MUST HOLD assertion holds; report_only lists the
 -- differences of the REPORT ONLY assertions ('' when none). A MUST HOLD difference fails with:
 --   invalid input syntax for type integer: "POSTCHECK final-4276t4 FAILED: <id>: want <x>, got <y> | ... || REPORT ONLY: ..."
--- Assertions: 3291 MUST HOLD, 277 REPORT ONLY (labels: the rule CTE; README.md).
+-- Assertions: 3318 MUST HOLD, 279 REPORT ONLY (labels: the rule CTE; README.md).
 WITH
 fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUES
     ('public._mcp_r_list_all_deals(text,date,date,uuid)', '1013e786d5770839281fb0c27f29b6aa', 'mcp_reader', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
@@ -39,7 +39,7 @@ fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUE
     ('public.cloud_list_installs()', '5261a09b32f1267fdc9448d962d7d628', 'postgres', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.cloud_list_install_rows(uuid,uuid,text,uuid,integer)', 'd8378fdc14d3d5395615ec1eae61f346', 'postgres', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.cloud_upsert_parties(uuid,uuid,uuid,jsonb)', '9bd37a79d81a1d465079613861038f2a', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
-    ('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)', '59c5fa90b6ddf25d566e210503b4faac', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
+    ('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)', '9112f6b4865360cc19fd6c2f988839fc', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)', 'c582353b0008f98ec084830cd762a3b2', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.cloud_mark_deal_synced(uuid,uuid,uuid)', 'd36b57d8ccd8523c1b25b45451a4893d', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.cloud_tombstone(uuid,uuid,text,uuid[])', '61c12e91055760ad1f38aea9a95887c2', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
@@ -89,7 +89,7 @@ fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUE
     ('public.cloud_blob_erase_invoke()', '72fe4c0add8be193bab3eb384a40e5b4', 'postgres', 'false', 'v', 'plpgsql', 'search_path=""', 'bigint', 'false', 'false', 'u'),
     ('public._mcp_conn_reads_messages(uuid)', '1906af9a3b208f2bb779e092bcc93fa4', 'postgres', 'false', 's', 'sql', 'search_path=""', 'boolean', 'false', 'false', 'u'),
     ('public._mcp_msg_people(jsonb,boolean)', '9291e4ceae08ce1ffde941923e4671ee', 'postgres', 'false', 'i', 'sql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
-    ('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)', 'affe14f625104362c901139075341e9c', 'mcp_reader', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
+    ('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)', '2256a4f31b7a4dc604c298158bea93a4', 'mcp_reader', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public._mcp_r_get_message(uuid,integer)', 'ba8bd5ed1f74d5d6ede1d6c92ef2cafa', 'mcp_reader', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)', 'f3c855e6faa5ced6f26f039216a9ebd2', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.mcp_get_message(text,bytea,text,text,integer)', 'c21687cefc90936d3fc61702a120b0a1', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
@@ -130,7 +130,7 @@ fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUE
     ('public._mcp_templates_min_notice()', '60f91f4ae99b4d0fd5f6aab4fd3eba67', 'postgres', 'false', 's', 'sql', 'search_path=""', 'integer', 'false', 'false', 'u'),
     ('public._mcp_conn_templates(uuid)', '29178f1fff27e123f90908c4cd8c16ef', 'postgres', 'false', 's', 'sql', 'search_path=""', 'boolean', 'false', 'false', 'u'),
     ('public._mcp_templates_org(uuid)', 'e7b47a56e66dfc593b69a71b28350d46', 'postgres', 'true', 's', 'sql', 'search_path=""', 'uuid', 'false', 'false', 'u'),
-    ('public._mcp_templates_visible(uuid)', 'cf40476b34ae9b29902479365355a0de', 'postgres', 'true', 's', 'sql', 'search_path=""', 'record', 'false', 'false', 'u'),
+    ('public._mcp_templates_visible(uuid)', 'cf40476b34ae9b29902479365355a0de', 'postgres', 'true', 's', 'sql', 'search_path=""', 'uuid', 'false', 'false', 'u'),
     ('public._mcp_r_list_templates(boolean,integer,uuid)', '6a581fb0a17d809f55f93bb448e9afce', 'mcp_reader', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.mcp_template_access(text,bytea,text)', 'fec54d9b74720dcb876dace728440a48', 'postgres', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public.mcp_list_checklist_templates(text,bytea,text,boolean,text)', '9326d19c29987b8f9ee85a53604611c3', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
@@ -144,13 +144,14 @@ fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUE
     ('public._mcp_scope_account()', 'fbf7c126eee987f7581cfef2466bf7f5', 'postgres', 'true', 's', 'sql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public._mcp_conn_message_scope(uuid)', 'afe8b842341031bc8ed09041d650827f', 'postgres', 'false', 's', 'sql', 'search_path=""', 'text', 'false', 'false', 'u'),
     ('public._mcp_conn_message_days(uuid)', 'a46d21f13d25613d81f385b6ae1574f4', 'postgres', 'false', 's', 'sql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
+    ('public._cloud_message_sort_at_upd()', '134185cc27efc0159be3fd32e0e39a1c', 'postgres', 'false', 'v', 'plpgsql', 'search_path=""', 'trigger', 'false', 'false', 'u'),
     ('public._mcp_team_connect_ok()', '5f0bd8d37d7256149bc9bf1df7bcf912', 'postgres', 'false', 's', 'sql', 'search_path=""', 'boolean', 'false', 'false', 'u'),
     ('public._mcp_enter(bytea,text,text)', 'b5642ed5a3013cdab86fc092ad98954d', 'postgres', 'false', 'v', 'plpgsql', 'search_path=""', 'public.mcp_gate', 'false', 'false', 'u'),
     ('public.set_org_ai_team_tools(uuid,boolean)', 'cd24338598397e6ec644ccb315ca30a3', 'postgres', 'true', 'v', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public._mcp_team_min_notice()', '461c5d2da0eff2e7b0b03529eba14b5d', 'postgres', 'false', 's', 'sql', 'search_path=""', 'integer', 'false', 'false', 'u'),
     ('public._mcp_conn_team(uuid)', '7ed1cd8f6448ad60aab4d2b419c87768', 'postgres', 'false', 's', 'sql', 'search_path=""', 'boolean', 'false', 'false', 'u'),
     ('public._mcp_team_org(uuid,uuid)', '4a7faca83902de141ef609634c368ac8', 'postgres', 'true', 's', 'sql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
-    ('public._mcp_team_visible(uuid)', 'c6edad5b1152ebeb4204300ffb26ebcb', 'postgres', 'false', 's', 'sql', 'search_path=""', 'record', 'false', 'false', 'u'),
+    ('public._mcp_team_visible(uuid)', 'c6edad5b1152ebeb4204300ffb26ebcb', 'postgres', 'false', 's', 'sql', 'search_path=""', 'uuid', 'false', 'false', 'u'),
     ('public._mcp_r_team_brokerages(uuid,jsonb)', '4b14777f5dac6b6dca7d213da86d093a', 'mcp_reader', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public._mcp_r_team_submissions(uuid,jsonb)', '6af0694ee3f799f24387d77653b45997', 'mcp_reader', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public._mcp_r_team_submission(uuid,jsonb)', 'f6190e412889aa4adc4a558b4cce326f', 'mcp_reader', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
@@ -988,6 +989,12 @@ fx(sig, role, want, kind) AS (VALUES
     ('public._mcp_conn_message_days(uuid)', 'service_role', 'false', 'function execute api role'),
     ('public._mcp_conn_message_days(uuid)', 'mcp_reader', 'false', 'function execute api role'),
     ('public._mcp_conn_message_days(uuid)', '*', '', 'grants to other roles'),
+    ('public._cloud_message_sort_at_upd()', 'PUBLIC', 'false', 'function execute api role'),
+    ('public._cloud_message_sort_at_upd()', 'anon', 'false', 'function execute api role'),
+    ('public._cloud_message_sort_at_upd()', 'authenticated', 'false', 'function execute api role'),
+    ('public._cloud_message_sort_at_upd()', 'service_role', 'false', 'function execute api role'),
+    ('public._cloud_message_sort_at_upd()', 'mcp_reader', 'false', 'function execute api role'),
+    ('public._cloud_message_sort_at_upd()', '*', '', 'grants to other roles'),
     ('public._mcp_team_connect_ok()', 'PUBLIC', 'false', 'function execute api role'),
     ('public._mcp_team_connect_ok()', 'anon', 'false', 'function execute api role'),
     ('public._mcp_team_connect_ok()', 'authenticated', 'false', 'function execute api role'),
@@ -1134,8 +1141,8 @@ rel(name, kind, owner, rls, cols, seqtype, trgs, pols) AS (VALUES
     ('cloud_blob_erase_runs', 'r', 'postgres', 'true', 'id uuid not null, started_at timestamp with time zone not null, ended_at timestamp with time zone, mode text not null, outcome text not null, counts jsonb not null, scope_step_at timestamp with time zone', '', '', ''),
     ('cloud_blob_erase_leases', 'r', 'postgres', 'true', 'blob_id uuid not null, run_id uuid not null, leased_until timestamp with time zone not null', '', '', ''),
     ('mcp_message_reads', 'r', 'postgres', 'true', 'id uuid not null, user_id uuid not null, connection_id uuid, provider text not null, client_name text not null, call_id bigint, tool text not null, cloud_deal_id uuid, cloud_message_id uuid not null, channel text not null, sent_at timestamp with time zone, part integer, read_at timestamp with time zone not null', '', '', ''),
-    ('cloud_messages', 'r', 'postgres', 'true', 'id uuid not null, owner_user_id uuid not null, source_install_id uuid not null, channel_kind text not null, local_message_id text not null, channel text, direction text, subject text, body_text text, body_truncated boolean not null, participants jsonb, thread_key text, sent_at timestamp with time zone, received_at timestamp with time zone, scope_reason text not null, version bigint not null, origin text not null, created_at timestamp with time zone not null, updated_at timestamp with time zone not null, removed_at timestamp with time zone, scope_content_hash text, scope_version bigint not null, scope_written_at timestamp with time zone', '', '', 'cloud_messages_select_own'),
-    ('cloud_message_links', 'r', 'postgres', 'true', 'id uuid not null, owner_user_id uuid not null, cloud_message_id uuid not null, cloud_deal_id uuid not null, local_link_id text, link_source text, link_confidence double precision, match_reason text, linked_at timestamp with time zone, link_origin text not null, link_state text not null, hidden_from_export boolean not null, content_hash text not null, version bigint not null, origin text not null, source_updated_at timestamp with time zone, last_change_request_id uuid, created_at timestamp with time zone not null, updated_at timestamp with time zone not null, removed_at timestamp with time zone', '', '', 'cloud_message_links_select_own'),
+    ('cloud_messages', 'r', 'postgres', 'true', 'id uuid not null, owner_user_id uuid not null, source_install_id uuid not null, channel_kind text not null, local_message_id text not null, channel text, direction text, subject text, body_text text, body_truncated boolean not null, participants jsonb, thread_key text, sent_at timestamp with time zone, received_at timestamp with time zone, scope_reason text not null, version bigint not null, origin text not null, created_at timestamp with time zone not null, updated_at timestamp with time zone not null, removed_at timestamp with time zone, scope_content_hash text, scope_version bigint not null, scope_written_at timestamp with time zone', '', 'cloud_messages_sort_at_upd', 'cloud_messages_select_own'),
+    ('cloud_message_links', 'r', 'postgres', 'true', 'id uuid not null, owner_user_id uuid not null, cloud_message_id uuid not null, cloud_deal_id uuid not null, local_link_id text, link_source text, link_confidence double precision, match_reason text, linked_at timestamp with time zone, link_origin text not null, link_state text not null, hidden_from_export boolean not null, content_hash text not null, version bigint not null, origin text not null, source_updated_at timestamp with time zone, last_change_request_id uuid, created_at timestamp with time zone not null, updated_at timestamp with time zone not null, removed_at timestamp with time zone, sort_at timestamp with time zone not null', '', '', 'cloud_message_links_select_own'),
     ('cloud_message_files', 'r', 'postgres', 'true', 'id uuid not null, owner_user_id uuid not null, cloud_message_id uuid not null, local_attachment_id text not null, blob_id uuid, filename text, mime_type text, size_bytes bigint, not_saved_reason text, content_hash text not null, version bigint not null, origin text not null, source_updated_at timestamp with time zone, last_change_request_id uuid, created_at timestamp with time zone not null, updated_at timestamp with time zone not null, removed_at timestamp with time zone', '', '', 'cloud_message_files_select_own'),
     ('cloud_message_conversion_4271', 'r', 'postgres', 'true', 'read_id uuid not null, old_message_id uuid not null', '', '', ''),
     ('cloud_account_notices', 'r', 'postgres', 'true', 'id uuid not null, user_id uuid not null, kind text not null, created_at timestamp with time zone not null, status text not null, attempts smallint not null, lease_until timestamp with time zone, sent_at timestamp with time zone, last_error text, next_attempt_at timestamp with time zone, first_attempt_at timestamp with time zone, gave_up_at timestamp with time zone, alerted_at timestamp with time zone, alert_tried_at timestamp with time zone', '', '', ''),
@@ -1484,6 +1491,7 @@ col(tbl, name, want) AS (VALUES
     ('ai_app_connect_notices', 'message_scope_max', 'text not null'),
     ('ai_app_connect_notices', 'message_text_days', 'integer'),
     ('ai_app_connect_notices', 'message_email_days', 'integer'),
+    ('cloud_message_links', 'sort_at', 'timestamp with time zone not null'),
     ('mcp_call_log', 'organization_id', 'uuid'),
     ('ai_app_connect_notices', 'team', 'boolean not null')),
 con(tbl, name, want) AS (VALUES
@@ -1713,7 +1721,8 @@ ipred(name, want) AS (VALUES
     ('cloud_messages_removed_idx', '(removed_at IS NOT NULL)'),
     ('cloud_message_links_removed_idx', '(removed_at IS NOT NULL)'),
     ('cloud_account_notices_due_idx', '(status = ''due''::text)'),
-    ('cloud_messages_scope_owner_idx', '((scope_reason = ''all''::text) AND (removed_at IS NULL))')),
+    ('cloud_messages_scope_owner_idx', '((scope_reason = ''all''::text) AND (removed_at IS NULL))'),
+    ('cloud_message_links_deal_sort_idx', '(removed_at IS NULL)')),
 job(name, want) AS (VALUES
     ('cloud-todo-purge', '37 4 * * * | SELECT public._cloud_todo_purge() | postgres | active | this database'),
     ('mcp-unused-client-prune', '53 3 * * * | SELECT public._mcp_prune_unused_clients() | postgres | active | this database'),
@@ -1750,6 +1759,9 @@ led(version) AS (VALUES
     ('20261217110000'),
     ('20261217120000'),
     ('20261220100000'),
+    ('20261220110000'),
+    ('20261220120000'),
+    ('20261220130000'),
     ('20261220150000'),
     ('20261220160000'),
     ('20261220170000'),
@@ -1803,7 +1815,8 @@ trg(name, tbl, want) AS (VALUES
     ('cloud_deal_files_retired', 'cloud_deal_files', 'cloud_deal_files before insert or update row _cloud_retired_table_refuse() enabled'),
     ('mcp_connections_scope_fixed', 'mcp_connections', 'mcp_connections before update row _mcp_connection_scope_fixed() enabled'),
     ('mcp_connections_scope_max_fixed', 'mcp_connections', 'mcp_connections before update row _mcp_connection_scope_max_fixed() enabled'),
-    ('mcp_connections_message_days_fixed', 'mcp_connections', 'mcp_connections before update row _mcp_connection_days_fixed() enabled')),
+    ('mcp_connections_message_days_fixed', 'mcp_connections', 'mcp_connections before update row _mcp_connection_days_fixed() enabled'),
+    ('cloud_messages_sort_at_upd', 'cloud_messages', 'cloud_messages after update of sent_at, received_at row _cloud_message_sort_at_upd() enabled')),
 dat(name, want) AS (VALUES
     ('mcp_settings.notice_version', '4'),
     ('provider CHECK of ai_app_connect_notices = mcp_connections', 'equal'),
@@ -1871,7 +1884,7 @@ checks(id, kind, want, got) AS (
       ('volatility', e.vol, p.provolatile::text),
       ('language', e.lang, (SELECT l.lanname::text FROM pg_catalog.pg_language l WHERE l.oid = p.prolang)),
       ('config', e.config, array_to_string(p.proconfig, ',')),
-      ('returns', e.ret, pg_catalog.format_type(p.prorettype, NULL)),
+      ('returns', e.ret, (SELECT CASE WHEN qe.typnamespace = 'pg_catalog'::regnamespace THEN pg_catalog.format_type(qt.oid, NULL) ELSE pg_catalog.quote_ident(qn.nspname::text) || '.' || pg_catalog.quote_ident(qe.typname::text) || CASE WHEN qe.oid <> qt.oid THEN '[]' ELSE '' END END FROM pg_catalog.pg_type qt JOIN pg_catalog.pg_type qe ON qe.oid = CASE WHEN qt.typcategory = 'A' AND qt.typelem <> 0 THEN qt.typelem ELSE qt.oid END JOIN pg_catalog.pg_namespace qn ON qn.oid = qe.typnamespace WHERE qt.oid = p.prorettype)),
       ('strict', e.strict, p.proisstrict::text),
       ('leakproof', e.leak, p.proleakproof::text),
       ('parallel', e.par, p.proparallel::text)) x(attr, want, got)
@@ -2012,6 +2025,7 @@ checks(id, kind, want, got) AS (
             ('cloud_deal_checklist_items', 'cloud_deal_checklist_items_part_app'),
             ('cloud_deal_files', 'cloud_deal_files_retired'),
             ('cloud_deal_messages', 'cloud_deal_messages_retired'),
+            ('cloud_messages', 'cloud_messages_sort_at_upd'),
             ('mcp_connections', 'mcp_connections_message_days_fixed,mcp_connections_scope_fixed,mcp_connections_scope_max_fixed,mcp_connections_version_fixed'),
             ('mcp_settings', 'mcp_settings_notice_change_expires_requests')) x(tbl, want)
   UNION ALL
@@ -2026,7 +2040,8 @@ checks(id, kind, want, got) AS (
             ('cloud_deal_files_retired', 'cloud_deal_files', 'none'),
             ('mcp_connections_scope_fixed', 'mcp_connections', 'present'),
             ('mcp_connections_scope_max_fixed', 'mcp_connections', 'present'),
-            ('mcp_connections_message_days_fixed', 'mcp_connections', 'present')) x(name, tbl, want)
+            ('mcp_connections_message_days_fixed', 'mcp_connections', 'present'),
+            ('cloud_messages_sort_at_upd', 'cloud_messages', 'present')) x(name, tbl, want)
   UNION ALL
   SELECT 'policy ' || x.tbl || '.' || x.name, 'policy', x.want,
          coalesce((SELECT CASE y.polcmd WHEN 'r' THEN 'select' WHEN 'a' THEN 'insert' WHEN 'w' THEN 'update' WHEN 'd' THEN 'delete' WHEN '*' THEN 'all' END
@@ -2105,12 +2120,19 @@ checks(id, kind, want, got) AS (
             FROM pg_catalog.pg_index ix JOIN pg_catalog.pg_class t ON t.oid = ix.indrelid
            WHERE ix.indexrelid = pg_catalog.to_regclass('public.' || x.name) AND t.relnamespace = 'public'::regnamespace)
     FROM (VALUES ('cloud_messages_scope_owner_idx', 'cloud_messages unique=false (owner_user_id,COALESCE(sent_at, received_at)) partial=true'),
+            ('cloud_message_links_deal_sort_idx', 'cloud_message_links unique=false (cloud_deal_id,sort_at,cloud_message_id) partial=true'),
             ('org_ai_settings_audit_org_idx', 'org_ai_settings_audit unique=false (organization_id,changed_at) partial=false')) x(name, want)
   UNION ALL
   SELECT 'function ' || substr(x.sig, 8) || ' result', 'function result', x.want,
-         pg_catalog.pg_get_function_result(pg_catalog.to_regprocedure(x.sig))
+         (SELECT CASE WHEN q.proargmodes @> '{t}'::"char"[]
+                   THEN 'TABLE(' || (SELECT string_agg(pg_catalog.quote_ident(u.nm) || ' ' || (SELECT CASE WHEN qe.typnamespace = 'pg_catalog'::regnamespace THEN pg_catalog.format_type(qt.oid, NULL) ELSE pg_catalog.quote_ident(qn.nspname::text) || '.' || pg_catalog.quote_ident(qe.typname::text) || CASE WHEN qe.oid <> qt.oid THEN '[]' ELSE '' END END FROM pg_catalog.pg_type qt JOIN pg_catalog.pg_type qe ON qe.oid = CASE WHEN qt.typcategory = 'A' AND qt.typelem <> 0 THEN qt.typelem ELSE qt.oid END JOIN pg_catalog.pg_namespace qn ON qn.oid = qe.typnamespace WHERE qt.oid = u.ty), ', ' ORDER BY u.ord)
+                                       FROM unnest(q.proargnames, q.proallargtypes, q.proargmodes) WITH ORDINALITY u(nm, ty, md, ord)
+                                      WHERE u.md = 't') || ')'
+                   ELSE CASE WHEN q.proretset THEN 'SETOF ' ELSE '' END || (SELECT CASE WHEN qe.typnamespace = 'pg_catalog'::regnamespace THEN pg_catalog.format_type(qt.oid, NULL) ELSE pg_catalog.quote_ident(qn.nspname::text) || '.' || pg_catalog.quote_ident(qe.typname::text) || CASE WHEN qe.oid <> qt.oid THEN '[]' ELSE '' END END FROM pg_catalog.pg_type qt JOIN pg_catalog.pg_type qe ON qe.oid = CASE WHEN qt.typcategory = 'A' AND qt.typelem <> 0 THEN qt.typelem ELSE qt.oid END JOIN pg_catalog.pg_namespace qn ON qn.oid = qe.typnamespace WHERE qt.oid = q.prorettype) END
+            FROM pg_catalog.pg_proc q WHERE q.oid = pg_catalog.to_regprocedure(x.sig))
     FROM (VALUES ('public._cloud_todo_apply_op(uuid,jsonb,text,uuid,jsonb,timestamp with time zone)', 'jsonb'),
             ('public._cloud_todo_apply(uuid,jsonb,jsonb)', 'jsonb'),
+            ('public.cloud_upsert_messages(uuid,uuid,uuid,jsonb)', 'jsonb'),
             ('public._mcp_granted_scope(text)', 'text'),
             ('public._mcp_todo_call(text,bytea,text,text,jsonb)', 'jsonb'),
             ('public.mcp_authorize_begin(text,text,text,text,text,text,text,text,bytea,bytea)', 'jsonb'),
@@ -2119,6 +2141,7 @@ checks(id, kind, want, got) AS (
             ('public.mcp_authorize_approve(text,bytea,text,bytea)', 'jsonb'),
             ('public.ai_app_notice_claim(integer)', 'jsonb'),
             ('public.cloud_computer_move_notice_claim(integer)', 'jsonb'),
+            ('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)', 'jsonb'),
             ('public.mcp_list_my_connection_access()', 'jsonb'),
             ('public.cloud_account_notice_claim(integer)', 'jsonb'),
             ('public._security_notice_backoff(integer)', 'interval'),
@@ -2144,6 +2167,7 @@ checks(id, kind, want, got) AS (
             ('public._mcp_scope_account()', 'jsonb'),
             ('public._mcp_conn_message_scope(uuid)', 'text'),
             ('public._mcp_conn_message_days(uuid)', 'jsonb'),
+            ('public._cloud_message_sort_at_upd()', 'trigger'),
             ('public._mcp_team_connect_ok()', 'boolean'),
             ('public._mcp_enter(bytea,text,text)', 'public.mcp_gate'),
             ('public.set_org_ai_team_tools(uuid,boolean)', 'jsonb'),

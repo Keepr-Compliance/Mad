@@ -1482,6 +1482,11 @@ jobs:
               gate "$T/backlog-4263-sync2-t/helper_names.py" selftest
               negative "$T/backlog-4263-sync2-t/helper_names.py" selftest --control-green-ok
               gate "$T/backlog-4263-sync2-t/helper_names.py" all
+              # BACKLOG-4271 X3: a catalog "char" column (and, in new files, name / boolean / oid / reg*) concatenated or passed to
+              # format() without ::text; migrations from 20261220130000 and every .sql under supabase/tests; selftest, negative control
+              gate "$T/backlog-4263-sync2-t/casts.py" selftest
+              negative "$T/backlog-4263-sync2-t/casts.py" selftest --control-green-ok
+              gate "$T/backlog-4263-sync2-t/casts.py" check
               for d in backlog-4263-sync2-s1 backlog-4263-sync2-s2 backlog-4263-sync2-t backlog-4263-sync2-n backlog-4265 backlog-4266 backlog-4263-sync2-w backlog-4263-pr11 backlog-4263-prod; do
                 gate "$T/$d/gen.py" check
                 gate "$T/$d/gen.py" selftest
@@ -1514,6 +1519,11 @@ jobs:
               gate "$T/backlog-4276/gen_t3.py" selftest
               gate "$T/backlog-4276/gen_t4.py" check
               gate "$T/backlog-4276/gen_t4.py" selftest
+              # BACKLOG-4284 committed sitting kit: the three apply files (migration bytes + one ledger INSERT, pinned md5s)
+              # and the G2 call match build_sitting.py; pre-send and keyed rules on the G2 call; the G2 judge on planted answers
+              gate "$T/backlog-4284/build_sitting.py" check
+              gate "$T/backlog-4284/build_sitting.py" selftest
+              negative "$T/backlog-4284/build_sitting.py" selftest --control-green-ok
               # BACKLOG-4271 S3-A part 1 (migration 20261209100000): check, selftest, negative control (about 2 s locally)
               gate "$T/backlog-4271-s3a/gen.py" check
               gate "$T/backlog-4271-s3a/gen.py" selftest
@@ -1551,6 +1561,12 @@ jobs:
               gate "$T/backlog-4263-prod/apply_order_frozen.py" check
               gate "$T/backlog-4263-prod/apply_order_frozen.py" selftest
               negative "$T/backlog-4263-prod/apply_order_frozen.py" selftest --control-green-ok
+              # BACKLOG-4271 PR-B (migrations 20261220110000, 20261220120000): the migrations, rollback and hosted-test
+              # calls match gen.py (base md5-asserted, patches exact-once, mutants distinct); check, selftest, negative control.
+              # check also covers the two committed apply files (migration bytes + one ledger INSERT, pinned md5s)
+              gate "$T/backlog-4271-sw/gen.py" check
+              gate "$T/backlog-4271-sw/gen.py" selftest
+              negative "$T/backlog-4271-sw/gen.py" selftest --control-green-ok
               ;;
             *)
               echo "::error::unknown part $PART"; fail=1

@@ -12,7 +12,7 @@ fn(sig, md5, owner, secdef, vol, lang, config, ret, strict, leak, par) AS (VALUE
     ('public._mcp_team_min_notice()', '461c5d2da0eff2e7b0b03529eba14b5d', 'postgres', 'false', 's', 'sql', 'search_path=""', 'integer', 'false', 'false', 'u'),
     ('public._mcp_conn_team(uuid)', '7ed1cd8f6448ad60aab4d2b419c87768', 'postgres', 'false', 's', 'sql', 'search_path=""', 'boolean', 'false', 'false', 'u'),
     ('public._mcp_team_org(uuid,uuid)', '4a7faca83902de141ef609634c368ac8', 'postgres', 'true', 's', 'sql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
-    ('public._mcp_team_visible(uuid)', 'c6edad5b1152ebeb4204300ffb26ebcb', 'postgres', 'false', 's', 'sql', 'search_path=""', 'record', 'false', 'false', 'u'),
+    ('public._mcp_team_visible(uuid)', 'c6edad5b1152ebeb4204300ffb26ebcb', 'postgres', 'false', 's', 'sql', 'search_path=""', 'uuid', 'false', 'false', 'u'),
     ('public._mcp_r_team_brokerages(uuid,jsonb)', '4b14777f5dac6b6dca7d213da86d093a', 'mcp_reader', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public._mcp_r_team_submissions(uuid,jsonb)', '6af0694ee3f799f24387d77653b45997', 'mcp_reader', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
     ('public._mcp_r_team_submission(uuid,jsonb)', 'f6190e412889aa4adc4a558b4cce326f', 'mcp_reader', 'true', 's', 'plpgsql', 'search_path=""', 'jsonb', 'false', 'false', 'u'),
@@ -243,7 +243,7 @@ checks(id, kind, want, got) AS (
       ('volatility', e.vol, p.provolatile::text),
       ('language', e.lang, (SELECT l.lanname::text FROM pg_catalog.pg_language l WHERE l.oid = p.prolang)),
       ('config', e.config, array_to_string(p.proconfig, ',')),
-      ('returns', e.ret, pg_catalog.format_type(p.prorettype, NULL)),
+      ('returns', e.ret, (SELECT CASE WHEN qe.typnamespace = 'pg_catalog'::regnamespace THEN pg_catalog.format_type(qt.oid, NULL) ELSE pg_catalog.quote_ident(qn.nspname::text) || '.' || pg_catalog.quote_ident(qe.typname::text) || CASE WHEN qe.oid <> qt.oid THEN '[]' ELSE '' END END FROM pg_catalog.pg_type qt JOIN pg_catalog.pg_type qe ON qe.oid = CASE WHEN qt.typcategory = 'A' AND qt.typelem <> 0 THEN qt.typelem ELSE qt.oid END JOIN pg_catalog.pg_namespace qn ON qn.oid = qe.typnamespace WHERE qt.oid = p.prorettype)),
       ('strict', e.strict, p.proisstrict::text),
       ('leakproof', e.leak, p.proleakproof::text),
       ('parallel', e.par, p.proparallel::text)) x(attr, want, got)
@@ -357,7 +357,12 @@ checks(id, kind, want, got) AS (
                                         AND p.oid NOT IN (SELECT pg_catalog.to_regprocedure(w.sig)::oid FROM sweep_want w WHERE pg_catalog.to_regprocedure(w.sig) IS NOT NULL)), 'none')
   UNION ALL
   SELECT 'function ' || substr(x.sig, 8) || ' result', 'function result', x.want,
-         pg_catalog.pg_get_function_result(pg_catalog.to_regprocedure(x.sig))
+         (SELECT CASE WHEN q.proargmodes @> '{t}'::"char"[]
+                   THEN 'TABLE(' || (SELECT string_agg(pg_catalog.quote_ident(u.nm) || ' ' || (SELECT CASE WHEN qe.typnamespace = 'pg_catalog'::regnamespace THEN pg_catalog.format_type(qt.oid, NULL) ELSE pg_catalog.quote_ident(qn.nspname::text) || '.' || pg_catalog.quote_ident(qe.typname::text) || CASE WHEN qe.oid <> qt.oid THEN '[]' ELSE '' END END FROM pg_catalog.pg_type qt JOIN pg_catalog.pg_type qe ON qe.oid = CASE WHEN qt.typcategory = 'A' AND qt.typelem <> 0 THEN qt.typelem ELSE qt.oid END JOIN pg_catalog.pg_namespace qn ON qn.oid = qe.typnamespace WHERE qt.oid = u.ty), ', ' ORDER BY u.ord)
+                                       FROM unnest(q.proargnames, q.proallargtypes, q.proargmodes) WITH ORDINALITY u(nm, ty, md, ord)
+                                      WHERE u.md = 't') || ')'
+                   ELSE CASE WHEN q.proretset THEN 'SETOF ' ELSE '' END || (SELECT CASE WHEN qe.typnamespace = 'pg_catalog'::regnamespace THEN pg_catalog.format_type(qt.oid, NULL) ELSE pg_catalog.quote_ident(qn.nspname::text) || '.' || pg_catalog.quote_ident(qe.typname::text) || CASE WHEN qe.oid <> qt.oid THEN '[]' ELSE '' END END FROM pg_catalog.pg_type qt JOIN pg_catalog.pg_type qe ON qe.oid = CASE WHEN qt.typcategory = 'A' AND qt.typelem <> 0 THEN qt.typelem ELSE qt.oid END JOIN pg_catalog.pg_namespace qn ON qn.oid = qe.typnamespace WHERE qt.oid = q.prorettype) END
+            FROM pg_catalog.pg_proc q WHERE q.oid = pg_catalog.to_regprocedure(x.sig))
     FROM (VALUES ('public._mcp_enter(bytea,text,text)', 'public.mcp_gate'),
             ('public._mcp_team_min_notice()', 'integer'),
             ('public._mcp_conn_team(uuid)', 'boolean'),

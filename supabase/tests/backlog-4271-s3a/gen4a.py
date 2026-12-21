@@ -851,7 +851,7 @@ UNITS += [
          "      c3 := pg_temp.call_as(pg_temp.f('A'), format('SELECT public._mcp_scope_account_of(%L::uuid)', pg_temp.s('A')), 'mcp_reader');\n"
          "      c4 := pg_temp.call_as(pg_temp.f('A'), format('SELECT public._mcp_conn_message_scope(%L::uuid)', pg_temp.s('C_OLD')), 'mcp_reader');\n"
          "      c5 := pg_temp.j(pg_temp.call_as(NULL, format('SELECT public.mcp_authorize_view(%L, %L::bytea)', pg_temp.tx('R_OLD'), '\\x00'), 'authenticated'));\n",
-         "c1 LIKE 'ERR P0001 Unauthorized%' AND c2 LIKE 'ERR 42501%' AND c3 LIKE 'ERR 42501%' AND c4 LIKE 'ERR 42501%' AND c5 ->> 'error' = 'not_signed_in'",
+         "c1 LIKE 'ERR 42501 Unauthorized%' AND c2 LIKE 'ERR 42501%' AND c3 LIKE 'ERR 42501%' AND c4 LIKE 'ERR 42501%' AND c5 ->> 'error' = 'not_signed_in'",
          "jsonb_build_object('c1', left(c1, 40), 'c2', left(c2, 20), 'c3', left(c3, 20), 'c4', left(c4, 20), 'c5', c5)"),
 ]
 UNIT_NAMES = [re.search(r"res \|\| jsonb_build_object\('(\w+)'", u).group(1) for u in UNITS]
@@ -1591,9 +1591,77 @@ def stmt_in(text, sig_head):
     return text[a:text.index('$fn$;', o + 7) + 5]
 
 
+
+# ERRCODE rule (BACKLOG-4271 review: CALLER1 expected `ERR P0001 Unauthorized%` while ai_app_notice_claim raised
+# 'Unauthorized' USING ERRCODE '42501'). For each unit expectation `<var> LIKE 'ERR <SQLSTATE> <text>%'` in a generated
+# call, the RAISEs of the generated migration whose message starts with <text> are read; when exactly one exists and it
+# sits in a public function this migration defines that <var>'s assignment calls, its SQLSTATE (USING ERRCODE, else
+# P0001) must be <SQLSTATE>. An expectation with no message text (`LIKE 'ERR 42501%'`: a grant refusal, no RAISE), or
+# whose text matches no RAISE or more than one, or whose assignment calls none of the migration's functions, is not
+# covered: errcode_coverage() lists it. It reads text: a message assembled at run time (format, ||) is not seen.
+_ERRNAMES = {'insufficient_privilege': '42501', 'raise_exception': 'P0001', 'invalid_parameter_value': '22023',
+             'check_violation': '23514', 'unique_violation': '23505', 'not_null_violation': '23502'}
+_EXPECT_ERR = re.compile(r"\b(\w+) LIKE 'ERR ([0-9A-Z]{5})(?: ([^%']+))?%'")
+_RAISE = re.compile(r"(?is)RAISE\s+EXCEPTION\s+(?:'((?:[^']|'')*)'[^;]*?|USING\s+[^;]*?)(?:;)")
+
+
+def migration_raises(mig):
+    """[(function or None, message, sqlstate)] of every RAISE EXCEPTION in the migration text"""
+    t = re.sub(r'--[^\n]*', ' ', mig)
+    fns = [(m.start(), m.group(1)) for m in re.finditer(r'CREATE OR REPLACE FUNCTION public\.(\w+)\(', t)]
+    ends = [m.start() for m in re.finditer(r'\$fn\$;', t)]
+    out = []
+    for m in _RAISE.finditer(t):
+        st = m.group(0)
+        msg = m.group(1)
+        if msg is None:
+            mm = re.search(r"(?i)MESSAGE\s*=\s*'((?:[^']|'')*)'", st)
+            msg = mm.group(1) if mm else None
+        ec = re.search(r"(?i)ERRCODE\s*=\s*'([^']+)'", st)
+        code = (_ERRNAMES.get(ec.group(1).lower(), ec.group(1)) if ec else 'P0001').upper()
+        fn = None
+        for a, name in fns:
+            e = next((x for x in ends if x > a), len(t))
+            if a < m.start() < e:
+                fn = name
+        out.append((fn, msg, code))
+    return out
+
+
+def errcode_check(outs):
+    """(problems, covered, not_covered) of the ERRCODE rule over every generated call"""
+    raises = migration_raises(outs[MIG])
+    defined = {f for f, _, _ in raises if f} | set(re.findall(r'CREATE OR REPLACE FUNCTION public\.(\w+)\(', outs[MIG]))
+    bad, cov, notcov = [], set(), set()
+    for p, t in sorted(outs.items()):
+        if '/harness-v4a-' not in p:
+            continue
+        for m in _EXPECT_ERR.finditer(t):
+            var, code, text = m.groups()
+            a = list(re.finditer(r'\b' + var + r' := ([^;]*);', t[:m.start()]))
+            called = set(re.findall(r'public\.(\w+)\(', a[-1].group(1))) & defined if a else set()
+            key = f"{var} LIKE 'ERR {code}{' ' + text if text else ''}%' ({', '.join(sorted(called)) or 'no migration function'})"
+            if not text:
+                notcov.add(key + ': no message text')
+                continue
+            hits = [r for r in raises if r[1] is not None and r[1].startswith(text)]
+            if len(hits) != 1:
+                notcov.add(key + f': message matches {len(hits)} RAISEs')
+                continue
+            fn, msg, rcode = hits[0]
+            if fn not in called:
+                notcov.add(key + f': the RAISE is in {fn}, not a function the assignment calls')
+                continue
+            cov.add(key)
+            if rcode != code:
+                bad.append(f"ERRCODE: {p[len(REL) + 1:]}: {var} expects ERR {code} {text}% but {fn} raises '{msg}' with {rcode}")
+    return sorted(set(bad)), sorted(cov), sorted(notcov)
+
+
 def static_problems(outs):
     bad = order_problems(outs[MIG])
     mig = outs[MIG]
+    bad += errcode_check(outs)[0]
     _ch = 'CREATE OR REPLACE FUNCTION public.ai_app_notice_claim('
     # CN-1: the migration's claim body keeps every line of 4268's body that the CLAIM_EDITS do not rewrite
     _mc = body_of(stmt_in(mig, _ch))
@@ -1776,7 +1844,9 @@ def selftest(green_ok=False):
              '  -- bodies first: a database without', "  PERFORM 1 FROM public.mcp_connections c WHERE c.message_text_days_max > 0;\n  -- bodies first: a database without"),
             ('a stage without its guard', f'{REL}/harness-v4a-controls-fix.sql', 'TEST DATABASE ONLY', 'TEST DB'),
             ('a committing file not declared', f'{REL}/two-session/tv4a-setup.sql', 'ONE call that COMMITS', 'ONE call'),
-            ('a doubled backslash in a bytea literal', f'{REL}/two-session/tv4a-app-vs-set-s1.sql', "'" + chr(92) + "x' || encode", "'" + chr(92) * 2 + "x' || encode")]
+            ('a doubled backslash in a bytea literal', f'{REL}/two-session/tv4a-app-vs-set-s1.sql', "'" + chr(92) + "x' || encode", "'" + chr(92) * 2 + "x' || encode"),
+            ('ERRCODE: CALLER1 expects the old P0001 for the Unauthorized RAISE', f'{REL}/harness-v4a-controls-fix.sql', "c1 LIKE 'ERR 42501 Unauthorized%'", "c1 LIKE 'ERR P0001 Unauthorized%'"),
+            ('ERRCODE: the Unauthorized RAISE loses its ERRCODE (raises P0001)', MIG, "RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';", "RAISE EXCEPTION 'Unauthorized';")]
     # CN-1..CN-4: the likely wrong re-stamps. The pin-only bump: the claim body edited from M2's (pre-4268) text
     _m2 = stmt_fn(rd('supabase/migrations/20261203110000_backlog_4271_message_readers.sql'), 'CREATE OR REPLACE FUNCTION public.ai_app_notice_claim(', [])
     _m2_new = edited(_m2, CLAIM_EDITS, 'M2 claim')
@@ -1837,6 +1907,15 @@ if __name__ == '__main__':
             print(f'controls-{k}: expected red {MUTANTS[k][3]} (and every unit green on controls-fix)')
         print(f'prebuild: expected {json.dumps(PREBUILD_PRED)}')
         sys.exit(0)
+    if cmd[:1] == ['errcodes']:
+        b_, c_, n_ = errcode_check(OUTS)
+        for x in c_:
+            print('covered', x)
+        for x in n_:
+            print('not covered', x)
+        for x in b_:
+            print(x)
+        sys.exit(1 if b_ else 0)
     if cmd[:1] == ['check']:
         diff = [p for p, t in OUTS.items() if not os.path.exists(os.path.join(REPO, p)) or rd(p) != t]
         on_disk = set()
