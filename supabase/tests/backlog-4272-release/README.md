@@ -86,13 +86,15 @@ Order (coordinator ruling): the portal release is live in production, then BACKL
   the message tables (the coordinator names the window). 097 updates every message link without a sort key; 101 holds
   ACCESS EXCLUSIVE on `cloud_message_links` for its whole transaction.
 - Read 096 before 097: if it shows a recent write to either message table or an active client session that may be an
-  upload, do not send 097; delete the arm and wait.
+  upload, do not send 097; delete the arm and wait. 096 is not sent again once it is ok, so the re-check before a later
+  arm is the coordinator's own read, outside the sender. An upload that races 097 makes it fail whole (its counts
+  disagree or its row lock times out); nothing is applied.
 
 ### The state read and the ANALYZE file
 
 - `state-read-4271.sql` reports values and pins none; it is the same file at 085, 095, 096, 099 and 105. It reads the
   4271 columns through `pg_attribute` and the link sort key through `to_jsonb(row)`, so it cannot raise where they do
-  not exist yet. It also reports `last_analyze` of `cloud_message_links`, the only record that 103 ran.
+  not exist yet. At 105 it also reports `last_analyze` of `cloud_message_links`, which shows that 103 ran.
 - `analyze-after-20261220130000.sql` is kind `apply`: it writes planner statistics, it is the statement the
   20261220130000 header names for after commit, and `resolve` treats a read as changing nothing. It writes no ledger row
   and changes no definition; it takes SHARE UPDATE EXCLUSIVE, so the sender's 3 s `lock_timeout` bounds its wait. It is
@@ -105,7 +107,8 @@ Order (coordinator ruling): the portal release is live in production, then BACKL
   so every later entry is unreachable until a list change. A red 086 ends the sitting with nothing applied. 089, 092 and
   100 have never run on any database.
 - **A lost answer on an apply** (unknown, timeout): never re-send. Re-arm only on the coordinator's go, run `state`,
-  decide from the ledger, then `resolve`. For 103 (no ledger row), decide from `last_analyze` in a state read.
+  decide from the ledger, then `resolve`. 103 is the exception: it writes no ledger row and is repeatable, so a re-send
+  is harmless; the coordinator decides (`resolve 103 not-applied`, then `next`).
 - A non-empty `report_only` comes back as `ok`. The operator reads every answer before the next `next`.
 - No rollback entries in this list. A rollback replaces the entries from the red one onward, in its own list PR, with
   its own review and arm. Order: `../backlog-4271-sw/rollback-20261220130000.sql`, then
