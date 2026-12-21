@@ -172,7 +172,12 @@ python3 -I gen_f1.py selftest [--control-green-ok]
 | s0 | `harness-4275f1-s0-structure.sql` | clean, M_grant_authenticated | 6 to 14 s |
 | c1 | `harness-4275f1-controls-1.sql` | clean + 7 gate mutants | 12 to 26 s |
 | c2 | `harness-4275f1-controls-2.sql` | clean + 6 (security, CHECK, trigger, resolver, rollback) | 11 to 24 s |
-| c3 | `harness-4275f1-controls-3.sql` | clean, M_cost_per_row | 6 to 14 s |
+| c3 | `harness-4275f1-controls-3.sql` | clean, M_cost_per_row, M_switch_default_true | 8 to 18 s |
+
+**Send rule.** Send outside minutes 20 to 26 of the hour (the erase job at :23 reads `cloud_message_files`). After s0
+answers, read its `unit_ms`: if one unit's time x 8 is above 30 s, split c1 into two calls before sending it (c1 is
+clean + 7 units; its top estimate is 26 s, a unit starts only before 38 s). Expect a `lock_timeout` miss if a desktop
+holds a row lock on the settings table while a unit's ADD COLUMN waits.
 
 s0 first; stop unless `judge ANSWERS s0` prints `s0: structure OK`. Then c1, c2, c3. Each call: 45 s statement
 timeout, lock_timeout 3 s, one main block, a unit starts only before 38 s. Estimates are reasoned from PR-0's timings
@@ -198,12 +203,18 @@ Locks: each unit holds ACCESS EXCLUSIVE on `cloud_autosave_settings`, `cloud_rel
 `cloud_message_files` (ADD COLUMN) and a row lock on the one switch row until the unit is undone (about 1 to 2 s);
 the fixture holds the `mcp_settings` row for the whole call. Keepr Cloud calls on the test database wait meanwhile.
 
-## Checks (16 per unit) and mutants
+## Checks (17 per unit) and mutants
 
 `T_applied`, `T_live` (the mutation is in place), `C_acl_exact`, `C_invoker_or_definer`, `C_owner`, `C_config` (the four
-functions against the base read before any unit; the five new functions: no API role), `C_gate_closed_v4` (page 4,
+functions against the base read before any unit; the five new functions: no API role), `C_defaults` (right after the
+apply and before the first input is written: `files_upload` default `false` and every switch row false, `files_enabled`
+default `true`, every settings row true and the fixture person's true, `files_changed_at` null; the expected values are
+literals in `harness_f1.py`, separate from `gen_f1.py`'s `COLUMNS`, and `gen_f1.py` has a static rule on the DDL
+literal), `C_gate_closed_v4` (page 4,
 setting and switch on: no file through either tool, every other key equal to today's answer), `C_quota_resolver`,
-`C_cost` (buffer hits of both readers at N = 300 and 2N = 600 files, gate closed and open: hits(2N) < 3 x hits(N)),
+`C_cost` (buffer hits of both readers on a message of N = 150 files and one of 4N = 600, gate closed and open; the file
+part of the cost is (open - closed) at each size, so the reader's fixed cost cancels; it must be positive and grow
+less than 7 x from N to 4N),
 `C_gate_inputs` (page 5: files only with setting AND switch on, all four combinations), `C_no_files_shape`,
 `C_text_check` (triggers off: the CHECK refuses both writes; on: the trigger clears the text), `C_rerun_refused`,
 `C_rb_runs`, `C_rb_restored` (the four functions back with the base facts, every new object gone, no ledger row),
@@ -225,9 +236,48 @@ setting and switch on: no file through either tool, every other key equal to tod
 | M_resolver_no_override | C_quota_resolver |
 | M_rb_one_char | C_rb_restored |
 | M_cost_per_row (per-row count of the message's files) | C_cost |
+| M_switch_default_true (column default true and the row set) | C_defaults |
 
-M_cost_per_row's ratio is predicted at about 3.3 to 3.6 (heap pages per subplan), close to the threshold of 3: if it
-stays green, the cost check is not a proven control (UNPROVEN until c3 runs).
+**C_cost threshold: provisional, to be confirmed from the first measured clean and mutant numbers in the s0 and c3
+answers (`@cost` of the clean unit and of M_cost_per_row).** Arithmetic behind the 7 (all UNMEASURED estimates): the
+file part D(size) = hits(open) - hits(closed). Clean reader: PR-0 fitted an exponent of 0.95 for the get reader, so
+D(4N) / D(N) is about 4^0.95 = 3.7 (linear: 4). M_cost_per_row counts the message's file rows once per file row; each
+count touches a number of heap pages that itself grows with the message's rows (about 14 extra hits per row at 300
+rows and about 26 at 600, review estimate), so over a 4x step the per-row cost grows about 3.5x and D grows about
+4 x 3.5 = 14 (review estimate: 13 or more). The threshold 7 is the geometric mean of 3.7 and 13 (sqrt(3.7 x 13) = 6.9);
+each side is about 1.9x away (needed: at least 1.4x). A sequential-scan mutant is not quadratic here (the table size
+is fixed; ratio about 2), so the mutant keeps the index-correlated per-row count. Rule for confirming: threshold =
+geometric mean of the measured clean and mutant ratios, and both at least 1.4x away from it; change `COST_RATIO` in
+`harness_f1.py`, regenerate, re-pin. Until c3 has run with a mutant ratio above it and a clean ratio below it, C_cost
+is not a proven control. The judge's `@cost` line prints the hits per size for every unit.
+
+## Decisions recorded for later PRs
+
+- The quota resolver `_cloud_file_quota_mb` follows `_org_feature_allowed`'s precedence (effective override, else plan
+  row, else key default) with two differences, both harmless today: it skips `_override_above_tier` (equivalent while
+  the key's `min_tier` is NULL, because that function returns false when `min_tier` is NULL; if a `min_tier` is ever
+  set on the key the two diverge), and a malformed effective override reads as the key default, not the plan value.
+  On any error it returns 5120 (equal to every seeded plan value today): if a plan ever gets a LOWER quota, an error
+  returns more than the plan allows. PR-2 decides whether an error maps to 0 on the register path.
+
+## Production card (check before apply)
+
+1. The ledger has every version up to `20261220190000` and nothing at or after `20261221100000` (the pre-check
+   refuses otherwise).
+2. The four functions are at their pinned md5s on production.
+3. `SELECT count(*) FROM cloud_message_files` and `FROM cloud_blobs` are 0.
+4. `max(mcp_connections.notice_version)` and `mcp_settings.notice_version` are at most 4.
+5. `relforcerowsecurity` is false on `mcp_connections`, `cloud_autosave_settings` and `cloud_release_switches` (the
+   gate reads them as postgres inside the definer tool).
+6. After the apply: `files_upload` false, every settings row `files_enabled` true, one `cloud_file_quota_mb` row per
+   plan, the two old reader signatures gone.
+
+Differences from the test database: connections at approval pages 2 to 4 lose the contents of the file keys (files
+`[]`, files_more 0; empty today anyway); existing settings rows become `files_enabled` true (opt-out once page 5 and
+the switch are live); version numbers are shared across lanes, so page 5 must be reserved for attachments in the
+tracker (a page 5 that is not the attachments page would open the gate once the switch is on); DROP + CREATE of the
+readers can fail one in-flight tool call at the commit instant, so apply at a quiet time; the new plan key appears
+wherever the admin or portal lists the feature definitions (`is_built` false): confirm it renders as intended.
 
 ## Rollback order
 

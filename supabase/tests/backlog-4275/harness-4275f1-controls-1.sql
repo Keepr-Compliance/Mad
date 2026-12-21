@@ -2,7 +2,7 @@
 -- A call that answers HTTP 200 COMMITTED: stop and report.
 -- F1 controls, call c1 (send order s0, c1, c2, c3; stop unless s0 is OK). Expected 12 to 26 s.
 -- Needs: 20261220190000 APPLIED, 20261221100000 NOT applied, the four message functions at their pinned bodies. Test database only.
--- Units: clean, M_version_2, M_no_owner_setting, M_no_switch, M_list_ungated, M_get_ungated, M_tool_true, M_more_leaks. Migration 20261221100000 md5 4f7a94d2a06d47b3e941653eee8eb069.
+-- Units: clean, M_version_2, M_no_owner_setting, M_no_switch, M_list_ungated, M_get_ungated, M_tool_true, M_more_leaks. Migration 20261221100000 md5 f23f96514b2b81acc6c0d947363b4730.
 -- Answer: ERROR P0001 CONTROLS-ANSWER <json>; read it with: python3 -I supabase/tests/backlog-4275/gen_f1.py judge <saved answers> [s0]
 SET LOCAL statement_timeout = '45s';
 SET LOCAL lock_timeout = '3s';
@@ -336,7 +336,25 @@ BEGIN
     'check', EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.cloud_message_files')
                      AND k.conname = 'cloud_message_files_removed_text_ck'),
     'trigger', EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('public.cloud_message_files')
-                       AND t.tgname = 'cloud_message_files_text_clear'));
+                       AND t.tgname = 'cloud_message_files_text_clear'),
+    'switch_default', (SELECT pg_catalog.pg_get_expr(d.adbin, d.adrelid) FROM pg_catalog.pg_attrdef d
+                        WHERE d.adrelid = pg_catalog.to_regclass('public.cloud_release_switches')
+                          AND d.adnum = (SELECT a.attnum FROM pg_catalog.pg_attribute a WHERE a.attrelid = d.adrelid AND a.attname = 'files_upload')));
+END $h$;
+-- the defaults the migration gave the new columns: the catalogue's default expressions and the rows as they stand (read before any input is written)
+CREATE FUNCTION pg_temp.f1_defaults() RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+BEGIN
+  RETURN jsonb_build_object(
+    'files_upload_default', (SELECT pg_catalog.pg_get_expr(d.adbin, d.adrelid) FROM pg_catalog.pg_attrdef d
+                              WHERE d.adrelid = pg_catalog.to_regclass('public.cloud_release_switches')
+                                AND d.adnum = (SELECT a.attnum FROM pg_catalog.pg_attribute a WHERE a.attrelid = d.adrelid AND a.attname = 'files_upload')),
+    'files_enabled_default', (SELECT pg_catalog.pg_get_expr(d.adbin, d.adrelid) FROM pg_catalog.pg_attrdef d
+                               WHERE d.adrelid = pg_catalog.to_regclass('public.cloud_autosave_settings')
+                                 AND d.adnum = (SELECT a.attnum FROM pg_catalog.pg_attribute a WHERE a.attrelid = d.adrelid AND a.attname = 'files_enabled')),
+    'files_upload_rows_not_false', (SELECT count(*) FROM public.cloud_release_switches w WHERE w.files_upload IS DISTINCT FROM false),
+    'files_enabled_rows_not_true', (SELECT count(*) FROM public.cloud_autosave_settings s WHERE s.files_enabled IS DISTINCT FROM true),
+    'files_enabled_u', (SELECT s.files_enabled FROM public.cloud_autosave_settings s WHERE s.user_id = pg_temp.f('U')),
+    'files_changed_row', (SELECT s.files_changed_at FROM public.cloud_autosave_settings s WHERE s.user_id = pg_temp.f('U')));
 END $h$;
 -- one tool call as the portal makes it (anon, portal secret, K's access token): the answer's result, or the refusal
 CREATE FUNCTION pg_temp.f1_tool(kind text, k text) RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -396,11 +414,11 @@ BEGIN
   END IF;
   RETURN format('SELECT public._mcp_r_get_message(%L::uuid, 1, %L::boolean)', pg_temp.s(k), files);
 END $h$;
--- buffer hits of both readers at N (deal D3 / message MW) and 2N (D4 / MW2), gate closed and open
+-- buffer hits of both readers at N (deal D3 / message MW) and 4N (D4 / MW2), gate closed and open
 CREATE FUNCTION pg_temp.f1_cost() RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE r jsonb := '{}'; x jsonb; kd text; km text; g boolean; sz text;
 BEGIN
-  FOREACH sz IN ARRAY ARRAY['n', '2n'] LOOP
+  FOREACH sz IN ARRAY ARRAY['n', '4n'] LOOP
     kd := CASE sz WHEN 'n' THEN 'D3' ELSE 'D4' END;
     km := CASE sz WHEN 'n' THEN 'MW' ELSE 'MW2' END;
     FOREACH g IN ARRAY ARRAY[false, true] LOOP
@@ -1078,13 +1096,13 @@ BEGIN
     ('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean) execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)'), 'EXECUTE') = false),
     ('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean) execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)'), 'EXECUTE') = false),
     ('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean) execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)'), 'EXECUTE') = false),
-    ('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)'), 'EXECUTE') = false),
+    ('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)'), 'EXECUTE') = true),
     ('get_reader body, owner, mode, config, ACL as before', (SELECT f ->> 'md5' = '1e8c464d936c49fd88cdeba720f87aa2' AND (f - 'md5') = (pre -> 'get_reader') - 'md5' FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer,boolean)')) AS f) x) IS TRUE),
     ('public._mcp_r_get_message(uuid,integer,boolean) execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer,boolean)'), 'EXECUTE') = false),
     ('public._mcp_r_get_message(uuid,integer,boolean) execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer,boolean)'), 'EXECUTE') = false),
     ('public._mcp_r_get_message(uuid,integer,boolean) execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer,boolean)'), 'EXECUTE') = false),
     ('public._mcp_r_get_message(uuid,integer,boolean) execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer,boolean)'), 'EXECUTE') = false),
-    ('public._mcp_r_get_message(uuid,integer,boolean) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer,boolean)'), 'EXECUTE') = false),
+    ('public._mcp_r_get_message(uuid,integer,boolean) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer,boolean)'), 'EXECUTE') = true),
     ('list_tool body, owner, mode, config, ACL as before', (SELECT f ->> 'md5' = 'ca59fe579c6673c9b5e6765e5184b0b3' AND (f - 'md5') = (pre -> 'list_tool') - 'md5' FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)')) AS f) x) IS TRUE),
     ('public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text) execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)'), 'EXECUTE') = false),
     ('public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text) execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)'), 'EXECUTE') = true),
@@ -2070,13 +2088,13 @@ BEGIN
     ('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid) execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)'), 'EXECUTE') = false),
     ('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid) execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)'), 'EXECUTE') = false),
     ('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid) execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)'), 'EXECUTE') = false),
-    ('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)'), 'EXECUTE') = false),
+    ('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)'), 'EXECUTE') = true),
     ('get_reader back at its body with the owner, mode, config and ACL it had', (SELECT f ->> 'md5' = 'ba8bd5ed1f74d5d6ede1d6c92ef2cafa' AND (f - 'md5') = (pre -> 'get_reader') - 'md5' FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer)')) AS f) x) IS TRUE),
     ('public._mcp_r_get_message(uuid,integer) execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer)'), 'EXECUTE') = false),
     ('public._mcp_r_get_message(uuid,integer) execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer)'), 'EXECUTE') = false),
     ('public._mcp_r_get_message(uuid,integer) execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer)'), 'EXECUTE') = false),
     ('public._mcp_r_get_message(uuid,integer) execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer)'), 'EXECUTE') = false),
-    ('public._mcp_r_get_message(uuid,integer) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer)'), 'EXECUTE') = false),
+    ('public._mcp_r_get_message(uuid,integer) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public._mcp_r_get_message(uuid,integer)'), 'EXECUTE') = true),
     ('list_tool back at its body with the owner, mode, config and ACL it had', (SELECT f ->> 'md5' = 'f3c855e6faa5ced6f26f039216a9ebd2' AND (f - 'md5') = (pre -> 'list_tool') - 'md5' FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)')) AS f) x) IS TRUE),
     ('public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text) execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)'), 'EXECUTE') = false),
     ('public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text) execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)'), 'EXECUTE') = true),
@@ -2151,16 +2169,16 @@ BEGIN
   r := pg_temp.as_user('U', format('SELECT public.cloud_claim_install(%L::uuid, %L::uuid, false)', pg_temp.s('U'), pg_temp.s('IA')));
   PERFORM pg_temp.fx_check('claim computer IA', r ->> 'ok' = 'true', r::text);
   -- DIRECT, triggers off (no writer stores a file row today): deals D1, D3, D4 of IA; on D1 messages M0, M1, M25 with that
-  -- many files; on D3 message MW with N files, on D4 MW2 with 2N; each file with its own uploaded blob
+  -- many files; on D3 message MW with N files, on D4 MW2 with 4N; each file with its own uploaded blob
   SET LOCAL session_replication_role = replica;
   INSERT INTO public.cloud_deals (id, owner_user_id, source_install_id, local_transaction_id, property_address, content_hash, is_confirmed)
   SELECT pg_temp.f(d), pg_temp.f('U'), pg_temp.f('IA'), 'fx4275f1-' || lower(d), 'Fx 4275 ' || d || ' Lane', pg_temp.fl_h(d || ':' || pg_temp.s('RUN')), true
     FROM unnest(ARRAY['D1', 'D3', 'D4']) d;
   PERFORM pg_temp.put('M' || k, (pg_temp.fl_msgs(pg_temp.f('U'), pg_temp.f('IA'), pg_temp.f('D1'), 1, k, 'm' || k))[1]) FROM unnest(ARRAY[0, 1, 25]) k;
-  PERFORM pg_temp.put('MW', (pg_temp.fl_msgs(pg_temp.f('U'), pg_temp.f('IA'), pg_temp.f('D3'), 1, 300, 'mw'))[1]);
+  PERFORM pg_temp.put('MW', (pg_temp.fl_msgs(pg_temp.f('U'), pg_temp.f('IA'), pg_temp.f('D3'), 1, 150, 'mw'))[1]);
   PERFORM pg_temp.put('MW2', (pg_temp.fl_msgs(pg_temp.f('U'), pg_temp.f('IA'), pg_temp.f('D4'), 1, 600, 'mw2'))[1]);
   SET LOCAL session_replication_role = origin;
-  PERFORM pg_temp.fx_check('fixture file rows', (SELECT count(*) FROM public.cloud_message_files ff WHERE ff.owner_user_id = pg_temp.f('U')) = 926, NULL);
+  PERFORM pg_temp.fx_check('fixture file rows', (SELECT count(*) FROM public.cloud_message_files ff WHERE ff.owner_user_id = pg_temp.f('U')) = 776, NULL);
   -- MCP settings for this call only (the portal secret; Keepr Cloud required to connect, as production), one client
   UPDATE public.mcp_settings SET portal_secret_prev_sha256 = sha256(convert_to(pg_temp.secret(), 'UTF8')), enabled = true,
          connect_requires_cloud = true WHERE id;
@@ -2187,7 +2205,7 @@ BEGIN
   applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
-  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f1_live() = '{"auth_get": false, "check": true, "public._cloud_file_quota_mb(uuid)": "a6a0eb87c6a475ac1eb701eb427de503:true", "public._cloud_message_file_text_clear()": "be7c8d3d5a05312980182168de898e8c:false", "public._mcp_conn_files(uuid)": "fa54e892330afd2ff0f14d5c58432793:false", "public._mcp_files_min_notice()": "3558431375c3304061cd238dcca98f5c:false", "public._mcp_files_open(uuid)": "208aea9212e6e274828465885c56b2b7:false", "public._mcp_r_get_message(uuid,integer,boolean)": "1e8c464d936c49fd88cdeba720f87aa2:true", "public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)": "36065e57b3f93b6ec34372cc09ebf766:true", "public.mcp_get_message(text,bytea,text,text,integer)": "3a5f722893f984112ae13b18a763d19d:true", "public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)": "ca59fe579c6673c9b5e6765e5184b0b3:true", "trigger": true}'::jsonb, left((pg_temp.f1_live())::text, 900)));
+  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f1_live() = '{"auth_get": false, "check": true, "public._cloud_file_quota_mb(uuid)": "a6a0eb87c6a475ac1eb701eb427de503:true", "public._cloud_message_file_text_clear()": "be7c8d3d5a05312980182168de898e8c:false", "public._mcp_conn_files(uuid)": "fa54e892330afd2ff0f14d5c58432793:false", "public._mcp_files_min_notice()": "3558431375c3304061cd238dcca98f5c:false", "public._mcp_files_open(uuid)": "208aea9212e6e274828465885c56b2b7:false", "public._mcp_r_get_message(uuid,integer,boolean)": "1e8c464d936c49fd88cdeba720f87aa2:true", "public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)": "36065e57b3f93b6ec34372cc09ebf766:true", "public.mcp_get_message(text,bytea,text,text,integer)": "3a5f722893f984112ae13b18a763d19d:true", "public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)": "ca59fe579c6673c9b5e6765e5184b0b3:true", "switch_default": "false", "trigger": true}'::jsonb, left((pg_temp.f1_live())::text, 900)));
   -- the catalogue facts of the four functions against the base (read before any unit), and of the five new ones
   x := pg_temp.f1_fp('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)'); b := (SELECT b.v FROM pg_temp.t_f1 b WHERE b.k = 'fp:list_reader');
   fa := fa || jsonb_build_object('list_reader', x - 'md5');
@@ -2247,6 +2265,8 @@ BEGIN
   res := res || jsonb_build_object('C_invoker_or_definer', pg_temp.pass(ok_sec, left((fa)::text, 900)));
   res := res || jsonb_build_object('C_owner', pg_temp.pass(ok_own, left((fa)::text, 900)));
   res := res || jsonb_build_object('C_config', pg_temp.pass(ok_cfg, left((fa)::text, 900)));
+  -- the defaults, before any input is written: the switch off, the person's setting on, nothing changed yet (catalogue AND rows)
+  res := res || jsonb_build_object('C_defaults', pg_temp.pass(pg_temp.f1_defaults() = '{"files_changed_row": null, "files_enabled_default": "true", "files_enabled_rows_not_true": 0, "files_enabled_u": true, "files_upload_default": "false", "files_upload_rows_not_false": 0}'::jsonb, left((pg_temp.f1_defaults())::text, 900)));
   -- the gate at page 4 with the setting and the switch on: no file through either tool; every other key unchanged
   PERFORM pg_temp.f1_inputs(true, true);
   la := pg_temp.f1_tool('list', 'D1');
@@ -2256,10 +2276,11 @@ BEGIN
   -- the quota resolver
   q := pg_temp.f1_quota();
   res := res || jsonb_build_object('C_quota_resolver', pg_temp.pass(q = '{"no_plan_row": "5120", "other_org_unchanged": "444", "other_person": "ERR 42501", "override_enabled_false": "55", "override_lapsed": "777", "override_malformed": "5120", "override_negative": "5120", "override_o": "333", "override_o2": "444", "plan_malformed": "5120", "plan_seeded": "5120", "plan_too_long": "5120", "plan_value": "777"}'::jsonb, left((q)::text, 900)));
-  -- cost: buffer hits of both readers at N and 2N, gate closed and open; hits(2N) < 3 x hits(N)
+  -- cost: buffer hits of both readers at N and 4N, gate closed and open; the file part of the cost is open minus closed at each
+  -- size (the reader's fixed cost cancels), and it must grow less than 7 x from N to 4N (linear: 4 x)
   x := pg_temp.f1_cost();
   res := res || jsonb_build_object('@cost', x);
-  res := res || jsonb_build_object('C_cost', pg_temp.pass(x -> 'list_false_n' ->> 'ok' = 'true' AND x -> 'list_false_2n' ->> 'ok' = 'true' AND (x -> 'list_false_2n' ->> 'hits')::numeric < 3 * (x -> 'list_false_n' ->> 'hits')::numeric AND x -> 'list_true_n' ->> 'ok' = 'true' AND x -> 'list_true_2n' ->> 'ok' = 'true' AND (x -> 'list_true_2n' ->> 'hits')::numeric < 3 * (x -> 'list_true_n' ->> 'hits')::numeric AND x -> 'get_false_n' ->> 'ok' = 'true' AND x -> 'get_false_2n' ->> 'ok' = 'true' AND (x -> 'get_false_2n' ->> 'hits')::numeric < 3 * (x -> 'get_false_n' ->> 'hits')::numeric AND x -> 'get_true_n' ->> 'ok' = 'true' AND x -> 'get_true_2n' ->> 'ok' = 'true' AND (x -> 'get_true_2n' ->> 'hits')::numeric < 3 * (x -> 'get_true_n' ->> 'hits')::numeric, left((x)::text, 900)));
+  res := res || jsonb_build_object('C_cost', pg_temp.pass((x -> 'list_false_n' ->> 'ok' = 'true' AND x -> 'list_false_4n' ->> 'ok' = 'true' AND x -> 'list_true_n' ->> 'ok' = 'true' AND x -> 'list_true_4n' ->> 'ok' = 'true' AND ((x -> 'list_true_n' ->> 'hits')::numeric - (x -> 'list_false_n' ->> 'hits')::numeric) > 0 AND ((x -> 'list_true_4n' ->> 'hits')::numeric - (x -> 'list_false_4n' ->> 'hits')::numeric) < 7 * ((x -> 'list_true_n' ->> 'hits')::numeric - (x -> 'list_false_n' ->> 'hits')::numeric)) AND (x -> 'get_false_n' ->> 'ok' = 'true' AND x -> 'get_false_4n' ->> 'ok' = 'true' AND x -> 'get_true_n' ->> 'ok' = 'true' AND x -> 'get_true_4n' ->> 'ok' = 'true' AND ((x -> 'get_true_n' ->> 'hits')::numeric - (x -> 'get_false_n' ->> 'hits')::numeric) > 0 AND ((x -> 'get_true_4n' ->> 'hits')::numeric - (x -> 'get_false_4n' ->> 'hits')::numeric) < 7 * ((x -> 'get_true_n' ->> 'hits')::numeric - (x -> 'get_false_n' ->> 'hits')::numeric)), left((x)::text, 900)));
   RETURN res;
 END $h$;
 CREATE FUNCTION pg_temp.u_clean_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -2321,7 +2342,7 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $fn
 $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_conn_files(uuid) FROM PUBLIC, anon, authenticated, service_role;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
-  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f1_live() = '{"auth_get": false, "check": true, "public._cloud_file_quota_mb(uuid)": "a6a0eb87c6a475ac1eb701eb427de503:true", "public._cloud_message_file_text_clear()": "be7c8d3d5a05312980182168de898e8c:false", "public._mcp_conn_files(uuid)": "0619612a9510b0fd4102be57d260ecdd:false", "public._mcp_files_min_notice()": "3558431375c3304061cd238dcca98f5c:false", "public._mcp_files_open(uuid)": "208aea9212e6e274828465885c56b2b7:false", "public._mcp_r_get_message(uuid,integer,boolean)": "1e8c464d936c49fd88cdeba720f87aa2:true", "public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)": "36065e57b3f93b6ec34372cc09ebf766:true", "public.mcp_get_message(text,bytea,text,text,integer)": "3a5f722893f984112ae13b18a763d19d:true", "public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)": "ca59fe579c6673c9b5e6765e5184b0b3:true", "trigger": true}'::jsonb, left((pg_temp.f1_live())::text, 900)));
+  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f1_live() = '{"auth_get": false, "check": true, "public._cloud_file_quota_mb(uuid)": "a6a0eb87c6a475ac1eb701eb427de503:true", "public._cloud_message_file_text_clear()": "be7c8d3d5a05312980182168de898e8c:false", "public._mcp_conn_files(uuid)": "0619612a9510b0fd4102be57d260ecdd:false", "public._mcp_files_min_notice()": "3558431375c3304061cd238dcca98f5c:false", "public._mcp_files_open(uuid)": "208aea9212e6e274828465885c56b2b7:false", "public._mcp_r_get_message(uuid,integer,boolean)": "1e8c464d936c49fd88cdeba720f87aa2:true", "public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)": "36065e57b3f93b6ec34372cc09ebf766:true", "public.mcp_get_message(text,bytea,text,text,integer)": "3a5f722893f984112ae13b18a763d19d:true", "public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)": "ca59fe579c6673c9b5e6765e5184b0b3:true", "switch_default": "false", "trigger": true}'::jsonb, left((pg_temp.f1_live())::text, 900)));
   -- the catalogue facts of the four functions against the base (read before any unit), and of the five new ones
   x := pg_temp.f1_fp('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)'); b := (SELECT b.v FROM pg_temp.t_f1 b WHERE b.k = 'fp:list_reader');
   fa := fa || jsonb_build_object('list_reader', x - 'md5');
@@ -2381,6 +2402,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_conn_files(uuid) FROM PUBLIC, an
   res := res || jsonb_build_object('C_invoker_or_definer', pg_temp.pass(ok_sec, left((fa)::text, 900)));
   res := res || jsonb_build_object('C_owner', pg_temp.pass(ok_own, left((fa)::text, 900)));
   res := res || jsonb_build_object('C_config', pg_temp.pass(ok_cfg, left((fa)::text, 900)));
+  -- the defaults, before any input is written: the switch off, the person's setting on, nothing changed yet (catalogue AND rows)
+  res := res || jsonb_build_object('C_defaults', pg_temp.pass(pg_temp.f1_defaults() = '{"files_changed_row": null, "files_enabled_default": "true", "files_enabled_rows_not_true": 0, "files_enabled_u": true, "files_upload_default": "false", "files_upload_rows_not_false": 0}'::jsonb, left((pg_temp.f1_defaults())::text, 900)));
   -- the gate at page 4 with the setting and the switch on: no file through either tool; every other key unchanged
   PERFORM pg_temp.f1_inputs(true, true);
   la := pg_temp.f1_tool('list', 'D1');
@@ -2390,10 +2413,11 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_conn_files(uuid) FROM PUBLIC, an
   -- the quota resolver
   q := pg_temp.f1_quota();
   res := res || jsonb_build_object('C_quota_resolver', pg_temp.pass(q = '{"no_plan_row": "5120", "other_org_unchanged": "444", "other_person": "ERR 42501", "override_enabled_false": "55", "override_lapsed": "777", "override_malformed": "5120", "override_negative": "5120", "override_o": "333", "override_o2": "444", "plan_malformed": "5120", "plan_seeded": "5120", "plan_too_long": "5120", "plan_value": "777"}'::jsonb, left((q)::text, 900)));
-  -- cost: buffer hits of both readers at N and 2N, gate closed and open; hits(2N) < 3 x hits(N)
+  -- cost: buffer hits of both readers at N and 4N, gate closed and open; the file part of the cost is open minus closed at each
+  -- size (the reader's fixed cost cancels), and it must grow less than 7 x from N to 4N (linear: 4 x)
   x := pg_temp.f1_cost();
   res := res || jsonb_build_object('@cost', x);
-  res := res || jsonb_build_object('C_cost', pg_temp.pass(x -> 'list_false_n' ->> 'ok' = 'true' AND x -> 'list_false_2n' ->> 'ok' = 'true' AND (x -> 'list_false_2n' ->> 'hits')::numeric < 3 * (x -> 'list_false_n' ->> 'hits')::numeric AND x -> 'list_true_n' ->> 'ok' = 'true' AND x -> 'list_true_2n' ->> 'ok' = 'true' AND (x -> 'list_true_2n' ->> 'hits')::numeric < 3 * (x -> 'list_true_n' ->> 'hits')::numeric AND x -> 'get_false_n' ->> 'ok' = 'true' AND x -> 'get_false_2n' ->> 'ok' = 'true' AND (x -> 'get_false_2n' ->> 'hits')::numeric < 3 * (x -> 'get_false_n' ->> 'hits')::numeric AND x -> 'get_true_n' ->> 'ok' = 'true' AND x -> 'get_true_2n' ->> 'ok' = 'true' AND (x -> 'get_true_2n' ->> 'hits')::numeric < 3 * (x -> 'get_true_n' ->> 'hits')::numeric, left((x)::text, 900)));
+  res := res || jsonb_build_object('C_cost', pg_temp.pass((x -> 'list_false_n' ->> 'ok' = 'true' AND x -> 'list_false_4n' ->> 'ok' = 'true' AND x -> 'list_true_n' ->> 'ok' = 'true' AND x -> 'list_true_4n' ->> 'ok' = 'true' AND ((x -> 'list_true_n' ->> 'hits')::numeric - (x -> 'list_false_n' ->> 'hits')::numeric) > 0 AND ((x -> 'list_true_4n' ->> 'hits')::numeric - (x -> 'list_false_4n' ->> 'hits')::numeric) < 7 * ((x -> 'list_true_n' ->> 'hits')::numeric - (x -> 'list_false_n' ->> 'hits')::numeric)) AND (x -> 'get_false_n' ->> 'ok' = 'true' AND x -> 'get_false_4n' ->> 'ok' = 'true' AND x -> 'get_true_n' ->> 'ok' = 'true' AND x -> 'get_true_4n' ->> 'ok' = 'true' AND ((x -> 'get_true_n' ->> 'hits')::numeric - (x -> 'get_false_n' ->> 'hits')::numeric) > 0 AND ((x -> 'get_true_4n' ->> 'hits')::numeric - (x -> 'get_false_4n' ->> 'hits')::numeric) < 7 * ((x -> 'get_true_n' ->> 'hits')::numeric - (x -> 'get_false_n' ->> 'hits')::numeric)), left((x)::text, 900)));
   RETURN res;
 END $h$;
 CREATE FUNCTION pg_temp.u_m_version_2_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -2454,7 +2478,7 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $fn
 $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_files_open(uuid) FROM PUBLIC, anon, authenticated, service_role;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
-  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f1_live() = '{"auth_get": false, "check": true, "public._cloud_file_quota_mb(uuid)": "a6a0eb87c6a475ac1eb701eb427de503:true", "public._cloud_message_file_text_clear()": "be7c8d3d5a05312980182168de898e8c:false", "public._mcp_conn_files(uuid)": "fa54e892330afd2ff0f14d5c58432793:false", "public._mcp_files_min_notice()": "3558431375c3304061cd238dcca98f5c:false", "public._mcp_files_open(uuid)": "b07b3953c9c58991fc036eadb6aac060:false", "public._mcp_r_get_message(uuid,integer,boolean)": "1e8c464d936c49fd88cdeba720f87aa2:true", "public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)": "36065e57b3f93b6ec34372cc09ebf766:true", "public.mcp_get_message(text,bytea,text,text,integer)": "3a5f722893f984112ae13b18a763d19d:true", "public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)": "ca59fe579c6673c9b5e6765e5184b0b3:true", "trigger": true}'::jsonb, left((pg_temp.f1_live())::text, 900)));
+  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f1_live() = '{"auth_get": false, "check": true, "public._cloud_file_quota_mb(uuid)": "a6a0eb87c6a475ac1eb701eb427de503:true", "public._cloud_message_file_text_clear()": "be7c8d3d5a05312980182168de898e8c:false", "public._mcp_conn_files(uuid)": "fa54e892330afd2ff0f14d5c58432793:false", "public._mcp_files_min_notice()": "3558431375c3304061cd238dcca98f5c:false", "public._mcp_files_open(uuid)": "b07b3953c9c58991fc036eadb6aac060:false", "public._mcp_r_get_message(uuid,integer,boolean)": "1e8c464d936c49fd88cdeba720f87aa2:true", "public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)": "36065e57b3f93b6ec34372cc09ebf766:true", "public.mcp_get_message(text,bytea,text,text,integer)": "3a5f722893f984112ae13b18a763d19d:true", "public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)": "ca59fe579c6673c9b5e6765e5184b0b3:true", "switch_default": "false", "trigger": true}'::jsonb, left((pg_temp.f1_live())::text, 900)));
   -- the catalogue facts of the four functions against the base (read before any unit), and of the five new ones
   x := pg_temp.f1_fp('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)'); b := (SELECT b.v FROM pg_temp.t_f1 b WHERE b.k = 'fp:list_reader');
   fa := fa || jsonb_build_object('list_reader', x - 'md5');
@@ -2514,6 +2538,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_files_open(uuid) FROM PUBLIC, an
   res := res || jsonb_build_object('C_invoker_or_definer', pg_temp.pass(ok_sec, left((fa)::text, 900)));
   res := res || jsonb_build_object('C_owner', pg_temp.pass(ok_own, left((fa)::text, 900)));
   res := res || jsonb_build_object('C_config', pg_temp.pass(ok_cfg, left((fa)::text, 900)));
+  -- the defaults, before any input is written: the switch off, the person's setting on, nothing changed yet (catalogue AND rows)
+  res := res || jsonb_build_object('C_defaults', pg_temp.pass(pg_temp.f1_defaults() = '{"files_changed_row": null, "files_enabled_default": "true", "files_enabled_rows_not_true": 0, "files_enabled_u": true, "files_upload_default": "false", "files_upload_rows_not_false": 0}'::jsonb, left((pg_temp.f1_defaults())::text, 900)));
   -- the gate at page 4 with the setting and the switch on: no file through either tool; every other key unchanged
   PERFORM pg_temp.f1_inputs(true, true);
   la := pg_temp.f1_tool('list', 'D1');
@@ -2523,10 +2549,11 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_files_open(uuid) FROM PUBLIC, an
   -- the quota resolver
   q := pg_temp.f1_quota();
   res := res || jsonb_build_object('C_quota_resolver', pg_temp.pass(q = '{"no_plan_row": "5120", "other_org_unchanged": "444", "other_person": "ERR 42501", "override_enabled_false": "55", "override_lapsed": "777", "override_malformed": "5120", "override_negative": "5120", "override_o": "333", "override_o2": "444", "plan_malformed": "5120", "plan_seeded": "5120", "plan_too_long": "5120", "plan_value": "777"}'::jsonb, left((q)::text, 900)));
-  -- cost: buffer hits of both readers at N and 2N, gate closed and open; hits(2N) < 3 x hits(N)
+  -- cost: buffer hits of both readers at N and 4N, gate closed and open; the file part of the cost is open minus closed at each
+  -- size (the reader's fixed cost cancels), and it must grow less than 7 x from N to 4N (linear: 4 x)
   x := pg_temp.f1_cost();
   res := res || jsonb_build_object('@cost', x);
-  res := res || jsonb_build_object('C_cost', pg_temp.pass(x -> 'list_false_n' ->> 'ok' = 'true' AND x -> 'list_false_2n' ->> 'ok' = 'true' AND (x -> 'list_false_2n' ->> 'hits')::numeric < 3 * (x -> 'list_false_n' ->> 'hits')::numeric AND x -> 'list_true_n' ->> 'ok' = 'true' AND x -> 'list_true_2n' ->> 'ok' = 'true' AND (x -> 'list_true_2n' ->> 'hits')::numeric < 3 * (x -> 'list_true_n' ->> 'hits')::numeric AND x -> 'get_false_n' ->> 'ok' = 'true' AND x -> 'get_false_2n' ->> 'ok' = 'true' AND (x -> 'get_false_2n' ->> 'hits')::numeric < 3 * (x -> 'get_false_n' ->> 'hits')::numeric AND x -> 'get_true_n' ->> 'ok' = 'true' AND x -> 'get_true_2n' ->> 'ok' = 'true' AND (x -> 'get_true_2n' ->> 'hits')::numeric < 3 * (x -> 'get_true_n' ->> 'hits')::numeric, left((x)::text, 900)));
+  res := res || jsonb_build_object('C_cost', pg_temp.pass((x -> 'list_false_n' ->> 'ok' = 'true' AND x -> 'list_false_4n' ->> 'ok' = 'true' AND x -> 'list_true_n' ->> 'ok' = 'true' AND x -> 'list_true_4n' ->> 'ok' = 'true' AND ((x -> 'list_true_n' ->> 'hits')::numeric - (x -> 'list_false_n' ->> 'hits')::numeric) > 0 AND ((x -> 'list_true_4n' ->> 'hits')::numeric - (x -> 'list_false_4n' ->> 'hits')::numeric) < 7 * ((x -> 'list_true_n' ->> 'hits')::numeric - (x -> 'list_false_n' ->> 'hits')::numeric)) AND (x -> 'get_false_n' ->> 'ok' = 'true' AND x -> 'get_false_4n' ->> 'ok' = 'true' AND x -> 'get_true_n' ->> 'ok' = 'true' AND x -> 'get_true_4n' ->> 'ok' = 'true' AND ((x -> 'get_true_n' ->> 'hits')::numeric - (x -> 'get_false_n' ->> 'hits')::numeric) > 0 AND ((x -> 'get_true_4n' ->> 'hits')::numeric - (x -> 'get_false_4n' ->> 'hits')::numeric) < 7 * ((x -> 'get_true_n' ->> 'hits')::numeric - (x -> 'get_false_n' ->> 'hits')::numeric)), left((x)::text, 900)));
   RETURN res;
 END $h$;
 CREATE FUNCTION pg_temp.u_m_no_owner_setting_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -2589,7 +2616,7 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $fn
 $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_files_open(uuid) FROM PUBLIC, anon, authenticated, service_role;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
-  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f1_live() = '{"auth_get": false, "check": true, "public._cloud_file_quota_mb(uuid)": "a6a0eb87c6a475ac1eb701eb427de503:true", "public._cloud_message_file_text_clear()": "be7c8d3d5a05312980182168de898e8c:false", "public._mcp_conn_files(uuid)": "fa54e892330afd2ff0f14d5c58432793:false", "public._mcp_files_min_notice()": "3558431375c3304061cd238dcca98f5c:false", "public._mcp_files_open(uuid)": "6b69d195a47447ea80381afe44dfcaba:false", "public._mcp_r_get_message(uuid,integer,boolean)": "1e8c464d936c49fd88cdeba720f87aa2:true", "public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)": "36065e57b3f93b6ec34372cc09ebf766:true", "public.mcp_get_message(text,bytea,text,text,integer)": "3a5f722893f984112ae13b18a763d19d:true", "public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)": "ca59fe579c6673c9b5e6765e5184b0b3:true", "trigger": true}'::jsonb, left((pg_temp.f1_live())::text, 900)));
+  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f1_live() = '{"auth_get": false, "check": true, "public._cloud_file_quota_mb(uuid)": "a6a0eb87c6a475ac1eb701eb427de503:true", "public._cloud_message_file_text_clear()": "be7c8d3d5a05312980182168de898e8c:false", "public._mcp_conn_files(uuid)": "fa54e892330afd2ff0f14d5c58432793:false", "public._mcp_files_min_notice()": "3558431375c3304061cd238dcca98f5c:false", "public._mcp_files_open(uuid)": "6b69d195a47447ea80381afe44dfcaba:false", "public._mcp_r_get_message(uuid,integer,boolean)": "1e8c464d936c49fd88cdeba720f87aa2:true", "public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)": "36065e57b3f93b6ec34372cc09ebf766:true", "public.mcp_get_message(text,bytea,text,text,integer)": "3a5f722893f984112ae13b18a763d19d:true", "public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)": "ca59fe579c6673c9b5e6765e5184b0b3:true", "switch_default": "false", "trigger": true}'::jsonb, left((pg_temp.f1_live())::text, 900)));
   -- the catalogue facts of the four functions against the base (read before any unit), and of the five new ones
   x := pg_temp.f1_fp('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)'); b := (SELECT b.v FROM pg_temp.t_f1 b WHERE b.k = 'fp:list_reader');
   fa := fa || jsonb_build_object('list_reader', x - 'md5');
@@ -2649,6 +2676,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_files_open(uuid) FROM PUBLIC, an
   res := res || jsonb_build_object('C_invoker_or_definer', pg_temp.pass(ok_sec, left((fa)::text, 900)));
   res := res || jsonb_build_object('C_owner', pg_temp.pass(ok_own, left((fa)::text, 900)));
   res := res || jsonb_build_object('C_config', pg_temp.pass(ok_cfg, left((fa)::text, 900)));
+  -- the defaults, before any input is written: the switch off, the person's setting on, nothing changed yet (catalogue AND rows)
+  res := res || jsonb_build_object('C_defaults', pg_temp.pass(pg_temp.f1_defaults() = '{"files_changed_row": null, "files_enabled_default": "true", "files_enabled_rows_not_true": 0, "files_enabled_u": true, "files_upload_default": "false", "files_upload_rows_not_false": 0}'::jsonb, left((pg_temp.f1_defaults())::text, 900)));
   -- the gate at page 4 with the setting and the switch on: no file through either tool; every other key unchanged
   PERFORM pg_temp.f1_inputs(true, true);
   la := pg_temp.f1_tool('list', 'D1');
@@ -2658,10 +2687,11 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_files_open(uuid) FROM PUBLIC, an
   -- the quota resolver
   q := pg_temp.f1_quota();
   res := res || jsonb_build_object('C_quota_resolver', pg_temp.pass(q = '{"no_plan_row": "5120", "other_org_unchanged": "444", "other_person": "ERR 42501", "override_enabled_false": "55", "override_lapsed": "777", "override_malformed": "5120", "override_negative": "5120", "override_o": "333", "override_o2": "444", "plan_malformed": "5120", "plan_seeded": "5120", "plan_too_long": "5120", "plan_value": "777"}'::jsonb, left((q)::text, 900)));
-  -- cost: buffer hits of both readers at N and 2N, gate closed and open; hits(2N) < 3 x hits(N)
+  -- cost: buffer hits of both readers at N and 4N, gate closed and open; the file part of the cost is open minus closed at each
+  -- size (the reader's fixed cost cancels), and it must grow less than 7 x from N to 4N (linear: 4 x)
   x := pg_temp.f1_cost();
   res := res || jsonb_build_object('@cost', x);
-  res := res || jsonb_build_object('C_cost', pg_temp.pass(x -> 'list_false_n' ->> 'ok' = 'true' AND x -> 'list_false_2n' ->> 'ok' = 'true' AND (x -> 'list_false_2n' ->> 'hits')::numeric < 3 * (x -> 'list_false_n' ->> 'hits')::numeric AND x -> 'list_true_n' ->> 'ok' = 'true' AND x -> 'list_true_2n' ->> 'ok' = 'true' AND (x -> 'list_true_2n' ->> 'hits')::numeric < 3 * (x -> 'list_true_n' ->> 'hits')::numeric AND x -> 'get_false_n' ->> 'ok' = 'true' AND x -> 'get_false_2n' ->> 'ok' = 'true' AND (x -> 'get_false_2n' ->> 'hits')::numeric < 3 * (x -> 'get_false_n' ->> 'hits')::numeric AND x -> 'get_true_n' ->> 'ok' = 'true' AND x -> 'get_true_2n' ->> 'ok' = 'true' AND (x -> 'get_true_2n' ->> 'hits')::numeric < 3 * (x -> 'get_true_n' ->> 'hits')::numeric, left((x)::text, 900)));
+  res := res || jsonb_build_object('C_cost', pg_temp.pass((x -> 'list_false_n' ->> 'ok' = 'true' AND x -> 'list_false_4n' ->> 'ok' = 'true' AND x -> 'list_true_n' ->> 'ok' = 'true' AND x -> 'list_true_4n' ->> 'ok' = 'true' AND ((x -> 'list_true_n' ->> 'hits')::numeric - (x -> 'list_false_n' ->> 'hits')::numeric) > 0 AND ((x -> 'list_true_4n' ->> 'hits')::numeric - (x -> 'list_false_4n' ->> 'hits')::numeric) < 7 * ((x -> 'list_true_n' ->> 'hits')::numeric - (x -> 'list_false_n' ->> 'hits')::numeric)) AND (x -> 'get_false_n' ->> 'ok' = 'true' AND x -> 'get_false_4n' ->> 'ok' = 'true' AND x -> 'get_true_n' ->> 'ok' = 'true' AND x -> 'get_true_4n' ->> 'ok' = 'true' AND ((x -> 'get_true_n' ->> 'hits')::numeric - (x -> 'get_false_n' ->> 'hits')::numeric) > 0 AND ((x -> 'get_true_4n' ->> 'hits')::numeric - (x -> 'get_false_4n' ->> 'hits')::numeric) < 7 * ((x -> 'get_true_n' ->> 'hits')::numeric - (x -> 'get_false_n' ->> 'hits')::numeric)), left((x)::text, 900)));
   RETURN res;
 END $h$;
 CREATE FUNCTION pg_temp.u_m_no_switch_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -2815,7 +2845,7 @@ END
 $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_r_list_deal_messages(uuid, text, boolean, integer, timestamptz, uuid, boolean) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public._mcp_r_list_deal_messages(uuid, text, boolean, integer, timestamptz, uuid, boolean) TO postgres;$m$, $m$RESET ROLE;$m$, $m$REVOKE CREATE ON SCHEMA public FROM mcp_reader;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
-  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f1_live() = '{"auth_get": false, "check": true, "public._cloud_file_quota_mb(uuid)": "a6a0eb87c6a475ac1eb701eb427de503:true", "public._cloud_message_file_text_clear()": "be7c8d3d5a05312980182168de898e8c:false", "public._mcp_conn_files(uuid)": "fa54e892330afd2ff0f14d5c58432793:false", "public._mcp_files_min_notice()": "3558431375c3304061cd238dcca98f5c:false", "public._mcp_files_open(uuid)": "208aea9212e6e274828465885c56b2b7:false", "public._mcp_r_get_message(uuid,integer,boolean)": "1e8c464d936c49fd88cdeba720f87aa2:true", "public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)": "3736f46c18a7f99cb7c0b343f9ce8790:true", "public.mcp_get_message(text,bytea,text,text,integer)": "3a5f722893f984112ae13b18a763d19d:true", "public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)": "ca59fe579c6673c9b5e6765e5184b0b3:true", "trigger": true}'::jsonb, left((pg_temp.f1_live())::text, 900)));
+  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f1_live() = '{"auth_get": false, "check": true, "public._cloud_file_quota_mb(uuid)": "a6a0eb87c6a475ac1eb701eb427de503:true", "public._cloud_message_file_text_clear()": "be7c8d3d5a05312980182168de898e8c:false", "public._mcp_conn_files(uuid)": "fa54e892330afd2ff0f14d5c58432793:false", "public._mcp_files_min_notice()": "3558431375c3304061cd238dcca98f5c:false", "public._mcp_files_open(uuid)": "208aea9212e6e274828465885c56b2b7:false", "public._mcp_r_get_message(uuid,integer,boolean)": "1e8c464d936c49fd88cdeba720f87aa2:true", "public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)": "3736f46c18a7f99cb7c0b343f9ce8790:true", "public.mcp_get_message(text,bytea,text,text,integer)": "3a5f722893f984112ae13b18a763d19d:true", "public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)": "ca59fe579c6673c9b5e6765e5184b0b3:true", "switch_default": "false", "trigger": true}'::jsonb, left((pg_temp.f1_live())::text, 900)));
   -- the catalogue facts of the four functions against the base (read before any unit), and of the five new ones
   x := pg_temp.f1_fp('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)'); b := (SELECT b.v FROM pg_temp.t_f1 b WHERE b.k = 'fp:list_reader');
   fa := fa || jsonb_build_object('list_reader', x - 'md5');
@@ -2875,6 +2905,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_r_list_deal_messages(uuid, text,
   res := res || jsonb_build_object('C_invoker_or_definer', pg_temp.pass(ok_sec, left((fa)::text, 900)));
   res := res || jsonb_build_object('C_owner', pg_temp.pass(ok_own, left((fa)::text, 900)));
   res := res || jsonb_build_object('C_config', pg_temp.pass(ok_cfg, left((fa)::text, 900)));
+  -- the defaults, before any input is written: the switch off, the person's setting on, nothing changed yet (catalogue AND rows)
+  res := res || jsonb_build_object('C_defaults', pg_temp.pass(pg_temp.f1_defaults() = '{"files_changed_row": null, "files_enabled_default": "true", "files_enabled_rows_not_true": 0, "files_enabled_u": true, "files_upload_default": "false", "files_upload_rows_not_false": 0}'::jsonb, left((pg_temp.f1_defaults())::text, 900)));
   -- the gate at page 4 with the setting and the switch on: no file through either tool; every other key unchanged
   PERFORM pg_temp.f1_inputs(true, true);
   la := pg_temp.f1_tool('list', 'D1');
@@ -2884,10 +2916,11 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_r_list_deal_messages(uuid, text,
   -- the quota resolver
   q := pg_temp.f1_quota();
   res := res || jsonb_build_object('C_quota_resolver', pg_temp.pass(q = '{"no_plan_row": "5120", "other_org_unchanged": "444", "other_person": "ERR 42501", "override_enabled_false": "55", "override_lapsed": "777", "override_malformed": "5120", "override_negative": "5120", "override_o": "333", "override_o2": "444", "plan_malformed": "5120", "plan_seeded": "5120", "plan_too_long": "5120", "plan_value": "777"}'::jsonb, left((q)::text, 900)));
-  -- cost: buffer hits of both readers at N and 2N, gate closed and open; hits(2N) < 3 x hits(N)
+  -- cost: buffer hits of both readers at N and 4N, gate closed and open; the file part of the cost is open minus closed at each
+  -- size (the reader's fixed cost cancels), and it must grow less than 7 x from N to 4N (linear: 4 x)
   x := pg_temp.f1_cost();
   res := res || jsonb_build_object('@cost', x);
-  res := res || jsonb_build_object('C_cost', pg_temp.pass(x -> 'list_false_n' ->> 'ok' = 'true' AND x -> 'list_false_2n' ->> 'ok' = 'true' AND (x -> 'list_false_2n' ->> 'hits')::numeric < 3 * (x -> 'list_false_n' ->> 'hits')::numeric AND x -> 'list_true_n' ->> 'ok' = 'true' AND x -> 'list_true_2n' ->> 'ok' = 'true' AND (x -> 'list_true_2n' ->> 'hits')::numeric < 3 * (x -> 'list_true_n' ->> 'hits')::numeric AND x -> 'get_false_n' ->> 'ok' = 'true' AND x -> 'get_false_2n' ->> 'ok' = 'true' AND (x -> 'get_false_2n' ->> 'hits')::numeric < 3 * (x -> 'get_false_n' ->> 'hits')::numeric AND x -> 'get_true_n' ->> 'ok' = 'true' AND x -> 'get_true_2n' ->> 'ok' = 'true' AND (x -> 'get_true_2n' ->> 'hits')::numeric < 3 * (x -> 'get_true_n' ->> 'hits')::numeric, left((x)::text, 900)));
+  res := res || jsonb_build_object('C_cost', pg_temp.pass((x -> 'list_false_n' ->> 'ok' = 'true' AND x -> 'list_false_4n' ->> 'ok' = 'true' AND x -> 'list_true_n' ->> 'ok' = 'true' AND x -> 'list_true_4n' ->> 'ok' = 'true' AND ((x -> 'list_true_n' ->> 'hits')::numeric - (x -> 'list_false_n' ->> 'hits')::numeric) > 0 AND ((x -> 'list_true_4n' ->> 'hits')::numeric - (x -> 'list_false_4n' ->> 'hits')::numeric) < 7 * ((x -> 'list_true_n' ->> 'hits')::numeric - (x -> 'list_false_n' ->> 'hits')::numeric)) AND (x -> 'get_false_n' ->> 'ok' = 'true' AND x -> 'get_false_4n' ->> 'ok' = 'true' AND x -> 'get_true_n' ->> 'ok' = 'true' AND x -> 'get_true_4n' ->> 'ok' = 'true' AND ((x -> 'get_true_n' ->> 'hits')::numeric - (x -> 'get_false_n' ->> 'hits')::numeric) > 0 AND ((x -> 'get_true_4n' ->> 'hits')::numeric - (x -> 'get_false_4n' ->> 'hits')::numeric) < 7 * ((x -> 'get_true_n' ->> 'hits')::numeric - (x -> 'get_false_n' ->> 'hits')::numeric)), left((x)::text, 900)));
   RETURN res;
 END $h$;
 CREATE FUNCTION pg_temp.u_m_list_ungated_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -3089,7 +3122,7 @@ END
 $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_r_get_message(uuid, integer, boolean) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public._mcp_r_get_message(uuid, integer, boolean) TO postgres;$m$, $m$RESET ROLE;$m$, $m$REVOKE CREATE ON SCHEMA public FROM mcp_reader;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
-  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f1_live() = '{"auth_get": false, "check": true, "public._cloud_file_quota_mb(uuid)": "a6a0eb87c6a475ac1eb701eb427de503:true", "public._cloud_message_file_text_clear()": "be7c8d3d5a05312980182168de898e8c:false", "public._mcp_conn_files(uuid)": "fa54e892330afd2ff0f14d5c58432793:false", "public._mcp_files_min_notice()": "3558431375c3304061cd238dcca98f5c:false", "public._mcp_files_open(uuid)": "208aea9212e6e274828465885c56b2b7:false", "public._mcp_r_get_message(uuid,integer,boolean)": "cd734f21f21cccab42ce6a5bb2d7f9d3:true", "public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)": "36065e57b3f93b6ec34372cc09ebf766:true", "public.mcp_get_message(text,bytea,text,text,integer)": "3a5f722893f984112ae13b18a763d19d:true", "public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)": "ca59fe579c6673c9b5e6765e5184b0b3:true", "trigger": true}'::jsonb, left((pg_temp.f1_live())::text, 900)));
+  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f1_live() = '{"auth_get": false, "check": true, "public._cloud_file_quota_mb(uuid)": "a6a0eb87c6a475ac1eb701eb427de503:true", "public._cloud_message_file_text_clear()": "be7c8d3d5a05312980182168de898e8c:false", "public._mcp_conn_files(uuid)": "fa54e892330afd2ff0f14d5c58432793:false", "public._mcp_files_min_notice()": "3558431375c3304061cd238dcca98f5c:false", "public._mcp_files_open(uuid)": "208aea9212e6e274828465885c56b2b7:false", "public._mcp_r_get_message(uuid,integer,boolean)": "cd734f21f21cccab42ce6a5bb2d7f9d3:true", "public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)": "36065e57b3f93b6ec34372cc09ebf766:true", "public.mcp_get_message(text,bytea,text,text,integer)": "3a5f722893f984112ae13b18a763d19d:true", "public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)": "ca59fe579c6673c9b5e6765e5184b0b3:true", "switch_default": "false", "trigger": true}'::jsonb, left((pg_temp.f1_live())::text, 900)));
   -- the catalogue facts of the four functions against the base (read before any unit), and of the five new ones
   x := pg_temp.f1_fp('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)'); b := (SELECT b.v FROM pg_temp.t_f1 b WHERE b.k = 'fp:list_reader');
   fa := fa || jsonb_build_object('list_reader', x - 'md5');
@@ -3149,6 +3182,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_r_get_message(uuid, integer, boo
   res := res || jsonb_build_object('C_invoker_or_definer', pg_temp.pass(ok_sec, left((fa)::text, 900)));
   res := res || jsonb_build_object('C_owner', pg_temp.pass(ok_own, left((fa)::text, 900)));
   res := res || jsonb_build_object('C_config', pg_temp.pass(ok_cfg, left((fa)::text, 900)));
+  -- the defaults, before any input is written: the switch off, the person's setting on, nothing changed yet (catalogue AND rows)
+  res := res || jsonb_build_object('C_defaults', pg_temp.pass(pg_temp.f1_defaults() = '{"files_changed_row": null, "files_enabled_default": "true", "files_enabled_rows_not_true": 0, "files_enabled_u": true, "files_upload_default": "false", "files_upload_rows_not_false": 0}'::jsonb, left((pg_temp.f1_defaults())::text, 900)));
   -- the gate at page 4 with the setting and the switch on: no file through either tool; every other key unchanged
   PERFORM pg_temp.f1_inputs(true, true);
   la := pg_temp.f1_tool('list', 'D1');
@@ -3158,10 +3193,11 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_r_get_message(uuid, integer, boo
   -- the quota resolver
   q := pg_temp.f1_quota();
   res := res || jsonb_build_object('C_quota_resolver', pg_temp.pass(q = '{"no_plan_row": "5120", "other_org_unchanged": "444", "other_person": "ERR 42501", "override_enabled_false": "55", "override_lapsed": "777", "override_malformed": "5120", "override_negative": "5120", "override_o": "333", "override_o2": "444", "plan_malformed": "5120", "plan_seeded": "5120", "plan_too_long": "5120", "plan_value": "777"}'::jsonb, left((q)::text, 900)));
-  -- cost: buffer hits of both readers at N and 2N, gate closed and open; hits(2N) < 3 x hits(N)
+  -- cost: buffer hits of both readers at N and 4N, gate closed and open; the file part of the cost is open minus closed at each
+  -- size (the reader's fixed cost cancels), and it must grow less than 7 x from N to 4N (linear: 4 x)
   x := pg_temp.f1_cost();
   res := res || jsonb_build_object('@cost', x);
-  res := res || jsonb_build_object('C_cost', pg_temp.pass(x -> 'list_false_n' ->> 'ok' = 'true' AND x -> 'list_false_2n' ->> 'ok' = 'true' AND (x -> 'list_false_2n' ->> 'hits')::numeric < 3 * (x -> 'list_false_n' ->> 'hits')::numeric AND x -> 'list_true_n' ->> 'ok' = 'true' AND x -> 'list_true_2n' ->> 'ok' = 'true' AND (x -> 'list_true_2n' ->> 'hits')::numeric < 3 * (x -> 'list_true_n' ->> 'hits')::numeric AND x -> 'get_false_n' ->> 'ok' = 'true' AND x -> 'get_false_2n' ->> 'ok' = 'true' AND (x -> 'get_false_2n' ->> 'hits')::numeric < 3 * (x -> 'get_false_n' ->> 'hits')::numeric AND x -> 'get_true_n' ->> 'ok' = 'true' AND x -> 'get_true_2n' ->> 'ok' = 'true' AND (x -> 'get_true_2n' ->> 'hits')::numeric < 3 * (x -> 'get_true_n' ->> 'hits')::numeric, left((x)::text, 900)));
+  res := res || jsonb_build_object('C_cost', pg_temp.pass((x -> 'list_false_n' ->> 'ok' = 'true' AND x -> 'list_false_4n' ->> 'ok' = 'true' AND x -> 'list_true_n' ->> 'ok' = 'true' AND x -> 'list_true_4n' ->> 'ok' = 'true' AND ((x -> 'list_true_n' ->> 'hits')::numeric - (x -> 'list_false_n' ->> 'hits')::numeric) > 0 AND ((x -> 'list_true_4n' ->> 'hits')::numeric - (x -> 'list_false_4n' ->> 'hits')::numeric) < 7 * ((x -> 'list_true_n' ->> 'hits')::numeric - (x -> 'list_false_n' ->> 'hits')::numeric)) AND (x -> 'get_false_n' ->> 'ok' = 'true' AND x -> 'get_false_4n' ->> 'ok' = 'true' AND x -> 'get_true_n' ->> 'ok' = 'true' AND x -> 'get_true_4n' ->> 'ok' = 'true' AND ((x -> 'get_true_n' ->> 'hits')::numeric - (x -> 'get_false_n' ->> 'hits')::numeric) > 0 AND ((x -> 'get_true_4n' ->> 'hits')::numeric - (x -> 'get_false_4n' ->> 'hits')::numeric) < 7 * ((x -> 'get_true_n' ->> 'hits')::numeric - (x -> 'get_false_n' ->> 'hits')::numeric)), left((x)::text, 900)));
   RETURN res;
 END $h$;
 CREATE FUNCTION pg_temp.u_m_get_ungated_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -3282,7 +3318,7 @@ END
 $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.mcp_get_message(text, bytea, text, text, integer) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.mcp_get_message(text, bytea, text, text, integer) TO anon;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
-  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f1_live() = '{"auth_get": false, "check": true, "public._cloud_file_quota_mb(uuid)": "a6a0eb87c6a475ac1eb701eb427de503:true", "public._cloud_message_file_text_clear()": "be7c8d3d5a05312980182168de898e8c:false", "public._mcp_conn_files(uuid)": "fa54e892330afd2ff0f14d5c58432793:false", "public._mcp_files_min_notice()": "3558431375c3304061cd238dcca98f5c:false", "public._mcp_files_open(uuid)": "208aea9212e6e274828465885c56b2b7:false", "public._mcp_r_get_message(uuid,integer,boolean)": "1e8c464d936c49fd88cdeba720f87aa2:true", "public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)": "36065e57b3f93b6ec34372cc09ebf766:true", "public.mcp_get_message(text,bytea,text,text,integer)": "e6a5086076ea0fdbb2020666e06f77e9:true", "public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)": "ca59fe579c6673c9b5e6765e5184b0b3:true", "trigger": true}'::jsonb, left((pg_temp.f1_live())::text, 900)));
+  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f1_live() = '{"auth_get": false, "check": true, "public._cloud_file_quota_mb(uuid)": "a6a0eb87c6a475ac1eb701eb427de503:true", "public._cloud_message_file_text_clear()": "be7c8d3d5a05312980182168de898e8c:false", "public._mcp_conn_files(uuid)": "fa54e892330afd2ff0f14d5c58432793:false", "public._mcp_files_min_notice()": "3558431375c3304061cd238dcca98f5c:false", "public._mcp_files_open(uuid)": "208aea9212e6e274828465885c56b2b7:false", "public._mcp_r_get_message(uuid,integer,boolean)": "1e8c464d936c49fd88cdeba720f87aa2:true", "public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)": "36065e57b3f93b6ec34372cc09ebf766:true", "public.mcp_get_message(text,bytea,text,text,integer)": "e6a5086076ea0fdbb2020666e06f77e9:true", "public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)": "ca59fe579c6673c9b5e6765e5184b0b3:true", "switch_default": "false", "trigger": true}'::jsonb, left((pg_temp.f1_live())::text, 900)));
   -- the catalogue facts of the four functions against the base (read before any unit), and of the five new ones
   x := pg_temp.f1_fp('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)'); b := (SELECT b.v FROM pg_temp.t_f1 b WHERE b.k = 'fp:list_reader');
   fa := fa || jsonb_build_object('list_reader', x - 'md5');
@@ -3342,6 +3378,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.mcp_get_message(text, bytea, text, te
   res := res || jsonb_build_object('C_invoker_or_definer', pg_temp.pass(ok_sec, left((fa)::text, 900)));
   res := res || jsonb_build_object('C_owner', pg_temp.pass(ok_own, left((fa)::text, 900)));
   res := res || jsonb_build_object('C_config', pg_temp.pass(ok_cfg, left((fa)::text, 900)));
+  -- the defaults, before any input is written: the switch off, the person's setting on, nothing changed yet (catalogue AND rows)
+  res := res || jsonb_build_object('C_defaults', pg_temp.pass(pg_temp.f1_defaults() = '{"files_changed_row": null, "files_enabled_default": "true", "files_enabled_rows_not_true": 0, "files_enabled_u": true, "files_upload_default": "false", "files_upload_rows_not_false": 0}'::jsonb, left((pg_temp.f1_defaults())::text, 900)));
   -- the gate at page 4 with the setting and the switch on: no file through either tool; every other key unchanged
   PERFORM pg_temp.f1_inputs(true, true);
   la := pg_temp.f1_tool('list', 'D1');
@@ -3351,10 +3389,11 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public.mcp_get_message(text, bytea, text, te
   -- the quota resolver
   q := pg_temp.f1_quota();
   res := res || jsonb_build_object('C_quota_resolver', pg_temp.pass(q = '{"no_plan_row": "5120", "other_org_unchanged": "444", "other_person": "ERR 42501", "override_enabled_false": "55", "override_lapsed": "777", "override_malformed": "5120", "override_negative": "5120", "override_o": "333", "override_o2": "444", "plan_malformed": "5120", "plan_seeded": "5120", "plan_too_long": "5120", "plan_value": "777"}'::jsonb, left((q)::text, 900)));
-  -- cost: buffer hits of both readers at N and 2N, gate closed and open; hits(2N) < 3 x hits(N)
+  -- cost: buffer hits of both readers at N and 4N, gate closed and open; the file part of the cost is open minus closed at each
+  -- size (the reader's fixed cost cancels), and it must grow less than 7 x from N to 4N (linear: 4 x)
   x := pg_temp.f1_cost();
   res := res || jsonb_build_object('@cost', x);
-  res := res || jsonb_build_object('C_cost', pg_temp.pass(x -> 'list_false_n' ->> 'ok' = 'true' AND x -> 'list_false_2n' ->> 'ok' = 'true' AND (x -> 'list_false_2n' ->> 'hits')::numeric < 3 * (x -> 'list_false_n' ->> 'hits')::numeric AND x -> 'list_true_n' ->> 'ok' = 'true' AND x -> 'list_true_2n' ->> 'ok' = 'true' AND (x -> 'list_true_2n' ->> 'hits')::numeric < 3 * (x -> 'list_true_n' ->> 'hits')::numeric AND x -> 'get_false_n' ->> 'ok' = 'true' AND x -> 'get_false_2n' ->> 'ok' = 'true' AND (x -> 'get_false_2n' ->> 'hits')::numeric < 3 * (x -> 'get_false_n' ->> 'hits')::numeric AND x -> 'get_true_n' ->> 'ok' = 'true' AND x -> 'get_true_2n' ->> 'ok' = 'true' AND (x -> 'get_true_2n' ->> 'hits')::numeric < 3 * (x -> 'get_true_n' ->> 'hits')::numeric, left((x)::text, 900)));
+  res := res || jsonb_build_object('C_cost', pg_temp.pass((x -> 'list_false_n' ->> 'ok' = 'true' AND x -> 'list_false_4n' ->> 'ok' = 'true' AND x -> 'list_true_n' ->> 'ok' = 'true' AND x -> 'list_true_4n' ->> 'ok' = 'true' AND ((x -> 'list_true_n' ->> 'hits')::numeric - (x -> 'list_false_n' ->> 'hits')::numeric) > 0 AND ((x -> 'list_true_4n' ->> 'hits')::numeric - (x -> 'list_false_4n' ->> 'hits')::numeric) < 7 * ((x -> 'list_true_n' ->> 'hits')::numeric - (x -> 'list_false_n' ->> 'hits')::numeric)) AND (x -> 'get_false_n' ->> 'ok' = 'true' AND x -> 'get_false_4n' ->> 'ok' = 'true' AND x -> 'get_true_n' ->> 'ok' = 'true' AND x -> 'get_true_4n' ->> 'ok' = 'true' AND ((x -> 'get_true_n' ->> 'hits')::numeric - (x -> 'get_false_n' ->> 'hits')::numeric) > 0 AND ((x -> 'get_true_4n' ->> 'hits')::numeric - (x -> 'get_false_4n' ->> 'hits')::numeric) < 7 * ((x -> 'get_true_n' ->> 'hits')::numeric - (x -> 'get_false_n' ->> 'hits')::numeric)), left((x)::text, 900)));
   RETURN res;
 END $h$;
 CREATE FUNCTION pg_temp.u_m_tool_true_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -3508,7 +3547,7 @@ END
 $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_r_list_deal_messages(uuid, text, boolean, integer, timestamptz, uuid, boolean) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public._mcp_r_list_deal_messages(uuid, text, boolean, integer, timestamptz, uuid, boolean) TO postgres;$m$, $m$RESET ROLE;$m$, $m$REVOKE CREATE ON SCHEMA public FROM mcp_reader;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
-  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f1_live() = '{"auth_get": false, "check": true, "public._cloud_file_quota_mb(uuid)": "a6a0eb87c6a475ac1eb701eb427de503:true", "public._cloud_message_file_text_clear()": "be7c8d3d5a05312980182168de898e8c:false", "public._mcp_conn_files(uuid)": "fa54e892330afd2ff0f14d5c58432793:false", "public._mcp_files_min_notice()": "3558431375c3304061cd238dcca98f5c:false", "public._mcp_files_open(uuid)": "208aea9212e6e274828465885c56b2b7:false", "public._mcp_r_get_message(uuid,integer,boolean)": "1e8c464d936c49fd88cdeba720f87aa2:true", "public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)": "a452be3e1c55d4ffb4c284bc8f23505e:true", "public.mcp_get_message(text,bytea,text,text,integer)": "3a5f722893f984112ae13b18a763d19d:true", "public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)": "ca59fe579c6673c9b5e6765e5184b0b3:true", "trigger": true}'::jsonb, left((pg_temp.f1_live())::text, 900)));
+  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f1_live() = '{"auth_get": false, "check": true, "public._cloud_file_quota_mb(uuid)": "a6a0eb87c6a475ac1eb701eb427de503:true", "public._cloud_message_file_text_clear()": "be7c8d3d5a05312980182168de898e8c:false", "public._mcp_conn_files(uuid)": "fa54e892330afd2ff0f14d5c58432793:false", "public._mcp_files_min_notice()": "3558431375c3304061cd238dcca98f5c:false", "public._mcp_files_open(uuid)": "208aea9212e6e274828465885c56b2b7:false", "public._mcp_r_get_message(uuid,integer,boolean)": "1e8c464d936c49fd88cdeba720f87aa2:true", "public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)": "a452be3e1c55d4ffb4c284bc8f23505e:true", "public.mcp_get_message(text,bytea,text,text,integer)": "3a5f722893f984112ae13b18a763d19d:true", "public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)": "ca59fe579c6673c9b5e6765e5184b0b3:true", "switch_default": "false", "trigger": true}'::jsonb, left((pg_temp.f1_live())::text, 900)));
   -- the catalogue facts of the four functions against the base (read before any unit), and of the five new ones
   x := pg_temp.f1_fp('public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid,boolean)'); b := (SELECT b.v FROM pg_temp.t_f1 b WHERE b.k = 'fp:list_reader');
   fa := fa || jsonb_build_object('list_reader', x - 'md5');
@@ -3568,6 +3607,8 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_r_list_deal_messages(uuid, text,
   res := res || jsonb_build_object('C_invoker_or_definer', pg_temp.pass(ok_sec, left((fa)::text, 900)));
   res := res || jsonb_build_object('C_owner', pg_temp.pass(ok_own, left((fa)::text, 900)));
   res := res || jsonb_build_object('C_config', pg_temp.pass(ok_cfg, left((fa)::text, 900)));
+  -- the defaults, before any input is written: the switch off, the person's setting on, nothing changed yet (catalogue AND rows)
+  res := res || jsonb_build_object('C_defaults', pg_temp.pass(pg_temp.f1_defaults() = '{"files_changed_row": null, "files_enabled_default": "true", "files_enabled_rows_not_true": 0, "files_enabled_u": true, "files_upload_default": "false", "files_upload_rows_not_false": 0}'::jsonb, left((pg_temp.f1_defaults())::text, 900)));
   -- the gate at page 4 with the setting and the switch on: no file through either tool; every other key unchanged
   PERFORM pg_temp.f1_inputs(true, true);
   la := pg_temp.f1_tool('list', 'D1');
@@ -3577,10 +3618,11 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._mcp_r_list_deal_messages(uuid, text,
   -- the quota resolver
   q := pg_temp.f1_quota();
   res := res || jsonb_build_object('C_quota_resolver', pg_temp.pass(q = '{"no_plan_row": "5120", "other_org_unchanged": "444", "other_person": "ERR 42501", "override_enabled_false": "55", "override_lapsed": "777", "override_malformed": "5120", "override_negative": "5120", "override_o": "333", "override_o2": "444", "plan_malformed": "5120", "plan_seeded": "5120", "plan_too_long": "5120", "plan_value": "777"}'::jsonb, left((q)::text, 900)));
-  -- cost: buffer hits of both readers at N and 2N, gate closed and open; hits(2N) < 3 x hits(N)
+  -- cost: buffer hits of both readers at N and 4N, gate closed and open; the file part of the cost is open minus closed at each
+  -- size (the reader's fixed cost cancels), and it must grow less than 7 x from N to 4N (linear: 4 x)
   x := pg_temp.f1_cost();
   res := res || jsonb_build_object('@cost', x);
-  res := res || jsonb_build_object('C_cost', pg_temp.pass(x -> 'list_false_n' ->> 'ok' = 'true' AND x -> 'list_false_2n' ->> 'ok' = 'true' AND (x -> 'list_false_2n' ->> 'hits')::numeric < 3 * (x -> 'list_false_n' ->> 'hits')::numeric AND x -> 'list_true_n' ->> 'ok' = 'true' AND x -> 'list_true_2n' ->> 'ok' = 'true' AND (x -> 'list_true_2n' ->> 'hits')::numeric < 3 * (x -> 'list_true_n' ->> 'hits')::numeric AND x -> 'get_false_n' ->> 'ok' = 'true' AND x -> 'get_false_2n' ->> 'ok' = 'true' AND (x -> 'get_false_2n' ->> 'hits')::numeric < 3 * (x -> 'get_false_n' ->> 'hits')::numeric AND x -> 'get_true_n' ->> 'ok' = 'true' AND x -> 'get_true_2n' ->> 'ok' = 'true' AND (x -> 'get_true_2n' ->> 'hits')::numeric < 3 * (x -> 'get_true_n' ->> 'hits')::numeric, left((x)::text, 900)));
+  res := res || jsonb_build_object('C_cost', pg_temp.pass((x -> 'list_false_n' ->> 'ok' = 'true' AND x -> 'list_false_4n' ->> 'ok' = 'true' AND x -> 'list_true_n' ->> 'ok' = 'true' AND x -> 'list_true_4n' ->> 'ok' = 'true' AND ((x -> 'list_true_n' ->> 'hits')::numeric - (x -> 'list_false_n' ->> 'hits')::numeric) > 0 AND ((x -> 'list_true_4n' ->> 'hits')::numeric - (x -> 'list_false_4n' ->> 'hits')::numeric) < 7 * ((x -> 'list_true_n' ->> 'hits')::numeric - (x -> 'list_false_n' ->> 'hits')::numeric)) AND (x -> 'get_false_n' ->> 'ok' = 'true' AND x -> 'get_false_4n' ->> 'ok' = 'true' AND x -> 'get_true_n' ->> 'ok' = 'true' AND x -> 'get_true_4n' ->> 'ok' = 'true' AND ((x -> 'get_true_n' ->> 'hits')::numeric - (x -> 'get_false_n' ->> 'hits')::numeric) > 0 AND ((x -> 'get_true_4n' ->> 'hits')::numeric - (x -> 'get_false_4n' ->> 'hits')::numeric) < 7 * ((x -> 'get_true_n' ->> 'hits')::numeric - (x -> 'get_false_n' ->> 'hits')::numeric)), left((x)::text, 900)));
   RETURN res;
 END $h$;
 CREATE FUNCTION pg_temp.u_m_more_leaks_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -3635,7 +3677,7 @@ DECLARE res jsonb := '{}'; base jsonb := '{}'; um jsonb := '{}'; meta jsonb; mai
   t0 timestamptz;
 BEGIN
   SELECT v INTO started FROM pg_temp.t_probe WHERE k = 't_start';
-  meta := jsonb_build_object('call', 'c1', 'migration_md5', '4f7a94d2a06d47b3e941653eee8eb069', 'rollback_md5', '07a4e54ef145c43e8e4f0197a44ffa0f',
+  meta := jsonb_build_object('call', 'c1', 'migration_md5', 'f23f96514b2b81acc6c0d947363b4730', 'rollback_md5', 'b21731dbbb15dcfe407b87621e97a71b',
     'live', (SELECT jsonb_object_agg(x.sig, (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(x.sig)))
                FROM unnest(ARRAY['public._mcp_r_list_deal_messages(uuid,text,boolean,integer,timestamp with time zone,uuid)', 'public._mcp_r_get_message(uuid,integer)', 'public.mcp_list_deal_messages(text,bytea,text,text,text,text,integer,text)', 'public.mcp_get_message(text,bytea,text,text,integer)']) x(sig)),
     'setup_ms', round(((SELECT v FROM pg_temp.t_probe WHERE k = 't_fx0') - started) * 1000, 2),

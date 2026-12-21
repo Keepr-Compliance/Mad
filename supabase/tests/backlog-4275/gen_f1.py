@@ -353,7 +353,9 @@ $pre4275f1$;
 """
 
 ROLES = ('public', 'anon', 'authenticated', 'service_role', 'mcp_reader')
-EXEC_NEW = {'list_reader': {'postgres'}, 'get_reader': {'postgres'}, 'list_tool': {'anon'}, 'get_tool': {'anon'}}
+# the readers are owned by mcp_reader, and an owner can always execute its own function: the owner is in the allowed set
+# (static_problems re-derives that from OWNER, not from this table)
+EXEC_NEW = {'list_reader': {'postgres', 'mcp_reader'}, 'get_reader': {'postgres', 'mcp_reader'}, 'list_tool': {'anon'}, 'get_tool': {'anon'}}
 
 
 def exec_rows(sig, allowed):
@@ -570,6 +572,13 @@ def all_files():
     return out
 
 
+def stray_sql(files, names):
+    """every .sql in the folder is written by gen_f1.py (files) or by probe_files.py (PF.PATHS): anything else is stray"""
+    owned = set(files) | set(H.PF.PATHS.values())
+    return [f'{REL}/{x}: a .sql file neither gen_f1.py nor probe_files.py writes (stray)' for x in sorted(names)
+            if x.endswith('.sql') and f'{REL}/{x}' not in owned]
+
+
 def static_problems(files):
     """text rules on the generated migration and rollback (the harness rules are in harness_f1)"""
     bad = []
@@ -596,6 +605,19 @@ def static_problems(files):
             bad.append(f'migration: {n} without its REVOKE')
         if 'SECURITY DEFINER' in s and 'auth.uid()' not in s:
             bad.append(f'migration: {n} is SECURITY DEFINER without a caller check')
+    # a function's owner can execute it: for every function whose owner is one of the checked roles, the owner's row must read = true
+    # (derived from OWNER, written here as its own text, so an edit of EXEC_NEW alone cannot move it)
+    for k in OLD:
+        if OWNER[k] in ROLES:
+            for what, text, sig in (('migration', mig, NEW_SIG.get(k, OLD[k][2])), ('rollback', rb, OLD[k][2])):
+                row = f"('{sig} execute {OWNER[k]}', has_function_privilege('{OWNER[k]}', pg_catalog.to_regprocedure({lit(sig)}), 'EXECUTE') = true)"
+                if text.count(row) != 1:
+                    bad.append(f'{what}: the owner {OWNER[k]} must be expected able to EXECUTE its own {k} (owner EXECUTE row)')
+    # the two switch defaults, as their own literals (the post-check row is generated from COLUMNS, the DDL from SCHEMA: one edit of
+    # the generator constants must not move both; the harness reads them again with its own literals)
+    for t, c, d in (('cloud_release_switches', 'files_upload', 'false'), ('cloud_autosave_settings', 'files_enabled', 'true')):
+        if f'ALTER TABLE public.{t} ADD COLUMN IF NOT EXISTS {c} boolean NOT NULL DEFAULT {d};' not in mig:
+            bad.append(f'migration: {t}.{c} is not added with DEFAULT {d} (column default literal)')
     gl = [l for l in mig.split('\n') if l.startswith('GRANT ')]
     want_g = ['GRANT CREATE ON SCHEMA public TO mcp_reader;'] + [l for k in OLD for l in NEW_STMT[k].split('\n') if l.startswith('GRANT ')]
     if sorted(gl) != sorted(want_g):
@@ -639,8 +661,7 @@ def main(argv):
             fp_ = os.path.join(REPO, p)
             if not os.path.exists(fp_) or open(fp_, encoding='utf-8').read() != t:
                 bad.append(f'{p} differs from what gen_f1.py writes')
-        stale = [x for x in sorted(os.listdir(HERE)) if x.startswith('harness-4275f1-') and f'{REL}/{x}' not in files]
-        bad += [f'{REL}/{x}: a file gen_f1.py does not write' for x in stale]
+        bad += stray_sql(files, os.listdir(HERE))
         bad += static_problems(files)
         print('\n'.join(bad) if bad else f'all generated files match; static rules OK ({len(files)} files)')
         return 1 if bad else 0

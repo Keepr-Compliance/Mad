@@ -4,7 +4,7 @@ gen_f1.py, which writes and checks them. WRITTEN, NOT SENT: the send list is in 
 Each call file is many top-level statements sent as one call (one implicit transaction): statement_timeout 45 s,
 lock_timeout 3 s, idle_in_transaction_session_timeout 60 s; the test-database guard of backlog-4271-sw; the fixture (one
 invented '@example.test' person U with Keepr Cloud in brokerage O, a second licensed person U2 in brokerage O2, messages
-with 0, 1 and 25 file rows on deal D1, one message with N = 300 files on deal D3 and one with 2N = 600 on deal D4, and
+with 0, 1 and 25 file rows on deal D1, one message with N = 150 files on deal D3 and one with 4N = 600 on deal D4, and
 one connection K of U through the real consent chain, stamped to approval page 4), whose first check refuses unless
 20261220190000 is in the ledger, 20261221100000 is not and the four functions are at their pinned bodies; then exactly
 one main block that ends in an unconditional RAISE EXCEPTION 'CONTROLS-ANSWER <json>': nothing persists.
@@ -14,13 +14,14 @@ The main block (as postgres):
      M25, M0, M1) through the wrappers, as the portal calls them.
   2. Per unit, in a subtransaction that undoes itself: part A (the migration as committed, then the unit's statement on
      top; catalogue checks; the gate at page 4 through both tools; the quota resolver; the cost of both readers at N and
-     2N with the gate closed and open); then, with triggers off (SET LOCAL in this block), the text CHECK attempts and the
+     4N with the gate closed and open); then, with triggers off (SET LOCAL in this block), the text CHECK attempts and the
      connection stamped to page 5; then part B with triggers on (the gate inputs at page 5, the no-files shape, the text
      trigger, a second run refused, the rollback and what it restores).
 A unit is skipped (recorded, the judge fails it) once the call has run 38 s.
 """
 import difflib
 import json
+import os
 import re
 
 import harness_t1 as H1
@@ -31,7 +32,8 @@ import probe_files as PF
 MARK = 'CONTROLS-ANSWER'
 TIMEOUT = '45s'
 SKIP_AFTER_S = 38
-N_FILES, N2_FILES = 300, 600
+N_FILES, N2_FILES = 150, 600       # N and 4N: a linear reader costs 4 times as much at the second size
+COST_RATIO = 7                     # PROVISIONAL, to be confirmed from the first measured clean and mutant numbers (s0 / c3 answers); README
 FIX_FILES = 25 + 1 + N_FILES + N2_FILES       # M25, M1, MW, MW2 (M0 has none)
 CALLS = {  # call -> (units after clean, expected seconds, file)
     's0': (['M_grant_authenticated'], '6 to 14', 'harness-4275f1-s0-structure.sql'),
@@ -39,7 +41,7 @@ CALLS = {  # call -> (units after clean, expected seconds, file)
            '12 to 26', 'harness-4275f1-controls-1.sql'),
     'c2': (['M_secdef', 'M_check_omitted', 'M_trigger_omitted', 'M_resolver_raises', 'M_resolver_no_override', 'M_rb_one_char'],
            '11 to 24', 'harness-4275f1-controls-2.sql'),
-    'c3': (['M_cost_per_row'], '6 to 14', 'harness-4275f1-controls-3.sql'),
+    'c3': (['M_cost_per_row', 'M_switch_default_true'], '8 to 18', 'harness-4275f1-controls-3.sql'),
 }
 
 
@@ -97,7 +99,25 @@ BEGIN
     'check', EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.cloud_message_files')
                      AND k.conname = 'cloud_message_files_removed_text_ck'),
     'trigger', EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('public.cloud_message_files')
-                       AND t.tgname = 'cloud_message_files_text_clear'));
+                       AND t.tgname = 'cloud_message_files_text_clear'),
+    'switch_default', (SELECT pg_catalog.pg_get_expr(d.adbin, d.adrelid) FROM pg_catalog.pg_attrdef d
+                        WHERE d.adrelid = pg_catalog.to_regclass('public.cloud_release_switches')
+                          AND d.adnum = (SELECT a.attnum FROM pg_catalog.pg_attribute a WHERE a.attrelid = d.adrelid AND a.attname = 'files_upload')));
+END $h$;
+-- the defaults the migration gave the new columns: the catalogue's default expressions and the rows as they stand (read before any input is written)
+CREATE FUNCTION pg_temp.f1_defaults() RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $h$
+BEGIN
+  RETURN jsonb_build_object(
+    'files_upload_default', (SELECT pg_catalog.pg_get_expr(d.adbin, d.adrelid) FROM pg_catalog.pg_attrdef d
+                              WHERE d.adrelid = pg_catalog.to_regclass('public.cloud_release_switches')
+                                AND d.adnum = (SELECT a.attnum FROM pg_catalog.pg_attribute a WHERE a.attrelid = d.adrelid AND a.attname = 'files_upload')),
+    'files_enabled_default', (SELECT pg_catalog.pg_get_expr(d.adbin, d.adrelid) FROM pg_catalog.pg_attrdef d
+                               WHERE d.adrelid = pg_catalog.to_regclass('public.cloud_autosave_settings')
+                                 AND d.adnum = (SELECT a.attnum FROM pg_catalog.pg_attribute a WHERE a.attrelid = d.adrelid AND a.attname = 'files_enabled')),
+    'files_upload_rows_not_false', (SELECT count(*) FROM public.cloud_release_switches w WHERE w.files_upload IS DISTINCT FROM false),
+    'files_enabled_rows_not_true', (SELECT count(*) FROM public.cloud_autosave_settings s WHERE s.files_enabled IS DISTINCT FROM true),
+    'files_enabled_u', (SELECT s.files_enabled FROM public.cloud_autosave_settings s WHERE s.user_id = pg_temp.f('U')),
+    'files_changed_row', (SELECT s.files_changed_at FROM public.cloud_autosave_settings s WHERE s.user_id = pg_temp.f('U')));
 END $h$;
 -- one tool call as the portal makes it (anon, portal secret, K's access token): the answer's result, or the refusal
 CREATE FUNCTION pg_temp.f1_tool(kind text, k text) RETURNS jsonb LANGUAGE plpgsql AS $h$
@@ -157,11 +177,11 @@ BEGIN
   END IF;
   RETURN format('SELECT public._mcp_r_get_message(%L::uuid, 1, %L::boolean)', pg_temp.s(k), files);
 END $h$;
--- buffer hits of both readers at N (deal D3 / message MW) and 2N (D4 / MW2), gate closed and open
+-- buffer hits of both readers at N (deal D3 / message MW) and 4N (D4 / MW2), gate closed and open
 CREATE FUNCTION pg_temp.f1_cost() RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE r jsonb := '{}'; x jsonb; kd text; km text; g boolean; sz text;
 BEGIN
-  FOREACH sz IN ARRAY ARRAY['n', '2n'] LOOP
+  FOREACH sz IN ARRAY ARRAY['n', '4n'] LOOP
     kd := CASE sz WHEN 'n' THEN 'D3' ELSE 'D4' END;
     km := CASE sz WHEN 'n' THEN 'MW' ELSE 'MW2' END;
     FOREACH g IN ARRAY ARRAY[false, true] LOOP
@@ -363,7 +383,7 @@ BEGIN
   r := pg_temp.as_user('U', format('SELECT public.cloud_claim_install(%L::uuid, %L::uuid, false)', pg_temp.s('U'), pg_temp.s('IA')));
   PERFORM pg_temp.fx_check('claim computer IA', r ->> 'ok' = 'true', r::text);
   -- DIRECT, triggers off (no writer stores a file row today): deals D1, D3, D4 of IA; on D1 messages M0, M1, M25 with that
-  -- many files; on D3 message MW with N files, on D4 MW2 with 2N; each file with its own uploaded blob
+  -- many files; on D3 message MW with N files, on D4 MW2 with 4N; each file with its own uploaded blob
   SET LOCAL session_replication_role = replica;
   INSERT INTO public.cloud_deals (id, owner_user_id, source_install_id, local_transaction_id, property_address, content_hash, is_confirmed)
   SELECT pg_temp.f(d), pg_temp.f('U'), pg_temp.f('IA'), 'fx4275f1-' || lower(d), 'Fx 4275 ' || d || ' Lane', pg_temp.fl_h(d || ':' || pg_temp.s('RUN')), true
@@ -426,6 +446,18 @@ def QUOTA_WANT(g):
             'plan_malformed': d, 'plan_too_long': d, 'no_plan_row': d, 'other_person': 'ERR 42501'}
 
 
+# the expected defaults, written here as their own literals (not read from gen_f1.COLUMNS): files_upload false, files_enabled true
+DEFAULTS_WANT = json.dumps({'files_changed_row': None, 'files_enabled_default': 'true', 'files_enabled_rows_not_true': 0, 'files_enabled_u': True,
+                            'files_upload_default': 'false', 'files_upload_rows_not_false': 0}, sort_keys=True)
+
+
+def cost_cond(r):
+    h = lambda gg, sz: f"(x -> '{r}_{gg}_{sz}' ->> 'hits')::numeric"
+    ok = ' AND '.join(f"x -> '{r}_{gg}_{sz}' ->> 'ok' = 'true'" for gg in ('false', 'true') for sz in ('n', '4n'))
+    d_n, d_4n = f"({h('true', 'n')} - {h('false', 'n')})", f"({h('true', '4n')} - {h('false', '4n')})"
+    return f"({ok} AND {d_n} > 0 AND {d_4n} < {COST_RATIO} * {d_n})"
+
+
 def part_a(g):
     """apply the migration (and the unit's statement); catalogue; the gate at page 4 through both tools; quota; cost"""
     cat = ''
@@ -456,6 +488,8 @@ def part_a(g):
         + P_('C_invoker_or_definer', 'ok_sec', 'fa')
         + P_('C_owner', 'ok_own', 'fa')
         + P_('C_config', 'ok_cfg', 'fa')
+        + "  -- the defaults, before any input is written: the switch off, the person's setting on, nothing changed yet (catalogue AND rows)\n"
+        + P_('C_defaults', "pg_temp.f1_defaults() = '" + DEFAULTS_WANT + "'::jsonb", "pg_temp.f1_defaults()")
         + "  -- the gate at page 4 with the setting and the switch on: no file through either tool; every other key unchanged\n"
         + "  PERFORM pg_temp.f1_inputs(true, true);\n"
         + "  la := pg_temp.f1_tool('list', 'D1');\n  ga := pg_temp.f1_tool('get', 'M25');\n"
@@ -466,12 +500,11 @@ def part_a(g):
         + "  -- the quota resolver\n"
         + "  q := pg_temp.f1_quota();\n"
         + P_('C_quota_resolver', "q = '" + json.dumps(QUOTA_WANT(g), sort_keys=True) + "'::jsonb", 'q')
-        + "  -- cost: buffer hits of both readers at N and 2N, gate closed and open; hits(2N) < 3 x hits(N)\n"
+        + "  -- cost: buffer hits of both readers at N and 4N, gate closed and open; the file part of the cost is open minus closed at each\n"
+        + f"  -- size (the reader's fixed cost cancels), and it must grow less than {COST_RATIO} x from N to 4N (linear: 4 x)\n"
         + "  x := pg_temp.f1_cost();\n"
         + "  res := res || jsonb_build_object('@cost', x);\n"
-        + P_('C_cost', ' AND '.join(f"x -> '{r}_{gg}_n' ->> 'ok' = 'true' AND x -> '{r}_{gg}_2n' ->> 'ok' = 'true'"
-                                    f" AND (x -> '{r}_{gg}_2n' ->> 'hits')::numeric < 3 * (x -> '{r}_{gg}_n' ->> 'hits')::numeric"
-                                    for r in ('list', 'get') for gg in ('false', 'true')), 'x')
+        + P_('C_cost', ' AND '.join(cost_cond(r) for r in ('list', 'get')), 'x')
     )
 
 
@@ -569,6 +602,9 @@ def mutations(g):
                      ['C_invoker_or_definer'], 'the get reader made SECURITY INVOKER'),
         'M_check_omitted': ('ALTER TABLE public.cloud_message_files DROP CONSTRAINT cloud_message_files_removed_text_ck;\n', rb,
                             ['C_text_check'], 'the CHECK removed_at IS NULL OR text_content IS NULL left out'),
+        'M_switch_default_true': ('ALTER TABLE public.cloud_release_switches ALTER COLUMN files_upload SET DEFAULT true;\n'
+                                  'UPDATE public.cloud_release_switches SET files_upload = true;\n', rb,
+                                  ['C_defaults'], 'the release switch defaults to on (column default and the existing row)'),
         'M_trigger_omitted': (f'DROP TRIGGER {g.TRIGGER} ON public.cloud_message_files;\n', rb,
                               ['C_text_check'], 'the trigger left out: a remover fails on the CHECK instead of clearing the text'),
         'M_resolver_raises': (g.edit(g.edit(q, line_of(q, '/*QUOTA:parse*/') + '      RETURN v_txt::integer;\n    END IF;\n', '    RETURN v_txt::integer;\n', 'M_resolver_raises'),
@@ -602,6 +638,7 @@ def live_want(g, stmt):
     want['auth_get'] = 'TO authenticated;' in stmt
     want['check'] = 'DROP CONSTRAINT cloud_message_files_removed_text_ck' not in stmt
     want['trigger'] = f'DROP TRIGGER {g.TRIGGER}' not in stmt
+    want['switch_default'] = 'true' if 'ALTER COLUMN files_upload SET DEFAULT true' in stmt else 'false'
     return want
 
 
@@ -928,7 +965,7 @@ def planted(g):
     names = check_names(g)
     muts = mutations(g)
     out = {}
-    hits = {f'{r}_{gg}_{s}': {'ok': True, 'hits': h} for r in ('list', 'get') for gg in ('false', 'true') for s, h in (('n', 40), ('2n', 60))}
+    hits = {f'{r}_{gg}_{s}': {'ok': True, 'hits': h} for r in ('list', 'get') for gg in ('false', 'true') for s, h in (('n', 40), ('4n', 60))}
     for c, (us, _, _) in CALLS.items():
         units = {'clean': {**{k: 'PASS' for k in names}, '@cost': hits}}
         for u in us:
@@ -957,6 +994,10 @@ def mutate(answers, path, value):
     return a
 
 
+def owner_row(g, sig, owner, want):
+    return f"('{sig} execute {owner}', has_function_privilege('{owner}', pg_catalog.to_regprocedure({g.lit(sig)}), 'EXECUTE') = {str(want).lower()})"
+
+
 def static_plants(g):
     base = g.all_files()
     mk = g.MIG
@@ -971,6 +1012,14 @@ def static_plants(g):
         ('grant to authenticated', 'a GRANT other than', sub(mk, 'REVOKE CREATE ON SCHEMA public FROM mcp_reader;\n',
                                                               'REVOKE CREATE ON SCHEMA public FROM mcp_reader;\nGRANT EXECUTE ON FUNCTION public._mcp_files_min_notice() TO authenticated;\n')),
         ('reader dropped as postgres', 'dropped and created as mcp_reader', sub(mk, g.READER_OPEN + drop_list, drop_list + g.READER_OPEN)),
+        ('owner of the list reader expected unable to execute it', 'owner EXECUTE row',
+         sub(mk, owner_row(g, g.NEW_SIG['list_reader'], 'mcp_reader', True), owner_row(g, g.NEW_SIG['list_reader'], 'mcp_reader', False))),
+        ('owner of the old get reader expected unable to execute it (rollback)', 'owner EXECUTE row',
+         sub(f'{g.REL}/rollback-{g.V}.sql', owner_row(g, g.OLD['get_reader'][2], 'mcp_reader', True), owner_row(g, g.OLD['get_reader'][2], 'mcp_reader', False))),
+        ('switch default true in the DDL and in the post-check', 'column default literal',
+         {**base, mk: g.edit(g.edit(base[mk], 'ALTER TABLE public.cloud_release_switches ADD COLUMN IF NOT EXISTS files_upload boolean NOT NULL DEFAULT false;',
+                                    'ALTER TABLE public.cloud_release_switches ADD COLUMN IF NOT EXISTS files_upload boolean NOT NULL DEFAULT true;', 'plant'),
+                             "IS NOT DISTINCT FROM 'false'", "IS NOT DISTINCT FROM 'true'", 'plant')}),
         ('rollback restores a body one character off', 'restore is not', sub(f'{g.REL}/rollback-{g.V}.sql', '/*BODY:4271-M2*/', '/*BODY:4271-M3*/')),
         ('harness: set_config of session_replication_role', 'set by set_config()', sub(hk, tail, "  PERFORM set_config('session_replication_role', 'origin', true);\n" + tail)),
         ('harness: SET LOCAL session_replication_role inside a function', 'inside a function',
@@ -1049,6 +1098,11 @@ def selftest(g, green_ok=False):
         ok = bool(got)
         wrong += 0 if ok else 1
         print(('STATIC RED ' if ok else 'BAD static rule did not fire: ') + what + (f': {got[0][:100]}' if got else f' (wanted: {rule})'))
+    listing = [os.path.basename(p) for p in g.all_files() if p.startswith(g.REL + '/')] + [os.path.basename(p) for p in PF.PATHS.values()] + ['README.md', 'gen_f1.py']
+    for what, extra, expect in (('every .sql the two generators write is owned', [], False), ('a stray .sql in the folder is flagged', ['zz-stray.sql'], True)):
+        got = bool(g.stray_sql(g.all_files(), listing + extra))
+        wrong += 0 if got == expect else 1
+        print(('STATIC RED ' if got and expect else 'ok  ' if got == expect else 'BAD ') + what)
     print(f'checks per unit: {len(names)}; mutation units: {len(muts)}; calls: {", ".join(CALLS)}')
     print('selftest: ' + ('OK' if not wrong else f'{wrong} misjudged'))
     return 1 if wrong else 0
