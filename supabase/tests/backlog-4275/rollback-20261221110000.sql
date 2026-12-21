@@ -12,18 +12,18 @@ DO $pre4275f2rb$
 DECLARE bad text[] := '{}'; v text; meta jsonb := '{}';
 BEGIN
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'));
-  IF v IS DISTINCT FROM 'e3420fc2c006cdb3a9847566fb6879ed' THEN
-    bad := bad || ('register is ' || coalesce(v, 'missing') || ', expected e3420fc2c006cdb3a9847566fb6879ed');
+  IF v IS DISTINCT FROM '743acdf63164a9b244a4474f7a39aec9' THEN
+    bad := bad || ('register is ' || coalesce(v, 'missing') || ', expected 743acdf63164a9b244a4474f7a39aec9');
   END IF;
   meta := meta || jsonb_build_object('register', (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)')));
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'));
-  IF v IS DISTINCT FROM 'd21f013b6cdfe4a1de4896980b464532' THEN
-    bad := bad || ('writer is ' || coalesce(v, 'missing') || ', expected d21f013b6cdfe4a1de4896980b464532');
+  IF v IS DISTINCT FROM '90b176ce7123cb712a3b1f43fab5b8b7' THEN
+    bad := bad || ('writer is ' || coalesce(v, 'missing') || ', expected 90b176ce7123cb712a3b1f43fab5b8b7');
   END IF;
   meta := meta || jsonb_build_object('writer', (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)')));
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'));
-  IF v IS DISTINCT FROM '8e559b4122c6a657f4e48d8c05407156' THEN
-    bad := bad || ('tombstone is ' || coalesce(v, 'missing') || ', expected 8e559b4122c6a657f4e48d8c05407156');
+  IF v IS DISTINCT FROM '89767edb97bcdcd13839dc9adaef663a' THEN
+    bad := bad || ('tombstone is ' || coalesce(v, 'missing') || ', expected 89767edb97bcdcd13839dc9adaef663a');
   END IF;
   meta := meta || jsonb_build_object('tombstone', (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')));
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'));
@@ -41,8 +41,8 @@ BEGIN
     bad := bad || ('_cloud_files_gate is ' || coalesce(v, 'missing') || ', expected df84a86a9e0dc9db2198165c79582f43');
   END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)'));
-  IF v IS DISTINCT FROM 'd7f3e96aeaac9834c9a1c33c5b632fe1' THEN
-    bad := bad || ('_cloud_files_quota is ' || coalesce(v, 'missing') || ', expected d7f3e96aeaac9834c9a1c33c5b632fe1');
+  IF v IS DISTINCT FROM '87c869ae8c7a17d045fca7416203edf8' THEN
+    bad := bad || ('_cloud_files_quota is ' || coalesce(v, 'missing') || ', expected 87c869ae8c7a17d045fca7416203edf8');
   END IF;
   IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20261221110000') THEN
     bad := bad || ('later version in the ledger: ' || (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '20261221110000'));

@@ -165,24 +165,33 @@ END
 $fn$;
 REVOKE ALL ON FUNCTION public._cloud_files_gate(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
 """)
+PENDING_MAX = 40
 FN['_cloud_files_quota'] = ('public._cloud_files_quota(uuid,text,bigint)', f"""-- The attachment quota rule (in one place). Counts the person's unfenced blobs, pending and uploaded; a blob of the same
--- content the person already holds unfenced adds nothing; a new blob is allowed only while counted + its size stays
--- within the limit. Over the limit, stored blobs are kept: this rule refuses, it never removes. The limit is
--- _cloud_file_quota_mb(person) MB, in bigint. Answers {{quota_bytes, counted_bytes, adds_bytes, allowed}}. Called by
--- cloud_register_blob (under the person's settings row lock) and get_my_cloud_autosave_state; no API role may execute it.
+-- content the person already holds unfenced adds nothing. A new blob is refused when the person already has
+-- {PENDING_MAX} pending blobs (registered, not confirmed, not fenced: too_many_pending; a pending blob is counted at its
+-- declared size, so this bounds what can be uploaded and not yet counted) or when counted + its size would pass the
+-- limit (quota_exceeded). Over the limit, stored blobs are kept: this rule refuses, it never removes. The limit is
+-- _cloud_file_quota_mb(person) MB, in bigint. Answers {{quota_bytes, counted_bytes, pending, adds_bytes, reason, allowed}}.
+-- Called by cloud_register_blob (under the person's settings row lock) and get_my_cloud_autosave_state; no API role may
+-- execute it.
 CREATE OR REPLACE FUNCTION public._cloud_files_quota(p_user_id uuid, p_sha256 text, p_size_bytes bigint)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path = '' AS $fn$
-DECLARE v_quota bigint; v_counted bigint; v_adds bigint;
+DECLARE v_quota bigint; v_counted bigint; v_pending bigint; v_adds bigint; v_reason text;
 BEGIN
   v_quota := public._cloud_file_quota_mb(p_user_id)::bigint * {QUOTA_UNIT};                                  /*QUOTA:bytes*/
-  SELECT coalesce(sum(b.size_bytes), 0) INTO v_counted FROM public.cloud_blobs b
+  SELECT coalesce(sum(b.size_bytes), 0), count(*) FILTER (WHERE b.uploaded_at IS NULL) INTO v_counted, v_pending
+    FROM public.cloud_blobs b
    WHERE b.owner_user_id = p_user_id AND b.purge_requested_at IS NULL;                               /*QUOTA:counted*/
   v_adds := CASE WHEN p_sha256 IS NOT NULL AND EXISTS (SELECT 1 FROM public.cloud_blobs b
                         WHERE b.owner_user_id = p_user_id AND b.sha256 = p_sha256 AND b.purge_requested_at IS NULL)
                  THEN 0                                                                              /*QUOTA:same_content*/
                  ELSE greatest(coalesce(p_size_bytes, 0), 0) END;
-  RETURN jsonb_build_object('quota_bytes', v_quota, 'counted_bytes', v_counted, 'adds_bytes', v_adds,
-                            'allowed', v_adds = 0 OR v_counted + v_adds <= v_quota);                 /*QUOTA:total*/
+  v_reason := CASE WHEN v_adds = 0 THEN NULL
+                   WHEN v_pending >= {PENDING_MAX} THEN 'too_many_pending'                                     /*QUOTA:pending_cap*/
+                   WHEN v_counted + v_adds <= v_quota THEN NULL                                     /*QUOTA:total*/
+                   ELSE 'quota_exceeded' END;
+  RETURN jsonb_build_object('quota_bytes', v_quota, 'counted_bytes', v_counted, 'pending', v_pending, 'adds_bytes', v_adds,
+                            'reason', v_reason, 'allowed', v_reason IS NULL);
 END
 $fn$;
 REVOKE ALL ON FUNCTION public._cloud_files_quota(uuid, text, bigint) FROM PUBLIC, anon, authenticated, service_role;
@@ -218,8 +227,8 @@ def _register():
              "  IF p_size_bytes > 52428800 THEN RETURN jsonb_build_object('ok', false, 'error', 'too_large'); END IF;   /*CAP:blob*/\n"
              "  v_q := public._cloud_files_quota(v_uid, p_sha256, p_size_bytes);                             /*QUOTA:register*/\n"
              "  IF (v_q ->> 'allowed')::boolean IS NOT TRUE THEN\n"
-             "    RETURN jsonb_build_object('ok', false, 'error', 'quota_exceeded', 'quota_bytes', v_q -> 'quota_bytes',\n"
-             "                              'counted_bytes', v_q -> 'counted_bytes');\n"
+             "    RETURN jsonb_build_object('ok', false, 'error', coalesce(v_q ->> 'reason', 'quota_exceeded'), 'quota_bytes', v_q -> 'quota_bytes',\n"
+             "                              'counted_bytes', v_q -> 'counted_bytes', 'pending', v_q -> 'pending');\n"
              "  END IF;\n", 'register quota')
     return s
 
@@ -234,6 +243,7 @@ WRITER_BODY = r"""
 -- Lock order: settings (FOR SHARE), the deal, the blobs (id order), the file rows.
 DECLARE v_uid uuid := auth.uid(); v_deal uuid; r jsonb; i integer := 0; out jsonb := '[]'::jsonb;
         cur record; v_status text; v_bad text; v_msg uuid; v_blob uuid; v_old_blob uuid; v_old_blobs uuid[] := '{}'; v_gate text;
+        v_bsize bigint;
 BEGIN
   IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_entitled'); END IF;
   IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:files*/
@@ -300,9 +310,9 @@ BEGIN
       out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'parent_missing');
       CONTINUE;
     END IF;
-    v_blob := NULL;
+    v_blob := NULL; v_bsize := NULL;
     IF r ->> 'blob_sha256' IS NOT NULL THEN
-      SELECT b.id INTO v_blob FROM public.cloud_blobs b
+      SELECT b.id, b.size_bytes INTO v_blob, v_bsize FROM public.cloud_blobs b
        WHERE b.owner_user_id = v_uid                                                          /*OWNER:fileblob*/
          AND b.sha256 = r ->> 'blob_sha256'
          AND b.uploaded_at IS NOT NULL                                                        /*FILE:uploaded*/
@@ -323,7 +333,8 @@ BEGIN
       v_old_blob := cur.blob_id;
       UPDATE public.cloud_message_files SET
         blob_id = v_blob, filename = r ->> 'filename', mime_type = r ->> 'mime_type',
-        size_bytes = (r ->> 'size_bytes')::bigint, not_saved_reason = r ->> 'not_saved_reason',
+        size_bytes = CASE WHEN v_blob IS NOT NULL THEN v_bsize ELSE (r ->> 'size_bytes')::bigint END,   /*FILE:size_from_blob*/
+        not_saved_reason = r ->> 'not_saved_reason',
         text_content = r ->> 'text_content', text_state = coalesce(r ->> 'text_state', 'none'),
         source_updated_at = (r ->> 'source_updated_at')::timestamptz,
         content_hash = r ->> 'content_hash', version = cur.version + 1, updated_at = now(), removed_at = NULL
@@ -350,13 +361,14 @@ TOMB_FILE = """  IF p_kind = 'file' THEN                                        
     -- file rows (ids = cloud_message_files.id) of this computer's own messages. Never gated on the attachments switch or
     -- setting: a removal is always taken. The deals that hold them locked first (id order), then the rows (id order); the
     -- trigger clears the name, type, size and text; the blobs no row holds any more are fenced.
-    PERFORM 1 FROM public.cloud_deals d
-     WHERE d.owner_user_id = v_uid AND d.source_install_id = p_source_install_id
-       AND d.id IN (SELECT l.cloud_deal_id FROM public.cloud_message_links l
-                     WHERE l.owner_user_id = v_uid
-                       AND l.cloud_message_id IN (SELECT f.cloud_message_id FROM public.cloud_message_files f
-                                                   WHERE f.id = ANY (p_cloud_ids) AND f.owner_user_id = v_uid))
-     ORDER BY d.id FOR NO KEY UPDATE;                                                          /*TOMB:file_lockdeals*/
+    SELECT coalesce(array_agg(x.id), '{}') INTO v_deals FROM (
+      SELECT d.id FROM public.cloud_deals d
+       WHERE d.owner_user_id = v_uid AND d.source_install_id = p_source_install_id
+         AND d.id IN (SELECT l.cloud_deal_id FROM public.cloud_message_links l
+                       WHERE l.owner_user_id = v_uid
+                         AND l.cloud_message_id IN (SELECT f.cloud_message_id FROM public.cloud_message_files f
+                                                     WHERE f.id = ANY (p_cloud_ids) AND f.owner_user_id = v_uid))
+       ORDER BY d.id FOR NO KEY UPDATE) x;                                                    /*TOMB:file_lockdeals*/
     SELECT coalesce(array_agg(x.id), '{}') INTO v_ids FROM (
       SELECT f.id FROM public.cloud_message_files f
        WHERE f.owner_user_id = v_uid AND f.id = ANY (p_cloud_ids)                             /*OWNER:file_tombstone*/
@@ -368,6 +380,9 @@ TOMB_FILE = """  IF p_kind = 'file' THEN                                        
     UPDATE public.cloud_message_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
            filename = NULL, blob_id = NULL
      WHERE f.id = ANY (v_live);                                                                /*TOMB:file_remove*/
+    -- as the message arm does for its deal: the deals that hold a removed file are marked as changed now
+    UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, clock_timestamp())
+     WHERE id = ANY (v_deals) AND cardinality(v_live) > 0;                                     /*CLOCK:file_tombstone*/
     FOREACH v_id IN ARRAY p_cloud_ids LOOP
       out := out || jsonb_strip_nulls(jsonb_build_object('cloud_id', v_id, 'status',
                CASE WHEN v_id = ANY (v_live) THEN 'removed' WHEN v_id = ANY (v_ids) THEN 'unchanged' ELSE 'not_found' END,

@@ -36,16 +36,21 @@ TIMEOUT = '45s'
 SKIP_AFTER_S = 38
 FIX_FILES = 2 + 2 + 3          # MA, MB, MP (MC has none)
 QUOTA_DEFAULT_BYTES = 5120 * 1048576
-CALLS = {  # call -> (units after clean, expected seconds, file)
+CALLS = {  # call -> (units after clean, expected seconds, file); at most 6 units per call
     's0': (['M_grant_authenticated'], '4 to 10', 'harness-4275f2-s0-structure.sql'),
-    'c1': (['M_no_files_enabled', 'M_no_files_switch', 'M_no_erase_live', 'M_register_ungated', 'M_writer_ungated'],
+    'c1': (['M_no_files_enabled', 'M_no_files_switch', 'M_no_erase_live', 'M_no_messages_upload', 'M_register_ungated'],
            '8 to 20', 'harness-4275f2-controls-1.sql'),
-    'c2': (['M_quota_per_file', 'M_quota_uploaded_only', 'M_quota_same_content_counted', 'M_quota_int4', 'M_quota_removes',
-            'M_state_quota_null'], '9 to 22', 'harness-4275f2-controls-2.sql'),
-    'c3': (['M_writer_resend_applied', 'M_writer_pending_blob', 'M_writer_foreign_blob', 'M_inner_granted', 'M_tomb_file_off'],
+    'c2': (['M_writer_ungated', 'M_writer_resend_applied', 'M_writer_pending_blob', 'M_writer_fenced_blob', 'M_writer_foreign_blob'],
+           '8 to 20', 'harness-4275f2-controls-2.sql'),
+    'c3': (['M_writer_removed_deal', 'M_writer_removed_link', 'M_writer_client_size', 'M_inner_granted', 'M_state_quota_null'],
            '8 to 20', 'harness-4275f2-controls-3.sql'),
-    'c4': (['M_meta_when_narrow', 'M_meta_fn_text_only', 'M_meta_check_omitted', 'M_purge_no_fence', 'M_rb_one_char'],
+    'c4': (['M_quota_per_file', 'M_quota_uploaded_only', 'M_quota_same_content_counted', 'M_quota_int4', 'M_quota_removes'],
            '8 to 20', 'harness-4275f2-controls-4.sql'),
+    'c5': (['M_quota_strict', 'M_quota_no_pending_cap', 'M_tomb_file_off', 'M_tomb_file_no_owner', 'M_tomb_file_no_clock'],
+           '8 to 20', 'harness-4275f2-controls-5.sql'),
+    'c6': (['M_meta_when_narrow', 'M_meta_fn_text_only', 'M_meta_check_omitted', 'M_meta_ck_no_filename', 'M_meta_ck_no_mime_type'],
+           '8 to 20', 'harness-4275f2-controls-6.sql'),
+    'c7': (['M_meta_ck_no_size_bytes', 'M_meta_ck_no_blob_id', 'M_purge_no_fence', 'M_rb_one_char'], '7 to 17', 'harness-4275f2-controls-7.sql'),
 }
 RACE = {'a': 'race-4275f2-a-holds.sql', 'b': 'race-4275f2-b-waits.sql'}
 
@@ -142,6 +147,9 @@ BEGIN
     'trigger_wide', coalesce(pg_temp.f2_trig() LIKE '%mime_type IS NOT NULL%', false),
     'meta_check', EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.cloud_message_files')
                           AND k.conname = 'cloud_message_files_removed_meta_ck'),
+    'meta_cols', (SELECT jsonb_agg(c ORDER BY c) FROM unnest(ARRAY['blob_id', 'filename', 'mime_type', 'size_bytes']) c
+                   WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.cloud_message_files')
+                                  AND k.conname = 'cloud_message_files_removed_meta_ck' AND pg_catalog.pg_get_constraintdef(k.oid) LIKE '%' || c || ' IS NULL%')),
     'auth_gate', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._cloud_files_gate(uuid,uuid)'), 'EXECUTE'),
     'auth_quota', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)'), 'EXECUTE'));
 END $h$;
@@ -216,43 +224,68 @@ END $h$;
 CREATE FUNCTION pg_temp.f2_gate() RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE r jsonb := '{}'; c record;
 BEGIN
-  FOR c IN SELECT * FROM (VALUES ('open', true, true, true), ('setting_off', false, true, true), ('switch_off', true, false, true),
-                                 ('erase_not_live', true, true, false)) x(k, own, sw, live) LOOP
+  FOR c IN SELECT * FROM (VALUES ('open', true, true, true, true), ('setting_off', false, true, true, true), ('switch_off', true, false, true, true),
+                                 ('erase_not_live', true, true, false, true), ('messages_off', true, true, true, false)) x(k, own, sw, live, msgs) LOOP
     PERFORM pg_temp.f2_inputs(c.own, c.sw, c.live);
+    UPDATE public.cloud_release_switches SET messages_upload = c.msgs WHERE id;
     r := r || jsonb_build_object(c.k, jsonb_build_object(
            'register', pg_temp.f2_reg('gate:' || c.k, 1000) - 'storage_path' - 'blob_id',
            'write', pg_temp.f2_st(pg_temp.f2_put('D1', jsonb_build_array(pg_temp.f2_row('MC', 'gate-' || c.k, NULL, NULL))))));
   END LOOP;
+  UPDATE public.cloud_release_switches SET messages_upload = true WHERE id;
   PERFORM pg_temp.f2_inputs(true, true, true);
   RETURN r;
 END $h$;
--- the writer: one batch sent twice (an own uploaded blob; no blob; a pending blob; U2's blob; a message of another deal)
+-- the writer: one batch sent twice (an own uploaded blob; no blob; a pending blob; U2's blob; a message of another deal;
+-- an own uploaded then fenced blob)
 CREATE FUNCTION pg_temp.f2_write() RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE b jsonb; a1 jsonb; a2 jsonb; up text; pend text; r jsonb;
+DECLARE b jsonb; a1 jsonb; a2 jsonb; up text; upsize bigint; pend text; r jsonb; fr jsonb;
 BEGIN
-  up := (SELECT bb.sha256 FROM public.cloud_message_files ff JOIN public.cloud_blobs bb ON bb.id = ff.blob_id
-          WHERE ff.cloud_message_id = pg_temp.f('MB') ORDER BY ff.local_attachment_id DESC LIMIT 1);
+  SELECT bb.sha256, bb.size_bytes INTO up, upsize FROM public.cloud_message_files ff JOIN public.cloud_blobs bb ON bb.id = ff.blob_id
+   WHERE ff.cloud_message_id = pg_temp.f('MB') ORDER BY ff.local_attachment_id DESC LIMIT 1;
   r := pg_temp.f2_reg('pending', 2000);
   pend := pg_temp.f2_sha('pending');
+  fr := pg_temp.f2_reg('fenced', 3000);
+  PERFORM pg_temp.put('FB', (fr ->> 'blob_id')::uuid);
+  UPDATE public.cloud_blobs bb SET uploaded_at = now(), purge_requested_at = now() WHERE bb.id = pg_temp.f('FB') AND bb.owner_user_id = pg_temp.f('U');
   b := jsonb_build_array(pg_temp.f2_row('MA', 'w-1', up, NULL),
                          pg_temp.f2_row('MA', 'w-2', NULL, '{"not_saved_reason": "too_large", "text_content": "Fx text", "text_state": "extracted"}'),
                          pg_temp.f2_row('MA', 'w-3', pend, NULL),
                          pg_temp.f2_row('MA', 'w-4', pg_temp.tx('U2SHA'), NULL),
-                         pg_temp.f2_row('MP', 'w-5', NULL, NULL));
+                         pg_temp.f2_row('MP', 'w-5', NULL, NULL),
+                         pg_temp.f2_row('MA', 'w-6', pg_temp.f2_sha('fenced'), NULL));
   a1 := pg_temp.f2_put('D1', b);
-  r := jsonb_build_object('pending_register', r ->> 'state', 'a1', pg_temp.f2_st(a1),
+  r := jsonb_build_object('pending_register', r ->> 'state', 'fenced_register', fr ->> 'state', 'a1', pg_temp.f2_st(a1),
                           'w1', pg_temp.f2_frow('MA', 'w-1'), 'w2', pg_temp.f2_frow('MA', 'w-2'), 'w3', pg_temp.f2_frow('MA', 'w-3'),
-                          'w4', pg_temp.f2_frow('MA', 'w-4'),
+                          'w4', pg_temp.f2_frow('MA', 'w-4'), 'w6', pg_temp.f2_frow('MA', 'w-6'),
+                          'w1_size_is_blob', (pg_temp.f2_frow('MA', 'w-1') ->> 'size')::bigint = upsize AND upsize <> 1234,
                           'w1_blob_is_up', (SELECT bb.sha256 = up FROM public.cloud_message_files ff JOIN public.cloud_blobs bb ON bb.id = ff.blob_id
                                              WHERE ff.cloud_message_id = pg_temp.f('MA') AND ff.local_attachment_id = 'w-1'));
   a2 := pg_temp.f2_put('D1', b);
   RETURN r || jsonb_build_object('a2', pg_temp.f2_st(a2), 'w1_after', pg_temp.f2_frow('MA', 'w-1'), 'w2_after', pg_temp.f2_frow('MA', 'w-2'),
                                  'ma_rows', (SELECT count(*) FROM public.cloud_message_files ff WHERE ff.cloud_message_id = pg_temp.f('MA')));
 END $h$;
+-- writes refused on a soft-deleted deal (not_found) and through a removed link (parent_missing); undone
+CREATE FUNCTION pg_temp.f2_dead() RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE r jsonb := '{}';
+BEGIN
+  BEGIN
+    r := r || jsonb_build_object('delete', pg_temp.as_user('U', format('SELECT public.cloud_delete_deal(%L::uuid, %L::uuid)', pg_temp.s('U'), pg_temp.s('D2'))) ->> 'ok');
+    r := r || jsonb_build_object('deleted_deal', pg_temp.f2_st(pg_temp.f2_put('D2', jsonb_build_array(pg_temp.f2_row('MP', 'dead-1', NULL, NULL)))),
+                                 'deleted_deal_rows', pg_temp.f2_frow('MP', 'dead-1') ->> 'n');
+    UPDATE public.cloud_message_links l SET removed_at = now() WHERE l.cloud_message_id = pg_temp.f('MC') AND l.owner_user_id = pg_temp.f('U');
+    r := r || jsonb_build_object('removed_link', pg_temp.f2_st(pg_temp.f2_put('D1', jsonb_build_array(pg_temp.f2_row('MC', 'dead-2', NULL, NULL)))),
+                                 'removed_link_rows', pg_temp.f2_frow('MC', 'dead-2') ->> 'n');
+    RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'f2 dead done';
+  EXCEPTION WHEN SQLSTATE 'MC000' THEN NULL;
+            WHEN OTHERS THEN r := r || jsonb_build_object('err', 'ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200));
+  END;
+  RETURN r;
+END $h$;
 -- the quota: each block undone. Default limit; a 1 MB limit (total, pending counted, same content adds nothing); a 0 MB
 -- limit (refuses, keeps everything)
 CREATE FUNCTION pg_temp.f2_quota() RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE r jsonb := '{}'; h0 jsonb;
+DECLARE r jsonb := '{}'; h0 jsonb; room bigint; p0 bigint; ok boolean := true; i integer;
 BEGIN
   PERFORM pg_temp.f2_inputs(true, true, true);
   BEGIN
@@ -269,6 +302,10 @@ BEGIN
     r := r || jsonb_build_object('c_500k', pg_temp.f2_reg('q:c', 500000) ->> 'state');
     r := r || jsonb_build_object('a_again', coalesce(pg_temp.f2_reg('q:a', 400000) ->> 'state', 'refused'),
                                  'held_after', pg_temp.f2_held());
+    -- the exact edge: room = limit - counted; one byte more is refused, exactly the room is taken
+    room := 1048576 - (pg_temp.f2_held() ->> 'bytes')::bigint;
+    r := r || jsonb_build_object('room', room, 'edge_plus_1', coalesce(pg_temp.f2_reg('q:edge+1', room + 1) ->> 'error', 'accepted'));
+    r := r || jsonb_build_object('edge_equal', coalesce(pg_temp.f2_reg('q:edge', room) ->> 'state', 'refused'));
     RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'f2 quota 2 done';
   EXCEPTION WHEN SQLSTATE 'MC000' THEN NULL;
             WHEN OTHERS THEN r := r || jsonb_build_object('err2', 'ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200));
@@ -282,6 +319,21 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'f2 quota 3 done';
   EXCEPTION WHEN SQLSTATE 'MC000' THEN NULL;
             WHEN OTHERS THEN r := r || jsonb_build_object('err3', 'ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200));
+  END;
+  -- the pending cap: up to 40 pending blobs (registered, not confirmed, not fenced) are taken; the 41st is refused; a
+  -- content already held is still answered
+  BEGIN
+    p0 := (SELECT count(*) FROM public.cloud_blobs bb WHERE bb.owner_user_id = pg_temp.f('U') AND bb.uploaded_at IS NULL AND bb.purge_requested_at IS NULL);
+    FOR i IN 1 .. (40 - p0) LOOP
+      ok := ok AND (pg_temp.f2_reg('cap:' || i, 1) ->> 'state') IS NOT DISTINCT FROM 'new';
+    END LOOP;
+    r := r || jsonb_build_object('cap_p0', p0, 'cap_filled', ok,
+                                 'cap_pending', (SELECT count(*) FROM public.cloud_blobs bb WHERE bb.owner_user_id = pg_temp.f('U') AND bb.uploaded_at IS NULL AND bb.purge_requested_at IS NULL),
+                                 'cap_41', coalesce(pg_temp.f2_reg('cap:41', 1) ->> 'error', 'accepted'),
+                                 'cap_same', coalesce(pg_temp.f2_reg('cap:1', 1) ->> 'state', 'refused'));
+    RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'f2 quota 4 done';
+  EXCEPTION WHEN SQLSTATE 'MC000' THEN NULL;
+            WHEN OTHERS THEN r := r || jsonb_build_object('err4', 'ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200));
   END;
   RETURN r;
 END $h$;
@@ -302,7 +354,7 @@ END $h$;
 -- the metadata CHECK with triggers off (the main block has set session_replication_role = replica): a removed row that
 -- names a type, and a live row removed without clearing its type; each attempt's SQLSTATE and constraint; undone
 CREATE FUNCTION pg_temp.f2_meta_off() RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE r jsonb := '{}'; st text; cn text;
+DECLARE r jsonb := '{}'; st text; cn text; c record;
 BEGIN
   BEGIN
     BEGIN
@@ -313,6 +365,17 @@ BEGIN
       GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, cn = CONSTRAINT_NAME;
       r := r || jsonb_build_object('insert_removed', st || ' ' || coalesce(nullif(cn, ''), '-'));
     END;
+    FOR c IN SELECT * FROM (VALUES ('only_filename', 'Fx only.pdf', NULL, NULL, NULL), ('only_mime_type', NULL, 'application/pdf', NULL, NULL),
+                                   ('only_size_bytes', NULL, NULL, 10, NULL), ('only_blob_id', NULL, NULL, NULL, gen_random_uuid())) x(k, fn, mt, sz, bl) LOOP
+      BEGIN
+        INSERT INTO public.cloud_message_files (owner_user_id, cloud_message_id, local_attachment_id, filename, mime_type, size_bytes, blob_id, content_hash, removed_at)
+        VALUES (pg_temp.f('U'), pg_temp.f('MC'), 'fx4275f2-' || c.k, c.fn, c.mt, c.sz::bigint, c.bl, pg_temp.f2_sha(c.k), now());
+        r := r || jsonb_build_object(c.k, 'stored');
+      EXCEPTION WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, cn = CONSTRAINT_NAME;
+        r := r || jsonb_build_object(c.k, st || ' ' || coalesce(nullif(cn, ''), '-'));
+      END;
+    END LOOP;
     BEGIN
       UPDATE public.cloud_message_files f SET removed_at = now(), filename = NULL, blob_id = NULL
        WHERE f.id = (SELECT x.id FROM public.cloud_message_files x WHERE x.cloud_message_id = pg_temp.f('MB') ORDER BY x.local_attachment_id LIMIT 1)
@@ -361,15 +424,22 @@ BEGIN
 END $h$;
 -- tombstone kind file with every attachments input closed: one of MB's files and an unknown id; then again; undone
 CREATE FUNCTION pg_temp.f2_tomb() RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE r jsonb := '{}'; q text; b uuid;
+DECLARE r jsonb := '{}'; q text; b uuid; b2 uuid; t0 timestamptz;
 BEGIN
   BEGIN
     PERFORM pg_temp.f2_inputs(false, false, false);
+    t0 := (SELECT d.last_synced_at FROM public.cloud_deals d WHERE d.id = pg_temp.f('D1'));
+    b2 := (SELECT x.blob_id FROM public.cloud_message_files x WHERE x.id = pg_temp.f('FU2'));
     PERFORM pg_temp.put('TF', (SELECT x.id FROM public.cloud_message_files x WHERE x.cloud_message_id = pg_temp.f('MB') ORDER BY x.local_attachment_id LIMIT 1));
     b := (SELECT x.blob_id FROM public.cloud_message_files x WHERE x.id = pg_temp.f('TF'));
-    q := format('SELECT public.cloud_tombstone(%L::uuid, %L::uuid, %L, ARRAY[%L::uuid, %L::uuid])', pg_temp.s('U'), pg_temp.s('IA'), 'file',
-                pg_temp.s('TF'), gen_random_uuid());
-    r := jsonb_build_object('first', pg_temp.f2_st(pg_temp.as_user('U', q)), 'second', pg_temp.f2_st(pg_temp.as_user('U', q)),
+    q := format('SELECT public.cloud_tombstone(%L::uuid, %L::uuid, %L, ARRAY[%L::uuid, %L::uuid, %L::uuid])', pg_temp.s('U'), pg_temp.s('IA'), 'file',
+                pg_temp.s('TF'), pg_temp.s('FU2'), gen_random_uuid());
+    r := jsonb_build_object('first', pg_temp.f2_st(pg_temp.as_user('U', q)));
+    r := r || jsonb_build_object('clock_moved', (SELECT d.last_synced_at IS NOT NULL AND (t0 IS NULL OR d.last_synced_at > t0) FROM public.cloud_deals d WHERE d.id = pg_temp.f('D1')),
+                            'other_row', (SELECT jsonb_build_object('removed', x.removed_at IS NOT NULL, 'name_kept', x.filename IS NOT NULL, 'blob_kept', x.blob_id IS NOT NULL)
+                                          FROM public.cloud_message_files x WHERE x.id = pg_temp.f('FU2')),
+                            'other_blob', pg_temp.fl_blobs(ARRAY[b2]));
+    r := r || jsonb_build_object('second', pg_temp.f2_st(pg_temp.as_user('U', q)),
                             'row', (SELECT jsonb_build_object('removed', x.removed_at IS NOT NULL, 'name', x.filename, 'mime', x.mime_type, 'size', x.size_bytes,
                                                               'blob', x.blob_id) FROM public.cloud_message_files x WHERE x.id = pg_temp.f('TF')),
                             'blob', pg_temp.fl_blobs(ARRAY[b]));
@@ -484,6 +554,9 @@ BEGIN
   PERFORM pg_temp.put('MB', (pg_temp.fl_msgs(pg_temp.f('U'), pg_temp.f('IA'), pg_temp.f('D1'), 1, 2, 'mb'))[1]);
   PERFORM pg_temp.put('MC', (pg_temp.fl_msgs(pg_temp.f('U'), pg_temp.f('IA'), pg_temp.f('D1'), 1, 0, 'mc'))[1]);
   PERFORM pg_temp.put('MP', (pg_temp.fl_msgs(pg_temp.f('U'), pg_temp.f('IA'), pg_temp.f('D2'), 1, 3, 'mp'))[1]);
+  -- U2's own message with one file and its blob (same computer id as U's, so only the owner predicate keeps it out)
+  PERFORM pg_temp.put('MU2', (pg_temp.fl_msgs(pg_temp.f('U2'), pg_temp.f('IA'), NULL, 1, 1, 'mu2'))[1]);
+  PERFORM pg_temp.put('FU2', (SELECT ff.id FROM public.cloud_message_files ff WHERE ff.cloud_message_id = pg_temp.f('MU2')));
   PERFORM pg_temp.put_tx('U2SHA', pg_temp.fl_h('u2-blob:' || pg_temp.s('RUN')));
   INSERT INTO public.cloud_blobs (id, owner_user_id, sha256, size_bytes, mime_type, storage_path, uploaded_at)
   VALUES (pg_temp.f('B2'), pg_temp.f('U2'), pg_temp.tx('U2SHA'), 3000, 'application/pdf', pg_temp.s('U2') || '/' || pg_temp.s('B2'), now());
@@ -517,7 +590,7 @@ def base_k(k):
 
 
 EXEC_INNER = '{"anon": false, "public": false, "postgres": true, "mcp_reader": false, "service_role": false, "authenticated": false}'
-GATE_WANT = {'open': ('new', 'applied'), 'setting_off': ('files_off', 'refused:files_off'),
+GATE_WANT = {'open': ('new', 'applied'), 'setting_off': ('files_off', 'refused:files_off'), 'messages_off': ('feature_off', 'refused:feature_off'),
              'switch_off': ('feature_off', 'refused:feature_off'), 'erase_not_live': ('feature_off', 'refused:feature_off')}
 
 
@@ -548,8 +621,8 @@ def part_a(g):
         cat += ("  ok_mode := ok_mode AND x ->> 'owner' IS NOT DISTINCT FROM 'postgres' AND x -> 'secdef' IS NOT DISTINCT FROM 'false'::jsonb"
                 " AND x -> 'config' IS NOT DISTINCT FROM to_jsonb(ARRAY['search_path=\"\"']);\n")
     reg_c, wr_c = gate_cond()
-    w_ok = ("w ->> 'a1' = 'applied,applied,blob_unavailable,blob_unavailable,parent_missing'"
-            " AND w ->> 'a2' = 'unchanged,unchanged,blob_unavailable,blob_unavailable,parent_missing'"
+    w_ok = ("w ->> 'a1' = 'applied,applied,blob_unavailable,blob_unavailable,parent_missing,blob_unavailable'"
+            " AND w ->> 'a2' = 'unchanged,unchanged,blob_unavailable,blob_unavailable,parent_missing,blob_unavailable'"
             " AND w -> 'w1' ->> 'version' = '1' AND w -> 'w1_after' = w -> 'w1' AND w -> 'w2_after' = w -> 'w2' AND (w ->> 'ma_rows')::int = 4")
     return (
         "  applied := pg_temp.run({{MIG}});\n"
@@ -567,15 +640,23 @@ def part_a(g):
         + "  -- the writer (gate open): one batch sent twice\n"
         + "  w := pg_temp.f2_write();\n"
         + P_('C_idempotent', w_ok, 'w')
-        + P_('C_writer_blob', "w ->> 'w1_blob_is_up' = 'true' AND w -> 'w1' ->> 'mime' = 'application/pdf' AND w -> 'w1' ->> 'size' = '1234'"
+        + P_('C_writer_blob', "w ->> 'w1_blob_is_up' = 'true' AND w -> 'w1' ->> 'mime' = 'application/pdf' AND w ->> 'w1_size_is_blob' = 'true'"
              " AND w -> 'w2' ->> 'blob' IS NULL AND w -> 'w2' ->> 'n' = '1'", 'w')
         + P_('C_no_partial', "w ->> 'pending_register' = 'new' AND split_part(w ->> 'a1', ',', 3) = 'blob_unavailable' AND w -> 'w3' ->> 'n' = '0'", 'w')
+        + P_('C_no_fenced_blob', "w ->> 'fenced_register' = 'new' AND split_part(w ->> 'a1', ',', 6) = 'blob_unavailable' AND w -> 'w6' ->> 'n' = '0'", 'w')
+        + "  -- writes refused on a soft-deleted deal and through a removed link\n"
+        + "  x := pg_temp.f2_dead();\n"
+        + P_('C_writer_dead', "x ->> 'delete' = 'true' AND x ->> 'deleted_deal' = 'refused:not_found' AND x ->> 'deleted_deal_rows' = '0'"
+             " AND x ->> 'removed_link' = 'parent_missing' AND x ->> 'removed_link_rows' = '0'", 'x')
         + P_('C_writer_own_blob', "split_part(w ->> 'a1', ',', 4) = 'blob_unavailable' AND w -> 'w4' ->> 'n' = '0'", 'w')
         + "  -- the quota\n"
         + "  q := pg_temp.f2_quota();\n"
         + P_('C_quota_default', "q ->> 'default_50mb' = 'new'", 'q')
         + P_('C_quota_total', "q ->> 'a_400k' = 'new' AND q ->> 'b_600k' = 'quota_exceeded' AND q ->> 'c_500k' = 'new'", 'q')
         + P_('C_quota_same', "q ->> 'a_again' = 'pending' AND (q -> 'held_after' ->> 'bytes')::bigint = (q -> 'held_before' ->> 'bytes')::bigint + 900000", 'q')
+        + P_('C_quota_edge', "(q ->> 'room')::bigint > 0 AND q ->> 'edge_plus_1' = 'quota_exceeded' AND q ->> 'edge_equal' = 'new'", 'q')
+        + P_('C_quota_pending_cap', "(q ->> 'cap_p0')::int BETWEEN 1 AND 39 AND q -> 'cap_filled' = 'true'::jsonb AND (q ->> 'cap_pending')::int = 40"
+             " AND q ->> 'cap_41' = 'too_many_pending' AND q ->> 'cap_same' = 'pending'", 'q')
         + P_('C_quota_keeps', "q ->> 'zero' = 'quota_exceeded' AND q -> 'zero_kept' = 'true'::jsonb AND q -> 'zero_state_over' = 'true'::jsonb", 'q')
         + "  -- the state answer\n"
         + "  st := pg_temp.f2_state();\n"
@@ -593,14 +674,17 @@ def part_b(g):
     s = ''
     off = base_k('meta_off')
     want = '23514 cloud_message_files_removed_meta_ck'
-    s += P_('C_meta_check', f"{off} ->> 'insert_removed' = '{want}' AND {off} ->> 'update_removed' = '{want}'", off)
+    one = ' AND '.join(f"{off} ->> 'only_{c}' = '{want}'" for c in META_COLS)
+    s += P_('C_meta_check', f"{off} ->> 'insert_removed' = '{want}' AND {off} ->> 'update_removed' = '{want}' AND {one}", off)
     s += "  x := pg_temp.f2_meta_on();\n"
     zero = lambda k: (f"(x -> '{k}' ->> 'removed_with_mime')::int = 0 AND (x -> '{k}' ->> 'removed_with_size')::int = 0"
                       f" AND (x -> '{k}' ->> 'removed_with_name')::int = 0")
     s += P_('C_meta_cleared', f"x ->> 'update' = 'stored' AND (x -> 'mb' ->> 'removed')::int = 2 AND {zero('mb')} AND (x -> 'mb' ->> 'text_left')::int = 0"
                               f" AND x ->> 'tomb_message' = 'true' AND (x -> 'ma' ->> 'removed')::int = 4 AND {zero('ma')}", 'x')
     s += "  x := pg_temp.f2_tomb();\n"
-    s += P_('C_tomb_file', "x ->> 'first' = 'removed,not_found' AND x ->> 'second' = 'unchanged,not_found'"
+    s += P_('C_tomb_file', "x ->> 'first' = 'removed,not_found,not_found' AND x ->> 'second' = 'unchanged,not_found,not_found'"
+                           " AND x ->> 'clock_moved' = 'true'"
+                           " AND x -> 'other_row' = '{\"removed\": false, \"blob_kept\": true, \"name_kept\": true}'::jsonb AND x -> 'other_blob' ->> 'live' = '1'"
                            " AND x -> 'row' = '{\"blob\": null, \"mime\": null, \"name\": null, \"size\": null, \"removed\": true}'::jsonb"
                            " AND x -> 'blob' ->> 'fenced' = '1'", 'x')
     s += "  x := pg_temp.f2_purge();\n"
@@ -620,6 +704,9 @@ def part_b(g):
             "jsonb_build_object(" + ', '.join(f"'{k}', pg_temp.f2_fp('{g.OLD[k][2]}') = {base_k('fp:' + k)}" for k in g.OLD)
             + f", 'gone', {gone}, 'trig', pg_temp.f2_trig())")
     return s
+
+
+META_COLS = ('filename', 'mime_type', 'size_bytes', 'blob_id')
 
 
 def check_names(g):
@@ -656,24 +743,30 @@ def mutations(g):
                               ['C_gate_register', 'C_gate_write'], 'the gate ignores the files_upload switch (write allowed with the switch off)'),
         'M_no_erase_live': (E(gate, block_of(gate, '/*FGATE:erase_live*/', 2), '', 'M_no_erase_live'), rb,
                             ['C_gate_register', 'C_gate_write'], 'the gate ignores whether the erase job is live'),
+        'M_no_messages_upload': (E(gate, block_of(gate, '/*FGATE:messages_upload*/', 2), '', 'M_no_messages_upload'), rb,
+                                 ['C_gate_register', 'C_gate_write'], 'the gate ignores the messages_upload switch'),
         'M_register_ungated': (E(reg, line_of(reg, '/*GATE:files:register*/'), '  v_gate := NULL;\n', 'M_register_ungated'), rb,
                                ['C_gate_register'], 'register does not call the gate (the files switch and setting not read)'),
         'M_writer_ungated': (E(wr, line_of(wr, '/*GATE:files:write*/'), '  v_gate := NULL;\n', 'M_writer_ungated'), rb,
                              ['C_gate_write'], 'the writer does not call the gate'),
-        'M_quota_per_file': (E(quota, "'allowed', v_adds = 0 OR v_counted + v_adds <= v_quota", "'allowed', v_adds <= v_quota", 'M_quota_per_file'), rb,
+        'M_quota_per_file': (E(quota, "WHEN v_counted + v_adds <= v_quota THEN NULL", "WHEN v_adds <= v_quota THEN NULL", 'M_quota_per_file'), rb,
                              ['C_quota_total'], 'the quota checked per file, not on the total'),
-        'M_quota_uploaded_only': (E(quota, 'WHERE b.owner_user_id = p_user_id AND b.purge_requested_at IS NULL;',
-                                    'WHERE b.owner_user_id = p_user_id AND b.purge_requested_at IS NULL AND b.uploaded_at IS NOT NULL;', 'M_quota_uploaded_only'), rb,
+        'M_quota_uploaded_only': (E(quota, 'WHERE b.owner_user_id = p_user_id AND b.purge_requested_at IS NULL;                               /*QUOTA:counted*/',
+                                    'WHERE b.owner_user_id = p_user_id AND b.purge_requested_at IS NULL AND b.uploaded_at IS NOT NULL; /*QUOTA:counted*/', 'M_quota_uploaded_only'), rb,
                                   ['C_quota_total'], 'the quota counts uploaded blobs only (pending registrations overshoot)'),
         'M_quota_same_content_counted': (E(quota, 'WHEN p_sha256 IS NOT NULL AND EXISTS', 'WHEN false AND EXISTS', 'M_quota_same_content_counted'), rb,
                                          ['C_quota_same'], 'a blob of content already held counted again'),
         'M_quota_int4': (E(quota, f'public._cloud_file_quota_mb(p_user_id)::bigint * {g.QUOTA_UNIT}', f'public._cloud_file_quota_mb(p_user_id) * {g.QUOTA_UNIT}',
                            'M_quota_int4'), rb,
                          ['C_quota_default'], 'the limit computed in integer (5120 MB in bytes overflows)'),
-        'M_quota_removes': (E(reg, "    RETURN jsonb_build_object('ok', false, 'error', 'quota_exceeded', 'quota_bytes', v_q -> 'quota_bytes',\n",
+        'M_quota_removes': (E(reg, "    RETURN jsonb_build_object('ok', false, 'error', coalesce(v_q ->> 'reason', 'quota_exceeded'), 'quota_bytes', v_q -> 'quota_bytes',\n",
                               "    UPDATE public.cloud_blobs SET purge_requested_at = now() WHERE owner_user_id = v_uid AND purge_requested_at IS NULL;\n"
-                              "    RETURN jsonb_build_object('ok', false, 'error', 'quota_exceeded', 'quota_bytes', v_q -> 'quota_bytes',\n", 'M_quota_removes'), rb,
+                              "    RETURN jsonb_build_object('ok', false, 'error', coalesce(v_q ->> 'reason', 'quota_exceeded'), 'quota_bytes', v_q -> 'quota_bytes',\n", 'M_quota_removes'), rb,
                             ['C_quota_keeps'], 'over the limit, the stored blobs are fenced (deleted) instead of new ones refused'),
+        'M_quota_strict': (E(quota, "WHEN v_counted + v_adds <= v_quota THEN NULL", "WHEN v_counted + v_adds < v_quota THEN NULL", 'M_quota_strict'), rb,
+                           ['C_quota_edge'], 'the limit itself refused (< instead of <=)'),
+        'M_quota_no_pending_cap': (E(quota, line_of(quota, '/*QUOTA:pending_cap*/'), '', 'M_quota_no_pending_cap'), rb,
+                                   ['C_quota_pending_cap'], 'no cap on pending blobs'),
         'M_state_quota_null': (E(state, "'quota_bytes', (q ->> 'quota_bytes')::bigint,", "'quota_bytes', NULL::bigint,", 'M_state_quota_null'), rb,
                                ['C_state_quota'], 'the state answer keeps quota_bytes NULL'),
         'M_writer_resend_applied': (E(wr, "    v_status := public._cloud_row_status(cur.version, cur.removed_at, cur.content_hash, r ->> 'content_hash',\n"
@@ -682,6 +775,16 @@ def mutations(g):
                                     ['C_idempotent'], 'a re-sent row is written again (version bumped)'),
         'M_writer_pending_blob': (E(wr, line_of(wr, '/*FILE:uploaded*/'), '', 'M_writer_pending_blob'), rb,
                                   ['C_no_partial'], 'a row may point at a blob not yet uploaded'),
+        'M_writer_fenced_blob': (E(wr, line_of(wr, '/*FILE:unfenced*/'), '         ;\n', 'M_writer_fenced_blob'), rb,
+                                 ['C_no_fenced_blob'], "a row may name the person's own fenced blob"),
+        'M_writer_removed_deal': (E(wr, line_of(wr, '/*GATE:live:files*/'), '', 'M_writer_removed_deal'), rb,
+                                  ['C_writer_dead'], 'the writer writes to a soft-deleted deal'),
+        'M_writer_removed_link': (E(wr, "                      AND l.removed_at IS NULL);                                             /*FILE:livelink*/\n",
+                                    "                      );                                                                     /*FILE:livelink*/\n", 'M_writer_removed_link'), rb,
+                                  ['C_writer_dead'], 'the writer writes through a removed link'),
+        'M_writer_client_size': (E(wr, "        size_bytes = CASE WHEN v_blob IS NOT NULL THEN v_bsize ELSE (r ->> 'size_bytes')::bigint END,   /*FILE:size_from_blob*/\n",
+                                   "        size_bytes = (r ->> 'size_bytes')::bigint,   /*FILE:size_from_blob*/\n", 'M_writer_client_size'), rb,
+                                 ['C_writer_blob'], "the writer stores the client's size although a blob is attached"),
         'M_writer_foreign_blob': (E(wr, "       WHERE b.owner_user_id = v_uid                                                          /*OWNER:fileblob*/\n",
                                     "       WHERE true                                                                             /*OWNER:fileblob*/\n", 'M_writer_foreign_blob'), rb,
                                   ['C_writer_own_blob'], "a row may name another person's blob"),
@@ -694,10 +797,18 @@ def mutations(g):
                               "  IF p_kind = 'file' THEN RETURN jsonb_build_object('ok', false, 'error', 'feature_off'); END IF;   /*TOMB:file_off*/\n"
                               "  IF p_kind = 'file' THEN                                                                    /*TOMB:file*/\n", 'M_tomb_file_off'), rb,
                             ['C_tomb_file'], 'tombstone kind file still answers feature_off'),
+        'M_tomb_file_no_owner': (E(tomb, "       WHERE f.owner_user_id = v_uid AND f.id = ANY (p_cloud_ids)                             /*OWNER:file_tombstone*/\n",
+                                   "       WHERE f.id = ANY (p_cloud_ids)                                                         /*OWNER:file_tombstone*/\n", 'M_tomb_file_no_owner'), rb,
+                                 ['C_tomb_file'], "tombstone kind file removes another person's row"),
+        'M_tomb_file_no_clock': (E(tomb, block_of(tomb, '-- as the message arm does for its deal', 2), '', 'M_tomb_file_no_clock'), rb,
+                                 ['C_tomb_file'], "tombstone kind file does not mark the deal changed (the message arm does)"),
         'M_meta_when_narrow': (g.OLD_TRIGGER_SQL, rb, ['C_meta_cleared'], "the trigger's WHEN left as PR-1 (fires on text only)"),
         'M_meta_fn_text_only': (g.OLD_STMT['text_clear'], rb, ['C_meta_cleared'], 'the trigger function clears the text only'),
         'M_meta_check_omitted': (f'ALTER TABLE public.cloud_message_files DROP CONSTRAINT {g.META_CK};\n', rb,
                                  ['C_meta_check'], 'the metadata CHECK left out'),
+        **{f'M_meta_ck_no_{c}': (f'ALTER TABLE public.cloud_message_files DROP CONSTRAINT {g.META_CK};\n'
+                                 + E(g.META_CK_SQL, f'{c} IS NULL AND ' if c != 'blob_id' else ' AND blob_id IS NULL', '', f'M_meta_ck_no_{c}'), rb,
+                                 ['C_meta_check'], f'the metadata CHECK does not test {c}') for c in META_COLS},
         'M_purge_no_fence': (E(g.PURGE_STMT, line_of(g.PURGE_STMT, '/*PURGEDEAL:fence*/'), '', 'M_purge_no_fence'), rb,
                              ['C_purge_files'], 'the purge removes the file rows but does not fence their blobs'),
         'M_rb_one_char': ('', g.rollback({'register': E(g.OLD_STMT['register'], '/*BODY:4263-s1*/', '/*BODY:4263-s2*/', 'M_rb_one_char')}),
@@ -723,7 +834,9 @@ def live_want(g, stmt):
         out[sig] = fact(t)
     want = {sig: f"{h}:{str(sd).lower()}" for sig, (h, sd) in out.items()}
     want['trigger_wide'] = g.OLD_TRIGGER_SQL not in stmt
-    want['meta_check'] = f'DROP CONSTRAINT {g.META_CK}' not in stmt
+    want['meta_check'] = f'DROP CONSTRAINT {g.META_CK}' not in stmt or f'ADD CONSTRAINT {g.META_CK}' in stmt
+    ck = stmt[stmt.index(f'ADD CONSTRAINT {g.META_CK}'):] if f'ADD CONSTRAINT {g.META_CK}' in stmt else g.META_CK_SQL
+    want['meta_cols'] = sorted(c for c in META_COLS if f'{c} IS NULL' in ck) if want['meta_check'] else None
     want['auth_gate'] = 'public._cloud_files_gate(uuid, uuid) TO authenticated' in stmt
     want['auth_quota'] = 'public._cloud_files_quota(uuid, text, bigint) TO authenticated' in stmt
     return want
@@ -1148,8 +1261,8 @@ def static_plants(g):
         ('migration names mcp_settings', 'names mcp_settings', sub(mk, "SET LOCAL lock_timeout = '3s';\n", "SET LOCAL lock_timeout = '3s';\nSELECT 1 FROM public.mcp_settings;\n")),
         ('register locks the settings row FOR SHARE (race)', 'race rule', sub(mk, lock, "FOR SHARE;        /*LOCK:register*/")),
         ('quota in integer', 'not computed in bigint', sub(mk, f'public._cloud_file_quota_mb(p_user_id)::bigint * {g.QUOTA_UNIT}', f'public._cloud_file_quota_mb(p_user_id) * {g.QUOTA_UNIT}')),
-        ('quota rule removes', 'quota rule writes', sub(mk, "                            'allowed', v_adds = 0 OR v_counted + v_adds <= v_quota);",
-                                                         "                            'allowed', v_adds = 0 OR v_counted + v_adds <= v_quota);\n  DELETE FROM public.cloud_blobs b WHERE false;")),
+        ('quota rule removes', 'quota rule writes', sub(mk, "                            'reason', v_reason, 'allowed', v_reason IS NULL);",
+                                                         "                            'reason', v_reason, 'allowed', v_reason IS NULL);\n  DELETE FROM public.cloud_blobs b WHERE false;")),
         ('grant to authenticated', 'a GRANT other than', sub(mk, "REVOKE ALL ON FUNCTION public._cloud_files_gate(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;\n",
                                                               "REVOKE ALL ON FUNCTION public._cloud_files_gate(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;\nGRANT EXECUTE ON FUNCTION public._cloud_files_gate(uuid, uuid) TO authenticated;\n")),
         ('rollback restores a body one character off', 'restore is not', sub(f'{g.REL}/rollback-{g.V}.sql', '/*BODY:4263-s1*/', '/*BODY:4263-s2*/')),
@@ -1190,10 +1303,10 @@ def selftest(g, green_ok=False):
         ('a clean check red', mutate(good, ['c1', 'units', 'clean', 'C_gate_register'], 'FAIL: x'), None, True),
         ('a clean check missing', mutate(good, ['c2', 'units', 'clean', 'C_rb_restored'], KeyError), None, True),
         ('a mutation that stays green', mutate(good, ['c1', 'units', first, muts[first][2][0]], 'PASS'), None, True),
-        ('a mutation not in place', mutate(good, ['c3', 'units', 'M_tomb_file_off', 'T_live'], 'FAIL: md5'), None, True),
+        ('a mutation not in place', mutate(good, ['c5', 'units', 'M_tomb_file_off', 'T_live'], 'FAIL: md5'), None, True),
         ('a mutation that did not apply', mutate(good, ['c1', 'units', first, 'T_applied'], 'FAIL: ERR'), None, True),
-        ('a unit errored', mutate(good, ['c4', 'units', 'M_purge_no_fence'], 'ERROR 42601 x'), None, True),
-        ('a unit skipped for time', mutate(good, ['c2', 'units', 'M_quota_removes'], 'SKIPPED: the call has run 38.4 s'), None, True),
+        ('a unit errored', mutate(good, ['c7', 'units', 'M_purge_no_fence'], 'ERROR 42601 x'), None, True),
+        ('a unit skipped for time', mutate(good, ['c4', 'units', 'M_quota_removes'], 'SKIPPED: the call has run 38.4 s'), None, True),
         ('a main-block error', mutate(good, ['c1', 'main_err'], 'ERROR 42501 x'), None, True),
         ('the erase job was live before the call', mutate(good, ['c1', 'base', 'erase_live'], True), None, True),
         ('the fixture files differ', mutate(good, ['c3', 'base', 'files_u'], 6), None, True),

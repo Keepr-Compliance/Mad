@@ -2,7 +2,7 @@
 -- A call that answers HTTP 200 COMMITTED: stop and report.
 -- F2 controls, call c4 (send order s0, c1, c2, c3, c4; stop unless s0 is OK). Expected 8 to 20 s.
 -- Needs: 20261221100000 APPLIED, 20261221110000 NOT applied, the five functions at their pinned bodies. Test database only.
--- Units: clean, M_meta_when_narrow, M_meta_fn_text_only, M_meta_check_omitted, M_purge_no_fence, M_rb_one_char. Migration 20261221110000 md5 224f3091323f88d1f287b0a41bf14022.
+-- Units: clean, M_quota_per_file, M_quota_uploaded_only, M_quota_same_content_counted, M_quota_int4, M_quota_removes. Migration 20261221110000 md5 35bfbd8badea932430a9d7410ca10c59.
 -- Answer: ERROR P0001 F2-ANSWER <json>; read it with: python3 -I supabase/tests/backlog-4275/gen_f2.py judge <saved answers> [s0]
 SET LOCAL statement_timeout = '45s';
 SET LOCAL lock_timeout = '3s';
@@ -211,6 +211,9 @@ BEGIN
     'trigger_wide', coalesce(pg_temp.f2_trig() LIKE '%mime_type IS NOT NULL%', false),
     'meta_check', EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.cloud_message_files')
                           AND k.conname = 'cloud_message_files_removed_meta_ck'),
+    'meta_cols', (SELECT jsonb_agg(c ORDER BY c) FROM unnest(ARRAY['blob_id', 'filename', 'mime_type', 'size_bytes']) c
+                   WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.cloud_message_files')
+                                  AND k.conname = 'cloud_message_files_removed_meta_ck' AND pg_catalog.pg_get_constraintdef(k.oid) LIKE '%' || c || ' IS NULL%')),
     'auth_gate', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._cloud_files_gate(uuid,uuid)'), 'EXECUTE'),
     'auth_quota', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)'), 'EXECUTE'));
 END $h$;
@@ -285,43 +288,68 @@ END $h$;
 CREATE FUNCTION pg_temp.f2_gate() RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE r jsonb := '{}'; c record;
 BEGIN
-  FOR c IN SELECT * FROM (VALUES ('open', true, true, true), ('setting_off', false, true, true), ('switch_off', true, false, true),
-                                 ('erase_not_live', true, true, false)) x(k, own, sw, live) LOOP
+  FOR c IN SELECT * FROM (VALUES ('open', true, true, true, true), ('setting_off', false, true, true, true), ('switch_off', true, false, true, true),
+                                 ('erase_not_live', true, true, false, true), ('messages_off', true, true, true, false)) x(k, own, sw, live, msgs) LOOP
     PERFORM pg_temp.f2_inputs(c.own, c.sw, c.live);
+    UPDATE public.cloud_release_switches SET messages_upload = c.msgs WHERE id;
     r := r || jsonb_build_object(c.k, jsonb_build_object(
            'register', pg_temp.f2_reg('gate:' || c.k, 1000) - 'storage_path' - 'blob_id',
            'write', pg_temp.f2_st(pg_temp.f2_put('D1', jsonb_build_array(pg_temp.f2_row('MC', 'gate-' || c.k, NULL, NULL))))));
   END LOOP;
+  UPDATE public.cloud_release_switches SET messages_upload = true WHERE id;
   PERFORM pg_temp.f2_inputs(true, true, true);
   RETURN r;
 END $h$;
--- the writer: one batch sent twice (an own uploaded blob; no blob; a pending blob; U2's blob; a message of another deal)
+-- the writer: one batch sent twice (an own uploaded blob; no blob; a pending blob; U2's blob; a message of another deal;
+-- an own uploaded then fenced blob)
 CREATE FUNCTION pg_temp.f2_write() RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE b jsonb; a1 jsonb; a2 jsonb; up text; pend text; r jsonb;
+DECLARE b jsonb; a1 jsonb; a2 jsonb; up text; upsize bigint; pend text; r jsonb; fr jsonb;
 BEGIN
-  up := (SELECT bb.sha256 FROM public.cloud_message_files ff JOIN public.cloud_blobs bb ON bb.id = ff.blob_id
-          WHERE ff.cloud_message_id = pg_temp.f('MB') ORDER BY ff.local_attachment_id DESC LIMIT 1);
+  SELECT bb.sha256, bb.size_bytes INTO up, upsize FROM public.cloud_message_files ff JOIN public.cloud_blobs bb ON bb.id = ff.blob_id
+   WHERE ff.cloud_message_id = pg_temp.f('MB') ORDER BY ff.local_attachment_id DESC LIMIT 1;
   r := pg_temp.f2_reg('pending', 2000);
   pend := pg_temp.f2_sha('pending');
+  fr := pg_temp.f2_reg('fenced', 3000);
+  PERFORM pg_temp.put('FB', (fr ->> 'blob_id')::uuid);
+  UPDATE public.cloud_blobs bb SET uploaded_at = now(), purge_requested_at = now() WHERE bb.id = pg_temp.f('FB') AND bb.owner_user_id = pg_temp.f('U');
   b := jsonb_build_array(pg_temp.f2_row('MA', 'w-1', up, NULL),
                          pg_temp.f2_row('MA', 'w-2', NULL, '{"not_saved_reason": "too_large", "text_content": "Fx text", "text_state": "extracted"}'),
                          pg_temp.f2_row('MA', 'w-3', pend, NULL),
                          pg_temp.f2_row('MA', 'w-4', pg_temp.tx('U2SHA'), NULL),
-                         pg_temp.f2_row('MP', 'w-5', NULL, NULL));
+                         pg_temp.f2_row('MP', 'w-5', NULL, NULL),
+                         pg_temp.f2_row('MA', 'w-6', pg_temp.f2_sha('fenced'), NULL));
   a1 := pg_temp.f2_put('D1', b);
-  r := jsonb_build_object('pending_register', r ->> 'state', 'a1', pg_temp.f2_st(a1),
+  r := jsonb_build_object('pending_register', r ->> 'state', 'fenced_register', fr ->> 'state', 'a1', pg_temp.f2_st(a1),
                           'w1', pg_temp.f2_frow('MA', 'w-1'), 'w2', pg_temp.f2_frow('MA', 'w-2'), 'w3', pg_temp.f2_frow('MA', 'w-3'),
-                          'w4', pg_temp.f2_frow('MA', 'w-4'),
+                          'w4', pg_temp.f2_frow('MA', 'w-4'), 'w6', pg_temp.f2_frow('MA', 'w-6'),
+                          'w1_size_is_blob', (pg_temp.f2_frow('MA', 'w-1') ->> 'size')::bigint = upsize AND upsize <> 1234,
                           'w1_blob_is_up', (SELECT bb.sha256 = up FROM public.cloud_message_files ff JOIN public.cloud_blobs bb ON bb.id = ff.blob_id
                                              WHERE ff.cloud_message_id = pg_temp.f('MA') AND ff.local_attachment_id = 'w-1'));
   a2 := pg_temp.f2_put('D1', b);
   RETURN r || jsonb_build_object('a2', pg_temp.f2_st(a2), 'w1_after', pg_temp.f2_frow('MA', 'w-1'), 'w2_after', pg_temp.f2_frow('MA', 'w-2'),
                                  'ma_rows', (SELECT count(*) FROM public.cloud_message_files ff WHERE ff.cloud_message_id = pg_temp.f('MA')));
 END $h$;
+-- writes refused on a soft-deleted deal (not_found) and through a removed link (parent_missing); undone
+CREATE FUNCTION pg_temp.f2_dead() RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE r jsonb := '{}';
+BEGIN
+  BEGIN
+    r := r || jsonb_build_object('delete', pg_temp.as_user('U', format('SELECT public.cloud_delete_deal(%L::uuid, %L::uuid)', pg_temp.s('U'), pg_temp.s('D2'))) ->> 'ok');
+    r := r || jsonb_build_object('deleted_deal', pg_temp.f2_st(pg_temp.f2_put('D2', jsonb_build_array(pg_temp.f2_row('MP', 'dead-1', NULL, NULL)))),
+                                 'deleted_deal_rows', pg_temp.f2_frow('MP', 'dead-1') ->> 'n');
+    UPDATE public.cloud_message_links l SET removed_at = now() WHERE l.cloud_message_id = pg_temp.f('MC') AND l.owner_user_id = pg_temp.f('U');
+    r := r || jsonb_build_object('removed_link', pg_temp.f2_st(pg_temp.f2_put('D1', jsonb_build_array(pg_temp.f2_row('MC', 'dead-2', NULL, NULL)))),
+                                 'removed_link_rows', pg_temp.f2_frow('MC', 'dead-2') ->> 'n');
+    RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'f2 dead done';
+  EXCEPTION WHEN SQLSTATE 'MC000' THEN NULL;
+            WHEN OTHERS THEN r := r || jsonb_build_object('err', 'ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200));
+  END;
+  RETURN r;
+END $h$;
 -- the quota: each block undone. Default limit; a 1 MB limit (total, pending counted, same content adds nothing); a 0 MB
 -- limit (refuses, keeps everything)
 CREATE FUNCTION pg_temp.f2_quota() RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE r jsonb := '{}'; h0 jsonb;
+DECLARE r jsonb := '{}'; h0 jsonb; room bigint; p0 bigint; ok boolean := true; i integer;
 BEGIN
   PERFORM pg_temp.f2_inputs(true, true, true);
   BEGIN
@@ -338,6 +366,10 @@ BEGIN
     r := r || jsonb_build_object('c_500k', pg_temp.f2_reg('q:c', 500000) ->> 'state');
     r := r || jsonb_build_object('a_again', coalesce(pg_temp.f2_reg('q:a', 400000) ->> 'state', 'refused'),
                                  'held_after', pg_temp.f2_held());
+    -- the exact edge: room = limit - counted; one byte more is refused, exactly the room is taken
+    room := 1048576 - (pg_temp.f2_held() ->> 'bytes')::bigint;
+    r := r || jsonb_build_object('room', room, 'edge_plus_1', coalesce(pg_temp.f2_reg('q:edge+1', room + 1) ->> 'error', 'accepted'));
+    r := r || jsonb_build_object('edge_equal', coalesce(pg_temp.f2_reg('q:edge', room) ->> 'state', 'refused'));
     RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'f2 quota 2 done';
   EXCEPTION WHEN SQLSTATE 'MC000' THEN NULL;
             WHEN OTHERS THEN r := r || jsonb_build_object('err2', 'ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200));
@@ -351,6 +383,21 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'f2 quota 3 done';
   EXCEPTION WHEN SQLSTATE 'MC000' THEN NULL;
             WHEN OTHERS THEN r := r || jsonb_build_object('err3', 'ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200));
+  END;
+  -- the pending cap: up to 40 pending blobs (registered, not confirmed, not fenced) are taken; the 41st is refused; a
+  -- content already held is still answered
+  BEGIN
+    p0 := (SELECT count(*) FROM public.cloud_blobs bb WHERE bb.owner_user_id = pg_temp.f('U') AND bb.uploaded_at IS NULL AND bb.purge_requested_at IS NULL);
+    FOR i IN 1 .. (40 - p0) LOOP
+      ok := ok AND (pg_temp.f2_reg('cap:' || i, 1) ->> 'state') IS NOT DISTINCT FROM 'new';
+    END LOOP;
+    r := r || jsonb_build_object('cap_p0', p0, 'cap_filled', ok,
+                                 'cap_pending', (SELECT count(*) FROM public.cloud_blobs bb WHERE bb.owner_user_id = pg_temp.f('U') AND bb.uploaded_at IS NULL AND bb.purge_requested_at IS NULL),
+                                 'cap_41', coalesce(pg_temp.f2_reg('cap:41', 1) ->> 'error', 'accepted'),
+                                 'cap_same', coalesce(pg_temp.f2_reg('cap:1', 1) ->> 'state', 'refused'));
+    RAISE EXCEPTION USING ERRCODE = 'MC000', MESSAGE = 'f2 quota 4 done';
+  EXCEPTION WHEN SQLSTATE 'MC000' THEN NULL;
+            WHEN OTHERS THEN r := r || jsonb_build_object('err4', 'ERR ' || SQLSTATE || ' ' || left(SQLERRM, 200));
   END;
   RETURN r;
 END $h$;
@@ -371,7 +418,7 @@ END $h$;
 -- the metadata CHECK with triggers off (the main block has set session_replication_role = replica): a removed row that
 -- names a type, and a live row removed without clearing its type; each attempt's SQLSTATE and constraint; undone
 CREATE FUNCTION pg_temp.f2_meta_off() RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE r jsonb := '{}'; st text; cn text;
+DECLARE r jsonb := '{}'; st text; cn text; c record;
 BEGIN
   BEGIN
     BEGIN
@@ -382,6 +429,17 @@ BEGIN
       GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, cn = CONSTRAINT_NAME;
       r := r || jsonb_build_object('insert_removed', st || ' ' || coalesce(nullif(cn, ''), '-'));
     END;
+    FOR c IN SELECT * FROM (VALUES ('only_filename', 'Fx only.pdf', NULL, NULL, NULL), ('only_mime_type', NULL, 'application/pdf', NULL, NULL),
+                                   ('only_size_bytes', NULL, NULL, 10, NULL), ('only_blob_id', NULL, NULL, NULL, gen_random_uuid())) x(k, fn, mt, sz, bl) LOOP
+      BEGIN
+        INSERT INTO public.cloud_message_files (owner_user_id, cloud_message_id, local_attachment_id, filename, mime_type, size_bytes, blob_id, content_hash, removed_at)
+        VALUES (pg_temp.f('U'), pg_temp.f('MC'), 'fx4275f2-' || c.k, c.fn, c.mt, c.sz::bigint, c.bl, pg_temp.f2_sha(c.k), now());
+        r := r || jsonb_build_object(c.k, 'stored');
+      EXCEPTION WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE, cn = CONSTRAINT_NAME;
+        r := r || jsonb_build_object(c.k, st || ' ' || coalesce(nullif(cn, ''), '-'));
+      END;
+    END LOOP;
     BEGIN
       UPDATE public.cloud_message_files f SET removed_at = now(), filename = NULL, blob_id = NULL
        WHERE f.id = (SELECT x.id FROM public.cloud_message_files x WHERE x.cloud_message_id = pg_temp.f('MB') ORDER BY x.local_attachment_id LIMIT 1)
@@ -430,15 +488,22 @@ BEGIN
 END $h$;
 -- tombstone kind file with every attachments input closed: one of MB's files and an unknown id; then again; undone
 CREATE FUNCTION pg_temp.f2_tomb() RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE r jsonb := '{}'; q text; b uuid;
+DECLARE r jsonb := '{}'; q text; b uuid; b2 uuid; t0 timestamptz;
 BEGIN
   BEGIN
     PERFORM pg_temp.f2_inputs(false, false, false);
+    t0 := (SELECT d.last_synced_at FROM public.cloud_deals d WHERE d.id = pg_temp.f('D1'));
+    b2 := (SELECT x.blob_id FROM public.cloud_message_files x WHERE x.id = pg_temp.f('FU2'));
     PERFORM pg_temp.put('TF', (SELECT x.id FROM public.cloud_message_files x WHERE x.cloud_message_id = pg_temp.f('MB') ORDER BY x.local_attachment_id LIMIT 1));
     b := (SELECT x.blob_id FROM public.cloud_message_files x WHERE x.id = pg_temp.f('TF'));
-    q := format('SELECT public.cloud_tombstone(%L::uuid, %L::uuid, %L, ARRAY[%L::uuid, %L::uuid])', pg_temp.s('U'), pg_temp.s('IA'), 'file',
-                pg_temp.s('TF'), gen_random_uuid());
-    r := jsonb_build_object('first', pg_temp.f2_st(pg_temp.as_user('U', q)), 'second', pg_temp.f2_st(pg_temp.as_user('U', q)),
+    q := format('SELECT public.cloud_tombstone(%L::uuid, %L::uuid, %L, ARRAY[%L::uuid, %L::uuid, %L::uuid])', pg_temp.s('U'), pg_temp.s('IA'), 'file',
+                pg_temp.s('TF'), pg_temp.s('FU2'), gen_random_uuid());
+    r := jsonb_build_object('first', pg_temp.f2_st(pg_temp.as_user('U', q)));
+    r := r || jsonb_build_object('clock_moved', (SELECT d.last_synced_at IS NOT NULL AND (t0 IS NULL OR d.last_synced_at > t0) FROM public.cloud_deals d WHERE d.id = pg_temp.f('D1')),
+                            'other_row', (SELECT jsonb_build_object('removed', x.removed_at IS NOT NULL, 'name_kept', x.filename IS NOT NULL, 'blob_kept', x.blob_id IS NOT NULL)
+                                          FROM public.cloud_message_files x WHERE x.id = pg_temp.f('FU2')),
+                            'other_blob', pg_temp.fl_blobs(ARRAY[b2]));
+    r := r || jsonb_build_object('second', pg_temp.f2_st(pg_temp.as_user('U', q)),
                             'row', (SELECT jsonb_build_object('removed', x.removed_at IS NOT NULL, 'name', x.filename, 'mime', x.mime_type, 'size', x.size_bytes,
                                                               'blob', x.blob_id) FROM public.cloud_message_files x WHERE x.id = pg_temp.f('TF')),
                             'blob', pg_temp.fl_blobs(ARRAY[b]));
@@ -580,17 +645,22 @@ BEGIN
 END
 $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_files_gate(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$CREATE OR REPLACE FUNCTION public._cloud_files_quota(p_user_id uuid, p_sha256 text, p_size_bytes bigint)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path = '' AS $fn$
-DECLARE v_quota bigint; v_counted bigint; v_adds bigint;
+DECLARE v_quota bigint; v_counted bigint; v_pending bigint; v_adds bigint; v_reason text;
 BEGIN
   v_quota := public._cloud_file_quota_mb(p_user_id)::bigint * 1048576;                                  /*QUOTA:bytes*/
-  SELECT coalesce(sum(b.size_bytes), 0) INTO v_counted FROM public.cloud_blobs b
+  SELECT coalesce(sum(b.size_bytes), 0), count(*) FILTER (WHERE b.uploaded_at IS NULL) INTO v_counted, v_pending
+    FROM public.cloud_blobs b
    WHERE b.owner_user_id = p_user_id AND b.purge_requested_at IS NULL;                               /*QUOTA:counted*/
   v_adds := CASE WHEN p_sha256 IS NOT NULL AND EXISTS (SELECT 1 FROM public.cloud_blobs b
                         WHERE b.owner_user_id = p_user_id AND b.sha256 = p_sha256 AND b.purge_requested_at IS NULL)
                  THEN 0                                                                              /*QUOTA:same_content*/
                  ELSE greatest(coalesce(p_size_bytes, 0), 0) END;
-  RETURN jsonb_build_object('quota_bytes', v_quota, 'counted_bytes', v_counted, 'adds_bytes', v_adds,
-                            'allowed', v_adds = 0 OR v_counted + v_adds <= v_quota);                 /*QUOTA:total*/
+  v_reason := CASE WHEN v_adds = 0 THEN NULL
+                   WHEN v_pending >= 40 THEN 'too_many_pending'                                     /*QUOTA:pending_cap*/
+                   WHEN v_counted + v_adds <= v_quota THEN NULL                                     /*QUOTA:total*/
+                   ELSE 'quota_exceeded' END;
+  RETURN jsonb_build_object('quota_bytes', v_quota, 'counted_bytes', v_counted, 'pending', v_pending, 'adds_bytes', v_adds,
+                            'reason', v_reason, 'allowed', v_reason IS NULL);
 END
 $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_files_quota(uuid, text, bigint) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$CREATE OR REPLACE FUNCTION public._cloud_message_file_text_clear()
 RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
@@ -634,8 +704,8 @@ BEGIN
   IF p_size_bytes > 52428800 THEN RETURN jsonb_build_object('ok', false, 'error', 'too_large'); END IF;   /*CAP:blob*/
   v_q := public._cloud_files_quota(v_uid, p_sha256, p_size_bytes);                             /*QUOTA:register*/
   IF (v_q ->> 'allowed')::boolean IS NOT TRUE THEN
-    RETURN jsonb_build_object('ok', false, 'error', 'quota_exceeded', 'quota_bytes', v_q -> 'quota_bytes',
-                              'counted_bytes', v_q -> 'counted_bytes');
+    RETURN jsonb_build_object('ok', false, 'error', coalesce(v_q ->> 'reason', 'quota_exceeded'), 'quota_bytes', v_q -> 'quota_bytes',
+                              'counted_bytes', v_q -> 'counted_bytes', 'pending', v_q -> 'pending');
   END IF;
   INSERT INTO public.cloud_blobs (id, owner_user_id, sha256, size_bytes, mime_type, storage_path)
   VALUES (v_id, v_uid, p_sha256, p_size_bytes, p_mime_type, v_uid::text || '/' || v_id::text)
@@ -655,6 +725,7 @@ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
 -- Lock order: settings (FOR SHARE), the deal, the blobs (id order), the file rows.
 DECLARE v_uid uuid := auth.uid(); v_deal uuid; r jsonb; i integer := 0; out jsonb := '[]'::jsonb;
         cur record; v_status text; v_bad text; v_msg uuid; v_blob uuid; v_old_blob uuid; v_old_blobs uuid[] := '{}'; v_gate text;
+        v_bsize bigint;
 BEGIN
   IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_entitled'); END IF;
   IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:files*/
@@ -721,9 +792,9 @@ BEGIN
       out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'parent_missing');
       CONTINUE;
     END IF;
-    v_blob := NULL;
+    v_blob := NULL; v_bsize := NULL;
     IF r ->> 'blob_sha256' IS NOT NULL THEN
-      SELECT b.id INTO v_blob FROM public.cloud_blobs b
+      SELECT b.id, b.size_bytes INTO v_blob, v_bsize FROM public.cloud_blobs b
        WHERE b.owner_user_id = v_uid                                                          /*OWNER:fileblob*/
          AND b.sha256 = r ->> 'blob_sha256'
          AND b.uploaded_at IS NOT NULL                                                        /*FILE:uploaded*/
@@ -744,7 +815,8 @@ BEGIN
       v_old_blob := cur.blob_id;
       UPDATE public.cloud_message_files SET
         blob_id = v_blob, filename = r ->> 'filename', mime_type = r ->> 'mime_type',
-        size_bytes = (r ->> 'size_bytes')::bigint, not_saved_reason = r ->> 'not_saved_reason',
+        size_bytes = CASE WHEN v_blob IS NOT NULL THEN v_bsize ELSE (r ->> 'size_bytes')::bigint END,   /*FILE:size_from_blob*/
+        not_saved_reason = r ->> 'not_saved_reason',
         text_content = r ->> 'text_content', text_state = coalesce(r ->> 'text_state', 'none'),
         source_updated_at = (r ->> 'source_updated_at')::timestamptz,
         content_hash = r ->> 'content_hash', version = cur.version + 1, updated_at = now(), removed_at = NULL
@@ -807,13 +879,14 @@ BEGIN
     -- file rows (ids = cloud_message_files.id) of this computer's own messages. Never gated on the attachments switch or
     -- setting: a removal is always taken. The deals that hold them locked first (id order), then the rows (id order); the
     -- trigger clears the name, type, size and text; the blobs no row holds any more are fenced.
-    PERFORM 1 FROM public.cloud_deals d
-     WHERE d.owner_user_id = v_uid AND d.source_install_id = p_source_install_id
-       AND d.id IN (SELECT l.cloud_deal_id FROM public.cloud_message_links l
-                     WHERE l.owner_user_id = v_uid
-                       AND l.cloud_message_id IN (SELECT f.cloud_message_id FROM public.cloud_message_files f
-                                                   WHERE f.id = ANY (p_cloud_ids) AND f.owner_user_id = v_uid))
-     ORDER BY d.id FOR NO KEY UPDATE;                                                          /*TOMB:file_lockdeals*/
+    SELECT coalesce(array_agg(x.id), '{}') INTO v_deals FROM (
+      SELECT d.id FROM public.cloud_deals d
+       WHERE d.owner_user_id = v_uid AND d.source_install_id = p_source_install_id
+         AND d.id IN (SELECT l.cloud_deal_id FROM public.cloud_message_links l
+                       WHERE l.owner_user_id = v_uid
+                         AND l.cloud_message_id IN (SELECT f.cloud_message_id FROM public.cloud_message_files f
+                                                     WHERE f.id = ANY (p_cloud_ids) AND f.owner_user_id = v_uid))
+       ORDER BY d.id FOR NO KEY UPDATE) x;                                                    /*TOMB:file_lockdeals*/
     SELECT coalesce(array_agg(x.id), '{}') INTO v_ids FROM (
       SELECT f.id FROM public.cloud_message_files f
        WHERE f.owner_user_id = v_uid AND f.id = ANY (p_cloud_ids)                             /*OWNER:file_tombstone*/
@@ -825,6 +898,9 @@ BEGIN
     UPDATE public.cloud_message_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
            filename = NULL, blob_id = NULL
      WHERE f.id = ANY (v_live);                                                                /*TOMB:file_remove*/
+    -- as the message arm does for its deal: the deals that hold a removed file are marked as changed now
+    UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, clock_timestamp())
+     WHERE id = ANY (v_deals) AND cardinality(v_live) > 0;                                     /*CLOCK:file_tombstone*/
     FOREACH v_id IN ARRAY p_cloud_ids LOOP
       out := out || jsonb_strip_nulls(jsonb_build_object('cloud_id', v_id, 'status',
                CASE WHEN v_id = ANY (v_live) THEN 'removed' WHEN v_id = ANY (v_ids) THEN 'unchanged' ELSE 'not_found' END,
@@ -927,19 +1003,19 @@ DECLARE pre jsonb := nullif(current_setting('keepr.m20261221110000_pre', true), 
 BEGIN
   SELECT array_agg(c.k ORDER BY c.k) INTO bad FROM (VALUES
     ('pre-check facts read', pre IS NOT NULL),
-    ('register body, owner, mode, config, ACL as before', (SELECT f ->> 'md5' = 'e3420fc2c006cdb3a9847566fb6879ed' AND (f - 'md5') = (pre -> 'register') - 'md5' FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)')) AS f) x) IS TRUE),
+    ('register body, owner, mode, config, ACL as before', (SELECT f ->> 'md5' = '743acdf63164a9b244a4474f7a39aec9' AND (f - 'md5') = (pre -> 'register') - 'md5' FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)')) AS f) x) IS TRUE),
     ('public.cloud_register_blob(uuid,uuid,text,bigint,text) execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'), 'EXECUTE') = false),
     ('public.cloud_register_blob(uuid,uuid,text,bigint,text) execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'), 'EXECUTE') = false),
     ('public.cloud_register_blob(uuid,uuid,text,bigint,text) execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'), 'EXECUTE') = true),
     ('public.cloud_register_blob(uuid,uuid,text,bigint,text) execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'), 'EXECUTE') = false),
     ('public.cloud_register_blob(uuid,uuid,text,bigint,text) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'), 'EXECUTE') = false),
-    ('writer body, owner, mode, config, ACL as before', (SELECT f ->> 'md5' = 'd21f013b6cdfe4a1de4896980b464532' AND (f - 'md5') = (pre -> 'writer') - 'md5' FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)')) AS f) x) IS TRUE),
+    ('writer body, owner, mode, config, ACL as before', (SELECT f ->> 'md5' = '90b176ce7123cb712a3b1f43fab5b8b7' AND (f - 'md5') = (pre -> 'writer') - 'md5' FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)')) AS f) x) IS TRUE),
     ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb) execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'), 'EXECUTE') = false),
     ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb) execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'), 'EXECUTE') = false),
     ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb) execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'), 'EXECUTE') = true),
     ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb) execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'), 'EXECUTE') = false),
     ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'), 'EXECUTE') = false),
-    ('tombstone body, owner, mode, config, ACL as before', (SELECT f ->> 'md5' = '8e559b4122c6a657f4e48d8c05407156' AND (f - 'md5') = (pre -> 'tombstone') - 'md5' FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')) AS f) x) IS TRUE),
+    ('tombstone body, owner, mode, config, ACL as before', (SELECT f ->> 'md5' = '89767edb97bcdcd13839dc9adaef663a' AND (f - 'md5') = (pre -> 'tombstone') - 'md5' FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')) AS f) x) IS TRUE),
     ('public.cloud_tombstone(uuid,uuid,text,uuid[]) execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'), 'EXECUTE') = false),
     ('public.cloud_tombstone(uuid,uuid,text,uuid[]) execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'), 'EXECUTE') = false),
     ('public.cloud_tombstone(uuid,uuid,text,uuid[]) execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'), 'EXECUTE') = true),
@@ -963,7 +1039,7 @@ BEGIN
     ('public._cloud_files_gate(uuid,uuid) execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._cloud_files_gate(uuid,uuid)'), 'EXECUTE') = false),
     ('public._cloud_files_gate(uuid,uuid) execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._cloud_files_gate(uuid,uuid)'), 'EXECUTE') = false),
     ('public._cloud_files_gate(uuid,uuid) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public._cloud_files_gate(uuid,uuid)'), 'EXECUTE') = false),
-    ('_cloud_files_quota body owner config', (SELECT f ->> 'md5' = 'd7f3e96aeaac9834c9a1c33c5b632fe1' AND f ->> 'owner' = 'postgres' AND f -> 'secdef' = 'false'::jsonb AND f -> 'config' = to_jsonb(ARRAY['search_path=""']) FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)')) AS f) x) IS TRUE),
+    ('_cloud_files_quota body owner config', (SELECT f ->> 'md5' = '87c869ae8c7a17d045fca7416203edf8' AND f ->> 'owner' = 'postgres' AND f -> 'secdef' = 'false'::jsonb AND f -> 'config' = to_jsonb(ARRAY['search_path=""']) FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)')) AS f) x) IS TRUE),
     ('public._cloud_files_quota(uuid,text,bigint) execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)'), 'EXECUTE') = false),
     ('public._cloud_files_quota(uuid,text,bigint) execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)'), 'EXECUTE') = false),
     ('public._cloud_files_quota(uuid,text,bigint) execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)'), 'EXECUTE') = false),
@@ -1001,8 +1077,8 @@ BEGIN
   IF p_size_bytes > 52428800 THEN RETURN jsonb_build_object('ok', false, 'error', 'too_large'); END IF;   /*CAP:blob*/
   v_q := public._cloud_files_quota(v_uid, p_sha256, p_size_bytes);                             /*QUOTA:register*/
   IF (v_q ->> 'allowed')::boolean IS NOT TRUE THEN
-    RETURN jsonb_build_object('ok', false, 'error', 'quota_exceeded', 'quota_bytes', v_q -> 'quota_bytes',
-                              'counted_bytes', v_q -> 'counted_bytes');
+    RETURN jsonb_build_object('ok', false, 'error', coalesce(v_q ->> 'reason', 'quota_exceeded'), 'quota_bytes', v_q -> 'quota_bytes',
+                              'counted_bytes', v_q -> 'counted_bytes', 'pending', v_q -> 'pending');
   END IF;
   INSERT INTO public.cloud_blobs (id, owner_user_id, sha256, size_bytes, mime_type, storage_path)
   VALUES (v_id, v_uid, p_sha256, p_size_bytes, p_mime_type, v_uid::text || '/' || v_id::text)
@@ -1022,6 +1098,7 @@ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
 -- Lock order: settings (FOR SHARE), the deal, the blobs (id order), the file rows.
 DECLARE v_uid uuid := auth.uid(); v_deal uuid; r jsonb; i integer := 0; out jsonb := '[]'::jsonb;
         cur record; v_status text; v_bad text; v_msg uuid; v_blob uuid; v_old_blob uuid; v_old_blobs uuid[] := '{}'; v_gate text;
+        v_bsize bigint;
 BEGIN
   IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_entitled'); END IF;
   IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:files*/
@@ -1088,9 +1165,9 @@ BEGIN
       out := out || jsonb_build_object('local_id', r ->> 'local_id', 'status', 'rejected', 'reason', 'parent_missing');
       CONTINUE;
     END IF;
-    v_blob := NULL;
+    v_blob := NULL; v_bsize := NULL;
     IF r ->> 'blob_sha256' IS NOT NULL THEN
-      SELECT b.id INTO v_blob FROM public.cloud_blobs b
+      SELECT b.id, b.size_bytes INTO v_blob, v_bsize FROM public.cloud_blobs b
        WHERE b.owner_user_id = v_uid                                                          /*OWNER:fileblob*/
          AND b.sha256 = r ->> 'blob_sha256'
          AND b.uploaded_at IS NOT NULL                                                        /*FILE:uploaded*/
@@ -1111,7 +1188,8 @@ BEGIN
       v_old_blob := cur.blob_id;
       UPDATE public.cloud_message_files SET
         blob_id = v_blob, filename = r ->> 'filename', mime_type = r ->> 'mime_type',
-        size_bytes = (r ->> 'size_bytes')::bigint, not_saved_reason = r ->> 'not_saved_reason',
+        size_bytes = CASE WHEN v_blob IS NOT NULL THEN v_bsize ELSE (r ->> 'size_bytes')::bigint END,   /*FILE:size_from_blob*/
+        not_saved_reason = r ->> 'not_saved_reason',
         text_content = r ->> 'text_content', text_state = coalesce(r ->> 'text_state', 'none'),
         source_updated_at = (r ->> 'source_updated_at')::timestamptz,
         content_hash = r ->> 'content_hash', version = cur.version + 1, updated_at = now(), removed_at = NULL
@@ -1174,13 +1252,14 @@ BEGIN
     -- file rows (ids = cloud_message_files.id) of this computer's own messages. Never gated on the attachments switch or
     -- setting: a removal is always taken. The deals that hold them locked first (id order), then the rows (id order); the
     -- trigger clears the name, type, size and text; the blobs no row holds any more are fenced.
-    PERFORM 1 FROM public.cloud_deals d
-     WHERE d.owner_user_id = v_uid AND d.source_install_id = p_source_install_id
-       AND d.id IN (SELECT l.cloud_deal_id FROM public.cloud_message_links l
-                     WHERE l.owner_user_id = v_uid
-                       AND l.cloud_message_id IN (SELECT f.cloud_message_id FROM public.cloud_message_files f
-                                                   WHERE f.id = ANY (p_cloud_ids) AND f.owner_user_id = v_uid))
-     ORDER BY d.id FOR NO KEY UPDATE;                                                          /*TOMB:file_lockdeals*/
+    SELECT coalesce(array_agg(x.id), '{}') INTO v_deals FROM (
+      SELECT d.id FROM public.cloud_deals d
+       WHERE d.owner_user_id = v_uid AND d.source_install_id = p_source_install_id
+         AND d.id IN (SELECT l.cloud_deal_id FROM public.cloud_message_links l
+                       WHERE l.owner_user_id = v_uid
+                         AND l.cloud_message_id IN (SELECT f.cloud_message_id FROM public.cloud_message_files f
+                                                     WHERE f.id = ANY (p_cloud_ids) AND f.owner_user_id = v_uid))
+       ORDER BY d.id FOR NO KEY UPDATE) x;                                                    /*TOMB:file_lockdeals*/
     SELECT coalesce(array_agg(x.id), '{}') INTO v_ids FROM (
       SELECT f.id FROM public.cloud_message_files f
        WHERE f.owner_user_id = v_uid AND f.id = ANY (p_cloud_ids)                             /*OWNER:file_tombstone*/
@@ -1192,6 +1271,9 @@ BEGIN
     UPDATE public.cloud_message_files f SET removed_at = now(), version = f.version + 1, updated_at = now(),
            filename = NULL, blob_id = NULL
      WHERE f.id = ANY (v_live);                                                                /*TOMB:file_remove*/
+    -- as the message arm does for its deal: the deals that hold a removed file are marked as changed now
+    UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, clock_timestamp())
+     WHERE id = ANY (v_deals) AND cardinality(v_live) > 0;                                     /*CLOCK:file_tombstone*/
     FOREACH v_id IN ARRAY p_cloud_ids LOOP
       out := out || jsonb_strip_nulls(jsonb_build_object('cloud_id', v_id, 'status',
                CASE WHEN v_id = ANY (v_live) THEN 'removed' WHEN v_id = ANY (v_ids) THEN 'unchanged' ELSE 'not_found' END,
@@ -1332,17 +1414,22 @@ BEGIN
 END
 $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_files_gate(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$CREATE OR REPLACE FUNCTION public._cloud_files_quota(p_user_id uuid, p_sha256 text, p_size_bytes bigint)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path = '' AS $fn$
-DECLARE v_quota bigint; v_counted bigint; v_adds bigint;
+DECLARE v_quota bigint; v_counted bigint; v_pending bigint; v_adds bigint; v_reason text;
 BEGIN
   v_quota := public._cloud_file_quota_mb(p_user_id)::bigint * 1048576;                                  /*QUOTA:bytes*/
-  SELECT coalesce(sum(b.size_bytes), 0) INTO v_counted FROM public.cloud_blobs b
+  SELECT coalesce(sum(b.size_bytes), 0), count(*) FILTER (WHERE b.uploaded_at IS NULL) INTO v_counted, v_pending
+    FROM public.cloud_blobs b
    WHERE b.owner_user_id = p_user_id AND b.purge_requested_at IS NULL;                               /*QUOTA:counted*/
   v_adds := CASE WHEN p_sha256 IS NOT NULL AND EXISTS (SELECT 1 FROM public.cloud_blobs b
                         WHERE b.owner_user_id = p_user_id AND b.sha256 = p_sha256 AND b.purge_requested_at IS NULL)
                  THEN 0                                                                              /*QUOTA:same_content*/
                  ELSE greatest(coalesce(p_size_bytes, 0), 0) END;
-  RETURN jsonb_build_object('quota_bytes', v_quota, 'counted_bytes', v_counted, 'adds_bytes', v_adds,
-                            'allowed', v_adds = 0 OR v_counted + v_adds <= v_quota);                 /*QUOTA:total*/
+  v_reason := CASE WHEN v_adds = 0 THEN NULL
+                   WHEN v_pending >= 40 THEN 'too_many_pending'                                     /*QUOTA:pending_cap*/
+                   WHEN v_counted + v_adds <= v_quota THEN NULL                                     /*QUOTA:total*/
+                   ELSE 'quota_exceeded' END;
+  RETURN jsonb_build_object('quota_bytes', v_quota, 'counted_bytes', v_counted, 'pending', v_pending, 'adds_bytes', v_adds,
+                            'reason', v_reason, 'allowed', v_reason IS NULL);
 END
 $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_files_quota(uuid, text, bigint) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$CREATE OR REPLACE TRIGGER cloud_message_files_text_clear
   BEFORE UPDATE ON public.cloud_message_files
@@ -1353,18 +1440,18 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_files_quota(uuid, text, bigint
 DECLARE bad text[] := '{}'; v text; meta jsonb := '{}';
 BEGIN
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'));
-  IF v IS DISTINCT FROM 'e3420fc2c006cdb3a9847566fb6879ed' THEN
-    bad := bad || ('register is ' || coalesce(v, 'missing') || ', expected e3420fc2c006cdb3a9847566fb6879ed');
+  IF v IS DISTINCT FROM '743acdf63164a9b244a4474f7a39aec9' THEN
+    bad := bad || ('register is ' || coalesce(v, 'missing') || ', expected 743acdf63164a9b244a4474f7a39aec9');
   END IF;
   meta := meta || jsonb_build_object('register', (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)')));
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'));
-  IF v IS DISTINCT FROM 'd21f013b6cdfe4a1de4896980b464532' THEN
-    bad := bad || ('writer is ' || coalesce(v, 'missing') || ', expected d21f013b6cdfe4a1de4896980b464532');
+  IF v IS DISTINCT FROM '90b176ce7123cb712a3b1f43fab5b8b7' THEN
+    bad := bad || ('writer is ' || coalesce(v, 'missing') || ', expected 90b176ce7123cb712a3b1f43fab5b8b7');
   END IF;
   meta := meta || jsonb_build_object('writer', (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)')));
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'));
-  IF v IS DISTINCT FROM '8e559b4122c6a657f4e48d8c05407156' THEN
-    bad := bad || ('tombstone is ' || coalesce(v, 'missing') || ', expected 8e559b4122c6a657f4e48d8c05407156');
+  IF v IS DISTINCT FROM '89767edb97bcdcd13839dc9adaef663a' THEN
+    bad := bad || ('tombstone is ' || coalesce(v, 'missing') || ', expected 89767edb97bcdcd13839dc9adaef663a');
   END IF;
   meta := meta || jsonb_build_object('tombstone', (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')));
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'));
@@ -1382,8 +1469,8 @@ BEGIN
     bad := bad || ('_cloud_files_gate is ' || coalesce(v, 'missing') || ', expected df84a86a9e0dc9db2198165c79582f43');
   END IF;
   v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)'));
-  IF v IS DISTINCT FROM 'd7f3e96aeaac9834c9a1c33c5b632fe1' THEN
-    bad := bad || ('_cloud_files_quota is ' || coalesce(v, 'missing') || ', expected d7f3e96aeaac9834c9a1c33c5b632fe1');
+  IF v IS DISTINCT FROM '87c869ae8c7a17d045fca7416203edf8' THEN
+    bad := bad || ('_cloud_files_quota is ' || coalesce(v, 'missing') || ', expected 87c869ae8c7a17d045fca7416203edf8');
   END IF;
   IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20261221110000') THEN
     bad := bad || ('later version in the ledger: ' || (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '20261221110000'));
@@ -1397,296 +1484,6 @@ $pre4275f2rb$;$r$, $r$CREATE OR REPLACE FUNCTION public.cloud_register_blob(p_ex
                                                       p_mime_type text) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
 /*BODY:4263-s1*/
-DECLARE v_uid uuid := auth.uid(); b record; v_id uuid := gen_random_uuid();
-BEGIN
-  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_entitled'); END IF;
-  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:register*/
-  IF p_source_install_id IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
-  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;                  /*LOCK:register*/
-  IF public.cloud_autosave_entitled() IS NOT TRUE THEN                                       /*ENTITLED:register*/
-    RETURN jsonb_build_object('ok', false, 'error', 'not_entitled');
-  END IF;
-  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                           /*GATE:active:register*/
-    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
-  END IF;
-  IF coalesce((SELECT w.messages_upload FROM public.cloud_release_switches w WHERE w.id), false) IS NOT TRUE THEN      /*GATE:upload:register*/
-    RETURN jsonb_build_object('ok', false, 'error', 'feature_off');
-  END IF;
-  IF (p_sha256 ~ '^[0-9a-f]{64}$') IS NOT TRUE OR p_size_bytes IS NULL OR p_size_bytes <= 0 THEN
-    RETURN jsonb_build_object('ok', false, 'error', 'invalid_input');
-  END IF;
-  IF p_size_bytes > 52428800 THEN RETURN jsonb_build_object('ok', false, 'error', 'too_large'); END IF;   /*CAP:blob*/
-  INSERT INTO public.cloud_blobs (id, owner_user_id, sha256, size_bytes, mime_type, storage_path)
-  VALUES (v_id, v_uid, p_sha256, p_size_bytes, p_mime_type, v_uid::text || '/' || v_id::text)
-  ON CONFLICT (owner_user_id, sha256) WHERE purge_requested_at IS NULL DO NOTHING;
-  SELECT * INTO b FROM public.cloud_blobs x
-   WHERE x.owner_user_id = v_uid AND x.sha256 = p_sha256 AND x.purge_requested_at IS NULL FOR UPDATE;
-  RETURN jsonb_build_object('ok', true, 'blob_id', b.id, 'storage_path', b.storage_path,
-    'state', CASE WHEN b.id = v_id THEN 'new' WHEN b.uploaded_at IS NULL THEN 'pending' ELSE 'uploaded' END);
-END $f$;$r$, $r$REVOKE ALL ON FUNCTION public.cloud_register_blob(uuid, uuid, text, bigint, text) FROM PUBLIC, anon, authenticated, service_role;$r$, $r$GRANT EXECUTE ON FUNCTION public.cloud_register_blob(uuid, uuid, text, bigint, text) TO authenticated;$r$, $r$CREATE OR REPLACE FUNCTION public.cloud_upsert_files(p_expected_user_id uuid, p_source_install_id uuid, p_cloud_deal_id uuid, p_rows jsonb) RETURNS jsonb
-LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
-/*BODY:4271*/
-DECLARE v_uid uuid := auth.uid(); v_deal uuid; r jsonb; i integer := 0; out jsonb := '[]'::jsonb;
-        cur record; v_status text; v_bad text; v_msg uuid; v_blob uuid; v_old_blob uuid; v_old_blobs uuid[] := '{}';
-BEGIN
-  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_entitled'); END IF;
-  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:files*/
-  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
-  IF public.cloud_autosave_entitled() IS NOT TRUE THEN                                       /*ENTITLED:files*/
-    RETURN jsonb_build_object('ok', false, 'error', 'not_entitled');
-  END IF;
-  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:files*/
-    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
-  END IF;
-  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:files*/
-    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
-  END IF;
-  -- file rows are written from step 4 on (cloud_message_files); until then every call answers feature_off
-  RETURN jsonb_build_object('ok', false, 'error', 'feature_off');                            /*FILE:off*/
-END $f$;$r$, $r$REVOKE ALL ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated, service_role;$r$, $r$GRANT EXECUTE ON FUNCTION public.cloud_upsert_files(uuid, uuid, uuid, jsonb) TO authenticated;$r$, $r$CREATE OR REPLACE FUNCTION public.cloud_tombstone(p_expected_user_id uuid, p_source_install_id uuid, p_kind text, p_cloud_ids uuid[]) RETURNS jsonb
-LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
-/*BODY:4271-s3b*/
-DECLARE v_uid uuid := auth.uid(); v_tab text; v_id uuid; out jsonb := '[]'::jsonb;
-        v_row_id uuid; v_row_deal uuid; v_row_removed timestamptz; v_row_version bigint; v_blob uuid; v_deals uuid[];
-        v_fence uuid[] := '{}'; v_now timestamptz; v_ids uuid[]; v_live uuid[];
-BEGIN
-  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_authorized'); END IF;
-  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:tombstone*/
-  -- checklists and items are todo changes (cloud_todo_push) since 20261118120000: no arm for them here
-  v_tab := CASE p_kind WHEN 'party' THEN 'cloud_deal_parties' WHEN 'message' THEN 'cloud_message_links'
-                       WHEN 'file' THEN 'cloud_message_files' WHEN 'scope_message' THEN 'cloud_messages' END;
-  IF v_tab IS NULL OR p_source_install_id IS NULL OR p_cloud_ids IS NULL OR cardinality(p_cloud_ids) > 1000 THEN   /*CAP:tombstone*/
-    RETURN jsonb_build_object('ok', false, 'error', 'invalid_input');
-  END IF;
-  IF p_kind = 'file' THEN RETURN jsonb_build_object('ok', false, 'error', 'feature_off'); END IF;   /*TOMB:file_off*/
-  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR SHARE;
-  IF public._cloud_install_removed(v_uid, p_source_install_id) THEN                       /*GATE:install:tombstone*/
-    RETURN jsonb_build_object('ok', false, 'error', 'install_removed');
-  END IF;
-  IF public._cloud_install_inactive(v_uid, p_source_install_id) THEN                         /*GATE:active:tombstone*/
-    RETURN jsonb_build_object('ok', false, 'error', 'computer_not_active');
-  END IF;
-  IF p_kind = 'scope_message' THEN                                                           /*TOMB:scope*/
-    -- deal-less copies (ids = cloud_messages.id) of this computer's own messages: locked in key order first, no deal
-    -- locked, no level, entitlement or switch gate
-    SELECT coalesce(array_agg(x.id), '{}') INTO v_ids FROM (
-      SELECT m.id FROM public.cloud_messages m
-       WHERE m.owner_user_id = v_uid                                                           /*OWNER:scope_tombstone*/
-         AND m.source_install_id = p_source_install_id                                         /*INSTALL:scope_tombstone*/
-         AND m.id = ANY (p_cloud_ids)
-       ORDER BY m.source_install_id, m.channel_kind, m.local_message_id FOR UPDATE) x;          /*TOMB:scope_lock*/
-    SELECT coalesce(array_agg(m.id), '{}') INTO v_live FROM public.cloud_messages m
-     WHERE m.id = ANY (v_ids) AND m.scope_reason = 'all' AND m.removed_at IS NULL;
-    UPDATE public.cloud_messages m SET scope_reason = 'none', scope_content_hash = NULL, updated_at = now()
-     WHERE m.id = ANY (v_live);                                                                /*TOMB:scope_clear*/
-    -- a copy no live deal link holds goes, with its files; one a deal link holds stays as a deal message
-    v_fence := public._cloud_message_orphans(v_uid, v_live);                                   /*TOMB:scope_orphans*/
-    FOREACH v_id IN ARRAY p_cloud_ids LOOP
-      out := out || jsonb_build_object('cloud_id', v_id, 'status',
-               CASE WHEN v_id = ANY (v_live) THEN 'removed' WHEN v_id = ANY (v_ids) THEN 'unchanged' ELSE 'not_found' END);
-    END LOOP;
-    PERFORM public._cloud_fence_unreferenced(v_uid, v_fence);
-    RETURN jsonb_build_object('ok', true, 'results', out);
-  END IF;
-  EXECUTE format(
-    'SELECT array_agg(x.id) FROM (SELECT d.id FROM public.cloud_deals d
-       WHERE d.owner_user_id = $1 AND d.source_install_id = $2
-         AND d.id IN (SELECT t.cloud_deal_id FROM public.%I t WHERE t.id = ANY ($3) AND t.owner_user_id = $1)
-       ORDER BY d.id FOR NO KEY UPDATE) x', v_tab)
-    INTO v_deals USING v_uid, p_source_install_id, p_cloud_ids;                              /*TOMB:lockdeals*/
-  IF p_kind = 'message' THEN
-    PERFORM 1 FROM public.cloud_messages m
-     WHERE m.owner_user_id = v_uid
-       AND m.id IN (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = ANY (p_cloud_ids) AND l.owner_user_id = v_uid)
-     ORDER BY m.source_install_id, m.channel_kind, m.local_message_id FOR UPDATE;           /*TOMB:lockmessages*/
-  END IF;
-  v_now := clock_timestamp();                                                                /*CLOCK:tombstone*/
-  FOREACH v_id IN ARRAY p_cloud_ids LOOP
-    v_row_id := NULL;
-    EXECUTE format(
-      'SELECT t.id, t.cloud_deal_id, t.removed_at, t.version FROM public.%I t
-         JOIN public.cloud_deals d ON d.id = t.cloud_deal_id
-        WHERE t.id = $1 AND t.owner_user_id = $2 /*OWNER:tombstone*/
-          AND d.source_install_id = $3 /*INSTALL:tombstone*/
-        FOR UPDATE OF t', v_tab)
-      INTO v_row_id, v_row_deal, v_row_removed, v_row_version USING v_id, v_uid, p_source_install_id;
-    IF v_row_id IS NULL THEN
-      out := out || jsonb_build_object('cloud_id', v_id, 'status', 'not_found');
-      CONTINUE;
-    END IF;
-    IF v_row_removed IS NOT NULL THEN
-      out := out || jsonb_build_object('cloud_id', v_id, 'status', 'unchanged', 'version', v_row_version);
-      CONTINUE;
-    END IF;
-    IF p_kind = 'party' THEN
-      UPDATE public.cloud_deal_parties SET removed_at = now(), version = version + 1, updated_at = now(),
-             display_name = NULL, company = NULL, emails = NULL, phones = NULL, notes = NULL
-       WHERE id = v_row_id RETURNING version INTO v_row_version;
-    ELSIF p_kind = 'message' THEN
-      UPDATE public.cloud_message_links SET removed_at = now(), version = version + 1, updated_at = now()   /*TOMB:link*/
-       WHERE id = v_row_id RETURNING version INTO v_row_version;
-      -- the link's message is scrubbed and removed, with its files, only when no other live link remains; its blobs are
-      -- fenced below
-      v_fence := v_fence || public._cloud_message_orphans(v_uid,
-                   ARRAY(SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.id = v_row_id));   /*TOMB:orphans*/
-    ELSE
-      SELECT f.blob_id INTO v_blob FROM public.cloud_message_files f WHERE f.id = v_row_id;
-      UPDATE public.cloud_message_files f SET removed_at = now(), version = version + 1, updated_at = now(),
-             filename = NULL, blob_id = NULL
-       WHERE f.id = v_row_id RETURNING f.version INTO v_row_version;
-      v_fence := v_fence || v_blob;
-    END IF;
-    UPDATE public.cloud_deals SET last_synced_at = greatest(last_synced_at, v_now) WHERE id = v_row_deal;
-    out := out || jsonb_build_object('cloud_id', v_id, 'status', 'removed', 'version', v_row_version);
-  END LOOP;
-  PERFORM public._cloud_fence_unreferenced(v_uid, v_fence);                                  /*TOMB:fence*/
-  RETURN jsonb_build_object('ok', true, 'results', out);
-END $f$;$r$, $r$REVOKE ALL ON FUNCTION public.cloud_tombstone(uuid, uuid, text, uuid[]) FROM PUBLIC, anon, authenticated, service_role;$r$, $r$GRANT EXECUTE ON FUNCTION public.cloud_tombstone(uuid, uuid, text, uuid[]) TO authenticated;$r$, $r$CREATE OR REPLACE FUNCTION public.get_my_cloud_autosave_state() RETURNS jsonb
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $f$
-DECLARE v_uid uuid := auth.uid(); l record; s record; v_cur integer := public._cloud_autosave_current_notice_version();
-        v_entitled boolean; v_reason text; v_used bigint;
-BEGIN
-  IF v_uid IS NULL THEN RAISE EXCEPTION 'not signed in' USING ERRCODE = '42501'; END IF;
-  SELECT * INTO l FROM public._cloud_autosave_license(v_uid);
-  SELECT * INTO s FROM public.cloud_autosave_settings x WHERE x.user_id = v_uid;
-  v_entitled := coalesce(l.licensed AND s.enabled AND s.notice_version = v_cur, false);
-  v_reason := CASE
-    WHEN v_entitled THEN NULL
-    WHEN l.licensed IS NOT TRUE THEN coalesce(l.reason, 'no_license')
-    WHEN s.enabled IS NOT TRUE THEN 'not_enabled'
-    ELSE 'notice_outdated' END;
-  SELECT coalesce(sum(b.size_bytes), 0) INTO v_used FROM public.cloud_blobs b
-   WHERE b.owner_user_id = v_uid AND b.uploaded_at IS NOT NULL AND b.purge_requested_at IS NULL;
-  RETURN jsonb_build_object(
-    'schema_version', 1,
-    'user_id', v_uid,
-    'licensed', coalesce(l.licensed, false),
-    'entitled', v_entitled,
-    'path', l.path,
-    'organization_id', l.organization_id,
-    'reason', v_reason,
-    'settings', jsonb_build_object('enabled', coalesce(s.enabled, false), 'notice_version', s.notice_version, 'accepted_at', s.accepted_at,
-                                   'message_scope', coalesce(s.message_scope, 'deal'),                    /*STATE:scope*/
-                                   'scope_text_days', s.scope_text_days, 'scope_email_days', s.scope_email_days,
-                                   'scope_generation', coalesce(s.scope_generation, 0),
-                                   'message_scope_available', public._cloud_scope_ready(),
-                                   'scope_notice_version', public._cloud_scope_notice_current(),
-                                   'purge_pending', EXISTS (SELECT 1 FROM public.cloud_off_purges p WHERE p.owner_user_id = v_uid)),
-    'current_notice_version', v_cur,
-    'active_install_id', s.active_install_id,                                                         /*STATE:active*/
-    'switches', coalesce((SELECT jsonb_build_object('one_computer', w.one_computer, 'messages_upload', w.messages_upload)
-                            FROM public.cloud_release_switches w WHERE w.id),
-                         jsonb_build_object('one_computer', false, 'messages_upload', false)),         /*STATE:switches*/
-    'storage', jsonb_build_object('used_bytes', v_used, 'quota_bytes', NULL));
-END $f$;$r$, $r$REVOKE ALL ON FUNCTION public.get_my_cloud_autosave_state() FROM PUBLIC, anon, authenticated, service_role;$r$, $r$GRANT EXECUTE ON FUNCTION public.get_my_cloud_autosave_state() TO authenticated;$r$, $r$CREATE OR REPLACE FUNCTION public._cloud_message_file_text_clear()
-RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
-BEGIN
-  IF (TG_OP = 'UPDATE' AND TG_WHEN = 'BEFORE' AND TG_LEVEL = 'ROW' AND TG_TABLE_SCHEMA = 'public'
-      AND TG_TABLE_NAME = 'cloud_message_files') IS NOT TRUE THEN
-    RAISE EXCEPTION '_cloud_message_file_text_clear runs only as the cloud_message_files trigger';
-  END IF;
-  IF NEW.removed_at IS NOT NULL THEN
-    NEW.text_content := NULL;                                                                      /*TEXT:clear*/
-  END IF;
-  RETURN NEW;
-END
-$fn$;$r$, $r$REVOKE ALL ON FUNCTION public._cloud_message_file_text_clear() FROM PUBLIC, anon, authenticated, service_role;$r$, $r$CREATE OR REPLACE TRIGGER cloud_message_files_text_clear
-  BEFORE UPDATE ON public.cloud_message_files
-  FOR EACH ROW WHEN (NEW.removed_at IS NOT NULL AND NEW.text_content IS NOT NULL)
-  EXECUTE FUNCTION public._cloud_message_file_text_clear();$r$, $r$ALTER TABLE public.cloud_message_files DROP CONSTRAINT IF EXISTS cloud_message_files_removed_meta_ck;$r$, $r$DROP FUNCTION public._cloud_files_gate(uuid, uuid);$r$, $r$DROP FUNCTION public._cloud_files_quota(uuid, text, bigint);$r$, $r$DELETE FROM supabase_migrations.schema_migrations WHERE version = '20261221110000';$r$, $r$DO $post4275f2rb$
-DECLARE pre jsonb := nullif(current_setting('keepr.r20261221110000_pre', true), '')::jsonb; bad text[];
-BEGIN
-  SELECT array_agg(c.k ORDER BY c.k) INTO bad FROM (VALUES
-    ('pre-check facts read', pre IS NOT NULL),
-    ('register back at its body with the owner, mode, config and ACL it had', (SELECT f ->> 'md5' = 'e93b0145e909eb893e4a8be7ab05e160' AND (f - 'md5') = (pre -> 'register') - 'md5' FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)')) AS f) x) IS TRUE),
-    ('public.cloud_register_blob(uuid,uuid,text,bigint,text) execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'), 'EXECUTE') = false),
-    ('public.cloud_register_blob(uuid,uuid,text,bigint,text) execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'), 'EXECUTE') = false),
-    ('public.cloud_register_blob(uuid,uuid,text,bigint,text) execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'), 'EXECUTE') = true),
-    ('public.cloud_register_blob(uuid,uuid,text,bigint,text) execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'), 'EXECUTE') = false),
-    ('public.cloud_register_blob(uuid,uuid,text,bigint,text) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'), 'EXECUTE') = false),
-    ('writer back at its body with the owner, mode, config and ACL it had', (SELECT f ->> 'md5' = 'c582353b0008f98ec084830cd762a3b2' AND (f - 'md5') = (pre -> 'writer') - 'md5' FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)')) AS f) x) IS TRUE),
-    ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb) execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'), 'EXECUTE') = false),
-    ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb) execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'), 'EXECUTE') = false),
-    ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb) execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'), 'EXECUTE') = true),
-    ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb) execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'), 'EXECUTE') = false),
-    ('public.cloud_upsert_files(uuid,uuid,uuid,jsonb) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'), 'EXECUTE') = false),
-    ('tombstone back at its body with the owner, mode, config and ACL it had', (SELECT f ->> 'md5' = '61c12e91055760ad1f38aea9a95887c2' AND (f - 'md5') = (pre -> 'tombstone') - 'md5' FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')) AS f) x) IS TRUE),
-    ('public.cloud_tombstone(uuid,uuid,text,uuid[]) execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'), 'EXECUTE') = false),
-    ('public.cloud_tombstone(uuid,uuid,text,uuid[]) execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'), 'EXECUTE') = false),
-    ('public.cloud_tombstone(uuid,uuid,text,uuid[]) execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'), 'EXECUTE') = true),
-    ('public.cloud_tombstone(uuid,uuid,text,uuid[]) execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'), 'EXECUTE') = false),
-    ('public.cloud_tombstone(uuid,uuid,text,uuid[]) execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'), 'EXECUTE') = false),
-    ('state back at its body with the owner, mode, config and ACL it had', (SELECT f ->> 'md5' = '00f3f758ac7a8827141f117bc431775e' AND (f - 'md5') = (pre -> 'state') - 'md5' FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()')) AS f) x) IS TRUE),
-    ('public.get_my_cloud_autosave_state() execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'), 'EXECUTE') = false),
-    ('public.get_my_cloud_autosave_state() execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'), 'EXECUTE') = false),
-    ('public.get_my_cloud_autosave_state() execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'), 'EXECUTE') = true),
-    ('public.get_my_cloud_autosave_state() execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'), 'EXECUTE') = false),
-    ('public.get_my_cloud_autosave_state() execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'), 'EXECUTE') = false),
-    ('text_clear back at its body with the owner, mode, config and ACL it had', (SELECT f ->> 'md5' = 'be7c8d3d5a05312980182168de898e8c' AND (f - 'md5') = (pre -> 'text_clear') - 'md5' FROM (SELECT (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_message_file_text_clear()')) AS f) x) IS TRUE),
-    ('public._cloud_message_file_text_clear() execute public', has_function_privilege('public', pg_catalog.to_regprocedure('public._cloud_message_file_text_clear()'), 'EXECUTE') = false),
-    ('public._cloud_message_file_text_clear() execute anon', has_function_privilege('anon', pg_catalog.to_regprocedure('public._cloud_message_file_text_clear()'), 'EXECUTE') = false),
-    ('public._cloud_message_file_text_clear() execute authenticated', has_function_privilege('authenticated', pg_catalog.to_regprocedure('public._cloud_message_file_text_clear()'), 'EXECUTE') = false),
-    ('public._cloud_message_file_text_clear() execute service_role', has_function_privilege('service_role', pg_catalog.to_regprocedure('public._cloud_message_file_text_clear()'), 'EXECUTE') = false),
-    ('public._cloud_message_file_text_clear() execute mcp_reader', has_function_privilege('mcp_reader', pg_catalog.to_regprocedure('public._cloud_message_file_text_clear()'), 'EXECUTE') = false),
-    ('new functions gone', pg_catalog.to_regprocedure('public._cloud_files_gate(uuid,uuid)') IS NULL AND pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)') IS NULL),
-    ('trigger cloud_message_files_text_clear back at its 20261221100000 definition', ((SELECT pg_catalog.pg_get_triggerdef(t.oid) FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('public.cloud_message_files') AND t.tgname = 'cloud_message_files_text_clear' AND t.tgenabled = 'O' AND t.tgfoid = pg_catalog.to_regprocedure('public._cloud_message_file_text_clear()')) LIKE '%BEFORE UPDATE ON %cloud_message_files FOR EACH ROW WHEN%(new.removed_at IS NOT NULL)%(new.text_content IS NOT NULL)%' AND (SELECT pg_catalog.pg_get_triggerdef(t.oid) FROM pg_catalog.pg_trigger t WHERE t.tgrelid = pg_catalog.to_regclass('public.cloud_message_files') AND t.tgname = 'cloud_message_files_text_clear' AND t.tgenabled = 'O' AND t.tgfoid = pg_catalog.to_regprocedure('public._cloud_message_file_text_clear()')) NOT LIKE '%mime_type%') IS TRUE),
-    ('constraint cloud_message_files_removed_meta_ck gone', NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.conrelid = pg_catalog.to_regclass('public.cloud_message_files') AND k.conname = 'cloud_message_files_removed_meta_ck')),
-    ('no ledger row', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261221110000'))
-  ) c(k, ok)
-   WHERE c.ok IS NOT TRUE;
-  IF bad IS NOT NULL THEN
-    RAISE EXCEPTION 'POST-CHECK ROLLBACK 20261221110000 FAILED: %', bad;
-  END IF;
-END
-$post4275f2rb$;$r$]::text[]),
-('rb:M_rb_one_char', ARRAY[$r$SET LOCAL lock_timeout = '3s';$r$, $r$DO $pre4275f2rb$
-DECLARE bad text[] := '{}'; v text; meta jsonb := '{}';
-BEGIN
-  v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)'));
-  IF v IS DISTINCT FROM 'e3420fc2c006cdb3a9847566fb6879ed' THEN
-    bad := bad || ('register is ' || coalesce(v, 'missing') || ', expected e3420fc2c006cdb3a9847566fb6879ed');
-  END IF;
-  meta := meta || jsonb_build_object('register', (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_register_blob(uuid,uuid,text,bigint,text)')));
-  v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'));
-  IF v IS DISTINCT FROM 'd21f013b6cdfe4a1de4896980b464532' THEN
-    bad := bad || ('writer is ' || coalesce(v, 'missing') || ', expected d21f013b6cdfe4a1de4896980b464532');
-  END IF;
-  meta := meta || jsonb_build_object('writer', (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)')));
-  v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])'));
-  IF v IS DISTINCT FROM '8e559b4122c6a657f4e48d8c05407156' THEN
-    bad := bad || ('tombstone is ' || coalesce(v, 'missing') || ', expected 8e559b4122c6a657f4e48d8c05407156');
-  END IF;
-  meta := meta || jsonb_build_object('tombstone', (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.cloud_tombstone(uuid,uuid,text,uuid[])')));
-  v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()'));
-  IF v IS DISTINCT FROM 'fec7a2793ba83a3291c23cd7d8e315b0' THEN
-    bad := bad || ('state is ' || coalesce(v, 'missing') || ', expected fec7a2793ba83a3291c23cd7d8e315b0');
-  END IF;
-  meta := meta || jsonb_build_object('state', (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.get_my_cloud_autosave_state()')));
-  v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_message_file_text_clear()'));
-  IF v IS DISTINCT FROM '4896fc5562862357a7a3151212f6692d' THEN
-    bad := bad || ('text_clear is ' || coalesce(v, 'missing') || ', expected 4896fc5562862357a7a3151212f6692d');
-  END IF;
-  meta := meta || jsonb_build_object('text_clear', (SELECT jsonb_build_object('md5', md5(p.prosrc), 'owner', pg_catalog.pg_get_userbyid(p.proowner), 'secdef', p.prosecdef, 'vol', p.provolatile::text, 'config', to_jsonb(p.proconfig), 'acl', to_jsonb(p.proacl::text[])) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_message_file_text_clear()')));
-  v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_files_gate(uuid,uuid)'));
-  IF v IS DISTINCT FROM 'df84a86a9e0dc9db2198165c79582f43' THEN
-    bad := bad || ('_cloud_files_gate is ' || coalesce(v, 'missing') || ', expected df84a86a9e0dc9db2198165c79582f43');
-  END IF;
-  v := (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)'));
-  IF v IS DISTINCT FROM 'd7f3e96aeaac9834c9a1c33c5b632fe1' THEN
-    bad := bad || ('_cloud_files_quota is ' || coalesce(v, 'missing') || ', expected d7f3e96aeaac9834c9a1c33c5b632fe1');
-  END IF;
-  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version > '20261221110000') THEN
-    bad := bad || ('later version in the ledger: ' || (SELECT min(m.version) FROM supabase_migrations.schema_migrations m WHERE m.version > '20261221110000'));
-  END IF;
-  IF cardinality(bad) > 0 THEN
-    RAISE EXCEPTION 'ROLLBACK 20261221110000 REFUSED, nothing changed: %', bad;
-  END IF;
-  PERFORM set_config('keepr.r20261221110000_pre', meta::text, true);
-END
-$pre4275f2rb$;$r$, $r$CREATE OR REPLACE FUNCTION public.cloud_register_blob(p_expected_user_id uuid, p_source_install_id uuid, p_sha256 text, p_size_bytes bigint,
-                                                      p_mime_type text) RETURNS jsonb
-LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
-/*BODY:4263-s2*/
 DECLARE v_uid uuid := auth.uid(); b record; v_id uuid := gen_random_uuid();
 BEGIN
   IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_entitled'); END IF;
@@ -1989,6 +1786,9 @@ BEGIN
   PERFORM pg_temp.put('MB', (pg_temp.fl_msgs(pg_temp.f('U'), pg_temp.f('IA'), pg_temp.f('D1'), 1, 2, 'mb'))[1]);
   PERFORM pg_temp.put('MC', (pg_temp.fl_msgs(pg_temp.f('U'), pg_temp.f('IA'), pg_temp.f('D1'), 1, 0, 'mc'))[1]);
   PERFORM pg_temp.put('MP', (pg_temp.fl_msgs(pg_temp.f('U'), pg_temp.f('IA'), pg_temp.f('D2'), 1, 3, 'mp'))[1]);
+  -- U2's own message with one file and its blob (same computer id as U's, so only the owner predicate keeps it out)
+  PERFORM pg_temp.put('MU2', (pg_temp.fl_msgs(pg_temp.f('U2'), pg_temp.f('IA'), NULL, 1, 1, 'mu2'))[1]);
+  PERFORM pg_temp.put('FU2', (SELECT ff.id FROM public.cloud_message_files ff WHERE ff.cloud_message_id = pg_temp.f('MU2')));
   PERFORM pg_temp.put_tx('U2SHA', pg_temp.fl_h('u2-blob:' || pg_temp.s('RUN')));
   INSERT INTO public.cloud_blobs (id, owner_user_id, sha256, size_bytes, mime_type, storage_path, uploaded_at)
   VALUES (pg_temp.f('B2'), pg_temp.f('U2'), pg_temp.tx('U2SHA'), 3000, 'application/pdf', pg_temp.s('U2') || '/' || pg_temp.s('B2'), now());
@@ -2004,7 +1804,7 @@ BEGIN
   applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
-  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f2_live() = '{"auth_gate": false, "auth_quota": false, "meta_check": true, "public._cloud_files_gate(uuid,uuid)": "df84a86a9e0dc9db2198165c79582f43:false", "public._cloud_files_quota(uuid,text,bigint)": "d7f3e96aeaac9834c9a1c33c5b632fe1:false", "public._cloud_message_file_text_clear()": "4896fc5562862357a7a3151212f6692d:false", "public._cloud_todo_purge_deal(uuid,uuid)": "682278137a4b376696d45d118f4f6913:false", "public.cloud_register_blob(uuid,uuid,text,bigint,text)": "e3420fc2c006cdb3a9847566fb6879ed:true", "public.cloud_tombstone(uuid,uuid,text,uuid[])": "8e559b4122c6a657f4e48d8c05407156:true", "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)": "d21f013b6cdfe4a1de4896980b464532:true", "public.get_my_cloud_autosave_state()": "fec7a2793ba83a3291c23cd7d8e315b0:true", "trigger_wide": true}'::jsonb, left((pg_temp.f2_live())::text, 900)));
+  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f2_live() = '{"auth_gate": false, "auth_quota": false, "meta_check": true, "meta_cols": ["blob_id", "filename", "mime_type", "size_bytes"], "public._cloud_files_gate(uuid,uuid)": "df84a86a9e0dc9db2198165c79582f43:false", "public._cloud_files_quota(uuid,text,bigint)": "87c869ae8c7a17d045fca7416203edf8:false", "public._cloud_message_file_text_clear()": "4896fc5562862357a7a3151212f6692d:false", "public._cloud_todo_purge_deal(uuid,uuid)": "682278137a4b376696d45d118f4f6913:false", "public.cloud_register_blob(uuid,uuid,text,bigint,text)": "743acdf63164a9b244a4474f7a39aec9:true", "public.cloud_tombstone(uuid,uuid,text,uuid[])": "89767edb97bcdcd13839dc9adaef663a:true", "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)": "90b176ce7123cb712a3b1f43fab5b8b7:true", "public.get_my_cloud_autosave_state()": "fec7a2793ba83a3291c23cd7d8e315b0:true", "trigger_wide": true}'::jsonb, left((pg_temp.f2_live())::text, 900)));
   -- the catalogue facts of the five functions against the base (read before any unit), and of the two new ones
   x := pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register');
   fa := fa || jsonb_build_object('register', x - 'md5');
@@ -2038,19 +1838,25 @@ BEGIN
   res := res || jsonb_build_object('C_owner_mode', pg_temp.pass(ok_mode, left((fa)::text, 900)));
   -- the write gate through register and the writer: open, then the setting, the switch, the erase job each closed alone
   x := pg_temp.f2_gate();
-  res := res || jsonb_build_object('C_gate_register', pg_temp.pass(x -> 'open' -> 'register' ->> 'state' = 'new' AND x -> 'open' -> 'register' ->> 'ok' = 'true' AND x -> 'setting_off' -> 'register' ->> 'error' = 'files_off' AND x -> 'switch_off' -> 'register' ->> 'error' = 'feature_off' AND x -> 'erase_not_live' -> 'register' ->> 'error' = 'feature_off', left((x)::text, 900)));
-  res := res || jsonb_build_object('C_gate_write', pg_temp.pass(x -> 'open' ->> 'write' = 'applied' AND x -> 'setting_off' ->> 'write' = 'refused:files_off' AND x -> 'switch_off' ->> 'write' = 'refused:feature_off' AND x -> 'erase_not_live' ->> 'write' = 'refused:feature_off', left((x)::text, 900)));
+  res := res || jsonb_build_object('C_gate_register', pg_temp.pass(x -> 'open' -> 'register' ->> 'state' = 'new' AND x -> 'open' -> 'register' ->> 'ok' = 'true' AND x -> 'setting_off' -> 'register' ->> 'error' = 'files_off' AND x -> 'messages_off' -> 'register' ->> 'error' = 'feature_off' AND x -> 'switch_off' -> 'register' ->> 'error' = 'feature_off' AND x -> 'erase_not_live' -> 'register' ->> 'error' = 'feature_off', left((x)::text, 900)));
+  res := res || jsonb_build_object('C_gate_write', pg_temp.pass(x -> 'open' ->> 'write' = 'applied' AND x -> 'setting_off' ->> 'write' = 'refused:files_off' AND x -> 'messages_off' ->> 'write' = 'refused:feature_off' AND x -> 'switch_off' ->> 'write' = 'refused:feature_off' AND x -> 'erase_not_live' ->> 'write' = 'refused:feature_off', left((x)::text, 900)));
   -- the writer (gate open): one batch sent twice
   w := pg_temp.f2_write();
-  res := res || jsonb_build_object('C_idempotent', pg_temp.pass(w ->> 'a1' = 'applied,applied,blob_unavailable,blob_unavailable,parent_missing' AND w ->> 'a2' = 'unchanged,unchanged,blob_unavailable,blob_unavailable,parent_missing' AND w -> 'w1' ->> 'version' = '1' AND w -> 'w1_after' = w -> 'w1' AND w -> 'w2_after' = w -> 'w2' AND (w ->> 'ma_rows')::int = 4, left((w)::text, 900)));
-  res := res || jsonb_build_object('C_writer_blob', pg_temp.pass(w ->> 'w1_blob_is_up' = 'true' AND w -> 'w1' ->> 'mime' = 'application/pdf' AND w -> 'w1' ->> 'size' = '1234' AND w -> 'w2' ->> 'blob' IS NULL AND w -> 'w2' ->> 'n' = '1', left((w)::text, 900)));
+  res := res || jsonb_build_object('C_idempotent', pg_temp.pass(w ->> 'a1' = 'applied,applied,blob_unavailable,blob_unavailable,parent_missing,blob_unavailable' AND w ->> 'a2' = 'unchanged,unchanged,blob_unavailable,blob_unavailable,parent_missing,blob_unavailable' AND w -> 'w1' ->> 'version' = '1' AND w -> 'w1_after' = w -> 'w1' AND w -> 'w2_after' = w -> 'w2' AND (w ->> 'ma_rows')::int = 4, left((w)::text, 900)));
+  res := res || jsonb_build_object('C_writer_blob', pg_temp.pass(w ->> 'w1_blob_is_up' = 'true' AND w -> 'w1' ->> 'mime' = 'application/pdf' AND w ->> 'w1_size_is_blob' = 'true' AND w -> 'w2' ->> 'blob' IS NULL AND w -> 'w2' ->> 'n' = '1', left((w)::text, 900)));
   res := res || jsonb_build_object('C_no_partial', pg_temp.pass(w ->> 'pending_register' = 'new' AND split_part(w ->> 'a1', ',', 3) = 'blob_unavailable' AND w -> 'w3' ->> 'n' = '0', left((w)::text, 900)));
+  res := res || jsonb_build_object('C_no_fenced_blob', pg_temp.pass(w ->> 'fenced_register' = 'new' AND split_part(w ->> 'a1', ',', 6) = 'blob_unavailable' AND w -> 'w6' ->> 'n' = '0', left((w)::text, 900)));
+  -- writes refused on a soft-deleted deal and through a removed link
+  x := pg_temp.f2_dead();
+  res := res || jsonb_build_object('C_writer_dead', pg_temp.pass(x ->> 'delete' = 'true' AND x ->> 'deleted_deal' = 'refused:not_found' AND x ->> 'deleted_deal_rows' = '0' AND x ->> 'removed_link' = 'parent_missing' AND x ->> 'removed_link_rows' = '0', left((x)::text, 900)));
   res := res || jsonb_build_object('C_writer_own_blob', pg_temp.pass(split_part(w ->> 'a1', ',', 4) = 'blob_unavailable' AND w -> 'w4' ->> 'n' = '0', left((w)::text, 900)));
   -- the quota
   q := pg_temp.f2_quota();
   res := res || jsonb_build_object('C_quota_default', pg_temp.pass(q ->> 'default_50mb' = 'new', left((q)::text, 900)));
   res := res || jsonb_build_object('C_quota_total', pg_temp.pass(q ->> 'a_400k' = 'new' AND q ->> 'b_600k' = 'quota_exceeded' AND q ->> 'c_500k' = 'new', left((q)::text, 900)));
   res := res || jsonb_build_object('C_quota_same', pg_temp.pass(q ->> 'a_again' = 'pending' AND (q -> 'held_after' ->> 'bytes')::bigint = (q -> 'held_before' ->> 'bytes')::bigint + 900000, left((q)::text, 900)));
+  res := res || jsonb_build_object('C_quota_edge', pg_temp.pass((q ->> 'room')::bigint > 0 AND q ->> 'edge_plus_1' = 'quota_exceeded' AND q ->> 'edge_equal' = 'new', left((q)::text, 900)));
+  res := res || jsonb_build_object('C_quota_pending_cap', pg_temp.pass((q ->> 'cap_p0')::int BETWEEN 1 AND 39 AND q -> 'cap_filled' = 'true'::jsonb AND (q ->> 'cap_pending')::int = 40 AND q ->> 'cap_41' = 'too_many_pending' AND q ->> 'cap_same' = 'pending', left((q)::text, 900)));
   res := res || jsonb_build_object('C_quota_keeps', pg_temp.pass(q ->> 'zero' = 'quota_exceeded' AND q -> 'zero_kept' = 'true'::jsonb AND q -> 'zero_state_over' = 'true'::jsonb, left((q)::text, 900)));
   -- the state answer
   st := pg_temp.f2_state();
@@ -2063,11 +1869,11 @@ END $h$;
 CREATE FUNCTION pg_temp.u_clean_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE res jsonb := '{}'; x jsonb; t text;
 BEGIN
-  res := res || jsonb_build_object('C_meta_check', pg_temp.pass((SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'insert_removed' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'update_removed' = '23514 cloud_message_files_removed_meta_ck', left(((SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off'))::text, 900)));
+  res := res || jsonb_build_object('C_meta_check', pg_temp.pass((SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'insert_removed' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'update_removed' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'only_filename' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'only_mime_type' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'only_size_bytes' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'only_blob_id' = '23514 cloud_message_files_removed_meta_ck', left(((SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off'))::text, 900)));
   x := pg_temp.f2_meta_on();
   res := res || jsonb_build_object('C_meta_cleared', pg_temp.pass(x ->> 'update' = 'stored' AND (x -> 'mb' ->> 'removed')::int = 2 AND (x -> 'mb' ->> 'removed_with_mime')::int = 0 AND (x -> 'mb' ->> 'removed_with_size')::int = 0 AND (x -> 'mb' ->> 'removed_with_name')::int = 0 AND (x -> 'mb' ->> 'text_left')::int = 0 AND x ->> 'tomb_message' = 'true' AND (x -> 'ma' ->> 'removed')::int = 4 AND (x -> 'ma' ->> 'removed_with_mime')::int = 0 AND (x -> 'ma' ->> 'removed_with_size')::int = 0 AND (x -> 'ma' ->> 'removed_with_name')::int = 0, left((x)::text, 900)));
   x := pg_temp.f2_tomb();
-  res := res || jsonb_build_object('C_tomb_file', pg_temp.pass(x ->> 'first' = 'removed,not_found' AND x ->> 'second' = 'unchanged,not_found' AND x -> 'row' = '{"blob": null, "mime": null, "name": null, "size": null, "removed": true}'::jsonb AND x -> 'blob' ->> 'fenced' = '1', left((x)::text, 900)));
+  res := res || jsonb_build_object('C_tomb_file', pg_temp.pass(x ->> 'first' = 'removed,not_found,not_found' AND x ->> 'second' = 'unchanged,not_found,not_found' AND x ->> 'clock_moved' = 'true' AND x -> 'other_row' = '{"removed": false, "blob_kept": true, "name_kept": true}'::jsonb AND x -> 'other_blob' ->> 'live' = '1' AND x -> 'row' = '{"blob": null, "mime": null, "name": null, "size": null, "removed": true}'::jsonb AND x -> 'blob' ->> 'fenced' = '1', left((x)::text, 900)));
   x := pg_temp.f2_purge();
   res := res || jsonb_build_object('C_purge_files', pg_temp.pass(x ->> 'delete' = 'true' AND x -> 'after_delete' ->> 'files' = '3' AND x -> 'after_delete' -> 'blobs' ->> 'live' = '3' AND x ->> 'purge' = 'purged' AND x -> 'after_purge' ->> 'files' = '0' AND x -> 'after_purge' -> 'blobs' ->> 'fenced' = '3', left((x)::text, 900)));
   x := pg_temp.f2_off();
@@ -2080,112 +1886,33 @@ BEGIN
   res := res || jsonb_build_object('C_rb_restored', pg_temp.pass(pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register') AND pg_temp.f2_fp('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:writer') AND pg_temp.f2_fp('public.cloud_tombstone(uuid,uuid,text,uuid[])') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:tombstone') AND pg_temp.f2_fp('public.get_my_cloud_autosave_state()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:state') AND pg_temp.f2_fp('public._cloud_message_file_text_clear()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:text_clear') AND pg_catalog.to_regprocedure('public._cloud_files_gate(uuid,uuid)') IS NULL AND pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)') IS NULL AND pg_temp.f2_trig() = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'trig') #>> '{}' AND NOT (pg_temp.f2_live() ->> 'meta_check')::boolean AND NOT pg_temp.f2_ledger('20261221110000'), left((jsonb_build_object('register', pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register'), 'writer', pg_temp.f2_fp('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:writer'), 'tombstone', pg_temp.f2_fp('public.cloud_tombstone(uuid,uuid,text,uuid[])') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:tombstone'), 'state', pg_temp.f2_fp('public.get_my_cloud_autosave_state()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:state'), 'text_clear', pg_temp.f2_fp('public._cloud_message_file_text_clear()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:text_clear'), 'gone', pg_catalog.to_regprocedure('public._cloud_files_gate(uuid,uuid)') IS NULL AND pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)') IS NULL, 'trig', pg_temp.f2_trig()))::text, 900)));
   RETURN res;
 END $h$;
-CREATE FUNCTION pg_temp.u_m_meta_when_narrow_a() RETURNS jsonb LANGUAGE plpgsql AS $h$
+CREATE FUNCTION pg_temp.u_m_quota_per_file_a() RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE res jsonb := '{}'; x jsonb; b jsonb; fa jsonb := '{}'; w jsonb; q jsonb; st jsonb; applied text;
   ok_acl boolean := true; ok_mode boolean := true;
 BEGIN
-  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE TRIGGER cloud_message_files_text_clear
-  BEFORE UPDATE ON public.cloud_message_files
-  FOR EACH ROW WHEN (NEW.removed_at IS NOT NULL AND NEW.text_content IS NOT NULL)
-  EXECUTE FUNCTION public._cloud_message_file_text_clear();$m$]::text[]);
-  res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
-  IF applied <> 'ok' THEN RETURN res; END IF;
-  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f2_live() = '{"auth_gate": false, "auth_quota": false, "meta_check": true, "public._cloud_files_gate(uuid,uuid)": "df84a86a9e0dc9db2198165c79582f43:false", "public._cloud_files_quota(uuid,text,bigint)": "d7f3e96aeaac9834c9a1c33c5b632fe1:false", "public._cloud_message_file_text_clear()": "4896fc5562862357a7a3151212f6692d:false", "public._cloud_todo_purge_deal(uuid,uuid)": "682278137a4b376696d45d118f4f6913:false", "public.cloud_register_blob(uuid,uuid,text,bigint,text)": "e3420fc2c006cdb3a9847566fb6879ed:true", "public.cloud_tombstone(uuid,uuid,text,uuid[])": "8e559b4122c6a657f4e48d8c05407156:true", "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)": "d21f013b6cdfe4a1de4896980b464532:true", "public.get_my_cloud_autosave_state()": "fec7a2793ba83a3291c23cd7d8e315b0:true", "trigger_wide": false}'::jsonb, left((pg_temp.f2_live())::text, 900)));
-  -- the catalogue facts of the five functions against the base (read before any unit), and of the two new ones
-  x := pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register');
-  fa := fa || jsonb_build_object('register', x - 'md5');
-  ok_acl := ok_acl AND x -> 'acl' IS NOT DISTINCT FROM b -> 'acl' AND x -> 'exec' IS NOT DISTINCT FROM b -> 'exec';
-  ok_mode := ok_mode AND x -> 'secdef' IS NOT DISTINCT FROM b -> 'secdef' AND x ->> 'vol' IS NOT DISTINCT FROM b ->> 'vol' AND x ->> 'owner' IS NOT DISTINCT FROM b ->> 'owner' AND x -> 'config' IS NOT DISTINCT FROM b -> 'config';
-  x := pg_temp.f2_fp('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:writer');
-  fa := fa || jsonb_build_object('writer', x - 'md5');
-  ok_acl := ok_acl AND x -> 'acl' IS NOT DISTINCT FROM b -> 'acl' AND x -> 'exec' IS NOT DISTINCT FROM b -> 'exec';
-  ok_mode := ok_mode AND x -> 'secdef' IS NOT DISTINCT FROM b -> 'secdef' AND x ->> 'vol' IS NOT DISTINCT FROM b ->> 'vol' AND x ->> 'owner' IS NOT DISTINCT FROM b ->> 'owner' AND x -> 'config' IS NOT DISTINCT FROM b -> 'config';
-  x := pg_temp.f2_fp('public.cloud_tombstone(uuid,uuid,text,uuid[])'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:tombstone');
-  fa := fa || jsonb_build_object('tombstone', x - 'md5');
-  ok_acl := ok_acl AND x -> 'acl' IS NOT DISTINCT FROM b -> 'acl' AND x -> 'exec' IS NOT DISTINCT FROM b -> 'exec';
-  ok_mode := ok_mode AND x -> 'secdef' IS NOT DISTINCT FROM b -> 'secdef' AND x ->> 'vol' IS NOT DISTINCT FROM b ->> 'vol' AND x ->> 'owner' IS NOT DISTINCT FROM b ->> 'owner' AND x -> 'config' IS NOT DISTINCT FROM b -> 'config';
-  x := pg_temp.f2_fp('public.get_my_cloud_autosave_state()'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:state');
-  fa := fa || jsonb_build_object('state', x - 'md5');
-  ok_acl := ok_acl AND x -> 'acl' IS NOT DISTINCT FROM b -> 'acl' AND x -> 'exec' IS NOT DISTINCT FROM b -> 'exec';
-  ok_mode := ok_mode AND x -> 'secdef' IS NOT DISTINCT FROM b -> 'secdef' AND x ->> 'vol' IS NOT DISTINCT FROM b ->> 'vol' AND x ->> 'owner' IS NOT DISTINCT FROM b ->> 'owner' AND x -> 'config' IS NOT DISTINCT FROM b -> 'config';
-  x := pg_temp.f2_fp('public._cloud_message_file_text_clear()'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:text_clear');
-  fa := fa || jsonb_build_object('text_clear', x - 'md5');
-  ok_acl := ok_acl AND x -> 'acl' IS NOT DISTINCT FROM b -> 'acl' AND x -> 'exec' IS NOT DISTINCT FROM b -> 'exec';
-  ok_mode := ok_mode AND x -> 'secdef' IS NOT DISTINCT FROM b -> 'secdef' AND x ->> 'vol' IS NOT DISTINCT FROM b ->> 'vol' AND x ->> 'owner' IS NOT DISTINCT FROM b ->> 'owner' AND x -> 'config' IS NOT DISTINCT FROM b -> 'config';
-  x := pg_temp.f2_fp('public._cloud_files_gate(uuid,uuid)');
-  fa := fa || jsonb_build_object('_cloud_files_gate', x - 'md5');
-  ok_acl := ok_acl AND x -> 'exec' IS NOT DISTINCT FROM '{"anon": false, "public": false, "postgres": true, "mcp_reader": false, "service_role": false, "authenticated": false}'::jsonb;
-  ok_mode := ok_mode AND x ->> 'owner' IS NOT DISTINCT FROM 'postgres' AND x -> 'secdef' IS NOT DISTINCT FROM 'false'::jsonb AND x -> 'config' IS NOT DISTINCT FROM to_jsonb(ARRAY['search_path=""']);
-  x := pg_temp.f2_fp('public._cloud_files_quota(uuid,text,bigint)');
-  fa := fa || jsonb_build_object('_cloud_files_quota', x - 'md5');
-  ok_acl := ok_acl AND x -> 'exec' IS NOT DISTINCT FROM '{"anon": false, "public": false, "postgres": true, "mcp_reader": false, "service_role": false, "authenticated": false}'::jsonb;
-  ok_mode := ok_mode AND x ->> 'owner' IS NOT DISTINCT FROM 'postgres' AND x -> 'secdef' IS NOT DISTINCT FROM 'false'::jsonb AND x -> 'config' IS NOT DISTINCT FROM to_jsonb(ARRAY['search_path=""']);
-  res := res || jsonb_build_object('C_acl_exact', pg_temp.pass(ok_acl, left((fa)::text, 900)));
-  res := res || jsonb_build_object('C_owner_mode', pg_temp.pass(ok_mode, left((fa)::text, 900)));
-  -- the write gate through register and the writer: open, then the setting, the switch, the erase job each closed alone
-  x := pg_temp.f2_gate();
-  res := res || jsonb_build_object('C_gate_register', pg_temp.pass(x -> 'open' -> 'register' ->> 'state' = 'new' AND x -> 'open' -> 'register' ->> 'ok' = 'true' AND x -> 'setting_off' -> 'register' ->> 'error' = 'files_off' AND x -> 'switch_off' -> 'register' ->> 'error' = 'feature_off' AND x -> 'erase_not_live' -> 'register' ->> 'error' = 'feature_off', left((x)::text, 900)));
-  res := res || jsonb_build_object('C_gate_write', pg_temp.pass(x -> 'open' ->> 'write' = 'applied' AND x -> 'setting_off' ->> 'write' = 'refused:files_off' AND x -> 'switch_off' ->> 'write' = 'refused:feature_off' AND x -> 'erase_not_live' ->> 'write' = 'refused:feature_off', left((x)::text, 900)));
-  -- the writer (gate open): one batch sent twice
-  w := pg_temp.f2_write();
-  res := res || jsonb_build_object('C_idempotent', pg_temp.pass(w ->> 'a1' = 'applied,applied,blob_unavailable,blob_unavailable,parent_missing' AND w ->> 'a2' = 'unchanged,unchanged,blob_unavailable,blob_unavailable,parent_missing' AND w -> 'w1' ->> 'version' = '1' AND w -> 'w1_after' = w -> 'w1' AND w -> 'w2_after' = w -> 'w2' AND (w ->> 'ma_rows')::int = 4, left((w)::text, 900)));
-  res := res || jsonb_build_object('C_writer_blob', pg_temp.pass(w ->> 'w1_blob_is_up' = 'true' AND w -> 'w1' ->> 'mime' = 'application/pdf' AND w -> 'w1' ->> 'size' = '1234' AND w -> 'w2' ->> 'blob' IS NULL AND w -> 'w2' ->> 'n' = '1', left((w)::text, 900)));
-  res := res || jsonb_build_object('C_no_partial', pg_temp.pass(w ->> 'pending_register' = 'new' AND split_part(w ->> 'a1', ',', 3) = 'blob_unavailable' AND w -> 'w3' ->> 'n' = '0', left((w)::text, 900)));
-  res := res || jsonb_build_object('C_writer_own_blob', pg_temp.pass(split_part(w ->> 'a1', ',', 4) = 'blob_unavailable' AND w -> 'w4' ->> 'n' = '0', left((w)::text, 900)));
-  -- the quota
-  q := pg_temp.f2_quota();
-  res := res || jsonb_build_object('C_quota_default', pg_temp.pass(q ->> 'default_50mb' = 'new', left((q)::text, 900)));
-  res := res || jsonb_build_object('C_quota_total', pg_temp.pass(q ->> 'a_400k' = 'new' AND q ->> 'b_600k' = 'quota_exceeded' AND q ->> 'c_500k' = 'new', left((q)::text, 900)));
-  res := res || jsonb_build_object('C_quota_same', pg_temp.pass(q ->> 'a_again' = 'pending' AND (q -> 'held_after' ->> 'bytes')::bigint = (q -> 'held_before' ->> 'bytes')::bigint + 900000, left((q)::text, 900)));
-  res := res || jsonb_build_object('C_quota_keeps', pg_temp.pass(q ->> 'zero' = 'quota_exceeded' AND q -> 'zero_kept' = 'true'::jsonb AND q -> 'zero_state_over' = 'true'::jsonb, left((q)::text, 900)));
-  -- the state answer
-  st := pg_temp.f2_state();
-  res := res || jsonb_build_object('C_state_quota', pg_temp.pass((st -> 'storage' ->> 'quota_bytes')::bigint = 5368709120 AND st -> 'storage' -> 'counted_bytes' = st -> 'counted_here' AND st -> 'storage' -> 'used_bytes' = st -> 'uploaded_here' AND st -> 'storage' -> 'over_quota' = 'false'::jsonb, left((st)::text, 900)));
-  -- the inner functions, called directly as authenticated
-  x := pg_temp.f2_inner();
-  res := res || jsonb_build_object('C_inner_refused', pg_temp.pass(x ->> 'gate' = 'ERR 42501' AND x ->> 'quota' = 'ERR 42501', left((x)::text, 900)));
-  RETURN res;
-END $h$;
-CREATE FUNCTION pg_temp.u_m_meta_when_narrow_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE res jsonb := '{}'; x jsonb; t text;
+  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public._cloud_files_quota(p_user_id uuid, p_sha256 text, p_size_bytes bigint)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path = '' AS $fn$
+DECLARE v_quota bigint; v_counted bigint; v_pending bigint; v_adds bigint; v_reason text;
 BEGIN
-  res := res || jsonb_build_object('C_meta_check', pg_temp.pass((SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'insert_removed' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'update_removed' = '23514 cloud_message_files_removed_meta_ck', left(((SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off'))::text, 900)));
-  x := pg_temp.f2_meta_on();
-  res := res || jsonb_build_object('C_meta_cleared', pg_temp.pass(x ->> 'update' = 'stored' AND (x -> 'mb' ->> 'removed')::int = 2 AND (x -> 'mb' ->> 'removed_with_mime')::int = 0 AND (x -> 'mb' ->> 'removed_with_size')::int = 0 AND (x -> 'mb' ->> 'removed_with_name')::int = 0 AND (x -> 'mb' ->> 'text_left')::int = 0 AND x ->> 'tomb_message' = 'true' AND (x -> 'ma' ->> 'removed')::int = 4 AND (x -> 'ma' ->> 'removed_with_mime')::int = 0 AND (x -> 'ma' ->> 'removed_with_size')::int = 0 AND (x -> 'ma' ->> 'removed_with_name')::int = 0, left((x)::text, 900)));
-  x := pg_temp.f2_tomb();
-  res := res || jsonb_build_object('C_tomb_file', pg_temp.pass(x ->> 'first' = 'removed,not_found' AND x ->> 'second' = 'unchanged,not_found' AND x -> 'row' = '{"blob": null, "mime": null, "name": null, "size": null, "removed": true}'::jsonb AND x -> 'blob' ->> 'fenced' = '1', left((x)::text, 900)));
-  x := pg_temp.f2_purge();
-  res := res || jsonb_build_object('C_purge_files', pg_temp.pass(x ->> 'delete' = 'true' AND x -> 'after_delete' ->> 'files' = '3' AND x -> 'after_delete' -> 'blobs' ->> 'live' = '3' AND x ->> 'purge' = 'purged' AND x -> 'after_purge' ->> 'files' = '0' AND x -> 'after_purge' -> 'blobs' ->> 'fenced' = '3', left((x)::text, 900)));
-  x := pg_temp.f2_off();
-  res := res || jsonb_build_object('C_cloud_off', pg_temp.pass(x ->> 'answer' = 'true' AND x ->> 'files' = '0' AND x ->> 'unfenced' = '0', left((x)::text, 900)));
-  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
-  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20261221110000 REFUSED%', left((t)::text, 900)));
-  -- the rollback (the committed statements put back first: a mutation unit leaves its own in place)
-  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'fix') || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
-  res := res || jsonb_build_object('C_rb_runs', pg_temp.pass(t = 'ok', left((t)::text, 900)));
-  res := res || jsonb_build_object('C_rb_restored', pg_temp.pass(pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register') AND pg_temp.f2_fp('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:writer') AND pg_temp.f2_fp('public.cloud_tombstone(uuid,uuid,text,uuid[])') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:tombstone') AND pg_temp.f2_fp('public.get_my_cloud_autosave_state()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:state') AND pg_temp.f2_fp('public._cloud_message_file_text_clear()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:text_clear') AND pg_catalog.to_regprocedure('public._cloud_files_gate(uuid,uuid)') IS NULL AND pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)') IS NULL AND pg_temp.f2_trig() = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'trig') #>> '{}' AND NOT (pg_temp.f2_live() ->> 'meta_check')::boolean AND NOT pg_temp.f2_ledger('20261221110000'), left((jsonb_build_object('register', pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register'), 'writer', pg_temp.f2_fp('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:writer'), 'tombstone', pg_temp.f2_fp('public.cloud_tombstone(uuid,uuid,text,uuid[])') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:tombstone'), 'state', pg_temp.f2_fp('public.get_my_cloud_autosave_state()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:state'), 'text_clear', pg_temp.f2_fp('public._cloud_message_file_text_clear()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:text_clear'), 'gone', pg_catalog.to_regprocedure('public._cloud_files_gate(uuid,uuid)') IS NULL AND pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)') IS NULL, 'trig', pg_temp.f2_trig()))::text, 900)));
-  RETURN res;
-END $h$;
-CREATE FUNCTION pg_temp.u_m_meta_fn_text_only_a() RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE res jsonb := '{}'; x jsonb; b jsonb; fa jsonb := '{}'; w jsonb; q jsonb; st jsonb; applied text;
-  ok_acl boolean := true; ok_mode boolean := true;
-BEGIN
-  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public._cloud_message_file_text_clear()
-RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = '' AS $fn$
-BEGIN
-  IF (TG_OP = 'UPDATE' AND TG_WHEN = 'BEFORE' AND TG_LEVEL = 'ROW' AND TG_TABLE_SCHEMA = 'public'
-      AND TG_TABLE_NAME = 'cloud_message_files') IS NOT TRUE THEN
-    RAISE EXCEPTION '_cloud_message_file_text_clear runs only as the cloud_message_files trigger';
-  END IF;
-  IF NEW.removed_at IS NOT NULL THEN
-    NEW.text_content := NULL;                                                                      /*TEXT:clear*/
-  END IF;
-  RETURN NEW;
+  v_quota := public._cloud_file_quota_mb(p_user_id)::bigint * 1048576;                                  /*QUOTA:bytes*/
+  SELECT coalesce(sum(b.size_bytes), 0), count(*) FILTER (WHERE b.uploaded_at IS NULL) INTO v_counted, v_pending
+    FROM public.cloud_blobs b
+   WHERE b.owner_user_id = p_user_id AND b.purge_requested_at IS NULL;                               /*QUOTA:counted*/
+  v_adds := CASE WHEN p_sha256 IS NOT NULL AND EXISTS (SELECT 1 FROM public.cloud_blobs b
+                        WHERE b.owner_user_id = p_user_id AND b.sha256 = p_sha256 AND b.purge_requested_at IS NULL)
+                 THEN 0                                                                              /*QUOTA:same_content*/
+                 ELSE greatest(coalesce(p_size_bytes, 0), 0) END;
+  v_reason := CASE WHEN v_adds = 0 THEN NULL
+                   WHEN v_pending >= 40 THEN 'too_many_pending'                                     /*QUOTA:pending_cap*/
+                   WHEN v_adds <= v_quota THEN NULL                                     /*QUOTA:total*/
+                   ELSE 'quota_exceeded' END;
+  RETURN jsonb_build_object('quota_bytes', v_quota, 'counted_bytes', v_counted, 'pending', v_pending, 'adds_bytes', v_adds,
+                            'reason', v_reason, 'allowed', v_reason IS NULL);
 END
-$fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_message_file_text_clear() FROM PUBLIC, anon, authenticated, service_role;$m$]::text[]);
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_files_quota(uuid, text, bigint) FROM PUBLIC, anon, authenticated, service_role;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
-  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f2_live() = '{"auth_gate": false, "auth_quota": false, "meta_check": true, "public._cloud_files_gate(uuid,uuid)": "df84a86a9e0dc9db2198165c79582f43:false", "public._cloud_files_quota(uuid,text,bigint)": "d7f3e96aeaac9834c9a1c33c5b632fe1:false", "public._cloud_message_file_text_clear()": "be7c8d3d5a05312980182168de898e8c:false", "public._cloud_todo_purge_deal(uuid,uuid)": "682278137a4b376696d45d118f4f6913:false", "public.cloud_register_blob(uuid,uuid,text,bigint,text)": "e3420fc2c006cdb3a9847566fb6879ed:true", "public.cloud_tombstone(uuid,uuid,text,uuid[])": "8e559b4122c6a657f4e48d8c05407156:true", "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)": "d21f013b6cdfe4a1de4896980b464532:true", "public.get_my_cloud_autosave_state()": "fec7a2793ba83a3291c23cd7d8e315b0:true", "trigger_wide": true}'::jsonb, left((pg_temp.f2_live())::text, 900)));
+  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f2_live() = '{"auth_gate": false, "auth_quota": false, "meta_check": true, "meta_cols": ["blob_id", "filename", "mime_type", "size_bytes"], "public._cloud_files_gate(uuid,uuid)": "df84a86a9e0dc9db2198165c79582f43:false", "public._cloud_files_quota(uuid,text,bigint)": "12d289a2ce3d09e5b17761544427a58b:false", "public._cloud_message_file_text_clear()": "4896fc5562862357a7a3151212f6692d:false", "public._cloud_todo_purge_deal(uuid,uuid)": "682278137a4b376696d45d118f4f6913:false", "public.cloud_register_blob(uuid,uuid,text,bigint,text)": "743acdf63164a9b244a4474f7a39aec9:true", "public.cloud_tombstone(uuid,uuid,text,uuid[])": "89767edb97bcdcd13839dc9adaef663a:true", "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)": "90b176ce7123cb712a3b1f43fab5b8b7:true", "public.get_my_cloud_autosave_state()": "fec7a2793ba83a3291c23cd7d8e315b0:true", "trigger_wide": true}'::jsonb, left((pg_temp.f2_live())::text, 900)));
   -- the catalogue facts of the five functions against the base (read before any unit), and of the two new ones
   x := pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register');
   fa := fa || jsonb_build_object('register', x - 'md5');
@@ -2219,19 +1946,25 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_message_file_text_clear() FROM
   res := res || jsonb_build_object('C_owner_mode', pg_temp.pass(ok_mode, left((fa)::text, 900)));
   -- the write gate through register and the writer: open, then the setting, the switch, the erase job each closed alone
   x := pg_temp.f2_gate();
-  res := res || jsonb_build_object('C_gate_register', pg_temp.pass(x -> 'open' -> 'register' ->> 'state' = 'new' AND x -> 'open' -> 'register' ->> 'ok' = 'true' AND x -> 'setting_off' -> 'register' ->> 'error' = 'files_off' AND x -> 'switch_off' -> 'register' ->> 'error' = 'feature_off' AND x -> 'erase_not_live' -> 'register' ->> 'error' = 'feature_off', left((x)::text, 900)));
-  res := res || jsonb_build_object('C_gate_write', pg_temp.pass(x -> 'open' ->> 'write' = 'applied' AND x -> 'setting_off' ->> 'write' = 'refused:files_off' AND x -> 'switch_off' ->> 'write' = 'refused:feature_off' AND x -> 'erase_not_live' ->> 'write' = 'refused:feature_off', left((x)::text, 900)));
+  res := res || jsonb_build_object('C_gate_register', pg_temp.pass(x -> 'open' -> 'register' ->> 'state' = 'new' AND x -> 'open' -> 'register' ->> 'ok' = 'true' AND x -> 'setting_off' -> 'register' ->> 'error' = 'files_off' AND x -> 'messages_off' -> 'register' ->> 'error' = 'feature_off' AND x -> 'switch_off' -> 'register' ->> 'error' = 'feature_off' AND x -> 'erase_not_live' -> 'register' ->> 'error' = 'feature_off', left((x)::text, 900)));
+  res := res || jsonb_build_object('C_gate_write', pg_temp.pass(x -> 'open' ->> 'write' = 'applied' AND x -> 'setting_off' ->> 'write' = 'refused:files_off' AND x -> 'messages_off' ->> 'write' = 'refused:feature_off' AND x -> 'switch_off' ->> 'write' = 'refused:feature_off' AND x -> 'erase_not_live' ->> 'write' = 'refused:feature_off', left((x)::text, 900)));
   -- the writer (gate open): one batch sent twice
   w := pg_temp.f2_write();
-  res := res || jsonb_build_object('C_idempotent', pg_temp.pass(w ->> 'a1' = 'applied,applied,blob_unavailable,blob_unavailable,parent_missing' AND w ->> 'a2' = 'unchanged,unchanged,blob_unavailable,blob_unavailable,parent_missing' AND w -> 'w1' ->> 'version' = '1' AND w -> 'w1_after' = w -> 'w1' AND w -> 'w2_after' = w -> 'w2' AND (w ->> 'ma_rows')::int = 4, left((w)::text, 900)));
-  res := res || jsonb_build_object('C_writer_blob', pg_temp.pass(w ->> 'w1_blob_is_up' = 'true' AND w -> 'w1' ->> 'mime' = 'application/pdf' AND w -> 'w1' ->> 'size' = '1234' AND w -> 'w2' ->> 'blob' IS NULL AND w -> 'w2' ->> 'n' = '1', left((w)::text, 900)));
+  res := res || jsonb_build_object('C_idempotent', pg_temp.pass(w ->> 'a1' = 'applied,applied,blob_unavailable,blob_unavailable,parent_missing,blob_unavailable' AND w ->> 'a2' = 'unchanged,unchanged,blob_unavailable,blob_unavailable,parent_missing,blob_unavailable' AND w -> 'w1' ->> 'version' = '1' AND w -> 'w1_after' = w -> 'w1' AND w -> 'w2_after' = w -> 'w2' AND (w ->> 'ma_rows')::int = 4, left((w)::text, 900)));
+  res := res || jsonb_build_object('C_writer_blob', pg_temp.pass(w ->> 'w1_blob_is_up' = 'true' AND w -> 'w1' ->> 'mime' = 'application/pdf' AND w ->> 'w1_size_is_blob' = 'true' AND w -> 'w2' ->> 'blob' IS NULL AND w -> 'w2' ->> 'n' = '1', left((w)::text, 900)));
   res := res || jsonb_build_object('C_no_partial', pg_temp.pass(w ->> 'pending_register' = 'new' AND split_part(w ->> 'a1', ',', 3) = 'blob_unavailable' AND w -> 'w3' ->> 'n' = '0', left((w)::text, 900)));
+  res := res || jsonb_build_object('C_no_fenced_blob', pg_temp.pass(w ->> 'fenced_register' = 'new' AND split_part(w ->> 'a1', ',', 6) = 'blob_unavailable' AND w -> 'w6' ->> 'n' = '0', left((w)::text, 900)));
+  -- writes refused on a soft-deleted deal and through a removed link
+  x := pg_temp.f2_dead();
+  res := res || jsonb_build_object('C_writer_dead', pg_temp.pass(x ->> 'delete' = 'true' AND x ->> 'deleted_deal' = 'refused:not_found' AND x ->> 'deleted_deal_rows' = '0' AND x ->> 'removed_link' = 'parent_missing' AND x ->> 'removed_link_rows' = '0', left((x)::text, 900)));
   res := res || jsonb_build_object('C_writer_own_blob', pg_temp.pass(split_part(w ->> 'a1', ',', 4) = 'blob_unavailable' AND w -> 'w4' ->> 'n' = '0', left((w)::text, 900)));
   -- the quota
   q := pg_temp.f2_quota();
   res := res || jsonb_build_object('C_quota_default', pg_temp.pass(q ->> 'default_50mb' = 'new', left((q)::text, 900)));
   res := res || jsonb_build_object('C_quota_total', pg_temp.pass(q ->> 'a_400k' = 'new' AND q ->> 'b_600k' = 'quota_exceeded' AND q ->> 'c_500k' = 'new', left((q)::text, 900)));
   res := res || jsonb_build_object('C_quota_same', pg_temp.pass(q ->> 'a_again' = 'pending' AND (q -> 'held_after' ->> 'bytes')::bigint = (q -> 'held_before' ->> 'bytes')::bigint + 900000, left((q)::text, 900)));
+  res := res || jsonb_build_object('C_quota_edge', pg_temp.pass((q ->> 'room')::bigint > 0 AND q ->> 'edge_plus_1' = 'quota_exceeded' AND q ->> 'edge_equal' = 'new', left((q)::text, 900)));
+  res := res || jsonb_build_object('C_quota_pending_cap', pg_temp.pass((q ->> 'cap_p0')::int BETWEEN 1 AND 39 AND q -> 'cap_filled' = 'true'::jsonb AND (q ->> 'cap_pending')::int = 40 AND q ->> 'cap_41' = 'too_many_pending' AND q ->> 'cap_same' = 'pending', left((q)::text, 900)));
   res := res || jsonb_build_object('C_quota_keeps', pg_temp.pass(q ->> 'zero' = 'quota_exceeded' AND q -> 'zero_kept' = 'true'::jsonb AND q -> 'zero_state_over' = 'true'::jsonb, left((q)::text, 900)));
   -- the state answer
   st := pg_temp.f2_state();
@@ -2241,14 +1974,14 @@ $fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_message_file_text_clear() FROM
   res := res || jsonb_build_object('C_inner_refused', pg_temp.pass(x ->> 'gate' = 'ERR 42501' AND x ->> 'quota' = 'ERR 42501', left((x)::text, 900)));
   RETURN res;
 END $h$;
-CREATE FUNCTION pg_temp.u_m_meta_fn_text_only_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
+CREATE FUNCTION pg_temp.u_m_quota_per_file_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE res jsonb := '{}'; x jsonb; t text;
 BEGIN
-  res := res || jsonb_build_object('C_meta_check', pg_temp.pass((SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'insert_removed' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'update_removed' = '23514 cloud_message_files_removed_meta_ck', left(((SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off'))::text, 900)));
+  res := res || jsonb_build_object('C_meta_check', pg_temp.pass((SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'insert_removed' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'update_removed' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'only_filename' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'only_mime_type' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'only_size_bytes' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'only_blob_id' = '23514 cloud_message_files_removed_meta_ck', left(((SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off'))::text, 900)));
   x := pg_temp.f2_meta_on();
   res := res || jsonb_build_object('C_meta_cleared', pg_temp.pass(x ->> 'update' = 'stored' AND (x -> 'mb' ->> 'removed')::int = 2 AND (x -> 'mb' ->> 'removed_with_mime')::int = 0 AND (x -> 'mb' ->> 'removed_with_size')::int = 0 AND (x -> 'mb' ->> 'removed_with_name')::int = 0 AND (x -> 'mb' ->> 'text_left')::int = 0 AND x ->> 'tomb_message' = 'true' AND (x -> 'ma' ->> 'removed')::int = 4 AND (x -> 'ma' ->> 'removed_with_mime')::int = 0 AND (x -> 'ma' ->> 'removed_with_size')::int = 0 AND (x -> 'ma' ->> 'removed_with_name')::int = 0, left((x)::text, 900)));
   x := pg_temp.f2_tomb();
-  res := res || jsonb_build_object('C_tomb_file', pg_temp.pass(x ->> 'first' = 'removed,not_found' AND x ->> 'second' = 'unchanged,not_found' AND x -> 'row' = '{"blob": null, "mime": null, "name": null, "size": null, "removed": true}'::jsonb AND x -> 'blob' ->> 'fenced' = '1', left((x)::text, 900)));
+  res := res || jsonb_build_object('C_tomb_file', pg_temp.pass(x ->> 'first' = 'removed,not_found,not_found' AND x ->> 'second' = 'unchanged,not_found,not_found' AND x ->> 'clock_moved' = 'true' AND x -> 'other_row' = '{"removed": false, "blob_kept": true, "name_kept": true}'::jsonb AND x -> 'other_blob' ->> 'live' = '1' AND x -> 'row' = '{"blob": null, "mime": null, "name": null, "size": null, "removed": true}'::jsonb AND x -> 'blob' ->> 'fenced' = '1', left((x)::text, 900)));
   x := pg_temp.f2_purge();
   res := res || jsonb_build_object('C_purge_files', pg_temp.pass(x ->> 'delete' = 'true' AND x -> 'after_delete' ->> 'files' = '3' AND x -> 'after_delete' -> 'blobs' ->> 'live' = '3' AND x ->> 'purge' = 'purged' AND x -> 'after_purge' ->> 'files' = '0' AND x -> 'after_purge' -> 'blobs' ->> 'fenced' = '3', left((x)::text, 900)));
   x := pg_temp.f2_off();
@@ -2261,14 +1994,33 @@ BEGIN
   res := res || jsonb_build_object('C_rb_restored', pg_temp.pass(pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register') AND pg_temp.f2_fp('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:writer') AND pg_temp.f2_fp('public.cloud_tombstone(uuid,uuid,text,uuid[])') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:tombstone') AND pg_temp.f2_fp('public.get_my_cloud_autosave_state()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:state') AND pg_temp.f2_fp('public._cloud_message_file_text_clear()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:text_clear') AND pg_catalog.to_regprocedure('public._cloud_files_gate(uuid,uuid)') IS NULL AND pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)') IS NULL AND pg_temp.f2_trig() = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'trig') #>> '{}' AND NOT (pg_temp.f2_live() ->> 'meta_check')::boolean AND NOT pg_temp.f2_ledger('20261221110000'), left((jsonb_build_object('register', pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register'), 'writer', pg_temp.f2_fp('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:writer'), 'tombstone', pg_temp.f2_fp('public.cloud_tombstone(uuid,uuid,text,uuid[])') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:tombstone'), 'state', pg_temp.f2_fp('public.get_my_cloud_autosave_state()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:state'), 'text_clear', pg_temp.f2_fp('public._cloud_message_file_text_clear()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:text_clear'), 'gone', pg_catalog.to_regprocedure('public._cloud_files_gate(uuid,uuid)') IS NULL AND pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)') IS NULL, 'trig', pg_temp.f2_trig()))::text, 900)));
   RETURN res;
 END $h$;
-CREATE FUNCTION pg_temp.u_m_meta_check_omitted_a() RETURNS jsonb LANGUAGE plpgsql AS $h$
+CREATE FUNCTION pg_temp.u_m_quota_uploaded_only_a() RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE res jsonb := '{}'; x jsonb; b jsonb; fa jsonb := '{}'; w jsonb; q jsonb; st jsonb; applied text;
   ok_acl boolean := true; ok_mode boolean := true;
 BEGIN
-  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$ALTER TABLE public.cloud_message_files DROP CONSTRAINT cloud_message_files_removed_meta_ck;$m$]::text[]);
+  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public._cloud_files_quota(p_user_id uuid, p_sha256 text, p_size_bytes bigint)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path = '' AS $fn$
+DECLARE v_quota bigint; v_counted bigint; v_pending bigint; v_adds bigint; v_reason text;
+BEGIN
+  v_quota := public._cloud_file_quota_mb(p_user_id)::bigint * 1048576;                                  /*QUOTA:bytes*/
+  SELECT coalesce(sum(b.size_bytes), 0), count(*) FILTER (WHERE b.uploaded_at IS NULL) INTO v_counted, v_pending
+    FROM public.cloud_blobs b
+   WHERE b.owner_user_id = p_user_id AND b.purge_requested_at IS NULL AND b.uploaded_at IS NOT NULL; /*QUOTA:counted*/
+  v_adds := CASE WHEN p_sha256 IS NOT NULL AND EXISTS (SELECT 1 FROM public.cloud_blobs b
+                        WHERE b.owner_user_id = p_user_id AND b.sha256 = p_sha256 AND b.purge_requested_at IS NULL)
+                 THEN 0                                                                              /*QUOTA:same_content*/
+                 ELSE greatest(coalesce(p_size_bytes, 0), 0) END;
+  v_reason := CASE WHEN v_adds = 0 THEN NULL
+                   WHEN v_pending >= 40 THEN 'too_many_pending'                                     /*QUOTA:pending_cap*/
+                   WHEN v_counted + v_adds <= v_quota THEN NULL                                     /*QUOTA:total*/
+                   ELSE 'quota_exceeded' END;
+  RETURN jsonb_build_object('quota_bytes', v_quota, 'counted_bytes', v_counted, 'pending', v_pending, 'adds_bytes', v_adds,
+                            'reason', v_reason, 'allowed', v_reason IS NULL);
+END
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_files_quota(uuid, text, bigint) FROM PUBLIC, anon, authenticated, service_role;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
-  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f2_live() = '{"auth_gate": false, "auth_quota": false, "meta_check": false, "public._cloud_files_gate(uuid,uuid)": "df84a86a9e0dc9db2198165c79582f43:false", "public._cloud_files_quota(uuid,text,bigint)": "d7f3e96aeaac9834c9a1c33c5b632fe1:false", "public._cloud_message_file_text_clear()": "4896fc5562862357a7a3151212f6692d:false", "public._cloud_todo_purge_deal(uuid,uuid)": "682278137a4b376696d45d118f4f6913:false", "public.cloud_register_blob(uuid,uuid,text,bigint,text)": "e3420fc2c006cdb3a9847566fb6879ed:true", "public.cloud_tombstone(uuid,uuid,text,uuid[])": "8e559b4122c6a657f4e48d8c05407156:true", "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)": "d21f013b6cdfe4a1de4896980b464532:true", "public.get_my_cloud_autosave_state()": "fec7a2793ba83a3291c23cd7d8e315b0:true", "trigger_wide": true}'::jsonb, left((pg_temp.f2_live())::text, 900)));
+  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f2_live() = '{"auth_gate": false, "auth_quota": false, "meta_check": true, "meta_cols": ["blob_id", "filename", "mime_type", "size_bytes"], "public._cloud_files_gate(uuid,uuid)": "df84a86a9e0dc9db2198165c79582f43:false", "public._cloud_files_quota(uuid,text,bigint)": "b9b9e477d3ab0d295ba3b88d390b8a47:false", "public._cloud_message_file_text_clear()": "4896fc5562862357a7a3151212f6692d:false", "public._cloud_todo_purge_deal(uuid,uuid)": "682278137a4b376696d45d118f4f6913:false", "public.cloud_register_blob(uuid,uuid,text,bigint,text)": "743acdf63164a9b244a4474f7a39aec9:true", "public.cloud_tombstone(uuid,uuid,text,uuid[])": "89767edb97bcdcd13839dc9adaef663a:true", "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)": "90b176ce7123cb712a3b1f43fab5b8b7:true", "public.get_my_cloud_autosave_state()": "fec7a2793ba83a3291c23cd7d8e315b0:true", "trigger_wide": true}'::jsonb, left((pg_temp.f2_live())::text, 900)));
   -- the catalogue facts of the five functions against the base (read before any unit), and of the two new ones
   x := pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register');
   fa := fa || jsonb_build_object('register', x - 'md5');
@@ -2302,19 +2054,25 @@ BEGIN
   res := res || jsonb_build_object('C_owner_mode', pg_temp.pass(ok_mode, left((fa)::text, 900)));
   -- the write gate through register and the writer: open, then the setting, the switch, the erase job each closed alone
   x := pg_temp.f2_gate();
-  res := res || jsonb_build_object('C_gate_register', pg_temp.pass(x -> 'open' -> 'register' ->> 'state' = 'new' AND x -> 'open' -> 'register' ->> 'ok' = 'true' AND x -> 'setting_off' -> 'register' ->> 'error' = 'files_off' AND x -> 'switch_off' -> 'register' ->> 'error' = 'feature_off' AND x -> 'erase_not_live' -> 'register' ->> 'error' = 'feature_off', left((x)::text, 900)));
-  res := res || jsonb_build_object('C_gate_write', pg_temp.pass(x -> 'open' ->> 'write' = 'applied' AND x -> 'setting_off' ->> 'write' = 'refused:files_off' AND x -> 'switch_off' ->> 'write' = 'refused:feature_off' AND x -> 'erase_not_live' ->> 'write' = 'refused:feature_off', left((x)::text, 900)));
+  res := res || jsonb_build_object('C_gate_register', pg_temp.pass(x -> 'open' -> 'register' ->> 'state' = 'new' AND x -> 'open' -> 'register' ->> 'ok' = 'true' AND x -> 'setting_off' -> 'register' ->> 'error' = 'files_off' AND x -> 'messages_off' -> 'register' ->> 'error' = 'feature_off' AND x -> 'switch_off' -> 'register' ->> 'error' = 'feature_off' AND x -> 'erase_not_live' -> 'register' ->> 'error' = 'feature_off', left((x)::text, 900)));
+  res := res || jsonb_build_object('C_gate_write', pg_temp.pass(x -> 'open' ->> 'write' = 'applied' AND x -> 'setting_off' ->> 'write' = 'refused:files_off' AND x -> 'messages_off' ->> 'write' = 'refused:feature_off' AND x -> 'switch_off' ->> 'write' = 'refused:feature_off' AND x -> 'erase_not_live' ->> 'write' = 'refused:feature_off', left((x)::text, 900)));
   -- the writer (gate open): one batch sent twice
   w := pg_temp.f2_write();
-  res := res || jsonb_build_object('C_idempotent', pg_temp.pass(w ->> 'a1' = 'applied,applied,blob_unavailable,blob_unavailable,parent_missing' AND w ->> 'a2' = 'unchanged,unchanged,blob_unavailable,blob_unavailable,parent_missing' AND w -> 'w1' ->> 'version' = '1' AND w -> 'w1_after' = w -> 'w1' AND w -> 'w2_after' = w -> 'w2' AND (w ->> 'ma_rows')::int = 4, left((w)::text, 900)));
-  res := res || jsonb_build_object('C_writer_blob', pg_temp.pass(w ->> 'w1_blob_is_up' = 'true' AND w -> 'w1' ->> 'mime' = 'application/pdf' AND w -> 'w1' ->> 'size' = '1234' AND w -> 'w2' ->> 'blob' IS NULL AND w -> 'w2' ->> 'n' = '1', left((w)::text, 900)));
+  res := res || jsonb_build_object('C_idempotent', pg_temp.pass(w ->> 'a1' = 'applied,applied,blob_unavailable,blob_unavailable,parent_missing,blob_unavailable' AND w ->> 'a2' = 'unchanged,unchanged,blob_unavailable,blob_unavailable,parent_missing,blob_unavailable' AND w -> 'w1' ->> 'version' = '1' AND w -> 'w1_after' = w -> 'w1' AND w -> 'w2_after' = w -> 'w2' AND (w ->> 'ma_rows')::int = 4, left((w)::text, 900)));
+  res := res || jsonb_build_object('C_writer_blob', pg_temp.pass(w ->> 'w1_blob_is_up' = 'true' AND w -> 'w1' ->> 'mime' = 'application/pdf' AND w ->> 'w1_size_is_blob' = 'true' AND w -> 'w2' ->> 'blob' IS NULL AND w -> 'w2' ->> 'n' = '1', left((w)::text, 900)));
   res := res || jsonb_build_object('C_no_partial', pg_temp.pass(w ->> 'pending_register' = 'new' AND split_part(w ->> 'a1', ',', 3) = 'blob_unavailable' AND w -> 'w3' ->> 'n' = '0', left((w)::text, 900)));
+  res := res || jsonb_build_object('C_no_fenced_blob', pg_temp.pass(w ->> 'fenced_register' = 'new' AND split_part(w ->> 'a1', ',', 6) = 'blob_unavailable' AND w -> 'w6' ->> 'n' = '0', left((w)::text, 900)));
+  -- writes refused on a soft-deleted deal and through a removed link
+  x := pg_temp.f2_dead();
+  res := res || jsonb_build_object('C_writer_dead', pg_temp.pass(x ->> 'delete' = 'true' AND x ->> 'deleted_deal' = 'refused:not_found' AND x ->> 'deleted_deal_rows' = '0' AND x ->> 'removed_link' = 'parent_missing' AND x ->> 'removed_link_rows' = '0', left((x)::text, 900)));
   res := res || jsonb_build_object('C_writer_own_blob', pg_temp.pass(split_part(w ->> 'a1', ',', 4) = 'blob_unavailable' AND w -> 'w4' ->> 'n' = '0', left((w)::text, 900)));
   -- the quota
   q := pg_temp.f2_quota();
   res := res || jsonb_build_object('C_quota_default', pg_temp.pass(q ->> 'default_50mb' = 'new', left((q)::text, 900)));
   res := res || jsonb_build_object('C_quota_total', pg_temp.pass(q ->> 'a_400k' = 'new' AND q ->> 'b_600k' = 'quota_exceeded' AND q ->> 'c_500k' = 'new', left((q)::text, 900)));
   res := res || jsonb_build_object('C_quota_same', pg_temp.pass(q ->> 'a_again' = 'pending' AND (q -> 'held_after' ->> 'bytes')::bigint = (q -> 'held_before' ->> 'bytes')::bigint + 900000, left((q)::text, 900)));
+  res := res || jsonb_build_object('C_quota_edge', pg_temp.pass((q ->> 'room')::bigint > 0 AND q ->> 'edge_plus_1' = 'quota_exceeded' AND q ->> 'edge_equal' = 'new', left((q)::text, 900)));
+  res := res || jsonb_build_object('C_quota_pending_cap', pg_temp.pass((q ->> 'cap_p0')::int BETWEEN 1 AND 39 AND q -> 'cap_filled' = 'true'::jsonb AND (q ->> 'cap_pending')::int = 40 AND q ->> 'cap_41' = 'too_many_pending' AND q ->> 'cap_same' = 'pending', left((q)::text, 900)));
   res := res || jsonb_build_object('C_quota_keeps', pg_temp.pass(q ->> 'zero' = 'quota_exceeded' AND q -> 'zero_kept' = 'true'::jsonb AND q -> 'zero_state_over' = 'true'::jsonb, left((q)::text, 900)));
   -- the state answer
   st := pg_temp.f2_state();
@@ -2324,14 +2082,14 @@ BEGIN
   res := res || jsonb_build_object('C_inner_refused', pg_temp.pass(x ->> 'gate' = 'ERR 42501' AND x ->> 'quota' = 'ERR 42501', left((x)::text, 900)));
   RETURN res;
 END $h$;
-CREATE FUNCTION pg_temp.u_m_meta_check_omitted_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
+CREATE FUNCTION pg_temp.u_m_quota_uploaded_only_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE res jsonb := '{}'; x jsonb; t text;
 BEGIN
-  res := res || jsonb_build_object('C_meta_check', pg_temp.pass((SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'insert_removed' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'update_removed' = '23514 cloud_message_files_removed_meta_ck', left(((SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off'))::text, 900)));
+  res := res || jsonb_build_object('C_meta_check', pg_temp.pass((SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'insert_removed' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'update_removed' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'only_filename' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'only_mime_type' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'only_size_bytes' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'only_blob_id' = '23514 cloud_message_files_removed_meta_ck', left(((SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off'))::text, 900)));
   x := pg_temp.f2_meta_on();
   res := res || jsonb_build_object('C_meta_cleared', pg_temp.pass(x ->> 'update' = 'stored' AND (x -> 'mb' ->> 'removed')::int = 2 AND (x -> 'mb' ->> 'removed_with_mime')::int = 0 AND (x -> 'mb' ->> 'removed_with_size')::int = 0 AND (x -> 'mb' ->> 'removed_with_name')::int = 0 AND (x -> 'mb' ->> 'text_left')::int = 0 AND x ->> 'tomb_message' = 'true' AND (x -> 'ma' ->> 'removed')::int = 4 AND (x -> 'ma' ->> 'removed_with_mime')::int = 0 AND (x -> 'ma' ->> 'removed_with_size')::int = 0 AND (x -> 'ma' ->> 'removed_with_name')::int = 0, left((x)::text, 900)));
   x := pg_temp.f2_tomb();
-  res := res || jsonb_build_object('C_tomb_file', pg_temp.pass(x ->> 'first' = 'removed,not_found' AND x ->> 'second' = 'unchanged,not_found' AND x -> 'row' = '{"blob": null, "mime": null, "name": null, "size": null, "removed": true}'::jsonb AND x -> 'blob' ->> 'fenced' = '1', left((x)::text, 900)));
+  res := res || jsonb_build_object('C_tomb_file', pg_temp.pass(x ->> 'first' = 'removed,not_found,not_found' AND x ->> 'second' = 'unchanged,not_found,not_found' AND x ->> 'clock_moved' = 'true' AND x -> 'other_row' = '{"removed": false, "blob_kept": true, "name_kept": true}'::jsonb AND x -> 'other_blob' ->> 'live' = '1' AND x -> 'row' = '{"blob": null, "mime": null, "name": null, "size": null, "removed": true}'::jsonb AND x -> 'blob' ->> 'fenced' = '1', left((x)::text, 900)));
   x := pg_temp.f2_purge();
   res := res || jsonb_build_object('C_purge_files', pg_temp.pass(x ->> 'delete' = 'true' AND x -> 'after_delete' ->> 'files' = '3' AND x -> 'after_delete' -> 'blobs' ->> 'live' = '3' AND x ->> 'purge' = 'purged' AND x -> 'after_purge' ->> 'files' = '0' AND x -> 'after_purge' -> 'blobs' ->> 'fenced' = '3', left((x)::text, 900)));
   x := pg_temp.f2_off();
@@ -2344,42 +2102,263 @@ BEGIN
   res := res || jsonb_build_object('C_rb_restored', pg_temp.pass(pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register') AND pg_temp.f2_fp('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:writer') AND pg_temp.f2_fp('public.cloud_tombstone(uuid,uuid,text,uuid[])') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:tombstone') AND pg_temp.f2_fp('public.get_my_cloud_autosave_state()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:state') AND pg_temp.f2_fp('public._cloud_message_file_text_clear()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:text_clear') AND pg_catalog.to_regprocedure('public._cloud_files_gate(uuid,uuid)') IS NULL AND pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)') IS NULL AND pg_temp.f2_trig() = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'trig') #>> '{}' AND NOT (pg_temp.f2_live() ->> 'meta_check')::boolean AND NOT pg_temp.f2_ledger('20261221110000'), left((jsonb_build_object('register', pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register'), 'writer', pg_temp.f2_fp('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:writer'), 'tombstone', pg_temp.f2_fp('public.cloud_tombstone(uuid,uuid,text,uuid[])') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:tombstone'), 'state', pg_temp.f2_fp('public.get_my_cloud_autosave_state()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:state'), 'text_clear', pg_temp.f2_fp('public._cloud_message_file_text_clear()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:text_clear'), 'gone', pg_catalog.to_regprocedure('public._cloud_files_gate(uuid,uuid)') IS NULL AND pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)') IS NULL, 'trig', pg_temp.f2_trig()))::text, 900)));
   RETURN res;
 END $h$;
-CREATE FUNCTION pg_temp.u_m_purge_no_fence_a() RETURNS jsonb LANGUAGE plpgsql AS $h$
+CREATE FUNCTION pg_temp.u_m_quota_same_content_counted_a() RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE res jsonb := '{}'; x jsonb; b jsonb; fa jsonb := '{}'; w jsonb; q jsonb; st jsonb; applied text;
   ok_acl boolean := true; ok_mode boolean := true;
 BEGIN
-  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public._cloud_todo_purge_deal(p_owner uuid, p_deal uuid) RETURNS text
-LANGUAGE plpgsql VOLATILE SET search_path = '' AS $f$
-DECLARE v_rem timestamptz; v_found boolean; v_blobs uuid[]; v_max bigint; v_mark bigint; v_msgs uuid[];
+  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public._cloud_files_quota(p_user_id uuid, p_sha256 text, p_size_bytes bigint)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path = '' AS $fn$
+DECLARE v_quota bigint; v_counted bigint; v_pending bigint; v_adds bigint; v_reason text;
 BEGIN
-  IF p_owner IS NULL OR (auth.uid() IS DISTINCT FROM p_owner AND auth.role() IS DISTINCT FROM 'service_role') THEN   /*PURGEDEAL:caller*/
-    RAISE EXCEPTION 'purge_deal: not allowed' USING ERRCODE = '42501';
+  v_quota := public._cloud_file_quota_mb(p_user_id)::bigint * 1048576;                                  /*QUOTA:bytes*/
+  SELECT coalesce(sum(b.size_bytes), 0), count(*) FILTER (WHERE b.uploaded_at IS NULL) INTO v_counted, v_pending
+    FROM public.cloud_blobs b
+   WHERE b.owner_user_id = p_user_id AND b.purge_requested_at IS NULL;                               /*QUOTA:counted*/
+  v_adds := CASE WHEN false AND EXISTS (SELECT 1 FROM public.cloud_blobs b
+                        WHERE b.owner_user_id = p_user_id AND b.sha256 = p_sha256 AND b.purge_requested_at IS NULL)
+                 THEN 0                                                                              /*QUOTA:same_content*/
+                 ELSE greatest(coalesce(p_size_bytes, 0), 0) END;
+  v_reason := CASE WHEN v_adds = 0 THEN NULL
+                   WHEN v_pending >= 40 THEN 'too_many_pending'                                     /*QUOTA:pending_cap*/
+                   WHEN v_counted + v_adds <= v_quota THEN NULL                                     /*QUOTA:total*/
+                   ELSE 'quota_exceeded' END;
+  RETURN jsonb_build_object('quota_bytes', v_quota, 'counted_bytes', v_counted, 'pending', v_pending, 'adds_bytes', v_adds,
+                            'reason', v_reason, 'allowed', v_reason IS NULL);
+END
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_files_quota(uuid, text, bigint) FROM PUBLIC, anon, authenticated, service_role;$m$]::text[]);
+  res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
+  IF applied <> 'ok' THEN RETURN res; END IF;
+  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f2_live() = '{"auth_gate": false, "auth_quota": false, "meta_check": true, "meta_cols": ["blob_id", "filename", "mime_type", "size_bytes"], "public._cloud_files_gate(uuid,uuid)": "df84a86a9e0dc9db2198165c79582f43:false", "public._cloud_files_quota(uuid,text,bigint)": "fd05622c3bc7dc00dcd1ab27a0e76c08:false", "public._cloud_message_file_text_clear()": "4896fc5562862357a7a3151212f6692d:false", "public._cloud_todo_purge_deal(uuid,uuid)": "682278137a4b376696d45d118f4f6913:false", "public.cloud_register_blob(uuid,uuid,text,bigint,text)": "743acdf63164a9b244a4474f7a39aec9:true", "public.cloud_tombstone(uuid,uuid,text,uuid[])": "89767edb97bcdcd13839dc9adaef663a:true", "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)": "90b176ce7123cb712a3b1f43fab5b8b7:true", "public.get_my_cloud_autosave_state()": "fec7a2793ba83a3291c23cd7d8e315b0:true", "trigger_wide": true}'::jsonb, left((pg_temp.f2_live())::text, 900)));
+  -- the catalogue facts of the five functions against the base (read before any unit), and of the two new ones
+  x := pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register');
+  fa := fa || jsonb_build_object('register', x - 'md5');
+  ok_acl := ok_acl AND x -> 'acl' IS NOT DISTINCT FROM b -> 'acl' AND x -> 'exec' IS NOT DISTINCT FROM b -> 'exec';
+  ok_mode := ok_mode AND x -> 'secdef' IS NOT DISTINCT FROM b -> 'secdef' AND x ->> 'vol' IS NOT DISTINCT FROM b ->> 'vol' AND x ->> 'owner' IS NOT DISTINCT FROM b ->> 'owner' AND x -> 'config' IS NOT DISTINCT FROM b -> 'config';
+  x := pg_temp.f2_fp('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:writer');
+  fa := fa || jsonb_build_object('writer', x - 'md5');
+  ok_acl := ok_acl AND x -> 'acl' IS NOT DISTINCT FROM b -> 'acl' AND x -> 'exec' IS NOT DISTINCT FROM b -> 'exec';
+  ok_mode := ok_mode AND x -> 'secdef' IS NOT DISTINCT FROM b -> 'secdef' AND x ->> 'vol' IS NOT DISTINCT FROM b ->> 'vol' AND x ->> 'owner' IS NOT DISTINCT FROM b ->> 'owner' AND x -> 'config' IS NOT DISTINCT FROM b -> 'config';
+  x := pg_temp.f2_fp('public.cloud_tombstone(uuid,uuid,text,uuid[])'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:tombstone');
+  fa := fa || jsonb_build_object('tombstone', x - 'md5');
+  ok_acl := ok_acl AND x -> 'acl' IS NOT DISTINCT FROM b -> 'acl' AND x -> 'exec' IS NOT DISTINCT FROM b -> 'exec';
+  ok_mode := ok_mode AND x -> 'secdef' IS NOT DISTINCT FROM b -> 'secdef' AND x ->> 'vol' IS NOT DISTINCT FROM b ->> 'vol' AND x ->> 'owner' IS NOT DISTINCT FROM b ->> 'owner' AND x -> 'config' IS NOT DISTINCT FROM b -> 'config';
+  x := pg_temp.f2_fp('public.get_my_cloud_autosave_state()'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:state');
+  fa := fa || jsonb_build_object('state', x - 'md5');
+  ok_acl := ok_acl AND x -> 'acl' IS NOT DISTINCT FROM b -> 'acl' AND x -> 'exec' IS NOT DISTINCT FROM b -> 'exec';
+  ok_mode := ok_mode AND x -> 'secdef' IS NOT DISTINCT FROM b -> 'secdef' AND x ->> 'vol' IS NOT DISTINCT FROM b ->> 'vol' AND x ->> 'owner' IS NOT DISTINCT FROM b ->> 'owner' AND x -> 'config' IS NOT DISTINCT FROM b -> 'config';
+  x := pg_temp.f2_fp('public._cloud_message_file_text_clear()'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:text_clear');
+  fa := fa || jsonb_build_object('text_clear', x - 'md5');
+  ok_acl := ok_acl AND x -> 'acl' IS NOT DISTINCT FROM b -> 'acl' AND x -> 'exec' IS NOT DISTINCT FROM b -> 'exec';
+  ok_mode := ok_mode AND x -> 'secdef' IS NOT DISTINCT FROM b -> 'secdef' AND x ->> 'vol' IS NOT DISTINCT FROM b ->> 'vol' AND x ->> 'owner' IS NOT DISTINCT FROM b ->> 'owner' AND x -> 'config' IS NOT DISTINCT FROM b -> 'config';
+  x := pg_temp.f2_fp('public._cloud_files_gate(uuid,uuid)');
+  fa := fa || jsonb_build_object('_cloud_files_gate', x - 'md5');
+  ok_acl := ok_acl AND x -> 'exec' IS NOT DISTINCT FROM '{"anon": false, "public": false, "postgres": true, "mcp_reader": false, "service_role": false, "authenticated": false}'::jsonb;
+  ok_mode := ok_mode AND x ->> 'owner' IS NOT DISTINCT FROM 'postgres' AND x -> 'secdef' IS NOT DISTINCT FROM 'false'::jsonb AND x -> 'config' IS NOT DISTINCT FROM to_jsonb(ARRAY['search_path=""']);
+  x := pg_temp.f2_fp('public._cloud_files_quota(uuid,text,bigint)');
+  fa := fa || jsonb_build_object('_cloud_files_quota', x - 'md5');
+  ok_acl := ok_acl AND x -> 'exec' IS NOT DISTINCT FROM '{"anon": false, "public": false, "postgres": true, "mcp_reader": false, "service_role": false, "authenticated": false}'::jsonb;
+  ok_mode := ok_mode AND x ->> 'owner' IS NOT DISTINCT FROM 'postgres' AND x -> 'secdef' IS NOT DISTINCT FROM 'false'::jsonb AND x -> 'config' IS NOT DISTINCT FROM to_jsonb(ARRAY['search_path=""']);
+  res := res || jsonb_build_object('C_acl_exact', pg_temp.pass(ok_acl, left((fa)::text, 900)));
+  res := res || jsonb_build_object('C_owner_mode', pg_temp.pass(ok_mode, left((fa)::text, 900)));
+  -- the write gate through register and the writer: open, then the setting, the switch, the erase job each closed alone
+  x := pg_temp.f2_gate();
+  res := res || jsonb_build_object('C_gate_register', pg_temp.pass(x -> 'open' -> 'register' ->> 'state' = 'new' AND x -> 'open' -> 'register' ->> 'ok' = 'true' AND x -> 'setting_off' -> 'register' ->> 'error' = 'files_off' AND x -> 'messages_off' -> 'register' ->> 'error' = 'feature_off' AND x -> 'switch_off' -> 'register' ->> 'error' = 'feature_off' AND x -> 'erase_not_live' -> 'register' ->> 'error' = 'feature_off', left((x)::text, 900)));
+  res := res || jsonb_build_object('C_gate_write', pg_temp.pass(x -> 'open' ->> 'write' = 'applied' AND x -> 'setting_off' ->> 'write' = 'refused:files_off' AND x -> 'messages_off' ->> 'write' = 'refused:feature_off' AND x -> 'switch_off' ->> 'write' = 'refused:feature_off' AND x -> 'erase_not_live' ->> 'write' = 'refused:feature_off', left((x)::text, 900)));
+  -- the writer (gate open): one batch sent twice
+  w := pg_temp.f2_write();
+  res := res || jsonb_build_object('C_idempotent', pg_temp.pass(w ->> 'a1' = 'applied,applied,blob_unavailable,blob_unavailable,parent_missing,blob_unavailable' AND w ->> 'a2' = 'unchanged,unchanged,blob_unavailable,blob_unavailable,parent_missing,blob_unavailable' AND w -> 'w1' ->> 'version' = '1' AND w -> 'w1_after' = w -> 'w1' AND w -> 'w2_after' = w -> 'w2' AND (w ->> 'ma_rows')::int = 4, left((w)::text, 900)));
+  res := res || jsonb_build_object('C_writer_blob', pg_temp.pass(w ->> 'w1_blob_is_up' = 'true' AND w -> 'w1' ->> 'mime' = 'application/pdf' AND w ->> 'w1_size_is_blob' = 'true' AND w -> 'w2' ->> 'blob' IS NULL AND w -> 'w2' ->> 'n' = '1', left((w)::text, 900)));
+  res := res || jsonb_build_object('C_no_partial', pg_temp.pass(w ->> 'pending_register' = 'new' AND split_part(w ->> 'a1', ',', 3) = 'blob_unavailable' AND w -> 'w3' ->> 'n' = '0', left((w)::text, 900)));
+  res := res || jsonb_build_object('C_no_fenced_blob', pg_temp.pass(w ->> 'fenced_register' = 'new' AND split_part(w ->> 'a1', ',', 6) = 'blob_unavailable' AND w -> 'w6' ->> 'n' = '0', left((w)::text, 900)));
+  -- writes refused on a soft-deleted deal and through a removed link
+  x := pg_temp.f2_dead();
+  res := res || jsonb_build_object('C_writer_dead', pg_temp.pass(x ->> 'delete' = 'true' AND x ->> 'deleted_deal' = 'refused:not_found' AND x ->> 'deleted_deal_rows' = '0' AND x ->> 'removed_link' = 'parent_missing' AND x ->> 'removed_link_rows' = '0', left((x)::text, 900)));
+  res := res || jsonb_build_object('C_writer_own_blob', pg_temp.pass(split_part(w ->> 'a1', ',', 4) = 'blob_unavailable' AND w -> 'w4' ->> 'n' = '0', left((w)::text, 900)));
+  -- the quota
+  q := pg_temp.f2_quota();
+  res := res || jsonb_build_object('C_quota_default', pg_temp.pass(q ->> 'default_50mb' = 'new', left((q)::text, 900)));
+  res := res || jsonb_build_object('C_quota_total', pg_temp.pass(q ->> 'a_400k' = 'new' AND q ->> 'b_600k' = 'quota_exceeded' AND q ->> 'c_500k' = 'new', left((q)::text, 900)));
+  res := res || jsonb_build_object('C_quota_same', pg_temp.pass(q ->> 'a_again' = 'pending' AND (q -> 'held_after' ->> 'bytes')::bigint = (q -> 'held_before' ->> 'bytes')::bigint + 900000, left((q)::text, 900)));
+  res := res || jsonb_build_object('C_quota_edge', pg_temp.pass((q ->> 'room')::bigint > 0 AND q ->> 'edge_plus_1' = 'quota_exceeded' AND q ->> 'edge_equal' = 'new', left((q)::text, 900)));
+  res := res || jsonb_build_object('C_quota_pending_cap', pg_temp.pass((q ->> 'cap_p0')::int BETWEEN 1 AND 39 AND q -> 'cap_filled' = 'true'::jsonb AND (q ->> 'cap_pending')::int = 40 AND q ->> 'cap_41' = 'too_many_pending' AND q ->> 'cap_same' = 'pending', left((q)::text, 900)));
+  res := res || jsonb_build_object('C_quota_keeps', pg_temp.pass(q ->> 'zero' = 'quota_exceeded' AND q -> 'zero_kept' = 'true'::jsonb AND q -> 'zero_state_over' = 'true'::jsonb, left((q)::text, 900)));
+  -- the state answer
+  st := pg_temp.f2_state();
+  res := res || jsonb_build_object('C_state_quota', pg_temp.pass((st -> 'storage' ->> 'quota_bytes')::bigint = 5368709120 AND st -> 'storage' -> 'counted_bytes' = st -> 'counted_here' AND st -> 'storage' -> 'used_bytes' = st -> 'uploaded_here' AND st -> 'storage' -> 'over_quota' = 'false'::jsonb, left((st)::text, 900)));
+  -- the inner functions, called directly as authenticated
+  x := pg_temp.f2_inner();
+  res := res || jsonb_build_object('C_inner_refused', pg_temp.pass(x ->> 'gate' = 'ERR 42501' AND x ->> 'quota' = 'ERR 42501', left((x)::text, 900)));
+  RETURN res;
+END $h$;
+CREATE FUNCTION pg_temp.u_m_quota_same_content_counted_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE res jsonb := '{}'; x jsonb; t text;
+BEGIN
+  res := res || jsonb_build_object('C_meta_check', pg_temp.pass((SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'insert_removed' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'update_removed' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'only_filename' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'only_mime_type' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'only_size_bytes' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'only_blob_id' = '23514 cloud_message_files_removed_meta_ck', left(((SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off'))::text, 900)));
+  x := pg_temp.f2_meta_on();
+  res := res || jsonb_build_object('C_meta_cleared', pg_temp.pass(x ->> 'update' = 'stored' AND (x -> 'mb' ->> 'removed')::int = 2 AND (x -> 'mb' ->> 'removed_with_mime')::int = 0 AND (x -> 'mb' ->> 'removed_with_size')::int = 0 AND (x -> 'mb' ->> 'removed_with_name')::int = 0 AND (x -> 'mb' ->> 'text_left')::int = 0 AND x ->> 'tomb_message' = 'true' AND (x -> 'ma' ->> 'removed')::int = 4 AND (x -> 'ma' ->> 'removed_with_mime')::int = 0 AND (x -> 'ma' ->> 'removed_with_size')::int = 0 AND (x -> 'ma' ->> 'removed_with_name')::int = 0, left((x)::text, 900)));
+  x := pg_temp.f2_tomb();
+  res := res || jsonb_build_object('C_tomb_file', pg_temp.pass(x ->> 'first' = 'removed,not_found,not_found' AND x ->> 'second' = 'unchanged,not_found,not_found' AND x ->> 'clock_moved' = 'true' AND x -> 'other_row' = '{"removed": false, "blob_kept": true, "name_kept": true}'::jsonb AND x -> 'other_blob' ->> 'live' = '1' AND x -> 'row' = '{"blob": null, "mime": null, "name": null, "size": null, "removed": true}'::jsonb AND x -> 'blob' ->> 'fenced' = '1', left((x)::text, 900)));
+  x := pg_temp.f2_purge();
+  res := res || jsonb_build_object('C_purge_files', pg_temp.pass(x ->> 'delete' = 'true' AND x -> 'after_delete' ->> 'files' = '3' AND x -> 'after_delete' -> 'blobs' ->> 'live' = '3' AND x ->> 'purge' = 'purged' AND x -> 'after_purge' ->> 'files' = '0' AND x -> 'after_purge' -> 'blobs' ->> 'fenced' = '3', left((x)::text, 900)));
+  x := pg_temp.f2_off();
+  res := res || jsonb_build_object('C_cloud_off', pg_temp.pass(x ->> 'answer' = 'true' AND x ->> 'files' = '0' AND x ->> 'unfenced' = '0', left((x)::text, 900)));
+  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
+  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20261221110000 REFUSED%', left((t)::text, 900)));
+  -- the rollback (the committed statements put back first: a mutation unit leaves its own in place)
+  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'fix') || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
+  res := res || jsonb_build_object('C_rb_runs', pg_temp.pass(t = 'ok', left((t)::text, 900)));
+  res := res || jsonb_build_object('C_rb_restored', pg_temp.pass(pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register') AND pg_temp.f2_fp('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:writer') AND pg_temp.f2_fp('public.cloud_tombstone(uuid,uuid,text,uuid[])') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:tombstone') AND pg_temp.f2_fp('public.get_my_cloud_autosave_state()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:state') AND pg_temp.f2_fp('public._cloud_message_file_text_clear()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:text_clear') AND pg_catalog.to_regprocedure('public._cloud_files_gate(uuid,uuid)') IS NULL AND pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)') IS NULL AND pg_temp.f2_trig() = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'trig') #>> '{}' AND NOT (pg_temp.f2_live() ->> 'meta_check')::boolean AND NOT pg_temp.f2_ledger('20261221110000'), left((jsonb_build_object('register', pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register'), 'writer', pg_temp.f2_fp('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:writer'), 'tombstone', pg_temp.f2_fp('public.cloud_tombstone(uuid,uuid,text,uuid[])') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:tombstone'), 'state', pg_temp.f2_fp('public.get_my_cloud_autosave_state()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:state'), 'text_clear', pg_temp.f2_fp('public._cloud_message_file_text_clear()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:text_clear'), 'gone', pg_catalog.to_regprocedure('public._cloud_files_gate(uuid,uuid)') IS NULL AND pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)') IS NULL, 'trig', pg_temp.f2_trig()))::text, 900)));
+  RETURN res;
+END $h$;
+CREATE FUNCTION pg_temp.u_m_quota_int4_a() RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE res jsonb := '{}'; x jsonb; b jsonb; fa jsonb := '{}'; w jsonb; q jsonb; st jsonb; applied text;
+  ok_acl boolean := true; ok_mode boolean := true;
+BEGIN
+  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public._cloud_files_quota(p_user_id uuid, p_sha256 text, p_size_bytes bigint)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path = '' AS $fn$
+DECLARE v_quota bigint; v_counted bigint; v_pending bigint; v_adds bigint; v_reason text;
+BEGIN
+  v_quota := public._cloud_file_quota_mb(p_user_id) * 1048576;                                  /*QUOTA:bytes*/
+  SELECT coalesce(sum(b.size_bytes), 0), count(*) FILTER (WHERE b.uploaded_at IS NULL) INTO v_counted, v_pending
+    FROM public.cloud_blobs b
+   WHERE b.owner_user_id = p_user_id AND b.purge_requested_at IS NULL;                               /*QUOTA:counted*/
+  v_adds := CASE WHEN p_sha256 IS NOT NULL AND EXISTS (SELECT 1 FROM public.cloud_blobs b
+                        WHERE b.owner_user_id = p_user_id AND b.sha256 = p_sha256 AND b.purge_requested_at IS NULL)
+                 THEN 0                                                                              /*QUOTA:same_content*/
+                 ELSE greatest(coalesce(p_size_bytes, 0), 0) END;
+  v_reason := CASE WHEN v_adds = 0 THEN NULL
+                   WHEN v_pending >= 40 THEN 'too_many_pending'                                     /*QUOTA:pending_cap*/
+                   WHEN v_counted + v_adds <= v_quota THEN NULL                                     /*QUOTA:total*/
+                   ELSE 'quota_exceeded' END;
+  RETURN jsonb_build_object('quota_bytes', v_quota, 'counted_bytes', v_counted, 'pending', v_pending, 'adds_bytes', v_adds,
+                            'reason', v_reason, 'allowed', v_reason IS NULL);
+END
+$fn$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_files_quota(uuid, text, bigint) FROM PUBLIC, anon, authenticated, service_role;$m$]::text[]);
+  res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
+  IF applied <> 'ok' THEN RETURN res; END IF;
+  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f2_live() = '{"auth_gate": false, "auth_quota": false, "meta_check": true, "meta_cols": ["blob_id", "filename", "mime_type", "size_bytes"], "public._cloud_files_gate(uuid,uuid)": "df84a86a9e0dc9db2198165c79582f43:false", "public._cloud_files_quota(uuid,text,bigint)": "aecfeb18f1c0a339c05db5c63b2b7550:false", "public._cloud_message_file_text_clear()": "4896fc5562862357a7a3151212f6692d:false", "public._cloud_todo_purge_deal(uuid,uuid)": "682278137a4b376696d45d118f4f6913:false", "public.cloud_register_blob(uuid,uuid,text,bigint,text)": "743acdf63164a9b244a4474f7a39aec9:true", "public.cloud_tombstone(uuid,uuid,text,uuid[])": "89767edb97bcdcd13839dc9adaef663a:true", "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)": "90b176ce7123cb712a3b1f43fab5b8b7:true", "public.get_my_cloud_autosave_state()": "fec7a2793ba83a3291c23cd7d8e315b0:true", "trigger_wide": true}'::jsonb, left((pg_temp.f2_live())::text, 900)));
+  -- the catalogue facts of the five functions against the base (read before any unit), and of the two new ones
+  x := pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register');
+  fa := fa || jsonb_build_object('register', x - 'md5');
+  ok_acl := ok_acl AND x -> 'acl' IS NOT DISTINCT FROM b -> 'acl' AND x -> 'exec' IS NOT DISTINCT FROM b -> 'exec';
+  ok_mode := ok_mode AND x -> 'secdef' IS NOT DISTINCT FROM b -> 'secdef' AND x ->> 'vol' IS NOT DISTINCT FROM b ->> 'vol' AND x ->> 'owner' IS NOT DISTINCT FROM b ->> 'owner' AND x -> 'config' IS NOT DISTINCT FROM b -> 'config';
+  x := pg_temp.f2_fp('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:writer');
+  fa := fa || jsonb_build_object('writer', x - 'md5');
+  ok_acl := ok_acl AND x -> 'acl' IS NOT DISTINCT FROM b -> 'acl' AND x -> 'exec' IS NOT DISTINCT FROM b -> 'exec';
+  ok_mode := ok_mode AND x -> 'secdef' IS NOT DISTINCT FROM b -> 'secdef' AND x ->> 'vol' IS NOT DISTINCT FROM b ->> 'vol' AND x ->> 'owner' IS NOT DISTINCT FROM b ->> 'owner' AND x -> 'config' IS NOT DISTINCT FROM b -> 'config';
+  x := pg_temp.f2_fp('public.cloud_tombstone(uuid,uuid,text,uuid[])'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:tombstone');
+  fa := fa || jsonb_build_object('tombstone', x - 'md5');
+  ok_acl := ok_acl AND x -> 'acl' IS NOT DISTINCT FROM b -> 'acl' AND x -> 'exec' IS NOT DISTINCT FROM b -> 'exec';
+  ok_mode := ok_mode AND x -> 'secdef' IS NOT DISTINCT FROM b -> 'secdef' AND x ->> 'vol' IS NOT DISTINCT FROM b ->> 'vol' AND x ->> 'owner' IS NOT DISTINCT FROM b ->> 'owner' AND x -> 'config' IS NOT DISTINCT FROM b -> 'config';
+  x := pg_temp.f2_fp('public.get_my_cloud_autosave_state()'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:state');
+  fa := fa || jsonb_build_object('state', x - 'md5');
+  ok_acl := ok_acl AND x -> 'acl' IS NOT DISTINCT FROM b -> 'acl' AND x -> 'exec' IS NOT DISTINCT FROM b -> 'exec';
+  ok_mode := ok_mode AND x -> 'secdef' IS NOT DISTINCT FROM b -> 'secdef' AND x ->> 'vol' IS NOT DISTINCT FROM b ->> 'vol' AND x ->> 'owner' IS NOT DISTINCT FROM b ->> 'owner' AND x -> 'config' IS NOT DISTINCT FROM b -> 'config';
+  x := pg_temp.f2_fp('public._cloud_message_file_text_clear()'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:text_clear');
+  fa := fa || jsonb_build_object('text_clear', x - 'md5');
+  ok_acl := ok_acl AND x -> 'acl' IS NOT DISTINCT FROM b -> 'acl' AND x -> 'exec' IS NOT DISTINCT FROM b -> 'exec';
+  ok_mode := ok_mode AND x -> 'secdef' IS NOT DISTINCT FROM b -> 'secdef' AND x ->> 'vol' IS NOT DISTINCT FROM b ->> 'vol' AND x ->> 'owner' IS NOT DISTINCT FROM b ->> 'owner' AND x -> 'config' IS NOT DISTINCT FROM b -> 'config';
+  x := pg_temp.f2_fp('public._cloud_files_gate(uuid,uuid)');
+  fa := fa || jsonb_build_object('_cloud_files_gate', x - 'md5');
+  ok_acl := ok_acl AND x -> 'exec' IS NOT DISTINCT FROM '{"anon": false, "public": false, "postgres": true, "mcp_reader": false, "service_role": false, "authenticated": false}'::jsonb;
+  ok_mode := ok_mode AND x ->> 'owner' IS NOT DISTINCT FROM 'postgres' AND x -> 'secdef' IS NOT DISTINCT FROM 'false'::jsonb AND x -> 'config' IS NOT DISTINCT FROM to_jsonb(ARRAY['search_path=""']);
+  x := pg_temp.f2_fp('public._cloud_files_quota(uuid,text,bigint)');
+  fa := fa || jsonb_build_object('_cloud_files_quota', x - 'md5');
+  ok_acl := ok_acl AND x -> 'exec' IS NOT DISTINCT FROM '{"anon": false, "public": false, "postgres": true, "mcp_reader": false, "service_role": false, "authenticated": false}'::jsonb;
+  ok_mode := ok_mode AND x ->> 'owner' IS NOT DISTINCT FROM 'postgres' AND x -> 'secdef' IS NOT DISTINCT FROM 'false'::jsonb AND x -> 'config' IS NOT DISTINCT FROM to_jsonb(ARRAY['search_path=""']);
+  res := res || jsonb_build_object('C_acl_exact', pg_temp.pass(ok_acl, left((fa)::text, 900)));
+  res := res || jsonb_build_object('C_owner_mode', pg_temp.pass(ok_mode, left((fa)::text, 900)));
+  -- the write gate through register and the writer: open, then the setting, the switch, the erase job each closed alone
+  x := pg_temp.f2_gate();
+  res := res || jsonb_build_object('C_gate_register', pg_temp.pass(x -> 'open' -> 'register' ->> 'state' = 'new' AND x -> 'open' -> 'register' ->> 'ok' = 'true' AND x -> 'setting_off' -> 'register' ->> 'error' = 'files_off' AND x -> 'messages_off' -> 'register' ->> 'error' = 'feature_off' AND x -> 'switch_off' -> 'register' ->> 'error' = 'feature_off' AND x -> 'erase_not_live' -> 'register' ->> 'error' = 'feature_off', left((x)::text, 900)));
+  res := res || jsonb_build_object('C_gate_write', pg_temp.pass(x -> 'open' ->> 'write' = 'applied' AND x -> 'setting_off' ->> 'write' = 'refused:files_off' AND x -> 'messages_off' ->> 'write' = 'refused:feature_off' AND x -> 'switch_off' ->> 'write' = 'refused:feature_off' AND x -> 'erase_not_live' ->> 'write' = 'refused:feature_off', left((x)::text, 900)));
+  -- the writer (gate open): one batch sent twice
+  w := pg_temp.f2_write();
+  res := res || jsonb_build_object('C_idempotent', pg_temp.pass(w ->> 'a1' = 'applied,applied,blob_unavailable,blob_unavailable,parent_missing,blob_unavailable' AND w ->> 'a2' = 'unchanged,unchanged,blob_unavailable,blob_unavailable,parent_missing,blob_unavailable' AND w -> 'w1' ->> 'version' = '1' AND w -> 'w1_after' = w -> 'w1' AND w -> 'w2_after' = w -> 'w2' AND (w ->> 'ma_rows')::int = 4, left((w)::text, 900)));
+  res := res || jsonb_build_object('C_writer_blob', pg_temp.pass(w ->> 'w1_blob_is_up' = 'true' AND w -> 'w1' ->> 'mime' = 'application/pdf' AND w ->> 'w1_size_is_blob' = 'true' AND w -> 'w2' ->> 'blob' IS NULL AND w -> 'w2' ->> 'n' = '1', left((w)::text, 900)));
+  res := res || jsonb_build_object('C_no_partial', pg_temp.pass(w ->> 'pending_register' = 'new' AND split_part(w ->> 'a1', ',', 3) = 'blob_unavailable' AND w -> 'w3' ->> 'n' = '0', left((w)::text, 900)));
+  res := res || jsonb_build_object('C_no_fenced_blob', pg_temp.pass(w ->> 'fenced_register' = 'new' AND split_part(w ->> 'a1', ',', 6) = 'blob_unavailable' AND w -> 'w6' ->> 'n' = '0', left((w)::text, 900)));
+  -- writes refused on a soft-deleted deal and through a removed link
+  x := pg_temp.f2_dead();
+  res := res || jsonb_build_object('C_writer_dead', pg_temp.pass(x ->> 'delete' = 'true' AND x ->> 'deleted_deal' = 'refused:not_found' AND x ->> 'deleted_deal_rows' = '0' AND x ->> 'removed_link' = 'parent_missing' AND x ->> 'removed_link_rows' = '0', left((x)::text, 900)));
+  res := res || jsonb_build_object('C_writer_own_blob', pg_temp.pass(split_part(w ->> 'a1', ',', 4) = 'blob_unavailable' AND w -> 'w4' ->> 'n' = '0', left((w)::text, 900)));
+  -- the quota
+  q := pg_temp.f2_quota();
+  res := res || jsonb_build_object('C_quota_default', pg_temp.pass(q ->> 'default_50mb' = 'new', left((q)::text, 900)));
+  res := res || jsonb_build_object('C_quota_total', pg_temp.pass(q ->> 'a_400k' = 'new' AND q ->> 'b_600k' = 'quota_exceeded' AND q ->> 'c_500k' = 'new', left((q)::text, 900)));
+  res := res || jsonb_build_object('C_quota_same', pg_temp.pass(q ->> 'a_again' = 'pending' AND (q -> 'held_after' ->> 'bytes')::bigint = (q -> 'held_before' ->> 'bytes')::bigint + 900000, left((q)::text, 900)));
+  res := res || jsonb_build_object('C_quota_edge', pg_temp.pass((q ->> 'room')::bigint > 0 AND q ->> 'edge_plus_1' = 'quota_exceeded' AND q ->> 'edge_equal' = 'new', left((q)::text, 900)));
+  res := res || jsonb_build_object('C_quota_pending_cap', pg_temp.pass((q ->> 'cap_p0')::int BETWEEN 1 AND 39 AND q -> 'cap_filled' = 'true'::jsonb AND (q ->> 'cap_pending')::int = 40 AND q ->> 'cap_41' = 'too_many_pending' AND q ->> 'cap_same' = 'pending', left((q)::text, 900)));
+  res := res || jsonb_build_object('C_quota_keeps', pg_temp.pass(q ->> 'zero' = 'quota_exceeded' AND q -> 'zero_kept' = 'true'::jsonb AND q -> 'zero_state_over' = 'true'::jsonb, left((q)::text, 900)));
+  -- the state answer
+  st := pg_temp.f2_state();
+  res := res || jsonb_build_object('C_state_quota', pg_temp.pass((st -> 'storage' ->> 'quota_bytes')::bigint = 5368709120 AND st -> 'storage' -> 'counted_bytes' = st -> 'counted_here' AND st -> 'storage' -> 'used_bytes' = st -> 'uploaded_here' AND st -> 'storage' -> 'over_quota' = 'false'::jsonb, left((st)::text, 900)));
+  -- the inner functions, called directly as authenticated
+  x := pg_temp.f2_inner();
+  res := res || jsonb_build_object('C_inner_refused', pg_temp.pass(x ->> 'gate' = 'ERR 42501' AND x ->> 'quota' = 'ERR 42501', left((x)::text, 900)));
+  RETURN res;
+END $h$;
+CREATE FUNCTION pg_temp.u_m_quota_int4_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE res jsonb := '{}'; x jsonb; t text;
+BEGIN
+  res := res || jsonb_build_object('C_meta_check', pg_temp.pass((SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'insert_removed' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'update_removed' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'only_filename' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'only_mime_type' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'only_size_bytes' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'only_blob_id' = '23514 cloud_message_files_removed_meta_ck', left(((SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off'))::text, 900)));
+  x := pg_temp.f2_meta_on();
+  res := res || jsonb_build_object('C_meta_cleared', pg_temp.pass(x ->> 'update' = 'stored' AND (x -> 'mb' ->> 'removed')::int = 2 AND (x -> 'mb' ->> 'removed_with_mime')::int = 0 AND (x -> 'mb' ->> 'removed_with_size')::int = 0 AND (x -> 'mb' ->> 'removed_with_name')::int = 0 AND (x -> 'mb' ->> 'text_left')::int = 0 AND x ->> 'tomb_message' = 'true' AND (x -> 'ma' ->> 'removed')::int = 4 AND (x -> 'ma' ->> 'removed_with_mime')::int = 0 AND (x -> 'ma' ->> 'removed_with_size')::int = 0 AND (x -> 'ma' ->> 'removed_with_name')::int = 0, left((x)::text, 900)));
+  x := pg_temp.f2_tomb();
+  res := res || jsonb_build_object('C_tomb_file', pg_temp.pass(x ->> 'first' = 'removed,not_found,not_found' AND x ->> 'second' = 'unchanged,not_found,not_found' AND x ->> 'clock_moved' = 'true' AND x -> 'other_row' = '{"removed": false, "blob_kept": true, "name_kept": true}'::jsonb AND x -> 'other_blob' ->> 'live' = '1' AND x -> 'row' = '{"blob": null, "mime": null, "name": null, "size": null, "removed": true}'::jsonb AND x -> 'blob' ->> 'fenced' = '1', left((x)::text, 900)));
+  x := pg_temp.f2_purge();
+  res := res || jsonb_build_object('C_purge_files', pg_temp.pass(x ->> 'delete' = 'true' AND x -> 'after_delete' ->> 'files' = '3' AND x -> 'after_delete' -> 'blobs' ->> 'live' = '3' AND x ->> 'purge' = 'purged' AND x -> 'after_purge' ->> 'files' = '0' AND x -> 'after_purge' -> 'blobs' ->> 'fenced' = '3', left((x)::text, 900)));
+  x := pg_temp.f2_off();
+  res := res || jsonb_build_object('C_cloud_off', pg_temp.pass(x ->> 'answer' = 'true' AND x ->> 'files' = '0' AND x ->> 'unfenced' = '0', left((x)::text, 900)));
+  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
+  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20261221110000 REFUSED%', left((t)::text, 900)));
+  -- the rollback (the committed statements put back first: a mutation unit leaves its own in place)
+  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'fix') || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
+  res := res || jsonb_build_object('C_rb_runs', pg_temp.pass(t = 'ok', left((t)::text, 900)));
+  res := res || jsonb_build_object('C_rb_restored', pg_temp.pass(pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register') AND pg_temp.f2_fp('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:writer') AND pg_temp.f2_fp('public.cloud_tombstone(uuid,uuid,text,uuid[])') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:tombstone') AND pg_temp.f2_fp('public.get_my_cloud_autosave_state()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:state') AND pg_temp.f2_fp('public._cloud_message_file_text_clear()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:text_clear') AND pg_catalog.to_regprocedure('public._cloud_files_gate(uuid,uuid)') IS NULL AND pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)') IS NULL AND pg_temp.f2_trig() = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'trig') #>> '{}' AND NOT (pg_temp.f2_live() ->> 'meta_check')::boolean AND NOT pg_temp.f2_ledger('20261221110000'), left((jsonb_build_object('register', pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register'), 'writer', pg_temp.f2_fp('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:writer'), 'tombstone', pg_temp.f2_fp('public.cloud_tombstone(uuid,uuid,text,uuid[])') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:tombstone'), 'state', pg_temp.f2_fp('public.get_my_cloud_autosave_state()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:state'), 'text_clear', pg_temp.f2_fp('public._cloud_message_file_text_clear()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:text_clear'), 'gone', pg_catalog.to_regprocedure('public._cloud_files_gate(uuid,uuid)') IS NULL AND pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)') IS NULL, 'trig', pg_temp.f2_trig()))::text, 900)));
+  RETURN res;
+END $h$;
+CREATE FUNCTION pg_temp.u_m_quota_removes_a() RETURNS jsonb LANGUAGE plpgsql AS $h$
+DECLARE res jsonb := '{}'; x jsonb; b jsonb; fa jsonb := '{}'; w jsonb; q jsonb; st jsonb; applied text;
+  ok_acl boolean := true; ok_mode boolean := true;
+BEGIN
+  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig') || ARRAY[$m$CREATE OR REPLACE FUNCTION public.cloud_register_blob(p_expected_user_id uuid, p_source_install_id uuid, p_sha256 text, p_size_bytes bigint,
+                                                      p_mime_type text) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $f$
+/*BODY:4275-f2*/
+DECLARE v_uid uuid := auth.uid(); b record; v_id uuid := gen_random_uuid(); v_gate text; v_q jsonb;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'not_entitled'); END IF;
+  IF p_expected_user_id IS DISTINCT FROM v_uid THEN RETURN jsonb_build_object('ok', false, 'error', 'wrong_account'); END IF;   /*WHO:register*/
+  IF p_source_install_id IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'invalid_input'); END IF;
+  -- the person's settings row FOR NO KEY UPDATE: two registers of one person run one after the other, so the quota
+  -- below always counts the blobs the other one registered (lock order: settings, then blobs)
+  PERFORM 1 FROM public.cloud_autosave_settings WHERE user_id = v_uid FOR NO KEY UPDATE;        /*LOCK:register*/
+  v_gate := public._cloud_files_gate(v_uid, p_source_install_id);                              /*GATE:files:register*/
+  IF v_gate IS NOT NULL THEN
+    RETURN jsonb_build_object('ok', false, 'error', v_gate);
   END IF;
-  PERFORM public._cloud_todo_take_seq(p_owner, 0);
-  SELECT true, d.removed_at INTO v_found, v_rem FROM public.cloud_deals d WHERE d.id = p_deal AND d.owner_user_id = p_owner FOR UPDATE;
-  IF v_found IS NULL THEN RETURN 'not_found'; END IF;
-  IF v_rem IS NULL THEN RETURN 'not_removed'; END IF;                                               /*PURGEDEAL:removed*/
-  SELECT coalesce(array_agg(x.id), '{}') INTO v_msgs FROM (
-    SELECT m.id FROM public.cloud_messages m
-     WHERE m.owner_user_id = p_owner
-       AND m.id IN (SELECT l.cloud_message_id FROM public.cloud_message_links l WHERE l.cloud_deal_id = p_deal AND l.owner_user_id = p_owner)
-     ORDER BY m.source_install_id, m.channel_kind, m.local_message_id FOR UPDATE) x;           /*PURGEDEAL:messages*/
-  SELECT greatest((SELECT max(change_seq) FROM public.cloud_deals WHERE id = p_deal),
-                  (SELECT max(change_seq) FROM public.cloud_deal_checklists WHERE cloud_deal_id = p_deal),
-                  (SELECT max(change_seq) FROM public.cloud_deal_checklist_items WHERE cloud_deal_id = p_deal),
-                  (SELECT max(change_seq) FROM public.cloud_todo_history WHERE cloud_deal_id = p_deal)) INTO v_max;
-  DELETE FROM public.cloud_todo_history h WHERE h.cloud_deal_id = p_deal AND h.owner_user_id = p_owner;
-  DELETE FROM public.cloud_deals d WHERE d.id = p_deal AND d.owner_user_id = p_owner;               /*PURGEDEAL:delete*/
-  v_blobs := public._cloud_message_orphans(p_owner, v_msgs);                                       /*PURGEDEAL:orphans*/
-  v_mark := (public._cloud_todo_take_seq(p_owner, 1))[1];                                         /*MARK:purge_deal*/
-  UPDATE public.cloud_todo_feed_head h SET forgotten_through_seq = greatest(h.forgotten_through_seq, coalesce(v_max, 0)),
-         forgotten_at = v_mark
-   WHERE h.owner_user_id = p_owner;
-  RETURN 'purged';
-END $f$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_todo_purge_deal(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;$m$]::text[]);
+  IF (p_sha256 ~ '^[0-9a-f]{64}$') IS NOT TRUE OR p_size_bytes IS NULL OR p_size_bytes <= 0 THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'invalid_input');
+  END IF;
+  IF p_size_bytes > 52428800 THEN RETURN jsonb_build_object('ok', false, 'error', 'too_large'); END IF;   /*CAP:blob*/
+  v_q := public._cloud_files_quota(v_uid, p_sha256, p_size_bytes);                             /*QUOTA:register*/
+  IF (v_q ->> 'allowed')::boolean IS NOT TRUE THEN
+    UPDATE public.cloud_blobs SET purge_requested_at = now() WHERE owner_user_id = v_uid AND purge_requested_at IS NULL;
+    RETURN jsonb_build_object('ok', false, 'error', coalesce(v_q ->> 'reason', 'quota_exceeded'), 'quota_bytes', v_q -> 'quota_bytes',
+                              'counted_bytes', v_q -> 'counted_bytes', 'pending', v_q -> 'pending');
+  END IF;
+  INSERT INTO public.cloud_blobs (id, owner_user_id, sha256, size_bytes, mime_type, storage_path)
+  VALUES (v_id, v_uid, p_sha256, p_size_bytes, p_mime_type, v_uid::text || '/' || v_id::text)
+  ON CONFLICT (owner_user_id, sha256) WHERE purge_requested_at IS NULL DO NOTHING;
+  SELECT * INTO b FROM public.cloud_blobs x
+   WHERE x.owner_user_id = v_uid AND x.sha256 = p_sha256 AND x.purge_requested_at IS NULL FOR UPDATE;
+  RETURN jsonb_build_object('ok', true, 'blob_id', b.id, 'storage_path', b.storage_path,
+    'state', CASE WHEN b.id = v_id THEN 'new' WHEN b.uploaded_at IS NULL THEN 'pending' ELSE 'uploaded' END);
+END $f$;$m$, $m$REVOKE ALL ON FUNCTION public.cloud_register_blob(uuid, uuid, text, bigint, text) FROM PUBLIC, anon, authenticated, service_role;$m$, $m$GRANT EXECUTE ON FUNCTION public.cloud_register_blob(uuid, uuid, text, bigint, text) TO authenticated;$m$]::text[]);
   res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
   IF applied <> 'ok' THEN RETURN res; END IF;
-  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f2_live() = '{"auth_gate": false, "auth_quota": false, "meta_check": true, "public._cloud_files_gate(uuid,uuid)": "df84a86a9e0dc9db2198165c79582f43:false", "public._cloud_files_quota(uuid,text,bigint)": "d7f3e96aeaac9834c9a1c33c5b632fe1:false", "public._cloud_message_file_text_clear()": "4896fc5562862357a7a3151212f6692d:false", "public._cloud_todo_purge_deal(uuid,uuid)": "6c07f222156c62155feee9292381fed4:false", "public.cloud_register_blob(uuid,uuid,text,bigint,text)": "e3420fc2c006cdb3a9847566fb6879ed:true", "public.cloud_tombstone(uuid,uuid,text,uuid[])": "8e559b4122c6a657f4e48d8c05407156:true", "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)": "d21f013b6cdfe4a1de4896980b464532:true", "public.get_my_cloud_autosave_state()": "fec7a2793ba83a3291c23cd7d8e315b0:true", "trigger_wide": true}'::jsonb, left((pg_temp.f2_live())::text, 900)));
+  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f2_live() = '{"auth_gate": false, "auth_quota": false, "meta_check": true, "meta_cols": ["blob_id", "filename", "mime_type", "size_bytes"], "public._cloud_files_gate(uuid,uuid)": "df84a86a9e0dc9db2198165c79582f43:false", "public._cloud_files_quota(uuid,text,bigint)": "87c869ae8c7a17d045fca7416203edf8:false", "public._cloud_message_file_text_clear()": "4896fc5562862357a7a3151212f6692d:false", "public._cloud_todo_purge_deal(uuid,uuid)": "682278137a4b376696d45d118f4f6913:false", "public.cloud_register_blob(uuid,uuid,text,bigint,text)": "539b9eab284dc5b15e515b66e85042d0:true", "public.cloud_tombstone(uuid,uuid,text,uuid[])": "89767edb97bcdcd13839dc9adaef663a:true", "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)": "90b176ce7123cb712a3b1f43fab5b8b7:true", "public.get_my_cloud_autosave_state()": "fec7a2793ba83a3291c23cd7d8e315b0:true", "trigger_wide": true}'::jsonb, left((pg_temp.f2_live())::text, 900)));
   -- the catalogue facts of the five functions against the base (read before any unit), and of the two new ones
   x := pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register');
   fa := fa || jsonb_build_object('register', x - 'md5');
@@ -2413,19 +2392,25 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_todo_purge_deal(uuid, uuid)
   res := res || jsonb_build_object('C_owner_mode', pg_temp.pass(ok_mode, left((fa)::text, 900)));
   -- the write gate through register and the writer: open, then the setting, the switch, the erase job each closed alone
   x := pg_temp.f2_gate();
-  res := res || jsonb_build_object('C_gate_register', pg_temp.pass(x -> 'open' -> 'register' ->> 'state' = 'new' AND x -> 'open' -> 'register' ->> 'ok' = 'true' AND x -> 'setting_off' -> 'register' ->> 'error' = 'files_off' AND x -> 'switch_off' -> 'register' ->> 'error' = 'feature_off' AND x -> 'erase_not_live' -> 'register' ->> 'error' = 'feature_off', left((x)::text, 900)));
-  res := res || jsonb_build_object('C_gate_write', pg_temp.pass(x -> 'open' ->> 'write' = 'applied' AND x -> 'setting_off' ->> 'write' = 'refused:files_off' AND x -> 'switch_off' ->> 'write' = 'refused:feature_off' AND x -> 'erase_not_live' ->> 'write' = 'refused:feature_off', left((x)::text, 900)));
+  res := res || jsonb_build_object('C_gate_register', pg_temp.pass(x -> 'open' -> 'register' ->> 'state' = 'new' AND x -> 'open' -> 'register' ->> 'ok' = 'true' AND x -> 'setting_off' -> 'register' ->> 'error' = 'files_off' AND x -> 'messages_off' -> 'register' ->> 'error' = 'feature_off' AND x -> 'switch_off' -> 'register' ->> 'error' = 'feature_off' AND x -> 'erase_not_live' -> 'register' ->> 'error' = 'feature_off', left((x)::text, 900)));
+  res := res || jsonb_build_object('C_gate_write', pg_temp.pass(x -> 'open' ->> 'write' = 'applied' AND x -> 'setting_off' ->> 'write' = 'refused:files_off' AND x -> 'messages_off' ->> 'write' = 'refused:feature_off' AND x -> 'switch_off' ->> 'write' = 'refused:feature_off' AND x -> 'erase_not_live' ->> 'write' = 'refused:feature_off', left((x)::text, 900)));
   -- the writer (gate open): one batch sent twice
   w := pg_temp.f2_write();
-  res := res || jsonb_build_object('C_idempotent', pg_temp.pass(w ->> 'a1' = 'applied,applied,blob_unavailable,blob_unavailable,parent_missing' AND w ->> 'a2' = 'unchanged,unchanged,blob_unavailable,blob_unavailable,parent_missing' AND w -> 'w1' ->> 'version' = '1' AND w -> 'w1_after' = w -> 'w1' AND w -> 'w2_after' = w -> 'w2' AND (w ->> 'ma_rows')::int = 4, left((w)::text, 900)));
-  res := res || jsonb_build_object('C_writer_blob', pg_temp.pass(w ->> 'w1_blob_is_up' = 'true' AND w -> 'w1' ->> 'mime' = 'application/pdf' AND w -> 'w1' ->> 'size' = '1234' AND w -> 'w2' ->> 'blob' IS NULL AND w -> 'w2' ->> 'n' = '1', left((w)::text, 900)));
+  res := res || jsonb_build_object('C_idempotent', pg_temp.pass(w ->> 'a1' = 'applied,applied,blob_unavailable,blob_unavailable,parent_missing,blob_unavailable' AND w ->> 'a2' = 'unchanged,unchanged,blob_unavailable,blob_unavailable,parent_missing,blob_unavailable' AND w -> 'w1' ->> 'version' = '1' AND w -> 'w1_after' = w -> 'w1' AND w -> 'w2_after' = w -> 'w2' AND (w ->> 'ma_rows')::int = 4, left((w)::text, 900)));
+  res := res || jsonb_build_object('C_writer_blob', pg_temp.pass(w ->> 'w1_blob_is_up' = 'true' AND w -> 'w1' ->> 'mime' = 'application/pdf' AND w ->> 'w1_size_is_blob' = 'true' AND w -> 'w2' ->> 'blob' IS NULL AND w -> 'w2' ->> 'n' = '1', left((w)::text, 900)));
   res := res || jsonb_build_object('C_no_partial', pg_temp.pass(w ->> 'pending_register' = 'new' AND split_part(w ->> 'a1', ',', 3) = 'blob_unavailable' AND w -> 'w3' ->> 'n' = '0', left((w)::text, 900)));
+  res := res || jsonb_build_object('C_no_fenced_blob', pg_temp.pass(w ->> 'fenced_register' = 'new' AND split_part(w ->> 'a1', ',', 6) = 'blob_unavailable' AND w -> 'w6' ->> 'n' = '0', left((w)::text, 900)));
+  -- writes refused on a soft-deleted deal and through a removed link
+  x := pg_temp.f2_dead();
+  res := res || jsonb_build_object('C_writer_dead', pg_temp.pass(x ->> 'delete' = 'true' AND x ->> 'deleted_deal' = 'refused:not_found' AND x ->> 'deleted_deal_rows' = '0' AND x ->> 'removed_link' = 'parent_missing' AND x ->> 'removed_link_rows' = '0', left((x)::text, 900)));
   res := res || jsonb_build_object('C_writer_own_blob', pg_temp.pass(split_part(w ->> 'a1', ',', 4) = 'blob_unavailable' AND w -> 'w4' ->> 'n' = '0', left((w)::text, 900)));
   -- the quota
   q := pg_temp.f2_quota();
   res := res || jsonb_build_object('C_quota_default', pg_temp.pass(q ->> 'default_50mb' = 'new', left((q)::text, 900)));
   res := res || jsonb_build_object('C_quota_total', pg_temp.pass(q ->> 'a_400k' = 'new' AND q ->> 'b_600k' = 'quota_exceeded' AND q ->> 'c_500k' = 'new', left((q)::text, 900)));
   res := res || jsonb_build_object('C_quota_same', pg_temp.pass(q ->> 'a_again' = 'pending' AND (q -> 'held_after' ->> 'bytes')::bigint = (q -> 'held_before' ->> 'bytes')::bigint + 900000, left((q)::text, 900)));
+  res := res || jsonb_build_object('C_quota_edge', pg_temp.pass((q ->> 'room')::bigint > 0 AND q ->> 'edge_plus_1' = 'quota_exceeded' AND q ->> 'edge_equal' = 'new', left((q)::text, 900)));
+  res := res || jsonb_build_object('C_quota_pending_cap', pg_temp.pass((q ->> 'cap_p0')::int BETWEEN 1 AND 39 AND q -> 'cap_filled' = 'true'::jsonb AND (q ->> 'cap_pending')::int = 40 AND q ->> 'cap_41' = 'too_many_pending' AND q ->> 'cap_same' = 'pending', left((q)::text, 900)));
   res := res || jsonb_build_object('C_quota_keeps', pg_temp.pass(q ->> 'zero' = 'quota_exceeded' AND q -> 'zero_kept' = 'true'::jsonb AND q -> 'zero_state_over' = 'true'::jsonb, left((q)::text, 900)));
   -- the state answer
   st := pg_temp.f2_state();
@@ -2435,14 +2420,14 @@ END $f$;$m$, $m$REVOKE ALL ON FUNCTION public._cloud_todo_purge_deal(uuid, uuid)
   res := res || jsonb_build_object('C_inner_refused', pg_temp.pass(x ->> 'gate' = 'ERR 42501' AND x ->> 'quota' = 'ERR 42501', left((x)::text, 900)));
   RETURN res;
 END $h$;
-CREATE FUNCTION pg_temp.u_m_purge_no_fence_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
+CREATE FUNCTION pg_temp.u_m_quota_removes_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
 DECLARE res jsonb := '{}'; x jsonb; t text;
 BEGIN
-  res := res || jsonb_build_object('C_meta_check', pg_temp.pass((SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'insert_removed' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'update_removed' = '23514 cloud_message_files_removed_meta_ck', left(((SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off'))::text, 900)));
+  res := res || jsonb_build_object('C_meta_check', pg_temp.pass((SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'insert_removed' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'update_removed' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'only_filename' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'only_mime_type' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'only_size_bytes' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'only_blob_id' = '23514 cloud_message_files_removed_meta_ck', left(((SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off'))::text, 900)));
   x := pg_temp.f2_meta_on();
   res := res || jsonb_build_object('C_meta_cleared', pg_temp.pass(x ->> 'update' = 'stored' AND (x -> 'mb' ->> 'removed')::int = 2 AND (x -> 'mb' ->> 'removed_with_mime')::int = 0 AND (x -> 'mb' ->> 'removed_with_size')::int = 0 AND (x -> 'mb' ->> 'removed_with_name')::int = 0 AND (x -> 'mb' ->> 'text_left')::int = 0 AND x ->> 'tomb_message' = 'true' AND (x -> 'ma' ->> 'removed')::int = 4 AND (x -> 'ma' ->> 'removed_with_mime')::int = 0 AND (x -> 'ma' ->> 'removed_with_size')::int = 0 AND (x -> 'ma' ->> 'removed_with_name')::int = 0, left((x)::text, 900)));
   x := pg_temp.f2_tomb();
-  res := res || jsonb_build_object('C_tomb_file', pg_temp.pass(x ->> 'first' = 'removed,not_found' AND x ->> 'second' = 'unchanged,not_found' AND x -> 'row' = '{"blob": null, "mime": null, "name": null, "size": null, "removed": true}'::jsonb AND x -> 'blob' ->> 'fenced' = '1', left((x)::text, 900)));
+  res := res || jsonb_build_object('C_tomb_file', pg_temp.pass(x ->> 'first' = 'removed,not_found,not_found' AND x ->> 'second' = 'unchanged,not_found,not_found' AND x ->> 'clock_moved' = 'true' AND x -> 'other_row' = '{"removed": false, "blob_kept": true, "name_kept": true}'::jsonb AND x -> 'other_blob' ->> 'live' = '1' AND x -> 'row' = '{"blob": null, "mime": null, "name": null, "size": null, "removed": true}'::jsonb AND x -> 'blob' ->> 'fenced' = '1', left((x)::text, 900)));
   x := pg_temp.f2_purge();
   res := res || jsonb_build_object('C_purge_files', pg_temp.pass(x ->> 'delete' = 'true' AND x -> 'after_delete' ->> 'files' = '3' AND x -> 'after_delete' -> 'blobs' ->> 'live' = '3' AND x ->> 'purge' = 'purged' AND x -> 'after_purge' ->> 'files' = '0' AND x -> 'after_purge' -> 'blobs' ->> 'fenced' = '3', left((x)::text, 900)));
   x := pg_temp.f2_off();
@@ -2451,89 +2436,6 @@ BEGIN
   res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20261221110000 REFUSED%', left((t)::text, 900)));
   -- the rollback (the committed statements put back first: a mutation unit leaves its own in place)
   t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'fix') || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb'));
-  res := res || jsonb_build_object('C_rb_runs', pg_temp.pass(t = 'ok', left((t)::text, 900)));
-  res := res || jsonb_build_object('C_rb_restored', pg_temp.pass(pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register') AND pg_temp.f2_fp('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:writer') AND pg_temp.f2_fp('public.cloud_tombstone(uuid,uuid,text,uuid[])') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:tombstone') AND pg_temp.f2_fp('public.get_my_cloud_autosave_state()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:state') AND pg_temp.f2_fp('public._cloud_message_file_text_clear()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:text_clear') AND pg_catalog.to_regprocedure('public._cloud_files_gate(uuid,uuid)') IS NULL AND pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)') IS NULL AND pg_temp.f2_trig() = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'trig') #>> '{}' AND NOT (pg_temp.f2_live() ->> 'meta_check')::boolean AND NOT pg_temp.f2_ledger('20261221110000'), left((jsonb_build_object('register', pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register'), 'writer', pg_temp.f2_fp('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:writer'), 'tombstone', pg_temp.f2_fp('public.cloud_tombstone(uuid,uuid,text,uuid[])') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:tombstone'), 'state', pg_temp.f2_fp('public.get_my_cloud_autosave_state()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:state'), 'text_clear', pg_temp.f2_fp('public._cloud_message_file_text_clear()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:text_clear'), 'gone', pg_catalog.to_regprocedure('public._cloud_files_gate(uuid,uuid)') IS NULL AND pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)') IS NULL, 'trig', pg_temp.f2_trig()))::text, 900)));
-  RETURN res;
-END $h$;
-CREATE FUNCTION pg_temp.u_m_rb_one_char_a() RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE res jsonb := '{}'; x jsonb; b jsonb; fa jsonb := '{}'; w jsonb; q jsonb; st jsonb; applied text;
-  ok_acl boolean := true; ok_mode boolean := true;
-BEGIN
-  applied := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
-  res := res || jsonb_build_object('T_applied', pg_temp.pass(applied = 'ok', left((applied)::text, 900)));
-  IF applied <> 'ok' THEN RETURN res; END IF;
-  res := res || jsonb_build_object('T_live', pg_temp.pass(pg_temp.f2_live() = '{"auth_gate": false, "auth_quota": false, "meta_check": true, "public._cloud_files_gate(uuid,uuid)": "df84a86a9e0dc9db2198165c79582f43:false", "public._cloud_files_quota(uuid,text,bigint)": "d7f3e96aeaac9834c9a1c33c5b632fe1:false", "public._cloud_message_file_text_clear()": "4896fc5562862357a7a3151212f6692d:false", "public._cloud_todo_purge_deal(uuid,uuid)": "682278137a4b376696d45d118f4f6913:false", "public.cloud_register_blob(uuid,uuid,text,bigint,text)": "e3420fc2c006cdb3a9847566fb6879ed:true", "public.cloud_tombstone(uuid,uuid,text,uuid[])": "8e559b4122c6a657f4e48d8c05407156:true", "public.cloud_upsert_files(uuid,uuid,uuid,jsonb)": "d21f013b6cdfe4a1de4896980b464532:true", "public.get_my_cloud_autosave_state()": "fec7a2793ba83a3291c23cd7d8e315b0:true", "trigger_wide": true}'::jsonb, left((pg_temp.f2_live())::text, 900)));
-  -- the catalogue facts of the five functions against the base (read before any unit), and of the two new ones
-  x := pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register');
-  fa := fa || jsonb_build_object('register', x - 'md5');
-  ok_acl := ok_acl AND x -> 'acl' IS NOT DISTINCT FROM b -> 'acl' AND x -> 'exec' IS NOT DISTINCT FROM b -> 'exec';
-  ok_mode := ok_mode AND x -> 'secdef' IS NOT DISTINCT FROM b -> 'secdef' AND x ->> 'vol' IS NOT DISTINCT FROM b ->> 'vol' AND x ->> 'owner' IS NOT DISTINCT FROM b ->> 'owner' AND x -> 'config' IS NOT DISTINCT FROM b -> 'config';
-  x := pg_temp.f2_fp('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:writer');
-  fa := fa || jsonb_build_object('writer', x - 'md5');
-  ok_acl := ok_acl AND x -> 'acl' IS NOT DISTINCT FROM b -> 'acl' AND x -> 'exec' IS NOT DISTINCT FROM b -> 'exec';
-  ok_mode := ok_mode AND x -> 'secdef' IS NOT DISTINCT FROM b -> 'secdef' AND x ->> 'vol' IS NOT DISTINCT FROM b ->> 'vol' AND x ->> 'owner' IS NOT DISTINCT FROM b ->> 'owner' AND x -> 'config' IS NOT DISTINCT FROM b -> 'config';
-  x := pg_temp.f2_fp('public.cloud_tombstone(uuid,uuid,text,uuid[])'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:tombstone');
-  fa := fa || jsonb_build_object('tombstone', x - 'md5');
-  ok_acl := ok_acl AND x -> 'acl' IS NOT DISTINCT FROM b -> 'acl' AND x -> 'exec' IS NOT DISTINCT FROM b -> 'exec';
-  ok_mode := ok_mode AND x -> 'secdef' IS NOT DISTINCT FROM b -> 'secdef' AND x ->> 'vol' IS NOT DISTINCT FROM b ->> 'vol' AND x ->> 'owner' IS NOT DISTINCT FROM b ->> 'owner' AND x -> 'config' IS NOT DISTINCT FROM b -> 'config';
-  x := pg_temp.f2_fp('public.get_my_cloud_autosave_state()'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:state');
-  fa := fa || jsonb_build_object('state', x - 'md5');
-  ok_acl := ok_acl AND x -> 'acl' IS NOT DISTINCT FROM b -> 'acl' AND x -> 'exec' IS NOT DISTINCT FROM b -> 'exec';
-  ok_mode := ok_mode AND x -> 'secdef' IS NOT DISTINCT FROM b -> 'secdef' AND x ->> 'vol' IS NOT DISTINCT FROM b ->> 'vol' AND x ->> 'owner' IS NOT DISTINCT FROM b ->> 'owner' AND x -> 'config' IS NOT DISTINCT FROM b -> 'config';
-  x := pg_temp.f2_fp('public._cloud_message_file_text_clear()'); b := (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:text_clear');
-  fa := fa || jsonb_build_object('text_clear', x - 'md5');
-  ok_acl := ok_acl AND x -> 'acl' IS NOT DISTINCT FROM b -> 'acl' AND x -> 'exec' IS NOT DISTINCT FROM b -> 'exec';
-  ok_mode := ok_mode AND x -> 'secdef' IS NOT DISTINCT FROM b -> 'secdef' AND x ->> 'vol' IS NOT DISTINCT FROM b ->> 'vol' AND x ->> 'owner' IS NOT DISTINCT FROM b ->> 'owner' AND x -> 'config' IS NOT DISTINCT FROM b -> 'config';
-  x := pg_temp.f2_fp('public._cloud_files_gate(uuid,uuid)');
-  fa := fa || jsonb_build_object('_cloud_files_gate', x - 'md5');
-  ok_acl := ok_acl AND x -> 'exec' IS NOT DISTINCT FROM '{"anon": false, "public": false, "postgres": true, "mcp_reader": false, "service_role": false, "authenticated": false}'::jsonb;
-  ok_mode := ok_mode AND x ->> 'owner' IS NOT DISTINCT FROM 'postgres' AND x -> 'secdef' IS NOT DISTINCT FROM 'false'::jsonb AND x -> 'config' IS NOT DISTINCT FROM to_jsonb(ARRAY['search_path=""']);
-  x := pg_temp.f2_fp('public._cloud_files_quota(uuid,text,bigint)');
-  fa := fa || jsonb_build_object('_cloud_files_quota', x - 'md5');
-  ok_acl := ok_acl AND x -> 'exec' IS NOT DISTINCT FROM '{"anon": false, "public": false, "postgres": true, "mcp_reader": false, "service_role": false, "authenticated": false}'::jsonb;
-  ok_mode := ok_mode AND x ->> 'owner' IS NOT DISTINCT FROM 'postgres' AND x -> 'secdef' IS NOT DISTINCT FROM 'false'::jsonb AND x -> 'config' IS NOT DISTINCT FROM to_jsonb(ARRAY['search_path=""']);
-  res := res || jsonb_build_object('C_acl_exact', pg_temp.pass(ok_acl, left((fa)::text, 900)));
-  res := res || jsonb_build_object('C_owner_mode', pg_temp.pass(ok_mode, left((fa)::text, 900)));
-  -- the write gate through register and the writer: open, then the setting, the switch, the erase job each closed alone
-  x := pg_temp.f2_gate();
-  res := res || jsonb_build_object('C_gate_register', pg_temp.pass(x -> 'open' -> 'register' ->> 'state' = 'new' AND x -> 'open' -> 'register' ->> 'ok' = 'true' AND x -> 'setting_off' -> 'register' ->> 'error' = 'files_off' AND x -> 'switch_off' -> 'register' ->> 'error' = 'feature_off' AND x -> 'erase_not_live' -> 'register' ->> 'error' = 'feature_off', left((x)::text, 900)));
-  res := res || jsonb_build_object('C_gate_write', pg_temp.pass(x -> 'open' ->> 'write' = 'applied' AND x -> 'setting_off' ->> 'write' = 'refused:files_off' AND x -> 'switch_off' ->> 'write' = 'refused:feature_off' AND x -> 'erase_not_live' ->> 'write' = 'refused:feature_off', left((x)::text, 900)));
-  -- the writer (gate open): one batch sent twice
-  w := pg_temp.f2_write();
-  res := res || jsonb_build_object('C_idempotent', pg_temp.pass(w ->> 'a1' = 'applied,applied,blob_unavailable,blob_unavailable,parent_missing' AND w ->> 'a2' = 'unchanged,unchanged,blob_unavailable,blob_unavailable,parent_missing' AND w -> 'w1' ->> 'version' = '1' AND w -> 'w1_after' = w -> 'w1' AND w -> 'w2_after' = w -> 'w2' AND (w ->> 'ma_rows')::int = 4, left((w)::text, 900)));
-  res := res || jsonb_build_object('C_writer_blob', pg_temp.pass(w ->> 'w1_blob_is_up' = 'true' AND w -> 'w1' ->> 'mime' = 'application/pdf' AND w -> 'w1' ->> 'size' = '1234' AND w -> 'w2' ->> 'blob' IS NULL AND w -> 'w2' ->> 'n' = '1', left((w)::text, 900)));
-  res := res || jsonb_build_object('C_no_partial', pg_temp.pass(w ->> 'pending_register' = 'new' AND split_part(w ->> 'a1', ',', 3) = 'blob_unavailable' AND w -> 'w3' ->> 'n' = '0', left((w)::text, 900)));
-  res := res || jsonb_build_object('C_writer_own_blob', pg_temp.pass(split_part(w ->> 'a1', ',', 4) = 'blob_unavailable' AND w -> 'w4' ->> 'n' = '0', left((w)::text, 900)));
-  -- the quota
-  q := pg_temp.f2_quota();
-  res := res || jsonb_build_object('C_quota_default', pg_temp.pass(q ->> 'default_50mb' = 'new', left((q)::text, 900)));
-  res := res || jsonb_build_object('C_quota_total', pg_temp.pass(q ->> 'a_400k' = 'new' AND q ->> 'b_600k' = 'quota_exceeded' AND q ->> 'c_500k' = 'new', left((q)::text, 900)));
-  res := res || jsonb_build_object('C_quota_same', pg_temp.pass(q ->> 'a_again' = 'pending' AND (q -> 'held_after' ->> 'bytes')::bigint = (q -> 'held_before' ->> 'bytes')::bigint + 900000, left((q)::text, 900)));
-  res := res || jsonb_build_object('C_quota_keeps', pg_temp.pass(q ->> 'zero' = 'quota_exceeded' AND q -> 'zero_kept' = 'true'::jsonb AND q -> 'zero_state_over' = 'true'::jsonb, left((q)::text, 900)));
-  -- the state answer
-  st := pg_temp.f2_state();
-  res := res || jsonb_build_object('C_state_quota', pg_temp.pass((st -> 'storage' ->> 'quota_bytes')::bigint = 5368709120 AND st -> 'storage' -> 'counted_bytes' = st -> 'counted_here' AND st -> 'storage' -> 'used_bytes' = st -> 'uploaded_here' AND st -> 'storage' -> 'over_quota' = 'false'::jsonb, left((st)::text, 900)));
-  -- the inner functions, called directly as authenticated
-  x := pg_temp.f2_inner();
-  res := res || jsonb_build_object('C_inner_refused', pg_temp.pass(x ->> 'gate' = 'ERR 42501' AND x ->> 'quota' = 'ERR 42501', left((x)::text, 900)));
-  RETURN res;
-END $h$;
-CREATE FUNCTION pg_temp.u_m_rb_one_char_b() RETURNS jsonb LANGUAGE plpgsql AS $h$
-DECLARE res jsonb := '{}'; x jsonb; t text;
-BEGIN
-  res := res || jsonb_build_object('C_meta_check', pg_temp.pass((SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'insert_removed' = '23514 cloud_message_files_removed_meta_ck' AND (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off') ->> 'update_removed' = '23514 cloud_message_files_removed_meta_ck', left(((SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'meta_off'))::text, 900)));
-  x := pg_temp.f2_meta_on();
-  res := res || jsonb_build_object('C_meta_cleared', pg_temp.pass(x ->> 'update' = 'stored' AND (x -> 'mb' ->> 'removed')::int = 2 AND (x -> 'mb' ->> 'removed_with_mime')::int = 0 AND (x -> 'mb' ->> 'removed_with_size')::int = 0 AND (x -> 'mb' ->> 'removed_with_name')::int = 0 AND (x -> 'mb' ->> 'text_left')::int = 0 AND x ->> 'tomb_message' = 'true' AND (x -> 'ma' ->> 'removed')::int = 4 AND (x -> 'ma' ->> 'removed_with_mime')::int = 0 AND (x -> 'ma' ->> 'removed_with_size')::int = 0 AND (x -> 'ma' ->> 'removed_with_name')::int = 0, left((x)::text, 900)));
-  x := pg_temp.f2_tomb();
-  res := res || jsonb_build_object('C_tomb_file', pg_temp.pass(x ->> 'first' = 'removed,not_found' AND x ->> 'second' = 'unchanged,not_found' AND x -> 'row' = '{"blob": null, "mime": null, "name": null, "size": null, "removed": true}'::jsonb AND x -> 'blob' ->> 'fenced' = '1', left((x)::text, 900)));
-  x := pg_temp.f2_purge();
-  res := res || jsonb_build_object('C_purge_files', pg_temp.pass(x ->> 'delete' = 'true' AND x -> 'after_delete' ->> 'files' = '3' AND x -> 'after_delete' -> 'blobs' ->> 'live' = '3' AND x ->> 'purge' = 'purged' AND x -> 'after_purge' ->> 'files' = '0' AND x -> 'after_purge' -> 'blobs' ->> 'fenced' = '3', left((x)::text, 900)));
-  x := pg_temp.f2_off();
-  res := res || jsonb_build_object('C_cloud_off', pg_temp.pass(x ->> 'answer' = 'true' AND x ->> 'files' = '0' AND x ->> 'unfenced' = '0', left((x)::text, 900)));
-  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'mig'));
-  res := res || jsonb_build_object('C_rerun_refused', pg_temp.pass(t LIKE 'ERR P0001 MIGRATION 20261221110000 REFUSED%', left((t)::text, 900)));
-  -- the rollback (the committed statements put back first: a mutation unit leaves its own in place)
-  t := pg_temp.run((SELECT v FROM pg_temp.t_sql WHERE k = 'fix') || (SELECT v FROM pg_temp.t_sql WHERE k = 'rb:M_rb_one_char'));
   res := res || jsonb_build_object('C_rb_runs', pg_temp.pass(t = 'ok', left((t)::text, 900)));
   res := res || jsonb_build_object('C_rb_restored', pg_temp.pass(pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register') AND pg_temp.f2_fp('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:writer') AND pg_temp.f2_fp('public.cloud_tombstone(uuid,uuid,text,uuid[])') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:tombstone') AND pg_temp.f2_fp('public.get_my_cloud_autosave_state()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:state') AND pg_temp.f2_fp('public._cloud_message_file_text_clear()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:text_clear') AND pg_catalog.to_regprocedure('public._cloud_files_gate(uuid,uuid)') IS NULL AND pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)') IS NULL AND pg_temp.f2_trig() = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'trig') #>> '{}' AND NOT (pg_temp.f2_live() ->> 'meta_check')::boolean AND NOT pg_temp.f2_ledger('20261221110000'), left((jsonb_build_object('register', pg_temp.f2_fp('public.cloud_register_blob(uuid,uuid,text,bigint,text)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:register'), 'writer', pg_temp.f2_fp('public.cloud_upsert_files(uuid,uuid,uuid,jsonb)') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:writer'), 'tombstone', pg_temp.f2_fp('public.cloud_tombstone(uuid,uuid,text,uuid[])') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:tombstone'), 'state', pg_temp.f2_fp('public.get_my_cloud_autosave_state()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:state'), 'text_clear', pg_temp.f2_fp('public._cloud_message_file_text_clear()') = (SELECT b.v FROM pg_temp.t_f2 b WHERE b.k = 'fp:text_clear'), 'gone', pg_catalog.to_regprocedure('public._cloud_files_gate(uuid,uuid)') IS NULL AND pg_catalog.to_regprocedure('public._cloud_files_quota(uuid,text,bigint)') IS NULL, 'trig', pg_temp.f2_trig()))::text, 900)));
   RETURN res;
@@ -2543,7 +2445,7 @@ DECLARE res jsonb := '{}'; base jsonb := '{}'; um jsonb := '{}'; meta jsonb; mai
   t0 timestamptz;
 BEGIN
   SELECT v INTO started FROM pg_temp.t_probe WHERE k = 't_start';
-  meta := jsonb_build_object('call', 'c4', 'migration_md5', '224f3091323f88d1f287b0a41bf14022', 'rollback_md5', 'd009da8790475e1041274091e020c1f8',
+  meta := jsonb_build_object('call', 'c4', 'migration_md5', '35bfbd8badea932430a9d7410ca10c59', 'rollback_md5', 'af5e41d165ca5fd7e20cc809b55d89ca',
     'live', (SELECT jsonb_object_agg(x.sig, (SELECT md5(p.prosrc) FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure(x.sig)))
                FROM unnest(ARRAY['public.cloud_register_blob(uuid,uuid,text,bigint,text)', 'public.cloud_upsert_files(uuid,uuid,uuid,jsonb)', 'public.cloud_tombstone(uuid,uuid,text,uuid[])', 'public.get_my_cloud_autosave_state()', 'public._cloud_message_file_text_clear()', 'public._cloud_todo_purge_deal(uuid,uuid)']) x(sig)),
     'setup_ms', round(((SELECT v FROM pg_temp.t_probe WHERE k = 't_fx0') - started) * 1000, 2),
@@ -2584,125 +2486,125 @@ BEGIN
     END;
     um := um || jsonb_build_object('clean', pg_temp.fl_ms(t0, clock_timestamp()));
   END IF;
-  -- unit M_meta_when_narrow
+  -- unit M_quota_per_file
   IF main_err IS NOT NULL THEN
-    res := res || jsonb_build_object('M_meta_when_narrow', 'NOT RUN: the base failed');
+    res := res || jsonb_build_object('M_quota_per_file', 'NOT RUN: the base failed');
   ELSIF extract(epoch FROM clock_timestamp()) - started > 38 THEN
-    res := res || jsonb_build_object('M_meta_when_narrow', 'SKIPPED: the call has run ' || round(extract(epoch FROM clock_timestamp()) - started, 1) || ' s');
+    res := res || jsonb_build_object('M_quota_per_file', 'SKIPPED: the call has run ' || round(extract(epoch FROM clock_timestamp()) - started, 1) || ' s');
   ELSE
     t0 := clock_timestamp();
     BEGIN
-      RAISE NOTICE 'MUTATION APPLIED M_meta_when_narrow';
-      r := pg_temp.u_m_meta_when_narrow_a();
+      RAISE NOTICE 'MUTATION APPLIED M_quota_per_file';
+      r := pg_temp.u_m_quota_per_file_a();
       IF r ->> 'T_applied' = 'PASS' THEN
         -- triggers off: the metadata CHECK attempts
         SET LOCAL session_replication_role = replica;
         INSERT INTO pg_temp.t_f2 (k, v) VALUES ('meta_off', pg_temp.f2_meta_off()) ON CONFLICT (k) DO UPDATE SET v = excluded.v;
         SET LOCAL session_replication_role = origin;
-        r := r || pg_temp.u_m_meta_when_narrow_b();
+        r := r || pg_temp.u_m_quota_per_file_b();
       END IF;
-      res := res || jsonb_build_object('M_meta_when_narrow', r);
+      res := res || jsonb_build_object('M_quota_per_file', r);
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
-      IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('M_meta_when_narrow', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+      IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('M_quota_per_file', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
     END;
-    um := um || jsonb_build_object('M_meta_when_narrow', pg_temp.fl_ms(t0, clock_timestamp()));
+    um := um || jsonb_build_object('M_quota_per_file', pg_temp.fl_ms(t0, clock_timestamp()));
   END IF;
-  -- unit M_meta_fn_text_only
+  -- unit M_quota_uploaded_only
   IF main_err IS NOT NULL THEN
-    res := res || jsonb_build_object('M_meta_fn_text_only', 'NOT RUN: the base failed');
+    res := res || jsonb_build_object('M_quota_uploaded_only', 'NOT RUN: the base failed');
   ELSIF extract(epoch FROM clock_timestamp()) - started > 38 THEN
-    res := res || jsonb_build_object('M_meta_fn_text_only', 'SKIPPED: the call has run ' || round(extract(epoch FROM clock_timestamp()) - started, 1) || ' s');
+    res := res || jsonb_build_object('M_quota_uploaded_only', 'SKIPPED: the call has run ' || round(extract(epoch FROM clock_timestamp()) - started, 1) || ' s');
   ELSE
     t0 := clock_timestamp();
     BEGIN
-      RAISE NOTICE 'MUTATION APPLIED M_meta_fn_text_only';
-      r := pg_temp.u_m_meta_fn_text_only_a();
+      RAISE NOTICE 'MUTATION APPLIED M_quota_uploaded_only';
+      r := pg_temp.u_m_quota_uploaded_only_a();
       IF r ->> 'T_applied' = 'PASS' THEN
         -- triggers off: the metadata CHECK attempts
         SET LOCAL session_replication_role = replica;
         INSERT INTO pg_temp.t_f2 (k, v) VALUES ('meta_off', pg_temp.f2_meta_off()) ON CONFLICT (k) DO UPDATE SET v = excluded.v;
         SET LOCAL session_replication_role = origin;
-        r := r || pg_temp.u_m_meta_fn_text_only_b();
+        r := r || pg_temp.u_m_quota_uploaded_only_b();
       END IF;
-      res := res || jsonb_build_object('M_meta_fn_text_only', r);
+      res := res || jsonb_build_object('M_quota_uploaded_only', r);
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
-      IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('M_meta_fn_text_only', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+      IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('M_quota_uploaded_only', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
     END;
-    um := um || jsonb_build_object('M_meta_fn_text_only', pg_temp.fl_ms(t0, clock_timestamp()));
+    um := um || jsonb_build_object('M_quota_uploaded_only', pg_temp.fl_ms(t0, clock_timestamp()));
   END IF;
-  -- unit M_meta_check_omitted
+  -- unit M_quota_same_content_counted
   IF main_err IS NOT NULL THEN
-    res := res || jsonb_build_object('M_meta_check_omitted', 'NOT RUN: the base failed');
+    res := res || jsonb_build_object('M_quota_same_content_counted', 'NOT RUN: the base failed');
   ELSIF extract(epoch FROM clock_timestamp()) - started > 38 THEN
-    res := res || jsonb_build_object('M_meta_check_omitted', 'SKIPPED: the call has run ' || round(extract(epoch FROM clock_timestamp()) - started, 1) || ' s');
+    res := res || jsonb_build_object('M_quota_same_content_counted', 'SKIPPED: the call has run ' || round(extract(epoch FROM clock_timestamp()) - started, 1) || ' s');
   ELSE
     t0 := clock_timestamp();
     BEGIN
-      RAISE NOTICE 'MUTATION APPLIED M_meta_check_omitted';
-      r := pg_temp.u_m_meta_check_omitted_a();
+      RAISE NOTICE 'MUTATION APPLIED M_quota_same_content_counted';
+      r := pg_temp.u_m_quota_same_content_counted_a();
       IF r ->> 'T_applied' = 'PASS' THEN
         -- triggers off: the metadata CHECK attempts
         SET LOCAL session_replication_role = replica;
         INSERT INTO pg_temp.t_f2 (k, v) VALUES ('meta_off', pg_temp.f2_meta_off()) ON CONFLICT (k) DO UPDATE SET v = excluded.v;
         SET LOCAL session_replication_role = origin;
-        r := r || pg_temp.u_m_meta_check_omitted_b();
+        r := r || pg_temp.u_m_quota_same_content_counted_b();
       END IF;
-      res := res || jsonb_build_object('M_meta_check_omitted', r);
+      res := res || jsonb_build_object('M_quota_same_content_counted', r);
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
-      IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('M_meta_check_omitted', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+      IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('M_quota_same_content_counted', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
     END;
-    um := um || jsonb_build_object('M_meta_check_omitted', pg_temp.fl_ms(t0, clock_timestamp()));
+    um := um || jsonb_build_object('M_quota_same_content_counted', pg_temp.fl_ms(t0, clock_timestamp()));
   END IF;
-  -- unit M_purge_no_fence
+  -- unit M_quota_int4
   IF main_err IS NOT NULL THEN
-    res := res || jsonb_build_object('M_purge_no_fence', 'NOT RUN: the base failed');
+    res := res || jsonb_build_object('M_quota_int4', 'NOT RUN: the base failed');
   ELSIF extract(epoch FROM clock_timestamp()) - started > 38 THEN
-    res := res || jsonb_build_object('M_purge_no_fence', 'SKIPPED: the call has run ' || round(extract(epoch FROM clock_timestamp()) - started, 1) || ' s');
+    res := res || jsonb_build_object('M_quota_int4', 'SKIPPED: the call has run ' || round(extract(epoch FROM clock_timestamp()) - started, 1) || ' s');
   ELSE
     t0 := clock_timestamp();
     BEGIN
-      RAISE NOTICE 'MUTATION APPLIED M_purge_no_fence';
-      r := pg_temp.u_m_purge_no_fence_a();
+      RAISE NOTICE 'MUTATION APPLIED M_quota_int4';
+      r := pg_temp.u_m_quota_int4_a();
       IF r ->> 'T_applied' = 'PASS' THEN
         -- triggers off: the metadata CHECK attempts
         SET LOCAL session_replication_role = replica;
         INSERT INTO pg_temp.t_f2 (k, v) VALUES ('meta_off', pg_temp.f2_meta_off()) ON CONFLICT (k) DO UPDATE SET v = excluded.v;
         SET LOCAL session_replication_role = origin;
-        r := r || pg_temp.u_m_purge_no_fence_b();
+        r := r || pg_temp.u_m_quota_int4_b();
       END IF;
-      res := res || jsonb_build_object('M_purge_no_fence', r);
+      res := res || jsonb_build_object('M_quota_int4', r);
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
-      IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('M_purge_no_fence', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+      IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('M_quota_int4', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
     END;
-    um := um || jsonb_build_object('M_purge_no_fence', pg_temp.fl_ms(t0, clock_timestamp()));
+    um := um || jsonb_build_object('M_quota_int4', pg_temp.fl_ms(t0, clock_timestamp()));
   END IF;
-  -- unit M_rb_one_char
+  -- unit M_quota_removes
   IF main_err IS NOT NULL THEN
-    res := res || jsonb_build_object('M_rb_one_char', 'NOT RUN: the base failed');
+    res := res || jsonb_build_object('M_quota_removes', 'NOT RUN: the base failed');
   ELSIF extract(epoch FROM clock_timestamp()) - started > 38 THEN
-    res := res || jsonb_build_object('M_rb_one_char', 'SKIPPED: the call has run ' || round(extract(epoch FROM clock_timestamp()) - started, 1) || ' s');
+    res := res || jsonb_build_object('M_quota_removes', 'SKIPPED: the call has run ' || round(extract(epoch FROM clock_timestamp()) - started, 1) || ' s');
   ELSE
     t0 := clock_timestamp();
     BEGIN
-      RAISE NOTICE 'MUTATION APPLIED M_rb_one_char';
-      r := pg_temp.u_m_rb_one_char_a();
+      RAISE NOTICE 'MUTATION APPLIED M_quota_removes';
+      r := pg_temp.u_m_quota_removes_a();
       IF r ->> 'T_applied' = 'PASS' THEN
         -- triggers off: the metadata CHECK attempts
         SET LOCAL session_replication_role = replica;
         INSERT INTO pg_temp.t_f2 (k, v) VALUES ('meta_off', pg_temp.f2_meta_off()) ON CONFLICT (k) DO UPDATE SET v = excluded.v;
         SET LOCAL session_replication_role = origin;
-        r := r || pg_temp.u_m_rb_one_char_b();
+        r := r || pg_temp.u_m_quota_removes_b();
       END IF;
-      res := res || jsonb_build_object('M_rb_one_char', r);
+      res := res || jsonb_build_object('M_quota_removes', r);
       RAISE EXCEPTION 'undo-unit';
     EXCEPTION WHEN OTHERS THEN
-      IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('M_rb_one_char', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
+      IF SQLERRM <> 'undo-unit' THEN res := res || jsonb_build_object('M_quota_removes', 'ERROR ' || SQLSTATE || ' ' || left(SQLERRM, 300)); END IF;
     END;
-    um := um || jsonb_build_object('M_rb_one_char', pg_temp.fl_ms(t0, clock_timestamp()));
+    um := um || jsonb_build_object('M_quota_removes', pg_temp.fl_ms(t0, clock_timestamp()));
   END IF;
   BEGIN
     fin := jsonb_build_object('meta', meta || jsonb_build_object('unit_ms', um, 'total_s', round(extract(epoch FROM clock_timestamp()) - started, 3),

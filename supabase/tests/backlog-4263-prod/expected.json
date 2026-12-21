@@ -159,7 +159,7 @@
     },
     "20261221110000": {
       "file": "supabase/migrations/20261221110000_backlog_4275_file_writes.sql",
-      "file_md5": "224f3091323f88d1f287b0a41bf14022"
+      "file_md5": "35bfbd8badea932430a9d7410ca10c59"
     }
   },
   "labels": {
@@ -35650,7 +35650,7 @@
         "function _cloud_files_quota(uuid,text,bigint) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "d7f3e96aeaac9834c9a1c33c5b632fe1"
+          "want": "87c869ae8c7a17d045fca7416203edf8"
         },
         "function _cloud_files_quota(uuid,text,bigint) owner": {
           "label": "MUST HOLD",
@@ -35830,7 +35830,7 @@
         "function cloud_register_blob(uuid,uuid,text,bigint,text) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "e3420fc2c006cdb3a9847566fb6879ed"
+          "want": "743acdf63164a9b244a4474f7a39aec9"
         },
         "function cloud_register_blob(uuid,uuid,text,bigint,text) owner": {
           "label": "MUST HOLD",
@@ -35920,7 +35920,7 @@
         "function cloud_upsert_files(uuid,uuid,uuid,jsonb) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "d21f013b6cdfe4a1de4896980b464532"
+          "want": "90b176ce7123cb712a3b1f43fab5b8b7"
         },
         "function cloud_upsert_files(uuid,uuid,uuid,jsonb) owner": {
           "label": "MUST HOLD",
@@ -36010,7 +36010,7 @@
         "function cloud_tombstone(uuid,uuid,text,uuid[]) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "8e559b4122c6a657f4e48d8c05407156"
+          "want": "89767edb97bcdcd13839dc9adaef663a"
         },
         "function cloud_tombstone(uuid,uuid,text,uuid[]) owner": {
           "label": "MUST HOLD",
@@ -323500,7 +323500,7 @@
         "function cloud_upsert_files(uuid,uuid,uuid,jsonb) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "d21f013b6cdfe4a1de4896980b464532"
+          "want": "90b176ce7123cb712a3b1f43fab5b8b7"
         },
         "function cloud_upsert_files(uuid,uuid,uuid,jsonb) owner": {
           "label": "MUST HOLD",
@@ -323675,7 +323675,7 @@
         "function cloud_tombstone(uuid,uuid,text,uuid[]) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "8e559b4122c6a657f4e48d8c05407156"
+          "want": "89767edb97bcdcd13839dc9adaef663a"
         },
         "function cloud_tombstone(uuid,uuid,text,uuid[]) owner": {
           "label": "MUST HOLD",
@@ -326610,7 +326610,7 @@
         "function cloud_register_blob(uuid,uuid,text,bigint,text) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "e3420fc2c006cdb3a9847566fb6879ed"
+          "want": "743acdf63164a9b244a4474f7a39aec9"
         },
         "function cloud_register_blob(uuid,uuid,text,bigint,text) owner": {
           "label": "MUST HOLD",
@@ -335065,7 +335065,7 @@
         "function _cloud_files_quota(uuid,text,bigint) md5": {
           "label": "MUST HOLD",
           "kind": "function md5",
-          "want": "d7f3e96aeaac9834c9a1c33c5b632fe1"
+          "want": "87c869ae8c7a17d045fca7416203edf8"
         },
         "function _cloud_files_quota(uuid,text,bigint) owner": {
           "label": "MUST HOLD",
