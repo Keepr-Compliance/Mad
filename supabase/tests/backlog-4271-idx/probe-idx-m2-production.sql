@@ -53,6 +53,13 @@ BEGIN
        OR x_meta ->> 'index_def' IS NULL OR (x_meta ->> 'sort_at_not_null')::boolean IS NOT TRUE OR (x_meta ->> 'copies_absent')::boolean IS NOT TRUE THEN
       RAISE EXCEPTION 'REFUSED: the database is not at the state after 20261220130000, or an idxprobe4271 table exists';
     END IF;
+    IF current_setting('lock_timeout') IS DISTINCT FROM '3s' OR current_setting('statement_timeout') IS DISTINCT FROM '45s' THEN
+      RAISE EXCEPTION 'REFUSED: lock_timeout is % and statement_timeout is %, not 3s and 45s', current_setting('lock_timeout'), current_setting('statement_timeout');
+    END IF;
+    SET LOCAL max_parallel_maintenance_workers = 0;
+    SET LOCAL maintenance_work_mem = '32MB';
+    x_meta := x_meta || jsonb_build_object('settings_forced', jsonb_build_object('max_parallel_maintenance_workers',
+      current_setting('max_parallel_maintenance_workers'), 'maintenance_work_mem', current_setting('maintenance_work_mem')));
     -- ---------------------------------------------------------------- the copies: created here, loaded with the real rows
     x_t := clock_timestamp();
     EXECUTE $cc1$CREATE TABLE public.idxprobe4271_links (LIKE public.cloud_message_links INCLUDING DEFAULTS)$cc1$;
@@ -179,7 +186,7 @@ $cw2$;
         x_prev_n := x_nl;
         x_prev_ms := x_win;
       END IF;
-      -- outside the measured window: the recount's plan, the copy's shape, ANALYZE, the reader's page 1
+      -- outside the measured window: the recount's plan before and after ANALYZE, the copy's shape, the reader's page 1
       EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) ' || x_q INTO x_pt;
       x_plan := x_pt::jsonb;
       x_s := x_s || jsonb_build_object('recount_plan', jsonb_build_object('nodes', (SELECT jsonb_agg(DISTINCT v.x) FROM jsonb_path_query(x_plan, 'strict $.**."Node Type"') v(x)),
@@ -195,6 +202,12 @@ $cw2$;
       EXECUTE $can$ANALYZE public.idxprobe4271_links$can$;
       EXECUTE $cam$ANALYZE public.idxprobe4271_msgs$cam$;
       x_s := x_s || jsonb_build_object('analyze_ms', round((extract(epoch FROM (clock_timestamp() - x_t)) * 1000)::numeric, 1));
+      EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) ' || x_q INTO x_pt;
+      x_plan := x_pt::jsonb;
+      x_s := x_s || jsonb_build_object('recount_plan_analyzed', jsonb_build_object('nodes', (SELECT jsonb_agg(DISTINCT v.x) FROM jsonb_path_query(x_plan, 'strict $.**."Node Type"') v(x)),
+          'indexes', (SELECT coalesce(jsonb_agg(DISTINCT v.x), '[]'::jsonb) FROM jsonb_path_query(x_plan, 'strict $.**."Index Name"') v(x)),
+          'exec_ms', x_plan -> 0 -> 'Execution Time', 'rows', x_plan -> 0 -> 'Plan' -> 'Actual Rows',
+          'hit', x_plan -> 0 -> 'Plan' -> 'Shared Hit Blocks', 'read', x_plan -> 0 -> 'Plan' -> 'Shared Read Blocks'));
       SELECT l.cloud_deal_id INTO x_deal FROM public.idxprobe4271_links l WHERE l.owner_user_id = md5('fx4271idx:owner')::uuid AND l.removed_at IS NULL
        GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1;
       IF x_deal IS NOT NULL THEN
@@ -269,7 +282,7 @@ $cw2$;
         x_prev_n := x_nl;
         x_prev_ms := x_win;
       END IF;
-      -- outside the measured window: the recount's plan, the copy's shape, ANALYZE, the reader's page 1
+      -- outside the measured window: the recount's plan before and after ANALYZE, the copy's shape, the reader's page 1
       EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) ' || x_q INTO x_pt;
       x_plan := x_pt::jsonb;
       x_s := x_s || jsonb_build_object('recount_plan', jsonb_build_object('nodes', (SELECT jsonb_agg(DISTINCT v.x) FROM jsonb_path_query(x_plan, 'strict $.**."Node Type"') v(x)),
@@ -285,6 +298,12 @@ $cw2$;
       EXECUTE $can$ANALYZE public.idxprobe4271_links$can$;
       EXECUTE $cam$ANALYZE public.idxprobe4271_msgs$cam$;
       x_s := x_s || jsonb_build_object('analyze_ms', round((extract(epoch FROM (clock_timestamp() - x_t)) * 1000)::numeric, 1));
+      EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) ' || x_q INTO x_pt;
+      x_plan := x_pt::jsonb;
+      x_s := x_s || jsonb_build_object('recount_plan_analyzed', jsonb_build_object('nodes', (SELECT jsonb_agg(DISTINCT v.x) FROM jsonb_path_query(x_plan, 'strict $.**."Node Type"') v(x)),
+          'indexes', (SELECT coalesce(jsonb_agg(DISTINCT v.x), '[]'::jsonb) FROM jsonb_path_query(x_plan, 'strict $.**."Index Name"') v(x)),
+          'exec_ms', x_plan -> 0 -> 'Execution Time', 'rows', x_plan -> 0 -> 'Plan' -> 'Actual Rows',
+          'hit', x_plan -> 0 -> 'Plan' -> 'Shared Hit Blocks', 'read', x_plan -> 0 -> 'Plan' -> 'Shared Read Blocks'));
       SELECT l.cloud_deal_id INTO x_deal FROM public.idxprobe4271_links l WHERE l.owner_user_id = md5('fx4271idx:owner')::uuid AND l.removed_at IS NULL
        GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1;
       IF x_deal IS NOT NULL THEN

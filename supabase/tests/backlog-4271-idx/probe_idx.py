@@ -47,9 +47,16 @@ TEST_MARKER = '53a385187695375e2e8695625a20a77a'    # backlog-4271-sw/gen.py TES
 
 md5 = lambda s: hashlib.md5(s.encode('utf-8')).hexdigest()
 
-CALLS = ['s0', 'm1', 'm2']
-PATHS = {'s0': f'{REL}/probe-idx-s0-structure.sql', 'm1': f'{REL}/probe-idx-m1-small.sql', 'm2': f'{REL}/probe-idx-m2-production.sql'}
-EXPECTED_S = {'s0': '2 to 6', 'm1': '4 to 12', 'm2': '6 to 18'}
+CALLS = ['s0', 'm1', 'm2', 'b1', 'b2']
+PATHS = {'s0': f'{REL}/probe-idx-s0-structure.sql', 'm1': f'{REL}/probe-idx-m1-small.sql', 'm2': f'{REL}/probe-idx-m2-production.sql',
+         'b1': f'{REL}/probe-idx-b1-backfill-30k.sql', 'b2': f'{REL}/probe-idx-b2-backfill-60k.sql'}
+EXPECTED_S = {'s0': '2 to 6', 'm1': '4 to 12', 'm2': '6 to 18', 'b1': '5 to 12', 'b2': '9 to 22'}
+BACKFILL_CALLS = ('b1', 'b2')
+FILLFACTOR = 84            # backfill copies: 26 links a page, about production's 5,966 pages at 153,386 (25.7 a page)
+PROD_LINK_PAGES = 5966     # production links heap pages (card / SR row 1e95cb8d)
+PROD_MWM = '32MB'          # production maintenance_work_mem; max_parallel_maintenance_workers 1 (card): a serial build
+BF_BPR = 760               # backfill stages: bytes per link the size guard adds for the UPDATE and the indexes (heap copy, 5 indexes, growth)
+BF_US = 160                # backfill stages: microseconds per link the time guard adds for the index builds and the UPDATE
 MARK = 'IDX-ANSWER'
 UNDO = 'IDXPROBE-UNDO'
 TIMEOUT = '45s'
@@ -60,8 +67,11 @@ STAGES = {
     's0': [('real', '0', False), ('real+2000', 'x_copied + 2000', False)],
     'm1': [('real', '0', False), ('20k', '20000', False), ('40k', '40000', False), ('80k', '80000', False)],
     'm2': [('153k', str(PROD_LINKS), False), ('153k-repeat', str(PROD_LINKS), True)],   # a 120k window would add 6.6 MiB: no room
+    # 20261220120000's backfill: 153,386 does not fit (about 1,140 bytes a link with the UPDATE and the indexes); its own calls
+    'b1': [('bf30k', '30000', False)],
+    'b2': [('bf60k', '60000', False)],
 }
-REAL_RUN = {'s0': True, 'm1': True, 'm2': False}
+REAL_RUN = {'s0': True, 'm1': True, 'm2': False, 'b1': False, 'b2': False}
 CHUNK = 25000              # synthetic links added per grow step (one guard decision each)
 CAP_BYTES = 250 * 1048576  # the hard limit on the database size
 MARGIN_BYTES = 4 * 1048576
@@ -168,6 +178,32 @@ for c in CHUNKS:
     CHUNK_LINES.append(MIG.count('\n', 0, _off + lead) + 1)
     _off += len(c)
 
+# ------------------------------------------------------------------------------------------------ 20261220120000
+BF_REL = 'supabase/migrations/20261220120000_backlog_4271_link_sort_key_backfill.sql'
+BF_MD5 = '43275f40be99ac441fd35d4c263dda1d'
+BF = open(os.path.join(REPO, BF_REL), encoding='utf-8').read()
+assert md5(BF) == BF_MD5, ('migration 20261220120000 drifted', md5(BF))
+_BFL = BF.split('\n')
+# its DO block's three statements that grow with the table (lines 41, 42-44, 46-49); the rest of the block reads the catalog
+BF_SRC = {'bq1': '\n'.join(_BFL[40:41]) + '\n', 'bq2': '\n'.join(_BFL[41:44]) + '\n', 'bq3': '\n'.join(_BFL[45:49]) + '\n'}
+BF_LINES = {'bq1': '41', 'bq2': '42-44', 'bq3': '46-49'}
+assert BF_SRC['bq1'].startswith('  SELECT count(*), count(*) FILTER (WHERE l.sort_at IS NULL) INTO n_rows, n_null_before')
+assert BF_SRC['bq2'].startswith('  UPDATE public.cloud_message_links l SET sort_at = ') and '/*BACKFILL:null_only*/' in BF_SRC['bq2']
+assert BF_SRC['bq3'].startswith('  SELECT count(*) FILTER (WHERE l.sort_at IS NULL),') and BF_SRC['bq3'].rstrip().endswith('l.cloud_message_id;')
+assert all(BF.count(v) == 1 for v in BF_SRC.values())
+BF_INTO = {'bq1': ' INTO n_rows, n_null_before', 'bq2': None, 'bq3': '    INTO n_null_after, n_mismatch\n'}
+
+
+def bf_copy(tag):
+    """the statement as the copy runs it: its INTO clause taken out (EXECUTE ... INTO takes the values), the two table
+    names changed; each change exactly once"""
+    s = BF_SRC[tag]
+    if BF_INTO[tag]:
+        assert s.count(BF_INTO[tag]) == 1
+        s = s.replace(BF_INTO[tag], '')
+    return rename(s, [(REAL_L, COPY_L)] + ([(REAL_M, COPY_M)] if tag != 'bq1' else []))
+
+
 # the pre-check's lines that record the reader's settings for the post-check (run before the lock, as in 130000)
 META = MIG[MIG.index("  SELECT jsonb_build_object('proconfig'"):MIG.index("PERFORM set_config('keepr.m20261220130000_pre', meta::text, true);\n")
            + len("PERFORM set_config('keepr.m20261220130000_pre', meta::text, true);\n")]
@@ -252,7 +288,20 @@ def manifest(call):
                 m[f'm{i}'] = ('mig', c)
         m['rrc'] = ('recount_real', RECOUNT)
         m['rrq'] = ('reader_real', READER_Q)
-    m['cc1'] = ('probe', f'CREATE TABLE {COPY_L} (LIKE {REAL_L} INCLUDING DEFAULTS)')
+    if call in BACKFILL_CALLS:
+        m['cc1'] = ('probe', f'CREATE TABLE {COPY_L} (LIKE {REAL_L} INCLUDING DEFAULTS) WITH (fillfactor = {FILLFACTOR})')
+        m['cbn'] = ('probe', f'ALTER TABLE {COPY_L} ALTER COLUMN sort_at DROP NOT NULL')
+        # the indexes production's links table has before 130000 (20261203100000:125-132; none on sort_at), so the
+        # UPDATE pays the same index upkeep (no HOT where a page has no room)
+        m['cbi1'] = ('probe', f'ALTER TABLE {COPY_L} ADD PRIMARY KEY (id)')
+        m['cbi2'] = ('probe', f'CREATE UNIQUE INDEX idxprobe4271_links_uq ON {COPY_L} (cloud_message_id, cloud_deal_id)')
+        m['cbi3'] = ('probe', f'CREATE INDEX idxprobe4271_links_deal_idx ON {COPY_L} (cloud_deal_id, cloud_message_id)')
+        m['cbi4'] = ('probe', f'CREATE INDEX idxprobe4271_links_owner_idx ON {COPY_L} (owner_user_id)')
+        m['cbi5'] = ('probe', f'CREATE INDEX idxprobe4271_links_removed_idx ON {COPY_L} (removed_at) WHERE removed_at IS NOT NULL')
+        for k in BF_SRC:
+            m[k] = ('backfill', bf_copy(k))
+    else:
+        m['cc1'] = ('probe', f'CREATE TABLE {COPY_L} (LIKE {REAL_L} INCLUDING DEFAULTS)')
     m['cc2'] = ('probe', f'CREATE TABLE {COPY_M} (LIKE {REAL_M} INCLUDING DEFAULTS)')
     m['cc3'] = ('probe', f'ALTER TABLE {COPY_M} ADD PRIMARY KEY (id)')
     m['cu1'] = ('probe', f'DROP INDEX IF EXISTS public.{COPY_IDX}')
@@ -295,7 +344,7 @@ def hash01(expr):
     return f"(('x' || substr(md5({expr}), 1, 8))::bit(32)::bigint::float8 / 4294967296.0)"
 
 
-def grow_sql():
+def grow_sql(null_sort=False):
     """add x_k synthetic links (numbers x_syn+1 .. x_syn+x_k) and the messages they need; hash order"""
     wb = lambda p: f"(width_bucket({hash01(chr(39) + 'fx4271idx:d:' + chr(39) + ' || a.g || ' + chr(39) + ':' + p + chr(39))}, {thresholds()}) + 1)"
     msgs = f"""      IF x_need > x_gm THEN
@@ -318,14 +367,14 @@ def grow_sql():
 """
     links = f"""      -- links: link j belongs to message (j - 1) * 5 / 13 + 1 (2.6 links per message, as production's 153,386 / 59,327);
       -- its deal is the weighted pick of its message and position, moved past a sibling's deal (never two links of one
-      -- message to one deal); sort_at is its message's key, as the writer sets it; one in 7,500 removed; hash order
+      -- message to one deal); sort_at {'NULL, as a link written before 20261220110000' if null_sort else "is its message's key, as the writer sets it"}; one in 7,500 removed; hash order
       INSERT INTO {COPY_L} (id, owner_user_id, cloud_message_id, cloud_deal_id, local_link_id, link_source, link_confidence,
                               match_reason, linked_at, link_origin, link_state, hidden_from_export, content_hash, version, origin,
                               created_at, updated_at, removed_at, sort_at)
       SELECT md5('fx4271idx:l:' || c.j)::uuid, m.owner_user_id, m.id, md5('fx4271idx:deal:' || CASE c.pos WHEN 0 THEN c.d0 WHEN 1 THEN c.d1 ELSE c.d2 END)::uuid,
              'fx4271idx-l-' || c.j, 'auto', 0.9, 'address', m.created_at, 'link', CASE WHEN c.j % 20 = 0 THEN 'needs_review' ELSE 'linked' END, false,
              md5('fx4271idx:a:' || c.j) || md5('fx4271idx:b:' || c.j), 1, 'desktop', m.created_at, m.created_at,
-             CASE WHEN c.j % 7500 = 0 THEN m.created_at END, coalesce(m.sent_at, m.received_at, m.created_at)
+             CASE WHEN c.j % 7500 = 0 THEN m.created_at END, {'NULL::timestamptz' if null_sort else 'coalesce(m.sent_at, m.received_at, m.created_at)'}
         FROM (SELECT b.j, b.g, b.pos, b.d0, b.d1,
                      CASE WHEN (CASE WHEN b.b2 IN (b.d0, b.d1) THEN b.b2 % 21 + 1 ELSE b.b2 END) IN (b.d0, b.d1)
                           THEN (CASE WHEN b.b2 IN (b.d0, b.d1) THEN b.b2 % 21 + 1 ELSE b.b2 END) % 21 + 1
@@ -418,46 +467,9 @@ def real_run(call):
 """
 
 
-def stage_sql(call, label, target, repeat):
-    msgs, links = grow_sql()
-    grow = '' if repeat else f"""    WHILE x_nl < {target} LOOP
-      x_k := least({CHUNK}, {target} - x_nl);
-      x_db := pg_catalog.pg_database_size(current_database());
-      x_pred_b := x_db + x_k * x_bpl + (x_nl + x_k) * {IDX_BPR};
-      x_pred_ms := x_k * x_upl / 1000.0 + coalesce(x_prev_ms * power((x_nl + x_k)::numeric / greatest(x_prev_n, 1), {EXPONENT_GUARD}),
-                                                      (x_nl + x_k) * {WIN_US} / 1000.0 + 300);
-      IF x_pred_b > {CAP_BYTES - MARGIN_BYTES} THEN
-        x_g := x_g || jsonb_build_object('stop', 'size', 'at', x_nl, 'db_bytes', x_db, 'pred_bytes', round(x_pred_b));
-        EXIT;
-      END IF;
-      IF extract(epoch FROM (clock_timestamp() - x_started)) * 1000 + x_pred_ms + {RESERVE_MS} > {LIMIT_MS} THEN
-        x_g := x_g || jsonb_build_object('stop', 'time', 'at', x_nl, 'pred_ms', round(x_pred_ms));
-        EXIT;
-      END IF;
-      x_need := ((x_syn + x_k - 1) * 5) / 13 + 1;
-      x_t := clock_timestamp();
-{msgs}{links}      GET DIAGNOSTICS x_n = ROW_COUNT;
-      IF x_n <> x_k THEN
-        RAISE EXCEPTION 'grow wrote % links, expected %', x_n, x_k;
-      END IF;
-      x_syn := x_syn + x_k;
-      x_nl := x_nl + x_k;
-      x_upl := greatest(extract(epoch FROM (clock_timestamp() - x_t)) * 1000000 / x_k, 1);
-      x_bpl := greatest((pg_catalog.pg_database_size(current_database()) - x_db)::numeric / x_k, 100);
-      x_g := x_g || jsonb_build_object('added', x_k, 'ms', {ms('x_t')}, 'us_per_link', round(x_upl, 1), 'bytes_per_link', round(x_bpl));
-    END LOOP;
-"""
-    return f"""    -- ---------------------------------------------------------------- stage {label}{' (the window again, no growth)' if repeat else f': the copy grown to {target} links'}
-    x_s := jsonb_build_object('label', '{label}', 'repeat', {str(repeat).lower()}); x_g := '[]'; x_a := clock_timestamp();
-{grow}    x_s := x_s || jsonb_build_object('grow', x_g, 'grow_ms', {ms('x_a')}, 'links', x_nl, 'synthetic_links', x_syn, 'synthetic_messages', x_gm);
-    x_pred_ms := coalesce(x_prev_ms * power(x_nl::numeric / greatest(x_prev_n, 1), {EXPONENT_GUARD}), x_nl * {WIN_US} / 1000.0 + 300);
-    x_db := pg_catalog.pg_database_size(current_database());
-    IF extract(epoch FROM (clock_timestamp() - x_started)) * 1000 + x_pred_ms + {RESERVE_MS} > {LIMIT_MS} THEN
-      x_s := x_s || jsonb_build_object('skipped', true, 'why', 'time', 'pred_ms', round(x_pred_ms));
-    ELSIF x_db + x_nl * {IDX_BPR} > {CAP_BYTES - MARGIN_BYTES} THEN
-      x_s := x_s || jsonb_build_object('skipped', true, 'why', 'size', 'db_bytes', x_db, 'pred_bytes', x_db + x_nl * {IDX_BPR});
-    ELSE
-      -- the state before 130000 on the copy (index absent, sort_at nullable), then the three statements that grow with
+def window_sql(call):
+    """the 130000 window on the copy (the state before 130000, then the three timed statements) and the reads after it"""
+    return f"""      -- the state before 130000 on the copy (index absent, sort_at nullable), then the three statements that grow with
       -- the table, timed; their text is the migration's with the table and index names changed
       x_t := clock_timestamp();
       EXECUTE {lit(call, 'cu1')};
@@ -488,7 +500,7 @@ def stage_sql(call, label, target, repeat):
         x_prev_n := x_nl;
         x_prev_ms := x_win;
       END IF;
-      -- outside the measured window: the recount's plan, the copy's shape, ANALYZE, the reader's page 1
+      -- outside the measured window: the recount's plan before and after ANALYZE, the copy's shape, the reader's page 1
       EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) ' || x_q INTO x_pt;
       x_plan := x_pt::jsonb;
       x_s := x_s || jsonb_build_object('recount_plan', {plan_summary('x_plan')},
@@ -501,6 +513,9 @@ def stage_sql(call, label, target, repeat):
       EXECUTE {lit(call, 'can')};
       EXECUTE {lit(call, 'cam')};
       x_s := x_s || jsonb_build_object('analyze_ms', {ms('x_t')});
+      EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) ' || x_q INTO x_pt;
+      x_plan := x_pt::jsonb;
+      x_s := x_s || jsonb_build_object('recount_plan_analyzed', {plan_summary('x_plan')});
       SELECT l.cloud_deal_id INTO x_deal FROM {COPY_L} l WHERE l.owner_user_id = {SYN_OWNER} AND l.removed_at IS NULL
        GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1;
       IF x_deal IS NOT NULL THEN
@@ -509,7 +524,105 @@ def stage_sql(call, label, target, repeat):
         x_plan := x_pt::jsonb;
         x_s := x_s || jsonb_build_object('reader', {plan_summary('x_plan')});
       END IF;
+"""
+
+
+def grow_loop(call, target, bf):
+    msgs, links = grow_sql(null_sort=bf)
+    extra_b = f' + (x_nl + x_k) * {BF_BPR}' if bf else ''
+    extra_ms = f' + (x_nl + x_k) * {BF_US} / 1000.0' if bf else ''
+    return f"""    WHILE x_nl < {target} LOOP
+      x_k := least({CHUNK}, {target} - x_nl);
+      x_db := pg_catalog.pg_database_size(current_database());
+      x_pred_b := x_db + x_k * x_bpl + (x_nl + x_k) * {IDX_BPR}{extra_b};
+      x_pred_ms := x_k * x_upl / 1000.0 + coalesce(x_prev_ms * power((x_nl + x_k)::numeric / greatest(x_prev_n, 1), {EXPONENT_GUARD}),
+                                                      (x_nl + x_k) * {WIN_US} / 1000.0 + 300){extra_ms};
+      IF x_pred_b > {CAP_BYTES - MARGIN_BYTES} THEN
+        x_g := x_g || jsonb_build_object('stop', 'size', 'at', x_nl, 'db_bytes', x_db, 'pred_bytes', round(x_pred_b));
+        EXIT;
+      END IF;
+      IF extract(epoch FROM (clock_timestamp() - x_started)) * 1000 + x_pred_ms + {RESERVE_MS} > {LIMIT_MS} THEN
+        x_g := x_g || jsonb_build_object('stop', 'time', 'at', x_nl, 'pred_ms', round(x_pred_ms));
+        EXIT;
+      END IF;
+      x_need := ((x_syn + x_k - 1) * 5) / 13 + 1;
+      x_t := clock_timestamp();
+{msgs}{links}      GET DIAGNOSTICS x_n = ROW_COUNT;
+      IF x_n <> x_k THEN
+        RAISE EXCEPTION 'grow wrote % links, expected %', x_n, x_k;
+      END IF;
+      x_syn := x_syn + x_k;
+      x_nl := x_nl + x_k;
+      x_upl := greatest(extract(epoch FROM (clock_timestamp() - x_t)) * 1000000 / x_k, 1);
+      x_bpl := greatest((pg_catalog.pg_database_size(current_database()) - x_db)::numeric / x_k, 100);
+      x_g := x_g || jsonb_build_object('added', x_k, 'ms', {ms('x_t')}, 'us_per_link', round(x_upl, 1), 'bytes_per_link', round(x_bpl));
+    END LOOP;
+"""
+
+
+def backfill_sql(call):
+    """production's link indexes built on the copy, ANALYZE, then 120000's three statements timed (the UPDATE alone too)"""
+    return f"""    -- production's link indexes before 130000, built on the copy (timed: part of the fixture, not of the backfill)
+    x_t := clock_timestamp();
+    EXECUTE {lit(call, 'cbi1')};
+    EXECUTE {lit(call, 'cbi2')};
+    EXECUTE {lit(call, 'cbi3')};
+    EXECUTE {lit(call, 'cbi4')};
+    EXECUTE {lit(call, 'cbi5')};
+    x_s := x_s || jsonb_build_object('link_indexes_ms', {ms('x_t')});
+    x_t := clock_timestamp();
+    EXECUTE {lit(call, 'can')};
+    EXECUTE {lit(call, 'cam')};
+    x_s := x_s || jsonb_build_object('analyze_before_ms', {ms('x_t')});
+    x_pred_ms := x_nl * {BF_US} / 1000.0 + coalesce(x_prev_ms * power(x_nl::numeric / greatest(x_prev_n, 1), {EXPONENT_GUARD}), x_nl * {WIN_US} / 1000.0 + 300);
+    IF extract(epoch FROM (clock_timestamp() - x_started)) * 1000 + x_pred_ms + {RESERVE_MS} > {LIMIT_MS} THEN
+      x_s := x_s || jsonb_build_object('backfill_skipped', true, 'why', 'time', 'pred_ms', round(x_pred_ms));
+    ELSE
+      -- 20261220120000 lines 41, 42-44 and 46-49 on the copy (names changed, INTO taken out); the time between them in the
+      -- migration is plpgsql assignments only
+      x_bf := pg_catalog.pg_stat_get_xact_tuples_updated('{COPY_L}'::regclass);
+      x_bh := pg_catalog.pg_stat_get_xact_tuples_hot_updated('{COPY_L}'::regclass);
+      x_s := x_s || jsonb_build_object('bf_heap_before', pg_catalog.pg_relation_size('{COPY_L}'), 'bf_indexes_before', pg_catalog.pg_indexes_size('{COPY_L}'),
+        'bf_db_before', pg_catalog.pg_database_size(current_database()));
+      x_w0 := pg_catalog.pg_current_wal_insert_lsn();
+      x_a := clock_timestamp();
+      x_t := clock_timestamp();
+      EXECUTE {lit(call, 'bq1')} INTO x_n, x_k;
+      x_s := x_s || jsonb_build_object('bf_count_ms', {ms('x_t')}, 'bf_rows', x_n, 'bf_null_before', x_k);
+      x_t := clock_timestamp();
+      EXECUTE {lit(call, 'bq2')};
+      GET DIAGNOSTICS x_n = ROW_COUNT;
+      x_s := x_s || jsonb_build_object('bf_update_ms', {ms('x_t')}, 'bf_updated', x_n,
+        'bf_update_wal_bytes', pg_catalog.pg_wal_lsn_diff(pg_catalog.pg_current_wal_insert_lsn(), x_w0));
+      x_t := clock_timestamp();
+      EXECUTE {lit(call, 'bq3')} INTO x_n, x_k;
+      x_s := x_s || jsonb_build_object('bf_check_ms', {ms('x_t')}, 'bf_null_after', x_n, 'bf_mismatched', x_k, 'bf_ms', {ms('x_a')},
+        'bf_wal_bytes', pg_catalog.pg_wal_lsn_diff(pg_catalog.pg_current_wal_insert_lsn(), x_w0),
+        'bf_heap_after', pg_catalog.pg_relation_size('{COPY_L}'), 'bf_indexes_after', pg_catalog.pg_indexes_size('{COPY_L}'),
+        'bf_db_after', pg_catalog.pg_database_size(current_database()),
+        'bf_tuples_updated', pg_catalog.pg_stat_get_xact_tuples_updated('{COPY_L}'::regclass) - x_bf,
+        'bf_hot_updated', pg_catalog.pg_stat_get_xact_tuples_hot_updated('{COPY_L}'::regclass) - x_bh);
     END IF;
+"""
+
+
+def stage_sql(call, label, target, repeat):
+    bf = call in BACKFILL_CALLS
+    grow = '' if repeat else grow_loop(call, target, bf)
+    what = (' (the window again, no growth)' if repeat else
+            f': the copy grown to {target} links with sort_at NULL, then 20261220120000, then the 130000 window on the bloated heap' if bf
+            else f': the copy grown to {target} links')
+    return f"""    -- ---------------------------------------------------------------- stage {label}{what}
+    x_s := jsonb_build_object('label', '{label}', 'repeat', {str(repeat).lower()}); x_g := '[]'; x_a := clock_timestamp();
+{grow}    x_s := x_s || jsonb_build_object('grow', x_g, 'grow_ms', {ms('x_a')}, 'links', x_nl, 'synthetic_links', x_syn, 'synthetic_messages', x_gm);
+{backfill_sql(call) if bf else ''}    x_pred_ms := coalesce(x_prev_ms * power(x_nl::numeric / greatest(x_prev_n, 1), {EXPONENT_GUARD}), x_nl * {WIN_US} / 1000.0 + 300);
+    x_db := pg_catalog.pg_database_size(current_database());
+    IF extract(epoch FROM (clock_timestamp() - x_started)) * 1000 + x_pred_ms + {RESERVE_MS} > {LIMIT_MS} THEN
+      x_s := x_s || jsonb_build_object('skipped', true, 'why', 'time', 'pred_ms', round(x_pred_ms));
+    ELSIF x_db + x_nl * {IDX_BPR} > {CAP_BYTES - MARGIN_BYTES} THEN
+      x_s := x_s || jsonb_build_object('skipped', true, 'why', 'size', 'db_bytes', x_db, 'pred_bytes', x_db + x_nl * {IDX_BPR});
+    ELSE
+{window_sql(call)}    END IF;
     x_st := x_st || jsonb_build_array(x_s);
 """
 
@@ -562,7 +675,7 @@ BEGIN
        OR x_meta ->> 'index_def' IS NULL OR (x_meta ->> 'sort_at_not_null')::boolean IS NOT TRUE OR (x_meta ->> 'copies_absent')::boolean IS NOT TRUE THEN
       RAISE EXCEPTION 'REFUSED: the database is not at the state after 20261220130000, or an idxprobe4271 table exists';
     END IF;
-{real_run(call) if REAL_RUN[call] else ''}    -- ---------------------------------------------------------------- the copies: created here, loaded with the real rows
+{TIMEOUT_REFUSAL}{FORCE_SERIAL}{real_run(call) if REAL_RUN[call] else ''}    -- ---------------------------------------------------------------- the copies: created here, loaded with the real rows
     x_t := clock_timestamp();
     EXECUTE {lit(call, 'cc1')};
     EXECUTE {lit(call, 'cc2')};
@@ -577,7 +690,7 @@ BEGIN
     END IF;
     x_copied := x_nl;
     EXECUTE {lit(call, 'cc3')};
-    x_ans := x_ans || jsonb_build_object('copy_load', jsonb_build_object('links', x_nl, 'real_rows_skipped_for_size', x_skip, 'ms', {ms('x_t')},
+{f"    EXECUTE {lit(call, 'cbn')};{chr(10)}" if call in BACKFILL_CALLS else ''}    x_ans := x_ans || jsonb_build_object('copy_load', jsonb_build_object('links', x_nl, 'real_rows_skipped_for_size', x_skip, 'ms', {ms('x_t')},
       'not_null_copied', (SELECT a.attnotnull FROM pg_catalog.pg_attribute a WHERE a.attrelid = '{COPY_L}'::regclass AND a.attname = 'sort_at' AND NOT a.attisdropped)));
 {stages}    x_ans := x_ans || jsonb_build_object('stages', x_st, 'writes', (SELECT coalesce(jsonb_object_agg(xs.schemaname::text || '.' || xs.relname::text,
         jsonb_build_object('ins', xs.n_tup_ins, 'upd', xs.n_tup_upd, 'del', xs.n_tup_del)), '{{}}'::jsonb)
@@ -600,7 +713,18 @@ $probe$;
 """
 
 
-STAGE_TAGS = {'cu1', 'cu2', 'cw1', 'cw2', 'cw3', 'can', 'cam', 'crq'}   # once per stage
+STAGE_TAGS = {'cu1', 'cu2', 'cw1', 'cw2', 'cw3', 'can', 'cam', 'crq'}   # once per stage (can, cam twice in a backfill stage)
+TIMEOUT_REFUSAL = f"""    IF current_setting('lock_timeout') IS DISTINCT FROM '3s' OR current_setting('statement_timeout') IS DISTINCT FROM '{TIMEOUT}' THEN
+      RAISE EXCEPTION 'REFUSED: lock_timeout is % and statement_timeout is %, not 3s and {TIMEOUT}', current_setting('lock_timeout'), current_setting('statement_timeout');
+    END IF;
+"""
+# production builds the index serially (maintenance_work_mem 32MB, one maintenance worker): the call builds serially too
+FORCE_SERIAL = f"""    SET LOCAL max_parallel_maintenance_workers = 0;
+    SET LOCAL maintenance_work_mem = '{PROD_MWM}';
+    x_meta := x_meta || jsonb_build_object('settings_forced', jsonb_build_object('max_parallel_maintenance_workers',
+      current_setting('max_parallel_maintenance_workers'), 'maintenance_work_mem', current_setting('maintenance_work_mem')));
+"""
+FORCE_LINES = ['SET LOCAL max_parallel_maintenance_workers = 0;', f"SET LOCAL maintenance_work_mem = '{PROD_MWM}';"]
 ANSWER_END = f"  RAISE EXCEPTION '{MARK} %', x_fin;\nEND\n$probe$;"
 
 
@@ -659,10 +783,14 @@ def static_problems(text, call):
                 back = f'<rename failed {e}>'
             if back != src or (k != 'recount' and MIG.count(back) != 1) or (k == 'recount' and CHUNKS[9].count(back) != 1):
                 bad.append(f'{call}: copy statement {k}: changing the names back does not give the migration\'s bytes')
+        if kind == 'backfill' and body != bf_copy(tag):
+            bad.append(f'{call}: backfill statement {tag} is not 20261220120000 lines {BF_LINES[tag]} with only the names changed and INTO taken out')
         if kind == 'meta' and (META not in body or MIG.count(META) != 1):
             bad.append(f'{call}: the pre-check settings lines are not the migration\'s')
     for tag in man:
         want_n = len(STAGES[call]) if tag in STAGE_TAGS else 1
+        if call in BACKFILL_CALLS and tag in ('can', 'cam'):
+            want_n = 2 * len(STAGES[call])
         if seen.get(tag) != want_n:
             bad.append(f'{call}: literal ${tag}$ appears {seen.get(tag, 0)} times, not {want_n}')
     if REAL_RUN[call]:
@@ -707,6 +835,14 @@ def static_problems(text, call):
         if REAL_RUN[call] and line.strip() in (f"EXECUTE '{ROLE_STMT['set_role']}';", f"EXECUTE '{ROLE_STMT['reset_role']}';"):
             continue
         bad.append(f'{call}: DDL or role switch outside the manifest: {line.strip()[:90]!r}')
+    mbo = own(text)[own(text).find('DO $probe$'):]
+    if mbo.count(TIMEOUT_REFUSAL) != 1:
+        bad.append(f'{call}: the refusal unless lock_timeout 3s and statement_timeout {TIMEOUT} is not in the main block once')
+    if mbo.count(FORCE_SERIAL) != 1:
+        bad.append(f'{call}: the serial-build SET LOCAL lines are not in the main block once')
+    for m in re.finditer(r'^\s*(SET|RESET)\b[^;]*;', mbo, re.M | re.I):
+        if m.group(0).strip() not in FORCE_LINES:
+            bad.append(f'{call}: a SET in the main block other than the serial-build lines: {m.group(0).strip()[:80]!r}')
     if re.search(r'pg_temp\.', mb):
         bad.append(f'{call}: the main block names a pg_temp object (it runs part of its time as mcp_reader)')
     return bad
@@ -803,11 +939,23 @@ def fit_exponent(pts):
     return b, (min(pair) if pair else b), (max(pair) if pair else b)
 
 
-def estimate(ans, prod_msgs_mib=None):
-    """lines: the lock estimate at production size"""
+def mem_bytes(v):
+    mm = re.match(r'^\s*(\d+)\s*(kB|MB|GB|TB)?\s*$', str(v or ''))
+    return None if not mm else int(mm.group(1)) * {'kB': 1024, 'MB': 1048576, 'GB': 1073741824, 'TB': 1099511627776, None: 8192}[mm.group(2)]
+
+
+def join_nodes(plan):
+    return sorted(x for x in ((plan or {}).get('nodes') or []) if 'Join' in str(x) or 'Nested Loop' in str(x))
+
+
+def estimate(ans, prod_msgs_mib=None, prod_links_pages=None):
+    """lines: the lock estimate at production size (copy windows of the calls without a backfill), then the same window
+    after the backfill's UPDATE (the backfill calls), then the production heap scaling"""
     lines = []
     pts, stg = [], []
     for c in CALLS:
+        if c in BACKFILL_CALLS:
+            continue
         for s in measured(ans.get(c) or {}):
             n = fnum(s.get('links'))
             if n:
@@ -864,8 +1012,64 @@ def estimate(ans, prod_msgs_mib=None):
         if prod_msgs_mib:
             rc = cp['recount'] * (prod_msgs_mib * 1048576 / mh)
             lines.append(f'  with production messages heap {prod_msgs_mib} MiB (recount scaled by heap size): {(base - cp["recount"] + rc + c_ms) / 1000:.2f} s')
+    total = base + c_ms
+    cpages = (lh or 0) / 8192
+    if prod_links_pages and cpages:
+        f_ = prod_links_pages / cpages
+        sc = (cp['notnull'] + cp['index']) * f_ + cp['recount'] + c_ms
+        lines.append(f'  with production links heap {prod_links_pages:,} pages (SET NOT NULL and CREATE INDEX scaled by {prod_links_pages:,} / {cpages:,.0f} copy pages '
+                     f'= x{f_:.2f}): {sc / 1000:.2f} s')
+    lines.append(f'  BAND x1.2-x2.0 (SR row 1e95cb8d: production heap shape, {PROD_LINK_PAGES:,} pages now and a fresh row version per link from '
+                 f'20261220120000, cold reads of about 49 MB links and 23 MB messages): {total * 1.2 / 1000:.2f}-{total * 2.0 / 1000:.2f} s')
+    # the window again after the backfill's UPDATE (bloated heap, no vacuum), from the backfill calls
+    after = [s for c in BACKFILL_CALLS for s in measured(ans.get(c) or {}) if fnum(s.get('links'))]
+    if after and b is not None:
+        n0, w0 = max(pts)
+        ratios = []
+        for s in after:
+            n = fnum(s.get('links'))
+            plain = w0 * (n / n0) ** b
+            ratios.append(sum(comps(s).values()) / plain if plain else None)
+        ratios = [r for r in ratios if r]
+        if ratios:
+            r_ = max(ratios)
+            lines.append(f'  AFTER THE BACKFILL (the order of sitting B: 120000, then 130000 on the bloated heap, no vacuum): window x{r_:.2f} of the plain '
+                         f'copy at the same size (backfill calls, {len(ratios)} size(s)): {(base * r_ + c_ms) / 1000:.2f} s, band {(base * r_ + c_ms) * 1.2 / 1000:.2f}-'
+                         f'{(base * r_ + c_ms) * 2.0 / 1000:.2f} s')
     lines.append('  not included: the wait to acquire the lock (up to lock_timeout 3 s), the ledger INSERT and the COMMIT (WAL flush; window WAL below)')
     return lines
+
+
+def backfill_estimate(ans):
+    """lines: 20261220120000's statement at production size, from the backfill calls"""
+    pts = []
+    for c in BACKFILL_CALLS:
+        for s in (ans.get(c) or {}).get('stages') or []:
+            if fnum(s.get('bf_ms')) is not None and fnum(s.get('bf_updated')):
+                pts.append((fnum(s.get('bf_updated')), s))
+    if not pts:
+        return ['BACKFILL ESTIMATE: no backfill measured']
+    pts.sort(key=lambda x: x[0])
+    n0, s0_ = pts[-1]
+    if len(pts) >= 2 and pts[-1][0] > pts[0][0]:
+        e = math.log(fnum(pts[-1][1]['bf_ms']) / fnum(pts[0][1]['bf_ms'])) / math.log(pts[-1][0] / pts[0][0])
+        how = f'exponent {e:.2f} from {int(pts[0][0]):,} and {int(n0):,} links'
+    else:
+        e, how = 1.0, f'one size ({int(n0):,} links), linear assumed'
+    f = (PROD_LINKS / n0) ** max(e, 1.0)
+    fl = PROD_LINKS / n0
+    bf = fnum(s0_['bf_ms']) * f
+    upd = fnum(s0_.get('bf_update_ms')) * f
+    wal = (fnum(s0_.get('bf_wal_bytes')) or 0) * fl
+    heap = ((fnum(s0_.get('bf_heap_after')) or 0) - (fnum(s0_.get('bf_heap_before')) or 0)) * fl
+    idx = ((fnum(s0_.get('bf_indexes_after')) or 0) - (fnum(s0_.get('bf_indexes_before')) or 0)) * fl
+    hot = (fnum(s0_.get('bf_hot_updated')) or 0) / max(fnum(s0_.get('bf_tuples_updated')) or 1, 1)
+    return [f'BACKFILL ESTIMATE (20261220120000, the DO block\'s three statements) at {PROD_LINKS:,} links (hot cache): {bf / 1000:.2f} s '
+            f'(linear {fnum(s0_["bf_ms"]) * fl / 1000:.2f} s); {how}; measured {fnum(s0_["bf_ms"]) / 1000:.2f} s at {int(n0):,} links',
+            f'  the UPDATE alone: {upd / 1000:.2f} s; WAL {wal / 1048576:.0f} MiB; links heap +{heap / 1048576:.0f} MiB; link indexes +{idx / 1048576:.0f} MiB; '
+            f'HOT {hot * 100:.0f}% of updated rows at fillfactor {FILLFACTOR}',
+            f'  BAND x1.2-x2.0 (cold pages, production heap shape): {bf * 1.2 / 1000:.2f}-{bf * 2.0 / 1000:.2f} s; plus the ledger INSERT and the COMMIT; '
+            f'the request also carries the pre-check catalog reads (milliseconds)']
 
 
 def breakdown(ans):
@@ -878,7 +1082,12 @@ def breakdown(ans):
         rl = m.get('real') or {}
         lines.append(f"{c}: {m.get('total_s')} s; server {m.get('server_version_num')}; real links {rl.get('links')} (deals {rl.get('deals')}, "
                      f"messages {rl.get('messages')}); db {round((fnum(m.get('db_bytes_start')) or 0) / 1048576, 1)} -> "
-                     f"{round((fnum(a.get('db_bytes_end')) or 0) / 1048576, 1)} MiB; settings {json.dumps(m.get('settings'), sort_keys=True)}")
+                     f"{round((fnum(a.get('db_bytes_end')) or 0) / 1048576, 1)} MiB; settings {json.dumps(m.get('settings'), sort_keys=True)}; "
+                     f"forced {json.dumps(m.get('settings_forced'), sort_keys=True)}")
+        st_ = m.get('settings') or {}
+        if (mem_bytes(st_.get('maintenance_work_mem')) or 0) >= 64 * 1048576 and str(st_.get('max_parallel_maintenance_workers')) not in ('0', 'None'):
+            lines.append(f"  NOTE {c}: the test database could build the index in parallel ({st_.get('max_parallel_maintenance_workers')} workers, "
+                         f"{st_.get('maintenance_work_mem')}); production builds serially ({PROD_MWM}, 1 worker); the call forced the serial path")
         r = a.get('real')
         if r:
             st = ', '.join(f"{x.get('kind')} {x.get('ms')}" for x in (r.get('statements') or []))
@@ -890,6 +1099,15 @@ def breakdown(ans):
             if s.get('skipped'):
                 lines.append(f"  {s.get('label')}: skipped ({s.get('why')}, predicted {s.get('pred_ms') or s.get('pred_bytes')}) at {s.get('links')} links{note}")
                 continue
+            if fnum(s.get('bf_ms')) is not None:
+                lines.append(f"  {s.get('label')} BACKFILL: {s.get('bf_updated')} links updated in {s.get('bf_ms')} ms (count {s.get('bf_count_ms')}, "
+                             f"UPDATE {s.get('bf_update_ms')}, check {s.get('bf_check_ms')}); WAL {round((fnum(s.get('bf_wal_bytes')) or 0) / 1048576, 1)} MiB; "
+                             f"heap {round((fnum(s.get('bf_heap_before')) or 0) / 1048576, 1)} -> {round((fnum(s.get('bf_heap_after')) or 0) / 1048576, 1)} MiB; "
+                             f"indexes {round((fnum(s.get('bf_indexes_before')) or 0) / 1048576, 1)} -> {round((fnum(s.get('bf_indexes_after')) or 0) / 1048576, 1)} MiB; "
+                             f"HOT {s.get('bf_hot_updated')} of {s.get('bf_tuples_updated')}")
+            jb, ja = join_nodes(s.get('recount_plan')), join_nodes(s.get('recount_plan_analyzed'))
+            if jb != ja:
+                lines.append(f"  {s.get('label')}: NOTE the recount's join changed after ANALYZE: {jb} -> {ja} (production runs 130000 with the stats it has)")
             rd = s.get('reader') or {}
             lines.append(f"  {s.get('label')}: {s.get('links')} links ({s.get('msgs')} messages, {s.get('deals')} deals, max deal {s.get('max_deal_links')}): "
                          f"window {s.get('window_ms')} ms = notnull {s.get('notnull_ms')} + index {s.get('index_ms')} + recount {s.get('recount_ms')}; "
@@ -909,8 +1127,13 @@ def problems(c, a):
     if m.get('reader_md5') not in (READER_NEW_MD5, None) or (m.get('reader_md5') is None and not m.get('reader7_md5')):
         bad.append(f"{c}: the 6-argument reader is {m.get('reader_md5')} (7-argument {m.get('reader7_md5')}): neither the 130000 body "
                    f"{READER_NEW_MD5} nor dropped by 20261221100000")
-    if not m.get('settings'):
+    st_ = m.get('settings') or {}
+    if not st_:
         bad.append(f'{c}: no settings')
+    elif st_.get('lock_timeout') != '3s' or st_.get('statement_timeout') != TIMEOUT:
+        bad.append(f"{c}: lock_timeout {st_.get('lock_timeout')} / statement_timeout {st_.get('statement_timeout')}, not 3s / {TIMEOUT}")
+    if not a.get('main_err') and m.get('settings_forced') != {'max_parallel_maintenance_workers': '0', 'maintenance_work_mem': PROD_MWM}:
+        bad.append(f"{c}: the serial index build was not forced: {m.get('settings_forced')}")
     if a.get('writes') is None:
         bad.append(f'{c}: no write list')
     for t in sorted(set((a.get('writes') or {}).keys()) - DB_WRITES):
@@ -976,10 +1199,23 @@ def problems(c, a):
         bad.append(f'm1: {len(big)} distinct sizes of 10,000 links or more measured, at least 2 needed (the growth stopped: see GROWTH STOPPED)')
     if c == 'm2' and not a.get('main_err') and not big:
         bad.append('m2: no size of 10,000 links or more measured')
+    if c in BACKFILL_CALLS and not a.get('main_err'):
+        for s in sts:
+            if fnum(s.get('bf_ms')) is None:
+                bad.append(f"{c} {s.get('label')}: the backfill was not measured ({s.get('why') or 'no bf_ms'})")
+                continue
+            n = fnum(s.get('links'))
+            if not (s.get('bf_rows') == n and s.get('bf_null_before') == n and s.get('bf_updated') == n and s.get('bf_null_after') == 0
+                    and s.get('bf_mismatched') == 0 and s.get('bf_tuples_updated') == n):
+                bad.append(f"{c} {s.get('label')}: the backfill did not fill every link once: rows {s.get('bf_rows')}, NULL before {s.get('bf_null_before')}, "
+                           f"updated {s.get('bf_updated')} ({s.get('bf_tuples_updated')} counted), NULL after {s.get('bf_null_after')}, mismatched {s.get('bf_mismatched')}")
+            for k in ('bf_update_ms', 'bf_wal_bytes', 'bf_heap_before', 'bf_heap_after'):
+                if fnum(s.get(k)) is None:
+                    bad.append(f"{c} {s.get('label')}: no {k}")
     return bad
 
 
-def judge(text, want=tuple(CALLS), prod_msgs_mib=None):
+def judge(text, want=tuple(CALLS), prod_msgs_mib=None, prod_links_pages=None):
     ans, errs = extract_all(text)
     bad = list(errs) if not ans else []
     for c in want:
@@ -993,7 +1229,9 @@ def judge(text, want=tuple(CALLS), prod_msgs_mib=None):
         p0 = problems('s0', ans['s0'])
         lines.append('s0: structure OK' if not p0 else 's0: STRUCTURE FAILED: ' + p0[0])
     if any(c in got for c in ('m1', 'm2')):
-        lines += estimate(got, prod_msgs_mib)
+        lines += estimate(got, prod_msgs_mib, prod_links_pages)
+    if any(c in got for c in BACKFILL_CALLS):
+        lines += backfill_estimate(got)
     return lines, bad
 
 
@@ -1006,13 +1244,16 @@ def planted():
              'recount_ms': round(w['recount'], 1), 'recount': 0, 'window_ms': round(sum(w.values()), 1), 'wal_bytes': n * 70,
              'blocks_fetched': n // 25, 'blocks_hit': n // 25, 'links_heap_bytes': n * 280, 'msgs_heap_bytes': n * 130, 'index_bytes': n * 55,
              'index_def': f'CREATE INDEX {COPY_IDX} ON public.idxprobe4271_links USING btree (cloud_deal_id, sort_at DESC, cloud_message_id DESC) WHERE (removed_at IS NULL)',
-             'db_bytes': 170 * 1048576, 'recount_plan': {'nodes': ['Aggregate', 'Hash Join'], 'indexes': []}, 'msgs': n * 5 // 13, 'links_live': n,
+             'db_bytes': 170 * 1048576, 'recount_plan': {'nodes': ['Aggregate', 'Hash Join'], 'indexes': []},
+             'recount_plan_analyzed': {'nodes': ['Aggregate', 'Hash Join'], 'indexes': []}, 'msgs': n * 5 // 13, 'links_live': n,
              'deals': 21, 'max_deal_links': n // 5, 'pairs_unique': True, 'sort_at_distinct': n // 3, 'analyze_ms': 30,
              'reader': {'nodes': ['Limit', 'Nested Loop', 'Index Scan'], 'indexes': [COPY_IDX, 'idxprobe4271_msgs_pkey'], 'exec_ms': 0.4, 'rows': 51, 'hit': 160, 'read': 0}}
         s.update(extra or {})
         return s
     meta = lambda c: {'call': c, 'probe': '4271-idx', 'server_version_num': 170004, 'total_s': 5.0,
-                      'settings': {'maintenance_work_mem': '64MB', 'max_parallel_maintenance_workers': '2', 'wal_level': 'logical'},
+                      'settings': {'maintenance_work_mem': '64MB', 'max_parallel_maintenance_workers': '2', 'wal_level': 'logical',
+                                   'lock_timeout': '3s', 'statement_timeout': TIMEOUT},
+                      'settings_forced': {'max_parallel_maintenance_workers': '0', 'maintenance_work_mem': PROD_MWM},
                       'ledger': ['20261220100000', '20261220110000', '20261220120000', '20261220130000', '20261221110000'],
                       'reader_md5': None, 'reader7_md5': 'e' * 32, 'index_def': WANT_REAL_IDX.replace('ON ', 'ON public.'), 'sort_at_not_null': True, 'copies_absent': True,
                       'real': {'links': 0, 'links_live': 0, 'messages': 0, 'deals': 0, 'links_heap_bytes': 0, 'messages_heap_bytes': 0, 'links_dead': 0},
@@ -1035,10 +1276,23 @@ def planted():
     m2 = {'meta': meta('m2'), 'main_err': None, 'copy_load': {'links': 0, 'real_rows_skipped_for_size': False, 'ms': 5, 'not_null_copied': True},
           'stages': [stage('153k', PROD_LINKS, PROD_LINKS), stage('153k-repeat', PROD_LINKS, PROD_LINKS)],
           'writes': writes, 'db_bytes_end': 233 * 1048576}
-    return {'s0': s0, 'm1': m1, 'm2': m2}
+    def bfs(label, n):
+        heap0 = n * 315
+        return stage(label, n, n, {'notnull': 0.0024 * n + 2, 'index': 0.006 * n + 5, 'recount': 0.0016 * n + 3}, {
+            'link_indexes_ms': n * 0.012, 'analyze_before_ms': 60, 'bf_heap_before': heap0, 'bf_indexes_before': n * 130, 'bf_db_before': 200 * 1048576,
+            'bf_count_ms': n * 0.004, 'bf_rows': n, 'bf_null_before': n, 'bf_update_ms': n * 0.11, 'bf_updated': n,
+            'bf_update_wal_bytes': n * 700, 'bf_check_ms': n * 0.006, 'bf_null_after': 0, 'bf_mismatched': 0, 'bf_ms': round(n * 0.12, 1),
+            'bf_wal_bytes': n * 720, 'bf_heap_after': heap0 * 2, 'bf_indexes_after': n * 300, 'bf_db_after': 230 * 1048576,
+            'bf_tuples_updated': n, 'bf_hot_updated': n // 8, 'links_heap_bytes': heap0 * 2})
+    b1 = {'meta': meta('b1'), 'main_err': None, 'copy_load': {'links': 0, 'real_rows_skipped_for_size': False, 'ms': 5, 'not_null_copied': True},
+          'stages': [bfs('bf30k', 30000)], 'writes': writes, 'db_bytes_end': 205 * 1048576}
+    b2 = {'meta': meta('b2'), 'main_err': None, 'copy_load': {'links': 0, 'real_rows_skipped_for_size': False, 'ms': 5, 'not_null_copied': True},
+          'stages': [bfs('bf60k', 60000)], 'writes': writes, 'db_bytes_end': 237 * 1048576}
+    return {'s0': s0, 'm1': m1, 'm2': m2, 'b1': b1, 'b2': b2}
 
 
-def guard_walk(call, real, grow_us=30.0, win_us=15.0, true_bpl=420.0, idx_bpl=58.0, db0=162 * 1048576, min_prev=None):
+def guard_walk(call, real, grow_us=30.0, win_us=15.0, true_bpl=420.0, idx_bpl=58.0, db0=169678515, min_prev=None,
+               bf_true_bpl=470.0, bf_us=120.0, bf_bytes=650.0):
     """the call's time and size guards replayed in Python (a mirror of stage_sql, kept beside it): what each stage would
     reach, at nominal rates, on a database holding `real` links. Returns [(label, links, skipped)]."""
     min_prev = MIN_PREV if min_prev is None else min_prev
@@ -1047,19 +1301,27 @@ def guard_walk(call, real, grow_us=30.0, win_us=15.0, true_bpl=420.0, idx_bpl=58
     db = db0 + real * true_bpl
     out = []
     pred_win = lambda n: prev_ms * (n / max(prev_n, 1)) ** EXPONENT_GUARD if prev_ms is not None else n * WIN_US / 1000.0 + 300
+    bfc = call in BACKFILL_CALLS
+    tb = bf_true_bpl if bfc else true_bpl
     for label, target, repeat in STAGES[call]:
         tgt = {'0': 0, 'x_copied + 2000': real + 2000}.get(target, None)
         tgt = int(target) if tgt is None else tgt
         while not repeat and nl < tgt:
             k = min(CHUNK, tgt - nl)
-            if db + k * bpl + (nl + k) * IDX_BPR > CAP_BYTES - MARGIN_BYTES:
+            if db + k * bpl + (nl + k) * (IDX_BPR + (BF_BPR if bfc else 0)) > CAP_BYTES - MARGIN_BYTES:
                 break
-            if elapsed + k * upl / 1000.0 + pred_win(nl + k) + RESERVE_MS > LIMIT_MS:
+            if elapsed + k * upl / 1000.0 + pred_win(nl + k) + (nl + k) * (BF_US if bfc else 0) / 1000.0 + RESERVE_MS > LIMIT_MS:
                 break
             elapsed += k * grow_us / 1000.0
-            db += k * true_bpl
+            db += k * tb
             nl += k
-            upl, bpl = grow_us, true_bpl
+            upl, bpl = grow_us, tb
+        if bfc:
+            if elapsed + nl * BF_US / 1000.0 + pred_win(nl) + RESERVE_MS > LIMIT_MS:
+                out.append((label + ' backfill', nl, True))
+            else:
+                elapsed += nl * bf_us / 1000.0 + 500
+                db += nl * bf_bytes
         if elapsed + pred_win(nl) + RESERVE_MS > LIMIT_MS or db + nl * IDX_BPR > CAP_BYTES - MARGIN_BYTES:
             out.append((label, nl, True))
             continue
@@ -1133,6 +1395,18 @@ def selftest(green_ok=False):
         ('m2 stopped by the size guard at 140,000: extrapolated, not a problem', m2_short, None, False, ['m2', 'stages', 1], 'EXTRAPOLATED from 140,000 links'),
         ('a stage without notnull_ms (m1 20k)', mut(good, ['m1', 'stages', 1, 'notnull_ms'], KeyError), None, True, ['m1', 'stages', 1, 'notnull_ms'], None),
         ('a missing call (m1)', mut(good, ['m1'], KeyError), None, True, ['m1'], None),
+        ('lock_timeout 0 in the session (m2)', mut(good, ['m2', 'meta', 'settings', 'lock_timeout'], '0'), None, True, ['m2', 'meta', 'settings', 'lock_timeout'], None),
+        ('statement_timeout 2min in the session (s0)', mut(good, ['s0', 'meta', 'settings', 'statement_timeout'], '2min'), ('s0',), True,
+         ['s0', 'meta', 'settings', 'statement_timeout'], 'STRUCTURE FAILED'),
+        ('the serial build not forced (b2)', mut(good, ['b2', 'meta', 'settings_forced'], {'max_parallel_maintenance_workers': '2', 'maintenance_work_mem': '64MB'}),
+         None, True, ['b2', 'meta', 'settings_forced'], None),
+        ('the backfill left 2 links off their key (b1)', mut(good, ['b1', 'stages', 0, 'bf_mismatched'], 2), None, True, ['b1', 'stages', 0, 'bf_mismatched'], None),
+        ('the backfill updated a link twice (b2)', mut(good, ['b2', 'stages', 0, 'bf_tuples_updated'], 60001), None, True, ['b2', 'stages', 0, 'bf_tuples_updated'], None),
+        ('the backfill skipped by the time guard (b2)', mut(good, ['b2', 'stages', 0, 'bf_ms'], KeyError), None, True, ['b2', 'stages', 0, 'bf_ms'], None),
+        ('the recount join changed after ANALYZE: a note', mut(good, ['m2', 'stages', 0, 'recount_plan_analyzed', 'nodes'], ['Aggregate', 'Merge Join']), None, False,
+         ['m2', 'stages', 0, 'recount_plan_analyzed', 'nodes'], "the recount's join changed after ANALYZE"),
+        ('the test database could build in parallel: a note', good, None, False, None, 'could build the index in parallel'),
+        ('only the backfill calls: the backfill estimate', {'b1': good['b1'], 'b2': good['b2']}, ('b1', 'b2'), False, None, 'BACKFILL ESTIMATE'),
         ('only s0 sent, judged as s0', {'s0': good['s0']}, ('s0',), False, None, 's0: structure OK'),
     ]
     if green_ok:
@@ -1206,6 +1480,12 @@ def selftest(green_ok=False):
         'the real run outside its undone block': ('s0', f"      RAISE EXCEPTION '{UNDO}';\n", '', 'forced raise'),
         'a migration statement left out': ('m1', lit('m1', 'm6') + ';\n', '', '$m6$'),
         'the role switch made SET ROLE postgres': ('s0', "EXECUTE 'SET ROLE mcp_reader';", "EXECUTE 'SET ROLE postgres';", 'role switches'),
+        'the backfill UPDATE altered by one token': ('b2', 'AND l.sort_at IS NULL;', 'AND l.sort_at IS NOT NULL;', 'backfill statement bq2'),
+        'the backfill count lost its FILTER': ('b1', 'SELECT count(*), count(*) FILTER (WHERE l.sort_at IS NULL) FROM', 'SELECT count(*), count(*) FROM', 'backfill statement bq1'),
+        'parallel maintenance workers 2': ('m2', 'SET LOCAL max_parallel_maintenance_workers = 0;', 'SET LOCAL max_parallel_maintenance_workers = 2;', 'serial-build'),
+        'the timeout refusal removed': ('s0', TIMEOUT_REFUSAL, '', 'refusal unless lock_timeout'),
+        'an extra SET LOCAL in the main block': ('b1', '    SET LOCAL max_parallel_maintenance_workers = 0;\n',
+                                                '    SET LOCAL max_parallel_maintenance_workers = 0;\n    SET LOCAL work_mem = \'1GB\';\n', 'a SET in the main block other'),
     }
     for name, (call, old, new, need) in plants.items():
         base = texts[call]
@@ -1258,6 +1538,11 @@ def main(argv):
     if cmd in ('judge', 'summary') and len(argv) >= 3:
         rest = argv[3:]
         pm = None
+        pl = None
+        if '--prod-links-pages' in rest:
+            i = rest.index('--prod-links-pages')
+            pl = float(rest[i + 1])
+            rest = rest[:i] + rest[i + 2:]
         if '--prod-msgs-mib' in rest:
             i = rest.index('--prod-msgs-mib')
             pm = float(rest[i + 1])
@@ -1266,7 +1551,7 @@ def main(argv):
         if any(w not in CALLS for w in want):
             print(__doc__)
             return 2
-        lines, probs = judge(open(argv[2], encoding='utf-8').read(), want, pm)
+        lines, probs = judge(open(argv[2], encoding='utf-8').read(), want, pm, pl)
         print('\n'.join(lines))
         if cmd == 'summary':
             return 0 if lines else 1
