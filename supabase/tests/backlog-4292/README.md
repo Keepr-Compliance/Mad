@@ -1,0 +1,82 @@
+# BACKLOG-4292 PR-1: owner decisions, database layer
+
+`gen.py` reads the two migrations and writes every call file in this folder. s0, c1 (69 units) and m1-m10 were run on the hosted test database and judged OK; the apply, rollback and re-apply sequence was run. Not shown: an answer through the admin portal itself, and ordering across two sessions.
+
+```
+python3 -I gen.py                         # write the files
+python3 -I gen.py check                   # files equal the generator; static rules on calls and migrations
+python3 -I gen.py footprint               # what each call writes and locks, and its units
+python3 -I gen.py judge ANSWER <call>     # call = s0 | c1 | m1 .. m10; exit 1 on any problem
+python3 -I gen.py judge-final S0 FINAL    # after the sitting: existing triggers, CHECKs and function bodies unchanged
+python3 -I gen.py selftest [--control-green-ok]
+```
+
+## Rolled-back calls (hosted test database, before the committed sitting)
+
+Every call: the three timeouts first (45 s, 3 s, 60 s), the test-database guard (refuses with more than 100
+`pm_backlog_items` rows or without the hosted marker), then one main block ending in an unconditional
+`RAISE EXCEPTION 'D4292-ANSWER <json>'`. c1 and m1-m10 carry both migrations inline, byte for byte, so they need a
+database without the 4292 objects (the migration's pre-check refuses otherwise). Each records `one_txn`: the
+migration and the units ran in one transaction.
+
+| Call | Units (red ones in bold) | Expected |
+|---|---|---|
+| s0 `harness-4292-s0-structure.sql` | facts only | under 1 s |
+| c1 `harness-4292-c1-controls.sql` | all 69 (see `footprint`) | 1 to 5 s |
+| m1 guard triggers dropped | G5a, **G1, G2a, G2c** | under 2 s |
+| m2 session test returns true | G5a, **G1c**, F1, **G1d**, F2, **G1d2** (F1, F2: a fresh open decision before each later red unit) | under 2 s |
+| m3 internal check reduced to a signed-in user | G5a, **G4a, G4h** | under 2 s |
+| m4 EXECUTE / SELECT granted to anon | G5a, **G6a, G6e** | under 2 s |
+| m5 guard trigger not ENABLE ALWAYS | G5a, **G1e** (inconclusive if replica mode cannot be set) | under 2 s |
+| m6 owner path without the RPC flag | G5a, B0, **G1n** | under 2 s |
+| m7 events / holds accept direct writes | G5a, **G1l, G2c2** | under 2 s |
+| m8 session test written with current_user | G5a, **G1q** | under 2 s |
+| m9 owner list check reduced to the internal check | G5a, B0, **G3x** | under 2 s |
+| m10 owner list trigger dropped | G5a, **G1r, G1r2** | under 2 s |
+
+A mutant unit counts red only when the forged state is observed in its own record (rows touched and the row's state
+after the write); every mutant answer must carry `mutation_applied`, `owner_found`, `one_txn`, G5a ok and every other
+non-red unit of that call meeting its expectation. Where one red unit's forged write would use up the fixture the next
+red unit needs, the mutant creates a fresh open decision between them (m2); in every other mutant the red units read or
+write rows the earlier ones do not change.
+
+Send s0 first; stop unless `judge ... s0` is OK. Then c1; then m1-m10 in any order.
+
+Writes (all undone by the RAISE): the new tables, functions, triggers, policies; `pm_backlog_items` (4 fixture rows
+`fx4292 item *`, status updates keyed by the fixture ids), `pm_comments` (1 row on a fixture item), `pm_events`
+(status rows from the status link), the new tables; c1 and m9 one `internal_roles` row (unit G3x). Not undone: the
+`pm_backlog_items.item_number` sequence advances (4 per call). The decisions identity and the thread sequence are
+created inside the call and disappear with it. Mutants also run their DDL (under `-- MUTATION`).
+
+Locks, held for the call: SHARE ROW EXCLUSIVE on `pm_backlog_items`, taken by the item foreign keys when the tables
+are created (blocks other writers of that table until the call ends); ROW EXCLUSIVE on the tables the fixture
+writes. No lock on `auth.users`: no new column references it.
+
+## Committed sitting
+
+1. `apply-20261222100000.sql` (migration + post-check + ledger row), 2. `apply-20261222110000.sql`,
+3. `final-check-4292.sql` (read-only), then `judge-final <s0 answer> <final answer>`.
+Rollback, newest first: `rollback-20261222110000.sql`, then `rollback-20261222100000.sql` (refuses while any
+decision row exists).
+
+`fixture-pages-4292.sql` is not generator output: it was sent once to the test database, rolled back, and is the source the admin-portal page test fixtures are transcribed from; its raw answer is not in the repo. `check` pins its md5 and applies the call-shape rules that fit it.
+
+## Owner list
+
+`pm_decision_owners` holds the `internal_roles` user ids present when 20261222100000 applies; every later write to it
+is refused. Answer and reopen need a listed user who still has an `internal_roles` row. A user added to
+`internal_roles` later can read and comment but not answer. Changing the list needs a migration. Out of scope for
+this guard: changes to the schema, and a real signed-in session of a listed owner.
+
+## Foreign keys
+
+`item_id` references `pm_backlog_items` with ON DELETE RESTRICT, and decisions are never deleted: a backlog item
+with a decision cannot be hard-deleted (no such path exists today). The user id columns (`answered_by`,
+`created_by_id`, `author_id`, `actor_id`, the owner list) are plain uuids: deleting a user leaves them in place.
+
+## What these calls cannot show
+
+- The answer path through a real admin-portal session: shown by one answer through the admin portal preview after
+  the sitting. Layer B (B0) replaces the session test inside the call; every other check stays real.
+- The status-link race (two sessions closing or opening decisions on one item at once): both link functions lock the
+  item row first, so the second waits and re-reads. These calls are single-session and do not exercise it.

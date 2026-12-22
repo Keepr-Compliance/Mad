@@ -1515,6 +1515,11 @@ jobs:
               gate "$T/backlog-4272-rehearsal/gen.py" selftest
               gate "$T/backlog-4272-rehearsal/gen.py" negative
               negative "$T/backlog-4272-rehearsal/gen.py" selftest --control-green-ok
+              # BACKLOG-4292 PR-1 (migrations 20261222100000, 20261222110000): files match gen.py, static rules on the calls
+              # and the migrations, the judge on planted answers, planted migration faults; negative control
+              gate "$T/backlog-4292/gen.py" check
+              gate "$T/backlog-4292/gen.py" selftest
+              negative "$T/backlog-4292/gen.py" selftest --control-green-ok
               ;;
             *)
               echo "::error::unknown part $PART"; fail=1

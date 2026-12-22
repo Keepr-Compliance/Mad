@@ -191,7 +191,7 @@ FINAL_4268 = KIT + '/postcheck-final-4268.sql'
 def load():
     """every input, checked; returns the model dict"""
     ao_text = rd(AO)
-    rows = parse_apply_order(ao_text)
+    rows = [r for r in parse_apply_order(ao_text) if r['version'] <= '20261210100000']  # the first 39 data rows; later lines belong to other lanes
     need(len(rows) == 39 and rows[0]['line'] == 8 and rows[-1]['line'] == 46, 'apply-order.txt: 39 rows at lines 8-46', len(rows))
     by_line = {r['line']: r for r in rows}
     for r in rows:
