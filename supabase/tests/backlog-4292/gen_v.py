@@ -10,7 +10,7 @@ files gen.py and gen_r.py pin stay byte-identical. This generator writes:
   harness-4292v-c1-controls.sql                               20261222130000 inline, then every unit; ends in RAISE
   harness-4292v-m<x>-<name>.sql                               one mutation, the gate unit and the unit it must turn red
 
-  python3 -I gen_v.py [write|check|footprint|judge <answer> <s0|c1|ma|mb|mc>|compare-r <before> <after>|selftest [--control-green-ok]]
+  python3 -I gen_v.py [write|check|footprint|judge <answer> <s0|c1|ma|mb>|compare-r <before> <after>|selftest [--control-green-ok]]
 """
 import hashlib
 import importlib.util
@@ -189,21 +189,11 @@ UNITS = [
   VALUES (v_item, 'fx4292v decision', '[{"key":"A","label":"First"},{"key":"B","label":"Second"}]'::jsonb, 'fx lane') RETURNING id INTO v_d;
 """ + claims('v_other', 'authenticated') + "  SET LOCAL ROLE authenticated;\n  PERFORM public.pm_answer_decision(v_d, 'A', NULL, 1);\n",
      ('refused', 'not on the decision owner list')),
-    # A listed user without an internal_roles row: constructed inside the call by adding a fresh id to the owner list
-    # with its trigger disabled for that one INSERT (restored to ENABLE ALWAYS at once); everything is rolled back.
-    ('V9', """  ALTER TABLE public.pm_decision_owners DISABLE TRIGGER pm_decision_owners_fixed;
-  INSERT INTO public.pm_decision_owners (user_id) VALUES (v_listed);
-  ALTER TABLE public.pm_decision_owners ENABLE ALWAYS TRIGGER pm_decision_owners_fixed;
-""" + claims('v_listed', 'authenticated') + "  SET LOCAL ROLE authenticated;\n" + CALL + """  RESET ROLE;
-  v := v || jsonb_build_object('listed', EXISTS (SELECT 1 FROM public.pm_decision_owners o WHERE o.user_id = v_listed),
-    'internal', EXISTS (SELECT 1 FROM public.internal_roles ir WHERE ir.user_id = v_listed),
-    'trigger_mode', (SELECT t.tgenabled::text FROM pg_catalog.pg_trigger t WHERE t.tgrelid = 'public.pm_decision_owners'::regclass AND t.tgname = 'pm_decision_owners_fixed'));
-""", ('ok', {'result': False, 'listed': True, 'internal': False, 'trigger_mode': 'A'})),
 ]
 UID = [u for u, _, _ in UNITS]
 EXPECT = {u: e for u, _, e in UNITS}
 BODIES = {u: b for u, b, _ in UNITS}
-FORGED = {'V2': {'result': True}, 'V4': None, 'V9': {'result': True}}
+FORGED = {'V2': {'result': True}, 'V4': None}
 
 
 def mut_body(new_select, what):
@@ -225,13 +215,10 @@ MUTANTS = {
            f"{PROOF_SRC} NOT LIKE '%caller_is_owner%'", ['V0', 'V2'], ['V2']),
     'mb': ('anon-granted', f"GRANT EXECUTE ON FUNCTION public.{SIG} TO anon;\n",
            f"has_function_privilege('anon', 'public.{SIG}'::regprocedure, 'EXECUTE')", ['V0', 'V4'], ['V4']),
-    'mc': ('copied-rule-list-only', mut_body("  SELECT EXISTS (SELECT 1 FROM public.pm_decision_owners o WHERE o.user_id = auth.uid());\n", 'a copy of the rule, list only'),
-           f"{PROOF_SRC} LIKE '%pm_decision_owners%'", ['V0', 'V9'], ['V9']),
 }
 # the mutant's V0 sees the mutated function; only the facts the mutation does not change are required there
 GATE = {'ma': {'fn.exists': True, 'owner_found': True, 'other_found': True},
-        'mb': {'fn.exists': True, 'fn.md5': md5(PROSRC), 'owner_found': True, 'other_found': True},
-        'mc': {'fn.exists': True, 'owner_found': True, 'other_found': True}}
+        'mb': {'fn.exists': True, 'fn.md5': md5(PROSRC), 'owner_found': True, 'other_found': True}}
 
 RESET = G.RESET
 
@@ -355,14 +342,12 @@ def call_problems(name, t):
         p.append(f'{name}: the migration text is not inline byte for byte')
     main = code.split('DO $mainv$', 1)[-1]
     for m in re.finditer(r'\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM|TRUNCATE)\s+(?:public\.)?(\w+)', main, re.I):
-        if m.group(2) not in ('pm_backlog_items', 'pm_decisions', 'internal_roles', 'pm_decision_owners'):
+        if m.group(2) not in ('pm_backlog_items', 'pm_decisions', 'internal_roles'):
             p.append(f'{name}: writes {m.group(2)}')
     if re.search(r'\b(UPDATE|DELETE\s+FROM|TRUNCATE)\b', main, re.I):
         p.append(f'{name}: updates or deletes')
-    alters = re.findall(r'ALTER TABLE [^;]*;', main)
-    if alters and alters != ['ALTER TABLE public.pm_decision_owners DISABLE TRIGGER pm_decision_owners_fixed;',
-                             'ALTER TABLE public.pm_decision_owners ENABLE ALWAYS TRIGGER pm_decision_owners_fixed;']:
-        p.append(f'{name}: an ALTER TABLE other than V9 disabling and re-enabling the owner-list trigger')
+    if re.search(r'\bALTER\s+TABLE\b|\bDISABLE\s+TRIGGER\b|\bpm_decision_owners\b[^;]*\b(VALUES|SET)\b|\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(public\.)?pm_decision_owners\b', main, re.I):
+        p.append(f'{name}: ALTER TABLE, DISABLE TRIGGER or a write to pm_decision_owners')
     p += G.name_clash_problems(name, t.split(rd(MIG4), 1)[-1], G.all_columns()) + G.order_problems(name, t)
     return p
 
@@ -467,7 +452,7 @@ def selftest(control):
         good[u] = {'res': 'ok', 'v': G.nest(want)} if kind == 'ok' else {'res': 'err', 'state': '42501', 'msg': f'x {want} y', 'v': {}}
     if judge(json.loads(json.dumps(good)), 'c1', control)[0]:
         fails.append('good planted c1 judged bad')
-    for u in ('V1', 'V2', 'V3', 'V4', 'V9'):
+    for u in ('V1', 'V2', 'V3', 'V4'):
         bad = json.loads(json.dumps(good))
         bad[u] = {'res': 'ok', 'v': {'result': not (EXPECT[u][0] == 'ok' and EXPECT[u][1].get('result'))}} if EXPECT[u][0] == 'ok' else {'res': 'ok', 'v': {'result': False}}
         if not judge(bad, 'c1', control)[0]:
@@ -511,7 +496,9 @@ def selftest(control):
     try:
         for what, text in {'COMMIT': once(c1, '$mainv$;\n', '$mainv$;\nCOMMIT;\n'),
                            'a delete': once(c1, f"  RAISE EXCEPTION '{MARK} %', r::text;", f"  DELETE FROM public.internal_roles WHERE user_id = v_other;\n  RAISE EXCEPTION '{MARK} %', r::text;"),
-                           'another ALTER TABLE': once(c1, f"  RAISE EXCEPTION '{MARK} %', r::text;", f"  ALTER TABLE public.pm_decisions DISABLE TRIGGER pm_decisions_guard;\n  RAISE EXCEPTION '{MARK} %', r::text;"),
+                           'an ALTER TABLE': once(c1, f"  RAISE EXCEPTION '{MARK} %', r::text;", f"  ALTER TABLE public.pm_decisions ADD COLUMN x int;\n  RAISE EXCEPTION '{MARK} %', r::text;"),
+                           'a DISABLE TRIGGER on the owner list': once(c1, f"  RAISE EXCEPTION '{MARK} %', r::text;", f"  ALTER TABLE public.pm_decision_owners DISABLE TRIGGER pm_decision_owners_fixed;\n  RAISE EXCEPTION '{MARK} %', r::text;"),
+                           'an INSERT into the owner list': once(c1, f"  RAISE EXCEPTION '{MARK} %', r::text;", f"  INSERT INTO public.pm_decision_owners (user_id) VALUES (v_other);\n  RAISE EXCEPTION '{MARK} %', r::text;"),
                            'migration edited inline': once(c1, "GRANT EXECUTE ON FUNCTION public.pm_decision_viewer_is_owner() TO authenticated;\n\nDO", "GRANT EXECUTE ON FUNCTION public.pm_decision_viewer_is_owner() TO authenticated, anon;\n\nDO")}.items():
             print(f'MUTATION APPLIED: call {what}')
             caught = bool(call_problems('harness-4292v-c1-controls', text))

@@ -168,23 +168,31 @@ only. No kept object is altered or replaced. None of the calls below has been se
 
 ```
 python3 -I gen_v.py [write|check|footprint|selftest [--control-green-ok]]
-python3 -I gen_v.py judge ANSWER <s0|c1|ma|mb|mc>
+python3 -I gen_v.py judge ANSWER <s0|c1|ma|mb>
 python3 -I gen_v.py compare-r FINAL_R_BEFORE FINAL_R_AFTER   # final-check-4292r.sql answers around the committed apply
 ```
 
 | Call | Units (red one in bold) |
 |---|---|
 | s0 `harness-4292v-s0-structure.sql` | reads only: the function absent, the 4292 ledger rows, the owner list, an available non-internal user, row counts, the owner-list trigger mode |
-| c1 `harness-4292v-c1-controls.sql` | V0 function facts; V1 owner true; V2 internal non-owner false; V3 signed-in non-internal false; V4 anon refused; V5 service_role refused; V6 database session without claims false; V7 claims of the owner then of another user in one session; V8 the answer still refuses an internal non-owner; V9 a listed user without an internal_roles row false |
+| c1 `harness-4292v-c1-controls.sql` | V0 function facts; V1 owner true; V2 internal non-owner false; V3 signed-in non-internal false; V4 anon refused; V5 service_role refused; V6 database session without claims false; V7 claims of the owner then of another user in one session; V8 the answer still refuses an internal non-owner |
 | ma the function calls the internal check only | V0, **V2** (true observed) |
 | mb EXECUTE granted to anon | V0, **V4** (anon gets a result) |
-| mc a copy of the rule reading the owner list only | V0, **V9** (true observed) |
 
 Each call applies only 20261222130000 inline on the database that keeps 100000-120000 and its existing rows, and ends
-in RAISE. Kept objects altered inside the transaction: none by the migration; V9 disables and re-enables (ENABLE
-ALWAYS) the trigger `pm_decision_owners_fixed` around one INSERT into `pm_decision_owners` (c1, mc). Writes (undone):
-1 fixture item, 1 decision (c1), 1 internal_roles row (c1, ma), 1 owner-list row (c1, mc). Locks: ACCESS EXCLUSIVE on
-`pm_decision_owners` for the call (c1, mc); ROW EXCLUSIVE on `pm_backlog_items`, `pm_decisions`, `internal_roles`.
+in RAISE. No call contains ALTER TABLE or DISABLE TRIGGER or writes `pm_decision_owners` (a `check` rule). A copied
+rule (owner list only) is covered by the static rules on the function body: exactly one call of
+`pm_decision_caller_is_owner()`, no read of `pm_decision_owners` or `internal_roles`.
+
+What each call writes and locks, all undone by the RAISE:
+- s0: nothing; reads only.
+- c1: the inline CREATE FUNCTION with its REVOKE / GRANT (catalog rows only); 1 `pm_backlog_items` fixture row,
+  1 `pm_decisions` fixture row (V8), 1 `internal_roles` row (V2). Row locks on those fixture rows only.
+- ma: the inline function and its mutation (catalog rows only); 1 `pm_backlog_items` fixture row, 1 `internal_roles`
+  row (V2). Row locks on those rows only.
+- mb: the inline function and the mutation's GRANT (catalog rows only); 1 `pm_backlog_items` fixture row. Row locks on
+  that row only.
+Not undone: the `pm_backlog_items.item_number` advance.
 
 Committed sitting: `apply-20261222130000.sql`, then `final-check-4292v.sql`, and `compare-r` on the
 `final-check-4292r.sql` answers taken before and after. Rollback: `rollback-20261222130000.sql`.
