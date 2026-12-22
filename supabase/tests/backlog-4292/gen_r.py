@@ -12,10 +12,10 @@ Writes:
   harness-4292r-c1-controls.sql     20261222120000 inline, then every unit; ends in RAISE (nothing persists)
   harness-4292r-n<k>-<name>.sql     the same with one mutation, the gate unit and only the units it must turn red
   final-check-4292r.sql             read-only, after the sitting
-  fixture-pages-4292r.sql           the page-fixture capture for the changed shapes (rolled back)
+  fixture-pages-4292r-post.sql      the page-fixture capture, run after the committed sitting (rolled back)
 
   python3 -I gen_r.py [write|check|diff|footprint|judge <answer> <call>|selftest [--control-green-ok]]
-  call = s0 | c1 | n1..n4 | fixture
+  call = s0 | c1 | n1..n6
 """
 import hashlib
 import importlib.util
@@ -462,7 +462,12 @@ BEGIN
     'owner_internal', EXISTS (SELECT 1 FROM public.pm_decision_owners o JOIN public.internal_roles ir ON ir.user_id = o.user_id),
     'other_user_available', EXISTS (SELECT 1 FROM auth.users u WHERE NOT EXISTS (SELECT 1 FROM public.internal_roles ir WHERE ir.user_id = u.id)),
     'item_rows', (SELECT count(*) FROM public.pm_backlog_items),
-    'authenticator_usage_public', has_schema_privilege('authenticator', 'public', 'USAGE'));
+    'authenticator_usage_public', has_schema_privilege('authenticator', 'public', 'USAGE'),
+    'added_columns_present', coalesce((SELECT jsonb_agg(a.attrelid::regclass::text || '.' || a.attname ORDER BY a.attrelid::regclass::text COLLATE "C", a.attname::text COLLATE "C")
+        FROM pg_catalog.pg_attribute a WHERE a.attrelid IN ('public.pm_decisions'::regclass, 'public.pm_decision_comments'::regclass, 'public.pm_decision_events'::regclass)
+          AND a.attname IN ('content_rev', 'answered_content_rev', 'caller_id') AND NOT a.attisdropped), '[]'::jsonb),
+    'answer4_exists', pg_catalog.to_regprocedure('public.pm_answer_decision(uuid,text,text,bigint)') IS NOT NULL,
+    'answer3_authenticated', has_function_privilege('authenticated', 'public.pm_answer_decision(uuid,text,text)', 'EXECUTE'));
   RAISE EXCEPTION '{MARK} %', r::text;
 END
 $s0r$;
@@ -735,6 +740,46 @@ MUTANTS = {
            ['RA', 'B0', 'A1'], ['A1']),
 }
 
+# Mutant-only unit (c1 does not run it): R2 with the refusal's PL/pgSQL context recorded, so the judge can tell which
+# layer refused: the trigger (pm_decisions_rev) or the function (pm_answer_decision).
+R2T_BODY = f"""  INSERT INTO public.pm_decisions (item_id, title, options, created_by_label) VALUES (v_item_b, 'fx4292r stale t', {OPT2}, 'fx lane') RETURNING id INTO v_d2;
+  UPDATE public.pm_decisions SET options = jsonb_set(options, '{{0,label}}', '"Reworded after loading"') WHERE id = v_d2;
+""" + OWNER + AUTH + """  DECLARE e_ctx text;
+  BEGIN
+  BEGIN
+    PERFORM public.pm_answer_decision(v_d2, 'A', NULL, 1);
+    v := v || jsonb_build_object('stale', 'ok');
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS e_state = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT, e_ctx = PG_EXCEPTION_CONTEXT;
+    v := v || jsonb_build_object('stale', e_state || ' ' || e_msg,
+      'by_trigger', e_ctx LIKE '%pm_decisions_rev()%', 'by_function', e_ctx NOT LIKE '%pm_decisions_rev()%' AND e_ctx LIKE '%pm_answer_decision(%');
+  END;
+  END;
+  RESET ROLE;
+""" + f"  v := v || jsonb_build_object('st', {st('v_d2')});\n"
+BODIES['R2t'] = R2T_BODY
+EXPECT['R2t'] = ('ok', {'stale': STALE, 'by_trigger': False, 'by_function': True, 'st.status': 'open', 'st.rev': 2, 'st.answered_rev': None})
+
+
+def answer_without_function_check():
+    s = answer_stmt()
+    s = s[:s.index('$fn$;\n', s.index('AS $fn$') + 7) + 6]
+    s = edit(s, 'CREATE FUNCTION public.pm_answer_decision(', 'CREATE OR REPLACE FUNCTION public.pm_answer_decision(', 'or replace')
+    return edit(s, '  PERFORM public.pm_decision_check_rev(p_content_rev, d.content_rev);\n', '', 'function-level check removed')
+
+
+MUTANTS['n5'] = ('function-check-off', answer_without_function_check(),
+                 "(SELECT p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid = 'public.pm_answer_decision(uuid,text,text,bigint)'::regprocedure) NOT LIKE '%check_rev(p_content_rev%'",
+                 ['RA', 'B0', 'R2t'], [])
+MUTANTS['n6'] = ('trigger-check-off', mut_from('pm_decisions_rev',
+                 "    PERFORM public.pm_decision_check_rev(nullif(pg_catalog.current_setting('pm_decisions.answer_rev', true), '')::bigint, NEW.content_rev);\n", '',
+                 'trigger-level check removed'),
+                 "(SELECT p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid = 'public.pm_decisions_rev()'::regprocedure) NOT LIKE '%check_rev%'",
+                 ['RA', 'B0', 'R10', 'R2t'], ['R10'])
+# Units a mutant must leave refused, and by which layer (the judge requires these expectations, not the c1 ones)
+STAYS = {'n5': {'R2t': ('ok', {'stale': STALE, 'by_trigger': True, 'by_function': False, 'st.status': 'open', 'st.rev': 2, 'st.answered_rev': None})},
+         'n6': {'R2t': EXPECT['R2t']}}
+
 
 def unit_sql(uid):
     body = BODIES[uid]
@@ -808,10 +853,34 @@ def fx_catch(key, call):
 """
 
 
-FIXTURE = (f"-- fixture-pages-4292r.sql (generated by {REL}/gen_r.py; do not hand-edit). Hosted test database ONLY. ROLLED BACK.\n"
-           f"-- Captures the JSON the decisions RPCs return after {V3}, and the refusal objects, for the admin-portal page fixtures.\n"
-           f"-- Applies {MIG3} (md5 {{MIGMD5}}) inline; needs a database that keeps 20261222100000 and 20261222110000 and not {V3}.\n"
-           + G.TIMEOUTS + G.GUARD + '{MIGTEXT}\n' + f"""DO $fx4292r$
+FIXMARK = G.FIXMARK   # 'D4292-FIXTURE', the prefix of fixture-pages-4292.sql
+POST_REFUSAL = f"""DO $post4292fx$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '{V3}') THEN
+    RAISE EXCEPTION 'fixture-4292r-post refuses to run: {V3} is not in the ledger';
+  END IF;
+  IF pg_catalog.to_regprocedure('public.{ANSWER4}') IS NULL THEN
+    RAISE EXCEPTION 'fixture-4292r-post refuses to run: pm_answer_decision(uuid,text,text,bigint) is missing';
+  END IF;
+END
+$post4292fx$;
+"""
+OWNER_C = claims('v_owner', 'authenticated')
+OTHER_C = claims('v_other', 'authenticated')
+CLEAR_C = """  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  PERFORM set_config('request.jwt.claim.role', '', true);
+"""
+
+
+def rev_of(var):
+    return f"(public.pm_get_decision_detail({var}) -> 'decision' -> 'content_rev')"
+
+
+FIXTURE_POST = (f"-- fixture-pages-4292r-post.sql (generated by {REL}/gen_r.py; do not hand-edit). Hosted test database ONLY. ROLLED BACK.\n"
+                f"-- Run after the committed sitting of {V3}: refuses unless {V3} is in the ledger and the 4-argument answer exists.\n"
+                "-- Captures the JSON the decisions RPCs return and their refusal objects, for the admin-portal page fixtures.\n"
+                + G.TIMEOUTS + G.GUARD + POST_REFUSAL + f"""DO $fx4292rp$
 DECLARE
   v_owner uuid;
   v_other uuid;
@@ -819,6 +888,7 @@ DECLARE
   v_item_b uuid;
   v_d1 uuid;
   v_d2 uuid;
+  v_d3 uuid;
   j jsonb;
   rv bigint;
   r jsonb := '{{}}'::jsonb;
@@ -830,54 +900,63 @@ BEGIN
   SELECT o.user_id INTO v_owner FROM public.pm_decision_owners o JOIN public.internal_roles ir ON ir.user_id = o.user_id ORDER BY o.user_id LIMIT 1;
   SELECT u.id INTO v_other FROM auth.users u WHERE NOT EXISTS (SELECT 1 FROM public.internal_roles ir WHERE ir.user_id = u.id) ORDER BY u.id LIMIT 1;
   IF v_owner IS NULL OR v_other IS NULL THEN
-    RAISE EXCEPTION 'fixture-4292r precondition: owner %, other user %', v_owner IS NOT NULL, v_other IS NOT NULL;
+    RAISE EXCEPTION 'fixture-4292r-post precondition: owner %, other user %', v_owner IS NOT NULL, v_other IS NOT NULL;
   END IF;
   INSERT INTO public.pm_backlog_items (title, status) VALUES ('fx4292r page item a', 'in_progress') RETURNING id INTO v_item_a;
   INSERT INTO public.pm_backlog_items (title, status) VALUES ('fx4292r page item b', 'pending') RETURNING id INTO v_item_b;
+
+  -- agent writes through the RPCs as service_role
 {claims('NULL::uuid', 'service_role')}  SET LOCAL ROLE service_role;
   j := public.pm_create_decision(v_item_a, 'fx4292r page first', 'Line one.', {OPT3}, 'A', 'fx lane');
-  r := r || jsonb_build_object('create_ret', j);
+  r := r || jsonb_build_object('create_ret_agent', j);
   v_d1 := (j ->> 'id')::uuid;
   j := public.pm_create_decision(v_item_b, 'fx4292r page second', '', {OPT2}, NULL, 'fx lane');
   v_d2 := (j ->> 'id')::uuid;
   r := r || jsonb_build_object('comment_ret_agent', public.pm_add_decision_comment(v_d1, 'Agent comment.', 'fx lane'));
   RESET ROLE;
+
+  -- the portal session test replaced inside this transaction only (as the harness's B0)
   CREATE OR REPLACE FUNCTION public.pm_decision_portal_session() RETURNS boolean LANGUAGE sql STABLE SET search_path = '' AS $sw$ SELECT true $sw$;
-{claims('v_owner', 'authenticated')}  SET LOCAL ROLE authenticated;
-  rv := (public.pm_get_decision_detail(v_d1) -> 'decision' ->> 'content_rev')::bigint;
-  r := r || jsonb_build_object('rev_shown', rv);
+{OWNER_C}  SET LOCAL ROLE authenticated;
+  r := r || jsonb_build_object('detail_d1_loaded', public.pm_get_decision_detail(v_d1));
+  rv := {rev_of('v_d1')}::bigint;
   RESET ROLE;
-  PERFORM set_config('request.jwt.claims', '', true);
-  PERFORM set_config('request.jwt.claim.sub', '', true);
-  PERFORM set_config('request.jwt.claim.role', '', true);
-  PERFORM set_config('pm_decisions.actor_label', 'fx editor', true);
+{CLEAR_C}  PERFORM set_config('pm_decisions.actor_label', 'fx editor', true);
   UPDATE public.pm_decisions SET title = 'fx4292r page first, edited' WHERE id = v_d1;
   PERFORM set_config('pm_decisions.actor_label', '', true);
-{claims('v_owner', 'authenticated')}  SET LOCAL ROLE authenticated;
+  INSERT INTO public.pm_decision_comments (decision_id, body, author_label) VALUES (v_d1, 'Agent comment after the edit.', 'fx lane');
+{OWNER_C}  SET LOCAL ROLE authenticated;
+  r := r || jsonb_build_object('rev_loaded', rv, 'detail_d1_after_edit_and_comment', public.pm_get_decision_detail(v_d1));
 """ + fx_catch('err_stale_revision', "    PERFORM public.pm_answer_decision(v_d1, 'A', NULL, rv);\n")
-           + fx_catch('err_null_revision', "    PERFORM public.pm_answer_decision(v_d1, 'A', NULL, NULL);\n")
-           + """  r := r || jsonb_build_object('answer_ret', public.pm_answer_decision(v_d1, 'A', NULL, rv + 1));
-  r := r || jsonb_build_object('comment_ret_owner', public.pm_add_decision_comment(v_d1, 'Owner comment.', NULL));
+                + fx_catch('err_null_revision', "    PERFORM public.pm_answer_decision(v_d1, 'A', NULL, NULL);\n")
+                + f"""  r := r || jsonb_build_object('comment_ret_owner', public.pm_add_decision_comment(v_d1, 'Owner comment.', NULL));
+  r := r || jsonb_build_object('rev_after_owner_comment', {rev_of('v_d1')});
+  r := r || jsonb_build_object('answer_ret', public.pm_answer_decision(v_d1, 'A', NULL, {rev_of('v_d1')}::bigint));
+  r := r || jsonb_build_object('answer_change_ret', public.pm_answer_decision(v_d1, 'other', 'Free text answer.', {rev_of('v_d1')}::bigint));
+  r := r || jsonb_build_object('reopen_ret', public.pm_reopen_decision(v_d1));
+  j := public.pm_create_decision(v_item_b, 'fx4292r page by the owner', '', {OPT2}, NULL, NULL);
+  r := r || jsonb_build_object('create_ret_owner', j);
+  r := r || jsonb_build_object('withdraw_ret_owner', public.pm_withdraw_decision((j ->> 'id')::uuid, NULL));
   RESET ROLE;
+
+  -- a signed-in internal user who is not an owner (one internal_roles row, undone with the call)
   INSERT INTO public.internal_roles (user_id, role_id) SELECT v_other, ir.role_id FROM public.internal_roles ir WHERE ir.user_id = v_owner LIMIT 1;
-""" + claims('v_other', 'authenticated') + "  SET LOCAL ROLE authenticated;\n"
-           + "  r := r || jsonb_build_object('comment_ret_internal', public.pm_add_decision_comment(v_d1, 'Internal user comment.', 'fx other lane'));\n"
-           + fx_catch('err_withdraw_internal', "    PERFORM public.pm_withdraw_decision(v_d2, 'fx lane');\n")
-           + fx_catch('err_answer_internal', "    PERFORM public.pm_answer_decision(v_d2, 'A', NULL, 1);\n")
-           + "  RESET ROLE;\n" + claims('v_owner', 'authenticated') + "  SET LOCAL ROLE authenticated;\n"
-           + """  r := r || jsonb_build_object('detail_d1', public.pm_get_decision_detail(v_d1));
+{OTHER_C}  SET LOCAL ROLE authenticated;
+  r := r || jsonb_build_object('comment_ret_internal', public.pm_add_decision_comment(v_d2, 'Internal user comment.', 'fx other lane'));
+  j := public.pm_create_decision(v_item_a, 'fx4292r page by an internal user', '', {OPT2}, NULL, 'fx lane');
+  v_d3 := (j ->> 'id')::uuid;
+  r := r || jsonb_build_object('create_ret_internal', j);
+""" + fx_catch('err_withdraw_internal', "    PERFORM public.pm_withdraw_decision(v_d2, 'fx lane');\n")
+                + fx_catch('err_answer_internal', "    PERFORM public.pm_answer_decision(v_d2, 'A', NULL, 1);\n")
+                + "  RESET ROLE;\n" + OWNER_C + "  SET LOCAL ROLE authenticated;\n"
+                + """  r := r || jsonb_build_object('detail_d1', public.pm_get_decision_detail(v_d1));
   r := r || jsonb_build_object('detail_d2', public.pm_get_decision_detail(v_d2));
+  r := r || jsonb_build_object('detail_d3', public.pm_get_decision_detail(v_d3));
   r := r || jsonb_build_object('list_default', public.pm_list_decisions(NULL, NULL, NULL, NULL, 'default', 50, 0));
   r := r || jsonb_build_object('item_a', public.pm_list_item_decisions(v_item_a));
+  r := r || jsonb_build_object('waiting', public.pm_decisions_waiting_count());
   RESET ROLE;
-  PERFORM set_config('request.jwt.claims', '', true);
-  PERFORM set_config('request.jwt.claim.sub', '', true);
-  PERFORM set_config('request.jwt.claim.role', '', true);
-""" + f"  RAISE EXCEPTION '{FMARK} len=% md5=% %', length(r::text), md5(r::text), r::text;\nEND\n$fx4292r$;\n")
-
-
-def fixture_text():
-    return FIXTURE.replace('{MIGMD5}', md5(rd(MIG3))).replace('{MIGTEXT}', rd(MIG3))
+""" + CLEAR_C + f"  RAISE EXCEPTION '{FIXMARK} len=% md5=% %', length(r::text), md5(r::text), r::text;\nEND\n$fx4292rp$;\n")
 
 
 def outputs():
@@ -891,7 +970,7 @@ def outputs():
         out[f'{REL}/harness-4292r-c1-controls.sql'] = call_text('harness-4292r-c1-controls', UID)
         for k, (name, mut, proof, uids, _) in MUTANTS.items():
             out[f'{REL}/harness-4292r-{k}-{name}.sql'] = call_text(f'harness-4292r-{k}-{name}', uids, mut, proof)
-        out[f'{REL}/fixture-pages-4292r.sql'] = fixture_text()
+        out[f'{REL}/fixture-pages-4292r-post.sql'] = FIXTURE_POST
     finally:
         _OVERRIDE.pop(MIG3, None)
     return out
@@ -958,6 +1037,15 @@ def mig3_problems(t3=None):
         p.append('the revision trigger does not check the revision on an answer write')
     if re.search(r'\bcurrent_user\b', code):
         p.append(f'{MIG3}: current_user used')
+    ans = t3[t3.find('CREATE FUNCTION public.pm_answer_decision('):]
+    ans = ans[:ans.find('$fn$;') + 5]
+    if ans.count("pg_catalog.set_config('pm_decisions.answer_rev', p_content_rev::text, true)") != 1 \
+            or len(re.findall(r"set_config\('pm_decisions\.answer_rev', ", ans)) != 2:
+        p.append(f"{MIG3}: the answer must set pm_decisions.answer_rev from the shown revision p_content_rev (once) and clear it (once)")
+    cal = t3[t3.find('CREATE FUNCTION public.pm_decision_caller()'):]
+    cal = cal[cal.find('AS $fn$') + 7:cal.find('$fn$;')]
+    if cal.strip() != 'SELECT CASE WHEN public.pm_decision_portal_session() THEN auth.uid() END;':
+        p.append(f'{MIG3}: pm_decision_caller() is not exactly the portal-session test around auth.uid()')
     # the static rules of gen.py on the combined schema
     added = {t: {c.split()[0] for c in cs} for t, cs in ADDED_COLUMNS.items()}
     m1 = rd(MIG1)
@@ -980,14 +1068,19 @@ def call_problems(name, t):
     for b in G.BANNED:
         if re.search(b, code, re.I | re.M):
             p.append(f'{name}: banned {b}')
-    mark = FMARK if 'fixture' in name else MARK
+    mark = FIXMARK if 'fixture' in name else MARK
     if code.count(f"RAISE EXCEPTION '{mark} ") != 1:
         p.append(f'{name}: exactly one answer RAISE')
     if not re.search(rf"RAISE EXCEPTION '{mark} [^']*', [^;]*;\s*END\s*\$\w+\$;$", code.rstrip()):
         p.append(f'{name}: the answer RAISE is not the last statement')
-    if 's0' not in name and rd(MIG3) not in t:
+    if 's0' not in name and 'fixture' not in name and rd(MIG3) not in t:
         p.append(f'{name}: the migration text is not inline byte for byte')
-    main = code.split('DO $main$', 1)[1] if 'DO $main$' in code else code.split('DO $fx4292r$', 1)[-1]
+    main = code.split('DO $main$', 1)[1] if 'DO $main$' in code else code.split('DO $fx4292rp$', 1)[-1]
+    if 'fixture' in name:
+        if rd(MIG3) in t or 'ALTER TABLE' in main:
+            p.append(f'{name}: the post-commit fixture must not apply the migration')
+        if POST_REFUSAL not in t or t.index(POST_REFUSAL) > t.index('DO $fx4292rp$'):
+            p.append(f'{name}: the ledger / 4-argument refusal does not come before the capture')
     for m in re.finditer(r'\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM|TRUNCATE)\s+(?:public\.)?(\w+)', main, re.I):
         if m.group(2) not in G.ALLOWED_WRITES:
             p.append(f'{name}: writes {m.group(2)}')
@@ -995,7 +1088,7 @@ def call_problems(name, t):
         p.append(f'{name}: updates or deletes a table it may only insert into')
     mutpart = G.strip_comments(t.split('-- MUTATION', 1)[1].split('DO $main$')[0]) if '-- MUTATION' in t else ''
     for s in [s for s in re.findall(r'CREATE OR REPLACE FUNCTION public\.(\w+)', mutpart)]:
-        if s not in NEW_FUNCS:
+        if s not in NEW_FUNCS and s != 'pm_answer_decision':
             p.append(f'{name}: mutation of a function this migration did not create: {s}')
     tail = t.split(rd(MIG3), 1)[-1] if rd(MIG3) in t else t
     p += G.name_clash_problems(name, tail, G.all_columns()) + G.order_problems(name, tail)
@@ -1015,7 +1108,7 @@ def judge(ans, call, accept_all=False):
         return [f'{call}: no answer'], lines
     if call == 's0':
         for k in ('functions', 'columns', 'triggers', 'rows', 'ledger_4292', 'kept_pins', 'owner_internal', 'other_user_available', 'item_rows',
-                  'authenticator_usage_public'):
+                  'authenticator_usage_public', 'added_columns_present', 'answer4_exists', 'answer3_authenticated'):
             lines.append(f'  {k}: {json.dumps(ans.get(k))[:300]}')
         if accept_all:
             return probs, lines
@@ -1028,8 +1121,10 @@ def judge(ans, call, accept_all=False):
             probs.append('s0: an owner with an internal role and an auth user outside internal_roles are both needed')
         if (ans.get('item_rows') or 0) > 100:
             probs.append('s0: not the test database')
-        if any(c in json.dumps(ans.get('columns')) for c in ('content_rev', 'caller_id')):
+        if any(c in json.dumps(ans.get('columns')) for c in ('content_rev', 'caller_id')) or ans.get('added_columns_present') != []:
             probs.append(f's0: {V3} columns already exist')
+        if ans.get('answer4_exists') is not False or ans.get('answer3_authenticated') is not True:
+            probs.append('s0: the 4-argument answer exists, or the kept 3-argument one is not executable by authenticated')
         return probs, lines
     if ans.get('fixture_failed') and not accept_all:
         e = ans.get('fixture_error') or {}
@@ -1052,9 +1147,12 @@ def judge(ans, call, accept_all=False):
                 probs.append(f'{call}: the mutation was not proven applied')
             for u in uids:
                 if u not in reds:
-                    why = G.unit_verdict(u, ans.get(u), EXPECT[u])
+                    stay = STAYS.get(call, {}).get(u)
+                    why = G.unit_verdict(u, ans.get(u), stay or EXPECT[u])
+                    if stay:
+                        lines.append(f"  {u}: {'STILL REFUSED as required' if why is None else 'NOT as required: ' + why}")
                     if why:
-                        probs.append(f'{call}: setup unit {u} failed: {why}')
+                        probs.append(f"{call}: {'unit that must stay refused' if stay else 'setup unit'} {u}: {why}")
         for u in reds:
             red = forged(u, ans.get(u))
             lines.append(f"  {u}: {'RED as required (forged state observed)' if red else 'still green'}")
@@ -1076,7 +1174,7 @@ def selftest(control):
     fails = []
     out = outputs()
     for f, t in out.items():
-        if f.endswith('.sql') and '/harness-4292r-' in f or f.endswith('fixture-pages-4292r.sql'):
+        if f.endswith('.sql') and '/harness-4292r-' in f or f.endswith('fixture-pages-4292r-post.sql'):
             _OVERRIDE[MIG3] = out[MIG3]
             try:
                 fails += [f'static on the real files: {x}' for x in call_problems(os.path.basename(f), t)]
@@ -1094,6 +1192,20 @@ def selftest(control):
     for k, (_, _, _, uids, reds) in MUTANTS.items():
         m = json.loads(json.dumps(good))
         m['mutation_applied'] = True
+        for u in uids:
+            if u not in m:
+                m[u] = {'res': 'ok', 'v': G.nest(EXPECT[u][1])}
+        for u, e in STAYS.get(k, {}).items():
+            m[u] = {'res': 'ok', 'v': G.nest(e[1])}
+            if STAYS[k][u] != EXPECT[u]:
+                w = json.loads(json.dumps(m))
+                w[u] = {'res': 'ok', 'v': G.nest(EXPECT[u][1])}
+                if not judge(w, k, control)[0]:
+                    fails.append(f'{k}: {u} refused by the wrong layer accepted')
+        if not reds:
+            if judge(m, k, control)[0]:
+                fails.append(f'{k}: a correct stay-refused answer rejected')
+            continue
         if not judge(m, k, control)[0]:
             fails.append(f'{k}: still-green mutant accepted')
         for u in reds:
@@ -1118,6 +1230,9 @@ def selftest(control):
         'lock_timeout not first': once(t3, "SET LOCAL lock_timeout = '3s';\n\n", '') .replace('-- ---------------------------------------------------------------------------- columns\n', "SET LOCAL lock_timeout = '3s';\n-- ---------------------------------------------------------------------------- columns\n", 1),
         'a new function without its REVOKE': once(t3, "REVOKE ALL ON FUNCTION public.pm_decision_caller() FROM PUBLIC, anon, authenticated, service_role;\n", ''),
         'caller read from current_user': once(t3, "  SELECT CASE WHEN public.pm_decision_portal_session() THEN auth.uid() END;", "  SELECT CASE WHEN current_user = 'authenticator' THEN auth.uid() END;"),
+        'q6: the setting fed from the current revision': once(t3, "  PERFORM pg_catalog.set_config('pm_decisions.answer_rev', p_content_rev::text, true);", "  PERFORM pg_catalog.set_config('pm_decisions.answer_rev', d.content_rev::text, true);"),
+        'q4: caller from the claims without the portal test': once(t3, "  SELECT CASE WHEN public.pm_decision_portal_session() THEN auth.uid() END;", "  SELECT auth.uid();"),
+        'the setting never cleared': once(t3, "  PERFORM pg_catalog.set_config('pm_decisions.answer_rev', '', true);\n", ''),
         'NEW column of another table in the events trigger': once(t3, "  IF NEW.caller_id IS NOT NULL AND NEW.actor_kind IS DISTINCT FROM 'owner' THEN", "  IF NEW.caller_id IS NOT NULL AND NEW.author_kind IS DISTINCT FROM 'owner' THEN"),
     }
     for what, text in plants.items():
@@ -1136,6 +1251,16 @@ def selftest(control):
             'an internal_roles delete': once(c1, "  RAISE EXCEPTION 'D4292R-ANSWER %', r::text;", "  DELETE FROM public.internal_roles WHERE user_id = v_other;\n  RAISE EXCEPTION 'D4292R-ANSWER %', r::text;"),
             'migration text edited': c1.replace("ADD COLUMN content_rev bigint NOT NULL DEFAULT 1", "ADD COLUMN content_rev bigint NOT NULL DEFAULT 2", 1),
         }
+        fx = out[f'{REL}/fixture-pages-4292r-post.sql']
+        for what, text in {'post fixture without the ledger refusal': once(fx, POST_REFUSAL, ''),
+                           'post fixture applying the migration': once(fx, POST_REFUSAL, POST_REFUSAL + t3 + '\n'),
+                           'post fixture with a second raise': once(fx, "  RESET ROLE;\n\n  -- a signed-in internal user", "  RAISE EXCEPTION 'D4292-FIXTURE early';\n  RESET ROLE;\n\n  -- a signed-in internal user")}.items():
+            print(f'MUTATION APPLIED: {what}')
+            caught = bool(call_problems('fixture-pages-4292r-post.sql', text))
+            if control:
+                caught = False
+            if not caught:
+                fails.append(f'fixture plant {what} not caught')
         for what, text in cplants.items():
             print(f'MUTATION APPLIED: call {what}')
             caught = bool(call_problems('harness-4292r-c1-controls', text))
@@ -1173,7 +1298,7 @@ def main(argv):
                 probs.append(f'{p} differs from the generator')
         probs += mig3_problems()
         for p, t in out.items():
-            if '/harness-4292r-' in p or p.endswith('fixture-pages-4292r.sql'):
+            if '/harness-4292r-' in p or p.endswith('fixture-pages-4292r-post.sql'):
                 probs += call_problems(os.path.basename(p), t)
         for x in probs:
             print('PROBLEM', x)

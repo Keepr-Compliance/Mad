@@ -40,7 +40,12 @@ BEGIN
     'owner_internal', EXISTS (SELECT 1 FROM public.pm_decision_owners o JOIN public.internal_roles ir ON ir.user_id = o.user_id),
     'other_user_available', EXISTS (SELECT 1 FROM auth.users u WHERE NOT EXISTS (SELECT 1 FROM public.internal_roles ir WHERE ir.user_id = u.id)),
     'item_rows', (SELECT count(*) FROM public.pm_backlog_items),
-    'authenticator_usage_public', has_schema_privilege('authenticator', 'public', 'USAGE'));
+    'authenticator_usage_public', has_schema_privilege('authenticator', 'public', 'USAGE'),
+    'added_columns_present', coalesce((SELECT jsonb_agg(a.attrelid::regclass::text || '.' || a.attname ORDER BY a.attrelid::regclass::text COLLATE "C", a.attname::text COLLATE "C")
+        FROM pg_catalog.pg_attribute a WHERE a.attrelid IN ('public.pm_decisions'::regclass, 'public.pm_decision_comments'::regclass, 'public.pm_decision_events'::regclass)
+          AND a.attname IN ('content_rev', 'answered_content_rev', 'caller_id') AND NOT a.attisdropped), '[]'::jsonb),
+    'answer4_exists', pg_catalog.to_regprocedure('public.pm_answer_decision(uuid,text,text,bigint)') IS NOT NULL,
+    'answer3_authenticated', has_function_privilege('authenticated', 'public.pm_answer_decision(uuid,text,text)', 'EXECUTE'));
   RAISE EXCEPTION 'D4292R-ANSWER %', r::text;
 END
 $s0r$;
