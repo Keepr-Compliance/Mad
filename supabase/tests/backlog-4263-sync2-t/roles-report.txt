@@ -2,7 +2,7 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS (roles.FRAGMENTS read under their block's role) and the
 # erase harness as composed; owners from the migrations up to 20261220130000
-files 864
+files 865
 statements 1223
 wrong_role 0
 migration_wrong_role 0
@@ -1591,6 +1591,7 @@ input 7b0bff77a0c65e1134715311a4664cdb supabase/tests/backlog-4271-idx/probe-idx
 input b9713ca79211e8c1df712ca5bbd458fa supabase/tests/backlog-4271-idx/probe-idx-c2-chunk7500-90k.sql
 input 99a98a2a6423da514455bbda80aa6433 supabase/tests/backlog-4271-idx/probe-idx-c3-shapes7500-90k.sql
 input 60ee549b7dc056456d4d8c100baa1209 supabase/tests/backlog-4271-idx/probe-idx-c4-chunks-b-90k.sql
+input 870885ca5d6081a5cc720fc6f420a823 supabase/tests/backlog-4271-idx/probe-idx-c5-chunks-b2500-90k.sql
 input b43a23c7481a297ad6d781a4d8cfb119 supabase/tests/backlog-4271-idx/probe-idx-m1-small.sql
 input 4b12a2c2868997d073cfd8647bd4bcd0 supabase/tests/backlog-4271-idx/probe-idx-m2-production.sql
 input 219b06e89873eadbff34df3ded34eb04 supabase/tests/backlog-4271-idx/probe-idx-s0-structure.sql

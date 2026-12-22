@@ -13,7 +13,7 @@ Nothing is sent by the generator. The main session sends the calls one at a time
 ```
 python3 -I probe_idx.py                      write the six call files
 python3 -I probe_idx.py check                the files equal what probe_idx.py writes; the static rules, on the files on disk too
-python3 -I probe_idx.py judge <answers> [s0|m1|m2|b1|b2|c1|c2|c3|c4 ...] [--prod-links-pages N] [--prod-msgs-mib X]
+python3 -I probe_idx.py judge <answers> [s0|m1|m2|b1|b2|c1|c2|c3|c4|c5 ...] [--prod-links-pages N] [--prod-msgs-mib X]
 python3 -I probe_idx.py selftest [--control-green-ok]
 python3 -I probe_idx.py precheck             c4: read-only statements to run before sending it (prints, sends nothing)
 ```
@@ -349,14 +349,29 @@ c1's 30,000 chunk added 18,743,296 B). Each chunk: its own size guard (+4.8 MB) 
 after it and the check (500 ms). A skipped chunk stops the rest.
 
 `judge <answers> c4`: one line per chunk (ms, scaled x1.70, band x1.2-x2.0, UNDER / NOT under 6 s; chunk 1 is marked
-INSTRUMENTED and judged on its instrumented wall time), the FIRST-TOUCH line and the OVERALL line (all pass / only chunk 1
+INSTRUMENTED and judged on its instrumented wall time), the CHUNK COST lines and the OVERALL line (all pass / only chunk 1
 fails / other).
 
-**FIRST-TOUCH TRACED** only if all three hold, else UNTRACED with the values: (A) chunk 1's statement dirtied at least
-80% of the links copy's heap pages (the root node's Shared Dirtied Blocks; EXPLAIN buffers are inclusive); (B) the warm
-instrumented chunk dirtied at most 30%; (C) both plans have the same nodes, chunk 1 is slower, and the node with the
-largest self-time increase is also the node with the largest self-dirtied increase and holds at least 50% of the
-execution-time increase. No warm instrumented chunk: UNTRACED.
+**CHUNK COST** (SR row 62a908b4 J1; it replaced FIRST-TOUCH, whose candidate cannot occur in this probe). For every
+instrumented chunk, side by side: execution ms, planning ms, shared dirtied, shared written, WAL FPI, WAL bytes, link-index
+growth. Plain chunks are listed with their time, WAL and index growth, outside the rule. An instrumented chunk is SLOW at
+>= x2.0 the fastest instrumented chunk's execution time. A signal separates the slow from the fast chunks when every slow
+value is >= x2.0 every fast value AND exceeds the largest fast value by a floor (dirtied / written 100 blocks, FPI 100,
+WAL 1 MiB, index growth 81,920 B; planning: 25% of the slow-fast execution gap). "consistent with X" only when exactly one
+signal separates, else UNTRACED. The judge never prints TRACED. C4.msg reads "consistent with shared dirtied" (planning
+15.0 vs 0.4 ms is under its floor).
+
+## c5: four 2,500 chunks, all instrumented (ruling 8f61800e)
+
+`probe-idx-c5-chunks-b2500-90k.sql`. c4 with: 10,000 planted NULL; shape b at `LIMIT 2500` (static rule: c3's `$c3b$`
+with only `LIMIT 7500` -> `LIMIT 2500`, md5 of the result `ccd65f72`); all four chunks under
+`EXPLAIN (ANALYZE, BUFFERS, WAL, FORMAT JSON)`; heap and link-index bytes read after each chunk too; growth reserve
+6,400,000 B (4 x 2,500 x 640) and 1,600,000 B a chunk. NULL 10,000 -> 7,500 -> 5,000 -> 2,500 -> 0, then the zero-NULL
+check (judged with chunk 4). Nothing executes that c4 did not (only literals and two size reads already used): no new
+pre-check.
+
+`judge <answers> c5`: the c4 chunk lines and CHUNK COST; `OVERALL: PASS` only if every chunk's band top is under 6 s,
+else `OVERALL: FAIL (...)` naming the failing or unmeasured chunks. PROBLEMS as c4, plus any chunk not instrumented.
 
 PROBLEMS: a NULL count off the sequence (before or after any chunk), a chunk that updated other than 7,500, a skipped
 chunk, chunk 1 not instrumented, the check not 0 NULL / 0 mismatched, the growth short, the stage partial.
