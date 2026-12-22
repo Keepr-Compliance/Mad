@@ -12,6 +12,7 @@
  * because no RPC lists the items that have decisions.
  *
  * Every call goes through the signed-in browser client (lib/pm-queries).
+ * Saved views (filters only) are kept in this browser: decisionsSavedViews.ts.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -35,6 +36,8 @@ import { DecisionCard } from './components/DecisionCard';
 import { DecisionTable } from './components/DecisionTable';
 import { DecisionFilters } from './components/DecisionFilters';
 import { DecisionUsersContext, type DecisionUserMap } from './components/DecisionUsers';
+import { DecisionSavedViews } from './components/DecisionSavedViews';
+import { sanitizeViewFilters } from './decisionsSavedViews';
 import {
   DECISIONS_LIST_PANEL_ID,
   DECISIONS_VIEW_PARAM,
@@ -200,10 +203,21 @@ export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsLis
           }
         />
 
-        <div className="flex items-center gap-4 mb-4">
-          <div className="flex-1">
+        <div className="flex items-center gap-x-4 gap-y-2 mb-4 flex-wrap">
+          <div className="flex-1 min-w-[200px]">
             <TaskSearchBar placeholder="Search decisions..." onSearch={onSearch} />
           </div>
+          <DecisionSavedViews
+            userId={viewerId}
+            currentFilters={{ statuses, itemIds, lastBy }}
+            onLoadView={(view) => {
+              const f = sanitizeViewFilters(view);
+              setStatuses(f.statuses);
+              setItemIds(f.itemIds);
+              setLastBy(f.lastBy);
+              resetPage();
+            }}
+          />
         </div>
 
         <div className="mb-4 flex items-center justify-between gap-3 flex-wrap">
