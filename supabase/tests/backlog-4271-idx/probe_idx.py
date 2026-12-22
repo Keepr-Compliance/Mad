@@ -49,21 +49,30 @@ md5 = lambda s: hashlib.md5(s.encode('utf-8')).hexdigest()
 
 CALLS = ['s0', 'm1', 'm2', 'b1', 'b2', 'c1']
 PATHS = {'s0': f'{REL}/probe-idx-s0-structure.sql', 'm1': f'{REL}/probe-idx-m1-small.sql', 'm2': f'{REL}/probe-idx-m2-production.sql',
-         'b1': f'{REL}/probe-idx-b1-backfill-30k.sql', 'b2': f'{REL}/probe-idx-b2-backfill-60k.sql', 'c1': f'{REL}/probe-idx-c1-chunk-95k.sql'}
+         'b1': f'{REL}/probe-idx-b1-backfill-30k.sql', 'b2': f'{REL}/probe-idx-b2-backfill-60k.sql', 'c1': f'{REL}/probe-idx-c1-chunk-90k.sql'}
 EXPECTED_S = {'s0': '2 to 6', 'm1': '4 to 12', 'm2': '6 to 18', 'b1': '5 to 12', 'b2': '9 to 22', 'c1': '14 to 24'}
 BACKFILL_CALLS = ('b1', 'b2')
 CHUNK_CALLS = ('c1',)       # one NULL-only chunk of the split 20261220120000 inside a larger copy, and the index-flag trace
-FIXTURE_CALLS = BACKFILL_CALLS + CHUNK_CALLS   # copies at fillfactor 84 with production's five link indexes
-C1_LINKS = 95000            # c1: links in the copy (a 153,386 copy with five link indexes does not fit the 246 MiB guard;
-                            # 100,000 passes the size guard only below about 490 B a link, and filled rows pack 25 a page)
+FIXTURE_CALLS = BACKFILL_CALLS + CHUNK_CALLS   # copies with production's five link indexes (b1/b2 at fillfactor 84, c1 at 100)
+C1_FILLFACTOR = 100         # c1: production's setting (reloptions NULL); full pages, so the chunk is close to 0% HOT
+C1_PAD = 48                 # c1: characters added to local_link_id so a link row takes about 320 B a page slot (25.5 a page
+                            # at fillfactor 100, production's 5,966 pages / 152,328 rows; the plain synthetic row: 30.0 a page)
+C1_LINKS = 90000            # c1: links in the copy (a 153,386 copy with five link indexes does not fit the 246 MiB guard;
+                            # at fillfactor 100 with no HOT the chunk adds about 560 B a chunk link: 95,000 would pass the size
+                            # guard only below about 483 B a link)
 C1_NULL = 30000             # c1: links planted with sort_at NULL (the largest ids: the state the last chunk meets)
 C1_LINKIDX_BPR = 145        # c1 size guard: bytes per link of the five link indexes (b2 measured 140)
-C1_CHUNK_BPR = 405          # c1 size guard: bytes per chunk link the UPDATE adds (b1 measured 401 at 19% HOT)
+C1_CHUNK_BPR = 560          # c1 size guard: bytes per chunk link the UPDATE adds (b1 measured 401 at 19% HOT; no HOT and
+                            # 48 B wider rows here)
 C1_US = 100                 # c1 time guard: microseconds per link for everything after the growth
 C1_LIMIT_MS = 30000         # c1: a grow step or the chunk runs only if the call is predicted to stay under this
 SIX_S = 6.0                 # ruling 24f3f652: a request's high end must stay under 6 s (uploads fail after 8 s on a locked row)
 FILLFACTOR = 84            # backfill copies: 26 links a page, about production's 5,966 pages at 153,386 (25.7 a page)
 PROD_LINK_PAGES = 5966     # production links heap pages (card / SR row 1e95cb8d)
+PROD_LINKS_WIDTH = (278.0, 232.2)   # production cloud_message_links, pg_stats: sum avg_width, null-weighted (read 2026-12-22, ruling a7792ccf)
+PROD_MSGS_WIDTH = (411.0, 336.9)    # production cloud_messages, the same
+PROD_RELTUPLES = 152328                             # production cloud_message_links reltuples (ruling fa593279)
+PROD_ROWS_PER_PAGE = PROD_RELTUPLES / PROD_LINK_PAGES # 25.5
 PROD_MWM = '32MB'          # production maintenance_work_mem; max_parallel_maintenance_workers 1 (card): a serial build
 BF_BPR = 760               # backfill stages: bytes per link the size guard adds for the UPDATE and the indexes (heap copy, 5 indexes, growth)
 BF_US = 160                # backfill stages: microseconds per link the time guard adds for the index builds and the UPDATE
@@ -321,7 +330,7 @@ def manifest(call):
         m['rrc'] = ('recount_real', RECOUNT)
         m['rrq'] = ('reader_real', READER_Q)
     if call in FIXTURE_CALLS:
-        m['cc1'] = ('probe', f'CREATE TABLE {COPY_L} (LIKE {REAL_L} INCLUDING DEFAULTS) WITH (fillfactor = {FILLFACTOR})')
+        m['cc1'] = ('probe', f'CREATE TABLE {COPY_L} (LIKE {REAL_L} INCLUDING DEFAULTS) WITH (fillfactor = {C1_FILLFACTOR if call in CHUNK_CALLS else FILLFACTOR})')
         m['cbn'] = ('probe', f'ALTER TABLE {COPY_L} ALTER COLUMN sort_at DROP NOT NULL')
         # the indexes production's links table has before 130000 (20261203100000:125-132; none on sort_at), so the
         # UPDATE pays the same index upkeep (no HOT where a page has no room)
@@ -414,7 +423,7 @@ def grow_sql(null_sort=False, chunk=False):
                               match_reason, linked_at, link_origin, link_state, hidden_from_export, content_hash, version, origin,
                               created_at, updated_at, removed_at, sort_at)
       SELECT md5('fx4271idx:l:' || c.j)::uuid, m.owner_user_id, m.id, md5('fx4271idx:deal:' || CASE c.pos WHEN 0 THEN c.d0 WHEN 1 THEN c.d1 ELSE c.d2 END)::uuid,
-             'fx4271idx-l-' || c.j, 'auto', 0.9, 'address', m.created_at, 'link', CASE WHEN c.j % 20 = 0 THEN 'needs_review' ELSE 'linked' END, false,
+             'fx4271idx-l-' || c.j{f" || repeat('p', {C1_PAD})" if chunk else ''}, 'auto', 0.9, 'address', m.created_at, 'link', CASE WHEN c.j % 20 = 0 THEN 'needs_review' ELSE 'linked' END, false,
              md5('fx4271idx:a:' || c.j) || md5('fx4271idx:b:' || c.j), 1, 'desktop', m.created_at, m.created_at,
              CASE WHEN c.j % 7500 = 0 THEN m.created_at END, {sort_expr}
         FROM (SELECT b.j, b.g, b.pos, b.d0, b.d1,
@@ -765,7 +774,11 @@ def chunk_stage_sql(call, label, target):
 {rd('reader', '        ')}        x_s := x_s || jsonb_build_object('msgs', (SELECT count(*) FROM {COPY_M}), 'links_live', (SELECT count(*) FROM {COPY_L} l WHERE l.removed_at IS NULL),
           'deals', (SELECT count(DISTINCT l.cloud_deal_id) FROM {COPY_L} l),
           'max_deal_links', (SELECT max(d.n) FROM (SELECT count(*) AS n FROM {COPY_L} l GROUP BY l.cloud_deal_id) d),
-          'pairs_unique', (SELECT count(*) = count(DISTINCT (l.cloud_message_id, l.cloud_deal_id)) FROM {COPY_L} l));
+          'pairs_unique', (SELECT count(*) = count(DISTINCT (l.cloud_message_id, l.cloud_deal_id)) FROM {COPY_L} l),
+          'links_width', (SELECT jsonb_build_object('sum_avg_width', sum(st.avg_width), 'null_weighted', round(sum(st.avg_width * (1 - st.null_frac))::numeric, 1), 'columns', count(*))
+                            FROM pg_catalog.pg_stats st WHERE st.schemaname = 'public' AND st.tablename = 'idxprobe4271_links'),
+          'msgs_width', (SELECT jsonb_build_object('sum_avg_width', sum(st.avg_width), 'null_weighted', round(sum(st.avg_width * (1 - st.null_frac))::numeric, 1), 'columns', count(*))
+                           FROM pg_catalog.pg_stats st WHERE st.schemaname = 'public' AND st.tablename = 'idxprobe4271_msgs'));
       END IF;
     END IF;
     x_st := x_st || jsonb_build_array(x_s);
@@ -1154,6 +1167,30 @@ def plan_line(name, r):
     return f"  {name}: {r.get('exec_ms')} ms via {r.get('indexes')} (nodes {r.get('nodes')}; hit {r.get('hit')}, read {r.get('read')})"
 
 
+def chunk_scale(s, n):
+    """(factor, how, width line): linear by links unless production's link rows are wider than the copy's (pg_stats
+    null-weighted width) or the width was not read; then by production's 5,966 pages over the copy's heap pages before the
+    chunk (the larger of the two when the width is missing)"""
+    lw, mw = s.get('links_width') or {}, s.get('msgs_width') or {}
+    cw = fnum(lw.get('null_weighted'))
+    pages = (fnum(s.get('bf_heap_before')) or 0) / 8192
+    f_links = PROD_LINKS / n
+    f_pages = PROD_LINK_PAGES / pages if pages else None
+    rpp = n / pages if pages else None
+    if cw is not None and PROD_LINKS_WIDTH[1] <= cw:
+        f, how = f_links, f'linearly by links ({int(n):,} to {PROD_LINKS:,}); production link rows are not wider than the copy\'s'
+    elif cw is not None and f_pages:
+        f, how = f_pages, f'SCALED BY PRODUCTION PAGES ({PROD_LINK_PAGES:,} over the copy\'s {pages:,.0f}): production link rows are wider than the copy\'s'
+    else:
+        f = max(f_links, f_pages or 0)
+        how = f'by the larger of links and pages (the copy\'s row width was not read)'
+    wline = (f"  ROW WIDTH (pg_stats sum avg_width / null-weighted): copy links {lw.get('sum_avg_width')} / {lw.get('null_weighted')} B, "
+             f"production {PROD_LINKS_WIDTH[0]:g} / {PROD_LINKS_WIDTH[1]:g} B; copy messages {mw.get('sum_avg_width')} / {mw.get('null_weighted')} B, "
+             f"production {PROD_MSGS_WIDTH[0]:g} / {PROD_MSGS_WIDTH[1]:g} B; copy {('%.1f' % rpp) if rpp else '?'} links a page "
+             f"({pages:,.0f} pages before the chunk, fillfactor {C1_FILLFACTOR}), production {PROD_ROWS_PER_PAGE:.1f} ({PROD_LINK_PAGES:,} / {PROD_RELTUPLES:,})")
+    return f, how, wline
+
+
 def chunk_lines(ans):
     """c1: the chunk at production size (an extrapolation), the 6 s verdict, the reader plans and the index-flag trace"""
     lines = []
@@ -1164,19 +1201,20 @@ def chunk_lines(ans):
             if not n or not k or upd is None or chk is None:
                 lines.append(f"CHUNK ESTIMATE: no chunk measured ({c} {s.get('label')}: {s.get('why') or 'no bf_update_ms'})")
                 continue
-            f = PROD_LINKS / n
+            f, how, wline = chunk_scale(s, n)
             x = (upd + chk) * f / 1000
             lo, hi = x * 1.2, x * 2.0
             lines.append(f'CHUNK ESTIMATE at {int(k):,} of {PROD_LINKS:,}: {x:.2f} s, band x1.2-x2.0: {lo:.2f}-{hi:.2f} s '
-                         f'(EXTRAPOLATED linearly by table size from {int(n):,} links: the chunk statement {upd:.0f} ms + the zero-NULL check {chk:.0f} ms, '
+                         f'(EXTRAPOLATED {how}: the chunk statement {upd:.0f} ms + the zero-NULL check {chk:.0f} ms, '
                          f'x{f:.2f}; the last chunk\'s request, the largest)')
             lines.append(f'CHUNK VERDICT: band top {hi:.2f} s ' + (f'is under {SIX_S:.0f} s' if hi < SIX_S else f'is NOT under {SIX_S:.0f} s'))
+            lines.append(wline)
             u = upd * f / 1000
             hot = (fnum(s.get('bf_hot_updated')) or 0) / max(fnum(s.get('bf_tuples_updated')) or 1, 1)
             lines.append(f'  the chunk statement alone (a middle chunk): {u:.2f} s, band {u * 1.2:.2f}-{u * 2.0:.2f} s; measured: WAL '
                          f"{(fnum(s.get('bf_wal_bytes')) or 0) / 1048576:.1f} MiB, links heap +{((fnum(s.get('bf_heap_after')) or 0) - (fnum(s.get('bf_heap_before')) or 0)) / 1048576:.1f} MiB, "
                          f"link indexes +{((fnum(s.get('bf_indexes_after')) or 0) - (fnum(s.get('bf_indexes_before')) or 0)) / 1048576:.1f} MiB, "
-                         f"HOT {hot * 100:.0f}% of {int(fnum(s.get('bf_tuples_updated')) or 0):,} updated at fillfactor {FILLFACTOR}")
+                         f"HOT {hot * 100:.0f}% of {int(fnum(s.get('bf_tuples_updated')) or 0):,} updated at fillfactor {C1_FILLFACTOR}")
             lines.append(plan_line('READER plain state (sort index on the INSERT-filled copy, before the chunk)', s.get('plain_reader'))
                          + f"; flags {json.dumps(s.get('plain_flags'), sort_keys=True)}")
             lines.append(plan_line('READER after the chunk and the 130000 window, BEFORE ANALYZE', s.get('reader_before'))
@@ -1564,7 +1602,8 @@ def planted():
             'bf_check_ms': 600.0, 'bf_null_after': 0, 'bf_mismatched': 0, 'bf_ms': 1600.0, 'bf_wal_bytes': k * 720, 'bf_heap_after': heap0 + k * 140,
             'bf_indexes_after': n * 140 + k * 60, 'bf_db_after': 228 * 1048576, 'bf_tuples_updated': k, 'bf_hot_updated': k // 2,
             'idx_flags': flags(True), 'idx_flags_analyzed': flags(True),
-            'reader_before': rdr(['idxprobe4271_links_deal_idx', 'idxprobe4271_msgs_pkey']), 'reader': rdr(['idxprobe4271_links_deal_idx', 'idxprobe4271_msgs_pkey'])})
+            'reader_before': rdr(['idxprobe4271_links_deal_idx', 'idxprobe4271_msgs_pkey']), 'reader': rdr(['idxprobe4271_links_deal_idx', 'idxprobe4271_msgs_pkey']),
+            'links_width': {'sum_avg_width': 290, 'null_weighted': 280.4, 'columns': 19}, 'msgs_width': {'sum_avg_width': 330, 'null_weighted': 301.2, 'columns': 23}})
     c1 = {'meta': meta('c1'), 'main_err': None, 'copy_load': {'links': 0, 'real_rows_skipped_for_size': False, 'ms': 5, 'not_null_copied': True},
           'stages': [c1s(C1_LINKS, C1_NULL)], 'writes': writes, 'db_bytes_end': 240 * 1048576}
     return {'s0': s0, 'm1': m1, 'm2': m2, 'b1': b1, 'b2': b2, 'c1': c1}
@@ -1637,7 +1676,7 @@ def guard_walk_chunk(call, real, grow_us=80.0, db0=169711283, true_bpl=470.0, af
             out.append((label, nl, True))
             continue
         elapsed += nl * after_us / 1000.0
-        db += min(C1_NULL, nl) * (after_bytes if after_bytes is not None else 400.0)
+        db += min(C1_NULL, nl) * (after_bytes if after_bytes is not None else 520.0)
         if db + nl * IDX_BPR > CAP_BYTES - MARGIN_BYTES:
             out.append((label, nl, True))
             continue
@@ -1722,7 +1761,7 @@ def selftest(green_ok=False):
         ('the lock estimate as low/centre/high with the 6 s line', good, None, False, None, 'LOCK low/centre/high: 1.08 / 1.08 / 1.08 s; wide band x1.2 on low to x2.0 on high: 1.30-2.17 s; 6 s line: band top 2.17 s is under 6 s'),
         ('c1 alone: the chunk estimate', {'c1': good['c1']}, ('c1',), False, None, f'CHUNK ESTIMATE at {C1_NULL:,} of {PROD_LINKS:,}:'),
         ('c1 alone: traced', {'c1': good['c1']}, ('c1',), False, None, 'TRACED: '),
-        ('c1 alone: band top under 6 s', {'c1': good['c1']}, ('c1',), False, None, 'CHUNK VERDICT: band top 5.17 s is under 6 s'),
+        ('c1 alone: band top under 6 s', {'c1': good['c1']}, ('c1',), False, None, 'CHUNK VERDICT: band top 5.45 s is under 6 s'),
         ('c1 chunk slow: band top NOT under 6 s (reported, not a problem)', mut(good, ['c1', 'stages', 0, 'bf_update_ms'], 4000.0), ('c1',), False,
          ['c1', 'stages', 0, 'bf_update_ms'], 'is NOT under 6 s'),
         ('c1 plain index flagged too: UNTRACED', mut(good, ['c1', 'stages', 0, 'plain_flags', 'indcheckxmin'], True), ('c1',), True,
@@ -1739,6 +1778,12 @@ def selftest(green_ok=False):
         ('c1 grown to 75,000 only (guard stop): a problem', mut(mut(mut(mut(mut(good, ['c1', 'stages', 0, 'links'], 75000), ['c1', 'stages', 0, 'bf_rows'], 75000),
          ['c1', 'stages', 0, 'bf_null_before'], 22500), ['c1', 'stages', 0, 'bf_updated'], 22500), ['c1', 'stages', 0, 'bf_tuples_updated'], 22500), ('c1',), True,
          ['c1', 'stages', 0, 'links'], None),
+        ('c1 production rows wider than the copy: scaled by production pages', mut(good, ['c1', 'stages', 0, 'links_width', 'null_weighted'], 200.0), ('c1',), False,
+         ['c1', 'stages', 0, 'links_width', 'null_weighted'], 'SCALED BY PRODUCTION PAGES (5,966 over the copy'),
+        ('c1 copy rows at least as wide: linear by links', good, ('c1',), False, None, 'EXTRAPOLATED linearly by links (90,000 to 153,386)'),
+        ('c1 width not read: the larger factor', mut(good, ['c1', 'stages', 0, 'links_width'], KeyError), ('c1',), False,
+         ['c1', 'stages', 0, 'links_width'], 'by the larger of links and pages'),
+        ('c1 the row-width line quotes production', good, ('c1',), False, None, 'production 278 / 232.2 B; copy messages 330 / 301.2 B, production 411 / 336.9 B'),
         ('c1 wrote a real table', mut(good, ['c1', 'writes', 'public.cloud_message_links'], {'ins': 0, 'upd': 1, 'del': 0}), ('c1',), True,
          ['c1', 'writes', 'public.cloud_message_links'], None),
     ]

@@ -148,7 +148,7 @@ Send **s0, m1, m2, b1, b2**, one at a time; **c1** on its own. Base: 169,678,515
 | m2 | `probe-idx-m2-production.sql` | 153,386; 153,386 again | 6-18 s | about 232.5 / 241.0 MiB | about 90-110 MiB | ACCESS SHARE only |
 | b1 | `probe-idx-b1-backfill-30k.sql` | 30,000: backfill, then window | 5-12 s | about 192 MiB | about 43 MiB | ACCESS SHARE only |
 | b2 | `probe-idx-b2-backfill-60k.sql` | 60,000: backfill, then window | 9-22 s | about 223 MiB | about 85 MiB | ACCESS SHARE only |
-| c1 | `probe-idx-c1-chunk-95k.sql` | 95,000 with 30,000 NULL: plain-state trace, one chunk, window, trace | 14-24 s | about 237-242 MiB | about 90-110 MiB | ACCESS SHARE only |
+| c1 | `probe-idx-c1-chunk-90k.sql` | 90,000 with 30,000 NULL, fillfactor 100: plain-state trace, one chunk, window, trace | 14-24 s | about 239 MiB | about 90-110 MiB | ACCESS SHARE only |
 
 Every call sets `statement_timeout 45s`, `lock_timeout 3s` and `idle_in_transaction_session_timeout 60s` first, and refuses
 inside the main block if the first two are not in force.
@@ -194,11 +194,17 @@ dirty pages are discarded at abort, so much of the data is never written to the 
 
 Sent alone, after b2. Same guard, timeouts, refusals, serial build and final raise as the other calls.
 
-- **Copy**: fillfactor 84 (26 links a page: production's links heap is 5,966 pages for about 152,000-153,000 rows,
-  25.5-25.7 a page; its reloptions are NULL, so 84 stands in for page density, not for a fillfactor setting), the
-  five link indexes, 95,000 links. The 30,000 links with the largest ids have `sort_at` NULL; the others carry their
-  message's key (the state the last chunk meets). A 153,386 copy with the five indexes does not fit 246 MiB;
-  100,000 passes the size guard only below about 490 B a link (b1/b2 grew at 461-480).
+- **Copy**: fillfactor 100 (production's setting: reloptions NULL), the five link indexes, 90,000 links. Each link's
+  `local_link_id` carries 48 more characters, so a row takes about 320 B of a page and a page holds about 25.5 links,
+  as production's links heap does (5,966 pages / 152,328 rows). The plain synthetic row holds 30.0 a page (m2). Full
+  pages leave no room for HOT, so the chunk is measured near 0% HOT (b1/b2 at fillfactor 84: 19%).
+  The 30,000 links with the largest ids have `sort_at` NULL; the others carry their message's key (the state the last
+  chunk meets). A 153,386 copy with the five indexes does not fit 246 MiB; with no HOT, 95,000 passes the size guard
+  only below about 483 B a link, 90,000 below about 525 (expected about 468).
+- **Row width**: after the last ANALYZE the call reads `pg_stats` for both copies (sum of `avg_width`, and weighted by
+  `1 - null_frac`). Production (read 2026-12-22): links 278 / 232.2 B over 20 columns, messages 411 / 336.9 B over 23.
+  The judge prints both. If production's link rows are wider than the copy's, the chunk estimate is scaled by
+  production's 5,966 pages over the copy's heap pages, and the line says so; otherwise linearly by links.
 - **Plain state**: the 130000 index statement (names changed) on the INSERT-filled copy; `pg_index.indcheckxmin`,
   `indisvalid` and the reader's page 1 read; the index dropped again before the chunk (so the chunk can be HOT).
 - **Chunk**: line 41's count, then the chunk statement below with only the table names changed, then lines 46-49 (the
@@ -214,14 +220,15 @@ Sent alone, after b2. Same guard, timeouts, refusals, serial build and final rai
 - **Window and trace**: the 130000 window on the chunked copy, then the flags again, the reader's page 1 before ANALYZE,
   ANALYZE of the two copies only, the flags and the reader's page 1 again.
 - **Guards**: growth stops if the database would pass 246 MiB with the five link indexes (145 B a link), two sort
-  indexes (62 B a link each) and the chunk (405 B a chunk link), or the call would pass 30 s (100 us a link after the
+  indexes (62 B a link each) and the chunk (560 B a chunk link), or the call would pass 30 s (100 us a link after the
   growth). The chunk is skipped by the same time rule.
 
 The judge prints:
 
 ```
-CHUNK ESTIMATE at 30,000 of 153,386: X s, band x1.2-x2.0: lo-hi s (EXTRAPOLATED linearly by table size ...)
+CHUNK ESTIMATE at 30,000 of 153,386: X s, band x1.2-x2.0: lo-hi s (EXTRAPOLATED linearly by links | SCALED BY PRODUCTION PAGES ...)
 CHUNK VERDICT: band top hi s is under 6 s | is NOT under 6 s
+  ROW WIDTH (pg_stats ...): copy and production widths, links a page
   READER plain state / after the chunk BEFORE ANALYZE / after ANALYZE: plan, indexes, buffers, flags
 TRACED: ... | UNTRACED: ...
 ```

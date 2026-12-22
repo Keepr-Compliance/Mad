@@ -2,7 +2,7 @@
 -- A call that answers HTTP 200 COMMITTED: stop and report.
 -- BACKLOG-4271 lock timing of migration 20261220130000, call c1 (send order s0, m1, m2; stop unless s0 is OK). Expected 14 to 24 s.
 -- Needs: 20261220130000 applied and kept. Writes only public.idxprobe4271_links and public.idxprobe4271_msgs (created in this call, removed at rollback).
--- No lock stronger than ACCESS SHARE on any real table. Stages: c1-95k (95000).
+-- No lock stronger than ACCESS SHARE on any real table. Stages: c1-90k (90000).
 -- Answer: ERROR P0001 IDX-ANSWER <json>; read it with: python3 -I probe_idx.py judge <saved answers>
 SET LOCAL statement_timeout = '45s';
 SET LOCAL lock_timeout = '3s';
@@ -63,7 +63,7 @@ BEGIN
       current_setting('max_parallel_maintenance_workers'), 'maintenance_work_mem', current_setting('maintenance_work_mem')));
     -- ---------------------------------------------------------------- the copies: created here, loaded with the real rows
     x_t := clock_timestamp();
-    EXECUTE $cc1$CREATE TABLE public.idxprobe4271_links (LIKE public.cloud_message_links INCLUDING DEFAULTS) WITH (fillfactor = 84)$cc1$;
+    EXECUTE $cc1$CREATE TABLE public.idxprobe4271_links (LIKE public.cloud_message_links INCLUDING DEFAULTS) WITH (fillfactor = 100)$cc1$;
     EXECUTE $cc2$CREATE TABLE public.idxprobe4271_msgs (LIKE public.cloud_messages INCLUDING DEFAULTS)$cc2$;
     -- the real rows are copied only if the database stays under the size limit with them (heap and TOAST of both
     -- tables, and a messages primary key); otherwise the copies start empty and the answer says so
@@ -79,14 +79,14 @@ BEGIN
     EXECUTE $cbn$ALTER TABLE public.idxprobe4271_links ALTER COLUMN sort_at DROP NOT NULL$cbn$;
     x_ans := x_ans || jsonb_build_object('copy_load', jsonb_build_object('links', x_nl, 'real_rows_skipped_for_size', x_skip, 'ms', round((extract(epoch FROM (clock_timestamp() - x_t)) * 1000)::numeric, 1),
       'not_null_copied', (SELECT a.attnotnull FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.idxprobe4271_links'::regclass AND a.attname = 'sort_at' AND NOT a.attisdropped)));
-    -- ---------------------------------------------------------------- stage c1-95k: the copy grown to 95000 links, the 30,000 largest ids with sort_at NULL;
+    -- ---------------------------------------------------------------- stage c1-90k: the copy grown to 90000 links, the 30,000 largest ids with sort_at NULL;
     -- the plain state traced; one chunk of the split 20261220120000; the 130000 window and the trace again
-    x_s := jsonb_build_object('label', 'c1-95k', 'repeat', false); x_g := '[]'; x_a := clock_timestamp();
-    SELECT min(t.id) INTO x_thr FROM (SELECT md5('fx4271idx:l:' || gs.j)::uuid AS id FROM generate_series(1, 95000) AS gs(j) ORDER BY 1 DESC LIMIT 30000) t;
-    WHILE x_nl < 95000 LOOP
-      x_k := least(25000, 95000 - x_nl);
+    x_s := jsonb_build_object('label', 'c1-90k', 'repeat', false); x_g := '[]'; x_a := clock_timestamp();
+    SELECT min(t.id) INTO x_thr FROM (SELECT md5('fx4271idx:l:' || gs.j)::uuid AS id FROM generate_series(1, 90000) AS gs(j) ORDER BY 1 DESC LIMIT 30000) t;
+    WHILE x_nl < 90000 LOOP
+      x_k := least(25000, 90000 - x_nl);
       x_db := pg_catalog.pg_database_size(current_database());
-      x_pred_b := x_db + x_k * x_bpl + (x_nl + x_k) * 269 + 12150000;
+      x_pred_b := x_db + x_k * x_bpl + (x_nl + x_k) * 269 + 16800000;
       x_pred_ms := x_k * x_upl / 1000.0 + (x_nl + x_k) * 100 / 1000.0;
       IF x_pred_b > 257949696 THEN
         x_g := x_g || jsonb_build_object('stop', 'size', 'at', x_nl, 'db_bytes', x_db, 'pred_bytes', round(x_pred_b));
@@ -122,7 +122,7 @@ BEGIN
                               match_reason, linked_at, link_origin, link_state, hidden_from_export, content_hash, version, origin,
                               created_at, updated_at, removed_at, sort_at)
       SELECT md5('fx4271idx:l:' || c.j)::uuid, m.owner_user_id, m.id, md5('fx4271idx:deal:' || CASE c.pos WHEN 0 THEN c.d0 WHEN 1 THEN c.d1 ELSE c.d2 END)::uuid,
-             'fx4271idx-l-' || c.j, 'auto', 0.9, 'address', m.created_at, 'link', CASE WHEN c.j % 20 = 0 THEN 'needs_review' ELSE 'linked' END, false,
+             'fx4271idx-l-' || c.j || repeat('p', 48), 'auto', 0.9, 'address', m.created_at, 'link', CASE WHEN c.j % 20 = 0 THEN 'needs_review' ELSE 'linked' END, false,
              md5('fx4271idx:a:' || c.j) || md5('fx4271idx:b:' || c.j), 1, 'desktop', m.created_at, m.created_at,
              CASE WHEN c.j % 7500 = 0 THEN m.created_at END, CASE WHEN md5('fx4271idx:l:' || c.j)::uuid >= x_thr THEN NULL::timestamptz ELSE coalesce(m.sent_at, m.received_at, m.created_at) END
         FROM (SELECT b.j, b.g, b.pos, b.d0, b.d1,
@@ -290,7 +290,11 @@ $cw2$;
         x_s := x_s || jsonb_build_object('msgs', (SELECT count(*) FROM public.idxprobe4271_msgs), 'links_live', (SELECT count(*) FROM public.idxprobe4271_links l WHERE l.removed_at IS NULL),
           'deals', (SELECT count(DISTINCT l.cloud_deal_id) FROM public.idxprobe4271_links l),
           'max_deal_links', (SELECT max(d.n) FROM (SELECT count(*) AS n FROM public.idxprobe4271_links l GROUP BY l.cloud_deal_id) d),
-          'pairs_unique', (SELECT count(*) = count(DISTINCT (l.cloud_message_id, l.cloud_deal_id)) FROM public.idxprobe4271_links l));
+          'pairs_unique', (SELECT count(*) = count(DISTINCT (l.cloud_message_id, l.cloud_deal_id)) FROM public.idxprobe4271_links l),
+          'links_width', (SELECT jsonb_build_object('sum_avg_width', sum(st.avg_width), 'null_weighted', round(sum(st.avg_width * (1 - st.null_frac))::numeric, 1), 'columns', count(*))
+                            FROM pg_catalog.pg_stats st WHERE st.schemaname = 'public' AND st.tablename = 'idxprobe4271_links'),
+          'msgs_width', (SELECT jsonb_build_object('sum_avg_width', sum(st.avg_width), 'null_weighted', round(sum(st.avg_width * (1 - st.null_frac))::numeric, 1), 'columns', count(*))
+                           FROM pg_catalog.pg_stats st WHERE st.schemaname = 'public' AND st.tablename = 'idxprobe4271_msgs'));
       END IF;
     END IF;
     x_st := x_st || jsonb_build_array(x_s);
