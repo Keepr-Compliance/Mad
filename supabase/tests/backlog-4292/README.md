@@ -80,3 +80,43 @@ with a decision cannot be hard-deleted (no such path exists today). The user id 
   the sitting. Layer B (B0) replaces the session test inside the call; every other check stays real.
 - The status-link race (two sessions closing or opening decisions on one item at once): both link functions lock the
   item row first, so the second waits and re-reads. These calls are single-session and do not exercise it.
+
+## 20261222120000: answer revision and caller identity (`gen_r.py`)
+
+The test database keeps 20261222100000 and 20261222110000. The c1 and m1-m10 files above carry those two migrations
+inline and cannot run there any more; they stay as the record of the first sittings. The calls below apply only
+20261222120000 inline, inside their rolled-back transaction.
+
+`gen_r.py` writes the migration itself from the kept statements plus listed edits; `python3 -I gen_r.py diff` prints
+every difference between a replaced kept function and its kept text.
+
+```
+python3 -I gen_r.py                  # write the migration, its apply / rollback, the calls and the fixture call
+python3 -I gen_r.py check            # files equal the generator; rules on the migration and the calls
+python3 -I gen_r.py diff             # kept statement -> 20261222120000 statement, for every replaced function
+python3 -I gen_r.py footprint        # writes, locks, units per call, md5s
+python3 -I gen_r.py judge ANSWER <s0|c1|n1|n2|n3|n4>
+python3 -I gen_r.py selftest [--control-green-ok]
+```
+
+| Call | Units (red ones in bold) |
+|---|---|
+| s0 `harness-4292r-s0-structure.sql` | facts: kept functions, md5 of each one this migration replaces, columns, triggers, rows, ledger |
+| c1 `harness-4292r-c1-controls.sql` | RA RB RC R3 R3b A5 R4, then B0 R1 R5 R2 R2b R6 R7 R8 R10 A1 A2 A3 A7 A9 |
+| n1 revision check does nothing | RA, B0, **R2, R10** |
+| n2 revision not bumped by an options edit | RA, **R3** |
+| n3 caller_id taken from the written row | RA, **A5** |
+| n4 caller-supplied label kept for a signed-in user | RA, B0, **A1** |
+
+Writes (undone by the RAISE): the columns, functions and triggers of 20261222120000; 3 fixture items, decisions,
+comments, events, holds, `pm_events` status rows; in c1 and n4 one `internal_roles` row. Not undone: the
+`pm_backlog_items.item_number`, decisions identity and thread sequence advances. Locks held for the call: ACCESS
+EXCLUSIVE on `pm_decisions`, `pm_decision_comments`, `pm_decision_events` (ADD COLUMN, CREATE TRIGGER); ROW
+EXCLUSIVE on the tables the fixture writes.
+
+Committed sitting: `apply-20261222120000.sql` (the migration, whose first statement sets lock_timeout, its post-check,
+its ledger row), then `final-check-4292r.sql`. Rollback: `rollback-20261222120000.sql` (restores the kept bodies and
+the 3-argument answer; refuses while any row holds a revision or a caller id).
+
+`fixture-pages-4292r.sql` captures the changed read shapes and the refusal objects (stale revision, missing
+revision, withdraw and answer by an internal user who is not an owner) after 20261222120000, rolled back.
