@@ -4,7 +4,7 @@ SET LOCAL lock_timeout = '3s';
 DO $pre4292rb2$ BEGIN IF NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = '20261222110000') THEN RAISE EXCEPTION 'rollback 20261222110000: not in the ledger'; END IF; END $pre4292rb2$;
 DROP FUNCTION public.pm_reopen_decision(uuid);
 DROP FUNCTION public.pm_answer_decision(uuid,text,text);
-DROP FUNCTION public.pm_withdraw_decision(uuid);
+DROP FUNCTION public.pm_withdraw_decision(uuid,text);
 DROP FUNCTION public.pm_add_decision_comment(uuid,text,text);
 DROP FUNCTION public.pm_create_decision(uuid,text,text,jsonb,text,text);
 DROP FUNCTION public.pm_decisions_waiting_count();

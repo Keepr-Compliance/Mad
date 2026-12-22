@@ -10,6 +10,8 @@
 --   pm_decision_events       append-only history; written only by the triggers below
 --   pm_decision_item_holds   the item status a decision replaced with waiting_for_user, kept until the item's
 --                            last open decision closes
+--   pm_decision_owners       the users who may answer: the internal_roles user ids present when this migration
+--                            runs; fixed afterwards (every write refused)
 --
 -- Owner-only (accepted only on the owner path, see pm_decision_owner_path):
 --   pm_decisions: status -> answered, answered -> answered with a different answer, answered | withdrawn -> open
@@ -17,31 +19,34 @@
 --     last_owner_activity_at; created_by_kind = 'owner', created_by_id
 --   pm_decision_comments: author_kind = 'owner', author_id
 --   pm_decision_events: actor_kind = 'owner' (events are written by the triggers only, never directly)
--- Allowed on every path (agents included): create an open decision; edit title, context, options, recommended key
---   while open; open -> withdrawn; set agent_seen_at; add an agent comment; read (owner: postgres; portal: RLS).
--- Refused on every path: DELETE and TRUNCATE on all four tables; UPDATE of comments and events; any change to the
---   item link, number, creator or creation time; content edits once answered or withdrawn.
+-- Allowed on every path (agents included): create an open decision on a live item; edit title, context, options,
+--   recommended key while open; open -> withdrawn; set agent_seen_at; add an agent comment; read.
+-- Refused on every path: DELETE and TRUNCATE on all five tables; UPDATE of comments and events; any write to the
+--   owner list; any change to the item link, number, creator or creation time; content edits once answered or
+--   withdrawn; the label "owner" on an agent row.
 --
--- Status link: an open decision sets its backlog item to waiting_for_user (unless the item is completed or
---   obsolete, or already waiting) and records the replaced status in pm_decision_item_holds; when the item's last
---   open decision is answered or withdrawn, the item gets that status back if it is still waiting_for_user.
---   Done by a trigger on pm_decisions; pm_backlog_items' own triggers and RPCs are not changed.
+-- Status link: an open decision sets its backlog item to waiting_for_user (unless the item is completed, obsolete,
+--   deleted or already waiting) and records the replaced status in pm_decision_item_holds; when the item's last
+--   open decision is answered or withdrawn, the item gets that status back if it is still waiting_for_user. Both
+--   sides lock the item row first. Done by a trigger on pm_decisions; pm_backlog_items' own triggers and RPCs are
+--   not changed.
 --
--- Grants: every table REVOKE ALL from PUBLIC, anon, authenticated, service_role, then SELECT to authenticated
---   (RLS: internal users only) and service_role. Every function REVOKE ALL from PUBLIC, anon, authenticated,
---   service_role; the owner (postgres) runs them. The guard triggers are ENABLE ALWAYS.
--- Pre-check: refuses unless pm_backlog_items' status CHECK (if any) admits waiting_for_user, internal_roles and the
---   authenticator role exist, and no 4292 object exists yet.
+-- Grants: every table REVOKE ALL from PUBLIC, anon, authenticated, service_role; SELECT back to authenticated (RLS:
+--   internal users only) and service_role on the four decision tables; nothing on the owner list. Every function
+--   REVOKE ALL from PUBLIC, anon, authenticated, service_role. Every trigger is ENABLE ALWAYS.
+-- Pre-check: refuses unless every status CHECK on pm_backlog_items admits waiting_for_user, internal_roles and the
+--   authenticator role exist, internal_roles has at least one user, and no 4292 object exists yet.
 -- Rollback: supabase/tests/backlog-4292/rollback-20261222100000.sql. No transaction control in this file.
 -- ============================================================================
 
 DO $pre4292t$
-DECLARE d text;
+DECLARE c record;
 BEGIN
   IF pg_catalog.to_regclass('public.pm_decisions') IS NOT NULL
      OR pg_catalog.to_regclass('public.pm_decision_comments') IS NOT NULL
      OR pg_catalog.to_regclass('public.pm_decision_events') IS NOT NULL
-     OR pg_catalog.to_regclass('public.pm_decision_item_holds') IS NOT NULL THEN
+     OR pg_catalog.to_regclass('public.pm_decision_item_holds') IS NOT NULL
+     OR pg_catalog.to_regclass('public.pm_decision_owners') IS NOT NULL THEN
     RAISE EXCEPTION '4292 pre-check: a pm_decision* table already exists';
   END IF;
   IF pg_catalog.to_regclass('public.pm_backlog_items') IS NULL OR pg_catalog.to_regclass('public.internal_roles') IS NULL THEN
@@ -50,14 +55,17 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'authenticator') THEN
     RAISE EXCEPTION '4292 pre-check: role authenticator is missing';
   END IF;
-  FOR d IN
-    SELECT pg_catalog.pg_get_constraintdef(c.oid)
-    FROM pg_catalog.pg_constraint c
-    WHERE c.conrelid = 'public.pm_backlog_items'::regclass AND c.contype = 'c'
-      AND pg_catalog.pg_get_constraintdef(c.oid) LIKE '%status%'
+  IF NOT EXISTS (SELECT 1 FROM public.internal_roles r WHERE r.user_id IS NOT NULL) THEN
+    RAISE EXCEPTION '4292 pre-check: internal_roles holds no user (the owner list would be empty)';
+  END IF;
+  FOR c IN
+    SELECT con.conname::text AS name, pg_catalog.pg_get_constraintdef(con.oid) AS def
+    FROM pg_catalog.pg_constraint con
+    WHERE con.conrelid = 'public.pm_backlog_items'::regclass AND con.contype = 'c'
+      AND pg_catalog.pg_get_constraintdef(con.oid) LIKE '%status%'
   LOOP
-    IF d NOT LIKE '%waiting_for_user%' THEN
-      RAISE EXCEPTION '4292 pre-check: a status CHECK on pm_backlog_items does not admit waiting_for_user: %', d;
+    IF c.def NOT LIKE '%waiting_for_user%' THEN
+      RAISE EXCEPTION '4292 pre-check: CHECK % on pm_backlog_items does not admit waiting_for_user: %', c.name, c.def;
     END IF;
   END LOOP;
 END
@@ -110,10 +118,7 @@ END
 $fn$;
 REVOKE ALL ON FUNCTION public.pm_decision_options_ok(jsonb) FROM PUBLIC, anon, authenticated, service_role;
 
--- The one test of where the call came from: a connection that logged in as authenticator (PostgREST). A session
--- that logged in as postgres cannot change session_user (SET SESSION AUTHORIZATION needs a superuser login); SET ROLE
--- changes current_user only. The harness replaces this function inside its rolled-back calls to reach the owner
--- path from a postgres session; nothing else may.
+-- True when the connection's login role is authenticator.
 CREATE FUNCTION public.pm_decision_portal_session()
 RETURNS boolean
 LANGUAGE sql
@@ -136,8 +141,59 @@ AS $fn$
 $fn$;
 REVOKE ALL ON FUNCTION public.pm_decision_caller_is_internal() FROM PUBLIC, anon, authenticated, service_role;
 
--- The owner path: all of (1) the portal session, (2) the flag the owner RPCs set for the length of their own work,
--- (3) JWT role authenticated, (4) an internal user. (1) is the part a postgres session cannot produce.
+-- ---------------------------------------------------------------------------- the owner list (fixed after the seed)
+
+CREATE TABLE public.pm_decision_owners (
+  user_id uuid PRIMARY KEY,
+  added_at timestamptz NOT NULL DEFAULT now()
+);
+REVOKE ALL ON TABLE public.pm_decision_owners FROM PUBLIC, anon, authenticated, service_role;
+REVOKE TRUNCATE ON TABLE public.pm_decision_owners FROM anon, authenticated;
+ALTER TABLE public.pm_decision_owners ENABLE ROW LEVEL SECURITY;
+
+INSERT INTO public.pm_decision_owners (user_id)
+SELECT DISTINCT r.user_id FROM public.internal_roles r WHERE r.user_id IS NOT NULL;
+
+DO $seed4292$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.pm_decision_owners) THEN
+    RAISE EXCEPTION '4292: the owner list is empty';
+  END IF;
+END
+$seed4292$;
+
+CREATE FUNCTION public.pm_decision_owners_fixed()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $fn$
+BEGIN
+  RAISE EXCEPTION 'pm_decision_owners guard: the owner list is fixed' USING ERRCODE = '42501';
+END
+$fn$;
+REVOKE ALL ON FUNCTION public.pm_decision_owners_fixed() FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE TRIGGER pm_decision_owners_fixed BEFORE INSERT OR UPDATE OR DELETE ON public.pm_decision_owners
+  FOR EACH ROW EXECUTE FUNCTION public.pm_decision_owners_fixed();
+CREATE TRIGGER pm_decision_owners_no_truncate BEFORE TRUNCATE ON public.pm_decision_owners
+  FOR EACH STATEMENT EXECUTE FUNCTION public.pm_decision_owners_fixed();
+ALTER TABLE public.pm_decision_owners ENABLE ALWAYS TRIGGER pm_decision_owners_fixed;
+ALTER TABLE public.pm_decision_owners ENABLE ALWAYS TRIGGER pm_decision_owners_no_truncate;
+
+-- A listed owner who still holds an internal_roles row.
+CREATE FUNCTION public.pm_decision_caller_is_owner()
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SET search_path = ''
+AS $fn$
+  SELECT public.pm_decision_caller_is_internal()
+     AND EXISTS (SELECT 1 FROM public.pm_decision_owners o WHERE o.user_id = auth.uid());
+$fn$;
+REVOKE ALL ON FUNCTION public.pm_decision_caller_is_owner() FROM PUBLIC, anon, authenticated, service_role;
+
+-- The owner path: the portal session, the flag the RPCs set for their own work, JWT role authenticated, a listed
+-- owner.
 CREATE FUNCTION public.pm_decision_owner_path()
 RETURNS boolean
 LANGUAGE sql
@@ -147,9 +203,21 @@ AS $fn$
   SELECT public.pm_decision_portal_session()
      AND coalesce(pg_catalog.current_setting('pm_decisions.owner_call', true), '') = 'on'
      AND auth.role() = 'authenticated'
-     AND public.pm_decision_caller_is_internal();
+     AND public.pm_decision_caller_is_owner();
 $fn$;
 REVOKE ALL ON FUNCTION public.pm_decision_owner_path() FROM PUBLIC, anon, authenticated, service_role;
+
+-- The acting agent's label: the transaction-local setting pm_decisions.actor_label, else 'agent'; never "owner".
+CREATE FUNCTION public.pm_decision_actor_label()
+RETURNS text
+LANGUAGE sql
+STABLE
+SET search_path = ''
+AS $fn$
+  SELECT CASE WHEN l IS NULL OR pg_catalog.lower(l) = 'owner' THEN 'agent' ELSE pg_catalog.left(l, 80) END
+  FROM (SELECT nullif(pg_catalog.btrim(coalesce(pg_catalog.current_setting('pm_decisions.actor_label', true), '')), '') AS l) s;
+$fn$;
+REVOKE ALL ON FUNCTION public.pm_decision_actor_label() FROM PUBLIC, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------------------- tables
 
@@ -164,11 +232,11 @@ CREATE TABLE public.pm_decisions (
   status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'answered', 'withdrawn')),
   answer_choice text,
   answer_text text,
-  answered_by uuid REFERENCES auth.users(id),
+  answered_by uuid,
   answered_at timestamptz,
   answer_source text CHECK (answer_source IN ('owner_portal', 'imported')),
   created_by_kind text NOT NULL DEFAULT 'agent' CHECK (created_by_kind IN ('owner', 'agent')),
-  created_by_id uuid REFERENCES auth.users(id),
+  created_by_id uuid,
   created_by_label text NOT NULL DEFAULT 'agent' CHECK (length(btrim(created_by_label)) BETWEEN 1 AND 80),
   last_activity_at timestamptz NOT NULL DEFAULT now(),
   last_activity_kind text NOT NULL DEFAULT 'created'
@@ -200,7 +268,7 @@ CREATE TABLE public.pm_decision_comments (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   decision_id uuid NOT NULL REFERENCES public.pm_decisions(id) ON DELETE RESTRICT,
   author_kind text NOT NULL DEFAULT 'agent' CHECK (author_kind IN ('owner', 'agent')),
-  author_id uuid REFERENCES auth.users(id),
+  author_id uuid,
   author_label text NOT NULL DEFAULT 'agent' CHECK (length(btrim(author_label)) BETWEEN 1 AND 80),
   body text NOT NULL CHECK (length(btrim(body)) BETWEEN 1 AND 20000),
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -214,7 +282,7 @@ CREATE TABLE public.pm_decision_events (
   event_type text NOT NULL
     CHECK (event_type IN ('created', 'edited', 'answered', 'answer_changed', 'reopened', 'withdrawn')),
   actor_kind text NOT NULL CHECK (actor_kind IN ('owner', 'agent')),
-  actor_id uuid REFERENCES auth.users(id),
+  actor_id uuid,
   actor_label text,
   old_value jsonb,
   new_value jsonb,
@@ -246,13 +314,13 @@ ALTER TABLE public.pm_decision_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.pm_decision_item_holds ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY "Internal users can read pm_decisions" ON public.pm_decisions
-  FOR SELECT TO authenticated USING (EXISTS (SELECT 1 FROM public.internal_roles r WHERE r.user_id = auth.uid()));
+  FOR SELECT TO authenticated USING (EXISTS (SELECT 1 FROM public.internal_roles r WHERE r.user_id = (SELECT auth.uid())));
 CREATE POLICY "Internal users can read pm_decision_comments" ON public.pm_decision_comments
-  FOR SELECT TO authenticated USING (EXISTS (SELECT 1 FROM public.internal_roles r WHERE r.user_id = auth.uid()));
+  FOR SELECT TO authenticated USING (EXISTS (SELECT 1 FROM public.internal_roles r WHERE r.user_id = (SELECT auth.uid())));
 CREATE POLICY "Internal users can read pm_decision_events" ON public.pm_decision_events
-  FOR SELECT TO authenticated USING (EXISTS (SELECT 1 FROM public.internal_roles r WHERE r.user_id = auth.uid()));
+  FOR SELECT TO authenticated USING (EXISTS (SELECT 1 FROM public.internal_roles r WHERE r.user_id = (SELECT auth.uid())));
 CREATE POLICY "Internal users can read pm_decision_item_holds" ON public.pm_decision_item_holds
-  FOR SELECT TO authenticated USING (EXISTS (SELECT 1 FROM public.internal_roles r WHERE r.user_id = auth.uid()));
+  FOR SELECT TO authenticated USING (EXISTS (SELECT 1 FROM public.internal_roles r WHERE r.user_id = (SELECT auth.uid())));
 
 -- ---------------------------------------------------------------------------- guard: pm_decisions
 
@@ -278,12 +346,19 @@ BEGIN
       RAISE EXCEPTION 'pm_decisions guard: owner answer refused (a decision is created open, unanswered)' USING ERRCODE = '42501';
     END IF;
     IF NOT v_owner AND (NEW.created_by_kind = 'owner' OR NEW.created_by_id IS NOT NULL
-                        OR NEW.last_owner_activity_at IS NOT NULL OR NEW.last_activity_by = 'owner') THEN
+                        OR NEW.last_owner_activity_at IS NOT NULL OR NEW.last_activity_by = 'owner'
+                        OR pg_catalog.lower(pg_catalog.btrim(NEW.created_by_label)) = 'owner') THEN
       RAISE EXCEPTION 'pm_decisions guard: owner attribution refused' USING ERRCODE = '42501';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM public.pm_backlog_items i WHERE i.id = NEW.item_id AND i.deleted_at IS NULL) THEN
+      RAISE EXCEPTION 'pm_decisions guard: the backlog item is missing or deleted' USING ERRCODE = '23503';
     END IF;
     v_kind := CASE WHEN v_owner THEN 'owner' ELSE 'agent' END;
     NEW.created_by_kind := v_kind;
     NEW.created_by_id := CASE WHEN v_owner THEN auth.uid() END;
+    IF v_owner THEN
+      NEW.created_by_label := 'Owner';
+    END IF;
     NEW.last_activity_at := now();
     NEW.last_activity_kind := 'created';
     NEW.last_activity_by := v_kind;
@@ -403,56 +478,59 @@ AS $fn$
 $fn$;
 REVOKE ALL ON FUNCTION public.pm_decision_answer_json(jsonb, text, text) FROM PUBLIC, anon, authenticated, service_role;
 
-CREATE FUNCTION public.pm_decision_link_open(p_item_id uuid, p_decision_id uuid)
+-- Both link functions lock the item row first, so an open and a close on one item run one after the other.
+CREATE FUNCTION public.pm_decision_link_open(p_item_id uuid, p_decision_id uuid, p_actor uuid)
 RETURNS void
 LANGUAGE plpgsql
 SET search_path = ''
 AS $fn$
-DECLARE v_status text;
+DECLARE v_status text; v_deleted timestamptz;
 BEGIN
-  SELECT i.status INTO v_status FROM public.pm_backlog_items i WHERE i.id = p_item_id FOR UPDATE;
-  IF v_status IS NULL OR v_status IN ('waiting_for_user', 'completed', 'obsolete')
+  SELECT i.status, i.deleted_at INTO v_status, v_deleted FROM public.pm_backlog_items i WHERE i.id = p_item_id FOR UPDATE;
+  IF v_status IS NULL OR v_deleted IS NOT NULL OR v_status IN ('waiting_for_user', 'completed', 'obsolete')
      OR EXISTS (SELECT 1 FROM public.pm_decision_item_holds h WHERE h.item_id = p_item_id) THEN
     RETURN;
   END IF;
   INSERT INTO public.pm_decision_item_holds (item_id, prev_status, decision_id) VALUES (p_item_id, v_status, p_decision_id);
   UPDATE public.pm_backlog_items SET status = 'waiting_for_user' WHERE id = p_item_id;
-  INSERT INTO public.pm_events (item_id, event_type, old_value, new_value, metadata)
-  VALUES (p_item_id, 'status_changed', v_status, 'waiting_for_user',
+  INSERT INTO public.pm_events (item_id, actor_id, event_type, old_value, new_value, metadata)
+  VALUES (p_item_id, p_actor, 'status_changed', v_status, 'waiting_for_user',
           pg_catalog.jsonb_build_object('source', 'pm_decisions', 'decision_id', p_decision_id));
 END
 $fn$;
-REVOKE ALL ON FUNCTION public.pm_decision_link_open(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.pm_decision_link_open(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
 
-CREATE FUNCTION public.pm_decision_link_close(p_item_id uuid, p_decision_id uuid)
+CREATE FUNCTION public.pm_decision_link_close(p_item_id uuid, p_decision_id uuid, p_actor uuid)
 RETURNS void
 LANGUAGE plpgsql
 SET search_path = ''
 AS $fn$
-DECLARE v_prev text; v_status text;
+DECLARE v_status text; v_prev text;
 BEGIN
+  SELECT i.status INTO v_status FROM public.pm_backlog_items i WHERE i.id = p_item_id FOR UPDATE;
   IF EXISTS (SELECT 1 FROM public.pm_decisions d WHERE d.item_id = p_item_id AND d.status = 'open') THEN
     RETURN;
   END IF;
-  SELECT h.prev_status INTO v_prev FROM public.pm_decision_item_holds h WHERE h.item_id = p_item_id FOR UPDATE;
+  SELECT h.prev_status INTO v_prev FROM public.pm_decision_item_holds h WHERE h.item_id = p_item_id;
   IF v_prev IS NULL THEN
     RETURN;
   END IF;
   DELETE FROM public.pm_decision_item_holds WHERE item_id = p_item_id;
-  SELECT i.status INTO v_status FROM public.pm_backlog_items i WHERE i.id = p_item_id FOR UPDATE;
   IF v_status = 'waiting_for_user' THEN
     UPDATE public.pm_backlog_items SET status = v_prev WHERE id = p_item_id;
-    INSERT INTO public.pm_events (item_id, event_type, old_value, new_value, metadata)
-    VALUES (p_item_id, 'status_changed', 'waiting_for_user', v_prev,
+    INSERT INTO public.pm_events (item_id, actor_id, event_type, old_value, new_value, metadata)
+    VALUES (p_item_id, p_actor, 'status_changed', 'waiting_for_user', v_prev,
             pg_catalog.jsonb_build_object('source', 'pm_decisions', 'decision_id', p_decision_id));
   END IF;
 END
 $fn$;
-REVOKE ALL ON FUNCTION public.pm_decision_link_close(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.pm_decision_link_close(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
 
+-- SECURITY DEFINER: the event, hold and item writes do not depend on the privileges of whoever fired the trigger.
 CREATE FUNCTION public.pm_decisions_after()
 RETURNS trigger
 LANGUAGE plpgsql
+SECURITY DEFINER
 SET search_path = ''
 AS $fn$
 DECLARE
@@ -467,12 +545,12 @@ BEGIN
   v_owner := public.pm_decision_owner_path();
   v_kind := CASE WHEN v_owner THEN 'owner' ELSE 'agent' END;
   v_actor := CASE WHEN v_owner THEN auth.uid() END;
-  v_label := CASE WHEN v_owner THEN NULL ELSE NEW.created_by_label END;
   IF TG_OP = 'INSERT' THEN
+    v_label := CASE WHEN v_owner THEN NULL ELSE NEW.created_by_label END;
     INSERT INTO public.pm_decision_events (decision_id, event_type, actor_kind, actor_id, actor_label, new_value)
     VALUES (NEW.id, 'created', v_kind, v_actor, v_label,
             pg_catalog.jsonb_build_object('title', NEW.title, 'options', NEW.options, 'recommended_key', NEW.recommended_key));
-    PERFORM public.pm_decision_link_open(NEW.item_id, NEW.id);
+    PERFORM public.pm_decision_link_open(NEW.item_id, NEW.id, v_actor);
     RETURN NULL;
   END IF;
   IF NEW.status IS NOT DISTINCT FROM OLD.status AND NEW.answer_choice IS NOT DISTINCT FROM OLD.answer_choice
@@ -481,6 +559,7 @@ BEGIN
      AND NEW.recommended_key IS NOT DISTINCT FROM OLD.recommended_key THEN
     RETURN NULL;   -- agent_seen_at only
   END IF;
+  v_label := CASE WHEN v_owner THEN NULL ELSE public.pm_decision_actor_label() END;
   INSERT INTO public.pm_decision_events (decision_id, event_type, actor_kind, actor_id, actor_label, old_value, new_value)
   VALUES (NEW.id, NEW.last_activity_kind, v_kind, v_actor, v_label,
           CASE WHEN NEW.last_activity_kind = 'edited'
@@ -490,9 +569,9 @@ BEGIN
                THEN pg_catalog.jsonb_build_object('title', NEW.title, 'context', NEW.context, 'options', NEW.options, 'recommended_key', NEW.recommended_key)
                ELSE pg_catalog.jsonb_build_object('status', NEW.status, 'answer', public.pm_decision_answer_json(NEW.options, NEW.answer_choice, NEW.answer_text)) END);
   IF OLD.status = 'open' AND NEW.status <> 'open' THEN
-    PERFORM public.pm_decision_link_close(NEW.item_id, NEW.id);
+    PERFORM public.pm_decision_link_close(NEW.item_id, NEW.id, v_actor);
   ELSIF OLD.status <> 'open' AND NEW.status = 'open' THEN
-    PERFORM public.pm_decision_link_open(NEW.item_id, NEW.id);
+    PERFORM public.pm_decision_link_open(NEW.item_id, NEW.id, v_actor);
   END IF;
   RETURN NULL;
 END
@@ -530,9 +609,11 @@ END
 $fn$;
 REVOKE ALL ON FUNCTION public.pm_decision_comments_guard() FROM PUBLIC, anon, authenticated, service_role;
 
+-- SECURITY DEFINER for the same reason as pm_decisions_after.
 CREATE FUNCTION public.pm_decision_comments_after()
 RETURNS trigger
 LANGUAGE plpgsql
+SECURITY DEFINER
 SET search_path = ''
 AS $fn$
 BEGIN
@@ -587,7 +668,7 @@ END
 $fn$;
 REVOKE ALL ON FUNCTION public.pm_decision_no_truncate() FROM PUBLIC, anon, authenticated, service_role;
 
--- ---------------------------------------------------------------------------- triggers (guards fire in every replication mode)
+-- ---------------------------------------------------------------------------- triggers (fire in every replication mode)
 
 CREATE TRIGGER pm_decisions_guard BEFORE INSERT OR UPDATE OR DELETE ON public.pm_decisions
   FOR EACH ROW EXECUTE FUNCTION public.pm_decisions_guard();

@@ -10,6 +10,7 @@ BEGIN
   END IF;
 END
 $pre4292rb1$;
+DROP TABLE public.pm_decision_owners;
 DROP TABLE public.pm_decision_item_holds;
 DROP TABLE public.pm_decision_events;
 DROP TABLE public.pm_decision_comments;
@@ -19,11 +20,14 @@ DROP FUNCTION public.pm_decision_trigger_only();
 DROP FUNCTION public.pm_decision_comments_after();
 DROP FUNCTION public.pm_decision_comments_guard();
 DROP FUNCTION public.pm_decisions_after();
-DROP FUNCTION public.pm_decision_link_close(uuid,uuid);
-DROP FUNCTION public.pm_decision_link_open(uuid,uuid);
+DROP FUNCTION public.pm_decision_link_close(uuid,uuid,uuid);
+DROP FUNCTION public.pm_decision_link_open(uuid,uuid,uuid);
 DROP FUNCTION public.pm_decision_answer_json(jsonb,text,text);
 DROP FUNCTION public.pm_decisions_guard();
+DROP FUNCTION public.pm_decision_actor_label();
 DROP FUNCTION public.pm_decision_owner_path();
+DROP FUNCTION public.pm_decision_caller_is_owner();
+DROP FUNCTION public.pm_decision_owners_fixed();
 DROP FUNCTION public.pm_decision_caller_is_internal();
 DROP FUNCTION public.pm_decision_portal_session();
 DROP FUNCTION public.pm_decision_options_ok(jsonb);

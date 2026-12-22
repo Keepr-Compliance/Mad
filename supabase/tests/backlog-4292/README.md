@@ -5,8 +5,9 @@
 ```
 python3 -I gen.py                         # write the files
 python3 -I gen.py check                   # files equal the generator; static rules on calls and migrations
-python3 -I gen.py judge ANSWER <call>     # call = s0 | c1 | m1 .. m7; exit 1 on any problem
-python3 -I gen.py judge-final S0 FINAL    # after the sitting: pm_backlog_items triggers, CHECK and function bodies unchanged
+python3 -I gen.py footprint               # what each call writes and locks, and its units
+python3 -I gen.py judge ANSWER <call>     # call = s0 | c1 | m1 .. m10; exit 1 on any problem
+python3 -I gen.py judge-final S0 FINAL    # after the sitting: existing triggers, CHECKs and function bodies unchanged
 python3 -I gen.py selftest [--control-green-ok]
 ```
 
@@ -14,28 +15,39 @@ python3 -I gen.py selftest [--control-green-ok]
 
 Every call: the three timeouts first (45 s, 3 s, 60 s), the test-database guard (refuses with more than 100
 `pm_backlog_items` rows or without the hosted marker), then one main block ending in an unconditional
-`RAISE EXCEPTION 'D4292-ANSWER <json>'`. c1 and m1-m7 carry both migrations inline, byte for byte, so they need a
-database WITHOUT the 4292 objects (the migration's pre-check refuses otherwise).
+`RAISE EXCEPTION 'D4292-ANSWER <json>'`. c1 and m1-m10 carry both migrations inline, byte for byte, so they need a
+database without the 4292 objects (the migration's pre-check refuses otherwise). Each records `one_txn`: the
+migration and the units ran in one transaction.
 
-| Call | File | What it does | Expected |
-|---|---|---|---|
-| s0 | `harness-4292-s0-structure.sql` | facts: session user and superuser flag, `SET SESSION AUTHORIZATION authenticator` (must be refused), replica mode settable, PostgREST sessions by login role, the status CHECK, `waiting_for_user` accepted (probe row, undone), triggers on `pm_backlog_items`, md5 of every function naming it, internal users | under 1 s |
-| c1 | `harness-4292-c1-controls.sql` | both migrations, fixture (3 items, decisions, comments), units G1-G6 with the real session test, then layer B (session test replaced by `true` inside the call) for G3, G4, L | 1 to 4 s |
-| m1 | `harness-4292-m1-guard-off.sql` | guard triggers dropped: G1, G2a, G2c must go red | 1 to 4 s |
-| m2 | `harness-4292-m2-session-check-off.sql` | session test returns true: forged claims G1c, G1d, G1d2 must go red | 1 to 4 s |
-| m3 | `harness-4292-m3-internal-check-off.sql` | internal check reduced to `auth.uid() IS NOT NULL`: G4a, G4e red | 1 to 4 s |
-| m4 | `harness-4292-m4-revoke-dropped.sql` | EXECUTE / SELECT granted to anon: G6a, G6e red | 1 to 4 s |
-| m5 | `harness-4292-m5-not-always.sql` | guard trigger ENABLE (not ALWAYS): G1e red (inconclusive if replica mode is not settable) | 1 to 4 s |
-| m6 | `harness-4292-m6-flag-check-off.sql` | owner path without the RPC flag: G1n red | 1 to 4 s |
-| m7 | `harness-4292-m7-depth-check-off.sql` | events/holds accept direct writes: G2c2, G1l red | 1 to 4 s |
+| Call | Units (red ones in bold) | Expected |
+|---|---|---|
+| s0 `harness-4292-s0-structure.sql` | facts only | under 1 s |
+| c1 `harness-4292-c1-controls.sql` | all 68 (see `footprint`) | 1 to 5 s |
+| m1 guard triggers dropped | G5a, **G1, G2a, G2c** | under 2 s |
+| m2 session test returns true | G5a, **G1c, G1d, G1d2** | under 2 s |
+| m3 internal check reduced to a signed-in user | G5a, **G4a, G4h** | under 2 s |
+| m4 EXECUTE / SELECT granted to anon | G5a, **G6a, G6e** | under 2 s |
+| m5 guard trigger not ENABLE ALWAYS | G5a, **G1e** (inconclusive if replica mode cannot be set) | under 2 s |
+| m6 owner path without the RPC flag | G5a, B0, **G1n** | under 2 s |
+| m7 events / holds accept direct writes | G5a, **G1l, G2c2** | under 2 s |
+| m8 session test written with current_user | G5a, **G1q** | under 2 s |
+| m9 owner list check reduced to the internal check | G5a, B0, **G3x** | under 2 s |
+| m10 owner list trigger dropped | G5a, **G1r, G1r2** | under 2 s |
 
-Send s0 first; stop unless `judge ... s0` is OK. Then c1; then m1-m7 in any order.
+A mutant unit counts red only when the forged state is observed in its own record (rows touched and the row's state
+after the write); every mutant answer must carry `mutation_applied`, `owner_found`, `one_txn` and G5a ok.
 
-Writes (all undone by the RAISE): the new tables, functions, triggers, policies; `pm_backlog_items` (3 fixture rows
+Send s0 first; stop unless `judge ... s0` is OK. Then c1; then m1-m10 in any order.
+
+Writes (all undone by the RAISE): the new tables, functions, triggers, policies; `pm_backlog_items` (4 fixture rows
 `fx4292 item *`, status updates keyed by the fixture ids), `pm_comments` (1 row on a fixture item), `pm_events`
-(status rows from the status link), the four new tables. Not undone: sequence advances (`pm_backlog_items.item_number`,
-the decisions identity). Mutants also run their DDL (under `-- MUTATION`), undone with the call. Locks: the foreign
-keys take SHARE ROW EXCLUSIVE on `pm_backlog_items` for the call.
+(status rows from the status link), the new tables; c1 and m9 one `internal_roles` row (unit G3x). Not undone:
+sequence advances (`pm_backlog_items.item_number`, the decisions identity). Mutants also run their DDL (under
+`-- MUTATION`).
+
+Locks, held for the call: SHARE ROW EXCLUSIVE on `pm_backlog_items`, taken by the item foreign keys when the tables
+are created (blocks other writers of that table until the call ends); ROW EXCLUSIVE on the tables the fixture
+writes. No lock on `auth.users`: no new column references it.
 
 ## Committed sitting
 
@@ -44,9 +56,22 @@ keys take SHARE ROW EXCLUSIVE on `pm_backlog_items` for the call.
 Rollback, newest first: `rollback-20261222110000.sql`, then `rollback-20261222100000.sql` (refuses while any
 decision row exists).
 
+## Owner list
+
+`pm_decision_owners` holds the `internal_roles` user ids present when 20261222100000 applies; every later write to it
+is refused. Answer and reopen need a listed user who still has an `internal_roles` row. A user added to
+`internal_roles` later can read and comment but not answer. Changing the list needs a migration. Out of scope for
+this guard: changes to the schema, and a real signed-in session of a listed owner.
+
+## Foreign keys
+
+`item_id` references `pm_backlog_items` with ON DELETE RESTRICT, and decisions are never deleted: a backlog item
+with a decision cannot be hard-deleted (no such path exists today). The user id columns (`answered_by`,
+`created_by_id`, `author_id`, `actor_id`, the owner list) are plain uuids: deleting a user leaves them in place.
+
 ## What these calls cannot show
 
-The owner path's true branch needs a connection that logged in as `authenticator` (PostgREST). From a postgres session
-it is reached only by replacing `pm_decision_portal_session()` inside the call (layer B). s0 records whether
-PostgREST sessions log in as `authenticator`; the end-to-end proof is an answer submitted through the admin portal
-preview after the sitting.
+- The answer path through a real admin-portal session: shown by one answer through the admin portal preview after
+  the sitting. Layer B (B0) replaces the session test inside the call; every other check stays real.
+- The status-link race (two sessions closing or opening decisions on one item at once): both link functions lock the
+  item row first, so the second waits and re-reads. These calls are single-session and do not exercise it.

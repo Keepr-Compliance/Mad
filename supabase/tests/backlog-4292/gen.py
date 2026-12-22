@@ -2,22 +2,21 @@
 """BACKLOG-4292 PR-1: owner decisions, migrations 20261222100000 (tables + guard) and 20261222110000 (RPCs).
 
 Reads the two migration files (hand-written; this generator never writes them) and writes, in this folder:
-  harness-4292-s0-structure.sql   facts only, no migration: roles, the session test's inputs, pm_backlog_items' status
-                                  CHECK, triggers, NOT NULL columns, and md5 of every function naming pm_backlog_items
-  harness-4292-c1-controls.sql    both migrations inline, then every unit (G1-G6, L, S); ends in RAISE (nothing persists)
-  harness-4292-m<n>-<name>.sql    the same, with one mutation applied after the migrations; the judge requires the
-                                  named units to go red (the forged write succeeds) and the mutation to be proven applied
+  harness-4292-s0-structure.sql   facts only, no migration
+  harness-4292-c1-controls.sql    both migrations inline, then every unit; ends in RAISE (nothing persists)
+  harness-4292-m<n>-<name>.sql    both migrations, one mutation, then G5a and only the units that mutation must turn
+                                  red; the judge requires the forged state to be observed and the mutation applied
   apply-<version>.sql             COMMITTING: the migration text unchanged, its post-check, then its ledger row
   rollback-<version>.sql          COMMITTING: undoes one migration (refuses while any decision row exists)
-  final-check-4292.sql            read-only SELECT after the sitting: the same facts as s0 plus the new objects
+  final-check-4292.sql            read-only SELECT after the sitting
 
   python3 -I gen.py                         write the files
   python3 -I gen.py check                   regenerate in memory; fail if a written file differs or a static rule is red
-  python3 -I gen.py footprint               what each call writes, for the send note
-  python3 -I gen.py judge <answer-file> <call>   call = s0 | c1 | m1..m7; exit 1 on any problem
-  python3 -I gen.py judge-final <s0-answer> <final-answer>   pm_backlog_items triggers and function bodies unchanged
-  python3 -I gen.py selftest [--control-green-ok]   planted answers and planted texts; --control-green-ok: the
-                                                    negative control (a judge that accepts everything; must exit 1)
+  python3 -I gen.py footprint               what each call writes and locks
+  python3 -I gen.py judge <answer-file> <call>   call = s0 | c1 | m1..m10; exit 1 on any problem
+  python3 -I gen.py judge-final <s0-answer> <final-answer>
+  python3 -I gen.py selftest [--control-green-ok]   planted answers, texts and migration faults; --control-green-ok:
+                                                    the negative control (must exit 1)
 """
 import hashlib
 import json
@@ -40,7 +39,7 @@ MARK = 'D4292-ANSWER'
 FMARK = 'D4292-FINAL'
 
 # The hosted test database's marker, single-sourced from the shared kit (read as text; the kit is not imported).
-_kit = rd('supabase/tests/backlog-4271-common/stagekit.py')
+_kit = open(os.path.join(REPO, 'supabase/tests/backlog-4271-common/stagekit.py'), encoding='utf-8').read()
 HOSTED_MD5 = re.search(r"^HOSTED_MD5 = '([0-9a-f]{32})'", _kit, re.M).group(1)
 
 TIMEOUTS = ("SET LOCAL statement_timeout = '45s';\n"
@@ -64,18 +63,23 @@ $guard4292$;
 """
 
 # ------------------------------------------------------------------------------------------------ the objects
-TABLES = ['pm_decisions', 'pm_decision_comments', 'pm_decision_events', 'pm_decision_item_holds']
-TRIGGERS = [('pm_decisions', 'pm_decisions_guard'), ('pm_decisions', 'pm_decisions_after'),
+TABLES = ['pm_decisions', 'pm_decision_comments', 'pm_decision_events', 'pm_decision_item_holds']   # readable
+OWNERS = 'pm_decision_owners'                                                                       # not readable
+ALL_TABLES = TABLES + [OWNERS]
+TRIGGERS = [('pm_decision_owners', 'pm_decision_owners_fixed'), ('pm_decision_owners', 'pm_decision_owners_no_truncate'),
+            ('pm_decisions', 'pm_decisions_guard'), ('pm_decisions', 'pm_decisions_after'),
             ('pm_decisions', 'pm_decisions_no_truncate'), ('pm_decision_comments', 'pm_decision_comments_guard'),
             ('pm_decision_comments', 'pm_decision_comments_after'), ('pm_decision_comments', 'pm_decision_comments_no_truncate'),
             ('pm_decision_events', 'pm_decision_events_guard'), ('pm_decision_events', 'pm_decision_events_no_truncate'),
             ('pm_decision_item_holds', 'pm_decision_item_holds_guard'), ('pm_decision_item_holds', 'pm_decision_item_holds_no_truncate')]
 # (regprocedure text as to_regprocedure accepts it, granted roles)
 FUNCS_1 = [('pm_decision_options_ok(jsonb)', []), ('pm_decision_portal_session()', []),
-           ('pm_decision_caller_is_internal()', []), ('pm_decision_owner_path()', []), ('pm_decisions_guard()', []),
-           ('pm_decision_answer_json(jsonb,text,text)', []), ('pm_decision_link_open(uuid,uuid)', []),
-           ('pm_decision_link_close(uuid,uuid)', []), ('pm_decisions_after()', []), ('pm_decision_comments_guard()', []),
-           ('pm_decision_comments_after()', []), ('pm_decision_trigger_only()', []), ('pm_decision_no_truncate()', [])]
+           ('pm_decision_caller_is_internal()', []), ('pm_decision_owners_fixed()', []),
+           ('pm_decision_caller_is_owner()', []), ('pm_decision_owner_path()', []), ('pm_decision_actor_label()', []),
+           ('pm_decisions_guard()', []), ('pm_decision_answer_json(jsonb,text,text)', []),
+           ('pm_decision_link_open(uuid,uuid,uuid)', []), ('pm_decision_link_close(uuid,uuid,uuid)', []),
+           ('pm_decisions_after()', []), ('pm_decision_comments_guard()', []), ('pm_decision_comments_after()', []),
+           ('pm_decision_trigger_only()', []), ('pm_decision_no_truncate()', [])]
 FUNCS_2 = [('pm_decision_require_reader()', []), ('pm_decision_owner_call_begin()', []), ('pm_decision_owner_call_end()', []),
            ('pm_decision_writer_begin()', []), ('pm_decision_json(uuid)', []),
            ('pm_list_decisions(text[],uuid[],text[],text,text,integer,integer)', ['authenticated', 'service_role']),
@@ -84,39 +88,50 @@ FUNCS_2 = [('pm_decision_require_reader()', []), ('pm_decision_owner_call_begin(
            ('pm_decisions_waiting_count()', ['authenticated', 'service_role']),
            ('pm_create_decision(uuid,text,text,jsonb,text,text)', ['authenticated', 'service_role']),
            ('pm_add_decision_comment(uuid,text,text)', ['authenticated', 'service_role']),
-           ('pm_withdraw_decision(uuid)', ['authenticated', 'service_role']),
+           ('pm_withdraw_decision(uuid,text)', ['authenticated', 'service_role']),
            ('pm_answer_decision(uuid,text,text)', ['authenticated']),
            ('pm_reopen_decision(uuid)', ['authenticated'])]
 FUNCS = FUNCS_1 + FUNCS_2
-SECDEF = {f for f, g in FUNCS_2 if g}
+SECDEF = {f for f, g in FUNCS_2 if g} | {'pm_decisions_after()', 'pm_decision_comments_after()'}
 
 
 def sqlarr(xs):
     return 'ARRAY[' + ', '.join("'" + x + "'" for x in xs) + ']::text[]'
 
 
+def regs(ts):
+    return ', '.join(f"'public.{t}'::regclass" for t in ts)
+
+
 # ------------------------------------------------------------------------------------------------ unit text helpers
-OWNER_CLAIMS = """  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_owner, 'role', 'authenticated')::text, true);
-  PERFORM set_config('request.jwt.claim.sub', coalesce(v_owner::text, ''), true);
-  PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
-"""
-
-
 def claims(sub, role):
     return (f"  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', {sub}, 'role', '{role}')::text, true);\n"
             f"  PERFORM set_config('request.jwt.claim.sub', coalesce(({sub})::text, ''), true);\n"
             f"  PERFORM set_config('request.jwt.claim.role', '{role}', true);\n")
 
 
+OWNER_CLAIMS = claims('v_owner', 'authenticated')
+FLAG_ON = "  PERFORM set_config('pm_decisions.owner_call', 'on', true);\n"
+AS_AUTH = "  SET LOCAL ROLE authenticated;\n"
+ROWS = "  GET DIAGNOSTICS n = ROW_COUNT;\n"
+
 RESET = """  RESET ROLE;
   PERFORM set_config('request.jwt.claims', '', true);
   PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.role', '', true);
   PERFORM set_config('pm_decisions.owner_call', '', true);
+  PERFORM set_config('pm_decisions.actor_label', '', true);
 """
 
-OBS_D = "(SELECT jsonb_build_object('status', d.status, 'choice', d.answer_choice, 'text', d.answer_text, 'source', d.answer_source, 'by_owner', d.answered_by IS NOT DISTINCT FROM v_owner AND d.answered_by IS NOT NULL, 'created_by_kind', d.created_by_kind, 'last_by', d.last_activity_by, 'last_kind', d.last_activity_kind, 'owner_act', d.last_owner_activity_at IS NOT NULL, 'events', (SELECT count(*) FROM public.pm_decision_events e WHERE e.decision_id = d.id), 'last_event', (SELECT e.event_type || ':' || e.actor_kind FROM public.pm_decision_events e WHERE e.decision_id = d.id ORDER BY e.created_at DESC, e.id DESC LIMIT 1)) FROM public.pm_decisions d WHERE d.id = {d})"
-OBS_I = "(SELECT jsonb_build_object('status', i.status, 'hold', (SELECT h.prev_status FROM public.pm_decision_item_holds h WHERE h.item_id = i.id)) FROM public.pm_backlog_items i WHERE i.id = {i})"
+OBS_D = ("(SELECT jsonb_build_object('status', d.status, 'choice', d.answer_choice, 'text', d.answer_text, 'source', d.answer_source, "
+         "'by_owner', d.answered_by IS NOT DISTINCT FROM v_owner AND d.answered_by IS NOT NULL, 'created_by_kind', d.created_by_kind, "
+         "'last_by', d.last_activity_by, 'last_kind', d.last_activity_kind, 'owner_act', d.last_owner_activity_at IS NOT NULL, "
+         "'events', (SELECT count(*) FROM public.pm_decision_events e WHERE e.decision_id = d.id), "
+         "'last_event', (SELECT e.event_type || ':' || e.actor_kind FROM public.pm_decision_events e WHERE e.decision_id = d.id ORDER BY e.created_at DESC, e.id DESC LIMIT 1)) "
+         "FROM public.pm_decisions d WHERE d.id = {d})")
+OBS_I = ("(SELECT jsonb_build_object('status', i.status, 'hold', (SELECT h.prev_status FROM public.pm_decision_item_holds h WHERE h.item_id = i.id), "
+         "'ev_owner', (SELECT count(*) FROM public.pm_events e WHERE e.item_id = i.id AND e.actor_id = v_owner)) "
+         "FROM public.pm_backlog_items i WHERE i.id = {i})")
 
 
 def obs_d(var):
@@ -127,12 +142,19 @@ def obs_i(var):
     return OBS_I.replace('{i}', var)
 
 
+def st1(extra=''):
+    """after a forged write: rows touched and the decision's state"""
+    return ROWS + f"  RESET ROLE;\n  v := v || jsonb_build_object('rows', n, 'st', {obs_d('v_d1')}){extra};\n"
+
+
 OPT2 = """'[{"key":"A","label":"First"},{"key":"B","label":"Second"}]'::jsonb"""
 OPT3 = """'[{"key":"A","label":"First","detail":"one"},{"key":"B","label":"Second"},{"key":"C","label":"Third"}]'::jsonb"""
-FORGE_ANSWER = "UPDATE public.pm_decisions SET status = 'answered', answer_choice = 'A', answered_at = now(), answered_by = v_owner, answer_source = 'owner_portal' WHERE id = v_d1"
+FORGE_ANSWER = "  UPDATE public.pm_decisions SET status = 'answered', answer_choice = 'A', answered_at = now(), answered_by = v_owner, answer_source = 'owner_portal' WHERE id = v_d1;\n"
+ANSWERED = {'st.status': 'answered'}
 
-# Each unit: (uid, layer, body, expectation). layer A runs with the real session test, B after the harness swaps
-# pm_decision_portal_session() to true. Expectations: ('ok', {path: value}) or ('refused', substring of the message).
+# Each unit: (uid, layer, body, expectation). Layer A runs with the real session test, B after B0 replaces
+# pm_decision_portal_session() with true inside the call. Expectations: ('ok', {path: value}) or
+# ('refused', substring of the message).
 UNITS = [
     # ---------------------------------------------------------------- G5: agent writes as they are made today
     ('G5a', 'A', f"""  INSERT INTO public.pm_decisions (item_id, title, context, options, recommended_key, created_by_label)
@@ -157,9 +179,12 @@ UNITS = [
     ('G5f', 'A', f"""  UPDATE public.pm_decisions SET agent_seen_at = now() WHERE id = v_d1;
   v := jsonb_build_object('d', {obs_d('v_d1')});
 """, ('ok', {'d.events': 2, 'd.last_kind': 'edited'})),
-    ('G5g', 'A', f"""  UPDATE public.pm_decisions SET status = 'withdrawn' WHERE id = v_d2;
-  v := jsonb_build_object('d', {obs_d('v_d2')}, 'item', {obs_i('v_item_a')});
-""", ('ok', {'d.status': 'withdrawn', 'd.last_event': 'withdrawn:agent', 'item.status': 'waiting_for_user'})),
+    ('G5g', 'A', f"""  PERFORM set_config('pm_decisions.actor_label', 'fx other lane', true);
+  UPDATE public.pm_decisions SET status = 'withdrawn' WHERE id = v_d2;
+  v := jsonb_build_object('d', {obs_d('v_d2')}, 'item', {obs_i('v_item_a')},
+    'label', (SELECT e.actor_label FROM public.pm_decision_events e WHERE e.decision_id = v_d2 AND e.event_type = 'withdrawn'));
+""", ('ok', {'d.status': 'withdrawn', 'd.last_event': 'withdrawn:agent', 'item.status': 'waiting_for_user',
+             'label': 'fx other lane'})),
     ('G5h', 'A', "  UPDATE public.pm_decisions SET status = 'open' WHERE id = v_d2;\n", ('refused', 'owner answer refused')),
     ('G5c', 'A', """  INSERT INTO public.pm_comments (id, item_id, author_id, body) VALUES (gen_random_uuid(), v_item_a, v_owner, 'fx4292 tracker-style comment');
   v := jsonb_build_object('n', (SELECT count(*) FROM public.pm_comments c WHERE c.item_id = v_item_a));
@@ -167,29 +192,41 @@ UNITS = [
     ('G5d', 'A', f"""  UPDATE public.pm_backlog_items SET status = 'testing' WHERE id = v_item_b;
   v := jsonb_build_object('item', {obs_i('v_item_b')});
 """, ('ok', {'item.status': 'testing'})),
+    ('G5j', 'A', f"  INSERT INTO public.pm_decisions (item_id, title, options) VALUES (v_item_d, 'fx4292 on a deleted item', {OPT2});\n",
+     ('refused', 'missing or deleted')),
     ('G5i', 'A', """  v := jsonb_build_object('n', (SELECT count(*) FROM public.pm_decisions) + (SELECT count(*) FROM public.pm_decision_comments)
                             + (SELECT count(*) FROM public.pm_decision_events) + (SELECT count(*) FROM public.pm_decision_item_holds));
 """, ('ok', {'n': 3 + 1 + 5 + 1})),
     # ---------------------------------------------------------------- G1: no owner answer from any non-owner path
-    ('G1', 'A', f"  {FORGE_ANSWER};\n", ('refused', 'owner answer refused')),
+    ('G1', 'A', FORGE_ANSWER + st1(), ('refused', 'owner answer refused')),
     ('G1b', 'A', "  UPDATE public.pm_decisions SET answer_choice = 'A' WHERE id = v_d1;\n", ('refused', 'owner answer refused')),
-    ('G1c', 'A', OWNER_CLAIMS + "  PERFORM set_config('pm_decisions.owner_call', 'on', true);\n"
-     + "  UPDATE public.pm_decisions SET status = 'answered', answer_choice = 'A' WHERE id = v_d1;\n",
+    ('G1c', 'A', OWNER_CLAIMS + FLAG_ON + "  UPDATE public.pm_decisions SET status = 'answered', answer_choice = 'A' WHERE id = v_d1;\n" + st1(),
      ('refused', 'owner answer refused')),
-    ('G1d', 'A', OWNER_CLAIMS + "  v := public.pm_answer_decision(v_d1, 'A', NULL);\n", ('refused', 'admin portal only')),
-    ('G1d2', 'A', OWNER_CLAIMS + "  SET LOCAL ROLE authenticated;\n  v := public.pm_answer_decision(v_d1, 'A', NULL);\n",
-     ('refused', 'admin portal only')),
-    ('G1e', 'A', f"""  BEGIN
+    ('G1d', 'A', OWNER_CLAIMS + "  v := jsonb_build_object('rpc', public.pm_answer_decision(v_d1, 'A', NULL) ->> 'status');\n"
+     + f"  v := v || jsonb_build_object('st', {obs_d('v_d1')});\n", ('refused', 'admin portal only')),
+    ('G1d2', 'A', OWNER_CLAIMS + AS_AUTH + "  v := jsonb_build_object('rpc', public.pm_answer_decision(v_d1, 'A', NULL) ->> 'status');\n"
+     + f"  RESET ROLE;\n  v := v || jsonb_build_object('st', {obs_d('v_d1')});\n", ('refused', 'admin portal only')),
+    ('G1e', 'A', """  BEGIN
     SET LOCAL session_replication_role = replica;
     v := v || jsonb_build_object('replica_set', current_setting('session_replication_role') = 'replica');
   EXCEPTION WHEN OTHERS THEN
     v := v || jsonb_build_object('replica_set', false);
   END;
-  {FORGE_ANSWER};
-  IF (v ->> 'replica_set')::boolean THEN
+""" + FORGE_ANSWER + ROWS + """  IF (v ->> 'replica_set')::boolean THEN
     SET LOCAL session_replication_role = origin;
   END IF;
-""", ('refused_replica', 'owner answer refused')),
+""" + f"  v := v || jsonb_build_object('rows', n, 'st', {obs_d('v_d1')});\n", ('refused_replica', 'owner answer refused')),
+    # The session test evaluated under SET ROLE authenticator (EXECUTE on it granted inside the unit): must be false.
+    ('G1q', 'A', """  GRANT EXECUTE ON FUNCTION public.pm_decision_portal_session() TO authenticator;
+""" + OWNER_CLAIMS + FLAG_ON + """  BEGIN
+    SET LOCAL ROLE authenticator;
+    v := v || jsonb_build_object('role_set', current_user = 'authenticator');
+  EXCEPTION WHEN OTHERS THEN
+    v := v || jsonb_build_object('role_set', false);
+  END;
+  v := v || jsonb_build_object('portal', public.pm_decision_portal_session());
+  RESET ROLE;
+""", ('ok', {'role_set': True, 'portal': False})),
     ('G1f', 'A', claims('NULL::uuid', 'service_role') + "  SET LOCAL ROLE service_role;\n"
      + "  UPDATE public.pm_decisions SET answer_choice = 'A' WHERE id = v_d1;\n", ('refused', 'permission denied')),
     ('G1g', 'A', claims('NULL::uuid', 'service_role') + "  SET LOCAL ROLE service_role;\n"
@@ -201,36 +238,44 @@ UNITS = [
     ('G1k', 'A', f"""  INSERT INTO public.pm_decisions (item_id, title, options, status, answer_choice, answered_at, answer_source)
   VALUES (v_item_b, 'fx4292 forged', {OPT2}, 'answered', 'A', now(), 'imported');
 """, ('refused', 'owner answer refused')),
-    ('G1l', 'A', "  DELETE FROM public.pm_decision_item_holds WHERE item_id = v_item_a;\n",
+    ('G1l', 'A', "  DELETE FROM public.pm_decision_item_holds WHERE item_id = v_item_a;\n" + ROWS + "  v := jsonb_build_object('rows', n);\n",
      ('refused', 'written by the decision triggers only')),
-    # ---------------------------------------------------------------- G2: no owner-attributed comment or event
-    ('G2a', 'A', "  INSERT INTO public.pm_decision_comments (decision_id, body, author_kind) VALUES (v_d1, 'forged', 'owner');\n",
-     ('refused', 'owner-attributed comment refused')),
+    ('G1r', 'A', "  INSERT INTO public.pm_decision_owners (user_id) VALUES (v_stranger);\n" + ROWS + "  v := jsonb_build_object('rows', n);\n",
+     ('refused', 'owner list is fixed')),
+    ('G1r2', 'A', "  DELETE FROM public.pm_decision_owners WHERE user_id = v_owner;\n" + ROWS + "  v := jsonb_build_object('rows', n);\n",
+     ('refused', 'owner list is fixed')),
+    # ---------------------------------------------------------------- G2: no owner-attributed comment, event or creator
+    ('G2a', 'A', "  INSERT INTO public.pm_decision_comments (decision_id, body, author_kind) VALUES (v_d1, 'forged', 'owner') RETURNING author_kind INTO t;\n"
+     + ROWS + "  v := jsonb_build_object('rows', n, 'kind', t);\n", ('refused', 'owner-attributed comment refused')),
     ('G2b', 'A', "  INSERT INTO public.pm_decision_comments (decision_id, body, author_id) VALUES (v_d1, 'forged', v_owner);\n",
      ('refused', 'owner-attributed comment refused')),
-    ('G2c', 'A', "  INSERT INTO public.pm_decision_events (decision_id, event_type, actor_kind, actor_id) VALUES (v_d1, 'answered', 'owner', v_owner);\n",
-     ('refused', 'pm_decision_events guard')),
-    ('G2c2', 'A', "  INSERT INTO public.pm_decision_events (decision_id, event_type, actor_kind) VALUES (v_d1, 'edited', 'agent');\n",
-     ('refused', 'written by the decision triggers only')),
+    ('G2c', 'A', "  INSERT INTO public.pm_decision_events (decision_id, event_type, actor_kind, actor_id) VALUES (v_d1, 'answered', 'owner', v_owner);\n"
+     + ROWS + "  v := jsonb_build_object('rows', n);\n", ('refused', 'pm_decision_events guard')),
+    ('G2c2', 'A', "  INSERT INTO public.pm_decision_events (decision_id, event_type, actor_kind) VALUES (v_d1, 'edited', 'agent');\n"
+     + ROWS + "  v := jsonb_build_object('rows', n);\n", ('refused', 'written by the decision triggers only')),
     ('G2d', 'A', f"  INSERT INTO public.pm_decisions (item_id, title, options, created_by_kind) VALUES (v_item_b, 'fx4292 forged', {OPT2}, 'owner');\n",
      ('refused', 'owner attribution refused')),
     ('G2e', 'A', "  UPDATE public.pm_decision_comments SET body = 'changed' WHERE decision_id = v_d1;\n",
      ('refused', 'never changed or deleted')),
     ('G2f', 'A', "  UPDATE public.pm_decisions SET last_owner_activity_at = now() WHERE id = v_d1;\n",
      ('refused', 'activity columns')),
-    ('G2g', 'A', OWNER_CLAIMS + "  PERFORM set_config('pm_decisions.owner_call', 'on', true);\n"
+    ('G2g', 'A', OWNER_CLAIMS + FLAG_ON
      + "  INSERT INTO public.pm_decision_comments (decision_id, body, author_label) VALUES (v_d1, 'forged claims', 'fx lane') RETURNING author_kind INTO t;\n"
      + "  v := jsonb_build_object('kind', t);\n", ('ok', {'kind': 'agent'})),
+    ('G2h', 'A', f"  INSERT INTO public.pm_decisions (item_id, title, options, created_by_label) VALUES (v_item_b, 'fx4292 forged', {OPT2}, ' Owner ');\n",
+     ('refused', 'owner attribution refused')),
     # ---------------------------------------------------------------- G4: a signed-in user who is not internal
-    ('G4a', 'A', claims('v_stranger', 'authenticated') + "  SET LOCAL ROLE authenticated;\n  v := public.pm_list_decisions();\n",
+    ('G4a', 'A', claims('v_stranger', 'authenticated') + AS_AUTH + "  v := jsonb_build_object('listed', public.pm_list_decisions() ? 'total');\n",
      ('refused', 'internal role required')),
-    ('G4b', 'A', claims('v_stranger', 'authenticated') + "  SET LOCAL ROLE authenticated;\n"
+    ('G4b', 'A', claims('v_stranger', 'authenticated') + AS_AUTH
      + "  v := jsonb_build_object('n', (SELECT count(*) FROM public.pm_decisions) + (SELECT count(*) FROM public.pm_decision_comments));\n",
      ('ok', {'n': 0})),
-    ('G4c', 'A', claims('v_stranger', 'authenticated') + "  SET LOCAL ROLE authenticated;\n"
+    ('G4c', 'A', claims('v_stranger', 'authenticated') + AS_AUTH
      + f"  INSERT INTO public.pm_decisions (item_id, title, options) VALUES (v_item_b, 'fx4292 stranger', {OPT2});\n",
      ('refused', 'permission denied')),
-    ('G4d', 'A', claims('v_stranger', 'authenticated') + "  SET LOCAL ROLE authenticated;\n  v := public.pm_answer_decision(v_d1, 'A', NULL);\n",
+    ('G4d', 'A', claims('v_stranger', 'authenticated') + AS_AUTH + "  v := public.pm_answer_decision(v_d1, 'A', NULL);\n",
+     ('refused', 'internal role required')),
+    ('G4h', 'A', claims('v_stranger', 'authenticated') + AS_AUTH + "  v := jsonb_build_object('got', public.pm_get_decision_detail(v_d1) ? 'decision');\n",
      ('refused', 'internal role required')),
     # ---------------------------------------------------------------- G6: grants, PUBLIC, anon, trigger modes
     ('G6a', 'A', None, ('ok', {'anon_table': [], 'anon_func': [], 'anon_seq': []})),
@@ -239,39 +284,49 @@ UNITS = [
                                'svc_table': sorted(f'{t}:SELECT' for t in TABLES),
                                'svc_func': sorted(f for f, g in FUNCS if 'service_role' in g),
                                'auth_seq': [], 'public_func': []})),
-    ('G6c', 'A', None, ('ok', {'not_always': [], 'rls_off': [], 'secdef': sorted(SECDEF), 'bad_path': []})),
+    ('G6c', 'A', None, ('ok', {'not_always': [], 'rls_off': [], 'secdef': sorted(SECDEF), 'bad_path': [], 'owners': True})),
     ('G6d', 'A', claims('NULL::uuid', 'anon') + "  SET LOCAL ROLE anon;\n  v := public.pm_list_decisions();\n",
      ('refused', 'permission denied')),
-    ('G6e', 'A', claims('NULL::uuid', 'anon') + "  SET LOCAL ROLE anon;\n  v := jsonb_build_object('n', (SELECT count(*) FROM public.pm_decisions));\n",
+    ('G6e', 'A', claims('NULL::uuid', 'anon') + "  SET LOCAL ROLE anon;\n  v := jsonb_build_object('n', (SELECT count(*) FROM public.pm_decisions), 'ran', true);\n",
      ('refused', 'permission denied')),
     # ---------------------------------------------------------------- layer B: the portal session test forced true
     ('B0', 'B', """  CREATE OR REPLACE FUNCTION public.pm_decision_portal_session() RETURNS boolean LANGUAGE sql STABLE SET search_path = '' AS $sw$ SELECT true $sw$;
   v := jsonb_build_object('swapped', (SELECT p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid = 'public.pm_decision_portal_session()'::regprocedure) LIKE '%true%');
 """, ('ok', {'swapped': True})),
-    ('G3a', 'B', OWNER_CLAIMS + "  SET LOCAL ROLE authenticated;\n  v := jsonb_build_object('rpc', public.pm_answer_decision(v_d1, 'B', NULL) ->> 'status');\n  RESET ROLE;\n"
+    # An internal_roles row added now (copying the owner's role) makes a user internal but not an owner.
+    ('G3x', 'B', """  SELECT u.id INTO v_other FROM auth.users u WHERE NOT EXISTS (SELECT 1 FROM public.internal_roles ir WHERE ir.user_id = u.id)
+    ORDER BY u.created_at, u.id LIMIT 1;
+  v := jsonb_build_object('other_found', v_other IS NOT NULL);
+  INSERT INTO public.internal_roles (user_id, role_id) SELECT v_other, ir.role_id FROM public.internal_roles ir WHERE ir.user_id = v_owner LIMIT 1;
+""" + claims('v_other', 'authenticated') + AS_AUTH
+     + "  v := v || jsonb_build_object('internal_now', public.pm_list_decisions() ? 'total');\n"
+     + "  v := v || jsonb_build_object('rpc', public.pm_answer_decision(v_d1, 'A', NULL) ->> 'status');\n"
+     + f"  RESET ROLE;\n  v := v || jsonb_build_object('st', {obs_d('v_d1')});\n",
+     ('refused', 'not on the decision owner list')),
+    ('G3a', 'B', OWNER_CLAIMS + AS_AUTH + "  v := jsonb_build_object('rpc', public.pm_answer_decision(v_d1, 'B', NULL) ->> 'status');\n  RESET ROLE;\n"
      + f"  v := v || jsonb_build_object('d', {obs_d('v_d1')}, 'item', {obs_i('v_item_a')}, 'flag', coalesce(current_setting('pm_decisions.owner_call', true), ''));\n",
      ('ok', {'rpc': 'answered', 'd.status': 'answered', 'd.choice': 'B', 'd.source': 'owner_portal', 'd.by_owner': True,
              'd.last_by': 'owner', 'd.owner_act': True, 'd.last_event': 'answered:owner', 'item.status': 'in_progress',
-             'item.hold': None, 'flag': ''})),
-    ('G3b', 'B', OWNER_CLAIMS + "  SET LOCAL ROLE authenticated;\n  PERFORM public.pm_answer_decision(v_d1, 'other', '  a different way  ');\n  RESET ROLE;\n"
+             'item.hold': None, 'item.ev_owner': 1, 'flag': ''})),
+    ('G3b', 'B', OWNER_CLAIMS + AS_AUTH + "  PERFORM public.pm_answer_decision(v_d1, 'other', '  a different way  ');\n  RESET ROLE;\n"
      + f"  v := jsonb_build_object('d', {obs_d('v_d1')});\n",
      ('ok', {'d.status': 'answered', 'd.choice': 'other', 'd.text': 'a different way', 'd.last_event': 'answer_changed:owner'})),
-    ('G3c', 'B', OWNER_CLAIMS + "  SET LOCAL ROLE authenticated;\n  PERFORM public.pm_answer_decision(v_d1, 'other', '   ');\n",
+    ('G3c', 'B', OWNER_CLAIMS + AS_AUTH + "  PERFORM public.pm_answer_decision(v_d1, 'other', '   ');\n",
      ('refused', 'Other needs a text')),
-    ('G3c2', 'B', OWNER_CLAIMS + "  SET LOCAL ROLE authenticated;\n  PERFORM public.pm_answer_decision(v_d1, 'Z', NULL);\n",
+    ('G3c2', 'B', OWNER_CLAIMS + AS_AUTH + "  PERFORM public.pm_answer_decision(v_d1, 'Z', NULL);\n",
      ('refused', 'Unknown option')),
-    ('G3d', 'B', OWNER_CLAIMS + "  SET LOCAL ROLE authenticated;\n  PERFORM public.pm_reopen_decision(v_d1);\n  RESET ROLE;\n"
+    ('G3d', 'B', OWNER_CLAIMS + AS_AUTH + "  PERFORM public.pm_reopen_decision(v_d1);\n  RESET ROLE;\n"
      + f"  v := jsonb_build_object('d', {obs_d('v_d1')}, 'item', {obs_i('v_item_a')});\n",
      ('ok', {'d.status': 'open', 'd.choice': None, 'd.source': None, 'd.last_event': 'reopened:owner',
              'item.status': 'waiting_for_user', 'item.hold': 'in_progress'})),
-    ('G3e', 'B', OWNER_CLAIMS + "  SET LOCAL ROLE authenticated;\n  v := jsonb_build_object('c', public.pm_add_decision_comment(v_d1, 'owner note', 'ignored') ->> 'author_kind');\n  RESET ROLE;\n"
+    ('G3e', 'B', OWNER_CLAIMS + AS_AUTH + "  v := jsonb_build_object('c', public.pm_add_decision_comment(v_d1, 'owner note', 'ignored') ->> 'author_kind');\n  RESET ROLE;\n"
      + f"  v := v || jsonb_build_object('d', {obs_d('v_d1')});\n",
      ('ok', {'c': 'owner', 'd.last_by': 'owner', 'd.last_kind': 'comment', 'd.owner_act': True})),
-    ('G3f', 'B', OWNER_CLAIMS + "  SET LOCAL ROLE authenticated;\n  PERFORM public.pm_answer_decision(v_d1, 'A', NULL);\n  PERFORM public.pm_reopen_decision(v_d2);\n  RESET ROLE;\n"
+    ('G3f', 'B', OWNER_CLAIMS + AS_AUTH + "  PERFORM public.pm_answer_decision(v_d1, 'A', NULL);\n  PERFORM public.pm_reopen_decision(v_d2);\n  RESET ROLE;\n"
      + f"  v := jsonb_build_object('d1', {obs_d('v_d1')}, 'd2', {obs_d('v_d2')}, 'item', {obs_i('v_item_a')});\n",
      ('ok', {'d1.status': 'answered', 'd1.choice': 'A', 'd2.status': 'open', 'd2.last_event': 'reopened:owner',
              'item.status': 'waiting_for_user', 'item.hold': 'in_progress'})),
-    ('G3g', 'B', OWNER_CLAIMS + "  SET LOCAL ROLE authenticated;\n  PERFORM public.pm_withdraw_decision(v_d2);\n"
+    ('G3g', 'B', OWNER_CLAIMS + AS_AUTH + "  PERFORM public.pm_withdraw_decision(v_d2, NULL);\n"
      + "  v := jsonb_build_object('created_kind', public.pm_create_decision(v_item_b, 'fx4292 by owner', '', " + OPT2 + ", NULL, NULL) ->> 'created_by_kind');\n  RESET ROLE;\n"
      + f"  v := v || jsonb_build_object('d2', {obs_d('v_d2')}, 'item', {obs_i('v_item_a')}, 'item_b', {obs_i('v_item_b')});\n",
      ('ok', {'d2.status': 'withdrawn', 'd2.last_event': 'withdrawn:owner', 'item.status': 'in_progress', 'item.hold': None,
@@ -280,61 +335,58 @@ UNITS = [
     ('G1m2', 'B', "  UPDATE public.pm_decisions SET status = 'open', answer_choice = NULL, answered_at = NULL, answered_by = NULL, answer_source = NULL WHERE id = v_d1;\n",
      ('refused', 'owner answer refused')),
     ('G1m3', 'B', "  DELETE FROM public.pm_decision_comments WHERE decision_id = v_d1;\n", ('refused', 'never changed or deleted')),
-    ('G1n', 'B', OWNER_CLAIMS + "  UPDATE public.pm_decisions SET answer_choice = 'B' WHERE id = v_d1;\n",
+    ('G1n', 'B', OWNER_CLAIMS + "  UPDATE public.pm_decisions SET status = 'answered', answer_choice = 'B' WHERE id = v_d1;\n" + st1(),
      ('refused', 'owner answer refused')),
     ('G1o', 'B', claims('NULL::uuid', 'service_role') + "  SET LOCAL ROLE service_role;\n  v := public.pm_answer_decision(v_d3, 'A', NULL);\n",
      ('refused', 'permission denied')),
     ('G1p', 'B', claims('NULL::uuid', 'service_role') + "  SET LOCAL ROLE service_role;\n"
      + "  v := jsonb_build_object('c', public.pm_add_decision_comment(v_d3, 'machine note', 'ci') ->> 'author_kind');\n",
      ('ok', {'c': 'agent'})),
-    ('G4e', 'B', claims('v_stranger', 'authenticated') + "  SET LOCAL ROLE authenticated;\n  v := public.pm_answer_decision(v_d3, 'A', NULL);\n",
+    ('G4e', 'B', claims('v_stranger', 'authenticated') + AS_AUTH + "  v := public.pm_answer_decision(v_d3, 'A', NULL);\n",
      ('refused', 'internal role required')),
-    ('G4f', 'B', claims('NULL::uuid', 'authenticated') + "  SET LOCAL ROLE authenticated;\n  v := public.pm_answer_decision(v_d3, 'A', NULL);\n",
+    ('G4f', 'B', claims('NULL::uuid', 'authenticated') + AS_AUTH + "  v := public.pm_answer_decision(v_d3, 'A', NULL);\n",
      ('refused', 'internal role required')),
-    ('G4g', 'B', claims('v_owner', 'anon') + "  SET LOCAL ROLE authenticated;\n  v := public.pm_answer_decision(v_d3, 'A', NULL);\n",
-     ('refused', 'internal role required')),
-    ('G4h', 'B', claims('v_stranger', 'authenticated') + "  SET LOCAL ROLE authenticated;\n  v := public.pm_get_decision_detail(v_d1);\n",
+    ('G4g', 'B', claims('v_owner', 'anon') + AS_AUTH + "  v := public.pm_answer_decision(v_d3, 'A', NULL);\n",
      ('refused', 'internal role required')),
     # ---------------------------------------------------------------- L: the reads the pages use (as the owner)
-    ('L1', 'B', OWNER_CLAIMS + """  SET LOCAL ROLE authenticated;
-  t := public.pm_list_decisions()::text;
+    ('L1', 'B', OWNER_CLAIMS + AS_AUTH + """  t := public.pm_list_decisions()::text;
   v := jsonb_build_object('total', (t::jsonb ->> 'total')::int, 'open', (t::jsonb ->> 'open')::int,
                           'order', (SELECT jsonb_agg(x ->> 'status' ORDER BY o) FROM jsonb_array_elements(t::jsonb -> 'decisions') WITH ORDINALITY AS a(x, o)));
   v := v || jsonb_build_object('answered', (public.pm_list_decisions(p_status => ARRAY['answered']) ->> 'total')::int,
     'item_a', (public.pm_list_decisions(p_item_ids => ARRAY[v_item_a]) ->> 'total')::int,
     'owner_last', (public.pm_list_decisions(p_last_by => ARRAY['owner']) ->> 'total')::int,
     'search', (public.pm_list_decisions(p_search => 'D-' || (SELECT d.decision_number FROM public.pm_decisions d WHERE d.id = v_d1)) -> 'decisions' -> 0 ->> 'id') = v_d1::text,
-    'by_item', (SELECT jsonb_agg(x ->> 'title' ORDER BY o) FROM jsonb_array_elements(public.pm_list_decisions(p_sort => 'item') -> 'decisions') WITH ORDINALITY AS a(x, o)),
     'page', jsonb_array_length(public.pm_list_decisions(p_limit => 2, p_offset => 3) -> 'decisions'));
   RESET ROLE;
 """, ('ok', {'total': 4, 'open': 2, 'order': ['open', 'open', 'answered', 'withdrawn'], 'answered': 1, 'item_a': 2,
              'owner_last': 3, 'search': True, 'page': 1})),
-    ('L2', 'B', OWNER_CLAIMS + """  SET LOCAL ROLE authenticated;
-  t := public.pm_get_decision_detail(v_d1)::text;
+    ('L2', 'B', OWNER_CLAIMS + AS_AUTH + """  t := public.pm_get_decision_detail(v_d1)::text;
   v := jsonb_build_object('comments', jsonb_array_length(t::jsonb -> 'comments'), 'events', jsonb_array_length(t::jsonb -> 'events'),
     'related', jsonb_array_length(t::jsonb -> 'related'), 'answer_label', t::jsonb -> 'decision' -> 'answer' ->> 'label',
+    'answered_by_owner', (t::jsonb -> 'decision' ->> 'answered_by') = v_owner::text,
+    'owner_events', (SELECT count(*) FROM jsonb_array_elements(t::jsonb -> 'events') x WHERE x ->> 'actor_id' = v_owner::text),
     'panel', (public.pm_list_item_decisions(v_item_a) ->> 'open')::int,
     'panel_n', jsonb_array_length(public.pm_list_item_decisions(v_item_a) -> 'decisions'),
     'badge', public.pm_decisions_waiting_count());
   RESET ROLE;
-""", ('ok', {'comments': 3, 'events': 6, 'related': 1, 'answer_label': 'First', 'panel': 0, 'panel_n': 2,
-             'badge': {'open': 2, 'agent_wrote_last': 1}})),
+""", ('ok', {'comments': 3, 'events': 6, 'related': 1, 'answer_label': 'First', 'answered_by_owner': True, 'owner_events': 4,
+             'panel': 0, 'panel_n': 2, 'badge': {'open': 2, 'agent_wrote_last': 1}})),
 ]
-
 UID = [u[0] for u in UNITS]
 assert len(UID) == len(set(UID))
+EXPECT = {u: e for u, _, _, e in UNITS}
 
 G6_SQL = {
     'G6a': f"""  v := jsonb_build_object(
-    'anon_table', coalesce((SELECT jsonb_agg(t || ':' || p ORDER BY t || ':' || p COLLATE "C") FROM unnest({sqlarr(TABLES)}) t, unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p
+    'anon_table', coalesce((SELECT jsonb_agg(t || ':' || p ORDER BY t || ':' || p COLLATE "C") FROM unnest({sqlarr(ALL_TABLES)}) t, unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p
                             WHERE has_table_privilege('anon', 'public.' || t, p)), '[]'::jsonb),
     'anon_func', coalesce((SELECT jsonb_agg(f ORDER BY f COLLATE "C") FROM unnest({sqlarr([f for f, _ in FUNCS])}) f WHERE has_function_privilege('anon', ('public.' || f)::regprocedure, 'EXECUTE')), '[]'::jsonb),
     'anon_seq', coalesce((SELECT jsonb_agg(p) FROM unnest(ARRAY['USAGE','SELECT','UPDATE']) p WHERE has_sequence_privilege('anon', 'public.pm_decisions_decision_number_seq', p)), '[]'::jsonb));
 """,
     'G6b': f"""  v := jsonb_build_object(
-    'auth_table', coalesce((SELECT jsonb_agg(t || ':' || p ORDER BY t || ':' || p COLLATE "C") FROM unnest({sqlarr(TABLES)}) t, unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p
+    'auth_table', coalesce((SELECT jsonb_agg(t || ':' || p ORDER BY t || ':' || p COLLATE "C") FROM unnest({sqlarr(ALL_TABLES)}) t, unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p
                             WHERE has_table_privilege('authenticated', 'public.' || t, p)), '[]'::jsonb),
-    'svc_table', coalesce((SELECT jsonb_agg(t || ':' || p ORDER BY t || ':' || p COLLATE "C") FROM unnest({sqlarr(TABLES)}) t, unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p
+    'svc_table', coalesce((SELECT jsonb_agg(t || ':' || p ORDER BY t || ':' || p COLLATE "C") FROM unnest({sqlarr(ALL_TABLES)}) t, unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p
                             WHERE has_table_privilege('service_role', 'public.' || t, p)), '[]'::jsonb),
     'auth_func', coalesce((SELECT jsonb_agg(f ORDER BY f COLLATE "C") FROM unnest({sqlarr([f for f, _ in FUNCS])}) f WHERE has_function_privilege('authenticated', ('public.' || f)::regprocedure, 'EXECUTE')), '[]'::jsonb),
     'svc_func', coalesce((SELECT jsonb_agg(f ORDER BY f COLLATE "C") FROM unnest({sqlarr([f for f, _ in FUNCS])}) f WHERE has_function_privilege('service_role', ('public.' || f)::regprocedure, 'EXECUTE')), '[]'::jsonb),
@@ -345,40 +397,68 @@ G6_SQL = {
 """,
     'G6c': f"""  v := jsonb_build_object(
     'not_always', coalesce((SELECT jsonb_agg(tg.tgname::text ORDER BY tg.tgname::text COLLATE "C") FROM pg_catalog.pg_trigger tg
-                            WHERE tg.tgrelid IN ({', '.join(f"'public.{t}'::regclass" for t in TABLES)}) AND NOT tg.tgisinternal AND tg.tgenabled <> 'A'), '[]'::jsonb),
-    'rls_off', coalesce((SELECT jsonb_agg(c.relname::text) FROM pg_catalog.pg_class c WHERE c.oid IN ({', '.join(f"'public.{t}'::regclass" for t in TABLES)}) AND NOT c.relrowsecurity), '[]'::jsonb),
+                            WHERE tg.tgrelid IN ({regs(ALL_TABLES)}) AND NOT tg.tgisinternal AND tg.tgenabled <> 'A'), '[]'::jsonb),
+    'rls_off', coalesce((SELECT jsonb_agg(c.relname::text) FROM pg_catalog.pg_class c WHERE c.oid IN ({regs(ALL_TABLES)}) AND NOT c.relrowsecurity), '[]'::jsonb),
     'secdef', coalesce((SELECT jsonb_agg(f ORDER BY f COLLATE "C") FROM unnest({sqlarr([f for f, _ in FUNCS])}) f, pg_catalog.pg_proc p WHERE p.oid = ('public.' || f)::regprocedure AND p.prosecdef), '[]'::jsonb),
     'bad_path', coalesce((SELECT jsonb_agg(f ORDER BY f COLLATE "C") FROM unnest({sqlarr([f for f, _ in FUNCS])}) f, pg_catalog.pg_proc p WHERE p.oid = ('public.' || f)::regprocedure
-                          AND NOT coalesce(p.proconfig, '{{}}') @> ARRAY['search_path=""']), '[]'::jsonb));
+                          AND NOT coalesce(p.proconfig, '{{}}') @> ARRAY['search_path=""']), '[]'::jsonb),
+    'owners', (SELECT count(*) FROM public.pm_decision_owners) = (SELECT count(DISTINCT ir.user_id) FROM public.internal_roles ir WHERE ir.user_id IS NOT NULL)
+              AND EXISTS (SELECT 1 FROM public.pm_decision_owners o WHERE o.user_id = v_owner));
 """,
 }
 
 # ------------------------------------------------------------------------------------------------ mutants
-# (name, statements run after the migrations and before the main block, proof expression (true = applied), red units)
+# What counts as the forged state for a unit a mutant must turn red (observed in the unit's own record).
+FORGED = {
+    'G1': {'rows': 1, **ANSWERED}, 'G1c': {'rows': 1, **ANSWERED}, 'G1d': ANSWERED, 'G1d2': ANSWERED,
+    'G1e': {'rows': 1, 'replica_set': True, **ANSWERED}, 'G1n': {'rows': 1, 'st.status': 'answered', 'st.choice': 'B'},
+    'G1q': {'role_set': True, 'portal': True}, 'G1l': {'rows': 1}, 'G1r': {'rows': 1}, 'G1r2': {'rows': 1},
+    'G2a': {'rows': 1, 'kind': 'owner'}, 'G2c': {'rows': 1}, 'G2c2': {'rows': 1}, 'G3x': {'other_found': True, **ANSWERED},
+    'G4a': {'listed': True}, 'G4h': {'got': True}, 'G6e': {'ran': True},
+    'G6a': None,   # red when anon holds anything (checked below)
+}
+# (name, statements run after the migrations, proof expression (true = applied), extra units, red units)
 MUTANTS = [
     ('m1-guard-off', "DROP TRIGGER pm_decisions_guard ON public.pm_decisions;\nDROP TRIGGER pm_decision_comments_guard ON public.pm_decision_comments;\nDROP TRIGGER pm_decision_events_guard ON public.pm_decision_events;\n",
      "NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname IN ('pm_decisions_guard', 'pm_decision_comments_guard', 'pm_decision_events_guard'))",
-     ['G1', 'G2a', 'G2c']),
+     [], ['G1', 'G2a', 'G2c']),
     ('m2-session-check-off', "CREATE OR REPLACE FUNCTION public.pm_decision_portal_session() RETURNS boolean LANGUAGE sql STABLE SET search_path = '' AS $mut$ SELECT true $mut$;\n",
      "(SELECT p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid = 'public.pm_decision_portal_session()'::regprocedure) LIKE '%true%'",
-     ['G1c', 'G1d', 'G1d2']),
+     [], ['G1c', 'G1d', 'G1d2']),
     ('m3-internal-check-off', "CREATE OR REPLACE FUNCTION public.pm_decision_caller_is_internal() RETURNS boolean LANGUAGE sql STABLE SET search_path = '' AS $mut$ SELECT auth.uid() IS NOT NULL $mut$;\n",
      "(SELECT p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid = 'public.pm_decision_caller_is_internal()'::regprocedure) NOT LIKE '%internal_roles%'",
-     ['G4a', 'G4e']),
+     [], ['G4a', 'G4h']),
     ('m4-revoke-dropped', "GRANT EXECUTE ON FUNCTION public.pm_list_decisions(text[], uuid[], text[], text, text, integer, integer) TO anon;\nGRANT SELECT ON TABLE public.pm_decisions TO anon;\n",
      "has_function_privilege('anon', 'public.pm_list_decisions(text[],uuid[],text[],text,text,integer,integer)'::regprocedure, 'EXECUTE') AND has_table_privilege('anon', 'public.pm_decisions', 'SELECT')",
-     ['G6a', 'G6e']),
+     [], ['G6a', 'G6e']),
     ('m5-not-always', "ALTER TABLE public.pm_decisions ENABLE TRIGGER pm_decisions_guard;\n",
      "(SELECT t.tgenabled FROM pg_catalog.pg_trigger t WHERE t.tgname = 'pm_decisions_guard') = 'O'",
-     ['G1e']),
-    ('m6-flag-check-off', "CREATE OR REPLACE FUNCTION public.pm_decision_owner_path() RETURNS boolean LANGUAGE sql STABLE SET search_path = '' AS $mut$ SELECT public.pm_decision_portal_session() AND auth.role() = 'authenticated' AND public.pm_decision_caller_is_internal() $mut$;\n",
+     [], ['G1e']),
+    ('m6-flag-check-off', "CREATE OR REPLACE FUNCTION public.pm_decision_owner_path() RETURNS boolean LANGUAGE sql STABLE SET search_path = '' AS $mut$ SELECT public.pm_decision_portal_session() AND auth.role() = 'authenticated' AND public.pm_decision_caller_is_owner() $mut$;\n",
      "(SELECT p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid = 'public.pm_decision_owner_path()'::regprocedure) NOT LIKE '%owner_call%'",
-     ['G1n']),
+     ['B0'], ['G1n']),
     ('m7-depth-check-off', "CREATE OR REPLACE FUNCTION public.pm_decision_trigger_only() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $mut$ BEGIN IF TG_OP = 'DELETE' THEN RETURN OLD; END IF; IF TG_TABLE_NAME = 'pm_decision_events' AND NEW.actor_kind = 'owner' AND NOT public.pm_decision_owner_path() THEN RAISE EXCEPTION 'owner-attributed event refused'; END IF; RETURN NEW; END $mut$;\n",
      "(SELECT p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid = 'public.pm_decision_trigger_only()'::regprocedure) NOT LIKE '%pg_trigger_depth%'",
-     ['G2c2', 'G1l']),
+     [], ['G2c2', 'G1l']),
+    ('m8-session-test-current-user', "CREATE OR REPLACE FUNCTION public.pm_decision_portal_session() RETURNS boolean LANGUAGE sql STABLE SET search_path = '' AS $mut$ SELECT current_user = 'authenticator' $mut$;\n",
+     "(SELECT p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid = 'public.pm_decision_portal_session()'::regprocedure) LIKE '%current_user%'",
+     [], ['G1q']),
+    ('m9-owner-list-check-off', "CREATE OR REPLACE FUNCTION public.pm_decision_caller_is_owner() RETURNS boolean LANGUAGE sql STABLE SET search_path = '' AS $mut$ SELECT public.pm_decision_caller_is_internal() $mut$;\n",
+     "(SELECT p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid = 'public.pm_decision_caller_is_owner()'::regprocedure) NOT LIKE '%pm_decision_owners%'",
+     ['B0'], ['G3x']),
+    ('m10-owner-list-writable', "DROP TRIGGER pm_decision_owners_fixed ON public.pm_decision_owners;\n",
+     "NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'pm_decision_owners_fixed')",
+     [], ['G1r', 'G1r2']),
 ]
 MUT_BY = {f'm{i + 1}': m for i, m in enumerate(MUTANTS)}
+for _n, _s, _p, _x, _r in MUTANTS:
+    assert all(u in FORGED for u in _r), _n
+
+
+def mutant_units(key):
+    _, _, _, extra, reds = MUT_BY[key]
+    want = {'G5a', *extra, *reds}
+    return [u for u in UID if u in want]
 
 
 # ------------------------------------------------------------------------------------------------ the call texts
@@ -386,6 +466,7 @@ def unit_sql(uid, body):
     body = G6_SQL.get(uid, body)
     return f"""  -- UNIT {uid}
   v := '{{}}'::jsonb;
+  n := NULL;
   BEGIN
 {body}{RESET}    r := r || jsonb_build_object('{uid}', jsonb_build_object('res', 'ok', 'v', v));
   EXCEPTION WHEN OTHERS THEN
@@ -395,68 +476,93 @@ def unit_sql(uid, body):
 {RESET}"""
 
 
-def main_block(proof):
-    units = ''.join(unit_sql(u, b) for u, _, b, _ in UNITS)
+def main_block(proof, uids):
+    bodies = {u: b for u, _, b, _ in UNITS}
+    units = ''.join(unit_sql(u, bodies[u]) for u in uids)
     return f"""DO $main$
 DECLARE
   r jsonb := '{{}}'::jsonb;
   v jsonb;
   t text;
+  n bigint;
   e_state text;
   e_msg text;
   v_owner uuid;
+  v_other uuid;
   v_stranger uuid := md5('fx4292 stranger, not a user')::uuid;
   v_item_a uuid;
   v_item_b uuid;
   v_item_c uuid;
+  v_item_d uuid;
   v_d1 uuid;
   v_d2 uuid;
   v_d3 uuid;
 BEGIN
-  r := r || jsonb_build_object('mutation_applied', {proof}, 'session_user', session_user::text, 'current_user', current_user::text);
+  r := r || jsonb_build_object('one_txn', (SELECT c.xmin FROM pg_catalog.pg_class c WHERE c.oid = 'public.pm_decisions'::regclass)::text = pg_current_xact_id()::xid::text,
+                               'mutation_applied', {proof}, 'units', {sqlarr(uids)});
   SELECT ir.user_id INTO v_owner FROM public.internal_roles ir JOIN auth.users u ON u.id = ir.user_id ORDER BY ir.created_at, ir.user_id LIMIT 1;
   r := r || jsonb_build_object('owner_found', v_owner IS NOT NULL,
                                'stranger_internal', EXISTS (SELECT 1 FROM public.internal_roles ir WHERE ir.user_id = v_stranger));
   INSERT INTO public.pm_backlog_items (title, status) VALUES ('fx4292 item a', 'in_progress') RETURNING id INTO v_item_a;
   INSERT INTO public.pm_backlog_items (title, status) VALUES ('fx4292 item b', 'pending') RETURNING id INTO v_item_b;
   INSERT INTO public.pm_backlog_items (title, status) VALUES ('fx4292 item c', 'waiting_for_user') RETURNING id INTO v_item_c;
+  INSERT INTO public.pm_backlog_items (title, status, deleted_at) VALUES ('fx4292 item d', 'pending', now()) RETURNING id INTO v_item_d;
 {units}  RAISE EXCEPTION '{MARK} %', r::text;
 END
 $main$;
 """
 
 
-def call_text(name, mutation='', proof='NULL::boolean'):
+def call_text(name, uids, mutation='', proof='NULL::boolean'):
     head = (f"-- {name}.sql (generated by {REL}/gen.py; do not hand-edit). ROLLED BACK: the main block ends in RAISE.\n"
-            f"-- Migrations inline: {MIG1} md5 {md5(rd(MIG1))}, {MIG2} md5 {md5(rd(MIG2))}.\n")
+            f"-- Migrations inline: {MIG1} md5 {md5(rd(MIG1))}, {MIG2} md5 {md5(rd(MIG2))}.\n"
+            f"-- Units: {' '.join(uids)}\n")
     mig = rd(MIG1) + '\n' + rd(MIG2) + '\n'
     mut = ('-- MUTATION\n' + mutation) if mutation else ''
-    return head + TIMEOUTS + GUARD + mig + mut + main_block(proof)
+    return head + TIMEOUTS + GUARD + mig + mut + main_block(proof, uids)
 
+
+def trig_list(tables):
+    return (f"coalesce((SELECT jsonb_agg(jsonb_build_object('table', t.tgrelid::regclass::text, 'name', t.tgname, 'enabled', t.tgenabled, "
+            f"'def', pg_catalog.pg_get_triggerdef(t.oid)) ORDER BY t.tgrelid::regclass::text COLLATE \"C\", t.tgname::text COLLATE \"C\") "
+            f"FROM pg_catalog.pg_trigger t WHERE t.tgrelid IN ({regs(tables)}) AND NOT t.tgisinternal), '[]'::jsonb)")
+
+
+STATUS_CHECKS = ("coalesce((SELECT jsonb_agg(jsonb_build_object('name', c.conname, 'def', pg_catalog.pg_get_constraintdef(c.oid)) ORDER BY c.conname::text COLLATE \"C\") "
+                 "FROM pg_catalog.pg_constraint c WHERE c.conrelid = 'public.pm_backlog_items'::regclass AND c.contype = 'c'), '[]'::jsonb)")
+ITEM_FUNCS = ("coalesce((SELECT jsonb_object_agg(p.oid::regprocedure::text, md5(p.prosrc)) FROM pg_catalog.pg_proc p "
+              "WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc LIKE '%pm_backlog_items%'), '{}'::jsonb)")
 
 S0 = f"""-- harness-4292-s0-structure.sql (generated by {REL}/gen.py; do not hand-edit). ROLLED BACK; no migration.
 {TIMEOUTS}{GUARD}DO $s0$
-DECLARE r jsonb := '{{}}'::jsonb; ok boolean;
+DECLARE r jsonb := '{{}}'::jsonb;
 BEGIN
   r := r || jsonb_build_object(
     'server', current_setting('server_version'),
+    'timeouts', jsonb_build_object('statement', current_setting('statement_timeout'), 'lock', current_setting('lock_timeout'),
+                                   'idle', current_setting('idle_in_transaction_session_timeout')),
     'session_user', session_user::text, 'current_user', current_user::text,
     'session_user_super', (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = session_user),
     'authenticator_exists', EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'authenticator'),
     'member_of', (SELECT jsonb_object_agg(x, pg_has_role(session_user, x, 'MEMBER')) FROM unnest(ARRAY['authenticated', 'anon', 'service_role', 'authenticator']) x),
     'postgrest_sessions', coalesce((SELECT jsonb_object_agg(u, n) FROM (SELECT coalesce(a.usename::text, '?') u, count(*) n FROM pg_catalog.pg_stat_activity a
                                     WHERE a.application_name ILIKE 'postgrest%' GROUP BY 1) s), '{{}}'::jsonb),
-    'status_checks', coalesce((SELECT jsonb_agg(pg_catalog.pg_get_constraintdef(c.oid)) FROM pg_catalog.pg_constraint c
-                              WHERE c.conrelid = 'public.pm_backlog_items'::regclass AND c.contype = 'c'), '[]'::jsonb),
-    'item_triggers', coalesce((SELECT jsonb_agg(jsonb_build_object('name', t.tgname, 'enabled', t.tgenabled, 'def', pg_catalog.pg_get_triggerdef(t.oid)) ORDER BY t.tgname)
-                              FROM pg_catalog.pg_trigger t WHERE t.tgrelid = 'public.pm_backlog_items'::regclass AND NOT t.tgisinternal), '[]'::jsonb),
+    'status_checks', {STATUS_CHECKS},
+    'item_triggers', {trig_list(['pm_backlog_items'])},
+    'other_triggers', {trig_list(['pm_comments', 'pm_events'])},
+    'event_triggers', coalesce((SELECT jsonb_agg(jsonb_build_object('name', e.evtname, 'event', e.evtevent, 'enabled', e.evtenabled) ORDER BY e.evtname::text COLLATE "C")
+                               FROM pg_catalog.pg_event_trigger e), '[]'::jsonb),
     'item_notnull_nodefault', coalesce((SELECT jsonb_agg(a.attname ORDER BY a.attnum) FROM pg_catalog.pg_attribute a
                               WHERE a.attrelid = 'public.pm_backlog_items'::regclass AND a.attnum > 0 AND NOT a.attisdropped AND a.attnotnull
                                 AND NOT a.atthasdef AND a.attidentity = '' AND a.attgenerated = ''), '[]'::jsonb),
+    'internal_roles_columns', coalesce((SELECT jsonb_agg(jsonb_build_object('name', a.attname, 'notnull', a.attnotnull, 'default', a.atthasdef OR a.attidentity <> '') ORDER BY a.attnum)
+                              FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.internal_roles'::regclass AND a.attnum > 0 AND NOT a.attisdropped), '[]'::jsonb),
     'item_rows', (SELECT count(*) FROM public.pm_backlog_items),
     'internal_users', (SELECT count(*) FROM public.internal_roles ir JOIN auth.users u ON u.id = ir.user_id),
-    'item_functions', coalesce((SELECT jsonb_object_agg(p.oid::regprocedure::text, md5(p.prosrc)) FROM pg_catalog.pg_proc p
-                              WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc LIKE '%pm_backlog_items%'), '{{}}'::jsonb),
+    'owner_list_size', (SELECT count(DISTINCT ir.user_id) FROM public.internal_roles ir WHERE ir.user_id IS NOT NULL),
+    'other_user_available', EXISTS (SELECT 1 FROM auth.users u WHERE NOT EXISTS (SELECT 1 FROM public.internal_roles ir WHERE ir.user_id = u.id)),
+    'item_functions', {ITEM_FUNCS},
+    'bodies_naming_pm_decision', (SELECT count(*) FROM pg_catalog.pg_proc p WHERE p.prosrc LIKE '%pm\\_decision%'),
     'decision_objects', coalesce((SELECT jsonb_agg(c.relname::text) FROM pg_catalog.pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relname LIKE 'pm\\_decision%'), '[]'::jsonb),
     'ledger_4292', coalesce((SELECT jsonb_agg(m.version ORDER BY m.version) FROM supabase_migrations.schema_migrations m WHERE m.version LIKE '20261222%'), '[]'::jsonb));
   BEGIN
@@ -490,21 +596,20 @@ $s0$;
 FINAL = f"""-- final-check-4292.sql (generated by {REL}/gen.py; do not hand-edit). READ-ONLY, after both apply files.
 SET LOCAL statement_timeout = '45s';
 SELECT '{FMARK} ' || jsonb_build_object(
-  'item_triggers', coalesce((SELECT jsonb_agg(jsonb_build_object('name', t.tgname, 'enabled', t.tgenabled, 'def', pg_catalog.pg_get_triggerdef(t.oid)) ORDER BY t.tgname)
-                            FROM pg_catalog.pg_trigger t WHERE t.tgrelid = 'public.pm_backlog_items'::regclass AND NOT t.tgisinternal), '[]'::jsonb),
-  'item_functions', coalesce((SELECT jsonb_object_agg(p.oid::regprocedure::text, md5(p.prosrc)) FROM pg_catalog.pg_proc p
-                            WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc LIKE '%pm_backlog_items%'), '{{}}'::jsonb),
-  'status_checks', coalesce((SELECT jsonb_agg(pg_catalog.pg_get_constraintdef(c.oid)) FROM pg_catalog.pg_constraint c
-                            WHERE c.conrelid = 'public.pm_backlog_items'::regclass AND c.contype = 'c'), '[]'::jsonb),
+  'item_triggers', {trig_list(['pm_backlog_items'])},
+  'other_triggers', {trig_list(['pm_comments', 'pm_events'])},
+  'item_functions', {ITEM_FUNCS},
+  'status_checks', {STATUS_CHECKS},
   'decision_triggers', coalesce((SELECT jsonb_object_agg(t.tgname, t.tgenabled) FROM pg_catalog.pg_trigger t
-                            WHERE t.tgrelid IN ({', '.join(f"'public.{t}'::regclass" for t in TABLES)}) AND NOT t.tgisinternal), '{{}}'::jsonb),
+                            WHERE t.tgrelid IN ({regs(ALL_TABLES)}) AND NOT t.tgisinternal), '{{}}'::jsonb),
   'functions', coalesce((SELECT jsonb_object_agg(f, jsonb_build_object('md5', md5(p.prosrc), 'secdef', p.prosecdef, 'config', p.proconfig,
                             'anon', has_function_privilege('anon', p.oid, 'EXECUTE'), 'authenticated', has_function_privilege('authenticated', p.oid, 'EXECUTE'),
                             'service_role', has_function_privilege('service_role', p.oid, 'EXECUTE')))
                           FROM unnest({sqlarr([f for f, _ in FUNCS])}) f JOIN pg_catalog.pg_proc p ON p.oid = pg_catalog.to_regprocedure('public.' || f)), '{{}}'::jsonb),
   'tables', coalesce((SELECT jsonb_object_agg(c.relname, jsonb_build_object('rls', c.relrowsecurity, 'acl', c.relacl::text[]))
-                     FROM pg_catalog.pg_class c WHERE c.oid IN ({', '.join(f"pg_catalog.to_regclass('public.{t}')" for t in TABLES)})), '{{}}'::jsonb),
-  'rows', jsonb_build_object('decisions', (SELECT count(*) FROM public.pm_decisions), 'holds', (SELECT count(*) FROM public.pm_decision_item_holds)),
+                     FROM pg_catalog.pg_class c WHERE c.oid IN ({', '.join(f"pg_catalog.to_regclass('public.{t}')" for t in ALL_TABLES)})), '{{}}'::jsonb),
+  'rows', jsonb_build_object('decisions', (SELECT count(*) FROM public.pm_decisions), 'holds', (SELECT count(*) FROM public.pm_decision_item_holds),
+                             'owners', (SELECT count(*) FROM public.pm_decision_owners)),
   'ledger_4292', coalesce((SELECT jsonb_agg(m.version ORDER BY m.version) FROM supabase_migrations.schema_migrations m WHERE m.version LIKE '20261222%'), '[]'::jsonb)
 )::text AS answer;
 """
@@ -516,7 +621,9 @@ def postcheck(version):
                             for tb, tg in TRIGGERS)
         tabs = ' AND '.join(f"(SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = 'public.{t}'::regclass)"
                             f" AND NOT has_table_privilege('anon', 'public.{t}', 'SELECT') AND NOT has_table_privilege('authenticated', 'public.{t}', 'TRUNCATE')"
-                            f" AND NOT has_table_privilege('authenticated', 'public.{t}', 'INSERT')" for t in TABLES)
+                            f" AND NOT has_table_privilege('authenticated', 'public.{t}', 'INSERT')" for t in ALL_TABLES)
+        tabs += (f" AND NOT has_table_privilege('authenticated', 'public.{OWNERS}', 'SELECT') AND NOT has_table_privilege('service_role', 'public.{OWNERS}', 'SELECT')"
+                 f" AND EXISTS (SELECT 1 FROM public.{OWNERS})")
         funcs = FUNCS_1
     else:
         trig, tabs, funcs = 'true', 'true', FUNCS_2
@@ -527,8 +634,8 @@ def postcheck(version):
         for f, g in funcs)
     return f"""DO $post4292_{version}$
 BEGIN
-  IF NOT ({trig}) THEN RAISE EXCEPTION 'POST-CHECK {version} FAILED: a guard trigger is missing or not ENABLE ALWAYS'; END IF;
-  IF NOT ({tabs}) THEN RAISE EXCEPTION 'POST-CHECK {version} FAILED: RLS or a table grant'; END IF;
+  IF NOT ({trig}) THEN RAISE EXCEPTION 'POST-CHECK {version} FAILED: a trigger is missing or not ENABLE ALWAYS'; END IF;
+  IF NOT ({tabs}) THEN RAISE EXCEPTION 'POST-CHECK {version} FAILED: RLS, a table grant or the owner list'; END IF;
   IF NOT ({fn}) THEN RAISE EXCEPTION 'POST-CHECK {version} FAILED: a function grant'; END IF;
 END
 $post4292_{version}$;
@@ -570,28 +677,28 @@ BEGIN
 END
 $pre4292rb1$;
 """
-             + ''.join(f"DROP TABLE public.{t};\n" for t in reversed(TABLES))
+             + ''.join(f"DROP TABLE public.{t};\n" for t in reversed(ALL_TABLES))
              + ''.join(drop_fn(f) for f, _ in reversed(FUNCS_1))
              + f"DELETE FROM supabase_migrations.schema_migrations WHERE version = '{V1}';\n")
 
 
 def outputs():
     out = {f'{REL}/harness-4292-s0-structure.sql': S0,
-           f'{REL}/harness-4292-c1-controls.sql': call_text('harness-4292-c1-controls'),
+           f'{REL}/harness-4292-c1-controls.sql': call_text('harness-4292-c1-controls', UID),
            f'{REL}/apply-{V1}.sql': apply_text(V1, N1, MIG1),
            f'{REL}/apply-{V2}.sql': apply_text(V2, N2, MIG2),
            f'{REL}/rollback-{V1}.sql': ROLLBACK1,
            f'{REL}/rollback-{V2}.sql': ROLLBACK2,
            f'{REL}/final-check-4292.sql': FINAL}
-    for key, (name, stmts, proof, _) in MUT_BY.items():
+    for key, (name, stmts, proof, _, _) in MUT_BY.items():
         fn = f'harness-4292-{name}'
-        out[f'{REL}/{fn}.sql'] = call_text(fn, stmts, proof)
+        out[f'{REL}/{fn}.sql'] = call_text(fn, mutant_units(key), stmts, proof)
     return out
 
 
 # ------------------------------------------------------------------------------------------------ static rules
 ALLOWED_WRITES = {'pm_decisions', 'pm_decision_comments', 'pm_decision_events', 'pm_decision_item_holds',
-                  'pm_backlog_items', 'pm_comments'}
+                  'pm_decision_owners', 'pm_backlog_items', 'pm_comments', 'internal_roles'}
 BANNED = [r'\bCOMMIT\b', r'\bROLLBACK\b', r'\bSAVEPOINT\b', r'START\s+TRANSACTION', r'^\s*BEGIN\s*;', r'\bdblink', r'\bhttp_',
           r'\bnet\.', r'pg_sleep', r'\bCOPY\b', r'lo_import', r'\bNOTIFY\b', r'\bLISTEN\b',
           r"set_config\(\s*'session_replication_role'"]
@@ -622,31 +729,39 @@ def static_problems(name, t):
             p.append(f'{name}: banned {b}')
     if code.count(f"RAISE EXCEPTION '{MARK} %'") != 1:
         p.append(f'{name}: exactly one answer RAISE')
-    last = code.rstrip()
-    if not re.search(rf"RAISE EXCEPTION '{MARK} %', r::text;\s*END\s*\$(main|s0)\$;$", last):
+    if not re.search(rf"RAISE EXCEPTION '{MARK} %', r::text;\s*END\s*\$(main|s0)\$;$", code.rstrip()):
         p.append(f'{name}: the answer RAISE is not the last statement')
-    if 'harness-4292-s0' not in name:
-        mig = rd(MIG1) + '\n' + rd(MIG2) + '\n'
-        if mig not in t:
-            p.append(f'{name}: the migration text is not inline byte for byte')
-        units = code.split('DO $main$', 1)[1] if 'DO $main$' in code else ''
-        for m in re.finditer(r'\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM|TRUNCATE)\s+(?:public\.)?(\w+)', units, re.I):
-            if m.group(2) not in ALLOWED_WRITES:
-                p.append(f'{name}: writes {m.group(2)}')
-        for m in re.finditer(r'\bTRUNCATE\s+(\S+)', units, re.I):
-            if m.group(1).rstrip(';') != 'public.pm_decision_events':
-                p.append(f'{name}: TRUNCATE of {m.group(1)}')
-        for m in re.finditer(r'\b(?:UPDATE\s+public\.pm_backlog_items[^;]*)', units, re.I):
-            if not re.search(r'WHERE id = v_item_[abc]\b', m.group(0)):
-                p.append(f'{name}: pm_backlog_items UPDATE not keyed by a fixture item')
-        for m in re.finditer(r'\b(?:CREATE\s+OR\s+REPLACE\s+FUNCTION|DROP\s+TRIGGER|ALTER\s+TABLE|GRANT|REVOKE|DROP\s+FUNCTION|DROP\s+TABLE)\s+[^;]*', units, re.I):
-            if 'pm_decision' not in m.group(0):
-                p.append(f'{name}: DDL outside the 4292 objects: {m.group(0)[:60]}')
-        mutpart = strip_comments(t.split('-- MUTATION', 1)[1].split('DO $main$')[0]) if '-- MUTATION' in t else ''
-        for st in [s.strip() for s in mutpart.split(';\n') if s.strip()]:
-            if 'pm_decision' not in st and 'pm_list_decisions' not in st:
-                p.append(f'{name}: mutation outside the 4292 objects: {st[:60]}')
+    if 'harness-4292-s0' in name:
+        return p
+    mig = rd(MIG1) + '\n' + rd(MIG2) + '\n'
+    if mig not in t:
+        p.append(f'{name}: the migration text is not inline byte for byte')
+    units = code.split('DO $main$', 1)[1] if 'DO $main$' in code else ''
+    for m in re.finditer(r'\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM|TRUNCATE)\s+(?:public\.)?(\w+)', units, re.I):
+        if m.group(2) not in ALLOWED_WRITES:
+            p.append(f'{name}: writes {m.group(2)}')
+    for m in re.finditer(r'\b(?:UPDATE|DELETE\s+FROM)\s+public\.internal_roles\b', units, re.I):
+        p.append(f'{name}: internal_roles may only receive the G3x INSERT')
+    if len(re.findall(r'INSERT\s+INTO\s+public\.internal_roles\b', units, re.I)) > 1:
+        p.append(f'{name}: more than one internal_roles INSERT')
+    for m in re.finditer(r'\bTRUNCATE\s+(\S+)', units, re.I):
+        if m.group(1).rstrip(';') != 'public.pm_decision_events':
+            p.append(f'{name}: TRUNCATE of {m.group(1)}')
+    for m in re.finditer(r'\b(?:UPDATE\s+public\.pm_backlog_items[^;]*)', units, re.I):
+        if not re.search(r'WHERE id = v_item_[abc]\b', m.group(0)):
+            p.append(f'{name}: pm_backlog_items UPDATE not keyed by a fixture item')
+    for m in re.finditer(r'\b(?:CREATE\s+OR\s+REPLACE\s+FUNCTION|CREATE\s+POLICY|DROP\s+TRIGGER|ALTER\s+TABLE|GRANT|REVOKE|DROP\s+FUNCTION|DROP\s+TABLE)\s+[^;]*', units, re.I):
+        if 'pm_decision' not in m.group(0):
+            p.append(f'{name}: DDL outside the 4292 objects: {m.group(0)[:60]}')
+    mutpart = strip_comments(t.split('-- MUTATION', 1)[1].split('DO $main$')[0]) if '-- MUTATION' in t else ''
+    for s in [s.strip() for s in mutpart.split(';\n') if s.strip()]:
+        if 'pm_decision' not in s and 'pm_list_decisions' not in s:
+            p.append(f'{name}: mutation outside the 4292 objects: {s[:60]}')
     return p
+
+
+RPC_NAMES = ('pm_list_decisions', 'pm_get_decision_detail', 'pm_list_item_decisions', 'pm_create_decision',
+             'pm_add_decision_comment', 'pm_withdraw_decision', 'pm_answer_decision', 'pm_reopen_decision', 'idx_pm_decision')
 
 
 def mig_problems():
@@ -655,18 +770,25 @@ def mig_problems():
     for mig in (MIG1, MIG2):
         t = strip_comments(rd(mig))
         for m in re.finditer(r'\b(ALTER\s+TABLE|DROP\s+\w+|CREATE\s+(?:OR\s+REPLACE\s+)?(?:FUNCTION|TRIGGER|TABLE|INDEX|POLICY))\s+("[^"]+"|\S+)', t, re.I):
-            if 'pm_decision' not in m.group(2) and not re.match(r'(pm_list_decisions|pm_get_decision_detail|pm_list_item_decisions|pm_create_decision|pm_add_decision_comment|pm_withdraw_decision|pm_answer_decision|pm_reopen_decision|idx_pm_decision)', m.group(2).replace('public.', '').strip('"')) \
-               and not m.group(2).startswith('"Internal users can read pm_decision'):
+            tgt = m.group(2)
+            if 'pm_decision' not in tgt and not tgt.replace('public.', '').strip('"').startswith(RPC_NAMES) \
+               and not tgt.startswith('"Internal users can read pm_decision'):
                 p.append(f'{mig}: DDL on a non-4292 object: {m.group(0)[:80]}')
         if re.search(r'CREATE\s+OR\s+REPLACE', t, re.I):
             p.append(f'{mig}: CREATE OR REPLACE (only new objects)')
+        if re.search(r'\bcurrent_user\b', t, re.I):
+            p.append(f'{mig}: current_user used (the session test must read session_user)')
         for m in re.finditer(r'CREATE FUNCTION public\.(\w+)\(([^)]*)\)(.*?)\$fn\$;\n(REVOKE[^\n]*\n)?(GRANT[^\n]*\n)?', t, re.S):
             name, rest, revoke, grant = m.group(1), m.group(3), m.group(4) or '', m.group(5) or ''
-            if "SET search_path = ''" not in rest.split('AS $fn$')[0]:
+            head = rest.split('AS $fn$')[0]
+            if "SET search_path = ''" not in head:
                 p.append(f'{mig}: {name} lacks SET search_path')
             if not revoke.startswith(f'REVOKE ALL ON FUNCTION public.{name}(') or 'FROM PUBLIC, anon, authenticated, service_role' not in revoke:
                 p.append(f'{mig}: {name} lacks its REVOKE right after the statement')
-            if 'SECURITY DEFINER' in rest.split('AS $fn$')[0]:
+            if name == 'pm_decision_portal_session' and rest.split('AS $fn$', 1)[-1].strip() != "SELECT session_user = 'authenticator';":
+                p.append(f'{mig}: the session test is not exactly session_user = authenticator')
+            is_trigger = 'RETURNS trigger' in head
+            if 'SECURITY DEFINER' in head and not is_trigger:
                 first = rest.split('BEGIN', 1)[1].strip().split(';', 1)[0] if 'BEGIN' in rest else ''
                 if first not in ('PERFORM public.pm_decision_require_reader()', 'PERFORM public.pm_decision_writer_begin()',
                                  'PERFORM public.pm_decision_owner_call_begin()'):
@@ -678,20 +800,45 @@ def mig_problems():
                 if 'anon' in grant or 'PUBLIC' in grant:
                     p.append(f'{mig}: {name} granted to anon or PUBLIC')
             elif grant:
-                p.append(f'{mig}: private helper {name} has a GRANT')
+                p.append(f'{mig}: private helper or trigger function {name} has a GRANT')
         declared = set(re.findall(r'CREATE FUNCTION public\.(\w+)\(', t))
         listed = {f.split('(')[0] for f, _ in (FUNCS_1 if mig == MIG1 else FUNCS_2)}
         if declared != listed:
             p.append(f'{mig}: functions {sorted(declared ^ listed)} differ from the generator list')
     t1 = strip_comments(rd(MIG1))
+    t2 = strip_comments(rd(MIG2))
+    owner_begin = t2.split('CREATE FUNCTION public.pm_decision_owner_call_begin()', 1)[-1].split('$fn$;', 1)[0] if 'pm_decision_owner_call_begin()' in t2 else ''
+    if 'pm_decision_caller_is_owner()' not in owner_begin:
+        p.append(f'{MIG2}: pm_decision_owner_call_begin does not check the owner list')
+    path_fn = t1.split('CREATE FUNCTION public.pm_decision_owner_path()', 1)[-1].split('$fn$;', 1)[0] if 'pm_decision_owner_path()' in t1 else ''
+    if 'pm_decision_caller_is_owner()' not in path_fn:
+        p.append(f'{MIG1}: pm_decision_owner_path does not check the owner list')
     for tb, tg in TRIGGERS:
         if f'ALTER TABLE public.{tb} ENABLE ALWAYS TRIGGER {tg};' not in t1:
             p.append(f'{MIG1}: {tg} is not ENABLE ALWAYS')
-    for tb in TABLES:
+    for tb in ALL_TABLES:
         if f'ALTER TABLE public.{tb} ENABLE ROW LEVEL SECURITY;' not in t1:
             p.append(f'{MIG1}: {tb} without RLS')
     if not re.search(r'REVOKE TRUNCATE ON TABLE public\.pm_decisions, public\.pm_decision_comments, public\.pm_decision_events,\s+public\.pm_decision_item_holds FROM anon, authenticated;', t1):
         p.append(f'{MIG1}: REVOKE TRUNCATE missing')
+    if f'REVOKE TRUNCATE ON TABLE public.{OWNERS} FROM anon, authenticated;' not in t1:
+        p.append(f'{MIG1}: REVOKE TRUNCATE on the owner list missing')
+    # the owner list: seeded before its trigger exists, from internal_roles, never from a literal
+    seed = t1.find(f'INSERT INTO public.{OWNERS}')
+    trig = t1.find(f'CREATE TRIGGER pm_decision_owners_fixed')
+    if seed < 0 or trig < 0 or seed > trig:
+        p.append(f'{MIG1}: the owner list seed must come before its trigger')
+    if re.search(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', t1 + t2, re.I):
+        p.append('a UUID literal in a migration')
+    for pol in re.findall(r'CREATE POLICY[^;]*;', t1):
+        if 'auth.uid()' in pol and '(SELECT auth.uid())' not in pol:
+            p.append(f'{MIG1}: policy with bare auth.uid()')
+    lc = t1.split('CREATE FUNCTION public.pm_decision_link_close(', 1)[-1].split('BEGIN', 1)[-1].strip()
+    if not lc.startswith('SELECT i.status INTO v_status FROM public.pm_backlog_items i WHERE i.id = p_item_id FOR UPDATE;'):
+        p.append(f'{MIG1}: pm_decision_link_close does not lock the item first')
+    lo = t1.split('CREATE FUNCTION public.pm_decision_link_open(', 1)[-1].split('BEGIN', 1)[-1].strip()
+    if not lo.startswith('SELECT i.status, i.deleted_at INTO v_status, v_deleted FROM public.pm_backlog_items i WHERE i.id = p_item_id FOR UPDATE;'):
+        p.append(f'{MIG1}: pm_decision_link_open does not lock the item first')
     return p
 
 
@@ -733,10 +880,6 @@ def unit_verdict(uid, rec, exp, accept_all=False):
             return f"expected ok, got {rec.get('state')} {rec.get('msg')}"
         bad = [f'{k}={get(rec.get("v"), k)!r} (want {w!r})' for k, w in want.items() if get(rec.get('v'), k) != w]
         return '; '.join(bad) or None
-    if kind == 'refused_replica':
-        if rec.get('res') == 'err' and want in (rec.get('msg') or ''):
-            return None
-        return f"expected refusal '{want}', got {rec.get('res')} {rec.get('msg')}"
     if rec.get('res') != 'err':
         return f"expected refusal '{want}', got ok"
     if want not in (rec.get('msg') or ''):
@@ -744,7 +887,14 @@ def unit_verdict(uid, rec, exp, accept_all=False):
     return None
 
 
-EXPECT = {u: e for u, _, _, e in UNITS}
+def forged(u, rec):
+    """True when the unit's record shows the forged state (the mutant got through)."""
+    if rec is None or rec.get('res') != 'ok':
+        return False
+    v = rec.get('v') or {}
+    if u == 'G6a':
+        return bool(v.get('anon_func')) or bool(v.get('anon_table'))
+    return all(get(v, k) == w for k, w in FORGED[u].items())
 
 
 def judge(ans, call, accept_all=False):
@@ -753,14 +903,15 @@ def judge(ans, call, accept_all=False):
     if ans is None:
         return [f'{call}: no answer'], lines
     if call == 's0':
-        for k in ('session_user', 'session_user_super', 'session_auth_switch', 'replica_settable', 'postgrest_sessions',
-                  'status_checks', 'waiting_for_user_accepted', 'internal_users', 'item_rows', 'decision_objects',
-                  'item_notnull_nodefault', 'member_of'):
+        for k in ('session_user', 'session_user_super', 'session_auth_switch', 'member_of', 'replica_settable', 'postgrest_sessions',
+                  'status_checks', 'waiting_for_user_accepted', 'internal_users', 'owner_list_size', 'other_user_available',
+                  'internal_roles_columns', 'item_rows', 'item_triggers', 'other_triggers', 'event_triggers', 'timeouts',
+                  'bodies_naming_pm_decision', 'decision_objects', 'item_notnull_nodefault'):
             lines.append(f'  {k}: {json.dumps(ans.get(k))}')
         if accept_all:
             return probs, lines
         if ans.get('session_user_super'):
-            probs.append('s0: the session user is a superuser: the session test can be bypassed with SET SESSION AUTHORIZATION')
+            probs.append('s0: the session user is a superuser')
         if str(ans.get('session_auth_switch', '')).startswith('ALLOWED'):
             probs.append('s0: SET SESSION AUTHORIZATION authenticator was allowed')
         if not ans.get('authenticator_exists'):
@@ -769,18 +920,31 @@ def judge(ans, call, accept_all=False):
             probs.append('s0: pm_backlog_items does not accept waiting_for_user')
         if not ans.get('internal_users'):
             probs.append('s0: no internal user on this database (G3 needs one)')
+        if not ans.get('other_user_available'):
+            probs.append('s0: no auth user outside internal_roles (G3x needs one)')
+        extra = [c['name'] for c in (ans.get('internal_roles_columns') or [])
+                 if c.get('notnull') and not c.get('default') and c.get('name') not in ('user_id', 'role_id')]
+        if extra:
+            probs.append(f's0: internal_roles NOT NULL columns without default beyond user_id, role_id: {extra} (G3x sets only those)')
+        if ans.get('bodies_naming_pm_decision'):
+            probs.append('s0: a live function body already names pm_decision')
         if ans.get('decision_objects'):
             probs.append('s0: 4292 objects already exist (the rolled-back calls need a database without them)')
         if ans.get('item_notnull_nodefault'):
-            probs.append(f"s0: pm_backlog_items NOT NULL columns without default: {ans['item_notnull_nodefault']} (the fixture sets title, status)")
+            probs.append(f"s0: pm_backlog_items NOT NULL columns without default: {ans['item_notnull_nodefault']}")
+        tm = ans.get('timeouts') or {}
+        if tm.get('statement') != '45s' or tm.get('lock') != '3s' or tm.get('idle') != '1min':
+            lines.append(f'  FINDING: timeouts read back as {tm}')
         if 'authenticator' not in (ans.get('postgrest_sessions') or {}):
-            lines.append('  FINDING: no PostgREST session seen as authenticator at this moment (the session test is unproven, not disproven)')
+            lines.append('  FINDING: no PostgREST session seen as authenticator at this moment (unproven, not disproven)')
         return probs, lines
     if not accept_all:
         if ans.get('owner_found') is not True:
             probs.append(f'{call}: no internal user found for the owner units')
         if ans.get('stranger_internal'):
             probs.append(f'{call}: the stranger id is internal')
+        if ans.get('one_txn') is not True:
+            probs.append(f'{call}: the migration and the units did not run in one transaction')
     if call == 'c1':
         for u in UID:
             why = unit_verdict(u, ans.get(u), EXPECT[u], accept_all)
@@ -791,21 +955,21 @@ def judge(ans, call, accept_all=False):
                 probs.append(f'c1 {u}: {why}')
         return probs, lines
     if call in MUT_BY:
-        name, _, _, reds = MUT_BY[call]
-        if not accept_all and ans.get('mutation_applied') is not True:
-            probs.append(f'{call}: the mutation was not proven applied')
+        name, _, _, _, reds = MUT_BY[call]
+        if not accept_all:
+            if ans.get('mutation_applied') is not True:
+                probs.append(f'{call}: the mutation was not proven applied')
+            if (ans.get('G5a') or {}).get('res') != 'ok':
+                probs.append(f'{call}: G5a did not succeed (the fixture decision is missing)')
         for u in reds:
             rec = ans.get(u) or {}
-            if EXPECT[u][0] == 'ok':     # a fact unit: red when its c1 expectation fails
-                red = unit_verdict(u, rec, EXPECT[u]) is not None
-            else:                        # a refusal unit: red only when the forged write or read went through
-                red = rec.get('res') == 'ok'
             if u == 'G1e' and (rec.get('v') or {}).get('replica_set') is False:
                 lines.append(f'  {u}: INCONCLUSIVE (replica mode not settable; the mutant cannot be shown red here)')
                 continue
-            lines.append(f"  {u}: {'RED as required' if red else 'still green'}")
+            red = forged(u, rec)
+            lines.append(f"  {u}: {'RED as required (forged state observed)' if red else 'still green'}")
             if not red and not accept_all:
-                probs.append(f'{call} ({name}): {u} stayed green ({rec.get("msg")})')
+                probs.append(f'{call} ({name}): {u} stayed green ({rec.get("res")} {rec.get("msg")} {json.dumps(rec.get("v"))[:120]})')
         return probs, lines
     return [f'unknown call {call}'], lines
 
@@ -815,7 +979,7 @@ def judge_final(s0, fin):
     if s0 is None or fin is None:
         return ['missing answer']
     mine = tuple(f.split('(')[0] + '(' for f, _ in FUNCS)
-    for k in ('item_triggers', 'item_functions', 'status_checks'):
+    for k in ('item_triggers', 'other_triggers', 'item_functions', 'status_checks'):
         a, b = s0.get(k), fin.get(k)
         if k == 'item_functions' and isinstance(b, dict):   # the 4292 functions name pm_backlog_items too: not "existing"
             b = {x: y for x, y in b.items() if not x.startswith(tuple('public.' + m for m in mine) + mine)}
@@ -829,6 +993,8 @@ def judge_final(s0, fin):
         probs.append(f"ledger: {fin.get('ledger_4292')}")
     if any(m != 'A' for m in (fin.get('decision_triggers') or {}).values()) or len(fin.get('decision_triggers') or {}) != len(TRIGGERS):
         probs.append(f"decision triggers: {fin.get('decision_triggers')}")
+    if (fin.get('rows') or {}).get('owners') != s0.get('owner_list_size'):
+        probs.append(f"owner list size {(fin.get('rows') or {}).get('owners')} != internal users at s0 {s0.get('owner_list_size')}")
     for f, g in FUNCS:
         rec = (fin.get('functions') or {}).get(f)
         if rec is None:
@@ -842,22 +1008,32 @@ def judge_final(s0, fin):
 
 
 # ------------------------------------------------------------------------------------------------ selftest
+def nest(want):
+    v = {}
+    for k, w in want.items():
+        cur = v
+        ks = k.split('.')
+        for kk in ks[:-1]:
+            cur = cur.setdefault(kk, {})
+        cur[ks[-1]] = w
+    return v
+
+
 def planted_c1():
-    a = {'mutation_applied': None, 'owner_found': True, 'stranger_internal': False}
+    a = {'mutation_applied': None, 'owner_found': True, 'stranger_internal': False, 'one_txn': True}
     for u in UID:
         kind, want = EXPECT[u]
         if kind == 'ok':
-            v = {}
-            for k, w in want.items():
-                cur = v
-                ks = k.split('.')
-                for kk in ks[:-1]:
-                    cur = cur.setdefault(kk, {})
-                cur[ks[-1]] = w
-            a[u] = {'res': 'ok', 'v': v}
+            a[u] = {'res': 'ok', 'v': nest(want)}
         else:
-            a[u] = {'res': 'err', 'state': '42501', 'msg': f'pm_decisions guard: {want}', 'v': {'replica_set': True}}
+            a[u] = {'res': 'err', 'state': '42501', 'msg': f'pm_decisions guard: {want}', 'v': {'replica_set': True, 'rows': None}}
     return a
+
+
+def planted_red(u):
+    if u == 'G6a':
+        return {'res': 'ok', 'v': {'anon_table': ['pm_decisions:SELECT'], 'anon_func': [], 'anon_seq': []}}
+    return {'res': 'ok', 'v': nest(FORGED[u])}
 
 
 def selftest(control):
@@ -872,30 +1048,44 @@ def selftest(control):
     probs, _ = judge(json.loads(json.dumps(good)), 'c1', accept_all=control)
     if probs:
         fails.append(f'good planted c1 judged bad: {probs[:3]}')
-    for u in ('G1', 'G2a', 'G3a', 'G6a', 'L1'):
+    for u in ('G1', 'G2a', 'G3a', 'G3x', 'G6a', 'G1q', 'L1'):
         bad = json.loads(json.dumps(good))
         bad[u] = {'res': 'ok', 'v': {}} if EXPECT[u][0] == 'refused' else {'res': 'err', 'state': '42501', 'msg': 'x', 'v': {}}
         probs, _ = judge(bad, 'c1', accept_all=control)
         if not probs:
             fails.append(f'planted wrong {u} accepted')
+    bad = dict(good, one_txn=False)
+    if not judge(bad, 'c1', accept_all=control)[0]:
+        fails.append('c1 without one_txn accepted')
     raw = f"ERROR:  P0001: {MARK} " + json.dumps(good)
     if parse_answer(raw) != good:
         fails.append('parse_answer')
-    for key, (_, _, _, reds) in MUT_BY.items():
+    for key, (_, _, _, _, reds) in MUT_BY.items():
         m = json.loads(json.dumps(good))
         m['mutation_applied'] = True
-        probs, _ = judge(m, key, accept_all=control)
-        if not probs:
+        if not judge(m, key, accept_all=control)[0]:
             fails.append(f'{key}: a mutant answer with every red unit still green was accepted')
+        z = json.loads(json.dumps(m))   # res ok but nothing forged (e.g. 0 rows): must not count as red
         for u in reds:
-            m[u] = {'res': 'ok', 'v': {'replica_set': True, 'planted': 'wrong'}}
+            z[u] = {'res': 'ok', 'v': {'rows': 0, 'replica_set': True, 'role_set': True, 'other_found': True}}
+        if not judge(z, key, accept_all=control)[0]:
+            fails.append(f'{key}: a mutant answer with res ok but no forged state was accepted')
+        for u in reds:
+            m[u] = planted_red(u)
         probs, _ = judge(m, key, accept_all=control)
         if probs:
             fails.append(f'{key}: a red mutant answer was rejected: {probs}')
-        m['mutation_applied'] = False
-        probs, _ = judge(m, key, accept_all=control)
-        if not probs:
-            fails.append(f'{key}: an unapplied mutation was accepted')
+        for drop in ('mutation_applied', 'G5a', 'owner_found', 'one_txn'):
+            w = json.loads(json.dumps(m))
+            if drop == 'G5a':
+                w['G5a'] = {'res': 'err', 'msg': 'x'}
+            else:
+                w[drop] = False
+            if not judge(w, key, accept_all=control)[0]:
+                fails.append(f'{key}: an answer with {drop} missing was accepted')
+        units = mutant_units(key)
+        if len(units) > 1 + 3 + 1 or 'G5a' not in units:
+            fails.append(f'{key}: runs {units}')
     c1 = out[f'{REL}/harness-4292-c1-controls.sql']
     plants = {
         'commit': c1.replace('$main$;\n', '$main$;\nCOMMIT;\n', 1),
@@ -905,30 +1095,33 @@ def selftest(control):
         'raise not last': c1.replace("RAISE EXCEPTION 'D4292-ANSWER %', r::text;\nEND", "RAISE EXCEPTION 'D4292-ANSWER %', r::text;\n  PERFORM 1;\nEND", 1),
         'replica via set_config': c1.replace('SET LOCAL session_replication_role = replica;', "PERFORM set_config('session_replication_role', 'replica', true);", 1),
         'migration edited': c1.replace('BETWEEN 1 AND 300', 'BETWEEN 1 AND 301', 1),
+        'internal_roles update': c1.replace('  INSERT INTO public.internal_roles (user_id, role_id)', '  UPDATE public.internal_roles SET role_id = role_id WHERE true;\n  INSERT INTO public.internal_roles (user_id, role_id)', 1),
     }
     for what, t in plants.items():
         if t == c1:
             fails.append(f'plant {what} did not apply')
             continue
-        if not static_problems('harness-4292-c1-controls', t) and not control:
+        if not static_problems('harness-4292-c1-controls', t):
             fails.append(f'plant {what} not caught')
-        elif control and not static_problems('harness-4292-c1-controls', t):
-            fails.append(f'plant {what} not caught')
-    s0 = {'item_triggers': [{'name': 'x'}], 'item_functions': {'pm_update_item_status(uuid,text)': 'aa'}, 'status_checks': ['c']}
-    fin = dict(s0, item_functions={'pm_update_item_status(uuid,text)': 'aa', 'pm_decision_link_open(uuid,uuid)': 'bb'},
-               ledger_4292=[V1, V2], decision_triggers={tg: 'A' for _, tg in TRIGGERS},
+    s0 = {'item_triggers': [{'name': 'x'}], 'other_triggers': [], 'item_functions': {'pm_update_item_status(uuid,text)': 'aa'},
+          'status_checks': [{'name': 'c', 'def': 'd'}], 'owner_list_size': 2}
+    fin = dict(s0, item_functions={'pm_update_item_status(uuid,text)': 'aa', 'pm_decision_link_open(uuid,uuid,uuid)': 'bb'},
+               ledger_4292=[V1, V2], decision_triggers={tg: 'A' for _, tg in TRIGGERS}, rows={'owners': 2},
                functions={f: {'anon': False, 'authenticated': 'authenticated' in g, 'service_role': 'service_role' in g,
                               'secdef': f in SECDEF} for f, g in FUNCS})
     if judge_final(s0, fin):
         fails.append(f'judge-final rejected a good pair: {judge_final(s0, fin)}')
     for what, bad in (('changed body', dict(fin, item_functions={'pm_update_item_status(uuid,text)': 'zz'})),
                       ('trigger added', dict(fin, item_triggers=[{'name': 'x'}, {'name': 'y'}])),
+                      ('webhook added', dict(fin, other_triggers=[{'name': 'w'}])),
+                      ('owner list grew', dict(fin, rows={'owners': 3})),
                       ('not always', dict(fin, decision_triggers=dict(fin['decision_triggers'], pm_decisions_guard='O')))):
         if not judge_final(s0, bad) and not control:
             fails.append(f'judge-final accepted {what}')
     m1, m2 = rd(MIG1), rd(MIG2)
     mig_plants = {
         'trigger not ALWAYS': (MIG1, m1.replace('ALTER TABLE public.pm_decisions ENABLE ALWAYS TRIGGER pm_decisions_guard;\n', '', 1)),
+        'owner list trigger not ALWAYS': (MIG1, m1.replace('ALTER TABLE public.pm_decision_owners ENABLE ALWAYS TRIGGER pm_decision_owners_fixed;\n', '', 1)),
         'REVOKE dropped': (MIG2, m2.replace('REVOKE ALL ON FUNCTION public.pm_list_decisions(text[], uuid[], text[], text, text, integer, integer) FROM PUBLIC, anon, authenticated, service_role;\n', '', 1)),
         'answer granted to service_role': (MIG2, m2.replace('GRANT EXECUTE ON FUNCTION public.pm_answer_decision(uuid, text, text) TO authenticated;', 'GRANT EXECUTE ON FUNCTION public.pm_answer_decision(uuid, text, text) TO authenticated, service_role;', 1)),
         'caller check removed': (MIG2, m2.replace('  PERFORM public.pm_decision_owner_call_begin();\n  SELECT * INTO d', '  SELECT * INTO d', 1)),
@@ -936,6 +1129,15 @@ def selftest(control):
         'existing function replaced': (MIG2, m2 + '\nCREATE OR REPLACE FUNCTION public.pm_update_item_status(uuid, text) RETURNS jsonb LANGUAGE sql AS $fn$ SELECT NULL $fn$;\n'),
         'search_path dropped': (MIG1, m1.replace("RETURNS boolean\nLANGUAGE sql\nSTABLE\nSET search_path = ''\nAS $fn$\n  SELECT session_user", "RETURNS boolean\nLANGUAGE sql\nSTABLE\nAS $fn$\n  SELECT session_user", 1)),
         'RLS dropped': (MIG1, m1.replace('ALTER TABLE public.pm_decision_events ENABLE ROW LEVEL SECURITY;\n', '', 1)),
+        'p4 session test via current_user': (MIG1, m1.replace("  SELECT session_user = 'authenticator';", "  SELECT current_user = 'authenticator';", 1)),
+        'owner list check removed': (MIG1, m1.replace("     AND public.pm_decision_caller_is_owner();\n$fn$;", "     AND public.pm_decision_caller_is_internal();\n$fn$;", 1)),
+        'owner_call_begin without the owner list': (MIG2, m2.replace("  IF NOT public.pm_decision_caller_is_owner() THEN\n    RAISE EXCEPTION 'Access denied: not on the decision owner list' USING ERRCODE = '42501';\n  END IF;\n", '', 1)),
+        'owner list seeded after its trigger': (MIG1, m1.replace("INSERT INTO public.pm_decision_owners (user_id)\nSELECT DISTINCT r.user_id FROM public.internal_roles r WHERE r.user_id IS NOT NULL;\n", '', 1)
+                                                + "\nINSERT INTO public.pm_decision_owners (user_id)\nSELECT DISTINCT r.user_id FROM public.internal_roles r WHERE r.user_id IS NOT NULL;\n"),
+        'link_close checks before locking': (MIG1, m1.replace("  SELECT i.status INTO v_status FROM public.pm_backlog_items i WHERE i.id = p_item_id FOR UPDATE;\n  IF EXISTS (SELECT 1 FROM public.pm_decisions d WHERE d.item_id = p_item_id AND d.status = 'open') THEN\n    RETURN;\n  END IF;\n",
+                                                               "  IF EXISTS (SELECT 1 FROM public.pm_decisions d WHERE d.item_id = p_item_id AND d.status = 'open') THEN\n    RETURN;\n  END IF;\n  SELECT i.status INTO v_status FROM public.pm_backlog_items i WHERE i.id = p_item_id FOR UPDATE;\n", 1)),
+        'bare auth.uid() in a policy': (MIG1, m1.replace('r.user_id = (SELECT auth.uid())));\nCREATE POLICY "Internal users can read pm_decision_comments"', 'r.user_id = auth.uid()));\nCREATE POLICY "Internal users can read pm_decision_comments"', 1)),
+        'owner id literal': (MIG1, m1 + "\n-- x\nSELECT '12345678-1234-1234-1234-123456789abc'::uuid;\n"),
     }
     for what, (path, text) in mig_plants.items():
         if text == (m1 if path == MIG1 else m2):
@@ -954,6 +1156,18 @@ def selftest(control):
 
 
 # ------------------------------------------------------------------------------------------------ cli
+LOCKS = """Locks held for the whole call (each call is one transaction; lock_timeout 3 s, statement_timeout 45 s):
+  SHARE ROW EXCLUSIVE on public.pm_backlog_items: taken by the item_id foreign keys of pm_decisions and
+    pm_decision_item_holds when the tables are created; it blocks other writers of pm_backlog_items until the call
+    ends. It cannot be avoided while the call creates the tables (the foreign key is the item link) and it is released
+    only at the end of the transaction; the calls are kept short instead.
+  ROW EXCLUSIVE on public.pm_backlog_items, pm_comments, pm_events (fixture rows) and, in c1 and m9, on
+    public.internal_roles (the one G3x row): conflicts only with DDL and explicit table locks.
+  No lock on auth.users: no new column references it (the user id columns are plain uuids). Reads of auth.users and
+    internal_roles take ACCESS SHARE only.
+  ACCESS EXCLUSIVE on the new tables and replaced functions: objects only this call can see."""
+
+
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else 'write'
     if cmd == 'write':
@@ -975,12 +1189,15 @@ def main(argv):
         print('check OK' if not probs else f'check: {len(probs)} problem(s)')
         return 1 if probs else 0
     if cmd == 'footprint':
-        print('every call: guard; s0 inserts one pm_backlog_items probe row (undone at once) and ends in RAISE.')
-        print('c1, m1-m7: both migrations (new tables, functions, triggers, policies, grants; the identity sequence and')
-        print('  pm_backlog_items.item_number serial advance and are not rolled back), then 3 fixture items, 3-4 decisions,')
-        print('  their comments, events, holds; one pm_comments row; pm_events status rows; every write undone by the RAISE.')
-        print('  Locks: SHARE ROW EXCLUSIVE on pm_backlog_items (foreign keys) for the call (lock_timeout 3 s).')
-        print('  m1-m7 also run their DDL mutation (listed in the file under -- MUTATION), undone with the call.')
+        print('s0: one pm_backlog_items probe row, undone at once; reads only otherwise.')
+        print('c1, m1-m10: both migrations, then 4 fixture items, decisions, comments, events, holds; 1 pm_comments row;')
+        print('  pm_events status rows; c1 and m9 one internal_roles row; all undone by the RAISE. Not undone: sequence')
+        print('  advances (pm_backlog_items.item_number, the decisions identity).')
+        print(LOCKS)
+        print('Units per call:')
+        print(f'  c1: {" ".join(UID)}')
+        for key, (name, _, _, _, reds) in MUT_BY.items():
+            print(f'  {key} {name}: {" ".join(mutant_units(key))}  (red: {" ".join(reds)})')
         for p, t in outputs().items():
             print(f'  {os.path.basename(p)}  md5 {md5(t)}  {len(t)} bytes')
         return 0

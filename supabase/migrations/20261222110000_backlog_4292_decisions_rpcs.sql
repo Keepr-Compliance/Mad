@@ -9,7 +9,8 @@
 --           caller: an internal user (acts on the owner path when the call arrives through the portal session) or
 --           service_role (acts as an agent: no JWT subject, never the owner path)
 --   owner writes   pm_answer_decision, pm_reopen_decision
---           caller: an internal user with JWT role authenticated, through the portal session; no service_role bypass
+--           caller: a user on pm_decision_owners who still has an internal_roles row, JWT role authenticated, through
+--           the portal session; no service_role bypass
 --
 -- Every function: SECURITY DEFINER, SET search_path = '', caller checked inside; EXECUTE revoked from PUBLIC, anon
 -- (and service_role where not named), granted to authenticated and, where named, service_role.
@@ -43,8 +44,8 @@ END
 $fn$;
 REVOKE ALL ON FUNCTION public.pm_decision_require_reader() FROM PUBLIC, anon, authenticated, service_role;
 
--- Owner calls: an internal user with JWT role authenticated, arriving through the portal session. Sets the
--- transaction-local flag the guard reads; pm_decision_owner_call_end clears it.
+-- Owner calls: a listed owner with JWT role authenticated, through the portal session. Sets the transaction-local
+-- flag the guard reads; pm_decision_owner_call_end clears it.
 CREATE FUNCTION public.pm_decision_owner_call_begin()
 RETURNS void
 LANGUAGE plpgsql
@@ -53,6 +54,9 @@ AS $fn$
 BEGIN
   IF auth.role() IS DISTINCT FROM 'authenticated' OR NOT public.pm_decision_caller_is_internal() THEN
     RAISE EXCEPTION 'Access denied: internal role required' USING ERRCODE = '42501';
+  END IF;
+  IF NOT public.pm_decision_caller_is_owner() THEN
+    RAISE EXCEPTION 'Access denied: not on the decision owner list' USING ERRCODE = '42501';
   END IF;
   IF NOT public.pm_decision_portal_session() THEN
     RAISE EXCEPTION 'Access denied: owner answers are accepted from the admin portal only' USING ERRCODE = '42501';
@@ -69,6 +73,7 @@ SET search_path = ''
 AS $fn$
 BEGIN
   PERFORM pg_catalog.set_config('pm_decisions.owner_call', '', true);
+  PERFORM pg_catalog.set_config('pm_decisions.actor_label', '', true);
 END
 $fn$;
 REVOKE ALL ON FUNCTION public.pm_decision_owner_call_end() FROM PUBLIC, anon, authenticated, service_role;
@@ -102,7 +107,7 @@ AS $fn$
     'id', d.id, 'decision_number', d.decision_number, 'title', d.title, 'context', d.context,
     'status', d.status, 'options', d.options, 'recommended_key', d.recommended_key,
     'answer_choice', d.answer_choice, 'answer_text', d.answer_text, 'answered_at', d.answered_at,
-    'answer_source', d.answer_source,
+    'answer_source', d.answer_source, 'answered_by', d.answered_by, 'created_by_id', d.created_by_id,
     'answer', public.pm_decision_answer_json(d.options, d.answer_choice, d.answer_text),
     'created_by_kind', d.created_by_kind, 'created_by_label', d.created_by_label, 'created_at', d.created_at,
     'last_activity_at', d.last_activity_at, 'last_activity_kind', d.last_activity_kind, 'last_activity_by', d.last_activity_by,
@@ -204,10 +209,10 @@ BEGIN
   v := pg_catalog.jsonb_build_object(
     'decision', public.pm_decision_json(p_decision_id),
     'comments', coalesce((SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('id', c.id, 'author_kind', c.author_kind,
-                   'author_label', c.author_label, 'body', c.body, 'created_at', c.created_at) ORDER BY c.created_at, c.id)
+                   'author_id', c.author_id, 'author_label', c.author_label, 'body', c.body, 'created_at', c.created_at) ORDER BY c.created_at, c.id)
                  FROM public.pm_decision_comments c WHERE c.decision_id = p_decision_id), '[]'::jsonb),
     'events', coalesce((SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('id', e.id, 'event_type', e.event_type,
-                   'actor_kind', e.actor_kind, 'actor_label', e.actor_label, 'old_value', e.old_value, 'new_value', e.new_value,
+                   'actor_kind', e.actor_kind, 'actor_id', e.actor_id, 'actor_label', e.actor_label, 'old_value', e.old_value, 'new_value', e.new_value,
                    'created_at', e.created_at) ORDER BY e.created_at, e.id)
                  FROM public.pm_decision_events e WHERE e.decision_id = p_decision_id), '[]'::jsonb),
     'related', coalesce((SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('id', d.id, 'decision_number', d.decision_number,
@@ -311,7 +316,7 @@ $fn$;
 REVOKE ALL ON FUNCTION public.pm_add_decision_comment(uuid, text, text) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.pm_add_decision_comment(uuid, text, text) TO authenticated, service_role;
 
-CREATE FUNCTION public.pm_withdraw_decision(p_decision_id uuid)
+CREATE FUNCTION public.pm_withdraw_decision(p_decision_id uuid, p_actor_label text DEFAULT NULL)
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -320,6 +325,7 @@ AS $fn$
 DECLARE v_status text;
 BEGIN
   PERFORM public.pm_decision_writer_begin();
+  PERFORM pg_catalog.set_config('pm_decisions.actor_label', coalesce(p_actor_label, ''), true);
   SELECT d.status INTO v_status FROM public.pm_decisions d WHERE d.id = p_decision_id FOR UPDATE;
   IF v_status IS NULL THEN
     RAISE EXCEPTION 'Decision not found: %', p_decision_id USING ERRCODE = 'P0002';
@@ -332,8 +338,8 @@ BEGIN
   RETURN public.pm_decision_json(p_decision_id);
 END
 $fn$;
-REVOKE ALL ON FUNCTION public.pm_withdraw_decision(uuid) FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.pm_withdraw_decision(uuid) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.pm_withdraw_decision(uuid, text) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.pm_withdraw_decision(uuid, text) TO authenticated, service_role;
 
 -- ---------------------------------------------------------------------------- owner writes (no service_role)
 

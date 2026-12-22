@@ -17,27 +17,34 @@ BEGIN
 END
 $guard4292$;
 DO $s0$
-DECLARE r jsonb := '{}'::jsonb; ok boolean;
+DECLARE r jsonb := '{}'::jsonb;
 BEGIN
   r := r || jsonb_build_object(
     'server', current_setting('server_version'),
+    'timeouts', jsonb_build_object('statement', current_setting('statement_timeout'), 'lock', current_setting('lock_timeout'),
+                                   'idle', current_setting('idle_in_transaction_session_timeout')),
     'session_user', session_user::text, 'current_user', current_user::text,
     'session_user_super', (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = session_user),
     'authenticator_exists', EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'authenticator'),
     'member_of', (SELECT jsonb_object_agg(x, pg_has_role(session_user, x, 'MEMBER')) FROM unnest(ARRAY['authenticated', 'anon', 'service_role', 'authenticator']) x),
     'postgrest_sessions', coalesce((SELECT jsonb_object_agg(u, n) FROM (SELECT coalesce(a.usename::text, '?') u, count(*) n FROM pg_catalog.pg_stat_activity a
                                     WHERE a.application_name ILIKE 'postgrest%' GROUP BY 1) s), '{}'::jsonb),
-    'status_checks', coalesce((SELECT jsonb_agg(pg_catalog.pg_get_constraintdef(c.oid)) FROM pg_catalog.pg_constraint c
-                              WHERE c.conrelid = 'public.pm_backlog_items'::regclass AND c.contype = 'c'), '[]'::jsonb),
-    'item_triggers', coalesce((SELECT jsonb_agg(jsonb_build_object('name', t.tgname, 'enabled', t.tgenabled, 'def', pg_catalog.pg_get_triggerdef(t.oid)) ORDER BY t.tgname)
-                              FROM pg_catalog.pg_trigger t WHERE t.tgrelid = 'public.pm_backlog_items'::regclass AND NOT t.tgisinternal), '[]'::jsonb),
+    'status_checks', coalesce((SELECT jsonb_agg(jsonb_build_object('name', c.conname, 'def', pg_catalog.pg_get_constraintdef(c.oid)) ORDER BY c.conname::text COLLATE "C") FROM pg_catalog.pg_constraint c WHERE c.conrelid = 'public.pm_backlog_items'::regclass AND c.contype = 'c'), '[]'::jsonb),
+    'item_triggers', coalesce((SELECT jsonb_agg(jsonb_build_object('table', t.tgrelid::regclass::text, 'name', t.tgname, 'enabled', t.tgenabled, 'def', pg_catalog.pg_get_triggerdef(t.oid)) ORDER BY t.tgrelid::regclass::text COLLATE "C", t.tgname::text COLLATE "C") FROM pg_catalog.pg_trigger t WHERE t.tgrelid IN ('public.pm_backlog_items'::regclass) AND NOT t.tgisinternal), '[]'::jsonb),
+    'other_triggers', coalesce((SELECT jsonb_agg(jsonb_build_object('table', t.tgrelid::regclass::text, 'name', t.tgname, 'enabled', t.tgenabled, 'def', pg_catalog.pg_get_triggerdef(t.oid)) ORDER BY t.tgrelid::regclass::text COLLATE "C", t.tgname::text COLLATE "C") FROM pg_catalog.pg_trigger t WHERE t.tgrelid IN ('public.pm_comments'::regclass, 'public.pm_events'::regclass) AND NOT t.tgisinternal), '[]'::jsonb),
+    'event_triggers', coalesce((SELECT jsonb_agg(jsonb_build_object('name', e.evtname, 'event', e.evtevent, 'enabled', e.evtenabled) ORDER BY e.evtname::text COLLATE "C")
+                               FROM pg_catalog.pg_event_trigger e), '[]'::jsonb),
     'item_notnull_nodefault', coalesce((SELECT jsonb_agg(a.attname ORDER BY a.attnum) FROM pg_catalog.pg_attribute a
                               WHERE a.attrelid = 'public.pm_backlog_items'::regclass AND a.attnum > 0 AND NOT a.attisdropped AND a.attnotnull
                                 AND NOT a.atthasdef AND a.attidentity = '' AND a.attgenerated = ''), '[]'::jsonb),
+    'internal_roles_columns', coalesce((SELECT jsonb_agg(jsonb_build_object('name', a.attname, 'notnull', a.attnotnull, 'default', a.atthasdef OR a.attidentity <> '') ORDER BY a.attnum)
+                              FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.internal_roles'::regclass AND a.attnum > 0 AND NOT a.attisdropped), '[]'::jsonb),
     'item_rows', (SELECT count(*) FROM public.pm_backlog_items),
     'internal_users', (SELECT count(*) FROM public.internal_roles ir JOIN auth.users u ON u.id = ir.user_id),
-    'item_functions', coalesce((SELECT jsonb_object_agg(p.oid::regprocedure::text, md5(p.prosrc)) FROM pg_catalog.pg_proc p
-                              WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc LIKE '%pm_backlog_items%'), '{}'::jsonb),
+    'owner_list_size', (SELECT count(DISTINCT ir.user_id) FROM public.internal_roles ir WHERE ir.user_id IS NOT NULL),
+    'other_user_available', EXISTS (SELECT 1 FROM auth.users u WHERE NOT EXISTS (SELECT 1 FROM public.internal_roles ir WHERE ir.user_id = u.id)),
+    'item_functions', coalesce((SELECT jsonb_object_agg(p.oid::regprocedure::text, md5(p.prosrc)) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc LIKE '%pm_backlog_items%'), '{}'::jsonb),
+    'bodies_naming_pm_decision', (SELECT count(*) FROM pg_catalog.pg_proc p WHERE p.prosrc LIKE '%pm\_decision%'),
     'decision_objects', coalesce((SELECT jsonb_agg(c.relname::text) FROM pg_catalog.pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relname LIKE 'pm\_decision%'), '[]'::jsonb),
     'ledger_4292', coalesce((SELECT jsonb_agg(m.version ORDER BY m.version) FROM supabase_migrations.schema_migrations m WHERE m.version LIKE '20261222%'), '[]'::jsonb));
   BEGIN
