@@ -24,7 +24,7 @@ migration and the units ran in one transaction.
 | s0 `harness-4292-s0-structure.sql` | facts only | under 1 s |
 | c1 `harness-4292-c1-controls.sql` | all 68 (see `footprint`) | 1 to 5 s |
 | m1 guard triggers dropped | G5a, **G1, G2a, G2c** | under 2 s |
-| m2 session test returns true | G5a, **G1c, G1d, G1d2** | under 2 s |
+| m2 session test returns true | G5a, **G1c**, F1, **G1d**, F2, **G1d2** (F1, F2: a fresh open decision before each later red unit) | under 2 s |
 | m3 internal check reduced to a signed-in user | G5a, **G4a, G4h** | under 2 s |
 | m4 EXECUTE / SELECT granted to anon | G5a, **G6a, G6e** | under 2 s |
 | m5 guard trigger not ENABLE ALWAYS | G5a, **G1e** (inconclusive if replica mode cannot be set) | under 2 s |
@@ -35,15 +35,18 @@ migration and the units ran in one transaction.
 | m10 owner list trigger dropped | G5a, **G1r, G1r2** | under 2 s |
 
 A mutant unit counts red only when the forged state is observed in its own record (rows touched and the row's state
-after the write); every mutant answer must carry `mutation_applied`, `owner_found`, `one_txn` and G5a ok.
+after the write); every mutant answer must carry `mutation_applied`, `owner_found`, `one_txn`, G5a ok and every other
+non-red unit of that call meeting its expectation. Where one red unit's forged write would use up the fixture the next
+red unit needs, the mutant creates a fresh open decision between them (m2); in every other mutant the red units read or
+write rows the earlier ones do not change.
 
 Send s0 first; stop unless `judge ... s0` is OK. Then c1; then m1-m10 in any order.
 
 Writes (all undone by the RAISE): the new tables, functions, triggers, policies; `pm_backlog_items` (4 fixture rows
 `fx4292 item *`, status updates keyed by the fixture ids), `pm_comments` (1 row on a fixture item), `pm_events`
-(status rows from the status link), the new tables; c1 and m9 one `internal_roles` row (unit G3x). Not undone:
-sequence advances (`pm_backlog_items.item_number`, the decisions identity). Mutants also run their DDL (under
-`-- MUTATION`).
+(status rows from the status link), the new tables; c1 and m9 one `internal_roles` row (unit G3x). Not undone: the
+`pm_backlog_items.item_number` sequence advances (4 per call). The decisions identity and the thread sequence are
+created inside the call and disappear with it. Mutants also run their DDL (under `-- MUTATION`).
 
 Locks, held for the call: SHARE ROW EXCLUSIVE on `pm_backlog_items`, taken by the item foreign keys when the tables
 are created (blocks other writers of that table until the call ends); ROW EXCLUSIVE on the tables the fixture

@@ -474,7 +474,20 @@ for _n, _s, _p, _x, _r in MUTANTS:
     assert all(u in FORGED for u in _r), _n
 
 
+# Mutant-only fixture units: a fresh open decision on item a, made the agent way, becomes decision 1 for the units
+# after it. Used where one red unit's forged write would consume the fixture the next red unit needs.
+FRESH = {u: (f"""  INSERT INTO public.pm_decisions (item_id, title, options, created_by_label)
+  VALUES (v_item_a, 'fx4292 fresh {u}', {OPT2}, 'fx lane') RETURNING id INTO v_d1;
+  v := jsonb_build_object('d', {obs_d('v_d1')});
+""", ('ok', {'d.status': 'open', 'd.created_by_kind': 'agent', 'd.last_event': 'created:agent'})) for u in ('F1', 'F2')}
+EXPECT.update({u: e for u, (_, e) in FRESH.items()})
+# Explicit order where the UID order would let one red unit consume another's fixture.
+MUT_ORDER = {'m2': ['G5a', 'G1c', 'F1', 'G1d', 'F2', 'G1d2']}
+
+
 def mutant_units(key):
+    if key in MUT_ORDER:
+        return list(MUT_ORDER[key])
     _, _, _, extra, reds = MUT_BY[key]
     want = {'G5a', *extra, *reds}
     return [u for u in UID if u in want]
@@ -530,6 +543,7 @@ def unit_sql(uid, body):
 
 def main_block(proof, uids):
     bodies = {u: b for u, _, b, _ in UNITS}
+    bodies.update({u: b for u, (b, _) in FRESH.items()})
     assert uids[0] == 'G5a'
     units = (unit_sql('G5a', bodies['G5a'])
              + "  IF v_d1 IS NOT NULL THEN\n"
@@ -960,7 +974,7 @@ def table_columns(text):
 def trigger_bindings(text):
     """{function: set(tables)} for row-level triggers"""
     b = {}
-    for m in re.finditer(r'CREATE TRIGGER \w+\s+(?:BEFORE|AFTER)[^;]*?\bON public\.(\w+)\s+FOR EACH (ROW|STATEMENT)\s+EXECUTE FUNCTION public\.(\w+)\(\)', text, re.S):
+    for m in re.finditer(r'CREATE TRIGGER \w+\s+(?:BEFORE|AFTER)[^;]*?\bON public\.(\w+)\s+FOR EACH (ROW|STATEMENT)\s+(?:WHEN\s*\((?:[^()]|\([^()]*\))*\)\s*)?EXECUTE FUNCTION public\.(\w+)\(\)', text, re.S):
         if m.group(2) == 'ROW':
             b.setdefault(m.group(3), set()).add(m.group(1))
     return b
@@ -994,6 +1008,10 @@ def new_old_problems(text, where, extra_bodies=()):
     cols = table_columns(text)
     binds = trigger_bindings(text)
     probs = []
+    declared = len(re.findall(r'\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:CONSTRAINT\s+)?TRIGGER\b', strip_comments(text), re.I))
+    understood = len(re.findall(r'CREATE TRIGGER \w+\s+(?:BEFORE|AFTER)[^;]*?\bON public\.(\w+)\s+FOR EACH (ROW|STATEMENT)\s+(?:WHEN\s*\((?:[^()]|\([^()]*\))*\)\s*)?EXECUTE FUNCTION public\.(\w+)\(\)', text, re.S))
+    if declared != understood:
+        probs.append(f'{where}: {declared - understood} CREATE TRIGGER statement(s) the binding parser does not understand')
     bodies = [(n, b) for n, _, _, b, _ in function_bodies(text)] + list(extra_bodies)
     for name, body in bodies:
         if name not in binds:
@@ -1044,7 +1062,7 @@ KNOWN_COLUMNS = {   # tables the units and functions read that no 4292 migration
 }
 
 
-def plpgsql_names(header_args, body):
+def plpgsql_names(header_args, body, header=''):
     names = set()
     for a in top_split(header_args):
         a = a.strip()
@@ -1053,7 +1071,7 @@ def plpgsql_names(header_args, body):
             if w[0].upper() in ('IN', 'OUT', 'INOUT', 'VARIADIC') and len(w) > 1:
                 w = w[1:]
             names.add(w[0].lower())
-    m = re.search(r'\bRETURNS\s+TABLE\s*\(([^)]*)\)', header_args, re.I)
+    m = re.search(r'\bRETURNS\s+TABLE\s*\(([^)]*)\)', header, re.I)
     if m:
         names |= {x.split()[0].lower() for x in top_split(m.group(1)) if x.strip()}
     d = re.search(r'\bDECLARE\b(.*?)\bBEGIN\b', body, re.S | re.I)
@@ -1077,11 +1095,11 @@ def aliases(code):
     return out
 
 
-def clash_problems(where, args, body, columns):
+def clash_problems(where, args, body, columns, header=''):
     """Rule 2: a PL/pgSQL variable, parameter, OUT or RETURNS TABLE name that is also a table or column alias in the
     same body, or a column of a table the body names, is ambiguous (42702)."""
     code = strip_comments(body)
-    names = plpgsql_names(args, code)
+    names = plpgsql_names(args, code, header)
     probs = []
     for a in sorted(names & aliases(code)):
         probs.append(f'{where}: "{a}" is both a PL/pgSQL name and an alias in the same body')
@@ -1098,9 +1116,9 @@ def do_blocks(text):
 
 def name_clash_problems(where, text, columns):
     probs = []
-    for name, args, _, body, lang in function_bodies(text):
+    for name, args, header, body, lang in function_bodies(text):
         if lang == 'plpgsql':
-            probs += clash_problems(f'{where} {name}', args, body, columns)
+            probs += clash_problems(f'{where} {name}', args, body, columns, header)
     for tag, body in do_blocks(text):
         probs += clash_problems(f'{where} DO {tag}', '', body, columns)
     return probs
@@ -1135,9 +1153,12 @@ def order_problems(where, text):
     """Rule 3: an ordering by a timestamp needs a unique last key (the write-order seq, decision_number, id, ...);
     comments and events (aliases c, e) are ordered by seq only."""
     probs = []
-    for ol in order_lists(strip_comments(text)):
+    code = strip_comments(text)
+    thread = {m.group(1) for m in re.finditer(r'\bpublic\.pm_decision_(?:comments|events)\s+(?:AS\s+)?(\w+)', code, re.I)
+              if m.group(1).upper() not in ('WHERE', 'ORDER', 'JOIN', 'ON', 'SET', 'VALUES', 'USING', 'LIMIT')}
+    for ol in order_lists(code):
         keys = [k.strip() for k in top_split(ol)]
-        if any(re.search(r'\b[ce]\.(created_at|id)\b', k) for k in keys):
+        if any(re.search(rf'\b(?:{"|".join(map(re.escape, sorted(thread)))})\.(created_at|id)\b', k) for k in keys if thread):
             probs.append(f'{where}: comments/events ordered by created_at or id, not seq: ORDER BY {ol[:80]}')
         elif any(TIMESTAMP_KEYS.search(k) for k in keys) and not UNIQUE_LAST.search(keys[-1]):
             probs.append(f'{where}: timestamp ordering without a unique last key: ORDER BY {ol[:80]}')
@@ -1298,6 +1319,11 @@ def judge(ans, call, accept_all=False):
                 probs.append(f'{call}: the mutation was not proven applied')
             if (ans.get('G5a') or {}).get('res') != 'ok':
                 probs.append(f'{call}: G5a did not succeed (the fixture decision is missing)')
+            for u in mutant_units(call):
+                if u not in reds and u != 'G5a':
+                    why = unit_verdict(u, ans.get(u), EXPECT[u])
+                    if why:
+                        probs.append(f'{call}: setup unit {u} failed: {why}')
         for u in reds:
             rec = ans.get(u) or {}
             if u == 'G1e' and (rec.get('v') or {}).get('replica_set') is False:
@@ -1417,6 +1443,9 @@ def selftest(control):
         fails.append('parse_answer')
     for key, (_, _, _, _, reds) in MUT_BY.items():
         m = json.loads(json.dumps(good))
+        for u in mutant_units(key):
+            if u not in m:
+                m[u] = {'res': 'ok', 'v': nest(EXPECT[u][1])}
         m['mutation_applied'] = True
         if not judge(m, key, accept_all=control)[0]:
             fails.append(f'{key}: a mutant answer with every red unit still green was accepted')
@@ -1439,7 +1468,7 @@ def selftest(control):
             if not judge(w, key, accept_all=control)[0]:
                 fails.append(f'{key}: an answer with {drop} missing was accepted')
         units = mutant_units(key)
-        if len(units) > 1 + 3 + 1 or 'G5a' not in units:
+        if len([u for u in units if u not in FRESH]) > 1 + 3 + 1 or 'G5a' not in units:
             fails.append(f'{key}: runs {units}')
     c1 = out[f'{REL}/harness-4292-c1-controls.sql']
     plants = {
@@ -1523,6 +1552,20 @@ def selftest(control):
         'events ordered by created_at, id (the old detail timeline)': (MIG2, once(m2, "'created_at', e.created_at, 'seq', e.seq) ORDER BY e.seq)", "'created_at', e.created_at, 'seq', e.seq) ORDER BY e.created_at, e.id)")),
         'last comments by created_at': (MIG2, once(m2, "ORDER BY c.seq DESC LIMIT 2) x)", "ORDER BY c.created_at DESC, c.id DESC LIMIT 2) x)")),
         'comment seq left to the caller': (MIG1, once(m1, "  NEW.seq := pg_catalog.nextval('public.pm_decision_thread_seq');\n  NEW.created_at := now();", "  NEW.created_at := now();")),
+        'q3: last comments by created_at, id under alias cm': (MIG2, once(m2,
+            "      FROM (SELECT c.seq, pg_catalog.jsonb_build_object('id', c.id, 'seq', c.seq, 'author_kind', c.author_kind, 'author_label', c.author_label,\n                                                        'body', c.body, 'created_at', c.created_at) AS j\n            FROM public.pm_decision_comments c WHERE c.decision_id = d.id\n            ORDER BY c.seq DESC LIMIT 2) x), '[]'::jsonb))",
+            "      FROM (SELECT cm.seq, pg_catalog.jsonb_build_object('id', cm.id, 'seq', cm.seq, 'author_kind', cm.author_kind, 'author_label', cm.author_label,\n                                                        'body', cm.body, 'created_at', cm.created_at) AS j\n            FROM public.pm_decision_comments cm WHERE cm.decision_id = d.id\n            ORDER BY cm.created_at DESC, cm.id DESC LIMIT 2) x), '[]'::jsonb))")),
+        'r2b: RETURNS TABLE (id uuid) with an unqualified id': (MIG2, once(m2,
+            "CREATE FUNCTION public.pm_withdraw_decision(p_decision_id uuid, p_actor_label text DEFAULT NULL)\nRETURNS jsonb",
+            "CREATE FUNCTION public.pm_withdraw_decision(p_decision_id uuid, p_actor_label text DEFAULT NULL)\nRETURNS TABLE (id uuid)")),
+        'r1b: defect 1 shape with WHEN (true) on the holds binding': (MIG1, once(once(m1,
+            "  IF TG_OP = 'INSERT' AND TG_TABLE_NAME = 'pm_decision_events' THEN\n    IF NEW.actor_kind = 'owner' AND NOT public.pm_decision_owner_path() THEN\n",
+            "  IF TG_OP = 'INSERT' AND TG_TABLE_NAME = 'pm_decision_events' AND NEW.actor_kind = 'owner' THEN\n    IF NOT public.pm_decision_owner_path() THEN\n"),
+            "ON public.pm_decision_item_holds\n  FOR EACH ROW EXECUTE FUNCTION public.pm_decision_trigger_only();",
+            "ON public.pm_decision_item_holds\n  FOR EACH ROW WHEN (true) EXECUTE FUNCTION public.pm_decision_trigger_only();")),
+        'a trigger the binding parser cannot read': (MIG1, once(m1,
+            "ON public.pm_decision_item_holds\n  FOR EACH ROW EXECUTE FUNCTION public.pm_decision_trigger_only();",
+            "ON public.pm_decision_item_holds\n  REFERENCING NEW TABLE AS nt FOR EACH STATEMENT EXECUTE FUNCTION public.pm_decision_trigger_only();")),
         'variable named like an alias in an RPC': (MIG2, once(m2, "DECLARE\n  v_q text :=", "DECLARE\n  d text;\n  v_q text :=")),
         'variable named like a column in an RPC': (MIG2, once(m2, "DECLARE v_status text;\nBEGIN\n  PERFORM public.pm_decision_writer_begin();", "DECLARE v_status text; status text;\nBEGIN\n  PERFORM public.pm_decision_writer_begin();")),
     }
@@ -1579,8 +1622,9 @@ def main(argv):
     if cmd == 'footprint':
         print('s0: one pm_backlog_items probe row, undone at once; reads only otherwise.')
         print('c1, m1-m10: both migrations, then 4 fixture items, decisions, comments, events, holds; 1 pm_comments row;')
-        print('  pm_events status rows; c1 and m9 one internal_roles row; all undone by the RAISE. Not undone: sequence')
-        print('  advances (pm_backlog_items.item_number, the decisions identity).')
+        print('  pm_events status rows; c1 and m9 one internal_roles row; all undone by the RAISE. Not undone: the')
+        print('  pm_backlog_items.item_number sequence advances (4 per call). The decisions identity and the thread sequence')
+        print('  are created inside the call and disappear with it.')
         print(LOCKS)
         print('Units per call:')
         print(f'  c1: {" ".join(UID)}')
