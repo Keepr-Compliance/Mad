@@ -25,6 +25,7 @@ import type {
   DecisionStatus,
   PmDecision,
 } from '@/lib/pm-types';
+import { useAuth } from '@/components/providers/AuthProvider';
 import { errorMessage, itemRef } from '@/lib/pm-decision-display';
 import type { MultiSelectOption } from '@/components/shared/MultiSelectDropdown';
 import { TaskSearchBar } from '../components/TaskSearchBar';
@@ -59,6 +60,8 @@ interface DecisionsListProps {
 }
 
 export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsListProps) {
+  const { user } = useAuth();
+  const viewerId = user?.id ?? null;
   const [view, setView] = useState<DecisionsListView>(initialView);
   const [statuses, setStatuses] = useState<DecisionStatus[]>([]);
   const [itemIds, setItemIds] = useState<string[]>(initialItemIds);
@@ -73,6 +76,8 @@ export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsLis
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [allTotal, setAllTotal] = useState<number | null>(null);
   const [itemOptions, setItemOptions] = useState<MultiSelectOption[]>([]);
+  // True when the unfiltered call (limit 500) matched more decisions than it returned.
+  const [itemOptionsCapped, setItemOptionsCapped] = useState(false);
   const [users, setUsers] = useState<DecisionUserMap>(new Map());
 
   // Only the newest request may write the list (a slow older answer is dropped).
@@ -117,6 +122,7 @@ export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsLis
       .then((r) => {
         if (!live) return;
         setAllTotal(r.total);
+        setItemOptionsCapped(r.total > r.decisions.length);
         const seen = new Map<string, string>();
         for (const d of r.decisions) seen.set(d.item.id, `${itemRef(d.item)} ${d.item.title}`);
         setItemOptions(Array.from(seen, ([value, label]) => ({ value, label })));
@@ -262,6 +268,11 @@ export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsLis
               resetPage();
             }}
           />
+          {itemOptionsCapped && (
+            <p data-testid="item-filter-cap-note" className="mt-1.5 text-xs text-gray-500">
+              Showing items from the first {ITEM_OPTIONS_LIMIT} decisions
+            </p>
+          )}
         </div>
 
         <div id={DECISIONS_LIST_PANEL_ID} role="tabpanel" data-view={view}>
@@ -291,6 +302,7 @@ export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsLis
                       key={d.id}
                       decision={d}
                       expanded={!!expanded[d.id]}
+                      viewerId={viewerId}
                       onToggle={toggle}
                       onChanged={load}
                       onAnswered={applyAnswered}

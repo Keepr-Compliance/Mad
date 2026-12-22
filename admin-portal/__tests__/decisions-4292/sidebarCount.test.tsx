@@ -113,3 +113,14 @@ describe('sidebar Decisions entry (BACKLOG-4292 PR-3)', () => {
     expect(countCalls()).toBe(0);
   });
 });
+
+describe('collapsed sidebar (SR U-c)', () => {
+  it('the entry is a Projects sub-item and no sub-item is drawn when collapsed, so no pill either; no other count pill exists to match', async () => {
+    render(<Sidebar collapsed onToggle={() => {}} />);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(document.querySelector('a[href="/dashboard/pm/decisions"]')).toBeNull();
+    expect(screen.queryByTestId('decisions-waiting-count')).toBeNull();
+  });
+});

@@ -8,54 +8,25 @@
 
 import { Check, MessageSquare } from 'lucide-react';
 import type { PmDecision } from '@/lib/pm-types';
-import { actorDisplay, actorText, answeredByOwner, type ActorDisplay } from '@/lib/pm-decision-display';
+import { actorDisplay } from '@/lib/pm-decision-display';
+import { lastActor, openWording } from '@/lib/pm-decision-wording';
 import { formatDate } from '../../components/TaskTableHeader';
 import { ActorBadgeFor, AgentMark } from './ActorBadge';
 import { OTHER_KEY } from './DecisionOptions';
 
-/**
- * Who did the last thing, when the list row can tell: the last comment's author for a
- * comment, the creator for a creation. Otherwise null: the row only knows the kind.
- */
-export function lastActor(d: PmDecision): ActorDisplay | null {
-  if (d.last_activity_kind === 'comment' && d.last_comments.length > 0) {
-    const c = d.last_comments[d.last_comments.length - 1];
-    return actorDisplay(c.author_kind, c.author_label, c.caller_id);
-  }
-  if (d.last_activity_kind === 'created') {
-    return actorDisplay(d.created_by_kind, d.created_by_label, d.caller_id);
-  }
-  return null;
-}
-
-const verbFor = (d: PmDecision) => (d.last_activity_kind === 'comment' ? 'replied' : 'updated');
-
 /** The line under the item link: who the decision waits on, the last activity, the message count. */
-export function DecisionStatusLine({ decision: d }: { decision: PmDecision }) {
+export function DecisionStatusLine({ decision: d, viewerId }: { decision: PmDecision; viewerId: string | null }) {
   const rel = formatDate(d.last_activity_at);
   let main: React.ReactNode;
   if (d.status === 'open') {
-    if (d.last_activity_by === 'owner') {
-      const creator = actorDisplay(d.created_by_kind, d.created_by_label, d.caller_id);
-      main = (
-        <>
-          <span className="font-medium text-gray-700">Waiting on {actorText(creator)}</span>
-          <span className="text-gray-300">&middot;</span>
-          <span>
-            You {verbFor(d)} {rel}
-          </span>
-        </>
-      );
-    } else {
-      const who = lastActor(d);
-      main = (
-        <>
-          <span className="font-medium text-amber-700">Waiting on you</span>
-          <span className="text-gray-300">&middot;</span>
-          <span>{who ? `${actorText(who)} ${verbFor(d)} ${rel}` : `Updated ${rel}`}</span>
-        </>
-      );
-    }
+    const w = openWording(d, viewerId, rel);
+    main = (
+      <>
+        <span className={`font-medium ${w.onViewer ? 'text-amber-700' : 'text-gray-700'}`}>Waiting on {w.waitingOn}</span>
+        <span className="text-gray-300">&middot;</span>
+        <span>{w.activity}</span>
+      </>
+    );
   } else if (d.status === 'answered') {
     main = (
       <>
@@ -136,19 +107,19 @@ export function DecisionChosen({ decision: d }: { decision: PmDecision }) {
   const o = d.options.find((x) => x.key === d.answer_choice);
   return (
     <span className="inline-flex items-center gap-1.5 min-w-0">
-      <span className="font-semibold text-gray-700">{d.answer_choice}</span>
+      <span className="font-mono text-xs text-gray-400 mr-1">{d.answer_choice}</span>
       <span className="text-gray-700 truncate">{o?.label ?? ''}</span>
-      {!answeredByOwner(d) && <span className="text-xs text-gray-400">(imported)</span>}
+      {d.answer_source === 'imported' && <span className="text-xs text-gray-400">(imported)</span>}
     </span>
   );
 }
 
-/** "Last by": Owner from the kind; else the actor when the row can tell, else the Agent mark alone. */
+/** "Last by": Owner from the kind; else the actor when the row can tell (lastActor, shared with the status line), else the Agent mark alone. */
 export function DecisionLastBy({ decision: d }: { decision: PmDecision }) {
   if (d.last_activity_by === 'owner') {
     return <ActorBadgeFor actor={actorDisplay('owner', null)} />;
   }
   const who = lastActor(d);
-  if (who && who.mark !== 'owner') return <ActorBadgeFor actor={who} variant="created" />;
+  if (who) return <ActorBadgeFor actor={who} variant="created" />;
   return <AgentMark />;
 }

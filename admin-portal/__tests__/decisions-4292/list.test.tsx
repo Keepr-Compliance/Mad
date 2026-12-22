@@ -21,16 +21,28 @@ import { FX, id } from './fixtures';
 import {
   d24Rev1,
   d24Rev2,
+  agentEditedOpen,
+  agentReopenedOpen,
+  INTERNAL_ID,
+  itemOptionsCapped,
   listAgentOnly,
   listCaptured,
   listEmpty,
-  listPage2,
+  listOf,
   listReversed,
   listWithD24,
+  OWNER_ID,
+  ownerCommentedLast,
+  ownerCreatedOpen,
+  pageOf,
+  raceOwnerCommentAgentLast,
+  rows120,
 } from './listFixtures';
 import { EXPECTED_REVISION_PARAM } from '@/lib/pm-decision-revision';
-import type { DecisionListResponse } from '@/lib/pm-types';
+import type { DecisionListResponse, PmDecision } from '@/lib/pm-types';
 
+const auth = vi.hoisted(() => ({ user: null as null | { id: string } }));
+vi.mock('@/components/providers/AuthProvider', () => ({ useAuth: () => ({ user: auth.user }) }));
 vi.mock('@/lib/supabase/client', () => ({ createClient: () => stubClient() }));
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
@@ -50,14 +62,25 @@ import { DecisionsList } from '@/app/dashboard/pm/decisions/DecisionsList';
 import { resolveDecisionsListView, itemIdsFromParam } from '@/app/dashboard/pm/decisions/decisionsListView';
 import { resetDecisionSessionState } from '@/app/dashboard/pm/decisions/components/useDecisionActions';
 
-/** Main list calls answer from `pages` in turn (the last repeats); the item-options call (limit 500) gets the captured list. */
+/** The item-options call (limit 500) answers with this; the captured list unless a test sets it. */
+let itemOptionsAnswer: DecisionListResponse = listCaptured;
+
+/** Main list calls answer from `pages` in turn (the last repeats); the item-options call (limit 500) gets `itemOptionsAnswer`. */
 function listHandler(pages: DecisionListResponse[]): RpcHandler {
   let n = 0;
   return (params) => {
-    if (params?.p_limit === 500) return { data: listCaptured, error: null };
+    if (params?.p_limit === 500) return { data: itemOptionsAnswer, error: null };
     const r = pages[Math.min(n, pages.length - 1)];
     n += 1;
     return { data: r, error: null };
+  };
+}
+
+/** A real paged list: every call gets the limit/offset slice of `all`, as pm_list_decisions builds it (R:183-188). */
+function pagedHandler(all: PmDecision[]): RpcHandler {
+  return (params) => {
+    if (params?.p_limit === 500) return { data: itemOptionsAnswer, error: null };
+    return { data: pageOf(all, Number(params?.p_limit), Number(params?.p_offset)), error: null };
   };
 }
 
@@ -69,14 +92,20 @@ const card = (n: number) => {
 };
 const chevron = (n: number) => within(card(n)).getByTestId('card-chevron');
 
-async function openList(handlers: Record<string, RpcHandler>, initialView: 'cards' | 'table' = 'cards') {
+async function openList(
+  handlers: Record<string, RpcHandler>,
+  initialView: 'cards' | 'table' = 'cards',
+  ready: RegExp = /^D-2[4-7]$/
+) {
   resetRpc({ pm_list_assignable_users: ok([]), ...handlers });
   render(<DecisionsList initialView={initialView} />);
-  await screen.findAllByText(/^D-2[4-7]$/);
+  await screen.findAllByText(ready);
 }
 
 beforeEach(() => {
   resetDecisionSessionState();
+  auth.user = null;
+  itemOptionsAnswer = listCaptured;
   document.cookie = 'decisions-list-view=; path=/dashboard/pm/decisions; max-age=0';
   window.history.replaceState(null, '', '/dashboard/pm/decisions');
 });
@@ -107,8 +136,8 @@ describe('layout choice (BACKLOG-4292 PR-3)', () => {
 });
 
 describe('server-side sort, filters and paging', () => {
-  it('maps every control to a pm_list_decisions parameter', async () => {
-    await openList({ pm_list_decisions: listHandler([listPage2]) });
+  it('maps every control to a pm_list_decisions parameter, and pages as the RPC does (50, 50, 20 of 120)', async () => {
+    await openList({ pm_list_decisions: pagedHandler(rows120) }, 'cards', /^D-100$/);
     expect(mainCalls()[0].params).toEqual({
       p_status: null,
       p_item_ids: null,
@@ -118,6 +147,8 @@ describe('server-side sort, filters and paging', () => {
       p_limit: 50,
       p_offset: 0,
     });
+    expect(screen.getAllByTestId('decision-card')).toHaveLength(50);
+    expect(screen.getByText('Showing 1-50 of 120')).toBeTruthy();
     fireEvent.change(screen.getByRole('combobox', { name: 'Sort' }), { target: { value: 'item' } });
     await waitFor(() => expect(mainCalls().at(-1)?.params?.p_sort).toBe('item'));
     fireEvent.click(screen.getByRole('button', { name: /Last written by/ }));
@@ -127,7 +158,11 @@ describe('server-side sort, filters and paging', () => {
     await waitFor(() => expect(mainCalls().at(-1)?.params?.p_last_by).toEqual(['agent']));
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     await waitFor(() => expect(mainCalls().at(-1)?.params?.p_offset).toBe(50));
-    expect(screen.getByText('Showing 51-100 of 120')).toBeTruthy();
+    expect(await screen.findByText('Showing 51-100 of 120')).toBeTruthy();
+    expect(screen.getAllByTestId('decision-card')).toHaveLength(50);
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Showing 101-120 of 120')).toBeTruthy();
+    expect(screen.getAllByTestId('decision-card')).toHaveLength(20);
   });
 
   it('empty result (DERIVED envelope)', async () => {
@@ -289,5 +324,180 @@ describe('who acted, on cards and table rows', () => {
     expect(agent.textContent).toBe('fx lane');
     expect(agent.className).toContain('bg-purple-100');
     expect(within(screen.getAllByTestId('row-last-by')[0]).queryByTestId('actor-owner')).toBeNull();
+  });
+});
+
+const statusLine = (n: number) => within(card(n)).getByTestId('status-line');
+
+describe('no name for an activity the row cannot attribute (SR S-a, S-b)', () => {
+  it('an agent EDIT and a REOPEN (DERIVED rows) read "Updated <time>" with no name; the table shows the Agent mark alone', async () => {
+    for (const row of [agentEditedOpen, agentReopenedOpen]) {
+      cleanup();
+      await openList({ pm_list_decisions: ok(listOf(row)) });
+      const line = statusLine(24).textContent ?? '';
+      expect(line).toMatch(/Waiting on the owner.*Updated /);
+      // the creator ("fx lane") and the agent comments' authors must not be named as the actor
+      expect(line).not.toMatch(/fx lane/);
+      expect(line).not.toMatch(/Owner (replied|updated)/);
+      expect(line).not.toMatch(/Internal user/);
+      cleanup();
+      await openList({ pm_list_decisions: ok(listOf(row)) }, 'table');
+      const mark = within(screen.getByTestId('row-last-by')).getByTestId('actor-agent');
+      expect(mark.textContent).toBe('Agent');
+      expect(within(screen.getByTestId('row-last-by')).queryByTestId('actor-owner')).toBeNull();
+    }
+  });
+
+  it('the newest comment is the owner\'s but last_activity_by says agent (DERIVED race): no Owner on the card or in the table', async () => {
+    await openList({ pm_list_decisions: ok(listOf(raceOwnerCommentAgentLast)) });
+    const line = statusLine(24).textContent ?? '';
+    expect(line).toMatch(/Waiting on the owner.*Updated /);
+    expect(line).not.toMatch(/Owner replied/);
+    cleanup();
+    await openList({ pm_list_decisions: ok(listOf(raceOwnerCommentAgentLast)) }, 'table');
+    const cell = screen.getByTestId('row-last-by');
+    expect(within(cell).queryByTestId('actor-owner')).toBeNull();
+    expect(within(cell).getByTestId('actor-agent').textContent).toBe('Agent');
+  });
+});
+
+describe('a pending pick stays with its card (SR S-c)', () => {
+  it('re-sorting moves card D-24 to another position; Confirm sends D-24\'s id and the revision it displays', async () => {
+    await openList({
+      pm_list_decisions: listHandler([listCaptured, listReversed]),
+      pm_answer_decision: ok(FX.answer_ret),
+    });
+    const before = screen.getAllByTestId('decision-card').map((c) => c.getAttribute('data-decision-id'));
+    fireEvent.click(chevron(24));
+    fireEvent.click(within(card(24)).getByRole('radio', { name: /^B\s*Second/ }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Sort' }), { target: { value: 'number' } });
+    await waitFor(() => expect(mainCalls()).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByTestId('decision-card')[0].textContent).toContain('D-26'));
+    const after = screen.getAllByTestId('decision-card').map((c) => c.getAttribute('data-decision-id'));
+    expect(after.indexOf(d24Rev2.id)).not.toBe(before.indexOf(d24Rev2.id));
+    expect(within(card(24)).getByRole('radio', { name: /^B\s*Second/ }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(within(card(24)).getByRole('button', { name: /confirm answer/i }));
+    await waitFor(() => expect(callNames()).toContain('pm_answer_decision'));
+    const sent = rpcState.calls.find((x) => x.fn === 'pm_answer_decision')?.params ?? {};
+    expect(sent.p_decision_id).toBe(d24Rev2.id);
+    expect(sent[EXPECTED_REVISION_PARAM]).toBe(String(d24Rev2.content_rev));
+    expect(d24Rev2.content_rev).toBe(2);
+  });
+});
+
+describe('expanded cards across paging (SR S-d)', () => {
+  it('cards expanded on page 1 and on page 2 are still expanded after Next and Prev', async () => {
+    await openList({ pm_list_decisions: pagedHandler(rows120) }, 'cards', /^D-100$/);
+    fireEvent.click(chevron(103));
+    expect(chevron(103).getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await screen.findByText('Showing 51-100 of 120');
+    await screen.findByText('D-150');
+    expect(chevron(150).getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(chevron(155));
+    fireEvent.click(screen.getByRole('button', { name: 'Prev' }));
+    await screen.findByText('Showing 1-50 of 120');
+    await screen.findByText('D-100');
+    expect(chevron(103).getAttribute('aria-expanded')).toBe('true');
+    expect(chevron(104).getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await screen.findByText('D-155');
+    expect(chevron(155).getAttribute('aria-expanded')).toBe('true');
+  });
+});
+
+describe('the item filter says when its options are cut off (SR S-e)', () => {
+  it('500 rows of 600: a note under the filter; all rows returned: no note', async () => {
+    itemOptionsAnswer = itemOptionsCapped;
+    await openList({ pm_list_decisions: listHandler([listCaptured]) });
+    expect((await screen.findByTestId('item-filter-cap-note')).textContent).toBe(
+      'Showing items from the first 500 decisions'
+    );
+    cleanup();
+    itemOptionsAnswer = listCaptured;
+    await openList({ pm_list_decisions: listHandler([listCaptured]) });
+    await waitFor(() => expect(rpcState.calls.some((c) => c.fn === 'pm_list_decisions' && c.params?.p_limit === 500)).toBe(true));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(screen.queryByTestId('item-filter-cap-note')).toBeNull();
+  });
+});
+
+describe('who "you" is: only the signed-in user\'s own id (viewer wording)', () => {
+  const lineFor = async (row: PmDecision, viewer: string | null) => {
+    cleanup();
+    auth.user = viewer ? { id: viewer } : null;
+    await openList({ pm_list_decisions: ok(listOf(row)) });
+    return statusLine(row.decision_number).textContent ?? '';
+  };
+
+  it('the owner commented last: "You replied" only for the owner himself; anyone else, or nobody known, reads "Owner replied"', async () => {
+    expect(await lineFor(ownerCommentedLast, OWNER_ID)).toMatch(/Waiting on fx lane.*You replied/);
+    for (const viewer of [INTERNAL_ID, id(99), null]) {
+      const line = await lineFor(ownerCommentedLast, viewer);
+      expect(line).toMatch(/Waiting on fx lane.*Owner replied/);
+      expect(line).not.toMatch(/You/);
+    }
+  });
+
+  it('an owner action the row cannot attribute to an id (a reopen) reads "Owner updated" even for the owner', async () => {
+    const reopened = listCaptured.decisions.find((d) => d.decision_number === 24) as PmDecision;
+    expect(reopened.last_activity_kind).toBe('reopened');
+    expect(await lineFor(reopened, OWNER_ID)).toMatch(/Owner updated/);
+    expect(await lineFor(reopened, OWNER_ID)).not.toMatch(/You/);
+  });
+
+  it('agent last: "Waiting on you" only when the row shows the viewer is an owner; else "Waiting on the owner"', async () => {
+    // the row names the owner's id on a comment (DERIVED race row), so id(5) is a known owner
+    expect(await lineFor(raceOwnerCommentAgentLast, OWNER_ID)).toMatch(/^Waiting on you/);
+    for (const viewer of [INTERNAL_ID, id(99), null]) {
+      expect(await lineFor(raceOwnerCommentAgentLast, viewer)).toMatch(/^Waiting on the owner/);
+    }
+    // a decision no owner has touched: nobody is a known owner, so the neutral wording for every viewer
+    const d27 = listCaptured.decisions.find((d) => d.decision_number === 27) as PmDecision;
+    expect(await lineFor(d27, OWNER_ID)).toMatch(/^Waiting on the owner/);
+  });
+
+  it('an internal user who acted last sees "You" for his own comment or creation, "Internal user" for another\'s', async () => {
+    const d25 = listCaptured.decisions.find((d) => d.decision_number === 25) as PmDecision;
+    const d27 = listCaptured.decisions.find((d) => d.decision_number === 27) as PmDecision;
+    expect(await lineFor(d25, INTERNAL_ID)).toMatch(/Waiting on the owner.*You replied/);
+    expect(await lineFor(d25, id(99))).toMatch(/Waiting on the owner.*Internal user replied/);
+    expect(await lineFor(d27, INTERNAL_ID)).toMatch(/Waiting on the owner.*You updated/);
+    expect(await lineFor(d27, id(99))).toMatch(/Waiting on the owner.*Internal user updated/);
+  });
+
+  it('a decision the owner created: never "Waiting on Owner"; "Waiting on you" for the owner, "the owner" for anyone else', async () => {
+    const mine = await lineFor(ownerCreatedOpen, OWNER_ID);
+    expect(mine).toMatch(/^Waiting on you.*You updated/);
+    for (const viewer of [INTERNAL_ID, null]) {
+      const line = await lineFor(ownerCreatedOpen, viewer);
+      expect(line).toMatch(/^Waiting on the owner.*Owner updated/);
+      expect(line).not.toMatch(/Waiting on Owner/);
+    }
+  });
+
+  it('the creator is an internal user and the owner wrote last: that user, as viewer, is told it waits on "you"', async () => {
+    const d27Owner: PmDecision = { ...(listCaptured.decisions.find((d) => d.decision_number === 27) as PmDecision), last_activity_by: 'owner' };
+    expect(await lineFor(d27Owner, INTERNAL_ID)).toMatch(/^Waiting on you/);
+    expect(await lineFor(d27Owner, id(99))).toMatch(/^Waiting on Internal user/);
+  });
+});
+
+describe('table Answer column (SR U-a)', () => {
+  it('the option key is small grey mono as in the mock; "(imported)" only when answer_source says imported', async () => {
+    const answered = FX.answer_ret as unknown as PmDecision;
+    expect(answered.answer_source).toBe('owner_portal');
+    await openList({ pm_list_decisions: ok(listOf(answered)) }, 'table', /^D-\d+$/);
+    const key = screen.getByText(String(answered.answer_choice), { selector: 'td span' });
+    expect(key.className).toContain('font-mono');
+    expect(key.className).toContain('text-xs');
+    expect(key.className).toContain('text-gray-400');
+    expect(screen.queryAllByText('(imported)')).toHaveLength(0);
+    cleanup();
+    const imported: PmDecision = { ...answered, answer_source: 'imported', answered_by: null };
+    await openList({ pm_list_decisions: ok(listOf(imported)) }, 'table', /^D-\d+$/);
+    expect(screen.getAllByText('(imported)').length).toBeGreaterThan(0);
   });
 });
