@@ -120,25 +120,53 @@ function deriveList(): Array<[string, string]> {
     if (f[0] === "20261220100000") out.push(["read", `${d}/postcheck-final-s3b1.sql`]);
   }
   out.push(["read", state71]);
-  // Entries 096-105, sitting B on a new arm: state read, apply-order lines 52-53 each with its post-check; a state read
-  // and final-4271sw after 20261220120000, the ANALYZE file and final-x3 after 20261220130000; the state read again.
+  // Sitting B on a new arm: state read; apply-order line 52 (20261220120000) as CHUNK_ENTRIES chunk requests and the
+  // final request, its post-check, a state read and final-4271sw; line 53 (20261220130000) with its post-check, the
+  // ANALYZE file, the reader-plan read and final-x3; the state read again.
   out.push(["read", state71]);
   for (let ln = 52; ln <= 53; ln++) {
     const f = order[ln - 1].split("|").map((s) => s.trim());
+    const pc = `${d}/${f[4].replace(/^postcheck: /, "")}`;
+    if (f[0] === "20261220120000") {
+      for (let i = 0; i < CHUNK_ENTRIES; i++) out.push(["apply", CHUNK_FILE]);
+      out.push(["apply", FINAL_FILE], ["read", pc], ["read", state71], ["read", `${d}/postcheck-final-4271sw.sql`]);
+      continue;
+    }
+    expect(f[0]).toBe("20261220130000");
     const wrappers = tree.filter((p) => p.endsWith(`/apply-${f[0]}.sql`));
     expect(wrappers).toHaveLength(1);
-    out.push(["apply", wrappers[0]], ["read", `${d}/${f[4].replace(/^postcheck: /, "")}`]);
-    if (f[0] === "20261220120000") out.push(["read", state71], ["read", `${d}/postcheck-final-4271sw.sql`]);
-    if (f[0] === "20261220130000") out.push(["apply", ANALYZE_FILE], ["read", `${d}/postcheck-final-x3.sql`]);
+    out.push(["apply", wrappers[0]], ["read", pc], ["apply", ANALYZE_FILE], ["read", READER_PLAN_FILE], ["read", `${d}/postcheck-final-x3.sql`]);
   }
   out.push(["read", state71]);
   return out;
 }
 
-// Apply entries that are not migration wrappers: [seq, path, the file's only statement]. Sitting B: the ANALYZE at 103,
-// which writes no ledger row.
+// Sitting B (BACKLOG-4271): 20261220120000 is sent as CHUNK_ENTRIES identical chunk requests, then FINAL_FILE (the
+// migration's pre-check and post-check and its ledger row). Arm only if the chunk read's chunks_needed <= CHUNK_ENTRIES - 2
+// (README). The fallback list (sibling branch) uses chunk-1250.sql, 144 entries.
+const SW = "supabase/tests/backlog-4271-sw";
+const CHUNK_SIZE = 2500;
+const CHUNK_ENTRIES = 72;
+const CHUNK_FILE = `${SW}/chunk-${CHUNK_SIZE}.sql`;
+const FINAL_FILE = `${SW}/final-20261220120000.sql`;
+const READER_PLAN_FILE = `${SW}/reader-plan-read-4271.sql`;
 const ANALYZE_FILE = "supabase/tests/backlog-4272-release/analyze-after-20261220130000.sql";
-const NON_WRAPPER_APPLIES: Array<[number, string, string]> = [[103, ANALYZE_FILE, "ANALYZE public.cloud_message_links;"]];
+// Apply entries that are not migration wrappers: [path, the file's only statement, or null when it has several].
+const NON_WRAPPER_APPLIES: Array<[string, string | null]> = [[CHUNK_FILE, null], [FINAL_FILE, null],
+  [ANALYZE_FILE, "ANALYZE public.cloud_message_links;"]];
+// Non-wrapper applies that write a migration's ledger row: they count as that version in the order and finals tests.
+const LEDGER_APPLIES: Record<string, string> = { [FINAL_FILE]: "20261220120000" };
+// The chunk statement ruled for production (247 8f61800e item 4): probe kit commit 7b972ffed,
+// supabase/tests/backlog-4271-idx/probe-idx-c5-chunks-b2500-90k.sql lines 171-175, copy table names swapped.
+const PROBE_COMMIT = "7b972ffed477d6298c50b7b407bfd2b50ed4e544";
+const PROBE_FILE = "supabase/tests/backlog-4271-idx/probe-idx-c5-chunks-b2500-90k.sql";
+const RULED_UPDATE = "UPDATE public.cloud_message_links l SET sort_at = coalesce(m.sent_at, m.received_at, m.created_at)\n"
+  + "  FROM public.cloud_messages m\n"
+  + " WHERE m.id = l.cloud_message_id\n"
+  + "   AND l.id IN (SELECT id FROM public.cloud_message_links WHERE sort_at IS NULL LIMIT 2500)\n"
+  + "   AND l.sort_at IS NULL;\n";
+const RULED_UPDATE_MD5 = "39d825b988943fd2ff59ffcbdb42001a";
+const MIGRATION_120000 = "supabase/migrations/20261220120000_backlog_4271_link_sort_key_backfill.sql";
 // Migrations held out of the list: none on this branch now (20261217120000 is listed from 085). The mechanism stays:
 // a version named here must have files in the tree, and no entry may name it by path or carry one of its files' bytes.
 const HELD_VERSIONS: string[] = [];
@@ -148,8 +176,10 @@ const NOT_YET_VERSIONS = ["20261220150000", "20261220160000", "20261220170000", 
   "20261221100000", "20261221110000"];
 const LAST_LISTED_VERSION = "20261220130000";
 const NEVER_LISTED = [/harness-4284-g2-cold\.sql$/, /\/rollback-[^/]*\.sql$/, /\/readback-after-rollback-[^/]*\.sql$/,
-  /\/harness[-_][^/]*$/, /\/two-session\//, /\/quiet-read-[^/]*\.sql$/, /\/backlog-427[56]([-/])/];
+  /\/harness[-_][^/]*$/, /\/two-session\//, /\/quiet-read-[^/]*\.sql$/, /\/backlog-427[56]([-/])/,
+  /\/chunk-read-[^/]*\.sql$/, /\/rehearsal\//, /\/backlog-4271-sw\/apply-20261220120000\.sql$/];
 const wrapperVersion = (p: string) => /\/apply-(\d{14})\.sql$/.exec(p)?.[1];
+const versionOf = (e: Entry) => (e.kind === "apply" ? wrapperVersion(e.path) ?? LEDGER_APPLIES[e.path] : undefined);
 // Entries 001-084 were sent before the line-1 marker rule and stay byte for byte as sent.
 const FIRST_UNSENT_SEQ = 85;
 const MARKER_MAX_OFFSET = 900;
@@ -182,10 +212,11 @@ describe("transaction-control scanner", () => {
 });
 
 describe("RELEASE-LIST.txt", () => {
-  test("is the re-derived order: probe, opening read, 35 applies each with its post-check, the notice read and finals at their positions, the 4284 entries, sitting A (4284 120000, 4271 100000 and 110000), then sitting B (4271 120000, 130000 and the ANALYZE)", () => {
+  test("is the re-derived order: probe, opening read, 35 applies each with its post-check, the notice read and finals at their positions, the 4284 entries, sitting A (4284 120000, 4271 100000 and 110000), then sitting B (4271 120000 as chunks and a final request, 130000, the ANALYZE, the reader-plan read)", () => {
     expect(LIST.map((e) => [e.kind, e.path])).toEqual(deriveList());
     expect(LIST.map((e) => e.seq)).toEqual(LIST.map((_, i) => i + 1));
-    expect(LIST.filter((e) => e.kind === "apply")).toHaveLength(43);
+    expect(LIST.filter((e) => e.kind === "apply")).toHaveLength(42 + CHUNK_ENTRIES + 1);
+    expect(LIST.filter((e) => e.path === CHUNK_FILE).map((e) => e.seq)).toEqual([...Array(CHUNK_ENTRIES).keys()].map((i) => 97 + i));
   });
   test("no entry sends a held migration, a rollback or a never-listed file, by path or by bytes", () => {
     const tree = execFileSync("git", ["ls-tree", "-r", "--name-only", "HEAD", "supabase"], { cwd: ROOT, encoding: "utf8" }).split("\n");
@@ -211,15 +242,18 @@ describe("RELEASE-LIST.txt", () => {
     for (const e of LIST.filter((x) => x.kind === "apply")) {
       const v = wrapperVersion(e.path);
       if (v) { expect([e.path, order.has(v), v <= LAST_LISTED_VERSION]).toEqual([e.path, true, true]); continue; }
-      const named = NON_WRAPPER_APPLIES.find(([seq]) => seq === e.seq);
-      expect([e.seq, e.path, named && named[1]]).toEqual([e.seq, e.path, e.path]);
-      const sql = blob(e.path).toString("utf8").split("\n").filter((l) => !l.startsWith("--") && l.trim()).join("\n");
-      expect(sql).toBe(named && named[2]);
+      const named = NON_WRAPPER_APPLIES.find(([p]) => p === e.path);
+      expect([e.seq, e.path, named && named[0]]).toEqual([e.seq, e.path, e.path]);
+      if (named && named[1] !== null) {
+        const sql = blob(e.path).toString("utf8").split("\n").filter((l) => !l.startsWith("--") && l.trim()).join("\n");
+        expect(sql).toBe(named[1]);
+      }
     }
-    expect(LIST.filter((x) => x.kind === "apply" && !wrapperVersion(x.path)).map((x) => x.seq)).toEqual(NON_WRAPPER_APPLIES.map(([seq]) => seq));
+    expect([...new Set(LIST.filter((x) => x.kind === "apply" && !wrapperVersion(x.path)).map((x) => x.path))].sort())
+      .toEqual(NON_WRAPPER_APPLIES.map(([p]) => p).sort());
   });
   test("migration applies run in version order, so 20261217120000 precedes every 4271 version from 20261220100000", () => {
-    const versions = LIST.map((e) => (e.kind === "apply" ? wrapperVersion(e.path) : undefined)).filter((v): v is string => !!v);
+    const versions = LIST.map(versionOf).filter((v): v is string => !!v);
     expect(versions).toEqual([...versions].sort());
     expect(new Set(versions).size).toBe(versions.length);
     const at = (v: string) => versions.indexOf(v);
@@ -230,13 +264,12 @@ describe("RELEASE-LIST.txt", () => {
   });
   test("each final from entry 085 sits after every apply whose ledger row it requires and before any later version", () => {
     const finals = LIST.filter((e) => e.seq >= 85 && /\/postcheck-final[^/]*\.sql$/.test(e.path));
-    expect(finals.map((e) => e.seq)).toEqual([86, 89, 92, 100, 104]);
+    expect(finals.map((e) => e.seq)).toEqual([86, 89, 92, 97 + CHUNK_ENTRIES + 3, 97 + CHUNK_ENTRIES + 8]);
     for (const f of finals) {
       const text = blob(f.path).toString("utf8");
       const through = /^-- State after every lane migration through (\d{14}) /m.exec(text)?.[1];
       const required = [...text.matchAll(/^\s*\('(\d{14})'\)/gm)].map((m) => m[1]);
-      const before = LIST.slice(0, f.seq - 1).map((e) => (e.kind === "apply" ? wrapperVersion(e.path) : undefined))
-        .filter((v): v is string => !!v);
+      const before = LIST.slice(0, f.seq - 1).map(versionOf).filter((v): v is string => !!v);
       expect(required.length).toBeGreaterThan(0);
       expect([f.seq, required.filter((v) => !before.includes(v))]).toEqual([f.seq, []]);
       expect([f.seq, before[before.length - 1]]).toEqual([f.seq, through]);
@@ -256,6 +289,67 @@ describe("RELEASE-LIST.txt", () => {
       const others = applies.filter((o) => o.path !== e.path && blob(o.path).includes(token as string)).map((o) => o.seq);
       expect([e.seq, token, others]).toEqual([e.seq, token, []]);
     }
+  });
+  // T1: the ruled chunk statement, byte for byte, as its own top-level statement of each chunk file.
+  test("each chunk file carries the ruled UPDATE (probe kit bytes) once, as its own statement; 1,250 differs only in the LIMIT", () => {
+    expect(md5(RULED_UPDATE)).toBe(RULED_UPDATE_MD5);
+    let probe: string | null = null;
+    try { probe = execFileSync("git", ["show", `${PROBE_COMMIT}:${PROBE_FILE}`], { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "ignore"] }); } catch { probe = null; }
+    if (probe !== null) { // the probe kit commit is present in this clone: compare with its bytes directly
+      const kit = probe.split("\n").slice(170, 175).join("\n") + "\n";
+      expect(kit.slice(kit.indexOf("$c5b$") + 5).replace(/idxprobe4271_links/g, "cloud_message_links").replace(/idxprobe4271_msgs/g, "cloud_messages"))
+        .toBe(RULED_UPDATE);
+    }
+    for (const n of [2500, 1250]) {
+      const text = blob(`${SW}/chunk-${n}.sql`).toString("utf8");
+      const ruled = RULED_UPDATE.replace("LIMIT 2500)", `LIMIT ${n})`);
+      expect([n, text.split(`\n\n${ruled}\n`).length]).toEqual([n, 2]);
+      expect([n, text.split("UPDATE ").length]).toEqual([n, 2]);
+      expect([n, /ORDER BY/i.test(text)]).toEqual([n, false]);
+    }
+    const a = blob(`${SW}/chunk-2500.sql`).toString("utf8");
+    expect(blob(`${SW}/chunk-1250.sql`).toString("utf8")).toBe(a.replace(/2500/g, "1250"));
+  });
+  // T5: the stop rule inside the request (247 b6e87d25, e9d87891 D1) and the answer row.
+  test("each chunk file raises after its UPDATE when the request ran over 3000 ms in the database or updated short with NULLs left", () => {
+    for (const n of [2500, 1250]) {
+      const text = blob(`${SW}/chunk-${n}.sql`).toString("utf8");
+      const upd = text.indexOf("UPDATE public.cloud_message_links");
+      const guard = text.indexOf(`  IF ms > 3000 OR (n_upd < ${n} AND n_null > 0) THEN\n    RAISE EXCEPTION 'CHUNK 20261220120000 STOPPED`);
+      expect([n, upd > 0, guard > upd]).toEqual([n, true, true]);
+      expect(text).toContain("ms := round((extract(epoch FROM (pg_catalog.clock_timestamp() - pg_catalog.now())) * 1000)::numeric, 1);");
+      expect(text).toContain("n_upd bigint := pg_catalog.pg_stat_get_xact_tuples_updated('public.cloud_message_links'::regclass);");
+      expect(text.trimEnd().split("\n").pop()).toBe("SELECT pg_catalog.current_setting('keepr4271.chunk')::jsonb AS chunk;");
+      expect(text).toContain("RAISE EXCEPTION 'CHUNK 20261220120000 REFUSED, nothing changed: %', bad;");
+    }
+  });
+  // T3: the final request is the migration's pre-check and post-check, without its UPDATE, then its ledger row.
+  test("the final request carries the migration's pre-check and post-check text and its ledger INSERT, and no UPDATE", () => {
+    const mig = blob(MIGRATION_120000).toString("utf8");
+    const fin = blob(FINAL_FILE).toString("utf8");
+    const cut = (t: string, a: string, b: string) => { const i = t.indexOf(a); expect([a.slice(0, 40), i >= 0]).toEqual([a.slice(0, 40), true]); return t.slice(i, t.indexOf(b, i) + b.length); };
+    for (const [a, b] of [["  IF EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations m WHERE m.version = '20261220120000') THEN", "  END IF;\n"],
+      ["  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a", "  END IF;\n"], ["  IF cardinality(bad) > 0 THEN\n", "  END IF;\n"],
+      ["  SELECT count(*), count(*) FILTER (WHERE l.sort_at IS NULL) INTO n_rows", ";\n"],
+      ["  SELECT count(*) FILTER (WHERE l.sort_at IS NULL),\n", ";\n"]]) {
+      const part = cut(mig, a, b);
+      expect([a.slice(0, 40), fin.split(part).length]).toEqual([a.slice(0, 40), 2]);
+    }
+    expect(fin).toContain("  IF n_null_after <> 0 OR n_mismatch <> 0 OR n_null_before <> 0 THEN\n    RAISE EXCEPTION 'POST-CHECK 20261220120000 FAILED:");
+    const wrapper = blob(`${SW}/apply-20261220120000.sql`).toString("utf8");
+    const ledger = wrapper.slice(wrapper.lastIndexOf("\nINSERT INTO supabase_migrations.schema_migrations"));
+    expect(ledger).toMatch(/^\nINSERT INTO supabase_migrations\.schema_migrations \(version, name, statements\)\nVALUES \('20261220120000', /);
+    expect(fin.split(ledger).length).toBe(2);
+    expect(/\bUPDATE\b/.test(fin.split("\n").filter((l) => !l.startsWith("--")).join("\n"))).toBe(false);
+    expect(fin.trimEnd().split("\n").pop()).toBe("SELECT pg_catalog.current_setting('keepr4271.final')::jsonb AS final;");
+  });
+  test("the reader-plan read raises unless the plan uses the sort index and the index is valid", () => {
+    const t = blob(READER_PLAN_FILE).toString("utf8");
+    expect(t).toContain(`jsonb_path_exists(x_plan, '$.**."Index Name" ? (@ == "cloud_message_links_deal_sort_idx")')`);
+    expect(t).toContain("IF (x_out ->> 'uses_sort_index')::boolean IS NOT TRUE OR (x_out ->> 'index_valid')::boolean IS NOT TRUE THEN\n    RAISE EXCEPTION 'READER PLAN 4271 FAILED");
+    expect(LIST.find((e) => e.path === READER_PLAN_FILE)?.kind).toBe("read");
+    const at = (p: string) => LIST.findIndex((e) => e.path === p);
+    expect(at(READER_PLAN_FILE)).toBe(at(ANALYZE_FILE) + 1);
   });
   test("every md5 and size is the git blob's", () => {
     for (const e of LIST) { const b = blob(e.path); expect([e.path, md5(b), b.length]).toEqual([e.path, e.md5, e.bytes]); }
@@ -610,6 +704,45 @@ describe("keepr-prod-apply.js", () => {
     expect(consumed.map((a) => a.host)).toEqual(["192.0.2.1"]);
   });
 
+  // T7: sitting B lists one chunk file at many seqs; each seq is sent once, and no seq counts as done by another's result.
+  test("one file listed at consecutive seqs is sent once per seq; the list completing deletes the arm", async () => {
+    const chunk = LIST.find((e) => e.path === CHUNK_FILE) as Entry;
+    const s = sitting([LIST[0], chunk, chunk, chunk]);
+    await s.arm();
+    s.replies.push(OK, OK, OK, OK);
+    for (let i = 0; i < 4; i++) expect(await s.go("next")).toBe(0);
+    expect(s.calls).toHaveLength(4);
+    expect(new Set(s.calls.slice(1).map((c) => c.query)).size).toBe(1);
+    expect(readdirSync(s.logDir).filter((f) => f.endsWith(".intent")).sort()).toEqual(["001.1.intent", "002.1.intent", "003.1.intent", "004.1.intent"]);
+    expect(existsSync(s.armFile)).toBe(false);
+    expect(await s.go("next")).toBe(1);
+  });
+  // T8, sender side: the fallback list names chunk-1250.sql at the chunk seqs. Under its own arm every chunk seq is sent
+  // again with the new file (an ok 2,500 attempt does not make a 1,250 entry done); the unchanged entry 001 stays done.
+  test("after a stopped chunk, a list naming another chunk file at those seqs re-sends each of them under a new arm", async () => {
+    const c25 = LIST.find((e) => e.path === CHUNK_FILE) as Entry;
+    const s = sitting([LIST[0], c25, c25, c25]);
+    await s.arm();
+    s.replies.push(OK, OK, pgError("P0001", "CHUNK 20261220120000 STOPPED, rolled back: in-db 3120.4 ms, updated 2500, NULL after 9000"));
+    expect(await s.go("next")).toBe(0);
+    expect(await s.go("next")).toBe(0);
+    expect(await s.go("next")).toBe(2);
+    expect(existsSync(s.armFile)).toBe(false);
+    const p12 = `${SW}/chunk-1250.sql`;
+    const b12 = blob(p12);
+    writeFileSync(path.join(s.repo, p12), b12);
+    const c12 = { kind: "apply", path: p12, md5: md5(b12), bytes: b12.length };
+    const list = `# test list\n${[LIST[0], c12, c12, c12].map((e, i) => `${String(i + 1).padStart(3, "0")}|${e.kind}|${e.path}|${e.md5}|${e.bytes}`).join("\n")}\n`;
+    writeFileSync(path.join(s.repo, tool.LIST_REL), list);
+    s.listMd5 = md5(list);
+    expect(await s.arm()).toBe(0);
+    s.replies.push(OK, OK, OK);
+    for (let i = 0; i < 3; i++) expect(await s.go("next")).toBe(0);
+    expect(s.calls.slice(3).map((c) => c.query.endsWith(b12.toString("utf8")))).toEqual([true, true, true]);
+    expect(readdirSync(s.logDir).filter((f) => f.endsWith(".intent")).sort())
+      .toEqual(["001.1.intent", "002.1.intent", "002.2.intent", "003.1.intent", "003.2.intent", "004.1.intent"]);
+    expect(existsSync(s.armFile)).toBe(false);
+  });
   test("spawned under jest or CI the tool refuses and prints nothing else (S8.1, K8)", () => {
     const ciEnv: Record<string, string | undefined> = { ...process.env, CI: "1" };
     for (const k of tool.REFUSE_ENV) if (k !== "CI") delete ciEnv[k];
