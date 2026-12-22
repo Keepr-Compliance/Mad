@@ -77,7 +77,7 @@ have been read.
 
 ### The state read
 
-`state-read-4271.sql` reports values and pins none; it is the same file at 085 and 095 (and later at 096, 099 and 105).
+`state-read-4271.sql` reports values and pins none; it is the same file at 085 and 095 (and later in sitting B).
 It reads the 4271 columns through `pg_attribute` and the link sort key through `to_jsonb(row)`, so it cannot raise
 where they do not exist yet.
 
@@ -86,8 +86,8 @@ Link sort-key fields, by position:
 | position | `sort_key_null` | `sort_key_off_message_key` |
 |---|---|---|
 | 085 (no `sort_at` column) | null | null |
-| 095, 096 (column added by 093, not yet filled) | the links written before 093 | 0 |
-| 099, 105 (after 20261220120000) | 0 | 0 |
+| 095 and the first read of sitting B (column added by 093, not yet filled) | the links written before 093 | 0 |
+| sitting B, after 20261220120000 | 0 | 0 |
 
 `sort_key_off_message_key` counts only links that HAVE a key and whose key differs from their message's key; a link
 without a key is counted once, in `sort_key_null`.
@@ -110,11 +110,10 @@ without a key is counted once, in `sort_key_null`.
 ### Lost answer on an apply (result unknown, client timeout)
 
 1. Do not run `next`; the arm is already deleted. Never re-send before step 3.
-2. Wait until no database backend is still running the entry: read `pg_stat_activity` (read-only, outside the sender)
-   until no backend's query text contains the entry's marker: 087 `pre4284c`, 090 `pre4271v4a`, 093 `pre4271sw`. The
-   transaction may still be running or committing after the client has given up. Each marker is on line 1 of its
-   file, inside the first 900 bytes sent (the test checks every apply from 085 on: marker on line 1, under 900 bytes
-   with the sender's prefix, in no other listed apply file).
+2. Wait until no database backend is still running the entry: send `marker-read-4271.sql` (read-only, outside the
+   sender) until the entry's `running` count is 0. Markers: 087 `pre4284c`, 090 `pre4271v4a`, 093 `pre4271sw`, each on
+   line 1 of its file. The test checks every apply from 085 on: marker on line 1, under 900 bytes with the sender's
+   prefix, in no other listed apply file, and matched by a pattern of `marker-read-4271.sql`.
 3. Only then read the ledger for that version, and report to the coordinator.
 4. On the coordinator's go: new arm, `state`, then `resolve <seq> applied` if the ledger row is present or
    `resolve <seq> not-applied` if it is absent (the whole body rolled back), with `--read` on that state answer; then
@@ -127,6 +126,7 @@ ledger row, 090 on its objects and its replaced bodies. A re-send after a missed
 
 - The harness, timing, probe and two-session files (`harness-*`, `two-session/*`), the rollbacks and
   `readback-after-rollback-*`. The test fails on any of them.
+- `marker-read-4271.sql`: sent outside the sender. The test fails if it is listed.
 - 20261220120000 and 20261220130000 belong to sitting B; the test fails on any version above 20261220110000.
 - BACKLOG-4276 (20261220150000-20261220190000) and BACKLOG-4275 (20261221100000, 20261221110000) come after sitting B.
   The test fails if an entry names one of those versions.
