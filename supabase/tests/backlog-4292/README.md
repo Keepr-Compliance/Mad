@@ -80,3 +80,70 @@ with a decision cannot be hard-deleted (no such path exists today). The user id 
   the sitting. Layer B (B0) replaces the session test inside the call; every other check stays real.
 - The status-link race (two sessions closing or opening decisions on one item at once): both link functions lock the
   item row first, so the second waits and re-reads. These calls are single-session and do not exercise it.
+
+## 20261222120000: answer revision and caller identity (`gen_r.py`)
+
+The test database keeps 20261222100000 and 20261222110000. The c1 and m1-m10 files above carry those two migrations
+inline and cannot run there any more; they stay as the record of the first sittings. The calls below apply only
+20261222120000 inline, inside their rolled-back transaction.
+
+`gen_r.py` writes the migration itself from the kept statements plus listed edits; `python3 -I gen_r.py diff` prints
+every difference between a replaced kept function and its kept text.
+
+```
+python3 -I gen_r.py                  # write the migration, its apply / rollback, the calls and the fixture call
+python3 -I gen_r.py check            # files equal the generator; rules on the migration and the calls
+python3 -I gen_r.py diff             # kept statement -> 20261222120000 statement, for every replaced function
+python3 -I gen_r.py footprint        # writes, locks, units per call, md5s
+python3 -I gen_r.py judge ANSWER <s0|c1|n1|n2|n3|n4|n5|n6>
+python3 -I gen_r.py selftest [--control-green-ok]
+```
+
+| Call | Units (red ones in bold; "stays" = must stay refused, by the layer named) |
+|---|---|
+| s0 `harness-4292r-s0-structure.sql` | reads only: kept functions and the md5 of each one this migration replaces, columns, triggers, rows, ledger, `added_columns_present` (must be []), `answer4_exists` (must be false), `answer3_authenticated` (must be true) |
+| c1 `harness-4292r-c1-controls.sql` | RA RB RC R3 R3b A5 R4, then B0 R1 R5 R2 R2b R6 R7 R8 R10 A1 A2 A3 A7 A9 |
+| n1 revision check does nothing (both layers) | RA, B0, **R2, R10** |
+| n2 revision not bumped by an options edit | RA, **R3** |
+| n3 caller_id taken from the written row | RA, **A5** |
+| n4 caller-supplied label kept for a signed-in user | RA, B0, **A1** |
+| n5 function-level revision check removed | RA, B0, R2t stays refused with PT409 by the trigger (`pm_decisions_rev`) |
+| n6 trigger-level revision check removed | RA, B0, **R10**, R2t stays refused with PT409 by the function (`pm_answer_decision`) |
+
+R2t (mutant-only): an agent edits an option after the owner's revision 1; the owner answers with revision 1; the unit
+records which layer refused from the error context.
+
+Kept objects each call alters or replaces inside its rolled-back transaction (c1, n1-n6; s0 alters nothing):
+- ALTER TABLE ADD COLUMN: `pm_decisions` (content_rev, answered_content_rev, caller_id), `pm_decision_comments`
+  (caller_id), `pm_decision_events` (content_rev, caller_id).
+- CREATE TRIGGER on those three tables: pm_decisions_caller, pm_decisions_rev, pm_decision_comments_caller,
+  pm_decision_events_attrib.
+- CREATE OR REPLACE of five kept functions: pm_decision_link_open, pm_decision_link_close, pm_decision_json,
+  pm_get_decision_detail, pm_withdraw_decision.
+- DROP FUNCTION pm_answer_decision(uuid, text, text), then CREATE pm_answer_decision(uuid, text, text, bigint).
+- CREATE OR REPLACE of the kept pm_decision_portal_session() (B0): c1, n1, n4, n5, n6 (not n2, n3).
+- Each mutant's own replacement: n1 pm_decision_check_rev; n2 pm_decisions_rev; n3 and n4
+  pm_decision_comments_caller; n5 pm_answer_decision(uuid, text, text, bigint); n6 pm_decisions_rev (all created by
+  this migration inside the same transaction).
+- `fixture-pages-4292r-post.sql` alters only pm_decision_portal_session() (B0) and adds rows; it does not apply the
+  migration.
+
+Before and after every rolled-back call, the answer of `final-check-4292.sql` (read-only) is compared, and s0's
+`added_columns_present` / `answer4_exists` read again.
+
+Writes (undone by the RAISE): the columns, functions and triggers of 20261222120000; 3 fixture items, decisions,
+comments, events, holds, `pm_events` status rows; in c1 and n4 one `internal_roles` row. Not undone: the
+`pm_backlog_items.item_number`, decisions identity and thread sequence advances. Locks held for the call: ACCESS
+EXCLUSIVE on `pm_decisions`, `pm_decision_comments`, `pm_decision_events` (ADD COLUMN, CREATE TRIGGER); ROW
+EXCLUSIVE on the tables the fixture writes.
+
+Committed sitting: `apply-20261222120000.sql` (the migration, whose first statement sets lock_timeout, its post-check,
+its ledger row), then `final-check-4292r.sql`. Rollback: `rollback-20261222120000.sql` (restores the kept bodies and
+the 3-argument answer; refuses while any row holds a revision or a caller id).
+
+`fixture-pages-4292r-post.sql` runs after the committed sitting: it refuses unless 20261222120000 is in the ledger
+and the 4-argument answer exists, replaces the portal-session test inside its transaction, and ends in
+`RAISE EXCEPTION 'D4292-FIXTURE len=% md5=% %'`. It captures every read and write return with content_rev,
+answered_content_rev and caller_id, the PT409 and 22004 refusal objects, an agent edit bumping the revision as seen
+through detail, a comment that does not change it, the internal user's comment and create with the fixed label, and
+the internal user's withdraw and answer refusals.
