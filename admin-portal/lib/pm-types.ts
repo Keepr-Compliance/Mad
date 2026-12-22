@@ -5,7 +5,7 @@
  * and RPC return shapes (20260316_pm_rpcs.sql).
  */
 
-import { DECISION_REVISION_FIELD, type DecisionRevision } from './pm-decision-revision';
+import { DECISION_REVISION_FIELD, type RawDecisionRevision } from './pm-decision-revision';
 
 // ---------------------------------------------------------------------------
 // Enum types (match DB CHECK constraints exactly)
@@ -745,7 +745,7 @@ export interface DecisionLastComment {
 /** pm_decision_json (R:106-126), plus the content revision (migration 20261222120000). */
 export interface PmDecision {
   id: string;
-  [DECISION_REVISION_FIELD]: DecisionRevision;
+  [DECISION_REVISION_FIELD]: RawDecisionRevision;
   decision_number: number;
   title: string;
   context: string;

@@ -177,14 +177,16 @@ export function DecisionOptions({
   }
 
   const shownNotice = notice ?? contentNotice;
+  // A change of content makes an earlier refusal moot: it is hidden until the next attempt.
+  const shownError = contentNotice ? null : error;
   const noticeRef = useRef<HTMLDivElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
   // A notice or refusal takes focus once nothing is in flight.
   useEffect(() => {
     if (busy) return;
-    if (error) errorRef.current?.focus();
+    if (shownError) errorRef.current?.focus();
     else if (shownNotice) noticeRef.current?.focus();
-  }, [busy, shownNotice, error]);
+  }, [busy, shownNotice, shownError]);
 
   const options: DecisionOption[] = decision.options;
 
@@ -388,9 +390,9 @@ export function DecisionOptions({
             <div className="mt-1 text-xs text-gray-400">Required when Other is selected</div>
           </div>
         )}
-        {(error || disabledReason) && (
+        {(shownError || disabledReason) && (
           <div ref={errorRef} role="alert" tabIndex={-1} className={`mt-3 text-sm text-red-600 rounded ${ALERT_FOCUS}`}>
-            {disabledReason ?? error}
+            {disabledReason ?? shownError}
             <Detail text={disabledReason ? disabledDetail : errorDetail} />
           </div>
         )}

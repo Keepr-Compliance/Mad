@@ -48,27 +48,39 @@ export function AgentMark() {
   );
 }
 
+/** Every mark has a branch; a new ActorMark fails type-check here until it has one. */
 export function ActorBadgeFor({ actor, variant = 'byline' }: { actor: ActorDisplay; variant?: 'byline' | 'created' }) {
-  if (actor.mark === 'owner') return <OwnerPill />;
-  if (actor.mark === 'unknown') return <UnknownPill />;
-  if (variant === 'created') {
-    return (
-      <span className="flex items-center gap-2 min-w-0" data-testid="actor-agent">
-        <span className={`${PILL} bg-purple-100 text-purple-800 truncate`} title={actor.label ?? undefined}>
-          {actor.label}
+  switch (actor.mark) {
+    case 'owner':
+      return <OwnerPill />;
+    case 'unknown':
+      return <UnknownPill />;
+    case 'agent':
+      if (variant === 'created') {
+        // The mock's Created-by row: the label inside the purple pill, grey "Agent" after it.
+        return (
+          <>
+            <span data-testid="actor-agent" className={`${PILL} bg-purple-100 text-purple-800`}>
+              {actor.label}
+            </span>
+            <span className="text-xs text-gray-400">Agent</span>
+          </>
+        );
+      }
+      return (
+        <span className="flex items-center gap-2 min-w-0" data-testid="actor-agent">
+          <span className="text-sm font-medium text-gray-900 truncate" title={actor.label ?? undefined}>
+            {actor.label}
+          </span>
+          <span className={`${PILL} bg-purple-100 text-purple-800`}>Agent</span>
         </span>
-        <span className="text-xs text-gray-400">Agent</span>
-      </span>
-    );
+      );
+    default: {
+      const unhandled: never = actor.mark;
+      void unhandled;
+      return <UnknownPill />;
+    }
   }
-  return (
-    <span className="flex items-center gap-2 min-w-0" data-testid="actor-agent">
-      <span className="text-sm font-medium text-gray-900 truncate" title={actor.label ?? undefined}>
-        {actor.label}
-      </span>
-      <span className={`${PILL} bg-purple-100 text-purple-800`}>Agent</span>
-    </span>
-  );
 }
 
 export function ActorBadge({ kind, label, variant = 'byline' }: ActorBadgeProps) {

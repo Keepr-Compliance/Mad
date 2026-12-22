@@ -9,9 +9,11 @@
  * comments use the support ConversationThread requester tint.
  */
 
+import type React from 'react';
 import type { PmDecisionComment, PmDecisionEvent } from '@/lib/pm-types';
 import {
   actorDisplay,
+  type ActorDisplay,
   eventParts,
   eventSymbol,
   UNKNOWN_ACTOR,
@@ -54,8 +56,26 @@ function CommentCard({ comment }: { comment: PmDecisionComment }) {
   );
 }
 
+/** The actor inside an event's text, and the mark after it. Every ActorMark has a branch. */
+function eventActor(actor: ActorDisplay): { name: React.ReactNode; mark: React.ReactNode } {
+  switch (actor.mark) {
+    case 'owner':
+      return { name: <span data-testid="actor-owner">Owner</span>, mark: null };
+    case 'agent':
+      return { name: actor.label, mark: <AgentMark /> };
+    case 'unknown':
+      return { name: UNKNOWN_ACTOR, mark: <UnknownPill /> };
+    default: {
+      const unhandled: never = actor.mark;
+      void unhandled;
+      return { name: UNKNOWN_ACTOR, mark: <UnknownPill /> };
+    }
+  }
+}
+
 function EventPill({ event }: { event: PmDecisionEvent }) {
   const { actor, before, after } = eventParts(event);
+  const shown = eventActor(actor);
   return (
     <div data-testid="decision-event" className="flex items-center justify-center py-1">
       <div className="flex items-center flex-wrap justify-center gap-2 px-3 py-1.5 bg-gray-50 rounded-full text-xs text-gray-500">
@@ -64,17 +84,10 @@ function EventPill({ event }: { event: PmDecisionEvent }) {
         </span>
         <span data-testid="event-text">
           {before}
-          {actor.mark === 'owner' ? (
-            <span data-testid="actor-owner">Owner</span>
-          ) : actor.mark === 'agent' ? (
-            actor.label
-          ) : (
-            UNKNOWN_ACTOR
-          )}
+          {shown.name}
           {after}
         </span>
-        {actor.mark === 'agent' && <AgentMark />}
-        {actor.mark === 'unknown' && <UnknownPill />}
+        {shown.mark}
         <span className="text-gray-400">&middot;</span>
         <span className="text-gray-400">{formatDecisionEventTime(event.created_at)}</span>
       </div>

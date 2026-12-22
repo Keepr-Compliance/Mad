@@ -168,6 +168,16 @@ describe('S4: DecisionOptions handles content changes itself (no page needed)', 
     expect(screen.getByText(/Answered by/)).toBeTruthy();
   });
 
+  it('a content change hides an earlier refusal until the next attempt', () => {
+    const d = fx.detailOpen.decision;
+    const withError = { ...props, error: 'some refusal' };
+    const { rerender } = render(<DecisionOptions decision={d} {...withError} />);
+    expect(screen.getByRole('alert').textContent).toBe('some refusal');
+    rerender(<DecisionOptions decision={detailOpenEdited().decision} {...withError} />);
+    expect(screen.getByRole('status').textContent).toBe(CONTENT_CHANGED_NOTICE);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('unchanged content keeps the pick', () => {
     const d = fx.detailOpen.decision;
     const { rerender } = render(<DecisionOptions decision={d} {...props} />);
@@ -376,11 +386,22 @@ describe('revision: an opaque string, matched on code and text', () => {
     expect(typeof sent).toBe('string');
   });
 
-  it('only a non-empty string counts as a revision', () => {
+  it('a non-empty string or a safe-integer JSON number counts as a revision; an unsafe number does not', () => {
     expect(hasRevision({ [DECISION_REVISION_FIELD]: BIG })).toBe(true);
-    expect(hasRevision({ [DECISION_REVISION_FIELD]: 7 })).toBe(false);
+    expect(hasRevision({ [DECISION_REVISION_FIELD]: 7 })).toBe(true);
+    expect(hasRevision({ [DECISION_REVISION_FIELD]: Number.MAX_SAFE_INTEGER + 2 })).toBe(false);
+    expect(hasRevision({ [DECISION_REVISION_FIELD]: 1.5 })).toBe(false);
     expect(hasRevision({ [DECISION_REVISION_FIELD]: '' })).toBe(false);
     expect(hasRevision({})).toBe(false);
+  });
+
+  it('a revision that arrives as a JSON number (bigint column) is sent as its string', async () => {
+    const numeric = { ...fx.detailOpen, decision: { ...fx.detailOpen.decision, [DECISION_REVISION_FIELD]: 3 } };
+    await openPage({ pm_get_decision_detail: ok(numeric), pm_answer_decision: ok(savedX1) });
+    fireEvent.click(radio(/X1\s*One/));
+    fireEvent.click(confirmButton());
+    await waitFor(() => expect(callNames()).toContain('pm_answer_decision'));
+    expect(rpcState.calls.find((c) => c.fn === 'pm_answer_decision')?.params?.[EXPECTED_REVISION_PARAM]).toBe('3');
   });
 
   it('the stale refusal needs its code and its text', () => {

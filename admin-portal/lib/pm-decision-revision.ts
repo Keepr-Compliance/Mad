@@ -27,20 +27,26 @@ export const STALE_REVISION_CODE = 'P0001';
 export const CONTENT_CHANGED_NOTICE = 'The decision changed, review it again';
 
 /**
- * Opaque. Read from the database as a string, sent back as the same string, never
- * parsed, compared numerically or passed through Number(): a value beyond 2^53
- * must come back unchanged. A JSON number is refused by hasRevision.
+ * Opaque. Held and sent as a string, never parsed, compared numerically or passed
+ * through Number(): a value beyond 2^53 comes back unchanged.
  */
 export type DecisionRevision = string;
 
+/**
+ * What the read RPCs carry. A bigint column reaches the browser as a JSON number
+ * (PostgREST), already rounded by JSON.parse beyond 2^53, so a number is accepted
+ * only when it is a safe integer and is carried on as its string.
+ */
+export type RawDecisionRevision = DecisionRevision | number;
+
 export function decisionRevision(d: Pick<PmDecision, typeof DECISION_REVISION_FIELD>): DecisionRevision {
-  return d[DECISION_REVISION_FIELD];
+  return String(d[DECISION_REVISION_FIELD]);
 }
 
 export function hasRevision(d: unknown): boolean {
   if (!d || typeof d !== 'object') return false;
   const v = (d as Record<string, unknown>)[DECISION_REVISION_FIELD];
-  return typeof v === 'string' && v.length > 0;
+  return (typeof v === 'string' && v.length > 0) || (typeof v === 'number' && Number.isSafeInteger(v));
 }
 
 /** The stale-revision refusal: matched on the SQLSTATE AND the text, defined only here. */
