@@ -112,7 +112,9 @@ without a key is counted once, in `sort_key_null`.
 1. Do not run `next`; the arm is already deleted. Never re-send before step 3.
 2. Wait until no database backend is still running the entry: read `pg_stat_activity` (read-only, outside the sender)
    until no backend's query text contains the entry's marker: 087 `pre4284c`, 090 `pre4271v4a`, 093 `pre4271sw`. The
-   transaction may still be running or committing after the client has given up.
+   transaction may still be running or committing after the client has given up. Each marker is on line 1 of its
+   file, inside the first 900 bytes sent (the test checks every apply from 085 on: marker on line 1, under 900 bytes
+   with the sender's prefix, in no other listed apply file).
 3. Only then read the ledger for that version, and report to the coordinator.
 4. On the coordinator's go: new arm, `state`, then `resolve <seq> applied` if the ledger row is present or
    `resolve <seq> not-applied` if it is absent (the whole body rolled back), with `--read` on that state answer; then

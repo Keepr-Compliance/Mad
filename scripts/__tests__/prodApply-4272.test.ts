@@ -150,6 +150,9 @@ const LAST_LISTED_VERSION = "20261220130000";
 const NEVER_LISTED = [/harness-4284-g2-cold\.sql$/, /\/rollback-[^/]*\.sql$/, /\/readback-after-rollback-[^/]*\.sql$/,
   /\/harness[-_][^/]*$/, /\/two-session\//, /\/quiet-read-[^/]*\.sql$/, /\/backlog-427[56]([-/])/];
 const wrapperVersion = (p: string) => /\/apply-(\d{14})\.sql$/.exec(p)?.[1];
+// Entries 001-084 were sent before the line-1 marker rule and stay byte for byte as sent.
+const FIRST_UNSENT_SEQ = 85;
+const MARKER_MAX_OFFSET = 900;
 
 describe("transaction-control scanner", () => {
   const W = blob(LIST[2].path).toString("utf8");
@@ -237,6 +240,21 @@ describe("RELEASE-LIST.txt", () => {
       expect(required.length).toBeGreaterThan(0);
       expect([f.seq, required.filter((v) => !before.includes(v))]).toEqual([f.seq, []]);
       expect([f.seq, before[before.length - 1]]).toEqual([f.seq, through]);
+    }
+  });
+  test("every apply from entry 085 names a marker on line 1, within the first 900 bytes sent, found in no other listed apply", () => {
+    const applies = LIST.filter((e) => e.kind === "apply");
+    const unsent = applies.filter((e) => e.seq >= FIRST_UNSENT_SEQ);
+    expect(unsent.length).toBeGreaterThan(0);
+    for (const e of unsent) {
+      const file = blob(e.path);
+      const token = /(?:^|\s)marker: ([a-z0-9]+)$/.exec(file.toString("utf8").split("\n")[0])?.[1];
+      expect([e.seq, e.path, token !== undefined]).toEqual([e.seq, e.path, true]);
+      const sent = Buffer.concat([Buffer.from(tool.APPLY_PREFIX, "utf8"), file]);
+      const at = sent.indexOf(token as string);
+      expect([e.seq, token, at >= 0 && at < MARKER_MAX_OFFSET]).toEqual([e.seq, token, true]);
+      const others = applies.filter((o) => o.path !== e.path && blob(o.path).includes(token as string)).map((o) => o.seq);
+      expect([e.seq, token, others]).toEqual([e.seq, token, []]);
     }
   });
   test("every md5 and size is the git blob's", () => {
