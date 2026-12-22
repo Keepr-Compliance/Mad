@@ -334,8 +334,14 @@ describe('the last value is remembered per signed-in user', () => {
     await waitFor(() => expect(screen.getByTestId('v').textContent).toBe('true'));
     cleanup();
     resetRpc({ pm_decision_viewer_is_owner: () => ({ data: null, error: null }) });
-    const { container } = render(<Probe />);
-    expect(container.textContent).toBe('true');
+    const seen: string[] = [];
+    function Recorder() {
+      const v = useViewerIsDecisionOwner();
+      seen.push(String(v));
+      return null;
+    }
+    render(<Recorder />);
+    expect(seen[0]).toBe('true'); // the very first render, before any effect or read
     await waitFor(() => expect(reads()).toBe(1));
   });
 
