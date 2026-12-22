@@ -7,6 +7,12 @@
 
 import { createClient } from '@/lib/supabase/client';
 import { fetchAllPages, type FetchAllResult } from './pm-paging';
+import {
+  DECISION_REVISION_FIELD,
+  EXPECTED_REVISION_PARAM,
+  hasRevision,
+  type DecisionRevision,
+} from './pm-decision-revision';
 import type {
   ItemListParams,
   ItemListResponse,
@@ -1039,17 +1045,21 @@ export async function listItemDecisions(itemId: string): Promise<ItemDecisionsRe
 /**
  * 47. pm_answer_decision -- answer, or change the answer of, a decision.
  * `otherText` is sent only with choice 'other'; an option key never carries text.
+ * `expectedRevision` is the content revision of the decision as it was displayed
+ * when the owner picked; the database refuses the answer if the content changed.
  */
 export async function answerDecision(
   decisionId: string,
   choice: string,
-  otherText: string | null
+  otherText: string | null,
+  expectedRevision: DecisionRevision
 ): Promise<DecisionAnswerResult> {
   const supabase = createClient();
   const { data, error } = await supabase.rpc('pm_answer_decision', {
     p_decision_id: decisionId,
     p_choice: choice,
     p_other_text: choice === 'other' ? otherText : null,
+    [EXPECTED_REVISION_PARAM]: expectedRevision,
   });
   if (error) throw error;
   return validateDecision(data, 'pm_answer_decision') as DecisionAnswerResult;
@@ -1137,6 +1147,9 @@ function validateDecisionDetailResponse(data: unknown): DecisionDetailResponse {
     throw new Error('Invalid response from pm_get_decision_detail: not an object');
   }
   validateDecision(d.decision, 'pm_get_decision_detail');
+  if (!hasRevision(d.decision)) {
+    throw new Error(`Invalid response from pm_get_decision_detail: missing ${DECISION_REVISION_FIELD}`);
+  }
   if (!Array.isArray(d.comments) || !Array.isArray(d.events) || !Array.isArray(d.related)) {
     throw new Error('Invalid response from pm_get_decision_detail: comments, events or related is not an array');
   }

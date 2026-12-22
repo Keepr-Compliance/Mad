@@ -4,12 +4,14 @@
  * BACKLOG-4292: DecisionOptions. Other needs a text before Confirm is enabled; an
  * option key never carries the Other text; "Change answer" re-enables the options
  * with the previous pick selected; a withdrawn decision has nothing to answer.
- * Decisions transcribed from the fixture capture (fixtures.ts).
+ * Confirm sends the content revision of the decision it was rendered with, also
+ * after "Change answer". Decisions transcribed from the fixture capture, with the
+ * DERIVED revision from revisionFixtures.ts.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DecisionOptions, canConfirm } from '@/app/dashboard/pm/decisions/components/DecisionOptions';
-import { fx } from './fixtures';
+import { fx, rev } from './revisionFixtures';
 
 afterEach(() => cleanup());
 
@@ -45,7 +47,7 @@ describe('DecisionOptions (BACKLOG-4292)', () => {
     fireEvent.click(screen.getByRole('button', { name: /^\+\s*Other/ }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Your answer' }), { target: { value: '  Free text answer.  ' } });
     fireEvent.click(confirmButton());
-    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith('other', 'Free text answer.'));
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith('other', 'Free text answer.', rev(3)));
   });
 
   it('typing an Other text, then picking an option, confirms the option with no text', async () => {
@@ -54,7 +56,7 @@ describe('DecisionOptions (BACKLOG-4292)', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Your answer' }), { target: { value: 'typed first' } });
     fireEvent.click(screen.getByRole('button', { name: /X2\s*Two/ }));
     fireEvent.click(confirmButton());
-    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith('X2', null));
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith('X2', null, rev(3)));
   });
 
   it('answered: read-only until Change answer, which preselects the previous pick', async () => {
@@ -67,7 +69,7 @@ describe('DecisionOptions (BACKLOG-4292)', () => {
     expect(screen.getByRole('button', { name: /^\+\s*Other/ }).getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: /^A\s*First/ }));
     fireEvent.click(confirmButton());
-    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith('A', null));
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith('A', null, rev(1)));
   });
 
   it('withdrawn: nothing to answer', () => {

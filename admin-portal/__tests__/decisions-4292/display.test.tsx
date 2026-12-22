@@ -11,7 +11,8 @@ import { ActorBadge } from '@/app/dashboard/pm/decisions/components/ActorBadge';
 import { DecisionThread, buildDecisionThread } from '@/app/dashboard/pm/decisions/components/DecisionThread';
 import { actorDisplay, errorMessage, userName, UNKNOWN_USER } from '@/lib/pm-decision-display';
 import type { PmDecisionComment } from '@/lib/pm-types';
-import { FX, fx, id } from './fixtures';
+import { FX, id } from './fixtures';
+import { fx } from './revisionFixtures';
 
 afterEach(() => cleanup());
 

@@ -13,6 +13,10 @@
  * - withdrawn: read-only, nothing to answer.
  *
  * Refusals come back from the database as text and are shown as returned.
+ *
+ * Confirm sends the content revision of the decision this component was rendered
+ * with. The parent keys this component on the content (and a reset token), so new
+ * content always starts from a cleared pick.
  */
 
 import { useState } from 'react';
@@ -20,6 +24,7 @@ import { Check, Pencil } from 'lucide-react';
 import { Button } from '@keepr/design-system';
 import type { DecisionOption, PmDecision } from '@/lib/pm-types';
 import { answeredByOwner, formatDecisionTimestamp } from '@/lib/pm-decision-display';
+import { decisionRevision, type DecisionRevision } from '@/lib/pm-decision-revision';
 
 const PILL = 'inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium';
 const INPUT =
@@ -29,13 +34,15 @@ export const OTHER_KEY = 'other';
 
 interface DecisionOptionsProps {
   decision: PmDecision;
-  /** Resolves true when the answer was saved. */
-  onConfirm: (choice: string, otherText: string | null) => Promise<boolean>;
+  /** Resolves true when the answer was saved. `revision` is the displayed content revision. */
+  onConfirm: (choice: string, otherText: string | null, revision: DecisionRevision) => Promise<boolean>;
   busy: boolean;
   /** The database's refusal or error text for the last attempt, as returned. */
   error: string | null;
   /** When set, the controls stay disabled and this reason is shown. */
   disabledReason: string | null;
+  /** The content changed since it was displayed (shown above the options). */
+  notice?: string | null;
 }
 
 interface OptionButtonProps {
@@ -90,7 +97,8 @@ export function canConfirm(choice: string | null, otherText: string): boolean {
   return true;
 }
 
-export function DecisionOptions({ decision, onConfirm, busy, error, disabledReason }: DecisionOptionsProps) {
+export function DecisionOptions({ decision, onConfirm, busy, error, disabledReason, notice = null }: DecisionOptionsProps) {
+  const displayedRevision = decisionRevision(decision);
   const answered = decision.status === 'answered';
   const [editing, setEditing] = useState(false);
   const [choice, setChoice] = useState<string | null>(answered ? decision.answer_choice : null);
@@ -140,6 +148,11 @@ export function DecisionOptions({ decision, onConfirm, busy, error, disabledReas
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-sm font-medium text-gray-700">Answer</h3>
           </div>
+          {notice && (
+            <div role="status" className="bg-amber-50 border border-amber-200 rounded-md px-3 py-2 text-sm text-amber-800 mb-3">
+              {notice}
+            </div>
+          )}
           <div className="bg-green-50 border border-green-200 rounded-md px-3 py-2 text-sm text-green-800 mb-3 flex items-center gap-2">
             <Check className="h-4 w-4 shrink-0" />
             <span>
@@ -205,7 +218,7 @@ export function DecisionOptions({ decision, onConfirm, busy, error, disabledReas
 
   async function handleConfirm() {
     if (!choice || !canConfirm(choice, otherText)) return;
-    const saved = await onConfirm(choice, choice === OTHER_KEY ? otherText.trim() : null);
+    const saved = await onConfirm(choice, choice === OTHER_KEY ? otherText.trim() : null, displayedRevision);
     if (saved) setEditing(false);
   }
 
@@ -216,6 +229,11 @@ export function DecisionOptions({ decision, onConfirm, busy, error, disabledReas
           <h3 className="text-sm font-medium text-gray-700">Your answer</h3>
           <span className="text-xs text-gray-400">Pick one, then confirm</span>
         </div>
+        {notice && (
+          <div role="status" className="bg-amber-50 border border-amber-200 rounded-md px-3 py-2 text-sm text-amber-800 mb-3">
+            {notice}
+          </div>
+        )}
         <div className="space-y-2" role="group" aria-label="Options">
           {options.map((o) => (
             <OptionButton

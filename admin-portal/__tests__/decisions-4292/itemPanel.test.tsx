@@ -10,7 +10,8 @@ import React from 'react';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fail, ok, resetRpc, rpcState, stubClient } from './rpcStub';
-import { FX, derivedItemWithOpen, id } from './fixtures';
+import { FX, id } from './fixtures';
+import { derivedItemWithOpen } from './revisionFixtures';
 
 vi.mock('@/lib/supabase/client', () => ({ createClient: () => stubClient() }));
 vi.mock('next/link', () => ({

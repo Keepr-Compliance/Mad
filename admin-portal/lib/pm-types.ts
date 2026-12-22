@@ -5,6 +5,8 @@
  * and RPC return shapes (20260316_pm_rpcs.sql).
  */
 
+import { DECISION_REVISION_FIELD, type DecisionRevision } from './pm-decision-revision';
+
 // ---------------------------------------------------------------------------
 // Enum types (match DB CHECK constraints exactly)
 // ---------------------------------------------------------------------------
@@ -677,6 +679,7 @@ export interface BulkUpdateFields {
 
 // ---------------------------------------------------------------------------
 // Decisions (BACKLOG-4292)
+// The content revision's field name lives in lib/pm-decision-revision.ts.
 //
 // Transcribed from supabase/migrations/20261222110000_backlog_4292_decisions_rpcs.sql
 // (R:n) and 20261222100000_backlog_4292_decisions_tables.sql (T:n). Field names,
@@ -738,9 +741,10 @@ export interface DecisionLastComment {
   created_at: string;
 }
 
-/** pm_decision_json (R:106-126). */
+/** pm_decision_json (R:106-126), plus the content revision (migration 20261222120000). */
 export interface PmDecision {
   id: string;
+  [DECISION_REVISION_FIELD]: DecisionRevision;
   decision_number: number;
   title: string;
   context: string;

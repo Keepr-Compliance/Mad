@@ -8,16 +8,9 @@
  * every real uuid maps to one generated id(n), the same real id always to the same n.
  * Not edited by hand; regenerate from the answer file.
  *
- * Shapes the capture does not contain are at the bottom, each marked DERIVED.
+ * Shapes the capture does not contain are at the bottom, each marked DERIVED; the
+ * content revision (migration 20261222120000) is added in revisionFixtures.ts.
  */
-
-import type {
-  DecisionAnswerResult,
-  DecisionCommentResult,
-  DecisionDetailResponse,
-  ItemDecisionsResponse,
-  PmDecision,
-} from '@/lib/pm-types';
 
 /** Generated stand-in ids (no literal uuid in the repo). */
 export const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -1309,33 +1302,6 @@ export const FX = {
 
 /** PostgREST error body as supabase-js returns it: a plain object, not an Error. */
 export type RpcError = { code: string; message: string; details: string | null; hint: string | null };
-
-export const fx = {
-  createRet: FX.create_ret as PmDecision,
-  answerRet: FX.answer_ret as DecisionAnswerResult,
-  answerSameRet: FX.answer_same_ret as DecisionAnswerResult,
-  answerChangeRet: FX.answer_change_ret as DecisionAnswerResult,
-  withdrawRet: FX.withdraw_ret as PmDecision,
-  commentAgent: FX.comment_ret_agent as DecisionCommentResult,
-  commentOwner: FX.comment_ret_owner as DecisionCommentResult,
-  commentNonOwner: FX.comment_ret_non_owner as DecisionCommentResult,
-  detailAnswered: FX.detail_d1 as DecisionDetailResponse,
-  detailWithdrawn: FX.detail_d2 as DecisionDetailResponse,
-  detailOpen: FX.detail_d3 as DecisionDetailResponse,
-  itemA: FX.item_a as ItemDecisionsResponse,
-  itemEmpty: FX.item_empty as ItemDecisionsResponse,
-};
-
-/**
- * DERIVED (not in the capture): an item with one OPEN decision, as
- * pm_list_item_decisions returns it. Built from the captured item_empty envelope
- * (R:237-240) with the captured open decision detail_d3.decision in it and
- * open = 1 (R:240 counts status 'open').
- */
-export const derivedItemWithOpen: ItemDecisionsResponse = {
-  open: 1,
-  decisions: [FX.detail_d3.decision as PmDecision, ...(FX.item_a.decisions as PmDecision[])],
-};
 
 /**
  * DERIVED: PostgREST "function not found" body (code PGRST202), shape from the

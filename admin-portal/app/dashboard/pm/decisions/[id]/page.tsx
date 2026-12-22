@@ -10,7 +10,7 @@
  * Every read and write goes through the signed-in browser client (lib/pm-queries).
  */
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, CircleHelp } from 'lucide-react';
@@ -25,6 +25,7 @@ import {
   itemRef,
   userName,
 } from '@/lib/pm-decision-display';
+import { contentSignature } from '@/lib/pm-decision-revision';
 import { TaskStatusBadge } from '../../components/TaskStatusBadge';
 import { TaskCommentComposer } from '../../components/TaskCommentComposer';
 import { DecisionStatusBadge } from '../components/DecisionStatusBadge';
@@ -113,10 +114,33 @@ function DecisionDetailContent() {
 
   const actions = useDecisionActions(decisionId, loadDetail);
 
+  // A refetch that brings different content than the owner was looking at clears
+  // the pending pick and shows a notice. An answer of the page's own changes the
+  // answer state, not the content, so it does not count.
+  const seen = useRef<{ id: string; content: string; answerState: string } | null>(null);
+  const { flagContentChanged } = actions;
+  useEffect(() => {
+    const d = detail?.decision;
+    if (!d) return;
+    const content = contentSignature(d);
+    const answerState = JSON.stringify([d.status, d.answer_choice, d.answer_text]);
+    const prev = seen.current;
+    seen.current = { id: d.id, content, answerState };
+    if (!prev || prev.id !== d.id || prev.content === content) return;
+    const before = JSON.parse(prev.content) as unknown[];
+    const after = JSON.parse(content) as unknown[];
+    const textChanged = JSON.stringify(before.slice(1)) !== JSON.stringify(after.slice(1));
+    if (textChanged || prev.answerState === answerState) flagContentChanged();
+  }, [detail, flagContentChanged]);
+
+  // Keyed on the content (and the reset token): new content always starts from a
+  // cleared pick and an empty Other text.
   const optionsKey = useMemo(() => {
     const d = detail?.decision;
-    return d ? `${d.id}:${d.status}:${d.answer_choice ?? ''}:${d.answer_text ?? ''}` : 'none';
-  }, [detail]);
+    return d
+      ? `${d.id}:${d.status}:${d.answer_choice ?? ''}:${d.answer_text ?? ''}:${contentSignature(d)}:${actions.resetToken}`
+      : 'none';
+  }, [detail, actions.resetToken]);
 
   if (loading) return <LoadingSkeleton />;
 
@@ -189,6 +213,7 @@ function DecisionDetailContent() {
             busy={actions.busy}
             error={actions.error}
             disabledReason={actions.disabledReason}
+            notice={actions.notice}
           />
 
           <div>
