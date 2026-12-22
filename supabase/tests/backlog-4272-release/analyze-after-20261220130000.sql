@@ -1,4 +1,4 @@
--- analyze-after-20261220130000.sql  (BACKLOG-4272 release list, entry 103; kind apply)
+-- analyze-after-20261220130000.sql  (BACKLOG-4272 release list, sitting B; kind apply) marker: analyze4271x3
 -- The statement the 20261220130000 migration header names for after its commit, in its own transaction so that it
 -- does not lengthen that migration's ACCESS EXCLUSIVE window on cloud_message_links: fresh planner statistics for
 -- the table whose every row 20261220120000 updated and on which 20261220130000 built cloud_message_links_deal_sort_idx.
