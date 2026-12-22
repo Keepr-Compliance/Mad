@@ -4,11 +4,10 @@ Rolled-back calls for the hosted test database (keepr-test). They measure, at pr
 
 - how long `20261220130000` (link sort key NOT NULL, index, list reader) holds ACCESS EXCLUSIVE on
   `public.cloud_message_links`;
-- how long `20261220120000` (the sort key backfill) runs as one request, with its WAL and the bloat it leaves. On
-  production that apply (list entry 097) would be the longest request ever sent through the Management API query
-  endpoint, and it has never been measured at this size.
+- how long `20261220120000` (the sort key backfill) runs as one request, with its WAL and the bloat it leaves.
 
-Nothing is sent by the generator. The main session sends the calls one at a time.
+Nothing is sent by the generator. The main session sends the calls one at a time. These call files are sent by hand to
+the hosted test database only and are never sent to production.
 
 ```
 python3 -I probe_idx.py                      write the six call files
@@ -25,6 +24,23 @@ the md5 of every `.sql` file in this folder, because the folder is listed in `ro
 
 **The SQL has never run anywhere.** No database was used to build this kit. s0 is its first execution, and every
 expected time below is an estimate.
+
+## Results
+
+| Call | File md5 (first 8) | Outcome | Record |
+|---|---|---|---|
+| s0 | 219b06e8 | OK | pm_comments row f6b1eef0 |
+| m1 | b43a23c7 | measured | pm_comments row f6b1eef0 |
+| m2 | 4b12a2c2 | measured | pm_comments row f6b1eef0 |
+| b1 | 568ca2ba | measured | pm_comments row f6b1eef0 |
+| b2 | 4793d5f1 | measured | pm_comments row f6b1eef0 |
+| c1 | 7b0bff77 | measured | pm_comments row 53941eb0 (30,000 chunk: not under 6 s; index flag traced) |
+| c2 | b9713ca7 | measured | pm_comments row 86ff11de (7,500: not under 6 s) |
+| c3 | 99a98a2a | measured | pm_comments row 30a701f6 (statement shapes; the judge's WINNER line is not relied on) |
+| c4 | 60ee549b | measured | pm_comments row 9727f563 (7,500 x4: chunks 1 and 4 not under 6 s) |
+| c5 | 870885ca | PASS | pm_comments row 90b85b5b (2,500 x4) |
+
+Closing row: pm_comments row b6e87d25.
 
 ## The test database's state
 
@@ -316,8 +332,7 @@ the CACHE line, the FIXED PART lines and the WINNER line.
   runs skipped.
 
 Limits: shape (c) still reads every link once to find its start (a seq scan, not a pkey walk); with no carried state and no
-extra object, the first NULL cannot be found without reading the filled rows. Production's last request is 3,386 links;
-shape (c) takes `LIMIT 7500` from its start, so it fills them, but c3 never runs that case. The zero-NULL check of the
+extra object, the first NULL cannot be found without reading the filled rows. The zero-NULL check of the
 last request is not in the runs (c2: 75.4 ms).
 
 ### c3 judge change (ruling 8ef4086d item 2)
@@ -429,7 +444,7 @@ BACKFILL ESTIMATE (20261220120000, the DO block's three statements) at 153,386 l
   - The x1.2-x2.0 band is the SR's: heap shape, cold reads of about 49 MB of links and 23 MB of messages on a
     small-tier disk.
 - **120000 request seconds**: the backfill calls' three statements, extrapolated from 60,000 to 153,386 with the exponent
-  of the two sizes (at least linear). **This is the number that decides whether entry 097 must be split.** Add the
+  of the two sizes (at least linear). Add the
   ledger INSERT and the COMMIT flush of the reported WAL, and read the band for cold pages.
 
 ### VACUUM between 097 and 101?
