@@ -47,11 +47,20 @@ TEST_MARKER = '53a385187695375e2e8695625a20a77a'    # backlog-4271-sw/gen.py TES
 
 md5 = lambda s: hashlib.md5(s.encode('utf-8')).hexdigest()
 
-CALLS = ['s0', 'm1', 'm2', 'b1', 'b2']
+CALLS = ['s0', 'm1', 'm2', 'b1', 'b2', 'c1']
 PATHS = {'s0': f'{REL}/probe-idx-s0-structure.sql', 'm1': f'{REL}/probe-idx-m1-small.sql', 'm2': f'{REL}/probe-idx-m2-production.sql',
-         'b1': f'{REL}/probe-idx-b1-backfill-30k.sql', 'b2': f'{REL}/probe-idx-b2-backfill-60k.sql'}
-EXPECTED_S = {'s0': '2 to 6', 'm1': '4 to 12', 'm2': '6 to 18', 'b1': '5 to 12', 'b2': '9 to 22'}
+         'b1': f'{REL}/probe-idx-b1-backfill-30k.sql', 'b2': f'{REL}/probe-idx-b2-backfill-60k.sql', 'c1': f'{REL}/probe-idx-c1-chunk-100k.sql'}
+EXPECTED_S = {'s0': '2 to 6', 'm1': '4 to 12', 'm2': '6 to 18', 'b1': '5 to 12', 'b2': '9 to 22', 'c1': '14 to 24'}
 BACKFILL_CALLS = ('b1', 'b2')
+CHUNK_CALLS = ('c1',)       # one NULL-only chunk of the split 20261220120000 inside a larger copy, and the index-flag trace
+FIXTURE_CALLS = BACKFILL_CALLS + CHUNK_CALLS   # copies at fillfactor 84 with production's five link indexes
+C1_LINKS = 100000           # c1: links in the copy (a 153,386 copy with five link indexes does not fit the 246 MiB guard)
+C1_NULL = 30000             # c1: links planted with sort_at NULL (the largest ids: the state the last chunk meets)
+C1_LINKIDX_BPR = 145        # c1 size guard: bytes per link of the five link indexes (b2 measured 140)
+C1_CHUNK_BPR = 405          # c1 size guard: bytes per chunk link the UPDATE adds (b1 measured 401 at 19% HOT)
+C1_US = 100                 # c1 time guard: microseconds per link for everything after the growth
+C1_LIMIT_MS = 30000         # c1: a grow step or the chunk runs only if the call is predicted to stay under this
+SIX_S = 6.0                 # ruling 24f3f652: a request's high end must stay under 6 s (uploads fail after 8 s on a locked row)
 FILLFACTOR = 84            # backfill copies: 26 links a page, about production's 5,966 pages at 153,386 (25.7 a page)
 PROD_LINK_PAGES = 5966     # production links heap pages (card / SR row 1e95cb8d)
 PROD_MWM = '32MB'          # production maintenance_work_mem; max_parallel_maintenance_workers 1 (card): a serial build
@@ -70,8 +79,9 @@ STAGES = {
     # 20261220120000's backfill: 153,386 does not fit (about 1,140 bytes a link with the UPDATE and the indexes); its own calls
     'b1': [('bf30k', '30000', False)],
     'b2': [('bf60k', '60000', False)],
+    'c1': [('c1-100k', str(C1_LINKS), False)],
 }
-REAL_RUN = {'s0': True, 'm1': True, 'm2': False, 'b1': False, 'b2': False}
+REAL_RUN = {'s0': True, 'm1': True, 'm2': False, 'b1': False, 'b2': False, 'c1': False}
 CHUNK = 25000              # synthetic links added per grow step (one guard decision each)
 CAP_BYTES = 250 * 1048576  # the hard limit on the database size
 MARGIN_BYTES = 4 * 1048576
@@ -204,6 +214,27 @@ def bf_copy(tag):
     return rename(s, [(REAL_L, COPY_L)] + ([(REAL_M, COPY_M)] if tag != 'bq1' else []))
 
 
+# the chunk statement proposed for the split entry 097 (lane row b4d463eb, granted fa593279): NULL-only, at most 30,000
+# links by id, re-runnable; the copy runs it with only the table names changed (links twice, messages once)
+CHUNK_SQL = ('UPDATE public.cloud_message_links l SET sort_at = coalesce(m.sent_at, m.received_at, m.created_at)\n'
+             '  FROM public.cloud_messages m\n'
+             ' WHERE m.id = l.cloud_message_id\n'
+             f'   AND l.id IN (SELECT id FROM public.cloud_message_links WHERE sort_at IS NULL ORDER BY id LIMIT {C1_NULL})\n'
+             '   AND l.sort_at IS NULL;\n')
+CHUNK_NAMES = [(REAL_L, COPY_L, 2), (REAL_M, COPY_M, 1)]
+
+
+def rename_n(text, pairs, reverse=False):
+    for a, b, n in pairs:
+        a, b = (b, a) if reverse else (a, b)
+        assert text.count(a) == n, (a, text.count(a), n)
+        text = text.replace(a, b)
+    return text
+
+
+CHUNK_COPY = rename_n(CHUNK_SQL, CHUNK_NAMES)
+
+
 # the pre-check's lines that record the reader's settings for the post-check (run before the lock, as in 130000)
 META = MIG[MIG.index("  SELECT jsonb_build_object('proconfig'"):MIG.index("PERFORM set_config('keepr.m20261220130000_pre', meta::text, true);\n")
            + len("PERFORM set_config('keepr.m20261220130000_pre', meta::text, true);\n")]
@@ -288,7 +319,7 @@ def manifest(call):
                 m[f'm{i}'] = ('mig', c)
         m['rrc'] = ('recount_real', RECOUNT)
         m['rrq'] = ('reader_real', READER_Q)
-    if call in BACKFILL_CALLS:
+    if call in FIXTURE_CALLS:
         m['cc1'] = ('probe', f'CREATE TABLE {COPY_L} (LIKE {REAL_L} INCLUDING DEFAULTS) WITH (fillfactor = {FILLFACTOR})')
         m['cbn'] = ('probe', f'ALTER TABLE {COPY_L} ALTER COLUMN sort_at DROP NOT NULL')
         # the indexes production's links table has before 130000 (20261203100000:125-132; none on sort_at), so the
@@ -299,7 +330,11 @@ def manifest(call):
         m['cbi4'] = ('probe', f'CREATE INDEX idxprobe4271_links_owner_idx ON {COPY_L} (owner_user_id)')
         m['cbi5'] = ('probe', f'CREATE INDEX idxprobe4271_links_removed_idx ON {COPY_L} (removed_at) WHERE removed_at IS NOT NULL')
         for k in BF_SRC:
-            m[k] = ('backfill', bf_copy(k))
+            if call in BACKFILL_CALLS or k != 'bq2':
+                m[k] = ('backfill', bf_copy(k))
+        if call in CHUNK_CALLS:
+            m['cq'] = ('chunk', CHUNK_COPY)
+            m['cpi'] = ('copy', COPY_TEXT['index'])     # the sort index on the copy before its chunk (the plain state)
     else:
         m['cc1'] = ('probe', f'CREATE TABLE {COPY_L} (LIKE {REAL_L} INCLUDING DEFAULTS)')
     m['cc2'] = ('probe', f'CREATE TABLE {COPY_M} (LIKE {REAL_M} INCLUDING DEFAULTS)')
@@ -344,8 +379,14 @@ def hash01(expr):
     return f"(('x' || substr(md5({expr}), 1, 8))::bit(32)::bigint::float8 / 4294967296.0)"
 
 
-def grow_sql(null_sort=False):
-    """add x_k synthetic links (numbers x_syn+1 .. x_syn+x_k) and the messages they need; hash order"""
+def grow_sql(null_sort=False, chunk=False):
+    """add x_k synthetic links (numbers x_syn+1 .. x_syn+x_k) and the messages they need; hash order. chunk: sort_at NULL
+    for the links whose id is at or above x_thr (the C1_NULL largest ids), the message's key for the others"""
+    key = 'coalesce(m.sent_at, m.received_at, m.created_at)'
+    sort_expr = (f"CASE WHEN md5('fx4271idx:l:' || c.j)::uuid >= x_thr THEN NULL::timestamptz ELSE {key} END" if chunk
+                 else 'NULL::timestamptz' if null_sort else key)
+    sort_note = (f'NULL for the {C1_NULL:,} largest ids (the links the last chunk meets), else its message\'s key' if chunk
+                 else 'NULL, as a link written before 20261220110000' if null_sort else "is its message's key, as the writer sets it")
     wb = lambda p: f"(width_bucket({hash01(chr(39) + 'fx4271idx:d:' + chr(39) + ' || a.g || ' + chr(39) + ':' + p + chr(39))}, {thresholds()}) + 1)"
     msgs = f"""      IF x_need > x_gm THEN
         -- messages x_gm+1 .. x_need: times over three years before 2026-12-01, squared toward the recent end; one in five
@@ -367,14 +408,14 @@ def grow_sql(null_sort=False):
 """
     links = f"""      -- links: link j belongs to message (j - 1) * 5 / 13 + 1 (2.6 links per message, as production's 153,386 / 59,327);
       -- its deal is the weighted pick of its message and position, moved past a sibling's deal (never two links of one
-      -- message to one deal); sort_at {'NULL, as a link written before 20261220110000' if null_sort else "is its message's key, as the writer sets it"}; one in 7,500 removed; hash order
+      -- message to one deal); sort_at {sort_note}; one in 7,500 removed; hash order
       INSERT INTO {COPY_L} (id, owner_user_id, cloud_message_id, cloud_deal_id, local_link_id, link_source, link_confidence,
                               match_reason, linked_at, link_origin, link_state, hidden_from_export, content_hash, version, origin,
                               created_at, updated_at, removed_at, sort_at)
       SELECT md5('fx4271idx:l:' || c.j)::uuid, m.owner_user_id, m.id, md5('fx4271idx:deal:' || CASE c.pos WHEN 0 THEN c.d0 WHEN 1 THEN c.d1 ELSE c.d2 END)::uuid,
              'fx4271idx-l-' || c.j, 'auto', 0.9, 'address', m.created_at, 'link', CASE WHEN c.j % 20 = 0 THEN 'needs_review' ELSE 'linked' END, false,
              md5('fx4271idx:a:' || c.j) || md5('fx4271idx:b:' || c.j), 1, 'desktop', m.created_at, m.created_at,
-             CASE WHEN c.j % 7500 = 0 THEN m.created_at END, {'NULL::timestamptz' if null_sort else 'coalesce(m.sent_at, m.received_at, m.created_at)'}
+             CASE WHEN c.j % 7500 = 0 THEN m.created_at END, {sort_expr}
         FROM (SELECT b.j, b.g, b.pos, b.d0, b.d1,
                      CASE WHEN (CASE WHEN b.b2 IN (b.d0, b.d1) THEN b.b2 % 21 + 1 ELSE b.b2 END) IN (b.d0, b.d1)
                           THEN (CASE WHEN b.b2 IN (b.d0, b.d1) THEN b.b2 % 21 + 1 ELSE b.b2 END) % 21 + 1
@@ -528,20 +569,31 @@ def window_sql(call):
 
 
 def grow_loop(call, target, bf):
-    msgs, links = grow_sql(null_sort=bf)
-    extra_b = f' + (x_nl + x_k) * {BF_BPR}' if bf else ''
-    extra_ms = f' + (x_nl + x_k) * {BF_US} / 1000.0' if bf else ''
+    ck = call in CHUNK_CALLS
+    msgs, links = grow_sql(null_sort=bf, chunk=ck)
+    if ck:
+        # c1: the five link indexes and two sort indexes on every link, plus the chunk's growth; everything after the
+        # growth at C1_US a link
+        pred_b = f'x_db + x_k * x_bpl + (x_nl + x_k) * {C1_LINKIDX_BPR + 2 * IDX_BPR} + {C1_NULL * C1_CHUNK_BPR}'
+        pred_ms = f'x_k * x_upl / 1000.0 + (x_nl + x_k) * {C1_US} / 1000.0'
+        limit = C1_LIMIT_MS
+    else:
+        extra_b = f' + (x_nl + x_k) * {BF_BPR}' if bf else ''
+        extra_ms = f' + (x_nl + x_k) * {BF_US} / 1000.0' if bf else ''
+        pred_b = f'x_db + x_k * x_bpl + (x_nl + x_k) * {IDX_BPR}{extra_b}'
+        pred_ms = (f'x_k * x_upl / 1000.0 + coalesce(x_prev_ms * power((x_nl + x_k)::numeric / greatest(x_prev_n, 1), {EXPONENT_GUARD}),\n'
+                   f'                                                      (x_nl + x_k) * {WIN_US} / 1000.0 + 300){extra_ms}')
+        limit = LIMIT_MS
     return f"""    WHILE x_nl < {target} LOOP
       x_k := least({CHUNK}, {target} - x_nl);
       x_db := pg_catalog.pg_database_size(current_database());
-      x_pred_b := x_db + x_k * x_bpl + (x_nl + x_k) * {IDX_BPR}{extra_b};
-      x_pred_ms := x_k * x_upl / 1000.0 + coalesce(x_prev_ms * power((x_nl + x_k)::numeric / greatest(x_prev_n, 1), {EXPONENT_GUARD}),
-                                                      (x_nl + x_k) * {WIN_US} / 1000.0 + 300){extra_ms};
+      x_pred_b := {pred_b};
+      x_pred_ms := {pred_ms};
       IF x_pred_b > {CAP_BYTES - MARGIN_BYTES} THEN
         x_g := x_g || jsonb_build_object('stop', 'size', 'at', x_nl, 'db_bytes', x_db, 'pred_bytes', round(x_pred_b));
         EXIT;
       END IF;
-      IF extract(epoch FROM (clock_timestamp() - x_started)) * 1000 + x_pred_ms + {RESERVE_MS} > {LIMIT_MS} THEN
+      IF extract(epoch FROM (clock_timestamp() - x_started)) * 1000 + x_pred_ms + {RESERVE_MS} > {limit} THEN
         x_g := x_g || jsonb_build_object('stop', 'time', 'at', x_nl, 'pred_ms', round(x_pred_ms));
         EXIT;
       END IF;
@@ -606,7 +658,122 @@ def backfill_sql(call):
 """
 
 
+IDX_FLAGS = (f"(SELECT jsonb_build_object('indcheckxmin', x.indcheckxmin, 'indisvalid', x.indisvalid, 'indisready', x.indisready, "
+             f"'indislive', x.indislive, 'pg_index_xmin', x.xmin::text, 'xact', pg_catalog.pg_current_xact_id_if_assigned()::text) "
+             f"FROM pg_catalog.pg_index x WHERE x.indexrelid = pg_catalog.to_regclass('public.{COPY_IDX}'))")
+
+
+def chunk_stage_sql(call, label, target):
+    """c1: the copy grown with the C1_NULL largest ids NULL; production's five link indexes; the plain state (sort index
+    built on the INSERT-filled copy, its pg_index flags, the reader's page 1, the index dropped); the chunk statement and
+    the zero-NULL check (20261220120000 lines 46-49), timed; then the 130000 window, the flags again, and the reader's
+    page 1 before and after ANALYZE of the copies"""
+    rd = lambda key, ind: (f"{ind}EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ' || x_rq INTO x_pt;\n{ind}x_plan := x_pt::jsonb;\n"
+                           f"{ind}x_s := x_s || jsonb_build_object('{key}', {plan_summary('x_plan')});\n")
+    return f"""    -- ---------------------------------------------------------------- stage {label}: the copy grown to {target} links, the {C1_NULL:,} largest ids with sort_at NULL;
+    -- the plain state traced; one chunk of the split 20261220120000; the 130000 window and the trace again
+    x_s := jsonb_build_object('label', '{label}', 'repeat', false); x_g := '[]'; x_a := clock_timestamp();
+    SELECT min(t.id) INTO x_thr FROM (SELECT md5('fx4271idx:l:' || gs.j)::uuid AS id FROM generate_series(1, {target}) AS gs(j) ORDER BY 1 DESC LIMIT {C1_NULL}) t;
+{grow_loop(call, target, False)}    x_s := x_s || jsonb_build_object('grow', x_g, 'grow_ms', {ms('x_a')}, 'links', x_nl, 'synthetic_links', x_syn, 'synthetic_messages', x_gm);
+    -- production's link indexes before 130000, built on the copy, and ANALYZE (part of the fixture)
+    x_t := clock_timestamp();
+    EXECUTE {lit(call, 'cbi1')};
+    EXECUTE {lit(call, 'cbi2')};
+    EXECUTE {lit(call, 'cbi3')};
+    EXECUTE {lit(call, 'cbi4')};
+    EXECUTE {lit(call, 'cbi5')};
+    x_s := x_s || jsonb_build_object('link_indexes_ms', {ms('x_t')});
+    x_t := clock_timestamp();
+    EXECUTE {lit(call, 'can')};
+    EXECUTE {lit(call, 'cam')};
+    x_s := x_s || jsonb_build_object('analyze_before_ms', {ms('x_t')});
+    -- the plain state: the sort index on the INSERT-filled copy (no row of it updated), its flags, the reader's page 1
+    SELECT l.cloud_deal_id INTO x_deal FROM {COPY_L} l WHERE l.owner_user_id = {SYN_OWNER} AND l.removed_at IS NULL
+     GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1;
+    x_rq := replace(replace({lit(call, 'crq')}, '{{{{DEAL}}}}', quote_literal(x_deal) || '::uuid'), '{{{{UID}}}}', quote_literal({SYN_OWNER}) || '::uuid');
+    x_t := clock_timestamp();
+    EXECUTE {lit(call, 'cpi')};
+    x_s := x_s || jsonb_build_object('plain_index_ms', {ms('x_t')}, 'plain_flags', {IDX_FLAGS});
+{rd('plain_reader', '    ')}    EXECUTE {lit(call, 'cu1')};
+    x_pred_ms := x_nl * {C1_US} / 1000.0;
+    IF extract(epoch FROM (clock_timestamp() - x_started)) * 1000 + x_pred_ms + {RESERVE_MS} > {C1_LIMIT_MS} THEN
+      x_s := x_s || jsonb_build_object('skipped', true, 'why', 'time', 'pred_ms', round(x_pred_ms));
+    ELSE
+      -- the chunk: the count of 20261220120000 line 41, the chunk statement, the zero-NULL check of lines 46-49 (names changed)
+      x_bf := pg_catalog.pg_stat_get_xact_tuples_updated('{COPY_L}'::regclass);
+      x_bh := pg_catalog.pg_stat_get_xact_tuples_hot_updated('{COPY_L}'::regclass);
+      x_s := x_s || jsonb_build_object('bf_heap_before', pg_catalog.pg_relation_size('{COPY_L}'), 'bf_indexes_before', pg_catalog.pg_indexes_size('{COPY_L}'),
+        'bf_db_before', pg_catalog.pg_database_size(current_database()));
+      x_t := clock_timestamp();
+      EXECUTE {lit(call, 'bq1')} INTO x_n, x_k;
+      x_s := x_s || jsonb_build_object('bf_count_ms', {ms('x_t')}, 'bf_rows', x_n, 'bf_null_before', x_k);
+      x_w0 := pg_catalog.pg_current_wal_insert_lsn();
+      x_a := clock_timestamp();
+      x_t := clock_timestamp();
+      EXECUTE {lit(call, 'cq')};
+      GET DIAGNOSTICS x_n = ROW_COUNT;
+      x_s := x_s || jsonb_build_object('bf_update_ms', {ms('x_t')}, 'bf_updated', x_n,
+        'bf_update_wal_bytes', pg_catalog.pg_wal_lsn_diff(pg_catalog.pg_current_wal_insert_lsn(), x_w0));
+      x_t := clock_timestamp();
+      EXECUTE {lit(call, 'bq3')} INTO x_n, x_k;
+      x_s := x_s || jsonb_build_object('bf_check_ms', {ms('x_t')}, 'bf_null_after', x_n, 'bf_mismatched', x_k, 'bf_ms', {ms('x_a')},
+        'bf_wal_bytes', pg_catalog.pg_wal_lsn_diff(pg_catalog.pg_current_wal_insert_lsn(), x_w0),
+        'bf_heap_after', pg_catalog.pg_relation_size('{COPY_L}'), 'bf_indexes_after', pg_catalog.pg_indexes_size('{COPY_L}'),
+        'bf_db_after', pg_catalog.pg_database_size(current_database()),
+        'bf_tuples_updated', pg_catalog.pg_stat_get_xact_tuples_updated('{COPY_L}'::regclass) - x_bf,
+        'bf_hot_updated', pg_catalog.pg_stat_get_xact_tuples_hot_updated('{COPY_L}'::regclass) - x_bh);
+      x_db := pg_catalog.pg_database_size(current_database());
+      IF x_db + x_nl * {IDX_BPR} > {CAP_BYTES - MARGIN_BYTES} THEN
+        x_s := x_s || jsonb_build_object('skipped', true, 'why', 'size', 'db_bytes', x_db, 'pred_bytes', x_db + x_nl * {IDX_BPR});
+      ELSE
+        -- the 130000 window on the chunked copy (no vacuum), timed; its text is the migration's with the names changed
+        x_t := clock_timestamp();
+        EXECUTE {lit(call, 'cu1')};
+        EXECUTE {lit(call, 'cu2')};
+        x_s := x_s || jsonb_build_object('undo_ms', {ms('x_t')});
+        x_w0 := pg_catalog.pg_current_wal_insert_lsn();
+        x_a := clock_timestamp();
+        x_t := clock_timestamp();
+        EXECUTE {lit(call, 'cw1')};
+        x_s := x_s || jsonb_build_object('notnull_ms', {ms('x_t')});
+        x_t := clock_timestamp();
+        EXECUTE {lit(call, 'cw2')};
+        x_s := x_s || jsonb_build_object('index_ms', {ms('x_t')});
+        x_q := {lit(call, 'cw3')};
+        x_t := clock_timestamp();
+        EXECUTE x_q INTO x_n;
+        x_s := x_s || jsonb_build_object('recount_ms', {ms('x_t')}, 'recount', x_n);
+        x_win := {ms('x_a')};
+        x_s := x_s || jsonb_build_object('window_ms', x_win, 'wal_bytes', pg_catalog.pg_wal_lsn_diff(pg_catalog.pg_current_wal_insert_lsn(), x_w0),
+          'links_heap_bytes', pg_catalog.pg_relation_size('{COPY_L}'), 'msgs_heap_bytes', pg_catalog.pg_relation_size('{COPY_M}'),
+          'index_bytes', pg_catalog.pg_relation_size(pg_catalog.to_regclass('public.{COPY_IDX}')),
+          'index_def', pg_catalog.pg_get_indexdef(pg_catalog.to_regclass('public.{COPY_IDX}')), 'db_bytes', pg_catalog.pg_database_size(current_database()),
+          'idx_flags', {IDX_FLAGS});
+        -- outside the measured window: the reader's page 1 before ANALYZE, the recount's plan, ANALYZE of the copies only,
+        -- the flags and the reader's page 1 again
+{rd('reader_before', '        ')}        EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) ' || x_q INTO x_pt;
+        x_plan := x_pt::jsonb;
+        x_s := x_s || jsonb_build_object('recount_plan', {plan_summary('x_plan')});
+        x_t := clock_timestamp();
+        EXECUTE {lit(call, 'can')};
+        EXECUTE {lit(call, 'cam')};
+        x_s := x_s || jsonb_build_object('analyze_ms', {ms('x_t')}, 'idx_flags_analyzed', {IDX_FLAGS});
+        EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) ' || x_q INTO x_pt;
+        x_plan := x_pt::jsonb;
+        x_s := x_s || jsonb_build_object('recount_plan_analyzed', {plan_summary('x_plan')});
+{rd('reader', '        ')}        x_s := x_s || jsonb_build_object('msgs', (SELECT count(*) FROM {COPY_M}), 'links_live', (SELECT count(*) FROM {COPY_L} l WHERE l.removed_at IS NULL),
+          'deals', (SELECT count(DISTINCT l.cloud_deal_id) FROM {COPY_L} l),
+          'max_deal_links', (SELECT max(d.n) FROM (SELECT count(*) AS n FROM {COPY_L} l GROUP BY l.cloud_deal_id) d),
+          'pairs_unique', (SELECT count(*) = count(DISTINCT (l.cloud_message_id, l.cloud_deal_id)) FROM {COPY_L} l));
+      END IF;
+    END IF;
+    x_st := x_st || jsonb_build_array(x_s);
+"""
+
+
 def stage_sql(call, label, target, repeat):
+    if call in CHUNK_CALLS:
+        return chunk_stage_sql(call, label, target)
     bf = call in BACKFILL_CALLS
     grow = '' if repeat else grow_loop(call, target, bf)
     what = (' (the window again, no growth)' if repeat else
@@ -650,7 +817,7 @@ DECLARE
   x_st jsonb := '[]'; x_s jsonb; x_g jsonb; x_ts jsonb; x_real bigint := 0; x_nl bigint := 0; x_syn bigint := 0; x_gm bigint := 0; x_need bigint;
   x_db bigint; x_bpl numeric := {BPL0}; x_upl numeric := {UPL0}; x_prev_n numeric; x_prev_ms numeric; x_pred_b numeric; x_pred_ms numeric;
   x_bf bigint; x_bh bigint; x_win numeric; x_deal uuid; x_uid uuid; x_copied bigint := 0; x_skip boolean := false; x_e_state text; x_e_msg text; x_e_ctx text;
-BEGIN
+{'  x_thr uuid; x_rq text;' + chr(10) if call in CHUNK_CALLS else ''}BEGIN
   -- the measurement code runs in a block whose error is recorded (main_err); a statement timeout is not caught
   BEGIN
     SELECT count(*) INTO x_real FROM public.cloud_message_links;
@@ -690,7 +857,7 @@ BEGIN
     END IF;
     x_copied := x_nl;
     EXECUTE {lit(call, 'cc3')};
-{f"    EXECUTE {lit(call, 'cbn')};{chr(10)}" if call in BACKFILL_CALLS else ''}    x_ans := x_ans || jsonb_build_object('copy_load', jsonb_build_object('links', x_nl, 'real_rows_skipped_for_size', x_skip, 'ms', {ms('x_t')},
+{f"    EXECUTE {lit(call, 'cbn')};{chr(10)}" if call in FIXTURE_CALLS else ''}    x_ans := x_ans || jsonb_build_object('copy_load', jsonb_build_object('links', x_nl, 'real_rows_skipped_for_size', x_skip, 'ms', {ms('x_t')},
       'not_null_copied', (SELECT a.attnotnull FROM pg_catalog.pg_attribute a WHERE a.attrelid = '{COPY_L}'::regclass AND a.attname = 'sort_at' AND NOT a.attisdropped)));
 {stages}    x_ans := x_ans || jsonb_build_object('stages', x_st, 'writes', (SELECT coalesce(jsonb_object_agg(xs.schemaname::text || '.' || xs.relname::text,
         jsonb_build_object('ins', xs.n_tup_ins, 'upd', xs.n_tup_upd, 'del', xs.n_tup_del)), '{{}}'::jsonb)
@@ -775,7 +942,7 @@ def static_problems(text, call):
             if body != CHUNKS[i - 1] or MIG.count(body) != 1:
                 bad.append(f'{call}: migration statement {i} is not byte-equal to 20261220130000 line {CHUNK_LINES[i - 1]}')
         if kind == 'copy':
-            k = {'cw1': 'notnull', 'cw2': 'index', 'cw3': 'recount'}[tag]
+            k = {'cw1': 'notnull', 'cw2': 'index', 'cw3': 'recount', 'cpi': 'index'}[tag]
             src, pairs = COPY_STMTS[k]
             try:
                 back = rename(body, pairs, reverse=True)
@@ -787,9 +954,18 @@ def static_problems(text, call):
             bad.append(f'{call}: backfill statement {tag} is not 20261220120000 lines {BF_LINES[tag]} with only the names changed and INTO taken out')
         if kind == 'meta' and (META not in body or MIG.count(META) != 1):
             bad.append(f'{call}: the pre-check settings lines are not the migration\'s')
+        if kind == 'chunk':
+            try:
+                back = rename_n(body, CHUNK_NAMES, reverse=True)
+            except AssertionError as e:
+                back = f'<rename failed {e}>'
+            if body != CHUNK_COPY or back != CHUNK_SQL:
+                bad.append(f'{call}: the chunk statement is not the proposed statement with only the table names changed')
     for tag in man:
         want_n = len(STAGES[call]) if tag in STAGE_TAGS else 1
-        if call in BACKFILL_CALLS and tag in ('can', 'cam'):
+        if call in FIXTURE_CALLS and tag in ('can', 'cam'):
+            want_n = 2 * len(STAGES[call])
+        if call in CHUNK_CALLS and tag == 'cu1':
             want_n = 2 * len(STAGES[call])
         if seen.get(tag) != want_n:
             bad.append(f'{call}: literal ${tag}$ appears {seen.get(tag, 0)} times, not {want_n}')
@@ -948,13 +1124,76 @@ def join_nodes(plan):
     return sorted(x for x in ((plan or {}).get('nodes') or []) if 'Join' in str(x) or 'Nested Loop' in str(x))
 
 
+def six_s_line(what, low, centre, high):
+    """low / centre / high in seconds, the band x1.2 on the low to x2.0 on the high, and the 6 s line (ruling 24f3f652)"""
+    top = high * 2.0
+    return (f'  {what} low/centre/high: {low:.2f} / {centre:.2f} / {high:.2f} s; band x1.2-x2.0: {low * 1.2:.2f}-{top:.2f} s; '
+            f'6 s line: band top {top:.2f} s ' + ('is under 6 s' if top < SIX_S else 'is NOT under 6 s'))
+
+
+def uses_sort_idx(r):
+    return COPY_IDX in ((r or {}).get('indexes') or [])
+
+
+def chunk_trace(s):
+    """(traced, text): traced only if the backfilled copy's sort index has indcheckxmin true, the plain state's false, both
+    valid, the plain reader used the sort index and the reader after the chunk did not (before and after ANALYZE)"""
+    pf, bf = s.get('plain_flags') or {}, s.get('idx_flags') or {}
+    pr, rb, ra = s.get('plain_reader'), s.get('reader_before'), s.get('reader')
+    vals = (f"backfilled indcheckxmin {bf.get('indcheckxmin')} indisvalid {bf.get('indisvalid')}; plain indcheckxmin {pf.get('indcheckxmin')} "
+            f"indisvalid {pf.get('indisvalid')}; reader on {COPY_IDX}: plain {uses_sort_idx(pr)}, after the chunk before ANALYZE {uses_sort_idx(rb)}, "
+            f"after ANALYZE {uses_sort_idx(ra)}")
+    traced = (bf.get('indcheckxmin') is True and pf.get('indcheckxmin') is False and bf.get('indisvalid') is True and pf.get('indisvalid') is True
+              and uses_sort_idx(pr) and not uses_sort_idx(rb) and not uses_sort_idx(ra))
+    return traced, vals
+
+
+def plan_line(name, r):
+    r = r or {}
+    return f"  {name}: {r.get('exec_ms')} ms via {r.get('indexes')} (nodes {r.get('nodes')}; hit {r.get('hit')}, read {r.get('read')})"
+
+
+def chunk_lines(ans):
+    """c1: the chunk at production size (an extrapolation), the 6 s verdict, the reader plans and the index-flag trace"""
+    lines = []
+    for c in CHUNK_CALLS:
+        for s in (ans.get(c) or {}).get('stages') or []:
+            n, k = fnum(s.get('links')), fnum(s.get('bf_updated'))
+            upd, chk = fnum(s.get('bf_update_ms')), fnum(s.get('bf_check_ms'))
+            if not n or not k or upd is None or chk is None:
+                lines.append(f"CHUNK ESTIMATE: no chunk measured ({c} {s.get('label')}: {s.get('why') or 'no bf_update_ms'})")
+                continue
+            f = PROD_LINKS / n
+            x = (upd + chk) * f / 1000
+            lo, hi = x * 1.2, x * 2.0
+            lines.append(f'CHUNK ESTIMATE at {int(k):,} of {PROD_LINKS:,}: {x:.2f} s, band x1.2-x2.0: {lo:.2f}-{hi:.2f} s '
+                         f'(EXTRAPOLATED linearly by table size from {int(n):,} links: the chunk statement {upd:.0f} ms + the zero-NULL check {chk:.0f} ms, '
+                         f'x{f:.2f}; the last chunk\'s request, the largest)')
+            lines.append(f'CHUNK VERDICT: band top {hi:.2f} s ' + (f'is under {SIX_S:.0f} s' if hi < SIX_S else f'is NOT under {SIX_S:.0f} s'))
+            u = upd * f / 1000
+            hot = (fnum(s.get('bf_hot_updated')) or 0) / max(fnum(s.get('bf_tuples_updated')) or 1, 1)
+            lines.append(f'  the chunk statement alone (a middle chunk): {u:.2f} s, band {u * 1.2:.2f}-{u * 2.0:.2f} s; measured: WAL '
+                         f"{(fnum(s.get('bf_wal_bytes')) or 0) / 1048576:.1f} MiB, links heap +{((fnum(s.get('bf_heap_after')) or 0) - (fnum(s.get('bf_heap_before')) or 0)) / 1048576:.1f} MiB, "
+                         f"link indexes +{((fnum(s.get('bf_indexes_after')) or 0) - (fnum(s.get('bf_indexes_before')) or 0)) / 1048576:.1f} MiB, "
+                         f"HOT {hot * 100:.0f}% of {int(fnum(s.get('bf_tuples_updated')) or 0):,} updated at fillfactor {FILLFACTOR}")
+            lines.append(plan_line('READER plain state (sort index on the INSERT-filled copy, before the chunk)', s.get('plain_reader'))
+                         + f"; flags {json.dumps(s.get('plain_flags'), sort_keys=True)}")
+            lines.append(plan_line('READER after the chunk and the 130000 window, BEFORE ANALYZE', s.get('reader_before'))
+                         + f"; flags {json.dumps(s.get('idx_flags'), sort_keys=True)}")
+            lines.append(plan_line('READER after ANALYZE of the idxprobe4271 copies', s.get('reader'))
+                         + f"; flags {json.dumps(s.get('idx_flags_analyzed'), sort_keys=True)}")
+            traced, vals = chunk_trace(s)
+            lines.append(('TRACED: ' if traced else 'UNTRACED: ') + vals)
+    return lines
+
+
 def estimate(ans, prod_msgs_mib=None, prod_links_pages=None):
     """lines: the lock estimate at production size (copy windows of the calls without a backfill), then the same window
     after the backfill's UPDATE (the backfill calls), then the production heap scaling"""
     lines = []
     pts, stg = [], []
     for c in CALLS:
-        if c in BACKFILL_CALLS:
+        if c in FIXTURE_CALLS:
             continue
         for s in measured(ans.get(c) or {}):
             n = fnum(s.get('links'))
@@ -989,6 +1228,7 @@ def estimate(ans, prod_msgs_mib=None, prod_links_pages=None):
         how = f'EXTRAPOLATED from {int(n0):,} links with exponent {b:.2f} (pairwise {lo:.2f}-{hi:.2f})'
     c_ms = const if const is not None else 0.0
     lines.append(f'LOCK ESTIMATE at {PROD_LINKS:,} links (hot cache): {(base + c_ms) / 1000:.2f} s, range {(rng[0] + c_ms) / 1000:.2f}-{(rng[1] + c_ms) / 1000:.2f} s; {how}')
+    lines.append(six_s_line('LOCK', (rng[0] + c_ms) / 1000, (base + c_ms) / 1000, (rng[1] + c_ms) / 1000))
     lines.append(f'  components: SET NOT NULL {cp["notnull"]:.0f} ms, CREATE INDEX {cp["index"]:.0f} ms, recount {cp["recount"]:.0f} ms, '
                  f'size-independent part {("%.0f ms (real run, median of %d)" % (c_ms, len(consts))) if const is not None else "NOT MEASURED (no real run)"}')
     if b is not None:
@@ -1176,7 +1416,7 @@ def problems(c, a):
         for k in ('notnull_ms', 'index_ms', 'recount_ms', 'links', 'links_heap_bytes', 'msgs_heap_bytes', 'wal_bytes'):
             if fnum(s.get(k)) is None:
                 bad.append(f"{c} {s.get('label')}: no {k}")
-        if (fnum(s.get('links')) or 0) >= 20000 and COPY_IDX not in json.dumps((s.get('reader') or {}).get('indexes')):
+        if c not in CHUNK_CALLS and (fnum(s.get('links')) or 0) >= 20000 and COPY_IDX not in json.dumps((s.get('reader') or {}).get('indexes')):
             bad.append(f"{c} {s.get('label')}: the reader's page 1 did not use the new index: {(s.get('reader') or {}).get('indexes')}")
         if s.get('pairs_unique') is not True:
             bad.append(f"{c} {s.get('label')}: two links of one message to one deal")
@@ -1212,6 +1452,22 @@ def problems(c, a):
             for k in ('bf_update_ms', 'bf_wal_bytes', 'bf_heap_before', 'bf_heap_after'):
                 if fnum(s.get(k)) is None:
                     bad.append(f"{c} {s.get('label')}: no {k}")
+    if c in CHUNK_CALLS and not a.get('main_err'):
+        for s in sts:
+            if fnum(s.get('bf_update_ms')) is None or fnum(s.get('bf_check_ms')) is None:
+                bad.append(f"{c} {s.get('label')}: the chunk was not measured ({s.get('why') or 'no bf_update_ms'})")
+                continue
+            n0 = s.get('bf_null_before')
+            if not (isinstance(n0, int) and 0 < n0 <= C1_NULL and s.get('bf_rows') == s.get('links') and s.get('bf_updated') == n0
+                    and s.get('bf_tuples_updated') == n0 and s.get('bf_null_after') == 0 and s.get('bf_mismatched') == 0):
+                bad.append(f"{c} {s.get('label')}: the chunk did not fill every NULL link once: rows {s.get('bf_rows')} of {s.get('links')}, NULL before {n0}, "
+                           f"updated {s.get('bf_updated')} ({s.get('bf_tuples_updated')} counted), NULL after {s.get('bf_null_after')}, mismatched {s.get('bf_mismatched')}")
+            for k in ('plain_flags', 'idx_flags', 'plain_reader', 'reader_before', 'reader'):
+                if not isinstance(s.get(k), dict):
+                    bad.append(f"{c} {s.get('label')}: no {k}")
+            traced, vals = chunk_trace(s)
+            if not traced:
+                bad.append(f"{c} {s.get('label')}: the reader's plan after the chunk is UNTRACED: {vals}")
     return bad
 
 
@@ -1232,6 +1488,11 @@ def judge(text, want=tuple(CALLS), prod_msgs_mib=None, prod_links_pages=None):
         lines += estimate(got, prod_msgs_mib, prod_links_pages)
     if any(c in got for c in BACKFILL_CALLS):
         lines += backfill_estimate(got)
+    if any(c in got for c in CHUNK_CALLS):
+        cl = chunk_lines(got)
+        if not any(x.startswith('CHUNK ESTIMATE at ') for x in cl) or not any(x.startswith('CHUNK VERDICT: ') for x in cl):
+            bad.append('c1: no CHUNK ESTIMATE / CHUNK VERDICT line could be made from the answer')
+        lines += cl
     return lines, bad
 
 
@@ -1288,7 +1549,21 @@ def planted():
           'stages': [bfs('bf30k', 30000)], 'writes': writes, 'db_bytes_end': 205 * 1048576}
     b2 = {'meta': meta('b2'), 'main_err': None, 'copy_load': {'links': 0, 'real_rows_skipped_for_size': False, 'ms': 5, 'not_null_copied': True},
           'stages': [bfs('bf60k', 60000)], 'writes': writes, 'db_bytes_end': 237 * 1048576}
-    return {'s0': s0, 'm1': m1, 'm2': m2, 'b1': b1, 'b2': b2}
+    def c1s(n, k):
+        heap0 = n * 315
+        rdr = lambda idx: {'nodes': ['Limit', 'Nested Loop', 'Index Scan'], 'indexes': idx, 'exec_ms': 0.6, 'rows': 51, 'hit': 200, 'read': 0}
+        flags = lambda cx: {'indcheckxmin': cx, 'indisvalid': True, 'indisready': True, 'indislive': True, 'pg_index_xmin': '900', 'xact': '900'}
+        return stage(f'c1-{n // 1000}k', n, n, {'notnull': 0.0024 * n + 2, 'index': 0.006 * n + 5, 'recount': 0.0016 * n + 3}, {
+            'link_indexes_ms': n * 0.012, 'analyze_before_ms': 60, 'plain_index_ms': n * 0.003, 'plain_flags': flags(False),
+            'plain_reader': rdr([COPY_IDX, 'idxprobe4271_msgs_pkey']), 'bf_heap_before': heap0, 'bf_indexes_before': n * 140, 'bf_db_before': 220 * 1048576,
+            'bf_count_ms': n * 0.004, 'bf_rows': n, 'bf_null_before': k, 'bf_update_ms': 1000.0, 'bf_updated': k, 'bf_update_wal_bytes': k * 700,
+            'bf_check_ms': 600.0, 'bf_null_after': 0, 'bf_mismatched': 0, 'bf_ms': 1600.0, 'bf_wal_bytes': k * 720, 'bf_heap_after': heap0 + k * 140,
+            'bf_indexes_after': n * 140 + k * 60, 'bf_db_after': 228 * 1048576, 'bf_tuples_updated': k, 'bf_hot_updated': k // 2,
+            'idx_flags': flags(True), 'idx_flags_analyzed': flags(True),
+            'reader_before': rdr(['idxprobe4271_links_deal_idx', 'idxprobe4271_msgs_pkey']), 'reader': rdr(['idxprobe4271_links_deal_idx', 'idxprobe4271_msgs_pkey'])})
+    c1 = {'meta': meta('c1'), 'main_err': None, 'copy_load': {'links': 0, 'real_rows_skipped_for_size': False, 'ms': 5, 'not_null_copied': True},
+          'stages': [c1s(C1_LINKS, C1_NULL)], 'writes': writes, 'db_bytes_end': 240 * 1048576}
+    return {'s0': s0, 'm1': m1, 'm2': m2, 'b1': b1, 'b2': b2, 'c1': c1}
 
 
 def guard_walk(call, real, grow_us=30.0, win_us=15.0, true_bpl=420.0, idx_bpl=58.0, db0=169678515, min_prev=None,
@@ -1296,6 +1571,8 @@ def guard_walk(call, real, grow_us=30.0, win_us=15.0, true_bpl=420.0, idx_bpl=58
     """the call's time and size guards replayed in Python (a mirror of stage_sql, kept beside it): what each stage would
     reach, at nominal rates, on a database holding `real` links. Returns [(label, links, skipped)]."""
     min_prev = MIN_PREV if min_prev is None else min_prev
+    if call in CHUNK_CALLS:
+        return guard_walk_chunk(call, real, grow_us=grow_us, db0=db0, true_bpl=bf_true_bpl)
     nl, prev_n, prev_ms, bpl, upl = real, None, None, float(BPL0), float(UPL0)
     elapsed = 2000.0 if REAL_RUN[call] else 300.0
     db = db0 + real * true_bpl
@@ -1330,6 +1607,36 @@ def guard_walk(call, real, grow_us=30.0, win_us=15.0, true_bpl=420.0, idx_bpl=58
         db += nl * idx_bpl
         if nl >= min_prev:
             prev_n, prev_ms = nl, win
+        out.append((label, nl, False))
+    return out
+
+
+def guard_walk_chunk(call, real, grow_us=80.0, db0=169711283, true_bpl=470.0, after_us=70.0, after_bytes=None):
+    """c1's guards replayed (a mirror of chunk_stage_sql and grow_loop): [(label, links, skipped)]"""
+    nl, bpl, upl, elapsed = real, float(BPL0), float(UPL0), 300.0
+    db = db0 + real * true_bpl
+    out = []
+    for label, target, _ in STAGES[call]:
+        tgt = int(target)
+        while nl < tgt:
+            k = min(CHUNK, tgt - nl)
+            if db + k * bpl + (nl + k) * (C1_LINKIDX_BPR + 2 * IDX_BPR) + C1_NULL * C1_CHUNK_BPR > CAP_BYTES - MARGIN_BYTES:
+                break
+            if elapsed + k * upl / 1000.0 + (nl + k) * C1_US / 1000.0 + RESERVE_MS > C1_LIMIT_MS:
+                break
+            elapsed += k * grow_us / 1000.0
+            db += k * true_bpl
+            nl += k
+            upl, bpl = grow_us, true_bpl
+        db += nl * (140 + IDX_BPR)
+        if elapsed + nl * C1_US / 1000.0 + RESERVE_MS > C1_LIMIT_MS:
+            out.append((label, nl, True))
+            continue
+        elapsed += nl * after_us / 1000.0
+        db += min(C1_NULL, nl) * (after_bytes if after_bytes is not None else 400.0)
+        if db + nl * IDX_BPR > CAP_BYTES - MARGIN_BYTES:
+            out.append((label, nl, True))
+            continue
         out.append((label, nl, False))
     return out
 
@@ -1408,6 +1715,25 @@ def selftest(green_ok=False):
         ('the test database could build in parallel: a note', good, None, False, None, 'could build the index in parallel'),
         ('only the backfill calls: the backfill estimate', {'b1': good['b1'], 'b2': good['b2']}, ('b1', 'b2'), False, None, 'BACKFILL ESTIMATE'),
         ('only s0 sent, judged as s0', {'s0': good['s0']}, ('s0',), False, None, 's0: structure OK'),
+        ('the lock estimate as low/centre/high with the 6 s line', good, None, False, None, 'LOCK low/centre/high: 1.08 / 1.08 / 1.08 s; band x1.2-x2.0: 1.30-2.17 s; 6 s line: band top 2.17 s is under 6 s'),
+        ('c1 alone: the chunk estimate', {'c1': good['c1']}, ('c1',), False, None, f'CHUNK ESTIMATE at {C1_NULL:,} of {PROD_LINKS:,}:'),
+        ('c1 alone: traced', {'c1': good['c1']}, ('c1',), False, None, 'TRACED: '),
+        ('c1 alone: band top under 6 s', {'c1': good['c1']}, ('c1',), False, None, 'CHUNK VERDICT: band top 4.91 s is under 6 s'),
+        ('c1 chunk slow: band top NOT under 6 s (reported, not a problem)', mut(good, ['c1', 'stages', 0, 'bf_update_ms'], 4000.0), ('c1',), False,
+         ['c1', 'stages', 0, 'bf_update_ms'], 'is NOT under 6 s'),
+        ('c1 plain index flagged too: UNTRACED', mut(good, ['c1', 'stages', 0, 'plain_flags', 'indcheckxmin'], True), ('c1',), True,
+         ['c1', 'stages', 0, 'plain_flags', 'indcheckxmin'], 'UNTRACED: '),
+        ('c1 backfilled index not flagged: UNTRACED', mut(good, ['c1', 'stages', 0, 'idx_flags', 'indcheckxmin'], False), ('c1',), True,
+         ['c1', 'stages', 0, 'idx_flags', 'indcheckxmin'], 'UNTRACED: '),
+        ('c1 plain reader off the sort index: UNTRACED', mut(good, ['c1', 'stages', 0, 'plain_reader', 'indexes'], ['idxprobe4271_links_deal_idx']), ('c1',), True,
+         ['c1', 'stages', 0, 'plain_reader', 'indexes'], 'UNTRACED: '),
+        ('c1 reader after ANALYZE back on the sort index: UNTRACED', mut(good, ['c1', 'stages', 0, 'reader', 'indexes'], [COPY_IDX]), ('c1',), True,
+         ['c1', 'stages', 0, 'reader', 'indexes'], 'UNTRACED: '),
+        ('c1 chunk updated a link twice', mut(good, ['c1', 'stages', 0, 'bf_tuples_updated'], C1_NULL + 1), ('c1',), True, ['c1', 'stages', 0, 'bf_tuples_updated'], None),
+        ('c1 chunk left a NULL', mut(good, ['c1', 'stages', 0, 'bf_null_after'], 1), ('c1',), True, ['c1', 'stages', 0, 'bf_null_after'], None),
+        ('c1 chunk not measured', mut(good, ['c1', 'stages', 0, 'bf_update_ms'], KeyError), ('c1',), True, ['c1', 'stages', 0, 'bf_update_ms'], 'CHUNK ESTIMATE: no chunk measured'),
+        ('c1 wrote a real table', mut(good, ['c1', 'writes', 'public.cloud_message_links'], {'ins': 0, 'upd': 1, 'del': 0}), ('c1',), True,
+         ['c1', 'writes', 'public.cloud_message_links'], None),
     ]
     if green_ok:
         cases[1] = (cases[1][0] + ' (expected green: negative control)',) + cases[1][1:3] + (False,) + cases[1][4:]
@@ -1484,6 +1810,10 @@ def selftest(green_ok=False):
         'the backfill count lost its FILTER': ('b1', 'SELECT count(*), count(*) FILTER (WHERE l.sort_at IS NULL) FROM', 'SELECT count(*), count(*) FROM', 'backfill statement bq1'),
         'parallel maintenance workers 2': ('m2', 'SET LOCAL max_parallel_maintenance_workers = 0;', 'SET LOCAL max_parallel_maintenance_workers = 2;', 'serial-build'),
         'the timeout refusal removed': ('s0', TIMEOUT_REFUSAL, '', 'refusal unless lock_timeout'),
+        'the chunk statement altered by one token': ('c1', 'ORDER BY id LIMIT 30000', 'ORDER BY id LIMIT 3000', 'chunk statement'),
+        'the chunk statement lost its NULL-only guard': ('c1', 'WHERE sort_at IS NULL ORDER BY id', 'ORDER BY id', 'chunk statement'),
+        'the plain-state index altered by one token': ('c1', "$cpi$CREATE INDEX idxprobe4271_deal_sort_idx ON public.idxprobe4271_links (cloud_deal_id, sort_at DESC,",
+                                                       "$cpi$CREATE INDEX idxprobe4271_deal_sort_idx ON public.idxprobe4271_links (cloud_deal_id, sort_at ASC,", 'copy statement index'),
         'an extra SET LOCAL in the main block': ('b1', '    SET LOCAL max_parallel_maintenance_workers = 0;\n',
                                                 '    SET LOCAL max_parallel_maintenance_workers = 0;\n    SET LOCAL work_mem = \'1GB\';\n', 'a SET in the main block other'),
     }
