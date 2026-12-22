@@ -1170,9 +1170,65 @@ def planted_c1():
     return a
 
 
+# Files sent to the hosted test database (and the migration applied and kept there): pinned as sent. check fails when
+# the generator's text OR the file on disk differs from its pin, so a sent file can never be regenerated differently.
+SENT_MD5 = {
+    MIG3: '594bab2b628650c92268f2374ab1836e',
+    f'{REL}/apply-{V3}.sql': '2004ef968f37ffbf6d5c075a69797af5',
+    f'{REL}/rollback-{V3}.sql': '389b3c0037c46d7544dc7d1599091206',
+    f'{REL}/final-check-4292r.sql': '3fb65e37ba8a88a424fe5a51c1b38050',
+    f'{REL}/harness-4292r-s0-structure.sql': '2e172379bcfe3ad4b011a668fd485bf2',
+    f'{REL}/harness-4292r-c1-controls.sql': '441f6da85e86bff4eb5e021f09f82832',
+    f'{REL}/harness-4292r-n1-rev-check-off.sql': '8281478fb15d7fc6ce7016150e287f8e',
+    f'{REL}/harness-4292r-n2-options-bump-off.sql': '3de43d8c6780ba1314c46bb435ffd8b4',
+    f'{REL}/harness-4292r-n3-caller-from-the-writer.sql': '25f59d505b43639b966456aac24660db',
+    f'{REL}/harness-4292r-n4-label-honoured.sql': 'e9946008cb1a97e75b710d3a32073e50',
+    f'{REL}/harness-4292r-n5-function-check-off.sql': '195ae56d5e4b4ef3edc826f84914bc7c',
+    f'{REL}/harness-4292r-n6-trigger-check-off.sql': '27ce66f2c3fa42f4367327c547cc21b4',
+    f'{REL}/fixture-pages-4292r-post.sql': '67bffe0c8fb4be5ed041958157b68df9',
+}
+
+
+def sent_problems(out, disk=None):
+    """every sent file: the generator's text and the file on disk both hash to the pin"""
+    p = []
+    if sorted(SENT_MD5) != sorted(out):
+        p.append(f'sent pins {sorted(set(SENT_MD5) ^ set(out))} do not cover exactly the generated files')
+    for f, h in SENT_MD5.items():
+        if f in out and md5(out[f]) != h:
+            p.append(f'{f}: the generator now writes md5 {md5(out[f])}, the sent file is {h}')
+        if disk is not None:
+            t = disk(f)
+            if t is None or md5(t) != h:
+                p.append(f'{f}: the file on disk is md5 {md5(t) if t is not None else "missing"}, the sent file is {h}')
+    return p
+
+
+def disk_text(f):
+    fp = os.path.join(REPO, f)
+    if not os.path.exists(fp):
+        return None
+    with open(fp, 'rb') as fh:
+        return fh.read().decode('utf-8')
+
+
 def selftest(control):
     fails = []
     out = outputs()
+    fails += [f'sent pins on the real files: {x}' for x in sent_problems(out, disk_text)]
+    sent_plants = {
+        'generator template changed by one byte (the post fixture title)': (dict(out, **{f'{REL}/fixture-pages-4292r-post.sql': once(out[f'{REL}/fixture-pages-4292r-post.sql'], "'fx4292r page first'", "'fx4292r page First'")}), None),
+        'one generated call changed by one byte (c1r)': (dict(out, **{f'{REL}/harness-4292r-c1-controls.sql': once(out[f'{REL}/harness-4292r-c1-controls.sql'], "SET LOCAL statement_timeout = '45s';", "SET LOCAL statement_timeout = '46s';")}), None),
+        'the post fixture file on disk changed by one byte': (out, lambda f: (once(disk_text(f), "'fx4292r page first'", "'fx4292r page First'") if f.endswith('fixture-pages-4292r-post.sql') else disk_text(f))),
+        'the migration file on disk changed by one byte': (out, lambda f: (once(disk_text(f), "SET LOCAL lock_timeout = '3s';", "SET LOCAL lock_timeout = '2s';") if f == MIG3 else disk_text(f))),
+    }
+    for what, (o, d) in sent_plants.items():
+        print(f'MUTATION APPLIED: {what}')
+        caught = bool(sent_problems(o, d))
+        if control:
+            caught = False
+        if not caught:
+            fails.append(f'sent-pin plant {what} not caught')
     for f, t in out.items():
         if f.endswith('.sql') and '/harness-4292r-' in f or f.endswith('fixture-pages-4292r-post.sql'):
             _OVERRIDE[MIG3] = out[MIG3]
@@ -1297,6 +1353,7 @@ def main(argv):
             if not os.path.exists(fp) or open(fp, encoding='utf-8').read() != t:
                 probs.append(f'{p} differs from the generator')
         probs += mig3_problems()
+        probs += sent_problems(out, disk_text)
         for p, t in out.items():
             if '/harness-4292r-' in p or p.endswith('fixture-pages-4292r-post.sql'):
                 probs += call_problems(os.path.basename(p), t)

@@ -147,3 +147,15 @@ and the 4-argument answer exists, replaces the portal-session test inside its tr
 answered_content_rev and caller_id, the PT409 and 22004 refusal objects, an agent edit bumping the revision as seen
 through detail, a comment that does not change it, the internal user's comment and create with the fixed label, and
 the internal user's withdraw and answer refusals.
+
+### 20261222120000: what was run
+
+- s0r, c1r and n1-n6 were run on the hosted test database and judged OK.
+- The committed sequence was run there: `apply-20261222120000.sql`, `final-check-4292r.sql`,
+  `rollback-20261222120000.sql`, then the apply again. 20261222120000 is applied and kept there.
+- `fixture-pages-4292r-post.sql` was sent once, after the committed sitting, and rolled back.
+- Every file sent is pinned by md5 in `gen_r.py` (`SENT_MD5`): `check` fails if the generator's text or the file on
+  disk differs from its pin.
+
+Not shown by these calls: the HTTP status the browser receives for the stale-revision refusal; an answer through the
+admin portal itself; ordering across two concurrent sessions.
