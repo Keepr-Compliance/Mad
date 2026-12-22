@@ -59,6 +59,8 @@ writes. No lock on `auth.users`: no new column references it.
 Rollback, newest first: `rollback-20261222110000.sql`, then `rollback-20261222100000.sql` (refuses while any
 decision row exists).
 
+`fixture-pages-4292.sql` is not generator output: it was sent once to the test database, rolled back, and is the source the admin-portal page test fixtures are transcribed from; its raw answer is not in the repo. `check` pins its md5 and applies the call-shape rules that fit it.
+
 ## Owner list
 
 `pm_decision_owners` holds the `internal_roles` user ids present when 20261222100000 applies; every later write to it
