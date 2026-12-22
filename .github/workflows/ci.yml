@@ -1524,6 +1524,10 @@ jobs:
               gate "$T/backlog-4292/gen_r.py" check
               gate "$T/backlog-4292/gen_r.py" selftest
               negative "$T/backlog-4292/gen_r.py" selftest --control-green-ok
+              # BACKLOG-4292 migration 20261222130000: files match gen_v.py; rules; negative control
+              gate "$T/backlog-4292/gen_v.py" check
+              gate "$T/backlog-4292/gen_v.py" selftest
+              negative "$T/backlog-4292/gen_v.py" selftest --control-green-ok
               ;;
             *)
               echo "::error::unknown part $PART"; fail=1
