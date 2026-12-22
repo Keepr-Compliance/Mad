@@ -49,12 +49,13 @@ md5 = lambda s: hashlib.md5(s.encode('utf-8')).hexdigest()
 
 CALLS = ['s0', 'm1', 'm2', 'b1', 'b2', 'c1']
 PATHS = {'s0': f'{REL}/probe-idx-s0-structure.sql', 'm1': f'{REL}/probe-idx-m1-small.sql', 'm2': f'{REL}/probe-idx-m2-production.sql',
-         'b1': f'{REL}/probe-idx-b1-backfill-30k.sql', 'b2': f'{REL}/probe-idx-b2-backfill-60k.sql', 'c1': f'{REL}/probe-idx-c1-chunk-100k.sql'}
+         'b1': f'{REL}/probe-idx-b1-backfill-30k.sql', 'b2': f'{REL}/probe-idx-b2-backfill-60k.sql', 'c1': f'{REL}/probe-idx-c1-chunk-95k.sql'}
 EXPECTED_S = {'s0': '2 to 6', 'm1': '4 to 12', 'm2': '6 to 18', 'b1': '5 to 12', 'b2': '9 to 22', 'c1': '14 to 24'}
 BACKFILL_CALLS = ('b1', 'b2')
 CHUNK_CALLS = ('c1',)       # one NULL-only chunk of the split 20261220120000 inside a larger copy, and the index-flag trace
 FIXTURE_CALLS = BACKFILL_CALLS + CHUNK_CALLS   # copies at fillfactor 84 with production's five link indexes
-C1_LINKS = 100000           # c1: links in the copy (a 153,386 copy with five link indexes does not fit the 246 MiB guard)
+C1_LINKS = 95000            # c1: links in the copy (a 153,386 copy with five link indexes does not fit the 246 MiB guard;
+                            # 100,000 passes the size guard only below about 490 B a link, and filled rows pack 25 a page)
 C1_NULL = 30000             # c1: links planted with sort_at NULL (the largest ids: the state the last chunk meets)
 C1_LINKIDX_BPR = 145        # c1 size guard: bytes per link of the five link indexes (b2 measured 140)
 C1_CHUNK_BPR = 405          # c1 size guard: bytes per chunk link the UPDATE adds (b1 measured 401 at 19% HOT)
@@ -79,7 +80,7 @@ STAGES = {
     # 20261220120000's backfill: 153,386 does not fit (about 1,140 bytes a link with the UPDATE and the indexes); its own calls
     'b1': [('bf30k', '30000', False)],
     'b2': [('bf60k', '60000', False)],
-    'c1': [('c1-100k', str(C1_LINKS), False)],
+    'c1': [(f'c1-{C1_LINKS // 1000}k', str(C1_LINKS), False)],
 }
 REAL_RUN = {'s0': True, 'm1': True, 'm2': False, 'b1': False, 'b2': False, 'c1': False}
 CHUNK = 25000              # synthetic links added per grow step (one guard decision each)
@@ -1127,7 +1128,7 @@ def join_nodes(plan):
 def six_s_line(what, low, centre, high):
     """low / centre / high in seconds, the band x1.2 on the low to x2.0 on the high, and the 6 s line (ruling 24f3f652)"""
     top = high * 2.0
-    return (f'  {what} low/centre/high: {low:.2f} / {centre:.2f} / {high:.2f} s; band x1.2-x2.0: {low * 1.2:.2f}-{top:.2f} s; '
+    return (f'  {what} low/centre/high: {low:.2f} / {centre:.2f} / {high:.2f} s; wide band x1.2 on low to x2.0 on high: {low * 1.2:.2f}-{top:.2f} s; '
             f'6 s line: band top {top:.2f} s ' + ('is under 6 s' if top < SIX_S else 'is NOT under 6 s'))
 
 
@@ -1458,6 +1459,9 @@ def problems(c, a):
                 bad.append(f"{c} {s.get('label')}: the chunk was not measured ({s.get('why') or 'no bf_update_ms'})")
                 continue
             n0 = s.get('bf_null_before')
+            if s.get('links') != C1_LINKS or n0 != C1_NULL:
+                bad.append(f"{c} {s.get('label')}: the copy holds {s.get('links')} links with {n0} NULL, not {C1_LINKS:,} with {C1_NULL:,} "
+                           f"(the guard stopped the growth: the chunk is not the one the ruling asked for)")
             if not (isinstance(n0, int) and 0 < n0 <= C1_NULL and s.get('bf_rows') == s.get('links') and s.get('bf_updated') == n0
                     and s.get('bf_tuples_updated') == n0 and s.get('bf_null_after') == 0 and s.get('bf_mismatched') == 0):
                 bad.append(f"{c} {s.get('label')}: the chunk did not fill every NULL link once: rows {s.get('bf_rows')} of {s.get('links')}, NULL before {n0}, "
@@ -1715,10 +1719,10 @@ def selftest(green_ok=False):
         ('the test database could build in parallel: a note', good, None, False, None, 'could build the index in parallel'),
         ('only the backfill calls: the backfill estimate', {'b1': good['b1'], 'b2': good['b2']}, ('b1', 'b2'), False, None, 'BACKFILL ESTIMATE'),
         ('only s0 sent, judged as s0', {'s0': good['s0']}, ('s0',), False, None, 's0: structure OK'),
-        ('the lock estimate as low/centre/high with the 6 s line', good, None, False, None, 'LOCK low/centre/high: 1.08 / 1.08 / 1.08 s; band x1.2-x2.0: 1.30-2.17 s; 6 s line: band top 2.17 s is under 6 s'),
+        ('the lock estimate as low/centre/high with the 6 s line', good, None, False, None, 'LOCK low/centre/high: 1.08 / 1.08 / 1.08 s; wide band x1.2 on low to x2.0 on high: 1.30-2.17 s; 6 s line: band top 2.17 s is under 6 s'),
         ('c1 alone: the chunk estimate', {'c1': good['c1']}, ('c1',), False, None, f'CHUNK ESTIMATE at {C1_NULL:,} of {PROD_LINKS:,}:'),
         ('c1 alone: traced', {'c1': good['c1']}, ('c1',), False, None, 'TRACED: '),
-        ('c1 alone: band top under 6 s', {'c1': good['c1']}, ('c1',), False, None, 'CHUNK VERDICT: band top 4.91 s is under 6 s'),
+        ('c1 alone: band top under 6 s', {'c1': good['c1']}, ('c1',), False, None, 'CHUNK VERDICT: band top 5.17 s is under 6 s'),
         ('c1 chunk slow: band top NOT under 6 s (reported, not a problem)', mut(good, ['c1', 'stages', 0, 'bf_update_ms'], 4000.0), ('c1',), False,
          ['c1', 'stages', 0, 'bf_update_ms'], 'is NOT under 6 s'),
         ('c1 plain index flagged too: UNTRACED', mut(good, ['c1', 'stages', 0, 'plain_flags', 'indcheckxmin'], True), ('c1',), True,
@@ -1732,6 +1736,9 @@ def selftest(green_ok=False):
         ('c1 chunk updated a link twice', mut(good, ['c1', 'stages', 0, 'bf_tuples_updated'], C1_NULL + 1), ('c1',), True, ['c1', 'stages', 0, 'bf_tuples_updated'], None),
         ('c1 chunk left a NULL', mut(good, ['c1', 'stages', 0, 'bf_null_after'], 1), ('c1',), True, ['c1', 'stages', 0, 'bf_null_after'], None),
         ('c1 chunk not measured', mut(good, ['c1', 'stages', 0, 'bf_update_ms'], KeyError), ('c1',), True, ['c1', 'stages', 0, 'bf_update_ms'], 'CHUNK ESTIMATE: no chunk measured'),
+        ('c1 grown to 75,000 only (guard stop): a problem', mut(mut(mut(mut(mut(good, ['c1', 'stages', 0, 'links'], 75000), ['c1', 'stages', 0, 'bf_rows'], 75000),
+         ['c1', 'stages', 0, 'bf_null_before'], 22500), ['c1', 'stages', 0, 'bf_updated'], 22500), ['c1', 'stages', 0, 'bf_tuples_updated'], 22500), ('c1',), True,
+         ['c1', 'stages', 0, 'links'], None),
         ('c1 wrote a real table', mut(good, ['c1', 'writes', 'public.cloud_message_links'], {'ins': 0, 'upd': 1, 'del': 0}), ('c1',), True,
          ['c1', 'writes', 'public.cloud_message_links'], None),
     ]

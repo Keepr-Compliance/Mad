@@ -2,7 +2,7 @@
 -- A call that answers HTTP 200 COMMITTED: stop and report.
 -- BACKLOG-4271 lock timing of migration 20261220130000, call c1 (send order s0, m1, m2; stop unless s0 is OK). Expected 14 to 24 s.
 -- Needs: 20261220130000 applied and kept. Writes only public.idxprobe4271_links and public.idxprobe4271_msgs (created in this call, removed at rollback).
--- No lock stronger than ACCESS SHARE on any real table. Stages: c1-100k (100000).
+-- No lock stronger than ACCESS SHARE on any real table. Stages: c1-95k (95000).
 -- Answer: ERROR P0001 IDX-ANSWER <json>; read it with: python3 -I probe_idx.py judge <saved answers>
 SET LOCAL statement_timeout = '45s';
 SET LOCAL lock_timeout = '3s';
@@ -79,12 +79,12 @@ BEGIN
     EXECUTE $cbn$ALTER TABLE public.idxprobe4271_links ALTER COLUMN sort_at DROP NOT NULL$cbn$;
     x_ans := x_ans || jsonb_build_object('copy_load', jsonb_build_object('links', x_nl, 'real_rows_skipped_for_size', x_skip, 'ms', round((extract(epoch FROM (clock_timestamp() - x_t)) * 1000)::numeric, 1),
       'not_null_copied', (SELECT a.attnotnull FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'public.idxprobe4271_links'::regclass AND a.attname = 'sort_at' AND NOT a.attisdropped)));
-    -- ---------------------------------------------------------------- stage c1-100k: the copy grown to 100000 links, the 30,000 largest ids with sort_at NULL;
+    -- ---------------------------------------------------------------- stage c1-95k: the copy grown to 95000 links, the 30,000 largest ids with sort_at NULL;
     -- the plain state traced; one chunk of the split 20261220120000; the 130000 window and the trace again
-    x_s := jsonb_build_object('label', 'c1-100k', 'repeat', false); x_g := '[]'; x_a := clock_timestamp();
-    SELECT min(t.id) INTO x_thr FROM (SELECT md5('fx4271idx:l:' || gs.j)::uuid AS id FROM generate_series(1, 100000) AS gs(j) ORDER BY 1 DESC LIMIT 30000) t;
-    WHILE x_nl < 100000 LOOP
-      x_k := least(25000, 100000 - x_nl);
+    x_s := jsonb_build_object('label', 'c1-95k', 'repeat', false); x_g := '[]'; x_a := clock_timestamp();
+    SELECT min(t.id) INTO x_thr FROM (SELECT md5('fx4271idx:l:' || gs.j)::uuid AS id FROM generate_series(1, 95000) AS gs(j) ORDER BY 1 DESC LIMIT 30000) t;
+    WHILE x_nl < 95000 LOOP
+      x_k := least(25000, 95000 - x_nl);
       x_db := pg_catalog.pg_database_size(current_database());
       x_pred_b := x_db + x_k * x_bpl + (x_nl + x_k) * 269 + 12150000;
       x_pred_ms := x_k * x_upl / 1000.0 + (x_nl + x_k) * 100 / 1000.0;

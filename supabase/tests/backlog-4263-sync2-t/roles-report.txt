@@ -1587,7 +1587,7 @@ input 408ece850261633663a418ffbf908a7b supabase/tests/backlog-4268/two-session/t
 input f79fa8ac58638fc5df454edf3b04e9b4 supabase/tests/backlog-4268/two-session/ts-teardown.sql
 input 568ca2ba5c256ae7c71f0add3f85c03b supabase/tests/backlog-4271-idx/probe-idx-b1-backfill-30k.sql
 input 4793d5f1a5a47c45ebd720b32044fb35 supabase/tests/backlog-4271-idx/probe-idx-b2-backfill-60k.sql
-input 60dda35a17c4e2d4e38bab6b2b96e8bf supabase/tests/backlog-4271-idx/probe-idx-c1-chunk-100k.sql
+input e3e7d3215bb5d2511b3955f4d9f4be30 supabase/tests/backlog-4271-idx/probe-idx-c1-chunk-95k.sql
 input b43a23c7481a297ad6d781a4d8cfb119 supabase/tests/backlog-4271-idx/probe-idx-m1-small.sql
 input 4b12a2c2868997d073cfd8647bd4bcd0 supabase/tests/backlog-4271-idx/probe-idx-m2-production.sql
 input 219b06e89873eadbff34df3ded34eb04 supabase/tests/backlog-4271-idx/probe-idx-s0-structure.sql

@@ -148,7 +148,7 @@ Send **s0, m1, m2, b1, b2**, one at a time; **c1** on its own. Base: 169,678,515
 | m2 | `probe-idx-m2-production.sql` | 153,386; 153,386 again | 6-18 s | about 232.5 / 241.0 MiB | about 90-110 MiB | ACCESS SHARE only |
 | b1 | `probe-idx-b1-backfill-30k.sql` | 30,000: backfill, then window | 5-12 s | about 192 MiB | about 43 MiB | ACCESS SHARE only |
 | b2 | `probe-idx-b2-backfill-60k.sql` | 60,000: backfill, then window | 9-22 s | about 223 MiB | about 85 MiB | ACCESS SHARE only |
-| c1 | `probe-idx-c1-chunk-100k.sql` | 100,000 with 30,000 NULL: plain-state trace, one chunk, window, trace | 14-24 s | about 237-242 MiB | about 90-110 MiB | ACCESS SHARE only |
+| c1 | `probe-idx-c1-chunk-95k.sql` | 95,000 with 30,000 NULL: plain-state trace, one chunk, window, trace | 14-24 s | about 237-242 MiB | about 90-110 MiB | ACCESS SHARE only |
 
 Every call sets `statement_timeout 45s`, `lock_timeout 3s` and `idle_in_transaction_session_timeout 60s` first, and refuses
 inside the main block if the first two are not in force.
@@ -196,8 +196,9 @@ Sent alone, after b2. Same guard, timeouts, refusals, serial build and final rai
 
 - **Copy**: fillfactor 84 (26 links a page: production's links heap is 5,966 pages for about 152,000-153,000 rows,
   25.5-25.7 a page; its reloptions are NULL, so 84 stands in for page density, not for a fillfactor setting), the
-  five link indexes, 100,000 links. The 30,000 links with the largest ids have `sort_at` NULL; the others carry their
-  message's key (the state the last chunk meets). A 153,386 copy with the five indexes does not fit 246 MiB.
+  five link indexes, 95,000 links. The 30,000 links with the largest ids have `sort_at` NULL; the others carry their
+  message's key (the state the last chunk meets). A 153,386 copy with the five indexes does not fit 246 MiB;
+  100,000 passes the size guard only below about 490 B a link (b1/b2 grew at 461-480).
 - **Plain state**: the 130000 index statement (names changed) on the INSERT-filled copy; `pg_index.indcheckxmin`,
   `indisvalid` and the reader's page 1 read; the index dropped again before the chunk (so the chunk can be HOT).
 - **Chunk**: line 41's count, then the chunk statement below with only the table names changed, then lines 46-49 (the
@@ -229,7 +230,8 @@ TRACED only when the chunked copy's sort index has `indcheckxmin` true, the plai
 reader used the sort index and the reader after the chunk did not (before and after ANALYZE). Anything else is UNTRACED
 with the values, and a PROBLEMS line.
 
-The lock estimate also prints `LOCK low/centre/high` with the x1.2 (low) to x2.0 (high) band and the 6 s line.
+The lock estimate also prints `LOCK low/centre/high` with a wide band (x1.2 on the low to x2.0 on the high) and the 6 s
+line. The BAND line above it (x1.2-x2.0 on the centre) is unchanged.
 
 ## What a rollback does NOT undo (SR N1)
 
