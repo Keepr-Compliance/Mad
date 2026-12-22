@@ -13,9 +13,9 @@ Nothing is sent by the generator. The main session sends the calls one at a time
 ```
 python3 -I probe_idx.py                      write the six call files
 python3 -I probe_idx.py check                the files equal what probe_idx.py writes; the static rules, on the files on disk too
-python3 -I probe_idx.py judge <answers> [s0|m1|m2|b1|b2|c1|c2|c3 ...] [--prod-links-pages N] [--prod-msgs-mib X]
+python3 -I probe_idx.py judge <answers> [s0|m1|m2|b1|b2|c1|c2|c3|c4 ...] [--prod-links-pages N] [--prod-msgs-mib X]
 python3 -I probe_idx.py selftest [--control-green-ok]
-python3 -I probe_idx.py precheck             c3: read-only statements to run before sending it (prints, sends nothing)
+python3 -I probe_idx.py precheck             c4: read-only statements to run before sending it (prints, sends nothing)
 ```
 
 After changing `probe_idx.py`, run `python3 -I supabase/tests/backlog-4263-sync2-t/gen.py`. Its `roles-report.txt` pins
@@ -319,6 +319,50 @@ Limits: shape (c) still reads every link once to find its start (a seq scan, not
 extra object, the first NULL cannot be found without reading the filled rows. Production's last request is 3,386 links;
 shape (c) takes `LIMIT 7500` from its start, so it fills them, but c3 never runs that case. The zero-NULL check of the
 last request is not in the runs (c2: 75.4 ms).
+
+### c3 judge change (ruling 8ef4086d item 2)
+
+No WINNER when a repeat of CURRENT (current-explain or current-last) took at most x1.25 of the candidate's ms: the line
+then reads `WINNER: none shown` (C3.msg: current-explain 544.6 ms against b 542.5 ms). Each run line also prints the
+undone versions written before it.
+
+## c4: four shape-b chunks that accumulate (ruling 8ef4086d)
+
+`probe-idx-c4-chunks-b-90k.sql`. c3's fixture code with the 30,000 largest ids NULL (90,000 links, fillfactor 100), then
+the links and messages copies' page counts (relation size / block_size), then four chunks of c3's shape b (static rule:
+byte-equal to c3's `$c3b$`, md5 `9c1b11f9`), **not undone**: NULL 30,000 -> 22,500 -> 15,000 -> 7,500 -> 0. Then the
+zero-NULL check (20261220120000 lines 46-49), timed: the last request's extra.
+
+| chunk | mode |
+|---|---|
+| 1 | `EXPLAIN (ANALYZE, BUFFERS, WAL, FORMAT JSON)`: every node with its times, hits/reads/dirtied/written, WAL records/FPI/bytes |
+| 2 | plain, timed |
+| 3 | instrumented again (warm), unless its prediction does not fit the time limit; then plain and the answer says so |
+| 4 | plain, timed (the last request; its verdict adds the check) |
+
+Chunk 3, not 4, is the warm instrumented one: chunks 2 and 4 stay plain on either side of it, and the last request's time
+and its check stay uninstrumented. No chunk runs in an inner block (the chunks run as c1/c2's chunk did); the stage is
+written into the answer after every chunk, so a later error keeps what was measured.
+
+Guards: the growth reserves 145 B a link for the link indexes and 19,200,000 B for the four chunks (640 B a chunk link;
+c1's 30,000 chunk added 18,743,296 B). Each chunk: its own size guard (+4.8 MB) and a time guard covering it, the chunks
+after it and the check (500 ms). A skipped chunk stops the rest.
+
+`judge <answers> c4`: one line per chunk (ms, scaled x1.70, band x1.2-x2.0, UNDER / NOT under 6 s; chunk 1 is marked
+INSTRUMENTED and judged on its instrumented wall time), the FIRST-TOUCH line and the OVERALL line (all pass / only chunk 1
+fails / other).
+
+**FIRST-TOUCH TRACED** only if all three hold, else UNTRACED with the values: (A) chunk 1's statement dirtied at least
+80% of the links copy's heap pages (the root node's Shared Dirtied Blocks; EXPLAIN buffers are inclusive); (B) the warm
+instrumented chunk dirtied at most 30%; (C) both plans have the same nodes, chunk 1 is slower, and the node with the
+largest self-time increase is also the node with the largest self-dirtied increase and holds at least 50% of the
+execution-time increase. No warm instrumented chunk: UNTRACED.
+
+PROBLEMS: a NULL count off the sequence (before or after any chunk), a chunk that updated other than 7,500, a skipped
+chunk, chunk 1 not instrumented, the check not 0 NULL / 0 mismatched, the growth short, the stage partial.
+
+`precheck` now prints c4's read-only statements only (each at most ACCESS SHARE on a real table; SR row e6c2ba4a P1: the
+EXPLAINs of an UPDATE on a real table are gone).
 
 ## Send conditions (SR row 1e95cb8d, C1-C5)
 

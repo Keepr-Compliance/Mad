@@ -47,12 +47,15 @@ TEST_MARKER = '53a385187695375e2e8695625a20a77a'    # backlog-4271-sw/gen.py TES
 
 md5 = lambda s: hashlib.md5(s.encode('utf-8')).hexdigest()
 
-CALLS = ['s0', 'm1', 'm2', 'b1', 'b2', 'c1', 'c2', 'c3']
+CALLS = ['s0', 'm1', 'm2', 'b1', 'b2', 'c1', 'c2', 'c3', 'c4']
 PATHS = {'s0': f'{REL}/probe-idx-s0-structure.sql', 'm1': f'{REL}/probe-idx-m1-small.sql', 'm2': f'{REL}/probe-idx-m2-production.sql',
          'b1': f'{REL}/probe-idx-b1-backfill-30k.sql', 'b2': f'{REL}/probe-idx-b2-backfill-60k.sql', 'c1': f'{REL}/probe-idx-c1-chunk-90k.sql',
-         'c2': f'{REL}/probe-idx-c2-chunk7500-90k.sql', 'c3': f'{REL}/probe-idx-c3-shapes7500-90k.sql'}
-EXPECTED_S = {'s0': '2 to 6', 'm1': '4 to 12', 'm2': '6 to 18', 'b1': '5 to 12', 'b2': '9 to 22', 'c1': '14 to 24', 'c2': '11 to 20', 'c3': '18 to 30'}
+         'c2': f'{REL}/probe-idx-c2-chunk7500-90k.sql', 'c3': f'{REL}/probe-idx-c3-shapes7500-90k.sql', 'c4': f'{REL}/probe-idx-c4-chunks-b-90k.sql'}
+EXPECTED_S = {'s0': '2 to 6', 'm1': '4 to 12', 'm2': '6 to 18', 'b1': '5 to 12', 'b2': '9 to 22', 'c1': '14 to 24', 'c2': '11 to 20', 'c3': '18 to 30',
+              'c4': '12 to 22'}
 SHAPE_CALLS = ('c3',)        # c3: the chunk statement's shapes timed on c2's copy, each run undone by its inner block (ruling b17a2a2c)
+C4_CALLS = ('c4',)           # c4: four shape-b chunks of 7,500 that accumulate (no undo) on a 90,000 copy with 30,000 NULL (ruling 8ef4086d)
+NEW_FIX = SHAPE_CALLS + C4_CALLS   # c2's fixture without its sort index, window or trace
 BACKFILL_CALLS = ('b1', 'b2')
 CHUNK_CALLS = ('c1', 'c2')   # one NULL-only chunk of the split 20261220120000 inside a larger copy, and the index-flag trace
 FIXTURE_CALLS = BACKFILL_CALLS + CHUNK_CALLS   # copies with production's five link indexes (b1/b2 at fillfactor 84, c1 at 100)
@@ -63,7 +66,7 @@ C1_LINKS = 90000            # c1: links in the copy (a 153,386 copy with five li
                             # at fillfactor 100 with no HOT the chunk adds about 560 B a chunk link: 95,000 would pass the size
                             # guard only below about 483 B a link)
 C1_NULL = 30000             # c1: links planted with sort_at NULL (the largest ids: the state the last chunk meets)
-CHUNK_N = {'c1': C1_NULL, 'c2': 7500, 'c3': 7500}   # per chunk call (c3: its CURRENT shape, c2's statement): the chunk statement's LIMIT AND the planted NULL count (the chunk fills every NULL once)
+CHUNK_N = {'c1': C1_NULL, 'c2': 7500, 'c3': 7500, 'c4': 30000}   # per chunk call: planted NULLs (c3: its CURRENT shape, c2's statement): the chunk statement's LIMIT AND the planted NULL count (the chunk fills every NULL once)
 C1_CHUNK_MD5 = '207ca0e739d3d920418d2484719198bc'    # md5 of c1's chunk statement as sent (c1 file 7b0bff77); c2's must equal it apart from the LIMIT literal
 C1_LINKIDX_BPR = 145        # c1 size guard: bytes per link of the five link indexes (b2 measured 140)
 C1_CHUNK_BPR_BY = {'c1': 560, 'c2': 640}   # c2: c1 measured 624.7 B a chunk link on the database size (18,743,296 B / 30,000), over c1's 560
@@ -97,8 +100,9 @@ STAGES = {
     'c1': [(f'c1-{C1_LINKS // 1000}k', str(C1_LINKS), False)],
     'c2': [(f'c2-{C1_LINKS // 1000}k', str(C1_LINKS), False)],
     'c3': [(f'c3-{C1_LINKS // 1000}k', str(C1_LINKS), False)],
+    'c4': [(f'c4-{C1_LINKS // 1000}k', str(C1_LINKS), False)],
 }
-REAL_RUN = {'s0': True, 'm1': True, 'm2': False, 'b1': False, 'b2': False, 'c1': False, 'c2': False, 'c3': False}
+REAL_RUN = {'s0': True, 'm1': True, 'm2': False, 'b1': False, 'b2': False, 'c1': False, 'c2': False, 'c3': False, 'c4': False}
 CHUNK = 25000              # synthetic links added per grow step (one guard decision each)
 CAP_BYTES = 250 * 1048576  # the hard limit on the database size
 MARGIN_BYTES = 4 * 1048576
@@ -319,6 +323,24 @@ CONFIRM_FRAC = 0.5          # a candidate is CONFIRMED when its node time, scale
 RULEOUT_FRAC = 0.15         # and RULED OUT when its node is found and that time is under this share
 WALK_X = 10                 # (i) also needs the scan under the Limit to read at least this many rows a returned row
 HASH_COVER = 0.9            # (ii) also needs the hash to hold at least this share of the messages copy
+REPEAT_X = 1.25             # c3 (ruling 8ef4086d item 2): no WINNER when a repeat of CURRENT (current-explain or current-last) took at most
+                            # this many times the candidate's ms: the order, not the shape, then explains the difference
+
+# ------------------------------------------------------------------------------------------------ c4: four shape-b chunks, no undo
+C4_NULL = CHUNK_N['c4']     # 30,000 planted NULL (the largest ids)
+C4_CHUNKS = 4               # 30,000 / 7,500: 30,000 -> 22,500 -> 15,000 -> 7,500 -> 0
+C4_MODES = ['explain', 'plain', 'explain-warm', 'plain']   # chunk 3 instrumented (chunks 2 and 4 plain on either side of it;
+                            # chunk 4 is the last request and stays plain so its time and the zero-NULL check are clean)
+C4_GROW_B = C4_CHUNKS * C3_RUN_B   # 19,200,000: four chunks at 640 B a chunk link (c1's 30,000 chunk added 18,743,296 B)
+C4_US = 110                 # growth time guard after the growth (link indexes, ANALYZE, four chunks, the check): c3's rate
+C4_RUN0_MS = 3000           # a chunk's predicted ms before chunk 2 is measured (c3's first statement: 1,890 ms)
+C4_CHECK_MS = 500           # the zero-NULL check (c1: 287 ms at 90,000)
+C4_WARM_X = 1.5             # a later chunk over chunk 2's measured ms
+TOUCH_ALL = 0.8             # FIRST-TOUCH TRACED needs chunk 1 to dirty at least this share of the links copy's heap pages
+TOUCH_WARM = 0.3            # and the warm instrumented chunk at most this share
+TOUCH_NODE = 0.5            # and the node with the largest self-time increase to hold at least this share of the execution-time
+                            # increase AND the largest self-dirtied increase
+FLAT_KEYS_C4 = None         # set after FLAT_KEYS (adds written blocks and the WAL counters)
 
 
 # the pre-check's lines that record the reader's settings for the post-check (run before the lock, as in 130000)
@@ -396,6 +418,11 @@ def dq(tag, text):
 # literals of the main block that hold SQL: tag -> (kind, text); the static rule reads every one of them
 def manifest(call):
     m = {}
+    if call in C4_CALLS:
+        # c4: c3's fixture literals, the count of line 41, the zero-NULL check of lines 46-49, and c3's shape b only
+        m = {k: v for k, v in manifest('c3').items() if k not in ('cq', 'c3c', 'c3o', 'c3i')}
+        m['bq3'] = ('backfill', bf_copy('bq3'))
+        return m
     if call in SHAPE_CALLS:
         # c3: c2's copy and link indexes, the count of 20261220120000 line 41 (the restore count), CURRENT, the shapes, (a)'s index
         m['cc1'] = ('probe', f'CREATE TABLE {COPY_L} (LIKE {REAL_L} INCLUDING DEFAULTS) WITH (fillfactor = {C1_FILLFACTOR})')
@@ -675,13 +702,13 @@ def window_sql(call):
 
 def grow_loop(call, target, bf):
     ck = call in CHUNK_CALLS
-    sh = call in SHAPE_CALLS
+    sh = call in NEW_FIX
     msgs, links = grow_sql(null_sort=bf, chunk=CHUNK_N[call] if ck or sh else 0)
     if sh:
         # c3: the five link indexes (no sort index is built) and the runs the judge needs (C3_GROW_RUNS at C3_RUN_B each);
-        # every other run has its own guard on the measured database size
-        pred_b = f'x_db + x_k * x_bpl + (x_nl + x_k) * {C1_LINKIDX_BPR} + {C3_GROW_RUNS * C3_RUN_B}'
-        pred_ms = f'x_k * x_upl / 1000.0 + (x_nl + x_k) * {C3_US} / 1000.0'
+        # every other run has its own guard on the measured database size. c4: the four chunks, none undone (C4_GROW_B)
+        pred_b = f'x_db + x_k * x_bpl + (x_nl + x_k) * {C1_LINKIDX_BPR} + {C3_GROW_RUNS * C3_RUN_B if call in SHAPE_CALLS else C4_GROW_B}'
+        pred_ms = f'x_k * x_upl / 1000.0 + (x_nl + x_k) * {C3_US if call in SHAPE_CALLS else C4_US} / 1000.0'
         limit = C1_LIMIT_MS
     elif ck:
         # c1: the five link indexes and two sort indexes on every link, plus the chunk's growth; everything after the
@@ -893,10 +920,13 @@ FLAT_KEYS = [('t', 'Node Type'), ('rel', 'Relation Name'), ('idx', 'Index Name')
              ('mem', 'Peak Memory Usage'), ('cost', 'Total Cost'), ('est', 'Plan Rows')]
 
 
-def flat_sql(var, into):
+FLAT_KEYS_C4 = FLAT_KEYS + [('written', 'Shared Written Blocks'), ('wrec', 'WAL Records'), ('wfpi', 'WAL FPI'), ('wbytes', 'WAL Bytes')]
+
+
+def flat_sql(var, into, flat_keys=None):
     """every plan node of EXPLAIN (FORMAT JSON) output `var` as one flat row: its path ('0', '0.1', ...: parent = path less its
     last part) and the FLAT_KEYS fields (times inclusive and per loop, as EXPLAIN gives them)"""
-    keys = ', '.join(f"'{k}', z.n -> '{v}'" for k, v in FLAT_KEYS)
+    keys = ', '.join(f"'{k}', z.n -> '{v}'" for k, v in (flat_keys or FLAT_KEYS))
     return (f"SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('p', z.p, {keys})) ORDER BY z.p){(' INTO ' + into) if into else ''}\n"
             f"            FROM (WITH RECURSIVE t(p, n) AS (SELECT '0'::text, {var} -> 0 -> 'Plan'\n"
             f"                                             UNION ALL\n"
@@ -1009,7 +1039,112 @@ def shape_stage_sql(call, label, target):
 """
 
 
+def c4_stage_sql(call, label, target):
+    """c4: c3's fixture with 30,000 NULL; the page counts; four chunks of shape b that accumulate (no undo, no inner block:
+    the chunks run as c1/c2's chunk did, inside the main block only). Chunk 1 and chunk 3 under EXPLAIN (ANALYZE, BUFFERS,
+    WAL, FORMAT JSON), chunks 2 and 4 plain; the NULL count before and after each; then the zero-NULL check, timed.
+    The stage is written into x_st after every chunk, so an error later keeps what was measured."""
+    bs = "current_setting('block_size')::int"
+    counters = lambda sfx: (f"pg_catalog.pg_stat_get_xact_tuples_updated('{COPY_L}'::regclass){sfx[0]}, pg_catalog.pg_stat_get_xact_tuples_hot_updated('{COPY_L}'::regclass){sfx[1]},\n"
+                            f"            pg_catalog.pg_stat_get_xact_blocks_fetched('{COPY_L}'::regclass){sfx[2]}, pg_catalog.pg_stat_get_xact_blocks_hit('{COPY_L}'::regclass){sfx[3]},\n"
+                            f"            pg_catalog.pg_stat_get_xact_blocks_fetched('{COPY_M}'::regclass){sfx[4]}, pg_catalog.pg_stat_get_xact_blocks_hit('{COPY_M}'::regclass){sfx[5]}")
+    modes = ', '.join(f"'{m}'" for m in C4_MODES)
+    pred_one = f"(CASE WHEN x_cur_ms IS NULL THEN {C4_RUN0_MS} ELSE x_cur_ms * {C4_WARM_X} END)"
+    return f"""    -- ---------------------------------------------------------------- stage {label}: the copy grown to {target} links, the {CHUNK_N[call]:,} largest ids with sort_at NULL;
+    -- then {C4_CHUNKS} chunks of shape b that are NOT undone (the NULL count falls {C4_NULL:,} -> 0), then the zero-NULL check
+    x_s := jsonb_build_object('label', '{label}', 'repeat', false); x_g := '[]'; x_a := clock_timestamp();
+    SELECT t.id INTO x_thr FROM (SELECT md5('fx4271idx:l:' || gs.j)::uuid AS id FROM generate_series(1, {target}) AS gs(j) ORDER BY 1 DESC LIMIT {CHUNK_N[call]}) t ORDER BY t.id LIMIT 1;
+{grow_loop(call, target, False)}    x_s := x_s || jsonb_build_object('grow', x_g, 'grow_ms', {ms('x_a')}, 'links', x_nl, 'synthetic_links', x_syn, 'synthetic_messages', x_gm);
+    -- production's link indexes before 130000, built on the copy, and ANALYZE (part of the fixture)
+    x_t := clock_timestamp();
+    EXECUTE {lit(call, 'cbi1')};
+    EXECUTE {lit(call, 'cbi2')};
+    EXECUTE {lit(call, 'cbi3')};
+    EXECUTE {lit(call, 'cbi4')};
+    EXECUTE {lit(call, 'cbi5')};
+    x_s := x_s || jsonb_build_object('link_indexes_ms', {ms('x_t')});
+    x_t := clock_timestamp();
+    EXECUTE {lit(call, 'can')};
+    EXECUTE {lit(call, 'cam')};
+    -- the copies' page counts before chunk 1 (the FIRST-TOUCH line compares chunk 1's dirtied blocks with them)
+    x_s := x_s || jsonb_build_object('analyze_before_ms', {ms('x_t')}, 'msgs', (SELECT count(*) FROM {COPY_M}),
+      'jit', jsonb_build_object('jit', current_setting('jit'), 'jit_above_cost', current_setting('jit_above_cost')),
+      'block_size', {bs}, 'links_pages', pg_catalog.pg_relation_size('{COPY_L}') / {bs}, 'links_index_pages', pg_catalog.pg_indexes_size('{COPY_L}') / {bs},
+      'msgs_pages', pg_catalog.pg_relation_size('{COPY_M}') / {bs}, 'msgs_index_pages', pg_catalog.pg_indexes_size('{COPY_M}') / {bs},
+      'heap_bytes', pg_catalog.pg_relation_size('{COPY_L}'), 'indexes_bytes', pg_catalog.pg_indexes_size('{COPY_L}'), 'db_bytes', pg_catalog.pg_database_size(current_database()));
+    x_cnt := {lit(call, 'bq1')};
+    x_cur := {lit(call, 'c3b')};
+    x_names := ARRAY[{modes}];
+    x_stop := false;
+    FOR x_i IN 1 .. {C4_CHUNKS} LOOP
+      x_mode := x_names[x_i];
+      x_r := jsonb_build_object('chunk', x_i, 'mode', x_mode);
+      -- time: this chunk, the chunks after it and the check, before {C1_LIMIT_MS} ms less {RESERVE_MS} for the answer; chunk 3 runs plain
+      -- if its instrumented prediction does not fit (the answer says so)
+      x_pred_ms := {pred_one} * CASE WHEN x_mode = 'plain' THEN 1 ELSE {C3_EXPLAIN_X} END + ({C4_CHUNKS} - x_i) * {pred_one} + {C4_CHECK_MS};
+      IF x_i = 3 AND extract(epoch FROM (clock_timestamp() - x_started)) * 1000 + x_pred_ms + {RESERVE_MS} > {C1_LIMIT_MS} THEN
+        x_mode := 'plain';
+        x_r := x_r || jsonb_build_object('mode', 'plain', 'instrument_dropped', 'time');
+        x_pred_ms := {pred_one} + ({C4_CHUNKS} - x_i) * {pred_one} + {C4_CHECK_MS};
+      END IF;
+      -- size: this chunk at {C3_RUN_BPR} B a chunk link ({C3_RUN_B:,} B), under the guard
+      x_db := pg_catalog.pg_database_size(current_database());
+      x_pred_b := x_db + {C3_RUN_B};
+      x_r := x_r || jsonb_build_object('elapsed_ms', {ms('x_started')}, 'pred_ms', round(x_pred_ms), 'db_bytes', x_db,
+        'heap_bytes', pg_catalog.pg_relation_size('{COPY_L}'), 'indexes_bytes', pg_catalog.pg_indexes_size('{COPY_L}'));
+      IF x_stop THEN
+        x_r := x_r || jsonb_build_object('skipped', true, 'why', 'an earlier chunk was skipped');
+      ELSIF extract(epoch FROM (clock_timestamp() - x_started)) * 1000 + x_pred_ms + {RESERVE_MS} > {C1_LIMIT_MS} THEN
+        x_r := x_r || jsonb_build_object('skipped', true, 'why', 'time');
+        x_stop := true;
+      ELSIF x_pred_b > {CAP_BYTES - MARGIN_BYTES} THEN
+        x_r := x_r || jsonb_build_object('skipped', true, 'why', 'size', 'pred_bytes', round(x_pred_b));
+        x_stop := true;
+      ELSE
+        EXECUTE x_cnt INTO x_n, x_k;
+        x_r := x_r || jsonb_build_object('rows_before', x_n, 'null_before', x_k);
+        SELECT {counters(('', '', '', '', '', ''))}
+          INTO x_up0, x_hot0, x_f0, x_h0, x_mf0, x_mh0;
+        x_w0 := pg_catalog.pg_current_wal_insert_lsn();
+        x_t := clock_timestamp();
+        IF x_mode = 'plain' THEN
+          EXECUTE x_cur;
+          GET DIAGNOSTICS x_n = ROW_COUNT;
+          x_r := x_r || jsonb_build_object('ms', {ms('x_t')}, 'row_count', x_n);
+        ELSE
+          EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, WAL, FORMAT JSON) ' || x_cur INTO x_pt;
+          x_r := x_r || jsonb_build_object('ms', {ms('x_t')});
+          x_plan := x_pt::jsonb;
+          {flat_sql('x_plan', 'x_flat', FLAT_KEYS_C4)}          x_r := x_r || jsonb_build_object('explain', jsonb_build_object('top', (x_plan -> 0) - 'Plan', 'nodes', x_flat));
+        END IF;
+        x_r := x_r || jsonb_build_object('wal_bytes', pg_catalog.pg_wal_lsn_diff(pg_catalog.pg_current_wal_insert_lsn(), x_w0));
+        SELECT {counters((' - x_up0', ' - x_hot0', ' - x_f0', ' - x_h0', ' - x_mf0', ' - x_mh0'))}
+          INTO x_up0, x_hot0, x_f0, x_h0, x_mf0, x_mh0;
+        x_r := x_r || jsonb_build_object('updated', x_up0, 'hot', x_hot0, 'links_fetched', x_f0, 'links_hit', x_h0, 'msgs_fetched', x_mf0, 'msgs_hit', x_mh0);
+        EXECUTE x_cnt INTO x_n, x_k;
+        x_r := x_r || jsonb_build_object('rows_after', x_n, 'null_after', x_k);
+        IF x_i = 2 THEN
+          x_cur_ms := (x_r ->> 'ms')::numeric;
+        END IF;
+      END IF;
+      x_runs := x_runs || jsonb_build_array(x_r);
+      x_st := jsonb_build_array(x_s || jsonb_build_object('chunks', x_runs, 'partial', true));
+    END LOOP;
+    -- the zero-NULL check of 20261220120000 lines 46-49 (names changed): the last request's extra, timed
+    IF NOT x_stop THEN
+      x_t := clock_timestamp();
+      EXECUTE {lit(call, 'bq3')} INTO x_n, x_k;
+      x_s := x_s || jsonb_build_object('check_ms', {ms('x_t')}, 'check_null', x_n, 'check_mismatched', x_k);
+    END IF;
+    x_s := x_s || jsonb_build_object('chunks', x_runs, 'db_bytes_after', pg_catalog.pg_database_size(current_database()),
+      'heap_bytes_after', pg_catalog.pg_relation_size('{COPY_L}'), 'indexes_bytes_after', pg_catalog.pg_indexes_size('{COPY_L}'));
+    x_st := jsonb_build_array(x_s);
+"""
+
+
 def stage_sql(call, label, target, repeat):
+    if call in C4_CALLS:
+        return c4_stage_sql(call, label, target)
     if call in SHAPE_CALLS:
         return shape_stage_sql(call, label, target)
     if call in CHUNK_CALLS:
@@ -1052,6 +1187,9 @@ C3_DECLARE = ('  x_thr uuid; x_cnt text; x_cur text; x_names text[]; x_texts tex
               '  x_flat jsonb; x_up0 bigint; x_hot0 bigint; x_f0 bigint; x_h0 bigint; x_mf0 bigint; x_mh0 bigint;\n')
 
 
+C4_DECLARE = C3_DECLARE + '  x_mode text; x_stop boolean;\n'
+
+
 def main_block(call):
     stages = ''.join(stage_sql(call, l, t, r) for l, t, r in STAGES[call])
     return f"""DO $probe$
@@ -1061,7 +1199,7 @@ DECLARE
   x_st jsonb := '[]'; x_s jsonb; x_g jsonb; x_ts jsonb; x_real bigint := 0; x_nl bigint := 0; x_syn bigint := 0; x_gm bigint := 0; x_need bigint;
   x_db bigint; x_bpl numeric := {BPL0}; x_upl numeric := {UPL0}; x_prev_n numeric; x_prev_ms numeric; x_pred_b numeric; x_pred_ms numeric;
   x_bf bigint; x_bh bigint; x_win numeric; x_deal uuid; x_uid uuid; x_copied bigint := 0; x_skip boolean := false; x_e_state text; x_e_msg text; x_e_ctx text;
-{'  x_thr uuid; x_rq text;' + chr(10) if call in CHUNK_CALLS else ''}{C3_DECLARE if call in SHAPE_CALLS else ''}BEGIN
+{'  x_thr uuid; x_rq text;' + chr(10) if call in CHUNK_CALLS else ''}{C3_DECLARE if call in SHAPE_CALLS else ''}{C4_DECLARE if call in C4_CALLS else ''}BEGIN
   -- the measurement code runs in a block whose error is recorded (main_err); a statement timeout is not caught
   BEGIN
     SELECT count(*) INTO x_real FROM public.cloud_message_links;
@@ -1101,7 +1239,7 @@ DECLARE
     END IF;
     x_copied := x_nl;
     EXECUTE {lit(call, 'cc3')};
-{f"    EXECUTE {lit(call, 'cbn')};{chr(10)}" if call in FIXTURE_CALLS + SHAPE_CALLS else ''}    x_ans := x_ans || jsonb_build_object('copy_load', jsonb_build_object('links', x_nl, 'real_rows_skipped_for_size', x_skip, 'ms', {ms('x_t')},
+{f"    EXECUTE {lit(call, 'cbn')};{chr(10)}" if call in FIXTURE_CALLS + NEW_FIX else ''}    x_ans := x_ans || jsonb_build_object('copy_load', jsonb_build_object('links', x_nl, 'real_rows_skipped_for_size', x_skip, 'ms', {ms('x_t')},
       'not_null_copied', (SELECT a.attnotnull FROM pg_catalog.pg_attribute a WHERE a.attrelid = '{COPY_L}'::regclass AND a.attname = 'sort_at' AND NOT a.attisdropped)));
 {stages}    x_ans := x_ans || jsonb_build_object('stages', x_st, 'writes', (SELECT coalesce(jsonb_object_agg(xs.schemaname::text || '.' || xs.relname::text,
         jsonb_build_object('ins', xs.n_tup_ins, 'upd', xs.n_tup_upd, 'del', xs.n_tup_del)), '{{}}'::jsonb)
@@ -1670,7 +1808,7 @@ def breakdown(ans):
             if s.get('skipped'):
                 lines.append(f"  {s.get('label')}: skipped ({s.get('why')}, predicted {s.get('pred_ms') or s.get('pred_bytes')}) at {s.get('links')} links{note}")
                 continue
-            if c in SHAPE_CALLS:
+            if c in NEW_FIX:
                 lines.append(f"  {s.get('label')}: grown to {s.get('links')} links ({s.get('synthetic_messages')} messages) in {s.get('grow_ms')} ms; link indexes "
                              f"{s.get('link_indexes_ms')} ms; ANALYZE {s.get('analyze_before_ms')} ms; db {round((fnum(s.get('db_bytes')) or 0) / 1048576, 1)} MiB "
                              f"before the runs, {round((fnum(s.get('db_bytes_after')) or 0) / 1048576, 1)} MiB after{note}")
@@ -1820,7 +1958,8 @@ def shape_lines(ans):
                     lines.append(f"{nm}: SKIPPED ({r.get('why')}; at {r.get('elapsed_ms')} ms, db {r.get('db_bytes')} B)")
                     continue
                 ms_ = fnum(r.get('ms'))
-                base = (f"{nm}: {ms_} ms, updated {r.get('updated')}, restore count {r.get('null_before')} NULL of {r.get('rows_before')}; "
+                dead = sum(1 for q in runs_l if c3_ran(q) and q.get('i', 0) < r.get('i', 0)) * C3_NULL
+                base = (f"{nm}: {ms_} ms (after {dead:,} undone versions), updated {r.get('updated')}, restore count {r.get('null_before')} NULL of {r.get('rows_before')}; "
                         f"WAL {(fnum(r.get('wal_bytes')) or 0) / 1048576:.1f} MiB; links fetched/hit {r.get('links_fetched')}/{r.get('links_hit')}, "
                         f"messages {r.get('msgs_fetched')}/{r.get('msgs_hit')}; plan {((r.get('plan') or {}).get('nodes'))} via {((r.get('plan') or {}).get('indexes'))}; "
                         f"heap {(fnum(r.get('heap_bytes')) or 0) / 1048576:.1f} MiB, link indexes {(fnum(r.get('indexes_bytes')) or 0) / 1048576:.1f} MiB before it")
@@ -1867,13 +2006,154 @@ def shape_lines(ans):
                 worst = max(xs)
                 if c3_band(worst, f)[2] < SIX_S:
                     passing.append((worst, sh))
+            # ruling 8ef4086d item 2: no WINNER when a repeat of CURRENT is as fast as the candidate (within REPEAT_X)
+            reps = [(r.get('run'), fnum(r.get('ms'))) for r in runs_l if r.get('run') in ('current-explain', 'current-last') and c3_ran(r)
+                    and not r.get('err') and fnum(r.get('ms')) is not None]
             if passing:
                 w, sh = min(passing)
-                lines.append(f"WINNER: shape {sh} ({w:,.1f} ms, band top {c3_band(w, f)[2]:.2f} s under 6 s; no extra object)")
+                fast = [(rn, rm) for rn, rm in reps if rm <= REPEAT_X * w]
+                if sh != 'current' and fast:
+                    lines.append(f"WINNER: none shown: CURRENT's repeat {fast[0][0]} took {fast[0][1]:,.1f} ms, within x{REPEAT_X} of shape {sh}'s "
+                                 f"{w:,.1f} ms: run order, not the shape, explains the difference")
+                else:
+                    lines.append(f"WINNER: shape {sh} ({w:,.1f} ms, band top {c3_band(w, f)[2]:.2f} s under 6 s; no extra object)")
             else:
                 lines.append('WINNER: none passes (no shape without an extra object has a band top under 6 s)')
             lines.append(f"  the zero-NULL check of the last request is not in these runs: c2 measured 75.4 ms (x{f:.2f} = {75.4 * f / 1000:.2f} s)")
     return lines
+
+
+def c4_expected_null(k):
+    return C4_NULL - C3_NULL * (k - 1)
+
+
+def c4_root(ch):
+    """the root node (ModifyTable) of an instrumented chunk: its counters are the statement's (EXPLAIN buffers are inclusive)"""
+    nodes = ((ch or {}).get('explain') or {}).get('nodes') or []
+    return next((n for n in nodes if isinstance(n, dict) and n.get('p') == '0'), None)
+
+
+def first_touch(s, chunks):
+    """(traced, line). TRACED only if all three hold: (A) chunk 1 dirtied >= TOUCH_ALL of the links copy's heap pages;
+    (B) the warm instrumented chunk dirtied <= TOUCH_WARM of them; (C) both plans have the same nodes, and the node with the
+    largest self-time increase (chunk 1 less warm) is also the node with the largest self-dirtied increase and holds
+    >= TOUCH_NODE of the execution-time increase (which must be > 0)"""
+    c1 = next((c for c in chunks if c.get('chunk') == 1 and c.get('explain')), None)
+    cw = next((c for c in chunks if c.get('mode') == 'explain-warm' and c.get('explain')), None)
+    pages = fnum(s.get('links_pages'))
+    r1, rw = c4_root(c1), c4_root(cw)
+    d1 = fnum((r1 or {}).get('dirtied'))
+    vals = (f"links heap {pages} pages (link indexes {s.get('links_index_pages')}, messages {s.get('msgs_pages')}); chunk 1 dirtied {d1}, written "
+            f"{(r1 or {}).get('written')}, WAL FPI {(r1 or {}).get('wfpi')}, WAL records {(r1 or {}).get('wrec')}, WAL bytes {(r1 or {}).get('wbytes')}, "
+            f"execution {((c1 or {}).get('explain') or {}).get('top', {}).get('Execution Time')} ms")
+    if not r1 or d1 is None or not pages:
+        return False, f"FIRST-TOUCH: UNTRACED (chunk 1's instrumented counters or the page count missing): {vals}"
+    if not rw:
+        return False, f"FIRST-TOUCH: UNTRACED (no warm instrumented chunk to compare): {vals}"
+    dw = fnum(rw.get('dirtied')) or 0.0
+    vals += (f"; warm chunk {cw.get('chunk')} dirtied {dw:.0f}, written {rw.get('written')}, WAL FPI {rw.get('wfpi')}, WAL records {rw.get('wrec')}, "
+             f"WAL bytes {rw.get('wbytes')}, execution {cw['explain'].get('top', {}).get('Execution Time')} ms")
+    a_ok, b_ok = d1 >= TOUCH_ALL * pages, dw <= TOUCH_WARM * pages
+    b1, bw = plan_nodes(c1['explain']['nodes']), plan_nodes(cw['explain']['nodes'])
+    same = sorted((p, d.get('t'), d.get('rel')) for p, d in b1.items()) == sorted((p, d.get('t'), d.get('rel')) for p, d in bw.items())
+    e1 = fnum(((c1['explain'].get('top')) or {}).get('Execution Time')) or 0.0
+    ew = fnum(((cw['explain'].get('top')) or {}).get('Execution Time')) or 0.0
+    c_ok, cdesc = False, 'plans differ'
+    if same:
+        sd = lambda by, p: max((fnum(by[p].get('dirtied')) or 0) - sum(fnum(by[k].get('dirtied')) or 0 for k in by[p]['kids']), 0.0)
+        dt = {p: b1[p]['self'] - bw[p]['self'] for p in b1}
+        dd = {p: sd(b1, p) - sd(bw, p) for p in b1}
+        nt, nd = max(dt, key=dt.get), max(dd, key=dd.get)
+        c_ok = e1 > ew and nt == nd and dt[nt] >= TOUCH_NODE * (e1 - ew)
+        cdesc = (f"largest self-time increase {b1[nt].get('t')} ({nt}) +{dt[nt]:,.1f} ms of +{e1 - ew:,.1f} ms; largest self-dirtied increase "
+                 f"{b1[nd].get('t')} ({nd}) +{dd[nd]:,.0f}")
+    rule = (f"(A) chunk 1 dirtied >= {TOUCH_ALL:.0%} of heap pages: {a_ok}; (B) warm dirtied <= {TOUCH_WARM:.0%}: {b_ok}; "
+            f"(C) the time and dirtied increases in the same node, holding >= {TOUCH_NODE:.0%} of the time increase: {c_ok} ({cdesc})")
+    traced = a_ok and b_ok and c_ok
+    return traced, ('FIRST-TOUCH: TRACED: ' if traced else 'FIRST-TOUCH: UNTRACED: ') + rule + '; ' + vals
+
+
+def c4_lines(ans):
+    lines = []
+    for c in C4_CALLS:
+        for s in (ans.get(c) or {}).get('stages') or []:
+            chunks = [x for x in (s.get('chunks') or []) if isinstance(x, dict)]
+            f = c3_factor(s)
+            lines.append(f"C4 COPY: {s.get('links')} links, {s.get('msgs')} messages; pages before chunk 1: links heap {s.get('links_pages')}, link indexes "
+                         f"{s.get('links_index_pages')}, messages {s.get('msgs_pages')} (+{s.get('msgs_index_pages')} index); block {s.get('block_size')}")
+            verdicts = {}
+            for ch in chunks:
+                k = ch.get('chunk')
+                if ch.get('skipped'):
+                    lines.append(f"CHUNK {k}: SKIPPED ({ch.get('why')})")
+                    verdicts[k] = None
+                    continue
+                ms_ = fnum(ch.get('ms'))
+                if ms_ is None:
+                    lines.append(f"CHUNK {k}: no time")
+                    verdicts[k] = None
+                    continue
+                req, extra = ms_, ''
+                if k == C4_CHUNKS and fnum(s.get('check_ms')) is not None:
+                    req = ms_ + fnum(s.get('check_ms'))
+                    extra = f" + the zero-NULL check {fnum(s.get('check_ms')):,.1f} ms = {req:,.1f} ms (the last request)"
+                x, lo, hi = c3_band(req, f)
+                verdicts[k] = hi < SIX_S
+                inst = ' INSTRUMENTED (EXPLAIN ANALYZE, BUFFERS, WAL): wall time of the instrumented statement' if ch.get('mode') != 'plain' else ''
+                rt = c4_root(ch) or {}
+                lines.append(f"CHUNK {k} ({ch.get('mode')}{', instrumentation dropped: ' + str(ch.get('instrument_dropped')) if ch.get('instrument_dropped') else ''}): "
+                             f"{ms_:,.1f} ms{extra}{inst}; NULL {ch.get('null_before')} -> {ch.get('null_after')}, updated {ch.get('updated')}, HOT {ch.get('hot')}; "
+                             f"WAL {(fnum(ch.get('wal_bytes')) or 0) / 1048576:.1f} MiB; links fetched/hit {ch.get('links_fetched')}/{ch.get('links_hit')}"
+                             + (f"; dirtied {rt.get('dirtied')}, written {rt.get('written')}, WAL FPI {rt.get('wfpi')}" if rt else '')
+                             + f"; scaled x{f:.2f} to {PROD_LINKS:,}: {x:.2f} s, band x1.2-x2.0: {lo:.2f}-{hi:.2f} s: " + ('UNDER 6 s' if hi < SIX_S else 'NOT under 6 s'))
+            if fnum(s.get('check_ms')) is not None:
+                lines.append(f"  zero-NULL check: {s.get('check_ms')} ms, NULL {s.get('check_null')}, mismatched {s.get('check_mismatched')}")
+            _, ft = first_touch(s, chunks)
+            lines.append(ft)
+            ks = list(range(1, C4_CHUNKS + 1))
+            if any(verdicts.get(k) is None for k in ks):
+                ov = 'other (a chunk was not measured: ' + ', '.join(str(k) for k in ks if verdicts.get(k) is None) + ')'
+            elif all(verdicts[k] for k in ks):
+                ov = 'all pass'
+            elif not verdicts[1] and all(verdicts[k] for k in ks[1:]):
+                ov = 'only chunk 1 fails'
+            else:
+                ov = 'other (NOT under 6 s: chunks ' + ', '.join(str(k) for k in ks if not verdicts[k]) + ')'
+            lines.append(f'OVERALL: {ov}')
+    return lines
+
+
+def c4_problems(c, a):
+    bad = []
+    for s in a.get('stages') or []:
+        g = [x for x in (s.get('grow') or []) if 'stop' in x]
+        if s.get('links') != C1_LINKS or g:
+            bad.append(f"{c} {s.get('label')}: the growth was short: {s.get('links')} links, not {C1_LINKS:,} ({g})")
+        if s.get('partial'):
+            bad.append(f"{c} {s.get('label')}: the stage ended early (partial)")
+        chunks = [x for x in (s.get('chunks') or []) if isinstance(x, dict)]
+        if [x.get('chunk') for x in chunks] != list(range(1, C4_CHUNKS + 1)):
+            bad.append(f"{c}: chunks {[x.get('chunk') for x in chunks]}, expected 1..{C4_CHUNKS}")
+        for ch in chunks:
+            k = ch.get('chunk')
+            if ch.get('skipped'):
+                bad.append(f"{c} chunk {k}: skipped ({ch.get('why')}): the NULL sequence is incomplete")
+                continue
+            want = c4_expected_null(k) if isinstance(k, int) else None
+            if ch.get('null_before') != want or ch.get('null_after') != (want or 0) - C3_NULL or ch.get('rows_before') != C1_LINKS or ch.get('rows_after') != C1_LINKS:
+                bad.append(f"{c} chunk {k}: NULL {ch.get('null_before')} -> {ch.get('null_after')} of {ch.get('rows_before')}/{ch.get('rows_after')}, "
+                           f"expected {want} -> {(want or 0) - C3_NULL} of {C1_LINKS:,}")
+            if ch.get('updated') != C3_NULL:
+                bad.append(f"{c} chunk {k}: updated {ch.get('updated')}, not {C3_NULL:,}")
+            if ch.get('mode') != 'plain' and not c4_root(ch):
+                bad.append(f"{c} chunk {k}: instrumented but no plan nodes")
+        if not any(x.get('chunk') == 1 and x.get('mode') == 'explain' and c4_root(x) for x in chunks):
+            bad.append(f"{c}: chunk 1 was not measured under EXPLAIN (ANALYZE, BUFFERS, WAL)")
+        if fnum(s.get('check_ms')) is None or s.get('check_null') != 0 or s.get('check_mismatched') != 0:
+            bad.append(f"{c}: the zero-NULL check: {s.get('check_ms')} ms, NULL {s.get('check_null')}, mismatched {s.get('check_mismatched')} (expected 0 and 0)")
+    if not a.get('stages'):
+        bad.append(f'{c}: no stage')
+    return bad
 
 
 def c3_problems(c, a):
@@ -1969,10 +2249,12 @@ def problems(c, a):
             bad.append(f"{c} {s.get('label')}: the reader's page 1 did not use the new index: {(s.get('reader') or {}).get('indexes')}")
         if s.get('pairs_unique') is not True:
             bad.append(f"{c} {s.get('label')}: two links of one message to one deal")
-    if not a.get('main_err') and not measured(a) and c not in SHAPE_CALLS:
+    if not a.get('main_err') and not measured(a) and c not in NEW_FIX:
         bad.append(f'{c}: no stage measured')
     if c in SHAPE_CALLS and not a.get('main_err'):
         bad += c3_problems(c, a)
+    if c in C4_CALLS and not a.get('main_err'):
+        bad += c4_problems(c, a)
     if c == 's0':
         cl = a.get('copy_load') or {}
         if cl.get('real_rows_skipped_for_size') is not True and abs((fnum(cl.get('links')) or 0) - (fnum((m.get('real') or {}).get('links')) or 0)) > 50:
@@ -2055,6 +2337,12 @@ def judge(text, want=tuple(CALLS), prod_msgs_mib=None, prod_links_pages=None):
         if any(x.startswith('FIXED PART: not made') for x in sl):
             bad.append(f"{'/'.join(c for c in SHAPE_CALLS if c in got)}: the FIXED PART could not be made")
         lines += sl
+    if any(c in got for c in C4_CALLS):
+        cl4 = c4_lines(got)
+        for w in ('CHUNK 1 ', 'FIRST-TOUCH: ', 'OVERALL: '):
+            if not any(x.startswith(w) for x in cl4):
+                bad.append(f"c4: no {w.strip()} line could be made from the answer")
+        lines += cl4
     return lines, bad
 
 
@@ -2128,7 +2416,7 @@ def planted():
           'stages': [c1s(C1_LINKS, C1_NULL)], 'writes': writes, 'db_bytes_end': 240 * 1048576}
     c2 = {'meta': meta('c2'), 'main_err': None, 'copy_load': {'links': 0, 'real_rows_skipped_for_size': False, 'ms': 5, 'not_null_copied': True},
           'stages': [c1s(C1_LINKS, CHUNK_N['c2'], 'c2', 250.0)], 'writes': writes, 'db_bytes_end': 228 * 1048576}
-    return {'s0': s0, 'm1': m1, 'm2': m2, 'b1': b1, 'b2': b2, 'c1': c1, 'c2': c2, 'c3': c3_planted(meta('c3'), writes)}
+    return {'s0': s0, 'm1': m1, 'm2': m2, 'b1': b1, 'b2': b2, 'c1': c1, 'c2': c2, 'c3': c3_planted(meta('c3'), writes), 'c4': c4_planted(meta('c4'))}
 
 
 # planted c3 EXPLAIN nodes (INVENTED: no c3 answer exists yet). Execution time = the timed CURRENT, so node ms are the
@@ -2173,6 +2461,52 @@ def c3_planted(meta_, writes):
             'db_bytes_end': 245000000}
 
 
+def c4_plan(exec_ms, dirt, seq_dirty=False, fpi=0):
+    """planted shape-b plan (INVENTED, the node shape of c3's measured plans without the Sort): ModifyTable over a Nested Loop
+    over a semi Hash Join (links Seq Scan; Hash over the LIMIT subquery's Seq Scan) and a messages pkey probe. Root time =
+    execution time; dirtied on the root, or on the outer Seq Scan (and so, inclusive, on every node above it)"""
+    sd = dirt if seq_dirty else 0
+    n = [
+        {'p': '0', 't': 'ModifyTable', 'rel': 'idxprobe4271_links', 'ms': exec_ms, 'rows': 0, 'loops': 1, 'dirtied': dirt, 'written': 0, 'wrec': 15000, 'wfpi': fpi, 'wbytes': 5800000},
+        {'p': '0.0', 't': 'Nested Loop', 'jt': 'Inner', 'ms': 100.0, 'rows': 7500, 'loops': 1, 'dirtied': sd},
+        {'p': '0.0.0', 't': 'Hash Join', 'jt': 'Semi', 'ms': 65.0, 'rows': 7500, 'loops': 1, 'dirtied': sd},
+        {'p': '0.0.0.0', 't': 'Seq Scan', 'rel': 'idxprobe4271_links', 'ms': 33.0, 'rows': 7500, 'rf': 82500, 'loops': 1, 'dirtied': sd},
+        {'p': '0.0.0.1', 't': 'Hash', 'ms': 20.0, 'rows': 7500, 'loops': 1, 'dirtied': 0},
+        {'p': '0.0.0.1.0', 't': 'Subquery Scan', 'ms': 19.0, 'rows': 7500, 'loops': 1, 'dirtied': 0},
+        {'p': '0.0.0.1.0.0', 't': 'Limit', 'ms': 18.0, 'rows': 7500, 'loops': 1, 'dirtied': 0},
+        {'p': '0.0.0.1.0.0.0', 't': 'Seq Scan', 'rel': 'idxprobe4271_links', 'ms': 17.0, 'rows': 7500, 'rf': 20000, 'loops': 1, 'dirtied': 0},
+        {'p': '0.0.1', 't': 'Index Scan', 'rel': 'idxprobe4271_msgs', 'idx': 'idxprobe4271_msgs_pkey', 'ms': 0.004, 'rows': 1, 'loops': 7500, 'dirtied': 0},
+    ]
+    return {'top': {'Planning Time': 0.4, 'Execution Time': exec_ms, 'Triggers': []}, 'nodes': n}
+
+
+C4_PLANT_MS = [1800.0, 560.0, 545.0, 580.0]
+
+
+def c4_planted(meta_, d1=3600, dw=310, seq_dirty=False):
+    chunks = []
+    for k in range(1, C4_CHUNKS + 1):
+        mode = C4_MODES[k - 1]
+        nb = c4_expected_null(k)
+        ch = {'chunk': k, 'mode': mode, 'elapsed_ms': 9300.0 + 1500 * k, 'pred_ms': 9000, 'db_bytes': 224900000 + 3000000 * k,
+              'heap_bytes': 29491200 + 2400000 * k, 'indexes_bytes': 12525568 + 300000 * k, 'rows_before': C1_LINKS, 'null_before': nb,
+              'ms': C4_PLANT_MS[k - 1], 'wal_bytes': 5800000, 'updated': C3_NULL, 'hot': 3, 'links_fetched': 60000, 'links_hit': 60000,
+              'msgs_fetched': 7502, 'msgs_hit': 7502, 'rows_after': C1_LINKS, 'null_after': nb - C3_NULL}
+        if mode == 'plain':
+            ch['row_count'] = C3_NULL
+        else:
+            ch['explain'] = c4_plan(C4_PLANT_MS[k - 1] - 2, d1 if k == 1 else dw, seq_dirty and k == 1, fpi=0)
+        chunks.append(ch)
+    st = {'label': f'c4-{C1_LINKS // 1000}k', 'repeat': False, 'grow': [], 'grow_ms': 7900.0, 'links': C1_LINKS, 'synthetic_links': C1_LINKS,
+          'synthetic_messages': 34616, 'link_indexes_ms': 410.0, 'analyze_before_ms': 850.0, 'msgs': 34616, 'jit': {'jit': 'off', 'jit_above_cost': '100000'},
+          'block_size': 8192, 'links_pages': 3600, 'links_index_pages': 1529, 'msgs_pages': 1443, 'msgs_index_pages': 160,
+          'heap_bytes': 29491200, 'indexes_bytes': 12525568, 'db_bytes': 224900000, 'chunks': chunks, 'check_ms': 300.0, 'check_null': 0,
+          'check_mismatched': 0, 'db_bytes_after': 243600000, 'heap_bytes_after': 39000000, 'indexes_bytes_after': 13800000}
+    return {'meta': meta_, 'main_err': None, 'copy_load': {'links': 0, 'real_rows_skipped_for_size': False, 'ms': 5, 'not_null_copied': True},
+            'stages': [st], 'writes': {COPY_L: {'ins': C1_LINKS, 'upd': C4_NULL, 'del': 0}, COPY_M: {'ins': 34616, 'upd': 0, 'del': 0}},
+            'db_bytes_end': 243600000}
+
+
 def c3_run_walk(elapsed0=9700.0, db0=224500000.0, run_ms=None, run_b=2900000.0):
     """the c3 run guards replayed (a mirror of shape_stage_sql): [(run, None | 'time' | 'size')], end ms, end bytes, peak bytes"""
     run_ms = run_ms or {'current-1': 2219.3, 'current-explain': 3000.0, 'b': 1500.0, 'c': 1800.0, 'a': 1900.0, 'own': 2000.0, 'current-last': 2400.0}
@@ -2198,7 +2532,7 @@ def c3_run_walk(elapsed0=9700.0, db0=224500000.0, run_ms=None, run_b=2900000.0):
 
 
 def guard_walk_shape(call, real, grow_us=80.0, db0=169735859, true_bpl=475.0):
-    """c3's growth guard replayed (a mirror of grow_loop's c3 branch): [(label, links, skipped)]"""
+    """c3's and c4's growth guard replayed (a mirror of grow_loop's c3/c4 branch): [(label, links, skipped)]"""
     nl, bpl, upl, elapsed = real, float(BPL0), float(UPL0), 300.0
     db = db0 + real * true_bpl
     out = []
@@ -2206,9 +2540,9 @@ def guard_walk_shape(call, real, grow_us=80.0, db0=169735859, true_bpl=475.0):
         tgt = int(target)
         while nl < tgt:
             k = min(CHUNK, tgt - nl)
-            if db + k * bpl + (nl + k) * C1_LINKIDX_BPR + C3_GROW_RUNS * C3_RUN_B > CAP_BYTES - MARGIN_BYTES:
+            if db + k * bpl + (nl + k) * C1_LINKIDX_BPR + (C3_GROW_RUNS * C3_RUN_B if call in SHAPE_CALLS else C4_GROW_B) > CAP_BYTES - MARGIN_BYTES:
                 break
-            if elapsed + k * upl / 1000.0 + (nl + k) * C3_US / 1000.0 + RESERVE_MS > C1_LIMIT_MS:
+            if elapsed + k * upl / 1000.0 + (nl + k) * (C3_US if call in SHAPE_CALLS else C4_US) / 1000.0 + RESERVE_MS > C1_LIMIT_MS:
                 break
             elapsed += k * grow_us / 1000.0
             db += k * true_bpl
@@ -2223,7 +2557,7 @@ def guard_walk(call, real, grow_us=30.0, win_us=15.0, true_bpl=420.0, idx_bpl=58
     """the call's time and size guards replayed in Python (a mirror of stage_sql, kept beside it): what each stage would
     reach, at nominal rates, on a database holding `real` links. Returns [(label, links, skipped)]."""
     min_prev = MIN_PREV if min_prev is None else min_prev
-    if call in SHAPE_CALLS:
+    if call in NEW_FIX:
         return guard_walk_shape(call, real)
     if call in CHUNK_CALLS:
         return guard_walk_chunk(call, real, grow_us=grow_us, db0=db0, true_bpl=bf_true_bpl)
@@ -2431,7 +2765,7 @@ def selftest(green_ok=False):
         ('c3 alone: clean, the run order', good, c3o, False, None, 'C3 RUN ORDER: current-1, current-explain, b, c, a, own, current-last'),
         ('c3 alone: the winner is b ((a) faster but an extra object)', good, c3o, False, None, 'WINNER: shape b (1,200.0 ms, band top 4.09 s under 6 s'),
         ('c3 (a) the only shape passing: none passes', mut(mut(good, R(2, 'ms'), 3000.0), R(3, 'ms'), 3000.0), c3o, False, R(2, 'ms'), 'WINNER: none passes'),
-        ('c3 b at 1,760 ms: band top under 6 s', mut(good, R(2, 'ms'), 1760.0), c3o, False, R(2, 'ms'), '1760.0 ms, updated 7500'),
+        ('c3 b at 1,760 ms: band top under 6 s', mut(good, R(2, 'ms'), 1760.0), c3o, False, R(2, 'ms'), '1760.0 ms (after 15,000 undone versions), updated 7500'),
         ('c3 b at 1,760 ms: the verdict', mut(good, R(2, 'ms'), 1760.0), c3o, False, R(2, 'ms'), 'band x1.2-x2.0: 3.60-6.00 s: UNDER 6 s'),
         ('c3 b at 1,761 ms: band top NOT under 6 s', mut(good, R(2, 'ms'), 1761.0), c3o, False, R(2, 'ms'), 'band x1.2-x2.0: 3.60-6.00 s: NOT under 6 s'),
         ('c3 CURRENT verdict on its slower plain run (first 1,000 under, last 1,800 not: none passes)', mut(mut(mut(mut(good, R(0, 'ms'), 1000.0), R(6, 'ms'), 1800.0),
@@ -2471,6 +2805,47 @@ def selftest(green_ok=False):
         ('c3 FIXED PART: none confirmed: says so', mut(good, N(4, 'ms'), 300.0), c3o, False, N(4, 'ms'), 'NO candidate CONFIRMED'),
         ('c3 FIXED PART: the update itself', good, c3o, False, None, 'ELSEWHERE: ModifyTable self 1,119.3 ms'),
         ('c3 with every other call: judged together', good, None, False, None, 'WINNER: shape b'),
+        # ruling 8ef4086d item 2: no WINNER when a repeat of CURRENT is as fast as the candidate (C3.msg's times)
+        ('c3 the measured c3 times: no winner', mut(good, ['c3', 'stages', 0, 'runs'], [dict(r, ms=v) for r, v in zip(good['c3']['stages'][0]['runs'],
+         [1889.9, 544.6, 542.5, 635.3, 651.6, 754.2, 1035.1])]), c3o, False, ['c3', 'stages', 0, 'runs'], "WINNER: none shown: CURRENT's repeat current-explain took 544.6 ms"),
+        ('c3 current-last 1,500 ms = x1.25 of b: no winner', mut(good, R(6, 'ms'), 1500.0), c3o, False, R(6, 'ms'), 'WINNER: none shown'),
+        ('c3 current-last 1,501 ms > x1.25 of b: winner b', mut(good, R(6, 'ms'), 1501.0), c3o, False, R(6, 'ms'), 'WINNER: shape b (1,200.0 ms'),
+        ('c3 dead versions beside each run', good, c3o, False, None, 'RUN 6 own (shape own): 1761.0 ms (after 37,500 undone versions)'),
+    ]
+    # c4: four shape-b chunks that accumulate. K(k, ...) a chunk's field; T(k, i, ...) a node of an instrumented chunk
+    K = lambda k, *x: ['c4', 'stages', 0, 'chunks', k - 1] + list(x)
+    T = lambda k, i, *x: K(k, 'explain', 'nodes', i) + list(x)
+    c4o = ('c4',)
+    g4 = good['c4']
+    cases += [
+        ('c4 alone: clean, chunk 1 instrumented', good, c4o, False, None, 'CHUNK 1 (explain): 1,800.0 ms INSTRUMENTED (EXPLAIN ANALYZE, BUFFERS, WAL)'),
+        ('c4 chunk 1 NOT under 6 s', good, c4o, False, None, 'band x1.2-x2.0: 3.68-6.14 s: NOT under 6 s'),
+        ('c4 only chunk 1 fails', good, c4o, False, None, 'OVERALL: only chunk 1 fails'),
+        ('c4 chunk 4 carries the zero-NULL check', good, c4o, False, None, 'CHUNK 4 (plain): 580.0 ms + the zero-NULL check 300.0 ms = 880.0 ms (the last request)'),
+        ('c4 chunk 1 at 1,760 ms: under, all pass', mut(good, K(1, 'ms'), 1760.0), c4o, False, K(1, 'ms'), 'OVERALL: all pass'),
+        ('c4 chunk 1 at 1,761 ms: not under', mut(good, K(1, 'ms'), 1761.0), c4o, False, K(1, 'ms'), 'OVERALL: only chunk 1 fails'),
+        ('c4 chunk 4 + check over 6 s: other', mut(good, K(4, 'ms'), 1500.0), c4o, False, K(4, 'ms'), 'OVERALL: other (NOT under 6 s: chunks 1, 4)'),
+        ('c4 chunk 4 at 1,460 + check 300 = 1,760: under', mut(mut(good, K(4, 'ms'), 1460.0), K(1, 'ms'), 1000.0), c4o, False, K(4, 'ms'), 'OVERALL: all pass'),
+        ('c4 FIRST-TOUCH traced', good, c4o, False, None, 'FIRST-TOUCH: TRACED'),
+        ('c4 FIRST-TOUCH: chunk 1 dirtied 2,880 = 80%: traced', mut(good, T(1, 0, 'dirtied'), 2880), c4o, False, T(1, 0, 'dirtied'), 'FIRST-TOUCH: TRACED'),
+        ('c4 FIRST-TOUCH: chunk 1 dirtied 2,879: untraced', mut(good, T(1, 0, 'dirtied'), 2879), c4o, False, T(1, 0, 'dirtied'), 'FIRST-TOUCH: UNTRACED: (A) chunk 1 dirtied >= 80% of heap pages: False'),
+        ('c4 FIRST-TOUCH: warm dirtied 1,080 = 30%: traced', mut(good, T(3, 0, 'dirtied'), 1080), c4o, False, T(3, 0, 'dirtied'), 'FIRST-TOUCH: TRACED'),
+        ('c4 FIRST-TOUCH: warm dirtied 1,081: untraced', mut(good, T(3, 0, 'dirtied'), 1081), c4o, False, T(3, 0, 'dirtied'), '(B) warm dirtied <= 30%: False'),
+        ('c4 FIRST-TOUCH: dirtied in another node than the time: untraced', mut(good, ['c4'], c4_planted(g4['meta'], seq_dirty=True)), c4o, False, None,
+         'FIRST-TOUCH: UNTRACED: (A) chunk 1 dirtied >= 80% of heap pages: True; (B) warm dirtied <= 30%: True; (C) the time and dirtied increases in the same node, holding >= 50% of the time increase: False'),
+        ('c4 FIRST-TOUCH: chunk 1 no slower than warm: untraced', mut(good, T(1, 0, 'ms'), 400.0), c4o, False, T(1, 0, 'ms'), 'FIRST-TOUCH: UNTRACED'),
+        ('c4 FIRST-TOUCH: plans differ: untraced', mut(good, T(1, 3, 't'), 'Index Scan'), c4o, False, T(1, 3, 't'), 'FIRST-TOUCH: UNTRACED: (A) chunk 1 dirtied >= 80% of heap pages: True; (B) warm dirtied <= 30%: True; (C) the time and dirtied increases in the same node, holding >= 50% of the time increase: False (plans differ)'),
+        ('c4 FIRST-TOUCH: chunk 3 ran plain (dropped for time): untraced, not a problem', mut(mut(mut(good, K(3, 'mode'), 'plain'), K(3, 'explain'), KeyError), K(3, 'instrument_dropped'), 'time'),
+         c4o, False, K(3, 'mode'), 'FIRST-TOUCH: UNTRACED (no warm instrumented chunk'),
+        ('c4 NULL sequence: chunk 2 began at 22,499', mut(good, K(2, 'null_before'), 22499), c4o, True, K(2, 'null_before'), None),
+        ('c4 NULL sequence: chunk 3 ended at 7,501', mut(good, K(3, 'null_after'), 7501), c4o, True, K(3, 'null_after'), None),
+        ('c4 NULL sequence: chunk 4 ended at 1', mut(good, K(4, 'null_after'), 1), c4o, True, K(4, 'null_after'), None),
+        ('c4 chunk 2 updated 7,499', mut(good, K(2, 'updated'), 7499), c4o, True, K(2, 'updated'), None),
+        ('c4 a chunk skipped', mut(good, K(4), {'chunk': 4, 'mode': 'plain', 'skipped': True, 'why': 'time'}), c4o, True, K(4), 'OVERALL: other (a chunk was not measured: 4)'),
+        ('c4 the zero-NULL check found a NULL', mut(good, ['c4', 'stages', 0, 'check_null'], 1), c4o, True, ['c4', 'stages', 0, 'check_null'], None),
+        ('c4 growth short', mut(good, ['c4', 'stages', 0, 'links'], 75000), c4o, True, ['c4', 'stages', 0, 'links'], None),
+        ('c4 ended early (partial)', mut(good, ['c4', 'stages', 0, 'partial'], True), c4o, True, ['c4', 'stages', 0, 'partial'], None),
+        ('c4 chunk 1 not instrumented', mut(mut(good, K(1, 'mode'), 'plain'), K(1, 'explain'), KeyError), c4o, True, K(1, 'mode'), None),
     ]
     if green_ok:
         cases[1] = (cases[1][0] + ' (expected green: negative control)',) + cases[1][1:3] + (False,) + cases[1][4:]
@@ -2599,35 +2974,27 @@ def selftest(green_ok=False):
     return 1 if wrong else 0
 
 
-def to_real(text, n_links):
-    """a copy statement with the real table names (links n_links times, messages once): for a read-only EXPLAIN pre-check"""
-    return rename_n(text, [(REAL_L, COPY_L, n_links), (REAL_M, COPY_M, 1)], reverse=True)
-
-
 PLAN_LITERAL = ('\'[{"Plan": {"Node Type": "ModifyTable", "Relation Name": "x", "Actual Total Time": 2.5, "Actual Rows": 0, "Actual Loops": 1, '
+                '"Shared Dirtied Blocks": 40, "Shared Written Blocks": 0, "WAL Records": 12, "WAL FPI": 3, "WAL Bytes": 4096, '
                 '"Plans": [{"Node Type": "Limit", "Actual Total Time": 1.5, "Actual Rows": 3, "Actual Loops": 1, '
                 '"Plans": [{"Node Type": "Index Scan", "Index Name": "i", "Actual Total Time": 1.4, "Actual Rows": 3, "Rows Removed by Filter": 30, "Actual Loops": 1}]}, '
                 '{"Node Type": "Hash", "Actual Total Time": 0.2, "Actual Rows": 9, "Actual Loops": 1}]}, "Planning Time": 0.1, "Execution Time": 2.6}]\'::jsonb')
 
 
 def precheck_text():
-    """read-only statements to run before sending c3: every expression or plan shape c3 has that no earlier call executed"""
+    """read-only statements to run before sending c4: what c4 has that no earlier call executed. Each takes at most
+    ACCESS SHARE on a real table (SR row e6c2ba4a P1: no EXPLAIN of an UPDATE on a real table)"""
+    bs = "current_setting('block_size')::int"
     q = []
-    q.append(('settings and counters (the block and tuple counters already ran in s0/m1 and c1/c2; jit settings are new)',
-              "SELECT current_setting('jit') AS jit, current_setting('jit_above_cost') AS above, current_setting('jit_inline_above_cost') AS inline_above,\n"
-              "       current_setting('jit_optimize_above_cost') AS optimize_above,\n"
-              "       pg_catalog.pg_stat_get_xact_blocks_fetched('public.cloud_message_links'::regclass) AS fetched,\n"
-              "       pg_catalog.pg_stat_get_xact_blocks_hit('public.cloud_messages'::regclass) AS hit,\n"
-              "       pg_catalog.pg_stat_get_xact_tuples_hot_updated('public.cloud_message_links'::regclass) AS hot,\n"
-              "       (ARRAY['current-1', 'b'])[2] AS arr, ('{\"Plan\": 1, \"Execution Time\": 2}'::jsonb) - 'Plan' AS minus, '{\"ms\": 1}'::jsonb ? 'ms' AS has;"))
-    q.append(('the plan flattener on a literal plan (expect one row: an array of 4 nodes, paths 0, 0.0, 0.0.0, 0.1; the Index Scan with rf 30)',
-              flat_sql(PLAN_LITERAL, None).rstrip().rstrip(';') + ';'))
-    for tag, n, what in (('c3b', 2, 'shape (b)'), ('c3c', 3, 'shape (c)'), ('c3o', 2, 'own shape')):
-        q.append((f'{what}: EXPLAIN without ANALYZE on the real (empty) tables. Plans only, executes nothing; takes ROW EXCLUSIVE on '
-                  'cloud_message_links (and ACCESS SHARE on cloud_messages) for the EXPLAIN. Validates names and types, not the copy\'s plan',
-                  'EXPLAIN (FORMAT JSON) ' + to_real(SHAPES[tag], n)))
-    q.append(("(a)'s index predicate and key (the DDL itself cannot be pre-checked read-only)",
-              'EXPLAIN (FORMAT JSON) SELECT id FROM public.cloud_message_links WHERE sort_at IS NULL ORDER BY id;'))
+    q.append(('the page counts (block_size, relation size / block size)',
+              f"SELECT {bs} AS block_size, pg_catalog.pg_relation_size('public.cloud_message_links') / {bs} AS links_pages,\n"
+              f"       pg_catalog.pg_indexes_size('public.cloud_message_links') / {bs} AS link_index_pages, pg_catalog.pg_relation_size('public.cloud_messages') / {bs} AS msgs_pages;"))
+    q.append(('the WAL option of EXPLAIN and its JSON keys, on a SELECT (executes a read; ACCESS SHARE). Expect on every node "Shared Dirtied Blocks", '
+              '"Shared Written Blocks", "WAL Records", "WAL FPI", "WAL Bytes"',
+              'EXPLAIN (ANALYZE, BUFFERS, WAL, FORMAT JSON) SELECT count(*) FROM public.cloud_message_links;'))
+    q.append(("the plan flattener with c4's keys on a literal plan (expect one row: an array of 4 nodes, paths 0, 0.0, 0.0.0, 0.1; the root with dirtied 40, "
+              'wrec 12, wfpi 3, wbytes 4096)',
+              flat_sql(PLAN_LITERAL, None, FLAT_KEYS_C4).rstrip().rstrip(';') + ';'))
     return '\n'.join(f'-- {i}. {w}\n{s.rstrip()}\n' for i, (w, s) in enumerate(q, 1))
 
 
