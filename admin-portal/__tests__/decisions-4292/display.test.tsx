@@ -2,8 +2,8 @@
 
 /**
  * BACKLOG-4292: "Owner" only from the kind columns. An agent label is free text:
- * shown escaped beside an Agent pill, even when it reads "Owner." (captured
- * created_by_label of decision 3). Unknown user ids render as "unknown user".
+ * shown escaped beside an Agent pill, even when it reads "Owner." (a unit input: the
+ * label is free text an agent may write). Unknown user ids render as "unknown user".
  */
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -12,16 +12,16 @@ import { DecisionThread, buildDecisionThread } from '@/app/dashboard/pm/decision
 import { actorDisplay, errorMessage, userName, UNKNOWN_USER } from '@/lib/pm-decision-display';
 import type { PmDecisionComment } from '@/lib/pm-types';
 import { FX, id } from './fixtures';
-import { fx } from './revisionFixtures';
+import { fx } from './typed';
 
 afterEach(() => cleanup());
 
 describe('attribution (BACKLOG-4292)', () => {
   it('an agent labelled "Owner." is shown as that label with an Agent pill, never as Owner', () => {
-    const d = fx.detailOpen.decision;
+    const d = fx.detailLoaded.decision;
     expect(d.created_by_kind).toBe('agent');
-    expect(d.created_by_label).toBe('Owner.');
-    render(<ActorBadge kind={d.created_by_kind} label={d.created_by_label} />);
+    expect(d.caller_id).toBeNull(); // no signed-in user behind it: an agent
+    render(<ActorBadge kind={d.created_by_kind} label="Owner." />);
     expect(screen.queryByTestId('actor-owner')).toBeNull();
     const agent = screen.getByTestId('actor-agent');
     expect(agent.textContent).toBe('Owner.Agent');
@@ -60,16 +60,18 @@ describe('attribution (BACKLOG-4292)', () => {
 
 describe('thread (BACKLOG-4292)', () => {
   it('orders comments and events by seq, newest first, although created_at is tied', () => {
-    const { comments, events } = fx.detailAnswered;
+    const { comments, events } = fx.detailHistory;
     expect(new Set([...comments, ...events].map((r) => r.created_at)).size).toBe(1);
     // ids in reverse seq order, so any id tiebreak gives a different order
     const reid = <T extends { id: string; seq: number }>(rows: T[]) => rows.map((r) => ({ ...r, id: id(1000 - r.seq) }));
     const order = buildDecisionThread(reid(comments), reid(events)).map((e) => e.seq);
-    expect(order).toEqual([24, 22, 20, 18, 16, 10, 8, 2]);
+    const seqs = [...comments, ...events].map((r) => r.seq).sort((a, b) => b - a);
+    expect(order).toEqual(seqs);
+    expect(order).toEqual([155, 153, 151, 149, 147, 145, 143, 139]);
   });
 
   it('renders the owner comment as Owner and agent comments with their labels', () => {
-    render(<DecisionThread comments={fx.detailAnswered.comments} events={fx.detailAnswered.events} />);
+    render(<DecisionThread comments={fx.detailHistory.comments} events={fx.detailHistory.events} />);
     const cards = screen.getAllByTestId('decision-comment');
     expect(cards.map((c) => c.textContent?.includes('Owner comment.'))).toEqual([true, false, false]);
     expect(within(cards[0]).queryByTestId('actor-owner')).toBeTruthy();

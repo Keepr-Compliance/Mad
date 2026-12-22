@@ -31,6 +31,7 @@ import { DecisionStatusBadge } from '../components/DecisionStatusBadge';
 import { DecisionOptions } from '../components/DecisionOptions';
 import { DecisionThread } from '../components/DecisionThread';
 import { ActorBadge } from '../components/ActorBadge';
+import { DecisionUsersContext } from '../components/DecisionUsers';
 import { useDecisionActions } from '../components/useDecisionActions';
 
 const LBL = 'text-xs font-medium text-gray-500 uppercase tracking-wider';
@@ -155,6 +156,7 @@ function DecisionDetailContent() {
   const open = d.status === 'open';
 
   return (
+    <DecisionUsersContext.Provider value={users}>
     <div className="max-w-7xl mx-auto">
       {/* Header */}
       <div className="mb-6">
@@ -242,7 +244,12 @@ function DecisionDetailContent() {
             </SidebarRow>
             <SidebarRow label="Created by">
               <div className="flex items-center gap-2 text-sm text-gray-700">
-                <ActorBadge kind={d.created_by_kind} label={d.created_by_label} variant="created" />
+                <ActorBadge
+                  kind={d.created_by_kind}
+                  label={d.created_by_label}
+                  callerId={d.caller_id}
+                  variant="created"
+                />
               </div>
             </SidebarRow>
             <SidebarRow label="Created">
@@ -295,5 +302,6 @@ function DecisionDetailContent() {
         </div>
       </div>
     </div>
+    </DecisionUsersContext.Provider>
   );
 }

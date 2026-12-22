@@ -46,30 +46,43 @@ export const NOT_PORTAL_TEXT = 'Answers can only be given from the admin portal 
  * the thread, the byline, the event pills and the Created-by row all go through here.
  * An unknown kind is neither Owner nor Agent.
  */
-export type ActorMark = 'owner' | 'agent' | 'unknown';
+export type ActorMark = 'owner' | 'agent' | 'internal' | 'unknown';
 
 export interface ActorDisplay {
   mark: ActorMark;
   isOwner: boolean;
-  /** Agent label as written (free text); null for the owner and for an unknown kind. */
+  /** Agent label as written (free text); null for the owner, an internal user and an unknown kind. */
   label: string | null;
+  /** The signed-in user behind an internal-user actor; null otherwise. */
+  callerId: string | null;
 }
 
 export const UNKNOWN_ACTOR = 'unknown';
 
-export function actorDisplay(kind: DecisionActorKind, label: string | null | undefined): ActorDisplay {
+/**
+ * `callerId` is the database's caller_id: set only for a signed-in portal user who is
+ * not the owner (stored as kind 'agent' with the fixed label "internal user"). Such an
+ * actor is shown as an internal user and its stored label is never read; an agent
+ * without a session (callerId null) keeps its label.
+ */
+export function actorDisplay(
+  kind: DecisionActorKind,
+  label: string | null | undefined,
+  callerId: string | null | undefined = null
+): ActorDisplay {
   switch (kind) {
     case 'owner':
-      return { mark: 'owner', isOwner: true, label: null };
+      return { mark: 'owner', isOwner: true, label: null, callerId: null };
     case 'agent': {
+      if (callerId) return { mark: 'internal', isOwner: false, label: null, callerId };
       const text = (label ?? '').trim();
-      return { mark: 'agent', isOwner: false, label: text.length > 0 ? text : 'agent' };
+      return { mark: 'agent', isOwner: false, label: text.length > 0 ? text : 'agent', callerId: null };
     }
     default: {
       // Adding a kind to KNOWN_KINDS fails type-check here until it has a branch.
       const unhandled: never = kind;
       void unhandled;
-      return { mark: 'unknown', isOwner: false, label: null };
+      return { mark: 'unknown', isOwner: false, label: null, callerId: null };
     }
   }
 }
@@ -169,7 +182,7 @@ export interface EventParts {
 }
 
 export function eventParts(e: PmDecisionEvent): EventParts {
-  const actor = actorDisplay(e.actor_kind, e.actor_label);
+  const actor = actorDisplay(e.actor_kind, e.actor_label, e.caller_id);
   switch (e.event_type) {
     case 'created':
       return { actor, before: 'Created by ', after: '' };

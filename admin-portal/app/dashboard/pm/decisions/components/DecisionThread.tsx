@@ -20,7 +20,7 @@ import {
   formatDecisionEventTime,
   formatDecisionTimestamp,
 } from '@/lib/pm-decision-display';
-import { ActorBadge, AgentMark, UnknownPill } from './ActorBadge';
+import { ActorBadge, AgentMark, InternalUserName, UnknownPill } from './ActorBadge';
 
 export type DecisionThreadEntry =
   | { type: 'comment'; seq: number; data: PmDecisionComment }
@@ -39,7 +39,7 @@ export function buildDecisionThread(
 }
 
 function CommentCard({ comment }: { comment: PmDecisionComment }) {
-  const own = actorDisplay(comment.author_kind, comment.author_label).mark === 'owner';
+  const own = actorDisplay(comment.author_kind, comment.author_label, comment.caller_id).mark === 'owner';
   return (
     <div
       data-testid="decision-comment"
@@ -47,7 +47,7 @@ function CommentCard({ comment }: { comment: PmDecisionComment }) {
     >
       <div className="flex items-center justify-between mb-2 gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <ActorBadge kind={comment.author_kind} label={comment.author_label} />
+          <ActorBadge kind={comment.author_kind} label={comment.author_label} callerId={comment.caller_id} />
         </div>
         <span className="text-xs text-gray-400 shrink-0">{formatDecisionTimestamp(comment.created_at)}</span>
       </div>
@@ -63,6 +63,15 @@ function eventActor(actor: ActorDisplay): { name: React.ReactNode; mark: React.R
       return { name: <span data-testid="actor-owner">Owner</span>, mark: null };
     case 'agent':
       return { name: actor.label, mark: <AgentMark /> };
+    case 'internal':
+      return {
+        name: (
+          <span data-testid="actor-internal">
+            Internal user (<InternalUserName callerId={actor.callerId} />)
+          </span>
+        ),
+        mark: null,
+      };
     case 'unknown':
       return { name: UNKNOWN_ACTOR, mark: <UnknownPill /> };
     default: {

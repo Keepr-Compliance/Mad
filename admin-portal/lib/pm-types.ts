@@ -738,6 +738,7 @@ export interface DecisionLastComment {
   seq: number;
   author_kind: DecisionActorKind;
   author_label: string;
+  caller_id: string | null;
   body: string;
   created_at: string;
 }
@@ -766,6 +767,14 @@ export interface PmDecision {
   last_activity_kind: DecisionActivityKind;
   last_activity_by: DecisionActorKind;
   last_owner_activity_at: string | null;
+  /**
+   * The signed-in portal user who created the decision when it was not the owner
+   * (created_by_kind 'agent'); null for agents without a session. Set by the
+   * database, never by the caller (migration 20261222120000).
+   */
+  caller_id: string | null;
+  /** The revision that was answered; null while open. */
+  answered_content_rev: number | null;
   updated_at: string;
   item: DecisionItemRef;
   comment_count: number;
@@ -778,6 +787,8 @@ export interface PmDecisionComment {
   seq: number;
   author_kind: DecisionActorKind;
   author_id: string | null;
+  /** The signed-in portal user behind an 'agent' comment; null without a session. */
+  caller_id: string | null;
   author_label: string;
   body: string;
   created_at: string;
@@ -804,6 +815,10 @@ export interface PmDecisionEvent {
   event_type: DecisionEventType;
   actor_kind: DecisionActorKind;
   actor_id: string | null;
+  /** The signed-in portal user behind the event; null without a session. */
+  caller_id: string | null;
+  /** The content revision at the time of the event. */
+  content_rev: number;
   actor_label: string | null;
   old_value: DecisionStatusValue | DecisionContentValue | null;
   new_value: DecisionStatusValue | DecisionContentValue | null;

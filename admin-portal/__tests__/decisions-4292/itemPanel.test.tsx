@@ -4,14 +4,14 @@
  * BACKLOG-4292: the Decisions panel on the backlog item page. Reads
  * pm_list_item_decisions(p_item_id) on the signed-in client; header count and
  * "waiting on you" from the response; rows link to the decision's uuid route.
- * Captured: item_a (two decisions, none open), item_empty. DERIVED: one open decision.
+ * Captured: item_a (two decisions, both open), item_empty. DERIVED: an item whose only decision is withdrawn.
  */
 import React from 'react';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fail, ok, resetRpc, rpcState, stubClient } from './rpcStub';
 import { FX, id } from './fixtures';
-import { derivedItemWithOpen } from './revisionFixtures';
+import { fx } from './typed';
 
 vi.mock('@/lib/supabase/client', () => ({ createClient: () => stubClient() }));
 vi.mock('next/link', () => ({
@@ -30,20 +30,22 @@ afterEach(() => cleanup());
 describe('DecisionsPanel (BACKLOG-4292)', () => {
   it('lists the item decisions with links to their pages', async () => {
     resetRpc({ pm_list_item_decisions: ok(FX.item_a) });
+    const first = fx.itemA.decisions[0];
     render(<DecisionsPanel itemId={id(2)} />);
     const rows = await screen.findAllByTestId('item-decision-row');
     expect(rpcState.calls).toEqual([{ fn: 'pm_list_item_decisions', params: { p_item_id: id(2) } }]);
     expect(screen.getByText(/Decisions \(2\)/)).toBeTruthy();
-    expect(screen.queryByText(/waiting on you/)).toBeNull();
+    expect(screen.getByText(/2 waiting on you/)).toBeTruthy();
     expect(rows).toHaveLength(2);
-    expect(screen.getByText('D-1').closest('a')?.getAttribute('href')).toBe(`/dashboard/pm/decisions/${id(1)}`);
+    expect(screen.getByText(`D-${first.decision_number}`).closest('a')?.getAttribute('href')).toBe(`/dashboard/pm/decisions/${first.id}`);
   });
 
-  it('shows how many are waiting (DERIVED: one open decision)', async () => {
-    resetRpc({ pm_list_item_decisions: ok(derivedItemWithOpen) });
+  it('no open decision: no "waiting on you" (DERIVED: open = 0 with the captured withdrawn decision)', async () => {
+    const withdrawn = { decisions: [fx.withdrawRet], open: 0 };
+    resetRpc({ pm_list_item_decisions: ok(withdrawn) });
     render(<DecisionsPanel itemId={id(2)} />);
-    expect(await screen.findByText(/1 waiting on you/)).toBeTruthy();
-    expect(screen.getAllByText('Waiting on you')).toHaveLength(1);
+    expect(await screen.findAllByTestId('item-decision-row')).toHaveLength(1);
+    expect(screen.queryByText(/waiting on you/i)).toBeNull();
   });
 
   it('empty and error states', async () => {

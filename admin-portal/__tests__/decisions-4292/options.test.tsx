@@ -6,18 +6,18 @@
  * with the previous pick selected; a withdrawn decision has nothing to answer.
  * Confirm sends the content revision of the decision it was rendered with, also
  * after "Change answer". Decisions transcribed from the fixture capture, with the
- * DERIVED revision from revisionFixtures.ts.
+ * revision from content_rev (typed.ts).
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DecisionOptions, canConfirm } from '@/app/dashboard/pm/decisions/components/DecisionOptions';
-import { fx, rev } from './revisionFixtures';
+import { fx, revOf } from './typed';
 
 afterEach(() => cleanup());
 
 const confirmButton = () => screen.getByRole('button', { name: /confirm answer/i }) as HTMLButtonElement;
 
-function renderOptions(decision = fx.detailOpen.decision, onConfirm = vi.fn(async () => true)) {
+function renderOptions(decision = fx.detailLoaded.decision, onConfirm = vi.fn(async () => true)) {
   render(<DecisionOptions decision={decision} onConfirm={onConfirm} busy={false} error={null} disabledReason={null} />);
   return onConfirm;
 }
@@ -26,7 +26,7 @@ describe('DecisionOptions (BACKLOG-4292)', () => {
   it('Confirm is disabled until something is picked', () => {
     renderOptions();
     expect(confirmButton().disabled).toBe(true);
-    fireEvent.click(screen.getByRole('radio', { name: /One/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /First/ }));
     expect(confirmButton().disabled).toBe(false);
   });
 
@@ -47,16 +47,16 @@ describe('DecisionOptions (BACKLOG-4292)', () => {
     fireEvent.click(screen.getByRole('radio', { name: /^\+\s*Other/ }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Your answer' }), { target: { value: '  Free text answer.  ' } });
     fireEvent.click(confirmButton());
-    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith('other', 'Free text answer.', rev(3)));
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith('other', 'Free text answer.', revOf(fx.detailLoaded.decision)));
   });
 
   it('typing an Other text, then picking an option, confirms the option with no text', async () => {
     const onConfirm = renderOptions();
     fireEvent.click(screen.getByRole('radio', { name: /^\+\s*Other/ }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Your answer' }), { target: { value: 'typed first' } });
-    fireEvent.click(screen.getByRole('radio', { name: /X2\s*Two/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /^B\s*Second/ }));
     fireEvent.click(confirmButton());
-    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith('X2', null, rev(3)));
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith('B', null, revOf(fx.detailLoaded.decision)));
   });
 
   it('answered: read-only until Change answer, which preselects the previous pick', async () => {
@@ -69,11 +69,11 @@ describe('DecisionOptions (BACKLOG-4292)', () => {
     expect(screen.getByRole('radio', { name: /^\+\s*Other/ }).getAttribute('aria-checked')).toBe('true');
     fireEvent.click(screen.getByRole('radio', { name: /^A\s*First/ }));
     fireEvent.click(confirmButton());
-    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith('A', null, rev(1)));
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith('A', null, revOf(fx.answerChangeRet)));
   });
 
   it('withdrawn: nothing to answer', () => {
-    renderOptions(fx.detailWithdrawn.decision);
+    renderOptions(fx.withdrawRet);
     expect(screen.getByText(/no longer needs an answer/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /confirm answer/i })).toBeNull();
     for (const b of screen.getAllByRole('radio')) expect((b as HTMLButtonElement).disabled).toBe(true);
@@ -82,7 +82,7 @@ describe('DecisionOptions (BACKLOG-4292)', () => {
   it('a disabled reason is shown and blocks Confirm', () => {
     render(
       <DecisionOptions
-        decision={fx.detailOpen.decision}
+        decision={fx.detailLoaded.decision}
         onConfirm={vi.fn(async () => true)}
         busy={false}
         error={null}

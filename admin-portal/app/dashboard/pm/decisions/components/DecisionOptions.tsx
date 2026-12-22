@@ -35,7 +35,6 @@ import { answeredByOwner, formatDecisionTimestamp } from '@/lib/pm-decision-disp
 import {
   CONTENT_CHANGED_NOTICE,
   contentSignature,
-  contentTextSignature,
   decisionRevision,
   type DecisionRevision,
 } from '@/lib/pm-decision-revision';
@@ -76,7 +75,6 @@ function snapshot(d: PmDecision) {
   return {
     id: d.id,
     content: contentSignature(d),
-    text: contentTextSignature(d),
     answerState: JSON.stringify([d.status, d.answer_choice, d.answer_text]),
   };
 }
@@ -162,18 +160,15 @@ export function DecisionOptions({
   const [seen, setSeen] = useState(() => snapshot(decision));
 
   // The decision this was given changed (content or answer state): start over from a
-  // cleared pick. A change of what the owner reads is announced; the answer the owner
-  // just saved (answer state moved, only the revision with it) is not.
+  // cleared pick. A change of what the owner reads (the content revision, or the text
+  // itself) is announced; an answer, a comment or any other activity does not move it.
   const now = snapshot(decision);
   if (seen.id !== now.id || seen.content !== now.content || seen.answerState !== now.answerState) {
     setSeen(now);
     setEditing(false);
     setChoice(initialChoice(decision));
     setOtherText(initialOther(decision));
-    const contentChanged = seen.id === now.id && seen.content !== now.content;
-    if (contentChanged && (seen.text !== now.text || seen.answerState === now.answerState)) {
-      setContentNotice(CONTENT_CHANGED_NOTICE);
-    }
+    if (seen.id === now.id && seen.content !== now.content) setContentNotice(CONTENT_CHANGED_NOTICE);
   }
 
   const shownNotice = notice ?? contentNotice;
