@@ -87,6 +87,29 @@ export function actorDisplay(
   }
 }
 
+/**
+ * Who acted, as a plain word for a sentence ("Waiting on <x>", "<x> replied"). Built
+ * from actorDisplay only: Owner from the kind, an internal user from caller_id, else
+ * the agent's label (free text, rendered escaped by React).
+ */
+export function actorText(actor: ActorDisplay): string {
+  switch (actor.mark) {
+    case 'owner':
+      return 'Owner';
+    case 'internal':
+      return 'Internal user';
+    case 'agent':
+      return actor.label ?? 'agent';
+    case 'unknown':
+      return UNKNOWN_ACTOR;
+    default: {
+      const unhandled: never = actor.mark;
+      void unhandled;
+      return UNKNOWN_ACTOR;
+    }
+  }
+}
+
 /** Name for a user id, or "unknown user". Never the raw id. */
 export function userName(
   id: string | null | undefined,

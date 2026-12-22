@@ -47,6 +47,9 @@ import type {
   ItemDecisionsResponse,
   DecisionAnswerResult,
   DecisionCommentResult,
+  DecisionListParams,
+  DecisionListResponse,
+  DecisionWaitingCount,
 } from './pm-types';
 
 // ---------------------------------------------------------------------------
@@ -1015,7 +1018,7 @@ export async function bulkDelete(
 }
 
 // ---------------------------------------------------------------------------
-// 45-48. Decisions (BACKLOG-4292)
+// 45-50. Decisions (BACKLOG-4292)
 //
 // Every call goes through the signed-in browser client above, so PostgREST runs
 // it as the user. pm_answer_decision is not granted to service_role and refuses
@@ -1077,6 +1080,37 @@ export async function addDecisionComment(
   });
   if (error) throw error;
   return data as unknown as DecisionCommentResult;
+}
+
+/**
+ * 49. pm_list_decisions -- filtered, sorted, paged decisions. Every filter and the sort
+ * run in the database; an empty list means no filter. Limit 1-500 (R:159).
+ */
+export async function listDecisions(params: DecisionListParams = {}): Promise<DecisionListResponse> {
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc('pm_list_decisions', {
+    p_status: params.status && params.status.length > 0 ? params.status : null,
+    p_item_ids: params.itemIds && params.itemIds.length > 0 ? params.itemIds : null,
+    p_last_by: params.lastBy && params.lastBy.length > 0 ? params.lastBy : null,
+    p_search: params.search && params.search.trim().length > 0 ? params.search.trim() : null,
+    p_sort: params.sort ?? 'default',
+    p_limit: params.limit ?? 50,
+    p_offset: params.offset ?? 0,
+  });
+  if (error) throw error;
+  return validateDecisionListResponse(data);
+}
+
+/** 50. pm_decisions_waiting_count -- open decisions, and those where someone other than the owner wrote last. */
+export async function getDecisionsWaitingCount(): Promise<DecisionWaitingCount> {
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc('pm_decisions_waiting_count');
+  if (error) throw error;
+  const d = data as Record<string, unknown> | null;
+  if (!d || typeof d.open !== 'number' || typeof d.agent_wrote_last !== 'number') {
+    throw new Error('Invalid response from pm_decisions_waiting_count: open or agent_wrote_last is not a number');
+  }
+  return d as unknown as DecisionWaitingCount;
 }
 
 // ---------------------------------------------------------------------------
@@ -1154,6 +1188,23 @@ function validateDecisionDetailResponse(data: unknown): DecisionDetailResponse {
     throw new Error('Invalid response from pm_get_decision_detail: comments, events or related is not an array');
   }
   return d as unknown as DecisionDetailResponse;
+}
+
+function validateDecisionListResponse(data: unknown): DecisionListResponse {
+  const d = data as Record<string, unknown> | null;
+  if (!d || typeof d !== 'object') {
+    throw new Error('Invalid response from pm_list_decisions: not an object');
+  }
+  if (!Array.isArray(d.decisions) || typeof d.total !== 'number' || typeof d.open !== 'number') {
+    throw new Error('Invalid response from pm_list_decisions: decisions is not an array or total/open is not a number');
+  }
+  for (const row of d.decisions) {
+    validateDecision(row, 'pm_list_decisions');
+    if (!hasRevision(row)) {
+      throw new Error(`Invalid response from pm_list_decisions: missing ${DECISION_REVISION_FIELD}`);
+    }
+  }
+  return d as unknown as DecisionListResponse;
 }
 
 function validateItemDecisionsResponse(data: unknown): ItemDecisionsResponse {

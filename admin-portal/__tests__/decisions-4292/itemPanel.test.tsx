@@ -48,6 +48,13 @@ describe('DecisionsPanel (BACKLOG-4292)', () => {
     expect(screen.queryByText(/waiting on you/i)).toBeNull();
   });
 
+  it('"View in Decisions" opens the list filtered to this item (PR-3)', async () => {
+    resetRpc({ pm_list_item_decisions: ok(FX.item_a) });
+    render(<DecisionsPanel itemId={id(2)} />);
+    const link = await screen.findByText('View in Decisions');
+    expect(link.closest('a')?.getAttribute('href')).toBe(`/dashboard/pm/decisions?item=${id(2)}`);
+  });
+
   it('empty and error states', async () => {
     resetRpc({ pm_list_item_decisions: ok(FX.item_empty) });
     render(<DecisionsPanel itemId={id(2)} />);

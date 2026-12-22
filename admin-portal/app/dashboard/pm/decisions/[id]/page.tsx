@@ -138,11 +138,11 @@ function DecisionDetailContent() {
     return (
       <div className="max-w-7xl mx-auto">
         <Link
-          href="/dashboard/pm/backlog"
+          href="/dashboard/pm/decisions"
           className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-700 mb-6"
         >
           <ArrowLeft className="h-4 w-4" />
-          Back to Backlog
+          Back to Decisions
         </Link>
         <div className="bg-white rounded-lg border border-red-200 p-8 text-center">
           <p className="text-red-600 text-sm">{error || 'Decision not found'}</p>
@@ -161,11 +161,11 @@ function DecisionDetailContent() {
       {/* Header */}
       <div className="mb-6">
         <Link
-          href={itemHref}
+          href="/dashboard/pm/decisions"
           className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-700 mb-3"
         >
           <ArrowLeft className="h-4 w-4" />
-          Back to {itemRef(d.item)}
+          Back to Decisions
         </Link>
         <div className="flex items-start justify-between gap-3 flex-wrap">
           <div className="min-w-0">
