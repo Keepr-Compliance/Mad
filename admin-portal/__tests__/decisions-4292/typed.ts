@@ -39,10 +39,15 @@ export const fx = {
 export const revOf = (d: { content_rev: number | string }): string => String(d.content_rev);
 
 /**
- * DERIVED: an answered decision's detail = the captured detail envelope (detail_d1) with
- * the decision of answer_ret. No capture holds an answered detail: the run ends reopened.
+ * DERIVED: an answered decision's detail, composed from captured pieces: the decision of
+ * answer_ret, and detail_d1's comments and events up to and including its 'answered'
+ * event (seq 151), so the thread ends in the answer. No capture holds an answered detail.
  */
+const history = FX.detail_d1 as unknown as DecisionDetailResponse;
+const answeredAt = history.events.find((e) => e.event_type === 'answered')?.seq ?? 0;
 export const detailAnswered: DecisionDetailResponse = {
-  ...(FX.detail_d1 as unknown as DecisionDetailResponse),
+  ...history,
   decision: FX.answer_ret as unknown as DecisionAnswerResult,
+  comments: history.comments.filter((c) => c.seq <= answeredAt),
+  events: history.events.filter((e) => e.seq <= answeredAt),
 };
