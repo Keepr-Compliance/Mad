@@ -398,6 +398,7 @@ describe("RELEASE-LIST.txt", () => {
     expect(LIST.find((e) => e.path === READER_PLAN_FILE)?.kind).toBe("read");
     const at = (p: string) => LIST.findIndex((e) => e.path === p);
     expect(at(READER_PLAN_FILE)).toBe(at(ANALYZE_FILE) + 1);
+  });
   test("every marker search pattern names a listed file's line-1 marker, every unsent apply's marker is searched, no read matches itself", () => {
     const applies = LIST.filter((e) => e.kind === "apply" && e.seq >= FIRST_UNSENT_SEQ);
     const markers = [...new Set(applies.map((e) => lineOneMarker(e.path) as string))];
