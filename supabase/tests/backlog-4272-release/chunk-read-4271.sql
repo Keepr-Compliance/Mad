@@ -2,7 +2,8 @@
 -- Sent outside the sender, as a read-only query, each time fresh: before the arm of sitting B (it holds the quiet
 -- columns of quiet-read-4271.sql too), after any stop during the chunk requests, and before resolving a chunk entry.
 -- Arm only if: quiet (links_last and msgs_last more than 10 minutes before now; api_active, idle_tx, waiting all 0);
--- null_without_message = 0; null_message_key = 0; chunks_needed_2500 <= 70 (72 chunk entries less 2).
+-- null_without_message = 0; null_message_key = 0; chunks_needed_2500 <= 70 (72 chunk entries less 2) for the list of
+-- 2,500-link requests, chunks_needed_1250 <= 142 (144 less 2) for the fallback list of 1,250-link requests.
 -- chunk_running / final_running: backends other than this one, not idle, whose query text holds a chunk or final marker
 -- (the markers are on line 1 of those files). Resolve or re-send only while both are 0.
 -- One SELECT, one row. Writes nothing.

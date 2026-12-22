@@ -20,9 +20,10 @@ $guard4271reh$;
 --   message's coalesce(sent_at, received_at, created_at). NULL-only: a re-send, or a send after the last NULL is gone,
 --   changes nothing.
 -- Refuses, nothing changed, unless 20261220110000 is applied (the column, the trigger and the writer body).
--- Raises after the UPDATE, and the whole request rolls back, when the request has run more than 0 ms inside the
---   database (clock_timestamp() - now()), or when it updated fewer than 2500 links while NULL keys remain.
--- Answer: one row, chunk = {"updated", "null_after", "in_db_ms", "limit"}.
+-- Raises after the UPDATE, and the whole request rolls back, when more than 0 ms have passed inside the database
+--   since just before the UPDATE (update_ms: from the statement before it through the checks after it, the time its
+--   row locks are held), or when it updated fewer than 2500 links while NULL keys remain.
+-- Answer: one row, chunk = {"updated", "null_after", "update_ms", "in_db_ms" (since the request started), "limit"}.
 -- Locks: row locks on the links it updates, until commit.
 SET LOCAL lock_timeout = '3s';
 
@@ -43,6 +44,12 @@ BEGIN
 END
 $rehchunk4271stop0$;
 
+DO $rehchunk4271stop0t0$
+BEGIN
+  PERFORM pg_catalog.set_config('keepr4271.chunk_t0', pg_catalog.clock_timestamp()::text, true);
+END
+$rehchunk4271stop0t0$;
+
 UPDATE public.cloud_message_links l SET sort_at = coalesce(m.sent_at, m.received_at, m.created_at)
   FROM public.cloud_messages m
  WHERE m.id = l.cloud_message_id
@@ -51,15 +58,17 @@ UPDATE public.cloud_message_links l SET sort_at = coalesce(m.sent_at, m.received
 
 DO $rehchunk4271stop0chk$
 DECLARE n_upd bigint := pg_catalog.pg_stat_get_xact_tuples_updated('public.cloud_message_links'::regclass);
-        n_null bigint; ms numeric;
+        n_null bigint; ms_req numeric; ms_upd numeric;
 BEGIN
   SELECT count(*) INTO n_null FROM public.cloud_message_links l WHERE l.sort_at IS NULL;
-  ms := round((extract(epoch FROM (pg_catalog.clock_timestamp() - pg_catalog.now())) * 1000)::numeric, 1);
-  IF ms > 0 OR (n_upd < 2500 AND n_null > 0) THEN
-    RAISE EXCEPTION 'CHUNK 20261220120000 STOPPED, rolled back: in-db % ms, updated %, NULL after %', ms, n_upd, n_null;
+  ms_req := round((extract(epoch FROM (pg_catalog.clock_timestamp() - pg_catalog.now())) * 1000)::numeric, 1);
+  ms_upd := round((extract(epoch FROM (pg_catalog.clock_timestamp() - pg_catalog.current_setting('keepr4271.chunk_t0')::timestamptz)) * 1000)::numeric, 1);
+  IF ms_upd > 0 OR (n_upd < 2500 AND n_null > 0) THEN
+    RAISE EXCEPTION 'CHUNK 20261220120000 STOPPED, rolled back: % ms since the UPDATE started, % ms in the request, updated %, NULL after %',
+      ms_upd, ms_req, n_upd, n_null;
   END IF;
   PERFORM pg_catalog.set_config('keepr4271.chunk',
-    jsonb_build_object('updated', n_upd, 'null_after', n_null, 'in_db_ms', ms, 'limit', 2500)::text, true);
+    jsonb_build_object('updated', n_upd, 'null_after', n_null, 'update_ms', ms_upd, 'in_db_ms', ms_req, 'limit', 2500)::text, true);
 END
 $rehchunk4271stop0chk$;
 

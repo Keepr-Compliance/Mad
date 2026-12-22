@@ -2,7 +2,7 @@
 # statements on objects another role owns, with the role in force (roles.py); files: every .sql under
 # supabase/tests/<folder> for the folders in roles.FOLDERS (roles.FRAGMENTS read under their block's role) and the
 # erase harness as composed; owners from the migrations up to 20261220130000
-files 861
+files 868
 statements 1217
 wrong_role 0
 migration_wrong_role 0
@@ -1883,8 +1883,8 @@ input 1f61ef4c5b808db98c5e278704bcc196 supabase/tests/backlog-4271-s3a/two-sessi
 input 207e11c68717be55574e27ee261c4ebd supabase/tests/backlog-4271-sw/apply-20261220110000.sql
 input c53a7405ab3ceafc65ff9ce088752d85 supabase/tests/backlog-4271-sw/apply-20261220120000.sql
 input 6c220124b71f1553786062049802d501 supabase/tests/backlog-4271-sw/apply-20261220130000.sql
-input 5802aa68c883cdb869e4715b3408b9bd supabase/tests/backlog-4271-sw/chunk-1250.sql
-input 745cd26c659fb35c9949850db873a0bd supabase/tests/backlog-4271-sw/chunk-2500.sql
+input cd94e595b51088a8c6830fe75527423d supabase/tests/backlog-4271-sw/chunk-1250.sql
+input aeb97656573fe85741c3553630bd1156 supabase/tests/backlog-4271-sw/chunk-2500.sql
 input 64e5575d5fcbd824af76d4b181d06c1d supabase/tests/backlog-4271-sw/final-20261220120000.sql
 input f54ea87be3332b2783d8a2c76f085363 supabase/tests/backlog-4271-sw/harness-sw-backfill-timing.sql
 input cd6f5b07417320c2319b450b0a83fc57 supabase/tests/backlog-4271-sw/harness-sw-controls.sql
@@ -1904,8 +1904,15 @@ input 37f884ebeb9f03a48e48df2bdcf4a692 supabase/tests/backlog-4271-sw/harness-x3
 input ed81a900222a0889f2b4591c39aeead6 supabase/tests/backlog-4271-sw/harness-x3-structure.sql
 input 8fea7150b44dbd91df048607c2d279c7 supabase/tests/backlog-4271-sw/readback-after-rollback-20261220110000.sql
 input a718ff714420221fc15411973d3101c1 supabase/tests/backlog-4271-sw/reader-plan-read-4271.sql
-input 31c1600649377cf2b9d7c26a722d7796 supabase/tests/backlog-4271-sw/rehearsal/chunk-2500-stop0.sql
+input a79a4157f6567a5a3d61163c6c3490c0 supabase/tests/backlog-4271-sw/rehearsal/chunk-2500-stop0.sql
 input 5325cb5826036ec12cc8516aa1550868 supabase/tests/backlog-4271-sw/rehearsal/final-20261220120000-envelope.sql
+input e8b76bae78278e3d58245c944bc79ac9 supabase/tests/backlog-4271-sw/rehearsal/send-0-pre-read.sql
+input dc7cd0cc29fb1124b49f2aa43c4b179c supabase/tests/backlog-4271-sw/rehearsal/send-1-chunk-2500-noop.sql
+input 533395ea1d44c927896eacb7d78c6ac6 supabase/tests/backlog-4271-sw/rehearsal/send-2a-marked-sleep.sql
+input a5a61c0c035b0073eccd984a309262b2 supabase/tests/backlog-4271-sw/rehearsal/send-2b-marker-read.sql
+input 67236c8978c9583e9e5d2acc771e61a1 supabase/tests/backlog-4271-sw/rehearsal/send-3-one-transaction.sql
+input de549e5039340500882d5d041bdd7992 supabase/tests/backlog-4271-sw/rehearsal/send-4-stop0.sql
+input e03fcb2025dd91875955beb7ae097fa1 supabase/tests/backlog-4271-sw/rehearsal/send-5-final-envelope.sql
 input 94089b1692478c58645d2035376fbc9f supabase/tests/backlog-4271-sw/rollback-20261220110000.sql
 input cf0c5cfb782bf5757605ed6081016f79 supabase/tests/backlog-4271-sw/rollback-20261220120000.sql
 input 401e46b8a2a676de887299a4e47f56dd supabase/tests/backlog-4271-sw/rollback-20261220130000.sql
