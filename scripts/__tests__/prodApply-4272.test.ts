@@ -146,8 +146,10 @@ function deriveList(): Array<[string, string]> {
 // migration's pre-check and post-check and its ledger row). Arm only if the chunk read's chunks_needed <= CHUNK_ENTRIES - 2
 // (README). The fallback list (sibling branch) uses chunk-1250.sql, 144 entries.
 const SW = "supabase/tests/backlog-4271-sw";
-const CHUNK_SIZE = 2500;
-const CHUNK_ENTRIES = 72;
+// FALLBACK LIST (branch ...-fallback1250): 1,250 links a request, 144 entries; entries 001-096 as in PRIMARY_LIST_COMMIT.
+const CHUNK_SIZE = 1250;
+const CHUNK_ENTRIES = 144;
+const PRIMARY_LIST_COMMIT = "604711e2ba44432eb33a5b81ac233e931cc9cbe3";
 const CHUNK_FILE = `${SW}/chunk-${CHUNK_SIZE}.sql`;
 const FINAL_FILE = `${SW}/final-20261220120000.sql`;
 const READER_PLAN_FILE = `${SW}/reader-plan-read-4271.sql`;
@@ -421,6 +423,17 @@ describe("RELEASE-LIST.txt", () => {
     }
     const general = markerPatterns(MARKER_READS[0]);
     for (const m of markers) expect([m, general.some((pat) => m.includes(pat))]).toEqual([m, true]);
+  });
+  // T8: the fallback list keeps every entry through 096 of the primary list byte for byte and changes only sitting B.
+  test("the fallback list's entries 001-096 are the primary list's, and its chunk entries name chunk-1250.sql only", () => {
+    const primary = execFileSync("git", ["show", `${PRIMARY_LIST_COMMIT}:${tool.LIST_REL}`], { cwd: ROOT, encoding: "utf8" })
+      .split("\n").filter((l) => l && !l.startsWith("#"));
+    const mine = LIST_TEXT.split("\n").filter((l) => l && !l.startsWith("#"));
+    expect(mine.slice(0, 96)).toEqual(primary.slice(0, 96));
+    expect(primary[96].split("|")[2]).toBe(`${SW}/chunk-2500.sql`);
+    expect([...new Set(LIST.slice(96, 96 + CHUNK_ENTRIES).map((e) => e.path))]).toEqual([`${SW}/chunk-1250.sql`]);
+    expect(mine.slice(96 + CHUNK_ENTRIES).map((l) => l.split("|").slice(1).join("|")))
+      .toEqual(primary.slice(96 + 72).map((l) => l.split("|").slice(1).join("|")));
   });
   test("every md5 and size is the git blob's", () => {
     for (const e of LIST) { const b = blob(e.path); expect([e.path, md5(b), b.length]).toEqual([e.path, e.md5, e.bytes]); }
@@ -791,7 +804,9 @@ describe("keepr-prod-apply.js", () => {
   // T8, sender side: the fallback list names chunk-1250.sql at the chunk seqs. Under its own arm every chunk seq is sent
   // again with the new file (an ok 2,500 attempt does not make a 1,250 entry done); the unchanged entry 001 stays done.
   test("after a stopped chunk, a list naming another chunk file at those seqs re-sends each of them under a new arm", async () => {
-    const c25 = LIST.find((e) => e.path === CHUNK_FILE) as Entry;
+    const p25 = `${SW}/chunk-2500.sql`;
+    const b25 = blob(p25);
+    const c25 = { seq: 0, kind: "apply", path: p25, md5: md5(b25), bytes: b25.length };
     const s = sitting([LIST[0], c25, c25, c25]);
     await s.arm();
     s.replies.push(OK, OK, pgError("P0001", "CHUNK 20261220120000 STOPPED, rolled back: in-db 3120.4 ms, updated 2500, NULL after 9000"));

@@ -4,7 +4,7 @@
 `next`: the first entry with no `ok` result. Kinds are `apply` and `read` only. Every entry is sent when its turn comes, so a
 file that must not be sent is not listed.
 
-Entries 001-076 are the BACKLOG-4272 release. This file covers entries 077-084, 085-095 and 096-179.
+Entries 001-076 are the BACKLOG-4272 release. This file covers entries 077-084, 085-095 and 096-251.
 
 ## Entries 077-084: migrations 20261217100000 and 20261217110000
 
@@ -45,7 +45,7 @@ Order, newest first:
 
 Order (coordinator ruling): the portal release is live in production, then BACKLOG-4284 20261217120000, then BACKLOG-4271
 20261220100000, 110000, 120000 and 130000. Sitting A was armed from a list that ended at 095, so after an ok 095 the sender deleted the arm by itself.
-Sitting B (096-179) was appended only after sitting A's results had been read; `next` starts at 096, the first entry
+Sitting B (096-251) was appended only after sitting A's results had been read; `next` starts at 096, the first entry
 without an ok result.
 
 | entry | kind | file |
@@ -131,26 +131,26 @@ ledger row, 090 on its objects and its replaced bodies. A re-send after a missed
 - BACKLOG-4276 (20261220150000-20261220190000) and BACKLOG-4275 (20261221100000, 20261221110000) come after sitting B.
   The test fails if an entry names one of those versions.
 
-## Entries 096-179: sitting B (20261220120000 as chunk requests and a final request, then 20261220130000, an ANALYZE and a reader-plan read)
+## Entries 096-251: sitting B, FALLBACK list (1,250 links a request) (20261220120000 as chunk requests and a final request, then 20261220130000, an ANALYZE and a reader-plan read)
 
 On a new arm, at a quiet moment inside the window the coordinator names. `SW` = `../backlog-4271-sw`.
-The rules below name entries by role; the table gives their numbers in this list.
+This branch carries the fallback list: the numbers below are this list's, not the primary list's. The rules below name entries by role; the table gives their numbers in this list.
 
 | entry | kind | file |
 |---|---|---|
 | 096 | read | `state-read-4271.sql`: state read opening sitting B |
-| 097-168 | apply | `SW/chunk-2500.sql`, the same file 72 times: up to 2,500 NULL sort keys filled per request |
-| 169 | apply | `SW/final-20261220120000.sql` (the final request): the migration's pre-check and post-check (no NULL, no mismatch), then its ledger row |
-| 170 | read | `../backlog-4263-prod/postcheck-20261220120000.sql`: post-check of 20261220120000 |
-| 171 | read | `state-read-4271.sql`: read-back of the fill |
-| 172 | read | `../backlog-4263-prod/postcheck-final-4271sw.sql`: final, state through 20261220120000 |
-| 173 | read | `vacuum-read-4271.sql`: dead and live rows, last vacuum and analyze times of `cloud_message_links` (information only) |
-| 174 | apply | `SW/apply-20261220130000.sql` (the 130000 apply: NOT NULL, index and reader) |
-| 175 | read | `../backlog-4263-prod/postcheck-20261220130000.sql`: post-check of the 130000 apply |
-| 176 | apply | `analyze-after-20261220130000.sql`: `ANALYZE public.cloud_message_links;` |
-| 177 | read | `SW/reader-plan-read-4271.sql`: the reader's page-1 plan; raises unless it uses `cloud_message_links_deal_sort_idx` |
-| 178 | read | `../backlog-4263-prod/postcheck-final-x3.sql`: final, state through 20261220130000 |
-| 179 | read | `state-read-4271.sql`: state read after the last apply |
+| 097-240 | apply | `SW/chunk-1250.sql`, the same file 144 times: up to 1,250 NULL sort keys filled per request |
+| 241 | apply | `SW/final-20261220120000.sql` (the final request): the migration's pre-check and post-check (no NULL, no mismatch), then its ledger row |
+| 242 | read | `../backlog-4263-prod/postcheck-20261220120000.sql`: post-check of 20261220120000 |
+| 243 | read | `state-read-4271.sql`: read-back of the fill |
+| 244 | read | `../backlog-4263-prod/postcheck-final-4271sw.sql`: final, state through 20261220120000 |
+| 245 | read | `vacuum-read-4271.sql`: dead and live rows, last vacuum and analyze times of `cloud_message_links` (information only) |
+| 246 | apply | `SW/apply-20261220130000.sql` (the 130000 apply: NOT NULL, index and reader) |
+| 247 | read | `../backlog-4263-prod/postcheck-20261220130000.sql`: post-check of the 130000 apply |
+| 248 | apply | `analyze-after-20261220130000.sql`: `ANALYZE public.cloud_message_links;` |
+| 249 | read | `SW/reader-plan-read-4271.sql`: the reader's page-1 plan; raises unless it uses `cloud_message_links_deal_sort_idx` |
+| 250 | read | `../backlog-4263-prod/postcheck-final-x3.sql`: final, state through 20261220130000 |
+| 251 | read | `state-read-4271.sql`: state read after the last apply |
 
 `SW/apply-20261220120000.sql` (the whole fill in one statement) is not listed; the test fails if it is. Production's
 20261220120000 is the chunk requests plus the final request: its ledger row records the effect (no NULL key, no
@@ -161,12 +161,12 @@ mismatch, checked by the final request), not the migration file's single stateme
 Every chunk request is the same file: NULL-only, so a re-send, or a send after the last NULL is gone, changes nothing.
 Each one refuses unless 20261220110000 is applied, notes the time just before the UPDATE, runs the UPDATE as its own
 statement, and then raises, rolling the whole request back, when more than 3,000 ms have passed since just before the
-UPDATE (`update_ms`, the time its row locks are held) or when it updated fewer than 2,500 links while NULL keys remain.
+UPDATE (`update_ms`, the time its row locks are held) or when it updated fewer than 1,250 links while NULL keys remain.
 Otherwise it answers one row: `chunk` = `updated`, `null_after`, `update_ms`, `in_db_ms` (since the request started),
 `limit`. A chunk after the last NULL is gone answers `updated` 0 and `null_after` 0: expected, not a stop.
 
 **Arm only if** `chunk-read-4271.sql` (sent outside the sender immediately before the arm) shows: quiet (as below);
-`null_without_message` = 0; `null_message_key` = 0; `chunks_needed_2500` <= 70 (72 entries less 2). Otherwise do not
+`null_without_message` = 0; `null_message_key` = 0; `chunks_needed_1250` <= 142 (144 entries less 2). Otherwise do not
 arm; the coordinator decides.
 
 Send no chunk request at minutes :20-:30 of any hour, nor between 03:30 and 04:40 UTC.
@@ -184,10 +184,6 @@ After every chunk `next`, before the next one, the operator reads both:
 - Any other refusal: stop and report; the arm is already deleted.
 - A stop leaves the fill part-done: the keys set so far stay, no ledger row is written. Nothing reads them before
   20261220130000; the rollback files below still apply.
-- Resuming at 1,250 links a request is the fallback list: branch `chore/BACKLOG-4271-prod-release-list-b-fallback1250`,
-  one commit on this branch that changes only the sitting B lines of `RELEASE-LIST.txt`, this README section and the
-  test's constants. Entries 001-096 are byte-identical to this list. It is armed with its own list md5 and commit;
-  chunk entries already ok under this list are sent again as 1,250-link chunks (NULL-only), 001-096 stay done.
 
 ### No known result on a chunk request
 
@@ -195,7 +191,7 @@ After every chunk `next`, before the next one, the operator reads both:
 2. Send `chunk-read-4271.sql` until `chunk_running` = 0 (the chunk marker is on line 1 of the file).
 3. Compare its `sort_key_null` with the reference: the previous chunk's `null_after`, or, for the first chunk of an
    arm (097, or the first chunk after a re-arm), the `sort_key_null` of the chunk read taken before that arm. Lower by
-   exactly min(2,500, reference) means the chunk committed: `resolve <seq> applied`. Equal means it rolled back:
+   exactly min(1,250, reference) means the chunk committed: `resolve <seq> applied`. Equal means it rolled back:
    `resolve <seq> not-applied`. Anything else (a concurrent writer): report and wait. At 0 NULLs both read equal:
    `not-applied`.
 4. On the coordinator's go: new arm, `state`, then the `resolve` from step 3 with `--read` on that state answer, then
