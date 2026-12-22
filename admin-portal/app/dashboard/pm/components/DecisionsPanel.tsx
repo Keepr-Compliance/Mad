@@ -16,6 +16,9 @@ import { CircleHelp, Loader2 } from 'lucide-react';
 import { listItemDecisions } from '@/lib/pm-queries';
 import type { ItemDecisionsResponse } from '@/lib/pm-types';
 import { errorMessage } from '@/lib/pm-decision-display';
+import { waitingCountPhrase, waitingPhrase } from '@/lib/pm-decision-wording';
+import { useViewerIsDecisionOwner } from '@/lib/pm-decisions/use-viewer-is-decision-owner';
+import { useAuth } from '@/components/providers/AuthProvider';
 import { DecisionStatusBadge } from '../decisions/components/DecisionStatusBadge';
 
 interface DecisionsPanelProps {
@@ -27,6 +30,9 @@ export function DecisionsPanel({ itemId }: DecisionsPanelProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<ItemDecisionsResponse | null>(null);
+  const { user } = useAuth();
+  const viewerId = user?.id ?? null;
+  const viewerOwner = useViewerIsDecisionOwner();
 
   const fetchDecisions = useCallback(async () => {
     setLoading(true);
@@ -58,7 +64,7 @@ export function DecisionsPanel({ itemId }: DecisionsPanelProps) {
           Decisions ({decisions.length})
           {waiting > 0 && (
             <span className="normal-case tracking-normal text-amber-700 font-medium ml-1">
-              · {waiting} waiting on you
+              · {waitingCountPhrase(viewerOwner, waiting)}
             </span>
           )}
         </span>
@@ -78,7 +84,9 @@ export function DecisionsPanel({ itemId }: DecisionsPanelProps) {
             <p className="text-xs text-gray-400 py-1">No decisions</p>
           ) : (
             <div className="space-y-1.5">
-              {decisions.map((d) => (
+              {decisions.map((d) => {
+                const w = waitingPhrase(d, viewerId, viewerOwner);
+                return (
                 <div key={d.id} className="py-1.5" data-testid="item-decision-row">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <CircleHelp className="h-3.5 w-3.5 text-gray-400 shrink-0" />
@@ -90,9 +98,11 @@ export function DecisionsPanel({ itemId }: DecisionsPanelProps) {
                     </Link>
                     <DecisionStatusBadge status={d.status} />
                     {d.status === 'open' && (
-                      <span className="inline-flex items-center gap-1 text-xs text-amber-700 font-medium">
-                        <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-                        Waiting on you
+                      <span
+                        className={`inline-flex items-center gap-1 text-xs font-medium ${w.onViewer ? 'text-amber-700' : 'text-gray-700'}`}
+                      >
+                        <span className={`h-1.5 w-1.5 rounded-full ${w.onViewer ? 'bg-amber-500' : 'bg-gray-400'}`} />
+                        {w.text}
                       </span>
                     )}
                   </div>
@@ -103,7 +113,8 @@ export function DecisionsPanel({ itemId }: DecisionsPanelProps) {
                     {d.title}
                   </Link>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
           {!loading && !error && (

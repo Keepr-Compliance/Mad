@@ -1637,3 +1637,15 @@ export const derivedFunctionMissing: RpcError = {
   details: null,
   hint: null,
 };
+
+/**
+ * DERIVED: no capture of pm_decision_viewer_is_owner's refusal exists. The shape is the one
+ * PostgREST gives for a function the role may not execute (code 42501, same keys as the
+ * captured refusals above); the message text is not transcribed from a run.
+ */
+export const derivedViewerIsOwnerAnonRefused = {
+  code: '42501',
+  hint: null,
+  details: null,
+  message: 'permission denied for function pm_decision_viewer_is_owner',
+};

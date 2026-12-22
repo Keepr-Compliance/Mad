@@ -478,9 +478,9 @@ describe('who "you" is: only the signed-in user\'s own id (viewer wording)', () 
     }
   });
 
-  it('the creator is an internal user and the owner wrote last: that user, as viewer, is told it waits on "you"', async () => {
+  it('the creator is an internal user and the owner wrote last: that user, as viewer, is told it waits on "your reply" (grey, not the owner prompt)', async () => {
     const d27Owner: PmDecision = { ...(listCaptured.decisions.find((d) => d.decision_number === 27) as PmDecision), last_activity_by: 'owner' };
-    expect(await lineFor(d27Owner, INTERNAL_ID)).toMatch(/^Waiting on you/);
+    expect(await lineFor(d27Owner, INTERNAL_ID)).toMatch(/^Waiting on your reply/);
     expect(await lineFor(d27Owner, id(99))).toMatch(/^Waiting on Internal user/);
   });
 });

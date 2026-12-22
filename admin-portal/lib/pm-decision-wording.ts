@@ -72,6 +72,42 @@ export function viewerIsOwnerOnRow(d: Row, viewerId: string | null): boolean {
   return !!viewerId && ownerIdsOnRow(d).has(viewerId);
 }
 
+/**
+ * The database's answer to "is the viewer a listed decision owner": true, false, or null when
+ * unknown (loading, an error, not a boolean). For wording only; never gates a control.
+ */
+export type ViewerOwner = boolean | null;
+
+/**
+ * Who an OPEN decision waits on when it waits on the owner side. A true read says "you"; a
+ * false read says "the owner" even if the row once showed this viewer against an owner action;
+ * unknown falls back to what the row proves.
+ */
+function ownerSide(d: Row, viewerId: string | null, viewerOwner: ViewerOwner): boolean {
+  if (viewerOwner === null) return viewerIsOwnerOnRow(d, viewerId);
+  return viewerOwner;
+}
+
+/** "N waiting on you" / "N waiting on the owner" / "N open" (subtitle and item panel). */
+export function waitingCountPhrase(viewerOwner: ViewerOwner, n: number): string {
+  if (viewerOwner === true) return `${n} waiting on you`;
+  if (viewerOwner === false) return `${n} waiting on the owner`;
+  return `${n} open`;
+}
+
+/** The sidebar pill's title. */
+export function waitingPillTitle(viewerOwner: ViewerOwner): string {
+  if (viewerOwner === true) return 'Decisions waiting on you';
+  if (viewerOwner === false) return 'Decisions waiting on the owner';
+  return 'Open decisions';
+}
+
+/** "Waiting on <x>" for an open decision (detail header, item panel). */
+export function waitingPhrase(d: Row, viewerId: string | null, viewerOwner: ViewerOwner): { text: string; onViewer: boolean } {
+  const w = openWording(d, viewerId, '', viewerOwner);
+  return { text: `Waiting on ${w.waitingOn}`, onViewer: w.onViewer };
+}
+
 const verbFor = (d: Row) => (d.last_activity_kind === 'comment' ? 'replied' : 'updated');
 
 export interface OpenWording {
@@ -84,8 +120,8 @@ export interface OpenWording {
 }
 
 /** The two halves of an OPEN decision's status line. `rel` is the formatted last-activity time. */
-export function openWording(d: Row, viewerId: string | null, rel: string): OpenWording {
-  const viewerIsOwner = viewerIsOwnerOnRow(d, viewerId);
+export function openWording(d: Row, viewerId: string | null, rel: string, viewerOwner: ViewerOwner = null): OpenWording {
+  const viewerIsOwner = ownerSide(d, viewerId, viewerOwner);
   const actorId = lastActorId(d);
   const viewerActed = !!viewerId && actorId === viewerId;
   if (d.last_activity_by === 'owner') {
@@ -97,8 +133,9 @@ export function openWording(d: Row, viewerId: string | null, rel: string): OpenW
       waitingOn = viewerIsOwner ? 'you' : 'the owner';
     } else {
       const creator = actorDisplay(d.created_by_kind, d.created_by_label, d.caller_id);
-      onViewer = creator.mark === 'internal' && !!viewerId && d.caller_id === viewerId;
-      waitingOn = onViewer ? 'you' : actorText(creator);
+      // An internal creator waited on for a reply: "your reply", never the owner prompt.
+      const creatorIsViewer = creator.mark === 'internal' && !!viewerId && d.caller_id === viewerId;
+      waitingOn = creatorIsViewer ? 'your reply' : actorText(creator);
     }
     return { waitingOn, onViewer, activity: `${viewerActed ? 'You' : 'Owner'} ${verbFor(d)} ${rel}` };
   }

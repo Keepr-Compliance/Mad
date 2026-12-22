@@ -27,6 +27,8 @@ import type {
 } from '@/lib/pm-types';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { errorMessage, itemRef } from '@/lib/pm-decision-display';
+import { waitingCountPhrase } from '@/lib/pm-decision-wording';
+import { useViewerIsDecisionOwner } from '@/lib/pm-decisions/use-viewer-is-decision-owner';
 import type { MultiSelectOption } from '@/components/shared/MultiSelectDropdown';
 import { TaskSearchBar } from '../components/TaskSearchBar';
 import { DecisionCard } from './components/DecisionCard';
@@ -62,6 +64,7 @@ interface DecisionsListProps {
 export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsListProps) {
   const { user } = useAuth();
   const viewerId = user?.id ?? null;
+  const viewerOwner = useViewerIsDecisionOwner();
   const [view, setView] = useState<DecisionsListView>(initialView);
   const [statuses, setStatuses] = useState<DecisionStatus[]>([]);
   const [itemIds, setItemIds] = useState<string[]>(initialItemIds);
@@ -193,7 +196,7 @@ export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsLis
           subtitle={
             allTotal === null && !data
               ? undefined
-              : `${allTotal ?? total} decisions · ${data?.open ?? 0} waiting on you`
+              : `${allTotal ?? total} decisions · ${waitingCountPhrase(viewerOwner, data?.open ?? 0)}`
           }
         />
 
@@ -303,6 +306,7 @@ export function DecisionsList({ initialView, initialItemIds = [] }: DecisionsLis
                       decision={d}
                       expanded={!!expanded[d.id]}
                       viewerId={viewerId}
+                      viewerOwner={viewerOwner}
                       onToggle={toggle}
                       onChanged={load}
                       onAnswered={applyAnswered}

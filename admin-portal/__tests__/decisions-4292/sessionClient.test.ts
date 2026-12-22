@@ -35,11 +35,13 @@ describe('decisions use the signed-in browser client only (BACKLOG-4292)', () =>
     path.join(root, 'app/dashboard/pm/components/DecisionsPanel.tsx'),
     path.join(root, 'lib/pm-decision-display.ts'),
     path.join(root, 'lib/pm-decisions/use-decisions-waiting-count.ts'),
+    path.join(root, 'lib/pm-decisions/use-viewer-is-decision-owner.ts'),
+    path.join(root, 'lib/pm-decision-wording.ts'),
     path.join(root, 'components/layout/Sidebar.tsx'),
   ];
 
   it('scans a non-empty set of files', () => {
-    expect(files.length).toBeGreaterThanOrEqual(7);
+    expect(files.length).toBeGreaterThanOrEqual(9);
   });
 
   it.each(files.map((f) => [path.relative(root, f)]))('%s imports no server client', (rel) => {
@@ -60,6 +62,7 @@ describe('decisions use the signed-in browser client only (BACKLOG-4292)', () =>
       "supabase.rpc('pm_add_decision_comment'",
       "supabase.rpc('pm_list_decisions'",
       "supabase.rpc('pm_decisions_waiting_count'",
+      "supabase.rpc('pm_decision_viewer_is_owner'",
     ]);
     expect((section.match(/const supabase = createClient\(\);/g) ?? []).length).toBe(rpcs.length);
   });
