@@ -28,7 +28,7 @@ export function decisionsViewCookie(view: DecisionsListView): string {
   return `${DECISIONS_VIEW_COOKIE}=${view}; path=${COOKIE_PATH}; max-age=${COOKIE_MAX_AGE_SECONDS}; SameSite=Lax`;
 }
 
-const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** ?item values that look like ids (the item page's "View in Decisions"); anything else is ignored. */
 export function itemIdsFromParam(value: string | string[] | undefined): string[] {
