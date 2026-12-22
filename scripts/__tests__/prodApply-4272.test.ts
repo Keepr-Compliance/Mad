@@ -135,7 +135,8 @@ function deriveList(): Array<[string, string]> {
     expect(f[0]).toBe("20261220130000");
     const wrappers = tree.filter((p) => p.endsWith(`/apply-${f[0]}.sql`));
     expect(wrappers).toHaveLength(1);
-    out.push(["apply", wrappers[0]], ["read", pc], ["apply", ANALYZE_FILE], ["read", READER_PLAN_FILE], ["read", `${d}/postcheck-final-x3.sql`]);
+    out.push(["read", VACUUM_READ_FILE], ["apply", wrappers[0]], ["read", pc], ["apply", ANALYZE_FILE], ["read", READER_PLAN_FILE],
+      ["read", `${d}/postcheck-final-x3.sql`]);
   }
   out.push(["read", state71]);
   return out;
@@ -151,6 +152,7 @@ const CHUNK_FILE = `${SW}/chunk-${CHUNK_SIZE}.sql`;
 const FINAL_FILE = `${SW}/final-20261220120000.sql`;
 const READER_PLAN_FILE = `${SW}/reader-plan-read-4271.sql`;
 const ANALYZE_FILE = "supabase/tests/backlog-4272-release/analyze-after-20261220130000.sql";
+const VACUUM_READ_FILE = "supabase/tests/backlog-4272-release/vacuum-read-4271.sql";
 // Apply entries that are not migration wrappers: [path, the file's only statement, or null when it has several].
 const NON_WRAPPER_APPLIES: Array<[string, string | null]> = [[CHUNK_FILE, null], [FINAL_FILE, null],
   [ANALYZE_FILE, "ANALYZE public.cloud_message_links;"]];
@@ -272,7 +274,7 @@ describe("RELEASE-LIST.txt", () => {
   });
   test("each final from entry 085 sits after every apply whose ledger row it requires and before any later version", () => {
     const finals = LIST.filter((e) => e.seq >= 85 && /\/postcheck-final[^/]*\.sql$/.test(e.path));
-    expect(finals.map((e) => e.seq)).toEqual([86, 89, 92, 97 + CHUNK_ENTRIES + 3, 97 + CHUNK_ENTRIES + 8]);
+    expect(finals.map((e) => e.seq)).toEqual([86, 89, 92, 97 + CHUNK_ENTRIES + 3, 97 + CHUNK_ENTRIES + 9]);
     for (const f of finals) {
       const text = blob(f.path).toString("utf8");
       const through = /^-- State after every lane migration through (\d{14}) /m.exec(text)?.[1];
@@ -322,14 +324,52 @@ describe("RELEASE-LIST.txt", () => {
   test("each chunk file raises after its UPDATE when the request ran over 3000 ms in the database or updated short with NULLs left", () => {
     for (const n of [2500, 1250]) {
       const text = blob(`${SW}/chunk-${n}.sql`).toString("utf8");
+      const ruled = RULED_UPDATE.replace("LIMIT 2500)", `LIMIT ${n})`);
+      // the start mark is the statement right before the UPDATE (247 b53bf343 ruling 2)
+      const t0 = `DO $chunk4271b${n}t0$\nBEGIN\n  PERFORM pg_catalog.set_config('keepr4271.chunk_t0', pg_catalog.clock_timestamp()::text, true);\nEND\n$chunk4271b${n}t0$;\n\n`;
+      expect([n, text.split(t0 + ruled).length]).toEqual([n, 2]);
       const upd = text.indexOf("UPDATE public.cloud_message_links");
-      const guard = text.indexOf(`  IF ms > 3000 OR (n_upd < ${n} AND n_null > 0) THEN\n    RAISE EXCEPTION 'CHUNK 20261220120000 STOPPED`);
+      const guard = text.indexOf(`  IF ms_upd > 3000 OR (n_upd < ${n} AND n_null > 0) THEN\n    RAISE EXCEPTION 'CHUNK 20261220120000 STOPPED`);
       expect([n, upd > 0, guard > upd]).toEqual([n, true, true]);
-      expect(text).toContain("ms := round((extract(epoch FROM (pg_catalog.clock_timestamp() - pg_catalog.now())) * 1000)::numeric, 1);");
+      // the raise uses the time since just before the UPDATE; the answer also reports the time since the request started
+      expect(text).toContain("  ms_upd := round((extract(epoch FROM (pg_catalog.clock_timestamp() - pg_catalog.current_setting('keepr4271.chunk_t0')::timestamptz)) * 1000)::numeric, 1);");
+      expect(text).toContain("  ms_req := round((extract(epoch FROM (pg_catalog.clock_timestamp() - pg_catalog.now())) * 1000)::numeric, 1);");
+      expect(text).toContain("'update_ms', ms_upd, 'in_db_ms', ms_req");
       expect(text).toContain("n_upd bigint := pg_catalog.pg_stat_get_xact_tuples_updated('public.cloud_message_links'::regclass);");
       expect(text.trimEnd().split("\n").pop()).toBe("SELECT pg_catalog.current_setting('keepr4271.chunk')::jsonb AS chunk;");
       expect(text).toContain("RAISE EXCEPTION 'CHUNK 20261220120000 REFUSED, nothing changed: %', bad;");
     }
+  });
+  // R3: the chunk's pre-check is the migration's 20261220110000 check, and it refuses.
+  test("each chunk file carries the migration's 20261220110000 pre-check text and refuses on it before its UPDATE", () => {
+    const mig = blob(MIGRATION_120000).toString("utf8");
+    const a = "  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a";
+    const i = mig.indexOf(a);
+    const check = mig.slice(i, mig.indexOf("  END IF;\n", i) + "  END IF;\n".length);
+    expect(i > 0 && check.includes("IS DISTINCT FROM '9112f6b4865360cc19fd6c2f988839fc' THEN")).toBe(true);
+    for (const n of [2500, 1250]) {
+      const text = blob(`${SW}/chunk-${n}.sql`).toString("utf8");
+      const refuse = `${check}  IF cardinality(bad) > 0 THEN\n    RAISE EXCEPTION 'CHUNK 20261220120000 REFUSED, nothing changed: %', bad;\n  END IF;\n`;
+      const at = text.indexOf(refuse);
+      expect([n, at > 0, at < text.indexOf("UPDATE public.cloud_message_links")]).toEqual([n, true, true]);
+    }
+  });
+  test("the rehearsal bodies are the sender's prefix plus their source, and the ones that write refuse off the test database", () => {
+    const R = `${SW}/rehearsal`;
+    const body = (f: string) => blob(`${R}/${f}`).toString("utf8");
+    const guard = "the 4271 rehearsal refuses to run: TEST DATABASE ONLY";
+    expect(body("send-1-chunk-2500-noop.sql")).toBe(tool.APPLY_PREFIX + blob(`${SW}/chunk-2500.sql`).toString("utf8"));
+    expect(body("send-4-stop0.sql")).toBe(tool.APPLY_PREFIX + body("chunk-2500-stop0.sql"));
+    expect(body("send-5-final-envelope.sql")).toBe(tool.APPLY_PREFIX + body("final-20261220120000-envelope.sql"));
+    for (const f of ["send-4-stop0.sql", "send-5-final-envelope.sql"]) expect([f, body(f).includes(guard)]).toEqual([f, true]);
+    expect(body("send-4-stop0.sql")).toContain("  IF ms_upd > 0 OR (n_upd < 2500 AND n_null > 0) THEN");
+    expect(body("send-5-final-envelope.sql").trimEnd().endsWith("END\n$reh4271end$;")).toBe(true);
+    for (const f of ["send-0-pre-read.sql", "send-2b-marker-read.sql"]) expect([f, body(f).startsWith(tool.READ_PREFIX)]).toEqual([f, true]);
+    for (const f of ["send-2a-marked-sleep.sql", "send-3-one-transaction.sql"]) expect([f, body(f).startsWith(tool.APPLY_PREFIX)]).toEqual([f, true]);
+    expect(body("send-2a-marked-sleep.sql").split("\n")[1]).toBe("-- marker: rehmark4271vis");
+    const mr = body("send-2b-marker-read.sql");
+    expect([mr.includes("rehmark4271vis"), mr.includes("'rehmark' || '4271vis'"), mr.includes("pid <> pg_backend_pid()")]).toEqual([false, true, true]);
+    expect(body("send-3-one-transaction.sql")).toContain("pg_catalog.statement_timestamp() - pg_catalog.now()");
   });
   // T3: the final request is the migration's pre-check and post-check, without its UPDATE, then its ledger row.
   test("the final request carries the migration's pre-check and post-check text and its ledger INSERT, and no UPDATE", () => {
