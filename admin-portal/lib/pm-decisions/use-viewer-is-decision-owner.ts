@@ -11,22 +11,59 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { useAuth } from '@/components/providers/AuthProvider';
 import { getViewerIsDecisionOwner } from '@/lib/pm-queries';
 import type { ViewerOwner } from '@/lib/pm-decision-wording';
 
-export function useViewerIsDecisionOwner(enabled = true, routeKey = ''): ViewerOwner {
-  const [value, setValue] = useState<ViewerOwner>(null);
+/**
+ * The last good value, for one signed-in user id. A later mount starts from it, so the phrase
+ * does not flicker after the first read and the sites do not each start empty. It is replaced by
+ * every read, cleared by an error, and cleared when the signed-in user id changes or is gone.
+ */
+let cache: { userId: string; value: boolean } | null = null;
 
-  const load = useCallback(async (live: () => boolean) => {
-    try {
-      const r = await getViewerIsDecisionOwner();
-      if (live()) setValue(r);
-    } catch {
-      if (live()) setValue(null);
-    }
-  }, []);
+/** For tests. */
+export function resetViewerOwnerCache(): void {
+  cache = null;
+}
+
+function cachedFor(userId: string | null): ViewerOwner {
+  if (!userId) {
+    cache = null;
+    return null;
+  }
+  if (!cache) return null;
+  if (cache.userId !== userId) {
+    cache = null;
+    return null;
+  }
+  return cache.value;
+}
+
+export function useViewerIsDecisionOwner(enabled = true, routeKey = ''): ViewerOwner {
+  const { user } = useAuth();
+  const userId = user?.id ?? null;
+  const [value, setValue] = useState<ViewerOwner>(() => cachedFor(userId));
+
+  const load = useCallback(
+    async (live: () => boolean) => {
+      try {
+        const r = await getViewerIsDecisionOwner();
+        if (!live()) return;
+        cache = userId && r !== null ? { userId, value: r } : null;
+        setValue(r);
+      } catch {
+        if (!live()) return;
+        cache = null;
+        setValue(null);
+      }
+    },
+    [userId]
+  );
 
   useEffect(() => {
+    // A different (or no) signed-in user: nothing known about this one yet.
+    setValue(cachedFor(userId));
     if (!enabled) {
       setValue(null);
       return;
@@ -40,7 +77,7 @@ export function useViewerIsDecisionOwner(enabled = true, routeKey = ''): ViewerO
       alive = false;
       window.removeEventListener('focus', refresh);
     };
-  }, [enabled, routeKey, load]);
+  }, [enabled, routeKey, load, userId]);
 
   return value;
 }

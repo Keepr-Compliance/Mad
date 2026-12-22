@@ -45,7 +45,7 @@ import { DecisionsPanel } from '@/app/dashboard/pm/components/DecisionsPanel';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { resetDecisionSessionState } from '@/app/dashboard/pm/decisions/components/useDecisionActions';
 import { getViewerIsDecisionOwner } from '@/lib/pm-queries';
-import { useViewerIsDecisionOwner } from '@/lib/pm-decisions/use-viewer-is-decision-owner';
+import { resetViewerOwnerCache, useViewerIsDecisionOwner } from '@/lib/pm-decisions/use-viewer-is-decision-owner';
 
 type Read = 'true' | 'false' | 'unknown' | 'error' | 'string' | 'refused';
 const READ: Record<Read, RpcHandler> = {
@@ -66,6 +66,7 @@ const panelOpen = { open: 2, decisions: fx.itemA.decisions.map(agentOpen) };
 
 beforeEach(() => {
   resetDecisionSessionState();
+  resetViewerOwnerCache();
   auth.user = { id: 'viewer-not-on-the-row' };
 });
 afterEach(() => cleanup());
@@ -83,6 +84,7 @@ async function wording(site: Site, read: Read): Promise<string> {
     pm_get_decision_detail: ok(detailOpen),
     pm_list_item_decisions: ok(panelOpen),
   };
+  resetViewerOwnerCache();
   resetRpc(base);
   const settle = async () => {
     await waitFor(() => expect(rpcState.calls.some((c) => c.fn === 'pm_decision_viewer_is_owner')).toBe(true));
@@ -97,7 +99,7 @@ async function wording(site: Site, read: Read): Promise<string> {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 20));
     });
-    if (site === 'list status line') return (within(card).getByText(/^Waiting on /) as HTMLElement).textContent ?? '';
+    if (site === 'list status line') return within(card).queryByText(/^Waiting on /)?.textContent ?? '';
     return (screen.getByText(/decisions ·/) as HTMLElement).textContent ?? '';
   }
   if (site === 'detail header') {
@@ -108,7 +110,7 @@ async function wording(site: Site, read: Read): Promise<string> {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 20));
     });
-    return screen.getAllByText(/^Waiting on /).map((e) => e.textContent).join(' | ');
+    return screen.queryAllByText(/^Waiting on /).map((e) => e.textContent).join(' | ');
   }
   if (site === 'item panel') {
     render(<DecisionsPanel itemId={id(2)} />);
@@ -118,7 +120,7 @@ async function wording(site: Site, read: Read): Promise<string> {
       await new Promise((r) => setTimeout(r, 20));
     });
     const head = screen.getByText(/Decisions \(2\)/).textContent ?? '';
-    const rows = screen.getAllByTestId('item-decision-row').map((r) => within(r).getByText(/^Waiting on /).textContent);
+    const rows = screen.getAllByTestId('item-decision-row').map((r) => within(r).queryByText(/^Waiting on /)?.textContent ?? '');
     return `${head} || ${rows.join(' | ')}`;
   }
   render(<Sidebar collapsed={false} onToggle={() => {}} />);
@@ -132,13 +134,13 @@ async function wording(site: Site, read: Read): Promise<string> {
 
 describe('the five sites word an open decision from the viewer read (BACKLOG-4292 PR-6)', () => {
   const EXPECT: Record<Site, Record<'true' | 'false' | 'neutral', RegExp>> = {
-    'list status line': { true: /^Waiting on you$/, false: /^Waiting on the owner$/, neutral: /^Waiting on the owner$/ },
+    'list status line': { true: /^Waiting on you$/, false: /^Waiting on the owner$/, neutral: /^$/ },
     'list subtitle': { true: /1 waiting on you$/, false: /1 waiting on the owner$/, neutral: /1 open$/ },
-    'detail header': { true: /^Waiting on you \| Waiting on you$/, false: /^Waiting on the owner \| Waiting on the owner$/, neutral: /^Waiting on the owner \| Waiting on the owner$/ },
+    'detail header': { true: /^Waiting on you \| Waiting on you$/, false: /^Waiting on the owner \| Waiting on the owner$/, neutral: /^$/ },
     'item panel': {
       true: /2 waiting on you \|\| Waiting on you \| Waiting on you$/,
       false: /2 waiting on the owner \|\| Waiting on the owner \| Waiting on the owner$/,
-      neutral: /2 open \|\| Waiting on the owner \| Waiting on the owner$/,
+      neutral: /2 open \|\|\s+\|\s*$/,
     },
     'sidebar pill title': { true: /^Decisions waiting on you$/, false: /^Decisions waiting on the owner$/, neutral: /^Open decisions$/ },
   };
@@ -275,5 +277,105 @@ describe('the wrapper and the hook', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('unknown read: no waiting phrase unless the row proves "you"', () => {
+  it('a card for a viewer the row does not identify shows only the activity half', async () => {
+    resetRpc({ pm_decision_viewer_is_owner: READ.unknown, pm_list_assignable_users: ok([]), pm_list_decisions: ok(listOf(listRow)) });
+    render(<DecisionsList initialView="cards" />);
+    const card = await screen.findByTestId('decision-card');
+    await waitFor(() => expect(rpcState.calls.some((c) => c.fn === 'pm_decision_viewer_is_owner')).toBe(true));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(within(card).queryByText(/^Waiting on /)).toBeNull();
+    expect(card.textContent).not.toMatch(/Waiting on/);
+  });
+});
+
+describe('a non-owner keeps the options on the list card (the read is wording only)', () => {
+  it('read false: the expanded card\'s options and Confirm stay enabled, and an answer shows the refusal sentence', async () => {
+    resetRpc({
+      pm_decision_viewer_is_owner: READ.false,
+      pm_list_assignable_users: ok([]),
+      pm_list_decisions: ok(listOf(listRow)),
+      pm_answer_decision: fail(FX.err_not_owner),
+    });
+    render(<DecisionsList initialView="cards" />);
+    const card = await screen.findByTestId('decision-card');
+    await waitFor(() => expect(rpcState.calls.some((c) => c.fn === 'pm_decision_viewer_is_owner')).toBe(true));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    fireEvent.click(within(card).getByTestId('card-chevron'));
+    const radios = within(card).getAllByRole('radio') as HTMLButtonElement[];
+    expect(radios.length).toBeGreaterThan(0);
+    for (const r of radios) expect(r.disabled).toBe(false);
+    fireEvent.click(radios[0]);
+    const confirm = within(card).getByRole('button', { name: /confirm answer/i }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
+    expect((await within(card).findByRole('alert')).textContent).toContain('Only the owner can answer this decision.');
+    expect(rpcState.calls.some((c) => c.fn === 'pm_answer_decision')).toBe(true);
+  });
+});
+
+describe('the last value is remembered per signed-in user', () => {
+  function Probe() {
+    const v = useViewerIsDecisionOwner();
+    return <span data-testid="v">{String(v)}</span>;
+  }
+  const reads = () => rpcState.calls.filter((c) => c.fn === 'pm_decision_viewer_is_owner').length;
+
+  it('a second mount for the same user starts from the cached value (no empty first paint), then re-reads', async () => {
+    resetRpc({ pm_decision_viewer_is_owner: ok(true) });
+    render(<Probe />);
+    await waitFor(() => expect(screen.getByTestId('v').textContent).toBe('true'));
+    cleanup();
+    resetRpc({ pm_decision_viewer_is_owner: () => ({ data: null, error: null }) });
+    const { container } = render(<Probe />);
+    expect(container.textContent).toBe('true');
+    await waitFor(() => expect(reads()).toBe(1));
+  });
+
+  it('a different user does not inherit it; the cache is cleared when the user id changes', async () => {
+    resetRpc({ pm_decision_viewer_is_owner: ok(true) });
+    render(<Probe />);
+    await waitFor(() => expect(screen.getByTestId('v').textContent).toBe('true'));
+    cleanup();
+    auth.user = { id: 'another-user' };
+    resetRpc({ pm_decision_viewer_is_owner: () => new Promise(() => {}) as never });
+    const { container } = render(<Probe />);
+    expect(container.textContent).toBe('null');
+  });
+
+  it('signed out: nothing is remembered or shown', async () => {
+    resetRpc({ pm_decision_viewer_is_owner: ok(true) });
+    render(<Probe />);
+    await waitFor(() => expect(screen.getByTestId('v').textContent).toBe('true'));
+    cleanup();
+    auth.user = null;
+    resetRpc({ pm_decision_viewer_is_owner: () => new Promise(() => {}) as never });
+    const { container } = render(<Probe />);
+    expect(container.textContent).toBe('null');
+    cleanup();
+    auth.user = { id: 'viewer-not-on-the-row' };
+    render(<Probe />);
+    expect(screen.getByTestId('v').textContent).toBe('null');
+  });
+
+  it('an error clears the remembered value', async () => {
+    resetRpc({ pm_decision_viewer_is_owner: ok(true) });
+    render(<Probe />);
+    await waitFor(() => expect(screen.getByTestId('v').textContent).toBe('true'));
+    act(() => {
+      resetRpc({ pm_decision_viewer_is_owner: READ.error });
+      window.dispatchEvent(new Event('focus'));
+    });
+    await waitFor(() => expect(screen.getByTestId('v').textContent).toBe('null'));
+    cleanup();
+    render(<Probe />);
+    expect(screen.getByTestId('v').textContent).toBe('null');
   });
 });

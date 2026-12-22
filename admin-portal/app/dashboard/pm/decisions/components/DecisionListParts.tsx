@@ -30,8 +30,12 @@ export function DecisionStatusLine({
     const w = openWording(d, viewerId, rel, viewerOwner);
     main = (
       <>
-        <span className={`font-medium ${w.onViewer ? 'text-amber-700' : 'text-gray-700'}`}>Waiting on {w.waitingOn}</span>
-        <span className="text-gray-300">&middot;</span>
+        {w.waitingOn !== null && (
+          <>
+            <span className={`font-medium ${w.onViewer ? 'text-amber-700' : 'text-gray-700'}`}>Waiting on {w.waitingOn}</span>
+            <span className="text-gray-300">&middot;</span>
+          </>
+        )}
         <span>{w.activity}</span>
       </>
     );

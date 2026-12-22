@@ -187,7 +187,7 @@ function DecisionDetailContent() {
             <h1 className="text-xl font-bold text-gray-900">{d.title}</h1>
           </div>
           <div className="flex items-center gap-2">
-            {open && (
+            {open && waiting && (
               <span className={`text-xs font-medium ${waiting.onViewer ? 'text-amber-700' : 'text-gray-700'}`}>{waiting.text}</span>
             )}
             <DecisionStatusBadge status={d.status} />
@@ -238,7 +238,7 @@ function DecisionDetailContent() {
             <SidebarRow label="Status">
               <div className="flex items-center gap-2">
                 <DecisionStatusBadge status={d.status} />
-                {open && <span className={`text-xs ${waiting.onViewer ? 'text-amber-700' : 'text-gray-700'}`}>{waiting.text}</span>}
+                {open && waiting && <span className={`text-xs ${waiting.onViewer ? 'text-amber-700' : 'text-gray-700'}`}>{waiting.text}</span>}
               </div>
             </SidebarRow>
             <SidebarRow label="Linked backlog item">

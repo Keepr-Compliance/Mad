@@ -97,7 +97,7 @@ export function DecisionsPanel({ itemId }: DecisionsPanelProps) {
                       D-{d.decision_number}
                     </Link>
                     <DecisionStatusBadge status={d.status} />
-                    {d.status === 'open' && (
+                    {d.status === 'open' && w && (
                       <span
                         className={`inline-flex items-center gap-1 text-xs font-medium ${w.onViewer ? 'text-amber-700' : 'text-gray-700'}`}
                       >
