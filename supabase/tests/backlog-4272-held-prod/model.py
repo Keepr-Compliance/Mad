@@ -36,7 +36,8 @@ ws = lambda s: re.sub(r'\s+', ' ', s).strip()
 # ------------------------------------------------------------------------------------------------ the lines
 APPLY_ORDER = f'{KIT}/apply-order.txt'
 _ORDER = [l.split(' | ') for l in rd(APPLY_ORDER).split('\n') if re.match(r'^\d{14} \| ', l)]
-ORDER = [(x[0], x[1], x[2]) for x in _ORDER]  # (version, file, md5)
+LAST_LINE = '20261210100000'  # this lane covers the first 39 data rows; later lines (BACKLOG-4292 on) belong to other lanes
+ORDER = [(x[0], x[1], x[2]) for x in _ORDER if x[0] <= LAST_LINE]  # (version, file, md5)
 VERSIONS39 = [v for v, _, _ in ORDER]
 assert len(ORDER) == 39 and VERSIONS39[0] == '20261112170000', len(ORDER)
 APPLIED4 = ['20261112200000', '20261112210000', '20261112220000', '20261114100000']  # production's ledger, read 2026-12-10

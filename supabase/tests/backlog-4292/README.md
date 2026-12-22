@@ -1,6 +1,6 @@
-# BACKLOG-4292 PR-1: owner decisions, database layer (WRITTEN, NOT SENT)
+# BACKLOG-4292 PR-1: owner decisions, database layer
 
-`gen.py` reads the two migrations and writes every call file in this folder. Nothing here has run on PostgreSQL.
+`gen.py` reads the two migrations and writes every call file in this folder. s0, c1 (69 units) and m1-m10 were run on the hosted test database and judged OK; the apply, rollback and re-apply sequence was run. Not shown: an answer through the admin portal itself, and ordering across two sessions.
 
 ```
 python3 -I gen.py                         # write the files
@@ -22,7 +22,7 @@ migration and the units ran in one transaction.
 | Call | Units (red ones in bold) | Expected |
 |---|---|---|
 | s0 `harness-4292-s0-structure.sql` | facts only | under 1 s |
-| c1 `harness-4292-c1-controls.sql` | all 68 (see `footprint`) | 1 to 5 s |
+| c1 `harness-4292-c1-controls.sql` | all 69 (see `footprint`) | 1 to 5 s |
 | m1 guard triggers dropped | G5a, **G1, G2a, G2c** | under 2 s |
 | m2 session test returns true | G5a, **G1c**, F1, **G1d**, F2, **G1d2** (F1, F2: a fresh open decision before each later red unit) | under 2 s |
 | m3 internal check reduced to a signed-in user | G5a, **G4a, G4h** | under 2 s |
