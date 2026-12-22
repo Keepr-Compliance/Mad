@@ -253,6 +253,59 @@ describe('saved views: save, load, delete', () => {
   });
 });
 
+describe('saved views: names, focus, a bad stored entry', () => {
+  const HOSTILE = '<img src=x onerror=alert(1)>';
+
+  it('a hostile name is literal text in the menu and both confirm sentences; no img exists', async () => {
+    store(USER_A, [{ name: HOSTILE, statuses: [], itemIds: [], lastBy: [] }]);
+    await openList();
+    const p = openMenu();
+    expect(within(p).getByRole('button', { name: HOSTILE }).textContent).toBe(HOSTILE);
+    fireEvent.click(within(p).getByRole('button', { name: `Delete ${HOSTILE}` }));
+    expect(within(p).getByText(`Delete “${HOSTILE}”?`)).toBeTruthy();
+    fireEvent.click(within(p).getByRole('button', { name: 'Keep' }));
+    fireEvent.click(within(p).getByRole('button', { name: /Save current filters/ }));
+    fireEvent.change(within(p).getByRole('textbox', { name: 'View name' }), { target: { value: HOSTILE } });
+    fireEvent.click(within(p).getByRole('button', { name: 'Save' }));
+    expect(within(p).getByText(`“${HOSTILE}” exists. Replace it?`)).toBeTruthy();
+    expect(document.querySelector('img')).toBeNull();
+  });
+
+  it('entering the delete confirm moves focus to its first button', async () => {
+    store(USER_A, [{ name: 'One', statuses: [], itemIds: [], lastBy: [] }]);
+    await openList();
+    const p = openMenu();
+    fireEvent.click(within(p).getByRole('button', { name: 'Delete One' }));
+    expect(document.activeElement).toBe(within(p).getByRole('button', { name: 'Delete' }));
+  });
+
+  it('entering the replace confirm moves focus to its first button', async () => {
+    store(USER_A, [{ name: 'Mine', statuses: [], itemIds: [], lastBy: [] }]);
+    await openList();
+    const p = openMenu();
+    fireEvent.click(within(p).getByRole('button', { name: /Save current filters/ }));
+    fireEvent.change(within(p).getByRole('textbox', { name: 'View name' }), { target: { value: 'mine' } });
+    fireEvent.click(within(p).getByRole('button', { name: 'Save' }));
+    expect(document.activeElement).toBe(within(p).getByRole('button', { name: 'Replace' }));
+  });
+
+  it('a bad stored entry is skipped: the good views show, and a delete keeps the other good one', async () => {
+    store(USER_A, [
+      { name: 'Good1', statuses: [], itemIds: [], lastBy: [] },
+      { name: 5 },
+      { name: 'Good2', statuses: [], itemIds: [], lastBy: [] },
+    ]);
+    await openList();
+    const p = openMenu();
+    expect(within(p).getAllByTestId('saved-view')).toHaveLength(2);
+    fireEvent.click(within(p).getByRole('button', { name: 'Delete Good1' }));
+    fireEvent.click(within(p).getByRole('button', { name: 'Delete' }));
+    expect(JSON.parse(window.localStorage.getItem(keyFor(USER_A)) as string).map((v: { name: string }) => v.name)).toEqual([
+      'Good2',
+    ]);
+  });
+});
+
 describe('saved views: per user, storage failures, closing', () => {
   it('a second user sees none of the first user’s views', async () => {
     store(USER_A, [{ name: 'A only', statuses: [], itemIds: [], lastBy: [] }]);
@@ -287,7 +340,7 @@ describe('saved views: per user, storage failures, closing', () => {
     fireEvent.click(within(p).getByRole('button', { name: /Save current filters/ }));
     fireEvent.change(within(p).getByRole('textbox', { name: 'View name' }), { target: { value: 'Nope' } });
     fireEvent.click(within(p).getByRole('button', { name: 'Save' }));
-    expect(within(p).getByRole('alert').textContent).toBe('Could not save. This browser is not keeping data.');
+    expect(within(p).getByRole('alert').textContent).toBe('Could not save: this browser is blocking storage.');
     expect(within(p).queryByRole('button', { name: 'Nope' })).toBeNull();
   });
 
@@ -300,7 +353,7 @@ describe('saved views: per user, storage failures, closing', () => {
     const p = openMenu();
     fireEvent.click(within(p).getByRole('button', { name: 'Delete Stays' }));
     fireEvent.click(within(p).getByRole('button', { name: 'Delete' }));
-    expect(within(p).getByRole('alert').textContent).toBe('Could not delete. This browser is not keeping data.');
+    expect(within(p).getByRole('alert').textContent).toBe('Could not delete: this browser is blocking storage.');
     expect(within(p).getByRole('button', { name: 'Stays' })).toBeTruthy();
   });
 

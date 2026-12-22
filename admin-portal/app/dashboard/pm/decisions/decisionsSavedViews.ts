@@ -2,15 +2,15 @@
  * Saved views for the decisions list (BACKLOG-4292), first version: kept in this browser
  * (localStorage), one key per signed-in user, no database. Modelled on
  * projects/[id]/lib/projectViewPreference.ts: every storage access sits in a try/catch, and
- * anything unreadable or malformed counts as "nothing stored", so the page works with
- * storage blocked or full.
+ * unreadable JSON or a non-array counts as "nothing stored" and a malformed entry is skipped,
+ * so the page works with storage blocked or full.
  *
  * A view is a name plus the three filter lists of the list page (statuses, itemIds, lastBy).
  * Sort and search are not saved.
  *
  * Two separate checks:
- * - readSavedViews checks SHAPE only (JSON, array, at most 30 entries, a 1-60 character name,
- *   three string arrays). A well-shaped view keeps whatever values it holds.
+ * - readSavedViews checks SHAPE only (JSON, array, a 1-60 character name, three string
+ *   arrays; entries that fail are skipped, the first 30 kept). A well-shaped view keeps whatever values it holds.
  * - sanitizeViewFilters checks VALUES, once, when a view is loaded: statuses and lastBy keep
  *   only known values, itemIds keep only well-formed uuids (pm_list_decisions takes uuid[];
  *   one bad id fails the whole call).
@@ -74,21 +74,23 @@ function shapeOf(raw: unknown): DecisionSavedView | null {
   return { name, statuses: [...r.statuses], itemIds: [...r.itemIds], lastBy: [...r.lastBy] };
 }
 
-/** The views stored for this user; [] for no user, no storage, or anything malformed. */
+/**
+ * The views stored for this user: malformed entries are skipped, the first 30 well-shaped
+ * ones are kept; [] for no user, no storage, unreadable JSON or a non-array.
+ */
 export function readSavedViews(storage: ViewStorage | null, userId: string | null): DecisionSavedView[] {
   if (!storage || !userId) return [];
   try {
     const text = storage.getItem(savedViewsKey(userId));
     if (text === null) return [];
     const parsed: unknown = JSON.parse(text);
-    if (!Array.isArray(parsed) || parsed.length > MAX_SAVED_VIEWS) return [];
+    if (!Array.isArray(parsed)) return [];
     const views: DecisionSavedView[] = [];
     for (const entry of parsed) {
       const v = shapeOf(entry);
-      if (!v) return [];
-      views.push(v);
+      if (v) views.push(v);
     }
-    return views;
+    return views.slice(0, MAX_SAVED_VIEWS);
   } catch {
     return [];
   }

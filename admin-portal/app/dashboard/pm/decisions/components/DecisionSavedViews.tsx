@@ -131,7 +131,7 @@ export function DecisionSavedViews({ userId, currentFilters, onLoadView }: Decis
         ? `You have ${MAX_SAVED_VIEWS} saved views. Delete one to save another.`
         : r.reason === 'name'
           ? `Use 1 to ${MAX_VIEW_NAME_LENGTH} characters.`
-          : 'Could not save. This browser is not keeping data.'
+          : 'Could not save: this browser is blocking storage.'
     );
   };
 
@@ -139,7 +139,7 @@ export function DecisionSavedViews({ userId, currentFilters, onLoadView }: Decis
     const next = removeSavedView(browserStorage(), userId, viewName);
     setConfirmDelete(null);
     if (next === null) {
-      setProblem('Could not delete. This browser is not keeping data.');
+      setProblem('Could not delete: this browser is blocking storage.');
       return;
     }
     setProblem(null);
@@ -183,7 +183,7 @@ export function DecisionSavedViews({ userId, currentFilters, onLoadView }: Decis
                     <div className="px-3 py-2 text-sm text-gray-700">
                       <p className="mb-2 break-words">Delete &ldquo;{view.name}&rdquo;?</p>
                       <div className="flex items-center gap-2">
-                        <button type="button" className={DANGER} onClick={() => remove(view.name)}>
+                        <button type="button" className={DANGER} autoFocus onClick={() => remove(view.name)}>
                           Delete
                         </button>
                         <button type="button" className={SECONDARY} onClick={() => setConfirmDelete(null)}>
@@ -231,7 +231,7 @@ export function DecisionSavedViews({ userId, currentFilters, onLoadView }: Decis
               <div className="text-sm text-gray-700">
                 <p className="mb-2 px-1 break-words">&ldquo;{confirmReplace}&rdquo; exists. Replace it?</p>
                 <div className="flex items-center gap-2">
-                  <button type="button" className={PRIMARY} onClick={() => save(true)}>
+                  <button type="button" className={PRIMARY} autoFocus onClick={() => save(true)}>
                     Replace
                   </button>
                   <button type="button" className={SECONDARY} onClick={() => setConfirmReplace(null)}>

@@ -1,7 +1,7 @@
 /**
  * BACKLOG-4292: saved views for the decisions list, the storage module
  * (decisionsSavedViews.ts). Kept in this browser, one key per user; anything unreadable
- * or malformed is "nothing stored"; storage that throws never crashes, and a failed save
+ * JSON or a non-array is "nothing stored", a malformed entry is skipped; storage that throws never crashes, and a failed save
  * or delete is reported to the caller.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -100,7 +100,7 @@ describe('saved views storage: round trip', () => {
   });
 });
 
-describe('saved views storage: anything malformed is nothing stored', () => {
+describe('saved views storage: unreadable is nothing stored, a bad entry is skipped', () => {
   const stored = (text: string) => {
     const s = memoryStorage();
     s.data.set(savedViewsKey(A), text);
@@ -118,10 +118,34 @@ describe('saved views storage: anything malformed is nothing stored', () => {
     ['a 61-character name', JSON.stringify([view('x'.repeat(61))])],
     ['a non-string in a list', JSON.stringify([{ ...view('x'), itemIds: [5] }])],
     ['a list that is not an array', JSON.stringify([{ ...view('x'), statuses: 'open' }])],
-    ['a null entry', JSON.stringify([view('ok'), null])],
-    ['over the cap (31)', JSON.stringify(Array.from({ length: 31 }, (_, i) => view(`v${i}`)))],
   ])('%s', (_label, text) => {
     expect(stored(text)).toEqual([]);
+  });
+
+  it('one bad entry among good ones: only the good ones are read', () => {
+    const got = stored(JSON.stringify([view('ok'), null, { name: 5 }, view('ok2')]));
+    expect(got.map((v) => v.name)).toEqual(['ok', 'ok2']);
+  });
+
+  it('a store with one bad entry and two good ones: saving a third keeps all three good ones, the bad one gone', () => {
+    const s = memoryStorage();
+    s.data.set(savedViewsKey(A), JSON.stringify([view('One'), { name: 'bad' }, view('Two')]));
+    expect(saveSavedView(s, A, 'Three', filters).ok).toBe(true);
+    const names = JSON.parse(s.data.get(savedViewsKey(A)) as string).map((v: DecisionSavedView) => v.name);
+    expect(names).toEqual(['One', 'Two', 'Three']);
+  });
+
+  it('a store with one bad entry and two good ones: deleting one keeps the other good one', () => {
+    const s = memoryStorage();
+    s.data.set(savedViewsKey(A), JSON.stringify([view('One'), { name: 'bad' }, view('Two')]));
+    expect(removeSavedView(s, A, 'One')?.map((v) => v.name)).toEqual(['Two']);
+    expect(JSON.parse(s.data.get(savedViewsKey(A)) as string).map((v: DecisionSavedView) => v.name)).toEqual(['Two']);
+  });
+
+  it('31 good entries read as the first 30', () => {
+    const got = stored(JSON.stringify(Array.from({ length: 31 }, (_, i) => view(`v${i}`))));
+    expect(got).toHaveLength(30);
+    expect(got[29].name).toBe('v29');
   });
 
   it('exactly 30 well-shaped views are read', () => {
