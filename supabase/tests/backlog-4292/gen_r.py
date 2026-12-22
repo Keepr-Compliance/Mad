@@ -1170,6 +1170,74 @@ def planted_c1():
     return a
 
 
+# ------------------------------------------------------------------------------------------------ QA rows (not sent yet)
+QA_ROWS = f'{REL}/qa-rows-4292.sql'
+QA_READ = f'{REL}/qa-read-4292.sql'
+QA_TITLE = 'QA 4292: decisions preview item'
+QA_LEDGER = ('20261222100000', '20261222110000', '20261222120000')
+
+
+def qa_problems(rows, read):
+    """qa-rows-4292.sql (committing) and qa-read-4292.sql (read only): hand-written, checked by rule, md5 not pinned yet"""
+    p = []
+    if rows is None or read is None:
+        return [f'qa files missing: rows {rows is not None}, read {read is not None}']
+    body = re.sub(r'\A(?:--[^\n]*\n)+', '', rows)
+    if not body.startswith(G.TIMEOUTS) or not body[len(G.TIMEOUTS):].startswith(G.GUARD):
+        p.append('qa-rows: the three SET LOCAL timeouts and the test-database guard are not first, byte for byte')
+    code = G.strip_comments(rows)
+    for b in G.BANNED:
+        if re.search(b, code, re.I | re.M):
+            p.append(f'qa-rows: banned {b}')
+    for w in ('DELETE', 'UPDATE', 'TRUNCATE', 'ALTER', 'DROP', 'CREATE'):
+        if re.search(rf'\b{w}\b', code, re.I):
+            p.append(f'qa-rows: {w} is not allowed')
+    rest = code.split(G.strip_comments(G.GUARD), 1)[-1]
+    m = re.match(r'\s*DO \$qa4292pre\$(.*?)\$qa4292pre\$;', rest, re.S)
+    if not m:
+        p.append('qa-rows: the refusal block (DO $qa4292pre$) does not follow the guard')
+    else:
+        pre = m.group(1)
+        for v in QA_LEDGER:
+            if f"'{v}'" not in pre:
+                p.append(f'qa-rows: the refusal block does not check ledger version {v}')
+        if 'supabase_migrations.schema_migrations' not in pre or '<> 3' not in pre:
+            p.append('qa-rows: the refusal block must require all three ledger rows')
+        if 'FROM public.pm_backlog_items' not in pre or 'FROM public.pm_decisions' not in pre or pre.count('RAISE EXCEPTION') != 3:
+            p.append('qa-rows: the refusal block must refuse on the ledger, an existing QA item and an existing QA decision (3 RAISEs)')
+        after = rest[m.end():]
+        if re.search(r'\bRAISE\b', after):
+            p.append('qa-rows: a RAISE after the refusal block (the file must commit)')
+    if not re.search(r"\bSELECT\b[^;]*;\s*\Z", code):
+        p.append('qa-rows: the last statement is not a SELECT')
+    for mm in re.finditer(r'\bINSERT\s+INTO\s+(?:public\.)?(\w+)', code, re.I):
+        if mm.group(1) not in ('pm_backlog_items', 'pm_decisions'):
+            p.append(f'qa-rows: writes {mm.group(1)}')
+    n_items = len(re.findall(r'INSERT\s+INTO\s+public\.pm_backlog_items\b', code, re.I))
+    n_dec = len(re.findall(r'INSERT\s+INTO\s+public\.pm_decisions\b', code, re.I))
+    if (n_items, n_dec) != (1, 2):
+        p.append(f'qa-rows: expected 1 item insert and 2 decision inserts, found {n_items} and {n_dec}')
+    if code.count(QA_TITLE) < 1 or "'in_progress'" not in code:
+        p.append('qa-rows: the QA item title or its in_progress status is missing')
+    allowed_cols = {'item_id', 'title', 'context', 'options', 'recommended_key', 'created_by_label'}
+    for mm in re.finditer(r'INSERT\s+INTO\s+public\.pm_decisions\s*\(([^)]*)\)', code, re.I):
+        cols = {c.strip() for c in mm.group(1).split(',')}
+        if not cols <= allowed_cols:
+            p.append(f'qa-rows: a decision insert sets columns the guards own: {sorted(cols - allowed_cols)}')
+    # read file
+    rcode = G.strip_comments(read)
+    if not re.match(r'\s*SET TRANSACTION READ ONLY;', rcode):
+        p.append('qa-read: SET TRANSACTION READ ONLY is not the first statement')
+    for w in ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'ALTER', 'DROP', 'CREATE', 'GRANT', 'REVOKE', 'COMMIT', 'ROLLBACK', 'RAISE', 'DO', 'set_config', 'nextval', 'email'):
+        if re.search(rf'\b{w}\b', rcode, re.I):
+            p.append(f'qa-read: {w} is not allowed')
+    if 'auth.users' in rcode:
+        p.append('qa-read: reads auth.users')
+    if len(re.findall(r';', rcode)) != 2:
+        p.append('qa-read: expected exactly two statements (SET TRANSACTION, one SELECT)')
+    return p
+
+
 # Files sent to the hosted test database (and the migration applied and kept there): pinned as sent. check fails when
 # the generator's text OR the file on disk differs from its pin, so a sent file can never be regenerated differently.
 SENT_MD5 = {
@@ -1187,6 +1255,23 @@ SENT_MD5 = {
     f'{REL}/harness-4292r-n6-trigger-check-off.sql': '27ce66f2c3fa42f4367327c547cc21b4',
     f'{REL}/fixture-pages-4292r-post.sql': '67bffe0c8fb4be5ed041958157b68df9',
 }
+
+
+# Hand-written files sent once to the hosted test database (not generator output): pinned by the bytes on disk.
+HAND_SENT_MD5 = {
+    QA_ROWS: '7b39e2d45df75623c218e7bcdd25be0d',
+    QA_READ: 'c6e716dd3a29b0e41ce2f2b6d3a3e0cf',
+}
+
+
+def hand_sent_problems(disk):
+    """each hand-written sent file on disk hashes to its pin"""
+    p = []
+    for f, h in HAND_SENT_MD5.items():
+        t = disk(f)
+        if t is None or md5(t) != h:
+            p.append(f'{f}: the file on disk is md5 {md5(t) if t is not None else "missing"}, the sent file is {h}')
+    return p
 
 
 def sent_problems(out, disk=None):
@@ -1229,6 +1314,36 @@ def selftest(control):
             caught = False
         if not caught:
             fails.append(f'sent-pin plant {what} not caught')
+    fails += [f'hand-written sent pins on the real files: {x}' for x in hand_sent_problems(disk_text)]
+    for what, fname in (('qa-rows', QA_ROWS), ('qa-read', QA_READ)):
+        orig = disk_text(fname)
+        mut = orig[:-1] + ('\n' if orig[-1] != '\n' else ' ')
+        assert mut != orig
+        print(f'MUTATION APPLIED: hand-written sent file {what} changed by one byte')
+        caught = bool(hand_sent_problems(lambda f, fname=fname, mut=mut: mut if f == fname else disk_text(f)))
+        if control:
+            caught = False
+        if not caught:
+            fails.append(f'hand-written sent-pin plant {what} not caught')
+    qr, qd = disk_text(QA_ROWS), disk_text(QA_READ)
+    fails += [f'qa rule on the real files: {x}' for x in qa_problems(qr, qd)]
+    if qr is not None and qd is not None:
+        ref_start = qr.index('DO $qa4292pre$')
+        ref_end = qr.index('$qa4292pre$;\n', ref_start + 20) + len('$qa4292pre$;\n')
+        for what, (r2, d2) in {
+            'the refusal block removed': (once(qr, qr[ref_start:ref_end], ''), qd),
+            'an UPDATE added': (once(qr, "'in_progress') RETURNING id INTO v_item;", "'in_progress') RETURNING id INTO v_item;\n  UPDATE public.pm_backlog_items SET status = 'pending' WHERE id = v_item;"), qd),
+            'a RAISE at the end': (once(qr, "ORDER BY d.decision_number;", "ORDER BY d.decision_number;\nDO $qa4292end$ BEGIN RAISE EXCEPTION 'x'; END $qa4292end$;"), qd),
+            'a write to another table': (once(qr, "INSERT INTO public.pm_decisions (item_id, title, context, options, created_by_label)", "INSERT INTO public.pm_comments (item_id, title, context, options, created_by_label)"), qd),
+            'a ledger version dropped from the refusal': (once(qr, "'20261222120000')) <> 3", "'20261222110000')) <> 3"), qd),
+            'the read file not read only': (qr, once(qd, 'SET TRANSACTION READ ONLY;', 'SET TRANSACTION READ WRITE;')),
+        }.items():
+            print(f'MUTATION APPLIED: qa {what}')
+            caught = bool(qa_problems(r2, d2))
+            if control:
+                caught = False
+            if not caught:
+                fails.append(f'qa plant {what} not caught')
     for f, t in out.items():
         if f.endswith('.sql') and '/harness-4292r-' in f or f.endswith('fixture-pages-4292r-post.sql'):
             _OVERRIDE[MIG3] = out[MIG3]
@@ -1354,6 +1469,8 @@ def main(argv):
                 probs.append(f'{p} differs from the generator')
         probs += mig3_problems()
         probs += sent_problems(out, disk_text)
+        probs += qa_problems(disk_text(QA_ROWS), disk_text(QA_READ))
+        probs += hand_sent_problems(disk_text)
         for p, t in out.items():
             if '/harness-4292r-' in p or p.endswith('fixture-pages-4292r-post.sql'):
                 probs += call_problems(os.path.basename(p), t)

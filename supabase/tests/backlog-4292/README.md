@@ -160,6 +160,41 @@ the internal user's withdraw and answer refusals.
 Not shown by these calls: the HTTP status the browser receives for the stale-revision refusal; an answer through the
 admin portal itself; ordering across two concurrent sessions.
 
+## QA rows for the first admin-portal answer (`qa-rows-4292.sql`, `qa-read-4292.sql`)
+
+Hand-written, not generator output; `gen_r.py check` applies static rules to both and its selftest plants faults
+(refusal block removed, an UPDATE added, a RAISE at the end, a write to another table, a ledger version dropped, the
+read file not read only). Both were sent to the test database and are pinned by md5 in `gen_r.py` (`HAND_SENT_MD5`); `check` fails if either changes by one byte.
+
+**These rows are PERMANENT on the hosted test database.** Decisions are never deleted by design (guard and ON DELETE
+RESTRICT), and a backlog item with a decision cannot be hard-deleted. `qa-rows-4292.sql` was sent once to the test database and its rows are permanent there.
+
+`qa-rows-4292.sql` is COMMITTING (no raise at the end; one request, one transaction). Order: the three timeouts, the
+test-database guard, a refusal block (refuses unless ledger rows 20261222100000, 20261222110000 and 20261222120000 are all
+present, and refuses when any backlog item or decision with a title starting `QA 4292:` exists, so a second send changes
+nothing), one block with the inserts, one SELECT.
+
+| Writes | Rows |
+|---|---|
+| `pm_backlog_items` | 1: `QA 4292: decisions preview item`, status `in_progress` (insert shape as in `fixture-pages-4292r-post.sql`) |
+| `pm_decisions` | 2 open decisions, agent path, label `QA 4292`: `QA 4292: pick a colour` (options A Blue with detail, B Green, C Red; recommended A) and `QA 4292: free text` (options A Yes, B No; no recommended option) |
+
+Written by the triggers that fire, not by the file: `pm_decisions_guard`, `pm_decisions_caller` and `pm_decisions_rev`
+(kind, label, caller id and revision columns), `pm_decisions_after` (one `created` row per decision in
+`pm_decision_events`, with `pm_decision_events_attrib` setting its revision and caller id), the status link (one
+`pm_decision_item_holds` row holding the item's replaced status, the item changing to `waiting_for_user`, and the
+`pm_events` status row that change writes), plus whatever triggers `pm_backlog_items` already has on insert.
+Expected result: 1 item, 2 decisions, 2 `created` events, 1 hold row, item status `waiting_for_user`. No comments, no answers.
+
+Advanced and not undone: the `pm_backlog_items.item_number` sequence (1), the decisions identity (2; numbers do not
+start at 1), `pm_decision_thread_seq` (about 4: the column default and the trigger each draw once per `created` event).
+
+`qa-read-4292.sql` is read-only (`SET TRANSACTION READ ONLY;` first): one jsonb value with the item status and hold row
+count and, per decision, status, chosen option, whether free text is present, answer source, `content_rev` against
+`answered_content_rev`, whether `answered_by` is on the owner list (boolean only), whether `caller_id` is set, the events
+in seq order (type, actor kind, caller id set, revision) and the comments in seq order (author kind, label, caller id
+set). No user ids, no emails.
+
 ## 20261222130000: viewer is a listed owner (`gen_v.py`)
 
 `pm_decision_viewer_is_owner()` returns true when the signed-in caller is a listed owner with an internal_roles row
