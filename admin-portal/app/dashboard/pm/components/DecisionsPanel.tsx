@@ -106,6 +106,14 @@ export function DecisionsPanel({ itemId }: DecisionsPanelProps) {
               ))}
             </div>
           )}
+          {!loading && !error && (
+            <Link
+              href={`/dashboard/pm/decisions?item=${encodeURIComponent(itemId)}`}
+              className="flex items-center gap-1 text-xs text-primary-600 hover:text-primary-700 font-medium mt-2"
+            >
+              View in Decisions
+            </Link>
+          )}
         </div>
       )}
     </div>

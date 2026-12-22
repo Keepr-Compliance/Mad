@@ -16,7 +16,7 @@
 import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { LayoutDashboard, Users, Building2, CreditCard, Headphones, Inbox, UserCheck, Settings, LogOut, ChevronLeft, FileText, ChevronDown, ChevronRight, Shield, KanbanSquare, ListChecks, FolderKanban, Calendar, FileBarChart2, X, Sparkles, MailX, FlaskConical } from 'lucide-react';
+import { LayoutDashboard, Users, Building2, CreditCard, Headphones, Inbox, UserCheck, Settings, LogOut, ChevronLeft, FileText, ChevronDown, ChevronRight, Shield, KanbanSquare, ListChecks, FolderKanban, Calendar, FileBarChart2, X, Sparkles, MailX, FlaskConical, CircleHelp } from 'lucide-react';
 import { AppMark, Wordmark } from '@keepr/ui';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { usePermissions } from '@/components/providers/PermissionsProvider';
@@ -28,6 +28,7 @@ import { useReportAccess } from '@/lib/reports/use-report-access';
 import { useSenderRulesAccess } from '@/lib/sender-rules/use-sender-rules-access';
 import { SENDER_RULES_PATH, SENDER_RULES_REPORT_KEY } from '@/lib/sender-rules/access';
 import { LEARN_PILOT_PATH, LEARN_PILOT_REPORT_KEY } from '@/lib/learn-pilot/access';
+import { useDecisionsWaitingCount } from '@/lib/pm-decisions/use-decisions-waiting-count';
 
 interface NavItem {
   label: string;
@@ -38,6 +39,8 @@ interface NavItem {
   needsReports?: true;
   /** AI section: shown only when report_my_access(reportKey) is non-null (BACKLOG-4186, 4219). */
   reportKey?: string;
+  /** BACKLOG-4292: a count pill after the label (open decisions waiting on the owner). */
+  badge?: 'decisionsWaiting';
 }
 
 /** Top-level nav items (not grouped) */
@@ -78,6 +81,7 @@ const supportSectionPermissions: PermissionKey[] = [
 const pmSubItems: NavItem[] = [
   { label: 'Dashboard', href: '/dashboard/pm', icon: LayoutDashboard, permission: PERMISSIONS.PM_VIEW },
   { label: 'Backlog', href: '/dashboard/pm/backlog', icon: ListChecks, permission: PERMISSIONS.PM_VIEW },
+  { label: 'Decisions', href: '/dashboard/pm/decisions', icon: CircleHelp, permission: PERMISSIONS.PM_VIEW, badge: 'decisionsWaiting' },
   { label: 'Board', href: '/dashboard/pm/board', icon: KanbanSquare, permission: PERMISSIONS.PM_VIEW },
   { label: 'My Tasks', href: '/dashboard/pm/my-tasks', icon: UserCheck, permission: PERMISSIONS.PM_VIEW },
   { label: 'Sprints', href: '/dashboard/pm/sprints', icon: Calendar, permission: PERMISSIONS.PM_VIEW },
@@ -126,6 +130,8 @@ export function Sidebar({ collapsed, onToggle, mobileOpen = false, onMobileClose
   const hasReports = useHasReports(user?.id);
   const senderRulesAccess = useSenderRulesAccess(user?.id);
   const learnPilotAccess = useReportAccess(LEARN_PILOT_REPORT_KEY, user?.id);
+  // BACKLOG-4292: only once permissions are known and PM view is held.
+  const decisionsWaiting = useDecisionsWaitingCount(!loading && hasPermission(PERMISSIONS.PM_VIEW), pathname);
   const reportAccess: Record<string, unknown> = {
     [SENDER_RULES_REPORT_KEY]: senderRulesAccess,
     [LEARN_PILOT_REPORT_KEY]: learnPilotAccess,
@@ -271,6 +277,15 @@ export function Sidebar({ collapsed, onToggle, mobileOpen = false, onMobileClose
       >
         <Icon className={`shrink-0 ${isSubItem ? 'h-4 w-4' : 'h-5 w-5'}`} />
         {!isCollapsed && <span>{item.label}</span>}
+        {!isCollapsed && item.badge === 'decisionsWaiting' && decisionsWaiting !== null && decisionsWaiting > 0 && (
+          <span
+            data-testid="decisions-waiting-count"
+            title="Decisions waiting on you"
+            className="ml-auto inline-flex items-center justify-center min-w-[1.25rem] h-5 px-1.5 rounded-full bg-warning-400 text-gray-900 text-xs font-semibold"
+          >
+            {decisionsWaiting}
+          </span>
+        )}
       </Link>
     );
   };

@@ -80,7 +80,8 @@ describe('S1: a saved answer survives a failed refetch', () => {
     expect((await screen.findByText(/Could not refresh this decision: network down/)).getAttribute('role')).toBe('alert');
     expect(screen.getByText('fx4292r page first, edited', { selector: 'h1' })).toBeTruthy(); // the returned decision
     expect(screen.getByText(/Answered by/).textContent).toContain('Owner');
-    expect(screen.queryByText(/Back to Backlog/)).toBeNull();
+    // the page stayed (not the error page); PR-3: its back link leads to the list
+    expect(screen.getByText(/Back to Decisions/).closest('a')?.getAttribute('href')).toBe('/dashboard/pm/decisions');
   });
 
   it('a first load that fails is still the error page', async () => {
@@ -88,7 +89,7 @@ describe('S1: a saved answer survives a failed refetch', () => {
     resetRpc({ pm_get_decision_detail: fail({ message: 'network down' }), pm_list_assignable_users: users });
     render(<DecisionDetailPage />);
     expect(await screen.findByText('network down')).toBeTruthy();
-    expect(screen.getByText(/Back to Backlog/)).toBeTruthy();
+    expect(screen.getByText(/Back to Decisions/).closest('a')?.getAttribute('href')).toBe('/dashboard/pm/decisions');
   });
 });
 

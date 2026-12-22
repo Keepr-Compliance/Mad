@@ -32,8 +32,9 @@ import {
 import { hasRevision, isStaleRevisionRefusal, type DecisionRevision } from '@/lib/pm-decision-revision';
 import type { PmDecision } from '@/lib/pm-types';
 
-/** Fired after any decision write, so counters elsewhere on the page can refetch. */
-export const DECISIONS_CHANGED_EVENT = 'pm-decisions-changed';
+/** Fired after any decision write, so counters elsewhere on the page (the sidebar) can refetch. */
+import { DECISIONS_CHANGED_EVENT } from '@/lib/pm-decisions/use-decisions-waiting-count';
+export { DECISIONS_CHANGED_EVENT };
 
 // Once the database says this account is not on the owner list, keep the answer
 // controls disabled for the rest of the session.

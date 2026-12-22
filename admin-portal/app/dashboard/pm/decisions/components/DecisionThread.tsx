@@ -38,7 +38,12 @@ export function buildDecisionThread(
   return entries.sort((a, b) => b.seq - a.seq);
 }
 
-function CommentCard({ comment }: { comment: PmDecisionComment }) {
+/** One comment card; also used for the last two comments on an expanded list card. */
+export function CommentCard({
+  comment,
+}: {
+  comment: Pick<PmDecisionComment, 'author_kind' | 'author_label' | 'caller_id' | 'body' | 'created_at'>;
+}) {
   const own = actorDisplay(comment.author_kind, comment.author_label, comment.caller_id).mark === 'owner';
   return (
     <div

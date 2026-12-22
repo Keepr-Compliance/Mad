@@ -847,6 +847,38 @@ export interface ItemDecisionsResponse {
   open: number;
 }
 
+/** pm_list_decisions sort keys (R:156). */
+export type DecisionSort = 'default' | 'activity' | 'number' | 'item';
+
+/** pm_list_decisions filters and page (R:135-142). Empty arrays mean no filter. */
+export interface DecisionListParams {
+  status?: DecisionStatus[];
+  itemIds?: string[];
+  /** Who wrote last: 'owner' | 'agent' (a signed-in non-owner counts as agent). */
+  lastBy?: DecisionActorKind[];
+  search?: string;
+  sort?: DecisionSort;
+  limit?: number;
+  offset?: number;
+}
+
+/**
+ * pm_list_decisions (R:187-188). `total` counts the filtered decisions; `open` counts
+ * ALL open decisions, whatever the filters. Each decision is pm_decision_json, which
+ * migration 20261222120000 replaced (:259, content_rev at :270).
+ */
+export interface DecisionListResponse {
+  total: number;
+  open: number;
+  decisions: PmDecision[];
+}
+
+/** pm_decisions_waiting_count (R:256-257). */
+export interface DecisionWaitingCount {
+  open: number;
+  agent_wrote_last: number;
+}
+
 /** pm_answer_decision (R:383, :388). */
 export type DecisionAnswerResult = PmDecision & { changed: boolean };
 
