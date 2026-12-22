@@ -1520,6 +1520,10 @@ jobs:
               gate "$T/backlog-4292/gen.py" check
               gate "$T/backlog-4292/gen.py" selftest
               negative "$T/backlog-4292/gen.py" selftest --control-green-ok
+              # BACKLOG-4292 migration 20261222120000: the migration, its apply / rollback and calls match gen_r.py; rules; negative control
+              gate "$T/backlog-4292/gen_r.py" check
+              gate "$T/backlog-4292/gen_r.py" selftest
+              negative "$T/backlog-4292/gen_r.py" selftest --control-green-ok
               ;;
             *)
               echo "::error::unknown part $PART"; fail=1
