@@ -645,9 +645,10 @@ BEGIN
   IF pg_catalog.pg_trigger_depth() < 2 THEN
     RAISE EXCEPTION '% guard: written by the decision triggers only', TG_TABLE_NAME USING ERRCODE = '42501';
   END IF;
-  IF TG_OP = 'INSERT' AND TG_TABLE_NAME = 'pm_decision_events'
-     AND NEW.actor_kind = 'owner' AND NOT public.pm_decision_owner_path() THEN
-    RAISE EXCEPTION 'pm_decision_events guard: owner-attributed event refused' USING ERRCODE = '42501';
+  IF TG_OP = 'INSERT' AND TG_TABLE_NAME = 'pm_decision_events' THEN
+    IF NEW.actor_kind = 'owner' AND NOT public.pm_decision_owner_path() THEN
+      RAISE EXCEPTION 'pm_decision_events guard: owner-attributed event refused' USING ERRCODE = '42501';
+    END IF;
   END IF;
   IF TG_OP = 'DELETE' THEN
     RETURN OLD;

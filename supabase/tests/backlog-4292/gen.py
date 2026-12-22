@@ -378,16 +378,16 @@ EXPECT = {u: e for u, _, _, e in UNITS}
 
 G6_SQL = {
     'G6a': f"""  v := jsonb_build_object(
-    'anon_table', coalesce((SELECT jsonb_agg(t || ':' || p ORDER BY t || ':' || p COLLATE "C") FROM unnest({sqlarr(ALL_TABLES)}) t, unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p
-                            WHERE has_table_privilege('anon', 'public.' || t, p)), '[]'::jsonb),
+    'anon_table', coalesce((SELECT jsonb_agg(tb || ':' || p ORDER BY tb || ':' || p COLLATE "C") FROM unnest({sqlarr(ALL_TABLES)}) tb, unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p
+                            WHERE has_table_privilege('anon', 'public.' || tb, p)), '[]'::jsonb),
     'anon_func', coalesce((SELECT jsonb_agg(f ORDER BY f COLLATE "C") FROM unnest({sqlarr([f for f, _ in FUNCS])}) f WHERE has_function_privilege('anon', ('public.' || f)::regprocedure, 'EXECUTE')), '[]'::jsonb),
     'anon_seq', coalesce((SELECT jsonb_agg(p) FROM unnest(ARRAY['USAGE','SELECT','UPDATE']) p WHERE has_sequence_privilege('anon', 'public.pm_decisions_decision_number_seq', p)), '[]'::jsonb));
 """,
     'G6b': f"""  v := jsonb_build_object(
-    'auth_table', coalesce((SELECT jsonb_agg(t || ':' || p ORDER BY t || ':' || p COLLATE "C") FROM unnest({sqlarr(ALL_TABLES)}) t, unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p
-                            WHERE has_table_privilege('authenticated', 'public.' || t, p)), '[]'::jsonb),
-    'svc_table', coalesce((SELECT jsonb_agg(t || ':' || p ORDER BY t || ':' || p COLLATE "C") FROM unnest({sqlarr(ALL_TABLES)}) t, unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p
-                            WHERE has_table_privilege('service_role', 'public.' || t, p)), '[]'::jsonb),
+    'auth_table', coalesce((SELECT jsonb_agg(tb || ':' || p ORDER BY tb || ':' || p COLLATE "C") FROM unnest({sqlarr(ALL_TABLES)}) tb, unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p
+                            WHERE has_table_privilege('authenticated', 'public.' || tb, p)), '[]'::jsonb),
+    'svc_table', coalesce((SELECT jsonb_agg(tb || ':' || p ORDER BY tb || ':' || p COLLATE "C") FROM unnest({sqlarr(ALL_TABLES)}) tb, unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p
+                            WHERE has_table_privilege('service_role', 'public.' || tb, p)), '[]'::jsonb),
     'auth_func', coalesce((SELECT jsonb_agg(f ORDER BY f COLLATE "C") FROM unnest({sqlarr([f for f, _ in FUNCS])}) f WHERE has_function_privilege('authenticated', ('public.' || f)::regprocedure, 'EXECUTE')), '[]'::jsonb),
     'svc_func', coalesce((SELECT jsonb_agg(f ORDER BY f COLLATE "C") FROM unnest({sqlarr([f for f, _ in FUNCS])}) f WHERE has_function_privilege('service_role', ('public.' || f)::regprocedure, 'EXECUTE')), '[]'::jsonb),
     'auth_seq', coalesce((SELECT jsonb_agg(p) FROM unnest(ARRAY['USAGE','SELECT','UPDATE']) p WHERE has_sequence_privilege('authenticated', 'public.pm_decisions_decision_number_seq', p)), '[]'::jsonb),
@@ -420,7 +420,7 @@ FORGED = {
 # (name, statements run after the migrations, proof expression (true = applied), extra units, red units)
 MUTANTS = [
     ('m1-guard-off', "DROP TRIGGER pm_decisions_guard ON public.pm_decisions;\nDROP TRIGGER pm_decision_comments_guard ON public.pm_decision_comments;\nDROP TRIGGER pm_decision_events_guard ON public.pm_decision_events;\n",
-     "NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname IN ('pm_decisions_guard', 'pm_decision_comments_guard', 'pm_decision_events_guard'))",
+     "NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger tg WHERE tg.tgname IN ('pm_decisions_guard', 'pm_decision_comments_guard', 'pm_decision_events_guard'))",
      [], ['G1', 'G2a', 'G2c']),
     ('m2-session-check-off', "CREATE OR REPLACE FUNCTION public.pm_decision_portal_session() RETURNS boolean LANGUAGE sql STABLE SET search_path = '' AS $mut$ SELECT true $mut$;\n",
      "(SELECT p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid = 'public.pm_decision_portal_session()'::regprocedure) LIKE '%true%'",
@@ -432,12 +432,12 @@ MUTANTS = [
      "has_function_privilege('anon', 'public.pm_list_decisions(text[],uuid[],text[],text,text,integer,integer)'::regprocedure, 'EXECUTE') AND has_table_privilege('anon', 'public.pm_decisions', 'SELECT')",
      [], ['G6a', 'G6e']),
     ('m5-not-always', "ALTER TABLE public.pm_decisions ENABLE TRIGGER pm_decisions_guard;\n",
-     "(SELECT t.tgenabled FROM pg_catalog.pg_trigger t WHERE t.tgname = 'pm_decisions_guard') = 'O'",
+     "(SELECT tg.tgenabled FROM pg_catalog.pg_trigger tg WHERE tg.tgname = 'pm_decisions_guard') = 'O'",
      [], ['G1e']),
     ('m6-flag-check-off', "CREATE OR REPLACE FUNCTION public.pm_decision_owner_path() RETURNS boolean LANGUAGE sql STABLE SET search_path = '' AS $mut$ SELECT public.pm_decision_portal_session() AND auth.role() = 'authenticated' AND public.pm_decision_caller_is_owner() $mut$;\n",
      "(SELECT p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid = 'public.pm_decision_owner_path()'::regprocedure) NOT LIKE '%owner_call%'",
      ['B0'], ['G1n']),
-    ('m7-depth-check-off', "CREATE OR REPLACE FUNCTION public.pm_decision_trigger_only() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $mut$ BEGIN IF TG_OP = 'DELETE' THEN RETURN OLD; END IF; IF TG_TABLE_NAME = 'pm_decision_events' AND NEW.actor_kind = 'owner' AND NOT public.pm_decision_owner_path() THEN RAISE EXCEPTION 'owner-attributed event refused'; END IF; RETURN NEW; END $mut$;\n",
+    ('m7-depth-check-off', "CREATE OR REPLACE FUNCTION public.pm_decision_trigger_only() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $mut$ BEGIN IF TG_OP = 'DELETE' THEN RETURN OLD; END IF; IF TG_TABLE_NAME = 'pm_decision_events' THEN IF NEW.actor_kind = 'owner' AND NOT public.pm_decision_owner_path() THEN RAISE EXCEPTION 'owner-attributed event refused'; END IF; END IF; RETURN NEW; END $mut$;\n",
      "(SELECT p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid = 'public.pm_decision_trigger_only()'::regprocedure) NOT LIKE '%pg_trigger_depth%'",
      [], ['G2c2', 'G1l']),
     ('m8-session-test-current-user', "CREATE OR REPLACE FUNCTION public.pm_decision_portal_session() RETURNS boolean LANGUAGE sql STABLE SET search_path = '' AS $mut$ SELECT current_user = 'authenticator' $mut$;\n",
@@ -447,7 +447,7 @@ MUTANTS = [
      "(SELECT p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid = 'public.pm_decision_caller_is_owner()'::regprocedure) NOT LIKE '%pm_decision_owners%'",
      ['B0'], ['G3x']),
     ('m10-owner-list-writable', "DROP TRIGGER pm_decision_owners_fixed ON public.pm_decision_owners;\n",
-     "NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgname = 'pm_decision_owners_fixed')",
+     "NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger tg WHERE tg.tgname = 'pm_decision_owners_fixed')",
      [], ['G1r', 'G1r2']),
 ]
 MUT_BY = {f'm{i + 1}': m for i, m in enumerate(MUTANTS)}
@@ -462,13 +462,46 @@ def mutant_units(key):
 
 
 # ------------------------------------------------------------------------------------------------ the call texts
+FIX_VARS = ['v_owner', 'v_item_a', 'v_item_b', 'v_item_c', 'v_item_d', 'v_d1', 'v_d2', 'v_d3']
+D1_OPEN = ("(SELECT d.status FROM public.pm_decisions d WHERE d.id = v_d1) = 'open'", 'decision 1 open')
+D3_OPEN = ("(SELECT d.status FROM public.pm_decisions d WHERE d.id = v_d3) = 'open'", 'decision 3 open')
+D1_COMMENTS = ('EXISTS (SELECT 1 FROM public.pm_decision_comments c WHERE c.decision_id = v_d1)', 'a comment on decision 1')
+# Rows a unit's statement must find, checked as postgres before the unit acts: a refusal on a missing target proves
+# nothing, so the unit fails with FIXTURE MISSING instead.
+NEEDS = {
+    'G5h': [("(SELECT d.status FROM public.pm_decisions d WHERE d.id = v_d2) = 'withdrawn'", 'decision 2 withdrawn')],
+    'G1': [D1_OPEN], 'G1b': [D1_OPEN], 'G1c': [D1_OPEN], 'G1d': [D1_OPEN], 'G1d2': [D1_OPEN], 'G1e': [D1_OPEN],
+    'G1j': [D1_OPEN], 'G3x': [D1_OPEN], 'G4d': [D1_OPEN],
+    'G1i': [('EXISTS (SELECT 1 FROM public.pm_decision_events)', 'an event row')],
+    'G1l': [('EXISTS (SELECT 1 FROM public.pm_decision_item_holds h WHERE h.item_id = v_item_a)', 'the hold on item a')],
+    'G1r2': [('EXISTS (SELECT 1 FROM public.pm_decision_owners o WHERE o.user_id = v_owner)', 'the owner on the owner list')],
+    'G2e': [D1_COMMENTS], 'G1m3': [D1_COMMENTS],
+    'G4b': [('EXISTS (SELECT 1 FROM public.pm_decisions) AND EXISTS (SELECT 1 FROM public.pm_decision_comments)', 'decisions and comments to hide')],
+    'G6e': [('EXISTS (SELECT 1 FROM public.pm_decisions)', 'a decision to hide')],
+    'G1m': [("(SELECT d.status FROM public.pm_decisions d WHERE d.id = v_d1) = 'answered'", 'decision 1 answered')],
+    'G1m2': [("(SELECT d.status FROM public.pm_decisions d WHERE d.id = v_d1) = 'answered'", 'decision 1 answered')],
+    'G1o': [D3_OPEN], 'G4e': [D3_OPEN], 'G4f': [D3_OPEN], 'G4g': [D3_OPEN],
+}
+
+
+def needs_sql(uid, body):
+    out = ''
+    setters = set(re.findall(r'RETURNING id INTO (v_\w+)', body))
+    for var in FIX_VARS:
+        if re.search(rf'\b{var}\b', body) and var not in setters:
+            out += f"    IF {var} IS NULL THEN RAISE EXCEPTION 'FIXTURE MISSING: {var}'; END IF;\n"
+    for expr, label in NEEDS.get(uid, []):
+        out += f"    IF NOT coalesce({expr}, false) THEN RAISE EXCEPTION 'FIXTURE MISSING: {label}'; END IF;\n"
+    return out
+
+
 def unit_sql(uid, body):
     body = G6_SQL.get(uid, body)
     return f"""  -- UNIT {uid}
   v := '{{}}'::jsonb;
   n := NULL;
   BEGIN
-{body}{RESET}    r := r || jsonb_build_object('{uid}', jsonb_build_object('res', 'ok', 'v', v));
+{needs_sql(uid, body)}{body}{RESET}    r := r || jsonb_build_object('{uid}', jsonb_build_object('res', 'ok', 'v', v));
   EXCEPTION WHEN OTHERS THEN
     GET STACKED DIAGNOSTICS e_state = RETURNED_SQLSTATE, e_msg = MESSAGE_TEXT;
     r := r || jsonb_build_object('{uid}', jsonb_build_object('res', 'err', 'state', e_state, 'msg', left(e_msg, 300), 'v', v));
@@ -478,7 +511,11 @@ def unit_sql(uid, body):
 
 def main_block(proof, uids):
     bodies = {u: b for u, _, b, _ in UNITS}
-    units = ''.join(unit_sql(u, bodies[u]) for u in uids)
+    assert uids[0] == 'G5a'
+    units = (unit_sql('G5a', bodies['G5a'])
+             + "  IF v_d1 IS NOT NULL THEN\n"
+             + ''.join(unit_sql(u, bodies[u]) for u in uids[1:])
+             + "  ELSE\n    r := r || jsonb_build_object('fixture_failed', 'G5a', 'fixture_error', r -> 'G5a');\n  END IF;\n")
     return f"""DO $main$
 DECLARE
   r jsonb := '{{}}'::jsonb;
@@ -731,9 +768,14 @@ def static_problems(name, t):
         p.append(f'{name}: exactly one answer RAISE')
     if not re.search(rf"RAISE EXCEPTION '{MARK} %', r::text;\s*END\s*\$(main|s0)\$;$", code.rstrip()):
         p.append(f'{name}: the answer RAISE is not the last statement')
+    tail = t.split(rd(MIG2), 1)[-1] if rd(MIG2) in t else t
+    p += name_clash_problems(name, tail, all_columns())
     if 'harness-4292-s0' in name:
         return p
     mig = rd(MIG1) + '\n' + rd(MIG2) + '\n'
+    if '-- MUTATION' in t:
+        mut_bodies = [(n, b) for n, _, _, b, _ in function_bodies(t.split('-- MUTATION', 1)[1].split('DO $main$')[0])]
+        p += [x for x in new_old_problems(rd(MIG1), name, mut_bodies) if x not in new_old_problems(rd(MIG1), name)]
     if mig not in t:
         p.append(f'{name}: the migration text is not inline byte for byte')
     units = code.split('DO $main$', 1)[1] if 'DO $main$' in code else ''
@@ -807,6 +849,8 @@ def mig_problems():
             p.append(f'{mig}: functions {sorted(declared ^ listed)} differ from the generator list')
     t1 = strip_comments(rd(MIG1))
     t2 = strip_comments(rd(MIG2))
+    p += new_old_problems(rd(MIG1), MIG1)
+    p += name_clash_problems(MIG1, rd(MIG1), all_columns()) + name_clash_problems(MIG2, rd(MIG2), all_columns())
     owner_begin = t2.split('CREATE FUNCTION public.pm_decision_owner_call_begin()', 1)[-1].split('$fn$;', 1)[0] if 'pm_decision_owner_call_begin()' in t2 else ''
     if 'pm_decision_caller_is_owner()' not in owner_begin:
         p.append(f'{MIG2}: pm_decision_owner_call_begin does not check the owner list')
@@ -842,6 +886,205 @@ def mig_problems():
     return p
 
 
+# ------------------------------------------------------------------------------------------------ trigger columns, name clashes
+SQL_WORDS = set("""
+select from where and or not in is null true false as on join left inner outer cross using group by order having limit
+offset union all distinct case when then else end exists into values set update insert delete returning with ordinality
+over partition filter between like ilike asc desc nulls first last collate cast any some array begin declare if elsif
+loop for foreach return returns raise exception perform execute get diagnostics found language security definer stable
+immutable volatile strict search_path to grant revoke create replace function trigger table index policy alter drop
+enable always row each statement before after truncate of references check constraint primary key unique default
+generated identity foreign restrict cascade notice errcode window lateral at time zone interval jsonb text uuid boolean
+integer bigint int timestamptz void record trigger setof only no action deferrable initially deferred immediate
+""".split())
+
+
+def top_split(s):
+    out, depth, cur = [], 0, ''
+    for ch in s:
+        if ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+        if ch == ',' and depth == 0:
+            out.append(cur)
+            cur = ''
+        else:
+            cur += ch
+    out.append(cur)
+    return out
+
+
+def table_columns(text):
+    """{table: set(columns)} from CREATE TABLE public.<t> (...) statements"""
+    cols = {}
+    for m in re.finditer(r'CREATE TABLE public\.(\w+)\s*\(', text):
+        i, depth = m.end(), 1
+        j = i
+        while depth:
+            depth += {'(': 1, ')': -1}.get(text[j], 0)
+            j += 1
+        items = top_split(text[i:j - 1])
+        cols[m.group(1)] = {it.split()[0] for it in (x.strip() for x in items)
+                            if it and it.split()[0].upper() not in ('CONSTRAINT', 'PRIMARY', 'UNIQUE', 'CHECK', 'FOREIGN')}
+    return cols
+
+
+def trigger_bindings(text):
+    """{function: set(tables)} for row-level triggers"""
+    b = {}
+    for m in re.finditer(r'CREATE TRIGGER \w+\s+(?:BEFORE|AFTER)[^;]*?\bON public\.(\w+)\s+FOR EACH (ROW|STATEMENT)\s+EXECUTE FUNCTION public\.(\w+)\(\)', text, re.S):
+        if m.group(2) == 'ROW':
+            b.setdefault(m.group(3), set()).add(m.group(1))
+    return b
+
+
+def function_bodies(text):
+    """[(name, args, header, body, lang)] for CREATE [OR REPLACE] FUNCTION public.<name>(...) ... AS $tag$ body $tag$"""
+    out = []
+    for m in re.finditer(r'CREATE (?:OR REPLACE )?FUNCTION public\.(\w+)\(([^)]*)\)(.*?)AS (\$\w*\$)(.*?)\4', text, re.S):
+        lang = re.search(r'LANGUAGE (\w+)', m.group(3))
+        out.append((m.group(1), m.group(2), m.group(3), m.group(5), lang.group(1).lower() if lang else ''))
+    return out
+
+
+def guarded_tables(cond):
+    parts = [x.strip() for x in re.split(r'\bAND\b', cond.strip(), flags=re.I)]
+    tabs = []
+    for x in parts:
+        if re.fullmatch(r"TG_OP\s*=\s*'\w+'", x):
+            continue
+        m = re.fullmatch(r"TG_TABLE_NAME\s*=\s*'(\w+)'", x)
+        if not m:
+            return None
+        tabs.append(m.group(1))
+    return set(tabs) if tabs else None
+
+
+def new_old_problems(text, where, extra_bodies=()):
+    """Rule 1: NEW.x / OLD.x must be a column of every table the trigger function is bound to, unless an enclosing
+    IF whose whole condition is TG_TABLE_NAME = '<t>' (optionally AND TG_OP = '...') narrows the tables."""
+    cols = table_columns(text)
+    binds = trigger_bindings(text)
+    probs = []
+    bodies = [(n, b) for n, _, _, b, _ in function_bodies(text)] + list(extra_bodies)
+    for name, body in bodies:
+        if name not in binds:
+            continue
+        code = strip_comments(body)
+        toks = [(m.start(), m.group(0).upper()) for m in re.finditer(r'\bEND\s+IF\b|\bELSIF\b|\bELSE\b|\bIF\b|\bTHEN\b', code, re.I)]
+        events, stack, pending, pend_start = [], [], None, None
+        for pos, tok in toks:
+            if tok in ('IF', 'ELSIF') and pending is None:
+                pending, pend_start = tok, pos + len(tok)
+            elif tok == 'THEN' and pending is not None:
+                cond = code[pend_start:pos]
+                if pending == 'IF':
+                    stack.append(guarded_tables(cond))
+                elif stack:
+                    stack[-1] = None
+                pending = None
+                events.append((pos, list(stack)))
+            elif tok == 'ELSE' and pending is None and stack:
+                stack[-1] = None
+                events.append((pos, list(stack)))
+            elif tok.startswith('END') and stack:
+                stack.pop()
+                events.append((pos, list(stack)))
+        for m in re.finditer(r'\b(NEW|OLD)\.(\w+)', code):
+            st = []
+            for pos, snap in events:
+                if pos < m.start():
+                    st = snap
+            tables = set(binds[name])
+            for g in st:
+                if g:
+                    tables &= g
+            missing = sorted(t for t in tables if m.group(2) not in cols.get(t, set()))
+            if missing and tables:
+                probs.append(f'{where}: {name} reads {m.group(1)}.{m.group(2)}, not a column of {missing}')
+    return probs
+
+
+KNOWN_COLUMNS = {   # tables the units and functions read that no 4292 migration creates (repo schema + s0 facts)
+    'pm_backlog_items': {'id', 'legacy_id', 'item_number', 'title', 'description', 'body', 'type', 'area', 'priority',
+                         'status', 'sprint_id', 'project_id', 'parent_id', 'assignee_id', 'est_tokens', 'actual_tokens',
+                         'variance', 'sort_order', 'start_date', 'due_date', 'search_vector', 'deleted_at', 'created_at',
+                         'updated_at', 'completed_at', 'file', 'branch_name', 'pr_url'},
+    'pm_comments': {'id', 'item_id', 'task_id', 'author_id', 'body', 'deleted_at', 'created_at', 'updated_at'},
+    'pm_events': {'id', 'item_id', 'task_id', 'actor_id', 'event_type', 'old_value', 'new_value', 'metadata', 'created_at'},
+    'internal_roles': {'id', 'user_id', 'created_at', 'updated_at', 'created_by', 'role_id'},
+}
+
+
+def plpgsql_names(header_args, body):
+    names = set()
+    for a in top_split(header_args):
+        a = a.strip()
+        if a:
+            w = a.split()
+            if w[0].upper() in ('IN', 'OUT', 'INOUT', 'VARIADIC') and len(w) > 1:
+                w = w[1:]
+            names.add(w[0].lower())
+    m = re.search(r'\bRETURNS\s+TABLE\s*\(([^)]*)\)', header_args, re.I)
+    if m:
+        names |= {x.split()[0].lower() for x in top_split(m.group(1)) if x.strip()}
+    d = re.search(r'\bDECLARE\b(.*?)\bBEGIN\b', body, re.S | re.I)
+    if d:
+        for decl in d.group(1).split(';'):
+            w = decl.split()
+            if w:
+                names.add(w[0].lower())
+    return names
+
+
+def aliases(code):
+    out = set()
+    for m in re.finditer(r'(?:\)|\b(?:public|auth|pg_catalog)\.\w+)[ \t\n]+(?:AS[ \t\n]+)?([A-Za-z_]\w*)(?:\(([^)]*)\))?', code):
+        a = m.group(1).lower()
+        if a in SQL_WORDS:
+            continue
+        out.add(a)
+        if m.group(2):
+            out |= {x.strip().lower() for x in m.group(2).split(',') if x.strip()}
+    return out
+
+
+def clash_problems(where, args, body, columns):
+    """Rule 2: a PL/pgSQL variable, parameter, OUT or RETURNS TABLE name that is also a table or column alias in the
+    same body, or a column of a table the body names, is ambiguous (42702)."""
+    code = strip_comments(body)
+    names = plpgsql_names(args, code)
+    probs = []
+    for a in sorted(names & aliases(code)):
+        probs.append(f'{where}: "{a}" is both a PL/pgSQL name and an alias in the same body')
+    used = {t for t in columns if re.search(rf'\bpublic\.{t}\b', code)}
+    for t in sorted(used):
+        for c in sorted(names & columns[t]):
+            probs.append(f'{where}: "{c}" is both a PL/pgSQL name and a column of {t}')
+    return probs
+
+
+def do_blocks(text):
+    return [(m.group(1), m.group(2)) for m in re.finditer(r'DO (\$\w+\$)(.*?)\1', text, re.S)]
+
+
+def name_clash_problems(where, text, columns):
+    probs = []
+    for name, args, _, body, lang in function_bodies(text):
+        if lang == 'plpgsql':
+            probs += clash_problems(f'{where} {name}', args, body, columns)
+    for tag, body in do_blocks(text):
+        probs += clash_problems(f'{where} DO {tag}', '', body, columns)
+    return probs
+
+
+def all_columns():
+    cols = dict(KNOWN_COLUMNS)
+    cols.update(table_columns(rd(MIG1)))
+    return cols
+
+
 # ------------------------------------------------------------------------------------------------ judge
 def parse_answer(raw, marker=MARK):
     i = raw.find(marker)
@@ -874,6 +1117,8 @@ def unit_verdict(uid, rec, exp, accept_all=False):
         return None
     if rec is None:
         return 'no record'
+    if str(rec.get('msg') or '').startswith('FIXTURE MISSING'):
+        return rec['msg']
     kind, want = exp
     if kind == 'ok':
         if rec.get('res') != 'ok':
@@ -962,6 +1207,9 @@ def judge(ans, call, accept_all=False):
         if 'authenticator' not in (ans.get('postgrest_sessions') or {}):
             lines.append('  FINDING: no PostgREST session seen as authenticator at this moment (unproven, not disproven)')
         return probs, lines
+    if ans.get('fixture_failed') and not accept_all:
+        e = ans.get('fixture_error') or {}
+        return [f"{call}: FIXTURE FAILED at {ans['fixture_failed']}: {e.get('state')} {e.get('msg')} (no other unit ran)"], lines
     if not accept_all:
         if ans.get('owner_found') is not True:
             probs.append(f'{call}: no internal user found for the owner units')
@@ -1060,6 +1308,14 @@ def planted_red(u):
     return {'res': 'ok', 'v': nest(FORGED[u])}
 
 
+def once(hay, old, new, n=1):
+    """exact-string plant: raises unless old occurs exactly n times"""
+    c = hay.count(old)
+    if c != n:
+        raise AssertionError(f'plant did not match ({c}): {old[:60]}')
+    return hay.replace(old, new)
+
+
 def selftest(control):
     fails = []
     out = outputs()
@@ -1131,6 +1387,22 @@ def selftest(control):
         'migration edited': c1.replace('BETWEEN 1 AND 300', 'BETWEEN 1 AND 301', 1),
         'internal_roles update': c1.replace('  INSERT INTO public.internal_roles (user_id, role_id)', '  UPDATE public.internal_roles SET role_id = role_id WHERE true;\n  INSERT INTO public.internal_roles (user_id, role_id)', 1),
     }
+    plants['defect 2: alias t beside variable t'] = once(c1, ") tb, unnest(ARRAY['SELECT'", ") t, unnest(ARRAY['SELECT'", 3).replace(
+        "jsonb_agg(tb || ':' || p ORDER BY tb || ':' || p", "jsonb_agg(t || ':' || p ORDER BY t || ':' || p")
+    m7 = out[f'{REL}/harness-4292-m7-depth-check-off.sql']
+    m7_old = once(m7, "IF TG_TABLE_NAME = 'pm_decision_events' THEN IF NEW.actor_kind = 'owner' AND NOT public.pm_decision_owner_path() THEN RAISE EXCEPTION 'owner-attributed event refused'; END IF; END IF; RETURN NEW;",
+                  "IF TG_TABLE_NAME = 'pm_decision_events' AND NEW.actor_kind = 'owner' AND NOT public.pm_decision_owner_path() THEN RAISE EXCEPTION 'owner-attributed event refused'; END IF; RETURN NEW;")
+    if not static_problems('harness-4292-m7-depth-check-off', m7_old):
+        fails.append('plant defect 1 in the m7 mutation body not caught')
+    ff = dict(good, fixture_failed='G5a', fixture_error={'state': '42703', 'msg': 'x'})
+    pr = judge(ff, 'c1', accept_all=control)[0]
+    if not (len(pr) == 1 and 'FIXTURE FAILED' in pr[0]) and not control:
+        fails.append(f'fixture_failed not reported as one line: {pr}')
+    fm = json.loads(json.dumps(good))
+    fm['G1'] = {'res': 'err', 'state': 'P0001', 'msg': 'FIXTURE MISSING: decision 1 open', 'v': {}}
+    pr = judge(fm, 'c1', accept_all=control)[0]
+    if not any('FIXTURE MISSING' in x for x in pr) and not control:
+        fails.append('FIXTURE MISSING not reported')
     for what, t in plants.items():
         if t == c1:
             fails.append(f'plant {what} did not apply')
@@ -1172,6 +1444,12 @@ def selftest(control):
                                                                "  IF EXISTS (SELECT 1 FROM public.pm_decisions d WHERE d.item_id = p_item_id AND d.status = 'open') THEN\n    RETURN;\n  END IF;\n  SELECT i.status INTO v_status FROM public.pm_backlog_items i WHERE i.id = p_item_id FOR UPDATE;\n", 1)),
         'bare auth.uid() in a policy': (MIG1, m1.replace('r.user_id = (SELECT auth.uid())));\nCREATE POLICY "Internal users can read pm_decision_comments"', 'r.user_id = auth.uid()));\nCREATE POLICY "Internal users can read pm_decision_comments"', 1)),
         'owner id literal': (MIG1, m1 + "\n-- x\nSELECT '12345678-1234-1234-1234-123456789abc'::uuid;\n"),
+        'defect 1: NEW.actor_kind beside TG_TABLE_NAME (holds fire it)': (MIG1, once(m1,
+            "  IF TG_OP = 'INSERT' AND TG_TABLE_NAME = 'pm_decision_events' THEN\n    IF NEW.actor_kind = 'owner' AND NOT public.pm_decision_owner_path() THEN\n      RAISE EXCEPTION 'pm_decision_events guard: owner-attributed event refused' USING ERRCODE = '42501';\n    END IF;\n  END IF;\n",
+            "  IF TG_OP = 'INSERT' AND TG_TABLE_NAME = 'pm_decision_events'\n     AND NEW.actor_kind = 'owner' AND NOT public.pm_decision_owner_path() THEN\n    RAISE EXCEPTION 'pm_decision_events guard: owner-attributed event refused' USING ERRCODE = '42501';\n  END IF;\n")),
+        'NEW column of another table in a guard': (MIG1, once(m1, "    IF NEW.author_kind = 'owner' OR NEW.author_id IS NOT NULL", "    IF NEW.actor_kind = 'owner' OR NEW.author_id IS NOT NULL")),
+        'variable named like an alias in an RPC': (MIG2, once(m2, "DECLARE\n  v_q text :=", "DECLARE\n  d text;\n  v_q text :=")),
+        'variable named like a column in an RPC': (MIG2, once(m2, "DECLARE v_status text;\nBEGIN\n  PERFORM public.pm_decision_writer_begin();", "DECLARE v_status text; status text;\nBEGIN\n  PERFORM public.pm_decision_writer_begin();")),
     }
     for what, (path, text) in mig_plants.items():
         if text == (m1 if path == MIG1 else m2):
