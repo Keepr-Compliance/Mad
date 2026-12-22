@@ -9,21 +9,33 @@
 import { Check, MessageSquare } from 'lucide-react';
 import type { PmDecision } from '@/lib/pm-types';
 import { actorDisplay } from '@/lib/pm-decision-display';
-import { lastActor, openWording } from '@/lib/pm-decision-wording';
+import { lastActor, openWording, type ViewerOwner } from '@/lib/pm-decision-wording';
 import { formatDate } from '../../components/TaskTableHeader';
 import { ActorBadgeFor, AgentMark } from './ActorBadge';
 import { OTHER_KEY } from './DecisionOptions';
 
 /** The line under the item link: who the decision waits on, the last activity, the message count. */
-export function DecisionStatusLine({ decision: d, viewerId }: { decision: PmDecision; viewerId: string | null }) {
+export function DecisionStatusLine({
+  decision: d,
+  viewerId,
+  viewerOwner = null,
+}: {
+  decision: PmDecision;
+  viewerId: string | null;
+  viewerOwner?: ViewerOwner;
+}) {
   const rel = formatDate(d.last_activity_at);
   let main: React.ReactNode;
   if (d.status === 'open') {
-    const w = openWording(d, viewerId, rel);
+    const w = openWording(d, viewerId, rel, viewerOwner);
     main = (
       <>
-        <span className={`font-medium ${w.onViewer ? 'text-amber-700' : 'text-gray-700'}`}>Waiting on {w.waitingOn}</span>
-        <span className="text-gray-300">&middot;</span>
+        {w.waitingOn !== null && (
+          <>
+            <span className={`font-medium ${w.onViewer ? 'text-amber-700' : 'text-gray-700'}`}>Waiting on {w.waitingOn}</span>
+            <span className="text-gray-300">&middot;</span>
+          </>
+        )}
         <span>{w.activity}</span>
       </>
     );

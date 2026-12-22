@@ -1113,6 +1113,18 @@ export async function getDecisionsWaitingCount(): Promise<DecisionWaitingCount> 
   return d as unknown as DecisionWaitingCount;
 }
 
+/**
+ * 51. pm_decision_viewer_is_owner -- true only when the signed-in user is a listed decision owner.
+ * For WORDING only: the answer guard in the database stays the only authority. Anything other
+ * than a strict boolean (null, a string, a number) is "unknown" (null); a refusal or any error throws.
+ */
+export async function getViewerIsDecisionOwner(): Promise<boolean | null> {
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc('pm_decision_viewer_is_owner');
+  if (error) throw error;
+  return typeof data === 'boolean' ? data : null;
+}
+
 // ---------------------------------------------------------------------------
 // Runtime validation helpers (BACKLOG-1061)
 // ---------------------------------------------------------------------------

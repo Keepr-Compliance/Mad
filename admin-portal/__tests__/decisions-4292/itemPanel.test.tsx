@@ -14,6 +14,7 @@ import { FX, id } from './fixtures';
 import { fx } from './typed';
 
 vi.mock('@/lib/supabase/client', () => ({ createClient: () => stubClient() }));
+vi.mock('@/components/providers/AuthProvider', () => ({ useAuth: () => ({ user: { id: 'user-test' } }) }));
 vi.mock('next/link', () => ({
   __esModule: true,
   default: ({ children, href, ...rest }: { children: React.ReactNode; href: string }) => (
@@ -29,13 +30,16 @@ afterEach(() => cleanup());
 
 describe('DecisionsPanel (BACKLOG-4292)', () => {
   it('lists the item decisions with links to their pages', async () => {
-    resetRpc({ pm_list_item_decisions: ok(FX.item_a) });
+    // The viewer read answers true (a bare boolean), so the count reads "waiting on you".
+    resetRpc({ pm_list_item_decisions: ok(FX.item_a), pm_decision_viewer_is_owner: ok(true) });
     const first = fx.itemA.decisions[0];
     render(<DecisionsPanel itemId={id(2)} />);
     const rows = await screen.findAllByTestId('item-decision-row');
-    expect(rpcState.calls).toEqual([{ fn: 'pm_list_item_decisions', params: { p_item_id: id(2) } }]);
+    await screen.findByText(/2 waiting on you/);
+    expect(rpcState.calls).toHaveLength(2);
+    expect(rpcState.calls).toContainEqual({ fn: 'pm_list_item_decisions', params: { p_item_id: id(2) } });
+    expect(rpcState.calls).toContainEqual({ fn: 'pm_decision_viewer_is_owner', params: undefined });
     expect(screen.getByText(/Decisions \(2\)/)).toBeTruthy();
-    expect(screen.getByText(/2 waiting on you/)).toBeTruthy();
     expect(rows).toHaveLength(2);
     expect(screen.getByText(`D-${first.decision_number}`).closest('a')?.getAttribute('href')).toBe(`/dashboard/pm/decisions/${first.id}`);
   });

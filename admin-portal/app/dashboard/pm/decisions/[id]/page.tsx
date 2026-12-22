@@ -15,6 +15,9 @@ import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, CircleHelp } from 'lucide-react';
 import { getDecisionDetail, listAssignableUsers } from '@/lib/pm-queries';
+import { useAuth } from '@/components/providers/AuthProvider';
+import { waitingPhrase } from '@/lib/pm-decision-wording';
+import { useViewerIsDecisionOwner } from '@/lib/pm-decisions/use-viewer-is-decision-owner';
 import type { DecisionDetailResponse, PmDecision } from '@/lib/pm-types';
 import {
   answeredByOwner,
@@ -77,6 +80,8 @@ export default function DecisionDetailPage() {
 function DecisionDetailContent() {
   const params = useParams();
   const decisionId = params.id as string;
+  const { user } = useAuth();
+  const viewerOwner = useViewerIsDecisionOwner();
 
   const [detail, setDetail] = useState<DecisionDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -154,6 +159,7 @@ function DecisionDetailContent() {
   const { decision: d, comments, events, related } = detail;
   const itemHref = `/dashboard/pm/tasks/${d.item.id}`;
   const open = d.status === 'open';
+  const waiting = waitingPhrase(d, user?.id ?? null, viewerOwner);
 
   return (
     <DecisionUsersContext.Provider value={users}>
@@ -181,7 +187,9 @@ function DecisionDetailContent() {
             <h1 className="text-xl font-bold text-gray-900">{d.title}</h1>
           </div>
           <div className="flex items-center gap-2">
-            {open && <span className="text-xs text-amber-700 font-medium">Waiting on you</span>}
+            {open && waiting && (
+              <span className={`text-xs font-medium ${waiting.onViewer ? 'text-amber-700' : 'text-gray-700'}`}>{waiting.text}</span>
+            )}
             <DecisionStatusBadge status={d.status} />
           </div>
         </div>
@@ -230,7 +238,7 @@ function DecisionDetailContent() {
             <SidebarRow label="Status">
               <div className="flex items-center gap-2">
                 <DecisionStatusBadge status={d.status} />
-                {open && <span className="text-xs text-amber-700">Waiting on you</span>}
+                {open && waiting && <span className={`text-xs ${waiting.onViewer ? 'text-amber-700' : 'text-gray-700'}`}>{waiting.text}</span>}
               </div>
             </SidebarRow>
             <SidebarRow label="Linked backlog item">

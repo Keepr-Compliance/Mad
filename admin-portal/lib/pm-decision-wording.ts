@@ -72,11 +72,53 @@ export function viewerIsOwnerOnRow(d: Row, viewerId: string | null): boolean {
   return !!viewerId && ownerIdsOnRow(d).has(viewerId);
 }
 
+/**
+ * The database's answer to "is the viewer a listed decision owner": true, false, or null when
+ * unknown (loading, an error, not a boolean). For wording only; never gates a control.
+ */
+export type ViewerOwner = boolean | null;
+
+/**
+ * Whether an OPEN decision that waits on the owner side waits on THIS viewer, and whether the
+ * phrase can be written at all. A true read says "you"; a false read says "the owner" even if
+ * the row once showed this viewer against an owner action. While the read is unknown the row
+ * may prove "you"; otherwise no phrase is written (null), never "the owner".
+ */
+function ownerSide(d: Row, viewerId: string | null, viewerOwner: ViewerOwner): 'you' | 'the owner' | null {
+  if (viewerOwner === null) return viewerIsOwnerOnRow(d, viewerId) ? 'you' : null;
+  return viewerOwner ? 'you' : 'the owner';
+}
+
+/** "N waiting on you" / "N waiting on the owner" / "N open" (subtitle and item panel). */
+export function waitingCountPhrase(viewerOwner: ViewerOwner, n: number): string {
+  if (viewerOwner === true) return `${n} waiting on you`;
+  if (viewerOwner === false) return `${n} waiting on the owner`;
+  return `${n} open`;
+}
+
+/** The sidebar pill's title. */
+export function waitingPillTitle(viewerOwner: ViewerOwner): string {
+  if (viewerOwner === true) return 'Decisions waiting on you';
+  if (viewerOwner === false) return 'Decisions waiting on the owner';
+  return 'Open decisions';
+}
+
+/** "Waiting on <x>" for an open decision (detail header, item panel). */
+export function waitingPhrase(
+  d: Row,
+  viewerId: string | null,
+  viewerOwner: ViewerOwner
+): { text: string; onViewer: boolean } | null {
+  const w = openWording(d, viewerId, '', viewerOwner);
+  if (w.waitingOn === null) return null;
+  return { text: `Waiting on ${w.waitingOn}`, onViewer: w.onViewer };
+}
+
 const verbFor = (d: Row) => (d.last_activity_kind === 'comment' ? 'replied' : 'updated');
 
 export interface OpenWording {
-  /** "you", or the name of the side the decision waits on. */
-  waitingOn: string;
+  /** "you", or the name of the side the decision waits on; null when it cannot be said yet (read unknown). */
+  waitingOn: string | null;
   /** True when the decision waits on the viewer himself. */
   onViewer: boolean;
   /** "<who> replied/updated <rel>", or "Updated <rel>". */
@@ -84,29 +126,30 @@ export interface OpenWording {
 }
 
 /** The two halves of an OPEN decision's status line. `rel` is the formatted last-activity time. */
-export function openWording(d: Row, viewerId: string | null, rel: string): OpenWording {
-  const viewerIsOwner = viewerIsOwnerOnRow(d, viewerId);
+export function openWording(d: Row, viewerId: string | null, rel: string, viewerOwner: ViewerOwner = null): OpenWording {
+  const side = ownerSide(d, viewerId, viewerOwner);
   const actorId = lastActorId(d);
   const viewerActed = !!viewerId && actorId === viewerId;
   if (d.last_activity_by === 'owner') {
     // The owner wrote last: it waits on whoever created it, or on the owner side if the owner created it.
-    let waitingOn: string;
+    let waitingOn: string | null;
     let onViewer = false;
     if (d.created_by_kind === 'owner') {
-      onViewer = viewerIsOwner;
-      waitingOn = viewerIsOwner ? 'you' : 'the owner';
+      onViewer = side === 'you';
+      waitingOn = side;
     } else {
       const creator = actorDisplay(d.created_by_kind, d.created_by_label, d.caller_id);
-      onViewer = creator.mark === 'internal' && !!viewerId && d.caller_id === viewerId;
-      waitingOn = onViewer ? 'you' : actorText(creator);
+      // An internal creator waited on for a reply: "your reply", never the owner prompt.
+      const creatorIsViewer = creator.mark === 'internal' && !!viewerId && d.caller_id === viewerId;
+      waitingOn = creatorIsViewer ? 'your reply' : actorText(creator);
     }
     return { waitingOn, onViewer, activity: `${viewerActed ? 'You' : 'Owner'} ${verbFor(d)} ${rel}` };
   }
   const who = lastActor(d);
   const name = who ? (viewerActed ? 'You' : actorText(who)) : null;
   return {
-    waitingOn: viewerIsOwner ? 'you' : 'the owner',
-    onViewer: viewerIsOwner,
+    waitingOn: side,
+    onViewer: side === 'you',
     activity: name ? `${name} ${verbFor(d)} ${rel}` : `Updated ${rel}`,
   };
 }

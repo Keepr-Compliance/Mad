@@ -60,6 +60,7 @@ vi.mock('next/link', () => ({
 
 import { DecisionsList } from '@/app/dashboard/pm/decisions/DecisionsList';
 import { resolveDecisionsListView, itemIdsFromParam } from '@/app/dashboard/pm/decisions/decisionsListView';
+import { resetViewerOwnerCache } from '@/lib/pm-decisions/use-viewer-is-decision-owner';
 import { resetDecisionSessionState } from '@/app/dashboard/pm/decisions/components/useDecisionActions';
 
 /** The item-options call (limit 500) answers with this; the captured list unless a test sets it. */
@@ -97,9 +98,15 @@ async function openList(
   initialView: 'cards' | 'table' = 'cards',
   ready: RegExp = /^D-2[4-7]$/
 ) {
-  resetRpc({ pm_list_assignable_users: ok([]), ...handlers });
+  resetViewerOwnerCache();
+  // The viewer read answers false unless a test says otherwise (PR-6): wording waits for it.
+  resetRpc({ pm_list_assignable_users: ok([]), pm_decision_viewer_is_owner: ok(false), ...handlers });
   render(<DecisionsList initialView={initialView} />);
   await screen.findAllByText(ready);
+  await waitFor(() => expect(rpcState.calls.some((c) => c.fn === 'pm_decision_viewer_is_owner')).toBe(true));
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 20));
+  });
 }
 
 beforeEach(() => {
@@ -428,7 +435,7 @@ describe('who "you" is: only the signed-in user\'s own id (viewer wording)', () 
   const lineFor = async (row: PmDecision, viewer: string | null) => {
     cleanup();
     auth.user = viewer ? { id: viewer } : null;
-    await openList({ pm_list_decisions: ok(listOf(row)) });
+    await openList({ pm_list_decisions: ok(listOf(row)), pm_decision_viewer_is_owner: ok(viewer === OWNER_ID) });
     return statusLine(row.decision_number).textContent ?? '';
   };
 
@@ -454,9 +461,10 @@ describe('who "you" is: only the signed-in user\'s own id (viewer wording)', () 
     for (const viewer of [INTERNAL_ID, id(99), null]) {
       expect(await lineFor(raceOwnerCommentAgentLast, viewer)).toMatch(/^Waiting on the owner/);
     }
-    // a decision no owner has touched: nobody is a known owner, so the neutral wording for every viewer
+    // a decision no owner has touched: the row proves nobody, the read (true for OWNER_ID here) says "you"
     const d27 = listCaptured.decisions.find((d) => d.decision_number === 27) as PmDecision;
-    expect(await lineFor(d27, OWNER_ID)).toMatch(/^Waiting on the owner/);
+    expect(await lineFor(d27, OWNER_ID)).toMatch(/^Waiting on you/);
+    expect(await lineFor(d27, id(99))).toMatch(/^Waiting on the owner/);
   });
 
   it('an internal user who acted last sees "You" for his own comment or creation, "Internal user" for another\'s', async () => {
@@ -478,9 +486,9 @@ describe('who "you" is: only the signed-in user\'s own id (viewer wording)', () 
     }
   });
 
-  it('the creator is an internal user and the owner wrote last: that user, as viewer, is told it waits on "you"', async () => {
+  it('the creator is an internal user and the owner wrote last: that user, as viewer, is told it waits on "your reply" (grey, not the owner prompt)', async () => {
     const d27Owner: PmDecision = { ...(listCaptured.decisions.find((d) => d.decision_number === 27) as PmDecision), last_activity_by: 'owner' };
-    expect(await lineFor(d27Owner, INTERNAL_ID)).toMatch(/^Waiting on you/);
+    expect(await lineFor(d27Owner, INTERNAL_ID)).toMatch(/^Waiting on your reply/);
     expect(await lineFor(d27Owner, id(99))).toMatch(/^Waiting on Internal user/);
   });
 });

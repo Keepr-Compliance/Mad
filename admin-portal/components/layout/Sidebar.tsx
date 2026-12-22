@@ -29,6 +29,8 @@ import { useSenderRulesAccess } from '@/lib/sender-rules/use-sender-rules-access
 import { SENDER_RULES_PATH, SENDER_RULES_REPORT_KEY } from '@/lib/sender-rules/access';
 import { LEARN_PILOT_PATH, LEARN_PILOT_REPORT_KEY } from '@/lib/learn-pilot/access';
 import { useDecisionsWaitingCount } from '@/lib/pm-decisions/use-decisions-waiting-count';
+import { useViewerIsDecisionOwner } from '@/lib/pm-decisions/use-viewer-is-decision-owner';
+import { waitingPillTitle } from '@/lib/pm-decision-wording';
 
 interface NavItem {
   label: string;
@@ -132,6 +134,7 @@ export function Sidebar({ collapsed, onToggle, mobileOpen = false, onMobileClose
   const learnPilotAccess = useReportAccess(LEARN_PILOT_REPORT_KEY, user?.id);
   // BACKLOG-4292: only once permissions are known and PM view is held.
   const decisionsWaiting = useDecisionsWaitingCount(!loading && hasPermission(PERMISSIONS.PM_VIEW), pathname);
+  const decisionsViewerOwner = useViewerIsDecisionOwner(!loading && hasPermission(PERMISSIONS.PM_VIEW), pathname);
   const reportAccess: Record<string, unknown> = {
     [SENDER_RULES_REPORT_KEY]: senderRulesAccess,
     [LEARN_PILOT_REPORT_KEY]: learnPilotAccess,
@@ -280,7 +283,7 @@ export function Sidebar({ collapsed, onToggle, mobileOpen = false, onMobileClose
         {!isCollapsed && item.badge === 'decisionsWaiting' && decisionsWaiting !== null && decisionsWaiting > 0 && (
           <span
             data-testid="decisions-waiting-count"
-            title="Decisions waiting on you"
+            title={waitingPillTitle(decisionsViewerOwner)}
             className="ml-auto inline-flex items-center justify-center min-w-[1.25rem] h-5 px-1.5 rounded-full bg-warning-400 text-gray-900 text-xs font-semibold"
           >
             {decisionsWaiting}

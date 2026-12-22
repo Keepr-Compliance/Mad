@@ -19,6 +19,7 @@ import Link from 'next/link';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { PmDecision } from '@/lib/pm-types';
 import { itemRef } from '@/lib/pm-decision-display';
+import type { ViewerOwner } from '@/lib/pm-decision-wording';
 import { TaskCommentComposer } from '../../components/TaskCommentComposer';
 import { DecisionStatusBadge } from './DecisionStatusBadge';
 import { DecisionOptions } from './DecisionOptions';
@@ -31,6 +32,8 @@ interface DecisionCardProps {
   expanded: boolean;
   /** The signed-in user's id (null until known): "You" is written only when it matches an id on the row. */
   viewerId: string | null;
+  /** Wording only (BACKLOG-4292): never gates a control. */
+  viewerOwner?: ViewerOwner;
   onToggle: (id: string) => void;
   /** Reload the list (after a write, and after a refused answer). */
   onChanged: () => Promise<void>;
@@ -38,7 +41,7 @@ interface DecisionCardProps {
   onAnswered: (saved: PmDecision) => void;
 }
 
-export function DecisionCard({ decision: d, expanded, viewerId, onToggle, onChanged, onAnswered }: DecisionCardProps) {
+export function DecisionCard({ decision: d, expanded, viewerId, viewerOwner = null, onToggle, onChanged, onAnswered }: DecisionCardProps) {
   const actions = useDecisionActions(d.id, onChanged, onAnswered);
   const regionId = `cx-${d.id}`;
   const detailHref = `/dashboard/pm/decisions/${d.id}`;
@@ -89,7 +92,7 @@ export function DecisionCard({ decision: d, expanded, viewerId, onToggle, onChan
       </div>
 
       <div data-testid="status-line" className="mt-2 flex items-center gap-x-2 gap-y-1 flex-wrap text-xs text-gray-500">
-        <DecisionStatusLine decision={d} viewerId={viewerId} />
+        <DecisionStatusLine decision={d} viewerId={viewerId} viewerOwner={viewerOwner} />
       </div>
 
       {!expanded ? (
