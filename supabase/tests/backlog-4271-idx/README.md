@@ -447,16 +447,11 @@ BACKFILL ESTIMATE (20261220120000, the DO block's three statements) at 153,386 l
   of the two sizes (at least linear). Add the
   ledger INSERT and the COMMIT flush of the reported WAL, and read the band for cold pages.
 
-### VACUUM between 097 and 101?
+### VACUUM between the backfill and 130000?
 
 - **What it would buy**: after 120000 the links heap holds a dead version of nearly every link. A VACUUM before 130000
   would not shrink the heap (only empty tail pages are truncated), so SET NOT NULL still reads every page. CREATE INDEX
   and the recount would skip far fewer dead tuples. The AFTER THE BACKFILL factor measures the no-vacuum case.
-- **The sender cannot run it**: VACUUM cannot run inside a transaction block, and the sender sends every file in one
-  transaction.
-- **What can be proposed instead (to 247)**: wait between 097 and 101 until `pg_stat_user_tables.last_autovacuum` for
-  `cloud_message_links` is later than 097's commit. 153k dead rows pass autovacuum's threshold (50 + 20%) at once, and
-  its naptime is one minute. This costs nothing to send. Proposing it is a list change, not this kit.
 
 ## What the probe cannot show
 
