@@ -348,7 +348,7 @@ C4_WARM_X = 1.5             # a later chunk over chunk 2's measured ms
 # only when exactly one signal separates; otherwise UNTRACED. Never TRACED.
 SLOW_X = 2.0
 SEP_X = 2.0
-COST_FLOORS = {'dirtied': 100, 'written': 100, 'wfpi': 100, 'wbytes': 1048576, 'idx_growth': 81920}   # blocks, blocks, FPI, bytes, bytes (10 pages)
+COST_FLOORS = {'read': 100, 'dirtied': 100, 'written': 100, 'wfpi': 100, 'wbytes': 1048576, 'idx_growth': 81920}   # blocks, blocks, blocks, FPI, bytes, bytes (10 pages)
 PLAN_FLOOR = 0.25           # planning ms separates only if its excess is at least this share of the slow-fast execution-time gap
 FLAT_KEYS_C4 = None         # set after FLAT_KEYS (adds written blocks and the WAL counters)
 # per call: planted NULL, chunk size, modes, the shape's manifest tag, the growth reserve
@@ -2070,7 +2070,7 @@ def idx_growth(s, chunks, ch):
     return None if a is None or b is None else a - b
 
 
-COST_SIGNALS = [('planning', 'planning ms'), ('dirtied', 'shared dirtied'), ('written', 'shared written'), ('wfpi', 'WAL FPI'),
+COST_SIGNALS = [('planning', 'planning ms'), ('read', 'shared read'), ('dirtied', 'shared dirtied'), ('written', 'shared written'), ('wfpi', 'WAL FPI'),
                 ('wbytes', 'WAL bytes'), ('idx_growth', 'link-index growth (B)')]
 
 
@@ -2081,12 +2081,12 @@ def chunk_cost(s, chunks):
     rows = {}
     for ch in inst:
         rt, top = c4_root(ch), (ch.get('explain') or {}).get('top') or {}
-        rows[ch['chunk']] = {'exec': fnum(top.get('Execution Time')), 'planning': fnum(top.get('Planning Time')), 'dirtied': fnum(rt.get('dirtied')),
+        rows[ch['chunk']] = {'exec': fnum(top.get('Execution Time')), 'planning': fnum(top.get('Planning Time')), 'read': fnum(rt.get('read')), 'dirtied': fnum(rt.get('dirtied')),
                              'written': fnum(rt.get('written')), 'wfpi': fnum(rt.get('wfpi')), 'wbytes': fnum(rt.get('wbytes')),
                              'idx_growth': idx_growth(s, chunks, ch)}
     out = []
     for k, r in rows.items():
-        out.append(f"  chunk {k}: execution {r['exec']} ms, planning {r['planning']} ms, shared dirtied {r['dirtied']}, shared written {r['written']}, "
+        out.append(f"  chunk {k}: execution {r['exec']} ms, planning {r['planning']} ms, shared read {r['read']}, shared dirtied {r['dirtied']}, shared written {r['written']}, "
                    f"WAL FPI {r['wfpi']}, WAL bytes {r['wbytes']}, link-index growth {r['idx_growth']} B")
     plain = [ch for ch in chunks if not ch.get('skipped') and not c4_root(ch) and fnum(ch.get('ms')) is not None]
     if plain:
@@ -2523,7 +2523,7 @@ def c4_plan(exec_ms, dirt, seq_dirty=False, fpi=0):
     execution time; dirtied on the root, or on the outer Seq Scan (and so, inclusive, on every node above it)"""
     sd = dirt if seq_dirty else 0
     n = [
-        {'p': '0', 't': 'ModifyTable', 'rel': 'idxprobe4271_links', 'ms': exec_ms, 'rows': 0, 'loops': 1, 'dirtied': dirt, 'written': 0, 'wrec': 15000, 'wfpi': fpi, 'wbytes': 5800000},
+        {'p': '0', 't': 'ModifyTable', 'rel': 'idxprobe4271_links', 'ms': exec_ms, 'rows': 0, 'loops': 1, 'read': 0, 'dirtied': dirt, 'written': 0, 'wrec': 15000, 'wfpi': fpi, 'wbytes': 5800000},
         {'p': '0.0', 't': 'Nested Loop', 'jt': 'Inner', 'ms': 100.0, 'rows': 7500, 'loops': 1, 'dirtied': sd},
         {'p': '0.0.0', 't': 'Hash Join', 'jt': 'Semi', 'ms': 65.0, 'rows': 7500, 'loops': 1, 'dirtied': sd},
         {'p': '0.0.0.0', 't': 'Seq Scan', 'rel': 'idxprobe4271_links', 'ms': 33.0, 'rows': 7500, 'rf': 82500, 'loops': 1, 'dirtied': sd},
@@ -2891,6 +2891,14 @@ def selftest(green_ok=False):
         ('c4 chunk 4 at 1,460 + check 300 = 1,760: under', mut(mut(good, K(4, 'ms'), 1460.0), K(1, 'ms'), 1000.0), c4o, False, K(4, 'ms'), 'OVERALL: all pass'),
         # CHUNK COST (SR J1): never TRACED; 'consistent with X' only when exactly one signal separates slow from fast
         ('c4 CHUNK COST: only dirtied separates', good, c4o, False, None, 'CHUNK COST: consistent with shared dirtied (slow chunks [1], fast chunks [3]'),
+        ('c4 CHUNK COST: reads alone separate (dirtied equal)', mut(mut(good, T(1, 0, 'dirtied'), 310), T(1, 0, 'read'), 1210), c4o, False, T(1, 0, 'read'),
+         'CHUNK COST: consistent with shared read (slow chunks [1], fast chunks [3]'),
+        ('c4 CHUNK COST: reads and dirtied both separate: untraced', mut(good, T(1, 0, 'read'), 1210), c4o, False, T(1, 0, 'read'),
+         'CHUNK COST: UNTRACED (slow chunks [1], fast chunks [3]; 2 signals separate: shared read, shared dirtied)'),
+        ('c4 CHUNK COST: chunk 1 read 100 over 0 separates (floor)', mut(mut(good, T(1, 0, 'dirtied'), 310), T(1, 0, 'read'), 100), c4o, False, T(1, 0, 'read'),
+         'CHUNK COST: consistent with shared read'),
+        ('c4 CHUNK COST: chunk 1 read 99 over 0 does not separate (floor)', mut(mut(good, T(1, 0, 'dirtied'), 310), T(1, 0, 'read'), 99), c4o, False, T(1, 0, 'read'),
+         '0 signals separate'),
         ('c4 CHUNK COST: chunk 1 dirtied 620 = x2.0 of 310: separates', mut(good, T(1, 0, 'dirtied'), 620), c4o, False, T(1, 0, 'dirtied'), 'CHUNK COST: consistent with shared dirtied'),
         ('c4 CHUNK COST: chunk 1 dirtied 619: no signal, untraced', mut(good, T(1, 0, 'dirtied'), 619), c4o, False, T(1, 0, 'dirtied'), 'CHUNK COST: UNTRACED (slow chunks [1], fast chunks [3]; 0 signals separate: none)'),
         ('c4 CHUNK COST: dirtied 410 over 310 (x1.32): no signal', mut(good, T(1, 0, 'dirtied'), 410), c4o, False, T(1, 0, 'dirtied'), '0 signals separate'),
@@ -2929,6 +2937,10 @@ def selftest(green_ok=False):
         ('c5 chunk 4 at 1,461 + check 300: FAIL', mut(good, K5(4, 'ms'), 1461.0), c5o, False, K5(4, 'ms'), 'OVERALL: FAIL (NOT under 6 s: chunks 4)'),
         ('c5 a chunk skipped: FAIL and a problem', mut(good, K5(4), {'chunk': 4, 'mode': 'explain', 'skipped': True, 'why': 'time'}), c5o, True, K5(4), 'OVERALL: FAIL (not measured: chunks 4)'),
         ('c5 CHUNK COST: only dirtied separates', good, c5o, False, None, 'CHUNK COST: consistent with shared dirtied (slow chunks [1], fast chunks [2, 3, 4]'),
+        ('c5 CHUNK COST: reads alone separate (dirtied equal)', mut(mut(good, K5(1, 'explain', 'nodes', 0, 'dirtied'), 310), K5(1, 'explain', 'nodes', 0, 'read'), 1120), c5o, False,
+         K5(1, 'explain', 'nodes', 0, 'read'), 'CHUNK COST: consistent with shared read (slow chunks [1], fast chunks [2, 3, 4]'),
+        ('c5 CHUNK COST: reads and dirtied both separate: untraced', mut(good, K5(1, 'explain', 'nodes', 0, 'read'), 1120), c5o, False, K5(1, 'explain', 'nodes', 0, 'read'),
+         '2 signals separate: shared read, shared dirtied'),
         ('c5 CHUNK COST: index growth from its own after-read', good, c5o, False, None, 'link-index growth 300000.0 B'),
         ('c5 NULL sequence: chunk 2 began at 7,499', mut(good, K5(2, 'null_before'), 7499), c5o, True, K5(2, 'null_before'), None),
         ('c5 NULL sequence: chunk 4 ended at 1', mut(good, K5(4, 'null_after'), 1), c5o, True, K5(4, 'null_after'), None),

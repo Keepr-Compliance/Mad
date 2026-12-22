@@ -353,13 +353,13 @@ INSTRUMENTED and judged on its instrumented wall time), the CHUNK COST lines and
 fails / other).
 
 **CHUNK COST** (SR row 62a908b4 J1; it replaced FIRST-TOUCH, whose candidate cannot occur in this probe). For every
-instrumented chunk, side by side: execution ms, planning ms, shared dirtied, shared written, WAL FPI, WAL bytes, link-index
+instrumented chunk, side by side: execution ms, planning ms, shared read, shared dirtied, shared written, WAL FPI, WAL bytes, link-index
 growth. Plain chunks are listed with their time, WAL and index growth, outside the rule. An instrumented chunk is SLOW at
 >= x2.0 the fastest instrumented chunk's execution time. A signal separates the slow from the fast chunks when every slow
-value is >= x2.0 every fast value AND exceeds the largest fast value by a floor (dirtied / written 100 blocks, FPI 100,
+value is >= x2.0 every fast value AND exceeds the largest fast value by a floor (read / dirtied / written 100 blocks, FPI 100,
 WAL 1 MiB, index growth 81,920 B; planning: 25% of the slow-fast execution gap). "consistent with X" only when exactly one
-signal separates, else UNTRACED. The judge never prints TRACED. C4.msg reads "consistent with shared dirtied" (planning
-15.0 vs 0.4 ms is under its floor).
+signal separates, else UNTRACED. The judge never prints TRACED. C4.msg reads UNTRACED (shared read and shared dirtied both separate;
+planning 15.0 vs 0.4 ms is under its floor).
 
 ## c5: four 2,500 chunks, all instrumented (ruling 8f61800e)
 
