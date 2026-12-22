@@ -90,9 +90,9 @@
 083|read|supabase/tests/backlog-4263-prod/postcheck-final-4284w.sql|c3a31ac91dcfbf3058a15c5816c3f1c0|197248
 084|read|supabase/tests/backlog-4272-release/state-read-4284.sql|635e977f20474b0922ea433b60d1b396|4548
 # Entries 085-095 (BACKLOG-4284 20261217120000, then BACKLOG-4271 20261220100000 and 20261220110000): sitting A. Sitting B (096+) is a later list. See README.md in this folder.
-# md5 and bytes are of the git blob at commit a75e6ad2ca08d910bb3f908e0889175db1bffd38. Made by this one command (bash, repo root, at that commit):
+# md5 and bytes are of the git blob at commit cdc4579d438f1d0ceecbf0ffa3c670d79619c99a. Made by this one command (bash, repo root, at that commit):
 # f=supabase/tests/backlog-4263-prod/apply-order.txt; s=supabase/tests/backlog-4272-release/state-read-4271.sql; d=supabase/tests/backlog-4263-prod; { echo read $s; echo read $d/postcheck-final-4284w.sql; sed -n '49,51p' $f | while IFS='|' read -r v _ _ _ pc _; do v=${v// /}; pc=${pc#*postcheck: }; pc=${pc// /}; echo apply $(git ls-tree -r --name-only HEAD supabase/tests | grep -E "/apply-$v\.sql$"); echo read $d/$pc; case $v in 20261217120000) echo read $d/postcheck-final-4284c.sql;; 20261220100000) echo read $d/postcheck-final-s3b1.sql;; esac; done; echo read $s; } | awk '{printf "%03d|%s|%s\n", NR+84, $1, $2}' | while IFS='|' read -r n k p; do echo "$n|$k|$p|$(git show HEAD:$p | md5 -q)|$(git show HEAD:$p | wc -c | tr -d ' ')"; done
-085|read|supabase/tests/backlog-4272-release/state-read-4271.sql|39d8ff1e2a829233028a8b3e3443cfe7|9468
+085|read|supabase/tests/backlog-4272-release/state-read-4271.sql|6ccad97ed57e1bfb67c0deb9fd4e086a|9476
 086|read|supabase/tests/backlog-4263-prod/postcheck-final-4284w.sql|c3a31ac91dcfbf3058a15c5816c3f1c0|197248
 087|apply|supabase/tests/backlog-4284/apply-20261217120000.sql|71707f038bbc3f8011187e0a91f58e2b|6504
 088|read|supabase/tests/backlog-4263-prod/postcheck-20261217120000.sql|af75b3944ddd3927f000e456d69032dd|18990
@@ -102,4 +102,4 @@
 092|read|supabase/tests/backlog-4263-prod/postcheck-final-s3b1.sql|83285a744430bb50a48410c899978a96|207327
 093|apply|supabase/tests/backlog-4271-sw/apply-20261220110000.sql|207e11c68717be55574e27ee261c4ebd|24880
 094|read|supabase/tests/backlog-4263-prod/postcheck-20261220110000.sql|e13aee42b651067416d5ed92a662ca84|22345
-095|read|supabase/tests/backlog-4272-release/state-read-4271.sql|39d8ff1e2a829233028a8b3e3443cfe7|9468
+095|read|supabase/tests/backlog-4272-release/state-read-4271.sql|6ccad97ed57e1bfb67c0deb9fd4e086a|9476
