@@ -314,7 +314,7 @@ describe("RELEASE-LIST.txt", () => {
       const text = blob(`${SW}/chunk-${n}.sql`).toString("utf8");
       const ruled = RULED_UPDATE.replace("LIMIT 2500)", `LIMIT ${n})`);
       expect([n, text.split(`\n\n${ruled}\n`).length]).toEqual([n, 2]);
-      expect([n, text.split("UPDATE ").length]).toEqual([n, 2]);
+      expect([n, (text.match(/^\s*UPDATE\b/gim) || []).length, text.split("UPDATE public.").length]).toEqual([n, 1, 2]);
       expect([n, /ORDER BY/i.test(text)]).toEqual([n, false]);
     }
     const a = blob(`${SW}/chunk-2500.sql`).toString("utf8");
