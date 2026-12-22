@@ -164,10 +164,10 @@ admin portal itself; ordering across two concurrent sessions.
 
 Hand-written, not generator output; `gen_r.py check` applies static rules to both and its selftest plants faults
 (refusal block removed, an UPDATE added, a RAISE at the end, a write to another table, a ledger version dropped, the
-read file not read only). Their md5 is not pinned until they are sent.
+read file not read only). Both were sent to the test database and are pinned by md5 in `gen_r.py` (`HAND_SENT_MD5`); `check` fails if either changes by one byte.
 
 **These rows are PERMANENT on the hosted test database.** Decisions are never deleted by design (guard and ON DELETE
-RESTRICT), and a backlog item with a decision cannot be hard-deleted. Send `qa-rows-4292.sql` once.
+RESTRICT), and a backlog item with a decision cannot be hard-deleted. `qa-rows-4292.sql` was sent once to the test database and its rows are permanent there.
 
 `qa-rows-4292.sql` is COMMITTING (no raise at the end; one request, one transaction). Order: the three timeouts, the
 test-database guard, a refusal block (refuses unless ledger rows 20261222100000, 20261222110000 and 20261222120000 are all
@@ -187,7 +187,7 @@ Written by the triggers that fire, not by the file: `pm_decisions_guard`, `pm_de
 Expected result: 1 item, 2 decisions, 2 `created` events, 1 hold row, item status `waiting_for_user`. No comments, no answers.
 
 Advanced and not undone: the `pm_backlog_items.item_number` sequence (1), the decisions identity (2; numbers do not
-start at 1), `pm_decision_thread_seq` (2, one per `created` event).
+start at 1), `pm_decision_thread_seq` (about 4: the column default and the trigger each draw once per `created` event).
 
 `qa-read-4292.sql` is read-only (`SET TRANSACTION READ ONLY;` first): one jsonb value with the item status and hold row
 count and, per decision, status, chosen option, whether free text is present, answer source, `content_rev` against

@@ -1257,6 +1257,23 @@ SENT_MD5 = {
 }
 
 
+# Hand-written files sent once to the hosted test database (not generator output): pinned by the bytes on disk.
+HAND_SENT_MD5 = {
+    QA_ROWS: '7b39e2d45df75623c218e7bcdd25be0d',
+    QA_READ: 'c6e716dd3a29b0e41ce2f2b6d3a3e0cf',
+}
+
+
+def hand_sent_problems(disk):
+    """each hand-written sent file on disk hashes to its pin"""
+    p = []
+    for f, h in HAND_SENT_MD5.items():
+        t = disk(f)
+        if t is None or md5(t) != h:
+            p.append(f'{f}: the file on disk is md5 {md5(t) if t is not None else "missing"}, the sent file is {h}')
+    return p
+
+
 def sent_problems(out, disk=None):
     """every sent file: the generator's text and the file on disk both hash to the pin"""
     p = []
@@ -1297,6 +1314,17 @@ def selftest(control):
             caught = False
         if not caught:
             fails.append(f'sent-pin plant {what} not caught')
+    fails += [f'hand-written sent pins on the real files: {x}' for x in hand_sent_problems(disk_text)]
+    for what, fname in (('qa-rows', QA_ROWS), ('qa-read', QA_READ)):
+        orig = disk_text(fname)
+        mut = orig[:-1] + ('\n' if orig[-1] != '\n' else ' ')
+        assert mut != orig
+        print(f'MUTATION APPLIED: hand-written sent file {what} changed by one byte')
+        caught = bool(hand_sent_problems(lambda f, fname=fname, mut=mut: mut if f == fname else disk_text(f)))
+        if control:
+            caught = False
+        if not caught:
+            fails.append(f'hand-written sent-pin plant {what} not caught')
     qr, qd = disk_text(QA_ROWS), disk_text(QA_READ)
     fails += [f'qa rule on the real files: {x}' for x in qa_problems(qr, qd)]
     if qr is not None and qd is not None:
@@ -1442,6 +1470,7 @@ def main(argv):
         probs += mig3_problems()
         probs += sent_problems(out, disk_text)
         probs += qa_problems(disk_text(QA_ROWS), disk_text(QA_READ))
+        probs += hand_sent_problems(disk_text)
         for p, t in out.items():
             if '/harness-4292r-' in p or p.endswith('fixture-pages-4292r-post.sql'):
                 probs += call_problems(os.path.basename(p), t)
