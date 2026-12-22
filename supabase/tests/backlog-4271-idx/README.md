@@ -20,6 +20,8 @@ python3 -I probe_idx.py selftest [--control-green-ok]
 After changing `probe_idx.py`, run `python3 -I supabase/tests/backlog-4263-sync2-t/gen.py`. Its `roles-report.txt` pins
 the md5 of every `.sql` file in this folder, because the folder is listed in `roles.FOLDERS`.
 
+`check` also fails on min/max/avg/sum over a uuid: a bare uuid column of `cloud_messages` / `cloud_message_links` (read from 20261203100000) or an expression with `::uuid` and no `::text`. It cannot see a uuid carried under another alias.
+
 **The SQL has never run anywhere.** No database was used to build this kit. s0 is its first execution, and every
 expected time below is an estimate.
 

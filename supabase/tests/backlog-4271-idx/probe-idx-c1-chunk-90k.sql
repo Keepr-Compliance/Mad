@@ -82,7 +82,7 @@ BEGIN
     -- ---------------------------------------------------------------- stage c1-90k: the copy grown to 90000 links, the 30,000 largest ids with sort_at NULL;
     -- the plain state traced; one chunk of the split 20261220120000; the 130000 window and the trace again
     x_s := jsonb_build_object('label', 'c1-90k', 'repeat', false); x_g := '[]'; x_a := clock_timestamp();
-    SELECT min(t.id) INTO x_thr FROM (SELECT md5('fx4271idx:l:' || gs.j)::uuid AS id FROM generate_series(1, 90000) AS gs(j) ORDER BY 1 DESC LIMIT 30000) t;
+    SELECT t.id INTO x_thr FROM (SELECT md5('fx4271idx:l:' || gs.j)::uuid AS id FROM generate_series(1, 90000) AS gs(j) ORDER BY 1 DESC LIMIT 30000) t ORDER BY t.id LIMIT 1;
     WHILE x_nl < 90000 LOOP
       x_k := least(25000, 90000 - x_nl);
       x_db := pg_catalog.pg_database_size(current_database());

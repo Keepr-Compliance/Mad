@@ -683,7 +683,7 @@ def chunk_stage_sql(call, label, target):
     return f"""    -- ---------------------------------------------------------------- stage {label}: the copy grown to {target} links, the {C1_NULL:,} largest ids with sort_at NULL;
     -- the plain state traced; one chunk of the split 20261220120000; the 130000 window and the trace again
     x_s := jsonb_build_object('label', '{label}', 'repeat', false); x_g := '[]'; x_a := clock_timestamp();
-    SELECT min(t.id) INTO x_thr FROM (SELECT md5('fx4271idx:l:' || gs.j)::uuid AS id FROM generate_series(1, {target}) AS gs(j) ORDER BY 1 DESC LIMIT {C1_NULL}) t;
+    SELECT t.id INTO x_thr FROM (SELECT md5('fx4271idx:l:' || gs.j)::uuid AS id FROM generate_series(1, {target}) AS gs(j) ORDER BY 1 DESC LIMIT {C1_NULL}) t ORDER BY t.id LIMIT 1;
 {grow_loop(call, target, False)}    x_s := x_s || jsonb_build_object('grow', x_g, 'grow_ms', {ms('x_a')}, 'links', x_nl, 'synthetic_links', x_syn, 'synthetic_messages', x_gm);
     -- production's link indexes before 130000, built on the copy, and ANALYZE (part of the fixture)
     x_t := clock_timestamp();
@@ -933,8 +933,45 @@ def own(text):
     return '\n'.join('' if l.lstrip().startswith('--') else l for l in t.split('\n'))
 
 
+LAYOUT_REL = 'supabase/migrations/20261203100000_backlog_4271_message_layout.sql'
+LAYOUT = open(os.path.join(REPO, LAYOUT_REL), encoding='utf-8').read()
+
+
+def uuid_columns():
+    """the uuid-typed columns of public.cloud_messages and public.cloud_message_links, read from the migration that creates them"""
+    cols = set()
+    for t in ('cloud_messages', 'cloud_message_links'):
+        a = LAYOUT.index(f'CREATE TABLE IF NOT EXISTS public.{t} (')
+        blk = LAYOUT[a:LAYOUT.index('\n);', a)]
+        cols |= set(re.findall(r'^\s+([a-z_0-9]+)\s+uuid\b', blk, re.M))
+    return cols
+
+
+UUID_COLS = uuid_columns()
+assert {'id', 'owner_user_id', 'cloud_message_id', 'cloud_deal_id'} <= UUID_COLS, UUID_COLS
+NO_UUID_AGG = re.compile(r'\b(min|max|avg|sum)\s*\(', re.I)
+
+
+def uuid_aggregates(text):
+    """PostgreSQL has no min/max/avg/sum for uuid. Flags such a call whose argument is a bare uuid column, or contains
+    ::uuid (no ::text cast). A subquery alias that carries a uuid under another name is not seen: see the README"""
+    out = []
+    for m in NO_UUID_AGG.finditer(text):
+        i, depth = m.end(), 1
+        while i < len(text) and depth:
+            depth += {'(': 1, ')': -1}.get(text[i], 0)
+            i += 1
+        arg = text[m.end():i - 1]
+        bare = re.fullmatch(r'\s*(?:distinct\s+)?(?:[a-z_0-9]+\.)?([a-z_0-9]+)\s*', arg, re.I)
+        if '::text' not in arg and ((bare and bare.group(1) in UUID_COLS) or re.search(r'::uuid\b', arg, re.I)):
+            out.append(text[m.start():i])
+    return out
+
+
 def static_problems(text, call):
     bad = []
+    bad += [f'{call}: {m.group(1).lower()}() over a uuid: {x[:90]!r} (PostgreSQL has no min/max/avg/sum for uuid)'
+            for x in uuid_aggregates(text) for m in [NO_UUID_AGG.match(x)]]
     man = manifest(call)
     # 1. every SQL literal of the main block is a manifest entry, byte for byte, exactly once
     mb_at = text.find('DO $probe$')
