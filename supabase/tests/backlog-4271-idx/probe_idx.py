@@ -47,11 +47,12 @@ TEST_MARKER = '53a385187695375e2e8695625a20a77a'    # backlog-4271-sw/gen.py TES
 
 md5 = lambda s: hashlib.md5(s.encode('utf-8')).hexdigest()
 
-CALLS = ['s0', 'm1', 'm2', 'b1', 'b2', 'c1', 'c2']
+CALLS = ['s0', 'm1', 'm2', 'b1', 'b2', 'c1', 'c2', 'c3']
 PATHS = {'s0': f'{REL}/probe-idx-s0-structure.sql', 'm1': f'{REL}/probe-idx-m1-small.sql', 'm2': f'{REL}/probe-idx-m2-production.sql',
          'b1': f'{REL}/probe-idx-b1-backfill-30k.sql', 'b2': f'{REL}/probe-idx-b2-backfill-60k.sql', 'c1': f'{REL}/probe-idx-c1-chunk-90k.sql',
-         'c2': f'{REL}/probe-idx-c2-chunk7500-90k.sql'}
-EXPECTED_S = {'s0': '2 to 6', 'm1': '4 to 12', 'm2': '6 to 18', 'b1': '5 to 12', 'b2': '9 to 22', 'c1': '14 to 24', 'c2': '11 to 20'}
+         'c2': f'{REL}/probe-idx-c2-chunk7500-90k.sql', 'c3': f'{REL}/probe-idx-c3-shapes7500-90k.sql'}
+EXPECTED_S = {'s0': '2 to 6', 'm1': '4 to 12', 'm2': '6 to 18', 'b1': '5 to 12', 'b2': '9 to 22', 'c1': '14 to 24', 'c2': '11 to 20', 'c3': '18 to 30'}
+SHAPE_CALLS = ('c3',)        # c3: the chunk statement's shapes timed on c2's copy, each run undone by its inner block (ruling b17a2a2c)
 BACKFILL_CALLS = ('b1', 'b2')
 CHUNK_CALLS = ('c1', 'c2')   # one NULL-only chunk of the split 20261220120000 inside a larger copy, and the index-flag trace
 FIXTURE_CALLS = BACKFILL_CALLS + CHUNK_CALLS   # copies with production's five link indexes (b1/b2 at fillfactor 84, c1 at 100)
@@ -62,7 +63,7 @@ C1_LINKS = 90000            # c1: links in the copy (a 153,386 copy with five li
                             # at fillfactor 100 with no HOT the chunk adds about 560 B a chunk link: 95,000 would pass the size
                             # guard only below about 483 B a link)
 C1_NULL = 30000             # c1: links planted with sort_at NULL (the largest ids: the state the last chunk meets)
-CHUNK_N = {'c1': C1_NULL, 'c2': 7500}   # per chunk call: the chunk statement's LIMIT AND the planted NULL count (the chunk fills every NULL once)
+CHUNK_N = {'c1': C1_NULL, 'c2': 7500, 'c3': 7500}   # per chunk call (c3: its CURRENT shape, c2's statement): the chunk statement's LIMIT AND the planted NULL count (the chunk fills every NULL once)
 C1_CHUNK_MD5 = '207ca0e739d3d920418d2484719198bc'    # md5 of c1's chunk statement as sent (c1 file 7b0bff77); c2's must equal it apart from the LIMIT literal
 C1_LINKIDX_BPR = 145        # c1 size guard: bytes per link of the five link indexes (b2 measured 140)
 C1_CHUNK_BPR_BY = {'c1': 560, 'c2': 640}   # c2: c1 measured 624.7 B a chunk link on the database size (18,743,296 B / 30,000), over c1's 560
@@ -95,8 +96,9 @@ STAGES = {
     'b2': [('bf60k', '60000', False)],
     'c1': [(f'c1-{C1_LINKS // 1000}k', str(C1_LINKS), False)],
     'c2': [(f'c2-{C1_LINKS // 1000}k', str(C1_LINKS), False)],
+    'c3': [(f'c3-{C1_LINKS // 1000}k', str(C1_LINKS), False)],
 }
-REAL_RUN = {'s0': True, 'm1': True, 'm2': False, 'b1': False, 'b2': False, 'c1': False, 'c2': False}
+REAL_RUN = {'s0': True, 'm1': True, 'm2': False, 'b1': False, 'b2': False, 'c1': False, 'c2': False, 'c3': False}
 CHUNK = 25000              # synthetic links added per grow step (one guard decision each)
 CAP_BYTES = 250 * 1048576  # the hard limit on the database size
 MARGIN_BYTES = 4 * 1048576
@@ -256,6 +258,68 @@ CHUNK_COPY_BY = {c: rename_n(t, CHUNK_NAMES) for c, t in CHUNK_SQL_BY.items()}
 CHUNK_COPY = CHUNK_COPY_BY['c1']
 assert md5(CHUNK_COPY) == C1_CHUNK_MD5, ('c1 chunk statement drifted', md5(CHUNK_COPY))
 
+# ------------------------------------------------------------------------------------------------ c3: shapes of the chunk statement
+# Each shape runs on c2's copy (90,000 links, the 7,500 largest ids NULL), inside an inner block that ends in a marker raise,
+# so the NULL state is back for the next run (counted before every run and once after the last).
+C3_NULL = 7500
+C3_CUR = CHUNK_COPY_BY['c3']        # CURRENT: c2's statement byte for byte (static rule: equal to c2's $cq$ on disk too)
+C2_CQ_MD5 = '35f9ef0da6c8637db82a9d299a4535b3'   # md5 of c2's chunk statement as sent (c2 file b9713ca7)
+assert md5(C3_CUR) == C2_CQ_MD5 == md5(CHUNK_COPY_BY['c2']), ('c2 chunk statement drifted', md5(C3_CUR))
+_LIM = f' ORDER BY id LIMIT {C3_NULL})'
+assert C3_CUR.count(_LIM) == 1
+SHAPES = {
+    # (b) the same statement without ORDER BY in the subquery: any 7,500 NULL links, in the order the scan meets them
+    'c3b': C3_CUR.replace(_LIM, f' LIMIT {C3_NULL})'),
+    # (c) an id range, self-contained: start at the smallest NULL id (found by a scan the pkey order cannot serve: the
+    # OFFSET 0 subquery is not flattened, so its rows are sorted, not walked in id order), then the next 7,500 ids from there
+    # by the pkey; only NULL links are written. No NULL left: the start is NULL, nothing matches, the run ends.
+    'c3c': ('WITH s AS (SELECT q.id FROM (SELECT id FROM public.idxprobe4271_links WHERE sort_at IS NULL OFFSET 0) q ORDER BY q.id LIMIT 1)\n'
+            'UPDATE public.idxprobe4271_links l SET sort_at = coalesce(m.sent_at, m.received_at, m.created_at)\n'
+            '  FROM public.idxprobe4271_msgs m\n'
+            ' WHERE m.id = l.cloud_message_id\n'
+            f'   AND l.id IN (SELECT r.id FROM public.idxprobe4271_links r WHERE r.id >= (SELECT s.id FROM s) ORDER BY r.id LIMIT {C3_NULL})\n'
+            '   AND l.sort_at IS NULL;\n'),
+    # own shape: the messages side as a correlated subquery in SET (one pkey probe per chunk link; no join, so no hash over
+    # the messages). Every link has its message (cloud_message_links_message_fk, ON DELETE CASCADE), so SET never writes NULL.
+    'c3o': ('UPDATE public.idxprobe4271_links l SET sort_at = (SELECT coalesce(m.sent_at, m.received_at, m.created_at) FROM public.idxprobe4271_msgs m WHERE m.id = l.cloud_message_id)\n'
+            f'   WHERE l.id IN (SELECT id FROM public.idxprobe4271_links WHERE sort_at IS NULL ORDER BY id LIMIT {C3_NULL})\n'
+            '   AND l.sort_at IS NULL;\n'),
+}
+# (a) comparison only: a partial index for the NULL links, built inside the run's inner block (gone with it)
+C3_IDX_NAME = 'idxprobe4271_links_null_idx'
+C3_IDX = f'CREATE INDEX {C3_IDX_NAME} ON public.idxprobe4271_links (id) WHERE sort_at IS NULL'
+SHAPE_TEXT = dict(SHAPES, c3i=C3_IDX)
+SHAPE_MD5 = {'c3b': '9c1b11f9d40bc404173b679974eb9162', 'c3c': '86e717e40a067cb497b3b4dd91317082',
+             'c3o': '03afaa2912897cbf73649497491e24bf', 'c3i': 'b9540da2db9a68d3cc18735c13bbd7ad'}
+assert all(md5(SHAPE_TEXT[k]) == v for k, v in SHAPE_MD5.items()), {k: md5(t) for k, t in SHAPE_TEXT.items()}
+
+
+def c2_cq_on_disk():
+    """c2's chunk statement as the c2 file on disk holds it (what was sent)"""
+    p = os.path.join(REPO, PATHS['c2'])
+    got = re.findall(r'\$cq\$(.*?)\$cq\$', open(p, encoding='utf-8').read(), re.S) if os.path.exists(p) else []
+    return got[0] if len(got) == 1 else None
+# the runs, in order (ruling b17a2a2c: CURRENT first and last). (run, shape tag, EXPLAIN ANALYZE?)
+C3_RUNS = [('current-1', 'cq', False), ('current-explain', 'cq', True), ('b', 'c3b', False), ('c', 'c3c', False),
+           ('a', 'cq', False), ('own', 'c3o', False), ('current-last', 'cq', False)]
+C3_SHAPE_OF = {'current-1': 'current', 'current-explain': 'current', 'b': 'b', 'c': 'c', 'a': 'a', 'own': 'own', 'current-last': 'current'}
+C3_RUN_BPR = 640            # bytes a chunk link a run may add (c2's reserve; c1 measured 624.7, c2 367): heap, five link indexes
+C3_RUN_B = C3_NULL * C3_RUN_BPR              # 4,800,000 a run
+C3_IDX_B = 1000000          # (a)'s partial index (7,500 entries, about 0.3 MB) rounded up
+C3_GROW_RUNS = 3            # the growth reserves the runs the judge cannot do without: CURRENT first, its EXPLAIN, CURRENT last
+C3_US = 110                 # growth time guard: microseconds per link for link indexes, ANALYZE and those three runs (c2: 9.4 s at 90k)
+C3_RUN0_MS = 3000           # a run's predicted ms before CURRENT is measured (c2's statement: 2,219 ms)
+C3_EXPLAIN_X = 1.6          # predicted EXPLAIN ANALYZE run over a plain run
+C3_RUN_X = 1.3              # predicted plain run over the first CURRENT (a run on a copy with more dead versions)
+C3_IDX_MS = 500             # predicted partial index build
+RESTORE = 'IDXPROBE-RESTORE'
+C3_FIXED_MS = 1294.6        # c1/c2 two-point arithmetic (row 86ff11de): 2,219.3 - 7,500 x (4,993.6 - 2,219.3) / 22,500
+C2_UPDATE_MS = 2219.3       # c2's chunk statement, measured (C2.msg)
+CONFIRM_FRAC = 0.5          # a candidate is CONFIRMED when its node time, scaled to the timed run, is at least this share of the fixed part
+RULEOUT_FRAC = 0.15         # and RULED OUT when its node is found and that time is under this share
+WALK_X = 10                 # (i) also needs the scan under the Limit to read at least this many rows a returned row
+HASH_COVER = 0.9            # (ii) also needs the hash to hold at least this share of the messages copy
+
 
 # the pre-check's lines that record the reader's settings for the post-check (run before the lock, as in 130000)
 META = MIG[MIG.index("  SELECT jsonb_build_object('proconfig'"):MIG.index("PERFORM set_config('keepr.m20261220130000_pre', meta::text, true);\n")
@@ -332,6 +396,25 @@ def dq(tag, text):
 # literals of the main block that hold SQL: tag -> (kind, text); the static rule reads every one of them
 def manifest(call):
     m = {}
+    if call in SHAPE_CALLS:
+        # c3: c2's copy and link indexes, the count of 20261220120000 line 41 (the restore count), CURRENT, the shapes, (a)'s index
+        m['cc1'] = ('probe', f'CREATE TABLE {COPY_L} (LIKE {REAL_L} INCLUDING DEFAULTS) WITH (fillfactor = {C1_FILLFACTOR})')
+        m['cc2'] = ('probe', f'CREATE TABLE {COPY_M} (LIKE {REAL_M} INCLUDING DEFAULTS)')
+        m['cc3'] = ('probe', f'ALTER TABLE {COPY_M} ADD PRIMARY KEY (id)')
+        m['cbn'] = ('probe', f'ALTER TABLE {COPY_L} ALTER COLUMN sort_at DROP NOT NULL')
+        m['cbi1'] = ('probe', f'ALTER TABLE {COPY_L} ADD PRIMARY KEY (id)')
+        m['cbi2'] = ('probe', f'CREATE UNIQUE INDEX idxprobe4271_links_uq ON {COPY_L} (cloud_message_id, cloud_deal_id)')
+        m['cbi3'] = ('probe', f'CREATE INDEX idxprobe4271_links_deal_idx ON {COPY_L} (cloud_deal_id, cloud_message_id)')
+        m['cbi4'] = ('probe', f'CREATE INDEX idxprobe4271_links_owner_idx ON {COPY_L} (owner_user_id)')
+        m['cbi5'] = ('probe', f'CREATE INDEX idxprobe4271_links_removed_idx ON {COPY_L} (removed_at) WHERE removed_at IS NOT NULL')
+        m['can'] = ('probe', f'ANALYZE {COPY_L}')
+        m['cam'] = ('probe', f'ANALYZE {COPY_M}')
+        m['bq1'] = ('backfill', bf_copy('bq1'))
+        m['cq'] = ('chunk', C3_CUR)
+        for k, t in SHAPES.items():
+            m[k] = ('shape', t)
+        m['c3i'] = ('shape', C3_IDX)
+        return m
     if REAL_RUN[call]:
         m['ru1'] = ('probe', f'DROP INDEX public.{REAL_IDX}')
         m['ru2'] = ('probe', f'ALTER TABLE {REAL_L} ALTER COLUMN sort_at DROP NOT NULL')
@@ -592,8 +675,15 @@ def window_sql(call):
 
 def grow_loop(call, target, bf):
     ck = call in CHUNK_CALLS
-    msgs, links = grow_sql(null_sort=bf, chunk=CHUNK_N[call] if ck else 0)
-    if ck:
+    sh = call in SHAPE_CALLS
+    msgs, links = grow_sql(null_sort=bf, chunk=CHUNK_N[call] if ck or sh else 0)
+    if sh:
+        # c3: the five link indexes (no sort index is built) and the runs the judge needs (C3_GROW_RUNS at C3_RUN_B each);
+        # every other run has its own guard on the measured database size
+        pred_b = f'x_db + x_k * x_bpl + (x_nl + x_k) * {C1_LINKIDX_BPR} + {C3_GROW_RUNS * C3_RUN_B}'
+        pred_ms = f'x_k * x_upl / 1000.0 + (x_nl + x_k) * {C3_US} / 1000.0'
+        limit = C1_LIMIT_MS
+    elif ck:
         # c1: the five link indexes and two sort indexes on every link, plus the chunk's growth; everything after the
         # growth at C1_US a link
         pred_b = f'x_db + x_k * x_bpl + (x_nl + x_k) * {C1_LINKIDX_BPR + 2 * IDX_BPR} + {CHUNK_N[call] * C1_CHUNK_BPR_BY[call]}'
@@ -797,7 +887,131 @@ def chunk_stage_sql(call, label, target):
 """
 
 
+FLAT_KEYS = [('t', 'Node Type'), ('rel', 'Relation Name'), ('idx', 'Index Name'), ('par', 'Parent Relationship'), ('sp', 'Subplan Name'),
+             ('jt', 'Join Type'), ('ms', 'Actual Total Time'), ('rows', 'Actual Rows'), ('loops', 'Actual Loops'), ('rf', 'Rows Removed by Filter'),
+             ('hit', 'Shared Hit Blocks'), ('read', 'Shared Read Blocks'), ('dirtied', 'Shared Dirtied Blocks'), ('sm', 'Sort Method'),
+             ('mem', 'Peak Memory Usage'), ('cost', 'Total Cost'), ('est', 'Plan Rows')]
+
+
+def flat_sql(var, into):
+    """every plan node of EXPLAIN (FORMAT JSON) output `var` as one flat row: its path ('0', '0.1', ...: parent = path less its
+    last part) and the FLAT_KEYS fields (times inclusive and per loop, as EXPLAIN gives them)"""
+    keys = ', '.join(f"'{k}', z.n -> '{v}'" for k, v in FLAT_KEYS)
+    return (f"SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('p', z.p, {keys})) ORDER BY z.p){(' INTO ' + into) if into else ''}\n"
+            f"            FROM (WITH RECURSIVE t(p, n) AS (SELECT '0'::text, {var} -> 0 -> 'Plan'\n"
+            f"                                             UNION ALL\n"
+            f"                                             SELECT t.p || '.' || (e.i - 1)::text, e.v FROM t CROSS JOIN LATERAL jsonb_array_elements(t.n -> 'Plans') WITH ORDINALITY AS e(v, i))\n"
+            f"                  SELECT t.p, t.n FROM t) z;\n")
+
+
+def shape_stage_sql(call, label, target):
+    """c3: c2's copy (grown the same way, the CHUNK_N largest ids NULL, production's five link indexes, ANALYZE); then the runs
+    of C3_RUNS in order, each in an inner block that ends in the RESTORE raise, so the NULL state is back for the next run.
+    Before each run: its time and size guards and the restore count; in it: (a)'s index for run a, the shape's plan
+    (EXPLAIN without ANALYZE), the run timed (or EXPLAIN ANALYZE for current-explain), rows updated, WAL, block counters."""
+    nruns = len(C3_RUNS)
+    names = ', '.join(f"'{r}'" for r, _, _ in C3_RUNS)
+    texts = ', '.join('x_cur' if t == 'cq' else lit(call, t) for _, t, _ in C3_RUNS)
+    ix = f"pg_catalog.to_regclass('public.{C3_IDX_NAME}')"
+    counters = lambda sfx: (f"pg_catalog.pg_stat_get_xact_tuples_updated('{COPY_L}'::regclass){sfx[0]}, pg_catalog.pg_stat_get_xact_tuples_hot_updated('{COPY_L}'::regclass){sfx[1]},\n"
+                            f"            pg_catalog.pg_stat_get_xact_blocks_fetched('{COPY_L}'::regclass){sfx[2]}, pg_catalog.pg_stat_get_xact_blocks_hit('{COPY_L}'::regclass){sfx[3]},\n"
+                            f"            pg_catalog.pg_stat_get_xact_blocks_fetched('{COPY_M}'::regclass){sfx[4]}, pg_catalog.pg_stat_get_xact_blocks_hit('{COPY_M}'::regclass){sfx[5]}")
+    return f"""    -- ---------------------------------------------------------------- stage {label}: c2's copy grown to {target} links, the {CHUNK_N[call]:,} largest ids with sort_at NULL;
+    -- then {nruns} runs of the chunk statement's shapes, each undone by its inner block's raise
+    x_s := jsonb_build_object('label', '{label}', 'repeat', false); x_g := '[]'; x_a := clock_timestamp();
+    SELECT t.id INTO x_thr FROM (SELECT md5('fx4271idx:l:' || gs.j)::uuid AS id FROM generate_series(1, {target}) AS gs(j) ORDER BY 1 DESC LIMIT {CHUNK_N[call]}) t ORDER BY t.id LIMIT 1;
+{grow_loop(call, target, False)}    x_s := x_s || jsonb_build_object('grow', x_g, 'grow_ms', {ms('x_a')}, 'links', x_nl, 'synthetic_links', x_syn, 'synthetic_messages', x_gm);
+    -- production's link indexes before 130000, built on the copy, and ANALYZE (part of the fixture)
+    x_t := clock_timestamp();
+    EXECUTE {lit(call, 'cbi1')};
+    EXECUTE {lit(call, 'cbi2')};
+    EXECUTE {lit(call, 'cbi3')};
+    EXECUTE {lit(call, 'cbi4')};
+    EXECUTE {lit(call, 'cbi5')};
+    x_s := x_s || jsonb_build_object('link_indexes_ms', {ms('x_t')});
+    x_t := clock_timestamp();
+    EXECUTE {lit(call, 'can')};
+    EXECUTE {lit(call, 'cam')};
+    x_s := x_s || jsonb_build_object('analyze_before_ms', {ms('x_t')}, 'msgs', (SELECT count(*) FROM {COPY_M}),
+      'jit', jsonb_build_object('jit', current_setting('jit'), 'jit_above_cost', current_setting('jit_above_cost'),
+        'jit_inline_above_cost', current_setting('jit_inline_above_cost'), 'jit_optimize_above_cost', current_setting('jit_optimize_above_cost')),
+      'heap_bytes', pg_catalog.pg_relation_size('{COPY_L}'), 'indexes_bytes', pg_catalog.pg_indexes_size('{COPY_L}'), 'db_bytes', pg_catalog.pg_database_size(current_database()));
+    -- the runs: the restore count (20261220120000 line 41 on the copy), CURRENT (c2's statement), the shapes
+    x_cnt := {lit(call, 'bq1')};
+    x_cur := {lit(call, 'cq')};
+    x_names := ARRAY[{names}];
+    x_texts := ARRAY[{texts}];
+    FOR x_i IN 1 .. {nruns} LOOP
+      x_r := jsonb_build_object('i', x_i, 'run', x_names[x_i]);
+      -- time: this run, and the last CURRENT unless this is it, before {C1_LIMIT_MS} ms less {RESERVE_MS} for the answer
+      x_pred_ms := coalesce(x_cur_ms, {C3_RUN0_MS}) * CASE WHEN x_names[x_i] = 'current-explain' THEN {C3_EXPLAIN_X} ELSE {C3_RUN_X} END
+                   + CASE WHEN x_names[x_i] = 'a' THEN {C3_IDX_MS} ELSE 0 END + CASE WHEN x_i < {nruns} THEN coalesce(x_cur_ms, {C3_RUN0_MS}) * {C3_RUN_X} ELSE 0 END;
+      -- size: this run and the last CURRENT at {C3_RUN_BPR} B a chunk link ({C3_RUN_B:,} B a run), plus (a)'s index, under the guard
+      x_db := pg_catalog.pg_database_size(current_database());
+      x_pred_b := x_db + {C3_RUN_B} * CASE WHEN x_i < {nruns} THEN 2 ELSE 1 END + CASE WHEN x_names[x_i] = 'a' THEN {C3_IDX_B} ELSE 0 END;
+      x_r := x_r || jsonb_build_object('elapsed_ms', {ms('x_started')}, 'pred_ms', round(x_pred_ms), 'db_bytes', x_db,
+        'heap_bytes', pg_catalog.pg_relation_size('{COPY_L}'), 'indexes_bytes', pg_catalog.pg_indexes_size('{COPY_L}'));
+      IF extract(epoch FROM (clock_timestamp() - x_started)) * 1000 + x_pred_ms + {RESERVE_MS} > {C1_LIMIT_MS} THEN
+        x_r := x_r || jsonb_build_object('skipped', true, 'why', 'time');
+      ELSIF x_pred_b > {CAP_BYTES - MARGIN_BYTES} THEN
+        x_r := x_r || jsonb_build_object('skipped', true, 'why', 'size', 'pred_bytes', round(x_pred_b));
+      ELSE
+        EXECUTE x_cnt INTO x_n, x_k;
+        x_r := x_r || jsonb_build_object('rows_before', x_n, 'null_before', x_k);
+        BEGIN
+          IF x_names[x_i] = 'a' THEN
+            x_t := clock_timestamp();
+            EXECUTE {lit(call, 'c3i')};
+            x_r := x_r || jsonb_build_object('index_ms', {ms('x_t')}, 'index_bytes', pg_catalog.pg_relation_size({ix}),
+              'index_flags', (SELECT jsonb_build_object('indcheckxmin', x.indcheckxmin, 'indisvalid', x.indisvalid, 'indisready', x.indisready) FROM pg_catalog.pg_index x WHERE x.indexrelid = {ix}));
+          END IF;
+          EXECUTE 'EXPLAIN (FORMAT JSON) ' || x_texts[x_i] INTO x_pt;
+          x_plan := x_pt::jsonb;
+          x_r := x_r || jsonb_build_object('plan', jsonb_build_object('nodes', (SELECT jsonb_agg(DISTINCT v.x) FROM jsonb_path_query(x_plan, 'strict $.**."Node Type"') v(x)),
+            'indexes', (SELECT coalesce(jsonb_agg(DISTINCT v.x), '[]'::jsonb) FROM jsonb_path_query(x_plan, 'strict $.**."Index Name"') v(x)),
+            'cost', x_plan -> 0 -> 'Plan' -> 'Total Cost'));
+          SELECT {counters(('', '', '', '', '', ''))}
+            INTO x_up0, x_hot0, x_f0, x_h0, x_mf0, x_mh0;
+          x_w0 := pg_catalog.pg_current_wal_insert_lsn();
+          x_t := clock_timestamp();
+          IF x_names[x_i] = 'current-explain' THEN
+            EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ' || x_texts[x_i] INTO x_pt;
+            x_r := x_r || jsonb_build_object('ms', {ms('x_t')});
+            x_plan := x_pt::jsonb;
+            {flat_sql('x_plan', 'x_flat')}            x_r := x_r || jsonb_build_object('explain', jsonb_build_object('top', (x_plan -> 0) - 'Plan', 'nodes', x_flat));
+          ELSE
+            EXECUTE x_texts[x_i];
+            GET DIAGNOSTICS x_n = ROW_COUNT;
+            x_r := x_r || jsonb_build_object('ms', {ms('x_t')}, 'row_count', x_n);
+          END IF;
+          x_r := x_r || jsonb_build_object('wal_bytes', pg_catalog.pg_wal_lsn_diff(pg_catalog.pg_current_wal_insert_lsn(), x_w0));
+          SELECT {counters((' - x_up0', ' - x_hot0', ' - x_f0', ' - x_h0', ' - x_mf0', ' - x_mh0'))}
+            INTO x_up0, x_hot0, x_f0, x_h0, x_mf0, x_mh0;
+          x_r := x_r || jsonb_build_object('updated', x_up0, 'hot', x_hot0, 'links_fetched', x_f0, 'links_hit', x_h0, 'msgs_fetched', x_mf0, 'msgs_hit', x_mh0);
+          RAISE EXCEPTION '{RESTORE}';
+        EXCEPTION WHEN OTHERS THEN
+          GET STACKED DIAGNOSTICS x_e_state = RETURNED_SQLSTATE, x_e_msg = MESSAGE_TEXT, x_e_ctx = PG_EXCEPTION_CONTEXT;
+          IF x_e_msg IS DISTINCT FROM '{RESTORE}' THEN
+            x_r := x_r || jsonb_build_object('err', x_e_state || ' ' || left(x_e_msg, 300), 'context', left(x_e_ctx, 300));
+          END IF;
+        END;
+        x_r := x_r || jsonb_build_object('index_gone', {ix} IS NULL);
+        IF x_i = 1 AND x_r ? 'ms' AND NOT x_r ? 'err' THEN
+          x_cur_ms := (x_r ->> 'ms')::numeric;
+        END IF;
+      END IF;
+      x_runs := x_runs || jsonb_build_array(x_r);
+    END LOOP;
+    EXECUTE x_cnt INTO x_n, x_k;
+    x_s := x_s || jsonb_build_object('runs', x_runs, 'rows_after', x_n, 'null_after', x_k, 'db_bytes_after', pg_catalog.pg_database_size(current_database()),
+      'heap_bytes_after', pg_catalog.pg_relation_size('{COPY_L}'), 'indexes_bytes_after', pg_catalog.pg_indexes_size('{COPY_L}'));
+    x_st := x_st || jsonb_build_array(x_s);
+"""
+
+
 def stage_sql(call, label, target, repeat):
+    if call in SHAPE_CALLS:
+        return shape_stage_sql(call, label, target)
     if call in CHUNK_CALLS:
         return chunk_stage_sql(call, label, target)
     bf = call in BACKFILL_CALLS
@@ -834,6 +1048,10 @@ SET LOCAL idle_in_transaction_session_timeout = '60s';
 """
 
 
+C3_DECLARE = ('  x_thr uuid; x_cnt text; x_cur text; x_names text[]; x_texts text[]; x_i integer; x_r jsonb; x_runs jsonb := \'[]\'; x_cur_ms numeric;\n'
+              '  x_flat jsonb; x_up0 bigint; x_hot0 bigint; x_f0 bigint; x_h0 bigint; x_mf0 bigint; x_mh0 bigint;\n')
+
+
 def main_block(call):
     stages = ''.join(stage_sql(call, l, t, r) for l, t, r in STAGES[call])
     return f"""DO $probe$
@@ -843,7 +1061,7 @@ DECLARE
   x_st jsonb := '[]'; x_s jsonb; x_g jsonb; x_ts jsonb; x_real bigint := 0; x_nl bigint := 0; x_syn bigint := 0; x_gm bigint := 0; x_need bigint;
   x_db bigint; x_bpl numeric := {BPL0}; x_upl numeric := {UPL0}; x_prev_n numeric; x_prev_ms numeric; x_pred_b numeric; x_pred_ms numeric;
   x_bf bigint; x_bh bigint; x_win numeric; x_deal uuid; x_uid uuid; x_copied bigint := 0; x_skip boolean := false; x_e_state text; x_e_msg text; x_e_ctx text;
-{'  x_thr uuid; x_rq text;' + chr(10) if call in CHUNK_CALLS else ''}BEGIN
+{'  x_thr uuid; x_rq text;' + chr(10) if call in CHUNK_CALLS else ''}{C3_DECLARE if call in SHAPE_CALLS else ''}BEGIN
   -- the measurement code runs in a block whose error is recorded (main_err); a statement timeout is not caught
   BEGIN
     SELECT count(*) INTO x_real FROM public.cloud_message_links;
@@ -883,7 +1101,7 @@ DECLARE
     END IF;
     x_copied := x_nl;
     EXECUTE {lit(call, 'cc3')};
-{f"    EXECUTE {lit(call, 'cbn')};{chr(10)}" if call in FIXTURE_CALLS else ''}    x_ans := x_ans || jsonb_build_object('copy_load', jsonb_build_object('links', x_nl, 'real_rows_skipped_for_size', x_skip, 'ms', {ms('x_t')},
+{f"    EXECUTE {lit(call, 'cbn')};{chr(10)}" if call in FIXTURE_CALLS + SHAPE_CALLS else ''}    x_ans := x_ans || jsonb_build_object('copy_load', jsonb_build_object('links', x_nl, 'real_rows_skipped_for_size', x_skip, 'ms', {ms('x_t')},
       'not_null_copied', (SELECT a.attnotnull FROM pg_catalog.pg_attribute a WHERE a.attrelid = '{COPY_L}'::regclass AND a.attname = 'sort_at' AND NOT a.attisdropped)));
 {stages}    x_ans := x_ans || jsonb_build_object('stages', x_st, 'writes', (SELECT coalesce(jsonb_object_agg(xs.schemaname::text || '.' || xs.relname::text,
         jsonb_build_object('ins', xs.n_tup_ins, 'upd', xs.n_tup_upd, 'del', xs.n_tup_del)), '{{}}'::jsonb)
@@ -1017,6 +1235,10 @@ def static_problems(text, call):
             bad.append(f'{call}: backfill statement {tag} is not 20261220120000 lines {BF_LINES[tag]} with only the names changed and INTO taken out')
         if kind == 'meta' and (META not in body or MIG.count(META) != 1):
             bad.append(f'{call}: the pre-check settings lines are not the migration\'s')
+        if kind == 'shape' and (body != SHAPE_TEXT.get(tag) or md5(body) != SHAPE_MD5.get(tag)):
+            bad.append(f'{call}: shape ${tag}$ is not its pinned text (md5 {SHAPE_MD5.get(tag)})')
+        if kind == 'chunk' and call in SHAPE_CALLS and (md5(body) != C2_CQ_MD5 or body != c2_cq_on_disk()):
+            bad.append(f"{call}: CURRENT is not c2's chunk statement byte for byte (c2's $cq$ on disk, md5 {C2_CQ_MD5})")
         if kind == 'chunk':
             try:
                 back = rename_n(body, CHUNK_NAMES, reverse=True)
@@ -1086,6 +1308,11 @@ def static_problems(text, call):
     for m in re.finditer(r'^\s*(SET|RESET)\b[^;]*;', mbo, re.M | re.I):
         if m.group(0).strip() not in FORCE_LINES:
             bad.append(f'{call}: a SET in the main block other than the serial-build lines: {m.group(0).strip()[:80]!r}')
+    if call in SHAPE_CALLS:
+        # every run ends in the RESTORE raise, caught by its own block, which records any other error and goes on
+        blk = f"          RAISE EXCEPTION '{RESTORE}';\n        EXCEPTION WHEN OTHERS THEN\n"
+        if mb.count(f"RAISE EXCEPTION '{RESTORE}'") != 1 or mb.count(blk) != 1 or mb.count(f"IF x_e_msg IS DISTINCT FROM '{RESTORE}' THEN") != 1:
+            bad.append(f'{call}: the runs are not each undone by the {RESTORE} raise of their own block')
     if re.search(r'pg_temp\.', mb):
         bad.append(f'{call}: the main block names a pg_temp object (it runs part of its time as mcp_reader)')
     return bad
@@ -1443,6 +1670,11 @@ def breakdown(ans):
             if s.get('skipped'):
                 lines.append(f"  {s.get('label')}: skipped ({s.get('why')}, predicted {s.get('pred_ms') or s.get('pred_bytes')}) at {s.get('links')} links{note}")
                 continue
+            if c in SHAPE_CALLS:
+                lines.append(f"  {s.get('label')}: grown to {s.get('links')} links ({s.get('synthetic_messages')} messages) in {s.get('grow_ms')} ms; link indexes "
+                             f"{s.get('link_indexes_ms')} ms; ANALYZE {s.get('analyze_before_ms')} ms; db {round((fnum(s.get('db_bytes')) or 0) / 1048576, 1)} MiB "
+                             f"before the runs, {round((fnum(s.get('db_bytes_after')) or 0) / 1048576, 1)} MiB after{note}")
+                continue
             if fnum(s.get('bf_ms')) is not None:
                 lines.append(f"  {s.get('label')} BACKFILL: {s.get('bf_updated')} links updated in {s.get('bf_ms')} ms (count {s.get('bf_count_ms')}, "
                              f"UPDATE {s.get('bf_update_ms')}, check {s.get('bf_check_ms')}); WAL {round((fnum(s.get('bf_wal_bytes')) or 0) / 1048576, 1)} MiB; "
@@ -1459,6 +1691,219 @@ def breakdown(ans):
                          f"wal {round((fnum(s.get('wal_bytes')) or 0) / 1048576, 1)} MiB; reader page 1 {rd.get('exec_ms')} ms via {rd.get('indexes')} "
                          f"(hit {rd.get('hit')}, read {rd.get('read')}){note}")
     return lines
+
+
+C3_ORDER = [r for r, _, _ in C3_RUNS]
+C3_MANDATORY = ('current-1', 'current-explain', 'current-last')
+C3_NO_OBJECT = ('current', 'b', 'c', 'own')     # shapes production may use without an extra object (ruling b17a2a2c item 3)
+
+
+def c3_factor(s):
+    return PROD_LINKS / (fnum(s.get('links')) or C1_LINKS)
+
+
+def c3_band(ms_, f):
+    x = ms_ * f / 1000
+    return x, x * 1.2, x * 2.0
+
+
+def c3_ran(r):
+    return isinstance(r, dict) and not r.get('skipped')
+
+
+def plan_nodes(nodes):
+    """{path: node} with 'incl' (inclusive ms over all loops) and 'self' (incl less its children's incl)"""
+    by = {}
+    for n in nodes or []:
+        if isinstance(n, dict) and isinstance(n.get('p'), str):
+            d = dict(n)
+            d['incl'] = (fnum(n.get('ms')) or 0.0) * (fnum(n.get('loops')) or 1.0)
+            by[n['p']] = d
+    for p, d in by.items():
+        kids = [k for q, k in by.items() if q.rsplit('.', 1)[0] == p and q != p and q.count('.') == p.count('.') + 1]
+        d['kids'] = sorted(q for q in by if q.rsplit('.', 1)[0] == p and q.count('.') == p.count('.') + 1)
+        d['self'] = max(d['incl'] - sum(k['incl'] for k in kids), 0.0)
+    return by
+
+
+def below(by, p):
+    return [d for q, d in by.items() if q.startswith(p + '.')]
+
+
+def fixed_part(s, runs):
+    """(lines, verdicts): where CURRENT's time is, from the EXPLAIN ANALYZE nodes, each candidate CONFIRMED / RULED OUT / UNDECIDED.
+    Node times are scaled to the timed run by (current-1 ms / EXPLAIN execution ms); FIXED is C3_FIXED_MS."""
+    ex, t1 = runs.get('current-explain') or {}, runs.get('current-1') or {}
+    top, nodes = (ex.get('explain') or {}).get('top'), (ex.get('explain') or {}).get('nodes')
+    tms, exe = fnum(t1.get('ms')), fnum((top or {}).get('Execution Time'))
+    if not nodes or not tms or not exe:
+        return ['FIXED PART: not made (no EXPLAIN nodes, no execution time or no timed CURRENT)'], {}
+    sc = tms / exe
+    by = plan_nodes(nodes)
+    hi_, lo_ = CONFIRM_FRAC * C3_FIXED_MS, RULEOUT_FRAC * C3_FIXED_MS
+    v, out = {}, []
+    out.append(f'FIXED PART (c1/c2 two-point arithmetic {C3_FIXED_MS:,.1f} ms; CURRENT timed {tms:,.1f} ms, EXPLAIN execution {exe:,.1f} ms, '
+               f'planning {fnum(top.get("Planning Time"))} ms; node ms x{sc:.3f}; CONFIRMED at >= {hi_:,.0f} ms, RULED OUT when the node is found and < {lo_:,.0f} ms):')
+    # (i) the subquery's walk: the Limit over a scan of the links copy
+    lims = [d for d in by.values() if d.get('t') == 'Limit' and any(x.get('rel') == 'idxprobe4271_links' for x in below(by, d['p']))]
+    if not lims:
+        v['i'] = 'UNDECIDED'
+        out.append('  (i) the ORDER BY id LIMIT walk: UNDECIDED (no Limit over a scan of the links copy in the plan)')
+    else:
+        lim = max(lims, key=lambda d: d['incl'])
+        scans = [x for x in below(by, lim['p']) if x.get('rel') == 'idxprobe4271_links']
+        sc_n = max(scans, key=lambda x: (fnum(x.get('rows')) or 0) + (fnum(x.get('rf')) or 0))
+        loops = fnum(sc_n.get('loops')) or 1.0
+        scanned = ((fnum(sc_n.get('rows')) or 0) + (fnum(sc_n.get('rf')) or 0)) * loops
+        ret = (fnum(lim.get('rows')) or 0) * (fnum(lim.get('loops')) or 1.0)
+        imp = lim['incl'] * sc
+        how = f"{sc_n.get('t')}{(' on ' + sc_n['idx']) if sc_n.get('idx') else ''}{' + Sort' if any(x.get('t') == 'Sort' for x in below(by, lim['p'])) else ''}"
+        if imp >= hi_ and scanned >= WALK_X * max(ret, 1):
+            v['i'] = 'CONFIRMED'
+        elif imp < lo_:
+            v['i'] = 'RULED OUT'
+        else:
+            v['i'] = 'UNDECIDED'
+        out.append(f"  (i) the ORDER BY id LIMIT walk: {v['i']}: Limit {lim['incl']:,.1f} ms (x{sc:.3f} = {imp:,.1f} ms) over {how}, "
+                   f"{scanned:,.0f} rows read for {ret:,.0f} returned (rule also needs >= {WALK_X}x)")
+    # (ii) a hash over the messages copy
+    hashes = [d for d in by.values() if d.get('t') == 'Hash' and any(x.get('rel') == 'idxprobe4271_msgs' for x in below(by, d['p']))]
+    mreads = [d for d in by.values() if d.get('rel') == 'idxprobe4271_msgs']
+    nm = fnum(s.get('msgs'))
+    if hashes:
+        h = max(hashes, key=lambda d: d['incl'])
+        hrows = (fnum(h.get('rows')) or 0)
+        imp = h['incl'] * sc
+        cover = nm and hrows >= HASH_COVER * nm
+        v['ii'] = 'CONFIRMED' if imp >= hi_ and cover else 'RULED OUT' if imp < lo_ else 'UNDECIDED'
+        out.append(f"  (ii) a full hash over the messages copy: {v['ii']}: Hash {h['incl']:,.1f} ms (x{sc:.3f} = {imp:,.1f} ms), {hrows:,.0f} rows of "
+                   f"{(nm or 0):,.0f} messages (rule also needs >= {HASH_COVER:.0%} of them)")
+    elif mreads:
+        v['ii'] = 'RULED OUT'
+        out.append(f"  (ii) a full hash over the messages copy: RULED OUT: no Hash over it; it is read by "
+                   + ', '.join(f"{d.get('t')}{(' on ' + d['idx']) if d.get('idx') else ''} ({d['incl']:,.1f} ms, {fnum(d.get('loops')) or 1:,.0f} loops)" for d in mreads))
+    else:
+        v['ii'] = 'UNDECIDED'
+        out.append('  (ii) a full hash over the messages copy: UNDECIDED (no node reads the messages copy in the plan)')
+    # (iii) JIT: EXPLAIN ANALYZE prints a JIT block exactly when it compiled
+    jit = (top or {}).get('JIT')
+    if jit is None:
+        v['iii'] = 'RULED OUT'
+        out.append(f"  (iii) JIT compilation: RULED OUT: no JIT block in the EXPLAIN ANALYZE output (settings {json.dumps(s.get('jit'), sort_keys=True)}; plan cost "
+                   f"{(runs.get('current-1') or {}).get('plan', {}).get('cost')})")
+    else:
+        tt = (jit.get('Timing') or {}).get('Total') if isinstance(jit, dict) else None
+        tt = fnum(tt) if not isinstance(tt, dict) else fnum(tt.get('Total'))
+        imp = (tt or 0) * sc
+        v['iii'] = 'UNDECIDED' if tt is None else 'CONFIRMED' if imp >= hi_ else 'RULED OUT' if imp < lo_ else 'UNDECIDED'
+        out.append(f"  (iii) JIT compilation: {v['iii']}: JIT total {tt} ms (x{sc:.3f} = {imp:,.1f} ms); {json.dumps(jit, sort_keys=True)[:200]}")
+    mt = [d for d in by.values() if d.get('t') == 'ModifyTable']
+    top3 = sorted(by.values(), key=lambda d: -d['self'])[:3]
+    out.append(f"  ELSEWHERE: ModifyTable self {(mt[0]['self'] if mt else 0):,.1f} ms (x{sc:.3f} = {(mt[0]['self'] if mt else 0) * sc:,.1f} ms: the row writes and the index upkeep); "
+               f"largest self times: " + ', '.join(f"{d.get('t')}{(' ' + d['rel']) if d.get('rel') else ''} {d['self']:,.1f} ms" for d in top3)
+               + ('' if 'CONFIRMED' in v.values() else '; NO candidate CONFIRMED: the fixed part is not located by (i)-(iii)'))
+    return out, v
+
+
+def shape_lines(ans):
+    lines = []
+    for c in SHAPE_CALLS:
+        for s in (ans.get(c) or {}).get('stages') or []:
+            runs_l = [r for r in (s.get('runs') or []) if isinstance(r, dict)]
+            runs = {r.get('run'): r for r in runs_l}
+            f = c3_factor(s)
+            lines.append(f"C3 RUN ORDER: {', '.join(str(r.get('run')) + (' (skipped: ' + str(r.get('why')) + ')' if r.get('skipped') else '') for r in runs_l)}; "
+                         f"copy {s.get('links')} links, {s.get('msgs')} messages; jit {json.dumps(s.get('jit'), sort_keys=True)}")
+            for r in runs_l:
+                nm = f"RUN {r.get('i')} {r.get('run')} (shape {C3_SHAPE_OF.get(r.get('run'), '?')})"
+                if r.get('skipped'):
+                    lines.append(f"{nm}: SKIPPED ({r.get('why')}; at {r.get('elapsed_ms')} ms, db {r.get('db_bytes')} B)")
+                    continue
+                ms_ = fnum(r.get('ms'))
+                base = (f"{nm}: {ms_} ms, updated {r.get('updated')}, restore count {r.get('null_before')} NULL of {r.get('rows_before')}; "
+                        f"WAL {(fnum(r.get('wal_bytes')) or 0) / 1048576:.1f} MiB; links fetched/hit {r.get('links_fetched')}/{r.get('links_hit')}, "
+                        f"messages {r.get('msgs_fetched')}/{r.get('msgs_hit')}; plan {((r.get('plan') or {}).get('nodes'))} via {((r.get('plan') or {}).get('indexes'))}; "
+                        f"heap {(fnum(r.get('heap_bytes')) or 0) / 1048576:.1f} MiB, link indexes {(fnum(r.get('indexes_bytes')) or 0) / 1048576:.1f} MiB before it")
+                if r.get('run') == 'a':
+                    base += f"; partial index {r.get('index_ms')} ms, flags {json.dumps(r.get('index_flags'), sort_keys=True)}, gone after: {r.get('index_gone')}"
+                if r.get('err'):
+                    lines.append(base + f"; ERROR {r.get('err')}")
+                    continue
+                if r.get('run') == 'current-explain':
+                    ex = (r.get('explain') or {}).get('top') or {}
+                    lines.append(base + f"; under EXPLAIN ANALYZE (instrumented, no verdict): execution {ex.get('Execution Time')} ms")
+                    continue
+                if ms_ is None:
+                    lines.append(base + '; no time')
+                    continue
+                x, lo, hi = c3_band(ms_, f)
+                lines.append(base + f"; scaled x{f:.2f} to {PROD_LINKS:,}: {x:.2f} s, band x1.2-x2.0: {lo:.2f}-{hi:.2f} s: "
+                             + ('UNDER 6 s' if hi < SIX_S else 'NOT under 6 s') + (' (comparison only: extra object)' if r.get('run') == 'a' else ''))
+            a1, a2 = fnum((runs.get('current-1') or {}).get('ms')), fnum((runs.get('current-last') or {}).get('ms'))
+            if a1 and a2:
+                h1, h2 = fnum((runs.get('current-1') or {}).get('heap_bytes')) or 0, fnum((runs.get('current-last') or {}).get('heap_bytes')) or 0
+                i1, i2 = fnum((runs.get('current-1') or {}).get('indexes_bytes')) or 0, fnum((runs.get('current-last') or {}).get('indexes_bytes')) or 0
+                dead = sum(1 for r in runs_l if c3_ran(r) and r.get('i', 0) < (runs.get('current-last') or {}).get('i', 0) and not r.get('err')) * C3_NULL
+                lines.append(f"CACHE: CURRENT last / first = {a2:,.1f} / {a1:,.1f} ms = x{a2 / a1:.2f}; warming and bloat are NOT separated: "
+                             f"{dead:,} undone versions written between them, heap +{(h2 - h1) / 1048576:.1f} MiB, link indexes +{(i2 - i1) / 1048576:.1f} MiB; "
+                             f"c2 measured the statement at {C2_UPDATE_MS:,.1f} ms (first CURRENT here x{a1 / C2_UPDATE_MS:.2f})")
+            else:
+                lines.append('CACHE: not made (CURRENT first or last not timed)')
+            fl, _ = fixed_part(s, runs)
+            lines += fl
+            # WINNER: the fastest shape with no extra object whose slowest plain run passes; CURRENT's verdict ms is its slower plain run
+            cand = {}
+            for r in runs_l:
+                sh = C3_SHAPE_OF.get(r.get('run'))
+                if r.get('run') == 'current-explain' or sh not in C3_NO_OBJECT or not c3_ran(r):
+                    continue
+                ms_ = fnum(r.get('ms'))
+                ok = ms_ is not None and not r.get('err') and r.get('updated') == C3_NULL and r.get('null_before') == C3_NULL
+                cand.setdefault(sh, []).append(ms_ if ok else None)
+            passing = []
+            for sh, xs in cand.items():
+                if any(x is None for x in xs):
+                    continue
+                worst = max(xs)
+                if c3_band(worst, f)[2] < SIX_S:
+                    passing.append((worst, sh))
+            if passing:
+                w, sh = min(passing)
+                lines.append(f"WINNER: shape {sh} ({w:,.1f} ms, band top {c3_band(w, f)[2]:.2f} s under 6 s; no extra object)")
+            else:
+                lines.append('WINNER: none passes (no shape without an extra object has a band top under 6 s)')
+            lines.append(f"  the zero-NULL check of the last request is not in these runs: c2 measured 75.4 ms (x{f:.2f} = {75.4 * f / 1000:.2f} s)")
+    return lines
+
+
+def c3_problems(c, a):
+    bad = []
+    for s in a.get('stages') or []:
+        g = [x for x in (s.get('grow') or []) if 'stop' in x]
+        if s.get('links') != C1_LINKS or g:
+            bad.append(f"{c} {s.get('label')}: the growth was short: {s.get('links')} links, not {C1_LINKS:,} ({g})")
+        runs_l = [r for r in (s.get('runs') or []) if isinstance(r, dict)]
+        if [r.get('run') for r in runs_l] != C3_ORDER:
+            bad.append(f"{c} {s.get('label')}: runs {[r.get('run') for r in runs_l]}, expected {C3_ORDER}")
+        for r in runs_l:
+            nm = f"{c} run {r.get('i')} {r.get('run')}"
+            if r.get('skipped'):
+                if r.get('run') in C3_MANDATORY:
+                    bad.append(f"{nm}: skipped ({r.get('why')}): CURRENT first, its EXPLAIN and CURRENT last are needed")
+                continue
+            if r.get('null_before') != C3_NULL or r.get('rows_before') != C1_LINKS:
+                bad.append(f"{nm}: restore count {r.get('null_before')} NULL of {r.get('rows_before')}, not {C3_NULL:,} of {C1_LINKS:,}")
+            if r.get('err'):
+                bad.append(f"{nm}: {r.get('err')}")
+            elif r.get('updated') != C3_NULL:
+                bad.append(f"{nm}: updated {r.get('updated')}, not {C3_NULL:,}")
+            if r.get('index_gone') is not True:
+                bad.append(f"{nm}: (a)'s partial index still exists after the run")
+        if s.get('null_after') != C3_NULL or s.get('rows_after') != C1_LINKS:
+            bad.append(f"{c} {s.get('label')}: restore count after the last run {s.get('null_after')} NULL of {s.get('rows_after')}, not {C3_NULL:,} of {C1_LINKS:,}")
+    if not a.get('stages'):
+        bad.append(f'{c}: no stage')
+    return bad
 
 
 def problems(c, a):
@@ -1524,8 +1969,10 @@ def problems(c, a):
             bad.append(f"{c} {s.get('label')}: the reader's page 1 did not use the new index: {(s.get('reader') or {}).get('indexes')}")
         if s.get('pairs_unique') is not True:
             bad.append(f"{c} {s.get('label')}: two links of one message to one deal")
-    if not a.get('main_err') and not measured(a):
+    if not a.get('main_err') and not measured(a) and c not in SHAPE_CALLS:
         bad.append(f'{c}: no stage measured')
+    if c in SHAPE_CALLS and not a.get('main_err'):
+        bad += c3_problems(c, a)
     if c == 's0':
         cl = a.get('copy_load') or {}
         if cl.get('real_rows_skipped_for_size') is not True and abs((fnum(cl.get('links')) or 0) - (fnum((m.get('real') or {}).get('links')) or 0)) > 50:
@@ -1600,6 +2047,14 @@ def judge(text, want=tuple(CALLS), prod_msgs_mib=None, prod_links_pages=None):
         if not any(x.startswith('CHUNK ESTIMATE at ') for x in cl) or not any(x.startswith('CHUNK VERDICT: ') for x in cl):
             bad.append(f"{'/'.join(c for c in CHUNK_CALLS if c in got)}: no CHUNK ESTIMATE / CHUNK VERDICT line could be made from the answer")
         lines += cl
+    if any(c in got for c in SHAPE_CALLS):
+        sl = shape_lines(got)
+        for w in ('FIXED PART', 'WINNER: '):
+            if not any(x.startswith(w) for x in sl):
+                bad.append(f"{'/'.join(c for c in SHAPE_CALLS if c in got)}: no {w.strip()} line could be made from the answer")
+        if any(x.startswith('FIXED PART: not made') for x in sl):
+            bad.append(f"{'/'.join(c for c in SHAPE_CALLS if c in got)}: the FIXED PART could not be made")
+        lines += sl
     return lines, bad
 
 
@@ -1673,7 +2128,94 @@ def planted():
           'stages': [c1s(C1_LINKS, C1_NULL)], 'writes': writes, 'db_bytes_end': 240 * 1048576}
     c2 = {'meta': meta('c2'), 'main_err': None, 'copy_load': {'links': 0, 'real_rows_skipped_for_size': False, 'ms': 5, 'not_null_copied': True},
           'stages': [c1s(C1_LINKS, CHUNK_N['c2'], 'c2', 250.0)], 'writes': writes, 'db_bytes_end': 228 * 1048576}
-    return {'s0': s0, 'm1': m1, 'm2': m2, 'b1': b1, 'b2': b2, 'c1': c1, 'c2': c2}
+    return {'s0': s0, 'm1': m1, 'm2': m2, 'b1': b1, 'b2': b2, 'c1': c1, 'c2': c2, 'c3': c3_planted(meta('c3'), writes)}
+
+
+# planted c3 EXPLAIN nodes (INVENTED: no c3 answer exists yet). Execution time = the timed CURRENT, so node ms are the
+# scaled ms (x1.000). Index: 0 ModifyTable, 1 Hash Join, 2 Nested Loop, 3 HashAggregate, 4 Limit (the walk), 5 its pkey
+# scan, 6 the inner pkey probe, 7 Hash (over the messages), 8 the messages Seq Scan
+C3_PLANT_NODES = [
+    {'p': '0', 't': 'ModifyTable', 'rel': 'idxprobe4271_links', 'ms': 2219.3, 'rows': 0, 'loops': 1},
+    {'p': '0.0', 't': 'Hash Join', 'jt': 'Inner', 'ms': 1100.0, 'rows': 7500, 'loops': 1},
+    {'p': '0.0.0', 't': 'Nested Loop', 'jt': 'Inner', 'ms': 1000.0, 'rows': 7500, 'loops': 1},
+    {'p': '0.0.0.0', 't': 'Aggregate', 'ms': 945.0, 'rows': 7500, 'loops': 1},
+    {'p': '0.0.0.0.0', 't': 'Limit', 'ms': 940.0, 'rows': 7500, 'loops': 1},
+    {'p': '0.0.0.0.0.0', 't': 'Index Scan', 'rel': 'idxprobe4271_links', 'idx': 'idxprobe4271_links_pkey', 'ms': 935.0, 'rows': 7500, 'rf': 82500, 'loops': 1},
+    {'p': '0.0.0.1', 't': 'Index Scan', 'rel': 'idxprobe4271_links', 'idx': 'idxprobe4271_links_pkey', 'ms': 0.005, 'rows': 1, 'loops': 7500},
+    {'p': '0.0.1', 't': 'Hash', 'ms': 60.0, 'rows': 34616, 'loops': 1},
+    {'p': '0.0.1.0', 't': 'Seq Scan', 'rel': 'idxprobe4271_msgs', 'ms': 30.0, 'rows': 34616, 'loops': 1},
+]
+C3_PLANT_MS = {'current-1': 2219.3, 'current-explain': 3000.0, 'b': 1200.0, 'c': 1500.0, 'a': 800.0, 'own': 1761.0, 'current-last': 2300.0}
+
+
+def c3_planted(meta_, writes):
+    runs = []
+    for i, (name, _, ex) in enumerate(C3_RUNS, 1):
+        r = {'i': i, 'run': name, 'elapsed_ms': 9600.0 + 2500 * i, 'pred_ms': 5800, 'db_bytes': 224800000 + 2900000 * i,
+             'heap_bytes': 29491200 + 2400000 * i, 'indexes_bytes': 12525568 + 300000 * i, 'rows_before': C1_LINKS, 'null_before': C3_NULL,
+             'plan': {'nodes': ['Hash', 'Hash Join', 'Index Scan', 'Limit', 'ModifyTable', 'Nested Loop', 'Seq Scan'], 'indexes': ['idxprobe4271_links_pkey'], 'cost': 31000.5},
+             'ms': C3_PLANT_MS[name], 'wal_bytes': 5754472, 'updated': C3_NULL, 'hot': 4, 'links_fetched': 40000, 'links_hit': 40000,
+             'msgs_fetched': 1500, 'msgs_hit': 1500, 'index_gone': True}
+        if ex:
+            r['explain'] = {'top': {'Planning Time': 0.6, 'Execution Time': 2219.3, 'Triggers': []}, 'nodes': json.loads(json.dumps(C3_PLANT_NODES))}
+        else:
+            r['row_count'] = C3_NULL
+        if name == 'a':
+            r.update({'index_ms': 60.0, 'index_bytes': 237568, 'index_flags': {'indcheckxmin': False, 'indisvalid': True, 'indisready': True}})
+        runs.append(r)
+    st = {'label': f'c3-{C1_LINKS // 1000}k', 'repeat': False, 'grow': [], 'grow_ms': 7900.0, 'links': C1_LINKS, 'synthetic_links': C1_LINKS,
+          'synthetic_messages': 34616, 'link_indexes_ms': 540.0, 'analyze_before_ms': 800.0, 'msgs': 34616,
+          'jit': {'jit': 'on', 'jit_above_cost': '100000', 'jit_inline_above_cost': '500000', 'jit_optimize_above_cost': '500000'},
+          'heap_bytes': 29491200, 'indexes_bytes': 12525568, 'db_bytes': 224800000, 'runs': runs, 'rows_after': C1_LINKS, 'null_after': C3_NULL,
+          'db_bytes_after': 245000000, 'heap_bytes_after': 46000000, 'indexes_bytes_after': 15000000}
+    return {'meta': meta_, 'main_err': None, 'copy_load': {'links': 0, 'real_rows_skipped_for_size': False, 'ms': 5, 'not_null_copied': True},
+            'stages': [st], 'writes': {COPY_L: {'ins': C1_LINKS, 'upd': 7 * C3_NULL, 'del': 0}, COPY_M: {'ins': 34616, 'upd': 0, 'del': 0}},
+            'db_bytes_end': 245000000}
+
+
+def c3_run_walk(elapsed0=9700.0, db0=224500000.0, run_ms=None, run_b=2900000.0):
+    """the c3 run guards replayed (a mirror of shape_stage_sql): [(run, None | 'time' | 'size')], end ms, end bytes, peak bytes"""
+    run_ms = run_ms or {'current-1': 2219.3, 'current-explain': 3000.0, 'b': 1500.0, 'c': 1800.0, 'a': 1900.0, 'own': 2000.0, 'current-last': 2400.0}
+    cur, el, db, out, peak = None, elapsed0, db0, [], db0
+    n = len(C3_RUNS)
+    for i, (name, _, _) in enumerate(C3_RUNS, 1):
+        base = cur if cur is not None else C3_RUN0_MS
+        pred = base * (C3_EXPLAIN_X if name == 'current-explain' else C3_RUN_X) + (C3_IDX_MS if name == 'a' else 0) + (base * C3_RUN_X if i < n else 0)
+        pred_b = db + C3_RUN_B * (2 if i < n else 1) + (C3_IDX_B if name == 'a' else 0)
+        if el + pred + RESERVE_MS > C1_LIMIT_MS:
+            out.append((name, 'time'))
+            continue
+        if pred_b > CAP_BYTES - MARGIN_BYTES:
+            out.append((name, 'size'))
+            continue
+        el += run_ms[name] + 60
+        db += run_b
+        peak = max(peak, db)
+        if i == 1:
+            cur = run_ms[name]
+        out.append((name, None))
+    return out, el, db, peak
+
+
+def guard_walk_shape(call, real, grow_us=80.0, db0=169735859, true_bpl=475.0):
+    """c3's growth guard replayed (a mirror of grow_loop's c3 branch): [(label, links, skipped)]"""
+    nl, bpl, upl, elapsed = real, float(BPL0), float(UPL0), 300.0
+    db = db0 + real * true_bpl
+    out = []
+    for label, target, _ in STAGES[call]:
+        tgt = int(target)
+        while nl < tgt:
+            k = min(CHUNK, tgt - nl)
+            if db + k * bpl + (nl + k) * C1_LINKIDX_BPR + C3_GROW_RUNS * C3_RUN_B > CAP_BYTES - MARGIN_BYTES:
+                break
+            if elapsed + k * upl / 1000.0 + (nl + k) * C3_US / 1000.0 + RESERVE_MS > C1_LIMIT_MS:
+                break
+            elapsed += k * grow_us / 1000.0
+            db += k * true_bpl
+            nl += k
+            upl, bpl = grow_us, true_bpl
+        out.append((label, nl, False))
+    return out
 
 
 def guard_walk(call, real, grow_us=30.0, win_us=15.0, true_bpl=420.0, idx_bpl=58.0, db0=169678515, min_prev=None,
@@ -1681,6 +2223,8 @@ def guard_walk(call, real, grow_us=30.0, win_us=15.0, true_bpl=420.0, idx_bpl=58
     """the call's time and size guards replayed in Python (a mirror of stage_sql, kept beside it): what each stage would
     reach, at nominal rates, on a database holding `real` links. Returns [(label, links, skipped)]."""
     min_prev = MIN_PREV if min_prev is None else min_prev
+    if call in SHAPE_CALLS:
+        return guard_walk_shape(call, real)
     if call in CHUNK_CALLS:
         return guard_walk_chunk(call, real, grow_us=grow_us, db0=db0, true_bpl=bf_true_bpl)
     nl, prev_n, prev_ms, bpl, upl = real, None, None, float(BPL0), float(UPL0)
@@ -1878,6 +2422,56 @@ def selftest(green_ok=False):
         ('c1 and c2: the ratio line reads x2.00 when c2 costs twice a link', mut(good, ['c2', 'stages', 0, 'bf_update_ms'], 500.0), ('c1', 'c2'), False,
          ['c2', 'stages', 0, 'bf_update_ms'], 'x2.00'),
     ]
+    # c3: the shapes. R(k, ...) a run's field, N(i, ...) an EXPLAIN node's field (C3_PLANT_NODES order)
+    R = lambda k, *x: ['c3', 'stages', 0, 'runs', k] + list(x)
+    N = lambda i, *x: R(1, 'explain', 'nodes', i) + list(x)
+    c3o = ('c3',)
+    msg_ix = {'p': '0.0.1', 't': 'Index Scan', 'rel': 'idxprobe4271_msgs', 'idx': 'idxprobe4271_msgs_pkey', 'ms': 0.004, 'rows': 1, 'loops': 7500}
+    cases += [
+        ('c3 alone: clean, the run order', good, c3o, False, None, 'C3 RUN ORDER: current-1, current-explain, b, c, a, own, current-last'),
+        ('c3 alone: the winner is b ((a) faster but an extra object)', good, c3o, False, None, 'WINNER: shape b (1,200.0 ms, band top 4.09 s under 6 s'),
+        ('c3 (a) the only shape passing: none passes', mut(mut(good, R(2, 'ms'), 3000.0), R(3, 'ms'), 3000.0), c3o, False, R(2, 'ms'), 'WINNER: none passes'),
+        ('c3 b at 1,760 ms: band top under 6 s', mut(good, R(2, 'ms'), 1760.0), c3o, False, R(2, 'ms'), '1760.0 ms, updated 7500'),
+        ('c3 b at 1,760 ms: the verdict', mut(good, R(2, 'ms'), 1760.0), c3o, False, R(2, 'ms'), 'band x1.2-x2.0: 3.60-6.00 s: UNDER 6 s'),
+        ('c3 b at 1,761 ms: band top NOT under 6 s', mut(good, R(2, 'ms'), 1761.0), c3o, False, R(2, 'ms'), 'band x1.2-x2.0: 3.60-6.00 s: NOT under 6 s'),
+        ('c3 CURRENT verdict on its slower plain run (first 1,000 under, last 1,800 not: none passes)', mut(mut(mut(mut(good, R(0, 'ms'), 1000.0), R(6, 'ms'), 1800.0),
+         R(2, 'ms'), 3000.0), R(3, 'ms'), 3000.0), c3o, False, R(6, 'ms'), 'WINNER: none passes'),
+        ('c3 the cache line', good, c3o, False, None, 'CACHE: CURRENT last / first = 2,300.0 / 2,219.3 ms = x1.04'),
+        ('c3 restore count 7,499 before run b', mut(good, R(2, 'null_before'), 7499), c3o, True, R(2, 'null_before'), None),
+        ('c3 restore count 0 before run c, c fast on 0 rows', mut(mut(mut(good, R(3, 'null_before'), 0), R(3, 'updated'), 0), R(3, 'ms'), 5.0), c3o, True,
+         R(3, 'null_before'), None),
+        ('c3 restore count after the last run 7,499', mut(good, ['c3', 'stages', 0, 'null_after'], 7499), c3o, True, ['c3', 'stages', 0, 'null_after'], None),
+        ('c3 shape c updated 7,499', mut(good, R(3, 'updated'), 7499), c3o, True, R(3, 'updated'), None),
+        ('c3 shape c updated 7,499 cannot win', mut(mut(mut(good, R(3, 'updated'), 7499), R(3, 'ms'), 100.0), R(2, 'ms'), 3000.0), c3o, True, R(3, 'updated'), 'WINNER: none passes'),
+        ('c3 the EXPLAIN run updated 7,499', mut(good, R(1, 'updated'), 7499), c3o, True, R(1, 'updated'), None),
+        ('c3 growth short (75,000, guard stop)', mut(mut(good, ['c3', 'stages', 0, 'links'], 75000), ['c3', 'stages', 0, 'grow'], [{'stop': 'size', 'at': 75000}]), c3o, True,
+         ['c3', 'stages', 0, 'links'], None),
+        ("c3 (a)'s index left behind", mut(good, R(4, 'index_gone'), False), c3o, True, R(4, 'index_gone'), None),
+        ('c3 a shape errored', mut(good, R(5, 'err'), '42883 operator does not exist: uuid >= text'), c3o, True, R(5, 'err'), None),
+        ('c3 CURRENT last skipped: a problem', mut(good, R(6), {'i': 7, 'run': 'current-last', 'skipped': True, 'why': 'time'}), c3o, True, R(6), None),
+        ('c3 the EXPLAIN run skipped: a problem, no FIXED PART', mut(good, R(1), {'i': 2, 'run': 'current-explain', 'skipped': True, 'why': 'time'}), c3o, True, R(1),
+         'FIXED PART: not made'),
+        ('c3 own skipped for time: reported, not a problem', mut(good, R(5), {'i': 6, 'run': 'own', 'skipped': True, 'why': 'time'}), c3o, False, R(5), 'RUN 6 own (shape own): SKIPPED (time'),
+        ('c3 runs out of order', mut(mut(good, R(2, 'run'), 'c'), R(3, 'run'), 'b'), c3o, True, R(2, 'run'), None),
+        ('c3 FIXED PART: the planted walk CONFIRMED, hash and JIT RULED OUT', good, c3o, False, None, '(i) the ORDER BY id LIMIT walk: CONFIRMED'),
+        ('c3 FIXED PART: hash small: RULED OUT', good, c3o, False, None, '(ii) a full hash over the messages copy: RULED OUT: Hash 60.0 ms'),
+        ('c3 FIXED PART: no JIT block: RULED OUT', good, c3o, False, None, '(iii) JIT compilation: RULED OUT: no JIT block'),
+        ('c3 FIXED PART: walk 648 ms: CONFIRMED', mut(good, N(4, 'ms'), 648.0), c3o, False, N(4, 'ms'), '(i) the ORDER BY id LIMIT walk: CONFIRMED: Limit 648.0 ms'),
+        ('c3 FIXED PART: walk 647 ms: UNDECIDED', mut(good, N(4, 'ms'), 647.0), c3o, False, N(4, 'ms'), '(i) the ORDER BY id LIMIT walk: UNDECIDED: Limit 647.0 ms'),
+        ('c3 FIXED PART: walk 194 ms: RULED OUT', mut(good, N(4, 'ms'), 194.0), c3o, False, N(4, 'ms'), '(i) the ORDER BY id LIMIT walk: RULED OUT: Limit 194.0 ms'),
+        ('c3 FIXED PART: walk 195 ms: UNDECIDED', mut(good, N(4, 'ms'), 195.0), c3o, False, N(4, 'ms'), '(i) the ORDER BY id LIMIT walk: UNDECIDED: Limit 195.0 ms'),
+        ('c3 FIXED PART: walk long but reads 7,500 for 7,500: UNDECIDED', mut(good, N(5, 'rf'), 0), c3o, False, N(5, 'rf'), '(i) the ORDER BY id LIMIT walk: UNDECIDED'),
+        ('c3 FIXED PART: no Limit over the links: UNDECIDED', mut(good, N(4, 't'), 'Materialize'), c3o, False, N(4, 't'), '(i) the ORDER BY id LIMIT walk: UNDECIDED (no Limit'),
+        ('c3 FIXED PART: hash 700 ms over every message: CONFIRMED', mut(good, N(7, 'ms'), 700.0), c3o, False, N(7, 'ms'), '(ii) a full hash over the messages copy: CONFIRMED'),
+        ('c3 FIXED PART: hash 700 ms over 20,000 of 34,616: UNDECIDED', mut(mut(good, N(7, 'ms'), 700.0), N(7, 'rows'), 20000), c3o, False, N(7, 'rows'),
+         '(ii) a full hash over the messages copy: UNDECIDED'),
+        ('c3 FIXED PART: messages by pkey probes, no hash: RULED OUT', mut(mut(good, N(8), KeyError), N(7), msg_ix), c3o, False, N(7), '(ii) a full hash over the messages copy: RULED OUT: no Hash'),
+        ('c3 FIXED PART: JIT 800 ms: CONFIRMED', mut(good, R(1, 'explain', 'top', 'JIT'), {'Functions': 20, 'Timing': {'Generation': {'Deform': 1.0, 'Total': 5.0}, 'Inlining': 300.0,
+         'Optimization': 400.0, 'Emission': 95.0, 'Total': 800.0}}), c3o, False, R(1, 'explain', 'top', 'JIT'), '(iii) JIT compilation: CONFIRMED'),
+        ('c3 FIXED PART: none confirmed: says so', mut(good, N(4, 'ms'), 300.0), c3o, False, N(4, 'ms'), 'NO candidate CONFIRMED'),
+        ('c3 FIXED PART: the update itself', good, c3o, False, None, 'ELSEWHERE: ModifyTable self 1,119.3 ms'),
+        ('c3 with every other call: judged together', good, None, False, None, 'WINNER: shape b'),
+    ]
     if green_ok:
         cases[1] = (cases[1][0] + ' (expected green: negative control)',) + cases[1][1:3] + (False,) + cases[1][4:]
     wrong = 0
@@ -1914,6 +2508,15 @@ def selftest(green_ok=False):
     stopped = all(n == 0 for _, n, _ in w)
     print(('ok  ' if stopped else 'BAD ') + 'guard walk control (extrapolating from an empty window) stops growth: ' + ', '.join(f'{l} {n}' for l, n, _ in w))
     wrong += 0 if stopped else 1
+    # c3's run guards replayed: at c2's rates every run executes; at slow rates the mandatory runs still execute and own goes first
+    for what, kw, want_skip in [('c2 rates', {}, set()),
+                                ('every run 3,000 ms, 4.8 MB', {'run_ms': {r: 3000.0 for r, _, _ in C3_RUNS}, 'run_b': float(C3_RUN_B)}, None)]:
+        w, el, db, peak = c3_run_walk(**kw)
+        skipped = {r for r, why in w if why}
+        ok = (skipped == want_skip) if want_skip is not None else (not skipped & set(C3_MANDATORY) and 'own' in skipped)
+        print(('ok  ' if ok else 'BAD ') + f'c3 run walk at {what}: ' + ', '.join(f'{r}{" SKIPPED " + why if why else ""}' for r, why in w)
+              + f'; ends at {el / 1000:.1f} s, peak {peak / 1048576:.1f} MiB')
+        wrong += 0 if ok else 1
     # the estimate on the good answers: measured at 153k, both repeats, constant from the real runs
     est = estimate(good)
     print('estimate on planted answers: ' + est[0])
@@ -1956,6 +2559,17 @@ def selftest(green_ok=False):
         'the chunk statement altered by one token': ('c1', 'ORDER BY id LIMIT 30000', 'ORDER BY id LIMIT 3000', 'chunk statement'),
         'the c2 chunk statement altered by one token': ('c2', 'ORDER BY id LIMIT 7500', 'ORDER BY id LIMIT 7600', 'chunk statement'),
         'the c2 chunk statement differs from c1 beyond its LIMIT': ('c2', 'WHERE sort_at IS NULL ORDER BY id LIMIT 7500', 'WHERE sort_at IS NULL ORDER BY l.id LIMIT 7500', "differs from c1's"),
+        # SR row 5caf6e8a nit (f): a one-token change that leaves 'ORDER BY id LIMIT 7500)' intact, so only the md5 half can see it
+        'the c2 chunk statement differs from c1 in a token its LIMIT rule does not see': ('c2', 'SET sort_at = coalesce(m.sent_at, m.received_at, m.created_at)\n  FROM',
+                                                                                          'SET sort_at = coalesce(m.received_at, m.sent_at, m.created_at)\n  FROM', "differs from c1's"),
+        'c3 CURRENT differs from c2 by one token': ('c3', '$cq$UPDATE public.idxprobe4271_links l SET sort_at = coalesce(',
+                                                    '$cq$UPDATE public.idxprobe4271_links l SET sort_at = COALESCE(', "CURRENT is not c2's"),
+        'c3 shape b altered by one token': ('c3', 'WHERE sort_at IS NULL LIMIT 7500)', 'WHERE sort_at IS NOT NULL LIMIT 7500)', 'shape $c3b$'),
+        'c3 shape c lost its OFFSET 0 fence': ('c3', 'WHERE sort_at IS NULL OFFSET 0) q', 'WHERE sort_at IS NULL) q', 'shape $c3c$'),
+        'c3 own shape altered by one token': ('c3', 'WHERE m.id = l.cloud_message_id)\n', 'WHERE m.id = l.id)\n', 'shape $c3o$'),
+        "c3 (a)'s index lost its predicate": ('c3', '(id) WHERE sort_at IS NULL$c3i$', '(id)$c3i$', 'shape $c3i$'),
+        'c3 a run not undone (its raise removed)': ('c3', f"          RAISE EXCEPTION '{RESTORE}';\n", '', f'{RESTORE} raise'),
+        'c3 a run error swallowed as the marker': ('c3', f"IF x_e_msg IS DISTINCT FROM '{RESTORE}' THEN", 'IF false THEN', f'{RESTORE} raise'),
         'the chunk statement lost its NULL-only guard': ('c1', 'WHERE sort_at IS NULL ORDER BY id', 'ORDER BY id', 'chunk statement'),
         'the plain-state index altered by one token': ('c1', "$cpi$CREATE INDEX idxprobe4271_deal_sort_idx ON public.idxprobe4271_links (cloud_deal_id, sort_at DESC,",
                                                        "$cpi$CREATE INDEX idxprobe4271_deal_sort_idx ON public.idxprobe4271_links (cloud_deal_id, sort_at ASC,", 'copy statement index'),
@@ -1985,8 +2599,43 @@ def selftest(green_ok=False):
     return 1 if wrong else 0
 
 
+def to_real(text, n_links):
+    """a copy statement with the real table names (links n_links times, messages once): for a read-only EXPLAIN pre-check"""
+    return rename_n(text, [(REAL_L, COPY_L, n_links), (REAL_M, COPY_M, 1)], reverse=True)
+
+
+PLAN_LITERAL = ('\'[{"Plan": {"Node Type": "ModifyTable", "Relation Name": "x", "Actual Total Time": 2.5, "Actual Rows": 0, "Actual Loops": 1, '
+                '"Plans": [{"Node Type": "Limit", "Actual Total Time": 1.5, "Actual Rows": 3, "Actual Loops": 1, '
+                '"Plans": [{"Node Type": "Index Scan", "Index Name": "i", "Actual Total Time": 1.4, "Actual Rows": 3, "Rows Removed by Filter": 30, "Actual Loops": 1}]}, '
+                '{"Node Type": "Hash", "Actual Total Time": 0.2, "Actual Rows": 9, "Actual Loops": 1}]}, "Planning Time": 0.1, "Execution Time": 2.6}]\'::jsonb')
+
+
+def precheck_text():
+    """read-only statements to run before sending c3: every expression or plan shape c3 has that no earlier call executed"""
+    q = []
+    q.append(('settings and counters (the block and tuple counters already ran in s0/m1 and c1/c2; jit settings are new)',
+              "SELECT current_setting('jit') AS jit, current_setting('jit_above_cost') AS above, current_setting('jit_inline_above_cost') AS inline_above,\n"
+              "       current_setting('jit_optimize_above_cost') AS optimize_above,\n"
+              "       pg_catalog.pg_stat_get_xact_blocks_fetched('public.cloud_message_links'::regclass) AS fetched,\n"
+              "       pg_catalog.pg_stat_get_xact_blocks_hit('public.cloud_messages'::regclass) AS hit,\n"
+              "       pg_catalog.pg_stat_get_xact_tuples_hot_updated('public.cloud_message_links'::regclass) AS hot,\n"
+              "       (ARRAY['current-1', 'b'])[2] AS arr, ('{\"Plan\": 1, \"Execution Time\": 2}'::jsonb) - 'Plan' AS minus, '{\"ms\": 1}'::jsonb ? 'ms' AS has;"))
+    q.append(('the plan flattener on a literal plan (expect one row: an array of 4 nodes, paths 0, 0.0, 0.0.0, 0.1; the Index Scan with rf 30)',
+              flat_sql(PLAN_LITERAL, None).rstrip().rstrip(';') + ';'))
+    for tag, n, what in (('c3b', 2, 'shape (b)'), ('c3c', 3, 'shape (c)'), ('c3o', 2, 'own shape')):
+        q.append((f'{what}: EXPLAIN without ANALYZE on the real (empty) tables. Plans only, executes nothing; takes ROW EXCLUSIVE on '
+                  'cloud_message_links (and ACCESS SHARE on cloud_messages) for the EXPLAIN. Validates names and types, not the copy\'s plan',
+                  'EXPLAIN (FORMAT JSON) ' + to_real(SHAPES[tag], n)))
+    q.append(("(a)'s index predicate and key (the DDL itself cannot be pre-checked read-only)",
+              'EXPLAIN (FORMAT JSON) SELECT id FROM public.cloud_message_links WHERE sort_at IS NULL ORDER BY id;'))
+    return '\n'.join(f'-- {i}. {w}\n{s.rstrip()}\n' for i, (w, s) in enumerate(q, 1))
+
+
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else 'write'
+    if cmd == 'precheck':
+        print(precheck_text())
+        return 0
     if cmd == 'write':
         texts = probe_texts()
         for c, t in texts.items():

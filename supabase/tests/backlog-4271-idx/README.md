@@ -13,8 +13,9 @@ Nothing is sent by the generator. The main session sends the calls one at a time
 ```
 python3 -I probe_idx.py                      write the six call files
 python3 -I probe_idx.py check                the files equal what probe_idx.py writes; the static rules, on the files on disk too
-python3 -I probe_idx.py judge <answers> [s0|m1|m2|b1|b2|c1|c2 ...] [--prod-links-pages N] [--prod-msgs-mib X]
+python3 -I probe_idx.py judge <answers> [s0|m1|m2|b1|b2|c1|c2|c3 ...] [--prod-links-pages N] [--prod-msgs-mib X]
 python3 -I probe_idx.py selftest [--control-green-ok]
+python3 -I probe_idx.py precheck             c3: read-only statements to run before sending it (prints, sends nothing)
 ```
 
 After changing `probe_idx.py`, run `python3 -I supabase/tests/backlog-4263-sync2-t/gen.py`. Its `roles-report.txt` pins
@@ -264,6 +265,60 @@ database size). Time guard unchanged. Expected: peak about 229 MiB, in-database 
 the chunk size; the check, the fixture and the window do not shrink by much).
 `judge <answers> c2` prints `CHUNK ESTIMATE at 7,500 of 153,386` and the 6 s verdict by the same rule as c1 (linear by links, band x1.2-x2.0).
 With both c1 and c2 answers it also prints a `CHUNK LINEARITY` line: ms per chunk link at each chunk size.
+
+## c3: shapes of the chunk statement on c2's copy (ruling b17a2a2c)
+
+`probe-idx-c3-shapes7500-90k.sql`. The fixture is c2's: the same growth code, 90,000 links at fillfactor 100, the 7,500
+largest ids with sort_at NULL, production's five link indexes, ANALYZE. No sort index, no window, no trace.
+
+Then seven runs, in this order. Each run is inside its own `BEGIN ... EXCEPTION` block that ends in
+`RAISE EXCEPTION 'IDXPROBE-RESTORE'`. The handler records any other error on that run and goes on, so a failing shape
+costs one run, not the call. Before every run, and once after the last, the restore count (20261220120000 line 41 on the
+copy) must read 7,500 NULL of 90,000.
+
+| # | run | statement |
+|---|---|---|
+| 1 | current-1 | CURRENT: c2's `$cq$`, byte for byte (static rule: equal to the c2 file on disk, md5 `35f9ef0d`) |
+| 2 | current-explain | CURRENT under `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`; every node kept as a flat row (path, times, rows, loops, rows removed, buffers) |
+| 3 | b | CURRENT without `ORDER BY id` in the subquery |
+| 4 | c | id range: the smallest NULL id found through an `OFFSET 0` subquery (sorted, not walked in pkey order), then the next 7,500 ids from it by the pkey; NULL links only |
+| 5 | a | CURRENT after `CREATE INDEX idxprobe4271_links_null_idx ... (id) WHERE sort_at IS NULL` in the same block (comparison only; gone with the block) |
+| 6 | own | CURRENT with the messages side as a correlated subquery in SET (no join, so no hash over the messages) |
+| 7 | current-last | CURRENT again (the cache control) |
+
+Each run records: ms, rows updated (the `pg_stat_get_xact_tuples_updated` delta, read before the raise; `ROW_COUNT` is 1
+under EXPLAIN), HOT, WAL bytes, heap block fetches and hits of both copies, the plan without ANALYZE, and the heap and
+link-index sizes before it.
+
+**A rolled-back run still leaves its files.** Each run writes 7,500 new versions and their index entries, so every run
+after the first meets more dead versions. The CACHE line (last CURRENT over first) mixes warming with that bloat and says so.
+
+Guards: the growth reserves the five link indexes (145 B a link) and three runs at 640 B a chunk link (4,800,000 B a run):
+CURRENT first, its EXPLAIN, CURRENT last. Every run then has its own guards on the measured size and the elapsed time:
+the run and the last CURRENT must fit under 246 MiB and under 30 s less 3 s. A run that does not fit is skipped and the
+answer says so; at slow rates `own` (and then `a`) go first, and the last CURRENT keeps its room.
+
+`judge <answers> c3` prints one line per run (ms, scaled x1.70 by links to 153,386, band x1.2-x2.0, UNDER / NOT under 6 s),
+the CACHE line, the FIXED PART lines and the WINNER line.
+
+- **FIXED PART.** Node times are inclusive over loops; each is scaled to the timed run by (current-1 ms / EXPLAIN
+  execution ms). Against the fixed part 1,294.6 ms (c1/c2 arithmetic): a candidate is CONFIRMED at >= 50% (647 ms),
+  RULED OUT when its node is found and < 15% (194 ms), else UNDECIDED.
+  (i) the walk: the Limit over the links scan; CONFIRMED also needs >= 10 rows read for each row returned.
+  (ii) the hash: a Hash over the messages copy; CONFIRMED also needs >= 90% of the messages in it; no Hash while a node reads
+  the messages = RULED OUT; no node reads them = UNDECIDED.
+  (iii) JIT: EXPLAIN ANALYZE prints a JIT block exactly when it compiled; none = RULED OUT.
+  The ELSEWHERE line gives ModifyTable's own time (the row writes and index upkeep) and the three largest own times.
+- **WINNER.** The fastest shape needing no extra object (current, b, c, own) whose slowest plain run has a band top under
+  6 s, updated 7,500 and has no error; (a) never wins. CURRENT's verdict uses its slower plain run, never the EXPLAIN run.
+- **PROBLEMS:** a restore count other than 7,500 of 90,000 (before any run, or after the last), a run that updated other
+  than 7,500, a run error, (a)'s index left behind, the growth short, the runs out of order, or one of the three needed
+  runs skipped.
+
+Limits: shape (c) still reads every link once to find its start (a seq scan, not a pkey walk); with no carried state and no
+extra object, the first NULL cannot be found without reading the filled rows. Production's last request is 3,386 links;
+shape (c) takes `LIMIT 7500` from its start, so it fills them, but c3 never runs that case. The zero-NULL check of the
+last request is not in the runs (c2: 75.4 ms).
 
 ## Send conditions (SR row 1e95cb8d, C1-C5)
 
