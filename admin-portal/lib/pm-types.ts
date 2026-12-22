@@ -674,3 +674,169 @@ export interface BulkUpdateFields {
   area?: string;
   assignee_id?: string | null;
 }
+
+// ---------------------------------------------------------------------------
+// Decisions (BACKLOG-4292)
+//
+// Transcribed from supabase/migrations/20261222110000_backlog_4292_decisions_rpcs.sql
+// (R:n) and 20261222100000_backlog_4292_decisions_tables.sql (T:n). Field names,
+// nullability and enums follow the RPC JSON exactly.
+// ---------------------------------------------------------------------------
+
+/** T:236 */
+export type DecisionStatus = 'open' | 'answered' | 'withdrawn';
+
+/** Who acted: set by the database guard, never by the caller (T:242, :248, :275, :290). */
+export type DecisionActorKind = 'owner' | 'agent';
+
+/** T:247 */
+export type DecisionActivityKind =
+  | 'created'
+  | 'edited'
+  | 'answered'
+  | 'answer_changed'
+  | 'reopened'
+  | 'withdrawn'
+  | 'comment';
+
+/** T:289 */
+export type DecisionEventType = Exclude<DecisionActivityKind, 'comment'>;
+
+/** T:241 */
+export type DecisionAnswerSource = 'owner_portal' | 'imported';
+
+/** One option (T:76-77). `key` is 1-16 of [A-Za-z0-9_-] and never 'other'. */
+export interface DecisionOption {
+  key: string;
+  label: string;
+  detail?: string | null;
+}
+
+/** pm_decision_answer_json (T:479-483): label is 'Other' for choice 'other'. */
+export interface DecisionAnswer {
+  choice: string;
+  label: string | null;
+  text: string | null;
+}
+
+/** pm_backlog_items fields carried with a decision (R:115-116). */
+export interface DecisionItemRef {
+  id: string;
+  legacy_id: string | null;
+  item_number: number;
+  title: string;
+  status: ItemStatus;
+}
+
+/** last_comments entries (R:118-123), at most 2, oldest first. */
+export interface DecisionLastComment {
+  id: string;
+  seq: number;
+  author_kind: DecisionActorKind;
+  author_label: string;
+  body: string;
+  created_at: string;
+}
+
+/** pm_decision_json (R:106-126). */
+export interface PmDecision {
+  id: string;
+  decision_number: number;
+  title: string;
+  context: string;
+  status: DecisionStatus;
+  options: DecisionOption[];
+  recommended_key: string | null;
+  answer_choice: string | null;
+  answer_text: string | null;
+  answered_at: string | null;
+  answer_source: DecisionAnswerSource | null;
+  answered_by: string | null;
+  created_by_id: string | null;
+  answer: DecisionAnswer | null;
+  created_by_kind: DecisionActorKind;
+  created_by_label: string;
+  created_at: string;
+  last_activity_at: string;
+  last_activity_kind: DecisionActivityKind;
+  last_activity_by: DecisionActorKind;
+  last_owner_activity_at: string | null;
+  updated_at: string;
+  item: DecisionItemRef;
+  comment_count: number;
+  last_comments: DecisionLastComment[];
+}
+
+/** Detail comments (R:211-212). */
+export interface PmDecisionComment {
+  id: string;
+  seq: number;
+  author_kind: DecisionActorKind;
+  author_id: string | null;
+  author_label: string;
+  body: string;
+  created_at: string;
+}
+
+/** Status/answer value of an event (T:573, :576). */
+export interface DecisionStatusValue {
+  status: DecisionStatus;
+  answer: DecisionAnswer | null;
+}
+
+/** Content value of a created (new only) or edited event (T:558, :572, :575). */
+export interface DecisionContentValue {
+  title: string;
+  context?: string;
+  options: DecisionOption[];
+  recommended_key: string | null;
+}
+
+/** Detail events (R:214-216). actor_label is NULL for owner events (T:555, :568). */
+export interface PmDecisionEvent {
+  id: string;
+  seq: number;
+  event_type: DecisionEventType;
+  actor_kind: DecisionActorKind;
+  actor_id: string | null;
+  actor_label: string | null;
+  old_value: DecisionStatusValue | DecisionContentValue | null;
+  new_value: DecisionStatusValue | DecisionContentValue | null;
+  created_at: string;
+}
+
+/** Other decisions on the same item (R:218-219). */
+export interface PmDecisionRelated {
+  id: string;
+  decision_number: number;
+  title: string;
+  status: DecisionStatus;
+}
+
+/** pm_get_decision_detail (R:209-220). */
+export interface DecisionDetailResponse {
+  decision: PmDecision;
+  comments: PmDecisionComment[];
+  events: PmDecisionEvent[];
+  related: PmDecisionRelated[];
+}
+
+/** pm_list_item_decisions (R:237-240): `open` counts this item's open decisions. */
+export interface ItemDecisionsResponse {
+  decisions: PmDecision[];
+  open: number;
+}
+
+/** pm_answer_decision (R:383, :388). */
+export type DecisionAnswerResult = PmDecision & { changed: boolean };
+
+/** pm_add_decision_comment (R:311-313). No author_id. */
+export interface DecisionCommentResult {
+  id: string;
+  decision_id: string;
+  seq: number;
+  author_kind: DecisionActorKind;
+  author_label: string;
+  body: string;
+  created_at: string;
+}
