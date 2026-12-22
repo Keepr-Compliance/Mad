@@ -841,6 +841,45 @@ RPC_NAMES = ('pm_list_decisions', 'pm_get_decision_detail', 'pm_list_item_decisi
              'pm_add_decision_comment', 'pm_withdraw_decision', 'pm_answer_decision', 'pm_reopen_decision', 'idx_pm_decision')
 
 
+FIXTURE_REL = f'{REL}/fixture-pages-4292.sql'
+FIXTURE_MD5 = '331276a52088e575ae7f9e2235b64bb5'
+FIXMARK = 'D4292-FIXTURE'
+
+
+def fixture_problems(t=None, pin=True):
+    """The page-fixture capture call is NOT generator output: it was sent once and is kept byte for byte. check pins its
+    md5 and applies the call-shape rules that fit it. gen.py never writes it (it is not in outputs())."""
+    name = os.path.basename(FIXTURE_REL)
+    fp = os.path.join(REPO, FIXTURE_REL)
+    if t is None:
+        if not os.path.exists(fp):
+            return [f'{name}: file missing']
+        with open(fp, 'rb') as fh:
+            raw = fh.read()
+        t = raw.decode('utf-8')
+        if hashlib.md5(raw).hexdigest() != FIXTURE_MD5:
+            return [f'{name}: md5 {hashlib.md5(raw).hexdigest()} is not the sent file ({FIXTURE_MD5})']
+    elif pin and md5(t) != FIXTURE_MD5:
+        return [f'{name}: md5 {md5(t)} is not the sent file ({FIXTURE_MD5})']
+    p = []
+    body = re.sub(r'\A(?:--[^\n]*\n)+', '', t)
+    if not body.startswith(TIMEOUTS):
+        p.append(f'{name}: the three timeouts are not first')
+    code = strip_comments(t)
+    if 'TEST DATABASE ONLY' not in code or HOSTED_MD5 not in code or not re.search(r'count\(\*\) FROM public\.pm_backlog_items', code):
+        p.append(f'{name}: the test-database-only refusal is missing')
+    for b in BANNED:
+        if re.search(b, code, re.I | re.M):
+            p.append(f'{name}: banned {b}')
+    if code.count(f"RAISE EXCEPTION '{FIXMARK} ") != 1:
+        p.append(f'{name}: exactly one fixture RAISE')
+    if not re.search(rf"RAISE EXCEPTION '{FIXMARK} len=% md5=% %', length\(r::text\), md5\(r::text\), r::text;\s*END\s*\$(\w+)\$;$", code.rstrip()):
+        p.append(f'{name}: the fixture RAISE is not the last statement of the main block')
+    p += name_clash_problems(name, t, all_columns())
+    p += order_problems(name, t)
+    return p
+
+
 def mig_problems():
     """Rules on the two migration files themselves."""
     p = []
@@ -1416,6 +1455,7 @@ def selftest(control):
     for p in mig_problems():
         fails.append('migration rule on the real files: ' + p)
     fails += item_insert_problems()
+    fails += fixture_problems()
     s0_ok = {'session_user': 'postgres', 'session_user_super': False, 'session_auth_switch': 'refused', 'authenticator_exists': True,
              'waiting_for_user_accepted': True, 'internal_users': 1, 'other_user_available': True, 'internal_roles_columns': [],
              'bodies_naming_pm_decision': [], 'decision_objects': [], 'postgrest_sessions': {'authenticator': 1},
@@ -1582,6 +1622,27 @@ def selftest(control):
             caught = False   # the negative control: pretend the rule saw nothing
         if not caught:
             fails.append(f'migration plant {what} not caught')
+    # fixture-pages-4292.sql: planted on in-memory copies (the worktree file is never touched); the plant must apply
+    # exactly once and print MUTATION APPLIED before its result counts
+    with open(os.path.join(REPO, FIXTURE_REL), encoding='utf-8') as fh:
+        fx = fh.read()
+    last = "r::text;\nEND\n$fx4292p$;"
+    fx_plants = {
+        'fixture md5 changed by one byte (the first timeout 45s -> 46s)': (once(fx, "statement_timeout = '45s'", "statement_timeout = '46s'"), True),
+        'fixture: a statement added after the raise': (once(fx, last, "r::text;\nSELECT 1;\nEND\n$fx4292p$;"), False),
+        'fixture: a second raise before the last': (once(fx, "  r := r || jsonb_build_object('comment_ret_non_owner'", "  RAISE EXCEPTION 'D4292-FIXTURE early';\n  r := r || jsonb_build_object('comment_ret_non_owner'"), False),
+        'fixture: COMMIT added': (once(fx, "SET LOCAL lock_timeout = '3s';\n", "SET LOCAL lock_timeout = '3s';\nCOMMIT;\n"), False),
+    }
+    for what, (text, pinned) in fx_plants.items():
+        changed = [l for l in text.split('\n') if l not in set(fx.split('\n'))]
+        print(f'MUTATION APPLIED: {what}: {changed[:1]}')
+        caught = bool(fixture_problems(text, pin=True)) if pinned else bool(fixture_problems(text, pin=False))
+        if not pinned:
+            caught = caught and bool(fixture_problems(text, pin=True))   # and the md5 pin also sees it
+        if control:
+            caught = False
+        if not caught:
+            fails.append(f'fixture plant {what} not caught')
     return fails
 
 
@@ -1615,6 +1676,7 @@ def main(argv):
             probs += static_problems(os.path.basename(p), t)
         probs += mig_problems()
         probs += item_insert_problems()
+        probs += fixture_problems()
         for x in probs:
             print('PROBLEM', x)
         print('check OK' if not probs else f'check: {len(probs)} problem(s)')
