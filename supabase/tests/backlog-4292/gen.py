@@ -897,6 +897,29 @@ def forged(u, rec):
     return all(get(v, k) == w for k, w in FORGED[u].items())
 
 
+ITEM_INSERT = re.compile(r'INSERT\s+INTO\s+public\.pm_backlog_items\s*\(([^)]*)\)', re.I)
+
+
+def item_insert_sets():
+    """One column set per pm_backlog_items INSERT in the generated harness calls (the fixture and the s0 probe)."""
+    sets = []
+    for p, t in outputs().items():
+        if os.path.basename(p).startswith('harness-'):
+            for m in ITEM_INSERT.finditer(strip_comments(t)):
+                sets.append({c.strip() for c in m.group(1).split(',') if c.strip()})
+    return sets
+
+
+def item_insert_cols():
+    """Columns EVERY fixture insert into pm_backlog_items sets (a NOT NULL column outside this would fail an insert)."""
+    sets = item_insert_sets()
+    return set.intersection(*sets) if sets else set()
+
+
+def item_insert_problems():
+    return [] if item_insert_sets() else ['no INSERT INTO public.pm_backlog_items (...) found in the generated calls: the s0 NOT NULL rule has nothing to tie to']
+
+
 def judge(ans, call, accept_all=False):
     """(problems, lines)."""
     probs, lines = [], []
@@ -930,8 +953,9 @@ def judge(ans, call, accept_all=False):
             probs.append('s0: a live function body already names pm_decision')
         if ans.get('decision_objects'):
             probs.append('s0: 4292 objects already exist (the rolled-back calls need a database without them)')
-        if ans.get('item_notnull_nodefault'):
-            probs.append(f"s0: pm_backlog_items NOT NULL columns without default: {ans['item_notnull_nodefault']}")
+        unset = [c for c in (ans.get('item_notnull_nodefault') or []) if c not in item_insert_cols()]
+        if unset:
+            probs.append(f"s0: pm_backlog_items NOT NULL columns without default that the fixture inserts do not set: {unset}")
         tm = ans.get('timeouts') or {}
         if tm.get('statement') != '45s' or tm.get('lock') != '3s' or tm.get('idle') != '1min':
             lines.append(f'  FINDING: timeouts read back as {tm}')
@@ -1044,6 +1068,16 @@ def selftest(control):
             fails.append('static on the real files: ' + p)
     for p in mig_problems():
         fails.append('migration rule on the real files: ' + p)
+    fails += item_insert_problems()
+    s0_ok = {'session_user': 'postgres', 'session_user_super': False, 'session_auth_switch': 'refused', 'authenticator_exists': True,
+             'waiting_for_user_accepted': True, 'internal_users': 1, 'other_user_available': True, 'internal_roles_columns': [],
+             'bodies_naming_pm_decision': [], 'decision_objects': [], 'postgrest_sessions': {'authenticator': 1},
+             'timeouts': {'statement': '45s', 'lock': '3s', 'idle': '1min'}, 'item_notnull_nodefault': ['title']}
+    if judge(dict(s0_ok), 's0')[0]:
+        fails.append(f"s0 answer with item_notnull_nodefault ['title'] judged bad: {judge(dict(s0_ok), 's0')[0]}")
+    pn = judge(dict(s0_ok, item_notnull_nodefault=['title', 'new_required_col']), 's0')[0]
+    if len(pn) != 1 or 'new_required_col' not in pn[0] or 'title' in pn[0].split('[', 1)[1]:
+        fails.append(f"s0 answer with a new required column not flagged by name alone: {pn}")
     good = planted_c1()
     probs, _ = judge(json.loads(json.dumps(good)), 'c1', accept_all=control)
     if probs:
@@ -1184,6 +1218,7 @@ def main(argv):
                 probs.append(f'{p} differs from the generator')
             probs += static_problems(os.path.basename(p), t)
         probs += mig_problems()
+        probs += item_insert_problems()
         for x in probs:
             print('PROBLEM', x)
         print('check OK' if not probs else f'check: {len(probs)} problem(s)')
