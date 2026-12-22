@@ -45,7 +45,7 @@ Order, newest first:
 
 Order (coordinator ruling): the portal release is live in production, then BACKLOG-4284 20261217120000, then BACKLOG-4271
 20261220100000, 110000, 120000 and 130000. Sitting A was armed from a list that ended at 095, so after an ok 095 the sender deleted the arm by itself.
-Sitting B (096-178) was appended only after sitting A's results had been read; `next` starts at 096, the first entry
+Sitting B (096-179) was appended only after sitting A's results had been read; `next` starts at 096, the first entry
 without an ok result.
 
 | entry | kind | file |
@@ -270,7 +270,7 @@ row. The ANALYZE writes no ledger row and is repeatable: `resolve <seq> applied`
 ### Test-database rehearsal (written, not sent; each send needs the coordinator's go)
 
 The same bytes are sent to the test database: each `SW/rehearsal/send-*.sql` file is the request body with the prefix
-already applied. Order: 0, 3, 1, 2a with 2b, 4, 5. 5 only after 3 has passed.
+already applied. Order: 0, 3, 1, 2a with 2b, 4, 3b, 5. 5 only after 3b has passed.
 
 | file | proves | does not prove | expected answer | expected time |
 |---|---|---|---|---|
@@ -279,7 +279,14 @@ already applied. Order: 0, 3, 1, 2a with 2b, 4, 5. 5 only after 3 has passed.
 | `send-1-chunk-2500-noop.sql` | the chunk request on PostgreSQL 17: pre-check on a real catalog, the returned row, `update_ms` and `in_db_ms` against wall time | timing at production size, the updated counter with real NULL keys, the short-chunk term | `chunk` = `updated` 0, `null_after` 0, `limit` 2500 | under 1 s |
 | `send-2a-marked-sleep.sql` + `send-2b-marker-read.sql` (2b while 2a runs) | where a line-1 marker sits in `pg_stat_activity.query` for a request sent this way | the value on production (compare `track_activity_query_size`) | 2b: `marker_pos` about 43, `query_len` = the body length, `track_activity_query_size` | 2a 20 s; 2b under 1 s |
 | `send-4-stop0.sql` | the stop path and its message (limit 0 ms) | timing; the short-chunk term | P0001 `CHUNK 20261220120000 STOPPED, rolled back: ...` | under 1 s |
+| `send-3b-one-transaction.sql` | one request is one transaction: the `SET LOCAL` still holds on the last statement and `now()` is the request start, 0.2 s before `clock_timestamp()` | anything about the chunk | `lt` = `3s` AND `gap_ms` >= 200 | about 0.2 s |
 | `send-5-final-envelope.sql` | the final request's checks run and its ledger INSERT is accepted | the red path (no NULL keys to plant) | P0001 `REHEARSAL-ANSWER {...}`, `ledger_row` true | under 1 s |
+
+`send-3b` can fail. If each statement ran in its own transaction, the `SET LOCAL` would have ended with the first
+statement, so `lt` would not be `3s` (the session default), and `now()` would be that last statement's own start, so
+`gap_ms` would be near 0 (the sleep is in an earlier statement). Either term failing stops the sequence before `send-5`.
+`send-3` was sent first and answered `lt` `3s`, `gap_ms` 0; its gap term, `statement_timestamp() - now()`, is 0 by
+construction inside one query message, so it could not fail and is superseded by `send-3b` (its `lt` term still counts).
 
 `send-1` writes nothing because the test database's `sort_at` is NOT NULL (20261220130000 is applied there), so no
 NULL key can exist; `send-0` shows it before `send-1` is sent. `send-4` and `send-5` refuse unless the database is

@@ -1570,6 +1570,7 @@ REH_SENDS = {
     f'{REH_DIR}/send-2b-marker-read.sql': ('read', None),
     f'{REH_DIR}/send-3-one-transaction.sql': ('apply', None),
     f'{REH_DIR}/send-4-stop0.sql': ('apply', 'stop0'),
+    f'{REH_DIR}/send-3b-one-transaction.sql': ('apply', None),
     f'{REH_DIR}/send-5-final-envelope.sql': ('apply', 'envelope'),
 }
 
@@ -1598,9 +1599,15 @@ SELECT s.track_activity_query_size, a.marker_pos, a.query_len, a.query_bytes, a.
     one_tx = ("SELECT pg_catalog.pg_sleep(0.2);\n"
               "SELECT pg_catalog.current_setting('lock_timeout') AS lt,\n"
               "       round(extract(epoch FROM (pg_catalog.statement_timestamp() - pg_catalog.now())) * 1000) AS gap_ms;\n")
+    # send-3 (sent already, kept as is) has a gap term, statement_timestamp() - now(), that is 0 inside one query message
+    # whether or not the sleep ran, so it could not fail. send-3b uses clock_timestamp(): ~200 ms if one transaction.
+    one_tx_b = ("SELECT pg_catalog.pg_sleep(0.2);\n"
+                "SELECT pg_catalog.current_setting('lock_timeout') AS lt,\n"
+                "       round(extract(epoch FROM (pg_catalog.clock_timestamp() - pg_catalog.now())) * 1000) AS gap_ms;\n")
     src = {'chunk-2500': chunk_file(2500), 'stop0': rehearsal_stop0(), 'envelope': rehearsal_final_envelope()}
     bodies = {f'{REH_DIR}/send-0-pre-read.sql': pre_read, f'{REH_DIR}/send-2a-marked-sleep.sql': marked,
-              f'{REH_DIR}/send-2b-marker-read.sql': mread, f'{REH_DIR}/send-3-one-transaction.sql': one_tx}
+              f'{REH_DIR}/send-2b-marker-read.sql': mread, f'{REH_DIR}/send-3-one-transaction.sql': one_tx,
+              f'{REH_DIR}/send-3b-one-transaction.sql': one_tx_b}
     out = {}
     for p, (kind, from_src) in REH_SENDS.items():
         body = src[from_src] if from_src else bodies[p]

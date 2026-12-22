@@ -370,6 +370,11 @@ describe("RELEASE-LIST.txt", () => {
     const mr = body("send-2b-marker-read.sql");
     expect([mr.includes("rehmark4271vis"), mr.includes("'rehmark' || '4271vis'"), mr.includes("pid <> pg_backend_pid()")]).toEqual([false, true, true]);
     expect(body("send-3-one-transaction.sql")).toContain("pg_catalog.statement_timestamp() - pg_catalog.now()");
+    const b3 = body("send-3b-one-transaction.sql");
+    expect(b3.startsWith(tool.APPLY_PREFIX + "SELECT pg_catalog.pg_sleep(0.2);\n")).toBe(true);
+    expect([b3.includes("pg_catalog.clock_timestamp() - pg_catalog.now()"), b3.includes("statement_timestamp"), b3.includes("pg_catalog.current_setting('lock_timeout') AS lt")]).toEqual([true, false, true]);
+    expect(/\b(INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|TRUNCATE|COPY)\b/i.test(b3.slice(tool.APPLY_PREFIX.length))).toBe(false);
+    expect(b3.split(";\n").length - 1).toBe(3);
   });
   // T3: the final request is the migration's pre-check and post-check, without its UPDATE, then its ledger row.
   test("the final request carries the migration's pre-check and post-check text and its ledger INSERT, and no UPDATE", () => {
