@@ -435,9 +435,66 @@ def compare_r(before, after):
 
 
 # ------------------------------------------------------------------------------------------------ selftest
+# Files sent to the hosted test database (the migration is applied and kept there): pinned as sent. check fails when
+# the generator's text OR the file on disk differs from its pin.
+SENT_MD5 = {
+    MIG4: 'a569ae86f9191b3a86ea3ff5bec43db8',
+    f'{REL}/harness-4292v-s0-structure.sql': '503b4277aad8167a9582b4e206c23c3d',
+    f'{REL}/harness-4292v-c1-controls.sql': '272b66b354556bda1b674a170952e29b',
+    f'{REL}/harness-4292v-ma-any-internal-user.sql': 'c00ffd8df0f84e678515324944521138',
+    f'{REL}/harness-4292v-mb-anon-granted.sql': '9d68540c30c06815b5c46cd4ca024742',
+    f'{REL}/apply-{V4}.sql': '800358251a3a793ddba4bea543bd0d89',
+    f'{REL}/final-check-4292v.sql': '32ea94f8f6b1ce9921c65d8598433269',
+    f'{REL}/rollback-{V4}.sql': 'd8dca218b28bd756ddd55a849ab0c0f9',
+}
+
+
+def disk_text(f):
+    fp = os.path.join(REPO, f)
+    if not os.path.exists(fp):
+        return None
+    with open(fp, 'rb') as fh:
+        return fh.read().decode('utf-8')
+
+
+def sent_problems(out, disk=disk_text):
+    p = []
+    if sorted(SENT_MD5) != sorted(out):
+        p.append(f'sent pins {sorted(set(SENT_MD5) ^ set(out))} do not cover exactly the generated files')
+    for f, h in SENT_MD5.items():
+        if f in out and md5(out[f]) != h:
+            p.append(f'{f}: the generator now writes md5 {md5(out[f])}, the sent file is {h}')
+        t = disk(f)
+        if t is None or md5(t) != h:
+            p.append(f'{f}: the file on disk is md5 {md5(t) if t is not None else "missing"}, the sent file is {h}')
+    return p
+
+
 def selftest(control):
     fails = []
     out = outputs()
+    fails += [f'sent pins on the real files: {x}' for x in sent_problems(out)]
+    c1f, mig = f'{REL}/harness-4292v-c1-controls.sql', MIG4
+    sent_plants = {
+        "one byte in a generated call's template (c1 statement_timeout 45s -> 46s)":
+            (dict(out, **{c1f: once(out[c1f], "SET LOCAL statement_timeout = '45s';", "SET LOCAL statement_timeout = '46s';")}), disk_text),
+        'one byte in the mutant mb on disk': (out, lambda f: once(disk_text(f), "TO anon;\n", "TO anon ;\n") if f.endswith('mb-anon-granted.sql') else disk_text(f)),
+        'one byte in the migration on disk': (out, lambda f: once(disk_text(f), "SET LOCAL lock_timeout = '3s';", "SET LOCAL lock_timeout = '2s';") if f == mig else disk_text(f)),
+    }
+    global MARK
+    keep = MARK
+    MARK = once(MARK, 'ANSWER', 'ANSWEr')   # one byte in the generator's own call template
+    try:
+        sent_plants['one byte in the generator template (the answer marker)'] = (outputs(), disk_text)
+    finally:
+        MARK = keep
+    for what, (o, d) in sent_plants.items():
+        print(f'MUTATION APPLIED: {what}')
+        caught = bool(sent_problems(o, d))
+        if control:
+            caught = False
+        if not caught:
+            fails.append(f'sent-pin plant {what} not caught')
     for f, t in out.items():
         if '/harness-4292v-' in f:
             _OVERRIDE[MIG4] = out[MIG4]
@@ -540,6 +597,7 @@ def main(argv):
             if not os.path.exists(fp) or open(fp, encoding='utf-8').read() != t:
                 probs.append(f'{p} differs from the generator')
         probs += mig_problems()
+        probs += sent_problems(out)
         for p, t in out.items():
             if '/harness-4292v-' in p:
                 probs += call_problems(os.path.basename(p), t)

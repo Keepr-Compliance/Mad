@@ -199,7 +199,7 @@ set). No user ids, no emails.
 
 `pm_decision_viewer_is_owner()` returns true when the signed-in caller is a listed owner with an internal_roles row
 (it calls `pm_decision_caller_is_owner()` of 20261222100000), else false. No parameters; EXECUTE for authenticated
-only. No kept object is altered or replaced. None of the calls below has been sent yet.
+only. No kept object is altered or replaced.
 
 ```
 python3 -I gen_v.py [write|check|footprint|selftest [--control-green-ok]]
@@ -231,3 +231,13 @@ Not undone: the `pm_backlog_items.item_number` advance.
 
 Committed sitting: `apply-20261222130000.sql`, then `final-check-4292v.sql`, and `compare-r` on the
 `final-check-4292r.sql` answers taken before and after. Rollback: `rollback-20261222130000.sql`.
+
+### 20261222130000: what was run
+
+- s0v, c1v (V0-V8), ma and mb were run on the hosted test database and judged OK.
+- The committed sequence was run there: `apply-20261222130000.sql`, `compare-r`, `final-check-4292v.sql`,
+  `rollback-20261222130000.sql`, then the apply again. 20261222130000 is applied and kept there.
+- Every file sent is pinned by md5 in `gen_v.py` (`SENT_MD5`): `check` fails if the generator's text or the file on
+  disk differs from its pin.
+
+Not shown by these calls: that a real admin-portal session gets the same answer as the simulated one.
