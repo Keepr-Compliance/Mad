@@ -177,12 +177,20 @@ const NOT_YET_VERSIONS = ["20261220150000", "20261220160000", "20261220170000", 
 const LAST_LISTED_VERSION = "20261220130000";
 const NEVER_LISTED = [/harness-4284-g2-cold\.sql$/, /\/rollback-[^/]*\.sql$/, /\/readback-after-rollback-[^/]*\.sql$/,
   /\/harness[-_][^/]*$/, /\/two-session\//, /\/quiet-read-[^/]*\.sql$/, /\/backlog-427[56]([-/])/,
-  /\/chunk-read-[^/]*\.sql$/, /\/rehearsal\//, /\/backlog-4271-sw\/apply-20261220120000\.sql$/];
+  /\/chunk-read-[^/]*\.sql$/, /\/rehearsal\//, /\/backlog-4271-sw\/apply-20261220120000\.sql$/, /\/marker-read-[^/]*\.sql$/];
 const wrapperVersion = (p: string) => /\/apply-(\d{14})\.sql$/.exec(p)?.[1];
 const versionOf = (e: Entry) => (e.kind === "apply" ? wrapperVersion(e.path) ?? LEDGER_APPLIES[e.path] : undefined);
 // Entries 001-084 were sent before the line-1 marker rule and stay byte for byte as sent.
 const FIRST_UNSENT_SEQ = 85;
 const MARKER_MAX_OFFSET = 900;
+const lineOneMarker = (p: string) => /(?:^|\s)marker: ([a-z0-9]+)$/.exec(blob(p).toString("utf8").split("\n")[0])?.[1];
+// The never-listed reads that look for a running entry by its marker. Each pattern is written as concatenated literals
+// ('pre' || '4284c', or '%' || 'chunk' || '4271b' || '%'), so the read never contains it whole.
+const MARKER_READS = ["supabase/tests/backlog-4272-release/marker-read-4271.sql", "supabase/tests/backlog-4272-release/chunk-read-4271.sql"];
+function markerPatterns(p: string): string[] {
+  const t = blob(p).toString("utf8").split("\n").filter((l) => !l.startsWith("--")).join("\n");
+  return [...t.matchAll(/'([a-z0-9]+)' \|\| '([a-z0-9]+)'/g)].map((m) => m[1] + m[2]);
+}
 
 describe("transaction-control scanner", () => {
   const W = blob(LIST[2].path).toString("utf8");
@@ -350,6 +358,23 @@ describe("RELEASE-LIST.txt", () => {
     expect(LIST.find((e) => e.path === READER_PLAN_FILE)?.kind).toBe("read");
     const at = (p: string) => LIST.findIndex((e) => e.path === p);
     expect(at(READER_PLAN_FILE)).toBe(at(ANALYZE_FILE) + 1);
+  test("every marker search pattern names a listed file's line-1 marker, every unsent apply's marker is searched, no read matches itself", () => {
+    const applies = LIST.filter((e) => e.kind === "apply" && e.seq >= FIRST_UNSENT_SEQ);
+    const markers = [...new Set(applies.map((e) => lineOneMarker(e.path) as string))];
+    expect(markers.every((m) => !!m)).toBe(true);
+    const tree = execFileSync("git", ["ls-tree", "-r", "--name-only", "HEAD", "supabase/tests/backlog-4272-release"], { cwd: ROOT, encoding: "utf8" }).split("\n");
+    const reads = MARKER_READS.filter((p) => tree.includes(p));
+    expect(reads).toContain(MARKER_READS[0]);
+    for (const r of reads) {
+      const pats = markerPatterns(r);
+      expect([r, pats.length > 0]).toEqual([r, true]);
+      for (const pat of pats) expect([r, pat, markers.filter((m) => m.includes(pat)).length > 0]).toEqual([r, pat, true]);
+      const text = blob(r).toString("utf8");
+      for (const pat of pats) expect([r, pat, text.includes(pat)]).toEqual([r, pat, false]);
+      expect(text).toContain("pid <> pg_backend_pid()");
+    }
+    const general = markerPatterns(MARKER_READS[0]);
+    for (const m of markers) expect([m, general.some((pat) => m.includes(pat))]).toEqual([m, true]);
   });
   test("every md5 and size is the git blob's", () => {
     for (const e of LIST) { const b = blob(e.path); expect([e.path, md5(b), b.length]).toEqual([e.path, e.md5, e.bytes]); }

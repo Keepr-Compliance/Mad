@@ -1,4 +1,4 @@
--- state-read-4271.sql  (BACKLOG-4272 release list, entries 085, 095, 096, 099 and 105; read-only)
+-- state-read-4271.sql  (BACKLOG-4272 release list, the state reads of sitting A and sitting B; read-only)
 -- The state read around migrations 20261217120000 (BACKLOG-4284) and 20261220100000..20261220130000 (BACKLOG-4271):
 -- one SELECT, one row, column state_read (jsonb). Reports values; pins nothing. The operator compares them with the
 -- expected values of the sitting. The same file runs before, between and after the applies, so no reference may raise
