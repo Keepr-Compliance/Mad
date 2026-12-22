@@ -183,10 +183,10 @@ export function DecisionSavedViews({ userId, currentFilters, onLoadView }: Decis
                     <div className="px-3 py-2 text-sm text-gray-700">
                       <p className="mb-2 break-words">Delete &ldquo;{view.name}&rdquo;?</p>
                       <div className="flex items-center gap-2">
-                        <button type="button" className={DANGER} autoFocus onClick={() => remove(view.name)}>
+                        <button type="button" className={DANGER} onClick={() => remove(view.name)}>
                           Delete
                         </button>
-                        <button type="button" className={SECONDARY} onClick={() => setConfirmDelete(null)}>
+                        <button type="button" className={SECONDARY} autoFocus onClick={() => setConfirmDelete(null)}>
                           Keep
                         </button>
                       </div>
@@ -231,10 +231,10 @@ export function DecisionSavedViews({ userId, currentFilters, onLoadView }: Decis
               <div className="text-sm text-gray-700">
                 <p className="mb-2 px-1 break-words">&ldquo;{confirmReplace}&rdquo; exists. Replace it?</p>
                 <div className="flex items-center gap-2">
-                  <button type="button" className={PRIMARY} autoFocus onClick={() => save(true)}>
+                  <button type="button" className={PRIMARY} onClick={() => save(true)}>
                     Replace
                   </button>
-                  <button type="button" className={SECONDARY} onClick={() => setConfirmReplace(null)}>
+                  <button type="button" className={SECONDARY} autoFocus onClick={() => setConfirmReplace(null)}>
                     Cancel
                   </button>
                 </div>

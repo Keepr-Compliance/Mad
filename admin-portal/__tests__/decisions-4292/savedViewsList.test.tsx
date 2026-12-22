@@ -11,6 +11,7 @@
  */
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ok, resetRpc, rpcState, stubClient, type RpcHandler } from './rpcStub';
 import { id } from './fixtures';
@@ -271,22 +272,32 @@ describe('saved views: names, focus, a bad stored entry', () => {
     expect(document.querySelector('img')).toBeNull();
   });
 
-  it('entering the delete confirm moves focus to its first button', async () => {
+  it('entering the delete confirm focuses Keep, the safe button', async () => {
     store(USER_A, [{ name: 'One', statuses: [], itemIds: [], lastBy: [] }]);
     await openList();
     const p = openMenu();
     fireEvent.click(within(p).getByRole('button', { name: 'Delete One' }));
-    expect(document.activeElement).toBe(within(p).getByRole('button', { name: 'Delete' }));
+    expect(document.activeElement).toBe(within(p).getByRole('button', { name: 'Keep' }));
   });
 
-  it('entering the replace confirm moves focus to its first button', async () => {
+  it('Enter right after the delete confirm appears keeps the view', async () => {
+    store(USER_A, [{ name: 'One', statuses: [], itemIds: [], lastBy: [] }]);
+    await openList();
+    const p = openMenu();
+    fireEvent.click(within(p).getByRole('button', { name: 'Delete One' }));
+    await userEvent.keyboard('{Enter}');
+    expect(within(p).getByRole('button', { name: 'One' })).toBeTruthy();
+    expect(JSON.parse(window.localStorage.getItem(keyFor(USER_A)) as string)).toHaveLength(1);
+  });
+
+  it('entering the replace confirm focuses Cancel', async () => {
     store(USER_A, [{ name: 'Mine', statuses: [], itemIds: [], lastBy: [] }]);
     await openList();
     const p = openMenu();
     fireEvent.click(within(p).getByRole('button', { name: /Save current filters/ }));
     fireEvent.change(within(p).getByRole('textbox', { name: 'View name' }), { target: { value: 'mine' } });
     fireEvent.click(within(p).getByRole('button', { name: 'Save' }));
-    expect(document.activeElement).toBe(within(p).getByRole('button', { name: 'Replace' }));
+    expect(document.activeElement).toBe(within(p).getByRole('button', { name: 'Cancel' }));
   });
 
   it('a bad stored entry is skipped: the good views show, and a delete keeps the other good one', async () => {
