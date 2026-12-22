@@ -1271,10 +1271,16 @@ def timing_static(text):
 
 
 # --- the committed apply files: each = its migration file byte for byte, then exactly one ledger INSERT (the BACKLOG-4284
-# apply-file shape: no header lines, so the first len(migration) bytes have the migration file's md5). Whole-file md5s pinned.
-APPLY = {V1: (OUT_MIG, 'e3c49255b4c6d76ee55896498c2abfe5'), V2: (OUT_BF, 'c53a7405ab3ceafc65ff9ce088752d85'),
-         V3: (OUT_X3, 'e965f2baf855e1af9aca64d0edb613d8')}
+# apply-file shape). A version in MARKERS has one line before the migration bytes, "-- marker: <token>\n", where <token>
+# is a block tag of the migration itself, so the token sits on line 1. Whole-file md5s pinned.
+APPLY = {V1: (OUT_MIG, '207e11c68717be55574e27ee261c4ebd'), V2: (OUT_BF, 'c53a7405ab3ceafc65ff9ce088752d85'),
+         V3: (OUT_X3, '6c220124b71f1553786062049802d501')}
+MARKERS = {V1: 'pre4271sw', V3: 'pre4271x3'}
 rdb = lambda p: open(p, 'rb').read()
+
+
+def marker_line(version):
+    return f'-- marker: {MARKERS[version]}\n'.encode('utf-8') if version in MARKERS else b''
 
 
 def apply_name(version):
@@ -1289,16 +1295,22 @@ def ledger_insert(version, name):
 
 def apply_bytes(version, mig_dir=None):
     path = os.path.join(mig_dir, os.path.basename(APPLY[version][0])) if mig_dir else os.path.join(REPO, APPLY[version][0])
-    return rdb(path) + ledger_insert(version, apply_name(version))
+    return marker_line(version) + rdb(path) + ledger_insert(version, apply_name(version))
 
 
-def apply_problems(version, mig, apply_):
+def apply_problems(version, mig, whole):
     """problems of one apply file against its migration bytes (empty list = fine)"""
     bad = []
+    head = marker_line(version)
+    if whole[:len(head)] != head:
+        bad.append(f'apply-{version}.sql: line 1 is not {head!r}')
+    if version in MARKERS and f'${MARKERS[version]}$'.encode('utf-8') not in mig:
+        bad.append(f'apply-{version}.sql: the marker {MARKERS[version]} is not a block tag of the migration')
+    apply_ = whole[len(head):]
     n = len(mig)
     bmd5 = lambda b: hashlib.md5(b).hexdigest()
     if bmd5(apply_[:n]) != bmd5(mig):
-        bad.append(f'apply-{version}.sql: the first {n} bytes have md5 {bmd5(apply_[:n])}, the migration file {bmd5(mig)}')
+        bad.append(f'apply-{version}.sql: the first {n} bytes after the marker line have md5 {bmd5(apply_[:n])}, the migration file {bmd5(mig)}')
     m = re.fullmatch(rb"\nINSERT INTO supabase_migrations\.schema_migrations \(version, name, statements\)\n"
                      rb"VALUES \('(\d{14})', '([a-z0-9_]+)', ARRAY\[\]::text\[\]\);\n", apply_[n:])
     if not m:
@@ -1308,8 +1320,8 @@ def apply_problems(version, mig, apply_):
             bad.append(f'apply-{version}.sql: the ledger INSERT writes version {m.group(1).decode()}, not {version}')
         if m.group(2).decode() != apply_name(version):
             bad.append(f'apply-{version}.sql: the ledger INSERT writes name {m.group(2).decode()}, not {apply_name(version)}')
-    if bmd5(apply_) != APPLY[version][1]:
-        bad.append(f'apply-{version}.sql: md5 {bmd5(apply_)} is not the pinned {APPLY[version][1]}')
+    if bmd5(whole) != APPLY[version][1]:
+        bad.append(f'apply-{version}.sql: md5 {bmd5(whole)} is not the pinned {APPLY[version][1]}')
     return bad
 
 
@@ -1323,7 +1335,7 @@ def apply_check(mig_dir=None, apply_dir=None):
             continue
         a = rdb(p)
         bad += apply_problems(v, mig, a)
-        if a != mig + ledger_insert(v, apply_name(v)):
+        if a != marker_line(v) + mig + ledger_insert(v, apply_name(v)):
             bad.append(f'apply-{v}.sql: differs from what write makes')
     return bad
 
@@ -1387,7 +1399,9 @@ def selftest(green_ok=False):
         assert not probs, probs
     flip = mg[:1000] + (b'X' if mg[1000:1001] != b'X' else b'Y') + mg[1001:]
     cases += [('the apply file as written', lambda: stop_on(apply_problems(V1, mg, ap)), False),
-              ('an apply file whose migration byte changed', lambda: stop_on(apply_problems(V1, mg, flip + ap[len(mg):])), True),
+              ('an apply file whose migration byte changed', lambda: stop_on(apply_problems(
+                  V1, mg, marker_line(V1) + flip + ap[len(marker_line(V1)) + len(mg):])), True),
+              ('an apply file without its line-1 marker', lambda: stop_on(apply_problems(V1, mg, ap[len(marker_line(V1)):])), True),
               ('an apply file with the wrong ledger version', lambda: stop_on(apply_problems(
                   V1, mg, ap.replace(f"VALUES ('{V1}'".encode(), f"VALUES ('{V2}'".encode()))), True),
               ('an apply file with the wrong ledger name', lambda: stop_on(apply_problems(
